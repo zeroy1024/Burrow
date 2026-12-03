@@ -4,6 +4,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+- The Server Status header shows the host’s operating system icon and collection status. Expand **Operating system** for the system name and version.
 - The SSH pane scrollbar fades out after scrolling or dragging stops and the pointer leaves the right edge.
 - SSH drag previews preserve the first and last terminal rows. Growing a pane after clearing can bring newer scrollback into view and keep the prompt at the bottom.
 - SSH panes fill from 2 pt below the header at the configured line height. On overflow, the newest row fits just above the status bar and a partial history row remains visible at the top.
@@ -18,6 +19,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 「服务器状态」标题栏显示主机的系统图标和采集状态，展开「系统」可查看系统名称和版本。
 - SSH 窗格停止滚动或拖动且指针离开右侧边缘后，滚动条会自动淡出。
 - SSH 窗格拖动预览完整显示首末行。清屏后拉高窗格时，若清屏后的历史足够补满新增行，原本贴底的输入行可继续贴底。
 - SSH 窗格从标题栏下方 2 pt 开始，按设定行高排满整行。输出溢出后，末行完整贴住状态栏，正文顶部可见上一行历史的一部分。

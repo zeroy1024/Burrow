@@ -1945,8 +1945,6 @@ type StatsTokens struct {
 	SectionGap     float32       // ← size.statsSectionGap
 	NetChartHeight float32       // ← size.statsNetChartHeight
 	ValueLarge     float32       // ← size.statsValueLarge
-	HostBg         color.NRGBA   // ← color.surface.sunken
-	HostRadius     float32       // ← radius.card
 	ProcessBar     color.NRGBA   // ← color.accent.tint10
 	ProcessRadius  float32       // ← radius.controlSm
 	Skeleton       color.NRGBA   // ← color.border.subtle
@@ -4491,8 +4489,6 @@ func buildComponents(s *Semantic) Components {
 			SectionGap:     s.Size.StatsSectionGap,
 			NetChartHeight: s.Size.StatsNetChartHeight,
 			ValueLarge:     s.Size.StatsValueLarge,
-			HostBg:         s.Color.Surface.Sunken,
-			HostRadius:     s.Radius.Card,
 			ProcessBar:     s.Color.Accent.Tint10,
 			ProcessRadius:  s.Radius.ControlSm,
 			Skeleton:       s.Color.Border.Subtle,

@@ -10,7 +10,7 @@
 |---|---|---|
 | palette（primitives） | 298 | 原始色值与刻度，其中 58 个为推导值（derived） |
 | semantic（每个主题一份） | 514 | Light = 当前设计；Dark 覆盖其中 120 个（全部 derived） |
-| component | 1126 | 只引用 semantic；换主题时自动跟随 |
+| component | 1124 | 只引用 semantic；换主题时自动跟随 |
 
 ## 1. 三层结构与引用规则
 
@@ -1778,8 +1778,6 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `stats.sectionGap` | `{size.statsSectionGap}` | 18px |  |
 | `stats.netChartHeight` | `{size.statsNetChartHeight}` | 20px | 网络上下行迷你趋势 |
 | `stats.valueLarge` | `{size.statsValueLarge}` | 28px | CPU 主数字 |
-| `stats.hostBg` | `{color.surface.sunken}` | #f4f4f5 | 搜索框、输入框和下拉框底色 |
-| `stats.hostRadius` | `{radius.card}` | 10px |  |
 | `stats.processBar` | `{color.accent.tint10}` | rgba(10,132,255,0.1) | 新输出徽章 / 闪光 |
 | `stats.processRadius` | `{radius.controlSm}` | 6px |  |
 | `stats.skeleton` | `{color.border.subtle}` | #f0f0f2 | 卡片内分隔线（sider footer、状态栏、进度轨道） |

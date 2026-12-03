@@ -446,7 +446,6 @@ COMP['stats']={
  'headerHeight':'size.statsHeaderHeight','chartHeight':'size.statsChartHeight',
  'chartStroke':'size.statsChartStroke','sectionGap':'size.statsSectionGap',
  'netChartHeight':'size.statsNetChartHeight','valueLarge':'size.statsValueLarge',
- 'hostBg':'color.surface.sunken','hostRadius':'radius.card',
  'processBar':'color.accent.tint10','processRadius':'radius.controlSm',
  'skeleton':'color.border.subtle','shimmer':'color.fill.shimmer','shimmerPeriod':'motion.duration.shimmer',
  'skeletonLine':'size.statsSkeletonLine',

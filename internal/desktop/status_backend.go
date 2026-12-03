@@ -180,7 +180,7 @@ func (a *app) updateMonitorDisk(lifetime context.Context, m *monitorState, key s
 }
 
 // monitorNotice explains failed or missing metrics. Collection progress and
-// unsupported platforms show in the panel's host indicator instead.
+// unsupported platforms show in the panel header instead.
 func monitorNotice(m *monitorState) string {
 	if !m.errorText.Empty() {
 		return locales.MessageMonitoringCollectionFailed() + m.errorText.String()

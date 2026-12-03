@@ -10,7 +10,7 @@ Design sources: `ssh-v6.html`, `common.css`, `parts/split_style.css`, `focus.py`
 |---|---|---|
 | palette (primitives) | 298 | Literal colors/scales, including 58 derived values |
 | semantic (per theme) | 514 | Light follows the design; Dark has 120 derived overrides |
-| component | 1126 | Semantic references only; follows the current theme |
+| component | 1124 | Semantic references only; follows the current theme |
 
 ## 1. Layers and reference rules
 
@@ -1778,8 +1778,6 @@ References and resolved Light values; Dark follows the corresponding semantic va
 | `stats.sectionGap` | `{size.statsSectionGap}` | 18px |  |
 | `stats.netChartHeight` | `{size.statsNetChartHeight}` | 20px | Upload/download mini trends |
 | `stats.valueLarge` | `{size.statsValueLarge}` | 28px | Main CPU value |
-| `stats.hostBg` | `{color.surface.sunken}` | #f4f4f5 | Background for search fields, inputs, and dropdowns |
-| `stats.hostRadius` | `{radius.card}` | 10px |  |
 | `stats.processBar` | `{color.accent.tint10}` | rgba(10,132,255,0.1) | New-output badge / flash |
 | `stats.processRadius` | `{radius.controlSm}` | 6px |  |
 | `stats.skeleton` | `{color.border.subtle}` | #f0f0f2 | Inner dividers: sidebar footer, status bars, progress tracks |

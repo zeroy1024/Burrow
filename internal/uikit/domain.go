@@ -42,13 +42,18 @@ func OsLogo(c *ui.Context, name string, size Size) {
 // Tux on a light one; the glyph then moves toward black or white. Thin logos
 // read darker on dark surfaces, so dark mode asks for more.
 func OSLogoInk(brand color.NRGBA) color.NRGBA {
+	return OSLogoInkOn(brand, theme.Current().OSLogoBg(brand))
+}
+
+// OSLogoInkOn keeps an unboxed logo legible on its surrounding surface.
+func OSLogoInkOn(brand, background color.NRGBA) color.NRGBA {
 	t := theme.Current()
-	tile, minimum, target := t.OSLogoBg(brand), 3.0, color.NRGBA{A: 0xff}
+	minimum, target := 3.0, color.NRGBA{A: 0xff}
 	if t.IsDark {
 		minimum, target = 4.5, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 	}
 	ink := brand
-	for step := 0; step < 24 && ColorContrast(ink, tile) < minimum; step++ {
+	for step := 0; step < 24 && ColorContrast(ink, background) < minimum; step++ {
 		ink = theme.Mix(ink, target, 0.08)
 	}
 	return ink

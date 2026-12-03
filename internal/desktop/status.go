@@ -16,7 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// statusLive is the indicator beside the host name: whether the panel shows
+// statusLive is the indicator in the header: whether the panel shows
 // live samples, is still collecting, or has nothing to collect.
 type statusLive struct {
 	label     string
@@ -28,13 +28,52 @@ type statusLive struct {
 
 func (a *app) serverStatus(c *ui.Context) {
 	t := theme.Current()
+	title := locales.MessageServerStatus()
+	headerIcon := systemStyle{icon: uikit.IconSVG(uikit.IconServer), color: t.Color.Icon.Default}
+	var session *remoteSession
+	var facts *hostinfo.Facts
+	var factsMessage string
+	var monitor *monitorState
+	var live statusLive
+	var empty uikit.EmptyProps
+	var fresh bool
+	reduced := a.reduceMotion(c)
+	if tab := a.currentTab(); tab != nil {
+		session = tab.Focused
+		facts, factsMessage = a.statusHostFacts(session)
+		if facts != nil {
+			headerIcon = factsStyle(*facts)
+		} else {
+			headerIcon, _ = a.hostSystem(session.endpoint)
+		}
+		monitor = a.sessionMonitor(session)
+		switch {
+		case session.agent != nil:
+			live = statusLive{label: locales.MessageNotMonitored(), ink: t.Color.Text.Quaternary}
+			empty = uikit.EmptyProps{IconName: uikit.IconBot, Title: locales.AgentSessionNoMonitoring(),
+				Detail: locales.AgentSessionNoMonitoringDetail()}
+		case session.state != connected:
+			live, empty = statusOffline(session)
+		case monitor != nil && monitor.unsupported:
+			live = statusLive{label: locales.MessageNotMonitored(), ink: t.Color.Text.Quaternary}
+			empty = uikit.EmptyProps{IconName: uikit.IconActivity,
+				Title:  monitor.platform.DisplayName() + locales.MessageDoesNotSupportMonitoringYet(),
+				Detail: locales.MessageMonitoringMetricsAreCurrentlyAvailableOnlyForLinuxBasicInformationIsStillAvailable()}
+		default:
+			fresh = monitor != nil && monitor.isFresh(c)
+			live = samplingStatus(monitor, fresh, reduced)
+		}
+	}
 	uikit.SidePanel(c, uikit.SidePanelProps{
-		Title: locales.MessageServerStatus(), Scroll: &a.statusScroll,
+		Title: title, Scroll: &a.statusScroll,
 		ContentPaddingX: t.Space.N16,
 		Scrollbar:       &a.statusScrollbar,
+		Header: func() bool {
+			statusPanelHeader(c, title, headerIcon, live)
+			return false
+		},
 	}, func() {
-		tab := a.currentTab()
-		if tab == nil {
+		if session == nil {
 			uikit.Text(
 				c,
 				locales.MessageSelectATerminalToViewItsStatus(),
@@ -42,76 +81,90 @@ func (a *app) serverStatus(c *ui.Context) {
 			).Margin(t.Space.N14, -t.Space.N2, t.Space.N14, -t.Space.N2)
 			return
 		}
-		session := tab.Focused
-		facts, factsMessage := a.statusHostFacts(session)
-		m := a.sessionMonitor(session)
 		ui.Column(c).Gap(t.C.Stats.SectionGap).Children(func() {
-			switch {
-			case session.agent != nil:
-				a.statusHost(c, session, facts, statusLive{label: locales.MessageNotMonitored(), ink: t.Color.Text.Quaternary})
-				uikit.EmptyState(c, uikit.EmptyProps{IconName: uikit.IconBot, Title: locales.AgentSessionNoMonitoring(),
-					Detail: locales.AgentSessionNoMonitoringDetail()})
-			case session.state != connected:
-				live, empty := statusOffline(session)
-				a.statusHost(c, session, facts, live)
+			var uptime *float64
+			if empty.Title != "" {
 				uikit.EmptyState(c, empty)
-				a.statusFacts(c, &a.statusFactsOpen, facts, factsMessage, nil)
-			case m != nil && m.unsupported:
-				a.statusHost(c, session, facts, statusLive{label: locales.MessageNotMonitored(), ink: t.Color.Text.Quaternary})
-				uikit.EmptyState(c, uikit.EmptyProps{IconName: uikit.IconActivity, Title: m.platform.DisplayName() + locales.MessageDoesNotSupportMonitoringYet(),
-					Detail: locales.MessageMonitoringMetricsAreCurrentlyAvailableOnlyForLinuxBasicInformationIsStillAvailable()})
-				a.statusFacts(c, &a.statusFactsOpen, facts, factsMessage, nil)
-			default:
-				metrics := hostinfo.Metrics{}
-				var history monitorHistory
-				var disk *float64
-				var diskUsed, diskTotal uint64
-				live := statusLive{label: locales.MessageCollecting(), ink: t.Color.Warning.Default, halo: t.Color.Warning.Halo}
-				notice := ""
-				// A placeholder shimmers while its value is on the way: before
-				// the first sample, or while a rate waits for its second. It stays
-				// still once collection fails or the server cannot provide it.
-				reduced := a.reduceMotion(c)
-				shimmer, diskShimmer := func(string) bool { return !reduced }, !reduced
-				if m != nil {
-					history = m.history.window(c.Now().Round(0))
-					if m.metrics != nil {
-						metrics = *m.metrics
-						live = statusLive{label: locales.MessageLive(), ink: t.Color.Success.Default, halo: t.Color.Success.Halo}
-						fresh := m.isFresh(c)
-						if !fresh {
-							live = statusLive{
-								label: locales.MessageLastCollected(), ink: t.Color.Warning.Default, halo: t.Color.Warning.Halo,
-							}
-						} else if !reduced {
-							live.beat = m.updatedAt
-						}
-						if stats := m.diskStats; stats != nil && m.diskIdentity == metrics.DiskKey {
-							diskTotal, diskUsed = stats.Total, stats.Total-stats.Free
-							percent := float64(diskUsed) / float64(diskTotal) * 100
-							disk = &percent
-						}
-						shimmer = func(item string) bool { return fresh && !reduced && !slices.Contains(metrics.Unavailable, item) }
-						diskShimmer = shimmer(locales.MessageMountInformation()) && m.diskError == ""
-					} else if !m.errorText.Empty() {
-						live = statusLive{label: locales.MessageCollectionFailed(), ink: t.Color.Danger.Default, halo: t.Color.Danger.Tint14}
-						shimmer, diskShimmer = func(string) bool { return false }, false
-					}
-					notice = monitorNotice(m)
-				}
-				a.statusHost(c, session, facts, live)
-				if notice != "" {
-					uikit.Text(c, notice, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
-				}
-				statusCPU(c, metrics, history.cpu, m != nil && m.metrics != nil, shimmer("CPU"))
-				statusResources(c, metrics, disk, diskUsed, diskTotal, shimmer(locales.MessageMemory()), diskShimmer, reduced)
-				statusNetwork(c, metrics, history, shimmer(locales.MessageNetwork()))
-				statusProcesses(c, metrics, shimmer(locales.MessageTopProcesses()), reduced)
-				a.statusFacts(c, &a.statusFactsOpen, facts, factsMessage, metrics.Uptime)
+			} else {
+				uptime = statusMetrics(c, monitor, fresh, reduced)
+			}
+			if session.agent == nil {
+				a.statusFacts(c, &a.statusFactsOpen, facts, factsMessage, uptime)
 			}
 			ui.Box(c).Height(t.Space.N8)
 		})
 	})
+}
+
+func statusPanelHeader(c *ui.Context, title string, icon systemStyle, live statusLive) {
+	t := theme.Current()
+	header := uikit.PaneHeader(c, uikit.HeaderProps{
+		Density: uikit.DensityTitle,
+		Title:   title,
+		Leading: func() {
+			ink := uikit.OSLogoInkOn(icon.color, t.C.Card.Bg)
+			ui.Image(c, icon.icon).Size(t.Size.Icon, t.Size.Icon).TextColor(uikit.Color(ink)).Shrink(0).PassThrough()
+		},
+		Center: func() {
+			if live.label != "" {
+				statusLiveBadge(c, live)
+			}
+		},
+	})
+	header.Root.FillWidth().Height(t.C.Panel.HeaderHeight).Padding(0, t.Space.N16).Gap(t.Space.N6)
+	if live.label != "" {
+		uikit.Tip(c, header.Root, locales.MessageFollowsTheFocusedTerminal())
+	}
+}
+
+func samplingStatus(m *monitorState, fresh, reduced bool) statusLive {
+	t := theme.Current()
+	switch {
+	case fresh:
+		live := statusLive{label: locales.MessageLive(), ink: t.Color.Success.Default, halo: t.Color.Success.Halo}
+		if !reduced {
+			live.beat = m.updatedAt
+		}
+		return live
+	case m != nil && m.metrics != nil:
+		return statusLive{label: locales.MessageLastCollected(), ink: t.Color.Warning.Default, halo: t.Color.Warning.Halo}
+	case m != nil && !m.errorText.Empty():
+		return statusLive{label: locales.MessageCollectionFailed(), ink: t.Color.Danger.Default, halo: t.Color.Danger.Tint14}
+	default:
+		return statusLive{label: locales.MessageCollecting(), ink: t.Color.Warning.Default, halo: t.Color.Warning.Halo}
+	}
+}
+
+func statusMetrics(c *ui.Context, m *monitorState, fresh, reduced bool) *float64 {
+	var metrics hostinfo.Metrics
+	var history monitorHistory
+	var disk *float64
+	var diskUsed, diskTotal uint64
+	// Shimmer while a sample is on the way. Failed or unavailable values stay still.
+	shimmer, diskShimmer := func(string) bool { return !reduced }, !reduced
+	if m != nil {
+		history = m.history.window(c.Now().Round(0))
+		if m.metrics != nil {
+			metrics = *m.metrics
+			if stats := m.diskStats; stats != nil && m.diskIdentity == metrics.DiskKey {
+				diskTotal, diskUsed = stats.Total, stats.Total-stats.Free
+				percent := float64(diskUsed) / float64(diskTotal) * 100
+				disk = &percent
+			}
+			shimmer = func(item string) bool { return fresh && !reduced && !slices.Contains(metrics.Unavailable, item) }
+			diskShimmer = shimmer(locales.MessageMountInformation()) && m.diskError == ""
+		} else if !m.errorText.Empty() {
+			shimmer, diskShimmer = func(string) bool { return false }, false
+		}
+		if notice := monitorNotice(m); notice != "" {
+			uikit.Text(c, notice, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
+		}
+	}
+	statusCPU(c, metrics, history.cpu, m != nil && m.metrics != nil, shimmer("CPU"))
+	statusResources(c, metrics, disk, diskUsed, diskTotal, shimmer(locales.MessageMemory()), diskShimmer, reduced)
+	statusNetwork(c, metrics, history, shimmer(locales.MessageNetwork()))
+	statusProcesses(c, metrics, shimmer(locales.MessageTopProcesses()), reduced)
+	return metrics.Uptime
 }
 
 // paneReadings shows a connected terminal's latency and latest samples in the
@@ -193,33 +246,6 @@ func (a *app) statusHostFacts(session *remoteSession) (*hostinfo.Facts, string) 
 		message = locales.MessageUnableToRetrieveHostInformation3() + errorText
 	}
 	return facts, message
-}
-
-func (a *app) statusHost(c *ui.Context, session *remoteSession, facts *hostinfo.Facts, live statusLive) {
-	t := theme.Current()
-	style, system := a.hostSystem(session.endpoint)
-	if facts != nil {
-		style, system = factsStyle(*facts), facts.OSName
-	}
-	card := ui.Row(c).FillWidth().Gap(t.Space.N10).Padding(t.Space.N9, t.Space.N10).AlignItems(ui.Center).
-		Radius(t.C.Stats.HostRadius).Background(uikit.Color(t.C.Stats.HostBg))
-	// The panel follows the focused terminal; the tooltip says so instead of
-	// a permanent caption.
-	uikit.Tip(c, card, locales.MessageFollowsTheFocusedTerminal())
-	card.Children(func() {
-		uikit.OsLogo(c, style.name, uikit.SizeDefault)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N1).PassThrough().Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space.N6).AlignItems(ui.Center).PassThrough().Children(func() {
-				uikit.Text(c, session.endpoint.name, uikit.TextProps{Style: uikit.TextHeadline}).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0).PassThrough()
-				statusLiveBadge(c, live)
-			})
-			if system != "" {
-				uikit.Text(c, system, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).
-					SingleLine().Ellipsis("…").PassThrough()
-			}
-		})
-	})
 }
 
 func statusLiveBadge(c *ui.Context, live statusLive) {
@@ -588,6 +614,9 @@ func (a *app) statusFacts(
 			hostname, kernel, arch = monitorText(facts.Hostname), monitorText(facts.Kernel), monitorText(facts.Arch)
 		}
 		ui.Column(c).FillWidth().Gap(t.Space.N10).Children(func() {
+			if facts != nil && facts.OSName != "" {
+				uikit.Text(c, facts.OSName, uikit.TextProps{Style: uikit.TextSmall})
+			}
 			statusFact(c, locales.MessageHostname(), hostname, true)
 			statusFact(c, locales.MessageKernel(), kernel, true)
 			ui.Row(c).FillWidth().Gap(t.Space.N16).Children(func() {
