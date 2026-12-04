@@ -3,7 +3,6 @@ package desktop
 import (
 	"encoding/json"
 	"maps"
-	"time"
 
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/theme"
@@ -137,19 +136,9 @@ func (a *app) writeFilePreferences() error {
 }
 
 func (a *app) tickFilePreferences(c *ui.Context) {
-	save := &a.filePrefs.save
-	if !save.dirty {
+	if !a.filePrefs.save.ready(c) {
 		return
 	}
-	if save.dirtyAt.IsZero() {
-		save.dirtyAt = c.Now()
-	}
-	remaining := 300*time.Millisecond - c.Now().Sub(save.dirtyAt)
-	if remaining > 0 {
-		c.After(remaining)
-		return
-	}
-	save.dirty = false
 	data, err := a.filePreferencesData()
 	if err != nil {
 		a.persistenceNotice(locales.MessageUnableToSaveFileTransferPreferences2, err)

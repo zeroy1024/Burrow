@@ -371,18 +371,7 @@ func (a *app) mcpServiceBar(c *ui.Context) {
 				}
 			})
 
-			activeKeys := 0
-			for _, k := range a.mcp.keys {
-				if k.State == "active" {
-					activeKeys++
-				}
-			}
-			enabledPolicies := 0
-			for _, p := range a.mcp.policies {
-				if p.Enabled {
-					enabledPolicies++
-				}
-			}
+			activeKeys, enabledPolicies := a.mcp.enabledCounts()
 			statPair := func(label, val string, warn bool) {
 				ui.Row(c).Gap(t.Space.N4).AlignItems(ui.Center).Children(func() {
 					uikit.Text(c, label, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
@@ -418,21 +407,24 @@ func (a *app) mcpServiceBar(c *ui.Context) {
 	})
 }
 
-func (a *app) mcpMainCardContent(c *ui.Context) {
-	t := theme.Current()
-	auditCount := a.mcp.auditTotal
-	activeKeys := 0
-	for _, k := range a.mcp.keys {
+func (m *mcpUIState) enabledCounts() (activeKeys, enabledPolicies int) {
+	for _, k := range m.keys {
 		if k.State == "active" {
 			activeKeys++
 		}
 	}
-	enabledPolicies := 0
-	for _, p := range a.mcp.policies {
+	for _, p := range m.policies {
 		if p.Enabled {
 			enabledPolicies++
 		}
 	}
+	return activeKeys, enabledPolicies
+}
+
+func (a *app) mcpMainCardContent(c *ui.Context) {
+	t := theme.Current()
+	auditCount := a.mcp.auditTotal
+	activeKeys, enabledPolicies := a.mcp.enabledCounts()
 	ui.Column(c).Fill().Children(func() {
 		// Top tab bar + contextual actions
 		ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.N10, t.Space.N14).
@@ -565,8 +557,7 @@ func (a *app) mcpKeysTab(c *ui.Context) {
 		}
 		uikit.TableViewport(c, &a.mcp.keysScroll, props, func() {
 			ui.Column(c).FillWidth().Gap(t.Space.N4).Children(func() {
-				for _, item := range pageItems {
-					keyItem := item
+				for _, keyItem := range pageItems {
 					revoked := keyItem.State == "revoked"
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 						Key: keyItem.ID, Label: keyItem.Name, Table: true, PaddingY: t.Space.N10,
@@ -775,8 +766,7 @@ func (a *app) mcpPoliciesTab(c *ui.Context) {
 		}
 		uikit.TableViewport(c, &a.mcp.policiesScroll, props, func() {
 			ui.Column(c).FillWidth().Gap(t.Space.N4).Children(func() {
-				for _, item := range pageItems {
-					pol := item
+				for _, pol := range pageItems {
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 						Key: pol.ID, Label: pol.Name, Table: true, PaddingY: t.Space.N10,
 						Selected: a.mcp.selectedPolicyID == pol.ID, Focused: true,
@@ -944,8 +934,7 @@ func (a *app) mcpAuditTab(c *ui.Context) {
 		}
 		uikit.TableViewport(c, &a.mcp.auditScroll, props, func() {
 			ui.Column(c).FillWidth().Gap(t.Space.N2).Children(func() {
-				for _, entry := range filtered {
-					item := entry
+				for _, item := range filtered {
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 						Key: item.ID, Label: item.KeyName + " " + item.ActionType, Table: true, PaddingY: t.Space.N8,
 						Selected: a.mcp.selectedAuditID == item.ID && a.mcp.auditDrawerOpen, Focused: true,

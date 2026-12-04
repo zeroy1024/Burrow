@@ -23,30 +23,24 @@ func Cleanup(ctx context.Context, target fileclient.Client, job *Job) error {
 	}
 	slices.SortFunc(names, func(a, b string) int { return len(b) - len(a) })
 	for _, name := range names {
-		if absent[name] {
-			delete(job.Temporary, name)
-			clearTransferTemporary(job.Root, name)
-			continue
+		if !absent[name] {
+			entry, err := target.Stat(ctx, name)
+			if err == nil {
+				privateDirectory := transferPrivateDirectory(job.Root, name)
+				if entry.Symlink || entry.Directory != privateDirectory {
+					err = locales.NewError(locales.MessageTheTemporaryFileWasReplacedDeletionBlocked)
+				} else {
+					err = target.Remove(ctx, name, privateDirectory)
+				}
+			} else if errors.Is(err, fs.ErrNotExist) {
+				err = nil
+			}
+			if err != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", name, err))
+				continue
+			}
 		}
-		entry, err := target.Stat(ctx, name)
-		if errors.Is(err, fs.ErrNotExist) {
-			delete(job.Temporary, name)
-			clearTransferTemporary(job.Root, name)
-			continue
-		}
-		privateDirectory := transferPrivateDirectory(job.Root, name)
-		if err == nil && (entry.Symlink || entry.Directory != privateDirectory) {
-			err = locales.NewError(locales.MessageTheTemporaryFileWasReplacedDeletionBlocked)
-		}
-		if err == nil {
-			err = target.Remove(ctx, name, privateDirectory)
-		}
-		if err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", name, err))
-		} else {
-			delete(job.Temporary, name)
-			clearTransferTemporary(job.Root, name)
-		}
+		job.forgetTemporary(job.Root, name)
 	}
 	return errors.Join(failures...)
 }
@@ -135,6 +129,11 @@ func checkCleanupStages(ctx context.Context, target fileclient.Client, node *Nod
 		}
 	}
 	return nil
+}
+
+func (job *Job) forgetTemporary(node *Node, name string) {
+	delete(job.Temporary, name)
+	clearTransferTemporary(node, name)
 }
 
 func clearTransferTemporary(node *Node, name string) {

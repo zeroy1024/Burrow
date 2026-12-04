@@ -238,8 +238,8 @@ func (a *app) settingsCategoryHasMatch(index int) bool {
 		return true
 	}
 	if index == 6 {
-		for _, notice := range dependencyNotices() {
-			if a.settingMatches(notice.name, notice.license) {
+		for _, notice := range dependencyNotices {
+			if a.settingMatches(notice.name.String(), notice.license) {
 				return true
 			}
 		}

@@ -195,10 +195,10 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 			return err
 		}
 	}
+	if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
+		return err
+	}
 	if node.Entry.Directory {
-		if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
-			return err
-		}
 		existing, err := target.Stat(ctx, node.Destination)
 		if errors.Is(err, fs.ErrNotExist) {
 			err = target.Mkdir(ctx, node.Destination)
@@ -220,9 +220,6 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 		node.Done = true
 		run.rememberLocalDestination(node.Destination)
 		return run.journalNode(node)
-	}
-	if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
-		return err
 	}
 	privateWriter, err := prepareStaging(ctx, target, job, node, run)
 	if err != nil {

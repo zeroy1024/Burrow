@@ -271,8 +271,7 @@ func discardTransferStage(ctx context.Context, target fileclient.Client, job *Jo
 				return err
 			}
 		}
-		delete(job.Temporary, node.Temporary)
-		clearTransferTemporary(node, node.Temporary)
+		job.forgetTemporary(node, node.Temporary)
 	}
 	if node.StageDirectory != "" {
 		if !absent[node.StageDirectory] {

@@ -62,92 +62,71 @@ func (s *Store) ReadCatalog(ctx context.Context) (Catalog, error) {
 		return c, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, "SELECT id,scope,name,position,collapsed FROM catalog_groups ORDER BY position,id")
-	if err != nil {
+	if err := readRows(ctx, tx, &c.Groups,
+		"SELECT id,scope,name,position,collapsed FROM catalog_groups ORDER BY position,id",
+		func(row rowScanner) (Group, error) {
+			var g Group
+			err := row.Scan(&g.ID, &g.Scope, &g.Name, &g.Position, &g.Collapsed)
+			return g, err
+		},
+	); err != nil {
 		return c, err
 	}
-	for rows.Next() {
-		var g Group
-		if err := rows.Scan(&g.ID, &g.Scope, &g.Name, &g.Position, &g.Collapsed); err != nil {
-			rows.Close()
-			return c, err
-		}
-		c.Groups = append(c.Groups, g)
-	}
-	if err := closeRows(rows); err != nil {
+	if err := readRows(ctx, tx, &c.Profiles,
+		"SELECT id,group_id,position,coalesce(key_id,''),coalesce(gateway_id,''),value FROM profiles ORDER BY group_id,position",
+		func(row rowScanner) (Profile, error) {
+			var p Profile
+			err := row.Scan(&p.ID, &p.GroupID, &p.Position, &p.KeyID, &p.GatewayID, &p.Value)
+			return p, err
+		},
+	); err != nil {
 		return c, err
 	}
-	rows, err = tx.QueryContext(ctx, "SELECT id,group_id,position,coalesce(key_id,''),coalesce(gateway_id,''),value FROM profiles ORDER BY group_id,position")
-	if err != nil {
-		return c, err
-	}
-	for rows.Next() {
-		var p Profile
-		if err := rows.Scan(&p.ID, &p.GroupID, &p.Position, &p.KeyID, &p.GatewayID, &p.Value); err != nil {
-			rows.Close()
-			return c, err
-		}
-		c.Profiles = append(c.Profiles, p)
-	}
-	if err := closeRows(rows); err != nil {
-		return c, err
-	}
-	rows, err = tx.QueryContext(ctx, "SELECT id,coalesce(ssh_profile_id,''),coalesce(upstream_id,''),value FROM gateways ORDER BY rowid")
-	if err != nil {
-		return c, err
-	}
-	for rows.Next() {
-		var g Gateway
-		if err := rows.Scan(&g.ID, &g.SSHProfileID, &g.UpstreamID, &g.Value); err != nil {
-			rows.Close()
-			return c, err
-		}
-		c.Gateways = append(c.Gateways, g)
-	}
-	if err := closeRows(rows); err != nil {
+	if err := readRows(ctx, tx, &c.Gateways,
+		"SELECT id,coalesce(ssh_profile_id,''),coalesce(upstream_id,''),value FROM gateways ORDER BY rowid",
+		func(row rowScanner) (Gateway, error) {
+			var g Gateway
+			err := row.Scan(&g.ID, &g.SSHProfileID, &g.UpstreamID, &g.Value)
+			return g, err
+		},
+	); err != nil {
 		return c, err
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(default_id,'') FROM gateway_settings WHERE id=1").Scan(&c.DefaultGatewayID); err != nil {
 		return c, err
 	}
-	rows, err = tx.QueryContext(ctx, "SELECT id,name,kind,fingerprint,secret_id,comment,bits,created_at,public_key FROM managed_keys ORDER BY created_at,id")
-	if err != nil {
-		return c, err
-	}
-	for rows.Next() {
-		var k Key
-		if err := rows.Scan(&k.ID, &k.Name, &k.Kind, &k.Fingerprint, &k.SecretID, &k.Comment, &k.Bits, &k.CreatedAt, &k.PublicKey); err != nil {
-			rows.Close()
-			return c, err
-		}
-		c.Keys = append(c.Keys, k)
-	}
-	if err := closeRows(rows); err != nil {
+	if err := readRows(ctx, tx, &c.Keys,
+		"SELECT id,name,kind,fingerprint,secret_id,comment,bits,created_at,public_key FROM managed_keys ORDER BY created_at,id",
+		func(row rowScanner) (Key, error) {
+			var k Key
+			err := row.Scan(
+				&k.ID, &k.Name, &k.Kind, &k.Fingerprint, &k.SecretID, &k.Comment, &k.Bits, &k.CreatedAt, &k.PublicKey,
+			)
+			return k, err
+		},
+	); err != nil {
 		return c, err
 	}
 	var layout []byte
 	err = tx.QueryRowContext(ctx, "SELECT layout FROM workspace WHERE id=1").Scan(&layout)
 	if err == nil {
 		c.Workspace = &Workspace{Layout: layout}
-		rows, err = tx.QueryContext(ctx, "SELECT e.id,coalesce(e.key_id,''),e.value FROM endpoints e JOIN workspace_endpoints w ON w.endpoint_id=e.id")
-		if err != nil {
-			return c, err
-		}
-		for rows.Next() {
-			var e Endpoint
-			if err := rows.Scan(&e.ID, &e.KeyID, &e.Value); err != nil {
-				rows.Close()
-				return c, err
-			}
-			c.Workspace.Endpoints = append(c.Workspace.Endpoints, e)
-		}
-		if err := closeRows(rows); err != nil {
+		if err := readRows(ctx, tx, &c.Workspace.Endpoints,
+			"SELECT e.id,coalesce(e.key_id,''),e.value FROM endpoints e JOIN workspace_endpoints w ON w.endpoint_id=e.id",
+			scanEndpoint,
+		); err != nil {
 			return c, err
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return c, err
 	}
 	return c, tx.Commit()
+}
+
+func scanEndpoint(row rowScanner) (Endpoint, error) {
+	var endpoint Endpoint
+	err := row.Scan(&endpoint.ID, &endpoint.KeyID, &endpoint.Value)
+	return endpoint, err
 }
 
 func closeRows(rows *sql.Rows) error {

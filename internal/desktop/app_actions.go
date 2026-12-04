@@ -64,13 +64,6 @@ func (a *app) syncWindowMaterial() {
 	}
 }
 
-func (a *app) glassRadius(c *ui.Context, radius float32) float32 {
-	if !a.translucencyEnabled(c) {
-		return 0
-	}
-	return radius
-}
-
 func (a *app) positionAnimation(animation ui.Animation) ui.Animation {
 	return uikit.Position(animation, a.prefs.ReduceMotion)
 }

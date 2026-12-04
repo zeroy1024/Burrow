@@ -1,7 +1,7 @@
 package desktop
 
 import (
-	_ "embed"
+	"embed"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -13,64 +13,16 @@ import (
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
-// License texts retain the upstream copyright notices for bundled dependencies and assets.
-//
-//go:embed licenses/mygo.txt
-var mygoLicense string
+//go:embed licenses/*.txt
+var bundledLicenses embed.FS
 
-//go:embed licenses/ghostty.txt
-var ghosttyLicense string
-
-//go:embed licenses/sftp.txt
-var sftpLicense string
-
-//go:embed licenses/go.txt
-var goLicense string
-
-//go:embed licenses/sqlite.txt
-var sqliteLicense string
-
-//go:embed licenses/purego.txt
-var puregoLicense string
-
-//go:embed licenses/go-text.txt
-var goTextLicense string
-
-//go:embed licenses/x-crypto.txt
-var cryptoLicense string
-
-//go:embed licenses/age.txt
-var ageLicense string
-
-//go:embed licenses/go-winio.txt
-var winioLicense string
-
-//go:embed licenses/mcp.txt
-var mcpLicense string
-
-//go:embed licenses/x-image.txt
-var imageLicense string
-
-//go:embed licenses/x-net.txt
-var netLicense string
-
-//go:embed licenses/x-text.txt
-var textLicense string
-
-//go:embed licenses/jetbrains-mono.txt
-var jetbrainsLicense string
-
-//go:embed licenses/mvdan-sh.txt
-var shLicense string
-
-//go:embed licenses/simple-icons.txt
-var simpleIconsLicense string
-
-//go:embed licenses/radix-colors.txt
-var radixColorsLicense string
-
-//go:embed licenses/wireguard.txt
-var wireguardLicense string
+func bundledLicense(file string) string {
+	data, err := bundledLicenses.ReadFile("licenses/" + file + ".txt")
+	if err != nil {
+		panic(err)
+	}
+	return string(data)
+}
 
 var burrowIcon = func() *ui.Bitmap {
 	bitmap, err := ui.DecodeBitmap(assets.IconPNG)
@@ -80,30 +32,31 @@ var burrowIcon = func() *ui.Bitmap {
 	return bitmap
 }()
 
-func dependencyNotices() []struct{ name, license, text string } {
-	return []struct{ name, license, text string }{
-		{"MyGo", "MIT", mygoLicense},
-		{"WireGuard / gVisor netstack", "MIT / Apache-2.0", wireguardLicense},
-		{locales.MessageGhosttyVtAndNativeDependencies(), "MIT / Apache-2.0 / BSD-3-Clause / Unicode-3.0", ghosttyLicense},
-		{locales.MessagePkgSftpAndKrFs(), "BSD-2-Clause / BSD-3-Clause", sftpLicense},
-		{locales.MessageGoStandardLibraryGolangOrgXSys(), "BSD-3-Clause", goLicense},
-		{locales.MessageModerncSqliteAndRuntimeDependencies(), "BSD / MIT", sqliteLicense},
-		{locales.MessageMcpGoSdkAndRuntimeDependencies(), "Apache-2.0 / MIT / BSD-3-Clause", mcpLicense},
-		{"Lucide Icons " + uikit.LucideVersion, "ISC / MIT", uikit.LucideLicense},
-		{"Radix Colors 3.0.0", "MIT", radixColorsLicense},
-		{locales.MessageSimpleIconsOperatingSystemLogos(), "CC0-1.0", simpleIconsLicense},
-		{"age", "BSD-3-Clause", ageLicense},
-		{"golang.org/x/crypto / x/mod / filippo.io/hpke", "BSD-3-Clause", cryptoLicense},
-		{"go-winio", "MIT", winioLicense},
-		{"PureGo", "Apache-2.0", puregoLicense},
-		{"go-text/typesetting", "Unlicense / BSD-3-Clause", goTextLicense},
-		{"golang.org/x/image", "BSD-3-Clause", imageLicense},
-		{"golang.org/x/net", "BSD-3-Clause", netLicense},
-		{"golang.org/x/text", "BSD-3-Clause", textLicense},
-		{"mvdan.cc/sh", "BSD-3-Clause", shLicense},
-		{"Catppuccin / Dracula / Nord", "MIT", termtheme.Licenses},
-		{"JetBrains Mono", "SIL Open Font License 1.1", jetbrainsLicense},
-	}
+var dependencyNotices = []struct {
+	name          locales.Text
+	license, text string
+}{
+	{locales.Raw("MyGo"), "MIT", bundledLicense("mygo")},
+	{locales.Raw("WireGuard / gVisor netstack"), "MIT / Apache-2.0", bundledLicense("wireguard")},
+	{locales.Deferred(locales.MessageGhosttyVtAndNativeDependencies), "MIT / Apache-2.0 / BSD-3-Clause / Unicode-3.0", bundledLicense("ghostty")},
+	{locales.Deferred(locales.MessagePkgSftpAndKrFs), "BSD-2-Clause / BSD-3-Clause", bundledLicense("sftp")},
+	{locales.Deferred(locales.MessageGoStandardLibraryGolangOrgXSys), "BSD-3-Clause", bundledLicense("go")},
+	{locales.Deferred(locales.MessageModerncSqliteAndRuntimeDependencies), "BSD / MIT", bundledLicense("sqlite")},
+	{locales.Deferred(locales.MessageMcpGoSdkAndRuntimeDependencies), "Apache-2.0 / MIT / BSD-3-Clause", bundledLicense("mcp")},
+	{locales.Raw("Lucide Icons " + uikit.LucideVersion), "ISC / MIT", uikit.LucideLicense},
+	{locales.Raw("Radix Colors 3.0.0"), "MIT", bundledLicense("radix-colors")},
+	{locales.Deferred(locales.MessageSimpleIconsOperatingSystemLogos), "CC0-1.0", bundledLicense("simple-icons")},
+	{locales.Raw("age"), "BSD-3-Clause", bundledLicense("age")},
+	{locales.Raw("golang.org/x/crypto / x/mod / filippo.io/hpke"), "BSD-3-Clause", bundledLicense("x-crypto")},
+	{locales.Raw("go-winio"), "MIT", bundledLicense("go-winio")},
+	{locales.Raw("PureGo"), "Apache-2.0", bundledLicense("purego")},
+	{locales.Raw("go-text/typesetting"), "Unlicense / BSD-3-Clause", bundledLicense("go-text")},
+	{locales.Raw("golang.org/x/image"), "BSD-3-Clause", bundledLicense("x-image")},
+	{locales.Raw("golang.org/x/net"), "BSD-3-Clause", bundledLicense("x-net")},
+	{locales.Raw("golang.org/x/text"), "BSD-3-Clause", bundledLicense("x-text")},
+	{locales.Raw("mvdan.cc/sh"), "BSD-3-Clause", bundledLicense("mvdan-sh")},
+	{locales.Raw("Catppuccin / Dracula / Nord"), "MIT", termtheme.Licenses},
+	{locales.Raw("JetBrains Mono"), "SIL Open Font License 1.1", bundledLicense("jetbrains-mono")},
 }
 
 func (a *app) aboutSettings(c *ui.Context) {
@@ -151,9 +104,10 @@ func (a *app) aboutSettings(c *ui.Context) {
 		}},
 	})
 	a.updateSettings(c)
-	fields := make([]settingField, 0, len(dependencyNotices()))
-	for index, notice := range dependencyNotices() {
-		fields = append(fields, settingField{index, notice.name, notice.license, "", func() {
+	fields := make([]settingField, 0, len(dependencyNotices))
+	for index, notice := range dependencyNotices {
+		name := notice.name.String()
+		fields = append(fields, settingField{index, name, notice.license, "", func() {
 			anchor := uikit.Button(
 				c,
 				locales.MessageView(),
@@ -163,10 +117,10 @@ func (a *app) aboutSettings(c *ui.Context) {
 			var viewer ui.Element
 			var scroll *ui.ScrollState
 			panel := uikit.Popover(c, anchor, &open, uikit.PopoverProps{
-				Width: t.C.Settings.ContentMax * 3 / 4, Label: notice.name + " · " + notice.license,
+				Width: t.C.Settings.ContentMax * 3 / 4, Label: name + " · " + notice.license,
 				Motion: uikit.MotionOverride(a.reduceMotion(c)),
 			}, func() {
-				uikit.Text(c, notice.name+" · "+notice.license, uikit.TextProps{Style: uikit.TextBodyStrong}).FontWeight(t.Font.Weight.Semibold)
+				uikit.Text(c, name+" · "+notice.license, uikit.TextProps{Style: uikit.TextBodyStrong}).FontWeight(t.Font.Weight.Semibold)
 				viewer = ui.Scroll(c).FillWidth().MaxHeight(t.C.Settings.ContentMax / 3)
 				scroll = ui.Local(viewer, "uikit.license.scroll", func() ui.ScrollState { return ui.ScrollState{} })
 				viewer.TrackScroll(scroll).Children(func() {

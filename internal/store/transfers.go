@@ -44,85 +44,56 @@ func (s *Store) ReadTransfers(ctx context.Context) (Transfers, error) {
 	if err != nil {
 		return q, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,policy FROM transfer_batches ORDER BY id")
-	if err != nil {
-		return q, err
-	}
-	for rows.Next() {
-		var b TransferBatch
-		if err := rows.Scan(&b.ID, &b.Policy); err != nil {
-			rows.Close()
-			return q, err
-		}
-		q.Batches = append(q.Batches, b)
-	}
-	if err := closeRows(rows); err != nil {
+	if err := readRows(ctx, tx, &q.Batches,
+		"SELECT id,policy FROM transfer_batches ORDER BY id",
+		func(row rowScanner) (TransferBatch, error) {
+			var b TransferBatch
+			err := row.Scan(&b.ID, &b.Policy)
+			return b, err
+		},
+	); err != nil {
 		return q, err
 	}
 	for _, target := range []struct {
 		table  string
 		values *[]TransferValue
 	}{{"transfer_sessions", &q.Sessions}, {"transfer_connections", &q.Connections}} {
-		rows, err := tx.QueryContext(ctx, "SELECT id,value FROM "+target.table+" ORDER BY id")
-		if err != nil {
-			return q, err
-		}
-		for rows.Next() {
-			var v TransferValue
-			if err := rows.Scan(&v.ID, &v.Value); err != nil {
-				rows.Close()
-				return q, err
-			}
-			*target.values = append(*target.values, v)
-		}
-		if err := closeRows(rows); err != nil {
+		if err := readRows(ctx, tx, target.values,
+			"SELECT id,value FROM "+target.table+" ORDER BY id",
+			func(row rowScanner) (TransferValue, error) {
+				var v TransferValue
+				err := row.Scan(&v.ID, &v.Value)
+				return v, err
+			},
+		); err != nil {
 			return q, err
 		}
 	}
-	rows, err = tx.QueryContext(ctx, "SELECT id,batch_id,session_id,value FROM transfer_tasks ORDER BY id")
-	if err != nil {
+	if err := readRows(ctx, tx, &q.Tasks,
+		"SELECT id,batch_id,session_id,value FROM transfer_tasks ORDER BY id",
+		func(row rowScanner) (TransferTask, error) {
+			var t TransferTask
+			err := row.Scan(&t.ID, &t.BatchID, &t.SessionID, &t.Value)
+			return t, err
+		},
+	); err != nil {
 		return q, err
 	}
-	for rows.Next() {
-		var t TransferTask
-		if err := rows.Scan(&t.ID, &t.BatchID, &t.SessionID, &t.Value); err != nil {
-			rows.Close()
-			return q, err
-		}
-		q.Tasks = append(q.Tasks, t)
-	}
-	if err := closeRows(rows); err != nil {
-		return q, err
-	}
-	rows, err = tx.QueryContext(ctx, "SELECT e.id,coalesce(e.key_id,''),e.value FROM endpoints e JOIN transfer_endpoints t ON t.endpoint_id=e.id")
-	if err != nil {
-		return q, err
-	}
-	for rows.Next() {
-		var e Endpoint
-		if err := rows.Scan(&e.ID, &e.KeyID, &e.Value); err != nil {
-			rows.Close()
-			return q, err
-		}
-		q.Endpoints = append(q.Endpoints, e)
-	}
-	if err := closeRows(rows); err != nil {
+	if err := readRows(ctx, tx, &q.Endpoints,
+		"SELECT e.id,coalesce(e.key_id,''),e.value FROM endpoints e JOIN transfer_endpoints t ON t.endpoint_id=e.id",
+		scanEndpoint,
+	); err != nil {
 		return q, err
 	}
 	if s.transferCheckpoints {
-		rows, err := tx.QueryContext(ctx, "SELECT task_id,source,value FROM transfer_checkpoints ORDER BY task_id, source")
-		if err != nil {
-			return q, err
-		}
-		for rows.Next() {
-			var checkpoint TransferCheckpoint
-			if err := rows.Scan(&checkpoint.TaskID, &checkpoint.Source, &checkpoint.Value); err != nil {
-				rows.Close()
-				return q, err
-			}
-			q.Checkpoints = append(q.Checkpoints, checkpoint)
-		}
-		if err := closeRows(rows); err != nil {
+		if err := readRows(ctx, tx, &q.Checkpoints,
+			"SELECT task_id,source,value FROM transfer_checkpoints ORDER BY task_id, source",
+			func(row rowScanner) (TransferCheckpoint, error) {
+				var checkpoint TransferCheckpoint
+				err := row.Scan(&checkpoint.TaskID, &checkpoint.Source, &checkpoint.Value)
+				return checkpoint, err
+			},
+		); err != nil {
 			return q, err
 		}
 	}

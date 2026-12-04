@@ -163,7 +163,7 @@ func (a *app) mcpPolicyModal(c *ui.Context) {
 		)
 	})
 	if (saveRequested || dialog.Submit) && !ruleInvalid {
-		a.saveMCPPolicyDraft()
+		a.saveMCPBackendPolicy()
 	}
 }
 
@@ -402,10 +402,6 @@ func (a *app) mcpPolicyFields(c *ui.Context) {
 	}
 }
 
-func (a *app) saveMCPPolicyDraft() {
-	a.saveMCPBackendPolicy()
-}
-
 func (a *app) currentMCPAudit() *mcpAuditItem {
 	if a.mcp.detail != nil && a.mcp.detail.ID == a.mcp.selectedAuditID {
 		return a.mcp.detail
@@ -427,6 +423,14 @@ func (a *app) mcpAuditDrawer(c *ui.Context) {
 		return
 	}
 	t := theme.Current()
+	snapshotHeader := func(title, detail string) {
+		uikit.Divider(c, uikit.DividerProps{})
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			uikit.Text(c, title, uikit.TextProps{Style: uikit.TextBodyStrong})
+			ui.Spacer(c)
+			uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
+		})
+	}
 	panel := uikit.SidePanel(c, uikit.SidePanelProps{
 		Title:           locales.MessageOperationDetails(),
 		Width:           a.mcp.auditDrawerWidth,
@@ -489,16 +493,10 @@ func (a *app) mcpAuditDrawer(c *ui.Context) {
 
 			// 2. 目标快照
 			if item.ConnectionID != "" {
-				uikit.Divider(c, uikit.DividerProps{})
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					uikit.Text(c, locales.MessageTargetSnapshot(), uikit.TextProps{Style: uikit.TextBodyStrong})
-					ui.Spacer(c)
-					uikit.Text(
-						c,
-						locales.MessageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord(),
-						uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary},
-					)
-				})
+				snapshotHeader(
+					locales.MessageTargetSnapshot(),
+					locales.MessageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord(),
+				)
 				uikit.KeyValueGrid(c, 2, []uikit.KV{
 					{Key: locales.MessageHost(), Value: item.ConnHost + " (" + item.ConnName + ")", ValueMono: true},
 					{Key: locales.MessagePort(), Value: item.ConnPort, ValueMono: true},
@@ -524,9 +522,7 @@ func (a *app) mcpAuditDrawer(c *ui.Context) {
 						uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneWarning},
 					)
 				})
-				if uikit.CodeBlock(c.Key("command-source"), locales.MessageOriginalCommand(), item.CommandText).Copy {
-					mygo.Clipboard.WriteText(item.CommandText)
-				}
+				mcpCopyableCode(c.Key("command-source"), locales.MessageOriginalCommand(), item.CommandText)
 				uikit.KeyValue(c, []uikit.KV{
 					{Key: locales.MessageExitCode(), Value: item.ExitCodeText, ValueMono: true},
 					{Key: locales.MessageOutputAndStatus(), Value: item.OutputStatus},
@@ -569,9 +565,7 @@ func (a *app) mcpAuditDrawer(c *ui.Context) {
 						uikit.BannerProps{Tone: uikit.ToneNeutral},
 					)
 				}
-				if uikit.CodeBlock(c.Key("audit-request"), locales.MessageRequestData(), item.RequestJSON).Copy {
-					mygo.Clipboard.WriteText(item.RequestJSON)
-				}
+				mcpCopyableCode(c.Key("audit-request"), locales.MessageRequestData(), item.RequestJSON)
 				if item.IsCommand && item.ResponseSaved && !item.ResponseTruncated {
 					ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
 						uikit.Segmented(c, &a.mcp.auditResponseTab, uikit.SegmentItems(
@@ -596,29 +590,19 @@ func (a *app) mcpAuditDrawer(c *ui.Context) {
 						uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary},
 					)
 				} else if item.IsCommand && item.ResponseSaved && !item.ResponseTruncated && a.mcp.auditResponseTab == 0 {
-					if uikit.CodeBlock(c.Key("audit-stdout"), locales.MessageStandardOutputStdout(), item.Stdout).Copy {
-						mygo.Clipboard.WriteText(item.Stdout)
-					}
-					if uikit.CodeBlock(c.Key("audit-stderr"), locales.MessageStandardErrorStderr(), item.Stderr).Copy {
-						mygo.Clipboard.WriteText(item.Stderr)
-					}
-				} else if uikit.CodeBlock(c.Key("audit-response"), locales.MessageResponseData(), item.ResponseJSON).Copy {
-					mygo.Clipboard.WriteText(item.ResponseJSON)
+					mcpCopyableCode(c.Key("audit-stdout"), locales.MessageStandardOutputStdout(), item.Stdout)
+					mcpCopyableCode(c.Key("audit-stderr"), locales.MessageStandardErrorStderr(), item.Stderr)
+				} else {
+					mcpCopyableCode(c.Key("audit-response"), locales.MessageResponseData(), item.ResponseJSON)
 				}
 			}
 
 			// 4. 命中拦截策略快照卡片
 			if len(item.PolicyHits) > 0 {
-				uikit.Divider(c, uikit.DividerProps{})
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					uikit.Text(c, locales.MessageMatchedInterceptionPolicies(), uikit.TextProps{Style: uikit.TextBodyStrong})
-					ui.Spacer(c)
-					uikit.Text(
-						c,
-						locales.MessageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord(),
-						uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary},
-					)
-				})
+				snapshotHeader(
+					locales.MessageMatchedInterceptionPolicies(),
+					locales.MessageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord(),
+				)
 				for i, hit := range item.PolicyHits {
 					uikit.Inset(c, uikit.InsetProps{Tone: uikit.ToneWarning}).Key(i).FillWidth().Gap(t.Space.N6).Children(func() {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N8).Children(func() {
@@ -658,13 +642,9 @@ func (a *app) mcpAuditDrawer(c *ui.Context) {
 									uikit.TextProps{Style: uikit.TextMono, Tone: uikit.ToneSecondary},
 								)
 							}
-							if uikit.CodeBlock(c.Key("matched"), locales.MessageMatchedFragment(), hit.MatchText).Copy {
-								mygo.Clipboard.WriteText(hit.MatchText)
-							}
+							mcpCopyableCode(c.Key("matched"), locales.MessageMatchedFragment(), hit.MatchText)
 							if hit.MatchContext != "" && hit.MatchContext != hit.MatchText {
-								if uikit.CodeBlock(c.Key("match-context"), locales.MessageContainingText(), hit.MatchContext).Copy {
-									mygo.Clipboard.WriteText(hit.MatchContext)
-								}
+								mcpCopyableCode(c.Key("match-context"), locales.MessageContainingText(), hit.MatchContext)
 							}
 						}
 					})
@@ -987,7 +967,7 @@ func (a *app) mcpKeyModal(c *ui.Context) {
 					saveLabel = locales.MessageSaveKey()
 				}
 				if uikit.Button(c, saveLabel, uikit.ButtonProps{Variant: uikit.ButtonPrimary}).Clicked() {
-					a.submitMCPKeyModal()
+					a.saveMCPBackendKey()
 				}
 			})
 		},
@@ -1192,8 +1172,17 @@ func (a *app) mcpKeyDirsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 	})
 }
 
-func (a *app) submitMCPKeyModal() {
-	a.saveMCPBackendKey()
+func mcpCopyableCode(c *ui.Context, label, value string) {
+	if uikit.CodeBlock(c, label, value).Copy {
+		mygo.Clipboard.WriteText(value)
+	}
+}
+
+func (a *app) mcpCompactModalProps(c *ui.Context, title string) uikit.ModalProps {
+	return uikit.ModalProps{
+		Title: title, Compact: true, Width: theme.Current().C.Mcp.DialogWidth,
+		Motion: uikit.MotionOverride(a.reduceMotion(c)),
+	}
 }
 
 func (a *app) mcpKeyConfirmModal(c *ui.Context) {
@@ -1211,14 +1200,10 @@ func (a *app) mcpKeyConfirmModal(c *ui.Context) {
 		btnLabel = locales.MessageRevokeKey2()
 		variant = uikit.ButtonDanger
 	}
-	uikit.Modal(c.Key("mcp-key-confirm"), &dlg.Open, uikit.ModalProps{
-		Controller: &dlg.modal,
-		Title:      title,
-		Compact:    true,
-		Width:      t.C.Mcp.DialogWidth,
-		Disabled:   a.mcpBusy(),
-		Motion:     uikit.MotionOverride(a.reduceMotion(c)),
-	}, func(parts uikit.ModalParts) {
+	props := a.mcpCompactModalProps(c, title)
+	props.Controller = &dlg.modal
+	props.Disabled = a.mcpBusy()
+	uikit.Modal(c.Key("mcp-key-confirm"), &dlg.Open, props, func(parts uikit.ModalParts) {
 		uikit.Text(
 			c,
 			locales.MessageImmediatelyRejectSubsequentMcpRequestsUsingThisKey(),
@@ -1264,13 +1249,9 @@ func (a *app) mcpPolicyDeleteModal(c *ui.Context) {
 	}
 	t := theme.Current()
 	dlg := &a.mcp.policyDelete
-	uikit.Modal(c.Key("mcp-policy-delete"), &dlg.Open, uikit.ModalProps{
-		Controller: &dlg.modal,
-		Title:      fmt.Sprintf(locales.MessageDeletePolicy(), dlg.Name),
-		Compact:    true,
-		Width:      t.C.Mcp.DialogWidth,
-		Motion:     uikit.MotionOverride(a.reduceMotion(c)),
-	}, func(parts uikit.ModalParts) {
+	props := a.mcpCompactModalProps(c, fmt.Sprintf(locales.MessageDeletePolicy(), dlg.Name))
+	props.Controller = &dlg.modal
+	uikit.Modal(c.Key("mcp-policy-delete"), &dlg.Open, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe(), uikit.TextProps{
 			Style: uikit.TextSmall, Tone: uikit.ToneSecondary,
 		})
@@ -1291,12 +1272,8 @@ func (a *app) mcpListenModal(c *ui.Context) {
 	}
 	t := theme.Current()
 	var host, hostError string
-	uikit.Modal(c.Key("mcp-listen-modal"), &a.mcp.listenModalOpen, uikit.ModalProps{
-		Title:   locales.MessageEditListenerConfiguration(),
-		Compact: true,
-		Width:   t.C.Mcp.DialogWidth,
-		Motion:  uikit.MotionOverride(a.reduceMotion(c)),
-	}, func(parts uikit.ModalParts) {
+	props := a.mcpCompactModalProps(c, locales.MessageEditListenerConfiguration())
+	uikit.Modal(c.Key("mcp-listen-modal"), &a.mcp.listenModalOpen, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.MessageOnlyLocalListeningIsSupportedSavingAlsoUpdatesTheClientConfiguration(), uikit.TextProps{
 			Style: uikit.TextFootnote, Tone: uikit.ToneSecondary,
 		})
@@ -1352,12 +1329,8 @@ func (a *app) mcpRetentionModal(c *ui.Context) {
 		return
 	}
 	t := theme.Current()
-	uikit.Modal(c.Key("mcp-retention-modal"), &a.mcp.retentionOpen, uikit.ModalProps{
-		Title:   locales.MessageAuditRetention(),
-		Compact: true,
-		Width:   t.C.Mcp.DialogWidth,
-		Motion:  uikit.MotionOverride(a.reduceMotion(c)),
-	}, func(parts uikit.ModalParts) {
+	props := a.mcpCompactModalProps(c, locales.MessageAuditRetention())
+	uikit.Modal(c.Key("mcp-retention-modal"), &a.mcp.retentionOpen, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.MessageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates(), uikit.TextProps{
 			Style: uikit.TextFootnote, Tone: uikit.ToneSecondary,
 		})
@@ -1391,18 +1364,12 @@ func (a *app) mcpClientConfigModal(c *ui.Context) {
 	}
 	t := theme.Current()
 	cfg := a.mcpClientConfigJSON()
-	uikit.Modal(c.Key("mcp-client-cfg-modal"), &a.mcp.configModalOpen, uikit.ModalProps{
-		Title:   locales.MessageClientConfiguration(),
-		Compact: true,
-		Width:   t.C.Mcp.DialogWidth,
-		Motion:  uikit.MotionOverride(a.reduceMotion(c)),
-	}, func(parts uikit.ModalParts) {
+	props := a.mcpCompactModalProps(c, locales.MessageClientConfiguration())
+	uikit.Modal(c.Key("mcp-client-cfg-modal"), &a.mcp.configModalOpen, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.MessageConfigurationCopiedReplaceYourSecretKeyWithYourSavedKey(), uikit.TextProps{
 			Style: uikit.TextFootnote, Tone: uikit.ToneSecondary,
 		})
-		if uikit.CodeBlock(c.Key("client-config"), locales.MessageConfigurationContent(), cfg).Copy {
-			mygo.Clipboard.WriteText(cfg)
-		}
+		mcpCopyableCode(c.Key("client-config"), locales.MessageConfigurationContent(), cfg)
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Space.N8).Children(func() {
 			if uikit.Button(c, locales.MessageDone2(), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).Clicked() {
 				parts.Close()

@@ -54,6 +54,22 @@ type preferenceSaveState struct {
 	dirtyAt time.Time
 }
 
+func (s *preferenceSaveState) ready(c *ui.Context) bool {
+	if !s.dirty {
+		return false
+	}
+	now := c.Now()
+	if s.dirtyAt.IsZero() {
+		s.dirtyAt = now
+	}
+	if remaining := 300*time.Millisecond - now.Sub(s.dirtyAt); remaining > 0 {
+		c.After(remaining)
+		return false
+	}
+	s.dirty = false
+	return true
+}
+
 type settingsState struct {
 	open          bool
 	returnSection section
@@ -206,26 +222,16 @@ func (a *app) validateAppPreferences() error {
 
 func (a *app) preferencesChanged() {
 	a.syncWindowMaterial()
-	a.prefsSave.dirty = true
-	a.prefsSave.dirtyAt = time.Time{}
+	a.prefsSave = preferenceSaveState{dirty: true}
 	if a.window != nil {
 		a.window.Invalidate()
 	}
 }
 
 func (a *app) tickPreferences(c *ui.Context) {
-	if !a.prefsSave.dirty {
+	if !a.prefsSave.ready(c) {
 		return
 	}
-	if a.prefsSave.dirtyAt.IsZero() {
-		a.prefsSave.dirtyAt = c.Now()
-	}
-	remaining := 300*time.Millisecond - c.Now().Sub(a.prefsSave.dirtyAt)
-	if remaining > 0 {
-		c.After(remaining)
-		return
-	}
-	a.prefsSave.dirty = false
 	data, err := a.preferencesData()
 	if err != nil {
 		a.persistenceNotice(locales.MessageUnableToSaveSettings, err)

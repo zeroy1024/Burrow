@@ -36,6 +36,27 @@ type Store struct {
 	transferCheckpoints bool
 }
 
+type rowScanner interface{ Scan(...any) error }
+
+// readRows keeps rows already read if a later scan or iteration fails.
+func readRows[T any](
+	ctx context.Context, tx *sql.Tx, values *[]T, query string, scan func(rowScanner) (T, error), args ...any,
+) error {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		value, err := scan(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		*values = append(*values, value)
+	}
+	return closeRows(rows)
+}
+
 const (
 	applicationID = 0x42525731 // BRW1
 	schemaVersion = 6

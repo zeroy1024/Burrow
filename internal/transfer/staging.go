@@ -33,11 +33,9 @@ func prepareStaging(ctx context.Context, target fileclient.Client, job *Job, nod
 		case errors.Is(err, fileclient.ErrStageAbsent):
 			dir, part := node.StageDirectory, node.Temporary
 			if part != "" {
-				delete(job.Temporary, part)
-				clearTransferTemporary(node, part)
+				job.forgetTemporary(node, part)
 			}
-			delete(job.Temporary, dir)
-			clearTransferTemporary(node, dir)
+			job.forgetTemporary(node, dir)
 		case errors.Is(err, fileclient.ErrPendingStageFile):
 			if err := target.Remove(ctx, Join(true, node.StageDirectory, "content"), false); err != nil {
 				return nil, err
@@ -76,8 +74,7 @@ func prepareStaging(ctx context.Context, target fileclient.Client, job *Job, nod
 			if !errors.Is(err, fileclient.ErrStageAbsent) {
 				return nil, err
 			}
-			delete(job.Temporary, node.Temporary)
-			clearTransferTemporary(node, node.Temporary)
+			job.forgetTemporary(node, node.Temporary)
 		}
 	}
 	if node.Temporary != "" {

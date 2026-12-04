@@ -110,11 +110,9 @@ func mcpParseDate(value string) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, value)
 }
 
-type mcpScanner interface{ Scan(...any) error }
-
 const mcpKeyColumns = "id,name,prefix,state,digest,created_at,last_used_at,grants,upload_dirs,download_dirs"
 
-func scanMCPKey(row mcpScanner) (MCPKey, error) {
+func scanMCPKey(row rowScanner) (MCPKey, error) {
 	var key MCPKey
 	var created, used string
 	var grants, upload, download []byte
@@ -471,7 +469,7 @@ func (s *Store) MCPOperation(ctx context.Context, id string) (MCPOperation, erro
 	return scanMCPOperation(s.db.QueryRowContext(ctx, "SELECT "+mcpOperationColumns+" FROM mcp_operations WHERE id=?", id))
 }
 
-func scanMCPOperation(row mcpScanner) (MCPOperation, error) {
+func scanMCPOperation(row rowScanner) (MCPOperation, error) {
 	var op MCPOperation
 	var started, finished string
 	var target, request, result, hits, timeline []byte
@@ -560,20 +558,11 @@ func (s *Store) MCPOperations(ctx context.Context, filter MCPOperationFilter) ([
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM mcp_operations WHERE "+condition, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+mcpOperationColumns+" FROM mcp_operations WHERE "+condition+" ORDER BY started_at DESC,id DESC LIMIT ? OFFSET ?", append(args, limit, filter.Offset)...)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
 	ops := []MCPOperation{}
-	for rows.Next() {
-		op, err := scanMCPOperation(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		ops = append(ops, op)
-	}
-	if err := closeRows(rows); err != nil {
+	if err := readRows(ctx, tx, &ops,
+		"SELECT "+mcpOperationColumns+" FROM mcp_operations WHERE "+condition+" ORDER BY started_at DESC,id DESC LIMIT ? OFFSET ?",
+		scanMCPOperation, append(args, limit, filter.Offset)...,
+	); err != nil {
 		return nil, 0, err
 	}
 	return ops, total, tx.Commit()
@@ -609,7 +598,7 @@ func (s *Store) MCPAddFiles(ctx context.Context, events []MCPFileEvent) error {
 
 const mcpFileColumns = "id,operation_id,path,side,action,status,error,bytes,at"
 
-func scanMCPFile(row mcpScanner) (MCPFileEvent, error) {
+func scanMCPFile(row rowScanner) (MCPFileEvent, error) {
 	var file MCPFileEvent
 	var at string
 	if err := row.Scan(&file.ID, &file.OperationID, &file.Path, &file.Side, &file.Action, &file.Status, &file.Error, &file.Bytes, &at); err != nil {
@@ -674,20 +663,11 @@ func (s *Store) MCPFileSummary(ctx context.Context, operationID string, limit, o
 	if err := closeRows(rows); err != nil {
 		return nil, 0, nil, err
 	}
-	rows, err = tx.QueryContext(ctx, latest+"SELECT "+mcpFileColumns+" FROM latest ORDER BY side,path LIMIT ? OFFSET ?", operationID, limit, offset)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	defer rows.Close()
 	files := []MCPFileEvent{}
-	for rows.Next() {
-		file, err := scanMCPFile(rows)
-		if err != nil {
-			return nil, 0, nil, err
-		}
-		files = append(files, file)
-	}
-	if err := closeRows(rows); err != nil {
+	if err := readRows(ctx, tx, &files,
+		latest+"SELECT "+mcpFileColumns+" FROM latest ORDER BY side,path LIMIT ? OFFSET ?",
+		scanMCPFile, operationID, limit, offset,
+	); err != nil {
 		return nil, 0, nil, err
 	}
 	return files, total, counts, tx.Commit()
@@ -695,7 +675,7 @@ func (s *Store) MCPFileSummary(ctx context.Context, operationID string, limit, o
 
 const mcpTaskColumns = "id,operation_id,key_id,connection_id,state,error,done,total,created_at,updated_at"
 
-func scanMCPTask(row mcpScanner) (MCPTask, error) {
+func scanMCPTask(row rowScanner) (MCPTask, error) {
 	var task MCPTask
 	var created, updated string
 	err := row.Scan(&task.ID, &task.OperationID, &task.KeyID, &task.ConnectionID, &task.State, &task.Error, &task.Done, &task.Total, &created, &updated)
@@ -751,20 +731,11 @@ func (s *Store) MCPTasksPage(ctx context.Context, keyID, state string, limit, of
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM mcp_tasks WHERE "+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+mcpTaskColumns+" FROM mcp_tasks WHERE "+where+" ORDER BY id DESC LIMIT ? OFFSET ?", append(args, limit, offset)...)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
 	tasks := []MCPTask{}
-	for rows.Next() {
-		task, err := scanMCPTask(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		tasks = append(tasks, task)
-	}
-	if err := closeRows(rows); err != nil {
+	if err := readRows(ctx, tx, &tasks,
+		"SELECT "+mcpTaskColumns+" FROM mcp_tasks WHERE "+where+" ORDER BY id DESC LIMIT ? OFFSET ?",
+		scanMCPTask, append(args, limit, offset)...,
+	); err != nil {
 		return nil, 0, err
 	}
 	return tasks, total, tx.Commit()
