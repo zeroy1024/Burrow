@@ -122,7 +122,13 @@ func (a *app) startupSplashOverlay(c *ui.Context) {
 			shield.Children(func() { a.drawStartupSplash(c) })
 		}
 	})
-	c.AnimationFrame()
+	if !s.behindWorkspace() || c.Now().Sub(s.opening) < uikit.StartupSplashVeilEnd {
+		c.AnimationFrame()
+		return
+	}
+	// The moving workspace layers request their own frames. Wake again to
+	// remove the input shield at the existing handoff deadline.
+	c.After(min(splashOpeningTime-c.Now().Sub(s.opening), splashDeadline-c.Now().Sub(s.started)))
 }
 
 func (s *startupSplash) pose(c *ui.Context, part ui.Element, order splashPart) {

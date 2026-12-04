@@ -2,6 +2,7 @@ package uikit
 
 import (
 	"math"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -32,6 +33,9 @@ const (
 	splashArtHeight      = 446
 	splashBackdropSize   = 128
 )
+
+// StartupSplashVeilEnd is when the artwork no longer contributes to the handoff.
+const StartupSplashVeilEnd = splashVeilFadeAt + splashVeilFadeTime
 
 var (
 	splashBackdrop = splashSVG("backdrop")
@@ -81,6 +85,11 @@ func DrawStartupSplash(c *ui.Context, frame StartupSplashFrame) {
 		return
 	}
 	layer := ui.Box(c).Key("splash-scene").Absolute().Fill().PassThrough().Opacity(opacity)
+	if morph == 1 && frame.Window.A == 255 {
+		// The opaque window fill covers the backdrop, and the rim has faded out.
+		layer.Background(frame.Window)
+		return
+	}
 	artScale := height * splashRabbitRatio / splashArtHeight
 	hole, peek := float32(1), float32(1)
 	if !frame.Reduced {
@@ -99,6 +108,15 @@ func DrawStartupSplash(c *ui.Context, frame StartupSplashFrame) {
 	windowRadius := theme.Current().Radius.Window
 	radius := ui.Point{X: splashMix(size.X/2, windowRadius, morph), Y: splashMix(size.Y/2, windowRadius, morph)}
 	rim := (1 - morph) * min(1, hole)
+	if runtime.GOOS == "darwin" && !frame.Reduced {
+		accelerated := ui.Local(layer, "splash-accelerated", func() bool { return false })
+		layer.DrawOver(func(p *ui.Painter, _ ui.Rect) { *accelerated = p.Accelerated() })
+		// Use the direct pass once the narrow, high-contrast rim has mostly faded.
+		if *accelerated && morph >= .75 && morph < 1 && frame.Age >= splashDuckAt+splashDuckTime {
+			drawSplashHandoff(layer.Opacity(1), holeRect, radius, artScale, rim, morph, opacity, frame.Window)
+			return
+		}
+	}
 	layer.Children(func() {
 		// MyGo caches SVGs at their layout size. Stretch the small, smooth gradient
 		// at paint time so a cold start doesn't rasterize a window-sized texture.
