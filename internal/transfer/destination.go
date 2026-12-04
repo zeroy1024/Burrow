@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
@@ -132,7 +133,40 @@ func sameTransferEntry(left, right fileclient.Entry) bool {
 }
 
 func SafeName(name string) bool {
-	return localfs.ValidName(name)
+	return utf8.ValidString(name) && localfs.ValidName(name)
+}
+
+func ValidPaths(source, target string) bool {
+	return source != "" && target != "" && utf8.ValidString(source) && utf8.ValidString(target) &&
+		!strings.ContainsRune(source, '\x00') && !strings.ContainsRune(target, '\x00')
+}
+
+func (run *Run) rememberLocalDestination(name string) {
+	if run.localCompleted != nil {
+		key := localPathKey(name)
+		run.localCompleted[key] = append(run.localCompleted[key], name)
+	}
+}
+
+func (run *Run) checkLocalDestination(ctx context.Context, target fileclient.Client, name string) error {
+	if run.localCompleted == nil {
+		return nil
+	}
+	identity, canCompare := target.(fileclient.FileIdentity)
+	for _, finished := range run.localCompleted[localPathKey(name)] {
+		same := finished == name
+		if !same && canCompare {
+			var err error
+			same, err = identity.SameFile(ctx, name, finished)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		if same {
+			return locales.Errorf(locales.MessageTransferDestinationAlreadyUsed, name)
+		}
+	}
+	return nil
 }
 
 func Join(remote bool, parent, name string) string {

@@ -413,10 +413,14 @@ func Run() (runErr error) {
 					a.showMainWindow()
 					return
 				}
+				mcpWasRunning := a.mcpBackend != nil && a.mcpBackend.service.Accepting()
 				a.stopMCPForQuit(func(err error) {
 					if err != nil {
 						a.quitPending = false
 						a.discardRequestedMigration()
+						if mcpWasRunning {
+							a.startMCPBackend()
+						}
 						a.persistenceNotice(locales.MessageUnableToStopTheMcpService, err)
 						a.showMainWindow()
 						return
@@ -425,6 +429,9 @@ func Run() (runErr error) {
 						a.quitPending = false
 						if err != nil {
 							a.discardRequestedMigration()
+							if mcpWasRunning {
+								a.startMCPBackend()
+							}
 							a.persistenceNotice(locales.MessageUnableToSaveTransferHistory, err)
 							a.showMainWindow()
 							return
@@ -433,7 +440,9 @@ func Run() (runErr error) {
 							if err := migration.Schedule(a.dataDirectory, a.migrationStage); err != nil {
 								a.resetQuitAttempt()
 								a.discardRequestedMigration()
-								a.startMCPBackend()
+								if mcpWasRunning {
+									a.startMCPBackend()
+								}
 								a.persistenceNotice(locales.MigrationScheduleFailed, err)
 								a.showMainWindow()
 								return

@@ -4,6 +4,12 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+- Resuming a transfer checks the source prefix before reusing partial data. Transfer recovery keeps consistent records after interrupted cleanup and works more efficiently with large folders. Downloads detect destination names that refer to the same file, and transfers reject paths that cannot be saved and restored accurately.
+- Active FTP handles cancelled and timed-out data connections. FTP downloads can resolve missing file sizes and preserve the requested filename when the server recognizes an equivalent spelling.
+- Recovered MCP transfers apply current file policies and audit each item. Cancelled requests no longer stop the whole service, and a failed listener change or interrupted app quit preserves the previous listener. MCP text reads support large byte offsets and report when the next character does not fit.
+- WireGuard tries the other addresses of a configured hostname if the first address cannot establish a handshake.
+- SSH panes keep colors readable during reverse video and focus changes. Scrollback mouse input stays local, input methods follow the cursor after resizing, reduced motion disables live-output sliding, and a failed reattach keeps the previous terminal history.
+- Server Status shows connection names and known operating systems. Settings search finds the Radix Colors license, navigation icons remain readable during appearance changes, and AI records preserve split UTF-8 characters and return to their retention limit.
 - Light workspaces have white content cards on a cooler gray surface. Dark cards and groups are lighter. Switching pages crossfades the gray highlight between the two navigation icons in place. Status badges, charts and transfer progress use more distinct accent colors.
 - Form fields use a quieter border at rest. Clicking into a text field or opening a selector highlights the active control, and Increase Contrast keeps stronger outlines.
 - Light and dark themes now use Radix color scales throughout the interface. Destructive confirmations such as **Clean up records** use white text on red and have distinct hover and pressed states. Neutral controls, selection highlights, status indicators and focus rings follow the same palette.
@@ -28,6 +34,12 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 续传复用暂存数据前校验源文件前缀。暂存清理中断后保留一致的任务记录，大目录传输也减少了反复写入。下载会识别实际指向同一文件的目标名称，无法准确保存和恢复的路径会在传输前报错。
+- 主动 FTP 能处理数据连接取消和超时。FTP 下载可补查缺失的文件大小，服务器接受等价拼写时仍保留请求中的文件名。
+- 重启恢复的 MCP 传输会执行当前文件策略并逐项留存审计。取消单个请求不会停掉整个服务，修改监听失败或退出中断时会保留原监听。MCP 文本读取支持较大的字节偏移，下一个字符放不进长度限制时会明确报错。
+- WireGuard 主机名解析到多个地址时，首地址握手失败会尝试其他地址。
+- SSH 窗格反色或切换焦点时保持文字清晰。回看历史时鼠标操作留在本地，缩放后输入法跟随光标，「减少动态效果」关闭实时输出滑动，重新连接失败会保留原终端历史。
+- 服务器状态显示连接名称及已知的系统名称。设置搜索能找到 Radix Colors 许可证，切换明暗主题时导航图标保持可读，AI 会话保留跨分块的 UTF-8 字符并恢复到记录上限。
 - 浅色工作区改为灰底白卡，深色卡片和分组更明亮。切换主导航时，旧图标的灰色选中底原位淡出，新图标的选中底同时淡入。状态徽章、趋势线和传输进度使用更易区分的强调色。
 - 表单输入框和下拉框的常态边框更轻。点击输入或展开选项时会突出当前控件，系统「增强对比度」仍提供清晰的边界。
 - 明暗主题统一采用 Radix 色阶。「清理记录」等危险操作使用红底白字，悬停与按下各有反馈。普通控件、选中项、状态提示和焦点环也统一使用相应的语义配色。

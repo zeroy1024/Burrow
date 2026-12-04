@@ -116,6 +116,52 @@ func Open(ctx context.Context, config Config, credential Credential) (*Tunnel, e
 	if len(endpoints) == 0 {
 		return nil, locales.NewError(locales.WgInvalidEndpoint)
 	}
+	seen := make(map[netip.Addr]bool, len(endpoints))
+	candidates := make([]string, 0, len(endpoints))
+	for _, resolved := range endpoints {
+		address := resolved.Unmap()
+		if !seen[address] {
+			candidates = append(candidates, net.JoinHostPort(address.String(), port))
+			seen[address] = true
+		}
+	}
+	t, err := openTunnelEndpoints(setup, config, candidates, private, peer, preshared)
+	if err != nil {
+		return nil, locales.Errorf(locales.WgSetup, err)
+	}
+	t.stop = context.AfterFunc(ctx, t.shutdown)
+	return t, nil
+}
+
+func openTunnelEndpoints(setup context.Context, config Config, endpoints []string, private, peer, preshared []byte) (*Tunnel, error) {
+	deadline, _ := setup.Deadline()
+	var failures []error
+	for index, endpoint := range endpoints {
+		if err := setup.Err(); err != nil {
+			failures = append(failures, err)
+			break
+		}
+		t, err := openTunnel(config, private, peer, preshared, endpoint)
+		if err == nil && len(endpoints) > 1 {
+			// Try one device at a time. Concurrent peers with this identity
+			// would compete for the server's roaming endpoint.
+			budget := min(device.RekeyTimeout+2*time.Second, time.Until(deadline)/time.Duration(len(endpoints)-index))
+			attempt, cancel := context.WithTimeout(setup, budget)
+			err = t.Probe(attempt)
+			cancel()
+			if err != nil {
+				t.shutdown()
+			}
+		}
+		if err == nil {
+			return t, nil
+		}
+		failures = append(failures, err)
+	}
+	return nil, errors.Join(failures...)
+}
+
+func openTunnel(config Config, private, peer, preshared []byte, endpoint string) (*Tunnel, error) {
 	addresses := make([]netip.Addr, 0, len(config.Addresses))
 	for _, value := range config.Addresses {
 		prefix, _ := netip.ParsePrefix(value)
@@ -130,13 +176,13 @@ func Open(ctx context.Context, config Config, credential Credential) (*Tunnel, e
 	// tun.CreateTUN, wg-quick, or platform network configuration APIs.
 	tun, network, err := netstack.CreateNetTUN(addresses, dns, config.MTU)
 	if err != nil {
-		return nil, locales.Errorf(locales.WgSetup, err)
+		return nil, err
 	}
 	wg := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
 	var ipc bytes.Buffer
 	fmt.Fprintf(&ipc, "private_key=%s\nlisten_port=%d\nreplace_peers=true\npublic_key=%s\nendpoint=%s\npersistent_keepalive_interval=%d\n",
 		hex.EncodeToString(private), config.ListenPort, hex.EncodeToString(peer),
-		net.JoinHostPort(endpoints[0].Unmap().String(), port), config.Keepalive)
+		endpoint, config.Keepalive)
 	if len(preshared) > 0 {
 		fmt.Fprintf(&ipc, "preshared_key=%s\n", hex.EncodeToString(preshared))
 	}
@@ -151,13 +197,12 @@ func Open(ctx context.Context, config Config, credential Credential) (*Tunnel, e
 	}
 	if err != nil {
 		wg.Close()
-		return nil, locales.Errorf(locales.WgSetup, err)
+		return nil, err
 	}
 	var publicKey device.NoisePublicKey
 	copy(publicKey[:], peer)
 	t := &Tunnel{device: wg, net: network, config: config, peer: wg.LookupPeer(publicKey)}
 	t.settled = sync.NewCond(&t.mu)
-	t.stop = context.AfterFunc(ctx, t.shutdown)
 	return t, nil
 }
 

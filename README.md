@@ -86,9 +86,7 @@ The first run may download native terminal libraries. Development builds use a s
 
 ### Development and packaging
 
-`mise.toml` pins the toolchain. See [development and builds](docs/development.md) for tests, cross-compilation, release signing, and `mise run build`. Full macOS packaging requires the release signing identity; ordinary development can use the source command above.
-
-GitHub Actions checks branches and PRs for sensitive data, licenses, language resources, existing tests, and cross-platform builds. A `v*` tag matching the project version triggers Windows builds for both architectures and macOS ARM64 packaging. Outputs are stored as Actions artifacts; workflows do not automatically create a Release. Existing Gitea workflows are retained.
+See [development and builds](docs/development.md) for local checks, cross-compilation, release signing, and `mise run build`. A version tag starts packaging and prepares a [draft GitHub Release](docs/development.md#github-ci) for a maintainer to publish.
 
 ## Data and connections
 

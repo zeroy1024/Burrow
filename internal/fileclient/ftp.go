@@ -509,12 +509,20 @@ func (c *ftpClient) readDirectory(ctx context.Context, wire string) ([]Entry, er
 					return nil, errors.New("FTP server returned an invalid entry name")
 				}
 			}
-			return entries, nil
-		}
-		if !unsupportedFTPCommand(err) {
+			known, err := c.completeMLSDSizes(wire, entries)
+			if err != nil {
+				return nil, err
+			}
+			if known {
+				return entries, nil
+			}
+			// A missing MLSD size is not evidence of an empty file. LIST supplies
+			// its size and NLST preserves the exact spelling used for operations.
+		} else if !unsupportedFTPCommand(err) {
 			return nil, err
+		} else {
+			c.mlsd = false
 		}
-		c.mlsd = false
 	}
 	entries, err := c.readListing(ctx, "LIST", "-a", false)
 	if err != nil {
@@ -525,6 +533,31 @@ func (c *ftpClient) readDirectory(ctx context.Context, wire string) ([]Entry, er
 		return nil, err
 	}
 	return reconcileFTPNames(entries, names)
+}
+
+func (c *ftpClient) completeMLSDSizes(directory string, entries []Entry) (bool, error) {
+	for i := range entries {
+		entry := &entries[i]
+		if entry.Size >= 0 {
+			continue
+		}
+		name, err := c.wirePath(entry.Name)
+		if err != nil {
+			return false, err
+		}
+		code, message, err := c.command(0, "SIZE %s", path.Join(directory, name))
+		if err != nil {
+			return false, err
+		}
+		if code != 213 {
+			return false, nil
+		}
+		entry.Size, err = parseFTPSize(strings.TrimSpace(message))
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (c *ftpClient) readListing(ctx context.Context, verb, argument string, machine bool) ([]Entry, error) {
@@ -833,14 +866,15 @@ func (c *ftpClient) openData(ctx context.Context, verb, argument string, offset 
 	}
 	if listener != nil {
 		for {
-			raw, err = listener.AcceptTCP()
+			accepted, err := listener.AcceptTCP()
 			if err != nil {
 				return failed(err)
 			}
-			if raw.RemoteAddr().(*net.TCPAddr).IP.Equal(c.peer) {
+			if accepted.RemoteAddr().(*net.TCPAddr).IP.Equal(c.peer) {
+				raw = accepted
 				break
 			}
-			raw.Close()
+			accepted.Close()
 		}
 		if err := c.addSocket(raw); err != nil {
 			return failed(err)

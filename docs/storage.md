@@ -4,7 +4,7 @@
 
 ## Default data locations
 
-Structured business data lives in `burrow.db`, using SQLite schema v5. Existing v1/v2/v3 databases receive a consistent pre-upgrade backup, then schema upgrades and one-time credential migration. Before upgrading v4, a `.before-gateways-<timestamp>.bak` is created; one transaction converts legacy jump settings, workspace/transfer snapshots, and hash references while retaining business data. App data directories are:
+Structured business data lives in `burrow.db`, using SQLite schema v6. Existing v1/v2/v3 databases receive a consistent pre-upgrade backup, then schema upgrades and one-time credential migration. Before upgrading v4, a `.before-gateways-<timestamp>.bak` is created; one transaction converts legacy jump settings, workspace/transfer snapshots, and hash references while retaining business data. Schema v6 adds per-item transfer checkpoints and can import v5 backups. App data directories are:
 
 | System | Release | Development |
 |---|---|---|

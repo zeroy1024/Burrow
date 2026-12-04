@@ -27,6 +27,7 @@ type Run struct {
 	MCP            *MCPOwner
 	Manifest       atomic.Pointer[Manifest]
 	Journal        func() error
+	JournalNode    func(*Node) error
 	Context        context.Context
 	Cancel         context.CancelFunc
 	Request        *sshsession.Request
@@ -35,6 +36,18 @@ type Run struct {
 	Written        atomic.Int64
 	Total          atomic.Int64
 	AwaitingClient bool
+
+	localCompleted map[string][]string
+}
+
+func (run *Run) journalNode(node *Node) error {
+	if run.JournalNode != nil {
+		return run.JournalNode(node)
+	}
+	if run.Journal != nil {
+		return run.Journal()
+	}
+	return nil
 }
 
 // A job and its manifest have one worker owner at a time. The next attempt only
@@ -76,8 +89,8 @@ type Node struct {
 }
 
 // Only a digest and acknowledged offset are persisted, never file bytes or a
-// hash implementation's internal buffer. Resume reconstructs the hash while
-// verifying the target prefix and then reads the source from this offset.
+// hash implementation's internal buffer. Resume verifies the target and source
+// prefixes before appending newly read bytes.
 type Checkpoint struct {
 	Offset int64  `json:"offset"`
 	Digest string `json:"digest"`

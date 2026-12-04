@@ -99,9 +99,7 @@ func prepareStaging(ctx context.Context, target fileclient.Client, job *Job, nod
 				node.StageDirectory = temporary
 				node.StageSetupFailed = err != nil
 				job.Temporary[temporary] = struct{}{}
-				if run.Journal != nil {
-					err = errors.Join(err, run.Journal())
-				}
+				err = errors.Join(err, run.journalNode(node))
 			} else if errors.Is(err, fs.ErrExist) {
 				continue
 			}
@@ -121,10 +119,8 @@ func prepareStaging(ctx context.Context, target fileclient.Client, job *Job, nod
 	}
 	if node.StageSetupFailed {
 		node.StageSetupFailed = false
-		if run.Journal != nil {
-			if err := run.Journal(); err != nil {
-				return nil, err
-			}
+		if err := run.journalNode(node); err != nil {
+			return nil, err
 		}
 	}
 	name := Join(!job.SourceRemote, node.StageDirectory, "content")

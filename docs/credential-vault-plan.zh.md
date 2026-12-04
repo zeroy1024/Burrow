@@ -2,15 +2,9 @@
 
 [English](credential-vault-plan.md) | [简体中文](credential-vault-plan.zh.md)
 
-界面语言：相关页面、表单、通知与业务错误已接入简体中文、英文和跟随系统。协议字段、状态码、授权判定和持久化值保持稳定；历史自由文本及原始诊断不重写。语言资源和验证边界见[界面语言](i18n.zh.md)。
-
-本页记录凭据库 schema v4 阶段的设计与验收约束；当前 schema v5 和后续网关迁移见[数据与凭据](storage.zh.md)。
+本页记录凭据库 schema v4 阶段的设计与验收约束。当前 schema 和后续迁移见[数据与凭据](storage.zh.md)。
 
 日期：2026-11-05。状态：已接入实现；现有 race 测试、临时数据加密与迁移检查已通过，原生界面和真实系统凭据迁移尚待验收。
-
-Burrow 将密码、托管私钥和用户选择保存的私钥口令统一加密存入现有 SQLite 数据库。所有平台均使用私有本地文件保存自动解锁密钥，系统凭据服务仅供旧数据一次性迁移。用户只需决定是否开启「打开应用时需要解锁」：默认关闭，应用自动解锁；开启后，每次启动必须输入应用解锁密码。同一设置页面提供「修改密码」。
-
-产品行为以第 1 至第 3 节为准；后续章节定义支撑这些行为的存储、启动、转换和恢复约束。实施过程中不把内部密钥机制扩展成新的用户选项。
 
 ## 1 已确认的产品约定
 
@@ -90,21 +84,6 @@ Burrow 将密码、托管私钥和用户选择保存的私钥口令统一加密�
 
 改造前的 [Run](../internal/desktop/app.go) 在窗口创建前读取目录并恢复工作区、传输，创建窗口时启动 MCP。主界面的每帧逻辑也推进传输、监控、快捷键和持久化；这些操作现已放到解锁后的业务启动阶段。
 
-~~~mermaid
-flowchart TD
-    A[启动进程并取得数据目录独占锁] --> B[打开数据库并读取凭据库头]
-    B --> C{是否需要应用密码}
-    C -->|关闭| D[读取本机解锁密钥]
-    C -->|开启| E[显示解锁界面]
-    E --> F[后台派生解锁密钥]
-    D --> G[验证并解开数据密钥]
-    F --> G
-    G -->|失败| H[保留锁定或显示具体错误]
-    G -->|成功| I[初始化目录和业务状态]
-    I --> J[恢复工作区和暂停的传输记录]
-    J --> K[进入主界面并按配置启动 MCP]
-~~~
-
 ### 3.1 两阶段启动
 
 第一阶段仅初始化数据路径、进程锁、数据库、凭据库头、解锁所需的主题和语言、窗口及退出流程。普通数据读取不能触发连接、恢复任务、启动 MCP 或自动保存。
@@ -144,28 +123,7 @@ flowchart TD
 
 ## 4 模块划分
 
-只新增 internal/vault，复用现有 store、desktop、localfs 和协议客户端，不增加通用插件式凭据后端或第二个数据库。
-
-~~~mermaid
-flowchart TD
-    UI[设置与解锁界面] --> APP[Desktop 应用状态与操作协调]
-    MCP[MCP 桌面后端] --> APP
-    APP --> V[Vault 凭据访问和密钥生命周期]
-    V -->|读取密文| S[Store 数据库接口]
-    APP -->|同一事务保存配置和准备好的密文| S
-    S --> DB[(burrow.db)]
-    V --> L[私有本地解锁密钥文件]
-    APP -->|本次认证的密码或签名器| CLIENT[SSH 与文件协议客户端]
-~~~
-
-| 模块 | 所有权与职责 |
-|---|---|
-| internal/vault | 持有当前数据密钥、解锁状态和加密代次；统一读取凭据、准备加密变更、准备安全设置转换、管理本机解锁文件 |
-| internal/store | 定义凭据库头与密文记录结构，完成原子读取、版本检查和事务提交；不持有明文密码或执行密码派生 |
-| internal/desktop | 持有 Vault 实例；负责 UI、应用可用性、业务快照、串行提交和完成通知 |
-| internal/sshclient | 使用本次认证的密码或内存签名器；不查询数据库、不请求应用解锁 |
-| internal/fileclient | 使用本次连接的认证材料；不自行缓存长期解锁密钥 |
-| internal/localfs | 复用现有 Unix 权限和 Windows ACL 处理，保护数据库与本机密钥文件 |
+[Vault](../internal/vault/) 负责密钥和加密。[Store](../internal/store/) 将元数据、密文和配置一同提交。[桌面端启动流程](../internal/desktop/application_security.go) 协调解锁和业务准入，协议客户端使用本次连接的认证材料。
 
 Vault 是统一的 CredentialStore 能力入口，不额外创建一个同名包装层。其能力包含打开与解锁、读取指定凭据、准备凭据增删改、准备保护设置转换、关闭与释放。只有准备结果可以进入 Store 事务，业务层不直接拼装密文。
 
@@ -191,32 +149,11 @@ Store 的密文记录类型不依赖 Vault，防止循环依赖。Vault 可使�
 
 本次由 schema v3 升级至 v4。结构升级前保存原库的一致性备份，初始化与迁移分别使用明确状态。
 
-凭据库头 vault_meta 为固定单行，保存：
-
-| 字段组 | 内容 |
-|---|---|
-| 身份与版本 | vault_id、格式版本 |
-| 初始化状态 | pending_init、pending_migration 或 ready |
-| 解锁方式 | local 或 password，仅供内部使用 |
-| 当前加密代次 | crypto_epoch，用于密钥轮换和并发提交校验 |
-| 数据密钥封装 | wrap_nonce、wrapped_dek |
-| 密码派生参数 | password 情况下的算法版本、salt、内存量、迭代次数、并行度 |
-| 自动解锁密钥引用 | local 情况下的 local_key_id；格式 v2 同时记录 file 或 keychain 来源 |
+[凭据库 schema](../internal/store/vault_schema.sql) 定义元数据和凭据记录。
 
 ready 状态必须满足所选解锁方式的完整字段约束。password 头不包含可用的本机密钥引用；local 头不依赖密码派生参数。UI 开关从这份头信息派生，不在普通 preferences 中再保存另一份可独立修改的布尔值。
 
-vault_items 保存：
-
-| 字段 | 用途 |
-|---|---|
-| secret_id | 稳定的凭据标识 |
-| kind | session_password、private_key 或 key_passphrase |
-| revision | 业务凭据版本，用于校验连接快照 |
-| crypto_epoch | 该记录所使用的数据密钥代次 |
-| nonce | 本次加密产生的随机 nonce |
-| ciphertext | 密文及认证标签 |
-
-沿用已有会话凭据标识语义，例如 `session/<id>/credential`、`key/<id>/passphrase`，新增 `key/<id>/private`。每个逻辑凭据只保留当前记录，不借本次改造增加密码历史或多个版本自动尝试。
+每项业务凭据只有一条当前记录。
 
 业务凭据版本与加密代次必须分开：修改远端连接密码改变 PasswordRevision；仅轮换加密密钥不改变 PasswordRevision、主机 ID、私钥 ID 或公钥指纹。
 
@@ -224,19 +161,9 @@ managed_keys 将托管私钥路径依赖改为私钥凭据引用。运行时和�
 
 ### 5.3 自动解锁密钥
 
-~~~text
-应用数据目录/
-  burrow.db
-  burrow.db.lock
-  vault-keys/
-    <local-key-id>.key
-~~~
-
 所有平台统一使用私有本地解锁密钥文件。macOS 正式版仅为旧钥匙串库读取 `dev.burrow.app.vault-unlock`：成功解锁后，先持久化并回读新的文件密钥，再轮换 DEK 和记录，提交并验证文件方式的新代次。旧钥匙串项目保留供历史备份恢复；读取失败或拒绝授权时不生成替代密钥，也不回退旧文件。已有 v1/v2 文件库保持不变。格式 v2 将来源加入库头认证数据，原 v1 的认证数据保持不变。
 
-密钥项目和文件均包含格式版本、vault_id、local_key_id 和随机解锁密钥。文件名由应用生成的 ID 构造，不把数据库中的任意路径直接交给文件系统。
-
-Unix 目录使用 0700、文件使用 0600；Windows 复用当前账号与 SYSTEM 的私有 ACL。写入新文件时采用独立新名称、排他创建、持久化后再让数据库引用它，不能直接覆盖仍被当前数据库引用的文件。
+文件名由应用生成的 ID 构造，不把数据库中的任意路径直接交给文件系统。Unix 目录使用 0700、文件使用 0600；Windows 复用当前账号与 SYSTEM 的私有 ACL。写入新文件时采用独立新名称、排他创建、持久化后再让数据库引用它，不能直接覆盖仍被当前数据库引用的文件。
 
 本机解锁密钥不进入安装包、源码、mygo.json、日志、命令行参数或环境变量。应用升级不生成替代密钥；数据库已引用的文件丢失或内容不匹配时明确失败，不自动生成新文件掩盖问题。
 
@@ -425,39 +352,17 @@ local 的两部分合在一起就是可自动解锁的备份，应作为完整�
 
 ## 12 需要修改的现有位置
 
-| 位置 | 改动 |
-|---|---|
-| [app.go](../internal/desktop/app.go) | 两阶段启动、全局可用性状态、锁定界面路由、退出分支和解锁后一次性初始化 |
-| [settings.go](../internal/desktop/settings.go)、[credentials_ui.go](../internal/desktop/credentials_ui.go)、应用解锁模块与 `internal/locales` | 应用解锁分组、开关和修改密码交互，搜索词与中英文文案，托管私钥菜单语义 |
-| 新增 internal/vault | 加密原语、库头验证、密钥加载、密文访问、保护设置转换、短期内存生命周期 |
-| [store.go](../internal/store/store.go) 与新增 schema 升级 | 升级前备份、初始化标记、库头和密文表、格式约束 |
-| [catalog.go](../internal/store/catalog.go) | 私钥引用及目录和密文的联合事务，避免重建目录触发级联删凭据 |
-| [data_paths.go](../internal/desktop/data_paths.go) | 保留正式版和开发版隔离；正常路径不再返回 mygo.Secrets 服务 |
-| [session_store.go](../internal/desktop/session_store.go)、[credentials.go](../internal/desktop/credentials.go) | 统一凭据访问、保留业务版本、移除已替代的跨存储补偿 |
-| [ssh_runtime_config.go](../internal/desktop/ssh_runtime_config.go)、[auth.go](../internal/sshclient/auth.go) | 从路径读取切换为内存认证材料，保留交互认证和主机信任 |
-| [file_connections.go](../internal/desktop/file_connections.go)、[transfer_backend.go](../internal/desktop/transfer_backend.go) | 解锁准入及认证缓存生命周期，保持传输暂停恢复语义 |
-| [mcp_data.go](../internal/desktop/mcp_data.go)、[mcp_backend.go](../internal/desktop/mcp_backend.go) | 解锁后初始化与监听启动、业务入口准入、转换期间暂不可用结果 |
-| [workspace_store.go](../internal/desktop/workspace_store.go)、[persistence.go](../internal/desktop/persistence.go) | 未解锁退出不写空快照，沿用串行写入并加入代次校验 |
-| 一次性迁移适配器 | 仅 pending_migration 读取原系统凭据，不进入正常读取链路 |
-| [storage.md](storage.zh.md)、[session-settings.md](session-settings.zh.md)、[architecture.md](architecture.zh.md)、联调脚本 | 实施完成后同步新行为、备份要求及独立测试凭据初始化方式 |
+代码入口见[架构与生命周期](architecture.zh.md)，当前存储与恢复流程见[数据与凭据](storage.zh.md)。
 
 不升级无关依赖，不修改现有主题令牌体系，不把此改造扩大为整库加密、系统安装器签名或通用密码管理器。
 
 ## 13 实施顺序
 
-| 阶段 | 交付内容 | 完成条件 |
-|---|---|---|
-| 1 存储与加密核心 | schema 升级、Vault、local 初始化、password 解锁、代次约束 | 独立临时数据目录能完成创建、读取与恢复，失败不覆盖数据 |
-| 2 凭据与私钥接入 | 密码、私钥、口令统一进入密文表，配置联合事务，内存 SSH 签名器 | 正常协议路径不读取系统凭据，不创建连接用临时私钥 |
-| 3 启动与设置 | 一个默认关闭的开关、设置与修改密码、两阶段启动、MCP 与退出准入 | 未解锁无法进入业务，关闭窗口不改写保存状态 |
-| 4 转换与旧数据迁移 | 三种保护设置变更、崩溃收敛、一次性迁移和旧副本说明 | 每个提交边界都有确定的恢复规则，无双写和隐式回退 |
-| 5 集成验收与文档 | 协议回归、备份恢复、平台权限与启动行为核验 | 验收矩阵明确记录通过、失败和未验证项目 |
-
-这些阶段共同构成一个完整功能，不能先发布已强制切换存储却没有迁移、退出保护或备份说明的中间版本。
+存储升级需要配套迁移、锁定时安全退出及备份恢复说明。下文的验收矩阵记录这些要求。
 
 ## 14 验收矩阵
 
-以下仍作为完整验收矩阵。当前已通过现有 race 测试及隔离临时数据的加密、轮换、备份恢复和迁移检查；未将此结果等同于全部原生和协议场景验收。新增自动化用例和原生界面验收按明确的验证授权执行。
+下表保留完整验收矩阵。现有 race 测试和隔离环境中的加密、轮换、备份恢复与迁移检查已通过。这些检查仍未覆盖所有原生界面和协议场景。
 
 ### 14.1 用户行为
 

@@ -86,9 +86,7 @@ mise exec -- go run .
 
 ### 开发与打包
 
-工具链由 `mise.toml` 固定。测试、跨平台编译、正式签名和 `mise run build` 的要求见[开发与构建](docs/development.zh.md)。完整 macOS 打包需要发布签名身份；日常开发可直接使用上面的源码运行命令。
-
-GitHub Actions 为普通分支和 PR 执行敏感信息扫描、许可与语言资源校验、现有测试与跨平台编译；与项目版本一致的 `v*` 标签触发 Windows 双架构和 macOS ARM64 打包。产物保存在 Actions 附件中，工作流不自动创建 Release。原有 Gitea 工作流继续保留。
+本地检查、跨平台编译、发布签名和 `mise run build` 见[开发与构建](docs/development.zh.md)。推送版本标签会触发打包并准备 [GitHub Release 草稿](docs/development.zh.md#github-ci)，由维护者发布。
 
 ## 数据与连接
 

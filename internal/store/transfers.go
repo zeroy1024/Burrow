@@ -16,12 +16,18 @@ type TransferTask struct {
 	Value                  []byte
 	PreserveManifest       bool
 }
+type TransferCheckpoint struct {
+	TaskID int
+	Source string
+	Value  []byte
+}
 type Transfers struct {
 	NextID, NextBatchID   int
 	Batches               []TransferBatch
 	Sessions, Connections []TransferValue
 	Tasks                 []TransferTask
 	Endpoints             []Endpoint
+	Checkpoints           []TransferCheckpoint
 }
 
 func (s *Store) ReadTransfers(ctx context.Context) (Transfers, error) {
@@ -102,6 +108,23 @@ func (s *Store) ReadTransfers(ctx context.Context) (Transfers, error) {
 	}
 	if err := closeRows(rows); err != nil {
 		return q, err
+	}
+	if s.transferCheckpoints {
+		rows, err := tx.QueryContext(ctx, "SELECT task_id,source,value FROM transfer_checkpoints ORDER BY task_id, source")
+		if err != nil {
+			return q, err
+		}
+		for rows.Next() {
+			var checkpoint TransferCheckpoint
+			if err := rows.Scan(&checkpoint.TaskID, &checkpoint.Source, &checkpoint.Value); err != nil {
+				rows.Close()
+				return q, err
+			}
+			q.Checkpoints = append(q.Checkpoints, checkpoint)
+		}
+		if err := closeRows(rows); err != nil {
+			return q, err
+		}
 	}
 	return q, tx.Commit()
 }
@@ -184,6 +207,11 @@ func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []M
 		if _, err := tx.ExecContext(ctx, query, t.ID, t.BatchID, t.SessionID, string(t.Value)); err != nil {
 			return err
 		}
+		if !t.PreserveManifest {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM transfer_checkpoints WHERE task_id=?", t.ID); err != nil {
+				return err
+			}
+		}
 	}
 	if err := saveEndpoints(ctx, tx, "transfer_endpoints", q.Endpoints); err != nil {
 		return err
@@ -214,7 +242,12 @@ type Manifest struct {
 
 // SaveManifest atomically publishes a checkpoint and its associated paths.
 func (s *Store) SaveManifest(ctx context.Context, id int, m Manifest) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE transfer_tasks SET value=json_set(value,'$.root',json(?),'$.temporary',json(?),'$.total',?,'$.doneBytes',?,'$.sourcePath',?,'$.targetPath',?,'$.entry.Name',?) WHERE id=?`, string(m.Root), string(m.Temporary), m.Total, m.Done, m.SourcePath, m.TargetPath, m.EntryName, id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE transfer_tasks SET value=json_set(value,'$.root',json(?),'$.temporary',json(?),'$.total',?,'$.doneBytes',?,'$.sourcePath',?,'$.targetPath',?,'$.entry.Name',?) WHERE id=?`, string(m.Root), string(m.Temporary), m.Total, m.Done, m.SourcePath, m.TargetPath, m.EntryName, id)
 	if err != nil {
 		return err
 	}
@@ -225,5 +258,15 @@ func (s *Store) SaveManifest(ctx context.Context, id int, m Manifest) error {
 	if count != 1 {
 		return errors.New("transfer task is not persisted")
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, "DELETE FROM transfer_checkpoints WHERE task_id=?", id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// The row with an empty source stores the header shared by the node patches.
+func (s *Store) SaveTransferCheckpoint(ctx context.Context, id int, source string, node, header []byte) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO transfer_checkpoints VALUES(?,?,?), (?, '', ?)
+ON CONFLICT(task_id,source) DO UPDATE SET value=excluded.value`, id, source, string(node), id, string(header))
+	return err
 }

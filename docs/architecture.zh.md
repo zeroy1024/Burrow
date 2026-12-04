@@ -4,26 +4,7 @@
 
 ## 代码入口
 
-| 位置 | 职责 |
-|---|---|
-| [main.go](../main.go) | 应用入口 |
-| [internal/desktop](../internal/desktop/) | 桌面页面、终端视图、认证与文件冲突弹窗、应用启动和退出 |
-| [internal/session](../internal/session/) | SSH 连接复用、通道排队与取消、Shell 生命周期、监控采样和转发监听 |
-| [internal/profile](../internal/profile/) | 主机端点、协议选项、网关路由和已保存配置的校验 |
-| [internal/workspace](../internal/workspace/) | 标签顺序、活动标签、分栏树、焦点和工作区快照恢复 |
-| [internal/transfer](../internal/transfer/) | 传输排队、并发限制、暂停恢复、冲突处理、分段校验和文件提交 |
-| [internal/persistence](../internal/persistence/) | 工作区与队列快照和数据库记录的转换、串行写入与完成通知 |
-| [internal/sshclient](../internal/sshclient/) | SSH 连接、认证、主机信任、Shell/Exec/子系统与连接租约 |
-| [internal/wggateway](../internal/wggateway/) | 纯用户态 WireGuard/netstack、严格的单 Peer 导入、隧道 DNS 与身份握手验证 |
-| [internal/fileclient](../internal/fileclient/) | 本地、SFTP、FTP/FTPS 文件操作及可选能力 |
-| [internal/vault](../internal/vault/) | 凭据加密、解锁密钥和数据密钥生命周期、保护设置转换与配套备份 |
-| [internal/store](../internal/store/) | SQLite schema、事务、主机信任与一致备份 |
-| [internal/mcpserver](../internal/mcpserver/) | 本机 Streamable HTTP、密钥校验、授权与策略检查、工具和审计入口 |
-| [internal/localfs](../internal/localfs/) | 平台文件规则：私有创建、Windows 句柄重命名与 ACL |
-| [internal/locales](../internal/locales/) | 中英文 ARB/ICU 资源、类型化消息函数、跨帧提示和可本地化错误 |
-| [internal/uikit](../internal/uikit/) | 共享展示组件与 UI 状态 |
-| [internal/theme](../internal/theme/) | 应用语义令牌、组件令牌及生成产物 |
-| [internal/termtheme](../internal/termtheme/) | Ghostty 配色解析、内置配色及终端偏好 |
+[main.go](../main.go) 启动应用。[桌面端](../internal/desktop/) 协调界面，并调用下文介绍的会话、传输、持久化和 MCP 模块。
 
 应用组合 UI 与业务，UIKit 只消费主题、显示数据和回调；网络、文件、凭据和后台任务由应用及协议层持有。
 
@@ -45,8 +26,6 @@ WireGuard 传输按客户端/Peer 身份在终端、传输、MCP 和测试之间
 
 未解锁只构建启动界面，不执行主界面的业务 tick；菜单、连接、MCP HTTP 准入和任务接受入口受应用状态约束。未初始化退出只释放资源，不将空目录、默认设置或空工作区覆盖到数据库。
 
-自动解锁统一使用私有本地文件。旧钥匙串库先读取原密钥，轮换并迁入文件方式，再验证提交结果；密钥缺失时不回退或生成替代密钥。旧钥匙串项目保留供历史备份恢复，可移植备份从内存数据密钥生成独立的文件封装。
-
 设置切换和密码修改走现有持久化 worker，轮换数据密钥和全部密文后原子提交。转换期间拒绝新的业务准入，已认证的连接和任务继续，检查点仍可保存。无法确认提交结果或业务初始化失败时阻止继续使用，避免用部分初始化状态恢复并保存重复工作区。
 
 ## 页面、窗口与任务
@@ -65,20 +44,16 @@ SSH、文件传输、MCP、设置互斥构建当前页面，页面挂载不拥�
 - 目标冲突由真实元数据决定。应用内协调相同/重叠目标；本地目标对大小写和 Unicode 规范等价作保守协调。
 - 本地上传源、下载目标和相应清理使用固定目录句柄约束解析，递归不跟随符号链接。SFTP 私有暂存文件在创建请求中原子指定权限，确认后才发送内容。
 - 结构化数据集中到 SQLite。目录和工作区使用事务，设置和布局防抖写入；传输 worker 在安全点提交清单、摘要和重命名意图。读取失败阻止覆盖，不自动重建数据库。
-- 密码、托管私钥与已保存私钥口令统一由 Vault 加密后写入数据库；密文与配置在同一事务提交，端点快照继续绑定业务凭据版本。系统凭据服务仅供一次性迁移；所有平台的自动解锁密钥均使用私有本地文件。数据格式和目录统一见[数据与凭据](storage.zh.md)。
-
-Unix 的本地元数据与权限位和 Windows 的 ACL 通过平台文件隔离；Windows 本地 client 提供 `PermissionPreserver`，供提交阶段复制并验证目标 ACL。私有文件创建与原生访问集中在 `localfs`，不在队列业务中加入 Win32 调用。SSH agent 同样拆分为 Unix socket / Windows 本机命名管道，复用原认证生命周期。
+- Vault 在同一事务提交密文和配置。端点快照保留凭据版本。密钥存放、迁移和备份见[数据与凭据](storage.zh.md)。
 
 用户可见的恢复和失败语义见[文件管理与传输](file-transfer.zh.md)，协议能力不足的行为见[已知限制](limitations.zh.md)。
 
 ## 界面语言
 
-应用复用 MyGo 的语言状态和资源生成器。`mygo.json` 声明 `internal/locales`，以简体中文为源语言，完整提供英文资源。设置中的语言值为稳定的 BCP 47 标签或空值（跟随系统），菜单和 MCP 展示快照随语言更新。跨帧错误和通知保存消息函数及参数，在显示时取词；业务错误保持原有错误链。显示文字不作为 MCP 筛选、授权或协议值。维护规则见[界面语言](i18n.zh.md)。
+界面文案与权限、协议标识和持久化值分开处理。见[界面语言](i18n.zh.md)。
 
 ## 终端与本地依赖
 
-Burrow 使用 MyGo 官方终端插件提供的 Ghostty VT 动态库。`internal/terminalpane` 从每个 SSH 会话唯一的终端网格绘制正文和栏下相邻行，并用同一套坐标处理选区、键盘和鼠标。字体度量和设备像素比例共同确定远端 PTY 的行列数。显示行为见[终端与配色](terminal-themes.zh.md)。
-
-SFTP 使用官方 `github.com/pkg/sftp`。覆盖受限文件时，传输层在目标旁创建并核验私有暂存目录。
+每个 SSH 会话持有一个 Ghostty 网格。[终端渲染](../internal/terminalpane/) 使用该网格绘制内容并处理输入。布局见[终端与配色](terminal-themes.zh.md)，SFTP 暂存见[文件管理与传输](file-transfer.zh.md)。
 
 保留上游许可证、资源 manifest 和来源说明。主题与组件约定见[主题接入](theme-integration.zh.md)及[UIKit](uikit.zh.md)。

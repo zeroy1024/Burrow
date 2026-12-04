@@ -12,7 +12,7 @@ import (
 type TerminalColors struct {
 	Background, ChromeBackground               color.NRGBA
 	Foreground, Selection, SelectionForeground color.NRGBA
-	ProgramColors                              bool
+	KeepBackground                             bool
 }
 
 func ResolveTerminalColors(scheme *termtheme.Scheme, source termtheme.BackgroundSource, translucent bool) TerminalColors {

@@ -16,6 +16,7 @@ class Frame:
     submitted: float
     presented: float
     surface: int
+    markers: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -44,15 +45,18 @@ def read_trace(path):
                 submitted = record["submitted"]
                 presented = record["presented"]
                 surface = record.get("surface", 1)
+                markers = record.get("markers", [])
                 if not number(submitted) or not number(presented):
                     raise ValueError("submitted and presented must be finite timestamps")
                 if submitted < 0 or presented < 0 or 0 < presented < submitted:
                     raise ValueError("invalid submission or presentation timestamp")
                 if type(surface) is not int or surface < 1:
                     raise ValueError("invalid presentation surface")
+                if not isinstance(markers, list) or not all(isinstance(marker, str) for marker in markers):
+                    raise ValueError("presentation markers must be strings")
             except (TypeError, KeyError, ValueError) as exc:
                 raise ValueError(f"line {line_number}: {exc}") from exc
-            frames.append(Frame(submitted, presented, surface))
+            frames.append(Frame(submitted, presented, surface, tuple(markers)))
     return frames
 
 
@@ -112,6 +116,7 @@ def describe_timings(timings):
 
 def measure_run(run, frames, trace_error, unchanged):
     observation = run.get("observation", "active")
+    marker = run.get("presentation_marker")
     start, end, fps = (run.get(field) for field in ("start", "end", "fps"))
     min_span = run.get("min_span", 0)
     result = {"status": "invalid"}
@@ -124,11 +129,16 @@ def measure_run(run, frames, trace_error, unchanged):
     if observation not in ("active", "trigger", "latency"):
         result["reason"] = "Observation must be active, trigger or latency."
         return result, None
+    if marker is not None and (observation != "latency" or not isinstance(marker, str) or not marker):
+        result["reason"] = "A presentation target must be a nonempty marker on a latency observation."
+        return result, None
     period = 1 / fps
     if not math.isfinite(period * 1000):
         result["reason"] = "Target FPS does not yield a finite period."
         return result, None
     result.update(start=start, end=end, fps=fps, observation=observation, min_span=min_span)
+    if marker is not None:
+        result["presentation_target"] = marker.partition(":")[0]
     if observation != "latency":
         result["expected_period_ms"] = round(period * 1000, 3)
     trace_error = trace_error or run.get("capture_error")
@@ -153,13 +163,22 @@ def measure_run(run, frames, trace_error, unchanged):
         other_surfaces=len({frame.surface for frame in frames
                             if frame.surface != 1 and start <= frame.presented < end}),
     )
-    if timestamps:
-        result["first_present_delay_ms"] = round((timestamps[0] - start) * 1000, 3)
+    first = timestamps[0] if timestamps else None
+    if marker is not None:
+        target_presentations = {
+            frame.presented for frame in submissions
+            if frame.presented > 0 and start <= frame.presented < end and marker in frame.markers
+        }
+        result["target_presented_frames"] = len(target_presentations)
+        first = min(target_presentations, default=None)
+    if first is not None:
+        result["first_present_delay_ms"] = round((first - start) * 1000, 3)
     if observation == "latency":
-        if timestamps:
+        if first is not None:
             result["status"] = "ok"
         else:
-            result["reason"] = "No qualifying post-trigger presentation in the timing window."
+            result["reason"] = ("No qualifying presentation showed the target action in the timing window."
+                                if marker else "No qualifying post-trigger presentation in the timing window.")
         return result, None
     if timestamps:
         result["observed_span_ms"] = round((timestamps[-1] - timestamps[0]) * 1000, 3)
@@ -194,7 +213,7 @@ def write_report(output: Path, metadata: dict, runs: list, traces: list[Path], f
     Each run has name, start, end and fps, and can specify one trace path.
     An optional .ndjson.unchanged.json file adds unchanged render events.
     Trigger windows additionally accept a minimum observed span in seconds.
-    Latency windows measure only the time to the first post-trigger presentation.
+    Latency windows can require a marker on the first presentation showing the action.
     An optional baseline is a previous report.json or its directory.
     """
     traces = list(dict.fromkeys(Path(path).resolve() for path in traces))
@@ -301,19 +320,28 @@ def compare_baseline(report, path):
             if previous is None or observation_modes(current) != observation_modes(previous):
                 continue
             before, after = previous["summary"], current["summary"]
-            if before["display_opportunities"] is None or after["display_opportunities"] is None:
-                continue
             before_delay = before.get("first_present_delay_ms", {}).get("p50")
             after_delay = after["first_present_delay_ms"]["p50"]
-            comparisons.append({
+            cadence = before["display_opportunities"] is not None and after["display_opportunities"] is not None
+            delay = before_delay is not None and after_delay is not None
+            if not (cadence or delay):
+                continue
+            comparison = {
                 "name": current["name"],
-                "missed_display_rate_change_pp": round((after["missed_display_rate"] - before["missed_display_rate"]) * 100, 3),
-                "max_consecutive_missed_change": after["max_consecutive_missed"] - before["max_consecutive_missed"],
-                "p95_frame_interval_change_ms": round(after["frame_interval_ms"]["p95"] - before["frame_interval_ms"]["p95"], 3),
-                "p50_first_present_change_ms": round(after_delay - before_delay, 3) if before_delay is not None else None,
-            })
+                "missed_display_rate_change_pp": None,
+                "max_consecutive_missed_change": None,
+                "p95_frame_interval_change_ms": None,
+                "p50_first_present_change_ms": round(after_delay - before_delay, 3) if delay else None,
+            }
+            if cadence:
+                comparison.update(
+                    missed_display_rate_change_pp=round((after["missed_display_rate"] - before["missed_display_rate"]) * 100, 3),
+                    max_consecutive_missed_change=after["max_consecutive_missed"] - before["max_consecutive_missed"],
+                    p95_frame_interval_change_ms=round(after["frame_interval_ms"]["p95"] - before["frame_interval_ms"]["p95"], 3),
+                )
+            comparisons.append(comparison)
         if not comparisons:
-            raise ValueError("No cadence scenario has matching target FPS and observation mode.")
+            raise ValueError("No comparable scenario has matching target FPS, observation mode, and presentation target.")
     except (OSError, TypeError, KeyError, ValueError) as exc:
         result["reason"] = str(exc)
         return result
@@ -322,7 +350,8 @@ def compare_baseline(report, path):
 
 
 def observation_modes(scenario):
-    return {(run["fps"], run["observation"], run.get("min_span", 0)) for run in scenario["repetitions"]}
+    return {(run["fps"], run["observation"], run.get("min_span", 0), run.get("presentation_target"))
+            for run in scenario["repetitions"]}
 
 
 def table_cell(value):
@@ -368,12 +397,10 @@ def markdown_report(report):
                 "| --- | ---: | ---: | ---: | ---: |",
             ]
             for scene in comparison["scenarios"]:
-                first = scene["p50_first_present_change_ms"]
-                first = "—" if first is None else f"{first:+.3f}"
-                lines.append(
-                    f"| {table_cell(scene['name'])} | {scene['missed_display_rate_change_pp']:+.3f} | "
-                    f"{scene['max_consecutive_missed_change']:+d} | {scene['p95_frame_interval_change_ms']:+.3f} | {first} |"
-                )
+                changes = (("missed_display_rate_change_pp", "+.3f"), ("max_consecutive_missed_change", "+d"),
+                           ("p95_frame_interval_change_ms", "+.3f"), ("p50_first_present_change_ms", "+.3f"))
+                values = [format(scene[key], spec) if scene[key] is not None else "—" for key, spec in changes]
+                lines.append(f"| {table_cell(scene['name'])} | " + " | ".join(values) + " |")
         else:
             lines += [comparison["reason"]]
 
@@ -384,7 +411,8 @@ def markdown_report(report):
         "are counted in the observation window. These counts do not reduce the estimated gaps. "
         "An em dash means a measure was unavailable or did not apply. "
         "Trigger windows measure leading delay separately and ignore the wait after the final presentation. "
-        "Latency windows measure only the delay until the first post-trigger presentation.",
+        "Latency windows measure only the delay to presentation. When a target is recorded, the first presented "
+        "frame with that target qualifies.",
     ]
     for scenario in report["scenarios"]:
         summary = scenario["summary"]

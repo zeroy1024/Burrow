@@ -199,7 +199,7 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 		}
 		return true
 	}
-	track := t.g.tracking() && e.Mods&ui.Shift == 0
+	track := t.follow && t.g.tracking() && e.Mods&ui.Shift == 0
 	if e.Kind == ui.InputScroll {
 		zoomMod := ui.Ctrl
 		if runtime.GOOS == "darwin" {
@@ -213,7 +213,7 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 			t.zoom(action)
 			return true
 		}
-		if track || (t.g.alternate() && t.g.mode(1007) && e.Mods&ui.Shift == 0) {
+		if track || (t.follow && t.g.alternate() && t.g.mode(1007) && e.Mods&ui.Shift == 0) {
 			if e.DY == 0 {
 				return false
 			}
@@ -241,22 +241,28 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 		}
 		return true
 	}
-	if track {
+	// Once pressed, keep the same recipient through release even when Shift
+	// changes. A hover without a press can still follow the current mode.
+	remote := t.remotePressed
+	if e.Kind == ui.InputPointerDown || (e.Kind == ui.InputPointerMove && e.Button < 0 && !t.pressed) {
+		remote = track
+	}
+	if remote {
 		act := int32(2)
 		btn := int32(e.Button + 1)
 		switch e.Kind {
 		case ui.InputPointerDown:
-			t.pressed = true
+			t.remotePressed = true
 			act = 0
 		case ui.InputPointerUp:
-			t.pressed = false
+			t.remotePressed = false
 			act = 1
 		default:
-			if !t.pressed {
+			if !t.remotePressed {
 				btn = 0
 			}
 		}
-		t.queueWrite(t.g.mouseBytes(t.input, l, t.scale, act, btn, uint16(e.Mods), e.X, e.Y, t.pressed))
+		t.queueWrite(t.g.mouseBytes(t.input, l, t.scale, act, btn, uint16(e.Mods), e.X, e.Y, t.remotePressed))
 		return true
 	}
 	if e.Button != 0 && e.Kind != ui.InputPointerMove {

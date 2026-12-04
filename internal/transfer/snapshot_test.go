@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/zeroy1024/Burrow/internal/fileclient"
+	"github.com/zeroy1024/Burrow/internal/profile"
+	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 func TestValidateTransferNodePrivateDirectory(t *testing.T) {
@@ -33,5 +35,39 @@ func TestValidateTransferNodePrivateDirectory(t *testing.T) {
 				t.Fatal("private directory and content must both belong to the recoverable task")
 			}
 		})
+	}
+}
+
+func TestActiveSnapshotKeepsEntryNameFromItsManifest(t *testing.T) {
+	entry := fileclient.Entry{Name: "data.txt"}
+	task := &Task[int]{Entry: entry, Job: &Job{Name: entry.Name, Batch: &Batch{},
+		Root: &Node{Source: "/source/data.txt", Entry: entry}}}
+	run := task.Begin(t.Context(), false)
+	t.Cleanup(run.Cancel)
+	task.Entry.Name = "data (2).txt"
+	if saved := task.Snapshot(1); saved.Entry.Name != entry.Name {
+		t.Fatalf("uncheckpointed destination leaked into the saved entry: %q", saved.Entry.Name)
+	}
+}
+
+func TestRepairLegacyTasksNormalizesOnlyKnownInconsistentFields(t *testing.T) {
+	stage := "/target/.burrow-" + strings.Repeat("b", 32) + ".part"
+	staged := &fileclient.Entry{Size: 4}
+	digest := strings.Repeat("0", 64)
+	saved := Snapshot{
+		Sessions: []SavedSession{{ID: 1, Session: workspace.Session{Endpoint: profile.Endpoint{Protocol: "ftp"}}}},
+		Tasks: []SavedTask{
+			{Session: 1, SourceRemote: true, SourcePath: "/source/data.txt", Name: "data.txt",
+				Root: &SavedNode{Entry: fileclient.Entry{Name: "DATA.txt"}}},
+			{Temporary: []string{stage}, Root: &SavedNode{StageDirectory: stage, Temporary: stage + "/content", Entry: *staged,
+				Staged: staged, Partial: staged, Digest: digest, Checkpoint: &Checkpoint{Offset: 4, Digest: digest}}},
+			{Temporary: []string{stage}, Root: &SavedNode{StageDirectory: stage, Temporary: stage + "/unknown", Entry: *staged,
+				Staged: staged, Partial: staged, Digest: digest, Checkpoint: &Checkpoint{Offset: 4, Digest: digest}}},
+		},
+	}
+	saved.RepairLegacyTasks()
+	if saved.Tasks[0].Root.Entry.Name != "data.txt" || saved.Tasks[1].Root.Temporary != "" || saved.Tasks[1].Root.Checkpoint != nil ||
+		saved.Tasks[2].Root.Temporary != stage+"/unknown" || len(saved.Tasks[1].Temporary) != 1 {
+		t.Fatal("legacy records were not repaired within their ownership bounds")
 	}
 }

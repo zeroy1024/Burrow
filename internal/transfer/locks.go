@@ -27,7 +27,7 @@ func (l *Locks) acquire(ctx context.Context, key, name string, directory bool, o
 		// Serialize aliases conservatively; actual filesystem paths and conflict
 		// decisions retain their original spelling. Exclusive rename seals the
 		// remaining race with processes outside this queue.
-		name = norm.NFC.String(cases.Fold().String(norm.NFC.String(filepath.ToSlash(name))))
+		name = localPathKey(name)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -69,6 +69,10 @@ func (l *Locks) acquire(ctx context.Context, key, name string, directory bool, o
 			return nil, ctx.Err()
 		}
 	}
+}
+
+func localPathKey(name string) string {
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(filepath.ToSlash(name))))
 }
 
 func transferWithin(parent, child string) bool {

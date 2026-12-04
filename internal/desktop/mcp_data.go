@@ -38,7 +38,6 @@ type mcpData struct {
 
 func (a *app) initMCPBackend() error {
 	b := &mcpDesktop{a: a, sessions: make(map[string]*fileSession)}
-	a.mcpBackend = b
 	service, err := mcpserver.New(
 		a.ctx,
 		a.store,
@@ -71,6 +70,7 @@ func (a *app) initMCPBackend() error {
 	if err != nil {
 		return err
 	}
+	a.mcpBackend = b
 	a.applyMCPData(data)
 	return nil
 }

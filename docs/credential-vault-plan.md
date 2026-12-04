@@ -2,15 +2,9 @@
 
 [English](credential-vault-plan.md) | [简体中文](credential-vault-plan.zh.md)
 
-Interface languages: related pages, forms, notifications, and business errors support English, Simplified Chinese, and System. Protocol fields, state codes, authorization decisions, and persisted values remain stable. Historical free text and original diagnostics are not rewritten. See [interface languages](i18n.md).
-
-This page records the vault's schema v4 design and acceptance constraints. See [data and credentials](storage.md) for current schema v5 and later gateway migration.
+This page records the vault's schema v4 design and acceptance constraints. See [data and credentials](storage.md) for the current schema and subsequent migrations.
 
 Date: 2026-11-05. Status: integrated. Existing race tests and isolated encryption/migration checks passed; native UI and migration of real system credentials still await acceptance.
-
-Burrow encrypts passwords, managed private keys, and optionally saved passphrases in its existing SQLite database. Automatic unlock keys use private local files on every platform; system credential services are legacy migration sources only. Users choose **Require unlocking when opening the app**, off by default for automatic unlock. When on, each launch requires an app password. The same page offers **Change Password**.
-
-Sections 1–3 define product behavior. Later sections define supporting storage, startup, transition, and recovery constraints. Internal key mechanisms must not become extra user options.
 
 ## 1 Confirmed product behavior
 
@@ -90,21 +84,6 @@ There is no Skip, reset-while-preserving-password, or remote password-input path
 
 Before this change, [Run](../internal/desktop/app.go) loaded catalogs/restored workspaces and transfers before window creation, then started MCP. Main-view ticks also advanced transfers, monitoring, shortcuts, and persistence. These operations now belong to business startup after unlock.
 
-~~~mermaid
-flowchart TD
-    A[Start process and acquire exclusive data lock] --> B[Open DB and read vault metadata]
-    B --> C{App password required?}
-    C -->|Off| D[Read local unlock key]
-    C -->|On| E[Show unlock screen]
-    E --> F[Derive unlock key in background]
-    D --> G[Verify and unwrap data key]
-    F --> G
-    G -->|Failure| H[Stay locked or report specific error]
-    G -->|Success| I[Initialize catalog and business state]
-    I --> J[Restore workspace and paused transfers]
-    J --> K[Enter workspace and start configured MCP]
-~~~
-
 ### 3.1 Two-phase startup
 
 Phase one initializes only data paths, process lock, database, vault metadata, unlock theme/language, window, and exit flow. Ordinary reads must not trigger connections, task recovery, MCP, or automatic saving.
@@ -144,28 +123,7 @@ The exit path distinguishes completed initialization. Before Ready, cancel calcu
 
 ## 4 Module ownership
 
-Add only `internal/vault`, reusing store, desktop, localfs, and protocol clients. No generic pluggable credential backend or second database.
-
-~~~mermaid
-flowchart TD
-    UI[Settings and unlock UI] --> APP[Desktop state and coordination]
-    MCP[MCP desktop backend] --> APP
-    APP --> V[Vault credential and key lifecycle]
-    V -->|Read ciphertext| S[Store database interface]
-    APP -->|Commit config and prepared ciphertext together| S
-    S --> DB[(burrow.db)]
-    V --> L[Private local unlock key files]
-    APP -->|Password or signer for this authentication| CLIENT[SSH and file protocol clients]
-~~~
-
-| Module | Ownership and responsibility |
-|---|---|
-| internal/vault | Current data key, unlock state, crypto epoch; credential reads, prepared encrypted changes/protection transitions, local key files |
-| internal/store | Metadata/ciphertext structures, atomic reads, version checks, transactions; no plaintext passwords or KDF execution |
-| internal/desktop | Vault instance, UI, availability, business snapshots, serial commits, completion notifications |
-| internal/sshclient | Authentication-scoped password/in-memory signer; no DB lookup or app-unlock requests |
-| internal/fileclient | Current connection's authentication material; no long-lived unlock-key cache |
-| internal/localfs | Existing Unix permissions/Windows ACLs for DB and local key protection |
+[Vault](../internal/vault/) owns keys and encryption. [Store](../internal/store/) commits metadata and ciphertext with configuration. [Desktop startup](../internal/desktop/application_security.go) coordinates unlock and admission, and protocol clients receive authentication material for the connection.
 
 Vault is the unified CredentialStore capability entry point, without another identically named wrapper. It opens/unlocks, reads credentials, prepares insert/update/delete/protection changes, and closes/releases. Only prepared results enter Store transactions; business code does not construct ciphertext.
 
@@ -191,32 +149,11 @@ Unlock limits in-app access, not offline reading of an entirely encrypted databa
 
 This design upgraded schema v3 to v4. Create a consistent pre-upgrade backup, with initialization and migration as explicit states.
 
-The single-row `vault_meta` stores:
-
-| Field group | Contents |
-|---|---|
-| Identity/version | vault_id and format version |
-| Initialization | pending_init, pending_migration, or ready |
-| Unlock mode | local or password, internal only |
-| Encryption epoch | crypto_epoch for rotation/concurrent commit validation |
-| Data key wrapper | wrap_nonce, wrapped_dek |
-| Password derivation | Algorithm version, salt, memory, iterations, parallelism |
-| Automatic key reference | local_key_id for local mode; format v2 additionally identifies file/keychain source |
+The [vault schema](../internal/store/vault_schema.sql) defines the metadata and credential records.
 
 Ready must satisfy all fields required by its mode. Password metadata has no usable local key reference; local metadata does not depend on KDF parameters. Derive the UI switch from this record rather than another independently mutable preference boolean.
 
-`vault_items` stores:
-
-| Field | Purpose |
-|---|---|
-| secret_id | Stable credential ID |
-| kind | session_password, private_key, or key_passphrase |
-| revision | Business credential version for connection snapshots |
-| crypto_epoch | Data-key generation used by the record |
-| nonce | Fresh random encryption nonce |
-| ciphertext | Ciphertext and authentication tag |
-
-Retain IDs such as `session/<id>/credential` and `key/<id>/passphrase`, adding `key/<id>/private`. Each logical credential has one current record, not password history or automatic attempts across versions.
+Each logical credential has one current record.
 
 Separate business revision from encryption epoch: changing a remote password changes PasswordRevision; rotating encryption keys does not change PasswordRevision, host/key IDs, or public fingerprints.
 
@@ -224,19 +161,9 @@ Separate business revision from encryption epoch: changing a remote password cha
 
 ### 5.3 Automatic unlock keys
 
-~~~text
-app-data-directory/
-  burrow.db
-  burrow.db.lock
-  vault-keys/
-    <local-key-id>.key
-~~~
-
 All platforms use private local unlock key files. The macOS release reads `dev.burrow.app.vault-unlock` only for old Keychain-backed vaults: unlock successfully, durably write and read back a new file key, rotate the DEK and records, then commit and verify the file-backed generation. Keep old Keychain items for old backups; failed or denied reads do not create replacement keys or fall back to stale files. Existing v1/v2 file-backed vaults remain unchanged. Format v2 authenticates the source; v1 authenticated data remains unchanged.
 
-Items/files contain format version, vault_id, local_key_id, and random unlock key. Filenames use app-generated IDs, not arbitrary paths from the DB.
-
-Unix directories use 0700 and files 0600; Windows reuses private current-account/SYSTEM ACLs. Write new files under independent names with exclusive creation, make them durable, then update DB references. Do not overwrite a currently referenced file.
+Filenames use app-generated IDs, not arbitrary paths from the DB. Unix directories use 0700 and files 0600; Windows reuses private current-account/SYSTEM ACLs. Write new files under independent names with exclusive creation, make them durable, then update DB references. Do not overwrite a currently referenced file.
 
 Local unlock keys never enter packages, source, mygo.json, logs, CLI arguments, or environment variables. Updates do not create replacements. A missing/mismatched referenced key fails explicitly rather than being hidden by a new file.
 
@@ -425,39 +352,17 @@ Old backups use their original unlock material. Changing passwords or disabling 
 
 ## 12 Affected implementation locations
 
-| Location | Change |
-|---|---|
-| [app.go](../internal/desktop/app.go) | Two-phase startup, availability, locked routing, exit branches, once-only business initialization |
-| [settings.go](../internal/desktop/settings.go), [credentials_ui.go](../internal/desktop/credentials_ui.go), unlock module, `internal/locales` | Unlock group/switch/password forms, search/languages, managed-key menus |
-| internal/vault | Crypto, metadata validation, key loading, record access, transitions, short-lived memory |
-| [store.go](../internal/store/store.go) and schema upgrade | Pre-upgrade backup, initialization markers, metadata/ciphertext tables, format constraints |
-| [catalog.go](../internal/store/catalog.go) | Joint config/ciphertext transactions and references, without cascade deletion during catalog rebuild |
-| [data_paths.go](../internal/desktop/data_paths.go) | Release/development isolation; normal paths stop returning mygo.Secrets services |
-| [session_store.go](../internal/desktop/session_store.go), [credentials.go](../internal/desktop/credentials.go) | Unified access, business versions, removal of superseded cross-store compensation |
-| [ssh_runtime_config.go](../internal/desktop/ssh_runtime_config.go), [auth.go](../internal/sshclient/auth.go) | In-memory authentication instead of paths, retaining interaction/trust |
-| [file_connections.go](../internal/desktop/file_connections.go), [transfer_backend.go](../internal/desktop/transfer_backend.go) | Unlock admission/cache lifecycle without changing pause/recovery |
-| [mcp_data.go](../internal/desktop/mcp_data.go), [mcp_backend.go](../internal/desktop/mcp_backend.go) | Post-unlock initialization/listening, admission, temporary transition unavailability |
-| [workspace_store.go](../internal/desktop/workspace_store.go), [persistence.go](../internal/desktop/persistence.go) | No empty snapshots before unlock, existing serial writes with epoch checks |
-| One-time migration adapters | Old provider reads only in pending_migration, outside normal access |
-| [storage.md](storage.md), [session-settings.md](session-settings.md), [architecture.md](architecture.md), integration scripts | Current behavior, paired backups, isolated test credential initialization |
+See [architecture and lifecycle](architecture.md) for entry points and [data and credentials](storage.md) for current storage and recovery.
 
 No unrelated dependency upgrades, token redesign, whole-database encryption, installer signing, or general password-manager expansion.
 
 ## 13 Implementation sequence
 
-| Stage | Deliverable | Completion condition |
-|---|---|---|
-| 1 Storage/crypto core | Schema, Vault, local initialization, password unlock, epochs | Create/read/recover in isolated data; failures do not overwrite |
-| 2 Credentials/keys | Unified ciphertext, joint config transactions, in-memory SSH signers | No normal system-credential reads or connection-time key files |
-| 3 Startup/settings | One default-off switch, password creation/change, two phases, MCP/exit admission | No locked business access; locked exit preserves saved state |
-| 4 Transitions/migration | Three protection changes, crash convergence, migration/copy notices | Defined recovery at every commit boundary; no dual writes/implicit fallback |
-| 5 Integration/docs | Protocol regression, backups, permissions, startup checks | Record passed/failed/unverified matrix items |
-
-Together these form one complete feature. Do not ship forced storage changes without migration, exit protection, or backup instructions.
+The storage upgrade depends on migration, safe exit before unlock, and backup and recovery instructions. The acceptance matrix below records those requirements.
 
 ## 14 Acceptance matrix
 
-This remains the full matrix. Existing race tests and isolated encryption, rotation, backup/restore, and migration checks passed. They do not establish every native/protocol case. New automated cases and native UI acceptance require explicit validation authorization.
+This remains the full matrix. Existing race tests and isolated encryption, rotation, backup/restore, and migration checks passed. They do not establish every native/protocol case.
 
 ### 14.1 User behavior
 

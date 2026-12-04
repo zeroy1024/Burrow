@@ -161,6 +161,26 @@ func (a *app) journalTransfer(taskID int, run *transferRun, job *transferJob) er
 	if err := a.store.SaveManifest(ctx, taskID, store.Manifest{Root: root, Temporary: temporary, Total: m.Total, Done: m.Done, SourcePath: m.SourcePath, TargetPath: m.TargetPath, EntryName: name}); err != nil {
 		return err
 	}
+	return a.journalTransferProgress(ctx, taskID, run)
+}
+
+func (a *app) journalTransferNode(taskID int, run *transferRun, job *transferJob, node *transferNode) error {
+	if a.store == nil {
+		return nil
+	}
+	state, header, err := persistence.EncodeTransferCheckpoint(job, node)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
+	defer cancel()
+	if err := a.store.SaveTransferCheckpoint(ctx, taskID, node.Source, state, header); err != nil {
+		return err
+	}
+	return a.journalTransferProgress(ctx, taskID, run)
+}
+
+func (a *app) journalTransferProgress(ctx context.Context, taskID int, run *transferRun) error {
 	if run.MCP != nil {
 		return a.store.MCPProgress(ctx, taskID, max(run.Bytes.Load(), 0), max(run.Total.Load(), 0))
 	}

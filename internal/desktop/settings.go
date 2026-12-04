@@ -237,6 +237,13 @@ func (a *app) settingsCategoryHasMatch(index int) bool {
 		a.settingMatches(locales.MigrationImport(), locales.MigrationImportDescription())) {
 		return true
 	}
+	if index == 6 {
+		for _, notice := range dependencyNotices() {
+			if a.settingMatches(notice.name, notice.license) {
+				return true
+			}
+		}
+	}
 	return (index == 5 && a.securitySettingsMatch()) || a.settingMatches(settingsCategories()[index].label, texts[index]+english[index])
 }
 

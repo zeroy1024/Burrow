@@ -4,26 +4,7 @@
 
 ## Code entry points
 
-| Location | Responsibility |
-|---|---|
-| [main.go](../main.go) | App entry point |
-| [internal/desktop](../internal/desktop/) | Desktop pages, terminal views, credential and file conflict prompts, application startup and shutdown |
-| [internal/session](../internal/session/) | SSH connection reuse, channel queuing and cancellation, shell lifetime, monitoring, and forwarding listeners |
-| [internal/profile](../internal/profile/) | Endpoint snapshots, protocol options, gateway routes, and saved configuration validation |
-| [internal/workspace](../internal/workspace/) | Tab order and selection, split trees, focused panes, and workspace snapshot restoration |
-| [internal/transfer](../internal/transfer/) | Transfer scheduling, concurrency limits, pause/resume, conflicts, verified checkpoints, and file commits |
-| [internal/persistence](../internal/persistence/) | Workspace and queue snapshot codecs, serialized writes, and completion callbacks |
-| [internal/sshclient](../internal/sshclient/) | SSH connections, authentication, host trust, Shell/Exec/subsystems, and connection leases |
-| [internal/wggateway](../internal/wggateway/) | Pure user-space WireGuard/netstack, strict single-peer import, tunnel DNS, and authenticated probes |
-| [internal/fileclient](../internal/fileclient/) | Local, SFTP, and FTP/FTPS file operations and optional capabilities |
-| [internal/vault](../internal/vault/) | Credential encryption, unlock/data key lifecycle, protection transitions, and paired backups |
-| [internal/store](../internal/store/) | SQLite schema, transactions, host trust, and consistent backups |
-| [internal/mcpserver](../internal/mcpserver/) | Local Streamable HTTP, key validation, authorization, policies, tools, and auditing |
-| [internal/localfs](../internal/localfs/) | Platform file rules: private creation, Windows handle rename, and ACLs |
-| [internal/locales](../internal/locales/) | English/Chinese ARB/ICU catalogs, typed functions, retained messages, and localizable errors |
-| [internal/uikit](../internal/uikit/) | Shared presentation components and UI state |
-| [internal/theme](../internal/theme/) | App semantic/component tokens and generated output |
-| [internal/termtheme](../internal/termtheme/) | Ghostty color parsing, built-in schemes, and terminal preferences |
+[main.go](../main.go) starts the app. [Desktop](../internal/desktop/) coordinates the interface and calls the session, transfer, persistence, and MCP layers described below.
 
 The app composes UI and business behavior. UIKit consumes themes, display data, and callbacks; the app and protocol layers own network, file, credential, and background task lifecycles.
 
@@ -45,8 +26,6 @@ The process takes an exclusive lock, opens the database, and loads the unlock vi
 
 While locked, only startup UI is built; business ticks do not run. Menus, connections, MCP HTTP admission, and task admission are gated by app state. Exiting before initialization releases resources without overwriting saved catalogs, preferences, or workspaces with empty defaults.
 
-Automatic unlock uses private local files. Old Keychain-backed vaults first read the original key, rotate into a file-backed generation, and verify the committed result; missing keys never trigger a fallback or replacement. Legacy Keychain items remain for old backups. Portable backups use the in-memory data key to create an independent file wrapper.
-
 Protection changes and password changes use the existing persistence worker. They rotate the data key, re-encrypt all records, and commit atomically. New business admissions are refused during transition, while authenticated connections, running tasks, and checkpoints continue. An uncertain commit or failed business initialization prevents further use, avoiding restoration or saving of duplicate workspaces from partial state.
 
 ## Pages, windows, and tasks
@@ -65,20 +44,16 @@ Transfers use independent contexts and protocol clients/subsystems. Tasks are gr
 - Destination conflicts use real metadata. The app coordinates identical/overlapping targets; local targets conservatively account for case and Unicode normalization equivalence.
 - Local upload sources, download destinations, and cleanup resolve beneath retained directory handles. Recursion does not follow symbolic links. SFTP private staging permissions are specified in the creation request, before content is sent.
 - Structured data lives in SQLite. Catalog/workspace changes use transactions; settings/layout saves are debounced. Transfer workers commit manifests, digests, and rename intent at safe points. Read failures block overwrite rather than rebuilding the database.
-- Vault encrypts passwords, managed private keys, and saved passphrases into the database. Ciphertext and configuration commit together; endpoint snapshots retain business credential versions. System credential services are one-time migration sources only. All platforms use private local files for automatic unlock. See [data and credentials](storage.md) for formats and locations.
-
-Platform files isolate Unix metadata/mode bits and Windows ACLs. The Windows local client implements `PermissionPreserver` to copy and verify destination ACLs at commit. Private creation and native access live in `localfs`; queue logic does not embed Win32 calls. SSH agent uses separate Unix socket and local Windows named pipe entry points while sharing authentication lifecycle.
+- Vault commits ciphertext and configuration together. Endpoint snapshots retain credential versions. See [data and credentials](storage.md) for key storage, migration, and backups.
 
 See [file management and transfers](file-transfer.md) for user-visible recovery/failure semantics and [known limitations](limitations.md) for missing protocol capabilities.
 
 ## Interface languages
 
-The app reuses MyGo's language state and catalog generator. `mygo.json` declares `internal/locales`, with Simplified Chinese as the source and complete English resources. Language preferences use stable BCP 47 tags or an empty value for System. Menus and MCP presentation snapshots refresh on changes. Retained errors/notices store message functions and arguments for display-time formatting; business errors preserve their chains. Display copy is not an MCP filter, grant, or protocol value. See [interface languages](i18n.md).
+Display copy stays separate from permissions, protocol identifiers, and persisted values. See [interface languages](i18n.md).
 
 ## Terminal and local dependencies
 
-Burrow uses the Ghostty VT library shipped with the official MyGo terminal plugin. Each SSH session owns one terminal grid. `internal/terminalpane` uses the same rows and coordinates for drawing, selection and mouse reporting. The pane's font metrics and device pixel scale determine the remote PTY dimensions. The fixed header and status bar blur the rows drawn beneath them. See [Terminal and color schemes](terminal-themes.md).
-
-SFTP uses the upstream `github.com/pkg/sftp` module. Restricted overwrites use a verified private staging directory beside the target.
+Each SSH session owns one Ghostty grid. [Terminal rendering](../internal/terminalpane/) uses that grid for drawing and input. See [terminal and color schemes](terminal-themes.md) for layout, and [file management and transfers](file-transfer.md) for SFTP staging.
 
 Upstream licenses, resource manifests, and source attribution are retained. See [theme integration](theme-integration.md) and [UIKit](uikit.md) for component conventions.

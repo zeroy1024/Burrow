@@ -22,8 +22,45 @@ env:
   BURROW_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  verify:
+    name: 核对发布规则
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      revision: ${{ steps.release-rules.outputs.revision }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出待打包版本
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+      - name: 核对标签、发布说明和更新信任根
+        id: release-rules
+        env:
+          BURROW_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          git show "$BURROW_WORKFLOW_REVISION:scripts/repo_rules.py" > "$RUNNER_TEMP/burrow-repo-rules.py"
+          python3 -B "$RUNNER_TEMP/burrow-repo-rules.py" --tag "$BURROW_RELEASE_TAG"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            python3 -B "$RUNNER_TEMP/burrow-repo-rules.py" --github
+          fi
+          printf 'revision=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: 扫描当前文件与 Git 历史
+        env:
+          BURROW_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          git show "$BURROW_WORKFLOW_REVISION:scripts/check-secrets.sh" > "$RUNNER_TEMP/burrow-check-secrets.sh"
+          bash "$RUNNER_TEMP/burrow-check-secrets.sh"
+
   windows:
     name: Windows 双架构安装程序
+    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -38,25 +75,15 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          ref: ${{ needs.verify.outputs.revision }}
 
       - name: 安装打包依赖
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ca-certificates nsis 7zip
 
-      - name: 核对版本标签与许可
-        run: |
-          python3 - <<'PYTAG'
-          import json
-          import os
-          from pathlib import Path
-
-          version = json.loads(Path("mygo.json").read_text(encoding="utf-8"))["version"]
-          if os.environ["BURROW_RELEASE_TAG"] != f"v{version}":
-              raise SystemExit("Tag must match the version in mygo.json")
-          PYTAG
-          python3 scripts/licenses.py --check
+      - name: 核对许可证
+        run: python3 scripts/licenses.py --check
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -110,6 +137,7 @@ jobs:
 
   macos:
     name: macOS ARM64 DMG
+    needs: verify
     runs-on: macos-15
     timeout-minutes: 45
     defaults:
@@ -123,20 +151,10 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          ref: ${{ needs.verify.outputs.revision }}
 
-      - name: 核对版本标签与许可
-        run: |
-          python3 - <<'PYTAG'
-          import json
-          import os
-          from pathlib import Path
-
-          version = json.loads(Path("mygo.json").read_text(encoding="utf-8"))["version"]
-          if os.environ["BURROW_RELEASE_TAG"] != f"v{version}":
-              raise SystemExit("Tag must match the version in mygo.json")
-          PYTAG
-          python3 scripts/licenses.py --check
+      - name: 核对许可证
+        run: python3 scripts/licenses.py --check
 
       - name: 导入固定签名身份
         env:

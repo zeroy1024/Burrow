@@ -24,16 +24,21 @@ func OpenSnapshot(ctx context.Context, name string) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	if version != schemaVersion || application != applicationID {
+	if (version != 5 && version != schemaVersion) || application != applicationID {
 		return nil, errors.Join(fmt.Errorf("invalid Burrow snapshot schema %d (application %x)", version, application), db.Close())
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, transferCheckpoints: version >= 6}, nil
 }
 
 func (s *Store) ValidateSnapshot(ctx context.Context, snapshot *Store) error {
 	want, err := s.schemaObjects(ctx)
 	if err != nil {
 		return err
+	}
+	if !snapshot.transferCheckpoints {
+		want = slices.DeleteFunc(want, func(object [4]string) bool {
+			return object[0] == "table" && object[1] == "transfer_checkpoints"
+		})
 	}
 	got, err := snapshot.schemaObjects(ctx)
 	if err != nil {

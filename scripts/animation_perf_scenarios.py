@@ -342,12 +342,17 @@ def transfers(driver, record):
     for fraction in (0.25, 0.5, 0.75, 1):
         driver.input(dict(type="pointerMove", x=start[0] + (end[0] - start[0]) * fraction,
                           y=start[1] + (end[1] - start[1]) * fraction))
-    record("queue-drop", lambda: _release(driver, end), observation="latency")
+    record("queue-drop", lambda: _release(driver, end), settle=1.5, observation="latency",
+           presentation_marker="transfer-row:" + name)
     _task(driver, name, lambda task: task["Transferred"] > 0 and task["State"] == CONNECTED)
     _button(driver, "全部暂停")()
     paused = _task(driver, name, lambda task: task["State"] == PAUSED and not task["RunPresent"])
     _idle(driver)
-    record("resume-progress", _button(driver, "全部继续"), settle=1.55, frame_window="transfer-progress")
+    # The FTP fixture must resend the verified source prefix before new
+    # bytes move the progress bar. This wait is outside the active interval.
+    verification = paused["Transferred"] / (1 << 20)
+    record("resume-progress", _button(driver, "全部继续"), settle=verification + 1.55,
+           frame_window="transfer-progress")
     _task(driver, name, lambda task: task["Transferred"] > paused["Transferred"])
     _task(driver, name, lambda task: task["State"] == DONE)
     _check((local / name).stat().st_size == size, "file transfer did not publish the expected fixture bytes")
@@ -450,13 +455,15 @@ def reduced_motion_toast(driver, record):
         fraction = step / 8
         driver.input(dict(type="pointerMove", x=start[0] + (end[0] - start[0]) * fraction,
                           y=start[1] + (end[1] - start[1]) * fraction))
-    record("denied-upload", lambda: _release(driver, end), observation="latency")
     title = name + " 传输失败"
+    record("denied-upload", lambda: _release(driver, end), settle=2, observation="latency",
+           presentation_marker="toast-visible:" + title)
     _node(driver, title, ("text",))
     tasks = driver.snapshot().get("TransferTasks") or []
     _check(any(task["Name"] == name and task["State"] == FAILED and task["ErrorText"]
                for task in tasks), "notification did not correspond to a failed upload")
-    record("toast-dismiss", _button(driver, "关闭通知"), settle=0.3, observation="latency")
+    record("toast-dismiss", _button(driver, "关闭通知"), settle=0.3, observation="latency",
+           presentation_marker="toast-cleared")
     driver.wait("notification dismissed by its close button",
                 lambda: not _nodes(driver, title, ("text",)) and not _nodes(driver, "关闭通知", ("button",)),
                 timeout=0.5)
@@ -501,10 +508,11 @@ def run_scenarios(driver, measure, selected=None):
     for name in SCENARIOS if selected is None else selected:
         fps, scenario = available[name]
 
-        def record(phase, action, *, settle=0.65, frame_window=None, target_fps=fps, observation="trigger"):
+        def record(phase, action, *, settle=0.65, frame_window=None, target_fps=fps, observation="trigger",
+                   presentation_marker=None):
             driver.window_focused()
             measure(f"{name}/{phase}", target_fps, action, settle=settle, frame_window=frame_window,
-                    observation=observation)
+                    observation=observation, presentation_marker=presentation_marker)
 
         try:
             scenario(driver, record)

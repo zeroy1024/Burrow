@@ -12,6 +12,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/profile"
 	"github.com/zeroy1024/Burrow/internal/workspace"
+	"golang.org/x/text/unicode/norm"
 )
 
 type Snapshot struct {
@@ -102,6 +103,51 @@ type Manifest struct {
 	SourcePath, TargetPath string
 }
 
+// RepairLegacyTasks corrects the two specific inconsistent states produced by
+// old workers before validation runs. It never adds a path to the ownership list.
+func (saved *Snapshot) RepairLegacyTasks() {
+	ftpSessions := make(map[int]bool, len(saved.Sessions))
+	for _, session := range saved.Sessions {
+		ftpSessions[session.ID] = session.Session.Endpoint.Protocol == "ftp"
+	}
+	for i := range saved.Tasks {
+		task := &saved.Tasks[i]
+		if task.Root == nil {
+			continue
+		}
+		if task.SourceRemote && ftpSessions[task.Session] && task.Name == Base(true, task.SourcePath) &&
+			strings.EqualFold(norm.NFC.String(task.Name), norm.NFC.String(task.Root.Entry.Name)) {
+			task.Root.Entry.Name = task.Name
+		}
+		if task.SourceRemote || len(task.Temporary) == 0 {
+			continue
+		}
+		owned := make(map[string]bool, len(task.Temporary))
+		for _, name := range task.Temporary {
+			owned[name] = true
+		}
+		repairDiscardedStage(task.Root, owned)
+	}
+}
+
+func repairDiscardedStage(node *SavedNode, owned map[string]bool) {
+	if node == nil {
+		return
+	}
+	if owned[node.StageDirectory] && node.Temporary == Join(true, node.StageDirectory, "content") &&
+		!owned[node.Temporary] && !node.Done && !node.Skipped && !node.Committing &&
+		node.Staged != nil && node.Partial != nil && node.Digest != "" && node.Checkpoint != nil &&
+		node.Checkpoint.Offset == node.Entry.Size && node.Checkpoint.Digest == node.Digest {
+		// The old skip path dropped content from the ownership list as soon as
+		// Remove succeeded, then returned early if removing its directory failed.
+		node.Temporary, node.Digest = "", ""
+		node.Staged, node.Partial, node.Checkpoint = nil, nil, nil
+	}
+	for _, child := range node.Children {
+		repairDiscardedStage(child, owned)
+	}
+}
+
 func SnapshotManifest(job *Job) *Manifest {
 	m := &Manifest{Root: snapshotNode(job.Root), Total: job.Total, Done: job.DoneBytes, Temporary: []string{}, SourcePath: job.SourcePath, TargetPath: job.TargetPath}
 	for name := range job.Temporary {
@@ -114,6 +160,15 @@ func snapshotNode(node *Node) *SavedNode {
 	if node == nil {
 		return nil
 	}
+	stored := SnapshotNodeState(node)
+	for _, child := range node.Children {
+		stored.Children = append(stored.Children, snapshotNode(child))
+	}
+	return stored
+}
+
+// SnapshotNodeState copies a node's checkpoint fields without copying its children.
+func SnapshotNodeState(node *Node) *SavedNode {
 	stored := &SavedNode{Source: node.Source, Destination: node.Destination, Temporary: node.Temporary,
 		StageDirectory: node.StageDirectory, StageSetupFailed: node.StageSetupFailed,
 		Entry: node.Entry, Approved: node.Approved, Committing: node.Committing,
@@ -131,9 +186,6 @@ func snapshotNode(node *Node) *SavedNode {
 	if node.Checkpoint != nil {
 		checkpoint := *node.Checkpoint
 		stored.Checkpoint = &checkpoint
-	}
-	for _, child := range node.Children {
-		stored.Children = append(stored.Children, snapshotNode(child))
 	}
 	return stored
 }
@@ -244,7 +296,7 @@ func (saved *Snapshot) Validate() error {
 			task.Total < 0 || task.DoneBytes < 0 || task.Entry.Size < 0 || task.Policy < 0 || task.Policy > 3 ||
 			task.CleanupPending && task.State != Failed ||
 			!SafeName(task.Name) || !SafeName(task.Entry.Name) ||
-			task.SourcePath == "" || task.TargetPath == "" || strings.ContainsRune(task.SourcePath+task.TargetPath, '\x00') {
+			!ValidPaths(task.SourcePath, task.TargetPath) {
 			return locales.NewError(locales.MessageInvalidTransferTaskRecord)
 		}
 		ids[task.ID] = true
@@ -468,6 +520,7 @@ func (task *Task[S]) Snapshot(sessionID int) SavedTask {
 		manifest = SnapshotManifest(job)
 	}
 	entry := task.Entry
+	entry.Name = job.Name
 	if manifest.Root != nil && manifest.Root.Destination != "" {
 		entry.Name = Base(!job.SourceRemote, manifest.Root.Destination)
 	}

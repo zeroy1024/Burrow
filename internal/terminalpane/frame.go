@@ -14,23 +14,30 @@ type glyphCell struct {
 	style  cellStyle
 	fg, bg ui.Color
 }
+
+const (
+	styleColorPalette = 1
+	styleColorRGB     = 2
+)
+
 type screenRow struct {
-	wrapped   bool
-	selection selectionRange
-	selected  bool
-	id        rowID
-	y         int
-	cells     []glyphCell
+	wrapped, keepBackground bool
+	selection               selectionRange
+	selected                bool
+	id                      rowID
+	y                       int
+	cells                   []glyphCell
 }
 type frame struct {
-	pageStart    pagePoint
-	hasPageStart bool
-	pictures     []placement
-	bitmaps      map[uint32]*picture
-	rows         []screenRow
-	cursor       frameCursor
-	colors       frameColors
-	scroll       scrollRange
+	pageStart      pagePoint
+	hasPageStart   bool
+	keepBackground bool
+	pictures       []placement
+	bitmaps        map[uint32]*picture
+	rows           []screenRow
+	cursor         frameCursor
+	colors         frameColors
+	scroll         scrollRange
 }
 
 func colorOf(c rgb) ui.Color { return ui.RGB(c.R, c.G, c.B) }
@@ -68,14 +75,15 @@ func (g *grid) frame(l Layout, scale float32, previous frame, viewportOnly bool)
 	if err := nativeError(g.getState(g.state, 3, unsafe.Pointer(&dirty))); err != nil {
 		return f, err
 	}
-	var cache map[rowID][]glyphCell
+	var cache map[rowID]*screenRow
 	// Ghostty marks rows dirty when the viewport moves, even though shifting
 	// an existing row to another viewport position cannot change its cells.
 	if (viewportOnly || dirty != 2) && f.colors == previous.colors {
-		cache = make(map[rowID][]glyphCell, len(previous.rows))
-		for _, r := range previous.rows {
+		cache = make(map[rowID]*screenRow, len(previous.rows))
+		for i := range previous.rows {
+			r := &previous.rows[i]
 			if r.id != (rowID{}) {
-				cache[r.id] = r.cells
+				cache[r.id] = r
 			}
 		}
 	}
@@ -98,20 +106,19 @@ func (g *grid) frame(l Layout, scale float32, previous frame, viewportOnly bool)
 		}
 		r.selection.Size = unsafe.Sizeof(r.selection)
 		r.selected = g.getRow(g.iterator, 4, unsafe.Pointer(&r.selection)) == 0
-		if cells, ok := cache[r.id]; ok && (viewportOnly || !changed) {
-			r.cells = cells
-		} else {
-			if r.cells, err = g.rowCells(f.colors); err != nil {
-				return f, err
-			}
+		if old, ok := cache[r.id]; ok && (viewportOnly || !changed) {
+			r.cells, r.keepBackground = old.cells, old.keepBackground
+		} else if err := g.readRowCells(&r, f.colors); err != nil {
+			return f, err
 		}
+		f.keepBackground = f.keepBackground || r.keepBackground
 		f.rows = append(f.rows, r)
 	}
 	f.pictures, f.bitmaps = g.placements(previous.bitmaps, f.rows, l, scale)
 	return f, nativeError(g.clean(g.state))
 }
 
-func (g *grid) rowCells(colors frameColors) ([]glyphCell, error) {
+func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 	// GhosttyCellsView borrows the row's packed cells from the render state.
 	// A zero word has no grapheme or background, so it needs no per-cell calls.
 	var raw struct {
@@ -119,26 +126,25 @@ func (g *grid) rowCells(colors frameColors) ([]glyphCell, error) {
 		len   uintptr
 	}
 	if err := nativeError(g.getRow(g.iterator, 5, unsafe.Pointer(&raw))); err != nil {
-		return nil, err
+		return err
 	}
 	if raw.cells == nil || raw.len != uintptr(g.cols) {
-		return nil, fmt.Errorf("Ghostty VT returned an invalid view of the %d-column row", g.cols)
+		return fmt.Errorf("Ghostty VT returned an invalid view of the %d-column row", g.cols)
 	}
 	if err := nativeError(g.getRow(g.iterator, 3, unsafe.Pointer(&g.cells))); err != nil {
-		return nil, err
+		return err
 	}
-	var cells []glyphCell
 	var scratch [8]rune
 	for x, value := range unsafe.Slice(raw.cells, int(raw.len)) {
 		if value == 0 {
 			continue
 		}
 		if err := nativeError(g.selectCell(g.cells, uint16(x))); err != nil {
-			return nil, err
+			return err
 		}
 		var count uint32
 		if err := nativeError(g.getCell(g.cells, 3, unsafe.Pointer(&count))); err != nil {
-			return nil, err
+			return err
 		}
 		var bg rgb
 		hasBG := g.getCell(g.cells, 5, unsafe.Pointer(&bg)) == 0
@@ -151,7 +157,7 @@ func (g *grid) rowCells(colors frameColors) ([]glyphCell, error) {
 		}
 		cell.style.Size = unsafe.Sizeof(cell.style)
 		if err := nativeError(g.getCell(g.cells, 2, unsafe.Pointer(&cell.style))); err != nil {
-			return nil, err
+			return err
 		}
 		var fg rgb
 		if g.getCell(g.cells, 6, unsafe.Pointer(&fg)) == 0 {
@@ -165,13 +171,18 @@ func (g *grid) rowCells(colors frameColors) ([]glyphCell, error) {
 				cp = cp[:count]
 			}
 			if err := nativeError(g.getCell(g.cells, 4, unsafe.Pointer(&cp[0]))); err != nil {
-				return nil, err
+				return err
 			}
 			cell.text = string(cp)
+			style := cell.style
+			// The standard palette tint cannot account for a cell's own
+			// RGB, extended palette, faint, or reverse-video foreground.
+			row.keepBackground = row.keepBackground || !style.Invisible && (style.Faint || style.Inverse ||
+				style.FG.Tag == styleColorRGB || style.FG.Tag == styleColorPalette && style.FG.Value[0] >= 16)
 		}
-		cells = append(cells, cell)
+		row.cells = append(row.cells, cell)
 	}
-	return cells, nil
+	return nil
 }
 
 type paintFont struct{ bold, italic bool }

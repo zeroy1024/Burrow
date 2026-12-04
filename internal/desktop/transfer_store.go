@@ -213,9 +213,8 @@ func (a *app) restoreTransfers() (err error) {
 	for _, stored := range saved.Tasks {
 		task := transfer.RestoreTask(stored, batches[stored.Batch], sessions[stored.Session], owners[stored.Session])
 		q.Tasks = append(q.Tasks, task)
-		if task.MCP != nil && a.mcpBackend != nil {
+		if task.MCP != nil {
 			task.Session.gatewayScope = "mcp:" + task.Session.restoreID
-			a.mcpBackend.observeGroup(task.Session.connection)
 			owner, ownerErr := a.store.MCPTask(a.ctx, task.ID)
 			if ownerErr != nil {
 				return ownerErr
@@ -226,7 +225,9 @@ func (a *app) restoreTransfers() (err error) {
 			if task.State == transferFailed && (owner.State == "intercepted" || owner.State == "partial_intercepted") {
 				task.MCP.Outcome = owner.State
 			}
-			a.mcpBackend.attachTransfer(task)
+			if a.mcpBackend != nil {
+				a.mcpBackend.attachTransfer(task)
+			}
 		}
 	}
 	q.NextID, q.NextBatchID = saved.NextID, saved.NextBatchID

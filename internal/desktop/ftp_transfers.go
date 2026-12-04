@@ -142,19 +142,6 @@ func (a *app) enqueueFiles(
 	var snapshot *fileSession
 	var batch *transferBatch
 	for _, entry := range entries {
-		if !transfer.SafeName(entry.name) {
-			uikit.Toast(c, uikit.ToastProps{ID: "transfer-invalid-name", Tone: uikit.ToneDanger,
-				Title: locales.Deferred(
-					locales.MessageTheFilenameCannotBeSafelyUsedInTheDestinationPath,
-				), Detail: locales.Raw(
-					entry.name,
-				)})
-			continue
-		}
-		if snapshot == nil {
-			snapshot = a.snapshotTransferSession(session)
-			batch = a.transfers.NewBatch(transfer.ParsePolicy(a.prefs.ConflictPolicy))
-		}
 		sourcePath := entry.path
 		if sourcePath == "" {
 			pane := session.local
@@ -162,6 +149,19 @@ func (a *app) enqueueFiles(
 				pane = session.remote
 			}
 			sourcePath = transfer.Join(sourceRemote, pane.path, entry.name)
+		}
+		if !transfer.SafeName(entry.name) || !transfer.ValidPaths(sourcePath, targetPath) {
+			title := locales.MessageTheFilenameCannotBeSafelyUsedInTheDestinationPath
+			if !transfer.ValidPaths(sourcePath, targetPath) {
+				title = locales.MessageTransferPathEncodingInvalid
+			}
+			uikit.Toast(c, uikit.ToastProps{ID: "transfer-invalid-name", Tone: uikit.ToneDanger,
+				Title: locales.Deferred(title), Detail: locales.Raw(entry.name)})
+			continue
+		}
+		if snapshot == nil {
+			snapshot = a.snapshotTransferSession(session)
+			batch = a.transfers.NewBatch(transfer.ParsePolicy(a.prefs.ConflictPolicy))
 		}
 		task := &transferTask{
 			Session: snapshot, View: session, SourceRemote: sourceRemote, SourcePath: sourcePath, TargetPath: targetPath,

@@ -442,7 +442,7 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 		Key: d, PaneRect: pane, TabRect: tab, Tab: tabTarget,
 		Settling: d.phase != dragActive, Motion: uikit.MotionOverride(a.reduceMotion(c)),
 	}, func() {
-		colors := a.terminalViewColors(c, a.sessionScheme(d.session), d.session, false)
+		colors := a.terminalPreviewColors(c, d.session)
 		background := colors.ChromeBackground
 		surface := terminalSurface(background)
 		uikit.DragPaneGhost(c, background, surface).Children(func() {
@@ -471,7 +471,7 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 }
 
 func (a *app) paneDragPreview(c *ui.Context, session *remoteSession) {
-	background := a.terminalViewColors(c, a.sessionScheme(session), session, false).ChromeBackground
+	background := a.terminalPreviewColors(c, session).ChromeBackground
 	surface := terminalSurface(background)
 	// PassThrough is per element in MyGo; every preview descendant must opt out of hit testing.
 	uikit.DragPaneGhost(c, background, surface).Children(func() {

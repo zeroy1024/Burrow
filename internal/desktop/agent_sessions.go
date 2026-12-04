@@ -2,13 +2,14 @@ package desktop
 
 import (
 	"bytes"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 	"math"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
+	"github.com/zeroy1024/Burrow/internal/workspace"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -96,12 +97,7 @@ func (a *app) agentActivity(event mcpserver.Activity) {
 		block := &agentBlock{request: event}
 		view.running[event.OperationID] = block
 		view.blocks = append(view.blocks, block)
-		// The oldest block that has ended makes room.
-		if len(view.blocks) > agentBlockLimit {
-			if ended := slices.IndexFunc(view.blocks, func(b *agentBlock) bool { return view.running[b.request.OperationID] != b }); ended >= 0 {
-				view.blocks = slices.Delete(view.blocks, ended, ended+1)
-			}
-		}
+		view.trimBlocks()
 		a.agentChanged(view)
 		return
 	}
@@ -130,6 +126,7 @@ func (a *app) agentActivity(event mcpserver.Activity) {
 		block.queued = true
 	} else {
 		delete(view.running, event.OperationID)
+		view.trimBlocks()
 	}
 	a.agentChanged(view)
 }
@@ -156,9 +153,25 @@ func (a *app) agentTransferChanged(operationID, status, detail string) {
 		if status != "queued" {
 			block.results = append(block.results, agentResult{status: status, detail: detail, elapsed: view.last.Sub(block.request.At)})
 		}
+		view.trimBlocks()
 		a.agentChanged(view)
 		return
 	}
+}
+
+// A burst can exceed the limit while its operations are still running.
+func (v *agentView) trimBlocks() {
+	excess := len(v.blocks) - agentBlockLimit
+	if excess <= 0 {
+		return
+	}
+	v.blocks = slices.DeleteFunc(v.blocks, func(block *agentBlock) bool {
+		if excess == 0 || v.running[block.request.OperationID] == block {
+			return false
+		}
+		excess--
+		return true
+	})
 }
 
 // write adds a chunk of one stream: its finished lines join the block, and
@@ -169,6 +182,15 @@ func (b *agentBlock) write(stream int, data []byte) {
 	end := bytes.LastIndexByte(s.pending, '\n') + 1
 	if end == 0 && len(s.pending) > agentPendingLimit {
 		end = len(s.pending)
+		// The writer may split a UTF-8 rune across chunks.
+		for at := end - 1; at > end-utf8.UTFMax; at-- {
+			if utf8.RuneStart(s.pending[at]) {
+				if !utf8.FullRune(s.pending[at:]) {
+					end = at
+				}
+				break
+			}
+		}
 	}
 	if end == 0 {
 		return

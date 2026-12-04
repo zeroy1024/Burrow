@@ -21,6 +21,7 @@ type animationTraceFrame struct {
 	Submitted float64 `json:"submitted"`
 	Presented float64 `json:"presented"`
 	Surface   int     `json:"surface"`
+	Markers   []string `json:"markers,omitempty"`
 }
 
 type animationTraceUnchanged struct {
@@ -95,7 +96,7 @@ func AnimationPerfClock() float64 {
 	return animationTraceNow()
 }
 
-func traceAnimationPresent(layer, drawable id) {
+func traceAnimationPresent(layer, drawable id, markers []string) {
 	if animationTracePath == "" {
 		return
 	}
@@ -122,7 +123,11 @@ func traceAnimationPresent(layer, drawable id) {
 		animationTrace.Unlock()
 		return
 	}
-	animationTrace.pending[native] = animationTraceFrame{Submitted: animationTraceNow(), Surface: animationSurface(layer)}
+	animationTrace.pending[native] = animationTraceFrame{
+		Submitted: animationTraceNow(),
+		Surface:   animationSurface(layer),
+		Markers:   append([]string(nil), markers...),
+	}
 	animationTrace.Unlock()
 	native.Send(animationTraceAdd, animationHandler)
 }

@@ -64,7 +64,13 @@ func prepareTransferResume(
 	}
 
 	if checkpoint.Offset > 0 {
-		resume.hash, err = verifiedTransferPrefix(ctx, target, node.Temporary, partial, checkpoint)
+		limit := partial.Size
+		if node.Partial == nil && node.Staged == nil {
+			// After a crash the server may still be receiving write buffers
+			// that were queued before the process closed its socket.
+			limit = node.Entry.Size
+		}
+		resume.hash, partial, err = verifiedTransferPrefix(ctx, target, node.Temporary, partial, checkpoint, limit)
 		if err != nil {
 			return resume, err
 		}
@@ -82,10 +88,39 @@ func verifiedTransferPrefix(
 	name string,
 	partial fileclient.Entry,
 	checkpoint *Checkpoint,
-) (hash.Hash, error) {
+	limit int64,
+) (hash.Hash, fileclient.Entry, error) {
+	mayGrow := limit > partial.Size
+	for {
+		h, size, err := readTransferPrefix(ctx, target, name, checkpoint, limit)
+		if err != nil {
+			return nil, partial, err
+		}
+		fresh, err := target.Stat(ctx, name)
+		if err != nil {
+			return nil, partial, err
+		}
+		if size == partial.Size && sameTransferEntry(fresh, partial) && partial.Owner == fresh.Owner {
+			return h, fresh, nil
+		}
+
+		// Retry once when only the unconfirmed tail grew. The stored prefix
+		// must still match, and the next read must see a stable file.
+		baseline := fresh
+		baseline.Size, baseline.Modified = partial.Size, partial.Modified
+		if !mayGrow || !sameTransferEntry(baseline, partial) || partial.Owner != fresh.Owner ||
+			partial.ModeKnown != fresh.ModeKnown || fresh.Size <= partial.Size ||
+			size < partial.Size || size > fresh.Size || fresh.Size > limit {
+			return nil, partial, locales.Errorf(locales.MessageThePartialFileChangedDuringVerification, name)
+		}
+		partial, mayGrow = fresh, false
+	}
+}
+
+func readTransferPrefix(ctx context.Context, target fileclient.Client, name string, checkpoint *Checkpoint, limit int64) (hash.Hash, int64, error) {
 	input, err := target.OpenRead(ctx, name, 0)
 	if err != nil {
-		return nil, locales.Errorf(locales.MessageUnableToVerifyTheTransferredPortionItWasNotReused, name, err)
+		return nil, 0, locales.Errorf(locales.MessageUnableToVerifyTheTransferredPortionItWasNotReused, name, err)
 	}
 	h := sha256.New()
 	prefix, readErr := io.CopyN(h, input, checkpoint.Offset)
@@ -93,23 +128,19 @@ func verifiedTransferPrefix(
 	if readErr == nil {
 		// FTP requires the RETR data stream to reach EOF before its final reply.
 		// Unacknowledged trailing bytes are discarded and overwritten on resume.
-		tail, readErr = io.Copy(io.Discard, transferSizedReader(input, partial.Size-checkpoint.Offset))
+		tail, readErr = io.Copy(io.Discard, transferSizedReader(input, limit-checkpoint.Offset))
 	}
 	closeErr := input.Close()
 	if readErr != nil || closeErr != nil {
-		return nil, errors.Join(readErr, closeErr)
+		return nil, 0, errors.Join(readErr, closeErr)
 	}
-	if prefix+tail != partial.Size || hex.EncodeToString(h.Sum(nil)) != checkpoint.Digest {
-		return nil, locales.Errorf(locales.MessageTheTransferredContentHasChangedItWasNotReused, name)
+	if hex.EncodeToString(h.Sum(nil)) != checkpoint.Digest {
+		return nil, 0, locales.Errorf(locales.MessageTheTransferredContentHasChangedItWasNotReused, name)
 	}
-	fresh, err := target.Stat(ctx, name)
-	if err != nil {
-		return nil, err
+	if tail > limit-checkpoint.Offset {
+		return nil, 0, locales.Errorf(locales.MessageThePartialFileChangedDuringVerification, name)
 	}
-	if !sameTransferEntry(fresh, partial) {
-		return nil, locales.Errorf(locales.MessageThePartialFileChangedDuringVerification, name)
-	}
-	return h, nil
+	return h, prefix + tail, nil
 }
 
 func preserveTransferPermissions(
@@ -241,6 +272,7 @@ func discardTransferStage(ctx context.Context, target fileclient.Client, job *Jo
 			}
 		}
 		delete(job.Temporary, node.Temporary)
+		clearTransferTemporary(node, node.Temporary)
 	}
 	if node.StageDirectory != "" {
 		if !absent[node.StageDirectory] {
@@ -252,13 +284,10 @@ func discardTransferStage(ctx context.Context, target fileclient.Client, job *Jo
 		node.StageDirectory = ""
 		node.StageSetupFailed = false
 	}
-	node.Temporary, node.Digest, node.Staged = "", "", nil
-	node.Partial, node.Checkpoint = nil, nil
-	node.Committing = false
 	return nil
 }
 
-func verifyCompletedTransfers(ctx context.Context, target fileclient.Client, node *Node) error {
+func verifyCompletedTransfers(ctx context.Context, target fileclient.Client, node *Node, run *Run) error {
 	if node.Skipped {
 		return nil
 	}
@@ -271,13 +300,36 @@ func verifyCompletedTransfers(ctx context.Context, target fileclient.Client, nod
 			!entry.Directory && (entry.Size != node.Entry.Size || entry.ModeKnown && !entry.Mode.IsRegular()) {
 			return locales.Errorf(locales.MessageTheCompletedDestinationTypeOrSizeHasChangedQueueItAgain, node.Destination)
 		}
+		if !entry.Directory && node.Digest != "" {
+			digest, err := hashTransferFile(ctx, target, node.Destination, node.Entry.Size)
+			if err != nil && !matchesUnreadableDestination(node, entry, err) {
+				return locales.Errorf(locales.MessageTheCompletedDestinationHasChangedQueueItAgain, node.Destination, err)
+			}
+			if err == nil && digest != node.Digest {
+				return locales.Errorf(locales.MessageTheCompletedDestinationHasChangedQueueItAgain, node.Destination,
+					locales.NewError(locales.MessageTheDestinationContentsDoNotMatch))
+			}
+		}
+		if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
+			return err
+		}
+		run.rememberLocalDestination(node.Destination)
 	}
 	for _, child := range node.Children {
-		if err := verifyCompletedTransfers(ctx, target, child); err != nil {
+		if err := verifyCompletedTransfers(ctx, target, child, run); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func matchesUnreadableDestination(node *Node, entry fileclient.Entry, err error) bool {
+	// An overwrite can deliberately preserve a write-only target. In that case
+	// only the committed metadata is available to the same user on retry.
+	return errors.Is(err, fs.ErrPermission) && node.Approved != nil && node.Staged != nil &&
+		node.Approved.ModeKnown && node.Approved.Mode.Perm()&0400 == 0 &&
+		node.Staged.ModeKnown && entry.ModeKnown && entry.Mode == node.Staged.Mode &&
+		entry.Owner != "" && entry.Owner == node.Staged.Owner && sameTransferEntry(entry, *node.Staged)
 }
 
 func reconcileTransferCommits(ctx context.Context, target fileclient.Client, job *Job, node *Node, run *Run) error {

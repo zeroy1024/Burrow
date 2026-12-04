@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"fmt"
 	"image/color"
 	"io"
@@ -56,7 +57,7 @@ func TestTransparentTerminalBackgroundMatchesHistoryAndLiveGrid(t *testing.T) {
 				card := uikit.TerminalPaneCard(c, 8, colors, true)
 				if session.terminal != nil {
 					card.Children(func() {
-						terminalpane.ViewOnBackground(c, live, 0, 0, 4, uikit.Color(colors.ChromeBackground)).Fill()
+						terminalpane.ViewOnBackground(c, live, 0, 0, 4, uikit.Color(colors.ChromeBackground), false).Fill()
 					})
 				}
 			}, 200, 100)
@@ -125,7 +126,7 @@ func TestRemoteColorsKeepInactiveTerminalBackground(t *testing.T) {
 		}
 		background := uikit.Color(colors.Background)
 		body.Background(background).Children(func() {
-			terminalpane.ViewOnBackground(c, live, 0, 0, 4, background).Fill()
+			terminalpane.ViewOnBackground(c, live, 0, 0, 4, background, false).Fill()
 		})
 	}, 200, 100)
 	view.Frame()
@@ -141,6 +142,10 @@ func TestRemoteColorsKeepInactiveTerminalBackground(t *testing.T) {
 		{"first 16 colors", "\x1b]4;4;#969696\x07", "\x1b]104;4\x07", scheme.Background},
 		{"extended palette", "\x1b]4;200;#969696\x07", "\x1b]104;200\x07", scheme.Background},
 		{"background", "\x1b]11;#296237\x07", "\x1b]111\x07", theme.Hex("#296237")},
+		{"indexed cell", "\x1b[H\x1b[38;5;197mcolor\x1b[0m", "\x1b[H\x1b[2K", scheme.Background},
+		{"truecolor cell", "\x1b[H\x1b[38;2;114;114;114mcolor\x1b[0m", "\x1b[H\x1b[2K", scheme.Background},
+		{"faint cell", "\x1b[H\x1b[2mfaint\x1b[0m", "\x1b[H\x1b[2K", scheme.Background},
+		{"reverse cell", "\x1b[H\x1b[7mreverse\x1b[0m", "\x1b[H\x1b[2K", scheme.Background},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			live.Feed([]byte(test.set))
@@ -156,5 +161,59 @@ func TestRemoteColorsKeepInactiveTerminalBackground(t *testing.T) {
 				t.Errorf("reset inactive background = %v, want %v", got, inactive)
 			}
 		})
+	}
+}
+
+func TestLiveTerminalUsesOneFrameForTextAndBackground(t *testing.T) {
+	scheme, _ := termtheme.Lookup(termtheme.DefaultLight)
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { writer.Close() })
+	ink := uikit.Color(scheme.Foreground)
+	live, err := terminalpane.New(terminal.Options{
+		Conn: terminalSurfaceTestStream{reader},
+		Font: terminal.Font{Family: "monospace", Size: 14},
+		Theme: &terminal.Theme{
+			Background: uikit.Color(scheme.Background),
+			Foreground: ink,
+		},
+		NoBlink: true,
+	}, 20, 4, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { live.Close(); <-live.Done() })
+	a := &app{}
+	session := &remoteSession{terminal: &sshTerminal{view: live}}
+	var betweenBuildAndDraw []byte
+	view := ui.NewTester(func(c *ui.Context) {
+		colors := a.terminalViewColors(c, scheme, session, false)
+		if betweenBuildAndDraw != nil {
+			live.Feed(betweenBuildAndDraw)
+			betweenBuildAndDraw = nil
+			// A drag preview may read the colors during the same build.
+			a.terminalPreviewColors(c, session)
+		}
+		card := uikit.TerminalPaneCard(c, 0, colors, true)
+		card.Children(func() {
+			terminalpane.ViewOnBackground(c, live, 0, 0, 4, uikit.Color(colors.ChromeBackground), false).Fill()
+		})
+	}, 230, 120)
+
+	live.Feed([]byte("first frame"))
+	view.Frame()
+	before := view.Image()
+	betweenBuildAndDraw = []byte("\x1b[?5h\rSECOND")
+	view.Frame()
+	if !bytes.Equal(before.Pix, view.Image().Pix) {
+		t.Fatal("output received after preparing the pane changed the current frame")
+	}
+
+	view.Frame()
+	after := view.Image()
+	if got := color.NRGBA(after.RGBAAt(160, 80)); got != scheme.Foreground {
+		t.Fatalf("reverse-screen background = %v, want %v", got, scheme.Foreground)
+	}
+	if bytes.Equal(before.Pix, after.Pix) {
+		t.Fatal("rebuilding the pane did not paint the updated frame")
 	}
 }

@@ -13,16 +13,17 @@ import (
 // View paints the VT over the entire pane. Header and footer reserve PTY
 // space; their materials are composed by the caller after the grid is drawn.
 func View(c *ui.Context, t *Terminal, header, footer, side float32) ui.Element {
-	return view(c, t, header, footer, side, ui.Transparent)
+	return view(c, t, header, footer, side, ui.Transparent, c.Preferences().ReduceMotion, false)
 }
 
 // ViewOnBackground shares a background painted by the parent across the grid
-// and its chrome. The visible background is used for the scrollbar contrast.
-func ViewOnBackground(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color) ui.Element {
-	return view(c, t, header, footer, side, background)
+// and its chrome. Call PaneBackground before building the parent so it and the
+// terminal use the same snapshot.
+func ViewOnBackground(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color, reduceMotion bool) ui.Element {
+	return view(c, t, header, footer, side, background, reduceMotion, true)
 }
 
-func view(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color) ui.Element {
+func view(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color, reduceMotion, sharedBackground bool) ui.Element {
 	e := ui.Box(c).Direction(ui.LeftToRight).Focusable().FocusRing(false).Cursor(ui.CursorText).Clip()
 	x, y, over := e.PointerPosition()
 	hovered := over && e.Hovered()
@@ -40,8 +41,8 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 			}
 		}
 	}
-	if !t.closed && t.layout.Rows > 0 && t.lastRevision != t.revision {
-		t.refresh(c.Now())
+	if !sharedBackground && !t.closed && t.layout.Rows > 0 {
+		t.refresh(c.Now(), reduceMotion)
 	}
 	caret := t.cursorRect()
 	if t.preedit != "" {
@@ -57,7 +58,23 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 		if t.closed {
 			return
 		}
-		t.updateLayout(r.W, r.H, header, footer, side, p.Scale())
+		if sharedBackground {
+			// Paint the frame already used by the pane chrome. Resizing the
+			// VT prepares new rows and caret geometry for the requested frame.
+			if t.layout.Rows != 0 {
+				t.advanceSlide(p.Now(), reduceMotion)
+				t.draw(p, r, hovered && t.overScrollbar(x, y), highContrast, background)
+			}
+			if t.updateLayout(r.W, r.H, header, footer, side, p.Scale()) {
+				services.Invalidate()
+			}
+			return
+		}
+		if t.updateLayout(r.W, r.H, header, footer, side, p.Scale()) {
+			// TextCaret was published before the painter measured the grid.
+			services.Invalidate()
+		}
+		t.refresh(p.Now(), reduceMotion)
 		t.draw(p, r, hovered && t.overScrollbar(x, y), highContrast, background)
 	})
 }
@@ -73,12 +90,18 @@ func (t *Terminal) resetSlide() {
 	t.outputPending = false
 	t.lag = 0
 }
-func (t *Terminal) refresh(now time.Time) {
-	if !t.animatedAt.IsZero() {
+func (t *Terminal) advanceSlide(now time.Time, reduceMotion bool) {
+	if reduceMotion {
+		t.lag = 0
+	} else if !t.animatedAt.IsZero() {
 		dt := max(0, now.Sub(t.animatedAt))
 		t.lag = max(0, t.lag-dt.Seconds()/slideDuration.Seconds()*t.slideDistance)
 	}
 	t.animatedAt = now
+}
+
+func (t *Terminal) refresh(now time.Time, reduceMotion bool) {
+	t.advanceSlide(now, reduceMotion)
 	if t.lastRevision == t.revision {
 		return
 	}
@@ -89,12 +112,12 @@ func (t *Terminal) refresh(now time.Time) {
 		return
 	}
 	t.visible, t.lastRevision = next, t.revision
-	moved := t.outputDistance(next.scroll)
-	t.outputPending = false
-	if !t.follow || now.Before(t.typingUntil) || len(before.rows) == 0 || t.g.alternate() {
-		t.lag = 0
+	if reduceMotion || !t.follow || now.Before(t.typingUntil) || len(before.rows) == 0 || t.g.alternate() {
+		t.resetSlide()
 		return
 	}
+	moved := t.outputDistance(next.scroll)
+	t.outputPending = false
 	// A burst that replaces all overscan has no adjoining old frame to slide.
 	if moved > 0 {
 		if len(next.rows) == 0 || moved > float64(-next.rows[0].y) {
@@ -106,20 +129,14 @@ func (t *Terminal) refresh(now time.Time) {
 	}
 }
 func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered, highContrast bool, background ui.Color) {
-	t.refresh(p.Now())
 	f := t.visible
 	l := t.viewLayout(f.scroll)
-	bg := colorOf(f.colors.Background)
-	fill := t.backgroundColor(f.colors.Background)
 	if background.A == 0 {
+		fill := t.backgroundColor(f.colors.Background)
 		if !t.opts.Transparent || fill != t.opts.Theme.Background {
 			p.Fill(r, fill, 0)
 		}
-		background = bg
-	} else if fill.A != 255 {
-		// A default color used as reverse video text must be the visible
-		// base, not the uncomposited RGB reported by the terminal.
-		bg = background
+		background = colorOf(f.colors.Background)
 	}
 	cur := f.cursor
 	cursorVisible := t.follow && cur.InView && cur.Visible
@@ -141,7 +158,7 @@ func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered, highContrast bool,
 		p.AnimationFrameRate(60)
 	}
 	mask := t.pageClip()
-	paint := func() { t.drawRows(p, r, lineY, bg) }
+	paint := func() { t.drawRows(p, r, lineY, background) }
 	if mask.top == 0 && mask.prefixWidth == 0 {
 		paint()
 	} else {
@@ -165,7 +182,7 @@ func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered, highContrast bool,
 		}
 		box := rect
 		box.W = max(w, rect.W)
-		p.Fill(box, bg, 0)
+		p.Fill(box, background, 0)
 		p.Glyphs(g, rect.X, rect.Y+t.baseline, colorOf(f.colors.Foreground))
 		p.Fill(ui.Rect{X: rect.X, Y: rect.Y + rect.H - 1, W: box.W, H: 1}, cursorColor, 0)
 		return
@@ -224,7 +241,9 @@ func (t *Terminal) drawRows(p *ui.Painter, r ui.Rect, lineY func(int) float32, b
 					fg, back = back, fg
 				}
 				if line.selected && cell.column >= int(line.selection.First) && cell.column <= int(line.selection.Last) {
-					back = t.opts.Theme.Selection
+					if backgrounds {
+						continue // The row's selection band already covers this cell.
+					}
 					if t.opts.Theme.SelectionText.A != 0 {
 						fg = t.opts.Theme.SelectionText
 					}

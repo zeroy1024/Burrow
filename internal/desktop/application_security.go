@@ -71,12 +71,12 @@ func (a *app) initializeBusiness() error {
 		a.persistenceNotice(locales.MessageUnableToReadHostInformation, err)
 	}
 	a.restoreWorkspace()
-	if err := a.restoreTransfers(); err != nil {
-		return err
-	}
 	a.initMCPUI()
 	if err := a.initMCPBackend(); err != nil {
 		a.persistenceNotice(locales.MessageUnableToInitializeMcp, err)
+	}
+	if err := a.restoreTransfers(); err != nil {
+		return err
 	}
 	a.security.initialized = true
 	a.security.ready = true

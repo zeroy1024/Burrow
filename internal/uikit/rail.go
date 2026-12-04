@@ -42,8 +42,13 @@ func RailButton(c *ui.Context, props RailButtonProps) ui.Element {
 		foreground, background = Color(t.Color.Text.Primary), Color(t.C.Desktop.RailHover)
 	}
 	fade := Tween(r.Transition)
-	button.Background(button.AnimateColor("background", background, fade)).
-		TextColor(button.AnimateColor("icon", foreground, fade))
+	// The surrounding window changes appearance immediately.
+	backgroundKey, iconKey := "background-light", "icon-light"
+	if t.IsDark {
+		backgroundKey, iconKey = "background-dark", "icon-dark"
+	}
+	button.Background(button.AnimateColor(backgroundKey, background, fade)).
+		TextColor(button.AnimateColor(iconKey, foreground, fade))
 	if button.FocusVisible() {
 		Shadow(button, t.Shadow.ControlFocus)
 	}

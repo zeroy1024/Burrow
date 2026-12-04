@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"hash"
@@ -19,6 +20,9 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 	source, target fileclient.Client, locks *Locks,
 ) error {
 	if job.Root == nil {
+		if !ValidPaths(job.SourcePath, job.TargetPath) {
+			return locales.NewError(locales.MessageTransferPathEncodingInvalid)
+		}
 		sourcePath, err := transferAbsolute(ctx, source, job.SourceRemote, job.SourcePath)
 		if err != nil {
 			return err
@@ -34,15 +38,11 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 		if err != nil {
 			return err
 		}
+		root.Entry.Name = Base(job.SourceRemote, sourcePath)
 		job.Root, job.Total, job.SourcePath, job.TargetPath = root, root.Total, sourcePath, targetPath
 	}
 	run.Total.Store(job.Total)
 	run.Bytes.Store(job.DoneBytes)
-	if run.Journal != nil {
-		if err := run.Journal(); err != nil {
-			return err
-		}
-	}
 	var releases []func()
 	defer func() {
 		for _, release := range releases {
@@ -50,6 +50,16 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 		}
 	}()
 	reserve := func(name string, directory bool) error {
+		if job.Root.Entry.Directory && job.Root.Destination != "" {
+			root, candidate := job.Root.Destination, name
+			if job.DestinationKey == "local" {
+				root, candidate = localPathKey(root), localPathKey(candidate)
+			}
+			// The root reservation already excludes other jobs from its subtree.
+			if transferWithin(root, candidate) {
+				return nil
+			}
+		}
 		release, err := locks.acquire(ctx, job.DestinationKey, name, directory, job)
 		if err == nil {
 			releases = append(releases, release)
@@ -64,14 +74,22 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 	if err := reconcileTransferCommits(ctx, target, job, job.Root, run); err != nil {
 		return err
 	}
-	if err := verifyCompletedTransfers(ctx, target, job.Root); err != nil {
+	if job.SourceRemote {
+		run.localCompleted = make(map[string][]string)
+	}
+	if err := verifyCompletedTransfers(ctx, target, job.Root, run); err != nil {
 		return err
+	}
+	if run.Journal != nil {
+		if err := run.Journal(); err != nil {
+			return err
+		}
 	}
 	if err := job.copyNode(ctx, run, source, target, job.Root,
 		Join(!job.SourceRemote, job.TargetPath, job.Name), reserve); err != nil {
 		return err
 	}
-	return cleanupTransferDirectories(ctx, target, job)
+	return cleanupTransferDirectories(ctx, target, job, job.Root)
 }
 
 func buildTransferManifest(ctx context.Context, client fileclient.Client, remote bool, source string) (*Node, error) {
@@ -163,7 +181,7 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 			node.Skipped = true
 			job.Total -= node.Total
 			run.Total.Store(job.Total)
-			return nil
+			return run.journalNode(node)
 		}
 		node.Destination, node.Approved = destination, approved
 		if node == job.Root && run.DestinationChanged != nil {
@@ -178,6 +196,9 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 		}
 	}
 	if node.Entry.Directory {
+		if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
+			return err
+		}
 		existing, err := target.Stat(ctx, node.Destination)
 		if errors.Is(err, fs.ErrNotExist) {
 			err = target.Mkdir(ctx, node.Destination)
@@ -187,6 +208,9 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 		if err != nil {
 			return err
 		}
+		if err := run.journalNode(node); err != nil {
+			return err
+		}
 		for _, child := range node.Children {
 			if err := job.copyNode(ctx, run, source, target, child,
 				Join(!job.SourceRemote, node.Destination, child.Entry.Name), reserve); err != nil {
@@ -194,16 +218,18 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 			}
 		}
 		node.Done = true
-		return nil
+		run.rememberLocalDestination(node.Destination)
+		return run.journalNode(node)
+	}
+	if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
+		return err
 	}
 	privateWriter, err := prepareStaging(ctx, target, job, node, run)
 	if err != nil {
 		return err
 	}
-	if run.Journal != nil {
-		if err := run.Journal(); err != nil {
-			return err
-		}
+	if err := run.journalNode(node); err != nil {
+		return err
 	}
 	resume, err := prepareTransferResume(ctx, target, node)
 	if err != nil {
@@ -211,11 +237,22 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 	}
 	offset := resume.offset
 	run.Bytes.Store(job.DoneBytes + offset)
-	if offset < node.Entry.Size || !resume.exists {
-		input, err := source.OpenRead(ctx, node.Source, offset)
-		if err != nil {
-			return err
+	input, err := source.OpenRead(ctx, node.Source, 0)
+	if err != nil {
+		return err
+	}
+	if offset > 0 {
+		prefix := sha256.New()
+		if _, err := io.CopyN(prefix, input, offset); err != nil {
+			return errors.Join(err, input.Close())
 		}
+		if hex.EncodeToString(prefix.Sum(nil)) != node.Checkpoint.Digest {
+			return errors.Join(locales.Errorf(locales.MessageTheSourceFileChangedDuringTransfer, node.Source), input.Close())
+		}
+	}
+	var copied int64
+	var copyErr, outputErr error
+	if offset < node.Entry.Size || !resume.exists {
 		node.Partial = nil
 		var output io.WriteCloser
 		if privateWriter != nil {
@@ -229,17 +266,24 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 		writer := transferCountingWriter{
 			writer: output, bytes: &run.Bytes, written: &run.Written,
 			hash: resume.hash, offset: offset, node: node,
-			journal: run.Journal, lastJournal: time.Now(), journalOffset: offset,
+			journal: run.journalNode, lastJournal: time.Now(), journalOffset: offset,
 		}
-		reader := transferSizedReader(input, node.Entry.Size-offset)
-		copied, copyErr := io.CopyBuffer(&writer, reader, make([]byte, 64<<10))
-		closeErr := errors.Join(output.Close(), input.Close())
-		if copyErr != nil || closeErr != nil {
-			return errors.Join(copyErr, closeErr)
+		reader := io.LimitReader(input, node.Entry.Size-offset)
+		copied, copyErr = io.CopyBuffer(&writer, reader, make([]byte, 64<<10))
+		outputErr = output.Close()
+	}
+	if copyErr == nil && copied == node.Entry.Size-offset {
+		var extra [1]byte
+		if _, err := io.ReadFull(input, extra[:]); err == nil {
+			copyErr = locales.Errorf(locales.MessageTheSourceFileSizeChangedDuringTransfer, node.Source)
+		} else if !errors.Is(err, io.EOF) {
+			copyErr = err
 		}
-		if copied != node.Entry.Size-offset {
-			return locales.Errorf(locales.MessageTheSourceFileSizeChangedDuringTransfer, node.Source)
-		}
+	} else if copyErr == nil {
+		copyErr = locales.Errorf(locales.MessageTheSourceFileSizeChangedDuringTransfer, node.Source)
+	}
+	if err := errors.Join(copyErr, outputErr, input.Close()); err != nil {
+		return err
 	}
 	digest := hex.EncodeToString(resume.hash.Sum(nil))
 	fresh, err = source.Stat(ctx, node.Source)
@@ -282,7 +326,7 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 				job.Total -= node.Total
 				run.Total.Store(job.Total)
 				run.Bytes.Store(job.DoneBytes)
-				return nil
+				return run.journalNode(node)
 			}
 			if !job.SourceRemote && node.StageDirectory == "" && privateWriter == nil && approved != nil && approved.Mode.Perm()&0044 != 0044 {
 				return locales.NewError(locales.MessageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot)
@@ -296,6 +340,9 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
+			return err
+		}
 		if job.MCPCheck != nil {
 			if err := job.MCPCheck(ctx, source, target, node, node.Destination); err != nil {
 				return err
@@ -305,19 +352,15 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 			return err
 		}
 		node.Committing = true
-		if run.Journal != nil {
-			if err := run.Journal(); err != nil {
-				return err
-			}
+		if err := run.journalNode(node); err != nil {
+			return err
 		}
 		noReplace := node.Approved == nil
 		err = target.Rename(ctx, node.Temporary, node.Destination, fileclient.RenameOptions{NoReplace: noReplace})
 		if err == nil {
 			markTransferCommitted(job, node, run)
-			if run.Journal != nil {
-				return run.Journal()
-			}
-			return nil
+			run.rememberLocalDestination(node.Destination)
+			return run.journalNode(node)
 		}
 		if noReplace && errors.Is(err, fs.ErrExist) {
 			node.Committing = false
@@ -332,7 +375,7 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 }
 
 type transferCountingWriter struct {
-	journal       func() error
+	journal       func(*Node) error
 	lastJournal   time.Time
 	journalOffset int64
 	writer        io.Writer
@@ -351,16 +394,10 @@ func (w *transferCountingWriter) Write(buffer []byte) (int, error) {
 		w.hash.Write(buffer[:n])
 		w.offset += int64(n)
 		w.node.Partial = nil
-		if w.offset <= w.node.Entry.Size {
-			w.node.Checkpoint = &Checkpoint{Offset: w.offset, Digest: hex.EncodeToString(w.hash.Sum(nil))}
-		} else {
-			// The extra EOF-check byte detects a growing source. Do not persist
-			// an acknowledged offset outside the immutable manifest's bounds.
-			w.node.Checkpoint = nil
-		}
+		w.node.Checkpoint = &Checkpoint{Offset: w.offset, Digest: hex.EncodeToString(w.hash.Sum(nil))}
 	}
-	if n > 0 && err == nil && w.journal != nil && (time.Since(w.lastJournal) >= time.Second || w.offset-w.journalOffset >= 4<<20) {
-		if saveErr := w.journal(); saveErr != nil {
+	if n > 0 && err == nil && (time.Since(w.lastJournal) >= time.Second || w.offset-w.journalOffset >= 4<<20) {
+		if saveErr := w.journal(w.node); saveErr != nil {
 			return n, saveErr
 		}
 		w.lastJournal, w.journalOffset = time.Now(), w.offset

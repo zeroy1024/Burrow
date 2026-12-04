@@ -101,3 +101,38 @@ func TestMainNavigationSelectionFadesInPlace(t *testing.T) {
 		})
 	}
 }
+
+func TestMainNavigationRemainsReadableOnAppearanceChange(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	theme.Set(theme.Light())
+	view := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		c.Root().Background(uikit.Color(theme.Current().C.Window.Bg))
+		uikit.RailButton(c, uikit.RailButtonProps{
+			Key: "ssh", Label: "SSH", Icon: uikit.IconSVG(uikit.IconTerminal), Selected: true,
+		})
+	}, 80, 80)
+	const scale = 2
+	view.SetScale(scale)
+	bounds, ok := view.Find("SSH")
+	if !ok {
+		t.Fatal("SSH rail button not rendered")
+	}
+	for _, appearance := range []*theme.Theme{theme.Dark(), theme.Light()} {
+		theme.Set(appearance)
+		view.Frame()
+		frame := view.Image()
+		cx, cy := int((bounds.X+bounds.W/2)*scale), int((bounds.Y+bounds.H/2)*scale)
+		background := color.NRGBA(frame.RGBAAt(int((bounds.X+bounds.W-3)*scale), cy))
+		var contrast float64
+		for y := cy - 15; y < cy+15; y++ {
+			for x := cx - 15; x < cx+15; x++ {
+				contrast = max(contrast, theme.Contrast(color.NRGBA(frame.RGBAAt(x, y)), background))
+			}
+		}
+		if contrast < 3 {
+			t.Errorf("%s appearance begins with rail icon contrast %.2f:1, want at least 3:1", appearance.Name, contrast)
+		}
+	}
+}

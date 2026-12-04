@@ -7,7 +7,7 @@ description = "构建当前平台产物，可用 --platform 指定 macOS/Windows
 run = "uv run --script scripts/build.py"
 
 [tasks.gate]
-description = "推送前 E2E 门禁，可追加 protocol/native/mcp/all 选择层级"
+description = "推送前门禁，使用 --base 按 Git 差异执行，也可直接选择 protocol/native/mcp/all"
 run = "python3 -B scripts/gate.py"
 
 [tasks.animation-perf]

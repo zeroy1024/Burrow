@@ -11,6 +11,8 @@ import sys
 
 import dmgbuild
 
+from repo_rules import check_runtime_binaries
+
 
 project_root = Path(__file__).resolve().parent.parent
 config = json.loads((project_root / "mygo.json").read_text(encoding="utf-8"))
@@ -33,6 +35,7 @@ subprocess.run(
 
 output_dir = project_root / config["out"] / f"darwin-{arch}"
 app_path = output_dir / f"{config['name']}.app"
+check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
 artifact_name = f"{config['slug']}-{config['version']}-{arch}"
 dmg_path = output_dir / f"{artifact_name}.dmg"
 dmgbuild.build_dmg(

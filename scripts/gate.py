@@ -11,10 +11,13 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import tempfile
 import time
+
+import repo_rules
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -30,26 +33,30 @@ def start_fixture(args, env):
 
 @contextmanager
 def fixtures(kinds, *, scratch=None):
-    containers = []
+    run_id = secrets.token_hex(16)
+    env = dict(os.environ, BURROW_INTEGRATION_RUN_ID=run_id)
+    env.pop(repo_rules.PRIVATE_KEY, None)
     try:
-        ssh = start_fixture(["--scratch", str(scratch)] if scratch else [], os.environ)
-        containers.append(ssh["container"])
-        env = dict(os.environ, BURROW_TEST_ADDRESS=ssh["address"], BURROW_TEST_DIR=ssh["directory"])
+        ssh = start_fixture(["--scratch", str(scratch)] if scratch else [], env)
+        env.update(BURROW_TEST_ADDRESS=ssh["address"], BURROW_TEST_DIR=ssh["directory"])
         for kind in kinds:
             state = start_fixture(FIXTURES[kind], env)
-            containers.extend(state.get("containers") or [state["container"]])
             if kind == "ftp":
                 env["BURROW_FTP_ADDRESS"] = state["address"]
         print("Fixture directory: " + ssh["directory"], flush=True)
         yield env
     finally:
-        if containers:
-            # Gateways of a launcher that failed part-way carry their SSH fixture's name.
-            containers += subprocess.run(
-                ["docker", "ps", "--all", "--format", "{{.Names}}", "--filter", "label=dev.burrow.gateway=" + containers[0]],
+        failed = sys.exc_info()[0] is not None
+        try:
+            containers = subprocess.run(
+                ["docker", "ps", "--all", "--quiet", "--filter", "label=dev.burrow.integration.run=" + run_id],
                 stdout=subprocess.PIPE, text=True, check=True).stdout.split()
-        for container in dict.fromkeys(containers):
-            subprocess.run(["docker", "rm", "--force", container], stdout=subprocess.DEVNULL, check=True)
+            if containers:
+                subprocess.run(["docker", "rm", "--force", *containers], stdout=subprocess.DEVNULL, check=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            if not failed:
+                raise
+            print("Could not clean up Docker fixtures: " + str(error), file=sys.stderr)
 
 
 def protocol():
@@ -101,7 +108,7 @@ def require_macos(layer):
 @contextmanager
 def build_template():
     env = os.environ.copy()
-    env.pop("MYGO_UPDATER_PRIVATE_KEY", None)
+    env.pop(repo_rules.PRIVATE_KEY, None)
     with tempfile.TemporaryDirectory(prefix="burrow-gate-template-") as directory:
         subprocess.run(["go", "tool", "mygo", "build", "-skip-dmg", "-sign", "-", "-o", directory],
                        cwd=REPO, env=env, check=True)
@@ -128,15 +135,89 @@ def mcp():
 LAYERS = dict(protocol=protocol, native=native, mcp=mcp)
 
 
+def standard_checks(base, head, paths):
+    env = os.environ.copy()
+    env.pop(repo_rules.PRIVATE_KEY, None)
+
+    def run(*args):
+        subprocess.run(args, cwd=REPO, env=env, check=True)
+
+    go_files = [path for path in paths if path.endswith(".go") and (REPO / path).is_file()]
+    if go_files:
+        formatted = subprocess.check_output(["gofmt", "-l", "--", *go_files], cwd=REPO, env=env)
+        if formatted:
+            raise RuntimeError("gofmt reports unformatted changed Go files")
+    if subprocess.run(["git", "diff", "--check", base, head], cwd=REPO, env=env,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        raise RuntimeError("git diff --check failed for the selected commits")
+    run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")
+    run(sys.executable, "-B", "scripts/licenses.py", "--check")
+    run(sys.executable, "-B", "scripts/i18n.py")
+    run("go", "tool", "mygo", "i18n", "check")
+    run("go", "tool", "mygo", "generate")
+    for command in (("go", "mod", "verify"), ("go", "vet", "./..."), ("go", "test", "./..."),
+                    ("go", "test", "-race", "./..."), ("go", "build", "./...")):
+        run(*command)
+    subprocess.run(["go", "test", "./..."], cwd=REPO, env=dict(env, MYGO_LOCALE="en"), check=True)
+
+
+def require_clean_head(head):
+    if repo_rules.revision("HEAD") != head or repo_rules.git("status", "--porcelain", "-z"):
+        raise RuntimeError("the selected commit requires a clean checkout at the tested HEAD")
+
+
+def gate_range(base_ref, tag, plan):
+    head = repo_rules.revision("HEAD")
+    base = repo_rules.revision(base_ref or "HEAD^")
+    paths = repo_rules.changed_paths(base, head)
+    layers = repo_rules.required_layers(paths, tag)
+    print(f"Gate range {base[:12]}..{head[:12]} requires: " + (", ".join(layers) if layers else "none"), flush=True)
+    if plan:
+        return [], None
+    require_clean_head(head)
+    repo_rules.check_range(base, head)
+    if tag:
+        repo_rules.check_release(head, tag)
+        try:
+            tagged = repo_rules.revision("refs/tags/" + tag)
+        except subprocess.CalledProcessError:
+            tagged = head  # The intended tag may be created after verification.
+        if tagged != head:
+            raise RuntimeError("the specified tag points to a different commit")
+    if layers:
+        standard_checks(base, head, paths)
+        require_clean_head(head)
+    return layers, head
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("layers", nargs="*", metavar="layer",
                         help="protocol, native, mcp or all, run in order; default: protocol")
+    parser.add_argument("--base", help="check a clean HEAD and run all layers required by changes after this Git ref")
+    parser.add_argument("--tag", help="also check a release tag and require all layers")
+    parser.add_argument("--plan", action="store_true", help="show the required layers without running the gate")
     args = parser.parse_args()
     unknown = set(args.layers) - {*LAYERS, "all"}
     if unknown:
         parser.error("unknown layer: " + ", ".join(sorted(unknown)))
-    layers = list(LAYERS) if "all" in args.layers else list(dict.fromkeys(args.layers or ["protocol"]))
+    selected_range = args.base or args.tag
+    if (args.layers and selected_range) or (args.plan and not selected_range):
+        parser.error("use --base/--tag to select the range, or choose layers by name")
+    if args.tag and not args.tag.startswith("v"):
+        parser.error("a release tag must begin with 'v'")
+    os.chdir(REPO)
+    try:
+        head = None
+        if selected_range:
+            layers, head = gate_range(args.base, args.tag or "", args.plan)
+        else:
+            layers = list(LAYERS) if "all" in args.layers else list(dict.fromkeys(args.layers or ["protocol"]))
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print("FAIL gate: " + str(error), file=sys.stderr)
+        sys.exit(1)
+    if any(layer in ("native", "mcp") for layer in layers):
+        print("Native UI tests will take keyboard focus. Keep the macOS desktop unlocked.", flush=True)
     for layer in layers:
         started = time.monotonic()
         print("== gate: " + layer, flush=True)
@@ -146,6 +227,12 @@ def main():
             print("FAIL gate " + layer + ": " + str(error), file=sys.stderr)
             sys.exit(1)
         print("PASS gate " + layer + " in " + str(round(time.monotonic() - started)) + "s", flush=True)
+    if head is not None:
+        try:
+            require_clean_head(head)
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            print("FAIL gate: " + str(error), file=sys.stderr)
+            sys.exit(1)
 
 
 if __name__ == "__main__":

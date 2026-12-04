@@ -72,6 +72,21 @@ def add_animation_overlays(native, sdk, overlay_dir, mapping):
              'shown = bar.AnimateTo("progress", props.Value, props.Animation)\n\t}\n'
              '\tmygo.MarkAnimationPerfActivity("transfer-progress", props.Tone == ProgressRunning && !bar.Settled("progress"))'),
         ),
+        REPO / "internal/uikit/transfer.go": (
+            ("row := result.Root",
+             'row := result.Root\n\trow.DrawOver(func(p *ui.Painter, bounds ui.Rect) {\n'
+             '\t\tp.MarkAnimationPerfFrame(bounds, "transfer-row:"+transfer.Name)\n\t})'),
+        ),
+        REPO / "internal/uikit/toast.go": (
+            ("for _, toast := range toasts {",
+             'if len(toasts) == 0 {\n\t\t\tviewport.DrawOver(func(p *ui.Painter, bounds ui.Rect) {\n'
+             '\t\t\t\tp.MarkAnimationPerfFrame(bounds, "toast-cleared")\n\t\t\t})\n\t\t}\n'
+             '\t\tfor _, toast := range toasts {'),
+            ("root.Children(func() {",
+             'root.DrawOver(func(p *ui.Painter, bounds ui.Rect) {\n'
+             '\t\t\t\tp.MarkAnimationPerfFrame(bounds, "toast-visible:"+toast.Title)\n\t\t\t})\n'
+             "\t\t\troot.Children(func() {"),
+        ),
         desktop / "status_backend.go": (
             ("func (a *app) sessionMonitor(session *remoteSession) *monitorState {",
              "func (a *app) sessionMonitor(session *remoteSession) *monitorState {\n"
@@ -89,6 +104,9 @@ def add_animation_overlays(native, sdk, overlay_dir, mapping):
              '"github.com/egoist/mygo/internal/gpu/metal"\n\t"github.com/egoist/mygo/internal/pacing"'),
             ('"mygo: frame %d took', '"mygo: frame @%.9f %d took'),
             ('rt.frame, ms(total),', 'metal.AnimationPerfClock(), rt.frame, ms(total),'),
+        ),
+        sdk / "ui/preferences.go": (
+            ("ReduceMotion:       p.ReduceMotion,", "ReduceMotion:       false, // Isolated full-motion benchmark."),
         ),
     }
     for source, replacements in patches.items():
@@ -215,7 +233,7 @@ def capture(native, bundle, env, prepared_config, work, output, name, selected, 
     observations = []
     fps = None
 
-    def measure(scene, target_fps, action, *, settle, frame_window=None, observation="trigger"):
+    def measure(scene, target_fps, action, *, settle, frame_window=None, observation="trigger", presentation_marker=None):
         print(f"{name}: {scene}", flush=True)
         start = clock()
         action()
@@ -224,7 +242,8 @@ def capture(native, bundle, env, prepared_config, work, output, name, selected, 
         # Match MyGo's tolerance for modes such as 59.94 Hz.
         cadence = fps / max(1, int(fps / target_fps + 0.05)) if target_fps else fps
         observations.append(dict(name=scene, start=start, end=clock(), fps=cadence,
-                                 observation=observation, trace=trace, frame_window=frame_window))
+                                 observation=observation, trace=trace, frame_window=frame_window,
+                                 presentation_marker=presentation_marker))
 
     scenarios = [scene for scene in selected if scene != STARTUP]
     if STARTUP in selected:
@@ -318,7 +337,7 @@ def main():
         parser.error("repeats and refresh rate must be positive")
     output = output_dir(args.output)
     selected = list(dict.fromkeys(args.scenario or [STARTUP, *SCENARIOS]))
-    runs, traces, metadata = [], [], {"requested": selected, "repeats": args.repeats}
+    runs, traces, metadata = [], [], {"requested": selected, "repeats": args.repeats, "system_reduce_motion": False}
     failure = None
     try:
         require_macos("animation performance")

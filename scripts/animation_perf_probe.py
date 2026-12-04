@@ -11,13 +11,31 @@ def add_presentation_probe(mygo_dir: Path, overlay_dir: Path, mapping: dict[str,
             ('\t\tr.redrew = redrewNothing\n\t\treturn nil',
              '\t\tr.redrew = redrewNothing\n\t\ttraceAnimationUnchanged(r.layer)\n\t\treturn nil'),
             ('\t\tsend(drawable, "present")',
-             '\t\ttraceAnimationPresent(r.layer, drawable)\n\t\tsend(drawable, "present")'),
+             '\t\ttraceAnimationPresent(r.layer, drawable, s.AnimationPerfMarkers)\n\t\tsend(drawable, "present")'),
             ('\t\tsend(cb, "presentDrawable:", drawable)',
-             '\t\ttraceAnimationPresent(r.layer, drawable)\n\t\tsend(cb, "presentDrawable:", drawable)'),
+             '\t\ttraceAnimationPresent(r.layer, drawable, s.AnimationPerfMarkers)\n\t\tsend(cb, "presentDrawable:", drawable)'),
         ),
         metal / "present.go": (
+            ('r.pending.size.Width, r.pending.size.Height, r.pending.size.Clear = s.Width, s.Height, s.Clear',
+             'r.pending.size.Width, r.pending.size.Height, r.pending.size.Clear = s.Width, s.Height, s.Clear\n'
+             '\tr.pending.size.AnimationPerfMarkers = append([]string(nil), s.AnimationPerfMarkers...)'),
             ('\tsend(p.cb, "presentDrawable:", drawable)',
-             '\ttraceAnimationPresent(r.layer, drawable)\n\tsend(p.cb, "presentDrawable:", drawable)'),
+             '\ttraceAnimationPresent(r.layer, drawable, p.size.AnimationPerfMarkers)\n\tsend(p.cb, "presentDrawable:", drawable)'),
+        ),
+        mygo_dir / "internal/scene/scene.go": (
+            ("type Scene struct {", "type Scene struct {\n\tAnimationPerfMarkers []string"),
+            ("s.Width, s.Height, s.Clear = width, height, color",
+             "s.Width, s.Height, s.Clear = width, height, color\n"
+             "\tclear(s.AnimationPerfMarkers)\n\ts.AnimationPerfMarkers = s.AnimationPerfMarkers[:0]"),
+        ),
+        mygo_dir / "ui/paint.go": (
+            ("// Now returns the time of the frame being painted, which drawings that",
+             "// MarkAnimationPerfFrame records visible content in this scene.\n"
+             "func (p *Painter) MarkAnimationPerfFrame(r Rect, name string) {\n"
+             "\tmarkers := &p.rt.scene.AnimationPerfMarkers\n"
+             "\tif p.opacity > 0 && p.visible(r, 0) && !slices.Contains(*markers, name) {\n"
+             "\t\t*markers = append(*markers, name)\n"
+             "\t}\n}\n\n// Now returns the time of the frame being painted, which drawings that"),
         ),
         mygo_dir / "backend_darwin.go": (
             ('\t"github.com/egoist/mygo/internal/darwin"',

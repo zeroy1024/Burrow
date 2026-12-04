@@ -31,7 +31,6 @@ type Terminal struct {
 	input                    encoders
 	opts                     terminal.Options
 	themePalette             [256]rgb
-	programPalette           [256]rgb
 	wake                     func()
 	done                     chan struct{}
 	closeOnce                sync.Once
@@ -52,7 +51,8 @@ type Terminal struct {
 	focused                  bool
 	preedit                  string
 	preeditCaret             int
-	pressed, dragBar         bool
+	pressed, remotePressed   bool
+	dragBar                  bool
 	barGrip                  float32
 	barSeen                  time.Time
 	barBack                  float64
@@ -169,46 +169,38 @@ func (t *Terminal) theme(th *terminal.Theme) {
 	t.revision++
 }
 
-// PaneBackground also reports remote color changes when the workspace needs
-// to decide whether changing the background could reduce text contrast.
-func (t *Terminal) PaneBackground(checkProgramColors bool) (ui.Color, bool) {
+// PaneBackground prepares the frame used by ViewOnBackground. The pane
+// backdrop and its text must both use that frame, even when SSH output arrives
+// between building the scene and painting it.
+func (t *Terminal) PaneBackground(now time.Time, protectText, reduceMotion bool) (ui.Color, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed {
+	if t.closed || t.layout.Rows == 0 {
 		return t.opts.Theme.Background, false
 	}
-	if t.lastRevision == t.revision {
-		c := &t.visible.colors
-		background := t.backgroundColor(c.Background)
-		return background, checkProgramColors && t.programColors(background, c.Foreground, &c.Palette)
-	}
-
-	var bg rgb
-	if t.g.getTerm(t.g.term, 19, unsafe.Pointer(&bg)) != 0 {
-		return t.opts.Theme.Background, checkProgramColors
-	}
-	background := t.backgroundColor(bg)
-	if !checkProgramColors {
-		return background, false
-	}
-	if background != t.opts.Theme.Background {
-		return background, true
-	}
-	// A redraw can arrive before View has built its frame snapshot. Read only
-	// effective RGB colors from Ghostty so the same render uses the safe fill.
-	var fg rgb
-	if t.g.getTerm(t.g.term, 18, unsafe.Pointer(&fg)) != 0 ||
-		t.g.getTerm(t.g.term, 21, unsafe.Pointer(&t.programPalette[0])) != 0 {
-		return background, true
-	}
-	return background, t.programColors(background, fg, &t.programPalette)
+	t.refresh(now, reduceMotion)
+	c := &t.visible.colors
+	background := t.backgroundColor(c.Background)
+	keepBackground := protectText && (t.visible.keepBackground || t.programColors(background, c))
+	return background, keepBackground
 }
 
-func (t *Terminal) programColors(background ui.Color, foreground rgb, palette *[256]rgb) bool {
+// PreviewBackground reads the last frame without changing the frame currently
+// shared by the pane's text and chrome.
+func (t *Terminal) PreviewBackground() ui.Color {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.visible.rows) == 0 {
+		return t.opts.Theme.Background
+	}
+	return t.backgroundColor(t.visible.colors.Background)
+}
+
+func (t *Terminal) programColors(background ui.Color, colors *frameColors) bool {
 	configured := t.opts.Theme.Foreground
 	return background != t.opts.Theme.Background ||
-		foreground != (rgb{configured.R, configured.G, configured.B}) ||
-		*palette != t.themePalette
+		colors.Foreground != (rgb{configured.R, configured.G, configured.B}) ||
+		colors.Palette != t.themePalette
 }
 
 func (t *Terminal) backgroundColor(current rgb) ui.Color {
@@ -407,10 +399,10 @@ func (t *Terminal) report(err error) {
 	// path. A transport close must not hold the renderer's mutex.
 	go t.opts.Conn.Close()
 }
-func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) {
+func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) bool {
 	l := t.layout
 	if l.Width == w && l.Height == h && l.Header == header && l.Footer == footer && l.Side == side && t.scale == scale {
-		return
+		return false
 	}
 	cw, ch, baseline := l.CellWidth, l.LineHeight, t.baseline
 	if cw == 0 || t.scale != scale {
@@ -423,19 +415,19 @@ func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) {
 		protect, err := t.g.protectPageOnResize(l.Columns, l.Rows)
 		if err != nil {
 			t.report(err)
-			return
+			return false
 		}
 		if protect {
 			pull := false
 			if err := nativeError(t.g.setTerm(t.g.term, 40, unsafe.Pointer(&pull))); err != nil {
 				t.report(err)
-				return
+				return false
 			}
 			defer func() { t.report(nativeError(t.g.setTerm(t.g.term, 40, nil))) }()
 		}
 		if err := nativeError(t.g.resize(t.g.term, uint16(l.Columns), uint16(l.Rows), uint32(x), uint32(y))); err != nil {
 			t.report(err)
-			return
+			return false
 		}
 		t.g.cols, t.g.rows = l.Columns, l.Rows
 		t.cellPixelsX, t.cellPixelsY = x, y
@@ -447,6 +439,7 @@ func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) {
 	t.visible = frame{}
 	t.resetSlide()
 	t.revision++
+	return true
 }
 
 // Before the page scrolls, whole rows start at the body top. Once a

@@ -22,8 +22,8 @@ type shellBackgroundCache struct {
 }
 
 func shellPaneColors(surface ui.Element, scheme *termtheme.Scheme, colors uikit.TerminalColors, shade, inactive float32) uikit.TerminalColors {
-	if inactive == 0 || colors.Background.A != 255 || colors.ProgramColors {
-		// Remote colors and transparency keep the terminal's own backdrop.
+	if inactive == 0 || colors.Background.A != 255 || colors.KeepBackground {
+		// Preserve the contrast of custom text against the original backdrop.
 		return colors
 	}
 	key := shellBackgroundKey{scheme: scheme, background: colors.Background, ink: colors.Foreground, darken: shade}

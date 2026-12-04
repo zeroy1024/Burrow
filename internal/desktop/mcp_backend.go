@@ -352,6 +352,9 @@ func (b *mcpDesktop) keepWriteCleanup(ctx context.Context, c mcpserver.Connectio
 }
 
 func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequest) (store.MCPTask, error) {
+	if !transfer.ValidPaths(request.LocalPath, request.RemotePath) {
+		return store.MCPTask{}, locales.NewError(locales.MessageTransferPathEncodingInvalid)
+	}
 	var entry fileclient.Entry
 	var err error
 	if request.Download {

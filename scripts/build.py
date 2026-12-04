@@ -11,6 +11,8 @@ from pathlib import Path
 import subprocess
 import zipfile
 
+from repo_rules import check_runtime_binaries
+
 
 project_root = Path(__file__).resolve().parent.parent
 
@@ -49,15 +51,17 @@ def main():
             cwd=project_root,
             check=True,
         )
+        output = project_root / config["out"] / f"{system}-{arch}"
         if system != "windows":
+            check_runtime_binaries([output / config["slug"], *output.rglob("*.so"), *output.rglob("*.so.*")])
             continue
 
-        output = project_root / config["out"] / f"windows-{arch}"
         executable = output / f"{config['name']}.exe"
         library = output / "ghostty-vt.dll"
         for resource in (executable, library):
             if not resource.is_file():
                 raise FileNotFoundError(f"Windows runtime artifact missing: {resource}")
+        check_runtime_binaries([executable, *output.rglob("*.dll")])
 
         installer = output / f"{config['slug']}-setup-{config['version']}-{arch}.exe"
         portable = output / f"{config['slug']}-{config['version']}-windows-{arch}.zip"

@@ -2,6 +2,7 @@ package terminalpane
 
 import (
 	"fmt"
+	"image/color"
 	"io"
 	"strings"
 	"testing"
@@ -133,5 +134,131 @@ func TestPaneCoordinates(t *testing.T) {
 	}
 	if !term.follow || term.preedit != "" || term.cursorRect().Y+l.LineHeight != l.Height-l.Footer {
 		t.Fatal("input did not return above the status bar")
+	}
+}
+
+func TestHistoryClickStaysLocalAndPressKeepsItsRecipient(t *testing.T) {
+	reader, writer := io.Pipe()
+	writes := make(chan string, 16)
+	term, err := New(terminal.Options{
+		Conn: testStream{reader, writes}, Theme: terminal.LightTheme(),
+		Font: terminal.Font{Family: "monospace", Size: 13},
+	}, 40, 12, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { term.Close(); writer.Close() })
+	view := ui.NewTester(func(c *ui.Context) { View(c, term, 0, 0, 4).Fill().AutoFocus() }, 250, 120)
+	term.Feed([]byte(strings.Repeat("history\r\n", 80) + "current screen\x1b[?1000h\x1b[?1006h"))
+	view.Frame()
+	send := func(kind ui.InputKind, mods ui.Modifiers, delta float32) {
+		t.Helper()
+		term.event(ui.InputEvent{Kind: kind, Mods: mods, X: 30, Y: 30, DY: delta}, ui.Services{})
+	}
+	readWrites := func() []string {
+		t.Helper()
+		term.queueWrite([]byte("end"))
+		var got []string
+		for {
+			select {
+			case data := <-writes:
+				if data == "end" {
+					return got
+				}
+				got = append(got, data)
+			case <-time.After(time.Second):
+				t.Fatal("terminal output queue stalled")
+			}
+		}
+	}
+
+	send(ui.InputScroll, ui.Shift, -700)
+	view.Frame()
+	if term.follow {
+		t.Fatal("did not enter scrollback")
+	}
+	send(ui.InputPointerDown, 0, 0)
+	send(ui.InputPointerUp, 0, 0)
+	if got := readWrites(); len(got) != 0 {
+		t.Fatalf("clicking history sent input to the live screen: %q", got)
+	}
+
+	send(ui.InputScroll, 0, 10000)
+	view.Frame()
+	if !term.follow {
+		t.Fatal("did not return to the live screen")
+	}
+	send(ui.InputPointerDown, 0, 0)
+	send(ui.InputPointerUp, ui.Shift, 0)
+	got := readWrites()
+	if len(got) != 2 || !strings.HasSuffix(got[0], "M") || !strings.HasSuffix(got[1], "m") {
+		t.Fatalf("changing Shift split a remote press from its release: %q", got)
+	}
+	send(ui.InputPointerDown, ui.Shift, 0)
+	send(ui.InputPointerUp, 0, 0)
+	if got := readWrites(); len(got) != 0 {
+		t.Fatalf("releasing a local selection sent an unmatched remote release: %q", got)
+	}
+}
+
+func TestResizePublishesCurrentCaret(t *testing.T) {
+	term, view := regressionPane(t)
+	term.Feed([]byte(strings.Repeat("some output\r\n", 38)))
+	view.Frame()
+	before, _ := view.TextCaret()
+	view.SetSize(300, 250)
+	got, active := view.TextCaret()
+	if want := term.cursorRect(); !active || got != want || got.Y == before.Y {
+		t.Fatalf("input-method caret after resize = %v (active %t), want %v", got, active, want)
+	}
+}
+
+func TestReducedMotionStopsOutputSlideButKeepsCursorBlink(t *testing.T) {
+	term, view := regressionPane(t)
+	view.SetPreferences(ui.Preferences{ReduceMotion: true})
+	term.Feed([]byte(strings.Repeat("one line\r\n", 80)))
+	view.Frame()
+	term.Feed([]byte("another line\r\n\x1b[1 q"))
+	view.Frame()
+	if term.lag != 0 {
+		t.Fatalf("reduced motion left a %.2f-row live-output slide", term.lag)
+	}
+	caret := term.cursorRect()
+	pixel := func() color.RGBA {
+		return view.Image().RGBAAt(int(2*(caret.X+caret.W/2)), int(2*(caret.Y+caret.H/2)))
+	}
+	before := pixel()
+	view.Advance(650 * time.Millisecond)
+	if pixel() == before {
+		t.Fatal("the cursor stopped blinking despite the terminal's cursor mode")
+	}
+}
+
+func TestTranslucentSelectionUsesTheSameFillAcrossBlankCells(t *testing.T) {
+	reader, writer := io.Pipe()
+	scheme := terminal.LightTheme()
+	scheme.Background, scheme.Selection = ui.RGB(255, 255, 255), ui.RGBA(0, 0, 0, .5)
+	term, err := New(terminal.Options{
+		Conn: testStream{reader, make(chan string, 16)}, Theme: scheme,
+		Font: terminal.Font{Family: "monospace", Size: 13}, NoBlink: true,
+	}, 40, 12, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { term.Close(); writer.Close() })
+	view := ui.NewTester(func(c *ui.Context) { View(c, term, 0, 0, 4).Fill().AutoFocus() }, 250, 120)
+	term.Feed([]byte("        "))
+	view.Frame()
+	l := term.layout
+	x := func(col int) float32 { return l.Side + (float32(col)+.4)*l.CellWidth }
+	y := l.GridTop + 3
+	view.Press(x(0), y)
+	view.Move(x(12), y)
+	view.Release(x(12), y)
+	img := view.Image()
+	written := img.RGBAAt(int(x(0)), int(y))
+	empty := img.RGBAAt(int(x(10)), int(y))
+	if written != empty || empty.R < 126 || empty.R > 128 {
+		t.Fatalf("50%% selection over white gave %v on written spaces and %v on empty cells", written, empty)
 	}
 }

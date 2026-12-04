@@ -13,6 +13,13 @@ import tempfile
 import time
 
 
+def integration_labels():
+    labels = ["--label", "dev.burrow.integration=true"]
+    if run_id := os.environ.get("BURROW_INTEGRATION_RUN_ID"):
+        labels += ["--label", "dev.burrow.integration.run=" + run_id]
+    return labels
+
+
 def fixture_files(container):
     subprocess.run(["docker", "exec", "-i", container, "sh"], input=b"""set -eu
 install -d -o burrow -g burrow -m 0755 /home/burrow/nested /srv/burrow-staging
@@ -78,7 +85,7 @@ def start_ftp(project, tls_mode="none"):
     name = "burrow-" + ("ftp" if tls_mode == "none" else "ftps-" + tls_mode) + "-integration-" + secrets.token_hex(4)
     port = 990 if tls_mode == "implicit" else 21
     certificate = ftps_certificate(runtime, tls_mode) if tls_mode != "none" else None
-    subprocess.run(["docker", "create", "--init", "--name", name, "--label", "dev.burrow.integration=true",
+    subprocess.run(["docker", "create", "--init", "--name", name, *integration_labels(),
                     "--publish", f"127.0.0.1::{port}", "--publish", f"127.0.0.1:{first}-{last}:{first}-{last}",
                     "--env", f"BURROW_PASV_START={first}", "--env", f"BURROW_PASV_END={last}",
                     "--env", f"BURROW_FTP_TLS={tls_mode}", image],
@@ -126,8 +133,7 @@ def start_gateways(project):
     password = (runtime / "password").read_text()
     suffix = secrets.token_hex(4)
     containers = []
-    # The second label lets a caller remove the gateways of one SSH fixture.
-    labels = ["--label", "dev.burrow.integration=true", "--label", "dev.burrow.gateway=" + target["container"]]
+    labels = [*integration_labels(), "--label", "dev.burrow.gateway=" + target["container"]]
 
     jump = "burrow-jump-integration-" + suffix
     subprocess.run(["docker", "run", "-d", "--name", jump, *labels,
@@ -252,7 +258,7 @@ def main():
     subprocess.run(["docker", "build", "-t", image, str(project / "dev/ssh-integration")], check=True)
     name = "burrow-integration-" + secrets.token_hex(4)
     subprocess.run(
-        ["docker", "run", "-d", "--name", name, "--label", "dev.burrow.integration=true",
+        ["docker", "run", "-d", "--name", name, *integration_labels(),
          "--publish", "127.0.0.1::22", image],
         check=True, stdout=subprocess.DEVNULL,
     )

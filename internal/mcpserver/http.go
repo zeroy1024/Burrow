@@ -19,35 +19,76 @@ import (
 	"github.com/zeroy1024/Burrow/internal/store"
 )
 
-func (s *Service) Configure(ctx context.Context, cfg Config) error {
+func (s *Service) Configure(ctx context.Context, cfg Config) (result error) {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
 	if cfg.Host == "" || cfg.Port < 1 || cfg.Port > 65535 || cfg.RetentionDays < 1 || cfg.RetentionDays > 3650 {
 		return fail("invalid_argument", locales.MessageInvalidMcpListenerOrRetentionConfiguration())
 	}
-	previous, running, _, _ := s.Status()
+	s.mu.Lock()
+	previous, previousServer := s.config, s.server
+	s.mu.Unlock()
+	running := previousServer != nil && !s.fault.Load()
 	restart := running != cfg.Enabled || previous.Host != cfg.Host || previous.Port != cfg.Port || s.fault.Load()
-	if restart {
-		if err := s.stop(ctx); err != nil {
+	var listener net.Listener
+	defer func() {
+		if listener != nil {
+			result = errors.Join(result, listener.Close())
+		}
+	}()
+	var address string
+	if restart && cfg.Enabled {
+		var err error
+		address, err = s.listenAddress(ctx, cfg)
+		if err != nil {
 			return err
 		}
+		// An independent address can be reserved while the old service stays up.
+		if previousServer == nil || previousServer.Addr != address {
+			listener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+			if err != nil {
+				return err
+			}
+		}
 	}
-	s.mu.Lock()
-	s.config, s.lastErr = cfg, nil
-	s.mu.Unlock()
-	if cfg.Enabled && restart {
-		if err := s.start(ctx); err != nil {
-			return err
+	restore := func() error {
+		if !restart || !running {
+			return nil
+		}
+		return s.start(context.WithoutCancel(ctx))
+	}
+	if restart {
+		if err := s.stop(ctx); err != nil {
+			return errors.Join(err, restore())
+		}
+	}
+	if restart && cfg.Enabled && listener == nil {
+		var err error
+		listener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+		if err != nil {
+			return errors.Join(err, restore())
 		}
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
-		return err
+		return errors.Join(err, restore())
 	}
 	if err := s.Store.MCPConfigure(ctx, data); err != nil {
-		return s.storageFault(err)
+		restoreErr := restore()
+		if ctx.Err() != nil {
+			return errors.Join(ctx.Err(), restoreErr)
+		}
+		return errors.Join(s.storageFault(err), restoreErr)
 	}
-	s.Changed()
+	s.mu.Lock()
+	s.config, s.lastErr = cfg, nil
+	s.mu.Unlock()
+	if listener != nil {
+		s.serve(cfg, listener)
+		listener = nil
+	} else {
+		s.Changed()
+	}
 	return nil
 }
 
@@ -58,8 +99,6 @@ func (s *Service) Start(ctx context.Context) error {
 }
 
 func (s *Service) start(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	s.mu.Lock()
 	if s.server != nil {
 		s.mu.Unlock()
@@ -67,6 +106,29 @@ func (s *Service) start(ctx context.Context) error {
 	}
 	cfg := s.config
 	s.mu.Unlock()
+	s.serveWG.Wait()
+	address, err := s.listenAddress(ctx, cfg)
+	var listener net.Listener
+	if err == nil {
+		listener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+	}
+	if err != nil {
+		s.mu.Lock()
+		s.lastErr = err
+		s.mu.Unlock()
+		s.Changed()
+		return err
+	}
+	s.serve(cfg, listener)
+	return nil
+}
+
+func (s *Service) listenAddress(ctx context.Context, cfg Config) (string, error) {
+	if err := s.ctx.Err(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", strings.Trim(cfg.Host, "[]"))
 	if err == nil && len(ips) == 0 {
 		err = errors.New("MCP host has no address")
@@ -77,18 +139,14 @@ func (s *Service) start(ctx context.Context) error {
 			break
 		}
 	}
-	var listener net.Listener
-	if err == nil {
-		listener, err = (&net.ListenConfig{}).Listen(s.ctx, "tcp", net.JoinHostPort(ips[0].String(), strconv.Itoa(cfg.Port)))
-	}
 	if err != nil {
-		s.mu.Lock()
-		s.lastErr = err
-		s.mu.Unlock()
-		s.Changed()
-		return err
+		return "", err
 	}
-	srv := &http.Server{Handler: s.Handler(cfg), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 130 * time.Second, WriteTimeout: maxExecTimeout + 15*time.Second,
+	return net.JoinHostPort(ips[0].Unmap().String(), strconv.Itoa(cfg.Port)), nil
+}
+
+func (s *Service) serve(cfg Config, listener net.Listener) {
+	srv := &http.Server{Addr: listener.Addr().String(), Handler: s.Handler(cfg), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 130 * time.Second, WriteTimeout: maxExecTimeout + 15*time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024,
 		BaseContext: func(net.Listener) context.Context { return s.ctx }}
 	s.mu.Lock()
@@ -111,7 +169,6 @@ func (s *Service) start(ctx context.Context) error {
 		}
 	})
 	s.Changed()
-	return nil
 }
 
 func (s *Service) Stop(ctx context.Context) error {
@@ -150,6 +207,7 @@ func (s *Service) stop(ctx context.Context) error {
 	s.mu.Unlock()
 	s.cancelKey("")
 	if srv == nil {
+		s.serveWG.Wait()
 		return nil
 	}
 	err := s.Backend.Quiesce(ctx, "", true)
@@ -372,8 +430,14 @@ func toolSchema(name string) map[string]any {
 			add("path", "string", true)
 		}
 		if name == "files_read" {
-			add("offset", "integer", false)
-			add("length", "integer", false)
+			props["offset"] = map[string]any{
+				"type": "integer", "minimum": 0,
+				"description": "Byte offset at a UTF-8 character boundary. Defaults to the start of the file.",
+			}
+			props["length"] = map[string]any{
+				"type": "integer", "minimum": 0, "maximum": MaxText,
+				"description": "Maximum bytes to return, rounded down to whole UTF-8 characters. Zero uses the default of 65536 bytes.",
+			}
 		}
 		if name == "files_write" {
 			add("text", "string", true)

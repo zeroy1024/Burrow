@@ -4,6 +4,7 @@ package migration
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -57,6 +58,41 @@ func TestMigrationIntegrationRoundTrip(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMigrationIntegrationImportsVersionFiveDatabase(t *testing.T) {
+	source, target := t.TempDir(), t.TempDir()
+	seedMigrationData(t, source, "legacy source", false)
+	seedMigrationData(t, target, "target", false)
+	legacy, err := sql.Open("sqlite", filepath.Join(source, databaseFile))
+	requireMigrationOK(t, err)
+	_, err = legacy.ExecContext(t.Context(), "DROP TABLE transfer_checkpoints; PRAGMA user_version=5;")
+	requireMigrationOK(t, err)
+	requireMigrationOK(t, legacy.Close())
+	bundle := filepath.Join(t.TempDir(), "legacy."+Extension)
+	output, err := os.Create(bundle)
+	requireMigrationOK(t, err)
+	files, err := snapshotFiles(source, source)
+	requireMigrationOK(t, err)
+	requireMigrationOK(t, writeBundle(t.Context(), output, ExportOptions{Version: testVersion, Password: testBundlePhrase}, files))
+	requireMigrationOK(t, output.Close())
+	stage := stageMigrationData(t, target, bundle, false)
+	requireMigrationOK(t, Schedule(target, stage))
+	restore, err := Apply(target, testVersion)
+	requireMigrationOK(t, err)
+	// Opening the restored database must upgrade it before committing the migration.
+	assertMigrationData(t, target, "legacy source", false)
+	upgraded, err := sql.Open("sqlite", filepath.Join(target, databaseFile))
+	requireMigrationOK(t, err)
+	var version int
+	requireMigrationOK(t, upgraded.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
+	requireMigrationOK(t, upgraded.Close())
+	if version != 6 {
+		t.Fatalf("restored database version = %d, want 6", version)
+	}
+	backup, err := restore.Commit()
+	requireMigrationOK(t, err)
+	assertMigrationData(t, backup, "target", false)
 }
 
 func TestMigrationIntegrationRejectsInvalidPackages(t *testing.T) {

@@ -681,7 +681,16 @@ class Suite:
         self.action("resume", task_id=task_id)
         self.wait_task(task_id, timeout=60)
         self.verify_uploaded(Path(saved["source"]))
-        self.case("normal restart preserves ownership, private FTP overwrite staging and original 0600 target; manual recovery matches SHA-256")
+        database = self.config_root / "Burrow/burrow.db"
+        with sqlite3.connect("file:" + str(database) + "?mode=ro", uri=True) as db:
+            audited = db.execute(
+                """SELECT EXISTS (SELECT 1 FROM mcp_files f JOIN mcp_tasks t ON f.operation_id=t.operation_id
+                   WHERE t.id=? AND f.path=? AND f.side='remote' AND f.action='write' AND f.status='completed')""",
+                (task_id, "/" + Path(saved["source"]).name),
+            ).fetchone()[0]
+        if not audited:
+            raise RuntimeError("restored transfer completed without a destination write audit")
+        self.case("normal restart preserves ownership, private FTP staging and original 0600 target; manual recovery matches SHA-256 and audits the write")
 
     def crash_prepare(self):
         source = self.large_source("crash-recovery", 12 * 1024 * 1024)

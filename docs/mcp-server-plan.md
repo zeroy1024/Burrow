@@ -2,8 +2,6 @@
 
 [English](mcp-server-plan.md) | [简体中文](mcp-server-plan.zh.md)
 
-Interface languages: related pages, forms, notifications, and business errors support English, Simplified Chinese, and System. Protocol fields, state codes, authorization decisions, and persisted values remain stable. Historical free text and raw diagnostics are not rewritten. See [interface languages](i18n.md).
-
 Date: 2026-11-03. Status: backend integrated, originally preserving page layout/styles/components while replacing data sources and callbacks. Authentication, grants, policies, audits, and task identities use existing `burrow.db`. Temporary SQL checks, official Go SDK local HTTP smoke checks, and 30 real MCP → native desktop → SSH/SFTP/FTP/explicit and implicit FTPS E2E scenarios passed on macOS, including service transitions and manual recovery after normal quit/forced crash. Windows had build checks only. See section 14 and [MCP integration](../dev/mcp-integration/README.md) for historical validation boundaries. This page retains the complete product contract for further acceptance.
 
 ## 1. Goals and scope
@@ -48,16 +46,7 @@ Viewing MCP, switching pages, or copying configuration never connects remotely b
 
 ### Navigation and layout
 
-Place the MCP icon after File Transfer and before bottom Settings, reusing Rail selection, tips, and keyboard focus. It is a business page, not a Settings category or SSH/file catalog sidebar.
-
-The page contains a service area and three tabs: Access keys, Interception policies, and Audit log. UI consistently calls Secret Keys access keys.
-
-| Area | Contents |
-|---|---|
-| Service | Switch, running/fault state, address, copy-config/edit-host-port icons, and actual backend errors |
-| Access keys | Name, public prefix/short ID, state, creation/last-use times, grants; create/edit/disable/enable/revoke |
-| Policies | SSH/file categories, name, state, connection/key scope, rule summary; create/edit/toggle/hit audits/delete |
-| Audits | Key/connection/action/time/result filters, pagination, policy versions, details, files, and tasks |
+MCP is a separate page in the left rail. The service area shows the switch, listening address, and actual running or fault state. The page has three tabs: Access keys, Interception policies, and Audit log.
 
 Display full keys only at creation with explicit copy. After closing, plaintext is unavailable. Templates use placeholders or client-supported environment references; recopying configuration does not justify persisting plaintext keys.
 
@@ -96,7 +85,7 @@ Burrow also shows what an agent does as it happens. When a key's first authorize
 - The view is a record Burrow draws, not a remote shell or a terminal. Calls stay independent non-PTY commands, so remote programs do not color their output and interactive programs do not draw. Nothing can be typed, and the pane cannot be split, dragged into another tab, or reconnected; text can be selected and copied. A gradient outline, an `AI session` label with the login at the left of the pane's header band, and the operating key in the footer mark it. The outline turns while an operation is under way and rests otherwise or under reduced motion.
 - A card shows all the output it keeps, at most 2,000 lines; the record keeps the latest 200 cards. Earlier lines and cards are dropped, and a card says how many lines it omitted.
 - Closing the tab does not affect the agent, and the record keeps growing while closed. **Reopen closed tab**, the **View AI session** button in an audit operation's details, or its row under **AI sessions** in the tray panel brings it back with everything recorded; otherwise it stays closed while that agent keeps working and returns with the first operation after five quiet minutes. AI tabs do not count toward **When the last tab closes**: closing one never closes the window or quits, and closing your own last session still does. **Settings → General → Show AI sessions automatically** turns the tabs off.
-- The record lives in memory for this run and is not restored at startup. Command output still never enters the audit database; audit records remain the durable account.
+- The live AI record stays in memory and is not restored on startup. The audit database separately stores the bounded tool response, including returned stdout and stderr, as described under [sensitive data and retention](#sensitive-data-and-retention).
 - Calls rejected before their connection is authorized, `connections_list`, and task tools have no connection view and appear only in the audit.
 
 ## 4. Transport and protocol
@@ -115,7 +104,7 @@ Version one uses local Streamable HTTP at one `/mcp` endpoint, such as `http://1
 Authorization: Bearer <secretkey>
 ```
 
-Official MCP Go SDK `v1.8.0` handles protocol/tool registration, stateless Streamable HTTP, and JSON responses. Each request's header supplies identity. SDK handles negotiation, encoding, and transport cancellation.
+The MCP Go SDK, pinned in [go.mod](../go.mod), handles protocol negotiation, stateless Streamable HTTP, and transport cancellation. Each request's header supplies identity.
 
 Locally provisioned Bearer keys are this release's authentication mechanism, not a complete OAuth implementation. Initial clients must support this transport/header configuration. Remote access and OAuth servers require separate designs.
 
@@ -129,17 +118,7 @@ Client-reported names/versions are informational and cannot alter `key_id`, gran
 
 ### Data and generation
 
-Each key has:
-
-| Field | Meaning |
-|---|---|
-| `key_id` | Stable, nonreusable public identity |
-| `name` | Editable user purpose/name |
-| `secret_digest` | Verification digest, not full plaintext |
-| `display_prefix` | Nonsecret display prefix/short ID, not authentication |
-| `state` | `active`, `disabled`, or `revoked` |
-| `created_at` / `last_used_at` | Creation and latest successfully authenticated use |
-| `grants` | Connections, capabilities, local directory scope |
+Each key has a stable, nonreusable public ID. The nonsecret prefix identifies the key in the UI. Authentication uses the verification digest.
 
 Generate keys with cryptographic randomness and at least 256 secret bits. Do not accept low-entropy user passwords as keys. SHA-256 digests are suitable for these random keys; use appropriate constant-time comparison. Public indices alone cannot authenticate.
 
@@ -218,16 +197,6 @@ Results distinguish failure stages. Validation/authorization denial causes no bu
 ### Model and scope
 
 Local users manage separate SSH command/file policies independently of keys. MCP clients cannot create, edit, disable, or bypass them through request parameters.
-
-| Field | Meaning |
-|---|---|
-| `policy_id` / `version` | Stable ID/saved rule version for execution and history |
-| `name` / `description` | User name and purpose |
-| `enabled` | Whether it applies |
-| `category` | `ssh` or `files` |
-| `connection_scope` / `connection_ids` | All or specific stable IDs; empty UI selection means all current/future connections in the category |
-| `key_scope` | All keys, including future keys, or selected IDs |
-| `rules` | Command matching or per-path forbidden file actions |
 
 A policy contains multiple rules in one category. Saving commands retains command rules only; saving files retains file rules only. Summaries/counts use the current category, and saving old mixed data removes other-category rules. Evaluate enabled policies matching category, connection, and key. Any applicable hit denies; retain all reasons. Version one has denial rules only, without allow-overrides or adjustable priority.
 
@@ -367,16 +336,7 @@ Authenticated requests belong to server-verified `key_id`. Missing/invalid/expir
 
 ### Data layers
 
-| Layer | Fields |
-|---|---|
-| Operation | `operation_id`, optional `task_id`, `key_id`, historical key name, tool, grant result, creation/start/end, state |
-| Endpoint snapshot | Stable connection ID, historical name, protocol, host/port/account, required jump identity; no secrets |
-| Command | Original text, time limit, known exit status, timeout/cancel/truncation |
-| Request/response | Method, request ID/arguments, HTTP status, structured response, stdout/stderr; file bodies explicitly omitted |
-| Files | Actual action, source/target, range/bytes, start/end, success/failure/skip |
-| Policy | IDs, historical names, versions, rules, reasons, snapshots |
-| Lifecycle | Queue, user wait, start, pause/resume, cancellation request, stop, recovery, uncertainty, and reasons |
-| Management/security | Keys, grants, policies, service state, authentication failures, storage faults, cleanup |
+The operation record ties the verified key and endpoint snapshot to the request, response, per-file results, matched policy versions, and lifecycle events. Management and security events also have audit records. See [data and credentials](storage.md) for storage and retention.
 
 IDs remain stable after persistence/restart, never renumberable UI indices. Every actual directory entry belongs to its operation/task, distinguishing enumeration, skip, and execution. `files_list` records browsed directory/returned range, not fake reads of every listed file.
 
@@ -473,20 +433,7 @@ flowchart LR
     Tasks --> Store
 ```
 
-Keep `internal/mcpserver` thin: SDK, authentication, schemas, call mapping, structured results. Desktop adapters provide authorized connections/policy snapshots, authentication interaction, execution, and tasks. Shared policy admission is supplemented by real-action/path checks at execution, not only UI/tool descriptions. Extract only business logic genuinely shared by UI/MCP, without a parallel framework or transfer engine.
-
-| Location | Responsibility/change |
-|---|---|
-| [app.go](../internal/desktop/app.go) | Register/dispatch page, narrow workspace-only predicates, service lifetime/exit |
-| [ssh_sessions.go](../internal/desktop/ssh_sessions.go) | Window-thread connection groups/scheduling, independent MCP groups and controlled adapters |
-| [ssh_runtime_config.go](../internal/desktop/ssh_runtime_config.go) | Reuse endpoints/jumps/credentials/trust without HTTP workers accessing catalog state |
-| [session_store.go](../internal/desktop/session_store.go) | Stable IDs, credential versions, managed-key rules, no secret exposure |
-| [exec.go](../internal/sshclient/exec.go) | Separate stdout/stderr, actual exit/truncation; preserve internal fixed-command semantics |
-| [client.go](../internal/fileclient/client.go) | Unified interface/optional capabilities, not protocol-specific tool sets |
-| [file_connections.go](../internal/desktop/file_connections.go) | Configuration/auth/subsystems separated from direct tab/window-thread dependence |
-| [transfer_backend.go](../internal/desktop/transfer_backend.go) | Reuse manifests, locks, staging, hashes, commit/cleanup; actual-action policies/audits distinguish user actions/internal stages |
-| [ftp_transfers.go](../internal/desktop/ftp_transfers.go) | MCP/key ownership and display without a file tab |
-| [transfer_store.go](../internal/desktop/transfer_store.go) | Task identity/checkpoint persistence while retaining old UI task recovery |
+The [MCP server](../internal/mcpserver/) owns the protocol boundary. The [desktop adapter](../internal/desktop/mcp_backend.go) supplies authorized connection and policy snapshots, authentication prompts, and access to the shared transfer engine. Shared policy admission is supplemented by real-action/path checks at execution.
 
 Reuse SSH transports only within the same key/endpoint snapshot, without cancellation ownership shared with user terminals or other keys. File consumers retain independent FTP controls/SFTP subsystems so cancellation does not affect siblings.
 
@@ -498,17 +445,7 @@ Shutdown stops admission first, settles/cancels workers, converges tasks/storage
 
 ### Data layout
 
-Reuse app paths and `internal/store` in the current user's `burrow.db`. MCP added schema v2 and request/response payloads in v3, with transactional v1→v2→v3 upgrades. Current schema v5 and later migrations are described in [data and credentials](storage.md). Credential/file-body boundaries remain explicit.
-
-| Data | Integrated location/responsibility |
-|---|---|
-| Service config | Existing `settings` entry `mcp`, committed with management audit |
-| Keys/grants/policies | `mcp_keys`, `mcp_policies`; digests, grant scope, complete published policies |
-| Operations/files | `mcp_operations`, `mcp_files`; rule snapshots, raw per-file/lifecycle events, latest-event summaries per path |
-| Request/response bodies | `mcp_payloads`, loaded by operation ID separately from lists; task updates do not clear them |
-| Task ownership/checkpoints | `mcp_tasks` plus `transfer_*`; retain IDs and commit manifests/key-operation ownership together before acceptance |
-
-Use existing `database/sql + modernc.org/sqlite`, one connection, WAL, and FULL synchronization. Starts persist before remote business I/O; key/policy changes commit with local management audits. Restart marks unfinished operations interrupted and loads tasks offline for manual continuation.
+MCP added schema v2 and request/response payloads in v3. The [storage documentation](storage.md) owns the current schema and migration history. Service configuration and key or policy changes commit with their management audits. Operation starts are persisted before remote I/O.
 
 Key digests are not remote credentials. SSH/FTP passwords, managed keys, and saved passphrases come through Vault, not copied MCP settings; only ciphertext is persisted. MCP does not listen while locked; protection changes pause new HTTP business admissions.
 
@@ -537,40 +474,9 @@ The detail drawer loads latest summaries for at most 1000 paths, with counts fro
 
 SFTP rules resolve actual directories with REALPATH; local transfers are constrained by authorized root handles. FTP/FTPS PWD cannot prove physical location. If a relevant denial requires physical verification, return `path_unverifiable`, not string-prefix fallback. Policies do not replace remote accounts/OS permissions.
 
-Finalize remaining details during implementation/initial client integration without changing confirmed authorization, audit, or lifecycle semantics:
-
-| Decision | Basis/status |
-|---|---|
-| Initial clients | At least one real client must verify local HTTP, headers, and result presentation |
-| Default port | Fixed at 7801, editable; conflicts reported |
-| SDK | Official Go SDK v1.8.0; local SDK client checked |
-| Driver/schema | modernc SQLite; MCP v2/v3 integrated; current v5 retains migration paths, see storage docs |
-| Runtime caps | Set above; real server scale/performance still needs integration |
-| Audit retention/capacity | Actual directory-task scale and manageable local storage; no default automatic deletion |
-
 ## 13. Delivery stages
 
-### Stage one: page, authorization, policies, audits, reads
-
-- Dedicated page and app-level service lifetime.
-- Key generation, one-time view, digest checks, management, grants.
-- Policy tab/model/versioning, command/file editors/validation, with browse/read enforcement first.
-- Audit storage, management events, faults, filters/pagination/details.
-- `connections_list`, `files_list`, `files_stat`, `files_read`.
-- Real initial-client integration, cross-key isolation, disable/revoke, page/window behavior.
-
-Exit condition: local agents read granted/unblocked files with key-traceable calls, explicit authorization/authentication/interception outcomes, and no new reads without writable audit. Future execution/writes do not become available merely because policy forms exist.
-
-### Stage two: complete execution, writes, tasks
-
-- Structured `ssh_exec`, independent groups, time/output limits.
-- `files_write`, transfers, existing commit/recovery.
-- Command matching and per-action transfer/create/overwrite file enforcement.
-- `tasks_list`, `tasks_get`, `tasks_cancel`, cross-key access control.
-- Per-file audits, task display, disconnect survival, revocation, service/app shutdown convergence.
-- Tab-independent MCP recovery, offline loading, manual continuation.
-
-Exit condition: agents can read configurations, upload, and inspect with commands within grants/policies, receiving accurate results. Tasks remain discoverable, traceable, cancellable, and enforced at execution without interfering with user terminals or other keys.
+Initial delivery covered authorization, auditing, and reads, followed by command execution, writes, and background tasks. The dated record in section 14 gives the scenarios exercised.
 
 ### Later extensions
 
@@ -638,5 +544,3 @@ The run did not cover every third-party client UI, native Windows, real system K
 - [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http): transport, Origin, local listening.
 - [MCP Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization): HTTP authorization scope.
 - [MCP Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools): discovery/input/output contracts.
-
-Update current usage, architecture, and storage docs after implementation and record actual completion/validation here. Editing plan status alone is not evidence of implementation.

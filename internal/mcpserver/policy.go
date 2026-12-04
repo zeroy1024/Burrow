@@ -220,6 +220,14 @@ func clip(text string) string {
 }
 
 func (s *Service) CheckFile(ctx context.Context, keyID, connectionID, side, name, action string, client fileclient.Client, aliases ...string) error {
+	canonical := canonicalLocal
+	if side == "remote" {
+		canonical = func(name string) (string, error) { return canonicalRemote(ctx, client, name) }
+	}
+	return s.checkFile(ctx, keyID, connectionID, side, name, action, canonical, aliases...)
+}
+
+func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, name, action string, canonical func(string) (string, error), aliases ...string) error {
 	policies, err := s.Store.MCPPolicies(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -237,10 +245,6 @@ func (s *Service) CheckFile(ctx context.Context, keyID, connectionID, side, name
 		for _, r := range p.FileRules {
 			if r.Side != side || !r.DeniedActions[action] {
 				continue
-			}
-			canonical := canonicalLocal
-			if side == "remote" {
-				canonical = func(name string) (string, error) { return canonicalRemote(ctx, client, name) }
 			}
 			target, err := canonical(name)
 			if err != nil {

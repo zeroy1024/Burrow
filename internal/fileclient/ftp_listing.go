@@ -80,6 +80,8 @@ func parseMLSDEntry(line string) (Entry, bool, error) {
 		if err != nil {
 			return Entry{}, false, err
 		}
+	} else if kind == "file" {
+		entry.Size = -1
 	}
 	if modified, ok := values["modify"]; ok {
 		var err error

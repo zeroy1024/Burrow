@@ -52,10 +52,9 @@ func (c *sshTerminalConn) Resize(columns, rows int) error {
 
 func (a *app) attachSSH(session *remoteSession, run *sshRuntime) {
 	var history []byte
-	if session.terminal != nil {
-		history = session.terminal.view.History()
-		session.terminal.view.Close()
-		session.terminal = nil
+	previous := session.terminal
+	if previous != nil {
+		history = previous.view.History()
 	} else {
 		for _, line := range session.output {
 			for _, span := range line {
@@ -142,12 +141,16 @@ func (a *app) attachSSH(session *remoteSession, run *sshRuntime) {
 		run.Close()
 		session.state = connectionFailed
 		showSSHMessage(session, locales.MessageUnableToStartTerminal()+err.Error())
+		showReconnectHint(session, false)
 		return
 	}
 	session.columns, session.rows = columns, rows
 	session.terminal = &sshTerminal{
 		view: view, colors: *a.sshColors(session), font: a.sshFont(),
 		cursor: prefs.CursorShape, blink: blink,
+	}
+	if previous != nil {
+		previous.view.Close()
 	}
 	session.focusPending = a.sshSessionFocused(session)
 	session.output, session.state = nil, connected
@@ -214,7 +217,7 @@ func (a *app) syncSSHTerminal(session *remoteSession) {
 // sshTerminalView supplies the native text surface; its caller retains the pane
 // geometry, clipping, opacity and chrome already used by the prototype.
 func (a *app) sshTerminalView(c *ui.Context, session *remoteSession, header, footer, side float32, background ui.Color) ui.Element {
-	output := terminalpane.ViewOnBackground(c, session.terminal.view, header, footer, side, background).
+	output := terminalpane.ViewOnBackground(c, session.terminal.view, header, footer, side, background, a.reduceMotion(c)).
 		Bind(&session.focus).Label(session.endpoint.name + locales.MessageSshTerminal())
 	if session.focusPending {
 		if a.sshSessionFocused(session) {

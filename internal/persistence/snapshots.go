@@ -217,6 +217,10 @@ func DecodeTransfers(q store.Transfers) (*transfer.Snapshot, error) {
 		}
 		w.Connections = append(w.Connections, c)
 	}
+	checkpoints := make(map[int][]store.TransferCheckpoint)
+	for _, part := range q.Checkpoints {
+		checkpoints[part.TaskID] = append(checkpoints[part.TaskID], part)
+	}
 	for _, v := range q.Tasks {
 		var t transfer.SavedTask
 		if err := json.Unmarshal(v.Value, &t); err != nil {
@@ -225,7 +229,17 @@ func DecodeTransfers(q store.Transfers) (*transfer.Snapshot, error) {
 		if t.ID != v.ID || t.Batch != v.BatchID || t.Session != v.SessionID {
 			return nil, errors.New("transfer task identity mismatch")
 		}
+		if parts := checkpoints[t.ID]; len(parts) > 0 {
+			if err := applyTransferCheckpoints(&t, parts); err != nil {
+				return nil, err
+			}
+			delete(checkpoints, t.ID)
+		}
 		w.Tasks = append(w.Tasks, t)
 	}
+	if len(checkpoints) != 0 {
+		return nil, errors.New("transfer checkpoint has no task")
+	}
+	w.RepairLegacyTasks()
 	return w, nil
 }

@@ -12,6 +12,7 @@ permissions:
 jobs:
   check:
     name: 格式、测试与跨平台编译
+    if: github.event.deleted != true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -33,19 +34,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl
 
       - name: 扫描当前文件与 Git 历史
-        run: |
-          burrow_gitleaks_archive="$RUNNER_TEMP/gitleaks.tar.gz"
-          curl --fail --location --output "$burrow_gitleaks_archive" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$burrow_gitleaks_archive" | sha256sum --check --strict
-          tar -xzf "$burrow_gitleaks_archive" -C "$RUNNER_TEMP" gitleaks
-          "$RUNNER_TEMP/gitleaks" git --log-opts='--all --full-history' --redact=100 --no-banner .
-          "$RUNNER_TEMP/gitleaks" dir --redact=100 --no-banner .
+        run: bash scripts/check-secrets.sh
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
         with:
           version: 2026.10.25
           cache: false
+
+      - name: 核对提交范围的仓库约束
+        run: python3 -B scripts/repo_rules.py --github
 
       - name: 检查 Go 格式
         run: |
@@ -64,7 +62,7 @@ jobs:
           for source in Path("scripts").glob("*.py"):
               ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
           PY
-          python3 -B -m unittest discover -s scripts -p 'test_animation_perf_report.py'
+          python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
       - name: 检查第三方许可汇总
         run: python3 scripts/licenses.py --check

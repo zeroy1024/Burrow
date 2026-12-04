@@ -31,13 +31,14 @@ var mcpPayloadSchema string
 var vaultSchema string
 
 type Store struct {
-	db   *sql.DB
-	lock *os.File
+	db                  *sql.DB
+	lock                *os.File
+	transferCheckpoints bool
 }
 
 const (
 	applicationID = 0x42525731 // BRW1
-	schemaVersion = 5
+	schemaVersion = 6
 )
 
 func Open(ctx context.Context, name string) (*Store, error) {
@@ -182,8 +183,23 @@ func (s *Store) initialize(ctx context.Context) error {
 		if err := migrateGateways(ctx, tx); err != nil {
 			return fmt.Errorf("upgrade database schema to version 5: %w", err)
 		}
+		version = 5
 	}
-	return tx.Commit()
+	if version == 5 {
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE transfer_checkpoints (
+ task_id INTEGER NOT NULL REFERENCES transfer_tasks(id) ON DELETE CASCADE,
+ source TEXT NOT NULL, value TEXT NOT NULL CHECK(json_valid(value)),
+ PRIMARY KEY(task_id, source)
+) STRICT, WITHOUT ROWID;
+ PRAGMA user_version=6;`); err != nil {
+			return fmt.Errorf("upgrade database schema to version 6: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.transferCheckpoints = true
+	return nil
 }
 
 func (s *Store) Close() error {

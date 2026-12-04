@@ -57,6 +57,7 @@ func (a *app) startTransfer(task *transferTask, cleanup bool) {
 	ctx := run.Context
 	job := task.Job
 	run.Journal = func() error { return a.journalTransfer(task.ID, run, job) }
+	run.JournalNode = func(node *transferNode) error { return a.journalTransferNode(task.ID, run, job, node) }
 	a.persistTransfers()
 	if !cleanup {
 		a.mcpTransferChanged(task, nil)
@@ -203,6 +204,10 @@ func (a *app) resumeTransfer(task *transferTask) {
 	}
 	if task.CleanupPending {
 		a.cancelTransfer(task)
+		return
+	}
+	if task.MCP != nil && (a.mcpBackend == nil || !a.mcpBackend.service.Accepting()) {
+		a.persistenceNotice(locales.MessageMcpUnavailable, locales.NewError(locales.MessageTheMcpServiceIsOffThisTaskCannotBeResumed))
 		return
 	}
 	if !task.Resume() {

@@ -36,7 +36,7 @@ type Input struct {
 	Conflict     string `json:"conflict"`
 	Protocol     string `json:"protocol"`
 	State        string `json:"state"`
-	Offset       int    `json:"offset"`
+	Offset       int64  `json:"offset"`
 	Limit        int    `json:"limit"`
 	Length       int    `json:"length"`
 	TaskID       int    `json:"task_id"`
@@ -48,6 +48,9 @@ func decodeInput(name string, raw json.RawMessage) (Input, error) {
 		raw = json.RawMessage("{}")
 	}
 	var object map[string]json.RawMessage
+	if !utf8.Valid(raw) {
+		return in, fail("invalid_argument", locales.MessageToolArgumentsMustBeAJsonObject())
+	}
 	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
 		return in, fail("invalid_argument", locales.MessageToolArgumentsMustBeAJsonObject())
 	}
@@ -65,7 +68,9 @@ func decodeInput(name string, raw json.RawMessage) (Input, error) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return in, fail("invalid_argument", locales.MessageIncorrectToolArgumentType())
 	}
-	if in.Timeout < 0 || in.Timeout > int(maxExecTimeout/time.Second) || in.Offset < 0 || in.Offset > 1000000 || in.Limit < 0 || in.Limit > 1000 || in.Length < 0 || in.Length > MaxText {
+	if in.Timeout < 0 || in.Timeout > int(maxExecTimeout/time.Second) || in.Offset < 0 ||
+		name != "files_read" && in.Offset > 1000000 || in.Limit < 0 || in.Limit > 1000 ||
+		in.Length < 0 || in.Length > MaxText {
 		return in, fail("invalid_argument", locales.MessageArgumentsExceedServerLimits())
 	}
 	if in.Limit == 0 {
@@ -282,7 +287,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			return out, err
 		}
 		visible := visibleConnections(key, connections, in.Protocol)
-		from := min(in.Offset, len(visible))
+		from := int(min(in.Offset, int64(len(visible))))
 		out["connections"], out["total"] = visible[from:min(from+in.Limit, len(visible))], len(visible)
 		return out, nil
 	}
@@ -339,6 +344,9 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	op.Timeline = append(op.Timeline, store.MCPEvent{Stage: "validated", At: time.Now().UTC()})
 	// Persist the validated target and request before opening any channel.
 	if err := s.Store.MCPFinish(ctx, op); err != nil {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
 		return out, s.storageFault(err)
 	}
 	if name == "ssh_exec" {
@@ -459,40 +467,64 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			return out, err
 		}
 		slices.SortFunc(entries, func(a, b fileclient.Entry) int { return strings.Compare(a.Name, b.Name) })
-		from := min(in.Offset, len(entries))
+		from := int(min(in.Offset, int64(len(entries))))
 		out["entries"], out["total"], out["has_more"] = entries[from:min(from+in.Limit, len(entries))], len(entries), from+in.Limit < len(entries)
 	case "files_read":
 		if entry.Directory || entry.ModeKnown && !entry.Mode.IsRegular() {
 			return out, fail("invalid_argument", locales.MessageOnlyRegularTextFilesCanBeRead())
 		}
-		reader, err := client.OpenRead(ctx, in.Path, int64(in.Offset))
+		reader, err := client.OpenRead(ctx, in.Path, in.Offset)
 		if err != nil {
 			return out, err
 		}
-		data, readErr := io.ReadAll(io.LimitReader(reader, int64(in.Length)+1))
+		readLimit := int64(in.Length) + utf8.UTFMax - 1
+		data, readErr := io.ReadAll(io.LimitReader(reader, readLimit))
 		if err := errors.Join(readErr, reader.Close()); err != nil {
 			return out, err
 		}
-		truncated := len(data) > in.Length
-		if truncated {
-			end := in.Length
-			for end > 0 && !utf8.RuneStart(data[end]) {
-				end--
-			}
-			data = data[:end]
-		}
-		if !utf8.Valid(data) {
-			return out, fail("invalid_argument", locales.MessageTheRequestedRangeIsNotValidUtfText())
+		capped := int64(len(data)) == readLimit
+		data, truncated, err := textWindow(data, in.Length)
+		if err != nil {
+			return out, err
 		}
 		// Permissions and rules may have tightened during a slow read. Do not
 		// deliver already-buffered content after that access has been removed.
-		if _, _, err := s.Authorize(ctx, key.ID, connection.ID, "read"); err != nil {
+		_, current, err := s.Authorize(ctx, key.ID, connection.ID, "read")
+		if err != nil {
 			return out, err
 		}
-		if err := s.CheckFile(ctx, key.ID, connection.ID, "remote", in.Path, "read", client, connection.DisplayID()); err != nil {
+		if current.ID != connection.ID || current.Identity != connection.Identity {
+			return out, fail("permission_denied", locales.MessageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged())
+		}
+		var reopened fileclient.Client
+		defer func() {
+			if reopened != nil {
+				callErr = errors.Join(callErr, reopened.Close())
+			}
+		}()
+		canonical := func(name string) (string, error) {
+			// FTP closes its control connection when a bounded read stops before EOF.
+			if connection.Protocol == "ftp" && capped && reopened == nil {
+				select {
+				case <-client.Done():
+					var err error
+					reopened, err = s.Backend.OpenFiles(ctx, current)
+					if err != nil {
+						return "", err
+					}
+				default:
+				}
+			}
+			if reopened != nil {
+				return canonicalRemote(ctx, reopened, name)
+			}
+			return canonicalRemote(ctx, client, name)
+		}
+		if err := s.checkFile(ctx, key.ID, connection.ID, "remote", in.Path, "read", canonical, connection.DisplayID()); err != nil {
 			return out, err
 		}
-		out["text"], out["offset"], out["bytes"], out["truncated"] = string(data), in.Offset, len(data), truncated || int64(in.Offset+len(data)) < entry.Size
+		more := in.Offset < entry.Size && int64(len(data)) < entry.Size-in.Offset
+		out["text"], out["offset"], out["bytes"], out["truncated"] = string(data), in.Offset, len(data), truncated || more
 		observedBytes = int64(len(data))
 	default:
 		return out, fail("unknown_tool", locales.MessageUnsupportedTool())
@@ -502,6 +534,30 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		return out, err
 	}
 	return out, s.FileEvent(context.WithoutCancel(ctx), op.ID, in.Path, "remote", action, nil, observedBytes)
+}
+
+func textWindow(data []byte, length int) ([]byte, bool, error) {
+	truncated := len(data) > length
+	if truncated {
+		end := length
+		for end > 0 && !utf8.RuneStart(data[end]) {
+			end--
+		}
+		if end < length {
+			r, size := utf8.DecodeRune(data[end:])
+			if r == utf8.RuneError && size == 1 || end+size <= length {
+				return nil, false, fail("invalid_argument", locales.MessageTheRequestedRangeIsNotValidUtfText())
+			}
+			if end == 0 {
+				return nil, false, fail("invalid_argument", locales.MessageReadLengthTooSmallForUtf8())
+			}
+		}
+		data = data[:end]
+	}
+	if !utf8.Valid(data) {
+		return nil, false, fail("invalid_argument", locales.MessageTheRequestedRangeIsNotValidUtfText())
+	}
+	return data, truncated, nil
 }
 
 func (s *Service) FileEvent(ctx context.Context, operationID, name, side, action string, result error, size int64) error {
@@ -523,7 +579,7 @@ func (s *Service) FileEvent(ctx context.Context, operationID, name, side, action
 
 func (s *Service) taskTool(ctx context.Context, keyID, name string, in Input, out map[string]any) (map[string]any, error) {
 	if name == "tasks_list" {
-		tasks, total, err := s.Store.MCPTasksPage(ctx, keyID, in.State, in.Limit, in.Offset)
+		tasks, total, err := s.Store.MCPTasksPage(ctx, keyID, in.State, in.Limit, int(in.Offset))
 		if err != nil {
 			return out, err
 		}

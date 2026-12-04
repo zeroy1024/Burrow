@@ -174,11 +174,45 @@ class AnimationPerfReportTests(unittest.TestCase):
         self.assertEqual(cadence["summary"]["display_opportunities"], 6)
         self.assertEqual(report["watch_ranking"], ["Animate"])
         self.assertEqual(report["comparison"]["status"], "ok")
-        self.assertEqual([scene["name"] for scene in report["comparison"]["scenarios"]], ["Animate"])
+        latency_comparison, cadence_comparison = report["comparison"]["scenarios"]
+        self.assertEqual(latency_comparison["name"], "Drop")
+        self.assertEqual(latency_comparison["p50_first_present_change_ms"], 0)
+        self.assertIsNone(latency_comparison["missed_display_rate_change_pp"])
+        self.assertIsNone(latency_comparison["max_consecutive_missed_change"])
+        self.assertIsNone(latency_comparison["p95_frame_interval_change_ms"])
+        self.assertEqual(cadence_comparison["name"], "Animate")
+        self.assertIn("| Drop | — | — | — | +0.000 |", (self.directory / "report.md").read_text())
 
         no_positive = write_report(self.directory, metadata, [{**runs[0], "end": 10.015}], [trace])
         self.assertEqual(no_positive["status"], "invalid")
         self.assertIn("No qualifying", no_positive["scenarios"][0]["repetitions"][0]["reason"])
+
+    def test_latency_requires_a_presented_main_window_frame_with_the_target(self):
+        marker = "transfer-row:target.bin"
+        trace = self.trace("target", [10.012, 10.02])
+        with trace.open("a", encoding="utf-8") as stream:
+            for submitted, presented, surface in ((9.99, 10.015, 1), (10.02, 0, 1),
+                                                  (10.025, 10.034, 2), (10.04, 10.068, 1)):
+                stream.write(json.dumps(dict(submitted=submitted, presented=presented, surface=surface,
+                                             markers=[marker])) + "\n")
+        run = dict(name="Drop", start=10, end=10.2, fps=60, observation="latency", presentation_marker=marker)
+        metadata = {"machine": "test machine", "os": "test OS", "display": {"refresh_hz": 60}}
+        baseline = self.directory / "baseline"
+        write_report(baseline, metadata, [run], [trace])
+        report = write_report(self.directory, metadata, [run], [trace], baseline=baseline)
+        measured = report["scenarios"][0]["repetitions"][0]
+        self.assertEqual(measured["first_present_delay_ms"], 68)
+        self.assertEqual(measured["target_presented_frames"], 1)
+        self.assertEqual(report["comparison"]["status"], "ok")
+        self.assertEqual(report["comparison"]["scenarios"][0]["name"], "Drop")
+
+        invalid = write_report(self.directory, metadata, [{**run, "end": 10.05}], [trace])
+        self.assertEqual(invalid["status"], "invalid")
+        self.assertIn("No qualifying", invalid["scenarios"][0]["repetitions"][0]["reason"])
+
+        legacy = write_report(self.directory, metadata, [{**run, "presentation_marker": None}], [trace],
+                              baseline=baseline)
+        self.assertEqual(legacy["comparison"]["status"], "unavailable")
 
     def test_baseline_comparison_requires_matching_display_and_target_fps(self):
         baseline = self.directory / "baseline"
@@ -206,6 +240,25 @@ class AnimationPerfReportTests(unittest.TestCase):
         legacy = write_report(self.directory, metadata, [run], [trace_after], baseline=baseline)
         self.assertEqual(legacy["comparison"]["status"], "ok")
         self.assertIsNone(legacy["comparison"]["scenarios"][0]["p50_first_present_change_ms"])
+
+    def test_baseline_ignores_stale_cadence_when_opportunities_are_unavailable(self):
+        baseline = self.directory / "baseline"
+        trace = self.trace("cadence", [10.002 + index / 60 for index in range(6)])
+        metadata = {"machine": "test machine", "os": "test OS", "display": {"refresh_hz": 60}}
+        run = {"name": "Pane", "start": 10, "end": 10.1, "fps": 60}
+        old = write_report(baseline, metadata, [run], [trace])
+        summary = old["scenarios"][0]["summary"]
+        self.assertIsNotNone(summary["missed_display_rate"])
+        summary["display_opportunities"] = None
+        (baseline / "report.json").write_text(json.dumps(old), encoding="utf-8")
+
+        report = write_report(self.directory, metadata, [run], [trace], baseline=baseline)
+        self.assertEqual(report["comparison"]["status"], "ok")
+        scene = report["comparison"]["scenarios"][0]
+        self.assertEqual(scene["p50_first_present_change_ms"], 0)
+        self.assertIsNone(scene["missed_display_rate_change_pp"])
+        self.assertIsNone(scene["max_consecutive_missed_change"])
+        self.assertIsNone(scene["p95_frame_interval_change_ms"])
 
 
 if __name__ == "__main__":

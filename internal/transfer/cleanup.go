@@ -119,7 +119,7 @@ func checkCleanupStages(ctx context.Context, target fileclient.Client, node *Nod
 					entry.Mode = 0600
 				}
 				if err == nil {
-					_, err = verifiedTransferPrefix(ctx, target, node.Temporary, entry, node.Checkpoint)
+					_, _, err = verifiedTransferPrefix(ctx, target, node.Temporary, entry, node.Checkpoint, entry.Size)
 				}
 			}
 		case entry.Size != 0:
@@ -171,20 +171,18 @@ func transferPrivateDirectory(node *Node, name string) bool {
 	return false
 }
 
-func cleanupTransferDirectories(ctx context.Context, target fileclient.Client, job *Job) error {
-	for name := range job.Temporary {
-		if !transferPrivateDirectory(job.Root, name) {
-			continue
-		}
-		entry, err := target.Stat(ctx, name)
-		if errors.Is(err, fs.ErrNotExist) {
-			delete(job.Temporary, name)
-			clearTransferTemporary(job.Root, name)
-			continue
-		}
-		if err != nil {
+func cleanupTransferDirectories(ctx context.Context, target fileclient.Client, job *Job, node *Node) error {
+	for _, child := range node.Children {
+		if err := cleanupTransferDirectories(ctx, target, job, child); err != nil {
 			return err
 		}
+	}
+	name := node.StageDirectory
+	if _, owned := job.Temporary[name]; !owned {
+		return nil
+	}
+	entry, err := target.Stat(ctx, name)
+	if err == nil {
 		if !entry.Directory || entry.Symlink {
 			return locales.NewError(locales.MessageThePrivateStagingDirectoryWasReplacedCleanupBlocked)
 		}
@@ -196,8 +194,10 @@ func cleanupTransferDirectories(ctx context.Context, target fileclient.Client, j
 		if err := target.Remove(ctx, name, true); err != nil {
 			return err
 		}
-		delete(job.Temporary, name)
-		clearTransferTemporary(job.Root, name)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
+	delete(job.Temporary, name)
+	node.StageDirectory, node.StageSetupFailed = "", false
 	return nil
 }

@@ -20,6 +20,8 @@ Directory transfers first build a real recursive manifest. Empty directories and
 
 Choose Ask, Overwrite, Skip, or Keep both. Directory overwrite merges entries individually. A file/directory type mismatch cannot be overwritten directly.
 
+Burrow stops an overwrite if it would replace another entry from the same transfer. This includes equivalent names on a case-insensitive destination volume. Transfer paths must use valid UTF-8.
+
 **Apply this choice to all conflicts** affects the same batch and its recursive children. Cancelling conflict resolution ends that batch's unfinished tasks while retaining completed files. Other batches continue.
 
 Writes use a task-owned `.part` staging file and are marked complete only after closing the contents and committing the destination successfully. Missing resume, permission, or replacement capabilities produce an error; the original destination is not deleted in advance. FTP cannot provide an atomic conditional rename against other clients; see [known limitations](limitations.md).
@@ -37,7 +39,7 @@ Windows local permissions are shown as ACLs rather than Unix mode bits. New stag
 | Action | Behavior |
 |---|---|
 | Pause | Stop current I/O; retain the manifest, partial files, and confirmed checkpoint |
-| Resume | Verify the source baseline and destination partial content, then continue at the confirmed offset; directories also verify completed children |
+| Resume | Compare the source prefix with the staged bytes before continuing at the confirmed offset. For directories, also verify completed files by reading them back, or compare committed metadata for a preserved write-only target. |
 | Cancel | Clean up partial files owned by the task; retain committed files; report cleanup failures and allow retry |
 | Retry | Rerun a failed task under the same endpoint, conflict, and content-verification rules |
 

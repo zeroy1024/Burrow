@@ -140,12 +140,7 @@ func (c *localClient) Stat(ctx context.Context, name string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	var info fs.FileInfo
-	if c.root == nil {
-		info, err = os.Lstat(name)
-	} else {
-		info, err = c.root.Lstat(name)
-	}
+	info, err := c.lstat(name)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -154,6 +149,33 @@ func (c *localClient) Stat(ctx context.Context, name string) (Entry, error) {
 		entry.Name = filepath.Base(c.root.Name())
 	}
 	return entry, nil
+}
+
+func (c *localClient) lstat(name string) (fs.FileInfo, error) {
+	if c.root == nil {
+		return os.Lstat(name)
+	}
+	return c.root.Lstat(name)
+}
+
+func (c *localClient) SameFile(ctx context.Context, first, second string) (bool, error) {
+	first, err := c.path(ctx, first)
+	if err != nil {
+		return false, err
+	}
+	second, err = c.path(ctx, second)
+	if err != nil {
+		return false, err
+	}
+	left, err := c.lstat(first)
+	if err != nil {
+		return false, err
+	}
+	right, err := c.lstat(second)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(left, right), nil
 }
 
 func (c *localClient) OpenRead(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {

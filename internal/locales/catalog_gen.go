@@ -4900,6 +4900,30 @@ func (msgs Messages) MessageTheFilenameCannotBeSafelyUsedInTheDestinationPath() 
 	return Catalog.Format(msgs.locale, "messageTheFilenameCannotBeSafelyUsedInTheDestinationPath", nil)
 }
 
+// MessageTransferPathEncodingInvalid says "传输路径必须使用有效的 UTF-8，且不能包含空字符"
+// in the language the app shows.
+func MessageTransferPathEncodingInvalid() string {
+	return In(i18n.Locale()).MessageTransferPathEncodingInvalid()
+}
+
+// MessageTransferPathEncodingInvalid says "传输路径必须使用有效的 UTF-8，且不能包含空字符"
+// in the language of msgs.
+func (msgs Messages) MessageTransferPathEncodingInvalid() string {
+	return Catalog.Format(msgs.locale, "messageTransferPathEncodingInvalid", nil)
+}
+
+// MessageTransferDestinationAlreadyUsed says "目标 %s 已被本次传输中的另一项使用"
+// in the language the app shows.
+func MessageTransferDestinationAlreadyUsed() string {
+	return In(i18n.Locale()).MessageTransferDestinationAlreadyUsed()
+}
+
+// MessageTransferDestinationAlreadyUsed says "目标 %s 已被本次传输中的另一项使用"
+// in the language of msgs.
+func (msgs Messages) MessageTransferDestinationAlreadyUsed() string {
+	return Catalog.Format(msgs.locale, "messageTransferDestinationAlreadyUsed", nil)
+}
+
 // MessageRemaining says "剩余 —"
 // in the language the app shows.
 func MessageRemaining() string { return In(i18n.Locale()).MessageRemaining() }
@@ -14784,6 +14808,18 @@ func MessageTheRequestedRangeIsNotValidUtfText() string {
 // in the language of msgs.
 func (msgs Messages) MessageTheRequestedRangeIsNotValidUtfText() string {
 	return Catalog.Format(msgs.locale, "messageTheRequestedRangeIsNotValidUtfText", nil)
+}
+
+// MessageReadLengthTooSmallForUtf8 says "字节上限不足以读取下一个 UTF-8 字符"
+// in the language the app shows.
+func MessageReadLengthTooSmallForUtf8() string {
+	return In(i18n.Locale()).MessageReadLengthTooSmallForUtf8()
+}
+
+// MessageReadLengthTooSmallForUtf8 says "字节上限不足以读取下一个 UTF-8 字符"
+// in the language of msgs.
+func (msgs Messages) MessageReadLengthTooSmallForUtf8() string {
+	return Catalog.Format(msgs.locale, "messageReadLengthTooSmallForUtf8", nil)
 }
 
 // MessageTheTaskDoesNotExistOrDoesNotBelongToThisKey says "任务不存在或不属于当前密钥"

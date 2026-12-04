@@ -13,6 +13,14 @@ import (
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
+func TestSettingsSearchFindsNoticesByName(t *testing.T) {
+	a := &app{}
+	a.settingsUI.query = "Radix Colors"
+	if !a.settingsCategoryHasMatch(6) {
+		t.Fatal("About settings should be searched for the Radix Colors notice")
+	}
+}
+
 func TestAccentPreferencesDistinguishPresetsFromCustomColor(t *testing.T) {
 	previous := theme.Current()
 	light, dark := terminalLightSurface, terminalDarkSurface

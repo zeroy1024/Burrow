@@ -32,7 +32,7 @@ func (a *app) serverStatus(c *ui.Context) {
 	headerIcon := systemStyle{icon: uikit.IconSVG(uikit.IconServer), color: t.Color.Icon.Default}
 	var session *remoteSession
 	var facts *hostinfo.Facts
-	var factsMessage string
+	var sessionName, systemName, factsMessage string
 	var monitor *monitorState
 	var live statusLive
 	var empty uikit.EmptyProps
@@ -40,11 +40,12 @@ func (a *app) serverStatus(c *ui.Context) {
 	reduced := a.reduceMotion(c)
 	if tab := a.currentTab(); tab != nil {
 		session = tab.Focused
+		sessionName = session.endpoint.name
 		facts, factsMessage = a.statusHostFacts(session)
 		if facts != nil {
-			headerIcon = factsStyle(*facts)
+			headerIcon, systemName = factsStyle(*facts), facts.OSName
 		} else {
-			headerIcon, _ = a.hostSystem(session.endpoint)
+			headerIcon, systemName = a.hostSystem(session.endpoint)
 		}
 		monitor = a.sessionMonitor(session)
 		switch {
@@ -52,6 +53,9 @@ func (a *app) serverStatus(c *ui.Context) {
 			live = statusLive{label: locales.MessageNotMonitored(), ink: t.Color.Text.Quaternary}
 			empty = uikit.EmptyProps{IconName: uikit.IconBot, Title: locales.AgentSessionNoMonitoring(),
 				Detail: locales.AgentSessionNoMonitoringDetail()}
+			if systemName != "" {
+				sessionName = locales.CommonNameWithReason(sessionName, systemName)
+			}
 		case session.state != connected:
 			live, empty = statusOffline(session)
 		case monitor != nil && monitor.unsupported:
@@ -69,7 +73,7 @@ func (a *app) serverStatus(c *ui.Context) {
 		ContentPaddingX: t.Space.N16,
 		Scrollbar:       &a.statusScrollbar,
 		Header: func() bool {
-			statusPanelHeader(c, title, headerIcon, live)
+			statusPanelHeader(c, title, sessionName, headerIcon, live)
 			return false
 		},
 	}, func() {
@@ -89,18 +93,19 @@ func (a *app) serverStatus(c *ui.Context) {
 				uptime = statusMetrics(c, monitor, fresh, reduced)
 			}
 			if session.agent == nil {
-				a.statusFacts(c, &a.statusFactsOpen, facts, factsMessage, uptime)
+				a.statusFacts(c, &a.statusFactsOpen, facts, systemName, factsMessage, uptime)
 			}
 			ui.Box(c).Height(t.Space.N8)
 		})
 	})
 }
 
-func statusPanelHeader(c *ui.Context, title string, icon systemStyle, live statusLive) {
+func statusPanelHeader(c *ui.Context, title, sessionName string, icon systemStyle, live statusLive) {
 	t := theme.Current()
 	header := uikit.PaneHeader(c, uikit.HeaderProps{
-		Density: uikit.DensityTitle,
-		Title:   title,
+		Density:  uikit.DensityTitle,
+		Title:    title,
+		Subtitle: sessionName,
 		Leading: func() {
 			ink := uikit.OSLogoInkOn(icon.color, t.C.Card.Bg)
 			ui.Image(c, icon.icon).Size(t.Size.Icon, t.Size.Icon).TextColor(uikit.Color(ink)).Shrink(0).PassThrough()
@@ -597,7 +602,7 @@ func (a *app) statusFacts(
 	c *ui.Context,
 	open *bool,
 	facts *hostinfo.Facts,
-	message string,
+	systemName, message string,
 	uptime *float64,
 ) {
 	t := theme.Current()
@@ -614,8 +619,8 @@ func (a *app) statusFacts(
 			hostname, kernel, arch = monitorText(facts.Hostname), monitorText(facts.Kernel), monitorText(facts.Arch)
 		}
 		ui.Column(c).FillWidth().Gap(t.Space.N10).Children(func() {
-			if facts != nil && facts.OSName != "" {
-				uikit.Text(c, facts.OSName, uikit.TextProps{Style: uikit.TextSmall})
+			if systemName != "" {
+				uikit.Text(c, systemName, uikit.TextProps{Style: uikit.TextSmall})
 			}
 			statusFact(c, locales.MessageHostname(), hostname, true)
 			statusFact(c, locales.MessageKernel(), kernel, true)

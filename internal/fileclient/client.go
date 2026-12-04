@@ -95,6 +95,11 @@ type TreeRemover interface {
 	RemoveTree(context.Context, string) error
 }
 
+// FileIdentity reports whether two paths name the same existing filesystem object.
+type FileIdentity interface {
+	SameFile(context.Context, string, string) (bool, error)
+}
+
 type FilesystemStats struct {
 	Total, Free uint64
 }

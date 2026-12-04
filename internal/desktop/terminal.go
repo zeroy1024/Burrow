@@ -154,26 +154,7 @@ func (a *app) terminalCellWidth() float32 {
 
 func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlacement) ui.Element {
 	t := theme.Current()
-	s := a.sessionScheme(placement.session)
-	prefs := a.terminal.prefs
-	if placement.session.terminal != nil {
-		a.syncSSHTerminal(placement.session)
-	}
-	count := tab.Root.Count()
-	multiple := count > 1
-	colors := a.terminalViewColors(c, s, placement.session, multiple)
-	surface := terminalSurface(colors.ChromeBackground)
-	p, f, status := surface.C.Pane, surface.C.PaneFocus, surface.C.StatusBar
 	session, rect := placement.session, placement.rect
-	h := session.endpoint
-	var headerHeight float32
-	// An agent's record has the header band of a split pane for its label,
-	// so that the label never lies over the transcript.
-	headed := multiple || session.agent != nil
-	if headed {
-		headerHeight = p.HeaderHeight
-	}
-	topPadding, bottomPadding := headerHeight+p.ContentSide, status.HeightPane+p.ContentSide
 	// Keep the wrapper in the split layout while the SDK fades an inert copy.
 	pane := ui.Box(c).Key(session).Absolute().Left(rect.X).Top(rect.Y).Size(rect.W, rect.H).
 		PassThrough().Bind(&session.frame)
@@ -183,6 +164,25 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 	if slices.Contains(tab.relayout.entering, session) {
 		return pane.Hidden(true)
 	}
+	s := a.sessionScheme(session)
+	prefs := a.terminal.prefs
+	if session.terminal != nil {
+		a.syncSSHTerminal(session)
+	}
+	count := tab.Root.Count()
+	multiple := count > 1
+	colors := a.terminalViewColors(c, s, session, multiple)
+	surface := terminalSurface(colors.ChromeBackground)
+	p, f, status := surface.C.Pane, surface.C.PaneFocus, surface.C.StatusBar
+	h := session.endpoint
+	var headerHeight float32
+	// An agent's record has the header band of a split pane for its label,
+	// so that the label never lies over the transcript.
+	headed := multiple || session.agent != nil
+	if headed {
+		headerHeight = p.HeaderHeight
+	}
+	topPadding, bottomPadding := headerHeight+p.ContentSide, status.HeightPane+p.ContentSide
 	a.paneMotion(c, pane, tab, placement)
 	part := splashSplitPane
 	if tab.Focused == session {
