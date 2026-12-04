@@ -162,7 +162,7 @@ func (a *app) sessionDraftHeader(c *ui.Context, d *hostDraft) {
 				uikit.Icon(c, terminalIcon, uikit.IconProps{}).TextColor(uikit.Color(t.Color.Text.Strong))
 			}
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N2).PaddingEnd(t.C.IconButton.Size).Children(func() {
+		ui.Column(c).Basis(0).Grow(1).MinWidth(0).Gap(t.Space.N2).PaddingEnd(t.C.IconButton.Size).Children(func() {
 			uikit.Text(c, a.sessionDraftTitle(d), uikit.TextProps{Style: uikit.TextTitle}).SingleLine()
 			subtitle := locales.MessageTerminalSessionAppearsUnderSessionsAfterSaving()
 			if d.files {
@@ -209,7 +209,9 @@ func (a *app) sessionProtocolPicker(c *ui.Context, d *hostDraft) {
 
 func (a *app) sessionField(c *ui.Context, d *hostDraft, key, label, description string, content func() ui.Element) {
 	parts := uikit.FormRow(c, label, uikit.FormRowProps{Key: key}, content)
-	parts.Body.Children(func() {
+	// The fixed label leaves the rest of the row to the body. It does not
+	// need to measure the natural width of its controls to claim that space.
+	parts.Body.Basis(0).Children(func() {
 		if description != "" {
 			uikit.FieldMessage(c, description, uikit.FieldMessageProps{})
 		}

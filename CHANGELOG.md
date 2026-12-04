@@ -4,6 +4,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+- Reduce the work needed to open Settings and the SSH session form, and to scroll SSH terminals back toward live output.
 - Reduce skipped frames while the startup animation opens into the workspace on macOS and avoid redundant redraws after the fade.
 - Smooth live SSH scrolling and dialog transitions, reduce the delay when first opening Settings, and make animated progress bars and monitor meters lighter to draw.
 - The Server Status header shows the host’s operating system icon and collection status. Expand **Operating system** for the system name and version.
@@ -21,6 +22,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 减少打开设置、打开 SSH 会话表单以及从历史滚回实时输出时的开销。
 - 减少 macOS 开屏过渡到工作区时的掉帧，以及淡出后的重复绘制。
 - 改善 SSH 实时输出滚动和弹窗进退场的流畅度，缩短首次打开设置的等待，并减少进度条与监控仪表动效的绘制开销。
 - 「服务器状态」标题栏显示主机的系统图标和采集状态，展开「系统」可查看系统名称和版本。

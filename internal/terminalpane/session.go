@@ -39,6 +39,7 @@ type Terminal struct {
 	cellPixelsX, cellPixelsY int
 	revision                 uint64
 	lastRevision             uint64
+	viewportRevision         uint64 // Last revision containing only viewport moves since a refresh.
 	visible                  frame
 	layout                   Layout
 	scale, baseline          float32
@@ -451,7 +452,11 @@ func (t *Terminal) scrollTo(p float64) {
 		}
 		t.g.at(base)
 	}
+	viewportOnly := t.lastRevision == t.revision || t.viewportRevision == t.revision
 	t.revision++
+	if viewportOnly {
+		t.viewportRevision = t.revision
+	}
 }
 func (t *Terminal) bottom() {
 	if !t.follow {

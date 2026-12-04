@@ -115,7 +115,8 @@ func (a *app) settings(c *ui.Context) {
 	if searching {
 		stageKey = "search"
 	}
-	uikit.Card(c).Key("settings-content").Grow(1).MinWidth(0).FillHeight().Children(func() {
+	// The navigation has a fixed width, so the content takes the remainder.
+	uikit.Card(c).Key("settings-content").Basis(0).Grow(1).MinWidth(0).FillHeight().Children(func() {
 		ui.Row(c).FillWidth().Shrink(0).Padding(p.HeaderPaddingTop, p.HeaderPaddingRight, p.HeaderPaddingBottom, p.HeaderPaddingLeft).
 			BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).AlignItems(ui.Center).Children(func() {
 			category := settingsCategories()[a.settingsCategory]
@@ -504,10 +505,8 @@ func (a *app) terminalPreview(c *ui.Context) {
 		ui.Column(c).FillWidth().Padding(t.Space.N14).Background(uikit.Color(colors.Background)).
 			TextColor(uikit.Color(colors.Foreground)).SelectionColor(uikit.Color(colors.Selection)).
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).Children(func() {
-			lines := terminalPreviewLines()
-			for _, line := range lines {
-				ui.RichText(c, terminalSpans(line, scheme, prefs, 0, 0)...).FixedLineHeight(prefs.LineHeight).FillWidth()
-			}
+			ui.RichText(c, terminalSpans(terminalPreviewOutput(), scheme, prefs, 0, 0)...).
+				FixedLineHeight(prefs.LineHeight).FillWidth()
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.RichText(c, terminalSpans(terminalLine{{Text: "deploy@prod-web-01", Foreground: terminalIndexed(2)}, {Text: ":/srv/app", Foreground: terminalIndexed(4)}, {Text: "$ "}}, scheme, prefs, 0, 0)...).FixedLineHeight(prefs.LineHeight)
 				width := prefs.FontSize / 2
@@ -537,12 +536,16 @@ func (a *app) terminalPreview(c *ui.Context) {
 	})
 }
 
-func terminalPreviewLines() []terminalLine {
-	return []terminalLine{
-		{{Text: "deploy@prod-web-01", Foreground: terminalIndexed(2)}, {Text: ":/srv/app", Foreground: terminalIndexed(4)}, {Text: "$ git status -sb"}},
-		{{Text: "## main...origin/main", Foreground: terminalIndexed(2)}},
-		{{Text: " M ", Foreground: terminalIndexed(1)}, {Text: "config/nginx.conf"}},
-		{{Text: "?? ", Foreground: terminalIndexed(1)}, {Text: "scripts/backup.sh"}},
+func terminalPreviewOutput() terminalLine {
+	return terminalLine{
+		{Text: "deploy@prod-web-01", Foreground: terminalIndexed(2)},
+		{Text: ":/srv/app", Foreground: terminalIndexed(4)},
+		{Text: "$ git status -sb\n"},
+		{Text: "## main...origin/main\n", Foreground: terminalIndexed(2)},
+		{Text: " M ", Foreground: terminalIndexed(1)},
+		{Text: "config/nginx.conf\n"},
+		{Text: "?? ", Foreground: terminalIndexed(1)},
+		{Text: "scripts/backup.sh"},
 	}
 }
 
@@ -672,12 +675,14 @@ func (a *app) schemeCard(c *ui.Context, name string) {
 	item := uikit.SchemeCard(c, uikit.SchemeCardProps{
 		Name: name, Badge: badge, Selected: selected, Background: scheme.Background, Colors: scheme.ANSI[:8],
 	}, func() {
-		prefs := a.terminal.prefs
-		prefs.FontSize = p.PreviewFontSize
-		prefs.LineHeight = p.PreviewLineHeight
-		lines := []terminalLine{{{Text: "deploy@web", Foreground: terminalIndexed(2)}, {Text: ":~$ ls"}}, {{Text: "src  ", Foreground: terminalIndexed(4)}, {Text: "bin  ", Foreground: terminalIndexed(6)}, {Text: "a.js", Foreground: terminalIndexed(5)}}, {{Text: "WARN ", Foreground: terminalIndexed(3)}, {Text: "ERR ", Foreground: terminalIndexed(1)}, {Text: "ok"}}}
+		lines := [3]terminalLine{
+			{{Text: "deploy@web", Foreground: terminalIndexed(2)}, {Text: ":~$ ls"}},
+			{{Text: "src  ", Foreground: terminalIndexed(4)}, {Text: "bin  ", Foreground: terminalIndexed(6)}, {Text: "a.js", Foreground: terminalIndexed(5)}},
+			{{Text: "WARN ", Foreground: terminalIndexed(3)}, {Text: "ERR ", Foreground: terminalIndexed(1)}, {Text: "ok"}},
+		}
 		for _, line := range lines {
-			ui.RichText(c, terminalSpans(line, scheme, prefs, 0, 0)...).FixedLineHeight(p.PreviewLineHeight).SingleLine().PassThrough()
+			ui.RichText(c, terminalSpans(line, scheme, a.terminal.prefs, 0, 0)...).
+				Height(p.PreviewLineHeight).FixedLineHeight(p.PreviewLineHeight).SingleLine().PassThrough()
 		}
 	}).OnClick(func() {
 		a.changeTerminalSettings(func() {

@@ -25,7 +25,7 @@ func TestFrameKeepsStyledBlankCells(t *testing.T) {
 	}
 	t.Cleanup(g.close)
 	g.write([]byte(" \x1b[41m\x1b[X\x1b[C\x1b[48;2;1;2;3m\x1b[X\x1b[C\x1b[0mz"))
-	f, err := g.frame(NewLayout(80, 44, 0, 0, 0, 10, 20), 1, frame{})
+	f, err := g.frame(NewLayout(80, 44, 0, 0, 0, 10, 20), 1, frame{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -70,7 +70,7 @@ func (t *Terminal) refresh(now time.Time) {
 		return
 	}
 	before := t.visible
-	next, err := t.g.frame(t.layout, t.scale, before)
+	next, err := t.g.frame(t.layout, t.scale, before, t.viewportRevision == t.revision)
 	if err != nil {
 		t.report(err)
 		return

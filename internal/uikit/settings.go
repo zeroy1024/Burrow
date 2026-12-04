@@ -340,11 +340,7 @@ func SchemeCard(c *ui.Context, props SchemeCardProps, preview func()) ui.Element
 		ui.Column(c).FillWidth().Gap(t.Space.N6).Children(func() {
 			ui.Column(c).FillWidth().Height(p.PreviewHeight).Radius(p.PreviewRadius).Padding(t.Space.N6).
 				Background(Color(props.Background)).Font(strings.Join(t.Font.Family.Mono, ", ")).FontSize(p.PreviewFontSize).Clip().Children(preview)
-			ui.Row(c).FillWidth().Gap(p.StripeGap).Children(func() {
-				for _, ink := range props.Colors {
-					ui.Box(c).Grow(1).Height(p.StripeHeight).Radius(p.StripeRadius).Background(Color(ink)).PassThrough()
-				}
-			})
+			schemeCardPalette(c, props.Colors)
 			ui.Row(c).FillWidth().Gap(t.Space.N4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, props.Name).Grow(1).MinWidth(0).FontSize(p.NameSize).FontWeight(p.NameWeight).SingleLine().PassThrough()
 				if props.Badge != "" {
@@ -354,4 +350,27 @@ func SchemeCard(c *ui.Context, props SchemeCardProps, preview func()) ui.Element
 		})
 	})
 	return item
+}
+
+func schemeCardPalette(c *ui.Context, colors []color.NRGBA) {
+	palette := ui.Box(c).FillWidth().PassThrough()
+	if len(colors) == 0 {
+		return
+	}
+	p := theme.Current().C.SchemeCard
+	rtl := c.Direction() == ui.RightToLeft
+	palette.Height(p.StripeHeight).Draw(func(painter *ui.Painter, r ui.Rect) {
+		width := (r.W - float32(len(colors)-1)*p.StripeGap) / float32(len(colors))
+		if width <= 0 {
+			return
+		}
+		x, step := r.X, width+p.StripeGap
+		if rtl {
+			x, step = r.X+r.W-width, -step
+		}
+		for _, ink := range colors {
+			painter.Fill(ui.Rect{X: x, Y: r.Y, W: width, H: r.H}, Color(ink), p.StripeRadius)
+			x += step
+		}
+	})
 }

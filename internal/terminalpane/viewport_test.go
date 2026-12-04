@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -253,6 +254,53 @@ func TestFractionalHistoryScrollKeepsCurrentVTRows(t *testing.T) {
 		t.Fatalf("scroll past a row did not update the viewport: %d, %v",
 			term.revision, term.position(term.visible.scroll))
 	}
+}
+
+func TestHistoryViewportReusesOnlyUnchangedCells(t *testing.T) {
+	term, view := regressionPane(t)
+	for i := range 80 {
+		term.Feed([]byte(fmt.Sprintf("\x1b[1;34;45mrow-%02d-中e\u0301\x1b[0m\r\n", i)))
+	}
+	term.Feed([]byte("before"))
+	view.Frame()
+	previous := make(map[rowID][]glyphCell, len(term.visible.rows))
+	for _, row := range term.visible.rows {
+		previous[row.id] = row.cells
+	}
+
+	view.Scroll(100, 150, 0, -2*term.layout.LineHeight)
+	view.Frame()
+	reused := false
+	for _, row := range term.visible.rows {
+		if old := previous[row.id]; len(old) > 0 && len(row.cells) > 0 && &old[0] == &row.cells[0] {
+			reused = true
+			break
+		}
+	}
+	if !reused {
+		t.Fatal("scrolling across rows discarded all overlapping cells")
+	}
+	checkAgainstFullRead := func() {
+		t.Helper()
+		expected, err := term.g.frame(term.layout, term.scale, frame{}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(term.visible.rows, expected.rows) || term.visible.cursor != expected.cursor {
+			t.Fatal("cached viewport differs from a full Ghostty read")
+		}
+	}
+	checkAgainstFullRead()
+
+	// Remote output reaches the live page while still browsing history.
+	// Returning before another paint must not reuse the old live row.
+	term.Feed([]byte("\r\x1b[38;2;4;5;6m後\x1b[0m"))
+	term.event(ui.InputEvent{Kind: ui.InputScroll, X: 100, Y: 150, Precise: true, DY: 1000}, ui.Services{})
+	view.Frame()
+	if !term.follow || term.viewportRevision == term.revision {
+		t.Fatal("returning to live with unseen output was treated as viewport-only movement")
+	}
+	checkAgainstFullRead()
 }
 
 func TestOutputBetweenLandingAndPaint(t *testing.T) {

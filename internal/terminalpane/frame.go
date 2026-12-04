@@ -35,7 +35,7 @@ type frame struct {
 
 func colorOf(c rgb) ui.Color { return ui.RGB(c.R, c.G, c.B) }
 
-func (g *grid) frame(l Layout, scale float32, previous frame) (frame, error) {
+func (g *grid) frame(l Layout, scale float32, previous frame, viewportOnly bool) (frame, error) {
 	above, below := l.overscan()
 	if err := g.setOverscan(above, below); err != nil {
 		return frame{}, err
@@ -68,10 +68,15 @@ func (g *grid) frame(l Layout, scale float32, previous frame) (frame, error) {
 	if err := nativeError(g.getState(g.state, 3, unsafe.Pointer(&dirty))); err != nil {
 		return f, err
 	}
-	cache := make(map[rowID][]glyphCell, len(previous.rows))
-	if dirty != 2 && f.colors == previous.colors {
+	var cache map[rowID][]glyphCell
+	// Ghostty marks rows dirty when the viewport moves, even though shifting
+	// an existing row to another viewport position cannot change its cells.
+	if (viewportOnly || dirty != 2) && f.colors == previous.colors {
+		cache = make(map[rowID][]glyphCell, len(previous.rows))
 		for _, r := range previous.rows {
-			cache[r.id] = r.cells
+			if r.id != (rowID{}) {
+				cache[r.id] = r.cells
+			}
 		}
 	}
 	for g.nextRow(g.iterator) {
@@ -93,7 +98,7 @@ func (g *grid) frame(l Layout, scale float32, previous frame) (frame, error) {
 		}
 		r.selection.Size = unsafe.Sizeof(r.selection)
 		r.selected = g.getRow(g.iterator, 4, unsafe.Pointer(&r.selection)) == 0
-		if cells, ok := cache[r.id]; ok && !changed {
+		if cells, ok := cache[r.id]; ok && (viewportOnly || !changed) {
 			r.cells = cells
 		} else {
 			if r.cells, err = g.rowCells(f.colors); err != nil {
