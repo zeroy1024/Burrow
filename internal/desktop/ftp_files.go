@@ -106,8 +106,9 @@ func newFilePane(remote bool) *filePaneState {
 
 func (p *filePaneState) entries() []fileEntry {
 	entries := []fileEntry{}
+	query := strings.ToLower(p.query)
 	for _, entry := range p.directories[p.path] {
-		if strings.Contains(strings.ToLower(entry.name), strings.ToLower(p.query)) {
+		if query == "" || strings.Contains(strings.ToLower(entry.name), query) {
 			entries = append(entries, entry)
 		}
 	}
@@ -143,13 +144,24 @@ func (p *filePaneState) entries() []fileEntry {
 }
 
 func (p *filePaneState) selection() []fileEntry {
-	entries := []fileEntry{}
-	for _, entry := range p.entries() {
+	if p.table.Selection.Len() == 0 {
+		return nil
+	}
+	return p.selectionFromEntries(p.entries())
+}
+
+func (p *filePaneState) selectionFromEntries(entries []fileEntry) []fileEntry {
+	count := p.table.Selection.Len()
+	if count == 0 {
+		return nil
+	}
+	selected := make([]fileEntry, 0, min(count, len(entries)))
+	for _, entry := range entries {
 		if p.table.Selection.Has(entry.path) {
-			entries = append(entries, entry)
+			selected = append(selected, entry)
 		}
 	}
-	return entries
+	return selected
 }
 
 func (a *app) navigateFiles(c *ui.Context, session *fileSession, pane *filePaneState, target string) {

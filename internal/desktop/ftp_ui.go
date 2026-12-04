@@ -210,7 +210,8 @@ func (a *app) filePane(c *ui.Context, session *fileSession, pane *filePaneState,
 			Underlay: func() { a.fileScrollEdge(c, headHeight, false); a.fileScrollEdge(c, footerHeight, true) },
 			Backdrop: backdrop,
 		}, func(row uikit.TableRow, table uikit.TableParts) {
-			if target := a.fileRow(c, session, pane, entries[row.Index], row, table); target != "" {
+			selection := pane.selectionFromEntries(entries)
+			if target := a.fileRow(c, session, pane, entries[row.Index], selection, row, table); target != "" {
 				folderTarget = target
 			}
 		}, func() {
@@ -328,7 +329,7 @@ func (a *app) fileToolbar(c *ui.Context, session *fileSession, pane *filePaneSta
 		uikit.MenuOn(
 			c,
 			uikit.IconButton(c, moreIcon, uikit.IconButtonProps{Label: locales.MessageMoreFileActions()}),
-			a.filePaneMenu(c, session, pane),
+			a.filePaneMenu(c, session, pane, pane.selection()),
 			uikit.MotionOverride(a.reduceMotion(c)),
 		)
 	})
@@ -435,18 +436,19 @@ func (a *app) fileRow(
 	session *fileSession,
 	pane *filePaneState,
 	entry fileEntry,
+	selection []fileEntry,
 	tableRow uikit.TableRow,
 	table uikit.TableParts,
 ) string {
 	t := theme.Current()
 	row := tableRow.Element
-	selection := pane.selection()
-	if !pane.table.Selection.Has(entry.path) {
-		selection = []fileEntry{entry}
-	}
 	drag := ui.Local(row, "file-drag-source", func() fileDrag { return fileDrag{} })
 	if a.files.drag != drag && !row.Dragging() {
-		*drag = fileDrag{session: session, remote: pane.remote, entries: slices.Clone(selection)}
+		dragEntries := selection
+		if !pane.table.Selection.Has(entry.path) {
+			dragEntries = []fileEntry{entry}
+		}
+		*drag = fileDrag{session: session, remote: pane.remote, entries: slices.Clone(dragEntries)}
 	}
 	row.Drag(*drag)
 	row.HandleInput(func(event ui.InputEvent) bool {
@@ -462,7 +464,12 @@ func (a *app) fileRow(
 		slices.ContainsFunc(drag.entries, func(source fileEntry) bool { return source.path == entry.path }) {
 		row.Opacity(t.C.DragLift.SourceOpacity)
 	}
-	uikit.ContextMenuOn(tableRow.Context, row, a.filePaneMenu(c, session, pane), uikit.MotionOverride(a.reduceMotion(tableRow.Context)))
+	uikit.ContextMenuOn(
+		tableRow.Context,
+		row,
+		a.filePaneMenu(c, session, pane, selection),
+		uikit.MotionOverride(a.reduceMotion(tableRow.Context)),
+	)
 	row.Children(func() {
 		kind, values := fileTableRowData(entry)
 		uikit.FileIcon(c, kind, entry.name, uikit.FileIconProps{Selected: tableRow.Selected, Focused: tableRow.Focused})
@@ -484,8 +491,7 @@ func fileTableRowData(entry fileEntry) (uikit.FileKind, []string) {
 	return kind, []string{entry.name, size, localizedDateOptions(entry.modified, i18n.DateOptions{Skeleton: "MMMdjm"}), entry.permissions, entry.owner}
 }
 
-func (a *app) filePaneMenu(c *ui.Context, session *fileSession, pane *filePaneState) []uikit.MenuEntry {
-	selection := pane.selection()
+func (a *app) filePaneMenu(c *ui.Context, session *fileSession, pane *filePaneState, selection []fileEntry) []uikit.MenuEntry {
 	label, icon := locales.MessageUploadSelectedItems(), uikit.IconUpload
 	if pane.remote {
 		label, icon = locales.MessageDownloadSelectedItems(), uikit.IconDownload

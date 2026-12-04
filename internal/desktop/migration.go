@@ -12,6 +12,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/migration"
 	"github.com/zeroy1024/Burrow/internal/store"
+	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 	"github.com/zeroy1024/Burrow/internal/vault"
@@ -315,9 +316,20 @@ func (a *app) validateMigration(d *migrationDraft) {
 }
 
 func (a *app) validateMigrationRecords(db *store.Store) error {
-	snapshot := &app{ctx: a.ctx, store: db}
+	snapshot := &app{ctx: a.ctx, store: db, terminal: defaultTerminalSettings()}
 	if err := snapshot.loadCatalog(); err != nil {
 		return err
+	}
+	// The incoming database has its own schemes. Validate those without
+	// registering them in the currently running application.
+	snapshot.terminal.imported = make(map[string]string)
+	if err := snapshot.readTerminalThemes(func(scheme *termtheme.Scheme, filename string) {
+		snapshot.terminal.imported[scheme.Name] = filename
+	}); err != nil {
+		return err
+	}
+	if _, err := snapshot.readAppPreferences(); err != nil {
+		return locales.Errorf(locales.MessageReadSettings, err)
 	}
 	if err := snapshot.loadFilePreferences(); err != nil {
 		return err

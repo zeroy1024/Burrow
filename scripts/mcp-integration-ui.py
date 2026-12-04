@@ -28,6 +28,8 @@ import urllib.request
 import urllib.parse
 import uuid
 
+from gate import macos_template_path
+
 
 def load_native(repo):
     spec = importlib.util.spec_from_file_location("burrow_native_integration", repo / "scripts/ssh-integration-ui.py")
@@ -740,7 +742,7 @@ def main():
         if args.prepare_only:
             print(overlay)
             return
-        bundle, run_dir = build(repo, task_dir, overlay, args.template or repo / "build/darwin-arm64/Burrow.app")
+        bundle, run_dir = build(repo, task_dir, overlay, args.template or macos_template_path())
     report = dict(status="failed", scenario=args.scenario, cases=[], configuration=str(config_root), bundle=str(bundle))
     write_private(run_dir / "report.json", report)
     print("MCP native integration artifacts: " + str(run_dir), flush=True)

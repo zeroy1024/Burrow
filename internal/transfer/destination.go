@@ -17,6 +17,80 @@ import (
 	"github.com/zeroy1024/Burrow/internal/localfs"
 )
 
+func (job *Job) prepareDestination(ctx context.Context, run *Run,
+	source, target fileclient.Client, node *Node, proposed string, reserve func(string, bool) error,
+) error {
+	var mkdirConflicts map[string]error
+	for {
+		destination, approved := node.Destination, node.Approved
+		choosing := destination == ""
+		if choosing {
+			var skip bool
+			var err error
+			destination, approved, skip, err = job.chooseDestination(ctx, run, target, proposed, node.Entry, reserve)
+			if err != nil {
+				return err
+			}
+			if skip {
+				node.Skipped = true
+				job.Total -= node.Total
+				run.Total.Store(job.Total)
+				return run.journalNode(node)
+			}
+		} else if err := reserve(destination, node.Entry.Directory); err != nil {
+			return err
+		}
+		if job.MCPCheck != nil && (destination != proposed || len(mkdirConflicts) != 0 && approved != nil) {
+			if err := job.MCPCheck(ctx, source, target, node, destination); err != nil {
+				return err
+			}
+		}
+		if err := run.checkLocalDestination(ctx, target, destination); err != nil {
+			return err
+		}
+		if node.Entry.Directory {
+			if choosing && approved == nil {
+				// A directory can appear after Stat. Record the destination only
+				// once Mkdir confirms this attempt created it.
+				if err := mkdirConflicts[destination]; err != nil {
+					return err // The server reported contradictory metadata for this candidate.
+				}
+				if err := target.Mkdir(ctx, destination); err != nil {
+					// Some servers return a generic failure for an existing path.
+					if _, statErr := target.Stat(ctx, destination); statErr == nil {
+						if mkdirConflicts == nil {
+							mkdirConflicts = make(map[string]error)
+						}
+						mkdirConflicts[destination] = err
+						continue
+					}
+					return err
+				}
+			} else if err := ensureTransferDirectory(ctx, target, destination); err != nil {
+				return err
+			}
+		}
+		if choosing {
+			node.Destination, node.Approved = destination, approved
+			if node == job.Root && run.DestinationChanged != nil {
+				run.DestinationChanged(job.SourceRemote, destination)
+			}
+		}
+		return nil
+	}
+}
+
+func ensureTransferDirectory(ctx context.Context, target fileclient.Client, name string) error {
+	entry, err := target.Stat(ctx, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return target.Mkdir(ctx, name)
+	}
+	if err == nil && (!entry.Directory || entry.Symlink) {
+		return locales.Errorf(locales.MessageTheDestinationIsNotARegularDirectory, name)
+	}
+	return err
+}
+
 func (job *Job) chooseDestination(ctx context.Context, run *Run,
 	target fileclient.Client, proposed string, source fileclient.Entry, reserve func(string, bool) error,
 ) (string, *fileclient.Entry, bool, error) {

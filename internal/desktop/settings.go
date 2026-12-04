@@ -364,7 +364,7 @@ func (a *app) generalSettings(c *ui.Context) {
 		{"MessageShowTrayIcon", locales.MessageShowTrayIcon(), "", locales.MessageBackgroundRunningRequiresTrayIcon(), func() {
 			shown := a.prefs.ShowTray
 			if uikit.Switch(c, &shown, uikit.ToggleProps{
-				Label: locales.MessageShowTrayIcon(), Disabled: a.backgroundEnabled(),
+				Label: locales.MessageShowTrayIcon(), Disabled: a.prefs.backgroundEnabled(),
 				Motion: uikit.MotionOverride(a.reduceMotion(c)),
 			}).Changed() {
 				a.setBackgroundPreferences(a.prefs.WindowClose, shown, a.prefs.CmdQBackground)

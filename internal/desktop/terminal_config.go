@@ -48,11 +48,15 @@ func (s terminalSettingsState) config() terminalConfig {
 	}
 }
 
-func (a *app) loadTerminalSettings() error {
-	a.terminal = terminalSettingsState{
+func defaultTerminalSettings() terminalSettingsState {
+	return terminalSettingsState{
 		mode: termtheme.FollowAppTheme(), prefs: termtheme.DefaultPrefs(),
 		followLight: termtheme.DefaultLight, followDark: termtheme.DefaultDark,
 	}
+}
+
+func (a *app) loadTerminalSettings() error {
+	a.terminal = defaultTerminalSettings()
 	a.terminal.loadErr = a.loadTerminalThemes()
 	a.applyTerminalSettings()
 	return a.terminal.loadErr
@@ -74,6 +78,13 @@ func parseImportedTheme(filename string, data []byte) (*termtheme.Scheme, error)
 
 func (a *app) loadTerminalThemes() error {
 	a.terminal.imported = map[string]string{}
+	return a.readTerminalThemes(func(scheme *termtheme.Scheme, filename string) {
+		termtheme.Register(scheme)
+		a.terminal.imported[scheme.Name] = filename
+	})
+}
+
+func (a *app) readTerminalThemes(accept func(*termtheme.Scheme, string)) error {
 	themes, err := a.store.Themes(a.ctx)
 	if err != nil {
 		return err
@@ -86,8 +97,7 @@ func (a *app) loadTerminalThemes() error {
 		if scheme.Name != saved.Name || termtheme.IsBundled(scheme.Name) {
 			return fmt.Errorf("invalid imported theme %q", saved.Name)
 		}
-		termtheme.Register(scheme)
-		a.terminal.imported[scheme.Name] = saved.Filename
+		accept(scheme, saved.Filename)
 	}
 	return nil
 }

@@ -19,6 +19,9 @@ NATIVE_PATHS = (
     "internal/desktop/", "internal/session/", "internal/profile/", "internal/workspace/",
     "internal/transfer/", "internal/persistence/", "internal/uikit/", "internal/terminalpane/",
 )
+SHARED_NATIVE_TEST_PATHS = {
+    "scripts/gate.py", "scripts/ssh-integration-server.py", "scripts/ssh-integration-ui.py",
+}
 SECTION = re.compile(r"^##[ \t]+(.+?)\s*$", re.MULTILINE)
 RELEASE_HEADING = re.compile(r"(\S+) - (\d{4}-\d{2}-\d{2})")
 CHINESE_MARKER = "**简体中文**"
@@ -64,13 +67,22 @@ def required_layers(paths, tag=""):
     if all(doc_only(path) for path in paths):
         return []
     layers = ["protocol"]
-    if any(
-        path.startswith(NATIVE_PATHS) or matches_file(path, "dev/ssh-integration", "pane-*.go.in")
-        or path == "scripts/ssh-integration-ui.py" or matches_file(path, "scripts", "ssh_e2e_*.py")
+    shared_native = any(
+        path in SHARED_NATIVE_TEST_PATHS or matches_file(path, "dev/ssh-integration", "pane-*.go.in")
         for path in paths
+    )
+    if shared_native or any(
+        path.startswith(NATIVE_PATHS) or matches_file(path, "scripts", "ssh_e2e_*.py") for path in paths
     ):
         layers.append("native")
-    if any(path.startswith("internal/mcpserver/") or path == "scripts/mcp-integration-ui.py" for path in paths):
+    if shared_native or any(
+        path.startswith("internal/mcpserver/")
+        or matches_file(path, "internal/desktop", "mcp*.go")
+        or matches_file(path, "internal/store", "mcp*.go")
+        or matches_file(path, "internal/store", "mcp*.sql")
+        or path in ("scripts/mcp-integration-ui.py", "dev/mcp-integration/probe.go.tmpl")
+        for path in paths
+    ):
         layers.append("mcp")
     return layers
 

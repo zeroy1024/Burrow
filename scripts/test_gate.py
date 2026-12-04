@@ -1,5 +1,6 @@
 from contextlib import redirect_stdout
 from io import StringIO
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -29,6 +30,27 @@ class FixtureCleanupTests(unittest.TestCase):
                              stdout=subprocess.PIPE, text=True, check=True),
                         call(["docker", "rm", "--force", "fixture-container"], stdout=subprocess.DEVNULL, check=True),
                     ])
+
+
+class NativeTemplateTests(unittest.TestCase):
+    def test_selects_the_bundle_built_for_the_go_host(self):
+        for arch in ("amd64", "arm64"):
+            with self.subTest(arch=arch):
+                relative = Path(f"darwin-{arch}/Burrow.app")
+
+                def build(command, **_):
+                    output = Path(command[command.index("-o") + 1])
+                    (output / relative).mkdir(parents=True)
+
+                with (
+                    patch.object(gate.subprocess, "check_output", return_value=arch + "\n") as host_arch,
+                    patch.object(gate.subprocess, "run", side_effect=build),
+                ):
+                    self.assertEqual(gate.macos_template_path(), gate.REPO / "build" / relative)
+                    with gate.build_template() as template:
+                        self.assertEqual(Path(template).parts[-2:], relative.parts)
+                        self.assertTrue(Path(template).is_dir())
+                self.assertEqual(host_arch.call_args.args, (["go", "env", "GOHOSTARCH"],))
 
 
 class CommitGateTests(unittest.TestCase):

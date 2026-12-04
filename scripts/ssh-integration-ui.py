@@ -24,6 +24,8 @@ import sys
 import tempfile
 import time
 
+from gate import macos_template_path
+
 
 PROBE_SOURCE = r'''package desktop
 
@@ -1441,7 +1443,7 @@ def main():
     run_dir = Path(tempfile.mkdtemp(prefix="native-run-", dir=task_dir))
     env = dict(os.environ, BURROW_INTEGRATION_CONFIG=str(config_root), MYGO_AUTOMATION=str(run_dir / "native.sock"))
     env.setdefault("GOCACHE", "/private/tmp/burrow-go-cache")
-    bundle = build_native_bundle(repo, args.template or repo / "build/darwin-arm64/Burrow.app", overlay, run_dir, env)
+    bundle = build_native_bundle(repo, args.template or macos_template_path(), overlay, run_dir, env)
     mode = ("migration" if args.migration else "coverage" if args.coverage else "core-e2e" if args.core_e2e else
             "file-protocols" if args.file_protocols else "concurrent-split" if args.concurrent_split else "terminal")
     report = dict(mode=mode, status="failed", phases=[], configuration=str(config_root), bundle=str(bundle))

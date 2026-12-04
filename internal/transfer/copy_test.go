@@ -81,6 +81,107 @@ func (w copyTestWriter) Write(data []byte) (int, error) {
 
 func (copyTestWriter) Close() error { return nil }
 
+type directoryCollisionClient struct {
+	fileclient.Client
+	destination    string
+	appeared       bool
+	mkdirConflict  error
+	staleOnRetry   bool
+	statsAfterRace int
+}
+
+func (c *directoryCollisionClient) Stat(ctx context.Context, name string) (fileclient.Entry, error) {
+	entry, err := c.Client.Stat(ctx, name)
+	if name == c.destination && c.appeared {
+		c.statsAfterRace++
+		if c.staleOnRetry && c.statsAfterRace == 2 {
+			return fileclient.Entry{}, fs.ErrNotExist
+		}
+	}
+	if name == c.destination && !c.appeared && errors.Is(err, fs.ErrNotExist) {
+		if mkdirErr := c.Client.Mkdir(ctx, name); mkdirErr != nil {
+			return entry, mkdirErr
+		}
+		c.appeared = true
+	}
+	return entry, err
+}
+
+func (c *directoryCollisionClient) Mkdir(ctx context.Context, name string) error {
+	err := c.Client.Mkdir(ctx, name)
+	if name == c.destination && errors.Is(err, fs.ErrExist) && c.mkdirConflict != nil {
+		return c.mkdirConflict
+	}
+	return err
+}
+
+func TestCopyDirectoryHonorsPolicyWhenDestinationAppears(t *testing.T) {
+	createErr := errors.New("directory create failed")
+	for _, tt := range []struct {
+		name          string
+		policy        string
+		skipped       bool
+		mkdirConflict error
+		staleOnRetry  bool
+	}{
+		{name: "skip", policy: "skip", skipped: true},
+		{name: "keep both after a generic mkdir error", policy: "rename", mkdirConflict: createErr},
+		{name: "contradictory metadata", policy: "rename", mkdirConflict: createErr, staleOnRetry: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			sourceDir, targetDir := t.TempDir(), t.TempDir()
+			sourceName := filepath.Join(sourceDir, "folder")
+			if err := os.Mkdir(sourceName, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(sourceName, "entry.txt"), []byte("source"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			source := fileclient.NewLocal()
+			t.Cleanup(func() { source.Close() })
+			root, err := buildTransferManifest(ctx, source, false, sourceName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := &directoryCollisionClient{
+				Client: fileclient.NewLocal(), destination: filepath.Join(targetDir, "folder"), mkdirConflict: tt.mkdirConflict,
+				staleOnRetry: tt.staleOnRetry,
+			}
+			t.Cleanup(func() { target.Close() })
+			batch := &Batch{}
+			batch.Policy.Store(int32(ParsePolicy(tt.policy)))
+			// Both ends use ordinary local clients so the collision is reproducible
+			// without network timing or a real remote connection.
+			job := &Job{
+				SourceRemote: true, SourcePath: sourceName, TargetPath: targetDir, Root: root, Total: root.Total,
+				Name: "folder", DestinationKey: "local", Batch: batch, Temporary: make(map[string]struct{}),
+			}
+			err = job.Execute(ctx, &Run{}, source, target, &Locks{})
+			if tt.staleOnRetry {
+				if !errors.Is(err, createErr) || job.Root.Destination != "" {
+					t.Fatalf("unconfirmed destination = %q, error = %v", job.Root.Destination, err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(target.destination, "entry.txt")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("directory that appeared during the transfer was modified: %v", err)
+			}
+			if job.Root.Skipped != tt.skipped {
+				t.Fatalf("skipped = %t, want %t", job.Root.Skipped, tt.skipped)
+			}
+			if !tt.skipped && !tt.staleOnRetry {
+				name := filepath.Join(targetDir, "folder (2)", "entry.txt")
+				data, err := os.ReadFile(name)
+				if err != nil || string(data) != "source" {
+					t.Fatalf("renamed copy = %q, error = %v", data, err)
+				}
+			}
+		})
+	}
+}
+
 func TestCopyChecksSourceBeforeReusingPrefix(t *testing.T) {
 	for _, test := range []struct {
 		name, source, staged string

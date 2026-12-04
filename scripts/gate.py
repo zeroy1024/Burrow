@@ -105,6 +105,13 @@ def require_macos(layer):
         raise RuntimeError(layer + " layer drives a native macOS window and cannot run on " + sys.platform)
 
 
+def macos_template_path(output=None, *, env=None):
+    arch = subprocess.check_output(["go", "env", "GOHOSTARCH"], cwd=REPO, env=env, text=True).strip()
+    config = json.loads((REPO / "mygo.json").read_text(encoding="utf-8"))
+    directory = Path(output) if output is not None else REPO / config["out"]
+    return directory / f"darwin-{arch}" / f"{config['name']}.app"
+
+
 @contextmanager
 def build_template():
     env = os.environ.copy()
@@ -112,7 +119,10 @@ def build_template():
     with tempfile.TemporaryDirectory(prefix="burrow-gate-template-") as directory:
         subprocess.run(["go", "tool", "mygo", "build", "-skip-dmg", "-sign", "-", "-o", directory],
                        cwd=REPO, env=env, check=True)
-        yield str(Path(directory) / "darwin-arm64/Burrow.app")
+        template = macos_template_path(directory, env=env)
+        if not template.is_dir():
+            raise RuntimeError("native integration template was not built: " + str(template))
+        yield str(template)
 
 
 def native():

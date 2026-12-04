@@ -136,19 +136,15 @@ func (a *app) toggleMCPFromTray() {
 	})
 }
 
-func (a *app) backgroundEnabled() bool {
-	return a.prefs.WindowClose == "background" || runtime.GOOS == "darwin" && a.prefs.CmdQBackground
-}
-
 func (a *app) setBackgroundPreferences(closeAction string, showTray, cmdQBackground bool) {
 	previousClose, previousTray, previousCmdQ := a.prefs.WindowClose, a.prefs.ShowTray, a.prefs.CmdQBackground
 	a.prefs.WindowClose, a.prefs.CmdQBackground = closeAction, cmdQBackground
-	if a.backgroundEnabled() {
+	if a.prefs.backgroundEnabled() {
 		showTray = true
 	}
 	a.prefs.ShowTray = showTray
 	trayChanged := showTray != previousTray
-	needsBackgroundIcon := a.backgroundEnabled() && a.tray.icon == nil
+	needsBackgroundIcon := a.prefs.backgroundEnabled() && a.tray.icon == nil
 	if trayChanged || needsBackgroundIcon {
 		if err := a.syncTray(); err != nil {
 			a.prefs.WindowClose, a.prefs.ShowTray = previousClose, previousTray

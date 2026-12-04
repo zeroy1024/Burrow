@@ -3,8 +3,8 @@ package desktop
 import (
 	"encoding/json"
 	"image/color"
-	"maps"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -97,38 +97,43 @@ func (s *settingsState) reset() {
 	*s = clean
 }
 
-func (a *app) loadAppPreferences() error {
-	a.appearance = 2
-	a.prefs = appPreferences{
+func defaultAppPreferences(terminal terminalSettingsState) appPreferences {
+	return appPreferences{
 		Version: 1, RestoreSessions: true, LastTabClose: "keep", ConfirmCloseActive: true,
 		WindowClose: "quit", ShowTray: true, ShowAgentSessions: true,
 		UpdateChannel: "preview", UpdateSystemProxy: true,
 		AppTheme: "system", Accent: appAccentOptions[0].legacy, ReduceMotion: "system", Translucency: true,
-		TermMode: a.terminal.mode.String(), TermFollowLight: a.terminal.followLight,
-		TermFollowDark: a.terminal.followDark, TermBackground: a.terminal.prefs.Background.String(),
-		Term: a.terminal.prefs, DefaultLocalDir: "~", TransferParallel: 3,
+		TermMode: terminal.mode.String(), TermFollowLight: terminal.followLight,
+		TermFollowDark: terminal.followDark, TermBackground: terminal.prefs.Background.String(),
+		Term: terminal.prefs, DefaultLocalDir: "~", TransferParallel: 3,
 		ConflictPolicy: "ask", Keymap: map[string]string{},
 		LastSettingsTab: "terminal", ModalAdvancedOpen: map[string]bool{},
 	}
-	previous := a.prefs
+}
+
+func (a *app) readAppPreferences() (appPreferences, error) {
+	prefs := defaultAppPreferences(a.terminal)
+	prefs.Term.FontFamily = slices.Clone(prefs.Term.FontFamily)
 	var data []byte
 	found, err := a.store.ReadSetting(a.ctx, "preferences", &data)
-	if err == nil && found {
-		candidate := previous
-		candidate.Keymap = maps.Clone(previous.Keymap)
-		candidate.ModalAdvancedOpen = maps.Clone(previous.ModalAdvancedOpen)
-		candidate.Term.FontFamily = slices.Clone(previous.Term.FontFamily)
-		err = json.Unmarshal(data, &candidate)
-		if err == nil {
-			a.prefs = candidate
-			err = a.validateAppPreferences()
-		}
+	if err != nil || !found {
+		return prefs, err
 	}
+	if err := json.Unmarshal(data, &prefs); err != nil {
+		return prefs, err
+	}
+	return prefs, prefs.validate(a.terminal.imported)
+}
+
+func (a *app) loadAppPreferences() error {
+	a.appearance = 2
+	prefs, err := a.readAppPreferences()
 	if err != nil {
-		a.prefs = previous
+		a.prefs = defaultAppPreferences(a.terminal)
 		a.prefsLoadErr = err
 		return locales.Errorf(locales.MessageReadSettings, err)
 	}
+	a.prefs = prefs
 	a.settingsCategory = slices.IndexFunc(settingsCategories()[:], func(v settingsCategory) bool { return v.id == a.prefs.LastSettingsTab })
 	if a.settingsCategory < 0 {
 		a.settingsCategory = 2
@@ -147,8 +152,11 @@ func (a *app) loadAppPreferences() error {
 	return nil
 }
 
-func (a *app) validateAppPreferences() error {
-	p := a.prefs
+func (p appPreferences) backgroundEnabled() bool {
+	return p.WindowClose == "background" || runtime.GOOS == "darwin" && p.CmdQBackground
+}
+
+func (p appPreferences) validate(importedThemes map[string]string) error {
 	if p.Locale != "" && !slices.Contains(mygo.App.Languages(), p.Locale) {
 		return locales.NewError(locales.MessageInvalidInterfaceLanguage)
 	}
@@ -173,7 +181,7 @@ func (a *app) validateAppPreferences() error {
 	if !slices.Contains([]string{"stable", "preview"}, p.UpdateChannel) {
 		return locales.NewError(locales.MessageInvalidUpdateChannel)
 	}
-	if a.backgroundEnabled() && !p.ShowTray {
+	if p.backgroundEnabled() && !p.ShowTray {
 		return locales.NewError(locales.MessageBackgroundRunningRequiresTrayIcon)
 	}
 	if !slices.Contains([]string{"ask", "overwrite", "skip", "rename"}, p.ConflictPolicy) {
@@ -182,17 +190,21 @@ func (a *app) validateAppPreferences() error {
 	if !slices.Contains([]string{"scheme", "card"}, p.TermBackground) {
 		return locales.NewError(locales.MessageInvalidTerminalBackgroundSource)
 	}
+	hasTheme := func(name string) bool {
+		_, imported := importedThemes[name]
+		return imported || termtheme.IsBundled(name)
+	}
 	if p.TermMode != "follow" {
 		name, ok := strings.CutPrefix(p.TermMode, "fixed:")
 		if !ok {
 			return locales.NewError(locales.MessageInvalidTerminalColorSchemeMode)
 		}
-		if _, ok := termtheme.Lookup(name); !ok {
+		if !hasTheme(name) {
 			return locales.NewError(locales.MessageTheTerminalColorSchemeDoesNotExist)
 		}
 	}
 	for _, name := range []string{p.TermFollowLight, p.TermFollowDark} {
-		if _, ok := termtheme.Lookup(name); !ok {
+		if !hasTheme(name) {
 			return locales.NewError(locales.MessageTheLightOrDarkTerminalColorSchemeDoesNotExist)
 		}
 	}
@@ -202,11 +214,10 @@ func (a *app) validateAppPreferences() error {
 	if _, _, err := resolveAccentPreference(p.Accent, color.NRGBA{}); err != nil {
 		return locales.Errorf(locales.MessageInvalidAccentColor, err)
 	}
-	cfg := a.terminal.config()
-	cfg.FontFamily = p.Term.FontFamily
-	cfg.FontSize = p.Term.FontSize
-	cfg.LineHeight = p.Term.LineHeight
-	cfg.CursorShape = p.Term.CursorShape
+	cfg := terminalConfig{
+		FontFamily: p.Term.FontFamily, FontSize: p.Term.FontSize,
+		LineHeight: p.Term.LineHeight, CursorShape: p.Term.CursorShape,
+	}
 	if err := cfg.validate(); err != nil {
 		return err
 	}
@@ -256,7 +267,7 @@ func (a *app) preferencesData() ([]byte, error) {
 	a.prefs.TermFollowLight, a.prefs.TermFollowDark = a.terminal.followLight, a.terminal.followDark
 	a.prefs.TermBackground = a.terminal.prefs.Background.String()
 	a.prefs.Term = a.terminal.prefs
-	if err := a.validateAppPreferences(); err != nil {
+	if err := a.prefs.validate(a.terminal.imported); err != nil {
 		return nil, err
 	}
 	data, err := json.Marshal(a.prefs)

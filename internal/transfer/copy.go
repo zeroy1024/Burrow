@@ -171,43 +171,10 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 	if fresh.Symlink || fresh.Directory != node.Entry.Directory || (!fresh.Directory && !sameTransferEntry(fresh, node.Entry)) {
 		return locales.Errorf(locales.MessageTheSourceFileChangedDuringTransfer, node.Source)
 	}
-	if node.Destination == "" {
-		destination, approved, skip, err := job.chooseDestination(ctx, run, target,
-			proposed, node.Entry, reserve)
-		if err != nil {
-			return err
-		}
-		if skip {
-			node.Skipped = true
-			job.Total -= node.Total
-			run.Total.Store(job.Total)
-			return run.journalNode(node)
-		}
-		node.Destination, node.Approved = destination, approved
-		if node == job.Root && run.DestinationChanged != nil {
-			run.DestinationChanged(job.SourceRemote, destination)
-		}
-	} else if err := reserve(node.Destination, node.Entry.Directory); err != nil {
-		return err
-	}
-	if job.MCPCheck != nil && node.Destination != proposed {
-		if err := job.MCPCheck(ctx, source, target, node, node.Destination); err != nil {
-			return err
-		}
-	}
-	if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
+	if err := job.prepareDestination(ctx, run, source, target, node, proposed, reserve); err != nil || node.Skipped {
 		return err
 	}
 	if node.Entry.Directory {
-		existing, err := target.Stat(ctx, node.Destination)
-		if errors.Is(err, fs.ErrNotExist) {
-			err = target.Mkdir(ctx, node.Destination)
-		} else if err == nil && (!existing.Directory || existing.Symlink) {
-			err = locales.Errorf(locales.MessageTheDestinationIsNotARegularDirectory, node.Destination)
-		}
-		if err != nil {
-			return err
-		}
 		if err := run.journalNode(node); err != nil {
 			return err
 		}
