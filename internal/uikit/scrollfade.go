@@ -11,7 +11,10 @@ type ScrollFadeProps struct {
 	Translucent bool
 	Gradient    bool
 	// Uniform keeps an entire control bar frosted instead of fading to clear.
-	Uniform              bool
+	Uniform bool
+	// TextBandOpacity reserves the outer part of the bar for readable
+	// foregrounds. Its short inner fade is outside the text and the controls.
+	TextBandOpacity      float32
 	Background, MaskTint ui.Color
 }
 
@@ -49,6 +52,20 @@ func ScrollFade(c *ui.Context, edge Edge, options ...ScrollFadeProps) ui.Element
 		}
 		if !props.Translucent {
 			band().Background(props.Background)
+			return
+		}
+		if props.TextBandOpacity > 0 {
+			band().Material(glass.Blur{
+				Radius: t.Glass.Bar.Blur,
+				Mask: &ui.LinearGradient{
+					From: props.MaskTint, To: ui.Transparent, Angle: angle,
+					Start: 2*fade.TextBandExtent - 1, End: fade.TextBandExtent,
+				},
+			})
+			ink := props.Background.Alpha(props.TextBandOpacity)
+			band().LinearGradient(ui.LinearGradient{
+				From: ink, To: ui.Transparent, Angle: angle, Start: fade.TextBandExtent, End: 1,
+			})
 			return
 		}
 		if props.Uniform {

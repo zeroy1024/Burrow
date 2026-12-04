@@ -46,7 +46,7 @@ func Switch(c *ui.Context, value *bool, props ToggleProps) ui.Element {
 		for _, shadow := range p.KnobShadow {
 			painter.Shadow(knob, diameter/2, shadow.X, shadow.Y, shadow.Blur, shadow.Spread, Color(shadow.Color))
 		}
-		painter.Fill(knob, Color(p.Knob), diameter/2)
+		painter.Fill(knob, Color(p.Knob).Mix(Color(p.KnobOn), position), diameter/2)
 	})
 	return StyleDisabled(e, props.Disabled)
 }

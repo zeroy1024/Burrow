@@ -87,7 +87,7 @@ func (a *app) loadAppPreferences() error {
 		Version: 1, RestoreSessions: true, LastTabClose: "keep", ConfirmCloseActive: true,
 		WindowClose: "quit", ShowTray: true, ShowAgentSessions: true,
 		UpdateChannel: "preview", UpdateSystemProxy: true,
-		AppTheme: "system", Accent: "#0a84ff", ReduceMotion: "system", Translucency: true,
+		AppTheme: "system", Accent: appAccentOptions[0].legacy, ReduceMotion: "system", Translucency: true,
 		TermMode: a.terminal.mode.String(), TermFollowLight: a.terminal.followLight,
 		TermFollowDark: a.terminal.followDark, TermBackground: a.terminal.prefs.Background.String(),
 		Term: a.terminal.prefs, DefaultLocalDir: "~", TransferParallel: 3,
@@ -183,10 +183,8 @@ func (a *app) validateAppPreferences() error {
 	if p.TransferParallel < 1 || p.TransferParallel > 8 {
 		return locales.NewError(locales.MessageConcurrentTransfersMustBeBetweenAnd)
 	}
-	if p.Accent != "system" {
-		if _, err := termtheme.ParseColor(p.Accent); err != nil {
-			return locales.Errorf(locales.MessageInvalidAccentColor, err)
-		}
+	if _, _, err := resolveAccentPreference(p.Accent, color.NRGBA{}); err != nil {
+		return locales.Errorf(locales.MessageInvalidAccentColor, err)
 	}
 	cfg := a.terminal.config()
 	cfg.FontFamily = p.Term.FontFamily
@@ -267,20 +265,62 @@ func (a *app) reduceMotion(c *ui.Context) bool {
 
 func (a *app) syncAppearance() {
 	dark := mygo.Theme.IsDark()
-	a.reduceTransparency = mygo.Theme.Preferences().ReduceTransparency
-	t := theme.ForAppearance(dark)
-	var accent color.NRGBA
-	if a.prefs.Accent == "system" {
-		accent = mygo.Theme.Preferences().Accent
-	} else if a.prefs.Accent != "" {
-		accent, _ = termtheme.ParseColor(a.prefs.Accent)
-	}
-	if accent.A == 0 {
-		accent = t.Color.AccentChoices.Blue
-	}
-	theme.Set(theme.WithAccent(t, accent))
+	preferences := mygo.Theme.Preferences()
+	a.reduceTransparency = preferences.ReduceTransparency
+	a.applyColorPreferences(dark, preferences)
 	termtheme.Apply(a.terminal.mode, dark)
 	a.syncWindowMaterial()
+}
+
+func (a *app) applyColorPreferences(isDark bool, preferences mygo.ThemePreferences) {
+	preset, accent, err := resolveAccentPreference(a.prefs.Accent, preferences.Accent)
+	if err != nil {
+		preset = theme.AccentBlue
+	}
+	opaque := preferences.ReduceTransparency || !a.prefs.Translucency
+	apply := func(t *theme.Theme) *theme.Theme {
+		if preset == "" {
+			t = theme.WithAccent(t, accent)
+		} else {
+			t = theme.WithAccentPreset(t, preset)
+		}
+		return theme.WithSurfacePreferences(t, preferences.HighContrast, opaque)
+	}
+	light, dark := apply(theme.Light()), apply(theme.Dark())
+	setTerminalSurfaces(light, dark)
+	if isDark {
+		theme.Set(dark)
+	} else {
+		theme.Set(light)
+	}
+}
+
+func resolveAccentPreference(value string, systemColor color.NRGBA) (theme.AccentPreset, color.NRGBA, error) {
+	ink := systemColor
+	if value != systemAccent {
+		if option := savedAccentOption(value); option != nil {
+			return option.preset, color.NRGBA{}, nil
+		}
+		var err error
+		ink, err = termtheme.ParseColor(value)
+		if err != nil {
+			return "", color.NRGBA{}, err
+		}
+	}
+	if ink.A == 0 {
+		return theme.AccentBlue, color.NRGBA{}, nil
+	}
+	return "", ink, nil
+}
+
+func savedAccentOption(value string) *appAccentOption {
+	for index := range appAccentOptions {
+		option := &appAccentOptions[index]
+		if strings.EqualFold(value, option.legacy) {
+			return option
+		}
+	}
+	return nil
 }
 
 func (a *app) setAppearance(index int) {

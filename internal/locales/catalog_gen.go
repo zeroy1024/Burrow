@@ -994,13 +994,13 @@ func (msgs Messages) MessageWithMultipleSshPanesSwitchPanesWithOnePaneOrInFileTr
 	return Catalog.Format(msgs.locale, "messageWithMultipleSshPanesSwitchPanesWithOnePaneOrInFileTransfer", nil)
 }
 
-// MessageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem says "macOS 全局毛玻璃及栏内模糊；系统「降低透明度」开启时自动关闭"
+// MessageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem says "…"
 // in the language the app shows.
 func MessageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem() string {
 	return In(i18n.Locale()).MessageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem()
 }
 
-// MessageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem says "macOS 全局毛玻璃及栏内模糊；系统「降低透明度」开启时自动关闭"
+// MessageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem says "…"
 // in the language of msgs.
 func (msgs Messages) MessageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem() string {
 	return Catalog.Format(msgs.locale, "messageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem", nil)

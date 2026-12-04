@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh.md)
 
-Current images use the Chinese UI and do not establish English layout or language-switching acceptance.
+These images show the Chinese interface before the Radix palette migration. They document the workflows and layouts of that build.
 
 These images come from an isolated native Burrow demo build using `Window.CapturePage`, at 2848 × 1800 pixels (1424 × 900 logical pixels, 2×). System menu bars, window buttons, and screen-sharing indicators are outside window content and are not exported.
 

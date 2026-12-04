@@ -17,6 +17,14 @@ type SpinnerProps struct {
 }
 
 func Spinner(c *ui.Context, props SpinnerProps) ui.Element {
+	ink := Color(theme.Current().C.Spinner.Color)
+	if props.Tone != ToneNeutral {
+		ink = ToneColor(props.Tone)
+	}
+	return spinner(c, props, ink)
+}
+
+func spinner(c *ui.Context, props SpinnerProps, ink ui.Color) ui.Element {
 	t := theme.Current()
 	size := t.C.Spinner.SizeMd
 	switch props.Size {
@@ -24,10 +32,6 @@ func Spinner(c *ui.Context, props SpinnerProps) ui.Element {
 		size = t.C.Spinner.SizeXs
 	case SizeSm:
 		size = t.C.Spinner.SizeSm
-	}
-	ink := Color(t.C.Spinner.Color)
-	if props.Tone != ToneNeutral {
-		ink = ToneColor(props.Tone)
 	}
 	label := props.Label
 	if label == "" {

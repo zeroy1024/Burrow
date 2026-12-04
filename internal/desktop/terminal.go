@@ -13,7 +13,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/uikit"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
 )
 
 func (a *app) terminals(c *ui.Context, size ui.Point) {
@@ -157,20 +156,16 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 	t := theme.Current()
 	s := a.sessionScheme(placement.session)
 	prefs := a.terminal.prefs
-	colors := uikit.ResolveTerminalColors(s, prefs.Background)
-	if live := placement.session.terminal; live != nil {
+	if placement.session.terminal != nil {
 		a.syncSSHTerminal(placement.session)
-		native := live.view.Background()
-		colors.Background.R, colors.Background.G, colors.Background.B = native.R, native.G, native.B
 	}
-	terminalBackground := colors.Background
-	background := uikit.Color(terminalBackground)
-	surface := terminalSurface(terminalBackground)
+	count := tab.Root.Count()
+	multiple := count > 1
+	colors := a.terminalViewColors(c, s, placement.session, multiple)
+	surface := terminalSurface(colors.ChromeBackground)
 	p, f, status := surface.C.Pane, surface.C.PaneFocus, surface.C.StatusBar
 	session, rect := placement.session, placement.rect
 	h := session.endpoint
-	count := tab.Root.Count()
-	multiple := count > 1
 	var headerHeight float32
 	// An agent's record has the header band of a split pane for its label,
 	// so that the label never lies over the transcript.
@@ -248,7 +243,11 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 	})
 	hovered := paneSurface.Hovered()
 	appearance := uikit.PaneVisualStyle(pane, focused, hovered, multiple, surface)
-	translucent := a.translucencyEnabled(c)
+	if session.agent == nil {
+		colors = shellPaneColors(pane, s, colors, f.InactiveTint, appearance.Inactive)
+	}
+	background := uikit.Color(colors.ChromeBackground)
+	translucent := a.translucencyEnabled(c) && !c.Preferences().HighContrast
 	var card ui.Element
 	paneSurface.Children(func() {
 		card = uikit.TerminalPaneCard(c, p.Radius, colors, !animatingBounds)
@@ -260,15 +259,19 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 			}
 			body.Children(func() {
 				if session.terminal != nil {
-					output := a.sshTerminalView(c.Key("live-output"), session, headerHeight, status.HeightPane, p.ContentSide).
-						Absolute().Left(0).Top(0).Size(session.contentWidth, session.contentHeight).Opacity(appearance.Opacity)
+					output := a.sshTerminalView(
+						c.Key("live-output"),
+						session,
+						headerHeight,
+						status.HeightPane,
+						p.ContentSide,
+						background,
+					).
+						Absolute().Left(0).Top(0).Size(session.contentWidth, session.contentHeight)
 					if animatingBounds {
 						output.Cache()
 					}
 					a.recordTerminalCapture(c, session, output, card, headerHeight, status.HeightPane)
-					if appearance.Saturation != 1 {
-						output.Effect(terminalSaturation.Effect(shader.Options{Uniforms: map[string]any{"Saturation": appearance.Saturation}}))
-					}
 				} else {
 					// Scrollbars decorates this same scroll node without replacing its handle.
 					output := ui.Scroll(c.Key("output")).Fill().MinWidth(0).MinHeight(0).
@@ -279,8 +282,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 						bottomPadding,
 						p.ContentSide,
 					).Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
-						TextColor(uikit.Color(colors.Foreground)).SelectionColor(uikit.Color(colors.Selection)).
-						Opacity(appearance.Opacity).Cache().
+						TextColor(uikit.Color(colors.Foreground)).SelectionColor(uikit.Color(colors.Selection)).Cache().
 						OnClick(func() { a.focusSession(tab, session) })
 					if animatingBounds {
 						output.Absolute().Top(0).Left(0).Size(session.contentWidth, session.contentHeight)
@@ -291,20 +293,15 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 						}
 						session.focusPending = false
 					}
-					if appearance.Saturation != 1 {
-						output.Effect(terminalSaturation.Effect(shader.Options{
-							Uniforms: map[string]any{"Saturation": appearance.Saturation},
-						}))
-					}
 					output.Children(func() {
 						if session.agent != nil {
-							a.agentCards(c, session, s, colors.Foreground)
+							a.agentCards(c, session, s, colors)
 						} else {
-							a.terminalLines(c, session, focused)
+							a.terminalLines(c, session, focused, colors, surface)
 						}
 					})
 					// The scrollbar owns the node's input handler, so Enter rides on its hook.
-					terminalScrollbar(c, card, output, scroll, terminalBackground, func(ev ui.InputEvent) bool {
+					terminalScrollbar(c, card, output, scroll, surface, func(ev ui.InputEvent) bool {
 						if ev.Kind != ui.InputKeyDown || ev.Key != ui.KeyEnter || ev.Mods != 0 || !session.awaitingConnect() {
 							return false
 						}
@@ -313,15 +310,17 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 					})
 				}
 			})
-			if !animatingBounds {
-				edge := uikit.ScrollFadeProps{Background: background, Translucent: translucent}
-				if headed {
-					edge.Height = p.HeaderHeight
-					uikit.ScrollFade(c.Key("header-glass"), uikit.EdgeTop, edge)
-				}
-				edge.Height = status.HeightPane
-				uikit.ScrollFade(c.Key("footer-glass"), uikit.EdgeBottom, edge)
+			edge := uikit.ScrollFadeProps{
+				Background:      background,
+				Translucent:     translucent && !animatingBounds,
+				TextBandOpacity: surface.C.FadeBar.TextBandOpacity,
 			}
+			if headed {
+				edge.Height = p.HeaderHeight
+				uikit.ScrollFade(c.Key("header-glass"), uikit.EdgeTop, edge)
+			}
+			edge.Height = status.HeightPane
+			uikit.ScrollFade(c.Key("footer-glass"), uikit.EdgeBottom, edge)
 			var header ui.Element
 			if multiple {
 				// A shared drag ancestor lets the title and bell keep their own hover targets.
@@ -364,7 +363,11 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 			stacked := count > 1 && bounds.H > bounds.W
 			actions.Children(func() {
 				if !multiple {
-					uikit.PaneActionBackdrop(c, actionsWidth, a.glassRadius(c, p.ActionBlur), background, surface)
+					blur := float32(0)
+					if translucent {
+						blur = p.ActionBlur
+					}
+					uikit.PaneActionBackdrop(c, actionsWidth, blur, background, surface)
 				}
 				splitShortcut, closeShortcut := "", ""
 				if focused {
@@ -407,7 +410,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 				header.Right(p.HeaderPaddingRight + (actionsWidth+t.Space.N10)*actionVisibility)
 			}
 			uikit.PaneFooter(c, uikit.FooterProps{Key: "status", Surface: surface}).Absolute().Bottom(0).Left(0).Right(0).
-				Opacity(appearance.FooterOpacity).PassThrough().Children(func() {
+				PassThrough().Children(func() {
 				if agent := session.agent; agent != nil {
 					// The lock and the operator stand where a shell shows its connection.
 					uikit.PaneMetric(c, uikit.IconLock, fmt.Sprintf(locales.AgentSessionOperatedBy(), agent.keyName), locales.AgentSessionReadOnly(), surface)
@@ -424,9 +427,19 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 		})
 		if agent := session.agent; agent != nil {
 			uikit.PaneHairline(c, surface)
+			ringOpacity := float32(1)
+			if multiple && !focused {
+				ringOpacity = surface.C.AgentPane.RingUnfocusedOpacity
+				if hovered {
+					ringOpacity = surface.C.AgentPane.RingHoverOpacity
+				}
+			}
 			// The outline turns only while the agent has an operation under way.
-			uikit.AgentRing(c, t.C.Pane.Radius, len(agent.running) > 0 && !a.reduceMotion(c)).Opacity(appearance.Opacity)
+			uikit.AgentRing(c, t.C.Pane.Radius, len(agent.running) > 0 && !a.reduceMotion(c)).
+				Opacity(uikit.Visual(pane, "agent-ring-opacity", ringOpacity, f.Transition))
 			uikit.AgentChip(c, locales.AgentSessionLabel(), fmt.Sprintf("%s@%s:%d", h.user, h.address, h.port), p.HeaderHeight, surface)
+		} else if appearance.Inactive > 0 {
+			uikit.PaneHairline(c, surface).Opacity(appearance.Inactive)
 		}
 	})
 	paneReveal(c, card, session)

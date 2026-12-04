@@ -1,6 +1,7 @@
 package uikit
 
 import (
+	"image/color"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -25,7 +26,8 @@ type SparklineProps struct {
 }
 
 func Sparkline(c *ui.Context, samples []SparklinePoint, props SparklineProps) ui.Element {
-	p := theme.Current().C.Sparkline
+	t := theme.Current()
+	p := t.C.Sparkline
 	height := props.Height
 	if height == 0 {
 		height = p.Height
@@ -35,10 +37,31 @@ func Sparkline(c *ui.Context, samples []SparklinePoint, props SparklineProps) ui
 	if top == 0 {
 		top = 1
 	}
-	ink := Color(p.Line)
+	tint, stroke := Color(p.Line), p.Line
 	if props.Tone != ToneNeutral {
-		ink = ToneColor(props.Tone)
+		tint = ToneColor(props.Tone)
+		stroke = color.NRGBA{R: tint.R, G: tint.G, B: tint.B, A: tint.A}
 	}
+	fillTint, haloTint := tint.Alpha(p.FillAlpha), tint.Alpha(p.HaloAlpha)
+	card := Color(t.C.Card.Bg)
+	backgrounds := []ui.Color{card}
+	if props.Grid {
+		backgrounds = append(backgrounds, Color(p.Grid).Over(card))
+	}
+	contrastInk := func(ink color.NRGBA, background ui.Color) color.NRGBA {
+		return theme.EnsureContrast(ink, color.NRGBA{
+			R: background.R, G: background.G, B: background.B, A: background.A,
+		}, 3.1)
+	}
+	// A halo only changes the endpoint's background. Keep the rest of the
+	// line as colorful as the graph's own grid and shaded area allow.
+	endpoint := stroke
+	for _, background := range backgrounds {
+		filled := fillTint.Over(background)
+		stroke = contrastInk(contrastInk(stroke, background), filled)
+		endpoint = contrastInk(contrastInk(endpoint, haloTint.Over(background)), haloTint.Over(filled))
+	}
+	lineInk, dotInk := Color(stroke), Color(endpoint)
 	now := c.Now().Round(0)
 	start := now.Add(-props.Window)
 	return ui.Box(c).Height(height).FillWidth().Role(ui.RoleImage).Label(props.Label).Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -84,10 +107,10 @@ func Sparkline(c *ui.Context, samples []SparklinePoint, props SparklineProps) ui
 		if inSegment {
 			fill.LineTo(x, r.Y+r.H).Close()
 		}
-		painter.FillPathGradient(&fill, ui.LinearGradient{From: ink.Alpha(p.FillAlpha), To: ink.Alpha(0), Angle: 180})
-		painter.StrokePath(&line, width, ink)
+		painter.FillPathGradient(&fill, ui.LinearGradient{From: fillTint, To: tint.Alpha(0), Angle: 180})
+		painter.StrokePath(&line, width, lineInk)
 		var halo, dot ui.Path
-		painter.FillPath(halo.Circle(x, y, p.HaloRadius), ink.Alpha(p.HaloAlpha))
-		painter.FillPath(dot.Circle(x, y, p.DotRadius), ink)
+		painter.FillPath(halo.Circle(x, y, p.HaloRadius), haloTint)
+		painter.FillPath(dot.Circle(x, y, p.DotRadius), dotInk)
 	})
 }

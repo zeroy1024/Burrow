@@ -2,18 +2,157 @@ package desktop
 
 import (
 	"bytes"
+	"image/color"
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
+	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
+
+func TestAccentPreferencesDistinguishPresetsFromCustomColor(t *testing.T) {
+	previous := theme.Current()
+	light, dark := terminalLightSurface, terminalDarkSurface
+	t.Cleanup(func() {
+		setTerminalSurfaces(light, dark)
+		theme.Set(previous)
+	})
+	a := new(app)
+	for _, option := range appAccentOptions {
+		t.Run(string(option.preset), func(t *testing.T) {
+			for _, value := range []string{option.legacy, strings.ToUpper(option.legacy)} {
+				a.prefs.Accent = value
+				for _, dark := range []bool{false, true} {
+					a.applyColorPreferences(dark, mygo.ThemePreferences{})
+					want := theme.WithAccentPreset(theme.ForAppearance(dark), option.preset)
+					if got := theme.Current(); got.Color.Accent != want.Color.Accent || a.accentName() != option.label() {
+						t.Fatalf("%q dark=%t did not select %s", value, dark, option.preset)
+					}
+				}
+			}
+		})
+	}
+	for _, option := range []struct {
+		name, value string
+		system, ink color.NRGBA
+	}{
+		{"legacy swatch from system", systemAccent, theme.Hex("#ff3b30"), theme.Hex("#ff3b30")},
+		{"system has no accent", systemAccent, color.NRGBA{}, theme.RadixLight.Blue[8]},
+		{"fully transparent custom", "#ff3b3000", color.NRGBA{}, theme.RadixLight.Blue[8]},
+		{"custom with alpha", "#ff3b3066", color.NRGBA{}, theme.Hex("#ff3b3066")},
+		{"opaque eight-digit custom", "#ff3b30ff", color.NRGBA{}, theme.Hex("#ff3b30")},
+	} {
+		t.Run(option.name, func(t *testing.T) {
+			a.prefs.Accent = option.value
+			a.applyColorPreferences(false, mygo.ThemePreferences{Accent: option.system})
+			if got := theme.Current().Color.Accent.Default; got != option.ink {
+				t.Errorf("%q resolved to %v, want %v", option.value, got, option.ink)
+			}
+			if a.prefs.Accent != option.value {
+				t.Errorf("resolving %q rewrote it to %q", option.value, a.prefs.Accent)
+			}
+		})
+	}
+	if _, _, err := resolveAccentPreference("radix:unknown", color.NRGBA{}); err == nil {
+		t.Fatal("unknown preset unexpectedly accepted")
+	}
+}
+
+func TestSystemContrastFollowsPreferencesAndPreservesAccent(t *testing.T) {
+	previous := theme.Current()
+	light, dark := terminalLightSurface, terminalDarkSurface
+	t.Cleanup(func() {
+		setTerminalSurfaces(light, dark)
+		theme.Set(previous)
+	})
+	a := new(app)
+	prefs := mygo.ThemePreferences{Accent: theme.Hex("#30c45a")}
+	draw := func() []byte {
+		return ui.Render(func(c *ui.Context) {
+			uikit.Install(c)
+			uikit.Card(c).Fill().Children(func() {
+				uikit.SettingsGroupBody(c).Fill().Children(func() {
+					uikit.ShortcutField(c, uikit.ShortcutFieldProps{Text: "Unassigned", Label: "Binding"})
+					uikit.SettingsDivider(c)
+				})
+			})
+		}, 240, 70, 2).Pix
+	}
+	for _, darkMode := range []bool{false, true} {
+		for _, accent := range []string{"system", "#8e5cf7ff"} {
+			a.prefs.Accent = accent
+			prefs.HighContrast = false
+			a.applyColorPreferences(darkMode, prefs)
+			normal := theme.Current()
+			before := draw()
+			prefs.HighContrast = true
+			a.applyColorPreferences(darkMode, prefs)
+			high := theme.Current()
+			wantAccent := prefs.Accent
+			if accent != "system" {
+				wantAccent = theme.Hex(accent)
+			}
+			if high.Color.Accent.Default != wantAccent || high.IsDark != darkMode {
+				t.Fatalf("accent %s, dark %t: preference change replaced the selected appearance", accent, darkMode)
+			}
+			group := theme.Composite(high.C.Settings.GroupBg, high.C.Card.Bg)
+			if high.C.Input.Border == normal.C.Input.Border || theme.Contrast(high.C.Input.Border, group) < 4.5 ||
+				theme.Contrast(high.C.Input.Placeholder, group) < 7 || high.C.Scrollbar.Color.A <= normal.C.Scrollbar.Color.A ||
+				high.C.Input.FocusShadow[0].Spread <= normal.C.Input.FocusShadow[0].Spread || bytes.Equal(before, draw()) {
+				t.Fatalf("accent %s, dark %t: high contrast did not strengthen controls", accent, darkMode)
+			}
+			for _, surface := range []*theme.Theme{terminalLightSurface, terminalDarkSurface} {
+				if surface.Color.Accent.Default != wantAccent || surface.C.Scrollbar.Color.A != high.C.Scrollbar.Color.A {
+					t.Fatal("terminal chrome did not follow the accent and contrast preferences")
+				}
+			}
+			prefs.HighContrast = false
+			a.applyColorPreferences(darkMode, prefs)
+			if !bytes.Equal(before, draw()) {
+				t.Fatalf("accent %s, dark %t: turning increase contrast off did not restore the original colors", accent, darkMode)
+			}
+		}
+	}
+}
+
+func TestNotificationSurfacePreferences(t *testing.T) {
+	previous := theme.Current()
+	light, dark := terminalLightSurface, terminalDarkSurface
+	t.Cleanup(func() {
+		setTerminalSurfaces(light, dark)
+		theme.Set(previous)
+	})
+	a := new(app)
+	for _, isDark := range []bool{false, true} {
+		for _, systemReduced := range []bool{false, true} {
+			for _, translucent := range []bool{true, false} {
+				a.prefs.Translucency = translucent
+				a.applyColorPreferences(isDark, mygo.ThemePreferences{ReduceTransparency: systemReduced})
+				s := theme.Current()
+				if wantOpaque := systemReduced || !translucent; (s.C.Toast.Bg.A == 255) != wantOpaque ||
+					s.C.Tooltip.Bg != s.C.Toast.Bg || uikit.UITheme(s).Inverse != uikit.Color(s.C.Tooltip.Bg) {
+					t.Errorf("dark=%t reduced=%t translucent=%t: notification and tooltip surfaces disagree with preference", isDark, systemReduced, translucent)
+				}
+				// White is the lightest backdrop that can show through these dark overlays.
+				background := theme.Composite(s.C.Toast.Bg, theme.Hex("#ffffff"))
+				kbd := s.C.Kbd
+				if theme.Contrast(s.C.Toast.Action, background) < 4.5 ||
+					theme.Contrast(kbd.InkText, theme.Composite(kbd.InkBg, background)) < 4.5 {
+					t.Errorf("%s: notification action or shortcut is faint over white", s.Name)
+				}
+			}
+		}
+	}
+}
 
 func TestTerminalPreviewOutputPreservesWrappedLayout(t *testing.T) {
 	prefs := termtheme.DefaultPrefs()
 	scheme := termtheme.Current()
-	spans := terminalSpans(terminalPreviewOutput(), scheme, prefs, 0, 0)
+	style := terminalTextStyle{background: uikit.Color(scheme.Background), boldIsBright: prefs.BoldIsBright}
+	spans := terminalSpans(terminalPreviewOutput(), scheme, style, 0, 0)
 	for _, width := range []int{85, 155, 480} {
 		for _, scale := range []float32{1, 1.25, 2} {
 			render := func(view func(*ui.Context)) []byte {

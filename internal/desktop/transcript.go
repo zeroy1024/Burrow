@@ -33,9 +33,10 @@ func reconnectHint(c *ui.Context, session *remoteSession) []terminalLine {
 	return []terminalLine{{{Text: locales.MessagePressEnterToReconnect(), Dim: true}}}
 }
 
-func (a *app) terminalLines(c *ui.Context, session *remoteSession, focused bool) {
+func (a *app) terminalLines(c *ui.Context, session *remoteSession, focused bool, colors uikit.TerminalColors, surface *theme.Theme) {
 	h := session.endpoint
 	scheme, prefs := a.sessionScheme(session), a.terminal.prefs
+	style := terminalTextStyle{background: uikit.Color(colors.ChromeBackground), boldIsBright: prefs.BoldIsBright}
 	column := ui.Column(c).FillWidth().MinWidth(0).Selectable().SelectionColor(uikit.Color(scheme.SelectionBg))
 	if session.contentWidth > 0 {
 		column.Width(max(1, session.contentWidth-2*theme.Current().C.Pane.ContentSide)).Shrink(0)
@@ -48,16 +49,11 @@ func (a *app) terminalLines(c *ui.Context, session *remoteSession, focused bool)
 		session.cursorStarted = time.Time{}
 		c.AnimationFrame()
 	}
-	selected := make(map[uint64]ui.SelectedText)
-	if column.FocusWithin() {
-		for _, part := range column.SelectedTexts() {
-			selected[part.ID] = part
-		}
-	}
+	selected := terminalSelection(column)
 	lineView := func(line terminalLine) {
 		paragraph := ui.RichText(c).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
 		selection := selected[paragraph.ID()]
-		spans := terminalSpans(line, scheme, prefs, selection.Start, selection.End)
+		spans := terminalSpans(line, scheme, style, selection.Start, selection.End)
 		paragraph.Children(func() { ui.RichText(c, spans...) })
 	}
 	column.Children(func() {
@@ -76,9 +72,9 @@ func (a *app) terminalLines(c *ui.Context, session *remoteSession, focused bool)
 				paragraph := ui.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight)
 				selection := selected[paragraph.ID()]
 				paragraph.Children(func() {
-					ui.RichText(c, terminalSpans(hint[len(hint)-1], scheme, prefs, selection.Start, selection.End)...)
+					ui.RichText(c, terminalSpans(hint[len(hint)-1], scheme, style, selection.Start, selection.End)...)
 				})
-				a.terminalCursor(c, session, focused, " ")
+				a.terminalCursor(c, session, focused, " ", surface)
 			})
 			return
 		}
@@ -94,11 +90,23 @@ func (a *app) terminalLines(c *ui.Context, session *remoteSession, focused bool)
 			paragraph := ui.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight)
 			selection := selected[paragraph.ID()]
 			paragraph.Children(func() {
-				ui.RichText(c, terminalSpans(prompt, scheme, prefs, selection.Start, selection.End)...)
+				ui.RichText(c, terminalSpans(prompt, scheme, style, selection.Start, selection.End)...)
 			})
-			a.terminalCursor(c, session, focused, " ")
+			a.terminalCursor(c, session, focused, " ", surface)
 		})
 	})
+}
+
+func terminalSelection(scope ui.Element) map[uint64]ui.SelectedText {
+	if !scope.FocusWithin() {
+		return nil
+	}
+	parts := scope.SelectedTexts()
+	selected := make(map[uint64]ui.SelectedText, len(parts))
+	for _, part := range parts {
+		selected[part.ID] = part
+	}
+	return selected
 }
 
 type terminalDragViewport struct {
@@ -122,13 +130,14 @@ func (a *app) terminalDragContents(
 	session *remoteSession,
 	viewport terminalDragViewport,
 	width, height float32,
+	colors uikit.TerminalColors,
 ) {
-	if a.nativeTerminalDragContents(c, session, viewport, width, height) {
+	if a.nativeTerminalDragContents(c, session, viewport, width, height, uikit.Color(colors.ChromeBackground)) {
 		return
 	}
 	t := theme.Current()
 	prefs, scheme := a.terminal.prefs, a.sessionScheme(session)
-	colors := uikit.ResolveTerminalColors(scheme, prefs.Background)
+	style := terminalTextStyle{background: uikit.Color(colors.ChromeBackground), boldIsBright: prefs.BoldIsBright}
 	sourceWidth := viewport.Width
 	sourceHeight := viewport.BodyHeight
 	scale := min(width/sourceWidth, height/sourceHeight)
@@ -143,7 +152,7 @@ func (a *app) terminalDragContents(
 					paragraph := ui.RichText(c).FillWidth().MinWidth(0).
 						FixedLineHeight(prefs.LineHeight).Shrink(0).PassThrough()
 					paragraph.Children(func() {
-						ui.RichText(c, terminalSpans(line, scheme, prefs, 0, 0)...).PassThrough()
+						ui.RichText(c, terminalSpans(line, scheme, style, 0, 0)...).PassThrough()
 					})
 				}
 				for _, line := range session.transcript {
@@ -167,7 +176,7 @@ func (a *app) terminalDragContents(
 					}
 					ui.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight).PassThrough().
 						Children(func() {
-							ui.RichText(c, terminalSpans(prompt, scheme, prefs, 0, 0)...).PassThrough()
+							ui.RichText(c, terminalSpans(prompt, scheme, style, 0, 0)...).PassThrough()
 						})
 					cursorHeight := min(prefs.LineHeight, prefs.FontSize+termtheme.CursorHeightPadding)
 					ui.Box(c).Size(a.cellWidth, cursorHeight).Shrink(0).Radius(termtheme.CursorRadius).

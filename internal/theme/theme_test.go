@@ -5,28 +5,29 @@ import (
 	"testing"
 )
 
-func TestLightMatchesMockups(t *testing.T) {
-	th := Light()
-	checks := map[string][2]color.NRGBA{
-		"window bg":    {th.C.Window.Bg, Hex("#e7e7e8")},
-		"card":         {th.C.Card.Bg, Hex("#ffffff")},
-		"pane bg":      {th.C.Pane.Bg, Hex("#fbfbfc")},
-		"accent":       {th.Color.Accent.Default, Hex("#0a84ff")},
-		"text primary": {th.Color.Text.Primary, Hex("#1d1d1f")},
-		"selected row": {th.C.SiderItem.BgSelected, Hex("#efeff1")},
-		"rail on":      {th.C.Rail.BgOn, Hex("#00000024")},
-		"focus ring":   {th.C.PaneFocus.RingFocused[0].Color, Hex("#0a84ff")},
-	}
-	for name, c := range checks {
-		if c[0] != c[1] {
-			t.Errorf("%s = %v, want %v", name, c[0], c[1])
+func TestGlobalRadixRoles(t *testing.T) {
+	for _, th := range []*Theme{Light(), Dark()} {
+		scale := &RadixLight
+		if th.IsDark {
+			scale = &RadixDark
 		}
-	}
-	if th.C.PaneFocus.ContentOpacityUnfocused != 0.5 || th.C.PaneFocus.Transition.Milliseconds() != 160 {
-		t.Error("focus D values changed")
-	}
-	if th.C.ReorderMotion.Displace.Stiffness != 420 || th.C.ReorderMotion.Displace.Damping != 34 {
-		t.Error("spring changed")
+		checks := map[string][2]color.NRGBA{
+			"body text":    {th.Color.Text.Primary, scale.Slate[11]},
+			"brand accent": {th.Color.Accent.Default, scale.Blue[8]},
+			"window":       {th.C.Window.Bg, th.Color.Bg.Window},
+			"cards":        {th.C.Card.Bg, th.Color.Surface.Card},
+			"selection":    {th.C.SiderItem.BgSelected, th.Color.State.Selected},
+			"focus ring":   {th.C.PaneFocus.RingFocused[0].Color, th.Color.Focus.Ring},
+		}
+		for name, pair := range checks {
+			if pair[0] != pair[1] {
+				t.Errorf("%s %s = %v, want %v", th.Name, name, pair[0], pair[1])
+			}
+		}
+		if th.C.Window.TintOpacity != .18 || th.C.PaneFocus.Transition.Milliseconds() != 160 ||
+			th.C.ReorderMotion.Displace.Stiffness != 420 || th.C.ReorderMotion.Displace.Damping != 34 {
+			t.Fatalf("%s: window tint or motion geometry changed", th.Name)
+		}
 	}
 }
 
@@ -45,5 +46,199 @@ func TestSwap(t *testing.T) {
 	Set(Light())
 	if Current().IsDark {
 		t.Fatal("swap back failed")
+	}
+}
+
+func TestThemeControlContrast(t *testing.T) {
+	for _, base := range []*Theme{Light(), Dark()} {
+		t.Run(base.Name, func(t *testing.T) {
+			scales := &RadixLight
+			if base.IsDark {
+				scales = &RadixDark
+			}
+			presets := []struct {
+				preset AccentPreset
+				scale  [12]color.NRGBA
+			}{
+				{AccentBlue, scales.Blue}, {AccentPurple, scales.Violet}, {AccentPink, scales.Pink},
+				{AccentRed, scales.Red}, {AccentOrange, scales.Orange}, {AccentYellow, scales.Yellow},
+				{AccentGreen, scales.Green}, {AccentGraphite, scales.Gray},
+			}
+			for _, option := range presets {
+				t.Run(string(option.preset), func(t *testing.T) {
+					th := WithAccentPreset(base, option.preset)
+					if th.Color.Accent.Default != option.scale[8] {
+						t.Fatal("swatch should use step 9 of the selected scale")
+					}
+					wantInk := white
+					if option.preset == AccentYellow {
+						wantInk = RadixLight.Slate[11]
+					}
+					if th.C.Button.PrimaryText != wantInk {
+						t.Fatalf("solid foreground = %v, want %v", th.C.Button.PrimaryText, wantInk)
+					}
+					checkThemeControlContrast(t, base, th)
+				})
+			}
+			accents := []struct {
+				name string
+				ink  color.NRGBA
+			}{
+				{"custom dark", Hex("#121824")}, {"custom light", Hex("#faf8ff")}, {"custom gray", Hex("#777777")},
+				{"custom black", Hex("#000000")}, {"custom white", Hex("#ffffff")}, {"custom alpha", Hex("#00aaff50")},
+				{"custom clear", Hex("#4488ff00")},
+			}
+			for _, accent := range accents {
+				t.Run(accent.name, func(t *testing.T) {
+					th := WithAccent(base, accent.ink)
+					if th.Color.Accent.Default != accent.ink {
+						t.Fatal("custom accent should retain its exact RGBA color")
+					}
+					if accent.ink.A < 255 && th.Color.Accent.Tint50.A >= base.Color.Accent.Tint50.A {
+						t.Fatal("decorative tints should respect the custom accent opacity")
+					}
+					checkThemeControlContrast(t, base, th)
+				})
+			}
+		})
+	}
+}
+
+func TestTintedAccentLabelsUseReadableRadixSteps(t *testing.T) {
+	light := WithAccentPreset(Light(), AccentOrange)
+	dark := WithAccentPreset(Dark(), AccentOrange)
+	for _, test := range []struct {
+		name string
+		ink  color.NRGBA
+		want color.NRGBA
+	}{
+		{"light badge", light.C.Badge.RunText, RadixDark.Orange[7]},
+		{"light selected file", light.C.FilePaneFocus.SelTextActive, RadixDark.Orange[6]},
+		{"dark navigation", dark.C.Settings.NavTextOn, RadixDark.Orange[10]},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.ink != test.want {
+				t.Fatalf("label color = %v, want %v", test.ink, test.want)
+			}
+		})
+	}
+}
+
+func checkThemeControlContrast(t *testing.T, base, th *Theme) {
+	t.Helper()
+	railFill := RadixLightAlpha.Gray[5]
+	if th.IsDark {
+		railFill = RadixDarkAlpha.Gray[5]
+	}
+	if th.C.Rail.BgOn != railFill || th.C.Rail.IconOn != th.Color.Text.Primary {
+		t.Fatal("the outer navigation selection should keep its neutral colors when the accent changes")
+	}
+	checkContrast(t, "selected navigation icon", th.C.Rail.IconOn, Composite(railFill, th.C.Window.Bg), 3)
+	p, k := th.C.Button, th.C.Kbd
+	if p.PrimaryBg == p.PrimaryBgHover || p.PrimaryBg == p.PrimaryBgPressed || p.PrimaryBgHover == p.PrimaryBgPressed {
+		t.Fatal("idle, hover, and pressed colors should be distinct")
+	}
+	for _, bg := range []color.NRGBA{p.PrimaryBg, p.PrimaryBgHover, p.PrimaryBgPressed} {
+		checkContrast(t, "primary label", p.PrimaryText, bg, 4.5)
+		checkContrast(t, "primary shortcut", k.AccentText, Composite(k.AccentBg, bg), 4.5)
+	}
+	checkContrast(t, "checked mark", th.C.Check.Mark, th.C.Check.On, 3)
+	checkContrast(t, "radio selection", th.C.Check.On, th.C.Card.Bg, 3)
+	checkContrast(t, "enabled switch knob", th.C.Switch.KnobOn, th.C.Switch.On, 3)
+	checkContrast(t, "selected settings label", th.C.Settings.NavTextOn, th.C.Settings.NavItemOn, 4.5)
+	checkContrast(t, "selected settings icon", th.C.Settings.NavIconOn, th.C.Settings.NavItemOn, 3)
+	checkContrast(t, "selected file", th.C.FilePaneFocus.SelTextActive, th.C.FilePaneFocus.SelBgActive, 4.5)
+	checkContrast(t, "running badge", th.C.Badge.RunText, th.C.Badge.RunBg, 4.5)
+	if got := th.C.Input.FocusShadow[0].Color; got == th.C.Input.ErrorShadow[0].Color || got != base.Color.Focus.Ring {
+		t.Errorf("input focus color %v should be independent of the accent and error color", got)
+	}
+}
+
+func TestSystemBlueKeepsWhiteTextOnSolidControls(t *testing.T) {
+	blue := Hex("#007aff")
+	for _, base := range []*Theme{Light(), Dark()} {
+		th := WithAccent(base, blue)
+		if th.Color.Accent.Default != blue || th.Color.Accent.Solid == blue {
+			t.Fatalf("%s: only the solid control fill should deepen", th.Name)
+		}
+		if th.C.Button.PrimaryText != white || th.C.PaneFocus.KbdTextFocused != white || th.C.Kbd.AccentText != white {
+			t.Fatalf("%s: system blue controls should carry white lettering", th.Name)
+		}
+		for _, fill := range []color.NRGBA{th.C.Button.PrimaryBg, th.C.Button.PrimaryBgHover, th.C.Button.PrimaryBgPressed} {
+			checkContrast(t, "system blue and white", white, fill, 4.5)
+		}
+	}
+}
+
+func TestThemeSemanticContrast(t *testing.T) {
+	for _, th := range []*Theme{Light(), Dark()} {
+		t.Run(th.Name, func(t *testing.T) {
+			p, k := th.C.Button, th.C.Kbd
+			for _, bg := range []color.NRGBA{p.PrimaryBg, p.PrimaryBgHover, p.PrimaryBgPressed} {
+				checkContrast(t, "base primary label", p.PrimaryText, bg, 4.5)
+				checkContrast(t, "base primary shortcut", k.AccentText, Composite(k.AccentBg, bg), 4.5)
+			}
+			if p.PrimaryText != white || p.DangerText != white {
+				t.Fatal("default primary and destructive buttons should both use white lettering")
+			}
+			for _, bg := range []color.NRGBA{p.DangerBg, p.DangerBgHover, p.DangerBgPressed} {
+				checkContrast(t, "danger label", p.DangerText, bg, 4.5)
+				checkContrast(t, "danger shortcut", k.DangerText, Composite(k.DangerBg, bg), 4.5)
+			}
+			b := th.C.Badge
+			for _, pair := range []struct {
+				name    string
+				ink, bg color.NRGBA
+			}{
+				{"success badge", b.OkText, b.OkBg}, {"warning badge", b.WarnText, b.WarnBg},
+				{"error badge", b.ErrText, b.ErrBg}, {"warning field message", th.Color.Warning.Text, th.C.Card.Bg},
+				{"field hint", th.C.Input.Placeholder, th.C.Input.Bg},
+			} {
+				checkContrast(t, pair.name, pair.ink, pair.bg, 4.5)
+			}
+			group := Composite(th.C.Settings.GroupBg, th.C.Card.Bg)
+			slate := RadixLight.Slate
+			if th.IsDark {
+				slate = RadixDark.Slate
+			}
+			if th.C.Input.Border != slate[6] || th.C.Input.BorderHover != slate[7] {
+				t.Fatal("regular fields should use the Radix control and hovered border steps")
+			}
+			high := WithSurfacePreferences(th, true, false)
+			for _, bg := range []color.NRGBA{th.C.Card.Bg, th.C.Input.Bg, group} {
+				checkContrast(t, "focus outline", th.Color.Focus.Ring, bg, 3)
+				checkContrast(t, "high-contrast field outline", high.C.Input.Border, bg, 3)
+			}
+			checkContrast(t, "directory icon", th.C.FileList.FolderIcon, th.Color.Surface.Zebra, 3)
+			checkContrast(t, "paused switch knob", th.C.Switch.Knob, th.C.Switch.Off, 3)
+		})
+	}
+}
+
+func TestHighContrastFloatingOutlines(t *testing.T) {
+	for _, base := range []*Theme{Light(), Dark()} {
+		high := WithSurfacePreferences(base, true, false)
+		for _, panel := range []struct {
+			fill              color.NRGBA
+			regular, enhanced Shadow
+		}{
+			{high.C.Menu.Bg, base.C.Menu.Shadow, high.C.Menu.Shadow},
+			{high.C.Popover.Bg, base.C.Popover.Shadow, high.C.Popover.Shadow},
+			{high.C.Modal.Bg, base.C.Modal.Shadow, high.C.Modal.Shadow},
+			{high.C.Dialog.Bg, base.C.Dialog.Shadow, high.C.Dialog.Shadow},
+		} {
+			rim := panel.enhanced[0]
+			if rim.Blur != 0 || rim.Spread < 1 || len(panel.enhanced) != len(panel.regular)+1 {
+				t.Fatalf("%s: floating panel is missing its high-contrast outline", base.Name)
+			}
+			checkContrast(t, "floating panel outline", rim.Color, panel.fill, 3)
+		}
+	}
+}
+
+func checkContrast(t *testing.T, name string, ink, bg color.NRGBA, minimum float64) {
+	t.Helper()
+	if got := Contrast(ink, bg); got < minimum {
+		t.Errorf("%s contrast of %v on %v = %.3f, want at least %.1f", name, ink, bg, got, minimum)
 	}
 }

@@ -45,7 +45,7 @@ var (
 	splashPrompt   = splashSVG("prompt")
 	splashCursor   = splashSVG("cursor")
 	splashInk      = ui.Hex("#111a2b")
-	splashBlue     = Color(theme.Palette.Blue.N500)
+	splashBlue     = Color(theme.Palette.Brand.Blue)
 )
 
 func splashSVG(name string) *ui.SVG {

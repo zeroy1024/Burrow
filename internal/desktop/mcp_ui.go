@@ -568,13 +568,10 @@ func (a *app) mcpKeysTab(c *ui.Context) {
 				for _, item := range pageItems {
 					keyItem := item
 					revoked := keyItem.State == "revoked"
-					row := uikit.ListRow(c, uikit.ListRowProps{
+					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 						Key: keyItem.ID, Label: keyItem.Name, Table: true, PaddingY: t.Space.N10,
 						Selected: a.mcp.selectedKeyID == keyItem.ID, Focused: true,
 					})
-					if revoked {
-						row.Opacity(t.Opacity.Disabled)
-					}
 					row.OnClick(func() {
 						a.mcp.selectedKeyID = keyItem.ID
 					})
@@ -615,7 +612,7 @@ func (a *app) mcpKeysTab(c *ui.Context) {
 					row.Children(func() {
 						uikit.TableCell(c, columns[0]).Children(func() {
 							uikit.Text(c, keyItem.Name, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
-							uikit.Text(c, keyItem.ID+" · "+keyItem.Prefix, uikit.TextProps{
+							rowText(c, keyItem.ID+" · "+keyItem.Prefix, uikit.TextProps{
 								Style: uikit.TextMono, Tone: uikit.ToneTertiary,
 							}).SingleLine().Ellipsis("…")
 						})
@@ -630,7 +627,7 @@ func (a *app) mcpKeysTab(c *ui.Context) {
 						})
 						uikit.TableCell(c, columns[2]).Children(func() {
 							uikit.Text(c, keyItem.GrantsSummary, uikit.TextProps{Style: uikit.TextSmall}).SingleLine().Ellipsis("…")
-							uikit.Text(c, keyItem.PolicyHint, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
+							rowText(c, keyItem.PolicyHint, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[3]).Children(func() {
 							upText := locales.MessageUploadNotAuthorized()
@@ -644,14 +641,14 @@ func (a *app) mcpKeysTab(c *ui.Context) {
 							if revoked {
 								upText, downText = "—", "—"
 							}
-							uikit.Text(c, upText, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
-							uikit.Text(c, downText, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
+							rowText(c, upText, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
+							rowText(c, downText, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[4]).Children(func() {
 							ui.Row(c).FillWidth().Gap(t.Space.N6).Children(func() {
 								ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N2).Children(func() {
 									uikit.Text(c, keyItem.LastUsed, uikit.TextProps{Style: uikit.TextFootnote}).SingleLine().Ellipsis("…")
-									uikit.Text(c, keyItem.CreatedAt, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
+									rowText(c, keyItem.CreatedAt, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 								})
 								if len(menuEntries) > 0 {
 									more := uikit.SiderMore(c, row, uikit.SiderMoreProps{
@@ -780,7 +777,7 @@ func (a *app) mcpPoliciesTab(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(t.Space.N4).Children(func() {
 				for _, item := range pageItems {
 					pol := item
-					row := uikit.ListRow(c, uikit.ListRowProps{
+					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 						Key: pol.ID, Label: pol.Name, Table: true, PaddingY: t.Space.N10,
 						Selected: a.mcp.selectedPolicyID == pol.ID, Focused: true,
 					})
@@ -826,7 +823,7 @@ func (a *app) mcpPoliciesTab(c *ui.Context) {
 					row.Children(func() {
 						uikit.TableCell(c, columns[0]).Children(func() {
 							uikit.Text(c, pol.Name, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
-							uikit.Text(c, fmt.Sprintf("%s · v%d", pol.Description, pol.Version), uikit.TextProps{
+							rowText(c, fmt.Sprintf("%s · v%d", pol.Description, pol.Version), uikit.TextProps{
 								Style: uikit.TextCaption, Tone: uikit.ToneTertiary,
 							}).SingleLine().Ellipsis("…")
 						})
@@ -839,7 +836,7 @@ func (a *app) mcpPoliciesTab(c *ui.Context) {
 						})
 						uikit.TableCell(c, columns[2]).Children(func() {
 							uikit.Text(c, pol.ConnSummary, uikit.TextProps{Style: uikit.TextFootnote}).SingleLine().Ellipsis("…")
-							uikit.Text(c, pol.ConnSub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
+							rowText(c, pol.ConnSub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[3]).Children(func() {
 							keyTitle, keySub := locales.MessageAllKeys(), locales.MessageIncludesKeysAddedLater()
@@ -848,11 +845,11 @@ func (a *app) mcpPoliciesTab(c *ui.Context) {
 								keySub = locales.McpSelectedKeysCount(len(pol.KeyNames))
 							}
 							uikit.Text(c, keyTitle, uikit.TextProps{Style: uikit.TextFootnote}).SingleLine().Ellipsis("…")
-							uikit.Text(c, keySub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
+							rowText(c, keySub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[4]).Children(func() {
 							uikit.Text(c, pol.RulePrimary, uikit.TextProps{Style: uikit.TextMono}).SingleLine().Ellipsis("…")
-							uikit.Text(c, pol.RuleSub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
+							rowText(c, pol.RuleSub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[5]).Children(func() {
 							ui.Row(c).FillWidth().Gap(t.Space.N6).Children(func() {
@@ -862,8 +859,9 @@ func (a *app) mcpPoliciesTab(c *ui.Context) {
 									} else {
 										uikit.StatusPill(c, uikit.StatusDisabled).AlignSelf(ui.Start)
 									}
-									tone := uikit.ToneTertiary
-									uikit.Text(c, pol.HitsSummary, uikit.TextProps{Style: uikit.TextCaption, Tone: tone}).SingleLine().Ellipsis("…")
+									rowText(c, pol.HitsSummary, uikit.TextProps{
+										Style: uikit.TextCaption, Tone: uikit.ToneTertiary,
+									}).SingleLine().Ellipsis("…")
 								})
 								more := uikit.SiderMore(c, row, uikit.SiderMoreProps{
 									Icon: moreIcon, Label: locales.ActionsForName(pol.Name),
@@ -948,7 +946,7 @@ func (a *app) mcpAuditTab(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(t.Space.N2).Children(func() {
 				for _, entry := range filtered {
 					item := entry
-					row := uikit.ListRow(c, uikit.ListRowProps{
+					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 						Key: item.ID, Label: item.KeyName + " " + item.ActionType, Table: true, PaddingY: t.Space.N8,
 						Selected: a.mcp.selectedAuditID == item.ID && a.mcp.auditDrawerOpen, Focused: true,
 					})
@@ -959,14 +957,14 @@ func (a *app) mcpAuditTab(c *ui.Context) {
 					row.Children(func() {
 						uikit.TableCell(c, columns[0]).Children(func() {
 							uikit.Text(c, item.Time, uikit.TextProps{Style: uikit.TextNumeric})
-							uikit.Text(c, item.Day, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
+							rowText(c, item.Day, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
 						})
 						uikit.TableCell(c, columns[1]).Children(func() {
 							uikit.Text(c, item.KeyName, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[2]).Children(func() {
 							uikit.Text(c, item.ConnName, uikit.TextProps{Style: uikit.TextSmall}).SingleLine().Ellipsis("…")
-							uikit.Text(c, item.ConnProtocol, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
+							rowText(c, item.ConnProtocol, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
 						})
 						uikit.TableCell(c, columns[3]).Children(func() {
 							ui.Row(c).FillWidth().Gap(t.Space.N4).Children(func() {
@@ -989,7 +987,7 @@ func (a *app) mcpAuditTab(c *ui.Context) {
 							uikit.StatusPill(c, item.Status)
 						})
 						uikit.TableCell(c, columns[6]).Children(func() {
-							uikit.Text(c, item.Duration, uikit.TextProps{Style: uikit.TextNumeric, Tone: uikit.ToneSecondary})
+							rowText(c, item.Duration, uikit.TextProps{Style: uikit.TextNumeric, Tone: uikit.ToneSecondary})
 						})
 					})
 				}

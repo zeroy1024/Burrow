@@ -41,69 +41,15 @@ type Spring struct {
 // Bezier is a cubic-bezier easing curve (x1, y1, x2, y2).
 type Bezier [4]float32
 
-// PaletteTokensGray groups tokens.
-type PaletteTokensGray struct {
-	N0   color.NRGBA
-	N25  color.NRGBA
-	N40  color.NRGBA
-	N50  color.NRGBA
-	N60  color.NRGBA
-	N75  color.NRGBA
-	N100 color.NRGBA
-	N110 color.NRGBA
-	N125 color.NRGBA
-	N150 color.NRGBA
-	N175 color.NRGBA
-	N190 color.NRGBA
-	N195 color.NRGBA
-	N198 color.NRGBA
-	N200 color.NRGBA
-	N225 color.NRGBA
-	N250 color.NRGBA
-	N300 color.NRGBA
-	N325 color.NRGBA
-	N350 color.NRGBA
-	N400 color.NRGBA
-	N450 color.NRGBA
-	N475 color.NRGBA
-	N500 color.NRGBA
-	N600 color.NRGBA
-	N650 color.NRGBA
-	N680 color.NRGBA
-	N700 color.NRGBA
-	N710 color.NRGBA
-	N730 color.NRGBA
-	N750 color.NRGBA
-	N800 color.NRGBA
-	N850 color.NRGBA
-	N900 color.NRGBA
+// PaletteTokensNeutral groups tokens.
+type PaletteTokensNeutral struct {
+	White color.NRGBA
+	Black color.NRGBA
 }
 
-// PaletteTokensBlue groups tokens.
-type PaletteTokensBlue struct {
-	N50  color.NRGBA
-	N75  color.NRGBA
-	N90  color.NRGBA
-	N100 color.NRGBA // 文件夹图标填充
-	N300 color.NRGBA
-	N500 color.NRGBA // 品牌蓝 / accent（logo 同色）
-	N600 color.NRGBA
-	N700 color.NRGBA
-}
-
-// PaletteTokensGreen groups tokens.
-type PaletteTokensGreen struct {
-	N50  color.NRGBA
-	N500 color.NRGBA
-	N700 color.NRGBA
-}
-
-// PaletteTokensAmber groups tokens.
-type PaletteTokensAmber struct {
-	N50  color.NRGBA
-	N500 color.NRGBA
-	N600 color.NRGBA
-	N700 color.NRGBA
+// PaletteTokensBrand groups tokens.
+type PaletteTokensBrand struct {
+	Blue color.NRGBA
 }
 
 // PaletteTokensTraffic groups tokens.
@@ -128,6 +74,7 @@ type PaletteTokensBlack struct {
 	A15  color.NRGBA
 	A16  color.NRGBA
 	A18  color.NRGBA
+	A20  color.NRGBA
 }
 
 // PaletteTokensWhite groups tokens.
@@ -139,84 +86,6 @@ type PaletteTokensWhite struct {
 	A85 color.NRGBA
 	A90 color.NRGBA
 	A75 color.NRGBA // 设计指定的既有白色透明度 [derived]
-}
-
-// PaletteTokensBlueA groups tokens.
-type PaletteTokensBlueA struct {
-	A035 color.NRGBA
-	A06  color.NRGBA
-	A08  color.NRGBA
-	A10  color.NRGBA
-	A13  color.NRGBA
-	A15  color.NRGBA
-	A16  color.NRGBA
-	A18  color.NRGBA
-	A28  color.NRGBA
-	A35  color.NRGBA
-	A50  color.NRGBA
-	A24  color.NRGBA
-}
-
-// PaletteTokensGreenA groups tokens.
-type PaletteTokensGreenA struct {
-	A14 color.NRGBA
-	A15 color.NRGBA
-}
-
-// PaletteTokensAmberA groups tokens.
-type PaletteTokensAmberA struct {
-	A14 color.NRGBA
-	A18 color.NRGBA
-}
-
-// PaletteTokensInk groups tokens.
-type PaletteTokensInk struct {
-	A92 color.NRGBA // tooltip 底
-}
-
-// PaletteTokensGraphite groups tokens.
-type PaletteTokensGraphite struct {
-	N950 color.NRGBA // 深色主题 [derived]
-	N900 color.NRGBA // 深色主题 [derived]
-	N850 color.NRGBA // 深色主题 [derived]
-	N800 color.NRGBA // 深色主题 [derived]
-	N775 color.NRGBA // 深色主题 [derived]
-	N750 color.NRGBA // 深色主题 [derived]
-	N700 color.NRGBA // 深色主题 [derived]
-	N680 color.NRGBA // 深色主题 [derived]
-	N650 color.NRGBA // 深色主题 [derived]
-	N620 color.NRGBA // 深色主题 [derived]
-	N600 color.NRGBA // 深色主题 [derived]
-	N550 color.NRGBA // 深色主题 [derived]
-	N545 color.NRGBA // 深色主题 [derived]
-	N500 color.NRGBA // 深色主题 [derived]
-	N400 color.NRGBA // 深色主题 [derived]
-	N300 color.NRGBA // 深色主题 [derived]
-	N250 color.NRGBA // 深色主题 [derived]
-	N200 color.NRGBA // 深色主题 [derived]
-	N190 color.NRGBA // 深色主题 [derived]
-	N175 color.NRGBA // 深色主题 [derived]
-	N150 color.NRGBA // 深色主题 [derived]
-	N100 color.NRGBA // 深色主题 [derived]
-	N50  color.NRGBA // 深色主题 [derived]
-}
-
-// PaletteTokensDarkTint groups tokens.
-type PaletteTokensDarkTint struct {
-	Blue300           color.NRGBA // 深色主题 [derived]
-	Blue200           color.NRGBA // 深色主题 [derived]
-	BlueSubtle        color.NRGBA // 深色主题 [derived]
-	BlueSelection     color.NRGBA // 深色主题 [derived]
-	BlueSelectionText color.NRGBA // 深色主题 [derived]
-	Green400          color.NRGBA // 深色主题 [derived]
-	Green300          color.NRGBA // 深色主题 [derived]
-	GreenSubtle       color.NRGBA // 深色主题 [derived]
-	Amber400          color.NRGBA // 深色主题 [derived]
-	Amber300          color.NRGBA // 深色主题 [derived]
-	AmberSubtle       color.NRGBA // 深色主题 [derived]
-	Red400            color.NRGBA // 深色 danger [derived]
-	Red300            color.NRGBA // 深色 danger 文字 [derived]
-	RedSubtle         color.NRGBA // 深色 danger 浅底 [derived]
 }
 
 // PaletteTokensWhiteA groups tokens.
@@ -240,9 +109,28 @@ type PaletteTokensBlackA struct {
 	A50 color.NRGBA // 深色主题 [derived]
 }
 
-// PaletteTokensInkDark groups tokens.
-type PaletteTokensInkDark struct {
-	A95 color.NRGBA // 深色 tooltip 底 [derived]
+// PaletteTokensBlueOverlay groups tokens.
+type PaletteTokensBlueOverlay struct {
+	A035 color.NRGBA
+	A06  color.NRGBA
+	A08  color.NRGBA
+	A10  color.NRGBA
+	A13  color.NRGBA
+	A15  color.NRGBA
+	A16  color.NRGBA
+	A18  color.NRGBA
+	A24  color.NRGBA
+	A28  color.NRGBA
+	A35  color.NRGBA
+	A50  color.NRGBA
+}
+
+// PaletteTokensMaterial groups tokens.
+type PaletteTokensMaterial struct {
+	TooltipLight   color.NRGBA
+	TooltipDark    color.NRGBA
+	ScrollbarLight color.NRGBA
+	ScrollbarDark  color.NRGBA
 }
 
 // PaletteTokensSpace groups tokens.
@@ -450,45 +338,23 @@ type PaletteTokensEasing struct {
 	InOut    Bezier
 }
 
-// PaletteTokensRed groups tokens.
-type PaletteTokensRed struct {
-	N50  color.NRGBA // Apple systemRed 浅底 [derived]
-	N500 color.NRGBA // Apple systemRed [derived]
-	N700 color.NRGBA // Apple systemRed 文字 [derived]
-}
-
 // PaletteTokensShadow groups tokens.
 type PaletteTokensShadow struct {
 	Popover     Shadow // 传输浮层
 	PopoverDark Shadow // 深色传输浮层 [derived]
 }
 
-// PaletteTokensAccentChoice groups tokens.
-type PaletteTokensAccentChoice struct {
-	Purple color.NRGBA
-	Pink   color.NRGBA
-	Orange color.NRGBA
-	Yellow color.NRGBA
-}
-
 // PaletteTokens 原始色板与刻度（primitives）。主题不应直接修改。
 type PaletteTokens struct {
-	Gray          PaletteTokensGray
-	Blue          PaletteTokensBlue
-	Green         PaletteTokensGreen
-	Amber         PaletteTokensAmber
+	Neutral       PaletteTokensNeutral
+	Brand         PaletteTokensBrand
 	Traffic       PaletteTokensTraffic
 	Black         PaletteTokensBlack
 	White         PaletteTokensWhite
-	BlueA         PaletteTokensBlueA
-	GreenA        PaletteTokensGreenA
-	AmberA        PaletteTokensAmberA
-	Ink           PaletteTokensInk
-	Graphite      PaletteTokensGraphite
-	DarkTint      PaletteTokensDarkTint
 	WhiteA        PaletteTokensWhiteA
 	BlackA        PaletteTokensBlackA
-	InkDark       PaletteTokensInkDark
+	BlueOverlay   PaletteTokensBlueOverlay
+	Material      PaletteTokensMaterial
 	Space         PaletteTokensSpace
 	Radius        PaletteTokensRadius
 	Size          PaletteTokensSize
@@ -503,9 +369,7 @@ type PaletteTokens struct {
 	Speed         PaletteTokensSpeed
 	Spring        PaletteTokensSpring
 	Easing        PaletteTokensEasing
-	Red           PaletteTokensRed
 	Shadow        PaletteTokensShadow
-	AccentChoice  PaletteTokensAccentChoice
 }
 
 // ColorsBg groups tokens.
@@ -518,7 +382,8 @@ type ColorsSurface struct {
 	Card            color.NRGBA // 内容卡片 / sider / FTP 面板
 	Terminal        color.NRGBA // 终端卡片容器底色（仅容器，不含终端文字配色）
 	Raised          color.NRGBA // 浮起层：菜单、拖动卡片及预览
-	Sunken          color.NRGBA // 搜索框、输入框和下拉框底色
+	Sunken          color.NRGBA // 搜索框和内嵌面板底色
+	Input           color.NRGBA // 表单输入与选择控件底色
 	Field           color.NRGBA // 面包屑路径框
 	Zebra           color.NRGBA // 列表斑马纹
 	SettingsGroup   color.NRGBA // 设置分组底色
@@ -555,6 +420,7 @@ type ColorsBorder struct {
 	Control         color.NRGBA // 按钮描边、状态栏竖分隔
 	Field           color.NRGBA // 输入框和下拉框描边
 	FieldHover      color.NRGBA // 输入框和下拉框悬停描边
+	SettingsRow     color.NRGBA // 设置分组内分隔线
 	Check           color.NRGBA // 未选中选框描边
 	Keycap          color.NRGBA // kbd 描边
 	SeparatorWindow color.NRGBA // 标题栏按钮组分隔线
@@ -591,23 +457,31 @@ type ColorsIcon struct {
 	FolderFill color.NRGBA
 }
 
+// ColorsFocus groups tokens.
+type ColorsFocus struct {
+	Ring color.NRGBA // 键盘和窗格焦点描边
+}
+
 // ColorsAccent groups tokens.
 type ColorsAccent struct {
-	Default color.NRGBA // 主强调色 #0a84ff
-	Subtle  color.NRGBA // 浅蓝底（上传、运行中、提示）
-	Tint035 color.NRGBA // 落位区底
-	Tint06  color.NRGBA // 可落位占位底
-	Tint08  color.NRGBA // 分组拖入高亮
-	Tint10  color.NRGBA // 新输出徽章 / 闪光
-	Tint13  color.NRGBA // 自动滚动区渐变
-	Tint15  color.NRGBA // 进度条轨道（自动展开）
-	Tint16  color.NRGBA // 焦点光晕
-	Tint18  color.NRGBA // 闪光内描边
-	Tint28  color.NRGBA // 占位内描边
-	Tint35  color.NRGBA // 标注描边
-	Tint50  color.NRGBA // 自动滚动区边线
-	Hover   color.NRGBA
-	Pressed color.NRGBA
+	Default     color.NRGBA // Radix Blue 第 9 阶，强调色原色
+	Solid       color.NRGBA // 控件实心强调底色
+	Hover       color.NRGBA
+	Pressed     color.NRGBA
+	Indicator   color.NRGBA // 强调色图标及控件标记
+	OnIndicator color.NRGBA
+	Subtle      color.NRGBA // 浅蓝底（上传、运行中、提示）
+	Tint035     color.NRGBA // 落位区底
+	Tint06      color.NRGBA // 可落位占位底
+	Tint08      color.NRGBA // 分组拖入高亮
+	Tint10      color.NRGBA // 新输出徽章 / 闪光
+	Tint13      color.NRGBA // 自动滚动区渐变
+	Tint15      color.NRGBA // 进度条轨道（自动展开）
+	Tint16      color.NRGBA // 焦点光晕
+	Tint18      color.NRGBA // 闪光内描边
+	Tint28      color.NRGBA // 占位内描边
+	Tint35      color.NRGBA // 标注描边
+	Tint50      color.NRGBA // 自动滚动区边线
 }
 
 // ColorsSuccess groups tokens.
@@ -675,12 +549,15 @@ type ColorsGlass struct {
 
 // ColorsDanger groups tokens.
 type ColorsDanger struct {
-	Default color.NRGBA // 失败圆点、失败图标
-	Text    color.NRGBA // 失败文字
-	Subtle  color.NRGBA // 失败图标底、失败徽章底
-	Tint14  color.NRGBA // 错误输入框外光晕
-	Hover   color.NRGBA
-	Pressed color.NRGBA
+	Default    color.NRGBA // 失败圆点、失败图标
+	Text       color.NRGBA // 失败文字
+	OnTitleTab color.NRGBA // 标题栏选中标签的错误文字
+	Subtle     color.NRGBA // 失败图标底、失败徽章底
+	Solid      color.NRGBA
+	Hover      color.NRGBA
+	Pressed    color.NRGBA
+	OnSolid    color.NRGBA
+	Tint14     color.NRGBA // 错误输入框外光晕
 }
 
 // ColorsProtocol groups tokens.
@@ -708,11 +585,17 @@ type ColorsAccentChoices struct {
 	Graphite color.NRGBA
 }
 
+// ColorsSwitch groups tokens.
+type ColorsSwitch struct {
+	KnobOff color.NRGBA
+}
+
 // ColorsKeycap groups tokens.
 type ColorsKeycap struct {
 	InkBg    color.NRGBA
 	InkText  color.NRGBA
 	AccentBg color.NRGBA
+	DangerBg color.NRGBA
 }
 
 // ColorsToast groups tokens.
@@ -731,6 +614,7 @@ type Colors struct {
 	Border        ColorsBorder
 	Text          ColorsText
 	Icon          ColorsIcon
+	Focus         ColorsFocus
 	Accent        ColorsAccent
 	Success       ColorsSuccess
 	Warning       ColorsWarning
@@ -744,6 +628,7 @@ type Colors struct {
 	Overlay       ColorsOverlay
 	AccentChoices ColorsAccentChoices
 	Scrim         color.NRGBA // 会话弹窗遮罩，覆盖标题栏
+	Switch        ColorsSwitch
 	Keycap        ColorsKeycap
 	Toast         ColorsToast
 }
@@ -1078,19 +963,21 @@ type Shadows struct {
 
 // GlassFade groups tokens.
 type GlassFade struct {
-	Blur1       float32
-	Blur2       float32
-	Blur3       float32
-	Mask1Solid  float32 // 层 1 实心到 45%，100% 透明
-	Mask1End    float32
-	Mask2Solid  float32
-	Mask2End    float32
-	Mask3Solid  float32
-	Mask3End    float32
-	TintStart   float32 // 着色渐变起点 alpha（取所在卡片底色）
-	TintMid     float32
-	TintMidStop float32
-	TintEnd     float32
+	Blur1           float32
+	Blur2           float32
+	Blur3           float32
+	Mask1Solid      float32 // 层 1 实心到 45%，100% 透明
+	Mask1End        float32
+	Mask2Solid      float32
+	Mask2End        float32
+	Mask3Solid      float32
+	Mask3End        float32
+	TintStart       float32 // 着色渐变起点 alpha（取所在卡片底色）
+	TintMid         float32
+	TintMidStop     float32
+	TintEnd         float32
+	TextBandOpacity float32 // 终端栏文字衬底不透明度
+	TextBandExtent  float32 // 终端栏稳定衬底的高度占比
 }
 
 // GlassFloat groups tokens.
@@ -1118,11 +1005,9 @@ type Glass struct {
 type Opacities struct {
 	WindowTint                float32 // macOS 原生窗口材质上的统一底色着色强度 [derived]
 	TitlebarTint              float32 // 其他平台原生标题栏材质上的窗口底色着色强度 [derived]
-	PaneUnfocusedContent      float32
-	PaneUnfocusedSaturate     float32
-	PaneUnfocusedStatus       float32
-	PaneHoverContent          float32
-	PaneHoverSaturate         float32
+	AgentRingUnfocused        float32
+	AgentRingHover            float32
+	InactivePaneTint          float32 // 非活动终端卡面的最大着色强度
 	DragSource                float32 // 拖走后源行（折叠时）
 	LiftStackBack             float32
 	Hidden                    float32
@@ -1162,6 +1047,7 @@ type MotionDuration struct {
 	LiveBeat          time.Duration // 实时状态点每次采样的跳动
 	AgentRing         time.Duration // AI 会话描边渐变旋转一周
 	FrameInterval     time.Duration
+	Zoom              time.Duration
 	PaneEnter         time.Duration
 	PaneClose         time.Duration
 	DividerFade       time.Duration
@@ -1184,6 +1070,7 @@ type MotionDuration struct {
 // MotionEasing groups tokens.
 type MotionEasing struct {
 	Out    Bezier
+	Pane   Bezier
 	Search Bezier
 	In     Bezier
 }
@@ -1193,6 +1080,7 @@ type MotionSpring struct {
 	Displace Spring // 让位（≈ Snappy, 220ms）
 	Drop     Spring // 落位
 	Smooth   Spring // 取消 / 平滑（ui.Smooth）
+	Zoom     Spring
 	Content  Spring // 数字内容变化
 }
 
@@ -1265,7 +1153,7 @@ type TabTokens struct {
 	PaddingRight      float32       // ← space.8
 	Gap               float32       // ← space.7
 	FontSize          float32       // ← font.size.body
-	Text              color.NRGBA   // ← color.text.muted
+	Text              color.NRGBA   // ← color.text.secondary
 	TextSelected      color.NRGBA   // ← color.text.primary
 	WeightSelected    int           // ← font.weight.medium
 	BgSelected        color.NRGBA   // ← color.glass.titleTab
@@ -1288,8 +1176,8 @@ type TabTokens struct {
 	SpinnerSize       float32       // ← size.tabSpinner
 	SpinnerStroke     float32       // ← size.iconStroke
 	SpinnerPeriod     time.Duration // ← motion.duration.spin
-	TextDisconnected  color.NRGBA   // ← color.text.tertiary
-	TextErrorSelected color.NRGBA   // ← color.danger.text
+	TextDisconnected  color.NRGBA   // ← color.text.secondary
+	TextErrorSelected color.NRGBA   // ← color.danger.onTitleTab
 	StateTransition   time.Duration // ← motion.duration.focus
 }
 
@@ -1301,7 +1189,7 @@ type TitleActionTokens struct {
 	IconSize         float32     // ← size.iconMd
 	BgOn             color.NRGBA // ← color.state.onWindow
 	IconOn           color.NRGBA // ← color.text.primary
-	BgPrimary        color.NRGBA // ← color.accent.default
+	BgPrimary        color.NRGBA // ← color.accent.solid
 	IconPrimary      color.NRGBA // ← color.text.onAccent
 	Separator        color.NRGBA // ← color.border.separatorWindow
 	SeparatorHeight  float32     // ← size.separatorTall
@@ -1383,10 +1271,10 @@ type GroupHeaderTokens struct {
 	Count         color.NRGBA   // ← color.text.quaternary
 	CountSize     float32       // ← font.size.caption
 	DropBg        color.NRGBA   // ← color.accent.tint08
-	DropText      color.NRGBA   // ← color.text.accent
-	DropCount     color.NRGBA   // ← color.accent.default
+	DropText      color.NRGBA   // ← color.text.accentStrong
+	DropCount     color.NRGBA   // ← color.accent.indicator
 	ExpandTrack   color.NRGBA   // ← color.accent.tint15
-	ExpandFill    color.NRGBA   // ← color.accent.default
+	ExpandFill    color.NRGBA   // ← color.accent.indicator
 	ExpandHeight  float32       // ← size.progressThin
 	ExpandDelay   time.Duration // ← motion.duration.autoExpand
 	Transition    time.Duration // ← motion.duration.focus
@@ -1486,31 +1374,27 @@ type PaneTokens struct {
 
 // PaneFocusTokens groups tokens.
 type PaneFocusTokens struct {
-	RingFocused              Shadow        // ← shadow.focusRing
-	RingHover                Shadow        // ← shadow.hoverRing
-	NameFocused              color.NRGBA   // ← color.text.primary
-	NameWeightFocused        int           // ← font.weight.semibold
-	NameUnfocused            color.NRGBA   // ← color.text.muted
-	NameWeightUnfocused      int           // ← font.weight.medium
-	HostUnfocused            color.NRGBA   // ← color.text.disabled
-	ContentOpacityUnfocused  float32       // ← opacity.paneUnfocusedContent
-	ContentSaturateUnfocused float32       // ← opacity.paneUnfocusedSaturate
-	StatusOpacityUnfocused   float32       // ← opacity.paneUnfocusedStatus
-	ContentOpacityHover      float32       // ← opacity.paneHoverContent
-	ContentSaturateHover     float32       // ← opacity.paneHoverSaturate
-	ButtonsOpacityUnfocused  float32       // ← opacity.hidden
-	CursorRingUnfocused      color.NRGBA   // ← color.text.secondary
-	Transition               time.Duration // ← motion.duration.focus
-	KbdSize                  float32       // ← font.size.caption2
-	KbdWeight                int           // ← font.weight.medium
-	KbdRadius                float32       // ← radius.chip
-	KbdPaddingX              float32       // ← space.5
-	KbdPaddingY              float32       // ← space.3
-	KbdBg                    color.NRGBA   // ← color.fill.quiet
-	KbdText                  color.NRGBA   // ← color.text.secondary
-	KbdBgFocused             color.NRGBA   // ← color.accent.default
-	KbdTextFocused           color.NRGBA   // ← color.text.onAccent
-	KbdLineHeight            float32       // ← font.lineHeight.keycap
+	RingFocused             Shadow        // ← shadow.focusRing
+	RingHover               Shadow        // ← shadow.hoverRing
+	InactiveTint            float32       // ← opacity.inactivePaneTint
+	NameFocused             color.NRGBA   // ← color.text.primary
+	NameWeightFocused       int           // ← font.weight.semibold
+	NameUnfocused           color.NRGBA   // ← color.text.muted
+	NameWeightUnfocused     int           // ← font.weight.medium
+	HostUnfocused           color.NRGBA   // ← color.text.disabled
+	ButtonsOpacityUnfocused float32       // ← opacity.hidden
+	CursorRingUnfocused     color.NRGBA   // ← color.text.secondary
+	Transition              time.Duration // ← motion.duration.focus
+	KbdSize                 float32       // ← font.size.caption2
+	KbdWeight               int           // ← font.weight.medium
+	KbdRadius               float32       // ← radius.chip
+	KbdPaddingX             float32       // ← space.5
+	KbdPaddingY             float32       // ← space.3
+	KbdBg                   color.NRGBA   // ← color.fill.quiet
+	KbdText                 color.NRGBA   // ← color.text.secondary
+	KbdBgFocused            color.NRGBA   // ← color.accent.solid
+	KbdTextFocused          color.NRGBA   // ← color.text.onAccent
+	KbdLineHeight           float32       // ← font.lineHeight.keycap
 }
 
 // ActivityBadgeTokens groups tokens.
@@ -1524,7 +1408,7 @@ type ActivityBadgeTokens struct {
 	DotSize      float32     // ← size.dotSm
 	OutputText   color.NRGBA // ← color.text.accent
 	OutputBg     color.NRGBA // ← color.accent.tint10
-	OutputDot    color.NRGBA // ← color.accent.default
+	OutputDot    color.NRGBA // ← color.accent.indicator
 	BellText     color.NRGBA // ← color.warning.text
 	BellBg       color.NRGBA // ← color.warning.tint14
 	BellIconSize float32     // ← size.bellIcon
@@ -1532,22 +1416,24 @@ type ActivityBadgeTokens struct {
 
 // FadeBarTokens groups tokens.
 type FadeBarTokens struct {
-	Tint        color.NRGBA // ← color.surface.terminal
-	Extent      float32     // ← size.fadeExtent
-	ExtentPane  float32     // ← size.fadeExtentPane
-	Blur1       float32     // ← glass.fade.blur1
-	Blur2       float32     // ← glass.fade.blur2
-	Blur3       float32     // ← glass.fade.blur3
-	Mask1Solid  float32     // ← glass.fade.mask1Solid
-	Mask1End    float32     // ← glass.fade.mask1End
-	Mask2Solid  float32     // ← glass.fade.mask2Solid
-	Mask2End    float32     // ← glass.fade.mask2End
-	Mask3Solid  float32     // ← glass.fade.mask3Solid
-	Mask3End    float32     // ← glass.fade.mask3End
-	TintStart   float32     // ← glass.fade.tintStart
-	TintMid     float32     // ← glass.fade.tintMid
-	TintMidStop float32     // ← glass.fade.tintMidStop
-	TintEnd     float32     // ← glass.fade.tintEnd
+	Tint            color.NRGBA // ← color.surface.terminal
+	Extent          float32     // ← size.fadeExtent
+	ExtentPane      float32     // ← size.fadeExtentPane
+	TextBandOpacity float32     // ← glass.fade.textBandOpacity
+	TextBandExtent  float32     // ← glass.fade.textBandExtent
+	Blur1           float32     // ← glass.fade.blur1
+	Blur2           float32     // ← glass.fade.blur2
+	Blur3           float32     // ← glass.fade.blur3
+	Mask1Solid      float32     // ← glass.fade.mask1Solid
+	Mask1End        float32     // ← glass.fade.mask1End
+	Mask2Solid      float32     // ← glass.fade.mask2Solid
+	Mask2End        float32     // ← glass.fade.mask2End
+	Mask3Solid      float32     // ← glass.fade.mask3Solid
+	Mask3End        float32     // ← glass.fade.mask3End
+	TintStart       float32     // ← glass.fade.tintStart
+	TintMid         float32     // ← glass.fade.tintMid
+	TintMidStop     float32     // ← glass.fade.tintMidStop
+	TintEnd         float32     // ← glass.fade.tintEnd
 }
 
 // StatusBarTokens groups tokens.
@@ -1585,7 +1471,7 @@ type BadgeTokens struct {
 	OkDot            color.NRGBA // ← color.success.default
 	OkBgOnGlass      color.NRGBA // ← color.success.onGlass
 	RunBg            color.NRGBA // ← color.accent.subtle
-	RunText          color.NRGBA // ← color.text.accent
+	RunText          color.NRGBA // ← color.text.accentStrong
 	HeightSm         float32     // ← size.badgeSmall
 	HeightMd         float32     // ← size.badgeMedium
 	WarnBg           color.NRGBA // ← color.warning.subtle
@@ -1594,7 +1480,7 @@ type BadgeTokens struct {
 	ErrBg            color.NRGBA // ← color.danger.subtle
 	ErrText          color.NRGBA // ← color.danger.text
 	ErrDot           color.NRGBA // ← color.danger.default
-	RunDot           color.NRGBA // ← color.accent.default
+	RunDot           color.NRGBA // ← color.accent.indicator
 	NeutralDot       color.NRGBA // ← color.status.offline
 	MutedBg          color.NRGBA // ← color.surface.field
 	MutedText        color.NRGBA // ← color.text.tertiary
@@ -1610,7 +1496,7 @@ type ButtonTokens struct {
 	Text               color.NRGBA   // ← color.text.strong
 	Border             color.NRGBA   // ← color.border.control
 	BorderWidth        float32       // ← size.divider
-	PrimaryBg          color.NRGBA   // ← color.accent.default
+	PrimaryBg          color.NRGBA   // ← color.accent.solid
 	PrimaryText        color.NRGBA   // ← color.text.onAccent
 	BgHover            color.NRGBA   // ← color.state.hover
 	BgPressed          color.NRGBA   // ← color.state.pressed
@@ -1625,10 +1511,10 @@ type ButtonTokens struct {
 	PlainBgHover       color.NRGBA   // ← color.state.hover
 	PrimaryBgHover     color.NRGBA   // ← color.accent.hover
 	PrimaryBgPressed   color.NRGBA   // ← color.accent.pressed
-	DangerBg           color.NRGBA   // ← color.danger.default
+	DangerBg           color.NRGBA   // ← color.danger.solid
 	DangerBgHover      color.NRGBA   // ← color.danger.hover
 	DangerBgPressed    color.NRGBA   // ← color.danger.pressed
-	DangerText         color.NRGBA   // ← color.text.onAccent
+	DangerText         color.NRGBA   // ← color.danger.onSolid
 	DangerPlainText    color.NRGBA   // ← color.danger.text
 	DangerPlainBgHover color.NRGBA   // ← color.danger.subtle
 	KbdGap             float32       // ← space.6
@@ -1665,7 +1551,7 @@ type FloatButtonTokens struct {
 	Bg          color.NRGBA // ← color.surface.card
 	Shadow      Shadow      // ← shadow.floatButton
 	Icon        color.NRGBA // ← color.text.strong
-	PrimaryBg   color.NRGBA // ← color.accent.default
+	PrimaryBg   color.NRGBA // ← color.accent.solid
 	PrimaryIcon color.NRGBA // ← color.text.onAccent
 }
 
@@ -1813,14 +1699,14 @@ type DropIndicatorTokens struct {
 	PlaceholderShadow       Shadow        // ← shadow.placeholder
 	PlaceholderAccentBg     color.NRGBA   // ← color.accent.tint06
 	PlaceholderAccentShadow Shadow        // ← shadow.placeholderAccent
-	LineColor               color.NRGBA   // ← color.accent.default
+	LineColor               color.NRGBA   // ← color.accent.indicator
 	LineHeight              float32       // ← size.dropLine
-	ZoneBorder              color.NRGBA   // ← color.accent.default
+	ZoneBorder              color.NRGBA   // ← color.accent.indicator
 	ZoneBorderWidth         float32       // ← size.focusRing
 	ZoneBg                  color.NRGBA   // ← color.accent.tint035
 	ZoneRadius              float32       // ← radius.dropZone
 	HintBg                  color.NRGBA   // ← color.accent.subtle
-	HintText                color.NRGBA   // ← color.text.accent
+	HintText                color.NRGBA   // ← color.text.accentStrong
 	FlashBg                 color.NRGBA   // ← color.accent.tint10
 	FlashShadow             Shadow        // ← shadow.flash
 	FlashDuration           time.Duration // ← motion.duration.flash
@@ -1840,7 +1726,7 @@ type DragGhostTokens struct {
 	PaddingRight float32     // ← space.12
 	PaddingY     float32     // ← space.7
 	FontSize     float32     // ← font.size.body
-	CountBg      color.NRGBA // ← color.accent.default
+	CountBg      color.NRGBA // ← color.accent.solid
 	CountText    color.NRGBA // ← color.text.onAccent
 	CountSize    float32     // ← font.size.caption2
 	Width        float32     // ← size.dragPreviewWidth
@@ -1893,12 +1779,14 @@ type DesktopTokens struct {
 	PaneCloseScale       float32       // ← opacity.paneCloseScale
 	DropEdgeRatio        float32       // ← opacity.dropEdgeRatio
 	FrameInterval        time.Duration // ← motion.duration.frameInterval
-	ZoomDuration         time.Duration // ← motion.spring.smooth.duration
+	ZoomDuration         time.Duration // ← motion.duration.zoom
 	PaneEnterDuration    time.Duration // ← motion.duration.paneEnter
 	PaneCloseDuration    time.Duration // ← motion.duration.paneClose
 	DividerFadeDuration  time.Duration // ← motion.duration.dividerFade
 	SidebarDuration      time.Duration // ← motion.duration.sidebar
 	InstantDuration      time.Duration // ← motion.duration.instantNonzero
+	ZoomSpring           Spring        // ← motion.spring.zoom
+	MotionEasing         Bezier        // ← motion.easing.pane
 	DividerHandleColor   color.NRGBA   // ← color.status.dividerHandle
 	DividerHandleRadius  float32       // ← size.focusRing
 	TrafficLightX        float32       // ← space.12
@@ -2001,7 +1889,7 @@ type PaneToggleTokens struct {
 // FilePaneFocusTokens groups tokens.
 type FilePaneFocusTokens struct {
 	LabelBgActive       color.NRGBA   // ← color.accent.subtle
-	LabelTextActive     color.NRGBA   // ← color.text.accent
+	LabelTextActive     color.NRGBA   // ← color.text.accentStrong
 	LabelWeightActive   int           // ← font.weight.semibold
 	LabelTextInactive   color.NRGBA   // ← color.text.muted
 	LabelWeightInactive int           // ← font.weight.medium
@@ -2012,7 +1900,7 @@ type FilePaneFocusTokens struct {
 	SelBgInactive       color.NRGBA   // ← color.state.rowSelected
 	SelTextInactive     color.NRGBA   // ← color.text.primary
 	Transition          time.Duration // ← motion.duration.focus
-	BorderFocused       color.NRGBA   // ← color.accent.default
+	BorderFocused       color.NRGBA   // ← color.focus.ring
 	BorderWidthFocused  float32       // ← size.focusRing
 }
 
@@ -2028,7 +1916,7 @@ type FTPSplitTokens struct {
 	GripW             float32       // ← space.4
 	GripH             float32       // ← size.splitGripHeight
 	Grip              color.NRGBA   // ← color.text.placeholder
-	GripActive        color.NRGBA   // ← color.accent.default
+	GripActive        color.NRGBA   // ← color.accent.indicator
 }
 
 // TransferCapsuleTokens groups tokens.
@@ -2038,13 +1926,13 @@ type TransferCapsuleTokens struct {
 	Bg            color.NRGBA   // ← color.fill.quiet
 	BgHover       color.NRGBA   // ← color.fill.quietHover
 	BgOpen        color.NRGBA   // ← color.accent.subtle
-	TextOpen      color.NRGBA   // ← color.text.accent
+	TextOpen      color.NRGBA   // ← color.text.accentStrong
 	Text          color.NRGBA   // ← color.text.muted
-	Arrow         color.NRGBA   // ← color.accent.default
+	Arrow         color.NRGBA   // ← color.accent.indicator
 	BarWidth      float32       // ← size.capsuleBarWidth
 	BarHeight     float32       // ← size.capsuleBarHeight
 	BarTrack      color.NRGBA   // ← color.accent.tint15
-	BarFill       color.NRGBA   // ← color.accent.default
+	BarFill       color.NRGBA   // ← color.accent.indicator
 	DoneArrow     color.NRGBA   // ← color.success.default
 	DoneFill      color.NRGBA   // ← color.success.default
 	Error         color.NRGBA   // ← color.danger.text
@@ -2099,7 +1987,7 @@ type TransferDockTokens struct {
 // TransferRowTokens groups tokens.
 type TransferRowTokens struct {
 	UpBg               color.NRGBA   // ← color.accent.subtle
-	UpIcon             color.NRGBA   // ← color.accent.default
+	UpIcon             color.NRGBA   // ← color.accent.indicator
 	DownBg             color.NRGBA   // ← color.surface.control
 	DownIcon           color.NRGBA   // ← color.text.muted
 	DoneBg             color.NRGBA   // ← color.success.subtle
@@ -2109,8 +1997,8 @@ type TransferRowTokens struct {
 	SpeedText          color.NRGBA   // ← color.text.accent
 	ErrorText          color.NRGBA   // ← color.danger.text
 	RunBg              color.NRGBA   // ← color.accent.subtle
-	RunText            color.NRGBA   // ← color.text.accent
-	RunDot             color.NRGBA   // ← color.accent.default
+	RunText            color.NRGBA   // ← color.text.accentStrong
+	RunDot             color.NRGBA   // ← color.accent.indicator
 	PausedBg           color.NRGBA   // ← color.surface.control
 	PausedText         color.NRGBA   // ← color.text.muted
 	PausedDot          color.NRGBA   // ← color.status.paused
@@ -2160,18 +2048,18 @@ type InputTokens struct {
 	Height         float32       // ← size.control
 	PaddingX       float32       // ← space.9
 	Radius         float32       // ← radius.control
-	Bg             color.NRGBA   // ← color.surface.sunken
+	Bg             color.NRGBA   // ← color.surface.input
 	Text           color.NRGBA   // ← color.text.primary
 	FontSize       float32       // ← font.size.body
 	Border         color.NRGBA   // ← color.border.field
 	BorderHover    color.NRGBA   // ← color.border.fieldHover
-	BorderFocus    color.NRGBA   // ← color.accent.default
+	BorderFocus    color.NRGBA   // ← color.focus.ring
 	BorderWidth    float32       // ← size.divider
 	Transition     time.Duration // ← motion.duration.focus
 	Gap            float32       // ← space.7
 	FocusShadow    Shadow        // ← shadow.inputFocus
 	ErrorShadow    Shadow        // ← shadow.inputError
-	Placeholder    color.NRGBA   // ← color.text.placeholder
+	Placeholder    color.NRGBA   // ← color.text.secondary
 	Icon           color.NRGBA   // ← color.text.tertiary
 	MonoFont       []string      // ← font.family.mono
 	MonoSize       float32       // ← size.inputMonoSize
@@ -2179,7 +2067,7 @@ type InputTokens struct {
 	DisabledBg     color.NRGBA   // ← color.surface.field
 	DisabledText   color.NRGBA   // ← color.text.disabled
 	DisabledBorder color.NRGBA   // ← color.border.subtle
-	Caret          color.NRGBA   // ← color.accent.default
+	Caret          color.NRGBA   // ← color.accent.indicator
 	ChipHeight     float32       // ← size.controlXs
 	ChipRadius     float32       // ← radius.chip
 	ChipBg         color.NRGBA   // ← color.surface.controlStrong
@@ -2293,8 +2181,9 @@ type SwitchTokens struct {
 	KnobSize   float32     // ← size.switchKnob
 	Inset      float32     // ← space.2
 	Off        color.NRGBA // ← color.border.keycap
-	On         color.NRGBA // ← color.accent.default
-	Knob       color.NRGBA // ← color.text.onAccent
+	On         color.NRGBA // ← color.accent.solid
+	Knob       color.NRGBA // ← color.switch.knobOff
+	KnobOn     color.NRGBA // ← color.text.onAccent
 	KnobShadow Shadow      // ← shadow.switchKnob
 	Animation  Spring      // ← motion.spring.smooth
 }
@@ -2306,7 +2195,7 @@ type SettingsTokens struct {
 	NavItemRadius       float32       // ← radius.control
 	NavItemOn           color.NRGBA   // ← color.accent.subtle
 	NavTextOn           color.NRGBA   // ← color.text.accentStrong
-	NavIconOn           color.NRGBA   // ← color.accent.default
+	NavIconOn           color.NRGBA   // ← color.accent.indicator
 	NavIconTile         float32       // ← size.controlXs
 	HeaderPaddingTop    float32       // ← space.16
 	HeaderPaddingRight  float32       // ← space.14
@@ -2332,7 +2221,7 @@ type SettingsTokens struct {
 	RowMinHeight        float32       // ← size.settingsRowHeight
 	RowPaddingY         float32       // ← space.9
 	RowPaddingX         float32       // ← space.14
-	RowDivider          color.NRGBA   // ← color.border.subtle
+	RowDivider          color.NRGBA   // ← color.border.settingsRow
 	RowDividerInset     float32       // ← space.14
 	RowLabelSize        float32       // ← font.size.bodyLg
 	RowLabel            color.NRGBA   // ← color.text.primary
@@ -2358,7 +2247,7 @@ type SchemeCardTokens struct {
 	Padding           float32     // ← space.5
 	Border            color.NRGBA // ← color.surface.controlStrong
 	BorderWidth       float32     // ← size.divider
-	Selected          color.NRGBA // ← color.accent.default
+	Selected          color.NRGBA // ← color.accent.indicator
 	SelectedWidth     float32     // ← size.progressThin
 	PreviewHeight     float32     // ← size.schemePreviewHeight
 	PreviewRadius     float32     // ← radius.controlSm
@@ -2372,7 +2261,7 @@ type SchemeCardTokens struct {
 	BadgeSize         float32     // ← font.size.caption2
 	BadgeWeight       int         // ← font.weight.semibold
 	BadgeBg           color.NRGBA // ← color.accent.subtle
-	BadgeText         color.NRGBA // ← color.text.accent
+	BadgeText         color.NRGBA // ← color.text.accentStrong
 	BadgeIcon         float32     // ← size.schemeBadgeIcon
 }
 
@@ -2382,7 +2271,7 @@ type ThemeCardTokens struct {
 	Radius         float32     // ← radius.lift
 	Border         color.NRGBA // ← color.surface.controlStrong
 	BorderWidth    float32     // ← size.divider
-	Selected       color.NRGBA // ← color.accent.default
+	Selected       color.NRGBA // ← color.accent.indicator
 	SelectedWidth  float32     // ← size.progressThin
 	SelectedShadow Shadow      // ← shadow.themeSelected
 	Radio          float32     // ← size.themeRadio
@@ -2429,6 +2318,8 @@ type KbdTokens struct {
 	InkText    color.NRGBA // ← color.keycap.inkText
 	AccentBg   color.NRGBA // ← color.keycap.accentBg
 	AccentText color.NRGBA // ← color.text.onAccent
+	DangerBg   color.NRGBA // ← color.keycap.dangerBg
+	DangerText color.NRGBA // ← color.danger.onSolid
 }
 
 // DividerTokens groups tokens.
@@ -2452,8 +2343,8 @@ type CheckTokens struct {
 	Size     float32     // ← size.check
 	Radius   float32     // ← radius.keycap
 	Border   color.NRGBA // ← color.border.check
-	On       color.NRGBA // ← color.accent.default
-	Mark     color.NRGBA // ← color.text.onAccent
+	On       color.NRGBA // ← color.accent.indicator
+	Mark     color.NRGBA // ← color.accent.onIndicator
 	RadioDot float32     // ← size.radioDot
 }
 
@@ -2469,7 +2360,7 @@ type BannerTokens struct {
 	NeutralIcon color.NRGBA // ← color.text.secondary
 	InfoBg      color.NRGBA // ← color.accent.subtle
 	InfoText    color.NRGBA // ← color.text.accentStrong
-	InfoIcon    color.NRGBA // ← color.accent.default
+	InfoIcon    color.NRGBA // ← color.accent.indicator
 	WarnBg      color.NRGBA // ← color.warning.subtle
 	WarnText    color.NRGBA // ← color.warning.textStrong
 	WarnIcon    color.NRGBA // ← color.warning.default
@@ -2587,13 +2478,15 @@ type PaneHeaderTokens struct {
 
 // AgentPaneTokens groups tokens.
 type AgentPaneTokens struct {
-	RingWidth  float32       // ← size.agentRing
-	RingPeriod time.Duration // ← motion.duration.agentRing
-	RingStart  color.NRGBA   // ← color.accentChoices.purple
-	RingMiddle color.NRGBA   // ← color.accentChoices.pink
-	RingEnd    color.NRGBA   // ← color.accentChoices.blue
-	ChipInset  float32       // ← space.10
-	ChipGap    float32       // ← space.6
+	RingWidth            float32       // ← size.agentRing
+	RingPeriod           time.Duration // ← motion.duration.agentRing
+	RingStart            color.NRGBA   // ← color.accentChoices.purple
+	RingMiddle           color.NRGBA   // ← color.accentChoices.pink
+	RingEnd              color.NRGBA   // ← color.accentChoices.blue
+	RingUnfocusedOpacity float32       // ← opacity.agentRingUnfocused
+	RingHoverOpacity     float32       // ← opacity.agentRingHover
+	ChipInset            float32       // ← space.10
+	ChipGap              float32       // ← space.6
 }
 
 // PaneFooterTokens groups tokens.
@@ -2749,64 +2642,14 @@ type Components struct {
 	IconTile            IconTileTokens
 }
 
-// Palette is the primitive tier.
+// Palette is the primitive tier for materials, assets, and dimensions.
 var Palette = PaletteTokens{
-	Gray: PaletteTokensGray{
-		N0:   color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
-		N25:  color.NRGBA{R: 0xfb, G: 0xfb, B: 0xfc, A: 0xff},
-		N40:  color.NRGBA{R: 0xfa, G: 0xfa, B: 0xfb, A: 0xff},
-		N50:  color.NRGBA{R: 0xf7, G: 0xf7, B: 0xf8, A: 0xff},
-		N60:  color.NRGBA{R: 0xf6, G: 0xf6, B: 0xf7, A: 0xff},
-		N75:  color.NRGBA{R: 0xf4, G: 0xf4, B: 0xf5, A: 0xff},
-		N100: color.NRGBA{R: 0xf2, G: 0xf2, B: 0xf4, A: 0xff},
-		N110: color.NRGBA{R: 0xf1, G: 0xf1, B: 0xf4, A: 0xff},
-		N125: color.NRGBA{R: 0xf0, G: 0xf0, B: 0xf2, A: 0xff},
-		N150: color.NRGBA{R: 0xef, G: 0xef, B: 0xf1, A: 0xff},
-		N175: color.NRGBA{R: 0xec, G: 0xec, B: 0xef, A: 0xff},
-		N190: color.NRGBA{R: 0xed, G: 0xed, B: 0xf0, A: 0xff},
-		N195: color.NRGBA{R: 0xea, G: 0xea, B: 0xf0, A: 0xff},
-		N198: color.NRGBA{R: 0xe7, G: 0xe7, B: 0xec, A: 0xff},
-		N200: color.NRGBA{R: 0xe7, G: 0xe7, B: 0xe8, A: 0xff},
-		N225: color.NRGBA{R: 0xe6, G: 0xe6, B: 0xe9, A: 0xff},
-		N250: color.NRGBA{R: 0xe3, G: 0xe3, B: 0xe6, A: 0xff},
-		N300: color.NRGBA{R: 0xd6, G: 0xd6, B: 0xd8, A: 0xff},
-		N325: color.NRGBA{R: 0xd2, G: 0xd2, B: 0xd6, A: 0xff},
-		N350: color.NRGBA{R: 0xcf, G: 0xcf, B: 0xd4, A: 0xff},
-		N400: color.NRGBA{R: 0xc7, G: 0xc7, B: 0xcc, A: 0xff},
-		N450: color.NRGBA{R: 0xb0, G: 0xb0, B: 0xb5, A: 0xff},
-		N475: color.NRGBA{R: 0xae, G: 0xae, B: 0xb2, A: 0xff},
-		N500: color.NRGBA{R: 0xa1, G: 0xa1, B: 0xa6, A: 0xff},
-		N600: color.NRGBA{R: 0x8e, G: 0x8e, B: 0x93, A: 0xff},
-		N650: color.NRGBA{R: 0x85, G: 0x85, B: 0x8b, A: 0xff},
-		N680: color.NRGBA{R: 0x73, G: 0x73, B: 0x79, A: 0xff},
-		N700: color.NRGBA{R: 0x6e, G: 0x6e, B: 0x73, A: 0xff},
-		N710: color.NRGBA{R: 0x6c, G: 0x6c, B: 0x72, A: 0xff},
-		N730: color.NRGBA{R: 0x62, G: 0x62, B: 0x69, A: 0xff},
-		N750: color.NRGBA{R: 0x5b, G: 0x5b, B: 0x62, A: 0xff},
-		N800: color.NRGBA{R: 0x4a, G: 0x4a, B: 0x50, A: 0xff},
-		N850: color.NRGBA{R: 0x3a, G: 0x3a, B: 0x3f, A: 0xff},
-		N900: color.NRGBA{R: 0x1d, G: 0x1d, B: 0x1f, A: 0xff},
+	Neutral: PaletteTokensNeutral{
+		White: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
+		Black: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0xff},
 	},
-	Blue: PaletteTokensBlue{
-		N50:  color.NRGBA{R: 0xea, G: 0xf3, B: 0xfe, A: 0xff},
-		N75:  color.NRGBA{R: 0xe8, G: 0xf2, B: 0xfe, A: 0xff},
-		N90:  color.NRGBA{R: 0xdc, G: 0xec, B: 0xff, A: 0xff},
-		N100: color.NRGBA{R: 0xd7, G: 0xe9, B: 0xfd, A: 0xff},
-		N300: color.NRGBA{R: 0x5b, G: 0xa7, B: 0xf7, A: 0xff},
-		N500: color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0xff},
-		N600: color.NRGBA{R: 0x0a, G: 0x6f, B: 0xd6, A: 0xff},
-		N700: color.NRGBA{R: 0x0a, G: 0x5b, B: 0xc4, A: 0xff},
-	},
-	Green: PaletteTokensGreen{
-		N50:  color.NRGBA{R: 0xeb, G: 0xf8, B: 0xef, A: 0xff},
-		N500: color.NRGBA{R: 0x30, G: 0xc4, B: 0x5a, A: 0xff},
-		N700: color.NRGBA{R: 0x1f, G: 0x8a, B: 0x3f, A: 0xff},
-	},
-	Amber: PaletteTokensAmber{
-		N50:  color.NRGBA{R: 0xfd, G: 0xf3, B: 0xe3, A: 0xff},
-		N500: color.NRGBA{R: 0xf5, G: 0xa6, B: 0x23, A: 0xff},
-		N600: color.NRGBA{R: 0xc7, G: 0x86, B: 0x1a, A: 0xff},
-		N700: color.NRGBA{R: 0xb2, G: 0x6a, B: 0x00, A: 0xff},
+	Brand: PaletteTokensBrand{
+		Blue: color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0xff},
 	},
 	Traffic: PaletteTokensTraffic{
 		Red:    color.NRGBA{R: 0xff, G: 0x5f, B: 0x57, A: 0xff},
@@ -2827,6 +2670,7 @@ var Palette = PaletteTokens{
 		A15:  color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x26},
 		A16:  color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x29},
 		A18:  color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x2e},
+		A20:  color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x33},
 	},
 	White: PaletteTokensWhite{
 		A30: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x4c},
@@ -2836,72 +2680,6 @@ var Palette = PaletteTokens{
 		A85: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xd9},
 		A90: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xe6},
 		A75: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xbf},
-	},
-	BlueA: PaletteTokensBlueA{
-		A035: color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x09},
-		A06:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x0f},
-		A08:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x14},
-		A10:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x1a},
-		A13:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x21},
-		A15:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x26},
-		A16:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x29},
-		A18:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x2e},
-		A28:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x47},
-		A35:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x59},
-		A50:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x80},
-		A24:  color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0x3d},
-	},
-	GreenA: PaletteTokensGreenA{
-		A14: color.NRGBA{R: 0x30, G: 0xc4, B: 0x5a, A: 0x24},
-		A15: color.NRGBA{R: 0x30, G: 0xc4, B: 0x5a, A: 0x26},
-	},
-	AmberA: PaletteTokensAmberA{
-		A14: color.NRGBA{R: 0xf5, G: 0xa6, B: 0x23, A: 0x24},
-		A18: color.NRGBA{R: 0xf5, G: 0xa6, B: 0x23, A: 0x2e},
-	},
-	Ink: PaletteTokensInk{
-		A92: color.NRGBA{R: 0x1e, G: 0x1e, B: 0x20, A: 0xeb},
-	},
-	Graphite: PaletteTokensGraphite{
-		N950: color.NRGBA{R: 0x16, G: 0x16, B: 0x18, A: 0xff},
-		N900: color.NRGBA{R: 0x1c, G: 0x1c, B: 0x1e, A: 0xff},
-		N850: color.NRGBA{R: 0x20, G: 0x20, B: 0x22, A: 0xff},
-		N800: color.NRGBA{R: 0x25, G: 0x25, B: 0x27, A: 0xff},
-		N775: color.NRGBA{R: 0x29, G: 0x29, B: 0x2b, A: 0xff},
-		N750: color.NRGBA{R: 0x2a, G: 0x2a, B: 0x2d, A: 0xff},
-		N700: color.NRGBA{R: 0x2e, G: 0x2e, B: 0x31, A: 0xff},
-		N680: color.NRGBA{R: 0x30, G: 0x30, B: 0x34, A: 0xff},
-		N650: color.NRGBA{R: 0x33, G: 0x33, B: 0x36, A: 0xff},
-		N620: color.NRGBA{R: 0x38, G: 0x38, B: 0x3d, A: 0xff},
-		N600: color.NRGBA{R: 0x3a, G: 0x3a, B: 0x3d, A: 0xff},
-		N550: color.NRGBA{R: 0x44, G: 0x44, B: 0x48, A: 0xff},
-		N545: color.NRGBA{R: 0x45, G: 0x45, B: 0x4b, A: 0xff},
-		N500: color.NRGBA{R: 0x5a, G: 0x5a, B: 0x5f, A: 0xff},
-		N400: color.NRGBA{R: 0x6e, G: 0x6e, B: 0x73, A: 0xff},
-		N300: color.NRGBA{R: 0x8e, G: 0x8e, B: 0x93, A: 0xff},
-		N250: color.NRGBA{R: 0x98, G: 0x98, B: 0x9d, A: 0xff},
-		N200: color.NRGBA{R: 0xa1, G: 0xa1, B: 0xa6, A: 0xff},
-		N190: color.NRGBA{R: 0xa6, G: 0xa6, B: 0xad, A: 0xff},
-		N175: color.NRGBA{R: 0xb0, G: 0xb0, B: 0xb6, A: 0xff},
-		N150: color.NRGBA{R: 0xc7, G: 0xc7, B: 0xcc, A: 0xff},
-		N100: color.NRGBA{R: 0xd1, G: 0xd1, B: 0xd6, A: 0xff},
-		N50:  color.NRGBA{R: 0xf5, G: 0xf5, B: 0xf7, A: 0xff},
-	},
-	DarkTint: PaletteTokensDarkTint{
-		Blue300:           color.NRGBA{R: 0x4d, G: 0xa3, B: 0xff, A: 0xff},
-		Blue200:           color.NRGBA{R: 0x6c, G: 0xb4, B: 0xff, A: 0xff},
-		BlueSubtle:        color.NRGBA{R: 0x16, G: 0x30, B: 0x4d, A: 0xff},
-		BlueSelection:     color.NRGBA{R: 0x25, G: 0x43, B: 0x61, A: 0xff},
-		BlueSelectionText: color.NRGBA{R: 0x8d, G: 0xc2, B: 0xff, A: 0xff},
-		Green400:          color.NRGBA{R: 0x32, G: 0xd7, B: 0x4b, A: 0xff},
-		Green300:          color.NRGBA{R: 0x5f, G: 0xd9, B: 0x7a, A: 0xff},
-		GreenSubtle:       color.NRGBA{R: 0x17, G: 0x35, B: 0x23, A: 0xff},
-		Amber400:          color.NRGBA{R: 0xff, G: 0xb3, B: 0x40, A: 0xff},
-		Amber300:          color.NRGBA{R: 0xff, G: 0xc1, B: 0x5c, A: 0xff},
-		AmberSubtle:       color.NRGBA{R: 0x3d, G: 0x2e, B: 0x12, A: 0xff},
-		Red400:            color.NRGBA{R: 0xff, G: 0x45, B: 0x3a, A: 0xff},
-		Red300:            color.NRGBA{R: 0xff, G: 0x69, B: 0x61, A: 0xff},
-		RedSubtle:         color.NRGBA{R: 0x3a, G: 0x1d, B: 0x1c, A: 0xff},
 	},
 	WhiteA: PaletteTokensWhiteA{
 		A06: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0f},
@@ -2920,8 +2698,25 @@ var Palette = PaletteTokens{
 		A45: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x73},
 		A50: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x80},
 	},
-	InkDark: PaletteTokensInkDark{
-		A95: color.NRGBA{R: 0x3a, G: 0x3a, B: 0x3e, A: 0xf2},
+	BlueOverlay: PaletteTokensBlueOverlay{
+		A035: color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x09},
+		A06:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x0f},
+		A08:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x14},
+		A10:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x1a},
+		A13:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x21},
+		A15:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x26},
+		A16:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x29},
+		A18:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x2e},
+		A24:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x3d},
+		A28:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x47},
+		A35:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x59},
+		A50:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x80},
+	},
+	Material: PaletteTokensMaterial{
+		TooltipLight:   color.NRGBA{R: 0x1c, G: 0x20, B: 0x24, A: 0xeb},
+		TooltipDark:    color.NRGBA{R: 0x2e, G: 0x31, B: 0x35, A: 0xf2},
+		ScrollbarLight: color.NRGBA{R: 0x1c, G: 0x20, B: 0x24, A: 0x52},
+		ScrollbarDark:  color.NRGBA{R: 0xed, G: 0xee, B: 0xf0, A: 0x59},
 	},
 	Space: PaletteTokensSpace{
 		N0:  0,
@@ -3100,145 +2895,622 @@ var Palette = PaletteTokens{
 		Standard: Bezier{0.25, 0.1, 0.25, 1},
 		InOut:    Bezier{0.42, 0, 0.58, 1},
 	},
-	Red: PaletteTokensRed{
-		N50:  color.NRGBA{R: 0xfd, G: 0xec, B: 0xec, A: 0xff},
-		N500: color.NRGBA{R: 0xff, G: 0x3b, B: 0x30, A: 0xff},
-		N700: color.NRGBA{R: 0xd7, G: 0x00, B: 0x15, A: 0xff},
-	},
 	Shadow: PaletteTokensShadow{
 		Popover:     Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x1a}}, {X: 0, Y: 10, Blur: 28, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x1f}}, {X: 0, Y: 2, Blur: 6, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x0f}}, {X: 0, Y: 0.5, Blur: 0, Spread: 0, Color: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xe6}, Inset: true}},
 		PopoverDark: Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x24}}, {X: 0, Y: 10, Blur: 28, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x73}}, {X: 0, Y: 2, Blur: 6, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x40}}},
 	},
-	AccentChoice: PaletteTokensAccentChoice{
-		Purple: color.NRGBA{R: 0x8e, G: 0x5c, B: 0xf7, A: 0xff},
-		Pink:   color.NRGBA{R: 0xec, G: 0x48, B: 0x99, A: 0xff},
-		Orange: color.NRGBA{R: 0xff, G: 0x95, B: 0x00, A: 0xff},
-		Yellow: color.NRGBA{R: 0xf5, G: 0xb4, B: 0x00, A: 0xff},
+}
+
+// RadixScales holds the official sRGB shades, indexed by step minus one.
+type RadixScales struct {
+	Slate  [12]color.NRGBA
+	Gray   [12]color.NRGBA
+	Blue   [12]color.NRGBA
+	Violet [12]color.NRGBA
+	Pink   [12]color.NRGBA
+	Red    [12]color.NRGBA
+	Green  [12]color.NRGBA
+	Amber  [12]color.NRGBA
+	Orange [12]color.NRGBA
+	Yellow [12]color.NRGBA
+}
+
+// RadixLight is the light palette from Radix Colors 3.0.0.
+var RadixLight = RadixScales{
+	Slate: [12]color.NRGBA{
+		{R: 0xfc, G: 0xfc, B: 0xfd, A: 0xff}, {R: 0xf9, G: 0xf9, B: 0xfb, A: 0xff}, {R: 0xf0, G: 0xf0, B: 0xf3, A: 0xff},
+		{R: 0xe8, G: 0xe8, B: 0xec, A: 0xff}, {R: 0xe0, G: 0xe1, B: 0xe6, A: 0xff}, {R: 0xd9, G: 0xd9, B: 0xe0, A: 0xff},
+		{R: 0xcd, G: 0xce, B: 0xd6, A: 0xff}, {R: 0xb9, G: 0xbb, B: 0xc6, A: 0xff}, {R: 0x8b, G: 0x8d, B: 0x98, A: 0xff},
+		{R: 0x80, G: 0x83, B: 0x8d, A: 0xff}, {R: 0x60, G: 0x64, B: 0x6c, A: 0xff}, {R: 0x1c, G: 0x20, B: 0x24, A: 0xff},
 	},
+	Gray: [12]color.NRGBA{
+		{R: 0xfc, G: 0xfc, B: 0xfc, A: 0xff}, {R: 0xf9, G: 0xf9, B: 0xf9, A: 0xff}, {R: 0xf0, G: 0xf0, B: 0xf0, A: 0xff},
+		{R: 0xe8, G: 0xe8, B: 0xe8, A: 0xff}, {R: 0xe0, G: 0xe0, B: 0xe0, A: 0xff}, {R: 0xd9, G: 0xd9, B: 0xd9, A: 0xff},
+		{R: 0xce, G: 0xce, B: 0xce, A: 0xff}, {R: 0xbb, G: 0xbb, B: 0xbb, A: 0xff}, {R: 0x8d, G: 0x8d, B: 0x8d, A: 0xff},
+		{R: 0x83, G: 0x83, B: 0x83, A: 0xff}, {R: 0x64, G: 0x64, B: 0x64, A: 0xff}, {R: 0x20, G: 0x20, B: 0x20, A: 0xff},
+	},
+	Blue: [12]color.NRGBA{
+		{R: 0xfb, G: 0xfd, B: 0xff, A: 0xff}, {R: 0xf4, G: 0xfa, B: 0xff, A: 0xff}, {R: 0xe6, G: 0xf4, B: 0xfe, A: 0xff},
+		{R: 0xd5, G: 0xef, B: 0xff, A: 0xff}, {R: 0xc2, G: 0xe5, B: 0xff, A: 0xff}, {R: 0xac, G: 0xd8, B: 0xfc, A: 0xff},
+		{R: 0x8e, G: 0xc8, B: 0xf6, A: 0xff}, {R: 0x5e, G: 0xb1, B: 0xef, A: 0xff}, {R: 0x00, G: 0x90, B: 0xff, A: 0xff},
+		{R: 0x05, G: 0x88, B: 0xf0, A: 0xff}, {R: 0x0d, G: 0x74, B: 0xce, A: 0xff}, {R: 0x11, G: 0x32, B: 0x64, A: 0xff},
+	},
+	Violet: [12]color.NRGBA{
+		{R: 0xfd, G: 0xfc, B: 0xfe, A: 0xff}, {R: 0xfa, G: 0xf8, B: 0xff, A: 0xff}, {R: 0xf4, G: 0xf0, B: 0xfe, A: 0xff},
+		{R: 0xeb, G: 0xe4, B: 0xff, A: 0xff}, {R: 0xe1, G: 0xd9, B: 0xff, A: 0xff}, {R: 0xd4, G: 0xca, B: 0xfe, A: 0xff},
+		{R: 0xc2, G: 0xb5, B: 0xf5, A: 0xff}, {R: 0xaa, G: 0x99, B: 0xec, A: 0xff}, {R: 0x6e, G: 0x56, B: 0xcf, A: 0xff},
+		{R: 0x65, G: 0x4d, B: 0xc4, A: 0xff}, {R: 0x65, G: 0x50, B: 0xb9, A: 0xff}, {R: 0x2f, G: 0x26, B: 0x5f, A: 0xff},
+	},
+	Pink: [12]color.NRGBA{
+		{R: 0xff, G: 0xfc, B: 0xfe, A: 0xff}, {R: 0xfe, G: 0xf7, B: 0xfb, A: 0xff}, {R: 0xfe, G: 0xe9, B: 0xf5, A: 0xff},
+		{R: 0xfb, G: 0xdc, B: 0xef, A: 0xff}, {R: 0xf6, G: 0xce, B: 0xe7, A: 0xff}, {R: 0xef, G: 0xbf, B: 0xdd, A: 0xff},
+		{R: 0xe7, G: 0xac, B: 0xd0, A: 0xff}, {R: 0xdd, G: 0x93, B: 0xc2, A: 0xff}, {R: 0xd6, G: 0x40, B: 0x9f, A: 0xff},
+		{R: 0xcf, G: 0x38, B: 0x97, A: 0xff}, {R: 0xc2, G: 0x29, B: 0x8a, A: 0xff}, {R: 0x65, G: 0x12, B: 0x49, A: 0xff},
+	},
+	Red: [12]color.NRGBA{
+		{R: 0xff, G: 0xfc, B: 0xfc, A: 0xff}, {R: 0xff, G: 0xf7, B: 0xf7, A: 0xff}, {R: 0xfe, G: 0xeb, B: 0xec, A: 0xff},
+		{R: 0xff, G: 0xdb, B: 0xdc, A: 0xff}, {R: 0xff, G: 0xcd, B: 0xce, A: 0xff}, {R: 0xfd, G: 0xbd, B: 0xbe, A: 0xff},
+		{R: 0xf4, G: 0xa9, B: 0xaa, A: 0xff}, {R: 0xeb, G: 0x8e, B: 0x90, A: 0xff}, {R: 0xe5, G: 0x48, B: 0x4d, A: 0xff},
+		{R: 0xdc, G: 0x3e, B: 0x42, A: 0xff}, {R: 0xce, G: 0x2c, B: 0x31, A: 0xff}, {R: 0x64, G: 0x17, B: 0x23, A: 0xff},
+	},
+	Green: [12]color.NRGBA{
+		{R: 0xfb, G: 0xfe, B: 0xfc, A: 0xff}, {R: 0xf4, G: 0xfb, B: 0xf6, A: 0xff}, {R: 0xe6, G: 0xf6, B: 0xeb, A: 0xff},
+		{R: 0xd6, G: 0xf1, B: 0xdf, A: 0xff}, {R: 0xc4, G: 0xe8, B: 0xd1, A: 0xff}, {R: 0xad, G: 0xdd, B: 0xc0, A: 0xff},
+		{R: 0x8e, G: 0xce, B: 0xaa, A: 0xff}, {R: 0x5b, G: 0xb9, B: 0x8b, A: 0xff}, {R: 0x30, G: 0xa4, B: 0x6c, A: 0xff},
+		{R: 0x2b, G: 0x9a, B: 0x66, A: 0xff}, {R: 0x21, G: 0x83, B: 0x58, A: 0xff}, {R: 0x19, G: 0x3b, B: 0x2d, A: 0xff},
+	},
+	Amber: [12]color.NRGBA{
+		{R: 0xfe, G: 0xfd, B: 0xfb, A: 0xff}, {R: 0xfe, G: 0xfb, B: 0xe9, A: 0xff}, {R: 0xff, G: 0xf7, B: 0xc2, A: 0xff},
+		{R: 0xff, G: 0xee, B: 0x9c, A: 0xff}, {R: 0xfb, G: 0xe5, B: 0x77, A: 0xff}, {R: 0xf3, G: 0xd6, B: 0x73, A: 0xff},
+		{R: 0xe9, G: 0xc1, B: 0x62, A: 0xff}, {R: 0xe2, G: 0xa3, B: 0x36, A: 0xff}, {R: 0xff, G: 0xc5, B: 0x3d, A: 0xff},
+		{R: 0xff, G: 0xba, B: 0x18, A: 0xff}, {R: 0xab, G: 0x64, B: 0x00, A: 0xff}, {R: 0x4f, G: 0x34, B: 0x22, A: 0xff},
+	},
+	Orange: [12]color.NRGBA{
+		{R: 0xfe, G: 0xfc, B: 0xfb, A: 0xff}, {R: 0xff, G: 0xf7, B: 0xed, A: 0xff}, {R: 0xff, G: 0xef, B: 0xd6, A: 0xff},
+		{R: 0xff, G: 0xdf, B: 0xb5, A: 0xff}, {R: 0xff, G: 0xd1, B: 0x9a, A: 0xff}, {R: 0xff, G: 0xc1, B: 0x82, A: 0xff},
+		{R: 0xf5, G: 0xae, B: 0x73, A: 0xff}, {R: 0xec, G: 0x94, B: 0x55, A: 0xff}, {R: 0xf7, G: 0x6b, B: 0x15, A: 0xff},
+		{R: 0xef, G: 0x5f, B: 0x00, A: 0xff}, {R: 0xcc, G: 0x4e, B: 0x00, A: 0xff}, {R: 0x58, G: 0x2d, B: 0x1d, A: 0xff},
+	},
+	Yellow: [12]color.NRGBA{
+		{R: 0xfd, G: 0xfd, B: 0xf9, A: 0xff}, {R: 0xfe, G: 0xfc, B: 0xe9, A: 0xff}, {R: 0xff, G: 0xfa, B: 0xb8, A: 0xff},
+		{R: 0xff, G: 0xf3, B: 0x94, A: 0xff}, {R: 0xff, G: 0xe7, B: 0x70, A: 0xff}, {R: 0xf3, G: 0xd7, B: 0x68, A: 0xff},
+		{R: 0xe4, G: 0xc7, B: 0x67, A: 0xff}, {R: 0xd5, G: 0xae, B: 0x39, A: 0xff}, {R: 0xff, G: 0xe6, B: 0x29, A: 0xff},
+		{R: 0xff, G: 0xdc, B: 0x00, A: 0xff}, {R: 0x9e, G: 0x6c, B: 0x00, A: 0xff}, {R: 0x47, G: 0x3b, B: 0x1f, A: 0xff},
+	},
+}
+
+// RadixDark is the dark palette from Radix Colors 3.0.0.
+var RadixDark = RadixScales{
+	Slate: [12]color.NRGBA{
+		{R: 0x11, G: 0x11, B: 0x13, A: 0xff}, {R: 0x18, G: 0x19, B: 0x1b, A: 0xff}, {R: 0x21, G: 0x22, B: 0x25, A: 0xff},
+		{R: 0x27, G: 0x2a, B: 0x2d, A: 0xff}, {R: 0x2e, G: 0x31, B: 0x35, A: 0xff}, {R: 0x36, G: 0x3a, B: 0x3f, A: 0xff},
+		{R: 0x43, G: 0x48, B: 0x4e, A: 0xff}, {R: 0x5a, G: 0x61, B: 0x69, A: 0xff}, {R: 0x69, G: 0x6e, B: 0x77, A: 0xff},
+		{R: 0x77, G: 0x7b, B: 0x84, A: 0xff}, {R: 0xb0, G: 0xb4, B: 0xba, A: 0xff}, {R: 0xed, G: 0xee, B: 0xf0, A: 0xff},
+	},
+	Gray: [12]color.NRGBA{
+		{R: 0x11, G: 0x11, B: 0x11, A: 0xff}, {R: 0x19, G: 0x19, B: 0x19, A: 0xff}, {R: 0x22, G: 0x22, B: 0x22, A: 0xff},
+		{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}, {R: 0x31, G: 0x31, B: 0x31, A: 0xff}, {R: 0x3a, G: 0x3a, B: 0x3a, A: 0xff},
+		{R: 0x48, G: 0x48, B: 0x48, A: 0xff}, {R: 0x60, G: 0x60, B: 0x60, A: 0xff}, {R: 0x6e, G: 0x6e, B: 0x6e, A: 0xff},
+		{R: 0x7b, G: 0x7b, B: 0x7b, A: 0xff}, {R: 0xb4, G: 0xb4, B: 0xb4, A: 0xff}, {R: 0xee, G: 0xee, B: 0xee, A: 0xff},
+	},
+	Blue: [12]color.NRGBA{
+		{R: 0x0d, G: 0x15, B: 0x20, A: 0xff}, {R: 0x11, G: 0x19, B: 0x27, A: 0xff}, {R: 0x0d, G: 0x28, B: 0x47, A: 0xff},
+		{R: 0x00, G: 0x33, B: 0x62, A: 0xff}, {R: 0x00, G: 0x40, B: 0x74, A: 0xff}, {R: 0x10, G: 0x4d, B: 0x87, A: 0xff},
+		{R: 0x20, G: 0x5d, B: 0x9e, A: 0xff}, {R: 0x28, G: 0x70, B: 0xbd, A: 0xff}, {R: 0x00, G: 0x90, B: 0xff, A: 0xff},
+		{R: 0x3b, G: 0x9e, B: 0xff, A: 0xff}, {R: 0x70, G: 0xb8, B: 0xff, A: 0xff}, {R: 0xc2, G: 0xe6, B: 0xff, A: 0xff},
+	},
+	Violet: [12]color.NRGBA{
+		{R: 0x14, G: 0x12, B: 0x1f, A: 0xff}, {R: 0x1b, G: 0x15, B: 0x25, A: 0xff}, {R: 0x29, G: 0x1f, B: 0x43, A: 0xff},
+		{R: 0x33, G: 0x25, B: 0x5b, A: 0xff}, {R: 0x3c, G: 0x2e, B: 0x69, A: 0xff}, {R: 0x47, G: 0x38, B: 0x76, A: 0xff},
+		{R: 0x56, G: 0x46, B: 0x8b, A: 0xff}, {R: 0x69, G: 0x58, B: 0xad, A: 0xff}, {R: 0x6e, G: 0x56, B: 0xcf, A: 0xff},
+		{R: 0x7d, G: 0x66, B: 0xd9, A: 0xff}, {R: 0xba, G: 0xa7, B: 0xff, A: 0xff}, {R: 0xe2, G: 0xdd, B: 0xfe, A: 0xff},
+	},
+	Pink: [12]color.NRGBA{
+		{R: 0x19, G: 0x11, B: 0x17, A: 0xff}, {R: 0x21, G: 0x12, B: 0x1d, A: 0xff}, {R: 0x37, G: 0x17, B: 0x2f, A: 0xff},
+		{R: 0x4b, G: 0x14, B: 0x3d, A: 0xff}, {R: 0x59, G: 0x1c, B: 0x47, A: 0xff}, {R: 0x69, G: 0x29, B: 0x55, A: 0xff},
+		{R: 0x83, G: 0x38, B: 0x69, A: 0xff}, {R: 0xa8, G: 0x48, B: 0x85, A: 0xff}, {R: 0xd6, G: 0x40, B: 0x9f, A: 0xff},
+		{R: 0xde, G: 0x51, B: 0xa8, A: 0xff}, {R: 0xff, G: 0x8d, B: 0xcc, A: 0xff}, {R: 0xfd, G: 0xd1, B: 0xea, A: 0xff},
+	},
+	Red: [12]color.NRGBA{
+		{R: 0x19, G: 0x11, B: 0x11, A: 0xff}, {R: 0x20, G: 0x13, B: 0x14, A: 0xff}, {R: 0x3b, G: 0x12, B: 0x19, A: 0xff},
+		{R: 0x50, G: 0x0f, B: 0x1c, A: 0xff}, {R: 0x61, G: 0x16, B: 0x23, A: 0xff}, {R: 0x72, G: 0x23, B: 0x2d, A: 0xff},
+		{R: 0x8c, G: 0x33, B: 0x3a, A: 0xff}, {R: 0xb5, G: 0x45, B: 0x48, A: 0xff}, {R: 0xe5, G: 0x48, B: 0x4d, A: 0xff},
+		{R: 0xec, G: 0x5d, B: 0x5e, A: 0xff}, {R: 0xff, G: 0x95, B: 0x92, A: 0xff}, {R: 0xff, G: 0xd1, B: 0xd9, A: 0xff},
+	},
+	Green: [12]color.NRGBA{
+		{R: 0x0e, G: 0x15, B: 0x12, A: 0xff}, {R: 0x12, G: 0x1b, B: 0x17, A: 0xff}, {R: 0x13, G: 0x2d, B: 0x21, A: 0xff},
+		{R: 0x11, G: 0x3b, B: 0x29, A: 0xff}, {R: 0x17, G: 0x49, B: 0x33, A: 0xff}, {R: 0x20, G: 0x57, B: 0x3e, A: 0xff},
+		{R: 0x28, G: 0x68, B: 0x4a, A: 0xff}, {R: 0x2f, G: 0x7c, B: 0x57, A: 0xff}, {R: 0x30, G: 0xa4, B: 0x6c, A: 0xff},
+		{R: 0x33, G: 0xb0, B: 0x74, A: 0xff}, {R: 0x3d, G: 0xd6, B: 0x8c, A: 0xff}, {R: 0xb1, G: 0xf1, B: 0xcb, A: 0xff},
+	},
+	Amber: [12]color.NRGBA{
+		{R: 0x16, G: 0x12, B: 0x0c, A: 0xff}, {R: 0x1d, G: 0x18, B: 0x0f, A: 0xff}, {R: 0x30, G: 0x20, B: 0x08, A: 0xff},
+		{R: 0x3f, G: 0x27, B: 0x00, A: 0xff}, {R: 0x4d, G: 0x30, B: 0x00, A: 0xff}, {R: 0x5c, G: 0x3d, B: 0x05, A: 0xff},
+		{R: 0x71, G: 0x4f, B: 0x19, A: 0xff}, {R: 0x8f, G: 0x64, B: 0x24, A: 0xff}, {R: 0xff, G: 0xc5, B: 0x3d, A: 0xff},
+		{R: 0xff, G: 0xd6, B: 0x0a, A: 0xff}, {R: 0xff, G: 0xca, B: 0x16, A: 0xff}, {R: 0xff, G: 0xe7, B: 0xb3, A: 0xff},
+	},
+	Orange: [12]color.NRGBA{
+		{R: 0x17, G: 0x12, B: 0x0e, A: 0xff}, {R: 0x1e, G: 0x16, B: 0x0f, A: 0xff}, {R: 0x33, G: 0x1e, B: 0x0b, A: 0xff},
+		{R: 0x46, G: 0x21, B: 0x00, A: 0xff}, {R: 0x56, G: 0x28, B: 0x00, A: 0xff}, {R: 0x66, G: 0x35, B: 0x0c, A: 0xff},
+		{R: 0x7e, G: 0x45, B: 0x1d, A: 0xff}, {R: 0xa3, G: 0x58, B: 0x29, A: 0xff}, {R: 0xf7, G: 0x6b, B: 0x15, A: 0xff},
+		{R: 0xff, G: 0x80, B: 0x1f, A: 0xff}, {R: 0xff, G: 0xa0, B: 0x57, A: 0xff}, {R: 0xff, G: 0xe0, B: 0xc2, A: 0xff},
+	},
+	Yellow: [12]color.NRGBA{
+		{R: 0x14, G: 0x12, B: 0x0b, A: 0xff}, {R: 0x1b, G: 0x18, B: 0x0f, A: 0xff}, {R: 0x2d, G: 0x23, B: 0x05, A: 0xff},
+		{R: 0x36, G: 0x2b, B: 0x00, A: 0xff}, {R: 0x43, G: 0x35, B: 0x00, A: 0xff}, {R: 0x52, G: 0x42, B: 0x02, A: 0xff},
+		{R: 0x66, G: 0x54, B: 0x17, A: 0xff}, {R: 0x83, G: 0x6a, B: 0x21, A: 0xff}, {R: 0xff, G: 0xe6, B: 0x29, A: 0xff},
+		{R: 0xff, G: 0xff, B: 0x57, A: 0xff}, {R: 0xf5, G: 0xe1, B: 0x47, A: 0xff}, {R: 0xf6, G: 0xee, B: 0xb4, A: 0xff},
+	},
+}
+
+// RadixLightAlpha is the lightAlpha palette from Radix Colors 3.0.0.
+var RadixLightAlpha = RadixScales{
+	Slate: [12]color.NRGBA{
+		{R: 0x00, G: 0x00, B: 0x55, A: 0x03}, {R: 0x00, G: 0x00, B: 0x55, A: 0x06}, {R: 0x00, G: 0x00, B: 0x33, A: 0x0f},
+		{R: 0x00, G: 0x00, B: 0x2d, A: 0x17}, {R: 0x00, G: 0x09, B: 0x32, A: 0x1f}, {R: 0x00, G: 0x00, B: 0x2f, A: 0x26},
+		{R: 0x00, G: 0x06, B: 0x2e, A: 0x32}, {R: 0x00, G: 0x08, B: 0x30, A: 0x46}, {R: 0x00, G: 0x05, B: 0x1d, A: 0x74},
+		{R: 0x00, G: 0x07, B: 0x1b, A: 0x7f}, {R: 0x00, G: 0x07, B: 0x14, A: 0x9f}, {R: 0x00, G: 0x05, B: 0x09, A: 0xe3},
+	},
+	Gray: [12]color.NRGBA{
+		{R: 0x00, G: 0x00, B: 0x00, A: 0x03}, {R: 0x00, G: 0x00, B: 0x00, A: 0x06}, {R: 0x00, G: 0x00, B: 0x00, A: 0x0f},
+		{R: 0x00, G: 0x00, B: 0x00, A: 0x17}, {R: 0x00, G: 0x00, B: 0x00, A: 0x1f}, {R: 0x00, G: 0x00, B: 0x00, A: 0x26},
+		{R: 0x00, G: 0x00, B: 0x00, A: 0x31}, {R: 0x00, G: 0x00, B: 0x00, A: 0x44}, {R: 0x00, G: 0x00, B: 0x00, A: 0x72},
+		{R: 0x00, G: 0x00, B: 0x00, A: 0x7c}, {R: 0x00, G: 0x00, B: 0x00, A: 0x9b}, {R: 0x00, G: 0x00, B: 0x00, A: 0xdf},
+	},
+	Blue: [12]color.NRGBA{
+		{R: 0x00, G: 0x80, B: 0xff, A: 0x04}, {R: 0x00, G: 0x8c, B: 0xff, A: 0x0b}, {R: 0x00, G: 0x8f, B: 0xf5, A: 0x19},
+		{R: 0x00, G: 0x9e, B: 0xff, A: 0x2a}, {R: 0x00, G: 0x93, B: 0xff, A: 0x3d}, {R: 0x00, G: 0x88, B: 0xf6, A: 0x53},
+		{R: 0x00, G: 0x83, B: 0xeb, A: 0x71}, {R: 0x00, G: 0x84, B: 0xe6, A: 0xa1}, {R: 0x00, G: 0x90, B: 0xff, A: 0xff},
+		{R: 0x00, G: 0x86, B: 0xf0, A: 0xfa}, {R: 0x00, G: 0x6d, B: 0xcb, A: 0xf2}, {R: 0x00, G: 0x23, B: 0x59, A: 0xee},
+	},
+	Violet: [12]color.NRGBA{
+		{R: 0x55, G: 0x00, B: 0xaa, A: 0x03}, {R: 0x49, G: 0x00, B: 0xff, A: 0x07}, {R: 0x44, G: 0x00, B: 0xee, A: 0x0f},
+		{R: 0x43, G: 0x00, B: 0xff, A: 0x1b}, {R: 0x36, G: 0x00, B: 0xff, A: 0x26}, {R: 0x31, G: 0x00, B: 0xfb, A: 0x35},
+		{R: 0x2d, G: 0x01, B: 0xdd, A: 0x4a}, {R: 0x2b, G: 0x00, B: 0xd0, A: 0x66}, {R: 0x24, G: 0x00, B: 0xb7, A: 0xa9},
+		{R: 0x23, G: 0x00, B: 0xab, A: 0xb2}, {R: 0x1f, G: 0x00, B: 0x99, A: 0xaf}, {R: 0x0b, G: 0x00, B: 0x43, A: 0xd9},
+	},
+	Pink: [12]color.NRGBA{
+		{R: 0xff, G: 0x00, B: 0xaa, A: 0x03}, {R: 0xe0, G: 0x00, B: 0x80, A: 0x08}, {R: 0xf4, G: 0x00, B: 0x8c, A: 0x16},
+		{R: 0xe2, G: 0x00, B: 0x8b, A: 0x23}, {R: 0xd1, G: 0x00, B: 0x83, A: 0x31}, {R: 0xc0, G: 0x00, B: 0x78, A: 0x40},
+		{R: 0xb6, G: 0x00, B: 0x6f, A: 0x53}, {R: 0xaf, G: 0x00, B: 0x6f, A: 0x6c}, {R: 0xc8, G: 0x00, B: 0x7f, A: 0xbf},
+		{R: 0xc2, G: 0x00, B: 0x7a, A: 0xc7}, {R: 0xb6, G: 0x00, B: 0x74, A: 0xd6}, {R: 0x59, G: 0x00, B: 0x3b, A: 0xed},
+	},
+	Red: [12]color.NRGBA{
+		{R: 0xff, G: 0x00, B: 0x00, A: 0x03}, {R: 0xff, G: 0x00, B: 0x00, A: 0x08}, {R: 0xf3, G: 0x00, B: 0x0d, A: 0x14},
+		{R: 0xff, G: 0x00, B: 0x08, A: 0x24}, {R: 0xff, G: 0x00, B: 0x06, A: 0x32}, {R: 0xf8, G: 0x00, B: 0x04, A: 0x42},
+		{R: 0xdf, G: 0x00, B: 0x03, A: 0x56}, {R: 0xd2, G: 0x00, B: 0x05, A: 0x71}, {R: 0xdb, G: 0x00, B: 0x07, A: 0xb7},
+		{R: 0xd1, G: 0x00, B: 0x05, A: 0xc1}, {R: 0xc4, G: 0x00, B: 0x06, A: 0xd3}, {R: 0x55, G: 0x00, B: 0x0d, A: 0xe8},
+	},
+	Green: [12]color.NRGBA{
+		{R: 0x00, G: 0xc0, B: 0x40, A: 0x04}, {R: 0x00, G: 0xa3, B: 0x2f, A: 0x0b}, {R: 0x00, G: 0xa4, B: 0x33, A: 0x19},
+		{R: 0x00, G: 0xa8, B: 0x38, A: 0x29}, {R: 0x01, G: 0x9c, B: 0x39, A: 0x3b}, {R: 0x00, G: 0x96, B: 0x3c, A: 0x52},
+		{R: 0x00, G: 0x91, B: 0x40, A: 0x71}, {R: 0x00, G: 0x92, B: 0x4b, A: 0xa4}, {R: 0x00, G: 0x8f, B: 0x4a, A: 0xcf},
+		{R: 0x00, G: 0x86, B: 0x47, A: 0xd4}, {R: 0x00, G: 0x71, B: 0x3f, A: 0xde}, {R: 0x00, G: 0x26, B: 0x16, A: 0xe6},
+	},
+	Amber: [12]color.NRGBA{
+		{R: 0xc0, G: 0x80, B: 0x00, A: 0x04}, {R: 0xf4, G: 0xd1, B: 0x00, A: 0x16}, {R: 0xff, G: 0xde, B: 0x00, A: 0x3d},
+		{R: 0xff, G: 0xd4, B: 0x00, A: 0x63}, {R: 0xf8, G: 0xcf, B: 0x00, A: 0x88}, {R: 0xea, G: 0xb5, B: 0x00, A: 0x8c},
+		{R: 0xdc, G: 0x9b, B: 0x00, A: 0x9d}, {R: 0xda, G: 0x8a, B: 0x00, A: 0xc9}, {R: 0xff, G: 0xb3, B: 0x00, A: 0xc2},
+		{R: 0xff, G: 0xb3, B: 0x00, A: 0xe7}, {R: 0xab, G: 0x64, B: 0x00, A: 0xff}, {R: 0x34, G: 0x15, B: 0x00, A: 0xdd},
+	},
+	Orange: [12]color.NRGBA{
+		{R: 0xc0, G: 0x40, B: 0x00, A: 0x04}, {R: 0xff, G: 0x8e, B: 0x00, A: 0x12}, {R: 0xff, G: 0x9c, B: 0x00, A: 0x29},
+		{R: 0xff, G: 0x91, B: 0x01, A: 0x4a}, {R: 0xff, G: 0x8b, B: 0x00, A: 0x65}, {R: 0xff, G: 0x81, B: 0x00, A: 0x7d},
+		{R: 0xed, G: 0x6c, B: 0x00, A: 0x8c}, {R: 0xe3, G: 0x5f, B: 0x00, A: 0xaa}, {R: 0xf6, G: 0x5e, B: 0x00, A: 0xea},
+		{R: 0xef, G: 0x5f, B: 0x00, A: 0xff}, {R: 0xcc, G: 0x4e, B: 0x00, A: 0xff}, {R: 0x43, G: 0x12, B: 0x00, A: 0xe2},
+	},
+	Yellow: [12]color.NRGBA{
+		{R: 0xaa, G: 0xaa, B: 0x00, A: 0x06}, {R: 0xf4, G: 0xdd, B: 0x00, A: 0x16}, {R: 0xff, G: 0xee, B: 0x00, A: 0x47},
+		{R: 0xff, G: 0xe3, B: 0x01, A: 0x6b}, {R: 0xff, G: 0xd5, B: 0x00, A: 0x8f}, {R: 0xeb, G: 0xbc, B: 0x00, A: 0x97},
+		{R: 0xd2, G: 0xa1, B: 0x00, A: 0x98}, {R: 0xc9, G: 0x97, B: 0x00, A: 0xc6}, {R: 0xff, G: 0xe1, B: 0x00, A: 0xd6},
+		{R: 0xff, G: 0xdc, B: 0x00, A: 0xff}, {R: 0x9e, G: 0x6c, B: 0x00, A: 0xff}, {R: 0x2e, G: 0x20, B: 0x00, A: 0xe0},
+	},
+}
+
+// RadixDarkAlpha is the darkAlpha palette from Radix Colors 3.0.0.
+var RadixDarkAlpha = RadixScales{
+	Slate: [12]color.NRGBA{
+		{R: 0x00, G: 0x00, B: 0x00, A: 0x00}, {R: 0xd8, G: 0xf4, B: 0xf6, A: 0x09}, {R: 0xdd, G: 0xea, B: 0xf8, A: 0x14},
+		{R: 0xd3, G: 0xed, B: 0xf8, A: 0x1d}, {R: 0xd9, G: 0xed, B: 0xfe, A: 0x25}, {R: 0xd6, G: 0xeb, B: 0xfd, A: 0x30},
+		{R: 0xd9, G: 0xed, B: 0xff, A: 0x40}, {R: 0xd9, G: 0xed, B: 0xff, A: 0x5d}, {R: 0xdf, G: 0xeb, B: 0xfd, A: 0x6d},
+		{R: 0xe5, G: 0xed, B: 0xfd, A: 0x7b}, {R: 0xf1, G: 0xf7, B: 0xfe, A: 0xb5}, {R: 0xfc, G: 0xfd, B: 0xff, A: 0xef},
+	},
+	Gray: [12]color.NRGBA{
+		{R: 0x00, G: 0x00, B: 0x00, A: 0x00}, {R: 0xff, G: 0xff, B: 0xff, A: 0x09}, {R: 0xff, G: 0xff, B: 0xff, A: 0x12},
+		{R: 0xff, G: 0xff, B: 0xff, A: 0x1b}, {R: 0xff, G: 0xff, B: 0xff, A: 0x22}, {R: 0xff, G: 0xff, B: 0xff, A: 0x2c},
+		{R: 0xff, G: 0xff, B: 0xff, A: 0x3b}, {R: 0xff, G: 0xff, B: 0xff, A: 0x55}, {R: 0xff, G: 0xff, B: 0xff, A: 0x64},
+		{R: 0xff, G: 0xff, B: 0xff, A: 0x72}, {R: 0xff, G: 0xff, B: 0xff, A: 0xaf}, {R: 0xff, G: 0xff, B: 0xff, A: 0xed},
+	},
+	Blue: [12]color.NRGBA{
+		{R: 0x00, G: 0x4d, B: 0xf2, A: 0x11}, {R: 0x11, G: 0x66, B: 0xfb, A: 0x18}, {R: 0x00, G: 0x77, B: 0xff, A: 0x3a},
+		{R: 0x00, G: 0x75, B: 0xff, A: 0x57}, {R: 0x00, G: 0x81, B: 0xfd, A: 0x6b}, {R: 0x0f, G: 0x89, B: 0xfd, A: 0x7f},
+		{R: 0x2a, G: 0x91, B: 0xfe, A: 0x98}, {R: 0x30, G: 0x94, B: 0xfe, A: 0xb9}, {R: 0x00, G: 0x90, B: 0xff, A: 0xff},
+		{R: 0x3b, G: 0x9e, B: 0xff, A: 0xff}, {R: 0x70, G: 0xb8, B: 0xff, A: 0xff}, {R: 0xc2, G: 0xe6, B: 0xff, A: 0xff},
+	},
+	Violet: [12]color.NRGBA{
+		{R: 0x44, G: 0x22, B: 0xff, A: 0x0f}, {R: 0x85, G: 0x3f, B: 0xf9, A: 0x16}, {R: 0x83, G: 0x54, B: 0xfe, A: 0x36},
+		{R: 0x7d, G: 0x51, B: 0xfd, A: 0x50}, {R: 0x84, G: 0x5f, B: 0xfd, A: 0x5f}, {R: 0x8f, G: 0x6c, B: 0xfd, A: 0x6d},
+		{R: 0x98, G: 0x79, B: 0xff, A: 0x83}, {R: 0x97, G: 0x7d, B: 0xfe, A: 0xa8}, {R: 0x86, G: 0x68, B: 0xff, A: 0xcc},
+		{R: 0x91, G: 0x76, B: 0xfe, A: 0xd7}, {R: 0xba, G: 0xa7, B: 0xff, A: 0xff}, {R: 0xe3, G: 0xde, B: 0xff, A: 0xfe},
+	},
+	Pink: [12]color.NRGBA{
+		{R: 0xf4, G: 0x12, B: 0xbc, A: 0x09}, {R: 0xf4, G: 0x20, B: 0xbb, A: 0x12}, {R: 0xfe, G: 0x37, B: 0xcc, A: 0x29},
+		{R: 0xfc, G: 0x1e, B: 0xc4, A: 0x3f}, {R: 0xfd, G: 0x35, B: 0xc2, A: 0x4e}, {R: 0xfd, G: 0x51, B: 0xc7, A: 0x5f},
+		{R: 0xfd, G: 0x62, B: 0xc8, A: 0x7b}, {R: 0xff, G: 0x68, B: 0xc8, A: 0xa2}, {R: 0xfe, G: 0x49, B: 0xbc, A: 0xd4},
+		{R: 0xff, G: 0x5c, B: 0xc0, A: 0xdc}, {R: 0xff, G: 0x8d, B: 0xcc, A: 0xff}, {R: 0xff, G: 0xd3, B: 0xec, A: 0xfd},
+	},
+	Red: [12]color.NRGBA{
+		{R: 0xf4, G: 0x12, B: 0x12, A: 0x09}, {R: 0xf2, G: 0x2f, B: 0x3e, A: 0x11}, {R: 0xff, G: 0x17, B: 0x3f, A: 0x2d},
+		{R: 0xfe, G: 0x0a, B: 0x3b, A: 0x44}, {R: 0xff, G: 0x20, B: 0x47, A: 0x56}, {R: 0xff, G: 0x3e, B: 0x56, A: 0x68},
+		{R: 0xff, G: 0x53, B: 0x61, A: 0x84}, {R: 0xff, G: 0x5d, B: 0x61, A: 0xb0}, {R: 0xfe, G: 0x4e, B: 0x54, A: 0xe4},
+		{R: 0xff, G: 0x64, B: 0x65, A: 0xeb}, {R: 0xff, G: 0x95, B: 0x92, A: 0xff}, {R: 0xff, G: 0xd1, B: 0xd9, A: 0xff},
+	},
+	Green: [12]color.NRGBA{
+		{R: 0x00, G: 0xde, B: 0x45, A: 0x05}, {R: 0x29, G: 0xf9, B: 0x9d, A: 0x0b}, {R: 0x22, G: 0xff, B: 0x99, A: 0x1e},
+		{R: 0x11, G: 0xff, B: 0x99, A: 0x2d}, {R: 0x2b, G: 0xff, B: 0xa2, A: 0x3c}, {R: 0x44, G: 0xff, B: 0xaa, A: 0x4b},
+		{R: 0x50, G: 0xfd, B: 0xac, A: 0x5e}, {R: 0x54, G: 0xff, B: 0xad, A: 0x73}, {R: 0x44, G: 0xff, B: 0xa4, A: 0x9e},
+		{R: 0x43, G: 0xfe, B: 0xa4, A: 0xab}, {R: 0x46, G: 0xfe, B: 0xa5, A: 0xd4}, {R: 0xbb, G: 0xff, B: 0xd7, A: 0xf0},
+	},
+	Amber: [12]color.NRGBA{
+		{R: 0xe6, G: 0x3c, B: 0x00, A: 0x06}, {R: 0xfd, G: 0x9b, B: 0x00, A: 0x0d}, {R: 0xfa, G: 0x82, B: 0x00, A: 0x22},
+		{R: 0xfc, G: 0x82, B: 0x00, A: 0x32}, {R: 0xfd, G: 0x8b, B: 0x00, A: 0x41}, {R: 0xfd, G: 0x9b, B: 0x00, A: 0x51},
+		{R: 0xff, G: 0xab, B: 0x25, A: 0x67}, {R: 0xff, G: 0xae, B: 0x35, A: 0x87}, {R: 0xff, G: 0xc5, B: 0x3d, A: 0xff},
+		{R: 0xff, G: 0xd6, B: 0x0a, A: 0xff}, {R: 0xff, G: 0xca, B: 0x16, A: 0xff}, {R: 0xff, G: 0xe7, B: 0xb3, A: 0xff},
+	},
+	Orange: [12]color.NRGBA{
+		{R: 0xec, G: 0x36, B: 0x00, A: 0x07}, {R: 0xfe, G: 0x6d, B: 0x00, A: 0x0e}, {R: 0xfb, G: 0x6a, B: 0x00, A: 0x25},
+		{R: 0xff, G: 0x59, B: 0x00, A: 0x39}, {R: 0xff, G: 0x61, B: 0x00, A: 0x4a}, {R: 0xfd, G: 0x75, B: 0x04, A: 0x5c},
+		{R: 0xff, G: 0x83, B: 0x2c, A: 0x75}, {R: 0xfe, G: 0x84, B: 0x38, A: 0x9d}, {R: 0xfe, G: 0x6d, B: 0x15, A: 0xf7},
+		{R: 0xff, G: 0x80, B: 0x1f, A: 0xff}, {R: 0xff, G: 0xa0, B: 0x57, A: 0xff}, {R: 0xff, G: 0xe0, B: 0xc2, A: 0xff},
+	},
+	Yellow: [12]color.NRGBA{
+		{R: 0xd1, G: 0x51, B: 0x00, A: 0x04}, {R: 0xf9, G: 0xb4, B: 0x00, A: 0x0b}, {R: 0xff, G: 0xaa, B: 0x00, A: 0x1e},
+		{R: 0xfd, G: 0xb7, B: 0x00, A: 0x28}, {R: 0xfe, G: 0xbb, B: 0x00, A: 0x36}, {R: 0xfe, G: 0xc4, B: 0x00, A: 0x46},
+		{R: 0xfd, G: 0xcb, B: 0x22, A: 0x5c}, {R: 0xfd, G: 0xca, B: 0x32, A: 0x7b}, {R: 0xff, G: 0xe6, B: 0x29, A: 0xff},
+		{R: 0xff, G: 0xff, B: 0x57, A: 0xff}, {R: 0xfe, G: 0xe9, B: 0x49, A: 0xf5}, {R: 0xfe, G: 0xf6, B: 0xba, A: 0xf6},
+	},
+}
+
+type radixAccentStyle struct {
+	Base, Subtle, Selected         color.NRGBA
+	Solid, Hover, Pressed, OnSolid color.NRGBA
+	IndicatorCandidates            [4]color.NRGBA
+	TextCandidates                 []color.NRGBA
+}
+
+var radixAccentPresets = map[AccentPreset][2]radixAccentStyle{
+	"radix:blue": {
+		{
+			Base:                RadixLight.Blue[8],
+			Subtle:              RadixLight.Blue[2],
+			Selected:            RadixLight.Blue[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Blue[8], RadixLight.Blue[9], RadixLight.Blue[10], RadixLight.Blue[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Blue[10], RadixDark.Blue[7], RadixDark.Blue[6], RadixLight.Blue[11]},
+			Solid:               RadixLight.Blue[10],
+			Hover:               RadixDark.Blue[7],
+			Pressed:             RadixDark.Blue[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+		{
+			Base:                RadixDark.Blue[8],
+			Subtle:              RadixDark.Blue[3],
+			Selected:            RadixDark.Blue[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixDark.Blue[8], RadixDark.Blue[9], RadixDark.Blue[10], RadixDark.Blue[11]},
+			TextCandidates:      []color.NRGBA{RadixDark.Blue[10], RadixDark.Blue[11]},
+			Solid:               RadixLight.Blue[10],
+			Hover:               RadixDark.Blue[7],
+			Pressed:             RadixDark.Blue[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+	},
+	"radix:purple": {
+		{
+			Base:                RadixLight.Violet[8],
+			Subtle:              RadixLight.Violet[2],
+			Selected:            RadixLight.Violet[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Violet[8], RadixLight.Violet[9], RadixLight.Violet[10], RadixLight.Violet[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Violet[10], RadixDark.Violet[7], RadixDark.Violet[6], RadixLight.Violet[11]},
+			Solid:               RadixLight.Violet[8],
+			Hover:               RadixLight.Violet[9],
+			Pressed:             RadixDark.Violet[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+		{
+			Base:                RadixDark.Violet[8],
+			Subtle:              RadixDark.Violet[3],
+			Selected:            RadixDark.Violet[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixDark.Violet[8], RadixDark.Violet[9], RadixDark.Violet[10], RadixDark.Violet[11]},
+			TextCandidates:      []color.NRGBA{RadixDark.Violet[10], RadixDark.Violet[11]},
+			Solid:               RadixLight.Violet[8],
+			Hover:               RadixLight.Violet[9],
+			Pressed:             RadixDark.Violet[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+	},
+	"radix:pink": {
+		{
+			Base:                RadixLight.Pink[8],
+			Subtle:              RadixLight.Pink[2],
+			Selected:            RadixLight.Pink[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Pink[8], RadixLight.Pink[9], RadixLight.Pink[10], RadixLight.Pink[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Pink[10], RadixDark.Pink[7], RadixDark.Pink[6], RadixLight.Pink[11]},
+			Solid:               RadixLight.Pink[10],
+			Hover:               RadixDark.Pink[7],
+			Pressed:             RadixDark.Pink[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+		{
+			Base:                RadixDark.Pink[8],
+			Subtle:              RadixDark.Pink[3],
+			Selected:            RadixDark.Pink[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixDark.Pink[8], RadixDark.Pink[9], RadixDark.Pink[10], RadixDark.Pink[11]},
+			TextCandidates:      []color.NRGBA{RadixDark.Pink[10], RadixDark.Pink[11]},
+			Solid:               RadixLight.Pink[10],
+			Hover:               RadixDark.Pink[7],
+			Pressed:             RadixDark.Pink[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+	},
+	"radix:red": {
+		{
+			Base:                RadixLight.Red[8],
+			Subtle:              RadixLight.Red[2],
+			Selected:            RadixLight.Red[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Red[8], RadixLight.Red[9], RadixLight.Red[10], RadixLight.Red[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Red[10], RadixDark.Red[7], RadixDark.Red[6], RadixLight.Red[11]},
+			Solid:               RadixLight.Red[10],
+			Hover:               RadixDark.Red[7],
+			Pressed:             RadixDark.Red[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+		{
+			Base:                RadixDark.Red[8],
+			Subtle:              RadixDark.Red[3],
+			Selected:            RadixDark.Red[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixDark.Red[8], RadixDark.Red[9], RadixDark.Red[10], RadixDark.Red[11]},
+			TextCandidates:      []color.NRGBA{RadixDark.Red[10], RadixDark.Red[11]},
+			Solid:               RadixLight.Red[10],
+			Hover:               RadixDark.Red[7],
+			Pressed:             RadixDark.Red[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+	},
+	"radix:orange": {
+		{
+			Base:                RadixLight.Orange[8],
+			Subtle:              RadixLight.Orange[2],
+			Selected:            RadixLight.Orange[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Orange[8], RadixLight.Orange[9], RadixLight.Orange[10], RadixLight.Orange[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Orange[10], RadixDark.Orange[7], RadixDark.Orange[6], RadixLight.Orange[11]},
+			Solid:               RadixLight.Orange[10],
+			Hover:               RadixDark.Orange[7],
+			Pressed:             RadixDark.Orange[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+		{
+			Base:                RadixDark.Orange[8],
+			Subtle:              RadixDark.Orange[3],
+			Selected:            RadixDark.Orange[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixDark.Orange[8], RadixDark.Orange[9], RadixDark.Orange[10], RadixDark.Orange[11]},
+			TextCandidates:      []color.NRGBA{RadixDark.Orange[10], RadixDark.Orange[11]},
+			Solid:               RadixLight.Orange[10],
+			Hover:               RadixDark.Orange[7],
+			Pressed:             RadixDark.Orange[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+	},
+	"radix:yellow": {
+		{
+			Base:                RadixLight.Yellow[8],
+			Subtle:              RadixLight.Yellow[2],
+			Selected:            RadixLight.Yellow[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Yellow[8], RadixLight.Yellow[9], RadixLight.Yellow[10], RadixLight.Yellow[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Yellow[10], RadixDark.Yellow[7], RadixDark.Yellow[6], RadixLight.Yellow[11]},
+			Solid:               RadixLight.Yellow[8],
+			Hover:               RadixLight.Yellow[9],
+			Pressed:             RadixLight.Yellow[7],
+			OnSolid:             RadixLight.Slate[11],
+		},
+		{
+			Base:                RadixDark.Yellow[8],
+			Subtle:              RadixDark.Yellow[3],
+			Selected:            RadixDark.Yellow[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixDark.Yellow[8], RadixDark.Yellow[9], RadixDark.Yellow[10], RadixDark.Yellow[11]},
+			TextCandidates:      []color.NRGBA{RadixDark.Yellow[10], RadixDark.Yellow[11]},
+			Solid:               RadixLight.Yellow[8],
+			Hover:               RadixLight.Yellow[9],
+			Pressed:             RadixLight.Yellow[7],
+			OnSolid:             RadixLight.Slate[11],
+		},
+	},
+	"radix:green": {
+		{
+			Base:                RadixLight.Green[8],
+			Subtle:              RadixLight.Green[2],
+			Selected:            RadixLight.Green[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Green[8], RadixLight.Green[9], RadixLight.Green[10], RadixLight.Green[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Green[10], RadixDark.Green[7], RadixDark.Green[6], RadixLight.Green[11]},
+			Solid:               RadixLight.Green[10],
+			Hover:               RadixDark.Green[7],
+			Pressed:             RadixDark.Green[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+		{
+			Base:                RadixDark.Green[8],
+			Subtle:              RadixDark.Green[3],
+			Selected:            RadixDark.Green[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixDark.Green[8], RadixDark.Green[9], RadixDark.Green[10], RadixDark.Green[11]},
+			TextCandidates:      []color.NRGBA{RadixDark.Green[10], RadixDark.Green[11]},
+			Solid:               RadixLight.Green[10],
+			Hover:               RadixDark.Green[7],
+			Pressed:             RadixDark.Green[6],
+			OnSolid:             Palette.Neutral.White,
+		},
+	},
+	"radix:graphite": {
+		{
+			Base:                RadixLight.Gray[8],
+			Subtle:              RadixLight.Gray[2],
+			Selected:            RadixLight.Gray[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Gray[8], RadixLight.Gray[9], RadixLight.Gray[10], RadixLight.Gray[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Gray[10], RadixDark.Gray[7], RadixDark.Gray[6], RadixLight.Gray[11]},
+			Solid:               RadixDark.Gray[8],
+			Hover:               RadixLight.Gray[10],
+			Pressed:             RadixDark.Gray[7],
+			OnSolid:             Palette.Neutral.White,
+		},
+		{
+			Base:                RadixDark.Gray[8],
+			Subtle:              RadixDark.Gray[3],
+			Selected:            RadixDark.Gray[4],
+			IndicatorCandidates: [4]color.NRGBA{RadixDark.Gray[8], RadixDark.Gray[9], RadixDark.Gray[10], RadixDark.Gray[11]},
+			TextCandidates:      []color.NRGBA{RadixDark.Gray[10], RadixDark.Gray[11]},
+			Solid:               RadixDark.Gray[8],
+			Hover:               RadixLight.Gray[10],
+			Pressed:             RadixDark.Gray[7],
+			OnSolid:             Palette.Neutral.White,
+		},
+	},
+}
+
+func radixAccent(preset AccentPreset, dark bool) (radixAccentStyle, bool) {
+	styles, ok := radixAccentPresets[preset]
+	if dark {
+		return styles[1], ok
+	}
+	return styles[0], ok
 }
 
 func lightSemantic() Semantic {
 	return Semantic{
 		Color: Colors{
 			Bg: ColorsBg{
-				Window: Palette.Gray.N200,
+				Window: RadixLight.Slate[3],
 			},
 			Surface: ColorsSurface{
-				Card:            Palette.Gray.N0,
-				Terminal:        Palette.Gray.N25,
-				Raised:          Palette.Gray.N0,
-				Sunken:          Palette.Gray.N75,
-				Field:           Palette.Gray.N60,
-				Zebra:           Palette.Gray.N40,
-				SettingsGroup:   Palette.Gray.N40,
-				Control:         Palette.Gray.N100,
-				ControlStrong:   Palette.Gray.N175,
-				SegmentTrack:    Palette.Gray.N195,
-				SegmentSelected: Palette.Gray.N0,
-				Keycap:          Palette.Gray.N0,
-				LiftStack:       color.NRGBA{R: 0xf9, G: 0xf9, B: 0xfa, A: 0xff},
+				Card:            Palette.Neutral.White,
+				Terminal:        RadixLight.Slate[0],
+				Raised:          Palette.Neutral.White,
+				Sunken:          RadixLight.Slate[2],
+				Input:           RadixLight.Slate[1],
+				Field:           RadixLight.Slate[2],
+				Zebra:           RadixLight.Slate[1],
+				SettingsGroup:   RadixLight.Slate[1],
+				Control:         RadixLight.Slate[2],
+				ControlStrong:   RadixLight.Slate[3],
+				SegmentTrack:    RadixLight.Slate[2],
+				SegmentSelected: Palette.Neutral.White,
+				Keycap:          RadixLight.Slate[0],
+				LiftStack:       RadixLight.Slate[1],
 			},
 			State: ColorsState{
-				Hover:          Palette.Gray.N50,
-				Selected:       Palette.Gray.N150,
-				RowHover:       Palette.Gray.N110,
-				RowSelected:    Palette.Gray.N198,
-				Pressed:        Palette.Gray.N225,
-				OnWindow:       Palette.Gray.N300,
-				RailSelected:   Palette.Black.A14,
-				SelectedAccent: Palette.Blue.N90,
-				TabHover:       color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x73},
-				RailHover:      color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x0b},
-				RailPressed:    Palette.Black.A12,
+				Hover:          RadixLight.Slate[3],
+				Selected:       RadixLight.Slate[4],
+				RowHover:       RadixLight.Slate[3],
+				RowSelected:    RadixLight.Slate[4],
+				Pressed:        RadixLight.Slate[4],
+				OnWindow:       RadixLight.Slate[4],
+				RailSelected:   RadixLightAlpha.Gray[5],
+				SelectedAccent: RadixLight.Blue[4],
+				TabHover:       Palette.White.A42,
+				RailHover:      RadixLightAlpha.Slate[2],
+				RailPressed:    RadixLightAlpha.Slate[4],
 			},
 			Border: ColorsBorder{
-				Card:            Palette.Black.A06,
-				Terminal:        Palette.Black.A08,
-				Subtle:          Palette.Gray.N125,
-				Divider:         Palette.Gray.N100,
-				Tab:             Palette.Gray.N150,
-				Control:         Palette.Gray.N225,
-				Field:           Palette.Black.A04,
-				FieldHover:      Palette.Black.A12,
-				Check:           Palette.Gray.N650,
-				Keycap:          Palette.Gray.N250,
-				SeparatorWindow: Palette.Gray.N325,
-				OnGlass:         Palette.Black.A10,
-				Raised:          Palette.Black.A08,
-				HairlineStrong:  Palette.Black.A10,
-				ControlHover:    Palette.Gray.N400,
+				Card:            RadixLightAlpha.Slate[3],
+				Terminal:        RadixLightAlpha.Slate[5],
+				Subtle:          RadixLight.Slate[3],
+				Divider:         RadixLight.Slate[2],
+				Tab:             RadixLight.Slate[5],
+				Control:         RadixLight.Slate[6],
+				Field:           RadixLight.Slate[6],
+				FieldHover:      RadixLight.Slate[7],
+				SettingsRow:     RadixLight.Slate[3],
+				Check:           RadixLight.Slate[9],
+				Keycap:          RadixLight.Slate[6],
+				SeparatorWindow: RadixLight.Slate[6],
+				OnGlass:         RadixLightAlpha.Slate[4],
+				Raised:          RadixLightAlpha.Slate[5],
+				HairlineStrong:  RadixLightAlpha.Slate[6],
+				ControlHover:    RadixLight.Slate[7],
 			},
 			Text: ColorsText{
-				Primary:        Palette.Gray.N900,
-				Secondary:      Palette.Gray.N730,
-				Tertiary:       Palette.Gray.N710,
-				Quaternary:     Palette.Gray.N680,
-				Muted:          Palette.Gray.N700,
-				Strong:         Palette.Gray.N850,
-				Action:         Palette.Gray.N800,
-				NeutralBadge:   Palette.Gray.N750,
-				Disabled:       Palette.Gray.N475,
-				Placeholder:    Palette.Gray.N400,
-				OnAccent:       Palette.Gray.N0,
-				Accent:         Palette.Blue.N600,
-				AccentStrong:   Palette.Blue.N700,
-				SelectedAccent: Palette.Blue.N700,
+				Primary:        RadixLight.Slate[11],
+				Secondary:      RadixLight.Slate[10],
+				Tertiary:       RadixLight.Slate[10],
+				Quaternary:     RadixLight.Slate[10],
+				Muted:          RadixLight.Slate[10],
+				Strong:         RadixLight.Slate[11],
+				Action:         RadixLight.Slate[11],
+				NeutralBadge:   RadixLight.Slate[10],
+				Disabled:       RadixLight.Slate[8],
+				Placeholder:    RadixLight.Slate[7],
+				OnAccent:       Palette.Neutral.White,
+				Accent:         RadixLight.Blue[10],
+				AccentStrong:   RadixDark.Blue[7],
+				SelectedAccent: RadixDark.Blue[6],
 			},
 			Icon: ColorsIcon{
-				Default:    Palette.Gray.N700,
-				Subtle:     Palette.Gray.N600,
-				Faint:      Palette.Gray.N500,
-				Folder:     Palette.Blue.N300,
-				FolderFill: Palette.Blue.N100,
+				Default:    RadixLight.Slate[10],
+				Subtle:     RadixLight.Slate[9],
+				Faint:      RadixLight.Slate[8],
+				Folder:     RadixLight.Blue[8],
+				FolderFill: RadixLight.Blue[3],
+			},
+			Focus: ColorsFocus{
+				Ring: RadixLight.Blue[10],
 			},
 			Accent: ColorsAccent{
-				Default: Palette.Blue.N500,
-				Subtle:  Palette.Blue.N50,
-				Tint035: Palette.BlueA.A035,
-				Tint06:  Palette.BlueA.A06,
-				Tint08:  Palette.BlueA.A08,
-				Tint10:  Palette.BlueA.A10,
-				Tint13:  Palette.BlueA.A13,
-				Tint15:  Palette.BlueA.A15,
-				Tint16:  Palette.BlueA.A16,
-				Tint18:  Palette.BlueA.A18,
-				Tint28:  Palette.BlueA.A28,
-				Tint35:  Palette.BlueA.A35,
-				Tint50:  Palette.BlueA.A50,
-				Hover:   Palette.Blue.N600,
-				Pressed: Palette.Blue.N700,
+				Default:     RadixLight.Blue[8],
+				Solid:       RadixLight.Blue[10],
+				Hover:       RadixDark.Blue[7],
+				Pressed:     RadixDark.Blue[6],
+				Indicator:   RadixLight.Blue[10],
+				OnIndicator: Palette.Neutral.White,
+				Subtle:      RadixLight.Blue[2],
+				Tint035:     Palette.BlueOverlay.A035,
+				Tint06:      Palette.BlueOverlay.A06,
+				Tint08:      Palette.BlueOverlay.A08,
+				Tint10:      Palette.BlueOverlay.A10,
+				Tint13:      Palette.BlueOverlay.A13,
+				Tint15:      Palette.BlueOverlay.A15,
+				Tint16:      Palette.BlueOverlay.A16,
+				Tint18:      Palette.BlueOverlay.A18,
+				Tint28:      Palette.BlueOverlay.A28,
+				Tint35:      Palette.BlueOverlay.A35,
+				Tint50:      Palette.BlueOverlay.A50,
 			},
 			Success: ColorsSuccess{
-				Default: Palette.Green.N500,
-				Text:    Palette.Green.N700,
-				Subtle:  Palette.Green.N50,
-				Halo:    Palette.GreenA.A14,
-				OnGlass: Palette.GreenA.A15,
+				Default: RadixLight.Green[8],
+				Text:    RadixDark.Green[7],
+				Subtle:  RadixLight.Green[2],
+				Halo:    RadixLightAlpha.Green[3],
+				OnGlass: RadixLightAlpha.Green[3],
 			},
 			Warning: ColorsWarning{
-				Default:    Palette.Amber.N500,
-				Text:       Palette.Amber.N600,
-				TextStrong: Palette.Amber.N700,
-				Subtle:     Palette.Amber.N50,
-				Tint14:     Palette.AmberA.A14,
-				Halo:       Palette.AmberA.A18,
+				Default:    RadixLight.Amber[10],
+				Text:       RadixDark.Amber[7],
+				TextStrong: RadixDark.Amber[7],
+				Subtle:     RadixLight.Amber[2],
+				Tint14:     RadixLightAlpha.Amber[2],
+				Halo:       RadixLightAlpha.Amber[2],
 			},
 			Status: ColorsStatus{
-				Offline:       Palette.Gray.N350,
-				Paused:        Palette.Gray.N400,
-				Scrollbar:     color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x52},
-				DividerHandle: Palette.Gray.N400,
-				Danger:        color.NRGBA{R: 0xdc, G: 0x26, B: 0x26, A: 0xff},
+				Offline:       RadixLight.Slate[8],
+				Paused:        RadixLight.Slate[8],
+				Scrollbar:     Palette.Material.ScrollbarLight,
+				DividerHandle: RadixLight.Slate[7],
+				Danger:        RadixLight.Red[10],
 			},
 			Fill: ColorsFill{
-				Quiet:           Palette.Black.A05,
-				Quieter:         Palette.Black.A04,
-				Placeholder:     Palette.Black.A035,
-				PlaceholderEdge: Palette.Black.A05,
-				Strong:          Palette.Gray.N900,
-				Shimmer:         Palette.Gray.N40,
+				Quiet:           RadixLightAlpha.Slate[2],
+				Quieter:         RadixLightAlpha.Slate[1],
+				Placeholder:     RadixLightAlpha.Slate[1],
+				PlaceholderEdge: RadixLightAlpha.Slate[2],
+				Strong:          RadixLight.Slate[11],
+				Shimmer:         RadixLight.Slate[1],
 				QuietHover:      Palette.Black.A08,
-				Skeleton:        Palette.Gray.N175,
+				Skeleton:        RadixLight.Slate[3],
 			},
 			Traffic: ColorsTraffic{
 				Close:    Palette.Traffic.Red,
@@ -3247,9 +3519,9 @@ func lightSemantic() Semantic {
 				Edge:     Palette.Black.A15,
 			},
 			Tooltip: ColorsTooltip{
-				Bg:   Palette.Ink.A92,
-				Text: Palette.Gray.N0,
-				Kbd:  Palette.White.A60,
+				Bg:   Palette.Material.TooltipLight,
+				Text: Palette.Neutral.White,
+				Kbd:  Palette.White.A70,
 			},
 			Glass: ColorsGlass{
 				TitleTab:  Palette.White.A85,
@@ -3258,43 +3530,50 @@ func lightSemantic() Semantic {
 				Highlight: Palette.White.A90,
 			},
 			Danger: ColorsDanger{
-				Default: Palette.Red.N500,
-				Text:    Palette.Red.N700,
-				Subtle:  Palette.Red.N50,
-				Tint14:  color.NRGBA{R: 0xff, G: 0x3b, B: 0x30, A: 0x24},
-				Hover:   Palette.Red.N500,
-				Pressed: Palette.Red.N500,
+				Default:    RadixLight.Red[8],
+				Text:       RadixLight.Red[10],
+				OnTitleTab: RadixLight.Red[10],
+				Subtle:     RadixLight.Red[2],
+				Solid:      RadixLight.Red[10],
+				Hover:      RadixDark.Red[7],
+				Pressed:    RadixDark.Red[6],
+				OnSolid:    Palette.Neutral.White,
+				Tint14:     RadixLightAlpha.Red[3],
 			},
 			Protocol: ColorsProtocol{
-				SftpBg:    Palette.Blue.N50,
-				SftpGlyph: Palette.Blue.N500,
-				FtpBg:     Palette.Gray.N100,
-				FtpGlyph:  Palette.Gray.N600,
+				SftpBg:    RadixLight.Blue[2],
+				SftpGlyph: RadixLight.Blue[10],
+				FtpBg:     RadixLight.Slate[2],
+				FtpGlyph:  RadixLight.Slate[10],
 			},
 			Overlay: ColorsOverlay{
 				Backdrop: Palette.BlackA.A40,
 			},
 			AccentChoices: ColorsAccentChoices{
-				Blue:     Palette.Blue.N500,
-				Purple:   Palette.AccentChoice.Purple,
-				Pink:     Palette.AccentChoice.Pink,
-				Red:      Palette.Red.N500,
-				Orange:   Palette.AccentChoice.Orange,
-				Yellow:   Palette.AccentChoice.Yellow,
-				Green:    Palette.Green.N500,
-				Graphite: Palette.Gray.N600,
+				Blue:     RadixLight.Blue[8],
+				Purple:   RadixLight.Violet[8],
+				Pink:     RadixLight.Pink[8],
+				Red:      RadixLight.Red[8],
+				Orange:   RadixLight.Orange[8],
+				Yellow:   RadixLight.Yellow[8],
+				Green:    RadixLight.Green[8],
+				Graphite: RadixLight.Gray[8],
 			},
 			Scrim: Palette.Black.A18,
+			Switch: ColorsSwitch{
+				KnobOff: RadixLight.Slate[11],
+			},
 			Keycap: ColorsKeycap{
 				InkBg:    Palette.WhiteA.A16,
 				InkText:  Palette.White.A75,
-				AccentBg: Palette.WhiteA.A20,
+				AccentBg: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x33},
+				DangerBg: Palette.Black.A20,
 			},
 			Toast: ColorsToast{
-				Action:  Palette.DarkTint.Blue300,
-				Ok:      Palette.DarkTint.Green400,
-				Error:   Palette.DarkTint.Red400,
-				Warning: Palette.DarkTint.Amber400,
+				Action:  RadixDark.Blue[10],
+				Ok:      RadixDark.Green[10],
+				Error:   RadixDark.Red[10],
+				Warning: RadixDark.Amber[10],
 			},
 		},
 		Radius: Radii{
@@ -3581,40 +3860,42 @@ func lightSemantic() Semantic {
 			FloatButton:       Shadow{{X: 0, Y: 2, Blur: 8, Spread: 0, Color: Palette.Black.A10}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A08}},
 			Lift:              Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A10}, {X: 0, Y: 10, Blur: 28, Spread: 0, Color: Palette.Black.A16}, {X: 0, Y: 2, Blur: 6, Spread: 0, Color: Palette.Black.A08}},
 			LiftStack:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A08}, {X: 0, Y: 4, Blur: 10, Spread: 0, Color: Palette.Black.A06}},
-			FocusRing:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: Palette.Blue.N500}},
+			FocusRing:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Blue[10]}},
 			HoverRing:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.Black.A14}},
-			Flash:             Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.BlueA.A18, Inset: true}},
+			Flash:             Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.BlueOverlay.A18, Inset: true}},
 			Placeholder:       Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.Black.A05, Inset: true}},
-			PlaceholderAccent: Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.BlueA.A28, Inset: true}},
+			PlaceholderAccent: Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.BlueOverlay.A28, Inset: true}},
 			OsSelected:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A08}},
 			GlassHighlight:    Shadow{{X: 0, Y: 0.5, Blur: 0, Spread: 0, Color: Palette.White.A90, Inset: true}},
-			DotOnline:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.GreenA.A14}},
-			DotConnecting:     Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.AmberA.A18}},
+			DotOnline:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: RadixLightAlpha.Green[3]}},
+			DotConnecting:     Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: RadixLightAlpha.Amber[2]}},
 			Popover:           Palette.Shadow.Popover,
 			Dialog:            Shadow{{X: 0, Y: 10, Blur: 30, Spread: 0, Color: Palette.BlackA.A30}},
 			Modal:             Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A12}, {X: 0, Y: 24, Blur: 64, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x38}}, {X: 0, Y: 4, Blur: 16, Spread: 0, Color: Palette.Black.A08}},
-			InputFocus:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: Palette.Blue.N500, Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.BlueA.A16}},
-			InputError:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: Palette.Red.N500, Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: color.NRGBA{R: 0xff, G: 0x3b, B: 0x30, A: 0x24}}},
+			InputFocus:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: RadixLight.Blue[10], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 2, Color: Palette.BlueOverlay.A08}},
+			InputError:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Red[10], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: RadixLightAlpha.Red[3]}},
 			SwitchKnob:        Shadow{{X: 0, Y: 1, Blur: 2, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x33}}},
-			ThemeSelected:     Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.BlueA.A16}},
-			ControlFocus:      Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: Palette.Blue.N500}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueA.A16}},
+			ThemeSelected:     Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.BlueOverlay.A16}},
+			ControlFocus:      Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Blue[10]}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueOverlay.A16}},
 			CardInset:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A06, Inset: true}},
 		},
 		Glass: Glass{
 			Fade: GlassFade{
-				Blur1:       Palette.Blur.N1,
-				Blur2:       Palette.Blur.N3,
-				Blur3:       Palette.Blur.N5,
-				Mask1Solid:  Palette.Ratio.N0_45,
-				Mask1End:    Palette.Ratio.N1,
-				Mask2Solid:  Palette.Ratio.N0_4,
-				Mask2End:    Palette.Ratio.N0_78,
-				Mask3Solid:  Palette.Ratio.N0_3,
-				Mask3End:    Palette.Ratio.N0_6,
-				TintStart:   Palette.Ratio.N0_92,
-				TintMid:     Palette.Ratio.N0_78,
-				TintMidStop: Palette.Ratio.N0_45,
-				TintEnd:     Palette.Ratio.N0,
+				Blur1:           Palette.Blur.N1,
+				Blur2:           Palette.Blur.N3,
+				Blur3:           Palette.Blur.N5,
+				Mask1Solid:      Palette.Ratio.N0_45,
+				Mask1End:        Palette.Ratio.N1,
+				Mask2Solid:      Palette.Ratio.N0_4,
+				Mask2End:        Palette.Ratio.N0_78,
+				Mask3Solid:      Palette.Ratio.N0_3,
+				Mask3End:        Palette.Ratio.N0_6,
+				TintStart:       Palette.Ratio.N0_92,
+				TintMid:         Palette.Ratio.N0_78,
+				TintMidStop:     Palette.Ratio.N0_45,
+				TintEnd:         Palette.Ratio.N0,
+				TextBandOpacity: 0.95,
+				TextBandExtent:  0.83,
 			},
 			Float: GlassFloat{
 				Blur:     Palette.Blur.N16,
@@ -3630,11 +3911,9 @@ func lightSemantic() Semantic {
 		Opacity: Opacities{
 			WindowTint:                Palette.Ratio.N0_18,
 			TitlebarTint:              Palette.Ratio.N0_92,
-			PaneUnfocusedContent:      Palette.Ratio.N0_5,
-			PaneUnfocusedSaturate:     Palette.Ratio.N0_35,
-			PaneUnfocusedStatus:       Palette.Ratio.N0_55,
-			PaneHoverContent:          Palette.Ratio.N0_78,
-			PaneHoverSaturate:         Palette.Ratio.N0_7,
+			AgentRingUnfocused:        Palette.Ratio.N0_55,
+			AgentRingHover:            Palette.Ratio.N0_78,
+			InactivePaneTint:          0.16,
 			DragSource:                Palette.Ratio.N0_4,
 			LiftStackBack:             Palette.Ratio.N0_8,
 			Hidden:                    Palette.Ratio.N0,
@@ -3673,6 +3952,7 @@ func lightSemantic() Semantic {
 				LiveBeat:          900 * time.Millisecond,
 				AgentRing:         6000 * time.Millisecond,
 				FrameInterval:     16 * time.Millisecond,
+				Zoom:              240 * time.Millisecond,
 				PaneEnter:         220 * time.Millisecond,
 				PaneClose:         160 * time.Millisecond,
 				DividerFade:       120 * time.Millisecond,
@@ -3693,6 +3973,7 @@ func lightSemantic() Semantic {
 			},
 			Easing: MotionEasing{
 				Out:    Palette.Easing.EaseOut,
+				Pane:   Bezier{0.2, 0.8, 0.2, 1},
 				Search: Palette.Easing.InOut,
 				In:     Bezier{0.42, 0, 1, 1},
 			},
@@ -3700,6 +3981,7 @@ func lightSemantic() Semantic {
 				Displace: Palette.Spring.Snappy,
 				Drop:     Palette.Spring.Drop,
 				Smooth:   Palette.Spring.Smooth,
+				Zoom:     Spring{Duration: 240 * time.Millisecond, Bounce: 0},
 				Content:  Palette.Spring.Content,
 			},
 			Drag: MotionDrag{
@@ -3715,78 +3997,90 @@ func lightSemantic() Semantic {
 	}
 }
 
-// darkOverrides applies the derived dark theme on top of light (semantic tier only).
+// darkOverrides resolves the dark semantic aliases.
 func darkOverrides(s *Semantic) {
-	s.Color.Bg.Window = Palette.Graphite.N950
-	s.Color.Surface.Card = Palette.Graphite.N800
-	s.Color.Surface.Terminal = Palette.Graphite.N850
-	s.Color.Surface.Raised = Palette.Graphite.N700
-	s.Color.Surface.Sunken = Palette.Graphite.N750
-	s.Color.Surface.Field = Palette.Graphite.N750
-	s.Color.Surface.Zebra = Palette.Graphite.N775
-	s.Color.Surface.Control = Palette.Graphite.N700
-	s.Color.Surface.ControlStrong = Palette.Graphite.N650
-	s.Color.Surface.Keycap = Palette.Graphite.N700
-	s.Color.Surface.SettingsGroup = Palette.WhiteA.A06
-	s.Color.Surface.SegmentTrack = Palette.Graphite.N700
-	s.Color.Surface.SegmentSelected = Palette.Graphite.N545
-	s.Color.State.Hover = Palette.Graphite.N750
-	s.Color.State.Selected = Palette.Graphite.N650
-	s.Color.State.Pressed = Palette.Graphite.N600
-	s.Color.State.OnWindow = Palette.Graphite.N600
-	s.Color.State.RailSelected = Palette.Graphite.N600
-	s.Color.State.RowHover = Palette.Graphite.N680
-	s.Color.State.RowSelected = Palette.Graphite.N620
-	s.Color.State.SelectedAccent = Palette.DarkTint.BlueSelection
-	s.Color.Border.Card = Palette.WhiteA.A08
-	s.Color.Border.Terminal = Palette.WhiteA.A10
-	s.Color.Border.Subtle = Palette.Graphite.N650
-	s.Color.Border.Divider = Palette.Graphite.N650
-	s.Color.Border.Tab = Palette.Graphite.N650
-	s.Color.Border.Control = Palette.Graphite.N550
-	s.Color.Border.Keycap = Palette.Graphite.N550
-	s.Color.Border.SeparatorWindow = Palette.Graphite.N550
-	s.Color.Border.Field = Palette.WhiteA.A06
-	s.Color.Border.FieldHover = Palette.WhiteA.A16
-	s.Color.Border.OnGlass = Palette.WhiteA.A12
-	s.Color.Border.Raised = Palette.WhiteA.A10
-	s.Color.Border.HairlineStrong = Palette.WhiteA.A12
-	s.Color.Text.Primary = Palette.Graphite.N50
-	s.Color.Text.Secondary = Palette.Graphite.N175
-	s.Color.Text.Tertiary = Palette.Graphite.N190
-	s.Color.Text.Quaternary = Palette.Graphite.N300
-	s.Color.Text.Muted = Palette.Graphite.N200
-	s.Color.Text.Strong = Palette.Graphite.N100
-	s.Color.Text.Action = Palette.Graphite.N150
-	s.Color.Text.NeutralBadge = Palette.Graphite.N150
-	s.Color.Text.Disabled = Palette.Graphite.N400
-	s.Color.Text.Placeholder = Palette.Graphite.N500
-	s.Color.Text.Accent = Palette.DarkTint.Blue300
-	s.Color.Text.AccentStrong = Palette.DarkTint.Blue200
-	s.Color.Text.SelectedAccent = Palette.DarkTint.BlueSelectionText
-	s.Color.Icon.Default = Palette.Graphite.N200
-	s.Color.Icon.Subtle = Palette.Graphite.N300
-	s.Color.Icon.Faint = Palette.Graphite.N400
-	s.Color.Icon.FolderFill = Palette.DarkTint.BlueSubtle
-	s.Color.Accent.Subtle = Palette.DarkTint.BlueSubtle
-	s.Color.Accent.Tint16 = Palette.BlueA.A24
-	s.Color.Accent.Tint10 = Palette.BlueA.A18
-	s.Color.Success.Default = Palette.DarkTint.Green400
-	s.Color.Success.Text = Palette.DarkTint.Green300
-	s.Color.Success.Subtle = Palette.DarkTint.GreenSubtle
-	s.Color.Warning.Default = Palette.DarkTint.Amber400
-	s.Color.Warning.Text = Palette.DarkTint.Amber300
-	s.Color.Warning.TextStrong = Palette.DarkTint.Amber300
-	s.Color.Warning.Subtle = Palette.DarkTint.AmberSubtle
-	s.Color.Status.Offline = Palette.Graphite.N500
-	s.Color.Status.Paused = Palette.Graphite.N500
-	s.Color.Fill.Quiet = Palette.WhiteA.A08
-	s.Color.Fill.Quieter = Palette.WhiteA.A06
-	s.Color.Fill.Placeholder = Palette.WhiteA.A06
-	s.Color.Fill.PlaceholderEdge = Palette.WhiteA.A08
-	s.Color.Fill.Strong = Palette.Graphite.N50
+	s.Color.Bg.Window = RadixDark.Slate[1]
+	s.Color.Surface.Card = RadixDark.Slate[2]
+	s.Color.Surface.Terminal = RadixDark.Slate[2]
+	s.Color.Surface.Raised = RadixDark.Slate[4]
+	s.Color.Surface.Sunken = RadixDark.Slate[3]
+	s.Color.Surface.Input = RadixDark.Slate[2]
+	s.Color.Surface.Field = RadixDark.Slate[3]
+	s.Color.Surface.Zebra = RadixDark.Slate[3]
+	s.Color.Surface.Control = RadixDark.Slate[4]
+	s.Color.Surface.ControlStrong = RadixDark.Slate[5]
+	s.Color.Surface.Keycap = RadixDark.Slate[3]
+	s.Color.Surface.SettingsGroup = RadixDark.Slate[4]
+	s.Color.Surface.SegmentTrack = RadixDark.Slate[3]
+	s.Color.Surface.SegmentSelected = RadixDark.Slate[6]
+	s.Color.State.Hover = RadixDark.Slate[4]
+	s.Color.State.Selected = RadixDark.Slate[5]
+	s.Color.State.Pressed = RadixDark.Slate[5]
+	s.Color.State.OnWindow = RadixDark.Slate[4]
+	s.Color.State.RailSelected = RadixDarkAlpha.Gray[5]
+	s.Color.State.RowHover = RadixDark.Slate[4]
+	s.Color.State.RowSelected = RadixDark.Slate[5]
+	s.Color.State.SelectedAccent = RadixDark.Blue[4]
+	s.Color.Border.Card = RadixDarkAlpha.Slate[5]
+	s.Color.Border.Terminal = RadixDarkAlpha.Slate[5]
+	s.Color.Border.Subtle = RadixDark.Slate[5]
+	s.Color.Border.Divider = RadixDark.Slate[4]
+	s.Color.Border.Tab = RadixDark.Slate[5]
+	s.Color.Border.Control = RadixDark.Slate[6]
+	s.Color.Border.Keycap = RadixDark.Slate[6]
+	s.Color.Border.SeparatorWindow = RadixDark.Slate[6]
+	s.Color.Border.Field = RadixDark.Slate[6]
+	s.Color.Border.FieldHover = RadixDark.Slate[7]
+	s.Color.Border.SettingsRow = RadixDark.Slate[5]
+	s.Color.Border.Check = RadixDark.Slate[8]
+	s.Color.Border.OnGlass = RadixDarkAlpha.Slate[4]
+	s.Color.Border.Raised = RadixDarkAlpha.Slate[5]
+	s.Color.Border.HairlineStrong = RadixDarkAlpha.Slate[6]
+	s.Color.Text.Primary = RadixDark.Slate[11]
+	s.Color.Text.Secondary = RadixDark.Slate[10]
+	s.Color.Text.Tertiary = RadixDark.Slate[10]
+	s.Color.Text.Quaternary = RadixDark.Slate[10]
+	s.Color.Text.Muted = RadixDark.Slate[10]
+	s.Color.Text.Strong = RadixDark.Slate[11]
+	s.Color.Text.Action = RadixDark.Slate[11]
+	s.Color.Text.NeutralBadge = RadixDark.Slate[10]
+	s.Color.Text.Disabled = RadixDark.Slate[7]
+	s.Color.Text.Placeholder = RadixDark.Slate[7]
+	s.Color.Text.Accent = RadixDark.Blue[10]
+	s.Color.Text.AccentStrong = RadixDark.Blue[10]
+	s.Color.Text.SelectedAccent = RadixDark.Blue[10]
+	s.Color.Icon.Default = RadixDark.Slate[10]
+	s.Color.Icon.Subtle = RadixDark.Slate[10]
+	s.Color.Icon.Faint = RadixDark.Slate[8]
+	s.Color.Icon.Folder = RadixDark.Blue[10]
+	s.Color.Icon.FolderFill = RadixDark.Blue[3]
+	s.Color.Focus.Ring = RadixDark.Blue[10]
+	s.Color.Accent.Default = RadixDark.Blue[8]
+	s.Color.Accent.Indicator = RadixDark.Blue[10]
+	s.Color.Accent.OnIndicator = RadixDark.Slate[0]
+	s.Color.Accent.Subtle = RadixDark.Blue[3]
+	s.Color.Accent.Tint16 = Palette.BlueOverlay.A24
+	s.Color.Accent.Tint10 = Palette.BlueOverlay.A18
+	s.Color.Success.Default = RadixDark.Green[8]
+	s.Color.Success.Text = RadixDark.Green[10]
+	s.Color.Success.Subtle = RadixDark.Green[2]
+	s.Color.Success.Halo = RadixDarkAlpha.Green[3]
+	s.Color.Success.OnGlass = RadixDarkAlpha.Green[3]
+	s.Color.Warning.Default = RadixDark.Amber[8]
+	s.Color.Warning.Text = RadixDark.Amber[10]
+	s.Color.Warning.TextStrong = RadixDark.Amber[10]
+	s.Color.Warning.Subtle = RadixDark.Amber[2]
+	s.Color.Warning.Tint14 = RadixDarkAlpha.Amber[3]
+	s.Color.Warning.Halo = RadixDarkAlpha.Amber[3]
+	s.Color.Status.Offline = RadixDark.Slate[8]
+	s.Color.Status.Paused = RadixDark.Slate[8]
+	s.Color.Fill.Quiet = RadixDarkAlpha.Slate[2]
+	s.Color.Fill.Quieter = RadixDarkAlpha.Slate[1]
+	s.Color.Fill.Placeholder = RadixDarkAlpha.Slate[1]
+	s.Color.Fill.PlaceholderEdge = RadixDarkAlpha.Slate[2]
+	s.Color.Fill.Strong = RadixDark.Slate[11]
 	s.Color.Traffic.Edge = Palette.BlackA.A25
-	s.Color.Tooltip.Bg = Palette.InkDark.A95
+	s.Color.Tooltip.Bg = Palette.Material.TooltipDark
 	s.Color.Glass.TitleTab = Palette.WhiteA.A12
 	s.Color.Glass.Float = Palette.WhiteA.A10
 	s.Color.Glass.Bar = Palette.WhiteA.A08
@@ -3796,7 +4090,7 @@ func darkOverrides(s *Semantic) {
 	s.Shadow.PaneOutline = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A10, Inset: true}}
 	s.Shadow.TitleTab = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A10}, {X: 0, Y: 1, Blur: 2, Spread: 0, Color: Palette.BlackA.A30}}
 	s.Shadow.Lift = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A14}, {X: 0, Y: 10, Blur: 28, Spread: 0, Color: Palette.BlackA.A45}, {X: 0, Y: 2, Blur: 6, Spread: 0, Color: Palette.BlackA.A25}}
-	s.Shadow.FocusRing = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: Palette.Blue.N500}}
+	s.Shadow.FocusRing = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Blue[10]}}
 	s.Shadow.HoverRing = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.WhiteA.A20}}
 	s.Shadow.Ghost = Shadow{{X: 0, Y: 8, Blur: 24, Spread: 0, Color: Palette.BlackA.A45}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A12}}
 	s.Shadow.Tooltip = Shadow{{X: 0, Y: 4, Blur: 12, Spread: 0, Color: Palette.BlackA.A40}}
@@ -3804,38 +4098,39 @@ func darkOverrides(s *Semantic) {
 	s.Shadow.OsSelected = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A12}}
 	s.Shadow.Placeholder = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.WhiteA.A08, Inset: true}}
 	s.Shadow.GlassHighlight = Shadow{{X: 0, Y: 0.5, Blur: 0, Spread: 0, Color: Palette.WhiteA.A10, Inset: true}}
-	s.Opacity.PaneUnfocusedContent = Palette.Ratio.N0_45
 	s.Opacity.OsTint = Palette.Ratio.N0_18
-	s.Color.Fill.Shimmer = Palette.Graphite.N600
+	s.Opacity.InactivePaneTint = 0.2
+	s.Color.Fill.Shimmer = RadixDark.Slate[3]
 	s.Color.State.TabHover = Palette.WhiteA.A10
-	s.Color.State.RailHover = Palette.WhiteA.A06
-	s.Color.State.RailPressed = Palette.WhiteA.A12
-	s.Color.Status.Scrollbar = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x59}
-	s.Color.Status.DividerHandle = Palette.Graphite.N500
-	s.Color.Status.Danger = color.NRGBA{R: 0xef, G: 0x44, B: 0x44, A: 0xff}
-	s.Color.Surface.LiftStack = Palette.Graphite.N650
-	s.Color.Danger.Default = Palette.DarkTint.Red400
-	s.Color.Danger.Text = Palette.DarkTint.Red300
-	s.Color.Danger.Subtle = Palette.DarkTint.RedSubtle
-	s.Color.Protocol.SftpBg = Palette.DarkTint.BlueSubtle
-	s.Color.Protocol.FtpBg = Palette.Graphite.N700
-	s.Color.Protocol.FtpGlyph = Palette.Graphite.N250
+	s.Color.State.RailHover = RadixDarkAlpha.Slate[2]
+	s.Color.State.RailPressed = RadixDarkAlpha.Slate[4]
+	s.Color.Status.Scrollbar = Palette.Material.ScrollbarDark
+	s.Color.Status.DividerHandle = RadixDark.Slate[8]
+	s.Color.Status.Danger = RadixDark.Red[10]
+	s.Color.Surface.LiftStack = RadixDark.Slate[4]
+	s.Color.Danger.Default = RadixDark.Red[8]
+	s.Color.Danger.Text = RadixDark.Red[10]
+	s.Color.Danger.OnTitleTab = RadixDark.Red[11]
+	s.Color.Danger.Subtle = RadixDark.Red[2]
+	s.Color.Protocol.SftpBg = RadixDark.Blue[2]
+	s.Color.Protocol.SftpGlyph = RadixDark.Blue[10]
+	s.Color.Protocol.FtpBg = RadixDark.Slate[2]
+	s.Color.Protocol.FtpGlyph = RadixDark.Slate[10]
 	s.Color.Fill.QuietHover = Palette.WhiteA.A12
 	s.Shadow.Popover = Palette.Shadow.PopoverDark
-	s.Color.Border.ControlHover = Palette.Graphite.N550
+	s.Color.Border.ControlHover = RadixDark.Slate[7]
 	s.Shadow.Dialog = Shadow{{X: 0, Y: 10, Blur: 30, Spread: 0, Color: Palette.BlackA.A50}}
-	s.Color.Fill.Skeleton = Palette.Graphite.N550
-	s.Color.Danger.Tint14 = color.NRGBA{R: 0xff, G: 0x45, B: 0x3a, A: 0x38}
+	s.Color.Fill.Skeleton = RadixDark.Slate[7]
+	s.Color.Danger.Tint14 = RadixDarkAlpha.Red[3]
 	s.Color.Scrim = Palette.BlackA.A45
 	s.Shadow.Modal = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A12}, {X: 0, Y: 24, Blur: 64, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x8c}}, {X: 0, Y: 4, Blur: 16, Spread: 0, Color: Palette.BlackA.A30}}
-	s.Shadow.InputFocus = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: Palette.Blue.N500, Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.BlueA.A24}}
-	s.Shadow.InputError = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: Palette.DarkTint.Red400, Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: color.NRGBA{R: 0xff, G: 0x45, B: 0x3a, A: 0x38}}}
-	s.Shadow.ThemeSelected = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.BlueA.A24}}
-	s.Color.Accent.Hover = Palette.DarkTint.Blue300
-	s.Color.Accent.Pressed = Palette.DarkTint.Blue200
-	s.Color.Danger.Hover = Palette.DarkTint.Red400
-	s.Color.Danger.Pressed = Palette.DarkTint.Red300
-	s.Shadow.ControlFocus = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: Palette.Blue.N500}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueA.A24}}
+	s.Shadow.InputFocus = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: RadixDark.Blue[10], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 2, Color: Palette.BlueOverlay.A10}}
+	s.Shadow.InputError = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Red[10], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: RadixDarkAlpha.Red[3]}}
+	s.Shadow.ThemeSelected = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.BlueOverlay.A24}}
+	s.Color.Switch.KnobOff = Palette.Neutral.White
+	s.Color.Toast.Action = RadixDark.Blue[11]
+	s.Color.Keycap.InkText = Palette.White.A85
+	s.Shadow.ControlFocus = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Blue[10]}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueOverlay.A24}}
 	s.Shadow.CardInset = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A08, Inset: true}}
 }
 
@@ -3873,7 +4168,7 @@ func buildComponents(s *Semantic) Components {
 			PaddingRight:      s.Space.N8,
 			Gap:               s.Space.N7,
 			FontSize:          s.Font.Size.Body,
-			Text:              s.Color.Text.Muted,
+			Text:              s.Color.Text.Secondary,
 			TextSelected:      s.Color.Text.Primary,
 			WeightSelected:    s.Font.Weight.Medium,
 			BgSelected:        s.Color.Glass.TitleTab,
@@ -3896,8 +4191,8 @@ func buildComponents(s *Semantic) Components {
 			SpinnerSize:       s.Size.TabSpinner,
 			SpinnerStroke:     s.Size.IconStroke,
 			SpinnerPeriod:     s.Motion.Duration.Spin,
-			TextDisconnected:  s.Color.Text.Tertiary,
-			TextErrorSelected: s.Color.Danger.Text,
+			TextDisconnected:  s.Color.Text.Secondary,
+			TextErrorSelected: s.Color.Danger.OnTitleTab,
 			StateTransition:   s.Motion.Duration.Focus,
 		},
 		TitleAction: TitleActionTokens{
@@ -3907,7 +4202,7 @@ func buildComponents(s *Semantic) Components {
 			IconSize:         s.Size.IconMd,
 			BgOn:             s.Color.State.OnWindow,
 			IconOn:           s.Color.Text.Primary,
-			BgPrimary:        s.Color.Accent.Default,
+			BgPrimary:        s.Color.Accent.Solid,
 			IconPrimary:      s.Color.Text.OnAccent,
 			Separator:        s.Color.Border.SeparatorWindow,
 			SeparatorHeight:  s.Size.SeparatorTall,
@@ -3981,10 +4276,10 @@ func buildComponents(s *Semantic) Components {
 			Count:         s.Color.Text.Quaternary,
 			CountSize:     s.Font.Size.Caption,
 			DropBg:        s.Color.Accent.Tint08,
-			DropText:      s.Color.Text.Accent,
-			DropCount:     s.Color.Accent.Default,
+			DropText:      s.Color.Text.AccentStrong,
+			DropCount:     s.Color.Accent.Indicator,
 			ExpandTrack:   s.Color.Accent.Tint15,
-			ExpandFill:    s.Color.Accent.Default,
+			ExpandFill:    s.Color.Accent.Indicator,
 			ExpandHeight:  s.Size.ProgressThin,
 			ExpandDelay:   s.Motion.Duration.AutoExpand,
 			Transition:    s.Motion.Duration.Focus,
@@ -4074,31 +4369,27 @@ func buildComponents(s *Semantic) Components {
 			ActionTint:          s.Opacity.PaneActionTint,
 		},
 		PaneFocus: PaneFocusTokens{
-			RingFocused:              s.Shadow.FocusRing,
-			RingHover:                s.Shadow.HoverRing,
-			NameFocused:              s.Color.Text.Primary,
-			NameWeightFocused:        s.Font.Weight.Semibold,
-			NameUnfocused:            s.Color.Text.Muted,
-			NameWeightUnfocused:      s.Font.Weight.Medium,
-			HostUnfocused:            s.Color.Text.Disabled,
-			ContentOpacityUnfocused:  s.Opacity.PaneUnfocusedContent,
-			ContentSaturateUnfocused: s.Opacity.PaneUnfocusedSaturate,
-			StatusOpacityUnfocused:   s.Opacity.PaneUnfocusedStatus,
-			ContentOpacityHover:      s.Opacity.PaneHoverContent,
-			ContentSaturateHover:     s.Opacity.PaneHoverSaturate,
-			ButtonsOpacityUnfocused:  s.Opacity.Hidden,
-			CursorRingUnfocused:      s.Color.Text.Secondary,
-			Transition:               s.Motion.Duration.Focus,
-			KbdSize:                  s.Font.Size.Caption2,
-			KbdWeight:                s.Font.Weight.Medium,
-			KbdRadius:                s.Radius.Chip,
-			KbdPaddingX:              s.Space.N5,
-			KbdPaddingY:              s.Space.N3,
-			KbdBg:                    s.Color.Fill.Quiet,
-			KbdText:                  s.Color.Text.Secondary,
-			KbdBgFocused:             s.Color.Accent.Default,
-			KbdTextFocused:           s.Color.Text.OnAccent,
-			KbdLineHeight:            s.Font.LineHeight.Keycap,
+			RingFocused:             s.Shadow.FocusRing,
+			RingHover:               s.Shadow.HoverRing,
+			InactiveTint:            s.Opacity.InactivePaneTint,
+			NameFocused:             s.Color.Text.Primary,
+			NameWeightFocused:       s.Font.Weight.Semibold,
+			NameUnfocused:           s.Color.Text.Muted,
+			NameWeightUnfocused:     s.Font.Weight.Medium,
+			HostUnfocused:           s.Color.Text.Disabled,
+			ButtonsOpacityUnfocused: s.Opacity.Hidden,
+			CursorRingUnfocused:     s.Color.Text.Secondary,
+			Transition:              s.Motion.Duration.Focus,
+			KbdSize:                 s.Font.Size.Caption2,
+			KbdWeight:               s.Font.Weight.Medium,
+			KbdRadius:               s.Radius.Chip,
+			KbdPaddingX:             s.Space.N5,
+			KbdPaddingY:             s.Space.N3,
+			KbdBg:                   s.Color.Fill.Quiet,
+			KbdText:                 s.Color.Text.Secondary,
+			KbdBgFocused:            s.Color.Accent.Solid,
+			KbdTextFocused:          s.Color.Text.OnAccent,
+			KbdLineHeight:           s.Font.LineHeight.Keycap,
 		},
 		ActivityBadge: ActivityBadgeTokens{
 			FontSize:     s.Font.Size.Caption,
@@ -4110,28 +4401,30 @@ func buildComponents(s *Semantic) Components {
 			DotSize:      s.Size.DotSm,
 			OutputText:   s.Color.Text.Accent,
 			OutputBg:     s.Color.Accent.Tint10,
-			OutputDot:    s.Color.Accent.Default,
+			OutputDot:    s.Color.Accent.Indicator,
 			BellText:     s.Color.Warning.Text,
 			BellBg:       s.Color.Warning.Tint14,
 			BellIconSize: s.Size.BellIcon,
 		},
 		FadeBar: FadeBarTokens{
-			Tint:        s.Color.Surface.Terminal,
-			Extent:      s.Size.FadeExtent,
-			ExtentPane:  s.Size.FadeExtentPane,
-			Blur1:       s.Glass.Fade.Blur1,
-			Blur2:       s.Glass.Fade.Blur2,
-			Blur3:       s.Glass.Fade.Blur3,
-			Mask1Solid:  s.Glass.Fade.Mask1Solid,
-			Mask1End:    s.Glass.Fade.Mask1End,
-			Mask2Solid:  s.Glass.Fade.Mask2Solid,
-			Mask2End:    s.Glass.Fade.Mask2End,
-			Mask3Solid:  s.Glass.Fade.Mask3Solid,
-			Mask3End:    s.Glass.Fade.Mask3End,
-			TintStart:   s.Glass.Fade.TintStart,
-			TintMid:     s.Glass.Fade.TintMid,
-			TintMidStop: s.Glass.Fade.TintMidStop,
-			TintEnd:     s.Glass.Fade.TintEnd,
+			Tint:            s.Color.Surface.Terminal,
+			Extent:          s.Size.FadeExtent,
+			ExtentPane:      s.Size.FadeExtentPane,
+			TextBandOpacity: s.Glass.Fade.TextBandOpacity,
+			TextBandExtent:  s.Glass.Fade.TextBandExtent,
+			Blur1:           s.Glass.Fade.Blur1,
+			Blur2:           s.Glass.Fade.Blur2,
+			Blur3:           s.Glass.Fade.Blur3,
+			Mask1Solid:      s.Glass.Fade.Mask1Solid,
+			Mask1End:        s.Glass.Fade.Mask1End,
+			Mask2Solid:      s.Glass.Fade.Mask2Solid,
+			Mask2End:        s.Glass.Fade.Mask2End,
+			Mask3Solid:      s.Glass.Fade.Mask3Solid,
+			Mask3End:        s.Glass.Fade.Mask3End,
+			TintStart:       s.Glass.Fade.TintStart,
+			TintMid:         s.Glass.Fade.TintMid,
+			TintMidStop:     s.Glass.Fade.TintMidStop,
+			TintEnd:         s.Glass.Fade.TintEnd,
 		},
 		StatusBar: StatusBarTokens{
 			Height:         s.Size.StatusBar,
@@ -4165,7 +4458,7 @@ func buildComponents(s *Semantic) Components {
 			OkDot:            s.Color.Success.Default,
 			OkBgOnGlass:      s.Color.Success.OnGlass,
 			RunBg:            s.Color.Accent.Subtle,
-			RunText:          s.Color.Text.Accent,
+			RunText:          s.Color.Text.AccentStrong,
 			HeightSm:         s.Size.BadgeSmall,
 			HeightMd:         s.Size.BadgeMedium,
 			WarnBg:           s.Color.Warning.Subtle,
@@ -4174,7 +4467,7 @@ func buildComponents(s *Semantic) Components {
 			ErrBg:            s.Color.Danger.Subtle,
 			ErrText:          s.Color.Danger.Text,
 			ErrDot:           s.Color.Danger.Default,
-			RunDot:           s.Color.Accent.Default,
+			RunDot:           s.Color.Accent.Indicator,
 			NeutralDot:       s.Color.Status.Offline,
 			MutedBg:          s.Color.Surface.Field,
 			MutedText:        s.Color.Text.Tertiary,
@@ -4188,7 +4481,7 @@ func buildComponents(s *Semantic) Components {
 			Text:               s.Color.Text.Strong,
 			Border:             s.Color.Border.Control,
 			BorderWidth:        s.Size.Divider,
-			PrimaryBg:          s.Color.Accent.Default,
+			PrimaryBg:          s.Color.Accent.Solid,
 			PrimaryText:        s.Color.Text.OnAccent,
 			BgHover:            s.Color.State.Hover,
 			BgPressed:          s.Color.State.Pressed,
@@ -4203,10 +4496,10 @@ func buildComponents(s *Semantic) Components {
 			PlainBgHover:       s.Color.State.Hover,
 			PrimaryBgHover:     s.Color.Accent.Hover,
 			PrimaryBgPressed:   s.Color.Accent.Pressed,
-			DangerBg:           s.Color.Danger.Default,
+			DangerBg:           s.Color.Danger.Solid,
 			DangerBgHover:      s.Color.Danger.Hover,
 			DangerBgPressed:    s.Color.Danger.Pressed,
-			DangerText:         s.Color.Text.OnAccent,
+			DangerText:         s.Color.Danger.OnSolid,
 			DangerPlainText:    s.Color.Danger.Text,
 			DangerPlainBgHover: s.Color.Danger.Subtle,
 			KbdGap:             s.Space.N6,
@@ -4239,7 +4532,7 @@ func buildComponents(s *Semantic) Components {
 			Bg:          s.Color.Surface.Card,
 			Shadow:      s.Shadow.FloatButton,
 			Icon:        s.Color.Text.Strong,
-			PrimaryBg:   s.Color.Accent.Default,
+			PrimaryBg:   s.Color.Accent.Solid,
 			PrimaryIcon: s.Color.Text.OnAccent,
 		},
 		Segmented: SegmentedTokens{
@@ -4369,14 +4662,14 @@ func buildComponents(s *Semantic) Components {
 			PlaceholderShadow:       s.Shadow.Placeholder,
 			PlaceholderAccentBg:     s.Color.Accent.Tint06,
 			PlaceholderAccentShadow: s.Shadow.PlaceholderAccent,
-			LineColor:               s.Color.Accent.Default,
+			LineColor:               s.Color.Accent.Indicator,
 			LineHeight:              s.Size.DropLine,
-			ZoneBorder:              s.Color.Accent.Default,
+			ZoneBorder:              s.Color.Accent.Indicator,
 			ZoneBorderWidth:         s.Size.FocusRing,
 			ZoneBg:                  s.Color.Accent.Tint035,
 			ZoneRadius:              s.Radius.DropZone,
 			HintBg:                  s.Color.Accent.Subtle,
-			HintText:                s.Color.Text.Accent,
+			HintText:                s.Color.Text.AccentStrong,
 			FlashBg:                 s.Color.Accent.Tint10,
 			FlashShadow:             s.Shadow.Flash,
 			FlashDuration:           s.Motion.Duration.Flash,
@@ -4394,7 +4687,7 @@ func buildComponents(s *Semantic) Components {
 			PaddingRight: s.Space.N12,
 			PaddingY:     s.Space.N7,
 			FontSize:     s.Font.Size.Body,
-			CountBg:      s.Color.Accent.Default,
+			CountBg:      s.Color.Accent.Solid,
 			CountText:    s.Color.Text.OnAccent,
 			CountSize:    s.Font.Size.Caption2,
 			Width:        s.Size.DragPreviewWidth,
@@ -4443,12 +4736,14 @@ func buildComponents(s *Semantic) Components {
 			PaneCloseScale:       s.Opacity.PaneCloseScale,
 			DropEdgeRatio:        s.Opacity.DropEdgeRatio,
 			FrameInterval:        s.Motion.Duration.FrameInterval,
-			ZoomDuration:         s.Motion.Spring.Smooth.Duration,
+			ZoomDuration:         s.Motion.Duration.Zoom,
 			PaneEnterDuration:    s.Motion.Duration.PaneEnter,
 			PaneCloseDuration:    s.Motion.Duration.PaneClose,
 			DividerFadeDuration:  s.Motion.Duration.DividerFade,
 			SidebarDuration:      s.Motion.Duration.Sidebar,
 			InstantDuration:      s.Motion.Duration.InstantNonzero,
+			ZoomSpring:           s.Motion.Spring.Zoom,
+			MotionEasing:         s.Motion.Easing.Pane,
 			DividerHandleColor:   s.Color.Status.DividerHandle,
 			DividerHandleRadius:  s.Size.FocusRing,
 			TrafficLightX:        s.Space.N12,
@@ -4535,7 +4830,7 @@ func buildComponents(s *Semantic) Components {
 		},
 		FilePaneFocus: FilePaneFocusTokens{
 			LabelBgActive:       s.Color.Accent.Subtle,
-			LabelTextActive:     s.Color.Text.Accent,
+			LabelTextActive:     s.Color.Text.AccentStrong,
 			LabelWeightActive:   s.Font.Weight.Semibold,
 			LabelTextInactive:   s.Color.Text.Muted,
 			LabelWeightInactive: s.Font.Weight.Medium,
@@ -4546,7 +4841,7 @@ func buildComponents(s *Semantic) Components {
 			SelBgInactive:       s.Color.State.RowSelected,
 			SelTextInactive:     s.Color.Text.Primary,
 			Transition:          s.Motion.Duration.Focus,
-			BorderFocused:       s.Color.Accent.Default,
+			BorderFocused:       s.Color.Focus.Ring,
 			BorderWidthFocused:  s.Size.FocusRing,
 		},
 		FTPSplit: FTPSplitTokens{
@@ -4560,7 +4855,7 @@ func buildComponents(s *Semantic) Components {
 			GripW:             s.Space.N4,
 			GripH:             s.Size.SplitGripHeight,
 			Grip:              s.Color.Text.Placeholder,
-			GripActive:        s.Color.Accent.Default,
+			GripActive:        s.Color.Accent.Indicator,
 		},
 		TransferCapsule: TransferCapsuleTokens{
 			Height:        s.Size.ControlXs,
@@ -4568,13 +4863,13 @@ func buildComponents(s *Semantic) Components {
 			Bg:            s.Color.Fill.Quiet,
 			BgHover:       s.Color.Fill.QuietHover,
 			BgOpen:        s.Color.Accent.Subtle,
-			TextOpen:      s.Color.Text.Accent,
+			TextOpen:      s.Color.Text.AccentStrong,
 			Text:          s.Color.Text.Muted,
-			Arrow:         s.Color.Accent.Default,
+			Arrow:         s.Color.Accent.Indicator,
 			BarWidth:      s.Size.CapsuleBarWidth,
 			BarHeight:     s.Size.CapsuleBarHeight,
 			BarTrack:      s.Color.Accent.Tint15,
-			BarFill:       s.Color.Accent.Default,
+			BarFill:       s.Color.Accent.Indicator,
 			DoneArrow:     s.Color.Success.Default,
 			DoneFill:      s.Color.Success.Default,
 			Error:         s.Color.Danger.Text,
@@ -4623,7 +4918,7 @@ func buildComponents(s *Semantic) Components {
 		},
 		TransferRow: TransferRowTokens{
 			UpBg:               s.Color.Accent.Subtle,
-			UpIcon:             s.Color.Accent.Default,
+			UpIcon:             s.Color.Accent.Indicator,
 			DownBg:             s.Color.Surface.Control,
 			DownIcon:           s.Color.Text.Muted,
 			DoneBg:             s.Color.Success.Subtle,
@@ -4633,8 +4928,8 @@ func buildComponents(s *Semantic) Components {
 			SpeedText:          s.Color.Text.Accent,
 			ErrorText:          s.Color.Danger.Text,
 			RunBg:              s.Color.Accent.Subtle,
-			RunText:            s.Color.Text.Accent,
-			RunDot:             s.Color.Accent.Default,
+			RunText:            s.Color.Text.AccentStrong,
+			RunDot:             s.Color.Accent.Indicator,
 			PausedBg:           s.Color.Surface.Control,
 			PausedText:         s.Color.Text.Muted,
 			PausedDot:          s.Color.Status.Paused,
@@ -4680,18 +4975,18 @@ func buildComponents(s *Semantic) Components {
 			Height:         s.Size.Control,
 			PaddingX:       s.Space.N9,
 			Radius:         s.Radius.Control,
-			Bg:             s.Color.Surface.Sunken,
+			Bg:             s.Color.Surface.Input,
 			Text:           s.Color.Text.Primary,
 			FontSize:       s.Font.Size.Body,
 			Border:         s.Color.Border.Field,
 			BorderHover:    s.Color.Border.FieldHover,
-			BorderFocus:    s.Color.Accent.Default,
+			BorderFocus:    s.Color.Focus.Ring,
 			BorderWidth:    s.Size.Divider,
 			Transition:     s.Motion.Duration.Focus,
 			Gap:            s.Space.N7,
 			FocusShadow:    s.Shadow.InputFocus,
 			ErrorShadow:    s.Shadow.InputError,
-			Placeholder:    s.Color.Text.Placeholder,
+			Placeholder:    s.Color.Text.Secondary,
 			Icon:           s.Color.Text.Tertiary,
 			MonoFont:       s.Font.Family.Mono,
 			MonoSize:       s.Size.InputMonoSize,
@@ -4699,7 +4994,7 @@ func buildComponents(s *Semantic) Components {
 			DisabledBg:     s.Color.Surface.Field,
 			DisabledText:   s.Color.Text.Disabled,
 			DisabledBorder: s.Color.Border.Subtle,
-			Caret:          s.Color.Accent.Default,
+			Caret:          s.Color.Accent.Indicator,
 			ChipHeight:     s.Size.ControlXs,
 			ChipRadius:     s.Radius.Chip,
 			ChipBg:         s.Color.Surface.ControlStrong,
@@ -4801,8 +5096,9 @@ func buildComponents(s *Semantic) Components {
 			KnobSize:   s.Size.SwitchKnob,
 			Inset:      s.Space.N2,
 			Off:        s.Color.Border.Keycap,
-			On:         s.Color.Accent.Default,
-			Knob:       s.Color.Text.OnAccent,
+			On:         s.Color.Accent.Solid,
+			Knob:       s.Color.Switch.KnobOff,
+			KnobOn:     s.Color.Text.OnAccent,
 			KnobShadow: s.Shadow.SwitchKnob,
 			Animation:  s.Motion.Spring.Smooth,
 		},
@@ -4812,7 +5108,7 @@ func buildComponents(s *Semantic) Components {
 			NavItemRadius:       s.Radius.Control,
 			NavItemOn:           s.Color.Accent.Subtle,
 			NavTextOn:           s.Color.Text.AccentStrong,
-			NavIconOn:           s.Color.Accent.Default,
+			NavIconOn:           s.Color.Accent.Indicator,
 			NavIconTile:         s.Size.ControlXs,
 			HeaderPaddingTop:    s.Space.N16,
 			HeaderPaddingRight:  s.Space.N14,
@@ -4838,7 +5134,7 @@ func buildComponents(s *Semantic) Components {
 			RowMinHeight:        s.Size.SettingsRowHeight,
 			RowPaddingY:         s.Space.N9,
 			RowPaddingX:         s.Space.N14,
-			RowDivider:          s.Color.Border.Subtle,
+			RowDivider:          s.Color.Border.SettingsRow,
 			RowDividerInset:     s.Space.N14,
 			RowLabelSize:        s.Font.Size.BodyLg,
 			RowLabel:            s.Color.Text.Primary,
@@ -4862,7 +5158,7 @@ func buildComponents(s *Semantic) Components {
 			Padding:           s.Space.N5,
 			Border:            s.Color.Surface.ControlStrong,
 			BorderWidth:       s.Size.Divider,
-			Selected:          s.Color.Accent.Default,
+			Selected:          s.Color.Accent.Indicator,
 			SelectedWidth:     s.Size.ProgressThin,
 			PreviewHeight:     s.Size.SchemePreviewHeight,
 			PreviewRadius:     s.Radius.ControlSm,
@@ -4876,7 +5172,7 @@ func buildComponents(s *Semantic) Components {
 			BadgeSize:         s.Font.Size.Caption2,
 			BadgeWeight:       s.Font.Weight.Semibold,
 			BadgeBg:           s.Color.Accent.Subtle,
-			BadgeText:         s.Color.Text.Accent,
+			BadgeText:         s.Color.Text.AccentStrong,
 			BadgeIcon:         s.Size.SchemeBadgeIcon,
 		},
 		ThemeCard: ThemeCardTokens{
@@ -4884,7 +5180,7 @@ func buildComponents(s *Semantic) Components {
 			Radius:         s.Radius.Lift,
 			Border:         s.Color.Surface.ControlStrong,
 			BorderWidth:    s.Size.Divider,
-			Selected:       s.Color.Accent.Default,
+			Selected:       s.Color.Accent.Indicator,
 			SelectedWidth:  s.Size.ProgressThin,
 			SelectedShadow: s.Shadow.ThemeSelected,
 			Radio:          s.Size.ThemeRadio,
@@ -4923,6 +5219,8 @@ func buildComponents(s *Semantic) Components {
 			InkText:    s.Color.Keycap.InkText,
 			AccentBg:   s.Color.Keycap.AccentBg,
 			AccentText: s.Color.Text.OnAccent,
+			DangerBg:   s.Color.Keycap.DangerBg,
+			DangerText: s.Color.Danger.OnSolid,
 		},
 		Divider: DividerTokens{
 			Color:          s.Color.Border.Divider,
@@ -4940,8 +5238,8 @@ func buildComponents(s *Semantic) Components {
 			Size:     s.Size.Check,
 			Radius:   s.Radius.Keycap,
 			Border:   s.Color.Border.Check,
-			On:       s.Color.Accent.Default,
-			Mark:     s.Color.Text.OnAccent,
+			On:       s.Color.Accent.Indicator,
+			Mark:     s.Color.Accent.OnIndicator,
 			RadioDot: s.Size.RadioDot,
 		},
 		Banner: BannerTokens{
@@ -4955,7 +5253,7 @@ func buildComponents(s *Semantic) Components {
 			NeutralIcon: s.Color.Text.Secondary,
 			InfoBg:      s.Color.Accent.Subtle,
 			InfoText:    s.Color.Text.AccentStrong,
-			InfoIcon:    s.Color.Accent.Default,
+			InfoIcon:    s.Color.Accent.Indicator,
 			WarnBg:      s.Color.Warning.Subtle,
 			WarnText:    s.Color.Warning.TextStrong,
 			WarnIcon:    s.Color.Warning.Default,
@@ -5051,13 +5349,15 @@ func buildComponents(s *Semantic) Components {
 			Gap:           s.Space.N7,
 		},
 		AgentPane: AgentPaneTokens{
-			RingWidth:  s.Size.AgentRing,
-			RingPeriod: s.Motion.Duration.AgentRing,
-			RingStart:  s.Color.AccentChoices.Purple,
-			RingMiddle: s.Color.AccentChoices.Pink,
-			RingEnd:    s.Color.AccentChoices.Blue,
-			ChipInset:  s.Space.N10,
-			ChipGap:    s.Space.N6,
+			RingWidth:            s.Size.AgentRing,
+			RingPeriod:           s.Motion.Duration.AgentRing,
+			RingStart:            s.Color.AccentChoices.Purple,
+			RingMiddle:           s.Color.AccentChoices.Pink,
+			RingEnd:              s.Color.AccentChoices.Blue,
+			RingUnfocusedOpacity: s.Opacity.AgentRingUnfocused,
+			RingHoverOpacity:     s.Opacity.AgentRingHover,
+			ChipInset:            s.Space.N10,
+			ChipGap:              s.Space.N6,
 		},
 		PaneFooter: PaneFooterTokens{
 			Height:             s.Size.PaneStatusBar,
@@ -5141,13 +5441,13 @@ func New(name string, dark bool, s Semantic) *Theme {
 // LightSemantic returns a fresh copy of the light semantic tier.
 func LightSemantic() Semantic { return lightSemantic() }
 
-// DarkSemantic returns a fresh copy of the (derived) dark semantic tier.
+// DarkSemantic returns a fresh copy of the dark semantic tier.
 func DarkSemantic() Semantic { s := lightSemantic(); darkOverrides(&s); return s }
 
-// Light is the current design (ssh-v6 / focus D / sider-drag / ftp mockups).
+// Light returns the default light theme.
 func Light() *Theme { return New("light", false, LightSemantic()) }
 
-// Dark is a derived example proving theme swapping.
+// Dark returns the default dark theme.
 func Dark() *Theme { return New("dark", true, DarkSemantic()) }
 
 // ForAppearance returns Dark() when dark is true, otherwise Light().

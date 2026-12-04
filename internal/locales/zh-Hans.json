@@ -95,7 +95,7 @@
   "messageBits": "%s · %d 位",
   "messageBurrowAndOpenSourceLicenses": "Burrow 与开源许可",
   "messageWithMultipleSshPanesSwitchPanesWithOnePaneOrInFileTransfer": "SSH 多分屏时优先切换分屏；单窗格及文件传输页切换选项卡。Ctrl+Tab / Ctrl+Shift+Tab 始终切换选项卡。",
-  "messageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem": "macOS 全局毛玻璃及栏内模糊；系统「降低透明度」开启时自动关闭",
+  "messageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem": "在支持的平台上使用系统窗口材质，并允许工具栏和通知使用半透明背景。开启系统「降低透明度」时自动关闭。",
   "messageAboutSshAgent": "ssh-agent 使用说明",
   "messageUnderline": "▁ 下划线",
   "messageBlock": "▉ 块",

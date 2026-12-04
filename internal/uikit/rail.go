@@ -1,8 +1,6 @@
 package uikit
 
 import (
-	"runtime"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/theme"
@@ -34,17 +32,18 @@ func RailButton(c *ui.Context, props RailButtonProps) ui.Element {
 	if props.Handle != nil {
 		button.Bind(props.Handle)
 	}
-	foreground := Color(r.Icon)
+	foreground, background := Color(r.Icon), ui.Transparent
 	switch {
 	case props.Selected:
-		foreground = Color(r.IconOn)
-	case button.Hovered() && !button.Pressed():
-		foreground = Color(t.Color.Text.Primary)
+		foreground, background = Color(r.IconOn), Color(r.BgOn)
+	case button.Pressed():
+		background = Color(t.C.Desktop.RailPressed)
+	case button.Hovered():
+		foreground, background = Color(t.Color.Text.Primary), Color(t.C.Desktop.RailHover)
 	}
-	if runtime.GOOS == "windows" && props.Selected {
-		foreground = Color(t.Color.Accent.Default)
-	}
-	button.TextColor(button.AnimateColor("icon", foreground, Tween(r.Transition)))
+	fade := Tween(r.Transition)
+	button.Background(button.AnimateColor("background", background, fade)).
+		TextColor(button.AnimateColor("icon", foreground, fade))
 	if button.FocusVisible() {
 		Shadow(button, t.Shadow.ControlFocus)
 	}
@@ -63,26 +62,4 @@ func RailButton(c *ui.Context, props RailButtonProps) ui.Element {
 			MarginStart(t.C.Tooltip.RailOffset).Children(func() { ui.Text(c, props.Label).PassThrough() })
 	})
 	return button
-}
-
-func AnimateRailPill(c *ui.Context, rail ui.Element, items []ui.Element, selected int, reduceMotion bool) {
-	t := theme.Current()
-	r := t.C.Rail
-	bg := Color(r.BgOn)
-	if runtime.GOOS == "windows" {
-		bg = Color(t.Color.Accent.Tint10)
-	}
-	paintSlidingSelection(
-		rail,
-		items,
-		selected,
-		slidingSelectionStyle{
-			background: bg,
-			hover:      Color(t.C.Desktop.RailHover),
-			pressed:    Color(t.C.Desktop.RailPressed),
-			radius:     r.ButtonRadius,
-			feedback:   Tween(r.Transition),
-			reduced:    reduceMotion || c.Preferences().ReduceMotion,
-		},
-	)
 }

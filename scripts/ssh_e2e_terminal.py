@@ -160,9 +160,10 @@ def check_scrollback(driver, sid):
     advance()
     driver.output("实时输出-2")
     time.sleep(.16)
-    first, last = ink()
-    if not 0 <= first < last <= 36:
-        raise RuntimeError(f"marker did not move fully under the glass: {first}, {last}")
+    body_marker = ink()
+    first, last = json.loads((driver.task_dir / "pane-glass-pixels.json").read_text())
+    if body_marker != [-1, -1] or not 0 <= first < last <= 36 or last - first < 10:
+        raise RuntimeError(f"marker did not move fully under the glass: {[first, last]}, body={body_marker}")
     keep("under-glass")
     advance()
     driver.output("输入位置验证")

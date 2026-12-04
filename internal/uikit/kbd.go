@@ -16,6 +16,7 @@ const (
 	KbdFlat
 	KbdOnInk
 	KbdOnAccent
+	kbdOnDanger
 )
 
 type KbdProps struct {
@@ -64,6 +65,8 @@ func Kbd(c *ui.Context, keys string, props KbdProps) ui.Element {
 		text, background = p.InkText, p.InkBg
 	case KbdOnAccent:
 		text, background = p.AccentText, p.AccentBg
+	case kbdOnDanger:
+		text, background = p.DangerText, p.DangerBg
 	}
 	if props.Text != nil {
 		text = *props.Text

@@ -74,6 +74,9 @@ func (a *app) trayPanelView(c *ui.Context) {
 		uikit.Divider(c)
 		a.trayPanelActions(c)
 	})
+	if c.Preferences().HighContrast {
+		content.InsetShadow(0, 0, 0, t.Size.Divider, uikit.Color(t.Color.Border.Raised))
+	}
 	// Native UI does not fit a flyout to its content: follow the column's
 	// height as sessions and transfers come and go.
 	if height := int(math.Ceil(float64(content.Bounds().H))); height > 0 && height != a.tray.panelHeight {

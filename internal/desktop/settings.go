@@ -405,21 +405,25 @@ func (a *app) appearanceSettings(c *ui.Context) {
 	a.settingsGroup(c, "MessageAccentColor", locales.MessageAccentColor(), "", []settingField{{"MessageAccentColor", locales.MessageAccentColor(), a.accentName(), "", func() {
 		p := t.C.AccentSwatch
 		ui.Row(c).Gap(p.Gap).AlignItems(ui.Center).Children(func() {
-			colors := []color.NRGBA{t.Color.AccentChoices.Blue, t.Color.AccentChoices.Purple, t.Color.AccentChoices.Pink, t.Color.AccentChoices.Red, t.Color.AccentChoices.Orange, t.Color.AccentChoices.Yellow, t.Color.AccentChoices.Green, t.Color.AccentChoices.Graphite}
-			values := []string{"system"}
-			for _, ink := range colors {
-				values = append(values, termtheme.Hex(ink))
+			colors := make([]color.NRGBA, 0, len(appAccentOptions))
+			for _, option := range appAccentOptions {
+				colors = append(colors, option.swatch(t))
 			}
-			for index, value := range values {
-				swatches := colors
-				if index > 0 {
-					swatches = colors[index-1 : index]
-				}
+			choose := func(value string) {
+				a.prefs.Accent = value
+				a.syncAppearance()
+				a.preferencesChanged()
+			}
+			uikit.AccentSwatch(c, uikit.AccentSwatchProps{
+				Key: systemAccent, Label: locales.SettingsLanguageSystem(), Selected: a.prefs.Accent == systemAccent,
+				Colors: colors, SystemGradient: true,
+			}).OnClick(func() { choose(systemAccent) })
+			selected := savedAccentOption(a.prefs.Accent)
+			for index, option := range appAccentOptions {
 				uikit.AccentSwatch(c, uikit.AccentSwatchProps{
-					Key: value, Label: a.accentLabel(index), Selected: strings.EqualFold(a.prefs.Accent, value),
-					Colors: swatches, SystemGradient: index == 0,
-				}).
-					OnClick(func() { a.prefs.Accent = value; a.syncAppearance(); a.preferencesChanged() })
+					Key: option.preset, Label: option.label(), Selected: selected == &appAccentOptions[index],
+					Colors: colors[index : index+1],
+				}).OnClick(func() { choose(option.legacy) })
 			}
 		})
 	}}, {"MessagePreview", locales.MessagePreview(), "", "", func() {
@@ -454,22 +458,50 @@ func (a *app) appearanceSettings(c *ui.Context) {
 				uikit.ToggleProps{Label: locales.MessageWindowTranslucency(), Disabled: locked, Motion: uikit.MotionOverride(a.reduceMotion(c))},
 			).Changed() {
 				a.prefs.Translucency = value
+				a.syncAppearance()
 				a.preferencesChanged()
 			}
 		}},
 	})
 }
 
-func (a *app) accentLabel(index int) string {
-	return []string{locales.SettingsLanguageSystem(), locales.MessageBlue(), locales.MessagePurple(), locales.MessagePink(), locales.MessageRed(), locales.MessageOrange(), locales.MessageYellow(), locales.MessageGreen(), locales.MessageGraphite()}[index]
+const systemAccent = "system"
+
+type appAccentOption struct {
+	preset theme.AccentPreset
+	legacy string
+	label  func() string
+	swatch func(*theme.Theme) color.NRGBA
 }
+
+// The picker keeps its original stored hex values for older application builds.
+var appAccentOptions = [...]appAccentOption{
+	{theme.AccentBlue, "#0a84ff", locales.MessageBlue,
+		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Blue }},
+	{theme.AccentPurple, "#8e5cf7", locales.MessagePurple,
+		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Purple }},
+	{theme.AccentPink, "#ec4899", locales.MessagePink,
+		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Pink }},
+	{theme.AccentRed, "#ff3b30", locales.MessageRed,
+		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Red }},
+	{theme.AccentOrange, "#ff9500", locales.MessageOrange,
+		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Orange }},
+	{theme.AccentYellow, "#f5b400", locales.MessageYellow,
+		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Yellow }},
+	{theme.AccentGreen, "#30c45a", locales.MessageGreen,
+		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Green }},
+	{theme.AccentGraphite, "#8e8e93", locales.MessageGraphite,
+		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Graphite }},
+}
+
 func (a *app) accentName() string {
-	values := []string{"system", "#0a84ff", "#8e5cf7", "#ec4899", "#ff3b30", "#ff9500", "#f5b400", "#30c45a", "#8e8e93"}
-	index := slices.Index(values, strings.ToLower(a.prefs.Accent))
-	if index < 0 {
-		return a.prefs.Accent
+	if a.prefs.Accent == systemAccent {
+		return locales.SettingsLanguageSystem()
 	}
-	return a.accentLabel(index)
+	if option := savedAccentOption(a.prefs.Accent); option != nil {
+		return option.label()
+	}
+	return a.prefs.Accent
 }
 
 func (a *app) terminalSettings(c *ui.Context) {
@@ -484,7 +516,8 @@ func (a *app) terminalPreview(c *ui.Context) {
 	t := theme.Current()
 	scheme := termtheme.Current()
 	prefs := a.terminal.prefs
-	colors := uikit.ResolveTerminalColors(scheme, prefs.Background)
+	colors := uikit.ResolveTerminalColors(scheme, prefs.Background, false)
+	style := terminalTextStyle{background: uikit.Color(colors.Background), boldIsBright: prefs.BoldIsBright}
 	uikit.SettingsGroupBody(c).Clip().Children(func() {
 		ui.Row(c).FillWidth().Padding(t.Space.N10, t.Space.N14).Background(uikit.Color(t.Color.Surface.Card)).Children(func() {
 			uikit.SettingsGroupTitle(c, locales.MessagePreview(), "", func() {
@@ -505,10 +538,10 @@ func (a *app) terminalPreview(c *ui.Context) {
 		ui.Column(c).FillWidth().Padding(t.Space.N14).Background(uikit.Color(colors.Background)).
 			TextColor(uikit.Color(colors.Foreground)).SelectionColor(uikit.Color(colors.Selection)).
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).Children(func() {
-			ui.RichText(c, terminalSpans(terminalPreviewOutput(), scheme, prefs, 0, 0)...).
+			ui.RichText(c, terminalSpans(terminalPreviewOutput(), scheme, style, 0, 0)...).
 				FixedLineHeight(prefs.LineHeight).FillWidth()
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.RichText(c, terminalSpans(terminalLine{{Text: "deploy@prod-web-01", Foreground: terminalIndexed(2)}, {Text: ":/srv/app", Foreground: terminalIndexed(4)}, {Text: "$ "}}, scheme, prefs, 0, 0)...).FixedLineHeight(prefs.LineHeight)
+				ui.RichText(c, terminalSpans(terminalLine{{Text: "deploy@prod-web-01", Foreground: terminalIndexed(2)}, {Text: ":/srv/app", Foreground: terminalIndexed(4)}, {Text: "$ "}}, scheme, style, 0, 0)...).FixedLineHeight(prefs.LineHeight)
 				width := prefs.FontSize / 2
 				height := prefs.FontSize
 				if prefs.CursorShape == termtheme.CursorBar {
@@ -672,8 +705,10 @@ func (a *app) schemeCard(c *ui.Context, name string) {
 			badge = locales.MessageDark()
 		}
 	}
+	colors := uikit.ResolveTerminalColors(scheme, termtheme.BackgroundScheme, false)
+	style := terminalTextStyle{background: uikit.Color(colors.Background), boldIsBright: a.terminal.prefs.BoldIsBright}
 	item := uikit.SchemeCard(c, uikit.SchemeCardProps{
-		Name: name, Badge: badge, Selected: selected, Background: scheme.Background, Colors: scheme.ANSI[:8],
+		Name: name, Badge: badge, Selected: selected, Background: colors.Background, Colors: scheme.ANSI[:8],
 	}, func() {
 		lines := [3]terminalLine{
 			{{Text: "deploy@web", Foreground: terminalIndexed(2)}, {Text: ":~$ ls"}},
@@ -681,7 +716,7 @@ func (a *app) schemeCard(c *ui.Context, name string) {
 			{{Text: "WARN ", Foreground: terminalIndexed(3)}, {Text: "ERR ", Foreground: terminalIndexed(1)}, {Text: "ok"}},
 		}
 		for _, line := range lines {
-			ui.RichText(c, terminalSpans(line, scheme, a.terminal.prefs, 0, 0)...).
+			ui.RichText(c, terminalSpans(line, scheme, style, 0, 0)...).
 				Height(p.PreviewLineHeight).FixedLineHeight(p.PreviewLineHeight).SingleLine().PassThrough()
 		}
 	}).OnClick(func() {

@@ -93,15 +93,23 @@ func ToastViewport(c *ui.Context, modes ...MotionMode) ui.Element {
 				})
 				if toast.Action != "" {
 					parts.ActionButton().Label(toast.Action).Padding(t.Space.N4, t.Space.N6).Gap(p.Gap).
-						Radius(t.Radius.ControlSm).TextColor(Color(p.Action)).Children(func() {
+						Radius(t.Radius.ControlSm).FocusRingColor(Color(p.Text)).TextColor(Color(p.Action)).Children(func() {
 						ui.Text(c, toast.Action).FontSize(t.Font.Size.Small).SingleLine().PassThrough()
 						if content.Shortcut != "" {
 							Kbd(c, content.Shortcut, KbdProps{Tone: KbdOnInk})
 						}
 					})
 				}
-				close := StyleIconButton(parts.CloseButton().Label(locales.MessageDismissNotification()), t).
-					Size(t.C.IconButton.SizeXs, t.C.IconButton.SizeXs).TextColor(Color(p.Detail))
+				close := parts.CloseButton().Label(locales.MessageDismissNotification()).
+					Size(t.C.IconButton.SizeXs, t.C.IconButton.SizeXs).Radius(t.C.IconButton.Radius).
+					FocusRingColor(Color(p.Text)).TextColor(Color(p.Detail))
+				fill := ui.Transparent
+				if close.Pressed() {
+					fill = Color(t.C.Kbd.InkBg)
+				} else if close.Hovered() {
+					fill = Color(t.C.Kbd.InkBg).Alpha(.5)
+				}
+				close.Background(close.AnimateColor("background", fill, Tween(t.C.IconButton.Transition)))
 				Tip(c, close, locales.MessageDismissNotification())
 				close.Children(func() { ui.Icon(c, toastCloseIcon).Size(t.Size.IconSm, t.Size.IconSm).PassThrough() })
 			})

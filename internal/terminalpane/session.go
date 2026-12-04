@@ -30,6 +30,8 @@ type Terminal struct {
 	g                        *grid
 	input                    encoders
 	opts                     terminal.Options
+	themePalette             [256]rgb
+	programPalette           [256]rgb
 	wake                     func()
 	done                     chan struct{}
 	closeOnce                sync.Once
@@ -55,6 +57,7 @@ type Terminal struct {
 	barSeen                  time.Time
 	barBack                  float64
 	barLit                   bool
+	barInk                   scrollbarInk
 	lag, slideDistance       float64
 	animatedAt, typingUntil  time.Time
 	pending                  pendingKey
@@ -162,16 +165,59 @@ func (t *Terminal) theme(th *terminal.Theme) {
 		pal[232+i] = rgb{v, v, v}
 	}
 	g.setTerm(g.term, 14, unsafe.Pointer(&pal[0]))
+	t.themePalette = pal
 	t.revision++
 }
-func (t *Terminal) Background() ui.Color {
+
+// PaneBackground also reports remote color changes when the workspace needs
+// to decide whether changing the background could reduce text contrast.
+func (t *Terminal) PaneBackground(checkProgramColors bool) (ui.Color, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var c rgb
-	if !t.closed && t.g.getTerm(t.g.term, 19, unsafe.Pointer(&c)) == 0 {
-		return colorOf(c)
+	if t.closed {
+		return t.opts.Theme.Background, false
 	}
-	return t.opts.Theme.Background
+	if t.lastRevision == t.revision {
+		c := &t.visible.colors
+		background := t.backgroundColor(c.Background)
+		return background, checkProgramColors && t.programColors(background, c.Foreground, &c.Palette)
+	}
+
+	var bg rgb
+	if t.g.getTerm(t.g.term, 19, unsafe.Pointer(&bg)) != 0 {
+		return t.opts.Theme.Background, checkProgramColors
+	}
+	background := t.backgroundColor(bg)
+	if !checkProgramColors {
+		return background, false
+	}
+	if background != t.opts.Theme.Background {
+		return background, true
+	}
+	// A redraw can arrive before View has built its frame snapshot. Read only
+	// effective RGB colors from Ghostty so the same render uses the safe fill.
+	var fg rgb
+	if t.g.getTerm(t.g.term, 18, unsafe.Pointer(&fg)) != 0 ||
+		t.g.getTerm(t.g.term, 21, unsafe.Pointer(&t.programPalette[0])) != 0 {
+		return background, true
+	}
+	return background, t.programColors(background, fg, &t.programPalette)
+}
+
+func (t *Terminal) programColors(background ui.Color, foreground rgb, palette *[256]rgb) bool {
+	configured := t.opts.Theme.Foreground
+	return background != t.opts.Theme.Background ||
+		foreground != (rgb{configured.R, configured.G, configured.B}) ||
+		*palette != t.themePalette
+}
+
+func (t *Terminal) backgroundColor(current rgb) ui.Color {
+	configured := t.opts.Theme.Background
+	if current == (rgb{configured.R, configured.G, configured.B}) {
+		return configured
+	}
+	// Ghostty's OSC background overrides are RGB values.
+	return colorOf(current)
 }
 func (t *Terminal) SetTheme(th *terminal.Theme) {
 	t.mu.Lock()

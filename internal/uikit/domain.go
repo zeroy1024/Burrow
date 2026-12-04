@@ -53,7 +53,7 @@ func OSLogoInkOn(brand, background color.NRGBA) color.NRGBA {
 		minimum, target = 4.5, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 	}
 	ink := brand
-	for step := 0; step < 24 && ColorContrast(ink, background) < minimum; step++ {
+	for step := 0; step < 24 && theme.Contrast(ink, background) < minimum; step++ {
 		ink = theme.Mix(ink, target, 0.08)
 	}
 	return ink

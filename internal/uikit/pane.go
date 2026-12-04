@@ -66,33 +66,26 @@ func Pane(c *ui.Context, props PaneProps, slots ...PaneSlots) ui.Element {
 }
 
 type PaneAppearance struct {
-	Opacity, Saturation, FooterOpacity float32
-	TitleColor, LoginColor             ui.Color
-	TitleWeight                        int
+	TitleColor, LoginColor ui.Color
+	TitleWeight            int
+	Inactive               float32
 }
 
 func PaneVisualStyle(pane ui.Element, focused, hovered, multiple bool, surface *theme.Theme) PaneAppearance {
 	p, f := surface.C.Pane, surface.C.PaneFocus
 	style := PaneAppearance{
-		Opacity: 1, Saturation: 1, FooterOpacity: 1,
 		TitleColor: Color(f.NameFocused), LoginColor: Color(p.Host), TitleWeight: f.NameWeightFocused,
 	}
 	if multiple && !focused {
-		style.Opacity, style.Saturation, style.FooterOpacity = f.ContentOpacityUnfocused, f.ContentSaturateUnfocused, f.StatusOpacityUnfocused
+		style.Inactive = 1
 		style.TitleColor, style.LoginColor, style.TitleWeight = Color(f.NameUnfocused), Color(f.HostUnfocused), f.NameWeightUnfocused
 		if hovered {
-			style.Opacity, style.Saturation = f.ContentOpacityHover, f.ContentSaturateHover
 			style.TitleColor = Color(f.NameFocused)
 		}
 	}
-	style.Opacity = Visual(pane, "output-opacity", style.Opacity, f.Transition)
-	style.Saturation = Visual(pane, "output-saturation", style.Saturation, f.Transition)
-	style.FooterOpacity = Visual(pane, "footer-opacity", style.FooterOpacity, f.Transition)
-	if !multiple {
-		style.Opacity, style.Saturation, style.FooterOpacity = 1, 1, 1
-	}
 	style.TitleColor = pane.AnimateColor("host-color", style.TitleColor, Tween(f.Transition))
 	style.LoginColor = pane.AnimateColor("login-color", style.LoginColor, Tween(f.Transition))
+	style.Inactive = Visual(pane, "inactive-pane-tint", style.Inactive, f.Transition)
 	return style
 }
 
@@ -214,7 +207,7 @@ func PaneActionBackdrop(c *ui.Context, width, blurRadius float32, background ui.
 	tint := background
 	if blurRadius > 0 {
 		material.Material(glass.Blur{Radius: blurRadius})
-		tint = background.Alpha(p.ActionTint)
+		tint = background.Alpha(max(p.ActionTint, surface.C.FadeBar.TextBandOpacity))
 	}
 	ui.Box(c).Absolute().Top(0).Left(0).Size(width, p.ActionHeight).Radius(p.ActionRadius).PassThrough().
 		Background(tint)

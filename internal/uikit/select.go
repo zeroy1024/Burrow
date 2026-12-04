@@ -83,7 +83,7 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 		}
 	})
 	StyleDisabled(trigger, props.Disabled)
-	StyleFormControl(trigger, props.Error)
+	styleFormControl(trigger, props.Error, trigger.FocusVisible() || parts.Open())
 	if !trigger.IsDisabled() {
 		parts.Popup(func(panel ui.Element) {
 			panel.Key(struct {

@@ -80,7 +80,7 @@ func MultiSelect[T comparable](
 	}
 	root.Expanded(*open)
 	StyleDisabled(root, props.Disabled)
-	StyleFormControl(root, props.Error)
+	styleFormControl(root, props.Error, root.FocusVisible() || *open)
 	if props.Disabled {
 		return root
 	}

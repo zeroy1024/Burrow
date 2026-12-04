@@ -176,7 +176,7 @@ func (a *app) sshFont() nativeterm.Font {
 
 func (a *app) sshColors(session *remoteSession) *nativeterm.Theme {
 	s, p := a.sessionScheme(session), a.terminal.prefs
-	resolved := uikit.ResolveTerminalColors(s, p.Background)
+	resolved := uikit.ResolveTerminalColors(s, p.Background, true)
 	colors := &nativeterm.Theme{
 		Foreground: uikit.Color(s.Foreground),
 		Background: uikit.Color(resolved.Background),
@@ -213,8 +213,8 @@ func (a *app) syncSSHTerminal(session *remoteSession) {
 
 // sshTerminalView supplies the native text surface; its caller retains the pane
 // geometry, clipping, opacity and chrome already used by the prototype.
-func (a *app) sshTerminalView(c *ui.Context, session *remoteSession, header, footer, side float32) ui.Element {
-	output := terminalpane.View(c, session.terminal.view, header, footer, side).
+func (a *app) sshTerminalView(c *ui.Context, session *remoteSession, header, footer, side float32, background ui.Color) ui.Element {
+	output := terminalpane.ViewOnBackground(c, session.terminal.view, header, footer, side, background).
 		Bind(&session.focus).Label(session.endpoint.name + locales.MessageSshTerminal())
 	if session.focusPending {
 		if a.sshSessionFocused(session) {

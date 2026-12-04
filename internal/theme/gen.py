@@ -42,7 +42,10 @@ for g,k,r in comp_leaves():
 # ---------- value formatting
 def parse_color(v):
     v=rpal(v)
-    if v.startswith('#'): h=v[1:]; return int(h[0:2],16),int(h[2:4],16),int(h[4:6],16),1.0
+    if v.startswith('#'):
+        h = v[1:]
+        a = int(h[6:8], 16) / 255 if len(h) == 8 else 1.0
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), a
     m=re.match(r'rgba\(([\d.]+),([\d.]+),([\d.]+),([\d.]+)\)',v); r,g,b,a=m.groups(); return int(r),int(g),int(b),float(a)
 def css_color(v):
     r,g,b,a=parse_color(v); return f'rgba({r},{g},{b},{a:g})' if a<1 else '#%02x%02x%02x'%(r,g,b)
@@ -75,11 +78,17 @@ for g,k,r in comp_leaves():
     if f'{g}.{k}' in DERIVED_COMP or g in DERIVED_COMP: o['$extensions']={'app.derived':True}; o['$description']=DERIVED_COMP.get(f'{g}.{k}',DERIVED_COMP.get(g))
     if f'{g}.{k}' in DEPRECATED_COMP: o['$description']='deprecated: '+DEPRECATED_COMP[f'{g}.{k}']
     nest(comp_json,f'{g}.{k}',o)
+accent_presets_json = {
+    name: {**preset, **{variant:accent_appearance(preset,variant) for variant in ('light','dark')}}
+    for name, preset in ACCENT_PRESETS.items()
+}
 J={'$description':'SSH/SFTP/FTP 客户端 UI design tokens（不含终端内容配色）。三层：palette → theme.<name>（semantic）→ component。component 只引用 semantic 路径（不带主题前缀），由当前主题解析；semantic 只引用 {palette.*}。',
-   '$extensions':{'app.referenceRules':{'palette':'raw values only','theme':'values or {palette.*}','component':'semantic paths only, e.g. {color.text.primary}'},'app.derivedFlag':'$extensions.app.derived = true 表示设计稿中没有、为补全体系推导的值'},
+   '$extensions':{'app.referenceRules':{'palette':'raw values only','theme':'values or {palette.*}','component':'semantic paths only, e.g. {color.text.primary}'},
+                  'app.colorSource':'@radix-ui/colors 3.0.0 (sRGB)','app.accentPresets':accent_presets_json,
+                  'app.derivedFlag':'$extensions.app.derived = true 表示主题覆盖或推导配置'},
    'palette':jtree(PALETTE),
-   'theme':{'light':{'$description':'当前设计稿（ssh-v6 / focus D / sider-drag / ftp）',**jtree(SEM)},
-            'dark':{'$description':'推导示例（全部 derived），只覆盖 semantic 层，其余继承 light','$extends':'light',**dark_over}},
+   'theme':{'light':{'$description':'Radix 浅色语义映射',**jtree(SEM)},
+            'dark':{'$description':'Radix 深色语义覆盖，其余继承 light','$extends':'light',**dark_over}},
    'component':comp_json}
 open('tokens.json','w').write(json.dumps(J,ensure_ascii=False,indent=2))
 
@@ -110,6 +119,9 @@ def go_lit(t,v,ctx):
     # ctx: 'pal' literal only, 'sem' may ref palette
     if isref(v):
         p=v[1:-1]; assert p.startswith('palette.')
+        if p.startswith('palette.radix.'):
+            _, _, variant, scale, step = p.split('.')
+            return f'Radix{camel(variant)}.{camel(scale)}[{int(step)-1}]'
         return 'Palette.'+'.'.join(camel(x) for x in p[8:].split('.'))
     if t=='color':
         r,g,b,a=parse_color(v); return f'color.NRGBA{{R: 0x{r:02x}, G: 0x{g:02x}, B: 0x{b:02x}, A: 0x{round(a*255):02x}}}'
@@ -137,7 +149,8 @@ def go_tree_lit(tree,name,ctx,ind=1):
         if isinstance(v,T): out+=f'{tab}{camel(k)}: {go_lit(v.type,v.value,ctx)},\n'
         else: out+=f'{tab}{camel(k)}: '+go_tree_lit(v,name+camel(k),ctx,ind+1)+',\n'
     return out+'\t'*(ind-1)+'}'
-gen_types(PALETTE,'PaletteTokens','原始色板与刻度（primitives）。主题不应直接修改。')
+go_palette = {name: values for name, values in PALETTE.items() if name != 'radix'}
+gen_types(go_palette,'PaletteTokens','原始色板与刻度（primitives）。主题不应直接修改。')
 SEMNAMES={'color':'Colors','radius':'Radii','space':'Spacing','size':'Sizes','font':'Typography','shadow':'Shadows','glass':'Glass','opacity':'Opacities','motion':'Motion'}
 for k,v in SEM.items(): gen_types(v,SEMNAMES[k])
 semfields=[(camel(k),SEMNAMES[k],'') for k in SEM]
@@ -195,11 +208,59 @@ for name,fields,doc in types:
     go.append(f'type {name} struct {{')
     for fn,ft,c in fields: go.append(f'\t{fn} {ft}'+(f' // {c}' if c else ''))
     go.append('}\n')
-go.append('// Palette is the primitive tier.\nvar Palette = '+go_tree_lit(PALETTE,'PaletteTokens','pal')+'\n')
+go.append('// Palette is the primitive tier for materials, assets, and dimensions.\nvar Palette = '+go_tree_lit(go_palette,'PaletteTokens','pal')+'\n')
+go.append('// RadixScales holds the official sRGB shades, indexed by step minus one.\ntype RadixScales struct {')
+for scale in RADIX['light']:
+    go.append(f'\t{camel(scale)} [12]color.NRGBA')
+go.append('}\n')
+for variant, scales in RADIX.items():
+    name = 'Radix' + camel(variant)
+    go.append(f'// {name} is the {variant} palette from Radix Colors 3.0.0.\nvar {name} = RadixScales{{')
+    for scale, values in scales.items():
+        go.append(f'\t{camel(scale)}: [12]color.NRGBA{{')
+        shades = [go_lit('color', value, 'pal').removeprefix('color.NRGBA') for value in values]
+        for start in range(0, len(shades), 3):
+            go.append('\t\t' + ', '.join(shades[start:start+3]) + ',')
+        go.append('\t},')
+    go.append('}\n')
+go.append('''type radixAccentStyle struct {
+	Base, Subtle, Selected color.NRGBA
+	Solid, Hover, Pressed, OnSolid color.NRGBA
+	IndicatorCandidates [4]color.NRGBA
+	TextCandidates []color.NRGBA
+}
+
+var radixAccentPresets = map[AccentPreset][2]radixAccentStyle{''')
+for name, preset in ACCENT_PRESETS.items():
+    go.append(f'\t{json.dumps(name)}: {{')
+    for variant in ('light', 'dark'):
+        go.append('\t\t{')
+        roles = accent_appearance(preset, variant)
+        roles.update({k:v for k,v in preset.items() if k != 'scale'})
+        for role, value in roles.items():
+            if isinstance(value, list):
+                shades = ', '.join(go_lit('color', shade, 'sem') for shade in value)
+                count = '' if role == 'textCandidates' else str(len(value))
+                literal = f'[{count}]color.NRGBA{{{shades}}}'
+            else:
+                literal = go_lit('color', value, 'sem')
+            go.append(f'\t\t\t{camel(role)}: {literal},')
+        go.append('\t\t},')
+    go.append('\t},')
+go.append('''}
+
+func radixAccent(preset AccentPreset, dark bool) (radixAccentStyle, bool) {
+	styles, ok := radixAccentPresets[preset]
+	if dark {
+		return styles[1], ok
+	}
+	return styles[0], ok
+}
+''')
 go.append('func lightSemantic() Semantic {\n\treturn Semantic{')
 for k,v in SEM.items(): go.append(f'\t\t{camel(k)}: '+go_tree_lit(v,SEMNAMES[k],'sem',3)+',')
 go.append('\t}\n}\n')
-go.append('// darkOverrides applies the derived dark theme on top of light (semantic tier only).\nfunc darkOverrides(s *Semantic) {')
+go.append('// darkOverrides resolves the dark semantic aliases.\nfunc darkOverrides(s *Semantic) {')
 for p,v in DARK.items():
     lf=sem_leaf('light',p); go.append(f'\t{semexpr(p)} = {go_lit(lf.type,v,"sem")}')
 go.append('}\n')
@@ -226,13 +287,13 @@ func New(name string, dark bool, s Semantic) *Theme {
 // LightSemantic returns a fresh copy of the light semantic tier.
 func LightSemantic() Semantic { return lightSemantic() }
 
-// DarkSemantic returns a fresh copy of the (derived) dark semantic tier.
+// DarkSemantic returns a fresh copy of the dark semantic tier.
 func DarkSemantic() Semantic { s := lightSemantic(); darkOverrides(&s); return s }
 
-// Light is the current design (ssh-v6 / focus D / sider-drag / ftp mockups).
+// Light returns the default light theme.
 func Light() *Theme { return New("light", false, LightSemantic()) }
 
-// Dark is a derived example proving theme swapping.
+// Dark returns the default dark theme.
 func Dark() *Theme { return New("dark", true, DarkSemantic()) }
 
 // ForAppearance returns Dark() when dark is true, otherwise Light().

@@ -66,6 +66,9 @@ var shLicense string
 //go:embed licenses/simple-icons.txt
 var simpleIconsLicense string
 
+//go:embed licenses/radix-colors.txt
+var radixColorsLicense string
+
 //go:embed licenses/wireguard.txt
 var wireguardLicense string
 
@@ -87,6 +90,7 @@ func dependencyNotices() []struct{ name, license, text string } {
 		{locales.MessageModerncSqliteAndRuntimeDependencies(), "BSD / MIT", sqliteLicense},
 		{locales.MessageMcpGoSdkAndRuntimeDependencies(), "Apache-2.0 / MIT / BSD-3-Clause", mcpLicense},
 		{"Lucide Icons " + uikit.LucideVersion, "ISC / MIT", uikit.LucideLicense},
+		{"Radix Colors 3.0.0", "MIT", radixColorsLicense},
 		{locales.MessageSimpleIconsOperatingSystemLogos(), "CC0-1.0", simpleIconsLicense},
 		{"age", "BSD-3-Clause", ageLicense},
 		{"golang.org/x/crypto / x/mod / filippo.io/hpke", "BSD-3-Clause", cryptoLicense},

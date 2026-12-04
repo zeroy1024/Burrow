@@ -55,7 +55,7 @@ func Progress(c *ui.Context, props ProgressProps) ui.Element {
 	}
 	bar := ui.Box(c).Height(height).Radius(p.Radius).Background(Color(track)).FillWidth().
 		Role(ui.RoleProgress).Label(props.Label)
-	ink := Color(fill)
+	ink := Color(theme.EnsureContrast(fill, theme.Composite(track, t.C.Card.Bg), 3.1))
 	if props.Value < 0 {
 		bar.Value(locales.MessageInProgress()).Range(0, 1, -1)
 		if MotionReduced(c, props.Motion) {

@@ -175,6 +175,6 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 	result.Changed = changedBeforeBuild || *pendingChange || result.Input.Changed() || previousEntry != *entry || !slices.Equal(previous, *values)
 	*pendingChange = false
 	StyleDisabled(result.Root, props.Disabled)
-	styleFormControl(result.Root, result.Error, result.Input.FocusVisible())
+	styleFormControl(result.Root, result.Error, result.Input.Focused())
 	return result
 }

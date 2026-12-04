@@ -128,7 +128,7 @@ func SortHeader(c *ui.Context, props SortHeaderProps) SortHeaderParts {
 					edge.Range(float64(column.MinWidth), float64(maximum), float64(width))
 					ink := Color(t.C.FileList.HeaderBorder)
 					if edge.Hovered() || dragging || edge.FocusVisible() {
-						ink = Color(t.Color.Accent.Default)
+						ink = Color(t.Color.Accent.Indicator)
 					}
 					edge.Children(func() {
 						Divider(c, DividerProps{Vertical: true}).Background(ink)

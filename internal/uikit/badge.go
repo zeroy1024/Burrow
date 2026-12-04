@@ -1,6 +1,7 @@
 package uikit
 
 import (
+	"image/color"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -25,21 +26,7 @@ func Badge(c *ui.Context, text string, props BadgeProps) ui.Element {
 	if props.Size == SizeMd || props.Size == SizeLg {
 		height, font, padding = p.HeightMd, p.FontSize, p.PaddingX
 	}
-	background, ink, dot := p.NeutralBg, p.NeutralText, p.NeutralDot
-	switch props.Tone {
-	case ToneAccent:
-		background, ink, dot = p.RunBg, p.RunText, p.RunDot
-	case ToneSuccess:
-		background, ink, dot = p.OkBg, p.OkText, p.OkDot
-	case ToneWarning:
-		background, ink, dot = p.WarnBg, p.WarnText, p.WarnDot
-	case ToneDanger:
-		background, ink, dot = p.ErrBg, p.ErrText, p.ErrDot
-	case ToneMuted, ToneSecondary, ToneTertiary:
-		background, ink, dot = p.MutedBg, p.MutedText, p.NeutralDot
-	case ToneOnAccent:
-		background, ink, dot = t.Color.Accent.Default, t.Color.Text.OnAccent, t.Color.Text.OnAccent
-	}
+	background, ink, dot := BadgeColors(t, props.Tone)
 	return ui.Row(c).Height(height).Shrink(0).Padding(0, padding).Gap(p.Gap).AlignItems(ui.Center).
 		Radius(p.Radius).Background(Color(background)).TextColor(Color(ink)).Children(func() {
 		if props.Dot {
@@ -47,6 +34,26 @@ func Badge(c *ui.Context, text string, props BadgeProps) ui.Element {
 		}
 		ui.Text(c, text).FontSize(font).SingleLine().PassThrough()
 	})
+}
+
+// BadgeColors returns the background, label, and dot colors for a status tone.
+func BadgeColors(t *theme.Theme, tone Tone) (background, ink, dot color.NRGBA) {
+	p := t.C.Badge
+	switch tone {
+	case ToneAccent:
+		return p.RunBg, p.RunText, p.RunDot
+	case ToneSuccess:
+		return p.OkBg, p.OkText, p.OkDot
+	case ToneWarning:
+		return p.WarnBg, p.WarnText, p.WarnDot
+	case ToneDanger:
+		return p.ErrBg, p.ErrText, p.ErrDot
+	case ToneMuted, ToneSecondary, ToneTertiary:
+		return p.MutedBg, p.MutedText, p.NeutralDot
+	case ToneOnAccent:
+		return t.Color.Accent.Solid, t.Color.Text.OnAccent, t.Color.Text.OnAccent
+	}
+	return p.NeutralBg, p.NeutralText, p.NeutralDot
 }
 
 type CountStyle uint8
@@ -79,9 +86,9 @@ func Count(c *ui.Context, count int, props CountProps) ui.Element {
 	case CountAccent:
 		e.Height(t.C.Kbd.Height).MinWidth(t.C.Kbd.MinWidth).Padding(0, t.Space.N4).Radius(t.Radius.Pill).
 			FontSize(t.Font.Size.Caption).FixedLineHeight(t.C.Kbd.Height).TextAlign(ui.Center).
-			Background(Color(t.Color.Accent.Default)).TextColor(Color(t.Color.Text.OnAccent))
+			Background(Color(t.Color.Accent.Solid)).TextColor(Color(t.Color.Text.OnAccent))
 	case CountInline:
-		e.FontSize(t.Font.Size.Caption).TextColor(Color(t.C.Tab.Text))
+		e.FontSize(t.Font.Size.Caption)
 	default:
 		e.FontSize(t.C.GroupHeader.CountSize).TextColor(Color(t.C.GroupHeader.Count))
 	}

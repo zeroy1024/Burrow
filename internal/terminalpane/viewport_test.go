@@ -2,6 +2,7 @@ package terminalpane
 
 import (
 	"fmt"
+	"image/color"
 	"io"
 	"math"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/theme"
 )
 
 func regressionPane(t *testing.T) (*Terminal, *ui.Tester) {
@@ -34,6 +36,17 @@ func regressionPane(t *testing.T) (*Terminal, *ui.Tester) {
 
 func TestScrollbarHidesAfterInteraction(t *testing.T) {
 	term, view := regressionPane(t)
+	checkContrast := func(minimum float64) {
+		t.Helper()
+		img := view.Image()
+		start, length := term.scrollbar(term.visible.scroll).Thumb()
+		y := int(2 * (start + length/2))
+		background := color.NRGBA(img.RGBAAt(img.Rect.Max.X-40, y))
+		thumb := color.NRGBA(img.RGBAAt(img.Rect.Max.X-12, y))
+		if contrast := theme.Contrast(thumb, background); contrast < minimum {
+			t.Errorf("scrollbar against terminal background has contrast %.2f, want at least %.1f", contrast, minimum)
+		}
+	}
 	ink := func() int {
 		img := view.Image()
 		var total int
@@ -58,6 +71,7 @@ func TestScrollbarHidesAfterInteraction(t *testing.T) {
 	if shown <= idle {
 		t.Fatal("scrolling did not reveal scrollbar")
 	}
+	checkContrast(3)
 	view.Advance(1150 * time.Millisecond)
 	if faded := ink(); faded <= idle || faded >= shown {
 		t.Fatalf("scrollbar did not fade: idle=%d shown=%d faded=%d", idle, shown, faded)
@@ -72,17 +86,26 @@ func TestScrollbarHidesAfterInteraction(t *testing.T) {
 	if ink() <= idle {
 		t.Fatal("right-edge hover did not keep scrollbar visible")
 	}
+	checkContrast(3)
+	view.SetPreferences(ui.Preferences{HighContrast: true})
+	checkContrast(4.5)
 	view.Press(426, 220)
 	view.Move(400, 240)
 	view.Advance(2 * time.Second)
 	if !term.dragBar || ink() <= idle {
 		t.Fatal("scrollbar did not stay visible during drag")
 	}
+	checkContrast(4.5)
 	view.Release(400, 240)
 	view.Advance(2 * time.Second)
 	if term.dragBar || ink() != idle {
 		t.Fatal("scrollbar did not disappear after releasing drag")
 	}
+	term.SetTheme(terminal.LightTheme())
+	view.Move(426, 220)
+	checkContrast(4.5)
+	view.SetPreferences(ui.Preferences{})
+	checkContrast(3)
 }
 
 func TestEraseBoundary(t *testing.T) {

@@ -200,12 +200,13 @@ func (p *terminalPreviewConn) Close() error {
 	return nil
 }
 
-func newTerminalPreview(live *sshTerminal) *terminalPreview {
+func newTerminalPreview(live *sshTerminal, background ui.Color) *terminalPreview {
 	snapshot, err := live.view.Snapshot()
 	if err != nil {
 		return &terminalPreview{err: err}
 	}
 	colors := live.colors
+	colors.Background = background
 	conn := &terminalPreviewConn{done: make(chan struct{})}
 	view, err := nativeterm.New(nativeterm.Options{
 		Conn: conn, ResizeByConn: true, Font: snapshot.Font, Theme: &colors,
@@ -221,7 +222,7 @@ func newTerminalPreview(live *sshTerminal) *terminalPreview {
 	return &terminalPreview{view: view, top: snapshot.TopInset}
 }
 
-func (a *app) nativeTerminalDragContents(c *ui.Context, session *remoteSession, viewport terminalDragViewport, width, height float32) bool {
+func (a *app) nativeTerminalDragContents(c *ui.Context, session *remoteSession, viewport terminalDragViewport, width, height float32, background ui.Color) bool {
 	if session.terminal == nil {
 		return false
 	}
@@ -234,7 +235,7 @@ func (a *app) nativeTerminalDragContents(c *ui.Context, session *remoteSession, 
 	}
 	preview := a.terminalPreviews[session]
 	if preview == nil {
-		preview = newTerminalPreview(session.terminal)
+		preview = newTerminalPreview(session.terminal, background)
 		a.terminalPreviews[session] = preview
 	}
 	t := theme.Current()

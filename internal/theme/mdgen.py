@@ -12,18 +12,18 @@ INTRO_ZH = f'''# Burrow 界面设计令牌
 范围：整个 App 的界面（窗口、标题栏、rail、sider、分组、主机行、tab、分屏窗格及焦点、状态栏、玻璃渐隐栏、按钮、输入、徽章、tooltip、文件列表、传输队列、拖动排序）。
 **不包含终端内容**：终端文字颜色、ANSI 调色板、终端字体、光标形状不在这里（只有焦点方案里非焦点窗格的空心光标描边色 `paneFocus.cursorRingUnfocused` 作为状态 token 保留）。终端卡片的*容器*（底色、圆角、描边）属于 surface token。
 
-数值来源：`ssh-v6.html`、`common.css`、`parts/split_style.css`、`focus.py`（焦点方案 D）、`sider-drag.html`（拖动参数速查）、`ftp.html`、`logo/`（品牌蓝 #0a84ff），以及 `SSH-Tool-FTP-v3` 设计包。设计稿里没有、为补全体系推导的值都标了 **derived**（JSON 中 `$extensions.app.derived = true`，Go 注释 `[derived]`）。
+界面色阶来自 [Radix Colors 3.0.0](https://www.radix-ui.com/colors) 的 sRGB 色板。项目仍为材质透明度、阴影、品牌标识和几何参数定义自己的令牌。主题覆盖与推导配置标为 **derived**（JSON 中 `$extensions.app.derived = true`，Go 注释 `[derived]`）。
 
 | 层 | 数量 | 说明 |
 |---|---|---|
 | palette（primitives） | {COUNTS["palette"]} | 原始色值与刻度，其中 {COUNTS["derivedPalette"]} 个为推导值（derived） |
-| semantic（每个主题一份） | {COUNTS["semantic"]} | Light = 当前设计；Dark 覆盖其中 {COUNTS["darkOverrides"]} 个（全部 derived） |
+| semantic（每个主题一份） | {COUNTS["semantic"]} | 浅色作为基础，深色覆盖其中 {COUNTS["darkOverrides"]} 个 |
 | component | {COUNTS["component"]} | 只引用 semantic；换主题时自动跟随 |
 
 ## 1. 三层结构与引用规则
 
 ```
-palette.gray.900 (#1d1d1f)      ← 原始值，主题不改
+palette.radix.light.slate.12 (#1c2024)  ← 浅色 Slate 第 12 阶
    ↑
 color.text.primary              ← semantic，主题只覆盖这一层
    ↑
@@ -39,10 +39,10 @@ siderItem.nameColor             ← component，只能引用 semantic
 
 - 路径用 `.` 分层，键名 lowerCamelCase：`color.surface.controlStrong`、`siderItem.dotConnectingHalo`。
 - semantic 按**用途**命名，不按色值：`color.border.subtle` 而不是 `color.gray125`。
-- palette 用刻度：灰阶 `gray.0…900`（越大越深）；透明色 `black.a06` = rgba(0,0,0,.06)，`blueA.a16` = accent 16%。小数用下划线：`fontSize.12_5`、`ratio.0_35`。
+- Radix 色阶用 1–12，浅深色及透明版各有独立取值。材质配方用透明度后缀，例如 `black.a06` 表示 6% 黑色，`blueOverlay.a16` 表示 16% 主色。小数用下划线，例如 `fontSize.12_5`。
 - 状态后缀：`bgHover` / `bgSelected` / `bgPressed` / `bgOn`；焦点：`…Focused` / `…Unfocused` / `…Hover`。
 - 玻璃上的变体加 `OnGlass`：`badge.okBgOnGlass`。
-- Go 中自动转为 UpperCamelCase：`theme.Current().C.SiderItem.NameColor`、`t.Color.Text.Primary`；以数字开头的键加 `N`：`Palette.Gray.N900`。
+- 应用代码读取 `theme.Current().C.SiderItem.NameColor` 或 `t.Color.Text.Primary`。构造主题时，`RadixLight.Slate[11]` 表示浅色 Slate 第 12 阶。
 
 ## 3. 在 Go / MyGo 中使用
 
@@ -73,9 +73,8 @@ siderItem.nameColor             ← component，只能引用 semantic
 
 - 设计稿没画：`color.state.pressed`（按下）、`size.dropLine`（MyGo `ListState.Reorder` 插入线 2px）、组件 `menu.*`（按浮起层/拖动卡片推导）、`button.bgHover/bgPressed`、`iconButton.bgHover`。
 - tab 拖动、窗格拖动没有单独设计：`reorderMotion.tabDisplace / paneDisplace / paneDrop` 沿用 sider 拖动的弹簧参数。
-- 整个 Dark 主题（{COUNTS["darkOverrides"]} 项覆盖 + `palette.graphite / darkTint / whiteA / blackA / inkDark`）。
-- FTP v3 danger 红色、原生文件面板补充尺寸与演示传输吞吐标记为 **derived**。侧栏旧连接状态与会话选中 token 已标 `deprecated`，保留生成供已有主题兼容，新组件不得引用；独立的 `siderItem.bgActive` 只表示目录条目的原生焦点反馈。
-- 同一含义在稿子里出现过两个值时，取主稿：旧 sider 会话选中兼容 token 保留 `common.css` 的 `#efeff1`（`sider-drag.html` 里是 `#f2f2f4`）；新目录焦点反馈 `bgActive` 跟随 `color.state.selectedAccent`。图标线宽用 `icons.js` 默认 1.75（拖动稿用 1.7）。
+- 暗色主题覆盖 {COUNTS["darkOverrides"]} 项，使用 Radix 暗色色阶和暗色材质。
+- 原生文件面板补充尺寸与演示传输吞吐标为 **derived**。侧栏旧连接状态和会话选中令牌继续供兼容用途，`siderItem.bgActive` 表示目录条目的原生焦点反馈。
 - 检查深色品牌字形对比度（如 CentOS、Debian）；渲染时可向白色混合，不改写品牌原色。
 
 ## 6. Palette
@@ -86,18 +85,18 @@ INTRO_EN = f'''# Burrow UI design tokens
 Scope: the app UI, including windows, title bars, rail, sidebar, groups, host rows, tabs, splits/focus, status bars, glass fades, buttons, inputs, badges, tooltips, file lists, transfers, and drag ordering.
 **Terminal contents are separate**: foreground/ANSI colors, terminal fonts, and cursor shapes are outside this model, except `paneFocus.cursorRingUnfocused`. Terminal card containers belong to surface tokens.
 
-Design sources: `ssh-v6.html`, `common.css`, `parts/split_style.css`, `focus.py` (focus scheme D), `sider-drag.html` (drag parameters), `ftp.html`, `logo/` (brand blue #0a84ff), and `SSH-Tool-FTP-v3`. Values inferred to complete the system are **derived** (`$extensions.app.derived = true` in JSON; `[derived]` in Go).
+UI color scales come from the sRGB palettes in [Radix Colors 3.0.0](https://www.radix-ui.com/colors). The app defines its own material opacities, shadows, brand colors and geometry. Theme overrides and inferred values are marked **derived** (`$extensions.app.derived = true` in JSON and `[derived]` in Go).
 
 | Layer | Count | Purpose |
 |---|---|---|
 | palette (primitives) | {COUNTS["palette"]} | Literal colors/scales, including {COUNTS["derivedPalette"]} derived values |
-| semantic (per theme) | {COUNTS["semantic"]} | Light follows the design; Dark has {COUNTS["darkOverrides"]} derived overrides |
+| semantic (per theme) | {COUNTS["semantic"]} | Light provides the base and Dark overrides {COUNTS["darkOverrides"]} values |
 | component | {COUNTS["component"]} | Semantic references only; follows the current theme |
 
 ## 1. Layers and reference rules
 
 ```
-palette.gray.900 (#1d1d1f)      <- primitive, unchanged by themes
+palette.radix.light.slate.12 (#1c2024)  <- light Slate step 12
    ^
 color.text.primary             <- semantic, overridden by themes
    ^
@@ -113,10 +112,10 @@ siderItem.nameColor             <- component, references semantics only
 
 - Dot-separated lowerCamelCase paths: `color.surface.controlStrong`, `siderItem.dotConnectingHalo`.
 - Name semantics by purpose: `color.border.subtle`, not `color.gray125`.
-- Palette scales include `gray.0…900` (darker as numbers rise), `black.a06` for rgba(0,0,0,.06), and `blueA.a16` for 16% accent. Decimals use underscores: `fontSize.12_5`, `ratio.0_35`.
+- Radix scales use steps 1–12 with separate light, dark and alpha variants. Materials use an opacity suffix, such as `black.a06` for 6% black and `blueOverlay.a16` for 16% accent. Decimal keys use underscores, as in `fontSize.12_5`.
 - State suffixes: `bgHover`, `bgSelected`, `bgPressed`, `bgOn`; focus: `…Focused`, `…Unfocused`, `…Hover`.
 - Glass variants use `OnGlass`, such as `badge.okBgOnGlass`.
-- Go names become UpperCamelCase: `theme.Current().C.SiderItem.NameColor`, `t.Color.Text.Primary`. Numeric-leading keys get `N`, such as `Palette.Gray.N900`.
+- App code uses `theme.Current().C.SiderItem.NameColor` or `t.Color.Text.Primary`. Themes can read the original values, such as `RadixLight.Slate[11]` for light Slate step 12.
 
 ## 3. Go / MyGo usage
 
@@ -147,9 +146,8 @@ siderItem.nameColor             <- component, references semantics only
 
 - Missing from designs: pressed state, `size.dropLine` (2px MyGo `ListState.Reorder` line), `menu.*` derived from raised/dragged surfaces, button hover/pressed, icon-button hover.
 - Tab/pane drag reuse sidebar springs: `reorderMotion.tabDisplace / paneDisplace / paneDrop`.
-- The complete Dark theme: {COUNTS["darkOverrides"]} overrides and `palette.graphite / darkTint / whiteA / blackA / inkDark`.
-- FTP v3 danger red, extra native-pane dimensions, and demo throughput are derived. Deprecated sidebar connection/selection tokens remain generated for compatibility but must not be used by new components. `siderItem.bgActive` is catalog focus only.
-- Conflicting designs follow the main source: legacy sidebar selection retains `common.css` `#efeff1` instead of drag-design `#f2f2f4`; current focus follows `color.state.selectedAccent`. Icon stroke uses 1.75 from `icons.js`, not drag-design 1.7.
+- Dark overrides {COUNTS["darkOverrides"]} values with dark Radix scales and material settings.
+- Extra native-pane dimensions and demo throughput are derived. Deprecated sidebar connection/selection tokens remain for compatibility. `siderItem.bgActive` denotes catalog focus.
 - Check dark brand-glyph contrast (for example CentOS/Debian); glyph rendering can mix toward white without rewriting the original brand palette.
 
 ## 6. Palette
@@ -191,6 +189,18 @@ def document(english):
             for path, value in leaves(tree)
         ], ["token", "Value", "Notes"] if english
               else ["token", "\u503c", "\u5907\u6ce8"])
+
+    out.append("### Accent presets\n" if english else "### 强调色预置\n")
+    out.append("Solid states use the same shades in light and dark themes. The base, subtle and selected roles use steps 9, 3 and 5 of the current appearance." if english
+               else "实心控件在明暗主题中共用同一组状态色。强调色原色、柔和底色和选中底色分别取当前主题色阶的第 9、3、5 阶。")
+    out.append("")
+    def caption(reference):
+        return f"`{reference[1:-1]}` {rpal(reference)}"
+    table([
+        (f"`{name}`", preset["scale"], *(caption(preset[role]) for role in ("solid","hover","pressed","onSolid")))
+        for name, preset in ACCENT_PRESETS.items()
+    ], ["Preset", "Scale", "Solid", "Hover", "Pressed", "Text on solid"] if english
+          else ["预置", "色族", "实心", "悬停", "按下", "实心底文字"])
 
     out.append("## 7. Semantic (Light / Dark)\n" if english
                else "## 7. Semantic\uff08Light / Dark\uff09\n")

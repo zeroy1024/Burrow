@@ -1,9 +1,10 @@
 package uikit
 
 import (
-	"github.com/zeroy1024/Burrow/internal/theme"
+	"image/color"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/theme"
 )
 
 type ListRowProps struct {
@@ -20,6 +21,31 @@ type ListRowProps struct {
 }
 
 func ListRow(c *ui.Context, props ListRowProps) ui.Element {
+	row, _ := listRow(c, props)
+	return row
+}
+
+// ListRowWithText provides labels whose metadata tones follow the painted row,
+// including while selection or hover changes the background.
+func ListRowWithText(c *ui.Context, props ListRowProps) (ui.Element, func(*ui.Context, string, TextProps) ui.Element) {
+	row, background := listRow(c, props)
+	t := theme.Current()
+	surface := theme.Composite(background, t.C.Card.Bg)
+	secondary := Color(theme.EnsureContrast(t.Color.Text.Secondary, surface, 4.6))
+	tertiary := Color(theme.EnsureContrast(t.Color.Text.Tertiary, surface, 4.6))
+	return row, func(c *ui.Context, value string, props TextProps) ui.Element {
+		label := Text(c, value, props)
+		switch props.Tone {
+		case ToneSecondary:
+			label.TextColor(secondary)
+		case ToneTertiary:
+			label.TextColor(tertiary)
+		}
+		return label
+	}
+}
+
+func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 	t := theme.Current()
 	p := t.C.ListRow
 	paddingX, gap, radius, role := p.PaddingX, p.Gap, p.Radius, ui.RoleListItem
@@ -48,7 +74,8 @@ func ListRow(c *ui.Context, props ListRowProps) ui.Element {
 		}
 	}
 	animation := Tween(t.C.FilePaneFocus.Transition)
-	row.Background(row.AnimateColor("selection", background, animation)).
+	background = row.AnimateColor("selection", background, animation)
+	row.Background(background).
 		TextColor(row.AnimateColor("selection-text", text, animation))
 	row.FocusRing(false)
 	if props.FocusVisible || row.FocusVisible() {
@@ -69,5 +96,5 @@ func ListRow(c *ui.Context, props ListRowProps) ui.Element {
 			}
 		})
 	}
-	return row
+	return row, color.NRGBA{R: background.R, G: background.G, B: background.B, A: background.A}
 }

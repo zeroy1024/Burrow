@@ -31,6 +31,7 @@ func Meter(c *ui.Context, value, low, high float64, props MeterProps) ui.Element
 	} else {
 		shown = container.AnimateTo("meter", shown, Tween(t.Motion.Duration.Focus))
 	}
+	ink = theme.EnsureContrast(ink, theme.Composite(p.Track, t.C.Card.Bg), 3.1)
 	fillColor := container.AnimateColor("fill", Color(ink), Tween(t.Motion.Duration.Focus))
 	rtl := c.Direction() == ui.RightToLeft
 	return container.Draw(func(painter *ui.Painter, track ui.Rect) {

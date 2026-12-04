@@ -4,18 +4,18 @@
 范围：整个 App 的界面（窗口、标题栏、rail、sider、分组、主机行、tab、分屏窗格及焦点、状态栏、玻璃渐隐栏、按钮、输入、徽章、tooltip、文件列表、传输队列、拖动排序）。
 **不包含终端内容**：终端文字颜色、ANSI 调色板、终端字体、光标形状不在这里（只有焦点方案里非焦点窗格的空心光标描边色 `paneFocus.cursorRingUnfocused` 作为状态 token 保留）。终端卡片的*容器*（底色、圆角、描边）属于 surface token。
 
-数值来源：`ssh-v6.html`、`common.css`、`parts/split_style.css`、`focus.py`（焦点方案 D）、`sider-drag.html`（拖动参数速查）、`ftp.html`、`logo/`（品牌蓝 #0a84ff），以及 `SSH-Tool-FTP-v3` 设计包。设计稿里没有、为补全体系推导的值都标了 **derived**（JSON 中 `$extensions.app.derived = true`，Go 注释 `[derived]`）。
+界面色阶来自 [Radix Colors 3.0.0](https://www.radix-ui.com/colors) 的 sRGB 色板。项目仍为材质透明度、阴影、品牌标识和几何参数定义自己的令牌。主题覆盖与推导配置标为 **derived**（JSON 中 `$extensions.app.derived = true`，Go 注释 `[derived]`）。
 
 | 层 | 数量 | 说明 |
 |---|---|---|
-| palette（primitives） | 298 | 原始色值与刻度，其中 58 个为推导值（derived） |
-| semantic（每个主题一份） | 514 | Light = 当前设计；Dark 覆盖其中 120 个（全部 derived） |
-| component | 1124 | 只引用 semantic；换主题时自动跟随 |
+| palette（primitives） | 687 | 原始色值与刻度，其中 17 个为推导值（derived） |
+| semantic（每个主题一份） | 525 | 浅色作为基础，深色覆盖其中 133 个 |
+| component | 1127 | 只引用 semantic；换主题时自动跟随 |
 
 ## 1. 三层结构与引用规则
 
 ```
-palette.gray.900 (#1d1d1f)      ← 原始值，主题不改
+palette.radix.light.slate.12 (#1c2024)  ← 浅色 Slate 第 12 阶
    ↑
 color.text.primary              ← semantic，主题只覆盖这一层
    ↑
@@ -31,10 +31,10 @@ siderItem.nameColor             ← component，只能引用 semantic
 
 - 路径用 `.` 分层，键名 lowerCamelCase：`color.surface.controlStrong`、`siderItem.dotConnectingHalo`。
 - semantic 按**用途**命名，不按色值：`color.border.subtle` 而不是 `color.gray125`。
-- palette 用刻度：灰阶 `gray.0…900`（越大越深）；透明色 `black.a06` = rgba(0,0,0,.06)，`blueA.a16` = accent 16%。小数用下划线：`fontSize.12_5`、`ratio.0_35`。
+- Radix 色阶用 1–12，浅深色及透明版各有独立取值。材质配方用透明度后缀，例如 `black.a06` 表示 6% 黑色，`blueOverlay.a16` 表示 16% 主色。小数用下划线，例如 `fontSize.12_5`。
 - 状态后缀：`bgHover` / `bgSelected` / `bgPressed` / `bgOn`；焦点：`…Focused` / `…Unfocused` / `…Hover`。
 - 玻璃上的变体加 `OnGlass`：`badge.okBgOnGlass`。
-- Go 中自动转为 UpperCamelCase：`theme.Current().C.SiderItem.NameColor`、`t.Color.Text.Primary`；以数字开头的键加 `N`：`Palette.Gray.N900`。
+- 应用代码读取 `theme.Current().C.SiderItem.NameColor` 或 `t.Color.Text.Primary`。构造主题时，`RadixLight.Slate[11]` 表示浅色 Slate 第 12 阶。
 
 ## 3. 在 Go / MyGo 中使用
 
@@ -65,77 +65,506 @@ siderItem.nameColor             ← component，只能引用 semantic
 
 - 设计稿没画：`color.state.pressed`（按下）、`size.dropLine`（MyGo `ListState.Reorder` 插入线 2px）、组件 `menu.*`（按浮起层/拖动卡片推导）、`button.bgHover/bgPressed`、`iconButton.bgHover`。
 - tab 拖动、窗格拖动没有单独设计：`reorderMotion.tabDisplace / paneDisplace / paneDrop` 沿用 sider 拖动的弹簧参数。
-- 整个 Dark 主题（120 项覆盖 + `palette.graphite / darkTint / whiteA / blackA / inkDark`）。
-- FTP v3 danger 红色、原生文件面板补充尺寸与演示传输吞吐标记为 **derived**。侧栏旧连接状态与会话选中 token 已标 `deprecated`，保留生成供已有主题兼容，新组件不得引用；独立的 `siderItem.bgActive` 只表示目录条目的原生焦点反馈。
-- 同一含义在稿子里出现过两个值时，取主稿：旧 sider 会话选中兼容 token 保留 `common.css` 的 `#efeff1`（`sider-drag.html` 里是 `#f2f2f4`）；新目录焦点反馈 `bgActive` 跟随 `color.state.selectedAccent`。图标线宽用 `icons.js` 默认 1.75（拖动稿用 1.7）。
+- 暗色主题覆盖 133 项，使用 Radix 暗色色阶和暗色材质。
+- 原生文件面板补充尺寸与演示传输吞吐标为 **derived**。侧栏旧连接状态和会话选中令牌继续供兼容用途，`siderItem.bgActive` 表示目录条目的原生焦点反馈。
 - 检查深色品牌字形对比度（如 CentOS、Debian）；渲染时可向白色混合，不改写品牌原色。
 
 ## 6. Palette
 
-### palette.gray
+### palette.radix
 | token | 值 | 备注 |
 |---|---|---|
-| `palette.gray.0` | #ffffff |  |
-| `palette.gray.25` | #fbfbfc |  |
-| `palette.gray.40` | #fafafb |  |
-| `palette.gray.50` | #f7f7f8 |  |
-| `palette.gray.60` | #f6f6f7 |  |
-| `palette.gray.75` | #f4f4f5 |  |
-| `palette.gray.100` | #f2f2f4 |  |
-| `palette.gray.110` | #f1f1f4 |  |
-| `palette.gray.125` | #f0f0f2 |  |
-| `palette.gray.150` | #efeff1 |  |
-| `palette.gray.175` | #ececef |  |
-| `palette.gray.190` | #ededf0 |  |
-| `palette.gray.195` | #eaeaf0 |  |
-| `palette.gray.198` | #e7e7ec |  |
-| `palette.gray.200` | #e7e7e8 |  |
-| `palette.gray.225` | #e6e6e9 |  |
-| `palette.gray.250` | #e3e3e6 |  |
-| `palette.gray.300` | #d6d6d8 |  |
-| `palette.gray.325` | #d2d2d6 |  |
-| `palette.gray.350` | #cfcfd4 |  |
-| `palette.gray.400` | #c7c7cc |  |
-| `palette.gray.450` | #b0b0b5 |  |
-| `palette.gray.475` | #aeaeb2 |  |
-| `palette.gray.500` | #a1a1a6 |  |
-| `palette.gray.600` | #8e8e93 |  |
-| `palette.gray.650` | #85858b |  |
-| `palette.gray.680` | #737379 |  |
-| `palette.gray.700` | #6e6e73 |  |
-| `palette.gray.710` | #6c6c72 |  |
-| `palette.gray.730` | #626269 |  |
-| `palette.gray.750` | #5b5b62 |  |
-| `palette.gray.800` | #4a4a50 |  |
-| `palette.gray.850` | #3a3a3f |  |
-| `palette.gray.900` | #1d1d1f |  |
+| `palette.radix.light.slate.1` | #fcfcfd |  |
+| `palette.radix.light.slate.2` | #f9f9fb |  |
+| `palette.radix.light.slate.3` | #f0f0f3 |  |
+| `palette.radix.light.slate.4` | #e8e8ec |  |
+| `palette.radix.light.slate.5` | #e0e1e6 |  |
+| `palette.radix.light.slate.6` | #d9d9e0 |  |
+| `palette.radix.light.slate.7` | #cdced6 |  |
+| `palette.radix.light.slate.8` | #b9bbc6 |  |
+| `palette.radix.light.slate.9` | #8b8d98 |  |
+| `palette.radix.light.slate.10` | #80838d |  |
+| `palette.radix.light.slate.11` | #60646c |  |
+| `palette.radix.light.slate.12` | #1c2024 |  |
+| `palette.radix.light.gray.1` | #fcfcfc |  |
+| `palette.radix.light.gray.2` | #f9f9f9 |  |
+| `palette.radix.light.gray.3` | #f0f0f0 |  |
+| `palette.radix.light.gray.4` | #e8e8e8 |  |
+| `palette.radix.light.gray.5` | #e0e0e0 |  |
+| `palette.radix.light.gray.6` | #d9d9d9 |  |
+| `palette.radix.light.gray.7` | #cecece |  |
+| `palette.radix.light.gray.8` | #bbbbbb |  |
+| `palette.radix.light.gray.9` | #8d8d8d |  |
+| `palette.radix.light.gray.10` | #838383 |  |
+| `palette.radix.light.gray.11` | #646464 |  |
+| `palette.radix.light.gray.12` | #202020 |  |
+| `palette.radix.light.blue.1` | #fbfdff |  |
+| `palette.radix.light.blue.2` | #f4faff |  |
+| `palette.radix.light.blue.3` | #e6f4fe |  |
+| `palette.radix.light.blue.4` | #d5efff |  |
+| `palette.radix.light.blue.5` | #c2e5ff |  |
+| `palette.radix.light.blue.6` | #acd8fc |  |
+| `palette.radix.light.blue.7` | #8ec8f6 |  |
+| `palette.radix.light.blue.8` | #5eb1ef |  |
+| `palette.radix.light.blue.9` | #0090ff |  |
+| `palette.radix.light.blue.10` | #0588f0 |  |
+| `palette.radix.light.blue.11` | #0d74ce |  |
+| `palette.radix.light.blue.12` | #113264 |  |
+| `palette.radix.light.violet.1` | #fdfcfe |  |
+| `palette.radix.light.violet.2` | #faf8ff |  |
+| `palette.radix.light.violet.3` | #f4f0fe |  |
+| `palette.radix.light.violet.4` | #ebe4ff |  |
+| `palette.radix.light.violet.5` | #e1d9ff |  |
+| `palette.radix.light.violet.6` | #d4cafe |  |
+| `palette.radix.light.violet.7` | #c2b5f5 |  |
+| `palette.radix.light.violet.8` | #aa99ec |  |
+| `palette.radix.light.violet.9` | #6e56cf |  |
+| `palette.radix.light.violet.10` | #654dc4 |  |
+| `palette.radix.light.violet.11` | #6550b9 |  |
+| `palette.radix.light.violet.12` | #2f265f |  |
+| `palette.radix.light.pink.1` | #fffcfe |  |
+| `palette.radix.light.pink.2` | #fef7fb |  |
+| `palette.radix.light.pink.3` | #fee9f5 |  |
+| `palette.radix.light.pink.4` | #fbdcef |  |
+| `palette.radix.light.pink.5` | #f6cee7 |  |
+| `palette.radix.light.pink.6` | #efbfdd |  |
+| `palette.radix.light.pink.7` | #e7acd0 |  |
+| `palette.radix.light.pink.8` | #dd93c2 |  |
+| `palette.radix.light.pink.9` | #d6409f |  |
+| `palette.radix.light.pink.10` | #cf3897 |  |
+| `palette.radix.light.pink.11` | #c2298a |  |
+| `palette.radix.light.pink.12` | #651249 |  |
+| `palette.radix.light.red.1` | #fffcfc |  |
+| `palette.radix.light.red.2` | #fff7f7 |  |
+| `palette.radix.light.red.3` | #feebec |  |
+| `palette.radix.light.red.4` | #ffdbdc |  |
+| `palette.radix.light.red.5` | #ffcdce |  |
+| `palette.radix.light.red.6` | #fdbdbe |  |
+| `palette.radix.light.red.7` | #f4a9aa |  |
+| `palette.radix.light.red.8` | #eb8e90 |  |
+| `palette.radix.light.red.9` | #e5484d |  |
+| `palette.radix.light.red.10` | #dc3e42 |  |
+| `palette.radix.light.red.11` | #ce2c31 |  |
+| `palette.radix.light.red.12` | #641723 |  |
+| `palette.radix.light.green.1` | #fbfefc |  |
+| `palette.radix.light.green.2` | #f4fbf6 |  |
+| `palette.radix.light.green.3` | #e6f6eb |  |
+| `palette.radix.light.green.4` | #d6f1df |  |
+| `palette.radix.light.green.5` | #c4e8d1 |  |
+| `palette.radix.light.green.6` | #adddc0 |  |
+| `palette.radix.light.green.7` | #8eceaa |  |
+| `palette.radix.light.green.8` | #5bb98b |  |
+| `palette.radix.light.green.9` | #30a46c |  |
+| `palette.radix.light.green.10` | #2b9a66 |  |
+| `palette.radix.light.green.11` | #218358 |  |
+| `palette.radix.light.green.12` | #193b2d |  |
+| `palette.radix.light.amber.1` | #fefdfb |  |
+| `palette.radix.light.amber.2` | #fefbe9 |  |
+| `palette.radix.light.amber.3` | #fff7c2 |  |
+| `palette.radix.light.amber.4` | #ffee9c |  |
+| `palette.radix.light.amber.5` | #fbe577 |  |
+| `palette.radix.light.amber.6` | #f3d673 |  |
+| `palette.radix.light.amber.7` | #e9c162 |  |
+| `palette.radix.light.amber.8` | #e2a336 |  |
+| `palette.radix.light.amber.9` | #ffc53d |  |
+| `palette.radix.light.amber.10` | #ffba18 |  |
+| `palette.radix.light.amber.11` | #ab6400 |  |
+| `palette.radix.light.amber.12` | #4f3422 |  |
+| `palette.radix.light.orange.1` | #fefcfb |  |
+| `palette.radix.light.orange.2` | #fff7ed |  |
+| `palette.radix.light.orange.3` | #ffefd6 |  |
+| `palette.radix.light.orange.4` | #ffdfb5 |  |
+| `palette.radix.light.orange.5` | #ffd19a |  |
+| `palette.radix.light.orange.6` | #ffc182 |  |
+| `palette.radix.light.orange.7` | #f5ae73 |  |
+| `palette.radix.light.orange.8` | #ec9455 |  |
+| `palette.radix.light.orange.9` | #f76b15 |  |
+| `palette.radix.light.orange.10` | #ef5f00 |  |
+| `palette.radix.light.orange.11` | #cc4e00 |  |
+| `palette.radix.light.orange.12` | #582d1d |  |
+| `palette.radix.light.yellow.1` | #fdfdf9 |  |
+| `palette.radix.light.yellow.2` | #fefce9 |  |
+| `palette.radix.light.yellow.3` | #fffab8 |  |
+| `palette.radix.light.yellow.4` | #fff394 |  |
+| `palette.radix.light.yellow.5` | #ffe770 |  |
+| `palette.radix.light.yellow.6` | #f3d768 |  |
+| `palette.radix.light.yellow.7` | #e4c767 |  |
+| `palette.radix.light.yellow.8` | #d5ae39 |  |
+| `palette.radix.light.yellow.9` | #ffe629 |  |
+| `palette.radix.light.yellow.10` | #ffdc00 |  |
+| `palette.radix.light.yellow.11` | #9e6c00 |  |
+| `palette.radix.light.yellow.12` | #473b1f |  |
+| `palette.radix.dark.slate.1` | #111113 |  |
+| `palette.radix.dark.slate.2` | #18191b |  |
+| `palette.radix.dark.slate.3` | #212225 |  |
+| `palette.radix.dark.slate.4` | #272a2d |  |
+| `palette.radix.dark.slate.5` | #2e3135 |  |
+| `palette.radix.dark.slate.6` | #363a3f |  |
+| `palette.radix.dark.slate.7` | #43484e |  |
+| `palette.radix.dark.slate.8` | #5a6169 |  |
+| `palette.radix.dark.slate.9` | #696e77 |  |
+| `palette.radix.dark.slate.10` | #777b84 |  |
+| `palette.radix.dark.slate.11` | #b0b4ba |  |
+| `palette.radix.dark.slate.12` | #edeef0 |  |
+| `palette.radix.dark.gray.1` | #111111 |  |
+| `palette.radix.dark.gray.2` | #191919 |  |
+| `palette.radix.dark.gray.3` | #222222 |  |
+| `palette.radix.dark.gray.4` | #2a2a2a |  |
+| `palette.radix.dark.gray.5` | #313131 |  |
+| `palette.radix.dark.gray.6` | #3a3a3a |  |
+| `palette.radix.dark.gray.7` | #484848 |  |
+| `palette.radix.dark.gray.8` | #606060 |  |
+| `palette.radix.dark.gray.9` | #6e6e6e |  |
+| `palette.radix.dark.gray.10` | #7b7b7b |  |
+| `palette.radix.dark.gray.11` | #b4b4b4 |  |
+| `palette.radix.dark.gray.12` | #eeeeee |  |
+| `palette.radix.dark.blue.1` | #0d1520 |  |
+| `palette.radix.dark.blue.2` | #111927 |  |
+| `palette.radix.dark.blue.3` | #0d2847 |  |
+| `palette.radix.dark.blue.4` | #003362 |  |
+| `palette.radix.dark.blue.5` | #004074 |  |
+| `palette.radix.dark.blue.6` | #104d87 |  |
+| `palette.radix.dark.blue.7` | #205d9e |  |
+| `palette.radix.dark.blue.8` | #2870bd |  |
+| `palette.radix.dark.blue.9` | #0090ff |  |
+| `palette.radix.dark.blue.10` | #3b9eff |  |
+| `palette.radix.dark.blue.11` | #70b8ff |  |
+| `palette.radix.dark.blue.12` | #c2e6ff |  |
+| `palette.radix.dark.violet.1` | #14121f |  |
+| `palette.radix.dark.violet.2` | #1b1525 |  |
+| `palette.radix.dark.violet.3` | #291f43 |  |
+| `palette.radix.dark.violet.4` | #33255b |  |
+| `palette.radix.dark.violet.5` | #3c2e69 |  |
+| `palette.radix.dark.violet.6` | #473876 |  |
+| `palette.radix.dark.violet.7` | #56468b |  |
+| `palette.radix.dark.violet.8` | #6958ad |  |
+| `palette.radix.dark.violet.9` | #6e56cf |  |
+| `palette.radix.dark.violet.10` | #7d66d9 |  |
+| `palette.radix.dark.violet.11` | #baa7ff |  |
+| `palette.radix.dark.violet.12` | #e2ddfe |  |
+| `palette.radix.dark.pink.1` | #191117 |  |
+| `palette.radix.dark.pink.2` | #21121d |  |
+| `palette.radix.dark.pink.3` | #37172f |  |
+| `palette.radix.dark.pink.4` | #4b143d |  |
+| `palette.radix.dark.pink.5` | #591c47 |  |
+| `palette.radix.dark.pink.6` | #692955 |  |
+| `palette.radix.dark.pink.7` | #833869 |  |
+| `palette.radix.dark.pink.8` | #a84885 |  |
+| `palette.radix.dark.pink.9` | #d6409f |  |
+| `palette.radix.dark.pink.10` | #de51a8 |  |
+| `palette.radix.dark.pink.11` | #ff8dcc |  |
+| `palette.radix.dark.pink.12` | #fdd1ea |  |
+| `palette.radix.dark.red.1` | #191111 |  |
+| `palette.radix.dark.red.2` | #201314 |  |
+| `palette.radix.dark.red.3` | #3b1219 |  |
+| `palette.radix.dark.red.4` | #500f1c |  |
+| `palette.radix.dark.red.5` | #611623 |  |
+| `palette.radix.dark.red.6` | #72232d |  |
+| `palette.radix.dark.red.7` | #8c333a |  |
+| `palette.radix.dark.red.8` | #b54548 |  |
+| `palette.radix.dark.red.9` | #e5484d |  |
+| `palette.radix.dark.red.10` | #ec5d5e |  |
+| `palette.radix.dark.red.11` | #ff9592 |  |
+| `palette.radix.dark.red.12` | #ffd1d9 |  |
+| `palette.radix.dark.green.1` | #0e1512 |  |
+| `palette.radix.dark.green.2` | #121b17 |  |
+| `palette.radix.dark.green.3` | #132d21 |  |
+| `palette.radix.dark.green.4` | #113b29 |  |
+| `palette.radix.dark.green.5` | #174933 |  |
+| `palette.radix.dark.green.6` | #20573e |  |
+| `palette.radix.dark.green.7` | #28684a |  |
+| `palette.radix.dark.green.8` | #2f7c57 |  |
+| `palette.radix.dark.green.9` | #30a46c |  |
+| `palette.radix.dark.green.10` | #33b074 |  |
+| `palette.radix.dark.green.11` | #3dd68c |  |
+| `palette.radix.dark.green.12` | #b1f1cb |  |
+| `palette.radix.dark.amber.1` | #16120c |  |
+| `palette.radix.dark.amber.2` | #1d180f |  |
+| `palette.radix.dark.amber.3` | #302008 |  |
+| `palette.radix.dark.amber.4` | #3f2700 |  |
+| `palette.radix.dark.amber.5` | #4d3000 |  |
+| `palette.radix.dark.amber.6` | #5c3d05 |  |
+| `palette.radix.dark.amber.7` | #714f19 |  |
+| `palette.radix.dark.amber.8` | #8f6424 |  |
+| `palette.radix.dark.amber.9` | #ffc53d |  |
+| `palette.radix.dark.amber.10` | #ffd60a |  |
+| `palette.radix.dark.amber.11` | #ffca16 |  |
+| `palette.radix.dark.amber.12` | #ffe7b3 |  |
+| `palette.radix.dark.orange.1` | #17120e |  |
+| `palette.radix.dark.orange.2` | #1e160f |  |
+| `palette.radix.dark.orange.3` | #331e0b |  |
+| `palette.radix.dark.orange.4` | #462100 |  |
+| `palette.radix.dark.orange.5` | #562800 |  |
+| `palette.radix.dark.orange.6` | #66350c |  |
+| `palette.radix.dark.orange.7` | #7e451d |  |
+| `palette.radix.dark.orange.8` | #a35829 |  |
+| `palette.radix.dark.orange.9` | #f76b15 |  |
+| `palette.radix.dark.orange.10` | #ff801f |  |
+| `palette.radix.dark.orange.11` | #ffa057 |  |
+| `palette.radix.dark.orange.12` | #ffe0c2 |  |
+| `palette.radix.dark.yellow.1` | #14120b |  |
+| `palette.radix.dark.yellow.2` | #1b180f |  |
+| `palette.radix.dark.yellow.3` | #2d2305 |  |
+| `palette.radix.dark.yellow.4` | #362b00 |  |
+| `palette.radix.dark.yellow.5` | #433500 |  |
+| `palette.radix.dark.yellow.6` | #524202 |  |
+| `palette.radix.dark.yellow.7` | #665417 |  |
+| `palette.radix.dark.yellow.8` | #836a21 |  |
+| `palette.radix.dark.yellow.9` | #ffe629 |  |
+| `palette.radix.dark.yellow.10` | #ffff57 |  |
+| `palette.radix.dark.yellow.11` | #f5e147 |  |
+| `palette.radix.dark.yellow.12` | #f6eeb4 |  |
+| `palette.radix.lightAlpha.slate.1` | rgba(0,0,85,0.0117647) |  |
+| `palette.radix.lightAlpha.slate.2` | rgba(0,0,85,0.0235294) |  |
+| `palette.radix.lightAlpha.slate.3` | rgba(0,0,51,0.0588235) |  |
+| `palette.radix.lightAlpha.slate.4` | rgba(0,0,45,0.0901961) |  |
+| `palette.radix.lightAlpha.slate.5` | rgba(0,9,50,0.121569) |  |
+| `palette.radix.lightAlpha.slate.6` | rgba(0,0,47,0.14902) |  |
+| `palette.radix.lightAlpha.slate.7` | rgba(0,6,46,0.196078) |  |
+| `palette.radix.lightAlpha.slate.8` | rgba(0,8,48,0.27451) |  |
+| `palette.radix.lightAlpha.slate.9` | rgba(0,5,29,0.454902) |  |
+| `palette.radix.lightAlpha.slate.10` | rgba(0,7,27,0.498039) |  |
+| `palette.radix.lightAlpha.slate.11` | rgba(0,7,20,0.623529) |  |
+| `palette.radix.lightAlpha.slate.12` | rgba(0,5,9,0.890196) |  |
+| `palette.radix.lightAlpha.gray.1` | rgba(0,0,0,0.0117647) |  |
+| `palette.radix.lightAlpha.gray.2` | rgba(0,0,0,0.0235294) |  |
+| `palette.radix.lightAlpha.gray.3` | rgba(0,0,0,0.0588235) |  |
+| `palette.radix.lightAlpha.gray.4` | rgba(0,0,0,0.0901961) |  |
+| `palette.radix.lightAlpha.gray.5` | rgba(0,0,0,0.121569) |  |
+| `palette.radix.lightAlpha.gray.6` | rgba(0,0,0,0.14902) |  |
+| `palette.radix.lightAlpha.gray.7` | rgba(0,0,0,0.192157) |  |
+| `palette.radix.lightAlpha.gray.8` | rgba(0,0,0,0.266667) |  |
+| `palette.radix.lightAlpha.gray.9` | rgba(0,0,0,0.447059) |  |
+| `palette.radix.lightAlpha.gray.10` | rgba(0,0,0,0.486275) |  |
+| `palette.radix.lightAlpha.gray.11` | rgba(0,0,0,0.607843) |  |
+| `palette.radix.lightAlpha.gray.12` | rgba(0,0,0,0.87451) |  |
+| `palette.radix.lightAlpha.blue.1` | rgba(0,128,255,0.0156863) |  |
+| `palette.radix.lightAlpha.blue.2` | rgba(0,140,255,0.0431373) |  |
+| `palette.radix.lightAlpha.blue.3` | rgba(0,143,245,0.0980392) |  |
+| `palette.radix.lightAlpha.blue.4` | rgba(0,158,255,0.164706) |  |
+| `palette.radix.lightAlpha.blue.5` | rgba(0,147,255,0.239216) |  |
+| `palette.radix.lightAlpha.blue.6` | rgba(0,136,246,0.32549) |  |
+| `palette.radix.lightAlpha.blue.7` | rgba(0,131,235,0.443137) |  |
+| `palette.radix.lightAlpha.blue.8` | rgba(0,132,230,0.631373) |  |
+| `palette.radix.lightAlpha.blue.9` | #0090ff |  |
+| `palette.radix.lightAlpha.blue.10` | rgba(0,134,240,0.980392) |  |
+| `palette.radix.lightAlpha.blue.11` | rgba(0,109,203,0.94902) |  |
+| `palette.radix.lightAlpha.blue.12` | rgba(0,35,89,0.933333) |  |
+| `palette.radix.lightAlpha.violet.1` | rgba(85,0,170,0.0117647) |  |
+| `palette.radix.lightAlpha.violet.2` | rgba(73,0,255,0.027451) |  |
+| `palette.radix.lightAlpha.violet.3` | rgba(68,0,238,0.0588235) |  |
+| `palette.radix.lightAlpha.violet.4` | rgba(67,0,255,0.105882) |  |
+| `palette.radix.lightAlpha.violet.5` | rgba(54,0,255,0.14902) |  |
+| `palette.radix.lightAlpha.violet.6` | rgba(49,0,251,0.207843) |  |
+| `palette.radix.lightAlpha.violet.7` | rgba(45,1,221,0.290196) |  |
+| `palette.radix.lightAlpha.violet.8` | rgba(43,0,208,0.4) |  |
+| `palette.radix.lightAlpha.violet.9` | rgba(36,0,183,0.662745) |  |
+| `palette.radix.lightAlpha.violet.10` | rgba(35,0,171,0.698039) |  |
+| `palette.radix.lightAlpha.violet.11` | rgba(31,0,153,0.686275) |  |
+| `palette.radix.lightAlpha.violet.12` | rgba(11,0,67,0.85098) |  |
+| `palette.radix.lightAlpha.pink.1` | rgba(255,0,170,0.0117647) |  |
+| `palette.radix.lightAlpha.pink.2` | rgba(224,0,128,0.0313725) |  |
+| `palette.radix.lightAlpha.pink.3` | rgba(244,0,140,0.0862745) |  |
+| `palette.radix.lightAlpha.pink.4` | rgba(226,0,139,0.137255) |  |
+| `palette.radix.lightAlpha.pink.5` | rgba(209,0,131,0.192157) |  |
+| `palette.radix.lightAlpha.pink.6` | rgba(192,0,120,0.25098) |  |
+| `palette.radix.lightAlpha.pink.7` | rgba(182,0,111,0.32549) |  |
+| `palette.radix.lightAlpha.pink.8` | rgba(175,0,111,0.423529) |  |
+| `palette.radix.lightAlpha.pink.9` | rgba(200,0,127,0.74902) |  |
+| `palette.radix.lightAlpha.pink.10` | rgba(194,0,122,0.780392) |  |
+| `palette.radix.lightAlpha.pink.11` | rgba(182,0,116,0.839216) |  |
+| `palette.radix.lightAlpha.pink.12` | rgba(89,0,59,0.929412) |  |
+| `palette.radix.lightAlpha.red.1` | rgba(255,0,0,0.0117647) |  |
+| `palette.radix.lightAlpha.red.2` | rgba(255,0,0,0.0313725) |  |
+| `palette.radix.lightAlpha.red.3` | rgba(243,0,13,0.0784314) |  |
+| `palette.radix.lightAlpha.red.4` | rgba(255,0,8,0.141176) |  |
+| `palette.radix.lightAlpha.red.5` | rgba(255,0,6,0.196078) |  |
+| `palette.radix.lightAlpha.red.6` | rgba(248,0,4,0.258824) |  |
+| `palette.radix.lightAlpha.red.7` | rgba(223,0,3,0.337255) |  |
+| `palette.radix.lightAlpha.red.8` | rgba(210,0,5,0.443137) |  |
+| `palette.radix.lightAlpha.red.9` | rgba(219,0,7,0.717647) |  |
+| `palette.radix.lightAlpha.red.10` | rgba(209,0,5,0.756863) |  |
+| `palette.radix.lightAlpha.red.11` | rgba(196,0,6,0.827451) |  |
+| `palette.radix.lightAlpha.red.12` | rgba(85,0,13,0.909804) |  |
+| `palette.radix.lightAlpha.green.1` | rgba(0,192,64,0.0156863) |  |
+| `palette.radix.lightAlpha.green.2` | rgba(0,163,47,0.0431373) |  |
+| `palette.radix.lightAlpha.green.3` | rgba(0,164,51,0.0980392) |  |
+| `palette.radix.lightAlpha.green.4` | rgba(0,168,56,0.160784) |  |
+| `palette.radix.lightAlpha.green.5` | rgba(1,156,57,0.231373) |  |
+| `palette.radix.lightAlpha.green.6` | rgba(0,150,60,0.321569) |  |
+| `palette.radix.lightAlpha.green.7` | rgba(0,145,64,0.443137) |  |
+| `palette.radix.lightAlpha.green.8` | rgba(0,146,75,0.643137) |  |
+| `palette.radix.lightAlpha.green.9` | rgba(0,143,74,0.811765) |  |
+| `palette.radix.lightAlpha.green.10` | rgba(0,134,71,0.831373) |  |
+| `palette.radix.lightAlpha.green.11` | rgba(0,113,63,0.870588) |  |
+| `palette.radix.lightAlpha.green.12` | rgba(0,38,22,0.901961) |  |
+| `palette.radix.lightAlpha.amber.1` | rgba(192,128,0,0.0156863) |  |
+| `palette.radix.lightAlpha.amber.2` | rgba(244,209,0,0.0862745) |  |
+| `palette.radix.lightAlpha.amber.3` | rgba(255,222,0,0.239216) |  |
+| `palette.radix.lightAlpha.amber.4` | rgba(255,212,0,0.388235) |  |
+| `palette.radix.lightAlpha.amber.5` | rgba(248,207,0,0.533333) |  |
+| `palette.radix.lightAlpha.amber.6` | rgba(234,181,0,0.54902) |  |
+| `palette.radix.lightAlpha.amber.7` | rgba(220,155,0,0.615686) |  |
+| `palette.radix.lightAlpha.amber.8` | rgba(218,138,0,0.788235) |  |
+| `palette.radix.lightAlpha.amber.9` | rgba(255,179,0,0.760784) |  |
+| `palette.radix.lightAlpha.amber.10` | rgba(255,179,0,0.905882) |  |
+| `palette.radix.lightAlpha.amber.11` | #ab6400 |  |
+| `palette.radix.lightAlpha.amber.12` | rgba(52,21,0,0.866667) |  |
+| `palette.radix.lightAlpha.orange.1` | rgba(192,64,0,0.0156863) |  |
+| `palette.radix.lightAlpha.orange.2` | rgba(255,142,0,0.0705882) |  |
+| `palette.radix.lightAlpha.orange.3` | rgba(255,156,0,0.160784) |  |
+| `palette.radix.lightAlpha.orange.4` | rgba(255,145,1,0.290196) |  |
+| `palette.radix.lightAlpha.orange.5` | rgba(255,139,0,0.396078) |  |
+| `palette.radix.lightAlpha.orange.6` | rgba(255,129,0,0.490196) |  |
+| `palette.radix.lightAlpha.orange.7` | rgba(237,108,0,0.54902) |  |
+| `palette.radix.lightAlpha.orange.8` | rgba(227,95,0,0.666667) |  |
+| `palette.radix.lightAlpha.orange.9` | rgba(246,94,0,0.917647) |  |
+| `palette.radix.lightAlpha.orange.10` | #ef5f00 |  |
+| `palette.radix.lightAlpha.orange.11` | #cc4e00 |  |
+| `palette.radix.lightAlpha.orange.12` | rgba(67,18,0,0.886275) |  |
+| `palette.radix.lightAlpha.yellow.1` | rgba(170,170,0,0.0235294) |  |
+| `palette.radix.lightAlpha.yellow.2` | rgba(244,221,0,0.0862745) |  |
+| `palette.radix.lightAlpha.yellow.3` | rgba(255,238,0,0.278431) |  |
+| `palette.radix.lightAlpha.yellow.4` | rgba(255,227,1,0.419608) |  |
+| `palette.radix.lightAlpha.yellow.5` | rgba(255,213,0,0.560784) |  |
+| `palette.radix.lightAlpha.yellow.6` | rgba(235,188,0,0.592157) |  |
+| `palette.radix.lightAlpha.yellow.7` | rgba(210,161,0,0.596078) |  |
+| `palette.radix.lightAlpha.yellow.8` | rgba(201,151,0,0.776471) |  |
+| `palette.radix.lightAlpha.yellow.9` | rgba(255,225,0,0.839216) |  |
+| `palette.radix.lightAlpha.yellow.10` | #ffdc00 |  |
+| `palette.radix.lightAlpha.yellow.11` | #9e6c00 |  |
+| `palette.radix.lightAlpha.yellow.12` | rgba(46,32,0,0.878431) |  |
+| `palette.radix.darkAlpha.slate.1` | rgba(0,0,0,0) |  |
+| `palette.radix.darkAlpha.slate.2` | rgba(216,244,246,0.0352941) |  |
+| `palette.radix.darkAlpha.slate.3` | rgba(221,234,248,0.0784314) |  |
+| `palette.radix.darkAlpha.slate.4` | rgba(211,237,248,0.113725) |  |
+| `palette.radix.darkAlpha.slate.5` | rgba(217,237,254,0.145098) |  |
+| `palette.radix.darkAlpha.slate.6` | rgba(214,235,253,0.188235) |  |
+| `palette.radix.darkAlpha.slate.7` | rgba(217,237,255,0.25098) |  |
+| `palette.radix.darkAlpha.slate.8` | rgba(217,237,255,0.364706) |  |
+| `palette.radix.darkAlpha.slate.9` | rgba(223,235,253,0.427451) |  |
+| `palette.radix.darkAlpha.slate.10` | rgba(229,237,253,0.482353) |  |
+| `palette.radix.darkAlpha.slate.11` | rgba(241,247,254,0.709804) |  |
+| `palette.radix.darkAlpha.slate.12` | rgba(252,253,255,0.937255) |  |
+| `palette.radix.darkAlpha.gray.1` | rgba(0,0,0,0) |  |
+| `palette.radix.darkAlpha.gray.2` | rgba(255,255,255,0.0352941) |  |
+| `palette.radix.darkAlpha.gray.3` | rgba(255,255,255,0.0705882) |  |
+| `palette.radix.darkAlpha.gray.4` | rgba(255,255,255,0.105882) |  |
+| `palette.radix.darkAlpha.gray.5` | rgba(255,255,255,0.133333) |  |
+| `palette.radix.darkAlpha.gray.6` | rgba(255,255,255,0.172549) |  |
+| `palette.radix.darkAlpha.gray.7` | rgba(255,255,255,0.231373) |  |
+| `palette.radix.darkAlpha.gray.8` | rgba(255,255,255,0.333333) |  |
+| `palette.radix.darkAlpha.gray.9` | rgba(255,255,255,0.392157) |  |
+| `palette.radix.darkAlpha.gray.10` | rgba(255,255,255,0.447059) |  |
+| `palette.radix.darkAlpha.gray.11` | rgba(255,255,255,0.686275) |  |
+| `palette.radix.darkAlpha.gray.12` | rgba(255,255,255,0.929412) |  |
+| `palette.radix.darkAlpha.blue.1` | rgba(0,77,242,0.0666667) |  |
+| `palette.radix.darkAlpha.blue.2` | rgba(17,102,251,0.0941176) |  |
+| `palette.radix.darkAlpha.blue.3` | rgba(0,119,255,0.227451) |  |
+| `palette.radix.darkAlpha.blue.4` | rgba(0,117,255,0.341176) |  |
+| `palette.radix.darkAlpha.blue.5` | rgba(0,129,253,0.419608) |  |
+| `palette.radix.darkAlpha.blue.6` | rgba(15,137,253,0.498039) |  |
+| `palette.radix.darkAlpha.blue.7` | rgba(42,145,254,0.596078) |  |
+| `palette.radix.darkAlpha.blue.8` | rgba(48,148,254,0.72549) |  |
+| `palette.radix.darkAlpha.blue.9` | #0090ff |  |
+| `palette.radix.darkAlpha.blue.10` | #3b9eff |  |
+| `palette.radix.darkAlpha.blue.11` | #70b8ff |  |
+| `palette.radix.darkAlpha.blue.12` | #c2e6ff |  |
+| `palette.radix.darkAlpha.violet.1` | rgba(68,34,255,0.0588235) |  |
+| `palette.radix.darkAlpha.violet.2` | rgba(133,63,249,0.0862745) |  |
+| `palette.radix.darkAlpha.violet.3` | rgba(131,84,254,0.211765) |  |
+| `palette.radix.darkAlpha.violet.4` | rgba(125,81,253,0.313725) |  |
+| `palette.radix.darkAlpha.violet.5` | rgba(132,95,253,0.372549) |  |
+| `palette.radix.darkAlpha.violet.6` | rgba(143,108,253,0.427451) |  |
+| `palette.radix.darkAlpha.violet.7` | rgba(152,121,255,0.513725) |  |
+| `palette.radix.darkAlpha.violet.8` | rgba(151,125,254,0.658824) |  |
+| `palette.radix.darkAlpha.violet.9` | rgba(134,104,255,0.8) |  |
+| `palette.radix.darkAlpha.violet.10` | rgba(145,118,254,0.843137) |  |
+| `palette.radix.darkAlpha.violet.11` | #baa7ff |  |
+| `palette.radix.darkAlpha.violet.12` | rgba(227,222,255,0.996078) |  |
+| `palette.radix.darkAlpha.pink.1` | rgba(244,18,188,0.0352941) |  |
+| `palette.radix.darkAlpha.pink.2` | rgba(244,32,187,0.0705882) |  |
+| `palette.radix.darkAlpha.pink.3` | rgba(254,55,204,0.160784) |  |
+| `palette.radix.darkAlpha.pink.4` | rgba(252,30,196,0.247059) |  |
+| `palette.radix.darkAlpha.pink.5` | rgba(253,53,194,0.305882) |  |
+| `palette.radix.darkAlpha.pink.6` | rgba(253,81,199,0.372549) |  |
+| `palette.radix.darkAlpha.pink.7` | rgba(253,98,200,0.482353) |  |
+| `palette.radix.darkAlpha.pink.8` | rgba(255,104,200,0.635294) |  |
+| `palette.radix.darkAlpha.pink.9` | rgba(254,73,188,0.831373) |  |
+| `palette.radix.darkAlpha.pink.10` | rgba(255,92,192,0.862745) |  |
+| `palette.radix.darkAlpha.pink.11` | #ff8dcc |  |
+| `palette.radix.darkAlpha.pink.12` | rgba(255,211,236,0.992157) |  |
+| `palette.radix.darkAlpha.red.1` | rgba(244,18,18,0.0352941) |  |
+| `palette.radix.darkAlpha.red.2` | rgba(242,47,62,0.0666667) |  |
+| `palette.radix.darkAlpha.red.3` | rgba(255,23,63,0.176471) |  |
+| `palette.radix.darkAlpha.red.4` | rgba(254,10,59,0.266667) |  |
+| `palette.radix.darkAlpha.red.5` | rgba(255,32,71,0.337255) |  |
+| `palette.radix.darkAlpha.red.6` | rgba(255,62,86,0.407843) |  |
+| `palette.radix.darkAlpha.red.7` | rgba(255,83,97,0.517647) |  |
+| `palette.radix.darkAlpha.red.8` | rgba(255,93,97,0.690196) |  |
+| `palette.radix.darkAlpha.red.9` | rgba(254,78,84,0.894118) |  |
+| `palette.radix.darkAlpha.red.10` | rgba(255,100,101,0.921569) |  |
+| `palette.radix.darkAlpha.red.11` | #ff9592 |  |
+| `palette.radix.darkAlpha.red.12` | #ffd1d9 |  |
+| `palette.radix.darkAlpha.green.1` | rgba(0,222,69,0.0196078) |  |
+| `palette.radix.darkAlpha.green.2` | rgba(41,249,157,0.0431373) |  |
+| `palette.radix.darkAlpha.green.3` | rgba(34,255,153,0.117647) |  |
+| `palette.radix.darkAlpha.green.4` | rgba(17,255,153,0.176471) |  |
+| `palette.radix.darkAlpha.green.5` | rgba(43,255,162,0.235294) |  |
+| `palette.radix.darkAlpha.green.6` | rgba(68,255,170,0.294118) |  |
+| `palette.radix.darkAlpha.green.7` | rgba(80,253,172,0.368627) |  |
+| `palette.radix.darkAlpha.green.8` | rgba(84,255,173,0.45098) |  |
+| `palette.radix.darkAlpha.green.9` | rgba(68,255,164,0.619608) |  |
+| `palette.radix.darkAlpha.green.10` | rgba(67,254,164,0.670588) |  |
+| `palette.radix.darkAlpha.green.11` | rgba(70,254,165,0.831373) |  |
+| `palette.radix.darkAlpha.green.12` | rgba(187,255,215,0.941176) |  |
+| `palette.radix.darkAlpha.amber.1` | rgba(230,60,0,0.0235294) |  |
+| `palette.radix.darkAlpha.amber.2` | rgba(253,155,0,0.0509804) |  |
+| `palette.radix.darkAlpha.amber.3` | rgba(250,130,0,0.133333) |  |
+| `palette.radix.darkAlpha.amber.4` | rgba(252,130,0,0.196078) |  |
+| `palette.radix.darkAlpha.amber.5` | rgba(253,139,0,0.254902) |  |
+| `palette.radix.darkAlpha.amber.6` | rgba(253,155,0,0.317647) |  |
+| `palette.radix.darkAlpha.amber.7` | rgba(255,171,37,0.403922) |  |
+| `palette.radix.darkAlpha.amber.8` | rgba(255,174,53,0.529412) |  |
+| `palette.radix.darkAlpha.amber.9` | #ffc53d |  |
+| `palette.radix.darkAlpha.amber.10` | #ffd60a |  |
+| `palette.radix.darkAlpha.amber.11` | #ffca16 |  |
+| `palette.radix.darkAlpha.amber.12` | #ffe7b3 |  |
+| `palette.radix.darkAlpha.orange.1` | rgba(236,54,0,0.027451) |  |
+| `palette.radix.darkAlpha.orange.2` | rgba(254,109,0,0.054902) |  |
+| `palette.radix.darkAlpha.orange.3` | rgba(251,106,0,0.145098) |  |
+| `palette.radix.darkAlpha.orange.4` | rgba(255,89,0,0.223529) |  |
+| `palette.radix.darkAlpha.orange.5` | rgba(255,97,0,0.290196) |  |
+| `palette.radix.darkAlpha.orange.6` | rgba(253,117,4,0.360784) |  |
+| `palette.radix.darkAlpha.orange.7` | rgba(255,131,44,0.458824) |  |
+| `palette.radix.darkAlpha.orange.8` | rgba(254,132,56,0.615686) |  |
+| `palette.radix.darkAlpha.orange.9` | rgba(254,109,21,0.968627) |  |
+| `palette.radix.darkAlpha.orange.10` | #ff801f |  |
+| `palette.radix.darkAlpha.orange.11` | #ffa057 |  |
+| `palette.radix.darkAlpha.orange.12` | #ffe0c2 |  |
+| `palette.radix.darkAlpha.yellow.1` | rgba(209,81,0,0.0156863) |  |
+| `palette.radix.darkAlpha.yellow.2` | rgba(249,180,0,0.0431373) |  |
+| `palette.radix.darkAlpha.yellow.3` | rgba(255,170,0,0.117647) |  |
+| `palette.radix.darkAlpha.yellow.4` | rgba(253,183,0,0.156863) |  |
+| `palette.radix.darkAlpha.yellow.5` | rgba(254,187,0,0.211765) |  |
+| `palette.radix.darkAlpha.yellow.6` | rgba(254,196,0,0.27451) |  |
+| `palette.radix.darkAlpha.yellow.7` | rgba(253,203,34,0.360784) |  |
+| `palette.radix.darkAlpha.yellow.8` | rgba(253,202,50,0.482353) |  |
+| `palette.radix.darkAlpha.yellow.9` | #ffe629 |  |
+| `palette.radix.darkAlpha.yellow.10` | #ffff57 |  |
+| `palette.radix.darkAlpha.yellow.11` | rgba(254,233,73,0.960784) |  |
+| `palette.radix.darkAlpha.yellow.12` | rgba(254,246,186,0.964706) |  |
 
-### palette.blue
+### palette.neutral
 | token | 值 | 备注 |
 |---|---|---|
-| `palette.blue.50` | #eaf3fe |  |
-| `palette.blue.75` | #e8f2fe |  |
-| `palette.blue.90` | #dcecff |  |
-| `palette.blue.100` | #d7e9fd | 文件夹图标填充 |
-| `palette.blue.300` | #5ba7f7 |  |
-| `palette.blue.500` | #0a84ff | 品牌蓝 / accent（logo 同色） |
-| `palette.blue.600` | #0a6fd6 |  |
-| `palette.blue.700` | #0a5bc4 |  |
+| `palette.neutral.white` | #ffffff |  |
+| `palette.neutral.black` | #000000 |  |
 
-### palette.green
+### palette.brand
 | token | 值 | 备注 |
 |---|---|---|
-| `palette.green.50` | #ebf8ef |  |
-| `palette.green.500` | #30c45a |  |
-| `palette.green.700` | #1f8a3f |  |
-
-### palette.amber
-| token | 值 | 备注 |
-|---|---|---|
-| `palette.amber.50` | #fdf3e3 |  |
-| `palette.amber.500` | #f5a623 |  |
-| `palette.amber.600` | #c7861a |  |
-| `palette.amber.700` | #b26a00 |  |
+| `palette.brand.blue` | #0a84ff |  |
 
 ### palette.traffic
 | token | 值 | 备注 |
@@ -160,6 +589,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `palette.black.a15` | rgba(0,0,0,0.15) |  |
 | `palette.black.a16` | rgba(0,0,0,0.16) |  |
 | `palette.black.a18` | rgba(0,0,0,0.18) |  |
+| `palette.black.a20` | rgba(0,0,0,0.2) |  |
 
 ### palette.white
 | token | 值 | 备注 |
@@ -171,84 +601,6 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `palette.white.a85` | rgba(255,255,255,0.85) |  |
 | `palette.white.a90` | rgba(255,255,255,0.9) |  |
 | `palette.white.a75` | rgba(255,255,255,0.75) | **derived** 设计指定的既有白色透明度 |
-
-### palette.blueA
-| token | 值 | 备注 |
-|---|---|---|
-| `palette.blueA.a035` | rgba(10,132,255,0.035) |  |
-| `palette.blueA.a06` | rgba(10,132,255,0.06) |  |
-| `palette.blueA.a08` | rgba(10,132,255,0.08) |  |
-| `palette.blueA.a10` | rgba(10,132,255,0.1) |  |
-| `palette.blueA.a13` | rgba(10,132,255,0.13) |  |
-| `palette.blueA.a15` | rgba(10,132,255,0.15) |  |
-| `palette.blueA.a16` | rgba(10,132,255,0.16) |  |
-| `palette.blueA.a18` | rgba(10,132,255,0.18) |  |
-| `palette.blueA.a28` | rgba(10,132,255,0.28) |  |
-| `palette.blueA.a35` | rgba(10,132,255,0.35) |  |
-| `palette.blueA.a50` | rgba(10,132,255,0.5) |  |
-| `palette.blueA.a24` | rgba(10,132,255,0.24) |  |
-
-### palette.greenA
-| token | 值 | 备注 |
-|---|---|---|
-| `palette.greenA.a14` | rgba(48,196,90,0.14) |  |
-| `palette.greenA.a15` | rgba(48,196,90,0.15) |  |
-
-### palette.amberA
-| token | 值 | 备注 |
-|---|---|---|
-| `palette.amberA.a14` | rgba(245,166,35,0.14) |  |
-| `palette.amberA.a18` | rgba(245,166,35,0.18) |  |
-
-### palette.ink
-| token | 值 | 备注 |
-|---|---|---|
-| `palette.ink.a92` | rgba(30,30,32,0.92) | tooltip 底 |
-
-### palette.graphite
-| token | 值 | 备注 |
-|---|---|---|
-| `palette.graphite.950` | #161618 | **derived** 深色主题 |
-| `palette.graphite.900` | #1c1c1e | **derived** 深色主题 |
-| `palette.graphite.850` | #202022 | **derived** 深色主题 |
-| `palette.graphite.800` | #252527 | **derived** 深色主题 |
-| `palette.graphite.775` | #29292b | **derived** 深色主题 |
-| `palette.graphite.750` | #2a2a2d | **derived** 深色主题 |
-| `palette.graphite.700` | #2e2e31 | **derived** 深色主题 |
-| `palette.graphite.680` | #303034 | **derived** 深色主题 |
-| `palette.graphite.650` | #333336 | **derived** 深色主题 |
-| `palette.graphite.620` | #38383d | **derived** 深色主题 |
-| `palette.graphite.600` | #3a3a3d | **derived** 深色主题 |
-| `palette.graphite.550` | #444448 | **derived** 深色主题 |
-| `palette.graphite.545` | #45454b | **derived** 深色主题 |
-| `palette.graphite.500` | #5a5a5f | **derived** 深色主题 |
-| `palette.graphite.400` | #6e6e73 | **derived** 深色主题 |
-| `palette.graphite.300` | #8e8e93 | **derived** 深色主题 |
-| `palette.graphite.250` | #98989d | **derived** 深色主题 |
-| `palette.graphite.200` | #a1a1a6 | **derived** 深色主题 |
-| `palette.graphite.190` | #a6a6ad | **derived** 深色主题 |
-| `palette.graphite.175` | #b0b0b6 | **derived** 深色主题 |
-| `palette.graphite.150` | #c7c7cc | **derived** 深色主题 |
-| `palette.graphite.100` | #d1d1d6 | **derived** 深色主题 |
-| `palette.graphite.50` | #f5f5f7 | **derived** 深色主题 |
-
-### palette.darkTint
-| token | 值 | 备注 |
-|---|---|---|
-| `palette.darkTint.blue300` | #4da3ff | **derived** 深色主题 |
-| `palette.darkTint.blue200` | #6cb4ff | **derived** 深色主题 |
-| `palette.darkTint.blueSubtle` | #16304d | **derived** 深色主题 |
-| `palette.darkTint.blueSelection` | #254361 | **derived** 深色主题 |
-| `palette.darkTint.blueSelectionText` | #8dc2ff | **derived** 深色主题 |
-| `palette.darkTint.green400` | #32d74b | **derived** 深色主题 |
-| `palette.darkTint.green300` | #5fd97a | **derived** 深色主题 |
-| `palette.darkTint.greenSubtle` | #173523 | **derived** 深色主题 |
-| `palette.darkTint.amber400` | #ffb340 | **derived** 深色主题 |
-| `palette.darkTint.amber300` | #ffc15c | **derived** 深色主题 |
-| `palette.darkTint.amberSubtle` | #3d2e12 | **derived** 深色主题 |
-| `palette.darkTint.red400` | #ff453a | **derived** 深色 danger |
-| `palette.darkTint.red300` | #ff6961 | **derived** 深色 danger 文字 |
-| `palette.darkTint.redSubtle` | #3a1d1c | **derived** 深色 danger 浅底 |
 
 ### palette.whiteA
 | token | 值 | 备注 |
@@ -271,10 +623,29 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `palette.blackA.a45` | rgba(0,0,0,0.45) | **derived** 深色主题 |
 | `palette.blackA.a50` | rgba(0,0,0,0.5) | **derived** 深色主题 |
 
-### palette.inkDark
+### palette.blueOverlay
 | token | 值 | 备注 |
 |---|---|---|
-| `palette.inkDark.a95` | rgba(58,58,62,0.95) | **derived** 深色 tooltip 底 |
+| `palette.blueOverlay.a035` | rgba(0,144,255,0.0352941) |  |
+| `palette.blueOverlay.a06` | rgba(0,144,255,0.0588235) |  |
+| `palette.blueOverlay.a08` | rgba(0,144,255,0.0784314) |  |
+| `palette.blueOverlay.a10` | rgba(0,144,255,0.101961) |  |
+| `palette.blueOverlay.a13` | rgba(0,144,255,0.129412) |  |
+| `palette.blueOverlay.a15` | rgba(0,144,255,0.14902) |  |
+| `palette.blueOverlay.a16` | rgba(0,144,255,0.160784) |  |
+| `palette.blueOverlay.a18` | rgba(0,144,255,0.180392) |  |
+| `palette.blueOverlay.a24` | rgba(0,144,255,0.239216) |  |
+| `palette.blueOverlay.a28` | rgba(0,144,255,0.278431) |  |
+| `palette.blueOverlay.a35` | rgba(0,144,255,0.34902) |  |
+| `palette.blueOverlay.a50` | rgba(0,144,255,0.501961) |  |
+
+### palette.material
+| token | 值 | 备注 |
+|---|---|---|
+| `palette.material.tooltipLight` | rgba(28,32,36,0.921569) |  |
+| `palette.material.tooltipDark` | rgba(46,49,53,0.94902) |  |
+| `palette.material.scrollbarLight` | rgba(28,32,36,0.321569) |  |
+| `palette.material.scrollbarDark` | rgba(237,238,240,0.34902) |  |
 
 ### palette.space
 | token | 值 | 备注 |
@@ -481,168 +852,179 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `palette.easing.standard` | cubic-bezier(0.25,0.1,0.25,1) | **derived** CSS ease |
 | `palette.easing.inOut` | cubic-bezier(0.42,0,0.58,1) |  |
 
-### palette.red
-| token | 值 | 备注 |
-|---|---|---|
-| `palette.red.50` | #fdecec | **derived** Apple systemRed 浅底 |
-| `palette.red.500` | #ff3b30 | **derived** Apple systemRed |
-| `palette.red.700` | #d70015 | **derived** Apple systemRed 文字 |
-
 ### palette.shadow
 | token | 值 | 备注 |
 |---|---|---|
 | `palette.shadow.popover` | 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.12), 0px 2px 6px 0px rgba(0,0,0,0.06), inset 0px 0.5px 0px 0px rgba(255,255,255,0.9) | 传输浮层 |
 | `palette.shadow.popoverDark` | 0px 0px 0px 0.5px rgba(255,255,255,0.14), 0px 10px 28px 0px rgba(0,0,0,0.45), 0px 2px 6px 0px rgba(0,0,0,0.25) | **derived** 深色传输浮层 |
 
-### palette.accentChoice
-| token | 值 | 备注 |
-|---|---|---|
-| `palette.accentChoice.purple` | #8e5cf7 |  |
-| `palette.accentChoice.pink` | #ec4899 |  |
-| `palette.accentChoice.orange` | #ff9500 |  |
-| `palette.accentChoice.yellow` | #f5b400 |  |
+### 强调色预置
+
+实心控件在明暗主题中共用同一组状态色。强调色原色、柔和底色和选中底色分别取当前主题色阶的第 9、3、5 阶。
+
+| 预置 | 色族 | 实心 | 悬停 | 按下 | 实心底文字 |
+|---|---|---|---|---|---|
+| `radix:blue` | blue | `palette.radix.light.blue.11` #0d74ce | `palette.radix.dark.blue.8` #2870bd | `palette.radix.dark.blue.7` #205d9e | `palette.neutral.white` #ffffff |
+| `radix:purple` | violet | `palette.radix.light.violet.9` #6e56cf | `palette.radix.light.violet.10` #654dc4 | `palette.radix.dark.violet.7` #56468b | `palette.neutral.white` #ffffff |
+| `radix:pink` | pink | `palette.radix.light.pink.11` #c2298a | `palette.radix.dark.pink.8` #a84885 | `palette.radix.dark.pink.7` #833869 | `palette.neutral.white` #ffffff |
+| `radix:red` | red | `palette.radix.light.red.11` #ce2c31 | `palette.radix.dark.red.8` #b54548 | `palette.radix.dark.red.7` #8c333a | `palette.neutral.white` #ffffff |
+| `radix:orange` | orange | `palette.radix.light.orange.11` #cc4e00 | `palette.radix.dark.orange.8` #a35829 | `palette.radix.dark.orange.7` #7e451d | `palette.neutral.white` #ffffff |
+| `radix:yellow` | yellow | `palette.radix.light.yellow.9` #ffe629 | `palette.radix.light.yellow.10` #ffdc00 | `palette.radix.light.yellow.8` #d5ae39 | `palette.radix.light.slate.12` #1c2024 |
+| `radix:green` | green | `palette.radix.light.green.11` #218358 | `palette.radix.dark.green.8` #2f7c57 | `palette.radix.dark.green.7` #28684a | `palette.neutral.white` #ffffff |
+| `radix:graphite` | gray | `palette.radix.dark.gray.9` #6e6e6e | `palette.radix.light.gray.11` #646464 | `palette.radix.dark.gray.8` #606060 | `palette.neutral.white` #ffffff |
 
 ## 7. Semantic（Light / Dark）
 
 ### color
 | token | Light | Dark（derived） | 用途 |
 |---|---|---|---|
-| `color.bg.window` | #e7e7e8 | #161618 | 窗口底色（标题栏、rail、卡片间缝隙） |
-| `color.surface.card` | #ffffff | #252527 | 内容卡片 / sider / FTP 面板 |
-| `color.surface.terminal` | #fbfbfc | #202022 | 终端卡片容器底色（仅容器，不含终端文字配色） |
-| `color.surface.raised` | #ffffff | #2e2e31 | 浮起层：菜单、拖动卡片及预览 |
-| `color.surface.sunken` | #f4f4f5 | #2a2a2d | 搜索框、输入框和下拉框底色 |
-| `color.surface.field` | #f6f6f7 | #2a2a2d | 面包屑路径框 |
-| `color.surface.zebra` | #fafafb | #29292b | 列表斑马纹 |
-| `color.surface.settingsGroup` | #fafafb | rgba(255,255,255,0.06) | 设置分组底色 |
-| `color.surface.control` | #f2f2f4 | #2e2e31 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `color.surface.controlStrong` | #ececef | #333336 | sider 行内「更多」按钮 |
-| `color.surface.segmentTrack` | #eaeaf0 | #2e2e31 | 分段控件轨道 |
-| `color.surface.segmentSelected` | #ffffff | #45454b | 分段控件选中底色 |
-| `color.surface.keycap` | #ffffff | #2e2e31 | 键帽 kbd 底 |
-| `color.surface.liftStack` | #f9f9fa | #333336 |  |
-| `color.state.hover` | #f7f7f8 | #2a2a2d | 行悬停 |
-| `color.state.selected` | #efeff1 | #333336 | sider 选中行 |
-| `color.state.rowHover` | #f1f1f4 | #303034 | 列表行悬停 |
-| `color.state.rowSelected` | #e7e7ec | #38383d | 非焦点窗格的选中行 |
-| `color.state.pressed` | #e6e6e9 | #3a3a3d | **derived** 按下（设计稿未画） |
-| `color.state.onWindow` | #d6d6d8 | #3a3a3d | 窗口底色上的激活按钮（标题栏开关） |
-| `color.state.railSelected` | rgba(0,0,0,0.14) | #3a3a3d | 主导航选中底色 |
-| `color.state.selectedAccent` | #dcecff | #254361 | 当前窗格的选中行及目录焦点 |
-| `color.state.tabHover` | rgba(255,255,255,0.45) | rgba(255,255,255,0.1) |  |
-| `color.state.railHover` | rgba(0,0,0,0.045) | rgba(255,255,255,0.06) |  |
-| `color.state.railPressed` | rgba(0,0,0,0.12) | rgba(255,255,255,0.12) |  |
-| `color.border.card` | rgba(0,0,0,0.06) | rgba(255,255,255,0.08) | 卡片 0.5px 外描边 |
-| `color.border.terminal` | rgba(0,0,0,0.08) | rgba(255,255,255,0.1) | 终端/窗格卡片 0.5px 内描边 |
-| `color.border.subtle` | #f0f0f2 | #333336 | 卡片内分隔线（sider footer、状态栏、进度轨道） |
-| `color.border.divider` | #f2f2f4 | #333336 | 头部底线、表头底线 |
-| `color.border.tab` | #efeff1 | #333336 | 旧版 tab 线 / FTP 面板描边 |
-| `color.border.control` | #e6e6e9 | #444448 | 按钮描边、状态栏竖分隔 |
-| `color.border.field` | rgba(0,0,0,0.04) | rgba(255,255,255,0.06) | 输入框和下拉框描边 |
-| `color.border.fieldHover` | rgba(0,0,0,0.12) | rgba(255,255,255,0.16) | 输入框和下拉框悬停描边 |
-| `color.border.check` | #85858b | ＝ | 未选中选框描边 |
-| `color.border.keycap` | #e3e3e6 | #444448 | kbd 描边 |
-| `color.border.separatorWindow` | #d2d2d6 | #444448 | 标题栏按钮组分隔线 |
-| `color.border.onGlass` | rgba(0,0,0,0.1) | rgba(255,255,255,0.12) | 玻璃栏内竖分隔 |
-| `color.border.raised` | rgba(0,0,0,0.08) | rgba(255,255,255,0.1) | 浮起层 0.5px 描边 |
-| `color.border.hairlineStrong` | rgba(0,0,0,0.1) | rgba(255,255,255,0.12) | 拖动卡片描边 |
-| `color.border.controlHover` | #c7c7cc | #444448 | 次要控件悬停描边 |
-| `color.text.primary` | #1d1d1f | #f5f5f7 |  |
-| `color.text.secondary` | #626269 | #b0b0b6 | 次要文字、主机副标题、状态栏 |
-| `color.text.tertiary` | #6c6c72 | #a6a6ad | 关闭 ×、kbd、caption |
-| `color.text.quaternary` | #737379 | #8e8e93 | 分组计数 |
-| `color.text.muted` | #6e6e73 | #a1a1a6 | 未选中 tab、rail 图标、按钮图标 |
-| `color.text.strong` | #3a3a3f | #d1d1d6 | 次级按钮文字 |
-| `color.text.action` | #4a4a50 | #c7c7cc | 标题栏动作按钮 |
-| `color.text.neutralBadge` | #5b5b62 | #c7c7cc | 中性徽章文字 |
-| `color.text.disabled` | #aeaeb2 | #6e6e73 | 非焦点窗格主机 |
-| `color.text.placeholder` | #c7c7cc | #5a5a5f | 面包屑分隔符 |
+| `color.bg.window` | #e8e8ec | #18191b | 窗口底色（标题栏、rail、卡片间缝隙） |
+| `color.surface.card` | #ffffff | #212225 | 内容卡片 / sider / FTP 面板 |
+| `color.surface.terminal` | #fcfcfd | #212225 | 终端卡片容器底色（仅容器，不含终端文字配色） |
+| `color.surface.raised` | #ffffff | #2e3135 | 浮起层：菜单、拖动卡片及预览 |
+| `color.surface.sunken` | #f0f0f3 | #272a2d | 搜索框和内嵌面板底色 |
+| `color.surface.input` | #f9f9fb | #212225 | 表单输入与选择控件底色 |
+| `color.surface.field` | #f0f0f3 | #272a2d | 面包屑路径框 |
+| `color.surface.zebra` | #f9f9fb | #272a2d | 列表斑马纹 |
+| `color.surface.settingsGroup` | #f9f9fb | #2e3135 | 设置分组底色 |
+| `color.surface.control` | #f0f0f3 | #2e3135 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `color.surface.controlStrong` | #e8e8ec | #363a3f | sider 行内「更多」按钮 |
+| `color.surface.segmentTrack` | #f0f0f3 | #272a2d | 分段控件轨道 |
+| `color.surface.segmentSelected` | #ffffff | #43484e | 分段控件选中底色 |
+| `color.surface.keycap` | #fcfcfd | #272a2d | 键帽 kbd 底 |
+| `color.surface.liftStack` | #f9f9fb | #2e3135 |  |
+| `color.state.hover` | #e8e8ec | #2e3135 | 行悬停 |
+| `color.state.selected` | #e0e1e6 | #363a3f | sider 选中行 |
+| `color.state.rowHover` | #e8e8ec | #2e3135 | 列表行悬停 |
+| `color.state.rowSelected` | #e0e1e6 | #363a3f | 非焦点窗格的选中行 |
+| `color.state.pressed` | #e0e1e6 | #363a3f | **derived** 按下（设计稿未画） |
+| `color.state.onWindow` | #e0e1e6 | #2e3135 | 窗口底色上的激活按钮（标题栏开关） |
+| `color.state.railSelected` | rgba(0,0,0,0.14902) | rgba(255,255,255,0.172549) | 主导航选中底色 |
+| `color.state.selectedAccent` | #c2e5ff | #004074 | 当前窗格的选中行及目录焦点 |
+| `color.state.tabHover` | rgba(255,255,255,0.42) | rgba(255,255,255,0.1) |  |
+| `color.state.railHover` | rgba(0,0,51,0.0588235) | rgba(221,234,248,0.0784314) |  |
+| `color.state.railPressed` | rgba(0,9,50,0.121569) | rgba(217,237,254,0.145098) |  |
+| `color.border.card` | rgba(0,0,45,0.0901961) | rgba(214,235,253,0.188235) | 卡片 0.5px 外描边 |
+| `color.border.terminal` | rgba(0,0,47,0.14902) | rgba(214,235,253,0.188235) | 终端/窗格卡片 0.5px 内描边 |
+| `color.border.subtle` | #e8e8ec | #363a3f | 卡片内分隔线（sider footer、状态栏、进度轨道） |
+| `color.border.divider` | #f0f0f3 | #2e3135 | 头部底线、表头底线 |
+| `color.border.tab` | #d9d9e0 | #363a3f | 旧版 tab 线 / FTP 面板描边 |
+| `color.border.control` | #cdced6 | #43484e | 按钮描边、状态栏竖分隔 |
+| `color.border.field` | #cdced6 | #43484e | 输入框和下拉框描边 |
+| `color.border.fieldHover` | #b9bbc6 | #5a6169 | 输入框和下拉框悬停描边 |
+| `color.border.settingsRow` | #e8e8ec | #363a3f | 设置分组内分隔线 |
+| `color.border.check` | #80838d | #696e77 | 未选中选框描边 |
+| `color.border.keycap` | #cdced6 | #43484e | kbd 描边 |
+| `color.border.separatorWindow` | #cdced6 | #43484e | 标题栏按钮组分隔线 |
+| `color.border.onGlass` | rgba(0,9,50,0.121569) | rgba(217,237,254,0.145098) | 玻璃栏内竖分隔 |
+| `color.border.raised` | rgba(0,0,47,0.14902) | rgba(214,235,253,0.188235) | 浮起层 0.5px 描边 |
+| `color.border.hairlineStrong` | rgba(0,6,46,0.196078) | rgba(217,237,255,0.25098) | 拖动卡片描边 |
+| `color.border.controlHover` | #b9bbc6 | #5a6169 | 次要控件悬停描边 |
+| `color.text.primary` | #1c2024 | #edeef0 |  |
+| `color.text.secondary` | #60646c | #b0b4ba | 次要文字、主机副标题、状态栏 |
+| `color.text.tertiary` | #60646c | #b0b4ba | 关闭 ×、kbd、caption |
+| `color.text.quaternary` | #60646c | #b0b4ba | 分组计数 |
+| `color.text.muted` | #60646c | #b0b4ba | 未选中 tab、rail 图标、按钮图标 |
+| `color.text.strong` | #1c2024 | #edeef0 | 次级按钮文字 |
+| `color.text.action` | #1c2024 | #edeef0 | 标题栏动作按钮 |
+| `color.text.neutralBadge` | #60646c | #b0b4ba | 中性徽章文字 |
+| `color.text.disabled` | #8b8d98 | #5a6169 | 非焦点窗格主机 |
+| `color.text.placeholder` | #b9bbc6 | #5a6169 | 面包屑分隔符 |
 | `color.text.onAccent` | #ffffff | ＝ |  |
-| `color.text.accent` | #0a6fd6 | #4da3ff | 蓝色文字（徽章、提示、高亮分组） |
-| `color.text.accentStrong` | #0a5bc4 | #6cb4ff | 高亮强调文字 |
-| `color.text.selectedAccent` | #0a5bc4 | #8dc2ff | 当前窗格的选中行文字 |
-| `color.icon.default` | #6e6e73 | #a1a1a6 |  |
-| `color.icon.subtle` | #8e8e93 | ＝ |  |
-| `color.icon.faint` | #a1a1a6 | #6e6e73 |  |
-| `color.icon.folder` | #5ba7f7 | ＝ |  |
-| `color.icon.folderFill` | #d7e9fd | #16304d |  |
-| `color.accent.default` | #0a84ff | ＝ | 主强调色 #0a84ff |
-| `color.accent.subtle` | #eaf3fe | #16304d | 浅蓝底（上传、运行中、提示） |
-| `color.accent.tint035` | rgba(10,132,255,0.035) | ＝ | 落位区底 |
-| `color.accent.tint06` | rgba(10,132,255,0.06) | ＝ | 可落位占位底 |
-| `color.accent.tint08` | rgba(10,132,255,0.08) | ＝ | 分组拖入高亮 |
-| `color.accent.tint10` | rgba(10,132,255,0.1) | rgba(10,132,255,0.18) | 新输出徽章 / 闪光 |
-| `color.accent.tint13` | rgba(10,132,255,0.13) | ＝ | 自动滚动区渐变 |
-| `color.accent.tint15` | rgba(10,132,255,0.15) | ＝ | 进度条轨道（自动展开） |
-| `color.accent.tint16` | rgba(10,132,255,0.16) | rgba(10,132,255,0.24) | 焦点光晕 |
-| `color.accent.tint18` | rgba(10,132,255,0.18) | ＝ | 闪光内描边 |
-| `color.accent.tint28` | rgba(10,132,255,0.28) | ＝ | 占位内描边 |
-| `color.accent.tint35` | rgba(10,132,255,0.35) | ＝ | 标注描边 |
-| `color.accent.tint50` | rgba(10,132,255,0.5) | ＝ | 自动滚动区边线 |
-| `color.accent.hover` | #0a6fd6 | #4da3ff |  |
-| `color.accent.pressed` | #0a5bc4 | #6cb4ff |  |
-| `color.success.default` | #30c45a | #32d74b | 在线点、完成进度 |
-| `color.success.text` | #1f8a3f | #5fd97a |  |
-| `color.success.subtle` | #ebf8ef | #173523 |  |
-| `color.success.halo` | rgba(48,196,90,0.14) | ＝ | 在线点 3px 光圈 |
-| `color.success.onGlass` | rgba(48,196,90,0.15) | ＝ |  |
-| `color.warning.default` | #f5a623 | #ffb340 | 连接中 |
-| `color.warning.text` | #c7861a | #ffc15c | 连接中文字 / 响铃 |
-| `color.warning.textStrong` | #b26a00 | #ffc15c |  |
-| `color.warning.subtle` | #fdf3e3 | #3d2e12 |  |
-| `color.warning.tint14` | rgba(245,166,35,0.14) | ＝ | 响铃徽章底 |
-| `color.warning.halo` | rgba(245,166,35,0.18) | ＝ |  |
-| `color.status.offline` | #cfcfd4 | #5a5a5f | 离线点 |
-| `color.status.paused` | #c7c7cc | #5a5a5f | 暂停进度 |
-| `color.status.scrollbar` | rgba(0,0,0,0.32) | rgba(255,255,255,0.35) |  |
-| `color.status.dividerHandle` | #c7c7cc | #5a5a5f |  |
-| `color.status.danger` | #dc2626 | #ef4444 |  |
-| `color.fill.quiet` | rgba(0,0,0,0.05) | rgba(255,255,255,0.08) | ⌘N 芯片、玻璃上徽章 |
-| `color.fill.quieter` | rgba(0,0,0,0.04) | rgba(255,255,255,0.06) | 玻璃上的面包屑 |
-| `color.fill.placeholder` | rgba(0,0,0,0.035) | rgba(255,255,255,0.06) | 拖动占位 |
-| `color.fill.placeholderEdge` | rgba(0,0,0,0.05) | rgba(255,255,255,0.08) |  |
-| `color.fill.strong` | #1d1d1f | #f5f5f7 | 中性进度条填充 |
-| `color.fill.shimmer` | #fafafb | #3a3a3d | 骨架占位流光高光 |
+| `color.text.accent` | #0d74ce | #70b8ff | 蓝色文字（徽章、提示、高亮分组） |
+| `color.text.accentStrong` | #2870bd | #70b8ff | 高亮强调文字 |
+| `color.text.selectedAccent` | #205d9e | #70b8ff | 当前窗格的选中行文字 |
+| `color.icon.default` | #60646c | #b0b4ba |  |
+| `color.icon.subtle` | #80838d | #b0b4ba |  |
+| `color.icon.faint` | #8b8d98 | #696e77 |  |
+| `color.icon.folder` | #0090ff | #70b8ff |  |
+| `color.icon.folderFill` | #d5efff | #003362 |  |
+| `color.focus.ring` | #0d74ce | #70b8ff | 键盘和窗格焦点描边 |
+| `color.accent.default` | #0090ff | ＝ | Radix Blue 第 9 阶，强调色原色 |
+| `color.accent.solid` | #0d74ce | ＝ | 控件实心强调底色 |
+| `color.accent.hover` | #2870bd | ＝ |  |
+| `color.accent.pressed` | #205d9e | ＝ |  |
+| `color.accent.indicator` | #0d74ce | #70b8ff | 强调色图标及控件标记 |
+| `color.accent.onIndicator` | #ffffff | #111113 |  |
+| `color.accent.subtle` | #e6f4fe | #003362 | 浅蓝底（上传、运行中、提示） |
+| `color.accent.tint035` | rgba(0,144,255,0.0352941) | ＝ | 落位区底 |
+| `color.accent.tint06` | rgba(0,144,255,0.0588235) | ＝ | 可落位占位底 |
+| `color.accent.tint08` | rgba(0,144,255,0.0784314) | ＝ | 分组拖入高亮 |
+| `color.accent.tint10` | rgba(0,144,255,0.101961) | rgba(0,144,255,0.180392) | 新输出徽章 / 闪光 |
+| `color.accent.tint13` | rgba(0,144,255,0.129412) | ＝ | 自动滚动区渐变 |
+| `color.accent.tint15` | rgba(0,144,255,0.14902) | ＝ | 进度条轨道（自动展开） |
+| `color.accent.tint16` | rgba(0,144,255,0.160784) | rgba(0,144,255,0.239216) | 焦点光晕 |
+| `color.accent.tint18` | rgba(0,144,255,0.180392) | ＝ | 闪光内描边 |
+| `color.accent.tint28` | rgba(0,144,255,0.278431) | ＝ | 占位内描边 |
+| `color.accent.tint35` | rgba(0,144,255,0.34902) | ＝ | 标注描边 |
+| `color.accent.tint50` | rgba(0,144,255,0.501961) | ＝ | 自动滚动区边线 |
+| `color.success.default` | #30a46c | ＝ | 在线点、完成进度 |
+| `color.success.text` | #2f7c57 | #3dd68c |  |
+| `color.success.subtle` | #e6f6eb | #132d21 |  |
+| `color.success.halo` | rgba(0,168,56,0.160784) | rgba(17,255,153,0.176471) | 在线点 3px 光圈 |
+| `color.success.onGlass` | rgba(0,168,56,0.160784) | rgba(17,255,153,0.176471) |  |
+| `color.warning.default` | #ab6400 | #ffc53d | 连接中 |
+| `color.warning.text` | #8f6424 | #ffca16 | 连接中文字 / 响铃 |
+| `color.warning.textStrong` | #8f6424 | #ffca16 |  |
+| `color.warning.subtle` | #fff7c2 | #302008 |  |
+| `color.warning.tint14` | rgba(255,222,0,0.239216) | rgba(252,130,0,0.196078) | 响铃徽章底 |
+| `color.warning.halo` | rgba(255,222,0,0.239216) | rgba(252,130,0,0.196078) |  |
+| `color.status.offline` | #8b8d98 | #696e77 | 离线点 |
+| `color.status.paused` | #8b8d98 | #696e77 | 暂停进度 |
+| `color.status.scrollbar` | rgba(28,32,36,0.321569) | rgba(237,238,240,0.34902) |  |
+| `color.status.dividerHandle` | #b9bbc6 | #696e77 |  |
+| `color.status.danger` | #ce2c31 | #ff9592 |  |
+| `color.fill.quiet` | rgba(0,0,51,0.0588235) | rgba(221,234,248,0.0784314) | ⌘N 芯片、玻璃上徽章 |
+| `color.fill.quieter` | rgba(0,0,85,0.0235294) | rgba(216,244,246,0.0352941) | 玻璃上的面包屑 |
+| `color.fill.placeholder` | rgba(0,0,85,0.0235294) | rgba(216,244,246,0.0352941) | 拖动占位 |
+| `color.fill.placeholderEdge` | rgba(0,0,51,0.0588235) | rgba(221,234,248,0.0784314) |  |
+| `color.fill.strong` | #1c2024 | #edeef0 | 中性进度条填充 |
+| `color.fill.shimmer` | #f9f9fb | #272a2d | 骨架占位流光高光 |
 | `color.fill.quietHover` | rgba(0,0,0,0.08) | rgba(255,255,255,0.12) | 传输胶囊悬停 |
-| `color.fill.skeleton` | #ececef | #444448 |  |
+| `color.fill.skeleton` | #e8e8ec | #5a6169 |  |
 | `color.traffic.close` | #ff5f57 | ＝ |  |
 | `color.traffic.minimize` | #febc2e | ＝ |  |
 | `color.traffic.zoom` | #28c840 | ＝ |  |
 | `color.traffic.edge` | rgba(0,0,0,0.15) | rgba(0,0,0,0.25) |  |
-| `color.tooltip.bg` | rgba(30,30,32,0.92) | rgba(58,58,62,0.95) |  |
+| `color.tooltip.bg` | rgba(28,32,36,0.921569) | rgba(46,49,53,0.94902) |  |
 | `color.tooltip.text` | #ffffff | ＝ |  |
-| `color.tooltip.kbd` | rgba(255,255,255,0.6) | ＝ |  |
+| `color.tooltip.kbd` | rgba(255,255,255,0.7) | ＝ |  |
 | `color.glass.titleTab` | rgba(255,255,255,0.85) | rgba(255,255,255,0.12) | 标题栏选中 tab |
 | `color.glass.float` | rgba(255,255,255,0.7) | rgba(255,255,255,0.1) | 悬浮胶囊（回到底部） |
 | `color.glass.bar` | rgba(255,255,255,0.42) | rgba(255,255,255,0.08) | v4 玻璃栏（无渐隐时） |
 | `color.glass.highlight` | rgba(255,255,255,0.9) | rgba(255,255,255,0.1) | 玻璃顶部内高光 |
-| `color.danger.default` | #ff3b30 | #ff453a | 失败圆点、失败图标 |
-| `color.danger.text` | #d70015 | #ff6961 | 失败文字 |
-| `color.danger.subtle` | #fdecec | #3a1d1c | 失败图标底、失败徽章底 |
-| `color.danger.tint14` | rgba(255,59,48,0.14) | rgba(255,69,58,0.22) | 错误输入框外光晕 |
-| `color.danger.hover` | #ff3b30 | #ff453a |  |
-| `color.danger.pressed` | #ff3b30 | #ff6961 |  |
-| `color.protocol.sftpBg` | #eaf3fe | #16304d | SFTP 图标块底 |
-| `color.protocol.sftpGlyph` | #0a84ff | ＝ | SFTP 字形 |
-| `color.protocol.ftpBg` | #f2f2f4 | #2e2e31 | FTP 图标块底 |
-| `color.protocol.ftpGlyph` | #8e8e93 | #98989d | FTP 字形 |
+| `color.danger.default` | #e5484d | ＝ | 失败圆点、失败图标 |
+| `color.danger.text` | #ce2c31 | #ff9592 | 失败文字 |
+| `color.danger.onTitleTab` | #ce2c31 | #ffd1d9 | 标题栏选中标签的错误文字 |
+| `color.danger.subtle` | #feebec | #3b1219 | 失败图标底、失败徽章底 |
+| `color.danger.solid` | #ce2c31 | ＝ |  |
+| `color.danger.hover` | #b54548 | ＝ |  |
+| `color.danger.pressed` | #8c333a | ＝ |  |
+| `color.danger.onSolid` | #ffffff | ＝ |  |
+| `color.danger.tint14` | rgba(255,0,8,0.141176) | rgba(254,10,59,0.266667) | 错误输入框外光晕 |
+| `color.protocol.sftpBg` | #e6f4fe | #0d2847 | SFTP 图标块底 |
+| `color.protocol.sftpGlyph` | #0d74ce | #70b8ff | SFTP 字形 |
+| `color.protocol.ftpBg` | #f0f0f3 | #212225 | FTP 图标块底 |
+| `color.protocol.ftpGlyph` | #60646c | #b0b4ba | FTP 字形 |
 | `color.overlay.backdrop` | rgba(0,0,0,0.4) | ＝ | 弹窗遮罩 |
-| `color.accentChoices.blue` | #0a84ff | ＝ |  |
-| `color.accentChoices.purple` | #8e5cf7 | ＝ |  |
-| `color.accentChoices.pink` | #ec4899 | ＝ |  |
-| `color.accentChoices.red` | #ff3b30 | ＝ |  |
-| `color.accentChoices.orange` | #ff9500 | ＝ |  |
-| `color.accentChoices.yellow` | #f5b400 | ＝ |  |
-| `color.accentChoices.green` | #30c45a | ＝ |  |
-| `color.accentChoices.graphite` | #8e8e93 | ＝ |  |
+| `color.accentChoices.blue` | #0090ff | ＝ |  |
+| `color.accentChoices.purple` | #6e56cf | ＝ |  |
+| `color.accentChoices.pink` | #d6409f | ＝ |  |
+| `color.accentChoices.red` | #e5484d | ＝ |  |
+| `color.accentChoices.orange` | #f76b15 | ＝ |  |
+| `color.accentChoices.yellow` | #ffe629 | ＝ |  |
+| `color.accentChoices.green` | #30a46c | ＝ |  |
+| `color.accentChoices.graphite` | #8d8d8d | ＝ |  |
 | `color.scrim` | rgba(0,0,0,0.18) | rgba(0,0,0,0.45) | 会话弹窗遮罩，覆盖标题栏 |
+| `color.switch.knobOff` | #1c2024 | #ffffff |  |
 | `color.keycap.inkBg` | rgba(255,255,255,0.16) | ＝ |  |
-| `color.keycap.inkText` | rgba(255,255,255,0.75) | ＝ |  |
-| `color.keycap.accentBg` | rgba(255,255,255,0.2) | ＝ |  |
-| `color.toast.action` | #4da3ff | ＝ |  |
-| `color.toast.ok` | #32d74b | ＝ |  |
-| `color.toast.error` | #ff453a | ＝ |  |
-| `color.toast.warning` | #ffb340 | ＝ |  |
+| `color.keycap.inkText` | rgba(255,255,255,0.75) | rgba(255,255,255,0.85) |  |
+| `color.keycap.accentBg` | rgba(0,0,0,0.2) | ＝ |  |
+| `color.keycap.dangerBg` | rgba(0,0,0,0.2) | ＝ |  |
+| `color.toast.action` | #70b8ff | #c2e6ff |  |
+| `color.toast.ok` | #3dd68c | ＝ |  |
+| `color.toast.error` | #ff9592 | ＝ |  |
+| `color.toast.warning` | #ffca16 | ＝ |  |
 
 ### radius
 | token | Light | Dark（derived） | 用途 |
@@ -928,23 +1310,23 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `shadow.floatButton` | 0px 2px 8px 0px rgba(0,0,0,0.1), 0px 0px 0px 0.5px rgba(0,0,0,0.08) | ＝ | FTP 中缝传输按钮 |
 | `shadow.lift` | 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.16), 0px 2px 6px 0px rgba(0,0,0,0.08) | 0px 0px 0px 0.5px rgba(255,255,255,0.14), 0px 10px 28px 0px rgba(0,0,0,0.45), 0px 2px 6px 0px rgba(0,0,0,0.25) | 拖动中卡片 |
 | `shadow.liftStack` | 0px 0px 0px 0.5px rgba(0,0,0,0.08), 0px 4px 10px 0px rgba(0,0,0,0.06) | ＝ | 多选叠卡 |
-| `shadow.focusRing` | 0px 0px 0px 1.5px #0a84ff | ＝ | 焦点窗格：仅 1.5px 蓝色描边 |
+| `shadow.focusRing` | 0px 0px 0px 1.5px #0d74ce | 0px 0px 0px 1.5px #70b8ff | 焦点窗格：仅 1.5px 蓝色描边 |
 | `shadow.hoverRing` | 0px 0px 0px 1px rgba(0,0,0,0.14) | 0px 0px 0px 1px rgba(255,255,255,0.2) | 非焦点窗格悬停 |
-| `shadow.flash` | inset 0px 0px 0px 1px rgba(10,132,255,0.18) | ＝ | 落位闪光内描边 |
+| `shadow.flash` | inset 0px 0px 0px 1px rgba(0,144,255,0.180392) | ＝ | 落位闪光内描边 |
 | `shadow.placeholder` | inset 0px 0px 0px 1px rgba(0,0,0,0.05) | inset 0px 0px 0px 1px rgba(255,255,255,0.08) |  |
-| `shadow.placeholderAccent` | inset 0px 0px 0px 1px rgba(10,132,255,0.28) | ＝ |  |
+| `shadow.placeholderAccent` | inset 0px 0px 0px 1px rgba(0,144,255,0.278431) | ＝ |  |
 | `shadow.osSelected` | 0px 0px 0px 0.5px rgba(0,0,0,0.08) | 0px 0px 0px 0.5px rgba(255,255,255,0.12) |  [deprecated: 侧栏不再显示状态/选中] |
 | `shadow.glassHighlight` | inset 0px 0.5px 0px 0px rgba(255,255,255,0.9) | inset 0px 0.5px 0px 0px rgba(255,255,255,0.1) |  |
-| `shadow.dotOnline` | 0px 0px 0px 3px rgba(48,196,90,0.14) | ＝ |  [deprecated: 侧栏不再显示状态/选中] |
-| `shadow.dotConnecting` | 0px 0px 0px 3px rgba(245,166,35,0.18) | ＝ |  [deprecated: 侧栏不再显示状态/选中] |
+| `shadow.dotOnline` | 0px 0px 0px 3px rgba(0,168,56,0.160784) | ＝ |  [deprecated: 侧栏不再显示状态/选中] |
+| `shadow.dotConnecting` | 0px 0px 0px 3px rgba(255,222,0,0.239216) | ＝ |  [deprecated: 侧栏不再显示状态/选中] |
 | `shadow.popover` | 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.12), 0px 2px 6px 0px rgba(0,0,0,0.06), inset 0px 0.5px 0px 0px rgba(255,255,255,0.9) | 0px 0px 0px 0.5px rgba(255,255,255,0.14), 0px 10px 28px 0px rgba(0,0,0,0.45), 0px 2px 6px 0px rgba(0,0,0,0.25) | 传输浮层 |
 | `shadow.dialog` | 0px 10px 30px 0px rgba(0,0,0,0.3) | 0px 10px 30px 0px rgba(0,0,0,0.5) | 弹窗阴影 |
 | `shadow.modal` | 0px 0px 0px 0.5px rgba(0,0,0,0.12), 0px 24px 64px 0px rgba(0,0,0,0.22), 0px 4px 16px 0px rgba(0,0,0,0.08) | 0px 0px 0px 0.5px rgba(255,255,255,0.12), 0px 24px 64px 0px rgba(0,0,0,0.55), 0px 4px 16px 0px rgba(0,0,0,0.3) | 会话弹窗 |
-| `shadow.inputFocus` | inset 0px 0px 0px 1.5px #0a84ff, 0px 0px 0px 3px rgba(10,132,255,0.16) | inset 0px 0px 0px 1.5px #0a84ff, 0px 0px 0px 3px rgba(10,132,255,0.24) | 输入框焦点：内环与外光晕 |
-| `shadow.inputError` | inset 0px 0px 0px 1.5px #ff3b30, 0px 0px 0px 3px rgba(255,59,48,0.14) | inset 0px 0px 0px 1.5px #ff453a, 0px 0px 0px 3px rgba(255,69,58,0.22) | 输入框错误：优先于焦点 |
+| `shadow.inputFocus` | inset 0px 0px 0px 1px #0d74ce, 0px 0px 0px 2px rgba(0,144,255,0.0784314) | inset 0px 0px 0px 1px #70b8ff, 0px 0px 0px 2px rgba(0,144,255,0.101961) | 输入框焦点：内环与外光晕 |
+| `shadow.inputError` | inset 0px 0px 0px 1.5px #ce2c31, 0px 0px 0px 3px rgba(255,0,8,0.141176) | inset 0px 0px 0px 1.5px #ff9592, 0px 0px 0px 3px rgba(254,10,59,0.266667) | 输入框错误：优先于焦点 |
 | `shadow.switchKnob` | 0px 1px 2px 0px rgba(0,0,0,0.2) | ＝ | 开关滑块 |
-| `shadow.themeSelected` | 0px 0px 0px 3px rgba(10,132,255,0.16) | 0px 0px 0px 3px rgba(10,132,255,0.24) | 外观主题卡片选中光晕 |
-| `shadow.controlFocus` | 0px 0px 0px 1.5px #0a84ff, 0px 0px 0px 5.5px rgba(10,132,255,0.16) | 0px 0px 0px 1.5px #0a84ff, 0px 0px 0px 5.5px rgba(10,132,255,0.24) |  |
+| `shadow.themeSelected` | 0px 0px 0px 3px rgba(0,144,255,0.160784) | 0px 0px 0px 3px rgba(0,144,255,0.239216) | 外观主题卡片选中光晕 |
+| `shadow.controlFocus` | 0px 0px 0px 1.5px #0d74ce, 0px 0px 0px 5.5px rgba(0,144,255,0.160784) | 0px 0px 0px 1.5px #70b8ff, 0px 0px 0px 5.5px rgba(0,144,255,0.239216) |  |
 | `shadow.cardInset` | inset 0px 0px 0px 0.5px rgba(0,0,0,0.06) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.08) | UIKit 卡片内描边，外框几何不变 |
 
 ### glass
@@ -963,6 +1345,8 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `glass.fade.tintMid` | 0.78 | ＝ |  |
 | `glass.fade.tintMidStop` | 0.45 | ＝ |  |
 | `glass.fade.tintEnd` | 0 | ＝ |  |
+| `glass.fade.textBandOpacity` | 0.95 | ＝ | 终端栏文字衬底不透明度 |
+| `glass.fade.textBandExtent` | 0.83 | ＝ | 终端栏稳定衬底的高度占比 |
 | `glass.float.blur` | 16px | ＝ |  |
 | `glass.float.saturate` | 1.5 | ＝ |  |
 | `glass.bar.blur` | 3px | ＝ |  |
@@ -975,11 +1359,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `opacity.windowTint` | 0.18 | ＝ | **derived** macOS 原生窗口材质上的统一底色着色强度 |
 | `opacity.titlebarTint` | 0.92 | ＝ | **derived** 其他平台原生标题栏材质上的窗口底色着色强度 |
-| `opacity.paneUnfocusedContent` | 0.5 | 0.45 |  |
-| `opacity.paneUnfocusedSaturate` | 0.35 | ＝ |  |
-| `opacity.paneUnfocusedStatus` | 0.55 | ＝ |  |
-| `opacity.paneHoverContent` | 0.78 | ＝ |  |
-| `opacity.paneHoverSaturate` | 0.7 | ＝ |  |
+| `opacity.agentRingUnfocused` | 0.55 | ＝ |  |
+| `opacity.agentRingHover` | 0.78 | ＝ |  |
+| `opacity.inactivePaneTint` | 0.16 | 0.2 | 非活动终端卡面的最大着色强度 |
 | `opacity.dragSource` | 0.4 | ＝ | 拖走后源行（折叠时） |
 | `opacity.liftStackBack` | 0.8 | ＝ |  |
 | `opacity.hidden` | 0 | ＝ |  |
@@ -1061,7 +1443,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 ### window
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `window.bg` | `{color.bg.window}` | #e7e7e8 | 窗口底色（标题栏、rail、卡片间缝隙） |
+| `window.bg` | `{color.bg.window}` | #e8e8ec | 窗口底色（标题栏、rail、卡片间缝隙） |
 | `window.tintOpacity` | `{opacity.windowTint}` | 0.18 | macOS 原生窗口材质上的统一底色着色强度 |
 | `window.radius` | `{radius.window}` | 12px |  |
 | `window.shadow` | `{shadow.window}` | 0px 0px 0px 0.5px rgba(0,0,0,0.18), 0px 24px 60px 0px rgba(0,0,0,0.18), 0px 4px 14px 0px rgba(0,0,0,0.08) |  |
@@ -1082,7 +1464,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `titlebar.trafficMinimize` | `{color.traffic.minimize}` | #febc2e |  |
 | `titlebar.trafficZoom` | `{color.traffic.zoom}` | #28c840 |  |
 | `titlebar.trafficEdge` | `{color.traffic.edge}` | rgba(0,0,0,0.15) |  |
-| `titlebar.toggleIcon` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
+| `titlebar.toggleIcon` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
 | `titlebar.tabsGap` | `{space.2}` | 2px |  |
 | `titlebar.actionsGap` | `{space.3}` | 3px |  |
 | `titlebar.actionsPaddingRight` | `{space.10}` | 10px |  |
@@ -1096,31 +1478,31 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `tab.paddingRight` | `{space.8}` | 8px |  |
 | `tab.gap` | `{space.7}` | 7px |  |
 | `tab.fontSize` | `{font.size.body}` | 12.5px | tab、按钮、列表 |
-| `tab.text` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
-| `tab.textSelected` | `{color.text.primary}` | #1d1d1f |  |
+| `tab.text` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `tab.textSelected` | `{color.text.primary}` | #1c2024 |  |
 | `tab.weightSelected` | `{font.weight.medium}` | 500 |  |
 | `tab.bgSelected` | `{color.glass.titleTab}` | rgba(255,255,255,0.85) | 标题栏选中 tab |
 | `tab.shadowSelected` | `{shadow.titleTab}` | 0px 0px 0px 0.5px rgba(0,0,0,0.07), 0px 1px 2px 0px rgba(0,0,0,0.05) |  |
-| `tab.close` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `tab.close` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 | `tab.dotSize` | `{size.dotSm}` | 6px |  |
-| `tab.addIcon` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `tab.addIcon` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `tab.contentHeight` | `{size.tabContentHeight}` | 20px |  |
 | `tab.stripHeight` | `{size.tabStripHeight}` | 36px |  |
 | `tab.dragHandleInset` | `{size.tabDragHandleInset}` | 30px |  |
 | `tab.titleOffset` | `{size.tabTitleOffset}` | -1.5px |  |
 | `tab.countOffset` | `{size.tabCountOffset}` | -0.5px |  |
-| `tab.bgHover` | `{color.state.tabHover}` | rgba(255,255,255,0.45) |  |
-| `tab.dotConnected` | `{color.success.default}` | #30c45a | 在线点、完成进度 |
-| `tab.dotError` | `{color.danger.default}` | #ff3b30 | 失败圆点、失败图标 |
-| `tab.ringDisconnected` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `tab.bgHover` | `{color.state.tabHover}` | rgba(255,255,255,0.42) |  |
+| `tab.dotConnected` | `{color.success.default}` | #30a46c | 在线点、完成进度 |
+| `tab.dotError` | `{color.danger.default}` | #e5484d | 失败圆点、失败图标 |
+| `tab.ringDisconnected` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 | `tab.ringWidth` | `{size.focusRing}` | 1.5px | 焦点环宽 / 虚线落位框宽 |
-| `tab.spinner` | `{color.warning.default}` | #f5a623 | 连接中 |
-| `tab.spinnerTrack` | `{color.warning.halo}` | rgba(245,166,35,0.18) |  |
+| `tab.spinner` | `{color.warning.default}` | #ab6400 | 连接中 |
+| `tab.spinnerTrack` | `{color.warning.halo}` | rgba(255,222,0,0.239216) |  |
 | `tab.spinnerSize` | `{size.tabSpinner}` | 10px |  |
 | `tab.spinnerStroke` | `{size.iconStroke}` | 1.75px | Lucide 风格线宽 |
 | `tab.spinnerPeriod` | `{motion.duration.spin}` | 800ms | 连接中转圈一周 |
-| `tab.textDisconnected` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
-| `tab.textErrorSelected` | `{color.danger.text}` | #d70015 | 失败文字 |
+| `tab.textDisconnected` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `tab.textErrorSelected` | `{color.danger.onTitleTab}` | #ce2c31 | 标题栏选中标签的错误文字 |
 | `tab.stateTransition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 
 ### titleAction
@@ -1128,13 +1510,13 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `titleAction.size` | `{size.control}` | 28px |  |
 | `titleAction.radius` | `{radius.control}` | 7px |  |
-| `titleAction.icon` | `{color.text.action}` | #4a4a50 | 标题栏动作按钮 |
+| `titleAction.icon` | `{color.text.action}` | #1c2024 | 标题栏动作按钮 |
 | `titleAction.iconSize` | `{size.iconMd}` | 15px |  |
-| `titleAction.bgOn` | `{color.state.onWindow}` | #d6d6d8 | 窗口底色上的激活按钮（标题栏开关） |
-| `titleAction.iconOn` | `{color.text.primary}` | #1d1d1f |  |
-| `titleAction.bgPrimary` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `titleAction.bgOn` | `{color.state.onWindow}` | #e0e1e6 | 窗口底色上的激活按钮（标题栏开关） |
+| `titleAction.iconOn` | `{color.text.primary}` | #1c2024 |  |
+| `titleAction.bgPrimary` | `{color.accent.solid}` | #0d74ce | 控件实心强调底色 |
 | `titleAction.iconPrimary` | `{color.text.onAccent}` | #ffffff |  |
-| `titleAction.separator` | `{color.border.separatorWindow}` | #d2d2d6 | 标题栏按钮组分隔线 |
+| `titleAction.separator` | `{color.border.separatorWindow}` | #cdced6 | 标题栏按钮组分隔线 |
 | `titleAction.separatorHeight` | `{size.separatorTall}` | 16px |  |
 | `titleAction.separatorMarginX` | `{space.6}` | 6px |  |
 
@@ -1147,9 +1529,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `rail.paddingBottom` | `{space.10}` | 10px |  |
 | `rail.buttonSize` | `{size.railButton}` | 34px |  |
 | `rail.buttonRadius` | `{radius.railButton}` | 8px |  |
-| `rail.icon` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
-| `rail.bgOn` | `{color.state.railSelected}` | rgba(0,0,0,0.14) | 主导航选中底色 |
-| `rail.iconOn` | `{color.text.primary}` | #1d1d1f |  |
+| `rail.icon` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
+| `rail.bgOn` | `{color.state.railSelected}` | rgba(0,0,0,0.14902) | 主导航选中底色 |
+| `rail.iconOn` | `{color.text.primary}` | #1c2024 |  |
 | `rail.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 
 ### sider
@@ -1168,14 +1550,14 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `sider.titleWeight` | `{font.weight.semibold}` | 600 |  |
 | `sider.addButtonSize` | `{size.controlMd}` | 26px |  |
 | `sider.addButtonRadius` | `{radius.controlSm}` | 6px |  |
-| `sider.addButtonBg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `sider.addButtonIcon` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
+| `sider.addButtonBg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `sider.addButtonIcon` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
 | `sider.listPaddingX` | `{space.8}` | 8px |  |
 | `sider.listPaddingY` | `{space.2}` | 2px |  |
-| `sider.footerBorder` | `{color.border.subtle}` | #f0f0f2 | 卡片内分隔线（sider footer、状态栏、进度轨道） |
+| `sider.footerBorder` | `{color.border.subtle}` | #e8e8ec | 卡片内分隔线（sider footer、状态栏、进度轨道） |
 | `sider.footerPaddingX` | `{space.16}` | 16px |  |
 | `sider.footerPaddingY` | `{space.10}` | 10px |  |
-| `sider.footerText` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `sider.footerText` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `sider.footerSize` | `{font.size.small}` | 12px | sider footer、主机副信息 |
 
 ### search
@@ -1183,17 +1565,17 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `search.height` | `{size.controlLg}` | 30px |  |
 | `search.radius` | `{radius.control}` | 7px |  |
-| `search.bg` | `{color.surface.sunken}` | #f4f4f5 | 搜索框、输入框和下拉框底色 |
+| `search.bg` | `{color.surface.sunken}` | #f0f0f3 | 搜索框和内嵌面板底色 |
 | `search.paddingX` | `{space.9}` | 9px |  |
 | `search.gap` | `{space.6}` | 6px |  |
 | `search.marginX` | `{space.12}` | 12px |  |
 | `search.marginBottom` | `{space.8}` | 8px |  |
-| `search.text` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `search.text` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `search.fontSize` | `{font.size.body}` | 12.5px | tab、按钮、列表 |
 | `search.kbdSize` | `{font.size.caption}` | 11px | kbd、状态栏徽章、计数 |
-| `search.kbdText` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
-| `search.kbdBorder` | `{color.border.keycap}` | #e3e3e6 | kbd 描边 |
-| `search.kbdBg` | `{color.surface.keycap}` | #ffffff | 键帽 kbd 底 |
+| `search.kbdText` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
+| `search.kbdBorder` | `{color.border.keycap}` | #cdced6 | kbd 描边 |
+| `search.kbdBg` | `{color.surface.keycap}` | #fcfcfd | 键帽 kbd 底 |
 | `search.kbdRadius` | `{radius.keycap}` | 4px |  |
 | `search.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 | `search.easing` | `{motion.easing.search}` | cubic-bezier(0.42,0,0.58,1) |  |
@@ -1210,14 +1592,14 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `groupHeader.gap` | `{space.4}` | 4px |  |
 | `groupHeader.fontSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 | `groupHeader.weight` | `{font.weight.medium}` | 500 |  |
-| `groupHeader.text` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `groupHeader.count` | `{color.text.quaternary}` | #737379 | 分组计数 |
+| `groupHeader.text` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `groupHeader.count` | `{color.text.quaternary}` | #60646c | 分组计数 |
 | `groupHeader.countSize` | `{font.size.caption}` | 11px | kbd、状态栏徽章、计数 |
-| `groupHeader.dropBg` | `{color.accent.tint08}` | rgba(10,132,255,0.08) | 分组拖入高亮 |
-| `groupHeader.dropText` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
-| `groupHeader.dropCount` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `groupHeader.expandTrack` | `{color.accent.tint15}` | rgba(10,132,255,0.15) | 进度条轨道（自动展开） |
-| `groupHeader.expandFill` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `groupHeader.dropBg` | `{color.accent.tint08}` | rgba(0,144,255,0.0784314) | 分组拖入高亮 |
+| `groupHeader.dropText` | `{color.text.accentStrong}` | #2870bd | 高亮强调文字 |
+| `groupHeader.dropCount` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
+| `groupHeader.expandTrack` | `{color.accent.tint15}` | rgba(0,144,255,0.14902) | 进度条轨道（自动展开） |
+| `groupHeader.expandFill` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
 | `groupHeader.expandHeight` | `{size.progressThin}` | 2px |  |
 | `groupHeader.expandDelay` | `{motion.duration.autoExpand}` | 500ms | 悬停自动展开 |
 | `groupHeader.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
@@ -1233,30 +1615,30 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `siderItem.gap` | `{space.9}` | 9px |  |
 | `siderItem.radius` | `{radius.control}` | 7px |  |
 | `siderItem.spacing` | `{space.1}` | 1px |  |
-| `siderItem.bgHover` | `{color.state.rowHover}` | #f1f1f4 | 列表行悬停 |
-| `siderItem.bgActive` | `{color.state.selectedAccent}` | #dcecff | **derived** 用户新增：目录条目聚焦 active 底色，与打开的会话独立 |
-| `siderItem.bgSelected` | `{color.state.selected}` | #efeff1 | **deprecated** 侧栏不再显示状态/选中 |
+| `siderItem.bgHover` | `{color.state.rowHover}` | #e8e8ec | 列表行悬停 |
+| `siderItem.bgActive` | `{color.state.selectedAccent}` | #c2e5ff | **derived** 用户新增：目录条目聚焦 active 底色，与打开的会话独立 |
+| `siderItem.bgSelected` | `{color.state.selected}` | #e0e1e6 | **deprecated** 侧栏不再显示状态/选中 |
 | `siderItem.nameSize` | `{font.size.bodyLg}` | 13px | 主机名、标题 |
 | `siderItem.nameWeight` | `{font.weight.medium}` | 500 |  |
 | `siderItem.nameLineHeight` | `{font.lineHeight.name}` | 17px |  |
-| `siderItem.nameColor` | `{color.text.primary}` | #1d1d1f |  |
+| `siderItem.nameColor` | `{color.text.primary}` | #1c2024 |  |
 | `siderItem.subSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 | `siderItem.subFamily` | `{font.family.mono}` | JetBrains Mono, Menlo, monospace |  |
 | `siderItem.subLineHeight` | `{font.lineHeight.sub}` | 15px |  |
 | `siderItem.subTracking` | `{font.tracking.mono}` | -0.2px |  |
-| `siderItem.subColor` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `siderItem.subColor` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `siderItem.dotSize` | `{size.dot}` | 7px | **deprecated** 侧栏不再显示状态/选中 |
 | `siderItem.dotHalo` | `{size.dotHalo}` | 3px | **deprecated** 侧栏不再显示状态/选中 |
-| `siderItem.dotOnline` | `{color.success.default}` | #30c45a | **deprecated** 侧栏不再显示状态/选中 |
-| `siderItem.dotOnlineHalo` | `{color.success.halo}` | rgba(48,196,90,0.14) | **deprecated** 侧栏不再显示状态/选中 |
-| `siderItem.dotOffline` | `{color.status.offline}` | #cfcfd4 | **deprecated** 侧栏不再显示状态/选中 |
-| `siderItem.dotConnecting` | `{color.warning.default}` | #f5a623 | **deprecated** 侧栏不再显示状态/选中 |
-| `siderItem.dotConnectingHalo` | `{color.warning.halo}` | rgba(245,166,35,0.18) | **deprecated** 侧栏不再显示状态/选中 |
-| `siderItem.connectingText` | `{color.warning.text}` | #c7861a | **deprecated** 侧栏不再显示状态/选中 |
+| `siderItem.dotOnline` | `{color.success.default}` | #30a46c | **deprecated** 侧栏不再显示状态/选中 |
+| `siderItem.dotOnlineHalo` | `{color.success.halo}` | rgba(0,168,56,0.160784) | **deprecated** 侧栏不再显示状态/选中 |
+| `siderItem.dotOffline` | `{color.status.offline}` | #8b8d98 | **deprecated** 侧栏不再显示状态/选中 |
+| `siderItem.dotConnecting` | `{color.warning.default}` | #ab6400 | **deprecated** 侧栏不再显示状态/选中 |
+| `siderItem.dotConnectingHalo` | `{color.warning.halo}` | rgba(255,222,0,0.239216) | **deprecated** 侧栏不再显示状态/选中 |
+| `siderItem.connectingText` | `{color.warning.text}` | #8f6424 | **deprecated** 侧栏不再显示状态/选中 |
 | `siderItem.moreSize` | `{size.controlSm}` | 24px |  |
 | `siderItem.moreRadius` | `{radius.controlSm}` | 6px |  |
-| `siderItem.moreBg` | `{color.surface.controlStrong}` | #ececef | sider 行内「更多」按钮 |
-| `siderItem.moreIcon` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
+| `siderItem.moreBg` | `{color.surface.controlStrong}` | #e8e8ec | sider 行内「更多」按钮 |
+| `siderItem.moreIcon` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
 | `siderItem.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 
 ### osLogo
@@ -1280,7 +1662,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 ### pane
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `pane.bg` | `{color.surface.terminal}` | #fbfbfc | 终端卡片容器底色（仅容器，不含终端文字配色） |
+| `pane.bg` | `{color.surface.terminal}` | #fcfcfd | 终端卡片容器底色（仅容器，不含终端文字配色） |
 | `pane.radius` | `{radius.pane}` | 10px |  |
 | `pane.outline` | `{shadow.paneOutline}` | inset 0px 0px 0px 0.5px rgba(0,0,0,0.08) | 窗格内描边（clip 后叠加） |
 | `pane.gap` | `{space.8}` | 8px |  |
@@ -1289,13 +1671,13 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `pane.headerPaddingRight` | `{space.8}` | 8px |  |
 | `pane.headerGap` | `{space.7}` | 7px |  |
 | `pane.headerFontSize` | `{font.size.body}` | 12.5px | tab、按钮、列表 |
-| `pane.name` | `{color.text.primary}` | #1d1d1f |  |
+| `pane.name` | `{color.text.primary}` | #1c2024 |  |
 | `pane.nameWeight` | `{font.weight.semibold}` | 600 |  |
-| `pane.host` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `pane.host` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `pane.hostSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 | `pane.hostFamily` | `{font.family.mono}` | JetBrains Mono, Menlo, monospace |  |
 | `pane.buttonSize` | `{size.controlSm}` | 24px |  |
-| `pane.buttonIcon` | `{color.icon.subtle}` | #8e8e93 |  |
+| `pane.buttonIcon` | `{color.icon.subtle}` | #80838d |  |
 | `pane.iconSize` | `{size.iconSm}` | 14px |  |
 | `pane.frameInterval` | `{motion.duration.frameInterval}` | 16ms |  |
 | `pane.emptyIconSize` | `{size.emptyPaneIcon}` | 32px |  |
@@ -1317,29 +1699,25 @@ siderItem.nameColor             ← component，只能引用 semantic
 ### paneFocus
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `paneFocus.ringFocused` | `{shadow.focusRing}` | 0px 0px 0px 1.5px #0a84ff | 焦点窗格：仅 1.5px 蓝色描边 |
+| `paneFocus.ringFocused` | `{shadow.focusRing}` | 0px 0px 0px 1.5px #0d74ce | 焦点窗格：仅 1.5px 蓝色描边 |
 | `paneFocus.ringHover` | `{shadow.hoverRing}` | 0px 0px 0px 1px rgba(0,0,0,0.14) | 非焦点窗格悬停 |
-| `paneFocus.nameFocused` | `{color.text.primary}` | #1d1d1f |  |
+| `paneFocus.inactiveTint` | `{opacity.inactivePaneTint}` | 0.16 | 非活动终端卡面的最大着色强度 |
+| `paneFocus.nameFocused` | `{color.text.primary}` | #1c2024 |  |
 | `paneFocus.nameWeightFocused` | `{font.weight.semibold}` | 600 |  |
-| `paneFocus.nameUnfocused` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
+| `paneFocus.nameUnfocused` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
 | `paneFocus.nameWeightUnfocused` | `{font.weight.medium}` | 500 |  |
-| `paneFocus.hostUnfocused` | `{color.text.disabled}` | #aeaeb2 | 非焦点窗格主机 |
-| `paneFocus.contentOpacityUnfocused` | `{opacity.paneUnfocusedContent}` | 0.5 |  |
-| `paneFocus.contentSaturateUnfocused` | `{opacity.paneUnfocusedSaturate}` | 0.35 |  |
-| `paneFocus.statusOpacityUnfocused` | `{opacity.paneUnfocusedStatus}` | 0.55 |  |
-| `paneFocus.contentOpacityHover` | `{opacity.paneHoverContent}` | 0.78 |  |
-| `paneFocus.contentSaturateHover` | `{opacity.paneHoverSaturate}` | 0.7 |  |
+| `paneFocus.hostUnfocused` | `{color.text.disabled}` | #8b8d98 | 非焦点窗格主机 |
 | `paneFocus.buttonsOpacityUnfocused` | `{opacity.hidden}` | 0 |  |
-| `paneFocus.cursorRingUnfocused` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `paneFocus.cursorRingUnfocused` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `paneFocus.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 | `paneFocus.kbdSize` | `{font.size.caption2}` | 10.5px | ⌘N 芯片、计数胶囊 |
 | `paneFocus.kbdWeight` | `{font.weight.medium}` | 500 |  |
 | `paneFocus.kbdRadius` | `{radius.chip}` | 5px |  |
 | `paneFocus.kbdPaddingX` | `{space.5}` | 5px |  |
 | `paneFocus.kbdPaddingY` | `{space.3}` | 3px |  |
-| `paneFocus.kbdBg` | `{color.fill.quiet}` | rgba(0,0,0,0.05) | ⌘N 芯片、玻璃上徽章 |
-| `paneFocus.kbdText` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `paneFocus.kbdBgFocused` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `paneFocus.kbdBg` | `{color.fill.quiet}` | rgba(0,0,51,0.0588235) | ⌘N 芯片、玻璃上徽章 |
+| `paneFocus.kbdText` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `paneFocus.kbdBgFocused` | `{color.accent.solid}` | #0d74ce | 控件实心强调底色 |
 | `paneFocus.kbdTextFocused` | `{color.text.onAccent}` | #ffffff |  |
 | `paneFocus.kbdLineHeight` | `{font.lineHeight.keycap}` | 12px |  |
 
@@ -1353,19 +1731,21 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `activityBadge.paddingY` | `{space.2}` | 2px |  |
 | `activityBadge.gap` | `{space.4}` | 4px |  |
 | `activityBadge.dotSize` | `{size.dotSm}` | 6px |  |
-| `activityBadge.outputText` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
-| `activityBadge.outputBg` | `{color.accent.tint10}` | rgba(10,132,255,0.1) | 新输出徽章 / 闪光 |
-| `activityBadge.outputDot` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `activityBadge.bellText` | `{color.warning.text}` | #c7861a | 连接中文字 / 响铃 |
-| `activityBadge.bellBg` | `{color.warning.tint14}` | rgba(245,166,35,0.14) | 响铃徽章底 |
+| `activityBadge.outputText` | `{color.text.accent}` | #0d74ce | 蓝色文字（徽章、提示、高亮分组） |
+| `activityBadge.outputBg` | `{color.accent.tint10}` | rgba(0,144,255,0.101961) | 新输出徽章 / 闪光 |
+| `activityBadge.outputDot` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
+| `activityBadge.bellText` | `{color.warning.text}` | #8f6424 | 连接中文字 / 响铃 |
+| `activityBadge.bellBg` | `{color.warning.tint14}` | rgba(255,222,0,0.239216) | 响铃徽章底 |
 | `activityBadge.bellIconSize` | `{size.bellIcon}` | 13px |  |
 
 ### fadeBar
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `fadeBar.tint` | `{color.surface.terminal}` | #fbfbfc | 终端卡片容器底色（仅容器，不含终端文字配色） |
+| `fadeBar.tint` | `{color.surface.terminal}` | #fcfcfd | 终端卡片容器底色（仅容器，不含终端文字配色） |
 | `fadeBar.extent` | `{size.fadeExtent}` | 24px | 玻璃栏向内容延伸的渐隐长度 |
 | `fadeBar.extentPane` | `{size.fadeExtentPane}` | 22px | 分屏窗格内的渐隐长度 |
+| `fadeBar.textBandOpacity` | `{glass.fade.textBandOpacity}` | 0.95 | 终端栏文字衬底不透明度 |
+| `fadeBar.textBandExtent` | `{glass.fade.textBandExtent}` | 0.83 | 终端栏稳定衬底的高度占比 |
 | `fadeBar.blur1` | `{glass.fade.blur1}` | 1px |  |
 | `fadeBar.blur2` | `{glass.fade.blur2}` | 3px |  |
 | `fadeBar.blur3` | `{glass.fade.blur3}` | 5px |  |
@@ -1389,12 +1769,12 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `statusBar.gap` | `{space.14}` | 14px |  |
 | `statusBar.gapPane` | `{space.10}` | 10px |  |
 | `statusBar.fontSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
-| `statusBar.text` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `statusBar.text` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `statusBar.hostFamily` | `{font.family.mono}` | JetBrains Mono, Menlo, monospace |  |
-| `statusBar.hostColor` | `{color.text.primary}` | #1d1d1f |  |
+| `statusBar.hostColor` | `{color.text.primary}` | #1c2024 |  |
 | `statusBar.hostWeight` | `{font.weight.semibold}` | 600 |  |
-| `statusBar.divider` | `{color.border.control}` | #e6e6e9 | 按钮描边、状态栏竖分隔 |
-| `statusBar.dividerOnGlass` | `{color.border.onGlass}` | rgba(0,0,0,0.1) | 玻璃栏内竖分隔 |
+| `statusBar.divider` | `{color.border.control}` | #cdced6 | 按钮描边、状态栏竖分隔 |
+| `statusBar.dividerOnGlass` | `{color.border.onGlass}` | rgba(0,9,50,0.121569) | 玻璃栏内竖分隔 |
 | `statusBar.dividerHeight` | `{size.separatorShort}` | 12px |  |
 
 ### badge
@@ -1408,27 +1788,27 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `badge.paddingYCompact` | `{space.1}` | 1px |  |
 | `badge.radius` | `{radius.pill}` | 20px |  |
 | `badge.gap` | `{space.5}` | 5px |  |
-| `badge.neutralBg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `badge.neutralText` | `{color.text.neutralBadge}` | #5b5b62 | 中性徽章文字 |
-| `badge.neutralBgOnGlass` | `{color.fill.quiet}` | rgba(0,0,0,0.05) | ⌘N 芯片、玻璃上徽章 |
-| `badge.okBg` | `{color.success.subtle}` | #ebf8ef |  |
-| `badge.okText` | `{color.success.text}` | #1f8a3f |  |
-| `badge.okDot` | `{color.success.default}` | #30c45a | 在线点、完成进度 |
-| `badge.okBgOnGlass` | `{color.success.onGlass}` | rgba(48,196,90,0.15) |  |
-| `badge.runBg` | `{color.accent.subtle}` | #eaf3fe | 浅蓝底（上传、运行中、提示） |
-| `badge.runText` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
+| `badge.neutralBg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `badge.neutralText` | `{color.text.neutralBadge}` | #60646c | 中性徽章文字 |
+| `badge.neutralBgOnGlass` | `{color.fill.quiet}` | rgba(0,0,51,0.0588235) | ⌘N 芯片、玻璃上徽章 |
+| `badge.okBg` | `{color.success.subtle}` | #e6f6eb |  |
+| `badge.okText` | `{color.success.text}` | #2f7c57 |  |
+| `badge.okDot` | `{color.success.default}` | #30a46c | 在线点、完成进度 |
+| `badge.okBgOnGlass` | `{color.success.onGlass}` | rgba(0,168,56,0.160784) |  |
+| `badge.runBg` | `{color.accent.subtle}` | #e6f4fe | 浅蓝底（上传、运行中、提示） |
+| `badge.runText` | `{color.text.accentStrong}` | #2870bd | 高亮强调文字 |
 | `badge.heightSm` | `{size.badgeSmall}` | 18px |  |
 | `badge.heightMd` | `{size.badgeMedium}` | 20px |  |
-| `badge.warnBg` | `{color.warning.subtle}` | #fdf3e3 |  |
-| `badge.warnText` | `{color.warning.textStrong}` | #b26a00 |  |
-| `badge.warnDot` | `{color.warning.default}` | #f5a623 | 连接中 |
-| `badge.errBg` | `{color.danger.subtle}` | #fdecec | 失败图标底、失败徽章底 |
-| `badge.errText` | `{color.danger.text}` | #d70015 | 失败文字 |
-| `badge.errDot` | `{color.danger.default}` | #ff3b30 | 失败圆点、失败图标 |
-| `badge.runDot` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `badge.neutralDot` | `{color.status.offline}` | #cfcfd4 | 离线点 |
-| `badge.mutedBg` | `{color.surface.field}` | #f6f6f7 | 面包屑路径框 |
-| `badge.mutedText` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `badge.warnBg` | `{color.warning.subtle}` | #fff7c2 |  |
+| `badge.warnText` | `{color.warning.textStrong}` | #8f6424 |  |
+| `badge.warnDot` | `{color.warning.default}` | #ab6400 | 连接中 |
+| `badge.errBg` | `{color.danger.subtle}` | #feebec | 失败图标底、失败徽章底 |
+| `badge.errText` | `{color.danger.text}` | #ce2c31 | 失败文字 |
+| `badge.errDot` | `{color.danger.default}` | #e5484d | 失败圆点、失败图标 |
+| `badge.runDot` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
+| `badge.neutralDot` | `{color.status.offline}` | #8b8d98 | 离线点 |
+| `badge.mutedBg` | `{color.surface.field}` | #f0f0f3 | 面包屑路径框 |
+| `badge.mutedText` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 
 ### button
 | token | 引用 | Light 值 | 说明 |
@@ -1438,32 +1818,32 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `button.paddingX` | `{space.9}` | 9px |  |
 | `button.gap` | `{space.6}` | 6px |  |
 | `button.fontSize` | `{font.size.body}` | 12.5px | tab、按钮、列表 |
-| `button.text` | `{color.text.strong}` | #3a3a3f | 次级按钮文字 |
-| `button.border` | `{color.border.control}` | #e6e6e9 | 按钮描边、状态栏竖分隔 |
+| `button.text` | `{color.text.strong}` | #1c2024 | 次级按钮文字 |
+| `button.border` | `{color.border.control}` | #cdced6 | 按钮描边、状态栏竖分隔 |
 | `button.borderWidth` | `{size.divider}` | 1px |  |
-| `button.primaryBg` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `button.primaryBg` | `{color.accent.solid}` | #0d74ce | 控件实心强调底色 |
 | `button.primaryText` | `{color.text.onAccent}` | #ffffff |  |
-| `button.bgHover` | `{color.state.hover}` | #f7f7f8 | **derived** 未画 |
-| `button.bgPressed` | `{color.state.pressed}` | #e6e6e9 | **derived** 未画 |
-| `button.bg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `button.bgHover` | `{color.state.hover}` | #e8e8ec | **derived** 未画 |
+| `button.bgPressed` | `{color.state.pressed}` | #e0e1e6 | **derived** 未画 |
+| `button.bg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
 | `button.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 | `button.heightSm` | `{size.controlSm}` | 24px |  |
 | `button.heightLg` | `{size.buttonLarge}` | 32px |  |
 | `button.paddingXSm` | `{space.9}` | 9px |  |
 | `button.paddingXLg` | `{space.14}` | 14px |  |
-| `button.secondaryBg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `button.secondaryBgHover` | `{color.surface.controlStrong}` | #ececef | sider 行内「更多」按钮 |
-| `button.plainBgHover` | `{color.state.hover}` | #f7f7f8 | 行悬停 |
-| `button.primaryBgHover` | `{color.accent.hover}` | #0a6fd6 |  |
-| `button.primaryBgPressed` | `{color.accent.pressed}` | #0a5bc4 |  |
-| `button.dangerBg` | `{color.danger.default}` | #ff3b30 | 失败圆点、失败图标 |
-| `button.dangerBgHover` | `{color.danger.hover}` | #ff3b30 |  |
-| `button.dangerBgPressed` | `{color.danger.pressed}` | #ff3b30 |  |
-| `button.dangerText` | `{color.text.onAccent}` | #ffffff |  |
-| `button.dangerPlainText` | `{color.danger.text}` | #d70015 | 失败文字 |
-| `button.dangerPlainBgHover` | `{color.danger.subtle}` | #fdecec | 失败图标底、失败徽章底 |
+| `button.secondaryBg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `button.secondaryBgHover` | `{color.surface.controlStrong}` | #e8e8ec | sider 行内「更多」按钮 |
+| `button.plainBgHover` | `{color.state.hover}` | #e8e8ec | 行悬停 |
+| `button.primaryBgHover` | `{color.accent.hover}` | #2870bd |  |
+| `button.primaryBgPressed` | `{color.accent.pressed}` | #205d9e |  |
+| `button.dangerBg` | `{color.danger.solid}` | #ce2c31 |  |
+| `button.dangerBgHover` | `{color.danger.hover}` | #b54548 |  |
+| `button.dangerBgPressed` | `{color.danger.pressed}` | #8c333a |  |
+| `button.dangerText` | `{color.danger.onSolid}` | #ffffff |  |
+| `button.dangerPlainText` | `{color.danger.text}` | #ce2c31 | 失败文字 |
+| `button.dangerPlainBgHover` | `{color.danger.subtle}` | #feebec | 失败图标底、失败徽章底 |
 | `button.kbdGap` | `{space.6}` | 6px |  |
-| `button.focusShadow` | `{shadow.controlFocus}` | 0px 0px 0px 1.5px #0a84ff, 0px 0px 0px 5.5px rgba(10,132,255,0.16) |  |
+| `button.focusShadow` | `{shadow.controlFocus}` | 0px 0px 0px 1.5px #0d74ce, 0px 0px 0px 5.5px rgba(0,144,255,0.160784) |  |
 
 ### iconButton
 | token | 引用 | Light 值 | 说明 |
@@ -1472,22 +1852,22 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `iconButton.sizeSm` | `{size.controlSm}` | 24px |  |
 | `iconButton.sizeXs` | `{size.controlXs}` | 22px |  |
 | `iconButton.radius` | `{radius.controlSm}` | 6px |  |
-| `iconButton.icon` | `{color.icon.default}` | #6e6e73 |  |
-| `iconButton.iconSubtle` | `{color.icon.subtle}` | #8e8e93 |  |
-| `iconButton.iconFaint` | `{color.icon.faint}` | #a1a1a6 |  |
-| `iconButton.bg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `iconButton.bgHover` | `{color.state.hover}` | #f7f7f8 | **derived** 未画 |
+| `iconButton.icon` | `{color.icon.default}` | #60646c |  |
+| `iconButton.iconSubtle` | `{color.icon.subtle}` | #80838d |  |
+| `iconButton.iconFaint` | `{color.icon.faint}` | #8b8d98 |  |
+| `iconButton.bg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `iconButton.bgHover` | `{color.state.hover}` | #e8e8ec | **derived** 未画 |
 | `iconButton.iconSize` | `{size.icon}` | 16px |  |
 | `iconButton.stroke` | `{size.iconStroke}` | 1.75px | Lucide 风格线宽 |
-| `iconButton.bgPressed` | `{color.state.pressed}` | #e6e6e9 | 按下（设计稿未画） |
+| `iconButton.bgPressed` | `{color.state.pressed}` | #e0e1e6 | 按下（设计稿未画） |
 | `iconButton.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
-| `iconButton.bgOn` | `{color.state.pressed}` | #e6e6e9 | 按下（设计稿未画） |
-| `iconButton.iconOn` | `{color.text.primary}` | #1d1d1f |  |
-| `iconButton.bgFilled` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `iconButton.iconHover` | `{color.text.primary}` | #1d1d1f |  |
+| `iconButton.bgOn` | `{color.state.pressed}` | #e0e1e6 | 按下（设计稿未画） |
+| `iconButton.iconOn` | `{color.text.primary}` | #1c2024 |  |
+| `iconButton.bgFilled` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `iconButton.iconHover` | `{color.text.primary}` | #1c2024 |  |
 | `iconButton.iconSizeSm` | `{size.iconSm}` | 14px |  |
 | `iconButton.iconSizeXs` | `{size.iconXs}` | 12px |  |
-| `iconButton.focusShadow` | `{shadow.controlFocus}` | 0px 0px 0px 1.5px #0a84ff, 0px 0px 0px 5.5px rgba(10,132,255,0.16) |  |
+| `iconButton.focusShadow` | `{shadow.controlFocus}` | 0px 0px 0px 1.5px #0d74ce, 0px 0px 0px 5.5px rgba(0,144,255,0.160784) |  |
 
 ### floatButton
 | token | 引用 | Light 值 | 说明 |
@@ -1495,28 +1875,28 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `floatButton.size` | `{size.controlLg}` | 30px |  |
 | `floatButton.bg` | `{color.surface.card}` | #ffffff | 内容卡片 / sider / FTP 面板 |
 | `floatButton.shadow` | `{shadow.floatButton}` | 0px 2px 8px 0px rgba(0,0,0,0.1), 0px 0px 0px 0.5px rgba(0,0,0,0.08) | FTP 中缝传输按钮 |
-| `floatButton.icon` | `{color.text.strong}` | #3a3a3f | 次级按钮文字 |
-| `floatButton.primaryBg` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `floatButton.icon` | `{color.text.strong}` | #1c2024 | 次级按钮文字 |
+| `floatButton.primaryBg` | `{color.accent.solid}` | #0d74ce | 控件实心强调底色 |
 | `floatButton.primaryIcon` | `{color.text.onAccent}` | #ffffff |  |
 
 ### segmented
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `segmented.bg` | `{color.surface.segmentTrack}` | #eaeaf0 | 分段控件轨道 |
+| `segmented.bg` | `{color.surface.segmentTrack}` | #f0f0f3 | 分段控件轨道 |
 | `segmented.radius` | `{radius.control}` | 7px |  |
 | `segmented.padding` | `{space.2}` | 2px |  |
 | `segmented.fontSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 | `segmented.itemPaddingX` | `{space.9}` | 9px |  |
 | `segmented.itemPaddingY` | `{space.2}` | 2px |  |
 | `segmented.itemRadius` | `{radius.chip}` | 5px |  |
-| `segmented.text` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
+| `segmented.text` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
 | `segmented.bgOn` | `{color.surface.segmentSelected}` | #ffffff | 分段控件选中底色 |
-| `segmented.textOn` | `{color.text.primary}` | #1d1d1f |  |
+| `segmented.textOn` | `{color.text.primary}` | #1c2024 |  |
 | `segmented.shadowOn` | `{shadow.segment}` | 0px 1px 2px 0px rgba(0,0,0,0.08) |  |
 | `segmented.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
-| `segmented.bgHover` | `{color.state.hover}` | #f7f7f8 | 行悬停 |
-| `segmented.countText` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
-| `segmented.countTextOn` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
+| `segmented.bgHover` | `{color.state.hover}` | #e8e8ec | 行悬停 |
+| `segmented.countText` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
+| `segmented.countTextOn` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
 | `segmented.itemHeightMd` | `{size.segmentedItem}` | 24px |  |
 | `segmented.heightSm` | `{size.controlSm}` | 24px |  |
 
@@ -1525,34 +1905,34 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `breadcrumb.height` | `{size.controlMd}` | 26px |  |
 | `breadcrumb.radius` | `{radius.controlSm}` | 6px |  |
-| `breadcrumb.bg` | `{color.surface.field}` | #f6f6f7 | 面包屑路径框 |
-| `breadcrumb.bgOnGlass` | `{color.fill.quieter}` | rgba(0,0,0,0.04) | 玻璃上的面包屑 |
+| `breadcrumb.bg` | `{color.surface.field}` | #f0f0f3 | 面包屑路径框 |
+| `breadcrumb.bgOnGlass` | `{color.fill.quieter}` | rgba(0,0,85,0.0235294) | 玻璃上的面包屑 |
 | `breadcrumb.paddingX` | `{space.8}` | 8px |  |
 | `breadcrumb.gap` | `{space.3}` | 3px |  |
-| `breadcrumb.text` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
-| `breadcrumb.current` | `{color.text.primary}` | #1d1d1f |  |
-| `breadcrumb.separator` | `{color.text.placeholder}` | #c7c7cc | 面包屑分隔符 |
+| `breadcrumb.text` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
+| `breadcrumb.current` | `{color.text.primary}` | #1c2024 |  |
+| `breadcrumb.separator` | `{color.text.placeholder}` | #b9bbc6 | 面包屑分隔符 |
 | `breadcrumb.iconSize` | `{size.iconXs}` | 12px |  |
 
 ### fileList
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
 | `fileList.headerHeight` | `{size.listRow}` | 30px |  |
-| `fileList.headerText` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `fileList.headerText` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `fileList.headerSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
-| `fileList.headerBorder` | `{color.border.divider}` | #f2f2f4 | 头部底线、表头底线 |
+| `fileList.headerBorder` | `{color.border.divider}` | #f0f0f3 | 头部底线、表头底线 |
 | `fileList.rowHeight` | `{size.listRow}` | 30px |  |
 | `fileList.rowRadius` | `{radius.controlSm}` | 6px |  |
 | `fileList.rowPaddingX` | `{space.8}` | 8px |  |
 | `fileList.rowGap` | `{space.2}` | 2px |  |
 | `fileList.fontSize` | `{font.size.body}` | 12.5px | tab、按钮、列表 |
-| `fileList.zebra` | `{color.surface.zebra}` | #fafafb | 列表斑马纹 |
-| `fileList.bgSelected` | `{color.state.selectedAccent}` | #dcecff | 当前窗格的选中行及目录焦点 |
-| `fileList.textSelected` | `{color.text.selectedAccent}` | #0a5bc4 | 当前窗格的选中行文字 |
-| `fileList.meta` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `fileList.fileIcon` | `{color.icon.subtle}` | #8e8e93 |  |
-| `fileList.folderIcon` | `{color.icon.folder}` | #5ba7f7 |  |
-| `fileList.folderFill` | `{color.icon.folderFill}` | #d7e9fd |  |
+| `fileList.zebra` | `{color.surface.zebra}` | #f9f9fb | 列表斑马纹 |
+| `fileList.bgSelected` | `{color.state.selectedAccent}` | #c2e5ff | 当前窗格的选中行及目录焦点 |
+| `fileList.textSelected` | `{color.text.selectedAccent}` | #205d9e | 当前窗格的选中行文字 |
+| `fileList.meta` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `fileList.fileIcon` | `{color.icon.subtle}` | #80838d |  |
+| `fileList.folderIcon` | `{color.icon.folder}` | #0090ff |  |
+| `fileList.folderFill` | `{color.icon.folderFill}` | #d5efff |  |
 | `fileList.paneHeaderHeight` | `{size.fileHeader}` | 40px |  |
 | `fileList.headerBg` | `{color.surface.card}` | #ffffff | 内容卡片 / sider / FTP 面板 |
 | `fileList.columnGap` | `{space.16}` | 16px |  |
@@ -1563,23 +1943,23 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `progress.height` | `{size.progress}` | 5px |  |
 | `progress.radius` | `{radius.bar}` | 3px |  |
-| `progress.track` | `{color.border.subtle}` | #f0f0f2 | 卡片内分隔线（sider footer、状态栏、进度轨道） |
-| `progress.fill` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `progress.fillNeutral` | `{color.fill.strong}` | #1d1d1f | 中性进度条填充 |
-| `progress.fillPaused` | `{color.status.paused}` | #c7c7cc | 暂停进度 |
-| `progress.fillDone` | `{color.success.default}` | #30c45a | 在线点、完成进度 |
+| `progress.track` | `{color.border.subtle}` | #e8e8ec | 卡片内分隔线（sider footer、状态栏、进度轨道） |
+| `progress.fill` | `{color.accent.default}` | #0090ff | Radix Blue 第 9 阶，强调色原色 |
+| `progress.fillNeutral` | `{color.fill.strong}` | #1c2024 | 中性进度条填充 |
+| `progress.fillPaused` | `{color.status.paused}` | #8b8d98 | 暂停进度 |
+| `progress.fillDone` | `{color.success.default}` | #30a46c | 在线点、完成进度 |
 | `progress.heightMeter` | `{size.meterHeight}` | 4px |  |
-| `progress.meterFill` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `progress.meterFill` | `{color.accent.default}` | #0090ff | Radix Blue 第 9 阶，强调色原色 |
 | `progress.meterWarnAt` | `{size.meterWarnRatio}` | 0.7 |  |
 | `progress.meterCritAt` | `{size.meterCriticalRatio}` | 0.9 |  |
-| `progress.fillError` | `{color.danger.default}` | #ff3b30 | 失败圆点、失败图标 |
+| `progress.fillError` | `{color.danger.default}` | #e5484d | 失败圆点、失败图标 |
 
 ### tooltip
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `tooltip.bg` | `{color.tooltip.bg}` | rgba(30,30,32,0.92) |  |
+| `tooltip.bg` | `{color.tooltip.bg}` | rgba(28,32,36,0.921569) |  |
 | `tooltip.text` | `{color.tooltip.text}` | #ffffff |  |
-| `tooltip.kbd` | `{color.tooltip.kbd}` | rgba(255,255,255,0.6) |  |
+| `tooltip.kbd` | `{color.tooltip.kbd}` | rgba(255,255,255,0.7) |  |
 | `tooltip.fontSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 | `tooltip.paddingX` | `{space.8}` | 8px |  |
 | `tooltip.paddingY` | `{space.4}` | 4px |  |
@@ -1599,10 +1979,10 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `menu.itemHeight` | `{size.control}` | 28px | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
 | `menu.itemRadius` | `{radius.controlSm}` | 6px | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
 | `menu.itemPaddingX` | `{space.8}` | 8px | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
-| `menu.itemHover` | `{color.state.hover}` | #f7f7f8 | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
-| `menu.itemHoverText` | `{color.text.primary}` | #1d1d1f | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
+| `menu.itemHover` | `{color.state.hover}` | #e8e8ec | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
+| `menu.itemHoverText` | `{color.text.primary}` | #1c2024 | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
 | `menu.fontSize` | `{font.size.body}` | 12.5px | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
-| `menu.separator` | `{color.border.subtle}` | #f0f0f2 | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
+| `menu.separator` | `{color.border.subtle}` | #e8e8ec | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
 
 ### floatPill
 | token | 引用 | Light 值 | 说明 |
@@ -1612,7 +1992,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `floatPill.saturate` | `{glass.float.saturate}` | 1.5 |  |
 | `floatPill.shadow` | `{shadow.float}` | 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 4px 12px 0px rgba(0,0,0,0.08) | 悬浮胶囊 |
 | `floatPill.radius` | `{radius.pill}` | 20px |  |
-| `floatPill.text` | `{color.text.strong}` | #3a3a3f | 次级按钮文字 |
+| `floatPill.text` | `{color.text.strong}` | #1c2024 | 次级按钮文字 |
 | `floatPill.fontSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 | `floatPill.paddingLeft` | `{space.8}` | 8px |  |
 | `floatPill.paddingRight` | `{space.10}` | 10px |  |
@@ -1633,33 +2013,33 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `dragLift.stackBackOpacity` | `{opacity.liftStackBack}` | 0.8 |  |
 | `dragLift.liftDuration` | `{motion.duration.lift}` | 120ms | 拿起 |
 | `dragLift.sourceOpacity` | `{opacity.dragSource}` | 0.4 | 拖走后源行（折叠时） |
-| `dragLift.stackBg` | `{color.surface.liftStack}` | #f9f9fa |  |
+| `dragLift.stackBg` | `{color.surface.liftStack}` | #f9f9fb |  |
 | `dragLift.standardScale` | `{motion.drag.standardScale}` | 1.02 |  |
 | `dragLift.standardRotation` | `{motion.drag.standardRotation}` | -0.6 |  |
 
 ### dropIndicator
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `dropIndicator.placeholderBg` | `{color.fill.placeholder}` | rgba(0,0,0,0.035) | 拖动占位 |
+| `dropIndicator.placeholderBg` | `{color.fill.placeholder}` | rgba(0,0,85,0.0235294) | 拖动占位 |
 | `dropIndicator.placeholderShadow` | `{shadow.placeholder}` | inset 0px 0px 0px 1px rgba(0,0,0,0.05) |  |
-| `dropIndicator.placeholderAccentBg` | `{color.accent.tint06}` | rgba(10,132,255,0.06) | 可落位占位底 |
-| `dropIndicator.placeholderAccentShadow` | `{shadow.placeholderAccent}` | inset 0px 0px 0px 1px rgba(10,132,255,0.28) |  |
-| `dropIndicator.lineColor` | `{color.accent.default}` | #0a84ff | **derived** MyGo ListState.Reorder 插入线 |
+| `dropIndicator.placeholderAccentBg` | `{color.accent.tint06}` | rgba(0,144,255,0.0588235) | 可落位占位底 |
+| `dropIndicator.placeholderAccentShadow` | `{shadow.placeholderAccent}` | inset 0px 0px 0px 1px rgba(0,144,255,0.278431) |  |
+| `dropIndicator.lineColor` | `{color.accent.indicator}` | #0d74ce | **derived** MyGo ListState.Reorder 插入线 |
 | `dropIndicator.lineHeight` | `{size.dropLine}` | 2px | **derived** 同上 |
-| `dropIndicator.zoneBorder` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `dropIndicator.zoneBorder` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
 | `dropIndicator.zoneBorderWidth` | `{size.focusRing}` | 1.5px | 焦点环宽 / 虚线落位框宽 |
-| `dropIndicator.zoneBg` | `{color.accent.tint035}` | rgba(10,132,255,0.035) | 落位区底 |
+| `dropIndicator.zoneBg` | `{color.accent.tint035}` | rgba(0,144,255,0.0352941) | 落位区底 |
 | `dropIndicator.zoneRadius` | `{radius.dropZone}` | 8px |  |
-| `dropIndicator.hintBg` | `{color.accent.subtle}` | #eaf3fe | 浅蓝底（上传、运行中、提示） |
-| `dropIndicator.hintText` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
-| `dropIndicator.flashBg` | `{color.accent.tint10}` | rgba(10,132,255,0.1) | 新输出徽章 / 闪光 |
-| `dropIndicator.flashShadow` | `{shadow.flash}` | inset 0px 0px 0px 1px rgba(10,132,255,0.18) | 落位闪光内描边 |
+| `dropIndicator.hintBg` | `{color.accent.subtle}` | #e6f4fe | 浅蓝底（上传、运行中、提示） |
+| `dropIndicator.hintText` | `{color.text.accentStrong}` | #2870bd | 高亮强调文字 |
+| `dropIndicator.flashBg` | `{color.accent.tint10}` | rgba(0,144,255,0.101961) | 新输出徽章 / 闪光 |
+| `dropIndicator.flashShadow` | `{shadow.flash}` | inset 0px 0px 0px 1px rgba(0,144,255,0.180392) | 落位闪光内描边 |
 | `dropIndicator.flashDuration` | `{motion.duration.flash}` | 600ms | 落位闪光 |
 | `dropIndicator.flashEasing` | `{motion.easing.out}` | cubic-bezier(0,0,0.58,1) |  |
 | `dropIndicator.autoScrollZone` | `{motion.drag.autoScrollZone}` | 48px |  |
 | `dropIndicator.autoScrollMax` | `{motion.drag.autoScrollMax}` | 900 | px/s，t² 曲线 |
-| `dropIndicator.autoScrollTint` | `{color.accent.tint13}` | rgba(10,132,255,0.13) | 自动滚动区渐变 |
-| `dropIndicator.autoScrollEdge` | `{color.accent.tint50}` | rgba(10,132,255,0.5) | 自动滚动区边线 |
+| `dropIndicator.autoScrollTint` | `{color.accent.tint13}` | rgba(0,144,255,0.129412) | 自动滚动区渐变 |
+| `dropIndicator.autoScrollEdge` | `{color.accent.tint50}` | rgba(0,144,255,0.501961) | 自动滚动区边线 |
 
 ### dragGhost
 | token | 引用 | Light 值 | 说明 |
@@ -1671,7 +2051,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `dragGhost.paddingRight` | `{space.12}` | 12px |  |
 | `dragGhost.paddingY` | `{space.7}` | 7px |  |
 | `dragGhost.fontSize` | `{font.size.body}` | 12.5px | tab、按钮、列表 |
-| `dragGhost.countBg` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `dragGhost.countBg` | `{color.accent.solid}` | #0d74ce | 控件实心强调底色 |
 | `dragGhost.countText` | `{color.text.onAccent}` | #ffffff |  |
 | `dragGhost.countSize` | `{font.size.caption2}` | 10.5px | ⌘N 芯片、计数胶囊 |
 | `dragGhost.width` | `{size.dragPreviewWidth}` | 220px |  |
@@ -1679,7 +2059,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `dragGhost.headerHeight` | `{size.control}` | 28px |  |
 | `dragGhost.lineHeight` | `{size.previewLineHeight}` | 6px |  |
 | `dragGhost.lineRadius` | `{radius.bar}` | 3px |  |
-| `dragGhost.lineColor` | `{color.fill.skeleton}` | #ececef |  |
+| `dragGhost.lineColor` | `{color.fill.skeleton}` | #e8e8ec |  |
 | `dragGhost.lineLong` | `{size.previewLineLong}` | 0.78 |  |
 | `dragGhost.lineMedium` | `{size.previewLineMedium}` | 0.6 |  |
 | `dragGhost.lineShort` | `{size.previewLineShort}` | 0.45 |  |
@@ -1732,13 +2112,13 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `desktop.instantDuration` | `{motion.duration.instantNonzero}` | 1e-06ms | 1 ns: MyGo zero Animation selects a default spring |
 | `desktop.zoomSpring` | `{motion.spring.zoom}` | duration 240ms · bounce 0 |  |
 | `desktop.motionEasing` | `{motion.easing.pane}` | cubic-bezier(0.2,0.8,0.2,1) |  |
-| `desktop.dividerHandleColor` | `{color.status.dividerHandle}` | #c7c7cc |  |
+| `desktop.dividerHandleColor` | `{color.status.dividerHandle}` | #b9bbc6 |  |
 | `desktop.dividerHandleRadius` | `{size.focusRing}` | 1.5px | 焦点环宽 / 虚线落位框宽 |
 | `desktop.trafficLightX` | `{space.12}` | 12px |  |
 | `desktop.siderKeyboardStep` | `{space.10}` | 10px |  |
-| `desktop.railHover` | `{color.state.railHover}` | rgba(0,0,0,0.045) |  |
-| `desktop.railPressed` | `{color.state.railPressed}` | rgba(0,0,0,0.12) |  |
-| `desktop.danger` | `{color.status.danger}` | #dc2626 |  |
+| `desktop.railHover` | `{color.state.railHover}` | rgba(0,0,51,0.0588235) |  |
+| `desktop.railPressed` | `{color.state.railPressed}` | rgba(0,9,50,0.121569) |  |
+| `desktop.danger` | `{color.status.danger}` | #ce2c31 |  |
 
 ### scrollbar
 | token | 引用 | Light 值 | 说明 |
@@ -1751,7 +2131,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `scrollbar.thumbInset` | `{space.3}` | 3px |  |
 | `scrollbar.endInset` | `{space.2}` | 2px |  |
 | `scrollbar.revealZone` | `{size.scrollbarRevealZone}` | 24px |  |
-| `scrollbar.color` | `{color.status.scrollbar}` | rgba(0,0,0,0.32) |  |
+| `scrollbar.color` | `{color.status.scrollbar}` | rgba(28,32,36,0.321569) |  |
 | `scrollbar.gestureGap` | `{motion.duration.scrollGesture}` | 300ms | 同一滚动手势相邻事件的最大间隔 |
 
 ### dialog
@@ -1778,10 +2158,10 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `stats.sectionGap` | `{size.statsSectionGap}` | 18px |  |
 | `stats.netChartHeight` | `{size.statsNetChartHeight}` | 20px | 网络上下行迷你趋势 |
 | `stats.valueLarge` | `{size.statsValueLarge}` | 28px | CPU 主数字 |
-| `stats.processBar` | `{color.accent.tint10}` | rgba(10,132,255,0.1) | 新输出徽章 / 闪光 |
+| `stats.processBar` | `{color.accent.tint10}` | rgba(0,144,255,0.101961) | 新输出徽章 / 闪光 |
 | `stats.processRadius` | `{radius.controlSm}` | 6px |  |
-| `stats.skeleton` | `{color.border.subtle}` | #f0f0f2 | 卡片内分隔线（sider footer、状态栏、进度轨道） |
-| `stats.shimmer` | `{color.fill.shimmer}` | #fafafb | 骨架占位流光高光 |
+| `stats.skeleton` | `{color.border.subtle}` | #e8e8ec | 卡片内分隔线（sider footer、状态栏、进度轨道） |
+| `stats.shimmer` | `{color.fill.shimmer}` | #f9f9fb | 骨架占位流光高光 |
 | `stats.shimmerPeriod` | `{motion.duration.shimmer}` | 1400ms | 骨架占位流光一周 |
 | `stats.skeletonLine` | `{size.statsSkeletonLine}` | 10px | 进程 Top 骨架条 |
 | `stats.beatDuration` | `{motion.duration.liveBeat}` | 900ms | 实时状态点每次采样的跳动 |
@@ -1803,19 +2183,19 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `protocolIcon.size` | `{size.osLogo}` | 26px |  |
 | `protocolIcon.radius` | `{radius.control}` | 7px |  |
 | `protocolIcon.glyph` | `{size.osGlyph}` | 15px |  |
-| `protocolIcon.sftpBg` | `{color.protocol.sftpBg}` | #eaf3fe | SFTP 图标块底 |
-| `protocolIcon.sftpGlyph` | `{color.protocol.sftpGlyph}` | #0a84ff | SFTP 字形 |
-| `protocolIcon.ftpBg` | `{color.protocol.ftpBg}` | #f2f2f4 | FTP 图标块底 |
-| `protocolIcon.ftpGlyph` | `{color.protocol.ftpGlyph}` | #8e8e93 | FTP 字形 |
+| `protocolIcon.sftpBg` | `{color.protocol.sftpBg}` | #e6f4fe | SFTP 图标块底 |
+| `protocolIcon.sftpGlyph` | `{color.protocol.sftpGlyph}` | #0d74ce | SFTP 字形 |
+| `protocolIcon.ftpBg` | `{color.protocol.ftpBg}` | #f0f0f3 | FTP 图标块底 |
+| `protocolIcon.ftpGlyph` | `{color.protocol.ftpGlyph}` | #60646c | FTP 字形 |
 
 ### connectionIndicator
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `connectionIndicator.offline` | `{color.status.offline}` | #cfcfd4 | 离线点 |
-| `connectionIndicator.connected` | `{color.success.default}` | #30c45a | 在线点、完成进度 |
-| `connectionIndicator.connectedHalo` | `{color.success.halo}` | rgba(48,196,90,0.14) | 在线点 3px 光圈 |
-| `connectionIndicator.connecting` | `{color.warning.default}` | #f5a623 | 连接中 |
-| `connectionIndicator.connectingHalo` | `{color.warning.halo}` | rgba(245,166,35,0.18) |  |
+| `connectionIndicator.offline` | `{color.status.offline}` | #8b8d98 | 离线点 |
+| `connectionIndicator.connected` | `{color.success.default}` | #30a46c | 在线点、完成进度 |
+| `connectionIndicator.connectedHalo` | `{color.success.halo}` | rgba(0,168,56,0.160784) | 在线点 3px 光圈 |
+| `connectionIndicator.connecting` | `{color.warning.default}` | #ab6400 | 连接中 |
+| `connectionIndicator.connectingHalo` | `{color.warning.halo}` | rgba(255,222,0,0.239216) |  |
 | `connectionIndicator.halo` | `{size.dotHalo}` | 3px |  |
 | `connectionIndicator.stageDuration` | `{motion.duration.connectionStage}` | 300ms | SSH 演示连接每个阶段的停留时间 |
 
@@ -1824,28 +2204,28 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `paneToggle.size` | `{size.controlMd}` | 26px |  |
 | `paneToggle.radius` | `{radius.controlSm}` | 6px |  |
-| `paneToggle.icon` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
-| `paneToggle.bgHover` | `{color.state.hover}` | #f7f7f8 | 行悬停 |
-| `paneToggle.bgOn` | `{color.state.pressed}` | #e6e6e9 | 按下（设计稿未画） |
-| `paneToggle.iconOn` | `{color.text.primary}` | #1d1d1f |  |
+| `paneToggle.icon` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
+| `paneToggle.bgHover` | `{color.state.hover}` | #e8e8ec | 行悬停 |
+| `paneToggle.bgOn` | `{color.state.pressed}` | #e0e1e6 | 按下（设计稿未画） |
+| `paneToggle.iconOn` | `{color.text.primary}` | #1c2024 |  |
 | `paneToggle.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 
 ### filePaneFocus
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `filePaneFocus.labelBgActive` | `{color.accent.subtle}` | #eaf3fe | 浅蓝底（上传、运行中、提示） |
-| `filePaneFocus.labelTextActive` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
+| `filePaneFocus.labelBgActive` | `{color.accent.subtle}` | #e6f4fe | 浅蓝底（上传、运行中、提示） |
+| `filePaneFocus.labelTextActive` | `{color.text.accentStrong}` | #2870bd | 高亮强调文字 |
 | `filePaneFocus.labelWeightActive` | `{font.weight.semibold}` | 600 |  |
-| `filePaneFocus.labelTextInactive` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
+| `filePaneFocus.labelTextInactive` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
 | `filePaneFocus.labelWeightInactive` | `{font.weight.medium}` | 500 |  |
 | `filePaneFocus.labelPaddingX` | `{space.8}` | 8px |  |
 | `filePaneFocus.labelRadius` | `{radius.controlSm}` | 6px |  |
-| `filePaneFocus.selBgActive` | `{color.state.selectedAccent}` | #dcecff | 当前窗格的选中行及目录焦点 |
-| `filePaneFocus.selTextActive` | `{color.text.selectedAccent}` | #0a5bc4 | 当前窗格的选中行文字 |
-| `filePaneFocus.selBgInactive` | `{color.state.rowSelected}` | #e7e7ec | 非焦点窗格的选中行 |
-| `filePaneFocus.selTextInactive` | `{color.text.primary}` | #1d1d1f |  |
+| `filePaneFocus.selBgActive` | `{color.state.selectedAccent}` | #c2e5ff | 当前窗格的选中行及目录焦点 |
+| `filePaneFocus.selTextActive` | `{color.text.selectedAccent}` | #205d9e | 当前窗格的选中行文字 |
+| `filePaneFocus.selBgInactive` | `{color.state.rowSelected}` | #e0e1e6 | 非焦点窗格的选中行 |
+| `filePaneFocus.selTextInactive` | `{color.text.primary}` | #1c2024 |  |
 | `filePaneFocus.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
-| `filePaneFocus.borderFocused` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `filePaneFocus.borderFocused` | `{color.focus.ring}` | #0d74ce | 键盘和窗格焦点描边 |
 | `filePaneFocus.borderWidthFocused` | `{size.focusRing}` | 1.5px | 焦点环宽 / 虚线落位框宽 |
 
 ### FTPSplit
@@ -1860,27 +2240,27 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `FTPSplit.defaultRatio` | `{opacity.splitDefaultRatio}` | 0.5 |  |
 | `FTPSplit.gripW` | `{space.4}` | 4px |  |
 | `FTPSplit.gripH` | `{size.splitGripHeight}` | 32px |  |
-| `FTPSplit.grip` | `{color.text.placeholder}` | #c7c7cc | 面包屑分隔符 |
-| `FTPSplit.gripActive` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `FTPSplit.grip` | `{color.text.placeholder}` | #b9bbc6 | 面包屑分隔符 |
+| `FTPSplit.gripActive` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
 
 ### transferCapsule
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
 | `transferCapsule.height` | `{size.controlXs}` | 22px |  |
 | `transferCapsule.radius` | `{radius.pill}` | 20px |  |
-| `transferCapsule.bg` | `{color.fill.quiet}` | rgba(0,0,0,0.05) | ⌘N 芯片、玻璃上徽章 |
+| `transferCapsule.bg` | `{color.fill.quiet}` | rgba(0,0,51,0.0588235) | ⌘N 芯片、玻璃上徽章 |
 | `transferCapsule.bgHover` | `{color.fill.quietHover}` | rgba(0,0,0,0.08) | 传输胶囊悬停 |
-| `transferCapsule.bgOpen` | `{color.accent.subtle}` | #eaf3fe | 浅蓝底（上传、运行中、提示） |
-| `transferCapsule.textOpen` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
-| `transferCapsule.text` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
-| `transferCapsule.arrow` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `transferCapsule.bgOpen` | `{color.accent.subtle}` | #e6f4fe | 浅蓝底（上传、运行中、提示） |
+| `transferCapsule.textOpen` | `{color.text.accentStrong}` | #2870bd | 高亮强调文字 |
+| `transferCapsule.text` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
+| `transferCapsule.arrow` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
 | `transferCapsule.barWidth` | `{size.capsuleBarWidth}` | 32px |  |
 | `transferCapsule.barHeight` | `{size.capsuleBarHeight}` | 3px |  |
-| `transferCapsule.barTrack` | `{color.accent.tint15}` | rgba(10,132,255,0.15) | 进度条轨道（自动展开） |
-| `transferCapsule.barFill` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `transferCapsule.doneArrow` | `{color.success.default}` | #30c45a | 在线点、完成进度 |
-| `transferCapsule.doneFill` | `{color.success.default}` | #30c45a | 在线点、完成进度 |
-| `transferCapsule.error` | `{color.danger.text}` | #d70015 | 失败文字 |
+| `transferCapsule.barTrack` | `{color.accent.tint15}` | rgba(0,144,255,0.14902) | 进度条轨道（自动展开） |
+| `transferCapsule.barFill` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
+| `transferCapsule.doneArrow` | `{color.success.default}` | #30a46c | 在线点、完成进度 |
+| `transferCapsule.doneFill` | `{color.success.default}` | #30a46c | 在线点、完成进度 |
+| `transferCapsule.error` | `{color.danger.text}` | #ce2c31 | 失败文字 |
 | `transferCapsule.enter` | `{motion.spring.smooth}` | duration 300ms · bounce 0 | 取消 / 平滑（ui.Smooth） |
 | `transferCapsule.exit` | `{motion.duration.exit}` | 120ms | 浮层退出、胶囊淡出 |
 | `transferCapsule.enterScale` | `{opacity.capsuleEnterScale}` | 0.9 |  |
@@ -1931,28 +2311,28 @@ siderItem.nameColor             ← component，只能引用 semantic
 ### transferRow
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `transferRow.upBg` | `{color.accent.subtle}` | #eaf3fe | 浅蓝底（上传、运行中、提示） |
-| `transferRow.upIcon` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `transferRow.downBg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `transferRow.downIcon` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
-| `transferRow.doneBg` | `{color.success.subtle}` | #ebf8ef |  |
-| `transferRow.doneIcon` | `{color.success.text}` | #1f8a3f |  |
-| `transferRow.errBg` | `{color.danger.subtle}` | #fdecec | 失败图标底、失败徽章底 |
-| `transferRow.errIcon` | `{color.danger.text}` | #d70015 | 失败文字 |
-| `transferRow.speedText` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
-| `transferRow.errorText` | `{color.danger.text}` | #d70015 | 失败文字 |
-| `transferRow.runBg` | `{color.accent.subtle}` | #eaf3fe | 浅蓝底（上传、运行中、提示） |
-| `transferRow.runText` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
-| `transferRow.runDot` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `transferRow.pausedBg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `transferRow.pausedText` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
-| `transferRow.pausedDot` | `{color.status.paused}` | #c7c7cc | 暂停进度 |
-| `transferRow.doneBadgeBg` | `{color.success.subtle}` | #ebf8ef |  |
-| `transferRow.doneBadgeText` | `{color.success.text}` | #1f8a3f |  |
-| `transferRow.doneDot` | `{color.success.default}` | #30c45a | 在线点、完成进度 |
-| `transferRow.errBadgeBg` | `{color.danger.subtle}` | #fdecec | 失败图标底、失败徽章底 |
-| `transferRow.errBadgeText` | `{color.danger.text}` | #d70015 | 失败文字 |
-| `transferRow.errDot` | `{color.danger.default}` | #ff3b30 | 失败圆点、失败图标 |
+| `transferRow.upBg` | `{color.accent.subtle}` | #e6f4fe | 浅蓝底（上传、运行中、提示） |
+| `transferRow.upIcon` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
+| `transferRow.downBg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `transferRow.downIcon` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
+| `transferRow.doneBg` | `{color.success.subtle}` | #e6f6eb |  |
+| `transferRow.doneIcon` | `{color.success.text}` | #2f7c57 |  |
+| `transferRow.errBg` | `{color.danger.subtle}` | #feebec | 失败图标底、失败徽章底 |
+| `transferRow.errIcon` | `{color.danger.text}` | #ce2c31 | 失败文字 |
+| `transferRow.speedText` | `{color.text.accent}` | #0d74ce | 蓝色文字（徽章、提示、高亮分组） |
+| `transferRow.errorText` | `{color.danger.text}` | #ce2c31 | 失败文字 |
+| `transferRow.runBg` | `{color.accent.subtle}` | #e6f4fe | 浅蓝底（上传、运行中、提示） |
+| `transferRow.runText` | `{color.text.accentStrong}` | #2870bd | 高亮强调文字 |
+| `transferRow.runDot` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
+| `transferRow.pausedBg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `transferRow.pausedText` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
+| `transferRow.pausedDot` | `{color.status.paused}` | #8b8d98 | 暂停进度 |
+| `transferRow.doneBadgeBg` | `{color.success.subtle}` | #e6f6eb |  |
+| `transferRow.doneBadgeText` | `{color.success.text}` | #2f7c57 |  |
+| `transferRow.doneDot` | `{color.success.default}` | #30a46c | 在线点、完成进度 |
+| `transferRow.errBadgeBg` | `{color.danger.subtle}` | #feebec | 失败图标底、失败徽章底 |
+| `transferRow.errBadgeText` | `{color.danger.text}` | #ce2c31 | 失败文字 |
+| `transferRow.errDot` | `{color.danger.default}` | #e5484d | 失败圆点、失败图标 |
 | `transferRow.progressWidth` | `{size.transferProgressWidth}` | 180px | **derived** FTP v3 停靠传输进度列宽 |
 | `transferRow.speedWidth` | `{size.transferSpeedWidth}` | 120px | **derived** FTP v3 停靠传输速度列宽 |
 | `transferRow.statusWidth` | `{size.transferStatusWidth}` | 80px | **derived** FTP v3 停靠传输状态列固定宽度 |
@@ -1993,29 +2373,29 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `input.height` | `{size.control}` | 28px |  |
 | `input.paddingX` | `{space.9}` | 9px |  |
 | `input.radius` | `{radius.control}` | 7px |  |
-| `input.bg` | `{color.surface.sunken}` | #f4f4f5 | 搜索框、输入框和下拉框底色 |
-| `input.text` | `{color.text.primary}` | #1d1d1f |  |
+| `input.bg` | `{color.surface.input}` | #f9f9fb | 表单输入与选择控件底色 |
+| `input.text` | `{color.text.primary}` | #1c2024 |  |
 | `input.fontSize` | `{font.size.body}` | 12.5px | tab、按钮、列表 |
-| `input.border` | `{color.border.field}` | rgba(0,0,0,0.04) | 输入框和下拉框描边 |
-| `input.borderHover` | `{color.border.fieldHover}` | rgba(0,0,0,0.12) | 输入框和下拉框悬停描边 |
-| `input.borderFocus` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `input.border` | `{color.border.field}` | #cdced6 | 输入框和下拉框描边 |
+| `input.borderHover` | `{color.border.fieldHover}` | #b9bbc6 | 输入框和下拉框悬停描边 |
+| `input.borderFocus` | `{color.focus.ring}` | #0d74ce | 键盘和窗格焦点描边 |
 | `input.borderWidth` | `{size.divider}` | 1px |  |
 | `input.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 | `input.gap` | `{space.7}` | 7px |  |
-| `input.focusShadow` | `{shadow.inputFocus}` | inset 0px 0px 0px 1.5px #0a84ff, 0px 0px 0px 3px rgba(10,132,255,0.16) | 输入框焦点：内环与外光晕 |
-| `input.errorShadow` | `{shadow.inputError}` | inset 0px 0px 0px 1.5px #ff3b30, 0px 0px 0px 3px rgba(255,59,48,0.14) | 输入框错误：优先于焦点 |
-| `input.placeholder` | `{color.text.placeholder}` | #c7c7cc | 面包屑分隔符 |
-| `input.icon` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `input.focusShadow` | `{shadow.inputFocus}` | inset 0px 0px 0px 1px #0d74ce, 0px 0px 0px 2px rgba(0,144,255,0.0784314) | 输入框焦点：内环与外光晕 |
+| `input.errorShadow` | `{shadow.inputError}` | inset 0px 0px 0px 1.5px #ce2c31, 0px 0px 0px 3px rgba(255,0,8,0.141176) | 输入框错误：优先于焦点 |
+| `input.placeholder` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `input.icon` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 | `input.monoFont` | `{font.family.mono}` | JetBrains Mono, Menlo, monospace |  |
 | `input.monoSize` | `{size.inputMonoSize}` | 12px |  |
 | `input.monoTracking` | `{font.tracking.inputMono}` | -0.1px |  |
-| `input.disabledBg` | `{color.surface.field}` | #f6f6f7 | 面包屑路径框 |
-| `input.disabledText` | `{color.text.disabled}` | #aeaeb2 | 非焦点窗格主机 |
-| `input.disabledBorder` | `{color.border.subtle}` | #f0f0f2 | 卡片内分隔线（sider footer、状态栏、进度轨道） |
-| `input.caret` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `input.disabledBg` | `{color.surface.field}` | #f0f0f3 | 面包屑路径框 |
+| `input.disabledText` | `{color.text.disabled}` | #8b8d98 | 非焦点窗格主机 |
+| `input.disabledBorder` | `{color.border.subtle}` | #e8e8ec | 卡片内分隔线（sider footer、状态栏、进度轨道） |
+| `input.caret` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
 | `input.chipHeight` | `{size.controlXs}` | 22px |  |
 | `input.chipRadius` | `{radius.chip}` | 5px |  |
-| `input.chipBg` | `{color.surface.controlStrong}` | #ececef | sider 行内「更多」按钮 |
+| `input.chipBg` | `{color.surface.controlStrong}` | #e8e8ec | sider 行内「更多」按钮 |
 | `input.chipFontSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 | `input.selectWidth` | `{size.transferProgressWidth}` | 180px |  |
 | `input.portWidth` | `{size.formLabel}` | 72px |  |
@@ -2049,9 +2429,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `modal.titleSize` | `{font.size.title}` | 15px | 大标题（sider-drag 版 sider 标题） |
 | `modal.titleWeight` | `{font.weight.semibold}` | 600 |  |
 | `modal.subtitleSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
-| `modal.subtitle` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `modal.subtitle` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `modal.bodyPaddingX` | `{space.24}` | 24px |  |
-| `modal.divider` | `{color.border.divider}` | #f2f2f4 | 头部底线、表头底线 |
+| `modal.divider` | `{color.border.divider}` | #f0f0f3 | 头部底线、表头底线 |
 | `modal.footerPaddingTop` | `{space.14}` | 14px |  |
 | `modal.footerPaddingRight` | `{space.16}` | 16px |  |
 | `modal.footerPaddingBottom` | `{space.16}` | 16px |  |
@@ -2075,14 +2455,14 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `formRow.labelWidth` | `{size.formLabel}` | 72px |  |
 | `formRow.labelGap` | `{space.12}` | 12px |  |
 | `formRow.rowGap` | `{space.12}` | 12px |  |
-| `formRow.label` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
+| `formRow.label` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
 | `formRow.labelSize` | `{font.size.body}` | 12.5px | tab、按钮、列表 |
 | `formRow.labelHeight` | `{size.control}` | 28px |  |
-| `formRow.error` | `{color.danger.text}` | #d70015 | 失败文字 |
+| `formRow.error` | `{color.danger.text}` | #ce2c31 | 失败文字 |
 | `formRow.errorSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 | `formRow.errorIcon` | `{size.formErrorIcon}` | 12px |  |
 | `formRow.errorGap` | `{space.5}` | 5px |  |
-| `formRow.description` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `formRow.description` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 | `formRow.descriptionSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 | `formRow.descGap` | `{space.4}` | 4px |  |
 
@@ -2093,12 +2473,12 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `testResult.fontSize` | `{font.size.small}` | 12px | sider footer、主机副信息 |
 | `testResult.icon` | `{size.iconSm}` | 14px |  |
 | `testResult.spinnerSize` | `{size.testSpinner}` | 13px |  |
-| `testResult.testing` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `testResult.success` | `{color.success.text}` | #1f8a3f |  |
-| `testResult.successIcon` | `{color.success.default}` | #30c45a | 在线点、完成进度 |
-| `testResult.fail` | `{color.danger.text}` | #d70015 | 失败文字 |
-| `testResult.failIcon` | `{color.danger.default}` | #ff3b30 | 失败圆点、失败图标 |
-| `testResult.info` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `testResult.testing` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `testResult.success` | `{color.success.text}` | #2f7c57 |  |
+| `testResult.successIcon` | `{color.success.default}` | #30a46c | 在线点、完成进度 |
+| `testResult.fail` | `{color.danger.text}` | #ce2c31 | 失败文字 |
+| `testResult.failIcon` | `{color.danger.default}` | #e5484d | 失败圆点、失败图标 |
+| `testResult.info` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 | `testResult.infoSize` | `{size.formErrorIcon}` | 12px |  |
 | `testResult.crossfade` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 
@@ -2108,11 +2488,11 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `collapse.headerHeight` | `{size.titlebar}` | 44px |  |
 | `collapse.chevron` | `{size.collapseChevron}` | 12px |  |
 | `collapse.chevronStroke` | `{size.collapseChevronStroke}` | 2.25px |  |
-| `collapse.chevronColor` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `collapse.title` | `{color.text.primary}` | #1d1d1f |  |
+| `collapse.chevronColor` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `collapse.title` | `{color.text.primary}` | #1c2024 |  |
 | `collapse.titleSize` | `{font.size.bodyLg}` | 13px | 主机名、标题 |
 | `collapse.titleWeight` | `{font.weight.semibold}` | 600 |  |
-| `collapse.summary` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `collapse.summary` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 | `collapse.summarySize` | `{font.size.small}` | 12px | sider footer、主机副信息 |
 | `collapse.duration` | `{motion.duration.collapse}` | 180ms | 分组拖动时全部收起 |
 | `collapse.chevronRotate` | `{size.collapseChevronRotate}` | 90px |  |
@@ -2125,9 +2505,10 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `switch.h` | `{size.switchHeight}` | 19px |  |
 | `switch.knobSize` | `{size.switchKnob}` | 15px |  |
 | `switch.inset` | `{space.2}` | 2px |  |
-| `switch.off` | `{color.border.keycap}` | #e3e3e6 | kbd 描边 |
-| `switch.on` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `switch.knob` | `{color.text.onAccent}` | #ffffff |  |
+| `switch.off` | `{color.border.keycap}` | #cdced6 | kbd 描边 |
+| `switch.on` | `{color.accent.solid}` | #0d74ce | 控件实心强调底色 |
+| `switch.knob` | `{color.switch.knobOff}` | #1c2024 |  |
+| `switch.knobOn` | `{color.text.onAccent}` | #ffffff |  |
 | `switch.knobShadow` | `{shadow.switchKnob}` | 0px 1px 2px 0px rgba(0,0,0,0.2) | 开关滑块 |
 | `switch.animation` | `{motion.spring.smooth}` | duration 300ms · bounce 0 | 取消 / 平滑（ui.Smooth） |
 
@@ -2137,9 +2518,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `settings.navWidth` | `{size.sider}` | 236px |  |
 | `settings.navItemHeight` | `{size.modalIconTile}` | 32px |  |
 | `settings.navItemRadius` | `{radius.control}` | 7px |  |
-| `settings.navItemOn` | `{color.accent.subtle}` | #eaf3fe | 浅蓝底（上传、运行中、提示） |
-| `settings.navTextOn` | `{color.text.accentStrong}` | #0a5bc4 | 高亮强调文字 |
-| `settings.navIconOn` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `settings.navItemOn` | `{color.accent.subtle}` | #e6f4fe | 浅蓝底（上传、运行中、提示） |
+| `settings.navTextOn` | `{color.text.accentStrong}` | #2870bd | 高亮强调文字 |
+| `settings.navIconOn` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
 | `settings.navIconTile` | `{size.controlXs}` | 22px |  |
 | `settings.headerPaddingTop` | `{space.16}` | 16px |  |
 | `settings.headerPaddingRight` | `{space.14}` | 14px |  |
@@ -2148,29 +2529,29 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `settings.titleSize` | `{font.size.title}` | 15px | 大标题（sider-drag 版 sider 标题） |
 | `settings.titleWeight` | `{font.weight.semibold}` | 600 |  |
 | `settings.subtitleSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
-| `settings.subtitle` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `settings.subtitle` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `settings.close` | `{size.control}` | 28px |  |
 | `settings.contentMax` | `{size.settingsContent}` | 720px |  |
 | `settings.contentPaddingY` | `{space.20}` | 20px |  |
 | `settings.contentPaddingX` | `{size.settingsHeaderPaddingX}` | 32px |  |
 | `settings.groupTitleSize` | `{font.size.small}` | 12px | sider footer、主机副信息 |
 | `settings.groupTitleWeight` | `{font.weight.semibold}` | 600 |  |
-| `settings.groupTitle` | `{color.text.muted}` | #6e6e73 | 未选中 tab、rail 图标、按钮图标 |
+| `settings.groupTitle` | `{color.text.muted}` | #60646c | 未选中 tab、rail 图标、按钮图标 |
 | `settings.groupTitleGap` | `{space.8}` | 8px |  |
 | `settings.groupGap` | `{space.22}` | 22px |  |
-| `settings.groupBg` | `{color.surface.settingsGroup}` | #fafafb | 设置分组底色 |
+| `settings.groupBg` | `{color.surface.settingsGroup}` | #f9f9fb | 设置分组底色 |
 | `settings.groupRadius` | `{radius.card}` | 10px |  |
-| `settings.groupBorder` | `{color.border.raised}` | rgba(0,0,0,0.08) | 浮起层 0.5px 描边 |
+| `settings.groupBorder` | `{color.border.raised}` | rgba(0,0,47,0.14902) | 浮起层 0.5px 描边 |
 | `settings.groupBorderWidth` | `{size.hairline}` | 0.5px | 0.5px 描边 |
 | `settings.rowMinHeight` | `{size.settingsRowHeight}` | 48px |  |
 | `settings.rowPaddingY` | `{space.9}` | 9px |  |
 | `settings.rowPaddingX` | `{space.14}` | 14px |  |
-| `settings.rowDivider` | `{color.border.subtle}` | #f0f0f2 | 卡片内分隔线（sider footer、状态栏、进度轨道） |
+| `settings.rowDivider` | `{color.border.settingsRow}` | #e8e8ec | 设置分组内分隔线 |
 | `settings.rowDividerInset` | `{space.14}` | 14px |  |
 | `settings.rowLabelSize` | `{font.size.bodyLg}` | 13px | 主机名、标题 |
-| `settings.rowLabel` | `{color.text.primary}` | #1d1d1f |  |
+| `settings.rowLabel` | `{color.text.primary}` | #1c2024 |  |
 | `settings.rowDescSize` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
-| `settings.rowDesc` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `settings.rowDesc` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `settings.fadeHeight` | `{size.settingsFadeHeight}` | 40px |  |
 | `settings.enterY` | `{space.8}` | 8px |  |
 | `settings.exitY` | `{space.4}` | 4px |  |
@@ -2189,9 +2570,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `schemeCard.radius` | `{radius.lift}` | 9px |  |
 | `schemeCard.padding` | `{space.5}` | 5px |  |
-| `schemeCard.border` | `{color.surface.controlStrong}` | #ececef | sider 行内「更多」按钮 |
+| `schemeCard.border` | `{color.surface.controlStrong}` | #e8e8ec | sider 行内「更多」按钮 |
 | `schemeCard.borderWidth` | `{size.divider}` | 1px |  |
-| `schemeCard.selected` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `schemeCard.selected` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
 | `schemeCard.selectedWidth` | `{size.progressThin}` | 2px |  |
 | `schemeCard.previewHeight` | `{size.schemePreviewHeight}` | 66px |  |
 | `schemeCard.previewRadius` | `{radius.controlSm}` | 6px |  |
@@ -2204,8 +2585,8 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `schemeCard.nameWeight` | `{font.weight.medium}` | 500 |  |
 | `schemeCard.badgeSize` | `{font.size.caption2}` | 10.5px | ⌘N 芯片、计数胶囊 |
 | `schemeCard.badgeWeight` | `{font.weight.semibold}` | 600 |  |
-| `schemeCard.badgeBg` | `{color.accent.subtle}` | #eaf3fe | 浅蓝底（上传、运行中、提示） |
-| `schemeCard.badgeText` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
+| `schemeCard.badgeBg` | `{color.accent.subtle}` | #e6f4fe | 浅蓝底（上传、运行中、提示） |
+| `schemeCard.badgeText` | `{color.text.accentStrong}` | #2870bd | 高亮强调文字 |
 | `schemeCard.badgeIcon` | `{size.schemeBadgeIcon}` | 10px |  |
 
 ### themeCard
@@ -2213,11 +2594,11 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `themeCard.aspect` | `{size.themeAspect}` | 1.6 |  |
 | `themeCard.radius` | `{radius.lift}` | 9px |  |
-| `themeCard.border` | `{color.surface.controlStrong}` | #ececef | sider 行内「更多」按钮 |
+| `themeCard.border` | `{color.surface.controlStrong}` | #e8e8ec | sider 行内「更多」按钮 |
 | `themeCard.borderWidth` | `{size.divider}` | 1px |  |
-| `themeCard.selected` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `themeCard.selected` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
 | `themeCard.selectedWidth` | `{size.progressThin}` | 2px |  |
-| `themeCard.selectedShadow` | `{shadow.themeSelected}` | 0px 0px 0px 3px rgba(10,132,255,0.16) | 外观主题卡片选中光晕 |
+| `themeCard.selectedShadow` | `{shadow.themeSelected}` | 0px 0px 0px 3px rgba(0,144,255,0.160784) | 外观主题卡片选中光晕 |
 | `themeCard.radio` | `{size.themeRadio}` | 14px |  |
 | `themeCard.radioRing` | `{size.themeRadioRing}` | 4.5px |  |
 
@@ -2235,8 +2616,8 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `shortcutField.width` | `{size.settingsShortcut}` | 176px |  |
 | `shortcutField.keyGap` | `{space.4}` | 4px |  |
-| `shortcutField.keyText` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `shortcutField.prompt` | `{color.text.accent}` | #0a6fd6 | 蓝色文字（徽章、提示、高亮分组） |
+| `shortcutField.keyText` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `shortcutField.prompt` | `{color.text.accent}` | #0d74ce | 蓝色文字（徽章、提示、高亮分组） |
 | `shortcutField.controlGap` | `{space.8}` | 8px |  |
 
 ### helpTip
@@ -2244,8 +2625,8 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `helpTip.size` | `{size.iconSm}` | 14px |  |
 | `helpTip.gap` | `{space.4}` | 4px |  |
-| `helpTip.icon` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
-| `helpTip.iconHover` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `helpTip.icon` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
+| `helpTip.iconHover` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 
 ### kbd
 | token | 引用 | Light 值 | 说明 |
@@ -2255,18 +2636,20 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `kbd.paddingX` | `{space.5}` | 5px |  |
 | `kbd.radius` | `{radius.keycap}` | 4px |  |
 | `kbd.fontSize` | `{font.size.caption}` | 11px | kbd、状态栏徽章、计数 |
-| `kbd.bg` | `{color.surface.keycap}` | #ffffff | 键帽 kbd 底 |
-| `kbd.border` | `{color.border.keycap}` | #e3e3e6 | kbd 描边 |
-| `kbd.text` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `kbd.bg` | `{color.surface.keycap}` | #fcfcfd | 键帽 kbd 底 |
+| `kbd.border` | `{color.border.keycap}` | #cdced6 | kbd 描边 |
+| `kbd.text` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 | `kbd.inkBg` | `{color.keycap.inkBg}` | rgba(255,255,255,0.16) |  |
 | `kbd.inkText` | `{color.keycap.inkText}` | rgba(255,255,255,0.75) |  |
-| `kbd.accentBg` | `{color.keycap.accentBg}` | rgba(255,255,255,0.2) |  |
+| `kbd.accentBg` | `{color.keycap.accentBg}` | rgba(0,0,0,0.2) |  |
 | `kbd.accentText` | `{color.text.onAccent}` | #ffffff |  |
+| `kbd.dangerBg` | `{color.keycap.dangerBg}` | rgba(0,0,0,0.2) |  |
+| `kbd.dangerText` | `{color.danger.onSolid}` | #ffffff |  |
 
 ### divider
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
-| `divider.color` | `{color.border.divider}` | #f2f2f4 | 头部底线、表头底线 |
+| `divider.color` | `{color.border.divider}` | #f0f0f3 | 头部底线、表头底线 |
 | `divider.width` | `{size.divider}` | 1px |  |
 | `divider.verticalHeight` | `{size.separatorShort}` | 12px |  |
 
@@ -2276,7 +2659,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `spinner.sizeXs` | `{size.iconXs}` | 12px |  |
 | `spinner.sizeSm` | `{size.iconSm}` | 14px |  |
 | `spinner.sizeMd` | `{size.icon}` | 16px |  |
-| `spinner.color` | `{color.icon.default}` | #6e6e73 |  |
+| `spinner.color` | `{color.icon.default}` | #60646c |  |
 | `spinner.period` | `{motion.duration.spin}` | 800ms | 连接中转圈一周 |
 
 ### check
@@ -2284,9 +2667,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `check.size` | `{size.check}` | 14px |  |
 | `check.radius` | `{radius.keycap}` | 4px |  |
-| `check.border` | `{color.border.check}` | #85858b | 未选中选框描边 |
-| `check.on` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `check.mark` | `{color.text.onAccent}` | #ffffff |  |
+| `check.border` | `{color.border.check}` | #80838d | 未选中选框描边 |
+| `check.on` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
+| `check.mark` | `{color.accent.onIndicator}` | #ffffff |  |
 | `check.radioDot` | `{size.radioDot}` | 4.5px |  |
 
 ### banner
@@ -2297,18 +2680,18 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `banner.radius` | `{radius.railButton}` | 8px |  |
 | `banner.gap` | `{space.8}` | 8px |  |
 | `banner.icon` | `{size.iconSm}` | 14px |  |
-| `banner.neutralBg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `banner.neutralText` | `{color.text.strong}` | #3a3a3f | 次级按钮文字 |
-| `banner.neutralIcon` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `banner.infoBg` | `{color.accent.subtle}` | #eaf3fe | 浅蓝底（上传、运行中、提示） |
-| `banner.infoText` | `{color.text.accentStrong}` | #0a5bc4 | 高亮强调文字 |
-| `banner.infoIcon` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
-| `banner.warnBg` | `{color.warning.subtle}` | #fdf3e3 |  |
-| `banner.warnText` | `{color.warning.textStrong}` | #b26a00 |  |
-| `banner.warnIcon` | `{color.warning.default}` | #f5a623 | 连接中 |
-| `banner.dangerBg` | `{color.danger.subtle}` | #fdecec | 失败图标底、失败徽章底 |
-| `banner.dangerText` | `{color.danger.text}` | #d70015 | 失败文字 |
-| `banner.dangerIcon` | `{color.danger.default}` | #ff3b30 | 失败圆点、失败图标 |
+| `banner.neutralBg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `banner.neutralText` | `{color.text.strong}` | #1c2024 | 次级按钮文字 |
+| `banner.neutralIcon` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `banner.infoBg` | `{color.accent.subtle}` | #e6f4fe | 浅蓝底（上传、运行中、提示） |
+| `banner.infoText` | `{color.text.accentStrong}` | #2870bd | 高亮强调文字 |
+| `banner.infoIcon` | `{color.accent.indicator}` | #0d74ce | 强调色图标及控件标记 |
+| `banner.warnBg` | `{color.warning.subtle}` | #fff7c2 |  |
+| `banner.warnText` | `{color.warning.textStrong}` | #8f6424 |  |
+| `banner.warnIcon` | `{color.warning.default}` | #ab6400 | 连接中 |
+| `banner.dangerBg` | `{color.danger.subtle}` | #feebec | 失败图标底、失败徽章底 |
+| `banner.dangerText` | `{color.danger.text}` | #ce2c31 | 失败文字 |
+| `banner.dangerIcon` | `{color.danger.default}` | #e5484d | 失败圆点、失败图标 |
 
 ### panel
 | token | 引用 | Light 值 | 说明 |
@@ -2317,19 +2700,19 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `panel.headerHeight` | `{size.panelHeader}` | 46px |  |
 | `panel.paddingX` | `{space.14}` | 14px |  |
 | `panel.sectionGap` | `{space.8}` | 8px |  |
-| `panel.divider` | `{color.border.divider}` | #f2f2f4 | 头部底线、表头底线 |
-| `panel.statLabel` | `{color.text.primary}` | #1d1d1f |  |
-| `panel.statValue` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `panel.caption` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `panel.divider` | `{color.border.divider}` | #f0f0f3 | 头部底线、表头底线 |
+| `panel.statLabel` | `{color.text.primary}` | #1c2024 |  |
+| `panel.statValue` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `panel.caption` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 
 ### sparkline
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
 | `sparkline.height` | `{size.sparklineHeight}` | 34px |  |
 | `sparkline.stroke` | `{size.sparklineStroke}` | 1.5px |  |
-| `sparkline.line` | `{color.accent.default}` | #0a84ff | 主强调色 #0a84ff |
+| `sparkline.line` | `{color.accent.default}` | #0090ff | Radix Blue 第 9 阶，强调色原色 |
 | `sparkline.fillAlpha` | `{opacity.sparklineFill}` | 0.2 | 趋势图渐变填充顶部不透明度 |
-| `sparkline.grid` | `{color.border.divider}` | #f2f2f4 | 头部底线、表头底线 |
+| `sparkline.grid` | `{color.border.divider}` | #f0f0f3 | 头部底线、表头底线 |
 | `sparkline.dotRadius` | `{size.sparklineDotRadius}` | 2.5px | 趋势图末点 |
 | `sparkline.haloRadius` | `{size.sparklineHaloRadius}` | 5px | 趋势图末点光圈 |
 | `sparkline.haloAlpha` | `{opacity.sparklineHalo}` | 0.18 |  |
@@ -2338,9 +2721,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 | token | 引用 | Light 值 | 说明 |
 |---|---|---|---|
 | `keyValue.rowHeight` | `{size.keyValueRow}` | 22px |  |
-| `keyValue.key` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `keyValue.value` | `{color.text.primary}` | #1d1d1f |  |
-| `keyValue.valueDim` | `{color.text.tertiary}` | #6c6c72 | 关闭 ×、kbd、caption |
+| `keyValue.key` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `keyValue.value` | `{color.text.primary}` | #1c2024 |  |
+| `keyValue.valueDim` | `{color.text.tertiary}` | #60646c | 关闭 ×、kbd、caption |
 | `keyValue.font` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
 
 ### emptyState
@@ -2348,10 +2731,10 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `emptyState.iconTile` | `{size.titlebar}` | 44px |  |
 | `emptyState.iconRadius` | `{radius.window}` | 12px |  |
-| `emptyState.iconBg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
-| `emptyState.icon` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `emptyState.iconBg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `emptyState.icon` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `emptyState.title` | `{font.size.bodyLg}` | 13px | 主机名、标题 |
-| `emptyState.detail` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `emptyState.detail` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `emptyState.maxWidth` | `{size.emptyMaxWidth}` | 220px |  |
 
 ### toast
@@ -2359,13 +2742,13 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `toast.width` | `{size.toast}` | 340px |  |
 | `toast.radius` | `{radius.card}` | 10px |  |
-| `toast.bg` | `{color.tooltip.bg}` | rgba(30,30,32,0.92) |  |
+| `toast.bg` | `{color.tooltip.bg}` | rgba(28,32,36,0.921569) |  |
 | `toast.text` | `{color.tooltip.text}` | #ffffff |  |
-| `toast.detail` | `{color.tooltip.kbd}` | rgba(255,255,255,0.6) |  |
-| `toast.action` | `{color.toast.action}` | #4da3ff |  |
-| `toast.okIcon` | `{color.toast.ok}` | #32d74b |  |
-| `toast.errIcon` | `{color.toast.error}` | #ff453a |  |
-| `toast.warnIcon` | `{color.toast.warning}` | #ffb340 |  |
+| `toast.detail` | `{color.tooltip.kbd}` | rgba(255,255,255,0.7) |  |
+| `toast.action` | `{color.toast.action}` | #70b8ff |  |
+| `toast.okIcon` | `{color.toast.ok}` | #3dd68c |  |
+| `toast.errIcon` | `{color.toast.error}` | #ff9592 |  |
+| `toast.warnIcon` | `{color.toast.warning}` | #ffca16 |  |
 | `toast.shadow` | `{shadow.lift}` | 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.16), 0px 2px 6px 0px rgba(0,0,0,0.08) | 拖动中卡片 |
 | `toast.paddingX` | `{space.14}` | 14px |  |
 | `toast.paddingY` | `{space.10}` | 10px |  |
@@ -2391,9 +2774,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `latency.warnMs` | `{size.latencyWarn}` | 150 |  |
 | `latency.badMs` | `{size.latencyBad}` | 400 |  |
-| `latency.normal` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `latency.warn` | `{color.warning.text}` | #c7861a | 连接中文字 / 响铃 |
-| `latency.bad` | `{color.danger.text}` | #d70015 | 失败文字 |
+| `latency.normal` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `latency.warn` | `{color.warning.text}` | #8f6424 | 连接中文字 / 响铃 |
+| `latency.bad` | `{color.danger.text}` | #ce2c31 | 失败文字 |
 
 ### listRow
 | token | 引用 | Light 值 | 说明 |
@@ -2402,8 +2785,8 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `listRow.radius` | `{radius.controlSm}` | 6px |  |
 | `listRow.paddingX` | `{space.8}` | 8px |  |
 | `listRow.gap` | `{space.9}` | 9px |  |
-| `listRow.meta` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
-| `listRow.bgHover` | `{color.state.rowHover}` | #f1f1f4 | 列表行悬停 |
+| `listRow.meta` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
+| `listRow.bgHover` | `{color.state.rowHover}` | #e8e8ec | 列表行悬停 |
 
 ### paneHeader
 | token | 引用 | Light 值 | 说明 |
@@ -2422,9 +2805,11 @@ siderItem.nameColor             ← component，只能引用 semantic
 |---|---|---|---|
 | `agentPane.ringWidth` | `{size.agentRing}` | 2px | AI 会话窗格的渐变描边宽度 |
 | `agentPane.ringPeriod` | `{motion.duration.agentRing}` | 6000ms | AI 会话描边渐变旋转一周 |
-| `agentPane.ringStart` | `{color.accentChoices.purple}` | #8e5cf7 |  |
-| `agentPane.ringMiddle` | `{color.accentChoices.pink}` | #ec4899 |  |
-| `agentPane.ringEnd` | `{color.accentChoices.blue}` | #0a84ff |  |
+| `agentPane.ringStart` | `{color.accentChoices.purple}` | #6e56cf |  |
+| `agentPane.ringMiddle` | `{color.accentChoices.pink}` | #d6409f |  |
+| `agentPane.ringEnd` | `{color.accentChoices.blue}` | #0090ff |  |
+| `agentPane.ringUnfocusedOpacity` | `{opacity.agentRingUnfocused}` | 0.55 |  |
+| `agentPane.ringHoverOpacity` | `{opacity.agentRingHover}` | 0.78 |  |
 | `agentPane.chipInset` | `{space.10}` | 10px |  |
 | `agentPane.chipGap` | `{space.6}` | 6px |  |
 
@@ -2438,9 +2823,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `paneFooter.metricIconGap` | `{space.4}` | 4px |  |
 | `paneFooter.metricsMinWidth` | `{size.paneMetricsMinWidth}` | 380px | 窗格页脚显示 CPU 与内存的最小窗格宽度 |
 | `paneFooter.metricsNetMinWidth` | `{size.paneMetricsNetMinWidth}` | 560px | 窗格页脚显示网络速率的最小窗格宽度 |
-| `paneFooter.text` | `{color.text.secondary}` | #626269 | 次要文字、主机副标题、状态栏 |
+| `paneFooter.text` | `{color.text.secondary}` | #60646c | 次要文字、主机副标题、状态栏 |
 | `paneFooter.font` | `{font.size.footnote}` | 11.5px | 分组头、副标题、状态栏 |
-| `paneFooter.divider` | `{color.border.divider}` | #f2f2f4 | 头部底线、表头底线 |
+| `paneFooter.divider` | `{color.border.divider}` | #f0f0f3 | 头部底线、表头底线 |
 
 ### mcp
 | token | 引用 | Light 值 | 说明 |
@@ -2479,13 +2864,13 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `inset.compactPaddingX` | `{space.8}` | 8px |  |
 | `inset.compactPaddingY` | `{space.6}` | 6px |  |
 | `inset.compactRadius` | `{radius.controlSm}` | 6px |  |
-| `inset.bg` | `{color.surface.sunken}` | #f4f4f5 | 搜索框、输入框和下拉框底色 |
-| `inset.border` | `{color.border.subtle}` | #f0f0f2 | 卡片内分隔线（sider footer、状态栏、进度轨道） |
+| `inset.bg` | `{color.surface.sunken}` | #f0f0f3 | 搜索框和内嵌面板底色 |
+| `inset.border` | `{color.border.subtle}` | #e8e8ec | 卡片内分隔线（sider footer、状态栏、进度轨道） |
 | `inset.raisedBg` | `{color.surface.card}` | #ffffff | 内容卡片 / sider / FTP 面板 |
-| `inset.warningBg` | `{color.warning.subtle}` | #fdf3e3 |  |
-| `inset.warningBorder` | `{color.warning.default}` | #f5a623 | 连接中 |
-| `inset.dangerBg` | `{color.danger.subtle}` | #fdecec | 失败图标底、失败徽章底 |
-| `inset.dangerBorder` | `{color.danger.default}` | #ff3b30 | 失败圆点、失败图标 |
+| `inset.warningBg` | `{color.warning.subtle}` | #fff7c2 |  |
+| `inset.warningBorder` | `{color.warning.default}` | #ab6400 | 连接中 |
+| `inset.dangerBg` | `{color.danger.subtle}` | #feebec | 失败图标底、失败徽章底 |
+| `inset.dangerBorder` | `{color.danger.default}` | #e5484d | 失败圆点、失败图标 |
 
 ### iconTile
 | token | 引用 | Light 值 | 说明 |
@@ -2496,4 +2881,4 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `iconTile.radius` | `{radius.control}` | 7px |  |
 | `iconTile.sizeLg` | `{size.modalIconTile}` | 32px |  |
 | `iconTile.radiusLg` | `{radius.railButton}` | 8px |  |
-| `iconTile.bg` | `{color.surface.control}` | #f2f2f4 | 中性控件底：图标按钮、中性徽章、队列图标 |
+| `iconTile.bg` | `{color.surface.control}` | #f0f0f3 | 中性控件底：图标按钮、中性徽章、队列图标 |

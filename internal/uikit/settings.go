@@ -274,7 +274,7 @@ func AccentSwatch(c *ui.Context, props AccentSwatchProps) ui.Element {
 	if props.Selected {
 		ringTarget = 1
 	}
-	ring := theme.Shadow{{Spread: p.RingGap, Color: p.RingInset}, {Spread: p.RingGap + p.RingWidth, Color: t.Color.Accent.Default}}
+	ring := theme.Shadow{{Spread: p.RingGap, Color: p.RingInset}, {Spread: p.RingGap + p.RingWidth, Color: t.Color.Accent.Indicator}}
 	ShadowOpacity(swatch, ring, Visual(swatch, "ring", ringTarget, t.Motion.Duration.Focus))
 	return Tip(c, swatch, props.Label)
 }

@@ -513,7 +513,7 @@ func (a *app) gatewayEmptyState(c *ui.Context) {
 				gatewayDashes(c, t.Space.N24*2)
 				ui.Box(c).Size(tile+t.Space.N16, tile+t.Space.N16).Radius(t.Radius.Popover).Center().
 					Background(uikit.Color(t.Color.Accent.Subtle)).Children(func() {
-					ui.Icon(c, routeIcon).Size(t.Space.N22, t.Space.N22).TextColor(uikit.Color(t.Color.Accent.Default))
+					ui.Icon(c, routeIcon).Size(t.Space.N22, t.Space.N22).TextColor(uikit.Color(t.Color.Accent.Indicator))
 				})
 				gatewayDashes(c, t.Space.N24*2)
 				gatewayTile(c, serverIcon, color.NRGBA{}, tile, t.Size.Icon, t.C.IconTile.RadiusLg)
@@ -890,12 +890,13 @@ func (a *app) gatewayRouteNode(c *ui.Context, hop gatewayConfig, current bool, m
 				uikit.Spinner(c, uikit.SpinnerProps{Size: uikit.SizeXs, Tone: uikit.ToneAccent, Label: locales.MessageTesting2(),
 					Motion: uikit.MotionOverride(a.reduceMotion(c))}).PassThrough()
 			case gatewayLinkOK, gatewayLinkFail:
-				icon, fill := uikit.IconCheck, t.Color.Success.Default
+				icon, tone := uikit.IconCheck, uikit.ToneSuccess
 				if mark == gatewayLinkFail {
-					icon, fill = uikit.IconClose, t.Color.Danger.Default
+					icon, tone = uikit.IconClose, uikit.ToneDanger
 				}
+				fill, ink, _ := uikit.BadgeColors(t, tone)
 				ui.Box(c).Size(t.Space.N18, t.Space.N18).Radius(t.Radius.Pill).Background(uikit.Color(fill)).Center().PassThrough().Children(func() {
-					uikit.Icon(c, icon, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneOnAccent}).PassThrough()
+					uikit.Icon(c, icon, uikit.IconProps{Size: uikit.SizeXs}).TextColor(uikit.Color(ink)).PassThrough()
 				})
 			}
 		})
@@ -919,11 +920,11 @@ func gatewayRouteLink(c *ui.Context, label string, state gatewayLinkState, reduc
 	case gatewayLinkTarget:
 		ink = t.Color.Text.Quaternary
 	case gatewayLinkFlow:
-		ink, tone = t.Color.Accent.Default, uikit.ToneAccent
+		ink, tone = t.Color.Accent.Indicator, uikit.ToneAccent
 	case gatewayLinkOK:
-		ink = t.Color.Success.Default
+		ink = t.Color.Success.Text
 	case gatewayLinkFail:
-		ink = t.Color.Danger.Default
+		ink = t.Color.Danger.Text
 	}
 	// The leg never narrows below its label; the nodes beside it shrink instead.
 	labelWidth, _ := ui.ShapeText(label, uikit.TextFont(uikit.TextCaption2), 0).Size()
@@ -1654,7 +1655,7 @@ func (a *app) gatewayRoutePreview(c *ui.Context, d *gatewayDraft) ui.Element {
 			Radius(t.Radius.ControlSm).AlignItems(ui.Center).Background(uikit.Color(t.Color.Surface.Raised)).
 			Border(t.Size.Divider, uikit.Color(t.Color.Border.Raised))
 		if current {
-			e.Border(t.Size.FocusRing, uikit.Color(t.Color.Accent.Default))
+			e.Border(t.Size.FocusRing, uikit.Color(t.Color.Accent.Indicator))
 		}
 		if target {
 			e.Padding(0, t.Space.N8).Background(ui.Transparent).Border(t.Size.Divider, uikit.Color(t.Color.Border.ControlHover)).BorderStyle(ui.BorderDashed)

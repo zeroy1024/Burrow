@@ -198,7 +198,7 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 				Center().FocusRing(false).Label(locales.McpPageNumber(pageNum))
 			bg, fg := ui.Transparent, Color(t.Color.Text.Secondary)
 			if active {
-				bg, fg = Color(t.Color.Accent.Default), Color(t.Color.Text.OnAccent)
+				bg, fg = Color(t.Color.Accent.Solid), Color(t.Color.Text.OnAccent)
 			} else if btn.Hovered() {
 				bg, fg = Color(t.Color.State.Hover), Color(t.Color.Text.Primary)
 			}
@@ -235,13 +235,13 @@ func Timeline(c *ui.Context, items []TimelineItem) ui.Element {
 					dotColor := t.Color.Text.Muted
 					switch item.Tone {
 					case ToneSuccess:
-						dotColor = t.Color.Success.Default
+						dotColor = t.Color.Success.Text
 					case ToneWarning:
-						dotColor = t.Color.Warning.Default
+						dotColor = t.Color.Warning.Text
 					case ToneDanger:
-						dotColor = t.Color.Danger.Default
+						dotColor = t.Color.Danger.Text
 					case ToneAccent:
-						dotColor = t.Color.Accent.Default
+						dotColor = t.Color.Accent.Indicator
 					}
 					dot := ui.Box(c).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Pill).Margin(t.Space.N4, 0, 0, 0)
 					if item.Pending {
@@ -397,12 +397,12 @@ func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyA
 			if checked {
 				if item.Deferred {
 					bg = t.Color.Warning.Subtle
-					border = t.Color.Warning.Default
+					border = t.Color.Warning.Text
 					fg = t.Color.Warning.TextStrong
 					hintFg = t.Color.Warning.Text
 				} else {
 					bg = t.Color.Danger.Subtle
-					border = t.Color.Danger.Default
+					border = t.Color.Danger.Text
 					fg = t.Color.Danger.Text
 					hintFg = t.Color.Danger.Text
 				}

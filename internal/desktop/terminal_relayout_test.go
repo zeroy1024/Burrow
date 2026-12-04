@@ -1,7 +1,8 @@
 package desktop
 
 import (
-	"github.com/zeroy1024/Burrow/internal/workspace"
+	"image"
+	"image/color"
 	"math"
 	"testing"
 	"time"
@@ -9,7 +10,104 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
+	"github.com/zeroy1024/Burrow/internal/workspace"
 )
+
+func TestSplitPaneKeepsOutputAndStatusReadableWhenUnfocused(t *testing.T) {
+	for _, scheme := range []string{termtheme.DefaultLight, termtheme.DefaultDark} {
+		for _, mode := range []struct {
+			name        string
+			translucent bool
+		}{
+			{name: "glass", translucent: true},
+			{name: "solid"},
+		} {
+			t.Run(scheme+"/"+mode.name, func(t *testing.T) {
+				palette, _ := termtheme.Lookup(scheme)
+				a := &app{prefs: appPreferences{ReduceMotion: "off", Translucency: mode.translucent}}
+				a.terminal.prefs = termtheme.DefaultPrefs()
+				left := a.newDisconnectedSession(0, host{name: "Left", port: 22}, false, nil)
+				right := a.newDisconnectedSession(1, host{name: "Right", port: 22}, false, nil)
+				left.config.SSH.TermScheme = termtheme.Fixed(scheme).String()
+				left.output = []terminalLine{{
+					{Text: "Review one shell while typing into the other.", Foreground: terminalIndexed(4)},
+				}}
+				tab := &workspaceTab{paneTab: paneTab{
+					Root: &terminalLayout{
+						First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5,
+					},
+					Focused: left,
+				}}
+				a.tabs.Items = []*workspaceTab{tab}
+				const width, height = 660, 216
+				test := ui.NewTester(func(c *ui.Context) {
+					a.beginWorkspaceFrame(c)
+					ui.Column(c).Fill().Children(func() { a.terminals(c, ui.Point{X: width, Y: height}) })
+				}, width, height)
+				test.Move(width-4, height/2)
+				test.Advance(time.Second)
+				focused := test.Image()
+				activeBody := assertPaneBackgroundMatchesBars(t, "focused", focused)
+
+				tab.Focused = right
+				test.Frame()
+				surface := theme.Current()
+				test.Advance(surface.C.PaneFocus.Transition / 2)
+				midway := assertPaneBackgroundMatchesBars(t, "during focus fade", test.Image())
+				test.Advance(time.Second)
+				unfocused := test.Image()
+				passiveBody := assertPaneBackgroundMatchesBars(t, "unfocused", unfocused)
+				if activeBody != palette.Background || termtheme.Luminance(passiveBody) >= termtheme.Luminance(activeBody) {
+					t.Fatalf("focus loss did not darken the pane: %v -> %v", activeBody, passiveBody)
+				}
+				if midway == activeBody || midway == passiveBody {
+					t.Fatalf("focus fade skipped the intermediate background: %v -> %v -> %v", activeBody, midway, passiveBody)
+				}
+
+				bodyStart := int(surface.C.Pane.HeaderHeight)
+				ink := color.RGBA(palette.Color(4))
+				ansiUnchanged := false
+				for y := bodyStart + 4; y < bodyStart+22; y++ {
+					for x := 10; x < width/2-12; x++ {
+						if focused.RGBAAt(x, y) == ink && unfocused.RGBAAt(x, y) == ink {
+							ansiUnchanged = true
+						}
+					}
+				}
+				if !ansiUnchanged || theme.Contrast(palette.Color(4), passiveBody) < 4.5 ||
+					theme.Contrast(palette.Foreground, passiveBody) < 4.5 {
+					t.Fatalf("focus loss changed readable terminal colors: ANSI=%v, background=%v", ansiUnchanged, passiveBody)
+				}
+				footerStart := height - int(surface.C.PaneFooter.Height)
+				// The pane dimensions at the trailing end are plain text on the pane background.
+				footer := image.Rect(width/2-76, footerStart+4, width/2-12, height-4)
+				var footerContrast float64
+				for y := footer.Min.Y; y < footer.Max.Y; y++ {
+					for x := footer.Min.X; x < footer.Max.X; x++ {
+						footerContrast = max(footerContrast, theme.Contrast(color.NRGBA(unfocused.RGBAAt(x, y)), passiveBody))
+					}
+				}
+				if footerContrast < 4.5 {
+					t.Fatalf("unfocused status text contrast = %.2f, want at least 4.5", footerContrast)
+				}
+			})
+		}
+	}
+}
+
+func assertPaneBackgroundMatchesBars(t *testing.T, state string, frame *image.RGBA) color.NRGBA {
+	t.Helper()
+	const blankX = 80
+	height := frame.Bounds().Dy()
+	header := color.NRGBA(frame.RGBAAt(blankX, 6))
+	body := color.NRGBA(frame.RGBAAt(blankX, height/2))
+	footer := color.NRGBA(frame.RGBAAt(blankX, height-6))
+	if header != body || footer != body {
+		t.Fatalf("%s: blank pane background differs across the title, body and status bar: %v, %v, %v",
+			state, header, body, footer)
+	}
+	return body
+}
 
 func TestTerminalPaneRelayoutAnimatesSurvivor(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}

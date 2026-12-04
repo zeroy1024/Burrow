@@ -294,10 +294,12 @@ func Run() (runErr error) {
 		a.security.requirePassword = a.vault.RequiresPassword()
 	}
 	mygo.Theme.SetSource([]mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark, mygo.ThemeSystem}[a.appearance])
-	stopTokens := theme.OnChange(func(t *theme.Theme) {
-		updateTerminalSurfaceAccent(t)
+	stopTokens := theme.OnChange(func(*theme.Theme) {
 		if a.window != nil {
 			a.window.Invalidate()
+		}
+		if a.tray.panel != nil {
+			a.tray.panel.Invalidate()
 		}
 	})
 	defer stopTokens()
@@ -672,52 +674,17 @@ func (a *app) interactionBlocked() bool {
 func (a *app) navigation(c *ui.Context) {
 	rail := uikit.Rail(c)
 	a.splash.pose(c, rail, splashRail)
-	var buttons [5]ui.Element
-	targets := [5]section{sectionSSH, sectionFiles, sectionGateways, sectionMCP, sectionSettings}
-	selected := -1
-	for i, target := range targets {
-		if a.navigationSelected(target) {
-			selected = i
-			break
-		}
-	}
 	rail.Children(func() {
-		buttons[0] = a.navigationButton(
-			c,
-			sectionSSH,
-			"SSH",
-			terminalIcon,
-		)
-		buttons[1] = a.navigationButton(
-			c,
-			sectionFiles,
-			"SFTP / FTP",
-			filesIcon,
-		)
-		buttons[2] = a.navigationButton(
-			c,
-			sectionGateways,
-			locales.GatewaysTitle(),
-			routeIcon,
-		)
-		buttons[3] = a.navigationButton(
-			c,
-			sectionMCP,
-			"MCP",
-			mcpIcon,
-		)
+		a.navigationButton(c, sectionSSH, "SSH", terminalIcon)
+		a.navigationButton(c, sectionFiles, "SFTP / FTP", filesIcon)
+		a.navigationButton(c, sectionGateways, locales.GatewaysTitle(), routeIcon)
+		a.navigationButton(c, sectionMCP, "MCP", mcpIcon)
 		ui.Spacer(c).DragWindow()
-		buttons[4] = a.navigationButton(
-			c,
-			sectionSettings,
-			locales.SettingsTitle(),
-			settingsIcon,
-		)
+		a.navigationButton(c, sectionSettings, locales.SettingsTitle(), settingsIcon)
 	})
-	uikit.AnimateRailPill(c, rail, buttons[:], selected, a.reduceMotion(c))
 }
 
-func (a *app) navigationButton(c *ui.Context, target section, label string, icon *ui.SVG) ui.Element {
+func (a *app) navigationButton(c *ui.Context, target section, label string, icon *ui.SVG) {
 	props := uikit.RailButtonProps{
 		Motion:   uikit.MotionOverride(a.reduceMotion(c)),
 		Key:      label,
@@ -728,7 +695,7 @@ func (a *app) navigationButton(c *ui.Context, target section, label string, icon
 	if target == sectionSettings {
 		props.Handle = &a.settingsButton
 	}
-	return uikit.RailButton(c, props).OnClick(func() {
+	uikit.RailButton(c, props).OnClick(func() {
 		opening := target == sectionSettings && !a.settingsUI.open
 		a.switchSection(target)
 		if opening {

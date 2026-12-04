@@ -4,6 +4,12 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+- Light workspaces have white content cards on a cooler gray surface. Dark cards and groups are lighter. Switching pages crossfades the gray highlight between the two navigation icons in place. Status badges, charts and transfer progress use more distinct accent colors.
+- Form fields use a quieter border at rest. Clicking into a text field or opening a selector highlights the active control, and Increase Contrast keeps stronger outlines.
+- Light and dark themes now use Radix color scales throughout the interface. Destructive confirmations such as **Clean up records** use white text on red and have distinct hover and pressed states. Neutral controls, selection highlights, status indicators and focus rings follow the same palette.
+- When an SSH pane loses focus, its header, body and status bar darken together. Pane labels stay readable over scrolling output and transparent terminal schemes. Window tabs, charts, progress, notifications and selected MCP records have clearer contrast. Reduce Transparency also gives notifications and tooltips a solid background.
+- Solid blue buttons, pane numbers and badges use white lettering. Button text and fill switch together when changing accent colors.
+- Buttons, focus rings, form hints and warnings are easier to read across accent colors and respond to system Increase Contrast. Inactive SSH panes, terminal scrollbars, AI session results and selections, and revoked MCP key records remain readable.
 - Reduce the work needed to open Settings and the SSH session form, and to scroll SSH terminals back toward live output.
 - Reduce skipped frames while the startup animation opens into the workspace on macOS and avoid redundant redraws after the fade.
 - Smooth live SSH scrolling and dialog transitions, reduce the delay when first opening Settings, and make animated progress bars and monitor meters lighter to draw.
@@ -22,6 +28,12 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 浅色工作区改为灰底白卡，深色卡片和分组更明亮。切换主导航时，旧图标的灰色选中底原位淡出，新图标的选中底同时淡入。状态徽章、趋势线和传输进度使用更易区分的强调色。
+- 表单输入框和下拉框的常态边框更轻。点击输入或展开选项时会突出当前控件，系统「增强对比度」仍提供清晰的边界。
+- 明暗主题统一采用 Radix 色阶。「清理记录」等危险操作使用红底白字，悬停与按下各有反馈。普通控件、选中项、状态提示和焦点环也统一使用相应的语义配色。
+- SSH 窗格失焦时，标题栏、正文和状态栏的底色同步变暗，日志保留原色。终端内容滚动或使用半透明配色时，标题和状态仍清晰可读。改善窗口标签、图表、进度条、通知及选中 MCP 记录的对比度，降低透明度后通知和提示气泡使用实底。
+- 实心蓝色按钮、窗格编号和徽章使用白字。切换强调色时，按钮底色和文字同步更新。
+- 改善不同强调色下按钮、焦点、表单提示和告警的辨识度，支持系统增强对比度。分屏查看 SSH 输出、拖动终端滚动条、选读 AI 会话结果和查看已撤销 MCP 密钥时，内容更清楚。
 - 减少打开设置、打开 SSH 会话表单以及从历史滚回实时输出时的开销。
 - 减少 macOS 开屏过渡到工作区时的掉帧，以及淡出后的重复绘制。
 - 改善 SSH 实时输出滚动和弹窗进退场的流畅度，缩短首次打开设置的等待，并减少进度条与监控仪表动效的绘制开销。

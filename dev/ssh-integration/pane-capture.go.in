@@ -22,7 +22,8 @@ func paneProbeResult(name string, value any) {
 }
 func capturePaneInk(a *app) {
 	c := dockerIntegrationContext
-	bounds := a.currentTab().Focused.focus.Bounds(c)
+	session := a.currentTab().Focused
+	bounds := session.focus.Bounds(c)
 	window := a.window.ContentBounds()
 	width, height := window.Width, window.Height
 	data, err := a.window.CapturePage()
@@ -52,15 +53,35 @@ func capturePaneInk(a *app) {
 		panic(err)
 	}
 	bands := [2][2]float64{{-1, -1}, {-1, -1}}
+	underGlass := [2]float64{-1, -1}
+	colors := a.terminalViewColors(c, a.sessionScheme(session), session, false)
+	surface := terminalSurface(colors.ChromeBackground)
+	fade := surface.C.FadeBar
+	glassEnd := y0 + int(math.Floor(float64(surface.C.Pane.HeaderHeight*fade.TextBandExtent)*sy))
+	// Compare the saturated fixture marker to a neighboring, unprinted part
+	// of the same row. Demand half the chroma that the glass can transmit.
+	// Ordinary body and cursor probes keep their independent absolute thresholds.
+	minChroma := int(math.Round((1 - float64(fade.TextBandOpacity)) * 65535 / 2))
+	referenceX := x1 + int(math.Ceil(2*sx))
 	for y := y0; y < y1; y++ {
 		var counts [2]int
+		under := 0
+		var deltaR, deltaB int
+		if y < glassEnd {
+			r, g, b, _ := im.At(referenceX, y).RGBA()
+			deltaR, deltaB = int(g)-int(r), int(g)-int(b)
+		}
 		for x := x0; x < x1; x++ {
 			r, g, b, _ := im.At(x, y).RGBA()
-			if int(g)-int(r) > 24*257 && int(g)-int(b) > 24*257 {
+			chromaR, chromaB := int(g)-int(r), int(g)-int(b)
+			if chromaR > 24*257 && chromaB > 24*257 {
 				counts[0]++
 			}
 			if g > 210*257 && b > 210*257 && r < 50*257 {
 				counts[1]++
+			}
+			if y < glassEnd && chromaR-deltaR > minChroma && chromaB-deltaB > minChroma {
+				under++
 			}
 		}
 		for i, count := range counts {
@@ -71,6 +92,13 @@ func capturePaneInk(a *app) {
 				bands[i][1] = float64(y-y0+1) / sy
 			}
 		}
+		if under >= int(math.Ceil(10*sx)) {
+			if underGlass[0] < 0 {
+				underGlass[0] = float64(y-y0) / sy
+			}
+			underGlass[1] = float64(y-y0+1) / sy
+		}
 	}
 	paneProbeResult("pane-pixels.json", bands)
+	paneProbeResult("pane-glass-pixels.json", underGlass)
 }

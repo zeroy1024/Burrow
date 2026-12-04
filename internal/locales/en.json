@@ -95,7 +95,7 @@
   "messageBits": "%s · %d bits",
   "messageBurrowAndOpenSourceLicenses": "Burrow and open source licenses",
   "messageWithMultipleSshPanesSwitchPanesWithOnePaneOrInFileTransfer": "With multiple SSH panes, switch panes; with one pane or in file transfer, switch tabs. Ctrl+Tab / Ctrl+Shift+Tab always switch tabs.",
-  "messageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem": "Frosted window background on macOS and blur within bars; disabled when the system reduces transparency",
+  "messageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem": "Use the system window material where available and translucent bars and notifications. Turns off when the system reduces transparency.",
   "messageAboutSshAgent": "About ssh-agent",
   "messageUnderline": "▁ Underline",
   "messageBlock": "▉ Block",

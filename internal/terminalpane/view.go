@@ -1,20 +1,33 @@
 package terminalpane
 
 import (
+	"image/color"
 	"math"
 	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/theme"
 )
 
 // View paints the VT over the entire pane. Header and footer reserve PTY
 // space; their materials are composed by the caller after the grid is drawn.
 func View(c *ui.Context, t *Terminal, header, footer, side float32) ui.Element {
+	return view(c, t, header, footer, side, ui.Transparent)
+}
+
+// ViewOnBackground shares a background painted by the parent across the grid
+// and its chrome. The visible background is used for the scrollbar contrast.
+func ViewOnBackground(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color) ui.Element {
+	return view(c, t, header, footer, side, background)
+}
+
+func view(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color) ui.Element {
 	e := ui.Box(c).Direction(ui.LeftToRight).Focusable().FocusRing(false).Cursor(ui.CursorText).Clip()
 	x, y, over := e.PointerPosition()
 	hovered := over && e.Hovered()
 	services := c.Services()
+	highContrast := c.Preferences().HighContrast
 	t.mu.Lock()
 	if !t.closed && e.Focused() != t.focused {
 		t.focused = e.Focused()
@@ -45,7 +58,7 @@ func View(c *ui.Context, t *Terminal, header, footer, side float32) ui.Element {
 			return
 		}
 		t.updateLayout(r.W, r.H, header, footer, side, p.Scale())
-		t.draw(p, r, hovered && t.overScrollbar(x, y))
+		t.draw(p, r, hovered && t.overScrollbar(x, y), highContrast, background)
 	})
 }
 func (t *Terminal) cursorRect() ui.Rect {
@@ -92,13 +105,21 @@ func (t *Terminal) refresh(now time.Time) {
 		t.slideDistance = t.lag
 	}
 }
-func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered bool) {
+func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered, highContrast bool, background ui.Color) {
 	t.refresh(p.Now())
 	f := t.visible
 	l := t.viewLayout(f.scroll)
 	bg := colorOf(f.colors.Background)
-	if !t.opts.Transparent || bg != t.opts.Theme.Background {
-		p.Fill(r, bg, 0)
+	fill := t.backgroundColor(f.colors.Background)
+	if background.A == 0 {
+		if !t.opts.Transparent || fill != t.opts.Theme.Background {
+			p.Fill(r, fill, 0)
+		}
+		background = bg
+	} else if fill.A != 255 {
+		// A default color used as reverse video text must be the visible
+		// base, not the uncomposited RGB reported by the terminal.
+		bg = background
 	}
 	cur := f.cursor
 	cursorVisible := t.follow && cur.InView && cur.Visible
@@ -129,7 +150,7 @@ func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered bool) {
 		}
 		p.Clip(ui.Rect{X: r.X + mask.prefixWidth, Y: r.Y + mask.top, W: r.W - mask.prefixWidth, H: r.H - mask.top}, 0, paint)
 	}
-	t.drawScrollbar(p, r, barHovered)
+	t.drawScrollbar(p, r, barHovered, highContrast, background)
 	if !cursorVisible || t.lag > 0 {
 		return
 	}
@@ -259,7 +280,33 @@ func (t *Terminal) overScrollbar(x, y float32) bool {
 	return x >= l.Width-scrollbarStrip && x < l.Width && y >= l.Header && y < l.Height-l.Footer
 }
 
-func (t *Terminal) drawScrollbar(p *ui.Painter, r ui.Rect, hovered bool) {
+type scrollbarInk struct {
+	foreground, background rgb
+	highContrast           bool
+	color                  ui.Color
+}
+
+func (t *Terminal) scrollbarColor(highContrast bool, fill ui.Color) ui.Color {
+	fg, bg := t.visible.colors.Foreground, rgb{fill.R, fill.G, fill.B}
+	cached := t.barInk
+	sameColors := fg == cached.foreground && bg == cached.background
+	if sameColors && highContrast == cached.highContrast && cached.color.A != 0 {
+		return cached.color
+	}
+	foreground := color.NRGBA{R: fg.R, G: fg.G, B: fg.B, A: 255}
+	background := color.NRGBA{R: bg.R, G: bg.G, B: bg.B, A: 255}
+	minimum := 3.1
+	if highContrast {
+		minimum = 4.5
+	}
+	ink := theme.EnsureContrast(theme.Mix(background, foreground, .5), background, minimum)
+	t.barInk = scrollbarInk{
+		foreground: fg, background: bg, highContrast: highContrast, color: ui.RGB(ink.R, ink.G, ink.B),
+	}
+	return t.barInk.color
+}
+
+func (t *Terminal) drawScrollbar(p *ui.Painter, r ui.Rect, hovered, highContrast bool, background ui.Color) {
 	s := t.visible.scroll
 	bar := t.scrollbar(s)
 	now := p.Now()
@@ -287,11 +334,14 @@ func (t *Terminal) drawScrollbar(p *ui.Painter, r ui.Rect, hovered bool) {
 			p.AnimationFrame()
 		}
 	}
-	color := colorOf(t.visible.colors.Foreground).Alpha(.32 * opacity)
-	if color.A == 0 {
+	ink := t.scrollbarColor(highContrast, background).Alpha(opacity)
+	if ink.A == 0 {
 		return
 	}
 	bar.Box.X += r.X
 	bar.Box.Y += r.Y
-	p.ScrollbarThumb(bar, ui.ScrollbarState{Dragging: t.dragBar, Hovered: hovered, Color: color})
+	// The SDK's color override multiplies alpha by the theme thumb. Style
+	// colors carry the final opacity so the existing fade is applied once.
+	bar.Style.Thumb, bar.Style.Hover, bar.Style.Active = ink, ink, ink
+	p.ScrollbarThumb(bar, ui.ScrollbarState{Dragging: t.dragBar, Hovered: hovered})
 }

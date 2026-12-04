@@ -3,42 +3,45 @@ package desktop
 import (
 	"image/color"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-
-	"github.com/egoist/mygo/ui"
 )
+
+func (a *app) terminalViewColors(c *ui.Context, scheme *termtheme.Scheme, session *remoteSession, checkProgramColors bool) uikit.TerminalColors {
+	translucent := a.translucencyEnabled(c)
+	colors := uikit.ResolveTerminalColors(scheme, a.terminal.prefs.Background, translucent)
+	if live := session.terminal; live != nil {
+		native, changed := live.view.PaneBackground(checkProgramColors)
+		colors = colors.WithBackground(color.NRGBA{R: native.R, G: native.G, B: native.B, A: native.A}, translucent)
+		colors.ProgramColors = changed
+	}
+	return colors
+}
 
 var (
 	terminalLightSurface = theme.Light()
 	terminalDarkSurface  = theme.Dark()
-	terminalSurfaceCache struct {
-		background color.NRGBA
-		theme      *theme.Theme
-	}
+	terminalSurfaceCache = make(map[color.NRGBA]*theme.Theme)
 )
 
-func updateTerminalSurfaceAccent(t *theme.Theme) {
-	terminalLightSurface = theme.WithAccent(theme.Light(), t.Color.Accent.Default)
-	terminalDarkSurface = theme.WithAccent(theme.Dark(), t.Color.Accent.Default)
-	terminalSurfaceCache.theme = nil
+func setTerminalSurfaces(light, dark *theme.Theme) {
+	terminalLightSurface, terminalDarkSurface = light, dark
+	clear(terminalSurfaceCache)
 }
 
 // Terminal chrome follows its rendered surface, independently of the app appearance.
 func terminalSurface(background color.NRGBA) *theme.Theme {
-	if terminalSurfaceCache.theme != nil && terminalSurfaceCache.background == background {
-		return terminalSurfaceCache.theme
+	if surface := terminalSurfaceCache[background]; surface != nil {
+		return surface
+	}
+	// A remote application can change the background repeatedly. Bound cached
+	// palettes while letting a workspace mix several schemes without rebuilding.
+	if len(terminalSurfaceCache) >= 2*maxTerminalPanes {
+		clear(terminalSurfaceCache)
 	}
 	surface := uikit.TerminalChrome(background, terminalLightSurface, terminalDarkSurface)
-	terminalSurfaceCache.background, terminalSurfaceCache.theme = background, surface
+	terminalSurfaceCache[background] = surface
 	return surface
-}
-
-func terminalScrollbarColor(background color.NRGBA) ui.Color {
-	light := terminalLightSurface.C.Scrollbar.Color
-	dark := terminalDarkSurface.C.Scrollbar.Color
-	if uikit.ColorContrast(dark, background) > uikit.ColorContrast(light, background) {
-		return uikit.Color(dark)
-	}
-	return uikit.Color(light)
 }

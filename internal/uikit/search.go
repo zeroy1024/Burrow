@@ -94,7 +94,7 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 		}
 	})
 	StyleDisabled(parts.Root, props.Disabled)
-	focused := parts.Input.FocusVisible() && !parts.Input.IsDisabled()
+	focused := parts.Input.Focused() && !parts.Input.IsDisabled()
 	if props.Variant == SearchFilter {
 		styleFormControl(parts.Root, "", focused)
 	} else {

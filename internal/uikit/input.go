@@ -39,7 +39,7 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 		if p.Handle != nil {
 			input.Bind(p.Handle)
 		}
-		input.Placeholder(p.Placeholder)
+		input.Placeholder(p.Placeholder).PlaceholderColor(Color(field.Placeholder))
 		if p.Mono {
 			input.Font(strings.Join(field.MonoFont, ", ")).FontSize(field.MonoSize).LetterSpacing(field.MonoTracking)
 		}
@@ -90,7 +90,7 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 
 // StyleFormControl is applied once, after this frame's edit and blur validation.
 func StyleFormControl(e ui.Element, message string) ui.Element {
-	return styleFormControl(e, message, e.FocusVisible())
+	return styleFormControl(e, message, e.Focused())
 }
 
 func styleFormControl(e ui.Element, message string, focused bool) ui.Element {
@@ -99,19 +99,26 @@ func styleFormControl(e ui.Element, message string, focused bool) ui.Element {
 	if e.Hovered() {
 		border = p.BorderHover
 	}
-	shadow := slices.Clone(p.FocusShadow)
-	for index := range shadow {
-		shadow[index].Color.A = 0
-	}
+	ring := p.FocusShadow
 	if focused {
-		shadow = p.FocusShadow
+		border = p.BorderFocus
 	}
 	if message != "" {
-		shadow = p.ErrorShadow
+		ring = p.ErrorShadow
+		border = ring[0].Color
 		e.Error(message)
 	}
 	if e.IsDisabled() {
 		border = p.DisabledBorder
+	}
+	shadow := slices.Clone(ring)
+	// The border paints the first point of the ring. Only draw the extra
+	// inset width requested by validation or increased contrast.
+	shadow[0].Spread = max(0, shadow[0].Spread-p.BorderWidth)
+	if !focused && message == "" {
+		for index := range shadow {
+			shadow[index].Color.A = 0
+		}
 	}
 	e.Border(p.BorderWidth, e.AnimateColor("border", Color(border), Tween(p.Transition)))
 	return AnimatedShadow(e, "input-ring", shadow, Tween(p.Transition))

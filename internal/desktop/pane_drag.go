@@ -5,7 +5,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 
@@ -443,7 +442,8 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 		Key: d, PaneRect: pane, TabRect: tab, Tab: tabTarget,
 		Settling: d.phase != dragActive, Motion: uikit.MotionOverride(a.reduceMotion(c)),
 	}, func() {
-		background := termtheme.TerminalBackground(a.sessionScheme(d.session), t.C.Pane.Bg, a.terminal.prefs.Background)
+		colors := a.terminalViewColors(c, a.sessionScheme(d.session), d.session, false)
+		background := colors.ChromeBackground
 		surface := terminalSurface(background)
 		uikit.DragPaneGhost(c, background, surface).Children(func() {
 			uikit.DragPaneHeader(c, surface).Children(func() {
@@ -454,7 +454,7 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 			})
 			width := p.Width - p.PaddingLeft - p.PaddingRight
 			height := p.Height - 2*p.PaddingY - p.HeaderHeight - t.Space.N8
-			a.terminalDragContents(c, d.session, d.viewport, width, height)
+			a.terminalDragContents(c, d.session, d.viewport, width, height, colors)
 		})
 	}, func() {
 		uikit.SessionTabPreview(c, a.paneTabProps(c, d.session)).FillWidth()
@@ -471,13 +471,12 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 }
 
 func (a *app) paneDragPreview(c *ui.Context, session *remoteSession) {
-	t := theme.Current()
-	background := termtheme.TerminalBackground(a.sessionScheme(session), t.C.Pane.Bg, a.terminal.prefs.Background)
+	background := a.terminalViewColors(c, a.sessionScheme(session), session, false).ChromeBackground
 	surface := terminalSurface(background)
 	// PassThrough is per element in MyGo; every preview descendant must opt out of hit testing.
 	uikit.DragPaneGhost(c, background, surface).Children(func() {
 		uikit.DragPaneHeader(c, surface).Children(func() {
-			uikit.ConnectionDot(c, connectionIndicatorState(session.state), t.C.Tab.DotSize)
+			uikit.ConnectionDot(c, connectionIndicatorState(session.state), surface.C.Tab.DotSize)
 			uikit.DragPaneTitle(c, session.endpoint.name, surface)
 		})
 		uikit.DragSkeleton(c, surface)

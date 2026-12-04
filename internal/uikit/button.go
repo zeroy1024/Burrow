@@ -56,17 +56,33 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 		bg, hover, pressed, fg = p.DangerPlainBgHover, p.DangerPlainBgHover, p.DangerPlainBgHover, p.DangerPlainText
 		bg.A = 0
 	}
+	state := 0
 	if !disabled {
 		if e.Pressed() {
-			bg = pressed
+			state = 2
 		} else if e.Hovered() {
-			bg = hover
+			state = 1
 		}
 	}
 	if props.Variant == ButtonSecondary {
 		e.Border(p.BorderWidth, Color(p.Border))
 	}
-	e.Background(e.AnimateColor("background", Color(bg), Tween(p.Transition))).TextColor(Color(fg))
+	shades := [3]ui.Color{Color(bg), Color(hover), Color(pressed)}
+	animation := Tween(p.Transition)
+	var background ui.Color
+	if props.Variant == ButtonPrimary || props.Variant == ButtonDanger {
+		// Animate the interaction, so a theme change replaces fill and text together.
+		animation.NonMotion = true
+		position := e.AnimateTo("solid-button-state", float32(state), animation)
+		if position <= 1 {
+			background = shades[0].Mix(shades[1], position)
+		} else {
+			background = shades[1].Mix(shades[2], position-1)
+		}
+	} else {
+		background = e.AnimateColor("background", shades[state], animation)
+	}
+	e.Background(background).TextColor(Color(fg))
 	if e.FocusVisible() && !disabled {
 		Shadow(e, p.FocusShadow)
 	}
@@ -75,7 +91,7 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 	}
 	e.Children(func() {
 		if props.Loading {
-			Spinner(c, SpinnerProps{Size: SizeSm, Tone: buttonContentTone(props.Variant), Label: locales.MessageProcessing2(), Motion: props.Motion}).PassThrough()
+			spinner(c, SpinnerProps{Size: SizeSm, Label: locales.MessageProcessing2(), Motion: props.Motion}, Color(fg)).PassThrough()
 		} else if props.Icon != "" {
 			ui.Icon(c, IconSVG(props.Icon)).Size(t.C.IconButton.IconSize, t.C.IconButton.IconSize).PassThrough()
 		} else if props.Leading != nil {
@@ -86,23 +102,16 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 		}
 		if props.Kbd != "" {
 			tone := KbdKeycap
-			if props.Variant == ButtonPrimary || props.Variant == ButtonDanger {
+			switch props.Variant {
+			case ButtonPrimary:
 				tone = KbdOnAccent
+			case ButtonDanger:
+				tone = kbdOnDanger
 			}
 			Kbd(c, props.Kbd, KbdProps{Tone: tone}).MarginStart(p.KbdGap - p.Gap)
 		}
 	})
 	return StyleDisabled(e, disabled)
-}
-
-func buttonContentTone(variant ButtonVariant) Tone {
-	if variant == ButtonPrimary || variant == ButtonDanger {
-		return ToneOnAccent
-	}
-	if variant == ButtonDangerPlain {
-		return ToneDanger
-	}
-	return ToneNeutral
 }
 
 func StyleDisabled(e ui.Element, disabled bool) ui.Element {
@@ -114,10 +123,6 @@ func StyleDisabled(e ui.Element, disabled bool) ui.Element {
 		e.Opacity(theme.Current().Opacity.Disabled / 0.5)
 	}
 	return e
-}
-
-func StyleIconButton(e ui.Element, t *theme.Theme) ui.Element {
-	return styleIconButton(e, t, IconPlain, false)
 }
 
 func styleIconButton(e ui.Element, t *theme.Theme, variant IconVariant, on bool) ui.Element {
@@ -136,7 +141,7 @@ func styleIconButton(e ui.Element, t *theme.Theme, variant IconVariant, on bool)
 			hover, pressed = Color(t.C.Desktop.RailHover), Color(t.C.Desktop.RailPressed)
 		}
 		if on {
-			bg, ink = Color(t.Color.Accent.Tint10), Color(t.Color.Text.AccentStrong)
+			bg, ink = Color(t.Color.Accent.Tint10), Color(t.Color.Accent.Indicator)
 			hover, pressed = Color(t.Color.Accent.Tint28), Color(t.Color.Accent.Tint35)
 		}
 	} else if on {

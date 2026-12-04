@@ -95,17 +95,14 @@ func SessionTab(c *ui.Context, props SessionTabProps) ui.Element {
 		}
 	})
 	*selected = props.Selected
-	foreground := sessionTabForeground(props)
+	foreground := sessionTabForeground(props, button.Hovered())
 	animation := Tween(p.StateTransition)
 	hint := props.Hint
 	if hint != "" {
 		hint += " · "
 	}
 	hint += props.State.Label()
-	if props.Variant == SessionTabFiles {
-		Tip(c, button, hint)
-		button.TextColor(button.AnimateColor("text", foreground, animation))
-	}
+	Tip(c, button, hint)
 	background := ui.Transparent
 	if props.Selected {
 		background = Color(p.BgSelected)
@@ -113,13 +110,16 @@ func SessionTab(c *ui.Context, props SessionTabProps) ui.Element {
 	} else if button.Hovered() {
 		background = Color(p.BgHover)
 	}
-	button.Background(button.AnimateColor("background", background, animation))
+	// The window material switches appearance immediately. Only interpolate
+	// between tab states that belong to the same light or dark palette.
+	textKey, fillKey := "text-light", "fill-light"
+	if t.IsDark {
+		textKey, fillKey = "text-dark", "fill-dark"
+	}
+	button.TextColor(button.AnimateColor(textKey, foreground, animation)).
+		Background(button.AnimateColor(fillKey, background, animation))
 	if button.FocusVisible() {
 		Shadow(button, t.Shadow.ControlFocus)
-	}
-	if props.Variant == SessionTabTerminal {
-		button.TextColor(button.AnimateColor("text", foreground, animation))
-		Tip(c, button, hint)
 	}
 	return button
 }
@@ -150,7 +150,7 @@ func SessionTabPreview(c *ui.Context, props SessionTabProps) ui.Element {
 	props.Selected = true
 	preview := ui.Row(c).Key(props.Key).Height(p.Height).Shrink(0).
 		Padding(0, p.PaddingRight, 0, p.PaddingLeft).Gap(p.Gap).Radius(p.Radius).
-		Center().Background(Color(p.BgSelected)).TextColor(sessionTabForeground(props)).Clip().PassThrough()
+		Center().Background(Color(p.BgSelected)).TextColor(sessionTabForeground(props, false)).Clip().PassThrough()
 	Shadow(preview, p.ShadowSelected)
 	return preview.Children(func() {
 		sessionTabLabel(c, props)
@@ -161,18 +161,18 @@ func SessionTabPreview(c *ui.Context, props SessionTabProps) ui.Element {
 	})
 }
 
-func sessionTabForeground(props SessionTabProps) ui.Color {
+func sessionTabForeground(props SessionTabProps, hovered bool) ui.Color {
 	p := theme.Current().C.Tab
-	foreground := Color(p.Text)
-	if props.Selected {
-		foreground = Color(p.TextSelected)
+	if props.Variant == SessionTabFiles && props.State == ConnError && props.Selected {
+		return Color(p.TextErrorSelected)
+	}
+	if props.Selected || hovered {
+		return Color(p.TextSelected)
 	}
 	if props.State == ConnDisconnected {
-		foreground = Color(p.TextDisconnected)
-	} else if props.Variant == SessionTabFiles && props.State == ConnError && props.Selected {
-		foreground = Color(p.TextErrorSelected)
+		return Color(p.TextDisconnected)
 	}
-	return foreground
+	return Color(p.Text)
 }
 
 func sessionTabLeadingWidth(props SessionTabProps) float32 {

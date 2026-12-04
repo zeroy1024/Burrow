@@ -618,7 +618,7 @@ def settings(driver):
     _press(driver, "深色", ("radio",))
     _press(driver, "紫色")
     driver.wait("dark theme and accent saved", lambda: _checked(driver, "深色", "radio") and _checked(driver, "紫色", "button")
-                and _preferences(driver)["appTheme"] == "dark" and _preferences(driver)["accent"] != "#0a84ff")
+                and _preferences(driver)["appTheme"] == "dark" and _preferences(driver)["accent"] == "#8e5cf7")
 
     _settings_page(driver, "终端")
     before = _preferences(driver)
