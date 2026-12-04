@@ -66,7 +66,6 @@ type settingsState struct {
 	allSchemes                     bool
 	recording                      string
 	pendingBinding, conflictAction string
-	fonts                          []string
 	license                        int
 }
 
@@ -127,6 +126,8 @@ func (a *app) loadAppPreferences() error {
 	if os.Getenv("MYGO_LOCALE") == "" {
 		mygo.App.SetLocale(a.prefs.Locale)
 	}
+	// Font enumeration can take tens of milliseconds on the first call.
+	go terminalFontOptions()
 	return nil
 }
 

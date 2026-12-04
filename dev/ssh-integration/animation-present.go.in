@@ -1,0 +1,239 @@
+//go:build darwin
+
+package metal
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
+)
+
+const animationTraceLimit = 1 << 16
+
+type animationTraceFrame struct {
+	Submitted float64 `json:"submitted"`
+	Presented float64 `json:"presented"`
+	Surface   int     `json:"surface"`
+}
+
+type animationTraceUnchanged struct {
+	At      float64 `json:"at"`
+	Surface int     `json:"surface"`
+}
+
+type animationTraceSummary struct {
+	Submitted int    `json:"submitted"`
+	Recorded  int    `json:"recorded"`
+	Pending   int    `json:"pending"`
+	Unmatched int    `json:"unmatched"`
+	Duplicate int    `json:"duplicate"`
+	Overflow  int    `json:"overflow"`
+	Unchanged int    `json:"unchanged"`
+	Error     string `json:"error,omitempty"`
+}
+
+var (
+	animationTracePath = os.Getenv("BURROW_ANIMATION_TRACE")
+	animationTraceOnce sync.Once
+	animationQuartz    uintptr
+	animationTraceNow  func() float64
+	animationTraceAt   objc.SEL
+	animationTraceAdd  objc.SEL
+	animationHandler   objc.Block
+
+	animationTrace struct {
+		sync.Mutex
+		closed    bool
+		surfaces  map[id]int
+		pending   map[objc.ID]animationTraceFrame
+		frames    []animationTraceFrame
+		unchanged []animationTraceUnchanged
+		summary   animationTraceSummary
+	}
+)
+
+func prepareAnimationTrace() {
+	// The app can mark the splash before Metal loads the framework.
+	library, err := purego.Dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", purego.RTLD_LOCAL|purego.RTLD_NOW)
+	if err != nil {
+		animationTrace.summary.Error = err.Error()
+		return
+	}
+	clock, err := purego.Dlsym(library, "CACurrentMediaTime")
+	if err != nil {
+		animationTrace.summary.Error = errors.Join(err, purego.Dlclose(library)).Error()
+		return
+	}
+	animationQuartz = library
+	purego.RegisterFunc(&animationTraceNow, clock)
+	animationTraceAt = objc.RegisterName("presentedTime")
+	animationTraceAdd = objc.RegisterName("addPresentedHandler:")
+	animationHandler = objc.NewBlock(recordAnimationPresentation)
+	animationTrace.surfaces = make(map[id]int)
+	animationTrace.pending = make(map[objc.ID]animationTraceFrame, 16)
+	animationTrace.frames = make([]animationTraceFrame, 0, animationTraceLimit)
+}
+
+// AnimationPerfClock marks app events on the drawable's host-time clock.
+func AnimationPerfClock() float64 {
+	if animationTracePath == "" {
+		return 0
+	}
+	animationTraceOnce.Do(prepareAnimationTrace)
+	animationTrace.Lock()
+	defer animationTrace.Unlock()
+	if animationTrace.closed || animationTraceNow == nil {
+		return 0
+	}
+	return animationTraceNow()
+}
+
+func traceAnimationPresent(layer, drawable id) {
+	if animationTracePath == "" {
+		return
+	}
+	animationTraceOnce.Do(prepareAnimationTrace)
+	if animationTraceNow == nil {
+		return
+	}
+	native := objc.ID(drawable)
+	animationTrace.Lock()
+	if animationTrace.closed {
+		animationTrace.Unlock()
+		return
+	}
+	animationTrace.summary.Submitted++
+	// The callback receives this drawable. Its numeric drawableID is
+	// unique only within the layer, and a run can show multiple windows.
+	if _, exists := animationTrace.pending[native]; exists {
+		animationTrace.summary.Duplicate++
+		animationTrace.Unlock()
+		return
+	}
+	if len(animationTrace.pending) == animationTraceLimit {
+		animationTrace.summary.Overflow++
+		animationTrace.Unlock()
+		return
+	}
+	animationTrace.pending[native] = animationTraceFrame{Submitted: animationTraceNow(), Surface: animationSurface(layer)}
+	animationTrace.Unlock()
+	native.Send(animationTraceAdd, animationHandler)
+}
+
+func animationSurface(layer id) int {
+	surface := animationTrace.surfaces[layer]
+	if surface == 0 {
+		surface = len(animationTrace.surfaces) + 1
+		animationTrace.surfaces[layer] = surface
+	}
+	return surface
+}
+
+func traceAnimationUnchanged(layer id) {
+	if animationTracePath == "" {
+		return
+	}
+	animationTraceOnce.Do(prepareAnimationTrace)
+	animationTrace.Lock()
+	defer animationTrace.Unlock()
+	if animationTrace.closed || animationTraceNow == nil {
+		return
+	}
+	if len(animationTrace.unchanged) == animationTraceLimit {
+		animationTrace.summary.Overflow++
+		return
+	}
+	animationTrace.unchanged = append(animationTrace.unchanged, animationTraceUnchanged{
+		At: animationTraceNow(), Surface: animationSurface(layer),
+	})
+}
+
+func recordAnimationPresentation(_ objc.Block, native objc.ID) {
+	presented := objc.Send[float64](native, animationTraceAt)
+	animationTrace.Lock()
+	defer animationTrace.Unlock()
+	if animationTrace.closed {
+		return
+	}
+	frame, known := animationTrace.pending[native]
+	if !known {
+		animationTrace.summary.Unmatched++
+		return
+	}
+	delete(animationTrace.pending, native)
+	if len(animationTrace.frames) == cap(animationTrace.frames) {
+		animationTrace.summary.Overflow++
+		return
+	}
+	frame.Presented = presented
+	animationTrace.frames = append(animationTrace.frames, frame)
+}
+
+// FlushAnimationProbe writes the bounded trace after the native loop exits.
+func FlushAnimationProbe() {
+	if animationTracePath == "" {
+		return
+	}
+	if !filepath.IsAbs(animationTracePath) {
+		log.Print("animation probe: BURROW_ANIMATION_TRACE must be an absolute path")
+		return
+	}
+	// A quit before the first frame need not load the clock or the callback.
+	animationTraceOnce.Do(func() {})
+	animationTrace.Lock()
+	animationTrace.closed = true
+	frames, unchanged, summary := animationTrace.frames, animationTrace.unchanged, animationTrace.summary
+	summary.Recorded = len(frames)
+	summary.Pending = len(animationTrace.pending)
+	summary.Unchanged = len(unchanged)
+	animationTrace.Unlock()
+	if animationHandler != 0 {
+		defer animationHandler.Release()
+	}
+	if animationQuartz != 0 {
+		defer purego.Dlclose(animationQuartz)
+	}
+	err := writeAnimationProbe(animationTracePath, func(encoder *json.Encoder) error {
+		for _, frame := range frames {
+			if err := encoder.Encode(frame); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	err = errors.Join(err, writeAnimationProbe(animationTracePath+".unchanged.json", func(encoder *json.Encoder) error {
+		if unchanged == nil {
+			unchanged = []animationTraceUnchanged{}
+		}
+		return encoder.Encode(unchanged)
+	}))
+	if err != nil {
+		if summary.Error == "" {
+			summary.Error = err.Error()
+		} else {
+			summary.Error += "; " + err.Error()
+		}
+		log.Printf("animation probe: %v", err)
+	}
+	if err := writeAnimationProbe(animationTracePath+".summary.json", func(encoder *json.Encoder) error {
+		return encoder.Encode(summary)
+	}); err != nil {
+		log.Printf("animation probe summary: %v", err)
+	}
+}
+
+func writeAnimationProbe(path string, encode func(*json.Encoder) error) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	writer := bufio.NewWriter(file)
+	return errors.Join(encode(json.NewEncoder(writer)), writer.Flush(), file.Close())
+}

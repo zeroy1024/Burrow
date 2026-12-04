@@ -102,7 +102,7 @@ Passing checks establish only the scope actually run. See [interpreting validati
 
 [Packaging](../.github/workflows/package.yml) runs on `v*` tag pushes or manual dispatch naming an existing version tag. Both check out that tag and require it to match `mygo.json`, such as `0.1.9` / `v0.1.9`. Manual dispatch can rebuild an existing version after workflow fixes without moving its tag. Hosted `ubuntu-24.04` cross-builds NSIS installers for Windows amd64/arm64 and extracts them with the `7zip` package's `7z` for verification. Apple Silicon `macos-15` builds the ARM64 DMG. Installer checks include EXE, DLL, and both license files; macOS checks bundle license resources and DMG. Both build jobs have only `contents: read` and keep their output as Actions artifacts for 14 days. A separate release job then checks the manifests against the files, writes `SHA256SUMS`, and uploads to the tag's draft Release. Only that job holds `contents: write`.
 
-GitHub needs no self-hosted runner registration. Configure three repository **Settings → Secrets and variables → Actions** Secrets for packaging:
+Commit checks and packaging use GitHub-hosted runners. Configure three repository **Settings → Secrets and variables → Actions** Secrets for packaging:
 
 | Secret | Contents |
 |---|---|
@@ -186,6 +186,14 @@ The pre-push gate has one entry point, `mise run gate` ([scripts/gate.py](../scr
 The native driver is `python3 -B -u scripts/ssh-integration-ui.py`, with `--concurrent-split`, `--file-protocols`, `--core-e2e`, `--coverage`, and `--migration`. It requires an unlocked macOS graphical session that can receive keyboard focus. Run separately from SDK Docker tests so connection counters do not interfere.
 
 Arguments, isolation, assertions, and fixture shutdown are maintained in [integration and native E2E](../dev/ssh-integration/README.md).
+
+## Animation performance
+
+Run `mise run animation-perf` on an Apple Silicon Mac with an unlocked graphical session. The task builds an isolated app, starts the Docker fixtures, and drives the native window for three repetitions by default. It uses keyboard focus while running. Pass `--scenario terminal-layout` to measure only the terminal layout group, or `--output` to choose an empty report directory. The [scenario list](../scripts/animation_perf_scenarios.py) also has a separate startup measurement in the runner.
+
+`report.md` and `report.json` show actual presentation intervals, the longest gaps, and estimated missed refresh opportunities. The report counts submitted frames that did not appear and unchanged render attempts separately. Scrolling replays a series of wheel events. Terminal output sliding, scrollbar fading, monitoring shimmer and heartbeat, and transfer progress are measured during active animation. Shimmer and output sliding use their own cadence targets. Dropping a file into the transfer queue measures time to first presentation. Use a fixed refresh mode to build and compare baselines on the same Mac and display mode. Pass `--baseline` to compare with a previous report. When the report detects missed opportunities, a separate MyGo frame-timing pass writes `slow-frame-breakdown.json`. Missing scenes or insufficient frame samples invalidate the measurement.
+
+The [animation workflow](../.github/workflows/animation-perf.yml) runs automatically on updates to `main` and looks up the previous successful report for comparison. To enable it, provision Docker and GitHub CLI on a dedicated Mac with an interactive graphical session, register an ARM64 runner with the `burrow-animation` label, then set the repository variable `BURROW_ANIMATION_RUNNER=true`.
 
 ## Where to make changes
 

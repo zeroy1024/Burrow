@@ -232,6 +232,29 @@ func TestPreciseMomentumAtLiveEdge(t *testing.T) {
 	}
 }
 
+func TestFractionalHistoryScrollKeepsCurrentVTRows(t *testing.T) {
+	term, view := regressionPane(t)
+	for range 90 {
+		term.Feed([]byte("row\r\n"))
+	}
+	view.Frame()
+	term.scrollTo(10)
+	view.Frame()
+	revision := term.revision
+	view.Scroll(100, 150, 0, term.layout.LineHeight/4)
+	view.Frame()
+	if term.revision != revision || term.position(term.visible.scroll) != 10.25 {
+		t.Fatalf("fractional scroll changed VT revision or position: %d, %v",
+			term.revision, term.position(term.visible.scroll))
+	}
+	view.Scroll(100, 150, 0, term.layout.LineHeight)
+	view.Frame()
+	if term.revision != revision+1 || term.position(term.visible.scroll) != 11.25 {
+		t.Fatalf("scroll past a row did not update the viewport: %d, %v",
+			term.revision, term.position(term.visible.scroll))
+	}
+}
+
 func TestOutputBetweenLandingAndPaint(t *testing.T) {
 	term, view := regressionPane(t)
 	for range 45 {

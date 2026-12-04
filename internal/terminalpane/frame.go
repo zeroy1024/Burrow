@@ -1,6 +1,7 @@
 package terminalpane
 
 import (
+	"fmt"
 	"math"
 	"unsafe"
 
@@ -106,12 +107,27 @@ func (g *grid) frame(l Layout, scale float32, previous frame) (frame, error) {
 }
 
 func (g *grid) rowCells(colors frameColors) ([]glyphCell, error) {
+	// GhosttyCellsView borrows the row's packed cells from the render state.
+	// A zero word has no grapheme or background, so it needs no per-cell calls.
+	var raw struct {
+		cells *uint64
+		len   uintptr
+	}
+	if err := nativeError(g.getRow(g.iterator, 5, unsafe.Pointer(&raw))); err != nil {
+		return nil, err
+	}
+	if raw.cells == nil || raw.len != uintptr(g.cols) {
+		return nil, fmt.Errorf("Ghostty VT returned an invalid view of the %d-column row", g.cols)
+	}
 	if err := nativeError(g.getRow(g.iterator, 3, unsafe.Pointer(&g.cells))); err != nil {
 		return nil, err
 	}
 	var cells []glyphCell
 	var scratch [8]rune
-	for x := 0; x < g.cols; x++ {
+	for x, value := range unsafe.Slice(raw.cells, int(raw.len)) {
+		if value == 0 {
+			continue
+		}
 		if err := nativeError(g.selectCell(g.cells, uint16(x))); err != nil {
 			return nil, err
 		}

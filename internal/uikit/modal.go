@@ -190,6 +190,17 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			}
 			backdrop.AnimatePose(ui.Pose{Fade: fade}, backdropAnimation)
 			panel.AnimatePose(ui.Pose{Y: y, Scale: scale}, panelAnimation)
+			if !reduced && !c.Instant() {
+				// Keep the form's drawing while it moves inside the backdrop's
+				// opacity group, then return to direct painting at rest.
+				openingFade := p.Fade - c.Now().Sub(state.EnterStarted)
+				if state.Closing || openingFade > 0 {
+					panel.Cache()
+					if !state.Closing {
+						c.After(openingFade)
+					}
+				}
+			}
 			parts := ModalParts{Panel: panel, Backdrop: backdrop, Bounds: bounds, state: state, context: c}
 			if props.Header != nil {
 				props.Header(parts)

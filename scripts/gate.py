@@ -29,10 +29,10 @@ def start_fixture(args, env):
 
 
 @contextmanager
-def fixtures(kinds):
+def fixtures(kinds, *, scratch=None):
     containers = []
     try:
-        ssh = start_fixture([], os.environ)
+        ssh = start_fixture(["--scratch", str(scratch)] if scratch else [], os.environ)
         containers.append(ssh["container"])
         env = dict(os.environ, BURROW_TEST_ADDRESS=ssh["address"], BURROW_TEST_DIR=ssh["directory"])
         for kind in kinds:

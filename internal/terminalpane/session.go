@@ -365,7 +365,10 @@ func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) {
 	if l.Width == w && l.Height == h && l.Header == header && l.Footer == footer && l.Side == side && t.scale == scale {
 		return
 	}
-	cw, ch, baseline := fontGrid(t.font, t.requestedHeight, scale)
+	cw, ch, baseline := l.CellWidth, l.LineHeight, t.baseline
+	if cw == 0 || t.scale != scale {
+		cw, ch, baseline = fontGrid(t.font, t.requestedHeight, scale)
+	}
 	l = NewLayout(w, h, header, footer, side, cw, ch)
 	resized := t.g.cols != l.Columns || t.g.rows != l.Rows
 	x, y := int(math.Round(float64(cw*scale))), int(math.Round(float64(ch*scale)))
@@ -433,6 +436,7 @@ func (t *Terminal) scrollTo(p float64) {
 	last := t.livePosition(bar.Total - bar.Len)
 	p = min(last, max(0, p))
 	t.resetSlide()
+	wasFollowing := t.follow
 	t.follow = p == last
 	if t.follow {
 		t.fraction = 0
@@ -440,6 +444,11 @@ func (t *Terminal) scrollTo(p float64) {
 	} else {
 		base := int(p)
 		t.fraction = p - float64(base)
+		// Motion within a row is a paint offset. The VT viewport and its
+		// copied cells only need updating when crossing a row boundary.
+		if !wasFollowing && uint64(base) == bar.Offset {
+			return
+		}
 		t.g.at(base)
 	}
 	t.revision++

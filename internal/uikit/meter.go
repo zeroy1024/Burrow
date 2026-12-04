@@ -32,7 +32,15 @@ func Meter(c *ui.Context, value, low, high float64, props MeterProps) ui.Element
 		shown = container.AnimateTo("meter", shown, Tween(t.Motion.Duration.Focus))
 	}
 	fillColor := container.AnimateColor("fill", Color(ink), Tween(t.Motion.Duration.Focus))
-	return container.Children(func() {
-		ui.Box(c).WidthPercent(shown * 100).Height(p.HeightMeter).Radius(p.Radius).Background(fillColor)
+	rtl := c.Direction() == ui.RightToLeft
+	return container.Draw(func(painter *ui.Painter, track ui.Rect) {
+		fill := track
+		fill.W *= shown
+		if rtl {
+			fill.X += track.W - fill.W
+		}
+		if fill.W > 0 {
+			painter.Fill(fill, fillColor, p.Radius)
+		}
 	})
 }

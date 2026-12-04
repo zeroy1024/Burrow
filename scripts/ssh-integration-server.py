@@ -216,6 +216,7 @@ def main():
     parser.add_argument("--ftp", action="store_true", help="start FTP using BURROW_TEST_DIR credentials")
     parser.add_argument("--ftps", action="store_true", help="start FTPS with a disposable trusted CA")
     parser.add_argument("--implicit", action="store_true", help="use implicit FTPS instead of explicit AUTH TLS")
+    parser.add_argument("--scratch", default="/private/tmp", help="parent directory for isolated SSH fixture data")
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[1]
     if args.ftp and args.ftps or args.implicit and not args.ftps:
@@ -228,7 +229,7 @@ def main():
     if args.ftp or args.ftps:
         start_ftp(project, "implicit" if args.implicit else "explicit" if args.ftps else "none")
         return
-    runtime = Path(tempfile.mkdtemp(prefix="burrow-integration-", dir="/private/tmp"))
+    runtime = Path(tempfile.mkdtemp(prefix="burrow-integration-", dir=args.scratch))
     os.chmod(runtime, 0o700)
     for name in ("password", "key_passphrase"):
         path = runtime / name

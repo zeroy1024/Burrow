@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 
 	"github.com/egoist/mygo"
@@ -259,19 +261,18 @@ func (a *app) settingsText(c *ui.Context, text string, props uikit.TextProps, si
 }
 
 func (a *app) settingsGroup(c *ui.Context, id, title, help string, fields []settingField) {
-	visible := make([]settingField, 0, len(fields))
-	for _, field := range fields {
-		if a.settingMatches(field.label, field.description) || a.settingMatches(field.label, field.help) {
-			visible = append(visible, field)
-		}
+	if strings.TrimSpace(a.settingsUI.query) != "" {
+		fields = slices.DeleteFunc(fields, func(field settingField) bool {
+			return !a.settingMatches(field.label, field.description) && !a.settingMatches(field.label, field.help)
+		})
 	}
-	if len(visible) == 0 {
+	if len(fields) == 0 {
 		return
 	}
 	t := theme.Current()
 	p := t.C.Settings
 	uikit.SettingsGroup(c, uikit.SettingsGroupProps{Key: id, Title: title, Help: help}, func() {
-		for index, field := range visible {
+		for index, field := range fields {
 			uikit.SettingsRow(c, uikit.SettingsRowProps{
 				Key: field.id, Gap: p.RowGap, Title: field.label, Detail: field.description,
 				Divider: index > 0,
@@ -516,15 +517,21 @@ func (a *app) terminalPreview(c *ui.Context) {
 				} else if prefs.CursorShape == termtheme.CursorUnderline {
 					height = t.Size.Divider
 				}
-				shown := float32(1)
-				blink := prefs.CursorBlink
-				if blink && c.Now().UnixNano()/int64(termtheme.CursorBlinkInterval)%2 != 0 {
-					shown = 0
+				cursor := ui.Box(c).Size(width, height)
+				ink := uikit.Color(scheme.Cursor)
+				if !prefs.CursorBlink {
+					cursor.Background(ink)
+					return
 				}
-				if blink {
-					c.After(termtheme.CursorBlinkInterval)
-				}
-				ui.Box(c).Size(width, height).Background(uikit.Color(scheme.Cursor)).Opacity(shown)
+				// Blinking only changes paint, not the layout of the settings page.
+				cursor.Draw(func(p *ui.Painter, r ui.Rect) {
+					interval := termtheme.CursorBlinkInterval
+					phase := time.Duration(p.Now().UnixNano())
+					if phase/interval%2 == 0 {
+						p.Fill(r, ink, 0)
+					}
+					p.After(interval - phase%interval)
+				})
 			})
 		})
 	})
@@ -574,13 +581,15 @@ func (a *app) terminalColorSettings(c *ui.Context) {
 					})
 				},
 			})
-			a.schemeGrid(c)
+			names := termtheme.Names()
+			a.schemeGrid(c, names)
+			options := settingsSchemeOptions(c, names)
 			if a.terminal.mode.Kind == termtheme.FollowApp {
-				a.schemeSelectRow(c, locales.MessageLightAppearance(), &a.terminal.followLight)
-				a.schemeSelectRow(c, locales.MessageDarkAppearance(), &a.terminal.followDark)
+				a.schemeSelectRow(c, locales.MessageLightAppearance(), &a.terminal.followLight, options)
+				a.schemeSelectRow(c, locales.MessageDarkAppearance(), &a.terminal.followDark, options)
 			} else {
 				selected := a.terminal.mode.Name
-				a.schemeSelectRow(c, locales.MessageScheme(), &selected)
+				a.schemeSelectRow(c, locales.MessageScheme(), &selected, options)
 				if selected != a.terminal.mode.Name {
 					a.changeTerminalSettings(func() { a.terminal.mode = termtheme.Fixed(selected) })
 				}
@@ -594,22 +603,26 @@ func (a *app) terminalColorSettings(c *ui.Context) {
 	}}})
 }
 
-func (a *app) schemeSelectRow(c *ui.Context, label string, value *string) {
+func (a *app) schemeSelectRow(c *ui.Context, label string, value *string, options []uikit.Option[string]) {
 	uikit.SettingsRow(c, uikit.SettingsRowProps{
 		Key: label, Gap: theme.Current().C.Settings.RowGap, Divider: true, Title: label,
 		Control: func() {
 			selected := *value
-			if a.settingsSchemeSelect(c, label, &selected) {
+			// The value is a per-frame copy; key the control independently of it.
+			uikit.Select(c.Key("settings-scheme"), &selected, options, uikit.SelectProps{
+				Motion: uikit.MotionOverride(a.reduceMotion(c)), Label: label,
+			}).Width(theme.Current().C.Settings.SelectWidth)
+			if selected != *value {
 				a.changeTerminalSettings(func() { *value = selected })
 			}
 		},
 	})
 }
 
-func (a *app) schemeGrid(c *ui.Context) {
+func (a *app) schemeGrid(c *ui.Context, allNames []string) {
 	t := theme.Current()
 	names := []string{termtheme.DefaultLight, termtheme.DefaultDark, "Dracula", "Nord"}
-	for _, name := range termtheme.Names() {
+	for _, name := range allNames {
 		if !slices.Contains(names, name) {
 			names = append(names, name)
 		}
@@ -682,25 +695,29 @@ func (a *app) schemeCard(c *ui.Context, name string) {
 	}
 }
 
-func (a *app) terminalTextSettings(c *ui.Context) {
-	t := theme.Current()
-	if a.settingsUI.fonts == nil {
-		for _, family := range ui.FontFamilies() {
-			if family.Monospaced {
-				a.settingsUI.fonts = append(a.settingsUI.fonts, family.Name)
-			}
-		}
-		if index := slices.Index(a.settingsUI.fonts, "JetBrains Mono"); index > 0 {
-			a.settingsUI.fonts = append([]string{"JetBrains Mono"}, append(a.settingsUI.fonts[:index], a.settingsUI.fonts[index+1:]...)...)
+var terminalFontOptions = sync.OnceValue(func() []uikit.Option[string] {
+	var fonts []string
+	for _, family := range ui.FontFamilies() {
+		if family.Monospaced {
+			fonts = append(fonts, family.Name)
 		}
 	}
+	if index := slices.Index(fonts, "JetBrains Mono"); index > 0 {
+		copy(fonts[1:index+1], fonts[:index])
+		fonts[0] = "JetBrains Mono"
+	}
+	return uikit.StringOptions(fonts)
+})
+
+func (a *app) terminalTextSettings(c *ui.Context) {
+	t := theme.Current()
 	a.settingsGroup(c, "MessageFont", locales.MessageFont(), "", []settingField{
 		{"MessageFont", locales.MessageFont(), "", "", func() {
 			selected := a.terminal.prefs.FontFamily[0]
 			if uikit.Select(
 				c,
 				&selected,
-				uikit.StringOptions(a.settingsUI.fonts),
+				terminalFontOptions(),
 				uikit.SelectProps{Motion: uikit.MotionOverride(a.reduceMotion(c)), Label: locales.MessageFont()},
 			).Width(t.C.Settings.SelectWidth).Label(locales.MessageFont()).Changed() {
 				a.changeTerminalSettings(func() { a.terminal.prefs.FontFamily = []string{selected, "monospace"} })

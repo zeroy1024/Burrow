@@ -117,7 +117,7 @@ func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered bool) {
 		cursorColor = colorOf(f.colors.Cursor)
 	}
 	if t.lag > 0 {
-		p.After(time.Second / 60)
+		p.AnimationFrameRate(60)
 	}
 	mask := t.pageClip()
 	paint := func() { t.drawRows(p, r, lineY, bg) }

@@ -1,0 +1,73 @@
+package desktop
+
+import (
+	"encoding/json"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ebitengine/purego/objc"
+	"github.com/egoist/mygo"
+)
+
+var animationStartup struct {
+	Start, Opening, End float64
+	Reduced             bool
+}
+
+type animationWindow struct {
+	Start, End float64
+}
+
+var animationWindows = map[string][]animationWindow{}
+var animationLastStart = map[string]time.Time{}
+var animationHideMonitorSamples bool
+
+func writeAnimationDisplay() {
+	window := objc.ID(dockerIntegrationApp.window.NativeHandle())
+	screen := window.Send(objc.RegisterName("screen"))
+	description := screen.Send(objc.RegisterName("deviceDescription"))
+	key := objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), "NSScreenNumber")
+	number := description.Send(objc.RegisterName("objectForKey:"), key)
+	displayID := objc.Send[uint32](number, objc.RegisterName("unsignedIntValue"))
+	visible := objc.Send[uintptr](window, objc.RegisterName("occlusionState"))&2 != 0
+	content := dockerIntegrationApp.window.ContentBounds()
+	data, err := json.Marshal(map[string]any{
+		"id": displayID, "onscreen": visible, "at": mygo.AnimationPerfClock(),
+		"window_width": content.Width, "window_height": content.Height,
+	})
+	if err == nil {
+		err = os.WriteFile(filepath.Join(os.Getenv("BURROW_INTEGRATION_CONFIG"), "display.json"), data, 0600)
+	}
+	if err != nil {
+		log.Printf("animation display: %v", err)
+	}
+}
+
+func recordAnimationWindow(name string, age time.Duration, start time.Time, duration time.Duration) {
+	if animationLastStart[name] == start {
+		return
+	}
+	if now := mygo.AnimationPerfClock(); now > 0 {
+		begin := now - age.Seconds()
+		animationWindows[name] = append(animationWindows[name], animationWindow{begin, begin + duration.Seconds()})
+		animationLastStart[name] = start
+	}
+}
+
+func init() {
+	path := os.Getenv("BURROW_ANIMATION_TRACE")
+	if path == "" {
+		return
+	}
+	mygo.App.OnQuit(func() {
+		data, err := json.Marshal(map[string]any{"startup": animationStartup, "windows": animationWindows})
+		if err == nil {
+			err = os.WriteFile(path+".startup.json", data, 0600)
+		}
+		if err != nil {
+			log.Printf("animation startup markers: %v", err)
+		}
+	})
+}

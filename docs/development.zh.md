@@ -102,7 +102,7 @@ GOCACHE=/private/tmp/burrow-go-build mise exec -- go test ./...
 
 [编译打包](../.github/workflows/package.yml)由 `v*` 标签推送触发，也可在 Actions 中手动运行并填写已存在的版本标签。两种入口都检出指定标签的源码，并要求标签与 `mygo.json` 一致，例如版本 `0.1.9` 对应 `v0.1.9`。手动入口可在修复工作流后重建原版本，无需移动标签。Windows 使用托管 `ubuntu-24.04` 交叉构建 amd64/arm64 的 NSIS 安装程序，并通过 `7zip` 包提供的 `7z` 解包校验；macOS 使用托管 Apple Silicon `macos-15` 构建 ARM64 DMG。安装程序校验包括 EXE、DLL 和两个许可文件，macOS 校验 APP 内许可资源及 DMG。两个构建任务只有 `contents: read`，产物作为 Actions 附件保留 14 天；随后由单独的汇总任务核对清单与文件、生成 `SHA256SUMS`，并上传到该标签的 Release 草稿。只有汇总任务持有 `contents: write`。
 
-GitHub 不需要注册自托管 runner。打包需要在仓库的 **Settings → Secrets and variables → Actions** 配置三项 Secret：
+提交检查和打包使用 GitHub 托管 runner。打包需要在仓库的 **Settings → Secrets and variables → Actions** 配置三项 Secret：
 
 | Secret | 内容 |
 |---|---|
@@ -186,6 +186,14 @@ mise exec -- go test -race -tags=integration ./... -count=1 -timeout=180s
 原生驱动入口为 `python3 -B -u scripts/ssh-integration-ui.py`，提供 `--concurrent-split`、`--file-protocols`、`--core-e2e`、`--coverage` 和 `--migration`。需要已解锁且可获得键盘焦点的 macOS 图形会话；与 SDK Docker 测试分开运行，避免连接计数互相干扰。
 
 参数、隔离目录、覆盖断言和夹具停止方式统一维护在[联调与原生 E2E](../dev/ssh-integration/README.zh.md)。
+
+## 动画性能
+
+在已登录、未锁屏的 Apple Silicon Mac 上运行 `mise run animation-perf`。脚本自动构建隔离包、启动 Docker 夹具、操作真实窗口，默认重复三轮。运行时会使用键盘焦点。可用 `--scenario terminal-layout` 复测分屏一类动作，或用 `--output` 指定空的报告目录。完整清单以 [场景脚本](../scripts/animation_perf_scenarios.py) 为准，开屏在采集器内单独测量。
+
+`report.md` 和 `report.json` 按动作报告实际帧间隔、最长间隔、估算漏过的刷新次数。提交后未显示的帧和因画面没有变化而跳过的绘制单独计数。连续滚动由脚本发送一系列滚轮事件。终端输出滑动、滚动条淡出、监控扫光、监控心跳和传输进度仅在实际运动时统计，其中扫光和输出滑动分别使用各自的帧率目标。加入传输队列只记录首帧延迟。使用固定刷新模式做基线，在同一台 Mac 和同一显示模式下比较。`--baseline` 可传入上一份报告。发现漏过刷新时另跑 MyGo 分阶段计时，写入 `slow-frame-breakdown.json`。场景未触发或有效帧不足时报告无效，暂以报告观察性能变化。
+
+[动画性能工作流](../.github/workflows/animation-perf.yml) 在 `main` 更新时自动运行，并尝试下载上一轮成功的报告作为基线。首次启用时，在能持续提供图形会话的专用 Mac 上配置 Docker、GitHub CLI 和带 `burrow-animation` 标签的自托管 runner，再设置仓库变量 `BURROW_ANIMATION_RUNNER=true`。此后每轮由工作流启动和收尾。
 
 ## 修改入口
 

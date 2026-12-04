@@ -4,6 +4,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+- Smooth live SSH scrolling and dialog transitions, reduce the delay when first opening Settings, and make animated progress bars and monitor meters lighter to draw.
 - The Server Status header shows the host’s operating system icon and collection status. Expand **Operating system** for the system name and version.
 - The SSH pane scrollbar fades out after scrolling or dragging stops and the pointer leaves the right edge.
 - SSH drag previews preserve the first and last terminal rows. Growing a pane after clearing can bring newer scrollback into view and keep the prompt at the bottom.
@@ -19,6 +20,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 改善 SSH 实时输出滚动和弹窗进退场的流畅度，缩短首次打开设置的等待，并减少进度条与监控仪表动效的绘制开销。
 - 「服务器状态」标题栏显示主机的系统图标和采集状态，展开「系统」可查看系统名称和版本。
 - SSH 窗格停止滚动或拖动且指针离开右侧边缘后，滚动条会自动淡出。
 - SSH 窗格拖动预览完整显示首末行。清屏后拉高窗格时，若清屏后的历史足够补满新增行，原本贴底的输入行可继续贴底。

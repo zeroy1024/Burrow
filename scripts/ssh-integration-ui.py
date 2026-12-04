@@ -348,7 +348,13 @@ def ensure_unlocked():
         raise RuntimeError("Mac is locked; unlock the Mac before running native UI integration")
 
 
-def prepare(repo, task_dir, address, migration=False):
+def replace_once(content, before, after):
+    if content.count(before) != 1:
+        raise RuntimeError("integration overlay source no longer matches; isolation was not applied")
+    return content.replace(before, after, 1)
+
+
+def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
     host, port = address.rsplit(":", 1)
     if host not in ("127.0.0.1", "localhost", "[::1]"):
         raise RuntimeError("the UI fixture must use a loopback address")
@@ -407,11 +413,6 @@ def prepare(repo, task_dir, address, migration=False):
                    ("preferences", json.dumps(dict(version=1, defaultLocalDir=str(local_dir)))))
     os.chmod(config_dir / "burrow.db", 0o600)
     mapping = {}
-    def replace_once(content, before, after):
-        if content.count(before) != 1:
-            raise RuntimeError("integration overlay source no longer matches; isolation was not applied")
-        return content.replace(before, after, 1)
-
     original = repo / "internal/desktop/app.go"
     replacement = overlay_dir / "app.go"
     replacement.write_text(replace_once(original.read_text(),
@@ -629,6 +630,8 @@ func (secrets) DeleteSecret(service, account string) error {
     extra = overlay_dir / "integration_probe.go"
     extra.write_text(PROBE_SOURCE)
     mapping[str(repo / "internal/desktop/zz_docker_integration_probe.go")] = str(extra)
+    if extra_overlays is not None:
+        extra_overlays(mygo_dir, overlay_dir, mapping)
     overlay = overlay_dir / "overlay.json"
     overlay.write_text(json.dumps(dict(Replace=mapping)))
     return overlay, config_root
@@ -659,19 +662,22 @@ def isolated_agent(task_dir):
 
 
 class Driver:
-    def __init__(self, connection, task_dir, config_root):
+    def __init__(self, connection, task_dir, config_root, address, require_focus=True):
         self.connection = connection
         self.reader = connection.makefile("rb")
         self.task_dir = task_dir
         self.config_root = config_root
         self.counter = 0
         fixture = json.loads((task_dir / "server.json").read_text())
-        if fixture["address"] != os.environ["BURROW_TEST_ADDRESS"] or not fixture["container"].startswith("burrow-integration-"):
+        if fixture["address"] != address or not fixture["container"].startswith("burrow-integration-"):
             raise RuntimeError("native fixture metadata does not match the requested local server")
         self.container = fixture["container"]
+        self.address = address
+        self.require_focus = require_focus
+        self.focus_bundle = None
 
-    def call(self, method, params=None):
-        if method in ("input", "act"):
+    def call(self, method, params=None, *, check_focus=True):
+        if check_focus and method in ("input", "act"):
             self.window_focused()
         self.counter += 1
         request = dict(id=self.counter, method=method)
@@ -725,7 +731,11 @@ class Driver:
         self.input(dict(type="key", key=key))
 
     def window_focused(self):
+        if not self.require_focus:
+            return
         if not any(w.get("focused") for w in self.call("windows").get("windows", [])):
+            if self.focus_bundle is not None:
+                subprocess.run(["/usr/bin/open", "-a", str(self.focus_bundle)], check=True)
             self.menu("Focus window")
             self.wait("native window focus", lambda: any(w.get("focused") for w in self.call("windows").get("windows", [])))
 
@@ -981,7 +991,7 @@ class Driver:
     def add_catalog_record(self, name):
         self.settled()
         self.menu("Create catalog record")
-        host, port = os.environ["BURROW_TEST_ADDRESS"].rsplit(":", 1)
+        host, port = self.address.rsplit(":", 1)
         fields = (("名称", name), ("主机", host.strip("[]")), ("用户名", "burrow"), ("端口", port))
 
         def filled():
@@ -1283,14 +1293,14 @@ class Driver:
 
 @contextmanager
 def native_window(repo, bundle, env, config_root, run_dir, phase, ready_label="Docker Password", ready_role="listItem",
-                  expect_crash=False, relaunched_from=None):
+                  expect_crash=False, relaunched_from=None, launch_env=(), require_focus=True):
     log_path = run_dir / ("native-app-" + str(phase) + ".log")
     status_path = config_root / "app-exit-status"
     pid_path = config_root / "app.pid"
     status_path.write_text("pending")
     launch = ["/usr/bin/open", "-n", "-W", "-a", str(bundle), "--stdout", str(log_path), "--stderr", str(log_path)]
     for key in ("BURROW_INTEGRATION_CONFIG", "MYGO_AUTOMATION", "BURROW_TEST_DIR", "SSH_AUTH_SOCK",
-                "BURROW_INTEGRATION_RELAUNCH_LOG"):
+                "BURROW_INTEGRATION_RELAUNCH_LOG", *launch_env):
         if key in env:
             launch += ["--env", key + "=" + env[key]]
     # For an app-initiated restart, attach to the new PID instead of launching
@@ -1319,11 +1329,13 @@ def native_window(repo, bundle, env, config_root, run_dir, phase, ready_label="D
             if connection is None:
                 raise RuntimeError("native automation socket did not start; log: " + str(log_path))
             with connection:
-                driver = Driver(connection, Path(env["BURROW_TEST_DIR"]), config_root)
+                driver = Driver(connection, Path(env["BURROW_TEST_DIR"]), config_root, env["BURROW_TEST_ADDRESS"],
+                                require_focus)
                 try:
                     driver.wait("native window", lambda: driver.call("windows").get("windows"))
                     driver.menu("Focus window")
-                    driver.wait("focused native window", lambda: any(w.get("focused") for w in driver.call("windows").get("windows", [])))
+                    if require_focus:
+                        driver.wait("focused native window", lambda: any(w.get("focused") for w in driver.call("windows").get("windows", [])))
                     driver.wait("native view", lambda: driver.node(ready_label, ready_role), timeout=45)
                     yield driver
                 except Exception:
@@ -1386,6 +1398,26 @@ def integration_process(pid_path, bundle):
     return pid if str(bundle) in process.stdout else None
 
 
+def build_native_bundle(repo, template, overlay, run_dir, env, *, race=True):
+    binary = run_dir / "burrow-native-integration"
+    flags = ["-race"] if race else []
+    subprocess.run(["go", "build", *flags, "-modfile", str(overlay.parent / "integration.mod"),
+                    "-overlay", str(overlay), "-o", str(binary), "."], cwd=repo, env=env, check=True)
+    # AppKit needs a proper bundle to register/focus a native window reliably.
+    bundle = run_dir / "Burrow Integration.app"
+    shutil.copytree(template, bundle)
+    info_path = bundle / "Contents/Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    info["CFBundleIdentifier"] += ".integration." + str(os.getpid())
+    info["CFBundleName"] = "Burrow Integration"
+    info_path.write_bytes(plistlib.dumps(info))
+    launch_binary = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
+    shutil.copy2(binary, launch_binary)
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(bundle)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    return bundle
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare-only", action="store_true")
@@ -1407,24 +1439,9 @@ def main():
         print(overlay)
         return
     run_dir = Path(tempfile.mkdtemp(prefix="native-run-", dir=task_dir))
-    binary = run_dir / "burrow-native-integration"
     env = dict(os.environ, BURROW_INTEGRATION_CONFIG=str(config_root), MYGO_AUTOMATION=str(run_dir / "native.sock"))
     env.setdefault("GOCACHE", "/private/tmp/burrow-go-cache")
-    subprocess.run(["go", "build", "-race", "-modfile", str(overlay.parent / "integration.mod"),
-                    "-overlay", str(overlay), "-o", str(binary), "."], cwd=repo, env=env, check=True)
-    # AppKit needs a proper bundle to register/focus a native window reliably.
-    # Reuse only the packaging resources; the executable is the overlay build.
-    bundle = run_dir / "Burrow Integration.app"
-    shutil.copytree(args.template or repo / "build/darwin-arm64/Burrow.app", bundle)
-    info_path = bundle / "Contents/Info.plist"
-    info = plistlib.loads(info_path.read_bytes())
-    info["CFBundleIdentifier"] += ".integration." + str(os.getpid())
-    info["CFBundleName"] = "Burrow Integration"
-    info_path.write_bytes(plistlib.dumps(info))
-    launch_binary = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
-    shutil.copy2(binary, launch_binary)
-    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(bundle)],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    bundle = build_native_bundle(repo, args.template or repo / "build/darwin-arm64/Burrow.app", overlay, run_dir, env)
     mode = ("migration" if args.migration else "coverage" if args.coverage else "core-e2e" if args.core_e2e else
             "file-protocols" if args.file_protocols else "concurrent-split" if args.concurrent_split else "terminal")
     report = dict(mode=mode, status="failed", phases=[], configuration=str(config_root), bundle=str(bundle))

@@ -18,6 +18,34 @@ type testStream struct {
 
 func (s testStream) Write(b []byte) (int, error) { s.writes <- string(b); return len(b), nil }
 
+func TestFrameKeepsStyledBlankCells(t *testing.T) {
+	g, err := newGrid(8, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.close)
+	g.write([]byte(" \x1b[41m\x1b[X\x1b[C\x1b[48;2;1;2;3m\x1b[X\x1b[C\x1b[0mz"))
+	f, err := g.frame(NewLayout(80, 44, 0, 0, 0, 10, 20), 1, frame{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range f.rows {
+		if row.y != 0 {
+			continue
+		}
+		cells := row.cells
+		if len(cells) != 4 {
+			t.Fatalf("got %d cells, want the explicit space, two background cells and z", len(cells))
+		}
+		if cells[0].text != " " || cells[1].bg != colorOf(f.colors.Palette[1]) ||
+			cells[2].bg != ui.RGB(1, 2, 3) || cells[3].text != "z" {
+			t.Fatalf("unexpected rendered cells: %+v", cells)
+		}
+		return
+	}
+	t.Fatal("missing first visible row")
+}
+
 // A wrapped CJK row, the drag hit test and the IME caret must all use the
 // same physical grid, including the fractional part of a scroll.
 func TestPaneCoordinates(t *testing.T) {

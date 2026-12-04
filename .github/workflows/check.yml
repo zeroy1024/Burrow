@@ -64,6 +64,7 @@ jobs:
           for source in Path("scripts").glob("*.py"):
               ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
           PY
+          python3 -B -m unittest discover -s scripts -p 'test_animation_perf_report.py'
 
       - name: 检查第三方许可汇总
         run: python3 scripts/licenses.py --check

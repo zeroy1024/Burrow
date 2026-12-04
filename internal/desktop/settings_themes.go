@@ -99,18 +99,16 @@ func (a *app) deleteImportedTheme(name string) error {
 	return nil
 }
 
-func (a *app) settingsSchemeSelect(c *ui.Context, label string, value *string) bool {
+func settingsSchemeOptions(c *ui.Context, names []string) []uikit.Option[string] {
 	t := theme.Current()
-	previous := *value
-	options := make([]uikit.Option[string], 0, len(termtheme.Names()))
-	for _, name := range termtheme.Names() {
+	options := make([]uikit.Option[string], 0, len(names))
+	for _, name := range names {
 		scheme, _ := termtheme.Lookup(name)
+		background := uikit.Color(scheme.Background)
 		options = append(options, uikit.Option[string]{Value: name, Label: name, Leading: func() {
 			ui.Box(c).Size(t.Size.IconSm, t.Size.IconSm).Radius(t.Radius.Chip).
-				Background(uikit.Color(scheme.Background)).Border(t.Size.Hairline, uikit.Color(t.C.Input.Border)).PassThrough()
+				Background(background).Border(t.Size.Hairline, uikit.Color(t.C.Input.Border)).PassThrough()
 		}})
 	}
-	// The value may be a per-frame copy; keep the control's identity stable.
-	uikit.Select(c.Key("settings-scheme"), value, options, uikit.SelectProps{Motion: uikit.MotionOverride(a.reduceMotion(c)), Label: label}).Width(t.C.Settings.SelectWidth)
-	return *value != previous
+	return options
 }

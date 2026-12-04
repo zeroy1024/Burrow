@@ -1,0 +1,68 @@
+name: 原生动画性能
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: burrow-animation-perf
+
+jobs:
+  macos:
+    if: ${{ github.ref == 'refs/heads/main' && vars.BURROW_ANIMATION_RUNNER == 'true' }}
+    runs-on: [self-hosted, macOS, ARM64, burrow-animation]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 测量动画
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reports="$(mktemp -d "$RUNNER_TEMP/burrow-animation.XXXXXX")"
+          echo "BURROW_ANIMATION_REPORTS=$reports" >> "$GITHUB_ENV"
+          args=(--output "$reports")
+          if ! prior="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow animation-perf.yml \
+            --branch main --status success --limit 1 --json databaseId,headSha \
+            --jq '.[0] | if . then [.databaseId, .headSha] | @tsv else empty end')"; then
+            prior=""
+            echo "Could not look up the previous animation report. Collecting a fresh baseline."
+          fi
+          read -r previous previous_commit <<< "$prior"
+          if [ -n "$previous" ]; then
+            baseline="$(mktemp -d "$RUNNER_TEMP/burrow-animation-baseline.XXXXXX")"
+            if gh run download "$previous" --repo "$GITHUB_REPOSITORY" --name "burrow-animation-$previous_commit" --dir "$baseline" \
+              && [ -f "$baseline/report.json" ]; then
+              args+=(--baseline "$baseline/report.json")
+            else
+              echo "Previous animation report is unavailable. Collecting a fresh baseline."
+            fi
+          fi
+          caffeinate -di mise run animation-perf -- "${args[@]}"
+
+      - name: 汇总并保存报告
+        if: ${{ always() && env.BURROW_ANIMATION_REPORTS != '' }}
+        run: |
+          if [ -f "$BURROW_ANIMATION_REPORTS/report.md" ]; then
+            cat "$BURROW_ANIMATION_REPORTS/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && env.BURROW_ANIMATION_REPORTS != '' }}
+        with:
+          name: burrow-animation-${{ github.sha }}
+          path: ${{ env.BURROW_ANIMATION_REPORTS }}
+          retention-days: 14

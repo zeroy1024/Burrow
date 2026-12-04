@@ -2,6 +2,7 @@ package uikit
 
 import (
 	"image/color"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
@@ -52,19 +53,26 @@ func Progress(c *ui.Context, props ProgressProps) ui.Element {
 	if props.Fill.A != 0 {
 		fill = props.Fill
 	}
-	bar := ui.Box(c).Height(height).Radius(p.Radius).Background(Color(track)).Clip().FillWidth().
+	bar := ui.Box(c).Height(height).Radius(p.Radius).Background(Color(track)).FillWidth().
 		Role(ui.RoleProgress).Label(props.Label)
+	ink := Color(fill)
 	if props.Value < 0 {
 		bar.Value(locales.MessageInProgress()).Range(0, 1, -1)
 		if MotionReduced(c, props.Motion) {
-			bar.Children(func() { ui.Box(c).Fill().Stripes(Color(fill), height*2, height*2, 45) })
-		} else {
-			phase := bar.Loop("uikit.progress.indeterminate", t.Motion.Duration.Spin, ui.Linear)
-			bar.Children(func() {
-				ui.Box(c).Absolute().Top(0).Bottom(0).WidthPercent(40).Left(bar.Bounds().W * (phase*1.4 - .4)).Radius(p.Radius).Background(Color(fill))
+			return bar.Clip().Children(func() {
+				ui.Box(c).Fill().Stripes(ink, height*2, height*2, 45)
 			})
 		}
-		return bar
+		start := *ui.Local(bar, "uikit.progress.start", c.Now)
+		period := max(t.Motion.Duration.Spin, time.Millisecond)
+		return bar.Draw(func(painter *ui.Painter, track ui.Rect) {
+			phase := float32(painter.Now().Sub(start)%period) / float32(period)
+			segment := track
+			segment.X += track.W * (phase*1.4 - .4)
+			segment.W *= .4
+			painter.Clip(track, p.Radius, func() { painter.Fill(segment, ink, p.Radius) })
+			painter.AnimationFrame()
+		})
 	}
 	bar.Range(0, 1, float64(props.Value))
 	shown := props.Value
@@ -73,7 +81,15 @@ func Progress(c *ui.Context, props ProgressProps) ui.Element {
 	} else {
 		shown = bar.AnimateTo("progress", props.Value, props.Animation)
 	}
-	return bar.Children(func() {
-		ui.Box(c).Height(height).WidthPercent(min(max(shown, 0), 1) * 100).Radius(p.Radius).Background(Color(fill))
+	rtl := c.Direction() == ui.RightToLeft
+	return bar.Draw(func(painter *ui.Painter, track ui.Rect) {
+		segment := track
+		segment.W *= min(max(shown, 0), 1)
+		if rtl {
+			segment.X += track.W - segment.W
+		}
+		if segment.W > 0 {
+			painter.Clip(track, p.Radius, func() { painter.Fill(segment, ink, p.Radius) })
+		}
 	})
 }

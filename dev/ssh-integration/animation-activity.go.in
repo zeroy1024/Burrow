@@ -1,0 +1,63 @@
+//go:build darwin && !ios
+
+package mygo
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
+)
+
+type animationPerfInterval struct {
+	Start float64
+	End   float64
+}
+
+var (
+	animationActivityTrace = os.Getenv("BURROW_ANIMATION_TRACE")
+	animationActivityStart = make(map[string]float64)
+	animationActivityLog   = make(map[string][]animationPerfInterval)
+)
+
+// MarkAnimationPerfActivity records a named animation's edges on the UI thread.
+func MarkAnimationPerfActivity(name string, active bool) {
+	if animationActivityTrace == "" {
+		return
+	}
+	start, running := animationActivityStart[name]
+	if running == active {
+		return
+	}
+	now := AnimationPerfClock()
+	if now == 0 {
+		return
+	}
+	if active {
+		animationActivityStart[name] = now
+		return
+	}
+	delete(animationActivityStart, name)
+	if now > start {
+		animationActivityLog[name] = append(animationActivityLog[name], animationPerfInterval{Start: start, End: now})
+	}
+}
+
+func init() {
+	if animationActivityTrace == "" {
+		return
+	}
+	App.OnQuit(func() {
+		if err := writeAnimationActivity(animationActivityTrace + ".activity.json"); err != nil {
+			log.Printf("animation activity markers: %v", err)
+		}
+	})
+}
+
+func writeAnimationActivity(path string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	return errors.Join(json.NewEncoder(file).Encode(animationActivityLog), file.Close())
+}
