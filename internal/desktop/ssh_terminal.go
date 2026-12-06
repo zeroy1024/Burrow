@@ -2,15 +2,17 @@ package desktop
 
 import (
 	"bytes"
-	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/terminalpane"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
+	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
@@ -169,18 +171,53 @@ func (a *app) sshSessionFocused(session *remoteSession) bool {
 
 func (a *app) sshFont() nativeterm.Font {
 	p := a.terminal.prefs
+	cache := &a.terminal.fontCache
+	if cache.valid && cache.revision == a.terminal.revision &&
+		cache.size == p.FontSize && cache.lineHeight == p.LineHeight &&
+		slices.Equal(cache.family, p.FontFamily) {
+		return cache.font
+	}
 	font := ui.Font{Family: strings.Join(p.FontFamily, ", "), Size: p.FontSize}
 	m := font.Metrics()
-	return nativeterm.Font{
-		Family: font.Family, Size: p.FontSize,
-		LineHeight: p.LineHeight / (m.Ascent + m.Descent + m.LineGap),
+	lineHeight := float32(1)
+	if sum := m.Ascent + m.Descent + m.LineGap; sum > 0 {
+		lineHeight = p.LineHeight / sum
 	}
+	resolved := nativeterm.Font{
+		Family: font.Family, Size: p.FontSize,
+		LineHeight: lineHeight,
+	}
+	*cache = sshFontCache{
+		revision:   a.terminal.revision,
+		family:     slices.Clone(p.FontFamily),
+		size:       p.FontSize,
+		lineHeight: p.LineHeight,
+		font:       resolved,
+		valid:      true,
+	}
+	return resolved
 }
 
 func (a *app) sshColors(session *remoteSession) *nativeterm.Theme {
-	s, p := a.sessionScheme(session), a.terminal.prefs
+	termScheme := ""
+	if session != nil && session.config.SSH != nil {
+		termScheme = session.config.SSH.TermScheme
+	}
+	p := a.terminal.prefs
+	key := sshColorsKey{
+		revision:    a.terminal.revision,
+		appTheme:    theme.Current(),
+		termCurrent: termtheme.Current(),
+		bgSource:    p.Background,
+		termScheme:  termScheme,
+	}
+	if cached, ok := a.terminal.colorCache[key]; ok {
+		copy := cached
+		return &copy
+	}
+	s := a.sessionScheme(session)
 	resolved := uikit.ResolveTerminalColors(s, p.Background, true)
-	colors := &nativeterm.Theme{
+	colors := nativeterm.Theme{
 		Foreground: uikit.Color(s.Foreground),
 		Background: uikit.Color(resolved.Background),
 		Cursor:     uikit.Color(s.Cursor), CursorText: uikit.Color(s.CursorText),
@@ -189,7 +226,14 @@ func (a *app) sshColors(session *remoteSession) *nativeterm.Theme {
 	for i, value := range s.ANSI {
 		colors.Palette[i] = uikit.Color(value)
 	}
-	return colors
+	if a.terminal.colorCache == nil {
+		a.terminal.colorCache = make(map[sshColorsKey]nativeterm.Theme)
+	} else if len(a.terminal.colorCache) >= 32 {
+		clear(a.terminal.colorCache)
+	}
+	a.terminal.colorCache[key] = colors
+	copy := colors
+	return &copy
 }
 
 func (a *app) syncSSHTerminal(session *remoteSession) {
@@ -205,11 +249,7 @@ func (a *app) syncSSHTerminal(session *remoteSession) {
 	}
 	shape, blink := a.terminal.prefs.CursorShape, a.terminal.prefs.CursorBlink
 	if shape != live.cursor || blink != live.blink {
-		code := map[termtheme.CursorShape]int{termtheme.CursorBlock: 2, termtheme.CursorUnderline: 4, termtheme.CursorBar: 6}[shape]
-		if blink {
-			code--
-		}
-		live.view.Feed([]byte(fmt.Sprintf("\x1b[%d q", code)))
+		live.view.SetCursor(nativeterm.CursorStyle(shape), blink)
 		live.cursor, live.blink = shape, blink
 	}
 }
@@ -236,12 +276,40 @@ func (a *app) sshTerminalView(c *ui.Context, session *remoteSession, header, foo
 	return output
 }
 
+func sanitizeSSHMessage(message string) string {
+	message = strings.ReplaceAll(message, "\r\n", "\n")
+	var b strings.Builder
+	b.Grow(len(message))
+	for len(message) > 0 {
+		r, size := utf8.DecodeRuneInString(message)
+		raw := message[0]
+		message = message[size:]
+		if r == utf8.RuneError && size == 1 {
+			if raw < 0x20 || raw == 0x7f || (raw >= 0x80 && raw <= 0x9f) {
+				continue
+			}
+			b.WriteRune(utf8.RuneError)
+			continue
+		}
+		switch {
+		case r == '\n':
+			b.WriteByte('\n')
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 func showSSHMessage(session *remoteSession, message string) {
+	clean := sanitizeSSHMessage(message)
 	if session.terminal != nil {
-		session.terminal.view.Feed([]byte("\r\n\x1b[0m" + message + "\r\n"))
+		feed := strings.ReplaceAll(clean, "\n", "\r\n")
+		session.terminal.view.Feed([]byte("\r\n\x1b[0m" + feed + "\r\n"))
 		return
 	}
-	appendSessionLines(session, terminalLine{{Text: message}})
+	appendSessionLines(session, terminalLine{{Text: clean}})
 }
 
 // terminalRunning reports whether the session's terminal still reads its connection.

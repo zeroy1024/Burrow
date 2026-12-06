@@ -41,6 +41,7 @@ func (g *grid) closeGesture() {
 	if g.selection.handle != 0 {
 		g.freeGesture(g.selection.handle, g.term)
 	}
+	g.selection = gesture{}
 }
 func (g *grid) refAt(x, y int) (ref gridRef, ok bool) {
 	ref.Size = unsafe.Sizeof(ref)

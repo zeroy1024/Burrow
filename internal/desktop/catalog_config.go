@@ -58,6 +58,22 @@ func (a *app) beginCatalogMove(change func()) func(error) {
 	}
 }
 
+func (a *app) whenCatalogIdle(fn func()) {
+	if !a.catalogSaving {
+		fn()
+		return
+	}
+	a.catalogReady = append(a.catalogReady, func() {
+		a.whenCatalogIdle(fn)
+	})
+}
+
+func (a *app) queueCatalogMoveAsync(change func(), done func(error)) {
+	a.whenCatalogIdle(func() {
+		a.commitCatalogMoveAsync(change, done)
+	})
+}
+
 func (a *app) loadCatalog() error {
 	a.emptyCatalog()
 	err := a.readCatalog()

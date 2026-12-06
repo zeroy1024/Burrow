@@ -38,12 +38,19 @@ func (a *app) terminals(c *ui.Context, size ui.Point) {
 		if dropped {
 			a.pendingDock = func() {
 				a.openHost(source.id)
-				startPaneReveal(a.currentTab().Focused)
+				if tab := a.currentTab(); tab != nil && tab.Focused != nil {
+					startPaneReveal(tab.Focused)
+				}
 				if catalogDropped {
-					a.page().catalogDrag.externalDrop = true
+					if d := a.page().catalogDrag; d != nil {
+						d.externalDrop = true
+					}
 				}
 				if a.drag != nil {
-					a.drag.session, a.drag.phase = a.currentTab().Focused, dragLanded
+					if tab := a.currentTab(); tab != nil {
+						a.drag.session = tab.Focused
+					}
+					a.drag.phase = dragLanded
 				}
 			}
 		}

@@ -33,13 +33,16 @@ type fileSession struct {
 }
 
 func (a *app) currentFileSession() *fileSession {
-	if len(a.fileSessions) == 0 {
+	if a.activeFile < 0 || a.activeFile >= len(a.fileSessions) {
 		return nil
 	}
 	return a.fileSessions[a.activeFile]
 }
 
 func (a *app) activateFileTab(index int) {
+	if index < 0 || index >= len(a.fileSessions) {
+		return
+	}
 	session := a.fileSessions[index]
 	if index != a.activeFile && a.deferWorkspaceDragAction(func() { a.activateFileTab(slices.Index(a.fileSessions, session)) }) {
 		return
@@ -49,6 +52,9 @@ func (a *app) activateFileTab(index int) {
 }
 
 func (a *app) selectFileTab(index int) {
+	if index < 0 || index >= len(a.fileSessions) {
+		return
+	}
 	session := a.fileSessions[index]
 	if index != a.activeFile && a.deferWorkspaceDragAction(func() { a.selectFileTab(slices.Index(a.fileSessions, session)) }) {
 		return
@@ -107,6 +113,9 @@ func (a *app) openNewFileHost(id hostID) {
 }
 
 func (a *app) closeFileSession(index int) {
+	if index < 0 || index >= len(a.fileSessions) {
+		return
+	}
 	a.disconnectFileSession(a.fileSessions[index])
 	a.closeLocalFiles(a.fileSessions[index])
 	closedActive := index == a.activeFile
@@ -284,6 +293,22 @@ func (a *app) fileSiteDeleteError(id hostID) error {
 }
 
 func (a *app) deleteFileSite(id hostID, done func(error)) {
+	if int(id) < 0 || int(id) >= len(a.hosts) {
+		done(locales.NewError(locales.SessionUnavailableForTransfer))
+		return
+	}
+	profileID := a.hosts[id].session.ID
+	a.whenCatalogIdle(func() {
+		currentID := hostID(slices.IndexFunc(a.hosts, func(h host) bool { return h.session.ID == profileID }))
+		if currentID < 0 {
+			done(locales.NewError(locales.SessionUnavailableForTransfer))
+			return
+		}
+		a.deleteFileSiteNow(currentID, done)
+	})
+}
+
+func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 	deleted := a.hosts[id]
 	if err := a.fileSiteDeleteError(id); err != nil {
 		done(err)
@@ -297,6 +322,7 @@ func (a *app) deleteFileSite(id hostID, done func(error)) {
 	a.savedWorkspace = a.workspaceSnapshot()
 	changes, err := a.vault.Prepare(nil, []string{sessionCredentialKey(deleted.session.ID)})
 	if err != nil {
+		a.savedWorkspace = previousWorkspace
 		done(err)
 		return
 	}

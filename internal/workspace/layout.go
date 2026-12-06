@@ -29,6 +29,9 @@ const (
 )
 
 func (n *Layout[T]) Insert(session *T, zone Side) {
+	if n == nil || n.Session == nil || session == nil {
+		return
+	}
 	old := &Layout[T]{Session: n.Session}
 	added := &Layout[T]{Session: session}
 	n.Session, n.Stacked, n.Ratio = nil, zone == Top || zone == Bottom, .5
@@ -39,6 +42,9 @@ func (n *Layout[T]) Insert(session *T, zone Side) {
 }
 
 func (n *Layout[T]) Count() int {
+	if n == nil {
+		return 0
+	}
 	if n.Session != nil {
 		return 1
 	}
@@ -46,13 +52,22 @@ func (n *Layout[T]) Count() int {
 }
 
 func (n *Layout[T]) FirstSession() *T {
+	if n == nil {
+		return nil
+	}
 	if n.Session != nil {
 		return n.Session
 	}
-	return n.First.FirstSession()
+	if first := n.First.FirstSession(); first != nil {
+		return first
+	}
+	return n.Second.FirstSession()
 }
 
 func (n *Layout[T]) Sessions() []*T {
+	if n == nil {
+		return nil
+	}
 	if n.Session != nil {
 		return []*T{n.Session}
 	}
@@ -60,6 +75,9 @@ func (n *Layout[T]) Sessions() []*T {
 }
 
 func (n *Layout[T]) Find(session *T) *Layout[T] {
+	if n == nil {
+		return nil
+	}
 	if n.Session != nil {
 		if n.Session == session {
 			return n
@@ -73,6 +91,9 @@ func (n *Layout[T]) Find(session *T) *Layout[T] {
 }
 
 func (n *Layout[T]) Remove(session *T) *Layout[T] {
+	if n == nil {
+		return nil
+	}
 	if n.Session != nil {
 		if n.Session == session {
 			return nil

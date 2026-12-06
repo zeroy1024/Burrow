@@ -116,6 +116,12 @@ func (a *app) captureTerminalPress(session *remoteSession, fromTab bool) {
 	s.cancel = cancel
 	generation, terminal := s.generation, s.terminal
 	a.sshWorkers.Go(func() {
+		dispatched := false
+		defer func() {
+			if !dispatched {
+				cancel()
+			}
+		}()
 		if ctx.Err() != nil {
 			return
 		}
@@ -123,6 +129,7 @@ func (a *app) captureTerminalPress(session *remoteSession, fromTab bool) {
 		if ctx.Err() != nil {
 			return
 		}
+		dispatched = true
 		a.window.Update(func() {
 			defer cancel()
 			if ctx.Err() != nil || s.generation != generation || s.session != session || session.terminal != terminal {

@@ -205,6 +205,23 @@ func (g *grid) freeInput(e encoders) {
 		g.freeKey(e.key)
 	}
 }
+func retryOutOfSpace(initial int, encode func(buf []byte, n *uintptr) int32) []byte {
+	if initial < 1 {
+		initial = 1
+	}
+	out := make([]byte, initial)
+	var n uintptr
+	rc := encode(out, &n)
+	if rc == outOfSpace && n > 0 {
+		out = make([]byte, n)
+		rc = encode(out, &n)
+	}
+	if rc != 0 || n > uintptr(len(out)) {
+		return nil
+	}
+	return out[:n]
+}
+
 func (g *grid) keyBytes(e encoders, action, code int32, mods, consumed uint16, base rune, text string) []byte {
 	g.keySync(e.key, g.term)
 	g.keyAction(e.event, action)
@@ -219,12 +236,11 @@ func (g *grid) keyBytes(e encoders, action, code int32, mods, consumed uint16, b
 		pin.Pin(&data[0])
 	}
 	g.keyText(e.event, unsafe.SliceData(data), uintptr(len(data)))
-	out := make([]byte, 128+len(data))
-	var n uintptr
-	if g.keyEncode(e.key, e.event, &out[0], uintptr(len(out)), &n) != 0 {
-		return nil
-	}
-	return out[:n]
+	out := retryOutOfSpace(128+len(data), func(buf []byte, n *uintptr) int32 {
+		return g.keyEncode(e.key, e.event, &buf[0], uintptr(len(buf)), n)
+	})
+	g.keyText(e.event, nil, 0)
+	return out
 }
 func (g *grid) mouseBytes(e encoders, l Layout, scale float32, act, button int32, mods uint16, x, y float32, down bool) []byte {
 	g.mouseSync(e.mouse, g.term)
@@ -251,12 +267,10 @@ func (g *grid) pasteBytes(text string) []byte {
 	if len(data) == 0 {
 		return nil
 	}
-	out := make([]byte, len(data)+32)
-	var n uintptr
-	if g.paste(&data[0], uintptr(len(data)), g.mode(2004), &out[0], uintptr(len(out)), &n) != 0 {
-		return nil
-	}
-	return out[:n]
+	bracketed := g.mode(2004)
+	return retryOutOfSpace(len(data)+32, func(buf []byte, n *uintptr) int32 {
+		return g.paste(&data[0], uintptr(len(data)), bracketed, &buf[0], uintptr(len(buf)), n)
+	})
 }
 
 var callbackOwners sync.Map // native terminal handle -> owning session

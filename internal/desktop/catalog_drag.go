@@ -137,8 +137,12 @@ func (a *app) syncCatalogWorkspacePreview(c *ui.Context) {
 		return
 	}
 	if d.workspacePreview == nil {
+		var endpoint host
+		if int(d.host.id) >= 0 && int(d.host.id) < len(a.hosts) {
+			endpoint = a.hosts[d.host.id]
+		}
 		session := &remoteSession{
-			host: d.host.id, state: disconnected,
+			host: d.host.id, endpoint: endpoint, state: disconnected,
 		}
 		d.workspacePreview = &paneDragState{
 			kind: dragHost, session: session, origin: d.origin, detached: true,
@@ -206,9 +210,11 @@ func (a *app) trackCatalogDrag(c *ui.Context, row ui.Element, slot catalogSlot) 
 		}
 		if d.kind == catalogHostDrag {
 			d.host = hostDrag{id: hostID(slot.key.id), group: slot.group}
-			d.targetIndex = slices.Index(slot.group.hosts, d.host.id)
+			if slot.group != nil {
+				d.targetIndex = max(0, slices.Index(slot.group.hosts, d.host.id))
+			}
 		} else {
-			d.targetIndex = slices.Index(a.catalogGroups(), slot.group)
+			d.targetIndex = max(0, slices.Index(a.catalogGroups(), slot.group))
 			if a.reduceMotion(c) {
 				d.collapseFrames = 2
 			}
@@ -244,6 +250,9 @@ func (a *app) catalogExpanded(group *hostGroup) bool {
 }
 
 func (a *app) catalogMatches(group *hostGroup, id hostID) bool {
+	if group == nil || int(id) < 0 || int(id) >= len(a.hosts) {
+		return false
+	}
 	query := strings.ToLower(strings.TrimSpace(a.page().query))
 	h := a.hosts[id]
 	if !a.catalogModeMatches(h) {
@@ -255,11 +264,15 @@ func (a *app) catalogMatches(group *hostGroup, id hostID) bool {
 }
 
 func (a *app) catalogPreviewHosts(group *hostGroup) []hostID {
+	if group == nil {
+		return nil
+	}
 	ids := slices.Clone(group.hosts)
 	d := a.page().catalogDrag
 	if d != nil && d.kind == catalogHostDrag && d.phase == catalogDragging && group == d.host.group {
-		index := slices.Index(ids, d.host.id)
-		ids = slices.Delete(ids, index, index+1)
+		if index := slices.Index(ids, d.host.id); index >= 0 {
+			ids = slices.Delete(ids, index, index+1)
+		}
 	}
 	return ids
 }
@@ -276,9 +289,11 @@ func (a *app) catalogPlan(c *ui.Context) []catalogSlot {
 	draggingGroup := d != nil && d.phase == catalogDragging && d.kind == catalogGroupDrag
 	groups := a.catalogGroups()
 	if draggingGroup {
-		index := slices.Index(groups, d.group)
-		groups = slices.Delete(groups, index, index+1)
-		groups = slices.Insert(groups, d.targetIndex, d.group)
+		if index := slices.Index(groups, d.group); index >= 0 {
+			groups = slices.Delete(groups, index, index+1)
+			pos := min(max(d.targetIndex, 0), len(groups))
+			groups = slices.Insert(groups, pos, d.group)
+		}
 	}
 	for _, group := range groups {
 		ids := a.catalogPreviewHosts(group)
@@ -330,6 +345,9 @@ func containsCatalogPoint(r ui.Rect, p ui.Point) bool {
 
 func (a *app) updateCatalogDestination(c *ui.Context) {
 	d := a.page().catalogDrag
+	if d == nil {
+		return
+	}
 	if !containsCatalogPoint(a.page().catalogScroll.Bounds(c), a.pointer) {
 		d.hoverGroup, d.hoverStarted = nil, time.Time{}
 		return
@@ -338,9 +356,10 @@ func (a *app) updateCatalogDestination(c *ui.Context) {
 	// by its key even before the preview replaces it with a placeholder.
 	if d.kind == catalogGroupDrag {
 		groups := a.catalogGroups()
-		from := slices.Index(groups, d.group)
-		groups = slices.Delete(groups, from, from+1)
-		index := d.targetIndex
+		if from := slices.Index(groups, d.group); from >= 0 {
+			groups = slices.Delete(groups, from, from+1)
+		}
+		index := min(max(d.targetIndex, 0), len(groups))
 		for _, slot := range a.page().catalogSlots {
 			if slot.placeholder || slot.key == d.key {
 				continue
@@ -349,6 +368,9 @@ func (a *app) updateCatalogDestination(c *ui.Context) {
 				continue
 			}
 			candidate := slices.Index(groups, slot.group)
+			if candidate < 0 {
+				continue
+			}
 			if a.pointer.Y < slot.rect.Y+slot.rect.H/2 {
 				index = min(index, candidate)
 				break
@@ -403,9 +425,11 @@ func (a *app) updateCatalogDestination(c *ui.Context) {
 		// Keep the position among hidden rows until a visible neighbor's
 		// midpoint is crossed; filtering alone must not reorder the catalog.
 		if group == d.targetGroup {
-			position = d.targetIndex
+			position = min(max(d.targetIndex, 0), len(ids))
 		} else if group == d.host.group {
-			position = slices.Index(group.hosts, d.host.id)
+			if idx := slices.Index(group.hosts, d.host.id); idx >= 0 {
+				position = min(idx, len(ids))
+			}
 		}
 		for _, slot := range a.page().catalogSlots {
 			if slot.placeholder || slot.key == d.key {
@@ -415,6 +439,9 @@ func (a *app) updateCatalogDestination(c *ui.Context) {
 				continue
 			}
 			candidate := slices.Index(ids, hostID(slot.key.id))
+			if candidate < 0 {
+				continue
+			}
 			if a.pointer.Y < slot.rect.Y+slot.rect.H/2 {
 				position = min(position, candidate)
 				break
@@ -501,10 +528,13 @@ func (a *app) finishCatalogDrag(c *ui.Context) {
 func (a *app) settleCatalogDrag(c *ui.Context, commit bool) {
 	t := theme.Current()
 	d := a.page().catalogDrag
+	if d == nil {
+		return
+	}
 	d.phase = catalogCanceling
 	d.awaitingRelease = !d.released
 	if commit {
-		a.commitCatalogMoveAsync(func() {
+		a.queueCatalogMoveAsync(func() {
 			if d.kind == catalogHostDrag {
 				moveHost(d.host, d.targetGroup, d.targetIndex)
 			} else {

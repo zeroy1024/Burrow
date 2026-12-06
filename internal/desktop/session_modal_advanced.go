@@ -104,7 +104,10 @@ func (a *app) sessionSchemeSelect(c *ui.Context, d *hostDraft) ui.Element {
 	options := make([]uikit.Option[string], 0, len(termtheme.Names())+1)
 	options = append(options, uikit.Option[string]{Value: "", Label: locales.MessageUseGlobalSetting()})
 	for _, name := range termtheme.Names() {
-		scheme, _ := termtheme.Lookup(name)
+		scheme, ok := termtheme.Lookup(name)
+		if !ok {
+			continue
+		}
 		options = append(options, uikit.Option[string]{Value: name, Label: name, Leading: func() {
 			ui.Box(c).Size(t.Size.IconSm, t.Size.IconSm).Radius(t.Radius.Chip).
 				Background(uikit.Color(scheme.Background)).PassThrough()

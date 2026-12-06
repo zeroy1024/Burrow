@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"slices"
 	"time"
@@ -126,7 +127,7 @@ func (a *app) restoreWorkspaceTabs(saved *storedWorkspace) {
 		a.fileSessions = append(a.fileSessions, session)
 	}
 	a.tabs.Active, a.activeFile, a.section = saved.ActiveSSH, saved.ActiveFile, saved.Section
-	if len(a.tabs.Items) > 0 {
+	if len(a.tabs.Items) > 0 && a.tabs.Active >= 0 && a.tabs.Active < len(a.tabs.Items) && a.tabs.Items[a.tabs.Active].Focused != nil {
 		// Let Enter reach the active pane's connect prompt without a click first.
 		a.tabs.Items[a.tabs.Active].Focused.focusPending = true
 	}
@@ -177,7 +178,11 @@ func (a *app) tickWorkspace(c *ui.Context) {
 		a.persistenceNotice(locales.MessageUnableToSaveWorkspace, err)
 		return
 	}
-	a.persist(func() error { return a.store.SaveWorkspace(a.ctx, value) }, func(err error) {
+	a.persist(func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+		defer cancel()
+		return a.store.SaveWorkspace(ctx, value)
+	}, func(err error) {
 		if err == nil {
 			a.savedWorkspace = saved
 		} else {
@@ -218,7 +223,11 @@ func (a *app) persistBeforeClose(done func(error)) {
 		}
 		settings["files"] = data
 	}
-	a.persist(func() error { return a.store.SaveDesktopState(a.ctx, workspace, settings) }, done)
+	a.persist(func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+		defer cancel()
+		return a.store.SaveDesktopState(ctx, workspace, settings)
+	}, done)
 }
 
 func (a *app) savingSession() bool {

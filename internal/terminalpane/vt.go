@@ -44,7 +44,10 @@ type frameCursor struct {
 	Shape                                 int32
 }
 
-const noValue int32 = -4 // GHOSTTY_NO_VALUE
+const (
+	outOfSpace int32 = -3 // GHOSTTY_OUT_OF_SPACE
+	noValue    int32 = -4 // GHOSTTY_NO_VALUE
+)
 
 type abi struct {
 	untilGround  func(uintptr, *byte, uintptr, *uintptr) int32

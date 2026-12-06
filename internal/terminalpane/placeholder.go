@@ -1,6 +1,7 @@
 package terminalpane
 
 import (
+	"math"
 	"slices"
 	"unicode/utf8"
 
@@ -53,14 +54,20 @@ func placeholderCell(c glyphCell, prev virtualCell, adjacent bool) (virtualCell,
 	return v, true
 }
 func (placement placement) placeholderTile(c virtualCell, column, row int, l Layout, scale float32) (placement, bool) {
+	if placement.picture == nil || placement.bitmap == nil {
+		return placement, false
+	}
 	w, h := placement.bitmap.Size()
 	cw, ch := l.CellWidth*scale, l.LineHeight*scale
+	if w <= 0 || h <= 0 || cw <= 0 || ch <= 0 {
+		return placement, false
+	}
 	cols, rows := placement.info.Columns, placement.info.Rows
 	if cols == 0 {
-		cols = uint32((w + int(cw) - 1) / int(cw))
+		cols = uint32(math.Ceil(float64(w) / float64(cw)))
 	}
 	if rows == 0 {
-		rows = uint32((h + int(ch) - 1) / int(ch))
+		rows = uint32(math.Ceil(float64(h) / float64(ch)))
 	}
 	width, height := float32(cols)*cw, float32(rows)*ch
 	factor := min(width/float32(w), height/float32(h))
@@ -75,6 +82,9 @@ func (placement placement) placeholderTile(c virtualCell, column, row int, l Lay
 	placement.dx, placement.dy = uint32(x0-x), uint32(y0-y)
 	placement.info.Col, placement.info.Row = int32(column), int32(row)
 	placement.info.Width, placement.info.Height = uint32(x1-x0), uint32(y1-y0)
+	if placement.info.Width == 0 || placement.info.Height == 0 {
+		return placement, false
+	}
 	return placement, true
 }
 

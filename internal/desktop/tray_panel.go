@@ -34,7 +34,7 @@ func (a *app) toggleTrayPanel() {
 		height = trayPanelHeight
 	}
 	material := mygo.VibrancyNone
-	if a.prefs.Translucency && !a.reduceTransparency {
+	if a.prefs.Translucency && !a.reduceTransparency && !a.highContrast {
 		material = flyoutVibrancy()
 	}
 	panel := mygo.NewFlyout(mygo.FlyoutOptions{
@@ -66,6 +66,7 @@ func (a *app) closeTrayPanel() {
 
 func (a *app) trayPanelView(c *ui.Context) {
 	t := theme.Current()
+	a.highContrast = c.Preferences().HighContrast
 	uikit.Install(c)
 	translucent := a.surfaceTranslucent(c)
 	uikit.SetBackdropTranslucent(c, translucent)
@@ -292,7 +293,7 @@ func (a *app) openSessionFromTray(tab *workspaceTab, session *remoteSession) {
 	focus := func() {
 		// A drag that finishes first may have reordered or closed the tab.
 		index := slices.Index(a.tabs.Items, tab)
-		if index < 0 || session.closing {
+		if index < 0 || session == nil || session.closing || tab == nil || tab.Root == nil || tab.Root.Find(session) == nil {
 			return
 		}
 		a.switchSection(sectionSSH)

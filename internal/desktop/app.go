@@ -99,68 +99,70 @@ type app struct {
 	gatewayUI              gatewayUIState
 	gatewayPool            gatewayPool
 
-	section            section
-	settingsButton     ui.Handle
-	pages              [sectionGateways + 1]pageState
-	mcp                mcpUIState
-	mcpBackend         *mcpDesktop
-	appearance         int
-	theme              *ui.Theme
-	hosts              []host
-	groups             []*hostGroup
-	tabs               workspace.Tabs[workspaceTab]
-	nextTab            int
-	nextSession        int
-	tabScroll          ui.ScrollState
-	tabPress           ui.Point
-	statusVisible      bool
-	forwardUI          forwardPanel
-	window             *mygo.Window
-	tray               trayState
-	quitMenu           *mygo.MenuItem
-	backgroundMenu     *mygo.MenuItem
-	windowMaterial     mygo.Vibrancy
-	minimumWindow      [2]int
-	workArea           ui.Handle
-	sshAreaSize        ui.Point
-	sshAreaScale       float32
-	pointer            ui.Point
-	cellWidth          float32
-	cellFont           ui.Font
-	terminal           terminalSettingsState
-	terminalError      error
-	drag               *paneDragState
-	dragSeen           bool
-	pendingDock        func()
-	dockPreview        *ui.Rect
-	dockPreviewHeld    ui.Rect
-	dockPreviewLost    time.Time
-	resizing           *terminalLayout
-	catalogConfig      catalogConfigState
-	catalogError       error
-	statusScroll       ui.ScrollState
-	statusScrollbar    scrollbarState
-	fileSessions       []*fileSession
-	fileTabScroll      ui.ScrollState
-	activeFile         int
-	nextFileSession    int
-	files              fileWorkspaceState
-	filePrefs          filePreferencesState
-	transfers          transferQueueState
-	settingsCategory   int
-	prefs              appPreferences
-	prefsSave          preferenceSaveState
-	settingsUI         settingsState
-	prefsLoadErr       error
-	keys               []managedKey
-	credentials        credentialState
-	closedTabs         []closedWorkspaceTab
-	closeRequest       *workspaceTab
-	closeFileRequest   *fileSession
-	closePaneRequest   *paneCloseRequest
-	closeConfirmed     bool
-	savedWorkspace     *storedWorkspace
-	reduceTransparency bool
+	section                 section
+	settingsButton          ui.Handle
+	pages                   [sectionGateways + 1]pageState
+	mcp                     mcpUIState
+	mcpBackend              *mcpDesktop
+	appearance              int
+	theme                   *ui.Theme
+	hosts                   []host
+	groups                  []*hostGroup
+	tabs                    workspace.Tabs[workspaceTab]
+	nextTab                 int
+	nextSession             int
+	tabScroll               ui.ScrollState
+	tabPress                ui.Point
+	statusVisible           bool
+	forwardUI               forwardPanel
+	window                  *mygo.Window
+	tray                    trayState
+	quitMenu                *mygo.MenuItem
+	backgroundMenu          *mygo.MenuItem
+	windowMaterial          mygo.Vibrancy
+	minimumWindow           [2]int
+	workArea                ui.Handle
+	sshAreaSize             ui.Point
+	sshAreaScale            float32
+	pointer                 ui.Point
+	cellWidth               float32
+	cellFont                ui.Font
+	terminal                terminalSettingsState
+	terminalError           error
+	drag                    *paneDragState
+	dragSeen                bool
+	pendingDock             func()
+	dockPreview             *ui.Rect
+	dockPreviewHeld         ui.Rect
+	dockPreviewLost         time.Time
+	resizing                *terminalLayout
+	catalogConfig           catalogConfigState
+	catalogError            error
+	statusScroll            ui.ScrollState
+	statusScrollbar         scrollbarState
+	fileSessions            []*fileSession
+	fileTabScroll           ui.ScrollState
+	activeFile              int
+	nextFileSession         int
+	files                   fileWorkspaceState
+	filePrefs               filePreferencesState
+	transfers               transferQueueState
+	settingsCategory        int
+	prefs                   appPreferences
+	prefsSave               preferenceSaveState
+	settingsUI              settingsState
+	prefsLoadErr            error
+	keys                    []managedKey
+	credentials             credentialState
+	closedTabs              []closedWorkspaceTab
+	closeRequest            *workspaceTab
+	closeFileRequest        *fileSession
+	closePaneRequest        *paneCloseRequest
+	closeConfirmed          bool
+	savedWorkspace          *storedWorkspace
+	reduceTransparency      bool
+	highContrast            bool
+	choosingDefaultLocalDir bool
 }
 
 func (a *app) page() *pageState {
@@ -280,7 +282,11 @@ func Run() (runErr error) {
 		runErr = errors.Join(runErr, a.finishPersistence())
 	})
 	defer finish()
-	a.persistence = persistence.NewWriter(func(f func()) { a.window.Update(f) })
+	a.persistence = persistence.NewWriter(func(f func()) {
+		if a.window != nil && a.ctx.Err() == nil {
+			a.window.Update(f)
+		}
+	})
 	for i := range a.pages {
 		a.pages[i].sidebarWidth = theme.Current().C.Sider.Width
 	}
@@ -313,7 +319,10 @@ func Run() (runErr error) {
 		}
 	})
 	defer stopTerminal()
-	stopAppearance := mygo.Theme.OnUpdated(func() { a.syncAppearance() })
+	stopAppearance := mygo.Theme.OnUpdated(func() {
+		a.highContrast = mygo.Theme.Preferences().HighContrast
+		a.syncAppearance()
+	})
 	defer stopAppearance()
 	var stopMenuLocale func()
 	defer func() {
@@ -322,6 +331,7 @@ func Run() (runErr error) {
 		}
 	}()
 	openWindow := func() {
+		a.highContrast = mygo.Theme.Preferences().HighContrast
 		a.syncAppearance()
 		t := theme.Current()
 		material := windowVibrancy()
@@ -348,8 +358,11 @@ func Run() (runErr error) {
 			}
 			e.PreventDefault()
 			if a.prefs.WindowClose == "background" {
-				a.hideMainWindow()
-				return
+				if a.tray.icon != nil {
+					a.hideMainWindow()
+					return
+				}
+				a.reportTrayError(a.tray.err)
 			}
 			mygo.App.Quit()
 		})
@@ -380,6 +393,10 @@ func Run() (runErr error) {
 	defer stopActivate()
 	stopQuit := mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if !a.security.initialized {
+			if a.security.busy || a.security.changing {
+				e.PreventDefault()
+				return
+			}
 			a.quitReady = true
 			a.cancel()
 			return
@@ -392,7 +409,7 @@ func Run() (runErr error) {
 			e.PreventDefault()
 			return
 		}
-		if a.mcpBusy() || a.credentials.busy || a.terminal.importing || a.savingSession() || a.catalogSaving || a.files.dialog != nil && a.files.dialog.busy {
+		if a.mcpBusy() || a.credentials.busy || a.terminal.importing || a.savingSession() || a.catalogSaving || a.siteDeletion != nil || a.files.dialog != nil && a.files.dialog.busy {
 			a.resetQuitAttempt()
 			a.discardRequestedMigration()
 			e.PreventDefault()
@@ -491,6 +508,7 @@ func Run() (runErr error) {
 }
 
 func (a *app) view(c *ui.Context) {
+	a.highContrast = c.Preferences().HighContrast
 	a.advanceStartupSplash(c)
 	if !a.security.ready {
 		if a.splash.visible {
@@ -621,9 +639,12 @@ func (a *app) view(c *ui.Context) {
 	})
 	a.showCatalogError(c)
 	if a.terminalError != nil {
+		if a.settingsUI.open {
+			a.settingsUI.notice = locales.ErrorText(a.terminalError)
+		}
 		uikit.Toast(
 			c,
-			uikit.ToastProps{Title: locales.Deferred(
+			uikit.ToastProps{ID: "terminal-settings-error", Title: locales.Deferred(
 				locales.MessageTerminalSettings,
 			), Detail: locales.ErrorText(
 				a.terminalError,
@@ -686,7 +707,7 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) interactionBlocked() bool {
-	return a.security.changing || a.transfers.Quitting || a.catalogSaving || a.quitPending || a.terminal.importing
+	return a.security.changing || a.transfers.Quitting || a.catalogSaving || a.siteDeletion != nil || a.quitPending || a.terminal.importing
 }
 
 func (a *app) navigation(c *ui.Context) {

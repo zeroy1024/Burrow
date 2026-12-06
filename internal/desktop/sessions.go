@@ -76,7 +76,7 @@ func (a *app) groupDialog(c *ui.Context) {
 			AutoFocus().Label(locales.MessageGroupName()).Placeholder(locales.MessageGroupName()).FillWidth()
 		name = strings.TrimSpace(page.groupDraft)
 		duplicate := slices.ContainsFunc(a.catalogGroups(), func(group *hostGroup) bool {
-			return group != target && group.name == name
+			return group != target && strings.EqualFold(group.name, name)
 		})
 		valid = name != "" && !duplicate && (target == nil || slices.Contains(a.groups, target) && name != target.name)
 		message := ""
@@ -96,7 +96,7 @@ func (a *app) groupDialog(c *ui.Context) {
 		})
 	})
 	if (save || result.Submit) && valid {
-		a.commitCatalogMoveAsync(func() {
+		a.queueCatalogMoveAsync(func() {
 			if target != nil {
 				target.name = name
 			} else {
@@ -148,7 +148,7 @@ func (a *app) deleteGroupDialog(c *ui.Context) {
 		})
 	})
 	if (remove || result.Submit) && valid {
-		a.commitCatalogMoveAsync(func() {
+		a.queueCatalogMoveAsync(func() {
 			destination.hosts = append(destination.hosts, group.hosts...)
 			a.groups = slices.DeleteFunc(a.groups, func(candidate *hostGroup) bool { return candidate == group })
 		}, func(err error) {

@@ -68,9 +68,29 @@ type Terminal struct {
 	stopped                  bool
 }
 
+func cursorShapeCode(style terminal.CursorStyle) (int32, bool) {
+	switch style {
+	case terminal.CursorBlock:
+		return 1, true
+	case terminal.CursorBar:
+		return 0, true
+	case terminal.CursorUnderline:
+		return 2, true
+	default:
+		return 0, false
+	}
+}
+
 func New(opts terminal.Options, cols, rows int, wake func()) (*Terminal, error) {
 	if opts.Conn == nil || opts.Theme == nil {
 		return nil, errors.New("an SSH stream and terminal theme are required")
+	}
+	shape, ok := cursorShapeCode(opts.Cursor)
+	if !ok {
+		return nil, errors.New("invalid cursor style")
+	}
+	if wake == nil {
+		wake = func() {}
 	}
 	g, err := newGrid(cols, rows)
 	if err != nil {
@@ -92,7 +112,6 @@ func New(opts terminal.Options, cols, rows int, wake func()) (*Terminal, error) 
 			return nil, err
 		}
 	}
-	shape := [3]int32{1, 0, 2}[opts.Cursor]
 	blink := !opts.NoBlink
 	g.setTerm(g.term, 22, unsafe.Pointer(&shape))
 	g.setTerm(g.term, 23, unsafe.Pointer(&blink))
@@ -212,11 +231,32 @@ func (t *Terminal) backgroundColor(current rgb) ui.Color {
 	return colorOf(current)
 }
 func (t *Terminal) SetTheme(th *terminal.Theme) {
+	if th == nil {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.closed {
 		t.theme(th)
 	}
+}
+
+// SetCursor updates the terminal's default cursor shape and blink state.
+func (t *Terminal) SetCursor(style terminal.CursorStyle, blink bool) {
+	shape, ok := cursorShapeCode(style)
+	if !ok {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
+	t.g.setTerm(t.g.term, 22, unsafe.Pointer(&shape))
+	t.g.setTerm(t.g.term, 23, unsafe.Pointer(&blink))
+	t.opts.Cursor = style
+	t.opts.NoBlink = !blink
+	t.revision++
 }
 func (t *Terminal) Feed(b []byte) {
 	t.mu.Lock()
@@ -409,10 +449,14 @@ func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) bool 
 		cw, ch, baseline = fontGrid(t.font, t.requestedHeight, scale)
 	}
 	l = NewLayout(w, h, header, footer, side, cw, ch)
-	resized := t.g.cols != l.Columns || t.g.rows != l.Rows
-	x, y := int(math.Round(float64(cw*scale))), int(math.Round(float64(ch*scale)))
+	cols := min(max(l.Columns, 1), 65535)
+	rows := min(max(l.Rows, 1), 65535)
+	l.Columns, l.Rows = cols, rows
+	resized := t.g.cols != cols || t.g.rows != rows
+	x := max(1, int(math.Round(float64(cw*scale))))
+	y := max(1, int(math.Round(float64(ch*scale))))
 	if resized || t.cellPixelsX != x || t.cellPixelsY != y {
-		protect, err := t.g.protectPageOnResize(l.Columns, l.Rows)
+		protect, err := t.g.protectPageOnResize(cols, rows)
 		if err != nil {
 			t.report(err)
 			return false
@@ -425,14 +469,14 @@ func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) bool 
 			}
 			defer func() { t.report(nativeError(t.g.setTerm(t.g.term, 40, nil))) }()
 		}
-		if err := nativeError(t.g.resize(t.g.term, uint16(l.Columns), uint16(l.Rows), uint32(x), uint32(y))); err != nil {
+		if err := nativeError(t.g.resize(t.g.term, uint16(cols), uint16(rows), uint32(x), uint32(y))); err != nil {
 			t.report(err)
 			return false
 		}
-		t.g.cols, t.g.rows = l.Columns, l.Rows
+		t.g.cols, t.g.rows = cols, rows
 		t.cellPixelsX, t.cellPixelsY = x, y
 		if resized {
-			t.enqueue(outbound{resize: streamSize{l.Columns, l.Rows}})
+			t.enqueue(outbound{resize: streamSize{cols, rows}})
 		}
 	}
 	t.layout, t.scale, t.baseline = l, scale, baseline

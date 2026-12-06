@@ -13,12 +13,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The record keeps the latest blocks, and each block its latest output lines.
+// The record keeps the latest sessions and blocks, and each block its latest output lines.
 const (
-	agentBlockLimit = 200
-	agentLineLimit  = 2000
+	agentSessionLimit   = 50
+	agentBlockLimit     = 200
+	agentLineLimit      = 2000
+	agentBlockByteLimit = 512 * 1024
 	// agentPendingLimit ends an output line that has no line feed.
 	agentPendingLimit = 16 * 1024
+	agentStringLimit  = 4 * 1024
 )
 
 // agentAllSessionsID selects the merged live activity stream across all AI sessions.
@@ -48,8 +51,9 @@ type agentBlock struct {
 	request mcpserver.Activity
 	// lines are the finished output lines of both streams, as they arrived.
 	lines   []terminalLine
+	bytes   int
 	streams [2]agentStream
-	// dropped counts earlier lines given up to agentLineLimit.
+	// dropped counts earlier lines given up to agentLineLimit / agentBlockByteLimit.
 	dropped int
 	// results has one entry, or for an accepted transfer its queueing and
 	// latest task state, replaced when the task is resumed or changes state.
@@ -101,6 +105,7 @@ func (a *app) agentActivity(event mcpserver.Activity) {
 		view.running[event.OperationID] = block
 		view.blocks = append(view.blocks, block)
 		view.trimBlocks()
+		a.trimAgentViews()
 		a.agentChanged(view)
 		return
 	}
@@ -172,6 +177,27 @@ func agentEndpoint(connection mcpserver.Connection) host {
 	return endpoint
 }
 
+func (a *app) trimAgentViews() {
+	for len(a.agents) > agentSessionLimit {
+		var oldest *agentView
+		for _, view := range a.agents {
+			if len(view.running) > 0 {
+				continue
+			}
+			if oldest == nil || view.last.Before(oldest.last) || (view.last.Equal(oldest.last) && view.seq < oldest.seq) {
+				oldest = view
+			}
+		}
+		if oldest == nil {
+			return
+		}
+		delete(a.agents, oldest.id)
+		if a.mcp.selectedAgentID == oldest.id {
+			a.mcp.selectedAgentID = ""
+		}
+	}
+}
+
 // A burst can exceed the limit while its operations are still running.
 func (v *agentView) trimBlocks() {
 	excess := len(v.blocks) - agentBlockLimit
@@ -210,6 +236,9 @@ func (b *agentBlock) write(stream int, data []byte) {
 	}
 	b.add(stream, s.pending[:end])
 	s.pending = append(s.pending[:0], s.pending[end:]...)
+	if cap(s.pending) > 4*agentPendingLimit && len(s.pending) <= agentPendingLimit {
+		s.pending = slices.Clone(s.pending)
+	}
 }
 
 // flush ends the lines left unfinished when the operation ends.
@@ -222,15 +251,84 @@ func (b *agentBlock) flush() {
 	}
 }
 
+func terminalLineBytes(line terminalLine) int {
+	n := 0
+	for _, span := range line {
+		n += len(span.Text)
+	}
+	return n
+}
+
+func splitTerminalLineBytes(line terminalLine, limit int) []terminalLine {
+	if limit <= 0 || terminalLineBytes(line) <= limit {
+		return []terminalLine{line}
+	}
+	var out []terminalLine
+	var cur terminalLine
+	curBytes := 0
+	flushLine := func() {
+		if len(cur) > 0 {
+			out = append(out, cur)
+			cur = nil
+			curBytes = 0
+		}
+	}
+	for _, span := range line {
+		for len(span.Text) > 0 {
+			avail := limit - curBytes
+			if avail <= 0 {
+				flushLine()
+				avail = limit
+			}
+			if len(span.Text) <= avail {
+				cur = append(cur, span)
+				curBytes += len(span.Text)
+				break
+			}
+			cut := avail
+			for cut > 0 && !utf8.RuneStart(span.Text[cut]) {
+				cut--
+			}
+			if cut == 0 {
+				if curBytes > 0 {
+					flushLine()
+					continue
+				}
+				_, cut = utf8.DecodeRuneInString(span.Text)
+			}
+			part := span
+			part.Text = span.Text[:cut]
+			cur = append(cur, part)
+			curBytes += cut
+			span.Text = span.Text[cut:]
+			if curBytes >= limit {
+				flushLine()
+			}
+		}
+	}
+	flushLine()
+	return out
+}
+
 func (b *agentBlock) add(stream int, text []byte) {
 	lines, _ := b.streams[stream].text.parse(strings.ToValidUTF8(string(text), "\uFFFD"))
 	if stream == 1 {
 		agentMarkErrors(lines)
 	}
-	b.lines = append(b.lines, lines...)
-	if over := len(b.lines) - agentLineLimit; over > 0 {
+	for _, line := range lines {
+		for _, chunk := range splitTerminalLineBytes(line, agentPendingLimit) {
+			b.lines = append(b.lines, chunk)
+			b.bytes += terminalLineBytes(chunk)
+		}
+	}
+	drop := 0
+	for len(b.lines)-drop > agentLineLimit || (len(b.lines)-drop > 1 && b.bytes > agentBlockByteLimit) {
+		b.bytes -= terminalLineBytes(b.lines[drop])
+		drop++
+	}
+	if drop > 0 {
 		// Copy to release the text of the lines given up.
-		b.lines, b.dropped = slices.Clone(b.lines[over:]), b.dropped+over
+		b.lines, b.dropped = slices.Clone(b.lines[drop:]), b.dropped+drop
 	}
 }
 
@@ -247,7 +345,9 @@ func (b *agentBlock) tail() []terminalLine {
 		if stream == 1 {
 			agentMarkErrors(parsed)
 		}
-		lines = append(lines, parsed...)
+		for _, line := range parsed {
+			lines = append(lines, splitTerminalLineBytes(line, agentPendingLimit)...)
+		}
 	}
 	return lines
 }
@@ -439,8 +539,9 @@ func agentRequestText(event mcpserver.Activity) string {
 // characters only tab, line feed and carriage return. A sequence may be split
 // between chunks.
 type agentFilter struct {
-	state   int
-	pending []byte
+	state       int
+	pending     []byte
+	stringBytes int
 }
 
 const (
@@ -467,7 +568,7 @@ func (f *agentFilter) filter(data []byte) []byte {
 			case '[':
 				f.state, f.pending = agentCSI, append(f.pending, b)
 			case ']', 'P', '_', '^', 'X':
-				f.state = agentString
+				f.state, f.stringBytes = agentString, 0
 			default:
 				f.state = agentGround
 			}
@@ -488,15 +589,30 @@ func (f *agentFilter) filter(data []byte) []byte {
 		case agentString:
 			switch b {
 			case 0x07:
-				f.state = agentGround
+				f.state, f.stringBytes = agentGround, 0
 			case 0x1b:
-				f.state = agentStringEscape
+				f.stringBytes++
+				if f.stringBytes >= agentStringLimit {
+					f.state, f.stringBytes = agentGround, 0
+				} else {
+					f.state = agentStringEscape
+				}
+			default:
+				f.stringBytes++
+				if f.stringBytes >= agentStringLimit {
+					f.state, f.stringBytes = agentGround, 0
+				}
 			}
 		case agentStringEscape:
 			if b == '\\' {
-				f.state = agentGround
-			} else if b != 0x1b {
-				f.state = agentString
+				f.state, f.stringBytes = agentGround, 0
+			} else {
+				f.stringBytes++
+				if f.stringBytes >= agentStringLimit {
+					f.state, f.stringBytes = agentGround, 0
+				} else if b != 0x1b {
+					f.state = agentString
+				}
 			}
 		}
 	}

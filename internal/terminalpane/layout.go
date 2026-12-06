@@ -13,8 +13,13 @@ type Layout struct {
 const topInset = 2
 
 func NewLayout(width, height, header, footer, side, cellWidth, lineHeight float32) Layout {
-	cols := max(1, int((width-2*side)/cellWidth))
-	rows := max(1, int((height-header-footer-topInset)/lineHeight))
+	cols, rows := 1, 1
+	if cellWidth > 0 {
+		cols = min(max(1, int((width-2*side)/cellWidth)), 65535)
+	}
+	if lineHeight > 0 {
+		rows = min(max(1, int((height-header-footer-topInset)/lineHeight)), 65535)
+	}
 	return Layout{Columns: cols, Rows: rows, Width: width, Height: height, Header: header, Footer: footer, Side: side, CellWidth: cellWidth, LineHeight: lineHeight, GridTop: header + topInset}
 }
 

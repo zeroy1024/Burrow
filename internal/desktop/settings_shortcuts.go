@@ -94,7 +94,9 @@ func (a *app) shortcutRow(c *ui.Context, action shortcutAction, divider bool) {
 	conflict := ""
 	if recording && a.settingsUI.conflictAction != "" {
 		index := slices.IndexFunc(defaultShortcutActions(), func(v shortcutAction) bool { return v.id == a.settingsUI.conflictAction })
-		conflict = fmt.Sprintf(locales.MessageConflictsWith(), defaultShortcutActions()[index].label)
+		if index >= 0 {
+			conflict = fmt.Sprintf(locales.MessageConflictsWith(), defaultShortcutActions()[index].label)
+		}
 	}
 	binding := a.shortcutBinding(action.id)
 	row.Children(func() {
@@ -241,6 +243,11 @@ func keyToBinding(mods ui.Modifiers, key ui.Key) (string, bool) {
 		}
 	}
 	if label == "" {
+		return "", false
+	}
+	hasNonShiftMod := mods&(ui.Cmd|ui.Ctrl|ui.Super|ui.Alt) != 0
+	isFunctionKey := key >= ui.KeyF1 && key <= ui.KeyF12
+	if !hasNonShiftMod && !isFunctionKey {
 		return "", false
 	}
 	var parts []string

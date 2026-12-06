@@ -444,99 +444,98 @@ func (a *app) saveSessionDraft(c *ui.Context, d *hostDraft, connect bool) {
 		return
 	}
 	d.saving = true
-	facts := a.draftHostFacts(d)
-	h := a.draftHost(d)
-	initializeSession(&h)
-	factsKey := ""
-	if facts != nil {
-		plan, err := a.captureSSHPlan(h)
-		if err != nil {
-			a.persistenceNotice(locales.MessageUnableToSaveHostInformation, err)
+	a.whenCatalogIdle(func() {
+		if d.editing && (int(d.id) < 0 || int(d.id) >= len(a.hosts)) {
 			d.saving = false
 			return
 		}
-		factsKey = hostFactsKey(plan)
-	}
-	password, passwordChanged := d.password, d.passwordChanged
-	if d.credentialSource != nil && d.auth == "password" && d.passwordSaved && !passwordChanged {
-		var err error
-		password, err = a.sessionPassword(*d.credentialSource)
-		if err != nil {
-			a.persistenceNotice(locales.MessageUnableToReadTheSourceSessionPassword, err)
-			d.saving = false
-			return
-		}
-		passwordChanged = true
-	}
-	changes, err := a.prepareSessionSecrets(&h, password, passwordChanged, d.passphrase, d.passphraseChanged)
-	if err != nil {
-		uikit.Toast(
-			c,
-			uikit.ToastProps{Tone: uikit.ToneDanger, Title: locales.Deferred(
-				locales.MessageUnableToSaveCredentials,
-			), Detail: locales.ErrorText(
-				err,
-			)},
-		)
-		d.saving = false
-		return
-	}
-	id := hostID(len(a.hosts))
-	if d.editing {
-		id = d.id
-	}
-	a.commitCatalogSecretsAsync(changes, func() {
-		if d.editing {
-			a.hosts[id] = h
-		} else {
-			a.hosts = append(a.hosts, h)
-		}
-		groupName := d.group
-		if d.creatingGroup {
-			groupName = strings.TrimSpace(d.newGroup)
-			a.groups = append(a.groups, a.newCatalogGroup(groupName))
-		}
-		for _, group := range a.catalogGroups() {
-			if group.name == groupName {
-				if !slices.Contains(group.hosts, id) {
-					group.hosts = append(group.hosts, id)
-				}
-				a.setGroupCollapsed(group, false)
-			} else {
-				group.hosts = slices.DeleteFunc(group.hosts, func(candidate hostID) bool { return candidate == id })
-			}
-		}
-	}, func(err error) {
-		d.saving = false
-		if err != nil {
-			a.persistenceNotice(locales.MessageUnableToSaveSession, err)
-			return
-		}
+		facts := a.draftHostFacts(d)
+		h := a.draftHost(d)
+		initializeSession(&h)
+		factsKey := ""
 		if facts != nil {
-			a.rememberHostFacts(factsKey, *facts)
-		}
-
-		a.page().query = ""
-		a.closeSessionDraft(d)
-		if connect {
-			target := sectionSSH
-			if d.files {
-				target = sectionFiles
+			plan, err := a.captureSSHPlan(h)
+			if err != nil {
+				a.persistenceNotice(locales.MessageUnableToSaveHostInformation, err)
+				d.saving = false
+				return
 			}
-			open := func() {
-				a.switchSection(target)
-				if target == sectionFiles {
-					a.openNewFileHost(id)
+			factsKey = hostFactsKey(plan)
+		}
+		password, passwordChanged := d.password, d.passwordChanged
+		if d.credentialSource != nil && d.auth == "password" && d.passwordSaved && !passwordChanged {
+			var err error
+			password, err = a.sessionPassword(*d.credentialSource)
+			if err != nil {
+				a.persistenceNotice(locales.MessageUnableToReadTheSourceSessionPassword, err)
+				d.saving = false
+				return
+			}
+			passwordChanged = true
+		}
+		changes, err := a.prepareSessionSecrets(&h, password, passwordChanged, d.passphrase, d.passphraseChanged)
+		if err != nil {
+			a.persistenceNotice(locales.MessageUnableToSaveCredentials, err)
+			d.saving = false
+			return
+		}
+		id := hostID(len(a.hosts))
+		if d.editing {
+			id = d.id
+		}
+		a.commitCatalogSecretsAsync(changes, func() {
+			if d.editing {
+				a.hosts[id] = h
+			} else {
+				a.hosts = append(a.hosts, h)
+			}
+			groupName := d.group
+			if d.creatingGroup {
+				groupName = strings.TrimSpace(d.newGroup)
+				a.groups = append(a.groups, a.newCatalogGroup(groupName))
+			}
+			for _, group := range a.catalogGroups() {
+				if group.name == groupName {
+					if !slices.Contains(group.hosts, id) {
+						group.hosts = append(group.hosts, id)
+					}
+					a.setGroupCollapsed(group, false)
 				} else {
-					a.openHost(id)
+					group.hosts = slices.DeleteFunc(group.hosts, func(candidate hostID) bool { return candidate == id })
 				}
 			}
-			if target != a.section {
-				d.afterClose = open
-			} else {
-				open()
+		}, func(err error) {
+			d.saving = false
+			if err != nil {
+				a.persistenceNotice(locales.MessageUnableToSaveSession, err)
+				return
 			}
-		}
+			if facts != nil {
+				a.rememberHostFacts(factsKey, *facts)
+			}
+
+			a.page().query = ""
+			a.closeSessionDraft(d)
+			if connect {
+				target := sectionSSH
+				if d.files {
+					target = sectionFiles
+				}
+				open := func() {
+					a.switchSection(target)
+					if target == sectionFiles {
+						a.openNewFileHost(id)
+					} else {
+						a.openHost(id)
+					}
+				}
+				if target != a.section {
+					d.afterClose = open
+				} else {
+					open()
+				}
+			}
+		})
 	})
 }
 

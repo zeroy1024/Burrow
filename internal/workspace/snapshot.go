@@ -61,6 +61,9 @@ type FileTab struct {
 }
 
 func mapLayout[A, B any](n *Layout[A], pane func(*A) *B) *Layout[B] {
+	if n == nil {
+		return nil
+	}
 	if n.Session != nil {
 		return &Layout[B]{Session: pane(n.Session)}
 	}
@@ -68,7 +71,11 @@ func mapLayout[A, B any](n *Layout[A], pane func(*A) *B) *Layout[B] {
 }
 
 func SaveTab[T any](tab Tab[T], save func(*T) *Session) SavedTab {
-	return SavedTab{Root: mapLayout(tab.Root, save), Focused: slices.Index(tab.Root.Sessions(), tab.Focused), Maximized: tab.Maximized}
+	focused := slices.Index(tab.Root.Sessions(), tab.Focused)
+	if focused < 0 {
+		focused = 0
+	}
+	return SavedTab{Root: mapLayout(tab.Root, save), Focused: focused, Maximized: tab.Maximized}
 }
 
 // RestoreTab expects a snapshot that passed Validate.

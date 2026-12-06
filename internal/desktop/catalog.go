@@ -89,7 +89,7 @@ func (a *app) catalogModeMatches(h host) bool {
 func (a *app) catalogModeCount(ids []hostID) int {
 	count := 0
 	for _, id := range ids {
-		if a.catalogModeMatches(a.hosts[id]) {
+		if int(id) >= 0 && int(id) < len(a.hosts) && a.catalogModeMatches(a.hosts[id]) {
 			count++
 		}
 	}
@@ -97,13 +97,20 @@ func (a *app) catalogModeCount(ids []hostID) int {
 }
 
 func (a *app) moveGroup(source *hostGroup, position int) {
+	if source == nil {
+		return
+	}
 	groups := a.catalogGroups()
 	from := slices.Index(groups, source)
+	if from < 0 {
+		return
+	}
 	groups = slices.Delete(groups, from, from+1)
+	position = min(max(position, 0), len(groups))
 	groups = slices.Insert(groups, position, source)
 	visible := 0
 	for i, group := range a.groups {
-		if group.scope == a.section {
+		if group.scope == a.section && visible < len(groups) {
 			a.groups[i] = groups[visible]
 			visible++
 		}
@@ -112,7 +119,14 @@ func (a *app) moveGroup(source *hostGroup, position int) {
 
 // position is the destination index after removing the source from its group.
 func moveHost(drag hostDrag, destination *hostGroup, position int) {
+	if drag.group == nil || destination == nil {
+		return
+	}
 	from := slices.Index(drag.group.hosts, drag.id)
+	if from < 0 {
+		return
+	}
 	drag.group.hosts = slices.Delete(drag.group.hosts, from, from+1)
+	position = min(max(position, 0), len(destination.hosts))
 	destination.hosts = slices.Insert(destination.hosts, position, drag.id)
 }

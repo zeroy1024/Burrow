@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	nativeterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
@@ -15,6 +17,23 @@ import (
 
 	"github.com/egoist/mygo"
 )
+
+type sshFontCache struct {
+	revision   uint64
+	family     []string
+	size       float32
+	lineHeight float32
+	font       nativeterm.Font
+	valid      bool
+}
+
+type sshColorsKey struct {
+	revision    uint64
+	appTheme    *theme.Theme
+	termCurrent *termtheme.Scheme
+	bgSource    termtheme.BackgroundSource
+	termScheme  string
+}
 
 type terminalSettingsState struct {
 	mode        termtheme.Mode
@@ -24,6 +43,9 @@ type terminalSettingsState struct {
 	loadErr     error
 	importing   bool
 	imported    map[string]string
+	revision    uint64
+	fontCache   sshFontCache
+	colorCache  map[sshColorsKey]nativeterm.Theme
 }
 
 type terminalConfig struct {
@@ -125,6 +147,9 @@ func (config terminalConfig) validate() error {
 
 func (a *app) applyTerminalSettings() {
 	a.cellWidth = 0
+	a.terminal.revision++
+	a.terminal.fontCache = sshFontCache{}
+	clear(a.terminal.colorCache)
 	termtheme.SetFollowPair(a.terminal.followLight, a.terminal.followDark)
 	termtheme.Apply(a.terminal.mode, theme.Current().IsDark)
 }
@@ -181,10 +206,23 @@ func (a *app) chooseTerminalTheme() {
 	})
 }
 
+const maxImportedThemeBytes = 1 << 20
+
 func (a *app) persistImportedTheme(path string) (*termtheme.Scheme, string, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, "", err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > maxImportedThemeBytes {
+		return nil, "", fmt.Errorf("import terminal theme: file exceeds %d bytes", maxImportedThemeBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxImportedThemeBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) > maxImportedThemeBytes {
+		return nil, "", fmt.Errorf("import terminal theme: file exceeds %d bytes", maxImportedThemeBytes)
 	}
 	filename := filepath.Base(path)
 	source, err := parseImportedTheme(filename, data)

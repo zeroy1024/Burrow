@@ -59,7 +59,8 @@ func (g *grid) placements(cache map[uint32]*picture, rows []screenRow, l Layout,
 		var virtual bool
 		g.placementGet(g.placementsIt, 3, unsafe.Pointer(&virtual))
 		if !virtual {
-			if g.placementInfo(g.placementsIt, img, g.term, &p.info) != 0 || p.info.W == 0 || p.info.H == 0 {
+			if g.placementInfo(g.placementsIt, img, g.term, &p.info) != 0 || !p.info.Visible ||
+				p.info.Width == 0 || p.info.Height == 0 || p.info.W == 0 || p.info.H == 0 {
 				continue
 			}
 			p.src = ui.Rect{X: float32(p.info.X), Y: float32(p.info.Y), W: float32(p.info.W), H: float32(p.info.H)}
@@ -168,6 +169,9 @@ func (g *grid) bitmap(img uintptr) *ui.Bitmap {
 	return ui.NewBitmap(dst)
 }
 func (t *Terminal) paintPictures(p *ui.Painter, r ui.Rect, lineY func(int) float32, layer int) {
+	if t.scale <= 0 {
+		return
+	}
 	for _, pl := range t.visible.pictures {
 		z := 1
 		if pl.z < 0 {

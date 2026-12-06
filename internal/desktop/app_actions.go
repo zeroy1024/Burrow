@@ -218,7 +218,7 @@ func (a *app) appShortcuts(c *ui.Context) {
 	if count > 0 && a.actionPressed(c, "tab.close") {
 		if a.section == sectionFiles {
 			a.requestCloseFileTab(a.activeFile)
-		} else if tab := a.currentTab(); tab.Root.Count() > 1 {
+		} else if tab := a.currentTab(); tab != nil && tab.Root.Count() > 1 {
 			session := tab.Focused
 			run(func() { a.requestClosePane(tab, session) })
 		} else {
@@ -256,7 +256,7 @@ func (a *app) appShortcuts(c *ui.Context) {
 			if session := a.currentFileSession(); session != nil && session.state != connected && session.state != connecting {
 				a.reconnectFileSession(session)
 			}
-		} else if tab := a.currentTab(); a.section == sectionSSH && tab != nil && tab.Focused.awaitingConnect() {
+		} else if tab := a.currentTab(); a.section == sectionSSH && tab != nil && tab.Focused != nil && tab.Focused.awaitingConnect() {
 			session := tab.Focused
 			run(func() { a.connectSession(session) })
 		}
@@ -264,13 +264,14 @@ func (a *app) appShortcuts(c *ui.Context) {
 	if a.actionPressed(c, "sidebar.toggle") {
 		a.page().sidebarCollapsed = !a.page().sidebarCollapsed
 	}
-	if a.section == sectionSSH && a.actionPressed(c, "pane.split") && a.currentTab() != nil {
-		tab := a.currentTab()
-		session := tab.Focused
-		run(func() {
-			bounds := session.layoutRect
-			a.splitSession(session, tab.Root.Count() > 1 && bounds.H > bounds.W)
-		})
+	if a.section == sectionSSH && a.actionPressed(c, "pane.split") {
+		if tab := a.currentTab(); tab != nil && tab.Focused != nil {
+			session := tab.Focused
+			run(func() {
+				bounds := session.layoutRect
+				a.splitSession(session, tab.Root.Count() > 1 && bounds.H > bounds.W)
+			})
+		}
 	}
 }
 
@@ -310,16 +311,7 @@ func (a *app) installAppMenu() func() {
 			}
 			// AppKit handles Control-Tab before the native view's keyDown.
 			// Menu accelerators need their own guard for the UI's modal scope.
-			switch {
-			case a.settingsUI.open, a.settingsUI.recording != "", a.transfers.Quitting:
-				return
-			case a.page().addHostOpen, a.page().groupDialogOpen:
-				return
-			case a.files.dialog != nil, a.files.conflict != nil:
-				return
-			case a.credentials.draft != nil, len(a.sshPrompts) > 0:
-				return
-			case a.closeRequest != nil, a.closeFileRequest != nil, a.closePaneRequest != nil:
+			if a.settingsUI.open || a.settingsUI.recording != "" || a.transfers.Quitting || a.anyModalOpen() {
 				return
 			}
 			a.cycleTab(direction)
@@ -394,16 +386,27 @@ func (a *app) openSettingsFromMenu() {
 	a.window.Invalidate()
 }
 
+func (a *app) anyModalOpen() bool {
+	return a.page().addHostOpen || a.page().groupDialogOpen || a.files.dialog != nil ||
+		a.files.conflict != nil || a.credentials.draft != nil || len(a.sshPrompts) > 0 ||
+		a.closeRequest != nil || a.closeFileRequest != nil || a.closePaneRequest != nil ||
+		a.migrationDraft != nil
+}
+
 // windowDialogOpen guards actions from outside the window, as native menus
 // and the tray panel, which do not pass through the UI modal scope.
 func (a *app) windowDialogOpen() bool {
-	return a.page().addHostOpen || a.page().groupDialogOpen || a.files.dialog != nil ||
-		a.files.conflict != nil || a.credentials.draft != nil || a.closeRequest != nil ||
-		a.closeFileRequest != nil || a.closePaneRequest != nil || a.migrationDraft != nil
+	return a.anyModalOpen()
 }
 
 func (a *app) requestCloseTab(index int) {
+	if index < 0 || index >= len(a.tabs.Items) {
+		return
+	}
 	tab := a.tabs.Items[index]
+	if tab == nil {
+		return
+	}
 	if a.deferWorkspaceDragAction(func() { a.requestCloseTab(slices.Index(a.tabs.Items, tab)) }) {
 		return
 	}
@@ -469,7 +472,7 @@ func (a *app) closeTabDialog(c *ui.Context) {
 			}
 		} else if fileRequest != nil {
 			if index := slices.Index(a.fileSessions, fileRequest); index >= 0 {
-				a.closedTabs = append(a.closedTabs, closedWorkspaceTab{file: fileRequest, section: sectionFiles})
+				a.pushClosedTab(closedWorkspaceTab{file: fileRequest, section: sectionFiles})
 				a.closeFileSession(index)
 				a.afterLastTabClosed()
 			}
@@ -497,7 +500,13 @@ func (a *app) afterLastTabClosed() {
 }
 
 func (a *app) requestCloseFileTab(index int) {
+	if index < 0 || index >= len(a.fileSessions) {
+		return
+	}
 	session := a.fileSessions[index]
+	if session == nil {
+		return
+	}
 	if a.deferWorkspaceDragAction(func() { a.requestCloseFileTab(slices.Index(a.fileSessions, session)) }) {
 		return
 	}
@@ -505,7 +514,7 @@ func (a *app) requestCloseFileTab(index int) {
 		a.closeFileRequest, a.closeRequest, a.closePaneRequest = session, nil, nil
 		return
 	}
-	a.closedTabs = append(a.closedTabs, closedWorkspaceTab{file: session, section: sectionFiles})
+	a.pushClosedTab(closedWorkspaceTab{file: session, section: sectionFiles})
 	a.closeFileSession(index)
 	a.afterLastTabClosed()
 }

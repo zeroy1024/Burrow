@@ -103,7 +103,10 @@ func settingsSchemeOptions(c *ui.Context, names []string) []uikit.Option[string]
 	t := theme.Current()
 	options := make([]uikit.Option[string], 0, len(names))
 	for _, name := range names {
-		scheme, _ := termtheme.Lookup(name)
+		scheme, ok := termtheme.Lookup(name)
+		if !ok {
+			continue
+		}
 		background := uikit.Color(scheme.Background)
 		options = append(options, uikit.Option[string]{Value: name, Label: name, Leading: func() {
 			ui.Box(c).Size(t.Size.IconSm, t.Size.IconSm).Radius(t.Radius.Chip).

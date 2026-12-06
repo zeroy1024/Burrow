@@ -133,3 +133,63 @@ func TestAgentLongOutputPreservesRunesSplitAcrossChunks(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentMemoryBoundsAndFilterStringReset(t *testing.T) {
+	// 1. Cap a.agents at agentSessionLimit (50), evicting oldest idle while keeping running.
+	a := &app{ctx: t.Context()}
+	base := time.Unix(1700001000, 0)
+	for i := range agentSessionLimit + 5 {
+		op := "op-" + strconv.Itoa(i)
+		conn := mcpserver.Connection{ID: "srv-" + strconv.Itoa(i), Name: "srv"}
+		a.agentActivity(mcpserver.Activity{
+			OperationID: op, Phase: mcpserver.ActivityStarted, KeyID: "k", Connection: conn,
+			At: base.Add(time.Duration(i) * time.Second),
+		})
+		// Keep the earliest session running so eviction must skip it and evict idle ones instead.
+		if i > 0 {
+			a.agentActivity(mcpserver.Activity{
+				OperationID: op, Phase: mcpserver.ActivityFinished, Status: "completed", KeyID: "k", Connection: conn,
+				At: base.Add(time.Duration(i)*time.Second + time.Millisecond),
+			})
+		}
+	}
+	if len(a.agents) != agentSessionLimit {
+		t.Fatalf("len(a.agents) = %d, want %d", len(a.agents), agentSessionLimit)
+	}
+	if a.agents["k\x00srv-0"] == nil {
+		t.Fatal("running oldest session was evicted")
+	}
+	if a.agents["k\x00srv-1"] != nil {
+		t.Fatal("oldest idle session should have been evicted")
+	}
+
+	// 2. Per-line length cap (16 KiB) and per-block byte budget (512 KiB).
+	block := new(agentBlock)
+	hugeLine := strings.Repeat("x", agentPendingLimit*3+100) + "\n"
+	block.write(0, []byte(hugeLine))
+	if len(block.lines) != 4 {
+		t.Fatalf("huge line split into %d lines, want 4", len(block.lines))
+	}
+	for i, line := range block.lines {
+		if n := terminalLineBytes(line); n > agentPendingLimit {
+			t.Fatalf("line %d has %d bytes > %d", i, n, agentPendingLimit)
+		}
+	}
+
+	// Exceeding 512 KiB trims older lines and updates dropped count.
+	chunk := strings.Repeat("y", agentPendingLimit-1) + "\n"
+	for range 45 {
+		block.write(0, []byte(chunk))
+	}
+	if block.bytes > agentBlockByteLimit || block.dropped == 0 {
+		t.Fatalf("block budget failed: bytes=%d dropped=%d", block.bytes, block.dropped)
+	}
+
+	// 3. agentFilter bounds unterminated OSC/string sequences at 4 KiB.
+	var filter agentFilter
+	unterminated := "\x1b]0;" + strings.Repeat("a", agentStringLimit-2) + "visible"
+	got := string(filter.filter([]byte(unterminated)))
+	if got != "visible" {
+		t.Fatalf("agentFilter swallowed trailing output after bound: got %q, want %q", got, "visible")
+	}
+}

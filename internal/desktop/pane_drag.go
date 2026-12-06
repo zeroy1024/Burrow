@@ -169,7 +169,7 @@ func (a *app) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 	if released {
 		source = dropped
 	}
-	canExtract := (over || released) && !source.fromTab && source.tab.canSeparateSessions()
+	canExtract := (over || released) && !source.fromTab && source.tab != nil && source.session != nil && source.tab.canSeparateSessions()
 	paneWidth := float32(0)
 	if canExtract {
 		paneWidth = uikit.SessionTabWidth(a.paneTabProps(c, source.session))
@@ -236,6 +236,9 @@ func (a *app) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 
 	// Reconstruct the slots from their widths, independent of position animations.
 	from := slices.Index(a.tabs.Items, d.originTab)
+	if from < 0 {
+		return
+	}
 	to := from
 	center := a.pointer.X - d.grab.X + d.origin.W/2
 	x := r.X - a.tabScroll.X
@@ -297,10 +300,17 @@ func (a *app) paneTabInsertion(c *ui.Context, parts uikit.TabsResult, width floa
 }
 
 func (a *app) tabSlot(c *ui.Context, tab *workspaceTab) ui.Rect {
+	if tab == nil {
+		return ui.Rect{}
+	}
+	index := slices.Index(a.tabs.Items, tab)
+	if index < 0 {
+		return ui.Rect{}
+	}
 	t := theme.Current()
 	r := tab.frame.Bounds(c)
 	r.X = a.tabScroll.Bounds(c).X - a.tabScroll.X
-	for _, before := range a.tabs.Items[:slices.Index(a.tabs.Items, tab)] {
+	for _, before := range a.tabs.Items[:index] {
 		r.X += before.frame.Bounds(c).W + t.C.Titlebar.TabsGap
 	}
 	return r
@@ -610,7 +620,9 @@ func (a *app) paneDrop(c *ui.Context, pane ui.Element, target *remoteSession, ca
 		a.pendingDock = func() {
 			a.dockSession(tab, target, payload, plan, workArea)
 			if catalogDropped {
-				a.page().catalogDrag.externalDrop = true
+				if d := a.page().catalogDrag; d != nil {
+					d.externalDrop = true
+				}
 			}
 		}
 	}
@@ -635,10 +647,14 @@ func (a *app) catalogPaneDropTarget(c *ui.Context, target *remoteSession) (hostD
 		return source, false, false
 	}
 	tab := a.currentTab()
+	if tab == nil {
+		return source, false, false
+	}
 	sessions := tab.Root.Sessions()
-	focused := slices.Index(sessions, tab.Focused)
-	sessions = slices.Delete(sessions, focused, focused+1)
-	sessions = append(sessions, tab.Focused)
+	if focused := slices.Index(sessions, tab.Focused); focused >= 0 {
+		sessions = slices.Delete(sessions, focused, focused+1)
+		sessions = append(sessions, tab.Focused)
+	}
 	// The focused wrapper paints last. Select one target in reverse paint
 	// order, using persistent wrappers rather than newly created drop shields.
 	for i := len(sessions) - 1; i >= 0; i-- {
@@ -750,38 +766,71 @@ func sameLocalDropLayout(remaining *terminalLayout, target, local *remoteSession
 }
 
 func (a *app) dockSession(tab *workspaceTab, target *remoteSession, value any, plan paneDropPlan, workArea ...ui.Rect) {
+	if tab == nil || target == nil || tab.Root == nil {
+		return
+	}
 	t := theme.Current()
 	zone := plan.zone
 	var session *remoteSession
 	var localSwap bool
 	switch source := value.(type) {
 	case hostDrag:
+		if int(source.id) < 0 || int(source.id) >= len(a.hosts) {
+			return
+		}
+		targetNode := tab.Root.Find(target)
+		if targetNode == nil {
+			return
+		}
 		session = a.newDisconnectedSession(source.id, a.hosts[source.id], false, nil)
-		tab.Root.Find(target).Insert(session, zone)
+		targetNode.Insert(session, zone)
 		a.startSSHSession(session, false)
 	case paneTransfer:
 		session = source.session
+		if session == nil || source.tab == nil {
+			return
+		}
 		if zone == dropCenter && !source.fromTab {
-			source.tab.Root.Find(session).Session, tab.Root.Find(target).Session = target, session
+			srcNode := source.tab.Root.Find(session)
+			dstNode := tab.Root.Find(target)
+			if srcNode == nil || dstNode == nil {
+				return
+			}
+			srcNode.Session, dstNode.Session = target, session
 			localSwap = source.tab == tab
 			if source.tab != tab && source.tab.Focused == session {
 				source.tab.Focused = target
 			}
 		} else {
 			if source.tab == tab {
+				if plan.remaining == nil || plan.remaining.Find(target) == nil {
+					return
+				}
 				tab.Root = plan.remaining
 			} else {
+				if source.tab.Root.Find(session) == nil || tab.Root.Find(target) == nil {
+					return
+				}
 				source.tab.Root = source.tab.Root.Remove(session)
 				if source.tab.Root == nil {
-					index := slices.Index(a.tabs.Items, source.tab)
-					a.tabs.Items = slices.Delete(a.tabs.Items, index, index+1)
-					a.tabs.Active = slices.Index(a.tabs.Items, tab)
+					if index := slices.Index(a.tabs.Items, source.tab); index >= 0 {
+						a.tabs.Remove(index)
+					}
+					if active := slices.Index(a.tabs.Items, tab); active >= 0 {
+						a.tabs.Active = active
+					}
 				} else if source.tab.Focused == session {
 					source.tab.Focused = source.tab.Root.FirstSession()
 				}
 			}
-			tab.Root.Find(target).Insert(session, zone)
+			targetNode := tab.Root.Find(target)
+			if targetNode == nil {
+				return
+			}
+			targetNode.Insert(session, zone)
 		}
+	default:
+		return
 	}
 	if localSwap || (tab.Focused != target && tab.Focused == session) || tab.Root.Count() > 1 {
 		// Keep the retracting or swapped target visible with focus during the

@@ -192,15 +192,25 @@ func (session *remoteSession) markViewed() {
 }
 
 func (a *app) activateTab(index int) {
+	if index < 0 || index >= len(a.tabs.Items) {
+		return
+	}
 	a.selectTab(index)
-	a.tabs.Items[index].Focused.focus.Focus()
+	if tab := a.tabs.Items[index]; tab != nil && tab.Focused != nil {
+		tab.Focused.focus.Focus()
+	}
 }
 
 func (a *app) selectTab(index int) {
+	if index < 0 || index >= len(a.tabs.Items) {
+		return
+	}
 	a.settingsUI.previousFocus = ui.Handle{}
 	a.closeSettings()
 	a.tabs.Active = index
-	a.tabs.Items[index].Focused.markViewed()
+	if tab := a.tabs.Items[index]; tab != nil && tab.Focused != nil {
+		tab.Focused.markViewed()
+	}
 }
 
 func (a *app) openHost(id hostID) {
@@ -212,12 +222,18 @@ func (a *app) openHost(id hostID) {
 }
 
 func (a *app) ungroupTab(tab *workspaceTab) {
+	if tab == nil || tab.Root == nil {
+		return
+	}
 	index := slices.Index(a.tabs.Items, tab)
 	if index < 0 || !tab.canSeparateSessions() {
 		return
 	}
 	active, focused := a.currentTab(), tab.Focused
 	sessions := tab.Root.Sessions()
+	if len(sessions) == 0 {
+		return
+	}
 	separated := make([]*workspaceTab, 0, len(sessions))
 	*tab = workspaceTab{id: tab.id, frame: tab.frame, paneTab: workspace.NewTab(sessions[0])}
 	separated = append(separated, tab)
@@ -227,11 +243,19 @@ func (a *app) ungroupTab(tab *workspaceTab) {
 	}
 	a.tabs.Items = slices.Replace(a.tabs.Items, index, index+1, separated...)
 	if active != tab {
-		a.tabs.Active = slices.Index(a.tabs.Items, active)
+		if idx := slices.Index(a.tabs.Items, active); idx >= 0 {
+			a.tabs.Active = idx
+		} else {
+			a.tabs.Active = 0
+		}
 		return
 	}
 	a.resizing = nil
-	a.activateTab(index + slices.Index(sessions, focused))
+	if idx := slices.Index(sessions, focused); idx >= 0 {
+		a.activateTab(index + idx)
+	} else {
+		a.activateTab(index)
+	}
 }
 
 func (a *app) detachPaneToTab(source *workspaceTab, session *remoteSession, index int, area ui.Rect) *workspaceTab {
@@ -261,14 +285,32 @@ func (a *app) detachPaneToTab(source *workspaceTab, session *remoteSession, inde
 	return tab
 }
 
+const maxClosedTabs = 20
+
+func (a *app) pushClosedTab(entry closedWorkspaceTab) {
+	a.closedTabs = append(a.closedTabs, entry)
+	if excess := len(a.closedTabs) - maxClosedTabs; excess > 0 {
+		clear(a.closedTabs[:excess])
+		a.closedTabs = slices.Clone(a.closedTabs[excess:])
+	}
+}
+
 func (a *app) closeTab(index int) {
-	if tab := a.tabs.Items[index]; tab.Root != nil {
+	if index < 0 || index >= len(a.tabs.Items) {
+		return
+	}
+	if tab := a.tabs.Items[index]; tab != nil && tab.Root != nil {
 		for _, session := range tab.Root.Sessions() {
 			releaseSSH(session)
 		}
 		session := tab.Focused
-		a.closedTabs = append(a.closedTabs, closedWorkspaceTab{host: session.host, section: sectionSSH,
-			endpoint: cloneHostEndpoint(session.endpoint), temporary: session.temporary, connection: session.connection})
+		if session == nil {
+			session = tab.Root.FirstSession()
+		}
+		if session != nil {
+			a.pushClosedTab(closedWorkspaceTab{host: session.host, section: sectionSSH,
+				endpoint: cloneHostEndpoint(session.endpoint), temporary: session.temporary, connection: session.connection})
+		}
 	}
 	closedActive := index == a.tabs.Active
 	a.tabs.Remove(index)
@@ -279,7 +321,11 @@ func (a *app) closeTab(index int) {
 
 func (a *app) splitSession(session *remoteSession, stacked bool) {
 	tab := a.currentTab()
-	if tab.Root.Count() >= maxTerminalPanes {
+	if tab == nil || session == nil || tab.Root == nil || tab.Root.Count() >= maxTerminalPanes {
+		return
+	}
+	node := tab.Root.Find(session)
+	if node == nil || node.Session == nil {
 		return
 	}
 	zone := dropRight
@@ -297,7 +343,6 @@ func (a *app) splitSession(session *remoteSession, stacked bool) {
 		}
 	}
 	child := a.newDisconnectedSession(session.host, session.endpoint, session.temporary, session.connection)
-	node := tab.Root.Find(session)
 	node.Insert(child, zone)
 	if tab.Focused != session {
 		a.focusSession(tab, session)
@@ -356,9 +401,19 @@ func (a *app) focusRemainingPane(tab *workspaceTab) {
 func (a *app) removePane(tab *workspaceTab, session *remoteSession) {
 	releaseSSH(session)
 	tab.Root = tab.Root.Remove(session)
+	if tab.Root == nil {
+		if index := slices.Index(a.tabs.Items, tab); index >= 0 {
+			a.tabs.Remove(index)
+			a.afterLastTabClosed()
+		}
+		return
+	}
 	a.startPaneRelayout(tab, nil)
 	if tab.Focused == session {
 		a.focusRemainingPane(tab)
+		if tab.Focused == session {
+			tab.Focused = tab.Root.FirstSession()
+		}
 		a.setPaneZoom(tab, false)
 	}
 	a.markPaneLayout(tab, theme.Current().C.Desktop.PaneEnterDuration)

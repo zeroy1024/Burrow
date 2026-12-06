@@ -346,8 +346,8 @@ func (a *app) terminalDivider(c *ui.Context, split splitPlacement) {
 	}
 	if held {
 		a.resizing = node
-		if delta != 0 {
-			node.Ratio = min(max((firstSize+delta)/axis, firstMin/axis), 1-secondMin/axis)
+		if delta != 0 && axis > 0 {
+			node.Ratio = clampSplitRatio((firstSize+delta)/axis, axis, firstMin, secondMin)
 		}
 	} else if a.resizing == node {
 		a.resizing = nil
@@ -373,8 +373,8 @@ func (a *app) terminalDivider(c *ui.Context, split splitPlacement) {
 		if edge.Shortcut(0, ui.KeyRight) || edge.Shortcut(0, ui.KeyDown) {
 			direction = 1
 		}
-		if direction != 0 {
-			node.Ratio = min(max(node.Ratio+direction*t.C.Desktop.DividerKeyboardStep/axis, firstMin/axis), 1-secondMin/axis)
+		if direction != 0 && axis > 0 {
+			node.Ratio = clampSplitRatio(node.Ratio+direction*t.C.Desktop.DividerKeyboardStep/axis, axis, firstMin, secondMin)
 			a.markPaneLayout(a.currentTab(), t.C.Desktop.PaneEnterDuration)
 		}
 	}

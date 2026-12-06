@@ -59,10 +59,11 @@ func (a *app) syncTray() error {
 		options.Menu = nil
 	}
 	icon, err := mygo.NewTray(options)
-	a.tray.err = err
 	if err != nil {
+		a.tray = trayState{err: err}
 		return err
 	}
+	a.tray.err = nil
 	a.tray.icon = icon
 	if trayPanelSupported() {
 		icon.OnClick(a.toggleTrayPanel)
@@ -158,6 +159,9 @@ func (a *app) setBackgroundPreferences(closeAction string, showTray, cmdQBackgro
 }
 
 func (a *app) reportTrayError(err error) {
+	if err == nil {
+		return
+	}
 	a.settingsUI.notice = locales.Concat(
 		locales.Deferred(locales.MessageUnableToCreateTrayIcon),
 		locales.Raw(": "),

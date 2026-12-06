@@ -83,14 +83,16 @@ func (a *app) aboutSettings(c *ui.Context) {
 	a.settingsGroup(c, "AboutProject", locales.AboutProject(), "", []settingField{
 		{"AboutProject", locales.AboutProject(), projectURL, "", func() {
 			uikit.Button(c, locales.AboutOpenInBrowser(), uikit.ButtonProps{}).OnClick(func() {
-				go func() {
+				a.sshWorkers.Go(func() {
 					if err := mygo.Shell.OpenExternal(projectURL); err != nil {
 						mygo.RunOnMain(func() {
 							a.settingsUI.notice = locales.ErrorText(err)
-							a.window.Invalidate()
+							if a.window != nil {
+								a.window.Invalidate()
+							}
 						})
 					}
-				}()
+				})
 			})
 			uikit.Button(c, locales.MessageCopyAddress(), uikit.ButtonProps{}).OnClick(func() {
 				if err := mygo.Clipboard.Write(transfer.TextData(projectURL)); err != nil {

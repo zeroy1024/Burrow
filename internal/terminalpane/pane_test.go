@@ -1,7 +1,9 @@
 package terminalpane
 
 import (
+	"bytes"
 	"fmt"
+	"image"
 	"image/color"
 	"io"
 	"strings"
@@ -261,4 +263,180 @@ func TestTranslucentSelectionUsesTheSameFillAcrossBlankCells(t *testing.T) {
 	if written != empty || empty.R < 126 || empty.R > 128 {
 		t.Fatalf("50%% selection over white gave %v on written spaces and %v on empty cells", written, empty)
 	}
+}
+
+func TestKeyBytesPasteBytesOutOfSpaceAndGestureCleanup(t *testing.T) {
+	g, err := newGrid(20, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.close()
+	enc, err := g.newInput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.freeInput(enc)
+
+	// Retry on GHOSTTY_OUT_OF_SPACE (-3) with resized buffer.
+	calls := 0
+	got := retryOutOfSpace(2, func(buf []byte, n *uintptr) int32 {
+		calls++
+		payload := []byte("resized-ok")
+		if len(buf) < len(payload) {
+			*n = uintptr(len(payload))
+			return outOfSpace
+		}
+		copy(buf, payload)
+		*n = uintptr(len(payload))
+		return 0
+	})
+	if calls != 2 || string(got) != "resized-ok" {
+		t.Fatalf("retryOutOfSpace = (%d calls, %q), want (2, resized-ok)", calls, got)
+	}
+	if fail := retryOutOfSpace(4, func([]byte, *uintptr) int32 { return -1 }); fail != nil {
+		t.Fatalf("expected nil on non-space error, got %q", fail)
+	}
+
+	// Real keyBytes with empty text and non-empty text, and pasteBytes in bracketed mode.
+	kEmpty := g.keyBytes(enc, 1, specialKeys[ui.KeyEnter].code, 0, 0, '\r', "")
+	if string(kEmpty) != "\r" {
+		t.Fatalf("keyBytes(Enter) = %q, want \\r", kEmpty)
+	}
+	kText := g.keyBytes(enc, 1, keyFor(ui.KeyA).code, 0, 0, 'a', "abc")
+	if len(kText) == 0 {
+		t.Fatal("keyBytes with text returned empty")
+	}
+	if g.pasteBytes("") != nil {
+		t.Fatal("pasteBytes empty string should return nil")
+	}
+	g.write([]byte("\x1b[?2004h"))
+	pasted := g.pasteBytes(strings.Repeat("xy", 40))
+	if !bytes.HasPrefix(pasted, []byte("\x1b[200~")) || !bytes.HasSuffix(pasted, []byte("\x1b[201~")) {
+		t.Fatalf("bracketed pasteBytes = %q", pasted)
+	}
+
+	// closeGesture must zero handles so calling twice is safe.
+	g.closeGesture()
+	if g.selection != (gesture{}) {
+		t.Fatalf("closeGesture left non-zero handles: %+v", g.selection)
+	}
+	g.closeGesture()
+}
+
+func TestNewValidationSetCursorSetThemeNilAndExtremeResize(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	s := testStream{r, make(chan string, 16)}
+
+	if _, err := New(terminal.Options{
+		Conn: s, Theme: terminal.DarkTheme(), Cursor: terminal.CursorStyle(99),
+	}, 20, 4, nil); err == nil {
+		t.Fatal("expected error for invalid opts.Cursor")
+	}
+
+	term, err := New(terminal.Options{
+		Conn: s, Theme: terminal.DarkTheme(), Font: terminal.Font{Family: "monospace", Size: 13},
+	}, 20, 4, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+
+	// nil wake and SetTheme(nil) must not panic.
+	term.Feed([]byte("hello"))
+	term.SetTheme(nil)
+
+	// SetCursor under lock updates options and native VT state.
+	term.SetCursor(terminal.CursorUnderline, false)
+	term.mu.Lock()
+	f, ferr := term.g.frame(NewLayout(200, 100, 0, 0, 0, 10, 20), 1, frame{}, false)
+	term.mu.Unlock()
+	if ferr != nil {
+		t.Fatal(ferr)
+	}
+	if term.opts.Cursor != terminal.CursorUnderline || !term.opts.NoBlink || f.cursor.Shape != 2 || f.cursor.Blinking {
+		t.Fatalf("SetCursor did not apply: opts=%+v cursor=%+v", term.opts, f.cursor)
+	}
+	term.SetCursor(terminal.CursorBar, true)
+	term.mu.Lock()
+	f2, ferr2 := term.g.frame(NewLayout(200, 100, 0, 0, 0, 10, 20), 1, frame{}, false)
+	term.mu.Unlock()
+	if ferr2 != nil {
+		t.Fatal(ferr2)
+	}
+	if term.opts.Cursor != terminal.CursorBar || term.opts.NoBlink || f2.cursor.Shape != 0 || !f2.cursor.Blinking {
+		t.Fatalf("SetCursor(Bar, true) did not apply: opts=%+v cursor=%+v", term.opts, f2.cursor)
+	}
+	term.SetCursor(terminal.CursorStyle(-1), true)
+
+	// Extreme resize dimensions clamp safely.
+	term.mu.Lock()
+	ok := term.updateLayout(1e9, 1e9, 0, 0, 0, 1)
+	cols, rows := term.g.cols, term.g.rows
+	okTiny := term.updateLayout(1, 1, 0, 0, 0, 0.01)
+	px, py := term.cellPixelsX, term.cellPixelsY
+	tCols, tRows := term.g.cols, term.g.rows
+	term.mu.Unlock()
+	if !ok || cols > 65535 || rows > 65535 || cols < 1 || rows < 1 {
+		t.Fatalf("huge resize gave ok=%v cols=%d rows=%d", ok, cols, rows)
+	}
+	if !okTiny || px < 1 || py < 1 || tCols < 1 || tRows < 1 {
+		t.Fatalf("tiny resize gave ok=%v px=%d py=%d cols=%d rows=%d", okTiny, px, py, tCols, tRows)
+	}
+}
+
+func TestPlaceholderTileZeroGuardAndLinksSchemeFilter(t *testing.T) {
+	bmp := ui.NewBitmap(image.NewNRGBA(image.Rect(0, 0, 10, 10)))
+	pl := placement{picture: &picture{bitmap: bmp}}
+	if _, ok := pl.placeholderTile(virtualCell{}, 0, 0, Layout{CellWidth: 0, LineHeight: 16}, 1); ok {
+		t.Fatal("expected false for cw == 0")
+	}
+	if _, ok := pl.placeholderTile(virtualCell{}, 0, 0, Layout{CellWidth: 8, LineHeight: 0}, 1); ok {
+		t.Fatal("expected false for ch == 0")
+	}
+	if _, ok := pl.placeholderTile(virtualCell{}, 0, 0, Layout{CellWidth: 8, LineHeight: 16}, 0); ok {
+		t.Fatal("expected false for scale == 0")
+	}
+	if _, ok := pl.placeholderTile(virtualCell{}, 0, 0, Layout{CellWidth: 0.5, LineHeight: 0.5}, 1); ok {
+		// Sub-pixel tile truncates uint32 width/height to 0, must reject without div-by-zero.
+		t.Fatal("expected false when tile pixel size truncates to 0")
+	}
+
+	g, err := newGrid(60, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.close()
+	term := &Terminal{
+		g: g,
+		visible: frame{
+			rows: []screenRow{
+				{y: 0, cells: cellsFromString("https://example.com/a")},
+				{y: 1, cells: cellsFromString("mailto:ops@example.com")},
+				{y: 2, cells: cellsFromString("javascript:alert(1)")},
+				{y: 3, cells: cellsFromString("http:///no-host")},
+			},
+		},
+	}
+	var ref gridRef
+	if got := term.linkAt(&ref, 2, 0); got != "https://example.com/a" {
+		t.Fatalf("https linkAt = %q", got)
+	}
+	if got := term.linkAt(&ref, 2, 1); got != "mailto:ops@example.com" {
+		t.Fatalf("mailto linkAt = %q", got)
+	}
+	if got := term.linkAt(&ref, 2, 2); got != "" {
+		t.Fatalf("javascript scheme should be rejected, got %q", got)
+	}
+	if got := term.linkAt(&ref, 2, 3); got != "" {
+		t.Fatalf("hostless http URL should be rejected, got %q", got)
+	}
+}
+
+func cellsFromString(s string) []glyphCell {
+	out := make([]glyphCell, 0, len(s))
+	for i, r := range s {
+		out = append(out, glyphCell{column: i, text: string(r)})
+	}
+	return out
 }

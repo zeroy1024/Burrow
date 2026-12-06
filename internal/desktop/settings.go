@@ -156,9 +156,6 @@ func (a *app) settings(c *ui.Context) {
 							if !a.settingsUI.notice.Empty() {
 								uikit.Banner(c, a.settingsUI.notice.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
 							}
-							if a.terminalError != nil {
-								uikit.Banner(c, a.terminalError.Error(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
-							}
 							if searching {
 								count := 0
 								for index := range settingsCategories() {
@@ -704,7 +701,10 @@ func (a *app) schemeGrid(c *ui.Context, allNames []string) {
 func (a *app) schemeCard(c *ui.Context, name string) {
 	t := theme.Current()
 	p := t.C.SchemeCard
-	scheme, _ := termtheme.Lookup(name)
+	scheme, ok := termtheme.Lookup(name)
+	if !ok {
+		return
+	}
 	selected := a.terminal.mode.Kind == termtheme.FixedScheme && a.terminal.mode.Name == name
 	badge := ""
 	if a.terminal.mode.Kind == termtheme.FollowApp {
@@ -831,7 +831,7 @@ func (a *app) fileSettings(c *ui.Context) {
 		uikit.IconButton(
 			c,
 			filesIcon,
-			uikit.IconButtonProps{Key: "default-local-folder", Label: locales.MessageChooseLocalDirectory()},
+			uikit.IconButtonProps{Key: "default-local-folder", Label: locales.MessageChooseLocalDirectory(), Disabled: a.choosingDefaultLocalDir},
 		).OnClick(a.chooseDefaultLocalDirectory)
 	}}})
 	a.settingsGroup(c, "MessageTransfers", locales.MessageTransfers(), "", []settingField{
@@ -851,12 +851,14 @@ func (a *app) fileSettings(c *ui.Context) {
 
 func (a *app) chooseDefaultLocalDirectory() {
 	window := a.window
-	if window == nil {
+	if window == nil || a.choosingDefaultLocalDir {
 		return
 	}
-	go func() {
+	a.choosingDefaultLocalDir = true
+	a.sshWorkers.Go(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: locales.MessageDefaultLocalDirectory(), Directory: true})
 		window.Update(func() {
+			a.choosingDefaultLocalDir = false
 			if err != nil {
 				if a.settingsUI.open {
 					a.settingsUI.notice = locales.ErrorText(err)
@@ -873,5 +875,5 @@ func (a *app) chooseDefaultLocalDirectory() {
 				a.preferencesChanged()
 			}
 		})
-	}()
+	})
 }

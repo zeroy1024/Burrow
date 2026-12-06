@@ -101,10 +101,10 @@ func (a *app) hostDialog(c *ui.Context) {
 		a.sessionDraftFooter(c, d, parts.RequestDismiss)
 		uikit.Scrollbars(c, panel, formScroll, &d.scroll, uikit.ScrollbarProps{Label: locales.MessageSessionFormScrollbar()})
 		if !d.closing && !d.saving {
-			if panel.OverlayShortcut(ui.Super, ui.KeyS) {
+			if panel.OverlayShortcut(ui.Cmd, ui.KeyS) {
 				a.saveSessionDraft(c, d, false)
 			}
-			if panel.OverlayShortcut(ui.Super, ui.KeyT) {
+			if panel.OverlayShortcut(ui.Cmd, ui.KeyT) {
 				a.startDraftTest(c, d)
 			}
 			if d.submitted || panel.OverlayShortcut(0, ui.KeyEnter) {
@@ -363,7 +363,7 @@ func (a *app) sessionDraftFields(c *ui.Context, d *hostDraft, dismiss func()) {
 				if !d.listedAgent {
 					results := make(chan sessionAgentResult, 1)
 					d.agentResults = results
-					go func() { count, err := agentState(); results <- sessionAgentResult{count: count, err: err} }()
+					a.sshWorkers.Go(func() { count, err := agentState(); results <- sessionAgentResult{count: count, err: err} })
 					d.listedAgent = true
 				}
 				a.sessionField(c, d, "agent", "Agent", "", func() ui.Element {
@@ -571,7 +571,7 @@ func (a *app) chooseSessionDirectory(d *hostDraft) {
 	}
 	d.choosingDirectory = true
 	generation := d.generation
-	go func() {
+	a.sshWorkers.Go(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.window, Title: locales.MessageChooseLocalDirectory(), Directory: true})
 		mygo.RunOnMain(func() {
 			if d.generation != generation {
@@ -588,5 +588,5 @@ func (a *app) chooseSessionDirectory(d *hostDraft) {
 				a.window.Invalidate()
 			}
 		})
-	}()
+	})
 }
