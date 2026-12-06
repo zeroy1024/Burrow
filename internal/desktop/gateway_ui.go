@@ -641,7 +641,7 @@ func (a *app) gatewayRow(c *ui.Context, g gatewayConfig) {
 	address := a.gatewayAddress(g)
 	row := ui.ButtonBase(c).Key(g.ID).Height(t.C.Catalog.RowHeight).Shrink(0).FillWidth().
 		Padding(0, p.PaddingRight, 0, p.PaddingLeft).Gap(p.Gap).Radius(p.Radius).Role(ui.RoleListItem).
-		Label(g.Name + ", " + address).Selected(selected).FocusRing(false).TextColor(uikit.Color(p.NameColor)).
+		Label(locales.UikitLabelWithDetail(g.Name, address)).Selected(selected).FocusRing(false).TextColor(uikit.Color(p.NameColor)).
 		Transition(a.catalogTransition(catalogHostDrag))
 	translucent := a.surfaceTranslucent(c)
 	background := ui.Transparent
