@@ -154,6 +154,7 @@ func newSFTP(ctx context.Context, owner *sshclient.Connection, open func(context
 
 	select {
 	case opened := <-ready:
+		releaseInitializer()
 		if err := setupCtx.Err(); err != nil {
 			cancelChannel()
 			if opened.stream != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
+	"github.com/zeroy1024/Burrow/internal/sshclient"
 )
 
 func TestSFTPFileStreamReusesWorkerAndBufferAndRenameMetadata(t *testing.T) {
@@ -155,4 +156,20 @@ func TestSFTPOwnershipResetsAfterDesyncedIOError(t *testing.T) {
 	}
 	_ = context.Background()
 	_ = time.Second
+}
+
+func TestNewSFTPBackToBackDoesNotReturnInitPending(t *testing.T) {
+	owner := &sshclient.Connection{}
+	sentinel := errors.New("boom")
+	for i := range 50 {
+		_, err := newSFTP(t.Context(), owner, func(context.Context) (io.ReadWriteCloser, error) {
+			return nil, sentinel
+		})
+		if errors.Is(err, ErrSFTPInitPending) {
+			t.Fatalf("iteration %d returned ErrSFTPInitPending", i)
+		}
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("iteration %d = %v, want %v", i, err, sentinel)
+		}
+	}
 }
