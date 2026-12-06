@@ -268,8 +268,10 @@ def _create_site(driver, name, protocol, local, remote_directory=None):
     _press(driver, "保存并连接")
     _authenticate(driver, lambda state: any(item["Name"] == name and item["State"] == CONNECTED
                   for item in state.get("FileSessions") or []))
+    driver.settled()
     if not driver.snapshot()["LocalOpen"]:
         driver.key("Cmd+Shift+L")
+        driver.wait("local file pane open", lambda: driver.snapshot()["LocalOpen"])
     driver.call("idle", dict(timeout=5000))
     return _file_ready(driver, name)
 
