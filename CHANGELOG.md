@@ -4,6 +4,14 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+**简体中文**
+
+## 0.1.13 - 2026-12-07
+
+- Move live AI sessions into a dedicated view under MCP and simplify the workspace top bar.
+- Refine translucent window material layers and frosted floating cards, and add Gaussian blur glass surfaces to menus, dropdowns, and overlays.
+- Keep the Server Status system information section expanded by default, refine multi-pane Shell drag-and-drop transitions while disabling tab-group dragging, and fix unintended horizontal text truncation in transfer footers and labels.
+- Harden MCP authorization and audit handling, SSH/WireGuard/monitoring connection lifecycles, SFTP/FTP transfer and persistence edge cases, and terminal/workspace/UI safety checks.
 - Resuming a transfer checks the source prefix before reusing partial data. Transfer recovery keeps consistent records after interrupted cleanup and works more efficiently with large folders. Downloads detect destination names that refer to the same file, and transfers reject paths that cannot be saved and restored accurately.
 - Active FTP handles cancelled and timed-out data connections. FTP downloads can resolve missing file sizes and preserve the requested filename when the server recognizes an equivalent spelling.
 - Recovered MCP transfers apply current file policies and audit each item. Cancelled requests no longer stop the whole service, and a failed listener change or interrupted app quit preserves the previous listener. MCP text reads support large byte offsets and report when the next character does not fit.
@@ -34,6 +42,10 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 将 AI 实时会话迁入 MCP 独立视图，并精简工作区顶栏。
+- 优化半透明窗口材质层次与磨砂悬浮卡片体系，为菜单、下拉框与浮层接入高斯毛玻璃材质。
+- 服务器监控的系统信息区块改为默认常驻展开；优化多 Shell 窗格拖动与落位动画并禁止拖动标签组；修复文件传输底栏等横向省略标签的误截断问题。
+- 全面加固 MCP 权限与审计、SSH/WireGuard/监控连接生命周期、SFTP/FTP 传输与持久化边界，以及终端、工作区与界面的细节稳定性。
 - 续传复用暂存数据前校验源文件前缀。暂存清理中断后保留一致的任务记录，大目录传输也减少了反复写入。下载会识别实际指向同一文件的目标名称，无法准确保存和恢复的路径会在传输前报错。
 - 主动 FTP 能处理数据连接取消和超时。FTP 下载可补查缺失的文件大小，服务器接受等价拼写时仍保留请求中的文件名。
 - 重启恢复的 MCP 传输会执行当前文件策略并逐项留存审计。取消单个请求不会停掉整个服务，修改监听失败或退出中断时会保留原监听。MCP 文本读取支持较大的字节偏移，下一个字符放不进长度限制时会明确报错。
