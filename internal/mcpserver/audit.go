@@ -16,7 +16,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/store"
 )
 
-const maxAuditResponse = 32 << 20
+const maxAuditResponse = 4 << 20
 
 func decodeAuditJSON(data []byte, value *any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -147,6 +147,7 @@ func (s *Service) auditHTTP(w http.ResponseWriter, r *http.Request, key store.MC
 	readErr = errors.Join(readErr, r.Body.Close())
 	var request any
 	valid := readErr == nil && decodeAuditJSON(raw, &request) == nil
+	_, isBatch := request.([]any)
 	method, tool := "", ""
 	if object, ok := request.(map[string]any); ok {
 		method, _ = object["method"].(string)
@@ -191,6 +192,8 @@ func (s *Service) auditHTTP(w http.ResponseWriter, r *http.Request, key store.MC
 	capture := &auditResponseWriter{ResponseWriter: w}
 	if readErr != nil {
 		http.Error(capture, "MCP request body exceeds limit or could not be read", http.StatusRequestEntityTooLarge)
+	} else if isBatch {
+		http.Error(capture, "JSON-RPC batch requests are not supported", http.StatusBadRequest)
 	} else {
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		next.ServeHTTP(capture, r.WithContext(context.WithValue(r.Context(), inboundAuditKey{}, entry)))

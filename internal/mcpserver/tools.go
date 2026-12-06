@@ -88,8 +88,14 @@ func decodeInput(name string, raw json.RawMessage) (Input, error) {
 	if name == "ssh_exec" && strings.TrimSpace(in.Command) == "" {
 		return in, fail("invalid_argument", locales.MessageCommandCannotBeEmpty())
 	}
-	if strings.HasPrefix(name, "files_") && (!path.IsAbs(in.Path) || in.Path == "") {
-		return in, fail("invalid_argument", locales.MessageRemotePathMustBeAbsolute())
+	if strings.HasPrefix(name, "files_") {
+		if !path.IsAbs(in.Path) || in.Path == "" {
+			return in, fail("invalid_argument", locales.MessageRemotePathMustBeAbsolute())
+		}
+		if hasDotPathSegment(in.Path) {
+			return in, fail("invalid_argument", locales.MessageTheCommandPathOrTextExceedsLimitsOrContainsInvalidCharacters())
+		}
+		in.Path = path.Clean(in.Path)
 	}
 	if name == "files_write" && in.Mode != "create" && in.Mode != "replace" {
 		return in, fail("invalid_argument", locales.MessageWriteModeMustBeCreateOrReplace())
@@ -100,6 +106,15 @@ func decodeInput(name string, raw json.RawMessage) (Input, error) {
 		}
 	}
 	return in, nil
+}
+
+func hasDotPathSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func capability(name string) string {
@@ -389,6 +404,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		}
 		return out, err
 	}
+	cleanPath := path.Clean(in.Path)
 	if name == "files_upload" || name == "files_download" {
 		download := name == "files_download"
 		localPath, err := AuthorizeLocal(key, in.LocalPath, download)
@@ -396,7 +412,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			return out, err
 		}
 		task, err := s.Backend.Enqueue(ctx, TransferRequest{Operation: op, Connection: connection, Key: key,
-			RemotePath: path.Clean(in.Path), LocalPath: localPath, Download: download, Conflict: in.Conflict})
+			RemotePath: cleanPath, LocalPath: localPath, Download: download, Conflict: in.Conflict})
 		if err != nil {
 			return out, err
 		}
@@ -405,7 +421,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		return out, nil
 	}
 	if name == "files_write" {
-		err := s.Backend.WriteText(ctx, connection, path.Clean(in.Path), in.Text, in.Mode,
+		err := s.Backend.WriteText(ctx, connection, cleanPath, in.Text, in.Mode,
 			func(checkCtx context.Context, client fileclient.Client, target string, exists bool) error {
 				if _, _, err := s.Authorize(checkCtx, key.ID, connection.ID, "write"); err != nil {
 					return err
@@ -433,7 +449,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		if callErr != nil {
 			return out, errors.Join(err, callErr)
 		}
-		if fileErr := s.FileEvent(context.WithoutCancel(ctx), op.ID, in.Path, "remote", "write", err, committedBytes); fileErr != nil {
+		if fileErr := s.FileEvent(context.WithoutCancel(ctx), op.ID, cleanPath, "remote", "write", err, committedBytes); fileErr != nil {
 			return out, errors.Join(err, fileErr)
 		}
 		return out, err
@@ -447,10 +463,10 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	if name == "files_read" {
 		action = "read"
 	}
-	if err := s.CheckFile(ctx, key.ID, connection.ID, "remote", in.Path, action, client, connection.DisplayID()); err != nil {
+	if err := s.CheckFile(ctx, key.ID, connection.ID, "remote", cleanPath, action, client, connection.DisplayID()); err != nil {
 		return out, err
 	}
-	entry, err := client.Stat(ctx, in.Path)
+	entry, err := client.Stat(ctx, cleanPath)
 	if err != nil {
 		return out, err
 	}
@@ -462,7 +478,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	case "files_stat":
 		out["entry"] = entry
 	case "files_list":
-		entries, err := client.ReadDir(ctx, in.Path)
+		entries, err := client.ReadDir(ctx, cleanPath)
 		if err != nil {
 			return out, err
 		}
@@ -473,7 +489,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		if entry.Directory || entry.ModeKnown && !entry.Mode.IsRegular() {
 			return out, fail("invalid_argument", locales.MessageOnlyRegularTextFilesCanBeRead())
 		}
-		reader, err := client.OpenRead(ctx, in.Path, in.Offset)
+		reader, err := client.OpenRead(ctx, cleanPath, in.Offset)
 		if err != nil {
 			return out, err
 		}
@@ -504,7 +520,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		}()
 		canonical := func(name string) (string, error) {
 			// FTP closes its control connection when a bounded read stops before EOF.
-			if connection.Protocol == "ftp" && capped && reopened == nil {
+			if (connection.Protocol == "ftp" || connection.Protocol == "ftps") && capped && reopened == nil {
 				select {
 				case <-client.Done():
 					var err error
@@ -520,7 +536,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			}
 			return canonicalRemote(ctx, client, name)
 		}
-		if err := s.checkFile(ctx, key.ID, connection.ID, "remote", in.Path, "read", canonical, connection.DisplayID()); err != nil {
+		if err := s.checkFile(ctx, key.ID, connection.ID, "remote", cleanPath, "read", canonical, connection.DisplayID()); err != nil {
 			return out, err
 		}
 		more := in.Offset < entry.Size && int64(len(data)) < entry.Size-in.Offset
@@ -533,7 +549,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	if err != nil {
 		return out, err
 	}
-	return out, s.FileEvent(context.WithoutCancel(ctx), op.ID, in.Path, "remote", action, nil, observedBytes)
+	return out, s.FileEvent(context.WithoutCancel(ctx), op.ID, cleanPath, "remote", action, nil, observedBytes)
 }
 
 func textWindow(data []byte, length int) ([]byte, bool, error) {

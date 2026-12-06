@@ -19,9 +19,9 @@ CERTIFICATE = ROOT / "assets/signing/burrow-local.pem"
 IDENTITY_NAME = "Burrow Local Code Signing"
 
 
-def run(arguments, *, data=None):
-    return subprocess.run(arguments, input=data, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, check=True).stdout
+def run(arguments, *, data=None, pass_fds=()):
+    return subprocess.run(arguments, input=data, pass_fds=pass_fds,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
 
 
 def identities(keychain):
@@ -62,10 +62,19 @@ authorityKeyIdentifier=keyid:always
         ], data=private_key)
         public = Path(directory) / "certificate.pem"
         public.write_bytes(certificate)
-        archive = run([
-            "/usr/bin/openssl", "pkcs12", "-export", "-inkey", "/dev/stdin",
-            "-in", str(public), "-name", IDENTITY_NAME, "-passout", "pass:" + password,
-        ], data=private_key)
+        read_fd, write_fd = os.pipe()
+        try:
+            os.write(write_fd, (password + "\n").encode("utf-8"))
+            os.close(write_fd)
+            write_fd = -1
+            archive = run([
+                "/usr/bin/openssl", "pkcs12", "-export", "-inkey", "/dev/stdin",
+                "-in", str(public), "-name", IDENTITY_NAME, "-passout", f"fd:{read_fd}",
+            ], data=private_key, pass_fds=(read_fd,))
+        finally:
+            if write_fd >= 0:
+                os.close(write_fd)
+            os.close(read_fd)
     return certificate, archive, password
 
 

@@ -110,16 +110,21 @@ func keyword(token string, ignoreCase bool) *regexp.Regexp {
 func (r Rule) Match(a Analysis) (Evidence, bool) {
 	var ev Evidence
 	var seen []string
+	hasArgConstraints := len(r.positional) > 0 || len(r.long) > 0 || len(r.short) > 0
+	var dynamicCalls []Call
 	for _, call := range a.Calls {
-		if !r.matchCall(call) {
+		if r.matchCall(call) {
+			if ev.Count == 0 {
+				ev.Text, ev.Via = call.Text, call.Via
+			}
+			if !slices.Contains(seen, call.Text) {
+				seen = append(seen, call.Text)
+				ev.Count++
+			}
 			continue
 		}
-		if ev.Count == 0 {
-			ev.Text, ev.Via = call.Text, call.Via
-		}
-		if !slices.Contains(seen, call.Text) {
-			seen = append(seen, call.Text)
-			ev.Count++
+		if hasArgConstraints && r.matchProgram(call) && callHasDynamicArg(call) {
+			dynamicCalls = append(dynamicCalls, call)
 		}
 	}
 	if ev.Count > 0 {
@@ -130,7 +135,30 @@ func (r Rule) Match(a Analysis) (Evidence, bool) {
 			return Evidence{Text: u.Text, Fallback: u.Reason, Via: u.Via, Count: 1}, true
 		}
 	}
+	for _, call := range dynamicCalls {
+		text := call.script
+		if text == "" {
+			text = call.Text
+		}
+		if r.matchKeywords(text) {
+			return Evidence{
+				Text:     text,
+				Fallback: r.program + locales.MessageArgumentsContainDynamicContent(),
+				Via:      call.Via,
+				Count:    1,
+			}, true
+		}
+	}
 	return Evidence{}, false
+}
+
+func callHasDynamicArg(call Call) bool {
+	for _, arg := range call.Args[1:] {
+		if arg.Dynamic {
+			return true
+		}
+	}
+	return false
 }
 
 func (r Rule) matchKeywords(text string) bool {

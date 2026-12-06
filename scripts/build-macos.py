@@ -18,47 +18,57 @@ project_root = Path(__file__).resolve().parent.parent
 config = json.loads((project_root / "mygo.json").read_text(encoding="utf-8"))
 parser = argparse.ArgumentParser(description="Build the macOS APP, DMG, and ZIP")
 parser.add_argument("--arch", choices=("amd64", "arm64"))
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--build-only", action="store_true", help="Only build and sign the .app and update archive")
+mode.add_argument("--dmg-only", action="store_true", help="Only package the DMG and ZIP from an existing .app")
 args = parser.parse_args()
 arch = args.arch or subprocess.check_output(["go", "env", "GOARCH"], text=True).strip()
 
-subprocess.run(
-    [sys.executable, str(project_root / "scripts/setup-macos-signing.py"), "--check"],
-    cwd=project_root,
-    check=True,
-)
-
-subprocess.run(
-    ["go", "tool", "mygo", "build", "-skip-dmg", "-platform", f"darwin/{arch}"],
-    cwd=project_root,
-    check=True,
-)
-
 output_dir = project_root / config["out"] / f"darwin-{arch}"
 app_path = output_dir / f"{config['name']}.app"
-check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
-artifact_name = f"{config['slug']}-{config['version']}-{arch}"
-dmg_path = output_dir / f"{artifact_name}.dmg"
-dmgbuild.build_dmg(
-    str(dmg_path),
-    config["name"],
-    settings={
-        "format": "ULMO",
-        "files": [str(app_path)],
-        "symlinks": {"Applications": "/Applications"},
-        "icon": str(project_root / config["macos"]["icon"]),
-        # The TIFF contains both 1x and 2x images; Finder coordinates use points.
-        "background": str(project_root / "assets/dmg/background.tiff"),
-        "window_rect": ((200, 400), (660, 400)),
-        "icon_size": 128,
-        "text_size": 13,
-        "icon_locations": {app_path.name: (170, 180), "Applications": (490, 180)},
-    },
-)
-print(f"Created {dmg_path.relative_to(project_root)}", flush=True)
 
-zip_path = output_dir / f"{artifact_name}.zip"
-subprocess.run(
-    ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app_path), str(zip_path)],
-    check=True,
-)
-print(f"Created {zip_path.relative_to(project_root)}")
+if not args.dmg_only:
+    subprocess.run(
+        [sys.executable, str(project_root / "scripts/setup-macos-signing.py"), "--check"],
+        cwd=project_root,
+        check=True,
+    )
+
+    subprocess.run(
+        ["go", "tool", "mygo", "build", "-skip-dmg", "-platform", f"darwin/{arch}"],
+        cwd=project_root,
+        check=True,
+    )
+
+    check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
+
+if not args.build_only:
+    if not app_path.is_dir():
+        raise FileNotFoundError(f"macOS app bundle missing: {app_path}")
+    check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
+    artifact_name = f"{config['slug']}-{config['version']}-{arch}"
+    dmg_path = output_dir / f"{artifact_name}.dmg"
+    dmgbuild.build_dmg(
+        str(dmg_path),
+        config["name"],
+        settings={
+            "format": "ULMO",
+            "files": [str(app_path)],
+            "symlinks": {"Applications": "/Applications"},
+            "icon": str(project_root / config["macos"]["icon"]),
+            # The TIFF contains both 1x and 2x images; Finder coordinates use points.
+            "background": str(project_root / "assets/dmg/background.tiff"),
+            "window_rect": ((200, 400), (660, 400)),
+            "icon_size": 128,
+            "text_size": 13,
+            "icon_locations": {app_path.name: (170, 180), "Applications": (490, 180)},
+        },
+    )
+    print(f"Created {dmg_path.relative_to(project_root)}", flush=True)
+
+    zip_path = output_dir / f"{artifact_name}.zip"
+    subprocess.run(
+        ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app_path), str(zip_path)],
+        check=True,
+    )
+    print(f"Created {zip_path.relative_to(project_root)}")

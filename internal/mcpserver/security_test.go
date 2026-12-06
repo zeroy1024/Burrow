@@ -1,0 +1,588 @@
+package mcpserver
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/zeroy1024/Burrow/internal/fileclient"
+	"github.com/zeroy1024/Burrow/internal/sshclient"
+	"github.com/zeroy1024/Burrow/internal/store"
+	_ "modernc.org/sqlite"
+)
+
+type mockFileClient struct {
+	mu           sync.Mutex
+	statFn       func(context.Context, string) (fileclient.Entry, error)
+	readDirFn    func(context.Context, string) ([]fileclient.Entry, error)
+	openReadFn   func(context.Context, string, int64) (io.ReadCloser, error)
+	resolveCanFn func(context.Context, string) (string, error)
+	doneCh       chan struct{}
+	closed       atomic.Bool
+}
+
+func (c *mockFileClient) InitialPath(context.Context) (string, error) { return "/", nil }
+func (c *mockFileClient) ReadDir(ctx context.Context, p string) ([]fileclient.Entry, error) {
+	if c.readDirFn != nil {
+		return c.readDirFn(ctx, p)
+	}
+	return nil, nil
+}
+func (c *mockFileClient) Stat(ctx context.Context, p string) (fileclient.Entry, error) {
+	if c.statFn != nil {
+		return c.statFn(ctx, p)
+	}
+	return fileclient.Entry{}, fs.ErrNotExist
+}
+func (c *mockFileClient) OpenRead(ctx context.Context, p string, off int64) (io.ReadCloser, error) {
+	if c.openReadFn != nil {
+		return c.openReadFn(ctx, p, off)
+	}
+	return io.NopCloser(strings.NewReader("")), nil
+}
+func (c *mockFileClient) OpenWrite(context.Context, string, int64, bool) (io.WriteCloser, error) {
+	return nil, errors.New("unsupported")
+}
+func (c *mockFileClient) Mkdir(context.Context, string) error { return errors.New("unsupported") }
+func (c *mockFileClient) Rename(context.Context, string, string, ...fileclient.RenameOptions) error {
+	return errors.New("unsupported")
+}
+func (c *mockFileClient) Remove(context.Context, string, bool) error {
+	return errors.New("unsupported")
+}
+func (c *mockFileClient) Done() <-chan struct{} {
+	if c.doneCh != nil {
+		return c.doneCh
+	}
+	return make(chan struct{})
+}
+func (c *mockFileClient) Close() error {
+	c.closed.Store(true)
+	return nil
+}
+func (c *mockFileClient) ResolveCanonicalDirectory(ctx context.Context, p string) (string, error) {
+	if c.resolveCanFn != nil {
+		return c.resolveCanFn(ctx, p)
+	}
+	return path.Clean(p), nil
+}
+
+type testMCPBackend struct {
+	connections []Connection
+	openFilesFn func(context.Context, Connection) (fileclient.Client, error)
+	execFn      func(context.Context, Connection, string, func(bool, []byte)) (sshclient.ExecResult, error)
+	openCalls   atomic.Int32
+}
+
+func (b *testMCPBackend) Available(context.Context) error { return nil }
+func (b *testMCPBackend) Connections(context.Context) ([]Connection, error) {
+	return b.connections, nil
+}
+func (b *testMCPBackend) OpenFiles(ctx context.Context, c Connection) (fileclient.Client, error) {
+	b.openCalls.Add(1)
+	if b.openFilesFn != nil {
+		return b.openFilesFn(ctx, c)
+	}
+	return &mockFileClient{}, nil
+}
+func (b *testMCPBackend) Exec(ctx context.Context, c Connection, cmd string, obs func(bool, []byte)) (sshclient.ExecResult, error) {
+	if b.execFn != nil {
+		return b.execFn(ctx, c, cmd, obs)
+	}
+	return sshclient.ExecResult{}, nil
+}
+func (b *testMCPBackend) WriteText(context.Context, Connection, string, string, string, func(context.Context, fileclient.Client, string, bool) error) error {
+	return nil
+}
+func (b *testMCPBackend) Enqueue(context.Context, TransferRequest) (store.MCPTask, error) {
+	return store.MCPTask{}, nil
+}
+func (b *testMCPBackend) ControlTask(context.Context, int, string) error { return nil }
+func (b *testMCPBackend) Quiesce(context.Context, string, bool) error    { return nil }
+
+func newTestService(t *testing.T, backend Backend) (*Service, *store.Store, string) {
+	t.Helper()
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "burrow.db")
+	db, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s, err := New(ctx, db, backend, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return s, db, dbPath
+}
+
+func TestHTTPAuthOriginAndBatchRejection(t *testing.T) {
+	ctx := t.Context()
+	backend := &testMCPBackend{
+		connections: []Connection{{ID: "c1", Name: "server", Protocol: "sftp", Host: "example.com", Port: 22, User: "alice", Identity: "id1"}},
+	}
+	s, db, _ := newTestService(t, backend)
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	cfg := Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}
+	s.config = cfg
+	s.serve(cfg, ln)
+
+	_, secret, err := s.CreateKey(ctx, store.MCPKey{
+		Name:   "agent",
+		Grants: []store.MCPGrant{{ConnectionID: "c1", EndpointDigest: "id1", Read: true, Write: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	handler := s.Handler(cfg)
+	host := net.JoinHostPort("127.0.0.1", ln.Addr().String()[strings.LastIndexByte(ln.Addr().String(), ':')+1:])
+	validInit := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+
+	// 1. Wrong Host -> 403.
+	req := httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader(validInit))
+	req.Host = "evil.example:" + host[strings.LastIndexByte(host, ':')+1:]
+	req.Header.Set("Authorization", "Bearer "+secret)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("bad Host status = %d, want 403", rec.Code)
+	}
+
+	// 2. Multiple Origin headers -> 403.
+	req = httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader(validInit))
+	req.Host = host
+	req.Header.Add("Origin", "http://"+host)
+	req.Header.Add("Origin", "http://evil.example")
+	req.Header.Set("Authorization", "Bearer "+secret)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("multi-Origin status = %d, want 403", rec.Code)
+	}
+
+	// 3. Invalid Origin -> 403.
+	req = httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader(validInit))
+	req.Host = host
+	req.Header.Set("Origin", "https://"+host)
+	req.Header.Set("Authorization", "Bearer "+secret)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("https Origin status = %d, want 403", rec.Code)
+	}
+
+	// 4. Missing Bearer token -> 401 with WWW-Authenticate.
+	req = httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader(validInit))
+	req.Host = host
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Header().Get("WWW-Authenticate"), "Bearer") {
+		t.Fatalf("missing auth status = %d, header = %q", rec.Code, rec.Header().Get("WWW-Authenticate"))
+	}
+
+	// 5. Valid Host + Origin + Bearer -> 200 OK.
+	req = httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader(validInit))
+	req.Host = host
+	req.Header.Set("Origin", "http://"+host)
+	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid request status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// 6. JSON-RPC batch array -> 400 Bad Request, never executes files_read or leaks content, and sanitizes files_write text in audit.
+	batchBody := `[
+		{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"files_read","arguments":{"connection_id":"c1","path":"/secret.txt"}}},
+		{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"files_write","arguments":{"connection_id":"c1","path":"/out.txt","text":"TOP_SECRET_WRITE","mode":"create"}}}
+	]`
+	req = httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader(batchBody))
+	req.Host = host
+	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("batch status = %d, want 400", rec.Code)
+	}
+	if backend.openCalls.Load() != 0 {
+		t.Fatalf("OpenFiles called %d times on rejected batch", backend.openCalls.Load())
+	}
+	ops, _, err := db.MCPOperations(ctx, store.MCPOperationFilter{Limit: 10})
+	if err != nil || len(ops) == 0 {
+		t.Fatalf("MCPOperations: err=%v len=%d", err, len(ops))
+	}
+	payload, err := db.MCPPayload(ctx, ops[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(payload.Request), "TOP_SECRET_WRITE") || !strings.Contains(string(payload.Request), "file_body_omitted") {
+		t.Fatalf("batch audit request leaked or did not omit write body: %s", payload.Request)
+	}
+	if strings.Contains(string(payload.Response), "files_read") {
+		t.Fatalf("batch audit response unexpected: %s", payload.Response)
+	}
+}
+
+func TestRemoteDotSegmentsSymlinkAndNonRecursiveDirPolicy(t *testing.T) {
+	ctx := t.Context()
+
+	// decodeInput rejects remote paths with . or .. segments across file tools.
+	for _, tool := range []string{"files_stat", "files_list", "files_read", "files_write", "files_upload", "files_download"} {
+		for _, bad := range []string{"/dir/../secret", "/./secret", "/..", "/."} {
+			raw, _ := json.Marshal(map[string]any{
+				"connection_id": "c1",
+				"path":          bad,
+				"local_path":    filepath.Join(t.TempDir(), "x"),
+				"text":          "hi",
+				"mode":          "create",
+				"conflict":      "error",
+			})
+			if _, err := decodeInput(tool, raw); err == nil {
+				t.Fatalf("decodeInput(%q, %q) unexpectedly succeeded", tool, bad)
+			}
+		}
+	}
+
+	// Set up remote file client with symlink alias /alias -> /protected.
+	client := &mockFileClient{
+		statFn: func(_ context.Context, p string) (fileclient.Entry, error) {
+			switch p {
+			case "/alias":
+				return fileclient.Entry{Name: "alias", Symlink: true}, nil
+			case "/alias/secret.txt", "/protected/secret.txt", "/etc/passwd", "/etc/sub/deep", "/top", "/a/b":
+				return fileclient.Entry{Name: path.Base(p), Size: 5, Mode: 0644, ModeKnown: true}, nil
+			case "/etc", "/etc/sub", "/protected", "/", "/a":
+				return fileclient.Entry{Name: path.Base(p), Directory: true, Mode: fs.ModeDir | 0755, ModeKnown: true}, nil
+			default:
+				return fileclient.Entry{}, fs.ErrNotExist
+			}
+		},
+		resolveCanFn: func(_ context.Context, p string) (string, error) {
+			if p == "/alias" {
+				return "/protected", nil
+			}
+			return path.Clean(p), nil
+		},
+		openReadFn: func(_ context.Context, _ string, _ int64) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("hello")), nil
+		},
+	}
+
+	backend := &testMCPBackend{
+		connections: []Connection{{ID: "c1", Name: "ftps-srv", Protocol: "ftps", Host: "example.com", Port: 21, User: "u", Identity: "id1"}},
+		openFilesFn: func(context.Context, Connection) (fileclient.Client, error) {
+			return client, nil
+		},
+	}
+	s, _, _ := newTestService(t, backend)
+	cfg := Config{Enabled: true, Host: "127.0.0.1", Port: 7801, RetentionDays: 30}
+	s.config = cfg
+	s.accepting.Store(true)
+
+	key, _, err := s.CreateKey(ctx, store.MCPKey{
+		Name:   "k1",
+		Grants: []store.MCPGrant{{ConnectionID: "c1", EndpointDigest: "id1", Read: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Policy 1: protect /protected recursively.
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "protect-dir", Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+		FileRules: []store.MCPFileRule{{Side: "remote", Kind: "dir", Path: "/protected", IncludeSubdirs: true, DeniedActions: map[string]bool{"read": true, "browse": true}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reading /alias/secret.txt resolves /alias -> /protected, so it must be intercepted!
+	rawRead, _ := json.Marshal(map[string]any{"connection_id": "c1", "path": "/alias/secret.txt"})
+	if _, err := s.Call(ctx, key.ID, "files_read", rawRead); errorCode(err) != "intercepted" {
+		t.Fatalf("files_read(/alias/secret.txt) code = %q (%v), want intercepted", errorCode(err), err)
+	}
+
+	// Policy 2: non-recursive dir rule on /etc must block /etc and /etc/passwd, allow /etc/sub/deep.
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "etc-shallow", Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+		FileRules: []store.MCPFileRule{{Side: "remote", Kind: "dir", Path: "/etc", IncludeSubdirs: false, DeniedActions: map[string]bool{"read": true, "browse": true}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckFile(ctx, key.ID, "c1", "remote", "/etc", "browse", client); errorCode(err) != "intercepted" {
+		t.Fatalf("CheckFile(/etc) = %v, want intercepted", err)
+	}
+	if err := s.CheckFile(ctx, key.ID, "c1", "remote", "/etc/passwd", "read", client); errorCode(err) != "intercepted" {
+		t.Fatalf("CheckFile(/etc/passwd) = %v, want intercepted", err)
+	}
+	if err := s.CheckFile(ctx, key.ID, "c1", "remote", "/etc/sub/deep", "read", client); err != nil {
+		t.Fatalf("CheckFile(/etc/sub/deep) = %v, want nil", err)
+	}
+
+	// Policy 3: non-recursive dir rule on / must block /top (depth 1), allow /a/b (depth 2).
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "root-shallow", Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+		FileRules: []store.MCPFileRule{{Side: "remote", Kind: "dir", Path: "/", IncludeSubdirs: false, DeniedActions: map[string]bool{"read": true}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckFile(ctx, key.ID, "c1", "remote", "/top", "read", client); errorCode(err) != "intercepted" {
+		t.Fatalf("CheckFile(/top) = %v, want intercepted", err)
+	}
+	if err := s.CheckFile(ctx, key.ID, "c1", "remote", "/a/b", "read", client); err != nil {
+		t.Fatalf("CheckFile(/a/b) = %v, want nil", err)
+	}
+
+	// Local non-recursive dir rule must block direct child and allow grandchild.
+	localDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(localDir, "sub"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "local-shallow", Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+		FileRules: []store.MCPFileRule{{Side: "local", Kind: "dir", Path: localDir, IncludeSubdirs: false, DeniedActions: map[string]bool{"read": true}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckFile(ctx, key.ID, "c1", "local", filepath.Join(localDir, "child.txt"), "read", nil); errorCode(err) != "intercepted" {
+		t.Fatalf("local direct child = %v, want intercepted", err)
+	}
+	if err := s.CheckFile(ctx, key.ID, "c1", "local", filepath.Join(localDir, "sub", "grand.txt"), "read", nil); err != nil {
+		t.Fatalf("local grandchild = %v, want nil", err)
+	}
+
+	// Bounded read on FTPS with closed initial client must reopen for post-read checkFile.
+	doneCh := make(chan struct{})
+	close(doneCh)
+	var reopened bool
+	ftpsInitial := &mockFileClient{
+		doneCh: doneCh,
+		statFn: func(_ context.Context, p string) (fileclient.Entry, error) {
+			if p == "/a" {
+				return fileclient.Entry{Name: "a", Directory: true, Mode: fs.ModeDir | 0755, ModeKnown: true}, nil
+			}
+			return fileclient.Entry{Name: "notes.txt", Size: 100, Mode: 0644, ModeKnown: true}, nil
+		},
+		openReadFn: func(_ context.Context, _ string, _ int64) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("0123456789")), nil
+		},
+	}
+	ftpsReopened := &mockFileClient{
+		statFn: ftpsInitial.statFn,
+		resolveCanFn: func(_ context.Context, p string) (string, error) {
+			reopened = true
+			return path.Clean(p), nil
+		},
+	}
+	calls := 0
+	backend.openFilesFn = func(context.Context, Connection) (fileclient.Client, error) {
+		calls++
+		if calls == 1 {
+			return ftpsInitial, nil
+		}
+		return ftpsReopened, nil
+	}
+	readBounded, _ := json.Marshal(map[string]any{"connection_id": "c1", "path": "/a/notes.txt", "length": 4})
+	res, err := s.Call(ctx, key.ID, "files_read", readBounded)
+	if err != nil {
+		t.Fatalf("bounded ftps read: %v", err)
+	}
+	if !reopened || res["text"] != "0123" {
+		t.Fatalf("ftps reopen = %v, text = %v", reopened, res["text"])
+	}
+}
+
+func TestPreAuthRateLimitAndNoStorageFaultCascade(t *testing.T) {
+	ctx := t.Context()
+	started := make(chan struct{})
+	releaseExec := make(chan struct{})
+	backend := &testMCPBackend{
+		connections: []Connection{{ID: "c1", Name: "ssh", Protocol: "ssh", Host: "example.com", Port: 22, User: "u", Identity: "id1"}},
+		execFn: func(execCtx context.Context, _ Connection, _ string, _ func(bool, []byte)) (sshclient.ExecResult, error) {
+			close(started)
+			select {
+			case <-releaseExec:
+				code := 0
+				return sshclient.ExecResult{ExitCode: &code}, nil
+			case <-execCtx.Done():
+				return sshclient.ExecResult{}, execCtx.Err()
+			}
+		},
+	}
+	s, _, dbPath := newTestService(t, backend)
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	cfg := Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}
+	s.config = cfg
+	s.serve(cfg, ln)
+
+	key, _, err := s.CreateKey(ctx, store.MCPKey{
+		Name:   "agent",
+		Grants: []store.MCPGrant{{ConnectionID: "c1", EndpointDigest: "id1", Exec: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Start an active authorized operation in the background.
+	execErrCh := make(chan error, 1)
+	go func() {
+		raw, _ := json.Marshal(map[string]any{"connection_id": "c1", "command": "sleep 1"})
+		_, err := s.Call(ctx, key.ID, "ssh_exec", raw)
+		execErrCh <- err
+	}()
+	<-started
+
+	// Hold an external SQLite write lock across the 2s failed-auth audit timeout
+	// so failed-auth audit hits contention; active ops must NOT be faulted.
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	tx, err := rawDB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("INSERT INTO settings(key, value) VALUES('test_lock', '1')"); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+
+	handler := s.Handler(cfg)
+	host := ln.Addr().String()
+	req := httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader("{}"))
+	req.Host = host
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("failed-auth audit contention status = %d, want 503", rec.Code)
+	}
+	if s.fault.Load() || !s.Accepting() {
+		t.Fatalf("failed-auth audit contention triggered storageFault: fault=%v accepting=%v", s.fault.Load(), s.Accepting())
+	}
+
+	// Finish the active operation cleanly (it must NOT have been cancelled).
+	close(releaseExec)
+	if err := <-execErrCh; err != nil {
+		t.Fatalf("active authorized op failed due to failed-auth contention: %v", err)
+	}
+
+	// Flood unauthenticated requests: pre-auth rate limiter must return 429.
+	saw429 := false
+	for range 30 {
+		req := httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader("{}"))
+		req.Host = host
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			saw429 = true
+			break
+		}
+	}
+	if !saw429 {
+		t.Fatal("unauthenticated request flood never triggered 429 rate limit")
+	}
+	if s.fault.Load() || !s.Accepting() {
+		t.Fatalf("rate-limited flood faulted service: fault=%v accepting=%v", s.fault.Load(), s.Accepting())
+	}
+}
+
+func TestCommandPolicyCacheUpdatesAcrossVersions(t *testing.T) {
+	ctx := t.Context()
+	backend := &testMCPBackend{
+		connections: []Connection{{ID: "c1", Name: "ssh", Protocol: "ssh", Host: "example.com", Port: 22, User: "u", Identity: "id1"}},
+	}
+	s, _, _ := newTestService(t, backend)
+	key, _, err := s.CreateKey(ctx, store.MCPKey{
+		Name:   "k1",
+		Grants: []store.MCPGrant{{ConnectionID: "c1", EndpointDigest: "id1", Exec: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := store.MCPPolicy{
+		Name: "cmd-cache", Category: "ssh", Enabled: true, AllConnections: true, AllKeys: true,
+		CommandRules: []store.MCPCommandRule{
+			{Mode: "command", Pattern: "rm -rf"},
+			{Mode: "regex", Pattern: `mkfs\.\w+`},
+		},
+	}
+	if err := s.SavePolicy(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	policies, err := s.Store.MCPPolicies(ctx)
+	if err != nil || len(policies) != 1 {
+		t.Fatal(err)
+	}
+	p = policies[0]
+
+	if err := s.CheckCommand(ctx, key.ID, "c1", "rm -rf /tmp/x"); errorCode(err) != "intercepted" {
+		t.Fatalf("CheckCommand v1 command = %v, want intercepted", err)
+	}
+	if err := s.CheckCommand(ctx, key.ID, "c1", "mkfs.ext4 /dev/sda1"); errorCode(err) != "intercepted" {
+		t.Fatalf("CheckCommand v1 regex = %v, want intercepted", err)
+	}
+	s.policyMu.Lock()
+	entry, ok := s.policyCache[p.ID]
+	s.policyMu.Unlock()
+	if !ok || entry.version != 1 {
+		t.Fatalf("policy cache v1 missing: ok=%v entry=%+v", ok, entry)
+	}
+
+	p.Version = 2
+	p.CommandRules = []store.MCPCommandRule{{Mode: "command", Pattern: "shutdown"}}
+	if err := s.SavePolicy(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckCommand(ctx, key.ID, "c1", "rm -rf /tmp/x"); err != nil {
+		t.Fatalf("CheckCommand v2 old rule still matched: %v", err)
+	}
+	if err := s.CheckCommand(ctx, key.ID, "c1", "shutdown -h now"); errorCode(err) != "intercepted" {
+		t.Fatalf("CheckCommand v2 new rule = %v, want intercepted", err)
+	}
+	s.policyMu.Lock()
+	entry, ok = s.policyCache[p.ID]
+	s.policyMu.Unlock()
+	if !ok || entry.version != 2 {
+		t.Fatalf("policy cache v2 missing: ok=%v entry=%+v", ok, entry)
+	}
+}

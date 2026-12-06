@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/localfs"
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	"github.com/zeroy1024/Burrow/internal/profile"
 	sshsession "github.com/zeroy1024/Burrow/internal/session"
@@ -85,6 +87,7 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 		return nil, errAppUnavailable
 	}
 	connections := make([]mcpserver.Connection, 0, len(b.a.hosts))
+	seen := make(map[string]struct{}, len(b.a.hosts))
 	for i, h := range b.a.hosts {
 		h = cloneHostEndpoint(h)
 		protocol := h.protocol
@@ -140,7 +143,9 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 			return nil, err
 		}
 		digest := store.EndpointID(data)
-		session := b.sessions[h.session.ID+":"+digest]
+		sessionKey := h.session.ID + ":" + digest
+		seen[sessionKey] = struct{}{}
+		session := b.sessions[sessionKey]
 		if session == nil || !profile.SameRoute(session.endpoint.session.GatewayRoute, &plan.route) {
 			route := plan.route
 			h.session.GatewayRoute = &route
@@ -153,7 +158,7 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 			session = b.a.newFileSession(hostID(i), fileEndpoint, false, nil)
 			session.gatewayScope = "mcp:" + session.restoreID
 			b.observeGroup(session.connection)
-			b.sessions[h.session.ID+":"+digest] = session
+			b.sessions[sessionKey] = session
 		}
 		session.host = hostID(i)
 		if protocol == "ftp" && h.session.Files != nil && h.session.Files.FTPTLS != "" && h.session.Files.FTPTLS != "none" {
@@ -170,6 +175,10 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 		}
 		connections = append(connections, connection)
 	}
+	maps.DeleteFunc(b.sessions, func(k string, _ *fileSession) bool {
+		_, ok := seen[k]
+		return !ok
+	})
 	b.groupConnections(connections)
 	return connections, nil
 }
@@ -236,12 +245,19 @@ func (b *mcpDesktop) WriteText(ctx context.Context, c mcpserver.Connection, remo
 	if !transfer.SafeName(name) {
 		return fs.ErrInvalid
 	}
-	dir, err := os.MkdirTemp("", "burrow-mcp-text-*")
+	stagingRoot := os.TempDir()
+	if b.a.dataDirectory != "" {
+		stagingRoot = filepath.Join(b.a.dataDirectory, "mcp-staging")
+		if err := localfs.MkdirAll(stagingRoot, 0700); err != nil {
+			return err
+		}
+	}
+	dir, err := os.MkdirTemp(stagingRoot, "burrow-mcp-text-*")
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, os.Remove(dir)) }()
-	file, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := localfs.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
@@ -355,29 +371,6 @@ func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequ
 	if !transfer.ValidPaths(request.LocalPath, request.RemotePath) {
 		return store.MCPTask{}, locales.NewError(locales.MessageTransferPathEncodingInvalid)
 	}
-	var entry fileclient.Entry
-	var err error
-	if request.Download {
-		client, openErr := b.OpenFiles(ctx, request.Connection)
-		if openErr != nil {
-			return store.MCPTask{}, openErr
-		}
-		entry, err = client.Stat(ctx, request.RemotePath)
-		err = errors.Join(err, client.Close())
-	} else {
-		info, statErr := os.Lstat(request.LocalPath)
-		if statErr != nil {
-			return store.MCPTask{}, statErr
-		}
-		entry = fileclient.Entry{Name: info.Name(), Size: info.Size(), Directory: info.IsDir(), Symlink: info.Mode()&os.ModeSymlink != 0,
-			Mode: info.Mode(), ModeKnown: true, Modified: info.ModTime()}
-	}
-	if err != nil {
-		return store.MCPTask{}, err
-	}
-	if entry.Symlink || !entry.Directory && entry.ModeKnown && !entry.Mode.IsRegular() {
-		return store.MCPTask{}, fs.ErrInvalid
-	}
 	root := ""
 	dirs := request.Key.UploadDirs
 	if request.Download {
@@ -393,13 +386,60 @@ func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequ
 	if root == "" {
 		return store.MCPTask{}, fs.ErrPermission
 	}
+	var entry fileclient.Entry
+	if request.Download {
+		client, openErr := b.OpenFiles(ctx, request.Connection)
+		if openErr != nil {
+			return store.MCPTask{}, openErr
+		}
+		if err := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "remote", request.RemotePath, "browse", client, request.Connection.CanonicalID, request.Connection.DisplayID()); err != nil {
+			return store.MCPTask{}, errors.Join(err, client.Close())
+		}
+		var err error
+		entry, err = client.Stat(ctx, request.RemotePath)
+		if err != nil {
+			if checkErr := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "remote", request.RemotePath, "read", client, request.Connection.CanonicalID, request.Connection.DisplayID()); checkErr != nil {
+				return store.MCPTask{}, errors.Join(checkErr, client.Close())
+			}
+			return store.MCPTask{}, errors.Join(err, client.Close())
+		}
+		if !entry.Directory {
+			if err := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "remote", request.RemotePath, "read", client, request.Connection.CanonicalID, request.Connection.DisplayID()); err != nil {
+				return store.MCPTask{}, errors.Join(err, client.Close())
+			}
+		}
+		if err := client.Close(); err != nil {
+			return store.MCPTask{}, err
+		}
+	} else {
+		if err := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "local", request.LocalPath, "browse", nil, request.Connection.CanonicalID, request.Connection.DisplayID()); err != nil {
+			return store.MCPTask{}, err
+		}
+		info, statErr := os.Lstat(request.LocalPath)
+		if statErr != nil {
+			if checkErr := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "local", request.LocalPath, "read", nil, request.Connection.CanonicalID, request.Connection.DisplayID()); checkErr != nil {
+				return store.MCPTask{}, checkErr
+			}
+			return store.MCPTask{}, statErr
+		}
+		entry = fileclient.Entry{Name: info.Name(), Size: info.Size(), Directory: info.IsDir(), Symlink: info.Mode()&os.ModeSymlink != 0,
+			Mode: info.Mode(), ModeKnown: true, Modified: info.ModTime()}
+		if !entry.Directory {
+			if err := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "local", request.LocalPath, "read", nil, request.Connection.CanonicalID, request.Connection.DisplayID()); err != nil {
+				return store.MCPTask{}, err
+			}
+		}
+	}
+	if entry.Symlink || !entry.Directory && entry.ModeKnown && !entry.Mode.IsRegular() {
+		return store.MCPTask{}, fs.ErrInvalid
+	}
 	// Once inserted into the application queue, acceptance outlives the HTTP
 	// request. The reply is delivered only after the queue and ownership commit.
 	acceptCtx, cancel := context.WithTimeout(b.a.ctx, 30*time.Second)
 	defer cancel()
 	ready := make(chan error, 1)
 	var saved store.MCPTask
-	_, err = mcpOnUI(acceptCtx, b, func() (bool, error) {
+	_, err := mcpOnUI(acceptCtx, b, func() (bool, error) {
 		a := b.a
 		if a.siteDeletionPending(request.Connection.ID) || !slices.ContainsFunc(a.hosts, func(h host) bool { return h.session.ID == request.Connection.ID }) {
 			return false, locales.NewError(locales.SessionUnavailableForTransfer)

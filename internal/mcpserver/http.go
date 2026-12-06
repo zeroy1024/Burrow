@@ -257,12 +257,29 @@ func (s *Service) Handler(cfg Config) http.Handler {
 			http.Error(w, "Invalid MCP request target", http.StatusForbidden)
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" {
-			u, err := url.Parse(origin)
+		origins := r.Header.Values("Origin")
+		if len(origins) > 1 {
+			http.Error(w, "Invalid MCP origin", http.StatusForbidden)
+			return
+		}
+		if len(origins) == 1 && origins[0] != "" {
+			u, err := url.Parse(origins[0])
 			if err != nil || u.Scheme != "http" || u.Host != r.Host || u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
 				http.Error(w, "Invalid MCP origin", http.StatusForbidden)
 				return
 			}
+		}
+		releaseAuth, ok := s.acquireAuthSlot()
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "Too many concurrent authentication requests", http.StatusTooManyRequests)
+			return
+		}
+		if s.authLimiter().limited() {
+			releaseAuth()
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "Too many failed authentication attempts", http.StatusTooManyRequests)
+			return
 		}
 		token := r.Header.Get("Authorization")
 		var key store.MCPKey
@@ -272,27 +289,30 @@ func (s *Service) Handler(cfg Config) http.Handler {
 			err = fail("authentication_failed", locales.MessageMissingAccessKey())
 		}
 		if err != nil {
+			s.authLimiter().penalize()
 			op := store.MCPOperation{ID: rand.Text(), Action: "authentication", Status: "authentication_failed",
 				KeyID: key.ID, KeyName: key.Name, StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(), ErrorCode: "authentication_failed"}
 			if op.KeyName == "" {
 				op.KeyName = locales.MessageUnknownClient()
 			}
-			auditCtx, auditCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+			auditCtx, auditCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
 			defer auditCancel()
 			payload := store.MCPAuditPayload{
 				Request:  json.RawMessage(`{"body_omitted":"Authentication failed; authentication request body omitted"}`),
 				Response: json.RawMessage(`{"http_status":401,"data":{"error":{"code":"authentication_failed","message":"Authentication failed"}}}`),
 			}
 			if auditErr := s.Store.MCPBeginWithPayload(auditCtx, op, payload); auditErr != nil {
-				s.storageFault(auditErr)
+				releaseAuth()
 				http.Error(w, "MCP storage unavailable", http.StatusServiceUnavailable)
 				return
 			}
+			releaseAuth()
 			w.Header().Set("WWW-Authenticate", `Bearer realm="Burrow MCP"`)
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			s.Changed()
 			return
 		}
+		releaseAuth()
 		r.Body = http.MaxBytesReader(w, r.Body, 2*MaxText)
 		s.auditHTTP(w, r.WithContext(context.WithValue(r.Context(), principal{}, key)), key, transport)
 	})

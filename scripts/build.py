@@ -71,7 +71,7 @@ def main():
         update_files = ("*.tar.gz", "*.delta", "update-*.json", "install.ps1")
         contents = [
             entry for entry in output.iterdir()
-            if entry != installer and not any(entry.match(pattern) for pattern in update_files)
+            if entry != installer and entry != portable and not any(entry.match(pattern) for pattern in update_files)
         ]
         with zipfile.ZipFile(portable, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for entry in contents:

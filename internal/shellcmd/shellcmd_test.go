@@ -154,3 +154,92 @@ func TestMatchCountsDistinctPlaces(t *testing.T) {
 		t.Fatalf("evidence = %+v, want first %q and 3 places", ev, "rm a")
 	}
 }
+
+func TestHardenedShellcmdCases(t *testing.T) {
+	encoded := func(script string) string {
+		var data []byte
+		for _, unit := range utf16.Encode([]rune(script)) {
+			data = append(data, byte(unit), byte(unit>>8))
+		}
+		return base64.StdEncoding.EncodeToString(data)
+	}
+	tests := []struct {
+		rule, command string
+		want          bool
+		wantFallback  bool
+		via           string
+	}{
+		// Dynamic arguments with rule argument constraints trigger conservative fallback.
+		{rule: "rm -rf /", command: `TARGET=/; rm -rf "$TARGET"`, want: true, wantFallback: true},
+		{rule: "rm -rf", command: `FLAGS=-rf; rm $FLAGS build`, want: true, wantFallback: true},
+		{rule: "rm -rf", command: `rm -r $FLAGS build`, want: false},
+
+		// Multi-stage pipes and input redirections.
+		{rule: "rm -rf /", command: "echo 'rm -rf /' | cat | sh", want: true},
+		{rule: "rm -rf /", command: "echo 'rm -rf /' | cat | cat | sh", want: true},
+		{rule: "rm", command: "echo 'rm -rf /' | grep rm | sh", want: true, wantFallback: true},
+		{rule: "rm", command: "sh < /tmp/rm", want: true, wantFallback: true},
+		{rule: "rm", command: "sh < clean.sh", want: false},
+
+		// eval --, sh -c -, bare -, bash -co, dynamic shell flags.
+		{rule: "rm -rf /", command: "eval -- rm -rf /", want: true, via: "eval"},
+		{rule: "rm -rf /", command: "sh -c - 'rm -rf /'", want: true, via: "sh -c"},
+		{rule: "rm", command: "echo 'rm x' | sh -", want: true},
+		{rule: "rm -rf /", command: "bash -co errexit 'rm -rf /'", want: true, via: "bash -c"},
+		{rule: "rm -rf /", command: `FLAGS=-c; bash $FLAGS 'rm -rf /'`, want: true, wantFallback: true},
+
+		// sudo -s/-i and su -- -c.
+		{rule: "rm -rf /", command: "sudo -s 'rm -rf /'", want: true, via: "sudo"},
+		{rule: "rm -rf /", command: "sudo -i 'cd /tmp && rm -rf /'", want: true, via: "sudo"},
+		{rule: "rm", command: "sudo -s <<'EOF'\nrm x\nEOF", want: true, via: "sudo"},
+		{rule: "rm", command: "su -- -c 'rm x'", want: true, via: "su"},
+		{rule: "rm", command: "su -- root -c 'rm x'", want: true, via: "su"},
+		{rule: "rm", command: "su root -- -c 'rm x'", want: true, via: "su"},
+
+		// PowerShell :, -en, / prefix.
+		{rule: "remove-item", command: `pwsh -Command:"Remove-Item -Recurse x"`, want: true, via: "pwsh"},
+		{rule: "remove-item", command: "pwsh -en " + encoded(`Remove-Item -Recurse C:\x`), want: true, via: "pwsh"},
+		{rule: "remove-item", command: `powershell /ExecutionPolicy:Bypass /Command "Remove-Item x"`, want: true, via: "powershell"},
+		{rule: "remove-item", command: "pwsh /en:" + encoded(`Remove-Item C:\x`), want: true, via: "pwsh"},
+
+		// source/., trap, noglob, nocorrect.
+		{rule: "rm -rf /", command: "source <(echo 'rm -rf /')", want: true, wantFallback: true},
+		{rule: "rm -rf /", command: ". <(echo 'rm -rf /')", want: true, wantFallback: true},
+		{rule: "rm", command: "source /dev/stdin <<'EOF'\nrm x\nEOF", want: true, via: "source"},
+		{rule: "rm -rf /tmp/x", command: "trap 'rm -rf /tmp/x' EXIT", want: true, via: "trap"},
+		{rule: "rm", command: "trap -- 'rm x' INT", want: true, via: "trap"},
+		{rule: "rm", command: "trap - EXIT", want: false},
+		{rule: "rm", command: "trap -p EXIT", want: false},
+		{rule: "rm", command: "noglob rm -rf /tmp/x", want: true, via: "noglob"},
+		{rule: "rm", command: "nocorrect rm -rf /tmp/x", want: true, via: "nocorrect"},
+
+		// Container --entrypoint & dynamic docker/kubectl args.
+		{rule: "rm -rf /", command: "docker run --entrypoint sh alpine -c 'rm -rf /'", want: true, via: "docker run"},
+		{rule: "rm -rf /", command: "docker run --entrypoint=/bin/rm alpine -rf /", want: true, via: "docker run"},
+		{rule: "rm -rf /", command: "docker $SUB rm -rf /", want: true, wantFallback: true},
+		{rule: "rm -rf /", command: "kubectl $SUB pod -- rm -rf /", want: true, wantFallback: true},
+	}
+	for _, tt := range tests {
+		rule, err := ParseRule(tt.rule, false)
+		if err != nil {
+			t.Fatalf("ParseRule(%q): %v", tt.rule, err)
+		}
+		ev, got := rule.Match(Analyze(tt.command))
+		if got != tt.want {
+			t.Errorf("rule %q on %q: matched = %v, want %v (evidence %+v)", tt.rule, tt.command, got, tt.want, ev)
+			continue
+		}
+		if !got {
+			continue
+		}
+		if tt.wantFallback && ev.Fallback == "" {
+			t.Errorf("rule %q on %q: expected fallback reason, got empty", tt.rule, tt.command)
+		}
+		if !tt.wantFallback && ev.Fallback != "" {
+			t.Errorf("rule %q on %q: unexpected fallback %q", tt.rule, tt.command, ev.Fallback)
+		}
+		if via := strings.Join(ev.Via, " ▸ "); tt.via != "" && !strings.Contains(via, tt.via) {
+			t.Errorf("rule %q on %q: via = %q, want substring %q", tt.rule, tt.command, via, tt.via)
+		}
+	}
+}

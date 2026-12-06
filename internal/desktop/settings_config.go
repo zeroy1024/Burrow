@@ -180,6 +180,9 @@ func (p appPreferences) validate(importedThemes map[string]string) error {
 	if !slices.Contains([]string{"stable", "preview"}, p.UpdateChannel) {
 		return locales.NewError(locales.MessageInvalidUpdateChannel)
 	}
+	if _, err := validateUpdateMirror(p.UpdateMirror); err != nil {
+		return err
+	}
 	if p.backgroundEnabled() && !p.ShowTray {
 		return locales.NewError(locales.MessageBackgroundRunningRequiresTrayIcon)
 	}

@@ -1,7 +1,10 @@
 package desktop
 
 import (
+	"context"
+	"crypto/tls"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -9,24 +12,30 @@ import (
 	"testing"
 )
 
-// useUpdateServer routes update downloads to a local TLS server for one test.
+// useUpdateServer routes test update hosts to a local TLS server for one test.
 func useUpdateServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	server := httptest.NewTLSServer(handler)
 	t.Cleanup(server.Close)
 	previous := directTransport
-	directTransport = server.Client().Transport.(*http.Transport)
+	transport := server.Client().Transport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	var dialer net.Dialer
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	directTransport = transport
 	t.Cleanup(func() { directTransport = previous })
 	return server
 }
 
 func TestUpdateSourceMirrorPrefixesGitHubDownloads(t *testing.T) {
 	var path, agent string
-	server := useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
+	useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
 		path, agent = r.URL.Path, r.Header.Get("User-Agent")
 		io.WriteString(w, "manifest")
 	})
-	body, err := updateSource{mirror: server.URL + "/"}.Manifest(t.Context(), false)
+	body, err := updateSource{mirror: "https://mirror.example/"}.Manifest(t.Context(), false)
 	if err != nil {
 		t.Fatalf("Manifest: %v", err)
 	}
@@ -40,30 +49,123 @@ func TestUpdateSourceMirrorPrefixesGitHubDownloads(t *testing.T) {
 
 func TestUpdateSourceMirrorLeavesOtherHostsAlone(t *testing.T) {
 	var path string
-	server := useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) { path = r.URL.Path })
-	// Only github.com URLs are rewritten; anything else is fetched as given.
-	body, err := updateSource{mirror: "https://mirror.invalid"}.Open(t.Context(), server.URL+"/asset.zip")
+	useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) { path = r.URL.Path })
+	// Only github.com URLs are rewritten; GitHub release asset CDN URLs are fetched as given.
+	body, err := updateSource{mirror: "https://mirror.example"}.Open(t.Context(), "https://objects.githubusercontent.com/burrow/asset.zip")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	body.Close()
-	if path != "/asset.zip" {
-		t.Fatalf("request path = %q, want /asset.zip", path)
+	if path != "/burrow/asset.zip" {
+		t.Fatalf("request path = %q, want /burrow/asset.zip", path)
 	}
 }
 
 func TestUpdateSourceRequiresHTTPSAndSuccess(t *testing.T) {
-	server := useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	if body, err := (updateSource{}).Open(t.Context(), "http://127.0.0.1:1/asset.zip"); err == nil {
+	useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/"+updateRepository+"/releases" {
+			io.WriteString(w, `[{"tag_name":"   "}]`)
+			return
+		}
+		http.NotFound(w, r)
+	})
+	if body, err := (updateSource{}).Open(t.Context(), "http://github.com/"+updateRepository+"/releases/latest/download/asset.zip"); err == nil {
 		body.Close()
 		t.Fatal("downloaded an update over plain HTTP")
 	} else if !strings.Contains(err.Error(), "HTTPS") {
 		t.Fatalf("plain HTTP error does not name the requirement: %v", err)
 	}
-	if body, err := (updateSource{}).Open(t.Context(), server.URL+"/missing.json"); err == nil {
+	if body, err := (updateSource{}).Open(t.Context(), "https://github.com/"+updateRepository+"/releases/latest/download/missing.json"); err == nil {
 		body.Close()
 		t.Fatal("a 404 response was returned as update content")
 	} else if !strings.Contains(err.Error(), "404") {
 		t.Fatalf("status error does not carry the response status: %v", err)
+	}
+	if body, err := (updateSource{}).Manifest(t.Context(), true); err == nil {
+		body.Close()
+		t.Fatal("Manifest accepted an empty tag_name")
+	}
+}
+
+func TestUpdateSourceBlocksUnsafeRedirects(t *testing.T) {
+	tests := []struct {
+		name     string
+		location string
+	}{
+		{name: "https to http", location: "http://objects.githubusercontent.com/asset.zip"},
+		{name: "loopback ipv4", location: "https://127.0.0.1:8443/asset.zip"},
+		{name: "loopback ipv6", location: "https://[::1]:8443/asset.zip"},
+		{name: "localhost", location: "https://localhost:8443/asset.zip"},
+		{name: "link-local", location: "https://169.254.169.254/latest/meta-data"},
+		{name: "private ipv4", location: "https://10.0.0.1/asset.zip"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, tt.location, http.StatusFound)
+			})
+			if body, err := (updateSource{}).Open(t.Context(), "https://github.com/"+updateRepository+"/releases/latest/download/asset.zip"); err == nil {
+				body.Close()
+				t.Fatalf("redirect to %q unexpectedly succeeded", tt.location)
+			}
+		})
+	}
+
+	t.Run("excessive redirects", func(t *testing.T) {
+		useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://objects.githubusercontent.com/hop", http.StatusFound)
+		})
+		if body, err := (updateSource{}).Open(t.Context(), "https://github.com/"+updateRepository+"/releases/latest/download/asset.zip"); err == nil {
+			body.Close()
+			t.Fatal("more than 5 redirects unexpectedly succeeded")
+		}
+	})
+}
+
+func TestUpdateMirrorAndOriginValidation(t *testing.T) {
+	invalidMirrors := []string{
+		"http://mirror.example",
+		"https://127.0.0.1:8443",
+		"https://[::1]:8443",
+		"https://localhost",
+		"https://169.254.169.254",
+		"https://192.168.1.10",
+		"https://user:pass@mirror.example",
+		"https://mirror.example?token=1",
+		"https://mirror.example#frag",
+		"https:///missing-host",
+	}
+	validURL := "https://github.com/" + updateRepository + "/releases/latest/download/update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
+	for _, mirror := range invalidMirrors {
+		prefs := defaultAppPreferences(defaultTerminalSettings())
+		prefs.UpdateMirror = mirror
+		if err := prefs.validate(nil); err == nil {
+			t.Errorf("appPreferences.validate accepted invalid UpdateMirror %q", mirror)
+		}
+		if body, err := (updateSource{mirror: mirror}).Open(t.Context(), validURL); err == nil {
+			body.Close()
+			t.Errorf("updateSource.Open accepted invalid mirror %q", mirror)
+		}
+	}
+
+	// Untrusted manifest download URLs must be rejected before fetching.
+	useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("untrusted URL should not be fetched: %s", r.URL)
+	})
+	for _, badURL := range []string{
+		"https://evil.example/update.zip",
+		"https://github.com/other/repo/releases/latest/download/update.zip",
+		"https://github.com/" + updateRepository + "/releases/../../other/evil",
+	} {
+		if body, err := (updateSource{}).Open(t.Context(), badURL); err == nil {
+			body.Close()
+			t.Errorf("updateSource.Open accepted untrusted URL %q", badURL)
+		}
+	}
+
+	prefs := defaultAppPreferences(defaultTerminalSettings())
+	prefs.UpdateMirror = "https://mirror.example/"
+	if err := prefs.validate(nil); err != nil {
+		t.Fatalf("appPreferences.validate rejected valid mirror: %v", err)
 	}
 }

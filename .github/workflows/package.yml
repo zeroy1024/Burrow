@@ -25,12 +25,15 @@ jobs:
   verify:
     name: 核对发布规则
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     outputs:
       revision: ${{ steps.release-rules.outputs.revision }}
     defaults:
       run:
         shell: bash
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
     steps:
       - name: 检出待打包版本
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -57,6 +60,26 @@ jobs:
         run: |
           git show "$BURROW_WORKFLOW_REVISION:scripts/check-secrets.sh" > "$RUNNER_TEMP/burrow-check-secrets.sh"
           bash "$RUNNER_TEMP/burrow-check-secrets.sh"
+
+      - name: 安装系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 检查语言资源、静态检查与测试
+        run: |
+          python3 scripts/i18n.py
+          go tool mygo i18n check
+          go tool mygo generate
+          git diff --exit-code -- internal/locales/catalog_gen.go
+          go vet ./...
+          go test -race -timeout=10m ./...
 
   windows:
     name: Windows 双架构安装程序
@@ -122,6 +145,90 @@ jobs:
               if manifest["version"] != config["version"] or archive.stat().st_size != manifest["size"]:
                   raise SystemExit(f"Update manifest differs from the build: windows-{arch}")
           PY
+          cat > "$RUNNER_TEMP/verify_update_sig.go" <<'GO'
+          package main
+
+          import (
+          	"crypto/ed25519"
+          	"crypto/sha256"
+          	"encoding/base64"
+          	"encoding/json"
+          	"fmt"
+          	"os"
+          	"path/filepath"
+          	"strings"
+          )
+
+          func verifyArtifact(pub ed25519.PublicKey, dir, rawURL string, size int64, sigB64 string) error {
+          	parts := strings.Split(rawURL, "/")
+          	name := parts[len(parts)-1]
+          	data, err := os.ReadFile(filepath.Join(dir, name))
+          	if err != nil {
+          		return err
+          	}
+          	if int64(len(data)) != size {
+          		return fmt.Errorf("%s size %d != manifest %d", name, len(data), size)
+          	}
+          	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sigB64))
+          	if err != nil {
+          		return err
+          	}
+          	sum := sha256.Sum256(data)
+          	if !ed25519.Verify(pub, sum[:], sig) {
+          		return fmt.Errorf("ed25519 signature verification failed for %s", name)
+          	}
+          	return nil
+          }
+
+          func main() {
+          	cfgBytes, err := os.ReadFile(os.Args[2])
+          	if err != nil {
+          		panic(err)
+          	}
+          	var cfg struct {
+          		Updates struct {
+          			PublicKey string `json:"publicKey"`
+          		} `json:"updates"`
+          	}
+          	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
+          		panic(err)
+          	}
+          	pubBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.Updates.PublicKey))
+          	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+          		panic("invalid updates.publicKey")
+          	}
+          	pub := ed25519.PublicKey(pubBytes)
+          	for _, manifestPath := range os.Args[3:] {
+          		raw, err := os.ReadFile(manifestPath)
+          		if err != nil {
+          			panic(err)
+          		}
+          		var m struct {
+          			URL       string `json:"url"`
+          			Size      int64  `json:"size"`
+          			Signature string `json:"signature"`
+          			Deltas    []struct {
+          				URL       string `json:"url"`
+          				Size      int64  `json:"size"`
+          				Signature string `json:"signature"`
+          			} `json:"deltas"`
+          		}
+          		if err := json.Unmarshal(raw, &m); err != nil {
+          			panic(err)
+          		}
+          		dir := filepath.Dir(manifestPath)
+          		if err := verifyArtifact(pub, dir, m.URL, m.Size, m.Signature); err != nil {
+          			panic(err)
+          		}
+          		for _, d := range m.Deltas {
+          			if err := verifyArtifact(pub, dir, d.URL, d.Size, d.Signature); err != nil {
+          				panic(err)
+          			}
+          		}
+          	}
+          }
+          GO
+          go run "$RUNNER_TEMP/verify_update_sig.go" -- mygo.json build/windows-amd64/update-windows-amd64.json build/windows-arm64/update-windows-arm64.json
 
       - name: 保存 Windows 产物
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -166,6 +273,7 @@ jobs:
           umask 077
           burrow_certificate="$RUNNER_TEMP/burrow-signing.p12"
           burrow_keychain="$RUNNER_TEMP/burrow-signing.keychain-db"
+          trap 'rm -f "$burrow_certificate"' EXIT
           burrow_keychain_password="$(openssl rand -base64 32)"
           echo "::add-mask::$burrow_keychain_password"
           printf '%s' "$MACOS_CERTIFICATE_BASE64" | base64 --decode > "$burrow_certificate"
@@ -174,6 +282,7 @@ jobs:
           security unlock-keychain -p "$burrow_keychain_password" "$burrow_keychain"
           security import "$burrow_certificate" -k "$burrow_keychain" \
             -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$burrow_certificate"
           security set-key-partition-list -S apple-tool:,apple: -s \
             -k "$burrow_keychain_password" "$burrow_keychain"
           security list-keychains -d user -s "$burrow_keychain"
@@ -186,23 +295,45 @@ jobs:
           version: 2026.10.25
           cache: false
 
-      - name: 构建 macOS DMG
+      - name: 构建 macOS 应用与更新归档
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
           : "${MYGO_UPDATER_PRIVATE_KEY:?Configure the MYGO_UPDATER_PRIVATE_KEY repository secret}"
-          mise run build -- --platform darwin/arm64
+          uv run --script scripts/build-macos.py --arch arm64 --build-only
 
-      - name: 校验 DMG 与更新文件
+      - name: 打包 macOS DMG 与 ZIP
+        run: uv run --script scripts/build-macos.py --arch arm64 --dmg-only
+
+      - name: 校验签名、DMG 与更新文件
         run: |
           python3 - <<'PY'
+          import hashlib
           import json
           from pathlib import Path
           import subprocess
+          import tempfile
 
           config = json.loads(Path("mygo.json").read_text(encoding="utf-8"))
           output = Path(config["out"]) / "darwin-arm64"
-          resources = output / f"{config['name']}.app" / "Contents" / "Resources"
+          app_path = output / f"{config['name']}.app"
+          subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app_path)], check=True)
+          with tempfile.TemporaryDirectory(prefix="burrow-codesign-") as cert_dir:
+              prefix = str(Path(cert_dir) / "cert")
+              info = subprocess.run(
+                  ["codesign", "-dv", "--verbose=2", f"--extract-certificates={prefix}", str(app_path)],
+                  check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+              ).stdout
+              if f"Identifier={config['identifier']}" not in info:
+                  raise SystemExit(f"Unexpected bundle identifier in codesign output:\n{info}")
+              leaf = Path(prefix + "0")
+              if not leaf.is_file():
+                  raise SystemExit("Signed app bundle is missing leaf signing certificate")
+              got_fp = hashlib.sha1(leaf.read_bytes()).hexdigest().upper()
+              want_fp = config["macos"]["signingIdentity"].upper()
+              if got_fp != want_fp:
+                  raise SystemExit(f"Signing identity fingerprint {got_fp} != expected {want_fp}")
+          resources = app_path / "Contents" / "Resources"
           for filename in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
               if (resources / filename).read_bytes() != Path(filename).read_bytes():
                   raise SystemExit(f"Bundled license differs: {filename}")
@@ -215,6 +346,88 @@ jobs:
           if manifest["version"] != config["version"] or archive.stat().st_size != manifest["size"]:
               raise SystemExit("Update manifest differs from the build: darwin-arm64")
           PY
+          cat > "$RUNNER_TEMP/verify_update_sig.go" <<'GO'
+          package main
+
+          import (
+          	"crypto/ed25519"
+          	"crypto/sha256"
+          	"encoding/base64"
+          	"encoding/json"
+          	"fmt"
+          	"os"
+          	"path/filepath"
+          	"strings"
+          )
+
+          func verifyArtifact(pub ed25519.PublicKey, dir, rawURL string, size int64, sigB64 string) error {
+          	parts := strings.Split(rawURL, "/")
+          	name := parts[len(parts)-1]
+          	data, err := os.ReadFile(filepath.Join(dir, name))
+          	if err != nil {
+          		return err
+          	}
+          	if int64(len(data)) != size {
+          		return fmt.Errorf("%s size %d != manifest %d", name, len(data), size)
+          	}
+          	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sigB64))
+          	if err != nil {
+          		return err
+          	}
+          	sum := sha256.Sum256(data)
+          	if !ed25519.Verify(pub, sum[:], sig) {
+          		return fmt.Errorf("ed25519 signature verification failed for %s", name)
+          	}
+          	return nil
+          }
+
+          func main() {
+          	cfgBytes, err := os.ReadFile(os.Args[2])
+          	if err != nil {
+          		panic(err)
+          	}
+          	var cfg struct {
+          		Updates struct {
+          			PublicKey string `json:"publicKey"`
+          		} `json:"updates"`
+          	}
+          	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
+          		panic(err)
+          	}
+          	pubBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.Updates.PublicKey))
+          	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+          		panic("invalid updates.publicKey")
+          	}
+          	pub := ed25519.PublicKey(pubBytes)
+          	raw, err := os.ReadFile(os.Args[3])
+          	if err != nil {
+          		panic(err)
+          	}
+          	var m struct {
+          		URL       string `json:"url"`
+          		Size      int64  `json:"size"`
+          		Signature string `json:"signature"`
+          		Deltas    []struct {
+          			URL       string `json:"url"`
+          			Size      int64  `json:"size"`
+          			Signature string `json:"signature"`
+          		} `json:"deltas"`
+          	}
+          	if err := json.Unmarshal(raw, &m); err != nil {
+          		panic(err)
+          	}
+          	dir := filepath.Dir(os.Args[3])
+          	if err := verifyArtifact(pub, dir, m.URL, m.Size, m.Signature); err != nil {
+          		panic(err)
+          	}
+          	for _, d := range m.Deltas {
+          		if err := verifyArtifact(pub, dir, d.URL, d.Size, d.Signature); err != nil {
+          			panic(err)
+          		}
+          	}
+          }
+          GO
+          go run "$RUNNER_TEMP/verify_update_sig.go" -- mygo.json build/darwin-arm64/update-darwin-arm64.json
 
       - name: 保存 macOS 产物
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -227,6 +440,14 @@ jobs:
             build/darwin-arm64/update-*.json
           if-no-files-found: error
           retention-days: 14
+
+      - name: 清理临时签名钥匙串
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/burrow-signing.p12"
+          if [ -f "$RUNNER_TEMP/burrow-signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/burrow-signing.keychain-db" || rm -f "$RUNNER_TEMP/burrow-signing.keychain-db"
+          fi
 
   release:
     name: 汇总产物并上传 Release 草稿

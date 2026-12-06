@@ -111,7 +111,7 @@ func (s *Service) CheckCommand(ctx context.Context, keyID, connectionID, command
 		if !applies(p, keyID, connectionID, "ssh") {
 			continue
 		}
-		for _, r := range p.CommandRules {
+		for i, r := range p.CommandRules {
 			rule := r.Mode + ": " + r.Pattern
 			if r.IgnoreCase {
 				rule += locales.MessageCaseInsensitiveArguments()
@@ -120,7 +120,7 @@ func (s *Service) CheckCommand(ctx context.Context, keyID, connectionID, command
 				Category: p.Category, Rule: rule, Action: "exec"}
 			reason := fmt.Sprintf(locales.MessagePolicyRule(), p.Name, rule)
 			if r.Mode == "command" {
-				matcher, err := shellcmd.ParseRule(r.Pattern, r.IgnoreCase)
+				matcher, err := s.cachedCommandRule(p, i, r)
 				if err != nil {
 					return fail("invalid_policy", locales.MessageTheSavedPolicyIsInvalidExecutionDenied())
 				}
@@ -159,7 +159,7 @@ func (s *Service) CheckCommand(ctx context.Context, keyID, connectionID, command
 					end = start + len(r.Pattern)
 				}
 			case "regex":
-				re, err := regexp.Compile(r.Pattern)
+				re, err := s.cachedRegexRule(p, i, r)
 				if err != nil {
 					return fail("invalid_policy", locales.MessageTheSavedPolicyIsInvalidExecutionDenied())
 				}
@@ -185,9 +185,82 @@ func (s *Service) CheckCommand(ctx context.Context, keyID, connectionID, command
 		}
 	}
 	if len(hits) > 0 {
-		return &Failure{Code: "intercepted", Message: locales.MessageCommandDeniedByInterceptionPolicy() + strings.Join(reasons, "；"), Hits: hits, Matches: matches}
+		return &Failure{Code: "intercepted", Message: locales.MessageCommandDeniedByInterceptionPolicy() + strings.Join(reasons, "; "), Hits: hits, Matches: matches}
 	}
 	return nil
+}
+
+func (s *Service) cachedCommandRule(policy store.MCPPolicy, idx int, r store.MCPCommandRule) (shellcmd.Rule, error) {
+	if policy.ID != "" {
+		s.policyMu.Lock()
+		entry, ok := s.policyCache[policy.ID]
+		if ok && entry.version == policy.Version && idx < len(entry.rules) && len(entry.rules) == len(policy.CommandRules) {
+			cr := entry.rules[idx]
+			if cr.cmdReady && cr.mode == r.Mode && cr.pattern == r.Pattern && cr.ignoreCase == r.IgnoreCase {
+				s.policyMu.Unlock()
+				return cr.cmdRule, nil
+			}
+		}
+		s.policyMu.Unlock()
+	}
+	parsed, err := shellcmd.ParseRule(r.Pattern, r.IgnoreCase)
+	if err != nil {
+		return shellcmd.Rule{}, err
+	}
+	if policy.ID != "" {
+		s.policyMu.Lock()
+		if s.policyCache == nil {
+			s.policyCache = make(map[string]compiledPolicyEntry)
+		}
+		entry, ok := s.policyCache[policy.ID]
+		if !ok || entry.version != policy.Version || len(entry.rules) != len(policy.CommandRules) {
+			entry = compiledPolicyEntry{version: policy.Version, rules: make([]compiledCommandRule, len(policy.CommandRules))}
+		}
+		entry.rules[idx].mode = r.Mode
+		entry.rules[idx].pattern = r.Pattern
+		entry.rules[idx].ignoreCase = r.IgnoreCase
+		entry.rules[idx].cmdReady = true
+		entry.rules[idx].cmdRule = parsed
+		s.policyCache[policy.ID] = entry
+		s.policyMu.Unlock()
+	}
+	return parsed, nil
+}
+
+func (s *Service) cachedRegexRule(policy store.MCPPolicy, idx int, r store.MCPCommandRule) (*regexp.Regexp, error) {
+	if policy.ID != "" {
+		s.policyMu.Lock()
+		entry, ok := s.policyCache[policy.ID]
+		if ok && entry.version == policy.Version && idx < len(entry.rules) && len(entry.rules) == len(policy.CommandRules) {
+			cr := entry.rules[idx]
+			if cr.re != nil && cr.mode == r.Mode && cr.pattern == r.Pattern && cr.ignoreCase == r.IgnoreCase {
+				s.policyMu.Unlock()
+				return cr.re, nil
+			}
+		}
+		s.policyMu.Unlock()
+	}
+	compiled, err := regexp.Compile(r.Pattern)
+	if err != nil {
+		return nil, err
+	}
+	if policy.ID != "" {
+		s.policyMu.Lock()
+		if s.policyCache == nil {
+			s.policyCache = make(map[string]compiledPolicyEntry)
+		}
+		entry, ok := s.policyCache[policy.ID]
+		if !ok || entry.version != policy.Version || len(entry.rules) != len(policy.CommandRules) {
+			entry = compiledPolicyEntry{version: policy.Version, rules: make([]compiledCommandRule, len(policy.CommandRules))}
+		}
+		entry.rules[idx].mode = r.Mode
+		entry.rules[idx].pattern = r.Pattern
+		entry.rules[idx].ignoreCase = r.IgnoreCase
+		entry.rules[idx].re = compiled
+		s.policyCache[policy.ID] = entry
+		s.policyMu.Unlock()
+	}
+	return compiled, nil
 }
 
 // commandWord widens a match to the surrounding whitespace-delimited word so
@@ -259,13 +332,23 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, name
 			// aliases are common. This only broadens a denial, never a grant.
 			if side == "local" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
 				target, protected = cases.Fold().String(norm.NFC.String(target)), cases.Fold().String(norm.NFC.String(protected))
+			} else if side == "remote" {
+				target, protected = path.Clean(target), path.Clean(protected)
 			}
 			matched := target == protected
-			if r.Kind == "dir" && r.IncludeSubdirs {
-				if side == "local" {
-					matched = localWithin(protected, target)
+			if r.Kind == "dir" {
+				if r.IncludeSubdirs {
+					if side == "local" {
+						matched = localWithin(protected, target)
+					} else {
+						matched = target == protected || strings.HasPrefix(target, strings.TrimSuffix(protected, "/")+"/")
+					}
 				} else {
-					matched = target == protected || strings.HasPrefix(target, strings.TrimSuffix(protected, "/")+"/")
+					if side == "local" {
+						matched = target == protected || filepath.Dir(target) == protected
+					} else {
+						matched = target == protected || (target != "/" && path.Dir(target) == protected)
+					}
 				}
 			}
 			if matched {
@@ -285,7 +368,7 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, name
 		}
 	}
 	if len(hits) > 0 {
-		return &Failure{Code: "intercepted", Message: locales.MessageFileOperationDeniedByInterceptionPolicy() + strings.Join(reasons, "；"), Hits: hits, Matches: matches}
+		return &Failure{Code: "intercepted", Message: locales.MessageFileOperationDeniedByInterceptionPolicy() + strings.Join(reasons, "; "), Hits: hits, Matches: matches}
 	}
 	return nil
 }

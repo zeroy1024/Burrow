@@ -21,18 +21,19 @@ import (
 )
 
 const (
-	Extension     = "burrow-migration"
-	headerPrefix  = "BURROW-MIGRATION-1 "
-	headerLimit   = 512
-	workFactor    = 18
-	databaseFile  = "burrow.db"
-	keysDirectory = "vault-keys"
-	updateFile    = "updater.json"
-	maxUpdateSize = 64 << 10
-	maxKeySize    = 4096
-	versionFile   = "version"
-	stageName     = ".migration-staging"
-	incomingName  = "incoming"
+	Extension       = "burrow-migration"
+	headerPrefix    = "BURROW-MIGRATION-1 "
+	headerLimit     = 512
+	workFactor      = 18
+	databaseFile    = "burrow.db"
+	keysDirectory   = "vault-keys"
+	updateFile      = "updater.json"
+	maxDatabaseSize = 2 << 30
+	maxUpdateSize   = 64 << 10
+	maxKeySize      = 4096
+	versionFile     = "version"
+	stageName       = ".migration-staging"
+	incomingName    = "incoming"
 )
 
 var (
@@ -303,14 +304,18 @@ func extractEntries(ctx context.Context, r *tar.Reader, incoming, version string
 		seen[h.Name] = true
 		switch h.Name {
 		case databaseFile:
-			if h.Size < 100 {
+			if h.Size < 100 || h.Size > maxDatabaseSize {
 				return ErrInvalid
 			}
+			if err := writeStageFile(ctx, incoming, h.Name, io.LimitReader(r, maxDatabaseSize)); err != nil {
+				return err
+			}
+			continue
 		case updateFile:
 			if h.Size > maxUpdateSize {
 				return ErrInvalid
 			}
-			data, err := io.ReadAll(r)
+			data, err := io.ReadAll(io.LimitReader(r, maxUpdateSize))
 			if err != nil {
 				return err
 			}
@@ -330,9 +335,10 @@ func extractEntries(ctx context.Context, r *tar.Reader, incoming, version string
 			if err := localfs.MkdirAll(filepath.Join(incoming, keysDirectory), 0700); err != nil {
 				return err
 			}
-		}
-		if err := writeStageFile(ctx, incoming, h.Name, r); err != nil {
-			return err
+			if err := writeStageFile(ctx, incoming, h.Name, io.LimitReader(r, maxKeySize)); err != nil {
+				return err
+			}
+			continue
 		}
 	}
 	if !seen[databaseFile] {

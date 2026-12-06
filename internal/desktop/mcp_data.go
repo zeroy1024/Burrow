@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -55,11 +57,14 @@ func (a *app) initMCPBackend() error {
 	if err != nil {
 		return err
 	}
-	// Activities keep their order through the window thread's queue.
+	// Activities keep their order through the window thread's queue while
+	// coalescing consecutive output chunks per stream into one UI update.
+	var activities agentActivityQueue
 	service.Observe = func(event mcpserver.Activity) {
-		if a.window != nil {
-			a.window.Update(func() { a.agentActivity(event) })
+		if a.window == nil {
+			return
 		}
+		activities.push(event, a.window.Update, a.agentActivity)
 	}
 	b.service = service
 	b.connections, err = b.captureConnections()
@@ -73,6 +78,49 @@ func (a *app) initMCPBackend() error {
 	a.mcpBackend = b
 	a.applyMCPData(data)
 	return nil
+}
+
+const maxCoalescedAgentChunk = 256 * 1024
+
+type agentActivityQueue struct {
+	mu        sync.Mutex
+	pending   []mcpserver.Activity
+	scheduled atomic.Bool
+}
+
+func (q *agentActivityQueue) push(event mcpserver.Activity, dispatch func(func()), apply func(mcpserver.Activity)) {
+	q.mu.Lock()
+	if event.Phase == mcpserver.ActivityOutput && len(q.pending) > 0 {
+		last := &q.pending[len(q.pending)-1]
+		if last.Phase == mcpserver.ActivityOutput && last.OperationID == event.OperationID && last.Stderr == event.Stderr && len(last.Data)+len(event.Data) <= maxCoalescedAgentChunk {
+			last.Data = append(last.Data, event.Data...)
+			last.At = event.At
+			q.mu.Unlock()
+			if q.scheduled.CompareAndSwap(false, true) {
+				dispatch(func() { q.flush(apply) })
+			}
+			return
+		}
+	}
+	if event.Phase == mcpserver.ActivityOutput {
+		event.Data = bytes.Clone(event.Data)
+	}
+	q.pending = append(q.pending, event)
+	q.mu.Unlock()
+	if q.scheduled.CompareAndSwap(false, true) {
+		dispatch(func() { q.flush(apply) })
+	}
+}
+
+func (q *agentActivityQueue) flush(apply func(mcpserver.Activity)) {
+	q.mu.Lock()
+	batch := q.pending
+	q.pending = nil
+	q.scheduled.Store(false)
+	q.mu.Unlock()
+	for _, event := range batch {
+		apply(event)
+	}
 }
 
 func (a *app) startMCPBackend() {

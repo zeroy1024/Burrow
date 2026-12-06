@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -536,10 +537,17 @@ func (m *Manager) writeLocalKey(h store.VaultHeader, kek []byte) error {
 	if err := localfs.MkdirAll(directory, 0700); err != nil {
 		return err
 	}
-	f, err := localfs.OpenFile(m.localPath(h.LocalKeyID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	keyPath := m.localPath(h.LocalKeyID)
+	f, err := localfs.OpenFile(keyPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(keyPath)
+		}
+	}()
 	_, writeErr := f.Write(data)
 	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
 		return err
@@ -555,6 +563,7 @@ func (m *Manager) writeLocalKey(h store.VaultHeader, kek []byte) error {
 	if !bytes.Equal(kek, verified) {
 		return locales.NewError(locales.MessageTheLocalUnlockKeyDoesNotMatchTheCredentialVault)
 	}
+	cleanup = false
 	return nil
 }
 func keychainAccount(h store.VaultHeader) string {
@@ -573,17 +582,29 @@ func (m *Manager) readLocalKey(h store.VaultHeader, keys KeyStore) ([]byte, erro
 		data, err = keys.Get(keychainAccount(h))
 	} else {
 		path := m.localPath(h.LocalKeyID)
-		info, statErr := os.Lstat(path)
+		f, openErr := openRegularKeyFile(path)
+		if openErr != nil {
+			return nil, locales.Errorf(locales.MessageReadLocalUnlockKey, openErr)
+		}
+		info, statErr := f.Stat()
 		if statErr != nil {
+			_ = f.Close()
 			return nil, locales.Errorf(locales.MessageReadLocalUnlockKey, statErr)
 		}
 		if !info.Mode().IsRegular() || info.Size() > 4096 {
+			_ = f.Close()
 			return nil, errors.New("invalid local unlock key file")
 		}
 		if err := localfs.CheckPrivate(path, info); err != nil {
+			_ = f.Close()
 			return nil, err
 		}
-		data, err = os.ReadFile(path)
+		data, err = io.ReadAll(io.LimitReader(f, 4097))
+		err = errors.Join(err, f.Close())
+		if err == nil && len(data) > 4096 {
+			clear(data)
+			return nil, errors.New("invalid local unlock key file")
+		}
 	}
 	if err != nil {
 		return nil, locales.Errorf(locales.MessageReadAutomaticUnlockKey, err)

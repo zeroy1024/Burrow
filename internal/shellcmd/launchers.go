@@ -19,11 +19,12 @@ type launcher struct {
 	noRun   []string // options under which nothing is executed (command -v)
 	// operands counts the arguments between the options and the command, such
 	// as timeout's DURATION or ssh's destination.
-	operands int
-	assigns  bool // NAME=value words precede the command
-	join     bool // the remaining words also form one command string
-	stdin    bool // without a command, a shell reads the script from stdin
-	noStart  bool // remaining words are files, not a command
+	operands             int
+	stopOptionsOnOperand bool
+	assigns              bool // NAME=value words precede the command
+	join                 bool // the remaining words also form one command string
+	stdin                bool // without a command, a shell reads the script from stdin
+	noStart              bool // remaining words are files, not a command
 }
 
 var launchers = map[string]*launcher{
@@ -131,7 +132,7 @@ var launchers = map[string]*launcher{
 			"-s", "-T", "-t", "-V", "-v", "-X", "-x", "-Y", "-y"},
 		operands: 1, join: true, stdin: true,
 	},
-	"busybox": {}, "toybox": {},
+	"busybox": {}, "toybox": {}, "noglob": {}, "nocorrect": {},
 }
 
 func init() {
@@ -148,7 +149,7 @@ var containerRun = &launcher{
 		"-u", "--user", "--ulimit", "-v", "--volume", "--volumes-from", "-w", "--workdir"},
 	flags: []string{"-d", "-i", "-P", "-q", "-t", "--detach", "--init", "--interactive", "--no-healthcheck",
 		"--privileged", "--publish-all", "--quiet", "--read-only", "--rm", "--tty"},
-	operands: 1,
+	operands: 1, stopOptionsOnOperand: true,
 }
 
 var shells = []string{"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish"}
@@ -158,8 +159,18 @@ func (a *analyzer) launch(name string, args []Arg, f frame) {
 	case slices.Contains(shells, name):
 		a.shell(name, args, f)
 	case name == "eval":
-		joined, ok := joinArgs(args[1:])
+		rest := args[1:]
+		if len(rest) > 0 && !rest[0].Dynamic && rest[0].Value == "--" {
+			rest = rest[1:]
+		}
+		joined, ok := joinArgs(rest)
 		a.nested(Arg{Value: joined, Dynamic: !ok}, locales.MessageEvalArgumentsContainDynamicContent(), f.through("eval"))
+	case name == "source" || name == ".":
+		a.source(name, args, f)
+	case name == "trap":
+		a.trap(args, f)
+	case name == "su":
+		a.su(args, f)
 	case name == "find":
 		a.find(args, f)
 	case name == "cmd":
@@ -183,6 +194,21 @@ func (a *analyzer) wrap(l *launcher, label string, args []Arg, from int, f frame
 	if !l.resolve(args, from, &starts, &scripts) {
 		return
 	}
+	if l == launchers["sudo"] && hasSudoShellFlag(args[from:]) {
+		f = f.through(label)
+		for _, s := range scripts {
+			a.nested(s, label+locales.MessageCommandStringContainsDynamicContent(), f)
+		}
+		for _, start := range starts {
+			a.invoke(args[start:], f)
+			joined, ok := joinArgs(args[start:])
+			a.nested(Arg{Value: joined, Dynamic: !ok}, label+locales.MessageCommandContainsDynamicContent(), f)
+		}
+		if l.stdin && len(starts) == 0 && len(scripts) == 0 {
+			a.stdinScripts(f)
+		}
+		return
+	}
 	f = f.through(label)
 	for _, s := range scripts {
 		a.nested(s, label+locales.MessageCommandStringContainsDynamicContent(), f)
@@ -197,6 +223,91 @@ func (a *analyzer) wrap(l *launcher, label string, args []Arg, from int, f frame
 	if l.stdin && len(starts) == 0 && len(scripts) == 0 {
 		a.stdinScripts(f)
 	}
+}
+
+func (a *analyzer) source(name string, args []Arg, f frame) {
+	rest := args[1:]
+	if len(rest) > 0 && !rest[0].Dynamic && rest[0].Value == "--" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return
+	}
+	if rest[0].Dynamic {
+		a.uncertain(f.script, name+locales.MessageArgumentsContainDynamicContent(), f.via)
+		return
+	}
+	if rest[0].Value == "/dev/stdin" || rest[0].Value == "/dev/fd/0" || rest[0].Value == "/proc/self/fd/0" {
+		a.stdinScripts(f.through(name))
+	}
+}
+
+func (a *analyzer) trap(args []Arg, f frame) {
+	optionsDone := false
+	var positional []Arg
+	for _, arg := range args[1:] {
+		if !arg.Dynamic && !optionsDone && len(arg.Value) > 1 && arg.Value[0] == '-' {
+			if arg.Value == "--" {
+				optionsDone = true
+				continue
+			}
+			if strings.ContainsAny(arg.Value[1:], "lp") {
+				return
+			}
+			continue
+		}
+		positional = append(positional, arg)
+	}
+	if len(positional) < 2 {
+		return
+	}
+	action := positional[0]
+	if !action.Dynamic && (action.Value == "" || action.Value == "-") {
+		return
+	}
+	a.nested(action, "trap"+locales.MessageCommandStringContainsDynamicContent(), f.through("trap"))
+}
+
+func (a *analyzer) su(args []Arg, f frame) {
+	l := launchers["su"]
+	ddash := slices.IndexFunc(args[1:], func(arg Arg) bool { return !arg.Dynamic && arg.Value == "--" })
+	if ddash < 0 {
+		a.wrap(l, "su", args, 1, f)
+		return
+	}
+	ddash++ // index in args
+	var starts []int
+	var scripts []Arg
+	if !l.resolve(args[:ddash], 1, &starts, &scripts) {
+		return
+	}
+	suFrame := f.through("su")
+	for _, s := range scripts {
+		a.nested(s, "su"+locales.MessageCommandStringContainsDynamicContent(), suFrame)
+	}
+	after := args[ddash+1:]
+	// If no user operand was consumed before --, skip at most one non-option user
+	// operand before checking shell flags/commands such as -c.
+	hasUserBefore := len(starts) > 0 || func() bool {
+		// Check if operands reached 0 before ddash.
+		var s2 []int
+		var sc2 []Arg
+		lCopy := *l
+		lCopy.noStart = false
+		lCopy.resolve(args[:ddash], 1, &s2, &sc2)
+		return len(s2) > 0
+	}()
+	if !hasUserBefore && len(after) > 0 && !after[0].Dynamic && !strings.HasPrefix(after[0].Value, "-") {
+		after = after[1:]
+	}
+	if len(after) == 0 {
+		if len(scripts) == 0 {
+			a.stdinScripts(suFrame)
+		}
+		return
+	}
+	shellArgs := append([]Arg{{Value: "sh"}}, after...)
+	a.shell("sh", shellArgs, suFrame)
 }
 
 type scanState struct {
@@ -249,6 +360,9 @@ func (l *launcher) resolve(args []Arg, from int, starts *[]int, scripts *[]Arg) 
 			}
 			if s.operands > 0 {
 				s.operands--
+				if s.operands == 0 && l.stopOptionsOnOperand {
+					s.optionsDone = true
+				}
 				continue
 			}
 			if !l.noStart && !slices.Contains(*starts, s.i) {
@@ -341,24 +455,41 @@ func (a *analyzer) shell(name string, args []Arg, f frame) {
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
 		v := arg.Value
-		if arg.Dynamic || optionsDone || len(operands) > 0 || len(v) < 2 || v[0] != '-' && v[0] != '+' {
+		if arg.Dynamic && !optionsDone && len(operands) == 0 && !command {
+			a.uncertain(f.script, name+locales.MessageArgumentsContainDynamicContent(), f.via)
+			return
+		}
+		if arg.Dynamic || optionsDone || len(operands) > 0 || v == "" || v[0] != '-' && v[0] != '+' {
+			operands = append(operands, arg)
+			continue
+		}
+		if v == "-" || v == "--" {
+			optionsDone = true
+			continue
+		}
+		if len(v) < 2 {
 			operands = append(operands, arg)
 			continue
 		}
 		switch {
-		case v == "--":
-			optionsDone = true
-		case v == "-o" || v == "+o" || v == "-O" || v == "+O" || v == "--rcfile" || v == "--init-file":
+		case v == "--rcfile" || v == "--init-file":
 			i++
 		case v == "--command":
 			command = true
 		case strings.HasPrefix(v, "--command="):
-			a.nested(Arg{Value: v[len("--command="):]}, "", f.through(name+" -c"))
+			a.nested(Arg{Value: v[len("--command="):]}, name+locales.MessageCCommandStringContainsDynamicContent(), f.through(name+" -c"))
 			return
 		case strings.HasPrefix(v, "--"):
-		case v[0] == '-':
-			command = command || strings.ContainsRune(v[1:], 'c')
-			readsStdin = readsStdin || strings.ContainsRune(v[1:], 's')
+		case v[0] == '-' || v[0] == '+':
+			if v[0] == '-' {
+				command = command || strings.ContainsRune(v[1:], 'c')
+				readsStdin = readsStdin || strings.ContainsRune(v[1:], 's')
+			}
+			for _, r := range v[1:] {
+				if r == 'o' || r == 'O' {
+					i++
+				}
+			}
 		}
 	}
 	switch {
@@ -367,6 +498,47 @@ func (a *analyzer) shell(name string, args []Arg, f frame) {
 	case len(operands) == 0 || readsStdin:
 		a.stdinScripts(f.through(name))
 	}
+}
+
+func hasSudoShellFlag(args []Arg) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg.Dynamic {
+			continue
+		}
+		v := arg.Value
+		if v == "--" {
+			return false
+		}
+		if len(v) < 2 || v[0] != '-' {
+			if isAssignment(v) {
+				continue
+			}
+			return false
+		}
+		if v == "--shell" || v == "--login" {
+			return true
+		}
+		if strings.HasPrefix(v, "--") {
+			if slices.Contains(launchers["sudo"].values, v) {
+				i++
+			}
+			continue
+		}
+		for j := 1; j < len(v); j++ {
+			opt, rest := "-"+v[j:j+1], v[j+1:]
+			if opt == "-s" || opt == "-i" {
+				return true
+			}
+			if slices.Contains(launchers["sudo"].values, opt) {
+				if rest == "" {
+					i++
+				}
+				break
+			}
+		}
+	}
+	return false
 }
 
 func (a *analyzer) find(args []Arg, f frame) {
@@ -385,15 +557,37 @@ func (a *analyzer) find(args []Arg, f frame) {
 }
 
 func (a *analyzer) kubectl(name string, args []Arg, f frame) {
-	exec := slices.IndexFunc(args, func(arg Arg) bool { return !arg.Dynamic && arg.Value == "exec" })
+	exec := -1
+	hasDynamicBeforeExec := false
+	for i := 1; i < len(args); i++ {
+		if args[i].Dynamic {
+			hasDynamicBeforeExec = true
+			continue
+		}
+		if args[i].Value == "exec" {
+			exec = i
+			break
+		}
+	}
 	if exec < 0 {
+		if hasDynamicBeforeExec {
+			a.uncertain(f.script, name+locales.MessageArgumentsContainDynamicContent(), f.via)
+		}
 		return
 	}
+	hasDynamicAfterExec := false
 	for j := exec + 1; j < len(args); j++ {
-		if !args[j].Dynamic && args[j].Value == "--" {
+		if args[j].Dynamic {
+			hasDynamicAfterExec = true
+			continue
+		}
+		if args[j].Value == "--" {
 			a.invoke(args[j+1:], f.through(name+" exec"))
 			return
 		}
+	}
+	if hasDynamicAfterExec {
+		a.uncertain(f.script, name+locales.MessageArgumentsContainDynamicContent(), f.via)
 	}
 }
 
@@ -415,7 +609,8 @@ func (a *analyzer) cmd(args []Arg, f frame) {
 }
 
 // powershell handles -Command, -EncodedCommand and the implicit command of
-// trailing words. PowerShell accepts any unambiguous parameter prefix.
+// trailing words. PowerShell accepts any unambiguous parameter prefix, '/'
+// prefixes, and ':' inline parameter values.
 func (a *analyzer) powershell(name string, args []Arg, f frame) {
 	f = f.through(name)
 	for i := 1; i < len(args); i++ {
@@ -423,27 +618,45 @@ func (a *analyzer) powershell(name string, args []Arg, f frame) {
 			a.uncertain(f.script, name+locales.MessageArgumentsContainDynamicContent(), f.via)
 			return
 		}
-		v := strings.ToLower(args[i].Value)
+		rawArg := args[i].Value
+		v := strings.ToLower(rawArg)
+		if strings.HasPrefix(v, "/") && !strings.Contains(v[1:], "/") {
+			v = "-" + v[1:]
+		}
+		param, _, hasColon := strings.Cut(v, ":")
+		var inlineArg *Arg
+		if hasColon {
+			_, rawVal, _ := strings.Cut(rawArg, ":")
+			inlineArg = &Arg{Value: rawVal, raw: rawVal}
+		}
 		switch {
-		case !strings.HasPrefix(v, "-"):
+		case !strings.HasPrefix(param, "-"):
 			a.psCommand(args[i:], f)
 			return
-		case v == "-c" || len(v) >= 4 && strings.HasPrefix("-command", v):
-			a.psCommand(args[i+1:], f)
+		case param == "-c" || len(param) >= 4 && strings.HasPrefix("-command", param):
+			cmdArgs := args[i+1:]
+			if inlineArg != nil {
+				cmdArgs = append([]Arg{*inlineArg}, cmdArgs...)
+			}
+			a.psCommand(cmdArgs, f)
 			return
-		case v == "-e" || v == "-ec" || len(v) >= 4 && strings.HasPrefix("-encodedcommand", v):
+		case param == "-e" || param == "-ec" || len(param) >= 3 && strings.HasPrefix("-encodedcommand", param):
 			decoded, ok := "", false
-			if i+1 < len(args) && !args[i+1].Dynamic {
+			if inlineArg != nil {
+				decoded, ok = decodeUTF16(inlineArg.Value)
+			} else if i+1 < len(args) && !args[i+1].Dynamic {
 				decoded, ok = decodeUTF16(args[i+1].Value)
 			}
 			a.nested(Arg{Value: decoded, Dynamic: !ok}, name+locales.MessageEncodedCommandCannotBeDecoded(), f)
 			return
-		case v == "-f" || len(v) >= 3 && strings.HasPrefix("-file", v):
+		case param == "-f" || len(param) >= 3 && strings.HasPrefix("-file", param):
 			return
 		case slices.Contains([]string{"-ep", "-ex", "-executionpolicy", "-w", "-windowstyle", "-of", "-outputformat",
 			"-if", "-inputformat", "-wd", "-workingdirectory", "-config", "-configurationname", "-version", "-v",
-			"-psconsolefile", "-settingsfile", "-custompipename"}, v):
-			i++
+			"-psconsolefile", "-settingsfile", "-custompipename"}, param):
+			if !hasColon {
+				i++
+			}
 		}
 	}
 }
@@ -477,6 +690,7 @@ func (a *analyzer) container(name string, args []Arg, f frame) {
 	label := name
 	for i := 1; i < len(args); i++ {
 		if args[i].Dynamic {
+			a.uncertain(f.script, name+locales.MessageArgumentsContainDynamicContent(), f.via)
 			return
 		}
 		v := args[i].Value
@@ -487,10 +701,91 @@ func (a *analyzer) container(name string, args []Arg, f frame) {
 		case label == name && (v == "compose" || v == "container"):
 			label += " " + v
 		case v == "exec" || v == "run":
-			a.wrap(containerRun, label+" "+v, args, i+1, f)
+			a.wrapContainer(label+" "+v, args, i+1, v == "run", f)
 			return
 		default:
 			return
 		}
 	}
+}
+
+func (a *analyzer) wrapContainer(label string, args []Arg, from int, allowEntrypoint bool, f frame) {
+	var starts []int
+	var scripts []Arg
+	if !containerRun.resolve(args, from, &starts, &scripts) {
+		return
+	}
+	subFrame := f.through(label)
+	var entrypoint *Arg
+	if allowEntrypoint {
+		entrypoint = containerEntrypoint(args[from:])
+	}
+	for _, arg := range args[from:] {
+		if arg.Dynamic {
+			// Check if dynamic arg is unconsumed before the first start index
+			// (or no start found): mark uncertain conservatively.
+			if len(starts) == 0 {
+				a.uncertain(f.script, label+locales.MessageArgumentsContainDynamicContent(), subFrame.via)
+				break
+			}
+		}
+	}
+	if len(starts) > 0 {
+		for _, arg := range args[from:starts[0]] {
+			if arg.Dynamic {
+				a.uncertain(f.script, label+locales.MessageArgumentsContainDynamicContent(), subFrame.via)
+				break
+			}
+		}
+	}
+	if entrypoint != nil && (entrypoint.Dynamic || entrypoint.Value != "") {
+		if len(starts) == 0 {
+			a.invoke([]Arg{*entrypoint}, subFrame)
+		} else {
+			for _, start := range starts {
+				a.invoke(append([]Arg{*entrypoint}, args[start:]...), subFrame)
+			}
+		}
+		return
+	}
+	for _, start := range starts {
+		a.invoke(args[start:], subFrame)
+	}
+}
+
+func containerEntrypoint(args []Arg) *Arg {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg.Dynamic {
+			continue
+		}
+		v := arg.Value
+		if v == "--" {
+			return nil
+		}
+		if v == "--entrypoint" {
+			if i+1 < len(args) {
+				ep := args[i+1]
+				return &ep
+			}
+			return nil
+		}
+		if strings.HasPrefix(v, "--entrypoint=") {
+			val := strings.TrimPrefix(v, "--entrypoint=")
+			return &Arg{Value: val, raw: val}
+		}
+		if strings.HasPrefix(v, "--") {
+			if !strings.Contains(v, "=") && slices.Contains(containerRun.values, v) {
+				i++
+			}
+			continue
+		}
+		if len(v) > 1 && v[0] == '-' {
+			next, known := containerRun.option(v, args, i, new([]Arg))
+			if known && next {
+				i++
+			}
+		}
+	}
+	return nil
 }

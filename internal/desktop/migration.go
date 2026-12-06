@@ -1,7 +1,10 @@
 package desktop
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	"github.com/zeroy1024/Burrow/internal/migration"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
@@ -339,6 +343,58 @@ func (a *app) validateMigrationRecords(db *store.Store) error {
 	_, err := snapshot.readSavedTransfers()
 	if err != nil {
 		return locales.Errorf(locales.MigrationTransferHistoryInvalid, err)
+	}
+	if err := validateMigrationMCP(snapshot.ctx, db); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateMigrationMCP(ctx context.Context, db *store.Store) error {
+	var mcpData []byte
+	found, err := db.ReadSetting(ctx, "mcp", &mcpData)
+	if err != nil {
+		return err
+	}
+	if found {
+		var cfg mcpserver.Config
+		if err := json.Unmarshal(mcpData, &cfg); err != nil {
+			return fmt.Errorf("read MCP settings: %w", err)
+		}
+		if cfg.Host == "" || cfg.Port < 1 || cfg.Port > 65535 || cfg.RetentionDays < 1 || cfg.RetentionDays > 3650 {
+			return locales.NewError(locales.MessageInvalidMcpListenerOrRetentionConfiguration)
+		}
+	}
+	keys, err := db.MCPKeys(ctx)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if key.ID == "" || strings.TrimSpace(key.Name) == "" || len(key.Name) > 200 ||
+			(key.State != "active" && key.State != "disabled" && key.State != "revoked") || len(key.Digest) == 0 {
+			return errors.New("invalid MCP key record")
+		}
+		if key.State != "revoked" {
+			for _, dirs := range [][]string{key.UploadDirs, key.DownloadDirs} {
+				for _, dir := range dirs {
+					if _, err := mcpserver.LocalPath(dir); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	policies, err := db.MCPPolicies(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range policies {
+		if p.ID == "" || p.Version < 1 {
+			return errors.New("invalid MCP policy record")
+		}
+		if err := mcpserver.ValidatePolicy(p); err != nil {
+			return err
+		}
 	}
 	return nil
 }

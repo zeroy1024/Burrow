@@ -18,6 +18,7 @@ PRIVATE_KEY = "MYGO_UPDATER_PRIVATE_KEY"
 NATIVE_PATHS = (
     "internal/desktop/", "internal/session/", "internal/profile/", "internal/workspace/",
     "internal/transfer/", "internal/persistence/", "internal/uikit/", "internal/terminalpane/",
+    "internal/theme/", "internal/locales/", "internal/termtheme/",
 )
 SHARED_NATIVE_TEST_PATHS = {
     "scripts/gate.py", "scripts/ssh-integration-server.py", "scripts/ssh-integration-ui.py",
@@ -78,9 +79,10 @@ def required_layers(paths, tag=""):
     if shared_native or any(
         path.startswith("internal/mcpserver/")
         or matches_file(path, "internal/desktop", "mcp*.go")
+        or matches_file(path, "internal/desktop", "agent*.go")
         or matches_file(path, "internal/store", "mcp*.go")
         or matches_file(path, "internal/store", "mcp*.sql")
-        or path in ("scripts/mcp-integration-ui.py", "dev/mcp-integration/probe.go.tmpl")
+        or path in ("internal/uikit/mcp.go", "scripts/mcp-integration-ui.py", "dev/mcp-integration/probe.go.tmpl")
         for path in paths
     ):
         layers.append("mcp")

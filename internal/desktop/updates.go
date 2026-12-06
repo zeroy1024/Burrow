@@ -3,13 +3,17 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
@@ -30,6 +34,7 @@ const (
 var directTransport = func() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	transport.ResponseHeaderTimeout = 30 * time.Second
 	return transport
 }()
 
@@ -59,17 +64,24 @@ func (s updateSource) Manifest(ctx context.Context, prereleases bool) (io.ReadCl
 		if err != nil {
 			return nil, fmt.Errorf("reading the releases of %s: %w", updateRepository, err)
 		}
-		if len(releases) == 0 {
+		if len(releases) == 0 || strings.TrimSpace(releases[0].TagName) == "" {
 			return nil, fmt.Errorf("%s has no published release", updateRepository)
 		}
-		release = "download/" + url.PathEscape(releases[0].TagName)
+		release = "download/" + url.PathEscape(strings.TrimSpace(releases[0].TagName))
 	}
 	return s.Open(ctx, updateGitHub+updateRepository+"/releases/"+release+"/"+name)
 }
 
 func (s updateSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
-	if mirror := strings.TrimSpace(s.mirror); mirror != "" && strings.HasPrefix(rawURL, updateGitHub) {
-		rawURL = strings.TrimSuffix(mirror, "/") + "/" + rawURL
+	if err := allowedUpdateAssetURL(rawURL); err != nil {
+		return nil, err
+	}
+	mirror, err := validateUpdateMirror(s.mirror)
+	if err != nil {
+		return nil, err
+	}
+	if mirror != "" && strings.HasPrefix(rawURL, updateGitHub) {
+		rawURL = mirror + "/" + rawURL
 	}
 	return s.get(ctx, rawURL)
 }
@@ -79,8 +91,11 @@ func (s updateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 	if err != nil {
 		return nil, err
 	}
-	if target.Scheme != "https" {
+	if target.Scheme != "https" || target.Host == "" || target.User != nil {
 		return nil, fmt.Errorf("refusing to download %s: updates need HTTPS", rawURL)
+	}
+	if err := validateUpdateRemoteHost(target.Host); err != nil {
+		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -92,7 +107,11 @@ func (s updateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 	if s.systemProxy {
 		transport = netproxy.Transport()
 	}
-	response, err := (&http.Client{Transport: transport}).Do(request)
+	client := &http.Client{
+		Transport:     transport,
+		CheckRedirect: checkUpdateRedirect,
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +120,83 @@ func (s updateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 		return nil, fmt.Errorf("GET %s: %s", rawURL, response.Status)
 	}
 	return response.Body, nil
+}
+
+func validateUpdateMirror(raw string) (string, error) {
+	mirror := strings.TrimSpace(raw)
+	if mirror == "" {
+		return "", nil
+	}
+	u, err := url.Parse(mirror)
+	if err != nil {
+		return "", fmt.Errorf("invalid update mirror URL: %w", err)
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("invalid update mirror URL %q: updates need HTTPS without credentials, query, or fragment", mirror)
+	}
+	if err := validateUpdateRemoteHost(u.Host); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(mirror, "/"), nil
+}
+
+func allowedUpdateAssetURL(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return fmt.Errorf("refusing to download %s: updates need HTTPS", rawURL)
+	}
+	if u.Port() != "" {
+		return fmt.Errorf("refusing update download URL with explicit port %q", rawURL)
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == ".." {
+			return fmt.Errorf("refusing update download URL with traversal segment %q", rawURL)
+		}
+	}
+	host := strings.ToLower(u.Hostname())
+	switch host {
+	case "github.com":
+		if strings.HasPrefix(u.Path, "/"+updateRepository+"/releases/") {
+			return nil
+		}
+	case "objects.githubusercontent.com", "release-assets.githubusercontent.com", "github-releases.githubusercontent.com":
+		return nil
+	}
+	return fmt.Errorf("refusing update download URL from untrusted origin %q", rawURL)
+}
+
+func validateUpdateRemoteHost(host string) error {
+	if host == "" {
+		return errors.New("update URL is missing a host")
+	}
+	hostname := host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		hostname = h
+	}
+	hostname = strings.Trim(hostname, "[]")
+	if strings.EqualFold(hostname, "localhost") || strings.HasSuffix(strings.ToLower(hostname), ".localhost") {
+		return fmt.Errorf("refusing local update host %q", hostname)
+	}
+	if ip, err := netip.ParseAddr(hostname); err == nil {
+		ip = ip.Unmap()
+		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsMulticast() {
+			return fmt.Errorf("refusing non-public update IP %s", ip)
+		}
+	}
+	return nil
+}
+
+func checkUpdateRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) > 5 {
+		return errors.New("stopped after 5 update redirects")
+	}
+	if req.URL == nil || req.URL.Scheme != "https" || req.URL.Host == "" || req.URL.User != nil {
+		return fmt.Errorf("refusing update redirect to %v: updates need HTTPS", req.URL)
+	}
+	return validateUpdateRemoteHost(req.URL.Host)
 }
 
 // applyUpdatePreferences makes later checks use the current channel, proxy

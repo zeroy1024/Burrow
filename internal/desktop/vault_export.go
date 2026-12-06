@@ -42,7 +42,7 @@ func (a *app) exportManagedKey(key managedKey) {
 		temporary := file.Name()
 		defer func() {
 			if temporary != "" {
-				if err := mygo.Shell.TrashItem(temporary); err != nil {
+				if err := removeSecretFile(temporary); err != nil {
 					result.err = errors.Join(result.err, locales.Errorf(locales.MessageCleanUpExportStagingFile, err))
 				}
 			}
@@ -60,4 +60,25 @@ func (a *app) exportManagedKey(key managedKey) {
 		temporary = ""
 		return credentialResult{notice: locales.Deferred(locales.MessagePrivateKeyExported)}
 	})
+}
+
+func removeSecretFile(path string) error {
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+			if size := info.Size(); size > 0 {
+				zeros := make([]byte, min(size, 64*1024))
+				for remaining := size; remaining > 0; {
+					n := min(remaining, int64(len(zeros)))
+					if _, werr := f.Write(zeros[:n]); werr != nil {
+						break
+					}
+					remaining -= n
+				}
+			}
+			_ = f.Truncate(0)
+			_ = f.Sync()
+			_ = f.Close()
+		}
+	}
+	return os.Remove(path)
 }

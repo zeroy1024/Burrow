@@ -281,7 +281,7 @@ func (a *app) applicationSecuritySettings(c *ui.Context) {
 			uikit.Button(
 				c,
 				locales.MessageChangePassword2(),
-				uikit.ButtonProps{Disabled: a.credentials.busy || a.catalogSaving},
+				uikit.ButtonProps{Disabled: a.credentials.busy || a.catalogSaving || a.security.changing},
 			).OnClick(func() { a.security.dialog = &protectionDraft{kind: "change"} })
 		}})
 	}
@@ -481,7 +481,7 @@ func (a *app) changeApplicationProtection(d *protectionDraft) {
 		if err == nil {
 			// Retire the previous wrapping key only after the new generation
 			// committed. Cleanup failure cannot undo the durable transition.
-			if cleanupErr := obsolete.Run(mygo.Shell.TrashItem); cleanupErr != nil {
+			if cleanupErr := obsolete.Run(removeSecretFile); cleanupErr != nil {
 				return &protectionCleanupError{cause: cleanupErr}
 			}
 		}

@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/shellcmd"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/store"
 )
@@ -140,24 +142,103 @@ type Service struct {
 	Backend Backend
 	// Observe receives every Activity on the calling goroutine; set it before
 	// the service starts. Nil observes nothing.
-	Observe    func(Activity)
-	ctx        context.Context
-	version    string
-	notify     func()
+	Observe     func(Activity)
+	ctx         context.Context
+	version     string
+	notify      func()
+	mu          sync.Mutex
+	lifecycle   sync.Mutex
+	config      Config
+	server      *http.Server
+	started     time.Time
+	lastErr     error
+	active      map[string]activeOperation
+	fault       atomic.Bool
+	accepting   atomic.Bool
+	slots       chan struct{}
+	authInit    sync.Once
+	authSlots   chan struct{}
+	authLimit   *authRateLimiter
+	policyMu    sync.Mutex
+	policyCache map[string]compiledPolicyEntry
+	serveWG     sync.WaitGroup
+	requests    sync.WaitGroup
+	operations  sync.WaitGroup
+	closing     bool
+}
+
+type compiledPolicyEntry struct {
+	version int
+	rules   []compiledCommandRule
+}
+
+type compiledCommandRule struct {
+	mode       string
+	pattern    string
+	ignoreCase bool
+	cmdReady   bool
+	cmdRule    shellcmd.Rule
+	re         *regexp.Regexp
+}
+
+type authRateLimiter struct {
 	mu         sync.Mutex
-	lifecycle  sync.Mutex
-	config     Config
-	server     *http.Server
-	started    time.Time
-	lastErr    error
-	active     map[string]activeOperation
-	fault      atomic.Bool
-	accepting  atomic.Bool
-	slots      chan struct{}
-	serveWG    sync.WaitGroup
-	requests   sync.WaitGroup
-	operations sync.WaitGroup
-	closing    bool
+	tokens     float64
+	burst      float64
+	ratePerSec float64
+	last       time.Time
+}
+
+func newAuthRateLimiter(burst int, ratePerSec float64) *authRateLimiter {
+	return &authRateLimiter{
+		tokens:     float64(burst),
+		burst:      float64(burst),
+		ratePerSec: ratePerSec,
+		last:       time.Now(),
+	}
+}
+
+func (l *authRateLimiter) refillLocked(now time.Time) {
+	if now.After(l.last) {
+		l.tokens = min(l.burst, l.tokens+now.Sub(l.last).Seconds()*l.ratePerSec)
+		l.last = now
+	}
+}
+
+func (l *authRateLimiter) limited() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.refillLocked(time.Now())
+	return l.tokens < 1
+}
+
+func (l *authRateLimiter) penalize() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.refillLocked(time.Now())
+	l.tokens = max(0, l.tokens-1)
+}
+
+func (s *Service) initAuthGuard() {
+	s.authInit.Do(func() {
+		s.authSlots = make(chan struct{}, 16)
+		s.authLimit = newAuthRateLimiter(20, 10)
+	})
+}
+
+func (s *Service) acquireAuthSlot() (func(), bool) {
+	s.initAuthGuard()
+	select {
+	case s.authSlots <- struct{}{}:
+		return func() { <-s.authSlots }, true
+	default:
+		return nil, false
+	}
+}
+
+func (s *Service) authLimiter() *authRateLimiter {
+	s.initAuthGuard()
+	return s.authLimit
 }
 
 type Failure struct {
@@ -210,7 +291,9 @@ func New(
 ) (*Service, error) {
 	s := &Service{Store: db, Backend: backend, ctx: ctx, version: version, notify: changed,
 		config: Config{Host: "127.0.0.1", Port: 7801, RetentionDays: 30},
-		active: make(map[string]activeOperation), slots: make(chan struct{}, 8)}
+		active: make(map[string]activeOperation), slots: make(chan struct{}, 8),
+		policyCache: make(map[string]compiledPolicyEntry)}
+	s.initAuthGuard()
 	var data []byte
 	found, err := db.ReadSetting(ctx, "mcp", &data)
 	if err != nil {

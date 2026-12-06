@@ -42,8 +42,9 @@ type Call struct {
 	names []string
 	// Text is the simple command as written in its script; Via lists the
 	// launchers it ran through, outermost first.
-	Text string
-	Via  []string
+	Text   string
+	script string
+	Via    []string
 }
 
 // Uncertain is text whose invocations could not be determined.
@@ -119,7 +120,9 @@ func (a *analyzer) script(src string, via []string, depth int) {
 		return true
 	})
 	feeds := map[*syntax.Stmt][]input{}
+	piped := map[*syntax.Stmt]bool{}
 	for _, p := range pipes {
+		piped[p.to] = true
 		feeds[p.to] = append(feeds[p.to], a.output(src, p.from)...)
 	}
 	for _, stmt := range stmts {
@@ -128,7 +131,8 @@ func (a *analyzer) script(src string, via []string, depth int) {
 			continue
 		}
 		stdin := append(redirectInput(src, stmt), feeds[stmt]...)
-		a.invoke(words(src, call.Args), frame{text: span(src, call), script: src, stdin: stdin, via: via, depth: depth})
+		hasStdin := piped[stmt] || hasInputRedirect(stmt) || len(stdin) > 0
+		a.invoke(words(src, call.Args), frame{text: span(src, call), script: src, stdin: stdin, hasStdin: hasStdin, via: via, depth: depth})
 	}
 }
 
@@ -137,6 +141,7 @@ func (a *analyzer) script(src string, via []string, depth int) {
 type frame struct {
 	text, script string
 	stdin        []input
+	hasStdin     bool
 	via          []string
 	depth        int
 }
@@ -160,7 +165,7 @@ func (a *analyzer) invoke(args []Arg, f frame) {
 		return
 	}
 	names := programNames(program)
-	a.out.Calls = append(a.out.Calls, Call{Args: args, names: names, Text: f.text, Via: slices.Clone(f.via)})
+	a.out.Calls = append(a.out.Calls, Call{Args: args, names: names, Text: f.text, script: f.script, Via: slices.Clone(f.via)})
 	a.launch(names[0], args, f)
 }
 
@@ -177,6 +182,12 @@ func (a *analyzer) nested(arg Arg, reason string, f frame) {
 
 func (a *analyzer) stdinScripts(f frame) {
 	f = f.through(locales.MessageStandardInput())
+	if len(f.stdin) == 0 {
+		if f.hasStdin {
+			a.uncertain(f.script, locales.MessageStandardInputContainsDynamicContent(), f.via)
+		}
+		return
+	}
 	for _, in := range f.stdin {
 		if in.parse {
 			a.script(in.text, f.via, f.depth+1)
@@ -186,9 +197,32 @@ func (a *analyzer) stdinScripts(f frame) {
 	}
 }
 
+func hasInputRedirect(stmt *syntax.Stmt) bool {
+	for _, r := range stmt.Redirs {
+		if (r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut) && (r.N == nil || r.N.Value == "0") {
+			return true
+		}
+	}
+	return false
+}
+
 // output returns what a pipeline producer writes when it is fixed text:
 // echo/printf arguments, or the here-document cat copies.
 func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
+	if stmt == nil {
+		return nil
+	}
+	if bin, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && (bin.Op == syntax.Pipe || bin.Op == syntax.PipeAll) {
+		if bin.Y != nil {
+			if call, ok := bin.Y.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+				args := words(src, call.Args)
+				if !args[0].Dynamic && programNames(args[0])[0] == "cat" && len(args) == 1 {
+					return append(redirectInput(src, bin.Y), a.output(src, bin.X)...)
+				}
+			}
+		}
+		return nil
+	}
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
 		return nil
