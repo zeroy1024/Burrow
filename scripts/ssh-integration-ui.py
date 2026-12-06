@@ -465,9 +465,12 @@ func legacyCredentialStore() mygo.SecretsModule {return mygo.Secrets.Service("de
     mapping[str(original)] = str(replacement)
     original = repo / "internal/desktop/ssh_terminal.go"
     replacement = overlay_dir / "ssh_terminal.go"
-    replacement.write_text(replace_once(original.read_text(),
+    content = replace_once(original.read_text(),
         'Label(session.endpoint.name + locales.MessageSshTerminal())',
-        'Label(fmt.Sprintf("%s%s #%d", session.endpoint.name, locales.MessageSshTerminal(), session.id))'))
+        'Label(fmt.Sprintf("%s%s #%d", session.endpoint.name, locales.MessageSshTerminal(), session.id))')
+    if '"fmt"' not in content:
+        content = replace_once(content, "import (", 'import (\n "fmt"')
+    replacement.write_text(content)
     mapping[str(original)] = str(replacement)
     original = repo / "internal/desktop/app_actions.go"
     content = replace_once(original.read_text(), "menu := mygo.NewMenu([]*mygo.MenuItem{",
