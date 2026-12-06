@@ -309,7 +309,9 @@ func (a *app) splitSession(session *remoteSession, stacked bool) {
 		a.focusSession(tab, session)
 	}
 	a.startPaneRelayout(tab, child)
-	startPaneReveal(child)
+	if !tab.relayout.pending {
+		startPaneReveal(child)
+	}
 	a.markPaneLayout(tab, theme.Current().C.PaneReveal.Duration)
 	a.setPaneZoom(tab, false)
 	a.startSSHSession(child, false)

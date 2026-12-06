@@ -29,9 +29,20 @@ func (a *app) beginWorkspaceFrame(c *ui.Context) {
 	if d := a.drag; d != nil {
 		pressed := d.pressed
 		d.pressed = false
+		returnTimeout := 2 * t.C.ReorderMotion.Cancel.Duration
+		landingTimeout := 2 * t.C.ReorderMotion.PaneDrop.Duration
+		if d.kind == dragHost {
+			returnTimeout = t.C.ReorderMotion.Cancel.Duration
+			landingTimeout = t.C.ReorderMotion.PaneDrop.Duration
+		}
 		if d.phase == dragLanded {
 			a.drag = nil
-		} else if d.phase == dragReturning && !pressed && c.Now().Sub(d.returnStarted) >= t.C.ReorderMotion.Cancel.Duration {
+		} else if d.phase == dragReturning && !pressed && !d.returnStarted.IsZero() && c.Now().Sub(d.returnStarted) >= returnTimeout {
+			if d.kind == dragPane && d.session != nil && !a.reduceMotion(c) {
+				d.session.splitFadeStarted = c.Now()
+			}
+			a.drag = nil
+		} else if d.phase == dragPaneLanding && (d.landingTab != a.currentTab() || !d.returnStarted.IsZero() && c.Now().Sub(d.returnStarted) >= landingTimeout) {
 			a.drag = nil
 		} else if d.kind == dragTab && d.phase == dragActive {
 			bar := a.tabScroll.Bounds(c)

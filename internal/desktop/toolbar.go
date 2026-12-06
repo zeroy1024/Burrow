@@ -99,11 +99,15 @@ func (a *app) tabButton(c *ui.Context, list ui.Element, index int, tab *workspac
 		title = fmt.Sprintf(locales.AgentSessionTab(), h.name)
 		hint = fmt.Sprintf(locales.AgentSessionOperatedBy(), agent.keyName) + " · " + hint
 	}
+	dragLabel := locales.MessageDragTab() + h.name
+	if tab.Root.Count() > 1 {
+		dragLabel = ""
+	}
 	props := uikit.SessionTabProps{
 		Key: tab.id, Title: title, Hint: hint, Selected: a.tabs.Active == index,
 		State: connectionIndicatorState(session.state), Handle: &tab.frame,
 		ReduceMotion: a.reduceMotion(c), PositionAnimation: a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.C.ReorderMotion.TabDisplace)}),
-		Extra: tab.Root.Count() - 1, CloseLabel: locales.MessageCloseTab2() + h.name, DragLabel: locales.MessageDragTab() + h.name, CloseIcon: closeIcon,
+		Extra: tab.Root.Count() - 1, CloseLabel: locales.MessageCloseTab2() + h.name, DragLabel: dragLabel, CloseIcon: closeIcon,
 	}
 	button := uikit.SessionTab(c, props)
 	input := uikit.SessionTabInput(c, list, button, index, len(a.tabs.Items))
@@ -165,7 +169,7 @@ func (a *app) tabButton(c *ui.Context, list ui.Element, index int, tab *workspac
 			parts.Close,
 		)
 	})
-	if d := a.drag; d != nil && d.kind == dragTab && d.originTab == tab && d.phase != dragLanded {
+	if d := a.drag; d != nil && d.kind == dragTab && d.originTab == tab && (d.phase == dragActive || d.phase == dragReturning) {
 		button.Opacity(0)
 	}
 	if d := a.drag; d != nil && d.phase == dragTabLanding && d.landingTab == tab {

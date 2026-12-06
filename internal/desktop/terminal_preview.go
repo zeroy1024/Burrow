@@ -170,7 +170,7 @@ func (a *app) captureTerminalTabPress(ev ui.InputEvent) {
 	r := s.tabHandle
 	session := s.tabSource
 	tab := a.currentTab()
-	if tab == nil || tab.Focused != session || x < r.X || y < r.Y || x >= r.X+r.W || y >= r.Y+r.H {
+	if tab == nil || tab.Root.Count() > 1 || tab.Focused != session || x < r.X || y < r.Y || x >= r.X+r.W || y >= r.Y+r.H {
 		session = nil
 	}
 	a.captureTerminalPress(session, true)

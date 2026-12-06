@@ -37,6 +37,7 @@ const (
 	dragReturning
 	dragLanded
 	dragTabLanding
+	dragPaneLanding
 )
 
 type paneDragState struct {
@@ -84,8 +85,10 @@ func (a *app) paneDragHandle(c *ui.Context, source ui.Element, transfer paneTran
 		return
 	}
 	t := theme.Current()
-	// An agent's record keeps to its own tab.
-	if transfer.session.closing || transfer.session.agent != nil {
+	// An agent's record keeps to its own tab, and a grouped multi-pane tab is
+	// not dragged from the tab strip (drag individual panes by their headers).
+	if transfer.session.closing || transfer.session.agent != nil ||
+		transfer.fromTab && transfer.tab.Root.Count() > 1 {
 		return
 	}
 	if d := a.drag; d != nil && d.phase == dragActive && transfer.fromTab &&
@@ -138,16 +141,16 @@ func (a *app) paneDragHandle(c *ui.Context, source ui.Element, transfer paneTran
 	}
 	d := &paneDragState{
 		kind: kind, session: transfer.session, originTab: transfer.tab, origin: r,
-		grab: ui.Point{X: a.pointer.X - r.X, Y: a.pointer.Y - r.Y}, order: []*workspaceTab{}, morphSeed: kind == dragPane,
-	}
-	if kind == dragPane {
-		d.viewport = terminalDragViewportFor(transfer.tab, transfer.session)
+		grab: ui.Point{X: a.pointer.X - r.X, Y: a.pointer.Y - r.Y}, order: []*workspaceTab{},
+		morphSeed: kind == dragPane || kind == dragTab,
+		viewport:  terminalDragViewportFor(transfer.tab, transfer.session),
 	}
 	if transfer.fromTab {
 		d.order = slices.Clone(a.tabs.Items)
 		bar := a.tabScroll.Bounds(c)
 		d.grab = ui.Point{X: a.tabPress.X + bar.X - r.X, Y: a.tabPress.Y + bar.Y - r.Y}
 		d.detached = a.pointer.Y > bar.Y+bar.H+t.C.Desktop.TabDetachDistance
+		d.tabRect = r
 	}
 	a.drag = d
 	a.terminalCapture.pressed = false
@@ -306,7 +309,7 @@ func (a *app) tabSlot(c *ui.Context, tab *workspaceTab) ui.Rect {
 
 func (a *app) lifted(session *remoteSession) bool {
 	d := a.drag
-	return d != nil && d.phase == dragActive && d.session == session &&
+	return d != nil && (d.phase == dragActive || d.phase == dragReturning) && d.session == session &&
 		d.kind != dragHost && (d.kind == dragPane || d.detached)
 }
 
@@ -333,7 +336,9 @@ func (a *app) finishWorkspaceDrag(c *ui.Context) {
 	}
 	if d.kind == dragTab {
 		a.tabs.RestoreOrder(d.order)
+		d.detached = false
 	}
+	d.overTabs = false
 	d.phase, d.returnStarted, d.returnRect = dragReturning, c.Now(), d.origin
 	switch d.kind {
 	case dragTab:
@@ -349,44 +354,49 @@ func (a *app) dragPreview(c *ui.Context) {
 	if d == nil || d.phase == dragLanded {
 		return
 	}
-	if d.kind == dragPane {
+	if d.kind == dragPane || d.kind == dragTab {
 		a.paneTabDragPreview(c, d)
 		return
 	}
 	t := theme.Current()
 	p := t.C.DragGhost
-	tabPreview := d.kind == dragTab && !d.detached
 	r := ui.Rect{W: p.Width, H: p.Height}
 	grab := ui.Point{X: min(d.grab.X, r.W/2), Y: t.C.Desktop.DragGrabY}
-	radius := p.Radius
-	if tabPreview {
-		r, grab, radius = d.origin, d.grab, t.C.Tab.Radius
-	}
 	r.X, r.Y = a.pointer.X-grab.X, a.pointer.Y-grab.Y
 	animation := ui.Animation{Duration: t.C.Desktop.InstantDuration}
 	visible := float32(1)
+	fadeDuration := t.C.ReorderMotion.Cancel.Duration
+	if (d.phase == dragReturning || d.phase == dragPaneLanding) && d.returnStarted.IsZero() {
+		d.returnStarted = c.Now()
+	}
 	if d.phase == dragReturning {
 		r.X, r.Y = d.returnRect.X, d.returnRect.Y
 		animation = a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.C.ReorderMotion.Cancel)})
 		visible = 0
+	} else if d.phase == dragPaneLanding {
+		r = paneGhostLandingRect(d.returnRect, p.Width, p.Height, t.Space.N8)
+		animation = a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.C.ReorderMotion.PaneDrop)})
+		visible = 0
+		fadeDuration = t.C.ReorderMotion.PaneDrop.Duration
 	}
 	// Return the compact preview to its source without stretching it into a pane.
-	ghost := uikit.DragGhost(c, uikit.DragGhostProps{Key: d, Rect: r, Radius: radius, Animation: animation})
-	uikit.StyleDragGhost(ghost, visible, t.C.ReorderMotion.Cancel.Duration)
+	ghost := uikit.DragGhost(c, uikit.DragGhostProps{Key: d, Rect: r, Radius: p.Radius, Animation: animation})
+	uikit.StyleDragGhost(ghost, visible, fadeDuration)
 	ghost.Children(func() {
-		if tabPreview {
-			uikit.DragTabGhost(c, radius).Children(func() {
-				if d.originTab.Root.Count() > 1 {
-					uikit.Icon(c, uikit.IconGrid, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneSecondary}).PassThrough()
-				} else {
-					uikit.ConnectionDot(c, connectionIndicatorState(d.session.state), t.C.Tab.DotSize)
-				}
-				uikit.DragTabTitle(c, d.session.endpoint.name)
-			})
-			return
-		}
 		a.paneDragPreview(c, d.session)
 	})
+}
+
+func paneGhostLandingRect(slot ui.Rect, width, height, topInset float32) ui.Rect {
+	if slot.W <= 0 || slot.H <= 0 {
+		return ui.Rect{X: slot.X, Y: slot.Y, W: width, H: height}
+	}
+	return ui.Rect{
+		X: slot.X + max(0, (slot.W-width)/2),
+		Y: slot.Y + min(topInset, max(0, (slot.H-height)/2)),
+		W: width,
+		H: height,
+	}
 }
 
 func (a *app) paneTabProps(c *ui.Context, session *remoteSession) uikit.SessionTabProps {
@@ -400,8 +410,9 @@ func (a *app) paneTabProps(c *ui.Context, session *remoteSession) uikit.SessionT
 func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 	t := theme.Current()
 	p := t.C.DragGhost
-	targetKnown := false
+	targetKnown := true
 	if d.phase == dragTabLanding {
+		targetKnown = false
 		if slices.Index(a.tabs.Items, d.landingTab) < 0 {
 			a.drag = nil
 			return
@@ -412,35 +423,81 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 			d.tabRect, targetKnown = rect, true
 		}
 	}
+	if (d.phase == dragReturning || d.phase == dragPaneLanding) && d.returnStarted.IsZero() {
+		d.returnStarted = c.Now()
+	}
 	pane := ui.Rect{W: p.Width, H: p.Height}
 	switch d.phase {
 	case dragActive:
 		pane.X, pane.Y = a.pointer.X-min(d.grab.X, p.Width/2), a.pointer.Y-t.C.Desktop.DragGrabY
 		d.paneRect = pane
 	case dragReturning:
-		pane.X, pane.Y = d.returnRect.X, d.returnRect.Y
+		if d.kind == dragPane {
+			pane = paneGhostLandingRect(d.returnRect, p.Width, p.Height, t.Space.N8)
+		} else {
+			pane = d.paneRect
+		}
+	case dragPaneLanding:
+		pane = paneGhostLandingRect(d.returnRect, p.Width, p.Height, t.Space.N8)
 	case dragTabLanding:
 		pane = d.paneRect
 	}
-	tabTarget := d.overTabs || d.phase == dragTabLanding
+	var tabTarget bool
+	switch {
+	case d.phase == dragTabLanding:
+		tabTarget = true
+	case d.phase == dragPaneLanding:
+		tabTarget = false
+	case d.phase == dragReturning:
+		tabTarget = d.kind == dragTab
+	case d.kind == dragTab:
+		tabTarget = !d.detached
+	default:
+		tabTarget = d.overTabs
+	}
+	tabProps := a.paneTabProps(c, d.session)
+	if d.kind == dragTab && d.originTab != nil && d.originTab.Root != nil && d.originTab.Root.Count() > 1 {
+		tabProps.Extra = d.originTab.Root.Count() - 1
+	}
 	tab := d.tabRect
-	if d.phase == dragActive {
-		width := uikit.SessionTabWidth(a.paneTabProps(c, d.session))
-		// Hovering changes only the shape held at the pointer. Insertion and
-		// neighbour movement begin on release, as for a tab dragged into Shell.
-		tab = ui.Rect{X: a.pointer.X - min(d.grab.X, width/2),
-			Y: a.pointer.Y - min(d.grab.Y, t.C.Tab.Height/2), W: width, H: t.C.Tab.Height}
+	switch d.phase {
+	case dragActive:
+		if d.kind == dragTab {
+			tab = ui.Rect{X: a.pointer.X - d.grab.X, Y: a.pointer.Y - d.grab.Y, W: d.origin.W, H: d.origin.H}
+			d.tabRect = tab
+		} else {
+			width := uikit.SessionTabWidth(tabProps)
+			// Hovering changes only the shape held at the pointer. Insertion and
+			// neighbour movement begin on release, as for a tab dragged into Shell.
+			tab = ui.Rect{X: a.pointer.X - min(d.grab.X, width/2),
+				Y: a.pointer.Y - min(d.grab.Y, t.C.Tab.Height/2), W: width, H: t.C.Tab.Height}
+		}
+	case dragReturning:
+		if d.kind == dragTab {
+			tab = d.returnRect
+		}
 	}
 	seed := d.morphSeed
 	if seed {
 		// A fast native drop can arrive before the first drag preview frame.
-		// Seed its real pane view once so it still morphs instead of popping in.
-		tabTarget, d.morphSeed = false, false
+		// Seed the initial shape once so it still morphs instead of popping in.
+		if d.kind == dragPane {
+			tabTarget = false
+		} else {
+			tabTarget = !d.detached
+		}
+		d.morphSeed = false
 		c.AnimationFrame()
 	}
+	startRect := d.paneRect
+	if d.kind == dragTab && d.phase == dragReturning {
+		startRect = d.tabRect
+	}
 	ghost := uikit.DragMorphGhost(c, uikit.DragMorphGhostProps{
-		Key: d, PaneRect: pane, TabRect: tab, Tab: tabTarget,
-		Settling: d.phase != dragActive, Motion: uikit.MotionOverride(a.reduceMotion(c)),
+		Key: d, PaneRect: pane, TabRect: tab, StartRect: startRect, Tab: tabTarget,
+		Settling: d.phase != dragActive,
+		Drop:     d.phase == dragTabLanding || d.phase == dragPaneLanding,
+		Motion:   uikit.MotionOverride(a.reduceMotion(c)),
 	}, func() {
 		colors := a.terminalPreviewColors(c, d.session)
 		background := colors.ChromeBackground
@@ -454,17 +511,32 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 			})
 			width := p.Width - p.PaddingLeft - p.PaddingRight
 			height := p.Height - 2*p.PaddingY - p.HeaderHeight - t.Space.N8
-			a.terminalDragContents(c, d.session, d.viewport, width, height, colors)
+			if d.viewport.Width > 0 && d.viewport.BodyHeight > 0 {
+				a.terminalDragContents(c, d.session, d.viewport, width, height, colors)
+			} else {
+				uikit.DragSkeleton(c, surface)
+			}
 		})
 	}, func() {
-		uikit.SessionTabPreview(c, a.paneTabProps(c, d.session)).FillWidth()
+		uikit.SessionTabPreview(c, tabProps).FillWidth()
 	})
 	visible := float32(1)
-	if d.phase == dragReturning {
+	fadeDuration := t.C.ReorderMotion.Cancel.Duration
+	switch d.phase {
+	case dragReturning:
+		// Keep a tab solid while flying back to its slot (the real tab stays hidden until settled).
+		if d.kind == dragPane {
+			visible = 0
+		}
+	case dragPaneLanding:
 		visible = 0
+		fadeDuration = t.C.ReorderMotion.PaneDrop.Duration
 	}
-	uikit.StyleDragGhost(ghost, visible, t.C.ReorderMotion.Cancel.Duration)
-	if d.phase == dragTabLanding && !seed && targetKnown && uikit.DragMorphSettled(ghost) {
+	uikit.StyleDragGhost(ghost, visible, fadeDuration)
+	if d.phase != dragActive && !seed && targetKnown && uikit.DragMorphSettled(ghost) {
+		if d.phase == dragReturning && d.kind == dragPane && !a.reduceMotion(c) {
+			d.session.splitFadeStarted = c.Now()
+		}
 		d.phase = dragLanded
 		c.AnimationFrame()
 	}
@@ -513,12 +585,11 @@ func (a *app) paneDrop(c *ui.Context, pane ui.Element, target *remoteSession, ca
 		pane.Cursor(ui.CursorNotAllowed)
 		return
 	}
-	pane.Cursor(ui.CursorDefault)
-	if catalogOver {
-		pane.Cursor(ui.CursorGrabbing)
-	}
+	pane.Cursor(ui.CursorGrabbing)
 	if over {
-		r := plan.target
+		// Anchor the drop indicator to the currently visible target card so it
+		// never bleeds over neighbouring panes that have not retracted yet.
+		r := target.layoutRect
 		inset := t.C.Desktop.PreviewInset
 		r.X, r.Y, r.W, r.H = r.X+inset, r.Y+inset, r.W-2*inset, r.H-2*inset
 		switch plan.zone {
@@ -536,8 +607,9 @@ func (a *app) paneDrop(c *ui.Context, pane ui.Element, target *remoteSession, ca
 		a.dockPreview = &r
 	}
 	if dropped {
+		workArea := a.workArea.Bounds(c)
 		a.pendingDock = func() {
-			a.dockSession(tab, target, payload, plan)
+			a.dockSession(tab, target, payload, plan, workArea)
 			if catalogDropped {
 				a.page().catalogDrag.externalDrop = true
 			}
@@ -605,7 +677,7 @@ func (a *app) planPaneDrop(c *ui.Context, target *remoteSession, value any, zone
 		if source.session == target || source.session.closing {
 			return plan, false
 		}
-		if source.fromTab && a.drag != nil && !a.drag.detached {
+		if source.fromTab && (source.tab.Root != nil && source.tab.Root.Count() > 1 || a.drag != nil && !a.drag.detached) {
 			return plan, false
 		}
 		if source.tab == tab {
@@ -637,14 +709,52 @@ func (a *app) planPaneDrop(c *ui.Context, target *remoteSession, value any, zone
 		// Only an existing Shell pane may fall back to swapping positions.
 		return paneDropPlan{zone: dropCenter, target: target.layoutRect}, paneDropCanSwap(value)
 	}
+	if local != nil && sameLocalDropLayout(plan.remaining, target, local, zone, a.workArea.Bounds(c)) {
+		return plan, false
+	}
 	return plan, local != nil || tab.Root.Count() < maxTerminalPanes
 }
 
-func (a *app) dockSession(tab *workspaceTab, target *remoteSession, value any, plan paneDropPlan) {
+func sameLocalDropLayout(remaining *terminalLayout, target, local *remoteSession, zone dropZone, area ui.Rect) bool {
+	if remaining == nil || local.layoutRect.W <= 0 || target.layoutRect.W <= 0 {
+		return false
+	}
+	minimum := minimumLayoutSize(remaining)
+	canvas := ui.Rect{W: max(area.W, minimum.X), H: max(area.H, minimum.Y)}
+	simulated := copyLayoutAt(remaining, canvas)
+	node := simulated.Find(target)
+	if node == nil {
+		return false
+	}
+	node.Insert(local, zone)
+	panes, splits := []panePlacement{}, []splitPlacement{}
+	minAfter := minimumLayoutSize(simulated)
+	placeLayout(simulated, ui.Rect{W: max(area.W, minAfter.X), H: max(area.H, minAfter.Y)}, &panes, &splits)
+	closeRect := func(a, b ui.Rect) bool {
+		diff := func(x, y float32) float32 {
+			if x > y {
+				return x - y
+			}
+			return y - x
+		}
+		return diff(a.X, b.X) < 1 && diff(a.Y, b.Y) < 1 && diff(a.W, b.W) < 1 && diff(a.H, b.H) < 1
+	}
+	var gotLocal, gotTarget ui.Rect
+	for _, pane := range panes {
+		if pane.session == local {
+			gotLocal = pane.rect
+		} else if pane.session == target {
+			gotTarget = pane.rect
+		}
+	}
+	return closeRect(gotLocal, local.layoutRect) && closeRect(gotTarget, target.layoutRect)
+}
+
+func (a *app) dockSession(tab *workspaceTab, target *remoteSession, value any, plan paneDropPlan, workArea ...ui.Rect) {
 	t := theme.Current()
 	zone := plan.zone
 	var session *remoteSession
-	var localReorder bool
+	var localSwap bool
 	switch source := value.(type) {
 	case hostDrag:
 		session = a.newDisconnectedSession(source.id, a.hosts[source.id], false, nil)
@@ -654,12 +764,12 @@ func (a *app) dockSession(tab *workspaceTab, target *remoteSession, value any, p
 		session = source.session
 		if zone == dropCenter && !source.fromTab {
 			source.tab.Root.Find(session).Session, tab.Root.Find(target).Session = target, session
+			localSwap = source.tab == tab
 			if source.tab != tab && source.tab.Focused == session {
 				source.tab.Focused = target
 			}
 		} else {
 			if source.tab == tab {
-				localReorder = !source.fromTab
 				tab.Root = plan.remaining
 			} else {
 				source.tab.Root = source.tab.Root.Remove(session)
@@ -674,17 +784,44 @@ func (a *app) dockSession(tab *workspaceTab, target *remoteSession, value any, p
 			tab.Root.Find(target).Insert(session, zone)
 		}
 	}
-	if localReorder {
+	if localSwap || (tab.Focused != target && tab.Focused == session) || tab.Root.Count() > 1 {
+		// Keep the retracting or swapped target visible with focus during the
+		// relayout, then finishPaneRelayout transfers focus to the landed session.
 		a.focusSession(tab, target)
-		a.startPaneRelayout(tab, session)
-	} else {
-		a.focusSession(tab, session)
 	}
 	a.setPaneZoom(tab, false)
+	a.startPaneRelayout(tab, session)
 	a.markPaneLayout(tab, t.C.ReorderMotion.PaneDrop.Duration)
-	startPaneReveal(session)
+	if !tab.relayout.pending {
+		a.focusSession(tab, session)
+		startPaneReveal(session)
+	}
 	if a.drag != nil {
-		a.drag.session, a.drag.phase = session, dragLanded
+		a.drag.session = session
+		a.drag.overTabs = false
+		a.drag.landingTab = tab
+		a.drag.returnStarted = time.Time{}
+		var area ui.Rect
+		if len(workArea) > 0 {
+			area = workArea[0]
+		}
+		if area.W > 0 && area.H > 0 {
+			minimum := minimumLayoutSize(tab.Root)
+			canvas := ui.Rect{W: max(area.W, minimum.X), H: max(area.H, minimum.Y)}
+			panes, splits := []panePlacement{}, []splitPlacement{}
+			placeLayout(tab.Root, canvas, &panes, &splits)
+			for _, pane := range panes {
+				if pane.session == session {
+					landed := pane.rect
+					landed.X += area.X
+					landed.Y += area.Y
+					a.drag.returnRect = landed
+					a.drag.phase = dragPaneLanding
+					return
+				}
+			}
+		}
+		a.drag.phase = dragLanded
 	}
 }
 

@@ -131,6 +131,8 @@ type app struct {
 	dragSeen           bool
 	pendingDock        func()
 	dockPreview        *ui.Rect
+	dockPreviewHeld    ui.Rect
+	dockPreviewLost    time.Time
 	resizing           *terminalLayout
 	catalogConfig      catalogConfigState
 	catalogError       error

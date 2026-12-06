@@ -27,17 +27,23 @@ func DragGhost(c *ui.Context, props DragGhostProps) ui.Element {
 type DragMorphGhostProps struct {
 	Key               any
 	PaneRect, TabRect ui.Rect
-	Tab, Settling     bool
-	Motion            MotionMode
+	// StartRect seeds the first settling frame when a ghost mounts already settling.
+	StartRect     ui.Rect
+	Tab, Settling bool
+	// Drop uses the drop spring for landing; false uses the cancel/return spring.
+	Drop   bool
+	Motion MotionMode
 }
 
 const (
-	dragMorphShape = "drag-morph-shape"
-	dragMorphX     = "drag-morph-x"
-	dragMorphY     = "drag-morph-y"
-	dragMorphW     = "drag-morph-width"
-	dragMorphH     = "drag-morph-height"
-	dragMorphAlpha = "drag-morph-tab"
+	dragMorphShape   = "drag-morph-shape"
+	dragMorphX       = "drag-morph-x"
+	dragMorphY       = "drag-morph-y"
+	dragMorphW       = "drag-morph-width"
+	dragMorphH       = "drag-morph-height"
+	dragMorphAlpha   = "drag-morph-tab"
+	dragMorphLift    = "drag-morph-lift"
+	dragMorphVisible = "visible"
 )
 
 // DragMorphGhost keeps pointer movement direct while the same content changes shape.
@@ -49,9 +55,22 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 		target = 1
 	}
 	reduced := MotionReduced(c, props.Motion)
-	mix := ghost.AnimateTo(dragMorphShape, target, Anim(c, t.C.DragLift.LiftDuration, props.Motion))
-	if reduced {
+	// Seed the first frame of a fresh ghost at its initial shape so it lifts
+	// cleanly instead of cross-morphing from the opposite shape.
+	seeded := ui.Local(ghost, "drag-morph-seeded", func() bool { return false })
+	var mix float32
+	if !*seeded || reduced {
+		if !*seeded && props.Settling && props.StartRect.W > 0 && props.StartRect.H > 0 && !reduced {
+			ghost.Jump(dragMorphX, props.StartRect.X)
+			ghost.Jump(dragMorphY, props.StartRect.Y)
+			ghost.Jump(dragMorphW, props.StartRect.W)
+			ghost.Jump(dragMorphH, props.StartRect.H)
+		}
+		*seeded = true
 		mix = ghost.Jump(dragMorphShape, target)
+		ghost.Jump(dragMorphAlpha, target)
+	} else {
+		mix = ghost.AnimateTo(dragMorphShape, target, Anim(c, t.C.DragLift.LiftDuration, props.Motion))
 	}
 	lerp := func(from, to float32) float32 { return from + (to-from)*mix }
 	rect := ui.Rect{
@@ -61,7 +80,7 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 		H: lerp(props.PaneRect.H, props.TabRect.H),
 	}
 	animation := ui.Animation{Spring: Spring(t.C.ReorderMotion.Cancel)}
-	if props.Tab {
+	if props.Drop || props.Tab {
 		animation = ui.Animation{Spring: Spring(t.C.ReorderMotion.PaneDrop)}
 	}
 	geometry := func(key string, value float32) float32 {
@@ -73,6 +92,20 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 	ghost.Left(geometry(dragMorphX, rect.X)).Top(geometry(dragMorphY, rect.Y)).
 		Size(geometry(dragMorphW, rect.W), geometry(dragMorphH, rect.H)).
 		Radius(lerp(t.C.DragGhost.Radius, t.C.Tab.Radius))
+	if !reduced {
+		liftTarget := float32(1)
+		if props.Settling {
+			liftTarget = 0
+		}
+		lifted := ui.Local(ghost, "drag-morph-lift-seeded", func() bool { return false })
+		if !*lifted {
+			*lifted = true
+			ghost.Jump(dragMorphLift, 0)
+		}
+		lift := ghost.AnimateTo(dragMorphLift, liftTarget, Anim(c, t.C.DragLift.LiftDuration, props.Motion))
+		scale := 1 + (t.C.DragLift.StandardScale-1)*lift
+		ghost.Scale(scale, scale)
+	}
 	visible := Visual(ghost, dragMorphAlpha, target, t.C.DragLift.LiftDuration)
 	return ghost.Children(func() {
 		ui.Box(c).Key("pane").Absolute().Left(0).Top(0).Size(props.PaneRect.W, props.PaneRect.H).
@@ -82,16 +115,16 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 	})
 }
 
-// DragMorphSettled waits for the shape, placement, and content crossfade.
+// DragMorphSettled waits for the shape, placement, opacity, and content crossfade.
 func DragMorphSettled(ghost ui.Element) bool {
 	shape := ghost.Settled(dragMorphShape)
 	position := ghost.Settled(dragMorphX) && ghost.Settled(dragMorphY)
 	size := ghost.Settled(dragMorphW) && ghost.Settled(dragMorphH)
-	return shape && position && size && ghost.Settled(dragMorphAlpha)
+	return shape && position && size && ghost.Settled(dragMorphAlpha) && ghost.Settled(dragMorphVisible)
 }
 
 func StyleDragGhost(ghost ui.Element, visible float32, duration time.Duration) {
-	ghost.Opacity(Visual(ghost, "visible", visible, duration))
+	ghost.Opacity(Visual(ghost, dragMorphVisible, visible, duration))
 	Shadow(ghost, theme.Current().C.DragGhost.Shadow)
 }
 
@@ -223,6 +256,63 @@ func DrawDropIndicator(p *ui.Painter, rect ui.Rect, props DropIndicatorProps) {
 	if props.BorderWidth > 0 {
 		p.Stroke(rect, props.Border, props.Radius, props.BorderWidth)
 	}
+}
+
+type DockPreviewProps struct {
+	Target  *ui.Rect
+	Visible bool
+	Motion  MotionMode
+}
+
+type dockPreviewState struct {
+	rect  ui.Rect
+	shown bool
+}
+
+// DockPreview smoothly glides and fades the split/swap drop target indicator.
+func DockPreview(c *ui.Context, props DockPreviewProps) ui.Element {
+	t := theme.Current()
+	box := ui.Box(c).Key("dock-preview").Absolute().PassThrough()
+	state := ui.Local(box, "dock-preview-state", func() dockPreviewState { return dockPreviewState{} })
+	active := props.Visible && props.Target != nil && props.Target.W > 0 && props.Target.H > 0
+	fresh := active && !state.shown
+	if active {
+		state.rect = *props.Target
+	}
+	reduced := MotionReduced(c, props.Motion)
+	anim := ui.Animation{Spring: Spring(t.C.ReorderMotion.PaneDisplace)}
+	move := func(key string, value float32) float32 {
+		if fresh || reduced {
+			return box.Jump(key, value)
+		}
+		return box.AnimateTo(key, value, anim)
+	}
+	targetAlpha := float32(0)
+	if active {
+		targetAlpha = 1
+	}
+	alpha := Visual(box, "dock-preview-alpha", targetAlpha, t.C.PaneFocus.Transition)
+	if alpha <= 0 {
+		state.shown = false
+		return box.Hidden(true)
+	}
+	state.shown = true
+	x := move("dock-x", state.rect.X)
+	y := move("dock-y", state.rect.Y)
+	w := move("dock-w", state.rect.W)
+	h := move("dock-h", state.rect.H)
+	bg := Color(t.C.DropIndicator.ZoneBg)
+	border := Color(t.C.DropIndicator.ZoneBorder)
+	bg.A = uint8(float32(bg.A) * alpha)
+	border.A = uint8(float32(border.A) * alpha)
+	return box.Left(x).Top(y).Size(max(1, w), max(1, h)).Draw(func(p *ui.Painter, r ui.Rect) {
+		DrawDropIndicator(p, r, DropIndicatorProps{
+			Background:  bg,
+			Border:      border,
+			Radius:      t.C.DropIndicator.ZoneRadius,
+			BorderWidth: t.C.DropIndicator.ZoneBorderWidth,
+		})
+	})
 }
 
 func DropHint(c *ui.Context, label string, bottom float32) ui.Element {

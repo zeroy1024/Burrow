@@ -126,20 +126,44 @@ func (a *app) terminals(c *ui.Context, size ui.Point) {
 						c,
 						surface,
 						placement.session,
-						false,
+						true,
 					)
 				})
 			}
 		}
-	})
-	if preview := a.dockPreview; preview != nil {
-		area.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
-			r := *preview
-			r.X, r.Y = r.X+bounds.X, r.Y+bounds.Y
-			uikit.DrawDropIndicator(p, r, uikit.DropIndicatorProps{Background: uikit.Color(t.C.DropIndicator.ZoneBg),
-				Border: uikit.Color(t.C.DropIndicator.ZoneBorder), Radius: t.C.DropIndicator.ZoneRadius, BorderWidth: t.C.DropIndicator.ZoneBorderWidth})
+		draggingInWorkspace := (a.drag != nil && a.drag.phase == dragActive && !a.drag.overTabs) || catalogActive
+		previewTarget := a.dockPreview
+		if previewTarget != nil {
+			a.dockPreviewHeld = *previewTarget
+			a.dockPreviewLost = time.Time{}
+		} else if draggingInWorkspace && a.dockPreviewHeld.W > 0 {
+			areaBounds := a.workArea.Bounds(c)
+			insideArea := a.pointer.X >= areaBounds.X && a.pointer.X < areaBounds.X+areaBounds.W &&
+				a.pointer.Y >= areaBounds.Y && a.pointer.Y < areaBounds.Y+areaBounds.H
+			if insideArea {
+				if a.dockPreviewLost.IsZero() {
+					a.dockPreviewLost = c.Now()
+				}
+				const gapHold = 80 * time.Millisecond
+				if remaining := gapHold - c.Now().Sub(a.dockPreviewLost); remaining > 0 {
+					held := a.dockPreviewHeld
+					previewTarget = &held
+					c.After(remaining)
+				} else {
+					a.dockPreviewHeld = ui.Rect{}
+				}
+			} else {
+				a.dockPreviewHeld, a.dockPreviewLost = ui.Rect{}, time.Time{}
+			}
+		} else {
+			a.dockPreviewHeld, a.dockPreviewLost = ui.Rect{}, time.Time{}
+		}
+		uikit.DockPreview(c, uikit.DockPreviewProps{
+			Target:  previewTarget,
+			Visible: previewTarget != nil,
+			Motion:  uikit.MotionOverride(a.reduceMotion(c)),
 		})
-	}
+	})
 }
 
 func (a *app) terminalCellWidth() float32 {
@@ -192,10 +216,11 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 	_, catalogActive, _ := a.catalogHostTransfer()
 	focused := tab.Focused == session
 	transitioning := pane.Transitioning() || c.Now().Before(tab.layoutUntil)
-	animatingBounds := placement.resizing || session == tab.zoomPane || focused && tab.layoutDuration == t.C.Desktop.ZoomDuration &&
-		(tab.layoutPending || transitioning) && !a.reduceMotion(c)
+	animatingBounds := placement.resizing || session == tab.zoomPane ||
+		(pane.Transitioning() || focused && tab.layoutDuration == t.C.Desktop.ZoomDuration && (tab.layoutPending || transitioning)) && !a.reduceMotion(c)
 	layoutMoving := tab.workspaceResizedAt.Equal(c.Now()) || transitioning || animatingBounds
-	frozen := !session.revealing && (a.drag != nil || catalogActive || a.resizing != nil || layoutMoving)
+	activeDrag := a.drag != nil && a.drag.phase != dragTabLanding && a.drag.phase != dragPaneLanding
+	frozen := !session.revealing && (activeDrag || catalogActive || a.resizing != nil || layoutMoving)
 	if session.contentWidth == 0 || !frozen {
 		if session.contentWidth != rect.W || session.contentHeight != rect.H {
 			if session.scroll.offset.Y >= session.scroll.offset.MaxY {
@@ -449,6 +474,5 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 		card.Opacity(0)
 		uikit.StylePanePlaceholder(paneSurface)
 	}
-	a.paneDrop(c, pane, session, true)
 	return pane
 }
