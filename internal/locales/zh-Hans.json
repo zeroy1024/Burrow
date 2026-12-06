@@ -84,14 +84,56 @@
   "agentSessionOutput": "输出",
   "trayAgentSessions": "AI 会话",
   "agentSessionView": "查看 AI 会话",
-  "agentSessionTab": "AI · %s",
   "agentSessionReadOnly": "AI 会话 · 只读",
   "agentSessionOperatedBy": "由 %s 操作",
   "agentSessionExit": "退出码 %d",
-  "agentSessionNoMonitoring": "AI 会话不采集监控",
-  "agentSessionNoMonitoringDetail": "此视图只读展示 agent 通过 MCP 执行的操作。",
-  "agentSessionSetting": "自动显示 AI 会话",
-  "agentSessionSettingDetail": "agent 通过 MCP 操作连接时，在后台打开只读选项卡，实时显示命令与输出",
+  "agentSessionsEmptyTitle": "还没有 AI 会话",
+  "agentSessionsEmptyDetail": "当 AI agent 通过 MCP 对已授权连接执行命令或文件操作时，实时只读记录会显示在这里，不再占用顶部标签栏。",
+  "agentSessionsAllActivity": "全部实时动态",
+  "agentSessionsAllActivityDetail": "按时间聚合全部 AI 会话的操作",
+  "agentSessionsViewAudit": "查看关联审计",
+  "agentSessionsClearIdle": "清除空闲会话",
+  "agentSessionsClearRecord": "清除记录",
+  "agentSessionsOpenInMcp": "在 MCP 中查看",
+  "agentSessionsListLabel": "AI 会话列表",
+  "agentSessionsScrollbar": "AI 会话列表滚动条",
+  "agentSessionsRunningCount": "AI 会话 · {count} 项运行中",
+  "@agentSessionsRunningCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSessionsTotalCount": "AI 会话 · {count} 个会话",
+  "@agentSessionsTotalCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSessionsOpCount": "{count} 次操作",
+  "@agentSessionsOpCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSessionsReadOnlyBadge": "只读",
+  "agentSessionsRecent": "近期会话",
+  "agentSessionsSummary": "{sessions} 个会话 · {ops} 次操作",
+  "@agentSessionsSummary": {
+    "placeholders": {
+      "sessions": {
+        "type": "int"
+      },
+      "ops": {
+        "type": "int"
+      }
+    }
+  },
   "messageBits": "%s · %d 位",
   "messageBurrowAndOpenSourceLicenses": "Burrow 与开源许可",
   "messageWithMultipleSshPanesSwitchPanesWithOnePaneOrInFileTransfer": "SSH 多分屏时优先切换分屏；单窗格及文件传输页切换选项卡。Ctrl+Tab / Ctrl+Shift+Tab 始终切换选项卡。",

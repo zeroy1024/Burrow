@@ -75,6 +75,7 @@ func (a *app) titleBar(c *ui.Context, shown float32) {
 			a.selectTab(tabs.Select)
 		}
 		uikit.TitleBarActions(c).Children(func() {
+			a.agentActivityToggle(c)
 			a.forwardToggle(c)
 			uikit.IconButton(c, activityIcon, uikit.IconButtonProps{Key: locales.MessageServerMonitoring(), Label: locales.MessageServerMonitoring(), Variant: uikit.IconOnWindow,
 				On: &a.statusVisible, Disabled: a.activeSection() == sectionSettings}).Expanded(a.statusVisible)
@@ -95,10 +96,6 @@ func (a *app) tabButton(c *ui.Context, list ui.Element, index int, tab *workspac
 		hint = locales.MessageDisconnectedReconnectFromTheMenu()
 	}
 	title := h.name
-	if agent := session.agent; agent != nil {
-		title = fmt.Sprintf(locales.AgentSessionTab(), h.name)
-		hint = fmt.Sprintf(locales.AgentSessionOperatedBy(), agent.keyName) + " · " + hint
-	}
 	dragLabel := locales.MessageDragTab() + h.name
 	if tab.Root.Count() > 1 {
 		dragLabel = ""
@@ -126,7 +123,7 @@ func (a *app) tabButton(c *ui.Context, list ui.Element, index int, tab *workspac
 				pendingAction = func() { a.ungroupTab(tab) }
 			},
 		})
-	} else if session.agent == nil {
+	} else {
 		menu = append(menu, uikit.MenuEntry{
 			ID: "edit", Label: locales.MessageEditSession(), Icon: uikit.IconEdit,
 			Disabled: session.temporary || session.host < 0, OnChoose: func() { a.startEditHostDraft(session.host) },

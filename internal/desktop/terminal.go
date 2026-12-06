@@ -200,10 +200,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 	p, f, status := surface.C.Pane, surface.C.PaneFocus, surface.C.StatusBar
 	h := session.endpoint
 	var headerHeight float32
-	// An agent's record has the header band of a split pane for its label,
-	// so that the label never lies over the transcript.
-	headed := multiple || session.agent != nil
-	if headed {
+	if multiple {
 		headerHeight = p.HeaderHeight
 	}
 	topPadding, bottomPadding := headerHeight+p.ContentSide, status.HeightPane+p.ContentSide
@@ -268,9 +265,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 	})
 	hovered := paneSurface.Hovered()
 	appearance := uikit.PaneVisualStyle(pane, focused, hovered, multiple, surface)
-	if session.agent == nil {
-		colors = shellPaneColors(pane, s, colors, f.InactiveTint, appearance.Inactive)
-	}
+	colors = shellPaneColors(pane, s, colors, f.InactiveTint, appearance.Inactive)
 	background := uikit.Color(colors.ChromeBackground)
 	translucent := a.translucencyEnabled(c) && !c.Preferences().HighContrast
 	var card ui.Element
@@ -319,11 +314,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 						session.focusPending = false
 					}
 					output.Children(func() {
-						if session.agent != nil {
-							a.agentCards(c, session, s, colors)
-						} else {
-							a.terminalLines(c, session, focused, colors, surface)
-						}
+						a.terminalLines(c, session, focused, colors, surface)
 					})
 					// The scrollbar owns the node's input handler, so Enter rides on its hook.
 					terminalScrollbar(c, card, output, scroll, surface, func(ev ui.InputEvent) bool {
@@ -339,10 +330,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 				Background:  background,
 				Translucent: translucent && !animatingBounds,
 			}
-			if session.agent != nil {
-				edge.TextBandOpacity = surface.C.FadeBar.TextBandOpacity
-			}
-			if headed {
+			if multiple {
 				edge.Height = p.HeaderHeight
 				uikit.ScrollFade(c.Key("header-glass"), uikit.EdgeTop, edge)
 			}
@@ -380,8 +368,6 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 				actionsWidth = 3*p.ActionWidth + 2*p.ActionGap
 			}
 			actions := uikit.PaneActions(c, actionsWidth, surface)
-			// An agent's record cannot be split; its corner carries the AI chip instead.
-			actions.Hidden(session.agent != nil)
 			x, y, over := paneSurface.PointerPosition()
 			inActionBand := x >= paneSurface.Bounds().W-actionsWidth-p.ActionRevealPadding && y <= p.HeaderHeight+p.ActionRight
 			nearActions := over && inActionBand
@@ -438,34 +424,13 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 			}
 			uikit.PaneFooter(c, uikit.FooterProps{Key: "status", Surface: surface}).Absolute().Bottom(0).Left(0).Right(0).
 				PassThrough().Children(func() {
-				if agent := session.agent; agent != nil {
-					// The lock and the operator stand where a shell shows its connection.
-					uikit.PaneMetric(c, uikit.IconLock, fmt.Sprintf(locales.AgentSessionOperatedBy(), agent.keyName), locales.AgentSessionReadOnly(), surface)
-				} else {
-					uikit.ConnectionBadge(c, connectionIndicatorState(session.state), surface)
-					a.paneReadings(c, session, surface)
-				}
+				uikit.ConnectionBadge(c, connectionIndicatorState(session.state), surface)
+				a.paneReadings(c, session, surface)
 				ui.Spacer(c)
-				// A record of cards has no character grid to report.
-				if session.agent == nil {
-					ui.Text(c, a.paneSizeLabel(session)).FontSize(status.FontSize).SingleLine()
-				}
+				ui.Text(c, a.paneSizeLabel(session)).FontSize(status.FontSize).SingleLine()
 			})
 		})
-		if agent := session.agent; agent != nil {
-			uikit.PaneHairline(c, surface)
-			ringOpacity := float32(1)
-			if multiple && !focused {
-				ringOpacity = surface.C.AgentPane.RingUnfocusedOpacity
-				if hovered {
-					ringOpacity = surface.C.AgentPane.RingHoverOpacity
-				}
-			}
-			// The outline turns only while the agent has an operation under way.
-			uikit.AgentRing(c, t.C.Pane.Radius, len(agent.running) > 0 && !a.reduceMotion(c)).
-				Opacity(uikit.Visual(pane, "agent-ring-opacity", ringOpacity, f.Transition))
-			uikit.AgentChip(c, locales.AgentSessionLabel(), fmt.Sprintf("%s@%s:%d", h.user, h.address, h.port), p.HeaderHeight, surface)
-		} else if appearance.Inactive > 0 {
+		if appearance.Inactive > 0 {
 			uikit.PaneHairline(c, surface).Opacity(appearance.Inactive)
 		}
 	})

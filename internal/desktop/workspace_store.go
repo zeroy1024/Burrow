@@ -38,15 +38,8 @@ func (a *app) workspaceSnapshot() *storedWorkspace {
 		result.Connections = append(result.Connections, storedWorkspaceConnection{ID: id, Endpoint: stored.Endpoint})
 		return id
 	}
-	for index, tab := range a.tabs.Items {
-		// An agent's record belongs to this run; the saved active tab counts
-		// only the tabs kept, and falls back to the last of them.
-		if tab.Focused.agent != nil {
-			continue
-		}
-		if index <= a.tabs.Active {
-			result.ActiveSSH = len(result.Tabs)
-		}
+	result.ActiveSSH = a.tabs.Active
+	for _, tab := range a.tabs.Items {
 		result.Tabs = append(result.Tabs, workspace.SaveTab(tab.paneTab, func(s *remoteSession) *workspace.Session {
 			stored := snapshotWorkspaceSession(s.endpoint, s.config, s.temporary, connectionID(s.connection))
 			return &stored

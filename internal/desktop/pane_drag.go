@@ -85,10 +85,9 @@ func (a *app) paneDragHandle(c *ui.Context, source ui.Element, transfer paneTran
 		return
 	}
 	t := theme.Current()
-	// An agent's record keeps to its own tab, and a grouped multi-pane tab is
-	// not dragged from the tab strip (drag individual panes by their headers).
-	if transfer.session.closing || transfer.session.agent != nil ||
-		transfer.fromTab && transfer.tab.Root.Count() > 1 {
+	// A grouped multi-pane tab is not dragged from the tab strip (drag
+	// individual panes by their headers).
+	if transfer.session.closing || transfer.fromTab && transfer.tab.Root.Count() > 1 {
 		return
 	}
 	if d := a.drag; d != nil && d.phase == dragActive && transfer.fromTab &&
@@ -556,7 +555,7 @@ func (a *app) paneDragPreview(c *ui.Context, session *remoteSession) {
 }
 
 func (a *app) paneDrop(c *ui.Context, pane ui.Element, target *remoteSession, catalog bool) {
-	if target.agent != nil || a.drag != nil && a.drag.afterCancel != nil {
+	if a.drag != nil && a.drag.afterCancel != nil {
 		return
 	}
 	t := theme.Current()

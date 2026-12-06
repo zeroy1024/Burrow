@@ -148,34 +148,22 @@ func (a *app) trayPanelMCP(c *ui.Context) {
 	})
 }
 
-// trayPanelAgents lists this run's AI session records, the latest active
-// first, whether or not their tabs are open.
+// trayPanelAgents lists this run's AI session records, the latest active first.
 func (a *app) trayPanelAgents(c *ui.Context) {
-	var views []*agentView
-	for _, view := range a.agents {
-		if view.session != nil {
-			views = append(views, view)
-		}
-	}
+	views := a.sortedAgentViews()
 	if len(views) == 0 {
 		return
 	}
-	slices.SortFunc(views, func(left, right *agentView) int {
-		if order := right.last.Compare(left.last); order != 0 {
-			return order
-		}
-		return left.session.id - right.session.id
-	})
 	t := theme.Current()
 	trayPanelList(c.Key("tray-agent-sessions"), locales.TrayAgentSessions(), len(views)).Children(func() {
 		for _, view := range views {
-			session, h := view.session, view.session.endpoint
+			h := view.endpoint
 			row := uikit.ListRow(c, uikit.ListRowProps{
-				Key: session.id, Label: h.name, PaddingY: t.Space.N6,
+				Key: view.id, Label: h.name, PaddingY: t.Space.N6,
 			}).AlignItems(ui.Center)
 			row.Children(func() {
 				uikit.IconTile(c, uikit.IconTileProps{}, func() { uikit.Icon(c, uikit.IconBot, uikit.IconProps{}) })
-				uikit.SiderRowLabel(c, h.name, view.keyName+" · "+h.user+"@"+h.address)
+				uikit.SiderRowLabel(c, h.name, view.keyName+" · "+agentEndpointHost(h))
 				if len(view.running) > 0 {
 					uikit.Badge(c, locales.MessageRunning(), uikit.BadgeProps{Tone: uikit.ToneAccent, Dot: true})
 				}
@@ -212,7 +200,7 @@ func (a *app) trayPanelSessions() []trayPanelSession {
 	seen := map[any]bool{}
 	for _, tab := range a.tabs.Items {
 		for _, session := range tab.Root.Sessions() {
-			if session.agent != nil || session.closing || session.state == disconnected {
+			if session.closing || session.state == disconnected {
 				continue
 			}
 			key := any(session)

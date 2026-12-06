@@ -9,14 +9,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 
 	"github.com/egoist/mygo/ui"
 )
-
-// A closed agent tab stays closed while its agent keeps working; it returns
-// with the first operation after this long a pause, or when reopened.
-const agentDismissQuiet = 5 * time.Minute
 
 // The record keeps the latest blocks, and each block its latest output lines.
 const (
@@ -26,18 +21,26 @@ const (
 	agentPendingLimit = 16 * 1024
 )
 
+// agentAllSessionsID selects the merged live activity stream across all AI sessions.
+const agentAllSessionsID = "__all__"
+
 // agentView is the read-only record of what one access key does on one
 // connection through MCP: one block for each operation. Each call is an
-// independent non-PTY command, so there is no remote shell behind it. The
-// record keeps growing while its tab is closed, so reopening shows all of it.
+// independent non-PTY operation, so it lives in MCP live sessions rather than
+// crowding manual terminal tabs.
 type agentView struct {
-	keyName   string
-	session   *remoteSession // made by the first operation, kept for this run
-	open      bool           // a tab shows it
-	dismissed bool
-	blocks    []*agentBlock
-	running   map[string]*agentBlock // by operation ID
-	last      time.Time
+	id           string
+	seq          int
+	keyID        string
+	keyName      string
+	connectionID string
+	endpoint     host
+	blocks       []*agentBlock
+	running      map[string]*agentBlock // by operation ID
+	last         time.Time
+	scroll       terminalScrollState
+	contentWidth float32
+	unread       bool
 }
 
 // agentBlock is one operation: its request, its output and how it ended.
@@ -70,30 +73,30 @@ type agentResult struct {
 
 // agentActivity runs on the window thread for every MCP activity, in order.
 func (a *app) agentActivity(event mcpserver.Activity) {
-	if a.ctx.Err() != nil {
+	if a.ctx != nil && a.ctx.Err() != nil {
 		return
 	}
-	id := event.KeyID + "\x00" + event.Connection.DisplayID()
+	displayID := event.Connection.DisplayID()
+	id := event.KeyID + "\x00" + displayID
 	view := a.agents[id]
 	if event.Phase == mcpserver.ActivityStarted {
-		if !a.prefs.ShowAgentSessions {
-			return
-		}
 		if view == nil {
-			view = &agentView{running: map[string]*agentBlock{}}
+			a.nextAgentSeq++
+			view = &agentView{
+				id:           id,
+				seq:          a.nextAgentSeq,
+				keyID:        event.KeyID,
+				connectionID: displayID,
+				running:      map[string]*agentBlock{},
+				scroll:       terminalScrollState{offset: ui.ScrollState{Y: math.MaxFloat32}},
+			}
 			if a.agents == nil {
 				a.agents = map[string]*agentView{}
 			}
 			a.agents[id] = view
 		}
-		quiet := event.At.Sub(view.last)
-		view.last, view.keyName = event.At, event.KeyName
-		if view.session == nil {
-			a.createAgentSession(view, event)
-		}
-		if !view.open && !(view.dismissed && quiet < agentDismissQuiet) {
-			a.showAgentSession(view)
-		}
+		view.last, view.keyID, view.keyName, view.connectionID = event.At, event.KeyID, event.KeyName, displayID
+		view.endpoint = agentEndpoint(event.Connection)
 		block := &agentBlock{request: event}
 		view.running[event.OperationID] = block
 		view.blocks = append(view.blocks, block)
@@ -159,6 +162,16 @@ func (a *app) agentTransferChanged(operationID, status, detail string) {
 	}
 }
 
+func agentEndpoint(connection mcpserver.Connection) host {
+	var endpoint host
+	if runtime, ok := connection.Runtime.(*fileSession); ok && runtime != nil {
+		endpoint = cloneHostEndpoint(runtime.endpoint)
+	}
+	endpoint.protocol = connection.Protocol
+	endpoint.name, endpoint.user, endpoint.address, endpoint.port = connection.Name, connection.User, connection.Host, connection.Port
+	return endpoint
+}
+
 // A burst can exceed the limit while its operations are still running.
 func (v *agentView) trimBlocks() {
 	excess := len(v.blocks) - agentBlockLimit
@@ -210,7 +223,7 @@ func (b *agentBlock) flush() {
 }
 
 func (b *agentBlock) add(stream int, text []byte) {
-	lines, _ := b.streams[stream].text.parse(strings.ToValidUTF8(string(text), "�"))
+	lines, _ := b.streams[stream].text.parse(strings.ToValidUTF8(string(text), "\uFFFD"))
 	if stream == 1 {
 		agentMarkErrors(lines)
 	}
@@ -230,7 +243,7 @@ func (b *agentBlock) tail() []terminalLine {
 			continue
 		}
 		// s is a copy: parsing ahead must not move the stream's own colors.
-		parsed, _ := s.text.parse(strings.ToValidUTF8(string(s.pending), "�"))
+		parsed, _ := s.text.parse(strings.ToValidUTF8(string(s.pending), "\uFFFD"))
 		if stream == 1 {
 			agentMarkErrors(parsed)
 		}
@@ -252,74 +265,148 @@ func agentMarkErrors(lines []terminalLine) {
 
 // agentChanged follows new content when the record was scrolled to its end.
 func (a *app) agentChanged(view *agentView) {
-	session := view.session
-	if session.scroll.offset.Y >= session.scroll.offset.MaxY {
-		session.scroll.offset.Y = math.MaxFloat32
+	if view.scroll.offset.Y >= view.scroll.offset.MaxY {
+		view.scroll.offset.Y = math.MaxFloat32
 	}
-	if view.open && !a.sshSessionFocused(session) {
-		session.hasNewOutput = true
+	if a.mcp.agentAllScroll.offset.Y >= a.mcp.agentAllScroll.offset.MaxY {
+		a.mcp.agentAllScroll.offset.Y = math.MaxFloat32
 	}
-}
-
-func (a *app) createAgentSession(view *agentView, event mcpserver.Activity) {
-	connection := event.Connection
-	// The saved endpoint finds the host's facts for its logo; the name and
-	// login shown are those the agent was given.
-	endpoint := cloneHostEndpoint(connection.Runtime.(*fileSession).endpoint)
-	endpoint.protocol, endpoint.session.Files = "", nil
-	endpoint.name, endpoint.user, endpoint.address, endpoint.port = connection.Name, connection.User, connection.Host, connection.Port
-	a.nextSession++
-	view.session = &remoteSession{
-		id: a.nextSession, host: -1, endpoint: endpoint, temporary: true, state: connected, agent: view,
-		scroll: terminalScrollState{offset: ui.ScrollState{Y: math.MaxFloat32}},
+	if !a.agentSessionVisible(view) {
+		view.unread = true
 	}
 }
 
-// showAgentSession opens the record's tab behind the current one.
-func (a *app) showAgentSession(view *agentView) *workspaceTab {
-	a.closedTabs = slices.DeleteFunc(a.closedTabs, func(closed closedWorkspaceTab) bool { return closed.agent == view })
-	a.nextTab++
-	tab := &workspaceTab{id: a.nextTab, paneTab: workspace.NewTab(view.session)}
-	a.tabs.Items = append(a.tabs.Items, tab)
-	// A tab drag puts back the order it started with when it ends.
-	if d := a.drag; d != nil && d.kind == dragTab {
-		d.order = append(d.order, tab)
+func (a *app) agentSessionVisible(view *agentView) bool {
+	if a.activeSection() != sectionMCP || a.mcp.activeTab != mcpTabSessions {
+		return false
 	}
-	view.open, view.dismissed = true, false
-	return tab
+	if a.mcp.selectedAgentID == agentAllSessionsID {
+		return true
+	}
+	if a.mcp.selectedAgentID == view.id {
+		return true
+	}
+	if a.mcp.selectedAgentID == "" {
+		views := a.sortedAgentViews()
+		return len(views) > 0 && views[0] == view
+	}
+	return false
+}
+
+func (a *app) sortedAgentViews() []*agentView {
+	if len(a.agents) == 0 {
+		return nil
+	}
+	views := make([]*agentView, 0, len(a.agents))
+	for _, view := range a.agents {
+		views = append(views, view)
+	}
+	slices.SortFunc(views, func(left, right *agentView) int {
+		if order := right.last.Compare(left.last); order != 0 {
+			return order
+		}
+		return left.seq - right.seq
+	})
+	return views
+}
+
+func (a *app) agentRunningCount() int {
+	total := 0
+	for _, view := range a.agents {
+		total += len(view.running)
+	}
+	return total
+}
+
+func (a *app) agentUnreadCount() int {
+	total := 0
+	for _, view := range a.agents {
+		if view.unread {
+			total++
+		}
+	}
+	return total
+}
+
+func (a *app) agentIdleCount() int {
+	total := 0
+	for _, view := range a.agents {
+		if len(view.running) == 0 {
+			total++
+		}
+	}
+	return total
 }
 
 // agentViewFor finds the record of an audited operation's key and connection,
 // if this run has one.
 func (a *app) agentViewFor(keyID, connectionID string) *agentView {
 	display := connectionID
-	for _, connection := range a.mcpBackend.connections {
-		if connection.ID == connectionID {
-			display = connection.DisplayID()
-			break
+	if a.mcpBackend != nil {
+		for _, connection := range a.mcpBackend.connections {
+			if connection.ID == connectionID {
+				display = connection.DisplayID()
+				break
+			}
 		}
 	}
-	if view := a.agents[keyID+"\x00"+display]; view != nil && view.session != nil {
-		return view
-	}
-	return nil
+	return a.agents[keyID+"\x00"+display]
 }
 
-// revealAgentSession brings the record's tab to the front, opening it if closed.
+// revealAgentSession switches to the MCP live sessions tab and selects the
+// requested session (or keeps/selects the latest session when view is nil).
 func (a *app) revealAgentSession(view *agentView) {
-	index := slices.IndexFunc(a.tabs.Items, func(tab *workspaceTab) bool { return tab.Focused == view.session })
-	if index < 0 {
-		index = slices.Index(a.tabs.Items, a.showAgentSession(view))
+	a.agentPopoverOpen = false
+	a.switchSection(sectionMCP)
+	a.mcp.activeTab = mcpTabSessions
+	if view != nil {
+		a.mcp.selectedAgentID = view.id
+		view.unread = false
+		return
 	}
-	a.switchSection(sectionSSH)
-	a.activateTab(index)
+	if a.mcp.selectedAgentID == agentAllSessionsID {
+		for _, item := range a.agents {
+			item.unread = false
+		}
+		return
+	}
+	if selected := a.agents[a.mcp.selectedAgentID]; selected != nil {
+		selected.unread = false
+		return
+	}
+	if views := a.sortedAgentViews(); len(views) > 0 {
+		a.mcp.selectedAgentID = views[0].id
+		views[0].unread = false
+	}
 }
 
-// closeAgentSession takes the record off screen when its tab closes. The
-// agent's operations continue, and the record with them, for reopening.
-func (a *app) closeAgentSession(view *agentView) {
-	view.open, view.dismissed = false, true
-	a.closedTabs = append(a.closedTabs, closedWorkspaceTab{agent: view, host: -1, temporary: true, section: sectionSSH})
+func (a *app) clearAgentSession(view *agentView) bool {
+	if view == nil || len(view.running) > 0 {
+		return false
+	}
+	delete(a.agents, view.id)
+	if a.mcp.selectedAgentID == view.id {
+		a.mcp.selectedAgentID = ""
+	}
+	return true
+}
+
+func (a *app) clearIdleAgentSessions() int {
+	removed := 0
+	for id, view := range a.agents {
+		if len(view.running) > 0 {
+			continue
+		}
+		delete(a.agents, id)
+		if a.mcp.selectedAgentID == id {
+			a.mcp.selectedAgentID = ""
+		}
+		removed++
+	}
+	if len(a.agents) <= 1 && a.mcp.selectedAgentID == agentAllSessionsID {
+		a.mcp.selectedAgentID = ""
+	}
+	return removed
 }
 
 // agentText keeps control characters out of request text.

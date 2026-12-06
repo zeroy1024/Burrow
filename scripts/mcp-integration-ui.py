@@ -277,12 +277,15 @@ class Suite:
         self.agent_view()
 
     def agent_view(self):
-        # The application mirrors agent operations in a background read-only tab.
+        # Agent operations appear in MCP -> AI sessions without crowding SSH tabs.
         driver = self.driver
         driver.click("SSH", "tab")
-        tab = driver.wait("AI session tab", lambda: next((node for node in driver.nodes() if node.get("role") == "tab"
-                          and node.get("label", "").startswith("AI · ")), None))
-        driver.call("act", dict(id=tab["id"], action="press"))
+        driver.wait("SSH titlebar AI activity toggle without AI tabs", lambda: (
+            not any(node.get("role") == "tab" and node.get("label", "").startswith("AI · ") for node in driver.nodes())
+            and any("AI 会话" in node.get("label", "") for node in driver.nodes())
+        ))
+        driver.click("MCP", "tab")
+        driver.click("AI 会话", "radio")
 
         def mirrored():
             labels = [node.get("label", "") for node in driver.nodes()]
@@ -290,9 +293,8 @@ class Suite:
             return ("退出码 7" in transcript and "输出 MCP-SSH-OK diagnostic" in transcript
                     and "已超时" in transcript and "输入 sleep 10" in transcript
                     and any(label.startswith("AI 会话 · 只读 由 integration-full 操作") for label in labels))
-        driver.wait("agent commands, output, exit codes and the read-only notice in the AI session", mirrored)
-        driver.click("MCP", "tab")
-        self.case("AI session tab mirrors agent commands, output, exit codes and timeouts read-only")
+        driver.wait("agent commands, output, exit codes and the read-only notice in MCP AI sessions", mirrored)
+        self.case("MCP AI sessions view mirrors agent commands, output, exit codes and timeouts read-only without opening SSH tabs")
 
     def cancellation(self):
         for protocol in ("2026-07-28", "2025-06-18"):

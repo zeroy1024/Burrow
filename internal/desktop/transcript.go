@@ -116,7 +116,7 @@ type terminalDragViewport struct {
 func terminalDragViewportFor(tab *workspaceTab, session *remoteSession) terminalDragViewport {
 	surface := theme.Current().C
 	bodyHeight := session.contentHeight - surface.StatusBar.HeightPane
-	if tab.Root.Count() > 1 || session.agent != nil {
+	if tab.Root.Count() > 1 {
 		bodyHeight -= surface.Pane.HeaderHeight
 	}
 	return terminalDragViewport{

@@ -49,13 +49,6 @@ func (a *app) serverStatus(c *ui.Context) {
 		}
 		monitor = a.sessionMonitor(session)
 		switch {
-		case session.agent != nil:
-			live = statusLive{label: locales.MessageNotMonitored(), ink: t.Color.Text.Quaternary}
-			empty = uikit.EmptyProps{IconName: uikit.IconBot, Title: locales.AgentSessionNoMonitoring(),
-				Detail: locales.AgentSessionNoMonitoringDetail()}
-			if systemName != "" {
-				sessionName = locales.CommonNameWithReason(sessionName, systemName)
-			}
 		case session.state != connected:
 			live, empty = statusOffline(session)
 		case monitor != nil && monitor.unsupported:
@@ -92,9 +85,7 @@ func (a *app) serverStatus(c *ui.Context) {
 			} else {
 				uptime = statusMetrics(c, monitor, fresh, reduced)
 			}
-			if session.agent == nil {
-				a.statusFacts(c, &a.statusFactsOpen, facts, systemName, factsMessage, uptime)
-			}
+			a.statusFacts(c, &a.statusFactsOpen, facts, systemName, factsMessage, uptime)
 			ui.Box(c).Height(t.Space.N8)
 		})
 	})

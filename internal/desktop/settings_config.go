@@ -27,7 +27,6 @@ type appPreferences struct {
 	HideDockInBackground bool              `json:"hideDockInBackground"`
 	ShowTray             bool              `json:"showTray"`
 	ConfirmCloseActive   bool              `json:"confirmCloseActive"`
-	ShowAgentSessions    bool              `json:"showAgentSessions"`
 	UpdateChannel        string            `json:"updateChannel"`
 	UpdateSystemProxy    bool              `json:"updateSystemProxy"`
 	UpdateMirror         string            `json:"updateMirror"`
@@ -100,7 +99,7 @@ func (s *settingsState) reset() {
 func defaultAppPreferences(terminal terminalSettingsState) appPreferences {
 	return appPreferences{
 		Version: 1, RestoreSessions: true, LastTabClose: "keep", ConfirmCloseActive: true,
-		WindowClose: "quit", ShowTray: true, ShowAgentSessions: true,
+		WindowClose: "quit", ShowTray: true,
 		UpdateChannel: "preview", UpdateSystemProxy: true,
 		AppTheme: "system", Accent: appAccentOptions[0].legacy, ReduceMotion: "system", Translucency: true,
 		TermMode: terminal.mode.String(), TermFollowLight: terminal.followLight,

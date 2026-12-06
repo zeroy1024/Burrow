@@ -85,6 +85,8 @@ type app struct {
 	terminalCapture        terminalCaptureState
 	terminalPreviews       map[*remoteSession]*terminalPreview
 	agents                 map[string]*agentView
+	nextAgentSeq           int
+	agentPopoverOpen       bool
 	hostFacts              hostFactsState
 	ctx                    context.Context
 	cancel                 context.CancelFunc
@@ -190,6 +192,7 @@ func (a *app) switchSection(target section) {
 		a.closeSettings()
 	}
 	a.clearWorkspaceGestures()
+	a.agentPopoverOpen = false
 	a.section = target
 	a.focusWorkspace()
 }
@@ -706,13 +709,28 @@ func (a *app) navigationButton(c *ui.Context, target section, label string, icon
 	if target == sectionSettings {
 		props.Handle = &a.settingsButton
 	}
-	uikit.RailButton(c, props).OnClick(func() {
+	button := uikit.RailButton(c, props).OnClick(func() {
 		opening := target == sectionSettings && !a.settingsUI.open
 		a.switchSection(target)
 		if opening {
 			a.settingsUI.previousFocus = a.settingsButton
 		}
 	})
+	if target == sectionMCP {
+		t := theme.Current()
+		dotTarget := float32(0)
+		onLiveSessions := a.activeSection() == sectionMCP && a.mcp.activeTab == mcpTabSessions
+		if a.agentRunningCount() > 0 || (a.agentUnreadCount() > 0 && !onLiveSessions) {
+			dotTarget = 1
+		}
+		if opacity := uikit.Visual(button, "mcp-agent-dot", dotTarget, t.C.Rail.Transition); opacity > 0 {
+			button.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				size := t.Size.DotSm
+				p.Fill(ui.Rect{X: r.X + r.W - size - t.Space.N4, Y: r.Y + t.Space.N4, W: size, H: size},
+					uikit.Color(t.Color.Accent.Default).Alpha(opacity), size/2)
+			})
+		}
+	}
 }
 
 func (a *app) workspace(c *ui.Context, shown float32) {

@@ -16,9 +16,7 @@ import (
 )
 
 type closedWorkspaceTab struct {
-	file *fileSession
-	// agent is a record whose tab was closed; reopening shows it again.
-	agent      *agentView
+	file       *fileSession
 	endpoint   host
 	temporary  bool
 	connection *sshConnectionGroup
@@ -152,7 +150,7 @@ func (a *app) appShortcuts(c *ui.Context) {
 		return
 	}
 	if a.section == sectionMCP {
-		for n := range 3 {
+		for n := range 4 {
 			if a.actionPressed(c, fmt.Sprintf("tab.select.%d", n+1)) {
 				a.mcp.activeTab = n
 				return
@@ -208,10 +206,6 @@ func (a *app) appShortcuts(c *ui.Context) {
 		run(func() {
 			closed := a.closedTabs[len(a.closedTabs)-1]
 			a.closedTabs = a.closedTabs[:len(a.closedTabs)-1]
-			if closed.agent != nil {
-				a.revealAgentSession(closed.agent)
-				return
-			}
 			a.switchSection(closed.section)
 			if closed.section == sectionFiles {
 				// Reopening this tab restores its identity and task ownership;
@@ -387,17 +381,13 @@ func (a *app) requestCloseTab(index int) {
 		return
 	}
 	if a.prefs.ConfirmCloseActive && slices.ContainsFunc(tab.Root.Sessions(), func(s *remoteSession) bool {
-		return s.agent == nil && (s.state == connected || s.state == connecting)
+		return s.state == connected || s.state == connecting
 	}) {
 		a.closeRequest, a.closeFileRequest, a.closePaneRequest = tab, nil, nil
 		return
 	}
-	agent := tab.Focused.agent != nil
 	a.closeTab(index)
-	// Dismissing an agent's record is not the user closing their last session.
-	if !agent {
-		a.afterLastTabClosed()
-	}
+	a.afterLastTabClosed()
 }
 
 func (a *app) requestClosePane(tab *workspaceTab, session *remoteSession) {
@@ -468,14 +458,7 @@ func (a *app) closeTabDialog(c *ui.Context) {
 }
 
 func (a *app) afterLastTabClosed() {
-	// Records of agents open by themselves and do not keep the window.
-	count := len(a.fileSessions)
-	for _, tab := range a.tabs.Items {
-		if tab.Focused.agent == nil {
-			count++
-		}
-	}
-	if count > 0 || a.window == nil {
+	if len(a.tabs.Items) > 0 || len(a.fileSessions) > 0 || a.window == nil {
 		return
 	}
 	switch a.prefs.LastTabClose {

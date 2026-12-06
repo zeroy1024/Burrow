@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -68,6 +69,30 @@ func TestAgentRecordStatusColorsFollowActualCardBackground(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name string
+		dark bool
+	}{
+		{name: "native light", dark: false},
+		{name: "native dark", dark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := theme.ForAppearance(tc.dark)
+			palette := newNativeAgentRecordPalette(s, agentFeedScheme(s))
+			if contrast := theme.Contrast(palette.caption, palette.cardTint); contrast < 4.5 {
+				t.Errorf("native caption contrast = %.2f, want at least 4.5", contrast)
+			}
+			for _, tone := range []uikit.Tone{uikit.ToneMuted, uikit.ToneAccent, uikit.ToneSuccess, uikit.ToneWarning, uikit.ToneDanger} {
+				pill := palette.badges[tone]
+				if contrast := theme.Contrast(pill.ink, pill.bg); contrast < 4.5 {
+					t.Errorf("native tone %v pill contrast = %.2f, want at least 4.5", tone, contrast)
+				}
+				if contrast := theme.Contrast(pill.detail, pill.bg); contrast < 4.5 {
+					t.Errorf("native tone %v detail contrast = %.2f, want at least 4.5", tone, contrast)
+				}
+			}
+		})
+	}
 }
 
 func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T) {
@@ -80,21 +105,19 @@ func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T
 	colors := uikit.ResolveTerminalColors(scheme, termtheme.BackgroundScheme, true)
 	a := new(app)
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	session := &remoteSession{
-		agent: &agentView{
-			blocks: []*agentBlock{{
-				request: mcpserver.Activity{OperationID: "test", Tool: "ssh_exec", Command: "printf"},
-				lines: []terminalLine{
-					{{Text: first, Foreground: terminalIndexed(1)}},
-					{{Text: second}},
-				},
-			}},
-		},
+	viewRecord := &agentView{
+		blocks: []*agentBlock{{
+			request: mcpserver.Activity{OperationID: "test", Tool: "ssh_exec", Command: "printf"},
+			lines: []terminalLine{
+				{{Text: first, Foreground: terminalIndexed(1)}},
+				{{Text: second}},
+			},
+		}},
 	}
 	view := ui.NewTester(func(c *ui.Context) {
 		uikit.Install(c)
 		c.Root().Background(uikit.Color(colors.Background))
-		a.agentCards(c, session, scheme, colors)
+		a.agentCards(c, viewRecord, 0, scheme, colors)
 	}, 600, 300)
 	view.SetScale(scale)
 	firstLine, ok := view.Find(first)
@@ -163,5 +186,101 @@ func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T
 	}
 	if !hasColor(captionBox, scheme.SelectionBg) {
 		t.Fatal("selected output caption lost its highlight")
+	}
+}
+
+func TestMCPAgentSessionsTabRendersSessionsAndAllActivity(t *testing.T) {
+	a := &app{ctx: t.Context(), section: sectionMCP}
+	a.terminal.prefs = termtheme.DefaultPrefs()
+	a.initMCPUI()
+	a.mcp.activeTab = mcpTabSessions
+
+	emptyView := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Children(func() { a.mcpAgentSessionsTab(c) })
+	}, 900, 560)
+	if _, ok := emptyView.Find(locales.AgentSessionsEmptyTitle()); !ok {
+		t.Fatal("empty state title not rendered when no AI sessions exist")
+	}
+
+	t0 := time.Unix(1700000200, 0)
+	a.agentActivity(mcpserver.Activity{
+		OperationID: "op-a",
+		Phase:       mcpserver.ActivityStarted,
+		KeyID:       "k1",
+		KeyName:     "ops-bot",
+		Tool:        "ssh_exec",
+		Command:     "uptime",
+		Connection:  mcpserver.Connection{ID: "c1", Name: "web-01", Host: "10.0.0.1", User: "root", Port: 22},
+		At:          t0,
+	})
+	a.agentActivity(mcpserver.Activity{
+		OperationID: "op-b",
+		Phase:       mcpserver.ActivityStarted,
+		KeyID:       "k2",
+		KeyName:     "sync-bot",
+		Tool:        "files_list",
+		Path:        "/srv/app",
+		Connection:  mcpserver.Connection{ID: "c2", Name: "files-01", Protocol: "sftp", Host: "10.0.0.2", User: "deploy", Port: 22},
+		At:          t0.Add(time.Second),
+	})
+
+	tabView := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Children(func() { a.mcpAgentSessionsTab(c) })
+	}, 960, 600)
+	if _, ok := tabView.Find(locales.AgentSessionsAllActivity()); !ok {
+		t.Fatal("all live activity row not rendered when multiple AI sessions exist")
+	}
+	if _, ok := tabView.Find("/srv/app"); !ok {
+		t.Fatal("latest AI session card input not rendered")
+	}
+
+	a.mcp.selectedAgentID = agentAllSessionsID
+	allView := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Children(func() { a.mcpAgentSessionsTab(c) })
+	}, 960, 600)
+	if _, ok := allView.Find("uptime"); !ok {
+		t.Fatal("all activity stream did not include first session command")
+	}
+	if _, ok := allView.Find("/srv/app"); !ok {
+		t.Fatal("all activity stream did not include second session path")
+	}
+}
+
+func TestAgentActivityTogglePopoverRevealsMCPSession(t *testing.T) {
+	a := &app{ctx: t.Context(), section: sectionSSH}
+	a.terminal.prefs = termtheme.DefaultPrefs()
+	a.initMCPUI()
+
+	a.agentActivity(mcpserver.Activity{
+		OperationID: "op-pop",
+		Phase:       mcpserver.ActivityStarted,
+		KeyID:       "k1",
+		KeyName:     "ops-bot",
+		Tool:        "ssh_exec",
+		Command:     "ls",
+		Connection:  mcpserver.Connection{ID: "c1", Name: "edge-01", Host: "10.0.0.5", User: "admin", Port: 22},
+		At:          time.Unix(1700000300, 0),
+	})
+
+	a.agentPopoverOpen = true
+	view := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Row(c).Fill().Justify(ui.End).AlignItems(ui.Start).Padding(8).Children(func() {
+			a.agentActivityToggle(c)
+		})
+	}, 640, 420)
+
+	if _, ok := view.Find("edge-01"); !ok {
+		t.Fatal("AI session popover did not render the active session row")
+	}
+	view.Click("edge-01")
+	if a.section != sectionMCP || a.mcp.activeTab != mcpTabSessions {
+		t.Fatalf("clicking popover row landed on section=%v tab=%d, want MCP AI sessions", a.section, a.mcp.activeTab)
+	}
+	if a.agentPopoverOpen {
+		t.Fatal("popover remained open after selecting a session")
 	}
 }

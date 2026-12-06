@@ -26,7 +26,7 @@ type forwardPanel struct {
 }
 
 func (a *app) forwardSession() *remoteSession {
-	if tab := a.currentTab(); tab != nil && tab.Focused.agent == nil && !tab.Focused.closing {
+	if tab := a.currentTab(); tab != nil && !tab.Focused.closing {
 		return tab.Focused
 	}
 	return nil

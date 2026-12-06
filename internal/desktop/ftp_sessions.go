@@ -126,7 +126,11 @@ func (a *app) closeFileSession(index int) {
 
 func (a *app) fileTitleBar(c *ui.Context, shown float32) {
 	t := theme.Current()
-	uikit.TitleBar(c).PaddingEnd(t.C.Window.Gutter).Children(func() {
+	bar := uikit.TitleBar(c)
+	if len(a.agents) == 0 {
+		bar.PaddingEnd(t.C.Window.Gutter)
+	}
+	bar.Children(func() {
 		uikit.TitleBarLeading(c, t.C.Rail.Width+(a.page().sidebarWidth+t.C.Window.Gutter)*shown).Children(func() {
 			label := locales.MessageCollapseSiteSidebar()
 			if a.page().sidebarCollapsed {
@@ -169,6 +173,11 @@ func (a *app) fileTitleBar(c *ui.Context, shown float32) {
 		})
 		if tabs.Select >= 0 {
 			a.selectFileTab(tabs.Select)
+		}
+		if len(a.agents) > 0 {
+			uikit.TitleBarActions(c).Children(func() {
+				a.agentActivityToggle(c)
+			})
 		}
 	})
 }

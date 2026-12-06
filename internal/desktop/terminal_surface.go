@@ -16,7 +16,7 @@ func (a *app) terminalViewColors(c *ui.Context, scheme *termtheme.Scheme, sessio
 		native, keepBackground := live.view.PaneBackground(c.Now(), protectText, a.reduceMotion(c))
 		colors = colors.WithBackground(color.NRGBA{R: native.R, G: native.G, B: native.B, A: native.A}, translucent)
 		colors.KeepBackground = keepBackground
-	} else if protectText && session.agent == nil {
+	} else if protectText {
 		colors.KeepBackground = transcriptNeedsOriginalBackground(session.transcript, scheme) ||
 			transcriptNeedsOriginalBackground(session.output, scheme)
 	}

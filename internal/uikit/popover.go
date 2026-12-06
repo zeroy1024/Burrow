@@ -9,6 +9,7 @@ type Placement uint8
 
 const (
 	PlacementBottom Placement = iota
+	PlacementBottomEnd
 	PlacementTop
 	PlacementLeft
 	PlacementRight
@@ -33,6 +34,8 @@ func Popover(c *ui.Context, anchor ui.Element, open *bool, props PopoverProps, b
 			panel.Width(props.Width)
 		}
 		switch props.Placement {
+		case PlacementBottomEnd:
+			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(t.Space.N4, 0, 0, 0)
 		case PlacementTop:
 			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, t.Space.N4, 0)
 		case PlacementLeft:

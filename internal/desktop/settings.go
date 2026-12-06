@@ -344,9 +344,6 @@ func (a *app) generalSettings(c *ui.Context) {
 		{"MessageConfirmBeforeClosingAnActiveConnection", locales.MessageConfirmBeforeClosingAnActiveConnection(), "", "", func() {
 			a.preferenceSwitch(c, locales.MessageConfirmBeforeClosingAnActiveConnection(), &a.prefs.ConfirmCloseActive)
 		}},
-		{"AgentSessionSetting", locales.AgentSessionSetting(), "", locales.AgentSessionSettingDetail(), func() {
-			a.preferenceSwitch(c, locales.AgentSessionSetting(), &a.prefs.ShowAgentSessions)
-		}},
 	})
 	backgroundFields := []settingField{
 		{"MessageWhenTheMainWindowCloses", locales.MessageWhenTheMainWindowCloses(), "",

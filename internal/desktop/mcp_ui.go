@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"slices"
 	"strconv"
@@ -205,6 +206,13 @@ type mcpPolicyDraft struct {
 	Scroll       ui.ScrollState
 }
 
+const (
+	mcpTabKeys     = 0
+	mcpTabPolicies = 1
+	mcpTabAudit    = 2
+	mcpTabSessions = 3
+)
+
 type mcpUIState struct {
 	auditResponseTab          int
 	detail                    *mcpAuditItem
@@ -219,14 +227,19 @@ type mcpUIState struct {
 	uptime                    string
 	todayCalls                int
 	todayIntercepts           int
-	activeTab                 int // 0 = Secret Keys, 1 = 拦截策略, 2 = 审计记录
+	activeTab                 int // mcpTabKeys, mcpTabPolicies, mcpTabAudit, mcpTabSessions
 	keysScroll                ui.ScrollState
 	policiesScroll            ui.ScrollState
 	auditScroll               ui.ScrollState
 	drawerScroll              ui.ScrollState
+	agentListScroll           ui.ScrollState
+	agentListBar              scrollbarState
+	agentAllScroll            terminalScrollState
+	agentAllWidth             float32
 	selectedKeyID             string
 	selectedPolicyID          string
 	selectedAuditID           string
+	selectedAgentID           string
 	policyModalOpen           bool
 	auditDrawerOpen           bool
 	auditDrawerWidth          float32
@@ -259,10 +272,22 @@ type mcpUIState struct {
 }
 
 func (a *app) initMCPUI() {
-	a.mcp = mcpUIState{host: "127.0.0.1", port: "7801", activeTab: 2, auditDrawerWidth: theme.Current().C.Mcp.DrawerWidth,
+	a.mcp = mcpUIState{host: "127.0.0.1", port: "7801", activeTab: mcpTabAudit, auditDrawerWidth: theme.Current().C.Mcp.DrawerWidth,
+		agentAllScroll:   terminalScrollState{offset: ui.ScrollState{Y: math.MaxFloat32}},
 		policyConnFilter: "all", policyKeyFilter: "all", policyStateFilter: "all",
 		auditKeyFilter: "all", auditConnFilter: "all", auditTypeFilter: "all", auditTimeFilter: "today", auditResultFilter: "all",
 		auditFilesOpen: true, auditPage: 1, policyPage: 1, keyPage: 1, retentionDays: "30"}
+}
+
+func (a *app) openMCPAuditForAgent(view *agentView) {
+	if view == nil {
+		return
+	}
+	a.mcp.activeTab = mcpTabAudit
+	a.mcp.auditPolicyID, a.mcp.auditPage = "", 1
+	a.mcp.auditKeyFilter = view.keyID
+	a.mcp.auditConnFilter = view.connectionID
+	a.mcp.auditTypeFilter, a.mcp.auditResultFilter = "all", "all"
 }
 
 func (a *app) mcpListenAddress() string {
@@ -275,8 +300,8 @@ func (a *app) mcpClientConfigJSON() string {
 
 func (a *app) mcpPage(c *ui.Context) {
 	t := theme.Current()
-	ui.Column(c).Key("mcp-page").Fill().Gap(t.Space.N8).Children(func() {
-		a.mcpServiceBar(c)
+	ui.Column(c).Key("mcp-page").Fill().Gap(t.C.Window.Gutter).Children(func() {
+		a.mcpHeaderCard(c)
 		if !a.mcp.running {
 			res := uikit.Banner(c, locales.McpStoppedTransferNotice(a.mcpPausedTasks()), uikit.BannerProps{
 				Tone:    uikit.ToneWarning,
@@ -284,7 +309,7 @@ func (a *app) mcpPage(c *ui.Context) {
 				Actions: []string{locales.MessageViewRelatedTasks()},
 			})
 			if res.ActionIndex == 0 {
-				a.mcp.activeTab = 2
+				a.mcp.activeTab = mcpTabAudit
 				for _, task := range a.transfers.Tasks {
 					if task.MCP != nil && task.State == transferPaused {
 						a.mcp.selectedAuditID = task.MCP.OperationID
@@ -294,9 +319,13 @@ func (a *app) mcpPage(c *ui.Context) {
 				}
 			}
 		}
+		if a.mcp.activeTab == mcpTabSessions {
+			a.mcpAgentSessionsTab(c)
+			return
+		}
 		workspace := ui.Row(c).Key("mcp-workspace").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch)
 		target := float32(0)
-		if a.mcp.activeTab == 2 && a.mcp.auditDrawerOpen {
+		if a.mcp.activeTab == mcpTabAudit && a.mcp.auditDrawerOpen {
 			target = 1
 		}
 		initialized := ui.Local(workspace, "audit-drawer-initialized", func() bool { return false })
@@ -310,7 +339,14 @@ func (a *app) mcpPage(c *ui.Context) {
 		}
 		workspace.Children(func() {
 			uikit.Card(c).Key("mcp-main-card").Grow(1).MinWidth(0).FillHeight().Children(func() {
-				a.mcpMainCardContent(c)
+				switch a.mcp.activeTab {
+				case mcpTabKeys:
+					a.mcpKeysTab(c)
+				case mcpTabPolicies:
+					a.mcpPoliciesTab(c)
+				default:
+					a.mcpAuditTab(c)
+				}
 			})
 			if target != 0 || shown > 0 {
 				windowWidth, _ := c.Size()
@@ -336,73 +372,80 @@ func (a *app) mcpPage(c *ui.Context) {
 	})
 }
 
-func (a *app) mcpServiceBar(c *ui.Context) {
+func (a *app) mcpHeaderCard(c *ui.Context) {
+	uikit.Card(c).Key("mcp-header-card").FillWidth().Shrink(0).Children(func() {
+		a.mcpServiceBarRow(c)
+		a.mcpTabBarRow(c)
+	})
+}
+
+func (a *app) mcpServiceBarRow(c *ui.Context) {
 	t := theme.Current()
-	uikit.Card(c).Key("mcp-service-bar").FillWidth().Shrink(0).Padding(t.Space.N10, t.Space.N16).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N14).Children(func() {
-			sw := uikit.Switch(c, &a.mcp.running, uikit.ToggleProps{
-				Label: locales.MessageEnableMcpService(), Motion: uikit.MotionOverride(a.reduceMotion(c)),
-			})
-			if sw.Changed() {
-				a.configureMCPBackend()
-			}
-			uikit.Text(c, locales.MessageMcpService(), uikit.TextProps{Style: uikit.TextBodyStrong})
-			statusText := locales.MessageRunning()
-			statusTone := uikit.ToneSuccess
-			if !a.mcp.running {
-				statusText = locales.MessageOff()
-				statusTone = uikit.ToneNeutral
-			}
-			uikit.Badge(c, statusText, uikit.BadgeProps{Tone: statusTone, Dot: true, Size: uikit.SizeMd})
+	ui.Row(c).Key("mcp-service-bar").FillWidth().Shrink(0).Padding(t.Space.N10, t.Space.N16).
+		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).
+		AlignItems(ui.Center).Gap(t.Space.N14).Children(func() {
+		sw := uikit.Switch(c, &a.mcp.running, uikit.ToggleProps{
+			Label: locales.MessageEnableMcpService(), Motion: uikit.MotionOverride(a.reduceMotion(c)),
+		})
+		if sw.Changed() {
+			a.configureMCPBackend()
+		}
+		uikit.Text(c, locales.MessageMcpService(), uikit.TextProps{Style: uikit.TextBodyStrong})
+		statusText := locales.MessageRunning()
+		statusTone := uikit.ToneSuccess
+		if !a.mcp.running {
+			statusText = locales.MessageOff()
+			statusTone = uikit.ToneNeutral
+		}
+		uikit.Badge(c, statusText, uikit.BadgeProps{Tone: statusTone, Dot: true, Size: uikit.SizeMd})
 
-			ui.Row(c).Gap(t.Space.N6).AlignItems(ui.Center).Children(func() {
-				uikit.Text(
-					c,
-					locales.MessageListeningAddress(),
-					uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary},
-				)
-				addr := a.mcpListenAddress()
-				if uikit.CopyField(
-					c,
-					addr,
-					uikit.CopyFieldProps{Key: "mcp-listen-addr", Label: locales.MessageCopyListeningAddress()},
-				).Copied {
-					mygo.Clipboard.WriteText("http://" + addr + "/mcp")
-				}
-			})
-
-			activeKeys, enabledPolicies := a.mcp.enabledCounts()
-			statPair := func(label, val string, warn bool) {
-				ui.Row(c).Gap(t.Space.N4).AlignItems(ui.Center).Children(func() {
-					uikit.Text(c, label, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
-					tone := uikit.ToneNeutral
-					if warn {
-						tone = uikit.ToneWarning
-					}
-					uikit.Text(c, val, uikit.TextProps{Style: uikit.TextBodyStrong, Tone: tone}).FontFeatures("tnum")
-				})
+		ui.Row(c).Gap(t.Space.N6).AlignItems(ui.Center).Children(func() {
+			uikit.Text(
+				c,
+				locales.MessageListeningAddress(),
+				uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary},
+			)
+			addr := a.mcpListenAddress()
+			if uikit.CopyField(
+				c,
+				addr,
+				uikit.CopyFieldProps{Key: "mcp-listen-addr", Label: locales.MessageCopyListeningAddress()},
+			).Copied {
+				mygo.Clipboard.WriteText("http://" + addr + "/mcp")
 			}
-			statPair(locales.MessageUptime(), a.mcp.uptime, false)
-			statPair(locales.MessageEnableKey(), strconv.Itoa(activeKeys), false)
-			statPair(locales.MessageEnablePolicy(), strconv.Itoa(enabledPolicies), false)
-			statPair(locales.MessageCallsToday(), strconv.Itoa(a.mcp.todayCalls), false)
-			statPair(locales.MessageBlockedToday(), strconv.Itoa(a.mcp.todayIntercepts), a.mcp.todayIntercepts > 0)
+		})
 
-			ui.Spacer(c)
-			ui.Row(c).Gap(t.Space.N6).Shrink(0).AlignItems(ui.Center).Children(func() {
-				if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{
-					Key: "mcp-copy-config", Label: locales.MessageCopyClientConfiguration(),
-				}).Clicked() {
-					mygo.Clipboard.WriteText(a.mcpClientConfigJSON())
-					a.mcp.configModalOpen = true
+		activeKeys, enabledPolicies := a.mcp.enabledCounts()
+		statPair := func(label, val string, warn bool) {
+			ui.Row(c).Gap(t.Space.N4).AlignItems(ui.Center).Children(func() {
+				uikit.Text(c, label, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
+				tone := uikit.ToneNeutral
+				if warn {
+					tone = uikit.ToneWarning
 				}
-				if uikit.IconButton(c, uikit.IconEdit, uikit.IconButtonProps{
-					Key: "mcp-edit-listen", Label: locales.MessageEditListenerConfiguration(),
-				}).Clicked() {
-					a.mcp.hostDraft, a.mcp.portDraft = a.mcp.host, a.mcp.port
-					a.mcp.listenModalOpen = true
-				}
+				uikit.Text(c, val, uikit.TextProps{Style: uikit.TextBodyStrong, Tone: tone}).FontFeatures("tnum")
 			})
+		}
+		statPair(locales.MessageUptime(), a.mcp.uptime, false)
+		statPair(locales.MessageEnableKey(), strconv.Itoa(activeKeys), false)
+		statPair(locales.MessageEnablePolicy(), strconv.Itoa(enabledPolicies), false)
+		statPair(locales.MessageCallsToday(), strconv.Itoa(a.mcp.todayCalls), false)
+		statPair(locales.MessageBlockedToday(), strconv.Itoa(a.mcp.todayIntercepts), a.mcp.todayIntercepts > 0)
+
+		ui.Spacer(c)
+		ui.Row(c).Gap(t.Space.N6).Shrink(0).AlignItems(ui.Center).Children(func() {
+			if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{
+				Key: "mcp-copy-config", Label: locales.MessageCopyClientConfiguration(),
+			}).Clicked() {
+				mygo.Clipboard.WriteText(a.mcpClientConfigJSON())
+				a.mcp.configModalOpen = true
+			}
+			if uikit.IconButton(c, uikit.IconEdit, uikit.IconButtonProps{
+				Key: "mcp-edit-listen", Label: locales.MessageEditListenerConfiguration(),
+			}).Clicked() {
+				a.mcp.hostDraft, a.mcp.portDraft = a.mcp.host, a.mcp.port
+				a.mcp.listenModalOpen = true
+			}
 		})
 	})
 }
@@ -421,66 +464,66 @@ func (m *mcpUIState) enabledCounts() (activeKeys, enabledPolicies int) {
 	return activeKeys, enabledPolicies
 }
 
-func (a *app) mcpMainCardContent(c *ui.Context) {
+func (a *app) mcpTabBarRow(c *ui.Context) {
 	t := theme.Current()
 	auditCount := a.mcp.auditTotal
+	agentCount := len(a.agents)
 	activeKeys, enabledPolicies := a.mcp.enabledCounts()
-	ui.Column(c).Fill().Children(func() {
-		// Top tab bar + contextual actions
-		ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.N10, t.Space.N14).
-			BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).
-			AlignItems(ui.Center).Gap(t.Space.N10).Wrap().Children(func() {
-			items := []uikit.SegItem{
-				{Label: locales.MessageAccessKeys(), Icon: uikit.IconKey, Count: &activeKeys},
-				{Label: locales.MessageInterceptionPolicies(), Icon: uikit.IconShield, Count: &enabledPolicies},
-				{Label: locales.MessageAuditLog(), Icon: uikit.IconDocument, Count: &auditCount},
-			}
-			uikit.Segmented(c, &a.mcp.activeTab, items, uikit.SegmentedProps{
-				Motion: uikit.MotionOverride(a.reduceMotion(c)),
-				Label:  locales.MessageMcpTabs(), CountMax: 99,
-			})
-			ui.Spacer(c)
-			switch a.mcp.activeTab {
-			case 0:
-				if uikit.Button(
-					c,
-					locales.MessageNewKey(),
-					uikit.ButtonProps{Variant: uikit.ButtonPrimary, Icon: uikit.IconPlus},
-				).Clicked() {
-					a.openNewMCPKeyModal()
-				}
-			case 1:
-				if uikit.Button(
-					c,
-					locales.MessageNewPolicy(),
-					uikit.ButtonProps{Variant: uikit.ButtonPrimary, Icon: uikit.IconPlus},
-				).Clicked() {
-					a.openNewMCPPolicyModal()
-				}
-			case 2:
-				if uikit.Button(
-					c,
-					locales.McpRetentionAction(a.mcp.retentionDays),
-					uikit.ButtonProps{Variant: uikit.ButtonPlain, Size: uikit.SizeSm},
-				).Clicked() {
-					a.mcp.retentionOpen = true
-				}
-				if uikit.IconButton(
-					c,
-					uikit.IconRefresh,
-					uikit.IconButtonProps{Key: "audit-refresh", Label: locales.MessageRefreshAuditLog(), Size: uikit.SizeSm},
-				).Clicked() {
-					a.refreshMCPBackend()
-				}
-			}
+	ui.Row(c).Key("mcp-tab-bar").FillWidth().Shrink(0).Padding(t.Space.N8, t.Space.N14).
+		AlignItems(ui.Center).Gap(t.Space.N10).Wrap().Children(func() {
+		items := []uikit.SegItem{
+			{Label: locales.MessageAccessKeys(), Icon: uikit.IconKey, Count: &activeKeys},
+			{Label: locales.MessageInterceptionPolicies(), Icon: uikit.IconShield, Count: &enabledPolicies},
+			{Label: locales.MessageAuditLog(), Icon: uikit.IconDocument, Count: &auditCount},
+			{Label: locales.TrayAgentSessions(), Icon: uikit.IconBot, Count: &agentCount},
+		}
+		uikit.Segmented(c, &a.mcp.activeTab, items, uikit.SegmentedProps{
+			Motion: uikit.MotionOverride(a.reduceMotion(c)),
+			Label:  locales.MessageMcpTabs(), CountMax: 99,
 		})
+		ui.Spacer(c)
 		switch a.mcp.activeTab {
-		case 0:
-			a.mcpKeysTab(c)
-		case 1:
-			a.mcpPoliciesTab(c)
-		default:
-			a.mcpAuditTab(c)
+		case mcpTabKeys:
+			if uikit.Button(
+				c,
+				locales.MessageNewKey(),
+				uikit.ButtonProps{Variant: uikit.ButtonPrimary, Icon: uikit.IconPlus},
+			).Clicked() {
+				a.openNewMCPKeyModal()
+			}
+		case mcpTabPolicies:
+			if uikit.Button(
+				c,
+				locales.MessageNewPolicy(),
+				uikit.ButtonProps{Variant: uikit.ButtonPrimary, Icon: uikit.IconPlus},
+			).Clicked() {
+				a.openNewMCPPolicyModal()
+			}
+		case mcpTabAudit:
+			if uikit.Button(
+				c,
+				locales.McpRetentionAction(a.mcp.retentionDays),
+				uikit.ButtonProps{Variant: uikit.ButtonPlain, Size: uikit.SizeSm},
+			).Clicked() {
+				a.mcp.retentionOpen = true
+			}
+			if uikit.IconButton(
+				c,
+				uikit.IconRefresh,
+				uikit.IconButtonProps{Key: "audit-refresh", Label: locales.MessageRefreshAuditLog(), Size: uikit.SizeSm},
+			).Clicked() {
+				a.refreshMCPBackend()
+			}
+		case mcpTabSessions:
+			if a.agentIdleCount() > 0 {
+				if uikit.Button(
+					c,
+					locales.AgentSessionsClearIdle(),
+					uikit.ButtonProps{Variant: uikit.ButtonPlain, Size: uikit.SizeSm, Icon: uikit.IconTrash},
+				).Clicked() {
+					a.clearIdleAgentSessions()
+				}
+			}
 		}
 	})
 }

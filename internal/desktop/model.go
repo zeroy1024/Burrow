@@ -63,8 +63,6 @@ func (tab *workspaceTab) canSeparateSessions() bool {
 }
 
 type remoteSession struct {
-	// agent marks the read-only record of an MCP agent; it has no shell of its own.
-	agent                       *agentView
 	endpoint                    host
 	temporary                   bool
 	connection                  *sshConnectionGroup
@@ -265,16 +263,12 @@ func (a *app) detachPaneToTab(source *workspaceTab, session *remoteSession, inde
 
 func (a *app) closeTab(index int) {
 	if tab := a.tabs.Items[index]; tab.Root != nil {
-		// An agent's record outlives its tab; a shell's tab reopens as a new shell.
-		if session := tab.Focused; session.agent != nil {
-			a.closeAgentSession(session.agent)
-		} else {
-			for _, session := range tab.Root.Sessions() {
-				releaseSSH(session)
-			}
-			a.closedTabs = append(a.closedTabs, closedWorkspaceTab{host: session.host, section: sectionSSH,
-				endpoint: cloneHostEndpoint(session.endpoint), temporary: session.temporary, connection: session.connection})
+		for _, session := range tab.Root.Sessions() {
+			releaseSSH(session)
 		}
+		session := tab.Focused
+		a.closedTabs = append(a.closedTabs, closedWorkspaceTab{host: session.host, section: sectionSSH,
+			endpoint: cloneHostEndpoint(session.endpoint), temporary: session.temporary, connection: session.connection})
 	}
 	closedActive := index == a.tabs.Active
 	a.tabs.Remove(index)
@@ -285,7 +279,7 @@ func (a *app) closeTab(index int) {
 
 func (a *app) splitSession(session *remoteSession, stacked bool) {
 	tab := a.currentTab()
-	if session.agent != nil || tab.Root.Count() >= maxTerminalPanes {
+	if tab.Root.Count() >= maxTerminalPanes {
 		return
 	}
 	zone := dropRight

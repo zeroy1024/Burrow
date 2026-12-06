@@ -878,16 +878,6 @@ func (msgs Messages) AgentSessionView() string {
 	return Catalog.Format(msgs.locale, "agentSessionView", nil)
 }
 
-// AgentSessionTab says "AI · %s"
-// in the language the app shows.
-func AgentSessionTab() string { return In(i18n.Locale()).AgentSessionTab() }
-
-// AgentSessionTab says "AI · %s"
-// in the language of msgs.
-func (msgs Messages) AgentSessionTab() string {
-	return Catalog.Format(msgs.locale, "agentSessionTab", nil)
-}
-
 // AgentSessionReadOnly says "AI 会话 · 只读"
 // in the language the app shows.
 func AgentSessionReadOnly() string { return In(i18n.Locale()).AgentSessionReadOnly() }
@@ -918,46 +908,172 @@ func (msgs Messages) AgentSessionExit() string {
 	return Catalog.Format(msgs.locale, "agentSessionExit", nil)
 }
 
-// AgentSessionNoMonitoring says "AI 会话不采集监控"
+// AgentSessionsEmptyTitle says "还没有 AI 会话"
 // in the language the app shows.
-func AgentSessionNoMonitoring() string { return In(i18n.Locale()).AgentSessionNoMonitoring() }
+func AgentSessionsEmptyTitle() string { return In(i18n.Locale()).AgentSessionsEmptyTitle() }
 
-// AgentSessionNoMonitoring says "AI 会话不采集监控"
+// AgentSessionsEmptyTitle says "还没有 AI 会话"
 // in the language of msgs.
-func (msgs Messages) AgentSessionNoMonitoring() string {
-	return Catalog.Format(msgs.locale, "agentSessionNoMonitoring", nil)
+func (msgs Messages) AgentSessionsEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "agentSessionsEmptyTitle", nil)
 }
 
-// AgentSessionNoMonitoringDetail says "此视图只读展示 agent 通过 MCP 执行的操作。"
+// AgentSessionsEmptyDetail says "当 AI agent 通过 MCP …"
 // in the language the app shows.
-func AgentSessionNoMonitoringDetail() string {
-	return In(i18n.Locale()).AgentSessionNoMonitoringDetail()
+func AgentSessionsEmptyDetail() string { return In(i18n.Locale()).AgentSessionsEmptyDetail() }
+
+// AgentSessionsEmptyDetail says "当 AI agent 通过 MCP …"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsEmptyDetail() string {
+	return Catalog.Format(msgs.locale, "agentSessionsEmptyDetail", nil)
 }
 
-// AgentSessionNoMonitoringDetail says "此视图只读展示 agent 通过 MCP 执行的操作。"
+// AgentSessionsAllActivity says "全部实时动态"
+// in the language the app shows.
+func AgentSessionsAllActivity() string { return In(i18n.Locale()).AgentSessionsAllActivity() }
+
+// AgentSessionsAllActivity says "全部实时动态"
 // in the language of msgs.
-func (msgs Messages) AgentSessionNoMonitoringDetail() string {
-	return Catalog.Format(msgs.locale, "agentSessionNoMonitoringDetail", nil)
+func (msgs Messages) AgentSessionsAllActivity() string {
+	return Catalog.Format(msgs.locale, "agentSessionsAllActivity", nil)
 }
 
-// AgentSessionSetting says "自动显示 AI 会话"
+// AgentSessionsAllActivityDetail says "按时间聚合全部 AI 会话的操作"
 // in the language the app shows.
-func AgentSessionSetting() string { return In(i18n.Locale()).AgentSessionSetting() }
-
-// AgentSessionSetting says "自动显示 AI 会话"
-// in the language of msgs.
-func (msgs Messages) AgentSessionSetting() string {
-	return Catalog.Format(msgs.locale, "agentSessionSetting", nil)
+func AgentSessionsAllActivityDetail() string {
+	return In(i18n.Locale()).AgentSessionsAllActivityDetail()
 }
 
-// AgentSessionSettingDetail says "agent 通过 MCP 操作连接时，在后台打开只读选项卡，实时显示命令与输出"
-// in the language the app shows.
-func AgentSessionSettingDetail() string { return In(i18n.Locale()).AgentSessionSettingDetail() }
-
-// AgentSessionSettingDetail says "agent 通过 MCP 操作连接时，在后台打开只读选项卡，实时显示命令与输出"
+// AgentSessionsAllActivityDetail says "按时间聚合全部 AI 会话的操作"
 // in the language of msgs.
-func (msgs Messages) AgentSessionSettingDetail() string {
-	return Catalog.Format(msgs.locale, "agentSessionSettingDetail", nil)
+func (msgs Messages) AgentSessionsAllActivityDetail() string {
+	return Catalog.Format(msgs.locale, "agentSessionsAllActivityDetail", nil)
+}
+
+// AgentSessionsViewAudit says "查看关联审计"
+// in the language the app shows.
+func AgentSessionsViewAudit() string { return In(i18n.Locale()).AgentSessionsViewAudit() }
+
+// AgentSessionsViewAudit says "查看关联审计"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsViewAudit() string {
+	return Catalog.Format(msgs.locale, "agentSessionsViewAudit", nil)
+}
+
+// AgentSessionsClearIdle says "清除空闲会话"
+// in the language the app shows.
+func AgentSessionsClearIdle() string { return In(i18n.Locale()).AgentSessionsClearIdle() }
+
+// AgentSessionsClearIdle says "清除空闲会话"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsClearIdle() string {
+	return Catalog.Format(msgs.locale, "agentSessionsClearIdle", nil)
+}
+
+// AgentSessionsClearRecord says "清除记录"
+// in the language the app shows.
+func AgentSessionsClearRecord() string { return In(i18n.Locale()).AgentSessionsClearRecord() }
+
+// AgentSessionsClearRecord says "清除记录"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsClearRecord() string {
+	return Catalog.Format(msgs.locale, "agentSessionsClearRecord", nil)
+}
+
+// AgentSessionsOpenInMcp says "在 MCP 中查看"
+// in the language the app shows.
+func AgentSessionsOpenInMcp() string { return In(i18n.Locale()).AgentSessionsOpenInMcp() }
+
+// AgentSessionsOpenInMcp says "在 MCP 中查看"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsOpenInMcp() string {
+	return Catalog.Format(msgs.locale, "agentSessionsOpenInMcp", nil)
+}
+
+// AgentSessionsListLabel says "AI 会话列表"
+// in the language the app shows.
+func AgentSessionsListLabel() string { return In(i18n.Locale()).AgentSessionsListLabel() }
+
+// AgentSessionsListLabel says "AI 会话列表"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsListLabel() string {
+	return Catalog.Format(msgs.locale, "agentSessionsListLabel", nil)
+}
+
+// AgentSessionsScrollbar says "AI 会话列表滚动条"
+// in the language the app shows.
+func AgentSessionsScrollbar() string { return In(i18n.Locale()).AgentSessionsScrollbar() }
+
+// AgentSessionsScrollbar says "AI 会话列表滚动条"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsScrollbar() string {
+	return Catalog.Format(msgs.locale, "agentSessionsScrollbar", nil)
+}
+
+// AgentSessionsRunningCount says "AI 会话 · {count} 项运行中"
+// in the language the app shows.
+func AgentSessionsRunningCount(count int) string {
+	return In(i18n.Locale()).AgentSessionsRunningCount(count)
+}
+
+// AgentSessionsRunningCount says "AI 会话 · {count} 项运行中"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsRunningCount(count int) string {
+	return Catalog.Format(msgs.locale, "agentSessionsRunningCount", map[string]any{"count": count})
+}
+
+// AgentSessionsTotalCount says "AI 会话 · {count} 个会话"
+// in the language the app shows.
+func AgentSessionsTotalCount(count int) string {
+	return In(i18n.Locale()).AgentSessionsTotalCount(count)
+}
+
+// AgentSessionsTotalCount says "AI 会话 · {count} 个会话"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsTotalCount(count int) string {
+	return Catalog.Format(msgs.locale, "agentSessionsTotalCount", map[string]any{"count": count})
+}
+
+// AgentSessionsOpCount says "{count} 次操作"
+// in the language the app shows.
+func AgentSessionsOpCount(count int) string { return In(i18n.Locale()).AgentSessionsOpCount(count) }
+
+// AgentSessionsOpCount says "{count} 次操作"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsOpCount(count int) string {
+	return Catalog.Format(msgs.locale, "agentSessionsOpCount", map[string]any{"count": count})
+}
+
+// AgentSessionsReadOnlyBadge says "只读"
+// in the language the app shows.
+func AgentSessionsReadOnlyBadge() string { return In(i18n.Locale()).AgentSessionsReadOnlyBadge() }
+
+// AgentSessionsReadOnlyBadge says "只读"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsReadOnlyBadge() string {
+	return Catalog.Format(msgs.locale, "agentSessionsReadOnlyBadge", nil)
+}
+
+// AgentSessionsRecent says "近期会话"
+// in the language the app shows.
+func AgentSessionsRecent() string { return In(i18n.Locale()).AgentSessionsRecent() }
+
+// AgentSessionsRecent says "近期会话"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsRecent() string {
+	return Catalog.Format(msgs.locale, "agentSessionsRecent", nil)
+}
+
+// AgentSessionsSummary says "{sessions} 个会话 · {ops} 次操作"
+// in the language the app shows.
+func AgentSessionsSummary(sessions int, ops int) string {
+	return In(i18n.Locale()).AgentSessionsSummary(sessions, ops)
+}
+
+// AgentSessionsSummary says "{sessions} 个会话 · {ops} 次操作"
+// in the language of msgs.
+func (msgs Messages) AgentSessionsSummary(sessions int, ops int) string {
+	return Catalog.Format(msgs.locale, "agentSessionsSummary", map[string]any{"sessions": sessions, "ops": ops})
 }
 
 // MessageBits says "%s · %d 位"

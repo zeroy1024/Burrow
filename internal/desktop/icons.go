@@ -33,6 +33,7 @@ var (
 	lockIcon       = uikit.IconSVG(uikit.IconLock)
 	routeIcon      = uikit.IconSVG(uikit.IconRoute)
 	globeIcon      = uikit.IconSVG(uikit.IconGlobe)
+	botIcon        = uikit.IconSVG(uikit.IconBot)
 )
 
 type systemStyle struct {
