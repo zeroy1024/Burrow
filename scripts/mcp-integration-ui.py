@@ -288,10 +288,19 @@ class Suite:
         driver.click("AI 会话", "radio")
 
         def mirrored():
-            labels = [node.get("label", "") for node in driver.nodes()]
-            transcript = next((label for label in labels if "输入 printf 'seven'; exit 7 输出 seven" in label), "")
-            return ("退出码 7" in transcript and "输出 MCP-SSH-OK diagnostic" in transcript
-                    and "已超时" in transcript and "输入 sleep 10" in transcript
+            nodes = driver.nodes()
+            labels = [node.get("label", "") for node in nodes]
+            transcript = next((
+                " ".join(child.get("label", "") for child in nodes
+                         if child.get("parent") == node.get("id") and child.get("label"))
+                for node in nodes if node.get("role") == "scroll" and any(
+                    child.get("parent") == node.get("id") and "printf 'seven'; exit 7" in child.get("label", "")
+                    for child in nodes
+                )
+            ), "")
+            return ("退出码 7" in transcript and "printf 'seven'; exit 7" in transcript and "seven" in transcript
+                    and "MCP-SSH-OK diagnostic" in transcript
+                    and "已超时" in transcript and "sleep 10" in transcript
                     and any(label.startswith("AI 会话 · 只读 由 integration-full 操作") for label in labels))
         driver.wait("agent commands, output, exit codes and the read-only notice in MCP AI sessions", mirrored)
         self.case("MCP AI sessions view mirrors agent commands, output, exit codes and timeouts read-only without opening SSH tabs")
