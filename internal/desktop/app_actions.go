@@ -64,6 +64,17 @@ func windowVibrancy() mygo.Vibrancy {
 	}
 }
 
+func flyoutVibrancy() mygo.Vibrancy {
+	switch runtime.GOOS {
+	case "darwin":
+		return mygo.VibrancyPopover
+	case "windows":
+		return mygo.VibrancyAcrylic
+	default:
+		return mygo.VibrancyNone
+	}
+}
+
 func (a *app) syncWindowMaterial() {
 	if a.window == nil {
 		return

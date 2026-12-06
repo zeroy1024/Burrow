@@ -41,6 +41,8 @@ PALETTE={
    'tooltipDark':C(alpha_scale('gray', 5, .95, 'dark')),
    'scrollbarLight':C(alpha_scale('gray', 12, .32)),
    'scrollbarDark':C(alpha_scale('gray', 12, .35, 'dark')),
+   'popupLight':C(A('255,255,255','.84')),
+   'popupDark':C(alpha_scale('gray', 4, .82, 'dark')),
  },
  'space':{str(v):D(v) for v in [0,1,2,3,4,5,6,7,8,9,10,12,14,15,16,18,22,24]},
  'radius':{str(v):D(v) for v in [1,2,3,4,5,6,7,8,9,10,12,20]},
@@ -1100,3 +1102,33 @@ COMP['listRow'].update({
  'bgSelectedOnGlass':'color.accent.tint16',
 })
 COMP['fileList']['zebraOnGlass']='color.glass.zebra'
+
+# Within-window frosted glass for menus, dropdowns, and popovers.
+SEM['glass']['popupBlur']=D(24,'弹层与菜单的窗内背景模糊半径')
+SEM['color']['glass']['popupBg']=C(P('material.popupLight'),'毛玻璃菜单与浮层底色')
+SEM['shadow']['popupGlass']=SH([
+ L(0,0,0,.5,P('white.a85'),True),
+ L(0,0,0,.5,P('black.a10')),
+ L(0,10,28,0,P('black.a14')),
+ L(0,2,6,0,P('black.a07')),
+],'毛玻璃菜单与浮层的高光描边和投影')
+DARK.update({
+ 'color.glass.popupBg':P('material.popupDark'),
+ 'shadow.popupGlass':[
+  L(0,0,0,.5,P('whiteA.a16'),True),
+  L(0,0,0,.5,P('blackA.a40')),
+  L(0,10,28,0,P('blackA.a45')),
+  L(0,2,6,0,P('blackA.a25')),
+ ],
+})
+COMP['menu'].update({
+ 'bgOnGlass':'color.glass.popupBg',
+ 'blur':'glass.popupBlur',
+ 'shadowOnGlass':'shadow.popupGlass',
+ 'itemHoverOnGlass':'color.glass.rowHover',
+})
+COMP['popover'].update({
+ 'bgOnGlass':'color.glass.popupBg',
+ 'blur':'glass.popupBlur',
+ 'shadowOnGlass':'shadow.popupGlass',
+})

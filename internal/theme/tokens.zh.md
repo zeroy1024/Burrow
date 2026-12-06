@@ -8,9 +8,9 @@
 
 | 层 | 数量 | 说明 |
 |---|---|---|
-| palette（primitives） | 687 | 原始色值与刻度，其中 17 个为推导值（derived） |
-| semantic（每个主题一份） | 535 | 浅色作为基础，深色覆盖其中 149 个 |
-| component | 1140 | 只引用 semantic；换主题时自动跟随 |
+| palette（primitives） | 689 | 原始色值与刻度，其中 17 个为推导值（derived） |
+| semantic（每个主题一份） | 538 | 浅色作为基础，深色覆盖其中 151 个 |
+| component | 1147 | 只引用 semantic；换主题时自动跟随 |
 
 ## 1. 三层结构与引用规则
 
@@ -65,7 +65,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 
 - 设计稿没画：`color.state.pressed`（按下）、`size.dropLine`（MyGo `ListState.Reorder` 插入线 2px）、组件 `menu.*`（按浮起层/拖动卡片推导）、`button.bgHover/bgPressed`、`iconButton.bgHover`。
 - tab 拖动、窗格拖动没有单独设计：`reorderMotion.tabDisplace / paneDisplace / paneDrop` 沿用 sider 拖动的弹簧参数。
-- 暗色主题覆盖 149 项，使用 Radix 暗色色阶和暗色材质。
+- 暗色主题覆盖 151 项，使用 Radix 暗色色阶和暗色材质。
 - 原生文件面板补充尺寸与演示传输吞吐标为 **derived**。侧栏旧连接状态和会话选中令牌继续供兼容用途，`siderItem.bgActive` 表示目录条目的原生焦点反馈。
 - 检查深色品牌字形对比度（如 CentOS、Debian）；渲染时可向白色混合，不改写品牌原色。
 
@@ -646,6 +646,8 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `palette.material.tooltipDark` | rgba(49,49,49,0.94902) |  |
 | `palette.material.scrollbarLight` | rgba(32,32,32,0.321569) |  |
 | `palette.material.scrollbarDark` | rgba(238,238,238,0.34902) |  |
+| `palette.material.popupLight` | rgba(255,255,255,0.84) |  |
+| `palette.material.popupDark` | rgba(42,42,42,0.819608) |  |
 
 ### palette.space
 | token | 值 | 备注 |
@@ -1008,6 +1010,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `color.glass.zebra` | rgba(0,0,0,0.0235294) | rgba(255,255,255,0.0352941) | 磨砂卡片内列表斑马纹 |
 | `color.glass.selectedTile` | rgba(255,255,255,0.75) | rgba(255,255,255,0.12) | 原生玻璃选中行内的图标块底色 |
 | `color.glass.sidebarBackdrop` | #e8e8e8 | #191919 | 原生玻璃侧栏的对比度估算基准底色 |
+| `color.glass.popupBg` | rgba(255,255,255,0.84) | rgba(42,42,42,0.819608) | 毛玻璃菜单与浮层底色 |
 | `color.danger.default` | #e5484d | ＝ | 失败圆点、失败图标 |
 | `color.danger.text` | #ce2c31 | #ff9592 | 失败文字 |
 | `color.danger.onTitleTab` | #ce2c31 | #ffd1d9 | 标题栏选中标签的错误文字 |
@@ -1344,6 +1347,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `shadow.controlFocus` | 0px 0px 0px 1.5px #0588f0, 0px 0px 0px 5.5px rgba(0,144,255,0.160784) | 0px 0px 0px 1.5px #0090ff, 0px 0px 0px 5.5px rgba(0,144,255,0.239216) |  |
 | `shadow.cardInset` | inset 0px 0px 0px 0.5px rgba(0,0,0,0.06) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.08) | UIKit 卡片内描边，外框几何不变 |
 | `shadow.cardTranslucent` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.75), 0px 1px 3px 0px rgba(0,0,0,0.06), 0px 0px 0px 0.5px rgba(0,0,0,0.07) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.12), 0px 1px 4px 0px rgba(0,0,0,0.25), 0px 0px 0px 0.5px rgba(0,0,0,0.25) | 半透明窗口下的磨砂卡片内高光与轻投影 |
+| `shadow.popupGlass` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.85), 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.14), 0px 2px 6px 0px rgba(0,0,0,0.07) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.16), 0px 0px 0px 0.5px rgba(0,0,0,0.4), 0px 10px 28px 0px rgba(0,0,0,0.45), 0px 2px 6px 0px rgba(0,0,0,0.25) | 毛玻璃菜单与浮层的高光描边和投影 |
 
 ### glass
 | token | Light | Dark（derived） | 用途 |
@@ -1369,6 +1373,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `glass.bar.saturate` | 1.8 | ＝ |  |
 | `glass.paneActionBlur` | 4px | ＝ |  |
 | `glass.paneRevealBlur` | 8px | ＝ |  |
+| `glass.popupBlur` | 24px | ＝ | 弹层与菜单的窗内背景模糊半径 |
 
 ### opacity
 | token | Light | Dark（derived） | 用途 |
@@ -2009,6 +2014,10 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `menu.itemHoverText` | `{color.text.primary}` | #202020 | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
 | `menu.fontSize` | `{font.size.body}` | 12.5px | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
 | `menu.separator` | `{color.border.subtle}` | #f0f0f0 | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
+| `menu.bgOnGlass` | `{color.glass.popupBg}` | rgba(255,255,255,0.84) | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
+| `menu.blur` | `{glass.popupBlur}` | 24px | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
+| `menu.shadowOnGlass` | `{shadow.popupGlass}` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.85), 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.14), 0px 2px 6px 0px rgba(0,0,0,0.07) | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
+| `menu.itemHoverOnGlass` | `{color.glass.rowHover}` | rgba(0,0,0,0.0588235) | **derived** 设计稿未画菜单，按浮起层/拖动卡片推导 |
 
 ### floatPill
 | token | 引用 | Light 值 | 说明 |
@@ -2791,6 +2800,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `popover.padding` | `{space.12}` | 12px |  |
 | `popover.bg` | `{color.surface.raised}` | #ffffff | 浮起层：菜单、拖动卡片及预览 |
 | `popover.shadow` | `{shadow.lift}` | 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.16), 0px 2px 6px 0px rgba(0,0,0,0.08) | 拖动中卡片 |
+| `popover.bgOnGlass` | `{color.glass.popupBg}` | rgba(255,255,255,0.84) | 毛玻璃菜单与浮层底色 |
+| `popover.blur` | `{glass.popupBlur}` | 24px | 弹层与菜单的窗内背景模糊半径 |
+| `popover.shadowOnGlass` | `{shadow.popupGlass}` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.85), 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.14), 0px 2px 6px 0px rgba(0,0,0,0.07) | 毛玻璃菜单与浮层的高光描边和投影 |
 
 ### trayPanel
 | token | 引用 | Light 值 | 说明 |

@@ -131,6 +131,8 @@ type PaletteTokensMaterial struct {
 	TooltipDark    color.NRGBA
 	ScrollbarLight color.NRGBA
 	ScrollbarDark  color.NRGBA
+	PopupLight     color.NRGBA
+	PopupDark      color.NRGBA
 }
 
 // PaletteTokensSpace groups tokens.
@@ -552,6 +554,7 @@ type ColorsGlass struct {
 	Zebra           color.NRGBA // 磨砂卡片内列表斑马纹
 	SelectedTile    color.NRGBA // 原生玻璃选中行内的图标块底色
 	SidebarBackdrop color.NRGBA // 原生玻璃侧栏的对比度估算基准底色
+	PopupBg         color.NRGBA // 毛玻璃菜单与浮层底色
 }
 
 // ColorsDanger groups tokens.
@@ -967,6 +970,7 @@ type Shadows struct {
 	ControlFocus      Shadow
 	CardInset         Shadow // UIKit 卡片内描边，外框几何不变
 	CardTranslucent   Shadow // 半透明窗口下的磨砂卡片内高光与轻投影
+	PopupGlass        Shadow // 毛玻璃菜单与浮层的高光描边和投影
 }
 
 // GlassFade groups tokens.
@@ -1007,6 +1011,7 @@ type Glass struct {
 	Bar            GlassBar
 	PaneActionBlur float32
 	PaneRevealBlur float32
+	PopupBlur      float32 // 弹层与菜单的窗内背景模糊半径
 }
 
 // Opacities groups tokens.
@@ -1666,16 +1671,20 @@ type TooltipTokens struct {
 
 // MenuTokens groups tokens.
 type MenuTokens struct {
-	Bg            color.NRGBA // ← color.surface.raised
-	Radius        float32     // ← radius.lift
-	Shadow        Shadow      // ← shadow.lift
-	ItemHeight    float32     // ← size.control
-	ItemRadius    float32     // ← radius.controlSm
-	ItemPaddingX  float32     // ← space.8
-	ItemHover     color.NRGBA // ← color.state.hover
-	ItemHoverText color.NRGBA // ← color.text.primary
-	FontSize      float32     // ← font.size.body
-	Separator     color.NRGBA // ← color.border.subtle
+	Bg               color.NRGBA // ← color.surface.raised
+	Radius           float32     // ← radius.lift
+	Shadow           Shadow      // ← shadow.lift
+	ItemHeight       float32     // ← size.control
+	ItemRadius       float32     // ← radius.controlSm
+	ItemPaddingX     float32     // ← space.8
+	ItemHover        color.NRGBA // ← color.state.hover
+	ItemHoverText    color.NRGBA // ← color.text.primary
+	FontSize         float32     // ← font.size.body
+	Separator        color.NRGBA // ← color.border.subtle
+	BgOnGlass        color.NRGBA // ← color.glass.popupBg
+	Blur             float32     // ← glass.popupBlur
+	ShadowOnGlass    Shadow      // ← shadow.popupGlass
+	ItemHoverOnGlass color.NRGBA // ← color.glass.rowHover
 }
 
 // FloatPillTokens groups tokens.
@@ -2454,10 +2463,13 @@ type ToastTokens struct {
 
 // PopoverTokens groups tokens.
 type PopoverTokens struct {
-	Radius  float32     // ← radius.window
-	Padding float32     // ← space.12
-	Bg      color.NRGBA // ← color.surface.raised
-	Shadow  Shadow      // ← shadow.lift
+	Radius        float32     // ← radius.window
+	Padding       float32     // ← space.12
+	Bg            color.NRGBA // ← color.surface.raised
+	Shadow        Shadow      // ← shadow.lift
+	BgOnGlass     color.NRGBA // ← color.glass.popupBg
+	Blur          float32     // ← glass.popupBlur
+	ShadowOnGlass Shadow      // ← shadow.popupGlass
 }
 
 // TrayPanelTokens groups tokens.
@@ -2740,6 +2752,8 @@ var Palette = PaletteTokens{
 		TooltipDark:    color.NRGBA{R: 0x31, G: 0x31, B: 0x31, A: 0xf2},
 		ScrollbarLight: color.NRGBA{R: 0x20, G: 0x20, B: 0x20, A: 0x52},
 		ScrollbarDark:  color.NRGBA{R: 0xee, G: 0xee, B: 0xee, A: 0x59},
+		PopupLight:     color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xd6},
+		PopupDark:      color.NRGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xd1},
 	},
 	Space: PaletteTokensSpace{
 		N0:  0,
@@ -3558,6 +3572,7 @@ func lightSemantic() Semantic {
 				Zebra:           RadixLightAlpha.Gray[1],
 				SelectedTile:    Palette.White.A75,
 				SidebarBackdrop: RadixLight.Gray[3],
+				PopupBg:         Palette.Material.PopupLight,
 			},
 			Danger: ColorsDanger{
 				Default:    RadixLight.Red[8],
@@ -3909,6 +3924,7 @@ func lightSemantic() Semantic {
 			ControlFocus:      Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Blue[9]}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueOverlay.A16}},
 			CardInset:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A06, Inset: true}},
 			CardTranslucent:   Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.White.A75, Inset: true}, {X: 0, Y: 1, Blur: 3, Spread: 0, Color: Palette.Black.A06}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A07}},
+			PopupGlass:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.White.A85, Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A10}, {X: 0, Y: 10, Blur: 28, Spread: 0, Color: Palette.Black.A14}, {X: 0, Y: 2, Blur: 6, Spread: 0, Color: Palette.Black.A07}},
 		},
 		Glass: Glass{
 			Fade: GlassFade{
@@ -3938,6 +3954,7 @@ func lightSemantic() Semantic {
 			},
 			PaneActionBlur: 4,
 			PaneRevealBlur: Palette.Blur.N8,
+			PopupBlur:      24,
 		},
 		Opacity: Opacities{
 			WindowTint:                Palette.Ratio.N0_18,
@@ -4181,6 +4198,8 @@ func darkOverrides(s *Semantic) {
 	s.Color.Glass.Zebra = RadixDarkAlpha.Gray[1]
 	s.Color.Glass.SelectedTile = Palette.WhiteA.A12
 	s.Color.Glass.SidebarBackdrop = RadixDark.Gray[1]
+	s.Color.Glass.PopupBg = Palette.Material.PopupDark
+	s.Shadow.PopupGlass = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A16, Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.BlackA.A40}, {X: 0, Y: 10, Blur: 28, Spread: 0, Color: Palette.BlackA.A45}, {X: 0, Y: 2, Blur: 6, Spread: 0, Color: Palette.BlackA.A25}}
 }
 
 func buildComponents(s *Semantic) Components {
@@ -4674,16 +4693,20 @@ func buildComponents(s *Semantic) Components {
 			RailOffset: s.Space.N8,
 		},
 		Menu: MenuTokens{
-			Bg:            s.Color.Surface.Raised,
-			Radius:        s.Radius.Lift,
-			Shadow:        s.Shadow.Lift,
-			ItemHeight:    s.Size.Control,
-			ItemRadius:    s.Radius.ControlSm,
-			ItemPaddingX:  s.Space.N8,
-			ItemHover:     s.Color.State.Hover,
-			ItemHoverText: s.Color.Text.Primary,
-			FontSize:      s.Font.Size.Body,
-			Separator:     s.Color.Border.Subtle,
+			Bg:               s.Color.Surface.Raised,
+			Radius:           s.Radius.Lift,
+			Shadow:           s.Shadow.Lift,
+			ItemHeight:       s.Size.Control,
+			ItemRadius:       s.Radius.ControlSm,
+			ItemPaddingX:     s.Space.N8,
+			ItemHover:        s.Color.State.Hover,
+			ItemHoverText:    s.Color.Text.Primary,
+			FontSize:         s.Font.Size.Body,
+			Separator:        s.Color.Border.Subtle,
+			BgOnGlass:        s.Color.Glass.PopupBg,
+			Blur:             s.Glass.PopupBlur,
+			ShadowOnGlass:    s.Shadow.PopupGlass,
+			ItemHoverOnGlass: s.Color.Glass.RowHover,
 		},
 		FloatPill: FloatPillTokens{
 			Bg:           s.Color.Glass.Float,
@@ -5374,10 +5397,13 @@ func buildComponents(s *Semantic) Components {
 			Timeout:  s.Motion.Duration.AutoHide,
 		},
 		Popover: PopoverTokens{
-			Radius:  s.Radius.Window,
-			Padding: s.Space.N12,
-			Bg:      s.Color.Surface.Raised,
-			Shadow:  s.Shadow.Lift,
+			Radius:        s.Radius.Window,
+			Padding:       s.Space.N12,
+			Bg:            s.Color.Surface.Raised,
+			Shadow:        s.Shadow.Lift,
+			BgOnGlass:     s.Color.Glass.PopupBg,
+			Blur:          s.Glass.PopupBlur,
+			ShadowOnGlass: s.Shadow.PopupGlass,
 		},
 		TrayPanel: TrayPanelTokens{
 			Width:                s.Size.TrayPanel,

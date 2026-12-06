@@ -8,9 +8,9 @@ UI color scales come from the sRGB palettes in [Radix Colors 3.0.0](https://www.
 
 | Layer | Count | Purpose |
 |---|---|---|
-| palette (primitives) | 687 | Literal colors/scales, including 17 derived values |
-| semantic (per theme) | 535 | Light provides the base and Dark overrides 149 values |
-| component | 1140 | Semantic references only; follows the current theme |
+| palette (primitives) | 689 | Literal colors/scales, including 17 derived values |
+| semantic (per theme) | 538 | Light provides the base and Dark overrides 151 values |
+| component | 1147 | Semantic references only; follows the current theme |
 
 ## 1. Layers and reference rules
 
@@ -65,7 +65,7 @@ siderItem.nameColor             <- component, references semantics only
 
 - Missing from designs: pressed state, `size.dropLine` (2px MyGo `ListState.Reorder` line), `menu.*` derived from raised/dragged surfaces, button hover/pressed, icon-button hover.
 - Tab/pane drag reuse sidebar springs: `reorderMotion.tabDisplace / paneDisplace / paneDrop`.
-- Dark overrides 149 values with dark Radix scales and material settings.
+- Dark overrides 151 values with dark Radix scales and material settings.
 - Extra native-pane dimensions and demo throughput are derived. Deprecated sidebar connection/selection tokens remain for compatibility. `siderItem.bgActive` denotes catalog focus.
 - Check dark brand-glyph contrast (for example CentOS/Debian); glyph rendering can mix toward white without rewriting the original brand palette.
 
@@ -646,6 +646,8 @@ siderItem.nameColor             <- component, references semantics only
 | `palette.material.tooltipDark` | rgba(49,49,49,0.94902) |  |
 | `palette.material.scrollbarLight` | rgba(32,32,32,0.321569) |  |
 | `palette.material.scrollbarDark` | rgba(238,238,238,0.34902) |  |
+| `palette.material.popupLight` | rgba(255,255,255,0.84) |  |
+| `palette.material.popupDark` | rgba(42,42,42,0.819608) |  |
 
 ### palette.space
 | token | Value | Notes |
@@ -1008,6 +1010,7 @@ Solid, hover, subtle and selected roles follow Radix steps 9, 10, 3 and 4 of eac
 | `color.glass.zebra` | rgba(0,0,0,0.0235294) | rgba(255,255,255,0.0352941) | Alternating list-row tint inside frosted cards |
 | `color.glass.selectedTile` | rgba(255,255,255,0.75) | rgba(255,255,255,0.12) | Icon-tile fill inside a selected row on native glass |
 | `color.glass.sidebarBackdrop` | #e8e8e8 | #191919 | Nominal backdrop color for contrast checks on transparent sidebars |
+| `color.glass.popupBg` | rgba(255,255,255,0.84) | rgba(42,42,42,0.819608) | Frosted glass background for menus and popovers |
 | `color.danger.default` | #e5484d | ＝ | Failure dots and icons |
 | `color.danger.text` | #ce2c31 | #ff9592 | Failure text |
 | `color.danger.onTitleTab` | #ce2c31 | #ffd1d9 | Error label on a selected title bar tab |
@@ -1344,6 +1347,7 @@ Solid, hover, subtle and selected roles follow Radix steps 9, 10, 3 and 4 of eac
 | `shadow.controlFocus` | 0px 0px 0px 1.5px #0588f0, 0px 0px 0px 5.5px rgba(0,144,255,0.160784) | 0px 0px 0px 1.5px #0090ff, 0px 0px 0px 5.5px rgba(0,144,255,0.239216) |  |
 | `shadow.cardInset` | inset 0px 0px 0px 0.5px rgba(0,0,0,0.06) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.08) | UIKit inner card border without changing outer geometry |
 | `shadow.cardTranslucent` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.75), 0px 1px 3px 0px rgba(0,0,0,0.06), 0px 0px 0px 0.5px rgba(0,0,0,0.07) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.12), 0px 1px 4px 0px rgba(0,0,0,0.25), 0px 0px 0px 0.5px rgba(0,0,0,0.25) | Frosted card specular inner rim and soft elevation shadow |
+| `shadow.popupGlass` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.85), 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.14), 0px 2px 6px 0px rgba(0,0,0,0.07) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.16), 0px 0px 0px 0.5px rgba(0,0,0,0.4), 0px 10px 28px 0px rgba(0,0,0,0.45), 0px 2px 6px 0px rgba(0,0,0,0.25) | Specular inner rim and elevation shadow for frosted menus and popovers |
 
 ### glass
 | token | Light | Dark (derived) | Purpose |
@@ -1369,6 +1373,7 @@ Solid, hover, subtle and selected roles follow Radix steps 9, 10, 3 and 4 of eac
 | `glass.bar.saturate` | 1.8 | ＝ |  |
 | `glass.paneActionBlur` | 4px | ＝ |  |
 | `glass.paneRevealBlur` | 8px | ＝ |  |
+| `glass.popupBlur` | 24px | ＝ | In-window backdrop blur radius for popups and menus |
 
 ### opacity
 | token | Light | Dark (derived) | Purpose |
@@ -2009,6 +2014,10 @@ References and resolved Light values; Dark follows the corresponding semantic va
 | `menu.itemHoverText` | `{color.text.primary}` | #202020 | **derived** Menu derived from raised/dragged surfaces, absent from design |
 | `menu.fontSize` | `{font.size.body}` | 12.5px | **derived** Menu derived from raised/dragged surfaces, absent from design |
 | `menu.separator` | `{color.border.subtle}` | #f0f0f0 | **derived** Menu derived from raised/dragged surfaces, absent from design |
+| `menu.bgOnGlass` | `{color.glass.popupBg}` | rgba(255,255,255,0.84) | **derived** Menu derived from raised/dragged surfaces, absent from design |
+| `menu.blur` | `{glass.popupBlur}` | 24px | **derived** Menu derived from raised/dragged surfaces, absent from design |
+| `menu.shadowOnGlass` | `{shadow.popupGlass}` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.85), 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.14), 0px 2px 6px 0px rgba(0,0,0,0.07) | **derived** Menu derived from raised/dragged surfaces, absent from design |
+| `menu.itemHoverOnGlass` | `{color.glass.rowHover}` | rgba(0,0,0,0.0588235) | **derived** Menu derived from raised/dragged surfaces, absent from design |
 
 ### floatPill
 | token | Reference | Light value | Description |
@@ -2791,6 +2800,9 @@ References and resolved Light values; Dark follows the corresponding semantic va
 | `popover.padding` | `{space.12}` | 12px |  |
 | `popover.bg` | `{color.surface.raised}` | #ffffff | Raised surfaces: menus, dragged cards, and previews |
 | `popover.shadow` | `{shadow.lift}` | 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.16), 0px 2px 6px 0px rgba(0,0,0,0.08) | Dragged card |
+| `popover.bgOnGlass` | `{color.glass.popupBg}` | rgba(255,255,255,0.84) | Frosted glass background for menus and popovers |
+| `popover.blur` | `{glass.popupBlur}` | 24px | In-window backdrop blur radius for popups and menus |
+| `popover.shadowOnGlass` | `{shadow.popupGlass}` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.85), 0px 0px 0px 0.5px rgba(0,0,0,0.1), 0px 10px 28px 0px rgba(0,0,0,0.14), 0px 2px 6px 0px rgba(0,0,0,0.07) | Specular inner rim and elevation shadow for frosted menus and popovers |
 
 ### trayPanel
 | token | Reference | Light value | Description |

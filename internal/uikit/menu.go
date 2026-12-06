@@ -151,7 +151,7 @@ func menuPopup(
 			Kind   string
 			Anchor uint64
 		}{"uikit.menu", anchor.ID()})
-		StyleSelectPopup(panel).Role(ui.RoleMenu).Label(locales.MessageActionsMenu2()).Column().KeepFocus()
+		styleSelectPopupSurface(c, panel).Role(ui.RoleMenu).Label(locales.MessageActionsMenu2()).Column().KeepFocus()
 		enter := ui.Motion{}
 		reduced := MotionReduced(c, motion)
 		if !reduced {
@@ -200,7 +200,10 @@ func menuPopup(
 			first := true
 			for _, entry := range entries {
 				if entry.Separator {
-					Divider(c.Key(entry.ID), DividerProps{Inset: t.Space.N4}).Margin(t.Space.N4, t.Space.N4)
+					sep := Divider(c.Key(entry.ID), DividerProps{Inset: t.Space.N4}).Margin(t.Space.N4, t.Space.N4)
+					if BackdropTranslucent(c) {
+						sep.Background(Color(t.Color.Border.OnGlass))
+					}
 					continue
 				}
 				item := ui.ButtonBase(c.Key(entry.ID)).Role(ui.RoleMenuItem).Label(entry.Label).
@@ -227,9 +230,17 @@ func menuPopup(
 					ink = Color(t.Color.Danger.Text)
 				}
 				if !entry.Disabled && (item.Focused() || *child == entry.ID) {
-					background, ink = Color(p.ItemHover), Color(p.ItemHoverText)
+					hoverBg := p.ItemHover
+					if BackdropTranslucent(c) {
+						hoverBg = p.ItemHoverOnGlass
+					}
+					background, ink = Color(hoverBg), Color(p.ItemHoverText)
 					if entry.Danger {
-						background, ink = Color(t.Color.Danger.Subtle), Color(t.Color.Danger.Text)
+						dangerBg := t.Color.Danger.Subtle
+						if BackdropTranslucent(c) {
+							dangerBg = theme.WithAlpha(t.Color.Danger.Default, .14)
+						}
+						background, ink = Color(dangerBg), Color(t.Color.Danger.Text)
 					}
 				}
 				itemAnim := Tween(t.Motion.Duration.Fast)

@@ -87,7 +87,7 @@ func MultiSelect[T comparable](
 	ui.PopoverBase(c, root, open, func(panel ui.Element) {
 		width, _ := c.Size()
 		available := max(0, width-2*t.Space.N4)
-		StyleSelectPopup(panel).Column().Role(ui.RoleMenu).Label(props.Label).KeepFocus().
+		styleSelectPopupSurface(c, panel).Column().Role(ui.RoleMenu).Label(props.Label).KeepFocus().
 			MaxWidth(available).MinWidth(min(root.Bounds().W, available))
 		SelectPopupViewport(c, root, panel).FocusGroup(ui.Vertical).Children(func() {
 			first := true
@@ -105,7 +105,11 @@ func MultiSelect[T comparable](
 				}
 				highlighted := !option.Disabled && (item.Hovered() || item.Focused())
 				if highlighted {
-					item.Background(Color(t.C.Menu.ItemHover)).TextColor(Color(t.C.Menu.ItemHoverText))
+					hoverBg := t.C.Menu.ItemHover
+					if BackdropTranslucent(c) {
+						hoverBg = t.C.Menu.ItemHoverOnGlass
+					}
+					item.Background(Color(hoverBg)).TextColor(Color(t.C.Menu.ItemHoverText))
 				}
 				StyleDisabled(item, option.Disabled)
 				item.Children(func() {

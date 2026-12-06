@@ -33,6 +33,10 @@ func (a *app) toggleTrayPanel() {
 	if height == 0 {
 		height = trayPanelHeight
 	}
+	material := mygo.VibrancyNone
+	if a.prefs.Translucency && !a.reduceTransparency {
+		material = flyoutVibrancy()
+	}
 	panel := mygo.NewFlyout(mygo.FlyoutOptions{
 		Tray:         a.tray.icon,
 		Placement:    mygo.PlacementBottom,
@@ -41,6 +45,7 @@ func (a *app) toggleTrayPanel() {
 		Height:       height,
 		Focusable:    true,
 		Shadow:       true,
+		Vibrancy:     material,
 		CornerRadius: int(t.C.Popover.Radius),
 		Content:      ui.View(a.trayPanelView),
 	})
@@ -62,17 +67,22 @@ func (a *app) closeTrayPanel() {
 func (a *app) trayPanelView(c *ui.Context) {
 	t := theme.Current()
 	uikit.Install(c)
-	uikit.SetBackdropTranslucent(c, false)
+	translucent := a.surfaceTranslucent(c)
+	uikit.SetBackdropTranslucent(c, translucent)
 	p := t.C.Popover
 	c.Root().Background(ui.Transparent)
+	bg := uikit.Color(p.Bg)
+	if translucent {
+		bg = uikit.Color(p.BgOnGlass)
+	}
 	sessions := a.trayPanelSessions()
 	content := ui.Column(c).Width(t.C.TrayPanel.Width).Shrink(0).Radius(p.Radius).
-		Background(uikit.Color(p.Bg)).Label("Burrow").Children(func() {
+		Background(bg).Label("Burrow").Children(func() {
 		a.trayPanelMCP(c)
 		a.trayPanelAgents(c)
 		a.trayPanelSessionList(c, sessions)
 		a.trayPanelTransfers(c)
-		uikit.Divider(c)
+		trayPanelDivider(c)
 		a.trayPanelActions(c)
 	})
 	if c.Preferences().HighContrast {
@@ -160,7 +170,7 @@ func (a *app) trayPanelAgents(c *ui.Context) {
 		for _, view := range views {
 			h := view.endpoint
 			row := uikit.ListRow(c, uikit.ListRowProps{
-				Key: view.id, Label: h.name, PaddingY: t.Space.N6,
+				Key: view.id, Label: h.name, OnGlass: a.surfaceTranslucent(c), PaddingY: t.Space.N6,
 			}).AlignItems(ui.Center)
 			row.Children(func() {
 				uikit.IconTile(c, uikit.IconTileProps{}, func() { uikit.Icon(c, uikit.IconBot, uikit.IconProps{}) })
@@ -227,7 +237,7 @@ func (a *app) trayPanelSessionList(c *ui.Context, sessions []trayPanelSession) {
 		for _, item := range sessions {
 			session, h := item.session, item.session.endpoint
 			row := uikit.ListRow(c, uikit.ListRowProps{
-				Key: session.id, Label: h.name, PaddingY: t.Space.N6,
+				Key: session.id, Label: h.name, OnGlass: a.surfaceTranslucent(c), PaddingY: t.Space.N6,
 			}).AlignItems(ui.Center)
 			row.Children(func() {
 				style, _ := a.hostSystem(h)
@@ -252,7 +262,7 @@ func trayPanelList(c *ui.Context, title string, count int) ui.Element {
 	var viewport ui.Element
 	var scroll *ui.ScrollState
 	section.Children(func() {
-		uikit.Divider(c)
+		trayPanelDivider(c)
 		header := ui.Row(c).FillWidth().Padding(t.Space.N8, t.Space.N14, t.Space.N4, t.Space.N14).AlignItems(ui.Center)
 		header.Children(func() {
 			uikit.Text(c, title, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).Grow(1)
@@ -312,7 +322,7 @@ func (a *app) trayPanelTransfers(c *ui.Context) {
 	if s.Running == 0 {
 		tone = uikit.ProgressPaused
 	}
-	uikit.Divider(c)
+	trayPanelDivider(c)
 	ui.Column(c).FillWidth().Padding(t.Space.N10, t.Space.N14).Gap(t.Space.N6).Children(func() {
 		label := locales.TrayTransfersInProgress(len(active))
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N8).Children(func() {
@@ -339,7 +349,11 @@ func (a *app) trayPanelActions(c *ui.Context) {
 			Padding(0, m.ItemPaddingX).Radius(m.ItemRadius).FocusRing(false).Justify(ui.Start)
 		background := ui.Transparent
 		if open.Hovered() || open.FocusVisible() {
-			background = uikit.Color(m.ItemHover)
+			hoverBg := m.ItemHover
+			if a.surfaceTranslucent(c) {
+				hoverBg = m.ItemHoverOnGlass
+			}
+			background = uikit.Color(hoverBg)
 		}
 		open.Background(background).TextColor(uikit.Color(m.ItemHoverText)).Children(func() {
 			ui.Text(c, label).FontSize(m.FontSize).SingleLine().PassThrough()
@@ -362,4 +376,12 @@ func (a *app) trayPanelActions(c *ui.Context) {
 			mygo.App.Quit()
 		}
 	})
+}
+
+func trayPanelDivider(c *ui.Context) ui.Element {
+	divider := uikit.Divider(c)
+	if uikit.BackdropTranslucent(c) {
+		divider.Background(uikit.Color(theme.Current().Color.Border.OnGlass))
+	}
+	return divider
 }

@@ -572,7 +572,11 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 				a.revealAgentSession(nil)
 			}
 		})
-		uikit.Divider(c)
+		translucent := a.surfaceTranslucent(c)
+		sep := uikit.Divider(c)
+		if translucent {
+			sep.Background(uikit.Color(t.Color.Border.OnGlass))
+		}
 		listViewport = ui.Scroll(c.Key("agent-popover-scroll")).FillWidth().MinHeight(0).
 			MaxHeight(t.C.TrayPanel.SessionListMaxHeight).Padding(t.Space.N4, 0, 0, 0)
 		listScroll = ui.Local(listViewport, "agent-popover-scroll-state", func() ui.ScrollState { return ui.ScrollState{} })
@@ -582,7 +586,7 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 					h := view.endpoint
 					isRunning := len(view.running) > 0
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
-						Key: view.id, Label: h.name, PaddingY: t.Space.N6,
+						Key: view.id, Label: h.name, OnGlass: translucent, PaddingY: t.Space.N6,
 					})
 					row.AlignItems(ui.Center).Children(func() {
 						tileProps := uikit.IconTileProps{}
@@ -603,7 +607,7 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 						})
 						switch {
 						case isRunning:
-							agentRowRunningIndicator(c, false, false)
+							agentRowRunningIndicator(c, false, translucent)
 						case view.unread:
 							ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Size.DotSm / 2).
 								Background(uikit.Color(t.Color.Accent.Default)).Shrink(0)

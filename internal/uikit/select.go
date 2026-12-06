@@ -92,7 +92,7 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 			}{"uikit.select", trigger.ID()})
 			width, _ := c.Size()
 			available := max(0, width-2*t.Space.N4)
-			StyleSelectPopup(panel).MaxWidth(available).MinWidth(min(trigger.Bounds().W, available))
+			styleSelectPopupSurface(c, panel).MaxWidth(available).MinWidth(min(trigger.Bounds().W, available))
 			enter := ui.Motion{}
 			if !reduced {
 				enter.Scale = t.Opacity.PopoverEnterScale
@@ -117,7 +117,11 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 						Radius(t.C.Menu.ItemRadius).AlignItems(ui.Center)
 					bg, fg := ui.Transparent, Color(t.Color.Text.Primary)
 					if item.Highlighted() {
-						bg, fg = Color(t.C.Menu.ItemHover), Color(t.C.Menu.ItemHoverText)
+						hoverBg := t.C.Menu.ItemHover
+						if BackdropTranslucent(c) {
+							hoverBg = t.C.Menu.ItemHoverOnGlass
+						}
+						bg, fg = Color(hoverBg), Color(t.C.Menu.ItemHoverText)
 					}
 					itemAnim := Tween(t.Motion.Duration.Fast)
 					item.Background(item.AnimateColor("bg", bg, itemAnim)).TextColor(item.AnimateColor("fg", fg, itemAnim))
@@ -162,6 +166,12 @@ func StyleSelect(e ui.Element, label string) ui.Element {
 func StyleSelectPopup(panel ui.Element) ui.Element {
 	t := theme.Current()
 	return Shadow(panel.Padding(t.Space.N4).Radius(t.C.Menu.Radius).Background(Color(t.C.Menu.Bg)), t.C.Menu.Shadow)
+}
+
+func styleSelectPopupSurface(c *ui.Context, panel ui.Element) ui.Element {
+	t := theme.Current()
+	m := t.C.Menu
+	return stylePopupGlass(c, panel.Padding(t.Space.N4), m.Radius, m.Bg, m.BgOnGlass, m.Blur, m.Shadow, m.ShadowOnGlass)
 }
 
 // SelectPopupViewport leaves placement with SelectBase while keeping its options

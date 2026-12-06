@@ -217,5 +217,8 @@
   "磨砂卡片内嵌分组与面板底色": "Nested group and inset-panel background inside frosted cards",
   "磨砂卡片内列表斑马纹": "Alternating list-row tint inside frosted cards",
   "原生玻璃选中行内的图标块底色": "Icon-tile fill inside a selected row on native glass",
-  "原生玻璃侧栏的对比度估算基准底色": "Nominal backdrop color for contrast checks on transparent sidebars"
+  "原生玻璃侧栏的对比度估算基准底色": "Nominal backdrop color for contrast checks on transparent sidebars",
+  "弹层与菜单的窗内背景模糊半径": "In-window backdrop blur radius for popups and menus",
+  "毛玻璃菜单与浮层底色": "Frosted glass background for menus and popovers",
+  "毛玻璃菜单与浮层的高光描边和投影": "Specular inner rim and elevation shadow for frosted menus and popovers"
 }
