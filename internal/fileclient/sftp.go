@@ -404,10 +404,7 @@ func (c *sftpClient) open(ctx context.Context, name string, offset int64, flags 
 	if err != nil {
 		return nil, fmt.Errorf("open SFTP file: %w", err)
 	}
-	stream := &sftpFileStream{owner: c, file: file, ctx: ctx}
-	// File byte streams have no whole-transfer deadline. Their caller owns the
-	// deadline and may interrupt the subsystem without closing a shared transport.
-	stream.stop = context.AfterFunc(ctx, func() { c.Close() })
+	stream := newSFTPFileStream(c, file, ctx)
 	return stream, nil
 }
 
@@ -430,8 +427,14 @@ func (c *sftpClient) Rename(ctx context.Context, oldName, newName string, option
 				_, err := c.client.Lstat(oldWire)
 				return struct{}{}, err
 			}
-			if _, statErr := c.client.Lstat(newWire); statErr == nil {
-				if path.Dir(oldName) != path.Dir(newName) || !sameRenameSpelling(path.Base(oldName), path.Base(newName)) {
+			oldInfo, oldErr := c.client.Lstat(oldWire)
+			if oldErr != nil {
+				return struct{}{}, oldErr
+			}
+			if newInfo, statErr := c.client.Lstat(newWire); statErr == nil {
+				if path.Dir(oldName) != path.Dir(newName) ||
+					!sameRenameSpelling(path.Base(oldName), path.Base(newName)) ||
+					!sameSFTPFileInfo(oldInfo, newInfo) {
 					return struct{}{}, fs.ErrExist
 				}
 				name, err := localRenameTemporary()
@@ -463,6 +466,20 @@ func (c *sftpClient) Rename(ctx context.Context, oldName, newName string, option
 		return struct{}{}, c.client.Rename(oldWire, newWire)
 	})
 	return err
+}
+
+func sameSFTPFileInfo(left, right os.FileInfo) bool {
+	if left.IsDir() != right.IsDir() || left.Mode().Type() != right.Mode().Type() ||
+		left.Size() != right.Size() || !left.ModTime().Equal(right.ModTime()) ||
+		left.Mode().Perm() != right.Mode().Perm() {
+		return false
+	}
+	ls, lok := left.Sys().(*sftp.FileStat)
+	rs, rok := right.Sys().(*sftp.FileStat)
+	if lok && rok {
+		return ls.UID == rs.UID && ls.GID == rs.GID && ls.Mode == rs.Mode && ls.Mtime == rs.Mtime
+	}
+	return lok == rok
 }
 
 func (c *sftpClient) renameNoReplace(from, to string) error {
@@ -542,6 +559,17 @@ func (c *sftpClient) change(ctx context.Context, name string, operation func(str
 	return err
 }
 
+type sftpIOResult struct {
+	n   int
+	err error
+}
+
+type sftpIORequest struct {
+	write bool
+	size  int
+	reply chan sftpIOResult
+}
+
 type sftpFileStream struct {
 	owner          *sftpClient
 	file           *sftp.File
@@ -551,6 +579,57 @@ type sftpFileStream struct {
 	active, closed bool
 	once           sync.Once
 	err            error
+	gate           chan struct{}
+	reqs           chan sftpIORequest
+	closedCh       chan struct{}
+	buf            []byte
+}
+
+func newSFTPFileStream(owner *sftpClient, file *sftp.File, ctx context.Context) *sftpFileStream {
+	s := &sftpFileStream{
+		owner:    owner,
+		file:     file,
+		ctx:      ctx,
+		gate:     make(chan struct{}, 1),
+		reqs:     make(chan sftpIORequest),
+		closedCh: make(chan struct{}),
+	}
+	s.gate <- struct{}{}
+	// File byte streams have no whole-transfer deadline. Their caller owns the
+	// deadline and may interrupt the subsystem without closing a shared transport.
+	s.stop = context.AfterFunc(ctx, func() { owner.Close() })
+	go s.runWorker()
+	return s
+}
+
+func (s *sftpFileStream) runWorker() {
+	for {
+		select {
+		case req := <-s.reqs:
+			var res sftpIOResult
+			if req.write {
+				res.n, res.err = s.file.Write(s.buf[:req.size])
+			} else {
+				res.n, res.err = s.file.Read(s.buf[:req.size])
+			}
+			req.reply <- res
+		case <-s.closedCh:
+			return
+		}
+	}
+}
+
+func (s *sftpFileStream) acquireGate() error {
+	select {
+	case <-s.gate:
+		return nil
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	case <-s.owner.done:
+		return fs.ErrClosed
+	case <-s.closedCh:
+		return fs.ErrClosed
+	}
 }
 
 func (s *sftpFileStream) begin() error {
@@ -582,35 +661,76 @@ func (s *sftpFileStream) end(err error) error {
 }
 
 func (s *sftpFileStream) Read(buffer []byte) (int, error) {
-	if err := s.begin(); err != nil {
+	if err := s.acquireGate(); err != nil {
 		return 0, err
 	}
-	// The SSH SDK's channel Write has no context and can wait on a remote
-	// window. Own the worker's buffer so cancellation can return immediately
-	// without a late protocol response modifying the caller's reused buffer.
-	owned := make([]byte, len(buffer))
-	n, err := s.transfer(func() (int, error) { return s.file.Read(owned) })
-	copy(buffer, owned[:n])
-	return n, err
+	if err := s.begin(); err != nil {
+		s.gate <- struct{}{}
+		return 0, err
+	}
+	if cap(s.buf) < len(buffer) {
+		s.buf = make([]byte, len(buffer))
+	} else {
+		s.buf = s.buf[:len(buffer)]
+	}
+	reply := make(chan sftpIOResult, 1)
+	select {
+	case s.reqs <- sftpIORequest{size: len(buffer), reply: reply}:
+	case <-s.ctx.Done():
+		s.owner.Close()
+		s.gate <- struct{}{}
+		return 0, s.end(s.ctx.Err())
+	case <-s.owner.done:
+		s.gate <- struct{}{}
+		return 0, s.end(fs.ErrClosed)
+	case <-s.closedCh:
+		s.gate <- struct{}{}
+		return 0, s.end(fs.ErrClosed)
+	}
+	select {
+	case completed := <-reply:
+		copy(buffer, s.buf[:completed.n])
+		s.gate <- struct{}{}
+		return completed.n, s.end(completed.err)
+	case <-s.ctx.Done():
+		s.owner.Close()
+		return 0, s.end(s.ctx.Err())
+	case <-s.owner.done:
+		return 0, s.end(fs.ErrClosed)
+	}
 }
 
 func (s *sftpFileStream) Write(buffer []byte) (int, error) {
-	if err := s.begin(); err != nil {
+	if err := s.acquireGate(); err != nil {
 		return 0, err
 	}
-	owned := append([]byte(nil), buffer...)
-	return s.transfer(func() (int, error) { return s.file.Write(owned) })
-}
-
-func (s *sftpFileStream) transfer(operation func() (int, error)) (int, error) {
-	type result struct {
-		n   int
-		err error
+	if err := s.begin(); err != nil {
+		s.gate <- struct{}{}
+		return 0, err
 	}
-	ready := make(chan result, 1)
-	go func() { n, err := operation(); ready <- result{n, err} }()
+	if cap(s.buf) < len(buffer) {
+		s.buf = make([]byte, len(buffer))
+	} else {
+		s.buf = s.buf[:len(buffer)]
+	}
+	copy(s.buf, buffer)
+	reply := make(chan sftpIOResult, 1)
 	select {
-	case completed := <-ready:
+	case s.reqs <- sftpIORequest{write: true, size: len(buffer), reply: reply}:
+	case <-s.ctx.Done():
+		s.owner.Close()
+		s.gate <- struct{}{}
+		return 0, s.end(s.ctx.Err())
+	case <-s.owner.done:
+		s.gate <- struct{}{}
+		return 0, s.end(fs.ErrClosed)
+	case <-s.closedCh:
+		s.gate <- struct{}{}
+		return 0, s.end(fs.ErrClosed)
+	}
+	select {
+	case completed := <-reply:
+		s.gate <- struct{}{}
 		return completed.n, s.end(completed.err)
 	case <-s.ctx.Done():
 		s.owner.Close()
@@ -627,6 +747,7 @@ func (s *sftpFileStream) Close() error {
 		s.closed = true
 		active := s.active
 		s.mu.Unlock()
+		close(s.closedCh)
 		if active {
 			s.owner.Close()
 		}

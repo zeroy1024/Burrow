@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -43,13 +44,14 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 	}
 	run.Total.Store(job.Total)
 	run.Bytes.Store(job.DoneBytes)
-	var releases []func()
+	var nextRelease uint64
+	activeReleases := make(map[uint64]func())
 	defer func() {
-		for _, release := range releases {
+		for _, release := range activeReleases {
 			release()
 		}
 	}()
-	reserve := func(name string, directory bool) error {
+	reserve := func(name string, directory bool) (func(), error) {
 		if job.Root.Entry.Directory && job.Root.Destination != "" {
 			root, candidate := job.Root.Destination, name
 			if job.DestinationKey == "local" {
@@ -57,17 +59,23 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 			}
 			// The root reservation already excludes other jobs from its subtree.
 			if transferWithin(root, candidate) {
-				return nil
+				return func() {}, nil
 			}
 		}
 		release, err := locks.acquire(ctx, job.DestinationKey, name, directory, job)
-		if err == nil {
-			releases = append(releases, release)
+		if err != nil {
+			return nil, err
 		}
-		return err
+		id := nextRelease
+		nextRelease++
+		activeReleases[id] = release
+		return sync.OnceFunc(func() {
+			delete(activeReleases, id)
+			release()
+		}), nil
 	}
 	if job.Root.Destination != "" {
-		if err := reserve(job.Root.Destination, job.Root.Entry.Directory); err != nil {
+		if _, err := reserve(job.Root.Destination, job.Root.Entry.Directory); err != nil {
 			return err
 		}
 	}
@@ -145,7 +153,7 @@ func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remo
 }
 
 func (job *Job) copyNode(ctx context.Context, run *Run,
-	source, target fileclient.Client, node *Node, proposed string, reserve func(string, bool) error,
+	source, target fileclient.Client, node *Node, proposed string, reserve func(string, bool) (func(), error),
 ) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -171,7 +179,8 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 	if fresh.Symlink || fresh.Directory != node.Entry.Directory || (!fresh.Directory && !sameTransferEntry(fresh, node.Entry)) {
 		return locales.Errorf(locales.MessageTheSourceFileChangedDuringTransfer, node.Source)
 	}
-	if err := job.prepareDestination(ctx, run, source, target, node, proposed, reserve); err != nil || node.Skipped {
+	destRelease, err := job.prepareDestination(ctx, run, source, target, node, proposed, reserve)
+	if err != nil || node.Skipped {
 		return err
 	}
 	if node.Entry.Directory {
@@ -191,6 +200,10 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 	privateWriter, err := prepareStaging(ctx, target, job, node, run)
 	if err != nil {
 		return err
+	}
+	if node.Checkpoint == nil {
+		empty := sha256.Sum256(nil)
+		node.Checkpoint = &Checkpoint{Offset: 0, Digest: hex.EncodeToString(empty[:])}
 	}
 	if err := run.journalNode(node); err != nil {
 		return err
@@ -277,12 +290,15 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 			node.Approved = nil
 		}
 		if err == nil && (node.Approved == nil || !sameTransferEntry(current, *node.Approved)) {
-			destination, approved, skip, err := job.chooseDestination(ctx, run, target,
+			destination, approved, newRelease, skip, err := job.chooseDestination(ctx, run, target,
 				node.Destination, node.Entry, reserve)
 			if err != nil {
 				return err
 			}
 			if skip {
+				if destRelease != nil {
+					destRelease()
+				}
 				if err := discardTransferStage(ctx, target, job, node); err != nil {
 					return err
 				}
@@ -293,8 +309,13 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 				return run.journalNode(node)
 			}
 			if !job.SourceRemote && node.StageDirectory == "" && privateWriter == nil && approved != nil && approved.Mode.Perm()&0044 != 0044 {
+				newRelease()
 				return locales.NewError(locales.MessageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot)
 			}
+			if destRelease != nil && destination != node.Destination {
+				destRelease()
+			}
+			destRelease = newRelease
 			node.Destination, node.Approved = destination, approved
 			if node == job.Root && run.DestinationChanged != nil {
 				run.DestinationChanged(job.SourceRemote, destination)

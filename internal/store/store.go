@@ -68,6 +68,11 @@ func Open(ctx context.Context, name string) (*Store, error) {
 
 // OpenPrepared runs prepare with the database lock held, before opening SQLite.
 func OpenPrepared(ctx context.Context, name string, prepare func() error) (*Store, error) {
+	abs, err := filepath.Abs(name)
+	if err != nil {
+		return nil, err
+	}
+	name = abs
 	if err := localfs.MkdirAll(filepath.Dir(name), 0700); err != nil {
 		return nil, err
 	}
@@ -140,6 +145,8 @@ func OpenPrepared(ctx context.Context, name string, prepare func() error) (*Stor
 
 func sqliteURI(name string) string {
 	path := filepath.ToSlash(name)
+	// Windows UNC paths (//host/share/...) use an empty URI authority so SQLite
+	// receives //host/share/... rather than treating host as a URI authority.
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
@@ -239,9 +246,13 @@ func (s *Store) Backup(ctx context.Context, destination string) error {
 		return err
 	}
 	if err := errors.Join(localfs.Protect(file), file.Close()); err != nil {
+		_ = os.Remove(destination)
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, "VACUUM INTO ?", destination)
+	if err != nil {
+		_ = os.Remove(destination)
+	}
 	return err
 }
 

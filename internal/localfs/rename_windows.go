@@ -16,6 +16,12 @@ type renameInformation struct {
 	FileName        [1]uint16
 }
 
+const (
+	fileRenameFlagReplaceIfExists         = 0x00000001
+	fileRenameFlagPOSIXSemantics          = 0x00000002
+	fileRenameFlagIgnoreReadonlyAttribute = 0x00000040
+)
+
 func RenameAt(fromRoot *os.Root, from string, toRoot *os.Root, to string, noReplace bool) error {
 	if !ValidName(from) || !ValidName(to) {
 		return fs.ErrInvalid
@@ -46,9 +52,6 @@ func RenameAt(fromRoot *os.Root, from string, toRoot *os.Root, to string, noRepl
 	// uintptr storage keeps the Win32 structure aligned on both architectures.
 	storage := make([]uintptr, (length+int(unsafe.Sizeof(uintptr(0)))-1)/int(unsafe.Sizeof(uintptr(0))))
 	info := (*renameInformation)(unsafe.Pointer(&storage[0]))
-	if !noReplace {
-		info.ReplaceIfExists = 1
-	}
 	info.FileNameLength = uint32((len(name) - 1) * 2)
 	copy(unsafe.Slice(&info.FileName[0], len(name)), name)
 	raw, err := target.SyscallConn()
@@ -58,12 +61,32 @@ func RenameAt(fromRoot *os.Root, from string, toRoot *os.Root, to string, noRepl
 	var renameErr error
 	err = raw.Control(func(fd uintptr) {
 		info.RootDirectory = windows.Handle(fd)
+		if noReplace {
+			info.ReplaceIfExists = fileRenameFlagPOSIXSemantics
+		} else {
+			info.ReplaceIfExists = fileRenameFlagReplaceIfExists | fileRenameFlagPOSIXSemantics | fileRenameFlagIgnoreReadonlyAttribute
+		}
 		renameErr = windows.SetFileInformationByHandle(
 			handle,
-			windows.FileRenameInfo,
+			windows.FileRenameInfoEx,
 			(*byte)(unsafe.Pointer(info)),
 			uint32(length),
 		)
+		if errors.Is(renameErr, windows.ERROR_INVALID_PARAMETER) ||
+			errors.Is(renameErr, windows.ERROR_NOT_SUPPORTED) ||
+			errors.Is(renameErr, windows.ERROR_INVALID_FUNCTION) {
+			if noReplace {
+				info.ReplaceIfExists = 0
+			} else {
+				info.ReplaceIfExists = 1
+			}
+			renameErr = windows.SetFileInformationByHandle(
+				handle,
+				windows.FileRenameInfo,
+				(*byte)(unsafe.Pointer(info)),
+				uint32(length),
+			)
+		}
 	})
 	if err != nil || renameErr != nil {
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: errors.Join(err, renameErr)}

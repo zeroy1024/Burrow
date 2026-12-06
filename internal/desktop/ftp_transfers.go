@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"fmt"
-	"path"
 	"slices"
 
 	"github.com/egoist/mygo/i18n"
@@ -366,6 +365,7 @@ func (a *app) transferHeader(c *ui.Context, session *fileSession, tasks []*trans
 			q.Tasks = slices.DeleteFunc(q.Tasks, func(task *transferTask) bool {
 				return session != nil && task.View == session && task.State == transferDone
 			})
+			a.persistTransfers()
 		})
 		label := locales.MessageCollapseTransferList()
 		if q.collapsed {
@@ -400,7 +400,7 @@ func (a *app) transferRow(c *ui.Context, task *transferTask) {
 	}
 	view := uikit.Transfer{
 		Key: task.ID, Name: task.Entry.Name, SourcePath: task.SourcePath,
-		TargetPath: path.Join(task.TargetPath, task.Entry.Name),
+		TargetPath: transfer.Join(!task.SourceRemote, task.TargetPath, task.Entry.Name),
 		Amount:     transferBytes(task.Transferred) + " / " + transferBytes(task.Total),
 		Percent:    fmt.Sprintf("%d%%", int(transferFraction(task)*100)),
 		Value:      transferFraction(task),
@@ -453,12 +453,21 @@ func (a *app) pauseAllTransfers(c *ui.Context, session *fileSession) {
 	tasks := a.transfers.sessionTasks(session)
 	s := transfer.Summarize(tasks)
 	resume := s.Running+s.Queued == 0 && s.Paused > 0
+	changed := false
 	for _, task := range tasks {
 		if resume && task.State == transferPaused {
-			a.resumeTransfer(task)
+			if a.resumeTask(task) {
+				changed = true
+			}
 		} else if !resume && (task.State == transferRunning || task.State == transferQueued) {
-			a.pauseTransfer(task)
+			if a.pauseTask(task) {
+				changed = true
+			}
 		}
+	}
+	if changed {
+		a.advanceTransferConflicts()
+		a.persistTransfers()
 	}
 	a.scheduleTransfers()
 }

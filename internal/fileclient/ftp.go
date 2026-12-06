@@ -429,6 +429,15 @@ func (c *ftpClient) initialDirectory() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	wire, err := c.parseFTPPWD(message)
+	if err != nil {
+		return "", err
+	}
+	c.home = wire
+	return wire, nil
+}
+
+func (c *ftpClient) parseFTPPWD(message string) (string, error) {
 	first := strings.IndexByte(message, '"')
 	if first < 0 {
 		c.Close()
@@ -459,7 +468,6 @@ func (c *ftpClient) initialDirectory() (string, error) {
 	if _, err := c.codec.decode(wire); err != nil {
 		return "", err
 	}
-	c.home = wire
 	return wire, nil
 }
 
@@ -524,15 +532,30 @@ func (c *ftpClient) readDirectory(ctx context.Context, wire string) ([]Entry, er
 			c.mlsd = false
 		}
 	}
-	entries, err := c.readListing(ctx, "LIST", "-a", false)
+	entries, err := c.readDirectoryListing(ctx)
 	if err != nil {
 		return nil, err
 	}
 	names, err := c.listNames(ctx, wire)
 	if err != nil {
+		var reply *textproto.Error
+		if len(entries) == 0 && errors.As(err, &reply) && (reply.Code == 550 || reply.Code == 450) {
+			return entries, nil
+		}
 		return nil, err
 	}
 	return reconcileFTPNames(entries, names)
+}
+
+func (c *ftpClient) readDirectoryListing(ctx context.Context) ([]Entry, error) {
+	entries, err := c.readListing(ctx, "LIST", "-a", false)
+	if err != nil {
+		var reply *textproto.Error
+		if errors.As(err, &reply) && (unsupportedFTPCommand(err) || reply.Code == 501 || reply.Code == 550 || reply.Code == 450) {
+			entries, err = c.readListing(ctx, "LIST", "", false)
+		}
+	}
+	return entries, err
 }
 
 func (c *ftpClient) completeMLSDSizes(directory string, entries []Entry) (bool, error) {
@@ -616,44 +639,49 @@ func (c *ftpClient) Stat(ctx context.Context, name string) (Entry, error) {
 		if err != nil {
 			return err
 		}
-		if wire == "/" {
-			_, _, err := c.command(250, "CWD /")
-			entry = Entry{Name: "/", Directory: true}
-			return err
-		}
-		parent, base := path.Split(wire)
-		if parent == "" {
-			parent = "."
-		}
-		entries, err := c.readDirectory(opCtx, parent)
-		if err != nil {
-			return err
-		}
-		decoded, err := c.codec.decode(base)
-		if err != nil {
-			return err
-		}
-		entry, err = c.directoryEntry(wire, decoded, entries)
-		if err != nil {
-			return err
-		}
-		if !entry.ModeKnown && !entry.Directory && !entry.Symlink {
-			listed, listErr := c.readListing(opCtx, "LIST", "-a "+wire, false)
-			if listErr != nil {
-				if unsupportedFTPCommand(listErr) {
-					return nil
-				}
-				return listErr
-			}
-			if len(listed) == 1 && !listed[0].Directory && !listed[0].Symlink && listed[0].Size == entry.Size {
-				entry.Mode, entry.ModeKnown = listed[0].Mode, listed[0].ModeKnown
-				entry.Permissions, entry.Owner = listed[0].Permissions, listed[0].Owner
-			}
-		}
-		return nil
+		entry, err = c.statAbsolute(opCtx, wire)
+		return err
 	})
 	if err != nil {
 		return Entry{}, fmt.Errorf("stat FTP entry: %w", err)
+	}
+	return entry, nil
+}
+
+func (c *ftpClient) statAbsolute(opCtx context.Context, wire string) (Entry, error) {
+	if wire == "/" {
+		_, _, err := c.command(250, "CWD /")
+		return Entry{Name: "/", Directory: true}, err
+	}
+	parent, base := path.Split(wire)
+	if parent == "" {
+		parent = "."
+	}
+	entries, err := c.readDirectory(opCtx, parent)
+	if err != nil {
+		return Entry{}, err
+	}
+	decoded, err := c.codec.decode(base)
+	if err != nil {
+		return Entry{}, err
+	}
+	entry, err := c.directoryEntry(wire, decoded, entries)
+	if err != nil {
+		return Entry{}, err
+	}
+	if !entry.ModeKnown && !entry.Directory && !entry.Symlink {
+		listed, listErr := c.readListing(opCtx, "LIST", "-a "+wire, false)
+		if listErr != nil {
+			var reply *textproto.Error
+			if unsupportedFTPCommand(listErr) || (errors.As(listErr, &reply) && (reply.Code == 501 || reply.Code == 550 || reply.Code == 450)) {
+				return entry, nil
+			}
+			return Entry{}, listErr
+		}
+		if len(listed) == 1 && !listed[0].Directory && !listed[0].Symlink && listed[0].Size == entry.Size {
+			entry.Mode, entry.ModeKnown = listed[0].Mode, listed[0].ModeKnown
+			entry.Permissions, entry.Owner = listed[0].Permissions, listed[0].Owner
+		}
 	}
 	return entry, nil
 }
@@ -694,51 +722,68 @@ func (c *ftpClient) Rename(ctx context.Context, oldName, newName string, options
 	if err != nil {
 		return err
 	}
-	// FTP provides no atomic no-replace RNTO variant. This preflight prevents
-	// replacing an already visible target, but cannot exclude another client
-	// creating it between LIST and RNTO.
-	if len(options) > 0 && options[0].NoReplace {
-		caseOnly := oldWire != newWire && path.Dir(oldWire) == path.Dir(newWire) && sameRenameSpelling(path.Base(oldName), path.Base(newName))
-		if existing, err := c.Stat(ctx, newName); err == nil {
-			if !caseOnly || existing.Name != path.Base(oldName) {
-				return fs.ErrExist
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
+	noReplace := len(options) > 0 && options[0].NoReplace
+	// FTP provides no atomic no-replace RNTO variant. Running the preflight
+	// and RNFR/RNTO under one control lock prevents CWD/state drift between them.
+	return c.run(ctx, func(opCtx context.Context) error {
+		oldAbs, err := c.absolutePath(oldWire)
+		if err != nil {
 			return err
 		}
-		if caseOnly {
-			temporary := path.Join(path.Dir(oldWire), ".burrow-rename-"+rand.Text())
-			decoded, err := c.codec.decode(temporary)
+		newAbs, err := c.absolutePath(newWire)
+		if err != nil {
+			return err
+		}
+		if noReplace {
+			oldDecoded, err := c.codec.decode(path.Base(oldAbs))
 			if err != nil {
 				return err
 			}
-			if err := c.Rename(ctx, oldName, decoded, RenameOptions{NoReplace: true}); err != nil {
+			newDecoded, err := c.codec.decode(path.Base(newAbs))
+			if err != nil {
 				return err
 			}
-			if err := c.Rename(ctx, decoded, newName, RenameOptions{NoReplace: true}); err != nil {
-				if rollback := c.Rename(ctx, decoded, oldName, RenameOptions{NoReplace: true}); rollback != nil {
-					return fmt.Errorf("FTP rename failed; original remains at %s: %w", decoded, errors.Join(err, rollback))
+			caseOnly := oldAbs != newAbs && path.Dir(oldAbs) == path.Dir(newAbs) && sameRenameSpelling(oldDecoded, newDecoded)
+			if existing, err := c.statAbsolute(opCtx, newAbs); err == nil {
+				if !caseOnly || existing.Name != oldDecoded {
+					return fs.ErrExist
 				}
+			} else if !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			return nil
+			if caseOnly {
+				temporary := path.Join(path.Dir(oldAbs), ".burrow-rename-"+rand.Text())
+				if _, err := c.statAbsolute(opCtx, temporary); err == nil {
+					return fs.ErrExist
+				} else if !errors.Is(err, fs.ErrNotExist) {
+					return err
+				}
+				if err := c.renameRaw(oldAbs, temporary); err != nil {
+					return err
+				}
+				if err := c.renameRaw(temporary, newAbs); err != nil {
+					if rollback := c.renameRaw(temporary, oldAbs); rollback != nil {
+						decoded, _ := c.codec.decode(temporary)
+						if decoded == "" {
+							decoded = temporary
+						}
+						return fmt.Errorf("FTP rename failed; original remains at %s: %w", decoded, errors.Join(err, rollback))
+					}
+					return err
+				}
+				return nil
+			}
 		}
-	}
-	return c.run(ctx, func(context.Context) error {
-		oldWire, err := c.absolutePath(oldWire)
-		if err != nil {
-			return err
-		}
-		newWire, err := c.absolutePath(newWire)
-		if err != nil {
-			return err
-		}
-		if _, _, err := c.command(350, "RNFR %s", oldWire); err != nil {
-			return err
-		}
-		_, _, err = c.command(250, "RNTO %s", newWire)
-		return err
+		return c.renameRaw(oldAbs, newAbs)
 	})
+}
+
+func (c *ftpClient) renameRaw(oldAbs, newAbs string) error {
+	if _, _, err := c.command(350, "RNFR %s", oldAbs); err != nil {
+		return err
+	}
+	_, _, err := c.command(250, "RNTO %s", newAbs)
+	return err
 }
 
 func (c *ftpClient) OpenRead(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {
@@ -1020,6 +1065,7 @@ type ftpStream struct {
 	finish              func(error) error
 	mu                  sync.Mutex
 	eof, active, closed bool
+	ioErr               error
 	once                sync.Once
 	err                 error
 }
@@ -1042,6 +1088,8 @@ func (s *ftpStream) end(err error) error {
 	s.active = false
 	if errors.Is(err, io.EOF) {
 		s.eof = true
+	} else if err != nil && s.ioErr == nil {
+		s.ioErr = err
 	}
 	s.mu.Unlock()
 	if canceled := s.ctx.Err(); canceled != nil {
@@ -1076,12 +1124,17 @@ func (s *ftpStream) Close() error {
 	s.once.Do(func() {
 		s.mu.Lock()
 		s.closed = true
-		abort := s.active || (!s.write && !s.eof)
+		ioErr := s.ioErr
+		abort := s.active || (!s.write && !s.eof) || (s.write && ioErr != nil)
 		s.mu.Unlock()
 		if abort || s.ctx.Err() != nil {
 			s.owner.Close()
 			s.owner.closeSocket(s.raw)
-			s.err = s.finish(s.ctx.Err())
+			err := s.ctx.Err()
+			if err == nil {
+				err = ioErr
+			}
+			s.err = s.finish(err)
 			return
 		}
 		s.err = s.finish(s.owner.finishData(s.data, s.raw))

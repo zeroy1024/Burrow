@@ -299,7 +299,9 @@ func verifyCompletedTransfers(ctx context.Context, target fileclient.Client, nod
 			!entry.Directory && (entry.Size != node.Entry.Size || entry.ModeKnown && !entry.Mode.IsRegular()) {
 			return locales.Errorf(locales.MessageTheCompletedDestinationTypeOrSizeHasChangedQueueItAgain, node.Destination)
 		}
-		if !entry.Directory && node.Digest != "" {
+		// Skip redundant full-file network re-hashing for already-committed files
+		// whose remote/local stat metadata still matches the staged baseline.
+		if !entry.Directory && node.Digest != "" && !matchesCommittedStat(node, entry) {
 			digest, err := hashTransferFile(ctx, target, node.Destination, node.Entry.Size)
 			if err != nil && !matchesUnreadableDestination(node, entry, err) {
 				return locales.Errorf(locales.MessageTheCompletedDestinationHasChangedQueueItAgain, node.Destination, err)
@@ -320,6 +322,12 @@ func verifyCompletedTransfers(ctx context.Context, target fileclient.Client, nod
 		}
 	}
 	return nil
+}
+
+func matchesCommittedStat(node *Node, entry fileclient.Entry) bool {
+	return node.Staged != nil && !node.Staged.Modified.IsZero() &&
+		entry.ModeKnown == node.Staged.ModeKnown && entry.Owner == node.Staged.Owner &&
+		sameTransferEntry(entry, *node.Staged)
 }
 
 func matchesUnreadableDestination(node *Node, entry fileclient.Entry, err error) bool {
@@ -373,8 +381,10 @@ func recoverTransferCommit(ctx context.Context, target fileclient.Client, job *J
 	if partialExists && (partial.Symlink || partial.Directory || partial.Size < 0 || partial.Size > node.Entry.Size) {
 		return uncertain(locales.NewError(locales.MessageTheStagedFileTypeOrSizeHasChanged))
 	}
-	if _, ok := target.(fileclient.PrivateStageDirectory); ok && partialExists && stageNeedsReadAccess(node) && partial.Mode == 0600 {
-		if node.StageDirectory == "" {
+	_, isPrivateStage := target.(fileclient.PrivateStageDirectory)
+	_, isLocalIdentity := target.(fileclient.FileIdentity)
+	if (isPrivateStage || isLocalIdentity) && partialExists && stageNeedsReadAccess(node) && partial.Mode == 0600 {
+		if isPrivateStage && node.StageDirectory == "" {
 			if err := checkLegacyStage(ctx, target, node); err != nil {
 				return uncertain(err)
 			}
@@ -409,8 +419,8 @@ func recoverTransferCommit(ctx context.Context, target fileclient.Client, job *J
 	if node.Digest == "" {
 		return uncertain(locales.NewError(locales.MessageTheCommitCheckpointIsMissingItsDigest))
 	}
-	if _, ok := target.(fileclient.PrivateStageDirectory); ok && partialExists && node.Approved != nil && entry.ModeKnown && entry.Mode.Perm()&0400 == 0 && sameTransferEntry(entry, *node.Approved) && entry.Owner == node.Approved.Owner {
-		// A successful SFTP rename consumes the stage. A surviving stage and
+	if (isPrivateStage || isLocalIdentity) && partialExists && node.Approved != nil && entry.ModeKnown && entry.Mode.Perm()&0400 == 0 && sameTransferEntry(entry, *node.Approved) && entry.Owner == node.Approved.Owner {
+		// A successful SFTP or local rename consumes the stage. A surviving stage and
 		// the approved write-only target can retry without reading the original.
 		node.Committing = false
 		return nil

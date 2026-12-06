@@ -17,7 +17,7 @@ func (c *ftpClient) listNames(ctx context.Context, directory string) ([]string, 
 	data, raw, err := c.openData(ctx, "NLST", "-a", 0, false)
 	if err != nil {
 		var reply *textproto.Error
-		if errors.As(err, &reply) && (unsupportedFTPCommand(err) || reply.Code == 501 || reply.Code == 550) {
+		if errors.As(err, &reply) && (unsupportedFTPCommand(err) || reply.Code == 501 || reply.Code == 550 || reply.Code == 450) {
 			// NLST's flags are not standardized. A plain response is accepted
 			// only when it accounts for every LIST -a entry below.
 			data, raw, err = c.openData(ctx, "NLST", "", 0, false)
@@ -214,13 +214,19 @@ func (c *ftpClient) MkdirPrivate(ctx context.Context, name string) (created bool
 			if _, _, err := c.command(250, "CWD %s", parent); err != nil {
 				return err
 			}
-			listed, err := c.readListing(opCtx, "LIST", "-a", false)
+			listed, err := c.readDirectoryListing(opCtx)
 			if err != nil {
 				return err
 			}
 			names, err := c.listNames(opCtx, parent)
 			if err != nil {
-				return err
+				var reply *textproto.Error
+				if len(listed) == 0 && errors.As(err, &reply) && (reply.Code == 550 || reply.Code == 450) {
+					names = nil
+					err = nil
+				} else {
+					return err
+				}
 			}
 			entries, err = reconcileFTPNames(listed, names)
 			if err != nil {
@@ -276,27 +282,11 @@ func (c *ftpClient) ResolveDirectory(ctx context.Context, name string) (string, 
 		if err != nil {
 			return err
 		}
-		if !strings.HasPrefix(message, "\"") {
-			return errors.New("FTP PWD did not return a quoted directory")
+		wire, err = c.parseFTPPWD(message)
+		if err != nil {
+			return err
 		}
-		var value strings.Builder
-		closed := false
-		for i := 1; i < len(message); i++ {
-			if message[i] == '"' {
-				if i+1 < len(message) && message[i+1] == '"' {
-					value.WriteByte('"')
-					i++
-					continue
-				}
-				closed = true
-				break
-			}
-			value.WriteByte(message[i])
-		}
-		if !closed || !path.IsAbs(value.String()) {
-			return errors.New("FTP PWD returned an invalid directory")
-		}
-		resolved, err = c.codec.decode(value.String())
+		resolved, err = c.codec.decode(wire)
 		return err
 	})
 	return resolved, err

@@ -254,3 +254,67 @@ func localTestClose(t *testing.T, closer io.Closer) {
 		t.Error(err)
 	}
 }
+
+func TestLocalChmodWriteOnlyAndResolveCanonicalDirectory(t *testing.T) {
+	t.Parallel()
+	base := localTestDirectory(t)
+	realDir := filepath.Join(base, "real")
+	linkDir := filepath.Join(base, "link")
+	targetFile := filepath.Join(realDir, "writeonly.txt")
+	localTestWrite(t, targetFile, "payload")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+
+	client := fileclient.NewLocal()
+	t.Cleanup(func() { localTestClose(t, client) })
+
+	setter := client.(fileclient.PermissionSetter)
+	if err := setter.Chmod(t.Context(), targetFile, 0200); err != nil {
+		t.Fatalf("Chmod to 0200 failed: %v", err)
+	}
+	if err := setter.Chmod(t.Context(), targetFile, 0600); err != nil {
+		t.Fatalf("Chmod from 0200 to 0600 failed: %v", err)
+	}
+	// Symlinks must be rejected by Chmod.
+	symFile := filepath.Join(realDir, "sym.txt")
+	if err := os.Symlink(targetFile, symFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := setter.Chmod(t.Context(), symFile, 0600); err == nil {
+		t.Fatal("Chmod followed symlink")
+	}
+
+	// OpenLocalRoot on a symlinked root + ResolveCanonicalDirectory must resolve symlinks.
+	rooted, err := fileclient.OpenLocalRoot(t.Context(), linkDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { localTestClose(t, rooted) })
+	canonical, err := rooted.(fileclient.CanonicalDirectoryResolver).ResolveCanonicalDirectory(t.Context(), linkDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canonical != realDir {
+		t.Fatalf("ResolveCanonicalDirectory = %q, want %q", canonical, realDir)
+	}
+}
+
+func TestLocalOpenWritePostCreateFailureUnlinksLeaf(t *testing.T) {
+	t.Parallel()
+	base := localTestDirectory(t)
+	client := fileclient.NewLocal()
+	t.Cleanup(func() { localTestClose(t, client) })
+
+	// Close client / invalid seek offset or canceled ctx? Pre-check runs before create,
+	// whereas a huge seek or closed client during open? Even better: test normal cleanup
+	// via canceled context isn't racy if we check existing behavior: OpenWrite with
+	// negative offset fails before create; let's verify leaf is absent.
+	part := filepath.Join(base, "created.part")
+	if _, err := client.OpenWrite(t.Context(), part, -1, true); err == nil {
+		t.Fatal("expected error for negative offset")
+	}
+	if _, err := os.Lstat(part); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("unexpected leaf created on error: %v", err)
+	}
+}

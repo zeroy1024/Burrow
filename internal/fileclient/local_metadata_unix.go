@@ -15,7 +15,5 @@ func setLocalMetadata(entry *Entry, info fs.FileInfo) {
 	}
 }
 
-func chmodLocalFile(file *os.File, mode fs.FileMode) error { return file.Chmod(mode) }
-
 // Unix creation already applies mode 0600; existing-file modes remain intact.
 func secureLocalWrite(*os.File) error { return nil }

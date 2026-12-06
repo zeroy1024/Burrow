@@ -30,7 +30,11 @@ func (a *app) saveCatalogSecretsAsync(changes *store.VaultChanges, done func(err
 	}
 	c.VaultChanges = changes
 	a.catalogSaving = true
-	a.persist(func() error { return a.store.SaveCatalog(a.ctx, c) }, func(err error) {
+	a.persist(func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+		defer cancel()
+		return a.store.SaveCatalog(ctx, c)
+	}, func(err error) {
 		a.catalogSaving = false
 		done(err)
 		ready := a.catalogReady
@@ -112,7 +116,11 @@ func (a *app) persistTransfersDone(done func(error)) {
 			owners = append(owners, a.mcpTaskSnapshot(task, nil))
 		}
 	}
-	a.persist(func() error { return a.store.SaveTransfersWithMCP(a.ctx, q, owners) }, func(err error) {
+	a.persist(func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+		defer cancel()
+		return a.store.SaveTransfersWithMCP(ctx, q, owners)
+	}, func(err error) {
 		defer a.advanceSiteDeletion()
 		if done != nil {
 			defer done(err)

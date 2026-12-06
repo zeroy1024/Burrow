@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
@@ -66,7 +67,7 @@ func (a *app) startTransfer(task *transferTask, cleanup bool) {
 		job.DestinationKey = "local"
 		if !job.SourceRemote {
 			h := task.Session.endpoint
-			job.DestinationKey = fmt.Sprintf("%q/%q/%q/%d", h.protocol, h.user, h.address, h.port)
+			job.DestinationKey = fmt.Sprintf("%q/%q/%q/%d", h.protocol, h.user, strings.ToLower(h.address), h.port)
 		}
 	}
 	a.bindTransferEvents(task, run)
@@ -188,43 +189,64 @@ func (a *app) finishTransfer(task *transferTask, run *transferRun, cleanup bool,
 	a.advanceSiteDeletion()
 }
 
-func (a *app) pauseTransfer(task *transferTask) {
+func (a *app) pauseTask(task *transferTask) bool {
 	if !task.Pause() {
-		return
+		return false
 	}
 	a.transfers.displaySpeed = a.transfers.summary().Speed
-	a.advanceTransferConflicts()
-	a.persistTransfers()
 	a.mcpTransferChanged(task, nil)
+	return true
 }
 
-func (a *app) resumeTransfer(task *transferTask) {
-	if a.transfers.Quitting || a.siteDeletionPending(task.Session.endpoint.session.ID) {
+func (a *app) pauseTransfer(task *transferTask) {
+	if !a.pauseTask(task) {
 		return
 	}
+	a.advanceTransferConflicts()
+	a.persistTransfers()
+}
+
+func (a *app) resumeTask(task *transferTask) bool {
+	if a.transfers.Quitting || a.siteDeletionPending(task.Session.endpoint.session.ID) {
+		return false
+	}
 	if task.CleanupPending {
-		a.cancelTransfer(task)
-		return
+		return a.cancelTask(task)
 	}
 	if task.MCP != nil && (a.mcpBackend == nil || !a.mcpBackend.service.Accepting()) {
 		a.persistenceNotice(locales.MessageMcpUnavailable, locales.NewError(locales.MessageTheMcpServiceIsOffThisTaskCannotBeResumed))
-		return
+		return false
 	}
 	if !task.Resume() {
-		return
+		return false
 	}
-	a.persistTransfers()
 	a.mcpTransferChanged(task, nil)
-	a.scheduleTransfers()
+	return true
 }
 
-func (a *app) cancelTransfer(task *transferTask) {
-	if !a.transfers.Cancel(task) {
+func (a *app) resumeTransfer(task *transferTask) {
+	if !a.resumeTask(task) {
 		return
 	}
 	a.advanceTransferConflicts()
 	a.persistTransfers()
+	a.scheduleTransfers()
+}
+
+func (a *app) cancelTask(task *transferTask) bool {
+	if !a.transfers.Cancel(task) {
+		return false
+	}
 	a.mcpTransferChanged(task, nil)
+	return true
+}
+
+func (a *app) cancelTransfer(task *transferTask) {
+	if !a.cancelTask(task) {
+		return
+	}
+	a.advanceTransferConflicts()
+	a.persistTransfers()
 }
 
 func (a *app) bindTransferEvents(task *transferTask, run *transferRun) {
@@ -335,10 +357,16 @@ func (a *app) cancelFileConflict() {
 		return candidate.task.Job.Batch == batch
 	})
 	a.files.conflict = nil
+	changed := false
 	for _, task := range tasks {
 		if task.Job.Batch == batch && task.State != transferDone {
-			a.cancelTransfer(task)
+			if a.cancelTask(task) {
+				changed = true
+			}
 		}
+	}
+	if changed {
+		a.persistTransfers()
 	}
 	a.advanceTransferConflicts()
 }

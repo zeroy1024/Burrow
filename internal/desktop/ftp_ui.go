@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -82,7 +83,7 @@ func (a *app) filePanels(c *ui.Context, session *fileSession) {
 	t := theme.Current()
 	split := t.C.FTPSplit
 	area := uikit.FilePanels(c)
-	if c.Shortcut(ui.Super|ui.Shift, ui.KeyL) {
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
 		a.toggleLocalFiles(c)
 	}
 	width := area.Bounds().W
@@ -386,27 +387,60 @@ func (a *app) filePaneLabel(c *ui.Context, pane *filePaneState) {
 	uikit.PaneLabel(c, label, a.files.localOpen, a.files.activeRemote == pane.remote)
 }
 
-func (a *app) fileBreadcrumbs(c *ui.Context, session *fileSession, pane *filePaneState) {
-	parts := strings.Split(strings.Trim(pane.path, "/"), "/")
+func fileBreadcrumbSegments(remote bool, endpointName, location string) []uikit.PathSegment {
 	segments := []uikit.PathSegment{}
-	if pane.remote {
-		segments = append(segments, uikit.PathSegment{Label: session.endpoint.name, Target: "/"})
+	if remote {
+		segments = append(segments, uikit.PathSegment{Label: endpointName, Target: "/"})
+		current := "/"
+		for _, part := range strings.Split(strings.Trim(location, "/"), "/") {
+			if part != "" {
+				current = path.Join(current, part)
+				segments = append(segments, uikit.PathSegment{Label: part, Target: current})
+			}
+		}
+		return segments
+	}
+	sep := string(filepath.Separator)
+	if vol := filepath.VolumeName(location); vol != "" {
+		rest := strings.TrimPrefix(location, vol)
+		rootTarget := vol
+		if strings.HasPrefix(rest, sep) || strings.HasPrefix(rest, "/") {
+			rootTarget = vol + sep
+		}
+		label := rootTarget
+		if strings.HasPrefix(vol, sep+sep) || strings.HasPrefix(vol, "//") {
+			label = vol
+		}
+		segments = append(segments, uikit.PathSegment{Label: label, Target: rootTarget})
+		current := rootTarget
+		for _, part := range strings.FieldsFunc(rest, func(r rune) bool { return r == '/' || r == filepath.Separator }) {
+			current = filepath.Join(current, part)
+			segments = append(segments, uikit.PathSegment{Label: part, Target: current})
+		}
+		return segments
 	}
 	current := ""
 	// Preserve the local root: relative breadcrumb targets would otherwise
 	// resolve against the application's working directory instead of pane.path.
-	if pane.remote || path.IsAbs(pane.path) {
-		current = "/"
+	if filepath.IsAbs(location) {
+		current = sep
 	}
-	for _, part := range parts {
-		if part != "" {
-			current = path.Join(current, part)
-			segments = append(segments, uikit.PathSegment{Label: part, Target: current})
+	for _, part := range strings.FieldsFunc(location, func(r rune) bool { return r == '/' || r == filepath.Separator }) {
+		if current == "" {
+			current = part
+		} else {
+			current = filepath.Join(current, part)
 		}
+		segments = append(segments, uikit.PathSegment{Label: part, Target: current})
 	}
 	if len(segments) == 0 {
-		segments = append(segments, uikit.PathSegment{Label: "/", Target: "/"})
+		segments = append(segments, uikit.PathSegment{Label: sep, Target: sep})
 	}
+	return segments
+}
+
+func (a *app) fileBreadcrumbs(c *ui.Context, session *fileSession, pane *filePaneState) {
+	segments := fileBreadcrumbSegments(pane.remote, session.endpoint.name, pane.path)
 	icon := fileLaptopIcon
 	if pane.remote {
 		icon = serverIcon
@@ -538,13 +572,17 @@ func (a *app) filePaneKeys(c *ui.Context, card ui.Element, session *fileSession,
 		a.files.activeRemote = target.remote
 		target.focus.Focus()
 	}
-	if card.Shortcut(ui.Super, ui.KeyLeft) {
+	navMod := ui.Alt
+	if runtime.GOOS == "darwin" {
+		navMod = ui.Cmd
+	}
+	if card.Shortcut(navMod, ui.KeyLeft) {
 		back := func() { a.fileHistory(c, session, pane, -1) }
 		if !a.deferWorkspaceDragAction(back) {
 			back()
 		}
 	}
-	if card.Shortcut(ui.Super, ui.KeyRight) {
+	if card.Shortcut(navMod, ui.KeyRight) {
 		forward := func() { a.fileHistory(c, session, pane, 1) }
 		if !a.deferWorkspaceDragAction(forward) {
 			forward()

@@ -5,13 +5,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 )
 
 // OpenSnapshot reads a standalone database without initializing, migrating or
 // opening a WAL. The caller must keep the file unchanged until Close.
 func OpenSnapshot(ctx context.Context, name string) (*Store, error) {
-	db, err := sql.Open("sqlite", sqliteURI(name)+"?mode=ro&immutable=1&_pragma=trusted_schema(0)")
+	abs, err := filepath.Abs(name)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", sqliteURI(abs)+"?mode=ro&immutable=1&_pragma=trusted_schema(0)")
 	if err != nil {
 		return nil, err
 	}

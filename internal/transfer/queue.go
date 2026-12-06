@@ -179,18 +179,20 @@ func (q *Queue[S]) Finish(task *Task[S], run *Run, cleanup bool, err error) bool
 				task.CleanupPending = true
 				task.State = Failed
 			}
+		} else if err == nil {
+			task.State, task.Completed = Done, time.Now()
+			if task.Job != nil && task.Job.Root != nil {
+				if destination := task.Job.Root.Destination; destination != "" {
+					task.Entry.Name = Base(!task.SourceRemote, destination)
+					task.TargetPath = Dir(!task.SourceRemote, destination)
+				}
+			}
+			return true
 		} else if task.State == Paused || task.State == Queued {
 			// A pause may already have been followed by resume. The old worker
 			// still has to finish before the new attempt can own its manifest.
-		} else if err != nil {
-			task.State, task.ErrorText, task.FailureNotice = Failed, locales.ErrorText(err), true
 		} else {
-			task.State, task.Completed = Done, time.Now()
-			if destination := task.Job.Root.Destination; destination != "" {
-				task.Entry.Name = Base(!task.SourceRemote, destination)
-				task.TargetPath = Dir(!task.SourceRemote, destination)
-			}
-			return true
+			task.State, task.ErrorText, task.FailureNotice = Failed, locales.ErrorText(err), true
 		}
 	}
 	return false
@@ -198,6 +200,9 @@ func (q *Queue[S]) Finish(task *Task[S], run *Run, cleanup bool, err error) bool
 
 func (task *Task[S]) Pause() bool {
 	if task.RemoveRequested || task.CleanupPending {
+		return false
+	}
+	if task.State != Running && task.State != Queued {
 		return false
 	}
 	task.State, task.Speed = Paused, 0

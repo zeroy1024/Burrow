@@ -308,8 +308,12 @@ func migrateGateways(ctx context.Context, tx *sql.Tx) error {
 			}
 			v["stepRefs"] = steps
 		} else if old, ok := v["endpointRef"].(string); ok {
+			orig, exists := original[old]
+			if !exists {
+				return fmt.Errorf("gateway migration: missing endpoint %s", old)
+			}
 			v["endpointRef"] = converted[old]
-			hops, err := route(original[old])
+			hops, err := route(orig)
 			if err != nil {
 				return err
 			}

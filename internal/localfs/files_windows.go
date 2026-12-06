@@ -131,6 +131,38 @@ func OpenAt(parent *os.Root, name string, flags int, mode fs.FileMode) (*os.File
 	return file, err
 }
 
+// OpenSecurityAt opens a regular file inside parent with only the access rights
+// needed to read or update its security descriptor.
+func OpenSecurityAt(parent *os.Root, name string, writeDAC bool) (*os.File, error) {
+	if !ValidName(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	directory, err := parent.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	access := uint32(windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES)
+	if writeDAC {
+		access |= windows.WRITE_DAC
+	}
+	handle, _, err := openRelative(directory, name, openOptions{
+		access: access, disposition: windows.FILE_OPEN, flags: windows.FILE_NON_DIRECTORY_FILE,
+	})
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	file := os.NewFile(uintptr(handle), filepath.Join(parent.Name(), name))
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fs.ErrInvalid
+	}
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
+}
+
 func OpenFile(name string, flags int, mode fs.FileMode) (*os.File, error) {
 	parent, err := os.OpenRoot(filepath.Dir(name))
 	if err != nil {

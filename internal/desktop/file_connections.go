@@ -17,6 +17,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/profile"
 	sshsession "github.com/zeroy1024/Burrow/internal/session"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
+	"github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 	"github.com/zeroy1024/Burrow/internal/vault"
 )
@@ -53,8 +54,12 @@ func (a *app) openFileClient(ctx context.Context, session *fileSession, complete
 		return nil
 	}
 	var request *sshsession.Request
-	finished := false
-	finish := func(client fileclient.Client, err error) {
+	var stop func() bool
+	finished, dispatched := false, false
+	finish := func(client fileclient.Client, err error, workerDone bool) {
+		if workerDone {
+			request.Complete()
+		}
 		if finished {
 			if client != nil {
 				a.sshWorkers.Go(func() { client.Close() })
@@ -62,7 +67,12 @@ func (a *app) openFileClient(ctx context.Context, session *fileSession, complete
 			return
 		}
 		finished = true
-		request.Complete()
+		if stop != nil {
+			stop()
+		}
+		if !workerDone && !dispatched {
+			request.Complete()
+		}
 		if ctx.Err() != nil {
 			if client != nil {
 				a.sshWorkers.Go(func() { client.Close() })
@@ -87,10 +97,10 @@ func (a *app) openFileClient(ctx context.Context, session *fileSession, complete
 		} else if release != nil {
 			release()
 		}
-		a.window.Update(func() { finish(client, err) })
+		a.window.Update(func() { finish(client, err, true) })
 	}
-	context.AfterFunc(ctx, func() {
-		a.window.Update(func() { request.Cancel(); finish(nil, ctx.Err()) })
+	stop = context.AfterFunc(ctx, func() {
+		a.window.Update(func() { request.Cancel(); finish(nil, ctx.Err(), false) })
 	})
 	if h.protocol == "ftp" {
 		plan, planErr := a.captureSSHPlan(h)
@@ -168,8 +178,9 @@ func (a *app) openFileClient(ctx context.Context, session *fileSession, complete
 		})
 		return nil
 	}
-	request = &sshsession.Request{Context: ctx, Failed: func(err error) { finish(nil, err) }}
+	request = &sshsession.Request{Context: ctx, Failed: func(err error) { finish(nil, err, false) }}
 	request.Ready = func(connection *sshclient.Connection) {
+		dispatched = true
 		encoding := "UTF-8"
 		if h.session.Files != nil {
 			encoding = h.session.Files.Encoding
@@ -363,7 +374,11 @@ func (a *app) queueFileDirectory(session *fileSession, pane *filePaneState, navi
 	if reveal == "" {
 		reveal = run.reveal
 	}
-	if reveal != "" && path.Dir(reveal) == path.Clean(navigation.path) {
+	cleanPath := filepath.Clean(navigation.path)
+	if pane.remote {
+		cleanPath = path.Clean(navigation.path)
+	}
+	if reveal != "" && transfer.Dir(pane.remote, reveal) == cleanPath {
 		run.reveal = reveal
 	} else {
 		run.reveal = ""
@@ -461,7 +476,7 @@ func (a *app) readFileDirectory(session *fileSession, pane *filePaneState, run *
 				pane.table.List.ScrollTo(0, 0)
 				pane.scroll.Y = 0
 			}
-			if run.reveal != "" && path.Dir(run.reveal) == location {
+			if run.reveal != "" && transfer.Dir(pane.remote, run.reveal) == location {
 				pane.reveal = run.reveal
 				pane.table.Select(pane.reveal)
 				run.reveal = ""
@@ -508,12 +523,15 @@ func remoteFileLocation(initial, location string) string {
 }
 
 func localFileLocation(location string) (string, error) {
-	if location == "~" || strings.HasPrefix(location, "~/") {
+	if location == "~" || strings.HasPrefix(location, "~/") || strings.HasPrefix(location, "~"+string(filepath.Separator)) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
-		location = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(location, "~"), "/"))
+		rest := strings.TrimPrefix(location, "~")
+		rest = strings.TrimPrefix(rest, "/")
+		rest = strings.TrimPrefix(rest, string(filepath.Separator))
+		location = filepath.Join(home, rest)
 	}
 	if location == "" {
 		return "", locales.Errorf(locales.MessageDirectoryCannotBeEmpty)

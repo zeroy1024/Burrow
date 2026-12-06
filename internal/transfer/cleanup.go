@@ -2,6 +2,8 @@ package transfer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -115,6 +117,13 @@ func checkCleanupStages(ctx context.Context, target fileclient.Client, node *Nod
 				if err == nil {
 					_, _, err = verifiedTransferPrefix(ctx, target, node.Temporary, entry, node.Checkpoint, entry.Size)
 				}
+			}
+		case node.Checkpoint != nil && node.Checkpoint.Offset == 0:
+			empty := sha256.Sum256(nil)
+			if node.Checkpoint.Digest != hex.EncodeToString(empty[:]) {
+				err = locales.NewError(locales.MessageInvalidTransferPrefixCheckpoint)
+			} else if entry.Symlink || entry.Directory || entry.Size < 0 || entry.Size > node.Entry.Size || entry.ModeKnown && !entry.Mode.IsRegular() {
+				err = locales.NewError(locales.MessageTheTemporaryFileWasReplacedDeletionBlocked)
 			}
 		case entry.Size != 0:
 			err = locales.NewError(locales.MessageTheStagedFileHasNoVerifiableCheckpoint)

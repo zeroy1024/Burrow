@@ -2,6 +2,7 @@ package fileclient
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +12,10 @@ import (
 
 func openLocalLeaf(parent *os.Root, name string, flags int, mode fs.FileMode) (*os.File, error) {
 	return localfs.OpenAt(parent, name, flags, mode)
+}
+
+func chmodLocalAt(*os.Root, string, fs.FileInfo, fs.FileMode) error {
+	return errors.ErrUnsupported
 }
 
 func renameLocalAt(fromRoot *os.Root, from string, toRoot *os.Root, to string, noReplace bool) error {
@@ -27,7 +32,7 @@ func removeLocalTree(ctx context.Context, client *localClient, parent *os.Root, 
 }
 
 func (c *localClient) PreservePermissions(ctx context.Context, source, destination string) error {
-	open := func(name string) (*os.File, error) {
+	open := func(name string, writeDAC bool) (*os.File, error) {
 		name, err := c.path(ctx, name)
 		if err != nil {
 			return nil, err
@@ -37,14 +42,14 @@ func (c *localClient) PreservePermissions(ctx context.Context, source, destinati
 			return nil, err
 		}
 		defer parent.Close()
-		return openLocalLeaf(parent, filepath.Base(name), os.O_RDONLY, 0)
+		return localfs.OpenSecurityAt(parent, filepath.Base(name), writeDAC)
 	}
-	from, err := open(source)
+	from, err := open(source, false)
 	if err != nil {
 		return err
 	}
 	defer from.Close()
-	to, err := open(destination)
+	to, err := open(destination, true)
 	if err != nil {
 		return err
 	}

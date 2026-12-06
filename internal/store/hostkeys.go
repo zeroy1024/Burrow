@@ -18,6 +18,9 @@ import (
 
 func hostIdentity(address string, remote net.Addr) (string, int, error) {
 	if address == "" {
+		if remote == nil {
+			return "", 0, errors.New("missing SSH host address")
+		}
 		address = remote.String()
 	}
 	host, service, err := net.SplitHostPort(address)

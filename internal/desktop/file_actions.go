@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
@@ -46,15 +47,16 @@ func (a *app) applyFileAction(c *ui.Context, dialog *fileActionDialog) bool {
 	}
 	dialog.busy, dialog.errorText = true, locales.Text{}
 	client, ctx := run.client, run.ctx
+	remote := pane.remote
 	a.sshWorkers.Go(func() {
 		var err error
 		var reveal string
 		switch kind {
 		case "mkdir":
-			reveal = path.Join(directory, name)
+			reveal = transfer.Join(remote, directory, name)
 			err = client.Mkdir(ctx, reveal)
 		case "rename":
-			reveal = path.Join(directory, name)
+			reveal = transfer.Join(remote, directory, name)
 			if selected[0].path != reveal {
 				err = client.Rename(ctx, selected[0].path, reveal, fileclient.RenameOptions{NoReplace: true})
 			}

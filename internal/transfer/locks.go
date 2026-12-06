@@ -72,7 +72,37 @@ func (l *Locks) acquire(ctx context.Context, key, name string, directory bool, o
 }
 
 func localPathKey(name string) string {
-	return norm.NFC.String(cases.Fold().String(norm.NFC.String(filepath.ToSlash(name))))
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(filepath.ToSlash(resolveLocalLockPath(name)))))
+}
+
+// resolveLocalLockPath resolves existing ancestor symlinks without following a
+// leaf symlink so local lock keys match across symlinked parent directories.
+func resolveLocalLockPath(name string) string {
+	clean := filepath.Clean(name)
+	cur := filepath.Dir(clean)
+	if cur == clean {
+		if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+			return resolved
+		}
+		return clean
+	}
+	tail := []string{filepath.Base(clean)}
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := make([]string, 0, 1+len(tail))
+			parts = append(parts, resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Join(parts...)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 func transferWithin(parent, child string) bool {

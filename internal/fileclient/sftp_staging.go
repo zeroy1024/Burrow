@@ -13,36 +13,80 @@ import (
 	"github.com/pkg/sftp"
 )
 
+func (c *sftpClient) ownershipSession() (*sftpOwnership, error) {
+	if c.ownership != nil && c.ownership.broken {
+		_ = c.ownership.stream.Close()
+		c.ownership = nil
+	}
+	if c.ownership == nil {
+		proof, err := c.openOwnership()
+		if err != nil {
+			return nil, fmt.Errorf("cannot establish SFTP ownership: %w", err)
+		}
+		c.ownership = proof
+	}
+	return c.ownership, nil
+}
+
+func (c *sftpClient) ownershipStat(name string) (stageAttrs, error) {
+	ownership, err := c.ownershipSession()
+	if err != nil {
+		return stageAttrs{}, err
+	}
+	st, err := ownership.stat(name)
+	if err != nil && ownership.broken {
+		_ = ownership.stream.Close()
+		if c.ownership == ownership {
+			c.ownership = nil
+		}
+	}
+	return st, err
+}
+
+func (c *sftpClient) ownershipIdentify(uid uint32) error {
+	ownership, err := c.ownershipSession()
+	if err != nil {
+		return err
+	}
+	if err := ownership.identify(uid); err != nil {
+		if ownership.broken {
+			_ = ownership.stream.Close()
+			if c.ownership == ownership {
+				c.ownership = nil
+			}
+		}
+		return err
+	}
+	return nil
+}
+
 // Strict metadata calls run under readGate. A failed prerequisite is never
 // reported as absence of the staging object the caller intends to remove.
 func (c *sftpClient) stageParentOwner(parent string) (uint32, error) {
 	if !path.IsAbs(parent) || path.Clean(parent) != parent {
 		return 0, fs.ErrInvalid
 	}
-	if c.ownership == nil {
-		proof, err := c.openOwnership()
-		if err != nil {
-			return 0, fmt.Errorf("cannot establish SFTP ownership: %w", err)
-		}
-		c.ownership = proof
+	ownership, err := c.ownershipSession()
+	if err != nil {
+		return 0, err
 	}
-	first, err := c.ownership.stat(parent)
+	first, err := c.ownershipStat(parent)
 	if err != nil {
 		return 0, fmt.Errorf("cannot verify SFTP staging parent %s: %w", parent, err)
 	}
-	if err := c.ownership.identify(first.UID); err != nil {
+	if err := c.ownershipIdentify(first.UID); err != nil {
 		return 0, fmt.Errorf("cannot identify SFTP staging owner: %w", err)
 	}
 	for dir, stat := parent, first; ; {
 		mode := stat.FileMode()
-		if !mode.IsDir() || mode.Perm()&0022 != 0 || stat.UID != 0 && stat.UID != c.ownership.uid {
+		if !mode.IsDir() || mode.Perm()&0022 != 0 || stat.UID != 0 && stat.UID != ownership.uid {
 			return 0, fmt.Errorf("SFTP staging parent is not trusted: %s", dir)
 		}
 		if dir == "/" {
-			return c.ownership.uid, nil
+			return ownership.uid, nil
 		}
 		dir = path.Dir(dir)
-		stat, err = c.ownership.stat(dir)
+		stat, err = c.ownershipStat(dir)
 		if err != nil {
 			return 0, fmt.Errorf("cannot verify SFTP staging ancestor %s: %w", dir, err)
 		}
@@ -52,7 +96,7 @@ func (c *sftpClient) stageParentOwner(parent string) (uint32, error) {
 // Only a negative LSTAT for the requested stage, after parent verification,
 // means its remote cleanup is already complete.
 func (c *sftpClient) stageObject(wire string) (stageAttrs, error) {
-	st, err := c.ownership.stat(wire)
+	st, err := c.ownershipStat(wire)
 	if err == errOwnershipNoSuchFile {
 		return st, ErrStageAbsent
 	}
@@ -96,7 +140,7 @@ func (c *sftpClient) checkPrivateDirectory(wire string, uid uint32, use StageDir
 		return errors.New("SFTP staging directory contains an unrecognized entry")
 	}
 	name := path.Join(wire, "content")
-	child, err := c.ownership.stat(name)
+	child, err := c.ownershipStat(name)
 	if err != nil {
 		return err
 	}
@@ -129,11 +173,11 @@ func (c *sftpClient) PreserveStageGroup(ctx context.Context, stage, destination 
 		if _, err := c.stageParentOwner(path.Dir(part)); err != nil {
 			return struct{}{}, err
 		}
-		original, err := c.ownership.stat(dst)
+		original, err := c.ownershipStat(dst)
 		if err != nil {
 			return struct{}{}, err
 		}
-		staged, err := c.ownership.stat(part)
+		staged, err := c.ownershipStat(part)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -144,7 +188,7 @@ func (c *sftpClient) PreserveStageGroup(ctx context.Context, stage, destination 
 			if err := c.client.Chown(part, -1, int(original.GID)); err != nil {
 				return struct{}{}, err
 			}
-			staged, err = c.ownership.stat(part)
+			staged, err = c.ownershipStat(part)
 			if err != nil {
 				return struct{}{}, err
 			}
@@ -211,7 +255,7 @@ func (c *sftpClient) MkdirPrivate(ctx context.Context, name string) (bool, error
 			}
 			return false, err
 		}
-		st, err := c.ownership.stat(wire)
+		st, err := c.ownershipStat(wire)
 		if err != nil {
 			return true, err
 		}
@@ -359,7 +403,6 @@ func (c *sftpClient) OpenPrivateWrite(
 		}
 		return nil, opened.created, fmt.Errorf("open private SFTP staging file: %w", err)
 	}
-	stream := &sftpFileStream{owner: c, file: opened.file, ctx: ctx}
-	stream.stop = context.AfterFunc(ctx, func() { c.Close() })
+	stream := newSFTPFileStream(c, opened.file, ctx)
 	return stream, opened.created, nil
 }

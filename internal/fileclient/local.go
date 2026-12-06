@@ -235,6 +235,17 @@ func (c *localClient) open(ctx context.Context, name string, offset int64, flags
 	if err != nil {
 		return nil, err
 	}
+	created := info == nil
+	cleanup := func(cause error) error {
+		closeErr := file.Close()
+		var removeErr error
+		if created {
+			if rmErr := parent.Remove(base); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+				removeErr = rmErr
+			}
+		}
+		return errors.Join(cause, closeErr, removeErr)
+	}
 	opened, err := file.Stat()
 	if err == nil && (!opened.Mode().IsRegular() || info != nil && !os.SameFile(info, opened)) {
 		err = &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
@@ -249,20 +260,20 @@ func (c *localClient) open(ctx context.Context, name string, offset int64, flags
 		err = file.Truncate(0)
 	}
 	if err != nil {
-		return nil, errors.Join(err, file.Close())
+		return nil, cleanup(err)
 	}
 	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return nil, errors.Join(err, file.Close())
+		return nil, cleanup(err)
 	}
 	stream := &localFile{file: file, owner: c, ctx: ctx}
 	c.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		c.mu.Unlock()
-		return nil, errors.Join(err, file.Close())
+		return nil, cleanup(err)
 	}
 	if c.closed {
 		c.mu.Unlock()
-		return nil, errors.Join(fs.ErrClosed, file.Close())
+		return nil, cleanup(fs.ErrClosed)
 	}
 	// Register cancellation before publishing the handle to Close. The callback
 	// may run immediately for a canceled context, so protect its stop function.
@@ -367,7 +378,15 @@ func (c *localClient) ResolveDirectory(ctx context.Context, name string) (string
 }
 
 func (c *localClient) ResolveCanonicalDirectory(ctx context.Context, name string) (string, error) {
-	return c.ResolveDirectory(ctx, name)
+	resolved, err := c.ResolveDirectory(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	canonical, err := filepath.EvalSymlinks(resolved)
+	if err != nil {
+		return "", err
+	}
+	return canonical, c.check(ctx)
 }
 
 func (c *localClient) Chmod(ctx context.Context, name string, mode fs.FileMode) error {
@@ -388,21 +407,10 @@ func (c *localClient) Chmod(ctx context.Context, name string, mode fs.FileMode) 
 	if info.Mode()&os.ModeSymlink != 0 {
 		return &fs.PathError{Op: "chmod", Path: name, Err: fs.ErrInvalid}
 	}
-	file, err := openLocalLeaf(parent, base, os.O_RDONLY, 0)
-	if err != nil {
+	if err := c.check(ctx); err != nil {
 		return err
 	}
-	opened, err := file.Stat()
-	if err == nil && !os.SameFile(info, opened) {
-		err = &fs.PathError{Op: "chmod", Path: name, Err: fs.ErrInvalid}
-	}
-	if err == nil {
-		err = c.check(ctx)
-	}
-	if err == nil {
-		err = chmodLocalFile(file, mode)
-	}
-	return errors.Join(err, file.Close())
+	return chmodLocalAt(parent, base, info, mode)
 }
 
 func (c *localClient) RemoveTree(ctx context.Context, name string) error {
@@ -491,12 +499,15 @@ func (c *localClient) path(ctx context.Context, name string) (string, error) {
 	if strings.ContainsRune(name, '\x00') {
 		return "", &fs.PathError{Op: "path", Path: name, Err: fs.ErrInvalid}
 	}
-	if name == "~" || strings.HasPrefix(name, "~"+string(filepath.Separator)) {
+	if name == "~" || strings.HasPrefix(name, "~/") || strings.HasPrefix(name, "~"+string(filepath.Separator)) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
-		name = filepath.Join(home, strings.TrimPrefix(name, "~"))
+		rest := strings.TrimPrefix(name, "~")
+		rest = strings.TrimPrefix(rest, "/")
+		rest = strings.TrimPrefix(rest, string(filepath.Separator))
+		name = filepath.Join(home, rest)
 	}
 	if !filepath.IsAbs(name) {
 		return "", &fs.PathError{Op: "path", Path: name, Err: fs.ErrInvalid}

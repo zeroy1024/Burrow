@@ -2,15 +2,15 @@ package desktop
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/i18n"
-	"path"
 	"strings"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/theme"
-
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/localfs"
+	"github.com/zeroy1024/Burrow/internal/theme"
+	"github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
@@ -163,6 +163,9 @@ func fileActionNameError(dialog *fileActionDialog) string {
 	}
 	name := dialog.name
 	invalid := strings.TrimSpace(name) == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00")
+	if !dialog.pane.remote {
+		invalid = invalid || !localfs.ValidName(name)
+	}
 	if invalid {
 		return locales.MessageEnterAValidNameWithoutAndDoNotUseOr()
 	}
@@ -189,7 +192,7 @@ func (a *app) fileConflictModal(c *ui.Context) {
 		uikit.Text(c, entry.name, uikit.TextProps{Style: uikit.TextHeadline})
 		uikit.Text(
 			c,
-			locales.MessageDestination()+path.Join(conflict.target, entry.name),
+			locales.MessageDestination()+transfer.Join(!conflict.sourceRemote, conflict.target, entry.name),
 			uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
 		)
 		uikit.Checkbox(

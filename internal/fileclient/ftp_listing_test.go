@@ -1,6 +1,18 @@
 package fileclient
 
-import "testing"
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
 
 func TestMLSDDistinguishesUnknownSizeFromEmptyFile(t *testing.T) {
 	for _, test := range []struct {
@@ -18,4 +30,312 @@ func TestMLSDDistinguishesUnknownSizeFromEmptyFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+type pipeFTP struct{}
+
+func startPipeFTP(t *testing.T, handler func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool) Client {
+	t.Helper()
+	ctrlClient, ctrlServer := net.Pipe()
+	pendingServerData := make(chan net.Conn, 4)
+	pendingClientData := make(chan net.Conn, 4)
+
+	go func() {
+		defer ctrlServer.Close()
+		w := bufio.NewWriter(ctrlServer)
+		r := bufio.NewReader(ctrlServer)
+		writeCtrl := func(line string) {
+			_, _ = w.WriteString(line + "\r\n")
+			_ = w.Flush()
+		}
+		acceptData := func() net.Conn {
+			return <-pendingServerData
+		}
+		writeCtrl("220 fake FTP ready")
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			line = strings.TrimRight(line, "\r\n")
+			cmd, arg, _ := strings.Cut(line, " ")
+			cmd = strings.ToUpper(cmd)
+			if handler != nil && handler(cmd, arg, acceptData, writeCtrl) {
+				continue
+			}
+			switch cmd {
+			case "USER":
+				writeCtrl("331 password required")
+			case "PASS":
+				writeCtrl("230 logged in")
+			case "TYPE":
+				writeCtrl("200 Type set to I")
+			case "FEAT":
+				writeCtrl("211-Features:")
+				writeCtrl(" MLST type*;size*;modify*;")
+				writeCtrl(" MLSD")
+				writeCtrl(" UTF8")
+				writeCtrl("211 End")
+			case "OPTS":
+				writeCtrl("200 OK")
+			case "PWD":
+				writeCtrl("257 \"/home/user\" is current directory")
+			case "EPSV":
+				c1, c2 := net.Pipe()
+				pendingClientData <- c1
+				pendingServerData <- c2
+				writeCtrl("229 Entering Extended Passive Mode (|||12345|)")
+			default:
+				writeCtrl("502 not implemented")
+			}
+		}
+	}()
+
+	usedCtrl := false
+	var mu sync.Mutex
+	client, err := DialFTP(t.Context(), FTPConfig{
+		Host: "127.0.0.1", Port: 21, User: "u", Password: "p",
+		DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if !usedCtrl {
+				usedCtrl = true
+				return ctrlClient, nil
+			}
+			return <-pendingClientData, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	return client
+}
+
+func TestFTPStatToleratesOpportunisticLISTProbeErrors(t *testing.T) {
+	for _, code := range []int{501, 550, 450} {
+		t.Run(fmt.Sprintf("code_%d", code), func(t *testing.T) {
+			client := startPipeFTP(t, func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool {
+				switch cmd {
+				case "CWD":
+					writeCtrl("250 OK")
+					return true
+				case "MLSD":
+					writeCtrl("150 Opening data connection")
+					d := acceptData()
+					_, _ = io.WriteString(d, "type=file;size=5; hello.txt\r\n")
+					d.Close()
+					writeCtrl("226 Transfer complete")
+					return true
+				case "LIST":
+					d := acceptData()
+					d.Close()
+					writeCtrl(fmt.Sprintf("%d LIST probe unavailable", code))
+					return true
+				}
+				return false
+			})
+			entry, err := client.Stat(t.Context(), "/home/user/hello.txt")
+			if err != nil {
+				t.Fatalf("Stat failed when LIST probe returned %d: %v", code, err)
+			}
+			if entry.ModeKnown || entry.Size != 5 || entry.Name != "hello.txt" {
+				t.Fatalf("unexpected Stat entry: %+v", entry)
+			}
+		})
+	}
+}
+
+func TestFTPReadDirLISTFallbackAndEmptyNLST(t *testing.T) {
+	for _, nlstCode := range []int{550, 450} {
+		t.Run(fmt.Sprintf("empty_dir_nlst_%d", nlstCode), func(t *testing.T) {
+			var listArgs []string
+			client := startPipeFTP(t, func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool {
+				switch cmd {
+				case "CWD":
+					writeCtrl("250 OK")
+					return true
+				case "MLSD":
+					d := acceptData()
+					d.Close()
+					writeCtrl("502 MLSD unsupported")
+					return true
+				case "LIST":
+					listArgs = append(listArgs, arg)
+					d := acceptData()
+					if arg == "-a" {
+						d.Close()
+						writeCtrl("501 invalid option")
+						return true
+					}
+					writeCtrl("150 Opening data connection")
+					d.Close()
+					writeCtrl("226 Transfer complete")
+					return true
+				case "NLST":
+					d := acceptData()
+					d.Close()
+					writeCtrl(fmt.Sprintf("%d No files found", nlstCode))
+					return true
+				}
+				return false
+			})
+			entries, err := client.ReadDir(t.Context(), "/home/user/empty")
+			if err != nil {
+				t.Fatalf("ReadDir failed on empty dir with LIST fallback and NLST %d: %v", nlstCode, err)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("entries = %+v, want empty", entries)
+			}
+			if len(listArgs) != 2 || listArgs[0] != "-a" || listArgs[1] != "" {
+				t.Fatalf("expected LIST -a then LIST fallback, got %v", listArgs)
+			}
+		})
+	}
+
+	t.Run("non_empty_list_with_nlst_550_still_fails", func(t *testing.T) {
+		client := startPipeFTP(t, func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool {
+			switch cmd {
+			case "CWD":
+				writeCtrl("250 OK")
+				return true
+			case "MLSD":
+				d := acceptData()
+				d.Close()
+				writeCtrl("502 MLSD unsupported")
+				return true
+			case "LIST":
+				writeCtrl("150 Opening data connection")
+				d := acceptData()
+				_, _ = io.WriteString(d, "-rw-r--r-- 1 u g 3 Jan 01 2025 a.txt\r\n")
+				d.Close()
+				writeCtrl("226 Transfer complete")
+				return true
+			case "NLST":
+				d := acceptData()
+				d.Close()
+				writeCtrl("550 No files found")
+				return true
+			}
+			return false
+		})
+		if _, err := client.ReadDir(t.Context(), "/home/user"); err == nil {
+			t.Fatal("ReadDir accepted NLST 550 when LIST returned entries")
+		}
+	})
+}
+
+func TestFTPStreamWriteErrorAbortsCloseImmediately(t *testing.T) {
+	var serverData net.Conn
+	dataReady := make(chan struct{})
+	client := startPipeFTP(t, func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool {
+		switch cmd {
+		case "STOR":
+			writeCtrl("150 Opening data connection")
+			serverData = acceptData()
+			close(dataReady)
+			return true
+		}
+		return false
+	})
+	w, err := client.OpenWrite(t.Context(), "/home/user/out.bin", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-dataReady
+	// Close the server side of the data socket without sending 226.
+	serverData.Close()
+	if _, err := w.Write([]byte("payload")); err == nil {
+		t.Fatal("expected write error on closed data connection")
+	}
+	start := time.Now()
+	closeErr := w.Close()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("ftpStream.Close waited %v instead of aborting immediately", elapsed)
+	}
+	if closeErr == nil {
+		t.Fatal("expected Close to return write error")
+	}
+}
+
+func TestFTPRenameNoReplaceSingleRunRelativeCaseOnlyAndPWDRejectsControlChars(t *testing.T) {
+	var ops []string
+	files := map[string]string{"foo.txt": "type=file;size=4; foo.txt\r\n"}
+	client := startPipeFTP(t, func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool {
+		ops = append(ops, cmd+" "+arg)
+		switch cmd {
+		case "CWD":
+			if strings.Contains(arg, "badpwd") {
+				writeCtrl("250 OK")
+				return true
+			}
+			writeCtrl("250 OK")
+			return true
+		case "PWD":
+			if len(ops) >= 2 && strings.Contains(ops[len(ops)-2], "badpwd") {
+				writeCtrl("257 \"/bad\rpath\" is current")
+				return true
+			}
+			writeCtrl("257 \"/home/user\" is current directory")
+			return true
+		case "MLST":
+			base := strings.TrimPrefix(arg, "/home/user/")
+			if line, ok := files[base]; ok {
+				writeCtrl("250-Listing")
+				writeCtrl(" " + strings.TrimRight(line, "\r\n"))
+				writeCtrl("250 End")
+			} else {
+				writeCtrl("550 Not found")
+			}
+			return true
+		case "MLSD":
+			writeCtrl("150 Opening data connection")
+			d := acceptData()
+			for _, line := range files {
+				_, _ = io.WriteString(d, line)
+			}
+			d.Close()
+			writeCtrl("226 Transfer complete")
+			return true
+		case "LIST":
+			d := acceptData()
+			d.Close()
+			writeCtrl("501 not needed")
+			return true
+		case "RNFR":
+			base := strings.TrimPrefix(arg, "/home/user/")
+			if _, ok := files[base]; ok {
+				writeCtrl("350 Ready")
+			} else {
+				writeCtrl("550 Not found")
+			}
+			return true
+		case "RNTO":
+			newBase := strings.TrimPrefix(arg, "/home/user/")
+			var oldBase string
+			for k := range files {
+				oldBase = k
+				break
+			}
+			files[newBase] = fmt.Sprintf("type=file;size=4; %s\r\n", newBase)
+			delete(files, oldBase)
+			writeCtrl("250 Renamed")
+			return true
+		}
+		return false
+	})
+
+	if err := client.Rename(t.Context(), "foo.txt", "FOO.txt", RenameOptions{NoReplace: true}); err != nil {
+		t.Fatalf("case-only relative Rename failed: %v", err)
+	}
+	if _, ok := files["FOO.txt"]; !ok {
+		t.Fatalf("files after case-only rename = %v", files)
+	}
+
+	// Verify ResolveDirectory rejects CR in PWD response.
+	resolver := client.(DirectoryResolver)
+	if _, err := resolver.ResolveDirectory(t.Context(), "/badpwd"); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ResolveDirectory accepted CR in PWD response: %v", err)
+	}
+	_ = pipeFTP{}
 }

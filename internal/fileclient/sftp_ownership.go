@@ -21,6 +21,7 @@ type sftpOwnership struct {
 	requestID  uint32
 	uid        uint32
 	identified bool
+	broken     bool
 }
 
 // Only a STATUS reply may confirm absence; an I/O or prerequisite error cannot.
@@ -87,15 +88,18 @@ func (p *sftpOwnership) query(kind, want byte, args []byte) (cryptobyte.String, 
 	req := binary.BigEndian.AppendUint32([]byte{kind}, p.requestID)
 	got, reply, err := p.packet(append(req, args...))
 	if err != nil {
+		p.broken = true
 		return nil, err
 	}
 	var id uint32
 	if !reply.ReadUint32(&id) || id != p.requestID {
+		p.broken = true
 		return nil, errors.New("SFTP ownership reply has the wrong request ID")
 	}
 	if got == 101 { // SSH_FXP_STATUS
 		var status uint32
 		if !reply.ReadUint32(&status) {
+			p.broken = true
 			return nil, errors.New("invalid SFTP status")
 		}
 		switch status {
@@ -108,6 +112,7 @@ func (p *sftpOwnership) query(kind, want byte, args []byte) (cryptobyte.String, 
 		}
 	}
 	if got != want {
+		p.broken = true
 		return nil, fmt.Errorf("unexpected SFTP ownership reply %d", got)
 	}
 	return reply, nil
@@ -123,7 +128,11 @@ func (p *sftpOwnership) stat(name string) (stageAttrs, error) {
 	if err != nil {
 		return stageAttrs{}, err
 	}
-	return decodeStageAttrs(reply)
+	attrs, err := decodeStageAttrs(reply)
+	if err != nil {
+		p.broken = true
+	}
+	return attrs, err
 }
 
 func decodeStageAttrs(reply cryptobyte.String) (stageAttrs, error) {

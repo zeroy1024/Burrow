@@ -18,42 +18,50 @@ import (
 )
 
 func (job *Job) prepareDestination(ctx context.Context, run *Run,
-	source, target fileclient.Client, node *Node, proposed string, reserve func(string, bool) error,
-) error {
+	source, target fileclient.Client, node *Node, proposed string, reserve func(string, bool) (func(), error),
+) (func(), error) {
 	var mkdirConflicts map[string]error
 	for {
 		destination, approved := node.Destination, node.Approved
 		choosing := destination == ""
+		var release func()
 		if choosing {
 			var skip bool
 			var err error
-			destination, approved, skip, err = job.chooseDestination(ctx, run, target, proposed, node.Entry, reserve)
+			destination, approved, release, skip, err = job.chooseDestination(ctx, run, target, proposed, node.Entry, reserve)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if skip {
 				node.Skipped = true
 				job.Total -= node.Total
 				run.Total.Store(job.Total)
-				return run.journalNode(node)
+				return nil, run.journalNode(node)
 			}
-		} else if err := reserve(destination, node.Entry.Directory); err != nil {
-			return err
+		} else {
+			var err error
+			release, err = reserve(destination, node.Entry.Directory)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if job.MCPCheck != nil && (destination != proposed || len(mkdirConflicts) != 0 && approved != nil) {
 			if err := job.MCPCheck(ctx, source, target, node, destination); err != nil {
-				return err
+				release()
+				return nil, err
 			}
 		}
 		if err := run.checkLocalDestination(ctx, target, destination); err != nil {
-			return err
+			release()
+			return nil, err
 		}
 		if node.Entry.Directory {
 			if choosing && approved == nil {
 				// A directory can appear after Stat. Record the destination only
 				// once Mkdir confirms this attempt created it.
 				if err := mkdirConflicts[destination]; err != nil {
-					return err // The server reported contradictory metadata for this candidate.
+					release()
+					return nil, err // The server reported contradictory metadata for this candidate.
 				}
 				if err := target.Mkdir(ctx, destination); err != nil {
 					// Some servers return a generic failure for an existing path.
@@ -62,12 +70,15 @@ func (job *Job) prepareDestination(ctx context.Context, run *Run,
 							mkdirConflicts = make(map[string]error)
 						}
 						mkdirConflicts[destination] = err
+						release()
 						continue
 					}
-					return err
+					release()
+					return nil, err
 				}
 			} else if err := ensureTransferDirectory(ctx, target, destination); err != nil {
-				return err
+				release()
+				return nil, err
 			}
 		}
 		if choosing {
@@ -76,7 +87,7 @@ func (job *Job) prepareDestination(ctx context.Context, run *Run,
 				run.DestinationChanged(job.SourceRemote, destination)
 			}
 		}
-		return nil
+		return release, nil
 	}
 }
 
@@ -92,31 +103,35 @@ func ensureTransferDirectory(ctx context.Context, target fileclient.Client, name
 }
 
 func (job *Job) chooseDestination(ctx context.Context, run *Run,
-	target fileclient.Client, proposed string, source fileclient.Entry, reserve func(string, bool) error,
-) (string, *fileclient.Entry, bool, error) {
+	target fileclient.Client, proposed string, source fileclient.Entry, reserve func(string, bool) (func(), error),
+) (string, *fileclient.Entry, func(), bool, error) {
 	remote := !job.SourceRemote
 	parent, original := Dir(remote, proposed), Base(remote, proposed)
 	candidate, index := proposed, 2
 	for {
-		if err := reserve(candidate, source.Directory); err != nil {
-			return "", nil, false, err
+		release, err := reserve(candidate, source.Directory)
+		if err != nil {
+			return "", nil, nil, false, err
 		}
 		existing, err := target.Stat(ctx, candidate)
 		if errors.Is(err, fs.ErrNotExist) {
-			return candidate, nil, false, nil
+			return candidate, nil, release, false, nil
 		}
 		if err != nil {
-			return "", nil, false, err
+			release()
+			return "", nil, nil, false, err
 		}
 		choice := int(job.Batch.Policy.Load())
 		if choice == 0 && job.MCPFailConflict {
-			return "", nil, false, fs.ErrExist
+			release()
+			return "", nil, nil, false, fs.ErrExist
 		}
 		if choice == 0 {
 			answer, err := run.ResolveConflict(ctx, Dir(remote, candidate),
 				fileclient.Entry{Name: Base(remote, candidate), Size: source.Size, Directory: source.Directory})
 			if err != nil {
-				return "", nil, false, err
+				release()
+				return "", nil, nil, false, err
 			}
 			choice = answer
 		}
@@ -124,32 +139,38 @@ func (job *Job) chooseDestination(ctx context.Context, run *Run,
 		case 1:
 			if existing.Symlink || existing.Directory != source.Directory ||
 				!existing.Directory && existing.ModeKnown && !existing.Mode.IsRegular() {
-				return "", nil, false, locales.Errorf(
+				release()
+				return "", nil, nil, false, locales.Errorf(
 					locales.MessageTheDestinationHasADifferentTypeOrIsASymbolicLinkChooseKeep,
 					candidate,
 				)
 			}
-			return candidate, &existing, false, nil
+			return candidate, &existing, release, false, nil
 		case 2:
-			return "", nil, true, nil
+			release()
+			return "", nil, nil, true, nil
 		case 3:
+			release()
 			for {
 				name := transferDuplicateName(original, index, source.Directory)
 				index++
 				candidate = Join(remote, parent, name)
-				if err := reserve(candidate, source.Directory); err != nil {
-					return "", nil, false, err
-				}
-				_, err := target.Stat(ctx, candidate)
-				if errors.Is(err, fs.ErrNotExist) {
-					return candidate, nil, false, nil
-				}
+				releaseCandidate, err := reserve(candidate, source.Directory)
 				if err != nil {
-					return "", nil, false, err
+					return "", nil, nil, false, err
+				}
+				_, err = target.Stat(ctx, candidate)
+				if errors.Is(err, fs.ErrNotExist) {
+					return candidate, nil, releaseCandidate, false, nil
+				}
+				releaseCandidate()
+				if err != nil {
+					return "", nil, nil, false, err
 				}
 			}
 		default:
-			return "", nil, false, ErrConflictCanceled
+			release()
+			return "", nil, nil, false, ErrConflictCanceled
 		}
 	}
 }
@@ -278,12 +299,15 @@ func transferAbsolute(ctx context.Context, client fileclient.Client, remote bool
 		}
 		return path.Join(home, strings.TrimPrefix(name, "~/")), nil
 	}
-	if name == "~" || strings.HasPrefix(name, "~/") {
+	if name == "~" || strings.HasPrefix(name, "~/") || strings.HasPrefix(name, "~"+string(filepath.Separator)) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
-		name = filepath.Join(home, strings.TrimPrefix(name, "~"))
+		rest := strings.TrimPrefix(name, "~")
+		rest = strings.TrimPrefix(rest, "/")
+		rest = strings.TrimPrefix(rest, string(filepath.Separator))
+		name = filepath.Join(home, rest)
 	}
 	if !filepath.IsAbs(name) {
 		return "", fs.ErrInvalid

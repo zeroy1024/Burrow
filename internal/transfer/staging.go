@@ -78,6 +78,11 @@ func prepareStaging(ctx context.Context, target fileclient.Client, job *Job, nod
 		}
 	}
 	if node.Temporary != "" {
+		if stageNeedsReadAccess(node) {
+			if err := restoreStageRead(ctx, target, node); err != nil {
+				return nil, err
+			}
+		}
 		return writer, nil
 	}
 	for node.StageDirectory == "" {
