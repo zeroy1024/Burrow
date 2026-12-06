@@ -370,7 +370,7 @@ func (c *Conn) Resize(columns, rows int) error {
 	}
 	if err := c.session.WindowChange(rows, columns); err != nil {
 		err = fmt.Errorf("resize SSH terminal: %w", err)
-		c.fail(err)
+		c.inputFailed(err)
 		return err
 	}
 	c.columns, c.rows = columns, rows

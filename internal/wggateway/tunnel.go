@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/locales"
@@ -41,17 +42,58 @@ type Tunnel struct {
 // remote side of the connection open.
 type stream struct {
 	net.Conn
-	tunnel *Tunnel
-	once   sync.Once
-	err    error
+	tunnel     *Tunnel
+	once       sync.Once
+	closed     atomic.Bool
+	readMu     sync.Mutex
+	deadlineMu sync.Mutex
+	err        error
+}
+
+func (s *stream) Read(p []byte) (int, error) {
+	if s.closed.Load() {
+		return 0, net.ErrClosed
+	}
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	if s.closed.Load() {
+		return 0, net.ErrClosed
+	}
+	n, err := s.Conn.Read(p)
+	if n == 0 && s.closed.Load() {
+		return 0, net.ErrClosed
+	}
+	return n, err
+}
+
+func (s *stream) SetReadDeadline(t time.Time) error {
+	if s.closed.Load() {
+		return net.ErrClosed
+	}
+	s.deadlineMu.Lock()
+	defer s.deadlineMu.Unlock()
+	if s.closed.Load() {
+		return net.ErrClosed
+	}
+	return s.Conn.SetReadDeadline(t)
+}
+
+func (s *stream) SetDeadline(t time.Time) error {
+	if err := s.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return s.Conn.SetWriteDeadline(t)
 }
 
 // Close ends the caller's use at once and lets the tunnel outlive the stream
 // until the peer has closed too, or closeGrace has passed.
 func (s *stream) Close() error {
 	s.once.Do(func() {
+		s.deadlineMu.Lock()
+		s.closed.Store(true)
 		half, ok := s.Conn.(interface{ CloseWrite() error })
 		if !ok || half.CloseWrite() != nil {
+			s.deadlineMu.Unlock()
 			s.err = s.Conn.Close()
 			return
 		}
@@ -61,7 +103,10 @@ func (s *stream) Close() error {
 		t.mu.Unlock()
 		// Wake readers blocked in the caller; only the drain reads from here on.
 		s.Conn.SetReadDeadline(time.Unix(1, 0))
+		s.deadlineMu.Unlock()
 		go func() {
+			s.readMu.Lock()
+			defer s.readMu.Unlock()
 			s.Conn.SetReadDeadline(time.Now().Add(closeGrace))
 			io.Copy(io.Discard, s.Conn)
 			s.Conn.Close()
@@ -106,7 +151,9 @@ func Open(ctx context.Context, config Config, credential Credential) (*Tunnel, e
 		}
 		defer clear(preshared)
 	}
-	host, port, _ := net.SplitHostPort(config.Endpoint)
+	host, portText, _ := net.SplitHostPort(config.Endpoint)
+	portNum, _ := strconv.Atoi(portText)
+	port := strconv.Itoa(portNum)
 	setup, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	endpoints, err := net.DefaultResolver.LookupNetIP(setup, "ip", host)
@@ -130,6 +177,10 @@ func Open(ctx context.Context, config Config, credential Credential) (*Tunnel, e
 		return nil, locales.Errorf(locales.WgSetup, err)
 	}
 	t.stop = context.AfterFunc(ctx, t.shutdown)
+	if err := ctx.Err(); err != nil {
+		t.Close()
+		return nil, locales.Errorf(locales.WgSetup, err)
+	}
 	return t, nil
 }
 
@@ -165,12 +216,12 @@ func openTunnel(config Config, private, peer, preshared []byte, endpoint string)
 	addresses := make([]netip.Addr, 0, len(config.Addresses))
 	for _, value := range config.Addresses {
 		prefix, _ := netip.ParsePrefix(value)
-		addresses = append(addresses, prefix.Addr())
+		addresses = append(addresses, prefix.Addr().Unmap())
 	}
 	dns := make([]netip.Addr, 0, len(config.DNS))
 	for _, value := range config.DNS {
 		address, _ := netip.ParseAddr(value)
-		dns = append(dns, address)
+		dns = append(dns, address.Unmap())
 	}
 	// CreateNetTUN allocates only a gVisor stack. Do not replace this with
 	// tun.CreateTUN, wg-quick, or platform network configuration APIs.
@@ -188,6 +239,9 @@ func openTunnel(config Config, private, peer, preshared []byte, endpoint string)
 	}
 	for _, value := range config.AllowedIPs {
 		prefix, _ := netip.ParsePrefix(value)
+		if prefix.Addr().Is4In6() {
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), max(prefix.Bits()-96, 0))
+		}
 		fmt.Fprintf(&ipc, "allowed_ip=%s\n", prefix.Masked())
 	}
 	err = wg.IpcSetOperation(bytes.NewReader(ipc.Bytes()))
@@ -246,16 +300,27 @@ func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.
 	if err != nil {
 		return nil, locales.Errorf(locales.WgDial, err)
 	}
-	var failures []error
-	for index, value := range resolved {
+	targets := make([]netip.Addr, 0, len(resolved))
+	for _, value := range resolved {
 		ip, err := netip.ParseAddr(value)
-		if err != nil || !t.config.Allows(ip) || network == "tcp4" && !ip.Is4() || network == "tcp6" && !ip.Is6() {
+		if err != nil {
 			continue
 		}
+		ip = ip.Unmap()
+		if !t.config.Allows(ip) || network == "tcp4" && !ip.Is4() || network == "tcp6" && !ip.Is6() {
+			continue
+		}
+		targets = append(targets, ip)
+	}
+	if len(targets) == 0 {
+		return nil, locales.NewError(locales.WgTargetOutsideAllowedIPs)
+	}
+	var failures []error
+	for index, ip := range targets {
 		attempt, cancel := context.WithCancel(ctx)
 		if deadline, ok := ctx.Deadline(); ok {
 			cancel()
-			attempt, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(resolved)-index))
+			attempt, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(targets)-index))
 		}
 		connection, err := t.net.DialContext(attempt, network, net.JoinHostPort(ip.String(), port))
 		cancel()
@@ -263,9 +328,6 @@ func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.
 			return &stream{Conn: connection, tunnel: t}, nil
 		}
 		failures = append(failures, err)
-	}
-	if len(failures) == 0 {
-		return nil, locales.NewError(locales.WgTargetOutsideAllowedIPs)
 	}
 	return nil, locales.Errorf(locales.WgDial, errors.Join(failures...))
 }

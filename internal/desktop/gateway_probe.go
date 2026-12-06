@@ -209,7 +209,8 @@ func probeSOCKS5(connection io.ReadWriter, auth *proxy.Auth) (locales.Text, erro
 			reply[1],
 		)
 	}
-	request := []byte{1, byte(len(auth.User))}
+	request := make([]byte, 0, 3+len(auth.User)+len(auth.Password))
+	request = append(request, 1, byte(len(auth.User)))
 	request = append(request, auth.User...)
 	request = append(request, byte(len(auth.Password)))
 	request = append(request, auth.Password...)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -33,16 +34,31 @@ func authentication(ctx context.Context, cfg Config) (ssh.AuthMethod, net.Conn, 
 		if keyPath == "" {
 			return nil, nil, errors.New("SSH private key path is required")
 		}
-		data, err := os.ReadFile(keyPath)
+		const maxPrivateKeyBytes = 1 << 20
+		file, err := os.Open(keyPath)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read SSH private key: %w", err)
 		}
+		data, err := io.ReadAll(io.LimitReader(file, maxPrivateKeyBytes+1))
+		closeErr := file.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			clear(data)
+			return nil, nil, fmt.Errorf("read SSH private key: %w", err)
+		}
 		defer clear(data)
+		if len(data) > maxPrivateKeyBytes {
+			return nil, nil, fmt.Errorf("read SSH private key: file exceeds %d bytes", maxPrivateKeyBytes)
+		}
 		var signer ssh.Signer
 		if cfg.Passphrase == "" {
 			signer, err = ssh.ParsePrivateKey(data)
 		} else {
-			signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(cfg.Passphrase))
+			passphrase := []byte(cfg.Passphrase)
+			signer, err = ssh.ParsePrivateKeyWithPassphrase(data, passphrase)
+			clear(passphrase)
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("parse SSH private key: %w", err)

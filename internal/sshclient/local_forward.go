@@ -21,6 +21,8 @@ const maxForwardClients = 64
 
 var ErrInvalidForwardTarget = errors.New("invalid forwarding target")
 
+var forwardIDNA = idna.New(idna.MapForLookup(), idna.VerifyDNSLength(true))
+
 // ForwardTarget validates a destination without resolving it on the client.
 func ForwardTarget(host string, port int) (string, error) {
 	host = strings.TrimSpace(host)
@@ -31,8 +33,12 @@ func ForwardTarget(host string, port int) (string, error) {
 	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
 		host = host[1 : len(host)-1]
 	}
-	if _, err := netip.ParseAddr(host); err != nil {
-		domain, err := idna.Lookup.ToASCII(host)
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if addr.Zone() != "" {
+			return "", ErrInvalidForwardTarget
+		}
+	} else {
+		domain, err := forwardIDNA.ToASCII(host)
 		if err != nil || domain == "" || len(domain) > 253 || strings.ContainsAny(domain, ":[]") {
 			return "", ErrInvalidForwardTarget
 		}
@@ -55,32 +61,44 @@ func (c *Connection) ListenForward(ctx context.Context, bind netip.AddrPort, tar
 	if !bind.IsValid() || bind.Port() < 1024 {
 		return nil, fmt.Errorf("invalid local forwarding address %s", bind)
 	}
+	ip := bind.Addr().Unmap()
+	if target == "" && !ip.IsLoopback() {
+		return nil, fmt.Errorf("SOCKS5 forwarding requires a loopback listen address, got %s", bind.Addr())
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	release, err := c.Retain()
+	l, err := c.retainLease()
 	if err != nil {
 		return nil, err
 	}
-	ip := bind.Addr().Unmap()
 	network := "tcp6"
 	if ip.Is4() {
 		network = "tcp4"
 	}
 	listener, err := net.ListenTCP(network, net.TCPAddrFromAddrPort(netip.AddrPortFrom(ip, bind.Port())))
 	if err != nil {
-		release()
+		l.release(false)
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	forward := &ForwardListener{listener: listener, cancel: cancel, done: make(chan struct{})}
+	if !l.bind(func() {
+		cancel()
+		listener.Close()
+	}) {
+		cancel()
+		listener.Close()
+		l.release(false)
+		return nil, ErrClosed
+	}
 	stopOnDisconnect := context.AfterFunc(c.ctx, cancel)
-	go func() {
+	c.workers.Go(func() {
 		defer close(forward.done)
-		defer release()
+		defer l.release(false)
 		defer stopOnDisconnect()
 		forward.err = forward.serve(lifetime, c, target, destinationError)
-	}()
+	})
 	return forward, nil
 }
 

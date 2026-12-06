@@ -10,8 +10,19 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
+)
+
+const (
+	dialChannelConcurrency = 32
+	execChannelConcurrency = 8
+
+	maxKeyboardInteractiveChallenges   = 32
+	maxKeyboardInteractivePerPacket    = 16
+	maxKeyboardInteractiveTotalPrompts = 32
+	maxKeyboardInteractiveTextBytes    = 4 * 1024
 )
 
 var (
@@ -21,15 +32,16 @@ var (
 
 // Config describes one authenticated connection. Credentials are not retained after Dial.
 type Config struct {
-	Host       string
-	Port       int
-	User       string
-	Auth       string // "agent", "password", or "key"
-	Password   string
-	KeyPath    string
-	Passphrase string
-	Signer     ssh.Signer
-	HostKey    ssh.HostKeyCallback
+	Host              string
+	Port              int
+	User              string
+	Auth              string // "agent", "password", or "key"
+	Password          string
+	KeyPath           string
+	Passphrase        string
+	Signer            ssh.Signer
+	HostKey           ssh.HostKeyCallback
+	HostKeyAlgorithms []string
 	// SetupTimeout bounds authentication and underlying TCP/tunnel creation.
 	// Zero uses two minutes; it does not limit an established connection.
 	SetupTimeout        time.Duration
@@ -58,6 +70,8 @@ type Connection struct {
 	started     bool
 	opening     bool
 	openingDone chan struct{}
+	dialSlots   chan struct{}
+	execSlots   chan struct{}
 	closed      bool
 	localClose  bool
 	workers     sync.WaitGroup
@@ -160,11 +174,11 @@ func Dial(ctx context.Context, cfg Config) (*Connection, error) {
 	stopSetup := context.AfterFunc(setupCtx, func() { raw.Close() })
 	defer stopSetup()
 	methods := []ssh.AuthMethod{auth}
-	if cfg.Auth == "password" && cfg.KeyboardInteractive != nil {
-		methods = append(methods, ssh.KeyboardInteractive(cfg.KeyboardInteractive))
+	if cfg.KeyboardInteractive != nil {
+		methods = append(methods, ssh.KeyboardInteractive(wrapKeyboardInteractive(cfg.KeyboardInteractive)))
 	}
 	transport, channels, requests, err := ssh.NewClientConn(handshakeConn, address, &ssh.ClientConfig{
-		User: cfg.User, Auth: methods, HostKeyCallback: cfg.HostKey,
+		User: cfg.User, Auth: methods, HostKeyCallback: cfg.HostKey, HostKeyAlgorithms: cfg.HostKeyAlgorithms,
 	})
 	if err != nil {
 		if setupCtx.Err() != nil {
@@ -178,7 +192,9 @@ func Dial(ctx context.Context, cfg Config) (*Connection, error) {
 	c := &Connection{
 		client: ssh.NewClient(transport, channels, requests), raw: raw, ctx: ctx,
 		stopCancel: stopCancel, leases: make(map[*lease]struct{}), done: make(chan struct{}),
-		tcp: tcp, activity: activity,
+		dialSlots: make(chan struct{}, dialChannelConcurrency),
+		execSlots: make(chan struct{}, execChannelConcurrency),
+		tcp:       tcp, activity: activity,
 	}
 	if cfg.HealthCheck > 0 {
 		c.workers.Go(func() { c.healthCheck(cfg.HealthCheck) })
@@ -191,6 +207,14 @@ func Dial(ctx context.Context, cfg Config) (*Connection, error) {
 // Retain protects an intent while its owner schedules a channel-opening worker.
 // Its release is idempotent and must be called on success, failure, or cancellation.
 func (c *Connection) Retain() (func(), error) {
+	l, err := c.retainLease()
+	if err != nil {
+		return nil, err
+	}
+	return func() { l.release(false) }, nil
+}
+
+func (c *Connection) retainLease() (*lease, error) {
 	c.mu.Lock()
 	if c.closed || c.ctx.Err() != nil {
 		c.mu.Unlock()
@@ -198,7 +222,7 @@ func (c *Connection) Retain() (func(), error) {
 	}
 	l := c.addLeaseLocked()
 	c.mu.Unlock()
-	return func() { l.release(false) }, nil
+	return l, nil
 }
 
 func (c *Connection) addLeaseLocked() *lease {
@@ -243,26 +267,98 @@ func (c *Connection) endOpen() {
 	c.mu.Unlock()
 }
 
-// acquireOpen keeps a queued intent alive without starting another worker while
-// the server has not answered the preceding channel request.
-func (c *Connection) acquireOpen(ctx context.Context) (*lease, error) {
+// acquireSlot reserves one slot from a bounded channel-open semaphore and
+// attaches a lease bound to ctx cancellation.
+func (c *Connection) acquireSlot(ctx context.Context, slots chan struct{}) (*lease, func(), error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	release, err := c.Retain()
+	retainRelease, err := c.Retain()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer release()
-	for {
-		if err := c.WaitChannelReady(ctx); err != nil {
+	select {
+	case slots <- struct{}{}:
+	case <-ctx.Done():
+		retainRelease()
+		return nil, nil, ctx.Err()
+	case <-c.done:
+		retainRelease()
+		return nil, nil, ErrClosed
+	}
+	releaseSlot := sync.OnceFunc(func() { <-slots })
+	c.mu.Lock()
+	if c.closed || c.ctx.Err() != nil {
+		c.mu.Unlock()
+		releaseSlot()
+		retainRelease()
+		return nil, nil, ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		releaseSlot()
+		retainRelease()
+		return nil, nil, err
+	}
+	l := c.addLeaseLocked()
+	// Register workers before transport completion can make Wait return.
+	c.workers.Add(2)
+	c.mu.Unlock()
+	retainRelease()
+	go func() {
+		defer c.workers.Done()
+		select {
+		case <-ctx.Done():
+			l.release(true)
+		case <-l.done:
+		}
+	}()
+	return l, releaseSlot, nil
+}
+
+func wrapKeyboardInteractive(challenge ssh.KeyboardInteractiveChallenge) ssh.KeyboardInteractiveChallenge {
+	var mu sync.Mutex
+	var challenges, totalPrompts int
+	return func(user, instruction string, questions []string, echoes []bool) ([]string, error) {
+		mu.Lock()
+		challenges++
+		if challenges > maxKeyboardInteractiveChallenges {
+			mu.Unlock()
+			return nil, errors.New("SSH keyboard-interactive authentication exceeded challenge limit")
+		}
+		if len(questions) > maxKeyboardInteractivePerPacket {
+			mu.Unlock()
+			return nil, errors.New("SSH keyboard-interactive authentication sent too many prompts")
+		}
+		totalPrompts += len(questions)
+		if totalPrompts > maxKeyboardInteractiveTotalPrompts {
+			mu.Unlock()
+			return nil, errors.New("SSH keyboard-interactive authentication exceeded total prompt limit")
+		}
+		mu.Unlock()
+		instruction = truncateUTF8(instruction, maxKeyboardInteractiveTextBytes)
+		bounded := make([]string, len(questions))
+		for i, q := range questions {
+			bounded[i] = truncateUTF8(q, maxKeyboardInteractiveTextBytes)
+		}
+		answers, err := challenge(user, instruction, bounded, echoes)
+		if err != nil {
+			clear(answers)
 			return nil, err
 		}
-		l, err := c.beginOpen(ctx)
-		if !errors.Is(err, ErrChannelPending) {
-			return l, err
-		}
+		return answers, nil
 	}
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && maxBytes-n < utf8.UTFMax && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // WaitChannelReady waits for the current channel creation to finish. It does

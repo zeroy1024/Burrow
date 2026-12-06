@@ -63,11 +63,16 @@ type windowsCollector struct{}
 
 func (windowsCollector) Facts(ctx context.Context, r Runner, _ Detection) (Facts, error) {
 	collectedAt := time.Now().UTC()
-	output, err := r.Exec(ctx, windowsFactsCommand)
+	var facts Facts
+	err := execFramed(ctx, r, windowsFactsCommand, func(output string) error {
+		var parseErr error
+		facts, parseErr = parseWindowsFacts(output, collectedAt)
+		return parseErr
+	})
 	if err != nil {
 		return Facts{}, err
 	}
-	return parseWindowsFacts(string(output), collectedAt)
+	return facts, nil
 }
 
 func (windowsCollector) NewSampler(Runner) Sampler { return unsupportedSampler{} }

@@ -172,13 +172,21 @@ func (a *app) prepareWireguardSave(d *gatewayDraft) (gatewayConfig, []vault.Plai
 	if err != nil {
 		return g, nil, locales.NewError(locales.WgInvalidMTU)
 	}
-	config.Keepalive, err = strconv.Atoi(strings.TrimSpace(d.wg.keepalive))
-	if err != nil {
-		return g, nil, locales.NewError(locales.WgInvalidKeepalive)
+	if text := strings.TrimSpace(d.wg.keepalive); text == "" {
+		config.Keepalive = 0
+	} else {
+		config.Keepalive, err = strconv.Atoi(text)
+		if err != nil {
+			return g, nil, locales.NewError(locales.WgInvalidKeepalive)
+		}
 	}
-	config.ListenPort, err = strconv.Atoi(strings.TrimSpace(d.wg.listenPort))
-	if err != nil {
-		return g, nil, locales.NewError(locales.WgInvalidListenPort)
+	if text := strings.TrimSpace(d.wg.listenPort); text == "" {
+		config.ListenPort = 0
+	} else {
+		config.ListenPort, err = strconv.Atoi(text)
+		if err != nil {
+			return g, nil, locales.NewError(locales.WgInvalidListenPort)
+		}
 	}
 	var items []vault.PlainItem
 	if config.CredentialRevision == "" || d.wg.private != "" || d.wg.psk != "" || d.wg.removePSK {

@@ -34,11 +34,12 @@ type linuxSampler struct {
 func (s *linuxSampler) Reset() { s.previous = nil }
 
 func (s *linuxSampler) Sample(ctx context.Context) (Metrics, error) {
-	output, err := s.r.Exec(ctx, monitorCommand)
 	var sample linuxSample
-	if err == nil {
-		sample, err = parseMonitorSample(string(output))
-	}
+	err := execFramed(ctx, s.r, monitorCommand, func(output string) error {
+		var parseErr error
+		sample, parseErr = parseMonitorSample(output)
+		return parseErr
+	})
 	if err != nil {
 		s.Reset()
 		return Metrics{}, err
@@ -125,6 +126,8 @@ func monitorNumber(text string) (float64, bool) {
 // output limit without discarding the other metrics.
 const linuxCollectorPrelude = `LC_ALL=C
 export LC_ALL
+monitor_nl=$(printf '\n.')
+monitor_nl=${monitor_nl%.}
 if ! { IFS= read -r monitor_os < /proc/sys/kernel/ostype; } 2>/dev/null || [ "$monitor_os" != Linux ]; then
   printf 'error\000linux_proc_unavailable\000'
   exit 0
@@ -134,8 +137,7 @@ read_file() {
   monitor_ok=1
   if ! {
     while IFS= read -r monitor_line || [ -n "$monitor_line" ]; do
-      monitor_body="$monitor_body$monitor_line
-"
+      monitor_body="$monitor_body$monitor_line$monitor_nl"
       if [ "${#monitor_body}" -gt "$2" ]; then monitor_ok=0; break; fi
     done < "$1"
   } 2>/dev/null; then monitor_ok=0; fi
@@ -174,7 +176,34 @@ printf 'processes\000%s\000top\000%s\000' "$monitor_count" "$monitor_top"
 `
 
 func shellCommand(script string) string {
-	return "exec /bin/sh -c '" + strings.ReplaceAll(script, "'", "'\\''") + "'"
+	var b strings.Builder
+	prevSep := ""
+	for _, raw := range strings.Split(script, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if prevSep != "" {
+			b.WriteString(prevSep)
+		}
+		b.WriteString(line)
+		prevSep = "; "
+		for _, suffix := range []string{"{", "(", "&&", "||", "|", ";"} {
+			if strings.HasSuffix(line, suffix) {
+				prevSep = " "
+				break
+			}
+		}
+		if prevSep == "; " {
+			for _, kw := range []string{"then", "do", "else"} {
+				if line == kw || strings.HasSuffix(line, " "+kw) || strings.HasSuffix(line, ";"+kw) {
+					prevSep = " "
+					break
+				}
+			}
+		}
+	}
+	return "exec /bin/sh -c '" + strings.ReplaceAll(b.String(), "'", "'\\''") + "'"
 }
 
 var monitorCommand = shellCommand(monitorScript)
@@ -368,20 +397,28 @@ func completeMonitorRates(sample, previous *linuxSample) {
 		total, idle := sample.cpuTotal-previous.cpuTotal, sample.cpuIdle-previous.cpuIdle
 		if idle <= total {
 			percent := float64(total-idle) / float64(total) * 100
-			sample.metrics.cpu = &percent
+			if !math.IsNaN(percent) && !math.IsInf(percent, 0) {
+				percent = max(0, min(100, percent))
+				sample.metrics.cpu = &percent
+			}
 		}
 		if sample.metrics.cores > 0 {
 			type ranked struct {
 				processMetric
 				pid int
 			}
+			maxCPU := float64(sample.metrics.cores) * 100
 			var top []ranked
 			for id, process := range sample.processes {
 				before, exists := previous.processes[id]
 				if !exists || process.ticks < before.ticks {
 					continue
 				}
-				percent := float64(process.ticks-before.ticks) / float64(total) * float64(sample.metrics.cores) * 100
+				percent := float64(process.ticks-before.ticks) / float64(total) * maxCPU
+				if math.IsNaN(percent) || math.IsInf(percent, 0) {
+					continue
+				}
+				percent = max(0, min(maxCPU, percent))
 				top = append(top, ranked{processMetric{process.name, percent}, id.pid})
 			}
 			sort.Slice(top, func(i, j int) bool {
@@ -401,7 +438,12 @@ func completeMonitorRates(sample, previous *linuxSample) {
 		seconds := *sample.metrics.uptime - *previous.metrics.uptime
 		if seconds > 0 {
 			down, up := float64(sample.bytesIn-previous.bytesIn)/seconds, float64(sample.bytesOut-previous.bytesOut)/seconds
-			sample.metrics.down, sample.metrics.up = &down, &up
+			if !math.IsNaN(down) && !math.IsInf(down, 0) && down >= 0 {
+				sample.metrics.down = &down
+			}
+			if !math.IsNaN(up) && !math.IsInf(up, 0) && up >= 0 {
+				sample.metrics.up = &up
+			}
 		}
 	}
 }
@@ -550,11 +592,12 @@ func collectLinuxFacts(ctx context.Context, r Runner) (Facts, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	collectedAt := time.Now().UTC()
-	output, err := r.Exec(ctx, hostFactsCommand)
-	if err != nil {
-		return Facts{}, err
-	}
-	sections, err := parseRecords(string(output), "__BURROW_HOST_FACTS_V1__")
+	var sections map[string]string
+	err := execFramed(ctx, r, hostFactsCommand, func(output string) error {
+		var parseErr error
+		sections, parseErr = parseRecords(output, "__BURROW_HOST_FACTS_V1__")
+		return parseErr
+	})
 	if err != nil {
 		return Facts{}, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -221,7 +222,7 @@ func monitorRate(value float64) (number, unit string) {
 
 // monitorUptime drops the minutes when brief and the host has been up a day.
 func monitorUptime(value *float64, brief bool) string {
-	if value == nil {
+	if value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0 || *value > 1e15 {
 		return "—"
 	}
 	minutes := int64(*value) / 60

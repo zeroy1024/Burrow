@@ -120,6 +120,9 @@ func (p *gatewayPool) acquire(
 			p.mu.Lock()
 			current.conn, current.err, current.guard = connection, err, guard
 			unused := current.refs == 0
+			if (err != nil || unused) && p.entries[key] == current {
+				delete(p.entries, key)
+			}
 			close(current.ready)
 			p.mu.Unlock()
 			if err != nil || unused {
@@ -334,6 +337,7 @@ func (a *app) openSSHStep(
 		return nil, err
 	}
 	cfg.HostKey = a.sshHostKeyCallback(setupCtx, trust, result)
+	cfg.HostKeyAlgorithms = a.sshHostKeyAlgorithms(setupCtx, trust, cfg.Host, cfg.Port)
 	if dial != nil {
 		cfg.DialContext = dial
 	}

@@ -2,6 +2,7 @@ package wggateway
 
 import (
 	"bufio"
+	"bytes"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,7 @@ func Parse(data []byte) (Config, Credential, error) {
 	if len(data) > MaxConfigSize {
 		return c, credential, locales.NewError(locales.WgConfigTooLarge)
 	}
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	section, peers, interfaces, line := "", 0, 0, 0
 	seen := map[string]bool{}
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
@@ -74,7 +76,11 @@ func Parse(data []byte) (Config, Credential, error) {
 		case "peer.AllowedIPs":
 			c.AllowedIPs = append(c.AllowedIPs, SplitList(value)...)
 		case "peer.PersistentKeepalive":
-			c.Keepalive, err = strconv.Atoi(value)
+			if strings.EqualFold(value, "off") {
+				c.Keepalive = 0
+			} else {
+				c.Keepalive, err = strconv.Atoi(value)
+			}
 		case "peer.PresharedKey":
 			credential.PresharedKey = value
 		default:

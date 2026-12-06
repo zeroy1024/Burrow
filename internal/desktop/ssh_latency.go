@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"errors"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/sshclient"
@@ -16,11 +17,12 @@ const (
 // Window-thread state belongs to the connection group, not a focused Shell or
 // the monitor panel. Moving panes keeps the same sample and transport.
 type sshLatencyState struct {
-	connection *sshclient.Connection
-	pending    bool
-	next       time.Time
-	updated    time.Time
-	elapsed    time.Duration
+	connection  *sshclient.Connection
+	pending     bool
+	unsupported bool
+	next        time.Time
+	updated     time.Time
+	elapsed     time.Duration
 }
 
 func (a *app) updateSSHLatency(c *ui.Context) {
@@ -58,11 +60,11 @@ func (a *app) sampleSSHLatency(c *ui.Context, sessions []*remoteSession) {
 		if state.connection != connection {
 			*state = sshLatencyState{connection: connection}
 		}
-		if remaining := state.next.Sub(c.Now()); remaining > 0 {
-			c.After(remaining)
+		if state.unsupported || state.pending {
 			continue
 		}
-		if state.pending {
+		if remaining := state.next.Sub(c.Now()); remaining > 0 {
+			c.After(remaining)
 			continue
 		}
 		state.pending, state.next = true, c.Now().Add(sshLatencyInterval)
@@ -76,6 +78,9 @@ func (a *app) sampleSSHLatency(c *ui.Context, sessions []*remoteSession) {
 				state.pending = false
 				if err != nil {
 					state.updated = time.Time{}
+					if errors.Is(err, errors.ErrUnsupported) {
+						state.unsupported = true
+					}
 					return
 				}
 				state.elapsed, state.updated = elapsed, time.Now()

@@ -30,11 +30,12 @@ type darwinCollector struct{}
 
 func (darwinCollector) Facts(ctx context.Context, r Runner, _ Detection) (Facts, error) {
 	collectedAt := time.Now().UTC()
-	output, err := r.Exec(ctx, darwinFactsCommand)
-	if err != nil {
-		return Facts{}, err
-	}
-	sections, err := parseRecords(string(output), "__BURROW_DARWIN_FACTS_V1__")
+	var sections map[string]string
+	err := execFramed(ctx, r, darwinFactsCommand, func(output string) error {
+		var parseErr error
+		sections, parseErr = parseRecords(output, "__BURROW_DARWIN_FACTS_V1__")
+		return parseErr
+	})
 	if err != nil {
 		return Facts{}, err
 	}

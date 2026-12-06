@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -16,7 +17,10 @@ const (
 	maxExecStderr = 64 * 1024
 )
 
-var errExecOutputLimit = errors.New("SSH command output exceeds its limit")
+var (
+	errExecOutputLimit    = errors.New("SSH command output exceeds its limit")
+	ErrCommandDiagnostics = errors.New("SSH command diagnostics")
+)
 
 type ExecResult struct {
 	Stdout    []byte
@@ -54,17 +58,17 @@ func (b *commandOutput) Write(p []byte) (int, error) {
 // Exec runs a command in an independent channel with no PTY. Callers supply
 // fixed commands and a deadline. Stdout is limited to 1 MiB, stderr to 64 KiB;
 // stderr diagnostics accompany failures and are never mixed into stdout.
-// The channel slot stays occupied until command I/O ends, including after a
-// cancellation, so a server ignoring channel close cannot accumulate workers.
+// Concurrent channel opens share a bounded semaphore released once the command
+// starts, independent of interactive shells and forwarding tunnels.
 func (c *Connection) Exec(ctx context.Context, command string) ([]byte, error) {
 	result, err := c.ExecCommand(ctx, command)
 	// Remote stderr is arbitrary bytes, such as a Windows console code page.
 	// Error text reaches UI and accessibility APIs that require valid UTF-8.
 	diagnostics := strings.ToValidUTF8(strings.TrimSpace(string(result.Stderr)), "\uFFFD")
-	if err != nil && len(result.Stderr) > 0 {
+	if err != nil && diagnostics != "" {
 		err = fmt.Errorf("%w; stderr: %s", err, diagnostics)
-	} else if err == nil && len(result.Stderr) > 0 {
-		err = fmt.Errorf("SSH command diagnostics: %s", diagnostics)
+	} else if err == nil && diagnostics != "" {
+		err = fmt.Errorf("%w: %s", ErrCommandDiagnostics, diagnostics)
 	}
 	return result.Stdout, err
 }
@@ -83,7 +87,7 @@ func (c *Connection) ExecObserved(ctx context.Context, command string, observe f
 	if strings.TrimSpace(command) == "" {
 		return ExecResult{}, errors.New("SSH command must not be empty")
 	}
-	l, err := c.acquireOpen(ctx)
+	l, releaseSlot, err := c.acquireSlot(ctx, c.execSlots)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -94,7 +98,7 @@ func (c *Connection) ExecObserved(ctx context.Context, command string, observe f
 	ready := make(chan result, 1)
 	go func() {
 		defer c.workers.Done()
-		defer c.endOpen()
+		defer releaseSlot()
 		session, err := c.client.NewSession()
 		if err != nil {
 			l.release(false)
@@ -102,8 +106,16 @@ func (c *Connection) ExecObserved(ctx context.Context, command string, observe f
 			return
 		}
 		var closeOnce sync.Once
+		var completed atomic.Bool
 		abort := func() {
-			closeOnce.Do(func() { c.workers.Go(func() { session.Close() }) })
+			closeOnce.Do(func() {
+				c.workers.Go(func() {
+					if !completed.Load() {
+						_ = session.Signal(ssh.SIGTERM)
+					}
+					_ = session.Close()
+				})
+			})
 		}
 		defer abort()
 		defer l.release(false)
@@ -118,7 +130,12 @@ func (c *Connection) ExecObserved(ctx context.Context, command string, observe f
 			stderr.observe = func(data []byte) { observe(true, data) }
 		}
 		session.Stdout, session.Stderr = stdout, stderr
-		err = session.Run(command)
+		err = session.Start(command)
+		releaseSlot()
+		if err == nil {
+			err = session.Wait()
+		}
+		completed.Store(true)
 		output := ExecResult{Stdout: stdout.buffer.Bytes(), Stderr: stderr.buffer.Bytes()}
 		var exit *ssh.ExitError
 		if err == nil {

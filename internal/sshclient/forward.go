@@ -63,7 +63,7 @@ func (t *tunnelConn) relay() {
 			return
 		}
 		// An SSH TCP connection embeds its channel and supports EOF independently of Close.
-		if err := t.remote.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		if half, ok := t.remote.(interface{ CloseWrite() error }); !ok || half.CloseWrite() != nil {
 			t.Close()
 		}
 	})
@@ -77,9 +77,8 @@ func (t *tunnelConn) relay() {
 
 // DialContext opens a TCP connection from the remote host for a jump-host
 // handshake. Its context bounds establishment, as net.Dialer does; Close owns
-// an established tunnel without closing siblings. A server that never answers
-// channel creation keeps the single open
-// slot busy until it replies or the parent transport ends.
+// an established tunnel without closing siblings. Concurrent channel opens use
+// a bounded semaphore independent of interactive shells and Exec channels.
 func (c *Connection) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("unsupported SSH tunnel network %q", network)
@@ -93,7 +92,7 @@ func (c *Connection) DialContext(ctx context.Context, network, address string) (
 			cancel()
 		}
 	}()
-	l, err := c.acquireOpen(lifetime)
+	l, releaseSlot, err := c.acquireSlot(lifetime, c.dialSlots)
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +104,7 @@ func (c *Connection) DialContext(ctx context.Context, network, address string) (
 	go func() {
 		defer c.workers.Done()
 		conn, err := c.client.Dial(network, address)
+		releaseSlot()
 		var tunnel *tunnelConn
 		if err == nil {
 			// A separate pipe per direction preserves TCP half-closes while keeping local deadlines.
@@ -126,7 +126,6 @@ func (c *Connection) DialContext(ctx context.Context, network, address string) (
 		if err != nil {
 			l.release(true)
 		}
-		c.endOpen()
 		if tunnel == nil {
 			ready <- result{err: err}
 			return

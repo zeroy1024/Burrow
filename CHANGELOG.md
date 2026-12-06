@@ -19,7 +19,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 - Reduce the work needed to open Settings and the SSH session form, and to scroll SSH terminals back toward live output.
 - Reduce skipped frames while the startup animation opens into the workspace on macOS and avoid redundant redraws after the fade.
 - Smooth live SSH scrolling and dialog transitions, reduce the delay when first opening Settings, and make animated progress bars and monitor meters lighter to draw.
-- The Server Status header shows the host’s operating system icon and collection status. Expand **Operating system** for the system name and version.
+- The Server Status header shows the host’s operating system icon and collection status. **Operating system** shows the system name and version.
 - The SSH pane scrollbar fades out after scrolling or dragging stops and the pointer leaves the right edge.
 - SSH drag previews preserve the first and last terminal rows. Growing a pane after clearing can bring newer scrollback into view and keep the prompt at the bottom.
 - SSH panes fill from 2 pt below the header at the configured line height. On overflow, the newest row fits just above the status bar and a partial history row remains visible at the top.
@@ -49,7 +49,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 - 减少打开设置、打开 SSH 会话表单以及从历史滚回实时输出时的开销。
 - 减少 macOS 开屏过渡到工作区时的掉帧，以及淡出后的重复绘制。
 - 改善 SSH 实时输出滚动和弹窗进退场的流畅度，缩短首次打开设置的等待，并减少进度条与监控仪表动效的绘制开销。
-- 「服务器状态」标题栏显示主机的系统图标和采集状态，展开「系统」可查看系统名称和版本。
+- 「服务器状态」标题栏显示主机的系统图标和采集状态，「系统」区域直接显示系统名称和版本。
 - SSH 窗格停止滚动或拖动且指针离开右侧边缘后，滚动条会自动淡出。
 - SSH 窗格拖动预览完整显示首末行。清屏后拉高窗格时，若清屏后的历史足够补满新增行，原本贴底的输入行可继续贴底。
 - SSH 窗格从标题栏下方 2 pt 开始，按设定行高排满整行。输出溢出后，末行完整贴住状态栏，正文顶部可见上一行历史的一部分。

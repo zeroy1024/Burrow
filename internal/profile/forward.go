@@ -58,6 +58,9 @@ func (r ForwardRule) BindAddress() (netip.AddrPort, error) {
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
+	if r.SOCKS && !ip.IsLoopback() {
+		return netip.AddrPort{}, locales.NewError(locales.ForwardInvalidListenHost)
+	}
 	return netip.AddrPortFrom(ip, uint16(r.LocalPort)), nil
 }
 

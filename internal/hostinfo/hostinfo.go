@@ -8,11 +8,13 @@ package hostinfo
 
 import (
 	"context"
-
-	"github.com/zeroy1024/Burrow/internal/locales"
-
+	"errors"
+	"fmt"
 	"strings"
 	"time"
+
+	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/sshclient"
 )
 
 type Platform string
@@ -199,6 +201,44 @@ func Collect(ctx context.Context, r Runner, banner string, override Platform) (F
 		}
 	}
 	return For(d.Platform).Facts(ctx, r, d)
+}
+
+type execCommander interface {
+	ExecCommand(ctx context.Context, command string) (sshclient.ExecResult, error)
+}
+
+func execFramed(ctx context.Context, r Runner, command string, parse func(string) error) error {
+	if commander, ok := r.(execCommander); ok {
+		result, err := commander.ExecCommand(ctx, command)
+		if err != nil {
+			diagnostics := strings.ToValidUTF8(strings.TrimSpace(string(result.Stderr)), "\uFFFD")
+			if diagnostics != "" {
+				return fmt.Errorf("%w; stderr: %s", err, diagnostics)
+			}
+			return err
+		}
+		if result.ExitCode != nil && *result.ExitCode != 0 {
+			return fmt.Errorf("SSH command exited with status %d", *result.ExitCode)
+		}
+		if parseErr := parse(string(result.Stdout)); parseErr != nil {
+			if diagnostics := strings.ToValidUTF8(strings.TrimSpace(string(result.Stderr)), "\uFFFD"); diagnostics != "" {
+				return fmt.Errorf("%w; stderr: %s", parseErr, diagnostics)
+			}
+			return parseErr
+		}
+		return nil
+	}
+	output, err := r.Exec(ctx, command)
+	if err != nil && !errors.Is(err, sshclient.ErrCommandDiagnostics) {
+		return err
+	}
+	if parseErr := parse(string(output)); parseErr != nil {
+		if err != nil {
+			return err
+		}
+		return parseErr
+	}
+	return nil
 }
 
 // unsupported records what detection found for another system so its name is

@@ -142,7 +142,7 @@ func statusMetrics(c *ui.Context, m *monitorState, fresh, reduced bool) *float64
 		history = m.history.window(c.Now().Round(0))
 		if m.metrics != nil {
 			metrics = *m.metrics
-			if stats := m.diskStats; stats != nil && m.diskIdentity == metrics.DiskKey {
+			if stats := m.diskStats; stats != nil && m.diskIdentity == metrics.DiskKey && stats.Total > 0 && stats.Free <= stats.Total {
 				diskTotal, diskUsed = stats.Total, stats.Total-stats.Free
 				percent := float64(diskUsed) / float64(diskTotal) * 100
 				disk = &percent

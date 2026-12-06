@@ -3,8 +3,11 @@ package sshclient_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,5 +121,103 @@ func TestForwardListener(t *testing.T) {
 				t.Fatal("closed rule still accepts connections")
 			}
 		})
+	}
+}
+
+func TestListenForwardRejectsNonLoopbackSOCKSAndStopsOnConnectionClose(t *testing.T) {
+	cfg := channelServer(t, func(_ context.Context, request ssh.NewChannel, _ int) {
+		request.Reject(ssh.Prohibited, "unused")
+	})
+	connection, err := sshclient.Dial(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close(); waitConnection(t, connection) })
+	release, err := connection.Retain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	for _, addr := range []string{"0.0.0.0:1080", "[::]:1080", "192.0.2.1:1080"} {
+		if _, err := connection.ListenForward(t.Context(), netip.MustParseAddrPort(addr), "", nil); err == nil {
+			t.Fatalf("SOCKS5 ListenForward should reject non-loopback %s", addr)
+		}
+	}
+
+	// Non-SOCKS local TCP forward allows configurable non-loopback listen addresses.
+	probe, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(probe.Addr().(*net.TCPAddr).Port)
+	probe.Close()
+	fwdAll, err := connection.ListenForward(t.Context(), netip.AddrPortFrom(netip.IPv4Unspecified(), port), "service.test:8080", nil)
+	if err != nil {
+		t.Fatalf("local TCP ListenForward on 0.0.0.0 failed: %v", err)
+	}
+	fwdAll.Close()
+	if err := fwdAll.Wait(); err != nil {
+		t.Fatalf("fwdAll.Wait: %v", err)
+	}
+
+	// M5-net: ForwardListener stops immediately when Connection.Close() is called
+	// even if neither ForwardListener's ctx nor c.ctx is canceled.
+	probe2, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := probe2.Addr().(*net.TCPAddr)
+	probe2.Close()
+
+	fwd, err := connection.ListenForward(context.Background(), local.AddrPort(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection.Close()
+	done := make(chan error, 1)
+	go func() { done <- fwd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ForwardListener.Wait after Connection.Close: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ForwardListener did not stop when Connection closed")
+	}
+	if unexpected, err := net.DialTCP("tcp4", nil, local); err == nil {
+		unexpected.Close()
+		t.Fatal("ForwardListener still accepts connections after Connection.Close")
+	}
+}
+
+func TestForwardTargetRejectsZoneAndInvalidDNSLength(t *testing.T) {
+	for _, bad := range []struct {
+		host string
+		port int
+	}{
+		{"fe80::1%eth0", 80},
+		{"[fe80::1%eth0]", 80},
+		{"127.0.0.1%lo0", 80},
+		{"a..b.test", 80},
+		{strings.Repeat("a", 64) + ".test", 80},
+	} {
+		if _, err := sshclient.ForwardTarget(bad.host, bad.port); !errors.Is(err, sshclient.ErrInvalidForwardTarget) {
+			t.Fatalf("ForwardTarget(%q, %d) got %v, want ErrInvalidForwardTarget", bad.host, bad.port, err)
+		}
+	}
+	for _, good := range []struct {
+		host string
+		port int
+		want string
+	}{
+		{"127.0.0.1", 8080, "127.0.0.1:8080"},
+		{"[::1]", 8080, "[::1]:8080"},
+		{"example.com", 443, "example.com:443"},
+	} {
+		got, err := sshclient.ForwardTarget(good.host, good.port)
+		if err != nil || got != good.want {
+			t.Fatalf("ForwardTarget(%q, %d) = (%q, %v), want (%q, nil)", good.host, good.port, got, err, good.want)
+		}
 	}
 }

@@ -89,19 +89,27 @@ func (c Config) Validate() error {
 	}
 	host, port, err := net.SplitHostPort(c.Endpoint)
 	number, portErr := strconv.Atoi(port)
-	if err != nil || portErr != nil || strings.TrimSpace(host) == "" || strings.ContainsAny(host, "\r\n\t /\\") || number < 1 || number > 65535 {
+	if err != nil || portErr != nil || strings.TrimSpace(host) == "" || strings.ContainsAny(host, "\r\n\t /\\") ||
+		number < 1 || number > 65535 || port != strconv.Itoa(number) {
 		return locales.NewError(locales.WgInvalidEndpoint)
 	}
 	if len(c.Addresses) == 0 {
 		return locales.NewError(locales.WgInvalidAddress)
 	}
 	seen := map[netip.Addr]bool{}
+	var hasV4, hasV6 bool
 	for _, value := range c.Addresses {
-		address, err := netip.ParsePrefix(value)
-		if err != nil || address.Addr().IsUnspecified() || address.Addr().IsMulticast() || seen[address.Addr()] {
+		prefix, err := netip.ParsePrefix(value)
+		addr := prefix.Addr().Unmap()
+		if err != nil || addr.IsUnspecified() || addr.IsMulticast() || seen[addr] {
 			return locales.NewError(locales.WgInvalidAddress)
 		}
-		seen[address.Addr()] = true
+		seen[addr] = true
+		if addr.Is4() {
+			hasV4 = true
+		} else if addr.Is6() {
+			hasV6 = true
+		}
 	}
 	if len(c.AllowedIPs) == 0 {
 		return locales.NewError(locales.WgInvalidAllowedIPs)
@@ -113,7 +121,14 @@ func (c Config) Validate() error {
 	}
 	for _, value := range c.DNS {
 		address, err := netip.ParseAddr(value)
-		if err != nil || address.IsUnspecified() || address.IsMulticast() || address.Zone() != "" {
+		if err != nil {
+			return locales.NewError(locales.WgInvalidDNS)
+		}
+		address = address.Unmap()
+		if address.IsUnspecified() || address.IsMulticast() || address.Zone() != "" {
+			return locales.NewError(locales.WgInvalidDNS)
+		}
+		if (address.Is4() && !hasV4) || (address.Is6() && !hasV6) {
 			return locales.NewError(locales.WgInvalidDNS)
 		}
 		if !c.Allows(address) {
@@ -133,9 +148,19 @@ func (c Config) Validate() error {
 }
 
 func (c Config) Allows(address netip.Addr) bool {
+	address = address.Unmap()
+	if !address.IsValid() {
+		return false
+	}
 	for _, value := range c.AllowedIPs {
 		prefix, err := netip.ParsePrefix(value)
-		if err == nil && prefix.Contains(address) {
+		if err != nil {
+			continue
+		}
+		if prefix.Addr().Is4In6() {
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), max(prefix.Bits()-96, 0))
+		}
+		if prefix.Contains(address) {
 			return true
 		}
 	}

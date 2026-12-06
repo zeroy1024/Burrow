@@ -127,7 +127,7 @@ func validateForwardRules(rules []ForwardRule) error {
 	return nil
 }
 func ValidateTransferEndpoint(endpoint Endpoint, files bool) error {
-	if strings.TrimSpace(endpoint.Name) == "" || strings.TrimSpace(endpoint.Host) == "" ||
+	if strings.TrimSpace(endpoint.Name) == "" || !ValidHost(endpoint.Host) ||
 		strings.ContainsAny(endpoint.Host+endpoint.User, "\r\n\x00") || endpoint.Port < 1 || endpoint.Port > 65535 ||
 		endpoint.ID == "" || endpoint.OS < 0 || endpoint.OS >= SystemCount {
 		return locales.NewError(locales.MessageInvalidTransferSessionSnapshot)
@@ -154,6 +154,9 @@ func ValidateTransferEndpoint(endpoint Endpoint, files bool) error {
 		}
 		if !validPlatformOverride(options.Platform) {
 			return locales.NewError(locales.MessageInvalidTransferRemoteSystem)
+		}
+		if err := validateForwardRules(options.Forwards); err != nil {
+			return err
 		}
 	}
 	if options := endpoint.Files; options != nil {

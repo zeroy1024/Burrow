@@ -77,7 +77,7 @@ The header tooltip explains that the panel follows the focused terminal. The ope
 - Memory/disk use percentages and themed bars, warning at 70% and danger at 90%. Identical disk device/filesystem names display once.
 - Upload/download each have a small trend with a shared vertical scale.
 - Top-process row backgrounds reflect one-core utilization; rows rounding to 0.0% use secondary text.
-- Expand **Operating system** to see the system name and version, hostname, kernel, and architecture. The heading still shows uptime when collapsed.
+- **Operating system** shows the system name and version, hostname, kernel, and architecture, with uptime in the heading.
 
 CPU and network trends plot readings from the last two minutes at their sample times. Sleep and failed collection leave gaps. CPU, network, and process rates resume after two fresh readings. The panel labels stale values “Last collected,” and pane footers display `—` until a fresh reading arrives.
 

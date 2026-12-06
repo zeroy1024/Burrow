@@ -139,6 +139,7 @@ func (a *app) sshRuntimeConfig(ctx context.Context, step sshDialStep, override s
 				echo: index < len(echoes) && echoes[index],
 			})
 			if !answer.accepted {
+				clear(answers)
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
@@ -220,6 +221,10 @@ func (a *app) sshRuntimeConfig(ctx context.Context, step sshDialStep, override s
 		return cfg, locales.Errorf(locales.MessageUnsupportedSshAuthenticationMethod, cfg.Auth)
 	}
 	return cfg, nil
+}
+
+func (a *app) sshHostKeyAlgorithms(ctx context.Context, trust sshclient.HostKeyStore, host string, port int) []string {
+	return sshclient.PreferredHostKeyAlgorithms(ctx, trust, host, port)
 }
 
 func (a *app) sshHostKeyCallback(ctx context.Context, trust sshclient.HostKeyStore, result *connectionTestResult) ssh.HostKeyCallback {

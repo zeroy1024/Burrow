@@ -64,6 +64,12 @@ func (a *app) acquireWGGateway(ctx context.Context, hop gatewayHop) (*wggateway.
 				p.mu.Lock()
 				current.tunnel, current.err = tunnel, err
 				unused := current.refs == 0
+				if err != nil || unused {
+					current.closing = true
+					if tunnel == nil && p.wireguard[identity] == current {
+						delete(p.wireguard, identity)
+					}
+				}
 				close(current.ready)
 				p.mu.Unlock()
 				if err != nil || unused {
@@ -77,7 +83,10 @@ func (a *app) acquireWGGateway(ctx context.Context, hop gatewayHop) (*wggateway.
 				}
 				cancel()
 				p.mu.Lock()
-				delete(p.wireguard, identity)
+				current.closing = true
+				if p.wireguard[identity] == current {
+					delete(p.wireguard, identity)
+				}
 				close(current.done)
 				p.mu.Unlock()
 			})

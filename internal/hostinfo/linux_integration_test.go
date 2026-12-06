@@ -29,6 +29,10 @@ func (r fixtureRunner) Exec(ctx context.Context, command string) ([]byte, error)
 	return r.connection.Exec(ctx, command)
 }
 
+func (r fixtureRunner) ExecCommand(ctx context.Context, command string) (sshclient.ExecResult, error) {
+	return r.connection.ExecCommand(ctx, command)
+}
+
 func (r fixtureRunner) Files(ctx context.Context) (hostinfo.Files, error) {
 	for {
 		if err := r.connection.WaitChannelReady(ctx); err != nil {

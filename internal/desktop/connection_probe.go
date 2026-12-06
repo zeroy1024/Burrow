@@ -15,6 +15,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/theme"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 type connectionTestResult struct {
@@ -181,12 +182,15 @@ func sanitizeConnectionError(detail string, secrets ...string) string {
 
 func connectionErrorSummary(err error) string {
 	var changed *hostKeyChangedError
+	var revoked *knownhosts.RevokedError
 	var cert *tls.CertificateVerificationError
 	var unknown x509.UnknownAuthorityError
 	var op *net.OpError
 	switch {
 	case errors.As(err, &changed):
 		return locales.MessageHostKeyChanged()
+	case errors.As(err, &revoked):
+		return locales.MessageRevoked()
 	case errors.Is(err, context.DeadlineExceeded):
 		return locales.MessageConnectionTimedOut()
 	case errors.Is(err, context.Canceled), errors.Is(err, errSSHConnectCanceled):
