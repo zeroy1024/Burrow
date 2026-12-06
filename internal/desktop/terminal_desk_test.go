@@ -102,13 +102,19 @@ func TestKeyToBindingModifierGuard(t *testing.T) {
 			t.Errorf("keyToBinding(%v, %v) = %q, want rejected", rejected.mods, rejected.key, b)
 		}
 	}
-	for _, accepted := range []struct {
+	type bindingCase struct {
 		mods ui.Modifiers
 		key  ui.Key
 		want string
-	}{
+	}
+	nonCmd := bindingCase{ui.Ctrl | ui.Shift, ui.KeyP, "Ctrl+Shift+P"}
+	if ui.Cmd == ui.Ctrl {
+		nonCmd = bindingCase{ui.Super | ui.Shift, ui.KeyP, "Super+Shift+P"}
+	}
+	for _, accepted := range []bindingCase{
 		{ui.Cmd, ui.KeyK, "Cmd+K"},
-		{ui.Ctrl | ui.Shift, ui.KeyP, "Ctrl+Shift+P"},
+		{ui.Cmd | ui.Shift, ui.KeyP, "Cmd+Shift+P"},
+		nonCmd,
 		{ui.Alt, ui.Key1, "Alt+1"},
 		{0, ui.KeyF5, "F5"},
 		{ui.Shift, ui.KeyF12, "Shift+F12"},
