@@ -401,10 +401,17 @@ func MiddleText(text string, width float32, font ui.Font) string {
 func (parts TableParts) Cells(c *ui.Context, values []string) {
 	t := theme.Current()
 	for index, column := range parts.Columns {
+		if index >= len(parts.Widths) {
+			break
+		}
+		raw := ""
+		if index < len(values) {
+			raw = values[index]
+		}
 		width := max(0, parts.Widths[index]-column.LeadingWidth)
-		value, font := tableCellContent(column, values[index], width)
+		value, font := tableCellContent(column, raw, width)
 		cell := ui.Text(c, value).Width(width).Shrink(0).Font(font.Family).FontSize(font.Size).FontFeatures(font.Features).SingleLine().Role(ui.RoleCell).
-			Label(column.Title + ": " + values[index]).Value(values[index])
+			Label(column.Title + ": " + raw).Value(raw)
 		if column.RowHeader {
 			cell.Description(locales.MessageRowHeading() + column.Title)
 		}

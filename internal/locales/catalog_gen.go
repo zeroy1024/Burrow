@@ -17847,3 +17847,57 @@ func MessageInvalidUpdateChannel() string { return In(i18n.Locale()).MessageInva
 func (msgs Messages) MessageInvalidUpdateChannel() string {
 	return Catalog.Format(msgs.locale, "messageInvalidUpdateChannel", nil)
 }
+
+// McpCapabilityUnsupported says "{protocol} 不支持{capability}"
+// in the language the app shows.
+func McpCapabilityUnsupported(protocol string, capability string) string {
+	return In(i18n.Locale()).McpCapabilityUnsupported(protocol, capability)
+}
+
+// McpCapabilityUnsupported says "{protocol} 不支持{capability}"
+// in the language of msgs.
+func (msgs Messages) McpCapabilityUnsupported(protocol string, capability string) string {
+	return Catalog.Format(msgs.locale, "mcpCapabilityUnsupported", map[string]any{"protocol": protocol, "capability": capability})
+}
+
+// McpBlockAction says "禁止{action}"
+// in the language the app shows.
+func McpBlockAction(action string) string { return In(i18n.Locale()).McpBlockAction(action) }
+
+// McpBlockAction says "禁止{action}"
+// in the language of msgs.
+func (msgs Messages) McpBlockAction(action string) string {
+	return Catalog.Format(msgs.locale, "mcpBlockAction", map[string]any{"action": action})
+}
+
+// SiderSearchLabel says "搜索{title}"
+// in the language the app shows.
+func SiderSearchLabel(title string) string { return In(i18n.Locale()).SiderSearchLabel(title) }
+
+// SiderSearchLabel says "搜索{title}"
+// in the language of msgs.
+func (msgs Messages) SiderSearchLabel(title string) string {
+	return Catalog.Format(msgs.locale, "siderSearchLabel", map[string]any{"title": title})
+}
+
+// UikitLabelWithDetail says "{label}，{detail}"
+// in the language the app shows.
+func UikitLabelWithDetail(label string, detail string) string {
+	return In(i18n.Locale()).UikitLabelWithDetail(label, detail)
+}
+
+// UikitLabelWithDetail says "{label}，{detail}"
+// in the language of msgs.
+func (msgs Messages) UikitLabelWithDetail(label string, detail string) string {
+	return Catalog.Format(msgs.locale, "uikitLabelWithDetail", map[string]any{"label": label, "detail": detail})
+}
+
+// DragGroupHostCount says "{count} 台"
+// in the language the app shows.
+func DragGroupHostCount(count int) string { return In(i18n.Locale()).DragGroupHostCount(count) }
+
+// DragGroupHostCount says "{count} 台"
+// in the language of msgs.
+func (msgs Messages) DragGroupHostCount(count int) string {
+	return Catalog.Format(msgs.locale, "dragGroupHostCount", map[string]any{"count": count})
+}

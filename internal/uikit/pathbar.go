@@ -53,8 +53,12 @@ func PathBar(c *ui.Context, props PathBarProps) PathBarParts {
 		}
 	}
 	ellipsisWidth := measure("…")
+	bg := t.C.Breadcrumb.Bg
+	if BackdropTranslucent(c) {
+		bg = t.C.Breadcrumb.BgOnGlass
+	}
 	bar := Tip(c, ui.Box(c).Key("file-breadcrumbs").Grow(1).MinWidth(0).Clip().Height(t.C.Breadcrumb.Height).
-		Radius(t.C.Breadcrumb.Radius).Background(Color(t.C.Breadcrumb.BgOnGlass)).
+		Radius(t.C.Breadcrumb.Radius).Background(Color(bg)).
 		Font(family).FontSize(font.Size).FontWeight(font.Weight).Label(locales.MessageCurrentDirectory()+props.Path), props.Path)
 	parts := PathBarParts{Root: bar, Index: -1}
 	width := bar.LayoutBounds().W

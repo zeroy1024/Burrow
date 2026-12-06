@@ -217,7 +217,7 @@ func PaneActionBackdrop(c *ui.Context, width, blurRadius float32, background ui.
 	p := surface.C.Pane
 	material := ui.Box(c).Absolute().Top(0).Left(0).Size(width, p.ActionHeight).Radius(p.ActionRadius).PassThrough()
 	tint := background
-	if blurRadius > 0 {
+	if blurRadius > 0 && !c.Preferences().ReduceTransparency {
 		material.Material(glass.Blur{Radius: blurRadius})
 		tint = background.Alpha(max(p.ActionTint, surface.C.FadeBar.TextBandOpacity))
 	}

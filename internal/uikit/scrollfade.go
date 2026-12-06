@@ -50,7 +50,7 @@ func ScrollFade(c *ui.Context, edge Edge, options ...ScrollFadeProps) ui.Element
 			band().LinearGradient(ui.LinearGradient{From: props.Background, To: ui.Transparent, Angle: angle})
 			return
 		}
-		if !props.Translucent {
+		if !props.Translucent || c.Preferences().ReduceTransparency {
 			band().Background(props.Background)
 			return
 		}

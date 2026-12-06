@@ -34,6 +34,7 @@ func tableCellContent(column Column, value string, width float32) (string, ui.Fo
 // body bounds stay intact, including virtual rows, reveal, hit tests and the
 // auto-scroll edge used by file drags. Only the two chrome bands are drawn.
 func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState, props TableProps) {
+	translucent := BackdropTranslucent(c)
 	ui.Box(c).Key("table-backdrop").Absolute().Fill().PassThrough().Role(ui.RoleNone).
 		Draw(func(p *ui.Painter, frame ui.Rect) {
 			t := theme.Current()
@@ -58,7 +59,11 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 						selected := parts.State.Selection.Has(props.Key(index))
 						background, ink := ui.Transparent, Color(t.Color.Text.Primary)
 						if props.Zebra && index%2 != 0 {
-							background = Color(t.C.FileList.Zebra)
+							if translucent {
+								background = Color(t.C.FileList.ZebraOnGlass)
+							} else {
+								background = Color(t.C.FileList.Zebra)
+							}
 						}
 						if selected {
 							background, ink = Color(t.C.FilePaneFocus.SelBgInactive), Color(t.C.FilePaneFocus.SelTextInactive)
@@ -73,8 +78,15 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 							data.Leading(p, ui.Rect{X: x, Y: row.Y + (height-t.Size.Icon)/2, W: t.Size.Icon, H: t.Size.Icon})
 						}
 						for i, column := range parts.Columns {
+							if i >= len(parts.Widths) {
+								break
+							}
+							raw := ""
+							if i < len(data.Values) {
+								raw = data.Values[i]
+							}
 							cell := ui.Rect{X: x + column.LeadingWidth, Y: row.Y, W: max(0, parts.Widths[i]-column.LeadingWidth), H: height}
-							value, font := tableCellContent(column, data.Values[i], cell.W)
+							value, font := tableCellContent(column, raw, cell.W)
 							layout := ui.ShapeText(value, font, 0)
 							w, h := layout.Size()
 							tx := cell.X

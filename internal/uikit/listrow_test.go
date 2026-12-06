@@ -101,3 +101,34 @@ func TestListRowOnGlassScopesTranslucentStyling(t *testing.T) {
 		})
 	}
 }
+
+func TestListRowOddUsesZebraOnGlassWhenTranslucent(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	for _, th := range []*theme.Theme{theme.Light(), theme.Dark()} {
+		t.Run(th.Name, func(t *testing.T) {
+			theme.Set(th)
+			render := func(translucent, onGlass bool) color.NRGBA {
+				img := ui.Render(func(c *ui.Context) {
+					Install(c)
+					SetBackdropTranslucent(c, translucent)
+					c.Root().Background(Color(th.C.Card.Bg))
+					ListRow(c, ListRowProps{
+						Odd: true, OnGlass: onGlass,
+					}).Height(36)
+				}, 120, 40, 1)
+				return color.NRGBA(img.RGBAAt(60, 18))
+			}
+			wantGlass := theme.Composite(th.C.FileList.ZebraOnGlass, th.C.Card.Bg)
+			wantOpaque := theme.Composite(th.C.FileList.Zebra, th.C.Card.Bg)
+			for _, onGlass := range []bool{false, true} {
+				if got := render(true, onGlass); got != wantGlass {
+					t.Errorf("translucent odd row (onGlass=%t) = %v, want %v", onGlass, got, wantGlass)
+				}
+				if got := render(false, onGlass); got != wantOpaque {
+					t.Errorf("opaque odd row (onGlass=%t) = %v, want %v", onGlass, got, wantOpaque)
+				}
+			}
+		})
+	}
+}

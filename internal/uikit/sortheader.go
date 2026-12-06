@@ -47,7 +47,7 @@ func SortHeader(c *ui.Context, props SortHeaderProps) SortHeaderParts {
 				if order.Descending {
 					direction = locales.MessageDescending()
 				}
-				cell.Value(direction).Description(column.Title + "，" + direction)
+				cell.Value(direction).Description(locales.UikitLabelWithDetail(column.Title, direction))
 			}
 			cell.Children(func() {
 				button := ui.ButtonBase(c).Key("sort").Fill().Justify(ui.Start).

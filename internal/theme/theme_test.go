@@ -271,6 +271,50 @@ func TestHighContrastFloatingOutlines(t *testing.T) {
 	}
 }
 
+func TestFrostedGlassWorstCaseContrast(t *testing.T) {
+	backdrops := []struct {
+		name  string
+		color color.NRGBA
+	}{
+		{"black", black},
+		{"white", white},
+	}
+	for _, th := range []*Theme{Light(), Dark()} {
+		t.Run(th.Name, func(t *testing.T) {
+			if th.C.Menu.BgOnGlass != th.Color.Glass.PopupBg || th.C.Popover.BgOnGlass != th.Color.Glass.PopupBg {
+				t.Fatalf("menu and popover BgOnGlass should reference Color.Glass.PopupBg")
+			}
+			if th.C.Menu.BgOnGlass.A == 255 {
+				t.Fatalf("PopupBg alpha = %d, want translucent (<255)", th.C.Menu.BgOnGlass.A)
+			}
+			if th.C.Menu.DangerHoverOnGlass.A == 0 || th.C.Menu.DangerHoverOnGlass.A == 255 {
+				t.Fatalf("Menu.DangerHoverOnGlass alpha = %d, want translucent overlay", th.C.Menu.DangerHoverOnGlass.A)
+			}
+			for _, bd := range backdrops {
+				popupSurface := Composite(th.C.Menu.BgOnGlass, bd.color)
+				checkContrast(t, "popup primary text over "+bd.name, th.Color.Text.Primary, popupSurface, 4.5)
+				checkContrast(t, "popup secondary text over "+bd.name, th.Color.Text.Secondary, popupSurface, 4.5)
+				checkContrast(t, "popup muted text over "+bd.name, th.Color.Text.Muted, popupSurface, 4.5)
+				checkContrast(t, "popup danger text over "+bd.name, th.C.Menu.DangerTextOnGlass, popupSurface, 4.5)
+
+				hoverSurface := Composite(th.C.Menu.ItemHoverOnGlass, popupSurface)
+				checkContrast(t, "menu hover text over "+bd.name, th.C.Menu.ItemHoverText, hoverSurface, 4.5)
+
+				dangerHoverSurface := Composite(th.C.Menu.DangerHoverOnGlass, popupSurface)
+				checkContrast(t, "menu danger hover text over "+bd.name, th.C.Menu.DangerTextOnGlass, dangerHoverSurface, 4.5)
+			}
+
+			sidebar := th.Color.Glass.SidebarBackdrop
+			checkContrast(t, "sidebar primary text", th.Color.Text.Primary, sidebar, 4.5)
+			checkContrast(t, "sidebar secondary text", th.Color.Text.Secondary, sidebar, 4.5)
+			checkContrast(t, "sidebar row hover primary text", th.Color.Text.Primary, Composite(th.C.SiderItem.BgHoverOnGlass, sidebar), 4.5)
+			checkContrast(t, "sidebar row active primary text", th.Color.Text.Primary, Composite(th.C.SiderItem.BgActiveOnGlass, sidebar), 4.5)
+			checkContrast(t, "list row zebra primary text on glass", th.Color.Text.Primary, Composite(th.C.FileList.ZebraOnGlass, sidebar), 4.5)
+			checkContrast(t, "list row selected text on glass", th.C.FilePaneFocus.SelTextActive, Composite(th.C.ListRow.BgSelectedOnGlass, sidebar), 3.2)
+		})
+	}
+}
+
 func checkContrast(t *testing.T, name string, ink, bg color.NRGBA, minimum float64) {
 	t.Helper()
 	if got := Contrast(ink, bg); got < minimum {

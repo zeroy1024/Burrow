@@ -10,6 +10,7 @@ CATALOGS = ROOT / "internal" / "locales"
 GO_TOKENS = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|`[^`]*`')
 GO_FUNCTION = re.compile(r"^func\s+(?:\([^\n]*?\)\s+)?(\w+)\s*\(", re.MULTILINE)
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+CJK_PUNCT = re.compile(r"[，。；：！？、“”‘’（）【】]")
 PRINTF = re.compile(r"%(?:\[\d+\])?[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:\[\d+\])?[a-zA-Z%]")
 
 # These literals are bilingual search terms or existing user-editable sample
@@ -64,7 +65,7 @@ def main():
         functions = list(GO_FUNCTION.finditer(text))
         for token in GO_TOKENS.finditer(text):
             literal = token.group()
-            if literal.startswith(("//", "/*")) or not HAN.search(literal):
+            if literal.startswith(("//", "/*")) or (not HAN.search(literal) and not CJK_PUNCT.search(literal)):
                 continue
             function = ""
             for declaration in functions:

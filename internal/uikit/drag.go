@@ -2,7 +2,6 @@ package uikit
 
 import (
 	"image/color"
-	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -58,8 +57,9 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 	// Seed the first frame of a fresh ghost at its initial shape so it lifts
 	// cleanly instead of cross-morphing from the opposite shape.
 	seeded := ui.Local(ghost, "drag-morph-seeded", func() bool { return false })
+	snap := !*seeded || reduced
 	var mix float32
-	if !*seeded || reduced {
+	if snap {
 		if !*seeded && props.Settling && props.StartRect.W > 0 && props.StartRect.H > 0 && !reduced {
 			ghost.Jump(dragMorphX, props.StartRect.X)
 			ghost.Jump(dragMorphY, props.StartRect.Y)
@@ -68,7 +68,6 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 		}
 		*seeded = true
 		mix = ghost.Jump(dragMorphShape, target)
-		ghost.Jump(dragMorphAlpha, target)
 	} else {
 		mix = ghost.AnimateTo(dragMorphShape, target, Anim(c, t.C.DragLift.LiftDuration, props.Motion))
 	}
@@ -106,7 +105,10 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 		scale := 1 + (t.C.DragLift.StandardScale-1)*lift
 		ghost.Scale(scale, scale)
 	}
-	visible := Visual(ghost, dragMorphAlpha, target, t.C.DragLift.LiftDuration)
+	visible := target
+	if !snap {
+		visible = Visual(ghost, dragMorphAlpha, target, t.C.DragLift.LiftDuration)
+	}
 	return ghost.Children(func() {
 		ui.Box(c).Key("pane").Absolute().Left(0).Top(0).Size(props.PaneRect.W, props.PaneRect.H).
 			Opacity(1 - visible).Clip().PassThrough().Children(pane)
@@ -115,12 +117,13 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 	})
 }
 
-// DragMorphSettled waits for the shape, placement, opacity, and content crossfade.
+// DragMorphSettled waits for the shape, placement, lift, opacity, and content crossfade.
 func DragMorphSettled(ghost ui.Element) bool {
 	shape := ghost.Settled(dragMorphShape)
 	position := ghost.Settled(dragMorphX) && ghost.Settled(dragMorphY)
 	size := ghost.Settled(dragMorphW) && ghost.Settled(dragMorphH)
-	return shape && position && size && ghost.Settled(dragMorphAlpha) && ghost.Settled(dragMorphVisible)
+	lift := ghost.Settled(dragMorphLift)
+	return shape && position && size && lift && ghost.Settled(dragMorphAlpha) && ghost.Settled(dragMorphVisible)
 }
 
 func StyleDragGhost(ghost ui.Element, visible float32, duration time.Duration) {
@@ -221,7 +224,7 @@ func DragGroupLabel(c *ui.Context, title string, count int, chevron *ui.SVG, pro
 	ui.Text(c, title).FontSize(p.FontSize).FontWeight(weight).TextColor(ink).PassThrough()
 	ui.Spacer(c).PassThrough()
 	if props.Dragging {
-		ui.Text(c, strconv.Itoa(count)+locales.MessageHosts2()).FontSize(p.CountSize).TextColor(Color(p.Count)).PassThrough()
+		ui.Text(c, locales.DragGroupHostCount(count)).FontSize(p.CountSize).TextColor(Color(p.Count)).PassThrough()
 	} else {
 		Count(c, count, CountProps{Style: CountQuiet})
 	}

@@ -1673,5 +1673,10 @@
   "updateSystemProxyDetail": "Checks and downloads go through the system proxy settings; turn off to connect directly",
   "updateMirror": "GitHub mirror URL",
   "updateMirrorDetail": "Prefixed to GitHub download URLs; leave empty to reach GitHub directly. Downloads are still verified by signature",
-  "messageInvalidUpdateChannel": "Invalid update channel setting"
+  "messageInvalidUpdateChannel": "Invalid update channel setting",
+  "mcpCapabilityUnsupported": "{protocol} does not support {capability}",
+  "mcpBlockAction": "Block {action}",
+  "siderSearchLabel": "Search {title}",
+  "uikitLabelWithDetail": "{label}, {detail}",
+  "dragGroupHostCount": "{count, plural, one {# host} other {# hosts}}"
 }

@@ -555,6 +555,8 @@ type ColorsGlass struct {
 	SelectedTile    color.NRGBA // 原生玻璃选中行内的图标块底色
 	SidebarBackdrop color.NRGBA // 原生玻璃侧栏的对比度估算基准底色
 	PopupBg         color.NRGBA // 毛玻璃菜单与浮层底色
+	DangerHover     color.NRGBA // 毛玻璃菜单危险项悬停底色
+	DangerText      color.NRGBA // 毛玻璃浮层上的危险项文字
 }
 
 // ColorsDanger groups tokens.
@@ -1671,20 +1673,22 @@ type TooltipTokens struct {
 
 // MenuTokens groups tokens.
 type MenuTokens struct {
-	Bg               color.NRGBA // ← color.surface.raised
-	Radius           float32     // ← radius.lift
-	Shadow           Shadow      // ← shadow.lift
-	ItemHeight       float32     // ← size.control
-	ItemRadius       float32     // ← radius.controlSm
-	ItemPaddingX     float32     // ← space.8
-	ItemHover        color.NRGBA // ← color.state.hover
-	ItemHoverText    color.NRGBA // ← color.text.primary
-	FontSize         float32     // ← font.size.body
-	Separator        color.NRGBA // ← color.border.subtle
-	BgOnGlass        color.NRGBA // ← color.glass.popupBg
-	Blur             float32     // ← glass.popupBlur
-	ShadowOnGlass    Shadow      // ← shadow.popupGlass
-	ItemHoverOnGlass color.NRGBA // ← color.glass.rowHover
+	Bg                 color.NRGBA // ← color.surface.raised
+	Radius             float32     // ← radius.lift
+	Shadow             Shadow      // ← shadow.lift
+	ItemHeight         float32     // ← size.control
+	ItemRadius         float32     // ← radius.controlSm
+	ItemPaddingX       float32     // ← space.8
+	ItemHover          color.NRGBA // ← color.state.hover
+	ItemHoverText      color.NRGBA // ← color.text.primary
+	FontSize           float32     // ← font.size.body
+	Separator          color.NRGBA // ← color.border.subtle
+	BgOnGlass          color.NRGBA // ← color.glass.popupBg
+	Blur               float32     // ← glass.popupBlur
+	ShadowOnGlass      Shadow      // ← shadow.popupGlass
+	ItemHoverOnGlass   color.NRGBA // ← color.glass.rowHover
+	DangerHoverOnGlass color.NRGBA // ← color.glass.dangerHover
+	DangerTextOnGlass  color.NRGBA // ← color.glass.dangerText
 }
 
 // FloatPillTokens groups tokens.
@@ -2752,8 +2756,8 @@ var Palette = PaletteTokens{
 		TooltipDark:    color.NRGBA{R: 0x31, G: 0x31, B: 0x31, A: 0xf2},
 		ScrollbarLight: color.NRGBA{R: 0x20, G: 0x20, B: 0x20, A: 0x52},
 		ScrollbarDark:  color.NRGBA{R: 0xee, G: 0xee, B: 0xee, A: 0x59},
-		PopupLight:     color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xd6},
-		PopupDark:      color.NRGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xd1},
+		PopupLight:     color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xe8},
+		PopupDark:      color.NRGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xe6},
 	},
 	Space: PaletteTokensSpace{
 		N0:  0,
@@ -3573,6 +3577,8 @@ func lightSemantic() Semantic {
 				SelectedTile:    Palette.White.A75,
 				SidebarBackdrop: RadixLight.Gray[3],
 				PopupBg:         Palette.Material.PopupLight,
+				DangerHover:     RadixLightAlpha.Red[3],
+				DangerText:      RadixLight.Red[11],
 			},
 			Danger: ColorsDanger{
 				Default:    RadixLight.Red[8],
@@ -4199,6 +4205,8 @@ func darkOverrides(s *Semantic) {
 	s.Color.Glass.SelectedTile = Palette.WhiteA.A12
 	s.Color.Glass.SidebarBackdrop = RadixDark.Gray[1]
 	s.Color.Glass.PopupBg = Palette.Material.PopupDark
+	s.Color.Glass.DangerHover = RadixDarkAlpha.Red[2]
+	s.Color.Glass.DangerText = RadixDark.Red[10]
 	s.Shadow.PopupGlass = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A16, Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.BlackA.A40}, {X: 0, Y: 10, Blur: 28, Spread: 0, Color: Palette.BlackA.A45}, {X: 0, Y: 2, Blur: 6, Spread: 0, Color: Palette.BlackA.A25}}
 }
 
@@ -4693,20 +4701,22 @@ func buildComponents(s *Semantic) Components {
 			RailOffset: s.Space.N8,
 		},
 		Menu: MenuTokens{
-			Bg:               s.Color.Surface.Raised,
-			Radius:           s.Radius.Lift,
-			Shadow:           s.Shadow.Lift,
-			ItemHeight:       s.Size.Control,
-			ItemRadius:       s.Radius.ControlSm,
-			ItemPaddingX:     s.Space.N8,
-			ItemHover:        s.Color.State.Hover,
-			ItemHoverText:    s.Color.Text.Primary,
-			FontSize:         s.Font.Size.Body,
-			Separator:        s.Color.Border.Subtle,
-			BgOnGlass:        s.Color.Glass.PopupBg,
-			Blur:             s.Glass.PopupBlur,
-			ShadowOnGlass:    s.Shadow.PopupGlass,
-			ItemHoverOnGlass: s.Color.Glass.RowHover,
+			Bg:                 s.Color.Surface.Raised,
+			Radius:             s.Radius.Lift,
+			Shadow:             s.Shadow.Lift,
+			ItemHeight:         s.Size.Control,
+			ItemRadius:         s.Radius.ControlSm,
+			ItemPaddingX:       s.Space.N8,
+			ItemHover:          s.Color.State.Hover,
+			ItemHoverText:      s.Color.Text.Primary,
+			FontSize:           s.Font.Size.Body,
+			Separator:          s.Color.Border.Subtle,
+			BgOnGlass:          s.Color.Glass.PopupBg,
+			Blur:               s.Glass.PopupBlur,
+			ShadowOnGlass:      s.Shadow.PopupGlass,
+			ItemHoverOnGlass:   s.Color.Glass.RowHover,
+			DangerHoverOnGlass: s.Color.Glass.DangerHover,
+			DangerTextOnGlass:  s.Color.Glass.DangerText,
 		},
 		FloatPill: FloatPillTokens{
 			Bg:           s.Color.Glass.Float,

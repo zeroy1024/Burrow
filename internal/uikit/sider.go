@@ -50,7 +50,7 @@ func Sider(c *ui.Context, title string, props SiderProps, body func()) SiderResu
 		}
 		search := props.Search
 		if search.Label == "" {
-			search.Label = locales.MessageSearch() + title
+			search.Label = locales.SiderSearchLabel(title)
 		}
 		if search.Placeholder == "" {
 			search.Placeholder = search.Label
@@ -285,9 +285,13 @@ type SiderRowResult struct {
 func SiderRow(c *ui.Context, props SiderRowProps) SiderRowResult {
 	t := theme.Current()
 	p := t.C.SiderItem
+	rowLabel := props.Title
+	if props.Subtitle != "" {
+		rowLabel = locales.UikitLabelWithDetail(props.Title, props.Subtitle)
+	}
 	result := SiderRowResult{props: props, Root: ui.ButtonBase(c).Key(props.Key).
 		Height(t.C.Catalog.RowHeight).Shrink(0).FillWidth().Padding(0, p.PaddingRight, 0, p.PaddingLeft).
-		Gap(p.Gap).Radius(p.Radius).Role(ui.RoleListItem).Label(props.Title + "，" + props.Subtitle).
+		Gap(p.Gap).Radius(p.Radius).Role(ui.RoleListItem).Label(rowLabel).
 		Description(props.Subtitle).TextColor(Color(p.NameColor))}
 	if !props.DeferPresentation {
 		result.Present(c, SiderRowPresentation{})

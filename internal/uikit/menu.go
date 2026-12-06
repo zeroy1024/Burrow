@@ -196,12 +196,13 @@ func menuPopup(
 			viewport.TrackScroll(scroll)
 			Scrollbars(c, panel, viewport, scroll, ScrollbarProps{Label: locales.MessageMenuScrollbar()})
 		}
+		translucent := BackdropTranslucent(c) && !c.Preferences().ReduceTransparency
 		viewport.FocusGroup(ui.Vertical).Children(func() {
 			first := true
 			for _, entry := range entries {
 				if entry.Separator {
 					sep := Divider(c.Key(entry.ID), DividerProps{Inset: t.Space.N4}).Margin(t.Space.N4, t.Space.N4)
-					if BackdropTranslucent(c) {
+					if translucent {
 						sep.Background(Color(t.Color.Border.OnGlass))
 					}
 					continue
@@ -226,21 +227,25 @@ func menuPopup(
 					item.Focus()
 				}
 				ink, background := Color(t.Color.Text.Primary), ui.Transparent
+				dangerInk := t.Color.Danger.Text
+				if translucent {
+					dangerInk = p.DangerTextOnGlass
+				}
 				if entry.Danger {
-					ink = Color(t.Color.Danger.Text)
+					ink = Color(dangerInk)
 				}
 				if !entry.Disabled && (item.Focused() || *child == entry.ID) {
 					hoverBg := p.ItemHover
-					if BackdropTranslucent(c) {
+					if translucent {
 						hoverBg = p.ItemHoverOnGlass
 					}
 					background, ink = Color(hoverBg), Color(p.ItemHoverText)
 					if entry.Danger {
 						dangerBg := t.Color.Danger.Subtle
-						if BackdropTranslucent(c) {
-							dangerBg = theme.WithAlpha(t.Color.Danger.Default, .14)
+						if translucent {
+							dangerBg = p.DangerHoverOnGlass
 						}
-						background, ink = Color(dangerBg), Color(t.Color.Danger.Text)
+						background, ink = Color(dangerBg), Color(dangerInk)
 					}
 				}
 				itemAnim := Tween(t.Motion.Duration.Fast)
@@ -281,7 +286,8 @@ func menuPopup(
 						*child = ""
 						c.Invalidate()
 					}
-					if item.Clicked() {
+					shortcutTriggered := entry.ShortcutKey != 0 && panel.OverlayShortcut(entry.Modifiers, entry.ShortcutKey)
+					if item.Clicked() || shortcutTriggered {
 						closeMenu()
 						if entry.OnChoose != nil {
 							entry.OnChoose()

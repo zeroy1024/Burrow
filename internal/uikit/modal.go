@@ -112,13 +112,13 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 	compact := theme.Current().C.Dialog
 	width, height := c.Size()
 	top := max(p.TopMin, height*p.TopRatio)
-	bounds := ModalBounds{Top: top, MaxWidth: width - 2*p.BodyPaddingX, MaxHeight: height - top - p.BottomMargin}
+	bounds := ModalBounds{Top: top, MaxWidth: max(0, width-2*p.BodyPaddingX), MaxHeight: max(0, height-top-p.BottomMargin)}
 	panelWidth := props.Width
 	if panelWidth == 0 {
 		panelWidth = p.Width
 	}
 	if props.Compact {
-		bounds = ModalBounds{Top: compact.ViewportInset, MaxWidth: width - 2*compact.ViewportInset, MaxHeight: height - 2*compact.ViewportInset}
+		bounds = ModalBounds{Top: compact.ViewportInset, MaxWidth: max(0, width-2*compact.ViewportInset), MaxHeight: max(0, height-2*compact.ViewportInset)}
 		if props.Width == 0 {
 			panelWidth = compact.GroupWidth
 		}
@@ -229,7 +229,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 				}
 			}
 			if !props.Disabled && !state.Closing && !state.Confirm {
-				result.Submit = panel.OverlayShortcut(ui.Super, ui.KeyEnter)
+				result.Submit = panel.OverlayShortcut(ui.Cmd, ui.KeyEnter)
 			}
 			if state.Requested {
 				state.Requested = false

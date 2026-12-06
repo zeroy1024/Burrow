@@ -48,6 +48,11 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 	}
 	copiedAt := ui.Local(root, "uikit.copyfield.at", func() time.Time { return time.Time{} })
 	const copiedDuration = 1500 * time.Millisecond
+	result := CopyFieldResult{Root: root}
+	if root.Clicked() {
+		*copiedAt = c.Now()
+		result.Copied = true
+	}
 	copied := !copiedAt.IsZero() && c.Now().Sub(*copiedAt) < copiedDuration
 	if copied {
 		c.After(copiedDuration - c.Now().Sub(*copiedAt))
@@ -57,11 +62,6 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 	}
 	if root.FocusVisible() {
 		Shadow(root, t.C.Button.FocusShadow)
-	}
-	result := CopyFieldResult{Root: root}
-	if root.Clicked() {
-		*copiedAt = c.Now()
-		result.Copied = true
 	}
 	root.Children(func() {
 		text := ui.Text(c, value).Font(strings.Join(t.Font.Family.Mono, ", ")).FontSize(t.Font.Size.Footnote).
@@ -185,14 +185,12 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 		if prev.Clicked() && *page > 1 {
 			*page--
 		}
-		for idx := 1; idx <= totalPages; idx++ {
-			if totalPages > 6 && idx > 3 && idx < totalPages && idx != *page {
-				if idx == 4 {
-					ui.Text(c, "…").FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Tertiary)).Padding(0, t.Space.N4)
-				}
+		for _, slot := range paginationSlots(*page, totalPages) {
+			if slot <= 0 {
+				ui.Text(c.Key(slot), "…").FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Tertiary)).Padding(0, t.Space.N4)
 				continue
 			}
-			pageNum := idx
+			pageNum := slot
 			active := *page == pageNum
 			btn := ui.ButtonBase(c.Key(pageNum)).Size(t.Size.ControlXs, t.Size.ControlXs).Radius(t.Radius.ControlSm).
 				Center().FocusRing(false).Label(locales.McpPageNumber(pageNum))
@@ -203,6 +201,9 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 				bg, fg = Color(t.Color.State.Hover), Color(t.Color.Text.Primary)
 			}
 			btn.Background(bg).TextColor(fg)
+			if btn.FocusVisible() {
+				Shadow(btn, t.C.Button.FocusShadow)
+			}
 			btn.Children(func() {
 				ui.Text(c, strconv.Itoa(pageNum)).FontSize(t.Font.Size.Footnote).FontWeight(t.Font.Weight.Semibold).
 					FontFeatures("tnum").SingleLine().PassThrough()
@@ -216,6 +217,42 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 			*page++
 		}
 	})
+}
+
+func paginationSlots(page, totalPages int) []int {
+	if totalPages <= 7 {
+		slots := make([]int, totalPages)
+		for i := range slots {
+			slots[i] = i + 1
+		}
+		return slots
+	}
+	start := max(2, page-1)
+	end := min(totalPages-1, page+1)
+	if page <= 3 {
+		end = max(end, 3)
+	}
+	if page >= totalPages-2 {
+		start = min(start, totalPages-2)
+	}
+	if start == 3 {
+		start = 2
+	}
+	if end == totalPages-2 {
+		end = totalPages - 1
+	}
+	slots := make([]int, 0, 9)
+	slots = append(slots, 1)
+	if start > 2 {
+		slots = append(slots, -1)
+	}
+	for p := start; p <= end; p++ {
+		slots = append(slots, p)
+	}
+	if end < totalPages-1 {
+		slots = append(slots, -2)
+	}
+	return append(slots, totalPages)
 }
 
 type TimelineItem struct {
@@ -343,7 +380,7 @@ func PermissionMatrix(
 						ui.Box(c).Key(capKey).Width(colW).Shrink(0).Center().Children(func() {
 							if !supported {
 								ui.Text(c, "—").FontSize(t.Font.Size.Small).TextColor(Color(t.Color.Text.Muted)).
-									Label(strings.ToUpper(item.Protocol) + locales.MessageIsNotSupported() + capLabel)
+									Label(locales.McpCapabilityUnsupported(strings.ToUpper(item.Protocol), capLabel))
 								return
 							}
 							val := current
@@ -410,7 +447,7 @@ func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyA
 			tile := ui.ButtonBase(c.Key(item.ID)).Grow(1).Basis(0).MinWidth(0).Padding(t.Space.N6, t.Space.N6).
 				Radius(t.Radius.ControlSm).Background(Color(bg)).Border(t.Size.Hairline, Color(border)).
 				Column().AlignItems(ui.Start).Gap(t.Space.N2).FocusRing(false).
-				Role(ui.RoleCheckBox).Checked(checked).Label(locales.MessageBlock2() + item.Label)
+				Role(ui.RoleCheckBox).Checked(checked).Label(locales.McpBlockAction(item.Label))
 			if tile.Hovered() && !checked {
 				tile.Background(Color(t.Color.State.Hover))
 			}

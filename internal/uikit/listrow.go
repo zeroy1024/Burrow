@@ -68,7 +68,7 @@ func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 	translucent := BackdropTranslucent(c)
 	vibrantList := props.OnGlass && translucent
 	if props.Odd {
-		if translucent && !props.OnGlass {
+		if translucent {
 			background = Color(t.C.FileList.ZebraOnGlass)
 		} else {
 			background = Color(t.C.FileList.Zebra)

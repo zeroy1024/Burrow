@@ -28,7 +28,12 @@ func Raw(text string) Text {
 	return Deferred(func() string { return text })
 }
 
-func ErrorText(err error) Text { return Deferred(err.Error) }
+func ErrorText(err error) Text {
+	if err == nil {
+		return Text{}
+	}
+	return Deferred(err.Error)
+}
 
 func Format(format func() string, args ...any) Text {
 	return Deferred(func() string { return fmt.Sprintf(format(), args...) })

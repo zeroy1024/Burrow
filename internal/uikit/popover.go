@@ -29,7 +29,8 @@ type PopoverProps struct {
 // milky frosted tint and slight saturation lift. Where window content exists
 // (b.a > 0), output alpha ramps to 1 so sharp unblurred text on translucent
 // cards underneath never ghosts through via SrcOver.
-var frostedPopupShader = shader.MustCompile(`package main
+var (
+	frostedPopupShader = shader.MustCompile(`package main
 
 var Tint vec4
 var Saturation float
@@ -49,10 +50,14 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	return vec4(outRGB*outA, outA)
 }
 `)
+	frostedPopupTint       = frostedPopupShader.Uniform("Tint")
+	frostedPopupSaturation = frostedPopupShader.Uniform("Saturation")
+)
 
 type frostedGlassMaterial struct {
 	radius float32
 	tint   ui.Color
+	values *shader.Values
 }
 
 func (m frostedGlassMaterial) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
@@ -65,13 +70,15 @@ func (m frostedGlassMaterial) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4
 		p.FillRadii(box, radii, tint)
 		return
 	}
+	values := m.values
+	if values == nil {
+		values = frostedPopupShader.NewValues()
+	}
+	values.Color(frostedPopupTint, m.tint).Float(frostedPopupSaturation, 1.4)
 	frostedPopupShader.Draw(p, box, shader.Options{
 		Radius:       radii[0],
 		BackdropBlur: m.radius,
-		Uniforms: map[string]any{
-			"Tint":       m.tint,
-			"Saturation": float32(1.4),
-		},
+		Values:       values,
 	})
 }
 
@@ -85,7 +92,10 @@ func stylePopupGlass(
 ) ui.Element {
 	panel.Radius(radius)
 	if BackdropTranslucent(c) && !c.Preferences().ReduceTransparency {
-		return Shadow(panel.Material(frostedGlassMaterial{radius: blur, tint: Color(glassBg)}), glassShadow)
+		values := ui.Local(panel, "uikit.popover.glass-values", func() *shader.Values {
+			return frostedPopupShader.NewValues()
+		})
+		return Shadow(panel.Material(frostedGlassMaterial{radius: blur, tint: Color(glassBg), values: *values}), glassShadow)
 	}
 	return Shadow(panel.Background(Color(opaqueBg)), opaqueShadow)
 }
@@ -99,7 +109,7 @@ func Popover(c *ui.Context, anchor ui.Element, open *bool, props PopoverProps, b
 		p := t.C.Popover
 		stylePopupGlass(c, panel, p.Radius, p.Bg, p.BgOnGlass, p.Blur, p.Shadow, p.ShadowOnGlass).
 			Column().Padding(p.Padding).Label(props.Label).
-			MaxWidth(width - 2*t.Space.N12).MaxHeight(height - 2*t.Space.N12)
+			MaxWidth(max(0, width-2*t.Space.N12)).MaxHeight(max(0, height-2*t.Space.N12))
 		if props.Width > 0 {
 			panel.Width(props.Width)
 		}
@@ -116,15 +126,11 @@ func Popover(c *ui.Context, anchor ui.Element, open *bool, props PopoverProps, b
 			panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(t.Space.N4, 0, 0, 0)
 		}
 		enter := ui.Motion{}
-		if !MotionReduced(c, props.Motion) {
+		reduced := MotionReduced(c, props.Motion)
+		if !reduced {
 			enter.Scale = t.Opacity.PopoverEnterScale
 		}
-		panel.Transition(ui.ElementTransition{Duration: t.Motion.Duration.Exit, Enter: &enter, Exit: &ui.Motion{}})
+		panel.Transition(ui.ElementTransition{Duration: t.Motion.Duration.Exit, Colors: reduced, Enter: &enter, Exit: &ui.Motion{}})
 		panel.Children(body)
 	})
-}
-
-func StylePopover(panel ui.Element) ui.Element {
-	t := theme.Current()
-	return Shadow(panel.Radius(t.C.Popover.Radius).Background(Color(t.C.Popover.Bg)), t.C.Popover.Shadow)
 }

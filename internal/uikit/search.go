@@ -44,11 +44,11 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 	if props.Icon != nil {
 		leftPadding += t.Size.Icon + p.Gap
 	}
-	if shortcut != "" {
+	clear := props.Variant == SearchFilter && *value != "" && !props.ReadOnly
+	if shortcut != "" && !clear {
 		width, _ := ui.ShapeText(shortcut, ui.Font{Family: strings.Join(t.Font.Family.Ui, ", "), Size: p.KbdSize}, 0).Size()
 		rightPadding += width + p.Gap
 	}
-	clear := props.Variant == SearchFilter && *value != "" && !props.ReadOnly
 	if clear {
 		rightPadding += height
 	}
@@ -83,7 +83,7 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 				ui.Icon(c, props.Icon).Size(t.Size.Icon, t.Size.Icon).Shrink(0).TextColor(Color(p.Text)).PassThrough()
 			}
 			ui.Spacer(c).PassThrough()
-			if shortcut != "" {
+			if shortcut != "" && !clear {
 				Kbd(c, shortcut, KbdProps{Tone: KbdFlat, FontSize: p.KbdSize, Text: &p.KbdText}).Shrink(0)
 			}
 		})

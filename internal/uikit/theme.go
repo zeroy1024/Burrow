@@ -48,7 +48,7 @@ func BackdropTranslucent(c *ui.Context) bool {
 	if state.configured {
 		return state.active
 	}
-	return (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && c.Vibrancy() && !c.Preferences().HighContrast
+	return (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && c.Vibrancy() && !c.Preferences().HighContrast && !c.Preferences().ReduceTransparency
 }
 
 func Shadow(e ui.Element, layers theme.Shadow) ui.Element {

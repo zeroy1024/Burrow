@@ -2186,5 +2186,51 @@
   "updateSystemProxyDetail": "检查和下载更新时使用系统代理设置，关闭后直接连接",
   "updateMirror": "GitHub 镜像地址",
   "updateMirrorDetail": "作为前缀加在 GitHub 下载地址之前，留空则直接访问 GitHub；下载内容仍会校验签名",
-  "messageInvalidUpdateChannel": "更新渠道设置无效"
+  "messageInvalidUpdateChannel": "更新渠道设置无效",
+  "mcpCapabilityUnsupported": "{protocol} 不支持{capability}",
+  "@mcpCapabilityUnsupported": {
+    "placeholders": {
+      "protocol": {
+        "type": "String"
+      },
+      "capability": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpBlockAction": "禁止{action}",
+  "@mcpBlockAction": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      }
+    }
+  },
+  "siderSearchLabel": "搜索{title}",
+  "@siderSearchLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "uikitLabelWithDetail": "{label}，{detail}",
+  "@uikitLabelWithDetail": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "dragGroupHostCount": "{count} 台",
+  "@dragGroupHostCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

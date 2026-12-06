@@ -62,8 +62,10 @@ func ToastViewport(c *ui.Context, modes ...MotionMode) ui.Element {
 	return ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		viewport.Bottom(t.Space.N24).AlignItems(ui.Center).Gap(p.Gap).Padding(0, t.Space.N12)
 		for _, toast := range toasts {
-			content := toast.Data.(ToastProps)
-			toast.Title, toast.Description, toast.Action = content.Title.String(), content.Detail.String(), content.Action.String()
+			content, ok := toast.Data.(ToastProps)
+			if ok {
+				toast.Title, toast.Description, toast.Action = content.Title.String(), content.Detail.String(), content.Action.String()
+			}
 			parts := ui.ToastBase(c, toast)
 			root := Shadow(parts.Root.Row().Width(p.Width).MaxWidth(width-2*t.Space.N12).
 				Padding(p.PaddingY, p.PaddingX).Gap(p.Gap).Radius(p.Radius).

@@ -331,10 +331,11 @@ func SessionTabs(c *ui.Context, items []TabItem, active *int, options ...Session
 		scroll = ui.Local(result.Root, "uikit.tabs.scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	}
 	result.Root.Children(func() {
+		scrollerCtx := c
 		if props.ScrollKey != nil {
-			c = c.Key(props.ScrollKey)
+			scrollerCtx = c.Key(props.ScrollKey)
 		}
-		result.Scroller = SessionTabsScroll(c, scroll)
+		result.Scroller = SessionTabsScroll(scrollerCtx, scroll)
 		result.Scroller.Children(func() {
 			result.Row = SessionTabsRow(c)
 			middle := ui.Local(result.Row, "uikit.tabs.middle", func() tabMiddleInput { return tabMiddleInput{} })

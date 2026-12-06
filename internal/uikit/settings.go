@@ -276,7 +276,7 @@ func AccentSwatch(c *ui.Context, props AccentSwatchProps) ui.Element {
 				}
 			})
 		})
-	} else {
+	} else if len(props.Colors) > 0 {
 		swatch.Background(Color(props.Colors[0]))
 	}
 	ringTarget := float32(0)

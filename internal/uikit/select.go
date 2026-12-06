@@ -118,7 +118,7 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 					bg, fg := ui.Transparent, Color(t.Color.Text.Primary)
 					if item.Highlighted() {
 						hoverBg := t.C.Menu.ItemHover
-						if BackdropTranslucent(c) {
+						if BackdropTranslucent(c) && !c.Preferences().ReduceTransparency {
 							hoverBg = t.C.Menu.ItemHoverOnGlass
 						}
 						bg, fg = Color(hoverBg), Color(t.C.Menu.ItemHoverText)
@@ -161,11 +161,6 @@ func StyleSelect(e ui.Element, label string) ui.Element {
 	p := theme.Current().C.Input
 	return e.Height(p.Height).FillWidth().MinWidth(0).Padding(0, p.PaddingX).Radius(p.Radius).
 		Background(Color(p.Bg)).Border(p.BorderWidth, Color(p.Border)).FontSize(p.FontSize).Label(label)
-}
-
-func StyleSelectPopup(panel ui.Element) ui.Element {
-	t := theme.Current()
-	return Shadow(panel.Padding(t.Space.N4).Radius(t.C.Menu.Radius).Background(Color(t.C.Menu.Bg)), t.C.Menu.Shadow)
 }
 
 func styleSelectPopupSurface(c *ui.Context, panel ui.Element) ui.Element {

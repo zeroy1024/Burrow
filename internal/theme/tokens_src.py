@@ -41,8 +41,8 @@ PALETTE={
    'tooltipDark':C(alpha_scale('gray', 5, .95, 'dark')),
    'scrollbarLight':C(alpha_scale('gray', 12, .32)),
    'scrollbarDark':C(alpha_scale('gray', 12, .35, 'dark')),
-   'popupLight':C(A('255,255,255','.84')),
-   'popupDark':C(alpha_scale('gray', 4, .82, 'dark')),
+   'popupLight':C(A('255,255,255','.91')),
+   'popupDark':C(alpha_scale('gray', 4, .90, 'dark')),
  },
  'space':{str(v):D(v) for v in [0,1,2,3,4,5,6,7,8,9,10,12,14,15,16,18,22,24]},
  'radius':{str(v):D(v) for v in [1,2,3,4,5,6,7,8,9,10,12,20]},
@@ -1106,6 +1106,8 @@ COMP['fileList']['zebraOnGlass']='color.glass.zebra'
 # Within-window frosted glass for menus, dropdowns, and popovers.
 SEM['glass']['popupBlur']=D(24,'弹层与菜单的窗内背景模糊半径')
 SEM['color']['glass']['popupBg']=C(P('material.popupLight'),'毛玻璃菜单与浮层底色')
+SEM['color']['glass']['dangerHover']=C(RLA('red',4),'毛玻璃菜单危险项悬停底色')
+SEM['color']['glass']['dangerText']=C(RL('red',12),'毛玻璃浮层上的危险项文字')
 SEM['shadow']['popupGlass']=SH([
  L(0,0,0,.5,P('white.a85'),True),
  L(0,0,0,.5,P('black.a10')),
@@ -1114,6 +1116,8 @@ SEM['shadow']['popupGlass']=SH([
 ],'毛玻璃菜单与浮层的高光描边和投影')
 DARK.update({
  'color.glass.popupBg':P('material.popupDark'),
+ 'color.glass.dangerHover':RDA('red',3),
+ 'color.glass.dangerText':RD('red',11),
  'shadow.popupGlass':[
   L(0,0,0,.5,P('whiteA.a16'),True),
   L(0,0,0,.5,P('blackA.a40')),
@@ -1126,6 +1130,8 @@ COMP['menu'].update({
  'blur':'glass.popupBlur',
  'shadowOnGlass':'shadow.popupGlass',
  'itemHoverOnGlass':'color.glass.rowHover',
+ 'dangerHoverOnGlass':'color.glass.dangerHover',
+ 'dangerTextOnGlass':'color.glass.dangerText',
 })
 COMP['popover'].update({
  'bgOnGlass':'color.glass.popupBg',
