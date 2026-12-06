@@ -269,13 +269,13 @@ func PaneFooter(c *ui.Context, props FooterProps) ui.Element {
 		if props.Source != "" {
 			sourceFont := font
 			sourceFont.Weight = t.C.StatusBar.HostWeight
-			middleLabel(c, props.Source, sourceFont, Color(t.C.StatusBar.HostColor), 0, false)
+			middleRowLabel(c, props.Source, sourceFont, Color(t.C.StatusBar.HostColor), 0, false)
 		}
 		for index, text := range props.Items {
 			if (index > 0 || props.Source != "") && !props.NoDividers {
 				Divider(c, DividerProps{Vertical: true})
 			}
-			middleLabel(c, text, font, Color(p.Text), 0, false)
+			middleRowLabel(c, text, font, Color(p.Text), 0, false)
 		}
 		if props.Trailing != "" || props.TrailingFn != nil {
 			ui.Spacer(c).PassThrough()

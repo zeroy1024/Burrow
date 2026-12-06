@@ -3,6 +3,7 @@ package uikit
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -215,7 +216,7 @@ func HostLabel(c *ui.Context, name, userHost string, props HostLabelProps) ui.El
 			nameLabel.FillWidth()
 			metaLabel.FillWidth()
 		} else {
-			nameLabel.Shrink(1)
+			nameLabel.Basis(measuredTextWidth(name, nameFont)).Shrink(1)
 			metaLabel.Grow(1)
 		}
 	})
@@ -229,8 +230,19 @@ type MiddleLabelProps struct {
 	Prefix     string
 }
 
+func measuredTextWidth(text string, font ui.Font) float32 {
+	measured, _ := ui.ShapeText(text, font, 0).Size()
+	return float32(math.Ceil(float64(measured)))
+}
+
 func middleLabel(c *ui.Context, text string, font ui.Font, ink ui.Color, lineHeight float32, path bool) ui.Element {
 	return MiddleLabel(c, text, MiddleLabelProps{Font: font, Color: ink, LineHeight: lineHeight, Path: path})
+}
+
+// middleRowLabel sizes its flex basis to the full text so horizontal rows
+// allocate full space when available instead of ratcheting to truncated text.
+func middleRowLabel(c *ui.Context, text string, font ui.Font, ink ui.Color, lineHeight float32, path bool) ui.Element {
+	return middleLabel(c, text, font, ink, lineHeight, path).Basis(measuredTextWidth(text, font)).Shrink(1)
 }
 
 // MiddleLabel measures the available width while retaining the complete label
