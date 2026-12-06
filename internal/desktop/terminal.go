@@ -311,9 +311,11 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 				}
 			})
 			edge := uikit.ScrollFadeProps{
-				Background:      background,
-				Translucent:     translucent && !animatingBounds,
-				TextBandOpacity: surface.C.FadeBar.TextBandOpacity,
+				Background:  background,
+				Translucent: translucent && !animatingBounds,
+			}
+			if session.agent != nil {
+				edge.TextBandOpacity = surface.C.FadeBar.TextBandOpacity
 			}
 			if headed {
 				edge.Height = p.HeaderHeight
