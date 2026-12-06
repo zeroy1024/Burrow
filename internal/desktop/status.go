@@ -85,7 +85,7 @@ func (a *app) serverStatus(c *ui.Context) {
 			} else {
 				uptime = statusMetrics(c, monitor, fresh, reduced)
 			}
-			a.statusFacts(c, &a.statusFactsOpen, facts, systemName, factsMessage, uptime)
+			a.statusFacts(c, facts, systemName, factsMessage, uptime)
 			ui.Box(c).Height(t.Space.N8)
 		})
 	})
@@ -591,7 +591,6 @@ func statusProcess(c *ui.Context, key int, name, value string, share float32, ac
 // connection; uptime is live and only given while sampling.
 func (a *app) statusFacts(
 	c *ui.Context,
-	open *bool,
 	facts *hostinfo.Facts,
 	systemName, message string,
 	uptime *float64,
@@ -601,14 +600,12 @@ func (a *app) statusFacts(
 	if uptime != nil {
 		meta = locales.MessageUp() + monitorUptime(uptime, true)
 	}
-	uikit.Disclosure(c, open, uikit.DisclosureProps{
-		Title: locales.MessageOperatingSystem(), TitleStyle: uikit.TextLabel, TitleTone: uikit.ToneSecondary, Meta: meta,
-		Motion: uikit.MotionOverride(a.reduceMotion(c)),
-	}, func() {
-		hostname, kernel, arch := "—", "—", "—"
-		if facts != nil {
-			hostname, kernel, arch = monitorText(facts.Hostname), monitorText(facts.Kernel), monitorText(facts.Arch)
-		}
+	hostname, kernel, arch := "—", "—", "—"
+	if facts != nil {
+		hostname, kernel, arch = monitorText(facts.Hostname), monitorText(facts.Kernel), monitorText(facts.Arch)
+	}
+	ui.Column(c).FillWidth().Gap(t.Space.N8).Children(func() {
+		statusHeading(c, locales.MessageOperatingSystem(), meta)
 		ui.Column(c).FillWidth().Gap(t.Space.N10).Children(func() {
 			if systemName != "" {
 				uikit.Text(c, systemName, uikit.TextProps{Style: uikit.TextSmall})

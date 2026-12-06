@@ -140,7 +140,6 @@ type app struct {
 	catalogError       error
 	statusScroll       ui.ScrollState
 	statusScrollbar    scrollbarState
-	statusFactsOpen    bool
 	fileSessions       []*fileSession
 	fileTabScroll      ui.ScrollState
 	activeFile         int
@@ -260,7 +259,7 @@ func Run() (runErr error) {
 
 	a := &app{
 		ctx: ctx, cancel: cancel, store: data.db, vault: data.vault, dataDirectory: directory,
-		statusFactsOpen: true, migrationNotice: data.notice,
+		migrationNotice: data.notice,
 	}
 	finish := sync.OnceFunc(func() {
 		a.cancel()

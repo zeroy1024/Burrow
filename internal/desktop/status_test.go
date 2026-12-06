@@ -12,7 +12,7 @@ import (
 
 func TestServerStatusIdentifiesDisconnectedPinnedSession(t *testing.T) {
 	const name = "Build server"
-	a := &app{statusFactsOpen: true}
+	a := &app{}
 	session := &remoteSession{
 		endpoint: host{name: name, session: sessionConfig{SSH: &sshOptions{Platform: string(hostinfo.Windows)}}},
 	}
