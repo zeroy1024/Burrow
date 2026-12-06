@@ -720,14 +720,22 @@ class Driver:
         raise RuntimeError("timeout: " + description)
 
     def click(self, label, role="button"):
-        try:
-            node = self.wait("element " + label, lambda: self.node(label, role))
-        except RuntimeError:
-            safe = [(n.get("role"), n.get("label"), n.get("actions")) for n in self.nodes()
-                    if "关闭" in n.get("label", "") or n.get("label") in ("Docker Password", "输入 SSH 密码", "信任并连接", "取消", "连接")]
-            print("UI selector candidates (labels only): " + repr(safe), file=sys.stderr)
-            raise
-        self.call("act", dict(id=node["id"], action="press"))
+        end = time.monotonic() + 15
+        while True:
+            try:
+                node = self.wait("element " + label, lambda: self.node(label, role), timeout=max(0.1, end - time.monotonic()))
+            except RuntimeError:
+                safe = [(n.get("role"), n.get("label"), n.get("actions")) for n in self.nodes()
+                        if "关闭" in n.get("label", "") or n.get("label") in ("Docker Password", "输入 SSH 密码", "信任并连接", "取消", "连接")]
+                print("UI selector candidates (labels only): " + repr(safe), file=sys.stderr)
+                raise
+            try:
+                self.call("act", dict(id=node["id"], action="press"))
+                return
+            except RuntimeError as error:
+                if str(error) != "act: no_element" or time.monotonic() >= end:
+                    raise
+                time.sleep(0.05)
 
     def input(self, *events):
         self.call("input", dict(events=list(events)))

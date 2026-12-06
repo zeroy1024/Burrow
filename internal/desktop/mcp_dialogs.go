@@ -664,7 +664,7 @@ func (a *app) mcpAuditDrawer(c *ui.Context) {
 						uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary},
 					)
 				})
-				uikit.Inset(c).FillWidth().Gap(t.Space.N8).Children(func() {
+				uikit.Inset(c.Key("audit-task")).FillWidth().Gap(t.Space.N8).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N8).Children(func() {
 						uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeSm, Background: t.Color.Accent.Subtle}, func() {
 							uikit.Icon(c, uikit.IconUpload, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneAccent})
