@@ -79,7 +79,7 @@ for g,k,r in comp_leaves():
     if f'{g}.{k}' in DEPRECATED_COMP: o['$description']='deprecated: '+DEPRECATED_COMP[f'{g}.{k}']
     nest(comp_json,f'{g}.{k}',o)
 accent_presets_json = {
-    name: {**preset, **{variant:accent_appearance(preset,variant) for variant in ('light','dark')}}
+    name: {'scale': preset['scale'], **{variant:accent_appearance(preset,variant) for variant in ('light','dark')}}
     for name, preset in ACCENT_PRESETS.items()
 }
 J={'$description':'SSH/SFTP/FTP 客户端 UI design tokens（不含终端内容配色）。三层：palette → theme.<name>（semantic）→ component。component 只引用 semantic 路径（不带主题前缀），由当前主题解析；semantic 只引用 {palette.*}。',
@@ -236,7 +236,6 @@ for name, preset in ACCENT_PRESETS.items():
     for variant in ('light', 'dark'):
         go.append('\t\t{')
         roles = accent_appearance(preset, variant)
-        roles.update({k:v for k,v in preset.items() if k != 'scale'})
         for role, value in roles.items():
             if isinstance(value, list):
                 shades = ', '.join(go_lit('color', shade, 'sem') for shade in value)

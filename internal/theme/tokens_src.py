@@ -26,7 +26,7 @@ PALETTE={
  'radix':{variant:{scale:{str(step):C(color) for step, color in enumerate(values, 1)}
                    for scale, values in scales.items()} for variant, scales in RADIX.items()},
  'neutral':{'white':C('#ffffff'),'black':C('#000000')},
- 'brand':{'blue':C('#0a84ff')},
+ 'brand':{'blue':C(RADIX['light']['blue'][8])},
  'traffic':{'red':C('#ff5f57'),'yellow':C('#febc2e'),'green':C('#28c840')},
  # Shadows and translucent materials retain component-specific strengths.
  'black':{k:C(A('0,0,0',v)) for k,v in [('a035','.035'),('a04','.04'),('a05','.05'),('a06','.06'),('a07','.07'),('a08','.08'),('a09','.09'),('a10','.10'),('a12','.12'),('a14','.14'),('a15','.15'),('a16','.16'),('a18','.18'),('a20','.20')]},
@@ -37,10 +37,10 @@ PALETTE={
      ('a035',.035),('a06',.06),('a08',.08),('a10',.10),('a13',.13),('a15',.15),('a16',.16),
      ('a18',.18),('a24',.24),('a28',.28),('a35',.35),('a50',.50)]},
  'material':{
-   'tooltipLight':C(alpha_scale('slate', 12, .92)),
-   'tooltipDark':C(alpha_scale('slate', 5, .95, 'dark')),
-   'scrollbarLight':C(alpha_scale('slate', 12, .32)),
-   'scrollbarDark':C(alpha_scale('slate', 12, .35, 'dark')),
+   'tooltipLight':C(alpha_scale('gray', 12, .92)),
+   'tooltipDark':C(alpha_scale('gray', 5, .95, 'dark')),
+   'scrollbarLight':C(alpha_scale('gray', 12, .32)),
+   'scrollbarDark':C(alpha_scale('gray', 12, .35, 'dark')),
  },
  'space':{str(v):D(v) for v in [0,1,2,3,4,5,6,7,8,9,10,12,14,15,16,18,22,24]},
  'radius':{str(v):D(v) for v in [1,2,3,4,5,6,7,8,9,10,12,20]},
@@ -65,111 +65,124 @@ RD=lambda scale,step:P(f'radix.dark.{scale}.{step}')
 RLA=lambda scale,step:P(f'radix.lightAlpha.{scale}.{step}')
 RDA=lambda scale,step:P(f'radix.darkAlpha.{scale}.{step}')
 
-# Solid fills share one contrast-checked foreground across both appearances.
-def accent_preset(scale, solid, hover, pressed, on_solid=P('neutral.white')):
-    return {'scale':scale, 'solid':solid, 'hover':hover, 'pressed':pressed, 'onSolid':on_solid}
+# Solid fills use Radix step 9/10 per appearance; high-contrast preferences deepen them when enabled.
+def accent_preset(scale, on_solid=P('neutral.white'), light_pressed=None, dark_pressed=None):
+    return {
+        'scale': scale,
+        'onSolid': on_solid,
+        'lightPressed': light_pressed or RL(scale, 11),
+        'darkPressed': dark_pressed or RL(scale, 11),
+    }
 
 
 ACCENT_PRESETS={
- 'radix:blue':accent_preset('blue',RL('blue',11),RD('blue',8),RD('blue',7)),
- 'radix:purple':accent_preset('violet',RL('violet',9),RL('violet',10),RD('violet',7)),
- 'radix:pink':accent_preset('pink',RL('pink',11),RD('pink',8),RD('pink',7)),
- 'radix:red':accent_preset('red',RL('red',11),RD('red',8),RD('red',7)),
- 'radix:orange':accent_preset('orange',RL('orange',11),RD('orange',8),RD('orange',7)),
- 'radix:yellow':accent_preset('yellow',RL('yellow',9),RL('yellow',10),RL('yellow',8),RL('slate',12)),
- 'radix:green':accent_preset('green',RL('green',11),RD('green',8),RD('green',7)),
- 'radix:graphite':accent_preset('gray',RD('gray',9),RL('gray',11),RD('gray',8)),
+ 'radix:blue':accent_preset('blue'),
+ 'radix:purple':accent_preset('violet'),
+ 'radix:pink':accent_preset('pink'),
+ 'radix:red':accent_preset('red'),
+ 'radix:orange':accent_preset('orange'),
+ 'radix:yellow':accent_preset('yellow', on_solid=RL('gray',12), light_pressed=RL('yellow',8), dark_pressed=RL('yellow',8)),
+ 'radix:green':accent_preset('green'),
+ 'radix:graphite':accent_preset('gray', dark_pressed=RD('gray',8)),
 }
 
 
 def accent_appearance(preset, variant):
+    scale = preset['scale']
     def shade(step):
-        return P(f"radix.{variant}.{preset['scale']}.{step}")
+        return P(f"radix.{variant}.{scale}.{step}")
+    subtle_step = 4 if (variant == 'dark' and scale == 'gray') else 3
+    selected_step = 5 if (variant == 'dark' and scale == 'gray') else 4
+    pressed = preset['lightPressed'] if variant == 'light' else preset['darkPressed']
     return {
         'base':shade(9),
-        'subtle':shade(4 if variant == 'dark' else 3),
-        'selected':shade(5),
+        'solid':shade(9),
+        'hover':shade(10),
+        'pressed':pressed,
+        'onSolid':preset['onSolid'],
+        'subtle':shade(subtle_step),
+        'selected':shade(selected_step),
         'indicatorCandidates':[shade(step) for step in range(9, 13)],
-        'textCandidates':([shade(11), RD(preset['scale'],8), RD(preset['scale'],7), shade(12)]
-                          if variant == 'light' else [shade(11), shade(12)]),
+        'textCandidates':[shade(11), shade(12)],
     }
 
 
 BLUE_ACCENT=ACCENT_PRESETS['radix:blue']
 BLUE_LIGHT=accent_appearance(BLUE_ACCENT,'light')
 BLUE_DARK=accent_appearance(BLUE_ACCENT,'dark')
-RED_ACCENT=ACCENT_PRESETS['radix:red']
+RED_LIGHT=accent_appearance(ACCENT_PRESETS['radix:red'],'light')
+RED_DARK=accent_appearance(ACCENT_PRESETS['radix:red'],'dark')
 
 # ------------------------------------------------------------------ 2. SEMANTIC (light)
 SEM={
  'color':{
-  'bg':{'window':C(RL('slate',4),'窗口底色（标题栏、rail、卡片间缝隙）')},
+  'bg':{'window':C(RL('gray',4),'窗口底色（标题栏、rail、卡片间缝隙）')},
   'surface':{
     'card':C(P('neutral.white'),'内容卡片 / sider / FTP 面板'),
-    'terminal':C(RL('slate',1),'终端卡片容器底色（仅容器，不含终端文字配色）'),
+    'terminal':C(RL('gray',1),'终端卡片容器底色（仅容器，不含终端文字配色）'),
     'raised':C(P('neutral.white'),'浮起层：菜单、拖动卡片及预览'),
-    'sunken':C(RL('slate',3),'搜索框和内嵌面板底色'),
-    'input':C(RL('slate',2),'表单输入与选择控件底色'),
-    'field':C(RL('slate',3),'面包屑路径框'),
-    'zebra':C(RL('slate',2),'列表斑马纹'),
-    'settingsGroup':C(RL('slate',2),'设置分组底色'),
-    'control':C(RL('slate',3),'中性控件底：图标按钮、中性徽章、队列图标'),
-    'controlStrong':C(RL('slate',4),'sider 行内「更多」按钮'),
-    'segmentTrack':C(RL('slate',3),'分段控件轨道'),
+    'sunken':C(RL('gray',3),'搜索框和内嵌面板底色'),
+    'input':C(P('neutral.white'),'表单输入与选择控件底色'),
+    'field':C(RL('gray',2),'面包屑路径框'),
+    'zebra':C(RL('gray',2),'列表斑马纹'),
+    'settingsGroup':C(RL('gray',2),'设置分组底色'),
+    'control':C(RL('gray',3),'中性控件底：图标按钮、中性徽章、队列图标'),
+    'controlStrong':C(RL('gray',4),'sider 行内「更多」按钮'),
+    'segmentTrack':C(RL('gray',3),'分段控件轨道'),
     'segmentSelected':C(P('neutral.white'),'分段控件选中底色'),
-    'keycap':C(RL('slate',1),'键帽 kbd 底'),
+    'keycap':C(P('neutral.white'),'键帽 kbd 底'),
   },
   'state':{
-    'hover':C(RL('slate',4),'行悬停'),
-    'selected':C(RL('slate',5),'sider 选中行'),
-    'rowHover':C(RL('slate',4),'列表行悬停'),
-    'rowSelected':C(RL('slate',5),'非焦点窗格的选中行'),
-    'pressed':C(RL('slate',5),'按下（设计稿未画）',True),
-    'onWindow':C(RL('slate',5),'窗口底色上的激活按钮（标题栏开关）'),
-    'railSelected':C(RLA('gray',6),'主导航选中底色'),
+    'hover':C(RL('gray',2),'行悬停'),
+    'selected':C(RL('gray',3),'sider 选中行'),
+    'rowHover':C(RL('gray',3),'列表行悬停'),
+    'rowSelected':C(RL('gray',4),'非焦点窗格的选中行'),
+    'pressed':C(RL('gray',4),'按下（设计稿未画）',True),
+    'onWindow':C(RL('gray',6),'窗口底色上的激活按钮（标题栏开关）'),
+    'railSelected':C(RLA('gray',5),'主导航选中底色'),
     'selectedAccent':C(BLUE_LIGHT['selected'],'当前窗格的选中行及目录焦点'),
   },
   'border':{
-    'card':C(RLA('slate',4),'卡片 0.5px 外描边'),
-    'terminal':C(RLA('slate',6),'终端/窗格卡片 0.5px 内描边'),
-    'subtle':C(RL('slate',4),'卡片内分隔线（sider footer、状态栏、进度轨道）'),
-    'divider':C(RL('slate',3),'头部底线、表头底线'),
-    'tab':C(RL('slate',6),'旧版 tab 线 / FTP 面板描边'),
-    'control':C(RL('slate',7),'按钮描边、状态栏竖分隔'),
-    'field':C(RL('slate',7),'输入框和下拉框描边'),
-    'fieldHover':C(RL('slate',8),'输入框和下拉框悬停描边'),
-    'settingsRow':C(RL('slate',4),'设置分组内分隔线'),
-    'check':C(RL('slate',10),'未选中选框描边'),
-    'keycap':C(RL('slate',7),'kbd 描边'),
-    'separatorWindow':C(RL('slate',7),'标题栏按钮组分隔线'),
-    'onGlass':C(RLA('slate',5),'玻璃栏内竖分隔'),
-    'raised':C(RLA('slate',6),'浮起层 0.5px 描边'),
-    'hairlineStrong':C(RLA('slate',7),'拖动卡片描边'),
+    'card':C(RLA('gray',3),'卡片 0.5px 外描边'),
+    'terminal':C(RLA('gray',4),'终端/窗格卡片 0.5px 内描边'),
+    'subtle':C(RL('gray',3),'卡片内分隔线（sider footer、状态栏、进度轨道）'),
+    'divider':C(RL('gray',3),'头部底线、表头底线'),
+    'tab':C(RL('gray',4),'旧版 tab 线 / FTP 面板描边'),
+    'control':C(RL('gray',5),'按钮描边、状态栏竖分隔'),
+    'field':C(RL('gray',6),'输入框和下拉框描边'),
+    'fieldHover':C(RL('gray',7),'输入框和下拉框悬停描边'),
+    'settingsRow':C(RL('gray',3),'设置分组内分隔线'),
+    'check':C(RL('gray',9),'未选中选框描边'),
+    'keycap':C(RL('gray',5),'kbd 描边'),
+    'separatorWindow':C(RL('gray',7),'标题栏按钮组分隔线'),
+    'onGlass':C(RLA('gray',4),'玻璃栏内竖分隔'),
+    'raised':C(RLA('gray',4),'浮起层 0.5px 描边'),
+    'hairlineStrong':C(RLA('gray',5),'拖动卡片描边'),
   },
   'text':{
-    'primary':C(RL('slate',12)),
-    'secondary':C(RL('slate',11),'次要文字、主机副标题、状态栏'),
-    'tertiary':C(RL('slate',11),'关闭 ×、kbd、caption'),
-    'quaternary':C(RL('slate',11),'分组计数'),
-    'muted':C(RL('slate',11),'未选中 tab、rail 图标、按钮图标'),
-    'strong':C(RL('slate',12),'次级按钮文字'),
-    'action':C(RL('slate',12),'标题栏动作按钮'),
-    'neutralBadge':C(RL('slate',11),'中性徽章文字'),
-    'disabled':C(RL('slate',9),'非焦点窗格主机'),
-    'placeholder':C(RL('slate',8),'面包屑分隔符'),
-    'onAccent':C(BLUE_ACCENT['onSolid']),
+    'primary':C(RL('gray',12)),
+    'secondary':C(RL('gray',11),'次要文字、主机副标题、状态栏'),
+    'tertiary':C(RL('gray',11),'关闭 ×、kbd、caption'),
+    'quaternary':C(RL('gray',10),'分组计数'),
+    'muted':C(RL('gray',11),'未选中 tab、rail 图标、按钮图标'),
+    'strong':C(RL('gray',12),'次级按钮文字'),
+    'action':C(RL('gray',12),'标题栏动作按钮'),
+    'neutralBadge':C(RL('gray',11),'中性徽章文字'),
+    'disabled':C(RL('gray',8),'非焦点窗格主机'),
+    'placeholder':C(RL('gray',9),'面包屑分隔符'),
+    'onAccent':C(BLUE_LIGHT['onSolid']),
     'accent':C(RL('blue',11),'蓝色文字（徽章、提示、高亮分组）'),
-    'accentStrong':C(RD('blue',8),'高亮强调文字'),
-    'selectedAccent':C(RD('blue',7),'当前窗格的选中行文字'),
+    'accentStrong':C(RL('blue',11),'高亮强调文字'),
+    'selectedAccent':C(RL('blue',11),'当前窗格的选中行文字'),
   },
-  'icon':{'default':C(RL('slate',11)),'subtle':C(RL('slate',10)),'faint':C(RL('slate',9)),'folder':C(RL('blue',9)),'folderFill':C(RL('blue',4))},
-  'focus':{'ring':C(RL('blue',11),'键盘和窗格焦点描边')},
+  'icon':{'default':C(RL('gray',11)),'subtle':C(RL('gray',10)),'faint':C(RL('gray',9)),'folder':C(RL('blue',9)),'folderFill':C(RL('blue',4))},
+  'focus':{'ring':C(RL('blue',10),'键盘和窗格焦点描边')},
   'accent':{
     'default':C(BLUE_LIGHT['base'],'Radix Blue 第 9 阶，强调色原色'),
-    'solid':C(BLUE_ACCENT['solid'],'控件实心强调底色'),
-    'hover':C(BLUE_ACCENT['hover']),
-    'pressed':C(BLUE_ACCENT['pressed']),
-    'indicator':C(RL('blue',11),'强调色图标及控件标记'),
+    'solid':C(BLUE_LIGHT['solid'],'控件实心强调底色'),
+    'hover':C(BLUE_LIGHT['hover']),
+    'pressed':C(BLUE_LIGHT['pressed']),
+    'indicator':C(RL('blue',9),'强调色图标及控件标记'),
     'onIndicator':C(P('neutral.white')),
     'subtle':C(BLUE_LIGHT['subtle'],'浅蓝底（上传、运行中、提示）'),
     'tint035':C(P('blueOverlay.a035'),'落位区底'),
@@ -184,10 +197,10 @@ SEM={
     'tint35':C(P('blueOverlay.a35'),'标注描边'),
     'tint50':C(P('blueOverlay.a50'),'自动滚动区边线'),
   },
-  'success':{'default':C(RL('green',9),'在线点、完成进度'),'text':C(RD('green',8)),'subtle':C(RL('green',3)),'halo':C(RLA('green',4),'在线点 3px 光圈'),'onGlass':C(RLA('green',4))},
-  'warning':{'default':C(RL('amber',11),'连接中'),'text':C(RD('amber',8),'连接中文字 / 响铃'),'textStrong':C(RD('amber',8)),'subtle':C(RL('amber',3)),'tint14':C(RLA('amber',3),'响铃徽章底'),'halo':C(RLA('amber',3))},
-  'status':{'offline':C(RL('slate',9),'离线点'),'paused':C(RL('slate',9),'暂停进度')},
-  'fill':{'quiet':C(RLA('slate',3),'⌘N 芯片、玻璃上徽章'),'quieter':C(RLA('slate',2),'玻璃上的面包屑'),'placeholder':C(RLA('slate',2),'拖动占位'),'placeholderEdge':C(RLA('slate',3)),'strong':C(RL('slate',12),'中性进度条填充')},
+  'success':{'default':C(RL('green',9),'在线点、完成进度'),'text':C(RL('green',11)),'subtle':C(RL('green',3)),'halo':C(RLA('green',4),'在线点 3px 光圈'),'onGlass':C(RLA('green',4))},
+  'warning':{'default':C(RL('amber',9),'连接中'),'text':C(RL('amber',11),'连接中文字 / 响铃'),'textStrong':C(RL('amber',11)),'subtle':C(RL('amber',3)),'tint14':C(RLA('amber',3),'响铃徽章底'),'halo':C(RLA('amber',3))},
+  'status':{'offline':C(RL('gray',8),'离线点'),'paused':C(RL('gray',8),'暂停进度')},
+  'fill':{'quiet':C(RLA('gray',3),'⌘N 芯片、玻璃上徽章'),'quieter':C(RLA('gray',2),'玻璃上的面包屑'),'placeholder':C(RLA('gray',2),'拖动占位'),'placeholderEdge':C(RLA('gray',3)),'strong':C(RL('gray',12),'中性进度条填充')},
   'traffic':{'close':C(P('traffic.red')),'minimize':C(P('traffic.yellow')),'zoom':C(P('traffic.green')),'edge':C(P('black.a15'))},
   'tooltip':{'bg':C(P('material.tooltipLight')),'text':C(P('neutral.white')),'kbd':C(P('white.a70'))},
   'glass':{'titleTab':C(P('white.a85'),'标题栏选中 tab'),'float':C(P('white.a70'),'悬浮胶囊（回到底部）'),'bar':C(P('white.a42'),'v4 玻璃栏（无渐隐时）'),'highlight':C(P('white.a90'),'玻璃顶部内高光')},
@@ -227,7 +240,7 @@ SEM={
    'floatButton':SH([L(0,2,8,0,P('black.a10')),L(0,0,0,.5,P('black.a08'))],'FTP 中缝传输按钮'),
    'lift':SH([L(0,0,0,.5,P('black.a10')),L(0,10,28,0,P('black.a16')),L(0,2,6,0,P('black.a08'))],'拖动中卡片'),
    'liftStack':SH([L(0,0,0,.5,P('black.a08')),L(0,4,10,0,P('black.a06'))],'多选叠卡'),
-   'focusRing':SH([L(0,0,0,1.5,RL('blue',11))],'焦点窗格：仅 1.5px 蓝色描边'),
+   'focusRing':SH([L(0,0,0,1.5,RL('blue',10))],'焦点窗格：仅 1.5px 蓝色描边'),
    'hoverRing':SH([L(0,0,0,1,P('black.a14'))],'非焦点窗格悬停'),
    'flash':SH([L(0,0,0,1,P('blueOverlay.a18'),True)],'落位闪光内描边'),
    'placeholder':SH([L(0,0,0,1,P('black.a05'),True)]),
@@ -249,7 +262,7 @@ SEM={
    'windowTint':N(P('ratio.0_18'),'macOS 原生窗口材质上的统一底色着色强度',True),
    'titlebarTint':N(P('ratio.0_92'),'其他平台原生标题栏材质上的窗口底色着色强度',True),
    'agentRingUnfocused':N(P('ratio.0_55')),'agentRingHover':N(P('ratio.0_78')),
-   'inactivePaneTint':N(.16,'非活动终端卡面的最大着色强度'),
+   'inactivePaneTint':N(.04,'非活动终端卡面的最大着色强度'),
    'dragSource':N(P('ratio.0_4'),'拖走后源行（折叠时）'),'liftStackBack':N(P('ratio.0_8')),
  },
  'motion':{
@@ -264,34 +277,36 @@ SEM={
 
 # ------------------------------------------------------------------ 2b. DARK overrides
 DARK={
- 'color.bg.window':RD('slate',2),
- 'color.surface.card':RD('slate',3),'color.surface.terminal':RD('slate',3),'color.surface.raised':RD('slate',5),
- 'color.surface.sunken':RD('slate',4),'color.surface.input':RD('slate',3),'color.surface.field':RD('slate',4),'color.surface.zebra':RD('slate',4),
- 'color.surface.control':RD('slate',5),'color.surface.controlStrong':RD('slate',6),'color.surface.keycap':RD('slate',4),
- 'color.surface.settingsGroup':RD('slate',5),'color.surface.segmentTrack':RD('slate',4),'color.surface.segmentSelected':RD('slate',7),
- 'color.state.hover':RD('slate',5),'color.state.selected':RD('slate',6),'color.state.pressed':RD('slate',6),'color.state.onWindow':RD('slate',5),
- 'color.state.railSelected':RDA('gray',6),
- 'color.state.rowHover':RD('slate',5),'color.state.rowSelected':RD('slate',6),'color.state.selectedAccent':BLUE_DARK['selected'],
- 'color.border.card':RDA('slate',6),'color.border.terminal':RDA('slate',6),'color.border.subtle':RD('slate',6),'color.border.divider':RD('slate',5),
- 'color.border.tab':RD('slate',6),'color.border.control':RD('slate',7),'color.border.keycap':RD('slate',7),'color.border.separatorWindow':RD('slate',7),
- 'color.border.field':RD('slate',7),'color.border.fieldHover':RD('slate',8),'color.border.settingsRow':RD('slate',6),'color.border.check':RD('slate',9),
- 'color.border.onGlass':RDA('slate',5),'color.border.raised':RDA('slate',6),'color.border.hairlineStrong':RDA('slate',7),
- 'color.text.primary':RD('slate',12),'color.text.secondary':RD('slate',11),'color.text.tertiary':RD('slate',11),'color.text.quaternary':RD('slate',11),
- 'color.text.muted':RD('slate',11),'color.text.strong':RD('slate',12),'color.text.action':RD('slate',12),'color.text.neutralBadge':RD('slate',11),
- 'color.text.disabled':RD('slate',8),'color.text.placeholder':RD('slate',8),'color.text.accent':BLUE_DARK['textCandidates'][0],
+ 'color.bg.window':RD('gray',1),
+ 'color.surface.card':RD('gray',3),'color.surface.terminal':RD('gray',2),'color.surface.raised':RD('gray',4),
+ 'color.surface.sunken':RD('gray',2),'color.surface.input':RD('gray',2),'color.surface.field':RD('gray',4),'color.surface.zebra':RD('gray',4),
+ 'color.surface.control':RD('gray',4),'color.surface.controlStrong':RD('gray',5),'color.surface.keycap':RD('gray',4),
+ 'color.surface.settingsGroup':RD('gray',4),'color.surface.segmentTrack':RD('gray',2),'color.surface.segmentSelected':RD('gray',6),
+ 'color.state.hover':RD('gray',4),'color.state.selected':RD('gray',5),'color.state.pressed':RD('gray',6),'color.state.onWindow':RD('gray',4),
+ 'color.state.railSelected':RDA('gray',5),
+ 'color.state.rowHover':RD('gray',4),'color.state.rowSelected':RD('gray',5),'color.state.selectedAccent':BLUE_DARK['selected'],
+ 'color.border.card':RDA('gray',3),'color.border.terminal':RDA('gray',4),'color.border.subtle':RD('gray',5),'color.border.divider':RD('gray',4),
+ 'color.border.tab':RD('gray',5),'color.border.control':RD('gray',6),'color.border.keycap':RD('gray',6),'color.border.separatorWindow':RD('gray',6),
+ 'color.border.field':RD('gray',6),'color.border.fieldHover':RD('gray',7),'color.border.settingsRow':RD('gray',5),'color.border.check':RD('gray',8),
+ 'color.border.onGlass':RDA('gray',4),'color.border.raised':RDA('gray',4),'color.border.hairlineStrong':RDA('gray',5),
+ 'color.text.primary':RD('gray',12),'color.text.secondary':RD('gray',11),'color.text.tertiary':RD('gray',11),'color.text.quaternary':RD('gray',10),
+ 'color.text.muted':RD('gray',11),'color.text.strong':RD('gray',12),'color.text.action':RD('gray',12),'color.text.neutralBadge':RD('gray',11),
+ 'color.text.disabled':RD('gray',8),'color.text.placeholder':RD('gray',9),'color.text.accent':BLUE_DARK['textCandidates'][0],
  'color.text.accentStrong':RD('blue',11),'color.text.selectedAccent':RD('blue',11),
- 'color.icon.default':RD('slate',11),'color.icon.subtle':RD('slate',11),'color.icon.faint':RD('slate',9),
+ 'color.icon.default':RD('gray',11),'color.icon.subtle':RD('gray',10),'color.icon.faint':RD('gray',9),
  'color.icon.folder':RD('blue',11),'color.icon.folderFill':RD('blue',4),
- 'color.focus.ring':RD('blue',11),
- 'color.accent.default':BLUE_DARK['base'],'color.accent.indicator':RD('blue',11),
- 'color.accent.onIndicator':RD('slate',1),'color.accent.subtle':BLUE_DARK['subtle'],
+ 'color.focus.ring':RD('blue',9),
+ 'color.accent.default':BLUE_DARK['base'],'color.accent.solid':BLUE_DARK['solid'],
+ 'color.accent.hover':BLUE_DARK['hover'],'color.accent.pressed':BLUE_DARK['pressed'],
+ 'color.accent.indicator':RD('blue',9),'color.accent.onIndicator':P('neutral.white'),
+ 'color.accent.subtle':BLUE_DARK['subtle'],
  'color.accent.tint16':P('blueOverlay.a24'),'color.accent.tint10':P('blueOverlay.a18'),
  'color.success.default':RD('green',9),'color.success.text':RD('green',11),'color.success.subtle':RD('green',3),
  'color.success.halo':RDA('green',4),'color.success.onGlass':RDA('green',4),
  'color.warning.default':RD('amber',9),'color.warning.text':RD('amber',11),'color.warning.textStrong':RD('amber',11),'color.warning.subtle':RD('amber',3),
  'color.warning.tint14':RDA('amber',4),'color.warning.halo':RDA('amber',4),
- 'color.status.offline':RD('slate',9),'color.status.paused':RD('slate',9),
- 'color.fill.quiet':RDA('slate',3),'color.fill.quieter':RDA('slate',2),'color.fill.placeholder':RDA('slate',2),'color.fill.placeholderEdge':RDA('slate',3),'color.fill.strong':RD('slate',12),
+ 'color.status.offline':RD('gray',8),'color.status.paused':RD('gray',8),
+ 'color.fill.quiet':RDA('gray',3),'color.fill.quieter':RDA('gray',2),'color.fill.placeholder':RDA('gray',2),'color.fill.placeholderEdge':RDA('gray',3),'color.fill.strong':RD('gray',12),
  'color.traffic.edge':P('blackA.a25'),
  'color.tooltip.bg':P('material.tooltipDark'),
  'color.glass.titleTab':P('whiteA.a12'),'color.glass.float':P('whiteA.a10'),'color.glass.bar':P('whiteA.a08'),'color.glass.highlight':P('whiteA.a10'),
@@ -299,13 +314,13 @@ DARK={
  'shadow.card':[L(0,0,0,.5,P('whiteA.a08'))],'shadow.paneOutline':[L(0,0,0,.5,P('whiteA.a10'),True)],
  'shadow.titleTab':[L(0,0,0,.5,P('whiteA.a10')),L(0,1,2,0,P('blackA.a30'))],
  'shadow.lift':[L(0,0,0,.5,P('whiteA.a14')),L(0,10,28,0,P('blackA.a45')),L(0,2,6,0,P('blackA.a25'))],
- 'shadow.focusRing':[L(0,0,0,1.5,RD('blue',11))],
+ 'shadow.focusRing':[L(0,0,0,1.5,RD('blue',9))],
  'shadow.hoverRing':[L(0,0,0,1,P('whiteA.a20'))],
  'shadow.ghost':[L(0,8,24,0,P('blackA.a45')),L(0,0,0,.5,P('whiteA.a12'))],
  'shadow.tooltip':[L(0,4,12,0,P('blackA.a40'))],'shadow.float':[L(0,0,0,.5,P('whiteA.a14')),L(0,4,12,0,P('blackA.a30'))],
  'shadow.osSelected':[L(0,0,0,.5,P('whiteA.a12'))],'shadow.placeholder':[L(0,0,0,1,P('whiteA.a08'),True)],
  'shadow.glassHighlight':[L(0,.5,0,0,P('whiteA.a10'),True)],
- 'opacity.osTint':P('ratio.0_18'),'opacity.inactivePaneTint':.20,
+ 'opacity.osTint':P('ratio.0_18'),'opacity.inactivePaneTint':.14,
 }
 
 # ------------------------------------------------------------------ 3. COMPONENT (refs to semantic only)
@@ -425,8 +440,8 @@ SEM['size'].update({
  'statsNetChartHeight':D(20,'网络上下行迷你趋势'), 'statsValueLarge':D(28,'CPU 主数字'),
  'statsSkeletonLine':D(10,'进程 Top 骨架条'),
 })
-SEM['color']['fill']['shimmer']=C(RL('slate',2),'骨架占位流光高光')
-DARK['color.fill.shimmer']=RD('slate',4)
+SEM['color']['fill']['shimmer']=C(RL('gray',2),'骨架占位流光高光')
+DARK['color.fill.shimmer']=RD('gray',4)
 SEM['motion']['duration']['shimmer']=MS(1400,'骨架占位流光一周')
 SEM['motion']['duration']['liveBeat']=MS(900,'实时状态点每次采样的跳动')
 SEM['motion']['duration']['agentRing']=MS(6000,'AI 会话描边渐变旋转一周')
@@ -446,17 +461,17 @@ SEM['motion']['duration'].update({
 SEM['motion']['spring']['zoom']=SP({'duration':240,'bounce':0})
 SEM['motion']['easing']['pane']=BZ([.2,.8,.2,1])
 SEM['color']['state']['tabHover']=C(P('white.a42'))
-SEM['color']['state']['railHover']=C(RLA('slate',3))
-SEM['color']['state']['railPressed']=C(RLA('slate',5))
+SEM['color']['state']['railHover']=C(RLA('gray',3))
+SEM['color']['state']['railPressed']=C(RLA('gray',5))
 SEM['color']['status']['scrollbar']=C(P('material.scrollbarLight'))
-SEM['color']['status']['dividerHandle']=C(RL('slate',8))
+SEM['color']['status']['dividerHandle']=C(RL('gray',8))
 SEM['color']['status']['danger']=C(RL('red',11))
 DARK.update({
  'color.state.tabHover':P('whiteA.a10'),
- 'color.state.railHover':RDA('slate',3),
- 'color.state.railPressed':RDA('slate',5),
+ 'color.state.railHover':RDA('gray',3),
+ 'color.state.railPressed':RDA('gray',5),
  'color.status.scrollbar':P('material.scrollbarDark'),
- 'color.status.dividerHandle':RD('slate',9),
+ 'color.status.dividerHandle':RD('gray',8),
  'color.status.danger':RD('red',11),
 })
 COMP['desktop']={
@@ -517,8 +532,8 @@ COMP['activityBadge']['bellIconSize']='size.bellIcon'
 # The main catalog keeps a fixed drag-slot height. Render and destination math
 # share these component metrics; other list padding follows the theme's sider.
 SEM['size']['catalogRowHeight']=D(40)
-SEM['color']['surface']['liftStack']=C(RL('slate',2))
-DARK['color.surface.liftStack']=RD('slate',5)
+SEM['color']['surface']['liftStack']=C(RL('gray',2))
+DARK['color.surface.liftStack']=RD('gray',5)
 COMP['catalog']={
  'rowHeight':'size.catalogRowHeight',
  'listPaddingX':'space.8','listPaddingY':'space.2',
@@ -549,15 +564,15 @@ SEM['color']['danger']={
  'text':C(RL('red',11),'失败文字',True),
  'onTitleTab':C(RL('red',11),'标题栏选中标签的错误文字'),
  'subtle':C(RL('red',3),'失败图标底、失败徽章底',True),
- **{role:C(RED_ACCENT[role]) for role in ('solid','hover','pressed','onSolid')},
+ **{role:C(RED_LIGHT[role]) for role in ('solid','hover','pressed','onSolid')},
 }
 SEM['color']['protocol']={
  'sftpBg':C(RL('blue',3),'SFTP 图标块底'),
  'sftpGlyph':C(RL('blue',11),'SFTP 字形'),
- 'ftpBg':C(RL('slate',3),'FTP 图标块底'),
- 'ftpGlyph':C(RL('slate',11),'FTP 字形'),
+ 'ftpBg':C(RL('gray',3),'FTP 图标块底'),
+ 'ftpGlyph':C(RL('gray',11),'FTP 字形'),
 }
-SEM['color']['fill']['quietHover']=C(P('black.a08'),'传输胶囊悬停')
+SEM['color']['fill']['quietHover']=C(RLA('gray',4),'传输胶囊悬停')
 SEM['radius']['popover']=D(P('radius.12'))
 SEM['opacity']['revealFrom']=N(P('ratio.0_6'),'本地面板展开起始透明度')
 SEM['opacity']['capsuleEnterScale']=N(P('ratio.0_9'))
@@ -594,10 +609,13 @@ DARK.update({
  'color.danger.text':RD('red',11),
  'color.danger.onTitleTab':RD('red',12),
  'color.danger.subtle':RD('red',3),
+ 'color.danger.solid':RED_DARK['solid'],
+ 'color.danger.hover':RED_DARK['hover'],
+ 'color.danger.pressed':RED_DARK['pressed'],
  'color.protocol.sftpBg':RD('blue',3),'color.protocol.sftpGlyph':RD('blue',11),
- 'color.protocol.ftpBg':RD('slate',3),
- 'color.protocol.ftpGlyph':RD('slate',11),
- 'color.fill.quietHover':P('whiteA.a12'),
+ 'color.protocol.ftpBg':RD('gray',4),
+ 'color.protocol.ftpGlyph':RD('gray',11),
+ 'color.fill.quietHover':RDA('gray',4),
  'shadow.popover':P('shadow.popoverDark'),
 })
 COMP['protocolIcon']={
@@ -723,8 +741,8 @@ PALETTE['easing']['inOut']=BZ([.42,0,.58,1])
 PALETTE['spring']['content']=SP({'duration':350,'bounce':0})
 SEM['space']['20']=D(P('space.20'))
 SEM['color']['overlay']={'backdrop':C(P('blackA.a40'),'弹窗遮罩')}
-SEM['color']['border']['controlHover']=C(RL('slate',8),'次要控件悬停描边')
-DARK['color.border.controlHover']=RD('slate',8)
+SEM['color']['border']['controlHover']=C(RL('gray',7),'次要控件悬停描边')
+DARK['color.border.controlHover']=RD('gray',7)
 SEM['shadow']['dialog']=SH([L(0,10,30,0,P('blackA.a30'))],'弹窗阴影')
 DARK['shadow.dialog']=[L(0,10,30,0,P('blackA.a50'))]
 SEM['motion']['easing']['search']=BZ(P('easing.inOut'))
@@ -755,8 +773,8 @@ SEM['size']['previewLineHeight']=D(P('size.6'))
 SEM['size']['previewLineLong']=N(P('ratio.0_78'))
 SEM['size']['previewLineMedium']=N(P('ratio.0_6'))
 SEM['size']['previewLineShort']=N(P('ratio.0_45'))
-SEM['color']['fill']['skeleton']=C(RL('slate',4))
-DARK['color.fill.skeleton']=RD('slate',8)
+SEM['color']['fill']['skeleton']=C(RL('gray',4))
+DARK['color.fill.skeleton']=RD('gray',7)
 SEM['glass']['paneRevealBlur']=D(P('blur.8'))
 SEM['motion']['duration']['paneReveal']=MS(P('duration.220'))
 COMP['dragGhost'].update({
@@ -778,15 +796,15 @@ SEM['color']['scrim']=C(P('black.a18'),'会话弹窗遮罩，覆盖标题栏')
 DARK.update({'color.danger.tint14':RDA('red',4),'color.scrim':P('blackA.a45'),'color.accent.tint16':P('blueOverlay.a24')})
 SEM['shadow'].update({
  'modal':SH([L(0,0,0,.5,P('black.a12')),L(0,24,64,0,A('0,0,0','.22')),L(0,4,16,0,P('black.a08'))],'会话弹窗'),
- 'inputFocus':SH([L(0,0,0,1,RL('blue',11),True),L(0,0,0,2,P('blueOverlay.a08'))],'输入框焦点：内环与外光晕'),
- 'inputError':SH([L(0,0,0,1.5,RL('red',11),True),L(0,0,0,3,RLA('red',4))],'输入框错误：优先于焦点'),
+ 'inputFocus':SH([L(0,0,0,1,RL('blue',10),True),L(0,0,0,2,P('blueOverlay.a10'))],'输入框焦点：内环与外光晕'),
+ 'inputError':SH([L(0,0,0,1.5,RL('red',9),True),L(0,0,0,3,RLA('red',4))],'输入框错误：优先于焦点'),
  'switchKnob':SH([L(0,1,2,0,A('0,0,0','.2'))],'开关滑块'),
  'themeSelected':SH([L(0,0,0,3,P('blueOverlay.a16'))],'外观主题卡片选中光晕'),
 })
 DARK.update({
  'shadow.modal':[L(0,0,0,.5,P('whiteA.a12')),L(0,24,64,0,A('0,0,0','.55')),L(0,4,16,0,P('blackA.a30'))],
- 'shadow.inputFocus':[L(0,0,0,1,RD('blue',11),True),L(0,0,0,2,P('blueOverlay.a10'))],
- 'shadow.inputError':[L(0,0,0,1.5,RD('red',11),True),L(0,0,0,3,RDA('red',4))],
+ 'shadow.inputFocus':[L(0,0,0,1,RD('blue',9),True),L(0,0,0,2,P('blueOverlay.a16'))],
+ 'shadow.inputError':[L(0,0,0,1.5,RD('red',9),True),L(0,0,0,3,RDA('red',4))],
  'shadow.themeSelected':[L(0,0,0,3,P('blueOverlay.a24'))],
 })
 SEM['opacity'].update({'disabled':N(.4),'modalEnterScale':N(.96),'modalExitScale':N(.98)})
@@ -813,7 +831,7 @@ COMP['modal']={
 }
 COMP['input'].update({
  'gap':'space.7','focusShadow':'shadow.inputFocus','errorShadow':'shadow.inputError',
- 'placeholder':'color.text.secondary','icon':'color.text.tertiary','monoFont':'font.family.mono','monoSize':'size.inputMonoSize','monoTracking':'font.tracking.inputMono',
+ 'placeholder':'color.text.placeholder','icon':'color.text.tertiary','monoFont':'font.family.mono','monoSize':'size.inputMonoSize','monoTracking':'font.tracking.inputMono',
  'disabledBg':'color.surface.field','disabledText':'color.text.disabled','disabledBorder':'color.border.subtle','caret':'color.accent.indicator',
  'chipHeight':'size.controlXs','chipRadius':'radius.chip','chipBg':'color.surface.controlStrong','chipFontSize':'font.size.footnote',
 })
@@ -832,10 +850,10 @@ COMP['collapse']={
  'title':'color.text.primary','titleSize':'font.size.bodyLg','titleWeight':'font.weight.semibold','summary':'color.text.tertiary',
  'summarySize':'font.size.small','duration':'motion.duration.collapse','chevronRotate':'size.collapseChevronRotate',
 }
-SEM['color']['switch']={'knobOff':C(RL('slate',12))}
+SEM['color']['switch']={'knobOff':C(P('neutral.white'))}
 DARK['color.switch.knobOff']=P('neutral.white')
 COMP['switch']={
- 'w':'size.switchWidth','h':'size.switchHeight','knobSize':'size.switchKnob','inset':'space.2','off':'color.border.keycap','on':'color.accent.solid',
+ 'w':'size.switchWidth','h':'size.switchHeight','knobSize':'size.switchKnob','inset':'space.2','off':'color.border.controlHover','on':'color.accent.solid',
  'knob':'color.switch.knobOff','knobOn':'color.text.onAccent','knobShadow':'shadow.switchKnob','animation':'motion.spring.smooth',
 }
 COMP['settings']={
@@ -886,7 +904,7 @@ COMP['helpTip']={'size':'size.iconSm','gap':'space.4','icon':'color.text.tertiar
 # Shared key hints. Flat hints retain the existing search-field text geometry.
 SEM['size']['keycap']=D(P('size.18'))
 PALETTE['white']['a75']=C(A('255,255,255','.75'),'设计指定的既有白色透明度',True)
-SEM['color']['keycap']={'inkBg':C(P('whiteA.a16')),'inkText':C(P('white.a75')),'accentBg':C(A('0,0,0','.20')),'dangerBg':C(P('black.a20'))}
+SEM['color']['keycap']={'inkBg':C(P('whiteA.a16')),'inkText':C(P('white.a75')),'accentBg':C(P('black.a20')),'dangerBg':C(P('black.a20'))}
 COMP['kbd']={
  'height':'size.keycap','minWidth':'size.keycap','paddingX':'space.5','radius':'radius.keycap','fontSize':'font.size.caption',
  'bg':'color.surface.keycap','border':'color.border.keycap','text':'color.text.tertiary',
@@ -912,11 +930,11 @@ SEM['color']['toast']={
  'action':C(RD('blue',11)), 'ok':C(RD('green',11)), 'error':C(RD('red',11)),
  'warning':C(RD('amber',11)),
 }
-SEM['shadow']['controlFocus']=SH([L(0,0,0,1.5,RL('blue',11)),L(0,0,0,5.5,P('blueOverlay.a16'))])
+SEM['shadow']['controlFocus']=SH([L(0,0,0,1.5,RL('blue',10)),L(0,0,0,5.5,P('blueOverlay.a16'))])
 SEM['shadow']['cardInset']=SH([L(0,0,0,.5,P('black.a06'),True)],'UIKit 卡片内描边，外框几何不变')
 DARK.update({
  'color.toast.action':RD('blue',12),'color.keycap.inkText':P('white.a85'),
- 'shadow.controlFocus':[L(0,0,0,1.5,RD('blue',11)),L(0,0,0,5.5,P('blueOverlay.a24'))],
+ 'shadow.controlFocus':[L(0,0,0,1.5,RD('blue',9)),L(0,0,0,5.5,P('blueOverlay.a24'))],
  'shadow.cardInset':[L(0,0,0,.5,P('whiteA.a08'),True)],
 })
 COMP['card']['shadow']='shadow.cardInset'

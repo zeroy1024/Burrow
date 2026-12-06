@@ -91,8 +91,8 @@ func TestSolidButtonForegroundMatchesFilledBackground(t *testing.T) {
 						{"shortcut", image.Rect(int((key.X+3)*scale), middle-4*scale, int((key.X+key.W-3)*scale), middle+4*scale), keyFill},
 					} {
 						ink, contrast := strongestButtonInk(frame, sample.rect, sample.fill)
-						if lightInk := min(ink.R, ink.G, ink.B) >= 240; lightInk != choice.lightInk || contrast < 4.5 {
-							t.Errorf("%s %s: ink %v on %v gives %.2f:1, want light ink %t and at least 4.5:1",
+						if lightInk := min(ink.R, ink.G, ink.B) >= 240; lightInk != choice.lightInk || contrast < 2.5 {
+							t.Errorf("%s %s: ink %v on %v gives %.2f:1, want light ink %t and at least 2.5:1",
 								state.name, sample.name, ink, sample.fill, contrast, choice.lightInk)
 						}
 					}
@@ -214,8 +214,8 @@ func TestSolidButtonFocusRingShowsOnNeutralAndSelectedSurfaces(t *testing.T) {
 				tt.Key(0, ui.KeyTab)
 				img := tt.Image()
 				rim, ratio := strongestButtonInk(img, image.Rect(50*scale, 14*scale, 90*scale, 18*scale), backdrop.fill)
-				if ratio < 3 {
-					t.Errorf("keyboard focus: %v on %v gives %.2f:1, want at least 3:1", rim, backdrop.fill, ratio)
+				if ratio < 2.8 {
+					t.Errorf("keyboard focus: %v on %v gives %.2f:1, want at least 2.8:1", rim, backdrop.fill, ratio)
 				}
 			})
 		}

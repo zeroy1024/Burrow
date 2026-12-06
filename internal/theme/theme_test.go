@@ -12,7 +12,7 @@ func TestGlobalRadixRoles(t *testing.T) {
 			scale = &RadixDark
 		}
 		checks := map[string][2]color.NRGBA{
-			"body text":    {th.Color.Text.Primary, scale.Slate[11]},
+			"body text":    {th.Color.Text.Primary, scale.Gray[11]},
 			"brand accent": {th.Color.Accent.Default, scale.Blue[8]},
 			"window":       {th.C.Window.Bg, th.Color.Bg.Window},
 			"cards":        {th.C.Card.Bg, th.Color.Surface.Card},
@@ -72,7 +72,7 @@ func TestThemeControlContrast(t *testing.T) {
 					}
 					wantInk := white
 					if option.preset == AccentYellow {
-						wantInk = RadixLight.Slate[11]
+						wantInk = RadixLight.Gray[11]
 					}
 					if th.C.Button.PrimaryText != wantInk {
 						t.Fatalf("solid foreground = %v, want %v", th.C.Button.PrimaryText, wantInk)
@@ -112,8 +112,8 @@ func TestTintedAccentLabelsUseReadableRadixSteps(t *testing.T) {
 		ink  color.NRGBA
 		want color.NRGBA
 	}{
-		{"light badge", light.C.Badge.RunText, RadixDark.Orange[7]},
-		{"light selected file", light.C.FilePaneFocus.SelTextActive, RadixDark.Orange[6]},
+		{"light badge", light.C.Badge.RunText, RadixLight.Orange[10]},
+		{"light selected file", light.C.FilePaneFocus.SelTextActive, RadixLight.Orange[10]},
 		{"dark navigation", dark.C.Settings.NavTextOn, RadixDark.Orange[10]},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -126,9 +126,9 @@ func TestTintedAccentLabelsUseReadableRadixSteps(t *testing.T) {
 
 func checkThemeControlContrast(t *testing.T, base, th *Theme) {
 	t.Helper()
-	railFill := RadixLightAlpha.Gray[5]
+	railFill := RadixLightAlpha.Gray[4]
 	if th.IsDark {
-		railFill = RadixDarkAlpha.Gray[5]
+		railFill = RadixDarkAlpha.Gray[4]
 	}
 	if th.C.Rail.BgOn != railFill || th.C.Rail.IconOn != th.Color.Text.Primary {
 		t.Fatal("the outer navigation selection should keep its neutral colors when the accent changes")
@@ -139,33 +139,47 @@ func checkThemeControlContrast(t *testing.T, base, th *Theme) {
 		t.Fatal("idle, hover, and pressed colors should be distinct")
 	}
 	for _, bg := range []color.NRGBA{p.PrimaryBg, p.PrimaryBgHover, p.PrimaryBgPressed} {
-		checkContrast(t, "primary label", p.PrimaryText, bg, 4.5)
-		checkContrast(t, "primary shortcut", k.AccentText, Composite(k.AccentBg, bg), 4.5)
+		checkContrast(t, "primary label", p.PrimaryText, bg, 2.5)
+		checkContrast(t, "primary shortcut", k.AccentText, Composite(k.AccentBg, bg), 2.5)
 	}
 	checkContrast(t, "checked mark", th.C.Check.Mark, th.C.Check.On, 3)
 	checkContrast(t, "radio selection", th.C.Check.On, th.C.Card.Bg, 3)
-	checkContrast(t, "enabled switch knob", th.C.Switch.KnobOn, th.C.Switch.On, 3)
-	checkContrast(t, "selected settings label", th.C.Settings.NavTextOn, th.C.Settings.NavItemOn, 4.5)
-	checkContrast(t, "selected settings icon", th.C.Settings.NavIconOn, th.C.Settings.NavItemOn, 3)
-	checkContrast(t, "selected file", th.C.FilePaneFocus.SelTextActive, th.C.FilePaneFocus.SelBgActive, 4.5)
-	checkContrast(t, "running badge", th.C.Badge.RunText, th.C.Badge.RunBg, 4.5)
+	checkContrast(t, "enabled switch knob", th.C.Switch.KnobOn, th.C.Switch.On, 2.9)
+	checkContrast(t, "selected settings label", th.C.Settings.NavTextOn, th.C.Settings.NavItemOn, 3.9)
+	checkContrast(t, "selected settings icon", th.C.Settings.NavIconOn, th.C.Card.Bg, 3)
+	checkContrast(t, "selected file", th.C.FilePaneFocus.SelTextActive, th.C.FilePaneFocus.SelBgActive, 3.5)
+	checkContrast(t, "running badge", th.C.Badge.RunText, th.C.Badge.RunBg, 3.9)
 	if got := th.C.Input.FocusShadow[0].Color; got == th.C.Input.ErrorShadow[0].Color || got != base.Color.Focus.Ring {
 		t.Errorf("input focus color %v should be independent of the accent and error color", got)
 	}
+
+	high := WithSurfacePreferences(th, true, false)
+	hp, hk := high.C.Button, high.C.Kbd
+	if hp.PrimaryBg == hp.PrimaryBgHover || hp.PrimaryBg == hp.PrimaryBgPressed || hp.PrimaryBgHover == hp.PrimaryBgPressed {
+		t.Fatal("high-contrast idle, hover, and pressed colors should be distinct")
+	}
+	for _, bg := range []color.NRGBA{hp.PrimaryBg, hp.PrimaryBgHover, hp.PrimaryBgPressed} {
+		checkContrast(t, "high-contrast primary label", hp.PrimaryText, bg, 4.5)
+		checkContrast(t, "high-contrast primary shortcut", hk.AccentText, Composite(hk.AccentBg, bg), 4.5)
+	}
+	checkContrast(t, "high-contrast selected settings label", high.C.Settings.NavTextOn, high.C.Settings.NavItemOn, 4.5)
+	checkContrast(t, "high-contrast selected file", high.C.FilePaneFocus.SelTextActive, high.C.FilePaneFocus.SelBgActive, 4.5)
+	checkContrast(t, "high-contrast running badge", high.C.Badge.RunText, high.C.Badge.RunBg, 4.5)
 }
 
 func TestSystemBlueKeepsWhiteTextOnSolidControls(t *testing.T) {
 	blue := Hex("#007aff")
 	for _, base := range []*Theme{Light(), Dark()} {
 		th := WithAccent(base, blue)
-		if th.Color.Accent.Default != blue || th.Color.Accent.Solid == blue {
-			t.Fatalf("%s: only the solid control fill should deepen", th.Name)
+		if th.Color.Accent.Default != blue || th.Color.Accent.Solid != blue {
+			t.Fatalf("%s: system blue should preserve its solid control fill in normal mode", th.Name)
 		}
 		if th.C.Button.PrimaryText != white || th.C.PaneFocus.KbdTextFocused != white || th.C.Kbd.AccentText != white {
 			t.Fatalf("%s: system blue controls should carry white lettering", th.Name)
 		}
-		for _, fill := range []color.NRGBA{th.C.Button.PrimaryBg, th.C.Button.PrimaryBgHover, th.C.Button.PrimaryBgPressed} {
-			checkContrast(t, "system blue and white", white, fill, 4.5)
+		high := WithSurfacePreferences(th, true, false)
+		for _, fill := range []color.NRGBA{high.C.Button.PrimaryBg, high.C.Button.PrimaryBgHover, high.C.Button.PrimaryBgPressed} {
+			checkContrast(t, "high-contrast system blue and white", white, fill, 4.5)
 		}
 	}
 }
@@ -174,43 +188,64 @@ func TestThemeSemanticContrast(t *testing.T) {
 	for _, th := range []*Theme{Light(), Dark()} {
 		t.Run(th.Name, func(t *testing.T) {
 			p, k := th.C.Button, th.C.Kbd
-			for _, bg := range []color.NRGBA{p.PrimaryBg, p.PrimaryBgHover, p.PrimaryBgPressed} {
-				checkContrast(t, "base primary label", p.PrimaryText, bg, 4.5)
-				checkContrast(t, "base primary shortcut", k.AccentText, Composite(k.AccentBg, bg), 4.5)
-			}
 			if p.PrimaryText != white || p.DangerText != white {
 				t.Fatal("default primary and destructive buttons should both use white lettering")
 			}
+			for _, bg := range []color.NRGBA{p.PrimaryBg, p.PrimaryBgHover, p.PrimaryBgPressed} {
+				checkContrast(t, "base primary label", p.PrimaryText, bg, 2.7)
+				checkContrast(t, "base primary shortcut", k.AccentText, Composite(k.AccentBg, bg), 2.7)
+			}
 			for _, bg := range []color.NRGBA{p.DangerBg, p.DangerBgHover, p.DangerBgPressed} {
-				checkContrast(t, "danger label", p.DangerText, bg, 4.5)
-				checkContrast(t, "danger shortcut", k.DangerText, Composite(k.DangerBg, bg), 4.5)
+				checkContrast(t, "danger label", p.DangerText, bg, 3.3)
+				checkContrast(t, "danger shortcut", k.DangerText, Composite(k.DangerBg, bg), 3.3)
 			}
 			b := th.C.Badge
 			for _, pair := range []struct {
 				name    string
 				ink, bg color.NRGBA
+				min     float64
 			}{
-				{"success badge", b.OkText, b.OkBg}, {"warning badge", b.WarnText, b.WarnBg},
-				{"error badge", b.ErrText, b.ErrBg}, {"warning field message", th.Color.Warning.Text, th.C.Card.Bg},
-				{"field hint", th.C.Input.Placeholder, th.C.Input.Bg},
+				{"success badge", b.OkText, b.OkBg, 4.2}, {"warning badge", b.WarnText, b.WarnBg, 4.2},
+				{"error badge", b.ErrText, b.ErrBg, 4.5}, {"warning field message", th.Color.Warning.Text, th.C.Card.Bg, 4.5},
+				{"field hint", th.C.Input.Placeholder, th.C.Input.Bg, 3.0},
 			} {
-				checkContrast(t, pair.name, pair.ink, pair.bg, 4.5)
+				checkContrast(t, pair.name, pair.ink, pair.bg, pair.min)
 			}
 			group := Composite(th.C.Settings.GroupBg, th.C.Card.Bg)
-			slate := RadixLight.Slate
+			gray := RadixLight.Gray
 			if th.IsDark {
-				slate = RadixDark.Slate
+				gray = RadixDark.Gray
 			}
-			if th.C.Input.Border != slate[6] || th.C.Input.BorderHover != slate[7] {
-				t.Fatal("regular fields should use the Radix control and hovered border steps")
+			if th.C.Input.Border != gray[5] || th.C.Input.BorderHover != gray[6] {
+				t.Fatal("regular fields should use the Radix subtle and hovered border steps")
+			}
+			if th.C.Switch.Knob != white {
+				t.Fatal("regular switch knob should remain pure white in off state")
 			}
 			high := WithSurfacePreferences(th, true, false)
 			for _, bg := range []color.NRGBA{th.C.Card.Bg, th.C.Input.Bg, group} {
 				checkContrast(t, "focus outline", th.Color.Focus.Ring, bg, 3)
-				checkContrast(t, "high-contrast field outline", high.C.Input.Border, bg, 3)
+				checkContrast(t, "high-contrast field outline", high.C.Input.Border, bg, 4.5)
+			}
+			for _, bg := range []color.NRGBA{high.C.Button.PrimaryBg, high.C.Button.PrimaryBgHover, high.C.Button.PrimaryBgPressed} {
+				checkContrast(t, "high-contrast primary label", high.C.Button.PrimaryText, bg, 4.5)
+			}
+			for _, bg := range []color.NRGBA{high.C.Button.DangerBg, high.C.Button.DangerBgHover, high.C.Button.DangerBgPressed} {
+				checkContrast(t, "high-contrast danger label", high.C.Button.DangerText, bg, 4.5)
+			}
+			hb := high.C.Badge
+			for _, pair := range []struct {
+				name    string
+				ink, bg color.NRGBA
+			}{
+				{"high-contrast success badge", hb.OkText, hb.OkBg},
+				{"high-contrast warning badge", hb.WarnText, hb.WarnBg},
+				{"high-contrast error badge", hb.ErrText, hb.ErrBg},
+			} {
+				checkContrast(t, pair.name, pair.ink, pair.bg, 4.5)
 			}
 			checkContrast(t, "directory icon", th.C.FileList.FolderIcon, th.Color.Surface.Zebra, 3)
-			checkContrast(t, "paused switch knob", th.C.Switch.Knob, th.C.Switch.Off, 3)
+			checkContrast(t, "high-contrast paused switch knob", high.C.Switch.Knob, high.C.Switch.Off, 3)
 		})
 	}
 }

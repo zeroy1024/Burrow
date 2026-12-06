@@ -42,7 +42,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 - Radix 色阶用 1–12，浅深色及透明版各有独立取值。材质配方用透明度后缀，例如 `black.a06` 表示 6% 黑色，`blueOverlay.a16` 表示 16% 主色。小数用下划线，例如 `fontSize.12_5`。
 - 状态后缀：`bgHover` / `bgSelected` / `bgPressed` / `bgOn`；焦点：`…Focused` / `…Unfocused` / `…Hover`。
 - 玻璃上的变体加 `OnGlass`：`badge.okBgOnGlass`。
-- 应用代码读取 `theme.Current().C.SiderItem.NameColor` 或 `t.Color.Text.Primary`。构造主题时，`RadixLight.Slate[11]` 表示浅色 Slate 第 12 阶。
+- 应用代码读取 `theme.Current().C.SiderItem.NameColor` 或 `t.Color.Text.Primary`。构造主题时，`RadixLight.Gray[11]` 表示浅色 Gray 第 12 阶。
 
 ## 3. 在 Go / MyGo 中使用
 
@@ -115,7 +115,7 @@ siderItem.nameColor             <- component, references semantics only
 - Radix scales use steps 1–12 with separate light, dark and alpha variants. Materials use an opacity suffix, such as `black.a06` for 6% black and `blueOverlay.a16` for 16% accent. Decimal keys use underscores, as in `fontSize.12_5`.
 - State suffixes: `bgHover`, `bgSelected`, `bgPressed`, `bgOn`; focus: `…Focused`, `…Unfocused`, `…Hover`.
 - Glass variants use `OnGlass`, such as `badge.okBgOnGlass`.
-- App code uses `theme.Current().C.SiderItem.NameColor` or `t.Color.Text.Primary`. Themes can read the original values, such as `RadixLight.Slate[11]` for light Slate step 12.
+- App code uses `theme.Current().C.SiderItem.NameColor` or `t.Color.Text.Primary`. Themes can read the original values, such as `RadixLight.Gray[11]` for light Gray step 12.
 
 ## 3. Go / MyGo usage
 
@@ -191,15 +191,21 @@ def document(english):
               else ["token", "\u503c", "\u5907\u6ce8"])
 
     out.append("### Accent presets\n" if english else "### 强调色预置\n")
-    out.append("Solid states use the same shades in light and dark themes. The base, subtle and selected roles use steps 9, 3 and 5 of the current appearance." if english
-               else "实心控件在明暗主题中共用同一组状态色。强调色原色、柔和底色和选中底色分别取当前主题色阶的第 9、3、5 阶。")
+    out.append("Solid, hover, subtle and selected roles follow Radix steps 9, 10, 3 and 4 of each appearance (Dark Graphite uses steps 4 and 5 for subtle and selected over card surfaces)." if english
+               else "实心、悬停、柔和底色和选中底色分别取对应明暗色阶的第 9、10、3、4 阶（深色 Graphite 柔和/选中底取第 4、5 阶以与卡片拉开层次）。")
     out.append("")
     def caption(reference):
         return f"`{reference[1:-1]}` {rpal(reference)}"
-    table([
-        (f"`{name}`", preset["scale"], *(caption(preset[role]) for role in ("solid","hover","pressed","onSolid")))
-        for name, preset in ACCENT_PRESETS.items()
-    ], ["Preset", "Scale", "Solid", "Hover", "Pressed", "Text on solid"] if english
+    accent_rows = []
+    for name, preset in ACCENT_PRESETS.items():
+        for variant, label in (("light", "Light"), ("dark", "Dark")):
+            roles = accent_appearance(preset, variant)
+            accent_rows.append((
+                f"`{name}` ({label})",
+                preset["scale"],
+                *(caption(roles[role]) for role in ("solid", "hover", "pressed", "onSolid")),
+            ))
+    table(accent_rows, ["Preset", "Scale", "Solid", "Hover", "Pressed", "Text on solid"] if english
           else ["预置", "色族", "实心", "悬停", "按下", "实心底文字"])
 
     out.append("## 7. Semantic (Light / Dark)\n" if english

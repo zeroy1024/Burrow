@@ -2059,7 +2059,7 @@ type InputTokens struct {
 	Gap            float32       // ← space.7
 	FocusShadow    Shadow        // ← shadow.inputFocus
 	ErrorShadow    Shadow        // ← shadow.inputError
-	Placeholder    color.NRGBA   // ← color.text.secondary
+	Placeholder    color.NRGBA   // ← color.text.placeholder
 	Icon           color.NRGBA   // ← color.text.tertiary
 	MonoFont       []string      // ← font.family.mono
 	MonoSize       float32       // ← size.inputMonoSize
@@ -2180,7 +2180,7 @@ type SwitchTokens struct {
 	H          float32     // ← size.switchHeight
 	KnobSize   float32     // ← size.switchKnob
 	Inset      float32     // ← space.2
-	Off        color.NRGBA // ← color.border.keycap
+	Off        color.NRGBA // ← color.border.controlHover
 	On         color.NRGBA // ← color.accent.solid
 	Knob       color.NRGBA // ← color.switch.knobOff
 	KnobOn     color.NRGBA // ← color.text.onAccent
@@ -2649,7 +2649,7 @@ var Palette = PaletteTokens{
 		Black: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0xff},
 	},
 	Brand: PaletteTokensBrand{
-		Blue: color.NRGBA{R: 0x0a, G: 0x84, B: 0xff, A: 0xff},
+		Blue: color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0xff},
 	},
 	Traffic: PaletteTokensTraffic{
 		Red:    color.NRGBA{R: 0xff, G: 0x5f, B: 0x57, A: 0xff},
@@ -2713,10 +2713,10 @@ var Palette = PaletteTokens{
 		A50:  color.NRGBA{R: 0x00, G: 0x90, B: 0xff, A: 0x80},
 	},
 	Material: PaletteTokensMaterial{
-		TooltipLight:   color.NRGBA{R: 0x1c, G: 0x20, B: 0x24, A: 0xeb},
-		TooltipDark:    color.NRGBA{R: 0x2e, G: 0x31, B: 0x35, A: 0xf2},
-		ScrollbarLight: color.NRGBA{R: 0x1c, G: 0x20, B: 0x24, A: 0x52},
-		ScrollbarDark:  color.NRGBA{R: 0xed, G: 0xee, B: 0xf0, A: 0x59},
+		TooltipLight:   color.NRGBA{R: 0x20, G: 0x20, B: 0x20, A: 0xeb},
+		TooltipDark:    color.NRGBA{R: 0x31, G: 0x31, B: 0x31, A: 0xf2},
+		ScrollbarLight: color.NRGBA{R: 0x20, G: 0x20, B: 0x20, A: 0x52},
+		ScrollbarDark:  color.NRGBA{R: 0xee, G: 0xee, B: 0xee, A: 0x59},
 	},
 	Space: PaletteTokensSpace{
 		N0:  0,
@@ -3182,193 +3182,193 @@ var radixAccentPresets = map[AccentPreset][2]radixAccentStyle{
 	"radix:blue": {
 		{
 			Base:                RadixLight.Blue[8],
-			Subtle:              RadixLight.Blue[2],
-			Selected:            RadixLight.Blue[4],
-			IndicatorCandidates: [4]color.NRGBA{RadixLight.Blue[8], RadixLight.Blue[9], RadixLight.Blue[10], RadixLight.Blue[11]},
-			TextCandidates:      []color.NRGBA{RadixLight.Blue[10], RadixDark.Blue[7], RadixDark.Blue[6], RadixLight.Blue[11]},
-			Solid:               RadixLight.Blue[10],
-			Hover:               RadixDark.Blue[7],
-			Pressed:             RadixDark.Blue[6],
+			Solid:               RadixLight.Blue[8],
+			Hover:               RadixLight.Blue[9],
+			Pressed:             RadixLight.Blue[10],
 			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixLight.Blue[2],
+			Selected:            RadixLight.Blue[3],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Blue[8], RadixLight.Blue[9], RadixLight.Blue[10], RadixLight.Blue[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Blue[10], RadixLight.Blue[11]},
 		},
 		{
 			Base:                RadixDark.Blue[8],
-			Subtle:              RadixDark.Blue[3],
-			Selected:            RadixDark.Blue[4],
+			Solid:               RadixDark.Blue[8],
+			Hover:               RadixDark.Blue[9],
+			Pressed:             RadixLight.Blue[10],
+			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixDark.Blue[2],
+			Selected:            RadixDark.Blue[3],
 			IndicatorCandidates: [4]color.NRGBA{RadixDark.Blue[8], RadixDark.Blue[9], RadixDark.Blue[10], RadixDark.Blue[11]},
 			TextCandidates:      []color.NRGBA{RadixDark.Blue[10], RadixDark.Blue[11]},
-			Solid:               RadixLight.Blue[10],
-			Hover:               RadixDark.Blue[7],
-			Pressed:             RadixDark.Blue[6],
-			OnSolid:             Palette.Neutral.White,
 		},
 	},
 	"radix:purple": {
 		{
 			Base:                RadixLight.Violet[8],
-			Subtle:              RadixLight.Violet[2],
-			Selected:            RadixLight.Violet[4],
-			IndicatorCandidates: [4]color.NRGBA{RadixLight.Violet[8], RadixLight.Violet[9], RadixLight.Violet[10], RadixLight.Violet[11]},
-			TextCandidates:      []color.NRGBA{RadixLight.Violet[10], RadixDark.Violet[7], RadixDark.Violet[6], RadixLight.Violet[11]},
 			Solid:               RadixLight.Violet[8],
 			Hover:               RadixLight.Violet[9],
-			Pressed:             RadixDark.Violet[6],
+			Pressed:             RadixLight.Violet[10],
 			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixLight.Violet[2],
+			Selected:            RadixLight.Violet[3],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Violet[8], RadixLight.Violet[9], RadixLight.Violet[10], RadixLight.Violet[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Violet[10], RadixLight.Violet[11]},
 		},
 		{
 			Base:                RadixDark.Violet[8],
-			Subtle:              RadixDark.Violet[3],
-			Selected:            RadixDark.Violet[4],
+			Solid:               RadixDark.Violet[8],
+			Hover:               RadixDark.Violet[9],
+			Pressed:             RadixLight.Violet[10],
+			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixDark.Violet[2],
+			Selected:            RadixDark.Violet[3],
 			IndicatorCandidates: [4]color.NRGBA{RadixDark.Violet[8], RadixDark.Violet[9], RadixDark.Violet[10], RadixDark.Violet[11]},
 			TextCandidates:      []color.NRGBA{RadixDark.Violet[10], RadixDark.Violet[11]},
-			Solid:               RadixLight.Violet[8],
-			Hover:               RadixLight.Violet[9],
-			Pressed:             RadixDark.Violet[6],
-			OnSolid:             Palette.Neutral.White,
 		},
 	},
 	"radix:pink": {
 		{
 			Base:                RadixLight.Pink[8],
-			Subtle:              RadixLight.Pink[2],
-			Selected:            RadixLight.Pink[4],
-			IndicatorCandidates: [4]color.NRGBA{RadixLight.Pink[8], RadixLight.Pink[9], RadixLight.Pink[10], RadixLight.Pink[11]},
-			TextCandidates:      []color.NRGBA{RadixLight.Pink[10], RadixDark.Pink[7], RadixDark.Pink[6], RadixLight.Pink[11]},
-			Solid:               RadixLight.Pink[10],
-			Hover:               RadixDark.Pink[7],
-			Pressed:             RadixDark.Pink[6],
+			Solid:               RadixLight.Pink[8],
+			Hover:               RadixLight.Pink[9],
+			Pressed:             RadixLight.Pink[10],
 			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixLight.Pink[2],
+			Selected:            RadixLight.Pink[3],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Pink[8], RadixLight.Pink[9], RadixLight.Pink[10], RadixLight.Pink[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Pink[10], RadixLight.Pink[11]},
 		},
 		{
 			Base:                RadixDark.Pink[8],
-			Subtle:              RadixDark.Pink[3],
-			Selected:            RadixDark.Pink[4],
+			Solid:               RadixDark.Pink[8],
+			Hover:               RadixDark.Pink[9],
+			Pressed:             RadixLight.Pink[10],
+			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixDark.Pink[2],
+			Selected:            RadixDark.Pink[3],
 			IndicatorCandidates: [4]color.NRGBA{RadixDark.Pink[8], RadixDark.Pink[9], RadixDark.Pink[10], RadixDark.Pink[11]},
 			TextCandidates:      []color.NRGBA{RadixDark.Pink[10], RadixDark.Pink[11]},
-			Solid:               RadixLight.Pink[10],
-			Hover:               RadixDark.Pink[7],
-			Pressed:             RadixDark.Pink[6],
-			OnSolid:             Palette.Neutral.White,
 		},
 	},
 	"radix:red": {
 		{
 			Base:                RadixLight.Red[8],
-			Subtle:              RadixLight.Red[2],
-			Selected:            RadixLight.Red[4],
-			IndicatorCandidates: [4]color.NRGBA{RadixLight.Red[8], RadixLight.Red[9], RadixLight.Red[10], RadixLight.Red[11]},
-			TextCandidates:      []color.NRGBA{RadixLight.Red[10], RadixDark.Red[7], RadixDark.Red[6], RadixLight.Red[11]},
-			Solid:               RadixLight.Red[10],
-			Hover:               RadixDark.Red[7],
-			Pressed:             RadixDark.Red[6],
+			Solid:               RadixLight.Red[8],
+			Hover:               RadixLight.Red[9],
+			Pressed:             RadixLight.Red[10],
 			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixLight.Red[2],
+			Selected:            RadixLight.Red[3],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Red[8], RadixLight.Red[9], RadixLight.Red[10], RadixLight.Red[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Red[10], RadixLight.Red[11]},
 		},
 		{
 			Base:                RadixDark.Red[8],
-			Subtle:              RadixDark.Red[3],
-			Selected:            RadixDark.Red[4],
+			Solid:               RadixDark.Red[8],
+			Hover:               RadixDark.Red[9],
+			Pressed:             RadixLight.Red[10],
+			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixDark.Red[2],
+			Selected:            RadixDark.Red[3],
 			IndicatorCandidates: [4]color.NRGBA{RadixDark.Red[8], RadixDark.Red[9], RadixDark.Red[10], RadixDark.Red[11]},
 			TextCandidates:      []color.NRGBA{RadixDark.Red[10], RadixDark.Red[11]},
-			Solid:               RadixLight.Red[10],
-			Hover:               RadixDark.Red[7],
-			Pressed:             RadixDark.Red[6],
-			OnSolid:             Palette.Neutral.White,
 		},
 	},
 	"radix:orange": {
 		{
 			Base:                RadixLight.Orange[8],
-			Subtle:              RadixLight.Orange[2],
-			Selected:            RadixLight.Orange[4],
-			IndicatorCandidates: [4]color.NRGBA{RadixLight.Orange[8], RadixLight.Orange[9], RadixLight.Orange[10], RadixLight.Orange[11]},
-			TextCandidates:      []color.NRGBA{RadixLight.Orange[10], RadixDark.Orange[7], RadixDark.Orange[6], RadixLight.Orange[11]},
-			Solid:               RadixLight.Orange[10],
-			Hover:               RadixDark.Orange[7],
-			Pressed:             RadixDark.Orange[6],
+			Solid:               RadixLight.Orange[8],
+			Hover:               RadixLight.Orange[9],
+			Pressed:             RadixLight.Orange[10],
 			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixLight.Orange[2],
+			Selected:            RadixLight.Orange[3],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Orange[8], RadixLight.Orange[9], RadixLight.Orange[10], RadixLight.Orange[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Orange[10], RadixLight.Orange[11]},
 		},
 		{
 			Base:                RadixDark.Orange[8],
-			Subtle:              RadixDark.Orange[3],
-			Selected:            RadixDark.Orange[4],
+			Solid:               RadixDark.Orange[8],
+			Hover:               RadixDark.Orange[9],
+			Pressed:             RadixLight.Orange[10],
+			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixDark.Orange[2],
+			Selected:            RadixDark.Orange[3],
 			IndicatorCandidates: [4]color.NRGBA{RadixDark.Orange[8], RadixDark.Orange[9], RadixDark.Orange[10], RadixDark.Orange[11]},
 			TextCandidates:      []color.NRGBA{RadixDark.Orange[10], RadixDark.Orange[11]},
-			Solid:               RadixLight.Orange[10],
-			Hover:               RadixDark.Orange[7],
-			Pressed:             RadixDark.Orange[6],
-			OnSolid:             Palette.Neutral.White,
 		},
 	},
 	"radix:yellow": {
 		{
 			Base:                RadixLight.Yellow[8],
-			Subtle:              RadixLight.Yellow[2],
-			Selected:            RadixLight.Yellow[4],
-			IndicatorCandidates: [4]color.NRGBA{RadixLight.Yellow[8], RadixLight.Yellow[9], RadixLight.Yellow[10], RadixLight.Yellow[11]},
-			TextCandidates:      []color.NRGBA{RadixLight.Yellow[10], RadixDark.Yellow[7], RadixDark.Yellow[6], RadixLight.Yellow[11]},
 			Solid:               RadixLight.Yellow[8],
 			Hover:               RadixLight.Yellow[9],
 			Pressed:             RadixLight.Yellow[7],
-			OnSolid:             RadixLight.Slate[11],
+			OnSolid:             RadixLight.Gray[11],
+			Subtle:              RadixLight.Yellow[2],
+			Selected:            RadixLight.Yellow[3],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Yellow[8], RadixLight.Yellow[9], RadixLight.Yellow[10], RadixLight.Yellow[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Yellow[10], RadixLight.Yellow[11]},
 		},
 		{
 			Base:                RadixDark.Yellow[8],
-			Subtle:              RadixDark.Yellow[3],
-			Selected:            RadixDark.Yellow[4],
+			Solid:               RadixDark.Yellow[8],
+			Hover:               RadixDark.Yellow[9],
+			Pressed:             RadixLight.Yellow[7],
+			OnSolid:             RadixLight.Gray[11],
+			Subtle:              RadixDark.Yellow[2],
+			Selected:            RadixDark.Yellow[3],
 			IndicatorCandidates: [4]color.NRGBA{RadixDark.Yellow[8], RadixDark.Yellow[9], RadixDark.Yellow[10], RadixDark.Yellow[11]},
 			TextCandidates:      []color.NRGBA{RadixDark.Yellow[10], RadixDark.Yellow[11]},
-			Solid:               RadixLight.Yellow[8],
-			Hover:               RadixLight.Yellow[9],
-			Pressed:             RadixLight.Yellow[7],
-			OnSolid:             RadixLight.Slate[11],
 		},
 	},
 	"radix:green": {
 		{
 			Base:                RadixLight.Green[8],
-			Subtle:              RadixLight.Green[2],
-			Selected:            RadixLight.Green[4],
-			IndicatorCandidates: [4]color.NRGBA{RadixLight.Green[8], RadixLight.Green[9], RadixLight.Green[10], RadixLight.Green[11]},
-			TextCandidates:      []color.NRGBA{RadixLight.Green[10], RadixDark.Green[7], RadixDark.Green[6], RadixLight.Green[11]},
-			Solid:               RadixLight.Green[10],
-			Hover:               RadixDark.Green[7],
-			Pressed:             RadixDark.Green[6],
+			Solid:               RadixLight.Green[8],
+			Hover:               RadixLight.Green[9],
+			Pressed:             RadixLight.Green[10],
 			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixLight.Green[2],
+			Selected:            RadixLight.Green[3],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Green[8], RadixLight.Green[9], RadixLight.Green[10], RadixLight.Green[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Green[10], RadixLight.Green[11]},
 		},
 		{
 			Base:                RadixDark.Green[8],
-			Subtle:              RadixDark.Green[3],
-			Selected:            RadixDark.Green[4],
+			Solid:               RadixDark.Green[8],
+			Hover:               RadixDark.Green[9],
+			Pressed:             RadixLight.Green[10],
+			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixDark.Green[2],
+			Selected:            RadixDark.Green[3],
 			IndicatorCandidates: [4]color.NRGBA{RadixDark.Green[8], RadixDark.Green[9], RadixDark.Green[10], RadixDark.Green[11]},
 			TextCandidates:      []color.NRGBA{RadixDark.Green[10], RadixDark.Green[11]},
-			Solid:               RadixLight.Green[10],
-			Hover:               RadixDark.Green[7],
-			Pressed:             RadixDark.Green[6],
-			OnSolid:             Palette.Neutral.White,
 		},
 	},
 	"radix:graphite": {
 		{
 			Base:                RadixLight.Gray[8],
-			Subtle:              RadixLight.Gray[2],
-			Selected:            RadixLight.Gray[4],
-			IndicatorCandidates: [4]color.NRGBA{RadixLight.Gray[8], RadixLight.Gray[9], RadixLight.Gray[10], RadixLight.Gray[11]},
-			TextCandidates:      []color.NRGBA{RadixLight.Gray[10], RadixDark.Gray[7], RadixDark.Gray[6], RadixLight.Gray[11]},
-			Solid:               RadixDark.Gray[8],
-			Hover:               RadixLight.Gray[10],
-			Pressed:             RadixDark.Gray[7],
+			Solid:               RadixLight.Gray[8],
+			Hover:               RadixLight.Gray[9],
+			Pressed:             RadixLight.Gray[10],
 			OnSolid:             Palette.Neutral.White,
+			Subtle:              RadixLight.Gray[2],
+			Selected:            RadixLight.Gray[3],
+			IndicatorCandidates: [4]color.NRGBA{RadixLight.Gray[8], RadixLight.Gray[9], RadixLight.Gray[10], RadixLight.Gray[11]},
+			TextCandidates:      []color.NRGBA{RadixLight.Gray[10], RadixLight.Gray[11]},
 		},
 		{
 			Base:                RadixDark.Gray[8],
+			Solid:               RadixDark.Gray[8],
+			Hover:               RadixDark.Gray[9],
+			Pressed:             RadixDark.Gray[7],
+			OnSolid:             Palette.Neutral.White,
 			Subtle:              RadixDark.Gray[3],
 			Selected:            RadixDark.Gray[4],
 			IndicatorCandidates: [4]color.NRGBA{RadixDark.Gray[8], RadixDark.Gray[9], RadixDark.Gray[10], RadixDark.Gray[11]},
 			TextCandidates:      []color.NRGBA{RadixDark.Gray[10], RadixDark.Gray[11]},
-			Solid:               RadixDark.Gray[8],
-			Hover:               RadixLight.Gray[10],
-			Pressed:             RadixDark.Gray[7],
-			OnSolid:             Palette.Neutral.White,
 		},
 	},
 }
@@ -3385,87 +3385,87 @@ func lightSemantic() Semantic {
 	return Semantic{
 		Color: Colors{
 			Bg: ColorsBg{
-				Window: RadixLight.Slate[3],
+				Window: RadixLight.Gray[3],
 			},
 			Surface: ColorsSurface{
 				Card:            Palette.Neutral.White,
-				Terminal:        RadixLight.Slate[0],
+				Terminal:        RadixLight.Gray[0],
 				Raised:          Palette.Neutral.White,
-				Sunken:          RadixLight.Slate[2],
-				Input:           RadixLight.Slate[1],
-				Field:           RadixLight.Slate[2],
-				Zebra:           RadixLight.Slate[1],
-				SettingsGroup:   RadixLight.Slate[1],
-				Control:         RadixLight.Slate[2],
-				ControlStrong:   RadixLight.Slate[3],
-				SegmentTrack:    RadixLight.Slate[2],
+				Sunken:          RadixLight.Gray[2],
+				Input:           Palette.Neutral.White,
+				Field:           RadixLight.Gray[1],
+				Zebra:           RadixLight.Gray[1],
+				SettingsGroup:   RadixLight.Gray[1],
+				Control:         RadixLight.Gray[2],
+				ControlStrong:   RadixLight.Gray[3],
+				SegmentTrack:    RadixLight.Gray[2],
 				SegmentSelected: Palette.Neutral.White,
-				Keycap:          RadixLight.Slate[0],
-				LiftStack:       RadixLight.Slate[1],
+				Keycap:          Palette.Neutral.White,
+				LiftStack:       RadixLight.Gray[1],
 			},
 			State: ColorsState{
-				Hover:          RadixLight.Slate[3],
-				Selected:       RadixLight.Slate[4],
-				RowHover:       RadixLight.Slate[3],
-				RowSelected:    RadixLight.Slate[4],
-				Pressed:        RadixLight.Slate[4],
-				OnWindow:       RadixLight.Slate[4],
-				RailSelected:   RadixLightAlpha.Gray[5],
-				SelectedAccent: RadixLight.Blue[4],
+				Hover:          RadixLight.Gray[1],
+				Selected:       RadixLight.Gray[2],
+				RowHover:       RadixLight.Gray[2],
+				RowSelected:    RadixLight.Gray[3],
+				Pressed:        RadixLight.Gray[3],
+				OnWindow:       RadixLight.Gray[5],
+				RailSelected:   RadixLightAlpha.Gray[4],
+				SelectedAccent: RadixLight.Blue[3],
 				TabHover:       Palette.White.A42,
-				RailHover:      RadixLightAlpha.Slate[2],
-				RailPressed:    RadixLightAlpha.Slate[4],
+				RailHover:      RadixLightAlpha.Gray[2],
+				RailPressed:    RadixLightAlpha.Gray[4],
 			},
 			Border: ColorsBorder{
-				Card:            RadixLightAlpha.Slate[3],
-				Terminal:        RadixLightAlpha.Slate[5],
-				Subtle:          RadixLight.Slate[3],
-				Divider:         RadixLight.Slate[2],
-				Tab:             RadixLight.Slate[5],
-				Control:         RadixLight.Slate[6],
-				Field:           RadixLight.Slate[6],
-				FieldHover:      RadixLight.Slate[7],
-				SettingsRow:     RadixLight.Slate[3],
-				Check:           RadixLight.Slate[9],
-				Keycap:          RadixLight.Slate[6],
-				SeparatorWindow: RadixLight.Slate[6],
-				OnGlass:         RadixLightAlpha.Slate[4],
-				Raised:          RadixLightAlpha.Slate[5],
-				HairlineStrong:  RadixLightAlpha.Slate[6],
-				ControlHover:    RadixLight.Slate[7],
+				Card:            RadixLightAlpha.Gray[2],
+				Terminal:        RadixLightAlpha.Gray[3],
+				Subtle:          RadixLight.Gray[2],
+				Divider:         RadixLight.Gray[2],
+				Tab:             RadixLight.Gray[3],
+				Control:         RadixLight.Gray[4],
+				Field:           RadixLight.Gray[5],
+				FieldHover:      RadixLight.Gray[6],
+				SettingsRow:     RadixLight.Gray[2],
+				Check:           RadixLight.Gray[8],
+				Keycap:          RadixLight.Gray[4],
+				SeparatorWindow: RadixLight.Gray[6],
+				OnGlass:         RadixLightAlpha.Gray[3],
+				Raised:          RadixLightAlpha.Gray[3],
+				HairlineStrong:  RadixLightAlpha.Gray[4],
+				ControlHover:    RadixLight.Gray[6],
 			},
 			Text: ColorsText{
-				Primary:        RadixLight.Slate[11],
-				Secondary:      RadixLight.Slate[10],
-				Tertiary:       RadixLight.Slate[10],
-				Quaternary:     RadixLight.Slate[10],
-				Muted:          RadixLight.Slate[10],
-				Strong:         RadixLight.Slate[11],
-				Action:         RadixLight.Slate[11],
-				NeutralBadge:   RadixLight.Slate[10],
-				Disabled:       RadixLight.Slate[8],
-				Placeholder:    RadixLight.Slate[7],
+				Primary:        RadixLight.Gray[11],
+				Secondary:      RadixLight.Gray[10],
+				Tertiary:       RadixLight.Gray[10],
+				Quaternary:     RadixLight.Gray[9],
+				Muted:          RadixLight.Gray[10],
+				Strong:         RadixLight.Gray[11],
+				Action:         RadixLight.Gray[11],
+				NeutralBadge:   RadixLight.Gray[10],
+				Disabled:       RadixLight.Gray[7],
+				Placeholder:    RadixLight.Gray[8],
 				OnAccent:       Palette.Neutral.White,
 				Accent:         RadixLight.Blue[10],
-				AccentStrong:   RadixDark.Blue[7],
-				SelectedAccent: RadixDark.Blue[6],
+				AccentStrong:   RadixLight.Blue[10],
+				SelectedAccent: RadixLight.Blue[10],
 			},
 			Icon: ColorsIcon{
-				Default:    RadixLight.Slate[10],
-				Subtle:     RadixLight.Slate[9],
-				Faint:      RadixLight.Slate[8],
+				Default:    RadixLight.Gray[10],
+				Subtle:     RadixLight.Gray[9],
+				Faint:      RadixLight.Gray[8],
 				Folder:     RadixLight.Blue[8],
 				FolderFill: RadixLight.Blue[3],
 			},
 			Focus: ColorsFocus{
-				Ring: RadixLight.Blue[10],
+				Ring: RadixLight.Blue[9],
 			},
 			Accent: ColorsAccent{
 				Default:     RadixLight.Blue[8],
-				Solid:       RadixLight.Blue[10],
-				Hover:       RadixDark.Blue[7],
-				Pressed:     RadixDark.Blue[6],
-				Indicator:   RadixLight.Blue[10],
+				Solid:       RadixLight.Blue[8],
+				Hover:       RadixLight.Blue[9],
+				Pressed:     RadixLight.Blue[10],
+				Indicator:   RadixLight.Blue[8],
 				OnIndicator: Palette.Neutral.White,
 				Subtle:      RadixLight.Blue[2],
 				Tint035:     Palette.BlueOverlay.A035,
@@ -3482,35 +3482,35 @@ func lightSemantic() Semantic {
 			},
 			Success: ColorsSuccess{
 				Default: RadixLight.Green[8],
-				Text:    RadixDark.Green[7],
+				Text:    RadixLight.Green[10],
 				Subtle:  RadixLight.Green[2],
 				Halo:    RadixLightAlpha.Green[3],
 				OnGlass: RadixLightAlpha.Green[3],
 			},
 			Warning: ColorsWarning{
-				Default:    RadixLight.Amber[10],
-				Text:       RadixDark.Amber[7],
-				TextStrong: RadixDark.Amber[7],
+				Default:    RadixLight.Amber[8],
+				Text:       RadixLight.Amber[10],
+				TextStrong: RadixLight.Amber[10],
 				Subtle:     RadixLight.Amber[2],
 				Tint14:     RadixLightAlpha.Amber[2],
 				Halo:       RadixLightAlpha.Amber[2],
 			},
 			Status: ColorsStatus{
-				Offline:       RadixLight.Slate[8],
-				Paused:        RadixLight.Slate[8],
+				Offline:       RadixLight.Gray[7],
+				Paused:        RadixLight.Gray[7],
 				Scrollbar:     Palette.Material.ScrollbarLight,
-				DividerHandle: RadixLight.Slate[7],
+				DividerHandle: RadixLight.Gray[7],
 				Danger:        RadixLight.Red[10],
 			},
 			Fill: ColorsFill{
-				Quiet:           RadixLightAlpha.Slate[2],
-				Quieter:         RadixLightAlpha.Slate[1],
-				Placeholder:     RadixLightAlpha.Slate[1],
-				PlaceholderEdge: RadixLightAlpha.Slate[2],
-				Strong:          RadixLight.Slate[11],
-				Shimmer:         RadixLight.Slate[1],
-				QuietHover:      Palette.Black.A08,
-				Skeleton:        RadixLight.Slate[3],
+				Quiet:           RadixLightAlpha.Gray[2],
+				Quieter:         RadixLightAlpha.Gray[1],
+				Placeholder:     RadixLightAlpha.Gray[1],
+				PlaceholderEdge: RadixLightAlpha.Gray[2],
+				Strong:          RadixLight.Gray[11],
+				Shimmer:         RadixLight.Gray[1],
+				QuietHover:      RadixLightAlpha.Gray[3],
+				Skeleton:        RadixLight.Gray[3],
 			},
 			Traffic: ColorsTraffic{
 				Close:    Palette.Traffic.Red,
@@ -3534,17 +3534,17 @@ func lightSemantic() Semantic {
 				Text:       RadixLight.Red[10],
 				OnTitleTab: RadixLight.Red[10],
 				Subtle:     RadixLight.Red[2],
-				Solid:      RadixLight.Red[10],
-				Hover:      RadixDark.Red[7],
-				Pressed:    RadixDark.Red[6],
+				Solid:      RadixLight.Red[8],
+				Hover:      RadixLight.Red[9],
+				Pressed:    RadixLight.Red[10],
 				OnSolid:    Palette.Neutral.White,
 				Tint14:     RadixLightAlpha.Red[3],
 			},
 			Protocol: ColorsProtocol{
 				SftpBg:    RadixLight.Blue[2],
 				SftpGlyph: RadixLight.Blue[10],
-				FtpBg:     RadixLight.Slate[2],
-				FtpGlyph:  RadixLight.Slate[10],
+				FtpBg:     RadixLight.Gray[2],
+				FtpGlyph:  RadixLight.Gray[10],
 			},
 			Overlay: ColorsOverlay{
 				Backdrop: Palette.BlackA.A40,
@@ -3561,12 +3561,12 @@ func lightSemantic() Semantic {
 			},
 			Scrim: Palette.Black.A18,
 			Switch: ColorsSwitch{
-				KnobOff: RadixLight.Slate[11],
+				KnobOff: Palette.Neutral.White,
 			},
 			Keycap: ColorsKeycap{
 				InkBg:    Palette.WhiteA.A16,
 				InkText:  Palette.White.A75,
-				AccentBg: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x33},
+				AccentBg: Palette.Black.A20,
 				DangerBg: Palette.Black.A20,
 			},
 			Toast: ColorsToast{
@@ -3860,7 +3860,7 @@ func lightSemantic() Semantic {
 			FloatButton:       Shadow{{X: 0, Y: 2, Blur: 8, Spread: 0, Color: Palette.Black.A10}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A08}},
 			Lift:              Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A10}, {X: 0, Y: 10, Blur: 28, Spread: 0, Color: Palette.Black.A16}, {X: 0, Y: 2, Blur: 6, Spread: 0, Color: Palette.Black.A08}},
 			LiftStack:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A08}, {X: 0, Y: 4, Blur: 10, Spread: 0, Color: Palette.Black.A06}},
-			FocusRing:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Blue[10]}},
+			FocusRing:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Blue[9]}},
 			HoverRing:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.Black.A14}},
 			Flash:             Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.BlueOverlay.A18, Inset: true}},
 			Placeholder:       Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.Black.A05, Inset: true}},
@@ -3872,11 +3872,11 @@ func lightSemantic() Semantic {
 			Popover:           Palette.Shadow.Popover,
 			Dialog:            Shadow{{X: 0, Y: 10, Blur: 30, Spread: 0, Color: Palette.BlackA.A30}},
 			Modal:             Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A12}, {X: 0, Y: 24, Blur: 64, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x38}}, {X: 0, Y: 4, Blur: 16, Spread: 0, Color: Palette.Black.A08}},
-			InputFocus:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: RadixLight.Blue[10], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 2, Color: Palette.BlueOverlay.A08}},
-			InputError:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Red[10], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: RadixLightAlpha.Red[3]}},
+			InputFocus:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: RadixLight.Blue[9], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 2, Color: Palette.BlueOverlay.A10}},
+			InputError:        Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Red[8], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: RadixLightAlpha.Red[3]}},
 			SwitchKnob:        Shadow{{X: 0, Y: 1, Blur: 2, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x33}}},
 			ThemeSelected:     Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.BlueOverlay.A16}},
-			ControlFocus:      Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Blue[10]}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueOverlay.A16}},
+			ControlFocus:      Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Blue[9]}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueOverlay.A16}},
 			CardInset:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A06, Inset: true}},
 		},
 		Glass: Glass{
@@ -3913,7 +3913,7 @@ func lightSemantic() Semantic {
 			TitlebarTint:              Palette.Ratio.N0_92,
 			AgentRingUnfocused:        Palette.Ratio.N0_55,
 			AgentRingHover:            Palette.Ratio.N0_78,
-			InactivePaneTint:          0.16,
+			InactivePaneTint:          0.04,
 			DragSource:                Palette.Ratio.N0_4,
 			LiftStackBack:             Palette.Ratio.N0_8,
 			Hidden:                    Palette.Ratio.N0,
@@ -3999,66 +3999,69 @@ func lightSemantic() Semantic {
 
 // darkOverrides resolves the dark semantic aliases.
 func darkOverrides(s *Semantic) {
-	s.Color.Bg.Window = RadixDark.Slate[1]
-	s.Color.Surface.Card = RadixDark.Slate[2]
-	s.Color.Surface.Terminal = RadixDark.Slate[2]
-	s.Color.Surface.Raised = RadixDark.Slate[4]
-	s.Color.Surface.Sunken = RadixDark.Slate[3]
-	s.Color.Surface.Input = RadixDark.Slate[2]
-	s.Color.Surface.Field = RadixDark.Slate[3]
-	s.Color.Surface.Zebra = RadixDark.Slate[3]
-	s.Color.Surface.Control = RadixDark.Slate[4]
-	s.Color.Surface.ControlStrong = RadixDark.Slate[5]
-	s.Color.Surface.Keycap = RadixDark.Slate[3]
-	s.Color.Surface.SettingsGroup = RadixDark.Slate[4]
-	s.Color.Surface.SegmentTrack = RadixDark.Slate[3]
-	s.Color.Surface.SegmentSelected = RadixDark.Slate[6]
-	s.Color.State.Hover = RadixDark.Slate[4]
-	s.Color.State.Selected = RadixDark.Slate[5]
-	s.Color.State.Pressed = RadixDark.Slate[5]
-	s.Color.State.OnWindow = RadixDark.Slate[4]
-	s.Color.State.RailSelected = RadixDarkAlpha.Gray[5]
-	s.Color.State.RowHover = RadixDark.Slate[4]
-	s.Color.State.RowSelected = RadixDark.Slate[5]
-	s.Color.State.SelectedAccent = RadixDark.Blue[4]
-	s.Color.Border.Card = RadixDarkAlpha.Slate[5]
-	s.Color.Border.Terminal = RadixDarkAlpha.Slate[5]
-	s.Color.Border.Subtle = RadixDark.Slate[5]
-	s.Color.Border.Divider = RadixDark.Slate[4]
-	s.Color.Border.Tab = RadixDark.Slate[5]
-	s.Color.Border.Control = RadixDark.Slate[6]
-	s.Color.Border.Keycap = RadixDark.Slate[6]
-	s.Color.Border.SeparatorWindow = RadixDark.Slate[6]
-	s.Color.Border.Field = RadixDark.Slate[6]
-	s.Color.Border.FieldHover = RadixDark.Slate[7]
-	s.Color.Border.SettingsRow = RadixDark.Slate[5]
-	s.Color.Border.Check = RadixDark.Slate[8]
-	s.Color.Border.OnGlass = RadixDarkAlpha.Slate[4]
-	s.Color.Border.Raised = RadixDarkAlpha.Slate[5]
-	s.Color.Border.HairlineStrong = RadixDarkAlpha.Slate[6]
-	s.Color.Text.Primary = RadixDark.Slate[11]
-	s.Color.Text.Secondary = RadixDark.Slate[10]
-	s.Color.Text.Tertiary = RadixDark.Slate[10]
-	s.Color.Text.Quaternary = RadixDark.Slate[10]
-	s.Color.Text.Muted = RadixDark.Slate[10]
-	s.Color.Text.Strong = RadixDark.Slate[11]
-	s.Color.Text.Action = RadixDark.Slate[11]
-	s.Color.Text.NeutralBadge = RadixDark.Slate[10]
-	s.Color.Text.Disabled = RadixDark.Slate[7]
-	s.Color.Text.Placeholder = RadixDark.Slate[7]
+	s.Color.Bg.Window = RadixDark.Gray[0]
+	s.Color.Surface.Card = RadixDark.Gray[2]
+	s.Color.Surface.Terminal = RadixDark.Gray[1]
+	s.Color.Surface.Raised = RadixDark.Gray[3]
+	s.Color.Surface.Sunken = RadixDark.Gray[1]
+	s.Color.Surface.Input = RadixDark.Gray[1]
+	s.Color.Surface.Field = RadixDark.Gray[3]
+	s.Color.Surface.Zebra = RadixDark.Gray[3]
+	s.Color.Surface.Control = RadixDark.Gray[3]
+	s.Color.Surface.ControlStrong = RadixDark.Gray[4]
+	s.Color.Surface.Keycap = RadixDark.Gray[3]
+	s.Color.Surface.SettingsGroup = RadixDark.Gray[3]
+	s.Color.Surface.SegmentTrack = RadixDark.Gray[1]
+	s.Color.Surface.SegmentSelected = RadixDark.Gray[5]
+	s.Color.State.Hover = RadixDark.Gray[3]
+	s.Color.State.Selected = RadixDark.Gray[4]
+	s.Color.State.Pressed = RadixDark.Gray[5]
+	s.Color.State.OnWindow = RadixDark.Gray[3]
+	s.Color.State.RailSelected = RadixDarkAlpha.Gray[4]
+	s.Color.State.RowHover = RadixDark.Gray[3]
+	s.Color.State.RowSelected = RadixDark.Gray[4]
+	s.Color.State.SelectedAccent = RadixDark.Blue[3]
+	s.Color.Border.Card = RadixDarkAlpha.Gray[2]
+	s.Color.Border.Terminal = RadixDarkAlpha.Gray[3]
+	s.Color.Border.Subtle = RadixDark.Gray[4]
+	s.Color.Border.Divider = RadixDark.Gray[3]
+	s.Color.Border.Tab = RadixDark.Gray[4]
+	s.Color.Border.Control = RadixDark.Gray[5]
+	s.Color.Border.Keycap = RadixDark.Gray[5]
+	s.Color.Border.SeparatorWindow = RadixDark.Gray[5]
+	s.Color.Border.Field = RadixDark.Gray[5]
+	s.Color.Border.FieldHover = RadixDark.Gray[6]
+	s.Color.Border.SettingsRow = RadixDark.Gray[4]
+	s.Color.Border.Check = RadixDark.Gray[7]
+	s.Color.Border.OnGlass = RadixDarkAlpha.Gray[3]
+	s.Color.Border.Raised = RadixDarkAlpha.Gray[3]
+	s.Color.Border.HairlineStrong = RadixDarkAlpha.Gray[4]
+	s.Color.Text.Primary = RadixDark.Gray[11]
+	s.Color.Text.Secondary = RadixDark.Gray[10]
+	s.Color.Text.Tertiary = RadixDark.Gray[10]
+	s.Color.Text.Quaternary = RadixDark.Gray[9]
+	s.Color.Text.Muted = RadixDark.Gray[10]
+	s.Color.Text.Strong = RadixDark.Gray[11]
+	s.Color.Text.Action = RadixDark.Gray[11]
+	s.Color.Text.NeutralBadge = RadixDark.Gray[10]
+	s.Color.Text.Disabled = RadixDark.Gray[7]
+	s.Color.Text.Placeholder = RadixDark.Gray[8]
 	s.Color.Text.Accent = RadixDark.Blue[10]
 	s.Color.Text.AccentStrong = RadixDark.Blue[10]
 	s.Color.Text.SelectedAccent = RadixDark.Blue[10]
-	s.Color.Icon.Default = RadixDark.Slate[10]
-	s.Color.Icon.Subtle = RadixDark.Slate[10]
-	s.Color.Icon.Faint = RadixDark.Slate[8]
+	s.Color.Icon.Default = RadixDark.Gray[10]
+	s.Color.Icon.Subtle = RadixDark.Gray[9]
+	s.Color.Icon.Faint = RadixDark.Gray[8]
 	s.Color.Icon.Folder = RadixDark.Blue[10]
 	s.Color.Icon.FolderFill = RadixDark.Blue[3]
-	s.Color.Focus.Ring = RadixDark.Blue[10]
+	s.Color.Focus.Ring = RadixDark.Blue[8]
 	s.Color.Accent.Default = RadixDark.Blue[8]
-	s.Color.Accent.Indicator = RadixDark.Blue[10]
-	s.Color.Accent.OnIndicator = RadixDark.Slate[0]
-	s.Color.Accent.Subtle = RadixDark.Blue[3]
+	s.Color.Accent.Solid = RadixDark.Blue[8]
+	s.Color.Accent.Hover = RadixDark.Blue[9]
+	s.Color.Accent.Pressed = RadixLight.Blue[10]
+	s.Color.Accent.Indicator = RadixDark.Blue[8]
+	s.Color.Accent.OnIndicator = Palette.Neutral.White
+	s.Color.Accent.Subtle = RadixDark.Blue[2]
 	s.Color.Accent.Tint16 = Palette.BlueOverlay.A24
 	s.Color.Accent.Tint10 = Palette.BlueOverlay.A18
 	s.Color.Success.Default = RadixDark.Green[8]
@@ -4072,13 +4075,13 @@ func darkOverrides(s *Semantic) {
 	s.Color.Warning.Subtle = RadixDark.Amber[2]
 	s.Color.Warning.Tint14 = RadixDarkAlpha.Amber[3]
 	s.Color.Warning.Halo = RadixDarkAlpha.Amber[3]
-	s.Color.Status.Offline = RadixDark.Slate[8]
-	s.Color.Status.Paused = RadixDark.Slate[8]
-	s.Color.Fill.Quiet = RadixDarkAlpha.Slate[2]
-	s.Color.Fill.Quieter = RadixDarkAlpha.Slate[1]
-	s.Color.Fill.Placeholder = RadixDarkAlpha.Slate[1]
-	s.Color.Fill.PlaceholderEdge = RadixDarkAlpha.Slate[2]
-	s.Color.Fill.Strong = RadixDark.Slate[11]
+	s.Color.Status.Offline = RadixDark.Gray[7]
+	s.Color.Status.Paused = RadixDark.Gray[7]
+	s.Color.Fill.Quiet = RadixDarkAlpha.Gray[2]
+	s.Color.Fill.Quieter = RadixDarkAlpha.Gray[1]
+	s.Color.Fill.Placeholder = RadixDarkAlpha.Gray[1]
+	s.Color.Fill.PlaceholderEdge = RadixDarkAlpha.Gray[2]
+	s.Color.Fill.Strong = RadixDark.Gray[11]
 	s.Color.Traffic.Edge = Palette.BlackA.A25
 	s.Color.Tooltip.Bg = Palette.Material.TooltipDark
 	s.Color.Glass.TitleTab = Palette.WhiteA.A12
@@ -4090,7 +4093,7 @@ func darkOverrides(s *Semantic) {
 	s.Shadow.PaneOutline = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A10, Inset: true}}
 	s.Shadow.TitleTab = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A10}, {X: 0, Y: 1, Blur: 2, Spread: 0, Color: Palette.BlackA.A30}}
 	s.Shadow.Lift = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A14}, {X: 0, Y: 10, Blur: 28, Spread: 0, Color: Palette.BlackA.A45}, {X: 0, Y: 2, Blur: 6, Spread: 0, Color: Palette.BlackA.A25}}
-	s.Shadow.FocusRing = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Blue[10]}}
+	s.Shadow.FocusRing = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Blue[8]}}
 	s.Shadow.HoverRing = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.WhiteA.A20}}
 	s.Shadow.Ghost = Shadow{{X: 0, Y: 8, Blur: 24, Spread: 0, Color: Palette.BlackA.A45}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A12}}
 	s.Shadow.Tooltip = Shadow{{X: 0, Y: 4, Blur: 12, Spread: 0, Color: Palette.BlackA.A40}}
@@ -4099,38 +4102,41 @@ func darkOverrides(s *Semantic) {
 	s.Shadow.Placeholder = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: Palette.WhiteA.A08, Inset: true}}
 	s.Shadow.GlassHighlight = Shadow{{X: 0, Y: 0.5, Blur: 0, Spread: 0, Color: Palette.WhiteA.A10, Inset: true}}
 	s.Opacity.OsTint = Palette.Ratio.N0_18
-	s.Opacity.InactivePaneTint = 0.2
-	s.Color.Fill.Shimmer = RadixDark.Slate[3]
+	s.Opacity.InactivePaneTint = 0.14
+	s.Color.Fill.Shimmer = RadixDark.Gray[3]
 	s.Color.State.TabHover = Palette.WhiteA.A10
-	s.Color.State.RailHover = RadixDarkAlpha.Slate[2]
-	s.Color.State.RailPressed = RadixDarkAlpha.Slate[4]
+	s.Color.State.RailHover = RadixDarkAlpha.Gray[2]
+	s.Color.State.RailPressed = RadixDarkAlpha.Gray[4]
 	s.Color.Status.Scrollbar = Palette.Material.ScrollbarDark
-	s.Color.Status.DividerHandle = RadixDark.Slate[8]
+	s.Color.Status.DividerHandle = RadixDark.Gray[7]
 	s.Color.Status.Danger = RadixDark.Red[10]
-	s.Color.Surface.LiftStack = RadixDark.Slate[4]
+	s.Color.Surface.LiftStack = RadixDark.Gray[4]
 	s.Color.Danger.Default = RadixDark.Red[8]
 	s.Color.Danger.Text = RadixDark.Red[10]
 	s.Color.Danger.OnTitleTab = RadixDark.Red[11]
 	s.Color.Danger.Subtle = RadixDark.Red[2]
+	s.Color.Danger.Solid = RadixDark.Red[8]
+	s.Color.Danger.Hover = RadixDark.Red[9]
+	s.Color.Danger.Pressed = RadixLight.Red[10]
 	s.Color.Protocol.SftpBg = RadixDark.Blue[2]
 	s.Color.Protocol.SftpGlyph = RadixDark.Blue[10]
-	s.Color.Protocol.FtpBg = RadixDark.Slate[2]
-	s.Color.Protocol.FtpGlyph = RadixDark.Slate[10]
-	s.Color.Fill.QuietHover = Palette.WhiteA.A12
+	s.Color.Protocol.FtpBg = RadixDark.Gray[3]
+	s.Color.Protocol.FtpGlyph = RadixDark.Gray[10]
+	s.Color.Fill.QuietHover = RadixDarkAlpha.Gray[3]
 	s.Shadow.Popover = Palette.Shadow.PopoverDark
-	s.Color.Border.ControlHover = RadixDark.Slate[7]
+	s.Color.Border.ControlHover = RadixDark.Gray[6]
 	s.Shadow.Dialog = Shadow{{X: 0, Y: 10, Blur: 30, Spread: 0, Color: Palette.BlackA.A50}}
-	s.Color.Fill.Skeleton = RadixDark.Slate[7]
+	s.Color.Fill.Skeleton = RadixDark.Gray[6]
 	s.Color.Danger.Tint14 = RadixDarkAlpha.Red[3]
 	s.Color.Scrim = Palette.BlackA.A45
 	s.Shadow.Modal = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A12}, {X: 0, Y: 24, Blur: 64, Spread: 0, Color: color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x8c}}, {X: 0, Y: 4, Blur: 16, Spread: 0, Color: Palette.BlackA.A30}}
-	s.Shadow.InputFocus = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: RadixDark.Blue[10], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 2, Color: Palette.BlueOverlay.A10}}
-	s.Shadow.InputError = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Red[10], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: RadixDarkAlpha.Red[3]}}
+	s.Shadow.InputFocus = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1, Color: RadixDark.Blue[8], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 2, Color: Palette.BlueOverlay.A16}}
+	s.Shadow.InputError = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Red[8], Inset: true}, {X: 0, Y: 0, Blur: 0, Spread: 3, Color: RadixDarkAlpha.Red[3]}}
 	s.Shadow.ThemeSelected = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.BlueOverlay.A24}}
 	s.Color.Switch.KnobOff = Palette.Neutral.White
 	s.Color.Toast.Action = RadixDark.Blue[11]
 	s.Color.Keycap.InkText = Palette.White.A85
-	s.Shadow.ControlFocus = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Blue[10]}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueOverlay.A24}}
+	s.Shadow.ControlFocus = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Blue[8]}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueOverlay.A24}}
 	s.Shadow.CardInset = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A08, Inset: true}}
 }
 
@@ -4986,7 +4992,7 @@ func buildComponents(s *Semantic) Components {
 			Gap:            s.Space.N7,
 			FocusShadow:    s.Shadow.InputFocus,
 			ErrorShadow:    s.Shadow.InputError,
-			Placeholder:    s.Color.Text.Secondary,
+			Placeholder:    s.Color.Text.Placeholder,
 			Icon:           s.Color.Text.Tertiary,
 			MonoFont:       s.Font.Family.Mono,
 			MonoSize:       s.Size.InputMonoSize,
@@ -5095,7 +5101,7 @@ func buildComponents(s *Semantic) Components {
 			H:          s.Size.SwitchHeight,
 			KnobSize:   s.Size.SwitchKnob,
 			Inset:      s.Space.N2,
-			Off:        s.Color.Border.Keycap,
+			Off:        s.Color.Border.ControlHover,
 			On:         s.Color.Accent.Solid,
 			Knob:       s.Color.Switch.KnobOff,
 			KnobOn:     s.Color.Text.OnAccent,
