@@ -14,9 +14,9 @@ func TestFilePaneFooterExpandsWhenTextGrowsOrSpaceReturns(t *testing.T) {
 		Install(c)
 		ui.Box(c).Absolute().Left(0).Top(0).Size(width, 40).Children(func() {
 			footer := FilePaneFooter(c, FooterProps{
-				Leading: IconLaptop,
-				Source:  source,
-				Items:   []string{item},
+				Leading:    IconLaptop,
+				Source:     source,
+				Items:      []string{item},
 				NoDividers: true,
 			})
 			footer.Children(func() { ui.Spacer(c) })
