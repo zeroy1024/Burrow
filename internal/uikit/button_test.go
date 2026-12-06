@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/theme"
 )
 
@@ -47,7 +46,7 @@ func TestSolidButtonForegroundMatchesFilledBackground(t *testing.T) {
 				theme.Set(surface)
 				label := "Save"
 				if choice.variant == ButtonDanger {
-					label = locales.MessageCleanUpRecords()
+					label = "Delete"
 				}
 				tt := ui.NewTester(func(c *ui.Context) {
 					Install(c)
@@ -143,7 +142,7 @@ func TestDangerButtonKeepsWhiteTextWhenAppearanceChanges(t *testing.T) {
 	const scale = 3
 	tt := ui.NewTester(func(c *ui.Context) {
 		Install(c)
-		Button(c, locales.MessageCleanUpRecords(), ButtonProps{Variant: ButtonDanger, Kbd: "H"}).
+		Button(c, "Delete", ButtonProps{Variant: ButtonDanger, Kbd: "H"}).
 			Absolute().Left(12).Top(12).Width(152)
 	}, 180, 62)
 	tt.SetScale(scale)
