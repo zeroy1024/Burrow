@@ -9,8 +9,8 @@
 | 层 | 数量 | 说明 |
 |---|---|---|
 | palette（primitives） | 687 | 原始色值与刻度，其中 17 个为推导值（derived） |
-| semantic（每个主题一份） | 525 | 浅色作为基础，深色覆盖其中 139 个 |
-| component | 1127 | 只引用 semantic；换主题时自动跟随 |
+| semantic（每个主题一份） | 535 | 浅色作为基础，深色覆盖其中 149 个 |
+| component | 1140 | 只引用 semantic；换主题时自动跟随 |
 
 ## 1. 三层结构与引用规则
 
@@ -65,7 +65,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 
 - 设计稿没画：`color.state.pressed`（按下）、`size.dropLine`（MyGo `ListState.Reorder` 插入线 2px）、组件 `menu.*`（按浮起层/拖动卡片推导）、`button.bgHover/bgPressed`、`iconButton.bgHover`。
 - tab 拖动、窗格拖动没有单独设计：`reorderMotion.tabDisplace / paneDisplace / paneDrop` 沿用 sider 拖动的弹簧参数。
-- 暗色主题覆盖 139 项，使用 Radix 暗色色阶和暗色材质。
+- 暗色主题覆盖 149 项，使用 Radix 暗色色阶和暗色材质。
 - 原生文件面板补充尺寸与演示传输吞吐标为 **derived**。侧栏旧连接状态和会话选中令牌继续供兼容用途，`siderItem.bgActive` 表示目录条目的原生焦点反馈。
 - 检查深色品牌字形对比度（如 CentOS、Debian）；渲染时可向白色混合，不改写品牌原色。
 
@@ -1001,6 +1001,13 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `color.glass.float` | rgba(255,255,255,0.7) | rgba(255,255,255,0.1) | 悬浮胶囊（回到底部） |
 | `color.glass.bar` | rgba(255,255,255,0.42) | rgba(255,255,255,0.08) | v4 玻璃栏（无渐隐时） |
 | `color.glass.highlight` | rgba(255,255,255,0.9) | rgba(255,255,255,0.1) | 玻璃顶部内高光 |
+| `color.glass.searchBg` | rgba(0,0,0,0.0588235) | rgba(255,255,255,0.0705882) | 原生玻璃上的内凹搜索框底色 |
+| `color.glass.rowHover` | rgba(0,0,0,0.0588235) | rgba(255,255,255,0.0705882) | 原生玻璃上的列表行悬停底色 |
+| `color.glass.rowActive` | rgba(0,0,0,0.0901961) | rgba(255,255,255,0.133333) | 原生玻璃上的目录聚焦底色 |
+| `color.glass.inset` | rgba(0,0,0,0.035) | rgba(255,255,255,0.0352941) | 磨砂卡片内嵌分组与面板底色 |
+| `color.glass.zebra` | rgba(0,0,0,0.0235294) | rgba(255,255,255,0.0352941) | 磨砂卡片内列表斑马纹 |
+| `color.glass.selectedTile` | rgba(255,255,255,0.75) | rgba(255,255,255,0.12) | 原生玻璃选中行内的图标块底色 |
+| `color.glass.sidebarBackdrop` | #e8e8e8 | #191919 | 原生玻璃侧栏的对比度估算基准底色 |
 | `color.danger.default` | #e5484d | ＝ | 失败圆点、失败图标 |
 | `color.danger.text` | #ce2c31 | #ff9592 | 失败文字 |
 | `color.danger.onTitleTab` | #ce2c31 | #ffd1d9 | 标题栏选中标签的错误文字 |
@@ -1336,6 +1343,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `shadow.themeSelected` | 0px 0px 0px 3px rgba(0,144,255,0.160784) | 0px 0px 0px 3px rgba(0,144,255,0.239216) | 外观主题卡片选中光晕 |
 | `shadow.controlFocus` | 0px 0px 0px 1.5px #0588f0, 0px 0px 0px 5.5px rgba(0,144,255,0.160784) | 0px 0px 0px 1.5px #0090ff, 0px 0px 0px 5.5px rgba(0,144,255,0.239216) |  |
 | `shadow.cardInset` | inset 0px 0px 0px 0.5px rgba(0,0,0,0.06) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.08) | UIKit 卡片内描边，外框几何不变 |
+| `shadow.cardTranslucent` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.75), 0px 1px 3px 0px rgba(0,0,0,0.06), 0px 0px 0px 0.5px rgba(0,0,0,0.07) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.12), 0px 1px 4px 0px rgba(0,0,0,0.25), 0px 0px 0px 0.5px rgba(0,0,0,0.25) | 半透明窗口下的磨砂卡片内高光与轻投影 |
 
 ### glass
 | token | Light | Dark（derived） | 用途 |
@@ -1391,6 +1399,8 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `opacity.collapseContentFadeFactor` | 1.6 | ＝ |  |
 | `opacity.sparklineFill` | 0.2 | ＝ | 趋势图渐变填充顶部不透明度 |
 | `opacity.sparklineHalo` | 0.18 | ＝ |  |
+| `opacity.cardFrosted` | 0.88 | 0.8 | 半透明窗口下的磨砂卡片底色不透明度 |
+| `opacity.sidebarFrosted` | 0.76 | 0.68 | 半透明窗口下的磨砂侧栏卡片底色不透明度 |
 
 ### motion
 | token | Light | Dark（derived） | 用途 |
@@ -1588,6 +1598,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `search.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
 | `search.easing` | `{motion.easing.search}` | cubic-bezier(0.42,0,0.58,1) |  |
 | `search.lineHeight` | `{font.lineHeight.input}` | 18px | 统一空输入与中文占位文字行高，避免字体回退造成基线偏移 |
+| `search.bgOnGlass` | `{color.glass.searchBg}` | rgba(0,0,0,0.0588235) | 原生玻璃上的内凹搜索框底色 |
 
 ### groupHeader
 | token | 引用 | Light 值 | 说明 |
@@ -1648,6 +1659,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `siderItem.moreBg` | `{color.surface.controlStrong}` | #e8e8e8 | sider 行内「更多」按钮 |
 | `siderItem.moreIcon` | `{color.text.muted}` | #646464 | 未选中 tab、rail 图标、按钮图标 |
 | `siderItem.transition` | `{motion.duration.focus}` | 160ms | 焦点/悬停切换 |
+| `siderItem.bgHoverOnGlass` | `{color.glass.rowHover}` | rgba(0,0,0,0.0588235) | 原生玻璃上的列表行悬停底色 |
+| `siderItem.bgActiveOnGlass` | `{color.glass.rowActive}` | rgba(0,0,0,0.0901961) | 原生玻璃上的目录聚焦底色 |
+| `siderItem.bgSelectedOnGlass` | `{color.accent.tint16}` | rgba(0,144,255,0.160784) | 焦点光晕 |
 
 ### osLogo
 | token | 引用 | Light 值 | 说明 |
@@ -1666,6 +1680,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `card.bg` | `{color.surface.card}` | #ffffff | 内容卡片 / sider / FTP 面板 |
 | `card.radius` | `{radius.card}` | 10px |  |
 | `card.shadow` | `{shadow.cardInset}` | inset 0px 0px 0px 0.5px rgba(0,0,0,0.06) | UIKit 卡片内描边，外框几何不变 |
+| `card.frostedOpacity` | `{opacity.cardFrosted}` | 0.88 | 半透明窗口下的磨砂卡片底色不透明度 |
+| `card.sidebarFrostedOpacity` | `{opacity.sidebarFrosted}` | 0.76 | 半透明窗口下的磨砂侧栏卡片底色不透明度 |
+| `card.translucentShadow` | `{shadow.cardTranslucent}` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.75), 0px 1px 3px 0px rgba(0,0,0,0.06), 0px 0px 0px 0.5px rgba(0,0,0,0.07) | 半透明窗口下的磨砂卡片内高光与轻投影 |
 
 ### pane
 | token | 引用 | Light 值 | 说明 |
@@ -1945,6 +1962,7 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `fileList.headerBg` | `{color.surface.card}` | #ffffff | 内容卡片 / sider / FTP 面板 |
 | `fileList.columnGap` | `{space.16}` | 16px |  |
 | `fileList.nameMinWidth` | `{size.tableNameMinWidth}` | 160px |  |
+| `fileList.zebraOnGlass` | `{color.glass.zebra}` | rgba(0,0,0,0.0235294) | 磨砂卡片内列表斑马纹 |
 
 ### progress
 | token | 引用 | Light 值 | 说明 |
@@ -2572,6 +2590,9 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `settings.selectWidth` | `{size.settingsSelect}` | 220px |  |
 | `settings.numberWidth` | `{size.settingsNumber}` | 64px |  |
 | `settings.rowGap` | `{space.16}` | 16px |  |
+| `settings.groupBgOnGlass` | `{color.glass.inset}` | rgba(0,0,0,0.035) | 磨砂卡片内嵌分组与面板底色 |
+| `settings.navItemOnGlass` | `{color.accent.tint16}` | rgba(0,144,255,0.160784) | 焦点光晕 |
+| `settings.navHoverOnGlass` | `{color.glass.rowHover}` | rgba(0,0,0,0.0588235) | 原生玻璃上的列表行悬停底色 |
 
 ### schemeCard
 | token | 引用 | Light 值 | 说明 |
@@ -2795,6 +2816,8 @@ siderItem.nameColor             ← component，只能引用 semantic
 | `listRow.gap` | `{space.9}` | 9px |  |
 | `listRow.meta` | `{color.text.secondary}` | #646464 | 次要文字、主机副标题、状态栏 |
 | `listRow.bgHover` | `{color.state.rowHover}` | #f0f0f0 | 列表行悬停 |
+| `listRow.bgHoverOnGlass` | `{color.glass.rowHover}` | rgba(0,0,0,0.0588235) | 原生玻璃上的列表行悬停底色 |
+| `listRow.bgSelectedOnGlass` | `{color.accent.tint16}` | rgba(0,144,255,0.160784) | 焦点光晕 |
 
 ### paneHeader
 | token | 引用 | Light 值 | 说明 |

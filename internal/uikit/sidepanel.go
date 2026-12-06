@@ -83,7 +83,7 @@ func SidePanel(c *ui.Context, props SidePanelProps, body func()) SidePanelResult
 			content.Children(body)
 			if scroll.Y < scroll.MaxY {
 				ScrollFade(c, EdgeBottom, ScrollFadeProps{
-					Height: t.Size.FadeExtent, Gradient: true, Background: Color(t.Color.Surface.Card),
+					Height: t.Size.FadeExtent, Gradient: true, Background: CardSurfaceBg(c, t),
 				})
 			}
 			if props.ScrollOverlay != nil {

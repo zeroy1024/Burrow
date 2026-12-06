@@ -695,7 +695,7 @@ func (a *app) uploadFinderPaths(c *ui.Context, session *fileSession, paths []str
 }
 
 func (a *app) fileScrollEdge(c *ui.Context, height float32, bottom bool) {
-	background := uikit.Color(theme.Current().C.Card.Bg)
+	background := uikit.CardSurfaceBg(c, theme.Current())
 	edge := uikit.EdgeTop
 	if bottom {
 		edge = uikit.EdgeBottom

@@ -69,3 +69,35 @@ func TestListRowMetadataStaysReadableThroughSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestListRowOnGlassScopesTranslucentStyling(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	for _, th := range []*theme.Theme{theme.Light(), theme.Dark()} {
+		t.Run(th.Name, func(t *testing.T) {
+			theme.Set(th)
+			render := func(onGlass bool) color.NRGBA {
+				img := ui.Render(func(c *ui.Context) {
+					Install(c)
+					SetBackdropTranslucent(c, true)
+					c.Root().Background(Color(th.Color.Glass.SidebarBackdrop))
+					row := ListRow(c, ListRowProps{
+						OnGlass: onGlass, Selected: true, Focused: true,
+					})
+					row.Height(36)
+				}, 120, 40, 1)
+				return color.NRGBA(img.RGBAAt(60, 18))
+			}
+			glassFill := render(true)
+			opaqueFill := render(false)
+			wantGlass := theme.Composite(th.C.ListRow.BgSelectedOnGlass, th.Color.Glass.SidebarBackdrop)
+			wantOpaque := theme.Composite(th.C.FilePaneFocus.SelBgActive, th.Color.Glass.SidebarBackdrop)
+			if glassFill != wantGlass {
+				t.Errorf("onGlass selected fill = %v, want %v", glassFill, wantGlass)
+			}
+			if opaqueFill != wantOpaque {
+				t.Errorf("non-glass selected fill inside translucent window = %v, want %v", opaqueFill, wantOpaque)
+			}
+		})
+	}
+}

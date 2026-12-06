@@ -54,7 +54,11 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 	}
 	parts := SearchParts{Root: ui.Box(c).Height(height).Shrink(0).Radius(p.Radius).Disabled(props.Disabled)}
 	if props.Variant == SearchSunken {
-		parts.Root.Margin(0, p.MarginX, p.MarginBottom, p.MarginX).Background(Color(p.Bg))
+		bg := Color(p.Bg)
+		if BackdropTranslucent(c) {
+			bg = Color(p.BgOnGlass)
+		}
+		parts.Root.Margin(0, p.MarginX, p.MarginBottom, p.MarginX).Background(bg)
 	} else {
 		parts.Root.Background(Color(t.C.Input.Bg))
 	}

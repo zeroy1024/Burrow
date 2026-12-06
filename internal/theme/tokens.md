@@ -9,8 +9,8 @@ UI color scales come from the sRGB palettes in [Radix Colors 3.0.0](https://www.
 | Layer | Count | Purpose |
 |---|---|---|
 | palette (primitives) | 687 | Literal colors/scales, including 17 derived values |
-| semantic (per theme) | 525 | Light provides the base and Dark overrides 139 values |
-| component | 1127 | Semantic references only; follows the current theme |
+| semantic (per theme) | 535 | Light provides the base and Dark overrides 149 values |
+| component | 1140 | Semantic references only; follows the current theme |
 
 ## 1. Layers and reference rules
 
@@ -65,7 +65,7 @@ siderItem.nameColor             <- component, references semantics only
 
 - Missing from designs: pressed state, `size.dropLine` (2px MyGo `ListState.Reorder` line), `menu.*` derived from raised/dragged surfaces, button hover/pressed, icon-button hover.
 - Tab/pane drag reuse sidebar springs: `reorderMotion.tabDisplace / paneDisplace / paneDrop`.
-- Dark overrides 139 values with dark Radix scales and material settings.
+- Dark overrides 149 values with dark Radix scales and material settings.
 - Extra native-pane dimensions and demo throughput are derived. Deprecated sidebar connection/selection tokens remain for compatibility. `siderItem.bgActive` denotes catalog focus.
 - Check dark brand-glyph contrast (for example CentOS/Debian); glyph rendering can mix toward white without rewriting the original brand palette.
 
@@ -1001,6 +1001,13 @@ Solid, hover, subtle and selected roles follow Radix steps 9, 10, 3 and 4 of eac
 | `color.glass.float` | rgba(255,255,255,0.7) | rgba(255,255,255,0.1) | Floating scroll-to-bottom capsule |
 | `color.glass.bar` | rgba(255,255,255,0.42) | rgba(255,255,255,0.08) | v4 glass bar without fade |
 | `color.glass.highlight` | rgba(255,255,255,0.9) | rgba(255,255,255,0.1) | Glass top inner highlight |
+| `color.glass.searchBg` | rgba(0,0,0,0.0588235) | rgba(255,255,255,0.0705882) | Sunken search-field background on native glass |
+| `color.glass.rowHover` | rgba(0,0,0,0.0588235) | rgba(255,255,255,0.0705882) | Hovered row background on native glass |
+| `color.glass.rowActive` | rgba(0,0,0,0.0901961) | rgba(255,255,255,0.133333) | Focused catalog-row background on native glass |
+| `color.glass.inset` | rgba(0,0,0,0.035) | rgba(255,255,255,0.0352941) | Nested group and inset-panel background inside frosted cards |
+| `color.glass.zebra` | rgba(0,0,0,0.0235294) | rgba(255,255,255,0.0352941) | Alternating list-row tint inside frosted cards |
+| `color.glass.selectedTile` | rgba(255,255,255,0.75) | rgba(255,255,255,0.12) | Icon-tile fill inside a selected row on native glass |
+| `color.glass.sidebarBackdrop` | #e8e8e8 | #191919 | Nominal backdrop color for contrast checks on transparent sidebars |
 | `color.danger.default` | #e5484d | ＝ | Failure dots and icons |
 | `color.danger.text` | #ce2c31 | #ff9592 | Failure text |
 | `color.danger.onTitleTab` | #ce2c31 | #ffd1d9 | Error label on a selected title bar tab |
@@ -1336,6 +1343,7 @@ Solid, hover, subtle and selected roles follow Radix steps 9, 10, 3 and 4 of eac
 | `shadow.themeSelected` | 0px 0px 0px 3px rgba(0,144,255,0.160784) | 0px 0px 0px 3px rgba(0,144,255,0.239216) | Selected appearance-card glow |
 | `shadow.controlFocus` | 0px 0px 0px 1.5px #0588f0, 0px 0px 0px 5.5px rgba(0,144,255,0.160784) | 0px 0px 0px 1.5px #0090ff, 0px 0px 0px 5.5px rgba(0,144,255,0.239216) |  |
 | `shadow.cardInset` | inset 0px 0px 0px 0.5px rgba(0,0,0,0.06) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.08) | UIKit inner card border without changing outer geometry |
+| `shadow.cardTranslucent` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.75), 0px 1px 3px 0px rgba(0,0,0,0.06), 0px 0px 0px 0.5px rgba(0,0,0,0.07) | inset 0px 0px 0px 0.5px rgba(255,255,255,0.12), 0px 1px 4px 0px rgba(0,0,0,0.25), 0px 0px 0px 0.5px rgba(0,0,0,0.25) | Frosted card specular inner rim and soft elevation shadow |
 
 ### glass
 | token | Light | Dark (derived) | Purpose |
@@ -1391,6 +1399,8 @@ Solid, hover, subtle and selected roles follow Radix steps 9, 10, 3 and 4 of eac
 | `opacity.collapseContentFadeFactor` | 1.6 | ＝ |  |
 | `opacity.sparklineFill` | 0.2 | ＝ | Top opacity of trend gradient fill |
 | `opacity.sparklineHalo` | 0.18 | ＝ |  |
+| `opacity.cardFrosted` | 0.88 | 0.8 | Frosted card fill opacity over translucent window material |
+| `opacity.sidebarFrosted` | 0.76 | 0.68 | Frosted sidebar card fill opacity over translucent window material |
 
 ### motion
 | token | Light | Dark (derived) | Purpose |
@@ -1588,6 +1598,7 @@ References and resolved Light values; Dark follows the corresponding semantic va
 | `search.transition` | `{motion.duration.focus}` | 160ms | Focus/hover transition |
 | `search.easing` | `{motion.easing.search}` | cubic-bezier(0.42,0,0.58,1) |  |
 | `search.lineHeight` | `{font.lineHeight.input}` | 18px | Align empty-input and Chinese-placeholder line heights across font fallback |
+| `search.bgOnGlass` | `{color.glass.searchBg}` | rgba(0,0,0,0.0588235) | Sunken search-field background on native glass |
 
 ### groupHeader
 | token | Reference | Light value | Description |
@@ -1648,6 +1659,9 @@ References and resolved Light values; Dark follows the corresponding semantic va
 | `siderItem.moreBg` | `{color.surface.controlStrong}` | #e8e8e8 | Inline sidebar More button |
 | `siderItem.moreIcon` | `{color.text.muted}` | #646464 | Unselected tabs, rail icons, button icons |
 | `siderItem.transition` | `{motion.duration.focus}` | 160ms | Focus/hover transition |
+| `siderItem.bgHoverOnGlass` | `{color.glass.rowHover}` | rgba(0,0,0,0.0588235) | Hovered row background on native glass |
+| `siderItem.bgActiveOnGlass` | `{color.glass.rowActive}` | rgba(0,0,0,0.0901961) | Focused catalog-row background on native glass |
+| `siderItem.bgSelectedOnGlass` | `{color.accent.tint16}` | rgba(0,144,255,0.160784) | Focus glow |
 
 ### osLogo
 | token | Reference | Light value | Description |
@@ -1666,6 +1680,9 @@ References and resolved Light values; Dark follows the corresponding semantic va
 | `card.bg` | `{color.surface.card}` | #ffffff | Content cards, sidebar, FTP panes |
 | `card.radius` | `{radius.card}` | 10px |  |
 | `card.shadow` | `{shadow.cardInset}` | inset 0px 0px 0px 0.5px rgba(0,0,0,0.06) | UIKit inner card border without changing outer geometry |
+| `card.frostedOpacity` | `{opacity.cardFrosted}` | 0.88 | Frosted card fill opacity over translucent window material |
+| `card.sidebarFrostedOpacity` | `{opacity.sidebarFrosted}` | 0.76 | Frosted sidebar card fill opacity over translucent window material |
+| `card.translucentShadow` | `{shadow.cardTranslucent}` | inset 0px 0px 0px 0.5px rgba(255,255,255,0.75), 0px 1px 3px 0px rgba(0,0,0,0.06), 0px 0px 0px 0.5px rgba(0,0,0,0.07) | Frosted card specular inner rim and soft elevation shadow |
 
 ### pane
 | token | Reference | Light value | Description |
@@ -1945,6 +1962,7 @@ References and resolved Light values; Dark follows the corresponding semantic va
 | `fileList.headerBg` | `{color.surface.card}` | #ffffff | Content cards, sidebar, FTP panes |
 | `fileList.columnGap` | `{space.16}` | 16px |  |
 | `fileList.nameMinWidth` | `{size.tableNameMinWidth}` | 160px |  |
+| `fileList.zebraOnGlass` | `{color.glass.zebra}` | rgba(0,0,0,0.0235294) | Alternating list-row tint inside frosted cards |
 
 ### progress
 | token | Reference | Light value | Description |
@@ -2572,6 +2590,9 @@ References and resolved Light values; Dark follows the corresponding semantic va
 | `settings.selectWidth` | `{size.settingsSelect}` | 220px |  |
 | `settings.numberWidth` | `{size.settingsNumber}` | 64px |  |
 | `settings.rowGap` | `{space.16}` | 16px |  |
+| `settings.groupBgOnGlass` | `{color.glass.inset}` | rgba(0,0,0,0.035) | Nested group and inset-panel background inside frosted cards |
+| `settings.navItemOnGlass` | `{color.accent.tint16}` | rgba(0,144,255,0.160784) | Focus glow |
+| `settings.navHoverOnGlass` | `{color.glass.rowHover}` | rgba(0,0,0,0.0588235) | Hovered row background on native glass |
 
 ### schemeCard
 | token | Reference | Light value | Description |
@@ -2795,6 +2816,8 @@ References and resolved Light values; Dark follows the corresponding semantic va
 | `listRow.gap` | `{space.9}` | 9px |  |
 | `listRow.meta` | `{color.text.secondary}` | #646464 | Secondary text, host subtitles, status bars |
 | `listRow.bgHover` | `{color.state.rowHover}` | #f0f0f0 | Hovered list row |
+| `listRow.bgHoverOnGlass` | `{color.glass.rowHover}` | rgba(0,0,0,0.0588235) | Hovered row background on native glass |
+| `listRow.bgSelectedOnGlass` | `{color.accent.tint16}` | rgba(0,144,255,0.160784) | Focus glow |
 
 ### paneHeader
 | token | Reference | Light value | Description |

@@ -338,7 +338,7 @@ func (a *app) mcpPage(c *ui.Context) {
 			shown = workspace.Jump("audit-drawer-open", target)
 		}
 		workspace.Children(func() {
-			uikit.Card(c).Key("mcp-main-card").Grow(1).MinWidth(0).FillHeight().Children(func() {
+			uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("mcp-main-card").Grow(1).MinWidth(0).FillHeight().Children(func() {
 				switch a.mcp.activeTab {
 				case mcpTabKeys:
 					a.mcpKeysTab(c)
@@ -363,7 +363,7 @@ func (a *app) mcpPage(c *ui.Context) {
 					MarginStart(t.C.Window.Gutter * shown).Shrink(0).FillHeight().Clip().Children(func() {
 					if target == 1 {
 						transition := ui.ElementTransition{Colors: true, Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{}}
-						uikit.Card(c).Key("mcp-audit-drawer").Width(a.mcp.auditDrawerWidth).Shrink(0).FillHeight().
+						uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("mcp-audit-drawer").Width(a.mcp.auditDrawerWidth).Shrink(0).FillHeight().
 							Transition(transition).Children(func() { a.mcpAuditDrawer(c) })
 					}
 				})
@@ -373,7 +373,7 @@ func (a *app) mcpPage(c *ui.Context) {
 }
 
 func (a *app) mcpHeaderCard(c *ui.Context) {
-	uikit.Card(c).Key("mcp-header-card").FillWidth().Shrink(0).Children(func() {
+	uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("mcp-header-card").FillWidth().Shrink(0).Children(func() {
 		a.mcpServiceBarRow(c)
 		a.mcpTabBarRow(c)
 	})

@@ -37,10 +37,26 @@ func (a *app) translucencyEnabled(c *ui.Context) bool {
 	return a.prefs.Translucency && !a.reduceTransparency
 }
 
+func windowContentVibrancy() bool {
+	return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+}
+
+func (a *app) surfaceTranslucent(c *ui.Context) bool {
+	return windowContentVibrancy() && a.translucencyEnabled(c) && c.Vibrancy() && !c.Preferences().HighContrast
+}
+
+func (a *app) cardProps(c *ui.Context, variant uikit.CardVariant) uikit.CardProps {
+	return uikit.CardProps{
+		Clip:        true,
+		Variant:     variant,
+		Translucent: a.surfaceTranslucent(c),
+	}
+}
+
 func windowVibrancy() mygo.Vibrancy {
 	switch runtime.GOOS {
 	case "darwin":
-		return mygo.VibrancyUnderWindow
+		return mygo.VibrancySidebar
 	case "windows":
 		return mygo.VibrancyMica
 	default:

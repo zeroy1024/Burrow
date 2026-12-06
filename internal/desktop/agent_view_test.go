@@ -70,16 +70,20 @@ func TestAgentRecordStatusColorsFollowActualCardBackground(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
-		name string
-		dark bool
+		name        string
+		dark        bool
+		translucent bool
 	}{
-		{name: "native light", dark: false},
-		{name: "native dark", dark: true},
+		{name: "native light", dark: false, translucent: false},
+		{name: "native dark", dark: true, translucent: false},
+		{name: "native translucent light", dark: false, translucent: true},
+		{name: "native translucent dark", dark: true, translucent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := theme.ForAppearance(tc.dark)
-			palette := newNativeAgentRecordPalette(s, agentFeedScheme(s))
-			if contrast := theme.Contrast(palette.caption, palette.cardTint); contrast < 4.5 {
+			palette := newNativeAgentRecordPalette(s, agentFeedScheme(s), tc.translucent)
+			cardBg := theme.Composite(palette.cardTint, s.Color.Surface.Card)
+			if contrast := theme.Contrast(palette.caption, cardBg); contrast < 4.5 {
 				t.Errorf("native caption contrast = %.2f, want at least 4.5", contrast)
 			}
 			for _, tone := range []uikit.Tone{uikit.ToneMuted, uikit.ToneAccent, uikit.ToneSuccess, uikit.ToneWarning, uikit.ToneDanger} {

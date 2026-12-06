@@ -3,12 +3,20 @@ package uikit
 import (
 	"image/color"
 	"math"
+	"runtime"
 	"strings"
 
 	"github.com/zeroy1024/Burrow/internal/theme"
 
 	"github.com/egoist/mygo/ui"
 )
+
+type backdropTranslucentKey struct{}
+
+type backdropTranslucentState struct {
+	configured bool
+	active     bool
+}
 
 func Color(c color.NRGBA) ui.Color {
 	return ui.Color{R: c.R, G: c.G, B: c.B, A: c.A}
@@ -19,6 +27,28 @@ func Install(c *ui.Context) *ui.Theme {
 	t := UITheme(theme.Current())
 	c.SetTheme(t)
 	return t
+}
+
+// SetBackdropTranslucent records whether the window's content area sits over a
+// native translucent backdrop (macOS sidebar vibrancy or Windows Mica).
+func SetBackdropTranslucent(c *ui.Context, active bool) {
+	state := ui.Local(c.Root(), backdropTranslucentKey{}, func() backdropTranslucentState {
+		return backdropTranslucentState{}
+	})
+	state.configured = true
+	state.active = active
+}
+
+// BackdropTranslucent reports whether content-area cards and sidebars in this
+// window should use translucent materials instead of opaque fills.
+func BackdropTranslucent(c *ui.Context) bool {
+	state := ui.Local(c.Root(), backdropTranslucentKey{}, func() backdropTranslucentState {
+		return backdropTranslucentState{}
+	})
+	if state.configured {
+		return state.active
+	}
+	return (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && c.Vibrancy() && !c.Preferences().HighContrast
 }
 
 func Shadow(e ui.Element, layers theme.Shadow) ui.Element {

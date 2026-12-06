@@ -62,6 +62,7 @@ func (a *app) closeTrayPanel() {
 func (a *app) trayPanelView(c *ui.Context) {
 	t := theme.Current()
 	uikit.Install(c)
+	uikit.SetBackdropTranslucent(c, false)
 	p := t.C.Popover
 	c.Root().Background(ui.Transparent)
 	sessions := a.trayPanelSessions()

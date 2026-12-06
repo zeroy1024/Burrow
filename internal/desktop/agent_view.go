@@ -50,13 +50,14 @@ func (a *app) agentCardList(c *ui.Context, items []agentCardItem, contentWidth f
 		}
 		column.Width(max(1, contentWidth-2*side)).Shrink(0)
 	}
-	key := agentRecordPaletteKey{theme: t, scheme: scheme, colors: colors, native: nativeSurface}
+	translucent := a.surfaceTranslucent(c)
+	key := agentRecordPaletteKey{theme: t, scheme: scheme, colors: colors, native: nativeSurface, translucent: translucent}
 	cache := ui.Local(column, "agent-record-palette", func() agentRecordPaletteCache {
 		return agentRecordPaletteCache{}
 	})
 	if cache.key != key {
 		if nativeSurface {
-			cache.key, cache.palette = key, newNativeAgentRecordPalette(t, scheme)
+			cache.key, cache.palette = key, newNativeAgentRecordPalette(t, scheme, translucent)
 		} else {
 			cache.key, cache.palette = key, newAgentRecordPalette(scheme, colors)
 		}
@@ -105,7 +106,7 @@ func (a *app) mcpAgentSessionsTab(c *ui.Context) {
 	t := theme.Current()
 	views := a.sortedAgentViews()
 	if len(views) == 0 {
-		uikit.Card(c).Key("mcp-agent-sessions-empty").Grow(1).MinHeight(0).FillWidth().Children(func() {
+		uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("mcp-agent-sessions-empty").Grow(1).MinHeight(0).FillWidth().Center().Children(func() {
 			uikit.EmptyState(c, uikit.EmptyProps{
 				IconName: uikit.IconBot,
 				Title:    locales.AgentSessionsEmptyTitle(),
@@ -117,7 +118,7 @@ func (a *app) mcpAgentSessionsTab(c *ui.Context) {
 	selected, allMode := a.selectedAgentView(views)
 	ui.Row(c).Key("mcp-agent-sessions").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Gap(t.C.Window.Gutter).Children(func() {
 		a.agentSessionListCard(c, views, selected, allMode)
-		uikit.Card(c).Key("mcp-agent-session-detail").Grow(1).MinWidth(0).FillHeight().Children(func() {
+		uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("mcp-agent-session-detail").Grow(1).MinWidth(0).FillHeight().Children(func() {
 			if allMode {
 				a.agentAllSessionsPane(c, views)
 			} else if selected != nil {
@@ -141,7 +142,8 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 		}
 	}
 
-	uikit.Card(c).Key("mcp-agent-list-card").Width(listWidth).Shrink(0).FillHeight().Children(func() {
+	translucent := a.surfaceTranslucent(c)
+	uikit.Card(c, a.cardProps(c, uikit.CardSidebar)).Key("mcp-agent-list-card").Width(listWidth).Shrink(0).FillHeight().Children(func() {
 		// Card title header (matches Gateway / SSH sidebar cards)
 		ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.N14, t.Space.N14, t.Space.N10, t.Space.N16).
 			AlignItems(ui.Center).Gap(t.Space.N8).Children(func() {
@@ -159,12 +161,16 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 						runningTotal := a.agentRunningCount()
 						allRow, allText := uikit.ListRowWithText(c, uikit.ListRowProps{
 							Key: agentAllSessionsID, Label: locales.AgentSessionsAllActivity(),
-							Selected: allMode, Focused: true, PaddingY: t.Space.N8,
+							OnGlass: translucent, Selected: allMode, Focused: true, PaddingY: t.Space.N8,
 						})
 						allRow.AlignItems(ui.Center).Children(func() {
 							tileBg := theme.WithAlpha(t.Color.Accent.Default, .12)
 							if allMode {
-								tileBg = t.Color.Surface.Card
+								if translucent {
+									tileBg = t.Color.Glass.SelectedTile
+								} else {
+									tileBg = t.Color.Surface.Card
+								}
 							}
 							uikit.IconTile(c, uikit.IconTileProps{Background: tileBg}, func() {
 								uikit.Icon(c, uikit.IconActivity, uikit.IconProps{Tone: uikit.ToneAccent})
@@ -174,7 +180,7 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 									uikit.Text(c, locales.AgentSessionsAllActivity(), uikit.TextProps{Style: uikit.TextBodyStrong}).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
 									if runningTotal > 0 {
-										agentRowRunningIndicator(c, allMode)
+										agentRowRunningIndicator(c, allMode, translucent)
 									}
 								})
 								allText(c, locales.AgentSessionsSummary(len(views), totalOps), uikit.TextProps{
@@ -203,7 +209,7 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 						isSelected := !allMode && selected == view
 						row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 							Key: view.id, Label: h.name,
-							Selected: isSelected, Focused: true, PaddingY: t.Space.N8,
+							OnGlass: translucent, Selected: isSelected, Focused: true, PaddingY: t.Space.N8,
 						})
 						row.AlignItems(ui.Center).Children(func() {
 							tileProps := uikit.IconTileProps{}
@@ -213,7 +219,11 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 								iconTone = uikit.ToneAccent
 							}
 							if isSelected {
-								tileProps.Background = t.Color.Surface.Card
+								if translucent {
+									tileProps.Background = t.Color.Glass.SelectedTile
+								} else {
+									tileProps.Background = t.Color.Surface.Card
+								}
 							}
 							uikit.IconTile(c, tileProps, func() {
 								uikit.Icon(c, agentSessionIcon(h.protocol), uikit.IconProps{Tone: iconTone})
@@ -224,7 +234,7 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
 									switch {
 									case isRunning:
-										agentRowRunningIndicator(c, isSelected)
+										agentRowRunningIndicator(c, isSelected, translucent)
 									case view.unread:
 										ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Size.DotSm / 2).
 											Background(uikit.Color(t.Color.Accent.Default)).Shrink(0).PassThrough()
@@ -278,16 +288,18 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 				Label: locales.AgentSessionsScrollbar(), State: &a.mcp.agentListBar,
 			})
 		})
-
-		// Footer summary (matches Gateway / SSH sider footer)
-		uikit.SiderFooter(c, botIcon, locales.AgentSessionsSummary(len(views), totalOps))
 	})
 }
 
-func agentRowRunningIndicator(c *ui.Context, selected bool) {
+func agentRowRunningIndicator(c *ui.Context, selected, onGlass bool) {
 	t := theme.Current()
 	bg := t.Color.Surface.Card
-	if selected {
+	if onGlass {
+		bg = t.Color.Glass.SidebarBackdrop
+		if selected {
+			bg = theme.Composite(t.C.ListRow.BgSelectedOnGlass, bg)
+		}
+	} else if selected {
 		bg = theme.Composite(t.C.FilePaneFocus.SelBgActive, t.Color.Surface.Card)
 	}
 	ink := theme.EnsureContrast(t.Color.Accent.Default, bg, 4.5)
@@ -591,7 +603,7 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 						})
 						switch {
 						case isRunning:
-							agentRowRunningIndicator(c, false)
+							agentRowRunningIndicator(c, false, false)
 						case view.unread:
 							ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Size.DotSm / 2).
 								Background(uikit.Color(t.Color.Accent.Default)).Shrink(0)
@@ -672,10 +684,11 @@ type agentStatusColors struct {
 }
 
 type agentRecordPaletteKey struct {
-	theme  *theme.Theme
-	scheme *termtheme.Scheme
-	colors uikit.TerminalColors
-	native bool
+	theme       *theme.Theme
+	scheme      *termtheme.Scheme
+	colors      uikit.TerminalColors
+	native      bool
+	translucent bool
 }
 
 type agentRecordPaletteCache struct {
@@ -706,15 +719,20 @@ type agentRecordStyle struct {
 	keyboardFocused    bool
 }
 
-func newNativeAgentRecordPalette(t *theme.Theme, scheme *termtheme.Scheme) agentRecordPalette {
+func newNativeAgentRecordPalette(t *theme.Theme, scheme *termtheme.Scheme, translucent bool) agentRecordPalette {
 	cardBg := t.Color.Surface.Card
 	boxBg := t.Color.Surface.Sunken
+	paintBg := boxBg
+	if translucent {
+		paintBg = t.Color.Glass.Inset
+		boxBg = theme.Composite(paintBg, cardBg)
+	}
 	palette := agentRecordPalette{
 		scheme:      *scheme,
 		background:  boxBg,
-		cardTint:    boxBg,
-		headerTint:  boxBg,
-		panelTint:   boxBg,
+		cardTint:    paintBg,
+		headerTint:  paintBg,
+		panelTint:   paintBg,
 		cardBorder:  t.Color.Border.Control,
 		divider:     t.Color.Border.Control,
 		panelBorder: t.Color.Border.Control,
@@ -980,7 +998,7 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 					if request.Tool == "ssh_exec" {
 						prefix = "$"
 					}
-					renderLines("input", input, prefix, style.panelTint)
+					renderLines("input", input, prefix, style.background)
 				})
 
 				// Error / policy interception strip
@@ -1026,7 +1044,7 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 							mygo.Clipboard.WriteText(agentLinesPlainText(lines))
 						}
 					})
-					renderLines("output", lines, "", style.panelTint)
+					renderLines("output", lines, "", style.background)
 				})
 			})
 		})

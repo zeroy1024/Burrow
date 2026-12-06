@@ -88,7 +88,11 @@ func SettingsGroupTitle(c *ui.Context, title, help string, actions func()) ui.El
 
 func SettingsGroupBody(c *ui.Context) ui.Element {
 	p := theme.Current().C.Settings
-	return ui.Column(c).FillWidth().Radius(p.GroupRadius).Background(Color(p.GroupBg)).Border(p.GroupBorderWidth, Color(p.GroupBorder))
+	bg := p.GroupBg
+	if BackdropTranslucent(c) {
+		bg = p.GroupBgOnGlass
+	}
+	return ui.Column(c).FillWidth().Radius(p.GroupRadius).Background(Color(bg)).Border(p.GroupBorderWidth, Color(p.GroupBorder))
 }
 
 func SettingsDivider(c *ui.Context) ui.Element {
@@ -191,13 +195,18 @@ func SettingsNavItem(c *ui.Context, props SettingsNavItemProps) ui.Element {
 func AnimateSettingsNavPill(c *ui.Context, list ui.Element, items []ui.Element, selected int, reduceMotion bool) {
 	t := theme.Current()
 	p := t.C.Settings
+	bg, hover := Color(p.NavItemOn), Color(t.Color.State.Hover)
+	if BackdropTranslucent(c) {
+		bg = Color(p.NavItemOnGlass)
+		hover = Color(p.NavHoverOnGlass)
+	}
 	paintSlidingSelection(
 		list,
 		items,
 		selected,
 		slidingSelectionStyle{
-			background: Color(p.NavItemOn),
-			hover:      Color(t.Color.State.Hover),
+			background: bg,
+			hover:      hover,
 			radius:     p.NavItemRadius,
 			feedback:   Tween(t.Motion.Duration.Focus),
 			reduced:    reduceMotion || c.Preferences().ReduceMotion,

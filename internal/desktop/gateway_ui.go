@@ -426,15 +426,15 @@ func (a *app) gatewayPage(c *ui.Context) {
 			return
 		}
 		ui.Row(c).Key("gateway-workspace").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Gap(t.C.Window.Gutter).Children(func() {
-			uikit.Card(c).Key("gateway-list").Width(a.page().sidebarWidth).Shrink(0).Children(func() { a.gatewayList(c) })
-			uikit.Card(c).Key("gateway-detail").Grow(1).MinWidth(0).Children(func() { a.gatewayDetail(c) })
+			uikit.Card(c, a.cardProps(c, uikit.CardSidebar)).Key("gateway-list").Width(a.page().sidebarWidth).Shrink(0).Children(func() { a.gatewayList(c) })
+			uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("gateway-detail").Grow(1).MinWidth(0).Children(func() { a.gatewayDetail(c) })
 		})
 	})
 }
 
 func (a *app) gatewayDefaultBar(c *ui.Context) {
 	t := theme.Current()
-	uikit.Card(c).Key("gateway-default-bar").FillWidth().Shrink(0).Padding(t.Space.N10, t.Space.N16).Children(func() {
+	uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("gateway-default-bar").FillWidth().Shrink(0).Padding(t.Space.N10, t.Space.N16).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N12).Children(func() {
 			uikit.Icon(c, routeIcon, uikit.IconProps{Tone: uikit.ToneSecondary})
 			uikit.Text(c, locales.MessageDefaultAppGateway(), uikit.TextProps{Style: uikit.TextBodyStrong}).Shrink(0)
@@ -505,7 +505,7 @@ func (a *app) gatewayDefaultBar(c *ui.Context) {
 
 func (a *app) gatewayEmptyState(c *ui.Context) {
 	t := theme.Current()
-	uikit.Card(c).Key("gateway-empty").Grow(1).FillWidth().Center().Role(ui.RoleStatus).Label(locales.MessageNoGatewaysYet()).Children(func() {
+	uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("gateway-empty").Grow(1).FillWidth().Center().Role(ui.RoleStatus).Label(locales.MessageNoGatewaysYet()).Children(func() {
 		ui.Column(c).AlignItems(ui.Center).Gap(t.Space.N10).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Margin(0, 0, t.Space.N10, 0).Children(func() {
 				tile := t.C.IconTile.SizeLg
@@ -554,17 +554,10 @@ func (a *app) gatewayEmptyState(c *ui.Context) {
 
 func (a *app) gatewayList(c *ui.Context) {
 	page := a.page()
-	live := 0
-	for _, g := range a.gateways {
-		if a.gatewayLive(g.ID) {
-			live++
-		}
-	}
 	result := uikit.Sider(c, locales.GatewaysTitle(), uikit.SiderProps{
 		Motion: uikit.MotionOverride(a.reduceMotion(c)),
-		Label:  locales.MessageGatewayList(), AddLabel: locales.MessageAddGateway(), AddIcon: plusIcon, FooterIcon: routeIcon,
-		Footer: locales.GatewaysCount(len(a.gateways), live),
-		Query:  &page.query,
+		Label:  locales.MessageGatewayList(), AddLabel: locales.MessageAddGateway(), AddIcon: plusIcon,
+		Query: &page.query,
 		Search: uikit.SearchProps{Label: locales.MessageSearchGateways(), Placeholder: locales.MessageSearchGatewaysAndAddresses(), Icon: searchIcon,
 			Handle: &page.search, Kbd: shortcutDisplay(a.shortcutBinding("host.search"))},
 	}, func() { a.gatewayListBody(c) })
@@ -650,11 +643,20 @@ func (a *app) gatewayRow(c *ui.Context, g gatewayConfig) {
 		Padding(0, p.PaddingRight, 0, p.PaddingLeft).Gap(p.Gap).Radius(p.Radius).Role(ui.RoleListItem).
 		Label(g.Name + "，" + address).Selected(selected).FocusRing(false).TextColor(uikit.Color(p.NameColor)).
 		Transition(a.catalogTransition(catalogHostDrag))
+	translucent := a.surfaceTranslucent(c)
 	background := ui.Transparent
 	if selected {
-		background = uikit.Color(p.BgActive)
+		if translucent {
+			background = uikit.Color(p.BgSelectedOnGlass)
+		} else {
+			background = uikit.Color(p.BgActive)
+		}
 	} else if row.Hovered() {
-		background = uikit.Color(p.BgHover)
+		if translucent {
+			background = uikit.Color(p.BgHoverOnGlass)
+		} else {
+			background = uikit.Color(p.BgHover)
+		}
 	}
 	row.Background(row.AnimateColor("row-bg", background, uikit.Tween(p.Transition)))
 	if row.FocusVisible() {
@@ -669,14 +671,20 @@ func (a *app) gatewayRow(c *ui.Context, g gatewayConfig) {
 		ui.Box(c).Shrink(0).PassThrough().Children(func() {
 			gatewayKindTile(c, g.Kind, t.C.IconTile.Size, t.C.IconButton.IconSizeSm, t.C.IconTile.Radius)
 			if a.gatewayLive(g.ID) {
-				// The ring takes the row's resting color so the dot reads as cut into the tile.
-				ring := uikit.Color(t.Color.Surface.Card)
-				if selected {
-					ring = uikit.Color(p.BgActive)
+				if translucent {
+					dot := ui.Box(c).Absolute().Right(-t.Space.N2).Bottom(-t.Space.N2).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Pill).
+						Background(uikit.Color(t.Color.Success.Default)).PassThrough()
+					uikit.Shadow(dot, t.Shadow.DotOnline)
+				} else {
+					// The ring takes the row's resting color so the dot reads as cut into the tile.
+					ring := uikit.Color(t.Color.Surface.Card)
+					if selected {
+						ring = uikit.Color(p.BgActive)
+					}
+					dot := t.Size.Dot + 2*t.Space.N2
+					ui.Box(c).Absolute().Right(-t.Space.N3).Bottom(-t.Space.N3).Size(dot, dot).Radius(t.Radius.Pill).
+						Background(uikit.Color(t.Color.Success.Default)).Border(t.Space.N2, ring).PassThrough()
 				}
-				dot := t.Size.Dot + 2*t.Space.N2
-				ui.Box(c).Absolute().Right(-t.Space.N3).Bottom(-t.Space.N3).Size(dot, dot).Radius(t.Radius.Pill).
-					Background(uikit.Color(t.Color.Success.Default)).Border(t.Space.N2, ring).PassThrough()
 			}
 		})
 		uikit.SiderRowLabel(c, g.Name, address)

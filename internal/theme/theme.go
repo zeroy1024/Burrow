@@ -541,10 +541,17 @@ type ColorsTooltip struct {
 
 // ColorsGlass groups tokens.
 type ColorsGlass struct {
-	TitleTab  color.NRGBA // 标题栏选中 tab
-	Float     color.NRGBA // 悬浮胶囊（回到底部）
-	Bar       color.NRGBA // v4 玻璃栏（无渐隐时）
-	Highlight color.NRGBA // 玻璃顶部内高光
+	TitleTab        color.NRGBA // 标题栏选中 tab
+	Float           color.NRGBA // 悬浮胶囊（回到底部）
+	Bar             color.NRGBA // v4 玻璃栏（无渐隐时）
+	Highlight       color.NRGBA // 玻璃顶部内高光
+	SearchBg        color.NRGBA // 原生玻璃上的内凹搜索框底色
+	RowHover        color.NRGBA // 原生玻璃上的列表行悬停底色
+	RowActive       color.NRGBA // 原生玻璃上的目录聚焦底色
+	Inset           color.NRGBA // 磨砂卡片内嵌分组与面板底色
+	Zebra           color.NRGBA // 磨砂卡片内列表斑马纹
+	SelectedTile    color.NRGBA // 原生玻璃选中行内的图标块底色
+	SidebarBackdrop color.NRGBA // 原生玻璃侧栏的对比度估算基准底色
 }
 
 // ColorsDanger groups tokens.
@@ -959,6 +966,7 @@ type Shadows struct {
 	ThemeSelected     Shadow // 外观主题卡片选中光晕
 	ControlFocus      Shadow
 	CardInset         Shadow // UIKit 卡片内描边，外框几何不变
+	CardTranslucent   Shadow // 半透明窗口下的磨砂卡片内高光与轻投影
 }
 
 // GlassFade groups tokens.
@@ -1029,6 +1037,8 @@ type Opacities struct {
 	CollapseContentFadeFactor float32
 	SparklineFill             float32 // 趋势图渐变填充顶部不透明度
 	SparklineHalo             float32
+	CardFrosted               float32 // 半透明窗口下的磨砂卡片底色不透明度
+	SidebarFrosted            float32 // 半透明窗口下的磨砂侧栏卡片底色不透明度
 }
 
 // MotionDuration groups tokens.
@@ -1255,6 +1265,7 @@ type SearchTokens struct {
 	Transition   time.Duration // ← motion.duration.focus
 	Easing       Bezier        // ← motion.easing.search
 	LineHeight   float32       // ← font.lineHeight.input
+	BgOnGlass    color.NRGBA   // ← color.glass.searchBg
 }
 
 // GroupHeaderTokens groups tokens.
@@ -1315,6 +1326,9 @@ type SiderItemTokens struct {
 	MoreBg            color.NRGBA   // ← color.surface.controlStrong
 	MoreIcon          color.NRGBA   // ← color.text.muted
 	Transition        time.Duration // ← motion.duration.focus
+	BgHoverOnGlass    color.NRGBA   // ← color.glass.rowHover
+	BgActiveOnGlass   color.NRGBA   // ← color.glass.rowActive
+	BgSelectedOnGlass color.NRGBA   // ← color.accent.tint16
 }
 
 // OsLogoTokens groups tokens.
@@ -1330,9 +1344,12 @@ type OsLogoTokens struct {
 
 // CardTokens groups tokens.
 type CardTokens struct {
-	Bg     color.NRGBA // ← color.surface.card
-	Radius float32     // ← radius.card
-	Shadow Shadow      // ← shadow.cardInset
+	Bg                    color.NRGBA // ← color.surface.card
+	Radius                float32     // ← radius.card
+	Shadow                Shadow      // ← shadow.cardInset
+	FrostedOpacity        float32     // ← opacity.cardFrosted
+	SidebarFrostedOpacity float32     // ← opacity.sidebarFrosted
+	TranslucentShadow     Shadow      // ← shadow.cardTranslucent
 }
 
 // PaneTokens groups tokens.
@@ -1612,6 +1629,7 @@ type FileListTokens struct {
 	HeaderBg         color.NRGBA // ← color.surface.card
 	ColumnGap        float32     // ← space.16
 	NameMinWidth     float32     // ← size.tableNameMinWidth
+	ZebraOnGlass     color.NRGBA // ← color.glass.zebra
 }
 
 // ProgressTokens groups tokens.
@@ -2239,6 +2257,9 @@ type SettingsTokens struct {
 	SelectWidth         float32       // ← size.settingsSelect
 	NumberWidth         float32       // ← size.settingsNumber
 	RowGap              float32       // ← space.16
+	GroupBgOnGlass      color.NRGBA   // ← color.glass.inset
+	NavItemOnGlass      color.NRGBA   // ← color.accent.tint16
+	NavHoverOnGlass     color.NRGBA   // ← color.glass.rowHover
 }
 
 // SchemeCardTokens groups tokens.
@@ -2456,12 +2477,14 @@ type LatencyTokens struct {
 
 // ListRowTokens groups tokens.
 type ListRowTokens struct {
-	Height   float32     // ← size.listRow
-	Radius   float32     // ← radius.controlSm
-	PaddingX float32     // ← space.8
-	Gap      float32     // ← space.9
-	Meta     color.NRGBA // ← color.text.secondary
-	BgHover  color.NRGBA // ← color.state.rowHover
+	Height            float32     // ← size.listRow
+	Radius            float32     // ← radius.controlSm
+	PaddingX          float32     // ← space.8
+	Gap               float32     // ← space.9
+	Meta              color.NRGBA // ← color.text.secondary
+	BgHover           color.NRGBA // ← color.state.rowHover
+	BgHoverOnGlass    color.NRGBA // ← color.glass.rowHover
+	BgSelectedOnGlass color.NRGBA // ← color.accent.tint16
 }
 
 // PaneHeaderTokens groups tokens.
@@ -3524,10 +3547,17 @@ func lightSemantic() Semantic {
 				Kbd:  Palette.White.A70,
 			},
 			Glass: ColorsGlass{
-				TitleTab:  Palette.White.A85,
-				Float:     Palette.White.A70,
-				Bar:       Palette.White.A42,
-				Highlight: Palette.White.A90,
+				TitleTab:        Palette.White.A85,
+				Float:           Palette.White.A70,
+				Bar:             Palette.White.A42,
+				Highlight:       Palette.White.A90,
+				SearchBg:        RadixLightAlpha.Gray[2],
+				RowHover:        RadixLightAlpha.Gray[2],
+				RowActive:       RadixLightAlpha.Gray[3],
+				Inset:           Palette.Black.A035,
+				Zebra:           RadixLightAlpha.Gray[1],
+				SelectedTile:    Palette.White.A75,
+				SidebarBackdrop: RadixLight.Gray[3],
 			},
 			Danger: ColorsDanger{
 				Default:    RadixLight.Red[8],
@@ -3878,6 +3908,7 @@ func lightSemantic() Semantic {
 			ThemeSelected:     Shadow{{X: 0, Y: 0, Blur: 0, Spread: 3, Color: Palette.BlueOverlay.A16}},
 			ControlFocus:      Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixLight.Blue[9]}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueOverlay.A16}},
 			CardInset:         Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A06, Inset: true}},
+			CardTranslucent:   Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.White.A75, Inset: true}, {X: 0, Y: 1, Blur: 3, Spread: 0, Color: Palette.Black.A06}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.Black.A07}},
 		},
 		Glass: Glass{
 			Fade: GlassFade{
@@ -3935,6 +3966,8 @@ func lightSemantic() Semantic {
 			CollapseContentFadeFactor: 1.6,
 			SparklineFill:             0.2,
 			SparklineHalo:             0.18,
+			CardFrosted:               0.88,
+			SidebarFrosted:            0.76,
 		},
 		Motion: Motion{
 			Duration: MotionDuration{
@@ -4138,6 +4171,16 @@ func darkOverrides(s *Semantic) {
 	s.Color.Keycap.InkText = Palette.White.A85
 	s.Shadow.ControlFocus = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: RadixDark.Blue[8]}, {X: 0, Y: 0, Blur: 0, Spread: 5.5, Color: Palette.BlueOverlay.A24}}
 	s.Shadow.CardInset = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A08, Inset: true}}
+	s.Opacity.CardFrosted = 0.8
+	s.Opacity.SidebarFrosted = 0.68
+	s.Shadow.CardTranslucent = Shadow{{X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.WhiteA.A12, Inset: true}, {X: 0, Y: 1, Blur: 4, Spread: 0, Color: Palette.BlackA.A25}, {X: 0, Y: 0, Blur: 0, Spread: 0.5, Color: Palette.BlackA.A25}}
+	s.Color.Glass.SearchBg = RadixDarkAlpha.Gray[2]
+	s.Color.Glass.RowHover = RadixDarkAlpha.Gray[2]
+	s.Color.Glass.RowActive = RadixDarkAlpha.Gray[4]
+	s.Color.Glass.Inset = RadixDarkAlpha.Gray[1]
+	s.Color.Glass.Zebra = RadixDarkAlpha.Gray[1]
+	s.Color.Glass.SelectedTile = Palette.WhiteA.A12
+	s.Color.Glass.SidebarBackdrop = RadixDark.Gray[1]
 }
 
 func buildComponents(s *Semantic) Components {
@@ -4268,6 +4311,7 @@ func buildComponents(s *Semantic) Components {
 			Transition:   s.Motion.Duration.Focus,
 			Easing:       s.Motion.Easing.Search,
 			LineHeight:   s.Font.LineHeight.Input,
+			BgOnGlass:    s.Color.Glass.SearchBg,
 		},
 		GroupHeader: GroupHeaderTokens{
 			Height:        s.Size.GroupRow,
@@ -4324,6 +4368,9 @@ func buildComponents(s *Semantic) Components {
 			MoreBg:            s.Color.Surface.ControlStrong,
 			MoreIcon:          s.Color.Text.Muted,
 			Transition:        s.Motion.Duration.Focus,
+			BgHoverOnGlass:    s.Color.Glass.RowHover,
+			BgActiveOnGlass:   s.Color.Glass.RowActive,
+			BgSelectedOnGlass: s.Color.Accent.Tint16,
 		},
 		OsLogo: OsLogoTokens{
 			Size:           s.Size.OsLogo,
@@ -4335,9 +4382,12 @@ func buildComponents(s *Semantic) Components {
 			ShadowSelected: s.Shadow.OsSelected,
 		},
 		Card: CardTokens{
-			Bg:     s.Color.Surface.Card,
-			Radius: s.Radius.Card,
-			Shadow: s.Shadow.CardInset,
+			Bg:                    s.Color.Surface.Card,
+			Radius:                s.Radius.Card,
+			Shadow:                s.Shadow.CardInset,
+			FrostedOpacity:        s.Opacity.CardFrosted,
+			SidebarFrostedOpacity: s.Opacity.SidebarFrosted,
+			TranslucentShadow:     s.Shadow.CardTranslucent,
 		},
 		Pane: PaneTokens{
 			Bg:                  s.Color.Surface.Terminal,
@@ -4593,6 +4643,7 @@ func buildComponents(s *Semantic) Components {
 			HeaderBg:         s.Color.Surface.Card,
 			ColumnGap:        s.Space.N16,
 			NameMinWidth:     s.Size.TableNameMinWidth,
+			ZebraOnGlass:     s.Color.Glass.Zebra,
 		},
 		Progress: ProgressTokens{
 			Height:      s.Size.Progress,
@@ -5158,6 +5209,9 @@ func buildComponents(s *Semantic) Components {
 			SelectWidth:         s.Size.SettingsSelect,
 			NumberWidth:         s.Size.SettingsNumber,
 			RowGap:              s.Space.N16,
+			GroupBgOnGlass:      s.Color.Glass.Inset,
+			NavItemOnGlass:      s.Color.Accent.Tint16,
+			NavHoverOnGlass:     s.Color.Glass.RowHover,
 		},
 		SchemeCard: SchemeCardTokens{
 			Radius:            s.Radius.Lift,
@@ -5337,12 +5391,14 @@ func buildComponents(s *Semantic) Components {
 			Bad:    s.Color.Danger.Text,
 		},
 		ListRow: ListRowTokens{
-			Height:   s.Size.ListRow,
-			Radius:   s.Radius.ControlSm,
-			PaddingX: s.Space.N8,
-			Gap:      s.Space.N9,
-			Meta:     s.Color.Text.Secondary,
-			BgHover:  s.Color.State.RowHover,
+			Height:            s.Size.ListRow,
+			Radius:            s.Radius.ControlSm,
+			PaddingX:          s.Space.N8,
+			Gap:               s.Space.N9,
+			Meta:              s.Color.Text.Secondary,
+			BgHover:           s.Color.State.RowHover,
+			BgHoverOnGlass:    s.Color.Glass.RowHover,
+			BgSelectedOnGlass: s.Color.Accent.Tint16,
 		},
 		PaneHeader: PaneHeaderTokens{
 			HeightCompact: s.Size.PaneHeader,

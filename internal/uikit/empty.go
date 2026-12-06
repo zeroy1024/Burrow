@@ -51,7 +51,7 @@ func EmptyState(c *ui.Context, props EmptyProps) EmptyParts {
 	p := t.C.EmptyState
 	var root ui.Element
 	if props.Kind != EmptyGeneric {
-		root = Card(c)
+		root = Card(c, CardProps{Clip: true, Translucent: BackdropTranslucent(c)})
 	} else {
 		root = ui.Column(c)
 	}

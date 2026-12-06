@@ -13,6 +13,7 @@ type ListRowProps struct {
 	Title, Meta            string
 	Leading                func()
 	Table                  bool
+	OnGlass                bool
 	FocusVisible           bool
 	Odd, Selected, Focused bool
 	// PaddingY lets a row of stacked lines grow to its content; zero keeps
@@ -30,7 +31,11 @@ func ListRow(c *ui.Context, props ListRowProps) ui.Element {
 func ListRowWithText(c *ui.Context, props ListRowProps) (ui.Element, func(*ui.Context, string, TextProps) ui.Element) {
 	row, background := listRow(c, props)
 	t := theme.Current()
-	surface := theme.Composite(background, t.C.Card.Bg)
+	base := t.C.Card.Bg
+	if props.OnGlass && BackdropTranslucent(c) {
+		base = t.Color.Glass.SidebarBackdrop
+	}
+	surface := theme.Composite(background, base)
 	secondary := Color(theme.EnsureContrast(t.Color.Text.Secondary, surface, 4.6))
 	tertiary := Color(theme.EnsureContrast(t.Color.Text.Tertiary, surface, 4.6))
 	return row, func(c *ui.Context, value string, props TextProps) ui.Element {
@@ -60,15 +65,29 @@ func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 		row.Height(p.Height)
 	}
 	background, text := ui.Transparent, Color(t.Color.Text.Primary)
+	translucent := BackdropTranslucent(c)
+	vibrantList := props.OnGlass && translucent
 	if props.Odd {
-		background = Color(t.C.FileList.Zebra)
+		if translucent && !props.OnGlass {
+			background = Color(t.C.FileList.ZebraOnGlass)
+		} else {
+			background = Color(t.C.FileList.Zebra)
+		}
 	}
 	if row.Hovered() {
-		background = Color(p.BgHover)
+		if vibrantList {
+			background = Color(p.BgHoverOnGlass)
+		} else {
+			background = Color(p.BgHover)
+		}
 	}
 	if props.Selected {
 		if props.Focused {
-			background, text = Color(t.C.FilePaneFocus.SelBgActive), Color(t.C.FilePaneFocus.SelTextActive)
+			if vibrantList {
+				background, text = Color(p.BgSelectedOnGlass), Color(t.C.FilePaneFocus.SelTextActive)
+			} else {
+				background, text = Color(t.C.FilePaneFocus.SelBgActive), Color(t.C.FilePaneFocus.SelTextActive)
+			}
 		} else {
 			background, text = Color(t.C.FilePaneFocus.SelBgInactive), Color(t.C.FilePaneFocus.SelTextInactive)
 		}

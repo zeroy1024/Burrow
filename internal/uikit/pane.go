@@ -48,8 +48,20 @@ func Pane(c *ui.Context, props PaneProps, slots ...PaneSlots) ui.Element {
 		focus := Visual(root, "file-pane-focus", focusTarget, t.C.FilePaneFocus.Transition)
 		ink := Color(t.Color.Border.Card).Mix(Color(t.C.FilePaneFocus.BorderFocused), focus)
 		width := t.Size.Divider + (t.C.FilePaneFocus.BorderWidthFocused-t.Size.Divider)*focus
-		root.Background(Color(t.C.Card.Bg)).Radius(t.C.Card.Radius).Clip()
+		translucent := BackdropTranslucent(c)
+		bg := Color(t.C.Card.Bg)
+		if translucent {
+			bg = bg.Alpha(t.C.Card.FrostedOpacity)
+			Shadow(root, t.C.Card.TranslucentShadow)
+		}
+		root.Background(bg).Radius(t.C.Card.Radius).Clip()
 		root.DrawOver(func(p *ui.Painter, rect ui.Rect) {
+			if translucent {
+				if focus > 0 {
+					p.Stroke(rect, Color(t.C.FilePaneFocus.BorderFocused).Alpha(focus), t.C.Card.Radius, width)
+				}
+				return
+			}
 			p.Stroke(rect, ink, t.C.Card.Radius, width)
 		})
 	}

@@ -5,18 +5,56 @@ import (
 	"github.com/zeroy1024/Burrow/internal/theme"
 )
 
+type CardVariant uint8
+
+const (
+	// CardDefault is a primary content surface: high clarity, uniformly frosted
+	// when window translucency is active.
+	CardDefault CardVariant = iota
+	// CardSidebar is a floating navigation/list card with a lighter frosted
+	// surface over the translucent window backdrop.
+	CardSidebar
+	// CardSolid always renders fully opaque.
+	CardSolid
+)
+
 type CardProps struct {
-	Padding float32
-	Clip    bool
+	Padding     float32
+	Clip        bool
+	Variant     CardVariant
+	Translucent bool
+}
+
+// CardSurfaceBg returns the painted card fill for the current window material,
+// keeping overlays such as scroll fades aligned with frosted cards.
+func CardSurfaceBg(c *ui.Context, t *theme.Theme) ui.Color {
+	bg := Color(t.C.Card.Bg)
+	if BackdropTranslucent(c) {
+		return bg.Alpha(t.C.Card.FrostedOpacity)
+	}
+	return bg
 }
 
 func Card(c *ui.Context, options ...CardProps) ui.Element {
-	p := theme.Current().C.Card
+	t := theme.Current()
+	p := t.C.Card
 	props := CardProps{Clip: true}
 	if len(options) != 0 {
 		props = options[0]
 	}
-	card := Shadow(ui.Column(c).Radius(p.Radius).Background(Color(p.Bg)).Padding(props.Padding), p.Shadow)
+	base := ui.Column(c).Radius(p.Radius).Padding(props.Padding)
+	if props.Translucent && props.Variant != CardSolid {
+		alpha := p.FrostedOpacity
+		if props.Variant == CardSidebar {
+			alpha = p.SidebarFrostedOpacity
+		}
+		card := Shadow(base.Background(Color(p.Bg).Alpha(alpha)), p.TranslucentShadow)
+		if props.Clip {
+			card.Clip()
+		}
+		return card
+	}
+	card := Shadow(base.Background(Color(p.Bg)), p.Shadow)
 	if props.Clip {
 		card.Clip()
 	}

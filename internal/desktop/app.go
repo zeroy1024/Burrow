@@ -504,14 +504,19 @@ func (a *app) view(c *ui.Context) {
 	a.tickMCPBackend(c)
 	t := theme.Current()
 	a.theme = uikit.Install(c)
+	uikit.SetBackdropTranslucent(c, a.surfaceTranslucent(c))
 	background := uikit.Color(t.C.Window.Bg)
 	headerBackground, contentBackground := ui.Transparent, ui.Transparent
 	if a.translucencyEnabled(c) && c.Vibrancy() {
 		switch runtime.GOOS {
 		case "darwin":
-			// Tint the native material once across the whole window, so the
-			// header and content share a continuous background.
-			background = background.Alpha(t.C.Window.TintOpacity)
+			// Let the native sidebar vibrancy show cleanly without a heavy gray veil;
+			// keep a light tint only under High Contrast for extra edge separation.
+			if c.Preferences().HighContrast {
+				background = background.Alpha(t.C.Window.TintOpacity)
+			} else {
+				background = ui.Transparent
+			}
 		case "windows":
 			// Mica supplies the base color; content cards keep their own fills.
 			background = ui.Transparent
@@ -743,7 +748,7 @@ func (a *app) workspace(c *ui.Context, shown float32) {
 	statusShown := panel.AnimateTo("status", statusTarget, a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)}))
 	statusOpacity := uikit.Visual(panel, "status-opacity", statusTarget, t.C.Desktop.SidebarDuration)
 	panel.Children(func() {
-		sidebar := uikit.Card(c).Key("sessions").Width(a.page().sidebarWidth * shown).Shrink(0).
+		sidebar := uikit.Card(c, a.cardProps(c, uikit.CardSidebar)).Key("sessions").Width(a.page().sidebarWidth * shown).Shrink(0).
 			MarginEnd(t.C.Window.Gutter * shown).Hidden(shown == 0)
 		a.splash.pose(c, sidebar, splashSidebar)
 		sidebar.Children(func() { a.sidebar(c, shown) })
@@ -761,7 +766,7 @@ func (a *app) workspace(c *ui.Context, shown float32) {
 			Y: height - max(t.C.Titlebar.Height, c.TitleBar().Height) - t.C.Window.Gutter,
 		}
 		a.sshWorkspace(c, size)
-		status := uikit.Card(c).Key("status").Width(t.Size.StatsPanel * statusShown).Shrink(0).
+		status := uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("status").Width(t.Size.StatsPanel * statusShown).Shrink(0).
 			MarginStart(t.C.Window.Gutter * statusShown).Hidden(statusShown == 0 && statusOpacity == 0)
 		a.splash.pose(c, status, splashStatus)
 		if !a.statusVisible {

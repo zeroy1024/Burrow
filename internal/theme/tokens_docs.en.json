@@ -207,5 +207,15 @@
   "面包屑分隔符": "Breadcrumb separator",
   "面包屑路径框": "Breadcrumb path field",
   "骨架占位流光一周": "One skeleton shimmer cycle",
-  "骨架占位流光高光": "Skeleton shimmer highlight"
+  "骨架占位流光高光": "Skeleton shimmer highlight",
+  "半透明窗口下的磨砂卡片底色不透明度": "Frosted card fill opacity over translucent window material",
+  "半透明窗口下的磨砂侧栏卡片底色不透明度": "Frosted sidebar card fill opacity over translucent window material",
+  "半透明窗口下的磨砂卡片内高光与轻投影": "Frosted card specular inner rim and soft elevation shadow",
+  "原生玻璃上的内凹搜索框底色": "Sunken search-field background on native glass",
+  "原生玻璃上的列表行悬停底色": "Hovered row background on native glass",
+  "原生玻璃上的目录聚焦底色": "Focused catalog-row background on native glass",
+  "磨砂卡片内嵌分组与面板底色": "Nested group and inset-panel background inside frosted cards",
+  "磨砂卡片内列表斑马纹": "Alternating list-row tint inside frosted cards",
+  "原生玻璃选中行内的图标块底色": "Icon-tile fill inside a selected row on native glass",
+  "原生玻璃侧栏的对比度估算基准底色": "Nominal backdrop color for contrast checks on transparent sidebars"
 }

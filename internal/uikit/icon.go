@@ -80,7 +80,7 @@ func IconButton[T IconSource](c *ui.Context, icon T, props IconButtonProps) ui.E
 	}
 	button.Label(props.Label).Disabled(props.Disabled)
 	on := props.On != nil && *props.On
-	styleIconButton(button, t, props.Variant, on)
+	styleIconButton(c, button, t, props.Variant, on)
 	size, glyph := t.C.IconButton.Size, t.C.IconButton.IconSize
 	switch props.Size {
 	case SizeSm:

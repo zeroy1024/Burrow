@@ -14,8 +14,15 @@ func TransferDock(c *ui.Context) ui.Element {
 }
 
 func TransferDockCard(c *ui.Context) ui.Element {
-	p := theme.Current().C.TransferDock
-	return ui.Column(c).Key("transfer-dock-card").Fill().MinHeight(0).Radius(p.Radius).Background(Color(p.Bg)).Clip()
+	t := theme.Current()
+	p := t.C.TransferDock
+	card := ui.Column(c).Key("transfer-dock-card").Fill().MinHeight(0).Radius(p.Radius)
+	if BackdropTranslucent(c) {
+		Shadow(card.Background(Color(p.Bg).Alpha(t.C.Card.FrostedOpacity)), t.C.Card.TranslucentShadow)
+	} else {
+		card.Background(Color(p.Bg))
+	}
+	return card.Clip()
 }
 
 func TransferDockEmpty(c *ui.Context, message string) ui.Element {
@@ -80,7 +87,11 @@ func transferRowShell(c *ui.Context, props transferRowProps) ui.Element {
 	row := ui.Row(c).Key(props.Key).Height(t.C.TransferDock.RowHeight).Shrink(0).FillWidth().Padding(0, p.PaddingX).
 		Gap(p.Gap).AlignItems(ui.Center).Radius(t.C.FileList.RowRadius)
 	if props.Zebra {
-		row.Background(Color(t.C.FileList.Zebra))
+		zebra := t.C.FileList.Zebra
+		if BackdropTranslucent(c) {
+			zebra = t.C.FileList.ZebraOnGlass
+		}
+		row.Background(Color(zebra))
 	}
 	return row
 }

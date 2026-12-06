@@ -1045,3 +1045,58 @@ COMP['iconTile']={
 # contained scroller keeps a gesture it took until the gap passes.
 SEM['motion']['duration']['scrollGesture']=MS(300,'同一滚动手势相邻事件的最大间隔')
 COMP['scrollbar']['gestureGap']='motion.duration.scrollGesture'
+
+# Translucent window material surfaces: native window backdrop + floating frosted cards.
+SEM['opacity']['cardFrosted']=N(.88,'半透明窗口下的磨砂卡片底色不透明度')
+SEM['opacity']['sidebarFrosted']=N(.76,'半透明窗口下的磨砂侧栏卡片底色不透明度')
+SEM['shadow']['cardTranslucent']=SH([
+ L(0,0,0,.5,P('white.a75'),True),
+ L(0,1,3,0,P('black.a06')),
+ L(0,0,0,.5,P('black.a07')),
+],'半透明窗口下的磨砂卡片内高光与轻投影')
+SEM['color']['glass'].update({
+ 'searchBg':C(RLA('gray',3),'原生玻璃上的内凹搜索框底色'),
+ 'rowHover':C(RLA('gray',3),'原生玻璃上的列表行悬停底色'),
+ 'rowActive':C(RLA('gray',4),'原生玻璃上的目录聚焦底色'),
+ 'inset':C(P('black.a035'),'磨砂卡片内嵌分组与面板底色'),
+ 'zebra':C(RLA('gray',2),'磨砂卡片内列表斑马纹'),
+ 'selectedTile':C(P('white.a75'),'原生玻璃选中行内的图标块底色'),
+ 'sidebarBackdrop':C(RL('gray',4),'原生玻璃侧栏的对比度估算基准底色'),
+})
+DARK.update({
+ 'opacity.cardFrosted':.80,
+ 'opacity.sidebarFrosted':.68,
+ 'shadow.cardTranslucent':[
+  L(0,0,0,.5,P('whiteA.a12'),True),
+  L(0,1,4,0,P('blackA.a25')),
+  L(0,0,0,.5,P('blackA.a25')),
+ ],
+ 'color.glass.searchBg':RDA('gray',3),
+ 'color.glass.rowHover':RDA('gray',3),
+ 'color.glass.rowActive':RDA('gray',5),
+ 'color.glass.inset':RDA('gray',2),
+ 'color.glass.zebra':RDA('gray',2),
+ 'color.glass.selectedTile':P('whiteA.a12'),
+ 'color.glass.sidebarBackdrop':RD('gray',2),
+})
+COMP['card'].update({
+ 'frostedOpacity':'opacity.cardFrosted',
+ 'sidebarFrostedOpacity':'opacity.sidebarFrosted',
+ 'translucentShadow':'shadow.cardTranslucent',
+})
+COMP['search']['bgOnGlass']='color.glass.searchBg'
+COMP['siderItem'].update({
+ 'bgHoverOnGlass':'color.glass.rowHover',
+ 'bgActiveOnGlass':'color.glass.rowActive',
+ 'bgSelectedOnGlass':'color.accent.tint16',
+})
+COMP['settings'].update({
+ 'groupBgOnGlass':'color.glass.inset',
+ 'navItemOnGlass':'color.accent.tint16',
+ 'navHoverOnGlass':'color.glass.rowHover',
+})
+COMP['listRow'].update({
+ 'bgHoverOnGlass':'color.glass.rowHover',
+ 'bgSelectedOnGlass':'color.accent.tint16',
+})
+COMP['fileList']['zebraOnGlass']='color.glass.zebra'

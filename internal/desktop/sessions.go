@@ -19,21 +19,11 @@ func (a *app) sidebar(c *ui.Context, shown float32) {
 		directoryLabel, searchLabel, placeholder = locales.MessageFileSiteCatalog(), locales.MessageSearchSitesAddressesOrOperatingSystems(), locales.MessageSearchSitesOrTags()
 		title, addLabel = locales.FilesTitle(), locales.MessageAddSite()
 	}
-	count := 0
-	for _, h := range a.hosts {
-		if a.catalogModeMatches(h) {
-			count++
-		}
-	}
-	summary := locales.HostsCount(count)
-	if a.section == sectionFiles {
-		summary = locales.SitesCount(count)
-	}
 	newBinding := a.shortcutBinding("session.new")
 	newModifiers, newKey, _ := bindingToKey(newBinding)
 	result := uikit.Sider(c, title, uikit.SiderProps{
 		Motion: uikit.MotionOverride(a.reduceMotion(c)),
-		Label:  directoryLabel, AddLabel: locales.CommonAdd(), AddIcon: plusIcon, Footer: summary, FooterIcon: serverIcon,
+		Label:  directoryLabel, AddLabel: locales.CommonAdd(), AddIcon: plusIcon,
 		Query: &a.page().query,
 		Search: uikit.SearchProps{Label: searchLabel, Placeholder: placeholder, Icon: searchIcon,
 			Handle: &a.page().search, Kbd: shortcutDisplay(a.shortcutBinding("host.search"))},

@@ -49,8 +49,8 @@ func (a *app) settingsPage(c *ui.Context) {
 	}
 	t := theme.Current()
 	p := t.C.Settings
-	ui.Row(c).Key("settings-page").Fill().Gap(t.Space.N8).Children(func() {
-		uikit.Card(c).Width(p.NavWidth).Shrink(0).FillHeight().Children(func() { a.settingsSidebar(c, 1) })
+	ui.Row(c).Key("settings-page").Fill().Gap(t.C.Window.Gutter).Children(func() {
+		uikit.Card(c, a.cardProps(c, uikit.CardSidebar)).Width(p.NavWidth).Shrink(0).FillHeight().Children(func() { a.settingsSidebar(c, 1) })
 		a.settings(c)
 	})
 }
@@ -74,7 +74,7 @@ func (a *app) settingsSidebar(c *ui.Context, shown float32) {
 		})
 		uikit.AnimateSettingsNavPill(c, navList, items, a.settingsCategory, a.reduceMotion(c))
 		ui.Box(c).Grow(1)
-		ui.Row(c).FillWidth().BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(uikit.Color(t.Color.Border.Subtle)).
+		ui.Row(c).FillWidth().
 			Padding(t.Space.N10, t.Space.N16).Gap(t.Space.N8).AlignItems(ui.Center).Children(func() {
 			uikit.Icon(c, infoIcon, uikit.IconProps{Tone: uikit.ToneTertiary})
 			uikit.Text(c, "Burrow "+appVersion(), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneTertiary})
@@ -116,7 +116,7 @@ func (a *app) settings(c *ui.Context) {
 		stageKey = "search"
 	}
 	// The navigation has a fixed width, so the content takes the remainder.
-	uikit.Card(c).Key("settings-content").Basis(0).Grow(1).MinWidth(0).FillHeight().Children(func() {
+	uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("settings-content").Basis(0).Grow(1).MinWidth(0).FillHeight().Children(func() {
 		ui.Row(c).FillWidth().Shrink(0).Padding(p.HeaderPaddingTop, p.HeaderPaddingRight, p.HeaderPaddingBottom, p.HeaderPaddingLeft).
 			BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).AlignItems(ui.Center).Children(func() {
 			category := settingsCategories()[a.settingsCategory]
@@ -136,8 +136,14 @@ func (a *app) settings(c *ui.Context) {
 			})
 		})
 		viewport := ui.Box(c).Grow(1).MinHeight(0).FillWidth()
+		scroll := &a.settingsUI.scroll[a.settingsCategory]
+		previousMax := scroll.MaxY
+		viewport.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			if scroll.MaxY != previousMax {
+				c.Invalidate()
+			}
+		})
 		viewport.Children(func() {
-			scroll := &a.settingsUI.scroll[a.settingsCategory]
 			contentScroll := ui.Scroll(c).Fill().TrackScroll(scroll).Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Key("settings-content-stage").FillWidth().MaxWidth(p.ContentMax + 2*p.ContentPaddingX).Children(func() {
@@ -171,9 +177,11 @@ func (a *app) settings(c *ui.Context) {
 					})
 				})
 			})
-			uikit.ScrollFade(c, uikit.EdgeBottom, uikit.ScrollFadeProps{
-				Height: p.FadeHeight, Gradient: true, Background: uikit.Color(t.Color.Surface.Card),
-			})
+			if scroll.Y < scroll.MaxY {
+				uikit.ScrollFade(c, uikit.EdgeBottom, uikit.ScrollFadeProps{
+					Height: p.FadeHeight, Gradient: true, Background: uikit.CardSurfaceBg(c, t),
+				})
+			}
 			uikit.Scrollbars(
 				c,
 				viewport,
@@ -523,7 +531,7 @@ func (a *app) terminalPreview(c *ui.Context) {
 	colors := uikit.ResolveTerminalColors(scheme, prefs.Background, false)
 	style := terminalTextStyle{background: uikit.Color(colors.Background), boldIsBright: prefs.BoldIsBright}
 	uikit.SettingsGroupBody(c).Clip().Children(func() {
-		ui.Row(c).FillWidth().Padding(t.Space.N10, t.Space.N14).Background(uikit.Color(t.Color.Surface.Card)).Children(func() {
+		ui.Row(c).FillWidth().Padding(t.Space.N10, t.Space.N14).Children(func() {
 			uikit.SettingsGroupTitle(c, locales.MessagePreview(), "", func() {
 				uikit.Text(
 					c,

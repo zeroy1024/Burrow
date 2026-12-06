@@ -88,7 +88,14 @@ func SiderHeader(c *ui.Context, props SiderHeaderProps) SiderHeaderParts {
 	var parts SiderHeaderParts
 	header := PaneHeader(c, HeaderProps{Density: DensityTitle, Title: props.Title, Center: func() {
 		if !props.HideAdd {
-			parts.Add = IconButton(c, props.AddIcon, IconButtonProps{Label: props.AddLabel, Variant: IconFilled, Size: SizeMd}).
+			btnProps := IconButtonProps{Label: props.AddLabel, Variant: IconFilled, Size: SizeMd}
+			if BackdropTranslucent(c) {
+				surface := *t
+				surface.C.IconButton.BgFilled = t.C.Search.BgOnGlass
+				surface.C.IconButton.BgHover = t.C.SiderItem.BgHoverOnGlass
+				btnProps.Surface = &surface
+			}
+			parts.Add = IconButton(c, props.AddIcon, btnProps).
 				Size(p.AddButtonSize, p.AddButtonSize).Radius(p.AddButtonRadius)
 		}
 	}})
@@ -100,8 +107,12 @@ func SiderHeader(c *ui.Context, props SiderHeaderProps) SiderHeaderParts {
 func SiderFooter(c *ui.Context, icon *ui.SVG, text string) ui.Element {
 	t := theme.Current()
 	p := t.C.Sider
+	border := Color(p.FooterBorder)
+	if BackdropTranslucent(c) {
+		border = Color(t.Color.Border.OnGlass)
+	}
 	return ui.Row(c).Shrink(0).Gap(t.Space.N8).Padding(p.FooterPaddingY, p.FooterPaddingX).
-		BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(Color(p.FooterBorder)).TextColor(Color(p.FooterText)).Children(func() {
+		BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(border).TextColor(Color(p.FooterText)).Children(func() {
 		Icon(c, icon, IconProps{Size: SizeSm, Tone: ToneSecondary}).PassThrough()
 		Text(c, text, TextProps{Style: TextSmall, Tone: ToneSecondary}).PassThrough()
 	})
@@ -320,7 +331,13 @@ func (result *SiderRowResult) Present(c *ui.Context, view SiderRowPresentation) 
 	}
 	background := ui.Transparent
 	if !view.InteractionDisabled {
-		if row.Focused() {
+		if BackdropTranslucent(c) {
+			if row.Focused() {
+				background = Color(p.BgActiveOnGlass)
+			} else if row.Hovered() {
+				background = Color(p.BgHoverOnGlass)
+			}
+		} else if row.Focused() {
 			background = Color(p.BgActive)
 		} else if row.Hovered() {
 			background = Color(p.BgHover)

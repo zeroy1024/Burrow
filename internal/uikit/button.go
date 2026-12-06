@@ -125,7 +125,7 @@ func StyleDisabled(e ui.Element, disabled bool) ui.Element {
 	return e
 }
 
-func styleIconButton(e ui.Element, t *theme.Theme, variant IconVariant, on bool) ui.Element {
+func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, variant IconVariant, on bool) ui.Element {
 	p := t.C.IconButton
 	bg, ink := ui.Transparent, Color(p.Icon)
 	if variant == IconFilled {
@@ -137,7 +137,7 @@ func styleIconButton(e ui.Element, t *theme.Theme, variant IconVariant, on bool)
 	hover, pressed := Color(p.BgHover), Color(p.BgPressed)
 	if variant == IconOnWindow {
 		hover = Color(t.Color.State.OnWindow)
-		if runtime.GOOS == "windows" {
+		if runtime.GOOS == "windows" || (c.Vibrancy() && !c.Preferences().HighContrast) {
 			hover, pressed = Color(t.C.Desktop.RailHover), Color(t.C.Desktop.RailPressed)
 		}
 		if on {
