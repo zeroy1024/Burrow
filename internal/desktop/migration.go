@@ -2,9 +2,7 @@ package desktop
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,11 +10,12 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/migration"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/store"
-	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 	"github.com/zeroy1024/Burrow/internal/vault"
@@ -210,6 +209,9 @@ func (a *app) submitMigration(d *migrationDraft) {
 		a.validateMigration(d)
 	case migrationReplace:
 		a.migrationStage, d.stage = d.stage, ""
+		if a.core != nil {
+			a.core.SetMigrationStage(a.migrationStage)
+		}
 		a.syncLifecycle()
 		a.refreshTray()
 		d.modal.Close()
@@ -322,83 +324,13 @@ func (a *app) validateMigration(d *migrationDraft) {
 }
 
 func (a *app) validateMigrationRecords(db *store.Store) error {
-	snapshot := &app{ctx: a.ctx, store: db, terminal: defaultTerminalSettings()}
-	if err := snapshot.loadCatalog(); err != nil {
-		return err
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	// The incoming database has its own schemes. Validate those without
-	// registering them in the currently running application.
-	snapshot.terminal.imported = make(map[string]string)
-	if err := snapshot.readTerminalThemes(func(scheme *termtheme.Scheme, filename string) {
-		snapshot.terminal.imported[scheme.Name] = filename
-	}); err != nil {
-		return err
-	}
-	if _, err := snapshot.readAppPreferences(); err != nil {
-		return locales.Errf("messageReadSettings", err)
-	}
-	if err := snapshot.loadFilePreferences(); err != nil {
-		return err
-	}
-	// Transfer manifests use native absolute paths. Validate them on the
-	// receiving platform before replacing its data.
-	_, err := snapshot.readSavedTransfers()
-	if err != nil {
-		return locales.Errf("migrationTransferHistoryInvalid", err)
-	}
-	if err := validateMigrationMCP(snapshot.ctx, db); err != nil {
-		return err
-	}
-	return nil
-}
-
-func validateMigrationMCP(ctx context.Context, db *store.Store) error {
-	var mcpData []byte
-	found, err := db.ReadSetting(ctx, "mcp", &mcpData)
-	if err != nil {
-		return err
-	}
-	if found {
-		var cfg mcpserver.Config
-		if err := json.Unmarshal(mcpData, &cfg); err != nil {
-			return fmt.Errorf("read MCP settings: %w", err)
-		}
-		if cfg.Host == "" || cfg.Port < 1 || cfg.Port > 65535 || cfg.RetentionDays < 1 || cfg.RetentionDays > 3650 {
-			return locales.Err("messageInvalidMcpListenerOrRetentionConfiguration")
-		}
-	}
-	keys, err := db.MCPKeys(ctx)
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
-		if key.ID == "" || strings.TrimSpace(key.Name) == "" || len(key.Name) > 200 ||
-			(key.State != "active" && key.State != "disabled" && key.State != "revoked") || len(key.Digest) == 0 {
-			return errors.New("invalid MCP key record")
-		}
-		if key.State != "revoked" {
-			for _, dirs := range [][]string{key.UploadDirs, key.DownloadDirs} {
-				for _, dir := range dirs {
-					if _, err := mcpserver.LocalPath(dir); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-	policies, err := db.MCPPolicies(ctx)
-	if err != nil {
-		return err
-	}
-	for _, p := range policies {
-		if p.ID == "" || p.Version < 1 {
-			return errors.New("invalid MCP policy record")
-		}
-		if err := mcpserver.ValidatePolicy(p); err != nil {
-			return err
-		}
-	}
-	return nil
+	return coreapp.ValidateDatabase(ctx, db, svccatalog.Options{
+		SupportedLocales: []string{"zh-Hans", "en"},
+	}, mcpctrl.ValidateMigration)
 }
 
 func (a *app) discardRequestedMigration() {
@@ -409,6 +341,9 @@ func (a *app) discardRequestedMigration() {
 		a.persistenceNotice(locales.Fn("migrationCleanupFailed"), err)
 	}
 	a.migrationStage = ""
+	if a.core != nil {
+		a.core.SetMigrationStage("")
+	}
 	a.syncLifecycle()
 	a.refreshTray()
 	a.scheduleTransfers()

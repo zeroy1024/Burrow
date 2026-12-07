@@ -214,9 +214,9 @@ func (a *app) preparePasswordClear(ids []string) func(error) {
 		for _, task := range a.transfers.Tasks {
 			files[task.Session] = true
 		}
-		if a.mcpBackend != nil {
-			for _, session := range a.mcpBackend.sessions {
-				files[session] = true
+		if a.core != nil {
+			for profileID := range changed {
+				a.core.Conn().ClearCachedPassword(profileID)
 			}
 		}
 		for i := range a.closedTabs {

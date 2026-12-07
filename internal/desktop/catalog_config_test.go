@@ -200,19 +200,6 @@ func TestStableHostIDAcrossMidSliceDeletionAndSubsystems(t *testing.T) {
 	taskFileSess := a.newFileSession(survivorFileID, survivorFile, false, nil)
 	a.transfers.Tasks = []*transferTask{{ID: 1, Session: taskFileSess}}
 
-	// MCP exposes SSH hosts as SFTP file sessions carrying the SSH host's profile ID.
-	mcpDeletedEndpoint := cloneHostEndpoint(deletedSSH)
-	mcpDeletedEndpoint.protocol = "sftp"
-	mcpDeletedSess := a.newFileSession(deletedSSHID, mcpDeletedEndpoint, false, nil)
-	mcpSurvivorSess := a.newFileSession(survivorFileID, survivorFile, false, nil)
-	a.mcpBackend = &mcpDesktop{
-		a: a,
-		sessions: map[string]*fileSession{
-			"deleted":  mcpDeletedSess,
-			"survivor": mcpSurvivorSess,
-		},
-	}
-
 	deleteHost := func(id hostID) {
 		t.Helper()
 		var deleteErr error
@@ -270,14 +257,8 @@ func TestStableHostIDAcrossMidSliceDeletionAndSubsystems(t *testing.T) {
 	if len(a.closedTabs) != 2 || a.closedTabs[0].host != survivorSSHID || a.closedTabs[1].file.host != survivorFileID {
 		t.Fatalf("closedTabs after deletion = %+v", a.closedTabs)
 	}
-	if taskFileSess.host != survivorFileID {
-		t.Fatalf("transfer task session host = %q, want %q", taskFileSess.host, survivorFileID)
-	}
-	if mcpDeletedSess.host != "" || !mcpDeletedSess.temporary {
-		t.Fatalf("deleted MCP session not detached: host=%q temporary=%v", mcpDeletedSess.host, mcpDeletedSess.temporary)
-	}
-	if mcpSurvivorSess.host != survivorFileID || mcpSurvivorSess.temporary {
-		t.Fatalf("surviving MCP session mutated: host=%q temporary=%v", mcpSurvivorSess.host, mcpSurvivorSess.temporary)
+	if taskFileSess.host != survivorFileID || taskFileSess.temporary {
+		t.Fatalf("surviving transfer task session mutated: host=%q temporary=%v", taskFileSess.host, taskFileSess.temporary)
 	}
 
 	// Missing/stale hostID lookups must be total no-ops without panicking.

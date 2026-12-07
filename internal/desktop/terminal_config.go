@@ -275,6 +275,7 @@ func (a *app) persistImportedTheme(path string) (*termtheme.Scheme, string, erro
 	if err := a.store.SaveTheme(a.ctx, store.Theme{Name: source.Name, Filename: filename, Source: data}); err != nil {
 		return nil, "", err
 	}
+	a.syncCoreCatalogFromStore(a.ctx)
 	return source, filename, nil
 }
 

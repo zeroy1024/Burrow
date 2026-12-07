@@ -3,6 +3,9 @@ package desktop
 import (
 	"context"
 	"testing"
+
+	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 func TestAppLifecyclePhaseAndUpdaterSync(t *testing.T) {
@@ -91,6 +94,59 @@ func TestAppLifecyclePhaseAndUpdaterSync(t *testing.T) {
 	}
 }
 
+func TestAppLifecycleSyncsCorePhase(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a := &app{
+		ctx:           ctx,
+		cancel:        cancel,
+		updateReadyCh: make(chan struct{}),
+	}
+	core := a.initCoreApp(t.TempDir())
+	t.Cleanup(func() {
+		if a.coreDirtyUnsub != nil {
+			a.coreDirtyUnsub()
+		}
+		_ = core.Close()
+	})
+
+	a.syncLifecycle()
+	if got := core.Phase(); got != coreapp.PhaseBooting || core.BusinessReady() {
+		t.Fatalf("booting: core.Phase()=%s ready=%v", got, core.BusinessReady())
+	}
+
+	a.security.status = "locked"
+	a.security.requirePassword = true
+	a.syncLifecycle()
+	if got := core.Phase(); got != coreapp.PhaseLocked || core.BusinessReady() || a.updatesAllowed() {
+		t.Fatalf("locked: core.Phase()=%s ready=%v updates=%v", got, core.BusinessReady(), a.updatesAllowed())
+	}
+
+	a.security.status = "ready"
+	a.security.ready = true
+	a.security.initialized = true
+	a.syncLifecycle()
+	if got := core.Phase(); got != coreapp.PhaseReady || !core.BusinessReady() || !a.updatesAllowed() {
+		t.Fatalf("ready: core.Phase()=%s ready=%v updates=%v", got, core.BusinessReady(), a.updatesAllowed())
+	}
+
+	a.migrationStage = "/tmp/staged"
+	a.syncLifecycle()
+	if got := core.Phase(); got != coreapp.PhaseMigrating || core.BusinessReady() {
+		t.Fatalf("migrating: core.Phase()=%s ready=%v", got, core.BusinessReady())
+	}
+	a.discardRequestedMigration()
+	if got := core.Phase(); got != coreapp.PhaseReady || !core.BusinessReady() {
+		t.Fatalf("discard migration: core.Phase()=%s ready=%v", got, core.BusinessReady())
+	}
+
+	a.quitPending = true
+	a.syncLifecycle()
+	if got := core.Phase(); got != coreapp.PhaseQuitting || core.BusinessReady() {
+		t.Fatalf("quitting: core.Phase()=%s ready=%v", got, core.BusinessReady())
+	}
+}
+
 func TestSetHostWithEmptyIDPreservesLazyHostIndex(t *testing.T) {
 	a := &app{
 		hosts: []host{
@@ -148,6 +204,7 @@ func TestCentralModalGuardCoversEveryModalFlag(t *testing.T) {
 		{"mcp-listen", func(a *app) { a.mcp.listenModalOpen = true }, func(a *app) { a.mcp.listenModalOpen = false }},
 		{"mcp-retention", func(a *app) { a.mcp.retentionOpen = true }, func(a *app) { a.mcp.retentionOpen = false }},
 		{"mcp-client-config", func(a *app) { a.mcp.configModalOpen = true }, func(a *app) { a.mcp.configModalOpen = false }},
+		{"mcp-approval", func(a *app) { a.mcp.pendingApprovals = []mcpctrl.PendingApproval{{ID: "approval-1"}} }, func(a *app) { a.mcp.pendingApprovals = nil }},
 	}
 
 	if len(cases) != len(appModalGuards) {

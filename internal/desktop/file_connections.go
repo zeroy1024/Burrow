@@ -13,7 +13,6 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	"github.com/zeroy1024/Burrow/internal/profile"
 	sshsession "github.com/zeroy1024/Burrow/internal/session"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
@@ -105,9 +104,6 @@ func (a *app) openFileClient(ctx context.Context, session *fileSession, complete
 	if h.protocol == "ftp" {
 		plan, planErr := a.captureSSHPlan(h)
 		plan.gatewayScope = session.gatewayScope
-		if id, _ := mcpserver.OperationID(ctx); id != "" {
-			plan.promptChanged = func(waiting bool, detail string) { a.mcpPromptChanged(ctx, waiting, detail) }
-		}
 		secret := session.ftpSecret
 		a.sshWorkers.Go(func() {
 			if planErr != nil {

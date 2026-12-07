@@ -37,7 +37,11 @@ func (a *app) saveCatalogSecretsAsync(changes *store.VaultChanges, done func(err
 	a.persist(func() error {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
 		defer cancel()
-		return a.store.SaveCatalog(ctx, c)
+		if err := a.store.SaveCatalog(ctx, c); err != nil {
+			return err
+		}
+		a.syncCoreCatalogFromStore(ctx)
+		return nil
 	}, func(err error) {
 		a.catalogSaving = false
 		done(err)
@@ -110,16 +114,42 @@ func (a *app) persistTransfersDone(done func(error)) {
 	for i := range q.Tasks {
 		q.Tasks[i].PreserveManifest = active[q.Tasks[i].ID]
 	}
-	owners := []store.MCPTask{}
-	for _, task := range a.transfers.Tasks {
-		if task.MCP != nil {
-			owners = append(owners, a.mcpTaskSnapshot(task, nil))
-		}
+	if a.core != nil {
+		a.setDesktopTransferSnapshot(saved, active)
+		a.persist(func() error {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+			defer cancel()
+			return a.saveMergedTransfers(ctx)
+		}, func(err error) {
+			defer a.advanceSiteDeletion()
+			if done != nil {
+				defer done(err)
+			}
+			if err != nil {
+				a.transfers.WriteErr = err
+				a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), err)
+				return
+			}
+			a.transfers.WriteErr = nil
+			if revision != a.transfers.persistenceRevision {
+				return
+			}
+			for _, task := range a.transfers.Tasks {
+				for _, item := range q.Tasks {
+					if task.ID == item.ID {
+						task.Persisted = true
+						break
+					}
+				}
+			}
+			a.scheduleTransfers()
+		})
+		return
 	}
 	a.persist(func() error {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
 		defer cancel()
-		return a.store.SaveTransfersWithMCP(ctx, q, owners)
+		return a.store.SaveTransfersWithMCP(ctx, q, nil)
 	}, func(err error) {
 		defer a.advanceSiteDeletion()
 		if done != nil {
@@ -479,7 +509,11 @@ func (a *app) persistBeforeClose(done func(error)) {
 	a.persist(func() error {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
 		defer cancel()
-		return a.store.SaveDesktopState(ctx, workspace, settings)
+		if err := a.store.SaveDesktopState(ctx, workspace, settings); err != nil {
+			return err
+		}
+		a.syncCoreCatalogFromStore(ctx)
+		return nil
 	}, done)
 }
 

@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/profile"
 	"github.com/zeroy1024/Burrow/internal/theme"
@@ -34,7 +33,8 @@ const (
 
 type transferQueueState struct {
 	transfer.Queue[fileSession]
-	persistenceRevision uint64
+	persistenceRevision   uint64
+	desktopNamespaceReady bool
 
 	collapsed    bool
 	filter       int
@@ -160,6 +160,7 @@ func (a *app) enqueueFiles(c *ui.Context, session *fileSession, sourceRemote boo
 			continue
 		}
 		if snapshot == nil {
+			a.ensureDesktopTransferIDNamespace()
 			snapshot = a.snapshotTransferSession(session)
 			batch = a.transfers.NewBatch(transfer.ParsePolicy(a.prefs.ConflictPolicy))
 		}
@@ -492,20 +493,27 @@ func (a *app) scheduleTransfers() {
 	}, a.startTransfer)
 }
 
+func (a *app) ensureDesktopTransferIDNamespace() {
+	if a.core == nil || a.transfers.desktopNamespaceReady {
+		return
+	}
+	a.transfers.desktopNamespaceReady = true
+	coreSnap := a.core.Transfer().Snapshot()
+	maxID := a.transfers.NextID
+	for _, t := range coreSnap.Tasks {
+		maxID = max(maxID, t.ID)
+	}
+	a.transfers.NextID = maxID + 10000
+	a.transfers.NextBatchID = max(a.transfers.NextBatchID, 0) + 10000
+}
+
 func (a *app) startTransfer(task *transferTask, cleanup bool) {
 	base := a.ctx
-	if task.MCP != nil {
-		base = mcpserver.WithOperation(base, task.MCP.OperationID, task.ID)
-	}
 	run := task.Begin(base, cleanup)
-	ctx := run.Context
 	job := task.Job
 	run.Journal = func() error { return a.journalTransfer(task.ID, run, job) }
 	run.JournalNode = func(node *transferNode) error { return a.journalTransferNode(task.ID, run, job, node) }
 	a.persistTransfers()
-	if !cleanup {
-		a.mcpTransferChanged(task, nil)
-	}
 	if job.DestinationKey == "" {
 		job.DestinationKey = "local"
 		if !job.SourceRemote {
@@ -514,34 +522,11 @@ func (a *app) startTransfer(task *transferTask, cleanup bool) {
 		}
 	}
 	a.bindTransferEvents(task, run)
-	var wrapSource func(fileclient.Client) fileclient.Client
-	if task.MCP != nil && !cleanup {
-		wrapSource = func(c fileclient.Client) fileclient.Client { return a.mcpBackend.sourceClient(task, c) }
-	}
 	locks := &a.transfers.Locks
 	// Start the worker before requesting a client: context cancellation must
 	// release it even if an application-exit UI callback is never delivered.
 	a.sshWorkers.Go(func() {
-		var err error
-		if task.MCP != nil && !cleanup {
-			err = a.mcpBackend.preflightTransfer(ctx, task)
-			if err == nil {
-				a.window.Update(func() {
-					if ctx.Err() != nil || task.Run != run {
-						return
-					}
-					if !a.mcpBackend.service.Accepting() {
-						run.AwaitingClient = false
-						run.Ready <- transferClientResult{Err: locales.Err("messageMcpServiceStopped")}
-						return
-					}
-					a.requestTransferClient(task, run)
-				})
-			}
-		}
-		if err == nil {
-			err = run.Work(job, locks, cleanup, wrapSource)
-		}
+		err := run.Work(job, locks, cleanup, nil)
 		if journalErr := run.Journal(); journalErr != nil {
 			err = errors.Join(err, locales.Errf("messageSaveTransferCheckpoint", journalErr))
 		}
@@ -552,9 +537,6 @@ func (a *app) startTransfer(task *transferTask, cleanup bool) {
 	})
 	if cleanup && job.SourceRemote {
 		run.AwaitingClient = false
-		return
-	}
-	if task.MCP != nil && !cleanup {
 		return
 	}
 	a.requestTransferClient(task, run)
@@ -620,11 +602,6 @@ func (a *app) finishTransfer(task *transferTask, run *transferRun, cleanup bool,
 	}
 	a.transfers.displaySpeed = a.transfers.summary().Speed
 	a.advanceTransferConflicts()
-	setMCPTransferOutcome(task, err)
-	a.mcpTransferChanged(task, err)
-	if task.MCP != nil && task.State == transferDone {
-		a.transfers.Tasks = slices.DeleteFunc(a.transfers.Tasks, func(t *transferTask) bool { return t == task })
-	}
 	a.persistTransfers()
 	a.scheduleTransfers()
 	a.finishTransferQuitIfReady()
@@ -636,7 +613,6 @@ func (a *app) pauseTask(task *transferTask) bool {
 		return false
 	}
 	a.transfers.displaySpeed = a.transfers.summary().Speed
-	a.mcpTransferChanged(task, nil)
 	return true
 }
 
@@ -655,14 +631,9 @@ func (a *app) resumeTask(task *transferTask) bool {
 	if task.CleanupPending {
 		return a.cancelTask(task)
 	}
-	if task.MCP != nil && (a.mcpBackend == nil || !a.mcpBackend.service.Accepting()) {
-		a.persistenceNotice(locales.Fn("messageMcpUnavailable"), locales.Err("messageTheMcpServiceIsOffThisTaskCannotBeResumed"))
-		return false
-	}
 	if !task.Resume() {
 		return false
 	}
-	a.mcpTransferChanged(task, nil)
 	return true
 }
 
@@ -679,7 +650,6 @@ func (a *app) cancelTask(task *transferTask) bool {
 	if !a.transfers.Cancel(task) {
 		return false
 	}
-	a.mcpTransferChanged(task, nil)
 	return true
 }
 
@@ -891,6 +861,18 @@ func (a *app) finishTransferQuitIfReady() {
 		return
 	}
 	q.storing = true
+	if a.core != nil {
+		a.setDesktopTransferSnapshot(snapshot, nil)
+		a.persist(func() error {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+			defer cancel()
+			if err := a.core.Transfer().PrepareQuit(ctx); err != nil {
+				return err
+			}
+			return a.saveMergedTransfers(ctx)
+		}, finish)
+		return
+	}
 	a.persist(func() error {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
 		defer cancel()
@@ -1022,6 +1004,9 @@ func (a *app) restoreTransfers() (err error) {
 		batches[stored.ID] = batch
 	}
 	for _, stored := range saved.Tasks {
+		if a.core != nil && stored.MCP != nil {
+			continue
+		}
 		task := transfer.RestoreTask(stored, batches[stored.Batch], sessions[stored.Session], owners[stored.Session])
 		q.Tasks = append(q.Tasks, task)
 		if task.MCP != nil {
@@ -1036,12 +1021,12 @@ func (a *app) restoreTransfers() (err error) {
 			if task.State == transferFailed && (owner.State == "intercepted" || owner.State == "partial_intercepted") {
 				task.MCP.Outcome = owner.State
 			}
-			if a.mcpBackend != nil {
-				a.mcpBackend.attachTransfer(task)
-			}
 		}
 	}
 	q.NextID, q.NextBatchID = saved.NextID, saved.NextBatchID
+	if a.core != nil {
+		a.setDesktopTransferSnapshot(a.transferSnapshot(), nil)
+	}
 	return nil
 }
 

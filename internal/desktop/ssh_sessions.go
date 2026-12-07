@@ -42,14 +42,14 @@ type sshConnectionGroup struct {
 	planErr    error
 	latency    sshLatencyState
 	facts      hostFactsProbe
-	monitor    *monitorState
+	monitor    *monitorHandle
 	forwarding *sshForwardState
 }
 
 type sshRuntime struct {
 	*sshsession.Shell
 	group      *sshConnectionGroup
-	monitor    *monitorState
+	monitor    *monitorHandle
 	forwarding *sshForwardState
 }
 
@@ -197,7 +197,8 @@ func (a *app) acquireSSH(group *sshConnectionGroup, request *sshsession.Request)
 // detachServices drops any presentation state belonging to a finished generation.
 func (run *sshRuntime) detachServices() {
 	run.EndServices()
-	if m := run.monitor; m != nil && m.Context().Err() != nil && run.group.monitor == m {
+	if m := run.monitor; m != nil && m.services != nil && m.services.Context().Err() != nil && run.group.monitor == m {
+		m.detach()
 		run.group.monitor = nil
 	}
 	if state := run.forwarding; state != nil && state.Context().Err() != nil && run.group.forwarding == state {
@@ -296,8 +297,6 @@ type sshAnswer struct {
 
 // SSH workers wait here; only the window's main thread owns the prompt queue.
 func (a *app) askSSH(ctx context.Context, prompt *sshPrompt) sshAnswer {
-	a.mcpPromptChanged(ctx, true, prompt.title.String())
-	defer a.mcpPromptChanged(ctx, false, prompt.title.String())
 	prompt.ctx, prompt.open, prompt.answer = ctx, true, make(chan sshAnswer, 1)
 	a.window.Update(func() {
 		if ctx.Err() == nil {
@@ -486,9 +485,8 @@ type sshDialStep struct {
 // Plans contain value snapshots only. Workers never inspect the live catalogs
 // while the window thread edits or reorders them.
 type sshDialPlan struct {
-	route         []gatewayHop
-	gatewayScope  string
-	promptChanged func(bool, string)
+	route        []gatewayHop
+	gatewayScope string
 	// hopProgress observes actual connection/authentication stages; a ready SSH
 	// gateway also proves the upstream hops that its transport passed through.
 	hopProgress func(index int, ready bool)
@@ -556,9 +554,6 @@ func (a *app) captureGatewayPlan(route []gatewayHop) (sshDialPlan, error) {
 }
 
 func (a *app) dialSSHPlan(ctx context.Context, plan sshDialPlan, override sshSecretsOverride, result *connectionTestResult) (*sshclient.Connection, error) {
-	if plan.promptChanged != nil {
-		ctx = context.WithValue(ctx, mcpPromptObserverKey{}, plan.promptChanged)
-	}
 	dial, release, err := a.gatewayDialer(ctx, plan)
 	if err != nil {
 		return nil, err
@@ -934,6 +929,7 @@ type hostFactsState struct {
 type hostFactsProbe struct {
 	connection *sshclient.Connection
 	pending    bool
+	err        error
 	errorText  locales.Text
 }
 
@@ -1075,6 +1071,9 @@ func (a *app) rememberHostFacts(key string, facts hostinfo.Facts) {
 		return
 	}
 	a.hostFacts.values[key] = facts
+	if a.core != nil {
+		_, _ = a.core.Catalog().UpdateHostFacts(key, facts)
+	}
 	if a.hostFacts.loadErr != nil {
 		a.persistenceNotice(locales.Fn("messageUnableToSaveHostInformation"), a.hostFacts.loadErr)
 		return
@@ -1101,7 +1100,7 @@ func (a *app) startSSHHostFacts(group *sshConnectionGroup) {
 	group.facts = hostFactsProbe{connection: connection, pending: true}
 	release, err := connection.Retain()
 	if err != nil {
-		group.facts.pending, group.facts.errorText = false, locales.ErrorText(err)
+		group.facts.pending, group.facts.err, group.facts.errorText = false, err, locales.ErrorText(err)
 		return
 	}
 	lifetime := group.transport.Lifetime()
@@ -1115,9 +1114,11 @@ func (a *app) startSSHHostFacts(group *sshConnectionGroup) {
 			}
 			group.facts.pending = false
 			if err != nil {
+				group.facts.err = err
 				group.facts.errorText = locales.ErrorText(err)
 				a.persistenceNotice(locales.Fn("messageUnableToRetrieveHostInformation2"), err)
 			} else {
+				group.facts.err = nil
 				a.rememberHostFacts(key, facts)
 			}
 			a.startMonitor(group)

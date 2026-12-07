@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 	"github.com/zeroy1024/Burrow/internal/vault"
@@ -353,12 +354,8 @@ func (a *app) gatewayRuntimeReferences(id string) []gatewayRef {
 	for _, task := range a.transfers.Tasks {
 		files = append(files, task.Session)
 	}
-	if a.mcpBackend != nil {
-		for _, session := range a.mcpBackend.sessions {
-			if session.connection != nil && (session.connection.transport.Connection() != nil || session.connection.transport.Connecting()) {
-				files = append(files, session)
-			}
-		}
+	if a.core != nil && a.core.Conn().RefCount(svcconn.RefFilter{Scope: svcconn.ScopeMCP, GatewayID: id}) > 0 {
+		runtime(locales.T("messageFileSessionOrTransfer"))
 	}
 	for _, session := range files {
 		if route := session.endpoint.session.GatewayRoute; route != nil && slices.ContainsFunc(*route, func(h gatewayHop) bool { return h.ID == id }) {

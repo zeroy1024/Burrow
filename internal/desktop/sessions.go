@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -230,15 +231,37 @@ func (a *app) beginSiteDeletion(profileID string, done func(error)) {
 			a.transfers.Tasks = slices.DeleteFunc(a.transfers.Tasks, func(t *transferTask) bool { return t == task })
 		}
 	}
+	drainCore := func(next func(error)) {
+		if a.core == nil || !a.core.Transfer().HasActiveForProfile(profileID) {
+			next(nil)
+			return
+		}
+		a.sshWorkers.Go(func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 15*time.Second)
+			defer cancel()
+			err := a.core.Transfer().CancelByProfile(ctx, profileID)
+			if w := a.windowAtomic.Load(); w != nil {
+				w.Update(func() { next(err) })
+			} else {
+				next(err)
+			}
+		})
+	}
 	// Persist even if cancellation was already requested, so retrying after a
 	// queue-write failure can clear that error and restart cleanup scheduling.
-	a.persistTransfersDone(func(err error) {
+	drainCore(func(err error) {
 		if err != nil {
 			a.finishSiteDeletion(err)
 			return
 		}
-		pending.committing = false
-		a.advanceSiteDeletion()
+		a.persistTransfersDone(func(err error) {
+			if err != nil {
+				a.finishSiteDeletion(err)
+				return
+			}
+			pending.committing = false
+			a.advanceSiteDeletion()
+		})
 	})
 }
 

@@ -13,8 +13,10 @@ import (
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
 	updatewindow "github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
+	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/localfs"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/migration"
 	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/store"
@@ -68,6 +70,15 @@ type pageState struct {
 }
 
 type app struct {
+	core                   *coreapp.App
+	mcpCtrl                *mcpctrl.Controller
+	coreDirtyUnsub         func()
+	coreBootErr            error
+	windowAtomic           atomic.Pointer[mygo.Window]
+	dirtyPending           atomic.Bool
+	mcpDirty               atomic.Bool
+	mcpActivityRev         uint64
+	transferMerge          transferMergeState
 	vault                  *vault.Manager
 	security               applicationSecurityState
 	splash                 startupSplash
@@ -106,7 +117,6 @@ type app struct {
 	settingsButton          ui.Handle
 	pages                   [sectionGateways + 1]pageState
 	mcp                     mcpUIState
-	mcpBackend              *mcpDesktop
 	appearance              int
 	theme                   *ui.Theme
 	hosts                   []host
@@ -279,26 +289,39 @@ func Run() (runErr error) {
 		return locales.Errf("messageLoadNativeTerminal", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	data, err := openDesktopData(ctx, directory)
-	if err != nil {
-		cancel()
-		return locales.Errf("messageOpenAppDatabase", err)
-	}
-
 	a := &app{
-		ctx: ctx, cancel: cancel, store: data.db, vault: data.vault, dataDirectory: directory,
-		migrationNotice: data.notice, updateReadyCh: make(chan struct{}),
+		ctx: ctx, cancel: cancel, dataDirectory: directory,
+		updateReadyCh: make(chan struct{}),
+	}
+	core := a.initCoreApp(directory)
+	bootErr := core.Boot(ctx)
+	if core.Store() == nil {
+		if a.coreDirtyUnsub != nil {
+			a.coreDirtyUnsub()
+			a.coreDirtyUnsub = nil
+		}
+		_ = core.Close()
+		cancel()
+		return locales.Errf("messageOpenAppDatabase", bootErr)
+	}
+	a.store = core.Store()
+	a.vault = core.Vault()
+	a.migrationNotice = startupNoticeToast(core.StartupNotice())
+	var vaultErr error
+	if a.vault == nil {
+		vaultErr = bootErr
+	} else if bootErr != nil {
+		a.coreBootErr = bootErr
 	}
 	finish := sync.OnceFunc(func() {
 		a.cancel()
 		a.syncLifecycle()
-		if a.mcpBackend != nil && a.mcpBackend.service != nil {
-			runErr = errors.Join(runErr, a.mcpBackend.service.Close())
+		a.syncMCPApproverAttached(false)
+		a.windowAtomic.Store(nil)
+		if a.mcpCtrl != nil {
+			runErr = errors.Join(runErr, a.mcpCtrl.Close())
 		}
 		a.sshWorkers.Wait()
-		if a.vault != nil {
-			a.vault.Close()
-		}
 		a.clearSecurityInputs()
 		if a.migrationDraft != nil && a.migrationDraft.stage != "" {
 			runErr = errors.Join(runErr, os.RemoveAll(a.migrationDraft.stage))
@@ -306,7 +329,21 @@ func Run() (runErr error) {
 		if a.migrationStage != "" {
 			runErr = errors.Join(runErr, os.RemoveAll(a.migrationStage))
 		}
-		runErr = errors.Join(runErr, a.finishPersistence())
+		if a.persistence != nil {
+			a.persistence.Close()
+		}
+		if a.coreDirtyUnsub != nil {
+			a.coreDirtyUnsub()
+			a.coreDirtyUnsub = nil
+		}
+		if a.core != nil {
+			runErr = errors.Join(runErr, a.core.Close())
+		} else {
+			if a.vault != nil {
+				a.vault.Close()
+			}
+			runErr = errors.Join(runErr, a.store.Close())
+		}
 	})
 	defer finish()
 	a.persistence = persistence.NewWriter(func(f func()) {
@@ -323,10 +360,10 @@ func Run() (runErr error) {
 	}
 	a.applyUpdatePreferences()
 	mygo.Use(updatewindow.Plugin)
-	if data.vaultErr != nil {
-		a.security.errorText = locales.ErrorText(data.vaultErr)
+	if vaultErr != nil {
+		a.security.errorText = locales.ErrorText(vaultErr)
 		a.security.status = "blocked"
-	} else {
+	} else if a.vault != nil {
 		a.security.migration = a.vault.State() == "pending_migration"
 		a.security.requirePassword = a.vault.RequiresPassword()
 	}
@@ -378,6 +415,7 @@ func Run() (runErr error) {
 			Vibrancy:             material,
 			Content:              ui.View(a.view),
 		})
+		a.windowAtomic.Store(a.window)
 		a.windowMaterial = material
 		a.syncWindowMaterial()
 		a.window.OnClose(func(e *mygo.CloseEvent) {
@@ -462,7 +500,7 @@ func Run() (runErr error) {
 					a.showMainWindow()
 					return
 				}
-				mcpWasRunning := a.mcpBackend != nil && a.mcpBackend.service.Accepting()
+				mcpWasRunning := a.mcpAccepting()
 				a.stopMCPForQuit(func(err error) {
 					if err != nil {
 						a.resetQuitAttempt()
@@ -695,6 +733,7 @@ func (a *app) view(c *ui.Context) {
 	if active == sectionMCP {
 		a.mcpDialogs(c)
 	}
+	a.mcpApprovalDialog(c)
 	a.gatewayDialog(c)
 	a.sshDialogs(c)
 	a.sshForwardDialog(c)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
@@ -46,32 +47,15 @@ type protectionDraft struct {
 	submitted                        bool
 }
 
-type appLifecyclePhase uint8
+type appLifecyclePhase = coreapp.Phase
 
 const (
-	phaseBooting appLifecyclePhase = iota
-	phaseLocked
-	phaseReady
-	phaseMigrating
-	phaseQuitting
+	phaseBooting   = coreapp.PhaseBooting
+	phaseLocked    = coreapp.PhaseLocked
+	phaseReady     = coreapp.PhaseReady
+	phaseMigrating = coreapp.PhaseMigrating
+	phaseQuitting  = coreapp.PhaseQuitting
 )
-
-func (p appLifecyclePhase) String() string {
-	switch p {
-	case phaseBooting:
-		return "booting"
-	case phaseLocked:
-		return "locked"
-	case phaseReady:
-		return "ready"
-	case phaseMigrating:
-		return "migrating"
-	case phaseQuitting:
-		return "quitting"
-	default:
-		return "unknown"
-	}
-}
 
 func (a *app) lifecyclePhase() appLifecyclePhase {
 	if a.quitPending || a.quitReady || a.transfers.Quitting || (a.ctx != nil && a.ctx.Err() != nil) {
@@ -104,12 +88,18 @@ func (a *app) businessReady() bool {
 func (a *app) syncLifecycle() {
 	phase := a.lifecyclePhase()
 	a.publishedPhase.Store(uint32(phase))
+	if a.core != nil {
+		a.core.SetPhase(phase)
+	}
 	if phase == phaseReady && a.updateReadyCh != nil {
 		a.updateReadyOnce.Do(func() { close(a.updateReadyCh) })
 	}
 }
 
 func (a *app) updatesAllowed() bool {
+	if a.core != nil {
+		return a.core.BusinessReady()
+	}
 	return appLifecyclePhase(a.publishedPhase.Load()) == phaseReady
 }
 
@@ -134,13 +124,10 @@ func (a *app) initializeBusiness() error {
 		a.persistenceNotice(locales.Fn("messageUnableToReadHostInformation"), err)
 	}
 	a.restoreWorkspace()
-	a.initMCPUI()
-	if err := a.initMCPBackend(); err != nil {
-		a.persistenceNotice(locales.Fn("messageUnableToInitializeMcp"), err)
-	}
 	if err := a.restoreTransfers(); err != nil {
 		return err
 	}
+	a.initMCPUI()
 	a.security.initialized = true
 	a.security.ready = true
 	a.security.status = "ready"
@@ -153,6 +140,9 @@ func (a *app) initializeBusiness() error {
 	a.security.migrationPassword = nil
 	a.security.migration = false
 	a.syncLifecycle()
+	if err := a.initMCPBackend(); err != nil {
+		a.persistenceNotice(locales.Fn("messageUnableToInitializeMcp"), err)
+	}
 	if len(a.tabs.Items) > 0 && a.section == sectionSSH {
 		a.activateTab(a.tabs.Active)
 	}
@@ -196,10 +186,16 @@ func (a *app) beginStartup() {
 		a.splash.arm()
 	}
 	a.security.busy = true
+	bootErr := a.coreBootErr
+	a.coreBootErr = nil
 	a.sshWorkers.Go(func() {
-		var err error
-		if state == "pending_init" {
-			err = a.vault.Initialize(a.ctx, nil, nil)
+		err := bootErr
+		if err == nil && state == "pending_init" {
+			if a.core != nil {
+				err = a.core.Catalog().InitVault(a.ctx, nil, nil)
+			} else {
+				err = a.vault.Initialize(a.ctx, nil, nil)
+			}
 		}
 		a.window.Update(func() { a.completeStartup(err) })
 	})
@@ -228,9 +224,17 @@ func (a *app) submitStartup() {
 		defer clear(input)
 		var err error
 		if state == "pending_migration" {
-			err = a.migrateVault(a.ctx, phrases)
+			if a.core != nil {
+				err = a.core.MigrateLegacyVault(a.ctx, phrases)
+			} else {
+				err = a.migrateVault(a.ctx, phrases)
+			}
 		} else {
-			err = a.vault.Unlock(a.ctx, input)
+			if a.core != nil {
+				err = a.core.UnlockVault(a.ctx, input)
+			} else {
+				err = a.vault.Unlock(a.ctx, input)
+			}
 		}
 		a.window.Update(func() {
 			if a.ctx.Err() != nil {
@@ -547,6 +551,9 @@ func (a *app) changeApplicationProtection(d *protectionDraft) {
 	a.persist(func() error {
 		obsolete, err := a.vault.ChangeProtection(a.ctx, current, next, protected)
 		current, next = "", ""
+		if a.core != nil {
+			a.core.Catalog().AttachVault(a.vault, nil)
+		}
 		if err == nil {
 			// Retire the previous wrapping key only after the new generation
 			// committed. Cleanup failure cannot undo the durable transition.

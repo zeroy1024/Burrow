@@ -1,205 +1,130 @@
 package desktop
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"math"
 	"strings"
-	"time"
 
 	"github.com/zeroy1024/Burrow/internal/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svcmonitor "github.com/zeroy1024/Burrow/internal/service/monitor"
 	sshsession "github.com/zeroy1024/Burrow/internal/session"
-	"github.com/zeroy1024/Burrow/internal/uikit"
-
-	"github.com/egoist/mygo/ui"
 )
 
-const (
-	monitorDiskInterval = 10 * time.Second
-	monitorGap          = sshsession.MonitorGap
-	monitorWindow       = 2 * time.Minute
-)
-
-type monitorHistory struct{ cpu, down, up []uikit.SparklinePoint }
-
-func (h *monitorHistory) add(at time.Time, metrics hostinfo.Metrics) {
-	h.cpu = appendMonitorSample(h.cpu, at, metrics.CPU)
-	h.down = appendMonitorSample(h.down, at, metrics.Down)
-	h.up = appendMonitorSample(h.up, at, metrics.Up)
+// monitorHandle binds an SSH connection group's active ShellServices generation
+// to a target entry inside core.Monitor().
+type monitorHandle struct {
+	key      string
+	services *sshsession.ShellServices
+	service  *svcmonitor.Service
 }
 
-func appendMonitorSample(samples []uikit.SparklinePoint, at time.Time, value *float64) []uikit.SparklinePoint {
-	if len(samples) > 0 && at.Before(samples[len(samples)-1].At) {
-		samples = nil
-	}
-	return append(monitorWindowSamples(samples, at), uikit.SparklinePoint{At: at, Value: value})
-}
-
-func monitorWindowSamples(samples []uikit.SparklinePoint, now time.Time) []uikit.SparklinePoint {
-	start := now.Add(-monitorWindow)
-	for len(samples) > 0 && samples[0].At.Before(start) {
-		samples = samples[1:]
-	}
-	return samples
-}
-
-func (h monitorHistory) window(now time.Time) monitorHistory {
-	return monitorHistory{
-		cpu:  monitorWindowSamples(h.cpu, now),
-		down: monitorWindowSamples(h.down, now),
-		up:   monitorWindowSamples(h.up, now),
+func (m *monitorHandle) detach() {
+	if m != nil && m.service != nil && m.key != "" {
+		m.service.Detach(m.key)
 	}
 }
 
-// The window thread owns the published readings. The worker owns the rate baseline.
-type monitorState struct {
-	*sshsession.ShellServices
-	sampler         hostinfo.Sampler
-	platform        hostinfo.Platform
-	unsupported     bool
-	metrics         *hostinfo.Metrics
-	history         monitorHistory
-	errorText       locales.Text
-	updatedAt       time.Time
-	diskPending     bool
-	diskNext        time.Time
-	diskIdentity    string
-	diskStats       *hostinfo.Usage
-	diskError       string
-	diskUnsupported bool
-}
-
-// sessionMonitor returns the samples of the session's current transport.
-func (a *app) sessionMonitor(session *remoteSession) *monitorState {
-	if run := session.ssh; run != nil {
-		if m := run.monitor; m != nil && m.Connection() == session.connection.transport.Connection() {
-			return m
-		}
+func (a *app) monitorService() *svcmonitor.Service {
+	if a.core != nil {
+		return a.core.Monitor()
 	}
 	return nil
 }
 
-func (a *app) attachMonitor(group *sshConnectionGroup, services *sshsession.ShellServices) *monitorState {
+// sessionMonitorSnapshot returns the latest immutable monitor snapshot for the
+// session's active SSH transport.
+func (a *app) sessionMonitorSnapshot(session *remoteSession) (svcmonitor.TargetSnapshot, bool) {
+	run := session.ssh
+	if run == nil {
+		return svcmonitor.TargetSnapshot{}, false
+	}
+	m := run.monitor
+	if m == nil || m.service == nil || m.services == nil {
+		return svcmonitor.TargetSnapshot{}, false
+	}
+	if session.connection == nil || m.services.Connection() != session.connection.transport.Connection() {
+		return svcmonitor.TargetSnapshot{}, false
+	}
+	return m.service.Snapshot(m.key)
+}
+
+func (a *app) attachMonitor(group *sshConnectionGroup, services *sshsession.ShellServices) *monitorHandle {
+	if group == nil || services == nil {
+		return nil
+	}
 	m := group.monitor
-	if m == nil || m.ShellServices != services {
-		m = &monitorState{ShellServices: services}
+	if m == nil || m.services != services {
+		m.detach()
+		svc := a.monitorService()
+		key := fmt.Sprintf("ssh-group:%d", group.id)
+		platform, known := a.groupPlatform(group)
+		if svc != nil {
+			var runner hostinfo.Runner
+			if conn := services.Connection(); conn != nil {
+				runner = sshHostRunner{conn}
+			}
+			svc.AttachShellServices(key, services, runner, platform)
+			if !known && !group.facts.pending && group.facts.err != nil {
+				svc.SetError(key, group.facts.err)
+			}
+		}
+		m = &monitorHandle{
+			key:      key,
+			services: services,
+			service:  svc,
+		}
 		group.monitor = m
+		return m
 	}
 	a.startMonitor(group)
 	return m
 }
 
 func (a *app) startMonitor(group *sshConnectionGroup) {
-	m := group.monitor
-	if m == nil || m.sampler != nil {
+	if group == nil {
 		return
 	}
-	if m.Connection() != group.transport.Connection() || m.Context().Err() != nil {
+	m := group.monitor
+	if m == nil || m.service == nil || m.services == nil {
+		return
+	}
+	if m.services.Connection() != group.transport.Connection() || m.services.Context().Err() != nil {
 		return
 	}
 	platform, known := a.groupPlatform(group)
 	if !known {
-		if !group.facts.pending {
-			m.errorText = group.facts.errorText
+		if !group.facts.pending && group.facts.err != nil {
+			m.service.SetError(m.key, group.facts.err)
 		}
 		return
 	}
-	m.platform = platform
-	m.sampler = hostinfo.For(platform).NewSampler(sshHostRunner{m.Connection()})
-	a.sshWorkers.Go(func() {
-		m.Monitor(m.sampler, func(at time.Time, metrics hostinfo.Metrics, err error) {
-			a.window.Update(func() { a.publishMonitor(m.Context(), m, at, metrics, err) })
-		})
-	})
-}
-
-func (a *app) publishMonitor(ctx context.Context, m *monitorState, at time.Time, metrics hostinfo.Metrics, err error) {
-	if ctx.Err() != nil {
-		return
-	}
-	if errors.Is(err, hostinfo.ErrUnsupported) {
-		m.unsupported = true
-		return
-	}
-	m.history.add(at, metrics)
-	if err != nil {
-		m.errorText = locales.ErrorText(err)
-		return
-	}
-	m.metrics = &metrics
-	m.errorText, m.updatedAt = locales.Text{}, at
-	a.updateMonitorDisk(ctx, m, metrics.DiskKey)
-}
-
-func (m *monitorState) isFresh(c *ui.Context) bool {
-	if m.metrics == nil || !m.errorText.Empty() {
-		return false
-	}
-	age := c.Now().Round(0).Sub(m.updatedAt)
-	if age < 0 || age >= monitorGap {
-		return false
-	}
-	c.After(monitorGap - age)
-	return true
-}
-
-// Filesystem space changes slowly. Its separate, short-lived channel and
-// deadline cannot erase samples or close a browser/transfer subsystem.
-func (a *app) updateMonitorDisk(lifetime context.Context, m *monitorState, key string) {
-	if m.diskIdentity != key {
-		m.diskIdentity, m.diskStats, m.diskError = key, nil, ""
-		m.diskNext, m.diskUnsupported = time.Time{}, false
-	}
-	if key == "" || m.diskPending || m.diskUnsupported || time.Now().Before(m.diskNext) {
-		return
-	}
-	sampler := m.sampler
-	ctx, cancel := context.WithTimeout(lifetime, 3*time.Second)
-	m.diskPending = true
-	a.sshWorkers.Go(func() {
-		defer cancel()
-		usage, err := sampler.Disk(ctx, key)
-		a.window.Update(func() {
-			if lifetime.Err() != nil {
-				return
-			}
-			m.diskPending = false
-			if m.diskIdentity != key {
-				return
-			}
-			m.diskNext = time.Now().Add(monitorDiskInterval)
-			if err != nil {
-				m.diskStats, m.diskError = nil, err.Error()
-				m.diskUnsupported = errors.Is(err, errors.ErrUnsupported)
-				return
-			}
-			m.diskStats, m.diskError = &usage, ""
-		})
-	})
+	m.service.SetPlatform(m.key, platform)
 }
 
 // monitorNotice explains failed or missing metrics. Collection progress and
 // unsupported platforms show in the panel header instead.
-func monitorNotice(m *monitorState) string {
-	if !m.errorText.Empty() {
-		return locales.T("messageMonitoringCollectionFailed") + m.errorText.String()
-	}
-	if m.metrics == nil {
+func monitorNotice(snap *svcmonitor.TargetSnapshot) string {
+	if snap == nil {
 		return ""
 	}
-	unavailable := make([]string, 0, len(m.metrics.Unavailable)+1)
-	for _, id := range m.metrics.Unavailable {
+	if !snap.ErrorText.Empty() {
+		return locales.T("messageMonitoringCollectionFailed") + locales.FromText(snap.ErrorText).String()
+	}
+	if snap.LastError != nil {
+		return locales.T("messageMonitoringCollectionFailed") + locales.ErrorText(snap.LastError).String()
+	}
+	if snap.Metrics == nil {
+		return ""
+	}
+	ids := snap.UnavailableMetrics()
+	if len(ids) == 0 {
+		return ""
+	}
+	unavailable := make([]string, 0, len(ids))
+	for _, id := range ids {
 		unavailable = append(unavailable, monitorUnavailableLabel(id))
 	}
-	if m.diskError != "" {
-		unavailable = append(unavailable, locales.T("messageDiskCapacity"))
-	}
-	if len(unavailable) > 0 {
-		return locales.T("messageUnavailable") + strings.Join(unavailable, locales.T("commonListSeparator"))
-	}
-	return ""
+	return locales.T("messageUnavailable") + strings.Join(unavailable, locales.T("commonListSeparator"))
 }
 
 func platformDisplayName(p hostinfo.Platform) string {
@@ -229,6 +154,8 @@ func monitorUnavailableLabel(id string) string {
 		return locales.T("messageTopProcesses")
 	case hostinfo.MetricMount:
 		return locales.T("messageMountInformation")
+	case svcmonitor.MetricDisk:
+		return locales.T("messageDiskCapacity")
 	default:
 		return id
 	}
@@ -241,32 +168,17 @@ func monitorText(value string) string {
 	return value
 }
 
-// monitorRate splits a byte rate into its number and unit, which the panel
-// sets in different sizes.
-func monitorRate(value float64) (number, unit string) {
-	for _, step := range []struct {
-		size float64
-		name string
-	}{{1e9, "GB/s"}, {1e6, "MB/s"}, {1e3, "KB/s"}} {
-		if value >= step.size {
-			return fmt.Sprintf("%.1f", value/step.size), step.name
-		}
-	}
-	return fmt.Sprintf("%.0f", value), "B/s"
-}
-
 // monitorUptime drops the minutes when brief and the host has been up a day.
 func monitorUptime(value *float64, brief bool) string {
-	if value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0 || *value > 1e15 {
+	days, hours, minutes, ok := svcmonitor.SplitUptime(value)
+	if !ok {
 		return "—"
 	}
-	minutes := int64(*value) / 60
-	days, hours := minutes/1440, minutes/60%24
 	if brief && days > 0 {
 		return fmt.Sprintf(locales.T("messageDH"), days, hours)
 	}
 	if brief {
-		return fmt.Sprintf(locales.T("messageHMin"), hours, minutes%60)
+		return fmt.Sprintf(locales.T("messageHMin"), hours, minutes)
 	}
-	return fmt.Sprintf(locales.T("messageDHMin"), days, hours, minutes%60)
+	return fmt.Sprintf(locales.T("messageDHMin"), days, hours, minutes)
 }

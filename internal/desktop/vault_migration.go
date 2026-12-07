@@ -12,23 +12,15 @@ import (
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/localfs"
 	"github.com/zeroy1024/Burrow/internal/migration"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 	"github.com/zeroy1024/Burrow/internal/vault"
 	"golang.org/x/crypto/ssh"
 )
 
-type migrationPassphraseError struct{ ID, Name string }
-
-func (e *migrationPassphraseError) Error() string {
-	return locales.T("messageMigratingPrivateKey") + e.Name + locales.T("messageRequiresItsOriginalPassphrase")
-}
-
-type migrationCredentialError struct{ ID, Name string }
-
-func (e *migrationCredentialError) Error() string {
-	return locales.T("messageMigratingSession") + e.Name + locales.T("messageRequiresTheMissingSavedPasswordToBeEnteredAgain")
-}
+type migrationPassphraseError = svccatalog.MigrationPassphraseError
+type migrationCredentialError = svccatalog.MigrationCredentialError
 
 func (a *app) migrateVault(ctx context.Context, temporary map[string]string) error {
 	catalog, err := a.store.ReadCatalog(ctx)

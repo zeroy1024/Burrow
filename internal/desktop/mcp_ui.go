@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/shellcmd"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/theme"
@@ -138,9 +139,11 @@ const (
 type mcpUIState struct {
 	auditResponseTab, keyPage, auditTotal, auditFiltered, todayCalls, todayIntercepts    int
 	activeTab, policyCategorySeg, auditFileFilter, auditPage, policyPage                 int
+	lastStatusRev                                                                        uint64
 	detail                                                                               *mcpAuditItem
 	refreshed                                                                            time.Time
-	running, policyModalOpen, auditDrawerOpen, auditFilesOpen                            bool
+	running, busy, refreshing, refreshDue                                                bool
+	policyModalOpen, auditDrawerOpen, auditFilesOpen                                     bool
 	listenModalOpen, retentionOpen, configModalOpen                                      bool
 	auditPolicyID, query, host, port, uptime, retentionDays, hostDraft, portDraft        string
 	selectedKeyID, selectedPolicyID, selectedAuditID, selectedAgentID                    string
@@ -151,9 +154,13 @@ type mcpUIState struct {
 	agentListBar                                                                         scrollbarState
 	agentAllScroll                                                                       terminalScrollState
 	agentAllVirtual                                                                      agentVirtualState
+	rawKeys                                                                              []store.MCPKey
+	rawPolicies                                                                          []store.MCPPolicy
 	keys                                                                                 []mcpSecretKey
 	policies                                                                             []mcpPolicy
 	audits                                                                               []mcpAuditItem
+	pendingApprovals                                                                     []mcpctrl.PendingApproval
+	approvalModal                                                                        uikit.ModalController
 	keyModal                                                                             mcpKeyModalDraft
 	keyConfirm                                                                           mcpKeyConfirmDialog
 	policyDelete                                                                         mcpPolicyDeleteDialog
@@ -206,11 +213,8 @@ func (a *app) mcpPage(c *ui.Context) {
 			})
 			if res.ActionIndex == 0 {
 				a.mcp.activeTab = mcpTabAudit
-				for _, task := range a.transfers.Tasks {
-					if task.MCP != nil && task.State == transferPaused {
-						a.mcp.selectedAuditID, a.mcp.auditDrawerOpen = task.MCP.OperationID, true
-						break
-					}
+				if opID := a.mcpFirstPausedOperationID(); opID != "" {
+					a.mcp.selectedAuditID, a.mcp.auditDrawerOpen = opID, true
 				}
 			}
 		}
@@ -758,7 +762,7 @@ func (a *app) loadPolicyIntoDraft(pol *mcpPolicy) {
 		catSeg = 0
 	}
 	connections, keys := slices.Clone(pol.Connections), slices.Clone(pol.KeyIDs)
-	for _, c := range a.mcpBackend.connections {
+	for _, c := range a.mcpConnections() {
 		if c.CanonicalID != "" && slices.Contains(pol.Connections, c.CanonicalID) {
 			connections = slices.DeleteFunc(connections, func(id string) bool { return id == c.ID })
 		}
@@ -886,7 +890,7 @@ func (a *app) mcpPolicyFields(c *ui.Context) {
 		})
 		uikit.FormRow(c, locales.T("messageApplicableConnections"), uikit.FormRowProps{}, func() ui.Element {
 			candidates := a.mcpConnectionOptions(draft.CategorySeg, false)
-			for _, conn := range a.mcpBackend.connections {
+			for _, conn := range a.mcpConnections() {
 				if slices.Contains(draft.Connections, conn.ID) && !slices.ContainsFunc(candidates, func(o uikit.Option[string]) bool { return o.Value == conn.ID }) {
 					candidates = append(candidates, uikit.Option[string]{Value: conn.ID, Label: conn.Name + locales.T("messageOriginalConfiguration")})
 				}
@@ -1692,6 +1696,98 @@ func (a *app) mcpClientConfigModal(c *ui.Context) {
 			}
 		})
 	})
+}
+
+func (a *app) hasMCPApprovalModal() bool {
+	if a.mcpCtrl != nil && a.mcpCtrl.Approvals().Len() > 0 {
+		return true
+	}
+	return len(a.mcp.pendingApprovals) > 0
+}
+
+func (a *app) pendingMCPApprovals() []mcpctrl.PendingApproval {
+	if a.mcpCtrl != nil {
+		pending := a.mcpCtrl.Approvals().PendingApprovals()
+		a.mcp.pendingApprovals = pending
+		return pending
+	}
+	return a.mcp.pendingApprovals
+}
+
+func (a *app) approveMCPApproval(id string) {
+	if a.mcpCtrl != nil {
+		a.mcpCtrl.Approvals().Approve(id)
+		a.mcp.pendingApprovals = a.mcpCtrl.Approvals().PendingApprovals()
+		return
+	}
+	a.mcp.pendingApprovals = slices.DeleteFunc(a.mcp.pendingApprovals, func(item mcpctrl.PendingApproval) bool {
+		return item.ID == id
+	})
+}
+
+func (a *app) denyMCPApproval(id string) {
+	if a.mcpCtrl != nil {
+		a.mcpCtrl.Approvals().Deny(id, "")
+		a.mcp.pendingApprovals = a.mcpCtrl.Approvals().PendingApprovals()
+		return
+	}
+	a.mcp.pendingApprovals = slices.DeleteFunc(a.mcp.pendingApprovals, func(item mcpctrl.PendingApproval) bool {
+		return item.ID == id
+	})
+}
+
+func (a *app) mcpApprovalDialog(c *ui.Context) {
+	pending := a.pendingMCPApprovals()
+	if len(pending) == 0 {
+		return
+	}
+	req := pending[0]
+	open := true
+	subtitle := req.Connection.Name
+	if req.KeyName != "" && subtitle != "" {
+		subtitle = req.KeyName + " · " + subtitle
+	} else if req.KeyName != "" {
+		subtitle = req.KeyName
+	}
+	endpoint := ""
+	if req.Connection.Host != "" {
+		hostPort := req.Connection.Host
+		if req.Connection.Port > 0 {
+			hostPort = net.JoinHostPort(req.Connection.Host, strconv.Itoa(req.Connection.Port))
+		}
+		if req.Connection.User != "" {
+			endpoint = req.Connection.User + "@" + hostPort
+		} else {
+			endpoint = hostPort
+		}
+	}
+	approved, denied := false, false
+	props := a.mcpCompactModalProps(c, locales.T("messageCommandExecution"))
+	props.Controller = &a.mcp.approvalModal
+	props.Subtitle = subtitle
+	props.Icon = uikit.IconSVG(uikit.IconShield)
+	result := uikit.Modal(c.Key("mcp-approval-modal").Key(req.ID), &open, props, func(parts uikit.ModalParts) {
+		if endpoint != "" {
+			uikit.Text(c, endpoint, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary, Mono: true}).SingleLine().Ellipsis("…")
+		}
+		mcpCopyableCode(c.Key("mcp-approval-command"), locales.T("messageOriginalCommand"), req.Command)
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+			if uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).Clicked() {
+				denied = true
+				parts.Close()
+			}
+			if uikit.Button(c, locales.T("messageExecute"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).Clicked() {
+				approved = true
+				parts.Close()
+			}
+		})
+	})
+	switch {
+	case approved || result.Submit:
+		a.approveMCPApproval(req.ID)
+	case denied || result.Dismissed || !open:
+		a.denyMCPApproval(req.ID)
+	}
 }
 
 func commandRuleError(r mcpCommandRule) string {

@@ -801,7 +801,7 @@ func (b *Backend) authorizeTransfer(ctx context.Context, task svctransfer.TaskSn
 }
 
 func (b *Backend) preflightTransfer(ctx context.Context, task svctransfer.TaskSnapshot) error {
-	key, _, err := b.authorizeTransfer(ctx, task, "messageTheTaskSConnectionIdentityHasChanged")
+	key, _, err := b.authorizeTransfer(ctx, task, errcode.Code("messageTheTaskSConnectionIdentityHasChanged"))
 	if err != nil {
 		return err
 	}
@@ -814,7 +814,7 @@ func (b *Backend) preflightTransfer(ctx context.Context, task svctransfer.TaskSn
 }
 
 func (b *Backend) checkTransfer(ctx context.Context, task svctransfer.TaskSnapshot, name, side, action string, client fileclient.Client) error {
-	key, connection, err := b.authorizeTransfer(ctx, task, "messageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain")
+	key, connection, err := b.authorizeTransfer(ctx, task, errcode.Code("messageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain"))
 	if err != nil {
 		return err
 	}

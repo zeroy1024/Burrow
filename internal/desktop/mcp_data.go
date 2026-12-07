@@ -12,17 +12,21 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
+	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 	"github.com/zeroy1024/Burrow/internal/store"
+	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 type mcpData struct {
+	status                              mcpctrl.StatusSnapshot
+	connections                         []mcpserver.Connection
 	payload                             *store.MCPAuditPayload
 	detailView                          *mcpAuditItem
 	detail                              *store.MCPOperation
@@ -38,165 +42,92 @@ type mcpData struct {
 }
 
 func (a *app) initMCPBackend() error {
-	b := &mcpDesktop{a: a, sessions: make(map[string]*fileSession)}
-	service, err := mcpserver.New(
-		a.ctx,
-		a.store,
-		b,
-		appVersion(),
-		func() {
-			if a.window != nil {
-				a.window.Update(func() {
-					a.refreshTray()
-					a.refreshMCPBackend()
+	if a.core == nil {
+		return nil
+	}
+	attached := a.window != nil && a.window.IsVisible()
+	ctrl, err := mcpctrl.New(a.core, mcpctrl.Options{
+		InteractiveApproverAttached: attached,
+		OnStorageFault: func(err error) {
+			if w := a.windowAtomic.Load(); w != nil {
+				w.Update(func() {
+					a.persistenceNotice(locales.Fn("messageUnableToSaveMcpTask"), err)
 				})
 			}
 		},
-	)
+	})
 	if err != nil {
 		return err
 	}
 	initialized := false
 	defer func() {
 		if !initialized {
-			_ = service.Close()
+			_ = ctrl.Close()
 		}
 	}()
-	// Activities keep their order through the window thread's queue while
-	// coalescing consecutive output chunks per stream and frame-pacing rapid
-	// output bursts so streaming logs cannot saturate the UI thread.
-	activities := agentActivityQueue{minOutputInterval: 33 * time.Millisecond}
-	service.Observe = func(event mcpserver.Activity) {
-		if a.window == nil {
-			return
+	a.mcpCtrl = ctrl
+	if a.core.BusinessReady() {
+		if _, err := ctrl.RefreshConnections(a.ctx); err != nil {
+			a.mcpCtrl = nil
+			return err
 		}
-		activities.push(event, a.window.Update, a.agentActivity)
+		data, err := a.readMCPData(a.ctx, store.MCPOperationFilter{Limit: 20}, "")
+		if err != nil {
+			a.mcpCtrl = nil
+			return err
+		}
+		a.applyMCPData(data)
 	}
-	b.service = service
-	b.connections, err = b.captureConnections()
-	if err != nil {
-		return err
-	}
-	data, err := a.readMCPData(store.MCPOperationFilter{Limit: 20}, "")
-	if err != nil {
-		return err
-	}
-	a.mcpBackend = b
-	a.applyMCPData(data)
 	initialized = true
 	return nil
 }
 
-const maxCoalescedAgentChunk = 256 * 1024
-
-type agentActivityQueue struct {
-	mu                sync.Mutex
-	pending           []mcpserver.Activity
-	dispatched        bool
-	lastFlush         time.Time
-	timer             *time.Timer
-	minOutputInterval time.Duration
-}
-
-func (q *agentActivityQueue) push(event mcpserver.Activity, dispatch func(func()), apply func(mcpserver.Activity)) {
-	q.mu.Lock()
-	if event.Phase == mcpserver.ActivityOutput && len(q.pending) > 0 {
-		last := &q.pending[len(q.pending)-1]
-		if last.Phase == mcpserver.ActivityOutput && last.OperationID == event.OperationID && last.Stderr == event.Stderr && len(last.Data)+len(event.Data) <= maxCoalescedAgentChunk {
-			last.Data = append(last.Data, event.Data...)
-			last.At = event.At
-		} else {
-			event.Data = bytes.Clone(event.Data)
-			q.pending = append(q.pending, event)
-		}
-	} else {
-		if event.Phase == mcpserver.ActivityOutput {
-			event.Data = bytes.Clone(event.Data)
-		}
-		q.pending = append(q.pending, event)
-	}
-
-	// Lifecycle boundaries (start/finish) flush immediately; rapid output chunks
-	// coalesce across minOutputInterval once an initial flush has already run.
-	urgent := event.Phase != mcpserver.ActivityOutput
-	var flushNow bool
-	if urgent {
-		if q.timer != nil {
-			q.timer.Stop()
-			q.timer = nil
-		}
-		if !q.dispatched {
-			q.dispatched = true
-			flushNow = true
-		}
-	} else if !q.dispatched {
-		if q.minOutputInterval <= 0 || q.lastFlush.IsZero() {
-			q.dispatched = true
-			flushNow = true
-		} else if elapsed := time.Since(q.lastFlush); elapsed >= q.minOutputInterval {
-			if q.timer != nil {
-				q.timer.Stop()
-				q.timer = nil
-			}
-			q.dispatched = true
-			flushNow = true
-		} else if q.timer == nil {
-			delay := q.minOutputInterval - elapsed
-			q.timer = time.AfterFunc(delay, func() {
-				q.mu.Lock()
-				q.timer = nil
-				if len(q.pending) == 0 || q.dispatched {
-					q.mu.Unlock()
-					return
-				}
-				q.dispatched = true
-				q.mu.Unlock()
-				dispatch(func() { q.flush(apply) })
-			})
-		}
-	}
-	q.mu.Unlock()
-	if flushNow {
-		dispatch(func() { q.flush(apply) })
-	}
-}
-
-func (q *agentActivityQueue) flush(apply func(mcpserver.Activity)) {
-	q.mu.Lock()
-	batch := q.pending
-	q.pending = nil
-	q.dispatched = false
-	q.lastFlush = time.Now()
-	if q.timer != nil {
-		q.timer.Stop()
-		q.timer = nil
-	}
-	q.mu.Unlock()
-	for _, event := range batch {
-		apply(event)
-	}
-}
-
 func (a *app) startMCPBackend() {
-	if !a.businessReady() {
+	if !a.businessReady() || a.mcpCtrl == nil {
 		return
 	}
-	if a.mcpBackend == nil || a.mcpBackend.service == nil {
+	ctrl := a.mcpCtrl
+	if !ctrl.StatusSnapshot().Config.Enabled {
 		return
 	}
-	s := a.mcpBackend.service
-	cfg, _, _, _ := s.Status()
-	if cfg.Enabled {
-		a.sshWorkers.Go(func() {
-			err := s.Start(a.ctx)
-			a.window.Update(func() {
+	a.sshWorkers.Go(func() {
+		err := ctrl.StartIfEnabled(a.ctx)
+		if w := a.windowAtomic.Load(); w != nil {
+			w.Update(func() {
 				if err != nil {
 					a.persistenceNotice(locales.Fn("messageUnableToStartTheMcpService"), err)
 				}
 				a.refreshMCPBackend()
 				a.refreshTray()
 			})
-		})
+		}
+	})
+}
+
+func (a *app) onCoreMCPDirty() {
+	if a.mcpCtrl == nil {
+		return
+	}
+	a.syncMCPActivity()
+	a.syncMCPPendingApprovals()
+	status := a.mcpCtrl.StatusSnapshot()
+	if status.Rev != a.mcp.lastStatusRev {
+		a.refreshTray()
+		if a.businessReady() {
+			a.refreshMCPBackend()
+		}
+	}
+}
+
+func (a *app) syncMCPPendingApprovals() {
+	if a.mcpCtrl == nil {
+		return
+	}
+	pending := a.mcpCtrl.Approvals().PendingApprovals()
+	had := len(a.mcp.pendingApprovals)
+	a.mcp.pendingApprovals = pending
+	if len(pending) > 0 && had == 0 && a.window != nil && !a.window.IsVisible() {
+		a.showMainWindow()
 	}
 }
 
@@ -239,9 +170,11 @@ func (a *app) mcpFilter() store.MCPOperationFilter {
 }
 
 func (a *app) tickMCPBackend(c *ui.Context) {
-	if a.mcpBackend == nil || a.mcpBackend.service == nil {
+	if a.mcpCtrl == nil {
 		return
 	}
+	a.syncMCPActivity()
+	a.syncMCPPendingApprovals()
 	f := a.mcpFilter()
 	signature := fmt.Sprintf("%+v/%s/%t", f, a.mcp.selectedAuditID, a.mcp.auditDrawerOpen)
 	if a.mcp.query != signature {
@@ -256,128 +189,123 @@ func (a *app) tickMCPBackend(c *ui.Context) {
 	}
 }
 
-func (a *app) readMCPData(filter store.MCPOperationFilter, detailID string) (mcpData, error) {
-	data := mcpData{files: make(map[string][]store.MCPFileEvent), fileTotals: make(map[string]int), fileStates: make(map[string]map[string]int), tasks: make(map[int]store.MCPTask)}
+func (a *app) readMCPData(ctx context.Context, filter store.MCPOperationFilter, detailID string) (mcpData, error) {
+	ctrl := a.mcpCtrl
+	data := mcpData{
+		status:      ctrl.StatusSnapshot(),
+		connections: ctrl.ConnectionsSnapshot(),
+		files:       make(map[string][]store.MCPFileEvent),
+		fileTotals:  make(map[string]int),
+		fileStates:  make(map[string]map[string]int),
+		tasks:       make(map[int]store.MCPTask),
+	}
 	var err error
-	data.keys, err = a.store.MCPKeys(a.ctx)
+	data.keys, err = ctrl.ListKeys(ctx)
 	if err != nil {
 		return data, err
 	}
-	data.policies, err = a.store.MCPPolicies(a.ctx)
+	data.policies, err = ctrl.ListPolicies(ctx)
 	if err != nil {
 		return data, err
 	}
-	data.operations, data.filtered, err = a.store.MCPOperations(a.ctx, filter)
+	page, err := ctrl.ListOperations(ctx, filter)
 	if err != nil {
 		return data, err
 	}
-	_, data.total, err = a.store.MCPOperations(a.ctx, store.MCPOperationFilter{Limit: 1})
-	if err != nil {
-		return data, err
-	}
-	now := time.Now()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	_, data.calls, err = a.store.MCPOperations(a.ctx, store.MCPOperationFilter{Since: today, Limit: 1, ToolsOnly: true})
-	if err != nil {
-		return data, err
-	}
-	_, data.intercepted, err = a.store.MCPOperations(a.ctx, store.MCPOperationFilter{Since: today, Statuses: []string{"intercepted", "partial_intercepted"}, Limit: 1})
-	if err != nil {
-		return data, err
-	}
-	operations := slices.Clone(data.operations)
-	if detailID != "" && !slices.ContainsFunc(operations, func(op store.MCPOperation) bool { return op.ID == detailID }) {
-		op, err := a.store.MCPOperation(a.ctx, detailID)
+	data.operations = page.Operations
+	data.filtered = page.Filtered
+	data.total = page.Total
+	data.calls = page.TodayCalls
+	data.intercepted = page.TodayIntercepted
+	data.files = page.Files
+	data.fileTotals = page.FileTotals
+	data.fileStates = page.FileStates
+	data.tasks = page.Tasks
+	if detailID != "" {
+		detail, err := ctrl.OperationDetail(ctx, detailID)
 		if errors.Is(err, sql.ErrNoRows) {
 			data.detailMissing = true
 		} else if err != nil {
 			return data, err
 		} else {
+			op := detail.Operation
 			data.detail = &op
-			operations = append(operations, op)
-		}
-	}
-	for _, op := range operations {
-		if op.ID == detailID {
-			selected := op
-			data.detail = &selected
-		}
-		data.files[op.ID], data.fileTotals[op.ID], data.fileStates[op.ID], err = a.store.MCPFileSummary(a.ctx, op.ID, 1000, 0)
-		if err != nil {
-			return data, err
-		}
-		if op.TaskID > 0 {
-			task, err := a.store.MCPTask(a.ctx, op.TaskID)
+			data.payload = detail.Payload
+			var task store.MCPTask
+			if detail.Task != nil {
+				task = *detail.Task
+			}
+			view, err := mcpAuditView(op, detail.Files, task)
 			if err != nil {
 				return data, err
 			}
-			data.tasks[task.ID] = task
+			view.FileTotal, view.FileCounts = detail.FileTotal, detail.FileStates
+			if err := mcpAuditPayloadView(&view, op, detail.Payload); err != nil {
+				return data, err
+			}
+			data.detailView = &view
 		}
-	}
-	if detailID != "" {
-		payload, err := a.store.MCPPayload(a.ctx, detailID)
-		if err == nil {
-			data.payload = &payload
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return data, err
-		}
-	}
-	if data.detail != nil {
-		op := data.detail
-		view, err := mcpAuditView(*op, data.files[op.ID], data.tasks[op.TaskID])
-		if err != nil {
-			return data, err
-		}
-		view.FileTotal, view.FileCounts = data.fileTotals[op.ID], data.fileStates[op.ID]
-		if err := mcpAuditPayloadView(&view, *op, data.payload); err != nil {
-			return data, err
-		}
-		data.detailView = &view
 	}
 	return data, nil
 }
 
 func (a *app) refreshMCPBackend() {
-	b := a.mcpBackend
-	if b == nil || b.service == nil {
+	ctrl := a.mcpCtrl
+	if ctrl == nil || !a.businessReady() {
 		return
 	}
-	if b.refreshing {
-		b.refreshDue = true
+	if a.mcp.refreshing {
+		a.mcp.refreshDue = true
 		return
 	}
-	connections, err := b.captureConnections()
-	if err != nil {
-		a.persistenceNotice(locales.Fn("messageUnableToReadMcpConnections"), err)
-		return
-	}
-	b.connections = connections
-	b.refreshing = true
+	a.mcp.refreshing = true
 	a.mcp.refreshed = time.Now()
 	filter := a.mcpFilter()
 	detailID := a.mcp.selectedAuditID
 	if !a.mcp.auditDrawerOpen {
 		detailID = ""
 	}
-	var data mcpData
-	a.persist(func() error { var err error; data, err = a.readMCPData(filter, detailID); return err }, func(err error) {
-		b.refreshing = false
-		if err != nil {
-			a.persistenceNotice(locales.Fn("messageUnableToReadMcpData"), err)
-		} else {
-			a.applyMCPData(data)
+	a.sshWorkers.Go(func() {
+		ctx := a.ctx
+		if ctx == nil {
+			ctx = context.Background()
 		}
-		if b.refreshDue {
-			b.refreshDue = false
-			a.refreshMCPBackend()
+		_, connErr := ctrl.RefreshConnections(ctx)
+		var (
+			data    mcpData
+			dataErr error
+		)
+		if connErr == nil {
+			data, dataErr = a.readMCPData(ctx, filter, detailID)
+		}
+		finish := func() {
+			a.mcp.refreshing = false
+			if connErr != nil {
+				if !errors.Is(connErr, context.Canceled) && !errors.Is(connErr, mcpctrl.ErrAppUnavailable) {
+					a.persistenceNotice(locales.Fn("messageUnableToReadMcpConnections"), connErr)
+				}
+			} else if dataErr != nil {
+				if !errors.Is(dataErr, context.Canceled) && !errors.Is(dataErr, mcpctrl.ErrAppUnavailable) {
+					a.persistenceNotice(locales.Fn("messageUnableToReadMcpData"), dataErr)
+				}
+			} else {
+				a.applyMCPData(data)
+			}
+			if a.mcp.refreshDue {
+				a.mcp.refreshDue = false
+				a.refreshMCPBackend()
+			}
+		}
+		if w := a.windowAtomic.Load(); w != nil {
+			w.Update(finish)
 		}
 	})
 }
 
 func (a *app) applyMCPData(data mcpData) {
-	b := a.mcpBackend
-	b.keys, b.policies = data.keys, data.policies
-	cfg, running, started, _ := b.service.Status()
+	a.mcp.rawKeys, a.mcp.rawPolicies = data.keys, data.policies
+	a.mcp.lastStatusRev = data.status.Rev
+	cfg, running, started := data.status.Config, data.status.Running, data.status.StartedAt
 	a.mcp.running, a.mcp.host, a.mcp.port = running, cfg.Host, strconv.Itoa(cfg.Port)
 	if !a.mcp.retentionOpen {
 		a.mcp.retentionDays = strconv.Itoa(cfg.RetentionDays)
@@ -430,7 +358,7 @@ func (a *app) applyMCPData(data mcpData) {
 		}
 		var names []string
 		seen := map[string]bool{}
-		for _, c := range b.connections {
+		for _, c := range data.connections {
 			matches := slices.Contains(p.ConnectionIDs, c.ID)
 			if p.AllConnections {
 				matches = p.Category == "files" && c.Supports("read") || p.Category == "ssh" && c.Supports("exec")
@@ -499,10 +427,7 @@ func (a *app) mcpConnectionOptions(category int, all bool) []uikit.Option[string
 	if all {
 		options = append(options, uikit.Option[string]{Value: "all", Label: locales.T("messageAll")})
 	}
-	if a.mcpBackend == nil {
-		return options
-	}
-	for _, c := range a.mcpBackend.connections {
+	for _, c := range a.mcpConnections() {
 		if category == 0 && !c.Supports("exec") || category == 1 && !c.Supports("read") {
 			continue
 		}
@@ -528,40 +453,44 @@ func (a *app) mcpKeyOptions(all bool) []uikit.Option[string] {
 }
 
 func (a *app) mcpWork(work func() error, done func(error)) {
-	b := a.mcpBackend
-	if b == nil || b.service == nil {
+	if a.mcpCtrl == nil {
 		a.persistenceNotice(locales.Fn("messageMcpUnavailable"), locales.Err("messageTheMcpBackendWasNotInitializedSuccessfully"))
 		return
 	}
-	if b.busy {
+	if a.mcp.busy {
 		a.persistenceNotice(locales.Fn("messageMcpOperationNotPerformed"), locales.Err("messageAnotherMcpManagementOperationIsInProgressTryAgainShortly"))
 		a.refreshMCPBackend()
 		return
 	}
-	b.busy = true
+	a.mcp.busy = true
 	a.refreshTray()
 	a.sshWorkers.Go(func() {
 		err := work()
-		a.window.Update(func() {
-			b.busy = false
-			a.refreshTray()
-			if err != nil {
-				a.persistenceNotice(locales.Fn("messageMcpOperationFailed"), err)
-			}
-			if done != nil {
-				done(err)
-			}
-			a.refreshMCPBackend()
-		})
+		if w := a.windowAtomic.Load(); w != nil {
+			w.Update(func() {
+				a.mcp.busy = false
+				a.refreshTray()
+				if err != nil {
+					a.persistenceNotice(locales.Fn("messageMcpOperationFailed"), err)
+				}
+				if done != nil {
+					done(err)
+				}
+				a.refreshMCPBackend()
+			})
+		}
 	})
 }
 
-func (a *app) mcpBusy() bool { return a.mcpBackend != nil && a.mcpBackend.busy }
+func (a *app) mcpBusy() bool { return a.mcp.busy }
 
 func (a *app) mcpQueuedTasks(keyID string) int {
+	if a.core == nil {
+		return 0
+	}
 	count := 0
-	for _, task := range a.transfers.Tasks {
-		if task.MCP != nil && task.MCP.KeyID == keyID && task.State == transferQueued {
+	for _, task := range a.core.Transfer().Snapshot().Tasks {
+		if task.Owner == svctransfer.OwnerMCP && task.MCPKeyID == keyID && task.State == coretransfer.Queued {
 			count++
 		}
 	}
@@ -569,13 +498,31 @@ func (a *app) mcpQueuedTasks(keyID string) int {
 }
 
 func (a *app) mcpPausedTasks() int {
+	if a.mcpCtrl != nil {
+		return a.mcpCtrl.StatusSnapshot().PausedTasks
+	}
+	if a.core == nil {
+		return 0
+	}
 	count := 0
-	for _, task := range a.transfers.Tasks {
-		if task.MCP != nil && task.State == transferPaused {
+	for _, task := range a.core.Transfer().Snapshot().Tasks {
+		if task.Owner == svctransfer.OwnerMCP && task.State == coretransfer.Paused {
 			count++
 		}
 	}
 	return count
+}
+
+func (a *app) mcpFirstPausedOperationID() string {
+	if a.core == nil {
+		return ""
+	}
+	for _, task := range a.core.Transfer().Snapshot().Tasks {
+		if task.Owner == svctransfer.OwnerMCP && task.State == coretransfer.Paused {
+			return task.MCPOperationID
+		}
+	}
+	return ""
 }
 
 func (a *app) configureMCPBackend() {
@@ -590,8 +537,9 @@ func (a *app) configureMCPBackend() {
 		a.persistenceNotice(locales.Fn("messageInvalidAuditRetentionPeriod"), err)
 		return
 	}
+	ctrl := a.mcpCtrl
 	a.mcpWork(func() error {
-		return a.mcpBackend.service.Configure(a.ctx, mcpserver.Config{Host: host, Port: portNumber, Enabled: enabled, RetentionDays: days})
+		return ctrl.Configure(a.ctx, mcpserver.Config{Host: host, Port: portNumber, Enabled: enabled, RetentionDays: days})
 	}, nil)
 }
 
@@ -601,7 +549,8 @@ func (a *app) pruneMCPBackend(onDone func()) {
 		a.persistenceNotice(locales.Fn("messageInvalidRetentionPeriod"), err)
 		return
 	}
-	a.mcpWork(func() error { return a.store.MCPPrune(a.ctx, time.Now().AddDate(0, 0, -days)) }, func(err error) {
+	ctrl := a.mcpCtrl
+	a.mcpWork(func() error { return ctrl.PruneAudit(a.ctx, days) }, func(err error) {
 		if err == nil && onDone != nil {
 			onDone()
 		}
@@ -612,7 +561,7 @@ func (a *app) saveMCPBackendKey() {
 	draft := &a.mcp.keyModal
 	key := store.MCPKey{ID: draft.EditingID, Name: draft.Name, State: "active", UploadDirs: slices.Clone(draft.UploadDirs), DownloadDirs: slices.Clone(draft.DownloadDirs)}
 	if key.ID != "" {
-		for _, old := range a.mcpBackend.keys {
+		for _, old := range a.mcp.rawKeys {
 			if old.ID == key.ID {
 				key.State = old.State
 			}
@@ -626,12 +575,13 @@ func (a *app) saveMCPBackendKey() {
 		}
 	}
 	var secret string
+	ctrl := a.mcpCtrl
 	a.mcpWork(func() error {
 		if key.ID != "" {
-			return a.mcpBackend.service.UpdateKey(a.ctx, key)
+			return ctrl.UpdateKey(a.ctx, key)
 		}
 		var err error
-		key, secret, err = a.mcpBackend.service.CreateKey(a.ctx, key)
+		key, secret, err = ctrl.CreateKey(a.ctx, key)
 		return err
 	}, func(err error) {
 		if err != nil {
@@ -678,7 +628,8 @@ func (a *app) saveMCPBackendPolicy() {
 		form.Scroll.ScrollTo(0, 0, a.positionAnimation(ui.Animation{}))
 		return
 	}
-	a.mcpWork(func() error { return a.mcpBackend.service.SavePolicy(a.ctx, p) }, func(err error) {
+	ctrl := a.mcpCtrl
+	a.mcpWork(func() error { return ctrl.SavePolicy(a.ctx, p) }, func(err error) {
 		if err == nil {
 			form.modal.Close()
 		} else {
@@ -689,14 +640,17 @@ func (a *app) saveMCPBackendPolicy() {
 }
 
 func (a *app) setMCPBackendKeyState(id, state string, done func(error)) {
-	a.mcpWork(func() error { return a.mcpBackend.service.SetKeyState(a.ctx, id, state) }, done)
+	ctrl := a.mcpCtrl
+	a.mcpWork(func() error { return ctrl.SetKeyState(a.ctx, id, state) }, done)
 }
 
 func (a *app) toggleMCPBackendPolicy(id string) {
-	for _, p := range a.mcpBackend.policies {
+	ctrl := a.mcpCtrl
+	for _, p := range a.mcp.rawPolicies {
 		if p.ID == id {
+			enabled := !p.Enabled
 			a.mcpWork(func() error {
-				return a.mcpBackend.service.SetPolicyEnabled(a.ctx, id, !p.Enabled)
+				return ctrl.SetPolicyEnabled(a.ctx, id, enabled)
 			}, nil)
 			return
 		}
@@ -704,7 +658,8 @@ func (a *app) toggleMCPBackendPolicy(id string) {
 }
 
 func (a *app) deleteMCPBackendPolicy(id string) {
-	a.mcpWork(func() error { return a.mcpBackend.service.DeletePolicy(a.ctx, id) }, func(err error) {
+	ctrl := a.mcpCtrl
+	a.mcpWork(func() error { return ctrl.DeletePolicy(a.ctx, id) }, func(err error) {
 		if err == nil {
 			if a.mcp.policyDelete.PolicyID == id {
 				a.mcp.policyDelete.modal.Close()
@@ -722,19 +677,25 @@ func (a *app) controlMCPBackendTask(id, action string) {
 		a.persistenceNotice(locales.Fn("messageInvalidTaskId"), err)
 		return
 	}
-	a.mcpWork(func() error { return a.mcpBackend.ControlTask(a.ctx, number, action) }, nil)
+	ctrl := a.mcpCtrl
+	a.mcpWork(func() error { return ctrl.ControlTask(a.ctx, number, action) }, nil)
 }
 
 func (a *app) stopMCPForQuit(done func(error)) {
-	if a.mcpBackend == nil || a.mcpBackend.service == nil {
+	ctrl := a.mcpCtrl
+	if ctrl == nil {
 		done(nil)
 		return
 	}
 	a.sshWorkers.Go(func() {
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
-		err := a.mcpBackend.service.Stop(ctx)
-		a.window.Update(func() { done(err) })
+		err := ctrl.Stop(ctx)
+		if w := a.windowAtomic.Load(); w != nil {
+			w.Update(func() { done(err) })
+		} else {
+			done(err)
+		}
 	})
 }
 

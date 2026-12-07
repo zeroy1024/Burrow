@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svcmonitor "github.com/zeroy1024/Burrow/internal/service/monitor"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/uikit"
@@ -62,15 +63,15 @@ func TestServerStatusGuardsInvalidDiskStats(t *testing.T) {
 		{Total: 0, Free: 0},
 		{Total: 100, Free: 200},
 	} {
-		m := &monitorState{
-			metrics:      &hostinfo.Metrics{DiskKey: "root"},
-			diskIdentity: "root",
-			diskStats:    stats,
+		snap := &svcmonitor.TargetSnapshot{
+			Metrics: &hostinfo.Metrics{DiskKey: "root"},
+			DiskKey: "root",
+			Disk:    stats,
 		}
 		view := ui.NewTester(func(c *ui.Context) {
 			uikit.Install(c)
 			ui.Column(c).Children(func() {
-				statusMetrics(c, m, false, true)
+				statusMetrics(c, snap, false, true)
 			})
 		}, 320, 640)
 		if _, foundNaN := view.Find("NaN%"); foundNaN {
@@ -214,17 +215,17 @@ func TestPlatformDisplayNameAndMonitorUnavailableLocalization(t *testing.T) {
 		t.Fatalf("platformDisplayName(Darwin) = %q, want macOS", got)
 	}
 
-	m := &monitorState{
-		metrics: &hostinfo.Metrics{
+	snap := &svcmonitor.TargetSnapshot{
+		Metrics: &hostinfo.Metrics{
 			Unavailable: []string{hostinfo.MetricCPU, hostinfo.MetricMemory, hostinfo.MetricMount},
 		},
-		diskError: "sftp unavailable",
+		DiskError: errors.New("sftp unavailable"),
 	}
 	want := locales.T("messageUnavailable") + "CPU" + locales.T("commonListSeparator") +
 		locales.T("messageMemory") + locales.T("commonListSeparator") +
 		locales.T("messageMountInformation") + locales.T("commonListSeparator") +
 		locales.T("messageDiskCapacity")
-	if got := monitorNotice(m); got != want {
+	if got := monitorNotice(snap); got != want {
 		t.Fatalf("monitorNotice = %q, want %q", got, want)
 	}
 

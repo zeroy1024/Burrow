@@ -237,7 +237,13 @@ func (a *app) tickPreferences(c *ui.Context) {
 		a.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		return
 	}
-	a.persist(func() error { return a.store.SaveSetting(a.ctx, "preferences", data) }, func(err error) {
+	a.persist(func() error {
+		if err := a.store.SaveSetting(a.ctx, "preferences", data); err != nil {
+			return err
+		}
+		a.syncCoreCatalogFromStore(a.ctx)
+		return nil
+	}, func(err error) {
 		if err != nil {
 			a.settingsUI.notice = locales.ErrorText(err)
 			a.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
@@ -724,7 +730,13 @@ func (a *app) deleteImportedTheme(name string) error {
 		return locales.Errf("messageColorSchemeFileNotFound", name)
 	}
 	a.terminal.importing = true
-	a.persist(func() error { return a.store.DeleteTheme(a.ctx, name) }, func(err error) {
+	a.persist(func() error {
+		if err := a.store.DeleteTheme(a.ctx, name); err != nil {
+			return err
+		}
+		a.syncCoreCatalogFromStore(a.ctx)
+		return nil
+	}, func(err error) {
 		a.terminal.importing = false
 		if err == nil {
 			err = termtheme.Unregister(name)

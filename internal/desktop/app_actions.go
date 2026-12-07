@@ -411,6 +411,7 @@ var appModalGuards = []modalGuard{
 	{"mcp-listen", func(a *app) bool { return a.mcp.listenModalOpen }},
 	{"mcp-retention", func(a *app) bool { return a.mcp.retentionOpen }},
 	{"mcp-client-config", func(a *app) bool { return a.mcp.configModalOpen }},
+	{"mcp-approval", func(a *app) bool { return a.hasMCPApprovalModal() }},
 }
 
 func (a *app) openModalName() string {

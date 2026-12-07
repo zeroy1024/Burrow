@@ -365,10 +365,8 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 		for _, task := range a.transfers.Tasks {
 			detachDeletedFileSession(task.Session)
 		}
-		if a.mcpBackend != nil {
-			for _, session := range a.mcpBackend.sessions {
-				detachDeletedFileSession(session)
-			}
+		if a.core != nil {
+			a.core.Conn().CloseByProfile(deleted.session.ID)
 		}
 		a.closedTabs = slices.DeleteFunc(a.closedTabs, func(candidate closedWorkspaceTab) bool {
 			if candidate.section == sectionFiles {
@@ -1132,7 +1130,13 @@ func (a *app) tickFilePreferences(c *ui.Context) {
 		return
 	}
 	a.persist(
-		func() error { return a.store.SaveSetting(a.ctx, "files", data) },
+		func() error {
+			if err := a.store.SaveSetting(a.ctx, "files", data); err != nil {
+				return err
+			}
+			a.syncCoreCatalogFromStore(a.ctx)
+			return nil
+		},
 		func(err error) { a.persistenceNotice(locales.Fn("messageUnableToSaveFileTransferPreferences2"), err) },
 	)
 }

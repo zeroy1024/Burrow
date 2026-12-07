@@ -608,9 +608,6 @@ func (a *app) gatewayDialer(ctx context.Context, plan sshDialPlan) (gatewayDialF
 				plan.hopProgress(index, false)
 			}
 			connection, stop, err := a.gatewayPool.acquire(a, ctx, key, func(lifetime context.Context) (*sshclient.Connection, error) {
-				if plan.promptChanged != nil {
-					lifetime = context.WithValue(lifetime, mcpPromptObserverKey{}, plan.promptChanged)
-				}
 				return a.openSSHStep(lifetime, step, plan.trust, upstream, sshSecretsOverride{}, nil)
 			})
 			if err != nil {

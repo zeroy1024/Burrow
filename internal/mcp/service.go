@@ -290,7 +290,11 @@ func (c *Controller) handlePromptState(ctx context.Context, waiting bool, detail
 				return err
 			}
 		}
-		return db.MCPFinish(wctx, op)
+		err = db.MCPFinish(wctx, op)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			return errors.Join(errcode.New("messageUnableToRecordMcpWaitingState"), err)
+		}
+		return err
 	})
 	c.asyncWG.Add(1)
 	go func() {

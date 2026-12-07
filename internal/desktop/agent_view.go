@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
@@ -382,16 +383,25 @@ func (a *app) selectedAgentView(views []*agentView) (*agentView, bool) {
 			for _, view := range views {
 				view.unread = false
 			}
+			if a.mcpCtrl != nil {
+				a.mcpCtrl.Activity().MarkAllRead()
+			}
 			return nil, true
 		}
 		a.mcp.selectedAgentID = views[0].id
 	}
 	if selected := a.agents[a.mcp.selectedAgentID]; selected != nil {
+		if selected.unread && a.mcpCtrl != nil {
+			a.mcpCtrl.Activity().MarkRead(selected.id)
+		}
 		selected.unread = false
 		return selected, false
 	}
 	selected := views[0]
 	a.mcp.selectedAgentID = selected.id
+	if selected.unread && a.mcpCtrl != nil {
+		a.mcpCtrl.Activity().MarkRead(selected.id)
+	}
 	selected.unread = false
 	return selected, false
 }
@@ -1616,18 +1626,25 @@ type agentBlock struct {
 	expanded bool
 
 	// Render-side caches populated lazily and invalidated only on mutation.
-	inputPrepared bool
-	inputText     string
-	inputLines    []terminalLine
-	tailLines     []terminalLine
-	tailDirty     bool
-	spanKey       agentSpanCacheKey
-	lineSpans     map[int][]ui.Span
-	wrapWidth     float32
-	wrapAdvance   float32
-	wrapDropped   int
-	wrapCount     int
-	wrapPrefix    []int
+	syncedFromCore      bool
+	syncedDropped       int
+	syncedLines         int
+	syncedPendingStdout string
+	syncedPendingStderr string
+	syncedResults       int
+	syncedRunning       bool
+	inputPrepared       bool
+	inputText           string
+	inputLines          []terminalLine
+	tailLines           []terminalLine
+	tailDirty           bool
+	spanKey             agentSpanCacheKey
+	lineSpans           map[int][]ui.Span
+	wrapWidth           float32
+	wrapAdvance         float32
+	wrapDropped         int
+	wrapCount           int
+	wrapPrefix          []int
 }
 
 // agentStream is stdout or stderr: what of an escape sequence and of a line
@@ -1664,6 +1681,9 @@ func (b *agentBlock) preparedInput() (string, []terminalLine) {
 }
 
 func (b *agentBlock) cachedTail() []terminalLine {
+	if b.syncedFromCore {
+		return b.tailLines
+	}
 	hasPending := len(b.streams[0].pending) > 0 || len(b.streams[1].pending) > 0
 	if !hasPending {
 		b.tailLines = nil
@@ -1718,6 +1738,231 @@ func (b *agentBlock) ensureWrapPrefix(totalLines int, tail []terminalLine, textW
 
 func (a *app) bumpAgentRev() {
 	a.agentRev++
+}
+
+// syncMCPActivity incrementally reconciles desktop's virtualized agent views
+// with headless mcpCtrl.Activity(), parsing only newly appended output lines
+// while preserving per-session scroll, virtual height, span, and wrap caches.
+func (a *app) syncMCPActivity() {
+	if a.mcpCtrl == nil {
+		return
+	}
+	store := a.mcpCtrl.Activity()
+	rev := store.Rev()
+	if rev == a.mcpActivityRev {
+		return
+	}
+	snap := store.ActivitySnapshot()
+	a.syncMCPActivitySnapshot(snap, store)
+}
+
+func (a *app) syncMCPActivitySnapshot(snap mcpctrl.ActivitySnapshot, store *mcpctrl.ActivityStore) {
+	if a.agents == nil {
+		a.agents = map[string]*agentView{}
+	}
+	seenSessions := make(map[string]struct{}, len(snap.Sessions))
+	for _, s := range snap.Sessions {
+		seenSessions[s.ID] = struct{}{}
+		view := a.agents[s.ID]
+		if view == nil {
+			view = &agentView{
+				id:           s.ID,
+				seq:          int(s.Seq),
+				keyID:        s.KeyID,
+				connectionID: s.ConnectionID,
+				running:      map[string]*agentBlock{},
+				scroll:       terminalScrollState{offset: ui.ScrollState{Y: math.MaxFloat32}},
+			}
+			a.agents[s.ID] = view
+		}
+		view.seq = int(s.Seq)
+		view.last = s.LastAt
+		view.keyID = s.KeyID
+		view.keyName = s.KeyName
+		view.connectionID = s.ConnectionID
+		view.endpoint = a.agentEndpointFor(s.Connection)
+
+		existingBlocks := make(map[string]*agentBlock, len(view.blocks))
+		for _, blk := range view.blocks {
+			existingBlocks[blk.request.OperationID] = blk
+		}
+
+		nextBlocks := make([]*agentBlock, len(s.Operations))
+		nextRunning := make(map[string]*agentBlock, s.RunningCount)
+		viewMutated := len(view.blocks) != len(s.Operations)
+
+		for i, op := range s.Operations {
+			blk := existingBlocks[op.OperationID]
+			if blk == nil {
+				blk = &agentBlock{
+					request: mcpserver.Activity{
+						OperationID: op.OperationID,
+						KeyID:       s.KeyID,
+						KeyName:     s.KeyName,
+						Tool:        op.Tool,
+						Command:     op.Command,
+						Path:        op.Path,
+						LocalPath:   op.LocalPath,
+						Connection:  s.Connection,
+						At:          op.StartedAt,
+					},
+					syncedFromCore: true,
+				}
+				blk.preparedInput()
+				viewMutated = true
+			}
+			if syncAgentBlockFromSnapshot(blk, op) {
+				viewMutated = true
+			}
+			nextBlocks[i] = blk
+			if op.Running {
+				nextRunning[op.OperationID] = blk
+			}
+		}
+
+		view.blocks = nextBlocks
+		view.running = nextRunning
+
+		if s.Unread && a.agentSessionVisible(view) {
+			view.unread = false
+			if store != nil {
+				store.MarkRead(s.ID)
+			}
+		} else {
+			view.unread = s.Unread
+		}
+		if viewMutated {
+			if view.scroll.offset.Y >= view.scroll.offset.MaxY {
+				view.scroll.offset.Y = math.MaxFloat32
+			}
+			if a.mcp.agentAllScroll.offset.Y >= a.mcp.agentAllScroll.offset.MaxY {
+				a.mcp.agentAllScroll.offset.Y = math.MaxFloat32
+			}
+		}
+	}
+
+	for id := range a.agents {
+		if _, ok := seenSessions[id]; !ok {
+			delete(a.agents, id)
+			if a.mcp.selectedAgentID == id {
+				a.mcp.selectedAgentID = ""
+			}
+		}
+	}
+	if len(a.agents) <= 1 && a.mcp.selectedAgentID == agentAllSessionsID {
+		a.mcp.selectedAgentID = ""
+	}
+	if store != nil {
+		a.mcpActivityRev = store.Rev()
+	} else {
+		a.mcpActivityRev = snap.Rev
+	}
+	a.bumpAgentRev()
+}
+
+func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnapshot) bool {
+	if b.syncedFromCore &&
+		b.syncedDropped == op.DroppedLines &&
+		b.syncedLines == len(op.Lines) &&
+		b.syncedPendingStdout == op.PendingStdout &&
+		b.syncedPendingStderr == op.PendingStderr &&
+		b.syncedResults == len(op.Results) &&
+		b.syncedRunning == op.Running {
+		return false
+	}
+
+	b.syncedFromCore = true
+	b.queued = op.Queued
+	b.bytes = op.OutputBytes
+	b.dropped = op.DroppedLines
+
+	rebuild := b.syncedDropped != op.DroppedLines || len(op.Lines) < b.syncedLines
+	if rebuild {
+		b.streams[0].text = terminalTextState{}
+		b.streams[1].text = terminalTextState{}
+		b.lines = nil
+		b.lineSpans = nil
+		b.wrapPrefix = nil
+		b.syncedLines = 0
+		b.syncedDropped = op.DroppedLines
+	}
+
+	if len(op.Lines) > b.syncedLines {
+		for _, line := range op.Lines[b.syncedLines:] {
+			streamIdx := 0
+			if line.Stderr {
+				streamIdx = 1
+			}
+			parsed, _ := b.streams[streamIdx].text.parse(line.Text + "\n")
+			if streamIdx == 1 {
+				agentMarkErrors(parsed)
+			}
+			if len(parsed) == 0 {
+				b.lines = append(b.lines, terminalLine{})
+			} else {
+				b.lines = append(b.lines, parsed...)
+			}
+		}
+		b.syncedLines = len(op.Lines)
+	}
+
+	if rebuild || b.syncedPendingStdout != op.PendingStdout || b.syncedPendingStderr != op.PendingStderr {
+		var tail []terminalLine
+		for streamIdx, raw := range [2]string{op.PendingStdout, op.PendingStderr} {
+			if raw == "" {
+				continue
+			}
+			copyState := b.streams[streamIdx].text
+			parsed, _ := copyState.parse(raw)
+			if streamIdx == 1 {
+				agentMarkErrors(parsed)
+			}
+			tail = append(tail, parsed...)
+		}
+		b.tailLines = tail
+		b.tailDirty = false
+		b.syncedPendingStdout = op.PendingStdout
+		b.syncedPendingStderr = op.PendingStderr
+	}
+
+	if len(b.results) != len(op.Results) || resultsDiffer(b.results, op.Results) {
+		results := make([]agentResult, len(op.Results))
+		for i, r := range op.Results {
+			results[i] = agentResult{
+				status:      r.Status,
+				detail:      r.Detail,
+				cleanDetail: r.CleanDetail,
+				exitCode:    r.ExitCode,
+				elapsed:     r.Elapsed,
+			}
+		}
+		b.results = results
+		b.syncedResults = len(op.Results)
+	}
+	b.syncedRunning = op.Running
+	return true
+}
+
+func resultsDiffer(local []agentResult, remote []mcpctrl.ActivityResult) bool {
+	if len(local) != len(remote) {
+		return true
+	}
+	for i := range local {
+		if local[i].status != remote[i].Status || local[i].detail != remote[i].Detail || local[i].elapsed != remote[i].Elapsed {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) agentEndpointFor(connection mcpserver.Connection) host {
+	if existing, ok := a.hostByID(hostID(connection.DisplayID())); ok {
+		endpoint := cloneHostEndpoint(existing)
+		endpoint.protocol = connection.Protocol
+		endpoint.name, endpoint.user, endpoint.address, endpoint.port = connection.Name, connection.User, connection.Host, connection.Port
+		return endpoint
+	}
+	return agentEndpoint(connection)
 }
 
 // agentActivity runs on the window thread for every MCP activity, in order.
@@ -1790,42 +2035,8 @@ func (a *app) agentActivity(event mcpserver.Activity) {
 	a.agentChanged(view)
 }
 
-// agentTransferChanged updates the retained card even after a failed attempt
-// has left running. A retry belongs to the same operation and card.
-func (a *app) agentTransferChanged(operationID, status, detail string) {
-	for _, view := range a.agents {
-		index := slices.IndexFunc(view.blocks, func(block *agentBlock) bool {
-			return block.request.OperationID == operationID && block.queued
-		})
-		if index < 0 {
-			continue
-		}
-		block := view.blocks[index]
-		switch status {
-		case "queued", "running", "cancel_requested":
-			view.running[operationID] = block
-		default:
-			delete(view.running, operationID)
-		}
-		view.last = time.Now()
-		block.results = block.results[:1]
-		if status != "queued" {
-			res := agentResult{status: status, detail: detail, elapsed: view.last.Sub(block.request.At)}
-			res.cleanedDetail()
-			block.results = append(block.results, res)
-		}
-		view.trimBlocks()
-		a.bumpAgentRev()
-		a.agentChanged(view)
-		return
-	}
-}
-
 func agentEndpoint(connection mcpserver.Connection) host {
 	var endpoint host
-	if runtime, ok := connection.Runtime.(*fileSession); ok && runtime != nil {
-		endpoint = cloneHostEndpoint(runtime.endpoint)
-	}
 	endpoint.protocol = connection.Protocol
 	endpoint.name, endpoint.user, endpoint.address, endpoint.port = connection.Name, connection.User, connection.Host, connection.Port
 	return endpoint
@@ -2051,6 +2262,7 @@ func (a *app) agentSessionVisible(view *agentView) bool {
 }
 
 func (a *app) sortedAgentViews() []*agentView {
+	a.syncMCPActivity()
 	if len(a.agents) == 0 {
 		return nil
 	}
@@ -2076,6 +2288,7 @@ func (a *app) sortedAgentViews() []*agentView {
 }
 
 func (a *app) agentRunningCount() int {
+	a.syncMCPActivity()
 	total := 0
 	for _, view := range a.agents {
 		total += len(view.running)
@@ -2084,6 +2297,7 @@ func (a *app) agentRunningCount() int {
 }
 
 func (a *app) agentUnreadCount() int {
+	a.syncMCPActivity()
 	total := 0
 	for _, view := range a.agents {
 		if view.unread {
@@ -2094,6 +2308,7 @@ func (a *app) agentUnreadCount() int {
 }
 
 func (a *app) agentIdleCount() int {
+	a.syncMCPActivity()
 	total := 0
 	for _, view := range a.agents {
 		if len(view.running) == 0 {
@@ -2106,13 +2321,12 @@ func (a *app) agentIdleCount() int {
 // agentViewFor finds the record of an audited operation's key and connection,
 // if this run has one.
 func (a *app) agentViewFor(keyID, connectionID string) *agentView {
+	a.syncMCPActivity()
 	display := connectionID
-	if a.mcpBackend != nil {
-		for _, connection := range a.mcpBackend.connections {
-			if connection.ID == connectionID {
-				display = connection.DisplayID()
-				break
-			}
+	for _, connection := range a.mcpConnections() {
+		if connection.ID == connectionID {
+			display = connection.DisplayID()
+			break
 		}
 	}
 	return a.agents[keyID+"\x00"+display]
@@ -2121,33 +2335,50 @@ func (a *app) agentViewFor(keyID, connectionID string) *agentView {
 // revealAgentSession switches to the MCP live sessions tab and selects the
 // requested session (or keeps/selects the latest session when view is nil).
 func (a *app) revealAgentSession(view *agentView) {
+	a.syncMCPActivity()
 	a.agentPopoverOpen = false
 	a.switchSection(sectionMCP)
 	a.mcp.activeTab = mcpTabSessions
 	if view != nil {
 		a.mcp.selectedAgentID = view.id
 		view.unread = false
+		if a.mcpCtrl != nil {
+			a.mcpCtrl.Activity().MarkRead(view.id)
+		}
 		return
 	}
 	if a.mcp.selectedAgentID == agentAllSessionsID {
 		for _, item := range a.agents {
 			item.unread = false
 		}
+		if a.mcpCtrl != nil {
+			a.mcpCtrl.Activity().MarkAllRead()
+		}
 		return
 	}
 	if selected := a.agents[a.mcp.selectedAgentID]; selected != nil {
 		selected.unread = false
+		if a.mcpCtrl != nil {
+			a.mcpCtrl.Activity().MarkRead(selected.id)
+		}
 		return
 	}
 	if views := a.sortedAgentViews(); len(views) > 0 {
 		a.mcp.selectedAgentID = views[0].id
 		views[0].unread = false
+		if a.mcpCtrl != nil {
+			a.mcpCtrl.Activity().MarkRead(views[0].id)
+		}
 	}
 }
 
 func (a *app) clearAgentSession(view *agentView) bool {
 	if view == nil || len(view.running) > 0 {
 		return false
+	}
+	if a.mcpCtrl != nil {
+		a.mcpCtrl.Activity().ClearSession(view.id)
+		a.mcpActivityRev = a.mcpCtrl.Activity().Rev()
 	}
 	delete(a.agents, view.id)
 	if a.mcp.selectedAgentID == view.id {
@@ -2158,6 +2389,10 @@ func (a *app) clearAgentSession(view *agentView) bool {
 }
 
 func (a *app) clearIdleAgentSessions() int {
+	if a.mcpCtrl != nil {
+		a.mcpCtrl.Activity().PruneIdleSessions()
+		a.mcpActivityRev = a.mcpCtrl.Activity().Rev()
+	}
 	removed := 0
 	for id, view := range a.agents {
 		if len(view.running) > 0 {

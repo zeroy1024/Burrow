@@ -109,17 +109,17 @@ func (a *app) refreshTray() {
 	a.tray.settings.SetEnabled(a.businessReady())
 	status := locales.T("messageMcpUnavailable")
 	running := false
-	available := a.mcpBackend != nil && a.mcpBackend.service != nil
+	available := a.mcpCtrl != nil
 	if !a.security.ready {
 		status = locales.T("messageWaitingForAppUnlock")
 	} else if available {
-		_, active, _, err := a.mcpBackend.service.Status()
-		running = active
+		snap := a.mcpCtrl.StatusSnapshot()
+		running = snap.Running
 		status = locales.T("messageOff")
 		if running {
 			status = locales.T("messageRunning")
 		}
-		if err != nil {
+		if snap.LastError != "" {
 			status = locales.T("messageMcpServiceError")
 		}
 	}
@@ -133,13 +133,14 @@ func (a *app) refreshTray() {
 }
 
 func (a *app) toggleMCPFromTray() {
-	if !a.businessReady() || a.mcpBusy() {
+	if !a.businessReady() || a.mcpBusy() || a.mcpCtrl == nil {
 		return
 	}
-	service := a.mcpBackend.service
-	cfg, running, _, _ := service.Status()
-	cfg.Enabled = !running
-	a.mcpWork(func() error { return service.Configure(a.ctx, cfg) }, func(err error) {
+	ctrl := a.mcpCtrl
+	snap := ctrl.StatusSnapshot()
+	cfg := snap.Config
+	cfg.Enabled = !snap.Running
+	a.mcpWork(func() error { return ctrl.Configure(a.ctx, cfg) }, func(err error) {
 		if err != nil {
 			a.showMainWindow()
 		}
@@ -181,6 +182,7 @@ func (a *app) showMainWindow() {
 			mygo.App.Dock.Show()
 		}
 		a.window.Show()
+		a.syncMCPApproverAttached(true)
 		a.refreshTray()
 	}
 }
@@ -195,6 +197,7 @@ func (a *app) hideMainWindow() {
 	}
 	a.splash.dismiss()
 	a.window.Hide()
+	a.syncMCPApproverAttached(false)
 	if runtime.GOOS == "darwin" && a.prefs.HideDockInBackground {
 		mygo.App.Dock.Hide()
 	}
@@ -318,19 +321,19 @@ func (a *app) trayPanelView(c *ui.Context) {
 func (a *app) trayPanelMCP(c *ui.Context) {
 	t := theme.Current()
 	status, tone := locales.T("messageMcpUnavailable"), uikit.ToneNeutral
-	available := a.mcpBackend != nil && a.mcpBackend.service != nil
+	available := a.mcpCtrl != nil
 	running, address := false, ""
 	if !a.security.ready {
 		status = locales.T("messageWaitingForAppUnlock")
 	} else if available {
-		cfg, active, _, err := a.mcpBackend.service.Status()
-		running = active
+		snap := a.mcpCtrl.StatusSnapshot()
+		running = snap.Running
 		status = locales.T("messageOff")
 		if running {
 			status, tone = locales.T("messageRunning"), uikit.ToneSuccess
-			address = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+			address = net.JoinHostPort(snap.Config.Host, strconv.Itoa(snap.Config.Port))
 		}
-		if err != nil {
+		if snap.LastError != "" {
 			status, tone = locales.T("messageMcpServiceError"), uikit.ToneDanger
 		}
 	}
