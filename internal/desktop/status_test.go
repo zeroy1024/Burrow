@@ -31,7 +31,7 @@ func TestServerStatusIdentifiesDisconnectedPinnedSession(t *testing.T) {
 		uikit.Install(c)
 		a.serverStatus(c)
 	}, 320, 460)
-	for _, label := range []string{locales.T("messageServerStatus"), name, hostinfo.Windows.DisplayName()} {
+	for _, label := range []string{locales.T("messageServerStatus"), name, platformDisplayName(hostinfo.Windows)} {
 		if _, ok := view.Find(label); !ok {
 			t.Errorf("server status did not show %q", label)
 		}
@@ -203,5 +203,35 @@ func TestStatusAcquireWGGatewayDeletesFailedEntryBeforeReady(t *testing.T) {
 	a.gatewayPool.mu.Unlock()
 	if stillPresent {
 		t.Fatal("failed wireguard entry was not deleted before closing ready")
+	}
+}
+
+func TestPlatformDisplayNameAndMonitorUnavailableLocalization(t *testing.T) {
+	if got, want := platformDisplayName(hostinfo.Other), locales.T("messageOtherSystem"); got != want {
+		t.Fatalf("platformDisplayName(Other) = %q, want %q", got, want)
+	}
+	if got := platformDisplayName(hostinfo.Darwin); got != "macOS" {
+		t.Fatalf("platformDisplayName(Darwin) = %q, want macOS", got)
+	}
+
+	m := &monitorState{
+		metrics: &hostinfo.Metrics{
+			Unavailable: []string{hostinfo.MetricCPU, hostinfo.MetricMemory, hostinfo.MetricMount},
+		},
+		diskError: "sftp unavailable",
+	}
+	want := locales.T("messageUnavailable") + "CPU" + locales.T("commonListSeparator") +
+		locales.T("messageMemory") + locales.T("commonListSeparator") +
+		locales.T("messageMountInformation") + locales.T("commonListSeparator") +
+		locales.T("messageDiskCapacity")
+	if got := monitorNotice(m); got != want {
+		t.Fatalf("monitorNotice = %q, want %q", got, want)
+	}
+
+	if got, want := mcpAuditKeyName(store.LocalUserKeyName), locales.T("messageBurrowLocalUser"); got != want {
+		t.Fatalf("mcpAuditKeyName(LocalUserKeyName) = %q, want %q", got, want)
+	}
+	if got := mcpAuditKeyName("legacy-user"); got != "legacy-user" {
+		t.Fatalf("mcpAuditKeyName(legacy-user) = %q, want legacy-user", got)
 	}
 }

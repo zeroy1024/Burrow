@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/zeroy1024/Burrow/internal/locales"
 )
+
+// LocalUserKeyName identifies local management audit records written by the
+// application itself rather than an MCP API key.
+const LocalUserKeyName = "burrow:local_user"
 
 type MCPGrant struct {
 	ConnectionID      string `json:"connection_id"`
@@ -350,7 +352,7 @@ func mcpManagement(ctx context.Context, tx *sql.Tx, action string, target any) e
 	}
 	now := time.Now().UTC()
 	return mcpInsertOperation(ctx, tx, MCPOperation{
-		ID: "op_" + rand.Text(), KeyName: locales.T("messageBurrowLocalUser"), Action: action, Status: "completed",
+		ID: "op_" + rand.Text(), KeyName: LocalUserKeyName, Action: action, Status: "completed",
 		StartedAt: now, FinishedAt: now, Target: value,
 		Timeline: []MCPEvent{{Stage: "completed", Detail: action, At: now}},
 	})

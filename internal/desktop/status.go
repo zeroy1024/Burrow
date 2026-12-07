@@ -54,7 +54,7 @@ func (a *app) serverStatus(c *ui.Context) {
 		case monitor != nil && monitor.unsupported:
 			live = statusLive{label: locales.T("messageNotMonitored"), ink: t.Color.Text.Quaternary}
 			empty = uikit.EmptyProps{IconName: uikit.IconActivity,
-				Title:  monitor.platform.DisplayName() + locales.T("messageDoesNotSupportMonitoringYet"),
+				Title:  platformDisplayName(monitor.platform) + locales.T("messageDoesNotSupportMonitoringYet"),
 				Detail: locales.T("messageMonitoringMetricsAreCurrentlyAvailableOnlyForLinuxBasicInformationIsStillAvailable")}
 		default:
 			fresh = monitor != nil && monitor.isFresh(c)
@@ -148,7 +148,7 @@ func statusMetrics(c *ui.Context, m *monitorState, fresh, reduced bool) *float64
 				disk = &percent
 			}
 			shimmer = func(item string) bool { return fresh && !reduced && !slices.Contains(metrics.Unavailable, item) }
-			diskShimmer = shimmer(locales.T("messageMountInformation")) && m.diskError == ""
+			diskShimmer = shimmer(hostinfo.MetricMount) && m.diskError == ""
 		} else if !m.errorText.Empty() {
 			shimmer, diskShimmer = func(string) bool { return false }, false
 		}
@@ -156,10 +156,10 @@ func statusMetrics(c *ui.Context, m *monitorState, fresh, reduced bool) *float64
 			uikit.Text(c, notice, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
 		}
 	}
-	statusCPU(c, metrics, history.cpu, m != nil && m.metrics != nil, shimmer("CPU"))
-	statusResources(c, metrics, disk, diskUsed, diskTotal, shimmer(locales.T("messageMemory")), diskShimmer, reduced)
-	statusNetwork(c, metrics, history, shimmer(locales.T("messageNetwork")))
-	statusProcesses(c, metrics, shimmer(locales.T("messageTopProcesses")), reduced)
+	statusCPU(c, metrics, history.cpu, m != nil && m.metrics != nil, shimmer(hostinfo.MetricCPU))
+	statusResources(c, metrics, disk, diskUsed, diskTotal, shimmer(hostinfo.MetricMemory), diskShimmer, reduced)
+	statusNetwork(c, metrics, history, shimmer(hostinfo.MetricNetwork))
+	statusProcesses(c, metrics, shimmer(hostinfo.MetricTopProcesses), reduced)
 	return metrics.Uptime
 }
 

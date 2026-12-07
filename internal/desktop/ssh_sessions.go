@@ -1062,7 +1062,7 @@ func (a *app) hostSystem(h host) (systemStyle, string) {
 	}
 	facts := a.savedHostFacts(h)
 	if platform := sshPlatform(h); platform != "" && (facts == nil || facts.Platform != platform) {
-		return factsStyle(hostinfo.Facts{Platform: platform}), platform.DisplayName()
+		return factsStyle(hostinfo.Facts{Platform: platform}), platformDisplayName(platform)
 	}
 	if facts != nil {
 		return factsStyle(*facts), facts.OSName

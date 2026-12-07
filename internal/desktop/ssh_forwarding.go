@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strconv"
@@ -394,6 +395,20 @@ func (a *app) forwardDock(c *ui.Context, session *remoteSession, rows []*forward
 	})
 }
 
+func forwardRuleKindLabel(rule sshForwardRule) string {
+	if rule.SOCKS {
+		return locales.T("forwardSOCKS")
+	}
+	return locales.T("forwardLocal")
+}
+
+func forwardRuleTitle(rule sshForwardRule) string {
+	if rule.Name != "" {
+		return rule.Name
+	}
+	return forwardRuleKindLabel(rule)
+}
+
 func (a *app) forwardDockRow(c *ui.Context, session *remoteSession, state *sshForwardState, row *forwardRow, width float32, zebra bool) {
 	t := theme.Current()
 	motion := a.motion(c)
@@ -416,8 +431,8 @@ func (a *app) forwardDockRow(c *ui.Context, session *remoteSession, state *sshFo
 			label.Width(width * .22)
 		}
 		label.Children(func() {
-			uikit.Text(c, row.rule.Title(), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
-			sub := row.rule.Kind()
+			uikit.Text(c, forwardRuleTitle(row.rule), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
+			sub := forwardRuleKindLabel(row.rule)
 			if !row.saved {
 				sub += " · " + locales.T("forwardTemporary")
 			}
@@ -589,7 +604,7 @@ func (a *app) sshForwardDialog(c *ui.Context) {
 	result := uikit.Modal(c.Key("ssh-forward-dialog").Key(d), &open, props, func(parts uikit.ModalParts) {
 		fields := func() {
 			if d.action == forwardDelete {
-				uikit.Text(c, d.row.rule.Title(), uikit.TextProps{})
+				uikit.Text(c, forwardRuleTitle(d.row.rule), uikit.TextProps{})
 			} else {
 				a.forwardFields(c, d)
 			}
@@ -708,7 +723,17 @@ func (a *app) submitForwardDialog(d *forwardDialog) {
 	}
 	rule.ListenHost = bind.Addr().String()
 	if !rule.SOCKS {
-		rule.TargetHost, rule.TargetPort = strings.TrimSpace(d.target), targetPort
+		address, err := sshclient.ForwardTarget(d.target, targetPort)
+		if err != nil {
+			d.err = locales.Key("forwardInvalidTarget")
+			return
+		}
+		targetHost, _, err := net.SplitHostPort(address)
+		if err != nil {
+			d.err = locales.Key("forwardInvalidTarget")
+			return
+		}
+		rule.TargetHost, rule.TargetPort = targetHost, targetPort
 	}
 	if _, err := rule.Target(); err != nil {
 		d.err = locales.ErrorText(err)

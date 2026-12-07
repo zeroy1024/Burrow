@@ -7,10 +7,12 @@ import (
 	"math"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 )
 
@@ -233,6 +235,13 @@ func TestHostinfoToleratesBenignLoginStderrWhenFramedOutputValid(t *testing.T) {
 	}
 	if m.Memory == nil || *m.Memory != 50 || m.Cores != 1 {
 		t.Fatalf("unexpected metrics: %+v", m)
+	}
+	wantUnavailable := []string{MetricNetwork, MetricTopProcesses, MetricMount}
+	if !slices.Equal(m.Unavailable, wantUnavailable) {
+		t.Fatalf("Unavailable = %v, want %v", m.Unavailable, wantUnavailable)
+	}
+	if !errors.Is(ErrUnsupported, ErrUnsupported) || !errcode.IsCode(ErrUnsupported, "messageMonitoringIsNotSupportedOnThisSystemYet") {
+		t.Fatalf("ErrUnsupported lost sentinel/code identity: %v", ErrUnsupported)
 	}
 	_ = time.Second
 }

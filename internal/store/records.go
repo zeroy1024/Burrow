@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -141,13 +141,13 @@ func (s *Store) SaveTheme(ctx context.Context, t Theme) error {
 		}
 		for _, old := range existing {
 			if old.Name != t.Name {
-				return locales.Errf("messageAColorSchemeFileNamedAlreadyExists", t.Filename)
+				return errcode.Errorf("messageAColorSchemeFileNamedAlreadyExists", t.Filename)
 			}
 			if old.Filename != t.Filename {
-				return locales.Errf("messageColorSchemeNameIsAlreadyUsedByFile", t.Name, old.Filename)
+				return errcode.Errorf("messageColorSchemeNameIsAlreadyUsedByFile", t.Name, old.Filename)
 			}
 			if !bytes.Equal(old.Source, t.Source) {
-				return locales.Errf("messageAColorSchemeFileNamedAlreadyExistsRenameItBeforeImporting", t.Filename)
+				return errcode.Errorf("messageAColorSchemeFileNamedAlreadyExistsRenameItBeforeImporting", t.Filename)
 			}
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO themes VALUES(?,?,?) ON CONFLICT(name) DO NOTHING", t.Name, t.Filename, t.Source)
@@ -158,7 +158,7 @@ func (s *Store) SaveTheme(ctx context.Context, t Theme) error {
 func (s *Store) DeleteTheme(ctx context.Context, name string) error {
 	result, err := s.db.ExecContext(ctx, "DELETE FROM themes WHERE name=?", name)
 	if err := mcpChanged(result, err); errors.Is(err, sql.ErrNoRows) {
-		return locales.Err("messageTheColorSchemeDoesNotExist")
+		return errcode.New("messageTheColorSchemeDoesNotExist")
 	} else {
 		return err
 	}

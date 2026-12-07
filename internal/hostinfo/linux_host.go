@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 )
 
 // Linux reads /proc through POSIX shell builtins, so it needs no procps.
@@ -67,7 +67,7 @@ func (s *linuxSampler) Disk(ctx context.Context, key string) (Usage, error) {
 		return Usage{}, err
 	}
 	if actual := parseMonitorRoot(string(mounts)); actual.identity == "" || actual.identity != key {
-		return Usage{}, locales.Err("messageTheSftpRootMountDoesNotMatchTheCurrentSshSession")
+		return Usage{}, errcode.New("messageTheSftpRootMountDoesNotMatchTheCurrentSshSession")
 	}
 	return usage, nil
 }
@@ -233,21 +233,21 @@ func parseMonitorSample(output string) (linuxSample, error) {
 func parseRecords(output, marker string) (map[string]string, error) {
 	parts := strings.Split(output, "\x00")
 	if len(parts) < 2 || parts[0] != marker || parts[len(parts)-1] != "" || len(parts)%2 != 0 {
-		return nil, locales.Err("messageTheServerReturnedUnrecognizedMonitoringData")
+		return nil, errcode.New("messageTheServerReturnedUnrecognizedMonitoringData")
 	}
 	sections := make(map[string]string, len(parts)/2)
 	for i := 1; i < len(parts)-1; i += 2 {
 		if _, exists := sections[parts[i]]; exists {
-			return nil, locales.Err("messageTheServerReturnedDuplicateMonitoringRecords")
+			return nil, errcode.New("messageTheServerReturnedDuplicateMonitoringRecords")
 		}
 		sections[parts[i]] = parts[i+1]
 	}
 	if message := sections["error"]; message != "" {
 		switch message {
 		case "unsupported_macos":
-			return nil, locales.Err("hostUnsupportedMacos")
+			return nil, errcode.New("hostUnsupportedMacos")
 		case "linux_proc_unavailable":
-			return nil, locales.Err("hostLinuxProcUnavailable")
+			return nil, errcode.New("hostLinuxProcUnavailable")
 		default:
 			return nil, errors.New(message)
 		}
@@ -309,17 +309,17 @@ func parseMonitorSections(sections map[string]string) linuxSample {
 		}
 	}
 	for _, item := range []struct {
-		name string
-		ok   bool
+		id string
+		ok bool
 	}{
-		{"CPU", sample.hasCPU}, {locales.T("messageMemory"), metrics.memory != nil},
-		{locales.T("messageNetwork"), sample.hasNetwork && metrics.uptime != nil}, {locales.T("messageLoad2"), metrics.load != ""},
-		{locales.T("messageUptime2"), metrics.uptime != nil},
-		{locales.T("messageProcessCount"), metrics.hasProcesses}, {locales.T("messageTopProcesses"), len(sample.processes) > 0 && sample.hasCPU && metrics.cores > 0},
-		{locales.T("messageMountInformation"), metrics.root.identity != ""},
+		{MetricCPU, sample.hasCPU}, {MetricMemory, metrics.memory != nil},
+		{MetricNetwork, sample.hasNetwork && metrics.uptime != nil}, {MetricLoad, metrics.load != ""},
+		{MetricUptime, metrics.uptime != nil},
+		{MetricProcesses, metrics.hasProcesses}, {MetricTopProcesses, len(sample.processes) > 0 && sample.hasCPU && metrics.cores > 0},
+		{MetricMount, metrics.root.identity != ""},
 	} {
 		if !item.ok {
-			metrics.unavailable = append(metrics.unavailable, item.name)
+			metrics.unavailable = append(metrics.unavailable, item.id)
 		}
 	}
 	return sample
@@ -614,7 +614,7 @@ func collectLinuxFacts(ctx context.Context, r Runner) (Facts, error) {
 		facts.OSName = "Linux"
 	}
 	if !facts.Valid() {
-		return Facts{}, locales.Err("messageUnableToReadLinuxHostnameOrKernelVersion")
+		return Facts{}, errcode.New("messageUnableToReadLinuxHostnameOrKernelVersion")
 	}
 	return facts, nil
 }

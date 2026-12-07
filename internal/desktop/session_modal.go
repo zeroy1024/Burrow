@@ -787,7 +787,7 @@ func (d *hostDraft) advancedSummary(a *app) string {
 			parts = append(parts, locales.Named("sessionEnvironmentCount", "count", len(d.env)))
 		}
 		if d.platform != "" {
-			parts = append(parts, hostinfo.Platform(d.platform).DisplayName())
+			parts = append(parts, platformDisplayName(hostinfo.Platform(d.platform)))
 		}
 	}
 	return strings.Join(parts, " · ")
@@ -1122,7 +1122,7 @@ func (a *app) sessionSSHAdvanced(c *ui.Context, d *hostDraft) {
 	a.sessionField(c, d, "platform", locales.T("messageRemoteSystem"), "", func() ui.Element {
 		options := []uikit.Option[string]{{Value: "", Label: locales.T("messageDetectAutomatically")}}
 		for _, platform := range hostinfo.Overrides {
-			options = append(options, uikit.Option[string]{Value: string(platform), Label: platform.DisplayName()})
+			options = append(options, uikit.Option[string]{Value: string(platform), Label: platformDisplayName(platform)})
 		}
 		input := uikit.Select(c, &d.platform, options, uikit.SelectProps{Motion: a.motion(c), Label: locales.T("messageRemoteSystem")}).Width(t.Size.TransferProgressWidth)
 		if input.Changed() {

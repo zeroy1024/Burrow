@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 )
 
 const ftpOperationTimeout = 20 * time.Second
@@ -76,7 +76,7 @@ func (e *ftpRedactedError) Unwrap() error { return e.cause }
 
 func DialFTP(ctx context.Context, cfg FTPConfig) (Client, error) {
 	if cfg.DialContext != nil && cfg.Mode == "active" {
-		return nil, locales.Err("messageActiveFtpDoesNotSupportGatewaysSelectPassiveMode")
+		return nil, errcode.New("messageActiveFtpDoesNotSupportGatewaysSelectPassiveMode")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

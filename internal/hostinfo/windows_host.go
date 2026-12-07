@@ -3,13 +3,12 @@ package hostinfo
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"strings"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 )
 
 const windowsFactsMarker = "__BURROW_WINDOWS_FACTS_V2__"
@@ -78,7 +77,7 @@ func (windowsCollector) Facts(ctx context.Context, r Runner, _ Detection) (Facts
 func (windowsCollector) NewSampler(Runner) Sampler { return unsupportedSampler{} }
 
 func parseWindowsFacts(output string, collectedAt time.Time) (Facts, error) {
-	invalid := locales.Err("messageTheServerReturnedUnrecognizedWindowsInformation")
+	invalid := errcode.New("messageTheServerReturnedUnrecognizedWindowsInformation")
 	_, encoded, found := strings.Cut(output, windowsFactsMarker)
 	if !found {
 		return Facts{}, invalid
@@ -93,7 +92,7 @@ func parseWindowsFacts(output string, collectedAt time.Time) (Facts, error) {
 		raw[name] = string(data)
 	}
 	if raw["error"] != "" {
-		return Facts{}, errors.New(locales.T("messageUnableToReadWindowsInformation") + raw["error"])
+		return Facts{}, errcode.Wrapf("messageUnableToReadWindowsInformation", "%s", raw["error"])
 	}
 	facts := Facts{Platform: Windows, OSID: "windows", OSName: strings.TrimSpace(raw["caption"]), Hostname: raw["hostname"],
 		OSVersion: raw["display"], Kernel: raw["version"], Arch: raw["arch"], Shell: windowsShell(raw["shell"]), CollectedAt: collectedAt}
@@ -107,7 +106,7 @@ func parseWindowsFacts(output string, collectedAt time.Time) (Facts, error) {
 		facts.Kernel += "." + raw["ubr"]
 	}
 	if !facts.Valid() {
-		return Facts{}, locales.Err("messageUnableToReadWindowsHostnameOrSystemVersion")
+		return Facts{}, errcode.New("messageUnableToReadWindowsHostnameOrSystemVersion")
 	}
 	return facts, nil
 }

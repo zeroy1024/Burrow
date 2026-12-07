@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/profile"
 	"golang.zx2c4.com/wireguard/device"
 )
 
@@ -133,8 +134,8 @@ func TestConfigValidateUnmapCanonicalPortAndDNSFamily(t *testing.T) {
 	for _, ep := range []string{"127.0.0.1:051820", "127.0.0.1:+51820"} {
 		c := cfg
 		c.Endpoint = ep
-		if err := c.Validate(); err == nil || err.Error() != locales.T("wgInvalidEndpoint") {
-			t.Fatalf("endpoint %q got err=%v, want WgInvalidEndpoint", ep, err)
+		if err := c.Validate(); !errcode.IsCode(err, "wgInvalidEndpoint") {
+			t.Fatalf("endpoint %q got err=%v, want wgInvalidEndpoint", ep, err)
 		}
 	}
 
@@ -153,8 +154,8 @@ func TestConfigValidateUnmapCanonicalPortAndDNSFamily(t *testing.T) {
 	// M7: IPv4-mapped IPv6 AllowedIPs with prefix length < 96 must be rejected (not widened to 0.0.0.0/0).
 	badMapped := cfg
 	badMapped.AllowedIPs = []string{"::ffff:10.0.0.0/24"}
-	if err := badMapped.Validate(); err == nil || err.Error() != locales.T("wgInvalidAllowedIPs") {
-		t.Fatalf("IPv4-mapped IPv6 prefix < 96 got err=%v, want WgInvalidAllowedIPs", err)
+	if err := badMapped.Validate(); !errcode.IsCode(err, "wgInvalidAllowedIPs") {
+		t.Fatalf("IPv4-mapped IPv6 prefix < 96 got err=%v, want wgInvalidAllowedIPs", err)
 	}
 	if badMapped.Allows(netip.MustParseAddr("8.8.8.8")) {
 		t.Fatal("Allows widened ::ffff:10.0.0.0/24 to allow 8.8.8.8")
@@ -163,24 +164,24 @@ func TestConfigValidateUnmapCanonicalPortAndDNSFamily(t *testing.T) {
 	// Duplicate after unmapping is rejected.
 	dup := cfg
 	dup.Addresses = []string{"10.0.0.2/32", "::ffff:10.0.0.2/128"}
-	if err := dup.Validate(); err == nil || err.Error() != locales.T("wgInvalidAddress") {
-		t.Fatalf("duplicate unmapped address got err=%v, want WgInvalidAddress", err)
+	if err := dup.Validate(); !errcode.IsCode(err, "wgInvalidAddress") {
+		t.Fatalf("duplicate unmapped address got err=%v, want wgInvalidAddress", err)
 	}
 
 	// DNS address family must match Addresses.
 	v6DNS := cfg
 	v6DNS.AllowedIPs = []string{"10.0.0.0/24", "fd00::/64"}
 	v6DNS.DNS = []string{"fd00::1"}
-	if err := v6DNS.Validate(); err == nil || err.Error() != locales.T("wgInvalidDNS") {
-		t.Fatalf("IPv6 DNS with IPv4-only Addresses got err=%v, want WgInvalidDNS", err)
+	if err := v6DNS.Validate(); !errcode.IsCode(err, "wgInvalidDNS") {
+		t.Fatalf("IPv6 DNS with IPv4-only Addresses got err=%v, want wgInvalidDNS", err)
 	}
 
 	v4DNS := cfg
 	v4DNS.Addresses = []string{"fd00::2/128"}
 	v4DNS.AllowedIPs = []string{"10.0.0.0/24", "fd00::/64"}
 	v4DNS.DNS = []string{"10.0.0.1"}
-	if err := v4DNS.Validate(); err == nil || err.Error() != locales.T("wgInvalidDNS") {
-		t.Fatalf("IPv4 DNS with IPv6-only Addresses got err=%v, want WgInvalidDNS", err)
+	if err := v4DNS.Validate(); !errcode.IsCode(err, "wgInvalidDNS") {
+		t.Fatalf("IPv4 DNS with IPv6-only Addresses got err=%v, want wgInvalidDNS", err)
 	}
 
 	dual := cfg
@@ -236,29 +237,32 @@ func TestOpenCanceledContextAndDialContextPreFilter(t *testing.T) {
 	}
 	defer tunnel.Close()
 
-	if _, err := tunnel.DialContext(t.Context(), "udp", "10.0.0.1:53"); err == nil {
-		t.Fatal("expected unsupported network error for udp")
+	if _, err := tunnel.DialContext(t.Context(), "udp", "10.0.0.1:53"); !errcode.IsCode(err, "wgUnsupportedNetwork") {
+		t.Fatalf("expected wgUnsupportedNetwork for udp, got %v", err)
 	}
-	if _, err := tunnel.DialContext(t.Context(), "tcp", "192.0.2.1:22"); err == nil || err.Error() != locales.T("wgTargetOutsideAllowedIPs") {
-		t.Fatalf("expected WgTargetOutsideAllowedIPs for disallowed IP, got %v", err)
+	if _, err := tunnel.DialContext(t.Context(), "tcp", "192.0.2.1:22"); !errcode.IsCode(err, "wgTargetOutsideAllowedIPs") {
+		t.Fatalf("expected wgTargetOutsideAllowedIPs for disallowed IP, got %v", err)
 	}
-	if _, err := tunnel.DialContext(t.Context(), "tcp6", "10.0.0.1:22"); err == nil || err.Error() != locales.T("wgTargetOutsideAllowedIPs") {
-		t.Fatalf("expected WgTargetOutsideAllowedIPs for tcp6 on IPv4 target, got %v", err)
+	if _, err := tunnel.DialContext(t.Context(), "tcp6", "10.0.0.1:22"); !errcode.IsCode(err, "wgTargetOutsideAllowedIPs") {
+		t.Fatalf("expected wgTargetOutsideAllowedIPs for tcp6 on IPv4 target, got %v", err)
 	}
 	// IPv4-mapped IPv6 literal is unmapped and rejected if tcp6-only or dialed if tcp.
-	if _, err := tunnel.DialContext(t.Context(), "tcp6", "[::ffff:10.0.0.1]:22"); err == nil || err.Error() != locales.T("wgTargetOutsideAllowedIPs") {
-		t.Fatalf("expected WgTargetOutsideAllowedIPs for tcp6 on mapped IPv4, got %v", err)
+	if _, err := tunnel.DialContext(t.Context(), "tcp6", "[::ffff:10.0.0.1]:22"); !errcode.IsCode(err, "wgTargetOutsideAllowedIPs") {
+		t.Fatalf("expected wgTargetOutsideAllowedIPs for tcp6 on mapped IPv4, got %v", err)
 	}
 }
 
 func TestConfigValidateRejectsMTUAboveWireGuardMaxContentSize(t *testing.T) {
+	if profile.MaxWireGuardMTU != device.MaxContentSize {
+		t.Fatalf("profile.MaxWireGuardMTU = %d, want device.MaxContentSize (%d)", profile.MaxWireGuardMTU, device.MaxContentSize)
+	}
 	cfg, _ := validWGTestConfig(t)
 	cfg.MTU = device.MaxContentSize
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate rejected MaxContentSize MTU %d: %v", cfg.MTU, err)
 	}
 	cfg.MTU = device.MaxContentSize + 1
-	if err := cfg.Validate(); err == nil {
-		t.Fatalf("Validate accepted MTU %d exceeding MaxContentSize (%d)", cfg.MTU, device.MaxContentSize)
+	if err := cfg.Validate(); !errcode.IsCode(err, "wgInvalidMTU") {
+		t.Fatalf("Validate accepted MTU %d exceeding MaxContentSize (%d): got %v", cfg.MTU, device.MaxContentSize, err)
 	}
 }

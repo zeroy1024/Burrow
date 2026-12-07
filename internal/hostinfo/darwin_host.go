@@ -2,11 +2,10 @@ package hostinfo
 
 import (
 	"context"
-
-	"github.com/zeroy1024/Burrow/internal/locales"
-
 	"strings"
 	"time"
+
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 )
 
 // darwinFactsScript prints NUL-delimited records like the Linux collector.
@@ -48,7 +47,7 @@ func (darwinCollector) Facts(ctx context.Context, r Runner, _ Detection) (Facts,
 		facts.OSName = strings.TrimSpace(facts.OSName + " " + facts.OSVersion)
 	}
 	if !facts.Valid() {
-		return Facts{}, locales.Err("messageUnableToReadMacosHostnameOrKernelVersion")
+		return Facts{}, errcode.New("messageUnableToReadMacosHostnameOrKernelVersion")
 	}
 	return facts, nil
 }

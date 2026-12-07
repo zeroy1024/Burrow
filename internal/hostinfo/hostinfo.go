@@ -13,37 +13,38 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/profile"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 )
 
-type Platform string
+type Platform = profile.Platform
 
 const (
-	Linux   Platform = "linux"
-	Darwin  Platform = "darwin"
-	Windows Platform = "windows"
+	Linux   = profile.PlatformLinux
+	Darwin  = profile.PlatformDarwin
+	Windows = profile.PlatformWindows
 	// Other is a recognized but unsupported system, such as FreeBSD.
-	Other Platform = "other"
+	Other = profile.PlatformOther
 )
 
 // Overrides lists the platforms a user can pin for a connection.
-var Overrides = []Platform{Linux, Darwin, Windows}
+var Overrides = profile.PlatformOverrides
 
-func (p Platform) DisplayName() string {
-	switch p {
-	case Linux:
-		return "Linux"
-	case Darwin:
-		return "macOS"
-	case Windows:
-		return "Windows"
-	}
-	return locales.T("messageOtherSystem")
-}
+// Canonical metric identifiers reported in Metrics.Unavailable.
+const (
+	MetricCPU          = "cpu"
+	MetricMemory       = "memory"
+	MetricNetwork      = "network"
+	MetricLoad         = "load"
+	MetricUptime       = "uptime"
+	MetricProcesses    = "processes"
+	MetricTopProcesses = "top_processes"
+	MetricMount        = "mount"
+)
 
 // ErrUnsupported reports a platform without monitoring support.
-var ErrUnsupported = locales.Err("messageMonitoringIsNotSupportedOnThisSystemYet")
+var ErrUnsupported = errcode.New("messageMonitoringIsNotSupportedOnThisSystemYet")
 
 // Runner is the access a collector needs to one remote host.
 type Runner interface {
@@ -79,14 +80,10 @@ type Facts struct {
 // Valid requires what each collector always reports. Other systems only have
 // what uname happened to print.
 func (f Facts) Valid() bool {
-	if f.OSName == "" || f.CollectedAt.IsZero() || !f.Platform.known() {
+	if f.OSName == "" || f.CollectedAt.IsZero() || !f.Platform.Known() {
 		return false
 	}
 	return f.Platform == Other || f.Hostname != "" && f.Kernel != ""
-}
-
-func (p Platform) known() bool {
-	return p == Linux || p == Darwin || p == Windows || p == Other
 }
 
 // Detection is what identifying the platform revealed. System, Hostname and
@@ -160,12 +157,12 @@ func Detect(ctx context.Context, r Runner, banner string) (Detection, error) {
 	err := execFramed(ctx, r, "uname -snr", func(output string) error {
 		fields = strings.Fields(output)
 		if len(fields) == 0 {
-			return locales.Err("messageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettingsUname")
+			return errcode.New("messageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettingsUname")
 		}
 		return nil
 	})
 	if err != nil {
-		return Detection{}, locales.Errf("messageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettings", err)
+		return Detection{}, errcode.Wrap("messageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettings", err)
 	}
 	d := Detection{System: fields[0], Platform: Other}
 	if len(fields) > 1 {

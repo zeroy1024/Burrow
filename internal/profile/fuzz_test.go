@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/zeroy1024/Burrow/internal/wggateway"
 )
 
 func FuzzHostValidation(f *testing.F) {
@@ -63,19 +61,19 @@ func FuzzHostValidation(f *testing.F) {
 	})
 }
 
-func deterministicWGConfig(tb testing.TB) *wggateway.Config {
+func deterministicWGConfig(tb testing.TB) *WireGuardConfig {
 	tb.Helper()
 	clientPriv := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 32))
 	peerPriv := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x22}, 32))
-	clientPub, err := wggateway.PublicKey(clientPriv)
+	clientPub, err := WireGuardPublicKey(clientPriv)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	peerPub, err := wggateway.PublicKey(peerPriv)
+	peerPub, err := WireGuardPublicKey(peerPriv)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	return &wggateway.Config{
+	return &WireGuardConfig{
 		Endpoint:           "127.0.0.1:51820",
 		PublicKey:          peerPub,
 		ClientPublicKey:    clientPub,

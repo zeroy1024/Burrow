@@ -650,6 +650,13 @@ func (a *app) mcpPoliciesTab(c *ui.Context) {
 	})
 }
 
+func mcpAuditKeyName(name string) string {
+	if name == store.LocalUserKeyName {
+		return locales.T("messageBurrowLocalUser")
+	}
+	return name
+}
+
 func (a *app) mcpAuditTab(c *ui.Context) {
 	t := theme.Current()
 	filtered, columns := a.mcp.audits, mcpAuditColumns(t)
@@ -692,8 +699,9 @@ func (a *app) mcpAuditTab(c *ui.Context) {
 		uikit.TableViewport(c, &a.mcp.auditScroll, props, func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				for _, item := range filtered {
+					keyName := mcpAuditKeyName(item.KeyName)
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
-						Key: item.ID, Label: item.KeyName + " " + item.ActionType, Table: true, PaddingY: 8,
+						Key: item.ID, Label: keyName + " " + item.ActionType, Table: true, PaddingY: 8,
 						Selected: a.mcp.selectedAuditID == item.ID && a.mcp.auditDrawerOpen, Focused: true,
 					})
 					row.OnClick(func() { a.mcp.selectedAuditID, a.mcp.auditDrawerOpen = item.ID, true })
@@ -703,7 +711,7 @@ func (a *app) mcpAuditTab(c *ui.Context) {
 							rowText(c, item.Day, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
 						})
 						uikit.TableCell(c, columns[1]).Children(func() {
-							uikit.Text(c, item.KeyName, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
+							uikit.Text(c, keyName, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[2]).Children(func() {
 							uikit.Text(c, item.ConnName, uikit.TextProps{Style: uikit.TextSmall}).SingleLine().Ellipsis("…")
@@ -1055,7 +1063,7 @@ func (a *app) mcpAuditDrawer(c *ui.Context) {
 			uikit.Text(c, locales.T("messageDetails"), uikit.TextProps{Style: uikit.TextBodyStrong})
 			uikit.KeyValueGrid(c, 2, []uikit.KV{
 				{Key: locales.T("messageKeyName"), Render: func() {
-					uikit.Text(c, item.KeyName, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
+					uikit.Text(c, mcpAuditKeyName(item.KeyName), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
 				}},
 				{Key: locales.T("messageKeyId"), Value: item.KeyID, ValueMono: true},
 				{Key: locales.T("messageStarted"), Value: item.StartTime},

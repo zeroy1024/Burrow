@@ -189,7 +189,10 @@ func monitorNotice(m *monitorState) string {
 	if m.metrics == nil {
 		return ""
 	}
-	unavailable := append([]string(nil), m.metrics.Unavailable...)
+	unavailable := make([]string, 0, len(m.metrics.Unavailable)+1)
+	for _, id := range m.metrics.Unavailable {
+		unavailable = append(unavailable, monitorUnavailableLabel(id))
+	}
 	if m.diskError != "" {
 		unavailable = append(unavailable, locales.T("messageDiskCapacity"))
 	}
@@ -197,6 +200,38 @@ func monitorNotice(m *monitorState) string {
 		return locales.T("messageUnavailable") + strings.Join(unavailable, locales.T("commonListSeparator"))
 	}
 	return ""
+}
+
+func platformDisplayName(p hostinfo.Platform) string {
+	switch p {
+	case hostinfo.Linux, hostinfo.Darwin, hostinfo.Windows:
+		return p.DisplayName()
+	default:
+		return locales.T("messageOtherSystem")
+	}
+}
+
+func monitorUnavailableLabel(id string) string {
+	switch id {
+	case hostinfo.MetricCPU:
+		return "CPU"
+	case hostinfo.MetricMemory:
+		return locales.T("messageMemory")
+	case hostinfo.MetricNetwork:
+		return locales.T("messageNetwork")
+	case hostinfo.MetricLoad:
+		return locales.T("messageLoad2")
+	case hostinfo.MetricUptime:
+		return locales.T("messageUptime2")
+	case hostinfo.MetricProcesses:
+		return locales.T("messageProcessCount")
+	case hostinfo.MetricTopProcesses:
+		return locales.T("messageTopProcesses")
+	case hostinfo.MetricMount:
+		return locales.T("messageMountInformation")
+	default:
+		return id
+	}
 }
 
 func monitorText(value string) string {

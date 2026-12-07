@@ -4,9 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -19,24 +16,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/profile"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
-type Config struct {
-	Endpoint           string   `json:"endpoint"`
-	PublicKey          string   `json:"publicKey"`
-	ClientPublicKey    string   `json:"clientPublicKey"`
-	Addresses          []string `json:"addresses"`
-	AllowedIPs         []string `json:"allowedIPs"`
-	DNS                []string `json:"dns,omitempty"`
-	MTU                int      `json:"mtu"`
-	Keepalive          int      `json:"keepalive,omitempty"`
-	ListenPort         int      `json:"listenPort,omitempty"`
-	CredentialRevision string   `json:"credentialRevision"`
-}
+type Config = profile.WireGuardConfig
 
 type Credential struct {
 	Revision     string `json:"revision"`
@@ -44,148 +31,11 @@ type Credential struct {
 	PresharedKey string `json:"presharedKey,omitempty"`
 }
 
-func DecodeKey(value string) ([]byte, error) {
-	if len(value) != 44 {
-		return nil, locales.Err("wgInvalidKey")
-	}
-	key, err := base64.StdEncoding.Strict().DecodeString(value)
-	if err != nil || len(key) != 32 {
-		clear(key)
-		return nil, locales.Err("wgInvalidKey")
-	}
-	var nonzero byte
-	for _, b := range key {
-		nonzero |= b
-	}
-	if nonzero == 0 {
-		clear(key)
-		return nil, locales.Err("wgInvalidKey")
-	}
-	return key, nil
-}
+func DecodeKey(value string) ([]byte, error) { return profile.DecodeWireGuardKey(value) }
 
-func PublicKey(private string) (string, error) {
-	key, err := DecodeKey(private)
-	if err != nil {
-		return "", err
-	}
-	defer clear(key)
-	secret, err := ecdh.X25519().NewPrivateKey(key)
-	if err != nil {
-		return "", locales.Err("wgInvalidKey")
-	}
-	return base64.StdEncoding.EncodeToString(secret.PublicKey().Bytes()), nil
-}
+func PublicKey(private string) (string, error) { return profile.WireGuardPublicKey(private) }
 
-func GenerateKey() (string, error) {
-	key, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		return "", err
-	}
-	data := key.Bytes()
-	defer clear(data)
-	return base64.StdEncoding.EncodeToString(data), nil
-}
-
-func (c Config) Validate() error {
-	for _, value := range []string{c.PublicKey, c.ClientPublicKey} {
-		key, err := DecodeKey(value)
-		if err != nil {
-			return err
-		}
-		clear(key)
-	}
-	if c.PublicKey == c.ClientPublicKey {
-		return locales.Err("wgSameKeys")
-	}
-	host, port, err := net.SplitHostPort(c.Endpoint)
-	number, portErr := strconv.Atoi(port)
-	if err != nil || portErr != nil || strings.TrimSpace(host) == "" || strings.ContainsAny(host, "\r\n\t /\\") ||
-		number < 1 || number > 65535 || port != strconv.Itoa(number) {
-		return locales.Err("wgInvalidEndpoint")
-	}
-	if len(c.Addresses) == 0 {
-		return locales.Err("wgInvalidAddress")
-	}
-	seen := map[netip.Addr]bool{}
-	var hasV4, hasV6 bool
-	for _, value := range c.Addresses {
-		prefix, err := netip.ParsePrefix(value)
-		addr := prefix.Addr().Unmap()
-		if err != nil || addr.IsUnspecified() || addr.IsMulticast() || seen[addr] {
-			return locales.Err("wgInvalidAddress")
-		}
-		seen[addr] = true
-		if addr.Is4() {
-			hasV4 = true
-		} else if addr.Is6() {
-			hasV6 = true
-		}
-	}
-	if len(c.AllowedIPs) == 0 {
-		return locales.Err("wgInvalidAllowedIPs")
-	}
-	for _, value := range c.AllowedIPs {
-		prefix, err := netip.ParsePrefix(value)
-		if err != nil {
-			return locales.Err("wgInvalidAllowedIPs")
-		}
-		if prefix.Addr().Is4In6() && prefix.Bits() < 96 {
-			return locales.Err("wgInvalidAllowedIPs")
-		}
-	}
-	for _, value := range c.DNS {
-		address, err := netip.ParseAddr(value)
-		if err != nil {
-			return locales.Err("wgInvalidDNS")
-		}
-		address = address.Unmap()
-		if address.IsUnspecified() || address.IsMulticast() || address.Zone() != "" {
-			return locales.Err("wgInvalidDNS")
-		}
-		if (address.Is4() && !hasV4) || (address.Is6() && !hasV6) {
-			return locales.Err("wgInvalidDNS")
-		}
-		if !c.Allows(address) {
-			return locales.Err("wgDNSOutsideAllowedIPs")
-		}
-	}
-	if c.MTU < 1280 || c.MTU > device.MaxContentSize {
-		return locales.Err("wgInvalidMTU")
-	}
-	if c.Keepalive < 0 || c.Keepalive > 65535 {
-		return locales.Err("wgInvalidKeepalive")
-	}
-	if c.ListenPort < 0 || c.ListenPort > 65535 {
-		return locales.Err("wgInvalidListenPort")
-	}
-	return nil
-}
-
-func (c Config) Allows(address netip.Addr) bool {
-	address = address.Unmap()
-	if !address.IsValid() {
-		return false
-	}
-	for _, value := range c.AllowedIPs {
-		prefix, err := netip.ParsePrefix(value)
-		if err != nil {
-			continue
-		}
-		if prefix.Addr().Is4In6() {
-			if prefix.Bits() < 96 {
-				continue
-			}
-			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
-		}
-		if prefix.Contains(address) {
-			return true
-		}
-	}
-	return false
-}
-
-func (c Config) Identity() string { return c.ClientPublicKey + "/" + c.PublicKey }
+func GenerateKey() (string, error) { return profile.GenerateWireGuardKey() }
 
 func SplitList(value string) []string {
 	return strings.FieldsFunc(value, func(r rune) bool {
@@ -201,7 +51,7 @@ func Parse(data []byte) (Config, Credential, error) {
 	c := Config{MTU: 1420}
 	var credential Credential
 	if len(data) > MaxConfigSize {
-		return c, credential, locales.Err("wgConfigTooLarge")
+		return c, credential, errcode.New("wgConfigTooLarge")
 	}
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	section, peers, interfaces, line := "", 0, 0, 0
@@ -224,21 +74,21 @@ func Parse(data []byte) (Config, Credential, error) {
 				peers++
 				section = "peer"
 			default:
-				return c, Credential{}, locales.Errf("wgConfigLine", line)
+				return c, Credential{}, errcode.Errorf("wgConfigLine", line)
 			}
 			if interfaces > 1 || peers > 1 {
-				return c, Credential{}, locales.Err("wgSinglePeer")
+				return c, Credential{}, errcode.New("wgSinglePeer")
 			}
 			continue
 		}
 		key, value, ok := strings.Cut(text, "=")
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
 		if !ok || section == "" {
-			return c, Credential{}, locales.Errf("wgConfigLine", line)
+			return c, Credential{}, errcode.Errorf("wgConfigLine", line)
 		}
 		field := section + "." + key
 		if seen[field] && key != "Address" && key != "DNS" && key != "AllowedIPs" {
-			return c, Credential{}, locales.Errf("wgConfigLine", line)
+			return c, Credential{}, errcode.Errorf("wgConfigLine", line)
 		}
 		seen[field] = true
 		var err error
@@ -268,17 +118,17 @@ func Parse(data []byte) (Config, Credential, error) {
 		case "peer.PresharedKey":
 			credential.PresharedKey = value
 		default:
-			return c, Credential{}, locales.Errf("wgUnsupportedSetting", line)
+			return c, Credential{}, errcode.Errorf("wgUnsupportedSetting", line)
 		}
 		if err != nil {
-			return c, Credential{}, locales.Errf("wgConfigLine", line)
+			return c, Credential{}, errcode.Errorf("wgConfigLine", line)
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return c, Credential{}, locales.Err("wgConfigTooLarge")
+		return c, Credential{}, errcode.New("wgConfigTooLarge")
 	}
 	if interfaces != 1 || peers != 1 {
-		return c, Credential{}, locales.Err("wgSinglePeer")
+		return c, Credential{}, errcode.New("wgSinglePeer")
 	}
 	var err error
 	c.ClientPublicKey, err = PublicKey(credential.PrivateKey)
@@ -419,14 +269,14 @@ func Open(ctx context.Context, config Config, credential Credential) (*Tunnel, e
 		return nil, err
 	}
 	if config.CredentialRevision == "" || credential.Revision != config.CredentialRevision {
-		return nil, locales.Err("wgCredentialChanged")
+		return nil, errcode.New("wgCredentialChanged")
 	}
 	public, err := PublicKey(credential.PrivateKey)
 	if err != nil {
 		return nil, err
 	}
 	if public != config.ClientPublicKey {
-		return nil, locales.Err("wgKeyMismatch")
+		return nil, errcode.New("wgKeyMismatch")
 	}
 	private, err := DecodeKey(credential.PrivateKey)
 	if err != nil {
@@ -453,10 +303,10 @@ func Open(ctx context.Context, config Config, credential Credential) (*Tunnel, e
 	defer cancel()
 	endpoints, err := net.DefaultResolver.LookupNetIP(setup, "ip", host)
 	if err != nil {
-		return nil, locales.Errf("wgSetup", err)
+		return nil, errcode.Wrap("wgSetup", err)
 	}
 	if len(endpoints) == 0 {
-		return nil, locales.Err("wgInvalidEndpoint")
+		return nil, errcode.New("wgInvalidEndpoint")
 	}
 	seen := make(map[netip.Addr]bool, len(endpoints))
 	candidates := make([]string, 0, len(endpoints))
@@ -469,12 +319,12 @@ func Open(ctx context.Context, config Config, credential Credential) (*Tunnel, e
 	}
 	t, err := openTunnelEndpoints(setup, config, candidates, private, peer, preshared)
 	if err != nil {
-		return nil, locales.Errf("wgSetup", err)
+		return nil, errcode.Wrap("wgSetup", err)
 	}
 	t.stop = context.AfterFunc(ctx, t.shutdown)
 	if err := ctx.Err(); err != nil {
 		t.Close()
-		return nil, locales.Errf("wgSetup", err)
+		return nil, errcode.Wrap("wgSetup", err)
 	}
 	return t, nil
 }
@@ -585,19 +435,19 @@ func (t *Tunnel) shutdown() {
 
 func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
-		return nil, locales.Errf("wgUnsupportedNetwork", network)
+		return nil, errcode.Errorf("wgUnsupportedNetwork", network)
 	}
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := netip.ParseAddr(host); err != nil && len(t.config.DNS) == 0 {
-		return nil, locales.Err("wgNoDNS")
+		return nil, errcode.New("wgNoDNS")
 	}
 	// netstack appends the DNS root label itself.
 	resolved, err := t.net.LookupContextHost(ctx, strings.TrimSuffix(host, "."))
 	if err != nil {
-		return nil, locales.Errf("wgDial", err)
+		return nil, errcode.Wrap("wgDial", err)
 	}
 	targets := make([]netip.Addr, 0, len(resolved))
 	for _, value := range resolved {
@@ -612,7 +462,7 @@ func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.
 		targets = append(targets, ip)
 	}
 	if len(targets) == 0 {
-		return nil, locales.Err("wgTargetOutsideAllowedIPs")
+		return nil, errcode.New("wgTargetOutsideAllowedIPs")
 	}
 	var failures []error
 	for index, ip := range targets {
@@ -628,7 +478,7 @@ func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.
 		}
 		failures = append(failures, err)
 	}
-	return nil, locales.Errf("wgDial", errors.Join(failures...))
+	return nil, errcode.Wrap("wgDial", errors.Join(failures...))
 }
 
 // Probe verifies an authenticated handshake, independently of any target
@@ -647,16 +497,16 @@ func (t *Tunnel) Probe(ctx context.Context) error {
 		}
 	}
 	if err := t.peer.SendHandshakeInitiation(false); err != nil {
-		return locales.Errf("wgHandshake", err)
+		return errcode.Wrap("wgHandshake", err)
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return locales.Errf("wgHandshake", ctx.Err())
+			return errcode.Wrap("wgHandshake", ctx.Err())
 		case <-t.Done():
-			return locales.Err("wgRuntimeClosed")
+			return errcode.New("wgRuntimeClosed")
 		case <-ticker.C:
 			current, err := t.lastHandshake()
 			if err != nil {
@@ -692,7 +542,7 @@ func (s *handshakeReader) Write(data []byte) (int, error) {
 func (t *Tunnel) lastHandshake() (time.Time, error) {
 	var state handshakeReader
 	if err := t.device.IpcGetOperation(&state); err != nil {
-		return time.Time{}, locales.Errf("wgHandshake", err)
+		return time.Time{}, errcode.Wrap("wgHandshake", err)
 	}
 	if state.seconds == 0 {
 		return time.Time{}, nil

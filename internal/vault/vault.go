@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/localfs"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"golang.org/x/crypto/argon2"
@@ -26,9 +26,9 @@ import (
 )
 
 var (
-	ErrLocked   = locales.Err("messageTheCredentialVaultIsLocked")
-	ErrNotFound = locales.Err("messageTheCredentialDoesNotExist")
-	ErrUnlock   = locales.Err("messageUnableToUnlockCheckYourPasswordOrCredentialData")
+	ErrLocked   = errcode.New("messageTheCredentialVaultIsLocked")
+	ErrNotFound = errcode.New("messageTheCredentialDoesNotExist")
+	ErrUnlock   = errcode.New("messageUnableToUnlockCheckYourPasswordOrCredentialData")
 	ErrConflict = store.ErrVaultConflict
 )
 
@@ -141,7 +141,7 @@ func (m *Manager) Close() {
 func ValidatePassword(password string) error {
 	length := utf8.RuneCountInString(password)
 	if !utf8.ValidString(password) || length < 6 || length > 64 {
-		return locales.Err("messageTheUnlockPasswordMustBeCharactersLong")
+		return errcode.New("messageTheUnlockPasswordMustBeCharactersLong")
 	}
 	return nil
 }
@@ -467,7 +467,7 @@ func (m *Manager) commit(ctx context.Context, previous, next store.VaultSnapshot
 	observed, readErr := m.db.ReadVault(finish)
 	if readErr != nil {
 		m.invalidate()
-		return errors.Join(err, locales.Errf("messageUnableToConfirmTheCredentialVaultCommitResult", readErr))
+		return errors.Join(err, errcode.Wrap("messageUnableToConfirmTheCredentialVaultCommitResult", readErr))
 	}
 	if observed.State == "ready" && reflect.DeepEqual(observed.Header, next.Header) {
 		if len(observed.Items) != len(next.Items) {
@@ -490,7 +490,7 @@ func (m *Manager) commit(ctx context.Context, previous, next store.VaultSnapshot
 	}
 	if !reflect.DeepEqual(observed.Header, m.snapshot.Header) || observed.State != m.snapshot.State {
 		m.invalidate()
-		return errors.Join(err, locales.Err("messageInconsistentCredentialVaultCommitState"))
+		return errors.Join(err, errcode.New("messageInconsistentCredentialVaultCommitState"))
 	}
 	if err == nil {
 		return errors.New("vault replacement was not committed")
@@ -581,7 +581,7 @@ func decrypt(h store.VaultHeader, key []byte, item store.VaultItem) ([]byte, err
 	}
 	data, err := aead.Open(nil, item.Nonce, item.Ciphertext, itemAAD(h, item))
 	if err != nil {
-		return nil, locales.Errf("messageCredentialIntegrityCheckFailed", err)
+		return nil, errcode.Wrap("messageCredentialIntegrityCheckFailed", err)
 	}
 	return data, nil
 }
@@ -663,7 +663,7 @@ func (m *Manager) writeLocalKey(h store.VaultHeader, kek []byte) error {
 		return err
 	}
 	if !bytes.Equal(kek, verified) {
-		return locales.Err("messageTheLocalUnlockKeyDoesNotMatchTheCredentialVault")
+		return errcode.New("messageTheLocalUnlockKeyDoesNotMatchTheCredentialVault")
 	}
 	cleanup = false
 	return nil
@@ -677,19 +677,19 @@ func (m *Manager) readLocalKey(h store.VaultHeader, keys KeyStore) ([]byte, erro
 	var err error
 	if h.KeyStorage == "keychain" {
 		if keys == nil {
-			return nil, locales.Err("messageThisCredentialVaultRequiresMacosKeychainToUnlockRestoreItUsingItsMatching")
+			return nil, errcode.New("messageThisCredentialVaultRequiresMacosKeychainToUnlockRestoreItUsingItsMatching")
 		}
 		data, err = keys.Get(keychainAccount(h))
 	} else {
 		path := m.localPath(h.LocalKeyID)
 		f, openErr := openRegularKeyFile(path)
 		if openErr != nil {
-			return nil, locales.Errf("messageReadLocalUnlockKey", openErr)
+			return nil, errcode.Wrap("messageReadLocalUnlockKey", openErr)
 		}
 		info, statErr := f.Stat()
 		if statErr != nil {
 			_ = f.Close()
-			return nil, locales.Errf("messageReadLocalUnlockKey", statErr)
+			return nil, errcode.Wrap("messageReadLocalUnlockKey", statErr)
 		}
 		if !info.Mode().IsRegular() || info.Size() > 4096 {
 			_ = f.Close()
@@ -707,7 +707,7 @@ func (m *Manager) readLocalKey(h store.VaultHeader, keys KeyStore) ([]byte, erro
 		}
 	}
 	if err != nil {
-		return nil, locales.Errf("messageReadAutomaticUnlockKey", err)
+		return nil, errcode.Wrap("messageReadAutomaticUnlockKey", err)
 	}
 	defer clear(data)
 	var saved localKey
@@ -716,7 +716,7 @@ func (m *Manager) readLocalKey(h store.VaultHeader, keys KeyStore) ([]byte, erro
 	}
 	if saved.Version != 1 || saved.ID != h.LocalKeyID || saved.VaultID != h.ID || len(saved.Key) != 32 {
 		clear(saved.Key)
-		return nil, locales.Err("messageTheLocalUnlockKeyDoesNotMatchTheCredentialVault")
+		return nil, errcode.New("messageTheLocalUnlockKeyDoesNotMatchTheCredentialVault")
 	}
 	return saved.Key, nil
 }
