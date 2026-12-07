@@ -3,6 +3,7 @@ package vault
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zeroy1024/Burrow/internal/store"
 )
@@ -295,6 +297,285 @@ func TestWriteLocalKeyCleansOrphanOnFailure(t *testing.T) {
 	if _, err := os.Stat(mgr.localPath(h.LocalKeyID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("orphaned local key was not removed after short-KEK failure: %v", err)
 	}
+}
+
+func TestChangeProtectionRejectsConcurrentSameEpochWrite(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db := openTestStore(t, dir)
+
+	mgr, err := OpenWithKeyStore(ctx, db, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mgr.Close)
+
+	item1 := PlainItem{ID: "session/s1/credential", Kind: "session_password", Revision: "rev1", Data: []byte("pw-1")}
+	if err := mgr.Initialize(ctx, []PlainItem{item1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	initialSnap, err := db.ReadVault(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialKeyName := initialSnap.Header.LocalKeyID + ".key"
+
+	// Encrypt a same-epoch addition before ChangeProtection acquires the write lock.
+	item2 := PlainItem{ID: "session/s2/credential", Kind: "session_password", Revision: "rev1", Data: []byte("pw-2")}
+	changes, err := mgr.Prepare([]PlainItem{item2}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold an external SQLite write lock so ChangeProtection can run ReadVault
+	// (BEGIN DEFERRED) and prepareHeader (writing its candidate local key file),
+	// then pause cleanly at ReplaceVault's BEGIN IMMEDIATE while we commit item2.
+	ext, err := sql.Open("sqlite", filepath.Join(dir, "burrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ext.Close()
+	ext.SetMaxOpenConns(1)
+	extConn, err := ext.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extConn.Close()
+	if _, err := extConn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+
+	changeErrCh := make(chan error, 1)
+	go func() {
+		_, err := mgr.ChangeProtection(ctx, "", "", false)
+		changeErrCh <- err
+	}()
+
+	// Wait until prepareHeader has written the candidate key file (past ReadVault).
+	keysDir := filepath.Join(dir, "vault-keys")
+	deadline := time.Now().Add(3 * time.Second)
+	sawCandidate := false
+	for time.Now().Before(deadline) {
+		entries, err := os.ReadDir(keysDir)
+		if err == nil && len(entries) >= 2 {
+			sawCandidate = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !sawCandidate {
+		_, _ = extConn.ExecContext(ctx, "ROLLBACK")
+		t.Fatal("ChangeProtection did not reach prepareHeader before deadline")
+	}
+
+	// Commit the same-epoch item2 write and release the lock so ReplaceVault proceeds.
+	put := changes.Put[0]
+	if _, err := extConn.ExecContext(ctx,
+		"INSERT INTO vault_items VALUES(?,?,?,?,?,?)",
+		put.ID, put.Kind, put.Revision, put.Epoch, put.Nonce, put.Ciphertext); err != nil {
+		_, _ = extConn.ExecContext(ctx, "ROLLBACK")
+		t.Fatal(err)
+	}
+	if _, err := extConn.ExecContext(ctx, "COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-changeErrCh; !errors.Is(err, ErrConflict) || !errors.Is(err, store.ErrVaultConflict) {
+		t.Fatalf("ChangeProtection after concurrent same-epoch write = %v, want ErrConflict", err)
+	}
+	if !mgr.Unlocked() || mgr.State() != "ready" {
+		t.Fatalf("vault after same-epoch conflict: unlocked=%v state=%q, want unlocked ready", mgr.Unlocked(), mgr.State())
+	}
+	// Concurrent write must survive and uncommitted candidate key file must be removed.
+	got2, err := mgr.Get(ctx, item2.ID)
+	if err != nil || !bytes.Equal(got2, item2.Data) {
+		t.Fatalf("concurrently added secret = %q, err=%v", got2, err)
+	}
+	entries, err := os.ReadDir(keysDir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != initialKeyName {
+		t.Fatalf("vault-keys after rejected ChangeProtection = %v, want only [%s]", entries, initialKeyName)
+	}
+
+	// Retrying ChangeProtection now sees both items and commits cleanly.
+	cleanup, err := mgr.ChangeProtection(ctx, "", "", false)
+	if err != nil {
+		t.Fatalf("retry ChangeProtection failed: %v", err)
+	}
+	if err := cleanup.Run(os.Remove); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []PlainItem{item1, item2} {
+		got, err := mgr.Get(ctx, want.ID)
+		if err != nil || !bytes.Equal(got, want.Data) {
+			t.Fatalf("after retry Get(%s) = %q, err=%v", want.ID, got, err)
+		}
+	}
+}
+
+func TestOpenGCOrphanLocalKeys(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("removes stale key files for ready file-backed local vault", func(t *testing.T) {
+		dir := t.TempDir()
+		db := openTestStore(t, dir)
+		mgr, err := OpenWithKeyStore(ctx, db, dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := PlainItem{ID: "session/s1/credential", Kind: "session_password", Revision: "r1", Data: []byte("pw")}
+		if err := mgr.Initialize(ctx, []PlainItem{item}, nil); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := db.ReadVault(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr.Close()
+
+		keysDir := filepath.Join(dir, "vault-keys")
+		activePath := mgr.localPath(snap.Header.LocalKeyID)
+		orphanHex := filepath.Join(keysDir, randomID()+".key")
+		orphanNamed := filepath.Join(keysDir, "stale.key")
+		keepNote := filepath.Join(keysDir, "keep.txt")
+		keepSubdir := filepath.Join(keysDir, "subdir.key")
+		for _, p := range []string{orphanHex, orphanNamed, keepNote} {
+			if err := os.WriteFile(p, []byte("orphan"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Mkdir(keepSubdir, 0700); err != nil {
+			t.Fatal(err)
+		}
+
+		var symlinkPath, symlinkTarget string
+		if runtime.GOOS != "windows" {
+			symlinkTarget = filepath.Join(t.TempDir(), "outside.key")
+			if err := os.WriteFile(symlinkTarget, []byte("outside"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			symlinkPath = filepath.Join(keysDir, "link.key")
+			if err := os.Symlink(symlinkTarget, symlinkPath); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		reopened, err := OpenWithKeyStore(ctx, db, dir, nil)
+		if err != nil {
+			t.Fatalf("OpenWithKeyStore failed: %v", err)
+		}
+		defer reopened.Close()
+		got, err := reopened.Get(ctx, item.ID)
+		if err != nil || !bytes.Equal(got, item.Data) {
+			t.Fatalf("Get after GC = %q, err=%v", got, err)
+		}
+		if _, err := os.Stat(activePath); err != nil {
+			t.Fatalf("active key removed: %v", err)
+		}
+		for _, p := range []string{orphanHex, orphanNamed} {
+			if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("stale key %s was not removed: %v", filepath.Base(p), err)
+			}
+		}
+		if _, err := os.Stat(keepNote); err != nil {
+			t.Fatalf("non-key file removed: %v", err)
+		}
+		if info, err := os.Stat(keepSubdir); err != nil || !info.IsDir() {
+			t.Fatalf("subdirectory removed: info=%v err=%v", info, err)
+		}
+		if symlinkPath != "" {
+			if _, err := os.Lstat(symlinkPath); err != nil {
+				t.Fatalf("symlink entry removed: %v", err)
+			}
+			if _, err := os.Stat(symlinkTarget); err != nil {
+				t.Fatalf("symlink target removed: %v", err)
+			}
+		}
+	})
+
+	t.Run("never deletes keys when pending, unverified, password-protected, or blocked", func(t *testing.T) {
+		// Pending vault must never delete keys.
+		pendingDir := t.TempDir()
+		pendingDB := openTestStore(t, pendingDir)
+		pendingKey := filepath.Join(pendingDir, "vault-keys", randomID()+".key")
+		if err := os.MkdirAll(filepath.Dir(pendingKey), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pendingKey, []byte("pending"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		pendingMgr, err := OpenWithKeyStore(ctx, pendingDB, pendingDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pendingMgr.Close()
+		if _, err := os.Stat(pendingKey); err != nil {
+			t.Fatalf("pending OpenWithKeyStore deleted key file: %v", err)
+		}
+
+		// Unverified (corrupted active key) must never delete other keys.
+		badDir := t.TempDir()
+		badDB := openTestStore(t, badDir)
+		mgr, err := OpenWithKeyStore(ctx, badDB, badDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mgr.Initialize(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := badDB.ReadVault(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activePath := mgr.localPath(snap.Header.LocalKeyID)
+		otherPath := filepath.Join(badDir, "vault-keys", randomID()+".key")
+		if err := os.WriteFile(otherPath, []byte("keep-on-error"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Blocked manager must not delete keys.
+		mgr.blocked = true
+		mgr.gcOrphanLocalKeys()
+		if _, err := os.Stat(otherPath); err != nil {
+			t.Fatalf("blocked manager deleted key file: %v", err)
+		}
+		mgr.Close()
+
+		if err := os.WriteFile(activePath, []byte("not-valid-json"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenWithKeyStore(ctx, badDB, badDir, nil); err == nil {
+			t.Fatal("OpenWithKeyStore succeeded with corrupted active key")
+		}
+		if _, err := os.Stat(otherPath); err != nil {
+			t.Fatalf("failed OpenWithKeyStore deleted key file: %v", err)
+		}
+
+		// Password-mode vault must not delete keys in vault-keys/.
+		pwDir := t.TempDir()
+		pwDB := openTestStore(t, pwDir)
+		pwMgr, err := OpenWithKeyStore(ctx, pwDB, pwDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pwMgr.Initialize(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		cleanup, err := pwMgr.ChangeProtection(ctx, "", "secret-pass", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pwMgr.Close()
+		reopenedPW, err := OpenWithKeyStore(ctx, pwDB, pwDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopenedPW.Close()
+		if err := reopenedPW.Unlock(ctx, []byte("secret-pass")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(cleanup.File); err != nil {
+			t.Fatalf("password-mode Open/Unlock deleted local key file: %v", err)
+		}
+	})
 }
 
 var _ context.Context

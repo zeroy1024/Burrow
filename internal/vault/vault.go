@@ -29,6 +29,7 @@ var (
 	ErrLocked   = locales.Err("messageTheCredentialVaultIsLocked")
 	ErrNotFound = locales.Err("messageTheCredentialDoesNotExist")
 	ErrUnlock   = locales.Err("messageUnableToUnlockCheckYourPasswordOrCredentialData")
+	ErrConflict = store.ErrVaultConflict
 )
 
 type PlainItem struct {
@@ -106,6 +107,7 @@ func OpenWithKeyStore(ctx context.Context, db *store.Store, directory string, ke
 			return nil, err
 		}
 	}
+	m.gcOrphanLocalKeys()
 	return m, nil
 }
 
@@ -254,7 +256,7 @@ func (m *Manager) Initialize(ctx context.Context, items []PlainItem, keys map[st
 		}
 		next.Items = append(next.Items, item)
 	}
-	if err := m.commit(ctx, next, key, keys); err != nil {
+	if err := m.commit(ctx, m.snapshot, next, key, keys); err != nil {
 		return err
 	}
 	committed = true
@@ -300,7 +302,7 @@ func (m *Manager) ChangeProtection(ctx context.Context, current, nextPassword st
 		return KeyCleanup{}, err
 	}
 	if !reflect.DeepEqual(saved.Header, old) || saved.State != "ready" {
-		return KeyCleanup{}, errors.New("vault changed before protection update")
+		return KeyCleanup{}, ErrConflict
 	}
 	next, key, err := m.prepareHeader(nextPassword, requirePassword)
 	if err != nil {
@@ -325,7 +327,7 @@ func (m *Manager) ChangeProtection(ctx context.Context, current, nextPassword st
 		}
 		next.Items = append(next.Items, encrypted)
 	}
-	if err := m.commit(ctx, next, key, nil); err != nil {
+	if err := m.commit(ctx, saved, next, key, nil); err != nil {
 		return KeyCleanup{}, err
 	}
 	committed = true
@@ -343,6 +345,45 @@ func (m *Manager) cleanupUncommittedLocalKey(h store.VaultHeader) {
 		return
 	}
 	_ = os.Remove(m.localPath(h.LocalKeyID))
+}
+
+// gcOrphanLocalKeys removes stale local wrapping key files left behind by
+// interrupted rotations or failed post-commit cleanups. It runs only after
+// startup verifies and unlocks a file-backed local header.
+func (m *Manager) gcOrphanLocalKeys() {
+	if m.blocked || m.snapshot.State != "ready" || len(m.key) != 32 || m.directory == "" {
+		return
+	}
+	h := m.snapshot.Header
+	if h.Mode != "local" || h.KeyStorage != "file" || validateHeader(h) != nil {
+		return
+	}
+	dir := filepath.Join(m.directory, "vault-keys")
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	active := h.LocalKeyID + ".key"
+	removed := false
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".key") || name == active {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err == nil {
+			removed = true
+		}
+	}
+	if removed {
+		_ = syncDirectory(dir)
+	}
 }
 
 func (m *Manager) prepareHeader(password string, protected bool) (store.VaultSnapshot, []byte, error) {
@@ -381,7 +422,7 @@ func (m *Manager) prepareHeader(password string, protected bool) (store.VaultSna
 	return store.VaultSnapshot{State: "ready", Header: h}, key, nil
 }
 
-func (m *Manager) commit(ctx context.Context, next store.VaultSnapshot, key []byte, keys map[string]string) error {
+func (m *Manager) commit(ctx context.Context, previous, next store.VaultSnapshot, key []byte, keys map[string]string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -389,7 +430,7 @@ func (m *Manager) commit(ctx context.Context, next store.VaultSnapshot, key []by
 	// the window closes. This never starts user/network work after cancellation.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	err := m.db.ReplaceVault(finish, m.snapshot, next, keys)
+	err := m.db.ReplaceVault(finish, previous, next, keys)
 	observed, readErr := m.db.ReadVault(finish)
 	if readErr != nil {
 		m.invalidate()

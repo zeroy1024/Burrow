@@ -264,6 +264,49 @@ type VaultSnapshot struct {
 	Items  []VaultItem
 }
 
+// ErrVaultConflict reports that vault metadata or encrypted items changed
+// between reading a snapshot and committing an update.
+var ErrVaultConflict = errors.New("vault changed before commit")
+
+func scanVaultItem(r rowScanner) (VaultItem, error) {
+	var item VaultItem
+	return item, r.Scan(&item.ID, &item.Kind, &item.Revision, &item.Epoch, &item.Nonce, &item.Ciphertext)
+}
+
+func vaultHeadersEqual(a, b VaultHeader) bool {
+	return a.Version == b.Version &&
+		a.ID == b.ID &&
+		a.Mode == b.Mode &&
+		a.LocalKeyID == b.LocalKeyID &&
+		a.KeyStorage == b.KeyStorage &&
+		a.Epoch == b.Epoch &&
+		a.Memory == b.Memory &&
+		a.Iterations == b.Iterations &&
+		a.Parallelism == b.Parallelism &&
+		bytes.Equal(a.Salt, b.Salt) &&
+		bytes.Equal(a.Nonce, b.Nonce) &&
+		bytes.Equal(a.WrappedKey, b.WrappedKey)
+}
+
+func vaultItemsEqual(existing, expected []VaultItem) bool {
+	if len(existing) != len(expected) {
+		return false
+	}
+	byID := make(map[string]VaultItem, len(existing))
+	for _, item := range existing {
+		byID[item.ID] = item
+	}
+	for _, want := range expected {
+		got, ok := byID[want.ID]
+		if !ok || got.Kind != want.Kind || got.Revision != want.Revision || got.Epoch != want.Epoch ||
+			!bytes.Equal(got.Nonce, want.Nonce) || !bytes.Equal(got.Ciphertext, want.Ciphertext) {
+			return false
+		}
+		delete(byID, want.ID)
+	}
+	return len(byID) == 0
+}
+
 func (s *Store) ReadVault(ctx context.Context) (VaultSnapshot, error) {
 	var result VaultSnapshot
 	err := s.tx(ctx, true, func(tx *sql.Tx) error {
@@ -274,11 +317,7 @@ func (s *Store) ReadVault(ctx context.Context) (VaultSnapshot, error) {
 		if err := json.Unmarshal([]byte(data), &result.Header); err != nil {
 			return err
 		}
-		return readRows(ctx, tx, &result.Items, "SELECT secret_id,kind,revision,crypto_epoch,nonce,ciphertext FROM vault_items ORDER BY secret_id",
-			func(r rowScanner) (VaultItem, error) {
-				var item VaultItem
-				return item, r.Scan(&item.ID, &item.Kind, &item.Revision, &item.Epoch, &item.Nonce, &item.Ciphertext)
-			})
+		return readRows(ctx, tx, &result.Items, "SELECT secret_id,kind,revision,crypto_epoch,nonce,ciphertext FROM vault_items ORDER BY secret_id", scanVaultItem)
 	})
 	return result, err
 }
@@ -301,7 +340,7 @@ func checkVaultEpoch(ctx context.Context, tx *sql.Tx, epoch int64) error {
 		return err
 	}
 	if state != "ready" || header.Epoch != epoch {
-		return errors.New("vault changed before commit")
+		return ErrVaultConflict
 	}
 	return nil
 }
@@ -333,6 +372,8 @@ func saveVaultChanges(ctx context.Context, tx *sql.Tx, changes *VaultChanges) er
 
 // ReplaceVault commits a complete new key generation. Migration updates private
 // key references in this same transaction, after all external reads succeeded.
+// Both the vault header and the full vault_items set must match previous so a
+// concurrent same-epoch write between ReadVault and ReplaceVault cannot be lost.
 func (s *Store) ReplaceVault(ctx context.Context, previous VaultSnapshot, next VaultSnapshot, keys map[string]string) error {
 	return s.tx(ctx, false, func(tx *sql.Tx) error {
 		var state, data string
@@ -343,8 +384,15 @@ func (s *Store) ReplaceVault(ctx context.Context, previous VaultSnapshot, next V
 		if err := json.Unmarshal([]byte(data), &current); err != nil {
 			return err
 		}
-		if state != previous.State || current.ID != previous.Header.ID || current.Epoch != previous.Header.Epoch {
-			return errors.New("vault changed before replacement")
+		if state != previous.State || !vaultHeadersEqual(current, previous.Header) {
+			return ErrVaultConflict
+		}
+		var existing []VaultItem
+		if err := readRows(ctx, tx, &existing, "SELECT secret_id,kind,revision,crypto_epoch,nonce,ciphertext FROM vault_items ORDER BY secret_id", scanVaultItem); err != nil {
+			return err
+		}
+		if !vaultItemsEqual(existing, previous.Items) {
+			return ErrVaultConflict
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM vault_items"); err != nil {
 			return err

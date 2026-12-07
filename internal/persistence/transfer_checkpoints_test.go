@@ -1,10 +1,12 @@
 package persistence
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -109,5 +111,86 @@ func TestTransferCheckpointRecoveryPreservesManifestAndQueueState(t *testing.T) 
 	records, err = db.ReadTransfers(ctx)
 	if err != nil || len(records.Checkpoints) != 0 {
 		t.Fatalf("compacted manifest left stale checkpoints: %v, %v", records.Checkpoints, err)
+	}
+}
+
+func TestEncodeTransfersIdempotentOnStepRefs(t *testing.T) {
+	hop1 := profile.Endpoint{Name: "Bastion 1", Host: "bastion1.example.invalid", Protocol: "ssh", Port: 22, User: "ops", Config: profile.Config{ID: "hop1", Auth: "key", KeyID: "k1"}}
+	hop2 := profile.Endpoint{Name: "Bastion 2", Host: "bastion2.example.invalid", Protocol: "ssh", Port: 2222, User: "ops", Config: profile.Config{ID: "hop2", Auth: "key", KeyID: "k2"}}
+	hop3 := profile.Endpoint{Name: "Bastion 3", Host: "bastion3.example.invalid", Protocol: "ssh", Port: 2200, User: "ops", Config: profile.Config{ID: "hop3", Auth: "key", KeyID: "k3"}}
+	target := profile.Endpoint{Name: "Target", Host: "app.example.invalid", Protocol: "sftp", Port: 22, User: "deploy", Config: profile.Config{ID: "app", Auth: "password"}}
+
+	initial := &transfer.Snapshot{
+		Version:     4,
+		NextID:      2,
+		NextBatchID: 2,
+		Connections: []transfer.SavedConnection{{
+			ID:       1,
+			Endpoint: target,
+			Steps:    []profile.Endpoint{hop1, hop2},
+		}},
+	}
+
+	enc1, err := EncodeTransfers(initial)
+	if err != nil {
+		t.Fatalf("first EncodeTransfers: %v", err)
+	}
+	if len(initial.Connections[0].Steps) != 2 || len(initial.Connections[0].StepRefs) != 0 {
+		t.Fatalf("EncodeTransfers mutated caller connection: %+v", initial.Connections[0])
+	}
+
+	dec1, err := DecodeTransfers(enc1)
+	if err != nil {
+		t.Fatalf("first DecodeTransfers: %v", err)
+	}
+	if len(dec1.Connections) != 1 || len(dec1.Connections[0].Steps) != 2 || len(dec1.Connections[0].StepRefs) != 2 {
+		t.Fatalf("first decoded connection = %+v, want 2 steps and 2 stepRefs", dec1.Connections)
+	}
+
+	// Re-encoding the decoded snapshot (which preserves StepRefs) must be
+	// strictly idempotent rather than appending onto existing StepRefs.
+	enc2, err := EncodeTransfers(dec1)
+	if err != nil {
+		t.Fatalf("second EncodeTransfers: %v", err)
+	}
+	if len(enc2.Connections) != 1 || !bytes.Equal(enc1.Connections[0].Value, enc2.Connections[0].Value) {
+		t.Fatalf("second EncodeTransfers connection JSON diverged:\nfirst:  %s\nsecond: %s", enc1.Connections[0].Value, enc2.Connections[0].Value)
+	}
+
+	dec2, err := DecodeTransfers(enc2)
+	if err != nil {
+		t.Fatalf("second DecodeTransfers: %v", err)
+	}
+	if !reflect.DeepEqual(dec1, dec2) {
+		t.Fatalf("round-trip snapshot mismatch:\nfirst:  %+v\nsecond: %+v", dec1, dec2)
+	}
+
+	// Replacing Steps on a decoded connection with stale StepRefs must rebuild
+	// StepRefs from the new Steps without retaining dangling endpoint hashes.
+	dec2.Connections[0].Steps = []profile.Endpoint{hop3}
+	enc3, err := EncodeTransfers(dec2)
+	if err != nil {
+		t.Fatalf("third EncodeTransfers: %v", err)
+	}
+	dec3, err := DecodeTransfers(enc3)
+	if err != nil {
+		t.Fatalf("third DecodeTransfers: %v", err)
+	}
+	if !reflect.DeepEqual(dec3.Connections[0].Steps, []profile.Endpoint{hop3}) || len(dec3.Connections[0].StepRefs) != 1 {
+		t.Fatalf("updated steps round-trip = %+v, want single hop3", dec3.Connections[0])
+	}
+
+	// Clearing Steps must also clear stale StepRefs.
+	dec3.Connections[0].Steps = nil
+	enc4, err := EncodeTransfers(dec3)
+	if err != nil {
+		t.Fatalf("fourth EncodeTransfers: %v", err)
+	}
+	dec4, err := DecodeTransfers(enc4)
+	if err != nil {
+		t.Fatalf("fourth DecodeTransfers: %v", err)
+	}
+	if len(dec4.Connections[0].Steps) != 0 || len(dec4.Connections[0].StepRefs) != 0 {
+		t.Fatalf("cleared steps round-trip = %+v, want empty steps and stepRefs", dec4.Connections[0])
 	}
 }

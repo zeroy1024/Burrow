@@ -42,11 +42,9 @@ type rowQuerier interface {
 }
 
 func (s *Store) tx(ctx context.Context, readOnly bool, fn func(*sql.Tx) error) error {
-	var opts *sql.TxOptions
-	if readOnly {
-		opts = &sql.TxOptions{ReadOnly: true}
-	}
-	tx, err := s.db.BeginTx(ctx, opts)
+	// Write transactions rely on _txlock=immediate from OpenPrepared so SQLite
+	// acquires the write lock up front; readOnly stays BEGIN DEFERRED.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
 	if err != nil {
 		return err
 	}
@@ -125,8 +123,10 @@ func OpenPrepared(ctx context.Context, name string, prepare func() error) (*Stor
 		return nil, err
 	}
 	// URI escaping prevents a filename containing ? or # from becoming options.
+	// _txlock=immediate upgrades non-ReadOnly transactions to BEGIN IMMEDIATE,
+	// preventing SQLITE_BUSY_SNAPSHOT when a read-then-write tx upgrades locks.
 	dsn := sqliteURI(name) +
-		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)"
+		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

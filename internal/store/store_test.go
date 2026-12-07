@@ -7,11 +7,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -114,8 +116,8 @@ func TestVaultEpochCASAndReplace(t *testing.T) {
 	}
 
 	// Stale previous snapshot must be rejected.
-	if err := s.ReplaceVault(ctx, snap, next, nil); err == nil {
-		t.Fatal("ReplaceVault accepted stale previous snapshot")
+	if err := s.ReplaceVault(ctx, snap, next, nil); !errors.Is(err, ErrVaultConflict) {
+		t.Fatalf("ReplaceVault stale snapshot = %v, want ErrVaultConflict", err)
 	}
 
 	// Stale epoch in SaveCatalog VaultChanges must be rejected.
@@ -127,8 +129,8 @@ func TestVaultEpochCASAndReplace(t *testing.T) {
 				Nonce: make([]byte, 24), Ciphertext: make([]byte, 20),
 			}},
 		},
-	}); err == nil {
-		t.Fatal("SaveCatalog accepted stale vault epoch")
+	}); !errors.Is(err, ErrVaultConflict) {
+		t.Fatalf("SaveCatalog stale epoch = %v, want ErrVaultConflict", err)
 	}
 
 	// Matching epoch succeeds.
@@ -147,6 +149,108 @@ func TestVaultEpochCASAndReplace(t *testing.T) {
 	got, err := s.ReadVault(ctx)
 	if err != nil || len(got.Items) != 1 || got.Items[0].ID != "sec2" {
 		t.Fatalf("vault items after SaveCatalog = %+v, err=%v", got.Items, err)
+	}
+
+	// Same-epoch ReplaceVault CAS must reject concurrent item additions,
+	// revision updates, in-place ciphertext updates, and deletions.
+	nextEpoch2 := VaultSnapshot{
+		State: "ready",
+		Header: VaultHeader{
+			Version: 1, ID: "v1", Mode: "local", LocalKeyID: "lk2", Epoch: 2,
+			Salt: make([]byte, 16), Nonce: make([]byte, 24), WrappedKey: make([]byte, 48),
+			Memory: 65536, Iterations: 2, Parallelism: 1,
+		},
+		Items: []VaultItem{{
+			ID: "sec2", Kind: "session_password", Revision: "r1", Epoch: 2,
+			Nonce: make([]byte, 24), Ciphertext: make([]byte, 20),
+		}},
+	}
+
+	// 1) Concurrent same-epoch insert between ReadVault and ReplaceVault.
+	if err := s.SaveCatalog(ctx, Catalog{
+		VaultChanges: &VaultChanges{
+			Epoch: 1,
+			Put: []VaultItem{{
+				ID: "sec3", Kind: "session_password", Revision: "r1", Epoch: 1,
+				Nonce: make([]byte, 24), Ciphertext: make([]byte, 20),
+			}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceVault(ctx, got, nextEpoch2, nil); !errors.Is(err, ErrVaultConflict) {
+		t.Fatalf("ReplaceVault after same-epoch insert = %v, want ErrVaultConflict", err)
+	}
+
+	// 2) Concurrent same-epoch revision update.
+	snap2, err := s.ReadVault(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCatalog(ctx, Catalog{
+		VaultChanges: &VaultChanges{
+			Epoch: 1,
+			Put: []VaultItem{{
+				ID: "sec3", Kind: "session_password", Revision: "r2", Epoch: 1,
+				Nonce: make([]byte, 24), Ciphertext: make([]byte, 20),
+			}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceVault(ctx, snap2, nextEpoch2, nil); !errors.Is(err, ErrVaultConflict) {
+		t.Fatalf("ReplaceVault after same-epoch revision update = %v, want ErrVaultConflict", err)
+	}
+
+	// 3) Concurrent same-epoch overwrite keeping the same revision with new nonce/ciphertext.
+	snap3, err := s.ReadVault(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newNonce := make([]byte, 24)
+	newNonce[0] = 7
+	if err := s.SaveCatalog(ctx, Catalog{
+		VaultChanges: &VaultChanges{
+			Epoch: 1,
+			Put: []VaultItem{{
+				ID: "sec3", Kind: "session_password", Revision: "r2", Epoch: 1,
+				Nonce: newNonce, Ciphertext: make([]byte, 20),
+			}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceVault(ctx, snap3, nextEpoch2, nil); !errors.Is(err, ErrVaultConflict) {
+		t.Fatalf("ReplaceVault after same-epoch ciphertext update = %v, want ErrVaultConflict", err)
+	}
+
+	// 4) Concurrent same-epoch delete.
+	snap4, err := s.ReadVault(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCatalog(ctx, Catalog{
+		VaultChanges: &VaultChanges{
+			Epoch:  1,
+			Delete: []string{"sec2"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceVault(ctx, snap4, nextEpoch2, nil); !errors.Is(err, ErrVaultConflict) {
+		t.Fatalf("ReplaceVault after same-epoch delete = %v, want ErrVaultConflict", err)
+	}
+
+	// 5) Fresh snapshot with matching items commits cleanly.
+	snap5, err := s.ReadVault(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap5.Items) != 1 || snap5.Items[0].ID != "sec3" || snap5.Items[0].Revision != "r2" {
+		t.Fatalf("vault items after rejected replacements = %+v, want [sec3@r2]", snap5.Items)
+	}
+	if err := s.ReplaceVault(ctx, snap5, nextEpoch2, nil); err != nil {
+		t.Fatalf("ReplaceVault with fresh matching snapshot failed: %v", err)
 	}
 }
 
@@ -456,5 +560,175 @@ func TestMigrateGatewaysHandlesDeletedJumpHostInWorkspaceEndpoint(t *testing.T) 
 	}
 	if !strings.Contains(newEP, `"gateway":"ssh-deleted-bastion"`) || strings.Contains(newEP, `"gatewayRoute"`) {
 		t.Fatalf("migrated endpoint = %s, want gateway reference without frozen gatewayRoute", newEP)
+	}
+}
+
+func TestWriteTxUsesBeginImmediateAndAvoidsBusySnapshot(t *testing.T) {
+	s, dbPath := openTestStore(t)
+	ctx := t.Context()
+
+	extNoWait, err := sql.Open("sqlite", sqliteURI(dbPath)+"?_pragma=busy_timeout(0)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extNoWait.Close()
+	extNoWait.SetMaxOpenConns(1)
+
+	// 1. Write tx must acquire the write lock at BEGIN before executing any statement.
+	if err := s.tx(ctx, false, func(tx *sql.Tx) error {
+		conn, err := extNoWait.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err == nil {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+			t.Fatal("external BEGIN IMMEDIATE succeeded while Store write tx was open (expected BEGIN IMMEDIATE)")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Read-only tx keeps BEGIN DEFERRED: it neither blocks on an external
+	// writer nor holds the write lock against one.
+	extConn, err := extNoWait.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extConn.Close()
+	if _, err := extConn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	readCtx, cancelRead := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancelRead()
+	if err := s.tx(readCtx, true, func(tx *sql.Tx) error {
+		var count int
+		return tx.QueryRowContext(readCtx, "SELECT count(*) FROM settings").Scan(&count)
+	}); err != nil {
+		_, _ = extConn.ExecContext(ctx, "ROLLBACK")
+		t.Fatalf("read-only tx blocked while external writer held lock: %v", err)
+	}
+	if _, err := extConn.ExecContext(ctx, "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.tx(ctx, true, func(tx *sql.Tx) error {
+		var count int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM settings").Scan(&count); err != nil {
+			return err
+		}
+		if _, err := extConn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+			return fmt.Errorf("external BEGIN IMMEDIATE failed during read-only tx: %w", err)
+		}
+		if _, err := extConn.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES('ext-during-ro','true')"); err != nil {
+			_, _ = extConn.ExecContext(ctx, "ROLLBACK")
+			return err
+		}
+		_, err := extConn.ExecContext(ctx, "COMMIT")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Read-then-write Store tx racing an external writer waits at BEGIN IMMEDIATE
+	// instead of upgrading a stale read snapshot and failing with SQLITE_BUSY_SNAPSHOT.
+	if _, err := extConn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	var sawExt bool
+	go func() {
+		close(started)
+		done <- s.tx(ctx, false, func(tx *sql.Tx) error {
+			var raw string
+			err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='ext-before-store'").Scan(&raw)
+			if err == nil {
+				sawExt = true
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES('store-after-ext','true')")
+			return err
+		})
+	}()
+	<-started
+	time.Sleep(40 * time.Millisecond)
+	if _, err := extConn.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES('ext-before-store','true')"); err != nil {
+		_, _ = extConn.ExecContext(ctx, "ROLLBACK")
+		t.Fatal(err)
+	}
+	if _, err := extConn.ExecContext(ctx, "COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("Store write tx under contention failed: %v", err)
+	}
+	if !sawExt {
+		t.Fatal("Store write tx did not observe committed external write (snapshot was taken before acquiring write lock)")
+	}
+
+	// 4. Sustained concurrent read-then-write contention across Store and an
+	// external SQLite connection must never produce SQLITE_BUSY_SNAPSHOT.
+	extWait, err := sql.Open("sqlite", sqliteURI(dbPath)+"?_pragma=busy_timeout(5000)&_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extWait.Close()
+	extWait.SetMaxOpenConns(1)
+
+	const rounds = 20
+	var wg sync.WaitGroup
+	errCh := make(chan error, 3)
+	wg.Add(3)
+	for worker := range 2 {
+		go func(id int) {
+			defer wg.Done()
+			for i := range rounds {
+				key := fmt.Sprintf("store-%d-%d", id, i)
+				if err := s.tx(ctx, false, func(tx *sql.Tx) error {
+					var count int
+					if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM settings").Scan(&count); err != nil {
+						return err
+					}
+					_, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", key, fmt.Sprintf("%d", count))
+					return err
+				}); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}(worker)
+	}
+	go func() {
+		defer wg.Done()
+		for i := range rounds {
+			tx, err := extWait.BeginTx(ctx, nil)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			var count int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM settings").Scan(&count); err != nil {
+				_ = tx.Rollback()
+				errCh <- err
+				return
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", fmt.Sprintf("ext-%d", i), fmt.Sprintf("%d", count)); err != nil {
+				_ = tx.Rollback()
+				errCh <- err
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				errCh <- err
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent write contention failed: %v", err)
 	}
 }

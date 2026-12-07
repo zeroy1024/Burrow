@@ -151,6 +151,11 @@ func EncodeTransfers(saved *transfer.Snapshot) (store.Transfers, error) {
 		if err != nil {
 			return q, err
 		}
+		// Rebuild StepRefs from Steps so re-encoding a decoded snapshot is idempotent.
+		v.StepRefs = nil
+		if len(v.Steps) > 0 {
+			v.StepRefs = make([]string, 0, len(v.Steps))
+		}
 		for _, step := range v.Steps {
 			id, err := e.add(&step)
 			if err != nil {
