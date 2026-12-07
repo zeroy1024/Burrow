@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zeroy1024/Burrow/internal/theme"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
 )
 
 func TestSurfaceCacheCachesAndInvalidatesOnSetSchemes(t *testing.T) {

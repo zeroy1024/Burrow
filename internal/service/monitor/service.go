@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/hostinfo"
-	sshsession "github.com/zeroy1024/Burrow/internal/session"
+	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
+	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
 )
 
 // Options configures a headless monitor Service. Zero values use defaults

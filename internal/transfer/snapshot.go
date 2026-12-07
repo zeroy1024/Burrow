@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/profile"
-	"github.com/zeroy1024/Burrow/internal/workspace"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"golang.org/x/text/unicode/norm"
 )
 

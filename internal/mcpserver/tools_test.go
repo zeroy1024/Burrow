@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/store"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
 
 func TestDecodeInputAllowsLongTextFileOffsets(t *testing.T) {

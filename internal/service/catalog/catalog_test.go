@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/hostinfo"
-	"github.com/zeroy1024/Burrow/internal/profile"
-	"github.com/zeroy1024/Burrow/internal/store"
-	"github.com/zeroy1024/Burrow/internal/termtheme"
-	"github.com/zeroy1024/Burrow/internal/vault"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
+	"github.com/zeroy1024/Burrow/internal/infra/vault"
 	"golang.org/x/crypto/ssh"
 )
 

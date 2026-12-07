@@ -373,7 +373,7 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
     now = datetime.now(timezone.utc).isoformat()
     key_ids = {}
     with sqlite3.connect(config_dir / "burrow.db") as db:
-        db.executescript((repo / "internal/store/schema.sql").read_text())
+        db.executescript((repo / "internal/infra/store/schema.sql").read_text())
         (config_dir / "keys").mkdir(mode=0o700)
         for filename in ("key_plain", "key_encrypted"):
             key_id = str(uuid.uuid4())

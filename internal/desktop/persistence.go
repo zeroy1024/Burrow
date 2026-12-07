@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 func (a *app) saveCatalogAsync(done func(error)) { a.saveCatalogSecretsAsync(nil, done) }

@@ -46,9 +46,9 @@ class RepositoryRuleTests(unittest.TestCase):
             (["CONTRIBUTING.md", "docs/image.png"], "", []),
             (["main.go"], "", ["protocol"]),
             (["internal/uikit/widget.go"], "", ["protocol", "native"]),
-            (["internal/theme/theme.go"], "", ["protocol", "native"]),
+            (["internal/design/theme/theme.go"], "", ["protocol", "native"]),
             (["internal/locales/text.go"], "", ["protocol", "native"]),
-            (["internal/termtheme/scheme.go"], "", ["protocol", "native"]),
+            (["internal/design/termtheme/scheme.go"], "", ["protocol", "native"]),
             (["internal/uikit/mcp.go"], "", ["protocol", "native", "mcp"]),
             (["dev/ssh-integration/pane-capture.go.in"], "", ["protocol", "native", "mcp"]),
             (["scripts/ssh_e2e_terminal.py"], "", ["protocol", "native"]),
@@ -60,8 +60,8 @@ class RepositoryRuleTests(unittest.TestCase):
             (["dev/mcp-integration/probe.go.tmpl"], "", ["protocol", "mcp"]),
             (["internal/desktop/mcp_backend.go"], "", ["protocol", "native", "mcp"]),
             (["internal/desktop/agent_view.go"], "", ["protocol", "native", "mcp"]),
-            (["internal/store/mcp.go"], "", ["protocol", "mcp"]),
-            (["internal/store/mcp_schema.sql"], "", ["protocol", "mcp"]),
+            (["internal/infra/store/mcp.go"], "", ["protocol", "mcp"]),
+            (["internal/infra/store/mcp_schema.sql"], "", ["protocol", "mcp"]),
             (["internal/desktop/window.go", "internal/mcpserver/tool.go"], "", ["protocol", "native", "mcp"]),
             (["CHANGELOG.md"], "v1.0.1", ["protocol", "native", "mcp"]),
         ):
@@ -189,6 +189,15 @@ class RepositoryHistoryTests(unittest.TestCase):
         Path("docs/guide.zh.md").write_text("# 指南\n\n[English](guide.md) | [简体中文](guide.zh.md)\n\n见[指南](guide.zh.md)。\n", encoding="utf-8")
         ok = self.commit()
         repo_rules.check_markdown_tree(ok)
+
+    def test_renaming_standalone_doc_passes_range_check(self):
+        Path("internal/termtheme").mkdir(parents=True)
+        Path("internal/termtheme/LICENSES.md").write_text("# Licenses\n\nMIT\n", encoding="utf-8")
+        before = self.commit()
+        Path("internal/design/termtheme").mkdir(parents=True)
+        Path("internal/termtheme/LICENSES.md").rename("internal/design/termtheme/LICENSES.md")
+        after = self.commit()
+        repo_rules.check_range(before, after)
 
     def test_signing_cert_and_resources_are_checked(self):
         Path("assets/signing").mkdir(parents=True)

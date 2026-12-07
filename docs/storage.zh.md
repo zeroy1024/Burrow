@@ -52,7 +52,7 @@ MCP 授权密钥完整值只在创建时交给界面，数据库仅保存 SHA-25
 
 ## 一致性与恢复
 
-数据库访问集中在 [internal/store](../internal/store/)，使用 `database/sql + modernc.org/sqlite`，不依赖系统 SQLite 或 CGo。开启外键、WAL、`synchronous=FULL` 和 5 秒 busy timeout，每个 Store 仅保留一个数据库连接。
+数据库访问集中在 [internal/infra/store](../internal/infra/store/)，使用 `database/sql + modernc.org/sqlite`，不依赖系统 SQLite 或 CGo。开启外键、WAL、`synchronous=FULL` 和 5 秒 busy timeout，每个 Store 仅保留一个数据库连接。
 
 分组、条目、密钥元数据及关联工作区在事务内提交。UI 先构造不可变快照，数据库写入在后台串行执行；保存失败会报告错误，目录操作恢复内存快照。设置及布局采用 300ms 防抖，关闭/退出前显式保存。
 

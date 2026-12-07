@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zeroy1024/Burrow/internal/theme"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
 )
 
 func TestLucideIconsCompleteAndParseable(t *testing.T) {

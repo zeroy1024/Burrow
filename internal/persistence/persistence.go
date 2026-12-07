@@ -6,10 +6,10 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/zeroy1024/Burrow/internal/profile"
-	"github.com/zeroy1024/Burrow/internal/store"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/transfer"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 type endpointEncoder struct{ values map[string]store.Endpoint }

@@ -15,45 +15,45 @@ const modulePrefix = "github.com/zeroy1024/Burrow/"
 
 func TestPackageLayerBoundaries(t *testing.T) {
 	stdlibOnly := map[string]bool{
-		"internal/theme":     true,
-		"internal/termtheme": true,
+		"internal/design/theme":     true,
+		"internal/design/termtheme": true,
 	}
 	forbidden := map[string][]string{
 		"internal/uikit": {
 			"internal/desktop",
-			"internal/fileclient",
-			"internal/hostinfo",
-			"internal/localfs",
+			"internal/domain/profile",
+			"internal/domain/workspace",
+			"internal/infra/fileclient",
+			"internal/infra/hostinfo",
+			"internal/infra/localfs",
+			"internal/infra/migration",
+			"internal/infra/session",
+			"internal/infra/shellcmd",
+			"internal/infra/sshclient",
+			"internal/infra/store",
+			"internal/infra/vault",
+			"internal/infra/wggateway",
 			"internal/mcpserver",
-			"internal/migration",
 			"internal/persistence",
-			"internal/profile",
-			"internal/session",
-			"internal/shellcmd",
-			"internal/sshclient",
-			"internal/store",
 			"internal/transfer",
-			"internal/vault",
-			"internal/wggateway",
-			"internal/workspace",
 		},
-		"internal/store": {
+		"internal/infra/store": {
 			"internal/desktop",
+			"internal/infra/vault",
 			"internal/mcpserver",
 			"internal/uikit",
-			"internal/vault",
 		},
 		"internal/mcpserver": {
 			"internal/desktop",
+			"internal/infra/vault",
 			"internal/terminalpane",
 			"internal/uikit",
-			"internal/vault",
 		},
 		"internal/terminalpane": {
 			"internal/desktop",
-			"internal/sshclient",
-			"internal/store",
-			"internal/vault",
+			"internal/infra/sshclient",
+			"internal/infra/store",
+			"internal/infra/vault",
 		},
 	}
 
@@ -103,9 +103,9 @@ func TestHostinfoAvoidsGOOSFilenameSuffixes(t *testing.T) {
 		"_hurd.go", "_illumos.go", "_ios.go", "_js.go", "_linux.go", "_netbsd.go",
 		"_openbsd.go", "_plan9.go", "_solaris.go", "_wasip1.go", "_windows.go",
 	}
-	entries, err := os.ReadDir(filepath.Join("internal", "hostinfo"))
+	entries, err := os.ReadDir(filepath.Join("internal", "infra", "hostinfo"))
 	if err != nil {
-		t.Fatalf("read internal/hostinfo: %v", err)
+		t.Fatalf("read internal/infra/hostinfo: %v", err)
 	}
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -114,7 +114,7 @@ func TestHostinfoAvoidsGOOSFilenameSuffixes(t *testing.T) {
 		name := entry.Name()
 		for _, suffix := range goosSuffixes {
 			if strings.HasSuffix(name, suffix) {
-				t.Errorf("internal/hostinfo/%s uses GOOS build-constraint suffix %q; use *_host.go instead", name, suffix)
+				t.Errorf("internal/infra/hostinfo/%s uses GOOS build-constraint suffix %q; use *_host.go instead", name, suffix)
 			}
 		}
 	}

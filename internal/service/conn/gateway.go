@@ -12,9 +12,9 @@ import (
 	"sync"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/profile"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
-	"github.com/zeroy1024/Burrow/internal/wggateway"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
+	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
 	"golang.org/x/net/proxy"
 )
 

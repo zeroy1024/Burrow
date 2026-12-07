@@ -7,7 +7,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/zeroy1024/Burrow/internal/fileclient"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 )
 
 type settlingTransferClient struct {

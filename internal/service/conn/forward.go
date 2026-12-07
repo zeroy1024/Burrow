@@ -5,8 +5,8 @@ import (
 	"slices"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/profile"
-	sshsession "github.com/zeroy1024/Burrow/internal/session"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
 )
 
 type forwardEntry struct {

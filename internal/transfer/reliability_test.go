@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/fileclient"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 )
 
 func TestLocksAncestorSymlinksAndImmediateReleaseOnSkipAndKeepBoth(t *testing.T) {

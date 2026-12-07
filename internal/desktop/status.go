@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	svcmonitor "github.com/zeroy1024/Burrow/internal/service/monitor"
-	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 
 	"github.com/egoist/mygo/ui"

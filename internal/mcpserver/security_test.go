@@ -18,9 +18,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
-	"github.com/zeroy1024/Burrow/internal/store"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
+	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 	_ "modernc.org/sqlite"
 )
 

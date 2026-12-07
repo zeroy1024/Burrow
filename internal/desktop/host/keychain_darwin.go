@@ -4,7 +4,7 @@ package host
 
 import (
 	"github.com/egoist/mygo"
-	"github.com/zeroy1024/Burrow/internal/vault"
+	"github.com/zeroy1024/Burrow/internal/infra/vault"
 )
 
 // LegacyUnlockKeys returns the macOS Keychain reader used to migrate release

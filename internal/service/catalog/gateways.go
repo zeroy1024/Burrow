@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/profile"
-	"github.com/zeroy1024/Burrow/internal/vault"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/infra/vault"
 )
 
 // DirectGateway explicitly bypasses any default application gateway.

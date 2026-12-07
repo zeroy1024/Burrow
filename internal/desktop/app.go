@@ -13,17 +13,17 @@ import (
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/design/termtheme"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+	"github.com/zeroy1024/Burrow/internal/infra/localfs"
+	"github.com/zeroy1024/Burrow/internal/infra/migration"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/localfs"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
-	"github.com/zeroy1024/Burrow/internal/migration"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	"github.com/zeroy1024/Burrow/internal/termtheme"
-	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 type section = workspace.Section

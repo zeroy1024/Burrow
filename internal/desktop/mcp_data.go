@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
-	"github.com/zeroy1024/Burrow/internal/store"
 	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )

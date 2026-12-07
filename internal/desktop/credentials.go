@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 	"golang.org/x/crypto/ssh"
 )

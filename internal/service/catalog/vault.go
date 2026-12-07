@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/localfs"
-	"github.com/zeroy1024/Burrow/internal/profile"
-	"github.com/zeroy1024/Burrow/internal/store"
-	"github.com/zeroy1024/Burrow/internal/vault"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/infra/localfs"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
+	"github.com/zeroy1024/Burrow/internal/infra/vault"
 	"golang.org/x/crypto/ssh"
 )
 

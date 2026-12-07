@@ -14,10 +14,10 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/assets"
+	"github.com/zeroy1024/Burrow/internal/design/termtheme"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	"github.com/zeroy1024/Burrow/internal/termtheme"
-	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 

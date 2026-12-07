@@ -8,7 +8,7 @@ project_root = Path(__file__).resolve().parent.parent
 output = project_root / "THIRD_PARTY_NOTICES.md"
 sources = [
     *sorted((project_root / "internal/desktop/licenses").glob("*.txt")),
-    project_root / "internal/termtheme/LICENSES.md",
+    project_root / "internal/design/termtheme/LICENSES.md",
     project_root / "internal/uikit/icons/lucide/LICENSE",
 ]
 

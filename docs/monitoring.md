@@ -89,6 +89,6 @@ Main metrics read `/proc/stat`, `loadavg`, `meminfo`, `net/dev`, routes, `uptime
 
 Raw process records have a 512 KiB budget within the existing 1 MiB Exec output limit. Root capacity uses an independent short-lived SFTP subsystem rather than a browsing/transfer client.
 
-Platform implementations live in `internal/hostinfo`. `Collector` provides facts and creates a `Sampler`; `Sampler` retains differential baselines and outputs `Metrics`. Files end in `_host.go` so Go does not interpret them as local-target build constraints.
+Platform implementations live in `internal/infra/hostinfo`. `Collector` provides facts and creates a `Sampler`; `Sampler` retains differential baselines and outputs `Metrics`. Files end in `_host.go` so Go does not interpret them as local-target build constraints.
 
-Entry points: [hostinfo.go](../internal/hostinfo/hostinfo.go), [linux_host.go](../internal/hostinfo/linux_host.go), [darwin_host.go](../internal/hostinfo/darwin_host.go), [windows_host.go](../internal/hostinfo/windows_host.go), [ssh_sessions.go](../internal/desktop/ssh_sessions.go), and [status_backend.go](../internal/desktop/status_backend.go). See [known limitations](limitations.md) for validation boundaries.
+Entry points: [hostinfo.go](../internal/infra/hostinfo/hostinfo.go), [linux_host.go](../internal/infra/hostinfo/linux_host.go), [darwin_host.go](../internal/infra/hostinfo/darwin_host.go), [windows_host.go](../internal/infra/hostinfo/windows_host.go), [ssh_sessions.go](../internal/desktop/ssh_sessions.go), and [status_backend.go](../internal/desktop/status_backend.go). See [known limitations](limitations.md) for validation boundaries.

@@ -19,8 +19,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/localfs"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
+	"github.com/zeroy1024/Burrow/internal/infra/localfs"
 )
 
 func (job *Job) Execute(ctx context.Context, run *Run,

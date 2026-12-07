@@ -3,7 +3,7 @@ package catalog
 import (
 	"context"
 
-	"github.com/zeroy1024/Burrow/internal/store"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
 
 // ValidationOptions configures pure catalog migration validation.

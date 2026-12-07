@@ -19,13 +19,13 @@ UPDATER_PUBLIC_FINGERPRINT = "82b5e0feff83ec33ab7edd1166c5e7ea5650b814a2ca810eaf
 PRIVATE_KEY = "MYGO_UPDATER_PRIVATE_KEY"
 SIGNING_CERT = "assets/signing/burrow-local.pem"
 REQUIRED_RESOURCES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
-STANDALONE_DOCS = {"AGENTS.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/termtheme/LICENSES.md"}
-SKIP_LINK_CHECK_DOCS = {"CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/termtheme/LICENSES.md"}
+STANDALONE_DOCS = {"AGENTS.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/design/termtheme/LICENSES.md"}
+SKIP_LINK_CHECK_DOCS = {"CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/design/termtheme/LICENSES.md"}
 MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
 NATIVE_PATHS = (
-    "internal/desktop/", "internal/session/", "internal/profile/", "internal/workspace/",
+    "internal/desktop/", "internal/infra/session/", "internal/domain/profile/", "internal/domain/workspace/",
     "internal/transfer/", "internal/persistence/", "internal/uikit/", "internal/terminalpane/",
-    "internal/theme/", "internal/locales/", "internal/termtheme/",
+    "internal/design/theme/", "internal/locales/", "internal/design/termtheme/",
 )
 SHARED_NATIVE_TEST_PATHS = {
     "scripts/gate.py", "scripts/ssh-integration-server.py", "scripts/ssh-integration-ui.py",
@@ -65,6 +65,26 @@ def changed_paths(base, head):
     return [os.fsdecode(path) for path in git("diff", "--name-only", "-z", "--no-renames", base, head).split(b"\0") if path]
 
 
+def renamed_standalone_sources(base, head):
+    entries = git("diff", "--name-status", "-M", "-z", base, head).split(b"\0")
+    sources = set()
+    i = 0
+    while i < len(entries):
+        status = os.fsdecode(entries[i])
+        if not status:
+            i += 1
+            continue
+        if status.startswith(("R", "C")):
+            if i + 2 < len(entries):
+                old_path, new_path = os.fsdecode(entries[i + 1]), os.fsdecode(entries[i + 2])
+                if status.startswith("R") and new_path in STANDALONE_DOCS:
+                    sources.add(old_path)
+            i += 3
+        else:
+            i += 2
+    return sources
+
+
 def doc_only(path):
     return path.endswith(".md") or path.startswith("docs/")
 
@@ -87,8 +107,8 @@ def required_layers(paths, tag=""):
         path.startswith("internal/mcpserver/")
         or matches_file(path, "internal/desktop", "mcp*.go")
         or matches_file(path, "internal/desktop", "agent*.go")
-        or matches_file(path, "internal/store", "mcp*.go")
-        or matches_file(path, "internal/store", "mcp*.sql")
+        or matches_file(path, "internal/infra/store", "mcp*.go")
+        or matches_file(path, "internal/infra/store", "mcp*.sql")
         or path in ("internal/uikit/mcp.go", "scripts/mcp-integration-ui.py", "dev/mcp-integration/probe.go.tmpl")
         for path in paths
     ):
@@ -326,10 +346,16 @@ def check_range(base, head):
                         raise RuleError("move released notes out of Unreleased instead of duplicating them")
             if "CHANGELOG.md" in paths:
                 unreleased_section(changelog_at(commit))
-            for path in paths:
-                pair = doc_counterpart(path)
-                if pair is not None and pair not in path_set:
-                    raise RuleError(f"{path} and its bilingual counterpart {pair} must be updated in the same commit")
+            missing_pairs = [
+                (path, pair)
+                for path in paths
+                if (pair := doc_counterpart(path)) is not None and pair not in path_set
+            ]
+            if missing_pairs:
+                renamed_standalone = renamed_standalone_sources(parent, commit)
+                for path, pair in missing_pairs:
+                    if path not in renamed_standalone:
+                        raise RuleError(f"{path} and its bilingual counterpart {pair} must be updated in the same commit")
             for path in paths:
                 if doc_only(path):
                     continue

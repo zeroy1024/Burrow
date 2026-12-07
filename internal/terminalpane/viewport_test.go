@@ -12,7 +12,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/internal/theme"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
 )
 
 func regressionPane(t *testing.T) (*Terminal, *ui.Tester) {

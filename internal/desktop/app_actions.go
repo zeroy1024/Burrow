@@ -5,12 +5,12 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/design/termtheme"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/termtheme"
-	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 type closedWorkspaceTab struct {

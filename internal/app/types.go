@@ -10,12 +10,12 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+	"github.com/zeroy1024/Burrow/internal/infra/vault"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/service/monitor"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
-	"github.com/zeroy1024/Burrow/internal/vault"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 // DatabaseFilename is the SQLite filename created inside Capabilities.DataDir.

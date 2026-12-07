@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/fileclient"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 )
 
 // stageHandle opens writes against a prepared staging target, hiding whether the

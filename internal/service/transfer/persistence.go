@@ -7,9 +7,9 @@ import (
 	"slices"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/profile"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 type persistRequest struct {

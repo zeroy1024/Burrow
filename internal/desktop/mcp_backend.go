@@ -3,9 +3,9 @@ package desktop
 import (
 	"slices"
 
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
-	"github.com/zeroy1024/Burrow/internal/store"
 )
 
 func (a *app) mcpAccepting() bool {

@@ -10,10 +10,10 @@ import (
 	"sync"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/profile"
-	sshsession "github.com/zeroy1024/Burrow/internal/session"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
+	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
+	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 )
 
 func openSFTPManaged(

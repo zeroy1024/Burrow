@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/zeroy1024/Burrow/internal/store"
-	"github.com/zeroy1024/Burrow/internal/termtheme"
+	"github.com/zeroy1024/Burrow/internal/design/termtheme"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
 
 func TestMigrationValidatesApplicationPreferences(t *testing.T) {

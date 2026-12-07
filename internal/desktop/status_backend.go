@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zeroy1024/Burrow/internal/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
+	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	svcmonitor "github.com/zeroy1024/Burrow/internal/service/monitor"
-	sshsession "github.com/zeroy1024/Burrow/internal/session"
 )
 
 // monitorHandle binds an SSH connection group's active ShellServices generation

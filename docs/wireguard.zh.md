@@ -63,4 +63,4 @@ Allowed IPs 控制该网关内部的流量，不向系统安装路由。目标�
 
 隔离的本机回环探针已在 `-race` 下验证真实 PSK 认证、IPv4/IPv6 TCP 数据、隧道 DNS、Allowed IPs 拒绝、关闭后重建及严格导入拒绝。对端使用内存 WireGuard，不使用系统 TUN 或系统路由配置。额外的无界面 desktop overlay 已验证 Vault 加密存储、终端/MCP/测试共享引用、冲突配置拒绝及最后引用释放后的清理。构建检查与原生验收分别记录在[平台支持](platform-support.zh.md)中；该探针尚不能证明原生 GUI 操作及 Windows/Linux 运行验收通过。
 
-实现入口：[wggateway](../internal/wggateway/)、[共享运行时](../internal/desktop/gateways.go)和[网关表单](../internal/desktop/gateway_ui.go)。依赖许可可在关于页及随包分发的[第三方声明](../THIRD_PARTY_NOTICES.md)中查看。
+实现入口：[wggateway](../internal/infra/wggateway/)、[共享运行时](../internal/desktop/gateways.go)和[网关表单](../internal/desktop/gateway_ui.go)。依赖许可可在关于页及随包分发的[第三方声明](../THIRD_PARTY_NOTICES.md)中查看。

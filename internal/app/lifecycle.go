@@ -6,14 +6,14 @@ import (
 	"path/filepath"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/localfs"
-	"github.com/zeroy1024/Burrow/internal/migration"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+	"github.com/zeroy1024/Burrow/internal/infra/localfs"
+	"github.com/zeroy1024/Burrow/internal/infra/migration"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
+	"github.com/zeroy1024/Burrow/internal/infra/vault"
 	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
-	"github.com/zeroy1024/Burrow/internal/store"
-	"github.com/zeroy1024/Burrow/internal/vault"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 // Phase returns the current global lifecycle phase atomically.

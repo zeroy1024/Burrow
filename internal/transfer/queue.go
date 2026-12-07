@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/fileclient"
-	sshsession "github.com/zeroy1024/Burrow/internal/session"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
+	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )

@@ -23,17 +23,17 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/app"
-	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
+	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
+	"github.com/zeroy1024/Burrow/internal/infra/vault"
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
-	"github.com/zeroy1024/Burrow/internal/profile"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
-	"github.com/zeroy1024/Burrow/internal/store"
 	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
-	"github.com/zeroy1024/Burrow/internal/vault"
 	"golang.org/x/crypto/ssh"
 )
 

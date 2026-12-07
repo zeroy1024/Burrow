@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	"github.com/zeroy1024/Burrow/internal/termtheme"
 )
 
 func terminalAppForTest(t *testing.T, path string) *app {

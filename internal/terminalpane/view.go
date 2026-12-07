@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/internal/theme"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
 )
 
 // View paints the VT over the entire pane. Header and footer reserve PTY

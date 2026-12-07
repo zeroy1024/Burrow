@@ -24,10 +24,10 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/shellcmd"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
-	"github.com/zeroy1024/Burrow/internal/store"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
+	"github.com/zeroy1024/Burrow/internal/infra/shellcmd"
+	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
 
 const MaxText = 1024 * 1024

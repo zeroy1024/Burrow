@@ -105,7 +105,7 @@ def prepare(repo, task_dir, native):
     mapping[str(original)] = str(replacement)
     # Diagnostic overlay logs only verbs/reply codes, never paths, credentials,
     # command arguments or data bodies. It does not change FTP behavior.
-    original = repo / "internal/fileclient/ftp.go"
+    original = repo / "internal/infra/fileclient/ftp.go"
     source = original.read_text().replace('"net/textproto"', '"net/textproto"\n "os"', 1)
     before = "return c.control.ReadResponse(expected)"
     if source.count(before) != 1:

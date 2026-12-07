@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/internal/workspace"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 )
 
 func TestSplitDividerClampingAndZeroAxisGuards(t *testing.T) {

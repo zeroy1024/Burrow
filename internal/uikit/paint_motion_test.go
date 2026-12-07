@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/internal/theme"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
 )
 
 func TestPaintMotionAnimatesWithoutRebuildingView(t *testing.T) {

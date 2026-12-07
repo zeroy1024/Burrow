@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/zeroy1024/Burrow/internal/migration"
-	"github.com/zeroy1024/Burrow/internal/store"
-	"github.com/zeroy1024/Burrow/internal/vault"
+	"github.com/zeroy1024/Burrow/internal/infra/migration"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
+	"github.com/zeroy1024/Burrow/internal/infra/vault"
 )
 
 func TestMigrationIntegrationStartupRollsBackUnopenableDatabase(t *testing.T) {

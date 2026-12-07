@@ -52,7 +52,7 @@ Caches and logs have separate locations. macOS uses system Cache/Logs directorie
 
 ## Consistency and recovery
 
-[internal/store](../internal/store/) centralizes `database/sql + modernc.org/sqlite` access without system SQLite or CGo. Foreign keys, WAL, `synchronous=FULL`, and a five-second busy timeout are enabled. Each Store keeps one database connection.
+[internal/infra/store](../internal/infra/store/) centralizes `database/sql + modernc.org/sqlite` access without system SQLite or CGo. Foreign keys, WAL, `synchronous=FULL`, and a five-second busy timeout are enabled. Each Store keeps one database connection.
 
 Groups, profiles, key metadata, and associated workspace changes commit in transactions. UI creates immutable snapshots and database writes run serially in the background. Save failures are reported, and catalog operations restore their in-memory snapshot. Settings/layout saves use a 300ms debounce and are explicitly flushed before closing/quitting.
 

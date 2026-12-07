@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 // SiteDeletionPending reports whether DeleteSite is currently draining or
