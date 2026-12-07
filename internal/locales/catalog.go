@@ -1,6 +1,15 @@
 package locales
 
-import "github.com/egoist/mygo/i18n"
+import (
+	"github.com/egoist/mygo/i18n"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+)
+
+func init() {
+	errcode.SetFormatter(func(code errcode.Code, args map[string]any) string {
+		return Catalog.Format(i18n.Locale(), string(code), args)
+	})
+}
 
 // T returns the localized message for key in the active app language.
 func T(key string) string { return Catalog.Format(i18n.Locale(), key, nil) }

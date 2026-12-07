@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/egoist/mygo/i18n"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 )
 
 type countingError struct {
@@ -158,5 +161,71 @@ func TestNamedIgnoresNonStringKeysWithoutPanicking(t *testing.T) {
 	}
 	if out := Named("agentSessionsSummary", 42, "bad"); out == "" {
 		t.Fatal("Named with only non-string key returned empty string")
+	}
+}
+
+func TestErrcodeFormatterIntegrationAndLocaleSwitch(t *testing.T) {
+	active := "zh-Hans"
+	i18n.SetLocaleFunc(func() string { return active })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+
+	cause := errors.New("boom")
+	staticErr := errcode.New("forwardTitle")
+	namedErr := errcode.Named("policyVia", "via", "sudo")
+	wrapErr := errcode.Wrap("wgSetup", cause)
+	fmtErr := errcode.Errorf("wgConfigLine", 7)
+	wrapfErr := errcode.Wrapf("messageUnableToReadWindowsInformation", "%s: %w", "wmi", cause)
+
+	errTxt := ErrorText(wrapErr)
+	domTxt := errcode.Concat("", errcode.Key("messageUnableToCleanUpTemporaryFilesAfterCancellation"), errcode.FromError(staticErr))
+	uiTxt := FromText(domTxt)
+
+	if got, want := staticErr.Error(), T("forwardTitle"); got != want {
+		t.Fatalf("zh staticErr = %q, want %q", got, want)
+	}
+	if got, want := namedErr.Error(), Named("policyVia", "via", "sudo"); got != want {
+		t.Fatalf("zh namedErr = %q, want %q", got, want)
+	}
+	if got, want := wrapErr.Error(), Errf("wgSetup", cause).Error(); got != want {
+		t.Fatalf("zh wrapErr = %q, want %q", got, want)
+	}
+	if got, want := fmtErr.Error(), Errf("wgConfigLine", 7).Error(); got != want {
+		t.Fatalf("zh fmtErr = %q, want %q", got, want)
+	}
+	if got, want := wrapfErr.Error(), T("messageUnableToReadWindowsInformation")+"wmi: boom"; got != want {
+		t.Fatalf("zh wrapfErr = %q, want %q", got, want)
+	}
+	if got, want := errTxt.String(), Errf("wgSetup", cause).Error(); got != want {
+		t.Fatalf("zh ErrorText(wrapErr) = %q, want %q", got, want)
+	}
+	if got, want := uiTxt.String(), T("messageUnableToCleanUpTemporaryFilesAfterCancellation")+T("forwardTitle"); got != want {
+		t.Fatalf("zh FromText(domTxt) = %q, want %q", got, want)
+	}
+
+	// Switch locale at runtime and verify all existing errors/texts re-render in English.
+	active = "en"
+	if got, want := staticErr.Error(), T("forwardTitle"); got != want {
+		t.Fatalf("en staticErr = %q, want %q", got, want)
+	}
+	if got, want := namedErr.Error(), Named("policyVia", "via", "sudo"); got != want {
+		t.Fatalf("en namedErr = %q, want %q", got, want)
+	}
+	if got, want := wrapErr.Error(), Errf("wgSetup", cause).Error(); got != want {
+		t.Fatalf("en wrapErr = %q, want %q", got, want)
+	}
+	if got, want := fmtErr.Error(), Errf("wgConfigLine", 7).Error(); got != want {
+		t.Fatalf("en fmtErr = %q, want %q", got, want)
+	}
+	if got, want := wrapfErr.Error(), T("messageUnableToReadWindowsInformation")+"wmi: boom"; got != want {
+		t.Fatalf("en wrapfErr = %q, want %q", got, want)
+	}
+	if got, want := errTxt.String(), Errf("wgSetup", cause).Error(); got != want {
+		t.Fatalf("en ErrorText(wrapErr) = %q, want %q", got, want)
+	}
+	if got, want := uiTxt.String(), T("messageUnableToCleanUpTemporaryFilesAfterCancellation")+T("forwardTitle"); got != want {
+		t.Fatalf("en FromText(domTxt) = %q, want %q", got, want)
+	}
+	if !FromText(errcode.Text{}).Empty() {
+		t.Fatal("FromText(empty).Empty() = false, want true")
 	}
 }

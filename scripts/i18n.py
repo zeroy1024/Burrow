@@ -12,8 +12,63 @@ GO_FUNCTION = re.compile(r"^func\s+(?:\([^\n]*?\)\s+)?(\w+)\s*\(", re.MULTILINE)
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 CJK_PUNCT = re.compile(r"[，。；：！？、“”‘’（）【】]")
 PRINTF = re.compile(r"%(?:\[\d+\])?[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:\[\d+\])?[a-zA-Z%]")
-LOCALE_CALL = re.compile(r'\blocales\.(T|Fn|Key|Err|Errf|Named)\(\s*"([^"]+)"')
+LOCALE_CALL = re.compile(r'\b(locales)\.(T|Fn|Key|Err|Errf|Named)\(\s*"([^"]+)"')
+ERRCODE_CALL = re.compile(r'\b(errcode)\.(New|Wrap|Wrapf|Errorf|Named|Key|NamedText|Code)\(\s*"([^"]+)"')
+ERRCODE_CONST = re.compile(r'\berrcode\.Code\s*=\s*"([^"]+)"')
 STRING_LIT = re.compile(r'"((?:\\.|[^"\\])*)"')
+
+
+def strip_comments(text):
+    """Blank out Go comments while preserving string literals and line numbers."""
+    def replace(match):
+        token = match.group()
+        if token.startswith(("//", "/*")):
+            return re.sub(r"[^\n]", " ", token)
+        return token
+
+    return GO_TOKENS.sub(replace, text)
+
+
+def scan_go_keys(text, relative, keys, placeholders):
+    """Return (used_keys, errors) from locales.* and errcode.* usages in Go source."""
+    stripped = strip_comments(text)
+    used_keys = set()
+    errors = []
+
+    for pattern in (LOCALE_CALL, ERRCODE_CALL):
+        for match in pattern.finditer(stripped):
+            pkg, fn, key = match.group(1), match.group(2), match.group(3)
+            line = stripped.count("\n", 0, match.start()) + 1
+            if key not in keys:
+                errors.append(f"{relative}:{line}: unknown locale key {key!r}")
+                continue
+            used_keys.add(key)
+            if pkg == "errcode" and fn == "Code":
+                continue
+            expected_ph = placeholders.get(key, set())
+            is_named = fn == "Named" or (pkg == "errcode" and fn == "NamedText")
+            if is_named:
+                if not expected_ph:
+                    errors.append(f"{relative}:{line}: {pkg}.{fn} used for key without placeholders {key!r}")
+                else:
+                    body = extract_balanced_call(stripped, match.end())
+                    lits = set(STRING_LIT.findall(body))
+                    missing = expected_ph - lits
+                    if missing:
+                        errors.append(f"{relative}:{line}: {pkg}.{fn}({key!r}) missing placeholder(s) {sorted(missing)}")
+            elif expected_ph:
+                hint = "locales.Named" if pkg == "locales" else "errcode.Named or errcode.NamedText"
+                errors.append(f"{relative}:{line}: {pkg}.{fn} used for parameterized key {key!r}; use {hint}")
+
+    for match in ERRCODE_CONST.finditer(stripped):
+        key = match.group(1)
+        line = stripped.count("\n", 0, match.start()) + 1
+        if key not in keys:
+            errors.append(f"{relative}:{line}: unknown locale key {key!r}")
+            continue
+        used_keys.add(key)
+
+    return used_keys, errors
 
 
 def extract_balanced_call(text, start):
@@ -103,25 +158,9 @@ def main():
             continue
         text = path.read_text(encoding="utf-8")
         relative = path.relative_to(ROOT).as_posix()
-        for match in LOCALE_CALL.finditer(text):
-            fn, key = match.group(1), match.group(2)
-            line = text.count("\n", 0, match.start()) + 1
-            if key not in keys:
-                errors.append(f"{relative}:{line}: unknown locale key {key!r}")
-                continue
-            used_keys.add(key)
-            expected_ph = placeholders.get(key, set())
-            if fn == "Named":
-                if not expected_ph:
-                    errors.append(f"{relative}:{line}: locales.Named used for key without placeholders {key!r}")
-                else:
-                    body = extract_balanced_call(text, match.end())
-                    lits = set(STRING_LIT.findall(body))
-                    missing = expected_ph - lits
-                    if missing:
-                        errors.append(f"{relative}:{line}: locales.Named({key!r}) missing placeholder(s) {sorted(missing)}")
-            elif expected_ph:
-                errors.append(f"{relative}:{line}: locales.{fn} used for parameterized key {key!r}; use locales.Named")
+        file_used, file_errors = scan_go_keys(text, relative, keys, placeholders)
+        used_keys.update(file_used)
+        errors.extend(file_errors)
         if path.name.endswith("_test.go"):
             continue
         functions = list(GO_FUNCTION.finditer(text))

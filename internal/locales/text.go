@@ -3,6 +3,8 @@ package locales
 import (
 	"fmt"
 	"strings"
+
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 )
 
 // Text retains a message's arguments until it is displayed. The zero value
@@ -33,6 +35,12 @@ func ErrorText(err error) Text {
 		return Text{}
 	}
 	return Deferred(err.Error)
+}
+
+// FromText bridges a pure-domain errcode.Text into a deferred locales.Text so
+// UI boundaries re-render it dynamically when the active locale changes.
+func FromText(text errcode.Text) Text {
+	return Deferred(text.String)
 }
 
 func Format(format func() string, args ...any) Text {
