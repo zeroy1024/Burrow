@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
@@ -49,7 +50,8 @@ func (w *conflictWaiter) deliver(res conflictResult) {
 // external callbacks (OpenClient, ResolveConflict, OnPersist, OnDirty, etc.)
 // are invoked outside the mutex.
 type Service struct {
-	opts Options
+	opts     Options
+	mcpHooks atomic.Pointer[MCPHooks]
 
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
@@ -100,6 +102,19 @@ func New(opts Options) *Service {
 		activeConflicts:  make(map[int]*conflictWaiter),
 		notifyCh:         make(chan struct{}),
 	}
+	initialHooks := MCPHooks{
+		OnMCPProgress:      opts.OnMCPProgress,
+		OnMCPFinish:        opts.OnMCPFinish,
+		OnMCPStateChange:   opts.OnMCPStateChange,
+		MCPAccepting:       opts.MCPAccepting,
+		MCPPreflight:       opts.MCPPreflight,
+		MCPWrapSource:      opts.MCPWrapSource,
+		MCPCheck:           opts.MCPCheck,
+		MCPFinish:          opts.MCPFinish,
+		EnrichMCPContext:   opts.EnrichMCPContext,
+		ClassifyMCPOutcome: opts.ClassifyMCPOutcome,
+	}
+	s.mcpHooks.Store(&initialHooks)
 	if opts.OnPersist != nil {
 		s.persistStopped = make(chan struct{})
 		s.persistCond = sync.NewCond(&s.persistMu)
@@ -174,6 +189,34 @@ func (s *Service) SetStoreErr(err error) {
 	s.bumpLocked()
 	s.mu.Unlock()
 	s.notifyDirty()
+}
+
+// MCPHooks returns the currently registered MCP callback set.
+func (s *Service) MCPHooks() MCPHooks {
+	return s.currentMCPHooks()
+}
+
+// SetMCPHooks atomically replaces the MCP policy, audit, progress, and
+// lifecycle callbacks and refreshes idle/restored MCP tasks so crash-recovered
+// tasks always enforce the active hooks.
+func (s *Service) SetMCPHooks(hooks MCPHooks) {
+	cp := hooks
+	s.mcpHooks.Store(&cp)
+
+	s.mu.Lock()
+	for _, task := range s.queue.Tasks {
+		if task.MCP != nil && task.Run == nil {
+			s.attachMCPHooksLocked(task)
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *Service) currentMCPHooks() MCPHooks {
+	if p := s.mcpHooks.Load(); p != nil {
+		return *p
+	}
+	return MCPHooks{}
 }
 
 // Snapshot returns a deep-copied, immutable snapshot of the queue state with a
@@ -373,7 +416,8 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 	}
 
 	// Check MCPAccepting outside the mutex to respect the callback boundary.
-	if owner == OwnerMCP && s.opts.MCPAccepting != nil && !s.opts.MCPAccepting() {
+	hooks := s.currentMCPHooks()
+	if owner == OwnerMCP && hooks.MCPAccepting != nil && !hooks.MCPAccepting() {
 		return TaskSnapshot{}, errcode.New("messageTheTransferQueueIsUnavailableOrAtCapacity")
 	}
 
@@ -683,7 +727,8 @@ func (s *Service) resumeByID(id int, retryOnly bool) error {
 	isMCP := task.MCP != nil
 	s.mu.Unlock()
 
-	if isMCP && s.opts.MCPAccepting != nil && !s.opts.MCPAccepting() {
+	hooks := s.currentMCPHooks()
+	if isMCP && hooks.MCPAccepting != nil && !hooks.MCPAccepting() {
 		return errcode.New("messageTheMcpServiceIsOffThisTaskCannotBeResumed")
 	}
 
@@ -1277,6 +1322,7 @@ func (s *Service) OnForeground() {
 	pausedIDs := s.backgroundPaused
 	s.backgroundPaused = make(map[int]bool)
 
+	hooks := s.currentMCPHooks()
 	var mcpCheckIDs []int
 	var callbacks []mcpNotification
 	resumedAny := false
@@ -1288,7 +1334,7 @@ func (s *Service) OnForeground() {
 		if s.isDrainingProfileLocked(task.Session) {
 			continue
 		}
-		if task.MCP != nil && s.opts.MCPAccepting != nil {
+		if task.MCP != nil && hooks.MCPAccepting != nil {
 			mcpCheckIDs = append(mcpCheckIDs, id)
 			continue
 		}
@@ -1308,7 +1354,7 @@ func (s *Service) OnForeground() {
 	}
 	s.mu.Unlock()
 
-	if len(mcpCheckIDs) > 0 && s.opts.MCPAccepting() {
+	if len(mcpCheckIDs) > 0 && hooks.MCPAccepting() {
 		s.mu.Lock()
 		if !s.background && !s.closed && !s.queue.Quitting {
 			mcpResumed := false
@@ -1370,8 +1416,9 @@ func (s *Service) scheduleLocked() []mcpNotification {
 func (s *Service) startTaskLocked(task *coretransfer.Task[SessionSpec], cleanup bool) (mcpNotification, bool) {
 	baseCtx := s.rootCtx
 	preSnap := snapshotTask(task)
-	if task.MCP != nil && s.opts.EnrichMCPContext != nil {
-		baseCtx = s.opts.EnrichMCPContext(baseCtx, preSnap)
+	hooks := s.currentMCPHooks()
+	if task.MCP != nil && hooks.EnrichMCPContext != nil {
+		baseCtx = hooks.EnrichMCPContext(baseCtx, preSnap)
 	}
 	run := task.Begin(baseCtx, cleanup)
 	job := task.Job
@@ -1432,20 +1479,21 @@ func (s *Service) runWorker(
 ) {
 	defer s.workers.Done()
 
+	hooks := s.currentMCPHooks()
 	var err error
 	if isMCP && !cleanup {
-		if s.opts.MCPPreflight != nil {
-			err = s.opts.MCPPreflight(run.Context, startSnap)
+		if hooks.MCPPreflight != nil {
+			err = hooks.MCPPreflight(run.Context, startSnap)
 		}
-		if err == nil && s.opts.MCPAccepting != nil && !s.opts.MCPAccepting() {
+		if err == nil && hooks.MCPAccepting != nil && !hooks.MCPAccepting() {
 			err = errcode.New("messageMcpServiceStopped")
 		}
 	}
 
 	var wrapSource func(fileclient.Client) fileclient.Client
-	if isMCP && !cleanup && s.opts.MCPWrapSource != nil {
+	if isMCP && !cleanup && hooks.MCPWrapSource != nil {
 		wrapSource = func(c fileclient.Client) fileclient.Client {
-			return s.opts.MCPWrapSource(startSnap, c)
+			return hooks.MCPWrapSource(startSnap, c)
 		}
 	}
 
@@ -1548,14 +1596,15 @@ func (s *Service) finishTask(task *coretransfer.Task[SessionSpec], run *coretran
 	}
 
 	if task.MCP != nil {
+		hooks := s.currentMCPHooks()
 		if task.State == coretransfer.Queued || task.State == coretransfer.Running {
 			task.MCP.Outcome = ""
-		} else if s.opts.ClassifyMCPOutcome != nil && task.Run == nil && finishErr != nil {
+		} else if hooks.ClassifyMCPOutcome != nil && task.Run == nil && finishErr != nil {
 			doneBytes := int64(0)
 			if task.Job != nil {
 				doneBytes = task.Job.DoneBytes
 			}
-			if outcome := s.opts.ClassifyMCPOutcome(snapshotTask(task), doneBytes, finishErr); outcome != "" {
+			if outcome := hooks.ClassifyMCPOutcome(snapshotTask(task), doneBytes, finishErr); outcome != "" {
 				task.MCP.Outcome = outcome
 			}
 		}
@@ -1787,23 +1836,34 @@ func (s *Service) attachMCPHooksLocked(task *coretransfer.Task[SessionSpec]) {
 		return
 	}
 	task.Job.MCPFailConflict = task.MCP.Conflict == "error"
-	if s.opts.MCPCheck != nil {
-		checkFn := s.opts.MCPCheck
+	hooks := s.currentMCPHooks()
+	if hooks.MCPCheck != nil {
 		task.Job.MCPCheck = func(ctx context.Context, source, target fileclient.Client, node *coretransfer.Node, destination string) error {
+			checkFn := s.currentMCPHooks().MCPCheck
+			if checkFn == nil {
+				return nil
+			}
 			s.mu.Lock()
 			snap := snapshotTask(task)
 			s.mu.Unlock()
 			return checkFn(ctx, snap, source, target, node, destination)
 		}
+	} else {
+		task.Job.MCPCheck = nil
 	}
-	if s.opts.MCPFinish != nil {
-		finishFn := s.opts.MCPFinish
+	if hooks.MCPFinish != nil {
 		task.Job.MCPFinish = func(ctx context.Context, node *coretransfer.Node, err error) error {
+			finishFn := s.currentMCPHooks().MCPFinish
+			if finishFn == nil {
+				return nil
+			}
 			s.mu.Lock()
 			snap := snapshotTask(task)
 			s.mu.Unlock()
 			return finishFn(ctx, snap, node, err)
 		}
+	} else {
+		task.Job.MCPFinish = nil
 	}
 }
 
@@ -1952,12 +2012,13 @@ func (s *Service) notifyDirty() {
 }
 
 func (s *Service) emitMCPNotifications(notifications []mcpNotification) {
+	hooks := s.currentMCPHooks()
 	for _, n := range notifications {
-		if n.finish && s.opts.OnMCPFinish != nil {
-			s.opts.OnMCPFinish(n.task, n.err)
+		if n.finish && hooks.OnMCPFinish != nil {
+			hooks.OnMCPFinish(n.task, n.err)
 		}
-		if s.opts.OnMCPStateChange != nil {
-			s.opts.OnMCPStateChange(n.task, n.err)
+		if hooks.OnMCPStateChange != nil {
+			hooks.OnMCPStateChange(n.task, n.err)
 		}
 	}
 }

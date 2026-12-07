@@ -445,7 +445,8 @@ func (s *Service) journalManifest(taskID int, run *coretransfer.Run, job *coretr
 	slices.Sort(m.Temporary)
 	run.Manifest.Store(m)
 
-	if s.opts.SaveManifest == nil && (run.MCP == nil || s.opts.OnMCPProgress == nil) {
+	onMCPProgress := s.currentMCPHooks().OnMCPProgress
+	if s.opts.SaveManifest == nil && (run.MCP == nil || onMCPProgress == nil) {
 		return nil
 	}
 	ctx, cancel := s.checkpointCallContext()
@@ -481,7 +482,8 @@ func (s *Service) journalManifest(taskID int, run *coretransfer.Run, job *coretr
 }
 
 func (s *Service) journalNode(taskID int, run *coretransfer.Run, job *coretransfer.Job, node *coretransfer.Node) error {
-	if s.opts.SaveCheckpoint == nil && (run.MCP == nil || s.opts.OnMCPProgress == nil) {
+	onMCPProgress := s.currentMCPHooks().OnMCPProgress
+	if s.opts.SaveCheckpoint == nil && (run.MCP == nil || onMCPProgress == nil) {
 		return nil
 	}
 	ctx, cancel := s.checkpointCallContext()
@@ -517,8 +519,8 @@ func (s *Service) journalNode(taskID int, run *coretransfer.Run, job *coretransf
 }
 
 func (s *Service) journalMCPProgress(ctx context.Context, taskID int, run *coretransfer.Run) error {
-	if run.MCP != nil && s.opts.OnMCPProgress != nil {
-		return s.opts.OnMCPProgress(ctx, taskID, max(run.Bytes.Load(), 0), max(run.Total.Load(), 0))
+	if onMCPProgress := s.currentMCPHooks().OnMCPProgress; run.MCP != nil && onMCPProgress != nil {
+		return onMCPProgress(ctx, taskID, max(run.Bytes.Load(), 0), max(run.Total.Load(), 0))
 	}
 	return nil
 }

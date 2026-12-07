@@ -190,7 +190,7 @@ func (s *Service) resolveOrCreateGroupLocked(scope Scope, spec EndpointSpec, pla
 		cancel:       gcancel,
 		activeShells: make(map[*sshsession.Shell]struct{}),
 	}
-	if g.scope == ScopeMCP && s.onPromptState != nil {
+	if g.scope == ScopeMCP {
 		g.plan.promptObserver = func(waiting bool, detail errcode.Text) {
 			s.mu.Lock()
 			var waitingCtxs []context.Context
@@ -199,7 +199,7 @@ func (s *Service) resolveOrCreateGroupLocked(scope Scope, spec EndpointSpec, pla
 			}
 			s.mu.Unlock()
 			for _, wctx := range waitingCtxs {
-				s.onPromptState(wctx, waiting, detail)
+				s.notifyPromptState(wctx, waiting, detail)
 			}
 		}
 	}

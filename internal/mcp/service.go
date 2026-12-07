@@ -1,0 +1,376 @@
+// Package mcp provides Burrow's headless L4 MCP protocol entrypoint, control
+// surface, Ch3 command approval queue, and bounded live AI activity stream.
+//
+// It composes *app.App, service/catalog, service/conn (strictly under
+// conn.ScopeMCP), service/transfer, store.Store, and internal/mcpserver without
+// any UI framework or localization runtime dependencies.
+package mcp
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/mcpserver"
+	"github.com/zeroy1024/Burrow/internal/service/conn"
+	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
+	"github.com/zeroy1024/Burrow/internal/store"
+)
+
+var (
+	// ErrAppUnavailable reports that the application is locked, migrating,
+	// booting, or quitting and cannot serve MCP requests.
+	ErrAppUnavailable = errcode.New("messageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain")
+
+	// ErrControllerClosed reports operations invoked after Controller.Close.
+	ErrControllerClosed = errors.New("MCP controller is closed")
+)
+
+// Options configures a headless MCP Controller.
+type Options struct {
+	// RequireCommandApproval configures the built-in ApprovalQueue to fail
+	// closed (FallbackDeny) when no interactive approver UI is attached.
+	// When false and ApprovalFallback is nil, commands proceed while headless
+	// and automatically enter interactive approval once
+	// Approvals().SetInteractiveApproverAttached(true) is called.
+	RequireCommandApproval bool
+
+	// ApprovalFallback explicitly overrides the fallback policy used when no
+	// interactive approver UI is attached.
+	ApprovalFallback *FallbackPolicy
+
+	// ApprovalTimeout optionally bounds how long a pending command approval
+	// waits before timing out with context.DeadlineExceeded. Zero waits until
+	// explicitly approved/denied, caller ctx expires, or CancelAll is called.
+	ApprovalTimeout time.Duration
+
+	// InteractiveApproverAttached marks an interactive approver UI as attached
+	// immediately on construction.
+	InteractiveApproverAttached bool
+
+	// CommandApprover optionally overrides the built-in ApprovalQueue as
+	// mcpserver.Service.CommandApprover.
+	CommandApprover func(ctx context.Context, req mcpserver.CommandApprovalRequest) error
+
+	// ActivityMinOutputInterval overrides the default 33ms output burst
+	// coalescing interval. Zero selects DefaultActivityOutputInterval; a
+	// negative value disables burst throttling.
+	ActivityMinOutputInterval time.Duration
+
+	// OnStorageFault optionally observes asynchronous MCP audit or transfer
+	// state persistence errors. Always invoked outside internal locks.
+	OnStorageFault func(error)
+}
+
+// Controller is the headless L4 coordinator for Burrow's MCP subsystem.
+// It owns the mcpserver.Service, headless mcpserver.Backend, Ch3 ApprovalQueue,
+// and bounded ActivityStore, wiring lifecycle shutdown, memory trimming,
+// transfer queue hooks, and ScopeMCP prompt observation onto *app.App.
+type Controller struct {
+	app            *app.App
+	service        *mcpserver.Service
+	backend        *Backend
+	approvals      *ApprovalQueue
+	activity       *ActivityStore
+	onStorageFault func(error)
+	unregisterTrim func()
+
+	mu          sync.RWMutex
+	rev         uint64
+	connections []mcpserver.Connection
+
+	closed    atomic.Bool
+	asyncWG   sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// New constructs a headless MCP Controller bound to an already-booted *app.App.
+// It wires app.SetStopMCP, app.RegisterTrimHook, app.Transfer().SetMCPHooks,
+// and app.Conn().SetPromptStateHook cleanly without any UI dependencies.
+func New(a *app.App, opts Options) (*Controller, error) {
+	if a == nil {
+		return nil, errors.New("app is required")
+	}
+	db := a.Store()
+	if db == nil {
+		return nil, app.ErrNotBooted
+	}
+
+	c := &Controller{
+		app:            a,
+		onStorageFault: opts.OnStorageFault,
+	}
+
+	fallback := FallbackAllow
+	if opts.RequireCommandApproval {
+		fallback = FallbackDeny
+	}
+	if opts.ApprovalFallback != nil {
+		fallback = *opts.ApprovalFallback
+	}
+	c.approvals = NewApprovalQueue(ApprovalOptions{
+		Timeout:             opts.ApprovalTimeout,
+		Fallback:            fallback,
+		InteractiveAttached: opts.InteractiveApproverAttached,
+		OnDirty:             c.markDirty,
+	})
+
+	limits := ActivityLimitsFromProfile(a.Profile())
+	if opts.ActivityMinOutputInterval < 0 {
+		limits.MinOutputInterval = 0
+	} else if opts.ActivityMinOutputInterval > 0 {
+		limits.MinOutputInterval = opts.ActivityMinOutputInterval
+	}
+	c.activity = NewActivityStore(limits, c.markDirty)
+
+	c.backend = &Backend{
+		app:  a,
+		ctrl: c,
+	}
+
+	version := a.Capabilities().AppVersion
+	if version == "" {
+		version = "dev"
+	}
+	svc, err := mcpserver.New(a.Context(), db, c.backend, version, c.markDirty)
+	if err != nil {
+		c.activity.Close()
+		c.approvals.Close()
+		return nil, err
+	}
+	c.service = svc
+	c.backend.service = svc
+	svc.Observe = c.activity.Push
+	if opts.CommandApprover != nil {
+		svc.CommandApprover = opts.CommandApprover
+	} else {
+		svc.CommandApprover = c.approvals.Request
+	}
+
+	initialized := false
+	defer func() {
+		if !initialized {
+			_ = svc.Close()
+			c.activity.Close()
+			c.approvals.Close()
+		}
+	}()
+
+	if a.BusinessReady() {
+		if _, err := c.backend.Connections(a.Context()); err != nil {
+			return nil, err
+		}
+	}
+
+	a.SetStopMCP(c.Stop)
+	c.unregisterTrim = a.RegisterTrimHook(c.activity.TrimMemory)
+	a.Transfer().SetMCPHooks(c.transferHooks())
+	a.Conn().SetPromptStateHook(c.handlePromptState)
+
+	initialized = true
+	return c, nil
+}
+
+// App returns the bound *app.App coordinator.
+func (c *Controller) App() *app.App { return c.app }
+
+// Service returns the underlying *mcpserver.Service protocol handler.
+func (c *Controller) Service() *mcpserver.Service { return c.service }
+
+// Backend returns the headless mcpserver.Backend implementation.
+func (c *Controller) Backend() *Backend { return c.backend }
+
+// Approvals returns the Ch3 command approval queue.
+func (c *Controller) Approvals() *ApprovalQueue { return c.approvals }
+
+// Activity returns the bounded live AI session activity store.
+func (c *Controller) Activity() *ActivityStore { return c.activity }
+
+func (c *Controller) markDirty() {
+	c.mu.Lock()
+	c.rev++
+	c.mu.Unlock()
+	if c.app != nil {
+		c.app.NotifyDirty(app.TopicMCP)
+	}
+}
+
+func (c *Controller) setCachedConnections(conns []mcpserver.Connection) {
+	sanitized := make([]mcpserver.Connection, len(conns))
+	for i, item := range conns {
+		sanitized[i] = sanitizeConnection(item)
+	}
+	c.mu.Lock()
+	c.connections = sanitized
+	c.mu.Unlock()
+}
+
+func (c *Controller) cachedConnections() []mcpserver.Connection {
+	c.mu.RLock()
+	out := make([]mcpserver.Connection, len(c.connections))
+	for i, item := range c.connections {
+		out[i] = sanitizeConnection(item)
+	}
+	c.mu.RUnlock()
+	return out
+}
+
+func (c *Controller) transferHooks() svctransfer.MCPHooks {
+	return svctransfer.MCPHooks{
+		OnMCPProgress:      c.recordTransferProgress,
+		OnMCPStateChange:   c.handleTransferStateChange,
+		MCPAccepting:       c.accepting,
+		MCPPreflight:       c.backend.preflightTransfer,
+		MCPWrapSource:      c.backend.sourceClient,
+		MCPCheck:           c.backend.checkTransferNode,
+		MCPFinish:          c.backend.finishTransferNode,
+		EnrichMCPContext:   enrichTransferContext,
+		ClassifyMCPOutcome: classifyTransferOutcome,
+	}
+}
+
+func (c *Controller) accepting() bool {
+	if c.closed.Load() || c.app == nil || c.service == nil {
+		return false
+	}
+	return c.app.BusinessReady() && c.service.Accepting()
+}
+
+func (c *Controller) recordTransferProgress(ctx context.Context, taskID int, transferred, total int64) error {
+	db := c.app.Store()
+	if db == nil {
+		return nil
+	}
+	return db.MCPProgress(ctx, taskID, max(transferred, 0), max(total, 0))
+}
+
+func (c *Controller) handlePromptState(ctx context.Context, waiting bool, detail errcode.Text) {
+	if c.closed.Load() || c.app == nil || c.service == nil {
+		return
+	}
+	id, taskID := mcpserver.OperationID(ctx)
+	if id == "" {
+		return
+	}
+	detailStr := detail.String()
+	done := c.app.PersistWriter().SubmitAsync(c.app.Context(), func(wctx context.Context) error {
+		db := c.app.Store()
+		if db == nil {
+			return nil
+		}
+		op, err := db.MCPOperation(wctx, id)
+		if err != nil {
+			return err
+		}
+		if !op.FinishedAt.IsZero() || (op.Status != "running" && op.Status != "queued" && op.Status != "waiting_user") {
+			return nil
+		}
+		op.Status = "running"
+		if waiting {
+			op.Status = "waiting_user"
+		}
+		now := time.Now().UTC()
+		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: detailStr, At: now})
+		if taskID > 0 {
+			task, err := db.MCPTask(wctx, taskID)
+			if err != nil {
+				return err
+			}
+			if task.State != "running" && task.State != "queued" && task.State != "waiting_user" {
+				return nil
+			}
+			task.State, task.UpdatedAt = op.Status, now
+			if err := db.MCPSaveTask(wctx, task); err != nil {
+				return err
+			}
+		}
+		return db.MCPFinish(wctx, op)
+	})
+	c.asyncWG.Add(1)
+	go func() {
+		defer c.asyncWG.Done()
+		c.observeAsyncPersist(done)
+	}()
+}
+
+func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, result error) {
+	if c.closed.Load() || c.app == nil || c.service == nil || task.Owner != svctransfer.OwnerMCP {
+		return
+	}
+	snapshot := mcpTaskSnapshot(task, result)
+	cleanupOnly := task.MCPCleanupOnly
+	if !cleanupOnly {
+		c.activity.RecordTransferState(snapshot.OperationID, snapshot.State, snapshot.Error)
+	}
+	done := c.app.PersistWriter().SubmitAsync(context.WithoutCancel(c.app.Context()), func(wctx context.Context) error {
+		db := c.app.Store()
+		if db == nil {
+			return nil
+		}
+		saveCtx, cancel := context.WithTimeout(wctx, 10*time.Second)
+		defer cancel()
+		if cleanupOnly {
+			return db.MCPSaveTaskEvent(saveCtx, snapshot)
+		}
+		if err := db.MCPSaveTask(saveCtx, snapshot); err != nil {
+			return err
+		}
+		op, err := db.MCPOperation(saveCtx, snapshot.OperationID)
+		if err != nil {
+			return err
+		}
+		op.Status, op.Error = snapshot.State, snapshot.Error
+		if snapshot.State == "queued" || snapshot.State == "running" || snapshot.State == "paused" {
+			op.FinishedAt, op.ErrorCode = time.Time{}, ""
+		}
+		if result != nil {
+			var failure *mcpserver.Failure
+			if errors.As(result, &failure) {
+				op.ErrorCode = failure.Code
+				for _, hit := range failure.Hits {
+					if !slices.Contains(op.Hits, hit) {
+						op.Hits = append(op.Hits, hit)
+					}
+				}
+			}
+		}
+		if snapshot.State == "completed" || snapshot.State == "failed" || snapshot.State == "cancelled" ||
+			snapshot.State == "intercepted" || snapshot.State == "partial_intercepted" {
+			op.FinishedAt = time.Now().UTC()
+		}
+		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: op.Error, At: time.Now().UTC()})
+		return db.MCPFinish(saveCtx, op)
+	})
+	c.asyncWG.Add(1)
+	go func() {
+		defer c.asyncWG.Done()
+		c.observeAsyncPersist(done)
+	}()
+}
+
+func (c *Controller) observeAsyncPersist(done <-chan error) {
+	err := <-done
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, app.ErrPersistWriterClosed) && c.app.Phase() != app.PhaseQuitting {
+		if c.service != nil {
+			_ = c.service.FailStorage(err)
+		}
+		if c.onStorageFault != nil {
+			c.onStorageFault(err)
+		}
+	}
+	if !c.closed.Load() {
+		c.markDirty()
+	}
+}
+
+func (c *Controller) closeMCPTransports() {
+	if c.app != nil && c.app.Conn() != nil {
+		c.app.Conn().CloseScope(conn.ScopeMCP)
+	}
+}

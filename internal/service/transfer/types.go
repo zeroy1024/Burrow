@@ -349,6 +349,21 @@ type Options struct {
 	ClassifyMCPOutcome func(task TaskSnapshot, doneBytes int64, err error) string
 }
 
+// MCPHooks groups the MCP policy, audit, progress, and lifecycle callbacks that
+// may be attached dynamically via Service.SetMCPHooks after construction.
+type MCPHooks struct {
+	OnMCPProgress      func(ctx context.Context, taskID int, transferred, total int64) error
+	OnMCPFinish        func(task TaskSnapshot, err error)
+	OnMCPStateChange   func(task TaskSnapshot, err error)
+	MCPAccepting       func() bool
+	MCPPreflight       func(ctx context.Context, task TaskSnapshot) error
+	MCPWrapSource      func(task TaskSnapshot, client fileclient.Client) fileclient.Client
+	MCPCheck           func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *coretransfer.Node, destination string) error
+	MCPFinish          func(ctx context.Context, task TaskSnapshot, node *coretransfer.Node, err error) error
+	EnrichMCPContext   func(ctx context.Context, task TaskSnapshot) context.Context
+	ClassifyMCPOutcome func(task TaskSnapshot, doneBytes int64, err error) string
+}
+
 func cloneSessionSpec(spec SessionSpec) SessionSpec {
 	spec.Endpoint = cloneEndpoint(spec.Endpoint)
 	if len(spec.ConnectionSteps) > 0 {

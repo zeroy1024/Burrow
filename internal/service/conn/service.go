@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
@@ -192,7 +193,7 @@ type Service struct {
 	hostKeys      sshclient.HostKeyStore
 	prompter      Prompter
 	onDirty       func()
-	onPromptState func(ctx context.Context, waiting bool, detail errcode.Text)
+	onPromptState atomic.Pointer[func(ctx context.Context, waiting bool, detail errcode.Text)]
 	onHostFacts   func(key string, facts hostinfo.Facts)
 
 	setupTimeout  time.Duration
@@ -273,7 +274,6 @@ func New(opts Options) *Service {
 		hostKeys:         opts.HostKeys,
 		prompter:         opts.Prompter,
 		onDirty:          opts.OnDirty,
-		onPromptState:    opts.OnPromptState,
 		onHostFacts:      opts.OnHostFacts,
 		setupTimeout:     setupTimeout,
 		latencyGap:       latencyGap,
@@ -291,7 +291,27 @@ func New(opts Options) *Service {
 		ftpSecrets:       make(map[ftpSecretKey]string),
 	}
 	s.gatewayPool = newGatewayPool(ctx, s.markDirty)
+	if opts.OnPromptState != nil {
+		s.SetPromptStateHook(opts.OnPromptState)
+	}
 	return s
+}
+
+// SetPromptStateHook installs or replaces the callback observing interactive
+// prompt wait transitions (such as MCP waiting_user audit timeline updates).
+func (s *Service) SetPromptStateHook(fn func(ctx context.Context, waiting bool, detail errcode.Text)) {
+	if fn == nil {
+		s.onPromptState.Store(nil)
+		return
+	}
+	f := fn
+	s.onPromptState.Store(&f)
+}
+
+func (s *Service) notifyPromptState(ctx context.Context, waiting bool, detail errcode.Text) {
+	if p := s.onPromptState.Load(); p != nil && *p != nil {
+		(*p)(ctx, waiting, detail)
+	}
 }
 
 func (s *Service) checkOpen() error {
@@ -938,16 +958,12 @@ func (s *Service) beginPromptObserve(ctx context.Context, detail errcode.Text) f
 	if obs != nil {
 		obs(true, detail)
 	}
-	if s.onPromptState != nil {
-		s.onPromptState(ctx, true, detail)
-	}
+	s.notifyPromptState(ctx, true, detail)
 	return sync.OnceFunc(func() {
 		if obs != nil {
 			obs(false, detail)
 		}
-		if s.onPromptState != nil {
-			s.onPromptState(ctx, false, detail)
-		}
+		s.notifyPromptState(ctx, false, detail)
 	})
 }
 
