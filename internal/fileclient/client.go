@@ -27,6 +27,9 @@ var ErrPendingStageFile = errors.New("verified empty pending SFTP staging file")
 
 var ErrNotDirectory = errors.New("not a directory")
 
+// ErrResumeUnsupported indicates the remote server rejected resuming at a non-zero offset.
+var ErrResumeUnsupported = errors.New("server does not support transfer resume")
+
 type Entry struct {
 	Name        string
 	Size        int64
@@ -207,36 +210,12 @@ func (c filenameCodec) decode(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("decode %s filename: %w", c.name, err)
 	}
-	// x/text decoders silently replace malformed input. Validate those spans
-	// without rejecting a genuine U+FFFD representable in GB18030.
-	if strings.ContainsRune(decoded, utf8.RuneError) && !c.validReplacementSpans(name) {
-		return "", fmt.Errorf("filename contains invalid %s bytes", c.name)
+	// Enforce round-trip bijectivity: x/text decoders silently emit U+FFFD on
+	// invalid bytes and map multiple legacy byte sequences to the same rune,
+	// which would cause subsequent operations to target the wrong remote file.
+	encoded, err := c.encoding.NewEncoder().String(decoded)
+	if err != nil || encoded != name {
+		return "", fmt.Errorf("filename is not a canonical %s name", c.name)
 	}
 	return decoded, nil
-}
-
-func (c filenameCodec) validReplacementSpans(name string) bool {
-	for name != "" {
-		consumed := 0
-		for width := 1; width <= min(4, len(name)); width++ {
-			source := name[:width]
-			decoded, err := c.encoding.NewDecoder().String(source)
-			if err != nil {
-				continue
-			}
-			if strings.ContainsRune(decoded, utf8.RuneError) {
-				roundTrip, err := c.encoding.NewEncoder().String(decoded)
-				if err != nil || roundTrip != source {
-					continue
-				}
-			}
-			consumed = width
-			break
-		}
-		if consumed == 0 {
-			return false
-		}
-		name = name[consumed:]
-	}
-	return true
 }

@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"errors"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -170,6 +171,19 @@ func (q *Queue[S]) Finish(task *Task[S], run *Run, cleanup bool, err error) bool
 		}
 	} else {
 		task.Transferred, task.Total = run.Bytes.Load(), run.Total.Load()
+		if err == nil && (task.Job == nil || len(task.Job.Temporary) == 0) {
+			// The destination is already committed; report completion instead of
+			// dropping the task if a cancellation raced after the worker finished.
+			task.RemoveRequested = false
+			task.State, task.Completed = Done, time.Now()
+			if task.Job != nil && task.Job.Root != nil {
+				if destination := task.Job.Root.Destination; destination != "" {
+					task.Entry.Name = Base(!task.SourceRemote, destination)
+					task.TargetPath = Dir(!task.SourceRemote, destination)
+				}
+			}
+			return true
+		}
 		if task.RemoveRequested || errors.Is(err, ErrConflictCanceled) {
 			task.RemoveRequested = true
 			if len(task.Job.Temporary) == 0 {
@@ -181,15 +195,6 @@ func (q *Queue[S]) Finish(task *Task[S], run *Run, cleanup bool, err error) bool
 				task.CleanupPending = true
 				task.State = Failed
 			}
-		} else if err == nil {
-			task.State, task.Completed = Done, time.Now()
-			if task.Job != nil && task.Job.Root != nil {
-				if destination := task.Job.Root.Destination; destination != "" {
-					task.Entry.Name = Base(!task.SourceRemote, destination)
-					task.TargetPath = Dir(!task.SourceRemote, destination)
-				}
-			}
-			return true
 		} else if task.State == Paused || task.State == Queued {
 			// A pause may already have been followed by resume. The old worker
 			// still has to finish before the new attempt can own its manifest.
@@ -271,6 +276,7 @@ type Run struct {
 	AwaitingClient bool
 
 	localCompleted map[string][]string
+	targetRemote   bool
 }
 
 func (run *Run) journalNode(node *Node) error {
@@ -396,6 +402,10 @@ func (l *Locks) acquire(ctx context.Context, key, name string, directory bool, o
 
 func localPathKey(name string) string {
 	return norm.NFC.String(cases.Fold().String(norm.NFC.String(filepath.ToSlash(resolveLocalLockPath(name)))))
+}
+
+func remotePathKey(name string) string {
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(path.Clean(name))))
 }
 
 // resolveLocalLockPath resolves existing ancestor symlinks without following a

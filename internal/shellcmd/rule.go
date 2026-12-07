@@ -56,15 +56,23 @@ func ParseRule(pattern string, ignoreCase bool) (Rule, error) {
 		return Rule{}, locales.Err("messageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable")
 	}
 	var tokens []string
+	cfg := &expand.Config{}
 	for _, w := range call.Args {
 		if dynamic(w) {
 			return Rule{}, locales.Err("messageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions")
 		}
-		fields, err := expand.Fields(nil, w)
-		if err != nil {
-			return Rule{}, locales.Errf("messageUnableToParseCommandRule", err)
+		for field, err := range expand.FieldsSeq(cfg, w) {
+			if err != nil {
+				return Rule{}, locales.Errf("messageUnableToParseCommandRule", err)
+			}
+			tokens = append(tokens, field)
+			if len(tokens) > 256 {
+				return Rule{}, locales.Err("messageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable")
+			}
 		}
-		tokens = append(tokens, fields...)
+	}
+	if len(tokens) == 0 {
+		return Rule{}, locales.Err("messageTheCommandRuleIsMissingACommandName")
 	}
 	r := Rule{program: normalize(tokens[0]), ignoreCase: ignoreCase}
 	if r.program == "" {
@@ -251,7 +259,11 @@ func (r Rule) matchProgram(call Call) bool {
 		// An invalid glob remains literal, as with the shell's '[' command.
 		return false
 	}
-	return regexp.MustCompile(expr).MatchString(r.program)
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return false
+	}
+	return re.MatchString(r.program)
 }
 
 func shortCluster(v string) bool {

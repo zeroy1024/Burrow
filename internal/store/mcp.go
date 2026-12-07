@@ -102,7 +102,10 @@ const (
 	mcpTaskColumns      = "id,operation_id,key_id,connection_id,state,error,done,total,created_at,updated_at"
 )
 
-var ErrMCPKeyRevoked = errors.New("revoked MCP key cannot be reactivated")
+var (
+	ErrMCPKeyRevoked    = errors.New("revoked MCP key cannot be reactivated")
+	ErrMCPPolicyVersion = errors.New("MCP policy version must increase")
+)
 
 func mcpDate(t time.Time) string {
 	if t.IsZero() {
@@ -299,7 +302,7 @@ func (s *Store) MCPSavePolicy(ctx context.Context, policy MCPPolicy) error {
 		action := "policy.create"
 		if err == nil {
 			if policy.Version <= version {
-				return errors.New("MCP policy version must increase")
+				return ErrMCPPolicyVersion
 			}
 			action = "policy.update"
 		}
@@ -680,8 +683,8 @@ func (s *Store) MCPPrune(ctx context.Context, before time.Time) error {
 		return errors.New("MCP audit cleanup requires an explicit cutoff")
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM mcp_operations WHERE finished_at<>'' AND finished_at<?
- AND status IN ('completed','done','success','failed','cancelled','canceled','intercepted','denied','auth_failed','authentication_failed','permission_denied','timed_out','partial')
- AND NOT EXISTS (SELECT 1 FROM mcp_tasks t WHERE t.operation_id=mcp_operations.id AND t.state NOT IN ('completed','done','success','failed','cancelled','canceled','intercepted','partial_intercepted'))
+ AND status IN ('completed','done','success','failed','cancelled','canceled','intercepted','partial_intercepted','interrupted','denied','auth_failed','authentication_failed','permission_denied','timed_out','partial')
+ AND NOT EXISTS (SELECT 1 FROM mcp_tasks t WHERE t.operation_id=mcp_operations.id AND t.state NOT IN ('completed','done','success','failed','cancelled','canceled','intercepted','partial_intercepted','interrupted'))
  AND NOT EXISTS (SELECT 1 FROM mcp_tasks t JOIN transfer_tasks q ON q.id=t.id WHERE t.operation_id=mcp_operations.id)`, mcpDate(before))
 	return err
 }

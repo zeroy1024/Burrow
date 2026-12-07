@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -30,10 +31,21 @@ type tunnelConn struct {
 	once                    sync.Once
 }
 
-func (t *tunnelConn) abort() {
+func (t *tunnelConn) finishClean() {
 	t.once.Do(func() {
 		t.cancel()
-		t.reader.Close()
+		t.writer.Close()
+		t.bridgeRead.Close()
+		t.bridgeWrite.Close()
+		t.lease.owner.workers.Go(func() { t.remote.Close() })
+	})
+	t.lease.release(false)
+}
+
+func (t *tunnelConn) abort() {
+	t.reader.Close()
+	t.once.Do(func() {
+		t.cancel()
 		t.writer.Close()
 		t.bridgeRead.Close()
 		t.bridgeWrite.Close()
@@ -63,24 +75,34 @@ func (t *tunnelConn) SetReadDeadline(at time.Time) error  { return t.reader.SetR
 func (t *tunnelConn) SetWriteDeadline(at time.Time) error { return t.writer.SetWriteDeadline(at) }
 
 func (t *tunnelConn) relay() {
-	defer t.Close()
+	var sendErr atomic.Bool
 	var sender sync.WaitGroup
 	sender.Go(func() {
 		if _, err := io.Copy(t.remote, t.bridgeRead); err != nil {
+			sendErr.Store(true)
 			t.Close()
 			return
 		}
 		// An SSH TCP connection embeds its channel and supports EOF independently of Close.
 		if half, ok := t.remote.(interface{ CloseWrite() error }); !ok || half.CloseWrite() != nil {
+			sendErr.Store(true)
 			t.Close()
 		}
 	})
-	if _, err := io.Copy(t.bridgeWrite, t.remote); err != nil {
+	_, recvErr := io.Copy(t.bridgeWrite, t.remote)
+	if recvErr != nil {
 		t.Close()
 	} else {
 		t.bridgeWrite.Close()
 	}
 	sender.Wait()
+	if recvErr == nil && !sendErr.Load() {
+		// Leave t.reader open after closing t.bridgeWrite so callers still
+		// observe io.EOF instead of io.ErrClosedPipe on a half-closed tunnel.
+		t.finishClean()
+	} else {
+		t.Close()
+	}
 }
 
 // DialContext opens a TCP connection from the remote host for a jump-host
@@ -214,22 +236,22 @@ func (c *Connection) ListenForward(ctx context.Context, bind netip.AddrPort, tar
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	l, err := c.retainLease()
-	if err != nil {
-		return nil, err
-	}
 	network := "tcp6"
 	if ip.Is4() {
 		network = "tcp4"
 	}
 	listener, err := net.ListenTCP(network, net.TCPAddrFromAddrPort(netip.AddrPortFrom(ip, bind.Port())))
 	if err != nil {
-		l.release(false)
+		return nil, err
+	}
+	l, err := c.retainLease()
+	if err != nil {
+		listener.Close()
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	forward := &ForwardListener{listener: listener, cancel: cancel, done: make(chan struct{})}
-	if !l.bind(func() {
+	if !l.bindWorker(func() {
 		cancel()
 		listener.Close()
 	}) {
@@ -239,12 +261,13 @@ func (c *Connection) ListenForward(ctx context.Context, bind netip.AddrPort, tar
 		return nil, ErrClosed
 	}
 	stopOnDisconnect := context.AfterFunc(c.ctx, cancel)
-	c.workers.Go(func() {
+	go func() {
+		defer c.workers.Done()
 		defer close(forward.done)
 		defer l.release(false)
 		defer stopOnDisconnect()
 		forward.err = forward.serve(lifetime, c, target, destinationError)
-	})
+	}()
 	return forward, nil
 }
 

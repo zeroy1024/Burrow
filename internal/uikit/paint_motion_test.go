@@ -2,6 +2,7 @@ package uikit
 
 import (
 	"bytes"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -126,5 +127,121 @@ func TestIconButtonToggleAndEmptyStateMountSingleElement(t *testing.T) {
 	}
 	if emptyBounds.Y != toggleBounds.H {
 		t.Fatalf("EmptyState(EmptyTerminal) shifted to Y=%v, want %v (phantom Column mounted before Card)", emptyBounds.Y, toggleBounds.H)
+	}
+}
+
+func TestStartupSplashZeroDimensionsAndScrollbarMaxFloat32(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	theme.Set(theme.Light())
+
+	// Zero-duration progress must not produce NaN.
+	if p := splashProgress(0, 0); math.IsNaN(float64(p)) || p != 1 {
+		t.Fatalf("splashProgress(0, 0) = %v, want 1", p)
+	}
+	if p := splashProgress(-time.Millisecond, 0); math.IsNaN(float64(p)) || p != 0 {
+		t.Fatalf("splashProgress(-1ms, 0) = %v, want 0", p)
+	}
+
+	// DrawStartupSplash must not panic at zero height, tiny height, or zero StillFade.
+	for _, size := range [][2]int{{0, 0}, {400, 0}, {8, 8}} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			DrawStartupSplash(c, StartupSplashFrame{
+				Age: time.Second, Opening: true, Reduced: true, StillFade: 0, Window: ui.Hex("#ffffff"),
+			})
+		}, size[0], size[1])
+		tt.Frame()
+	}
+
+	// Scrollbars with unclamped offset.Y = math.MaxFloat32 must clamp cleanly to finite coordinates.
+	var scroll ui.ScrollState
+	scroll.Y = math.MaxFloat32
+	scroll.MaxY = 300
+	var state ScrollbarState
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		host := ui.Box(c).Size(200, 120)
+		host.Children(func() {
+			scroller := ui.Scroll(c).Fill().TrackScroll(&scroll)
+			scroller.Children(func() { ui.Box(c).Height(420) })
+			Scrollbars(c, host, scroller, &scroll, ScrollbarProps{Vertical: true, State: &state, Color: ui.RGB(0, 0, 0)})
+		})
+	}, 200, 120)
+	tt.Frame()
+	if math.IsNaN(float64(state.y.last)) || math.IsInf(float64(state.y.last), 0) || state.y.last != 300 {
+		t.Fatalf("scrollbar clamped position = %v, want 300", state.y.last)
+	}
+}
+
+func TestEmptySearchFieldLetsEscapeCloseModal(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	theme.Set(theme.Light())
+
+	open := true
+	query := "abc"
+	var searchHandle ui.Handle
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		Modal(c.Key("test-modal"), &open, ModalProps{Title: "Modal", Width: 320}, func(ModalParts) {
+			SearchField(c, &query, SearchProps{Label: "Filter", Handle: &searchHandle})
+		})
+	}, 480, 320)
+	tt.Frame()
+	searchHandle.Focus()
+	tt.Frame()
+	// First Escape clears non-empty query without dismissing the modal.
+	tt.KeyDown(ui.KeyEscape)
+	tt.Advance(500 * time.Millisecond)
+	if query != "" || !open {
+		t.Fatalf("first Escape gave query=%q open=%v, want empty query and open modal", query, open)
+	}
+	// Second Escape on empty SearchField bubbles to Modal and dismisses it.
+	tt.KeyDown(ui.KeyEscape)
+	tt.Advance(500 * time.Millisecond)
+	if open {
+		t.Fatal("Escape on empty SearchField inside Modal did not dismiss Modal")
+	}
+}
+
+func TestMenuOnChoosePreservesNewFocus(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	theme.Set(theme.Light())
+
+	chosen := false
+	var targetHandle, triggerHandle ui.Handle
+	targetFocused := false
+	triggerFocused := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		ui.Column(c).Fill().Children(func() {
+			trigger := Button(c.Key("trigger"), "Actions", ButtonProps{})
+			trigger.Bind(&triggerHandle)
+			triggerFocused = trigger.Focused()
+			MenuOn(c, trigger, []MenuEntry{
+				{ID: "go", Label: "Focus Target", ShortcutKey: ui.KeyEnter, OnChoose: func() {
+					chosen = true
+					targetHandle.Focus()
+				}},
+			}, MotionSystem)
+			target := Button(c.Key("target"), "Terminal", ButtonProps{})
+			target.Bind(&targetHandle)
+			targetFocused = target.Focused()
+		})
+	}, 400, 260)
+	tt.Frame()
+	triggerHandle.Focus()
+	tt.Frame()
+	// Open the menu with Down arrow, then choose the entry with Enter.
+	tt.KeyDown(ui.KeyDown)
+	tt.Frame()
+	tt.KeyDown(ui.KeyEnter)
+	tt.Frame()
+	if !chosen {
+		t.Fatal("menu entry OnChoose did not run")
+	}
+	if !targetFocused || triggerFocused {
+		t.Fatalf("menu stole focus back to trigger: targetFocused=%v triggerFocused=%v", targetFocused, triggerFocused)
 	}
 }

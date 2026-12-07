@@ -700,7 +700,7 @@ func newGrid(cols, rows int) (*grid, error) {
 		g.close()
 		return nil, err
 	}
-	imageLimit := uint64(320 << 20)
+	imageLimit := uint64(64 << 20)
 	if err := nativeError(g.setTerm(g.term, 15, unsafe.Pointer(&imageLimit))); err != nil {
 		g.close()
 		return nil, err
@@ -1062,9 +1062,15 @@ type placementInfo struct {
 	Visible                      bool
 	X, Y, W, H                   uint32
 }
+const (
+	maxKittyImageSide = 8192
+	maxKittyPaneBytes = 128 << 20
+)
+
 type picture struct {
 	bitmap     *ui.Bitmap
 	generation uint64
+	bytes      uint64
 }
 type placement struct {
 	*picture
@@ -1086,6 +1092,7 @@ func (g *grid) placements(cache map[uint32]*picture, rows []screenRow, l Layout,
 	type imageKey struct{ id, placement uint32 }
 	var virtuals map[imageKey]placement
 	var current map[uint32]*picture
+	var usedBytes uint64
 	for g.nextPlacement(g.placementsIt) {
 		var id uint32
 		g.placementGet(g.placementsIt, 1, unsafe.Pointer(&id))
@@ -1105,21 +1112,29 @@ func (g *grid) placements(cache map[uint32]*picture, rows []screenRow, l Layout,
 		}
 		var gen uint64
 		g.imageGet(img, 9, unsafe.Pointer(&gen))
-		pic := cache[id]
-		if other := current[id]; other != nil {
-			pic = other
-		}
-		if pic == nil || pic.generation != gen {
-			bitmap := g.bitmap(img)
-			if bitmap == nil {
-				continue
+		pic := current[id]
+		if pic == nil {
+			if cached := cache[id]; cached != nil && cached.generation == gen {
+				if usedBytes+cached.bytes > maxKittyPaneBytes {
+					continue
+				}
+				pic = cached
+			} else {
+				if usedBytes >= maxKittyPaneBytes {
+					continue
+				}
+				bitmap, decodedBytes := g.bitmap(img, maxKittyPaneBytes-usedBytes)
+				if bitmap == nil {
+					continue
+				}
+				pic = &picture{bitmap: bitmap, generation: gen, bytes: decodedBytes}
 			}
-			pic = &picture{bitmap, gen}
+			if current == nil {
+				current = make(map[uint32]*picture)
+			}
+			current[id] = pic
+			usedBytes += pic.bytes
 		}
-		if current == nil {
-			current = make(map[uint32]*picture)
-		}
-		current[id] = pic
 		p.picture = pic
 		g.placementGet(g.placementsIt, 4, unsafe.Pointer(&p.dx))
 		g.placementGet(g.placementsIt, 5, unsafe.Pointer(&p.dy))
@@ -1167,7 +1182,7 @@ func (g *grid) placements(cache map[uint32]*picture, rows []screenRow, l Layout,
 	slices.SortStableFunc(placements, func(a, b placement) int { return cmp.Compare(a.z, b.z) })
 	return placements, current
 }
-func (g *grid) bitmap(img uintptr) *ui.Bitmap {
+func (g *grid) bitmap(img uintptr, maxBytes uint64) (*ui.Bitmap, uint64) {
 	var w, h uint32
 	var format int32
 	var ptr *byte
@@ -1177,14 +1192,18 @@ func (g *grid) bitmap(img uintptr) *ui.Bitmap {
 		out unsafe.Pointer
 	}{{3, unsafe.Pointer(&w)}, {4, unsafe.Pointer(&h)}, {5, unsafe.Pointer(&format)}, {7, unsafe.Pointer(&ptr)}, {8, unsafe.Pointer(&length)}} {
 		if g.imageGet(img, v.key, v.out) != 0 {
-			return nil
+			return nil, 0
 		}
 	}
 	channels := map[int32]uint64{0: 3, 1: 4, 3: 2, 4: 1}[format]
+	if channels == 0 || ptr == nil || w == 0 || h == 0 || w > maxKittyImageSide || h > maxKittyImageSide {
+		return nil, 0
+	}
 	pixels := uint64(w) * uint64(h)
-	// Never size a Go allocation from an incomplete or inconsistent native image.
-	if channels == 0 || ptr == nil || pixels == 0 || pixels > uint64(length)/channels || pixels > 320<<20/4 {
-		return nil
+	decodedBytes := pixels * 4
+	// Never size a Go allocation from an incomplete, oversized, or inconsistent native image.
+	if pixels > uint64(length)/channels || decodedBytes > maxBytes {
+		return nil, 0
 	}
 	raw := unsafe.Slice(ptr, int(pixels*channels))
 	dst := image.NewNRGBA(image.Rect(0, 0, int(w), int(h)))
@@ -1204,7 +1223,7 @@ func (g *grid) bitmap(img uintptr) *ui.Bitmap {
 			dst.Pix[j], dst.Pix[j+1], dst.Pix[j+2], dst.Pix[j+3] = r, g, b, a
 		}
 	}
-	return ui.NewBitmap(dst)
+	return ui.NewBitmap(dst), decodedBytes
 }
 func (t *Terminal) paintPictures(p *ui.Painter, r ui.Rect, lineY func(int) float32, layer int) {
 	if t.scale <= 0 {
@@ -1230,11 +1249,16 @@ func (t *Terminal) paintPictures(p *ui.Painter, r ui.Rect, lineY func(int) float
 	}
 }
 
-// eraseObserver identifies complete ED instructions in the VT byte stream.
+// eraseObserver identifies complete ED and DECSTBM instructions in the VT byte stream.
 // Ghostty still consumes every byte and owns the cursor, screens and history.
 type eraseObserver struct {
-	state escapeState
-	mode  byte
+	state        escapeState
+	private      bool
+	intermediate byte
+	params       [2]int
+	paramCount   int
+	marginTop    int
+	marginBottom int
 }
 
 type escapeState uint8
@@ -1296,26 +1320,41 @@ func (o *eraseObserver) write(t *Terminal, data []byte) error {
 			continue
 		case o.state == escape && b == '[':
 			o.state = csiStart
-			o.mode = 0
+			o.private = false
+			o.intermediate = 0
+			o.params = [2]int{}
+			o.paramCount = 0
 			continue
-		case o.state == csiStart && b == '?':
+		case o.state == escape && b == 'c':
+			o.marginTop, o.marginBottom = 0, 0
+			o.state = ground
+			continue
+		case o.state == csiStart && (b == '?' || b == '>' || b == '<' || b == '='):
+			o.private = true
 			o.state = csiParameter
 			continue
 		}
 		params := o.state == csiStart || o.state == csiParameter
 		switch {
-		case params && o.mode == 0 && b >= '0' && b <= '2':
+		case params && b >= '0' && b <= '9':
 			o.state = csiParameter
-			o.mode = b - '0'
+			idx := min(o.paramCount, 1)
+			if o.params[idx] < 100000 {
+				o.params[idx] = o.params[idx]*10 + int(b-'0')
+			}
 		case params && b == ';':
+			o.state = csiParameter
+			o.paramCount++
+		case (params || o.state == csiTrailing) && b >= 0x20 && b <= 0x2f:
+			o.intermediate = b
 			o.state = csiTrailing
-		case (params || o.state == csiTrailing) && b == 'J':
+		case (params || o.state == csiTrailing) && b == 'J' && o.intermediate == 0 && o.params[0] <= 2:
 			// Apply the prefix before consulting the actual screen and cursor. The
 			// suffix may already contain new output or another screen switch.
 			g.write(data[start : i+1])
 			start = i + 1
 			o.state = ground
-			if !g.alternate() && g.erasedWholeScreen(o.mode) {
+			if !g.alternate() && g.erasedWholeScreen(byte(o.params[0])) {
 				if err := t.startPage(); err != nil {
 					return err
 				}
@@ -1323,6 +1362,12 @@ func (o *eraseObserver) write(t *Terminal, data []byte) error {
 					return err
 				}
 			}
+		case (params || o.state == csiTrailing) && b == 'r' && !o.private && o.intermediate == 0:
+			o.marginTop, o.marginBottom = o.params[0], o.params[1]
+			o.state = ground
+		case o.state == csiTrailing && b == 'p' && !o.private && o.intermediate == '!':
+			o.marginTop, o.marginBottom = 0, 0
+			o.state = ground
 		default:
 			o.state = ground
 		}
@@ -1465,6 +1510,10 @@ func (m pageClip) topAt(x float32) float32 {
 	return m.top
 }
 
+func (t *Terminal) hasCustomScrollMargin() bool {
+	return t.erase.marginTop > 1 || (t.erase.marginBottom > 0 && t.erase.marginBottom < t.g.rows)
+}
+
 func (t *Terminal) clearLocal() {
 	_, y := t.g.cursorPosition()
 	scroll := int(y)
@@ -1480,7 +1529,10 @@ func (t *Terminal) clearLocal() {
 	}
 	t.bottom()
 	t.g.setTerm(t.g.term, 21, nil)
-	if scroll > 0 {
+	// Do not inject SU/CUU while DECSTBM margins are active; scrolling inside a
+	// sub-region discards lines without pushing them to scrollback and misplaces
+	// the cursor relative to the remote program.
+	if scroll > 0 && !t.hasCustomScrollMargin() {
 		t.g.write(fmt.Appendf(nil, "\x1b[%dS\x1b[%dA", scroll, scroll))
 	}
 	t.report(t.startPage())

@@ -145,4 +145,22 @@ func TestBundledSchemesHaveLicenses(t *testing.T) {
 			t.Errorf("LICENSES.md does not list bundled scheme %q", entry.Name())
 		}
 	}
+
+	// M21: Reject empty/garbage theme files, empty derived names, and bundled overwrites.
+	for _, garbage := range []string{"", "   \n# comment only\n", "hello world\nunknown = 123\n"} {
+		if _, err := Parse(strings.NewReader(garbage)); err == nil {
+			t.Errorf("Parse(%q) succeeded, want error", garbage)
+		}
+	}
+	orig, ok := Lookup(DefaultDark)
+	if !ok {
+		t.Fatalf("Lookup(%q) missing", DefaultDark)
+	}
+	spoof := orig.Clone()
+	spoof.Background.R ^= 0x55
+	Register(spoof)
+	after, _ := Lookup(DefaultDark)
+	if after.Background != orig.Background {
+		t.Fatal("Register overwrote bundled scheme")
+	}
 }

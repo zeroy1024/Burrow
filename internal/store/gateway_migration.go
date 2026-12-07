@@ -83,6 +83,7 @@ func migrateGateways(ctx context.Context, tx *sql.Tx) error {
 		id, _ := v["id"].(string)
 		return map[string]any{"id": "ssh-" + id, "name": v["name"], "kind": "ssh", "ssh": clean(v)}
 	}
+	errMissingJumpProfile := errors.New("missing SSH profile")
 	route := func(v map[string]any) ([]any, error) {
 		result := []any{}
 		seen := map[string]bool{}
@@ -94,7 +95,7 @@ func migrateGateways(ctx context.Context, tx *sql.Tx) error {
 			var ok bool
 			v, ok = byID[id]
 			if !ok {
-				return nil, fmt.Errorf("gateway migration: missing SSH profile %s", id)
+				return nil, fmt.Errorf("gateway migration: %w %s", errMissingJumpProfile, id)
 			}
 			protocol, _ := v["protocol"].(string)
 			if protocol != "" && protocol != "ssh" {
@@ -208,7 +209,9 @@ func migrateGateways(ctx context.Context, tx *sql.Tx) error {
 			return "", fmt.Errorf("gateway migration: missing endpoint %s", old)
 		}
 		value := clean(v)
-		value["gatewayRoute"] = hops
+		if hops != nil {
+			value["gatewayRoute"] = hops
+		}
 		if id := jump(v); id != "" {
 			value["gateway"] = "ssh-" + id
 		}
@@ -280,7 +283,13 @@ func migrateGateways(ctx context.Context, tx *sql.Tx) error {
 			var exists bool
 			hops, exists = captured[id]
 			if !exists {
-				return err
+				// Historical workspace/endpoint snapshots have no FK on jumpHostId;
+				// preserve the missing gateway ID without a frozen route so upgrade
+				// succeeds and reconnecting refuses to dial direct.
+				if !errors.Is(err, errMissingJumpProfile) {
+					return err
+				}
+				hops = nil
 			}
 		}
 		converted[id], err = writeEndpoint(id, hops)
@@ -315,7 +324,10 @@ func migrateGateways(ctx context.Context, tx *sql.Tx) error {
 			v["endpointRef"] = converted[old]
 			hops, err := route(orig)
 			if err != nil {
-				return err
+				if !errors.Is(err, errMissingJumpProfile) {
+					return err
+				}
+				hops = nil
 			}
 			connectionRoutes[id] = hops
 		}

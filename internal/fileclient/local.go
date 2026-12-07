@@ -313,7 +313,7 @@ func (c *localClient) Rename(ctx context.Context, oldName, newName string, optio
 	from, to := filepath.Base(oldName), filepath.Base(newName)
 	noReplace := len(options) > 0 && options[0].NoReplace
 	err = renameLocalAt(fromRoot, from, toRoot, to, noReplace)
-	if !noReplace || !errors.Is(err, fs.ErrExist) || from == to || !sameRenameSpelling(from, to) {
+	if !noReplace || !errors.Is(err, fs.ErrExist) || filepath.Dir(oldName) != filepath.Dir(newName) || from == to || !sameRenameSpelling(from, to) {
 		return err
 	}
 	oldInfo, oldErr := fromRoot.Lstat(from)

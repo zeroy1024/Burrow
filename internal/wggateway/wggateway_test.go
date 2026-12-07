@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/locales"
+	"golang.zx2c4.com/wireguard/device"
 )
 
 func validWGTestConfig(t *testing.T) (Config, Credential) {
@@ -149,6 +150,16 @@ func TestConfigValidateUnmapCanonicalPortAndDNSFamily(t *testing.T) {
 		t.Fatal("Allows failed to match unmapped IPv4-mapped IPv6 address")
 	}
 
+	// M7: IPv4-mapped IPv6 AllowedIPs with prefix length < 96 must be rejected (not widened to 0.0.0.0/0).
+	badMapped := cfg
+	badMapped.AllowedIPs = []string{"::ffff:10.0.0.0/24"}
+	if err := badMapped.Validate(); err == nil || err.Error() != locales.T("wgInvalidAllowedIPs") {
+		t.Fatalf("IPv4-mapped IPv6 prefix < 96 got err=%v, want WgInvalidAllowedIPs", err)
+	}
+	if badMapped.Allows(netip.MustParseAddr("8.8.8.8")) {
+		t.Fatal("Allows widened ::ffff:10.0.0.0/24 to allow 8.8.8.8")
+	}
+
 	// Duplicate after unmapping is rejected.
 	dup := cfg
 	dup.Addresses = []string{"10.0.0.2/32", "::ffff:10.0.0.2/128"}
@@ -237,5 +248,17 @@ func TestOpenCanceledContextAndDialContextPreFilter(t *testing.T) {
 	// IPv4-mapped IPv6 literal is unmapped and rejected if tcp6-only or dialed if tcp.
 	if _, err := tunnel.DialContext(t.Context(), "tcp6", "[::ffff:10.0.0.1]:22"); err == nil || err.Error() != locales.T("wgTargetOutsideAllowedIPs") {
 		t.Fatalf("expected WgTargetOutsideAllowedIPs for tcp6 on mapped IPv4, got %v", err)
+	}
+}
+
+func TestConfigValidateRejectsMTUAboveWireGuardMaxContentSize(t *testing.T) {
+	cfg, _ := validWGTestConfig(t)
+	cfg.MTU = device.MaxContentSize
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate rejected MaxContentSize MTU %d: %v", cfg.MTU, err)
+	}
+	cfg.MTU = device.MaxContentSize + 1
+	if err := cfg.Validate(); err == nil {
+		t.Fatalf("Validate accepted MTU %d exceeding MaxContentSize (%d)", cfg.MTU, device.MaxContentSize)
 	}
 }

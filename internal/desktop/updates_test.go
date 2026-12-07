@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // useUpdateServer routes test update hosts to a local TLS server for one test.
@@ -167,5 +168,36 @@ func TestUpdateMirrorAndOriginValidation(t *testing.T) {
 	prefs.UpdateMirror = "https://mirror.example/"
 	if err := prefs.validate(nil); err != nil {
 		t.Fatalf("appPreferences.validate rejected valid mirror: %v", err)
+	}
+}
+
+func TestUpdateSourceWaitsForReadyAndTimesOutStalledBody(t *testing.T) {
+	ready := make(chan struct{})
+	appCtx, appCancel := context.WithCancel(t.Context())
+	src := updateSource{ready: ready, appCtx: appCtx, isReady: func() bool { return false }}
+
+	// While locked, Manifest must wait until ready or app cancellation without hitting network.
+	done := make(chan error, 1)
+	go func() {
+		_, err := src.Manifest(t.Context(), false)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("Manifest returned early while locked: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	appCancel()
+	if err := <-done; err == nil {
+		t.Fatal("Manifest succeeded after app cancel while locked")
+	}
+
+	// stalledReadCloser must close an idle stream after its stall timeout.
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	wrapped := newStalledReadCloser(pr, 30*time.Millisecond)
+	buf := make([]byte, 8)
+	if _, err := wrapped.Read(buf); err == nil {
+		t.Fatal("stalledReadCloser did not abort stalled reader")
 	}
 }

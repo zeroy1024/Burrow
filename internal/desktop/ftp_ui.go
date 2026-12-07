@@ -490,6 +490,7 @@ func (a *app) fileRow(
 	row := tableRow.Element
 	drag := ui.Local(row, "file-drag-source", func() fileDrag { return fileDrag{} })
 	if a.files.drag != drag && !row.Dragging() {
+		a.flushFileDrag(drag)
 		dragEntries := selection
 		if !pane.table.Selection.Has(entry.path) {
 			dragEntries = []fileEntry{entry}
@@ -499,7 +500,11 @@ func (a *app) fileRow(
 	row.Drag(*drag)
 	row.HandleInput(func(event ui.InputEvent) bool {
 		if event.Kind == ui.InputPointerDown && event.Button == 0 {
-			a.files.drag = drag
+			if a.files.drag != drag {
+				prev := a.files.drag
+				a.files.drag = drag
+				a.flushFileDrag(prev)
+			}
 		}
 		return false
 	})

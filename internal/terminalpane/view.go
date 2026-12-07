@@ -74,6 +74,9 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 			// TextCaret was published before the painter measured the grid.
 			services.Invalidate()
 		}
+		if t.layout.Rows == 0 || t.scale <= 0 {
+			return
+		}
 		t.refresh(p.Now(), reduceMotion)
 		t.draw(p, r, hovered && t.overScrollbar(x, y), highContrast, background)
 	})
@@ -261,8 +264,10 @@ func (t *Terminal) drawRows(p *ui.Painter, r ui.Rect, lineY func(int) float32, b
 				if cell.style.Faint {
 					fg = fg.Alpha(.6)
 				}
-				glyphs := t.paint.shape(cell.text, t.font, paintFont{cell.style.Bold, cell.style.Italic})
-				p.Glyphs(glyphs, rect.X, y+t.baseline, fg)
+				if cell.text != "" {
+					glyphs := t.paint.shape(cell.text, t.font, paintFont{cell.style.Bold, cell.style.Italic})
+					p.Glyphs(glyphs, rect.X, y+t.baseline, fg)
+				}
 				rule := func(dy float32) { p.Fill(ui.Rect{X: rect.X, Y: y + dy, W: rect.W, H: 1 / t.scale}, fg, 0) }
 				if cell.style.Underline != 0 {
 					rule(t.baseline + 1)

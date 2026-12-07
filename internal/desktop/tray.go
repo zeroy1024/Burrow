@@ -279,13 +279,18 @@ func (a *app) trayPanelView(c *ui.Context) {
 	if translucent {
 		bg = uikit.Color(t.Color.Glass.PopupBg)
 	}
-	sessions := a.trayPanelSessions()
+	var sessions []trayPanelSession
+	if a.security.ready {
+		sessions = a.trayPanelSessions()
+	}
 	content := ui.Column(c).Width(t.Size.TrayPanel).Shrink(0).Radius(t.Radius.Window).
 		Background(bg).Label("Burrow").Children(func() {
 		a.trayPanelMCP(c)
-		a.trayPanelAgents(c)
-		a.trayPanelSessionList(c, sessions)
-		a.trayPanelTransfers(c)
+		if a.security.ready {
+			a.trayPanelAgents(c)
+			a.trayPanelSessionList(c, sessions)
+			a.trayPanelTransfers(c)
+		}
 		trayPanelDivider(c)
 		a.trayPanelActions(c)
 	})

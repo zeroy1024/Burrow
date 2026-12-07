@@ -87,7 +87,7 @@ type Backend interface {
 	OpenFiles(context.Context, Connection) (fileclient.Client, error)
 	// Exec reports output to observe as it arrives; see sshclient.ExecObserved.
 	Exec(ctx context.Context, c Connection, command string, observe func(stderr bool, data []byte)) (sshclient.ExecResult, error)
-	WriteText(context.Context, Connection, string, string, string, func(context.Context, fileclient.Client, string, bool) error) error
+	WriteText(context.Context, Connection, string, string, string, func(context.Context, fileclient.Client, string) error) error
 	Enqueue(context.Context, TransferRequest) (store.MCPTask, error)
 	ControlTask(context.Context, int, string) error
 	Quiesce(context.Context, string, bool) error
@@ -159,6 +159,8 @@ type Service struct {
 	authInit    sync.Once
 	authSlots   chan struct{}
 	authLimit   *authRateLimiter
+	authKeyMu   sync.RWMutex
+	activeKeys  map[string][32]byte
 	policyMu    sync.Mutex
 	policyCache map[string]compiledPolicyEntry
 	serveWG     sync.WaitGroup
@@ -241,6 +243,42 @@ func (s *Service) authLimiter() *authRateLimiter {
 	return s.authLimit
 }
 
+func (s *Service) cacheActiveKey(key store.MCPKey) {
+	s.authKeyMu.Lock()
+	defer s.authKeyMu.Unlock()
+	if s.activeKeys == nil {
+		s.activeKeys = make(map[string][32]byte)
+	}
+	if key.State == "active" && len(key.Digest) == 32 {
+		var digest [32]byte
+		copy(digest[:], key.Digest)
+		s.activeKeys[key.ID] = digest
+	} else {
+		delete(s.activeKeys, key.ID)
+	}
+}
+
+func (s *Service) evictActiveKey(id string) {
+	s.authKeyMu.Lock()
+	delete(s.activeKeys, id)
+	s.authKeyMu.Unlock()
+}
+
+func (s *Service) matchesCachedActiveKey(secret string) bool {
+	id, _, ok := strings.Cut(strings.TrimPrefix(secret, "brw_mcp_"), ".")
+	if !ok || len(id) != 26 || len(secret) > 128 || !strings.HasPrefix(secret, "brw_mcp_") {
+		return false
+	}
+	s.authKeyMu.RLock()
+	expected, found := s.activeKeys[id]
+	s.authKeyMu.RUnlock()
+	if !found {
+		return false
+	}
+	digest := sha256.Sum256([]byte(secret))
+	return subtle.ConstantTimeCompare(expected[:], digest[:]) == 1
+}
+
 type Failure struct {
 	Code    string
 	Message string
@@ -286,6 +324,7 @@ func New(ctx context.Context, db *store.Store, backend Backend, version string, 
 	s := &Service{Store: db, Backend: backend, ctx: ctx, version: version, notify: changed,
 		config: Config{Host: "127.0.0.1", Port: 7801, RetentionDays: 30},
 		active: make(map[string]activeOperation), slots: make(chan struct{}, 8),
+		activeKeys:  make(map[string][32]byte),
 		policyCache: make(map[string]compiledPolicyEntry)}
 	s.initAuthGuard()
 	var data []byte
@@ -303,6 +342,13 @@ func New(ctx context.Context, db *store.Store, backend Backend, version string, 
 	}
 	if err := db.MCPInterrupt(ctx); err != nil {
 		return nil, err
+	}
+	keys, err := db.MCPKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		s.cacheActiveKey(key)
 	}
 	return s, nil
 }
@@ -338,6 +384,12 @@ func (s *Service) Accepting() bool { return s.accepting.Load() && !s.fault.Load(
 
 func (s *Service) DeletePolicy(ctx context.Context, id string) error {
 	if err := s.Store.MCPDeletePolicy(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail("not_found", locales.T("messageThePolicyNoLongerExistsRefreshAndTryAgain"))
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return s.storageFault(err)
 	}
 	s.Changed()
@@ -355,6 +407,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (store.MCPKey
 				return store.MCPKey{}, ctx.Err()
 			}
 			if errors.Is(err, sql.ErrNoRows) {
+				s.evictActiveKey(key.ID)
 				return store.MCPKey{}, fail("authentication_failed", locales.T("messageInvalidAccessKey"))
 			}
 			// A readable key still authenticates recovery controls. Call rejects
@@ -362,6 +415,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (store.MCPKey
 			s.storageFault(err)
 		}
 	}
+	s.cacheActiveKey(key)
 	return key, nil
 }
 
@@ -373,6 +427,7 @@ func (s *Service) verifySecret(ctx context.Context, secret string) (store.MCPKey
 	}
 	key, err := s.Store.MCPKey(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
+		s.evictActiveKey(id)
 		return key, fail("authentication_failed", locales.T("messageInvalidAccessKey"))
 	}
 	if err != nil {
@@ -386,6 +441,7 @@ func (s *Service) verifySecret(ctx context.Context, secret string) (store.MCPKey
 		return store.MCPKey{}, fail("authentication_failed", locales.T("messageInvalidAccessKey"))
 	}
 	if key.State != "active" {
+		s.evictActiveKey(id)
 		return key, fail("authentication_failed", locales.T("messageInvalidAccessKey"))
 	}
 	return key, nil
@@ -400,8 +456,12 @@ func (s *Service) CreateKey(ctx context.Context, key store.MCPKey) (store.MCPKey
 		return store.MCPKey{}, "", err
 	}
 	if err := s.Store.MCPCreateKey(ctx, key); err != nil {
+		if ctx.Err() != nil {
+			return store.MCPKey{}, "", ctx.Err()
+		}
 		return store.MCPKey{}, "", s.storageFault(err)
 	}
+	s.cacheActiveKey(key)
 	s.Changed()
 	return key, secret, nil
 }
@@ -458,6 +518,9 @@ func (s *Service) validateKey(ctx context.Context, key *store.MCPKey) error {
 func (s *Service) UpdateKey(ctx context.Context, key store.MCPKey) error {
 	old, err := s.Store.MCPKey(ctx, key.ID)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail("not_found", locales.T("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
+		}
 		return err
 	}
 	if old.State == "revoked" {
@@ -473,11 +536,18 @@ func (s *Service) UpdateKey(ctx context.Context, key store.MCPKey) error {
 		return err
 	}
 	if err := s.Store.MCPUpdateKey(ctx, key); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail("not_found", locales.T("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
+		}
 		if errors.Is(err, store.ErrMCPKeyRevoked) {
 			return fail("invalid_argument", locales.T("messageARevokedKeyCannotBeRestored"))
 		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return s.storageFault(err)
 	}
+	s.cacheActiveKey(key)
 	return s.keyChanged(ctx, key)
 }
 
@@ -493,8 +563,12 @@ func (s *Service) SetKeyState(ctx context.Context, id, state string) error {
 		return fail("invalid_argument", locales.T("messageARevokedKeyCannotBeRestored"))
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return s.storageFault(err)
 	}
+	s.cacheActiveKey(key)
 	return s.keyChanged(ctx, key)
 }
 
@@ -577,6 +651,12 @@ func (s *Service) SavePolicy(ctx context.Context, p store.MCPPolicy) error {
 		p.ID, p.Version = rand.Text(), 1
 	}
 	if err := s.Store.MCPSavePolicy(ctx, p); err != nil {
+		if errors.Is(err, store.ErrMCPPolicyVersion) {
+			return fail("conflict", err.Error())
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return s.storageFault(err)
 	}
 	s.recheckActiveCommands(ctx)
@@ -588,6 +668,9 @@ func (s *Service) SetPolicyEnabled(ctx context.Context, id string, enabled bool)
 	if err := s.Store.MCPSetPolicyEnabled(ctx, id, enabled); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fail("not_found", locales.T("messageThePolicyNoLongerExistsRefreshAndTryAgain"))
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		return s.storageFault(err)
 	}

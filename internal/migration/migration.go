@@ -33,7 +33,8 @@ const (
 	maxUpdateSize   = 64 << 10
 	maxKeySize      = 4096
 	versionFile     = "version"
-	stageName       = ".migration-staging"
+	legacyStageName = ".migration-staging"
+	stagePrefix     = ".migration-staging-"
 	incomingName    = "incoming"
 )
 
@@ -208,6 +209,12 @@ func writeFileEntry(ctx context.Context, w *tar.Writer, name, path string) error
 	if err != nil {
 		return err
 	}
+	if name == databaseFile && info.Size() > maxDatabaseSize {
+		return fmt.Errorf("database exceeds maximum migration size: %w", ErrInvalid)
+	}
+	if strings.HasPrefix(name, keysDirectory+"/") && info.Size() > maxKeySize {
+		return fmt.Errorf("vault key exceeds maximum migration size: %w", ErrInvalid)
+	}
 	if name == updateFile {
 		data, err := io.ReadAll(io.LimitReader(f, maxUpdateSize+1))
 		if err != nil {
@@ -243,6 +250,9 @@ func Extract(ctx context.Context, opts ImportOptions) (stage string, result erro
 	r := bufio.NewReaderSize(contextReader{Context: ctx, Reader: f}, headerLimit)
 	exported, err := readVersion(r)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", err
 	}
 	if err := compareVersion(exported, opts.Version); err != nil {
@@ -255,6 +265,13 @@ func Extract(ctx context.Context, opts ImportOptions) (stage string, result erro
 	identity.SetMaxWorkFactor(workFactor)
 	decrypted, err := age.Decrypt(r, identity)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return "", err
+		}
 		return "", ErrDecrypt
 	}
 	dir, err := privateTempDir(opts.Directory)
@@ -284,12 +301,24 @@ func Extract(ctx context.Context, opts ImportOptions) (stage string, result erro
 
 func extractEntries(ctx context.Context, r *tar.Reader, incoming, version string) error {
 	first, err := r.Next()
-	if err != nil || first.Name != versionFile || first.Typeflag != tar.TypeReg ||
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return ErrInvalid
+	}
+	if first.Name != versionFile || first.Typeflag != tar.TypeReg ||
 		first.Size != int64(len(version)) {
 		return ErrInvalid
 	}
 	data, err := io.ReadAll(r)
-	if err != nil || string(data) != version {
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return ErrInvalid
+	}
+	if string(data) != version {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}
@@ -299,7 +328,13 @@ func extractEntries(ctx context.Context, r *tar.Reader, incoming, version string
 		if err == io.EOF {
 			break
 		}
-		if err != nil || h.Typeflag != tar.TypeReg || seen[h.Name] {
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return ErrInvalid
+		}
+		if h.Typeflag != tar.TypeReg || seen[h.Name] {
 			return ErrInvalid
 		}
 		seen[h.Name] = true
@@ -370,20 +405,38 @@ func writeStageFile(ctx context.Context, directory, name string, r io.Reader) er
 }
 
 func privateTempDir(parent string) (string, error) {
-	path := filepath.Join(parent, stageName)
-	if err := os.Mkdir(path, 0700); err != nil {
+	path, err := os.MkdirTemp(parent, stagePrefix+"*")
+	if err != nil {
 		return "", err
 	}
 	if err := localfs.MkdirAll(path, 0700); err != nil {
-		return "", errors.Join(err, os.Remove(path))
+		return "", errors.Join(err, os.RemoveAll(path))
 	}
 	return path, nil
 }
 
-// CleanStaging discards an unfinished export or unconfirmed import after a
+// CleanStaging discards unfinished exports or unconfirmed imports after a
 // process interruption. Startup calls it while holding the live database lock.
 func CleanStaging(directory string) error {
-	return os.RemoveAll(filepath.Join(directory, stageName))
+	var errs []error
+	if err := os.RemoveAll(filepath.Join(directory, legacyStageName)); err != nil {
+		errs = append(errs, err)
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.Join(errs...)
+		}
+		return errors.Join(append(errs, err)...)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), stagePrefix) {
+			if err := os.RemoveAll(filepath.Join(directory, entry.Name())); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func openRegular(path string) (*os.File, error) {

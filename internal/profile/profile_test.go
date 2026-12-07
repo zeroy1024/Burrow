@@ -51,12 +51,40 @@ func TestValidateTransferEndpointValidHostAndForwards(t *testing.T) {
 		t.Fatalf("valid endpoint failed: %v", err)
 	}
 
-	for _, badHost := range []string{"bad host", "host/path", "a..b.com", "[::1", "example.com:22"} {
+	for _, badHost := range []string{"bad host", "host/path", "a..b.com", "[::1", "[127.0.0.1]", "example.com:22"} {
 		ep := base()
 		ep.Host = badHost
 		if err := ValidateTransferEndpoint(ep, true); err == nil {
 			t.Fatalf("expected error for invalid host %q", badHost)
 		}
+	}
+	if got := NormalizeHost(" [::1] "); got != "::1" {
+		t.Fatalf("NormalizeHost([::1]) = %q, want ::1", got)
+	}
+
+	epBadEnv := base()
+	epBadEnv.SSH.Env = []string{"BAD ENV=1"}
+	if err := ValidateTransferEndpoint(epBadEnv, false); err == nil {
+		t.Fatal("expected error for invalid SSH.Env")
+	}
+
+	// Self-loop and duplicate SSH hop ID in GatewayRoute must be rejected.
+	jump := base()
+	jump.Protocol = ""
+	jump.ID = "jump-1"
+	selfRoute := []GatewayHop{{ID: "gw-1", Kind: "ssh", SSH: &jump}}
+	epSelf := base()
+	epSelf.ID = "jump-1"
+	epSelf.GatewayRoute = &selfRoute
+	if err := ValidateTransferEndpoint(epSelf, false); err == nil {
+		t.Fatal("expected error for self-referencing SSH gateway route")
+	}
+	dupSSHRoute := []GatewayHop{
+		{ID: "gw-1", Kind: "ssh", SSH: &jump},
+		{ID: "gw-2", Kind: "ssh", SSH: &jump},
+	}
+	if err := ValidateRoute(dupSSHRoute); err == nil {
+		t.Fatal("expected error for duplicate SSH hop profile ID in route")
 	}
 
 	for _, goodHost := range []string{"127.0.0.1", "[::1]", "server-1.example.com."} {

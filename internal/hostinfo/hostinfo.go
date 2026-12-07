@@ -156,13 +156,16 @@ func Detect(ctx context.Context, r Runner, banner string) (Detection, error) {
 	if strings.Contains(banner, windowsBanner) {
 		return Detection{Platform: Windows, System: "Windows"}, nil
 	}
-	output, err := r.Exec(ctx, "uname -snr")
+	var fields []string
+	err := execFramed(ctx, r, "uname -snr", func(output string) error {
+		fields = strings.Fields(output)
+		if len(fields) == 0 {
+			return locales.Err("messageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettingsUname")
+		}
+		return nil
+	})
 	if err != nil {
 		return Detection{}, locales.Errf("messageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettings", err)
-	}
-	fields := strings.Fields(string(output))
-	if len(fields) == 0 {
-		return Detection{}, locales.Err("messageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettingsUname")
 	}
 	d := Detection{System: fields[0], Platform: Other}
 	if len(fields) > 1 {

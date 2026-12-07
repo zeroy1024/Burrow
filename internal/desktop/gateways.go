@@ -18,6 +18,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/wggateway"
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/proxy"
 )
 
@@ -709,7 +710,9 @@ func (a *app) openSSHStep(ctx context.Context, step sshDialStep, trust sshclient
 	if err != nil {
 		return nil, err
 	}
-	cfg.HostKey = a.sshHostKeyCallback(setupCtx, trust, result)
+	cfg.HostKeySetup = func(dialSetup context.Context) ssh.HostKeyCallback {
+		return a.sshHostKeyCallback(dialSetup, trust, result)
+	}
 	cfg.HostKeyAlgorithms = a.sshHostKeyAlgorithms(setupCtx, trust, cfg.Host, cfg.Port)
 	if dial != nil {
 		cfg.DialContext = dial

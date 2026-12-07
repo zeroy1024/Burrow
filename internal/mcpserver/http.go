@@ -275,20 +275,36 @@ func (s *Service) Handler(cfg Config) http.Handler {
 			http.Error(w, "Too many concurrent authentication requests", http.StatusTooManyRequests)
 			return
 		}
-		if s.authLimiter().limited() {
+		token := r.Header.Get("Authorization")
+		secret := ""
+		hasBearer := strings.HasPrefix(token, "Bearer ") && len(r.Header.Values("Authorization")) == 1
+		if hasBearer {
+			secret = strings.TrimPrefix(token, "Bearer ")
+		}
+		// Keep valid authenticated keys working even while unauthenticated or
+		// revoked callers are being rate-limited.
+		if s.authLimiter().limited() && !(hasBearer && s.matchesCachedActiveKey(secret)) {
 			releaseAuth()
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "Too many failed authentication attempts", http.StatusTooManyRequests)
 			return
 		}
-		token := r.Header.Get("Authorization")
 		var key store.MCPKey
-		if strings.HasPrefix(token, "Bearer ") && len(r.Header.Values("Authorization")) == 1 {
-			key, err = s.Authenticate(r.Context(), strings.TrimPrefix(token, "Bearer "))
+		if hasBearer {
+			key, err = s.Authenticate(r.Context(), secret)
 		} else {
 			err = fail("authentication_failed", locales.T("messageMissingAccessKey"))
 		}
 		if err != nil {
+			if r.Context().Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+				releaseAuth()
+				return
+			}
+			if errorCode(err) == "audit_unavailable" {
+				releaseAuth()
+				http.Error(w, "MCP storage unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			s.authLimiter().penalize()
 			op := store.MCPOperation{ID: rand.Text(), Action: "authentication", Status: "authentication_failed",
 				KeyID: key.ID, KeyName: key.Name, StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(), ErrorCode: "authentication_failed"}

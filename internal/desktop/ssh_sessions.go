@@ -1094,7 +1094,7 @@ func (a *app) rememberHostFacts(key string, facts hostinfo.Facts) {
 // start this only after the first terminal has attached successfully.
 func (a *app) startSSHHostFacts(group *sshConnectionGroup) {
 	connection := group.transport.Connection()
-	if group.facts.connection == connection {
+	if connection == nil || group.facts.connection == connection {
 		return
 	}
 	group.facts = hostFactsProbe{connection: connection, pending: true}

@@ -7,11 +7,13 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	"golang.org/x/text/width"
 )
 
 type physicalKey struct {
@@ -279,7 +281,8 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 		e.Y = top
 	}
 	x := max(0, min(l.Columns-1, int(math.Floor(float64((e.X-l.Side)/l.CellWidth)))))
-	y := max(0, min(int(bar.Total)-1, int(bar.Offset)+int(math.Floor(float64((e.Y-l.GridTop)/l.LineHeight)))))
+	viewRow := max(0, min(l.Rows-1, int(math.Floor(float64((e.Y-l.GridTop)/l.LineHeight)))))
+	y := max(0, min(int(bar.Total)-1, int(bar.Offset)+viewRow))
 	ref, ok := t.g.refAt(x, y)
 	if !ok || e.Canceled {
 		t.pressed = false
@@ -290,7 +293,7 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 		linkMod = ui.Super
 	}
 	if e.Kind == ui.InputPointerDown && e.Mods == linkMod {
-		if link := t.linkAt(&ref, x, y); link != "" {
+		if link := t.linkAt(&ref, x, viewRow); link != "" {
 			services.OpenURL(link)
 			return true
 		}
@@ -374,9 +377,9 @@ func (t *Terminal) zoom(action terminal.Action) {
 	size := t.font.Size
 	switch action {
 	case terminal.ActionIncreaseFontSize:
-		size++
+		size = min(96, size+1)
 	case terminal.ActionDecreaseFontSize:
-		size = max(1, size-1)
+		size = max(6, size-1)
 	default:
 		size = t.opts.Font.Size
 	}
@@ -510,7 +513,19 @@ func (t *Terminal) selectAt(e ui.InputEvent, ref *gridRef) bool {
 
 var printedLink = regexp.MustCompile(`(?i)(https?://|mailto:)[^[:space:]<>"']+`)
 
-func (t *Terminal) linkAt(ref *gridRef, col, row int) string {
+func cellColumns(text string) int {
+	if text == "" {
+		return 1
+	}
+	r, _ := utf8.DecodeRuneInString(text)
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianWide, width.EastAsianFullwidth:
+		return 2
+	}
+	return 1
+}
+
+func (t *Terminal) linkAt(ref *gridRef, col, viewRow int) string {
 	var small [256]byte
 	var n uintptr
 	rc := t.g.hyperlink(ref, &small[0], uintptr(len(small)), &n)
@@ -526,9 +541,8 @@ func (t *Terminal) linkAt(ref *gridRef, col, row int) string {
 	}
 	if link == "" {
 		list := t.visible.rows
-		idx := row - int(t.visible.scroll.Offset)
 		for i, r := range list {
-			if r.y == idx {
+			if r.y == viewRow {
 				start := i
 				for start > 0 && list[start-1].wrapped {
 					start--
@@ -538,15 +552,25 @@ func (t *Terminal) linkAt(ref *gridRef, col, row int) string {
 				for j := start; j < len(list); j++ {
 					x := 0
 					for _, c := range list[j].cells {
+						if c.text == "" && c.column < x {
+							// Spacer tail of the preceding wide grapheme.
+							continue
+						}
 						for x < c.column {
 							line.WriteByte(' ')
 							x++
 						}
-						if j == i && c.column == col {
-							offset = line.Len()
+						cellStart := line.Len()
+						if c.text == "" {
+							line.WriteByte(' ')
+							x = c.column + 1
+						} else {
+							line.WriteString(c.text)
+							x = c.column + cellColumns(c.text)
 						}
-						line.WriteString(c.text)
-						x = c.column + 1
+						if j == i && col >= c.column && col < x {
+							offset = cellStart
+						}
 					}
 					if !list[j].wrapped {
 						break

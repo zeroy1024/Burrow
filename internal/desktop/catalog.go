@@ -257,7 +257,8 @@ func (a *app) readCatalog() error {
 		if h.protocol == "ssh" {
 			h.protocol = ""
 		}
-		if strings.TrimSpace(h.name) == "" || strings.TrimSpace(h.address) == "" || h.port < 1 || h.port > 65535 || h.os < 0 || h.os >= len(systems) {
+		if strings.TrimSpace(h.name) == "" || !profile.ValidHost(h.address) ||
+			strings.ContainsAny(h.address+h.user, "\r\n\x00") || h.port < 1 || h.port > 65535 || h.os < 0 || h.os >= len(systems) {
 			return errors.New("invalid profile endpoint")
 		}
 		scope := sectionSSH

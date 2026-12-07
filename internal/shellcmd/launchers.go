@@ -152,6 +152,18 @@ var containerRun = &launcher{
 	operands: 1, stopOptionsOnOperand: true,
 }
 
+// kubectl exec accepts flags before or after the pod operand unless -- stops
+// flag parsing, then the command to run inside the container.
+var kubectlExec = &launcher{
+	values: []string{"-c", "--container", "-n", "--namespace", "--context", "--kubeconfig",
+		"-f", "--filename", "--pod-running-timeout", "--as", "--as-group", "--as-uid",
+		"--token", "--server", "-s", "--user", "--cluster", "--certificate-authority",
+		"--client-certificate", "--client-key", "--request-timeout", "--tls-server-name",
+		"-v", "--v", "--vmodule", "--log-flush-frequency", "--cache-dir"},
+	flags:    []string{"-i", "--stdin", "-t", "--tty", "-q", "--quiet", "--insecure-skip-tls-verify"},
+	operands: 1,
+}
+
 var shells = []string{"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish"}
 
 func (a *analyzer) launch(name string, args []Arg, f frame) {
@@ -575,19 +587,24 @@ func (a *analyzer) kubectl(name string, args []Arg, f frame) {
 		}
 		return
 	}
-	hasDynamicAfterExec := false
-	for j := exec + 1; j < len(args); j++ {
-		if args[j].Dynamic {
-			hasDynamicAfterExec = true
-			continue
-		}
-		if args[j].Value == "--" {
-			a.invoke(args[j+1:], f.through(name+" exec"))
-			return
+	var starts []int
+	var scripts []Arg
+	if !kubectlExec.resolve(args, exec+1, &starts, &scripts) {
+		return
+	}
+	subFrame := f.through(name + " exec")
+	limit := len(args)
+	if len(starts) > 0 {
+		limit = starts[0]
+	}
+	for _, arg := range args[exec+1 : limit] {
+		if arg.Dynamic {
+			a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), subFrame.via)
+			break
 		}
 	}
-	if hasDynamicAfterExec {
-		a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), f.via)
+	for _, start := range starts {
+		a.invoke(args[start:], subFrame)
 	}
 }
 
@@ -619,14 +636,13 @@ func (a *analyzer) powershell(name string, args []Arg, f frame) {
 			return
 		}
 		rawArg := args[i].Value
-		v := strings.ToLower(rawArg)
-		if strings.HasPrefix(v, "/") && !strings.Contains(v[1:], "/") {
-			v = "-" + v[1:]
+		rawParam, rawVal, hasColon := strings.Cut(rawArg, ":")
+		param := strings.ToLower(rawParam)
+		if strings.HasPrefix(param, "/") && !strings.Contains(param[1:], "/") {
+			param = "-" + param[1:]
 		}
-		param, _, hasColon := strings.Cut(v, ":")
 		var inlineArg *Arg
 		if hasColon {
-			_, rawVal, _ := strings.Cut(rawArg, ":")
 			inlineArg = &Arg{Value: rawVal, raw: rawVal}
 		}
 		switch {
@@ -651,14 +667,40 @@ func (a *analyzer) powershell(name string, args []Arg, f frame) {
 			return
 		case param == "-f" || len(param) >= 3 && strings.HasPrefix("-file", param):
 			return
-		case slices.Contains([]string{"-ep", "-ex", "-executionpolicy", "-w", "-windowstyle", "-of", "-outputformat",
-			"-if", "-inputformat", "-wd", "-workingdirectory", "-config", "-configurationname", "-version", "-v",
-			"-psconsolefile", "-settingsfile", "-custompipename"}, param):
+		case psValueOption(param):
 			if !hasColon {
 				i++
 			}
 		}
 	}
+}
+
+func psValueOption(param string) bool {
+	switch param {
+	case "-ep", "-w", "-of", "-if", "-wd", "-v":
+		return true
+	}
+	for _, opt := range []struct {
+		full   string
+		minLen int
+	}{
+		{"-executionpolicy", 3},
+		{"-windowstyle", 2},
+		{"-outputformat", 2},
+		{"-inputformat", 2},
+		{"-workingdirectory", 3},
+		{"-configurationname", 5},
+		{"-version", 2},
+		{"-psconsolefile", 3},
+		{"-settingsfile", 3},
+		{"-custompipename", 3},
+		{"-encodedarguments", 9},
+	} {
+		if len(param) >= opt.minLen && strings.HasPrefix(opt.full, param) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *analyzer) psCommand(args []Arg, f frame) {
@@ -757,7 +799,7 @@ func containerEntrypoint(args []Arg) *Arg {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg.Dynamic {
-			continue
+			return nil
 		}
 		v := arg.Value
 		if v == "--" {
@@ -785,7 +827,10 @@ func containerEntrypoint(args []Arg) *Arg {
 			if known && next {
 				i++
 			}
+			continue
 		}
+		// Stop at the positional IMAGE operand; later words belong to the container command.
+		return nil
 	}
 	return nil
 }

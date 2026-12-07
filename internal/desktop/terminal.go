@@ -110,14 +110,14 @@ func (a *app) terminals(c *ui.Context, size ui.Point) {
 			}
 		}
 		for i, placement := range panes {
-			if placement.session == focusedSession {
+			if placement.session == focusedSession && !placement.session.closeMaximized {
 				targets[i] = a.terminalPane(c, tab, placement)
 			}
 		}
-		for _, placement := range panes {
+		for i, placement := range panes {
 			if placement.session.closeMaximized {
 				placement.rect = bounds
-				a.terminalPane(c, tab, placement)
+				targets[i] = a.terminalPane(c, tab, placement)
 			}
 		}
 		if !tab.Maximized && tab.zoomMix == 0 && len(tab.relayout.from) == 0 {

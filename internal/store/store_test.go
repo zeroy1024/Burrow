@@ -221,6 +221,20 @@ func TestMCPLifecyclePolicyOpsAndPrune(t *testing.T) {
 	if err := s.MCPBegin(ctx, activeOp, nil); err != nil {
 		t.Fatal(err)
 	}
+	partialOp := MCPOperation{
+		ID: "op-partial", KeyID: key.ID, KeyName: key.Name, ConnectionID: "conn-1",
+		Action: "fs.upload", Status: "partial_intercepted", StartedAt: oldStart, FinishedAt: oldStart.Add(time.Minute),
+	}
+	interruptedOp := MCPOperation{
+		ID: "op-interrupted", KeyID: key.ID, KeyName: key.Name, ConnectionID: "conn-1",
+		Action: "ssh.exec", Status: "interrupted", StartedAt: oldStart, FinishedAt: oldStart.Add(time.Minute),
+	}
+	if err := s.MCPBegin(ctx, partialOp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MCPBegin(ctx, interruptedOp, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	ops, total, err := s.MCPOperations(ctx, MCPOperationFilter{ToolsOnly: true, PolicyID: policy.ID})
 	if err != nil || total != 1 || len(ops) != 1 || ops[0].ID != oldOp.ID {
@@ -232,8 +246,10 @@ func TestMCPLifecyclePolicyOpsAndPrune(t *testing.T) {
 	if err := s.MCPPrune(ctx, now.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.MCPOperation(ctx, oldOp.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("old op after prune = %v, want sql.ErrNoRows", err)
+	for _, prunedID := range []string{oldOp.ID, partialOp.ID, interruptedOp.ID} {
+		if _, err := s.MCPOperation(ctx, prunedID); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("%s after prune = %v, want sql.ErrNoRows", prunedID, err)
+		}
 	}
 	if _, err := s.MCPOperation(ctx, activeOp.ID); err != nil {
 		t.Fatalf("active op should survive prune: %v", err)
@@ -394,5 +410,51 @@ func TestOpenConfiguresSQLitePragmas(t *testing.T) {
 	}
 	if got := s.db.Stats().MaxOpenConnections; got != 1 {
 		t.Errorf("MaxOpenConnections = %d, want 1", got)
+	}
+}
+
+func TestMigrateGatewaysHandlesDeletedJumpHostInWorkspaceEndpoint(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "v4.db")
+	raw, err := sql.Open("sqlite", sqliteURI(dbPath)+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, schema+mcpSchema+mcpPayloadSchema+vaultSchema+
+		"INSERT INTO vault_meta VALUES(1,'ready','{}'); PRAGMA user_version=4;"); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	// Historical workspace endpoint referencing a jumpHostId whose profile was deleted.
+	epVal := `{"id":"web","name":"Web","host":"10.0.0.2","port":22,"user":"root","auth":"password","ssh":{"jumpHostId":"deleted-bastion"}}`
+	epID := EndpointID([]byte(epVal))
+	wsVal := `{"version":2,"tabs":[{"root":{"session":{"endpointRef":"` + epID + `","temporary":true}},"focused":0}]}`
+	if _, err := raw.ExecContext(ctx, "INSERT INTO endpoints VALUES(?,NULL,?)", epID, epVal); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, "INSERT INTO workspace VALUES(1,1,?)", wsVal); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, "INSERT INTO workspace_endpoints VALUES(?)", epID); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	// Upgrading v4 -> v6 must succeed without bricking on the deleted jump host.
+	upgraded, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open(v4 db with deleted jump host in workspace) failed: %v", err)
+	}
+	defer upgraded.Close()
+
+	var newEP string
+	if err := upgraded.db.QueryRowContext(ctx, "SELECT value FROM endpoints LIMIT 1").Scan(&newEP); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(newEP, `"gateway":"ssh-deleted-bastion"`) || strings.Contains(newEP, `"gatewayRoute"`) {
+		t.Fatalf("migrated endpoint = %s, want gateway reference without frozen gatewayRoute", newEP)
 	}
 }

@@ -241,6 +241,12 @@ func (m *Manager) Initialize(ctx context.Context, items []PlainItem, keys map[st
 		return err
 	}
 	defer clear(key)
+	committed := false
+	defer func() {
+		if !committed {
+			m.cleanupUncommittedLocalKey(next.Header)
+		}
+	}()
 	for _, plain := range items {
 		item, err := encrypt(next.Header, key, plain)
 		if err != nil {
@@ -248,7 +254,11 @@ func (m *Manager) Initialize(ctx context.Context, items []PlainItem, keys map[st
 		}
 		next.Items = append(next.Items, item)
 	}
-	return m.commit(ctx, next, key, keys)
+	if err := m.commit(ctx, next, key, keys); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 // ChangeProtection rotates the DEK as well as its wrapping key, so old wrapping
@@ -297,6 +307,12 @@ func (m *Manager) ChangeProtection(ctx context.Context, current, nextPassword st
 		return KeyCleanup{}, err
 	}
 	defer clear(key)
+	committed := false
+	defer func() {
+		if !committed {
+			m.cleanupUncommittedLocalKey(next.Header)
+		}
+	}()
 	for _, item := range saved.Items {
 		data, err := decrypt(old, m.key, item)
 		if err != nil {
@@ -312,10 +328,21 @@ func (m *Manager) ChangeProtection(ctx context.Context, current, nextPassword st
 	if err := m.commit(ctx, next, key, nil); err != nil {
 		return KeyCleanup{}, err
 	}
+	committed = true
 	if old.Mode == "local" && old.KeyStorage != "keychain" {
 		return KeyCleanup{File: m.localPath(old.LocalKeyID)}, nil
 	}
 	return KeyCleanup{}, nil
+}
+
+// cleanupUncommittedLocalKey removes a freshly written local key file when an
+// operation fails before commit. When m.blocked is set the durable commit
+// outcome is unknown, so the file must stay on disk.
+func (m *Manager) cleanupUncommittedLocalKey(h store.VaultHeader) {
+	if m.blocked || h.Mode != "local" || h.KeyStorage != "file" || h.LocalKeyID == "" {
+		return
+	}
+	_ = os.Remove(m.localPath(h.LocalKeyID))
 }
 
 func (m *Manager) prepareHeader(password string, protected bool) (store.VaultSnapshot, []byte, error) {
@@ -346,6 +373,7 @@ func (m *Manager) prepareHeader(password string, protected bool) (store.VaultSna
 	aead, err := chacha20poly1305.NewX(kek)
 	if err != nil {
 		clear(key)
+		m.cleanupUncommittedLocalKey(h)
 		return store.VaultSnapshot{}, nil, err
 	}
 	h.Nonce = randomBytes(aead.NonceSize())

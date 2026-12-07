@@ -84,6 +84,7 @@ type testMCPBackend struct {
 	connections []Connection
 	openFilesFn func(context.Context, Connection) (fileclient.Client, error)
 	execFn      func(context.Context, Connection, string, func(bool, []byte)) (sshclient.ExecResult, error)
+	writeTextFn func(context.Context, Connection, string, string, string, func(context.Context, fileclient.Client, string) error) error
 	openCalls   atomic.Int32
 }
 
@@ -104,7 +105,10 @@ func (b *testMCPBackend) Exec(ctx context.Context, c Connection, cmd string, obs
 	}
 	return sshclient.ExecResult{}, nil
 }
-func (b *testMCPBackend) WriteText(context.Context, Connection, string, string, string, func(context.Context, fileclient.Client, string, bool) error) error {
+func (b *testMCPBackend) WriteText(ctx context.Context, c Connection, p, text, mode string, check func(context.Context, fileclient.Client, string) error) error {
+	if b.writeTextFn != nil {
+		return b.writeTextFn(ctx, c, p, text, mode, check)
+	}
 	return nil
 }
 func (b *testMCPBackend) Enqueue(context.Context, TransferRequest) (store.MCPTask, error) {
@@ -725,5 +729,201 @@ func TestErrorCodeMapsStandardErrors(t *testing.T) {
 		if got := errorCode(tc.err); got != tc.want {
 			t.Errorf("errorCode(%v) = %q, want %q", tc.err, got, tc.want)
 		}
+	}
+}
+
+func TestRemotePolicyRejectsBackslashesAndFoldsCaseUnicode(t *testing.T) {
+	ctx := context.Background()
+	client := &mockFileClient{
+		statFn: func(_ context.Context, p string) (fileclient.Entry, error) {
+			if p == "/C:/secrets" || p == "/Users/alice/.ssh" {
+				return fileclient.Entry{Name: path.Base(p), Directory: true}, nil
+			}
+			return fileclient.Entry{Name: path.Base(p)}, nil
+		},
+		resolveCanFn: func(_ context.Context, p string) (string, error) {
+			return path.Clean(p), nil
+		},
+	}
+	backend := &testMCPBackend{
+		connections: []Connection{
+			{ID: "win", Name: "Win", Protocol: "sftp", Host: "10.0.0.2", Port: 22, User: "admin", OS: "windows", Identity: "win-id"},
+			{ID: "mac", Name: "Mac", Protocol: "sftp", Host: "10.0.0.3", Port: 22, User: "alice", OS: "darwin", Identity: "mac-id"},
+			{ID: "lin", Name: "Lin", Protocol: "sftp", Host: "10.0.0.4", Port: 22, User: "root", OS: "linux", Identity: "lin-id"},
+		},
+		openFilesFn: func(context.Context, Connection) (fileclient.Client, error) { return client, nil },
+	}
+	s, _, _ := newTestService(t, backend)
+	s.accepting.Store(true)
+
+	key, _, err := s.CreateKey(ctx, store.MCPKey{
+		Name: "k1",
+		Grants: []store.MCPGrant{
+			{ConnectionID: "win", EndpointDigest: "win-id", Read: true},
+			{ConnectionID: "mac", EndpointDigest: "mac-id", Read: true},
+			{ConnectionID: "lin", EndpointDigest: "lin-id", Read: true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "protect-remote", Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+		FileRules: []store.MCPFileRule{
+			{Side: "remote", Kind: "dir", Path: "/C:/secrets", IncludeSubdirs: true, DeniedActions: map[string]bool{"read": true, "browse": true}},
+			{Side: "remote", Kind: "file", Path: "/Users/alice/.ssh/id_ed25519", DeniedActions: map[string]bool{"read": true}},
+			{Side: "remote", Kind: "file", Path: "/Users/alice/caf\u00e9", DeniedActions: map[string]bool{"read": true}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Backslashes in remote file paths must be rejected at decodeInput and canonicalRemote.
+	rawBackslash, _ := json.Marshal(map[string]any{"connection_id": "win", "path": `/C:/public\..\secrets\key.txt`})
+	if _, err := s.Call(ctx, key.ID, "files_read", rawBackslash); errorCode(err) != "invalid_argument" {
+		t.Fatalf("files_read with backslash = %q (%v), want invalid_argument", errorCode(err), err)
+	}
+	if err := s.CheckFileForOS(ctx, key.ID, "win", "remote", "windows", `/C:/secrets\key.txt`, "read", client); errorCode(err) != "path_unverifiable" {
+		t.Fatalf("CheckFileForOS with backslash = %q (%v), want path_unverifiable", errorCode(err), err)
+	}
+
+	// Case-insensitive and NFD/NFC remote paths must be intercepted on Windows/macOS (and unknown OS).
+	if err := s.CheckFileForOS(ctx, key.ID, "win", "remote", "windows", "/c:/SECRETS/Key.txt", "read", client); errorCode(err) != "intercepted" {
+		t.Fatalf("windows case mismatch = %q (%v), want intercepted", errorCode(err), err)
+	}
+	if err := s.CheckFileForOS(ctx, key.ID, "mac", "remote", "darwin", "/Users/alice/.ssh/ID_ED25519", "read", client); errorCode(err) != "intercepted" {
+		t.Fatalf("darwin case mismatch = %q (%v), want intercepted", errorCode(err), err)
+	}
+	if err := s.CheckFileForOS(ctx, key.ID, "mac", "remote", "darwin", "/Users/alice/cafe\u0301", "read", client); errorCode(err) != "intercepted" {
+		t.Fatalf("darwin NFD mismatch = %q (%v), want intercepted", errorCode(err), err)
+	}
+	// Confirmed Linux keeps case-sensitive matching.
+	if err := s.CheckFileForOS(ctx, key.ID, "lin", "remote", "linux", "/Users/alice/.ssh/ID_ED25519", "read", client); err != nil {
+		t.Fatalf("linux different case = %v, want nil", err)
+	}
+}
+
+func TestAuthorizeLocalSymlinkAncestorAndUnreadableDir(t *testing.T) {
+	base := t.TempDir()
+	realWork := filepath.Join(base, "real", "work")
+	if err := os.MkdirAll(realWork, 0755); err != nil {
+		t.Fatal(err)
+	}
+	targetFile := filepath.Join(realWork, "a.txt")
+	if err := os.WriteFile(targetFile, []byte("ok"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	aliasParent := filepath.Join(base, "alias")
+	if err := os.Symlink(filepath.Join(base, "real"), aliasParent); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	insideLink := filepath.Join(realWork, "link.txt")
+	if err := os.Symlink(targetFile, insideLink); err != nil {
+		t.Fatal(err)
+	}
+	aliasWork := filepath.Join(aliasParent, "work")
+	key := store.MCPKey{
+		UploadDirs: []string{filepath.Join(base, "missing-dir"), aliasWork},
+	}
+	got, err := AuthorizeLocal(key, filepath.Join(aliasWork, "a.txt"), false)
+	if err != nil {
+		t.Fatalf("AuthorizeLocal via symlinked ancestor = %v", err)
+	}
+	wantReal, _ := filepath.EvalSymlinks(targetFile)
+	if got != wantReal {
+		t.Fatalf("AuthorizeLocal returned %q, want %q", got, wantReal)
+	}
+	if _, err := AuthorizeLocal(key, targetFile, false); err != nil {
+		t.Fatalf("AuthorizeLocal via canonical path = %v", err)
+	}
+	if _, err := AuthorizeLocal(key, filepath.Join(aliasWork, "link.txt"), false); errorCode(err) != "path_unverifiable" {
+		t.Fatalf("AuthorizeLocal on symlink inside root = %q (%v), want path_unverifiable", errorCode(err), err)
+	}
+}
+
+func TestMCPAuthLimiterValidKeyRecoveryAndMgmtErrors(t *testing.T) {
+	ctx := t.Context()
+	symlinkClient := &mockFileClient{
+		statFn: func(_ context.Context, p string) (fileclient.Entry, error) {
+			switch p {
+			case "/public/link", "/protected/link":
+				return fileclient.Entry{Name: "link", Symlink: true}, nil
+			case "/public", "/protected":
+				return fileclient.Entry{Name: path.Base(p), Directory: true}, nil
+			default:
+				return fileclient.Entry{}, fs.ErrNotExist
+			}
+		},
+	}
+	backend := &testMCPBackend{
+		connections: []Connection{{ID: "c1", Name: "sftp", Protocol: "sftp", Host: "example.com", Port: 22, User: "u", Identity: "id1"}},
+		openFilesFn: func(context.Context, Connection) (fileclient.Client, error) { return symlinkClient, nil },
+	}
+	s, _, _ := newTestService(t, backend)
+	cfg := Config{Enabled: true, Host: "127.0.0.1", Port: 7801, RetentionDays: 30}
+	s.config = cfg
+	s.accepting.Store(true)
+
+	key, secret, err := s.CreateKey(ctx, store.MCPKey{
+		Name:   "k1",
+		Grants: []store.MCPGrant{{ConnectionID: "c1", EndpointDigest: "id1", Read: true, Write: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "p1", Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+		FileRules: []store.MCPFileRule{{Side: "remote", Kind: "dir", Path: "/protected", IncludeSubdirs: true, DeniedActions: map[string]bool{"browse": true, "write": true}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// L3: files_stat allows inspecting a symlink outside protected dir, while still blocking one inside.
+	rawPub, _ := json.Marshal(map[string]any{"connection_id": "c1", "path": "/public/link"})
+	if _, err := s.Call(ctx, key.ID, "files_stat", rawPub); err != nil {
+		t.Fatalf("files_stat(/public/link) = %v, want nil", err)
+	}
+	rawProt, _ := json.Marshal(map[string]any{"connection_id": "c1", "path": "/protected/link"})
+	if _, err := s.Call(ctx, key.ID, "files_stat", rawProt); errorCode(err) != "intercepted" {
+		t.Fatalf("files_stat(/protected/link) = %q (%v), want intercepted", errorCode(err), err)
+	}
+
+	// M4: DeletePolicy on missing ID and stale SavePolicy version must not trigger storageFault.
+	if err := s.DeletePolicy(ctx, "nonexistent"); errorCode(err) != "not_found" {
+		t.Fatalf("DeletePolicy missing = %q (%v), want not_found", errorCode(err), err)
+	}
+	policies, _ := s.Store.MCPPolicies(ctx)
+	stale := policies[0]
+	if err := s.SavePolicy(ctx, stale); errorCode(err) != "conflict" {
+		t.Fatalf("SavePolicy stale version = %q (%v), want conflict", errorCode(err), err)
+	}
+	if s.fault.Load() || !s.Accepting() {
+		t.Fatalf("business errors faulted service: fault=%v accepting=%v", s.fault.Load(), s.Accepting())
+	}
+
+	// M3: Unauthenticated flood must not lock out a valid authenticated key.
+	handler := s.Handler(cfg)
+	for range 25 {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7801/mcp", strings.NewReader("{}"))
+		req.Host = "127.0.0.1:7801"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+	}
+	validInit := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7801/mcp", strings.NewReader(validInit))
+	req.Host = "127.0.0.1:7801"
+	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid key locked out during unauth flood: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// L4: Unknown tasks_* tool in fault recovery mode must return unknown_tool.
+	s.fault.Store(true)
+	if _, err := s.Call(ctx, key.ID, "tasks_invalid", json.RawMessage(`{}`)); errorCode(err) != "unknown_tool" {
+		t.Fatalf("faulted tasks_invalid = %q (%v), want unknown_tool", errorCode(err), err)
 	}
 }

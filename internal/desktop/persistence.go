@@ -209,6 +209,10 @@ type storedWorkspaceSession = workspace.Session
 type storedFileTab = workspace.FileTab
 
 func (a *app) workspaceSnapshot() *storedWorkspace {
+	return a.workspaceSnapshotExcluding("")
+}
+
+func (a *app) workspaceSnapshotExcluding(excludeProfileID string) *storedWorkspace {
 	result := &storedWorkspace{
 		Version: 2, Tabs: []storedWorkspaceTab{}, FileTabs: []storedFileTab{},
 		Section: a.section, ActiveFile: a.activeFile,
@@ -227,20 +231,78 @@ func (a *app) workspaceSnapshot() *storedWorkspace {
 		result.Connections = append(result.Connections, storedWorkspaceConnection{ID: id, Endpoint: stored.Endpoint})
 		return id
 	}
-	result.ActiveSSH = a.tabs.Active
-	for _, tab := range a.tabs.Items {
-		result.Tabs = append(result.Tabs, workspace.SaveTab(tab.paneTab, func(s *remoteSession) *workspace.Session {
-			stored := snapshotWorkspaceSession(s.endpoint, s.config, s.temporary, connectionID(s.connection))
-			return &stored
-		}))
+	var filterLayout func(n *workspace.Layout[remoteSession]) (*workspace.Layout[workspace.Session], []*remoteSession)
+	filterLayout = func(n *workspace.Layout[remoteSession]) (*workspace.Layout[workspace.Session], []*remoteSession) {
+		if n == nil {
+			return nil, nil
+		}
+		if n.Session != nil {
+			if excludeProfileID != "" && !n.Session.temporary && n.Session.endpoint.session.ID == excludeProfileID {
+				return nil, nil
+			}
+			stored := snapshotWorkspaceSession(n.Session.endpoint, n.Session.config, n.Session.temporary, connectionID(n.Session.connection))
+			return &workspace.Layout[workspace.Session]{Session: &stored}, []*remoteSession{n.Session}
+		}
+		first, firstSessions := filterLayout(n.First)
+		second, secondSessions := filterLayout(n.Second)
+		if first == nil {
+			return second, secondSessions
+		}
+		if second == nil {
+			return first, firstSessions
+		}
+		return &workspace.Layout[workspace.Session]{First: first, Second: second, Stacked: n.Stacked, Ratio: n.Ratio}, append(firstSessions, secondSessions...)
 	}
-	for _, session := range a.fileSessions {
+	activeSSH := a.tabs.Active
+	for i, tab := range a.tabs.Items {
+		if excludeProfileID == "" {
+			result.Tabs = append(result.Tabs, workspace.SaveTab(tab.paneTab, func(s *remoteSession) *workspace.Session {
+				stored := snapshotWorkspaceSession(s.endpoint, s.config, s.temporary, connectionID(s.connection))
+				return &stored
+			}))
+			continue
+		}
+		root, kept := filterLayout(tab.Root)
+		if root == nil {
+			if i < activeSSH {
+				activeSSH--
+			}
+			continue
+		}
+		focused := slices.Index(kept, tab.Focused)
+		maximized := tab.Maximized && len(kept) > 1
+		if focused < 0 {
+			focused = 0
+			maximized = false
+		}
+		result.Tabs = append(result.Tabs, storedWorkspaceTab{Root: root, Focused: focused, Maximized: maximized})
+	}
+	if len(result.Tabs) == 0 {
+		activeSSH = 0
+	} else if activeSSH >= len(result.Tabs) {
+		activeSSH = len(result.Tabs) - 1
+	}
+	result.ActiveSSH = activeSSH
+	activeFile := a.activeFile
+	for i, session := range a.fileSessions {
+		if excludeProfileID != "" && !session.temporary && session.endpoint.session.ID == excludeProfileID {
+			if i < activeFile {
+				activeFile--
+			}
+			continue
+		}
 		result.FileTabs = append(result.FileTabs, storedFileTab{
 			ID:        session.restoreID,
 			Session:   snapshotWorkspaceSession(session.endpoint, session.config, session.temporary, connectionID(session.connection)),
 			LocalPath: session.local.path, RemotePath: session.remote.path,
 		})
 	}
+	if len(result.FileTabs) == 0 {
+		activeFile = 0
+	} else if activeFile >= len(result.FileTabs) {
+		activeFile = len(result.FileTabs) - 1
+	}
+	result.ActiveFile = activeFile
 	return result
 }
 

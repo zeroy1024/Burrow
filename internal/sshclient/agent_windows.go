@@ -19,9 +19,19 @@ func DialAgent(ctx context.Context) (net.Conn, error) {
 	if address == "" {
 		address = `\\.\pipe\openssh-ssh-agent`
 	}
-	address = filepath.FromSlash(address)
-	if !strings.HasPrefix(strings.ToLower(address), `\\.\pipe\`) {
+	address = filepath.FromSlash(strings.TrimSpace(address))
+	const prefix = `\\.\pipe\`
+	if len(address) <= len(prefix) || !strings.EqualFold(address[:len(prefix)], prefix) {
 		return nil, errors.New("Windows SSH_AUTH_SOCK must name a local named pipe")
+	}
+	tail := address[len(prefix):]
+	if strings.ContainsRune(tail, 0) || strings.HasPrefix(tail, `\`) || strings.HasSuffix(tail, `\`) {
+		return nil, errors.New("Windows SSH_AUTH_SOCK must name a local named pipe")
+	}
+	for _, segment := range strings.Split(tail, `\`) {
+		if segment == "" || segment == "." || segment == ".." {
+			return nil, errors.New("Windows SSH_AUTH_SOCK must name a local named pipe")
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

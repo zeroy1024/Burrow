@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -30,6 +31,8 @@ const (
 	updateGitHubAPI  = "https://api.github.com"
 )
 
+const updateBodyStallTimeout = 60 * time.Second
+
 // directTransport ignores both the system proxy and the proxy environment.
 var directTransport = func() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -38,16 +41,87 @@ var directTransport = func() *http.Transport {
 	return transport
 }()
 
+var proxyTransport = sync.OnceValue(func() *http.Transport {
+	transport := netproxy.Transport().Clone()
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	return transport
+})
+
+// stalledReadCloser aborts an update response body if no bytes arrive within
+// timeout, preventing a dropped TCP connection from wedging the updater.
+type stalledReadCloser struct {
+	body    io.ReadCloser
+	timeout time.Duration
+	mu      sync.Mutex
+	timer   *time.Timer
+	closed  bool
+}
+
+func newStalledReadCloser(body io.ReadCloser, timeout time.Duration) io.ReadCloser {
+	s := &stalledReadCloser{body: body, timeout: timeout}
+	s.timer = time.AfterFunc(timeout, func() { _ = s.Close() })
+	return s
+}
+
+func (s *stalledReadCloser) Read(p []byte) (int, error) {
+	s.mu.Lock()
+	if !s.closed && s.timer != nil {
+		s.timer.Reset(s.timeout)
+	}
+	s.mu.Unlock()
+	return s.body.Read(p)
+}
+
+func (s *stalledReadCloser) Close() error {
+	s.mu.Lock()
+	already := s.closed
+	s.closed = true
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.mu.Unlock()
+	if already {
+		return nil
+	}
+	return s.body.Close()
+}
+
 // updateSource serves the manifests and archives that the release workflow
 // publishes to GitHub Releases. MyGo still verifies every download against
 // the public key built into the app, so a mirror cannot change its content.
 type updateSource struct {
 	systemProxy bool
 	// mirror is prefixed to github.com URLs, e.g. https://mirror.example/.
-	mirror string
+	mirror  string
+	ready   <-chan struct{}
+	appCtx  context.Context
+	isReady func() bool
+}
+
+func (s updateSource) waitReady(ctx context.Context) error {
+	if s.ready != nil {
+		var appDone <-chan struct{}
+		if s.appCtx != nil {
+			appDone = s.appCtx.Done()
+		}
+		select {
+		case <-s.ready:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-appDone:
+			return s.appCtx.Err()
+		}
+	}
+	if s.isReady != nil && !s.isReady() {
+		return errAppUnavailable
+	}
+	return nil
 }
 
 func (s updateSource) Manifest(ctx context.Context, prereleases bool) (io.ReadCloser, error) {
+	if err := s.waitReady(ctx); err != nil {
+		return nil, err
+	}
 	name := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
 	release := "latest/download"
 	if prereleases {
@@ -105,7 +179,7 @@ func (s updateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 	request.Header.Set("User-Agent", "burrow-updater")
 	transport := directTransport
 	if s.systemProxy {
-		transport = netproxy.Transport()
+		transport = proxyTransport()
 	}
 	client := &http.Client{
 		Transport:     transport,
@@ -119,7 +193,7 @@ func (s updateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 		response.Body.Close()
 		return nil, fmt.Errorf("GET %s: %s", rawURL, response.Status)
 	}
-	return response.Body, nil
+	return newStalledReadCloser(response.Body, updateBodyStallTimeout), nil
 }
 
 func validateUpdateMirror(raw string) (string, error) {
@@ -203,7 +277,13 @@ func checkUpdateRedirect(req *http.Request, via []*http.Request) error {
 // and mirror. A check already under way keeps the source it started with.
 func (a *app) applyUpdatePreferences() {
 	mygo.Updater.SetPrereleases(a.prefs.UpdateChannel == "preview")
-	mygo.Updater.SetSource(updateSource{systemProxy: a.prefs.UpdateSystemProxy, mirror: a.prefs.UpdateMirror})
+	mygo.Updater.SetSource(updateSource{
+		systemProxy: a.prefs.UpdateSystemProxy,
+		mirror:      a.prefs.UpdateMirror,
+		ready:       a.updateReadyCh,
+		appCtx:      a.ctx,
+		isReady:     a.updateAllowed.Load,
+	})
 }
 
 func (a *app) updateSettings(c *ui.Context) {
@@ -239,11 +319,27 @@ func (a *app) updateSettings(c *ui.Context) {
 			}
 		}},
 		{"UpdateMirror", locales.T("updateMirror"), locales.T("updateMirrorDetail"), "", func() {
-			if uikit.Input(c, &a.prefs.UpdateMirror, uikit.InputProps{
-				Mono: true, Label: locales.T("updateMirror"), Placeholder: "https://",
-			}).Width(t.Size.SettingsSelect).Changed() {
-				a.updatePreferencesChanged()
+			if !a.settingsUI.updateMirrorLoaded {
+				a.settingsUI.updateMirrorDraft = a.prefs.UpdateMirror
+				a.settingsUI.updateMirrorLoaded = true
 			}
+			ui.Column(c).Gap(4).Width(t.Size.SettingsSelect).Children(func() {
+				input := uikit.Input(c, &a.settingsUI.updateMirrorDraft, uikit.InputProps{
+					Mono: true, Label: locales.T("updateMirror"), Placeholder: "https://", DeferStyle: true,
+				}).FillWidth()
+				mirror, err := validateUpdateMirror(a.settingsUI.updateMirrorDraft)
+				errText := ""
+				if err != nil {
+					errText = locales.ErrorText(err).String()
+				}
+				uikit.StyleFormControl(input, errText)
+				if errText != "" {
+					uikit.FieldMessage(c, errText, uikit.FieldMessageProps{Tone: uikit.ToneDanger})
+				} else if input.Changed() && mirror != a.prefs.UpdateMirror {
+					a.prefs.UpdateMirror = mirror
+					a.updatePreferencesChanged()
+				}
+			})
 		}},
 	})
 }

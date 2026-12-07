@@ -246,14 +246,23 @@ const (
 	SystemCount
 )
 
-var hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$`)
+var (
+	hostnamePattern    = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$`)
+	environmentPattern = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*=[^\\r\\n\\x00]*$")
+)
+
+const maxGatewayHops = 16
 
 func ValidHost(value string) bool {
-	if strings.IndexFunc(value, unicode.IsSpace) >= 0 {
+	if value == "" || strings.IndexFunc(value, unicode.IsSpace) >= 0 || strings.ContainsAny(value, "\r\n\x00") {
 		return false
 	}
 	if strings.HasPrefix(value, "[") || strings.HasSuffix(value, "]") {
-		return strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") && net.ParseIP(value[1:len(value)-1]) != nil
+		if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
+			return false
+		}
+		ip := net.ParseIP(value[1 : len(value)-1])
+		return ip != nil && ip.To4() == nil
 	}
 	if net.ParseIP(value) != nil {
 		return true
@@ -268,6 +277,28 @@ func ValidHost(value string) bool {
 		}
 	}
 	return true
+}
+
+// NormalizeHost trims surrounding whitespace and strips brackets from a valid
+// bracketed IPv6 literal so callers pass canonical hosts to net.JoinHostPort.
+func NormalizeHost(value string) string {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		inner := value[1 : len(value)-1]
+		if ip := net.ParseIP(inner); ip != nil && ip.To4() == nil {
+			return inner
+		}
+	}
+	return value
+}
+
+func validateEnvVars(env []string) error {
+	for _, entry := range env {
+		if !environmentPattern.MatchString(entry) {
+			return errors.New("invalid SSH environment variable")
+		}
+	}
+	return nil
 }
 
 func (config Config) Validate(protocol string, keyIDs map[string]bool) error {
@@ -299,9 +330,12 @@ func (config Config) Validate(protocol string, keyIDs map[string]bool) error {
 		if err := validateForwardRules(options.Forwards); err != nil {
 			return err
 		}
+		if err := validateEnvVars(options.Env); err != nil {
+			return err
+		}
 	}
 	if config.GatewayRoute != nil {
-		if err := ValidateRoute(*config.GatewayRoute); err != nil {
+		if err := validateRouteFor(config.ID, *config.GatewayRoute); err != nil {
 			return err
 		}
 	}
@@ -367,6 +401,9 @@ func ValidateTransferEndpoint(endpoint Endpoint, files bool) error {
 		if err := validateForwardRules(options.Forwards); err != nil {
 			return err
 		}
+		if err := validateEnvVars(options.Env); err != nil {
+			return err
+		}
 	}
 	if options := endpoint.Files; options != nil {
 		if !slices.Contains([]string{"UTF-8", "GBK", "GB18030", "Big5", "Shift_JIS", "EUC-KR", "ISO-8859-1"}, options.Encoding) {
@@ -378,7 +415,7 @@ func ValidateTransferEndpoint(endpoint Endpoint, files bool) error {
 		}
 	}
 	if endpoint.GatewayRoute != nil {
-		return ValidateRoute(*endpoint.GatewayRoute)
+		return validateRouteFor(endpoint.ID, *endpoint.GatewayRoute)
 	}
 	return nil
 }
@@ -388,8 +425,26 @@ func SameTransferEndpoint(left, right Endpoint) bool {
 		left.Auth == right.Auth && left.KeyID == right.KeyID && left.ID == right.ID
 }
 
+func validateRouteFor(targetID string, route []GatewayHop) error {
+	if err := ValidateRoute(route); err != nil {
+		return err
+	}
+	if targetID != "" {
+		for _, hop := range route {
+			if hop.Kind == "ssh" && hop.SSH != nil && hop.SSH.ID == targetID {
+				return locales.Err("messageInvalidGatewaySnapshotIdOrRoutingLoop")
+			}
+		}
+	}
+	return nil
+}
+
 func ValidateRoute(route []GatewayHop) error {
+	if len(route) > maxGatewayHops {
+		return locales.Err("messageInvalidGatewaySnapshotIdOrRoutingLoop")
+	}
 	seen := map[string]bool{}
+	seenSSH := map[string]bool{}
 	for index, hop := range route {
 		if hop.ID == "" || seen[hop.ID] {
 			return locales.Err("messageInvalidGatewaySnapshotIdOrRoutingLoop")
@@ -403,6 +458,10 @@ func ValidateRoute(route []GatewayHop) error {
 			if err := ValidateTransferEndpoint(*hop.SSH, false); err != nil {
 				return err
 			}
+			if seenSSH[hop.SSH.ID] {
+				return locales.Err("messageInvalidGatewaySnapshotIdOrRoutingLoop")
+			}
+			seenSSH[hop.SSH.ID] = true
 		case "socks5":
 			if hop.SSH != nil || hop.SOCKS == nil || hop.WG != nil {
 				return locales.Err("messageInvalidSocks5GatewaySnapshot")

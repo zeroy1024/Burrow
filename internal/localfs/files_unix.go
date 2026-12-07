@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 func OpenFile(name string, flags int, mode fs.FileMode) (*os.File, error) {
@@ -23,22 +25,36 @@ func OpenFile(name string, flags int, mode fs.FileMode) (*os.File, error) {
 		return nil, err
 	}
 	defer parent.Close()
-	if info, statErr := parent.Lstat(base); statErr == nil && !info.Mode().IsRegular() {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
-	}
-	file, err := parent.OpenFile(base, (flags&^os.O_TRUNC)|syscall.O_NOFOLLOW, mode.Perm())
+	dir, err := parent.Open(".")
 	if err != nil {
 		return nil, err
 	}
-	info, err := file.Stat()
-	if err == nil && !info.Mode().IsRegular() {
-		err = &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
-	}
-	if err == nil && flags&os.O_TRUNC != 0 {
-		err = file.Truncate(0)
-	}
+	defer dir.Close()
+	// os.Root.OpenFile follows in-root symlinks when O_EXCL is unset; use
+	// openat directly with O_NOFOLLOW|O_NONBLOCK so symlinks and FIFOs fail atomically.
+	openFlags := (flags &^ os.O_TRUNC) | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
+	fd, err := unix.Openat(int(dir.Fd()), base, openFlags, uint32(mode.Perm()))
 	if err != nil {
-		return nil, errors.Join(err, file.Close())
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		_ = unix.Close(fd)
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	if err := unix.SetNonblock(fd, false); err != nil {
+		_ = unix.Close(fd)
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	file := os.NewFile(uintptr(fd), name)
+	if flags&os.O_TRUNC != 0 {
+		if err := file.Truncate(0); err != nil {
+			return nil, errors.Join(err, file.Close())
+		}
 	}
 	return file, nil
 }

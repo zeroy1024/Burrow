@@ -289,4 +289,121 @@ func TestLocalDestinationRejectsAliasOfEarlierEntry(t *testing.T) {
 	if err := run.checkLocalDestination(t.Context(), target, filepath.Join(directory, "data (2).txt")); err != nil {
 		t.Fatal(err)
 	}
+
+	// Remote upload case-collision detection: rejects case-insensitive alias, allows case-sensitive sibling.
+	caseInsensitiveRemote := &remoteCaseTestClient{files: map[string]string{"/dir/readme.md": "readme.md"}, insensitive: true}
+	uploadRun := &Run{localCompleted: map[string][]string{}, targetRemote: true}
+	uploadRun.rememberLocalDestination("/dir/readme.md")
+	if err := uploadRun.checkLocalDestination(t.Context(), caseInsensitiveRemote, "/dir/README.md"); err == nil {
+		t.Fatal("upload allowed case-colliding sibling to overwrite on case-insensitive remote server")
+	}
+	caseSensitiveRemote := &remoteCaseTestClient{files: map[string]string{"/dir/readme.md": "readme.md"}, insensitive: false}
+	if err := uploadRun.checkLocalDestination(t.Context(), caseSensitiveRemote, "/dir/README.md"); err != nil {
+		t.Fatalf("upload rejected distinct case sibling on case-sensitive remote server: %v", err)
+	}
+
+	// recoverTransferCommit must succeed on a committed write-only (0200) destination when stage is consumed.
+	destEntry := fileclient.Entry{Name: "secret.txt", Size: 5, Mode: 0200, ModeKnown: true, Owner: "u:g"}
+	writeOnlyTarget := &copyTestClient{files: map[string][]byte{"/dir/secret.txt": []byte("12345")}, fixed: &destEntry, readErr: fs.ErrPermission}
+	job := &Job{Root: &Node{
+		Destination: "/dir/secret.txt",
+		Temporary:   "/dir/.stage/tmp.part",
+		Committing:  true,
+		Digest:      "abc",
+		Entry:       fileclient.Entry{Size: 5},
+		Approved:    &destEntry,
+		Staged:      &destEntry,
+	}}
+	if err := recoverTransferCommit(t.Context(), writeOnlyTarget, job, job.Root, &Run{}); err != nil {
+		t.Fatalf("recoverTransferCommit failed on committed write-only destination: %v", err)
+	}
+	if !job.Root.Done {
+		t.Fatal("recoverTransferCommit did not mark write-only destination Done")
+	}
+}
+
+type remoteCaseTestClient struct {
+	fileclient.Client
+	files       map[string]string
+	insensitive bool
+}
+
+func (c *remoteCaseTestClient) Stat(_ context.Context, name string) (fileclient.Entry, error) {
+	if exact, ok := c.files[name]; ok {
+		return fileclient.Entry{Name: exact}, nil
+	}
+	if c.insensitive {
+		for k, exact := range c.files {
+			if strings.EqualFold(k, name) {
+				return fileclient.Entry{Name: exact}, nil
+			}
+		}
+	}
+	return fileclient.Entry{}, fs.ErrNotExist
+}
+
+func (c *remoteCaseTestClient) ReadDir(_ context.Context, _ string) ([]fileclient.Entry, error) {
+	out := make([]fileclient.Entry, 0, len(c.files))
+	for _, exact := range c.files {
+		out = append(out, fileclient.Entry{Name: exact})
+	}
+	return out, nil
+}
+
+func TestTransferM12M13M14Fixes(t *testing.T) {
+	ctx := t.Context()
+
+	// M12: checkStageDirectory maps fs.ErrNotExist from plain Stat to ErrStageAbsent.
+	plainClient := &remoteCaseTestClient{files: map[string]string{}}
+	if err := checkStageDirectory(ctx, plainClient, &Node{StageDirectory: "/missing"}); !errors.Is(err, fileclient.ErrStageAbsent) {
+		t.Fatalf("checkStageDirectory missing dir = %v, want ErrStageAbsent", err)
+	}
+
+	// M13: recoverTransferCommit with Approved==nil and surviving stage must NOT adopt an unrelated 0-byte destination.
+	dir := t.TempDir()
+	stage := filepath.Join(dir, ".burrow-stage.part")
+	dest := filepath.Join(dir, "empty.txt")
+	if err := os.WriteFile(stage, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dest, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	local := fileclient.NewLocal()
+	t.Cleanup(func() { local.Close() })
+	stageInfo, err := local.Stat(ctx, stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyHash := sha256.Sum256(nil)
+	node := &Node{
+		Entry:       fileclient.Entry{Name: "empty.txt", Size: 0},
+		Destination: dest,
+		Temporary:   stage,
+		Committing:  true,
+		Digest:      hex.EncodeToString(emptyHash[:]),
+		Staged:      &stageInfo,
+	}
+	job := &Job{Root: node, Temporary: map[string]struct{}{stage: {}}}
+	if err := recoverTransferCommit(ctx, local, job, node, &Run{}); err != nil {
+		t.Fatalf("recoverTransferCommit = %v", err)
+	}
+	if node.Done || node.Committing {
+		t.Fatalf("expected unrelated destination not adopted (Done=%v, Committing=%v)", node.Done, node.Committing)
+	}
+
+	// M14: Queue.Finish reports completion if transfer committed cleanly even after RemoveRequested raced.
+	q := &Queue[string]{}
+	task := &Task[string]{
+		ID:              1,
+		State:           Running,
+		RemoveRequested: true,
+		Job:             &Job{Root: &Node{Destination: dest}, Temporary: map[string]struct{}{}},
+	}
+	run := &Run{Cancel: func() {}}
+	task.Run = run
+	q.Tasks = append(q.Tasks, task)
+	if committed := q.Finish(task, run, false, nil); !committed || task.State != Done || task.RemoveRequested {
+		t.Fatalf("Queue.Finish committed race = committed:%v state:%v remove:%v", committed, task.State, task.RemoveRequested)
+	}
 }

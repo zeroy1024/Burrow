@@ -820,8 +820,12 @@ func (a *app) dockSession(tab *workspaceTab, target *remoteSession, value any, p
 					if active := slices.Index(a.tabs.Items, tab); active >= 0 {
 						a.tabs.Active = active
 					}
-				} else if source.tab.Focused == session {
-					source.tab.Focused = source.tab.Root.FirstSession()
+				} else {
+					if source.tab.Focused == session {
+						source.tab.Focused = source.tab.Root.FirstSession()
+						a.setPaneZoom(source.tab, false)
+					}
+					a.syncPaneZoom(source.tab)
 				}
 			}
 			targetNode := tab.Root.Find(target)
@@ -1101,7 +1105,12 @@ func (a *app) beginWorkspaceFrame(c *ui.Context) {
 
 func (a *app) updatePaneClosures(c *ui.Context) {
 	t := theme.Current()
-	for _, tab := range a.tabs.Items {
+	// Snapshot the tab slice: removePane can delete an emptied tab from
+	// a.tabs.Items (zeroing the trailing slot in the backing array).
+	for _, tab := range slices.Clone(a.tabs.Items) {
+		if tab == nil || tab.Root == nil {
+			continue
+		}
 		for _, session := range tab.Root.Sessions() {
 			if !session.closing {
 				continue
@@ -1112,6 +1121,9 @@ func (a *app) updatePaneClosures(c *ui.Context) {
 			remaining := t.Motion.Duration.PaneClose - c.Now().Sub(session.closeStarted)
 			if remaining <= 0 {
 				a.removePane(tab, session)
+				if tab.Root == nil {
+					break
+				}
 			} else {
 				c.After(remaining)
 			}

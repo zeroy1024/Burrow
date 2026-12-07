@@ -94,9 +94,8 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 	if err := reconcileTransferCommits(ctx, target, job, job.Root, run); err != nil {
 		return err
 	}
-	if job.SourceRemote {
-		run.localCompleted = make(map[string][]string)
-	}
+	run.localCompleted = make(map[string][]string)
+	run.targetRemote = !job.SourceRemote
 	if err := verifyCompletedTransfers(ctx, target, job.Root, run); err != nil {
 		return err
 	}
@@ -249,6 +248,25 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 		} else {
 			output, err = target.OpenWrite(ctx, node.Temporary, offset, offset == 0)
 		}
+		if err != nil && offset > 0 && errors.Is(err, fileclient.ErrResumeUnsupported) {
+			if closeErr := input.Close(); closeErr != nil {
+				return errors.Join(err, closeErr)
+			}
+			offset = 0
+			resume.offset = 0
+			resume.hash = sha256.New()
+			node.Checkpoint = nil
+			run.Bytes.Store(job.DoneBytes)
+			input, err = source.OpenRead(ctx, node.Source, 0)
+			if err != nil {
+				return err
+			}
+			if privateWriter != nil {
+				output, _, err = privateWriter.OpenPrivateWrite(ctx, node.Temporary, 0, true, false)
+			} else {
+				output, err = target.OpenWrite(ctx, node.Temporary, 0, true)
+			}
+		}
 		if err != nil {
 			return errors.Join(err, input.Close())
 		}
@@ -324,7 +342,7 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 				newRelease()
 				return locales.Err("messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot")
 			}
-			if destRelease != nil && destination != node.Destination {
+			if destRelease != nil {
 				destRelease()
 			}
 			destRelease = newRelease
@@ -342,6 +360,14 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 		}
 		if job.MCPCheck != nil {
 			if err := job.MCPCheck(ctx, source, target, node, node.Destination); err != nil {
+				return err
+			}
+		}
+		if err == nil && current.ModeKnown && current.Mode.Perm()&0600 != 0600 {
+			// Persist the completed stage baseline before Chmod strips owner
+			// read/write bits so a crash before Commit cannot retry OpenWrite on
+			// an unwritable staging file.
+			if err := run.journalNode(node); err != nil {
 				return err
 			}
 		}
@@ -552,16 +578,39 @@ func preserveTransferPermissions(ctx context.Context, target fileclient.Client, 
 	}
 	stager, isSFTP := target.(fileclient.PrivateStageDirectory)
 	verifyOwner := isSFTP && current.Mode.Perm()&0044 != 0044
+	refreshStage := func() {
+		statCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if latest, statErr := target.Stat(statCtx, node.Temporary); statErr == nil &&
+			!latest.Symlink && !latest.Directory && latest.Size == node.Entry.Size {
+			node.Staged, node.Partial = &latest, &latest
+		}
+	}
 	if verifyOwner {
 		if err := stager.PreserveStageGroup(ctx, node.Temporary, node.Destination); err != nil {
 			return locales.Errf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
 		}
 	}
 	if err := setter.Chmod(ctx, node.Temporary, mode); err != nil {
+		if verifyOwner {
+			refreshStage()
+		}
 		return locales.Errf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
+	}
+	// Record the new permission bits before Stat so a subsequent cancel or drop
+	// does not leave node.Staged stuck on the pre-Chmod 0600 baseline.
+	if node.Staged != nil {
+		updated := *node.Staged
+		updated.Mode = (updated.Mode &^ mask) | mode
+		updated.ModeKnown = true
+		if verifyOwner {
+			updated.Owner = current.Owner
+		}
+		node.Staged, node.Partial = &updated, &updated
 	}
 	staged, err := target.Stat(ctx, node.Temporary)
 	if err != nil {
+		refreshStage()
 		return err
 	}
 	if staged.Symlink || staged.Directory || staged.Size != node.Entry.Size ||
@@ -740,7 +789,7 @@ func recoverTransferCommit(ctx context.Context, target fileclient.Client, job *J
 		return uncertain(locales.Err("messageTheStagedFileTypeOrSizeHasChanged"))
 	}
 	_, isPrivateStage := target.(fileclient.PrivateStageDirectory)
-	_, isLocalIdentity := target.(fileclient.FileIdentity)
+	identity, isLocalIdentity := target.(fileclient.FileIdentity)
 	if (isPrivateStage || isLocalIdentity) && partialExists && stageNeedsReadAccess(node) && partial.Mode == 0600 {
 		if isPrivateStage && node.StageDirectory == "" {
 			if err := checkLegacyStage(ctx, target, node); err != nil {
@@ -777,6 +826,25 @@ func recoverTransferCommit(ctx context.Context, target fileclient.Client, job *J
 	if node.Digest == "" {
 		return uncertain(locales.Err("messageTheCommitCheckpointIsMissingItsDigest"))
 	}
+	if partialExists && node.Approved == nil {
+		if isLocalIdentity {
+			same, err := identity.SameFile(ctx, node.Temporary, node.Destination)
+			if err != nil {
+				return uncertain(err)
+			}
+			if !same {
+				// Distinct inode means the NoReplace commit did not succeed; let
+				// normal conflict handling decide instead of adopting an unrelated file.
+				node.Committing = false
+				return nil
+			}
+		} else if isPrivateStage {
+			// SFTP rename consumes the stage on success; a surviving stage proves
+			// the destination was not replaced by this commit.
+			node.Committing = false
+			return nil
+		}
+	}
 	if (isPrivateStage || isLocalIdentity) && partialExists && node.Approved != nil && entry.ModeKnown && entry.Mode.Perm()&0400 == 0 && sameTransferEntry(entry, *node.Approved) && entry.Owner == node.Approved.Owner {
 		// A successful SFTP or local rename consumes the stage. A surviving stage and
 		// the approved write-only target can retry without reading the original.
@@ -785,6 +853,10 @@ func recoverTransferCommit(ctx context.Context, target fileclient.Client, job *J
 	}
 	digest, err := hashTransferFile(ctx, target, node.Destination, node.Entry.Size)
 	if err != nil {
+		if !partialExists && matchesUnreadableDestination(node, entry, err) {
+			markTransferCommitted(job, node, run)
+			return nil
+		}
 		return uncertain(locales.Errf("messageUnableToReadBackTheDestinationForVerification", err))
 	}
 	fresh, err := target.Stat(ctx, node.Destination)
@@ -1032,9 +1104,16 @@ func ValidPaths(source, target string) bool {
 		!strings.ContainsRune(source, '\x00') && !strings.ContainsRune(target, '\x00')
 }
 
+func (run *Run) completedKey(name string) string {
+	if run.targetRemote {
+		return remotePathKey(name)
+	}
+	return localPathKey(name)
+}
+
 func (run *Run) rememberLocalDestination(name string) {
 	if run.localCompleted != nil {
-		key := localPathKey(name)
+		key := run.completedKey(name)
 		run.localCompleted[key] = append(run.localCompleted[key], name)
 	}
 }
@@ -1044,12 +1123,33 @@ func (run *Run) checkLocalDestination(ctx context.Context, target fileclient.Cli
 		return nil
 	}
 	identity, canCompare := target.(fileclient.FileIdentity)
-	for _, finished := range run.localCompleted[localPathKey(name)] {
+	for _, finished := range run.localCompleted[run.completedKey(name)] {
 		same := finished == name
 		if !same && canCompare {
 			var err error
 			same, err = identity.SameFile(ctx, name, finished)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		} else if !same && run.targetRemote {
+			// On case-insensitive remote servers (macOS/Windows), Stat(name)
+			// succeeds after finished was written while ReadDir has no exact
+			// match for Base(name).
+			if _, err := target.Stat(ctx, name); err == nil {
+				entries, readErr := target.ReadDir(ctx, Dir(true, name))
+				if readErr != nil {
+					return readErr
+				}
+				base := Base(true, name)
+				exact := false
+				for _, entry := range entries {
+					if entry.Name == base {
+						exact = true
+						break
+					}
+				}
+				same = !exact
+			} else if !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
@@ -1091,7 +1191,7 @@ func transferAbsolute(ctx context.Context, client fileclient.Client, remote bool
 			return "", err
 		}
 		if name == "~" {
-			return home, nil
+			return path.Clean(home), nil
 		}
 		return path.Join(home, strings.TrimPrefix(name, "~/")), nil
 	}
@@ -1258,6 +1358,9 @@ func checkStageDirectory(ctx context.Context, target fileclient.Client, node *No
 	}
 	entry, err := target.Stat(ctx, node.StageDirectory)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fileclient.ErrStageAbsent
+		}
 		return err
 	}
 	if !entry.Directory || entry.Symlink || !entry.ModeKnown || entry.Mode.Perm() != 0700 {

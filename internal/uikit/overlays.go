@@ -224,9 +224,12 @@ func menuOn(c *ui.Context, trigger, row ui.Element, entries []MenuEntry, context
 	if state.Context {
 		focusTarget = row
 	}
-	closeMenu := func() {
+	chosen := false
+	closeMenu := func(restoreFocus bool) {
 		*open = false
-		if !trigger.IsDisabled() {
+		if !restoreFocus {
+			chosen = true
+		} else if !trigger.IsDisabled() {
 			focusTarget.Focus()
 		}
 		c.Invalidate()
@@ -243,15 +246,18 @@ func menuOn(c *ui.Context, trigger, row ui.Element, entries []MenuEntry, context
 				Size(0, 0).PassThrough().Role(ui.RoleNone)
 		})
 	}
-	outside := menuPopup(c, anchor, open, entries, false, opening, closeMenu, point, motion)
-	if wasOpen && !*open && !outside && !trigger.IsDisabled() {
+	outside, picked := menuPopup(c, anchor, open, entries, false, opening, closeMenu, point, motion)
+	if picked {
+		chosen = true
+	}
+	if wasOpen && !*open && !outside && !chosen && !trigger.IsDisabled() {
 		focusTarget.Focus()
 	}
 	return opening
 }
 
-func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry, submenu, focusFirst bool, closeMenu func(), point *ui.Point, motion MotionMode) bool {
-	outside := false
+func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry, submenu, focusFirst bool, closeMenu func(bool), point *ui.Point, motion MotionMode) (bool, bool) {
+	outside, chosen := false, false
 	ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
 		t := theme.Current()
 		panel.Key(struct {
@@ -378,7 +384,8 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 						c.Invalidate()
 					}
 					if item.Clicked() || (entry.ShortcutKey != 0 && panel.OverlayShortcut(entry.Modifiers, entry.ShortcutKey)) {
-						closeMenu()
+						chosen = true
+						closeMenu(false)
 						if entry.OnChoose != nil {
 							entry.OnChoose()
 						}
@@ -393,18 +400,21 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 				childOpen := *child == entry.ID
 				wasChildOpen := childOpen
 				item.Expanded(childOpen)
-				childOutside := menuPopup(c, item, &childOpen, entry.Children, true, keyOpen, closeMenu, nil, motion)
+				childOutside, childChosen := menuPopup(c, item, &childOpen, entry.Children, true, keyOpen, closeMenu, nil, motion)
+				if childChosen {
+					chosen = true
+				}
 				if wasChildOpen && !childOpen {
 					*child = ""
 					c.Invalidate()
-					if !childOutside {
+					if !childOutside && !childChosen {
 						item.Focus()
 					}
 				}
 			}
 		})
 	})
-	return outside
+	return outside, chosen
 }
 
 type Option[T comparable] struct {

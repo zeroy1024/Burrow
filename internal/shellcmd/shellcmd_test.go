@@ -3,6 +3,7 @@ package shellcmd
 import (
 	"encoding/base64"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf16"
 )
@@ -218,6 +219,18 @@ func TestHardenedShellcmdCases(t *testing.T) {
 		{rule: "rm -rf /", command: "docker run --entrypoint=/bin/rm alpine -rf /", want: true, via: "docker run"},
 		{rule: "rm -rf /", command: "docker $SUB rm -rf /", want: true, wantFallback: true},
 		{rule: "rm -rf /", command: "kubectl $SUB pod -- rm -rf /", want: true, wantFallback: true},
+
+		// Unquoted POSIX backslashes, multi--exec find, empty brace elision, printf/echo -e pipelines.
+		{rule: "rm -rf /", command: `r\m -rf /`, want: true},
+		{rule: "rm -rf /", command: `su\do rm -rf /`, want: true, via: "sudo"},
+		{rule: "rm -rf /", command: `rm -\rf \/`, want: true},
+		{rule: "git push --force", command: `git push --\force`, want: true},
+		{rule: "rm -rf", command: `find /tmp -exec echo {} \; -exec rm -rf {} \;`, want: true, via: "find -exec"},
+		{rule: "rm -rf /", command: `{,} rm -rf /`, want: true},
+		{rule: "rm -rf /", command: `printf '%s %s %s\n' rm -rf / | sh`, want: true},
+		{rule: "rm -rf /", command: `printf 'rm -rf %s\n' / | sh`, want: true},
+		{rule: "rm -rf /", command: `echo -e 'r\x6d -rf /' | sh`, want: true},
+		{rule: "rm -rf /", command: `printf '%999999999s rm -rf /' a | sh`, want: true, wantFallback: true},
 	}
 	for _, tt := range tests {
 		rule, err := ParseRule(tt.rule, false)
@@ -240,6 +253,76 @@ func TestHardenedShellcmdCases(t *testing.T) {
 		}
 		if via := strings.Join(ev.Via, " ▸ "); tt.via != "" && !strings.Contains(via, tt.via) {
 			t.Errorf("rule %q on %q: via = %q, want substring %q", tt.rule, tt.command, via, tt.via)
+		}
+	}
+}
+
+func TestShellcmdEdgeCasesAndConcurrency(t *testing.T) {
+	// ParseRule must reject empty brace expansions without panicking.
+	if _, err := ParseRule("{,}", false); err == nil {
+		t.Fatal("ParseRule(\"{,}\") accepted empty brace expansion")
+	}
+
+	// Bracket ranges that bypass pattern.Regexp ordering checks must not panic.
+	rule, err := ParseRule("rm", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{`[0-\*]`, `[0-'*']`, `{,} | sh`} {
+		if _, matched := rule.Match(Analyze(cmd)); matched {
+			t.Fatalf("unexpected match on %q", cmd)
+		}
+	}
+
+	// Multi-word brace expansion must stay bounded and fall back to uncertain.
+	huge := "echo" + strings.Repeat(" {1..16384}", 16) + "; rm -rf /"
+	analysis := Analyze(huge)
+	if len(analysis.Uncertain) == 0 {
+		t.Fatal("expected huge brace expansion to hit argument budget and mark uncertain")
+	}
+
+	// Concurrent Analyze and ParseRule calls must be race-free.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				r, err := ParseRule("rm -rf /", false)
+				if err != nil {
+					t.Errorf("ParseRule: %v", err)
+					return
+				}
+				if _, ok := r.Match(Analyze("sudo r\\m -rf /")); !ok {
+					t.Errorf("concurrent Match failed")
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	// M8 & L7: PowerShell /param:value with slash & prefix abbreviations,
+	// container --entrypoint stopping at IMAGE, kubectl exec without --,
+	// and compound stdin propagation.
+	rmRule, err := ParseRule("rm -rf /", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		`powershell /c:"rm -rf /"`,
+		`powershell -exec bypass -c "rm -rf /"`,
+		`powershell -window hidden -c "rm -rf /"`,
+		`docker run alpine rm -rf / --entrypoint echo`,
+		`kubectl exec mypod rm -rf /`,
+		`kubectl exec -n prod mypod -c app rm -rf /`,
+		`echo 'rm -rf /' | (sh)`,
+		`echo 'rm -rf /' | { sh; }`,
+		`echo 'rm -rf /' | if true; then sh; fi`,
+		`(sh) <<< 'rm -rf /'`,
+	} {
+		if _, ok := rmRule.Match(Analyze(cmd)); !ok {
+			t.Errorf("expected rule to match %q", cmd)
 		}
 	}
 }

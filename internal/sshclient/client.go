@@ -47,6 +47,7 @@ type Config struct {
 	Passphrase        string
 	Signer            ssh.Signer
 	HostKey           ssh.HostKeyCallback
+	HostKeySetup      func(context.Context) ssh.HostKeyCallback
 	HostKeyAlgorithms []string
 	// SetupTimeout bounds authentication and underlying TCP/tunnel creation.
 	// Zero uses two minutes; it does not limit an established connection.
@@ -109,7 +110,7 @@ func Dial(ctx context.Context, cfg Config) (*Connection, error) {
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return nil, errors.New("SSH port must be between 1 and 65535")
 	}
-	if cfg.HostKey == nil {
+	if cfg.HostKey == nil && cfg.HostKeySetup == nil {
 		return nil, errors.New("SSH host key verification is required")
 	}
 	if cfg.KeepAlive < 0 {
@@ -136,7 +137,7 @@ func Dial(ctx context.Context, cfg Config) (*Connection, error) {
 		stopAgent := context.AfterFunc(setupCtx, func() { agentConn.Close() })
 		defer stopAgent()
 	}
-	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	address := net.JoinHostPort(strings.Trim(cfg.Host, "[]"), strconv.Itoa(cfg.Port))
 	dial := cfg.DialContext
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 20 * time.Second}).DialContext
@@ -183,8 +184,24 @@ func Dial(ctx context.Context, cfg Config) (*Connection, error) {
 	if cfg.KeyboardInteractive != nil {
 		methods = append(methods, ssh.KeyboardInteractive(wrapKeyboardInteractive(cfg.KeyboardInteractive)))
 	}
+	hostKey := cfg.HostKey
+	if cfg.HostKeySetup != nil {
+		hostKey = cfg.HostKeySetup(setupCtx)
+	}
+	if hostKey == nil {
+		return nil, errors.New("SSH host key verification is required")
+	}
+	verifyHostKey := func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		if err := setupCtx.Err(); err != nil {
+			return err
+		}
+		if err := hostKey(hostname, remote, key); err != nil {
+			return err
+		}
+		return setupCtx.Err()
+	}
 	transport, channels, requests, err := ssh.NewClientConn(handshakeConn, address, &ssh.ClientConfig{
-		User: cfg.User, Auth: methods, HostKeyCallback: cfg.HostKey, HostKeyAlgorithms: cfg.HostKeyAlgorithms,
+		User: cfg.User, Auth: methods, HostKeyCallback: verifyHostKey, HostKeyAlgorithms: cfg.HostKeyAlgorithms,
 	})
 	if err != nil {
 		if setupCtx.Err() != nil {
@@ -407,6 +424,20 @@ func (l *lease) bind(abort func()) bool {
 		return false
 	}
 	l.abort = abort
+	return true
+}
+
+func (l *lease) bindWorker(abort func()) bool {
+	c := l.owner
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.leases[l]; !ok || c.closed {
+		return false
+	}
+	l.abort = abort
+	// Register the worker while c.mu guarantees c.closed is false so Wait()
+	// cannot race with a 0->1 WaitGroup.Add.
+	c.workers.Add(1)
 	return true
 }
 

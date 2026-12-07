@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
@@ -623,14 +624,13 @@ func (a *app) finishTransfer(task *transferTask, run *transferRun, cleanup bool,
 	a.transfers.displaySpeed = a.transfers.summary().Speed
 	a.advanceTransferConflicts()
 	setMCPTransferOutcome(task, err)
-	a.persistTransfers()
-	a.scheduleTransfers()
-	a.finishTransferQuitIfReady()
 	a.mcpTransferChanged(task, err)
 	if task.MCP != nil && task.State == transferDone {
 		a.transfers.Tasks = slices.DeleteFunc(a.transfers.Tasks, func(t *transferTask) bool { return t == task })
-		a.persistTransfers()
 	}
+	a.persistTransfers()
+	a.scheduleTransfers()
+	a.finishTransferQuitIfReady()
 	a.advanceSiteDeletion()
 }
 
@@ -893,11 +893,13 @@ func (a *app) finishTransferQuitIfReady() {
 	}
 	q.storing = true
 	a.persist(func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+		defer cancel()
 		saved, err := persistence.EncodeTransfers(snapshot)
 		if err != nil {
 			return err
 		}
-		return a.store.SaveTransfers(a.ctx, saved)
+		return a.store.SaveTransfers(ctx, saved)
 	}, finish)
 }
 

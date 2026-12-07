@@ -238,7 +238,7 @@ func (b *mcpDesktop) Exec(ctx context.Context, c mcpserver.Connection, command s
 }
 
 func (b *mcpDesktop) WriteText(ctx context.Context, c mcpserver.Connection, remotePath, text, mode string,
-	check func(context.Context, fileclient.Client, string, bool) error) (result error) {
+	check func(context.Context, fileclient.Client, string) error) (result error) {
 	name := path.Base(remotePath)
 	if !transfer.SafeName(name) {
 		return fs.ErrInvalid
@@ -284,6 +284,11 @@ func (b *mcpDesktop) WriteText(ctx context.Context, c mcpserver.Connection, remo
 		SourcePath: file.Name(), TargetPath: path.Dir(remotePath), Name: name, Batch: batch, Temporary: make(map[string]struct{}),
 		DestinationKey: fmt.Sprintf("%q/%q/%q/%d", c.Runtime.(*fileSession).endpoint.protocol, c.User, c.Host, c.Port),
 		MCPCheck: func(ctx context.Context, source, target fileclient.Client, node *transferNode, destination string) error {
+			// Enforce authorization and interception rules before probing
+			// remote path existence or type.
+			if err := check(ctx, target, destination); err != nil {
+				return err
+			}
 			entry, err := target.Stat(ctx, destination)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
@@ -291,7 +296,13 @@ func (b *mcpDesktop) WriteText(ctx context.Context, c mcpserver.Connection, remo
 			if err == nil && (entry.Symlink || entry.Directory) {
 				return fs.ErrInvalid
 			}
-			return check(ctx, target, destination, err == nil)
+			if mode == "create" && err == nil {
+				return fs.ErrExist
+			}
+			if mode == "replace" && errors.Is(err, fs.ErrNotExist) {
+				return fs.ErrNotExist
+			}
+			return nil
 		},
 	}
 	run := &transferRun{Context: ctx}
@@ -328,7 +339,7 @@ func (b *mcpDesktop) keepWriteCleanup(ctx context.Context, c mcpserver.Connectio
 		return b.service.FailStorage(err)
 	}
 	ready := make(chan error, 1)
-	_, err = mcpOnUI(saveCtx, b, func() (bool, error) {
+	task, err := mcpOnUI(saveCtx, b, func() (*transferTask, error) {
 		a := b.a
 		a.transfers.NextID++
 		a.transfers.NextBatchID++
@@ -345,14 +356,28 @@ func (b *mcpDesktop) keepWriteCleanup(ctx context.Context, c mcpserver.Connectio
 			Entry: fileclient.Entry{Name: job.Name, Size: job.Root.Entry.Size},
 		}
 		a.transfers.Tasks = append(a.transfers.Tasks, task)
-		a.persistTransfersDone(func(err error) { ready <- err })
-		return true, nil
+		a.persistTransfersDone(func(err error) {
+			if err != nil {
+				a.transfers.Tasks = slices.DeleteFunc(a.transfers.Tasks, func(candidate *transferTask) bool {
+					return candidate == task && !candidate.Persisted
+				})
+			}
+			ready <- err
+		})
+		return task, nil
 	})
 	if err == nil {
 		select {
 		case err = <-ready:
 		case <-saveCtx.Done():
 			err = saveCtx.Err()
+			if task != nil && b.a.window != nil {
+				b.a.window.Update(func() {
+					b.a.transfers.Tasks = slices.DeleteFunc(b.a.transfers.Tasks, func(candidate *transferTask) bool {
+						return candidate == task && !candidate.Persisted
+					})
+				})
+			}
 		}
 	}
 	if err != nil {
@@ -381,7 +406,7 @@ func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequ
 	}
 	checkSource := func(side, p string, client fileclient.Client, stat func() (fileclient.Entry, error)) (fileclient.Entry, error) {
 		check := func(action string) error {
-			return b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, side, p, action, client, request.Connection.CanonicalID, request.Connection.DisplayID())
+			return b.service.CheckFileForOS(ctx, request.Key.ID, request.Connection.ID, side, request.Connection.OS, p, action, client, request.Connection.CanonicalID, request.Connection.DisplayID())
 		}
 		if err := check("browse"); err != nil {
 			return fileclient.Entry{}, err
@@ -814,7 +839,7 @@ func (b *mcpDesktop) checkTransfer(ctx context.Context, task *transferTask, name
 			return err
 		}
 	}
-	return b.service.CheckFile(ctx, task.MCP.KeyID, task.MCP.ConnectionID, side, name, action, client, task.MCP.PolicyConnectionID, connection.DisplayID())
+	return b.service.CheckFileForOS(ctx, task.MCP.KeyID, task.MCP.ConnectionID, side, connection.OS, name, action, client, task.MCP.PolicyConnectionID, connection.DisplayID())
 }
 
 func (b *mcpDesktop) attachTransfer(task *transferTask) {
@@ -1027,13 +1052,15 @@ func (a *app) mcpTransferChanged(task *transferTask, result error) {
 		a.agentTransferChanged(snapshot.OperationID, snapshot.State, snapshot.Error)
 	}
 	a.persist(func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+		defer cancel()
 		if cleanupOnly {
-			return a.store.MCPSaveTaskEvent(a.ctx, snapshot)
+			return a.store.MCPSaveTaskEvent(ctx, snapshot)
 		}
-		if err := a.store.MCPSaveTask(a.ctx, snapshot); err != nil {
+		if err := a.store.MCPSaveTask(ctx, snapshot); err != nil {
 			return err
 		}
-		op, err := a.store.MCPOperation(a.ctx, snapshot.OperationID)
+		op, err := a.store.MCPOperation(ctx, snapshot.OperationID)
 		if err != nil {
 			return err
 		}
@@ -1056,7 +1083,7 @@ func (a *app) mcpTransferChanged(task *transferTask, result error) {
 			op.FinishedAt = time.Now().UTC()
 		}
 		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: op.Error, At: time.Now().UTC()})
-		return a.store.MCPFinish(a.ctx, op)
+		return a.store.MCPFinish(ctx, op)
 	}, func(err error) {
 		if err != nil {
 			a.persistenceNotice(locales.Fn("messageUnableToSaveMcpTask"), err)

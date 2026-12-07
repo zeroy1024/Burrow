@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/textproto"
 	"strings"
 	"sync"
 	"testing"
@@ -338,4 +339,117 @@ func TestFTPRenameNoReplaceSingleRunRelativeCaseOnlyAndPWDRejectsControlChars(t 
 		t.Fatalf("ResolveDirectory accepted CR in PWD response: %v", err)
 	}
 	_ = pipeFTP{}
+}
+
+func TestFilenameCodecBijectivityAndFTPErrorNormalization(t *testing.T) {
+	// Non-canonical multi-byte aliases and non-round-tripping bytes must be rejected.
+	for _, tc := range []struct {
+		enc, raw string
+	}{
+		{"GBK", "\xA2\xE3.txt"},      // non-canonical Euro sign (encodes back as 0x80)
+		{"GB18030", "\x80.txt"},      // non-canonical Euro sign (encodes back as 0xA2 0xE3)
+		{"Shift_JIS", "\xFA\x4A.txt"}, // non-canonical Roman numeral I (encodes back as 0x87 0x54)
+		{"Shift_JIS", "\x80.txt"},    // decodes to U+0080 without FFFD, fails to re-encode
+	} {
+		codec, err := newFilenameCodec(tc.enc)
+		if err != nil {
+			t.Fatalf("newFilenameCodec(%s): %v", tc.enc, err)
+		}
+		if decoded, err := codec.decode(tc.raw); err == nil {
+			t.Errorf("%s codec.decode(%x) = %q, want bijectivity error", tc.enc, tc.raw, decoded)
+		}
+	}
+
+	// Standard Linux FTP server 550 messages must normalize to fs.ErrNotExist.
+	for _, msg := range []string{
+		"Could not get file size.",
+		"Failed to change directory.",
+		"'/dir/README.md' cannot be listed",
+		"Can't check for file existence",
+	} {
+		err := normalizeFTPError(&textproto.Error{Code: 550, Msg: msg})
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("normalizeFTPError(550 %q) did not wrap fs.ErrNotExist: %v", msg, err)
+		}
+	}
+
+	// statAbsolute must ignore LIST -a output whose filename does not match the target.
+	client := startPipeFTP(t, func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool {
+		switch cmd {
+		case "CWD":
+			writeCtrl("250 OK")
+			return true
+		case "MLSD":
+			writeCtrl("150 Opening data connection")
+			d := acceptData()
+			_, _ = io.WriteString(d, "type=file;size=5; foo bar\r\n")
+			_, _ = io.WriteString(d, "type=file;size=5; bar\r\n")
+			d.Close()
+			writeCtrl("226 Transfer complete")
+			return true
+		case "LIST":
+			writeCtrl("150 Opening data connection")
+			d := acceptData()
+			// Server splits "foo bar" on space and lists sibling "bar" with 0644.
+			_, _ = io.WriteString(d, "-rw-r--r-- 1 u g 5 Jan 01 2025 bar\r\n")
+			d.Close()
+			writeCtrl("226 Transfer complete")
+			return true
+		}
+		return false
+	})
+	entry, err := client.Stat(t.Context(), "/home/user/foo bar")
+	if err != nil {
+		t.Fatalf("Stat failed: %v", err)
+	}
+	if entry.ModeKnown {
+		t.Fatalf("statAbsolute copied ModeKnown from mismatched sibling LIST entry: %+v", entry)
+	}
+}
+
+func TestFTPM15TimeMLSDAndSymlinkReconciliation(t *testing.T) {
+	// Year wrap across Dec 31 UTC (+1 year for eastern-timezone Jan 1 entry).
+	dec31 := time.Date(2025, 12, 31, 20, 0, 0, 0, time.UTC)
+	got, err := parseUnixFTPTimeAt("Jan", "1", "02:00", dec31)
+	if err != nil || got.Year() != 2026 {
+		t.Fatalf("parseUnixFTPTimeAt(Jan 1 on Dec 31) = %v, %v; want year 2026", got, err)
+	}
+	// Feb 29 on a non-leap current year falls back to previous leap year.
+	marNonLeap := time.Date(2025, 1, 15, 0, 0, 0, 0, time.UTC)
+	feb29, err := parseUnixFTPTimeAt("Feb", "29", "12:00", marNonLeap)
+	if err != nil || feb29.Year() != 2024 || feb29.Day() != 29 {
+		t.Fatalf("parseUnixFTPTimeAt(Feb 29 in 2025) = %v, %v; want 2024-02-29", feb29, err)
+	}
+
+	// MLSD symlink target containing spaces & Unix special entry types.
+	for _, tc := range []struct {
+		line     string
+		wantName string
+		wantLink bool
+		wantMode fs.FileMode
+	}{
+		{"type=OS.unix=slink:dir with space/target;size=5; my link", "my link", true, 0},
+		{"type=OS.unix=fifo;unix.mode=0600; pipe1", "pipe1", false, fs.ModeNamedPipe},
+		{"type=OS.unix=socket; sock1", "sock1", false, fs.ModeSocket},
+		{"type=OS.unix=chr-1/3; null", "null", false, fs.ModeDevice | fs.ModeCharDevice},
+		{"type=OS.unix=blk-8/0; sda", "sda", false, fs.ModeDevice},
+	} {
+		e, skip, err := parseMLSDEntry(tc.line)
+		if err != nil || skip || e.Name != tc.wantName || e.Symlink != tc.wantLink {
+			t.Fatalf("parseMLSDEntry(%q) = %+v, skip=%v, err=%v", tc.line, e, skip, err)
+		}
+		if tc.wantMode != 0 && e.Mode&tc.wantMode != tc.wantMode {
+			t.Fatalf("parseMLSDEntry(%q) mode = %v, want bit %v", tc.line, e.Mode, tc.wantMode)
+		}
+	}
+
+	// Unix LIST symlink whose own name contains " -> " reconciles cleanly with NLST.
+	entry, rawLink, err := parseUnixFTPEntry("lrwxrwxrwx 1 u g 6 Jan 01 2025 a -> b -> realtarget")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconciled, err := reconcileFTPNames([]Entry{entry}, []string{rawLink}, []string{"a -> b"})
+	if err != nil || len(reconciled) != 1 || reconciled[0].Name != "a -> b" {
+		t.Fatalf("reconcileFTPNames symlink arrow = %+v, %v", reconciled, err)
+	}
 }

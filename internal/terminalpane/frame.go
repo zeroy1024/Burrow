@@ -148,20 +148,27 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 		}
 		var bg rgb
 		hasBG := g.getCell(g.cells, 5, unsafe.Pointer(&bg)) == 0
-		if count == 0 && !hasBG {
+		var style cellStyle
+		style.Size = unsafe.Sizeof(style)
+		if err := nativeError(g.getCell(g.cells, 2, unsafe.Pointer(&style))); err != nil {
+			return err
+		}
+		// Keep default-background cells that still paint inverse backgrounds or
+		// text rules, including erased cells and wide-character right halves.
+		hasDecoration := style.Inverse || style.Underline != 0 || style.Strike || style.Overline
+		if count == 0 && !hasBG && !hasDecoration {
 			continue
 		}
-		cell := glyphCell{column: x, fg: colorOf(colors.Foreground)}
+		cell := glyphCell{column: x, style: style, fg: colorOf(colors.Foreground)}
 		if hasBG {
 			cell.bg = colorOf(bg)
-		}
-		cell.style.Size = unsafe.Sizeof(cell.style)
-		if err := nativeError(g.getCell(g.cells, 2, unsafe.Pointer(&cell.style))); err != nil {
-			return err
 		}
 		var fg rgb
 		if g.getCell(g.cells, 6, unsafe.Pointer(&fg)) == 0 {
 			cell.fg = colorOf(fg)
+		}
+		if style.Inverse && !style.Invisible {
+			row.keepBackground = true
 		}
 		if count > 0 {
 			cp := scratch[:]
@@ -174,7 +181,6 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 				return err
 			}
 			cell.text = string(cp)
-			style := cell.style
 			// The standard palette tint cannot account for a cell's own
 			// RGB, extended palette, faint, or reverse-video foreground.
 			row.keepBackground = row.keepBackground || !style.Invisible && (style.Faint || style.Inverse ||

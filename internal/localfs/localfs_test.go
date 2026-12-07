@@ -45,14 +45,20 @@ func TestOpenFileHardeningAndCheckPrivate(t *testing.T) {
 		t.Fatalf("O_TRUNC size = %d, err=%v", st.Size(), err)
 	}
 
-	// Symlinks must be rejected by OpenFile.
+	// Symlinks (including relative in-root links with O_RDWR|O_TRUNC) must be rejected by OpenFile.
 	link := filepath.Join(dir, "link.db")
-	if err := os.Symlink(target, link); err != nil {
+	if err := os.Symlink("sample.db", link); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := OpenFile(link, os.O_RDONLY, 0); err == nil {
+	if err := os.WriteFile(target, []byte("keep-me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := OpenFile(link, os.O_RDWR|os.O_TRUNC, 0600); err == nil {
 		f.Close()
-		t.Fatal("OpenFile followed symlink")
+		t.Fatal("OpenFile followed relative in-root symlink")
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "keep-me" {
+		t.Fatalf("target was modified through symlink: data=%q err=%v", data, err)
 	}
 
 	// Directories must be rejected by OpenFile.

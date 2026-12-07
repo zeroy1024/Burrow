@@ -722,7 +722,12 @@ func (s *sftpFileStream) Close() error {
 		if active {
 			s.owner.Close()
 		}
-		_, s.err = sftpOperation(s.owner, s.ctx, func() (struct{}, error) { return struct{}{}, s.file.Close() })
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), 5*time.Second)
+		defer cancel()
+		_, s.err = sftpOperation(s.owner, closeCtx, func() (struct{}, error) { return struct{}{}, s.file.Close() })
+		if s.err != nil && s.ctx.Err() != nil {
+			s.owner.Close()
+		}
 	})
 	return s.err
 }

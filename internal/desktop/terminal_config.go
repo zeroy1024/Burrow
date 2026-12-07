@@ -96,11 +96,16 @@ func parseImportedTheme(filename string, data []byte) (*termtheme.Scheme, error)
 	if err != nil {
 		return nil, err
 	}
+	scheme.Name = strings.TrimSpace(scheme.Name)
 	if scheme.Name == "" {
-		scheme.Name = filepath.Base(filename)
-		if ext := filepath.Ext(scheme.Name); ext == ".conf" || ext == ".ghostty" {
-			scheme.Name = strings.TrimSuffix(scheme.Name, ext)
+		name := filepath.Base(filename)
+		if ext := filepath.Ext(name); ext == ".conf" || ext == ".ghostty" {
+			name = strings.TrimSuffix(name, ext)
 		}
+		scheme.Name = strings.TrimSpace(name)
+	}
+	if scheme.Name == "" || scheme.Name == "." || scheme.Name == ".." {
+		return nil, errors.New("terminal color scheme name must not be empty")
 	}
 	return scheme, nil
 }

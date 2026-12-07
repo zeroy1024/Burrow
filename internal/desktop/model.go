@@ -417,7 +417,23 @@ func (a *app) removePane(tab *workspaceTab, session *remoteSession) {
 		}
 		a.setPaneZoom(tab, false)
 	}
+	a.syncPaneZoom(tab)
 	a.markPaneLayout(tab, theme.Current().Motion.Duration.PaneEnter)
+}
+
+func (a *app) syncPaneZoom(tab *workspaceTab) {
+	if tab == nil || tab.Root == nil {
+		return
+	}
+	live := 0
+	for _, s := range tab.Root.Sessions() {
+		if !s.closing {
+			live++
+		}
+	}
+	if live <= 1 || (tab.zoomPane != nil && tab.Root.Find(tab.zoomPane) == nil) {
+		a.setPaneZoom(tab, false)
+	}
 }
 
 // Runtime endpoints are snapshots; catalog edits cannot retarget a live channel.

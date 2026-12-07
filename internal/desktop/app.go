@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -163,6 +164,9 @@ type app struct {
 	reduceTransparency      bool
 	highContrast            bool
 	choosingDefaultLocalDir bool
+	updateReadyCh           chan struct{}
+	updateReadyOnce         sync.Once
+	updateAllowed           atomic.Bool
 }
 
 func (a *app) page() *pageState {
@@ -226,7 +230,26 @@ func (a *app) clearWorkspaceGestures() {
 		a.tabs.RestoreOrder(d.order)
 	}
 	a.drag, a.resizing, a.pendingDock, a.dockPreview = nil, nil, nil, nil
+	drag := a.files.drag
 	a.files.drag = nil
+	a.flushFileDrag(drag)
+}
+
+func (a *app) flushFileDrag(drag *fileDrag) {
+	if drag == nil {
+		return
+	}
+	publishDir, publishDisc, afterCancel := drag.publishDirectory, drag.publishDisconnect, drag.afterCancel
+	drag.publishDirectory, drag.publishDisconnect, drag.afterCancel = nil, nil, nil
+	if publishDir != nil {
+		publishDir()
+	}
+	if publishDisc != nil {
+		publishDisc()
+	}
+	if afterCancel != nil {
+		afterCancel()
+	}
 }
 
 func appVersion() string {
@@ -261,7 +284,7 @@ func Run() (runErr error) {
 
 	a := &app{
 		ctx: ctx, cancel: cancel, store: data.db, vault: data.vault, dataDirectory: directory,
-		migrationNotice: data.notice,
+		migrationNotice: data.notice, updateReadyCh: make(chan struct{}),
 	}
 	finish := sync.OnceFunc(func() {
 		a.cancel()
@@ -426,7 +449,7 @@ func Run() (runErr error) {
 			a.refreshTray()
 			a.persistBeforeClose(func(err error) {
 				if err != nil {
-					a.quitPending = false
+					a.resetQuitAttempt()
 					a.discardRequestedMigration()
 					a.persistenceNotice(locales.Fn("messageUnableToSaveBeforeQuitting"), err)
 					a.showMainWindow()
@@ -435,7 +458,7 @@ func Run() (runErr error) {
 				mcpWasRunning := a.mcpBackend != nil && a.mcpBackend.service.Accepting()
 				a.stopMCPForQuit(func(err error) {
 					if err != nil {
-						a.quitPending = false
+						a.resetQuitAttempt()
 						a.discardRequestedMigration()
 						if mcpWasRunning {
 							a.startMCPBackend()
@@ -445,8 +468,8 @@ func Run() (runErr error) {
 						return
 					}
 					a.prepareTransferQuit(func(err error) {
-						a.quitPending = false
 						if err != nil {
+							a.resetQuitAttempt()
 							a.discardRequestedMigration()
 							if mcpWasRunning {
 								a.startMCPBackend()
@@ -455,6 +478,7 @@ func Run() (runErr error) {
 							a.showMainWindow()
 							return
 						}
+						a.quitPending = false
 						if a.migrationStage != "" {
 							if err := migration.Schedule(a.dataDirectory, a.migrationStage); err != nil {
 								a.resetQuitAttempt()
@@ -494,11 +518,10 @@ func Run() (runErr error) {
 		a.closeConnections()
 	})
 	defer stopShutdown()
-	// MyGo relaunches before Run returns. Release the database lock first.
+	// MyGo relaunches (both migration and updater) before Run returns. Release
+	// the database lock, vault, persistence writer, and MCP listener first.
 	stopFinish := mygo.App.OnQuit(func() {
-		if a.migrationRestart {
-			finish()
-		}
+		finish()
 	})
 	defer stopFinish()
 	appErr := mygo.App.Run()
@@ -674,15 +697,7 @@ func (a *app) view(c *ui.Context) {
 	if a.files.drag != nil && !a.files.dragSeen {
 		drag := a.files.drag
 		a.files.drag = nil
-		if drag.publishDirectory != nil {
-			drag.publishDirectory()
-		}
-		if drag.publishDisconnect != nil {
-			drag.publishDisconnect()
-		}
-		if drag.afterCancel != nil {
-			drag.afterCancel()
-		}
+		a.flushFileDrag(drag)
 		c.AnimationFrame()
 	}
 	if a.files.notice != nil {

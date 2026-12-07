@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
@@ -63,5 +64,60 @@ func TestTerminalPaneZoomSurvivesWorkspaceResize(t *testing.T) {
 	}
 	if left.contentWidth != start.W || left.contentHeight != start.H {
 		t.Fatalf("terminal reflowed during zoom: %g×%g", left.contentWidth, left.contentHeight)
+	}
+}
+
+func TestBatch2DesktopLifecycleEdgeCases(t *testing.T) {
+	// 1. updatePaneClosures emptying a tab with another tab present must not nil-panic.
+	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
+	a.terminal.prefs = termtheme.DefaultPrefs()
+	s1 := a.newDisconnectedSession(0, host{name: "S1", port: 22}, false, nil)
+	s2 := a.newDisconnectedSession(1, host{name: "S2", port: 22}, false, nil)
+	s1.closing = true
+	s1.closeStarted = time.Now().Add(-10 * time.Second)
+	tab1 := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{Session: s1}, Focused: s1}}
+	tab2 := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{Session: s2}, Focused: s2}}
+	a.tabs.Items = []*workspaceTab{tab1, tab2}
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.updatePaneClosures(c)
+	}, 200, 100)
+	tt.Frame()
+	if len(a.tabs.Items) != 1 || a.tabs.Items[0] != tab2 {
+		t.Fatalf("tabs after updatePaneClosures = %v, want only tab2", a.tabs.Items)
+	}
+
+	// 2. startSSHHostFacts must not panic when transport connection is nil after prior probe.
+	group := a.newSSHGroup(host{name: "H", address: "10.0.0.1", port: 22})
+	group.facts = hostFactsProbe{connection: new(sshclient.Connection)}
+	a.startSSHHostFacts(group)
+
+	// 3. clearWorkspaceGestures must flush pending fileDrag callbacks so pane listing cannot deadlock.
+	flushedDir, flushedDisc := false, false
+	a.files.drag = &fileDrag{
+		publishDirectory:  func() { flushedDir = true },
+		publishDisconnect: func() { flushedDisc = true },
+	}
+	a.clearWorkspaceGestures()
+	if !flushedDir || !flushedDisc || a.files.drag != nil {
+		t.Fatalf("clearWorkspaceGestures did not flush file drag callbacks: dir=%v disc=%v drag=%v", flushedDir, flushedDisc, a.files.drag)
+	}
+
+	// 4. anyModalOpen must detect Gateway, Forward, and MCP modals.
+	if a.anyModalOpen() {
+		t.Fatal("anyModalOpen unexpectedly true on clean app")
+	}
+	a.mcp.keyModal.Open = true
+	if !a.anyModalOpen() {
+		t.Fatal("anyModalOpen missed mcp.keyModal")
+	}
+	a.mcp.keyModal.Open = false
+	a.gatewayUI.open, a.gatewayUI.draft = true, &gatewayDraft{}
+	if !a.anyModalOpen() {
+		t.Fatal("anyModalOpen missed gatewayUI modal")
+	}
+	a.gatewayUI.open, a.gatewayUI.draft = false, nil
+	a.forwardUI.dialog = &forwardDialog{}
+	if !a.anyModalOpen() {
+		t.Fatal("anyModalOpen missed forwardUI dialog")
 	}
 }

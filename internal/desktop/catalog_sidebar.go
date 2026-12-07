@@ -904,9 +904,26 @@ func (a *app) settleCatalogDrag(c *ui.Context, commit bool) {
 	if d == nil {
 		return
 	}
+	// Capture the preview landing slot while d.phase is still catalogDragging so
+	// a queued save (when a prior catalog save is in flight) still settles to the
+	// dropped slot instead of the pre-move order.
+	previewBase, hasPreviewBase := d.origin, false
+	if commit {
+		for _, slot := range a.catalogPlan(c) {
+			if slot.key == d.key {
+				previewBase, hasPreviewBase = slot.rect, true
+				break
+			}
+			if d.kind == catalogHostDrag && slot.group == d.targetGroup && slot.key.kind == catalogGroupDrag {
+				previewBase, hasPreviewBase = ui.Rect{X: slot.rect.X, Y: slot.rect.Y, W: slot.rect.W, H: t.Size.CatalogRowHeight}, true
+			}
+		}
+	}
 	d.phase = catalogCanceling
 	d.awaitingRelease = !d.released
+	applied := false
 	if commit {
+		d.phase = catalogSettling
 		a.queueCatalogMoveAsync(func() {
 			if d.kind == catalogHostDrag {
 				moveHost(d.host, d.targetGroup, d.targetIndex)
@@ -916,11 +933,23 @@ func (a *app) settleCatalogDrag(c *ui.Context, commit bool) {
 			for group := range d.autoExpanded {
 				a.setGroupCollapsed(group, false)
 			}
+			applied = true
 		}, func(err error) {
 			if err != nil {
 				a.persistenceNotice(locales.Fn("messageUnableToSaveOrderPreviousPositionsRestored"), err)
-			} else {
-				d.phase = catalogSettling
+				if a.page().catalogDrag == d {
+					d.phase = catalogCanceling
+					d.settleBase = d.origin
+					d.offset = ui.Point{Y: d.visualY - d.origin.Y}
+					d.settleSeed = true
+					d.finished = false
+					if a.window != nil {
+						a.window.Invalidate()
+					}
+				}
+				if a.page().catalogFlash != nil && *a.page().catalogFlash == d.key {
+					a.page().catalogFlash = nil
+				}
 			}
 		})
 	}
@@ -929,13 +958,17 @@ func (a *app) settleCatalogDrag(c *ui.Context, commit bool) {
 	d.hoverGroup, d.hoverStarted = nil, time.Time{}
 	d.offset, d.settleSeed, d.settleStarted = ui.Point{}, true, c.Now()
 	d.settleBase = d.origin
-	for _, slot := range a.catalogPlan(c) {
-		if slot.key == d.key {
-			d.settleBase = slot.rect
-			break
-		}
-		if d.kind == catalogHostDrag && slot.group == d.targetGroup && slot.key.kind == catalogGroupDrag {
-			d.settleBase = ui.Rect{X: slot.rect.X, Y: slot.rect.Y, W: slot.rect.W, H: t.Size.CatalogRowHeight}
+	if commit && !applied && hasPreviewBase {
+		d.settleBase = previewBase
+	} else {
+		for _, slot := range a.catalogPlan(c) {
+			if slot.key == d.key {
+				d.settleBase = slot.rect
+				break
+			}
+			if d.kind == catalogHostDrag && slot.group == d.targetGroup && slot.key.kind == catalogGroupDrag {
+				d.settleBase = ui.Rect{X: slot.rect.X, Y: slot.rect.Y, W: slot.rect.W, H: t.Size.CatalogRowHeight}
+			}
 		}
 	}
 	d.offset.Y = d.visualY - d.settleBase.Y

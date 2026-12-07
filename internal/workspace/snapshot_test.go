@@ -112,6 +112,20 @@ func TestLayoutNilGuardsInsertAndSaveTabFocus(t *testing.T) {
 	if saved.Focused != 0 {
 		t.Fatalf("SaveTab missing Focused = %d, want 0", saved.Focused)
 	}
+
+	// Single-pane tabs never persist or restore Maximized == true.
+	single := &Layout[string]{Session: a}
+	savedSingle := SaveTab(Tab[string]{Root: single, Focused: a, Maximized: true}, func(s *string) *Session {
+		return &Session{ProfileID: *s}
+	})
+	if savedSingle.Maximized {
+		t.Fatal("SaveTab preserved Maximized on a 1-pane tab")
+	}
+	savedSingle.Maximized = true
+	restoredSingle := RestoreTab(savedSingle, func(s *Session) *string { return new(s.ProfileID) })
+	if restoredSingle.Maximized {
+		t.Fatal("RestoreTab preserved Maximized on a 1-pane tab")
+	}
 }
 
 func validSnapshotFixture() Snapshot {

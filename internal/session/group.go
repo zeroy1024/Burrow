@@ -6,6 +6,7 @@ import (
 	"iter"
 	"net/netip"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/hostinfo"
@@ -250,6 +251,9 @@ func (s *ShellServices) Monitor(sampler hostinfo.Sampler, publish func(time.Time
 		}
 		started := time.Now().Round(0)
 		metrics, err := s.sample(sampler)
+		if s.ctx.Err() != nil {
+			return
+		}
 		at := time.Now().Round(0)
 		if err == nil {
 			if at.Before(started) || at.Sub(started) > sampleTimeout {
@@ -412,11 +416,19 @@ func (s *Shell) Open(connection *sshclient.Connection, opts sshclient.ShellOptio
 		})
 		return
 	}
+	var notified atomic.Bool
 	// Attach the reader before waiting for a potentially large initial echo.
 	post(func() {
 		s.Request.Complete()
 		if ctx.Err() != nil || parent.Err() != nil {
 			channel.Close()
+			if parent.Err() == nil && notified.CompareAndSwap(false, true) && s.Request.Failed != nil {
+				reason := setup.Err()
+				if reason == nil {
+					reason = ctx.Err()
+				}
+				s.Request.Failed(reason)
+			}
 			return
 		}
 		s.stream = channel
@@ -427,13 +439,24 @@ func (s *Shell) Open(connection *sshclient.Connection, opts sshclient.ShellOptio
 	case <-channel.InitializationDone():
 	case <-setup.Done():
 	}
-	stop()
+	stopped := stop()
 	setupErr := setup.Err()
 	endSetup()
+	if !stopped && setupErr == nil {
+		setupErr = context.DeadlineExceeded
+	}
 	if setupErr != nil {
 		cancel()
-		if parent.Err() == nil && opts.OnError != nil {
-			opts.OnError(setupErr)
+		if parent.Err() == nil && notified.CompareAndSwap(false, true) {
+			if opts.OnError != nil {
+				opts.OnError(setupErr)
+			} else if s.Request.Failed != nil {
+				post(func() {
+					if parent.Err() == nil {
+						s.Request.Failed(setupErr)
+					}
+				})
+			}
 		}
 	}
 	channel.Wait()

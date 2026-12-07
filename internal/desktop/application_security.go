@@ -80,6 +80,10 @@ func (a *app) initializeBusiness() error {
 	}
 	a.security.initialized = true
 	a.security.ready = true
+	a.updateAllowed.Store(true)
+	if a.updateReadyCh != nil {
+		a.updateReadyOnce.Do(func() { close(a.updateReadyCh) })
+	}
 	a.security.status = "ready"
 	a.security.errorText = locales.Text{}
 	a.security.password = ""
@@ -500,8 +504,10 @@ func (a *app) changeApplicationProtection(d *protectionDraft) {
 			}
 			if !a.vault.Unlocked() {
 				a.security.ready = false
+				a.updateAllowed.Store(false)
 				a.security.status = "blocked"
 				a.security.errorText = locales.ErrorText(err)
+				a.stopMCPForQuit(func(error) { a.refreshTray() })
 			}
 			a.window.Invalidate()
 			return

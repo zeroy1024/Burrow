@@ -126,7 +126,11 @@ func (c Config) Validate() error {
 		return locales.Err("wgInvalidAllowedIPs")
 	}
 	for _, value := range c.AllowedIPs {
-		if _, err := netip.ParsePrefix(value); err != nil {
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			return locales.Err("wgInvalidAllowedIPs")
+		}
+		if prefix.Addr().Is4In6() && prefix.Bits() < 96 {
 			return locales.Err("wgInvalidAllowedIPs")
 		}
 	}
@@ -146,7 +150,7 @@ func (c Config) Validate() error {
 			return locales.Err("wgDNSOutsideAllowedIPs")
 		}
 	}
-	if c.MTU < 1280 || c.MTU > 65535 {
+	if c.MTU < 1280 || c.MTU > device.MaxContentSize {
 		return locales.Err("wgInvalidMTU")
 	}
 	if c.Keepalive < 0 || c.Keepalive > 65535 {
@@ -169,7 +173,10 @@ func (c Config) Allows(address netip.Addr) bool {
 			continue
 		}
 		if prefix.Addr().Is4In6() {
-			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), max(prefix.Bits()-96, 0))
+			if prefix.Bits() < 96 {
+				continue
+			}
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
 		}
 		if prefix.Contains(address) {
 			return true
@@ -301,10 +308,11 @@ type Tunnel struct {
 	peer   *device.Peer
 	stop   func() bool
 
-	shut    sync.Once
-	mu      sync.Mutex
-	closing int // streams closed locally whose peer has not closed yet
-	settled *sync.Cond
+	shut         sync.Once
+	mu           sync.Mutex
+	closing      int // streams closed locally whose peer has not closed yet
+	shuttingDown bool
+	settled      *sync.Cond
 }
 
 // stream is a connection inside the tunnel. netstack sends its FIN after
@@ -362,15 +370,32 @@ func (s *stream) Close() error {
 		s.deadlineMu.Lock()
 		s.closed.Store(true)
 		half, ok := s.Conn.(interface{ CloseWrite() error })
-		if !ok || half.CloseWrite() != nil {
+		if !ok {
 			s.deadlineMu.Unlock()
 			s.err = s.Conn.Close()
 			return
 		}
 		t := s.tunnel
+		// Claim a closing slot before sending FIN so Tunnel.shutdown cannot
+		// tear down the TUN while netstack is still transmitting or draining.
 		t.mu.Lock()
+		if t.shuttingDown {
+			t.mu.Unlock()
+			s.deadlineMu.Unlock()
+			s.err = s.Conn.Close()
+			return
+		}
 		t.closing++
 		t.mu.Unlock()
+		if half.CloseWrite() != nil {
+			s.deadlineMu.Unlock()
+			s.err = s.Conn.Close()
+			t.mu.Lock()
+			t.closing--
+			t.settled.Broadcast()
+			t.mu.Unlock()
+			return
+		}
 		// Wake readers blocked in the caller; only the drain reads from here on.
 		s.Conn.SetReadDeadline(time.Unix(1, 0))
 		s.deadlineMu.Unlock()
@@ -510,7 +535,10 @@ func openTunnel(config Config, private, peer, preshared []byte, endpoint string)
 	for _, value := range config.AllowedIPs {
 		prefix, _ := netip.ParsePrefix(value)
 		if prefix.Addr().Is4In6() {
-			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), max(prefix.Bits()-96, 0))
+			if prefix.Bits() < 96 {
+				continue
+			}
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
 		}
 		fmt.Fprintf(&ipc, "allowed_ip=%s\n", prefix.Masked())
 	}
@@ -542,6 +570,7 @@ func (t *Tunnel) Close() {
 func (t *Tunnel) shutdown() {
 	t.shut.Do(func() {
 		t.mu.Lock()
+		t.shuttingDown = true
 		for t.closing > 0 {
 			t.settled.Wait()
 		}
@@ -612,8 +641,10 @@ func (t *Tunnel) Probe(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !previous.IsZero() && time.Since(previous) < 5*time.Second {
-		return nil
+	if !previous.IsZero() {
+		if age := time.Since(previous); age >= 0 && age < 5*time.Second {
+			return nil
+		}
 	}
 	if err := t.peer.SendHandshakeInitiation(false); err != nil {
 		return locales.Errf("wgHandshake", err)
@@ -631,7 +662,7 @@ func (t *Tunnel) Probe(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if current.After(previous) {
+			if !current.IsZero() && !current.Equal(previous) {
 				return nil
 			}
 		}

@@ -20,6 +20,8 @@ const (
 	maxDepth   = 8
 	maxCalls   = 4096
 	maxScripts = 256
+	maxArgs    = 16384
+	maxOutput  = 64 * 1024
 )
 
 // Arg is one argument after quote removal and brace expansion.
@@ -59,7 +61,7 @@ type Analysis struct {
 }
 
 func Analyze(command string) Analysis {
-	a := analyzer{parsed: map[string]bool{}}
+	a := analyzer{parsed: map[string]bool{}, cfg: &expand.Config{}}
 	a.script(command, nil, 0)
 	return a.out
 }
@@ -68,6 +70,8 @@ type analyzer struct {
 	out     Analysis
 	parsed  map[string]bool
 	scripts int
+	args    int
+	cfg     *expand.Config
 }
 
 // input is text a command reads on stdin. Shells run it as a script; when it
@@ -105,12 +109,15 @@ func (a *analyzer) script(src string, via []string, depth int) {
 	// that syntax.Walk does not traverse.
 	type pipe struct{ from, to *syntax.Stmt }
 	var stmts []*syntax.Stmt
+	var compounds []*syntax.Stmt
 	var pipes []pipe
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.Stmt:
 			if _, ok := n.Cmd.(*syntax.CallExpr); ok {
 				stmts = append(stmts, n)
+			} else if n.Cmd != nil {
+				compounds = append(compounds, n)
 			}
 		case *syntax.BinaryCmd:
 			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
@@ -125,14 +132,44 @@ func (a *analyzer) script(src string, via []string, depth int) {
 		piped[p.to] = true
 		feeds[p.to] = append(feeds[p.to], a.output(src, p.from)...)
 	}
+	// Propagate piped or redirected stdin from compound statements (subshells,
+	// blocks, conditionals) to inner simple commands that do not define their own.
+	hasOwnStdin := func(stmt *syntax.Stmt) bool {
+		return piped[stmt] || hasInputRedirect(stmt) || len(a.redirectInput(src, stmt)) > 0
+	}
+	for _, outer := range compounds {
+		outerStdin := append(a.redirectInput(src, outer), feeds[outer]...)
+		if !piped[outer] && !hasInputRedirect(outer) && len(outerStdin) == 0 {
+			continue
+		}
+		syntax.Walk(outer.Cmd, func(node syntax.Node) bool {
+			inner, ok := node.(*syntax.Stmt)
+			if !ok {
+				return true
+			}
+			if hasOwnStdin(inner) {
+				return false
+			}
+			if _, isCall := inner.Cmd.(*syntax.CallExpr); isCall {
+				piped[inner] = true
+				feeds[inner] = append(feeds[inner], outerStdin...)
+			}
+			return true
+		})
+	}
 	for _, stmt := range stmts {
 		call := stmt.Cmd.(*syntax.CallExpr)
 		if len(call.Args) == 0 {
 			continue
 		}
-		stdin := append(redirectInput(src, stmt), feeds[stmt]...)
+		stdin := append(a.redirectInput(src, stmt), feeds[stmt]...)
 		hasStdin := piped[stmt] || hasInputRedirect(stmt) || len(stdin) > 0
-		a.invoke(words(src, call.Args), frame{text: span(src, call), script: src, stdin: stdin, hasStdin: hasStdin, via: via, depth: depth})
+		args, ok := a.words(src, call.Args)
+		if !ok {
+			a.uncertain(src, locales.T("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
+			continue
+		}
+		a.invoke(args, frame{text: span(src, call), script: src, stdin: stdin, hasStdin: hasStdin, via: via, depth: depth})
 	}
 }
 
@@ -215,9 +252,12 @@ func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
 	if bin, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && (bin.Op == syntax.Pipe || bin.Op == syntax.PipeAll) {
 		if bin.Y != nil {
 			if call, ok := bin.Y.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
-				args := words(src, call.Args)
-				if !args[0].Dynamic && programNames(args[0])[0] == "cat" && len(args) == 1 {
-					return append(redirectInput(src, bin.Y), a.output(src, bin.X)...)
+				args, expanded := a.words(src, call.Args)
+				if !expanded {
+					return []input{{text: span(src, stmt)}}
+				}
+				if len(args) == 1 && !args[0].Dynamic && programNames(args[0])[0] == "cat" {
+					return append(a.redirectInput(src, bin.Y), a.output(src, bin.X)...)
 				}
 			}
 		}
@@ -227,41 +267,215 @@ func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
 	if !ok || len(call.Args) == 0 {
 		return nil
 	}
-	args := words(src, call.Args)
-	if args[0].Dynamic {
+	args, expanded := a.words(src, call.Args)
+	if !expanded {
+		return []input{{text: span(src, call)}}
+	}
+	if len(args) == 0 || args[0].Dynamic {
 		return nil
 	}
-	rest, separator := args[1:], " "
+	rest := args[1:]
 	switch programNames(args[0])[0] {
 	case "echo":
+		interpretEscapes := false
 		for len(rest) > 0 && !rest[0].Dynamic && isEchoOption(rest[0].Value) {
+			for _, ch := range rest[0].Value[1:] {
+				switch ch {
+				case 'e':
+					interpretEscapes = true
+				case 'E':
+					interpretEscapes = false
+				}
+			}
 			rest = rest[1:]
 		}
+		values := make([]string, len(rest))
+		for i, arg := range rest {
+			if arg.Dynamic {
+				return []input{{text: span(src, call)}}
+			}
+			values[i] = arg.Value
+		}
+		text := strings.Join(values, " ")
+		if interpretEscapes {
+			text = decodeEchoEscapes(text)
+		}
+		return []input{{text: text, parse: true}}
 	case "printf":
-		separator = "\n"
+		if len(rest) == 0 {
+			return nil
+		}
+		for _, arg := range rest {
+			if arg.Dynamic {
+				return []input{{text: span(src, call)}}
+			}
+		}
+		if rest[0].Value == "--" {
+			rest = rest[1:]
+			if len(rest) == 0 {
+				return nil
+			}
+		} else if strings.HasPrefix(rest[0].Value, "-") {
+			return []input{{text: span(src, call)}}
+		}
+		format := rest[0].Value
+		fmtArgs := make([]string, len(rest)-1)
+		for i, arg := range rest[1:] {
+			fmtArgs[i] = arg.Value
+		}
+		text, ok := a.formatPrintf(format, fmtArgs)
+		if !ok {
+			return []input{{text: span(src, call)}}
+		}
+		return []input{{text: text, parse: true}}
 	case "cat":
 		if len(rest) == 0 {
-			return redirectInput(src, stmt)
+			return a.redirectInput(src, stmt)
 		}
 		return nil
 	default:
 		return nil
 	}
-	values := make([]string, len(rest))
-	for i, arg := range rest {
-		if arg.Dynamic {
-			return []input{{text: span(src, call)}}
-		}
-		values[i] = arg.Value
+}
+
+func (a *analyzer) formatPrintf(format string, args []string) (string, bool) {
+	if len(format) > maxOutput || hasWidthPrintfSpecifier(format) {
+		return "", false
 	}
-	return []input{{text: strings.Join(values, separator), parse: true}}
+	var out strings.Builder
+	remaining := args
+	for pass := 0; pass < 256; pass++ {
+		chunk, consumed, err := expand.Format(a.cfg, format, remaining)
+		if err != nil || out.Len()+len(chunk) > maxOutput {
+			return "", false
+		}
+		out.WriteString(chunk)
+		if consumed <= 0 || consumed >= len(remaining) {
+			return out.String(), true
+		}
+		remaining = remaining[consumed:]
+	}
+	return "", false
+}
+
+// hasWidthPrintfSpecifier rejects field widths/flags after '%' so a format like
+// "%999999999s" cannot trigger huge allocations inside expand.Format.
+func hasWidthPrintfSpecifier(format string) bool {
+	for i := 0; i < len(format); i++ {
+		if format[i] == '\\' {
+			i++
+			continue
+		}
+		if format[i] != '%' {
+			continue
+		}
+		if i+1 >= len(format) {
+			return true
+		}
+		switch format[i+1] {
+		case '%', 's', 'b', 'c', 'd', 'i', 'u', 'o', 'x':
+			i++
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func decodeEchoEscapes(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 >= len(s) {
+			out.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch s[i] {
+		case 'a':
+			out.WriteByte('\a')
+		case 'b':
+			out.WriteByte('\b')
+		case 'c':
+			return out.String()
+		case 'e', 'E':
+			out.WriteByte('\x1b')
+		case 'f':
+			out.WriteByte('\f')
+		case 'n':
+			out.WriteByte('\n')
+		case 'r':
+			out.WriteByte('\r')
+		case 't':
+			out.WriteByte('\t')
+		case 'v':
+			out.WriteByte('\v')
+		case '\\':
+			out.WriteByte('\\')
+		case '0':
+			val, digits := byte(0), 0
+			for digits < 3 && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '7' {
+				i++
+				val = val*8 + (s[i] - '0')
+				digits++
+			}
+			out.WriteByte(val)
+		case 'x', 'u', 'U':
+			kind := s[i]
+			limit := 2
+			if kind == 'u' {
+				limit = 4
+			} else if kind == 'U' {
+				limit = 8
+			}
+			var val rune
+			digits := 0
+			for digits < limit && i+1 < len(s) {
+				d, ok := hexDigit(s[i+1])
+				if !ok {
+					break
+				}
+				i++
+				val = val*16 + d
+				digits++
+			}
+			if digits == 0 {
+				out.WriteByte('\\')
+				out.WriteByte(kind)
+			} else if kind == 'x' {
+				out.WriteByte(byte(val))
+			} else {
+				out.WriteRune(val)
+			}
+		default:
+			out.WriteByte('\\')
+			out.WriteByte(s[i])
+		}
+	}
+	return out.String()
+}
+
+func hexDigit(b byte) (rune, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return rune(b - '0'), true
+	case b >= 'a' && b <= 'f':
+		return rune(b-'a') + 10, true
+	case b >= 'A' && b <= 'F':
+		return rune(b-'A') + 10, true
+	default:
+		return 0, false
+	}
 }
 
 func isEchoOption(v string) bool {
 	return len(v) > 1 && v[0] == '-' && strings.Trim(v[1:], "neE") == ""
 }
 
-func redirectInput(src string, stmt *syntax.Stmt) []input {
+func (a *analyzer) redirectInput(src string, stmt *syntax.Stmt) []input {
 	var out []input
 	for _, r := range stmt.Redirs {
 		switch r.Op {
@@ -270,7 +484,7 @@ func redirectInput(src string, stmt *syntax.Stmt) []input {
 				continue
 			}
 			if !dynamic(r.Hdoc) {
-				if text, err := expand.Literal(nil, r.Hdoc); err == nil {
+				if text, err := expand.Literal(a.cfg, r.Hdoc); err == nil {
 					out = append(out, input{text: text, parse: true})
 					continue
 				}
@@ -286,7 +500,7 @@ func redirectInput(src string, stmt *syntax.Stmt) []input {
 				out = append(out, input{text: span(src, r.Word)})
 				continue
 			}
-			if text, err := expand.Literal(nil, r.Word); err == nil {
+			if text, err := expand.Literal(a.cfg, r.Word); err == nil {
 				out = append(out, input{text: text, parse: true})
 			}
 		}
@@ -294,12 +508,16 @@ func redirectInput(src string, stmt *syntax.Stmt) []input {
 	return out
 }
 
-func words(src string, list []*syntax.Word) []Arg {
+func (a *analyzer) words(src string, list []*syntax.Word) ([]Arg, bool) {
 	var args []Arg
 	for _, w := range list {
 		raw := span(src, w)
 		if dynamic(w) {
-			tail, glob := literalTail(w)
+			if a.args >= maxArgs {
+				return nil, false
+			}
+			a.args++
+			tail, glob := a.literalTail(w)
 			args = append(args, Arg{Dynamic: true, raw: raw, tail: tail, glob: glob})
 			continue
 		}
@@ -308,32 +526,64 @@ func words(src string, list []*syntax.Word) []Arg {
 		word := *w
 		syntax.SplitBraces(&word)
 		start := len(args)
-		for field, err := range expand.BracesSeq(nil, &word) {
+		for field, err := range expand.BracesSeq(a.cfg, &word) {
+			if err != nil {
+				if a.args >= maxArgs {
+					return nil, false
+				}
+				a.args++
+				args = append(args[:start], Arg{Dynamic: true, raw: raw})
+				break
+			}
+			// Bash elides unquoted empty brace elements such as `{,}`.
+			if unquotedEmpty(field) {
+				continue
+			}
+			if a.args >= maxArgs {
+				return nil, false
+			}
+			a.args++
+			arg, ok, err := a.staticArg(field, raw)
 			if err != nil {
 				args = append(args[:start], Arg{Dynamic: true, raw: raw})
 				break
 			}
-			arg, err := staticArg(field, raw)
-			if err != nil {
-				args = append(args[:start], Arg{Dynamic: true, raw: raw})
-				break
+			if !ok {
+				continue
 			}
 			args = append(args, arg)
 		}
 	}
-	return args
+	return args, true
 }
 
-func staticArg(w *syntax.Word, raw string) (Arg, error) {
-	value, err := expand.Literal(nil, w)
-	if err != nil {
-		return Arg{}, err
+func unquotedEmpty(w *syntax.Word) bool {
+	for _, part := range w.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok || lit.Value != "" {
+			return false
+		}
 	}
-	glob, err := expand.Pattern(nil, w)
+	return true
+}
+
+func (a *analyzer) staticArg(w *syntax.Word, raw string) (Arg, bool, error) {
+	// expand.Fields unescapes unquoted POSIX backslashes (unlike expand.Literal)
+	// and elides empty unquoted words without touching the filesystem when
+	// ReadDir is unset.
+	fields, err := expand.Fields(a.cfg, w)
 	if err != nil {
-		return Arg{}, err
+		return Arg{}, false, err
 	}
-	return Arg{Value: value, raw: raw, glob: glob}, nil
+	if len(fields) == 0 {
+		return Arg{}, false, nil
+	}
+	value := strings.Join(fields, " ")
+	glob, err := expand.Pattern(a.cfg, w)
+	if err != nil {
+		return Arg{}, false, err
+	}
+	return Arg{Value: value, raw: raw, glob: glob}, true, nil
 }
 
 func dynamic(w *syntax.Word) bool {
@@ -348,7 +598,7 @@ func dynamic(w *syntax.Word) bool {
 	return found
 }
 
-func literalTail(w *syntax.Word) (string, string) {
+func (a *analyzer) literalTail(w *syntax.Word) (string, string) {
 	parts := w.Parts
 	if len(parts) == 0 {
 		return "", ""
@@ -374,8 +624,8 @@ func literalTail(w *syntax.Word) (string, string) {
 	if quoted != nil {
 		word.Parts = []syntax.WordPart{&syntax.DblQuoted{Parts: word.Parts}}
 	}
-	arg, err := staticArg(word, "")
-	if err != nil {
+	arg, ok, err := a.staticArg(word, "")
+	if err != nil || !ok {
 		return "", ""
 	}
 	return arg.Value, arg.glob

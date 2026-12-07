@@ -127,6 +127,24 @@ func TestMonitorRateClampingAndFiniteGuards(t *testing.T) {
 	if curr.metrics.down != nil || curr.metrics.up != nil {
 		t.Fatalf("expected +Inf network rates to be dropped, got down=%v up=%v", curr.metrics.down, curr.metrics.up)
 	}
+
+	// L11: A backwards iowait/idle tick skips overall CPU% but keeps top process CPU%.
+	idleBack := linuxSample{
+		hasCPU:   true,
+		cpuTotal: 1100,
+		cpuIdle:  499,
+		metrics:  linuxMetrics{cores: 2},
+		processes: map[monitorProcessID]monitorProcess{
+			{pid: 1, start: 10}: {name: "burst", ticks: 120},
+		},
+	}
+	completeMonitorRates(&idleBack, prev)
+	if idleBack.metrics.cpu != nil {
+		t.Fatalf("expected nil overall CPU when idle decreased, got %v", *idleBack.metrics.cpu)
+	}
+	if len(idleBack.metrics.top) != 1 || idleBack.metrics.top[0].name != "burst" {
+		t.Fatalf("expected top process list to survive idle wobble, got %+v", idleBack.metrics.top)
+	}
 }
 
 func TestHostinfoToleratesBenignLoginStderrWhenFramedOutputValid(t *testing.T) {
@@ -184,6 +202,14 @@ func TestHostinfoToleratesBenignLoginStderrWhenFramedOutputValid(t *testing.T) {
 	}
 	if f, err := (linuxCollector{}).Facts(t.Context(), diagRunner, Detection{Platform: Linux}); err != nil || f.Hostname != "web01" {
 		t.Fatalf("expected ErrCommandDiagnostics to be tolerated for valid framed output, got facts=%+v err=%v", f, err)
+	}
+	// Detect must also tolerate benign login-shell stderr diagnostics on uname.
+	detectDiag := mockDiagnosticsRunner{
+		output: []byte("Linux web01 6.8.0\n"),
+		err:    fmt.Errorf("%w: mesg: ttyname failed", sshclient.ErrCommandDiagnostics),
+	}
+	if d, err := Detect(t.Context(), detectDiag, ""); err != nil || d.Platform != Linux || d.Hostname != "web01" {
+		t.Fatalf("Detect failed on benign stderr diagnostics: det=%+v err=%v", d, err)
 	}
 
 	// Linux sampler also tolerates benign stderr when framed monitor output parses cleanly.

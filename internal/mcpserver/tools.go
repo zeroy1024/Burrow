@@ -7,8 +7,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -92,7 +92,7 @@ func decodeInput(name string, raw json.RawMessage) (Input, error) {
 		if !path.IsAbs(in.Path) || in.Path == "" {
 			return in, fail("invalid_argument", locales.T("messageRemotePathMustBeAbsolute"))
 		}
-		if hasDotPathSegment(in.Path) {
+		if strings.ContainsRune(in.Path, '\\') || hasDotPathSegment(in.Path) {
 			return in, fail("invalid_argument", locales.T("messageTheCommandPathOrTextExceedsLimitsOrContainsInvalidCharacters"))
 		}
 		in.Path = path.Clean(in.Path)
@@ -115,6 +115,10 @@ func hasDotPathSegment(p string) bool {
 		}
 	}
 	return false
+}
+
+func isTaskTool(name string) bool {
+	return name == "tasks_list" || name == "tasks_get" || name == "tasks_cancel"
 }
 
 func capability(name string) string {
@@ -186,8 +190,13 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		return out, err
 	}
 	op.KeyName = key.Name
-	if key.State == "active" && strings.HasPrefix(name, "tasks_") && s.fault.Load() {
-		return s.recoveryTool(ctx, key, name, raw, op, out)
+	if key.State == "active" && s.fault.Load() {
+		if toolDescription(name) == "" {
+			return out, fail("unknown_tool", locales.T("messageUnsupportedTool"))
+		}
+		if isTaskTool(name) {
+			return s.recoveryTool(ctx, key, name, raw, op, out)
+		}
 	}
 	auditCtx, auditCancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer auditCancel()
@@ -195,7 +204,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		err = s.Store.MCPBegin(auditCtx, op, nil)
 	}
 	if err != nil {
-		if key.State == "active" && strings.HasPrefix(name, "tasks_") {
+		if key.State == "active" && isTaskTool(name) {
 			s.storageFault(err)
 			return s.recoveryTool(ctx, key, name, raw, op, out)
 		}
@@ -224,6 +233,13 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		s.Observe(done)
 	}
 	defer func() {
+		if r := recover(); r != nil {
+			// Record panics as failed before propagating so audit history never
+			// marks an aborted call as completed.
+			callErr = fmt.Errorf("internal error: %v", r)
+			background = false
+			defer panic(r)
+		}
 		if background {
 			finished("queued", "")
 			s.Changed()
@@ -269,7 +285,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	if key.State != "active" || s.fault.Load() {
 		return out, fail("permission_denied", locales.T("messageTheAccessKeyIsInvalidOrMcpStorageIsUnavailable"))
 	}
-	if !s.Accepting() && !strings.HasPrefix(name, "tasks_") {
+	if !s.Accepting() && !isTaskTool(name) {
 		return out, fail("service_stopped", locales.T("messageMcpServiceStopped"))
 	}
 	if toolDescription(name) == "" {
@@ -306,7 +322,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		out["connections"], out["total"] = visible[from:min(from+in.Limit, len(visible))], len(visible)
 		return out, nil
 	}
-	if strings.HasPrefix(name, "tasks_") {
+	if isTaskTool(name) {
 		return s.taskTool(ctx, key.ID, name, in, out)
 	}
 	key, connection, err := s.Authorize(ctx, key.ID, in.ConnectionID, capability(name))
@@ -418,22 +434,16 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		return out, nil
 	}
 	if name == "files_write" {
+		action := "create"
+		if in.Mode == "replace" {
+			action = "write"
+		}
 		err := s.Backend.WriteText(ctx, connection, cleanPath, in.Text, in.Mode,
-			func(checkCtx context.Context, client fileclient.Client, target string, exists bool) error {
+			func(checkCtx context.Context, client fileclient.Client, target string) error {
 				if _, _, err := s.Authorize(checkCtx, key.ID, connection.ID, "write"); err != nil {
 					return err
 				}
-				if in.Mode == "create" && exists {
-					return fs.ErrExist
-				}
-				if in.Mode == "replace" && !exists {
-					return fs.ErrNotExist
-				}
-				action := "create"
-				if exists {
-					action = "write"
-				}
-				return s.CheckFile(checkCtx, key.ID, connection.ID, "remote", target, action, client, connection.DisplayID())
+				return s.CheckFileForOS(checkCtx, key.ID, connection.ID, "remote", connection.OS, target, action, client, connection.DisplayID())
 			})
 		out["requested_bytes"] = len(in.Text)
 		out["commit_status"] = "unknown"
@@ -460,7 +470,8 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	if name == "files_read" {
 		action = "read"
 	}
-	if err := s.CheckFile(ctx, key.ID, connection.ID, "remote", cleanPath, action, client, connection.DisplayID()); err != nil {
+	// files_stat inspects link metadata without following the leaf symlink.
+	if err := s.checkFileForOS(ctx, key.ID, connection.ID, "remote", connection.OS, cleanPath, action, client, name == "files_stat", connection.DisplayID()); err != nil {
 		return out, err
 	}
 	entry, err := client.Stat(ctx, cleanPath)
@@ -533,7 +544,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			}
 			return canonicalRemote(ctx, client, name)
 		}
-		if err := s.checkFile(ctx, key.ID, connection.ID, "remote", cleanPath, "read", canonical, connection.DisplayID()); err != nil {
+		if err := s.checkFile(ctx, key.ID, connection.ID, "remote", current.OS, cleanPath, "read", canonical, canonical, connection.DisplayID()); err != nil {
 			return out, err
 		}
 		more := in.Offset < entry.Size && int64(len(data)) < entry.Size-in.Offset

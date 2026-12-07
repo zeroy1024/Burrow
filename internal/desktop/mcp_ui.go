@@ -94,6 +94,7 @@ type mcpAuditItem struct {
 
 type mcpKeyModalDraft struct {
 	modal                                          uikit.ModalController
+	draftID                                        uint64
 	Open, OneTimeView, SavedConfirmed, OnlyGranted bool
 	EditingID, GeneratedKey, Name, Query           string
 	EditingMeta, NameError                         locales.Text
@@ -1285,7 +1286,8 @@ func (a *app) openNewMCPKeyModal() {
 	for i := range grants {
 		grants[i].AllowRead, grants[i].AllowWrite, grants[i].AllowExec = false, false, false
 	}
-	a.mcp.keyModal = mcpKeyModalDraft{Open: true, Grants: grants, UploadDirs: []string{}, DownloadDirs: []string{}}
+	nextID := a.mcp.keyModal.draftID + 1
+	a.mcp.keyModal = mcpKeyModalDraft{draftID: nextID, Open: true, Grants: grants, UploadDirs: []string{}, DownloadDirs: []string{}}
 }
 
 func (a *app) openEditMCPKeyModal(id string) {
@@ -1295,8 +1297,9 @@ func (a *app) openEditMCPKeyModal(id string) {
 			if len(grants) == 0 {
 				grants = a.mcpGrants()
 			}
+			nextID := a.mcp.keyModal.draftID + 1
 			a.mcp.keyModal = mcpKeyModalDraft{
-				Open: true, EditingID: k.ID, Name: k.Name, Grants: grants,
+				draftID: nextID, Open: true, EditingID: k.ID, Name: k.Name, Grants: grants,
 				EditingMeta:  locales.Concat(locales.Concat(locales.Raw(k.Prefix), locales.Key("messageCreated")), locales.Raw(k.CreatedAt)),
 				UploadDirs:   slices.Clone(k.UploadDirs),
 				DownloadDirs: slices.Clone(k.DownloadDirs),
@@ -1308,17 +1311,21 @@ func (a *app) openEditMCPKeyModal(id string) {
 
 func (a *app) pickMCPDirectory(forUpload bool) {
 	window := a.window
-	if window == nil {
+	if window == nil || !a.mcp.keyModal.Open || a.mcp.keyModal.OneTimeView {
 		return
 	}
+	draftID := a.mcp.keyModal.draftID
 	title := locales.T("messageChooseDownloadDestination")
 	if forUpload {
 		title = locales.T("messageChooseUploadSource")
 	}
-	go func() {
+	a.sshWorkers.Go(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: title, Directory: true})
+		if a.ctx.Err() != nil {
+			return
+		}
 		window.Update(func() {
-			if err != nil || len(paths) == 0 {
+			if err != nil || len(paths) == 0 || !a.mcp.keyModal.Open || a.mcp.keyModal.OneTimeView || a.mcp.keyModal.draftID != draftID {
 				return
 			}
 			target := &a.mcp.keyModal.DownloadDirs
@@ -1329,7 +1336,7 @@ func (a *app) pickMCPDirectory(forUpload bool) {
 				*target = append(*target, paths[0])
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) mcpDialogs(c *ui.Context) {
@@ -1584,11 +1591,13 @@ func (a *app) mcpPolicyDeleteModal(c *ui.Context) {
 		return
 	}
 	dlg := &a.mcp.policyDelete
+	busy := a.mcpBusy()
 	props := a.mcpCompactModalProps(c, fmt.Sprintf(locales.T("messageDeletePolicy"), dlg.Name))
 	props.Controller = &dlg.modal
+	props.Disabled = busy
 	uikit.Modal(c.Key("mcp-policy-delete"), &dlg.Open, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.T("messageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
-		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageDeletePolicy2"), uikit.ButtonProps{Variant: uikit.ButtonDanger}, func() {
+		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageDeletePolicy2"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: busy}, func() {
 			a.deleteMCPBackendPolicy(dlg.PolicyID)
 		})
 	})
@@ -1636,21 +1645,26 @@ func (a *app) mcpRetentionModal(c *ui.Context) {
 	if !a.mcp.retentionOpen {
 		return
 	}
-	uikit.Modal(c.Key("mcp-retention-modal"), &a.mcp.retentionOpen, a.mcpCompactModalProps(c, locales.T("messageAuditRetention")), func(parts uikit.ModalParts) {
+	busy := a.mcpBusy()
+	props := a.mcpCompactModalProps(c, locales.T("messageAuditRetention"))
+	props.Disabled = busy
+	uikit.Modal(c.Key("mcp-retention-modal"), &a.mcp.retentionOpen, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.T("messageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			uikit.Text(c, locales.T("messageRetentionPeriod"), uikit.TextProps{Style: uikit.TextSmall})
 			prev := a.mcp.retentionDays
 			uikit.FilterChip(c, locales.T("messageKeepTheLast"), &a.mcp.retentionDays, []uikit.Option[string]{
 				{Value: "7", Label: locales.T("messageDays")}, {Value: "30", Label: locales.T("messageDays2")}, {Value: "90", Label: locales.T("messageDays3")},
-			}, uikit.FilterChipProps{Motion: a.motion(c), Key: "ret-days"})
+			}, uikit.FilterChipProps{Motion: a.motion(c), Key: "ret-days"}).Disabled(busy)
 			if prev != a.mcp.retentionDays {
 				a.configureMCPBackend()
 			}
 		})
-		modalActionRow(c, parts, locales.T("commonClose"), locales.T("messageCleanUpRecords"), uikit.ButtonProps{Variant: uikit.ButtonDanger}, func() {
-			parts.Close()
-			a.pruneMCPBackend()
+		modalActionRow(c, parts, locales.T("commonClose"), locales.T("messageCleanUpRecords"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: busy}, func() {
+			if a.mcpBusy() {
+				return
+			}
+			a.pruneMCPBackend(func() { a.mcp.retentionOpen = false })
 		})
 	})
 }

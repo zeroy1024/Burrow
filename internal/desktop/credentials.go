@@ -214,6 +214,19 @@ func (a *app) preparePasswordClear(ids []string) func(error) {
 		for _, task := range a.transfers.Tasks {
 			files[task.Session] = true
 		}
+		if a.mcpBackend != nil {
+			for _, session := range a.mcpBackend.sessions {
+				files[session] = true
+			}
+		}
+		for i := range a.closedTabs {
+			closed := &a.closedTabs[i]
+			if closed.section == sectionFiles && closed.file != nil {
+				files[closed.file] = true
+			} else {
+				clearFlag(&closed.endpoint.session)
+			}
+		}
 		for session := range files {
 			if changed[session.config.ID] || changed[session.endpoint.session.ID] {
 				session.ftpSecret = ""

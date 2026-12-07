@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"embed"
+	"errors"
 	"fmt"
 	"image/color"
 	"io"
@@ -71,6 +72,7 @@ func Parse(r io.Reader) (*Scheme, error) {
 	s := &Scheme{}
 	var have = map[string]bool{}
 	var ansiSet [16]bool
+	recognized := false
 	sc := bufio.NewScanner(r)
 	ln := 0
 	leading := true
@@ -120,6 +122,7 @@ func Parse(r io.Reader) (*Scheme, error) {
 				continue
 			}
 			s.Bold = &c
+			recognized = true
 			continue
 		case "link-color":
 			c, err := ParseColor(val)
@@ -127,6 +130,7 @@ func Parse(r io.Reader) (*Scheme, error) {
 				return nil, fmt.Errorf("termtheme: line %d: %w", ln, err)
 			}
 			s.Link = &c
+			recognized = true
 			continue
 		case "palette":
 			is, cs, ok := strings.Cut(val, "=")
@@ -150,6 +154,7 @@ func Parse(r io.Reader) (*Scheme, error) {
 				}
 				s.Extended[idx] = c
 			}
+			recognized = true
 			continue
 		default:
 			continue // unknown key
@@ -160,9 +165,13 @@ func Parse(r io.Reader) (*Scheme, error) {
 		}
 		*dst = c
 		have[key] = true
+		recognized = true
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
+	}
+	if !recognized {
+		return nil, errors.New("termtheme: no color scheme entries found")
 	}
 	if !have["background"] {
 		s.Background = defaultBackground
@@ -202,12 +211,16 @@ func Load(path string) (*Scheme, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	s.Name = strings.TrimSpace(s.Name)
 	if s.Name == "" {
 		base := filepath.Base(path)
 		if ext := filepath.Ext(base); ext == ".ghostty" || ext == ".conf" {
 			base = strings.TrimSuffix(base, ext)
 		}
-		s.Name = base
+		s.Name = strings.TrimSpace(base)
+	}
+	if s.Name == "" || s.Name == "." || s.Name == ".." {
+		return nil, fmt.Errorf("%s: empty scheme name", path)
 	}
 	return s, nil
 }
@@ -465,13 +478,16 @@ func init() {
 	cur = registry[DefaultLight]
 }
 
-// Register adds or replaces a scheme by name (e.g. after importing a file).
+// Register adds or replaces an imported scheme by name; bundled schemes are
+// immutable so they cannot be overwritten into an unremovable state.
 func Register(s *Scheme) {
-	if s == nil || s.Name == "" {
+	if s == nil || strings.TrimSpace(s.Name) == "" {
 		return
 	}
 	regMu.Lock()
-	registry[s.Name] = s.Clone()
+	if !bundledNames[s.Name] {
+		registry[s.Name] = s.Clone()
+	}
 	regMu.Unlock()
 }
 

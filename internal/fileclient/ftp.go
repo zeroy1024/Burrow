@@ -193,7 +193,7 @@ func DialFTP(ctx context.Context, cfg FTPConfig) (Client, error) {
 						for _, fact := range strings.Split(feature[1], ";") {
 							name := strings.TrimSuffix(fact, "*")
 							switch name {
-							case "TYPE", "SIZE", "MODIFY", "UNIX.MODE", "UNIX.UID", "UNIX.GID", "UNIX.OWNERNAME", "UNIX.GROUPNAME":
+							case "TYPE", "SIZE", "MODIFY", "UNIX.MODE", "UNIX.UID", "UNIX.GID", "UNIX.OWNER", "UNIX.GROUP", "UNIX.OWNERNAME", "UNIX.GROUPNAME":
 								requestedFacts = append(requestedFacts, strings.ToLower(name))
 							}
 						}
@@ -396,7 +396,14 @@ func normalizeFTPError(err error) error {
 	message := strings.ToLower(reply.Msg)
 	if reply.Code == 550 {
 		switch {
-		case strings.Contains(message, "no such"), strings.Contains(message, "not found"), strings.Contains(message, "does not exist"), strings.Contains(message, "cannot find"):
+		case strings.Contains(message, "no such"),
+			strings.Contains(message, "not found"),
+			strings.Contains(message, "does not exist"),
+			strings.Contains(message, "cannot find"),
+			strings.Contains(message, "could not get file size"),
+			strings.Contains(message, "failed to change directory"),
+			strings.Contains(message, "cannot be listed"),
+			strings.Contains(message, "can't check for file existence"):
 			return errors.Join(fs.ErrNotExist, err)
 		case strings.Contains(message, "permission"), strings.Contains(message, "denied"), strings.Contains(message, "not allowed"):
 			return errors.Join(fs.ErrPermission, err)
@@ -468,7 +475,7 @@ func (c *ftpClient) parseFTPPWD(message string) (string, error) {
 	if _, err := c.codec.decode(wire); err != nil {
 		return "", err
 	}
-	return wire, nil
+	return path.Clean(wire), nil
 }
 
 // FTP's CWD is mutable, while SFTP and the file pane interpret relative paths
@@ -532,7 +539,7 @@ func (c *ftpClient) readDirectory(ctx context.Context, wire string) ([]Entry, er
 			c.mlsd = false
 		}
 	}
-	entries, err := c.readDirectoryListing(ctx)
+	entries, rawLinks, err := c.readDirectoryListing(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -544,18 +551,18 @@ func (c *ftpClient) readDirectory(ctx context.Context, wire string) ([]Entry, er
 		}
 		return nil, err
 	}
-	return reconcileFTPNames(entries, names)
+	return reconcileFTPNames(entries, rawLinks, names)
 }
 
-func (c *ftpClient) readDirectoryListing(ctx context.Context) ([]Entry, error) {
-	entries, err := c.readListing(ctx, "LIST", "-a", false)
+func (c *ftpClient) readDirectoryListing(ctx context.Context) ([]Entry, []string, error) {
+	entries, rawLinks, err := c.readListingRaw(ctx, "LIST", "-a", false)
 	if err != nil {
 		var reply *textproto.Error
 		if errors.As(err, &reply) && (unsupportedFTPCommand(err) || reply.Code == 501 || reply.Code == 550 || reply.Code == 450) {
-			entries, err = c.readListing(ctx, "LIST", "", false)
+			entries, rawLinks, err = c.readListingRaw(ctx, "LIST", "", false)
 		}
 	}
-	return entries, err
+	return entries, rawLinks, err
 }
 
 func (c *ftpClient) completeMLSDSizes(directory string, entries []Entry) (bool, error) {
@@ -584,13 +591,19 @@ func (c *ftpClient) completeMLSDSizes(directory string, entries []Entry) (bool, 
 }
 
 func (c *ftpClient) readListing(ctx context.Context, verb, argument string, machine bool) ([]Entry, error) {
+	entries, _, err := c.readListingRaw(ctx, verb, argument, machine)
+	return entries, err
+}
+
+func (c *ftpClient) readListingRaw(ctx context.Context, verb, argument string, machine bool) ([]Entry, []string, error) {
 	data, raw, err := c.openData(ctx, verb, argument, 0, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	scanner := bufio.NewScanner(data)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	entries := []Entry{}
+	rawLinks := []string{}
 	var parseErr error
 	for scanner.Scan() {
 		line, err := c.codec.decode(scanner.Text())
@@ -598,7 +611,7 @@ func (c *ftpClient) readListing(ctx context.Context, verb, argument string, mach
 			parseErr = err
 			break
 		}
-		entry, skip, err := parseFTPEntry(line, machine)
+		entry, rawLink, skip, err := parseFTPEntryRaw(line, machine)
 		if err != nil {
 			parseErr = err
 			break
@@ -607,6 +620,7 @@ func (c *ftpClient) readListing(ctx context.Context, verb, argument string, mach
 			continue
 		}
 		entries = append(entries, entry)
+		rawLinks = append(rawLinks, rawLink)
 	}
 	if err := scanner.Err(); err != nil {
 		parseErr = err
@@ -614,12 +628,12 @@ func (c *ftpClient) readListing(ctx context.Context, verb, argument string, mach
 	if parseErr != nil {
 		c.closeSocket(raw)
 		c.Close()
-		return nil, parseErr
+		return nil, nil, parseErr
 	}
 	if err := c.finishData(data, raw); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return entries, nil
+	return entries, rawLinks, nil
 }
 
 func unsupportedFTPCommand(err error) bool {
@@ -678,7 +692,9 @@ func (c *ftpClient) statAbsolute(opCtx context.Context, wire string) (Entry, err
 			}
 			return Entry{}, listErr
 		}
-		if len(listed) == 1 && !listed[0].Directory && !listed[0].Symlink && listed[0].Size == entry.Size {
+		fullDecoded, _ := c.codec.decode(wire)
+		if len(listed) == 1 && !listed[0].Directory && !listed[0].Symlink && listed[0].Size == entry.Size &&
+			(listed[0].Name == decoded || listed[0].Name == entry.Name || (fullDecoded != "" && listed[0].Name == fullDecoded)) {
 			entry.Mode, entry.ModeKnown = listed[0].Mode, listed[0].ModeKnown
 			entry.Permissions, entry.Owner = listed[0].Permissions, listed[0].Owner
 		}
@@ -891,10 +907,17 @@ func (c *ftpClient) openData(ctx context.Context, verb, argument string, offset 
 		}
 		return nil, nil, err
 	}
+	restSent := false
 	if offset > 0 || restart {
 		if _, _, err := c.command(350, "REST %d", offset); err != nil {
+			var reply *textproto.Error
+			if offset > 0 && verb == "STOR" && errors.As(err, &reply) &&
+				(reply.Code == 451 || reply.Code == 500 || reply.Code == 501 || reply.Code == 502 || reply.Code == 504 || reply.Code == 550) {
+				err = fmt.Errorf("%w: %w", ErrResumeUnsupported, err)
+			}
 			return failed(err)
 		}
+		restSent = true
 	}
 	format := verb
 	args := []any{}
@@ -907,6 +930,13 @@ func (c *ftpClient) openData(ctx context.Context, verb, argument string, offset 
 		return failed(err)
 	}
 	if code != 125 && code != 150 {
+		if restSent && offset > 0 {
+			// Clear any server-side restart marker left behind by REST 350 so
+			// later transfers on this control connection start from offset 0.
+			if _, _, resetErr := c.command(350, "REST 0"); resetErr != nil {
+				c.Close()
+			}
+		}
 		return failed(&textproto.Error{Code: code, Msg: message})
 	}
 	if listener != nil {
@@ -1182,10 +1212,16 @@ func (c *ftpClient) Close() error {
 }
 
 func parseFTPEntry(line string, machine bool) (Entry, bool, error) {
+	entry, _, skip, err := parseFTPEntryRaw(line, machine)
+	return entry, skip, err
+}
+
+func parseFTPEntryRaw(line string, machine bool) (Entry, string, bool, error) {
 	if strings.TrimSpace(line) == "" {
-		return Entry{}, true, nil
+		return Entry{}, "", true, nil
 	}
 	var entry Entry
+	var rawLink string
 	var skip bool
 	var err error
 	if machine {
@@ -1194,33 +1230,36 @@ func parseFTPEntry(line string, machine bool) (Entry, bool, error) {
 		fields := strings.Fields(line)
 		if len(fields) == 2 && fields[0] == "total" {
 			_, err := parseFTPSize(fields[1])
-			return Entry{}, err == nil, err
+			return Entry{}, "", err == nil, err
 		}
 		if len(fields) > 0 && strings.ContainsAny(fields[0][:1], "-dlpsbc") {
-			entry, err = parseUnixFTPEntry(line)
+			entry, rawLink, err = parseUnixFTPEntry(line)
 		} else {
 			entry, err = parseDOSFTPEntry(line)
 		}
 	}
 	if err != nil {
-		return Entry{}, false, err
+		return Entry{}, "", false, err
 	}
 	if skip || entry.Name == "." || entry.Name == ".." {
-		return Entry{}, true, nil
+		return Entry{}, "", true, nil
 	}
 	if entry.Name == "" {
-		return Entry{}, false, errors.New("FTP listing contains an empty filename")
+		return Entry{}, "", false, errors.New("FTP listing contains an empty filename")
 	}
-	return entry, false, nil
+	return entry, rawLink, false, nil
 }
 
 func parseMLSDEntry(line string) (Entry, bool, error) {
-	facts, name, found := strings.Cut(line, " ")
-	if !found || !strings.HasSuffix(facts, ";") {
+	// RFC 3659 terminates the facts section with "; " before the filename,
+	// allowing spaces inside fact values such as OS.unix=slink:<target>.
+	sep := strings.Index(line, "; ")
+	if sep < 0 {
 		return Entry{}, false, errors.New("malformed FTP MLSD facts")
 	}
+	facts, name := line[:sep], line[sep+2:]
 	values := map[string]string{}
-	for _, fact := range strings.Split(strings.TrimSuffix(facts, ";"), ";") {
+	for _, fact := range strings.Split(facts, ";") {
 		key, value, ok := strings.Cut(fact, "=")
 		if !ok || key == "" || strings.ContainsAny(key, " \t") {
 			return Entry{}, false, errors.New("malformed FTP MLSD fact")
@@ -1233,6 +1272,7 @@ func parseMLSDEntry(line string) (Entry, bool, error) {
 	}
 	entry := Entry{Name: name}
 	kind := strings.ToLower(values["type"])
+	var specialMode fs.FileMode
 	switch {
 	case kind == "cdir" || kind == "pdir":
 		return Entry{}, true, nil
@@ -1243,6 +1283,14 @@ func parseMLSDEntry(line string) (Entry, bool, error) {
 		entry.Symlink = true
 	case strings.HasPrefix(kind, "os.unix=slink:") || strings.HasPrefix(kind, "os.unix=symlink:"):
 		entry.Symlink = true
+	case kind == "os.unix=fifo":
+		specialMode = fs.ModeNamedPipe
+	case kind == "os.unix=socket":
+		specialMode = fs.ModeSocket
+	case kind == "os.unix=blk" || kind == "os.unix=block" || strings.HasPrefix(kind, "os.unix=blk-") || strings.HasPrefix(kind, "os.unix=blk:"):
+		specialMode = fs.ModeDevice
+	case kind == "os.unix=chr" || kind == "os.unix=char" || strings.HasPrefix(kind, "os.unix=chr-") || strings.HasPrefix(kind, "os.unix=chr:"):
+		specialMode = fs.ModeDevice | fs.ModeCharDevice
 	default:
 		return Entry{}, false, fmt.Errorf("unsupported FTP MLSD entry type %q", values["type"])
 	}
@@ -1268,7 +1316,7 @@ func parseMLSDEntry(line string) (Entry, bool, error) {
 		if err != nil {
 			return Entry{}, false, fmt.Errorf("invalid FTP Unix mode: %w", err)
 		}
-		entry.Mode, entry.ModeKnown = unixFTPMode(uint32(bits)), true
+		entry.Mode, entry.ModeKnown = unixFTPMode(uint32(bits))|specialMode, true
 		if entry.Directory {
 			entry.Mode |= fs.ModeDir
 		}
@@ -1276,6 +1324,8 @@ func parseMLSDEntry(line string) (Entry, bool, error) {
 			entry.Mode |= fs.ModeSymlink
 		}
 		entry.Permissions = entry.Mode.String()
+	} else if specialMode != 0 {
+		entry.Mode, entry.ModeKnown = specialMode, true
 	}
 	owner, group := values["unix.ownername"], values["unix.groupname"]
 	if owner == "" {
@@ -1311,76 +1361,82 @@ func parseMLSDTime(value string) (time.Time, error) {
 	return modified, nil
 }
 
-func parseUnixFTPEntry(line string) (Entry, error) {
+func parseUnixFTPEntry(line string) (Entry, string, error) {
 	fields, name, ok := ftpListingFields(line, 8)
 	if !ok {
-		return Entry{}, errors.New("malformed Unix FTP LIST entry")
+		return Entry{}, "", errors.New("malformed Unix FTP LIST entry")
 	}
 	mode := fields[0]
 	if len(mode) == 11 && strings.ContainsAny(mode[10:], "+.@") {
 		mode = mode[:10]
 	}
 	if len(mode) != 10 {
-		return Entry{}, errors.New("invalid Unix FTP LIST mode")
+		return Entry{}, "", errors.New("invalid Unix FTP LIST mode")
 	}
 	for _, permission := range mode[1:] {
 		if !strings.ContainsRune("rwxstST-", permission) {
-			return Entry{}, errors.New("invalid Unix FTP LIST permissions")
+			return Entry{}, "", errors.New("invalid Unix FTP LIST permissions")
 		}
 	}
 	if _, err := parseFTPSize(fields[1]); err != nil {
-		return Entry{}, fmt.Errorf("parse Unix FTP LIST link count: %w", err)
+		return Entry{}, "", fmt.Errorf("parse Unix FTP LIST link count: %w", err)
 	}
 	var size int64
 	dateIndex := 5
 	if mode[0] == 'b' || mode[0] == 'c' {
 		major, minor, found := strings.Cut(fields[4], ",")
 		if !found {
-			return Entry{}, errors.New("invalid Unix FTP LIST device numbers")
+			return Entry{}, "", errors.New("invalid Unix FTP LIST device numbers")
 		}
 		if minor == "" {
 			fields, name, ok = ftpListingFields(line, 9)
 			if !ok {
-				return Entry{}, errors.New("malformed Unix FTP LIST device entry")
+				return Entry{}, "", errors.New("malformed Unix FTP LIST device entry")
 			}
 			minor, dateIndex = fields[5], 6
 		}
 		if _, err := parseFTPSize(major); err != nil {
-			return Entry{}, fmt.Errorf("parse Unix FTP LIST device major: %w", err)
+			return Entry{}, "", fmt.Errorf("parse Unix FTP LIST device major: %w", err)
 		}
 		if _, err := parseFTPSize(minor); err != nil {
-			return Entry{}, fmt.Errorf("parse Unix FTP LIST device minor: %w", err)
+			return Entry{}, "", fmt.Errorf("parse Unix FTP LIST device minor: %w", err)
 		}
 	} else {
 		var err error
 		size, err = parseFTPSize(fields[4])
 		if err != nil {
-			return Entry{}, err
+			return Entry{}, "", err
 		}
 	}
 	modified, err := parseUnixFTPTime(fields[dateIndex], fields[dateIndex+1], fields[dateIndex+2])
 	if err != nil {
-		return Entry{}, err
+		return Entry{}, "", err
 	}
 	entry := Entry{Name: name, Size: size, Modified: modified, Permissions: mode, Owner: fields[2] + ":" + fields[3]}
 	entry.Mode, entry.ModeKnown = symbolicFTPMode(mode), true
+	rawLink := ""
 	switch mode[0] {
 	case '-':
 	case 'd':
 		entry.Directory = true
 	case 'l':
 		entry.Symlink = true
+		rawLink = name
 		if before, _, found := strings.Cut(entry.Name, " -> "); found {
 			entry.Name = before
 		}
 	case 'p', 's', 'b', 'c':
 	default:
-		return Entry{}, errors.New("unsupported Unix FTP LIST entry type")
+		return Entry{}, "", errors.New("unsupported Unix FTP LIST entry type")
 	}
-	return entry, nil
+	return entry, rawLink, nil
 }
 
 func parseUnixFTPTime(month, day, clockOrYear string) (time.Time, error) {
+	return parseUnixFTPTimeAt(month, day, clockOrYear, time.Now().UTC())
+}
+
+func parseUnixFTPTimeAt(month, day, clockOrYear string, now time.Time) (time.Time, error) {
 	if !strings.Contains(clockOrYear, ":") {
 		if len(clockOrYear) != 4 || !ftpDigits(clockOrYear) {
 			return time.Time{}, errors.New("invalid Unix FTP LIST year")
@@ -1391,19 +1447,33 @@ func parseUnixFTPTime(month, day, clockOrYear string) (time.Time, error) {
 		}
 		return value, nil
 	}
-	// LIST has no timezone or year for recent entries. Match the previous FTP
-	// adapter's UTC interpretation and six-month year-inference convention.
-	now := time.Now().UTC()
+	// LIST has no timezone or year for recent entries. Infer the closest year
+	// within ±6 months and handle Feb 29 when the current year is non-leap.
 	layout := "Jan 2 2006 15:04"
 	if len(clockOrYear) == 8 {
 		layout += ":05"
 	}
-	value, err := time.Parse(layout, month+" "+day+" "+strconv.Itoa(now.Year())+" "+clockOrYear)
+	years := []int{now.Year()}
+	if strings.EqualFold(month, "Feb") && strings.TrimLeft(day, "0") == "29" {
+		years = append(years, now.Year()-1, now.Year()+1)
+	}
+	var value time.Time
+	var err error
+	for _, year := range years {
+		value, err = time.Parse(layout, month+" "+day+" "+strconv.Itoa(year)+" "+clockOrYear)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return time.Time{}, fmt.Errorf("parse Unix FTP LIST time: %w", err)
 	}
-	if !value.Before(now.AddDate(0, 6, 0)) {
-		value = value.AddDate(-1, 0, 0)
+	if value.Year() == now.Year() {
+		if !value.Before(now.AddDate(0, 6, 0)) {
+			value = value.AddDate(-1, 0, 0)
+		} else if value.Before(now.AddDate(0, -6, 0)) {
+			value = value.AddDate(1, 0, 0)
+		}
 	}
 	return value, nil
 }
@@ -1580,7 +1650,7 @@ func (c *ftpClient) listNames(ctx context.Context, directory string) ([]string, 
 	return names, nil
 }
 
-func reconcileFTPNames(entries []Entry, names []string) ([]Entry, error) {
+func reconcileFTPNames(entries []Entry, rawLinks, names []string) ([]Entry, error) {
 	remaining := map[string]bool{}
 	for _, name := range names {
 		if remaining[name] {
@@ -1589,11 +1659,33 @@ func reconcileFTPNames(entries []Entry, names []string) ([]Entry, error) {
 		remaining[name] = true
 	}
 	matched := make([]bool, len(entries))
-	// Resolve exact matches before considering padding from DOS-style LIST.
+	// Resolve exact matches before considering symlink arrows or DOS padding.
 	for i := range entries {
 		if entries[i].ModeKnown && remaining[entries[i].Name] {
 			matched[i] = true
 			delete(remaining, entries[i].Name)
+		}
+	}
+	// Unix symlink names containing " -> " are split too early by Cut; recover
+	// them unambiguously against NLST when only one remaining name prefixes rawLink.
+	for i := range entries {
+		if matched[i] || !entries[i].Symlink || i >= len(rawLinks) || rawLinks[i] == "" {
+			continue
+		}
+		candidate := ""
+		for name := range remaining {
+			if !strings.HasPrefix(rawLinks[i], name+" -> ") {
+				continue
+			}
+			if candidate != "" {
+				return nil, errors.New("FTP LIST symlink name is ambiguous; refusing to guess an operation path")
+			}
+			candidate = name
+		}
+		if candidate != "" {
+			entries[i].Name = candidate
+			matched[i] = true
+			delete(remaining, candidate)
 		}
 	}
 	for i := range entries {
@@ -1728,7 +1820,7 @@ func (c *ftpClient) MkdirPrivate(ctx context.Context, name string) (created bool
 			if _, _, err := c.command(250, "CWD %s", parent); err != nil {
 				return err
 			}
-			listed, err := c.readDirectoryListing(opCtx)
+			listed, rawLinks, err := c.readDirectoryListing(opCtx)
 			if err != nil {
 				return err
 			}
@@ -1742,7 +1834,7 @@ func (c *ftpClient) MkdirPrivate(ctx context.Context, name string) (created bool
 					return err
 				}
 			}
-			entries, err = reconcileFTPNames(listed, names)
+			entries, err = reconcileFTPNames(listed, rawLinks, names)
 			if err != nil {
 				return err
 			}

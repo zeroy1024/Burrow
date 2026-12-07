@@ -393,13 +393,16 @@ func completeMonitorRates(sample, previous *linuxSample) {
 		return
 	}
 	if sample.hasCPU && previous.hasCPU && sample.metrics.cores == previous.metrics.cores &&
-		sample.cpuTotal > previous.cpuTotal && sample.cpuIdle >= previous.cpuIdle {
-		total, idle := sample.cpuTotal-previous.cpuTotal, sample.cpuIdle-previous.cpuIdle
-		if idle <= total {
-			percent := float64(total-idle) / float64(total) * 100
-			if !math.IsNaN(percent) && !math.IsInf(percent, 0) {
-				percent = max(0, min(100, percent))
-				sample.metrics.cpu = &percent
+		sample.cpuTotal > previous.cpuTotal {
+		total := sample.cpuTotal - previous.cpuTotal
+		if sample.cpuIdle >= previous.cpuIdle {
+			idle := sample.cpuIdle - previous.cpuIdle
+			if idle <= total {
+				percent := float64(total-idle) / float64(total) * 100
+				if !math.IsNaN(percent) && !math.IsInf(percent, 0) {
+					percent = max(0, min(100, percent))
+					sample.metrics.cpu = &percent
+				}
 			}
 		}
 		if sample.metrics.cores > 0 {

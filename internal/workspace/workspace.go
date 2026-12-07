@@ -188,13 +188,13 @@ func SaveTab[T any](tab Tab[T], save func(*T) *Session) SavedTab {
 	if focused < 0 {
 		focused = 0
 	}
-	return SavedTab{Root: mapLayout(tab.Root, save), Focused: focused, Maximized: tab.Maximized}
+	return SavedTab{Root: mapLayout(tab.Root, save), Focused: focused, Maximized: tab.Maximized && tab.Root.Count() > 1}
 }
 
 // RestoreTab expects a snapshot that passed Validate.
 func RestoreTab[T any](saved SavedTab, open func(*Session) *T) Tab[T] {
 	root := mapLayout(saved.Root, open)
-	return Tab[T]{Root: root, Focused: root.Sessions()[saved.Focused], Maximized: saved.Maximized}
+	return Tab[T]{Root: root, Focused: root.Sessions()[saved.Focused], Maximized: saved.Maximized && root.Count() > 1}
 }
 
 func (saved *Snapshot) Validate(keyIDs map[string]bool) error {
@@ -215,7 +215,8 @@ func (saved *Snapshot) Validate(keyIDs map[string]bool) error {
 	}
 	validate := func(stored Session, files bool) error {
 		h := stored.Endpoint
-		if stored.Connection < 0 || strings.TrimSpace(h.Name) == "" || strings.TrimSpace(h.Host) == "" ||
+		if stored.Connection < 0 || strings.TrimSpace(h.Name) == "" || !profile.ValidHost(h.Host) ||
+			strings.ContainsAny(h.Host+h.User, "\r\n\x00") ||
 			h.Port < 1 || h.Port > 65535 || h.OS < 0 || h.OS >= profile.SystemCount {
 			return errors.New("invalid saved workspace endpoint")
 		}

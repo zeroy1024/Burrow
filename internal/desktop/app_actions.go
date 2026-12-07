@@ -302,7 +302,12 @@ func (a *app) installAppMenu() func() {
 	}
 	checkUpdates := &mygo.MenuItem{
 		Label: locales.T("updateCheckMenu"),
-		Click: func(*mygo.MenuItem, *mygo.Window) { updater.CheckForUpdates() },
+		Click: func(*mygo.MenuItem, *mygo.Window) {
+			if !a.businessReady() || a.security.busy || a.migrationDraft != nil {
+				return
+			}
+			updater.CheckForUpdates()
+		},
 	}
 	cycle := func(direction int) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) {
@@ -390,7 +395,10 @@ func (a *app) anyModalOpen() bool {
 	return a.page().addHostOpen || a.page().groupDialogOpen || a.files.dialog != nil ||
 		a.files.conflict != nil || a.credentials.draft != nil || len(a.sshPrompts) > 0 ||
 		a.closeRequest != nil || a.closeFileRequest != nil || a.closePaneRequest != nil ||
-		a.migrationDraft != nil
+		a.migrationDraft != nil || (a.gatewayUI.open && a.gatewayUI.draft != nil) ||
+		a.forwardUI.dialog != nil || a.mcp.policyModalOpen || a.mcp.policyDelete.Open ||
+		a.mcp.keyModal.Open || a.mcp.keyConfirm.Open || a.mcp.listenModalOpen ||
+		a.mcp.retentionOpen || a.mcp.configModalOpen
 }
 
 // windowDialogOpen guards actions from outside the window, as native menus

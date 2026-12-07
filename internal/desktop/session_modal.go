@@ -800,6 +800,9 @@ func (a *app) draftError(d *hostDraft, field string) locales.Text {
 			return locales.Key("messagePortMustBeBetweenAnd")
 		}
 	case "user":
+		if strings.ContainsAny(d.user, "\r\n\x00") {
+			return locales.Key("messageEnterAUsername")
+		}
 		if d.files && d.protocol == "FTP" && d.auth != "anonymous" && strings.TrimSpace(d.user) == "" {
 			return locales.Key("messageEnterAUsername")
 		}
@@ -889,7 +892,7 @@ func (a *app) draftHost(d *hostDraft) host {
 	if d.editing {
 		h = a.hosts[d.id]
 	}
-	h.name, h.address, h.user = strings.TrimSpace(d.name), strings.TrimSpace(d.address), strings.TrimSpace(d.user)
+	h.name, h.address, h.user = strings.TrimSpace(d.name), profile.NormalizeHost(d.address), strings.TrimSpace(d.user)
 	if h.name == "" {
 		h.name = h.address
 	}

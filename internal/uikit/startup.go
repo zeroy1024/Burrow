@@ -72,6 +72,9 @@ func StartupSplashOrigin(width, height float32) ui.Point {
 // DrawStartupSplash builds the vector artwork within the caller's input shield.
 func DrawStartupSplash(c *ui.Context, frame StartupSplashFrame) {
 	width, height := c.Size()
+	if width <= 0 || height <= 0 {
+		return
+	}
 	origin := StartupSplashOrigin(width, height)
 	opacity, morph := float32(1), float32(0)
 	if frame.Opening {
@@ -97,8 +100,8 @@ func DrawStartupSplash(c *ui.Context, frame StartupSplashFrame) {
 		hole = layer.AnimateTo("hole", splashAfter(frame.Age, 0), ui.Animation{Spring: Spring(theme.Spring{Duration: splashHoleTime, Bounce: splashHoleBounce})})
 		peek = layer.AnimateTo("peek", splashAfter(frame.Age, splashPeekAt), ui.Animation{Spring: Spring(theme.Spring{Duration: splashPeekTime, Bounce: splashPeekBounce})})
 	}
-	holeWidth := splashMix(1, 583*artScale, hole)
-	holeHeight := splashMix(1, 169*artScale, hole)
+	holeWidth := max(float32(1), splashMix(1, 583*artScale, hole))
+	holeHeight := max(float32(1), splashMix(1, 169*artScale, hole))
 	size := ui.Point{X: splashMix(holeWidth, width, morph), Y: splashMix(holeHeight, height, morph)}
 	center := ui.Point{X: origin.X, Y: splashMix(origin.Y, height/2, morph)}
 	holeRect := ui.Rect{X: center.X - size.X/2, Y: center.Y - size.Y/2, W: size.X, H: size.Y}
@@ -149,7 +152,13 @@ func DrawStartupSplash(c *ui.Context, frame StartupSplashFrame) {
 // Stretch a native rounded rectangle to get elliptical corners without rebuilding
 // and uploading path masks at each intermediate window size.
 func withSplashRoundRect(p *ui.Painter, rect ui.Rect, radius ui.Point, draw func(ui.Rect)) {
+	if rect.W <= 0 || rect.H <= 0 || radius.X <= 0 || radius.Y <= 0 {
+		return
+	}
 	stretch := radius.X / radius.Y
+	if stretch <= 0 || math.IsNaN(float64(stretch)) || math.IsInf(float64(stretch), 0) {
+		return
+	}
 	rect.W /= stretch
 	p.Transform(ui.Scaling(stretch, 1), rect.X, rect.Y, func() { draw(rect) })
 }
@@ -195,6 +204,12 @@ func splashAfter(age, start time.Duration) float32 {
 }
 
 func splashProgress(age, duration time.Duration) float32 {
+	if duration <= 0 {
+		if age >= 0 {
+			return 1
+		}
+		return 0
+	}
 	return float32(min(1, max(0, float64(age)/float64(duration))))
 }
 
@@ -346,7 +361,13 @@ func drawSplashHandoff(layer ui.Element, hole ui.Rect, radius ui.Point, artScale
 			backdrop.pixels = pixels
 			backdrop.bitmap = ui.NewBitmap(splashBackdrop.Image(pixels, pixels, nil))
 		}
+		if hole.W <= 0 || hole.H <= 0 || radius.X <= 0 || radius.Y <= 0 {
+			return
+		}
 		stretch := radius.X / radius.Y
+		if stretch <= 0 || math.IsNaN(float64(stretch)) || math.IsInf(float64(stretch), 0) {
+			return
+		}
 		x, y := (hole.X-bounds.X)*ds, (hole.Y-bounds.Y)*ds
 		round := func(x float32) float32 { return float32(math.Round(float64(x))) }
 		line := func(width float32) float32 { return width * artScale * ds }

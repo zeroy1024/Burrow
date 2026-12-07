@@ -300,7 +300,9 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 		return
 	}
 	previousWorkspace := a.savedWorkspace
-	a.savedWorkspace = a.workspaceSnapshot()
+	// Exclude tabs bound to the deleted profile before committing so a crash
+	// before the post-commit tab cleanup cannot resurrect removed host tabs.
+	a.savedWorkspace = a.workspaceSnapshotExcluding(deleted.session.ID)
 	changes, err := a.vault.Prepare(nil, []string{sessionCredentialKey(deleted.session.ID)})
 	if err != nil {
 		a.savedWorkspace = previousWorkspace
@@ -378,12 +380,14 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 		}
 		for i := len(a.tabs.Items) - 1; i >= 0; i-- {
 			tab := a.tabs.Items[i]
+			removedFocused := false
 			for _, session := range tab.Root.Sessions() {
 				if !session.temporary && session.endpoint.session.ID == deleted.session.ID {
 					releaseSSH(session)
 					tab.Root = tab.Root.Remove(session)
 					if tab.Focused == session && tab.Root != nil {
 						tab.Focused = tab.Root.FirstSession()
+						removedFocused = true
 					}
 				} else if session.host > id {
 					session.host--
@@ -391,6 +395,11 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 			}
 			if tab.Root == nil {
 				a.closeTab(i)
+			} else {
+				if removedFocused {
+					a.setPaneZoom(tab, false)
+				}
+				a.syncPaneZoom(tab)
 			}
 		}
 		for i, candidate := range a.closedTabs {
@@ -398,6 +407,7 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 				a.closedTabs[i].host--
 			}
 		}
+		a.workspaceSave.last = nil
 		done(nil)
 	})
 }

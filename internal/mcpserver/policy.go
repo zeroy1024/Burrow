@@ -70,7 +70,7 @@ func ValidatePolicy(p store.MCPPolicy) error {
 		if r.Side != "local" && r.Side != "remote" || r.Kind != "file" && r.Kind != "dir" || r.Path == "" || len(r.Path) > 4096 || strings.ContainsRune(r.Path, 0) {
 			return fail("invalid_argument", locales.T("messageInvalidFilePathRule"))
 		}
-		if r.Side == "remote" && !path.IsAbs(r.Path) {
+		if r.Side == "remote" && (!path.IsAbs(r.Path) || strings.ContainsRune(r.Path, '\\')) {
 			return fail("invalid_argument", locales.T("messageRemoteRulesMustUseAbsolutePaths"))
 		}
 		if r.Side == "local" {
@@ -277,14 +277,24 @@ func clip(text string) string {
 }
 
 func (s *Service) CheckFile(ctx context.Context, keyID, connectionID, side, name, action string, client fileclient.Client, aliases ...string) error {
-	canonical := canonicalLocal
-	if side == "remote" {
-		canonical = func(name string) (string, error) { return canonicalRemote(ctx, client, name) }
-	}
-	return s.checkFile(ctx, keyID, connectionID, side, name, action, canonical, aliases...)
+	return s.CheckFileForOS(ctx, keyID, connectionID, side, "", name, action, client, aliases...)
 }
 
-func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, name, action string, canonical func(string) (string, error), aliases ...string) error {
+func (s *Service) CheckFileForOS(ctx context.Context, keyID, connectionID, side, remoteOS, name, action string, client fileclient.Client, aliases ...string) error {
+	return s.checkFileForOS(ctx, keyID, connectionID, side, remoteOS, name, action, client, false, aliases...)
+}
+
+func (s *Service) checkFileForOS(ctx context.Context, keyID, connectionID, side, remoteOS, name, action string, client fileclient.Client, allowLeafSymlink bool, aliases ...string) error {
+	targetCanonical := canonicalLocal
+	ruleCanonical := canonicalLocal
+	if side == "remote" {
+		targetCanonical = func(p string) (string, error) { return canonicalRemotePath(ctx, client, p, allowLeafSymlink) }
+		ruleCanonical = func(p string) (string, error) { return canonicalRemotePath(ctx, client, p, false) }
+	}
+	return s.checkFile(ctx, keyID, connectionID, side, remoteOS, name, action, targetCanonical, ruleCanonical, aliases...)
+}
+
+func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, remoteOS, name, action string, targetCanonical, ruleCanonical func(string) (string, error), aliases ...string) error {
 	policies, err := s.loadPolicies(ctx)
 	if err != nil {
 		return err
@@ -292,6 +302,7 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, name
 	var hits []store.MCPHit
 	var matches []Match
 	var reasons []string
+	foldRemote := side == "remote" && !strings.EqualFold(remoteOS, "linux")
 	for _, p := range policies {
 		if !applies(p, keyID, connectionID, "files", aliases...) {
 			continue
@@ -300,21 +311,25 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, name
 			if r.Side != side || !r.DeniedActions[action] {
 				continue
 			}
-			target, err := canonical(name)
+			target, err := targetCanonical(name)
 			if err != nil {
 				return fail("path_unverifiable", locales.T("messageUnableToVerifyTheActualLocationOfTheProtectedPath"))
 			}
-			protected, err := canonical(r.Path)
+			protected, err := ruleCanonical(r.Path)
 			if err != nil {
 				return fail("path_unverifiable", locales.T("messageUnableToVerifyTheActualPathOfTheInterceptionRule"))
 			}
 			actual := target
-			// Match conservatively on native platforms where case and Unicode
-			// aliases are common. This only broadens a denial, never a grant.
+			// Match conservatively on platforms where case and Unicode aliases
+			// are common (including unprobed remote hosts). This only broadens
+			// a denial, never a grant.
 			if side == "local" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
 				target, protected = cases.Fold().String(norm.NFC.String(target)), cases.Fold().String(norm.NFC.String(protected))
 			} else if side == "remote" {
 				target, protected = path.Clean(target), path.Clean(protected)
+				if foldRemote {
+					target, protected = cases.Fold().String(norm.NFC.String(target)), cases.Fold().String(norm.NFC.String(protected))
+				}
 			}
 			matched := target == protected
 			if r.Kind == "dir" {
@@ -351,18 +366,32 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, name
 // Canonicalize the existing ancestor; a create target may not exist yet. A
 // protocol unable to resolve directories cannot enforce an alias-aware rule.
 func canonicalRemote(ctx context.Context, client fileclient.Client, name string) (string, error) {
+	return canonicalRemotePath(ctx, client, name, false)
+}
+
+func canonicalRemotePath(ctx context.Context, client fileclient.Client, name string, allowLeafSymlink bool) (string, error) {
 	resolver, ok := client.(fileclient.CanonicalDirectoryResolver)
 	if !ok {
 		return "", errors.New("protocol cannot resolve paths")
 	}
+	if strings.ContainsRune(name, '\\') {
+		return "", errors.New("remote path cannot contain backslashes")
+	}
 	name = path.Clean(name)
 	entry, statErr := client.Stat(ctx, name)
 	if statErr == nil {
-		if entry.Symlink {
+		if entry.Symlink && !allowLeafSymlink {
 			return "", errors.New("symbolic links are not traversed")
 		}
-		if entry.Directory {
-			return resolver.ResolveCanonicalDirectory(ctx, name)
+		if entry.Directory && !entry.Symlink {
+			resolved, err := resolver.ResolveCanonicalDirectory(ctx, name)
+			if err != nil {
+				return "", err
+			}
+			if !path.IsAbs(resolved) || strings.ContainsRune(resolved, '\\') {
+				return "", errors.New("invalid canonical path")
+			}
+			return resolved, nil
 		}
 	} else if !errors.Is(statErr, fs.ErrNotExist) {
 		return "", statErr
@@ -374,7 +403,7 @@ func canonicalRemote(ctx context.Context, client fileclient.Client, name string)
 	for {
 		resolved, err := resolver.ResolveCanonicalDirectory(ctx, parent)
 		if err == nil {
-			if !path.IsAbs(resolved) {
+			if !path.IsAbs(resolved) || strings.ContainsRune(resolved, '\\') {
 				return "", errors.New("nonabsolute canonical path")
 			}
 			return path.Join(resolved, suffix), nil
@@ -411,6 +440,61 @@ func localWithin(root, name string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// localRelToRoot finds the relative path from the authorized directory to name
+// without traversing an external symlink into root. Matching by os.SameFile on
+// non-symlink ancestors handles symlinked OS prefixes (/tmp -> /private/tmp,
+// /var -> /private/var) and case-insensitive paths on macOS/Windows.
+func localRelToRoot(dir, root string, rootInfo os.FileInfo, name string) (string, bool) {
+	if rel, err := filepath.Rel(root, name); err == nil && filepath.IsLocal(rel) {
+		return rel, true
+	}
+	if rel, err := filepath.Rel(dir, name); err == nil && filepath.IsLocal(rel) {
+		return rel, true
+	}
+	var tail []string
+	cur := name
+	for {
+		info, err := os.Lstat(cur)
+		if err == nil && info.Mode()&os.ModeSymlink == 0 && os.SameFile(info, rootInfo) {
+			slices.Reverse(tail)
+			if len(tail) == 0 {
+				return ".", true
+			}
+			return filepath.Join(tail...), true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func ensureNoLocalSymlinks(root, rel string) error {
+	if rel == "" || rel == "." {
+		return nil
+	}
+	cur := root
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fail("path_unverifiable", locales.T("messageLocalTransferPathsCannotTraverseSymbolicLinks"))
+		}
+	}
+	return nil
+}
+
 func AuthorizeLocal(key store.MCPKey, name string, download bool) (string, error) {
 	name, err := LocalPath(name)
 	if err != nil {
@@ -424,22 +508,40 @@ func AuthorizeLocal(key store.MCPKey, name string, download bool) (string, error
 	if download {
 		dirs = key.DownloadDirs
 	}
+	var fallbackErr error
 	for _, dir := range dirs {
 		root, err := canonicalLocal(dir)
 		if err != nil {
+			if localWithin(dir, name) && fallbackErr == nil {
+				fallbackErr = err
+			}
+			continue
+		}
+		info, err := os.Stat(root)
+		if err != nil || !info.IsDir() {
+			if (localWithin(dir, name) || localWithin(root, actual)) && fallbackErr == nil {
+				if err != nil {
+					fallbackErr = err
+				} else {
+					fallbackErr = fail("path_unverifiable", locales.T("messageTheLocalPathIsOutsideThisKeySAuthorizedDirectories"))
+				}
+			}
+			continue
+		}
+		if !localWithin(root, actual) {
+			continue
+		}
+		rel, ok := localRelToRoot(dir, root, info, name)
+		if !ok {
+			return "", fail("path_unverifiable", locales.T("messageLocalTransferPathsCannotTraverseSymbolicLinks"))
+		}
+		if err := ensureNoLocalSymlinks(root, rel); err != nil {
 			return "", err
 		}
-		if localWithin(dir, name) && localWithin(root, actual) {
-			// Refuse alias traversal: the existing transfer engine anchors its
-			// selected source/destination with os.Root before authentication.
-			if filepath.Clean(name) != actual {
-				return "", fail("path_unverifiable", locales.T("messageLocalTransferPathsCannotTraverseSymbolicLinks"))
-			}
-			if _, err := os.Stat(dir); err != nil {
-				return "", err
-			}
-			return name, nil
-		}
+		return actual, nil
+	}
+	if fallbackErr != nil {
+		return "", fallbackErr
 	}
 	return "", fail("permission_denied", locales.T("messageTheLocalPathIsOutsideThisKeySAuthorizedDirectories"))
 }

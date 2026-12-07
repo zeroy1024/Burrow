@@ -116,6 +116,12 @@ func (state *ScrollbarState) drawAxis(c *ui.Context, area ui.Element, offset *ui
 	} else if props.Horizontal && offset.MaxX > 0 {
 		end += 12
 	}
+	// Callers write math.MaxFloat32 to pin to the bottom before layout clamps it.
+	if limit > 0 {
+		position = min(max(position, 0), limit)
+	} else {
+		position = 0
+	}
 	if axis.last != position {
 		axis.last, axis.visibleUntil = position, now.Add(t.Motion.Duration.ScrollbarHold)
 	}

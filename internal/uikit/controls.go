@@ -618,7 +618,7 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 		if shortcut != "" {
 			parts.Input.Description(shortcut)
 		}
-		if !props.ReadOnly && parts.Input.Shortcut(0, ui.KeyEscape) {
+		if !props.ReadOnly && *value != "" && parts.Input.Shortcut(0, ui.KeyEscape) {
 			*value = ""
 			c.Invalidate()
 		}

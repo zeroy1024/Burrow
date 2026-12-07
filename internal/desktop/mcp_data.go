@@ -57,6 +57,12 @@ func (a *app) initMCPBackend() error {
 	if err != nil {
 		return err
 	}
+	initialized := false
+	defer func() {
+		if !initialized {
+			_ = service.Close()
+		}
+	}()
 	// Activities keep their order through the window thread's queue while
 	// coalescing consecutive output chunks per stream into one UI update.
 	var activities agentActivityQueue
@@ -77,6 +83,7 @@ func (a *app) initMCPBackend() error {
 	}
 	a.mcpBackend = b
 	a.applyMCPData(data)
+	initialized = true
 	return nil
 }
 
@@ -541,13 +548,17 @@ func (a *app) configureMCPBackend() {
 	}, nil)
 }
 
-func (a *app) pruneMCPBackend() {
+func (a *app) pruneMCPBackend(onDone func()) {
 	days, err := strconv.Atoi(a.mcp.retentionDays)
 	if err != nil {
 		a.persistenceNotice(locales.Fn("messageInvalidRetentionPeriod"), err)
 		return
 	}
-	a.mcpWork(func() error { return a.store.MCPPrune(a.ctx, time.Now().AddDate(0, 0, -days)) }, nil)
+	a.mcpWork(func() error { return a.store.MCPPrune(a.ctx, time.Now().AddDate(0, 0, -days)) }, func(err error) {
+		if err == nil && onDone != nil {
+			onDone()
+		}
+	})
 }
 
 func (a *app) saveMCPBackendKey() {
@@ -648,8 +659,12 @@ func (a *app) toggleMCPBackendPolicy(id string) {
 func (a *app) deleteMCPBackendPolicy(id string) {
 	a.mcpWork(func() error { return a.mcpBackend.service.DeletePolicy(a.ctx, id) }, func(err error) {
 		if err == nil {
-			a.mcp.policyDelete.modal.Close()
-			a.mcp.selectedPolicyID = ""
+			if a.mcp.policyDelete.PolicyID == id {
+				a.mcp.policyDelete.modal.Close()
+			}
+			if a.mcp.selectedPolicyID == id {
+				a.mcp.selectedPolicyID = ""
+			}
 		}
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zeroy1024/Burrow/internal/store"
@@ -134,8 +135,12 @@ func TestMigrationIntegrationRejectsInvalidPackages(t *testing.T) {
 			if err == nil || stage != "" {
 				t.Fatal("invalid package was extracted")
 			}
-			if _, err := os.Stat(filepath.Join(target, stageName)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("failed import left a staging directory: %v", err)
+			if entries, err := os.ReadDir(target); err == nil {
+				for _, entry := range entries {
+					if entry.Name() == legacyStageName || strings.HasPrefix(entry.Name(), stagePrefix) {
+						t.Fatalf("failed import left a staging directory: %s", entry.Name())
+					}
+				}
 			}
 			assertMigrationData(t, target, "target", false)
 		})

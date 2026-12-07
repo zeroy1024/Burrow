@@ -87,6 +87,8 @@ type settingsState struct {
 	recording                      string
 	pendingBinding, conflictAction string
 	license                        int
+	updateMirrorDraft              string
+	updateMirrorLoaded             bool
 }
 
 func (s *settingsState) reset() {
