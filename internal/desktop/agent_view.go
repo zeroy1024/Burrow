@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
@@ -60,7 +61,7 @@ type agentVirtualState struct {
 }
 
 type agentViewportWindow struct {
-	scroll         *terminalScrollState
+	scroll         *vt.ScrollState
 	virtual        *agentVirtualState
 	viewportHeight float32
 }
@@ -119,7 +120,7 @@ func (a *app) agentCardListVirtual(c *ui.Context, items []agentCardItem, content
 	style := agentRecordStyle{
 		agentRecordPalette: &cache.palette,
 		paletteKey:         key,
-		selected:           terminalSelection(column),
+		selected:           vt.Selection(column),
 	}
 	column.SelectionColor(uikit.Color(style.scheme.SelectionBg))
 
@@ -159,7 +160,7 @@ func (a *app) agentCardListVirtual(c *ui.Context, items []agentCardItem, content
 			offsets[i+1] = offsets[i] + h
 		}
 		totalH := offsets[len(items)]
-		scroll := &viewport.scroll.offset
+		scroll := &viewport.scroll.Offset
 		autoFollow := scroll.Y >= math.MaxFloat32/2
 		if !autoFollow && anchorIdx >= 0 && scroll.MaxY > 0 && scroll.Y < scroll.MaxY-4 {
 			if delta := offsets[anchorIdx] - vs.anchorY; delta != 0 {
@@ -305,7 +306,7 @@ func agentFindLastCard(offsets []float32, visBot float32, first int) int {
 	return lo
 }
 
-func estimateAgentLineRows(line terminalLine, textWidth, monoAdvance float32) int {
+func estimateAgentLineRows(line vt.TextLine, textWidth, monoAdvance float32) int {
 	if textWidth <= 0 || monoAdvance <= 0 || len(line) == 0 {
 		return 1
 	}
@@ -724,7 +725,7 @@ type agentDetailProps struct {
 	operator    string
 	opCount     int
 	running     bool
-	scroll      *terminalScrollState
+	scroll      *vt.ScrollState
 	virtual     *agentVirtualState
 	widthRef    *float32
 	items       []agentCardItem
@@ -815,9 +816,7 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 	feedFrame := ui.Box(c).Key(props.key).Grow(1).MinHeight(0).FillWidth().Clip()
 	feedBounds := feedFrame.Bounds()
 	if width := feedBounds.W; width > 0 && *props.widthRef != width {
-		if props.scroll.offset.Y >= props.scroll.offset.MaxY {
-			props.scroll.offset.Y = math.MaxFloat32
-		}
+		props.scroll.FollowEnd()
 		*props.widthRef = width
 	}
 	viewportH := feedBounds.H
@@ -828,7 +827,7 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 	feedFrame.Children(func() {
 		output := ui.Scroll(c.Key("output")).Fill().MinWidth(0).MinHeight(0).
 			Focusable().FocusRing(false).
-			TrackScroll(&props.scroll.offset).
+			TrackScroll(&props.scroll.Offset).
 			Padding(18, 20).
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
 			TextColor(uikit.Color(t.Color.Text.Primary)).SelectionColor(uikit.Color(scheme.SelectionBg))
@@ -839,8 +838,8 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 				viewportHeight: viewportH,
 			})
 		})
-		uikit.Scrollbars(c, feedFrame, output, &props.scroll.offset, uikit.ScrollbarProps{
-			Label: locales.T("agentSessionsScrollbar"), State: &props.scroll.scrollbarState,
+		uikit.Scrollbars(c, feedFrame, output, &props.scroll.Offset, uikit.ScrollbarProps{
+			Label: locales.T("agentSessionsScrollbar"), State: &props.scroll.Scrollbar,
 		})
 	})
 }
@@ -993,23 +992,8 @@ func agentEndpointLabel(h host) string {
 	return agentEndpointHost(h)
 }
 
-func agentBlockPlainText(lines, tail []terminalLine) string {
-	var b strings.Builder
-	first := true
-	writeLines := func(src []terminalLine) {
-		for _, line := range src {
-			if !first {
-				b.WriteByte('\n')
-			}
-			first = false
-			for _, span := range line {
-				b.WriteString(span.Text)
-			}
-		}
-	}
-	writeLines(lines)
-	writeLines(tail)
-	return b.String()
+func agentBlockPlainText(lines, tail []vt.TextLine) string {
+	return vt.PlainText(lines, tail)
 }
 
 type agentStatusColors struct {
@@ -1118,7 +1102,7 @@ func (style *agentRecordStyle) label(c *ui.Context, label string) ui.Element {
 		from := max(0, selection.Start)
 		to := min(utf8.RuneCountInString(label), selection.End)
 		if from < to {
-			spans := appendTerminalSelection(nil, ui.Span{Text: label}, from, to, &style.scheme)
+			spans := vt.AppendSelection(nil, ui.Span{Text: label}, from, to, &style.scheme)
 			ui.RichText(c, spans...)
 			return
 		}
@@ -1192,17 +1176,17 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 	family := t.Font.Family.Ui
 	cardTone := agentCardTone(block, running)
 	accent := style.badges[cardTone]
-	lineStyle := terminalTextStyle{background: uikit.Color(style.background), boldIsBright: prefs.BoldIsBright}
+	lineStyle := vt.TextStyle{Background: uikit.Color(style.background), BoldIsBright: prefs.BoldIsBright}
 	linesDrawn := 0
 
 	caption := func(text string) ui.Element {
 		return style.label(c, text).Font(family).FontSize(t.Font.Size.Caption).TextColor(uikit.Color(style.caption)).SingleLine().Shrink(0)
 	}
-	renderParagraphLine := func(key any, line terminalLine, cachedSpans []ui.Span) {
+	renderParagraphLine := func(key any, line vt.TextLine, cachedSpans []ui.Span) {
 		linesDrawn++
 		if len(style.selected) == 0 {
 			if cachedSpans == nil {
-				cachedSpans = terminalSpans(line, &style.scheme, lineStyle, 0, 0)
+				cachedSpans = vt.Spans(line, &style.scheme, lineStyle, 0, 0)
 			}
 			ui.RichText(c, cachedSpans...).Key(key).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
 			return
@@ -1213,10 +1197,10 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 				ui.RichText(c, cachedSpans...)
 				return
 			}
-			ui.RichText(c, terminalSpans(line, &style.scheme, lineStyle, selection.Start, selection.End)...)
+			ui.RichText(c, vt.Spans(line, &style.scheme, lineStyle, selection.Start, selection.End)...)
 		})
 	}
-	renderInputLines := func(lines []terminalLine, prefix string) {
+	renderInputLines := func(lines []vt.TextLine, prefix string) {
 		ui.Row(c).Key("input").FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
 			if prefix != "" {
 				ui.Text(c, prefix).Font(t.Font.Family.Mono).FontSize(prefs.FontSize).
@@ -1597,7 +1581,7 @@ type agentView struct {
 	blocks       []*agentBlock
 	running      map[string]*agentBlock // by operation ID
 	last         time.Time
-	scroll       terminalScrollState
+	scroll       vt.ScrollState
 	virtual      agentVirtualState
 	contentWidth float32
 	unread       bool
@@ -1614,7 +1598,7 @@ type agentSpanCacheKey struct {
 type agentBlock struct {
 	request mcpserver.Activity
 	// lines are the finished output lines of both streams, as they arrived.
-	lines   []terminalLine
+	lines   []vt.TextLine
 	bytes   int
 	streams [2]agentStream
 	// dropped counts earlier lines given up to agentLineLimit / agentBlockByteLimit.
@@ -1635,8 +1619,8 @@ type agentBlock struct {
 	syncedRunning       bool
 	inputPrepared       bool
 	inputText           string
-	inputLines          []terminalLine
-	tailLines           []terminalLine
+	inputLines          []vt.TextLine
+	tailLines           []vt.TextLine
 	tailDirty           bool
 	spanKey             agentSpanCacheKey
 	lineSpans           map[int][]ui.Span
@@ -1651,7 +1635,7 @@ type agentBlock struct {
 // is still to come, and the colors in force.
 type agentStream struct {
 	filter  agentFilter
-	text    terminalTextState
+	text    vt.TextState
 	pending []byte
 }
 
@@ -1669,18 +1653,18 @@ func (r *agentResult) cleanedDetail() string {
 	return r.cleanDetail
 }
 
-func (b *agentBlock) preparedInput() (string, []terminalLine) {
+func (b *agentBlock) preparedInput() (string, []vt.TextLine) {
 	if !b.inputPrepared {
 		b.inputText = agentRequestText(b.request)
 		for line := range strings.SplitSeq(b.inputText, "\n") {
-			b.inputLines = append(b.inputLines, terminalLine{{Text: line, Bold: true}})
+			b.inputLines = append(b.inputLines, vt.TextLine{{Text: line, Bold: true}})
 		}
 		b.inputPrepared = true
 	}
 	return b.inputText, b.inputLines
 }
 
-func (b *agentBlock) cachedTail() []terminalLine {
+func (b *agentBlock) cachedTail() []vt.TextLine {
 	if b.syncedFromCore {
 		return b.tailLines
 	}
@@ -1701,14 +1685,14 @@ func (b *agentBlock) totalLineCount() int {
 	return len(b.lines) + len(b.cachedTail())
 }
 
-func (b *agentBlock) lineAt(idx int, tail []terminalLine) terminalLine {
+func (b *agentBlock) lineAt(idx int, tail []vt.TextLine) vt.TextLine {
 	if idx < len(b.lines) {
 		return b.lines[idx]
 	}
 	return tail[idx-len(b.lines)]
 }
 
-func (b *agentBlock) cachedOutputSpans(absIdx int, line terminalLine, scheme *termtheme.Scheme, style terminalTextStyle, key agentSpanCacheKey) []ui.Span {
+func (b *agentBlock) cachedOutputSpans(absIdx int, line vt.TextLine, scheme *termtheme.Scheme, style vt.TextStyle, key agentSpanCacheKey) []ui.Span {
 	if b.spanKey != key || b.lineSpans == nil || len(b.lineSpans) > agentSpanCacheLimit {
 		b.spanKey = key
 		b.lineSpans = make(map[int][]ui.Span, 64)
@@ -1716,12 +1700,12 @@ func (b *agentBlock) cachedOutputSpans(absIdx int, line terminalLine, scheme *te
 	if spans, ok := b.lineSpans[absIdx]; ok {
 		return spans
 	}
-	spans := terminalSpans(line, scheme, style, 0, 0)
+	spans := vt.Spans(line, scheme, style, 0, 0)
 	b.lineSpans[absIdx] = spans
 	return spans
 }
 
-func (b *agentBlock) ensureWrapPrefix(totalLines int, tail []terminalLine, textWidth, monoAdvance float32) int {
+func (b *agentBlock) ensureWrapPrefix(totalLines int, tail []vt.TextLine, textWidth, monoAdvance float32) int {
 	if b.wrapWidth == textWidth && b.wrapAdvance == monoAdvance &&
 		b.wrapDropped == b.dropped && b.wrapCount == totalLines && len(b.wrapPrefix) == totalLines+1 {
 		return b.wrapPrefix[totalLines]
@@ -1771,7 +1755,7 @@ func (a *app) syncMCPActivitySnapshot(snap mcpctrl.ActivitySnapshot, store *mcpc
 				keyID:        s.KeyID,
 				connectionID: s.ConnectionID,
 				running:      map[string]*agentBlock{},
-				scroll:       terminalScrollState{offset: ui.ScrollState{Y: math.MaxFloat32}},
+				scroll:       vt.NewBottomScrollState(),
 			}
 			a.agents[s.ID] = view
 		}
@@ -1832,12 +1816,8 @@ func (a *app) syncMCPActivitySnapshot(snap mcpctrl.ActivitySnapshot, store *mcpc
 			view.unread = s.Unread
 		}
 		if viewMutated {
-			if view.scroll.offset.Y >= view.scroll.offset.MaxY {
-				view.scroll.offset.Y = math.MaxFloat32
-			}
-			if a.mcp.agentAllScroll.offset.Y >= a.mcp.agentAllScroll.offset.MaxY {
-				a.mcp.agentAllScroll.offset.Y = math.MaxFloat32
-			}
+			view.scroll.FollowEnd()
+			a.mcp.agentAllScroll.FollowEnd()
 		}
 	}
 
@@ -1878,8 +1858,8 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 
 	rebuild := b.syncedDropped != op.DroppedLines || len(op.Lines) < b.syncedLines
 	if rebuild {
-		b.streams[0].text = terminalTextState{}
-		b.streams[1].text = terminalTextState{}
+		b.streams[0].text = vt.TextState{}
+		b.streams[1].text = vt.TextState{}
 		b.lines = nil
 		b.lineSpans = nil
 		b.wrapPrefix = nil
@@ -1893,12 +1873,12 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 			if line.Stderr {
 				streamIdx = 1
 			}
-			parsed, _ := b.streams[streamIdx].text.parse(line.Text + "\n")
+			parsed, _ := b.streams[streamIdx].text.Parse(line.Text + "\n")
 			if streamIdx == 1 {
 				agentMarkErrors(parsed)
 			}
 			if len(parsed) == 0 {
-				b.lines = append(b.lines, terminalLine{})
+				b.lines = append(b.lines, vt.TextLine{})
 			} else {
 				b.lines = append(b.lines, parsed...)
 			}
@@ -1907,13 +1887,13 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 	}
 
 	if rebuild || b.syncedPendingStdout != op.PendingStdout || b.syncedPendingStderr != op.PendingStderr {
-		var tail []terminalLine
+		var tail []vt.TextLine
 		for streamIdx, raw := range [2]string{op.PendingStdout, op.PendingStderr} {
 			if raw == "" {
 				continue
 			}
 			copyState := b.streams[streamIdx].text
-			parsed, _ := copyState.parse(raw)
+			parsed, _ := copyState.Parse(raw)
 			if streamIdx == 1 {
 				agentMarkErrors(parsed)
 			}
@@ -1982,7 +1962,7 @@ func (a *app) agentActivity(event mcpserver.Activity) {
 				keyID:        event.KeyID,
 				connectionID: displayID,
 				running:      map[string]*agentBlock{},
-				scroll:       terminalScrollState{offset: ui.ScrollState{Y: math.MaxFloat32}},
+				scroll:       vt.NewBottomScrollState(),
 			}
 			if a.agents == nil {
 				a.agents = map[string]*agentView{}
@@ -2119,79 +2099,24 @@ func (b *agentBlock) flush() {
 	b.tailDirty = false
 }
 
-func terminalLineBytes(line terminalLine) int {
-	n := 0
-	for _, span := range line {
-		n += len(span.Text)
-	}
-	return n
-}
-
-func splitTerminalLineBytes(line terminalLine, limit int) []terminalLine {
-	if limit <= 0 || terminalLineBytes(line) <= limit {
-		return []terminalLine{line}
-	}
-	var out []terminalLine
-	var cur terminalLine
-	curBytes := 0
-	flushLine := func() {
-		if len(cur) > 0 {
-			out = append(out, cur)
-			cur = nil
-			curBytes = 0
-		}
-	}
-	for _, span := range line {
-		for len(span.Text) > 0 {
-			avail := limit - curBytes
-			if avail <= 0 {
-				flushLine()
-				avail = limit
-			}
-			if len(span.Text) <= avail {
-				cur = append(cur, span)
-				curBytes += len(span.Text)
-				break
-			}
-			cut := avail
-			for cut > 0 && !utf8.RuneStart(span.Text[cut]) {
-				cut--
-			}
-			if cut == 0 {
-				if curBytes > 0 {
-					flushLine()
-					continue
-				}
-				_, cut = utf8.DecodeRuneInString(span.Text)
-			}
-			part := span
-			part.Text = span.Text[:cut]
-			cur = append(cur, part)
-			curBytes += cut
-			span.Text = span.Text[cut:]
-			if curBytes >= limit {
-				flushLine()
-			}
-		}
-	}
-	flushLine()
-	return out
+func terminalLineBytes(line vt.TextLine) int {
+	return line.Bytes()
 }
 
 func (b *agentBlock) add(stream int, text []byte) {
-	lines, _ := b.streams[stream].text.parse(strings.ToValidUTF8(string(text), "\uFFFD"))
+	lines, _ := b.streams[stream].text.Parse(strings.ToValidUTF8(string(text), "\uFFFD"))
 	if stream == 1 {
 		agentMarkErrors(lines)
 	}
 	for _, line := range lines {
-		for _, chunk := range splitTerminalLineBytes(line, agentPendingLimit) {
+		for _, chunk := range line.SplitBytes(agentPendingLimit) {
 			b.lines = append(b.lines, chunk)
-			b.bytes += terminalLineBytes(chunk)
+			b.bytes += chunk.Bytes()
 		}
 	}
 	drop := 0
 	for len(b.lines)-drop > agentLineLimit || (len(b.lines)-drop > 1 && b.bytes > agentBlockByteLimit) {
-		b.bytes -= terminalLineBytes(b.lines[drop])
+		b.bytes -= b.lines[drop].Bytes()
 		drop++
 	}
 	if drop > 0 {
@@ -2201,31 +2126,31 @@ func (b *agentBlock) add(stream int, text []byte) {
 }
 
 // tail is the unfinished line of each stream, shown while its rest is awaited.
-func (b *agentBlock) tail() []terminalLine {
-	var lines []terminalLine
+func (b *agentBlock) tail() []vt.TextLine {
+	var lines []vt.TextLine
 	for stream := range b.streams {
 		s := b.streams[stream]
 		if len(s.pending) == 0 {
 			continue
 		}
 		// s is a copy: parsing ahead must not move the stream's own colors.
-		parsed, _ := s.text.parse(strings.ToValidUTF8(string(s.pending), "\uFFFD"))
+		parsed, _ := s.text.Parse(strings.ToValidUTF8(string(s.pending), "\uFFFD"))
 		if stream == 1 {
 			agentMarkErrors(parsed)
 		}
 		for _, line := range parsed {
-			lines = append(lines, splitTerminalLineBytes(line, agentPendingLimit)...)
+			lines = append(lines, line.SplitBytes(agentPendingLimit)...)
 		}
 	}
 	return lines
 }
 
 // agentMarkErrors gives stderr text that has no color of its own the palette's red.
-func agentMarkErrors(lines []terminalLine) {
+func agentMarkErrors(lines []vt.TextLine) {
 	for _, line := range lines {
 		for i := range line {
-			if line[i].Foreground.kind == terminalDefault {
-				line[i].Foreground = terminalIndexed(1)
+			if line[i].Foreground.IsDefault() {
+				line[i].Foreground = vt.IndexedColor(1)
 			}
 		}
 	}
@@ -2233,12 +2158,8 @@ func agentMarkErrors(lines []terminalLine) {
 
 // agentChanged follows new content when the record was scrolled to its end.
 func (a *app) agentChanged(view *agentView) {
-	if view.scroll.offset.Y >= view.scroll.offset.MaxY {
-		view.scroll.offset.Y = math.MaxFloat32
-	}
-	if a.mcp.agentAllScroll.offset.Y >= a.mcp.agentAllScroll.offset.MaxY {
-		a.mcp.agentAllScroll.offset.Y = math.MaxFloat32
-	}
+	view.scroll.FollowEnd()
+	a.mcp.agentAllScroll.FollowEnd()
 	if !a.agentSessionVisible(view) {
 		view.unread = true
 	}

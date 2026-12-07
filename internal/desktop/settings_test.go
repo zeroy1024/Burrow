@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
@@ -24,9 +25,7 @@ func TestSettingsSearchFindsNoticesByName(t *testing.T) {
 
 func TestAccentPreferencesDistinguishPresetsFromCustomColor(t *testing.T) {
 	previous := theme.Current()
-	light, dark := terminalLightSurface, terminalDarkSurface
 	t.Cleanup(func() {
-		setTerminalSurfaces(light, dark)
 		theme.Set(previous)
 	})
 	a := new(app)
@@ -72,9 +71,7 @@ func TestAccentPreferencesDistinguishPresetsFromCustomColor(t *testing.T) {
 
 func TestSystemContrastFollowsPreferencesAndPreservesAccent(t *testing.T) {
 	previous := theme.Current()
-	light, dark := terminalLightSurface, terminalDarkSurface
 	t.Cleanup(func() {
-		setTerminalSurfaces(light, dark)
 		theme.Set(previous)
 	})
 	a := new(app)
@@ -113,7 +110,8 @@ func TestSystemContrastFollowsPreferencesAndPreservesAccent(t *testing.T) {
 				high.Shadow.InputFocus[0].Spread <= normal.Shadow.InputFocus[0].Spread || bytes.Equal(before, draw()) {
 				t.Fatalf("accent %s, dark %t: high contrast did not strengthen controls", accent, darkMode)
 			}
-			for _, surface := range []*theme.Theme{terminalLightSurface, terminalDarkSurface} {
+			lightSurface, darkSurface := a.terminalSurfaces().Schemes()
+			for _, surface := range []*theme.Theme{lightSurface, darkSurface} {
 				if surface.Color.Accent.Default != wantAccent || surface.Color.Status.Scrollbar.A != high.Color.Status.Scrollbar.A {
 					t.Fatal("terminal chrome did not follow the accent and contrast preferences")
 				}
@@ -129,9 +127,7 @@ func TestSystemContrastFollowsPreferencesAndPreservesAccent(t *testing.T) {
 
 func TestNotificationSurfacePreferences(t *testing.T) {
 	previous := theme.Current()
-	light, dark := terminalLightSurface, terminalDarkSurface
 	t.Cleanup(func() {
-		setTerminalSurfaces(light, dark)
 		theme.Set(previous)
 	})
 	a := new(app)
@@ -160,8 +156,8 @@ func TestNotificationSurfacePreferences(t *testing.T) {
 func TestTerminalPreviewOutputPreservesWrappedLayout(t *testing.T) {
 	prefs := termtheme.DefaultPrefs()
 	scheme := termtheme.Current()
-	style := terminalTextStyle{background: uikit.Color(scheme.Background), boldIsBright: prefs.BoldIsBright}
-	spans := terminalSpans(terminalPreviewOutput(), scheme, style, 0, 0)
+	style := vt.TextStyle{Background: uikit.Color(scheme.Background), BoldIsBright: prefs.BoldIsBright}
+	spans := vt.Spans(terminalPreviewOutput(), scheme, style, 0, 0)
 	for _, width := range []int{85, 155, 480} {
 		for _, scale := range []float32{1, 1.25, 2} {
 			render := func(view func(*ui.Context)) []byte {

@@ -217,3 +217,21 @@ func TestLiveTerminalUsesOneFrameForTextAndBackground(t *testing.T) {
 		t.Fatal("rebuilding the pane did not paint the updated frame")
 	}
 }
+
+func TestTerminalSurfaceCacheIsInstanceOwned(t *testing.T) {
+	a1 := &app{terminal: defaultTerminalSettings()}
+	a2 := &app{terminal: defaultTerminalSettings()}
+
+	accent := theme.Hex("#ff3b30")
+	a1.setTerminalSurfaces(theme.WithAccent(theme.Light(), accent), theme.WithAccent(theme.Dark(), accent))
+
+	bg := color.NRGBA{R: 20, G: 24, B: 30, A: 255}
+	s1 := a1.terminalSurface(bg)
+	s2 := a2.terminalSurface(bg)
+	if s1.Color.Accent.Default != accent {
+		t.Fatalf("a1 surface accent = %v, want %v", s1.Color.Accent.Default, accent)
+	}
+	if s2.Color.Accent.Default == accent {
+		t.Fatalf("updating a1 terminal surfaces leaked into a2: %v", s2.Color.Accent.Default)
+	}
+}

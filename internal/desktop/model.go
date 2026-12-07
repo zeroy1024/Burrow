@@ -1,13 +1,13 @@
 package desktop
 
 import (
-	"github.com/zeroy1024/Burrow/internal/workspace"
-	"math"
 	"slices"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/theme"
+	"github.com/zeroy1024/Burrow/internal/workspace"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -142,7 +142,7 @@ func (a *app) newDisconnectedSession(id hostID, endpoint host, temporary bool, c
 	return &remoteSession{
 		id: a.nextSession, host: id, endpoint: endpoint, config: endpoint.session,
 		temporary: temporary, connection: connection,
-		scroll: terminalScrollState{offset: ui.ScrollState{Y: math.MaxFloat32}},
+		scroll: vt.NewBottomScrollState(),
 	}
 }
 
@@ -164,9 +164,7 @@ func (session *remoteSession) awaitingConnect() bool {
 }
 
 func appendSessionLines(session *remoteSession, lines ...terminalLine) {
-	if session.scroll.offset.Y >= session.scroll.offset.MaxY {
-		session.scroll.offset.Y = math.MaxFloat32
-	}
+	session.scroll.FollowEnd()
 	session.output = append(session.output, lines...)
 	const maxSessionMessageLines = 4000
 	if excess := len(session.output) - maxSessionMessageLines; excess > 0 {

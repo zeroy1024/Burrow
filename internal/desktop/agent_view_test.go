@@ -371,11 +371,11 @@ func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testin
 	// Scroll anchoring: when scrolled away from bottom and older ops get evicted,
 	// scroll offset compensates so the visible anchor card does not jump.
 	lastBlock.expanded = false
-	a.mcp.agentAllScroll.offset.Y = 4000
+	a.mcp.agentAllScroll.Offset.Y = 4000
 	tt.Frame()
 	tt.Frame()
 	anchorBefore := vs.anchorID
-	scrollBefore := a.mcp.agentAllScroll.offset.Y
+	scrollBefore := a.mcp.agentAllScroll.Offset.Y
 	if anchorBefore == "" {
 		t.Fatal("expected non-empty virtual scroll anchor")
 	}
@@ -390,8 +390,8 @@ func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testin
 	if vs.anchorID != anchorBefore {
 		t.Fatalf("scroll anchor jumped after evicting 5 older blocks: got %q, want %q", vs.anchorID, anchorBefore)
 	}
-	if a.mcp.agentAllScroll.offset.Y >= scrollBefore {
-		t.Fatalf("scroll.Y did not shift up to compensate for 5 evicted blocks: before=%v after=%v", scrollBefore, a.mcp.agentAllScroll.offset.Y)
+	if a.mcp.agentAllScroll.Offset.Y >= scrollBefore {
+		t.Fatalf("scroll.Y did not shift up to compensate for 5 evicted blocks: before=%v after=%v", scrollBefore, a.mcp.agentAllScroll.Offset.Y)
 	}
 }
 
@@ -440,13 +440,13 @@ func BenchmarkMCPAgentAllSessions200x2000(b *testing.B) {
 	targetBlock.expanded = true
 	tt.Frame()
 	tt.Frame()
-	baseY := max(float32(0), a.mcp.agentAllScroll.offset.MaxY-20000)
+	baseY := max(float32(0), a.mcp.agentAllScroll.Offset.MaxY-20000)
 
 	b.Run("expanded_2000_scroll", func(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			a.mcp.agentAllScroll.offset.Y = baseY + float32((i%40)*120)
+			a.mcp.agentAllScroll.Offset.Y = baseY + float32((i%40)*120)
 			tt.Frame()
 		}
 		b.ReportMetric(float64(a.mcp.agentAllVirtual.lastRenderedCards), "cards/frame")

@@ -201,7 +201,7 @@ func (a *app) applyColorPreferences(isDark bool, preferences mygo.ThemePreferenc
 		return theme.WithSurfacePreferences(t, preferences.HighContrast, opaque)
 	}
 	light, dark := apply(theme.Light()), apply(theme.Dark())
-	setTerminalSurfaces(light, dark)
+	a.setTerminalSurfaces(light, dark)
 	if isDark {
 		theme.Set(dark)
 	} else {

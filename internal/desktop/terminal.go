@@ -3,14 +3,12 @@ package desktop
 import (
 	"fmt"
 	"image/color"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/terminalpane"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
@@ -205,7 +203,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 	count := tab.Root.Count()
 	multiple := count > 1
 	colors := a.terminalViewColors(c, s, session, multiple)
-	surface := terminalSurface(colors.ChromeBackground)
+	surface := a.terminalSurface(colors.ChromeBackground)
 
 	h := session.endpoint
 	var headerHeight float32
@@ -229,9 +227,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 	frozen := !session.revealing && (activeDrag || catalogActive || a.resizing != nil || layoutMoving)
 	if session.contentWidth == 0 || !frozen {
 		if session.contentWidth != rect.W || session.contentHeight != rect.H {
-			if session.scroll.offset.Y >= session.scroll.offset.MaxY {
-				session.scroll.offset.Y = math.MaxFloat32
-			}
+			session.scroll.FollowEnd()
 			session.contentWidth, session.contentHeight = rect.W, rect.H
 		}
 		if session.terminal == nil {
@@ -315,7 +311,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 					// Scrollbars decorates this same scroll node without replacing its handle.
 					output := ui.Scroll(c.Key("output")).Fill().MinWidth(0).MinHeight(0).
 						Bind(&session.focus).Focusable().FocusRing(false).
-						TrackScroll(&scroll.offset).Padding(topPadding, 8, bottomPadding, 8).Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
+						TrackScroll(&scroll.Offset).Padding(topPadding, 8, bottomPadding, 8).Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
 						TextColor(uikit.Color(colors.Foreground)).SelectionColor(uikit.Color(colors.Selection)).Cache().
 						OnClick(func() { a.focusSession(tab, session) })
 					if animatingBounds {
@@ -331,7 +327,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 						a.terminalLines(c, session, focused, colors, surface)
 					})
 					// The scrollbar owns the node's input handler, so Enter rides on its hook.
-					terminalScrollbar(c, card, output, scroll, surface, func(ev ui.InputEvent) bool {
+					vt.PaneScrollbar(c, card, output, scroll, locales.T("messageTerminalScrollbar"), surface, func(ev ui.InputEvent) bool {
 						if ev.Kind != ui.InputKeyDown || ev.Key != ui.KeyEnter || ev.Mods != 0 || !session.awaitingConnect() {
 							return false
 						}
@@ -570,19 +566,22 @@ func (a *app) terminalCursor(c *ui.Context, session *remoteSession, focused bool
 	c.After(interval - phase%interval)
 }
 
-type scrollbarState = uikit.ScrollbarState
+// Compatibility aliases for remaining desktop files until views/* extraction.
+type (
+	scrollbarState      = uikit.ScrollbarState
+	terminalScrollState = vt.ScrollState
+	terminalLine        = vt.TextLine
+)
 
-type terminalScrollState struct {
-	offset ui.ScrollState
-	scrollbarState
+func terminalIndexed(index uint8) vt.Color { return vt.IndexedColor(index) }
+
+type terminalTextStyle struct {
+	background   ui.Color
+	boldIsBright bool
 }
 
-func terminalScrollbar(c *ui.Context, frame, output ui.Element, state *terminalScrollState, surface *theme.Theme, input func(ui.InputEvent) bool) {
-	uikit.Scrollbars(c, frame, output, &state.offset, uikit.ScrollbarProps{
-		Label: locales.T("messageTerminalScrollbar"), State: &state.scrollbarState,
-		Top: surface.Size.PaneHeader, Bottom: surface.Size.PaneStatusBar,
-		Color: uikit.Color(surface.Color.Status.Scrollbar), Input: input,
-	})
+func terminalSpans(line vt.TextLine, scheme *termtheme.Scheme, style terminalTextStyle, start, end int) []ui.Span {
+	return vt.Spans(line, scheme, vt.TextStyle{Background: style.background, BoldIsBright: style.boldIsBright}, start, end)
 }
 
 func (a *app) terminalViewColors(c *ui.Context, scheme *termtheme.Scheme, session *remoteSession, protectText bool) uikit.TerminalColors {
@@ -593,8 +592,8 @@ func (a *app) terminalViewColors(c *ui.Context, scheme *termtheme.Scheme, sessio
 		colors = colors.WithBackground(color.NRGBA{R: native.R, G: native.G, B: native.B, A: native.A}, translucent)
 		colors.KeepBackground = keepBackground
 	} else if protectText {
-		colors.KeepBackground = transcriptNeedsOriginalBackground(session.transcript, scheme) ||
-			transcriptNeedsOriginalBackground(session.output, scheme)
+		colors.KeepBackground = vt.TranscriptNeedsOriginalBackground(session.transcript, scheme) ||
+			vt.TranscriptNeedsOriginalBackground(session.output, scheme)
 	}
 	return colors
 }
@@ -609,351 +608,43 @@ func (a *app) terminalPreviewColors(c *ui.Context, session *remoteSession) uikit
 	return colors
 }
 
-func transcriptNeedsOriginalBackground(lines []terminalLine, scheme *termtheme.Scheme) bool {
-	for _, line := range lines {
-		for _, span := range line {
-			fg := span.Foreground
-			if span.Text != "" && (span.Dim || span.Reverse || span.Link != "" && scheme.Link != nil ||
-				span.Bold && scheme.Bold != nil || fg.kind == terminalRGB ||
-				fg.kind == terminalPalette && fg.index >= 16) {
-				return true
-			}
-		}
+func (a *app) terminalSurfaces() *vt.SurfaceCache {
+	if a.terminal.surfaces == nil {
+		a.terminal.surfaces = vt.NewSurfaceCacheWithLimit(2 * maxTerminalPanes)
 	}
-	return false
+	return a.terminal.surfaces
 }
 
-var (
-	terminalLightSurface = theme.Light()
-	terminalDarkSurface  = theme.Dark()
-	terminalSurfaceCache = make(map[color.NRGBA]*theme.Theme)
-)
-
-func setTerminalSurfaces(light, dark *theme.Theme) {
-	terminalLightSurface, terminalDarkSurface = light, dark
-	clear(terminalSurfaceCache)
+func (a *app) setTerminalSurfaces(light, dark *theme.Theme) {
+	a.terminalSurfaces().SetSchemes(light, dark)
 }
 
 // Terminal chrome follows its rendered surface, independently of the app appearance.
-func terminalSurface(background color.NRGBA) *theme.Theme {
-	if surface := terminalSurfaceCache[background]; surface != nil {
-		return surface
-	}
-	// A remote application can change the background repeatedly. Bound cached
-	// palettes while letting a workspace mix several schemes without rebuilding.
-	if len(terminalSurfaceCache) >= 2*maxTerminalPanes {
-		clear(terminalSurfaceCache)
-	}
-	surface := uikit.TerminalChrome(background, terminalLightSurface, terminalDarkSurface)
-	terminalSurfaceCache[background] = surface
-	return surface
-}
-
-type terminalColorKind uint8
-
-const (
-	terminalDefault terminalColorKind = iota
-	terminalPalette
-	terminalRGB
-)
-
-// Buffer colors retain their source so changing the scheme also recolors history.
-// RGB stores only SGR truecolor input, never a resolved palette entry.
-type terminalColor struct {
-	kind  terminalColorKind
-	index uint8
-	rgb   uint32
-}
-
-func terminalIndexed(index uint8) terminalColor {
-	return terminalColor{kind: terminalPalette, index: index}
-}
-
-type terminalSpan struct {
-	Text                   string
-	Foreground, Background terminalColor
-	Bold, Dim, Reverse     bool
-	Underline              bool
-	Link                   string
-}
-
-type terminalLine []terminalSpan
-
-type terminalTextState struct {
-	style terminalSpan
-}
-
-// parse handles the prototype's complete output lines, including SGR and OSC 8.
-// Cursor movement and screen editing belong to a future terminal emulator.
-func (state *terminalTextState) parse(text string) ([]terminalLine, bool) {
-	lines := []terminalLine{}
-	line := terminalLine{}
-	var pending strings.Builder
-	bell := false
-	flush := func() {
-		if pending.Len() == 0 {
-			return
-		}
-		span := state.style
-		span.Text = pending.String()
-		line = append(line, span)
-		pending.Reset()
-	}
-	ended := strings.HasSuffix(text, "\n")
-	text = strings.TrimSuffix(text, "\n")
-	for i := 0; i < len(text); {
-		switch text[i] {
-		case '\n':
-			flush()
-			lines = append(lines, line)
-			line = terminalLine{}
-			i++
-		case '\a':
-			bell = true
-			i++
-		case '\r':
-			i++
-		case '\x1b':
-			flush()
-			i = state.escape(text, i)
-		default:
-			pending.WriteByte(text[i])
-			i++
-		}
-	}
-	flush()
-	if len(line) > 0 || strings.ContainsRune(text, '\n') || ended {
-		lines = append(lines, line)
-	}
-	return lines, bell
-}
-
-func (state *terminalTextState) escape(text string, start int) int {
-	if start+1 >= len(text) {
-		return len(text)
-	}
-	switch text[start+1] {
-	case '[':
-		for end := start + 2; end < len(text); end++ {
-			if text[end] >= 0x40 && text[end] <= 0x7e {
-				if text[end] == 'm' {
-					state.sgr(text[start+2 : end])
-				}
-				return end + 1
-			}
-		}
-	case ']':
-		for end := start + 2; end < len(text); end++ {
-			length := 0
-			if text[end] == '\a' {
-				length = 1
-			}
-			if text[end] == '\x1b' && end+1 < len(text) && text[end+1] == '\\' {
-				length = 2
-			}
-			if length != 0 {
-				if command, ok := strings.CutPrefix(text[start+2:end], "8;"); ok {
-					if _, link, ok := strings.Cut(command, ";"); ok {
-						state.style.Link = link
-					}
-				}
-				return end + length
-			}
-		}
-	default:
-		return start + 2
-	}
-	return len(text)
-}
-
-func (state *terminalTextState) sgr(sequence string) {
-	parts := strings.Split(sequence, ";")
-	values := make([]int, len(parts))
-	for i, part := range parts {
-		if part == "" {
-			continue
-		}
-		value, err := strconv.Atoi(part)
-		if err != nil || value < 0 {
-			return
-		}
-		values[i] = value
-	}
-	for i := 0; i < len(values); i++ {
-		value := values[i]
-		switch {
-		case value == 0:
-			link := state.style.Link
-			state.style = terminalSpan{Link: link}
-		case value == 1:
-			state.style.Bold = true
-		case value == 2:
-			state.style.Dim = true
-		case value == 4:
-			state.style.Underline = true
-		case value == 7:
-			state.style.Reverse = true
-		case value == 22:
-			state.style.Bold, state.style.Dim = false, false
-		case value == 24:
-			state.style.Underline = false
-		case value == 27:
-			state.style.Reverse = false
-		case value == 39:
-			state.style.Foreground = terminalColor{}
-		case value == 49:
-			state.style.Background = terminalColor{}
-		case value >= 30 && value <= 37:
-			state.style.Foreground = terminalIndexed(uint8(value - 30))
-		case value >= 40 && value <= 47:
-			state.style.Background = terminalIndexed(uint8(value - 40))
-		case value >= 90 && value <= 97:
-			state.style.Foreground = terminalIndexed(uint8(value - 90 + 8))
-		case value >= 100 && value <= 107:
-			state.style.Background = terminalIndexed(uint8(value - 100 + 8))
-		case value == 38 || value == 48:
-			color, consumed, valid := terminalExtendedColor(values[i+1:])
-			i += consumed
-			if valid {
-				if value == 38 {
-					state.style.Foreground = color
-				} else {
-					state.style.Background = color
-				}
-			}
-		}
-	}
-}
-
-func terminalExtendedColor(values []int) (terminalColor, int, bool) {
-	if len(values) == 0 {
-		return terminalColor{}, 0, false
-	}
-	switch values[0] {
-	case 5:
-		if len(values) < 2 {
-			return terminalColor{}, len(values), false
-		}
-		if values[1] > 255 {
-			return terminalColor{}, 2, false
-		}
-		return terminalIndexed(uint8(values[1])), 2, true
-	case 2:
-		if len(values) < 4 {
-			return terminalColor{}, len(values), false
-		}
-		if values[1] > 255 || values[2] > 255 || values[3] > 255 {
-			return terminalColor{}, 4, false
-		}
-		rgb := uint32(values[1])<<16 | uint32(values[2])<<8 | uint32(values[3])
-		return terminalColor{kind: terminalRGB, rgb: rgb}, 4, true
-	}
-	return terminalColor{}, 1, false
-}
-
-func (source terminalColor) resolve(s *termtheme.Scheme, defaultColor ui.Color) ui.Color {
-	switch source.kind {
-	case terminalPalette:
-		return uikit.Color(s.Color(int(source.index)))
-	case terminalRGB:
-		return ui.Color{R: uint8(source.rgb >> 16), G: uint8(source.rgb >> 8), B: uint8(source.rgb), A: 255}
-	}
-	return defaultColor
-}
-
-type terminalTextStyle struct {
-	background   ui.Color
-	boldIsBright bool
-}
-
-func terminalSpanColors(span terminalSpan, scheme *termtheme.Scheme, style terminalTextStyle) (ui.Color, ui.Color) {
-	foreground := span.Foreground
-	if span.Bold && style.boldIsBright && foreground.kind == terminalPalette && foreground.index < 8 {
-		foreground.index += 8
-	}
-	fg := foreground.resolve(scheme, uikit.Color(scheme.Foreground))
-	bg := span.Background.resolve(scheme, style.background)
-	if span.Bold && scheme.Bold != nil {
-		fg = uikit.Color(*scheme.Bold)
-	}
-	if span.Link != "" && scheme.Link != nil {
-		fg = uikit.Color(*scheme.Link)
-	}
-	if span.Reverse {
-		fg, bg = bg, fg
-	}
-	if span.Dim {
-		fg = fg.Alpha(0.5)
-	}
-	return fg, bg
-}
-
-func terminalSpans(line terminalLine, scheme *termtheme.Scheme, style terminalTextStyle, start, end int) []ui.Span {
-	spans := make([]ui.Span, 0, len(line))
-	at := 0
-	for _, run := range line {
-		fg, bg := terminalSpanColors(run, scheme, style)
-		span := ui.Span{
-			Text: run.Text, Color: fg, Underline: run.Underline || run.Link != "",
-		}
-		if run.Background.kind != terminalDefault || run.Reverse {
-			span.Background = bg
-		}
-		if run.Bold {
-			span.Weight = 700
-		}
-		length := utf8.RuneCountInString(run.Text)
-		from, to := max(0, start-at), min(length, end-at)
-		spans = appendTerminalSelection(spans, span, from, to, scheme)
-		at += length
-	}
-	return spans
-}
-
-func appendTerminalSelection(spans []ui.Span, span ui.Span, from, to int, scheme *termtheme.Scheme) []ui.Span {
-	if from >= to {
-		return append(spans, span)
-	}
-	runes := []rune(span.Text)
-	if from > 0 {
-		before := span
-		before.Text = string(runes[:from])
-		spans = append(spans, before)
-	}
-	selected := span
-	selected.Text = string(runes[from:to])
-	selected.Color = uikit.Color(scheme.SelectionFg)
-	selected.Background = uikit.Color(scheme.SelectionBg)
-	spans = append(spans, selected)
-	if to < len(runes) {
-		after := span
-		after.Text = string(runes[to:])
-		spans = append(spans, after)
-	}
-	return spans
+func (a *app) terminalSurface(background color.NRGBA) *theme.Theme {
+	return a.terminalSurfaces().Surface(background)
 }
 
 // reconnectHint ends the output of a pane that has no shell, as a shell ends
 // its output with a prompt: Enter connects. A live terminal gets the same
 // hint fed into it (showReconnectHint).
-func reconnectHint(c *ui.Context, session *remoteSession) []terminalLine {
+func reconnectHint(c *ui.Context, session *remoteSession) []vt.TextLine {
 	if !session.awaitingConnect() {
 		return nil
 	}
 	if len(session.transcript) == 0 && len(session.output) == 0 {
 		h := session.endpoint
-		return []terminalLine{
+		return []vt.TextLine{
 			{{Text: locales.T("messageSessionRestoredNotConnectedYet")}},
 			{{Text: fmt.Sprintf(locales.T("messagePressEnterToConnectTo"), fmt.Sprintf("%s@%s:%d", h.user, h.address, h.port)), Dim: true}},
 		}
 	}
-	return []terminalLine{{{Text: locales.T("messagePressEnterToReconnect"), Dim: true}}}
+	return []vt.TextLine{{{Text: locales.T("messagePressEnterToReconnect"), Dim: true}}}
 }
 
 func (a *app) terminalLines(c *ui.Context, session *remoteSession, focused bool, colors uikit.TerminalColors, surface *theme.Theme) {
 	h := session.endpoint
 	scheme, prefs := a.sessionScheme(session), a.terminal.prefs
-	style := terminalTextStyle{background: uikit.Color(colors.ChromeBackground), boldIsBright: prefs.BoldIsBright}
+	style := vt.TextStyle{Background: uikit.Color(colors.ChromeBackground), BoldIsBright: prefs.BoldIsBright}
 	column := ui.Column(c).FillWidth().MinWidth(0).Selectable().SelectionColor(uikit.Color(scheme.SelectionBg))
 	if session.contentWidth > 0 {
 		column.Width(max(1, session.contentWidth-2*8)).Shrink(0)
@@ -966,11 +657,11 @@ func (a *app) terminalLines(c *ui.Context, session *remoteSession, focused bool,
 		session.cursorStarted = time.Time{}
 		c.AnimationFrame()
 	}
-	selected := terminalSelection(column)
-	lineView := func(line terminalLine) {
+	selected := vt.Selection(column)
+	lineView := func(line vt.TextLine) {
 		paragraph := ui.RichText(c).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
 		selection := selected[paragraph.ID()]
-		spans := terminalSpans(line, scheme, style, selection.Start, selection.End)
+		spans := vt.Spans(line, scheme, style, selection.Start, selection.End)
 		paragraph.Children(func() { ui.RichText(c, spans...) })
 	}
 	column.Children(func() {
@@ -989,7 +680,7 @@ func (a *app) terminalLines(c *ui.Context, session *remoteSession, focused bool,
 				paragraph := ui.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight)
 				selection := selected[paragraph.ID()]
 				paragraph.Children(func() {
-					ui.RichText(c, terminalSpans(hint[len(hint)-1], scheme, style, selection.Start, selection.End)...)
+					ui.RichText(c, vt.Spans(hint[len(hint)-1], scheme, style, selection.Start, selection.End)...)
 				})
 				a.terminalCursor(c, session, focused, " ", surface)
 			})
@@ -999,31 +690,19 @@ func (a *app) terminalLines(c *ui.Context, session *remoteSession, focused bool,
 			return
 		}
 		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.End).Children(func() {
-			prompt := terminalLine{
-				{Text: h.user + "@" + h.name, Foreground: terminalIndexed(2), Bold: true},
-				{Text: ":/srv/app", Foreground: terminalIndexed(4), Bold: true},
+			prompt := vt.TextLine{
+				{Text: h.user + "@" + h.name, Foreground: vt.IndexedColor(2), Bold: true},
+				{Text: ":/srv/app", Foreground: vt.IndexedColor(4), Bold: true},
 				{Text: "# "},
 			}
 			paragraph := ui.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight)
 			selection := selected[paragraph.ID()]
 			paragraph.Children(func() {
-				ui.RichText(c, terminalSpans(prompt, scheme, style, selection.Start, selection.End)...)
+				ui.RichText(c, vt.Spans(prompt, scheme, style, selection.Start, selection.End)...)
 			})
 			a.terminalCursor(c, session, focused, " ", surface)
 		})
 	})
-}
-
-func terminalSelection(scope ui.Element) map[uint64]ui.SelectedText {
-	if !scope.FocusWithin() {
-		return nil
-	}
-	parts := scope.SelectedTexts()
-	selected := make(map[uint64]ui.SelectedText, len(parts))
-	for _, part := range parts {
-		selected[part.ID] = part
-	}
-	return selected
 }
 
 type terminalDragViewport struct {
@@ -1038,7 +717,7 @@ func terminalDragViewportFor(tab *workspaceTab, session *remoteSession) terminal
 	}
 	return terminalDragViewport{
 		Width: session.contentWidth, BodyHeight: bodyHeight,
-		ScrollY: min(session.scroll.offset.Y, session.scroll.offset.MaxY),
+		ScrollY: min(session.scroll.Offset.Y, session.scroll.Offset.MaxY),
 	}
 }
 
@@ -1047,7 +726,7 @@ func (a *app) terminalDragContents(c *ui.Context, session *remoteSession, viewpo
 		return
 	}
 	prefs, scheme := a.terminal.prefs, a.sessionScheme(session)
-	style := terminalTextStyle{background: uikit.Color(colors.ChromeBackground), boldIsBright: prefs.BoldIsBright}
+	style := vt.TextStyle{Background: uikit.Color(colors.ChromeBackground), BoldIsBright: prefs.BoldIsBright}
 	sourceWidth := viewport.Width
 	sourceHeight := viewport.BodyHeight
 	scale := min(width/sourceWidth, height/sourceHeight)
@@ -1058,11 +737,11 @@ func (a *app) terminalDragContents(c *ui.Context, session *remoteSession, viewpo
 			TextColor(uikit.Color(colors.Foreground)).Children(func() {
 			ui.Column(c).Absolute().Left(8).Top(8 - viewport.ScrollY).
 				Width(sourceWidth - 2*8).MinWidth(0).Shrink(0).PassThrough().Children(func() {
-				lineView := func(line terminalLine) {
+				lineView := func(line vt.TextLine) {
 					paragraph := ui.RichText(c).FillWidth().MinWidth(0).
 						FixedLineHeight(prefs.LineHeight).Shrink(0).PassThrough()
 					paragraph.Children(func() {
-						ui.RichText(c, terminalSpans(line, scheme, style, 0, 0)...).PassThrough()
+						ui.RichText(c, vt.Spans(line, scheme, style, 0, 0)...).PassThrough()
 					})
 				}
 				for _, line := range session.transcript {
@@ -1079,14 +758,14 @@ func (a *app) terminalDragContents(c *ui.Context, session *remoteSession, viewpo
 				}
 				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.End).PassThrough().Children(func() {
 					h := session.endpoint
-					prompt := terminalLine{
-						{Text: h.user + "@" + h.name, Foreground: terminalIndexed(2), Bold: true},
-						{Text: ":/srv/app", Foreground: terminalIndexed(4), Bold: true},
+					prompt := vt.TextLine{
+						{Text: h.user + "@" + h.name, Foreground: vt.IndexedColor(2), Bold: true},
+						{Text: ":/srv/app", Foreground: vt.IndexedColor(4), Bold: true},
 						{Text: "# "},
 					}
 					ui.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight).PassThrough().
 						Children(func() {
-							ui.RichText(c, terminalSpans(prompt, scheme, style, 0, 0)...).PassThrough()
+							ui.RichText(c, vt.Spans(prompt, scheme, style, 0, 0)...).PassThrough()
 						})
 					cursorHeight := min(prefs.LineHeight, prefs.FontSize+termtheme.CursorHeightPadding)
 					ui.Box(c).Size(a.cellWidth, cursorHeight).Shrink(0).Radius(termtheme.CursorRadius).

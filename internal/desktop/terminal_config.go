@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
@@ -48,6 +49,7 @@ type terminalSettingsState struct {
 	revision    uint64
 	fontCache   sshFontCache
 	colorCache  map[sshColorsKey]nativeterm.Theme
+	surfaces    *vt.SurfaceCache
 }
 
 func defaultTerminalSettings() terminalSettingsState {
@@ -56,6 +58,7 @@ func defaultTerminalSettings() terminalSettingsState {
 		mode: cfg.Mode, prefs: cfg.Prefs,
 		followLight: cfg.FollowLight, followDark: cfg.FollowDark,
 		imported: map[string]string{},
+		surfaces: vt.NewSurfaceCacheWithLimit(2 * maxTerminalPanes),
 	}
 }
 

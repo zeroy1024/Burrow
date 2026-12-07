@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/terminalpane"
@@ -309,7 +310,7 @@ func showSSHMessage(session *remoteSession, message string) {
 		session.terminal.view.Feed([]byte("\r\n\x1b[0m" + feed + "\r\n"))
 		return
 	}
-	appendSessionLines(session, terminalLine{{Text: clean}})
+	appendSessionLines(session, vt.TextLine{{Text: clean}})
 }
 
 // terminalRunning reports whether the session's terminal still reads its connection.

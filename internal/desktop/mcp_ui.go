@@ -3,7 +3,6 @@ package desktop
 import (
 	"fmt"
 	"maps"
-	"math"
 	"net"
 	"net/url"
 	"regexp"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/shellcmd"
@@ -170,7 +170,7 @@ type mcpUIState struct {
 func (a *app) initMCPUI() {
 	a.mcp = mcpUIState{
 		host: "127.0.0.1", port: "7801", activeTab: mcpTabAudit, auditDrawerWidth: theme.Current().Size.McpDrawerWidth,
-		agentAllScroll:   terminalScrollState{offset: ui.ScrollState{Y: math.MaxFloat32}},
+		agentAllScroll:   vt.NewBottomScrollState(),
 		policyConnFilter: "all", policyKeyFilter: "all", policyStateFilter: "all",
 		auditKeyFilter: "all", auditConnFilter: "all", auditTypeFilter: "all", auditTimeFilter: "today", auditResultFilter: "all",
 		auditFilesOpen: true, auditPage: 1, policyPage: 1, keyPage: 1, retentionDays: "30",
