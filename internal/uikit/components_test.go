@@ -305,6 +305,30 @@ func TestBackdropTranslucentFallbackRespectsReduceTransparency(t *testing.T) {
 	}
 }
 
+func TestBackdropTranslucentConfiguredRespectsReduceTransparencyAndHighContrast(t *testing.T) {
+	var got bool
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		SetBackdropTranslucent(c, true)
+		got = BackdropTranslucent(c)
+	}, 100, 100)
+	tt.SetPreferences(ui.Preferences{})
+	tt.Frame()
+	if !got {
+		t.Fatal("BackdropTranslucent = false when configured active with default preferences")
+	}
+	tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+	tt.Frame()
+	if got {
+		t.Fatal("BackdropTranslucent = true with ReduceTransparency even when configured active, want false")
+	}
+	tt.SetPreferences(ui.Preferences{HighContrast: true})
+	tt.Frame()
+	if got {
+		t.Fatal("BackdropTranslucent = true with HighContrast even when configured active, want false")
+	}
+}
+
 func TestSearchFieldHidesKbdWhenClearVisible(t *testing.T) {
 	previous := theme.Current()
 	t.Cleanup(func() { theme.Set(previous) })

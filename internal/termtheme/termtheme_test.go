@@ -3,6 +3,7 @@ package termtheme
 import (
 	"bytes"
 	"image/color"
+	"io/fs"
 	"strings"
 	"testing"
 )
@@ -112,5 +113,36 @@ func TestModeAndSwitch(t *testing.T) {
 	}
 	if ParseBackgroundSource(BackgroundCard.String()) != BackgroundCard || ParseBackgroundSource("x") != BackgroundScheme {
 		t.Fatal("background encoding")
+	}
+}
+
+func TestBundledSchemesHaveLicenses(t *testing.T) {
+	entries, err := fs.ReadDir(bundled, "schemes")
+	if err != nil {
+		t.Fatalf("read bundled schemes: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("no bundled scheme files found")
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		data, err := bundled.ReadFile("schemes/" + entry.Name())
+		if err != nil {
+			t.Fatalf("read schemes/%s: %v", entry.Name(), err)
+		}
+		scheme, err := Parse(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("parse schemes/%s: %v", entry.Name(), err)
+		}
+		if scheme.Name == "" {
+			t.Errorf("schemes/%s is missing a scheme name", entry.Name())
+		} else if _, ok := Lookup(scheme.Name); !ok {
+			t.Errorf("schemes/%s (%q) is not registered in Lookup", entry.Name(), scheme.Name)
+		}
+		if !strings.Contains(Licenses, entry.Name()) {
+			t.Errorf("LICENSES.md does not list bundled scheme %q", entry.Name())
+		}
 	}
 }

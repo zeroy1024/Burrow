@@ -9,7 +9,7 @@
 // swapping themes never touches component code. The package is framework-agnostic:
 // colors are image/color.NRGBA, sizes are float32 logical px (dp), durations are
 // time.Duration and springs carry stiffness/damping or duration/bounce. See
-// adapter notes in tokens.md for mapping to MyGo (package ui).
+// internal/uikit/theme.go for mapping to MyGo (package ui).
 package theme
 
 import (

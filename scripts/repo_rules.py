@@ -8,13 +8,20 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
+import ssl
 import subprocess
 import sys
 
 
 UPDATER_PUBLIC_FINGERPRINT = "82b5e0feff83ec33ab7edd1166c5e7ea5650b814a2ca810eafa74397c7cc01d3"
 PRIVATE_KEY = "MYGO_UPDATER_PRIVATE_KEY"
+SIGNING_CERT = "assets/signing/burrow-local.pem"
+REQUIRED_RESOURCES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
+STANDALONE_DOCS = {"AGENTS.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/termtheme/LICENSES.md"}
+SKIP_LINK_CHECK_DOCS = {"CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/termtheme/LICENSES.md"}
+MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
 NATIVE_PATHS = (
     "internal/desktop/", "internal/session/", "internal/profile/", "internal/workspace/",
     "internal/transfer/", "internal/persistence/", "internal/uikit/", "internal/terminalpane/",
@@ -200,17 +207,103 @@ def check_added_lines(path, lines):
             raise RuleError(f"{path} may print the updater private key")
 
 
+def doc_counterpart(path):
+    if not path.endswith(".md") or path in STANDALONE_DOCS:
+        return None
+    if path.endswith(".zh.md"):
+        return path[:-6] + ".md"
+    return path[:-3] + ".zh.md"
+
+
+def check_signing_and_resources(commit, config):
+    resources = config.get("resources")
+    if resources is not None:
+        if not isinstance(resources, list) or any(item not in resources for item in REQUIRED_RESOURCES):
+            raise RuleError("mygo.json resources must include LICENSE and THIRD_PARTY_NOTICES.md")
+    signing_id = (config.get("macos") or {}).get("signingIdentity")
+    cert_bytes = blob(commit, SIGNING_CERT)
+    if signing_id is None and cert_bytes is None:
+        return
+    if cert_bytes is None:
+        raise RuleError(f"{SIGNING_CERT} is missing for pinned macOS signingIdentity")
+    cert_text = cert_bytes.decode("utf-8", errors="replace")
+    if "PRIVATE KEY" in cert_text:
+        raise RuleError(f"{SIGNING_CERT} must contain only the public certificate, never a private key")
+    try:
+        der = ssl.PEM_cert_to_DER_cert(cert_text)
+    except ValueError:
+        raise RuleError(f"{SIGNING_CERT} is not a valid PEM certificate") from None
+    expected = hashlib.sha1(der).hexdigest().upper()
+    if not isinstance(signing_id, str) or signing_id.upper() != expected:
+        raise RuleError(f"mygo.json macos.signingIdentity must match {SIGNING_CERT}")
+
+
+def check_markdown_tree(commit):
+    tracked = {
+        os.fsdecode(path)
+        for path in git("ls-tree", "-r", "--name-only", "-z", commit).split(b"\0")
+        if path
+    }
+    directories = set()
+    for path in tracked:
+        parent = posixpath.dirname(path)
+        while parent:
+            directories.add(parent)
+            parent = posixpath.dirname(parent)
+
+    for path in sorted(p for p in tracked if p.endswith(".md")):
+        pair = doc_counterpart(path)
+        if pair is not None and pair not in tracked:
+            raise RuleError(f"{path} is missing its bilingual counterpart {pair}")
+        if path in SKIP_LINK_CHECK_DOCS:
+            continue
+        raw = blob(commit, path)
+        if raw is None:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        is_zh = path.endswith(".zh.md")
+        base_dir = posixpath.dirname(path)
+        for line_no, line in enumerate(text.splitlines(), 1):
+            line_targets = []
+            for match in MARKDOWN_LINK.finditer(line):
+                target = match.group(1).strip()
+                if target.startswith(("http://", "https://", "mailto:", "#")):
+                    continue
+                target_path = target.split("#", 1)[0]
+                if not target_path:
+                    continue
+                resolved = posixpath.normpath(posixpath.join(base_dir, target_path))
+                if resolved.startswith("..") or (resolved not in tracked and resolved not in directories):
+                    raise RuleError(f"{path}:{line_no} has broken relative link {target}")
+                line_targets.append((target, resolved))
+            if line_no <= 6 and ("[English](" in line or "[简体中文](" in line):
+                continue
+            resolved_set = {resolved for _, resolved in line_targets}
+            for target, resolved in line_targets:
+                target_pair = doc_counterpart(resolved)
+                if target_pair is None or target_pair in resolved_set:
+                    continue
+                if is_zh and not resolved.endswith(".zh.md"):
+                    raise RuleError(f"{path}:{line_no} links to English doc {target} instead of its .zh.md counterpart")
+                if not is_zh and resolved.endswith(".zh.md"):
+                    raise RuleError(f"{path}:{line_no} links to Chinese doc {target} instead of its English counterpart")
+
+
 def check_range(base, head):
-    current_version = mygo_config(head)["version"]
+    head_config = mygo_config(head)
+    current_version = head_config["version"]
     for commit in git("rev-list", "--reverse", f"{base}..{head}").decode().splitlines():
         parents = git("show", "-s", "--format=%P", commit).decode().split()
         if not parents:
             continue
         parent = parents[0]
         paths = changed_paths(parent, commit)
+        path_set = set(paths)
         try:
-            if "mygo.json" in paths:
+            if "mygo.json" in paths or SIGNING_CERT in paths:
                 config = mygo_config(commit)
+                check_signing_and_resources(commit, config)
+            if "mygo.json" in paths:
                 version = config["version"]
                 previous = blob(parent, "mygo.json")
                 old = json.loads(previous) if previous is not None else {}
@@ -234,6 +327,10 @@ def check_range(base, head):
             if "CHANGELOG.md" in paths:
                 unreleased_section(changelog_at(commit))
             for path in paths:
+                pair = doc_counterpart(path)
+                if pair is not None and pair not in path_set:
+                    raise RuleError(f"{path} and its bilingual counterpart {pair} must be updated in the same commit")
+            for path in paths:
                 if doc_only(path):
                     continue
                 patch = git("diff", "--no-ext-diff", "--no-textconv", "--unified=0", parent, commit, "--", path)
@@ -242,13 +339,18 @@ def check_range(base, head):
                 check_added_lines(path, added)
         except RuleError as error:
             raise RuleError(f"{commit[:12]}: {error}") from None
+    check_signing_and_resources(head, head_config)
+    check_markdown_tree(head)
     release_section(changelog_at(head), current_version)
 
 
 def check_release(commit, tag):
-    version = mygo_config(commit)["version"]
+    config = mygo_config(commit)
+    version = config["version"]
     if tag != "v" + version:
         raise RuleError("the release tag must match the version in mygo.json")
+    check_signing_and_resources(commit, config)
+    check_markdown_tree(commit)
     release_section(changelog_at(commit), version)
     for path in git("ls-tree", "-r", "--name-only", "-z", commit).split(b"\0"):
         if path and build_automation(name := os.fsdecode(path)):

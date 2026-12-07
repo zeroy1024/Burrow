@@ -10,6 +10,5 @@ condition = "AND"
 regexTarget = "secret"
 regexes = ['''^plain/encrypted$''']
 paths = [
-    '''^dev/ssh-integration/README\.md$''',
     '''^docs/platform-support\.md$''',
 ]

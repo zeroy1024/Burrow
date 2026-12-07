@@ -4,11 +4,11 @@
 
 ## Run the app
 
-macOS requires version 13 or later. See [platform support](platform-support.md) for Windows build entry points and native acceptance scope. See [development and builds](development.md) for running from source and creating app packages.
+macOS requires version 13 or later. See [platform support](platform-support.md) for Windows build entry points and native acceptance scope, and [mise.toml](../mise.toml) for source run and packaging tasks.
 
 The first launch has no preset hosts or file sites. The app provides SSH, File Transfer, Gateways, MCP, and Settings pages. Switching pages preserves established connections and background transfers.
 
-Choose English, Simplified Chinese, or System in **Settings → General → Language**. Changes apply immediately without resetting connections, transfers, or form state. Raw system and remote diagnostics, user input, and historical free text retain their original content. See [interface languages](i18n.md).
+Choose English, Simplified Chinese, or System in **Settings → General → Language**. Changes apply immediately without resetting connections, transfers, or form state. Raw system and remote diagnostics, user input, and historical free text retain their original content.
 
 ## Create your first SSH session
 

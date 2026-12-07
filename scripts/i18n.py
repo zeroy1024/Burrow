@@ -12,6 +12,23 @@ GO_FUNCTION = re.compile(r"^func\s+(?:\([^\n]*?\)\s+)?(\w+)\s*\(", re.MULTILINE)
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 CJK_PUNCT = re.compile(r"[，。；：！？、“”‘’（）【】]")
 PRINTF = re.compile(r"%(?:\[\d+\])?[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:\[\d+\])?[a-zA-Z%]")
+CATALOG_METHOD = re.compile(
+    r'func \(msgs Messages\) (\w+)\([^)]*\) string \{\s*return Catalog\.Format\(msgs\.locale, "([^"]+)"'
+)
+
+# Pre-existing catalog keys retained for compatibility; new keys must be referenced in Go code.
+LEGACY_UNUSED_KEYS = {
+    "agentSessionLabel",
+    "agentSessionsAllActivityDetail",
+    "gatewaysCount",
+    "hostsCount",
+    "messageBlock2",
+    "messageHosts2",
+    "messageIsNotSupported",
+    "messageTheTemporaryFilenameIsAlreadyInUse",
+    "messageTheTemporaryFilenameIsTheSameAsTheDestination",
+    "sitesCount",
+}
 
 # These literals are bilingual search terms or existing user-editable sample
 # catalog data. They are never translated at a general text-rendering boundary.
@@ -57,11 +74,15 @@ def main():
         if actual != expected:
             errors.append(f"en.json: printf arguments differ in {key}: {expected} != {actual}")
 
+    go_sources = []
     for path in sorted((ROOT / "internal").rglob("*.go")):
-        if path.name.endswith("_test.go") or path.parent == CATALOGS:
+        if path.parent == CATALOGS:
+            continue
+        text = path.read_text(encoding="utf-8")
+        go_sources.append(text)
+        if path.name.endswith("_test.go"):
             continue
         relative = path.relative_to(ROOT).as_posix()
-        text = path.read_text(encoding="utf-8")
         functions = list(GO_FUNCTION.finditer(text))
         for token in GO_TOKENS.finditer(text):
             literal = token.group()
@@ -76,6 +97,15 @@ def main():
                 continue
             line = text.count("\n", 0, token.start()) + 1
             errors.append(f"{relative}:{line}: untranslated source literal")
+
+    catalog_go = CATALOGS / "catalog_gen.go"
+    if catalog_go.is_file():
+        all_go = "\n".join(go_sources)
+        key_to_fn = {key: fn for fn, key in CATALOG_METHOD.findall(catalog_go.read_text(encoding="utf-8"))}
+        for key in sorted(keys):
+            fn = key_to_fn.get(key)
+            if fn and key not in LEGACY_UNUSED_KEYS and fn not in all_go:
+                errors.append(f"zh-Hans.json: unused locale key {key} ({fn})")
 
     if errors:
         raise SystemExit("\n".join(errors))

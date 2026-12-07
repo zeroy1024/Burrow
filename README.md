@@ -19,8 +19,8 @@
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#get-started">Get started</a> ·
-  <a href="docs/README.md">Documentation</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
+  <a href="#documentation">Documentation</a> ·
+  <a href="SECURITY.md">Security</a>
 </p>
 
 <picture>
@@ -47,7 +47,7 @@ Built in Go with [MyGo](https://github.com/egoist/mygo), with a terminal powered
 
 ## Screenshots
 
-These screenshots use the app's native UI with fictional hosts, files, metrics, and tasks. They demonstrate the interface only. The SSH image follows the GitHub page theme. Current images show the Chinese UI; they do not establish English layout acceptance. See the [screenshot notes](docs/screenshots/readme/README.md) for sources and reproduction steps.
+These screenshots use the app's native UI with fictional hosts, files, metrics, and tasks. They demonstrate the interface only. The SSH image follows the GitHub page theme. Current images show the Chinese UI; they do not establish English layout acceptance.
 
 ### File management and transfers
 
@@ -71,7 +71,7 @@ Burrow is a **0.x developer preview**. Packages and release notes are available 
 | Windows x64 / ARM64 | Cross-compilation and installer builds are integrated; native startup, installation, upgrades, and uninstallation await acceptance |
 | macOS Intel / Linux | Build targets are retained; runtime and desktop integration are not fully verified |
 
-See [platform support](docs/platform-support.md) for the validation scope. Current macOS releases use self-signing and are not notarized by Apple; see [signing and unlock](docs/macos-signing.md).
+See [platform support](docs/platform-support.md) for the validation scope. Current macOS releases use self-signing and are not notarized by Apple.
 
 ### Run from source
 
@@ -86,7 +86,7 @@ The first run may download native terminal libraries. Development builds use a s
 
 ### Development and packaging
 
-See [development and builds](docs/development.md) for local checks, cross-compilation, release signing, and `mise run build`. A version tag starts packaging and prepares a [draft GitHub Release](docs/development.md#github-ci) for a maintainer to publish.
+Run `mise run build` to package for the current platform, `mise run i18n` after locale updates, and `mise run gate -- --base origin/main` before pushing (tasks are defined in [mise.toml](mise.toml) and [.github/workflows/check.yml](.github/workflows/check.yml)). A version tag triggers [.github/workflows/package.yml](.github/workflows/package.yml) to prepare a draft GitHub Release for a maintainer to publish.
 
 ## Data and connections
 
@@ -95,20 +95,23 @@ See [development and builds](docs/development.md) for local checks, cross-compil
 - Workspace and transfer restoration stays offline. It does not log in or resume transfers automatically. Forced termination or power loss may lose the latest progress.
 - MCP can execute remote commands and read or write files within its grants. Give keys only to trusted clients. Commands and output may contain sensitive data; redact diagnostic material before sharing it.
 
-See [data and credentials](docs/storage.md), the [MCP design and contract](docs/mcp-server-plan.md), and [known limitations](docs/limitations.md). Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
+See [data and credentials](docs/storage.md) and [known limitations](docs/limitations.md). Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
-## Documentation and contributing
+## Documentation
 
-| Using the app | Development |
+| Topic | Document |
 |---|---|
-| [First steps](docs/getting-started.md) | [Contributing](CONTRIBUTING.md) |
-| [Sessions and settings](docs/session-settings.md) | [Development and builds](docs/development.md) |
-| [File management and transfers](docs/file-transfer.md) | [Architecture and lifecycle](docs/architecture.md) |
-| [Terminal and color schemes](docs/terminal-themes.md) | [Themes and design tokens](docs/theme-integration.md) |
-| [Server monitoring](docs/monitoring.md) | [Protocol and native integration](dev/ssh-integration/README.md) |
-| [Interface languages](docs/i18n.md) | [Language resource maintenance](docs/i18n.md#resources-and-generation) |
+| First steps | [docs/getting-started.md](docs/getting-started.md) |
+| Platform support | [docs/platform-support.md](docs/platform-support.md) |
+| Sessions, gateways, and settings | [docs/session-settings.md](docs/session-settings.md) |
+| WireGuard gateways | [docs/wireguard.md](docs/wireguard.md) |
+| File management and transfers | [docs/file-transfer.md](docs/file-transfer.md) |
+| Terminal and color schemes | [docs/terminal-themes.md](docs/terminal-themes.md) |
+| Server monitoring | [docs/monitoring.md](docs/monitoring.md) |
+| Data and credentials | [docs/storage.md](docs/storage.md) |
+| Known limitations | [docs/limitations.md](docs/limitations.md) |
 
-See the [documentation index](docs/README.md) for more. Use [Issues](https://github.com/zeroy1024/Burrow/issues) to report problems or discuss suggestions, and read the contribution guide before opening a PR.
+Use [Issues](https://github.com/zeroy1024/Burrow/issues) to report problems or discuss suggestions.
 
 ## License
 

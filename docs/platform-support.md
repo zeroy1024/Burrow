@@ -14,7 +14,7 @@ SSH, transfer queues, sessions, and persistence share implementations. Platform 
 | Linux amd64 | Target compilation checked; build entry point reuses MyGo | Distribution dependencies, X11/Wayland, system credentials, and desktop interactions unverified |
 | Linux arm64 | Selectable build target | Not validated in this run |
 
-See [development and builds](development.md) for commands and output paths. Native Windows builds have MyGo prepare NSIS; cross-building installers requires `makensis` on the host. GitHub tag workflows use hosted `ubuntu-24.04` and Apple Silicon `macos-15`, importing the macOS signing identity from repository Secrets into a temporary Keychain. Workflow configuration is not evidence of successful tag execution, artifact upload, or native runtime acceptance; record remote results separately.
+See [mise.toml](../mise.toml) and [scripts/build.py](../scripts/build.py) for build commands and output paths. Native Windows builds have MyGo prepare NSIS; cross-building installers requires `makensis` on the host. GitHub tag workflows use hosted `ubuntu-24.04` and Apple Silicon `macos-15`, importing the macOS signing identity from repository Secrets into a temporary Keychain. Workflow configuration is not evidence of successful tag execution, artifact upload, or native runtime acceptance; record remote results separately.
 
 ## Integrated platform differences
 
@@ -29,7 +29,7 @@ Windows named pipes use pinned `go-winio v0.6.4`; its license appears in About. 
 
 ## Interface language validation
 
-The current i18n change passed existing tests, race, English-environment tests, vet, local builds, and Windows amd64/arm64 cross-builds and vet. Catalog checks cover English/Chinese keys, arguments, and missed source text. This does not establish acceptance of native language switching, English layouts, system dialogs, or accessibility. See [interface languages](i18n.md) for maintenance and checks.
+The current i18n change passed existing tests, race, English-environment tests, vet, local builds, and Windows amd64/arm64 cross-builds and vet. Catalog checks cover English/Chinese keys, arguments, and missed source text. This does not establish acceptance of native language switching, English layouts, system dialogs, or accessibility.
 
 ## WireGuard validation
 

@@ -19,8 +19,8 @@
   <a href="#主要功能">主要功能</a> ·
   <a href="#界面预览">界面预览</a> ·
   <a href="#获取与运行">获取与运行</a> ·
-  <a href="docs/README.zh.md">使用文档</a> ·
-  <a href="CONTRIBUTING.zh.md">参与贡献</a>
+  <a href="#使用文档">使用文档</a> ·
+  <a href="SECURITY.zh.md">安全政策</a>
 </p>
 
 <picture>
@@ -47,7 +47,7 @@
 
 ## 界面预览
 
-截图来自当前应用的原生 UI，使用虚构主机、文件、指标和任务数据，仅用于界面展示。现有展示图使用中文界面，不代表英文布局已验收。明暗 SSH 主图随 GitHub 页面主题切换；截图来源与复现方式见[展示图说明](docs/screenshots/readme/README.zh.md)。
+截图来自当前应用的原生 UI，使用虚构主机、文件、指标和任务数据，仅用于界面展示。现有展示图使用中文界面，不代表英文布局已验收。明暗 SSH 主图随 GitHub 页面主题切换。
 
 ### 文件管理与传输
 
@@ -71,7 +71,7 @@ Burrow 当前处于 **0.x 开发预览阶段**。安装包与版本说明见 [Gi
 | Windows x64 / ARM64 | 已接入跨平台编译与安装包构建；原生启动、安装、升级和卸载仍待验收 |
 | macOS Intel / Linux | 保留构建目标，运行与桌面集成尚未完整验证 |
 
-完整验证范围见[平台支持](docs/platform-support.zh.md)。当前 macOS 发布签名为自签名，不提供 Apple 公证；说明见[签名与解锁](docs/macos-signing.zh.md)。
+完整验证范围见[平台支持](docs/platform-support.zh.md)。当前 macOS 发布签名为自签名，不提供 Apple 公证。
 
 ### 从源码运行
 
@@ -86,7 +86,7 @@ mise exec -- go run .
 
 ### 开发与打包
 
-本地检查、跨平台编译、发布签名和 `mise run build` 见[开发与构建](docs/development.zh.md)。推送版本标签会触发打包并准备 [GitHub Release 草稿](docs/development.zh.md#github-ci)，由维护者发布。
+使用 `mise run build` 打包当前平台产物，修改语言资源后运行 `mise run i18n`，推送前运行 `mise run gate -- --base origin/main`（任务定义见 [mise.toml](mise.toml) 与 [.github/workflows/check.yml](.github/workflows/check.yml)）。推送版本标签会触发 [.github/workflows/package.yml](.github/workflows/package.yml) 准备 GitHub Release 草稿，由维护者审核发布。
 
 ## 数据与连接
 
@@ -95,20 +95,23 @@ mise exec -- go run .
 - 恢复工作区和传输任务时保持离线，不会自动登录服务器或继续传输。强制结束或断电仍不保证恢复最后进度。
 - MCP 可在授权范围内执行远程命令和读写文件，仅向可信客户端提供密钥。命令与输出可能含敏感内容，分享诊断材料前需脱敏。
 
-详细边界见[数据与凭据](docs/storage.zh.md)、[MCP 说明](docs/mcp-server-plan.zh.md)及[已知限制](docs/limitations.zh.md)。漏洞请按 [SECURITY.md](SECURITY.zh.md) 私密报告。
+详细边界见[数据与凭据](docs/storage.zh.md)及[已知限制](docs/limitations.zh.md)。漏洞请按 [SECURITY.zh.md](SECURITY.zh.md) 私密报告。
 
-## 文档与贡献
+## 使用文档
 
-| 使用应用 | 参与开发 |
+| 主题 | 文档 |
 |---|---|
-| [首次使用](docs/getting-started.zh.md) | [贡献指南](CONTRIBUTING.zh.md) |
-| [会话与设置](docs/session-settings.zh.md) | [开发与构建](docs/development.zh.md) |
-| [文件管理与传输](docs/file-transfer.zh.md) | [架构与生命周期](docs/architecture.zh.md) |
-| [终端与配色](docs/terminal-themes.zh.md) | [主题与设计令牌](docs/theme-integration.zh.md) |
-| [服务器监控](docs/monitoring.zh.md) | [协议与原生联调](dev/ssh-integration/README.zh.md) |
-| [界面语言](docs/i18n.zh.md) | [语言资源维护](docs/i18n.zh.md#资源与生成) |
+| 首次使用 | [docs/getting-started.zh.md](docs/getting-started.zh.md) |
+| 平台支持 | [docs/platform-support.zh.md](docs/platform-support.zh.md) |
+| 会话、网关与设置 | [docs/session-settings.zh.md](docs/session-settings.zh.md) |
+| WireGuard 网关 | [docs/wireguard.zh.md](docs/wireguard.zh.md) |
+| 文件管理与传输 | [docs/file-transfer.zh.md](docs/file-transfer.zh.md) |
+| 终端与配色 | [docs/terminal-themes.zh.md](docs/terminal-themes.zh.md) |
+| 服务器监控 | [docs/monitoring.zh.md](docs/monitoring.zh.md) |
+| 数据与凭据 | [docs/storage.zh.md](docs/storage.zh.md) |
+| 已知限制 | [docs/limitations.zh.md](docs/limitations.zh.md) |
 
-更多内容见[文档索引](docs/README.zh.md)。欢迎通过 [Issue](https://github.com/zeroy1024/Burrow/issues) 报告问题或提出建议，提交 PR 前请阅读贡献指南。
+欢迎通过 [Issue](https://github.com/zeroy1024/Burrow/issues) 报告问题或提出建议。
 
 ## 许可
 

@@ -162,6 +162,7 @@ def standard_checks(base, head, paths):
         raise RuntimeError("git diff --check failed for the selected commits")
     run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")
     run(sys.executable, "-B", "scripts/licenses.py", "--check")
+    run(sys.executable, "-B", "internal/theme/gen.py", "--check")
     run(sys.executable, "-B", "scripts/i18n.py")
     run("go", "tool", "mygo", "i18n", "check")
     run("go", "tool", "mygo", "generate")

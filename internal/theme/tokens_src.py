@@ -1,4 +1,4 @@
-# Single source of truth. Generates tokens.json, theme.go, tokens.md tables, preview css.
+# Single source of truth. Generates tokens.json and theme.go.
 # Leaf = T(type, value, desc, derived). Values: literal or "{ref.path}".
 from radix_scales import RADIX
 

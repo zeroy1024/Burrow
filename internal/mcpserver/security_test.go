@@ -586,3 +586,144 @@ func TestCommandPolicyCacheUpdatesAcrossVersions(t *testing.T) {
 		t.Fatalf("policy cache v2 missing: ok=%v entry=%+v", ok, entry)
 	}
 }
+
+type nonCanonicalProbeClient struct {
+	inner *mockFileClient
+}
+
+func (c *nonCanonicalProbeClient) InitialPath(ctx context.Context) (string, error) {
+	return c.inner.InitialPath(ctx)
+}
+func (c *nonCanonicalProbeClient) ReadDir(ctx context.Context, p string) ([]fileclient.Entry, error) {
+	return c.inner.ReadDir(ctx, p)
+}
+func (c *nonCanonicalProbeClient) Stat(ctx context.Context, p string) (fileclient.Entry, error) {
+	return c.inner.Stat(ctx, p)
+}
+func (c *nonCanonicalProbeClient) OpenRead(ctx context.Context, p string, o int64) (io.ReadCloser, error) {
+	return c.inner.OpenRead(ctx, p, o)
+}
+func (c *nonCanonicalProbeClient) OpenWrite(ctx context.Context, p string, o int64, tr bool) (io.WriteCloser, error) {
+	return c.inner.OpenWrite(ctx, p, o, tr)
+}
+func (c *nonCanonicalProbeClient) Mkdir(ctx context.Context, p string) error {
+	return c.inner.Mkdir(ctx, p)
+}
+func (c *nonCanonicalProbeClient) Rename(ctx context.Context, a, b string, opts ...fileclient.RenameOptions) error {
+	return c.inner.Rename(ctx, a, b, opts...)
+}
+func (c *nonCanonicalProbeClient) Remove(ctx context.Context, p string, r bool) error {
+	return c.inner.Remove(ctx, p, r)
+}
+func (c *nonCanonicalProbeClient) Done() <-chan struct{} { return c.inner.Done() }
+func (c *nonCanonicalProbeClient) Close() error          { return c.inner.Close() }
+
+func TestPolicyRunsBeforeRemoteFileProbe(t *testing.T) {
+	ctx := t.Context()
+	var ftpStatCalls, readDirCalls, openReadCalls atomic.Int32
+	sftpBase := &mockFileClient{
+		statFn: func(context.Context, string) (fileclient.Entry, error) {
+			return fileclient.Entry{Name: "secret.txt", Size: 10}, nil
+		},
+		readDirFn: func(context.Context, string) ([]fileclient.Entry, error) {
+			readDirCalls.Add(1)
+			return nil, nil
+		},
+		openReadFn: func(context.Context, string, int64) (io.ReadCloser, error) {
+			openReadCalls.Add(1)
+			return io.NopCloser(strings.NewReader("secret")), nil
+		},
+	}
+	ftpClient := &nonCanonicalProbeClient{
+		inner: &mockFileClient{
+			statFn: func(context.Context, string) (fileclient.Entry, error) {
+				ftpStatCalls.Add(1)
+				return fileclient.Entry{Name: "a.txt", Size: 10}, nil
+			},
+			readDirFn: func(context.Context, string) ([]fileclient.Entry, error) {
+				readDirCalls.Add(1)
+				return nil, nil
+			},
+			openReadFn: func(context.Context, string, int64) (io.ReadCloser, error) {
+				openReadCalls.Add(1)
+				return io.NopCloser(strings.NewReader("secret")), nil
+			},
+		},
+	}
+	backend := &testMCPBackend{
+		connections: []Connection{
+			{ID: "c-sftp", Name: "sftp", Protocol: "sftp", Host: "example.com", Port: 22, User: "u", Identity: "id-sftp"},
+			{ID: "c-ftp", Name: "ftp", Protocol: "ftp", Host: "example.com", Port: 21, User: "u", Identity: "id-ftp"},
+		},
+		openFilesFn: func(_ context.Context, c Connection) (fileclient.Client, error) {
+			if c.ID == "c-ftp" {
+				return ftpClient, nil
+			}
+			return sftpBase, nil
+		},
+	}
+	s, _, _ := newTestService(t, backend)
+	s.config = Config{Enabled: true, Host: "127.0.0.1", Port: 7801, RetentionDays: 30}
+	s.accepting.Store(true)
+
+	key, _, err := s.CreateKey(ctx, store.MCPKey{
+		Name: "k1",
+		Grants: []store.MCPGrant{
+			{ConnectionID: "c-sftp", EndpointDigest: "id-sftp", Read: true},
+			{ConnectionID: "c-ftp", EndpointDigest: "id-ftp", Read: true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "deny-protected", Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+		FileRules: []store.MCPFileRule{{Side: "remote", Kind: "dir", Path: "/protected", IncludeSubdirs: true, DeniedActions: map[string]bool{"browse": true, "read": true}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Policy checks must reject before ReadDir/OpenRead, before returning entry metadata,
+	// and before any Stat call on non-canonical clients (FTP).
+	for _, tc := range []struct {
+		conn, tool, path, wantCode string
+	}{
+		{"c-sftp", "files_stat", "/protected/secret.txt", "intercepted"},
+		{"c-sftp", "files_list", "/protected", "intercepted"},
+		{"c-sftp", "files_read", "/protected/secret.txt", "intercepted"},
+		{"c-ftp", "files_stat", "/public/a.txt", "path_unverifiable"},
+		{"c-ftp", "files_list", "/public", "path_unverifiable"},
+		{"c-ftp", "files_read", "/public/a.txt", "path_unverifiable"},
+	} {
+		raw, _ := json.Marshal(map[string]any{"connection_id": tc.conn, "path": tc.path})
+		out, err := s.Call(ctx, key.ID, tc.tool, raw)
+		if errorCode(err) != tc.wantCode {
+			t.Fatalf("%s(%s, %s) code = %q (%v), want %q", tc.tool, tc.conn, tc.path, errorCode(err), err, tc.wantCode)
+		}
+		if _, leaked := out["entry"]; leaked {
+			t.Fatalf("%s(%s, %s) leaked entry metadata after policy rejection", tc.tool, tc.conn, tc.path)
+		}
+	}
+	if ftpStatCalls.Load() != 0 || readDirCalls.Load() != 0 || openReadCalls.Load() != 0 {
+		t.Fatalf("remote probe ran before policy/canonical verification: ftpStat=%d readdir=%d openread=%d",
+			ftpStatCalls.Load(), readDirCalls.Load(), openReadCalls.Load())
+	}
+}
+
+func TestErrorCodeMapsStandardErrors(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{fs.ErrExist, "conflict"},
+		{fs.ErrNotExist, "not_found"},
+		{context.Canceled, "cancelled"},
+		{context.DeadlineExceeded, "timed_out"},
+		{errors.New("other"), "operation_failed"},
+	}
+	for _, tc := range cases {
+		if got := errorCode(tc.err); got != tc.want {
+			t.Errorf("errorCode(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}

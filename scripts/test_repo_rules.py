@@ -166,6 +166,52 @@ class RepositoryHistoryTests(unittest.TestCase):
             with self.assertRaisesRegex(repo_rules.RuleError, "remain unchanged"):
                 repo_rules.check_range(self.base, head)
 
+    def test_markdown_pairing_same_commit_sync_and_links(self):
+        Path("docs").mkdir()
+        Path("docs/guide.md").write_text("# Guide\n\nSee [Index](guide.md).\n", encoding="utf-8")
+        head = self.commit()
+        with self.assertRaisesRegex(repo_rules.RuleError, "same commit"):
+            repo_rules.check_range(self.base, head)
+        with self.assertRaisesRegex(repo_rules.RuleError, "bilingual counterpart"):
+            repo_rules.check_markdown_tree(head)
+
+        Path("docs/guide.zh.md").write_text("# 指南\n\n见 [缺失](missing.zh.md)。\n", encoding="utf-8")
+        bad_link = self.commit()
+        with self.assertRaisesRegex(repo_rules.RuleError, "broken relative link"):
+            repo_rules.check_markdown_tree(bad_link)
+
+        Path("docs/guide.zh.md").write_text("# 指南\n\n见 [英文](guide.md)。\n", encoding="utf-8")
+        wrong_lang = self.commit()
+        with self.assertRaisesRegex(repo_rules.RuleError, "English doc"):
+            repo_rules.check_markdown_tree(wrong_lang)
+
+        Path("docs/guide.md").write_text("# Guide\n\n[English](guide.md) | [简体中文](guide.zh.md)\n\nSee [Guide](guide.md).\n", encoding="utf-8")
+        Path("docs/guide.zh.md").write_text("# 指南\n\n[English](guide.md) | [简体中文](guide.zh.md)\n\n见[指南](guide.zh.md)。\n", encoding="utf-8")
+        ok = self.commit()
+        repo_rules.check_markdown_tree(ok)
+
+    def test_signing_cert_and_resources_are_checked(self):
+        Path("assets/signing").mkdir(parents=True)
+        Path(repo_rules.SIGNING_CERT).write_text("-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n", encoding="utf-8")
+        Path("mygo.json").write_text(json.dumps({
+            "version": "1.0.0",
+            "resources": ["LICENSE", "THIRD_PARTY_NOTICES.md"],
+            "macos": {"signingIdentity": "0" * 40},
+            "updates": {"publicKey": self.public},
+        }), encoding="utf-8")
+        bad = self.commit()
+        with self.assertRaisesRegex(repo_rules.RuleError, "never a private key"):
+            repo_rules.check_signing_and_resources(bad, repo_rules.mygo_config(bad))
+
+        Path("mygo.json").write_text(json.dumps({
+            "version": "1.0.0",
+            "resources": ["LICENSE"],
+            "updates": {"publicKey": self.public},
+        }), encoding="utf-8")
+        missing_res = self.commit()
+        with self.assertRaisesRegex(repo_rules.RuleError, "THIRD_PARTY_NOTICES.md"):
+            repo_rules.check_signing_and_resources(missing_res, repo_rules.mygo_config(missing_res))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@
 | Linux amd64 | 已有目标编译检查；构建入口复用 MyGo | 未验证发行版依赖、X11/Wayland、系统凭据及桌面交互 |
 | Linux arm64 | 构建入口可选择 | 本次未验证 |
 
-构建方式与产物位置见[开发与构建](development.zh.md)。本机构建由 MyGo 准备 NSIS，交叉构建安装程序需主机提供 `makensis`。GitHub 标签工作流使用托管 `ubuntu-24.04` 和 Apple Silicon `macos-15`，macOS 签名身份通过仓库 Secret 导入临时钥匙串。工作流配置存在不表示标签触发、附件上传或原生运行已经通过，远端结果需分别记录。
+构建方式与产物位置见 [mise.toml](../mise.toml) 与 [scripts/build.py](../scripts/build.py)。本机构建由 MyGo 准备 NSIS，交叉构建安装程序需主机提供 `makensis`。GitHub 标签工作流使用托管 `ubuntu-24.04` 和 Apple Silicon `macos-15`，macOS 签名身份通过仓库 Secret 导入临时钥匙串。工作流配置存在不表示标签触发、附件上传或原生运行已经通过，远端结果需分别记录。
 
 ## 已接入的平台差异
 
@@ -29,7 +29,7 @@ Windows 命名管道使用固定 `go-winio v0.6.4`，其许可证随应用「关
 
 ## 界面语言验证
 
-当前 i18n 改动已通过现有测试、race、英文环境测试、vet、本机构建及 Windows amd64/arm64 交叉编译与 vet，语言资源检查覆盖中英文键、参数和源代码遗漏文案。这些结果不代表原生语言切换、英文布局、系统弹窗或读屏已验收。维护与检查方式见[界面语言](i18n.zh.md)。
+当前 i18n 改动已通过现有测试、race、英文环境测试、vet、本机构建及 Windows amd64/arm64 交叉编译与 vet，语言资源检查覆盖中英文键、参数和源代码遗漏文案。这些结果不代表原生语言切换、英文布局、系统弹窗或读屏已验收。
 
 ## WireGuard 验证
 

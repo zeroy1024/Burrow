@@ -42,13 +42,16 @@ func SetBackdropTranslucent(c *ui.Context, active bool) {
 // BackdropTranslucent reports whether content-area cards and sidebars in this
 // window should use translucent materials instead of opaque fills.
 func BackdropTranslucent(c *ui.Context) bool {
+	if c.Preferences().HighContrast || c.Preferences().ReduceTransparency {
+		return false
+	}
 	state := ui.Local(c.Root(), backdropTranslucentKey{}, func() backdropTranslucentState {
 		return backdropTranslucentState{}
 	})
 	if state.configured {
 		return state.active
 	}
-	return (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && c.Vibrancy() && !c.Preferences().HighContrast && !c.Preferences().ReduceTransparency
+	return (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && c.Vibrancy()
 }
 
 func Shadow(e ui.Element, layers theme.Shadow) ui.Element {

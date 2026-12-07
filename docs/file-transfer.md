@@ -59,4 +59,4 @@ Manifests, confirmed offsets, and digests are saved in SQLite during operation. 
 
 With startup restoration disabled, new tabs do not inherit old tasks. Old checkpoints without tab identities remain available but are not assigned by guessing a hostname or address. Use **Recover tasks**. Forced termination or power loss does not guarantee that the latest progress was saved.
 
-See [data and credentials](storage.md) for files and format versions, and [architecture and lifecycle](architecture.md) for connection and commit policies.
+See [data and credentials](storage.md) for files and format versions.

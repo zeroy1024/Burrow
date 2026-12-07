@@ -72,7 +72,7 @@ Settings apply immediately and save after a short debounce. Save failures are re
 | Keys & Credentials | Startup unlock, password changes, managed keys, and saved credentials |
 | About | Version and open source licenses |
 
-**General → Language** offers English, Simplified Chinese, and System. It applies immediately and saves in existing preferences. Menus, business messages, and accessibility labels use the current language. System and remote diagnostics, user-assigned names, and historical free text retain their original content. Some native system dialog text may follow the app language only after restarting. See [interface languages](i18n.md) for resources and validation boundaries.
+**General → Language** offers English, Simplified Chinese, and System. It applies immediately and saves in existing preferences. Menus, business messages, and accessibility labels use the current language. System and remote diagnostics, user-assigned names, and historical free text retain their original content. Some native system dialog text may follow the app language only after restarting.
 
 New configurations enable startup restoration and active-connection confirmation, and keep the window when the last tab closes. Transfer concurrency defaults to 3, conflicts to Ask, and the local directory to the user's home. Existing configurations retain saved values.
 

@@ -361,3 +361,38 @@ func TestBackupSnapshotAndSQLiteURI(t *testing.T) {
 	_ = slices.Contains([]string{""}, "")
 	_ = strings.Contains("", "")
 }
+
+func TestOpenConfiguresSQLitePragmas(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := t.Context()
+
+	var foreignKeys, synchronous, busyTimeout int
+	var journalMode string
+	if err := s.db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journalMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if foreignKeys != 1 {
+		t.Errorf("PRAGMA foreign_keys = %d, want 1", foreignKeys)
+	}
+	if !strings.EqualFold(journalMode, "wal") {
+		t.Errorf("PRAGMA journal_mode = %q, want wal", journalMode)
+	}
+	if synchronous != 2 {
+		t.Errorf("PRAGMA synchronous = %d, want 2 (FULL)", synchronous)
+	}
+	if busyTimeout != 5000 {
+		t.Errorf("PRAGMA busy_timeout = %d, want 5000", busyTimeout)
+	}
+	if got := s.db.Stats().MaxOpenConnections; got != 1 {
+		t.Errorf("MaxOpenConnections = %d, want 1", got)
+	}
+}

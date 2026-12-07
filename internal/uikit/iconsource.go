@@ -75,6 +75,7 @@ const (
 	IconBot          IconName = "bot"
 )
 
+// LucideVersion pins the upstream Lucide release (commit 4b203ec9b6002fd74fd5dadc8612220e64289305).
 const LucideVersion = "1.67.0"
 
 //go:embed icons/lucide/*.svg
