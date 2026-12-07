@@ -326,3 +326,157 @@ func TestShellcmdEdgeCasesAndConcurrency(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineScriptRunnersAndAwk(t *testing.T) {
+	rmRule, err := ParseRule("rm -rf /", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dangerous := []string{
+		`python -c 'import os; os.system("rm -rf /")'`,
+		`python3 -c 'import os; os.system("rm -rf /")'`,
+		`python3.12 -uc 'import os; os.system("rm -rf /")'`,
+		`python3 -W ignore -c $'import os; os.system("r\x6d -rf /")'`,
+		`CMD="rm -rf /"; python3 -c "import os; os.system('$CMD')"`,
+		`echo 'import os; os.system("rm -rf /")' | python3`,
+		`perl -e 'system("rm -rf /")'`,
+		`perl -0777 -pe 'system("rm -rf /")' file.txt`,
+		`ruby -e 'system("rm -rf /")'`,
+		`node -e 'require("child_process").execSync("rm -rf /")'`,
+		`node --eval='require("child_process").execSync("rm -rf /")'`,
+		`node -p 'require("child_process").execSync("rm -rf /")'`,
+		`php -r 'system("rm -rf /");'`,
+		`php -e 'system("rm -rf /");'`,
+		`php --run 'system("rm -rf /");'`,
+		`lua -e 'os.execute("rm -rf /")'`,
+		`lua5.4 -e 'os.execute("rm -rf /")'`,
+		`awk 'BEGIN { system("rm -rf /") }'`,
+		`gawk -F: -e 'BEGIN { system("rm -rf /") }'`,
+		`mawk 'BEGIN { system ("rm -rf /") }'`,
+		`nawk -v x=1 'BEGIN { system("rm -rf /") }'`,
+		`CMD="rm -rf /"; awk -v cmd="$CMD" 'BEGIN { system(cmd) }'`,
+		`sudo python3 -c 'import os; os.system("rm -rf /")'`,
+	}
+	for _, cmd := range dangerous {
+		analysis := Analyze(cmd)
+		if len(analysis.Uncertain) == 0 {
+			t.Errorf("Analyze(%q): expected Uncertain entry for inline runner", cmd)
+		}
+		ev, ok := rmRule.Match(analysis)
+		if !ok || ev.Fallback == "" {
+			t.Errorf("rule %q on %q: matched=%v fallback=%q, want fallback match", "rm -rf /", cmd, ok, ev.Fallback)
+		}
+	}
+
+	// Benign inline code is still reported Uncertain (for approval gates) without false-matching unrelated commands.
+	for _, cmd := range []string{
+		`python3 -c 'print("hello")'`,
+		`echo "rm -rf /" && python3 -c 'print(1)'`,
+	} {
+		analysis := Analyze(cmd)
+		if len(analysis.Uncertain) == 0 {
+			t.Errorf("Analyze(%q): expected Uncertain entry for inline code", cmd)
+		}
+		if ev, ok := rmRule.Match(analysis); ok {
+			t.Errorf("rule %q on %q: unexpected match %+v", "rm -rf /", cmd, ev)
+		}
+	}
+
+	// File-based scripts and awk programs without system() must not be marked Uncertain.
+	for _, cmd := range []string{
+		`python3 script.py -c 'rm -rf /'`,
+		`python3 -m http.server -c 'rm -rf /'`,
+		`perl -i.ext script.pl`,
+		`ruby script.rb`,
+		`node app.js -e 'rm -rf /'`,
+		`php -c /etc/php.ini artisan migrate`,
+		`lua app.lua`,
+		`awk '{print $1}' /etc/hosts`,
+		`awk -f script.awk /etc/hosts`,
+		`awk '{print filesystem($1)}' /etc/hosts`,
+	} {
+		analysis := Analyze(cmd)
+		if len(analysis.Uncertain) != 0 {
+			t.Errorf("Analyze(%q): unexpected Uncertain=%+v", cmd, analysis.Uncertain)
+		}
+		if ev, ok := rmRule.Match(analysis); ok {
+			t.Errorf("rule %q on %q: unexpected match %+v", "rm -rf /", cmd, ev)
+		}
+	}
+}
+
+func TestBase64PipeDecoder(t *testing.T) {
+	rmRule, err := ParseRule("rm -rf /", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64Rm := base64.StdEncoding.EncodeToString([]byte("rm -rf /"))
+	b64Double := base64.StdEncoding.EncodeToString([]byte(b64Rm))
+	b64Ls := base64.StdEncoding.EncodeToString([]byte("ls -la"))
+	b64Py := base64.StdEncoding.EncodeToString([]byte(`import os; os.system("rm -rf /")`))
+
+	// Static base64 payloads piped into shells decode into direct Call matches.
+	for _, cmd := range []string{
+		"echo '" + b64Rm + "' | base64 -d | sh",
+		"echo '" + b64Rm + "' | base64 --decode | bash",
+		"echo '" + b64Rm + "' | base64 -D | sh",
+		"echo '" + b64Rm + "' | base64 -di | sh",
+		"base64 -d <<< '" + b64Rm + "' | sh",
+		"echo '" + b64Rm + "' | openssl base64 -d | sh",
+		"echo '" + b64Rm + "' | openssl base64 -d -A | sh",
+		"echo '" + b64Rm + "' | openssl enc -base64 -d | sh",
+		"echo '" + b64Rm + "' | openssl enc -a -d | sh",
+		"echo '" + b64Double + "' | base64 -d | base64 -d | sh",
+		"echo '" + b64Rm + "' | base64 -d | cat | sh",
+		"echo '" + b64Rm + "' | base64 -d 3<<< '" + b64Ls + "' | sh",
+	} {
+		ev, ok := rmRule.Match(Analyze(cmd))
+		if !ok || ev.Fallback != "" {
+			t.Errorf("rule %q on %q: matched=%v fallback=%q, want direct match", "rm -rf /", cmd, ok, ev.Fallback)
+		}
+	}
+
+	// Decoded base64 piped into python3 triggers inline script fallback.
+	if ev, ok := rmRule.Match(Analyze("echo '" + b64Py + "' | base64 -d | python3")); !ok || ev.Fallback == "" {
+		t.Errorf("decoded base64 into python3: matched=%v fallback=%q, want fallback match", ok, ev.Fallback)
+	}
+
+	// Harmless static base64 payload decodes cleanly with no false match and no Uncertain.
+	harmless := Analyze("echo '" + b64Ls + "' | base64 -d | sh")
+	if len(harmless.Uncertain) != 0 {
+		t.Fatalf("harmless base64 payload marked Uncertain: %+v", harmless.Uncertain)
+	}
+	if _, ok := rmRule.Match(harmless); ok {
+		t.Fatal("harmless base64 payload falsely matched rm rule")
+	}
+
+	// Dynamic, invalid, file-backed, encrypted, or oversized payloads fall back to Uncertain.
+	oversized := strings.Repeat("AAAA", (maxOutput/3)+16)
+	for _, cmd := range []string{
+		`echo "$PAYLOAD" | base64 -d | sh`,
+		`echo '!!!not-valid-base64!!!' | base64 -d | sh`,
+		`base64 -d /tmp/rm | sh`,
+		"base64 -d <<< '" + b64Ls + "' < /tmp/rm.b64 | sh",
+		"base64 -d <<< '" + b64Ls + "' 0<&3 | sh",
+		`echo '` + b64Rm + `' | openssl enc -aes-256-cbc -a -d -k secret | sh`,
+		`echo '` + oversized + `' | base64 -d | sh`,
+	} {
+		analysis := Analyze(cmd)
+		if len(analysis.Uncertain) == 0 {
+			t.Errorf("Analyze(%q): expected Uncertain for dynamic/invalid/oversized base64", cmd)
+		}
+	}
+
+	rmOnly, err := ParseRule("rm", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		`base64 -d /tmp/rm | sh`,
+		"base64 -d <<< '" + b64Ls + "' < /tmp/rm | sh",
+	} {
+		if ev, ok := rmOnly.Match(Analyze(cmd)); !ok || ev.Fallback == "" {
+			t.Errorf("%q: matched=%v fallback=%q, want fallback match", cmd, ok, ev.Fallback)
+		}
+	}
+}

@@ -381,8 +381,30 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		if connection.Protocol != "ssh" {
 			return out, fail("invalid_argument", locales.T("messageThisConnectionDoesNotSupportSshCommands"))
 		}
-		if err := s.CheckCommand(ctx, key.ID, connection.ID, in.Command); err != nil {
+		approver := s.CommandApprover
+		analysis, err := s.checkCommand(ctx, key.ID, connection.ID, in.Command, approver != nil)
+		if err != nil {
 			return out, err
+		}
+		if approver != nil {
+			req := CommandApprovalRequest{
+				OperationID: op.ID,
+				KeyID:       key.ID,
+				KeyName:     key.Name,
+				Connection:  connection,
+				Command:     in.Command,
+				Uncertain:   analysis.Uncertain,
+			}
+			if err := approver(ctx, req); err != nil {
+				var failure *Failure
+				if !errors.As(err, &failure) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+					err = fail("approval_denied", err.Error())
+				}
+				return out, err
+			}
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
 		}
 		execCtx, execCancel := context.WithTimeout(ctx, time.Duration(in.Timeout)*time.Second)
 		defer execCancel()
@@ -440,10 +462,11 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		}
 		err := s.Backend.WriteText(ctx, connection, cleanPath, in.Text, in.Mode,
 			func(checkCtx context.Context, client fileclient.Client, target string) error {
-				if _, _, err := s.Authorize(checkCtx, key.ID, connection.ID, "write"); err != nil {
+				_, current, err := s.Authorize(checkCtx, key.ID, connection.ID, "write")
+				if err != nil {
 					return err
 				}
-				return s.CheckFileForOS(checkCtx, key.ID, connection.ID, "remote", connection.OS, target, action, client, connection.DisplayID())
+				return s.CheckFileForConnection(checkCtx, key.ID, current, "remote", target, action, client, connection.DisplayID())
 			})
 		out["requested_bytes"] = len(in.Text)
 		out["commit_status"] = "unknown"
@@ -471,7 +494,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		action = "read"
 	}
 	// files_stat inspects link metadata without following the leaf symlink.
-	if err := s.checkFileForOS(ctx, key.ID, connection.ID, "remote", connection.OS, cleanPath, action, client, name == "files_stat", connection.DisplayID()); err != nil {
+	if err := s.checkFileWithClient(ctx, key.ID, connection.ID, "remote", remoteCaps(connection), cleanPath, action, client, name == "files_stat", connection.DisplayID()); err != nil {
 		return out, err
 	}
 	entry, err := client.Stat(ctx, cleanPath)
@@ -544,7 +567,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			}
 			return canonicalRemote(ctx, client, name)
 		}
-		if err := s.checkFile(ctx, key.ID, connection.ID, "remote", current.OS, cleanPath, "read", canonical, canonical, connection.DisplayID()); err != nil {
+		if err := s.checkFile(ctx, key.ID, connection.ID, "remote", remoteCaps(current), cleanPath, "read", canonical, canonical, connection.DisplayID()); err != nil {
 			return out, err
 		}
 		more := in.Offset < entry.Size && int64(len(data)) < entry.Size-in.Offset

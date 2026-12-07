@@ -193,8 +193,12 @@ func (a *analyzer) launch(name string, args []Arg, f frame) {
 		a.container(name, args, f)
 	case name == "kubectl" || name == "oc":
 		a.kubectl(name, args, f)
+	case name == "awk" || name == "gawk" || name == "mawk" || name == "nawk":
+		a.awk(name, args, f)
 	default:
-		if l := launchers[name]; l != nil {
+		if r := matchInlineRunner(name); r != nil {
+			a.inlineScript(name, r, args, f)
+		} else if l := launchers[name]; l != nil {
 			a.wrap(l, name, args, 1, f)
 		}
 	}
@@ -833,4 +837,362 @@ func containerEntrypoint(args []Arg) *Arg {
 		return nil
 	}
 	return nil
+}
+
+type inlineRunner struct {
+	codeShort      []byte
+	codeLong       []string
+	valShort       []byte
+	valLong        []string
+	optValShort    []byte
+	targetShort    []byte
+	targetLong     []string
+	stopTargetOnly bool
+	oneCode        bool
+}
+
+var (
+	pythonRunner = &inlineRunner{
+		codeShort:      []byte{'c'},
+		valShort:       []byte{'W', 'X'},
+		valLong:        []string{"--check-hash-based-pycs"},
+		targetShort:    []byte{'m'},
+		stopTargetOnly: true,
+		oneCode:        true,
+	}
+	perlRunner = &inlineRunner{
+		codeShort:   []byte{'e', 'E'},
+		valShort:    []byte{'I', 'x', 'F', 'M', 'm'},
+		optValShort: []byte{'i', '0', 'C', 'd', 'D', 'l'},
+	}
+	rubyRunner = &inlineRunner{
+		codeShort:   []byte{'e'},
+		valShort:    []byte{'I', 'r', 'C', 'F', 'E'},
+		valLong:     []string{"--encoding", "--external-encoding", "--internal-encoding"},
+		optValShort: []byte{'i', 'W', 'K', '0'},
+	}
+	nodeRunner = &inlineRunner{
+		codeShort: []byte{'e', 'p'},
+		codeLong:  []string{"--eval", "--print"},
+		valShort:  []byte{'r', 'C'},
+		valLong: []string{"--require", "--import", "--conditions", "--env-file", "--input-type",
+			"--loader", "--experimental-loader", "--redirect-warnings", "--diagnostic-dir",
+			"--heapsnapshot-signal", "--title"},
+	}
+	phpRunner = &inlineRunner{
+		codeShort:   []byte{'r', 'R', 'B', 'E', 'e'},
+		codeLong:    []string{"--run", "--process-code", "--process-begin", "--process-end"},
+		valShort:    []byte{'c', 'd', 'z', 'S', 't'},
+		valLong:     []string{"--php-ini", "--define", "--zend-extension"},
+		targetShort: []byte{'f', 'F'},
+		targetLong:  []string{"--file", "--process-file"},
+	}
+	luaRunner = &inlineRunner{
+		codeShort: []byte{'e'},
+		valShort:  []byte{'l'},
+	}
+)
+
+func matchInlineRunner(name string) *inlineRunner {
+	switch {
+	case isVersionedProgram(name, "python"):
+		return pythonRunner
+	case isVersionedProgram(name, "perl"):
+		return perlRunner
+	case isVersionedProgram(name, "ruby"):
+		return rubyRunner
+	case name == "node" || name == "nodejs":
+		return nodeRunner
+	case isVersionedProgram(name, "php"):
+		return phpRunner
+	case name == "luajit" || isVersionedProgram(name, "lua"):
+		return luaRunner
+	default:
+		return nil
+	}
+}
+
+func isVersionedProgram(name, base string) bool {
+	if name == base {
+		return true
+	}
+	rest, ok := strings.CutPrefix(name, base)
+	if !ok || len(rest) == 0 || rest[0] < '0' || rest[0] > '9' {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if (rest[i] < '0' || rest[i] > '9') && rest[i] != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func argsHaveDynamic(args []Arg) bool {
+	for _, arg := range args {
+		if arg.Dynamic {
+			return true
+		}
+	}
+	return false
+}
+
+// inlineScript marks inline interpreter execution (python -c, perl/ruby/node/lua -e,
+// php -r/-e, or piped stdin scripts) as uncertain so keyword fallback and approval
+// gates inspect them without statically parsing every host language.
+func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f frame) {
+	var codes []Arg
+	hasTarget := false
+	optionsDone := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg.Dynamic {
+			if len(codes) == 0 && !optionsDone && !hasTarget {
+				a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), f.through(name).via)
+				return
+			}
+			hasTarget = true
+			break
+		}
+		v := arg.Value
+		if optionsDone || len(v) < 2 || v[0] != '-' {
+			if v != "-" {
+				hasTarget = true
+			}
+			break
+		}
+		if v == "--" {
+			optionsDone = true
+			continue
+		}
+		if strings.HasPrefix(v, "--") {
+			opt, attached, hasEq := strings.Cut(v, "=")
+			switch {
+			case slices.Contains(r.codeLong, opt):
+				if hasEq {
+					codes = append(codes, Arg{Value: attached, raw: attached})
+				} else if i+1 < len(args) {
+					i++
+					codes = append(codes, args[i])
+				}
+				if r.oneCode {
+					i = len(args)
+				}
+			case slices.Contains(r.targetLong, opt):
+				hasTarget = true
+				if !hasEq {
+					i++
+				}
+			case slices.Contains(r.valLong, opt):
+				if !hasEq {
+					i++
+				}
+			}
+			continue
+		}
+		stopLoop := false
+		for j := 1; j < len(v); j++ {
+			ch := v[j]
+			rest := v[j+1:]
+			switch {
+			case slices.Contains(r.codeShort, ch):
+				if rest != "" {
+					codes = append(codes, Arg{Value: rest, raw: rest})
+				} else if i+1 < len(args) {
+					i++
+					codes = append(codes, args[i])
+				}
+				if r.oneCode {
+					stopLoop = true
+				}
+				j = len(v)
+			case slices.Contains(r.targetShort, ch):
+				hasTarget = true
+				if rest == "" {
+					i++
+				}
+				if r.stopTargetOnly {
+					stopLoop = true
+				}
+				j = len(v)
+			case slices.Contains(r.valShort, ch):
+				if rest == "" {
+					i++
+				}
+				j = len(v)
+			case slices.Contains(r.optValShort, ch):
+				j = len(v)
+			}
+		}
+		if stopLoop {
+			break
+		}
+	}
+	if len(codes) > 0 {
+		a.markInlineUncertain(name, codes, args[1:], f)
+		return
+	}
+	if !hasTarget && f.hasStdin {
+		a.markStdinUncertain(f.through(name))
+	}
+}
+
+func (a *analyzer) markInlineUncertain(name string, codes, allArgs []Arg, f frame) {
+	subFrame := f.through(name)
+	reason := name + locales.T("messageCommandStringContainsDynamicContent")
+	var staticParts []string
+	for _, c := range codes {
+		if !c.Dynamic {
+			staticParts = append(staticParts, c.Value)
+		}
+	}
+	text := f.text
+	if argsHaveDynamic(allArgs) {
+		text = f.script
+	}
+	if joined := strings.Join(staticParts, "\n"); joined != "" && !strings.Contains(text, joined) {
+		text += "\n" + joined
+	}
+	a.uncertain(text, reason, subFrame.via)
+}
+
+func (a *analyzer) markStdinUncertain(f frame) {
+	f = f.through(locales.T("messageStandardInput"))
+	if len(f.stdin) == 0 {
+		a.uncertain(f.script, locales.T("messageStandardInputContainsDynamicContent"), f.via)
+		return
+	}
+	for _, in := range f.stdin {
+		if in.parse {
+			a.uncertain(in.text, locales.T("messageStandardInputContainsDynamicContent"), f.via)
+		} else {
+			a.uncertain(f.script, locales.T("messageStandardInputContainsDynamicContent"), f.via)
+		}
+	}
+}
+
+func (a *analyzer) awk(name string, args []Arg, f frame) {
+	var programs []Arg
+	hasProgramFile := false
+	hasInlineOpt := false
+	optionsDone := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg.Dynamic {
+			if !hasProgramFile && !hasInlineOpt && len(programs) == 0 {
+				programs = append(programs, arg)
+			}
+			break
+		}
+		v := arg.Value
+		if !optionsDone && len(v) > 1 && v[0] == '-' {
+			if v == "--" {
+				optionsDone = true
+				continue
+			}
+			if strings.HasPrefix(v, "--") {
+				opt, attached, hasEq := strings.Cut(v, "=")
+				switch opt {
+				case "--source":
+					hasInlineOpt = true
+					if hasEq {
+						programs = append(programs, Arg{Value: attached, raw: attached})
+					} else if i+1 < len(args) {
+						i++
+						programs = append(programs, args[i])
+					}
+				case "--file", "--exec":
+					hasProgramFile = true
+					if !hasEq {
+						i++
+					}
+					if opt == "--exec" {
+						i = len(args)
+					}
+				case "--field-separator", "--assign", "--include", "--load":
+					if !hasEq {
+						i++
+					}
+				}
+				continue
+			}
+			stopLoop := false
+			for j := 1; j < len(v); j++ {
+				ch := v[j]
+				rest := v[j+1:]
+				switch ch {
+				case 'e':
+					hasInlineOpt = true
+					if rest != "" {
+						programs = append(programs, Arg{Value: rest, raw: rest})
+					} else if i+1 < len(args) {
+						i++
+						programs = append(programs, args[i])
+					}
+					j = len(v)
+				case 'f', 'E':
+					hasProgramFile = true
+					if rest == "" {
+						i++
+					}
+					if ch == 'E' {
+						stopLoop = true
+					}
+					j = len(v)
+				case 'F', 'v', 'i', 'l', 'W':
+					if rest == "" {
+						i++
+					}
+					j = len(v)
+				}
+			}
+			if stopLoop {
+				break
+			}
+			continue
+		}
+		if !hasProgramFile && !hasInlineOpt {
+			programs = append(programs, arg)
+		}
+		break
+	}
+	if len(programs) == 0 {
+		return
+	}
+	var flagged []Arg
+	for _, p := range programs {
+		if p.Dynamic || hasAwkSystemCall(p.Value) {
+			flagged = append(flagged, p)
+		}
+	}
+	if len(flagged) == 0 {
+		return
+	}
+	a.markInlineUncertain(name, flagged, args[1:], f)
+}
+
+func hasAwkSystemCall(program string) bool {
+	for offset := 0; offset < len(program); {
+		idx := strings.Index(program[offset:], "system")
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx
+		offset = pos + len("system")
+		if pos > 0 && isIdentChar(program[pos-1]) {
+			continue
+		}
+		j := offset
+		for j < len(program) && (program[j] == ' ' || program[j] == '\t' || program[j] == '\r' || program[j] == '\n') {
+			j++
+		}
+		if j < len(program) && program[j] == '(' {
+			return true
+		}
+	}
+	return false
+}
+
+func isIdentChar(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }

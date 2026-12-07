@@ -107,9 +107,14 @@ func (s *Service) loadPolicies(ctx context.Context) ([]store.MCPPolicy, error) {
 }
 
 func (s *Service) CheckCommand(ctx context.Context, keyID, connectionID, command string) error {
+	_, err := s.checkCommand(ctx, keyID, connectionID, command, false)
+	return err
+}
+
+func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command string, needAnalysis bool) (*shellcmd.Analysis, error) {
 	policies, err := s.loadPolicies(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var hits []store.MCPHit
 	var matches []Match
@@ -130,7 +135,7 @@ func (s *Service) CheckCommand(ctx context.Context, keyID, connectionID, command
 			if r.Mode == "command" {
 				matcher, err := s.cachedCommandRule(p, i, r)
 				if err != nil {
-					return fail("invalid_policy", locales.T("messageTheSavedPolicyIsInvalidExecutionDenied"))
+					return nil, fail("invalid_policy", locales.T("messageTheSavedPolicyIsInvalidExecutionDenied"))
 				}
 				// One parse serves every command rule of every policy.
 				if analysis == nil {
@@ -169,7 +174,7 @@ func (s *Service) CheckCommand(ctx context.Context, keyID, connectionID, command
 			case "regex":
 				re, err := s.cachedRegexRule(p, i, r)
 				if err != nil {
-					return fail("invalid_policy", locales.T("messageTheSavedPolicyIsInvalidExecutionDenied"))
+					return nil, fail("invalid_policy", locales.T("messageTheSavedPolicyIsInvalidExecutionDenied"))
 				}
 				if span := re.FindStringIndex(command); span != nil {
 					start, end = span[0], span[1]
@@ -193,9 +198,13 @@ func (s *Service) CheckCommand(ctx context.Context, keyID, connectionID, command
 		}
 	}
 	if len(hits) > 0 {
-		return &Failure{Code: "intercepted", Message: locales.T("messageCommandDeniedByInterceptionPolicy") + strings.Join(reasons, "; "), Hits: hits, Matches: matches}
+		return analysis, &Failure{Code: "intercepted", Message: locales.T("messageCommandDeniedByInterceptionPolicy") + strings.Join(reasons, "; "), Hits: hits, Matches: matches}
 	}
-	return nil
+	if needAnalysis && analysis == nil {
+		result := shellcmd.Analyze(command)
+		analysis = &result
+	}
+	return analysis, nil
 }
 
 func (s *Service) cachedRule(policy store.MCPPolicy, idx int, r store.MCPCommandRule, load func() (compiledCommandRule, error), ready func(compiledCommandRule) bool) (compiledCommandRule, error) {
@@ -276,25 +285,42 @@ func clip(text string) string {
 	return text[:cut] + "…"
 }
 
+type remoteFileCaps struct {
+	os             string
+	caseSensitive  *bool
+	canonicalPaths *bool
+}
+
+func remoteCaps(c Connection) remoteFileCaps {
+	return remoteFileCaps{os: c.OS, caseSensitive: c.CaseSensitive, canonicalPaths: c.CanonicalPaths}
+}
+
 func (s *Service) CheckFile(ctx context.Context, keyID, connectionID, side, name, action string, client fileclient.Client, aliases ...string) error {
 	return s.CheckFileForOS(ctx, keyID, connectionID, side, "", name, action, client, aliases...)
 }
 
 func (s *Service) CheckFileForOS(ctx context.Context, keyID, connectionID, side, remoteOS, name, action string, client fileclient.Client, aliases ...string) error {
-	return s.checkFileForOS(ctx, keyID, connectionID, side, remoteOS, name, action, client, false, aliases...)
+	return s.checkFileWithClient(ctx, keyID, connectionID, side, remoteFileCaps{os: remoteOS}, name, action, client, false, aliases...)
 }
 
-func (s *Service) checkFileForOS(ctx context.Context, keyID, connectionID, side, remoteOS, name, action string, client fileclient.Client, allowLeafSymlink bool, aliases ...string) error {
+func (s *Service) CheckFileForConnection(ctx context.Context, keyID string, c Connection, side, name, action string, client fileclient.Client, aliases ...string) error {
+	if displayID := c.DisplayID(); displayID != "" && displayID != c.ID && !slices.Contains(aliases, displayID) {
+		aliases = append(slices.Clone(aliases), displayID)
+	}
+	return s.checkFileWithClient(ctx, keyID, c.ID, side, remoteCaps(c), name, action, client, false, aliases...)
+}
+
+func (s *Service) checkFileWithClient(ctx context.Context, keyID, connectionID, side string, caps remoteFileCaps, name, action string, client fileclient.Client, allowLeafSymlink bool, aliases ...string) error {
 	targetCanonical := canonicalLocal
 	ruleCanonical := canonicalLocal
 	if side == "remote" {
 		targetCanonical = func(p string) (string, error) { return canonicalRemotePath(ctx, client, p, allowLeafSymlink) }
 		ruleCanonical = func(p string) (string, error) { return canonicalRemotePath(ctx, client, p, false) }
 	}
-	return s.checkFile(ctx, keyID, connectionID, side, remoteOS, name, action, targetCanonical, ruleCanonical, aliases...)
+	return s.checkFile(ctx, keyID, connectionID, side, caps, name, action, targetCanonical, ruleCanonical, aliases...)
 }
 
-func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, remoteOS, name, action string, targetCanonical, ruleCanonical func(string) (string, error), aliases ...string) error {
+func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side string, caps remoteFileCaps, name, action string, targetCanonical, ruleCanonical func(string) (string, error), aliases ...string) error {
 	policies, err := s.loadPolicies(ctx)
 	if err != nil {
 		return err
@@ -302,7 +328,14 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, remo
 	var hits []store.MCPHit
 	var matches []Match
 	var reasons []string
-	foldRemote := side == "remote" && !strings.EqualFold(remoteOS, "linux")
+	foldRemote := false
+	if side == "remote" {
+		if caps.caseSensitive != nil {
+			foldRemote = !*caps.caseSensitive
+		} else {
+			foldRemote = !strings.EqualFold(caps.os, "linux")
+		}
+	}
 	for _, p := range policies {
 		if !applies(p, keyID, connectionID, "files", aliases...) {
 			continue
@@ -310,6 +343,9 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side, remo
 		for _, r := range p.FileRules {
 			if r.Side != side || !r.DeniedActions[action] {
 				continue
+			}
+			if side == "remote" && caps.canonicalPaths != nil && !*caps.canonicalPaths {
+				return fail("path_unverifiable", locales.T("messageUnableToVerifyTheActualLocationOfTheProtectedPath"))
 			}
 			target, err := targetCanonical(name)
 			if err != nil {

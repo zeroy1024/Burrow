@@ -927,3 +927,191 @@ func TestMCPAuthLimiterValidKeyRecoveryAndMgmtErrors(t *testing.T) {
 		t.Fatalf("faulted tasks_invalid = %q (%v), want unknown_tool", errorCode(err), err)
 	}
 }
+
+func TestCommandApproverGate(t *testing.T) {
+	ctx := t.Context()
+	var execCalls atomic.Int32
+	backend := &testMCPBackend{
+		connections: []Connection{{ID: "c1", Name: "prod-ssh", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "ops", OS: "linux", Identity: "id1"}},
+		execFn: func(_ context.Context, _ Connection, cmd string, _ func(bool, []byte)) (sshclient.ExecResult, error) {
+			execCalls.Add(1)
+			code := 0
+			return sshclient.ExecResult{Stdout: []byte("ran:" + cmd), ExitCode: &code}, nil
+		},
+	}
+	s, db, _ := newTestService(t, backend)
+	s.accepting.Store(true)
+
+	key, _, err := s.CreateKey(ctx, store.MCPKey{
+		Name:   "agent-key",
+		Grants: []store.MCPGrant{{ConnectionID: "c1", EndpointDigest: "id1", Exec: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "block-reboot", Category: "ssh", Enabled: true, AllConnections: true, AllKeys: true,
+		CommandRules: []store.MCPCommandRule{{Mode: "command", Pattern: "reboot"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Nil CommandApprover preserves backward-compatible allow behavior.
+	rawEcho, _ := json.Marshal(map[string]any{"connection_id": "c1", "command": "echo hi"})
+	out, err := s.Call(ctx, key.ID, "ssh_exec", rawEcho)
+	if err != nil || execCalls.Load() != 1 || out["stdout"] != "ran:echo hi" {
+		t.Fatalf("nil approver call = (%v, %v), execCalls=%d", out, err, execCalls.Load())
+	}
+
+	// 2. CommandApprover allow receives analyzed Uncertain details and executes command.
+	var gotReq CommandApprovalRequest
+	var approverCalls atomic.Int32
+	s.CommandApprover = func(_ context.Context, req CommandApprovalRequest) error {
+		approverCalls.Add(1)
+		gotReq = req
+		return nil
+	}
+	pyCmd := `python3 -c 'print("ok")'`
+	rawPy, _ := json.Marshal(map[string]any{"connection_id": "c1", "command": pyCmd})
+	out, err = s.Call(ctx, key.ID, "ssh_exec", rawPy)
+	if err != nil {
+		t.Fatalf("approver allow failed: %v", err)
+	}
+	if execCalls.Load() != 2 || approverCalls.Load() != 1 {
+		t.Fatalf("execCalls=%d approverCalls=%d, want 2 and 1", execCalls.Load(), approverCalls.Load())
+	}
+	if gotReq.OperationID == "" || gotReq.KeyID != key.ID || gotReq.KeyName != "agent-key" ||
+		gotReq.Connection.ID != "c1" || gotReq.Command != pyCmd || len(gotReq.Uncertain) == 0 {
+		t.Fatalf("unexpected approval request: %+v", gotReq)
+	}
+	opAllow, err := db.MCPOperation(ctx, out["operation_id"].(string))
+	if err != nil || opAllow.Status != "completed" {
+		t.Fatalf("allowed op audit = (%+v, %v), want completed", opAllow, err)
+	}
+
+	// 3. CommandApprover deny (plain error) maps to approval_denied, never runs Backend.Exec, audits cleanly.
+	s.CommandApprover = func(_ context.Context, _ CommandApprovalRequest) error {
+		approverCalls.Add(1)
+		return errors.New("operator rejected command")
+	}
+	out, err = s.Call(ctx, key.ID, "ssh_exec", rawPy)
+	if errorCode(err) != "approval_denied" {
+		t.Fatalf("approver deny code = %q (%v), want approval_denied", errorCode(err), err)
+	}
+	if execCalls.Load() != 2 {
+		t.Fatalf("Backend.Exec called after approval deny: execCalls=%d", execCalls.Load())
+	}
+	opDeny, err := db.MCPOperation(ctx, out["operation_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opDeny.Status != "failed" || opDeny.ErrorCode != "approval_denied" || opDeny.Error != "operator rejected command" {
+		t.Fatalf("denied op audit = %+v, want status=failed error_code=approval_denied", opDeny)
+	}
+
+	// 4. CommandApprover deny (*Failure) preserves its custom code in result and audit.
+	s.CommandApprover = func(_ context.Context, _ CommandApprovalRequest) error {
+		approverCalls.Add(1)
+		return &Failure{Code: "permission_denied", Message: "interactive approval denied"}
+	}
+	out, err = s.Call(ctx, key.ID, "ssh_exec", rawPy)
+	if errorCode(err) != "permission_denied" || execCalls.Load() != 2 {
+		t.Fatalf("approver Failure deny = %q (%v), execCalls=%d", errorCode(err), err, execCalls.Load())
+	}
+	opCustom, err := db.MCPOperation(ctx, out["operation_id"].(string))
+	if err != nil || opCustom.Status != "permission_denied" || opCustom.ErrorCode != "permission_denied" {
+		t.Fatalf("custom Failure audit = (%+v, %v), want permission_denied", opCustom, err)
+	}
+
+	// 5. Static deny policy runs before CommandApprover (approver is not invoked).
+	before := approverCalls.Load()
+	rawBlocked, _ := json.Marshal(map[string]any{"connection_id": "c1", "command": "reboot"})
+	if _, err := s.Call(ctx, key.ID, "ssh_exec", rawBlocked); errorCode(err) != "intercepted" {
+		t.Fatalf("static deny code = %q (%v), want intercepted", errorCode(err), err)
+	}
+	if approverCalls.Load() != before || execCalls.Load() != 2 {
+		t.Fatalf("approver or exec invoked after static deny: approver=%d->%d exec=%d", before, approverCalls.Load(), execCalls.Load())
+	}
+}
+
+func TestConnectionCapabilityMetadataFilePolicy(t *testing.T) {
+	ctx := t.Context()
+	boolPtr := func(v bool) *bool { return &v }
+	var statCalls, resolveCalls atomic.Int32
+	client := &mockFileClient{
+		statFn: func(_ context.Context, p string) (fileclient.Entry, error) {
+			statCalls.Add(1)
+			if p == "/Users/alice/.ssh" {
+				return fileclient.Entry{Name: ".ssh", Directory: true, Mode: fs.ModeDir | 0700, ModeKnown: true}, nil
+			}
+			return fileclient.Entry{Name: path.Base(p), Size: 2, Mode: 0644, ModeKnown: true}, nil
+		},
+		resolveCanFn: func(_ context.Context, p string) (string, error) {
+			resolveCalls.Add(1)
+			return path.Clean(p), nil
+		},
+		openReadFn: func(_ context.Context, _ string, _ int64) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("ok")), nil
+		},
+	}
+	darwinCS := Connection{ID: "mac-cs", Name: "MacCS", Protocol: "sftp", Host: "10.0.0.10", Port: 22, User: "alice", OS: "darwin", CaseSensitive: boolPtr(true), Identity: "id-mac-cs"}
+	linuxCI := Connection{ID: "lin-ci", Name: "LinCI", Protocol: "sftp", Host: "10.0.0.11", Port: 22, User: "root", OS: "linux", CaseSensitive: boolPtr(false), Identity: "id-lin-ci"}
+	noCanon := Connection{ID: "no-canon", Name: "NoCanon", Protocol: "sftp", Host: "10.0.0.12", Port: 22, User: "u", OS: "linux", CanonicalPaths: boolPtr(false), Identity: "id-nc"}
+	backend := &testMCPBackend{
+		connections: []Connection{darwinCS, linuxCI, noCanon},
+		openFilesFn: func(context.Context, Connection) (fileclient.Client, error) { return client, nil },
+	}
+	s, _, _ := newTestService(t, backend)
+	s.accepting.Store(true)
+
+	key, _, err := s.CreateKey(ctx, store.MCPKey{
+		Name: "k1",
+		Grants: []store.MCPGrant{
+			{ConnectionID: darwinCS.ID, EndpointDigest: darwinCS.Identity, Read: true},
+			{ConnectionID: linuxCI.ID, EndpointDigest: linuxCI.Identity, Read: true},
+			{ConnectionID: noCanon.ID, EndpointDigest: noCanon.Identity, Read: true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "protect-keys", Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+		FileRules: []store.MCPFileRule{
+			{Side: "remote", Kind: "file", Path: "/Users/alice/.ssh/id_ed25519", DeniedActions: map[string]bool{"read": true}},
+			{Side: "remote", Kind: "file", Path: "/Users/alice/caf\u00e9", DeniedActions: map[string]bool{"read": true}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Explicit CaseSensitive=true on darwin uses exact case (allows different case, blocks exact match).
+	rawDiffCase, _ := json.Marshal(map[string]any{"connection_id": darwinCS.ID, "path": "/Users/alice/.ssh/ID_ED25519"})
+	if out, err := s.Call(ctx, key.ID, "files_read", rawDiffCase); err != nil || out["text"] != "ok" {
+		t.Fatalf("darwin CaseSensitive=true different case = (%v, %v), want allowed", out, err)
+	}
+	rawExactCase, _ := json.Marshal(map[string]any{"connection_id": darwinCS.ID, "path": "/Users/alice/.ssh/id_ed25519"})
+	if _, err := s.Call(ctx, key.ID, "files_read", rawExactCase); errorCode(err) != "intercepted" {
+		t.Fatalf("darwin CaseSensitive=true exact case = %q (%v), want intercepted", errorCode(err), err)
+	}
+
+	// Explicit CaseSensitive=false on linux conservatively folds case and NFC.
+	rawLinDiff, _ := json.Marshal(map[string]any{"connection_id": linuxCI.ID, "path": "/Users/alice/.ssh/ID_ED25519"})
+	if _, err := s.Call(ctx, key.ID, "files_read", rawLinDiff); errorCode(err) != "intercepted" {
+		t.Fatalf("linux CaseSensitive=false case mismatch = %q (%v), want intercepted", errorCode(err), err)
+	}
+	if err := s.CheckFileForConnection(ctx, key.ID, linuxCI, "remote", "/Users/alice/cafe\u0301", "read", client); errorCode(err) != "intercepted" {
+		t.Fatalf("linux CaseSensitive=false NFD mismatch = %q (%v), want intercepted", errorCode(err), err)
+	}
+
+	// Explicit CanonicalPaths=false fails closed before probing remote Stat/ResolveCanonicalDirectory.
+	statCalls.Store(0)
+	resolveCalls.Store(0)
+	rawNoCanon, _ := json.Marshal(map[string]any{"connection_id": noCanon.ID, "path": "/public/notes.txt"})
+	if _, err := s.Call(ctx, key.ID, "files_read", rawNoCanon); errorCode(err) != "path_unverifiable" {
+		t.Fatalf("CanonicalPaths=false code = %q (%v), want path_unverifiable", errorCode(err), err)
+	}
+	if statCalls.Load() != 0 || resolveCalls.Load() != 0 {
+		t.Fatalf("CanonicalPaths=false probed remote client: stat=%d resolve=%d", statCalls.Load(), resolveCalls.Load())
+	}
+}

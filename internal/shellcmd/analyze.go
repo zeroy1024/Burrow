@@ -5,8 +5,11 @@
 package shellcmd
 
 import (
+	"bytes"
+	"encoding/base64"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/locales"
 
@@ -236,7 +239,7 @@ func (a *analyzer) stdinScripts(f frame) {
 
 func hasInputRedirect(stmt *syntax.Stmt) bool {
 	for _, r := range stmt.Redirs {
-		if (r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut) && (r.N == nil || r.N.Value == "0") {
+		if (r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut || r.Op == syntax.DplIn) && (r.N == nil || r.N.Value == "0") {
 			return true
 		}
 	}
@@ -244,7 +247,7 @@ func hasInputRedirect(stmt *syntax.Stmt) bool {
 }
 
 // output returns what a pipeline producer writes when it is fixed text:
-// echo/printf arguments, or the here-document cat copies.
+// echo/printf arguments, the here-document cat copies, or decoded base64.
 func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
 	if stmt == nil {
 		return nil
@@ -258,6 +261,12 @@ func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
 				}
 				if len(args) == 1 && !args[0].Dynamic && programNames(args[0])[0] == "cat" {
 					return append(a.redirectInput(src, bin.Y), a.output(src, bin.X)...)
+				}
+				switch base64DecodeMode(args) {
+				case base64Stdin:
+					return a.decodeBase64Stmt(src, bin.Y, span(src, stmt), a.output(src, bin.X))
+				case base64Dynamic:
+					return []input{{text: span(src, stmt)}}
 				}
 			}
 		}
@@ -333,9 +342,195 @@ func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
 			return a.redirectInput(src, stmt)
 		}
 		return nil
+	case "base64", "gbase64", "openssl":
+		switch base64DecodeMode(args) {
+		case base64Stdin:
+			return a.decodeBase64Stmt(src, stmt, span(src, stmt), nil)
+		case base64Dynamic:
+			return []input{{text: span(src, call)}}
+		}
+		return nil
 	default:
 		return nil
 	}
+}
+
+type base64Mode int
+
+const (
+	base64None base64Mode = iota
+	base64Stdin
+	base64Dynamic
+)
+
+func base64DecodeMode(args []Arg) base64Mode {
+	if len(args) == 0 || args[0].Dynamic {
+		return base64None
+	}
+	switch programNames(args[0])[0] {
+	case "base64", "gbase64":
+		decode, dynamicOrFile, optionsDone := false, false, false
+		for i := 1; i < len(args); i++ {
+			arg := args[i]
+			if arg.Dynamic {
+				dynamicOrFile = true
+				continue
+			}
+			v := arg.Value
+			if !optionsDone && len(v) > 1 && v[0] == '-' {
+				if v == "--" {
+					optionsDone = true
+					continue
+				}
+				if strings.HasPrefix(v, "--") {
+					opt, _, hasEq := strings.Cut(v, "=")
+					switch opt {
+					case "--decode":
+						decode = true
+					case "--ignore-garbage":
+					case "--wrap", "--break":
+						if !hasEq {
+							i++
+						}
+					default:
+						dynamicOrFile = true
+						if !hasEq && (opt == "--input" || opt == "--output") {
+							i++
+						}
+					}
+					continue
+				}
+				for j := 1; j < len(v); j++ {
+					switch v[j] {
+					case 'd', 'D':
+						decode = true
+					case 'i':
+					case 'w', 'b':
+						if j+1 == len(v) {
+							i++
+						}
+						j = len(v)
+					case 'o':
+						dynamicOrFile = true
+						if j+1 == len(v) {
+							i++
+						}
+						j = len(v)
+					default:
+						dynamicOrFile = true
+						j = len(v)
+					}
+				}
+				continue
+			}
+			if v != "-" {
+				dynamicOrFile = true
+			}
+		}
+		if dynamicOrFile {
+			return base64Dynamic
+		}
+		if decode {
+			return base64Stdin
+		}
+		return base64None
+	case "openssl":
+		if len(args) < 2 {
+			return base64None
+		}
+		if args[1].Dynamic {
+			return base64Dynamic
+		}
+		sub := args[1].Value
+		if sub != "base64" && sub != "enc" {
+			return base64None
+		}
+		hasBase64 := sub == "base64"
+		decode, dynamicOrFile := false, false
+		for i := 2; i < len(args); i++ {
+			if args[i].Dynamic {
+				dynamicOrFile = true
+				continue
+			}
+			switch args[i].Value {
+			case "-d", "-decode", "--decode":
+				decode = true
+			case "-base64", "-a":
+				hasBase64 = true
+			case "-A":
+			case "-in", "-out":
+				dynamicOrFile = true
+				i++
+			default:
+				dynamicOrFile = true
+			}
+		}
+		if !hasBase64 {
+			return base64None
+		}
+		if dynamicOrFile {
+			return base64Dynamic
+		}
+		if decode {
+			return base64Stdin
+		}
+		return base64None
+	default:
+		return base64None
+	}
+}
+
+func (a *analyzer) decodeBase64Stmt(src string, redirStmt *syntax.Stmt, fallback string, upstream []input) []input {
+	if hasInputRedirect(redirStmt) {
+		return []input{{text: fallback}}
+	}
+	if redir := a.redirectInput(src, redirStmt); len(redir) > 0 {
+		return decodeBase64Inputs(redir, fallback)
+	}
+	return decodeBase64Inputs(upstream, fallback)
+}
+
+func decodeBase64Inputs(inputs []input, fallback string) []input {
+	if len(inputs) == 0 {
+		return []input{{text: fallback}}
+	}
+	decoded := make([]input, 0, len(inputs))
+	for _, in := range inputs {
+		if !in.parse {
+			return []input{{text: fallback}}
+		}
+		text, ok := decodeBase64Payload(in.text)
+		if !ok {
+			return []input{{text: fallback}}
+		}
+		decoded = append(decoded, input{text: text, parse: true})
+	}
+	return decoded
+}
+
+func decodeBase64Payload(text string) (string, bool) {
+	var cleaned strings.Builder
+	cleaned.Grow(min(len(text), maxOutput*2))
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case ' ', '\t', '\r', '\n':
+			continue
+		default:
+			cleaned.WriteByte(text[i])
+			if base64.StdEncoding.DecodedLen(cleaned.Len()) > maxOutput+2 {
+				return "", false
+			}
+		}
+	}
+	s := cleaned.String()
+	data, err := base64.StdEncoding.DecodeString(s)
+	if err != nil && !strings.ContainsRune(s, '=') && len(s)%4 != 1 {
+		data, err = base64.RawStdEncoding.DecodeString(s)
+	}
+	if err != nil || len(data) > maxOutput || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return "", false
+	}
+	return string(data), true
 }
 
 func (a *analyzer) formatPrintf(format string, args []string) (string, bool) {
@@ -478,6 +673,9 @@ func isEchoOption(v string) bool {
 func (a *analyzer) redirectInput(src string, stmt *syntax.Stmt) []input {
 	var out []input
 	for _, r := range stmt.Redirs {
+		if r.N != nil && r.N.Value != "0" {
+			continue
+		}
 		switch r.Op {
 		case syntax.Hdoc, syntax.DashHdoc:
 			if r.Hdoc == nil {

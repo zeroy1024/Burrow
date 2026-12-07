@@ -52,6 +52,10 @@ type Connection struct {
 	// CanonicalID groups equivalent SSH/SFTP profiles for display. Grants,
 	// policies and accepted work retain the actual source ID and identity.
 	CanonicalID string `json:"-"`
+	// CaseSensitive and CanonicalPaths record probed remote filesystem
+	// capabilities when known; nil preserves conservative OS-based defaults.
+	CaseSensitive  *bool `json:"case_sensitive,omitempty"`
+	CanonicalPaths *bool `json:"canonical_paths,omitempty"`
 }
 
 type TransferRequest struct {
@@ -137,12 +141,25 @@ type Activity struct {
 	Error    string
 }
 
+type CommandApprovalRequest struct {
+	OperationID string
+	KeyID       string
+	KeyName     string
+	Connection  Connection
+	Command     string
+	Uncertain   []shellcmd.Uncertain
+}
+
 type Service struct {
 	Store   *store.Store
 	Backend Backend
 	// Observe receives every Activity on the calling goroutine; set it before
 	// the service starts. Nil observes nothing.
-	Observe     func(Activity)
+	Observe func(Activity)
+	// CommandApprover decides whether an ssh_exec command that passed static
+	// deny policies may proceed (nil = allow immediately, preserving default behavior).
+	CommandApprover func(ctx context.Context, req CommandApprovalRequest) error
+
 	ctx         context.Context
 	version     string
 	notify      func()
