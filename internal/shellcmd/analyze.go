@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -50,13 +50,14 @@ type Call struct {
 	// launchers it ran through, outermost first.
 	Text   string
 	script string
-	Via    []string
+	Via    []errcode.Text
 }
 
 // Uncertain is text whose invocations could not be determined.
 type Uncertain struct {
-	Text, Reason string
-	Via          []string
+	Text   string
+	Reason errcode.Text
+	Via    []errcode.Text
 }
 
 type Analysis struct {
@@ -86,28 +87,46 @@ type input struct {
 	parse bool
 }
 
-func (a *analyzer) uncertain(text, reason string, via []string) {
+func equalText(a, b errcode.Text) bool {
+	if a.Code != b.Code || a.Raw != b.Raw || a.Cause != b.Cause || a.Sep != b.Sep || len(a.Parts) != len(b.Parts) {
+		return false
+	}
+	if (a.Err == nil) != (b.Err == nil) {
+		return false
+	}
+	if a.Err != nil && a.Err.Error() != b.Err.Error() {
+		return false
+	}
+	for i := range a.Parts {
+		if !equalText(a.Parts[i], b.Parts[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *analyzer) uncertain(text string, reason errcode.Text, via []errcode.Text) {
 	for _, u := range a.out.Uncertain {
-		if u.Text == text && u.Reason == reason {
+		if u.Text == text && equalText(u.Reason, reason) {
 			return
 		}
 	}
 	a.out.Uncertain = append(a.out.Uncertain, Uncertain{Text: text, Reason: reason, Via: slices.Clone(via)})
 }
 
-func (a *analyzer) script(src string, via []string, depth int) {
+func (a *analyzer) script(src string, via []errcode.Text, depth int) {
 	if strings.TrimSpace(src) == "" || a.parsed[src] {
 		return
 	}
 	if depth > maxDepth || a.scripts >= maxScripts {
-		a.uncertain(src, locales.T("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
+		a.uncertain(src, errcode.Key("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
 		return
 	}
 	a.parsed[src] = true
 	a.scripts++
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
 	if err != nil {
-		a.uncertain(src, locales.T("messageUnableToFullyParseTheCommand")+err.Error(), via)
+		a.uncertain(src, errcode.FromError(errcode.Wrap("messageUnableToFullyParseTheCommand", err)), via)
 		return
 	}
 	// Collect before expanding: expansion may rewrite brace words into nodes
@@ -177,7 +196,7 @@ func (a *analyzer) script(src string, via []string, depth int) {
 		hasStdin := piped[stmt] || hasInputRedirect(stmt) || len(stdin) > 0
 		args, ok := a.words(src, call.Args)
 		if !ok {
-			a.uncertain(src, locales.T("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
+			a.uncertain(src, errcode.Key("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
 			continue
 		}
 		a.invoke(args, frame{text: span(src, call), script: src, stdin: stdin, hasStdin: hasStdin, via: via, depth: depth})
@@ -190,11 +209,15 @@ type frame struct {
 	text, script string
 	stdin        []input
 	hasStdin     bool
-	via          []string
+	via          []errcode.Text
 	depth        int
 }
 
 func (f frame) through(label string) frame {
+	return f.throughText(errcode.RawText(label))
+}
+
+func (f frame) throughText(label errcode.Text) frame {
 	f.via = append(slices.Clip(f.via), label)
 	return f
 }
@@ -205,11 +228,11 @@ func (a *analyzer) invoke(args []Arg, f frame) {
 	}
 	program := args[0]
 	if program.Dynamic && program.tail == "" {
-		a.uncertain(f.script, locales.T("messageTheCommandNameCannotBeDeterminedStatically"), f.via)
+		a.uncertain(f.script, errcode.Key("messageTheCommandNameCannotBeDeterminedStatically"), f.via)
 		return
 	}
 	if len(a.out.Calls) >= maxCalls {
-		a.uncertain(f.script, locales.T("messageTheNumberOfCommandsExceedsTheLimit"), f.via)
+		a.uncertain(f.script, errcode.Key("messageTheNumberOfCommandsExceedsTheLimit"), f.via)
 		return
 	}
 	names := programNames(program)
@@ -220,7 +243,7 @@ func (a *analyzer) invoke(args []Arg, f frame) {
 // nested runs a command string given as an argument, such as bash -c's. The
 // string is unknown when it carries expansions, so the whole enclosing script
 // becomes keyword-fallback text.
-func (a *analyzer) nested(arg Arg, reason string, f frame) {
+func (a *analyzer) nested(arg Arg, reason errcode.Text, f frame) {
 	if arg.Dynamic {
 		a.uncertain(f.script, reason, f.via)
 		return
@@ -229,10 +252,10 @@ func (a *analyzer) nested(arg Arg, reason string, f frame) {
 }
 
 func (a *analyzer) stdinScripts(f frame) {
-	f = f.through(locales.T("messageStandardInput"))
+	f = f.throughText(errcode.Key("messageStandardInput"))
 	if len(f.stdin) == 0 {
 		if f.hasStdin {
-			a.uncertain(f.script, locales.T("messageStandardInputContainsDynamicContent"), f.via)
+			a.uncertain(f.script, errcode.Key("messageStandardInputContainsDynamicContent"), f.via)
 		}
 		return
 	}
@@ -240,7 +263,7 @@ func (a *analyzer) stdinScripts(f frame) {
 		if in.parse {
 			a.script(in.text, f.via, f.depth+1)
 		} else {
-			a.uncertain(f.script, locales.T("messageStandardInputContainsDynamicContent"), f.via)
+			a.uncertain(f.script, errcode.Key("messageStandardInputContainsDynamicContent"), f.via)
 		}
 	}
 }

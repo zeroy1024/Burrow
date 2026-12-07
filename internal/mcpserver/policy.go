@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -18,61 +17,61 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/shellcmd"
 	"github.com/zeroy1024/Burrow/internal/store"
 )
 
 func ValidatePolicy(p store.MCPPolicy) error {
 	if strings.TrimSpace(p.Name) == "" || len(p.Name) > 200 {
-		return fail("invalid_argument", locales.T("messageEnterAValidPolicyNameUpToBytes"))
+		return failErr("invalid_argument", errcode.New("messageEnterAValidPolicyNameUpToBytes"))
 	}
 	if !p.AllConnections && len(p.ConnectionIDs) == 0 {
-		return fail("invalid_argument", locales.T("messageSelectApplicableConnectionsOrUseAllConnections"))
+		return failErr("invalid_argument", errcode.New("messageSelectApplicableConnectionsOrUseAllConnections"))
 	}
 	if len(p.ConnectionIDs) > 1000 {
-		return fail("invalid_argument", locales.T("messageAPolicyCanApplyToAtMostConnections"))
+		return failErr("invalid_argument", errcode.New("messageAPolicyCanApplyToAtMostConnections"))
 	}
 	if !p.AllKeys && len(p.KeyIDs) == 0 {
-		return fail("invalid_argument", locales.T("messageSelectApplicableKeys"))
+		return failErr("invalid_argument", errcode.New("messageSelectApplicableKeys"))
 	}
 	if p.Category == "ssh" {
 		if len(p.CommandRules) == 0 || len(p.CommandRules) > 100 {
-			return fail("invalid_argument", locales.T("messageTheNumberOfCommandRulesMustBeBetweenAnd"))
+			return failErr("invalid_argument", errcode.New("messageTheNumberOfCommandRulesMustBeBetweenAnd"))
 		}
 		for _, r := range p.CommandRules {
 			if r.Pattern == "" || len(r.Pattern) > 8192 {
-				return fail("invalid_argument", locales.T("messageTheCommandRuleIsEmptyOrTooLong"))
+				return failErr("invalid_argument", errcode.New("messageTheCommandRuleIsEmptyOrTooLong"))
 			}
 			if r.IgnoreCase && r.Mode != "command" {
-				return fail("invalid_argument", locales.T("messageOnlyCommandMatchingSupportsCaseInsensitiveArguments"))
+				return failErr("invalid_argument", errcode.New("messageOnlyCommandMatchingSupportsCaseInsensitiveArguments"))
 			}
 			switch r.Mode {
 			case "exact", "contains":
 			case "command":
 				if _, err := shellcmd.ParseRule(r.Pattern, r.IgnoreCase); err != nil {
-					return fail("invalid_argument", err.Error())
+					return failErr("invalid_argument", err)
 				}
 			case "regex":
 				if _, err := compilePolicyRegex(r.Pattern); err != nil {
-					return locales.Errf("messageInvalidRegularExpression2", err)
+					return errcode.Wrap("messageInvalidRegularExpression2", err)
 				}
 			default:
-				return fail("invalid_argument", locales.T("messageInvalidCommandMatchMode"))
+				return failErr("invalid_argument", errcode.New("messageInvalidCommandMatchMode"))
 			}
 		}
 		return nil
 	}
 	if p.Category != "files" || len(p.FileRules) == 0 || len(p.FileRules) > 100 {
-		return fail("invalid_argument", locales.T("messageInvalidFilePolicyOrNumberOfRules"))
+		return failErr("invalid_argument", errcode.New("messageInvalidFilePolicyOrNumberOfRules"))
 	}
 	for _, r := range p.FileRules {
 		if r.Side != "local" && r.Side != "remote" || r.Kind != "file" && r.Kind != "dir" || r.Path == "" || len(r.Path) > 4096 || strings.ContainsRune(r.Path, 0) {
-			return fail("invalid_argument", locales.T("messageInvalidFilePathRule"))
+			return failErr("invalid_argument", errcode.New("messageInvalidFilePathRule"))
 		}
 		if r.Side == "remote" && (!path.IsAbs(r.Path) || strings.ContainsRune(r.Path, '\\')) {
-			return fail("invalid_argument", locales.T("messageRemoteRulesMustUseAbsolutePaths"))
+			return failErr("invalid_argument", errcode.New("messageRemoteRulesMustUseAbsolutePaths"))
 		}
 		if r.Side == "local" {
 			if _, err := LocalPath(r.Path); err != nil {
@@ -81,7 +80,7 @@ func ValidatePolicy(p store.MCPPolicy) error {
 		}
 		for action := range r.DeniedActions {
 			if !slices.Contains([]string{"browse", "read", "create", "write", "rename", "move", "delete"}, action) {
-				return fail("invalid_argument", locales.T("messageInvalidFileActionType"))
+				return failErr("invalid_argument", errcode.New("messageInvalidFileActionType"))
 			}
 		}
 	}
@@ -119,7 +118,7 @@ func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command
 	}
 	var hits []store.MCPHit
 	var matches []Match
-	var reasons []string
+	var reasons []errcode.Text
 	var analysis *shellcmd.Analysis
 	for _, p := range policies {
 		if !applies(p, keyID, connectionID, "ssh") {
@@ -128,15 +127,15 @@ func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command
 		for i, r := range p.CommandRules {
 			rule := r.Mode + ": " + r.Pattern
 			if r.IgnoreCase {
-				rule += locales.T("messageCaseInsensitiveArguments")
+				rule += errcode.Key("messageCaseInsensitiveArguments").String()
 			}
 			hit := store.MCPHit{PolicyID: p.ID, Name: p.Name, Version: p.Version,
 				Category: p.Category, Rule: rule, Action: "exec"}
-			reason := fmt.Sprintf(locales.T("messagePolicyRule"), p.Name, rule)
+			reasonParts := []errcode.Text{errcode.FromError(errcode.Errorf("messagePolicyRule", p.Name, rule))}
 			if r.Mode == "command" {
 				matcher, err := s.cachedCommandRule(p, i, r)
 				if err != nil {
-					return nil, fail("invalid_policy", locales.T("messageTheSavedPolicyIsInvalidExecutionDenied"))
+					return nil, failErr("invalid_policy", errcode.New("messageTheSavedPolicyIsInvalidExecutionDenied"))
 				}
 				// One parse serves every command rule of every policy.
 				if analysis == nil {
@@ -147,19 +146,19 @@ func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command
 				if !ok {
 					continue
 				}
-				match := Match{Text: ev.Text, Via: strings.Join(ev.Via, " ▸ "), Fallback: ev.Fallback}
-				if ev.Fallback != "" {
-					reason += fmt.Sprintf(locales.T("messageConservativelyMatchedByKeyword"), ev.Fallback, clip(ev.Text))
+				match := Match{Text: ev.Text, Via: errcode.Concat(" ▸ ", ev.Via...).String(), Fallback: ev.Fallback.String()}
+				if !ev.Fallback.Empty() {
+					reasonParts = append(reasonParts, errcode.FromError(errcode.Errorf("messageConservativelyMatchedByKeyword", ev.Fallback, clip(ev.Text))))
 				} else {
-					reason += fmt.Sprintf(locales.T("messageMatchedCommand"), clip(ev.Text))
+					reasonParts = append(reasonParts, errcode.FromError(errcode.Errorf("messageMatchedCommand", clip(ev.Text))))
 					if match.Via != "" {
-						reason += locales.Named("policyVia", "via", match.Via)
+						reasonParts = append(reasonParts, errcode.NamedText("policyVia", "via", match.Via))
 					}
 					if ev.Count > 1 {
-						reason += locales.Named("policyMatchCount", "count", ev.Count)
+						reasonParts = append(reasonParts, errcode.NamedText("policyMatchCount", "count", ev.Count))
 					}
 				}
-				hits, matches, reasons = append(hits, hit), append(matches, match), append(reasons, reason)
+				hits, matches, reasons = append(hits, hit), append(matches, match), append(reasons, errcode.Concat("", reasonParts...))
 				continue
 			}
 			start, end := -1, -1
@@ -175,7 +174,7 @@ func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command
 			case "regex":
 				re, err := s.cachedRegexRule(p, i, r)
 				if err != nil {
-					return nil, fail("invalid_policy", locales.T("messageTheSavedPolicyIsInvalidExecutionDenied"))
+					return nil, failErr("invalid_policy", errcode.New("messageTheSavedPolicyIsInvalidExecutionDenied"))
 				}
 				if span := re.FindStringIndex(command); span != nil {
 					start, end = span[0], span[1]
@@ -187,19 +186,20 @@ func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command
 			match := Match{Text: command[start:end], Context: commandWord(command, start, end)}
 			switch {
 			case r.Mode == "exact":
-				reason += locales.T("messageExactlyMatchesTheFullCommand")
+				reasonParts = append(reasonParts, errcode.Key("messageExactlyMatchesTheFullCommand"))
 			case match.Text == "":
-				reason += fmt.Sprintf(locales.T("messageMatchedEmptyTextAtByte"), start)
+				reasonParts = append(reasonParts, errcode.FromError(errcode.Errorf("messageMatchedEmptyTextAtByte", start)))
 			case match.Context != match.Text:
-				reason += fmt.Sprintf(locales.T("messageMatchedIn"), clip(match.Text), clip(match.Context))
+				reasonParts = append(reasonParts, errcode.FromError(errcode.Errorf("messageMatchedIn", clip(match.Text), clip(match.Context))))
 			default:
-				reason += fmt.Sprintf(locales.T("messageMatched"), clip(match.Text))
+				reasonParts = append(reasonParts, errcode.FromError(errcode.Errorf("messageMatched", clip(match.Text))))
 			}
-			hits, matches, reasons = append(hits, hit), append(matches, match), append(reasons, reason)
+			hits, matches, reasons = append(hits, hit), append(matches, match), append(reasons, errcode.Concat("", reasonParts...))
 		}
 	}
 	if len(hits) > 0 {
-		return analysis, &Failure{Code: "intercepted", Message: locales.T("messageCommandDeniedByInterceptionPolicy") + strings.Join(reasons, "; "), Hits: hits, Matches: matches}
+		reasonText := errcode.Concat("", errcode.Key("messageCommandDeniedByInterceptionPolicy"), errcode.Concat("; ", reasons...))
+		return analysis, &Failure{Code: "intercepted", Message: reasonText.String(), Text: reasonText, Hits: hits, Matches: matches}
 	}
 	if needAnalysis && analysis == nil {
 		result := shellcmd.Analyze(command)
@@ -401,7 +401,7 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side strin
 	}
 	var hits []store.MCPHit
 	var matches []Match
-	var reasons []string
+	var reasons []errcode.Text
 	foldRemote := false
 	nfcRemote := false
 	if side == "remote" {
@@ -422,15 +422,15 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side strin
 				continue
 			}
 			if side == "remote" && caps.canonicalPaths != nil && !*caps.canonicalPaths {
-				return fail("path_unverifiable", locales.T("messageUnableToVerifyTheActualLocationOfTheProtectedPath"))
+				return failErr("path_unverifiable", errcode.New("messageUnableToVerifyTheActualLocationOfTheProtectedPath"))
 			}
 			target, err := targetCanonical(name)
 			if err != nil {
-				return fail("path_unverifiable", locales.T("messageUnableToVerifyTheActualLocationOfTheProtectedPath"))
+				return failErr("path_unverifiable", errcode.New("messageUnableToVerifyTheActualLocationOfTheProtectedPath"))
 			}
 			protected, err := ruleCanonical(r.Path)
 			if err != nil {
-				return fail("path_unverifiable", locales.T("messageUnableToVerifyTheActualPathOfTheInterceptionRule"))
+				return failErr("path_unverifiable", errcode.New("messageUnableToVerifyTheActualPathOfTheInterceptionRule"))
 			}
 			actual := target
 			// Match conservatively on platforms where case and Unicode aliases
@@ -468,12 +468,13 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side strin
 				// Report the canonical path: it may differ from the requested
 				// name when a symlink or alias led into the protected location.
 				hits, matches = append(hits, hit), append(matches, Match{Text: actual})
-				reasons = append(reasons, fmt.Sprintf(locales.T("messagePolicyRuleBlocksActualPathIsProtected"), p.Name, hit.Rule, action, actual))
+				reasons = append(reasons, errcode.FromError(errcode.Errorf("messagePolicyRuleBlocksActualPathIsProtected", p.Name, hit.Rule, action, actual)))
 			}
 		}
 	}
 	if len(hits) > 0 {
-		return &Failure{Code: "intercepted", Message: locales.T("messageFileOperationDeniedByInterceptionPolicy") + strings.Join(reasons, "; "), Hits: hits, Matches: matches}
+		reasonText := errcode.Concat("", errcode.Key("messageFileOperationDeniedByInterceptionPolicy"), errcode.Concat("; ", reasons...))
+		return &Failure{Code: "intercepted", Message: reasonText.String(), Text: reasonText, Hits: hits, Matches: matches}
 	}
 	return nil
 }
@@ -610,7 +611,7 @@ func ensureNoLocalSymlinks(root, rel string) error {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fail("path_unverifiable", locales.T("messageLocalTransferPathsCannotTraverseSymbolicLinks"))
+			return failErr("path_unverifiable", errcode.New("messageLocalTransferPathsCannotTraverseSymbolicLinks"))
 		}
 	}
 	return nil
@@ -644,7 +645,7 @@ func AuthorizeLocal(key store.MCPKey, name string, download bool) (string, error
 				if err != nil {
 					fallbackErr = err
 				} else {
-					fallbackErr = fail("path_unverifiable", locales.T("messageTheLocalPathIsOutsideThisKeySAuthorizedDirectories"))
+					fallbackErr = failErr("path_unverifiable", errcode.New("messageTheLocalPathIsOutsideThisKeySAuthorizedDirectories"))
 				}
 			}
 			continue
@@ -654,7 +655,7 @@ func AuthorizeLocal(key store.MCPKey, name string, download bool) (string, error
 		}
 		rel, ok := localRelToRoot(dir, root, info, name)
 		if !ok {
-			return "", fail("path_unverifiable", locales.T("messageLocalTransferPathsCannotTraverseSymbolicLinks"))
+			return "", failErr("path_unverifiable", errcode.New("messageLocalTransferPathsCannotTraverseSymbolicLinks"))
 		}
 		if err := ensureNoLocalSymlinks(root, rel); err != nil {
 			return "", err
@@ -664,5 +665,5 @@ func AuthorizeLocal(key store.MCPKey, name string, download bool) (string, error
 	if fallbackErr != nil {
 		return "", fallbackErr
 	}
-	return "", fail("permission_denied", locales.T("messageTheLocalPathIsOutsideThisKeySAuthorizedDirectories"))
+	return "", failErr("permission_denied", errcode.New("messageTheLocalPathIsOutsideThisKeySAuthorizedDirectories"))
 }

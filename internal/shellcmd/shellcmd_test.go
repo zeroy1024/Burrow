@@ -2,11 +2,26 @@ package shellcmd
 
 import (
 	"encoding/base64"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 )
+
+func textHasCode(t errcode.Text, code errcode.Code) bool {
+	if t.Code == code {
+		return true
+	}
+	for _, part := range t.Parts {
+		if textHasCode(part, code) {
+			return true
+		}
+	}
+	return false
+}
 
 func TestRuleMatch(t *testing.T) {
 	encoded := func(script string) string {
@@ -17,10 +32,11 @@ func TestRuleMatch(t *testing.T) {
 		return base64.StdEncoding.EncodeToString(data)
 	}
 	tests := []struct {
-		rule, command string
-		ignoreCase    bool
-		want          bool
-		via, fallback string // expected substrings when matched
+		rule, command         string
+		ignoreCase            bool
+		want                  bool
+		via                   string       // expected literal launcher chain substring
+		viaCode, fallbackCode errcode.Code // expected structured errcode keys
 	}{
 		// Plain words that only contain the program name.
 		{rule: "rm", command: "format disk", want: false},
@@ -83,7 +99,7 @@ func TestRuleMatch(t *testing.T) {
 		{rule: "cmd", command: `C:\Windows\System32\cmd.exe /c dir`, want: true},
 
 		// Scripts on stdin.
-		{rule: "rm", command: "bash <<'EOF'\nset -e\nrm -rf /tmp/x\nEOF", want: true, via: "标准输入"},
+		{rule: "rm", command: "bash <<'EOF'\nset -e\nrm -rf /tmp/x\nEOF", want: true, viaCode: errcode.Code("messageStandardInput")},
 		{rule: "rm", command: "ssh web1 <<'EOF'\nrm -rf /tmp/x\nEOF", want: true},
 		{rule: "rm", command: "ssh web1 bash -s <<EOF\nrm -rf $DIR\nEOF", want: true},
 		{rule: "rm", command: "bash <<< 'rm x'", want: true},
@@ -111,12 +127,12 @@ func TestRuleMatch(t *testing.T) {
 		{rule: "del /s", command: "del /S x", want: false},
 
 		// Unresolvable text falls back to keywords.
-		{rule: "rm", command: "CMD=rm; $CMD -rf /", want: true, fallback: "命令名"},
+		{rule: "rm", command: "CMD=rm; $CMD -rf /", want: true, fallbackCode: errcode.Code("messageTheCommandNameCannotBeDeterminedStatically")},
 		{rule: "rm", command: "$CMD -rf /", want: false},
-		{rule: "rm", command: `echo "unterminated; rm x`, want: true, fallback: "无法完整解析"},
+		{rule: "rm", command: `echo "unterminated; rm x`, want: true, fallbackCode: errcode.Code("messageUnableToFullyParseTheCommand")},
 		{rule: "rm", command: `echo "unterminated; format x`, want: false},
-		{rule: "rm", command: `X="rm -rf /"; bash -c "$X"`, want: true, fallback: "动态"},
-		{rule: "git push --force", command: "echo (git push --force)", want: true, fallback: "无法完整解析"},
+		{rule: "rm", command: `X="rm -rf /"; bash -c "$X"`, want: true, fallbackCode: errcode.Code("messageCCommandStringContainsDynamicContent")},
+		{rule: "git push --force", command: "echo (git push --force)", want: true, fallbackCode: errcode.Code("messageUnableToFullyParseTheCommand")},
 	}
 	for _, tt := range tests {
 		rule, err := ParseRule(tt.rule, tt.ignoreCase)
@@ -128,11 +144,17 @@ func TestRuleMatch(t *testing.T) {
 			t.Errorf("rule %q on %q: matched = %v, want %v (evidence %+v)", tt.rule, tt.command, got, tt.want, ev)
 			continue
 		}
-		if via := strings.Join(ev.Via, " ▸ "); got && !strings.Contains(via, tt.via) {
+		if via := errcode.Concat(" ▸ ", ev.Via...).String(); got && !strings.Contains(via, tt.via) {
 			t.Errorf("rule %q on %q: via = %q, want %q", tt.rule, tt.command, via, tt.via)
 		}
-		if got && !strings.Contains(ev.Fallback, tt.fallback) || tt.fallback == "" && ev.Fallback != "" {
-			t.Errorf("rule %q on %q: fallback = %q, want %q", tt.rule, tt.command, ev.Fallback, tt.fallback)
+		if got && tt.viaCode != "" && !slices.ContainsFunc(ev.Via, func(item errcode.Text) bool { return textHasCode(item, tt.viaCode) }) {
+			t.Errorf("rule %q on %q: via = %+v, want code %q", tt.rule, tt.command, ev.Via, tt.viaCode)
+		}
+		if got && tt.fallbackCode != "" && !textHasCode(ev.Fallback, tt.fallbackCode) {
+			t.Errorf("rule %q on %q: fallback = %+v, want code %q", tt.rule, tt.command, ev.Fallback, tt.fallbackCode)
+		}
+		if tt.fallbackCode == "" && !ev.Fallback.Empty() {
+			t.Errorf("rule %q on %q: unexpected fallback %q", tt.rule, tt.command, ev.Fallback.String())
 		}
 	}
 }
@@ -245,13 +267,13 @@ func TestHardenedShellcmdCases(t *testing.T) {
 		if !got {
 			continue
 		}
-		if tt.wantFallback && ev.Fallback == "" {
+		if tt.wantFallback && ev.Fallback.Empty() {
 			t.Errorf("rule %q on %q: expected fallback reason, got empty", tt.rule, tt.command)
 		}
-		if !tt.wantFallback && ev.Fallback != "" {
-			t.Errorf("rule %q on %q: unexpected fallback %q", tt.rule, tt.command, ev.Fallback)
+		if !tt.wantFallback && !ev.Fallback.Empty() {
+			t.Errorf("rule %q on %q: unexpected fallback %q", tt.rule, tt.command, ev.Fallback.String())
 		}
-		if via := strings.Join(ev.Via, " ▸ "); tt.via != "" && !strings.Contains(via, tt.via) {
+		if via := errcode.Concat(" ▸ ", ev.Via...).String(); tt.via != "" && !strings.Contains(via, tt.via) {
 			t.Errorf("rule %q on %q: via = %q, want substring %q", tt.rule, tt.command, via, tt.via)
 		}
 	}
@@ -363,8 +385,8 @@ func TestInlineScriptRunnersAndAwk(t *testing.T) {
 			t.Errorf("Analyze(%q): expected Uncertain entry for inline runner", cmd)
 		}
 		ev, ok := rmRule.Match(analysis)
-		if !ok || ev.Fallback == "" {
-			t.Errorf("rule %q on %q: matched=%v fallback=%q, want fallback match", "rm -rf /", cmd, ok, ev.Fallback)
+		if !ok || ev.Fallback.Empty() {
+			t.Errorf("rule %q on %q: matched=%v fallback=%q, want fallback match", "rm -rf /", cmd, ok, ev.Fallback.String())
 		}
 	}
 
@@ -431,14 +453,14 @@ func TestBase64PipeDecoder(t *testing.T) {
 		"echo '" + b64Rm + "' | base64 -d 3<<< '" + b64Ls + "' | sh",
 	} {
 		ev, ok := rmRule.Match(Analyze(cmd))
-		if !ok || ev.Fallback != "" {
-			t.Errorf("rule %q on %q: matched=%v fallback=%q, want direct match", "rm -rf /", cmd, ok, ev.Fallback)
+		if !ok || !ev.Fallback.Empty() {
+			t.Errorf("rule %q on %q: matched=%v fallback=%q, want direct match", "rm -rf /", cmd, ok, ev.Fallback.String())
 		}
 	}
 
 	// Decoded base64 piped into python3 triggers inline script fallback.
-	if ev, ok := rmRule.Match(Analyze("echo '" + b64Py + "' | base64 -d | python3")); !ok || ev.Fallback == "" {
-		t.Errorf("decoded base64 into python3: matched=%v fallback=%q, want fallback match", ok, ev.Fallback)
+	if ev, ok := rmRule.Match(Analyze("echo '" + b64Py + "' | base64 -d | python3")); !ok || ev.Fallback.Empty() {
+		t.Errorf("decoded base64 into python3: matched=%v fallback=%q, want fallback match", ok, ev.Fallback.String())
 	}
 
 	// Harmless static base64 payload decodes cleanly with no false match and no Uncertain.
@@ -475,8 +497,8 @@ func TestBase64PipeDecoder(t *testing.T) {
 		`base64 -d /tmp/rm | sh`,
 		"base64 -d <<< '" + b64Ls + "' < /tmp/rm | sh",
 	} {
-		if ev, ok := rmOnly.Match(Analyze(cmd)); !ok || ev.Fallback == "" {
-			t.Errorf("%q: matched=%v fallback=%q, want fallback match", cmd, ok, ev.Fallback)
+		if ev, ok := rmOnly.Match(Analyze(cmd)); !ok || ev.Fallback.Empty() {
+			t.Errorf("%q: matched=%v fallback=%q, want fallback match", cmd, ok, ev.Fallback.String())
 		}
 	}
 }
@@ -523,8 +545,8 @@ func TestShellcmdReviewBypassRegressions(t *testing.T) {
 			t.Errorf("%q: expected Uncertain, got none", cmd)
 			continue
 		}
-		if ev, ok := rmRule.Match(analysis); !ok || ev.Fallback == "" {
-			t.Errorf("%q: rule match = (%v, fallback=%q), want fallback match", cmd, ok, ev.Fallback)
+		if ev, ok := rmRule.Match(analysis); !ok || ev.Fallback.Empty() {
+			t.Errorf("%q: rule match = (%v, fallback=%q), want fallback match", cmd, ok, ev.Fallback.String())
 		}
 	}
 

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/profile"
 	"github.com/zeroy1024/Burrow/internal/workspace"
 	"golang.org/x/text/unicode/norm"
@@ -211,19 +211,19 @@ func RestoreNode(stored *SavedNode) *Node {
 
 func (saved *Snapshot) Validate() error {
 	if saved.Version != 4 || saved.NextID < 0 || saved.NextBatchID < 0 {
-		return locales.Err("messageInvalidTransferHistoryVersionOrCount")
+		return errcode.New("messageInvalidTransferHistoryVersionOrCount")
 	}
 	batches := map[int]SavedBatch{}
 	for _, batch := range saved.Batches {
 		if batch.ID <= 0 || batch.ID > saved.NextBatchID || batches[batch.ID].ID != 0 || batch.Policy < 0 || batch.Policy > 3 {
-			return locales.Err("messageInvalidTransferBatch")
+			return errcode.New("messageInvalidTransferBatch")
 		}
 		batches[batch.ID] = batch
 	}
 	groups := map[int]SavedConnection{}
 	for _, group := range saved.Connections {
 		if group.ID <= 0 || groups[group.ID].ID != 0 {
-			return locales.Err("messageDuplicateOrInvalidTransferConnectionId")
+			return errcode.New("messageDuplicateOrInvalidTransferConnectionId")
 		}
 		if err := profile.ValidateTransferEndpoint(group.Endpoint, false); err != nil {
 			return err
@@ -242,46 +242,46 @@ func (saved *Snapshot) Validate() error {
 				return err
 			}
 			if seen[step.ID] {
-				return locales.Err("messageTransferJumpHostSnapshotsContainALoop")
+				return errcode.New("messageTransferJumpHostSnapshotsContainALoop")
 			}
 			seen[step.ID] = true
 			if index < len(group.Steps)-1 && (index >= len(routeSteps) || !profile.SameTransferEndpoint(step, routeSteps[index])) {
-				return locales.Err("messageInvalidTransferGatewaySnapshotOrder")
+				return errcode.New("messageInvalidTransferGatewaySnapshotOrder")
 			}
 		}
 		if len(group.Steps) > 0 && len(group.Steps) != len(routeSteps)+1 {
-			return locales.Err("messageInvalidTransferGatewaySnapshotCount")
+			return errcode.New("messageInvalidTransferGatewaySnapshotCount")
 		}
 		if len(group.Steps) > 0 && !profile.SameTransferEndpoint(group.Endpoint, group.Steps[len(group.Steps)-1]) {
-			return locales.Err("messageTheTransferConnectionTargetDoesNotMatchItsSnapshot")
+			return errcode.New("messageTheTransferConnectionTargetDoesNotMatchItsSnapshot")
 		}
 		groups[group.ID] = group
 	}
 	sessions := map[int]SavedSession{}
 	for _, session := range saved.Sessions {
 		if session.ID <= 0 || sessions[session.ID].ID != 0 {
-			return locales.Err("messageDuplicateOrInvalidTransferFileSessionId")
+			return errcode.New("messageDuplicateOrInvalidTransferFileSessionId")
 		}
 		if err := profile.ValidateTransferEndpoint(session.Session.Endpoint, true); err != nil {
 			return err
 		}
 		if strings.TrimSpace(session.ViewID) != session.ViewID {
-			return locales.Err("messageInvalidFileSessionIdForTransfer")
+			return errcode.New("messageInvalidFileSessionIdForTransfer")
 		}
 		if strings.ContainsRune(session.LocalPath+session.RemotePath, '\x00') {
-			return locales.Err("messageInvalidTransferBrowsingPath")
+			return errcode.New("messageInvalidTransferBrowsingPath")
 		}
 		if session.Session.ProfileID != "" && session.Session.ProfileID != session.Session.Endpoint.ID {
-			return locales.Err("messageInvalidTransferSourceSessionId")
+			return errcode.New("messageInvalidTransferSourceSessionId")
 		}
 		if session.Session.Endpoint.Protocol == "ftp" {
 			if session.Session.Connection != 0 {
-				return locales.Err("messageFtpCannotReferenceAnSshConnection")
+				return errcode.New("messageFtpCannotReferenceAnSshConnection")
 			}
 		} else {
 			group, ok := groups[session.Session.Connection]
 			if !ok || !profile.SameTransferEndpoint(session.Session.Endpoint, group.Endpoint) || !profile.SameRoute(session.Session.Endpoint.GatewayRoute, group.Endpoint.GatewayRoute) {
-				return locales.Err("messageTheSftpConnectionSnapshotDoesNotMatch")
+				return errcode.New("messageTheSftpConnectionSnapshotDoesNotMatch")
 			}
 		}
 		sessions[session.ID] = session
@@ -289,7 +289,7 @@ func (saved *Snapshot) Validate() error {
 	ids := map[int]bool{}
 	for _, task := range saved.Tasks {
 		if task.MCP != nil && !validMCPTransfer(task.MCP, task) {
-			return locales.Err("messageInvalidMcpTransferIdentity")
+			return errcode.New("messageInvalidMcpTransferIdentity")
 		}
 		if task.ID <= 0 || task.ID > saved.NextID || ids[task.ID] || sessions[task.Session].ID == 0 ||
 			task.State < Queued || task.State > Failed || task.Transferred < 0 || batches[task.Batch].ID == 0 || task.Policy != batches[task.Batch].Policy ||
@@ -297,45 +297,45 @@ func (saved *Snapshot) Validate() error {
 			task.CleanupPending && task.State != Failed ||
 			!SafeName(task.Name) || !SafeName(task.Entry.Name) ||
 			!ValidPaths(task.SourcePath, task.TargetPath) {
-			return locales.Err("messageInvalidTransferTaskRecord")
+			return errcode.New("messageInvalidTransferTaskRecord")
 		}
 		ids[task.ID] = true
 		owned := map[string]bool{}
 		if task.Root == nil {
 			if task.Total != 0 || task.DoneBytes != 0 || len(task.Temporary) != 0 || task.State == Done {
-				return locales.Err("messageATransferTaskWithoutAManifestContainsPartialFiles")
+				return errcode.New("messageATransferTaskWithoutAManifestContainsPartialFiles")
 			}
 		} else {
 			if !canonicalTransferPath(task.SourceRemote, task.SourcePath) || !canonicalTransferPath(!task.SourceRemote, task.TargetPath) || task.Root.Source != task.SourcePath {
-				return locales.Err("messageInvalidTransferRootDirectoryPath")
+				return errcode.New("messageInvalidTransferRootDirectoryPath")
 			}
 			if task.Name != task.Root.Entry.Name || task.Name != Base(task.SourceRemote, task.SourcePath) {
-				return locales.Err("messageTheTransferSourceNameDoesNotMatchTheManifest")
+				return errcode.New("messageTheTransferSourceNameDoesNotMatchTheManifest")
 			}
 			expectedName := task.Name
 			if task.Root.Destination != "" {
 				expectedName = Base(!task.SourceRemote, task.Root.Destination)
 			}
 			if task.Entry.Name != expectedName {
-				return locales.Err("messageTheDisplayedTransferDestinationDoesNotMatchTheManifest")
+				return errcode.New("messageTheDisplayedTransferDestinationDoesNotMatchTheManifest")
 			}
 			total, done, err := validateTransferNode(task.Root, task.SourceRemote, task.SourcePath, task.TargetPath, owned, 0)
 			if err != nil {
 				return err
 			}
 			if total != task.Total || done != task.DoneBytes {
-				return locales.Err("messageTransferManifestTotalsDoNotMatch")
+				return errcode.New("messageTransferManifestTotalsDoNotMatch")
 			}
 			if task.State == Done && !task.Root.Done && !task.Root.Skipped {
-				return locales.Err("messageACompletedTransferStillHasAnIncompleteManifest")
+				return errcode.New("messageACompletedTransferStillHasAnIncompleteManifest")
 			}
 		}
 		if len(owned) != len(task.Temporary) {
-			return locales.Err("messageTheTransferTemporaryFileSetDoesNotMatch")
+			return errcode.New("messageTheTransferTemporaryFileSetDoesNotMatch")
 		}
 		for _, name := range task.Temporary {
 			if !owned[name] {
-				return locales.Err("messageATransferTemporaryFileIsNotInTheManifest")
+				return errcode.New("messageATransferTemporaryFileIsNotInTheManifest")
 			}
 			delete(owned, name)
 		}
@@ -379,53 +379,53 @@ func validateTransferNode(node *SavedNode, sourceRemote bool, source, destinatio
 ) (int64, int64, error) {
 	if node == nil || depth > 256 || node.Source != source || !canonicalTransferPath(sourceRemote, source) ||
 		!SafeName(node.Entry.Name) || node.Entry.Symlink || node.Entry.Size < 0 || node.Total < 0 || node.Done && node.Skipped {
-		return 0, 0, locales.Err("messageInvalidTransferManifestNode")
+		return 0, 0, errcode.New("messageInvalidTransferManifestNode")
 	}
 	if node.Committing &&
 		(node.Entry.Directory || node.Done || node.Skipped || node.Temporary == "") {
-		return 0, 0, locales.Err("messageInvalidTransferCommitPhase")
+		return 0, 0, errcode.New("messageInvalidTransferCommitPhase")
 	}
 	if node.Digest != "" {
 		decoded, err := hex.DecodeString(node.Digest)
 		if err != nil || len(decoded) != 32 || hex.EncodeToString(decoded) != node.Digest || node.Entry.Directory {
-			return 0, 0, locales.Err("messageInvalidTransferContentBaseline")
+			return 0, 0, errcode.New("messageInvalidTransferContentBaseline")
 		}
 	}
 	if node.Staged != nil && (node.Entry.Directory || node.Staged.Directory || node.Staged.Symlink ||
 		node.Staged.Size != node.Entry.Size || node.Digest == "") {
-		return 0, 0, locales.Err("messageInvalidTransferStagingBaseline")
+		return 0, 0, errcode.New("messageInvalidTransferStagingBaseline")
 	}
 	if checkpoint := node.Checkpoint; checkpoint != nil {
 		decoded, err := hex.DecodeString(checkpoint.Digest)
 		if node.Entry.Directory || node.Done || node.Skipped || node.Temporary == "" ||
 			checkpoint.Offset < 0 || checkpoint.Offset > node.Entry.Size || err != nil ||
 			len(decoded) != 32 || hex.EncodeToString(decoded) != checkpoint.Digest {
-			return 0, 0, locales.Err("messageInvalidTransferPrefixCheckpoint")
+			return 0, 0, errcode.New("messageInvalidTransferPrefixCheckpoint")
 		}
 	}
 	if partial := node.Partial; partial != nil {
 		if node.Checkpoint == nil || node.Entry.Directory || node.Done || node.Skipped ||
 			node.Temporary == "" || partial.Directory || partial.Symlink ||
 			partial.Size < node.Checkpoint.Offset || partial.Size > node.Entry.Size {
-			return 0, 0, locales.Err("messageInvalidTransferPartialFileBaseline")
+			return 0, 0, errcode.New("messageInvalidTransferPartialFileBaseline")
 		}
 	}
 	if node.Committing && (node.Staged == nil || node.Digest == "") {
-		return 0, 0, locales.Err("messageTheTransferCommitIsMissingAVerifiedBaseline")
+		return 0, 0, errcode.New("messageTheTransferCommitIsMissingAVerifiedBaseline")
 	}
 	targetRemote := !sourceRemote
 	if node.Destination != "" {
 		if !canonicalTransferPath(targetRemote, node.Destination) || Dir(targetRemote, node.Destination) != destinationParent ||
 			!validTransferDestinationName(node.Entry.Name, Base(targetRemote, node.Destination), node.Entry.Directory) {
-			return 0, 0, locales.Err("messageTheTransferDestinationEscapesItsDirectory")
+			return 0, 0, errcode.New("messageTheTransferDestinationEscapesItsDirectory")
 		}
 	}
 	if node.StageSetupFailed && (node.StageDirectory == "" || node.Temporary != "" || node.Done || node.Committing || node.Skipped) {
-		return 0, 0, locales.Err("messageInvalidTransferPartialFilePath")
+		return 0, 0, errcode.New("messageInvalidTransferPartialFilePath")
 	}
 	if node.StageDirectory != "" {
 		if node.Entry.Directory || node.Destination == "" || !validTransferTemporary(targetRemote, node.StageDirectory, node.Destination) || owned[node.StageDirectory] {
-			return 0, 0, locales.Err("messageThePrivateStagingDirectoryEscapesItsDestination")
+			return 0, 0, errcode.New("messageThePrivateStagingDirectoryEscapesItsDestination")
 		}
 		owned[node.StageDirectory] = true
 	}
@@ -436,65 +436,65 @@ func validateTransferNode(node *SavedNode, sourceRemote bool, source, destinatio
 		}
 		if node.Entry.Directory || node.Destination == "" || node.Done || node.Skipped ||
 			!valid || owned[node.Temporary] {
-			return 0, 0, locales.Err("messageInvalidTransferPartialFilePath")
+			return 0, 0, errcode.New("messageInvalidTransferPartialFilePath")
 		}
 		owned[node.Temporary] = true
 	}
 	if node.Approved != nil && (node.Destination == "" || node.Approved.Symlink || node.Approved.Directory != node.Entry.Directory || node.Approved.Size < 0) {
-		return 0, 0, locales.Err("messageInvalidTransferConflictBaseline")
+		return 0, 0, errcode.New("messageInvalidTransferConflictBaseline")
 	}
 	if !node.Entry.Directory {
 		if len(node.Children) != 0 || node.Total != node.Entry.Size {
-			return 0, 0, locales.Err("messageTheFileManifestContainsChildNodesOrAnIncorrectSize")
+			return 0, 0, errcode.New("messageTheFileManifestContainsChildNodesOrAnIncorrectSize")
 		}
 		if node.Skipped {
 			return 0, 0, nil
 		}
 		if node.Done {
 			if node.Destination == "" {
-				return 0, 0, locales.Err("messageACompletedFileHasNoDestinationPath")
+				return 0, 0, errcode.New("messageACompletedFileHasNoDestinationPath")
 			}
 			return node.Total, node.Total, nil
 		}
 		return node.Total, 0, nil
 	}
 	if node.Done && node.Destination == "" {
-		return 0, 0, locales.Err("messageACompletedDirectoryHasNoDestinationPath")
+		return 0, 0, errcode.New("messageACompletedDirectoryHasNoDestinationPath")
 	}
 	if node.Skipped && node.Destination != "" {
-		return 0, 0, locales.Err("messageASkippedDirectoryAlreadyContainsDestinationState")
+		return 0, 0, errcode.New("messageASkippedDirectoryAlreadyContainsDestinationState")
 	}
 	var original, total, done int64
 	seen := map[string]bool{}
 	for _, child := range node.Children {
 		if child == nil || seen[child.Entry.Name] || !SafeName(child.Entry.Name) {
-			return 0, 0, locales.Err("messageTheTransferManifestContainsDuplicateOrInvalidChildNodes")
+			return 0, 0, errcode.New("messageTheTransferManifestContainsDuplicateOrInvalidChildNodes")
 		}
 		seen[child.Entry.Name] = true
 		if node.Skipped && (child.Destination != "" || child.Done || child.Skipped) {
-			return 0, 0, locales.Err("messageASkippedDirectoryContainsProcessedChildren")
+			return 0, 0, errcode.New("messageASkippedDirectoryContainsProcessedChildren")
 		}
 		if child.Destination != "" && node.Destination == "" {
-			return 0, 0, locales.Err("messageAChildDestinationHasNoParentDirectory")
+			return 0, 0, errcode.New("messageAChildDestinationHasNoParentDirectory")
 		}
 		childTotal, childDone, err := validateTransferNode(child, sourceRemote, Join(sourceRemote, source, child.Entry.Name), node.Destination, owned, depth+1)
 		if err != nil {
 			return 0, 0, err
 		}
 		if child.Total > math.MaxInt64-original || childTotal > math.MaxInt64-total || childDone > math.MaxInt64-done {
-			return 0, 0, locales.Err("messageTransferManifestSizeOverflow")
+			return 0, 0, errcode.New("messageTransferManifestSizeOverflow")
 		}
 		original, total, done = original+child.Total, total+childTotal, done+childDone
 		if node.Done && !child.Done && !child.Skipped {
-			return 0, 0, locales.Err("messageACompletedDirectoryStillHasIncompleteChildren")
+			return 0, 0, errcode.New("messageACompletedDirectoryStillHasIncompleteChildren")
 		}
 	}
 	if original != node.Total {
-		return 0, 0, locales.Err("messageDirectoryManifestTotalSizesDoNotMatch")
+		return 0, 0, errcode.New("messageDirectoryManifestTotalSizesDoNotMatch")
 	}
 	if node.Skipped {
 		if done != 0 {
-			return 0, 0, locales.Err("messageASkippedDirectoryContainsCommittedChildren")
+			return 0, 0, errcode.New("messageASkippedDirectoryContainsCommittedChildren")
 		}
 		return 0, 0, nil
 	}
@@ -557,5 +557,5 @@ func RestoreTask[S any](stored SavedTask, batch *Batch, session, view *S) *Task[
 		Entry:        entry,
 		SourceRemote: stored.SourceRemote, SourcePath: stored.SourcePath, TargetPath: stored.TargetPath,
 		State: state, Transferred: stored.Transferred, Total: stored.Total, Started: stored.Started,
-		Completed: stored.Completed, ErrorText: locales.Raw(stored.Error), CleanupPending: stored.CleanupPending, Job: job, Persisted: true}
+		Completed: stored.Completed, ErrorText: errcode.RawText(stored.Error), CleanupPending: stored.CleanupPending, Job: job, Persisted: true}
 }

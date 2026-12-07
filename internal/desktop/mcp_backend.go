@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/localfs"
@@ -370,7 +371,7 @@ func (b *mcpDesktop) keepWriteCleanup(ctx context.Context, c mcpserver.Connectio
 		task := &transferTask{
 			ID: a.transfers.NextID, MCP: owner, Job: job, Session: a.snapshotTransferSession(c.Runtime.(*fileSession)),
 			State: transferFailed, CleanupPending: true,
-			ErrorText:  locales.Concat(locales.Key("messageTemporaryFileAwaitingCleanupAfterWriting"), locales.ErrorText(cause)),
+			ErrorText:  errcode.Concat("", errcode.Key("messageTemporaryFileAwaitingCleanupAfterWriting"), errcode.FromError(cause)),
 			SourcePath: job.SourcePath, TargetPath: job.TargetPath, Total: job.Total, Transferred: job.DoneBytes,
 			Entry: fileclient.Entry{Name: job.Name, Size: job.Root.Entry.Size},
 		}

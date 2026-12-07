@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/locales"
 )
 
 // stageHandle opens writes against a prepared staging target, hiding whether the
@@ -89,7 +89,7 @@ func (b localStageBackend) Prepare(ctx context.Context, job *Job, node *Node, _ 
 		return nil, err
 	}
 	if private {
-		return nil, locales.Errf("messageThisConnectionCannotSafelyCreateAPrivateTemporaryFileBeforeUploadingOverwritingThe", node.Destination)
+		return nil, errcode.Errorf("messageThisConnectionCannotSafelyCreateAPrivateTemporaryFileBeforeUploadingOverwritingThe", node.Destination)
 	}
 	if node.Temporary != "" {
 		if stageNeedsReadAccess(node) {
@@ -118,7 +118,7 @@ func (b localStageBackend) CheckRecoverStage(ctx context.Context, node *Node) (f
 	}
 	if stageNeedsReadAccess(node) && partial.Mode == 0600 {
 		if !matchesStageBaseline(node, partial) {
-			return partial, false, locales.Err("messageTheVerifiedStagedFileHasChanged")
+			return partial, false, errcode.New("messageTheVerifiedStagedFileHasChanged")
 		}
 		recordPrivateStageMode(node)
 	}
@@ -189,7 +189,7 @@ func (b sftpStageBackend) Prepare(ctx context.Context, job *Job, node *Node, run
 
 	if private && node.Temporary != "" {
 		if writer == nil && node.StageDirectory == "" {
-			return nil, locales.Err("messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot")
+			return nil, errcode.New("messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot")
 		}
 		if writer != nil {
 			if node.StageDirectory == "" {
@@ -278,7 +278,7 @@ func (b sftpStageBackend) CheckRecoverStage(ctx context.Context, node *Node) (fi
 			}
 		}
 		if !matchesStageBaseline(node, partial) {
-			return partial, false, locales.Err("messageTheVerifiedStagedFileHasChanged")
+			return partial, false, errcode.New("messageTheVerifiedStagedFileHasChanged")
 		}
 		recordPrivateStageMode(node)
 	}
@@ -345,7 +345,7 @@ func (b sftpStageBackend) checkLegacyStage(ctx context.Context, node *Node) erro
 		return err
 	}
 	if !matchesStageBaseline(node, entry) {
-		return locales.Errf("messageTheRecordedPartialFileHasChanged", node.Temporary)
+		return errcode.Errorf("messageTheRecordedPartialFileHasChanged", node.Temporary)
 	}
 	return nil
 }
@@ -391,10 +391,10 @@ func (b sftpStageBackend) checkCleanupStages(ctx context.Context, node *Node, ab
 		case statErr != nil:
 			err = statErr
 		case !matchesStageBaseline(node, entry):
-			err = locales.Err("messageTheTemporaryFileWasReplacedDeletionBlocked")
+			err = errcode.New("messageTheTemporaryFileWasReplacedDeletionBlocked")
 		case node.Checkpoint != nil && node.Checkpoint.Offset > 0:
 			if entry.Size < node.Checkpoint.Offset {
-				err = locales.Err("messageTheTemporaryFileWasReplacedDeletionBlocked")
+				err = errcode.New("messageTheTemporaryFileWasReplacedDeletionBlocked")
 			} else {
 				if stageNeedsReadAccess(node) {
 					err = restoreStageRead(ctx, b.target, node)
@@ -406,12 +406,12 @@ func (b sftpStageBackend) checkCleanupStages(ctx context.Context, node *Node, ab
 			}
 		case node.Checkpoint != nil && node.Checkpoint.Offset == 0:
 			if node.Checkpoint.Digest != emptySHA256Hex {
-				err = locales.Err("messageInvalidTransferPrefixCheckpoint")
+				err = errcode.New("messageInvalidTransferPrefixCheckpoint")
 			} else if entry.Symlink || entry.Directory || entry.Size < 0 || entry.Size > node.Entry.Size || entry.ModeKnown && !entry.Mode.IsRegular() {
-				err = locales.Err("messageTheTemporaryFileWasReplacedDeletionBlocked")
+				err = errcode.New("messageTheTemporaryFileWasReplacedDeletionBlocked")
 			}
 		case entry.Size != 0:
-			err = locales.Err("messageTheStagedFileHasNoVerifiableCheckpoint")
+			err = errcode.New("messageTheStagedFileHasNoVerifiableCheckpoint")
 		}
 	}
 	if err != nil {
@@ -438,7 +438,7 @@ func (b ftpStageBackend) Prepare(ctx context.Context, job *Job, node *Node, run 
 		return nil, err
 	}
 	if private && b.maker == nil {
-		return nil, locales.Errf("messageThisConnectionCannotSafelyCreateAPrivateTemporaryFileBeforeUploadingOverwritingThe", node.Destination)
+		return nil, errcode.Errorf("messageThisConnectionCannotSafelyCreateAPrivateTemporaryFileBeforeUploadingOverwritingThe", node.Destination)
 	}
 	if node.StageDirectory != "" {
 		err := checkPlainStageDirectory(ctx, b.target, node)
@@ -454,7 +454,7 @@ func (b ftpStageBackend) Prepare(ctx context.Context, job *Job, node *Node, run 
 		}
 	}
 	if private && node.Temporary != "" && node.StageDirectory == "" {
-		return nil, locales.Err("messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot")
+		return nil, errcode.New("messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot")
 	}
 	if node.Temporary != "" {
 		if stageNeedsReadAccess(node) {
@@ -507,7 +507,7 @@ func needsPrivateStage(job *Job, node *Node) (bool, error) {
 	private := node.StageDirectory != ""
 	if !job.SourceRemote && node.Approved != nil {
 		if !node.Approved.ModeKnown {
-			return false, locales.Errf("messageUnableToVerifyTheExistingDestinationSPermissionsOverwritingBlocked", node.Destination)
+			return false, errcode.Errorf("messageUnableToVerifyTheExistingDestinationSPermissionsOverwritingBlocked", node.Destination)
 		}
 		private = private || node.Approved.Mode.Perm()&0044 != 0044
 	}
@@ -516,7 +516,7 @@ func needsPrivateStage(job *Job, node *Node) (bool, error) {
 
 func checkRestrictedOverwrite(job *Job, node *Node, handle stageHandle, approved *fileclient.Entry) error {
 	if !job.SourceRemote && node.StageDirectory == "" && !handle.IsPrivate() && approved != nil && approved.Mode.Perm()&0044 != 0044 {
-		return locales.Err("messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot")
+		return errcode.New("messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot")
 	}
 	return nil
 }
@@ -605,7 +605,7 @@ func checkPlainStageDirectory(ctx context.Context, target fileclient.Client, nod
 		return err
 	}
 	if !entry.Directory || entry.Symlink || !entry.ModeKnown || entry.Mode.Perm() != 0700 {
-		return locales.Err("messagePrivateStagingDirectoryPermissionsChangedUploadWillNotContinue")
+		return errcode.New("messagePrivateStagingDirectoryPermissionsChangedUploadWillNotContinue")
 	}
 	return nil
 }
@@ -631,7 +631,7 @@ func statRecoverStage(ctx context.Context, target fileclient.Client, node *Node,
 		return partial, false, nil
 	}
 	if partial.Symlink || partial.Directory || partial.Size < 0 || partial.Size > node.Entry.Size {
-		return partial, false, locales.Err("messageTheStagedFileTypeOrSizeHasChanged")
+		return partial, false, errcode.New("messageTheStagedFileTypeOrSizeHasChanged")
 	}
 	return partial, true, nil
 }
@@ -644,30 +644,30 @@ func preservePermissionsCommon(ctx context.Context, target fileclient.Client, no
 	}
 	if preserver, ok := target.(fileclient.PermissionPreserver); ok {
 		if err := preserver.PreservePermissions(ctx, node.Destination, node.Temporary); err != nil {
-			return locales.Errf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
+			return errcode.Errorf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
 		}
 		staged, err := target.Stat(ctx, node.Temporary)
 		if err != nil {
 			return err
 		}
 		if staged.Symlink || staged.Directory || staged.Size != node.Entry.Size {
-			return locales.Errf("messageTheStagedFileHasChangedFileNotCommitted", node.Temporary)
+			return errcode.Errorf("messageTheStagedFileHasChangedFileNotCommitted", node.Temporary)
 		}
 		stagedCopy, partialCopy := staged, staged
 		node.Staged, node.Partial = &stagedCopy, &partialCopy
 		return nil
 	}
 	if !current.ModeKnown {
-		return locales.Errf("messageUnableToVerifyTheExistingDestinationSPermissionsOverwritingBlocked", node.Destination)
+		return errcode.Errorf("messageUnableToVerifyTheExistingDestinationSPermissionsOverwritingBlocked", node.Destination)
 	}
 	if !current.Mode.IsRegular() {
-		return locales.Errf("messageTheDestinationIsNotARegularFileOverwritingBlocked", node.Destination)
+		return errcode.Errorf("messageTheDestinationIsNotARegularFileOverwritingBlocked", node.Destination)
 	}
 	mask := fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
 	mode := current.Mode & mask
 	setter, ok := target.(fileclient.PermissionSetter)
 	if !ok {
-		return locales.Errf("messageTheDestinationDoesNotSupportPreservingFilePermissionsFileNotCommitted", node.Destination)
+		return errcode.Errorf("messageTheDestinationDoesNotSupportPreservingFilePermissionsFileNotCommitted", node.Destination)
 	}
 	refreshStage := func() {
 		statCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -680,14 +680,14 @@ func preservePermissionsCommon(ctx context.Context, target fileclient.Client, no
 	}
 	if preserveGroup != nil {
 		if err := preserveGroup(); err != nil {
-			return locales.Errf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
+			return errcode.Errorf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
 		}
 	}
 	if err := setter.Chmod(ctx, node.Temporary, mode); err != nil {
 		if verifyOwner {
 			refreshStage()
 		}
-		return locales.Errf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
+		return errcode.Errorf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
 	}
 	// Record the new permission bits before Stat so a subsequent cancel or drop
 	// does not leave node.Staged stuck on the pre-Chmod 0600 baseline.
@@ -708,7 +708,7 @@ func preservePermissionsCommon(ctx context.Context, target fileclient.Client, no
 	}
 	if staged.Symlink || staged.Directory || staged.Size != node.Entry.Size ||
 		!staged.ModeKnown || staged.Mode&mask != mode || verifyOwner && staged.Owner != current.Owner {
-		return locales.Errf("messageUnableToVerifyStagedFilePermissionsFileNotCommitted", node.Temporary)
+		return errcode.Errorf("messageUnableToVerifyStagedFilePermissionsFileNotCommitted", node.Temporary)
 	}
 	s, p := staged, staged
 	node.Staged, node.Partial = &s, &p
@@ -736,7 +736,7 @@ func cleanupStageDirectoryCommon(ctx context.Context, target fileclient.Client, 
 	entry, err := target.Stat(ctx, name)
 	if err == nil {
 		if !entry.Directory || entry.Symlink {
-			return locales.Err("messageThePrivateStagingDirectoryWasReplacedCleanupBlocked")
+			return errcode.New("messageThePrivateStagingDirectoryWasReplacedCleanupBlocked")
 		}
 		if checkEmpty != nil {
 			if err := checkEmpty(name); err != nil {
@@ -804,7 +804,7 @@ func prepareTransferResume(ctx context.Context, target fileclient.Client, node *
 	resume.exists = true
 	if partial.Symlink || partial.Directory || partial.Size < 0 || partial.Size > node.Entry.Size ||
 		partial.ModeKnown && !partial.Mode.IsRegular() {
-		return resume, locales.Errf("messageInvalidTemporaryFileState", node.Temporary)
+		return resume, errcode.Errorf("messageInvalidTemporaryFileState", node.Temporary)
 	}
 	if checkpoint := node.Checkpoint; checkpoint != nil && checkpoint.Offset > partial.Size {
 		// A failed network write may have acknowledged more bytes than the server
@@ -814,7 +814,7 @@ func prepareTransferResume(ctx context.Context, target fileclient.Client, node *
 	}
 	if node.Staged != nil && !sameTransferEntry(partial, *node.Staged) {
 		if !stagedMatchesPreCommitChmod(node, partial) {
-			return resume, locales.Errf("messageTheVerifiedTemporaryFileHasChanged", node.Temporary)
+			return resume, errcode.Errorf("messageTheVerifiedTemporaryFileHasChanged", node.Temporary)
 		}
 		// A crash occurred after PreservePermissions applied the approved
 		// destination mode (e.g. 0200/0400) and before PhaseCommitting was
@@ -828,16 +828,16 @@ func prepareTransferResume(ctx context.Context, target fileclient.Client, node *
 			return resume, err
 		}
 		if !sameTransferEntry(partial, *node.Staged) {
-			return resume, locales.Errf("messageTheVerifiedTemporaryFileHasChanged", node.Temporary)
+			return resume, errcode.Errorf("messageTheVerifiedTemporaryFileHasChanged", node.Temporary)
 		}
 	}
 	if node.Partial != nil && !sameTransferEntry(partial, *node.Partial) {
-		return resume, locales.Errf("messageTheRecordedPartialFileHasChanged", node.Temporary)
+		return resume, errcode.Errorf("messageTheRecordedPartialFileHasChanged", node.Temporary)
 	}
 	checkpoint := node.Checkpoint
 	if checkpoint == nil {
 		if partial.Size != 0 {
-			return resume, locales.Err("messageTheStagedFileHasNoVerifiableCheckpoint")
+			return resume, errcode.New("messageTheStagedFileHasNoVerifiableCheckpoint")
 		}
 		checkpoint = &Checkpoint{Digest: emptySHA256Hex}
 	}
@@ -854,7 +854,7 @@ func prepareTransferResume(ctx context.Context, target fileclient.Client, node *
 			return resume, err
 		}
 	} else if checkpoint.Digest != emptySHA256Hex {
-		return resume, locales.Err("messageInvalidTransferPrefixCheckpoint")
+		return resume, errcode.New("messageInvalidTransferPrefixCheckpoint")
 	}
 	resume.offset = checkpoint.Offset
 	node.Checkpoint, node.Partial = checkpoint, &partial
@@ -883,7 +883,7 @@ func verifiedTransferPrefix(ctx context.Context, target fileclient.Client, name 
 		if !mayGrow || !sameTransferEntry(baseline, partial) || partial.Owner != fresh.Owner ||
 			partial.ModeKnown != fresh.ModeKnown || fresh.Size <= partial.Size ||
 			size < partial.Size || size > fresh.Size || fresh.Size > limit {
-			return nil, partial, locales.Errf("messageThePartialFileChangedDuringVerification", name)
+			return nil, partial, errcode.Errorf("messageThePartialFileChangedDuringVerification", name)
 		}
 		partial, mayGrow = fresh, false
 	}
@@ -892,7 +892,7 @@ func verifiedTransferPrefix(ctx context.Context, target fileclient.Client, name 
 func readTransferPrefix(ctx context.Context, target fileclient.Client, name string, checkpoint *Checkpoint, limit int64) (hash.Hash, int64, error) {
 	input, err := target.OpenRead(ctx, name, 0)
 	if err != nil {
-		return nil, 0, locales.Errf("messageUnableToVerifyTheTransferredPortionItWasNotReused", name, err)
+		return nil, 0, errcode.Errorf("messageUnableToVerifyTheTransferredPortionItWasNotReused", name, err)
 	}
 	h := sha256.New()
 	prefix, readErr := io.CopyN(h, input, checkpoint.Offset)
@@ -907,10 +907,10 @@ func readTransferPrefix(ctx context.Context, target fileclient.Client, name stri
 		return nil, 0, errors.Join(readErr, closeErr)
 	}
 	if hex.EncodeToString(h.Sum(nil)) != checkpoint.Digest {
-		return nil, 0, locales.Errf("messageTheTransferredContentHasChangedItWasNotReused", name)
+		return nil, 0, errcode.Errorf("messageTheTransferredContentHasChangedItWasNotReused", name)
 	}
 	if tail > limit-checkpoint.Offset {
-		return nil, 0, locales.Errf("messageThePartialFileChangedDuringVerification", name)
+		return nil, 0, errcode.Errorf("messageThePartialFileChangedDuringVerification", name)
 	}
 	return h, prefix + tail, nil
 }
@@ -934,7 +934,7 @@ func hashTransferFile(ctx context.Context, client fileclient.Client, name string
 		return "", errors.Join(copyErr, closeErr)
 	}
 	if count != size {
-		return "", locales.Errf("messageTheVerificationFileSizeHasChanged", name)
+		return "", errcode.Errorf("messageTheVerificationFileSizeHasChanged", name)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

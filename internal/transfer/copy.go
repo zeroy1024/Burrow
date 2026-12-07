@@ -18,8 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/localfs"
 )
 
@@ -28,7 +28,7 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 ) error {
 	if job.Root == nil {
 		if !ValidPaths(job.SourcePath, job.TargetPath) {
-			return locales.Err("messageTransferPathEncodingInvalid")
+			return errcode.New("messageTransferPathEncodingInvalid")
 		}
 		sourcePath, err := transferAbsolute(ctx, source, job.SourceRemote, job.SourcePath)
 		if err != nil {
@@ -39,7 +39,7 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 			return err
 		}
 		if !SafeName(job.Name) {
-			return locales.Err("messageTheFilenameCannotBeSafelyUsedInTheDestinationPath")
+			return errcode.New("messageTheFilenameCannotBeSafelyUsedInTheDestinationPath")
 		}
 		root, err := buildTransferManifest(ctx, source, job.SourceRemote, sourcePath)
 		if err != nil {
@@ -112,20 +112,20 @@ func buildTransferManifest(ctx context.Context, client fileclient.Client, remote
 
 func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remote bool, source string, depth int) (*Node, error) {
 	if depth > 256 {
-		return nil, locales.Err("messageDirectoryNestingIsTooDeepTransferStopped")
+		return nil, errcode.New("messageDirectoryNestingIsTooDeepTransferStopped")
 	}
 	entry, err := client.Stat(ctx, source)
 	if err != nil {
 		return nil, err
 	}
 	if entry.Symlink {
-		return nil, locales.Errf("messageSymbolicLinksAreNotFollowedRecursively", source)
+		return nil, errcode.Errorf("messageSymbolicLinksAreNotFollowedRecursively", source)
 	}
 	if entry.ModeKnown && !entry.Directory && !entry.Mode.IsRegular() {
-		return nil, locales.Errf("messageTransferringSpecialFilesIsNotSupported", source)
+		return nil, errcode.Errorf("messageTransferringSpecialFilesIsNotSupported", source)
 	}
 	if entry.Size < 0 {
-		return nil, locales.Errf("messageInvalidFileSize", source)
+		return nil, errcode.Errorf("messageInvalidFileSize", source)
 	}
 	node := &Node{Source: source, Entry: entry}
 	if !entry.Directory {
@@ -139,7 +139,7 @@ func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remo
 	seen := map[string]bool{}
 	for _, child := range entries {
 		if !SafeName(child.Name) || seen[child.Name] {
-			return nil, locales.Err("messageTheDirectoryResponseContainsInvalidOrDuplicateFilenames")
+			return nil, errcode.New("messageTheDirectoryResponseContainsInvalidOrDuplicateFilenames")
 		}
 		seen[child.Name] = true
 		nested, err := buildTransferManifestAt(ctx, client, remote, Join(remote, source, child.Name), depth+1)
@@ -150,7 +150,7 @@ func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remo
 		// protocol Stat response must not replace it with another server path.
 		nested.Entry.Name = child.Name
 		if nested.Total > math.MaxInt64-node.Total {
-			return nil, locales.Err("messageTheTotalTransferSizeExceedsTheSupportedRange")
+			return nil, errcode.New("messageTheTotalTransferSizeExceedsTheSupportedRange")
 		}
 		node.Total += nested.Total
 		node.Children = append(node.Children, nested)
@@ -164,10 +164,10 @@ func verifySourceUnchanged(ctx context.Context, source fileclient.Client, node *
 		return err
 	}
 	if fresh.ModeKnown && !fresh.Directory && !fresh.Mode.IsRegular() && !fresh.Symlink {
-		return locales.Errf("messageTransferringSpecialFilesIsNotSupported", node.Source)
+		return errcode.Errorf("messageTransferringSpecialFilesIsNotSupported", node.Source)
 	}
 	if fresh.Symlink || fresh.Directory != node.Entry.Directory || (!fresh.Directory && !sameTransferEntry(fresh, node.Entry)) {
-		return locales.Errf("messageTheSourceFileChangedDuringTransfer", node.Source)
+		return errcode.Errorf("messageTheSourceFileChangedDuringTransfer", node.Source)
 	}
 	return nil
 }
@@ -229,7 +229,7 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 				return err
 			}
 		default:
-			return locales.Err("messageInvalidTransferCommitPhase")
+			return errcode.New("messageInvalidTransferCommitPhase")
 		}
 	}
 }
@@ -278,7 +278,7 @@ func (job *Job) stageFileNode(ctx context.Context, run *Run,
 			return nil, errors.Join(err, input.Close())
 		}
 		if hex.EncodeToString(prefix.Sum(nil)) != node.Checkpoint.Digest {
-			return nil, errors.Join(locales.Errf("messageTheSourceFileChangedDuringTransfer", node.Source), input.Close())
+			return nil, errors.Join(errcode.Errorf("messageTheSourceFileChangedDuringTransfer", node.Source), input.Close())
 		}
 	}
 	var copied int64
@@ -317,12 +317,12 @@ func (job *Job) stageFileNode(ctx context.Context, run *Run,
 	if copyErr == nil && copied == node.Entry.Size-offset {
 		var extra [1]byte
 		if _, err := io.ReadFull(input, extra[:]); err == nil {
-			copyErr = locales.Errf("messageTheSourceFileSizeChangedDuringTransfer", node.Source)
+			copyErr = errcode.Errorf("messageTheSourceFileSizeChangedDuringTransfer", node.Source)
 		} else if !errors.Is(err, io.EOF) {
 			copyErr = err
 		}
 	} else if copyErr == nil {
-		copyErr = locales.Errf("messageTheSourceFileSizeChangedDuringTransfer", node.Source)
+		copyErr = errcode.Errorf("messageTheSourceFileSizeChangedDuringTransfer", node.Source)
 	}
 	if err := errors.Join(copyErr, outputErr, input.Close()); err != nil {
 		return nil, err
@@ -333,7 +333,7 @@ func (job *Job) stageFileNode(ctx context.Context, run *Run,
 		return nil, err
 	}
 	if !sameTransferEntry(fresh, node.Entry) || node.Digest != "" && node.Digest != digest {
-		return nil, locales.Errf("messageTheSourceFileChangedDuringTransfer", node.Source)
+		return nil, errcode.Errorf("messageTheSourceFileChangedDuringTransfer", node.Source)
 	}
 	written, err := target.Stat(ctx, node.Temporary)
 	if err != nil {
@@ -341,7 +341,7 @@ func (job *Job) stageFileNode(ctx context.Context, run *Run,
 	}
 	if written.Symlink || written.Directory || written.Size != node.Entry.Size ||
 		written.ModeKnown && !written.Mode.IsRegular() {
-		return nil, locales.Errf("messageTheDestinationTemporaryFileSizeDoesNotMatch", node.Temporary)
+		return nil, errcode.Errorf("messageTheDestinationTemporaryFileSizeDoesNotMatch", node.Temporary)
 	}
 	node.markStaged(written, digest)
 	return handle, nil
@@ -425,7 +425,7 @@ func ensureTransferDirectory(ctx context.Context, target fileclient.Client, name
 		return target.Mkdir(ctx, name)
 	}
 	if err == nil && (!entry.Directory || entry.Symlink) {
-		return locales.Errf("messageTheDestinationIsNotARegularDirectory", name)
+		return errcode.Errorf("messageTheDestinationIsNotARegularDirectory", name)
 	}
 	return err
 }
@@ -468,7 +468,7 @@ func (job *Job) chooseDestination(ctx context.Context, run *Run,
 			if existing.Symlink || existing.Directory != source.Directory ||
 				!existing.Directory && existing.ModeKnown && !existing.Mode.IsRegular() {
 				release()
-				return "", nil, nil, false, locales.Errf("messageTheDestinationHasADifferentTypeOrIsASymbolicLinkChooseKeep", candidate)
+				return "", nil, nil, false, errcode.Errorf("messageTheDestinationHasADifferentTypeOrIsASymbolicLinkChooseKeep", candidate)
 			}
 			return candidate, &existing, release, false, nil
 		case 2:
@@ -604,7 +604,7 @@ func (run *Run) checkLocalDestination(ctx context.Context, target fileclient.Cli
 			}
 		}
 		if same {
-			return locales.Errf("messageTransferDestinationAlreadyUsed", name)
+			return errcode.Errorf("messageTransferDestinationAlreadyUsed", name)
 		}
 	}
 	return nil

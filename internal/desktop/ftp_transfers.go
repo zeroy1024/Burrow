@@ -427,7 +427,7 @@ func (a *app) transferRow(c *ui.Context, task *transferTask) {
 
 func (a *app) transferFailureNotice(c *ui.Context, task *transferTask) {
 	uikit.Toast(c, uikit.ToastProps{
-		ID: fmt.Sprintf("transfer-failed-%d", task.ID), Title: locales.Concat(locales.Raw(task.Entry.Name), locales.Key("messageTransferFailed")), Detail: task.ErrorText,
+		ID: fmt.Sprintf("transfer-failed-%d", task.ID), Title: locales.Concat(locales.Raw(task.Entry.Name), locales.Key("messageTransferFailed")), Detail: locales.FromText(task.ErrorText),
 		Tone: uikit.ToneDanger, Action: locales.Key("messageRetry"), OnAction: func() {
 			if !slices.Contains(a.transfers.Tasks, task) {
 				return

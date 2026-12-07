@@ -1,9 +1,12 @@
 package transfer
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/profile"
 	"github.com/zeroy1024/Burrow/internal/workspace"
@@ -69,5 +72,31 @@ func TestRepairLegacyTasksNormalizesOnlyKnownInconsistentFields(t *testing.T) {
 	if saved.Tasks[0].Root.Entry.Name != "data.txt" || saved.Tasks[1].Root.Temporary != "" || saved.Tasks[1].Root.Checkpoint != nil ||
 		saved.Tasks[2].Root.Temporary != stage+"/unknown" || len(saved.Tasks[1].Temporary) != 1 {
 		t.Fatal("legacy records were not repaired within their ownership bounds")
+	}
+}
+
+func TestTaskErrorTextRoundTripAndSentinel(t *testing.T) {
+	wrapped := fmt.Errorf("conflict: %w", ErrConflictCanceled)
+	if !errors.Is(wrapped, ErrConflictCanceled) {
+		t.Fatal("ErrConflictCanceled did not match wrapped error via errors.Is")
+	}
+	if !errcode.IsCode(wrapped, errcode.Code("messageTransferCancelled")) {
+		t.Fatal("ErrConflictCanceled missing expected errcode.Code")
+	}
+
+	batch := &Batch{ID: 1}
+	task := &Task[int]{
+		ID:        1,
+		State:     Failed,
+		ErrorText: errcode.Key("messageTemporaryFilesAwaitingCleanupAfterCancellation"),
+		Job:       &Job{Name: "a.txt", Batch: batch},
+	}
+	saved := task.Snapshot(1)
+	if saved.Error == "" || saved.Error != task.ErrorText.String() {
+		t.Fatalf("Snapshot Error = %q, want %q", saved.Error, task.ErrorText.String())
+	}
+	restored := RestoreTask[int](saved, batch, nil, nil)
+	if restored.ErrorText.String() != saved.Error {
+		t.Fatalf("RestoreTask ErrorText = %q, want %q", restored.ErrorText.String(), saved.Error)
 	}
 }

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/pattern"
@@ -32,9 +32,10 @@ type Rule struct {
 // text because an invocation could not be resolved; Count is the number of
 // distinct places matched.
 type Evidence struct {
-	Text, Fallback string
-	Via            []string
-	Count          int
+	Text     string
+	Fallback errcode.Text
+	Via      []errcode.Text
+	Count    int
 }
 
 // Keyword boundaries are word separators plus shell syntax, so "rm" matches
@@ -44,39 +45,39 @@ const boundary = "[\\s;&|()<>`$'\"/\\\\={}]"
 func ParseRule(pattern string, ignoreCase bool) (Rule, error) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(pattern), "")
 	if err != nil {
-		return Rule{}, locales.Errf("messageUnableToParseCommandRule", err)
+		return Rule{}, errcode.Wrap("messageUnableToParseCommandRule", err)
 	}
 	if len(file.Stmts) != 1 {
-		return Rule{}, locales.Err("messageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate")
+		return Rule{}, errcode.New("messageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate")
 	}
 	stmt := file.Stmts[0]
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown || len(stmt.Redirs) > 0 ||
 		len(call.Assigns) > 0 || len(call.Args) == 0 {
-		return Rule{}, locales.Err("messageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable")
+		return Rule{}, errcode.New("messageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable")
 	}
 	var tokens []string
 	cfg := &expand.Config{}
 	for _, w := range call.Args {
 		if dynamic(w) {
-			return Rule{}, locales.Err("messageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions")
+			return Rule{}, errcode.New("messageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions")
 		}
 		for field, err := range expand.FieldsSeq(cfg, w) {
 			if err != nil {
-				return Rule{}, locales.Errf("messageUnableToParseCommandRule", err)
+				return Rule{}, errcode.Wrap("messageUnableToParseCommandRule", err)
 			}
 			tokens = append(tokens, field)
 			if len(tokens) > 256 {
-				return Rule{}, locales.Err("messageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable")
+				return Rule{}, errcode.New("messageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable")
 			}
 		}
 	}
 	if len(tokens) == 0 {
-		return Rule{}, locales.Err("messageTheCommandRuleIsMissingACommandName")
+		return Rule{}, errcode.New("messageTheCommandRuleIsMissingACommandName")
 	}
 	r := Rule{program: normalize(tokens[0]), ignoreCase: ignoreCase}
 	if r.program == "" {
-		return Rule{}, locales.Err("messageTheCommandRuleIsMissingACommandName")
+		return Rule{}, errcode.New("messageTheCommandRuleIsMissingACommandName")
 	}
 	r.keywords = append(r.keywords, keyword(r.program, true))
 	optionsDone := false
@@ -149,7 +150,7 @@ func (r Rule) Match(a Analysis) (Evidence, bool) {
 		if r.matchKeywords(text) {
 			return Evidence{
 				Text:     text,
-				Fallback: r.program + locales.T("messageArgumentsContainDynamicContent"),
+				Fallback: errcode.Concat("", errcode.RawText(r.program), errcode.Key("messageArgumentsContainDynamicContent")),
 				Via:      call.Via,
 				Count:    1,
 			}, true

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 )
 
 // launcher describes a command that runs another command given in its
@@ -176,7 +176,7 @@ func (a *analyzer) launch(name string, args []Arg, f frame) {
 			rest = rest[1:]
 		}
 		joined, ok := joinArgs(rest)
-		a.nested(Arg{Value: joined, Dynamic: !ok}, locales.T("messageEvalArgumentsContainDynamicContent"), f.through("eval"))
+		a.nested(Arg{Value: joined, Dynamic: !ok}, errcode.Key("messageEvalArgumentsContainDynamicContent"), f.through("eval"))
 	case name == "source" || name == ".":
 		a.source(name, args, f)
 	case name == "trap":
@@ -213,12 +213,12 @@ func (a *analyzer) wrap(l *launcher, label string, args []Arg, from int, f frame
 	if l == launchers["sudo"] && hasSudoShellFlag(args[from:]) {
 		f = f.through(label)
 		for _, s := range scripts {
-			a.nested(s, label+locales.T("messageCommandStringContainsDynamicContent"), f)
+			a.nested(s, errcode.Concat("", errcode.RawText(label), errcode.Key("messageCommandStringContainsDynamicContent")), f)
 		}
 		for _, start := range starts {
 			a.invoke(args[start:], f)
 			joined, ok := joinArgs(args[start:])
-			a.nested(Arg{Value: joined, Dynamic: !ok}, label+locales.T("messageCommandContainsDynamicContent"), f)
+			a.nested(Arg{Value: joined, Dynamic: !ok}, errcode.Concat("", errcode.RawText(label), errcode.Key("messageCommandContainsDynamicContent")), f)
 		}
 		if l.stdin && len(starts) == 0 && len(scripts) == 0 {
 			a.stdinScripts(f)
@@ -227,13 +227,13 @@ func (a *analyzer) wrap(l *launcher, label string, args []Arg, from int, f frame
 	}
 	f = f.through(label)
 	for _, s := range scripts {
-		a.nested(s, label+locales.T("messageCommandStringContainsDynamicContent"), f)
+		a.nested(s, errcode.Concat("", errcode.RawText(label), errcode.Key("messageCommandStringContainsDynamicContent")), f)
 	}
 	for _, start := range starts {
 		a.invoke(args[start:], f)
 		if l.join {
 			joined, ok := joinArgs(args[start:])
-			a.nested(Arg{Value: joined, Dynamic: !ok}, label+locales.T("messageCommandContainsDynamicContent"), f)
+			a.nested(Arg{Value: joined, Dynamic: !ok}, errcode.Concat("", errcode.RawText(label), errcode.Key("messageCommandContainsDynamicContent")), f)
 		}
 	}
 	if l.stdin && len(starts) == 0 && len(scripts) == 0 {
@@ -250,7 +250,7 @@ func (a *analyzer) source(name string, args []Arg, f frame) {
 		return
 	}
 	if rest[0].Dynamic {
-		a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), f.via)
+		a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), f.via)
 		return
 	}
 	if rest[0].Value == "/dev/stdin" || rest[0].Value == "/dev/fd/0" || rest[0].Value == "/proc/self/fd/0" {
@@ -281,7 +281,7 @@ func (a *analyzer) trap(args []Arg, f frame) {
 	if !action.Dynamic && (action.Value == "" || action.Value == "-") {
 		return
 	}
-	a.nested(action, "trap"+locales.T("messageCommandStringContainsDynamicContent"), f.through("trap"))
+	a.nested(action, errcode.Concat("", errcode.RawText("trap"), errcode.Key("messageCommandStringContainsDynamicContent")), f.through("trap"))
 }
 
 func (a *analyzer) su(args []Arg, f frame) {
@@ -299,7 +299,7 @@ func (a *analyzer) su(args []Arg, f frame) {
 	}
 	suFrame := f.through("su")
 	for _, s := range scripts {
-		a.nested(s, "su"+locales.T("messageCommandStringContainsDynamicContent"), suFrame)
+		a.nested(s, errcode.Concat("", errcode.RawText("su"), errcode.Key("messageCommandStringContainsDynamicContent")), suFrame)
 	}
 	after := args[ddash+1:]
 	// If no user operand was consumed before --, skip at most one non-option user
@@ -472,7 +472,7 @@ func (a *analyzer) shell(name string, args []Arg, f frame) {
 		arg := args[i]
 		v := arg.Value
 		if arg.Dynamic && !optionsDone && len(operands) == 0 && !command {
-			a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), f.via)
+			a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), f.via)
 			return
 		}
 		if arg.Dynamic || optionsDone || len(operands) > 0 || v == "" || v[0] != '-' && v[0] != '+' {
@@ -493,7 +493,7 @@ func (a *analyzer) shell(name string, args []Arg, f frame) {
 		case v == "--command":
 			command = true
 		case strings.HasPrefix(v, "--command="):
-			a.nested(Arg{Value: v[len("--command="):]}, name+locales.T("messageCCommandStringContainsDynamicContent"), f.through(name+" -c"))
+			a.nested(Arg{Value: v[len("--command="):]}, errcode.Concat("", errcode.RawText(name), errcode.Key("messageCCommandStringContainsDynamicContent")), f.through(name+" -c"))
 			return
 		case strings.HasPrefix(v, "--"):
 		case v[0] == '-' || v[0] == '+':
@@ -510,7 +510,7 @@ func (a *analyzer) shell(name string, args []Arg, f frame) {
 	}
 	switch {
 	case command && len(operands) > 0:
-		a.nested(operands[0], name+locales.T("messageCCommandStringContainsDynamicContent"), f.through(name+" -c"))
+		a.nested(operands[0], errcode.Concat("", errcode.RawText(name), errcode.Key("messageCCommandStringContainsDynamicContent")), f.through(name+" -c"))
 	case len(operands) == 0 || readsStdin:
 		a.stdinScripts(f.through(name))
 	}
@@ -587,7 +587,7 @@ func (a *analyzer) kubectl(name string, args []Arg, f frame) {
 	}
 	if exec < 0 {
 		if hasDynamicBeforeExec {
-			a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), f.via)
+			a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), f.via)
 		}
 		return
 	}
@@ -603,7 +603,7 @@ func (a *analyzer) kubectl(name string, args []Arg, f frame) {
 	}
 	for _, arg := range args[exec+1 : limit] {
 		if arg.Dynamic {
-			a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), subFrame.via)
+			a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), subFrame.via)
 			break
 		}
 	}
@@ -624,7 +624,7 @@ func (a *analyzer) cmd(args []Arg, f frame) {
 			rest = append([]Arg{{Value: args[i].Value[2:]}}, rest...)
 		}
 		joined, ok := joinArgs(rest)
-		a.nested(Arg{Value: joined, Dynamic: !ok}, locales.T("messageCmdCCommandContainsDynamicContent"), f.through("cmd /c"))
+		a.nested(Arg{Value: joined, Dynamic: !ok}, errcode.Key("messageCmdCCommandContainsDynamicContent"), f.through("cmd /c"))
 		return
 	}
 }
@@ -636,7 +636,7 @@ func (a *analyzer) powershell(name string, args []Arg, f frame) {
 	f = f.through(name)
 	for i := 1; i < len(args); i++ {
 		if args[i].Dynamic {
-			a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), f.via)
+			a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), f.via)
 			return
 		}
 		rawArg := args[i].Value
@@ -667,7 +667,7 @@ func (a *analyzer) powershell(name string, args []Arg, f frame) {
 			} else if i+1 < len(args) && !args[i+1].Dynamic {
 				decoded, ok = decodeUTF16(args[i+1].Value)
 			}
-			a.nested(Arg{Value: decoded, Dynamic: !ok}, name+locales.T("messageEncodedCommandCannotBeDecoded"), f)
+			a.nested(Arg{Value: decoded, Dynamic: !ok}, errcode.Concat("", errcode.RawText(name), errcode.Key("messageEncodedCommandCannotBeDecoded")), f)
 			return
 		case param == "-f" || len(param) >= 3 && strings.HasPrefix("-file", param):
 			return
@@ -713,7 +713,7 @@ func (a *analyzer) psCommand(args []Arg, f frame) {
 		return
 	}
 	joined, ok := joinArgs(args)
-	a.nested(Arg{Value: joined, Dynamic: !ok}, locales.T("messagePowershellCommandContainsDynamicContent"), f)
+	a.nested(Arg{Value: joined, Dynamic: !ok}, errcode.Key("messagePowershellCommandContainsDynamicContent"), f)
 }
 
 func decodeUTF16(text string) (string, bool) {
@@ -736,7 +736,7 @@ func (a *analyzer) container(name string, args []Arg, f frame) {
 	label := name
 	for i := 1; i < len(args); i++ {
 		if args[i].Dynamic {
-			a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), f.via)
+			a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), f.via)
 			return
 		}
 		v := args[i].Value
@@ -771,7 +771,7 @@ func (a *analyzer) wrapContainer(label string, args []Arg, from int, allowEntryp
 			// Check if dynamic arg is unconsumed before the first start index
 			// (or no start found): mark uncertain conservatively.
 			if len(starts) == 0 {
-				a.uncertain(f.script, label+locales.T("messageArgumentsContainDynamicContent"), subFrame.via)
+				a.uncertain(f.script, errcode.Concat("", errcode.RawText(label), errcode.Key("messageArgumentsContainDynamicContent")), subFrame.via)
 				break
 			}
 		}
@@ -779,7 +779,7 @@ func (a *analyzer) wrapContainer(label string, args []Arg, from int, allowEntryp
 	if len(starts) > 0 {
 		for _, arg := range args[from:starts[0]] {
 			if arg.Dynamic {
-				a.uncertain(f.script, label+locales.T("messageArgumentsContainDynamicContent"), subFrame.via)
+				a.uncertain(f.script, errcode.Concat("", errcode.RawText(label), errcode.Key("messageArgumentsContainDynamicContent")), subFrame.via)
 				break
 			}
 		}
@@ -981,7 +981,7 @@ func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f fram
 		arg := args[i]
 		if arg.Dynamic {
 			if len(codes) == 0 && !optionsDone && !hasTarget {
-				a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), f.through(name).via)
+				a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), f.through(name).via)
 				return
 			}
 			if printEval && len(codes) == 0 {
@@ -1111,7 +1111,7 @@ func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f fram
 
 func (a *analyzer) markInlineUncertain(name string, codes, allArgs []Arg, f frame) {
 	subFrame := f.through(name)
-	reason := name + locales.T("messageCommandStringContainsDynamicContent")
+	reason := errcode.Concat("", errcode.RawText(name), errcode.Key("messageCommandStringContainsDynamicContent"))
 	var staticParts []string
 	for _, c := range codes {
 		if !c.Dynamic {
@@ -1138,16 +1138,16 @@ func (a *analyzer) markInlineUncertain(name string, codes, allArgs []Arg, f fram
 }
 
 func (a *analyzer) markStdinUncertain(f frame) {
-	f = f.through(locales.T("messageStandardInput"))
+	f = f.throughText(errcode.Key("messageStandardInput"))
 	if len(f.stdin) == 0 {
-		a.uncertain(f.script, locales.T("messageStandardInputContainsDynamicContent"), f.via)
+		a.uncertain(f.script, errcode.Key("messageStandardInputContainsDynamicContent"), f.via)
 		return
 	}
 	for _, in := range f.stdin {
 		if in.parse {
-			a.uncertain(in.text, locales.T("messageStandardInputContainsDynamicContent"), f.via)
+			a.uncertain(in.text, errcode.Key("messageStandardInputContainsDynamicContent"), f.via)
 		} else {
-			a.uncertain(f.script, locales.T("messageStandardInputContainsDynamicContent"), f.via)
+			a.uncertain(f.script, errcode.Key("messageStandardInputContainsDynamicContent"), f.via)
 		}
 	}
 }

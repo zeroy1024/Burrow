@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	sshsession "github.com/zeroy1024/Burrow/internal/session"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -42,7 +42,7 @@ type Task[S any] struct {
 	Transferred, Total     int64
 	Speed                  float64
 	Started, Completed     time.Time
-	ErrorText              locales.Text
+	ErrorText              errcode.Text
 	Job                    *Job
 	Run                    *Run
 	RemoveRequested        bool
@@ -147,7 +147,7 @@ func (task *Task[S]) Begin(base context.Context, cleanup bool) *Run {
 	run.Total.Store(task.Total)
 	task.Run, task.Speed = run, 0
 	if !cleanup {
-		task.State, task.ErrorText = Running, locales.Text{}
+		task.State, task.ErrorText = Running, errcode.Text{}
 		if task.Started.IsZero() {
 			task.Started = time.Now()
 		}
@@ -166,7 +166,7 @@ func (q *Queue[S]) Finish(task *Task[S], run *Run, cleanup bool, err error) bool
 			q.Tasks = slices.DeleteFunc(q.Tasks, func(candidate *Task[S]) bool { return candidate == task })
 		} else {
 			task.RemoveRequested, task.CleanupPending = false, true
-			task.State, task.ErrorText = Failed, locales.Concat(locales.Key("messageUnableToCleanUpTemporaryFilesAfterCancellation"), locales.ErrorText(err))
+			task.State, task.ErrorText = Failed, errcode.Concat("", errcode.Key("messageUnableToCleanUpTemporaryFilesAfterCancellation"), errcode.FromError(err))
 			task.FailureNotice = true
 		}
 	} else {
@@ -190,7 +190,7 @@ func (q *Queue[S]) Finish(task *Task[S], run *Run, cleanup bool, err error) bool
 				q.Tasks = slices.DeleteFunc(q.Tasks, func(candidate *Task[S]) bool { return candidate == task })
 			} else if q.Quitting {
 				task.RemoveRequested, task.CleanupPending = false, true
-				task.State, task.ErrorText = Failed, locales.Key("messageTemporaryFilesAwaitingCleanupAfterCancellation")
+				task.State, task.ErrorText = Failed, errcode.Key("messageTemporaryFilesAwaitingCleanupAfterCancellation")
 			} else {
 				task.CleanupPending = true
 				task.State = Failed
@@ -199,7 +199,7 @@ func (q *Queue[S]) Finish(task *Task[S], run *Run, cleanup bool, err error) bool
 			// A pause may already have been followed by resume. The old worker
 			// still has to finish before the new attempt can own its manifest.
 		} else {
-			task.State, task.ErrorText, task.FailureNotice = Failed, locales.ErrorText(err), true
+			task.State, task.ErrorText, task.FailureNotice = Failed, errcode.FromError(err), true
 		}
 	}
 	return false
@@ -224,7 +224,7 @@ func (task *Task[S]) Resume() bool {
 	if task.State == Running || task.State == Done || task.CleanupPending || task.RemoveRequested {
 		return false
 	}
-	task.State, task.ErrorText, task.FailureNotice = Queued, locales.Text{}, false
+	task.State, task.ErrorText, task.FailureNotice = Queued, errcode.Text{}, false
 	return true
 }
 
@@ -248,7 +248,7 @@ func (q *Queue[S]) Cancel(task *Task[S]) bool {
 	return true
 }
 
-var ErrConflictCanceled = locales.Err("messageTransferCancelled")
+var ErrConflictCanceled = errcode.New("messageTransferCancelled")
 
 type ClientResult struct {
 	Client fileclient.Client

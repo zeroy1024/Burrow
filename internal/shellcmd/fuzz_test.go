@@ -221,7 +221,7 @@ func FuzzRuleMatch(f *testing.F) {
 			t.Fatalf("inconsistent match result: ok=%v, Count=%d", ok1, ev1.Count)
 		}
 		ev2, ok2 := rule.Match(analysis)
-		if ok1 != ok2 || ev1.Count != ev2.Count || ev1.Text != ev2.Text || ev1.Fallback != ev2.Fallback || !slices.Equal(ev1.Via, ev2.Via) {
+		if ok1 != ok2 || ev1.Count != ev2.Count || ev1.Text != ev2.Text || !equalText(ev1.Fallback, ev2.Fallback) || !slices.EqualFunc(ev1.Via, ev2.Via, equalText) {
 			t.Fatalf("non-deterministic Rule.Match: (%v, %+v) != (%v, %+v)", ok1, ev1, ok2, ev2)
 		}
 	})

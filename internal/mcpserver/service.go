@@ -23,8 +23,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/shellcmd"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/store"
@@ -300,6 +300,7 @@ func (s *Service) matchesCachedActiveKey(secret string) bool {
 type Failure struct {
 	Code    string
 	Message string
+	Text    errcode.Text
 	Hits    []store.MCPHit
 	// Matches[i] is the part of the request that triggered Hits[i]. It goes
 	// back to the calling agent and is retained in the captured response;
@@ -315,9 +316,27 @@ type Match struct {
 	Text, Context, Via, Fallback string
 }
 
-func (e *Failure) Error() string { return e.Message }
+func (e *Failure) Error() string {
+	if e == nil {
+		return ""
+	}
+	if msg := e.Text.String(); msg != "" {
+		return msg
+	}
+	return e.Message
+}
 
-func fail(code, message string) error { return &Failure{Code: code, Message: message} }
+func (e *Failure) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Text.Err
+}
+
+func failErr(code string, err error) error {
+	text := errcode.FromError(err)
+	return &Failure{Code: code, Message: text.String(), Text: text}
+}
 
 func errorCode(err error) string {
 	var failure *Failure
@@ -393,7 +412,7 @@ func (s *Service) storageFault(err error) error {
 	}
 	s.mu.Unlock()
 	s.Changed()
-	return fail("audit_unavailable", locales.T("messageMcpStorageIsUnavailableNewOperationsAreBlocked"))
+	return failErr("audit_unavailable", errcode.New("messageMcpStorageIsUnavailableNewOperationsAreBlocked"))
 }
 
 func (s *Service) FailStorage(err error) error { return s.storageFault(err) }
@@ -403,7 +422,7 @@ func (s *Service) Accepting() bool { return s.accepting.Load() && !s.fault.Load(
 func (s *Service) DeletePolicy(ctx context.Context, id string) error {
 	if err := s.Store.MCPDeletePolicy(ctx, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return fail("not_found", locales.T("messageThePolicyNoLongerExistsRefreshAndTryAgain"))
+			return failErr("not_found", errcode.New("messageThePolicyNoLongerExistsRefreshAndTryAgain"))
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -426,7 +445,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (store.MCPKey
 			}
 			if errors.Is(err, sql.ErrNoRows) {
 				s.evictActiveKey(key.ID)
-				return store.MCPKey{}, fail("authentication_failed", locales.T("messageInvalidAccessKey"))
+				return store.MCPKey{}, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
 			}
 			// A readable key still authenticates recovery controls. Call rejects
 			// new business operations after this write fault.
@@ -441,12 +460,12 @@ func (s *Service) verifySecret(ctx context.Context, secret string) (store.MCPKey
 	var key store.MCPKey
 	id, _, ok := strings.Cut(strings.TrimPrefix(secret, "brw_mcp_"), ".")
 	if !ok || len(id) != 26 || len(secret) > 128 || !strings.HasPrefix(secret, "brw_mcp_") {
-		return key, fail("authentication_failed", locales.T("messageInvalidAccessKey"))
+		return key, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
 	}
 	key, err := s.Store.MCPKey(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		s.evictActiveKey(id)
-		return key, fail("authentication_failed", locales.T("messageInvalidAccessKey"))
+		return key, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -456,11 +475,11 @@ func (s *Service) verifySecret(ctx context.Context, secret string) (store.MCPKey
 	}
 	digest := sha256.Sum256([]byte(secret))
 	if subtle.ConstantTimeCompare(key.Digest, digest[:]) != 1 {
-		return store.MCPKey{}, fail("authentication_failed", locales.T("messageInvalidAccessKey"))
+		return store.MCPKey{}, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
 	}
 	if key.State != "active" {
 		s.evictActiveKey(id)
-		return key, fail("authentication_failed", locales.T("messageInvalidAccessKey"))
+		return key, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
 	}
 	return key, nil
 }
@@ -497,7 +516,7 @@ func (s *Service) validateKey(ctx context.Context, key *store.MCPKey) error {
 	key.UploadDirs, key.DownloadDirs = slices.Clone(key.UploadDirs), slices.Clone(key.DownloadDirs)
 	key.Name = strings.TrimSpace(key.Name)
 	if key.Name == "" || len(key.Name) > 200 {
-		return fail("invalid_argument", locales.T("messageEnterAValidKeyNameUpToBytes"))
+		return failErr("invalid_argument", errcode.New("messageEnterAValidKeyNameUpToBytes"))
 	}
 	connections, err := s.Backend.Connections(ctx)
 	if err != nil {
@@ -508,17 +527,17 @@ func (s *Service) validateKey(ctx context.Context, key *store.MCPKey) error {
 		g := &key.Grants[i]
 		index := slices.IndexFunc(connections, func(c Connection) bool { return c.ID == g.ConnectionID })
 		if index < 0 || seen[g.ConnectionID] {
-			return fail("invalid_argument", locales.T("messageAnAuthorizedConnectionIsMissingOrDuplicated"))
+			return failErr("invalid_argument", errcode.New("messageAnAuthorizedConnectionIsMissingOrDuplicated"))
 		}
 		seen[g.ConnectionID] = true
 		c := connections[index]
 		if g.Read && !c.Supports("read") || g.Write && !c.Supports("write") || g.Exec && !c.Supports("exec") {
-			return fail("invalid_argument", locales.T("messageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities"))
+			return failErr("invalid_argument", errcode.New("messageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities"))
 		}
 		if g.EndpointDigest == "" {
 			g.EndpointDigest = c.Identity
 		} else if g.EndpointDigest != c.Identity {
-			return fail("invalid_argument", locales.T("messageConnectionDetailsChangedConfirmAuthorizationAgain"))
+			return failErr("invalid_argument", errcode.New("messageConnectionDetailsChangedConfirmAuthorizationAgain"))
 		}
 	}
 	for _, dirs := range [][]string{key.UploadDirs, key.DownloadDirs} {
@@ -537,15 +556,15 @@ func (s *Service) UpdateKey(ctx context.Context, key store.MCPKey) error {
 	old, err := s.Store.MCPKey(ctx, key.ID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return fail("not_found", locales.T("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
+			return failErr("not_found", errcode.New("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
 		}
 		return err
 	}
 	if old.State == "revoked" {
-		return fail("invalid_argument", locales.T("messageARevokedKeyCannotBeRestored"))
+		return failErr("invalid_argument", errcode.New("messageARevokedKeyCannotBeRestored"))
 	}
 	if key.State != "active" && key.State != "disabled" && key.State != "revoked" {
-		return fail("invalid_argument", locales.T("messageInvalidKeyState"))
+		return failErr("invalid_argument", errcode.New("messageInvalidKeyState"))
 	}
 	key.Digest, key.CreatedAt, key.Prefix, key.LastUsedAt = old.Digest, old.CreatedAt, old.Prefix, old.LastUsedAt
 	if key.State == "revoked" {
@@ -555,10 +574,10 @@ func (s *Service) UpdateKey(ctx context.Context, key store.MCPKey) error {
 	}
 	if err := s.Store.MCPUpdateKey(ctx, key); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return fail("not_found", locales.T("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
+			return failErr("not_found", errcode.New("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
 		}
 		if errors.Is(err, store.ErrMCPKeyRevoked) {
-			return fail("invalid_argument", locales.T("messageARevokedKeyCannotBeRestored"))
+			return failErr("invalid_argument", errcode.New("messageARevokedKeyCannotBeRestored"))
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -571,14 +590,14 @@ func (s *Service) UpdateKey(ctx context.Context, key store.MCPKey) error {
 
 func (s *Service) SetKeyState(ctx context.Context, id, state string) error {
 	if state != "active" && state != "disabled" && state != "revoked" {
-		return fail("invalid_argument", locales.T("messageInvalidKeyState"))
+		return failErr("invalid_argument", errcode.New("messageInvalidKeyState"))
 	}
 	key, err := s.Store.MCPSetKeyState(ctx, id, state)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fail("not_found", locales.T("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
+		return failErr("not_found", errcode.New("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
 	}
 	if errors.Is(err, store.ErrMCPKeyRevoked) {
-		return fail("invalid_argument", locales.T("messageARevokedKeyCannotBeRestored"))
+		return failErr("invalid_argument", errcode.New("messageARevokedKeyCannotBeRestored"))
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -645,7 +664,7 @@ func (s *Service) SavePolicy(ctx context.Context, p store.MCPPolicy) error {
 	for _, id := range p.ConnectionIDs {
 		i := slices.IndexFunc(connections, func(c Connection) bool { return c.ID == id })
 		if i < 0 || p.Category == "ssh" && !connections[i].Supports("exec") || p.Category == "files" && !connections[i].Supports("read") {
-			return fail("invalid_argument", locales.T("messageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol"))
+			return failErr("invalid_argument", errcode.New("messageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol"))
 		}
 		if !slices.Contains(scoped, id) {
 			scoped = append(scoped, id)
@@ -663,14 +682,14 @@ func (s *Service) SavePolicy(ctx context.Context, p store.MCPPolicy) error {
 	}
 	p.ConnectionIDs = scoped
 	if len(p.ConnectionIDs) > 1000 {
-		return fail("invalid_argument", locales.T("messageTheNumberOfPolicyConnectionsExceedsTheLimit"))
+		return failErr("invalid_argument", errcode.New("messageTheNumberOfPolicyConnectionsExceedsTheLimit"))
 	}
 	if p.ID == "" {
 		p.ID, p.Version = rand.Text(), 1
 	}
 	if err := s.Store.MCPSavePolicy(ctx, p); err != nil {
 		if errors.Is(err, store.ErrMCPPolicyVersion) {
-			return fail("conflict", err.Error())
+			return failErr("conflict", err)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -685,7 +704,7 @@ func (s *Service) SavePolicy(ctx context.Context, p store.MCPPolicy) error {
 func (s *Service) SetPolicyEnabled(ctx context.Context, id string, enabled bool) error {
 	if err := s.Store.MCPSetPolicyEnabled(ctx, id, enabled); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return fail("not_found", locales.T("messageThePolicyNoLongerExistsRefreshAndTryAgain"))
+			return failErr("not_found", errcode.New("messageThePolicyNoLongerExistsRefreshAndTryAgain"))
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -719,7 +738,7 @@ func (s *Service) Authorize(ctx context.Context, keyID, connectionID, capability
 		return key, Connection{}, err
 	}
 	if key.State != "active" || !s.Accepting() {
-		return key, Connection{}, fail("permission_denied", locales.T("messageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting"))
+		return key, Connection{}, failErr("permission_denied", errcode.New("messageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting"))
 	}
 	connections, err := s.Backend.Connections(ctx)
 	if err != nil {
@@ -742,12 +761,12 @@ func (s *Service) Authorize(ctx context.Context, keyID, connectionID, capability
 			}
 		}
 	}
-	return key, Connection{}, fail("permission_denied", locales.T("messageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged"))
+	return key, Connection{}, failErr("permission_denied", errcode.New("messageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged"))
 }
 
 func LocalPath(name string) (string, error) {
 	if strings.ContainsRune(name, 0) || name == "" {
-		return "", fail("invalid_argument", locales.T("messageLocalPathCannotBeEmpty"))
+		return "", failErr("invalid_argument", errcode.New("messageLocalPathCannotBeEmpty"))
 	}
 	if name == "~" || strings.HasPrefix(name, "~/") {
 		home, err := os.UserHomeDir()
@@ -761,7 +780,7 @@ func LocalPath(name string) (string, error) {
 		}
 	}
 	if !filepath.IsAbs(name) {
-		return "", fail("invalid_argument", locales.T("messageLocalPathMustBeAbsolute"))
+		return "", failErr("invalid_argument", errcode.New("messageLocalPathMustBeAbsolute"))
 	}
 	return filepath.Clean(name), nil
 }
@@ -854,7 +873,7 @@ type inboundAudit struct {
 }
 
 func redactAuditKey(value []byte, secret string) []byte {
-	return bytes.ReplaceAll(value, []byte(secret), []byte(locales.T("messageAccessKeyHidden")))
+	return bytes.ReplaceAll(value, []byte(secret), []byte(errcode.Key("messageAccessKeyHidden").String()))
 }
 
 type auditResponseWriter struct {
@@ -909,7 +928,7 @@ func auditValue(value any, tool string, request bool) any {
 			credential := sensitive == "authorization" || sensitive == "secretkey" || sensitive == "password" ||
 				sensitive == "passphrase" || sensitive == "privatekey" || sensitive == "token" || sensitive == "apikey" || sensitive == "secret"
 			if credential {
-				v[key] = locales.T("messageAuthenticationInformationHidden")
+				v[key] = errcode.Key("messageAuthenticationInformationHidden").String()
 				continue
 			}
 			fileBody := key == "text" && (request && tool == "files_write" || !request && tool == "files_read")
@@ -977,7 +996,7 @@ func (s *Service) auditHTTP(w http.ResponseWriter, r *http.Request, key store.MC
 		action = tool
 	}
 	if !valid {
-		request = map[string]any{"http_method": r.Method, "body_bytes": len(raw), "body_omitted": locales.T("messageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit")}
+		request = map[string]any{"http_method": r.Method, "body_bytes": len(raw), "body_omitted": errcode.Key("messageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit").String()}
 	}
 	requestJSON, err := json.Marshal(auditRequestValue(request))
 	if err != nil {
@@ -1019,7 +1038,7 @@ func (s *Service) auditHTTP(w http.ResponseWriter, r *http.Request, key store.MC
 	if !capture.truncated && decodeAuditJSON(capture.body.Bytes(), &body) == nil {
 		body = auditValue(body, tool, false)
 	} else if capture.truncated {
-		body = map[string]any{"body_omitted": locales.T("messageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved")}
+		body = map[string]any{"body_omitted": errcode.Key("messageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved").String()}
 	} else if strings.HasPrefix(capture.Header().Get("Content-Type"), "text/event-stream") {
 		events := []any{}
 		for _, line := range bytes.Split(capture.body.Bytes(), []byte("\n")) {
@@ -1054,11 +1073,11 @@ func (s *Service) auditHTTP(w http.ResponseWriter, r *http.Request, key store.MC
 		}
 		if object, ok := body.(map[string]any); ok && object["error"] != nil {
 			op.Status, op.ErrorCode = "failed", "protocol_error"
-			op.Error = locales.T("messageTheMcpProtocolRequestFailedSeeResponseDetails")
+			op.Error = errcode.Key("messageTheMcpProtocolRequestFailedSeeResponseDetails").String()
 		}
 		if object, ok := body.(map[string]any); ok {
 			if result, ok := object["result"].(map[string]any); ok && result["isError"] == true {
-				op.Status, op.ErrorCode, op.Error = "failed", "tool_error", locales.T("messageTheToolRequestFailedSeeResponseDetails")
+				op.Status, op.ErrorCode, op.Error = "failed", "tool_error", errcode.Key("messageTheToolRequestFailedSeeResponseDetails").String()
 			}
 		}
 		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, At: op.FinishedAt, Detail: op.Error})

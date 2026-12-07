@@ -10,8 +10,8 @@ import (
 	"net/textproto"
 	"slices"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
-	"github.com/zeroy1024/Burrow/internal/locales"
 )
 
 // stageCommitter orchestrates staging, permission preservation, atomic rename commit,
@@ -121,23 +121,23 @@ func (c *stageCommitter) CommitStaged(
 	}
 	if !uncertainTransferCommit(ctx, c.target, err) {
 		node.abortCommit()
-		return false, destRelease, locales.Errf("messageUnableToCommitTransferredFile", err)
+		return false, destRelease, errcode.Wrap("messageUnableToCommitTransferredFile", err)
 	}
-	return false, destRelease, locales.Errf("messageTheCommitResultIsUncertainRetryingWillVerifyTheStagedFileAndDestination", err)
+	return false, destRelease, errcode.Wrap("messageTheCommitResultIsUncertainRetryingWillVerifyTheStagedFileAndDestination", err)
 }
 
 // RecoverCommit reconciles a node stuck in PhaseCommitting after an uncertain
 // rename, transitioning it cleanly to PhaseDone or rolling it back to PhaseStaged.
 func (c *stageCommitter) RecoverCommit(ctx context.Context, node *Node, run *Run) error {
 	uncertain := func(err error) error {
-		return locales.Errf("messageTheCommitResultIsStillUncertainVerifyItThenRetryOrCancelAnd", node.Destination, err)
+		return errcode.Errorf("messageTheCommitResultIsStillUncertainVerifyItThenRetryOrCancelAnd", node.Destination, err)
 	}
 	partial, partialExists, err := c.backend.CheckRecoverStage(ctx, node)
 	if err != nil {
 		return uncertain(err)
 	}
 	if partialExists && node.Staged != nil && !sameTransferEntry(partial, *node.Staged) {
-		return uncertain(locales.Err("messageTheVerifiedStagedFileHasChanged"))
+		return uncertain(errcode.New("messageTheVerifiedStagedFileHasChanged"))
 	}
 	entry, targetErr := c.target.Stat(ctx, node.Destination)
 	if errors.Is(targetErr, fs.ErrNotExist) {
@@ -145,7 +145,7 @@ func (c *stageCommitter) RecoverCommit(ctx context.Context, node *Node, run *Run
 			node.abortCommit()
 			return nil // The owned bytes remain staged; no final target exists.
 		}
-		return uncertain(locales.Err("messageNeitherTheStagedFileNorTheDestinationExists"))
+		return uncertain(errcode.New("messageNeitherTheStagedFileNorTheDestinationExists"))
 	}
 	if targetErr != nil {
 		return uncertain(targetErr)
@@ -156,10 +156,10 @@ func (c *stageCommitter) RecoverCommit(ctx context.Context, node *Node, run *Run
 			node.abortCommit()
 			return nil
 		}
-		return uncertain(locales.Err("messageTheDestinationTypeOrSizeDoesNotMatch"))
+		return uncertain(errcode.New("messageTheDestinationTypeOrSizeDoesNotMatch"))
 	}
 	if node.Digest == "" {
-		return uncertain(locales.Err("messageTheCommitCheckpointIsMissingItsDigest"))
+		return uncertain(errcode.New("messageTheCommitCheckpointIsMissingItsDigest"))
 	}
 	if partialExists {
 		retryFromStaged, err := c.backend.ReconcileSurvivingStage(ctx, node, partial, entry)
@@ -177,21 +177,21 @@ func (c *stageCommitter) RecoverCommit(ctx context.Context, node *Node, run *Run
 			node.markCommitted(c.job, run)
 			return nil
 		}
-		return uncertain(locales.Errf("messageUnableToReadBackTheDestinationForVerification", err))
+		return uncertain(errcode.Wrap("messageUnableToReadBackTheDestinationForVerification", err))
 	}
 	fresh, err := c.target.Stat(ctx, node.Destination)
 	if err != nil {
 		return uncertain(err)
 	}
 	if !sameTransferEntry(fresh, entry) {
-		return uncertain(locales.Err("messageTheDestinationChangedDuringVerification"))
+		return uncertain(errcode.New("messageTheDestinationChangedDuringVerification"))
 	}
 	if digest != node.Digest {
 		if partialExists {
 			node.abortCommit()
 			return nil
 		}
-		return uncertain(locales.Err("messageTheDestinationContentsDoNotMatch"))
+		return uncertain(errcode.New("messageTheDestinationContentsDoNotMatch"))
 	}
 	if partialExists {
 		absent, err := c.backend.PrepareCleanup(ctx, node)
@@ -200,7 +200,7 @@ func (c *stageCommitter) RecoverCommit(ctx context.Context, node *Node, run *Run
 		}
 		if !absent[node.Temporary] {
 			if err := c.target.Remove(ctx, node.Temporary, false); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return uncertain(locales.Errf("messageDestinationContentsVerifiedButTheStagedCopyCouldNotBeCleanedUp", err))
+				return uncertain(errcode.Wrap("messageDestinationContentsVerifiedButTheStagedCopyCouldNotBeCleanedUp", err))
 			}
 		}
 	}
@@ -251,7 +251,7 @@ func (c *stageCommitter) CleanupJob(ctx context.Context) error {
 			if err == nil {
 				privateDirectory := transferPrivateDirectory(c.job.Root, name)
 				if entry.Symlink || entry.Directory != privateDirectory {
-					err = locales.Err("messageTheTemporaryFileWasReplacedDeletionBlocked")
+					err = errcode.New("messageTheTemporaryFileWasReplacedDeletionBlocked")
 				} else {
 					err = c.target.Remove(ctx, name, privateDirectory)
 				}
@@ -329,21 +329,21 @@ func verifyCompletedTransfers(ctx context.Context, target fileclient.Client, nod
 	case PhaseDone:
 		entry, err := target.Stat(ctx, node.Destination)
 		if err != nil {
-			return locales.Errf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, err)
+			return errcode.Errorf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, err)
 		}
 		if entry.Symlink || entry.Directory != node.Entry.Directory ||
 			!entry.Directory && (entry.Size != node.Entry.Size || entry.ModeKnown && !entry.Mode.IsRegular()) {
-			return locales.Errf("messageTheCompletedDestinationTypeOrSizeHasChangedQueueItAgain", node.Destination)
+			return errcode.Errorf("messageTheCompletedDestinationTypeOrSizeHasChangedQueueItAgain", node.Destination)
 		}
 		// Skip redundant full-file network re-hashing for already-committed files
 		// whose remote/local stat metadata still matches the staged baseline.
 		if !entry.Directory && node.Digest != "" && !matchesCommittedStat(node, entry) {
 			digest, err := hashTransferFile(ctx, target, node.Destination, node.Entry.Size)
 			if err != nil && !matchesUnreadableDestination(node, entry, err) {
-				return locales.Errf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, err)
+				return errcode.Errorf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, err)
 			}
 			if err == nil && digest != node.Digest {
-				return locales.Errf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, locales.Err("messageTheDestinationContentsDoNotMatch"))
+				return errcode.Errorf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, errcode.New("messageTheDestinationContentsDoNotMatch"))
 			}
 		}
 		if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
