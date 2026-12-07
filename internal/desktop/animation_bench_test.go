@@ -51,7 +51,7 @@ func BenchmarkStartupSplashReveal(b *testing.B) {
 func BenchmarkSidebarSlideOverTerminal(b *testing.B) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off", Translucency: true}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	session := a.newDisconnectedSession(0, host{name: "Prod", address: "10.0.0.1", user: "ops", port: 22}, false, nil)
+	session := a.newDisconnectedSession("prod", host{name: "Prod", address: "10.0.0.1", user: "ops", port: 22}, false, nil)
 	session.output = make([]terminalLine, 30)
 	for i := range session.output {
 		session.output[i] = terminalLine{{Text: "deploy@prod-web-01:~/app$ journalctl -f --lines=50"}}

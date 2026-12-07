@@ -3,6 +3,7 @@ package desktop
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -192,7 +193,10 @@ func (a *app) catalogGroupMenu(c *ui.Context, group *hostGroup) []uikit.MenuEntr
 }
 
 func (a *app) catalogHostMenu(c *ui.Context, id hostID) []uikit.MenuEntry {
-	h := a.hosts[id]
+	h, ok := a.hostByID(id)
+	if !ok {
+		return nil
+	}
 	connectLabel, editLabel, deleteLabel := locales.T("messageConnectHost"), locales.T("messageEditHost"), locales.T("messageDeleteHost")
 	if a.section == sectionFiles {
 		connectLabel, editLabel, deleteLabel = locales.T("messageConnectSite"), locales.T("messageEditSite"), locales.T("messageDeleteSite")
@@ -252,7 +256,11 @@ func (a *app) catalogHostMenu(c *ui.Context, id hostID) []uikit.MenuEntry {
 
 func (a *app) catalogHostRow(c *ui.Context, slot catalogSlot) ui.Element {
 	t := theme.Current()
-	id, h := hostID(slot.key.id), a.hosts[slot.key.id]
+	id := slot.key.host
+	h, ok := a.hostByID(id)
+	if !ok {
+		return ui.Box(c)
+	}
 	_, system := a.hostSystem(h)
 	result := uikit.SiderRow(c, uikit.SiderRowProps{
 		Key: slot.key, Title: h.name, Subtitle: h.user + "@" + h.address, Description: system,
@@ -294,7 +302,10 @@ func (a *app) catalogHostRow(c *ui.Context, slot catalogSlot) ui.Element {
 }
 
 func (a *app) catalogHostContents(c *ui.Context, id hostID) {
-	h := a.hosts[id]
+	h, ok := a.hostByID(id)
+	if !ok {
+		return
+	}
 	a.catalogHostIcon(c, id)
 	uikit.SiderRowLabel(c, h.name, h.user+"@"+h.address)
 }
@@ -413,8 +424,20 @@ const (
 )
 
 type catalogKey struct {
-	kind catalogDragKind
-	id   int
+	kind  catalogDragKind
+	host  hostID
+	group string
+}
+
+func catalogHostKey(id hostID) catalogKey {
+	return catalogKey{kind: catalogHostDrag, host: id}
+}
+
+func catalogGroupKey(group *hostGroup) catalogKey {
+	if group.stableID != "" {
+		return catalogKey{kind: catalogGroupDrag, group: group.stableID}
+	}
+	return catalogKey{kind: catalogGroupDrag, group: strconv.Itoa(group.id)}
 }
 
 type catalogItemMotion struct {
@@ -510,10 +533,7 @@ func (a *app) syncCatalogWorkspacePreview(c *ui.Context) {
 		return
 	}
 	if d.workspacePreview == nil {
-		var endpoint host
-		if int(d.host.id) >= 0 && int(d.host.id) < len(a.hosts) {
-			endpoint = a.hosts[d.host.id]
-		}
+		endpoint, _ := a.hostByID(d.host.id)
 		session := &remoteSession{
 			host: d.host.id, endpoint: endpoint, state: disconnected,
 		}
@@ -582,7 +602,7 @@ func (a *app) trackCatalogDrag(c *ui.Context, row ui.Element, slot catalogSlot) 
 			autoExpanded: map[*hostGroup]bool{},
 		}
 		if d.kind == catalogHostDrag {
-			d.host = hostDrag{id: hostID(slot.key.id), group: slot.group}
+			d.host = hostDrag{id: slot.key.host, group: slot.group}
 			if slot.group != nil {
 				d.targetIndex = max(0, slices.Index(slot.group.hosts, d.host.id))
 			}
@@ -623,11 +643,14 @@ func (a *app) catalogExpanded(group *hostGroup) bool {
 }
 
 func (a *app) catalogMatches(group *hostGroup, id hostID) bool {
-	if group == nil || int(id) < 0 || int(id) >= len(a.hosts) {
+	if group == nil {
+		return false
+	}
+	h, ok := a.hostByID(id)
+	if !ok {
 		return false
 	}
 	query := strings.ToLower(strings.TrimSpace(a.page().query))
-	h := a.hosts[id]
 	if !a.catalogModeMatches(h) {
 		return false
 	}
@@ -678,7 +701,7 @@ func (a *app) catalogPlan(c *ui.Context) []catalogSlot {
 			y += 10
 		}
 		slot := catalogSlot{
-			key: catalogKey{kind: catalogGroupDrag, id: group.id}, group: group,
+			key: catalogGroupKey(group), group: group,
 			rect:        ui.Rect{X: viewport.X + 8, Y: y, W: width, H: t.Size.GroupRow},
 			placeholder: draggingGroup && group == d.group,
 		}
@@ -703,7 +726,7 @@ func (a *app) catalogPlan(c *ui.Context) []catalogSlot {
 			}
 			y += 2
 			slots = append(slots, catalogSlot{
-				key: catalogKey{kind: catalogHostDrag, id: int(ids[position])}, group: group,
+				key: catalogHostKey(ids[position]), group: group,
 				rect: ui.Rect{X: viewport.X + 8, Y: y, W: width, H: t.Size.CatalogRowHeight},
 			})
 			y += t.Size.CatalogRowHeight
@@ -811,7 +834,7 @@ func (a *app) updateCatalogDestination(c *ui.Context) {
 			if slot.group != group || slot.key.kind != catalogHostDrag {
 				continue
 			}
-			candidate := slices.Index(ids, hostID(slot.key.id))
+			candidate := slices.Index(ids, slot.key.host)
 			if candidate < 0 {
 				continue
 			}

@@ -186,7 +186,7 @@ func (a *app) showMainWindow() {
 }
 
 func (a *app) hideMainWindow() {
-	if a.quitPending {
+	if a.lifecyclePhase() == phaseQuitting {
 		return
 	}
 	if a.tray.icon == nil {
@@ -397,7 +397,7 @@ func (a *app) trayPanelAgents(c *ui.Context) {
 func (a *app) openAgentFromTray(view *agentView) {
 	a.closeTrayPanel()
 	a.showMainWindow()
-	if !a.businessReady() || a.security.dialog != nil || a.windowDialogOpen() {
+	if !a.businessReady() || a.windowDialogOpen() {
 		return
 	}
 	reveal := func() { a.revealAgentSession(view) }
@@ -487,7 +487,7 @@ func trayPanelList(c *ui.Context, title string, count int) ui.Element {
 func (a *app) openSessionFromTray(tab *workspaceTab, session *remoteSession) {
 	a.closeTrayPanel()
 	a.showMainWindow()
-	if !a.businessReady() || a.security.dialog != nil || a.windowDialogOpen() {
+	if !a.businessReady() || a.windowDialogOpen() {
 		return
 	}
 	focus := func() {

@@ -343,8 +343,11 @@ func (a *app) restoreWorkspaceTabs(saved *storedWorkspace) {
 			os: value.OS, system: value.System, protocol: value.Protocol, session: value.Config,
 		}
 		initializeSession(&endpoint)
-		id := hostID(slices.IndexFunc(a.hosts, func(h host) bool { return h.session.ID == stored.ProfileID }))
-		temporary := stored.Temporary || id < 0
+		id := hostID("")
+		if a.hasHost(hostID(stored.ProfileID)) {
+			id = hostID(stored.ProfileID)
+		}
+		temporary := stored.Temporary || id == ""
 		var group *sshConnectionGroup
 		if stored.Connection > 0 {
 			group = groups[stored.Connection]
@@ -397,7 +400,7 @@ type workspaceSaveState struct {
 }
 
 func (a *app) tickWorkspace(c *ui.Context) {
-	if a.catalogConfig.loadErr != nil || a.catalogSaving || a.quitPending || a.transfers.Quitting {
+	if a.catalogConfig.loadErr != nil || a.catalogSaving || a.lifecyclePhase() == phaseQuitting {
 		return
 	}
 	saved := a.workspaceSnapshot()

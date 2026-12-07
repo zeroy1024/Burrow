@@ -26,8 +26,8 @@ func TestSplitPaneKeepsOutputAndStatusReadableWhenUnfocused(t *testing.T) {
 				palette, _ := termtheme.Lookup(scheme)
 				a := &app{prefs: appPreferences{ReduceMotion: "off", Translucency: mode.translucent}}
 				a.terminal.prefs = termtheme.DefaultPrefs()
-				left := a.newDisconnectedSession(0, host{name: "Left", port: 22}, false, nil)
-				right := a.newDisconnectedSession(1, host{name: "Right", port: 22}, false, nil)
+				left := a.newDisconnectedSession("left", host{name: "Left", port: 22}, false, nil)
+				right := a.newDisconnectedSession("right", host{name: "Right", port: 22}, false, nil)
 				left.config.SSH.TermScheme = termtheme.Fixed(scheme).String()
 				left.output = []terminalLine{{
 					{Text: "Review one shell while typing into the other.", Foreground: terminalIndexed(4)},
@@ -112,7 +112,7 @@ func assertPaneBackgroundMatchesBars(t *testing.T, state string, frame *image.RG
 func TestTerminalPaneRelayoutAnimatesSurvivor(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	top := a.newDisconnectedSession(0, host{name: "Shell", port: 22}, false, nil)
+	top := a.newDisconnectedSession("shell", host{name: "Shell", port: 22}, false, nil)
 	top.config.SSH.TermScheme = termtheme.Fixed(termtheme.DefaultDark).String()
 	tab := &workspaceTab{paneTab: workspace.NewTab(top)}
 	a.tabs.Items = []*workspaceTab{tab}
@@ -200,9 +200,9 @@ func TestTerminalPaneRelayoutAnimatesSurvivor(t *testing.T) {
 func TestTerminalPaneDropKeepsTargetFarEdgeAnchored(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	top := a.newDisconnectedSession(0, host{name: "Top", port: 22}, false, nil)
-	middle := a.newDisconnectedSession(1, host{name: "Middle", port: 22}, false, nil)
-	bottom := a.newDisconnectedSession(2, host{name: "Bottom", port: 22}, false, nil)
+	top := a.newDisconnectedSession("top", host{name: "Top", port: 22}, false, nil)
+	middle := a.newDisconnectedSession("middle", host{name: "Middle", port: 22}, false, nil)
+	bottom := a.newDisconnectedSession("bottom", host{name: "Bottom", port: 22}, false, nil)
 	tab := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{
 		First: &terminalLayout{
 			First: &terminalLayout{Session: top}, Second: &terminalLayout{Session: middle}, Stacked: true, Ratio: .5,
@@ -256,8 +256,8 @@ func TestTerminalPaneDropKeepsTargetFarEdgeAnchored(t *testing.T) {
 func TestTerminalPaneSwapAnimatesTargetAndLandsGhost(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	left := a.newDisconnectedSession(0, host{name: "Left", port: 22}, false, nil)
-	right := a.newDisconnectedSession(1, host{name: "Right", port: 22}, false, nil)
+	left := a.newDisconnectedSession("left", host{name: "Left", port: 22}, false, nil)
+	right := a.newDisconnectedSession("right", host{name: "Right", port: 22}, false, nil)
 	tab := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{
 		First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .38,
 	}, Focused: left}}
@@ -328,8 +328,8 @@ func TestTerminalPaneSwapAnimatesTargetAndLandsGhost(t *testing.T) {
 func TestTerminalPaneCancelReturnKeepsOriginLiftedAndIgnoresStaleTabHover(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	left := a.newDisconnectedSession(0, host{name: "Left", port: 22}, false, nil)
-	right := a.newDisconnectedSession(1, host{name: "Right", port: 22}, false, nil)
+	left := a.newDisconnectedSession("left", host{name: "Left", port: 22}, false, nil)
+	right := a.newDisconnectedSession("right", host{name: "Right", port: 22}, false, nil)
 	tab := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{
 		First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5,
 	}, Focused: left}}
@@ -385,8 +385,8 @@ func TestTerminalPaneCancelReturnKeepsOriginLiftedAndIgnoresStaleTabHover(t *tes
 func TestTerminalPaneDropRejectsNoOpAndKeepsPreviewInsideTarget(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	first := a.newDisconnectedSession(0, host{name: "First", port: 22}, false, nil)
-	second := a.newDisconnectedSession(1, host{name: "Second", port: 22}, false, nil)
+	first := a.newDisconnectedSession("first", host{name: "First", port: 22}, false, nil)
+	second := a.newDisconnectedSession("second", host{name: "Second", port: 22}, false, nil)
 	tab := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{
 		First: &terminalLayout{Session: first}, Second: &terminalLayout{Session: second}, Ratio: .5,
 	}, Focused: first}}
@@ -408,8 +408,8 @@ func TestTerminalPaneDropRejectsNoOpAndKeepsPreviewInsideTarget(t *testing.T) {
 func TestDockPreviewHoldsAcrossDividerGap(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	left := a.newDisconnectedSession(0, host{name: "Left", port: 22}, false, nil)
-	right := a.newDisconnectedSession(1, host{name: "Right", port: 22}, false, nil)
+	left := a.newDisconnectedSession("left", host{name: "Left", port: 22}, false, nil)
+	right := a.newDisconnectedSession("right", host{name: "Right", port: 22}, false, nil)
 	tab := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{
 		First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5,
 	}, Focused: left}}
@@ -451,8 +451,8 @@ func TestDockPreviewHoldsAcrossDividerGap(t *testing.T) {
 func TestDragSinglePaneTabIntoAnotherTabLandsWithoutPanic(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	destSession := a.newDisconnectedSession(0, host{name: "Dest", port: 22}, false, nil)
-	srcSession := a.newDisconnectedSession(1, host{name: "Source", port: 22}, false, nil)
+	destSession := a.newDisconnectedSession("dest", host{name: "Dest", port: 22}, false, nil)
+	srcSession := a.newDisconnectedSession("source", host{name: "Source", port: 22}, false, nil)
 	destTab := &workspaceTab{id: 1, paneTab: workspace.NewTab(destSession)}
 	srcTab := &workspaceTab{id: 2, paneTab: workspace.NewTab(srcSession)}
 	a.tabs.Items = []*workspaceTab{destTab, srcTab}
@@ -503,9 +503,9 @@ func TestDragSinglePaneTabIntoAnotherTabLandsWithoutPanic(t *testing.T) {
 func TestGroupedTabCannotBeDraggedFromTabStrip(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	left := a.newDisconnectedSession(0, host{name: "Left", port: 22}, false, nil)
-	right := a.newDisconnectedSession(1, host{name: "Right", port: 22}, false, nil)
-	other := a.newDisconnectedSession(2, host{name: "Other", port: 22}, false, nil)
+	left := a.newDisconnectedSession("left", host{name: "Left", port: 22}, false, nil)
+	right := a.newDisconnectedSession("right", host{name: "Right", port: 22}, false, nil)
+	other := a.newDisconnectedSession("other", host{name: "Other", port: 22}, false, nil)
 	grouped := &workspaceTab{id: 1, paneTab: paneTab{
 		Root: &terminalLayout{
 			First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5,

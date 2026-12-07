@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
@@ -129,13 +130,13 @@ func TestKeyToBindingModifierGuard(t *testing.T) {
 func TestClosedTabsCapAndRemovePaneClosesEmptyTab(t *testing.T) {
 	a := &app{}
 	for i := range maxClosedTabs + 5 {
-		a.pushClosedTab(closedWorkspaceTab{host: hostID(i), section: sectionSSH})
+		a.pushClosedTab(closedWorkspaceTab{host: hostID(fmt.Sprintf("host-%d", i)), section: sectionSSH})
 	}
 	if len(a.closedTabs) != maxClosedTabs {
 		t.Fatalf("len(closedTabs) = %d, want %d", len(a.closedTabs), maxClosedTabs)
 	}
-	if a.closedTabs[0].host != 5 {
-		t.Fatalf("oldest retained closedTab host = %d, want 5", a.closedTabs[0].host)
+	if a.closedTabs[0].host != "host-5" {
+		t.Fatalf("oldest retained closedTab host = %q, want %q", a.closedTabs[0].host, "host-5")
 	}
 
 	s := &remoteSession{id: 1}

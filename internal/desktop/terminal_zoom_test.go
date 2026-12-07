@@ -15,9 +15,9 @@ import (
 func TestTerminalPaneZoomSurvivesWorkspaceResize(t *testing.T) {
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	left := a.newDisconnectedSession(0, host{name: "Left", port: 22}, false, nil)
-	below := a.newDisconnectedSession(1, host{name: "Below", port: 22}, false, nil)
-	right := a.newDisconnectedSession(2, host{name: "Right", port: 22}, false, nil)
+	left := a.newDisconnectedSession("left", host{name: "Left", port: 22}, false, nil)
+	below := a.newDisconnectedSession("below", host{name: "Below", port: 22}, false, nil)
+	right := a.newDisconnectedSession("right", host{name: "Right", port: 22}, false, nil)
 	tab := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{
 		First: &terminalLayout{
 			First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: below}, Stacked: true, Ratio: .5,
@@ -71,8 +71,8 @@ func TestBatch2DesktopLifecycleEdgeCases(t *testing.T) {
 	// 1. updatePaneClosures emptying a tab with another tab present must not nil-panic.
 	a := &app{prefs: appPreferences{ReduceMotion: "off"}}
 	a.terminal.prefs = termtheme.DefaultPrefs()
-	s1 := a.newDisconnectedSession(0, host{name: "S1", port: 22}, false, nil)
-	s2 := a.newDisconnectedSession(1, host{name: "S2", port: 22}, false, nil)
+	s1 := a.newDisconnectedSession("s1", host{name: "S1", port: 22}, false, nil)
+	s2 := a.newDisconnectedSession("s2", host{name: "S2", port: 22}, false, nil)
 	s1.closing = true
 	s1.closeStarted = time.Now().Add(-10 * time.Second)
 	tab1 := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{Session: s1}, Focused: s1}}

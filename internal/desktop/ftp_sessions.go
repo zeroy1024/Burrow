@@ -115,7 +115,11 @@ func (a *app) newFileSession(id hostID, endpoint host, temporary bool, connectio
 }
 
 func (a *app) openNewFileHost(id hostID) {
-	session := a.newFileSession(id, a.hosts[id], false, nil)
+	h, ok := a.hostByID(id)
+	if !ok {
+		return
+	}
+	session := a.newFileSession(id, h, false, nil)
 	a.fileSessions = append(a.fileSessions, session)
 	a.activeFile = len(a.fileSessions) - 1
 	a.startFileSession(session, false)
@@ -206,7 +210,7 @@ func (a *app) fileTabButton(c *ui.Context, list ui.Element, index int, session *
 	closing := input.Close
 	menu := []uikit.MenuEntry{
 		{ID: "edit", Label: locales.T("messageEditSession"), Icon: uikit.IconEdit,
-			Disabled: session.temporary || session.host < 0, OnChoose: func() { a.startEditHostDraft(session.host) }},
+			Disabled: session.temporary || session.host == "", OnChoose: func() { a.startEditHostDraft(session.host) }},
 		{ID: "after-edit", Separator: true},
 	}
 	if session.state == connected || session.state == connecting {
@@ -243,7 +247,10 @@ func connectionIndicatorState(state connectionState) uikit.ConnState {
 }
 
 func (a *app) catalogHostIcon(c *ui.Context, id hostID) {
-	h := a.hosts[id]
+	h, ok := a.hostByID(id)
+	if !ok {
+		return
+	}
 	if a.section == sectionFiles {
 		protocol := uikit.ProtocolSFTP
 		if h.protocol == "ftp" {
@@ -257,7 +264,10 @@ func (a *app) catalogHostIcon(c *ui.Context, id hostID) {
 }
 
 func (a *app) fileSiteDeleteError(id hostID) error {
-	deleted := a.hosts[id]
+	deleted, ok := a.hostByID(id)
+	if !ok {
+		return locales.Err("sessionUnavailableForTransfer")
+	}
 	for _, g := range a.gateways {
 		if g.SSHProfileID == deleted.session.ID {
 			return locales.Errf("messageThisHostIsReferencedByGatewayUpdateTheGatewayFirst", g.Name)
@@ -274,23 +284,25 @@ func (a *app) fileSiteDeleteError(id hostID) error {
 }
 
 func (a *app) deleteFileSite(id hostID, done func(error)) {
-	if int(id) < 0 || int(id) >= len(a.hosts) {
+	if !a.hasHost(id) {
 		done(locales.Err("sessionUnavailableForTransfer"))
 		return
 	}
-	profileID := a.hosts[id].session.ID
 	a.whenCatalogIdle(func() {
-		currentID := hostID(slices.IndexFunc(a.hosts, func(h host) bool { return h.session.ID == profileID }))
-		if currentID < 0 {
+		if !a.hasHost(id) {
 			done(locales.Err("sessionUnavailableForTransfer"))
 			return
 		}
-		a.deleteFileSiteNow(currentID, done)
+		a.deleteFileSiteNow(id, done)
 	})
 }
 
 func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
-	deleted := a.hosts[id]
+	deleted, ok := a.hostByID(id)
+	if !ok {
+		done(locales.Err("sessionUnavailableForTransfer"))
+		return
+	}
 	if err := a.fileSiteDeleteError(id); err != nil {
 		done(err)
 		return
@@ -310,14 +322,9 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 		return
 	}
 	a.commitCatalogSecretsAsync(changes, func() {
-		a.hosts = slices.Delete(a.hosts, int(id), int(id)+1)
+		a.removeHost(id)
 		for _, group := range a.groups {
 			group.hosts = slices.DeleteFunc(group.hosts, func(candidate hostID) bool { return candidate == id })
-			for i, candidate := range group.hosts {
-				if candidate > id {
-					group.hosts[i]--
-				}
-			}
 		}
 	}, func(err error) {
 		if err != nil {
@@ -326,9 +333,13 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 			return
 		}
 
-		// Hidden page drafts still refer to the compacted host array.
+		hostKey := catalogHostKey(id)
 		for i := range a.pages {
 			page := &a.pages[i]
+			delete(page.catalogItems, hostKey)
+			if page.catalogFlash != nil && *page.catalogFlash == hostKey {
+				page.catalogFlash = nil
+			}
 			if !page.draft.editing && !page.draft.deleting {
 				continue
 			}
@@ -338,8 +349,6 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 				}
 				page.draft.cancelTest()
 				page.draft, page.addHostOpen = hostDraft{}, false
-			} else if page.draft.id > id {
-				page.draft.id--
 			}
 		}
 		for i := len(a.fileSessions) - 1; i >= 0; i-- {
@@ -348,21 +357,17 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 				a.closeFileSession(i)
 			}
 		}
-		remainingFiles := map[*fileSession]bool{}
-		for _, session := range a.fileSessions {
-			remainingFiles[session] = true
+		detachDeletedFileSession := func(session *fileSession) {
+			if session != nil && !session.temporary && session.endpoint.session.ID == deleted.session.ID {
+				session.host, session.temporary = "", true
+			}
 		}
 		for _, task := range a.transfers.Tasks {
-			remainingFiles[task.Session] = true
+			detachDeletedFileSession(task.Session)
 		}
 		if a.mcpBackend != nil {
 			for _, session := range a.mcpBackend.sessions {
-				remainingFiles[session] = true
-			}
-		}
-		for _, closed := range a.closedTabs {
-			if closed.section == sectionFiles {
-				remainingFiles[closed.file] = true
+				detachDeletedFileSession(session)
 			}
 		}
 		a.closedTabs = slices.DeleteFunc(a.closedTabs, func(candidate closedWorkspaceTab) bool {
@@ -371,13 +376,6 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 			}
 			return !candidate.temporary && candidate.endpoint.session.ID == deleted.session.ID
 		})
-		for session := range remainingFiles {
-			if !session.temporary && session.endpoint.session.ID == deleted.session.ID {
-				session.host, session.temporary = -1, true
-			} else if session.host > id {
-				session.host--
-			}
-		}
 		for i := len(a.tabs.Items) - 1; i >= 0; i-- {
 			tab := a.tabs.Items[i]
 			removedFocused := false
@@ -389,8 +387,6 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 						tab.Focused = tab.Root.FirstSession()
 						removedFocused = true
 					}
-				} else if session.host > id {
-					session.host--
 				}
 			}
 			if tab.Root == nil {
@@ -400,11 +396,6 @@ func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
 					a.setPaneZoom(tab, false)
 				}
 				a.syncPaneZoom(tab)
-			}
-		}
-		for i, candidate := range a.closedTabs {
-			if candidate.section != sectionFiles && candidate.host > id {
-				a.closedTabs[i].host--
 			}
 		}
 		a.workspaceSave.last = nil
@@ -796,10 +787,11 @@ func (a *app) revealTransferredFile(c *ui.Context, task *transferTask) {
 	index := slices.Index(a.fileSessions, view)
 	if view == nil {
 		endpoint := task.Session.endpoint
-		profile := hostID(slices.IndexFunc(a.hosts, func(candidate host) bool {
-			return candidate.session.ID == endpoint.session.ID && candidate.protocol == endpoint.protocol
-		}))
-		view = a.newFileSession(profile, endpoint, task.Session.temporary || profile < 0, task.Session.connection)
+		profile := hostID("")
+		if saved, ok := a.hostByID(hostID(endpoint.session.ID)); ok && saved.protocol == endpoint.protocol {
+			profile = hostID(saved.session.ID)
+		}
+		view = a.newFileSession(profile, endpoint, task.Session.temporary || profile == "", task.Session.connection)
 		view.ftpSecret = task.Session.ftpSecret
 		a.fileSessions = append(a.fileSessions, view)
 		index = len(a.fileSessions) - 1

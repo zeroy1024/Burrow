@@ -39,14 +39,92 @@ type hostDrag struct {
 	group *hostGroup
 }
 
-func demoGroups() []*hostGroup {
+func (a *app) rebuildHostIndex() {
+	if len(a.hosts) == 0 {
+		a.hostIndex = nil
+		return
+	}
+	if a.hostIndex == nil {
+		a.hostIndex = make(map[hostID]int, len(a.hosts))
+	} else {
+		clear(a.hostIndex)
+	}
+	for i, h := range a.hosts {
+		if h.session.ID != "" {
+			a.hostIndex[hostID(h.session.ID)] = i
+		}
+	}
+}
+
+func (a *app) hostIndexByID(id hostID) (int, bool) {
+	if id == "" {
+		return -1, false
+	}
+	if a.hostIndex == nil && len(a.hosts) > 0 {
+		a.rebuildHostIndex()
+	}
+	idx, ok := a.hostIndex[id]
+	if !ok || idx < 0 || idx >= len(a.hosts) || hostID(a.hosts[idx].session.ID) != id {
+		return -1, false
+	}
+	return idx, true
+}
+
+func (a *app) hostByID(id hostID) (host, bool) {
+	idx, ok := a.hostIndexByID(id)
+	if !ok {
+		return host{}, false
+	}
+	return a.hosts[idx], true
+}
+
+func (a *app) hasHost(id hostID) bool {
+	_, ok := a.hostIndexByID(id)
+	return ok
+}
+
+func (a *app) setHost(h host) hostID {
+	id := hostID(h.session.ID)
+	if idx, ok := a.hostIndexByID(id); ok {
+		a.hosts[idx] = h
+		return id
+	}
+	if a.hostIndex == nil {
+		a.hostIndex = make(map[hostID]int, len(a.hosts)+1)
+	}
+	if id != "" {
+		a.hostIndex[id] = len(a.hosts)
+	}
+	a.hosts = append(a.hosts, h)
+	return id
+}
+
+func (a *app) removeHost(id hostID) (host, bool) {
+	idx, ok := a.hostIndexByID(id)
+	if !ok {
+		return host{}, false
+	}
+	removed := a.hosts[idx]
+	a.hosts = slices.Delete(a.hosts, idx, idx+1)
+	a.rebuildHostIndex()
+	return removed, true
+}
+
+func demoGroups(hosts []host) []*hostGroup {
+	ids := func(from, to int) []hostID {
+		out := make([]hostID, 0, to-from)
+		for _, h := range hosts[from:to] {
+			out = append(out, hostID(h.session.ID))
+		}
+		return out
+	}
 	return []*hostGroup{
-		{id: 0, scope: sectionSSH, name: "生产环境", hosts: []hostID{0, 1, 2, 3}},
-		{id: 1, scope: sectionSSH, name: "测试环境", hosts: []hostID{4, 5, 6}},
-		{id: 2, scope: sectionSSH, name: "个人", hosts: []hostID{7, 8}},
-		{id: 3, scope: sectionFiles, name: "生产环境", hosts: []hostID{}},
-		{id: 4, scope: sectionFiles, name: "测试环境", hosts: []hostID{}},
-		{id: 5, scope: sectionFiles, name: "个人", hosts: []hostID{}},
+		{id: 0, stableID: newSessionID(), scope: sectionSSH, name: "生产环境", hosts: ids(0, 4)},
+		{id: 1, stableID: newSessionID(), scope: sectionSSH, name: "测试环境", hosts: ids(4, 7)},
+		{id: 2, stableID: newSessionID(), scope: sectionSSH, name: "个人", hosts: ids(7, 9)},
+		{id: 3, stableID: newSessionID(), scope: sectionFiles, name: "生产环境", hosts: []hostID{}},
+		{id: 4, stableID: newSessionID(), scope: sectionFiles, name: "测试环境", hosts: []hostID{}},
+		{id: 5, stableID: newSessionID(), scope: sectionFiles, name: "个人", hosts: []hostID{}},
 	}
 }
 
@@ -104,7 +182,7 @@ func (a *app) catalogModeMatches(h host) bool {
 func (a *app) catalogModeCount(ids []hostID) int {
 	count := 0
 	for _, id := range ids {
-		if int(id) >= 0 && int(id) < len(a.hosts) && a.catalogModeMatches(a.hosts[id]) {
+		if h, ok := a.hostByID(id); ok && a.catalogModeMatches(h) {
 			count++
 		}
 	}
@@ -178,6 +256,7 @@ func (a *app) restoreCatalog(snapshot catalogSnapshot) {
 		*group = snapshot.groupValues[i]
 		group.hosts = slices.Clone(snapshot.groupValues[i].hosts)
 	}
+	a.rebuildHostIndex()
 }
 
 func (a *app) beginCatalogMove(change func()) func(error) {
@@ -218,7 +297,7 @@ func (a *app) loadCatalog() error {
 
 func (a *app) emptyCatalog() {
 	a.gateways, a.defaultGateway = nil, ""
-	a.hosts, a.keys = []host{}, []managedKey{}
+	a.hosts, a.hostIndex, a.keys = []host{}, nil, []managedKey{}
 	a.groups = []*hostGroup{}
 	a.savedWorkspace = nil
 }
@@ -271,7 +350,7 @@ func (a *app) readCatalog() error {
 		if g.scope != scope || p.Position != len(g.hosts) {
 			return errors.New("invalid profile group or order")
 		}
-		g.hosts = append(g.hosts, hostID(len(a.hosts)))
+		g.hosts = append(g.hosts, hostID(h.session.ID))
 		a.hosts = append(a.hosts, h)
 	}
 	for _, k := range c.Keys {
@@ -294,6 +373,7 @@ func (a *app) readCatalog() error {
 	if err := validateSessionCatalog(a.hosts, a.keys); err != nil {
 		return err
 	}
+	a.rebuildHostIndex()
 	a.defaultGateway = c.DefaultGatewayID
 	for _, record := range c.Gateways {
 		var g gatewayConfig
@@ -345,7 +425,11 @@ func (a *app) catalogSnapshotData() (store.Catalog, error) {
 		}
 		c.Groups = append(c.Groups, store.Group{ID: g.stableID, Scope: scope, Name: g.name, Position: order, Collapsed: g.collapsed})
 		for position, id := range g.hosts {
-			h := &a.hosts[id]
+			idx, ok := a.hostIndexByID(id)
+			if !ok {
+				return c, errors.New("group references missing profile")
+			}
+			h := &a.hosts[idx]
 			initializeSession(h)
 			if h.session.UpdatedAt.IsZero() {
 				h.session.UpdatedAt = time.Now().UTC()

@@ -776,14 +776,15 @@ func (a *app) dockSession(tab *workspaceTab, target *remoteSession, value any, p
 	var localSwap bool
 	switch source := value.(type) {
 	case hostDrag:
-		if int(source.id) < 0 || int(source.id) >= len(a.hosts) {
+		h, ok := a.hostByID(source.id)
+		if !ok {
 			return
 		}
 		targetNode := tab.Root.Find(target)
 		if targetNode == nil {
 			return
 		}
-		session = a.newDisconnectedSession(source.id, a.hosts[source.id], false, nil)
+		session = a.newDisconnectedSession(source.id, h, false, nil)
 		targetNode.Insert(session, zone)
 		a.startSSHSession(session, false)
 	case paneTransfer:

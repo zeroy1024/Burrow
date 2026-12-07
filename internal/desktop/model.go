@@ -21,7 +21,7 @@ const (
 	connectionFailed
 )
 
-type hostID int
+type hostID string
 
 type host struct {
 	session             sessionConfig
@@ -116,6 +116,7 @@ func demoHosts() []host {
 	}
 	for i := range hosts {
 		hosts[i].port = 22
+		initializeSession(&hosts[i])
 	}
 	return hosts
 }
@@ -215,8 +216,12 @@ func (a *app) selectTab(index int) {
 }
 
 func (a *app) openHost(id hostID) {
+	h, ok := a.hostByID(id)
+	if !ok {
+		return
+	}
 	a.nextTab++
-	session := a.newDisconnectedSession(id, a.hosts[id], false, nil)
+	session := a.newDisconnectedSession(id, h, false, nil)
 	a.tabs.Items = append(a.tabs.Items, &workspaceTab{id: a.nextTab, paneTab: workspace.NewTab(session)})
 	a.activateTab(len(a.tabs.Items) - 1)
 	a.startSSHSession(session, false)
@@ -457,19 +462,20 @@ func cloneHostEndpoint(endpoint host) host {
 // keep their captured endpoint; the caller replaces only its own transport group.
 func (a *app) latestSessionEndpoint(current host, temporary bool) (host, hostID, bool) {
 	if temporary {
-		return current, -1, false
+		return current, "", false
 	}
 	currentFiles := current.protocol == "sftp" || current.protocol == "ftp"
-	for index, saved := range a.hosts {
+	id := hostID(current.session.ID)
+	if saved, ok := a.hostByID(id); ok {
 		savedFiles := saved.protocol == "sftp" || saved.protocol == "ftp"
-		if saved.session.ID == current.session.ID && savedFiles == currentFiles {
+		if savedFiles == currentFiles {
 			changed := saved.protocol != current.protocol || !saved.session.UpdatedAt.Equal(current.session.UpdatedAt)
 			endpoint := cloneHostEndpoint(saved)
 			endpoint.session.GatewayRoute = nil
-			return endpoint, hostID(index), changed
+			return endpoint, id, changed
 		}
 	}
-	return current, -1, false
+	return current, "", false
 }
 
 func (a *app) runtimeSSHGroups() []*sshConnectionGroup {

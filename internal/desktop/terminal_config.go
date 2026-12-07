@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -157,6 +158,31 @@ func (config terminalConfig) validate() error {
 	return nil
 }
 
+func (config terminalConfig) validateWithThemes(importedThemes map[string]string) error {
+	if !slices.Contains([]string{"scheme", "card"}, config.Background) {
+		return locales.Err("messageInvalidTerminalBackgroundSource")
+	}
+	hasTheme := func(name string) bool {
+		_, imported := importedThemes[name]
+		return imported || termtheme.IsBundled(name)
+	}
+	if config.Mode != "follow" {
+		name, ok := strings.CutPrefix(config.Mode, "fixed:")
+		if !ok {
+			return locales.Err("messageInvalidTerminalColorSchemeMode")
+		}
+		if !hasTheme(name) {
+			return locales.Err("messageTheTerminalColorSchemeDoesNotExist")
+		}
+	}
+	for _, name := range []string{config.FollowLight, config.FollowDark} {
+		if !hasTheme(name) {
+			return locales.Err("messageTheLightOrDarkTerminalColorSchemeDoesNotExist")
+		}
+	}
+	return config.validate()
+}
+
 func (a *app) applyTerminalSettings() {
 	a.cellWidth = 0
 	a.terminal.revision++
@@ -168,9 +194,11 @@ func (a *app) applyTerminalSettings() {
 
 func (a *app) changeTerminalSettings(change func()) {
 	previous := a.terminal
+	previousLineHeightEdited := a.prefs.LineHeightEdited
 	change()
 	if err := a.saveTerminalSettings(); err != nil {
 		a.terminal = previous
+		a.prefs.LineHeightEdited = previousLineHeightEdited
 		a.terminalError = err
 		return
 	}
@@ -184,7 +212,7 @@ func (a *app) saveTerminalSettings() error {
 	if a.prefsLoadErr != nil {
 		return a.prefsLoadErr
 	}
-	if err := a.terminal.config().validate(); err != nil {
+	if err := a.terminal.config().validateWithThemes(a.terminal.imported); err != nil {
 		return err
 	}
 	a.preferencesChanged()

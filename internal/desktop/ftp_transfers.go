@@ -837,6 +837,7 @@ func (a *app) prepareTransferQuit(done func(error)) {
 	}
 	q.quitDone = append(q.quitDone, done)
 	q.Quitting = true
+	a.syncLifecycle()
 	for _, task := range q.Tasks {
 		if task.State == transferRunning || task.State == transferQueued {
 			task.State, task.Speed = transferPaused, 0
@@ -865,6 +866,7 @@ func (a *app) finishTransferQuitIfReady() {
 		q.storing = false
 		if err != nil {
 			q.Quitting = false
+			a.syncLifecycle()
 		}
 		callbacks := q.quitDone
 		q.quitDone = nil
@@ -997,8 +999,11 @@ func (a *app) restoreTransfers() (err error) {
 	owners := map[int]*fileSession{}
 	for _, stored := range saved.Sessions {
 		endpoint := transferStoredHost(stored.Session.Endpoint)
-		profile := hostID(slices.IndexFunc(a.hosts, func(h host) bool { return h.session.ID == stored.Session.ProfileID }))
-		session := a.newFileSession(profile, endpoint, stored.Session.Temporary || profile < 0, groups[stored.Session.Connection])
+		profile := hostID("")
+		if a.hasHost(hostID(stored.Session.ProfileID)) {
+			profile = hostID(stored.Session.ProfileID)
+		}
+		session := a.newFileSession(profile, endpoint, stored.Session.Temporary || profile == "", groups[stored.Session.Connection])
 		// Ownership follows the original tab identity, independently of profile edits.
 		session.restoreID = stored.ViewID
 		if stored.ViewID != "" {

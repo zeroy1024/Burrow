@@ -282,7 +282,7 @@ func (a *app) applyUpdatePreferences() {
 		mirror:      a.prefs.UpdateMirror,
 		ready:       a.updateReadyCh,
 		appCtx:      a.ctx,
-		isReady:     a.updateAllowed.Load,
+		isReady:     a.updatesAllowed,
 	})
 }
 
@@ -327,7 +327,7 @@ func (a *app) updateSettings(c *ui.Context) {
 				input := uikit.Input(c, &a.settingsUI.updateMirrorDraft, uikit.InputProps{
 					Mono: true, Label: locales.T("updateMirror"), Placeholder: "https://", DeferStyle: true,
 				}).FillWidth()
-				mirror, err := validateUpdateMirror(a.settingsUI.updateMirrorDraft)
+				_, err := validateUpdateMirror(a.settingsUI.updateMirrorDraft)
 				errText := ""
 				if err != nil {
 					errText = locales.ErrorText(err).String()
@@ -335,13 +335,24 @@ func (a *app) updateSettings(c *ui.Context) {
 				uikit.StyleFormControl(input, errText)
 				if errText != "" {
 					uikit.FieldMessage(c, errText, uikit.FieldMessageProps{Tone: uikit.ToneDanger})
-				} else if input.Changed() && mirror != a.prefs.UpdateMirror {
-					a.prefs.UpdateMirror = mirror
-					a.updatePreferencesChanged()
+				} else if input.Changed() {
+					_ = a.commitUpdateMirrorDraft(a.settingsUI.updateMirrorDraft)
 				}
 			})
 		}},
 	})
+}
+
+func (a *app) commitUpdateMirrorDraft(raw string) error {
+	mirror, err := validateUpdateMirror(raw)
+	if err != nil {
+		return err
+	}
+	if mirror != a.prefs.UpdateMirror {
+		a.prefs.UpdateMirror = mirror
+		a.updatePreferencesChanged()
+	}
+	return nil
 }
 
 func (a *app) updatePreferencesChanged() {

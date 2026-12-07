@@ -173,7 +173,9 @@ func (a *app) sessionDraftHeader(c *ui.Context, d *hostDraft) {
 				subtitle = locales.T("messageFileTransferSessionAppearsUnderSitesAfterSaving")
 			}
 			if d.editing {
-				subtitle = a.hosts[d.id].name + " · " + d.protocol
+				if h, ok := a.hostByID(d.id); ok {
+					subtitle = h.name + " · " + d.protocol
+				}
 			}
 			uikit.Text(c, subtitle, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary}).SingleLine()
 		})
@@ -610,7 +612,11 @@ func (a *app) startHostDraft() {
 }
 
 func (a *app) startOtherProtocolDraft(id hostID) {
-	source := cloneHostEndpoint(a.hosts[id])
+	h, ok := a.hostByID(id)
+	if !ok {
+		return
+	}
+	source := cloneHostEndpoint(h)
 	target := sectionFiles
 	if source.protocol == "sftp" {
 		target = sectionSSH
@@ -631,8 +637,11 @@ func (a *app) startOtherProtocolDraft(id hostID) {
 }
 
 func (a *app) startEditHostDraft(id hostID) {
+	h, ok := a.hostByID(id)
+	if !ok {
+		return
+	}
 	a.closeSettings()
-	h := a.hosts[id]
 	page := a.page()
 	page.draft.cancelTest()
 	protocol := "SSH"
@@ -846,7 +855,7 @@ func (a *app) draftError(d *hostDraft, field string) locales.Text {
 		for _, group := range a.catalogGroups() {
 			if group.name == d.group {
 				for _, id := range group.hosts {
-					if (!d.editing || id != d.id) && strings.EqualFold(name, a.hosts[id].name) {
+					if h, ok := a.hostByID(id); ok && (!d.editing || id != d.id) && strings.EqualFold(name, h.name) {
 						return locales.Key("messageASessionWithThisNameAlreadyExistsInThisGroup")
 					}
 				}
@@ -890,7 +899,9 @@ func (a *app) validateDraft(d *hostDraft) bool {
 func (a *app) draftHost(d *hostDraft) host {
 	h := host{os: linuxSystem}
 	if d.editing {
-		h = a.hosts[d.id]
+		if existing, ok := a.hostByID(d.id); ok {
+			h = existing
+		}
 	}
 	h.name, h.address, h.user = strings.TrimSpace(d.name), profile.NormalizeHost(d.address), strings.TrimSpace(d.user)
 	if h.name == "" {
@@ -970,7 +981,7 @@ func (a *app) saveSessionDraft(c *ui.Context, d *hostDraft, connect bool) {
 	}
 	d.saving = true
 	a.whenCatalogIdle(func() {
-		if d.editing && (int(d.id) < 0 || int(d.id) >= len(a.hosts)) {
+		if d.editing && !a.hasHost(d.id) {
 			d.saving = false
 			return
 		}
@@ -1004,16 +1015,9 @@ func (a *app) saveSessionDraft(c *ui.Context, d *hostDraft, connect bool) {
 			d.saving = false
 			return
 		}
-		id := hostID(len(a.hosts))
-		if d.editing {
-			id = d.id
-		}
+		id := hostID(h.session.ID)
 		a.commitCatalogSecretsAsync(changes, func() {
-			if d.editing {
-				a.hosts[id] = h
-			} else {
-				a.hosts = append(a.hosts, h)
-			}
+			a.setHost(h)
 			groupName := d.group
 			if d.creatingGroup {
 				groupName = strings.TrimSpace(d.newGroup)

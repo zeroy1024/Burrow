@@ -46,8 +46,71 @@ type protectionDraft struct {
 	submitted                        bool
 }
 
+type appLifecyclePhase uint8
+
+const (
+	phaseBooting appLifecyclePhase = iota
+	phaseLocked
+	phaseReady
+	phaseMigrating
+	phaseQuitting
+)
+
+func (p appLifecyclePhase) String() string {
+	switch p {
+	case phaseBooting:
+		return "booting"
+	case phaseLocked:
+		return "locked"
+	case phaseReady:
+		return "ready"
+	case phaseMigrating:
+		return "migrating"
+	case phaseQuitting:
+		return "quitting"
+	default:
+		return "unknown"
+	}
+}
+
+func (a *app) lifecyclePhase() appLifecyclePhase {
+	if a.quitPending || a.quitReady || a.transfers.Quitting || (a.ctx != nil && a.ctx.Err() != nil) {
+		return phaseQuitting
+	}
+	if !a.security.ready {
+		if a.security.migration || a.security.status == "migration" {
+			return phaseMigrating
+		}
+		if a.security.status == "locked" || a.security.status == "blocked" || a.security.requirePassword {
+			return phaseLocked
+		}
+		return phaseBooting
+	}
+	if a.security.changing {
+		return phaseLocked
+	}
+	if a.migrationStage != "" || (a.migrationDraft != nil && a.migrationDraft.busy) {
+		return phaseMigrating
+	}
+	return phaseReady
+}
+
 func (a *app) businessReady() bool {
-	return a.security.ready && !a.security.changing && !a.quitPending && a.ctx.Err() == nil
+	return a.lifecyclePhase() == phaseReady
+}
+
+// syncLifecycle publishes the UI-thread lifecycle phase for background readers
+// such as the updater and closes updateReadyCh on first entry into phaseReady.
+func (a *app) syncLifecycle() {
+	phase := a.lifecyclePhase()
+	a.publishedPhase.Store(uint32(phase))
+	if phase == phaseReady && a.updateReadyCh != nil {
+		a.updateReadyOnce.Do(func() { close(a.updateReadyCh) })
+	}
+}
+
+func (a *app) updatesAllowed() bool {
+	return appLifecyclePhase(a.publishedPhase.Load()) == phaseReady
 }
 
 func (a *app) initializeBusiness() error {
@@ -80,10 +143,6 @@ func (a *app) initializeBusiness() error {
 	}
 	a.security.initialized = true
 	a.security.ready = true
-	a.updateAllowed.Store(true)
-	if a.updateReadyCh != nil {
-		a.updateReadyOnce.Do(func() { close(a.updateReadyCh) })
-	}
 	a.security.status = "ready"
 	a.security.errorText = locales.Text{}
 	a.security.password = ""
@@ -93,6 +152,7 @@ func (a *app) initializeBusiness() error {
 	a.security.migrationKey = nil
 	a.security.migrationPassword = nil
 	a.security.migration = false
+	a.syncLifecycle()
 	if len(a.tabs.Items) > 0 && a.section == sectionSSH {
 		a.activateTab(a.tabs.Active)
 	}
@@ -112,6 +172,7 @@ func (a *app) completeStartup(err error) {
 	if err != nil {
 		a.security.errorText = locales.ErrorText(err)
 		a.security.status = "blocked"
+		a.syncLifecycle()
 	}
 	a.window.Invalidate()
 }
@@ -123,10 +184,12 @@ func (a *app) beginStartup() {
 	state := a.vault.State()
 	if state == "pending_migration" {
 		a.security.status = "migration"
+		a.syncLifecycle()
 		return
 	}
 	if state == "ready" && a.vault.RequiresPassword() {
 		a.security.status = "locked"
+		a.syncLifecycle()
 		return
 	}
 	if a.security.status != "blocked" && a.prefsLoadErr == nil {
@@ -185,6 +248,7 @@ func (a *app) submitStartup() {
 				a.security.errorText = locales.ErrorText(err)
 				if a.vault.State() == "blocked" {
 					a.security.status = "blocked"
+					a.syncLifecycle()
 				}
 				a.window.Invalidate()
 				return
@@ -476,6 +540,7 @@ func (a *app) changeApplicationProtection(d *protectionDraft) {
 	}
 	protected := d.kind != "disable"
 	a.security.changing = true
+	a.syncLifecycle()
 	a.refreshTray()
 	d.errorText = locales.Text{}
 	current, next := d.current, d.password
@@ -504,14 +569,17 @@ func (a *app) changeApplicationProtection(d *protectionDraft) {
 			}
 			if !a.vault.Unlocked() {
 				a.security.ready = false
-				a.updateAllowed.Store(false)
 				a.security.status = "blocked"
 				a.security.errorText = locales.ErrorText(err)
+				a.syncLifecycle()
 				a.stopMCPForQuit(func(error) { a.refreshTray() })
+			} else {
+				a.syncLifecycle()
 			}
 			a.window.Invalidate()
 			return
 		}
+		a.syncLifecycle()
 		d.current, d.password, d.confirm = "", "", ""
 		d.modal.Close()
 		a.security.requirePassword = protected

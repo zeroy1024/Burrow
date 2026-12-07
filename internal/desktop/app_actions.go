@@ -303,7 +303,7 @@ func (a *app) installAppMenu() func() {
 	checkUpdates := &mygo.MenuItem{
 		Label: locales.T("updateCheckMenu"),
 		Click: func(*mygo.MenuItem, *mygo.Window) {
-			if !a.businessReady() || a.security.busy || a.migrationDraft != nil {
+			if !a.businessReady() || a.migrationDraft != nil {
 				return
 			}
 			updater.CheckForUpdates()
@@ -311,12 +311,9 @@ func (a *app) installAppMenu() func() {
 	}
 	cycle := func(direction int) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) {
-			if !a.businessReady() || a.security.dialog != nil {
-				return
-			}
 			// AppKit handles Control-Tab before the native view's keyDown.
 			// Menu accelerators need their own guard for the UI's modal scope.
-			if a.settingsUI.open || a.settingsUI.recording != "" || a.transfers.Quitting || a.anyModalOpen() {
+			if !a.businessReady() || a.settingsUI.open || a.settingsUI.recording != "" || a.anyModalOpen() {
 				return
 			}
 			a.cycleTab(direction)
@@ -379,10 +376,7 @@ func (a *app) syncQuitShortcut() {
 
 func (a *app) openSettingsFromMenu() {
 	a.showMainWindow()
-	if !a.businessReady() || a.security.dialog != nil {
-		return
-	}
-	if a.windowDialogOpen() {
+	if !a.businessReady() || a.windowDialogOpen() {
 		return
 	}
 	if !a.deferWorkspaceDragAction(a.openSettings) {
@@ -391,14 +385,45 @@ func (a *app) openSettingsFromMenu() {
 	a.window.Invalidate()
 }
 
+type modalGuard struct {
+	name string
+	open func(*app) bool
+}
+
+var appModalGuards = []modalGuard{
+	{"host-dialog", func(a *app) bool { return a.page().addHostOpen }},
+	{"group-dialog", func(a *app) bool { return a.page().groupDialogOpen }},
+	{"file-dialog", func(a *app) bool { return a.files.dialog != nil }},
+	{"file-conflict", func(a *app) bool { return a.files.conflict != nil }},
+	{"credential-dialog", func(a *app) bool { return a.credentials.draft != nil }},
+	{"ssh-prompt", func(a *app) bool { return len(a.sshPrompts) > 0 }},
+	{"close-tab", func(a *app) bool { return a.closeRequest != nil }},
+	{"close-file-tab", func(a *app) bool { return a.closeFileRequest != nil }},
+	{"close-pane", func(a *app) bool { return a.closePaneRequest != nil }},
+	{"security-dialog", func(a *app) bool { return a.security.dialog != nil }},
+	{"migration-dialog", func(a *app) bool { return a.migrationDraft != nil }},
+	{"gateway-dialog", func(a *app) bool { return a.gatewayUI.open && a.gatewayUI.draft != nil }},
+	{"forward-dialog", func(a *app) bool { return a.forwardUI.dialog != nil }},
+	{"mcp-policy", func(a *app) bool { return a.mcp.policyModalOpen }},
+	{"mcp-policy-delete", func(a *app) bool { return a.mcp.policyDelete.Open }},
+	{"mcp-key", func(a *app) bool { return a.mcp.keyModal.Open }},
+	{"mcp-key-confirm", func(a *app) bool { return a.mcp.keyConfirm.Open }},
+	{"mcp-listen", func(a *app) bool { return a.mcp.listenModalOpen }},
+	{"mcp-retention", func(a *app) bool { return a.mcp.retentionOpen }},
+	{"mcp-client-config", func(a *app) bool { return a.mcp.configModalOpen }},
+}
+
+func (a *app) openModalName() string {
+	for _, guard := range appModalGuards {
+		if guard.open(a) {
+			return guard.name
+		}
+	}
+	return ""
+}
+
 func (a *app) anyModalOpen() bool {
-	return a.page().addHostOpen || a.page().groupDialogOpen || a.files.dialog != nil ||
-		a.files.conflict != nil || a.credentials.draft != nil || len(a.sshPrompts) > 0 ||
-		a.closeRequest != nil || a.closeFileRequest != nil || a.closePaneRequest != nil ||
-		a.migrationDraft != nil || (a.gatewayUI.open && a.gatewayUI.draft != nil) ||
-		a.forwardUI.dialog != nil || a.mcp.policyModalOpen || a.mcp.policyDelete.Open ||
-		a.mcp.keyModal.Open || a.mcp.keyConfirm.Open || a.mcp.listenModalOpen ||
-		a.mcp.retentionOpen || a.mcp.configModalOpen
+	return a.openModalName() != ""
 }
 
 // windowDialogOpen guards actions from outside the window, as native menus

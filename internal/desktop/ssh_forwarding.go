@@ -41,10 +41,15 @@ type sshForwardState struct {
 }
 
 func (a *app) forwardingHost(endpoint host) int {
-	return slices.IndexFunc(a.hosts, func(saved host) bool {
-		return saved.session.ID == endpoint.session.ID && saved.protocol == "" &&
-			saved.address == endpoint.address && saved.port == endpoint.port && saved.user == endpoint.user
-	})
+	index, ok := a.hostIndexByID(hostID(endpoint.session.ID))
+	if !ok {
+		return -1
+	}
+	saved := a.hosts[index]
+	if saved.protocol == "" && saved.address == endpoint.address && saved.port == endpoint.port && saved.user == endpoint.user {
+		return index
+	}
+	return -1
 }
 
 func (a *app) savedForwardRows(endpoint host) []*forwardRow {

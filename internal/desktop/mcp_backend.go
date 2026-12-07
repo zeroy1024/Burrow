@@ -93,7 +93,8 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 	}
 	connections := make([]mcpserver.Connection, 0, len(b.a.hosts))
 	seen := make(map[string]struct{}, len(b.a.hosts))
-	for i, h := range b.a.hosts {
+	for _, h := range b.a.hosts {
+		id := hostID(h.session.ID)
 		h = cloneHostEndpoint(h)
 		protocol := h.protocol
 		if protocol == "" {
@@ -156,12 +157,12 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 			if protocol == "ssh" {
 				fileEndpoint.protocol = "sftp"
 			}
-			session = b.a.newFileSession(hostID(i), fileEndpoint, false, nil)
+			session = b.a.newFileSession(id, fileEndpoint, false, nil)
 			session.gatewayScope = "mcp:" + session.restoreID
 			b.observeGroup(session.connection)
 			b.sessions[sessionKey] = session
 		}
-		session.host = hostID(i)
+		session.host = id
 		if protocol == "ftp" && h.session.Files != nil && h.session.Files.FTPTLS != "" && h.session.Files.FTPTLS != "none" {
 			protocol = "ftps"
 		}
@@ -458,10 +459,10 @@ func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequ
 	var saved store.MCPTask
 	_, err := mcpOnUI(acceptCtx, b, func() (bool, error) {
 		a := b.a
-		if a.siteDeletionPending(request.Connection.ID) || !slices.ContainsFunc(a.hosts, func(h host) bool { return h.session.ID == request.Connection.ID }) {
+		if a.siteDeletionPending(request.Connection.ID) || !a.hasHost(hostID(request.Connection.ID)) {
 			return false, locales.Err("sessionUnavailableForTransfer")
 		}
-		if !a.businessReady() || !b.service.Accepting() || a.quitPending || len(a.transfers.Tasks) >= 1000 || a.transfers.Quitting || a.transfers.StoreErr != nil || a.transfers.WriteErr != nil {
+		if !a.businessReady() || !b.service.Accepting() || len(a.transfers.Tasks) >= 1000 || a.transfers.StoreErr != nil || a.transfers.WriteErr != nil {
 			return false, locales.Err("messageTheTransferQueueIsUnavailableOrAtCapacity")
 		}
 		batch := a.transfers.NewBatch(transfer.ParsePolicy(request.Conflict))

@@ -196,27 +196,6 @@ func (p appPreferences) validate(importedThemes map[string]string) error {
 	if !slices.Contains([]string{"ask", "overwrite", "skip", "rename"}, p.ConflictPolicy) {
 		return locales.Err("messageInvalidFileConflictSetting")
 	}
-	if !slices.Contains([]string{"scheme", "card"}, p.TermBackground) {
-		return locales.Err("messageInvalidTerminalBackgroundSource")
-	}
-	hasTheme := func(name string) bool {
-		_, imported := importedThemes[name]
-		return imported || termtheme.IsBundled(name)
-	}
-	if p.TermMode != "follow" {
-		name, ok := strings.CutPrefix(p.TermMode, "fixed:")
-		if !ok {
-			return locales.Err("messageInvalidTerminalColorSchemeMode")
-		}
-		if !hasTheme(name) {
-			return locales.Err("messageTheTerminalColorSchemeDoesNotExist")
-		}
-	}
-	for _, name := range []string{p.TermFollowLight, p.TermFollowDark} {
-		if !hasTheme(name) {
-			return locales.Err("messageTheLightOrDarkTerminalColorSchemeDoesNotExist")
-		}
-	}
 	if p.TransferParallel < 1 || p.TransferParallel > 8 {
 		return locales.Err("messageConcurrentTransfersMustBeBetweenAnd")
 	}
@@ -224,10 +203,11 @@ func (p appPreferences) validate(importedThemes map[string]string) error {
 		return locales.Errf("messageInvalidAccentColor", err)
 	}
 	cfg := terminalConfig{
-		FontFamily: p.Term.FontFamily, FontSize: p.Term.FontSize,
+		Mode: p.TermMode, FollowLight: p.TermFollowLight, FollowDark: p.TermFollowDark,
+		Background: p.TermBackground, FontFamily: p.Term.FontFamily, FontSize: p.Term.FontSize,
 		LineHeight: p.Term.LineHeight, CursorShape: p.Term.CursorShape,
 	}
-	if err := cfg.validate(); err != nil {
+	if err := cfg.validateWithThemes(importedThemes); err != nil {
 		return err
 	}
 	for _, binding := range p.Keymap {
@@ -272,17 +252,19 @@ func (a *app) preferencesData() ([]byte, error) {
 	if a.prefsLoadErr != nil {
 		return nil, locales.Errf("messageTheOriginalSettingsCouldNotBeReadOverwritingBlocked", a.prefsLoadErr)
 	}
-	a.prefs.TermMode = a.terminal.mode.String()
-	a.prefs.TermFollowLight, a.prefs.TermFollowDark = a.terminal.followLight, a.terminal.followDark
-	a.prefs.TermBackground = a.terminal.prefs.Background.String()
-	a.prefs.Term = a.terminal.prefs
-	if err := a.prefs.validate(a.terminal.imported); err != nil {
+	prefs := a.prefs
+	prefs.TermMode = a.terminal.mode.String()
+	prefs.TermFollowLight, prefs.TermFollowDark = a.terminal.followLight, a.terminal.followDark
+	prefs.TermBackground = a.terminal.prefs.Background.String()
+	prefs.Term = a.terminal.prefs
+	if err := prefs.validate(a.terminal.imported); err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(a.prefs)
+	data, err := json.Marshal(prefs)
 	if err != nil {
 		return nil, err
 	}
+	a.prefs = prefs
 	return data, nil
 }
 func (a *app) reduceMotion(c *ui.Context) bool {
@@ -570,6 +552,9 @@ func (a *app) shortcutField(c *ui.Context, action shortcutAction, binding string
 
 func (a *app) storeShortcut(id, binding string) {
 	if binding != "" {
+		if _, _, ok := bindingToKey(binding); !ok {
+			return
+		}
 		for _, candidate := range defaultShortcutActions() {
 			if candidate.id != id && a.shortcutBinding(candidate.id) == binding {
 				a.settingsUI.recording = id
@@ -578,6 +563,9 @@ func (a *app) storeShortcut(id, binding string) {
 				return
 			}
 		}
+	}
+	if a.prefs.Keymap == nil {
+		a.prefs.Keymap = map[string]string{}
 	}
 	for _, action := range defaultShortcutActions() {
 		if action.id == id && binding == action.binding {

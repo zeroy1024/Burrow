@@ -158,9 +158,11 @@ func (a *app) hostGatewayOptions(d *hostDraft) []uikit.Option[string] {
 	for _, g := range a.gateways {
 		option := uikit.Option[string]{Value: g.ID, Label: g.Name, Detail: gatewayKindLabel(g.Kind)}
 		if d.editing {
-			var loop *gatewayLoop
-			if _, err := catalog.hostRoute(a.hosts[d.id].session.ID, g.ID, nil); errors.As(err, &loop) {
-				option.Detail, option.Disabled = locales.T("messageRoutesThroughThisHost"), true
+			if h, ok := a.hostByID(d.id); ok {
+				var loop *gatewayLoop
+				if _, err := catalog.hostRoute(h.session.ID, g.ID, nil); errors.As(err, &loop) {
+					option.Detail, option.Disabled = locales.T("messageRoutesThroughThisHost"), true
+				}
 			}
 		}
 		options = append(options, option)
@@ -204,12 +206,11 @@ func (r gatewayCatalog) chain(id string) ([]gatewayConfig, error) {
 }
 
 func (a *app) gatewayHost(g gatewayConfig) (host, hostID, bool) {
-	for index, h := range a.hosts {
-		if h.session.ID == g.SSHProfileID && h.protocol == "" {
-			return h, hostID(index), true
-		}
+	id := hostID(g.SSHProfileID)
+	if h, ok := a.hostByID(id); ok && h.protocol == "" {
+		return h, id, true
 	}
-	return host{}, 0, false
+	return host{}, "", false
 }
 
 func (a *app) gatewayEndpoint(g gatewayConfig) string {
@@ -316,9 +317,9 @@ func (a *app) gatewayReferences(id string) []gatewayRef {
 	if a.defaultGateway == id {
 		refs = append(refs, gatewayRef{kind: gatewayRefDefault, label: locales.T("messageDefaultAppGateway"), detail: locales.Named("gatewayDefaultFollowers", "count", a.gatewayFollowers())})
 	}
-	for index, h := range a.hosts {
+	for _, h := range a.hosts {
 		if h.session.Gateway == id {
-			refs = append(refs, gatewayRef{kind: gatewayRefHost, label: h.name, detail: hostKindLabel(h), host: hostID(index)})
+			refs = append(refs, gatewayRef{kind: gatewayRefHost, label: h.name, detail: hostKindLabel(h), host: hostID(h.session.ID)})
 		}
 	}
 	for _, g := range a.gateways {
@@ -388,8 +389,12 @@ func (a *app) openGatewayReference(ref gatewayRef) {
 	case gatewayRefGateway:
 		a.selectGateway(ref.gateway)
 	case gatewayRefHost:
+		h, ok := a.hostByID(ref.host)
+		if !ok {
+			return
+		}
 		target := sectionSSH
-		if a.hosts[ref.host].protocol != "" {
+		if h.protocol != "" {
 			target = sectionFiles
 		}
 		a.switchSection(target)
@@ -1174,7 +1179,8 @@ func (a *app) gatewayReferenceRow(c *ui.Context, ref gatewayRef, interactive boo
 		case gatewayRefDefault:
 			gatewayTile(c, routeIcon, color.NRGBA{}, box, glyph, radius)
 		case gatewayRefHost:
-			protocol := map[string]uikit.Protocol{"": uikit.ProtocolSSH, "sftp": uikit.ProtocolSFTP, "ftp": uikit.ProtocolFTP}[a.hosts[ref.host].protocol]
+			h, _ := a.hostByID(ref.host)
+			protocol := map[string]uikit.Protocol{"": uikit.ProtocolSSH, "sftp": uikit.ProtocolSFTP, "ftp": uikit.ProtocolFTP}[h.protocol]
 			uikit.ProtocolIcon(c, protocol, uikit.SizeSm)
 		case gatewayRefGateway:
 			g, _ := a.gatewayByID(ref.gateway)

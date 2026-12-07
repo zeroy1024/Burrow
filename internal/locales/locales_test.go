@@ -149,3 +149,14 @@ func TestCatalogLookupHelpers(t *testing.T) {
 		t.Fatalf("Err(forwardTitle) = %q, want %q", err.Error(), T("forwardTitle"))
 	}
 }
+
+func TestNamedIgnoresNonStringKeysWithoutPanicking(t *testing.T) {
+	want := Named("agentSessionsSummary", "sessions", 2, "ops", 5)
+	got := Named("agentSessionsSummary", 123, "ignored", "sessions", 2, nil, "also-ignored", "ops", 5, "dangling")
+	if got != want {
+		t.Fatalf("Named with non-string keys = %q, want %q", got, want)
+	}
+	if out := Named("agentSessionsSummary", 42, "bad"); out == "" {
+		t.Fatal("Named with only non-string key returned empty string")
+	}
+}

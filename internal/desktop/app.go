@@ -108,6 +108,7 @@ type app struct {
 	appearance              int
 	theme                   *ui.Theme
 	hosts                   []host
+	hostIndex               map[hostID]int
 	groups                  []*hostGroup
 	tabs                    workspace.Tabs[workspaceTab]
 	nextTab                 int
@@ -166,7 +167,7 @@ type app struct {
 	choosingDefaultLocalDir bool
 	updateReadyCh           chan struct{}
 	updateReadyOnce         sync.Once
-	updateAllowed           atomic.Bool
+	publishedPhase          atomic.Uint32
 }
 
 func (a *app) page() *pageState {
@@ -288,6 +289,7 @@ func Run() (runErr error) {
 	}
 	finish := sync.OnceFunc(func() {
 		a.cancel()
+		a.syncLifecycle()
 		if a.mcpBackend != nil && a.mcpBackend.service != nil {
 			runErr = errors.Join(runErr, a.mcpBackend.service.Close())
 		}
@@ -326,6 +328,7 @@ func Run() (runErr error) {
 		a.security.migration = a.vault.State() == "pending_migration"
 		a.security.requirePassword = a.vault.RequiresPassword()
 	}
+	a.syncLifecycle()
 	mygo.Theme.SetSource([]mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark, mygo.ThemeSystem}[a.appearance])
 	stopTokens := theme.OnChange(func(*theme.Theme) {
 		if a.window != nil {
@@ -422,6 +425,7 @@ func Run() (runErr error) {
 			}
 			a.quitReady = true
 			a.cancel()
+			a.syncLifecycle()
 			return
 		}
 		if a.security.changing || a.migrationDraft != nil && a.migrationDraft.busy {
@@ -446,6 +450,7 @@ func Run() (runErr error) {
 		if !a.quitReady {
 			e.PreventDefault()
 			a.quitPending = true
+			a.syncLifecycle()
 			a.refreshTray()
 			a.persistBeforeClose(func(err error) {
 				if err != nil {
@@ -494,6 +499,7 @@ func Run() (runErr error) {
 							a.migrationRestart = true
 						}
 						a.quitReady = true
+						a.syncLifecycle()
 						a.window.Update(func() {
 							if a.migrationRestart {
 								mygo.App.Relaunch()
@@ -720,7 +726,7 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) interactionBlocked() bool {
-	return a.security.changing || a.transfers.Quitting || a.catalogSaving || a.siteDeletion != nil || a.quitPending || a.terminal.importing
+	return a.lifecyclePhase() == phaseQuitting || a.security.changing || a.catalogSaving || a.siteDeletion != nil || a.terminal.importing
 }
 
 func (a *app) navigation(c *ui.Context) {
@@ -837,5 +843,6 @@ func (a *app) sidebarResizeHandle(c *ui.Context, shown float32) {
 
 func (a *app) resetQuitAttempt() {
 	a.quitReady, a.quitPending, a.transfers.Quitting = false, false, false
+	a.syncLifecycle()
 	a.refreshTray()
 }

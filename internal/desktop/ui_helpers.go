@@ -167,13 +167,14 @@ func (a *app) titleBarSidebarToggle(c *ui.Context, shown float32, collapseLabel,
 func (a *app) titleBarAddMenu(c *ui.Context, label string, sshOnly bool, onChoose func(hostID)) {
 	var menu []uikit.MenuEntry
 	for _, group := range a.catalogGroups() {
-		entry := uikit.MenuEntry{ID: fmt.Sprintf("group-%d", group.id), Label: group.name}
+		entry := uikit.MenuEntry{ID: "group-" + catalogGroupKey(group).group, Label: group.name}
 		for _, id := range group.hosts {
-			if sshOnly && a.hosts[id].protocol != "" {
+			h, ok := a.hostByID(id)
+			if !ok || (sshOnly && h.protocol != "") {
 				continue
 			}
 			entry.Children = append(entry.Children, uikit.MenuEntry{
-				ID: fmt.Sprintf("host-%d", id), Label: a.hosts[id].name,
+				ID: "host-" + string(id), Label: h.name,
 				OnChoose: func() { onChoose(id) },
 			})
 		}
@@ -270,7 +271,7 @@ func (a *app) tabButton(c *ui.Context, list ui.Element, index int, tab *workspac
 	} else {
 		menu = append(menu, uikit.MenuEntry{
 			ID: "edit", Label: locales.T("messageEditSession"), Icon: uikit.IconEdit,
-			Disabled: session.temporary || session.host < 0, OnChoose: func() { a.startEditHostDraft(session.host) },
+			Disabled: session.temporary || session.host == "", OnChoose: func() { a.startEditHostDraft(session.host) },
 		}, uikit.MenuEntry{ID: "after-edit", Separator: true})
 		if session.state == connected || session.state == connecting {
 			label, icon := locales.T("messageDisconnectSession"), uikit.IconPause

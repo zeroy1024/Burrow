@@ -163,7 +163,7 @@ func (a *app) deleteGroupDialog(c *ui.Context) {
 			if page.lastGroup == group {
 				page.lastGroup = destination
 			}
-			key := catalogKey{kind: catalogGroupDrag, id: group.id}
+			key := catalogGroupKey(group)
 			delete(page.catalogItems, key)
 			if page.catalogFlash != nil && *page.catalogFlash == key {
 				page.catalogFlash = nil
@@ -207,12 +207,12 @@ func (a *app) beginSiteDeletion(profileID string, done func(error)) {
 		done(locales.Err("messageProcessing2"))
 		return
 	}
-	id := slices.IndexFunc(a.hosts, func(h host) bool { return h.session.ID == profileID })
-	if id < 0 {
+	id := hostID(profileID)
+	if !a.hasHost(id) {
 		done(locales.Err("sessionUnavailableForTransfer"))
 		return
 	}
-	if err := a.fileSiteDeleteError(hostID(id)); err != nil {
+	if err := a.fileSiteDeleteError(id); err != nil {
 		done(err)
 		return
 	}
@@ -277,12 +277,12 @@ func (a *app) advanceSiteDeletion() {
 			a.finishSiteDeletion(err)
 			return
 		}
-		id := slices.IndexFunc(a.hosts, func(h host) bool { return h.session.ID == pending.profileID })
-		if id < 0 {
+		id := hostID(pending.profileID)
+		if !a.hasHost(id) {
 			a.finishSiteDeletion(locales.Err("sessionUnavailableForTransfer"))
 			return
 		}
-		a.deleteFileSite(hostID(id), a.finishSiteDeletion)
+		a.deleteFileSite(id, a.finishSiteDeletion)
 	})
 }
 

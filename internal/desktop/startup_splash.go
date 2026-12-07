@@ -83,11 +83,11 @@ func (a *app) advanceStartupSplash(c *ui.Context) {
 	if !a.splash.visible {
 		return
 	}
-	switch a.security.status {
-	case "locked", "migration", "blocked":
+	switch a.lifecyclePhase() {
+	case phaseLocked, phaseMigrating, phaseQuitting:
 		a.splash.dismiss()
 	default:
-		a.splash.advance(c.Now(), a.security.ready, a.reduceMotion(c) || c.Preferences().ReduceMotion)
+		a.splash.advance(c.Now(), a.businessReady(), a.reduceMotion(c) || c.Preferences().ReduceMotion)
 	}
 }
 

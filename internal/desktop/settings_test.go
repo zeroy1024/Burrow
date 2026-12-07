@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"image/color"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -189,5 +190,68 @@ func TestTerminalPreviewOutputPreservesWrappedLayout(t *testing.T) {
 				t.Fatalf("terminal preview changed at width %d, scale %.2f", width, scale)
 			}
 		}
+	}
+}
+
+func TestSettingsDraftCommittedIsolation(t *testing.T) {
+	a := terminalAppForTest(t, filepath.Join(t.TempDir(), "burrow.db"))
+
+	// Invalid UpdateMirror draft must not corrupt committed prefs or block saving before close.
+	if err := a.commitUpdateMirrorDraft("https://mirror.example/"); err != nil {
+		t.Fatalf("valid mirror rejected: %v", err)
+	}
+	if a.prefs.UpdateMirror != "https://mirror.example" {
+		t.Fatalf("committed UpdateMirror = %q, want normalized URL", a.prefs.UpdateMirror)
+	}
+	a.settingsUI.updateMirrorDraft = "http://localhost:8080"
+	a.settingsUI.updateMirrorLoaded = true
+	if err := a.commitUpdateMirrorDraft(a.settingsUI.updateMirrorDraft); err == nil {
+		t.Fatal("invalid UpdateMirror draft unexpectedly committed")
+	}
+	if a.prefs.UpdateMirror != "https://mirror.example" {
+		t.Fatalf("invalid draft mutated committed UpdateMirror to %q", a.prefs.UpdateMirror)
+	}
+	if _, err := a.preferencesData(); err != nil {
+		t.Fatalf("preferencesData blocked by invalid mirror draft: %v", err)
+	}
+
+	// Invalid terminal mutations via changeTerminalSettings must roll back completely.
+	beforeTerm := a.terminal
+	a.prefs.LineHeightEdited = false
+	for _, mutate := range []struct {
+		name string
+		fn   func()
+	}{
+		{"empty font", func() { a.terminal.prefs.FontFamily = []string{""} }},
+		{"font size out of range", func() { a.terminal.prefs.FontSize = 99 }},
+		{"line height out of range", func() { a.terminal.prefs.LineHeight = 2; a.prefs.LineHeightEdited = true }},
+		{"missing fixed theme", func() { a.terminal.mode = termtheme.Fixed("NonExistentScheme") }},
+		{"missing follow light", func() { a.terminal.followLight = "NonExistentScheme" }},
+		{"invalid cursor shape", func() { a.terminal.prefs.CursorShape = termtheme.CursorShape(99) }},
+	} {
+		t.Run(mutate.name, func(t *testing.T) {
+			a.terminalError = nil
+			a.changeTerminalSettings(mutate.fn)
+			if a.terminalError == nil {
+				t.Fatalf("%s: expected validation error", mutate.name)
+			}
+			if a.terminal.mode != beforeTerm.mode || a.terminal.followLight != beforeTerm.followLight ||
+				a.terminal.prefs.FontSize != beforeTerm.prefs.FontSize || a.terminal.prefs.LineHeight != beforeTerm.prefs.LineHeight ||
+				a.terminal.prefs.Background != beforeTerm.prefs.Background || a.prefs.LineHeightEdited {
+				t.Fatalf("%s: failed mutation leaked into live terminal/prefs state", mutate.name)
+			}
+			if _, err := a.preferencesData(); err != nil {
+				t.Fatalf("%s: preferencesData failed after rejected change: %v", mutate.name, err)
+			}
+		})
+	}
+
+	// Invalid shortcut bindings must be rejected without making prefs un-savable.
+	a.storeShortcut("session.new", "NotAValid+Shortcut")
+	if _, exists := a.prefs.Keymap["session.new"]; exists {
+		t.Fatalf("invalid shortcut stored in Keymap: %q", a.prefs.Keymap["session.new"])
+	}
+	if _, err := a.preferencesData(); err != nil {
+		t.Fatalf("preferencesData failed after invalid shortcut attempt: %v", err)
 	}
 }

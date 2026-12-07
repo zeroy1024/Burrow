@@ -15,7 +15,11 @@ func Key(key string) Text { return Deferred(Fn(key)) }
 func Named(key string, kv ...any) string {
 	args := make(map[string]any, len(kv)/2)
 	for i := 0; i+1 < len(kv); i += 2 {
-		args[kv[i].(string)] = kv[i+1]
+		name, ok := kv[i].(string)
+		if !ok {
+			continue
+		}
+		args[name] = kv[i+1]
 	}
 	return Catalog.Format(i18n.Locale(), key, args)
 }
