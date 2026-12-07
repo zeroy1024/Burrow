@@ -470,6 +470,16 @@ func (s *Service) FreezeGatewayRoute(ep profile.Endpoint) (profile.Endpoint, err
 	return out, nil
 }
 
+// CheckHostGatewaySelection validates whether assigning gateway selection to
+// hostID would form a valid route without routing cycles.
+func (s *Service) CheckHostGatewaySelection(hostID, selection string) error {
+	s.mu.RLock()
+	resolver := gatewayResolver{gateways: s.gateways, hosts: s.hosts, fallback: s.defaultGatewayID}
+	_, err := resolver.hostRoute(hostID, selection, nil)
+	s.mu.RUnlock()
+	return err
+}
+
 // GatewayChain returns the ordered gateway definitions leading to gatewayID.
 // When preview is non-nil, it overlays preview into the resolver without
 // mutating service state (for live form validation and route preview).

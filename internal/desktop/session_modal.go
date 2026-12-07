@@ -14,6 +14,8 @@ import (
 	"github.com/zeroy1024/Burrow/internal/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/profile"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
@@ -947,30 +949,56 @@ func (a *app) startDraftTest(c *ui.Context, d *hostDraft) {
 		return
 	}
 	h := a.draftHost(d)
-	password := d.password
-	if d.auth == "password" && d.passwordSaved && !d.passwordChanged {
-		var err error
-		credentialHost := h
-		if d.credentialSource != nil {
-			credentialHost = *d.credentialSource
-		}
-		password, err = a.sessionPassword(credentialHost)
-		if err != nil {
-			d.testResult = &connectionTestResult{Summary: locales.Key("messageUnableToReadSavedPassword"), Detail: locales.ErrorText(err), Err: err}
-			d.testVisible = true
-			return
-		}
+	ep := endpointFromHost(h)
+	route, err := a.catalogSvc().CaptureGatewayRoute(ep)
+	if err != nil {
+		d.testResult = &connectionTestResult{Summary: locales.Key("messageUnableToTestGateway"), Detail: locales.ErrorText(err), Err: err}
+		d.testVisible = true
+		return
 	}
-	ctx, cancel := context.WithCancel(a.ctx)
+	var credSource *profile.Endpoint
+	if d.auth == "password" && d.passwordSaved && !d.passwordChanged && d.credentialSource != nil {
+		src := endpointFromHost(*d.credentialSource)
+		credSource = &src
+	}
+	password := d.password
+	passwordChanged := d.passwordChanged || !d.passwordSaved
+	passphrase := d.passphrase
+	passphraseEdited := d.passphraseChanged
+	ctx, cancel := context.WithCancel(a.appCtx())
 	results := make(chan connectionTestResult, 1)
 	d.testCancel, d.testResults, d.testResult, d.testVisible = cancel, results, nil, true
 	c.Announce(locales.T("messageConnecting"))
-	passphrase := d.passphrase
-	passphraseEdited := d.passphraseChanged
-	test := a.prepareConnectionTest(h, password, passphrase, passphraseEdited)
 	a.sshWorkers.Go(func() {
 		defer cancel()
-		results <- test(ctx)
+		if a.core == nil {
+			results <- connectionTestResult{Summary: locales.Key("messageUnableToReadSavedPassword"), Err: errAppUnavailable}
+			return
+		}
+		spec := svcconn.EndpointSpec{
+			ProfileID: ep.ID,
+			Endpoint:  ep,
+			Route:     route,
+		}
+		if d.auth == "password" {
+			if credSource != nil {
+				pw, err := a.catalogSvc().EndpointPassword(ctx, *credSource)
+				if err != nil {
+					results <- connectionTestResult{Summary: locales.Key("messageUnableToReadSavedPassword"), Detail: locales.ErrorText(err), Err: err}
+					return
+				}
+				spec.TempPassword = &pw
+			} else if passwordChanged {
+				pw := password
+				spec.TempPassword = &pw
+			}
+		}
+		if d.auth == "key" && passphraseEdited {
+			pp := passphrase
+			spec.TempPassphrase = &pp
+		}
+		res := a.core.Conn().TestConnection(ctx, spec)
+		results <- connectionTestFromConn(res)
 	})
 	c.AnimationFrame()
 }
@@ -988,83 +1016,103 @@ func (a *app) saveSessionDraft(c *ui.Context, d *hostDraft, connect bool) {
 		facts := a.draftHostFacts(d)
 		h := a.draftHost(d)
 		initializeSession(&h)
+		ep := endpointFromHost(h)
 		factsKey := ""
 		if facts != nil {
-			plan, err := a.captureSSHPlan(h)
+			route, err := a.catalogSvc().CaptureGatewayRoute(ep)
 			if err != nil {
 				a.persistenceNotice(locales.Fn("messageUnableToSaveHostInformation"), err)
 				d.saving = false
 				return
 			}
-			factsKey = hostFactsKey(plan)
+			factsKey = svccatalog.HostFactsKey(route, ep)
 		}
-		password, passwordChanged := d.password, d.passwordChanged
-		if d.credentialSource != nil && d.auth == "password" && d.passwordSaved && !passwordChanged {
-			var err error
-			password, err = a.sessionPassword(*d.credentialSource)
-			if err != nil {
-				a.persistenceNotice(locales.Fn("messageUnableToReadTheSourceSessionPassword"), err)
-				d.saving = false
-				return
-			}
-			passwordChanged = true
-		}
-		changes, err := a.prepareSessionSecrets(&h, password, passwordChanged, d.passphrase, d.passphraseChanged)
-		if err != nil {
-			a.persistenceNotice(locales.Fn("messageUnableToSaveCredentials"), err)
-			d.saving = false
+		if d.credentialSource != nil && d.auth == "password" && d.passwordSaved && !d.passwordChanged {
+			sourceEP := endpointFromHost(*d.credentialSource)
+			ctx := a.appCtx()
+			a.sshWorkers.Go(func() {
+				password, err := a.catalogSvc().EndpointPassword(ctx, sourceEP)
+				a.dispatchUI(func() {
+					if err != nil {
+						a.persistenceNotice(locales.Fn("messageUnableToReadTheSourceSessionPassword"), err)
+						d.saving = false
+						return
+					}
+					a.commitSessionDraft(d, h, facts, factsKey, password, true, connect)
+				})
+			})
 			return
 		}
-		id := hostID(h.session.ID)
-		a.commitCatalogSecretsAsync(changes, func() {
-			a.setHost(h)
-			groupName := d.group
-			if d.creatingGroup {
-				groupName = strings.TrimSpace(d.newGroup)
-				a.groups = append(a.groups, a.newCatalogGroup(groupName))
-			}
-			for _, group := range a.catalogGroups() {
-				if group.name == groupName {
-					if !slices.Contains(group.hosts, id) {
-						group.hosts = append(group.hosts, id)
-					}
-					a.setGroupCollapsed(group, false)
-				} else {
-					group.hosts = slices.DeleteFunc(group.hosts, func(candidate hostID) bool { return candidate == id })
-				}
-			}
-		}, func(err error) {
-			d.saving = false
-			if err != nil {
-				a.persistenceNotice(locales.Fn("messageUnableToSaveSession"), err)
-				return
-			}
-			if facts != nil {
-				a.rememberHostFacts(factsKey, *facts)
-			}
+		a.commitSessionDraft(d, h, facts, factsKey, d.password, d.passwordChanged, connect)
+	})
+}
 
-			a.page().query = ""
-			a.closeSessionDraft(d)
-			if connect {
-				target := sectionSSH
-				if d.files {
-					target = sectionFiles
-				}
-				open := func() {
-					a.switchSection(target)
-					if target == sectionFiles {
-						a.openNewFileHost(id)
-					} else {
-						a.openHost(id)
-					}
-				}
-				if target != a.section {
-					d.afterClose = open
+func (a *app) commitSessionDraft(d *hostDraft, h host, facts *hostinfo.Facts, factsKey, password string, passwordChanged, connect bool) {
+	changes, err := a.prepareSessionSecrets(&h, password, passwordChanged, d.passphrase, d.passphraseChanged)
+	if err != nil {
+		a.persistenceNotice(locales.Fn("messageUnableToSaveCredentials"), err)
+		d.saving = false
+		return
+	}
+	id := hostID(h.session.ID)
+	ep := endpointFromHost(h)
+	targetScope := scopeFromSection(sectionSSH)
+	if d.files {
+		targetScope = svccatalog.ScopeFiles
+	}
+	groupName := d.group
+	if d.creatingGroup {
+		groupName = strings.TrimSpace(d.newGroup)
+	}
+	a.commitCatalogSecretsAsync(changes, func() error {
+		var groupID string
+		if d.creatingGroup {
+			grp, err := a.catalogSvc().UpsertGroup(targetScope, "", groupName)
+			if err != nil {
+				return err
+			}
+			groupID = grp.ID
+		} else if existing := a.findGroupByName(sectionFromScope(targetScope), groupName); existing != nil {
+			groupID = existing.stableID
+		}
+		if _, err := a.catalogSvc().UpsertHost(svccatalog.HostRecord{ID: ep.ID, Endpoint: ep}, groupID); err != nil {
+			return err
+		}
+		if groupID != "" {
+			_ = a.catalogSvc().SetGroupCollapsed(groupID, false)
+		}
+		return nil
+	}, func(err error) {
+		d.saving = false
+		if err != nil {
+			a.persistenceNotice(locales.Fn("messageUnableToSaveSession"), err)
+			return
+		}
+		if facts != nil {
+			a.rememberHostFacts(factsKey, *facts)
+		}
+
+		a.page().query = ""
+		a.closeSessionDraft(d)
+		if connect {
+			target := sectionSSH
+			if d.files {
+				target = sectionFiles
+			}
+			open := func() {
+				a.switchSection(target)
+				if target == sectionFiles {
+					a.openNewFileHost(id)
 				} else {
-					open()
+					a.openHost(id)
 				}
 			}
-		})
+			if target != a.section {
+				d.afterClose = open
+			} else {
+				open()
+			}
+		}
 	})
 }
 

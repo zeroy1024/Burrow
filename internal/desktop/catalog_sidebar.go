@@ -150,8 +150,10 @@ func (a *app) catalogHeader(c *ui.Context, slot catalogSlot) ui.Element {
 	})
 	if result.Toggled {
 		a.page().lastGroup = group
+		groupID := group.stableID
+		nextCollapsed := !a.groupCollapsed(group)
 		a.commitCatalogMoveAsync(
-			func() { a.setGroupCollapsed(group, !a.groupCollapsed(group)) },
+			func() error { return a.catalogSvc().SetGroupCollapsed(groupID, nextCollapsed) },
 			func(err error) { a.persistenceNotice(locales.Fn("messageUnableToSaveGroupState"), err) },
 		)
 	}
@@ -947,16 +949,25 @@ func (a *app) settleCatalogDrag(c *ui.Context, commit bool) {
 	applied := false
 	if commit {
 		d.phase = catalogSettling
-		a.queueCatalogMoveAsync(func() {
+		a.queueCatalogMoveAsync(func() error {
 			if d.kind == catalogHostDrag {
-				moveHost(d.host, d.targetGroup, d.targetIndex)
-			} else {
-				a.moveGroup(d.group, d.targetIndex)
+				if d.targetGroup != nil {
+					if err := a.catalogSvc().MoveHost(string(d.host.id), d.targetGroup.stableID, d.targetIndex); err != nil {
+						return err
+					}
+				}
+			} else if d.group != nil {
+				if err := a.catalogSvc().MoveGroup(d.group.stableID, d.targetIndex); err != nil {
+					return err
+				}
 			}
 			for group := range d.autoExpanded {
-				a.setGroupCollapsed(group, false)
+				if err := a.catalogSvc().SetGroupCollapsed(group.stableID, false); err != nil {
+					return err
+				}
 			}
 			applied = true
+			return nil
 		}, func(err error) {
 			if err != nil {
 				a.persistenceNotice(locales.Fn("messageUnableToSaveOrderPreviousPositionsRestored"), err)

@@ -53,15 +53,16 @@ type App struct {
 	monitor  *monitor.Service
 	writer   *PersistWriter
 
-	stateMu        sync.RWMutex
-	store          *store.Store
-	vault          *vault.Manager
-	booted         bool
-	savedWorkspace *workspace.Snapshot
-	startupNotice  *StartupNotice
-	migrationStage string
-	stopMCP        func(context.Context) error
-	workspaceFn    func() workspace.Snapshot
+	stateMu          sync.RWMutex
+	store            *store.Store
+	vault            *vault.Manager
+	booted           bool
+	savedWorkspace   *workspace.Snapshot
+	workspaceLoadErr error
+	startupNotice    *StartupNotice
+	migrationStage   string
+	stopMCP          func(context.Context) error
+	workspaceFn      func() workspace.Snapshot
 
 	phase               atomic.Int32
 	backgrounded        atomic.Bool
@@ -257,6 +258,14 @@ func (a *App) SavedWorkspace() *workspace.Snapshot {
 	ws := a.savedWorkspace
 	a.stateMu.RUnlock()
 	return cloneWorkspaceSnapshot(ws)
+}
+
+// WorkspaceLoadErr returns any decode/validation error recorded when loading
+// the saved workspace during Boot or unlock.
+func (a *App) WorkspaceLoadErr() error {
+	a.stateMu.RLock()
+	defer a.stateMu.RUnlock()
+	return a.workspaceLoadErr
 }
 
 // StartupNotice returns a copy of any non-fatal migration notice recorded

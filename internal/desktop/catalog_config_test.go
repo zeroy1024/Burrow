@@ -6,33 +6,64 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
-	"github.com/zeroy1024/Burrow/internal/persistence"
-	"github.com/zeroy1024/Burrow/internal/store"
-	"github.com/zeroy1024/Burrow/internal/vault"
+	"github.com/zeroy1024/Burrow/internal/fileclient"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 func catalogAppForTest(t *testing.T, path string) *app {
 	t.Helper()
-	db, err := store.Open(t.Context(), path)
-	if err != nil {
+	dir := filepath.Dir(path)
+	a := &app{ctx: context.Background(), dataDirectory: dir}
+	core := a.initCoreApp(dir)
+	if err := core.Boot(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
-	hosts := demoHosts()
-	a := &app{ctx: context.Background(), store: db, dataDirectory: filepath.Dir(path), hosts: hosts, groups: demoGroups(hosts)}
-	a.rebuildHostIndex()
-	for _, g := range a.groups[:3] {
-		for _, id := range g.hosts {
-			h, ok := a.hostByID(id)
-			if !ok {
-				t.Fatalf("missing demo host %q", id)
-			}
-			h.protocol, h.session = "sftp", sessionConfig{Auth: "agent"}
-			initializeSession(&h)
-			fileID := a.setHost(h)
-			a.groups[g.id+3].hosts = append(a.groups[g.id+3].hosts, fileID)
+	t.Cleanup(func() {
+		a.sshWorkers.Wait()
+		if a.coreDirtyUnsub != nil {
+			a.coreDirtyUnsub()
 		}
+		_ = core.Close()
+	})
+	a.security.status = "ready"
+	a.security.ready = true
+	a.security.initialized = true
+	a.syncCatalogView()
+
+	if len(a.hosts) == 0 {
+		svc := a.catalogSvc()
+		hosts := demoHosts()
+		groups := demoGroups(hosts)
+		for _, g := range groups {
+			rec, err := svc.UpsertGroup(scopeFromSection(g.scope), g.stableID, g.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.stableID = rec.ID
+		}
+		for _, g := range groups[:3] {
+			for _, id := range g.hosts {
+				idx := slices.IndexFunc(hosts, func(h host) bool { return hostID(h.session.ID) == id })
+				if idx < 0 {
+					t.Fatalf("missing demo host %q", id)
+				}
+				ep := endpointFromHost(hosts[idx])
+				if _, err := svc.UpsertHost(svccatalog.HostRecord{ID: ep.ID, Endpoint: ep}, g.stableID); err != nil {
+					t.Fatal(err)
+				}
+				fileHost := cloneHostEndpoint(hosts[idx])
+				fileHost.protocol, fileHost.session = "sftp", sessionConfig{Auth: "agent"}
+				initializeSession(&fileHost)
+				fep := endpointFromHost(fileHost)
+				if _, err := svc.UpsertHost(svccatalog.HostRecord{ID: fep.ID, Endpoint: fep}, groups[g.id+3].stableID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		a.syncCatalogView()
 	}
 	a.files.localPaths = map[string]string{}
 	return a
@@ -47,38 +78,52 @@ func catalogHostForTest(t *testing.T, a *app, name string, files bool) hostID {
 	return hostID(a.hosts[idx].session.ID)
 }
 
-func removeCatalogFixtureHost(a *app, id hostID) {
-	a.removeHost(id)
-	for _, group := range a.groups {
-		group.hosts = slices.DeleteFunc(group.hosts, func(candidate hostID) bool { return candidate == id })
+func snapshotCatalogGroupsForTest(groups []*hostGroup) []hostGroup {
+	out := make([]hostGroup, len(groups))
+	for i, g := range groups {
+		cp := *g
+		cp.hosts = slices.Clone(g.hosts)
+		out[i] = cp
 	}
+	return out
 }
 
 func TestCatalogFailedSaveRollsBackOnlyTheEditedCatalog(t *testing.T) {
 	a := catalogAppForTest(t, filepath.Join(t.TempDir(), "burrow.db"))
-	original := a.snapshotCatalog()
-	if err := a.store.Close(); err != nil {
+	originalHosts := make([]host, len(a.hosts))
+	for i, h := range a.hosts {
+		originalHosts[i] = cloneHostEndpoint(h)
+	}
+	originalGroups := snapshotCatalogGroupsForTest(a.groups)
+	if err := a.coreStore().Close(); err != nil {
 		t.Fatal(err)
 	}
 	group := a.groups[0]
 	firstID := hostID(a.hosts[0].session.ID)
-	err := a.commitCatalogMove(func() {
-		removeCatalogFixtureHost(a, firstID)
-		a.groups[0].name = "changed"
-		a.hosts[0].session.ID = newSessionID()
-		a.rebuildHostIndex()
+	secondHost := cloneHostEndpoint(a.hosts[1])
+	err := a.commitCatalogMove(func() error {
+		if _, err := a.catalogSvc().DeleteHost(string(firstID)); err != nil {
+			return err
+		}
+		if _, err := a.catalogSvc().RenameGroup(group.stableID, "changed"); err != nil {
+			return err
+		}
+		secondHost.name = "mutated"
+		ep := endpointFromHost(secondHost)
+		_, err := a.catalogSvc().UpsertHost(svccatalog.HostRecord{ID: ep.ID, Endpoint: ep}, group.stableID)
+		return err
 	})
 	if err == nil {
 		t.Fatal("saving to a closed database succeeded")
 	}
-	if !reflect.DeepEqual(a.hosts, original.hosts) || a.groups[0] != group {
+	if !reflect.DeepEqual(a.hosts, originalHosts) || a.groups[0] != group {
 		t.Fatal("failed save did not restore data and existing group identity")
 	}
-	if got, ok := a.hostByID(firstID); !ok || got.name != original.hosts[0].name {
+	if got, ok := a.hostByID(firstID); !ok || got.name != originalHosts[0].name {
 		t.Fatal("failed save did not restore hostIndex for rolled-back host")
 	}
 	for i, current := range a.groups {
-		if !reflect.DeepEqual(*current, original.groupValues[i]) {
+		if !reflect.DeepEqual(*current, originalGroups[i]) {
 			t.Fatal("failed SSH edit changed group data, including the independent file catalog")
 		}
 	}
@@ -87,7 +132,13 @@ func TestCatalogFailedSaveRollsBackOnlyTheEditedCatalog(t *testing.T) {
 func TestCatalogDeletingHighestIDDoesNotReuseItAfterRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "burrow.db")
 	a := catalogAppForTest(t, path)
-	deletedHost := a.hosts[len(demoHosts())-1]
+	var sshHosts []host
+	for _, h := range a.hosts {
+		if h.protocol == "" {
+			sshHosts = append(sshHosts, h)
+		}
+	}
+	deletedHost := sshHosts[len(sshHosts)-1]
 	deleted := hostID(deletedHost.session.ID)
 	deletedUUID := deletedHost.session.ID
 	fileID := catalogHostForTest(t, a, deletedHost.name, true)
@@ -96,16 +147,16 @@ func TestCatalogDeletingHighestIDDoesNotReuseItAfterRestart(t *testing.T) {
 		t.Fatalf("missing file host %q", fileID)
 	}
 	fileUUID := fileHost.session.ID
-	if err := a.commitCatalogMove(func() { removeCatalogFixtureHost(a, deleted) }); err != nil {
+	if err := a.commitCatalogMove(func() error {
+		_, err := a.catalogSvc().DeleteHost(string(deleted))
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.store.Close(); err != nil {
+	if err := a.core.Close(); err != nil {
 		t.Fatal(err)
 	}
 	restarted := catalogAppForTest(t, path)
-	if err := restarted.readCatalog(); err != nil {
-		t.Fatal(err)
-	}
 	fresh := host{port: 22}
 	initializeSession(&fresh)
 	if fresh.session.ID == deletedUUID || slices.ContainsFunc(restarted.hosts, func(h host) bool { return h.session.ID == deletedUUID }) {
@@ -115,17 +166,21 @@ func TestCatalogDeletingHighestIDDoesNotReuseItAfterRestart(t *testing.T) {
 		t.Fatal("deleting the highest SSH profile changed its independent file site")
 	}
 }
+
 func (a *app) saveCatalog() error {
-	c, err := a.catalogSnapshotData()
+	c, err := a.catalogSvc().EncodeStoreCatalog()
 	if err != nil {
 		return err
 	}
-	return a.store.SaveCatalog(a.ctx, c)
+	return a.coreStore().SaveCatalog(a.ctx, c)
 }
 
-func (a *app) commitCatalogMove(change func()) error {
-	complete := a.beginCatalogMove(change)
-	err := a.saveCatalog()
+func (a *app) commitCatalogMove(change func() error) error {
+	complete, err := a.beginCatalogMove(change)
+	if err != nil {
+		return err
+	}
+	err = a.saveCatalog()
 	complete(err)
 	return err
 }
@@ -133,24 +188,21 @@ func (a *app) commitCatalogMove(change func()) error {
 func TestStableHostIDAcrossMidSliceDeletionAndSubsystems(t *testing.T) {
 	dir := t.TempDir()
 	a := catalogAppForTest(t, filepath.Join(dir, "burrow.db"))
-	manager, err := vault.OpenWithKeyStore(t.Context(), a.store, dir, nil)
-	if err != nil {
+	if err := a.saveCatalog(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { manager.Close() })
-	if err := manager.Initialize(t.Context(), nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	a.vault = manager
-	pending := make(chan func(), 4)
-	a.persistence = persistence.NewWriter(func(fn func()) { pending <- fn })
-	t.Cleanup(func() { a.persistence.Close() })
 
 	// Pick an SSH host near the start and a File site in the middle so deleting
 	// them compacts later slice slots across both SSH and File catalogs.
-	deletedSSHID := hostID(a.hosts[1].session.ID)
+	var sshHosts []host
+	for _, h := range a.hosts {
+		if h.protocol == "" {
+			sshHosts = append(sshHosts, h)
+		}
+	}
+	deletedSSHID := hostID(sshHosts[1].session.ID)
 	deletedSSH, _ := a.hostByID(deletedSSHID)
-	survivorSSHID := hostID(a.hosts[5].session.ID)
+	survivorSSHID := hostID(sshHosts[5].session.ID)
 	survivorSSH, _ := a.hostByID(survivorSSHID)
 	deletedFileID := catalogHostForTest(t, a, deletedSSH.name, true)
 	deletedFile, _ := a.hostByID(deletedFileID)
@@ -172,6 +224,7 @@ func TestStableHostIDAcrossMidSliceDeletionAndSubsystems(t *testing.T) {
 	deletedFileSess := a.newFileSession(deletedFileID, deletedFile, false, nil)
 	survivorFileSess := a.newFileSession(survivorFileID, survivorFile, false, nil)
 	a.fileSessions = []*fileSession{deletedFileSess, survivorFileSess}
+	a.syncActiveTransferViews()
 
 	deletedSSHPane := a.newDisconnectedSession(deletedSSHID, deletedSSH, false, nil)
 	survivorSSHPane := a.newDisconnectedSession(survivorSSHID, survivorSSH, false, nil)
@@ -197,22 +250,37 @@ func TestStableHostIDAcrossMidSliceDeletionAndSubsystems(t *testing.T) {
 		{host: survivorFileID, section: sectionFiles, file: closedSurvivorFile},
 	}
 
-	taskFileSess := a.newFileSession(survivorFileID, survivorFile, false, nil)
-	a.transfers.Tasks = []*transferTask{{ID: 1, Session: taskFileSess}}
+	// Enqueue a real transfer task for the surviving file site in core.Transfer()
+	// while backgrounded so no network dial runs during this unit test.
+	a.core.Transfer().OnBackground(t.Context())
+	taskSnap, err := a.core.Transfer().Enqueue(svctransfer.EnqueueRequest{
+		Context:        t.Context(),
+		Owner:          svctransfer.OwnerDesktop,
+		Session:        a.transferSessionSpec(survivorFileSess),
+		SourceRemote:   false,
+		SourcePath:     filepath.Join(dir, "keep.txt"),
+		TargetPath:     "/remote",
+		Entry:          fileclient.Entry{Name: "keep.txt", Size: 12},
+		ConflictPolicy: "overwrite",
+		WaitDurable:    true,
+	})
+	if err != nil || taskSnap.ID <= 0 {
+		t.Fatalf("Enqueue(survivor) = (%+v, %v)", taskSnap, err)
+	}
 
 	deleteHost := func(id hostID) {
 		t.Helper()
-		var deleteErr error
-		done := false
-		a.deleteFileSiteNow(id, func(err error) {
-			deleteErr = err
-			done = true
+		doneCh := make(chan error, 1)
+		a.beginSiteDeletion(string(id), func(err error) {
+			doneCh <- err
 		})
-		if !done {
-			(<-pending)()
-		}
-		if !done || deleteErr != nil {
-			t.Fatalf("deleteFileSiteNow(%q) failed: done=%v err=%v", id, done, deleteErr)
+		select {
+		case deleteErr := <-doneCh:
+			if deleteErr != nil {
+				t.Fatalf("beginSiteDeletion(%q) failed: %v", id, deleteErr)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("beginSiteDeletion(%q) timed out", id)
 		}
 	}
 
@@ -257,8 +325,9 @@ func TestStableHostIDAcrossMidSliceDeletionAndSubsystems(t *testing.T) {
 	if len(a.closedTabs) != 2 || a.closedTabs[0].host != survivorSSHID || a.closedTabs[1].file.host != survivorFileID {
 		t.Fatalf("closedTabs after deletion = %+v", a.closedTabs)
 	}
-	if taskFileSess.host != survivorFileID || taskFileSess.temporary {
-		t.Fatalf("surviving transfer task session mutated: host=%q temporary=%v", taskFileSess.host, taskFileSess.temporary)
+	survTasks := a.core.Transfer().Snapshot().Tasks
+	if len(survTasks) != 1 || survTasks[0].ProfileID != string(survivorFileID) || survTasks[0].Session.Temporary {
+		t.Fatalf("surviving transfer task mutated: %+v", survTasks)
 	}
 
 	// Missing/stale hostID lookups must be total no-ops without panicking.
@@ -271,8 +340,8 @@ func TestStableHostIDAcrossMidSliceDeletionAndSubsystems(t *testing.T) {
 		t.Fatal("catalogMatches matched missing hostID")
 	}
 	var missingErr error
-	a.deleteFileSite(stale, func(err error) { missingErr = err })
+	a.beginSiteDeletion(string(stale), func(err error) { missingErr = err })
 	if missingErr == nil {
-		t.Fatal("deleteFileSite on missing hostID succeeded")
+		t.Fatal("beginSiteDeletion on missing hostID succeeded")
 	}
 }

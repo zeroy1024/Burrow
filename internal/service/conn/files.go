@@ -112,6 +112,35 @@ func (s *Service) OpenFiles(ctx context.Context, scope Scope, spec EndpointSpec)
 	return s.openSFTPFile(ctx, scope, spec)
 }
 
+// HasCachedFTPPassword reports whether an in-memory FTP password is already
+// cached for (scope, spec) without performing any I/O.
+func (s *Service) HasCachedFTPPassword(scope Scope, spec EndpointSpec) bool {
+	scope = normalizeScope(scope)
+	ep := spec.Endpoint
+	host := strings.Trim(ep.Host, "[]")
+	updatedUnix := ep.UpdatedAt.UnixNano()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, secret := range s.ftpSecrets {
+		if secret == "" {
+			continue
+		}
+		if k.scope == scope &&
+			k.profileID == spec.ProfileID &&
+			k.host == host &&
+			k.port == ep.Port &&
+			k.user == ep.User &&
+			k.auth == ep.Auth &&
+			k.passwordSaved == ep.PasswordSaved &&
+			k.passwordRevision == ep.PasswordRevision &&
+			k.updatedAtUnix == updatedUnix {
+			return true
+		}
+	}
+	return false
+}
+
 func makeFTPSecretKey(scope Scope, spec EndpointSpec, plan sshDialPlan) ftpSecretKey {
 	ep := spec.Endpoint
 	return ftpSecretKey{

@@ -9,41 +9,24 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/store"
-	"github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
-func (a *app) persist(work func() error, done func(error)) {
-	a.persistence.Submit(work, func(err error) {
-		if done != nil {
-			done(err)
-		}
-	})
-}
-
 func (a *app) saveCatalogAsync(done func(error)) { a.saveCatalogSecretsAsync(nil, done) }
 
 func (a *app) saveCatalogSecretsAsync(changes *store.VaultChanges, done func(error)) {
-	c, err := a.catalogSnapshotData()
-	if err != nil {
-		done(err)
+	if a.core == nil || a.core.Store() == nil {
+		done(nil)
 		return
 	}
-	c.VaultChanges = changes
+	ws := a.workspaceSnapshot()
 	a.catalogSaving = true
-	a.persist(func() error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
-		defer cancel()
-		if err := a.store.SaveCatalog(ctx, c); err != nil {
-			return err
-		}
-		a.syncCoreCatalogFromStore(ctx)
-		return nil
-	}, func(err error) {
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(a.appCtx()), 10*time.Second)
+	a.awaitPersist(a.core.SaveCatalogWithWorkspaceAsync(saveCtx, ws, changes), cancel, func(err error) {
 		a.catalogSaving = false
+		a.syncCatalogView()
 		done(err)
 		ready := a.catalogReady
 		a.catalogReady = nil
@@ -53,12 +36,16 @@ func (a *app) saveCatalogSecretsAsync(changes *store.VaultChanges, done func(err
 	})
 }
 
-func (a *app) commitCatalogMoveAsync(change func(), done func(error)) {
+func (a *app) commitCatalogMoveAsync(change func() error, done func(error)) {
 	a.commitCatalogSecretsAsync(nil, change, done)
 }
 
-func (a *app) commitCatalogSecretsAsync(changes *store.VaultChanges, change func(), done func(error)) {
-	complete := a.beginCatalogMove(change)
+func (a *app) commitCatalogSecretsAsync(changes *store.VaultChanges, change func() error, done func(error)) {
+	complete, err := a.beginCatalogMove(change)
+	if err != nil {
+		done(err)
+		return
+	}
 	a.saveCatalogSecretsAsync(changes, func(err error) {
 		complete(err)
 		done(err)
@@ -73,163 +60,6 @@ func (a *app) persistenceNotice(title func() string, err error) {
 	if a.window != nil {
 		a.window.Invalidate()
 	}
-}
-
-func (a *app) persistTransfers() {
-	a.persistTransfersDone(nil)
-}
-
-func (a *app) persistTransfersDone(done func(error)) {
-	if a.store == nil || a.transfers.Quitting || a.transfers.StoreErr != nil {
-		if done != nil {
-			done(locales.Err("messageTransferStorageIsUnavailable"))
-		}
-		return
-	}
-	saved := a.transferSnapshot()
-	if err := saved.Validate(); err != nil {
-		a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), err)
-		if done != nil {
-			done(err)
-		}
-		return
-	}
-	q, err := persistence.EncodeTransfers(saved)
-	if err != nil {
-		a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), err)
-		if done != nil {
-			done(err)
-		}
-		return
-	}
-	a.transfers.persistenceRevision++
-	revision := a.transfers.persistenceRevision
-	active := map[int]bool{}
-	for _, task := range a.transfers.Tasks {
-		active[task.ID] = task.Run != nil
-		if task.Run == nil {
-			task.Persisted = false
-		}
-	}
-	for i := range q.Tasks {
-		q.Tasks[i].PreserveManifest = active[q.Tasks[i].ID]
-	}
-	if a.core != nil {
-		a.setDesktopTransferSnapshot(saved, active)
-		a.persist(func() error {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
-			defer cancel()
-			return a.saveMergedTransfers(ctx)
-		}, func(err error) {
-			defer a.advanceSiteDeletion()
-			if done != nil {
-				defer done(err)
-			}
-			if err != nil {
-				a.transfers.WriteErr = err
-				a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), err)
-				return
-			}
-			a.transfers.WriteErr = nil
-			if revision != a.transfers.persistenceRevision {
-				return
-			}
-			for _, task := range a.transfers.Tasks {
-				for _, item := range q.Tasks {
-					if task.ID == item.ID {
-						task.Persisted = true
-						break
-					}
-				}
-			}
-			a.scheduleTransfers()
-		})
-		return
-	}
-	a.persist(func() error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
-		defer cancel()
-		return a.store.SaveTransfersWithMCP(ctx, q, nil)
-	}, func(err error) {
-		defer a.advanceSiteDeletion()
-		if done != nil {
-			defer done(err)
-		}
-		if err != nil {
-			a.transfers.WriteErr = err
-			a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), err)
-			return
-		}
-		a.transfers.WriteErr = nil
-		if revision != a.transfers.persistenceRevision {
-			return
-		}
-		for _, task := range a.transfers.Tasks {
-			for _, saved := range q.Tasks {
-				if task.ID == saved.ID {
-					task.Persisted = true
-					break
-				}
-			}
-		}
-		a.scheduleTransfers()
-	})
-}
-
-func (a *app) journalTransfer(taskID int, run *transferRun, job *transferJob) error {
-	m := transfer.SnapshotManifest(job)
-	run.Manifest.Store(m)
-	if a.store == nil {
-		return nil
-	}
-	root, err := json.Marshal(m.Root)
-	if err != nil {
-		return err
-	}
-	temporary, err := json.Marshal(m.Temporary)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
-	defer cancel()
-	name := job.Name
-	if m.Root != nil && m.Root.Destination != "" {
-		name = transfer.Base(!job.SourceRemote, m.Root.Destination)
-	}
-	if err := a.store.SaveManifest(ctx, taskID, store.Manifest{Root: root, Temporary: temporary, Total: m.Total, Done: m.Done, SourcePath: m.SourcePath, TargetPath: m.TargetPath, EntryName: name}); err != nil {
-		return err
-	}
-	return a.journalTransferProgress(ctx, taskID, run)
-}
-
-func (a *app) journalTransferNode(taskID int, run *transferRun, job *transferJob, node *transferNode) error {
-	if a.store == nil {
-		return nil
-	}
-	state, header, err := persistence.EncodeTransferCheckpoint(job, node)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
-	defer cancel()
-	if err := a.store.SaveTransferCheckpoint(ctx, taskID, node.Source, state, header); err != nil {
-		return err
-	}
-	return a.journalTransferProgress(ctx, taskID, run)
-}
-
-func (a *app) journalTransferProgress(ctx context.Context, taskID int, run *transferRun) error {
-	if run.MCP != nil {
-		return a.store.MCPProgress(ctx, taskID, max(run.Bytes.Load(), 0), max(run.Total.Load(), 0))
-	}
-	return nil
-}
-
-func (a *app) finishPersistence() error {
-	if a.persistence != nil {
-		a.persistence.Close()
-	}
-	return a.store.Close()
 }
 
 type storedWorkspace = workspace.Snapshot
@@ -339,39 +169,34 @@ func (a *app) workspaceSnapshotExcluding(excludeProfileID string) *storedWorkspa
 func snapshotWorkspaceSession(endpoint host, config sessionConfig, temporary bool, connection int) storedWorkspaceSession {
 	endpoint.session = config
 	endpoint = cloneHostEndpoint(endpoint)
-	stored := storedSession{
-		Config: endpoint.session, Protocol: endpoint.protocol, Name: endpoint.name,
-		Host: endpoint.address, Port: endpoint.port, User: endpoint.user, OS: endpoint.os, System: endpoint.system,
-	}
-	profile := ""
+	stored := endpointFromHost(endpoint)
+	profileID := ""
 	if !temporary {
-		profile = endpoint.session.ID
+		profileID = endpoint.session.ID
 	}
-	return storedWorkspaceSession{ProfileID: profile, Endpoint: stored, Temporary: temporary, Connection: connection}
+	return storedWorkspaceSession{ProfileID: profileID, Endpoint: stored, Temporary: temporary, Connection: connection}
 }
 
 func (a *app) restoreWorkspace() {
-	if a.prefs.RestoreSessions && a.savedWorkspace != nil {
-		a.restoreWorkspaceTabs(a.savedWorkspace)
+	saved := a.savedWorkspace
+	if saved == nil && a.core != nil {
+		saved = a.core.SavedWorkspace()
+		a.savedWorkspace = saved
 	}
+	if a.prefs.RestoreSessions && saved != nil {
+		a.restoreWorkspaceTabs(saved)
+	}
+	a.syncActiveTransferViews()
 }
 
 func (a *app) restoreWorkspaceTabs(saved *storedWorkspace) {
 	groups := map[int]*sshConnectionGroup{}
 	for _, connection := range saved.Connections {
-		value := connection.Endpoint
-		endpoint := host{
-			name: value.Name, user: value.User, address: value.Host, port: value.Port,
-			os: value.OS, system: value.System, protocol: value.Protocol, session: value.Config,
-		}
+		endpoint := hostFromEndpoint(connection.Endpoint)
 		groups[connection.ID] = a.newSSHGroup(endpoint)
 	}
 	restore := func(stored storedWorkspaceSession) (hostID, host, bool, *sshConnectionGroup) {
-		value := stored.Endpoint
-		endpoint := host{
-			name: value.Name, user: value.User, address: value.Host, port: value.Port,
-			os: value.OS, system: value.System, protocol: value.Protocol, session: value.Config,
-		}
+		endpoint := hostFromEndpoint(stored.Endpoint)
 		initializeSession(&endpoint)
 		id := hostID("")
 		if a.hasHost(hostID(stored.ProfileID)) {
@@ -416,21 +241,13 @@ func (a *app) restoreWorkspaceTabs(saved *storedWorkspace) {
 	}
 }
 
-func validateStoredWorkspace(saved *storedWorkspace, keys []managedKey) error {
-	keyIDs := map[string]bool{}
-	for _, key := range keys {
-		keyIDs[key.ID] = true
-	}
-	return saved.Validate(keyIDs)
-}
-
 type workspaceSaveState struct {
 	last    []byte
 	dirtyAt time.Time
 }
 
 func (a *app) tickWorkspace(c *ui.Context) {
-	if a.catalogConfig.loadErr != nil || a.catalogSaving || a.lifecyclePhase() == phaseQuitting {
+	if a.core == nil || a.core.Store() == nil || a.catalogConfig.loadErr != nil || a.catalogSaving || a.lifecyclePhase() == phaseQuitting {
 		return
 	}
 	saved := a.workspaceSnapshot()
@@ -452,20 +269,9 @@ func (a *app) tickWorkspace(c *ui.Context) {
 		return
 	}
 	a.workspaceSave.dirtyAt = time.Time{}
-	if err := validateStoredWorkspace(saved, a.keys); err != nil {
-		a.persistenceNotice(locales.Fn("messageUnableToSaveWorkspace"), err)
-		return
-	}
-	value, err := persistence.EncodeWorkspace(saved)
-	if err != nil {
-		a.persistenceNotice(locales.Fn("messageUnableToSaveWorkspace"), err)
-		return
-	}
-	a.persist(func() error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
-		defer cancel()
-		return a.store.SaveWorkspace(ctx, value)
-	}, func(err error) {
+	a.publishWorkspaceSnapshotValue(*saved)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(a.appCtx()), 10*time.Second)
+	a.awaitPersist(a.core.SaveWorkspaceAsync(saveCtx, saved), cancel, func(err error) {
 		if err == nil {
 			a.savedWorkspace = saved
 		} else {
@@ -475,46 +281,29 @@ func (a *app) tickWorkspace(c *ui.Context) {
 }
 
 func (a *app) persistBeforeClose(done func(error)) {
-	var workspace *store.Workspace
-	settings := map[string][]byte{}
+	if a.core == nil || a.core.Store() == nil {
+		done(nil)
+		return
+	}
+	var ws *storedWorkspace
 	if a.catalogConfig.loadErr == nil {
-		saved := a.workspaceSnapshot()
-		if err := validateStoredWorkspace(saved, a.keys); err != nil {
-			done(err)
-			return
-		}
-		value, err := persistence.EncodeWorkspace(saved)
-		if err != nil {
-			done(err)
-			return
-		}
-		workspace = &value
+		ws = a.workspaceSnapshot()
+		a.publishWorkspaceSnapshotValue(*ws)
 	}
 	if a.prefsLoadErr == nil {
-		data, err := a.preferencesData()
-		if err != nil {
+		if _, err := a.preferencesData(); err != nil {
 			done(err)
 			return
 		}
-		settings["preferences"] = data
 	}
 	if a.filePrefs.loadErr == nil {
-		data, err := a.filePreferencesData()
-		if err != nil {
+		if _, err := a.filePreferencesData(); err != nil {
 			done(err)
 			return
 		}
-		settings["files"] = data
 	}
-	a.persist(func() error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
-		defer cancel()
-		if err := a.store.SaveDesktopState(ctx, workspace, settings); err != nil {
-			return err
-		}
-		a.syncCoreCatalogFromStore(ctx)
-		return nil
-	}, done)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(a.appCtx()), 10*time.Second)
+	a.awaitPersist(a.core.SaveDesktopStateAsync(saveCtx, ws), cancel, done)
 }
 
 func (a *app) savingSession() bool {

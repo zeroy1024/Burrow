@@ -3,9 +3,12 @@ package desktop
 import (
 	"context"
 	"testing"
+	"time"
 
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 func TestAppLifecyclePhaseAndUpdaterSync(t *testing.T) {
@@ -79,9 +82,6 @@ func TestAppLifecyclePhaseAndUpdaterSync(t *testing.T) {
 	a.quitPending = true
 	assertPhase("quitPending", phaseQuitting, false)
 	a.quitPending = false
-	a.transfers.Quitting = true
-	assertPhase("transfers.Quitting", phaseQuitting, false)
-	a.transfers.Quitting = false
 	a.quitReady = true
 	assertPhase("quitReady", phaseQuitting, false)
 	a.quitReady = false
@@ -145,17 +145,40 @@ func TestAppLifecycleSyncsCorePhase(t *testing.T) {
 	if got := core.Phase(); got != coreapp.PhaseQuitting || core.BusinessReady() {
 		t.Fatalf("quitting: core.Phase()=%s ready=%v", got, core.BusinessReady())
 	}
+	a.quitPending = false
+	a.syncLifecycle()
+	if err := core.Transfer().PrepareQuit(ctx); err != nil {
+		t.Fatalf("Transfer().PrepareQuit: %v", err)
+	}
+	a.syncLifecycle()
+	if got := core.Phase(); got != coreapp.PhaseQuitting || core.BusinessReady() {
+		t.Fatalf("transfer quitting: core.Phase()=%s ready=%v", got, core.BusinessReady())
+	}
 }
 
 func TestSetHostWithEmptyIDPreservesLazyHostIndex(t *testing.T) {
-	a := &app{
-		hosts: []host{
-			{name: "Existing", session: sessionConfig{ID: "existing-host"}},
-		},
+	a := &app{}
+	group, err := a.catalogSvc().UpsertGroup(svccatalog.ScopeSSH, "", "SSH")
+	if err != nil {
+		t.Fatal(err)
 	}
-	a.setHost(host{name: "Unbound"})
+	existing := endpointFromHost(host{
+		name: "Existing", address: "10.0.0.1", port: 22, user: "ops",
+		session: sessionConfig{ID: "existing-host", Auth: "agent"},
+	})
+	if _, err := a.catalogSvc().UpsertHost(svccatalog.HostRecord{ID: existing.ID, Endpoint: existing}, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	unbound := endpointFromHost(host{
+		name: "Unbound", address: "10.0.0.2", port: 22, user: "ops",
+		session: sessionConfig{Auth: "agent"},
+	})
+	if _, err := a.catalogSvc().UpsertHost(svccatalog.HostRecord{Endpoint: unbound}, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.syncCatalogView()
 	if !a.hasHost("existing-host") {
-		t.Fatal("existing host disappeared from hostIndex after setHost with empty ID")
+		t.Fatal("existing host disappeared from hostIndex after upserting host with empty ID")
 	}
 	if got, ok := a.hostByID("existing-host"); !ok || got.name != "Existing" {
 		t.Fatalf("hostByID(existing-host) = (%+v, %v), want Existing", got, ok)
@@ -189,7 +212,29 @@ func TestCentralModalGuardCoversEveryModalFlag(t *testing.T) {
 		{"file-dialog", func(a *app) { a.files.dialog = &fileActionDialog{} }, func(a *app) { a.files.dialog = nil }},
 		{"file-conflict", func(a *app) { a.files.conflict = &fileConflict{} }, func(a *app) { a.files.conflict = nil }},
 		{"credential-dialog", func(a *app) { a.credentials.draft = &credentialDraft{} }, func(a *app) { a.credentials.draft = nil }},
-		{"ssh-prompt", func(a *app) { a.sshPrompts = []*sshPrompt{{}} }, func(a *app) { a.sshPrompts = nil }},
+		{"ssh-prompt", func(a *app) {
+			a.promptQueue = svcconn.NewPromptQueue(nil)
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = a.promptQueue.PromptAuth(ctx, svcconn.AuthPromptRequest{Address: "127.0.0.1:22"})
+			}()
+			deadline := time.Now().Add(time.Second)
+			for !a.hasSSHPrompt() && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			a.cancel = func() {
+				cancel()
+				<-done
+			}
+		}, func(a *app) {
+			if a.cancel != nil {
+				a.cancel()
+				a.cancel = nil
+			}
+			a.promptQueue = nil
+		}},
 		{"close-tab", func(a *app) { a.closeRequest = &workspaceTab{} }, func(a *app) { a.closeRequest = nil }},
 		{"close-file-tab", func(a *app) { a.closeFileRequest = &fileSession{} }, func(a *app) { a.closeFileRequest = nil }},
 		{"close-pane", func(a *app) { a.closePaneRequest = &paneCloseRequest{} }, func(a *app) { a.closePaneRequest = nil }},

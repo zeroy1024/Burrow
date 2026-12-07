@@ -52,7 +52,7 @@ func TestMigrationIntegrationStartupRollsBackUnopenableDatabase(t *testing.T) {
 		Directory: target, Source: archive, Version: appVersion(), Password: fixturePhrase,
 	})
 	requireOK(err)
-	view := &app{ctx: ctx, store: targetDB}
+	view := &app{ctx: ctx}
 	_, err = migration.Preflight(ctx, targetDB, stage, view.validateMigrationRecords)
 	requireOK(err)
 
@@ -63,16 +63,21 @@ func TestMigrationIntegrationStartupRollsBackUnopenableDatabase(t *testing.T) {
 	targetVault.Close()
 	requireOK(targetDB.Close())
 
-	data, err := openDesktopData(ctx, target)
-	requireOK(err)
-	defer func() { requireOK(data.db.Close()) }()
-	requireOK(data.vaultErr)
-	defer data.vault.Close()
-	if !data.vault.Unlocked() || data.notice == nil || data.notice.ID != "migration-rolled-back" {
+	restarted := &app{ctx: ctx, dataDirectory: target}
+	core := restarted.initCoreApp(target)
+	requireOK(core.Boot(ctx))
+	defer func() {
+		if restarted.coreDirtyUnsub != nil {
+			restarted.coreDirtyUnsub()
+		}
+		requireOK(core.Close())
+	}()
+	notice := startupNoticeToast(core.StartupNotice())
+	if !core.Vault().Unlocked() || notice == nil || notice.ID != "migration-rolled-back" {
 		t.Fatal("startup did not report recovery to the original unlockable vault")
 	}
 	var marker []byte
-	found, err := data.db.ReadSetting(ctx, "migration-fixture", &marker)
+	found, err := core.Store().ReadSetting(ctx, "migration-fixture", &marker)
 	requireOK(err)
 	if !found || string(marker) != `"target"` {
 		t.Fatal("startup did not recover the original database")

@@ -250,6 +250,14 @@ func (a *App) Boot(ctx context.Context) error {
 
 	a.catalog.AttachVault(opened.vault, opened.vaultErr)
 
+	// Load non-secret themes and preferences early so appearance, locale, and
+	// updater settings apply immediately even when the vault starts locked.
+	if opened.db != nil {
+		if settingsData, settingsErr := catalog.ReadSettingsData(ctx, opened.db); settingsErr == nil {
+			_ = a.catalog.LoadSettings(settingsData)
+		}
+	}
+
 	if opened.vaultErr != nil || opened.vault == nil {
 		a.SetPhase(PhaseLocked)
 		return opened.vaultErr
@@ -385,9 +393,9 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := a.catalog.Load(initial); err != nil {
-		return err
-	}
+	// Catalog.Load records per-section decode errors (LoadErrors) and applies
+	// safe defaults without overwriting unreadable rows.
+	_ = a.catalog.Load(initial)
 
 	snap := a.catalog.Snapshot()
 	keyIDs := make(map[string]bool, len(snap.Keys))
@@ -396,54 +404,53 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 	}
 
 	var decodedWS *workspace.Snapshot
+	var wsLoadErr error
 	if initial.Catalog.Workspace != nil {
-		decodedWS, err = persistence.DecodeWorkspace(*initial.Catalog.Workspace)
+		ws, err := persistence.DecodeWorkspace(*initial.Catalog.Workspace)
 		if err != nil {
-			return err
-		}
-		if err := decodedWS.Validate(keyIDs); err != nil {
-			return err
+			wsLoadErr = err
+		} else if err := ws.Validate(keyIDs); err != nil {
+			wsLoadErr = err
+		} else {
+			decodedWS = ws
 		}
 	}
 
 	rawTransfers, err := db.ReadTransfers(ctx)
 	if err != nil {
 		a.transfer.SetStoreErr(err)
-		return err
-	}
-	decodedTransfers, err := persistence.DecodeTransfers(rawTransfers)
-	if err != nil {
-		a.transfer.SetStoreErr(err)
-		return err
-	}
-	if err := decodedTransfers.Validate(); err != nil {
-		a.transfer.SetStoreErr(err)
-		return err
-	}
-
-	knownProfiles := make(map[string]bool, len(snap.Hosts))
-	for _, h := range snap.Hosts {
-		knownProfiles[h.ID] = true
-	}
-	if err := a.transfer.Restore(decodedTransfers, transfer.RestoreOptions{
-		KnownProfiles: knownProfiles,
-		VerifyMCP: func(task transfer.TaskSnapshot) (string, error) {
-			owner, ownerErr := db.MCPTask(ctx, task.ID)
-			if ownerErr != nil {
-				return "", ownerErr
+	} else {
+		decodedTransfers, decErr := persistence.DecodeTransfers(rawTransfers)
+		if decErr != nil {
+			a.transfer.SetStoreErr(decErr)
+		} else if valErr := decodedTransfers.Validate(); valErr != nil {
+			a.transfer.SetStoreErr(valErr)
+		} else {
+			knownProfiles := make(map[string]bool, len(snap.Hosts))
+			for _, h := range snap.Hosts {
+				knownProfiles[h.ID] = true
 			}
-			if owner.KeyID != task.MCPKeyID || owner.OperationID != task.MCPOperationID || owner.ConnectionID != task.MCPConnectionID {
-				return "", errcode.New("messageMcpTransferOwnershipDoesNotMatchTheQueue")
+			if restoreErr := a.transfer.Restore(decodedTransfers, transfer.RestoreOptions{
+				KnownProfiles: knownProfiles,
+				VerifyMCP: func(task transfer.TaskSnapshot) (string, error) {
+					owner, ownerErr := db.MCPTask(ctx, task.ID)
+					if ownerErr != nil {
+						return "", ownerErr
+					}
+					if owner.KeyID != task.MCPKeyID || owner.OperationID != task.MCPOperationID || owner.ConnectionID != task.MCPConnectionID {
+						return "", errcode.New("messageMcpTransferOwnershipDoesNotMatchTheQueue")
+					}
+					return owner.State, nil
+				},
+			}); restoreErr != nil {
+				a.transfer.SetStoreErr(restoreErr)
 			}
-			return owner.State, nil
-		},
-	}); err != nil {
-		a.transfer.SetStoreErr(err)
-		return err
+		}
 	}
 
 	a.stateMu.Lock()
 	a.savedWorkspace = decodedWS
+	a.workspaceLoadErr = wsLoadErr
 	a.stateMu.Unlock()
 	a.businessInitialized.Store(true)
 	return nil

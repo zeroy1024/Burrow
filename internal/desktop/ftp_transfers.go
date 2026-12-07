@@ -2,24 +2,21 @@ package desktop
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
-	"strings"
-	"time"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/profile"
+	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
-type transferTask = transfer.Task[fileSession]
+type transferTask = svctransfer.TaskSnapshot
 type transferState = transfer.State
 type transferSummary = transfer.Summary
 
@@ -32,20 +29,12 @@ const (
 )
 
 type transferQueueState struct {
-	transfer.Queue[fileSession]
-	persistenceRevision   uint64
-	desktopNamespaceReady bool
-
 	collapsed    bool
 	filter       int
-	displaySpeed float64
 	dockScroll   ui.ScrollState
 	dockHeight   float32
 	dockResizing bool
 	conflicts    []*fileConflict
-
-	storing  bool
-	quitDone []func(error)
 }
 
 var (
@@ -55,8 +44,30 @@ var (
 	transferTrashIcon = uikit.IconSVG(uikit.IconTrash)
 )
 
-func (q *transferQueueState) summary() transferSummary {
-	return transfer.Summarize(q.Tasks)
+func summarizeTaskSnapshots(tasks []svctransfer.TaskSnapshot) transferSummary {
+	var s transferSummary
+	for _, task := range tasks {
+		switch task.State {
+		case transferQueued:
+			s.Queued++
+		case transferRunning:
+			s.Running++
+			s.Speed += task.Speed
+		case transferPaused:
+			s.Paused++
+		case transferDone:
+			s.Done++
+		}
+		if task.State != transferDone && task.State != transferFailed {
+			s.Bytes += task.Transferred
+			s.Total += max(task.Total, task.Transferred)
+		}
+	}
+	return s
+}
+
+func transferNeedsCancellation(task svctransfer.TaskSnapshot) bool {
+	return task.State != transferDone || task.Active || task.CleanupPending || task.RemoveRequested
 }
 
 func (a *app) activeTransferSession() *fileSession {
@@ -66,63 +77,187 @@ func (a *app) activeTransferSession() *fileSession {
 	return a.currentFileSession()
 }
 
-func (q *transferQueueState) sessionTasks(session *fileSession) []*transferTask {
-	tasks := []*transferTask{}
-	if session == nil {
-		return tasks
+func (a *app) sessionTransferTasks(session *fileSession) []svctransfer.TaskSnapshot {
+	if session == nil || a.core == nil || session.restoreID == "" {
+		return nil
 	}
-	for _, task := range q.Tasks {
-		if task.View == session {
-			tasks = append(tasks, task)
-		}
-	}
-	return tasks
+	return a.core.Transfer().TasksForView(session.restoreID)
 }
 
 func (a *app) detachedTransferCount() int {
-	count := 0
-	for _, task := range a.transfers.Tasks {
-		if !slices.Contains(a.fileSessions, task.View) {
-			count++
-		}
+	if a.core == nil {
+		return 0
 	}
-	return count
+	return a.core.Transfer().DetachedCount(a.activeTransferViewMap())
 }
 
-func (a *app) recoverTransferTabs(c *ui.Context, tasks []*transferTask) {
+func (a *app) fileSessionByRestoreID(restoreID string) *fileSession {
+	if restoreID == "" {
+		return nil
+	}
+	for _, s := range a.fileSessions {
+		if s.restoreID == restoreID {
+			return s
+		}
+	}
+	return nil
+}
+
+func (a *app) fileSessionFromSpec(spec svctransfer.SessionSpec) *fileSession {
+	endpoint := hostFromEndpoint(spec.Endpoint)
+	initializeSession(&endpoint)
+	profileID := hostID("")
+	if !spec.Temporary {
+		if saved, ok := a.hostByID(hostID(spec.ProfileID)); ok && saved.protocol == endpoint.protocol {
+			profileID = hostID(saved.session.ID)
+		} else if saved, ok := a.hostByID(hostID(endpoint.session.ID)); ok && saved.protocol == endpoint.protocol {
+			profileID = hostID(saved.session.ID)
+		}
+	}
+	temporary := spec.Temporary || profileID == ""
+	var group *sshConnectionGroup
+	if endpoint.protocol != "ftp" {
+		if spec.ConnectionID != "" {
+			for _, existing := range a.runtimeSSHGroups() {
+				if existing.id == spec.ConnectionID {
+					group = existing
+					break
+				}
+			}
+		}
+		if group == nil {
+			group = a.newSSHGroup(endpoint)
+			if spec.ConnectionID != "" {
+				group.id = spec.ConnectionID
+			}
+		}
+	}
+	view := a.newFileSession(profileID, endpoint, temporary, group)
+	if spec.RestoreID != "" {
+		view.restoreID = spec.RestoreID
+	}
+	view.gatewayScope = spec.GatewayScope
+	if spec.LocalDir != "" {
+		view.local.path, view.local.history = spec.LocalDir, []string{spec.LocalDir}
+		view.local.historyIndex = 0
+	}
+	if spec.RemoteDir != "" {
+		view.remote.path, view.remote.history = spec.RemoteDir, []string{spec.RemoteDir}
+		view.remote.historyIndex = 0
+	}
+	return view
+}
+
+func (a *app) transferSessionSpec(session *fileSession) svctransfer.SessionSpec {
+	groupID := ""
+	if session.connection != nil {
+		groupID = session.connection.id
+	}
+	return svctransfer.SessionSpec{
+		ProfileID:    session.endpoint.session.ID,
+		ViewID:       session.restoreID,
+		RestoreID:    session.restoreID,
+		GatewayScope: session.gatewayScope,
+		Endpoint:     endpointFromHost(session.endpoint),
+		LocalDir:     session.local.path,
+		RemoteDir:    session.remote.path,
+		Temporary:    session.temporary,
+		ConnectionID: groupID,
+	}
+}
+
+func sameTransferViewSpec(view *fileSession, spec svctransfer.SessionSpec) bool {
+	if view == nil {
+		return false
+	}
+	one := endpointFromHost(view.endpoint)
+	two := spec.Endpoint
+	if one.Host != two.Host || one.Port != two.Port || one.User != two.User || one.Protocol != two.Protocol ||
+		one.ID != two.ID || one.Auth != two.Auth || one.KeyID != two.KeyID ||
+		one.PasswordSaved != two.PasswordSaved || one.PasswordRevision != two.PasswordRevision || !one.UpdatedAt.Equal(two.UpdatedAt) {
+		return false
+	}
+	if (one.Files == nil) != (two.Files == nil) || (one.Files != nil && *one.Files != *two.Files) {
+		return false
+	}
+	if !profile.SameRoute(one.GatewayRoute, two.GatewayRoute) {
+		return false
+	}
+	if one.Protocol == "ftp" {
+		return true
+	}
+	return spec.ConnectionID == "" || (view.connection != nil && view.connection.id == spec.ConnectionID)
+}
+
+func (a *app) reattachFileSessionTransfers(session *fileSession) {
+	if a.core == nil || session == nil || session.restoreID == "" {
+		return
+	}
+	snap := a.core.Transfer().Snapshot()
+	var ids []int
+	for _, task := range snap.Tasks {
+		if task.Owner == svctransfer.OwnerDesktop && task.RestoreID == session.restoreID && task.ViewID != session.restoreID {
+			ids = append(ids, task.ID)
+		}
+	}
+	if len(ids) > 0 {
+		a.core.Transfer().AttachView(ids, session.restoreID)
+	}
+}
+
+func (a *app) recoverTransferTabs(c *ui.Context, tasks []svctransfer.TaskSnapshot) {
+	if a.core == nil {
+		return
+	}
+	activeViews := a.activeTransferViewMap()
 	recovered := map[string]*fileSession{}
+	attachIDs := map[string][]int{}
 	var first *fileSession
 	for _, task := range tasks {
-		if slices.Contains(a.fileSessions, task.View) {
+		if task.Owner != svctransfer.OwnerDesktop {
 			continue
 		}
-		snapshot := task.Session
-		view := task.View
+		if task.ViewID != "" && activeViews[task.ViewID] {
+			if first == nil {
+				first = a.fileSessionByRestoreID(task.ViewID)
+			}
+			continue
+		}
+		key := task.RestoreID
+		view := a.fileSessionByRestoreID(key)
+		if view == nil && key != "" {
+			view = recovered[key]
+		}
 		if view == nil {
-			view = recovered[snapshot.restoreID]
-			if view == nil {
-				view = a.snapshotTransferSession(snapshot)
-				if view.restoreID == "" {
-					view.restoreID = newSessionID()
+			// Check if a closed tab matches this restoreID to revive its UI state cleanly.
+			for _, closed := range a.closedTabs {
+				if closed.section == sectionFiles && closed.file != nil && key != "" && closed.file.restoreID == key {
+					view = closed.file
+					break
 				}
+			}
+		}
+		if view == nil {
+			view = a.fileSessionFromSpec(task.Session)
+			if view.restoreID == "" {
+				view.restoreID = newSessionID()
 			}
 		}
 		if !slices.Contains(a.fileSessions, view) {
 			a.fileSessions = append(a.fileSessions, view)
 		}
-		// Keep every private endpoint snapshot, while persisting the recovered
-		// tab identity for all batches that belonged to the same original tab.
 		recovered[view.restoreID] = view
-		task.View, snapshot.restoreID = view, view.restoreID
+		attachIDs[view.restoreID] = append(attachIDs[view.restoreID], task.ID)
 		if first == nil {
 			first = view
 		}
 	}
+	for viewID, ids := range attachIDs {
+		a.core.Transfer().AttachView(ids, viewID)
+	}
+	a.syncActiveTransferViews()
 	if first == nil {
-		if len(tasks) == 0 {
-			return
-		}
-		first = tasks[0].View
+		return
 	}
 	a.closedTabs = slices.DeleteFunc(a.closedTabs, func(closed closedWorkspaceTab) bool {
 		return closed.section == sectionFiles && slices.Contains(a.fileSessions, closed.file)
@@ -135,12 +270,15 @@ func (a *app) recoverTransferTabs(c *ui.Context, tasks []*transferTask) {
 }
 
 func (a *app) enqueueFiles(c *ui.Context, session *fileSession, sourceRemote bool, entries []fileEntry, targetPath string) {
+	if a.core == nil || a.core.Store() == nil {
+		a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), locales.Err("messageTheTransferHistoryDirectoryIsUnavailable"))
+		return
+	}
 	if a.siteDeletionPending(session.endpoint.session.ID) {
 		uikit.Notify(c, "site-deleting", locales.Fn("sessionDeleting"))
 		return
 	}
-	var snapshot *fileSession
-	var batch *transferBatch
+	var batchEntries []svctransfer.EnqueueEntry
 	for _, entry := range entries {
 		sourcePath := entry.path
 		if sourcePath == "" {
@@ -159,34 +297,55 @@ func (a *app) enqueueFiles(c *ui.Context, session *fileSession, sourceRemote boo
 				Title: locales.Deferred(title), Detail: locales.Raw(entry.name)})
 			continue
 		}
-		if snapshot == nil {
-			a.ensureDesktopTransferIDNamespace()
-			snapshot = a.snapshotTransferSession(session)
-			batch = a.transfers.NewBatch(transfer.ParsePolicy(a.prefs.ConflictPolicy))
-		}
-		task := &transferTask{
-			Session: snapshot, View: session, SourceRemote: sourceRemote, SourcePath: sourcePath, TargetPath: targetPath,
+		batchEntries = append(batchEntries, svctransfer.EnqueueEntry{
+			SourcePath: sourcePath,
 			Entry: fileclient.Entry{
 				Name: entry.name, Size: entry.size, Directory: entry.dir, Symlink: entry.symlink,
 				Modified: entry.modified, Owner: entry.owner, Permissions: entry.permissions,
 			},
-		}
-		a.transfers.Enqueue(task, batch)
+		})
 	}
-	a.persistTransfers()
-	a.scheduleTransfers()
+	if len(batchEntries) == 0 {
+		return
+	}
+	if _, err := a.core.Transfer().EnqueueBatch(svctransfer.EnqueueBatchRequest{
+		Context:        a.appCtx(),
+		Owner:          svctransfer.OwnerDesktop,
+		Session:        a.transferSessionSpec(session),
+		SourceRemote:   sourceRemote,
+		TargetPath:     targetPath,
+		Entries:        batchEntries,
+		ConflictPolicy: a.prefs.ConflictPolicy,
+	}); err != nil {
+		a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), err)
+	}
 }
 
 func (a *app) tickTransfers(c *ui.Context) {
 	a.advanceTransferConflicts()
+	if a.core == nil {
+		return
+	}
+	snap := a.core.Transfer().Snapshot()
+	if snap.WriteErr != nil {
+		msg := snap.WriteErr.Error()
+		if msg != a.lastTransferWriteErr {
+			a.lastTransferWriteErr = msg
+			a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), snap.WriteErr)
+		}
+	} else {
+		a.lastTransferWriteErr = ""
+	}
 	session := a.activeTransferSession()
-	for _, task := range a.transfers.Tasks {
-		if task.FailureNotice && session != nil && task.View == session {
-			task.FailureNotice = false
+	if session == nil {
+		return
+	}
+	for _, task := range snap.Tasks {
+		if task.FailureNotice && task.Owner == svctransfer.OwnerDesktop && task.ViewID == session.restoreID {
+			a.core.Transfer().AckFailureNotice(task.ID)
 			a.transferFailureNotice(c, task)
 		}
 	}
-	a.scheduleTransfers()
 }
 
 func transferBytes(bytes int64) string {
@@ -221,7 +380,7 @@ func (a *app) transferDock(c *ui.Context, maxHeight float32) {
 	t, q := theme.Current(), &a.transfers
 
 	session := a.activeTransferSession()
-	tasks := q.sessionTasks(session)
+	tasks := a.sessionTransferTasks(session)
 	dock := uikit.TransferDock(c).Key(session)
 	rows := a.filteredTransfers(tasks)
 	scroll := &q.dockScroll
@@ -311,9 +470,9 @@ func (a *app) transferDock(c *ui.Context, maxHeight float32) {
 	})
 }
 
-func (a *app) filteredTransfers(tasks []*transferTask) []*transferTask {
+func (a *app) filteredTransfers(tasks []svctransfer.TaskSnapshot) []svctransfer.TaskSnapshot {
 	q := &a.transfers
-	rows := []*transferTask{}
+	rows := make([]svctransfer.TaskSnapshot, 0, len(tasks))
 	for _, task := range tasks {
 		if q.filter == 1 && (task.State == transferDone || task.State == transferFailed) {
 			continue
@@ -326,9 +485,9 @@ func (a *app) filteredTransfers(tasks []*transferTask) []*transferTask {
 	return rows
 }
 
-func (a *app) transferHeader(c *ui.Context, session *fileSession, tasks []*transferTask) {
+func (a *app) transferHeader(c *ui.Context, session *fileSession, tasks []svctransfer.TaskSnapshot) {
 	t, q := theme.Current(), &a.transfers
-	s := transfer.Summarize(tasks)
+	s := summarizeTaskSnapshots(tasks)
 	header := uikit.TransferHeader(c)
 	compact := header.Bounds().W < t.Size.FileCompactWidth
 	header.Children(func() {
@@ -340,7 +499,11 @@ func (a *app) transferHeader(c *ui.Context, session *fileSession, tasks []*trans
 				Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
 			}).Key("recover-transfers").Shrink(0)
 			uikit.Tip(c, button, locales.T("messageReopenTheTransferSTabWithoutConnectingOrResumingTheTransfer"))
-			button.OnClick(func() { a.recoverTransferTabs(c, q.Tasks) })
+			button.OnClick(func() {
+				if a.core != nil {
+					a.recoverTransferTabs(c, a.core.Transfer().Snapshot().Tasks)
+				}
+			})
 		} else if !compact {
 			uikit.TransferHeaderSummary(
 				c,
@@ -354,10 +517,9 @@ func (a *app) transferHeader(c *ui.Context, session *fileSession, tasks []*trans
 		uikit.TransferAction(c, "pause-all", pauseLabel, pauseIcon, s.Running+s.Queued+s.Paused == 0).
 			OnClick(func() { a.pauseAllTransfers(c, session) })
 		uikit.TransferAction(c, "clear-done", locales.T("messageClearCompleted"), transferTrashIcon, s.Done == 0).OnClick(func() {
-			q.Tasks = slices.DeleteFunc(q.Tasks, func(task *transferTask) bool {
-				return session != nil && task.View == session && task.State == transferDone
-			})
-			a.persistTransfers()
+			if a.core != nil && session != nil {
+				a.core.Transfer().ClearFinished(session.restoreID)
+			}
 		})
 		label := locales.T("messageCollapseTransferList")
 		if q.collapsed {
@@ -385,7 +547,7 @@ func (a *app) transferFilters(c *ui.Context, summary transferSummary, total int)
 	}
 }
 
-func (a *app) transferRow(c *ui.Context, task *transferTask) {
+func (a *app) transferRow(c *ui.Context, task svctransfer.TaskSnapshot) {
 	states := [...]uikit.TransferState{
 		transferQueued: uikit.TransferQueued, transferRunning: uikit.TransferRunning,
 		transferPaused: uikit.TransferPaused, transferDone: uikit.TransferDone, transferFailed: uikit.TransferFailed,
@@ -397,7 +559,7 @@ func (a *app) transferRow(c *ui.Context, task *transferTask) {
 		Percent:    fmt.Sprintf("%d%%", int(transferFraction(task)*100)),
 		Value:      transferFraction(task),
 		State:      states[task.State], Download: task.SourceRemote, Zebra: task.ID%2 == 0,
-		Speed: "0 B/s", Remaining: locales.T("messageRemaining"), Error: task.ErrorText.String(),
+		Speed: "0 B/s", Remaining: locales.T("messageRemaining"), Error: locales.FromText(task.ErrorText).String(),
 		Motion: a.motion(c),
 	}
 	if task.State == transferRunning {
@@ -409,72 +571,49 @@ func (a *app) transferRow(c *ui.Context, task *transferTask) {
 		view.Completed = localizedDate(task.Completed, i18n.NoStyle, i18n.MediumStyle) + locales.T("messageCompleted2")
 	}
 	result := uikit.TransferRow(c, &view)
-	menu := []uikit.MenuEntry{}
-	menu = append(menu, uikit.MenuEntry{ID: "reveal", Label: locales.T("messageShowInFolder"), Icon: uikit.IconFolder, OnChoose: func() { a.revealTransferredFile(c, task) }})
+	menu := []uikit.MenuEntry{
+		{ID: "reveal", Label: locales.T("messageShowInFolder"), Icon: uikit.IconFolder, OnChoose: func() { a.revealTransferredFile(c, task) }},
+	}
 	uikit.ContextMenuOn(c, result.Root, menu, a.motion(c))
 	if result.Root.DoubleClicked() || result.Reveal {
 		a.revealTransferredFile(c, task)
 	}
 	if result.Pause {
-		a.pauseTransfer(task)
+		a.pauseTransfer(task.ID)
 	}
 	if result.Resume || result.Retry {
-		a.resumeTransfer(task)
+		a.resumeTransfer(task.ID)
 	}
 	if result.Cancel {
-		a.cancelTransfer(task)
+		a.cancelTransfer(task.ID)
 	}
 }
 
-func (a *app) transferFailureNotice(c *ui.Context, task *transferTask) {
+func (a *app) transferFailureNotice(c *ui.Context, task svctransfer.TaskSnapshot) {
+	taskID := task.ID
 	uikit.Toast(c, uikit.ToastProps{
-		ID: fmt.Sprintf("transfer-failed-%d", task.ID), Title: locales.Concat(locales.Raw(task.Entry.Name), locales.Key("messageTransferFailed")), Detail: locales.FromText(task.ErrorText),
+		ID: fmt.Sprintf("transfer-failed-%d", taskID), Title: locales.Concat(locales.Raw(task.Entry.Name), locales.Key("messageTransferFailed")), Detail: locales.FromText(task.ErrorText),
 		Tone: uikit.ToneDanger, Action: locales.Key("messageRetry"), OnAction: func() {
-			if !slices.Contains(a.transfers.Tasks, task) {
-				return
-			}
-			a.resumeTransfer(task)
+			a.resumeTransfer(taskID)
 		},
 	})
 }
 
 func (a *app) pauseAllTransfers(c *ui.Context, session *fileSession) {
-	tasks := a.transfers.sessionTasks(session)
-	s := transfer.Summarize(tasks)
-	resume := s.Running+s.Queued == 0 && s.Paused > 0
-	changed := false
-	for _, task := range tasks {
-		if resume && task.State == transferPaused {
-			if a.resumeTask(task) {
-				changed = true
-			}
-		} else if !resume && (task.State == transferRunning || task.State == transferQueued) {
-			if a.pauseTask(task) {
-				changed = true
-			}
-		}
+	if a.core == nil || session == nil {
+		return
 	}
-	if changed {
-		a.advanceTransferConflicts()
-		a.persistTransfers()
+	tasks := a.sessionTransferTasks(session)
+	s := summarizeTaskSnapshots(tasks)
+	if s.Running+s.Queued == 0 && s.Paused > 0 {
+		a.core.Transfer().ResumeAll(session.restoreID)
+	} else {
+		a.core.Transfer().PauseAll(session.restoreID)
 	}
-	a.scheduleTransfers()
+	a.advanceTransferConflicts()
 }
 
-type transferRun = transfer.Run
-type transferJob = transfer.Job
-type transferBatch = transfer.Batch
-type transferNode = transfer.Node
-type transferLocks = transfer.Locks
-type transferClientResult = transfer.ClientResult
-type mcpTransferOwner = transfer.MCPOwner
-
-type transferConflictChoice struct {
-	choice   int
-	applyAll bool
-}
-
-func transferFraction(task *transferTask) float32 {
+func transferFraction(task svctransfer.TaskSnapshot) float32 {
 	if task.State == transferDone {
 		return 1
 	}
@@ -484,252 +623,74 @@ func transferFraction(task *transferTask) float32 {
 	return float32(min(max(float64(task.Transferred)/float64(task.Total), 0), 1))
 }
 
-func (a *app) scheduleTransfers() {
-	if !a.businessReady() || a.ctx == nil || a.ctx.Err() != nil {
+func (a *app) pauseTransfer(taskID int) {
+	if a.core == nil {
 		return
 	}
-	a.transfers.Schedule(a.prefs.TransferParallel, a.store != nil, func(s *fileSession) bool {
-		return s.endpoint.protocol == "ftp" && s.endpoint.session.Auth != "anonymous" && s.ftpSecret == ""
-	}, a.startTransfer)
+	_ = a.core.Transfer().Pause(taskID)
+	a.advanceTransferConflicts()
 }
 
-func (a *app) ensureDesktopTransferIDNamespace() {
-	if a.core == nil || a.transfers.desktopNamespaceReady {
+func (a *app) resumeTransfer(taskID int) {
+	if a.core == nil {
 		return
 	}
-	a.transfers.desktopNamespaceReady = true
-	coreSnap := a.core.Transfer().Snapshot()
-	maxID := a.transfers.NextID
-	for _, t := range coreSnap.Tasks {
-		maxID = max(maxID, t.ID)
-	}
-	a.transfers.NextID = maxID + 10000
-	a.transfers.NextBatchID = max(a.transfers.NextBatchID, 0) + 10000
-}
-
-func (a *app) startTransfer(task *transferTask, cleanup bool) {
-	base := a.ctx
-	run := task.Begin(base, cleanup)
-	job := task.Job
-	run.Journal = func() error { return a.journalTransfer(task.ID, run, job) }
-	run.JournalNode = func(node *transferNode) error { return a.journalTransferNode(task.ID, run, job, node) }
-	a.persistTransfers()
-	if job.DestinationKey == "" {
-		job.DestinationKey = "local"
-		if !job.SourceRemote {
-			h := task.Session.endpoint
-			job.DestinationKey = fmt.Sprintf("%q/%q/%q/%d", h.protocol, h.user, strings.ToLower(h.address), h.port)
-		}
-	}
-	a.bindTransferEvents(task, run)
-	locks := &a.transfers.Locks
-	// Start the worker before requesting a client: context cancellation must
-	// release it even if an application-exit UI callback is never delivered.
-	a.sshWorkers.Go(func() {
-		err := run.Work(job, locks, cleanup, nil)
-		if journalErr := run.Journal(); journalErr != nil {
-			err = errors.Join(err, locales.Errf("messageSaveTransferCheckpoint", journalErr))
-		}
-		if a.ctx.Err() != nil {
+	if task, ok := a.core.Transfer().Task(taskID); ok {
+		if a.siteDeletionPending(task.ProfileID) {
 			return
 		}
-		a.window.Update(func() { a.finishTransfer(task, run, cleanup, err) })
-	})
-	if cleanup && job.SourceRemote {
-		run.AwaitingClient = false
-		return
+		if task.CleanupPending {
+			_ = a.core.Transfer().Remove(taskID)
+		} else {
+			_ = a.core.Transfer().Resume(taskID)
+		}
 	}
-	a.requestTransferClient(task, run)
+	a.advanceTransferConflicts()
 }
 
-func (a *app) requestTransferClient(task *transferTask, run *transferRun) {
-	ctx := run.Context
-	if task.Session.endpoint.protocol == "ftp" && task.Session.ftpSecret == "" && sameTransferView(task.View, task.Session) {
-		task.Session.ftpSecret = task.View.ftpSecret
+func (a *app) cancelTransfer(taskID int) {
+	if a.core == nil {
+		return
 	}
-	run.Request = a.openFileClient(ctx, task.Session, func(client fileclient.Client, err error) {
+	_ = a.core.Transfer().Remove(taskID)
+	a.advanceTransferConflicts()
+}
+
+// resolveTransferConflict is core.Transfer()'s Ch3 interactive conflict resolver
+// with bidirectional ctx cancellation and sync.Once decision delivery.
+func (a *app) resolveTransferConflict(ctx context.Context, req svctransfer.ConflictRequest) (svctransfer.ConflictDecision, error) {
+	if a.windowAtomic.Load() == nil {
+		return svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel}, nil
+	}
+	conflict := &fileConflict{
+		req:   req,
+		ctx:   ctx,
+		reply: make(chan svctransfer.ConflictDecision, 1),
+	}
+	a.dispatchUI(func() {
 		if ctx.Err() != nil {
-			if client != nil {
-				client.Close()
-			}
-			return
-		}
-		run.AwaitingClient = false
-		run.Ready <- transferClientResult{Client: client, Err: err}
-		a.scheduleTransfers()
-	})
-}
-
-// A browser's explicit reconnect may adopt edited saved settings. Jobs retain
-// this private snapshot and the original shared transport group independently.
-func (a *app) snapshotTransferSession(view *fileSession) *fileSession {
-	snapshot := a.newFileSession(view.host, view.endpoint, view.temporary, view.connection)
-	snapshot.restoreID = view.restoreID
-	snapshot.gatewayScope = view.gatewayScope
-	snapshot.ftpSecret = view.ftpSecret
-	snapshot.local.path, snapshot.remote.path = view.local.path, view.remote.path
-	snapshot.local.history, snapshot.remote.history = slices.Clone(view.local.history), slices.Clone(view.remote.history)
-	snapshot.local.historyIndex, snapshot.remote.historyIndex = view.local.historyIndex, view.remote.historyIndex
-	return snapshot
-}
-
-func sameTransferView(view, snapshot *fileSession) bool {
-	if view == nil {
-		return false
-	}
-	one, two := view.endpoint, snapshot.endpoint
-	if one.address != two.address || one.port != two.port || one.user != two.user || one.protocol != two.protocol ||
-		one.session.ID != two.session.ID || one.session.Auth != two.session.Auth || one.session.KeyID != two.session.KeyID ||
-		one.session.PasswordSaved != two.session.PasswordSaved || one.session.PasswordRevision != two.session.PasswordRevision || !one.session.UpdatedAt.Equal(two.session.UpdatedAt) {
-		return false
-	}
-	if (one.session.Files == nil) != (two.session.Files == nil) ||
-		one.session.Files != nil && *one.session.Files != *two.session.Files {
-		return false
-	}
-	if !profile.SameRoute(one.session.GatewayRoute, two.session.GatewayRoute) {
-		return false
-	}
-	return one.protocol == "ftp" || view.connection == snapshot.connection
-}
-
-func (a *app) finishTransfer(task *transferTask, run *transferRun, cleanup bool, err error) {
-	if task.Run != run {
-		return
-	}
-	if a.transfers.Finish(task, run, cleanup, err) {
-		a.completeFileTransfer(task)
-	}
-	a.transfers.displaySpeed = a.transfers.summary().Speed
-	a.advanceTransferConflicts()
-	a.persistTransfers()
-	a.scheduleTransfers()
-	a.finishTransferQuitIfReady()
-	a.advanceSiteDeletion()
-}
-
-func (a *app) pauseTask(task *transferTask) bool {
-	if !task.Pause() {
-		return false
-	}
-	a.transfers.displaySpeed = a.transfers.summary().Speed
-	return true
-}
-
-func (a *app) pauseTransfer(task *transferTask) {
-	if !a.pauseTask(task) {
-		return
-	}
-	a.advanceTransferConflicts()
-	a.persistTransfers()
-}
-
-func (a *app) resumeTask(task *transferTask) bool {
-	if a.transfers.Quitting || a.siteDeletionPending(task.Session.endpoint.session.ID) {
-		return false
-	}
-	if task.CleanupPending {
-		return a.cancelTask(task)
-	}
-	if !task.Resume() {
-		return false
-	}
-	return true
-}
-
-func (a *app) resumeTransfer(task *transferTask) {
-	if !a.resumeTask(task) {
-		return
-	}
-	a.advanceTransferConflicts()
-	a.persistTransfers()
-	a.scheduleTransfers()
-}
-
-func (a *app) cancelTask(task *transferTask) bool {
-	if !a.transfers.Cancel(task) {
-		return false
-	}
-	return true
-}
-
-func (a *app) cancelTransfer(task *transferTask) {
-	if !a.cancelTask(task) {
-		return
-	}
-	a.advanceTransferConflicts()
-	a.persistTransfers()
-}
-
-func (a *app) bindTransferEvents(task *transferTask, run *transferRun) {
-	run.DestinationChanged = func(remote bool, destination string) { a.publishTransferDestination(task, run, remote, destination) }
-	run.ResolveConflict = func(ctx context.Context, dir string, entry fileclient.Entry) (int, error) {
-		choice, err := a.askTransferConflict(ctx, task, dir, fileEntry{name: entry.Name, size: entry.Size, dir: entry.Directory})
-		return choice.choice, err
-	}
-	run.ProgressChanged = func(bytes, total int64, speed float64) {
-		a.window.Update(func() {
-			if task.Run != run || run.Context.Err() != nil {
-				return
-			}
-			task.Transferred, task.Total, task.Speed = bytes, total, speed
-			a.transfers.displaySpeed = a.transfers.summary().Speed
-		})
-	}
-}
-
-func (a *app) publishTransferDestination(task *transferTask, run *transferRun, sourceRemote bool, destination string) {
-	name, directory := transfer.Base(!sourceRemote, destination), transfer.Dir(!sourceRemote, destination)
-	a.window.Update(func() {
-		if task.Run == run {
-			task.Entry.Name, task.TargetPath = name, directory
-		}
-	})
-}
-
-func (a *app) askTransferConflict(ctx context.Context, task *transferTask, target string, entry fileEntry) (transferConflictChoice, error) {
-	conflict := &fileConflict{session: task.Session, sourceRemote: task.SourceRemote, target: target,
-		entries: []fileEntry{entry}, reply: make(chan transferConflictChoice, 1), ctx: ctx, task: task}
-	a.window.Update(func() {
-		if ctx.Err() != nil {
-			return
-		}
-		if policy := int(task.Job.Batch.Policy.Load()); policy != 0 {
-			conflict.reply <- transferConflictChoice{choice: policy}
 			return
 		}
 		a.transfers.conflicts = append(a.transfers.conflicts, conflict)
 		a.advanceTransferConflicts()
 	})
 	select {
-	case answer := <-conflict.reply:
-		if answer.choice == 0 {
-			return answer, transfer.ErrConflictCanceled
-		}
-		return answer, nil
+	case decision := <-conflict.reply:
+		return decision, nil
 	case <-ctx.Done():
-		return transferConflictChoice{}, ctx.Err()
+		a.dispatchUI(a.advanceTransferConflicts)
+		return svctransfer.ConflictDecision{}, ctx.Err()
 	}
 }
 
 func (a *app) advanceTransferConflicts() {
 	q := &a.transfers
 	session := a.activeTransferSession()
-	if a.files.conflict != nil && (session == nil || a.files.conflict.task.View != session) {
+	if a.files.conflict != nil && (session == nil || a.files.conflict.req.ViewID != session.restoreID) {
 		a.files.conflict = nil
 	}
 	q.conflicts = slices.DeleteFunc(q.conflicts, func(conflict *fileConflict) bool {
-		if conflict.ctx.Err() != nil {
-			if a.files.conflict == conflict {
-				a.files.conflict = nil
-			}
-			return true
-		}
-		if policy := int(conflict.task.Job.Batch.Policy.Load()); policy != 0 {
-			select {
-			case conflict.reply <- transferConflictChoice{choice: policy}:
-			default:
-			}
+		if conflict.ctx == nil || conflict.ctx.Err() != nil {
 			if a.files.conflict == conflict {
 				a.files.conflict = nil
 			}
@@ -739,7 +700,7 @@ func (a *app) advanceTransferConflicts() {
 	})
 	if session != nil && a.files.dialog == nil && a.files.conflict == nil {
 		for _, conflict := range q.conflicts {
-			if conflict.task.View == session {
+			if conflict.req.ViewID == session.restoreID {
 				a.files.conflict = conflict
 				break
 			}
@@ -752,285 +713,18 @@ func (a *app) cancelFileConflict() {
 	if conflict == nil {
 		return
 	}
-	batch := conflict.task.Job.Batch
-	tasks := slices.Clone(a.transfers.Tasks)
-	// Individual removals may schedule other work. Pause this batch's queued
-	// rows first so no remaining selection starts during the cancellation loop.
-	for _, task := range tasks {
-		if task.Job.Batch == batch && task.State == transferQueued {
-			task.State = transferPaused
-		}
-	}
-	select {
-	case conflict.reply <- transferConflictChoice{}:
-	default:
-	}
+	conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel})
 	a.transfers.conflicts = slices.DeleteFunc(a.transfers.conflicts, func(candidate *fileConflict) bool {
-		return candidate.task.Job.Batch == batch
+		return candidate == conflict || candidate.req.BatchID == conflict.req.BatchID
 	})
 	a.files.conflict = nil
-	changed := false
-	for _, task := range tasks {
-		if task.Job.Batch == batch && task.State != transferDone {
-			if a.cancelTask(task) {
-				changed = true
-			}
-		}
-	}
-	if changed {
-		a.persistTransfers()
-	}
 	a.advanceTransferConflicts()
 }
 
-type storedTransferQueue = transfer.Snapshot
-type storedTransferTask = transfer.SavedTask
-type storedTransferBatch = transfer.SavedBatch
-type storedTransferSession = transfer.SavedSession
-type storedTransferConnection = transfer.SavedConnection
-
-// prepareTransferQuit leaves the application context alive until every transfer
-// worker has relinquished its manifest. Saving then requires no authentication
-// or filesystem/remote cleanup, and a failed write leaves usable paused rows.
-func (a *app) prepareTransferQuit(done func(error)) {
-	q := &a.transfers
-	if q.Quitting {
-		if !q.storing && len(q.quitDone) == 0 {
-			done(nil)
-			return
-		}
-		q.quitDone = append(q.quitDone, done)
-		return
+func (a *app) cancelAllFileConflicts() {
+	for _, conflict := range a.transfers.conflicts {
+		conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel})
 	}
-	q.quitDone = append(q.quitDone, done)
-	q.Quitting = true
-	a.syncLifecycle()
-	for _, task := range q.Tasks {
-		if task.State == transferRunning || task.State == transferQueued {
-			task.State, task.Speed = transferPaused, 0
-		}
-		if task.Run != nil {
-			task.Run.Cancel()
-			task.Run.Request.Cancel()
-		}
-	}
-	q.displaySpeed = 0
-	a.advanceTransferConflicts()
-	a.finishTransferQuitIfReady()
-}
-
-func (a *app) finishTransferQuitIfReady() {
-	q := &a.transfers
-	if !q.Quitting || q.storing {
-		return
-	}
-	for _, task := range q.Tasks {
-		if task.Run != nil {
-			return
-		}
-	}
-	finish := func(err error) {
-		q.storing = false
-		if err != nil {
-			q.Quitting = false
-			a.syncLifecycle()
-		}
-		callbacks := q.quitDone
-		q.quitDone = nil
-		for _, done := range callbacks {
-			done(err)
-		}
-	}
-	if q.StoreErr != nil {
-		if len(q.Tasks) == 0 {
-			// Preserve a journal rejected at load without trapping an otherwise
-			// empty application in an exit/save loop.
-			finish(nil)
-			return
-		}
-		finish(locales.Errf("messageTransferHistoryCouldNotBeReadOverwritingBlocked", q.StoreErr))
-		return
-	}
-	if a.store == nil {
-		finish(locales.Err("messageTheTransferHistoryDirectoryIsUnavailable"))
-		return
-	}
-	snapshot := a.transferSnapshot()
-	if err := snapshot.Validate(); err != nil {
-		finish(locales.Errf("messageInvalidTransferHistoryState", err))
-		return
-	}
-	q.storing = true
-	if a.core != nil {
-		a.setDesktopTransferSnapshot(snapshot, nil)
-		a.persist(func() error {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
-			defer cancel()
-			if err := a.core.Transfer().PrepareQuit(ctx); err != nil {
-				return err
-			}
-			return a.saveMergedTransfers(ctx)
-		}, finish)
-		return
-	}
-	a.persist(func() error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
-		defer cancel()
-		saved, err := persistence.EncodeTransfers(snapshot)
-		if err != nil {
-			return err
-		}
-		return a.store.SaveTransfers(ctx, saved)
-	}, finish)
-}
-
-func (a *app) transferSnapshot() *storedTransferQueue {
-	result := &storedTransferQueue{Version: 4, NextID: a.transfers.NextID, NextBatchID: a.transfers.NextBatchID,
-		Sessions: []storedTransferSession{}, Connections: []storedTransferConnection{}, Tasks: []storedTransferTask{}}
-	groups := map[*sshConnectionGroup]int{}
-	groupID := func(group *sshConnectionGroup) int {
-		if group == nil {
-			return 0
-		}
-		if id := groups[group]; id != 0 {
-			return id
-		}
-		id := len(groups) + 1
-		groups[group] = id
-		stored := storedTransferConnection{ID: id,
-			Endpoint: snapshotWorkspaceSession(group.endpoint, group.endpoint.session, true, 0).Endpoint}
-		result.Connections = append(result.Connections, stored)
-		return id
-	}
-	sessions := map[*fileSession]int{}
-	batches := map[*transferBatch]bool{}
-	for _, task := range a.transfers.Tasks {
-		// Completed rows belong to a restorable tab, not a global history.
-		// Keep unfinished checkpoints even when their browser was closed.
-		if task.MCP == nil && task.State == transferDone && (!a.prefs.RestoreSessions || !slices.Contains(a.fileSessions, task.View)) {
-			continue
-		}
-		sessionID := sessions[task.Session]
-		if sessionID == 0 {
-			sessionID = len(sessions) + 1
-			sessions[task.Session] = sessionID
-			session := task.Session
-			result.Sessions = append(result.Sessions, storedTransferSession{
-				ID: sessionID, ViewID: session.restoreID,
-				Session:   snapshotWorkspaceSession(session.endpoint, session.config, session.temporary, groupID(session.connection)),
-				LocalPath: session.local.path, RemotePath: session.remote.path,
-			})
-		}
-		job := task.Job
-		if !batches[job.Batch] {
-			batches[job.Batch] = true
-			result.Batches = append(result.Batches, storedTransferBatch{ID: job.Batch.ID, Policy: int(job.Batch.Policy.Load())})
-		}
-		result.Tasks = append(result.Tasks, task.Snapshot(sessionID))
-	}
-	return result
-}
-
-func (a *app) readSavedTransfers() (*storedTransferQueue, error) {
-	data, err := a.store.ReadTransfers(a.ctx)
-	if err != nil {
-		return nil, err
-	}
-	decoded, err := persistence.DecodeTransfers(data)
-	if err != nil {
-		return nil, err
-	}
-	return decoded, decoded.Validate()
-}
-
-func (a *app) restoreTransfers() (err error) {
-	q := &a.transfers
-	defer func() { q.StoreErr = err }()
-	saved, err := a.readSavedTransfers()
-	if err != nil {
-		return err
-	}
-	groups := map[int]*sshConnectionGroup{}
-	for _, stored := range saved.Connections {
-		endpoint := transferStoredHost(stored.Endpoint)
-		group := a.newSSHGroup(endpoint)
-		if len(stored.Steps) > 0 {
-			group.plan, group.planErr = sshDialPlan{trust: a.store, route: group.plan.route}, nil
-			for _, value := range stored.Steps {
-				step := sshDialStep{endpoint: transferStoredHost(value)}
-				if step.endpoint.session.Auth == "key" {
-					var keyErr error
-					step.key, keyErr = a.keyByID(step.endpoint.session.KeyID)
-					group.planErr = errors.Join(group.planErr, keyErr)
-				}
-				group.plan.steps = append(group.plan.steps, step)
-			}
-		}
-		groups[stored.ID] = group
-	}
-	views := map[string]*fileSession{}
-	if a.prefs.RestoreSessions {
-		for _, session := range a.fileSessions {
-			views[session.restoreID] = session
-		}
-	}
-	sessions := map[int]*fileSession{}
-	owners := map[int]*fileSession{}
-	for _, stored := range saved.Sessions {
-		endpoint := transferStoredHost(stored.Session.Endpoint)
-		profile := hostID("")
-		if a.hasHost(hostID(stored.Session.ProfileID)) {
-			profile = hostID(stored.Session.ProfileID)
-		}
-		session := a.newFileSession(profile, endpoint, stored.Session.Temporary || profile == "", groups[stored.Session.Connection])
-		// Ownership follows the original tab identity, independently of profile edits.
-		session.restoreID = stored.ViewID
-		if stored.ViewID != "" {
-			owners[stored.ID] = views[stored.ViewID]
-		}
-		session.local.path, session.remote.path = stored.LocalPath, stored.RemotePath
-		if stored.LocalPath != "" {
-			session.local.history, session.local.historyIndex = []string{stored.LocalPath}, 0
-		}
-		if stored.RemotePath != "" {
-			session.remote.history, session.remote.historyIndex = []string{stored.RemotePath}, 0
-		}
-		sessions[stored.ID] = session
-	}
-	batches := map[int]*transferBatch{}
-	for _, stored := range saved.Batches {
-		batch := &transferBatch{ID: stored.ID}
-		batch.Policy.Store(int32(stored.Policy))
-		batches[stored.ID] = batch
-	}
-	for _, stored := range saved.Tasks {
-		if a.core != nil && stored.MCP != nil {
-			continue
-		}
-		task := transfer.RestoreTask(stored, batches[stored.Batch], sessions[stored.Session], owners[stored.Session])
-		q.Tasks = append(q.Tasks, task)
-		if task.MCP != nil {
-			task.Session.gatewayScope = "mcp:" + task.Session.restoreID
-			owner, ownerErr := a.store.MCPTask(a.ctx, task.ID)
-			if ownerErr != nil {
-				return ownerErr
-			}
-			if owner.KeyID != task.MCP.KeyID || owner.OperationID != task.MCP.OperationID || owner.ConnectionID != task.MCP.ConnectionID {
-				return locales.Err("messageMcpTransferOwnershipDoesNotMatchTheQueue")
-			}
-			if task.State == transferFailed && (owner.State == "intercepted" || owner.State == "partial_intercepted") {
-				task.MCP.Outcome = owner.State
-			}
-		}
-	}
-	q.NextID, q.NextBatchID = saved.NextID, saved.NextBatchID
-	if a.core != nil {
-		a.setDesktopTransferSnapshot(a.transferSnapshot(), nil)
-	}
-	return nil
-}
-
-func transferStoredHost(value storedSession) host {
-	return cloneHostEndpoint(host{name: value.Name, address: value.Host, port: value.Port, user: value.User,
-		protocol: value.Protocol, os: value.OS, system: value.System, session: value.Config})
+	a.transfers.conflicts = nil
+	a.files.conflict = nil
 }

@@ -18,12 +18,11 @@ import (
 	"github.com/zeroy1024/Burrow/internal/localfs"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/migration"
-	"github.com/zeroy1024/Burrow/internal/persistence"
-	"github.com/zeroy1024/Burrow/internal/store"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-	"github.com/zeroy1024/Burrow/internal/vault"
 	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
@@ -71,19 +70,31 @@ type pageState struct {
 
 type app struct {
 	core                   *coreapp.App
+	fallbackCatalog        *svccatalog.Service
+	catalogRev             uint64
+	catalogSynced          bool
+	catalogGroupsByID      map[string]*hostGroup
 	mcpCtrl                *mcpctrl.Controller
 	coreDirtyUnsub         func()
 	coreBootErr            error
 	windowAtomic           atomic.Pointer[mygo.Window]
+	uiDispatch             func(func())
 	dirtyPending           atomic.Bool
+	catalogDirty           atomic.Bool
+	connDirty              atomic.Bool
+	transferDirty          atomic.Bool
 	mcpDirty               atomic.Bool
+	lifecycleDirty         atomic.Bool
 	mcpActivityRev         uint64
-	transferMerge          transferMergeState
-	vault                  *vault.Manager
+	wsSnapMu               sync.Mutex
+	wsSnapCached           workspace.Snapshot
+	wsSnapValid            bool
+	activeViewsMu          sync.RWMutex
+	activeViews            map[string]bool
+	restoreSessionsFlag    atomic.Bool
+	lastTransferWriteErr   string
 	security               applicationSecurityState
 	splash                 startupSplash
-	store                  *store.Store
-	persistence            *persistence.Writer
 	dataDirectory          string
 	catalogSaving          bool
 	catalogReady           []func()
@@ -101,17 +112,15 @@ type app struct {
 	agentCache             agentFeedCache
 	nextAgentSeq           int
 	agentPopoverOpen       bool
-	hostFacts              hostFactsState
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	sshWorkers             sync.WaitGroup
 	nextConnection         int
-	nextCatalogGroupID     int
-	sshPrompts             []*sshPrompt
+	promptQueue            *svcconn.PromptQueue
+	promptUI               sshPromptUIState
 	gateways               []gatewayConfig
 	defaultGateway         string
 	gatewayUI              gatewayUIState
-	gatewayPool            gatewayPool
 
 	section                 section
 	settingsButton          ui.Handle
@@ -304,11 +313,9 @@ func Run() (runErr error) {
 		cancel()
 		return locales.Errf("messageOpenAppDatabase", bootErr)
 	}
-	a.store = core.Store()
-	a.vault = core.Vault()
 	a.migrationNotice = startupNoticeToast(core.StartupNotice())
 	var vaultErr error
-	if a.vault == nil {
+	if core.Vault() == nil {
 		vaultErr = bootErr
 	} else if bootErr != nil {
 		a.coreBootErr = bootErr
@@ -318,6 +325,19 @@ func Run() (runErr error) {
 		a.syncLifecycle()
 		a.syncMCPApproverAttached(false)
 		a.windowAtomic.Store(nil)
+		if a.promptQueue != nil {
+			a.promptQueue.CancelAll()
+		}
+		a.cancelAllFileConflicts()
+		if a.coreDirtyUnsub != nil {
+			a.coreDirtyUnsub()
+			a.coreDirtyUnsub = nil
+		}
+		if a.core != nil {
+			quitCtx, quitCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			runErr = errors.Join(runErr, a.core.PrepareQuit(quitCtx))
+			quitCancel()
+		}
 		if a.mcpCtrl != nil {
 			runErr = errors.Join(runErr, a.mcpCtrl.Close())
 		}
@@ -329,33 +349,15 @@ func Run() (runErr error) {
 		if a.migrationStage != "" {
 			runErr = errors.Join(runErr, os.RemoveAll(a.migrationStage))
 		}
-		if a.persistence != nil {
-			a.persistence.Close()
-		}
-		if a.coreDirtyUnsub != nil {
-			a.coreDirtyUnsub()
-			a.coreDirtyUnsub = nil
-		}
-		if a.core != nil {
-			runErr = errors.Join(runErr, a.core.Close())
-		} else {
-			if a.vault != nil {
-				a.vault.Close()
-			}
-			runErr = errors.Join(runErr, a.store.Close())
-		}
 	})
 	defer finish()
-	a.persistence = persistence.NewWriter(func(f func()) {
-		if a.window != nil && a.ctx.Err() == nil {
-			a.window.Update(f)
-		}
-	})
 	for i := range a.pages {
 		a.pages[i].sidebarWidth = theme.Current().Size.Sider
 	}
-	a.terminalError = a.loadTerminalSettings()
-	if err := a.loadAppPreferences(); err != nil {
+	a.terminal = defaultTerminalSettings()
+	a.syncCatalogView()
+	a.terminalError = a.catalogSvc().LoadErrors().Terminal
+	if err := a.applyLoadedPreferences(); err != nil {
 		a.security.errorText = locales.ErrorText(err)
 	}
 	a.applyUpdatePreferences()
@@ -363,9 +365,9 @@ func Run() (runErr error) {
 	if vaultErr != nil {
 		a.security.errorText = locales.ErrorText(vaultErr)
 		a.security.status = "blocked"
-	} else if a.vault != nil {
-		a.security.migration = a.vault.State() == "pending_migration"
-		a.security.requirePassword = a.vault.RequiresPassword()
+	} else if status := core.Catalog().VaultStatus(); core.Vault() != nil {
+		a.security.migration = status.State == "pending_migration"
+		a.security.requirePassword = status.RequirePassword
 	}
 	a.syncLifecycle()
 	mygo.Theme.SetSource([]mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark, mygo.ThemeSystem}[a.appearance])
@@ -492,62 +494,49 @@ func Run() (runErr error) {
 			a.quitPending = true
 			a.syncLifecycle()
 			a.refreshTray()
-			a.persistBeforeClose(func(err error) {
-				if err != nil {
-					a.resetQuitAttempt()
-					a.discardRequestedMigration()
-					a.persistenceNotice(locales.Fn("messageUnableToSaveBeforeQuitting"), err)
-					a.showMainWindow()
-					return
-				}
-				mcpWasRunning := a.mcpAccepting()
-				a.stopMCPForQuit(func(err error) {
-					if err != nil {
-						a.resetQuitAttempt()
-						a.discardRequestedMigration()
-						if mcpWasRunning {
-							a.startMCPBackend()
-						}
-						a.persistenceNotice(locales.Fn("messageUnableToStopTheMcpService"), err)
-						a.showMainWindow()
-						return
+			if a.catalogConfig.loadErr == nil {
+				a.publishWorkspaceSnapshot()
+			}
+			if a.prefsLoadErr == nil {
+				_, _ = a.preferencesData()
+			}
+			if a.filePrefs.loadErr == nil {
+				_, _ = a.filePreferencesData()
+			}
+			if a.promptQueue != nil {
+				a.promptQueue.CancelAll()
+			}
+			a.cancelAllFileConflicts()
+			stage := a.migrationStage
+			a.sshWorkers.Go(func() {
+				quitCtx, quitCancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer quitCancel()
+				err := a.core.PrepareQuit(quitCtx)
+				var schedErr error
+				scheduled := false
+				if err == nil && stage != "" {
+					if schedErr = migration.Schedule(a.dataDirectory, stage); schedErr == nil {
+						scheduled = true
 					}
-					a.prepareTransferQuit(func(err error) {
-						if err != nil {
-							a.resetQuitAttempt()
-							a.discardRequestedMigration()
-							if mcpWasRunning {
-								a.startMCPBackend()
-							}
-							a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), err)
-							a.showMainWindow()
-							return
-						}
-						a.quitPending = false
-						if a.migrationStage != "" {
-							if err := migration.Schedule(a.dataDirectory, a.migrationStage); err != nil {
-								a.resetQuitAttempt()
-								a.discardRequestedMigration()
-								if mcpWasRunning {
-									a.startMCPBackend()
-								}
-								a.persistenceNotice(locales.Fn("migrationScheduleFailed"), err)
-								a.showMainWindow()
-								return
-							}
-							a.migrationStage = ""
-							a.migrationRestart = true
-						}
-						a.quitReady = true
-						a.syncLifecycle()
-						a.window.Update(func() {
-							if a.migrationRestart {
-								mygo.App.Relaunch()
-							} else {
-								mygo.App.Quit()
-							}
-						})
-					})
+				}
+				a.dispatchUI(func() {
+					a.quitPending = false
+					if scheduled {
+						a.migrationStage = ""
+						a.migrationRestart = true
+					}
+					if schedErr != nil {
+						a.persistenceNotice(locales.Fn("migrationScheduleFailed"), schedErr)
+					} else if err != nil {
+						a.persistenceNotice(locales.Fn("messageUnableToSaveBeforeQuitting"), err)
+					}
+					a.quitReady = true
+					a.syncLifecycle()
+					if a.migrationRestart {
+						mygo.App.Relaunch()
+					} else {
+						mygo.App.Quit()
+					}
 				})
 			})
 			return
@@ -883,8 +872,7 @@ func (a *app) sidebarResizeHandle(c *ui.Context, shown float32) {
 }
 
 func (a *app) resetQuitAttempt() {
-	a.quitReady, a.quitPending, a.transfers.Quitting = false, false, false
+	a.quitReady, a.quitPending = false, false
 	a.syncLifecycle()
 	a.refreshTray()
-	a.scheduleTransfers()
 }

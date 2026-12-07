@@ -1854,3 +1854,81 @@ func TestConcurrentAcquireExecOpenFilesSnapshotRace(t *testing.T) {
 		t.Fatalf("expected 0 refs after CloseAll, got %d", svc.RefCount(RefFilter{}))
 	}
 }
+
+type staticAuthPrompter string
+
+func (p staticAuthPrompter) PromptAuth(context.Context, AuthPromptRequest) (AuthPromptReply, error) {
+	return AuthPromptReply{Accepted: true, Secret: string(p)}, nil
+}
+
+func (staticAuthPrompter) PromptHostKey(context.Context, HostKeyPromptRequest) (HostKeyDecision, error) {
+	return HostKeyDecision{Trusted: true}, nil
+}
+
+func TestGroupSnapshotHasCachedFTPPasswordAndSetForwardRule(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	srv := startTestSSHServer(t, sshServerOpts{password: "pw"})
+	svc := New(Options{
+		HostKeys: newMemHostKeyStore(srv.hostPubKey),
+		DialFTP: func(context.Context, fileclient.FTPConfig) (fileclient.Client, error) {
+			return newFakeFileClient(), nil
+		},
+		Prompter: staticAuthPrompter("ftp-cached-secret"),
+	})
+	defer svc.CloseAll()
+
+	// 1. GroupSnapshot O(1) lookup + SetForwardRule in-place rule update.
+	if _, ok := svc.GroupSnapshot(ScopeTerminal, "missing"); ok {
+		t.Fatal("GroupSnapshot unexpectedly found missing group")
+	}
+	spec := makeSSHSpec("fwd-host", srv, "pw")
+	spec.GroupID = "g-snap"
+	sh, err := svc.OpenShell(ctx, ScopeTerminal, spec, PTYOptions{Columns: 80, Rows: 24})
+	if err != nil {
+		t.Fatalf("OpenShell: %v", err)
+	}
+	defer sh.Close()
+
+	snap, ok := svc.GroupSnapshot(ScopeTerminal, "g-snap")
+	if !ok || snap.ID != "g-snap" || snap.ProfileID != "fwd-host" || !snap.Connected {
+		t.Fatalf("GroupSnapshot = (%+v, %v)", snap, ok)
+	}
+
+	rule := profile.ForwardRule{ID: "f1", LocalPort: 18080, TargetHost: "127.0.0.1", TargetPort: 8080}
+	if err := svc.SetForwardRule(ScopeTerminal, "g-snap", rule, true); err != nil {
+		t.Fatalf("SetForwardRule: %v", err)
+	}
+	fwds := svc.ForwardSnapshots(ScopeTerminal, "g-snap")
+	if len(fwds) != 1 || fwds[0].Rule.ID != "f1" || fwds[0].Rule.TargetPort != 8080 || fwds[0].Status != ForwardStopped {
+		t.Fatalf("ForwardSnapshots after SetForwardRule = %+v", fwds)
+	}
+
+	// 2. HasCachedFTPPassword transitions from false to true after interactive FTP open.
+	ftpSpec := EndpointSpec{
+		ProfileID: "ftp-cache",
+		Endpoint: profile.Endpoint{
+			Config:   profile.Config{ID: "ftp-cache", Auth: "password"},
+			Name:     "FTP",
+			Protocol: "ftp",
+			Host:     "127.0.0.1",
+			Port:     21,
+			User:     "bob",
+		},
+	}
+	if svc.HasCachedFTPPassword(ScopeTerminal, ftpSpec) {
+		t.Fatal("expected HasCachedFTPPassword=false before opening FTP")
+	}
+	fc, err := svc.OpenFiles(ctx, ScopeTerminal, ftpSpec)
+	if err != nil {
+		t.Fatalf("OpenFiles(FTP): %v", err)
+	}
+	_ = fc.Close()
+	if !svc.HasCachedFTPPassword(ScopeTerminal, ftpSpec) {
+		t.Fatal("expected HasCachedFTPPassword=true after opening FTP with interactive prompt")
+	}
+	if svc.HasCachedFTPPassword(ScopeMCP, ftpSpec) {
+		t.Fatal("ScopeTerminal FTP password cache leaked into ScopeMCP")
+	}
+}

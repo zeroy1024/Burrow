@@ -633,6 +633,53 @@ func (s *Service) UpdateTerminalPrefs(input TerminalPrefsInput) error {
 	return nil
 }
 
+// CheckImportTerminalTheme validates filename and data against bundled schemes
+// and already imported themes without mutating service state, returning the
+// store.Theme record ready to persist.
+func (s *Service) CheckImportTerminalTheme(filename string, data []byte) (store.Theme, error) {
+	baseName := filepath.Base(filename)
+	scheme, err := ParseImportedTheme(baseName, data)
+	if err != nil {
+		return store.Theme{}, fmt.Errorf("import terminal theme: %w", err)
+	}
+	if termtheme.IsBundled(scheme.Name) {
+		return store.Theme{}, errcode.Errorf("messageBuiltInColorSchemeCannotBeOverwrittenChangeItsNameBeforeImporting", scheme.Name)
+	}
+
+	s.mu.RLock()
+	err = s.validateImportTerminalThemeLocked(baseName, scheme.Name, data, false)
+	s.mu.RUnlock()
+	if err != nil {
+		return store.Theme{}, err
+	}
+	return store.Theme{
+		Name:     scheme.Name,
+		Filename: baseName,
+		Source:   bytes.Clone(data),
+	}, nil
+}
+
+func (s *Service) validateImportTerminalThemeLocked(baseName, schemeName string, data []byte, activate bool) error {
+	if s.terminalLoadErr != nil {
+		return s.terminalLoadErr
+	}
+	for _, old := range s.terminal.Imported {
+		if old.Filename == baseName && old.Name != schemeName {
+			return errcode.Errorf("messageAColorSchemeFileNamedAlreadyExists", baseName)
+		}
+		if old.Name == schemeName && old.Filename != baseName {
+			return errcode.Errorf("messageColorSchemeNameIsAlreadyUsedByFile", schemeName, old.Filename)
+		}
+		if old.Name == schemeName && old.Filename == baseName && !bytes.Equal(old.Source, data) {
+			return errcode.Errorf("messageAColorSchemeFileNamedAlreadyExistsRenameItBeforeImporting", baseName)
+		}
+	}
+	if activate && s.prefsLoadErr != nil {
+		return s.prefsLoadErr
+	}
+	return nil
+}
+
 // ImportTerminalTheme validates and registers an imported custom Ghostty theme,
 // rejecting bundled overwrites and filename/name conflicts (while allowing
 // idempotent re-imports of identical bytes). When activate is true, the theme
@@ -648,27 +695,7 @@ func (s *Service) ImportTerminalTheme(filename string, data []byte, activate boo
 	}
 
 	s.mu.Lock()
-	if s.terminalLoadErr != nil {
-		err := s.terminalLoadErr
-		s.mu.Unlock()
-		return ImportedTheme{}, store.Theme{}, err
-	}
-	for _, old := range s.terminal.Imported {
-		if old.Filename == baseName && old.Name != scheme.Name {
-			s.mu.Unlock()
-			return ImportedTheme{}, store.Theme{}, errcode.Errorf("messageAColorSchemeFileNamedAlreadyExists", baseName)
-		}
-		if old.Name == scheme.Name && old.Filename != baseName {
-			s.mu.Unlock()
-			return ImportedTheme{}, store.Theme{}, errcode.Errorf("messageColorSchemeNameIsAlreadyUsedByFile", scheme.Name, old.Filename)
-		}
-		if old.Name == scheme.Name && old.Filename == baseName && !bytes.Equal(old.Source, data) {
-			s.mu.Unlock()
-			return ImportedTheme{}, store.Theme{}, errcode.Errorf("messageAColorSchemeFileNamedAlreadyExistsRenameItBeforeImporting", baseName)
-		}
-	}
-	if activate && s.prefsLoadErr != nil {
-		err := s.prefsLoadErr
+	if err := s.validateImportTerminalThemeLocked(baseName, scheme.Name, data, activate); err != nil {
 		s.mu.Unlock()
 		return ImportedTheme{}, store.Theme{}, err
 	}

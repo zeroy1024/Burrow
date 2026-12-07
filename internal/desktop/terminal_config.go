@@ -3,24 +3,18 @@ package desktop
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"image"
 	"image/draw"
 	"image/png"
 	"io"
 	"math"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
 	"sync"
 
 	"github.com/egoist/mygo"
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/store"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
@@ -56,131 +50,13 @@ type terminalSettingsState struct {
 	colorCache  map[sshColorsKey]nativeterm.Theme
 }
 
-type terminalConfig struct {
-	Mode        string                `json:"mode"`
-	FollowLight string                `json:"follow_light"`
-	FollowDark  string                `json:"follow_dark"`
-	Background  string                `json:"background"`
-	FontFamily  []string              `json:"font_family"`
-	FontSize    float32               `json:"font_size"`
-	LineHeight  float32               `json:"line_height"`
-	CursorShape termtheme.CursorShape `json:"cursor_shape"`
-	CursorBlink bool                  `json:"cursor_blink"`
-	BoldBright  bool                  `json:"bold_is_bright"`
-}
-
-func (s terminalSettingsState) config() terminalConfig {
-	return terminalConfig{
-		Mode: s.mode.String(), FollowLight: s.followLight, FollowDark: s.followDark,
-		Background: s.prefs.Background.String(), FontFamily: s.prefs.FontFamily,
-		FontSize: s.prefs.FontSize, LineHeight: s.prefs.LineHeight,
-		CursorShape: s.prefs.CursorShape, CursorBlink: s.prefs.CursorBlink, BoldBright: s.prefs.BoldIsBright,
-	}
-}
-
 func defaultTerminalSettings() terminalSettingsState {
+	cfg := svccatalog.DefaultTerminalConfig()
 	return terminalSettingsState{
-		mode: termtheme.FollowAppTheme(), prefs: termtheme.DefaultPrefs(),
-		followLight: termtheme.DefaultLight, followDark: termtheme.DefaultDark,
+		mode: cfg.Mode, prefs: cfg.Prefs,
+		followLight: cfg.FollowLight, followDark: cfg.FollowDark,
+		imported: map[string]string{},
 	}
-}
-
-func (a *app) loadTerminalSettings() error {
-	a.terminal = defaultTerminalSettings()
-	a.terminal.loadErr = a.loadTerminalThemes()
-	a.applyTerminalSettings()
-	return a.terminal.loadErr
-}
-
-func parseImportedTheme(filename string, data []byte) (*termtheme.Scheme, error) {
-	scheme, err := termtheme.Parse(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	scheme.Name = strings.TrimSpace(scheme.Name)
-	if scheme.Name == "" {
-		name := filepath.Base(filename)
-		if ext := filepath.Ext(name); ext == ".conf" || ext == ".ghostty" {
-			name = strings.TrimSuffix(name, ext)
-		}
-		scheme.Name = strings.TrimSpace(name)
-	}
-	if scheme.Name == "" || scheme.Name == "." || scheme.Name == ".." {
-		return nil, errors.New("terminal color scheme name must not be empty")
-	}
-	return scheme, nil
-}
-
-func (a *app) loadTerminalThemes() error {
-	a.terminal.imported = map[string]string{}
-	return a.readTerminalThemes(func(scheme *termtheme.Scheme, filename string) {
-		termtheme.Register(scheme)
-		a.terminal.imported[scheme.Name] = filename
-	})
-}
-
-func (a *app) readTerminalThemes(accept func(*termtheme.Scheme, string)) error {
-	themes, err := a.store.Themes(a.ctx)
-	if err != nil {
-		return err
-	}
-	for _, saved := range themes {
-		scheme, err := parseImportedTheme(saved.Filename, saved.Source)
-		if err != nil {
-			return err
-		}
-		if scheme.Name != saved.Name || termtheme.IsBundled(scheme.Name) {
-			return fmt.Errorf("invalid imported theme %q", saved.Name)
-		}
-		accept(scheme, saved.Filename)
-	}
-	return nil
-}
-
-func (config terminalConfig) validate() error {
-	if len(config.FontFamily) == 0 {
-		return errors.New("font_family must contain a font")
-	}
-	for _, family := range config.FontFamily {
-		if strings.TrimSpace(family) == "" {
-			return errors.New("font_family must not contain an empty font")
-		}
-	}
-	if config.FontSize < 6 || config.FontSize > 48 {
-		return errors.New("font_size must be between 6 and 48")
-	}
-	if config.LineHeight < 6 || config.LineHeight > 80 {
-		return errors.New("line_height must be between 6 and 80")
-	}
-	if config.CursorShape < termtheme.CursorBlock || config.CursorShape > termtheme.CursorUnderline {
-		return errors.New("unknown cursor_shape")
-	}
-	return nil
-}
-
-func (config terminalConfig) validateWithThemes(importedThemes map[string]string) error {
-	if !slices.Contains([]string{"scheme", "card"}, config.Background) {
-		return locales.Err("messageInvalidTerminalBackgroundSource")
-	}
-	hasTheme := func(name string) bool {
-		_, imported := importedThemes[name]
-		return imported || termtheme.IsBundled(name)
-	}
-	if config.Mode != "follow" {
-		name, ok := strings.CutPrefix(config.Mode, "fixed:")
-		if !ok {
-			return locales.Err("messageInvalidTerminalColorSchemeMode")
-		}
-		if !hasTheme(name) {
-			return locales.Err("messageTheTerminalColorSchemeDoesNotExist")
-		}
-	}
-	for _, name := range []string{config.FollowLight, config.FollowDark} {
-		if !hasTheme(name) {
-			return locales.Err("messageTheLightOrDarkTerminalColorSchemeDoesNotExist")
-		}
-	}
-	return config.validate()
 }
 
 func (a *app) applyTerminalSettings() {
@@ -206,32 +82,34 @@ func (a *app) changeTerminalSettings(change func()) {
 }
 
 func (a *app) saveTerminalSettings() error {
-	if a.terminal.loadErr != nil {
-		return a.terminal.loadErr
-	}
-	if a.prefsLoadErr != nil {
-		return a.prefsLoadErr
-	}
-	if err := a.terminal.config().validateWithThemes(a.terminal.imported); err != nil {
+	edited := a.prefs.LineHeightEdited
+	if err := a.catalogSvc().UpdateTerminalPrefs(svccatalog.TerminalPrefsInput{
+		Mode:             a.terminal.mode,
+		FollowLight:      a.terminal.followLight,
+		FollowDark:       a.terminal.followDark,
+		Prefs:            a.terminal.prefs,
+		LineHeightEdited: &edited,
+	}); err != nil {
 		return err
 	}
+	a.syncCatalogView()
 	a.preferencesChanged()
 	return nil
 }
 
 func (a *app) chooseTerminalTheme() {
-	if a.terminal.loadErr != nil {
-		a.terminalError = a.terminal.loadErr
+	if err := a.catalogSvc().LoadErrors().Terminal; err != nil {
+		a.terminalError = err
 		return
 	}
 	a.terminal.importing = true
 	window := a.window
 	a.sshWorkers.Go(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: locales.T("messageImportTerminalColorScheme"), Message: locales.T("messageChooseAGhosttyColorSchemeFile")})
-		var source *termtheme.Scheme
-		filename := ""
+		var filename string
+		var data []byte
 		if err == nil && len(paths) > 0 {
-			source, filename, err = a.persistImportedTheme(paths[0])
+			filename, data, err = a.persistImportedTheme(paths[0])
 		}
 		window.Update(func() {
 			a.terminal.importing = false
@@ -239,59 +117,37 @@ func (a *app) chooseTerminalTheme() {
 				a.terminalError = err
 				return
 			}
-			if source != nil {
-				a.activateImportedTheme(source, filename)
+			if filename != "" {
+				a.activateImportedTheme(filename, data)
 			}
 		})
 	})
 }
 
-const maxImportedThemeBytes = 1 << 20
-
-func (a *app) persistImportedTheme(path string) (*termtheme.Scheme, string, error) {
-	f, err := os.Open(path)
+func (a *app) persistImportedTheme(path string) (string, []byte, error) {
+	filename, data, _, err := svccatalog.ReadImportedThemeFile(path)
 	if err != nil {
-		return nil, "", err
+		return "", nil, err
 	}
-	defer f.Close()
-	if info, err := f.Stat(); err == nil && info.Size() > maxImportedThemeBytes {
-		return nil, "", fmt.Errorf("import terminal theme: file exceeds %d bytes", maxImportedThemeBytes)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxImportedThemeBytes+1))
+	record, err := a.catalogSvc().CheckImportTerminalTheme(filename, data)
 	if err != nil {
-		return nil, "", err
+		return "", nil, err
 	}
-	if len(data) > maxImportedThemeBytes {
-		return nil, "", fmt.Errorf("import terminal theme: file exceeds %d bytes", maxImportedThemeBytes)
+	if a.core != nil && a.core.Store() != nil {
+		if err := a.core.SaveTheme(a.appCtx(), record); err != nil {
+			return "", nil, err
+		}
 	}
-	filename := filepath.Base(path)
-	source, err := parseImportedTheme(filename, data)
-	if err != nil {
-		return nil, "", fmt.Errorf("import terminal theme: %w", err)
-	}
-	if termtheme.IsBundled(source.Name) {
-		return nil, "", locales.Errf("messageBuiltInColorSchemeCannotBeOverwrittenChangeItsNameBeforeImporting", source.Name)
-	}
-	if err := a.store.SaveTheme(a.ctx, store.Theme{Name: source.Name, Filename: filename, Source: data}); err != nil {
-		return nil, "", err
-	}
-	a.syncCoreCatalogFromStore(a.ctx)
-	return source, filename, nil
+	return filename, data, nil
 }
 
-func (a *app) activateImportedTheme(source *termtheme.Scheme, filename string) {
-	termtheme.Register(source)
-	if a.terminal.imported == nil {
-		a.terminal.imported = map[string]string{}
-	}
-	a.terminal.imported[source.Name] = filename
-	previous := a.terminal.mode
-	a.terminal.mode = termtheme.Fixed(source.Name)
-	if err := a.saveTerminalSettings(); err != nil {
-		a.terminal.mode = previous
+func (a *app) activateImportedTheme(filename string, data []byte) {
+	if _, _, err := a.catalogSvc().ImportTerminalTheme(filename, data, true); err != nil {
 		a.terminalError = err
 		return
 	}
+	a.syncCatalogView()
+	a.preferencesChanged()
 	a.applyTerminalSettings()
 }
 

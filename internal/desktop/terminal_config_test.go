@@ -10,19 +10,33 @@ import (
 	"testing"
 
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 )
 
 func terminalAppForTest(t *testing.T, path string) *app {
 	t.Helper()
 	a := catalogAppForTest(t, path)
-	if err := a.loadTerminalSettings(); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.loadAppPreferences(); err != nil {
+	if err := a.applyLoadedPreferences(); err != nil {
 		t.Fatal(err)
 	}
 	return a
+}
+
+type terminalConfigSummary struct {
+	mode        termtheme.Mode
+	followLight string
+	followDark  string
+	prefs       termtheme.Prefs
+}
+
+func (s terminalSettingsState) summary() terminalConfigSummary {
+	return terminalConfigSummary{
+		mode:        s.mode,
+		followLight: s.followLight,
+		followDark:  s.followDark,
+		prefs:       s.prefs,
+	}
 }
 
 func TestTerminalSettingsRoundTrip(t *testing.T) {
@@ -36,26 +50,26 @@ func TestTerminalSettingsRoundTrip(t *testing.T) {
 	a.terminal.prefs.CursorShape = termtheme.CursorBar
 	a.terminal.prefs.CursorBlink = false
 	a.terminal.prefs.BoldIsBright = true
+	if err := a.saveTerminalSettings(); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.flushAppPreferences(); err != nil {
 		t.Fatal(err)
 	}
 	var data []byte
-	_, err := a.store.ReadSetting(t.Context(), "preferences", &data)
+	_, err := a.coreStore().ReadSetting(t.Context(), "preferences", &data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(data, []byte(`"termMode":"fixed:Dracula"`)) || !bytes.Contains(data, []byte(`"termBackground":"card"`)) {
 		t.Fatalf("settings do not use string encodings: %s", data)
 	}
-	if err := a.store.Close(); err != nil {
+	if err := a.core.Close(); err != nil {
 		t.Fatal(err)
 	}
 	restarted := terminalAppForTest(t, path)
-	if err := restarted.loadAppPreferences(); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(a.terminal.config(), restarted.terminal.config()) {
-		t.Fatalf("settings did not survive restart: %#v", restarted.terminal.config())
+	if !reflect.DeepEqual(a.terminal.summary(), restarted.terminal.summary()) {
+		t.Fatalf("settings did not survive restart: %#v", restarted.terminal.summary())
 	}
 }
 
@@ -77,7 +91,7 @@ func TestImportTerminalThemePreservesBytesAndFilename(t *testing.T) {
 	if err := a.flushAppPreferences(); err != nil {
 		t.Fatal(err)
 	}
-	themes, err := a.store.Themes(t.Context())
+	themes, err := a.coreStore().Themes(t.Context())
 	var copied []byte
 	if len(themes) > 0 {
 		copied = themes[0].Source
@@ -91,16 +105,10 @@ func TestImportTerminalThemePreservesBytesAndFilename(t *testing.T) {
 	if a.terminal.mode != termtheme.Fixed(filepath.Base(path)) {
 		t.Fatalf("unnamed theme lost its filename: %v", a.terminal.mode)
 	}
-	if err := a.store.Close(); err != nil {
+	if err := a.core.Close(); err != nil {
 		t.Fatal(err)
 	}
 	restarted := terminalAppForTest(t, configPath)
-	if err := restarted.loadTerminalThemes(); err != nil {
-		t.Fatal(err)
-	}
-	if err := restarted.loadAppPreferences(); err != nil {
-		t.Fatal(err)
-	}
 	scheme := termtheme.Resolve(restarted.terminal.mode, false)
 	if scheme.Name != filepath.Base(path) || termtheme.Hex(scheme.Background) != "#123456" {
 		t.Fatalf("imported theme changed after restart: %#v", scheme)
@@ -130,7 +138,7 @@ func TestImportTerminalThemeRejectsInvalidAndConflictingFiles(t *testing.T) {
 	) {
 		t.Fatalf("expected filename conflict, got %v", err)
 	}
-	themes, err := a.store.Themes(t.Context())
+	themes, err := a.coreStore().Themes(t.Context())
 	var copied []byte
 	if len(themes) > 0 {
 		copied = themes[0].Source
@@ -170,22 +178,34 @@ func TestImportTerminalThemeRejectsDuplicateSchemeName(t *testing.T) {
 		}
 	}
 }
+
 func (a *app) flushAppPreferences() error {
+	edited := a.prefs.LineHeightEdited
+	if err := a.catalogSvc().UpdateTerminalPrefs(svccatalog.TerminalPrefsInput{
+		Mode:             a.terminal.mode,
+		FollowLight:      a.terminal.followLight,
+		FollowDark:       a.terminal.followDark,
+		Prefs:            a.terminal.prefs,
+		LineHeightEdited: &edited,
+	}); err != nil {
+		return err
+	}
 	data, err := a.preferencesData()
 	if err != nil {
 		return err
 	}
-	return a.store.SaveSetting(a.ctx, "preferences", data)
+	return a.core.SaveSetting(a.ctx, "preferences", data)
 }
 
 func (a *app) importTerminalTheme(path string) error {
 	if a.terminal.loadErr != nil {
 		return a.terminal.loadErr
 	}
-	source, filename, err := a.persistImportedTheme(path)
+	filename, data, err := a.persistImportedTheme(path)
 	if err != nil {
 		return err
 	}
-	a.activateImportedTheme(source, filename)
+	a.terminalError = nil
+	a.activateImportedTheme(filename, data)
 	return a.terminalError
 }

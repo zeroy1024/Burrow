@@ -1657,3 +1657,61 @@ func TestConflictCancelAndPrepareQuitRollbackAndDownloadMCPHooks(t *testing.T) {
 		}
 	})
 }
+
+func TestTaskSnapshotSessionIsolationAndReconcileViews(t *testing.T) {
+	localDir := t.TempDir()
+	src1 := writeTempFile(t, localDir, "r1.txt", []byte("one"))
+	src2 := writeTempFile(t, localDir, "r2.txt", []byte("two"))
+
+	svc := New(Options{MaxConcurrent: 1})
+	defer svc.Close()
+	svc.OnBackground(context.Background())
+
+	s1 := testSessionSpec("p1", "view-a", "sftp", localDir)
+	s2 := testSessionSpec("p2", "view-b", "sftp", localDir)
+	t1, err := svc.Enqueue(EnqueueRequest{
+		Owner: OwnerDesktop, Session: s1, SourcePath: src1, TargetPath: "/remote",
+		Entry: fileclient.Entry{Name: "r1.txt", Size: 3}, ConflictPolicy: "overwrite",
+	})
+	if err != nil {
+		t.Fatalf("Enqueue(1): %v", err)
+	}
+	t2, err := svc.Enqueue(EnqueueRequest{
+		Owner: OwnerDesktop, Session: s2, SourcePath: src2, TargetPath: "/remote",
+		Entry: fileclient.Entry{Name: "r2.txt", Size: 3}, ConflictPolicy: "overwrite",
+	})
+	if err != nil {
+		t.Fatalf("Enqueue(2): %v", err)
+	}
+
+	// Mutating TaskSnapshot.Session must not mutate live queue state.
+	got1, ok := svc.Task(t1.ID)
+	if !ok || got1.Session.ViewID != "view-a" || got1.Session.ProfileID != "p1" {
+		t.Fatalf("Task(1) Session = %+v (ok=%v)", got1.Session, ok)
+	}
+	got1.Session.ViewID = "mutated"
+	got1.Session.Endpoint.Name = "mutated"
+	again1, _ := svc.Task(t1.ID)
+	if again1.Session.ViewID != "view-a" || again1.Session.Endpoint.Name == "mutated" {
+		t.Fatalf("TaskSnapshot.Session mutation leaked: %+v", again1.Session)
+	}
+
+	// ReconcileViews binds only active views and detaches inactive ones while preserving RestoreID.
+	svc.ReconcileViews(map[string]bool{"view-a": true})
+	if got := svc.TasksForView("view-a"); len(got) != 1 || got[0].ID != t1.ID {
+		t.Fatalf("TasksForView(view-a) = %+v", got)
+	}
+	if got := svc.TasksForView("view-b"); len(got) != 0 {
+		t.Fatalf("TasksForView(view-b) after detach = %+v", got)
+	}
+	detached, _ := svc.Task(t2.ID)
+	if detached.ViewID != "" || detached.RestoreID != "view-b" {
+		t.Fatalf("detached task = view=%q restore=%q", detached.ViewID, detached.RestoreID)
+	}
+
+	// Re-attaching view-b restores binding from preserved RestoreID.
+	svc.ReconcileViews(map[string]bool{"view-a": true, "view-b": true})
+	if got := svc.TasksForView("view-b"); len(got) != 1 || got[0].ID != t2.ID {
+		t.Fatalf("TasksForView(view-b) after re-reconcile = %+v", got)
+	}
+}

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 // useUpdateServer routes test update hosts to a local TLS server for one test.
@@ -140,8 +142,8 @@ func TestUpdateMirrorAndOriginValidation(t *testing.T) {
 	for _, mirror := range invalidMirrors {
 		prefs := defaultAppPreferences(defaultTerminalSettings())
 		prefs.UpdateMirror = mirror
-		if err := prefs.validate(nil); err == nil {
-			t.Errorf("appPreferences.validate accepted invalid UpdateMirror %q", mirror)
+		if err := svccatalog.ValidatePreferences(prefs, nil, []string{"zh-Hans", "en"}); err == nil {
+			t.Errorf("ValidatePreferences accepted invalid UpdateMirror %q", mirror)
 		}
 		if body, err := (updateSource{mirror: mirror}).Open(t.Context(), validURL); err == nil {
 			body.Close()
@@ -166,8 +168,8 @@ func TestUpdateMirrorAndOriginValidation(t *testing.T) {
 
 	prefs := defaultAppPreferences(defaultTerminalSettings())
 	prefs.UpdateMirror = "https://mirror.example/"
-	if err := prefs.validate(nil); err != nil {
-		t.Fatalf("appPreferences.validate rejected valid mirror: %v", err)
+	if err := svccatalog.ValidatePreferences(prefs, nil, []string{"zh-Hans", "en"}); err != nil {
+		t.Fatalf("ValidatePreferences rejected valid mirror: %v", err)
 	}
 }
 

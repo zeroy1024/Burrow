@@ -6,6 +6,7 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	svcmonitor "github.com/zeroy1024/Burrow/internal/service/monitor"
 	sshsession "github.com/zeroy1024/Burrow/internal/session"
 )
@@ -39,16 +40,20 @@ func (a *app) sessionMonitorSnapshot(session *remoteSession) (svcmonitor.TargetS
 		return svcmonitor.TargetSnapshot{}, false
 	}
 	m := run.monitor
-	if m == nil || m.service == nil || m.services == nil {
+	if m == nil || m.service == nil || m.services == nil || m.services.Context().Err() != nil {
 		return svcmonitor.TargetSnapshot{}, false
 	}
-	if session.connection == nil || m.services.Connection() != session.connection.transport.Connection() {
+	if session.connection == nil || a.core == nil {
+		return svcmonitor.TargetSnapshot{}, false
+	}
+	services, ok := a.core.Conn().ShellServices(svcconn.ScopeTerminal, session.connection.id)
+	if !ok || services != m.services {
 		return svcmonitor.TargetSnapshot{}, false
 	}
 	return m.service.Snapshot(m.key)
 }
 
-func (a *app) attachMonitor(group *sshConnectionGroup, services *sshsession.ShellServices) *monitorHandle {
+func (a *app) attachMonitor(group *sshConnectionGroup, services *sshsession.ShellServices, runner hostinfo.Runner) *monitorHandle {
 	if group == nil || services == nil {
 		return nil
 	}
@@ -56,16 +61,14 @@ func (a *app) attachMonitor(group *sshConnectionGroup, services *sshsession.Shel
 	if m == nil || m.services != services {
 		m.detach()
 		svc := a.monitorService()
-		key := fmt.Sprintf("ssh-group:%d", group.id)
+		key := "ssh-group:" + group.id
 		platform, known := a.groupPlatform(group)
 		if svc != nil {
-			var runner hostinfo.Runner
-			if conn := services.Connection(); conn != nil {
-				runner = sshHostRunner{conn}
-			}
 			svc.AttachShellServices(key, services, runner, platform)
-			if !known && !group.facts.pending && group.facts.err != nil {
-				svc.SetError(key, group.facts.err)
+			if !known && a.core != nil {
+				if snap, ok := a.core.Conn().GroupSnapshot(svcconn.ScopeTerminal, group.id); ok && !snap.FactsPending && !snap.FactsError.Empty() {
+					svc.SetError(key, fmt.Errorf("%s: %s", locales.T("messageUnableToRetrieveHostInformation2"), locales.FromText(snap.FactsError).String()))
+				}
 			}
 		}
 		m = &monitorHandle{
@@ -81,24 +84,37 @@ func (a *app) attachMonitor(group *sshConnectionGroup, services *sshsession.Shel
 }
 
 func (a *app) startMonitor(group *sshConnectionGroup) {
-	if group == nil {
+	if group == nil || a.core == nil {
 		return
 	}
 	m := group.monitor
 	if m == nil || m.service == nil || m.services == nil {
 		return
 	}
-	if m.services.Connection() != group.transport.Connection() || m.services.Context().Err() != nil {
+	services, ok := a.core.Conn().ShellServices(svcconn.ScopeTerminal, group.id)
+	if !ok || services != m.services || m.services.Context().Err() != nil {
 		return
 	}
 	platform, known := a.groupPlatform(group)
 	if !known {
-		if !group.facts.pending && group.facts.err != nil {
-			m.service.SetError(m.key, group.facts.err)
+		if snap, ok := a.core.Conn().GroupSnapshot(svcconn.ScopeTerminal, group.id); ok && !snap.FactsPending && !snap.FactsError.Empty() {
+			m.service.SetError(m.key, fmt.Errorf("%s: %s", locales.T("messageUnableToRetrieveHostInformation2"), locales.FromText(snap.FactsError).String()))
 		}
 		return
 	}
 	m.service.SetPlatform(m.key, platform)
+}
+
+func (a *app) syncConnectedMonitors() {
+	seen := map[*sshConnectionGroup]bool{}
+	for _, tab := range a.tabs.Items {
+		for _, session := range tab.Root.Sessions() {
+			if group := session.connection; group != nil && !seen[group] {
+				seen[group] = true
+				a.startMonitor(group)
+			}
+		}
+	}
 }
 
 // monitorNotice explains failed or missing metrics. Collection progress and

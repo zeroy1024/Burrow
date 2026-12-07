@@ -444,27 +444,27 @@ func ClassifyConnectionError(err error) errcode.Code {
 	var op *net.OpError
 	switch {
 	case errors.As(err, &changed):
-		return "messageHostKeyChanged"
+		return errcode.Code("messageHostKeyChanged")
 	case errors.As(err, &revoked):
-		return "messageRevoked"
+		return errcode.Code("messageRevoked")
 	case errors.Is(err, context.DeadlineExceeded):
-		return "messageConnectionTimedOut"
+		return errcode.Code("messageConnectionTimedOut")
 	case errors.Is(err, context.Canceled), errors.Is(err, ErrCanceled):
-		return "messageTestCancelled"
+		return errcode.Code("messageTestCancelled")
 	case errors.As(err, &cert), errors.As(err, &unknown):
-		return "messageUntrustedCertificate"
+		return errcode.Code("messageUntrustedCertificate")
 	case strings.Contains(err.Error(), "unable to authenticate"),
 		strings.Contains(err.Error(), "530"),
 		strings.Contains(err.Error(), "no supported methods"):
-		return "messageAuthenticationFailed"
+		return errcode.Code("messageAuthenticationFailed")
 	case strings.Contains(err.Error(), "connection refused"):
-		return "messageConnectionRefused"
+		return errcode.Code("messageConnectionRefused")
 	case errors.As(err, &op):
 		if op.Timeout() {
-			return "messageConnectionTimedOut"
+			return errcode.Code("messageConnectionTimedOut")
 		}
-		return "messageHostUnreachable"
+		return errcode.Code("messageHostUnreachable")
 	default:
-		return "messageProtocolError"
+		return errcode.Code("messageProtocolError")
 	}
 }

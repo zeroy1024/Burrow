@@ -212,6 +212,40 @@ func (s *Service) RemoveForward(scope Scope, groupID, ruleID string) error {
 	return nil
 }
 
+// SetForwardRule stops any existing listener for rule.ID on (scope, groupID)
+// and updates its rule definition and saved flag in place, or appends it in
+// stopped state if absent.
+func (s *Service) SetForwardRule(scope Scope, groupID string, rule profile.ForwardRule, saved bool) error {
+	scope = normalizeScope(scope)
+	if rule.ID == "" {
+		return errcode.New("forwardInvalidTarget")
+	}
+	if _, err := rule.BindAddress(); err != nil {
+		return err
+	}
+	if _, err := rule.Target(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	g := s.findGroupLocked(scope, groupID)
+	if g == nil || g.closed {
+		s.mu.Unlock()
+		return ErrGroupNotFound
+	}
+	idx := slices.IndexFunc(g.forwards, func(item *forwardEntry) bool { return item.rule.ID == rule.ID })
+	if idx >= 0 {
+		g.forwards[idx].stopLocked()
+		g.forwards[idx].rule = rule
+		g.forwards[idx].saved = saved
+	} else {
+		g.forwards = append(g.forwards, &forwardEntry{rule: rule, saved: saved})
+	}
+	s.rev++
+	s.mu.Unlock()
+	s.notifyDirty()
+	return nil
+}
+
 // SyncForwards reconciles forward entries matching saved on (scope, groupID)
 // against rules: unchanged running forwards remain active, modified rules stop
 // and update in place, removed rules stop and are deleted, and new rules are

@@ -3,22 +3,18 @@ package desktop
 import (
 	"context"
 	"errors"
-	"net"
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/profile"
-	sshsession "github.com/zeroy1024/Burrow/internal/session"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-	"github.com/zeroy1024/Burrow/internal/vault"
 )
 
 type fileNavigation struct {
@@ -31,7 +27,6 @@ type fileRuntime struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	client     fileclient.Client
-	request    *sshsession.Request
 	listing    bool
 	sequence   int
 	navigation fileNavigation
@@ -39,184 +34,59 @@ type fileRuntime struct {
 	reveal     string
 }
 
-// Each browser and transfer gets its own FTP control connection or SFTP
-// subsystem. The group's transport is shared, but canceling a consumer is not.
-// This entry point and its completion callback run on the UI thread.
-func (a *app) openFileClient(ctx context.Context, session *fileSession, complete func(fileclient.Client, error)) *sshsession.Request {
-	if !a.businessReady() {
+// Each browser gets its own FTP control connection or SFTP subsystem via
+// core.Conn().OpenFiles (ScopeTerminal).
+func (a *app) openFileClient(ctx context.Context, session *fileSession, complete func(fileclient.Client, error)) {
+	if !a.businessReady() || a.core == nil {
 		complete(nil, errAppUnavailable)
-		return nil
+		return
 	}
-	h := cloneHostEndpoint(session.endpoint)
 	if session.gatewayErr != nil {
 		complete(nil, session.gatewayErr)
-		return nil
+		return
 	}
-	var request *sshsession.Request
-	var stop func() bool
-	finished, dispatched := false, false
-	finish := func(client fileclient.Client, err error, workerDone bool) {
-		if workerDone {
-			request.Complete()
-		}
-		if finished {
-			if client != nil {
-				a.sshWorkers.Go(func() { client.Close() })
-			}
+	h := cloneHostEndpoint(session.endpoint)
+	ep := endpointFromHost(h)
+	groupID := ""
+	if session.connection != nil {
+		if session.connection.planErr != nil {
+			complete(nil, session.connection.planErr)
 			return
 		}
-		finished = true
-		if stop != nil {
-			stop()
-		}
-		if !workerDone && !dispatched {
-			request.Complete()
-		}
-		if ctx.Err() != nil {
-			if client != nil {
-				a.sshWorkers.Go(func() { client.Close() })
-			}
-			complete(nil, ctx.Err())
+		groupID = session.connection.id
+	}
+	var route []profile.GatewayHop
+	if ep.GatewayRoute != nil {
+		route = *ep.GatewayRoute
+	} else {
+		captured, err := a.catalogSvc().CaptureGatewayRoute(ep)
+		if err != nil {
+			complete(nil, err)
 			return
 		}
-		complete(client, err)
+		route = captured
 	}
-	deliver := func(client fileclient.Client, err error, release context.CancelFunc) {
-		if client != nil {
-			a.sshWorkers.Go(func() {
-				if release != nil {
-					defer release()
-				}
-				select {
-				case <-ctx.Done():
-					client.Close()
-				case <-client.Done():
-				}
-			})
-		} else if release != nil {
-			release()
-		}
-		a.window.Update(func() { finish(client, err, true) })
+	spec := svcconn.EndpointSpec{
+		ProfileID:    ep.ID,
+		GroupID:      groupID,
+		Endpoint:     ep,
+		Route:        route,
+		GatewayScope: session.gatewayScope,
+		Temporary:    session.temporary,
 	}
-	stop = context.AfterFunc(ctx, func() {
-		a.window.Update(func() { request.Cancel(); finish(nil, ctx.Err(), false) })
-	})
-	if h.protocol == "ftp" {
-		plan, planErr := a.captureSSHPlan(h)
-		plan.gatewayScope = session.gatewayScope
-		secret := session.ftpSecret
-		a.sshWorkers.Go(func() {
-			if planErr != nil {
-				deliver(nil, planErr, nil)
-				return
-			}
-			if len(plan.route) > 0 && h.session.Files != nil && h.session.Files.FTPMode == "active" {
-				deliver(nil, locales.Err("messageActiveFtpDoesNotSupportGatewaysSelectPassiveMode"), nil)
-				return
-			}
-			dial, release, err := a.gatewayDialer(ctx, plan)
-			if err != nil {
-				deliver(nil, err, nil)
-				return
-			}
-			user := h.user
-			if h.session.Auth == "anonymous" {
-				user, secret = "anonymous", "anonymous@"
-			} else {
-				if secret == "" {
-					secret, err = a.sessionPassword(h)
-					if errors.Is(err, vault.ErrNotFound) {
-						err = nil
-					}
-				}
-				if err == nil && secret == "" {
-					answer := a.askSSH(
-						ctx,
-						&sshPrompt{title: locales.Key("messageEnterFtpPassword"), address: user + "@" + net.JoinHostPort(h.address, strconv.Itoa(h.port))},
-					)
-					if !answer.accepted {
-						err = errSSHConnectCanceled
-					} else {
-						secret = answer.secret
-					}
-				}
-			}
-			if err != nil {
-				deliver(nil, err, release)
-				return
-			}
-			options := fileOptions{Encoding: "UTF-8", FTPMode: "passive", FTPTLS: "none"}
-			if h.session.Files != nil {
-				options = *h.session.Files
-			}
-			client, err := fileclient.DialFTP(ctx, fileclient.FTPConfig{
-				DialContext: dial,
-				Host:        h.address, Port: h.port, User: user, Password: secret,
-				TLSMode: options.FTPTLS, Mode: options.FTPMode, Encoding: options.Encoding,
-			})
-			if err == nil && h.session.Auth != "anonymous" {
-				// Kept only for this runtime and its background jobs, never persisted.
-				cached := secret
-				a.window.Update(func() {
-					current := session.endpoint.session
-					// A late authentication result must not restore a cleared credential.
-					if ctx.Err() == nil && current.ID == h.session.ID && current.Auth == h.session.Auth &&
-						current.PasswordSaved == h.session.PasswordSaved && current.PasswordRevision == h.session.PasswordRevision &&
-						current.UpdatedAt.Equal(h.session.UpdatedAt) {
-						session.ftpSecret = cached
-					}
-				})
-			}
-			secret = ""
-			deliver(client, err, release)
-		})
-		return nil
-	}
-	request = &sshsession.Request{Context: ctx, Failed: func(err error) { finish(nil, err, false) }}
-	request.Ready = func(connection *sshclient.Connection) {
-		dispatched = true
-		encoding := "UTF-8"
-		if h.session.Files != nil {
-			encoding = h.session.Files.Encoding
-		}
-		a.sshWorkers.Go(func() {
-			clientCtx, cancelClient := context.WithCancel(ctx)
-			setupCtx, cancelSetup := context.WithTimeout(ctx, 20*time.Second)
-			stopSetup := context.AfterFunc(setupCtx, cancelClient)
-			var client fileclient.Client
-			var err error
-			for {
-				if err = connection.WaitChannelReady(setupCtx); err != nil {
-					break
-				}
-				if err = fileclient.WaitSFTPReady(setupCtx, connection); err != nil {
-					break
-				}
-				client, err = fileclient.NewSFTP(clientCtx, connection, fileclient.SFTPOptions{Encoding: encoding})
-				if !errors.Is(err, sshclient.ErrChannelPending) && !errors.Is(err, fileclient.ErrSFTPInitPending) {
-					break
-				}
-			}
-			// The setup budget bounds waits and initialization, while the successful
-			// file subsystem keeps its independent lifetime until the caller closes it.
-			stopSetup()
-			setupErr := setupCtx.Err()
-			cancelSetup()
-			if setupErr != nil {
-				err = setupErr
-			}
-			if err != nil {
-				cancelClient()
+	a.sshWorkers.Go(func() {
+		client, err := a.core.Conn().OpenFiles(ctx, svcconn.ScopeTerminal, spec)
+		a.dispatchUI(func() {
+			if ctx.Err() != nil {
 				if client != nil {
-					err = errors.Join(err, client.Close())
-					client = nil
+					a.sshWorkers.Go(func() { client.Close() })
 				}
+				complete(nil, ctx.Err())
+				return
 			}
-			deliver(client, err, cancelClient)
+			complete(client, err)
 		})
-	}
-	a.acquireSSH(session.connection, request)
-	return request
+	})
 }
 
 func (a *app) reconnectFileSession(session *fileSession) { a.startFileSession(session, true) }
@@ -226,35 +96,31 @@ func (a *app) startFileSession(session *fileSession, refresh bool) {
 	if refresh {
 		session.gatewayErr = nil
 		previousFiles := *session.config.Files
-		previousRoute := session.endpoint.session.GatewayRoute
-		endpoint, id, changed := a.latestSessionEndpoint(session.endpoint, session.temporary)
+		endpoint, id, _ := a.latestSessionEndpoint(session.endpoint, session.temporary)
 		session.endpoint, session.config, session.host = endpoint, endpoint.session, id
 		a.refreshFileInitialDirectories(session, previousFiles)
-		if changed {
-			session.ftpSecret = ""
-		}
 		if endpoint.protocol == "ftp" {
 			session.connection = nil
-			session.endpoint, session.gatewayErr = a.freezeGatewayRoute(endpoint)
-			session.config = session.endpoint.session
-			if !profile.SameRoute(previousRoute, session.endpoint.session.GatewayRoute) {
-				session.ftpSecret = ""
+			frozen, err := a.catalogSvc().FreezeGatewayRoute(endpointFromHost(endpoint))
+			if err == nil {
+				session.endpoint = hostFromEndpoint(frozen)
 			}
+			session.gatewayErr = err
+			session.config = session.endpoint.session
 		} else {
 			session.connection = a.reconnectSSHGroup(session.connection, endpoint)
 			if session.connection.planErr == nil {
-				route := session.connection.plan.route
-				session.endpoint.session.GatewayRoute = &route
+				session.endpoint.session.GatewayRoute = session.connection.endpoint.session.GatewayRoute
 				session.config = session.endpoint.session
 			}
 		}
 	}
 	a.ensureLocalFiles(session)
-	ctx, cancel := context.WithCancel(a.ctx)
+	ctx, cancel := context.WithCancel(a.appCtx())
 	run := &fileRuntime{ctx: ctx, cancel: cancel, navigation: fileNavigation{historyIndex: -1}}
 	session.runtime, session.state, session.errorText = run, connecting, locales.Text{}
 	session.remote.loading, session.remote.errorText = true, locales.Text{}
-	run.request = a.openFileClient(ctx, session, func(client fileclient.Client, err error) {
+	a.openFileClient(ctx, session, func(client fileclient.Client, err error) {
 		if session.runtime != run || ctx.Err() != nil {
 			if client != nil {
 				a.sshWorkers.Go(func() { client.Close() })
@@ -264,7 +130,7 @@ func (a *app) startFileSession(session *fileSession, refresh bool) {
 		if err != nil {
 			cancel()
 			session.state, session.errorText = connectionFailed, locales.ErrorText(err)
-			if errors.Is(err, errSSHConnectCanceled) || errors.Is(err, context.Canceled) {
+			if errors.Is(err, svcconn.ErrCanceled) || errors.Is(err, context.Canceled) {
 				session.state, session.errorText = disconnected, locales.Text{}
 			}
 			session.remote.loading = false
@@ -339,7 +205,6 @@ func (a *app) disconnectFileSession(session *fileSession) {
 	if run := session.runtime; run != nil {
 		session.runtime = nil
 		run.cancel()
-		run.request.Cancel()
 	}
 	session.state, session.errorText, session.remote.loading = disconnected, locales.Text{}, false
 }

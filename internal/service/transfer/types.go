@@ -211,6 +211,7 @@ type TaskSnapshot struct {
 	ViewID          string
 	RestoreID       string
 	ProfileID       string
+	Session         SessionSpec
 	SourceRemote    bool
 	SourcePath      string
 	TargetPath      string

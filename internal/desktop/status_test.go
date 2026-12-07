@@ -5,14 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/profile"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	svcmonitor "github.com/zeroy1024/Burrow/internal/service/monitor"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 	"github.com/zeroy1024/Burrow/internal/vault"
@@ -82,8 +85,8 @@ func TestServerStatusGuardsInvalidDiskStats(t *testing.T) {
 
 func TestStatusConnectionErrorSummaryClassifiesRevokedHostKey(t *testing.T) {
 	err := fmt.Errorf("authenticate SSH: %w", &knownhosts.RevokedError{})
-	if got := connectionErrorSummary(err); got != locales.T("messageRevoked") {
-		t.Fatalf("connectionErrorSummary(RevokedError) = %q, want %q", got, locales.T("messageRevoked"))
+	if got := locales.T(string(svcconn.ClassifyConnectionError(err))); got != locales.T("messageRevoked") {
+		t.Fatalf("ClassifyConnectionError(RevokedError) = %q, want %q", got, locales.T("messageRevoked"))
 	}
 }
 
@@ -97,28 +100,20 @@ func TestStatusPrepareWireguardSaveDefaultsBlankOptionalFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &gatewayDraft{
-		value: gatewayConfig{
-			ID:   "wg-1",
-			Name: "WG",
-			Kind: "wireguard",
-			WG: &wggateway.Config{
-				Endpoint:  "127.0.0.1:51820",
-				PublicKey: pub,
-			},
-		},
-		wg: wireguardDraft{
-			addresses:  "10.0.0.2/32",
-			allowed:    "10.0.0.0/24",
-			mtu:        "1420",
-			keepalive:  "  ",
-			listenPort: "",
-			private:    priv,
-		},
-	}
-	saved, items, err := a.prepareWireguardSave(d)
+	saved, items, err := a.catalogSvc().PrepareWireGuardGateway(t.Context(), svccatalog.WireGuardSaveInput{
+		ID:         "wg-1",
+		Name:       "WG",
+		Endpoint:   "127.0.0.1:51820",
+		PublicKey:  pub,
+		Addresses:  "10.0.0.2/32",
+		AllowedIPs: "10.0.0.0/24",
+		MTU:        "1420",
+		Keepalive:  "  ",
+		ListenPort: "",
+		PrivateKey: priv,
+	})
 	if err != nil {
-		t.Fatalf("prepareWireguardSave failed with blank optional fields: %v", err)
+		t.Fatalf("PrepareWireGuardGateway failed with blank optional fields: %v", err)
 	}
 	if saved.WG.Keepalive != 0 || saved.WG.ListenPort != 0 || len(items) != 1 {
 		t.Fatalf("unexpected saved WireGuard config: keepalive=%d listenPort=%d items=%d", saved.WG.Keepalive, saved.WG.ListenPort, len(items))
@@ -128,33 +123,51 @@ func TestStatusPrepareWireguardSaveDefaultsBlankOptionalFields(t *testing.T) {
 func TestStatusGatewayPoolAcquireDeletesFailedEntryBeforeReady(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	a := &app{ctx: ctx}
-	defer a.sshWorkers.Wait()
-
-	attempts := 0
-	wantErr := errors.New("first build failed")
-	_, _, err := a.gatewayPool.acquire(a, ctx, "k1", func(context.Context) (*sshclient.Connection, error) {
-		attempts++
-		return nil, wantErr
-	})
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("got err=%v, want %v", err, wantErr)
+	dir := t.TempDir()
+	a := &app{ctx: ctx, dataDirectory: dir}
+	core := a.initCoreApp(dir)
+	if err := core.Boot(ctx); err != nil {
+		t.Fatal(err)
 	}
-	a.gatewayPool.mu.Lock()
-	_, stillPresent := a.gatewayPool.entries["k1"]
-	a.gatewayPool.mu.Unlock()
-	if stillPresent {
-		t.Fatal("failed gatewayPool entry was not deleted before closing ready")
-	}
-
-	// Second call must retry build rather than returning stale error.
-	wantErr2 := errors.New("second build attempt")
-	_, _, err2 := a.gatewayPool.acquire(a, ctx, "k1", func(context.Context) (*sshclient.Connection, error) {
-		attempts++
-		return nil, wantErr2
+	t.Cleanup(func() {
+		if a.coreDirtyUnsub != nil {
+			a.coreDirtyUnsub()
+		}
+		_ = core.Close()
 	})
-	if !errors.Is(err2, wantErr2) || attempts != 2 {
-		t.Fatalf("expected retry on second acquire: attempts=%d err=%v", attempts, err2)
+
+	// Reserve and immediately close a local TCP port so SSH dial fails deterministically.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	hop := gatewayHop{
+		ID:   "gw-fail",
+		Name: "Unreachable Jump",
+		Kind: "ssh",
+		SSH: &profile.Endpoint{
+			Config: profile.Config{ID: "jump-1", Auth: "agent"},
+			Name:   "Jump",
+			Host:   "127.0.0.1",
+			Port:   port,
+			User:   "ops",
+		},
+	}
+	if _, _, err := core.Conn().AcquireGatewayDialer(ctx, svcconn.ScopeTerminal, []gatewayHop{hop}, ""); err == nil {
+		t.Fatal("expected AcquireGatewayDialer to fail against closed port")
+	}
+	if entries := core.Conn().Snapshot().GatewayEntries; len(entries) != 0 {
+		t.Fatalf("failed gateway pool entry remained pooled: %+v", entries)
+	}
+	// Second call must retry cleanly rather than returning a stuck pooled entry.
+	if _, _, err2 := core.Conn().AcquireGatewayDialer(ctx, svcconn.ScopeTerminal, []gatewayHop{hop}, ""); err2 == nil {
+		t.Fatal("expected second AcquireGatewayDialer to fail against closed port")
+	}
+	if entries := core.Conn().Snapshot().GatewayEntries; len(entries) != 0 {
+		t.Fatalf("failed gateway pool entry remained pooled after retry: %+v", entries)
 	}
 }
 
@@ -162,17 +175,42 @@ func TestStatusAcquireWGGatewayDeletesFailedEntryBeforeReady(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	dir := t.TempDir()
+	// Pre-create a password-protected vault so core.Boot leaves it locked.
 	db, err := store.Open(ctx, filepath.Join(dir, "burrow.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
 	vm, err := vault.OpenWithKeyStore(ctx, db, dir, nil)
 	if err != nil {
+		_ = db.Close()
 		t.Fatal(err)
 	}
-	a := &app{ctx: ctx, store: db, vault: vm}
-	defer a.sshWorkers.Wait()
+	if err := vm.Initialize(ctx, nil, nil); err != nil {
+		vm.Close()
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if _, err := vm.ChangeProtection(ctx, "", "lock-passphrase", true); err != nil {
+		vm.Close()
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	vm.Close()
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &app{ctx: ctx, dataDirectory: dir}
+	core := a.initCoreApp(dir)
+	if err := core.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if a.coreDirtyUnsub != nil {
+			a.coreDirtyUnsub()
+		}
+		_ = core.Close()
+	})
 
 	priv, err := wggateway.GenerateKey()
 	if err != nil {
@@ -196,14 +234,11 @@ func TestStatusAcquireWGGatewayDeletesFailedEntryBeforeReady(t *testing.T) {
 			CredentialRevision: "rev1",
 		},
 	}
-	if _, _, err := a.acquireWGGateway(ctx, hop); err == nil {
-		t.Fatal("expected acquireWGGateway to fail when vault is locked")
+	if _, _, err := core.Conn().AcquireGatewayDialer(ctx, svcconn.ScopeTerminal, []gatewayHop{hop}, ""); err == nil {
+		t.Fatal("expected AcquireGatewayDialer(WG) to fail when vault is locked")
 	}
-	a.gatewayPool.mu.Lock()
-	_, stillPresent := a.gatewayPool.wireguard[hop.WG.Identity()]
-	a.gatewayPool.mu.Unlock()
-	if stillPresent {
-		t.Fatal("failed wireguard entry was not deleted before closing ready")
+	if entries := core.Conn().Snapshot().GatewayEntries; len(entries) != 0 {
+		t.Fatalf("failed wireguard entry remained pooled: %+v", entries)
 	}
 }
 

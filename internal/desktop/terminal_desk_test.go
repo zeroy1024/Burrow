@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
@@ -152,19 +151,22 @@ func TestClosedTabsCapAndRemovePaneClosesEmptyTab(t *testing.T) {
 func TestCatalogSaveSerializationDoesNotOverlap(t *testing.T) {
 	a := catalogAppForTest(t, filepath.Join(t.TempDir(), "burrow.db"))
 	pending := make(chan func(), 8)
-	a.persistence = persistence.NewWriter(func(fn func()) {
+	a.uiDispatch = func(fn func()) {
 		pending <- fn
-	})
-	defer a.persistence.Close()
+	}
 
 	var order []string
 	var active, maxActive int
 	record := func(name string, groupIdx int, newName string) {
-		a.queueCatalogMoveAsync(func() {
+		groupID := a.groups[groupIdx].stableID
+		a.queueCatalogMoveAsync(func() error {
 			active++
 			maxActive = max(maxActive, active)
-			a.groups[groupIdx].name = newName
+			if _, err := a.catalogSvc().RenameGroup(groupID, newName); err != nil {
+				return err
+			}
 			order = append(order, name+"-start")
+			return nil
 		}, func(err error) {
 			active--
 			if err != nil {

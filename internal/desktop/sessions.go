@@ -2,12 +2,7 @@ package desktop
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -15,10 +10,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/profile"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-	"github.com/zeroy1024/Burrow/internal/vault"
 )
 
 func (a *app) sidebar(c *ui.Context, shown float32) {
@@ -108,12 +104,14 @@ func (a *app) groupDialog(c *ui.Context) {
 		})
 	})
 	if (save || result.Submit) && valid {
-		a.queueCatalogMoveAsync(func() {
+		scope := scopeFromSection(a.section)
+		a.queueCatalogMoveAsync(func() error {
 			if target != nil {
-				target.name = name
-			} else {
-				a.groups = append(a.groups, a.newCatalogGroup(name))
+				_, err := a.catalogSvc().RenameGroup(target.stableID, name)
+				return err
 			}
+			_, err := a.catalogSvc().UpsertGroup(scope, "", name)
+			return err
 		}, func(err error) {
 			if err != nil {
 				a.persistenceNotice(locales.Fn("messageUnableToSaveGroup"), err)
@@ -153,9 +151,9 @@ func (a *app) deleteGroupDialog(c *ui.Context) {
 		})
 	})
 	if (remove || result.Submit) && valid {
-		a.queueCatalogMoveAsync(func() {
-			destination.hosts = append(destination.hosts, group.hosts...)
-			a.groups = slices.DeleteFunc(a.groups, func(candidate *hostGroup) bool { return candidate == group })
+		a.queueCatalogMoveAsync(func() error {
+			_, err := a.catalogSvc().DeleteGroup(group.stableID, destination.stableID)
+			return err
 		}, func(err error) {
 			if err != nil {
 				a.persistenceNotice(locales.Fn("messageUnableToDeleteGroup"), err)
@@ -177,34 +175,34 @@ func (a *app) deleteGroupDialog(c *ui.Context) {
 	}
 }
 
-// Owned by the window thread. The queue must finish cancellation and persist
-// its removal before the catalog transaction can retire the profile's secret.
 type siteDeletion struct {
-	profileID  string
-	committing bool
-	done       func(error)
+	profileID string
+	done      func(error)
 }
 
-func (a *app) siteTransfers(profileID string) []*transferTask {
-	tasks := []*transferTask{}
-	for _, task := range a.transfers.Tasks {
-		if task.Session.endpoint.session.ID == profileID {
+func (a *app) siteTransfers(profileID string) []svctransfer.TaskSnapshot {
+	if a.core == nil || profileID == "" {
+		return nil
+	}
+	snap := a.core.Transfer().Snapshot()
+	var tasks []svctransfer.TaskSnapshot
+	for _, task := range snap.Tasks {
+		if task.ProfileID == profileID || task.Session.Endpoint.ID == profileID {
 			tasks = append(tasks, task)
 		}
 	}
 	return tasks
 }
 
-func transferNeedsCancellation(task *transferTask) bool {
-	return task.State != transferDone || task.Run != nil || task.CleanupPending || task.RemoveRequested
-}
-
 func (a *app) siteDeletionPending(profileID string) bool {
-	return a.siteDeletion != nil && a.siteDeletion.profileID == profileID
+	if a.siteDeletion != nil && a.siteDeletion.profileID == profileID {
+		return true
+	}
+	return a.core != nil && a.core.SiteDeletionPending(profileID)
 }
 
 func (a *app) beginSiteDeletion(profileID string, done func(error)) {
-	if a.siteDeletion != nil || a.catalogSaving || a.transfers.Quitting {
+	if a.siteDeletion != nil || a.catalogSaving || a.lifecyclePhase() == phaseQuitting {
 		done(locales.Err("messageProcessing2"))
 		return
 	}
@@ -217,95 +215,31 @@ func (a *app) beginSiteDeletion(profileID string, done func(error)) {
 		done(err)
 		return
 	}
-	if err := a.transfers.StoreErr; err != nil {
+	if a.core == nil {
+		done(locales.Err("sessionUnavailableForTransfer"))
+		return
+	}
+	if err := a.core.Transfer().Snapshot().StoreErr; err != nil {
 		done(err)
 		return
 	}
-	pending := &siteDeletion{profileID: profileID, committing: true, done: done}
-	a.siteDeletion = pending
-	for _, task := range a.siteTransfers(profileID) {
-		if transferNeedsCancellation(task) {
-			a.cancelTransfer(task)
-		} else {
-			// Completed history is retired without changing its MCP audit outcome.
-			a.transfers.Tasks = slices.DeleteFunc(a.transfers.Tasks, func(t *transferTask) bool { return t == task })
-		}
-	}
-	drainCore := func(next func(error)) {
-		if a.core == nil || !a.core.Transfer().HasActiveForProfile(profileID) {
-			next(nil)
-			return
-		}
-		a.sshWorkers.Go(func() {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 15*time.Second)
-			defer cancel()
-			err := a.core.Transfer().CancelByProfile(ctx, profileID)
-			if w := a.windowAtomic.Load(); w != nil {
-				w.Update(func() { next(err) })
-			} else {
-				next(err)
+	a.siteDeletion = &siteDeletion{profileID: profileID, done: done}
+	a.publishWorkspaceSnapshot()
+	a.sshWorkers.Go(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.appCtx()), 20*time.Second)
+		defer cancel()
+		err := a.core.DeleteSite(ctx, profileID)
+		a.dispatchUI(func() {
+			pending := a.siteDeletion
+			a.siteDeletion = nil
+			a.syncCatalogView()
+			if err == nil {
+				a.cleanupDeletedSiteUI(id)
+			}
+			if pending != nil && pending.done != nil {
+				pending.done(err)
 			}
 		})
-	}
-	// Persist even if cancellation was already requested, so retrying after a
-	// queue-write failure can clear that error and restart cleanup scheduling.
-	drainCore(func(err error) {
-		if err != nil {
-			a.finishSiteDeletion(err)
-			return
-		}
-		a.persistTransfersDone(func(err error) {
-			if err != nil {
-				a.finishSiteDeletion(err)
-				return
-			}
-			pending.committing = false
-			a.advanceSiteDeletion()
-		})
-	})
-}
-
-func (a *app) finishSiteDeletion(err error) {
-	pending := a.siteDeletion
-	a.siteDeletion = nil
-	pending.done(err)
-}
-
-func (a *app) advanceSiteDeletion() {
-	pending := a.siteDeletion
-	if pending == nil || pending.committing {
-		return
-	}
-	if err := a.transfers.StoreErr; err != nil {
-		a.finishSiteDeletion(err)
-		return
-	}
-	if err := a.transfers.WriteErr; err != nil {
-		a.finishSiteDeletion(err)
-		return
-	}
-	tasks := a.siteTransfers(pending.profileID)
-	for _, task := range tasks {
-		if task.Run == nil && !task.RemoveRequested {
-			a.finishSiteDeletion(locales.Err("sessionTransferCleanupBlocked"))
-			return
-		}
-	}
-	if len(tasks) != 0 {
-		return
-	}
-	pending.committing = true
-	a.persistTransfersDone(func(err error) {
-		if err != nil {
-			a.finishSiteDeletion(err)
-			return
-		}
-		id := hostID(pending.profileID)
-		if !a.hasHost(id) {
-			a.finishSiteDeletion(locales.Err("sessionUnavailableForTransfer"))
-			return
-		}
-		a.deleteFileSite(id, a.finishSiteDeletion)
 	})
 }
 
@@ -325,120 +259,61 @@ type managedKey struct {
 	CreatedAt   time.Time `json:"createdAt"`
 }
 
-func newSessionID() string {
-	var data [16]byte
-	if _, err := rand.Read(data[:]); err != nil {
-		panic(err)
+func managedKeyFromStore(k store.Key) managedKey {
+	created, _ := time.Parse(time.RFC3339Nano, k.CreatedAt)
+	return managedKey{
+		PublicKey:   slices.Clone(k.PublicKey),
+		ID:          k.ID,
+		Name:        k.Name,
+		Type:        k.Kind,
+		Fingerprint: k.Fingerprint,
+		SecretID:    k.SecretID,
+		Comment:     k.Comment,
+		Bits:        k.Bits,
+		CreatedAt:   created,
 	}
-	data[6], data[8] = data[6]&15|64, data[8]&63|128
-	h := hex.EncodeToString(data[:])
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
+
+func storeKeyFromManaged(k managedKey) store.Key {
+	created := ""
+	if !k.CreatedAt.IsZero() {
+		created = k.CreatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return store.Key{
+		PublicKey:   slices.Clone(k.PublicKey),
+		ID:          k.ID,
+		Name:        k.Name,
+		Kind:        k.Type,
+		Fingerprint: k.Fingerprint,
+		SecretID:    k.SecretID,
+		Comment:     k.Comment,
+		Bits:        k.Bits,
+		CreatedAt:   created,
+	}
+}
+
+func newSessionID() string { return svccatalog.NewID() }
 
 func initializeSession(h *host) {
 	if h.system == "" {
 		h.os = linuxSystem
 	}
-	if h.session.ID == "" {
-		h.session.ID = newSessionID()
-	}
-	if h.session.Auth == "" {
-		h.session.Auth = "password"
-	}
-	if h.session.CreatedAt.IsZero() {
-		h.session.CreatedAt = time.Now().UTC()
-	}
-	if h.protocol == "" || h.protocol == "ssh" {
-		h.protocol = ""
-		if h.session.SSH == nil {
-			h.session.SSH = &sshOptions{KeepAlive: 30}
-		}
-		h.session.Files = nil
-	} else {
-		h.session.SSH = nil
-		if h.session.Files == nil {
-			h.session.Files = &fileOptions{Encoding: "UTF-8"}
-		}
-		if h.protocol == "ftp" {
-			if h.session.Files.FTPMode == "" {
-				h.session.Files.FTPMode = "passive"
-			}
-			if h.session.Files.FTPTLS == "" {
-				h.session.Files.FTPTLS = "explicit"
-			}
-		}
-	}
+	ep := endpointFromHost(*h)
+	svccatalog.InitializeEndpoint(&ep)
+	h.protocol = ep.Protocol
+	h.session = ep.Config
 }
 
-type sessionCredential struct {
-	Revision string `json:"revision"`
-	Secret   string `json:"secret"`
-}
-
-func sessionCredentialKey(id string) string { return "session/" + id + "/credential" }
-
-func privateCredentialKey(id string) string { return "key/" + id + "/private" }
-
-// The caller commits these ciphertext changes with the catalog in one transaction.
 func (a *app) prepareSessionSecrets(h *host, password string, changed bool, passphrase string, passphraseChanged bool) (*store.VaultChanges, error) {
 	initializeSession(h)
-	items := []vault.PlainItem{}
-	deleted := []string{}
-	defer func() {
-		for _, item := range items {
-			clear(item.Data)
-		}
-	}()
-	if changed {
-		revision := ""
-		if password == "" {
-			deleted = append(deleted, sessionCredentialKey(h.session.ID))
-		} else {
-			revision = newSessionID()
-			data, err := json.Marshal(sessionCredential{Revision: revision, Secret: password})
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, vault.PlainItem{ID: sessionCredentialKey(h.session.ID), Kind: "session_password", Revision: revision, Data: data})
-		}
-		h.session.PasswordSaved = password != ""
-		h.session.PasswordRevision = revision
+	ep := endpointFromHost(*h)
+	changes, err := a.catalogSvc().PrepareSessionSecrets(&ep, password, changed, passphrase, passphraseChanged)
+	if err != nil {
+		return nil, err
 	}
-	if passphraseChanged && h.session.KeyID != "" {
-		id := "key/" + h.session.KeyID + "/passphrase"
-		if passphrase == "" {
-			deleted = append(deleted, id)
-		} else {
-			items = append(items, vault.PlainItem{ID: id, Kind: "key_passphrase", Revision: newSessionID(), Data: []byte(passphrase)})
-		}
-	}
-	h.session.UpdatedAt = time.Now().UTC()
-	return a.vault.Prepare(items, deleted)
-}
-
-func (a *app) sessionPassword(h host) (string, error) {
-	if !h.session.PasswordSaved {
-		return "", nil
-	}
-	data, err := a.vault.Get(a.ctx, sessionCredentialKey(h.session.ID))
-	if err == nil {
-		defer clear(data)
-		if h.session.PasswordRevision == "" {
-			return "", locales.Errf("messageTheSavedPasswordHasChangedEnterItAgainForThisSession", vault.ErrNotFound)
-		}
-		var credential sessionCredential
-		if err := json.Unmarshal(data, &credential); err != nil || credential.Revision == "" || credential.Secret == "" {
-			return "", locales.Err("messageInvalidSavedSessionCredentialFormat")
-		}
-		if credential.Revision != h.session.PasswordRevision {
-			return "", locales.Errf("messageTheSavedPasswordDoesNotMatchThisSessionSnapshotEnterItAgain", vault.ErrNotFound)
-		}
-		return credential.Secret, nil
-	}
-	if !errors.Is(err, vault.ErrNotFound) {
-		return "", locales.Errf("messageReadSessionPassword", err)
-	}
-	return "", locales.Errf("messageTheSavedPasswordForThisSessionIsNoLongerAvailableEnterItAgain", vault.ErrNotFound)
+	h.protocol = ep.Protocol
+	h.session = ep.Config
+	return changes, nil
 }
 
 func (a *app) modalAdvancedOpen(protocol string) bool {
@@ -454,35 +329,12 @@ func (a *app) setModalAdvancedOpen(protocol string, open bool) {
 }
 
 func (a *app) keyByID(id string) (managedKey, error) {
+	if k, ok := a.catalogSvc().KeyByID(id); ok {
+		return managedKeyFromStore(k), nil
+	}
 	index := slices.IndexFunc(a.keys, func(k managedKey) bool { return k.ID == id })
 	if index == -1 {
 		return managedKey{}, locales.Err("messageSelectAPrivateKey")
 	}
 	return a.keys[index], nil
-}
-
-func validateSessionCatalog(hosts []host, keys []managedKey) error {
-	keyIDs := map[string]bool{}
-	for _, k := range keys {
-		if k.ID == "" || k.ID == "." || k.ID == ".." || keyIDs[k.ID] || filepath.Base(k.ID) != k.ID {
-			return errors.New("invalid or duplicate managed key id")
-		}
-		keyIDs[k.ID] = true
-	}
-	byID := map[string]host{}
-	for _, h := range hosts {
-		if h.session.ID == "" {
-			return errors.New("empty session id")
-		}
-		if _, exists := byID[h.session.ID]; exists {
-			return errors.New("duplicate session id")
-		}
-		byID[h.session.ID] = h
-	}
-	for _, h := range hosts {
-		if err := h.session.Validate(h.protocol, keyIDs); err != nil {
-			return err
-		}
-	}
-	return nil
 }

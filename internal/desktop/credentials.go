@@ -2,12 +2,6 @@ package desktop
 
 import (
 	"context"
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/rsa"
-	"encoding/pem"
 	"errors"
 	"os"
 	"os/user"
@@ -18,12 +12,11 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-	"github.com/zeroy1024/Burrow/internal/vault"
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
 )
 
 type credentialState struct {
@@ -69,18 +62,20 @@ func (a *app) cancelCredentialWork() {
 	a.credentials.busy = false
 }
 
-// Crypto runs off the UI thread; only ciphertext and metadata cross into the
-// serialized catalog transaction. No external rollback is needed.
+// Crypto and vault secret operations run off the UI thread; catalog mutations
+// and atomic SQLite persistence serialize through core.Catalog() and
+// core.SaveCatalogWithWorkspace with checkpoint rollback on failure.
 func (a *app) credentialWork(work func(context.Context) credentialResult) {
 	if a.credentials.busy || !a.businessReady() {
 		return
 	}
 	a.cancelCredentialWork()
-	ctx, cancel := context.WithCancel(a.ctx)
+	ctx, cancel := context.WithCancel(a.appCtx())
 	a.credentials.cancel = cancel
 	serial := a.credentials.serial
 	a.credentials.busy = true
 	a.credentials.notice = locales.Text{}
+	a.publishWorkspaceSnapshot()
 	a.sshWorkers.Go(func() {
 		result := work(ctx)
 		var stage func()
@@ -95,24 +90,46 @@ func (a *app) credentialWork(work func(context.Context) credentialResult) {
 				a.catalogReady = append(a.catalogReady, stage)
 				return
 			}
-			previous := slices.Clone(a.keys)
-			completePasswords := func(error) {}
+			cp := a.catalogSvc().Checkpoint()
+			mutated := false
 			if result.err == nil {
-				if len(result.clearedIDs) > 0 {
-					completePasswords = a.preparePasswordClear(result.clearedIDs)
-				}
 				if result.key != nil {
-					a.keys = append(a.keys, *result.key)
+					if _, err := a.catalogSvc().UpsertKey(storeKeyFromManaged(*result.key)); err != nil {
+						result.err = err
+					} else {
+						mutated = true
+					}
 				}
-				if result.deletedID != "" {
-					a.keys = slices.DeleteFunc(a.keys, func(k managedKey) bool { return k.ID == result.deletedID })
+				if result.err == nil && result.deletedID != "" {
+					if _, err := a.catalogSvc().DeleteKey(result.deletedID); err != nil {
+						result.err = err
+					} else {
+						mutated = true
+					}
+				}
+				if result.err == nil && len(result.clearedIDs) > 0 {
+					clearedIDs, changes, err := a.catalogSvc().ClearStoredPasswords(result.clearedIDs)
+					if err != nil {
+						result.err = err
+					} else {
+						result.clearedIDs = clearedIDs
+						result.changes = changes
+						mutated = true
+					}
 				}
 			}
+			if mutated {
+				a.syncCatalogView()
+			}
 			finish := func(err error) {
-				completePasswords(err)
 				if err != nil {
-					a.keys = previous
+					if mutated {
+						a.catalogSvc().Restore(cp)
+						a.syncCatalogView()
+					}
 					result.err = err
+				} else if len(result.clearedIDs) > 0 {
+					a.clearRuntimePasswordFlags(result.clearedIDs)
 				}
 				cancel()
 				a.credentials.cancel = nil
@@ -141,7 +158,9 @@ func (a *app) credentialWork(work func(context.Context) credentialResult) {
 						a.credentials.notice = result.notice
 					}
 				}
-				a.window.Invalidate()
+				if a.window != nil {
+					a.window.Invalidate()
+				}
 			}
 			if result.err == nil && result.changes != nil {
 				a.saveCatalogSecretsAsync(result.changes, finish)
@@ -153,87 +172,43 @@ func (a *app) credentialWork(work func(context.Context) credentialResult) {
 	})
 }
 
-func (a *app) clearStoredPasswords(ctx context.Context, ids []string) credentialResult {
-	if err := ctx.Err(); err != nil {
-		return credentialResult{err: err}
-	}
-	deleted := make([]string, 0, len(ids))
-	for _, id := range ids {
-		deleted = append(deleted, sessionCredentialKey(id))
-	}
-	changes, err := a.vault.Prepare(nil, deleted)
-	return credentialResult{clearedIDs: ids, changes: changes, notice: locales.Key("messageAllSavedSessionPasswordsCleared"), err: err}
-}
-
-// Run on the UI thread. Catalog persistence commits before cached credentials
-// and runtime flags change; the worker retains secret values until this succeeds.
-func (a *app) preparePasswordClear(ids []string) func(error) {
-	type previousFlag struct {
-		saved    bool
-		revision string
-		updated  time.Time
-	}
-	previous := map[string]previousFlag{}
+func (a *app) clearRuntimePasswordFlags(ids []string) {
 	changed := map[string]bool{}
 	for _, id := range ids {
 		changed[id] = true
 	}
 	updated := time.Now().UTC()
-	for i := range a.hosts {
-		profile := &a.hosts[i].session
-		if changed[profile.ID] {
-			previous[profile.ID] = previousFlag{saved: profile.PasswordSaved, revision: profile.PasswordRevision, updated: profile.UpdatedAt}
-			profile.PasswordSaved, profile.PasswordRevision, profile.UpdatedAt = false, "", updated
+	clearFlag := func(config *sessionConfig) {
+		if changed[config.ID] {
+			config.PasswordSaved, config.PasswordRevision, config.UpdatedAt = false, "", updated
 		}
 	}
-	return func(err error) {
-		if err != nil {
-			for i := range a.hosts {
-				profile := &a.hosts[i].session
-				if flag, exists := previous[profile.ID]; exists {
-					profile.PasswordSaved, profile.PasswordRevision, profile.UpdatedAt = flag.saved, flag.revision, flag.updated
-				}
-			}
-			return
-		}
-		clearFlag := func(config *sessionConfig) {
-			if changed[config.ID] {
-				config.PasswordSaved, config.PasswordRevision, config.UpdatedAt = false, "", updated
-			}
-		}
-		for _, tab := range a.tabs.Items {
-			for _, session := range tab.Root.Sessions() {
-				clearFlag(&session.config)
-				clearFlag(&session.endpoint.session)
-			}
-		}
-		files := map[*fileSession]bool{}
-		for _, session := range a.fileSessions {
-			files[session] = true
-		}
-		for _, task := range a.transfers.Tasks {
-			files[task.Session] = true
-		}
-		if a.core != nil {
-			for profileID := range changed {
-				a.core.Conn().ClearCachedPassword(profileID)
-			}
-		}
-		for i := range a.closedTabs {
-			closed := &a.closedTabs[i]
-			if closed.section == sectionFiles && closed.file != nil {
-				files[closed.file] = true
-			} else {
-				clearFlag(&closed.endpoint.session)
-			}
-		}
-		for session := range files {
-			if changed[session.config.ID] || changed[session.endpoint.session.ID] {
-				session.ftpSecret = ""
-			}
+	for _, tab := range a.tabs.Items {
+		for _, session := range tab.Root.Sessions() {
 			clearFlag(&session.config)
 			clearFlag(&session.endpoint.session)
 		}
+	}
+	if a.core != nil {
+		for profileID := range changed {
+			a.core.Conn().ClearCachedPassword(profileID)
+		}
+	}
+	files := map[*fileSession]bool{}
+	for _, session := range a.fileSessions {
+		files[session] = true
+	}
+	for i := range a.closedTabs {
+		closed := &a.closedTabs[i]
+		if closed.section == sectionFiles && closed.file != nil {
+			files[closed.file] = true
+		} else {
+			clearFlag(&closed.endpoint.session)
+		}
+	}
+	for session := range files {
+		clearFlag(&session.config)
+		clearFlag(&session.endpoint.session)
 	}
 }
 
@@ -263,16 +238,39 @@ func (a *app) choosePrivateKey() {
 			return credentialResult{err: locales.Errf("messageReadPrivateKey", err)}
 		}
 		defer clear(data)
-		raw, err := ssh.ParseRawPrivateKey(data)
+		// Parse without mutating catalog yet so catalogSaving serialization stays intact.
+		res, err := a.prepareImportedKey(ctx, filepath.Base(paths[0]), data, "", "", false)
 		var missing *ssh.PassphraseMissingError
 		if errors.As(err, &missing) {
 			return credentialResult{draft: &credentialDraft{kind: "import", name: filepath.Base(paths[0]), data: slices.Clone(data), remember: true}}
 		}
 		if err != nil {
-			return credentialResult{err: locales.Errf("messageParsePrivateKey", err)}
+			return credentialResult{err: err}
 		}
-		return a.storeManagedKey(ctx, data, raw, filepath.Base(paths[0]), "", "", false)
+		return res
 	})
+}
+
+func (a *app) prepareImportedKey(ctx context.Context, name string, data []byte, comment, passphrase string, remember bool) (credentialResult, error) {
+	// Use a scratch Service sharing the same vault so key crypto and vault
+	// encryption run off-thread without mutating live catalog until stage().
+	scratch := svccatalog.New(svccatalog.Options{Vault: a.coreVault()})
+	res, err := scratch.ImportPrivateKey(ctx, svccatalog.ImportKeyRequest{
+		Name:               name,
+		Data:               data,
+		Comment:            comment,
+		Passphrase:         passphrase,
+		RememberPassphrase: remember,
+	})
+	if err != nil {
+		return credentialResult{}, err
+	}
+	key := managedKeyFromStore(res.Key)
+	return credentialResult{
+		key:     &key,
+		changes: res.VaultChanges,
+		notice:  locales.Key("messageKeySavedYouCanSelectItInTheSessionAuthenticationOptions"),
+	}, nil
 }
 
 func (a *app) beginKeyGeneration() {
@@ -307,94 +305,44 @@ func (a *app) submitCredentialDraft() {
 	snapshot.data = slices.Clone(d.data)
 	a.credentialWork(func(ctx context.Context) credentialResult {
 		defer clear(snapshot.data)
-		var raw any
-		var err error
-		data := snapshot.data
 		switch snapshot.kind {
 		case "import":
-			raw, err = ssh.ParseRawPrivateKeyWithPassphrase(data, []byte(snapshot.passphrase))
+			res, err := a.prepareImportedKey(ctx, snapshot.name, snapshot.data, snapshot.comment, snapshot.passphrase, snapshot.remember)
 			if err != nil {
-				return credentialResult{err: locales.Errf("messageIncorrectKeyPassphraseOrUnsupportedFormat", err)}
+				return credentialResult{err: err}
 			}
+			return res
 		case "generate":
-			if snapshot.keyType == "RSA 4096" {
-				raw, err = rsa.GenerateKey(rand.Reader, 4096)
-			} else {
-				_, raw, err = ed25519.GenerateKey(rand.Reader)
-			}
+			scratch := svccatalog.New(svccatalog.Options{Vault: a.coreVault()})
+			res, err := scratch.GenerateKey(ctx, svccatalog.GenerateKeyRequest{
+				Name:               snapshot.name,
+				KeyType:            snapshot.keyType,
+				Comment:            snapshot.comment,
+				Passphrase:         snapshot.passphrase,
+				RememberPassphrase: snapshot.remember,
+			})
 			if err != nil {
-				return credentialResult{err: locales.Errf("messageGeneratePrivateKey", err)}
+				return credentialResult{err: err}
 			}
-			if ctx.Err() != nil {
-				return credentialResult{err: ctx.Err()}
+			key := managedKeyFromStore(res.Key)
+			return credentialResult{
+				key:     &key,
+				changes: res.VaultChanges,
+				notice:  locales.Key("messageKeySavedYouCanSelectItInTheSessionAuthenticationOptions"),
 			}
-			var block *pem.Block
-			if snapshot.passphrase != "" {
-				block, err = ssh.MarshalPrivateKeyWithPassphrase(raw, snapshot.comment, []byte(snapshot.passphrase))
-			} else {
-				block, err = ssh.MarshalPrivateKey(raw, snapshot.comment)
-			}
-			if err != nil {
-				return credentialResult{err: locales.Errf("messageEncodePrivateKey", err)}
-			}
-			data = pem.EncodeToMemory(block)
-			defer clear(data)
 		default:
 			return credentialResult{err: locales.Err("messageUnknownKeyOperation")}
 		}
-		return a.storeManagedKey(ctx, data, raw, snapshot.name, snapshot.comment, snapshot.passphrase, snapshot.remember)
 	})
-}
-
-func (a *app) storeManagedKey(ctx context.Context, data []byte, raw any, name, comment, passphrase string, remember bool) credentialResult {
-	if err := ctx.Err(); err != nil {
-		return credentialResult{err: err}
-	}
-	signer, err := ssh.NewSignerFromKey(raw)
-	if err != nil {
-		return credentialResult{err: locales.Errf("messageReadPublicKey", err)}
-	}
-	id := newSessionID()
-	public := ssh.MarshalAuthorizedKey(signer.PublicKey())
-	if comment != "" {
-		public = []byte(strings.TrimSpace(string(public)) + " " + comment + "\n")
-	}
-	items := []vault.PlainItem{{ID: privateCredentialKey(id), Kind: "private_key", Revision: id, Data: data}}
-	if remember && passphrase != "" {
-		phrase := []byte(passphrase)
-		defer clear(phrase)
-		items = append(items, vault.PlainItem{ID: "key/" + id + "/passphrase", Kind: "key_passphrase", Revision: id, Data: phrase})
-	}
-	changes, err := a.vault.Prepare(items, nil)
-	if err != nil {
-		return credentialResult{err: err}
-	}
-	keyType, bits := managedKeyType(raw, signer.PublicKey())
-	key := managedKey{ID: id, SecretID: privateCredentialKey(id), PublicKey: public, Name: name, Type: keyType, Bits: bits, Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()), Comment: comment, CreatedAt: time.Now().UTC()}
-	return credentialResult{key: &key, changes: changes, notice: locales.Key("messageKeySavedYouCanSelectItInTheSessionAuthenticationOptions")}
-}
-
-func managedKeyType(raw any, pub ssh.PublicKey) (string, int) {
-	if signer, ok := raw.(crypto.Signer); ok {
-		switch public := signer.Public().(type) {
-		case *rsa.PublicKey:
-			return "RSA", public.N.BitLen()
-		case ed25519.PublicKey:
-			return "Ed25519", 256
-		case *ecdsa.PublicKey:
-			return "ECDSA", public.Curve.Params().BitSize
-		}
-	}
-	return pub.Type(), 0
 }
 
 func (a *app) keyUseCount(id string) int {
 	references := map[string]bool{}
-	if a.gatewayPool.keyInUse(id) {
-		references["gateway/"+id] = true
+	if a.core != nil && a.core.Conn().RefCount(svcconn.RefFilter{KeyID: id}) > 0 {
+		references["conn/"+id] = true
 	}
-	add := func(config sessionConfig, capturedKey string) {
-		if config.KeyID == id || capturedKey == id {
+	add := func(config sessionConfig) {
+		if config.KeyID == id {
 			references[config.ID] = true
 		}
 		if config.GatewayRoute != nil {
@@ -406,13 +354,13 @@ func (a *app) keyUseCount(id string) int {
 		}
 	}
 	for _, h := range a.hosts {
-		add(h.session, "")
+		add(h.session)
 	}
 	groups := map[*sshConnectionGroup]bool{}
 	for _, tab := range a.tabs.Items {
 		for _, session := range tab.Root.Sessions() {
-			add(session.endpoint.session, "")
-			add(session.config, "")
+			add(session.endpoint.session)
+			add(session.config)
 			if session.connection != nil {
 				groups[session.connection] = true
 			}
@@ -422,31 +370,29 @@ func (a *app) keyUseCount(id string) int {
 	for _, session := range a.fileSessions {
 		fileSessions[session] = true
 	}
-	for _, task := range a.transfers.Tasks {
-		fileSessions[task.Session] = true
-	}
 	for _, closed := range a.closedTabs {
 		if closed.section == sectionFiles {
 			fileSessions[closed.file] = true
 			continue
 		}
-		add(closed.endpoint.session, "")
+		add(closed.endpoint.session)
 		if closed.connection != nil {
 			groups[closed.connection] = true
 		}
 	}
 	for session := range fileSessions {
-		add(session.endpoint.session, "")
-		add(session.config, "")
+		add(session.endpoint.session)
+		add(session.config)
 		if session.connection != nil {
 			groups[session.connection] = true
 		}
 	}
 	for group := range groups {
-		add(group.endpoint.session, "")
-		// Live and recoverable views keep their captured jump-host plans after edits.
-		for _, step := range group.plan.steps {
-			add(step.endpoint.session, step.key.ID)
+		add(group.endpoint.session)
+	}
+	if a.core != nil {
+		for _, task := range a.core.Transfer().Snapshot().Tasks {
+			add(task.Session.Endpoint.Config)
 		}
 	}
 	return len(references)
@@ -461,20 +407,10 @@ func (a *app) copyManagedPublicKey(key managedKey) {
 	})
 }
 
-// agentState queries the platform's local agent with bounded I/O.
 func agentState() (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	conn, err := sshclient.DialAgent(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
-		return 0, err
-	}
-	keys, err := agent.NewClient(conn).List()
-	return len(keys), err
+	return svccatalog.ProbeSSHAgent(ctx)
 }
 
 func (a *app) refreshCredentialAgent() {

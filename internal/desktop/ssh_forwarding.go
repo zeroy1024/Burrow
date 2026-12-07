@@ -15,6 +15,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/profile"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	sshsession "github.com/zeroy1024/Burrow/internal/session"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/theme"
@@ -24,22 +26,6 @@ import (
 const defaultForwardListenHost = profile.DefaultForwardListenHost
 
 type sshForwardRule = profile.ForwardRule
-
-type forwardRow struct {
-	rule        sshForwardRule
-	saved       bool
-	run         *sshsession.Forward
-	startError  locales.Text
-	targetError locales.Text
-	tested      bool
-	testing     bool
-}
-
-// Rows and validation messages are presentation state; the listeners belong to the shell scope.
-type sshForwardState struct {
-	*sshsession.ShellServices
-	rows []*forwardRow
-}
 
 func (a *app) forwardingHost(endpoint host) int {
 	index, ok := a.hostIndexByID(hostID(endpoint.session.ID))
@@ -53,114 +39,75 @@ func (a *app) forwardingHost(endpoint host) int {
 	return -1
 }
 
-func (a *app) savedForwardRows(endpoint host) []*forwardRow {
+func (a *app) savedForwardRules(endpoint host) []sshForwardRule {
 	index := a.forwardingHost(endpoint)
 	if index < 0 || a.hosts[index].session.SSH == nil {
 		return nil
 	}
-	rules := a.hosts[index].session.SSH.Forwards
-	rows := make([]*forwardRow, 0, len(rules))
+	return slices.Clone(a.hosts[index].session.SSH.Forwards)
+}
+
+func (a *app) savedForwardSnapshots(endpoint host) []svcconn.ForwardSnapshot {
+	rules := a.savedForwardRules(endpoint)
+	rows := make([]svcconn.ForwardSnapshot, 0, len(rules))
 	for _, rule := range rules {
-		rows = append(rows, &forwardRow{rule: rule, saved: true})
+		rows = append(rows, svcconn.ForwardSnapshot{
+			Rule:   rule,
+			Saved:  true,
+			Status: svcconn.ForwardStopped,
+		})
 	}
 	return rows
 }
 
-func (a *app) attachForwards(session *remoteSession, services *sshsession.ShellServices) *sshForwardState {
+func (a *app) attachForwards(session *remoteSession, services *sshsession.ShellServices) {
+	if a.core == nil || session == nil || session.connection == nil || services == nil {
+		return
+	}
 	group := session.connection
-	state := group.forwarding
-	if state == nil || state.ShellServices != services {
-		state = &sshForwardState{ShellServices: services}
-		if !session.temporary {
-			state.rows = a.savedForwardRows(session.endpoint)
-		}
-		group.forwarding = state
+	if group.fwdSynced == services {
+		return
 	}
-	return state
+	group.fwdSynced = services
+	if !session.temporary {
+		rules := a.savedForwardRules(session.endpoint)
+		_ = a.core.Conn().SyncForwards(svcconn.ScopeTerminal, group.id, rules, true)
+	}
 }
 
-func (row *forwardRow) stop() {
-	if run := row.run; run != nil {
-		row.run = nil
-		run.Close()
+func (a *app) forwardGroupID(session *remoteSession) (string, bool) {
+	if a.core == nil || session == nil || session.connection == nil || session.ssh == nil || session.state != connected {
+		return "", false
 	}
-	row.testing, row.tested = false, false
-	row.startError, row.targetError = locales.Text{}, locales.Text{}
+	services := session.ssh.Services()
+	if services == nil || services.Context().Err() != nil {
+		return "", false
+	}
+	return session.connection.id, true
 }
 
-func (session *remoteSession) forwarding() *sshForwardState {
-	if session.ssh != nil && session.state == connected {
-		if state := session.ssh.forwarding; state != nil && state.Context().Err() == nil {
-			return state
-		}
+func (a *app) startForward(groupID string, rule sshForwardRule, saved bool) {
+	if a.core == nil || groupID == "" {
+		return
 	}
-	return nil
+	_, _ = a.core.Conn().StartForward(svcconn.ScopeTerminal, groupID, rule, saved)
 }
 
-func (a *app) startForward(state *sshForwardState, row *forwardRow) {
-	if state.Context().Err() != nil || row.run != nil {
+func (a *app) stopForward(groupID, ruleID string) {
+	if a.core == nil || groupID == "" {
 		return
 	}
-	row.stop()
-	bind, err := row.rule.BindAddress()
-	if err != nil {
-		row.startError = locales.ErrorText(err)
+	_ = a.core.Conn().StopForward(svcconn.ScopeTerminal, groupID, ruleID)
+}
+
+func (a *app) testForward(groupID, ruleID, overrideTarget string) {
+	if a.core == nil || groupID == "" {
 		return
 	}
-	target, err := row.rule.Target()
-	if err != nil {
-		row.startError = locales.ErrorText(err)
-		return
-	}
-	var run *sshsession.Forward
-	run, err = state.Listen(bind, target, func(err error) {
-		a.window.Update(func() {
-			if row.run != nil && row.run == run && run.Context().Err() == nil {
-				row.tested = false
-				row.targetError = locales.ErrorText(locales.Errf("forwardTargetFailed", err))
-			}
-		})
-	})
-	if err != nil {
-		row.startError = locales.ErrorText(locales.Errf("forwardListenFailed", err))
-		return
-	}
-	row.run = run
 	a.sshWorkers.Go(func() {
-		err := run.Wait()
-		a.window.Update(func() {
-			if row.run == run {
-				row.stop()
-				if err != nil {
-					row.startError = locales.ErrorText(locales.Errf("forwardListenFailed", err))
-				}
-			}
-		})
-	})
-}
-
-func (a *app) testForward(state *sshForwardState, row *forwardRow, target string) {
-	run := row.run
-	if run == nil || run.Context().Err() != nil || row.testing {
-		return
-	}
-	ctx, cancel := context.WithTimeout(run.Context(), 5*time.Second)
-	row.testing, row.tested, row.targetError = true, false, locales.Text{}
-	a.sshWorkers.Go(func() {
+		ctx, cancel := context.WithTimeout(a.appCtx(), 5*time.Second)
 		defer cancel()
-		remote, err := state.Connection().DialContext(ctx, "tcp", target)
-		if err == nil {
-			remote.Close()
-		}
-		a.window.Update(func() {
-			if row.run == run {
-				row.testing, row.tested = false, err == nil
-				row.targetError = locales.Text{}
-				if err != nil {
-					row.targetError = locales.ErrorText(locales.Errf("forwardTargetFailed", err))
-				}
-			}
-		})
+		_ = a.core.Conn().TestForward(ctx, svcconn.ScopeTerminal, groupID, ruleID, overrideTarget)
 	})
 }
 
@@ -170,9 +117,9 @@ func (a *app) persistForward(endpoint host, before, after *sshForwardRule, done 
 		done(locales.Err("forwardSavedHostChanged"))
 		return
 	}
-	profile := a.hosts[index]
-	initializeSession(&profile)
-	options := *profile.session.SSH
+	h := cloneHostEndpoint(a.hosts[index])
+	initializeSession(&h)
+	options := *h.session.SSH
 	options.Forwards = slices.Clone(options.Forwards)
 	if before != nil {
 		position := slices.IndexFunc(options.Forwards, func(rule sshForwardRule) bool { return rule.ID == before.ID })
@@ -187,7 +134,12 @@ func (a *app) persistForward(endpoint host, before, after *sshForwardRule, done 
 	} else if after != nil {
 		options.Forwards = append(options.Forwards, *after)
 	}
-	a.commitCatalogMoveAsync(func() { a.hosts[index].session.SSH = &options }, done)
+	h.session.SSH = &options
+	ep := endpointFromHost(h)
+	a.commitCatalogMoveAsync(func() error {
+		_, err := a.catalogSvc().UpsertHost(svccatalog.HostRecord{ID: ep.ID, Endpoint: ep}, "")
+		return err
+	}, done)
 }
 
 type forwardPanel struct {
@@ -205,14 +157,14 @@ func (a *app) forwardSession() *remoteSession {
 	return nil
 }
 
-func (a *app) forwardRows(session *remoteSession) []*forwardRow {
-	if state := session.forwarding(); state != nil {
-		return state.rows
+func (a *app) forwardRows(session *remoteSession) []svcconn.ForwardSnapshot {
+	if groupID, ok := a.forwardGroupID(session); ok {
+		return a.core.Conn().ForwardSnapshots(svcconn.ScopeTerminal, groupID)
 	}
-	if session.temporary {
+	if session == nil || session.temporary {
 		return nil
 	}
-	return a.savedForwardRows(session.endpoint)
+	return a.savedForwardSnapshots(session.endpoint)
 }
 
 func (a *app) forwardToggle(c *ui.Context) {
@@ -222,12 +174,10 @@ func (a *app) forwardToggle(c *ui.Context) {
 		a.forwardUI.visible = false
 	}
 	count := 0
-	if session != nil {
-		if state := session.forwarding(); state != nil {
-			for _, row := range state.rows {
-				if row.run != nil {
-					count++
-				}
+	if groupID, ok := a.forwardGroupID(session); ok {
+		for _, row := range a.core.Conn().ForwardSnapshots(svcconn.ScopeTerminal, groupID) {
+			if row.Status == svcconn.ForwardListening {
+				count++
 			}
 		}
 	}
@@ -273,7 +223,7 @@ func (a *app) sshWorkspace(c *ui.Context, size ui.Point) {
 	minHeight := forwardMinimumHeight()
 	maxHeight := max(minHeight, available-gutter)
 	lastHeight := ui.Local(work, "forward-dock-content-height", func() float32 { return 0 })
-	var rows []*forwardRow
+	var rows []svcconn.ForwardSnapshot
 	var target, opacityTarget float32
 	if open {
 		rows = a.forwardRows(session)
@@ -348,14 +298,14 @@ func (f *forwardPanel) resizeHandle(c *ui.Context, height, minHeight, maxHeight 
 	return divider, resized
 }
 
-func (a *app) forwardDock(c *ui.Context, session *remoteSession, rows []*forwardRow, width, height float32) {
+func (a *app) forwardDock(c *ui.Context, session *remoteSession, rows []svcconn.ForwardSnapshot, width, height float32) {
 	t := theme.Current()
-	state := session.forwarding()
+	groupID, connected := a.forwardGroupID(session)
 	dock := uikit.TransferDock(c).Key("ssh-forwarding").Height(height).Label(locales.T("forwardTitle")).
 		Transition(ui.ElementTransition{Colors: true, Duration: t.Motion.Duration.Sidebar, Exit: &ui.Motion{}})
 	count := 0
 	for _, row := range rows {
-		if row.run != nil {
+		if row.Status == svcconn.ForwardListening {
 			count++
 		}
 	}
@@ -366,13 +316,13 @@ func (a *app) forwardDock(c *ui.Context, session *remoteSession, rows []*forward
 				uikit.TransferHeaderTitle(c, locales.T("forwardTitle"), routeIcon)
 				uikit.TransferHeaderSummary(c, session.endpoint.name)
 				ui.Spacer(c)
-				if state != nil {
+				if connected {
 					uikit.TransferHeaderSummary(c, fmt.Sprintf(locales.T("forwardActiveCount"), count))
 				} else {
 					uikit.TransferHeaderSummary(c, locales.T("messageDisconnected"))
 				}
-				uikit.TransferAction(c, "forward-new", locales.T("forwardNew"), plusIcon, state == nil).
-					OnClick(func() { a.openForwardDialog(session, state, nil, forwardEdit) })
+				uikit.TransferAction(c, "forward-new", locales.T("forwardNew"), plusIcon, !connected).
+					OnClick(func() { a.openForwardDialog(session, groupID, nil, forwardEdit) })
 				uikit.TransferAction(c, "forward-hide", locales.T("forwardHide"), closeIcon, false).
 					OnClick(func() { a.forwardUI.visible = false })
 			})
@@ -384,7 +334,7 @@ func (a *app) forwardDock(c *ui.Context, session *remoteSession, rows []*forward
 			viewport.Children(func() {
 				scroll := ui.Scroll(c).Fill().TrackScroll(&a.forwardUI.scroll).Children(func() {
 					for i, row := range rows {
-						a.forwardDockRow(c.Key(row.rule.ID), session, state, row, width, i%2 == 1)
+						a.forwardDockRow(c.Key(row.Rule.ID), session, groupID, connected, row, width, i%2 == 1)
 					}
 				})
 				uikit.Scrollbars(c, viewport, scroll, &a.forwardUI.scroll, uikit.ScrollbarProps{
@@ -409,15 +359,30 @@ func forwardRuleTitle(rule sshForwardRule) string {
 	return forwardRuleKindLabel(rule)
 }
 
-func (a *app) forwardDockRow(c *ui.Context, session *remoteSession, state *sshForwardState, row *forwardRow, width float32, zebra bool) {
+func forwardSnapshotDetail(row svcconn.ForwardSnapshot) (string, uikit.Tone) {
+	switch {
+	case !row.StartError.Empty():
+		return locales.FromText(row.StartError).String(), uikit.ToneDanger
+	case !row.TargetError.Empty():
+		return locales.FromText(row.TargetError).String(), uikit.ToneDanger
+	case row.Testing:
+		return locales.T("forwardTesting"), uikit.ToneSecondary
+	case row.Tested:
+		return locales.T("forwardTargetReachable"), uikit.ToneSuccess
+	default:
+		return "", uikit.ToneNeutral
+	}
+}
+
+func (a *app) forwardDockRow(c *ui.Context, session *remoteSession, groupID string, connected bool, row svcconn.ForwardSnapshot, width float32, zebra bool) {
 	t := theme.Current()
 	motion := a.motion(c)
 	compact := width < t.Size.FileCompactWidth
-	address, _ := row.rule.Target()
-	if row.rule.SOCKS {
+	address, _ := row.Rule.Target()
+	if row.Rule.SOCKS {
 		address = locales.T("forwardClientDestination")
 	}
-	detail, tone := row.forwardDetail()
+	detail, tone := forwardSnapshotDetail(row)
 	container := ui.Row(c).FillWidth().Height(t.Size.DockRow).Shrink(0).
 		Padding(0, 8).Gap(8).AlignItems(ui.Center)
 	if zebra {
@@ -431,13 +396,13 @@ func (a *app) forwardDockRow(c *ui.Context, session *remoteSession, state *sshFo
 			label.Width(width * .22)
 		}
 		label.Children(func() {
-			uikit.Text(c, forwardRuleTitle(row.rule), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
-			sub := forwardRuleKindLabel(row.rule)
-			if !row.saved {
+			uikit.Text(c, forwardRuleTitle(row.Rule), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
+			sub := forwardRuleKindLabel(row.Rule)
+			if !row.Saved {
 				sub += " · " + locales.T("forwardTemporary")
 			}
 			if compact {
-				sub = row.rule.LocalAddress() + " · " + address
+				sub = row.Rule.LocalAddress() + " · " + address
 				if detail != "" {
 					sub = detail
 				}
@@ -446,9 +411,9 @@ func (a *app) forwardDockRow(c *ui.Context, session *remoteSession, state *sshFo
 			uikit.Tip(c, text, sub)
 		})
 		if !compact {
-			uikit.Text(c, row.rule.LocalAddress(), uikit.TextProps{Style: uikit.TextMono}).Width(width * .22).SingleLine().Ellipsis("…")
+			uikit.Text(c, row.Rule.LocalAddress(), uikit.TextProps{Style: uikit.TextMono}).Width(width * .22).SingleLine().Ellipsis("…")
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				uikit.Text(c, address, uikit.TextProps{Style: uikit.TextFootnote, Mono: !row.rule.SOCKS}).SingleLine().Ellipsis("…")
+				uikit.Text(c, address, uikit.TextProps{Style: uikit.TextFootnote, Mono: !row.Rule.SOCKS}).SingleLine().Ellipsis("…")
 				if detail != "" {
 					text := uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextCaption, Tone: tone}).SingleLine().Ellipsis("…")
 					uikit.Tip(c, text, detail)
@@ -456,35 +421,21 @@ func (a *app) forwardDockRow(c *ui.Context, session *remoteSession, state *sshFo
 			})
 		}
 		status, statusTone := locales.T("forwardStopped"), uikit.ToneMuted
-		if !row.startError.Empty() {
+		if !row.StartError.Empty() {
 			status, statusTone = locales.T("forwardFailed"), uikit.ToneDanger
-		} else if row.run != nil {
+		} else if row.Status == svcconn.ForwardListening {
 			status, statusTone = locales.T("forwardListening"), uikit.ToneSuccess
 		}
 		uikit.Badge(c, status, uikit.BadgeProps{Dot: true, Tone: statusTone})
-		a.forwardRowActions(c, session, state, row, address, motion)
+		a.forwardRowActions(c, session, groupID, connected, row, motion)
 	})
 }
 
-func (row *forwardRow) forwardDetail() (string, uikit.Tone) {
-	switch {
-	case !row.startError.Empty():
-		return row.startError.String(), uikit.ToneDanger
-	case !row.targetError.Empty():
-		return row.targetError.String(), uikit.ToneDanger
-	case row.testing:
-		return locales.T("forwardTesting"), uikit.ToneSecondary
-	case row.tested:
-		return locales.T("forwardTargetReachable"), uikit.ToneSuccess
-	default:
-		return "", uikit.ToneNeutral
-	}
-}
-
-func (a *app) forwardRowActions(c *ui.Context, session *remoteSession, state *sshForwardState, row *forwardRow, address string, motion uikit.MotionMode) {
-	uikit.TransferAction(c, "copy", locales.T("forwardCopyAddress"), uikit.IconSVG(uikit.IconCopy), row.run == nil).OnClick(func() {
-		value := row.rule.LocalAddress()
-		if row.rule.SOCKS {
+func (a *app) forwardRowActions(c *ui.Context, session *remoteSession, groupID string, connected bool, row svcconn.ForwardSnapshot, motion uikit.MotionMode) {
+	listening := row.Status == svcconn.ForwardListening
+	uikit.TransferAction(c, "copy", locales.T("forwardCopyAddress"), uikit.IconSVG(uikit.IconCopy), !listening).OnClick(func() {
+		value := row.Rule.LocalAddress()
+		if row.Rule.SOCKS {
 			value = (&url.URL{Scheme: "socks5", Host: value}).String()
 		}
 		if err := mygo.Clipboard.Write(transfer.TextData(value)); err != nil {
@@ -497,26 +448,35 @@ func (a *app) forwardRowActions(c *ui.Context, session *remoteSession, state *ss
 			ID: "forward-copy-address", Tone: uikit.ToneSuccess, Title: locales.Key("messageCopied"),
 		})
 	})
-	uikit.TransferAction(c, "test", locales.T("forwardTestTarget"), activityIcon, row.run == nil || row.testing).
+	uikit.TransferAction(c, "test", locales.T("forwardTestTarget"), activityIcon, !listening || row.Testing).
 		OnClick(func() {
-			if row.rule.SOCKS {
-				a.openForwardDialog(session, state, row, forwardTest)
+			if row.Rule.SOCKS {
+				rowCopy := row
+				a.openForwardDialog(session, groupID, &rowCopy, forwardTest)
 			} else {
-				a.testForward(state, row, address)
+				a.testForward(groupID, row.Rule.ID, "")
 			}
 		})
-	if row.run != nil {
-		uikit.TransferAction(c, "stop", locales.T("forwardStop"), uikit.IconSVG(uikit.IconPause), false).OnClick(row.stop)
+	if listening {
+		uikit.TransferAction(c, "stop", locales.T("forwardStop"), uikit.IconSVG(uikit.IconPause), false).OnClick(func() {
+			a.stopForward(groupID, row.Rule.ID)
+		})
 	} else {
-		uikit.TransferAction(c, "start", locales.T("forwardStart"), uikit.IconSVG(uikit.IconPlay), state == nil).
-			OnClick(func() { a.startForward(state, row) })
+		uikit.TransferAction(c, "start", locales.T("forwardStart"), uikit.IconSVG(uikit.IconPlay), !connected).
+			OnClick(func() { a.startForward(groupID, row.Rule, row.Saved) })
 	}
-	menu := uikit.TransferAction(c, "options", locales.T("forwardRuleOptions"), moreIcon, row.run != nil)
+	menu := uikit.TransferAction(c, "options", locales.T("forwardRuleOptions"), moreIcon, listening)
 	uikit.MenuOn(c, menu, []uikit.MenuEntry{
-		{ID: "edit", Label: locales.T("forwardEdit"), Icon: uikit.IconEdit, Disabled: state == nil,
-			OnChoose: func() { a.openForwardDialog(session, state, row, forwardEdit) }},
+		{ID: "edit", Label: locales.T("forwardEdit"), Icon: uikit.IconEdit, Disabled: !connected,
+			OnChoose: func() {
+				rowCopy := row
+				a.openForwardDialog(session, groupID, &rowCopy, forwardEdit)
+			}},
 		{ID: "delete", Label: locales.T("forwardDelete"), Icon: uikit.IconTrash, Danger: true,
-			OnChoose: func() { a.openForwardDialog(session, state, row, forwardDelete) }},
+			OnChoose: func() {
+				rowCopy := row
+				a.openForwardDialog(session, groupID, &rowCopy, forwardDelete)
+			}},
 	}, motion)
 }
 
@@ -532,9 +492,9 @@ type forwardDialog struct {
 	action     forwardDialogAction
 	modal      uikit.ModalController
 	scroll     ui.ScrollState
-	state      *sshForwardState
+	groupID    string
 	endpoint   host
-	row        *forwardRow
+	row        *svcconn.ForwardSnapshot
 	kind       int
 	name       string
 	listen     string
@@ -547,20 +507,20 @@ type forwardDialog struct {
 	err        locales.Text
 }
 
-func (a *app) openForwardDialog(session *remoteSession, state *sshForwardState, row *forwardRow, action forwardDialogAction) {
+func (a *app) openForwardDialog(session *remoteSession, groupID string, row *svcconn.ForwardSnapshot, action forwardDialogAction) {
 	d := &forwardDialog{
-		action: action, state: state, endpoint: session.endpoint, row: row, target: "127.0.0.1",
+		action: action, groupID: groupID, endpoint: session.endpoint, row: row, target: "127.0.0.1",
 		listen:  defaultForwardListenHost,
 		canSave: !session.temporary && a.forwardingHost(session.endpoint) >= 0,
 	}
 	if row != nil && action == forwardEdit {
-		d.name, d.saved = row.rule.Name, row.saved
-		d.listen = row.rule.EffectiveListenHost()
-		d.port = strconv.Itoa(row.rule.LocalPort)
-		if row.rule.SOCKS {
+		d.name, d.saved = row.Rule.Name, row.Saved
+		d.listen = row.Rule.EffectiveListenHost()
+		d.port = strconv.Itoa(row.Rule.LocalPort)
+		if row.Rule.SOCKS {
 			d.kind = 1
 		} else {
-			d.target, d.targetPort = row.rule.TargetHost, strconv.Itoa(row.rule.TargetPort)
+			d.target, d.targetPort = row.Rule.TargetHost, strconv.Itoa(row.Rule.TargetPort)
 		}
 	}
 	a.forwardUI.dialog = d
@@ -604,7 +564,7 @@ func (a *app) sshForwardDialog(c *ui.Context) {
 	result := uikit.Modal(c.Key("ssh-forward-dialog").Key(d), &open, props, func(parts uikit.ModalParts) {
 		fields := func() {
 			if d.action == forwardDelete {
-				uikit.Text(c, forwardRuleTitle(d.row.rule), uikit.TextProps{})
+				uikit.Text(c, forwardRuleTitle(d.row.Rule), uikit.TextProps{})
 			} else {
 				a.forwardFields(c, d)
 			}
@@ -687,13 +647,21 @@ func (a *app) forwardFields(c *ui.Context, d *forwardDialog) {
 	}
 }
 
+func (a *app) forwardGroupLive(groupID string) bool {
+	if a.core == nil || groupID == "" {
+		return false
+	}
+	services, ok := a.core.Conn().ShellServices(svcconn.ScopeTerminal, groupID)
+	return ok && services != nil && services.Context().Err() == nil
+}
+
 func (a *app) submitForwardDialog(d *forwardDialog) {
 	d.err = locales.Text{}
 	if d.action == forwardDelete {
 		a.commitForwardDialog(d, nil)
 		return
 	}
-	if d.state == nil || d.state.Context().Err() != nil {
+	if !a.forwardGroupLive(d.groupID) {
 		d.err = locales.Key("forwardNeedsSSH")
 		return
 	}
@@ -704,7 +672,7 @@ func (a *app) submitForwardDialog(d *forwardDialog) {
 			d.err = locales.Key("forwardInvalidTarget")
 			return
 		}
-		a.testForward(d.state, d.row, address)
+		a.testForward(d.groupID, d.row.Rule.ID, address)
 		d.modal.Close()
 		return
 	}
@@ -742,15 +710,16 @@ func (a *app) submitForwardDialog(d *forwardDialog) {
 	if d.row == nil {
 		rule.ID = newSessionID()
 	} else {
-		rule.ID = d.row.rule.ID
+		rule.ID = d.row.Rule.ID
 	}
 	a.commitForwardDialog(d, rule)
 }
 
 func (a *app) commitForwardDialog(d *forwardDialog, rule *sshForwardRule) {
 	var before, after *sshForwardRule
-	if d.row != nil && d.row.saved {
-		before = &d.row.rule
+	if d.row != nil && d.row.Saved {
+		r := d.row.Rule
+		before = &r
 	}
 	if rule != nil && d.saved && d.canSave {
 		after = rule
@@ -762,21 +731,18 @@ func (a *app) commitForwardDialog(d *forwardDialog, rule *sshForwardRule) {
 			return
 		}
 		d.modal.Close()
-		if d.state == nil || d.state.Context().Err() != nil {
+		if !a.forwardGroupLive(d.groupID) {
 			return
 		}
 		if d.row != nil {
-			d.row.stop()
 			if rule == nil {
-				d.state.rows = slices.DeleteFunc(d.state.rows, func(item *forwardRow) bool { return item == d.row })
+				_ = a.core.Conn().RemoveForward(svcconn.ScopeTerminal, d.groupID, d.row.Rule.ID)
 			} else {
-				d.row.rule, d.row.saved = *rule, after != nil
+				_ = a.core.Conn().SetForwardRule(svcconn.ScopeTerminal, d.groupID, *rule, after != nil)
 			}
 			return
 		}
-		row := &forwardRow{rule: *rule, saved: after != nil}
-		d.state.rows = append(d.state.rows, row)
-		a.startForward(d.state, row)
+		a.startForward(d.groupID, *rule, after != nil)
 	}
 	if before == nil && after == nil {
 		apply(nil)

@@ -1558,3 +1558,64 @@ func TestConcurrentReadersWritersUnderRace(t *testing.T) {
 		t.Fatal("expected OnDirty calls during concurrent writes")
 	}
 }
+
+func TestLoadSettingsLoadErrorsCheckThemeAndHostGatewaySelection(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "burrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	themeSrc := []byte("background = #112233\nforeground = #ddeeff\n")
+	if err := db.SaveTheme(ctx, store.Theme{Name: "Early Theme", Filename: "Early Theme", Source: themeSrc}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveSetting(ctx, "preferences", []byte(`{"version":1,"appTheme":"dark","termMode":"fixed:Early Theme"}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := ReadSettingsData(ctx, db)
+	if err != nil {
+		t.Fatalf("ReadSettingsData: %v", err)
+	}
+	svc := New(Options{})
+	if err := svc.LoadSettings(data); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	snap := svc.Snapshot()
+	if snap.Preferences.AppTheme != "dark" || snap.TerminalConfig.ModeString != "fixed:Early Theme" {
+		t.Fatalf("unexpected early settings snapshot: theme=%q mode=%q", snap.Preferences.AppTheme, snap.TerminalConfig.ModeString)
+	}
+	if errs := svc.LoadErrors(); errs.Preferences != nil || errs.Terminal != nil || errs.Catalog != nil {
+		t.Fatalf("unexpected load errors: %+v", errs)
+	}
+
+	// CheckImportTerminalTheme must reject non-identical overwrite without mutating service state.
+	if _, err := svc.CheckImportTerminalTheme("Early Theme", []byte("background = #445566\n")); err == nil {
+		t.Fatal("expected conflict error for differing theme bytes")
+	}
+	if rec, err := svc.CheckImportTerminalTheme("Early Theme", themeSrc); err != nil || rec.Name != "Early Theme" {
+		t.Fatalf("identical CheckImportTerminalTheme = (%+v, %v)", rec, err)
+	}
+
+	// CheckHostGatewaySelection rejects self-referencing SSH gateway cycle.
+	g, err := svc.UpsertGroup(ScopeSSH, "", "SSH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testSSHHost("host-1", "Jump Host", "10.0.0.1")
+	if _, err := svc.UpsertHost(h, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	gw, err := svc.UpsertGateway(GatewayRecord{ID: "gw-1", Name: "GW", Kind: "ssh", SSHProfileID: "host-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.CheckHostGatewaySelection("host-1", "gateway:"+gw.ID); err == nil {
+		t.Fatal("expected cycle error when selecting host's own SSH gateway")
+	}
+	if err := svc.CheckHostGatewaySelection("host-1", "direct"); err != nil {
+		t.Fatalf("direct gateway selection failed: %v", err)
+	}
+}

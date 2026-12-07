@@ -137,8 +137,7 @@ func (a *app) newDisconnectedSession(id hostID, endpoint host, temporary bool, c
 		connection = a.newSSHGroup(endpoint)
 	}
 	if connection.planErr == nil {
-		route := connection.plan.route
-		endpoint.session.GatewayRoute = &route
+		endpoint.session.GatewayRoute = connection.endpoint.session.GatewayRoute
 	}
 	return &remoteSession{
 		id: a.nextSession, host: id, endpoint: endpoint, config: endpoint.session,
@@ -464,18 +463,11 @@ func (a *app) latestSessionEndpoint(current host, temporary bool) (host, hostID,
 	if temporary {
 		return current, "", false
 	}
-	currentFiles := current.protocol == "sftp" || current.protocol == "ftp"
-	id := hostID(current.session.ID)
-	if saved, ok := a.hostByID(id); ok {
-		savedFiles := saved.protocol == "sftp" || saved.protocol == "ftp"
-		if savedFiles == currentFiles {
-			changed := saved.protocol != current.protocol || !saved.session.UpdatedAt.Equal(current.session.UpdatedAt)
-			endpoint := cloneHostEndpoint(saved)
-			endpoint.session.GatewayRoute = nil
-			return endpoint, id, changed
-		}
+	ep, id, changed := a.catalogSvc().LatestEndpoint(endpointFromHost(current), temporary)
+	if id == "" {
+		return current, "", false
 	}
-	return current, "", false
+	return hostFromEndpoint(ep), hostID(id), changed
 }
 
 func (a *app) runtimeSSHGroups() []*sshConnectionGroup {
@@ -492,15 +484,10 @@ func (a *app) runtimeSSHGroups() []*sshConnectionGroup {
 			groups[session.connection] = struct{}{}
 		}
 	}
-	for _, task := range a.transfers.Tasks {
-		if task.Session.connection != nil {
-			groups[task.Session.connection] = struct{}{}
-		}
-	}
 	// Reopening a closed tab restores its captured plan after catalog edits.
 	for _, closed := range a.closedTabs {
 		group := closed.connection
-		if closed.section == sectionFiles {
+		if closed.section == sectionFiles && closed.file != nil {
 			group = closed.file.connection
 		}
 		if group != nil {

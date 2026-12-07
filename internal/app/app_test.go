@@ -1257,3 +1257,72 @@ func TestRuntimeProfileTransferConcurrencyAndSecretAdapters(t *testing.T) {
 		t.Fatalf("PrepareQuit: %v", err)
 	}
 }
+
+func TestLockedBootHydratesSettingsAndSaveWorkspaceAsync(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+
+	// Seed a password-protected vault plus custom preferences and a saved workspace.
+	a1 := New(Capabilities{DataDir: dataDir}, DesktopProfile())
+	if err := a1.Boot(ctx); err != nil {
+		t.Fatalf("Boot(1): %v", err)
+	}
+	prefs := a1.Catalog().Snapshot().Preferences
+	prefs.AppTheme = "dark"
+	prefs.Locale = "en"
+	if err := a1.Catalog().UpdatePreferences(prefs); err != nil {
+		t.Fatalf("UpdatePreferences: %v", err)
+	}
+	encodedPrefs, err := a1.Catalog().EncodePreferences()
+	if err != nil {
+		t.Fatalf("EncodePreferences: %v", err)
+	}
+	if err := <-a1.SaveSettingAsync(ctx, "preferences", encodedPrefs); err != nil {
+		t.Fatalf("SaveSettingAsync: %v", err)
+	}
+	ws := &workspace.Snapshot{
+		Version:  2,
+		Section:  workspace.Files,
+		Tabs:     []workspace.SavedTab{},
+		FileTabs: []workspace.FileTab{},
+	}
+	if err := <-a1.SaveWorkspaceAsync(ctx, ws); err != nil {
+		t.Fatalf("SaveWorkspaceAsync: %v", err)
+	}
+	if err := a1.ChangeVaultProtection(ctx, catalog.ProtectionChangeRequest{
+		Kind:    catalog.ProtectionEnable,
+		New:     "boot-secret",
+		Confirm: "boot-secret",
+	}); err != nil {
+		t.Fatalf("ChangeVaultProtection(enable): %v", err)
+	}
+	if err := a1.PrepareQuit(ctx); err != nil {
+		t.Fatalf("PrepareQuit(1): %v", err)
+	}
+
+	// Re-booting while password-locked must hydrate non-secret preferences immediately.
+	a2 := New(Capabilities{DataDir: dataDir, SupportedLocales: []string{"zh-Hans", "en"}}, DesktopProfile())
+	defer func() { _ = a2.PrepareQuit(context.Background()) }()
+	if err := a2.Boot(ctx); err != nil {
+		t.Fatalf("Boot(2): %v", err)
+	}
+	if a2.Phase() != PhaseLocked {
+		t.Fatalf("Phase() = %s, want locked", a2.Phase())
+	}
+	gotPrefs := a2.Catalog().Snapshot().Preferences
+	if gotPrefs.AppTheme != "dark" || gotPrefs.Locale != "en" {
+		t.Fatalf("locked Boot did not hydrate settings: theme=%q locale=%q", gotPrefs.AppTheme, gotPrefs.Locale)
+	}
+
+	// Unlocking loads the previously persisted workspace cleanly with no WorkspaceLoadErr.
+	if err := a2.UnlockVault(ctx, []byte("boot-secret")); err != nil {
+		t.Fatalf("UnlockVault: %v", err)
+	}
+	if a2.WorkspaceLoadErr() != nil {
+		t.Fatalf("WorkspaceLoadErr = %v, want nil", a2.WorkspaceLoadErr())
+	}
+	saved := a2.SavedWorkspace()
+	if saved == nil || saved.Section != workspace.Files {
+		t.Fatalf("SavedWorkspace = %+v, want section Files", saved)
+	}
+}

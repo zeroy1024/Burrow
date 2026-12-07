@@ -9,6 +9,7 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	svcmonitor "github.com/zeroy1024/Burrow/internal/service/monitor"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
@@ -188,7 +189,7 @@ func (a *app) paneReadings(c *ui.Context, session *remoteSession, surface *theme
 	}
 
 	ui.Row(c).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
-		uikit.Latency(c, sshLatencyMS(session, c.Now()), uikit.LatencyProps{Surface: surface, Label: locales.T("messageLatency")})
+		uikit.Latency(c, a.sshLatencyMS(session), uikit.LatencyProps{Surface: surface, Label: locales.T("messageLatency")})
 		snap, hasSnap := a.sessionMonitorSnapshot(session)
 		if hasSnap && snap.Unsupported || session.layoutRect.W < surface.Size.PaneMetricsMinWidth {
 			return
@@ -247,11 +248,21 @@ func (a *app) statusHostFacts(session *remoteSession) (*hostinfo.Facts, string) 
 	var pending bool
 	var errorText string
 	if group := session.connection; group != nil {
-		if value, ok := a.hostFacts.values[hostFactsKey(group.plan)]; ok && group.planErr == nil {
-			facts = &value
+		if key, ok := a.groupFactsKey(group); ok {
+			if value, found := a.catalogSvc().HostFactsByKey(key); found {
+				facts = &value
+			}
 		}
-		pending = group.facts.pending && group.transport.Connection() != nil && group.facts.connection == group.transport.Connection()
-		errorText = group.facts.errorText.String()
+		if a.core != nil {
+			if snap, ok := a.core.Conn().GroupSnapshot(svcconn.ScopeTerminal, group.id); ok {
+				if snap.Facts != nil {
+					cp := *snap.Facts
+					facts = &cp
+				}
+				pending = snap.FactsPending && snap.Connected
+				errorText = locales.FromText(snap.FactsError).String()
+			}
+		}
 	}
 	message := ""
 	if pending {

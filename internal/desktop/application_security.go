@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 	"github.com/zeroy1024/Burrow/internal/vault"
@@ -58,7 +59,7 @@ const (
 )
 
 func (a *app) lifecyclePhase() appLifecyclePhase {
-	if a.quitPending || a.quitReady || a.transfers.Quitting || (a.ctx != nil && a.ctx.Err() != nil) {
+	if a.quitPending || a.quitReady || (a.core != nil && a.core.Transfer().Snapshot().Quitting) || (a.ctx != nil && a.ctx.Err() != nil) {
 		return phaseQuitting
 	}
 	if !a.security.ready {
@@ -107,25 +108,44 @@ func (a *app) initializeBusiness() error {
 	if a.security.initialized {
 		return errors.New("application already initialized")
 	}
-	if a.prefsLoadErr != nil {
-		return a.prefsLoadErr
+	a.syncCatalogView()
+	loadErrs := a.catalogSvc().LoadErrors()
+	if loadErrs.Preferences != nil {
+		return loadErrs.Preferences
 	}
-	a.catalogError = a.loadCatalog()
+	a.catalogError = loadErrs.Catalog
 	if a.catalogError != nil {
 		return a.catalogError
+	}
+	if a.core != nil {
+		if wsErr := a.core.WorkspaceLoadErr(); wsErr != nil {
+			a.catalogError = wsErr
+			return wsErr
+		}
 	}
 	a.files.ratio = theme.Current().Opacity.SplitDefaultRatio
 	a.files.activeRemote = true
 	a.files.localPaths = map[string]string{}
-	if err := a.loadFilePreferences(); err != nil {
+	if err := a.applyLoadedFilePreferences(); err != nil {
 		return err
 	}
-	if err := a.loadHostFacts(); err != nil {
-		a.persistenceNotice(locales.Fn("messageUnableToReadHostInformation"), err)
+	if loadErrs.HostFacts != nil {
+		a.persistenceNotice(locales.Fn("messageUnableToReadHostInformation"), loadErrs.HostFacts)
+	}
+	if a.core != nil {
+		a.savedWorkspace = a.core.SavedWorkspace()
 	}
 	a.restoreWorkspace()
-	if err := a.restoreTransfers(); err != nil {
-		return err
+	if a.core != nil {
+		if err := a.core.Transfer().Snapshot().StoreErr; err != nil {
+			return err
+		}
+		if a.prefs.RestoreSessions {
+			a.core.Transfer().ReconcileViews(a.activeTransferViewMap())
+		} else {
+			a.core.Transfer().ReconcileViews(nil)
+		}
+		a.core.Transfer().SetMaxConcurrent(a.prefs.TransferParallel)
 	}
 	a.initMCPUI()
 	a.security.initialized = true
@@ -168,16 +188,16 @@ func (a *app) completeStartup(err error) {
 }
 
 func (a *app) beginStartup() {
-	if a.vault == nil || a.security.busy || a.security.ready {
+	if a.core == nil || a.core.Vault() == nil || a.security.busy || a.security.ready {
 		return
 	}
-	state := a.vault.State()
-	if state == "pending_migration" {
+	status := a.core.Catalog().VaultStatus()
+	if status.State == "pending_migration" {
 		a.security.status = "migration"
 		a.syncLifecycle()
 		return
 	}
-	if state == "ready" && a.vault.RequiresPassword() {
+	if status.State == "ready" && status.RequirePassword && !status.Unlocked {
 		a.security.status = "locked"
 		a.syncLifecycle()
 		return
@@ -190,24 +210,20 @@ func (a *app) beginStartup() {
 	a.coreBootErr = nil
 	a.sshWorkers.Go(func() {
 		err := bootErr
-		if err == nil && state == "pending_init" {
-			if a.core != nil {
-				err = a.core.Catalog().InitVault(a.ctx, nil, nil)
-			} else {
-				err = a.vault.Initialize(a.ctx, nil, nil)
-			}
+		if err == nil && status.State == "pending_init" {
+			err = a.core.Catalog().InitVault(a.ctx, nil, nil)
 		}
 		a.window.Update(func() { a.completeStartup(err) })
 	})
 }
 
 func (a *app) submitStartup() {
-	if a.security.busy || a.vault == nil || a.security.status == "blocked" {
+	if a.security.busy || a.core == nil || a.core.Vault() == nil || a.security.status == "blocked" {
 		return
 	}
 	a.security.busy = true
 	a.security.errorText = locales.Text{}
-	state := a.vault.State()
+	state := a.core.Catalog().VaultStatus().State
 	input := []byte(a.security.password)
 	a.security.password = ""
 	phrases := map[string]string{}
@@ -224,17 +240,9 @@ func (a *app) submitStartup() {
 		defer clear(input)
 		var err error
 		if state == "pending_migration" {
-			if a.core != nil {
-				err = a.core.MigrateLegacyVault(a.ctx, phrases)
-			} else {
-				err = a.migrateVault(a.ctx, phrases)
-			}
+			err = a.core.MigrateLegacyVault(a.ctx, phrases)
 		} else {
-			if a.core != nil {
-				err = a.core.UnlockVault(a.ctx, input)
-			} else {
-				err = a.vault.Unlock(a.ctx, input)
-			}
+			err = a.core.UnlockVault(a.ctx, input)
 		}
 		a.window.Update(func() {
 			if a.ctx.Err() != nil {
@@ -250,7 +258,7 @@ func (a *app) submitStartup() {
 			if err != nil {
 				a.security.busy = false
 				a.security.errorText = locales.ErrorText(err)
-				if a.vault.State() == "blocked" {
+				if a.core.Catalog().VaultStatus().Blocked {
 					a.security.status = "blocked"
 					a.syncLifecycle()
 				}
@@ -315,7 +323,7 @@ func (a *app) startupView(c *ui.Context) {
 					}
 					ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 						uikit.Button(c, locales.T("messageQuitApp"), uikit.ButtonProps{}).OnClick(func() { mygo.App.Quit() })
-						if a.vault != nil && a.security.status != "blocked" && (migration || a.security.requirePassword) {
+						if a.coreVault() != nil && a.security.status != "blocked" && (migration || a.security.requirePassword) {
 							label := locales.T("messageUnlock")
 							if migration {
 								label = locales.T("messageReadAndMigrateCredentials")
@@ -535,7 +543,7 @@ func (d *protectionDraft) passwordField(c *ui.Context, field int, label string, 
 }
 
 func (a *app) changeApplicationProtection(d *protectionDraft) {
-	if !a.businessReady() || a.credentials.busy || a.catalogSaving || a.savingSession() {
+	if !a.businessReady() || a.credentials.busy || a.catalogSaving || a.savingSession() || a.core == nil {
 		return
 	}
 	if !d.validate() {
@@ -543,66 +551,64 @@ func (a *app) changeApplicationProtection(d *protectionDraft) {
 		return
 	}
 	protected := d.kind != "disable"
+	req := svccatalog.ProtectionChangeRequest{
+		Kind:    svccatalog.ProtectionChangeKind(d.kind),
+		Current: d.current,
+		New:     d.password,
+		Confirm: d.confirm,
+	}
 	a.security.changing = true
 	a.syncLifecycle()
 	a.refreshTray()
 	d.errorText = locales.Text{}
-	current, next := d.current, d.password
-	a.persist(func() error {
-		obsolete, err := a.vault.ChangeProtection(a.ctx, current, next, protected)
-		current, next = "", ""
-		if a.core != nil {
-			a.core.Catalog().AttachVault(a.vault, nil)
-		}
-		if err == nil {
-			// Retire the previous wrapping key only after the new generation
-			// committed. Cleanup failure cannot undo the durable transition.
-			if cleanupErr := obsolete.Run(removeSecretFile); cleanupErr != nil {
-				return &protectionCleanupError{cause: cleanupErr}
+	ctx := a.appCtx()
+	a.sshWorkers.Go(func() {
+		err := a.core.ChangeVaultProtection(ctx, req)
+		req.Current, req.New, req.Confirm = "", "", ""
+		a.dispatchUI(func() {
+			a.security.changing = false
+			defer a.refreshTray()
+			var cleanup *protectionCleanupError
+			if err != nil && !errors.As(err, &cleanup) {
+				if errors.Is(err, vault.ErrUnlock) {
+					d.verificationError = locales.ErrorText(err)
+					d.fields[protectionCurrent].errorText = d.verificationError
+					d.fields[protectionCurrent].handle.Focus()
+				} else {
+					d.errorText = locales.ErrorText(err)
+				}
+				status := a.core.Catalog().VaultStatus()
+				if !status.Unlocked {
+					a.security.ready = false
+					a.security.status = "blocked"
+					a.security.errorText = locales.ErrorText(err)
+					a.syncLifecycle()
+				} else {
+					a.syncLifecycle()
+				}
+				if a.window != nil {
+					a.window.Invalidate()
+				}
+				return
 			}
-		}
-		return err
-	}, func(err error) {
-		a.security.changing = false
-		defer a.refreshTray()
-		var cleanup *protectionCleanupError
-		if err != nil && !errors.As(err, &cleanup) {
-			if errors.Is(err, vault.ErrUnlock) {
-				d.verificationError = locales.ErrorText(err)
-				d.fields[protectionCurrent].errorText = d.verificationError
-				d.fields[protectionCurrent].handle.Focus()
-			} else {
-				d.errorText = locales.ErrorText(err)
+			a.syncLifecycle()
+			d.current, d.password, d.confirm = "", "", ""
+			d.modal.Close()
+			a.security.requirePassword = protected
+			if cleanup != nil {
+				a.credentials.notice = locales.Concat(
+					locales.Key("messageUnlockSettingsSavedButPreviousUnlockMaterialCouldNotBeCleanedUp"),
+					locales.ErrorText(cleanup.Cause),
+				)
 			}
-			if !a.vault.Unlocked() {
-				a.security.ready = false
-				a.security.status = "blocked"
-				a.security.errorText = locales.ErrorText(err)
-				a.syncLifecycle()
-				a.stopMCPForQuit(func(error) { a.refreshTray() })
-			} else {
-				a.syncLifecycle()
+			if a.window != nil {
+				a.window.Invalidate()
 			}
-			a.window.Invalidate()
-			return
-		}
-		a.syncLifecycle()
-		d.current, d.password, d.confirm = "", "", ""
-		d.modal.Close()
-		a.security.requirePassword = protected
-		if cleanup != nil {
-			a.credentials.notice = locales.Concat(
-				locales.Key("messageUnlockSettingsSavedButPreviousUnlockMaterialCouldNotBeCleanedUp"),
-				locales.ErrorText(cleanup.cause),
-			)
-		}
-		a.scheduleTransfers()
+		})
 	})
 }
 
-type protectionCleanupError struct{ cause error }
-
-func (e *protectionCleanupError) Error() string { return e.cause.Error() }
+type protectionCleanupError = svccatalog.ProtectionCleanupError
 
 func (a *app) securitySettingsMatch() bool {
 	return a.settingMatches(

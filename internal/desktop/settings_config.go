@@ -2,12 +2,10 @@ package desktop
 
 import (
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image/color"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -17,41 +15,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/assets"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
-type appPreferences struct {
-	Version              int               `json:"version"`
-	Locale               string            `json:"locale"`
-	RestoreSessions      bool              `json:"restoreSessions"`
-	LastTabClose         string            `json:"lastTabClose"`
-	WindowClose          string            `json:"windowClose"`
-	CmdQBackground       bool              `json:"cmdQBackground"`
-	HideDockInBackground bool              `json:"hideDockInBackground"`
-	ShowTray             bool              `json:"showTray"`
-	ConfirmCloseActive   bool              `json:"confirmCloseActive"`
-	UpdateChannel        string            `json:"updateChannel"`
-	UpdateSystemProxy    bool              `json:"updateSystemProxy"`
-	UpdateMirror         string            `json:"updateMirror"`
-	AppTheme             string            `json:"appTheme"`
-	Accent               string            `json:"accent"`
-	ReduceMotion         string            `json:"reduceMotion"`
-	Translucency         bool              `json:"translucency"`
-	TermMode             string            `json:"termMode"`
-	TermFollowLight      string            `json:"termFollowLight"`
-	TermFollowDark       string            `json:"termFollowDark"`
-	TermBackground       string            `json:"termBackground"`
-	Term                 termtheme.Prefs   `json:"term"`
-	LineHeightEdited     bool              `json:"lineHeightEdited"`
-	DefaultLocalDir      string            `json:"defaultLocalDir"`
-	TransferParallel     int               `json:"transferParallel"`
-	ConflictPolicy       string            `json:"conflictPolicy"`
-	Keymap               map[string]string `json:"keymap"`
-	LastSettingsTab      string            `json:"lastSettingsTab"`
-	ModalAdvancedOpen    map[string]bool   `json:"modalAdvancedOpen"`
-}
+type appPreferences = svccatalog.Preferences
 
 type preferenceSaveState struct {
 	dirty   bool
@@ -104,123 +74,57 @@ func (s *settingsState) reset() {
 }
 
 func defaultAppPreferences(terminal terminalSettingsState) appPreferences {
-	return appPreferences{
-		Version: 1, RestoreSessions: true, LastTabClose: "keep", ConfirmCloseActive: true,
-		WindowClose: "quit", ShowTray: true,
-		UpdateChannel: "preview", UpdateSystemProxy: true,
-		AppTheme: "system", Accent: appAccentOptions[0].legacy, ReduceMotion: "system", Translucency: true,
-		TermMode: terminal.mode.String(), TermFollowLight: terminal.followLight,
-		TermFollowDark: terminal.followDark, TermBackground: terminal.prefs.Background.String(),
-		Term: terminal.prefs, DefaultLocalDir: "~", TransferParallel: 3,
-		ConflictPolicy: "ask", Keymap: map[string]string{},
-		LastSettingsTab: "terminal", ModalAdvancedOpen: map[string]bool{},
-	}
+	cfg := svccatalog.DefaultTerminalConfig()
+	cfg.Mode = terminal.mode
+	cfg.ModeString = terminal.mode.String()
+	cfg.FollowLight = terminal.followLight
+	cfg.FollowDark = terminal.followDark
+	cfg.Background = terminal.prefs.Background.String()
+	cfg.Prefs = terminal.prefs
+	return svccatalog.DefaultPreferences(cfg)
 }
 
-func (a *app) readAppPreferences() (appPreferences, error) {
-	prefs := defaultAppPreferences(a.terminal)
-	prefs.Term.FontFamily = slices.Clone(prefs.Term.FontFamily)
-	var data []byte
-	found, err := a.store.ReadSetting(a.ctx, "preferences", &data)
-	if err != nil || !found {
-		return prefs, err
-	}
-	if err := json.Unmarshal(data, &prefs); err != nil {
-		return prefs, err
-	}
-	return prefs, prefs.validate(a.terminal.imported)
-}
-
-func (a *app) loadAppPreferences() error {
+func (a *app) applyLoadedPreferences() error {
+	a.syncCatalogView()
 	a.appearance = 2
-	prefs, err := a.readAppPreferences()
-	if err != nil {
-		a.prefs = defaultAppPreferences(a.terminal)
-		a.prefsLoadErr = err
-		return locales.Errf("messageReadSettings", err)
+	loadErr := a.catalogSvc().LoadErrors().Preferences
+	a.prefsLoadErr = loadErr
+	if loadErr != nil {
+		return locales.Errf("messageReadSettings", loadErr)
 	}
-	a.prefs = prefs
 	a.settingsCategory = slices.IndexFunc(settingsCategories()[:], func(v settingsCategory) bool { return v.id == a.prefs.LastSettingsTab })
 	if a.settingsCategory < 0 {
 		a.settingsCategory = 2
 	}
-	a.terminal.mode = termtheme.ParseMode(a.prefs.TermMode)
-	a.terminal.followLight, a.terminal.followDark = a.prefs.TermFollowLight, a.prefs.TermFollowDark
-	a.terminal.prefs = a.prefs.Term
-	a.terminal.prefs.Background = termtheme.ParseBackgroundSource(a.prefs.TermBackground)
 	a.applyTerminalSettings()
-	a.appearance = slices.Index([]string{"light", "dark", "system"}, a.prefs.AppTheme)
+	if idx := slices.Index([]string{"light", "dark", "system"}, a.prefs.AppTheme); idx >= 0 {
+		a.appearance = idx
+	}
 	if os.Getenv("MYGO_LOCALE") == "" {
 		mygo.App.SetLocale(a.prefs.Locale)
+	}
+	a.restoreSessionsFlag.Store(a.prefs.RestoreSessions)
+	if a.core != nil {
+		a.core.Transfer().SetMaxConcurrent(a.prefs.TransferParallel)
 	}
 	// Font enumeration can take tens of milliseconds on the first call.
 	go terminalFontOptions()
 	return nil
 }
 
-func (p appPreferences) backgroundEnabled() bool {
-	return p.WindowClose == "background" || runtime.GOOS == "darwin" && p.CmdQBackground
-}
-
-func (p appPreferences) validate(importedThemes map[string]string) error {
-	if p.Locale != "" && !slices.Contains(mygo.App.Languages(), p.Locale) {
-		return locales.Err("messageInvalidInterfaceLanguage")
-	}
-	if p.Keymap == nil || p.ModalAdvancedOpen == nil {
-		return locales.Err("messageSettingsMapsCannotBeNull")
-	}
-	if p.Version != 1 {
-		return locales.Errf("messageUnsupportedSettingsVersion", p.Version)
-	}
-	if !slices.Contains([]string{"light", "dark", "system"}, p.AppTheme) {
-		return locales.Err("messageInvalidAppTheme")
-	}
-	if !slices.Contains([]string{"system", "on", "off"}, p.ReduceMotion) {
-		return locales.Err("messageInvalidReducedMotionSetting")
-	}
-	if !slices.Contains([]string{"keep", "closeWindow", "quit"}, p.LastTabClose) {
-		return locales.Err("messageInvalidTabCloseSetting")
-	}
-	if !slices.Contains([]string{"quit", "background"}, p.WindowClose) {
-		return locales.Err("messageInvalidWindowCloseSetting")
-	}
-	if !slices.Contains([]string{"stable", "preview"}, p.UpdateChannel) {
-		return locales.Err("messageInvalidUpdateChannel")
-	}
-	if _, err := validateUpdateMirror(p.UpdateMirror); err != nil {
-		return err
-	}
-	if p.backgroundEnabled() && !p.ShowTray {
-		return locales.Err("messageBackgroundRunningRequiresTrayIcon")
-	}
-	if !slices.Contains([]string{"ask", "overwrite", "skip", "rename"}, p.ConflictPolicy) {
-		return locales.Err("messageInvalidFileConflictSetting")
-	}
-	if p.TransferParallel < 1 || p.TransferParallel > 8 {
-		return locales.Err("messageConcurrentTransfersMustBeBetweenAnd")
-	}
-	if _, _, err := resolveAccentPreference(p.Accent, color.NRGBA{}); err != nil {
-		return locales.Errf("messageInvalidAccentColor", err)
-	}
-	cfg := terminalConfig{
-		Mode: p.TermMode, FollowLight: p.TermFollowLight, FollowDark: p.TermFollowDark,
-		Background: p.TermBackground, FontFamily: p.Term.FontFamily, FontSize: p.Term.FontSize,
-		LineHeight: p.Term.LineHeight, CursorShape: p.Term.CursorShape,
-	}
-	if err := cfg.validateWithThemes(importedThemes); err != nil {
-		return err
-	}
-	for _, binding := range p.Keymap {
-		if binding != "" {
-			if _, _, ok := bindingToKey(binding); !ok {
-				return locales.Errf("messageInvalidShortcut", binding)
-			}
-		}
-	}
-	return nil
-}
-
 func (a *app) preferencesChanged() {
+	prefs := a.prefs
+	prefs.TermMode = a.terminal.mode.String()
+	prefs.TermFollowLight, prefs.TermFollowDark = a.terminal.followLight, a.terminal.followDark
+	prefs.TermBackground = a.terminal.prefs.Background.String()
+	prefs.Term = a.terminal.prefs
+	if err := a.catalogSvc().UpdatePreferences(prefs); err == nil {
+		a.syncCatalogView()
+	}
+	a.restoreSessionsFlag.Store(a.prefs.RestoreSessions)
+	if a.core != nil {
+		a.core.Transfer().SetMaxConcurrent(a.prefs.TransferParallel)
+	}
 	a.syncWindowMaterial()
 	a.prefsSave = preferenceSaveState{dirty: true}
 	if a.window != nil {
@@ -237,41 +141,37 @@ func (a *app) tickPreferences(c *ui.Context) {
 		a.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		return
 	}
-	a.persist(func() error {
-		if err := a.store.SaveSetting(a.ctx, "preferences", data); err != nil {
-			return err
-		}
-		a.syncCoreCatalogFromStore(a.ctx)
-		return nil
-	}, func(err error) {
-		if err != nil {
-			a.settingsUI.notice = locales.ErrorText(err)
-			a.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
-		}
-	})
+	if a.core == nil || a.core.Store() == nil || len(data) == 0 {
+		return
+	}
+	a.awaitPersist(
+		a.core.SaveSettingAsync(a.appCtx(), "preferences", data),
+		nil,
+		func(err error) {
+			if err != nil {
+				a.settingsUI.notice = locales.ErrorText(err)
+				a.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
+			}
+		})
 }
 
 func (a *app) preferencesData() ([]byte, error) {
-	if a.store == nil {
+	if a.coreStore() == nil {
 		return nil, nil
-	}
-	if a.prefsLoadErr != nil {
-		return nil, locales.Errf("messageTheOriginalSettingsCouldNotBeReadOverwritingBlocked", a.prefsLoadErr)
 	}
 	prefs := a.prefs
 	prefs.TermMode = a.terminal.mode.String()
 	prefs.TermFollowLight, prefs.TermFollowDark = a.terminal.followLight, a.terminal.followDark
 	prefs.TermBackground = a.terminal.prefs.Background.String()
 	prefs.Term = a.terminal.prefs
-	if err := prefs.validate(a.terminal.imported); err != nil {
+	if err := a.catalogSvc().UpdatePreferences(prefs); err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(prefs)
-	if err != nil {
-		return nil, err
+	a.syncCatalogView()
+	if a.core != nil {
+		a.core.Transfer().SetMaxConcurrent(a.prefs.TransferParallel)
 	}
-	a.prefs = prefs
-	return data, nil
+	return a.catalogSvc().EncodePreferences()
 }
 func (a *app) reduceMotion(c *ui.Context) bool {
 	return uikit.Reduced(c, a.prefs.ReduceMotion)
@@ -660,16 +560,8 @@ func shortcutDisplay(binding string) string {
 }
 
 func (a *app) importedThemeUse(name string) string {
-	if name == a.terminal.followLight || name == a.terminal.followDark {
-		return locales.T("messageUsedByTheLightOrDarkSchemeSlot")
-	}
-	if a.terminal.mode.Kind == termtheme.FixedScheme && a.terminal.mode.Name == name {
-		return locales.T("messageUsedByTheGlobalTerminal")
-	}
-	for _, h := range a.hosts {
-		if h.session.SSH != nil && termtheme.ParseMode(h.session.SSH.TermScheme) == termtheme.Fixed(name) {
-			return locales.T("messageUsedByASavedSession")
-		}
+	if err := a.catalogSvc().ImportedThemeCatalogUse(name); err != nil {
+		return locales.ErrorText(err).String()
 	}
 	for _, tab := range a.tabs.Items {
 		for _, session := range tab.Root.Sessions() {
@@ -687,13 +579,14 @@ func (a *app) importedThemeUse(name string) string {
 		if options := group.endpoint.session.SSH; options != nil && termtheme.ParseMode(options.TermScheme) == termtheme.Fixed(name) {
 			return locales.T("messageUsedByAConnectionSnapshot")
 		}
-		for _, step := range group.plan.steps {
-			if options := step.endpoint.session.SSH; options != nil && termtheme.ParseMode(options.TermScheme) == termtheme.Fixed(name) {
-				return locales.T("messageUsedByAConnectionSnapshot")
+		if route := group.endpoint.session.GatewayRoute; route != nil {
+			for _, hop := range *route {
+				if hop.SSH != nil && hop.SSH.SSH != nil && termtheme.ParseMode(hop.SSH.SSH.TermScheme) == termtheme.Fixed(name) {
+					return locales.T("messageUsedByAConnectionSnapshot")
+				}
 			}
 		}
 	}
-
 	return ""
 }
 
@@ -725,27 +618,24 @@ func (a *app) deleteImportedTheme(name string) error {
 	if reason := a.importedThemeUse(name); reason != "" {
 		return errors.New(reason)
 	}
-	_, ok := a.terminal.imported[name]
-	if !ok {
+	if _, ok := a.terminal.imported[name]; !ok {
 		return locales.Errf("messageColorSchemeFileNotFound", name)
 	}
 	a.terminal.importing = true
-	a.persist(func() error {
-		if err := a.store.DeleteTheme(a.ctx, name); err != nil {
-			return err
-		}
-		a.syncCoreCatalogFromStore(a.ctx)
-		return nil
-	}, func(err error) {
+	var ch <-chan error
+	if a.core != nil && a.core.Store() != nil {
+		ch = a.core.DeleteThemeAsync(a.appCtx(), name)
+	}
+	a.awaitPersist(ch, nil, func(err error) {
 		a.terminal.importing = false
 		if err == nil {
-			err = termtheme.Unregister(name)
+			err = a.catalogSvc().DeleteTerminalTheme(name)
 		}
 		if err != nil {
 			a.persistenceNotice(locales.Fn("messageUnableToDeleteColorScheme"), err)
 			return
 		}
-		delete(a.terminal.imported, name)
+		a.syncCatalogView()
 	})
 	return nil
 }

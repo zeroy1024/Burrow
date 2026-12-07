@@ -47,6 +47,17 @@ type Options struct {
 	OnDirty func()
 }
 
+// LoadErrors captures per-section startup decode errors recorded by Load or
+// LoadSettings so callers can surface notices while refusing to overwrite
+// unreadable persisted sections.
+type LoadErrors struct {
+	Catalog     error
+	Terminal    error
+	Preferences error
+	FilePrefs   error
+	HostFacts   error
+}
+
 // InitialData holds the raw store records needed to hydrate or validate catalog state.
 type InitialData struct {
 	Catalog         store.Catalog
@@ -150,6 +161,121 @@ func New(opts Options) *Service {
 	}
 	s.setVaultLocked(opts.Vault, opts.VaultOpenErr)
 	return s
+}
+
+// ReadSettingsData loads only the non-secret settings and theme rows needed
+// before vault unlock (themes, preferences, file preferences).
+func ReadSettingsData(ctx context.Context, db *store.Store) (InitialData, error) {
+	var data InitialData
+	themes, err := db.Themes(ctx)
+	if err != nil {
+		return data, err
+	}
+	data.Themes = themes
+
+	var prefsJSON []byte
+	found, err := db.ReadSetting(ctx, "preferences", &prefsJSON)
+	if err != nil {
+		return data, err
+	}
+	data.PreferencesJSON = prefsJSON
+	data.HasPreferences = found
+
+	var filesJSON []byte
+	found, err = db.ReadSetting(ctx, "files", &filesJSON)
+	if err != nil {
+		return data, err
+	}
+	data.FilePrefsJSON = filesJSON
+	data.HasFilePrefs = found
+
+	return data, nil
+}
+
+// LoadSettings hydrates only imported terminal themes, preferences, and file
+// preferences without mutating catalog entities or host facts. Safe to invoke
+// before vault unlock so appearance, locale, and updater settings take effect
+// immediately.
+func (s *Service) LoadSettings(data InitialData) error {
+	s.mu.Lock()
+	syncThemes := s.syncGlobalTermTheme
+	locales := slices.Clone(s.supportedLocales)
+	oldImported := make([]string, 0, len(s.terminal.Imported))
+	for name := range s.terminal.Imported {
+		oldImported = append(oldImported, name)
+	}
+	s.mu.Unlock()
+
+	termCfg := DefaultTerminalConfig()
+	parsedThemes, themeErr := parseStoredThemes(data.Themes)
+	if themeErr == nil {
+		termCfg.Imported = parsedThemes
+	}
+
+	prefs, prefsErr := decodePreferences(data.PreferencesJSON, data.HasPreferences, termCfg, locales)
+	if prefsErr == nil {
+		termCfg.Mode = termtheme.ParseMode(prefs.TermMode)
+		termCfg.ModeString = termCfg.Mode.String()
+		termCfg.FollowLight = prefs.TermFollowLight
+		termCfg.FollowDark = prefs.TermFollowDark
+		termCfg.Prefs = cloneTermPrefs(prefs.Term)
+		termCfg.Prefs.Background = termtheme.ParseBackgroundSource(prefs.TermBackground)
+		termCfg.Background = termCfg.Prefs.Background.String()
+		prefs.Term.Background = termCfg.Prefs.Background
+	}
+
+	filePrefs, filePrefsErr := decodeFilePrefs(data.FilePrefsJSON, data.HasFilePrefs)
+
+	if syncThemes {
+		for _, oldName := range oldImported {
+			if _, keep := termCfg.Imported[oldName]; !keep {
+				_ = termtheme.Unregister(oldName)
+			}
+		}
+		for _, imported := range termCfg.Imported {
+			termtheme.Register(imported.Scheme)
+		}
+		termtheme.SetFollowPair(termCfg.FollowLight, termCfg.FollowDark)
+	}
+
+	s.mu.Lock()
+	s.terminalLoadErr = themeErr
+	s.prefsLoadErr = prefsErr
+	s.filePrefsLoadErr = filePrefsErr
+	termCfg.Revision = s.terminal.Revision + 1
+	s.terminal = termCfg
+	if prefsErr == nil {
+		s.prefs = prefs
+	} else {
+		s.prefs = DefaultPreferences(termCfg)
+	}
+	if filePrefsErr == nil {
+		s.filePrefs = filePrefs
+	} else {
+		s.filePrefs = DefaultFilePrefs()
+	}
+	s.rev++
+	dirty := s.onDirty
+	s.mu.Unlock()
+
+	if dirty != nil {
+		dirty()
+	}
+	return errors.Join(themeErr, prefsErr, filePrefsErr)
+}
+
+// LoadErrors returns the per-section decode errors recorded during the most
+// recent Load or LoadSettings call.
+func (s *Service) LoadErrors() LoadErrors {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return LoadErrors{
+		Catalog:     s.catalogLoadErr,
+		Terminal:    s.terminalLoadErr,
+		Preferences: s.prefsLoadErr,
+		FilePrefs:   s.filePrefsLoadErr,
+		HostFacts:   s.hostFactsLoadErr,
+	}
 }
 
 // ReadInitialData loads all catalog, theme, and settings rows from db without

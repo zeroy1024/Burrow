@@ -322,6 +322,43 @@ func (s *Service) AttachView(taskIDs []int, viewID string) {
 	}
 }
 
+// ReconcileViews binds restored desktop tasks whose RestoreID is present in
+// activeViews and detaches all other desktop tasks while preserving RestoreID
+// for tab recovery.
+func (s *Service) ReconcileViews(activeViews map[string]bool) {
+	s.mu.Lock()
+	changed := false
+	for _, task := range s.queue.Tasks {
+		if task.MCP != nil || task.Session == nil {
+			continue
+		}
+		targetView := ""
+		if task.Session.RestoreID != "" && activeViews[task.Session.RestoreID] {
+			targetView = task.Session.RestoreID
+		}
+		if targetView != "" {
+			if task.Session.ViewID != targetView || task.View != task.Session {
+				task.Session.ViewID = targetView
+				task.View = task.Session
+				changed = true
+			}
+		} else {
+			if task.Session.ViewID != "" || task.View != nil {
+				task.Session.ViewID = ""
+				task.View = nil
+				changed = true
+			}
+		}
+	}
+	if changed {
+		s.bumpLocked()
+	}
+	s.mu.Unlock()
+	if changed {
+		s.notifyDirty()
+	}
+}
+
 // DetachView clears the live ViewID binding for desktop tasks belonging to
 // viewID while preserving RestoreID for later recovery.
 func (s *Service) DetachView(viewID string) {
@@ -2093,6 +2130,7 @@ func snapshotTask(task *coretransfer.Task[SessionSpec]) TaskSnapshot {
 	if task.Session != nil {
 		snap.ViewID = task.Session.ViewID
 		snap.RestoreID = task.Session.RestoreID
+		snap.Session = cloneSessionSpec(*task.Session)
 	}
 	if task.Job != nil {
 		if task.Job.Batch != nil {

@@ -821,6 +821,21 @@ func (s *Service) CloseAll() {
 	}
 }
 
+// GroupSnapshot returns an immutable snapshot for one connection group in scope.
+func (s *Service) GroupSnapshot(scope Scope, groupID string) (GroupSnapshot, bool) {
+	scope = normalizeScope(scope)
+	now := time.Now()
+	s.mu.Lock()
+	g := s.findGroupLocked(scope, groupID)
+	if g == nil {
+		s.mu.Unlock()
+		return GroupSnapshot{}, false
+	}
+	snap := s.groupSnapshotLocked(g, now)
+	s.mu.Unlock()
+	return snap, true
+}
+
 // Snapshot returns an immutable, deep-copied snapshot of all active groups,
 // forwards, latencies, facts, and gateway pool entries.
 func (s *Service) Snapshot() Snapshot {

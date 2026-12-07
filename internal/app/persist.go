@@ -160,53 +160,80 @@ func (w *PersistWriter) Close() {
 	<-w.stopped
 }
 
-// SaveCatalogWithWorkspace encodes the current catalog, optional workspace
-// snapshot (falling back to Capabilities.WorkspaceSnapshot when ws is nil),
-// and optional encrypted vault changes, then commits them atomically via
-// PersistWriter -> store.SaveCatalog.
-func (a *App) SaveCatalogWithWorkspace(ctx context.Context, ws *workspace.Snapshot, vaultChanges *store.VaultChanges) error {
+func errChan(err error) <-chan error {
+	ch := make(chan error, 1)
+	ch <- err
+	return ch
+}
+
+func waitPersistResult(ctx context.Context, ch <-chan error) error {
+	if ctx == nil {
+		return <-ch
+	}
+	select {
+	case err := <-ch:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// SaveCatalogWithWorkspaceAsync validates and encodes the current catalog,
+// optional workspace snapshot, and optional encrypted vault changes, then
+// enqueues the SQLite commit in strict FIFO order on PersistWriter.
+func (a *App) SaveCatalogWithWorkspaceAsync(ctx context.Context, ws *workspace.Snapshot, vaultChanges *store.VaultChanges) <-chan error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	db := a.Store()
 	if db == nil {
-		return ErrNotBooted
+		return errChan(ErrNotBooted)
 	}
 	cat, err := a.catalog.EncodeStoreCatalog()
 	if err != nil {
-		return err
+		return errChan(err)
 	}
 	cat.VaultChanges = vaultChanges
 
 	if ws == nil {
 		ws = a.captureWorkspaceSnapshot()
 	}
+	var savedWS *workspace.Snapshot
 	if ws != nil {
 		keyIDs := make(map[string]bool, len(cat.Keys))
 		for _, k := range cat.Keys {
 			keyIDs[k.ID] = true
 		}
 		if err := ws.Validate(keyIDs); err != nil {
-			return err
+			return errChan(err)
 		}
 		encodedWS, err := persistence.EncodeWorkspace(ws)
 		if err != nil {
-			return err
+			return errChan(err)
 		}
 		cat.Workspace = &encodedWS
+		savedWS = cloneWorkspaceSnapshot(ws)
 	}
 
-	if err := a.writer.Submit(ctx, func(wctx context.Context) error {
-		return db.SaveCatalog(wctx, cat)
-	}); err != nil {
-		return err
-	}
-	if ws != nil {
-		a.stateMu.Lock()
-		a.savedWorkspace = cloneWorkspaceSnapshot(ws)
-		a.stateMu.Unlock()
-	}
-	return nil
+	return a.writer.SubmitAsync(ctx, func(wctx context.Context) error {
+		if err := db.SaveCatalog(wctx, cat); err != nil {
+			return err
+		}
+		if savedWS != nil {
+			a.stateMu.Lock()
+			a.savedWorkspace = savedWS
+			a.stateMu.Unlock()
+		}
+		return nil
+	})
+}
+
+// SaveCatalogWithWorkspace encodes the current catalog, optional workspace
+// snapshot (falling back to Capabilities.WorkspaceSnapshot when ws is nil),
+// and optional encrypted vault changes, then commits them atomically via
+// PersistWriter -> store.SaveCatalog.
+func (a *App) SaveCatalogWithWorkspace(ctx context.Context, ws *workspace.Snapshot, vaultChanges *store.VaultChanges) error {
+	return waitPersistResult(ctx, a.SaveCatalogWithWorkspaceAsync(ctx, ws, vaultChanges))
 }
 
 // SaveTransfersWithMCP validates and encodes payload via persistence.EncodeTransfers,
@@ -327,23 +354,70 @@ func encodeMCPTaskRow(task transfer.TaskSnapshot, now time.Time) store.MCPTask {
 	}
 }
 
-// SaveDesktopState atomically saves the workspace snapshot (using
-// Capabilities.WorkspaceSnapshot when ws is nil) together with preferences and
-// file preferences via PersistWriter -> store.SaveDesktopState. Sections with
-// initial load errors are skipped rather than overwriting unreadable data.
-func (a *App) SaveDesktopState(ctx context.Context, ws *workspace.Snapshot) error {
+// SaveWorkspaceAsync validates and encodes ws, then enqueues the SQLite write
+// in strict FIFO order on PersistWriter.
+func (a *App) SaveWorkspaceAsync(ctx context.Context, ws *workspace.Snapshot) <-chan error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	db := a.Store()
 	if db == nil {
-		return ErrNotBooted
+		return errChan(ErrNotBooted)
+	}
+	if ws == nil {
+		ws = a.captureWorkspaceSnapshot()
+	}
+	if ws == nil {
+		return errChan(nil)
+	}
+	snap := a.catalog.Snapshot()
+	keyIDs := make(map[string]bool, len(snap.Keys))
+	for _, k := range snap.Keys {
+		keyIDs[k.ID] = true
+	}
+	if err := ws.Validate(keyIDs); err != nil {
+		return errChan(err)
+	}
+	encoded, err := persistence.EncodeWorkspace(ws)
+	if err != nil {
+		return errChan(err)
+	}
+	savedWS := cloneWorkspaceSnapshot(ws)
+	return a.writer.SubmitAsync(ctx, func(wctx context.Context) error {
+		if err := db.SaveWorkspace(wctx, encoded); err != nil {
+			return err
+		}
+		a.stateMu.Lock()
+		a.savedWorkspace = savedWS
+		a.stateMu.Unlock()
+		return nil
+	})
+}
+
+// SaveWorkspace validates and encodes ws (falling back to
+// Capabilities.WorkspaceSnapshot when ws is nil) and writes it via
+// PersistWriter -> store.SaveWorkspace.
+func (a *App) SaveWorkspace(ctx context.Context, ws *workspace.Snapshot) error {
+	return waitPersistResult(ctx, a.SaveWorkspaceAsync(ctx, ws))
+}
+
+// SaveDesktopStateAsync validates and encodes the workspace snapshot together
+// with preferences and file preferences, then enqueues the atomic SQLite write
+// in strict FIFO order on PersistWriter.
+func (a *App) SaveDesktopStateAsync(ctx context.Context, ws *workspace.Snapshot) <-chan error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	db := a.Store()
+	if db == nil {
+		return errChan(ErrNotBooted)
 	}
 	if ws == nil {
 		ws = a.captureWorkspaceSnapshot()
 	}
 
 	var encodedWS *store.Workspace
+	var savedWS *workspace.Snapshot
 	if ws != nil {
 		snap := a.catalog.Snapshot()
 		keyIDs := make(map[string]bool, len(snap.Keys))
@@ -351,57 +425,72 @@ func (a *App) SaveDesktopState(ctx context.Context, ws *workspace.Snapshot) erro
 			keyIDs[k.ID] = true
 		}
 		if err := ws.Validate(keyIDs); err != nil {
-			return err
+			return errChan(err)
 		}
 		encoded, err := persistence.EncodeWorkspace(ws)
 		if err != nil {
-			return err
+			return errChan(err)
 		}
 		encodedWS = &encoded
+		savedWS = cloneWorkspaceSnapshot(ws)
 	}
 
 	settings := map[string][]byte{}
 	if prefsData, err := a.catalog.EncodePreferences(); err == nil {
 		settings["preferences"] = prefsData
 	} else if !errcode.IsCode(err, "messageTheOriginalSettingsCouldNotBeReadOverwritingBlocked") {
-		return err
+		return errChan(err)
 	}
 	if filePrefsData, err := a.catalog.EncodeFilePrefs(); err == nil {
 		settings["files"] = filePrefsData
 	} else if !errcode.IsCode(err, "messageTheOriginalConfigurationCouldNotBeReadOverwritingBlocked") {
-		return err
+		return errChan(err)
 	}
 
 	if encodedWS == nil && len(settings) == 0 {
-		return nil
+		return errChan(nil)
 	}
 
-	if err := a.writer.Submit(ctx, func(wctx context.Context) error {
-		return db.SaveDesktopState(wctx, encodedWS, settings)
-	}); err != nil {
-		return err
-	}
-	if ws != nil {
-		a.stateMu.Lock()
-		a.savedWorkspace = cloneWorkspaceSnapshot(ws)
-		a.stateMu.Unlock()
-	}
-	return nil
+	return a.writer.SubmitAsync(ctx, func(wctx context.Context) error {
+		if err := db.SaveDesktopState(wctx, encodedWS, settings); err != nil {
+			return err
+		}
+		if savedWS != nil {
+			a.stateMu.Lock()
+			a.savedWorkspace = savedWS
+			a.stateMu.Unlock()
+		}
+		return nil
+	})
 }
 
-// SaveSetting serializes a settings key/value update on PersistWriter.
-func (a *App) SaveSetting(ctx context.Context, key string, value []byte) error {
+// SaveDesktopState atomically saves the workspace snapshot (using
+// Capabilities.WorkspaceSnapshot when ws is nil) together with preferences and
+// file preferences via PersistWriter -> store.SaveDesktopState. Sections with
+// initial load errors are skipped rather than overwriting unreadable data.
+func (a *App) SaveDesktopState(ctx context.Context, ws *workspace.Snapshot) error {
+	return waitPersistResult(ctx, a.SaveDesktopStateAsync(ctx, ws))
+}
+
+// SaveSettingAsync enqueues a settings key/value update in strict FIFO order on
+// PersistWriter.
+func (a *App) SaveSettingAsync(ctx context.Context, key string, value []byte) <-chan error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	db := a.Store()
 	if db == nil {
-		return ErrNotBooted
+		return errChan(ErrNotBooted)
 	}
 	data := slices.Clone(value)
-	return a.writer.Submit(ctx, func(wctx context.Context) error {
+	return a.writer.SubmitAsync(ctx, func(wctx context.Context) error {
 		return db.SaveSetting(wctx, key, data)
 	})
+}
+
+// SaveSetting serializes a settings key/value update on PersistWriter.
+func (a *App) SaveSetting(ctx context.Context, key string, value []byte) error {
+	return waitPersistResult(ctx, a.SaveSettingAsync(ctx, key, value))
 }
 
 // SaveTheme serializes an imported terminal color scheme write on PersistWriter.
@@ -419,19 +508,25 @@ func (a *App) SaveTheme(ctx context.Context, theme store.Theme) error {
 	})
 }
 
-// DeleteTheme serializes deletion of an imported terminal color scheme on
-// PersistWriter.
-func (a *App) DeleteTheme(ctx context.Context, name string) error {
+// DeleteThemeAsync enqueues deletion of an imported terminal color scheme in
+// strict FIFO order on PersistWriter.
+func (a *App) DeleteThemeAsync(ctx context.Context, name string) <-chan error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	db := a.Store()
 	if db == nil {
-		return ErrNotBooted
+		return errChan(ErrNotBooted)
 	}
-	return a.writer.Submit(ctx, func(wctx context.Context) error {
+	return a.writer.SubmitAsync(ctx, func(wctx context.Context) error {
 		return db.DeleteTheme(wctx, name)
 	})
+}
+
+// DeleteTheme serializes deletion of an imported terminal color scheme on
+// PersistWriter.
+func (a *App) DeleteTheme(ctx context.Context, name string) error {
+	return waitPersistResult(ctx, a.DeleteThemeAsync(ctx, name))
 }
 
 // ValidateDatabase validates an incoming or standby SQLite store completely in

@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
@@ -197,21 +198,7 @@ func (s updateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 }
 
 func validateUpdateMirror(raw string) (string, error) {
-	mirror := strings.TrimSpace(raw)
-	if mirror == "" {
-		return "", nil
-	}
-	u, err := url.Parse(mirror)
-	if err != nil {
-		return "", fmt.Errorf("invalid update mirror URL: %w", err)
-	}
-	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", fmt.Errorf("invalid update mirror URL %q: updates need HTTPS without credentials, query, or fragment", mirror)
-	}
-	if err := validateUpdateRemoteHost(u.Host); err != nil {
-		return "", err
-	}
-	return strings.TrimSuffix(mirror, "/"), nil
+	return svccatalog.ValidateUpdateMirror(raw)
 }
 
 func allowedUpdateAssetURL(rawURL string) error {

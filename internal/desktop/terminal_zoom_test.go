@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
@@ -86,9 +85,8 @@ func TestBatch2DesktopLifecycleEdgeCases(t *testing.T) {
 		t.Fatalf("tabs after updatePaneClosures = %v, want only tab2", a.tabs.Items)
 	}
 
-	// 2. startSSHHostFacts must not panic when transport connection is nil after prior probe.
+	// 2. startSSHHostFacts must not panic when connection group is not active in core.Conn().
 	group := a.newSSHGroup(host{name: "H", address: "10.0.0.1", port: 22})
-	group.facts = hostFactsProbe{connection: new(sshclient.Connection)}
 	a.startSSHHostFacts(group)
 
 	// 3. clearWorkspaceGestures must flush pending fileDrag callbacks so pane listing cannot deadlock.

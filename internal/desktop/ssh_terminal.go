@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/sshclient"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/terminalpane"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
@@ -30,7 +30,7 @@ type sshTerminal struct {
 
 // The emulator consumes saved history before reading any new remote output.
 type sshTerminalConn struct {
-	*sshclient.Conn
+	svcconn.ShellStream
 	reader   io.Reader
 	activity func()
 	resized  func(int, int)
@@ -45,7 +45,7 @@ func (c *sshTerminalConn) Read(p []byte) (int, error) {
 }
 
 func (c *sshTerminalConn) Resize(columns, rows int) error {
-	if err := c.Conn.Resize(columns, rows); err != nil {
+	if err := c.ShellStream.Resize(columns, rows); err != nil {
 		return err
 	}
 	c.resized(columns, rows)
@@ -67,8 +67,8 @@ func (a *app) attachSSH(session *remoteSession, run *sshRuntime) {
 	}
 	var outputPending atomic.Bool
 	transport := &sshTerminalConn{
-		Conn:   run.Stream(),
-		reader: io.MultiReader(bytes.NewReader(history), run.Stream()),
+		ShellStream: run.Stream(),
+		reader:      io.MultiReader(bytes.NewReader(history), run.Stream()),
 		activity: func() {
 			// Collapse bursts of output into one UI notification per pending frame.
 			if !outputPending.CompareAndSwap(false, true) {
@@ -157,8 +157,8 @@ func (a *app) attachSSH(session *remoteSession, run *sshRuntime) {
 	session.focusPending = a.sshSessionFocused(session)
 	session.output, session.state = nil, connected
 	a.startSSHHostFacts(session.connection)
-	run.monitor = a.attachMonitor(session.connection, run.Services())
-	run.forwarding = a.attachForwards(session, run.Services())
+	run.monitor = a.attachMonitor(session.connection, run.Services(), run.Runner())
+	a.attachForwards(session, run.Services())
 	if a.sshSessionFocused(session) {
 		session.focus.Focus()
 	}

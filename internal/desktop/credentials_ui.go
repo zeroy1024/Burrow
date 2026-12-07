@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/zeroy1024/Burrow/internal/locales"
@@ -213,7 +212,7 @@ func (a *app) managedKeyMenu(c *ui.Context, key managedKey) []uikit.MenuEntry {
 			a.credentials.draft = &credentialDraft{kind: "rename", keyID: key.ID, name: key.Name}
 		}},
 		{ID: "copy-public", Label: locales.T("messageCopyPublicKey"), Icon: uikit.IconCopy, OnChoose: func() { a.copyManagedPublicKey(key) }},
-		{ID: "export", Label: locales.T("messageExportPrivateKey2"), Icon: uikit.IconFolder, OnChoose: func() { a.exportManagedKey(key) }},
+		{ID: "export", Label: locales.T("messageExportPrivateKey2"), Icon: uikit.IconFolder, OnChoose: func() { a.exportPrivateKey(key) }},
 		{ID: "before-delete", Separator: true},
 		{ID: "delete", Label: label, Icon: uikit.IconTrash, Disabled: used > 0, Danger: true, OnChoose: func() {
 			a.credentials.draft = &credentialDraft{kind: "delete", keyID: key.ID, name: key.Name}
@@ -345,16 +344,22 @@ func (a *app) renameManagedKey(d *credentialDraft) {
 		d.errorText = locales.Key("messageEnterAKeyName")
 		return
 	}
-	index := slices.IndexFunc(a.keys, func(key managedKey) bool { return key.ID == d.keyID })
-	if index < 0 {
+	key, ok := a.catalogSvc().KeyByID(d.keyID)
+	if !ok {
 		d.errorText = locales.Key("messageTheKeyNoLongerExists")
 		return
 	}
-	old := a.keys[index].Name
-	a.keys[index].Name = name
+	cp := a.catalogSvc().Checkpoint()
+	key.Name = name
+	if _, err := a.catalogSvc().UpsertKey(key); err != nil {
+		d.errorText = locales.ErrorText(err)
+		return
+	}
+	a.syncCatalogView()
 	a.saveCatalogAsync(func(err error) {
 		if err != nil {
-			a.keys[index].Name = old
+			a.catalogSvc().Restore(cp)
+			a.syncCatalogView()
 			d.errorText = locales.ErrorText(err)
 			return
 		}
@@ -376,7 +381,7 @@ func (a *app) deleteManagedKey(d *credentialDraft) {
 		if err := ctx.Err(); err != nil {
 			return credentialResult{err: err}
 		}
-		changes, err := a.vault.Prepare(nil, []string{key.SecretID, "key/" + key.ID + "/passphrase"})
+		changes, err := a.catalogSvc().PrepareDeleteKeySecrets(key.ID)
 		return credentialResult{deletedID: key.ID, changes: changes, notice: locales.Key("messageManagedPrivateKeyDeleted"), err: err}
 	})
 }
@@ -388,5 +393,13 @@ func (a *app) clearCredentialPasswords() {
 			ids = append(ids, h.session.ID)
 		}
 	}
-	a.credentialWork(func(ctx context.Context) credentialResult { return a.clearStoredPasswords(ctx, ids) })
+	if len(ids) == 0 {
+		return
+	}
+	a.credentialWork(func(ctx context.Context) credentialResult {
+		if err := ctx.Err(); err != nil {
+			return credentialResult{err: err}
+		}
+		return credentialResult{clearedIDs: ids, notice: locales.Key("messageAllSavedSessionPasswordsCleared")}
+	})
 }

@@ -3,13 +3,13 @@ package desktop
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -18,6 +18,8 @@ import (
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/localfs"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
@@ -31,7 +33,6 @@ type fileSession struct {
 	gatewayScope   string
 	runtime        *fileRuntime
 	localRuntime   *fileRuntime
-	ftpSecret      string
 	config         sessionConfig
 	id             int
 	restoreID      string
@@ -100,10 +101,13 @@ func (a *app) newFileSession(id hostID, endpoint host, temporary bool, connectio
 		connection = a.newSSHGroup(endpoint)
 	}
 	if connection != nil && connection.planErr == nil {
-		route := connection.plan.route
-		endpoint.session.GatewayRoute = &route
+		endpoint.session.GatewayRoute = connection.endpoint.session.GatewayRoute
 	} else if endpoint.protocol == "ftp" && endpoint.session.GatewayRoute == nil {
-		endpoint, gatewayErr = a.freezeGatewayRoute(endpoint)
+		frozen, err := a.catalogSvc().FreezeGatewayRoute(endpointFromHost(endpoint))
+		if err == nil {
+			endpoint = hostFromEndpoint(frozen)
+		}
+		gatewayErr = err
 	}
 	session := &fileSession{
 		id: a.nextFileSession, restoreID: newSessionID(), host: id, endpoint: endpoint, config: endpoint.session,
@@ -121,6 +125,7 @@ func (a *app) openNewFileHost(id hostID) {
 	}
 	session := a.newFileSession(id, h, false, nil)
 	a.fileSessions = append(a.fileSessions, session)
+	a.syncActiveTransferViews()
 	a.activeFile = len(a.fileSessions) - 1
 	a.startFileSession(session, false)
 	if a.activeSection() == sectionFiles {
@@ -132,10 +137,15 @@ func (a *app) closeFileSession(index int) {
 	if index < 0 || index >= len(a.fileSessions) {
 		return
 	}
-	a.disconnectFileSession(a.fileSessions[index])
-	a.closeLocalFiles(a.fileSessions[index])
+	closed := a.fileSessions[index]
+	a.disconnectFileSession(closed)
+	a.closeLocalFiles(closed)
 	closedActive := index == a.activeFile
 	a.fileSessions = slices.Delete(a.fileSessions, index, index+1)
+	if a.core != nil && closed.restoreID != "" {
+		a.core.Transfer().DetachView(closed.restoreID)
+	}
+	a.syncActiveTransferViews()
 	switch {
 	case len(a.fileSessions) == 0:
 		a.activeFile = 0
@@ -274,131 +284,72 @@ func (a *app) fileSiteDeleteError(id hostID) error {
 		}
 	}
 	for _, group := range a.runtimeSSHGroups() {
-		for _, hop := range group.plan.route {
-			if hop.SSH != nil && hop.SSH.ID == deleted.session.ID {
-				return locales.Errf("messageThisHostIsUsedByAGatewayConnectionCloseRelatedSessionsAndTransfers")
+		if route := group.endpoint.session.GatewayRoute; route != nil {
+			for _, hop := range *route {
+				if hop.SSH != nil && hop.SSH.ID == deleted.session.ID {
+					return locales.Errf("messageThisHostIsUsedByAGatewayConnectionCloseRelatedSessionsAndTransfers")
+				}
 			}
 		}
 	}
 	return nil
 }
 
-func (a *app) deleteFileSite(id hostID, done func(error)) {
-	if !a.hasHost(id) {
-		done(locales.Err("sessionUnavailableForTransfer"))
-		return
-	}
-	a.whenCatalogIdle(func() {
-		if !a.hasHost(id) {
-			done(locales.Err("sessionUnavailableForTransfer"))
-			return
+func (a *app) cleanupDeletedSiteUI(id hostID) {
+	profileID := string(id)
+	hostKey := catalogHostKey(id)
+	for i := range a.pages {
+		page := &a.pages[i]
+		delete(page.catalogItems, hostKey)
+		if page.catalogFlash != nil && *page.catalogFlash == hostKey {
+			page.catalogFlash = nil
 		}
-		a.deleteFileSiteNow(id, done)
-	})
-}
-
-func (a *app) deleteFileSiteNow(id hostID, done func(error)) {
-	deleted, ok := a.hostByID(id)
-	if !ok {
-		done(locales.Err("sessionUnavailableForTransfer"))
-		return
-	}
-	if err := a.fileSiteDeleteError(id); err != nil {
-		done(err)
-		return
-	}
-	if len(a.siteTransfers(deleted.session.ID)) != 0 {
-		done(locales.Err("messageCancelOrRemoveThisSessionSTransfersFirst"))
-		return
-	}
-	previousWorkspace := a.savedWorkspace
-	// Exclude tabs bound to the deleted profile before committing so a crash
-	// before the post-commit tab cleanup cannot resurrect removed host tabs.
-	a.savedWorkspace = a.workspaceSnapshotExcluding(deleted.session.ID)
-	changes, err := a.vault.Prepare(nil, []string{sessionCredentialKey(deleted.session.ID)})
-	if err != nil {
-		a.savedWorkspace = previousWorkspace
-		done(err)
-		return
-	}
-	a.commitCatalogSecretsAsync(changes, func() {
-		a.removeHost(id)
-		for _, group := range a.groups {
-			group.hosts = slices.DeleteFunc(group.hosts, func(candidate hostID) bool { return candidate == id })
+		if !page.draft.editing && !page.draft.deleting {
+			continue
 		}
-	}, func(err error) {
-		if err != nil {
-			a.savedWorkspace = previousWorkspace
-			done(err)
-			return
-		}
-
-		hostKey := catalogHostKey(id)
-		for i := range a.pages {
-			page := &a.pages[i]
-			delete(page.catalogItems, hostKey)
-			if page.catalogFlash != nil && *page.catalogFlash == hostKey {
-				page.catalogFlash = nil
-			}
-			if !page.draft.editing && !page.draft.deleting {
+		if page.draft.id == id {
+			if page.draft.deleting && page.draft.saving {
 				continue
 			}
-			if page.draft.id == id {
-				if page.draft.deleting && page.draft.saving {
-					continue
-				}
-				page.draft.cancelTest()
-				page.draft, page.addHostOpen = hostDraft{}, false
-			}
+			page.draft.cancelTest()
+			page.draft, page.addHostOpen = hostDraft{}, false
 		}
-		for i := len(a.fileSessions) - 1; i >= 0; i-- {
-			session := a.fileSessions[i]
-			if !session.temporary && session.endpoint.session.ID == deleted.session.ID {
-				a.closeFileSession(i)
-			}
+	}
+	for i := len(a.fileSessions) - 1; i >= 0; i-- {
+		session := a.fileSessions[i]
+		if !session.temporary && session.endpoint.session.ID == profileID {
+			a.closeFileSession(i)
 		}
-		detachDeletedFileSession := func(session *fileSession) {
-			if session != nil && !session.temporary && session.endpoint.session.ID == deleted.session.ID {
-				session.host, session.temporary = "", true
-			}
+	}
+	a.closedTabs = slices.DeleteFunc(a.closedTabs, func(candidate closedWorkspaceTab) bool {
+		if candidate.section == sectionFiles {
+			return candidate.file != nil && !candidate.file.temporary && candidate.file.endpoint.session.ID == profileID
 		}
-		for _, task := range a.transfers.Tasks {
-			detachDeletedFileSession(task.Session)
-		}
-		if a.core != nil {
-			a.core.Conn().CloseByProfile(deleted.session.ID)
-		}
-		a.closedTabs = slices.DeleteFunc(a.closedTabs, func(candidate closedWorkspaceTab) bool {
-			if candidate.section == sectionFiles {
-				return !candidate.file.temporary && candidate.file.endpoint.session.ID == deleted.session.ID
-			}
-			return !candidate.temporary && candidate.endpoint.session.ID == deleted.session.ID
-		})
-		for i := len(a.tabs.Items) - 1; i >= 0; i-- {
-			tab := a.tabs.Items[i]
-			removedFocused := false
-			for _, session := range tab.Root.Sessions() {
-				if !session.temporary && session.endpoint.session.ID == deleted.session.ID {
-					releaseSSH(session)
-					tab.Root = tab.Root.Remove(session)
-					if tab.Focused == session && tab.Root != nil {
-						tab.Focused = tab.Root.FirstSession()
-						removedFocused = true
-					}
-				}
-			}
-			if tab.Root == nil {
-				a.closeTab(i)
-			} else {
-				if removedFocused {
-					a.setPaneZoom(tab, false)
-				}
-				a.syncPaneZoom(tab)
-			}
-		}
-		a.workspaceSave.last = nil
-		done(nil)
+		return !candidate.temporary && candidate.endpoint.session.ID == profileID
 	})
+	for i := len(a.tabs.Items) - 1; i >= 0; i-- {
+		tab := a.tabs.Items[i]
+		removedFocused := false
+		for _, session := range tab.Root.Sessions() {
+			if !session.temporary && session.endpoint.session.ID == profileID {
+				releaseSSH(session)
+				tab.Root = tab.Root.Remove(session)
+				if tab.Focused == session && tab.Root != nil {
+					tab.Focused = tab.Root.FirstSession()
+					removedFocused = true
+				}
+			}
+		}
+		if tab.Root == nil {
+			a.closeTab(i)
+		} else {
+			if removedFocused {
+				a.setPaneZoom(tab, false)
+			}
+			a.syncPaneZoom(tab)
+		}
+	}
+	a.workspaceSave.last = nil
 }
 
 func (a *app) deleteSiteDialogContents(c *ui.Context, parts uikit.ModalParts) bool {
@@ -425,7 +376,7 @@ func (a *app) deleteSiteDialogContents(c *ui.Context, parts uikit.ModalParts) bo
 				ui.Column(c).Key(task.ID).FillWidth().Gap(4).Padding(8, 0).Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						source := locales.T("sessionManualTransfer")
-						if task.MCP != nil {
+						if task.Owner == svctransfer.OwnerMCP {
 							source = "MCP"
 						}
 						uikit.Badge(c, source, uikit.BadgeProps{})
@@ -443,8 +394,8 @@ func (a *app) deleteSiteDialogContents(c *ui.Context, parts uikit.ModalParts) bo
 						uikit.Badge(c, state, uikit.BadgeProps{Tone: uikit.ToneMuted})
 					})
 					uikit.Text(c, task.SourcePath+" → "+task.TargetPath, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
-					if task.ErrorText.String() != "" {
-						uikit.Text(c, task.ErrorText.String(), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneDanger})
+					if errText := locales.FromText(task.ErrorText).String(); errText != "" {
+						uikit.Text(c, errText, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneDanger})
 					}
 				})
 			}
@@ -585,16 +536,24 @@ func (d *fileDrag) cancelRequested() bool {
 }
 
 type fileConflict struct {
-	session      *fileSession
-	sourceRemote bool
-	entries      []fileEntry
-	target       string
-	index        int
-	applyAll     bool
-	choice       int
-	ctx          context.Context
-	reply        chan transferConflictChoice
-	task         *transferTask
+	req       svctransfer.ConflictRequest
+	ctx       context.Context
+	applyAll  bool
+	choice    int
+	replyOnce sync.Once
+	reply     chan svctransfer.ConflictDecision
+}
+
+func (c *fileConflict) respond(decision svctransfer.ConflictDecision) {
+	if c == nil {
+		return
+	}
+	c.replyOnce.Do(func() {
+		select {
+		case c.reply <- decision:
+		default:
+		}
+	})
 }
 
 func newFilePane(remote bool) *filePaneState {
@@ -725,22 +684,18 @@ func (a *app) resolveFileConflicts(c *ui.Context) {
 	if conflict == nil {
 		return
 	}
-	if conflict.applyAll {
-		conflict.task.Job.Batch.Policy.Store(int32(conflict.choice))
-		a.persistTransfers()
-	}
-	select {
-	case conflict.reply <- transferConflictChoice{choice: conflict.choice, applyAll: conflict.applyAll}:
-	default:
-	}
+	conflict.respond(svctransfer.ConflictDecision{
+		Action:   svctransfer.ConflictAction(conflict.choice),
+		ApplyAll: conflict.applyAll,
+	})
 	a.transfers.conflicts = slices.DeleteFunc(a.transfers.conflicts, func(candidate *fileConflict) bool { return candidate == conflict })
 	a.files.conflict = nil
 	a.advanceTransferConflicts()
 }
 
-func (a *app) completeFileTransfer(task *transferTask) {
-	view := task.View
-	if view == nil || !slices.Contains(a.fileSessions, view) || !task.SourceRemote && !sameTransferView(view, task.Session) {
+func (a *app) completeFileTransfer(task svctransfer.TaskSnapshot) {
+	view := a.fileSessionByRestoreID(task.ViewID)
+	if view == nil || !task.SourceRemote && !sameTransferViewSpec(view, task.Session) {
 		return
 	}
 	pane := view.remote
@@ -753,7 +708,7 @@ func (a *app) completeFileTransfer(task *transferTask) {
 	a.refreshFilePane(view, pane)
 }
 
-func (a *app) revealTransferredFile(c *ui.Context, task *transferTask) {
+func (a *app) revealTransferredFile(c *ui.Context, task svctransfer.TaskSnapshot) {
 	if task.SourceRemote {
 		location, err := localFileLocation(transfer.Join(false, task.TargetPath, task.Entry.Name))
 		if err != nil {
@@ -778,20 +733,16 @@ func (a *app) revealTransferredFile(c *ui.Context, task *transferTask) {
 		})
 		return
 	}
-	view := task.View
-	if !sameTransferView(view, task.Session) || !slices.Contains(a.fileSessions, view) {
+	view := a.fileSessionByRestoreID(task.ViewID)
+	if !sameTransferViewSpec(view, task.Session) {
 		view = nil
 	}
 	index := slices.Index(a.fileSessions, view)
 	if view == nil {
-		endpoint := task.Session.endpoint
-		profile := hostID("")
-		if saved, ok := a.hostByID(hostID(endpoint.session.ID)); ok && saved.protocol == endpoint.protocol {
-			profile = hostID(saved.session.ID)
-		}
-		view = a.newFileSession(profile, endpoint, task.Session.temporary || profile == "", task.Session.connection)
-		view.ftpSecret = task.Session.ftpSecret
+		view = a.fileSessionFromSpec(task.Session)
+		view.restoreID = newSessionID()
 		a.fileSessions = append(a.fileSessions, view)
+		a.syncActiveTransferViews()
 		index = len(a.fileSessions) - 1
 	}
 	// A separate destination browser does not acquire this task's ownership.
@@ -958,34 +909,34 @@ func fileActionNameError(dialog *fileActionDialog) string {
 func (a *app) fileConflictModal(c *ui.Context) {
 	t := theme.Current()
 	conflict := a.files.conflict
-	entry := conflict.entries[conflict.index]
+	entry := conflict.req.Entry
 	open := true
 	var choice int
 	result := uikit.Modal(c.Key(conflict), &open, uikit.ModalProps{
 		Compact: true, Width: t.Size.HostDialogWidth, Title: locales.T("messageAnItemWithThisNameAlreadyExists"), Motion: a.motion(c),
 	}, func(parts uikit.ModalParts) {
-		uikit.Text(c, entry.name, uikit.TextProps{Style: uikit.TextHeadline})
+		uikit.Text(c, entry.Name, uikit.TextProps{Style: uikit.TextHeadline})
 		uikit.Text(
 			c,
-			locales.T("messageDestination")+transfer.Join(!conflict.sourceRemote, conflict.target, entry.name),
+			locales.T("messageDestination")+transfer.Join(!conflict.req.SourceRemote, conflict.req.TargetDir, entry.Name),
 			uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
 		)
 		uikit.Checkbox(c, &conflict.applyAll, locales.T("messageApplyThisChoiceToAllConflicts"), uikit.CheckProps{Motion: a.motion(c)})
 		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
 			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
 			if uikit.Button(c, locales.T("messageSkip"), uikit.ButtonProps{}).Clicked() {
-				choice = 2
+				choice = int(svctransfer.ConflictSkip)
 			}
 			if uikit.Button(c, locales.T("messageKeepBoth"), uikit.ButtonProps{}).Clicked() {
-				choice = 3
+				choice = int(svctransfer.ConflictRename)
 			}
 			if uikit.Button(c, locales.T("messageOverwrite"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).Clicked() {
-				choice = 1
+				choice = int(svctransfer.ConflictOverwrite)
 			}
 		})
 	})
 	if choice == 0 && result.Submit {
-		choice = 1
+		choice = int(svctransfer.ConflictOverwrite)
 	}
 	if choice != 0 {
 		conflict.choice = choice
@@ -1005,14 +956,7 @@ type filePreferencesState struct {
 	loadErr error
 }
 
-type filePreferences struct {
-	LocalPaneOpen         bool              `json:"localPaneOpen"`
-	LocalRatio            float32           `json:"localRatio"`
-	LocalPaths            map[string]string `json:"localPaths"`
-	TransferDockCollapsed bool              `json:"transferDockCollapsed"`
-	TransferFilter        int               `json:"transferFilter"`
-	TransferDockHeight    float32           `json:"transferDockHeight,omitempty"`
-}
+type filePreferences = svccatalog.FilePrefs
 
 func (a *app) fileSiteKey(session *fileSession) string {
 	if session.temporary {
@@ -1071,25 +1015,13 @@ func (a *app) refreshFileInitialDirectories(session *fileSession, previous fileO
 	}
 }
 
-func (a *app) loadFilePreferences() error {
-	err := a.readFilePreferences()
-	a.filePrefs.loadErr = err
-	return err
-}
-
-func (a *app) readFilePreferences() error {
-	var data []byte
-	found, err := a.store.ReadSetting(a.ctx, "files", &data)
-	if err != nil || !found {
-		return err
+func (a *app) applyLoadedFilePreferences() error {
+	loadErr := a.catalogSvc().LoadErrors().FilePrefs
+	a.filePrefs.loadErr = loadErr
+	if loadErr != nil {
+		return loadErr
 	}
-	prefs := filePreferences{LocalRatio: theme.Current().Opacity.SplitDefaultRatio}
-	if err := json.Unmarshal(data, &prefs); err != nil {
-		return err
-	}
-	if prefs.LocalRatio <= 0 || prefs.LocalRatio >= 1 || prefs.TransferFilter < 0 || prefs.TransferFilter > 2 || prefs.TransferDockHeight < 0 {
-		return locales.Errf("messageInvalidFilePaneSettings")
-	}
+	prefs := a.catalogSvc().Snapshot().FilePrefs
 	a.files.localOpen, a.files.ratio = prefs.LocalPaneOpen, prefs.LocalRatio
 	a.files.localPaths = maps.Clone(prefs.LocalPaths)
 	if a.files.localPaths == nil {
@@ -1113,6 +1045,17 @@ func (a *app) writeFilePreferences() error {
 	if a.filePrefs.loadErr != nil {
 		return locales.Errf("messageTheOriginalConfigurationCouldNotBeReadOverwritingBlocked", a.filePrefs.loadErr)
 	}
+	prefs := filePreferences{
+		LocalPaneOpen:         a.files.localOpen,
+		LocalRatio:            a.files.ratio,
+		LocalPaths:            a.files.localPaths,
+		TransferDockCollapsed: a.transfers.collapsed,
+		TransferFilter:        a.transfers.filter,
+		TransferDockHeight:    a.transfers.dockHeight,
+	}
+	if err := a.catalogSvc().UpdateFilePrefs(prefs); err != nil {
+		return err
+	}
 	a.filePrefs.save = preferenceSaveState{dirty: true}
 	if a.window != nil {
 		a.window.Invalidate()
@@ -1129,25 +1072,29 @@ func (a *app) tickFilePreferences(c *ui.Context) {
 		a.persistenceNotice(locales.Fn("messageUnableToSaveFileTransferPreferences2"), err)
 		return
 	}
-	a.persist(
-		func() error {
-			if err := a.store.SaveSetting(a.ctx, "files", data); err != nil {
-				return err
-			}
-			a.syncCoreCatalogFromStore(a.ctx)
-			return nil
-		},
+	if a.core == nil || a.core.Store() == nil {
+		return
+	}
+	a.awaitPersist(
+		a.core.SaveSettingAsync(a.appCtx(), "files", data),
+		nil,
 		func(err error) { a.persistenceNotice(locales.Fn("messageUnableToSaveFileTransferPreferences2"), err) },
 	)
 }
 
 func (a *app) filePreferencesData() ([]byte, error) {
-	if a.filePrefs.loadErr != nil {
-		return nil, locales.Errf("messageTheOriginalConfigurationCouldNotBeReadOverwritingBlocked", a.filePrefs.loadErr)
+	prefs := filePreferences{
+		LocalPaneOpen:         a.files.localOpen,
+		LocalRatio:            a.files.ratio,
+		LocalPaths:            a.files.localPaths,
+		TransferDockCollapsed: a.transfers.collapsed,
+		TransferFilter:        a.transfers.filter,
+		TransferDockHeight:    a.transfers.dockHeight,
 	}
-	prefs := filePreferences{LocalPaneOpen: a.files.localOpen, LocalRatio: a.files.ratio, LocalPaths: a.files.localPaths,
-		TransferDockCollapsed: a.transfers.collapsed, TransferFilter: a.transfers.filter, TransferDockHeight: a.transfers.dockHeight}
-	return json.Marshal(prefs)
+	if err := a.catalogSvc().UpdateFilePrefs(prefs); err != nil {
+		return nil, err
+	}
+	return a.catalogSvc().EncodeFilePrefs()
 }
 
 func (a *app) applyFileAction(c *ui.Context, dialog *fileActionDialog) bool {

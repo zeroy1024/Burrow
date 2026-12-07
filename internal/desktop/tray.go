@@ -14,7 +14,6 @@ import (
 	"github.com/zeroy1024/Burrow/assets"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/theme"
-	"github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
@@ -150,12 +149,12 @@ func (a *app) toggleMCPFromTray() {
 func (a *app) setBackgroundPreferences(closeAction string, showTray, cmdQBackground bool) {
 	previousClose, previousTray, previousCmdQ := a.prefs.WindowClose, a.prefs.ShowTray, a.prefs.CmdQBackground
 	a.prefs.WindowClose, a.prefs.CmdQBackground = closeAction, cmdQBackground
-	if a.prefs.backgroundEnabled() {
+	if a.prefs.BackgroundEnabled() {
 		showTray = true
 	}
 	a.prefs.ShowTray = showTray
 	trayChanged := showTray != previousTray
-	needsBackgroundIcon := a.prefs.backgroundEnabled() && a.tray.icon == nil
+	needsBackgroundIcon := a.prefs.BackgroundEnabled() && a.tray.icon == nil
 	if trayChanged || needsBackgroundIcon {
 		if err := a.syncTray(); err != nil {
 			a.prefs.WindowClose, a.prefs.ShowTray = previousClose, previousTray
@@ -456,7 +455,7 @@ func (a *app) trayPanelSessionList(c *ui.Context, sessions []trayPanelSession) {
 				if session.state == connecting {
 					uikit.StatusPill(c, uikit.StatusConnecting)
 				} else {
-					uikit.Latency(c, sshLatencyMS(session, c.Now()), uikit.LatencyProps{})
+					uikit.Latency(c, a.sshLatencyMS(session), uikit.LatencyProps{})
 				}
 			})
 			if row.Clicked() {
@@ -510,13 +509,16 @@ func (a *app) openSessionFromTray(tab *workspaceTab, session *remoteSession) {
 }
 
 func (a *app) trayPanelTransfers(c *ui.Context) {
-	active := slices.DeleteFunc(slices.Clone(a.transfers.Tasks), func(task *transferTask) bool {
+	if a.core == nil {
+		return
+	}
+	active := slices.DeleteFunc(slices.Clone(a.core.Transfer().Snapshot().Tasks), func(task transferTask) bool {
 		return task.State == transferDone || task.State == transferFailed
 	})
 	if len(active) == 0 {
 		return
 	}
-	s := transfer.Summarize(active)
+	s := summarizeTaskSnapshots(active)
 	fraction := float32(0)
 	if s.Total > 0 {
 		fraction = float32(float64(s.Bytes) / float64(s.Total))

@@ -17,11 +17,12 @@ import (
 	"github.com/zeroy1024/Burrow/internal/fileclient"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
+	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/profile"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 	"github.com/zeroy1024/Burrow/internal/store"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 func bootCoreForMCPTest(t *testing.T) (*app, *mcpctrl.Controller) {
@@ -39,11 +40,10 @@ func bootCoreForMCPTest(t *testing.T) (*app, *mcpctrl.Controller) {
 		}
 		core.SetPhase(coreapp.PhaseReady)
 	}
-	a.store = core.Store()
-	a.vault = core.Vault()
 	a.security.status = "ready"
 	a.security.ready = true
 	a.security.initialized = true
+	a.syncCatalogView()
 
 	ctrl, err := mcpctrl.New(core, mcpctrl.Options{
 		InteractiveApproverAttached: false,
@@ -229,7 +229,7 @@ func TestValidateMigrationMCPRejectsCorruptRecords(t *testing.T) {
 func TestMCPEnqueueChecksSourcePolicyBeforeLstat(t *testing.T) {
 	ctx := t.Context()
 	a, ctrl := bootCoreForMCPTest(t)
-	db := a.store
+	db := a.coreStore()
 
 	uploadRoot := t.TempDir()
 	secretFile := filepath.Join(uploadRoot, "secret.txt")
@@ -281,11 +281,11 @@ func TestRemoveSecretFileDeletesWithoutTrash(t *testing.T) {
 	if err := os.WriteFile(secretPath, []byte("private-key-material"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := removeSecretFile(secretPath); err != nil {
-		t.Fatalf("removeSecretFile: %v", err)
+	if err := svccatalog.RemoveSecretFile(secretPath); err != nil {
+		t.Fatalf("RemoveSecretFile: %v", err)
 	}
 	if _, err := os.Stat(secretPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("secret file still exists after removeSecretFile: %v", err)
+		t.Fatalf("secret file still exists after RemoveSecretFile: %v", err)
 	}
 }
 
@@ -311,7 +311,7 @@ func (c *mcpPolicyStubClient) ResolveCanonicalDirectory(_ context.Context, p str
 func TestMCPCaptureConnectionsCapabilitiesAndPolicy(t *testing.T) {
 	ctx := t.Context()
 	a, ctrl := bootCoreForMCPTest(t)
-	db := a.store
+	db := a.coreStore()
 	svc := ctrl.Service()
 
 	if err := db.MCPSavePolicy(ctx, store.MCPPolicy{
@@ -323,29 +323,40 @@ func TestMCPCaptureConnectionsCapabilitiesAndPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.hosts = []host{
-		{name: "ssh-lin", protocol: "ssh", address: "10.0.0.1", port: 22, user: "u",
-			session: sessionConfig{ID: "ssh-lin", Auth: "agent", SSH: &sshOptions{Platform: "linux"}}},
-		{name: "ssh-mac", protocol: "ssh", address: "10.0.0.2", port: 22, user: "u",
-			session: sessionConfig{ID: "ssh-mac", Auth: "agent", SSH: &sshOptions{Platform: "darwin"}}},
-		{name: "ssh-unk", protocol: "ssh", address: "10.0.0.3", port: 22, user: "u",
-			session: sessionConfig{ID: "ssh-unk", Auth: "agent"}},
-		{name: "sftp-only", protocol: "sftp", address: "10.0.0.4", port: 22, user: "u",
-			session: sessionConfig{ID: "sftp-only", Auth: "agent"}},
-		{name: "ftp-plain", protocol: "ftp", address: "10.0.0.5", port: 21, user: "u",
-			session: sessionConfig{ID: "ftp-plain", Auth: "password"}},
-		{name: "ftps-tls", protocol: "ftp", address: "10.0.0.6", port: 21, user: "u",
-			session: sessionConfig{ID: "ftps-tls", Auth: "password", Files: &fileOptions{FTPTLS: "explicit", FTPMode: "passive", Encoding: "UTF-8"}}},
+	sshGroup, err := a.catalogSvc().UpsertGroup(svccatalog.ScopeSSH, "", "SSH")
+	if err != nil {
+		t.Fatal(err)
 	}
-	a.groups = []*hostGroup{
-		{id: 0, name: "SSH", scope: sectionSSH, hosts: []hostID{"ssh-lin", "ssh-mac", "ssh-unk"}},
-		{id: 1, name: "Files", scope: sectionFiles, hosts: []hostID{"sftp-only", "ftp-plain", "ftps-tls"}},
+	fileGroup, err := a.catalogSvc().UpsertGroup(svccatalog.ScopeFiles, "", "Files")
+	if err != nil {
+		t.Fatal(err)
 	}
-	a.rebuildHostIndex()
+	for _, item := range []struct {
+		h     host
+		group string
+	}{
+		{host{name: "ssh-lin", protocol: "", address: "10.0.0.1", port: 22, user: "u",
+			session: sessionConfig{ID: "ssh-lin", Auth: "agent", SSH: &sshOptions{Platform: "linux"}}}, sshGroup.ID},
+		{host{name: "ssh-mac", protocol: "", address: "10.0.0.2", port: 22, user: "u",
+			session: sessionConfig{ID: "ssh-mac", Auth: "agent", SSH: &sshOptions{Platform: "darwin"}}}, sshGroup.ID},
+		{host{name: "ssh-unk", protocol: "", address: "10.0.0.3", port: 22, user: "u",
+			session: sessionConfig{ID: "ssh-unk", Auth: "agent"}}, sshGroup.ID},
+		{host{name: "sftp-only", protocol: "sftp", address: "10.0.0.4", port: 22, user: "u",
+			session: sessionConfig{ID: "sftp-only", Auth: "agent"}}, fileGroup.ID},
+		{host{name: "ftp-plain", protocol: "ftp", address: "10.0.0.5", port: 21, user: "u",
+			session: sessionConfig{ID: "ftp-plain", Auth: "password"}}, fileGroup.ID},
+		{host{name: "ftps-tls", protocol: "ftp", address: "10.0.0.6", port: 21, user: "u",
+			session: sessionConfig{ID: "ftps-tls", Auth: "password", Files: &fileOptions{FTPTLS: "explicit", FTPMode: "passive", Encoding: "UTF-8"}}}, fileGroup.ID},
+	} {
+		ep := endpointFromHost(item.h)
+		if _, err := a.catalogSvc().UpsertHost(svccatalog.HostRecord{ID: ep.ID, Endpoint: ep}, item.group); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.syncCatalogView()
 	if err := a.saveCatalog(); err != nil {
 		t.Fatalf("saveCatalog: %v", err)
 	}
-	a.syncCoreCatalogFromStore(ctx)
 
 	conns, err := ctrl.Backend().Connections(ctx)
 	if err != nil {
@@ -483,72 +494,118 @@ func TestMCPApprovalModalFlow(t *testing.T) {
 	}
 }
 
-func TestMergeTransferQueuesPreservesDesktopAndMCPRows(t *testing.T) {
+func TestUnifiedTransferQueuePreservesDesktopAndMCPRows(t *testing.T) {
+	ctx := t.Context()
+	a, _ := bootCoreForMCPTest(t)
+	a.core.Transfer().SetMCPHooks(svctransfer.MCPHooks{
+		MCPAccepting: func() bool { return true },
+	})
+	a.core.Transfer().OnBackground(ctx)
+
 	localDir := t.TempDir()
 	localA := filepath.Join(localDir, "a.txt")
 	localB := filepath.Join(localDir, "b.txt")
+	if err := a.coreStore().MCPCreateKey(ctx, store.MCPKey{
+		ID: "k1", Name: "test-key", Prefix: "brw_mcp_k1", State: "active",
+		Digest: make([]byte, 32), UploadDirs: []string{localDir},
+	}); err != nil {
+		t.Fatalf("MCPCreateKey: %v", err)
+	}
+	if err := a.coreStore().MCPBegin(ctx, store.MCPOperation{
+		ID: "op-1", KeyID: "k1", KeyName: "test-key", ConnectionID: "site-1",
+		Action: "files_upload", Status: "queued", StartedAt: time.Now().UTC(),
+	}, nil); err != nil {
+		t.Fatalf("MCPBegin: %v", err)
+	}
 	ftpEndpoint := profile.Endpoint{
-		ID:       "site-1",
+		Config:   profile.Config{ID: "site-1", Auth: "password"},
 		Name:     "FTP",
 		Protocol: "ftp",
 		Host:     "10.0.0.5",
 		Port:     21,
 		User:     "u",
-		Auth:     "password",
 	}
-	mcpSnap := &storedTransferQueue{
-		Version:     4,
-		NextID:      1,
-		NextBatchID: 1,
-		Batches:     []storedTransferBatch{{ID: 1, Policy: 1}},
-		Sessions:    []storedTransferSession{{ID: 1, Session: workspace.Session{ProfileID: "site-1", Endpoint: ftpEndpoint}}},
-		Tasks: []storedTransferTask{{
-			ID:         1,
-			Batch:      1,
-			Session:    1,
-			Entry:      fileclient.Entry{Name: "a.txt", Size: 10},
-			State:      coretransfer.Queued,
-			Policy:     1,
-			SourcePath: localA,
-			TargetPath: "/dst",
-			Name:       "a.txt",
-			MCP: &coretransfer.MCPOwner{
-				OperationID:  "op-1",
-				KeyID:        "k1",
-				ConnectionID: "site-1",
-				Identity:     "id-1",
-				LocalRoot:    localDir,
-				CreatedAt:    time.Now().UTC(),
-			},
-		}},
-	}
-	desktopSnap := &storedTransferQueue{
-		Version:     4,
-		NextID:      10001,
-		NextBatchID: 1,
-		Batches:     []storedTransferBatch{{ID: 1, Policy: 2}},
-		Sessions:    []storedTransferSession{{ID: 1, Session: workspace.Session{ProfileID: "site-1", Endpoint: ftpEndpoint}}},
-		Tasks: []storedTransferTask{{
-			ID:         10001,
-			Batch:      1,
-			Session:    1,
-			Entry:      fileclient.Entry{Name: "b.txt", Size: 20},
-			State:      coretransfer.Paused,
-			Policy:     2,
-			SourcePath: localB,
-			TargetPath: "/dst",
-			Name:       "b.txt",
-		}},
+	spec := svctransfer.SessionSpec{
+		ProfileID: "site-1",
+		Endpoint:  ftpEndpoint,
 	}
 
-	merged, preserve := mergeTransferQueues(mcpSnap, map[int]bool{1: true}, desktopSnap, map[int]bool{10001: true})
-	if err := merged.Validate(); err != nil {
-		t.Fatalf("merged snapshot failed validation: %v", err)
+	mcpSnap, err := a.core.Transfer().Enqueue(svctransfer.EnqueueRequest{
+		Context:        ctx,
+		Owner:          svctransfer.OwnerMCP,
+		Session:        spec,
+		SourceRemote:   false,
+		SourcePath:     localA,
+		TargetPath:     "/dst",
+		Entry:          fileclient.Entry{Name: "a.txt", Size: 10},
+		ConflictPolicy: "overwrite",
+		MCP: &svctransfer.MCPMeta{
+			OperationID:  "op-1",
+			KeyID:        "k1",
+			ConnectionID: "site-1",
+			Identity:     "id-1",
+			LocalRoot:    localDir,
+			Conflict:     "overwrite",
+			CreatedAt:    time.Now().UTC(),
+		},
+		WaitDurable: true,
+	})
+	if err != nil {
+		t.Fatalf("Enqueue(MCP): %v", err)
 	}
-	if len(merged.Tasks) != 2 || len(merged.Batches) != 2 || len(merged.Sessions) != 2 {
-		t.Fatalf("unexpected merged counts: tasks=%d batches=%d sessions=%d", len(merged.Tasks), len(merged.Batches), len(merged.Sessions))
+
+	desktopSnap, err := a.core.Transfer().Enqueue(svctransfer.EnqueueRequest{
+		Context: ctx,
+		Owner:   svctransfer.OwnerDesktop,
+		Session: svctransfer.SessionSpec{
+			ViewID:    "view-1",
+			RestoreID: "view-1",
+			ProfileID: "site-1",
+			Endpoint:  ftpEndpoint,
+		},
+		SourceRemote:   false,
+		SourcePath:     localB,
+		TargetPath:     "/dst",
+		Entry:          fileclient.Entry{Name: "b.txt", Size: 20},
+		ConflictPolicy: "skip",
+		WaitDurable:    true,
+	})
+	if err != nil {
+		t.Fatalf("Enqueue(Desktop): %v", err)
 	}
-	if !preserve[1] || !preserve[10001] {
-		t.Fatalf("preserve flags lost: %+v", preserve)
+	if err := a.core.Transfer().Pause(desktopSnap.ID); err != nil {
+		t.Fatalf("Pause(Desktop): %v", err)
+	}
+
+	snap := a.core.Transfer().Snapshot()
+	if len(snap.Tasks) != 2 {
+		t.Fatalf("unified queue tasks = %d, want 2", len(snap.Tasks))
+	}
+
+	stored, err := a.coreStore().ReadTransfers(ctx)
+	if err != nil {
+		t.Fatalf("ReadTransfers: %v", err)
+	}
+	decoded, err := persistence.DecodeTransfers(stored)
+	if err != nil {
+		t.Fatalf("DecodeTransfers: %v", err)
+	}
+	if err := decoded.Validate(); err != nil {
+		t.Fatalf("persisted unified queue failed validation: %v", err)
+	}
+	if len(decoded.Tasks) != 2 {
+		t.Fatalf("persisted unified tasks = %d, want 2", len(decoded.Tasks))
+	}
+	var sawMCP, sawDesktop bool
+	for _, task := range decoded.Tasks {
+		if task.ID == mcpSnap.ID && task.MCP != nil && task.MCP.OperationID == "op-1" {
+			sawMCP = true
+		}
+		if task.ID == desktopSnap.ID && task.MCP == nil {
+			sawDesktop = true
+		}
+	}
+	if !sawMCP || !sawDesktop {
+		t.Fatalf("persisted unified queue lost owner rows: sawMCP=%v sawDesktop=%v", sawMCP, sawDesktop)
 	}
 }

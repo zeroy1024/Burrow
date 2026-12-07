@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image/color"
@@ -17,10 +16,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
+	"github.com/zeroy1024/Burrow/internal/store"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-	"github.com/zeroy1024/Burrow/internal/vault"
 	"github.com/zeroy1024/Burrow/internal/wggateway"
 )
 
@@ -155,13 +155,12 @@ type gatewayRef struct {
 
 func (a *app) hostGatewayOptions(d *hostDraft) []uikit.Option[string] {
 	options := []uikit.Option[string]{{Value: "", Label: locales.T("messageUseAppDefault")}, {Value: directGateway, Label: locales.T("messageDirect")}}
-	catalog := a.gatewayCatalog()
 	for _, g := range a.gateways {
 		option := uikit.Option[string]{Value: g.ID, Label: g.Name, Detail: gatewayKindLabel(g.Kind)}
 		if d.editing {
 			if h, ok := a.hostByID(d.id); ok {
 				var loop *gatewayLoop
-				if _, err := catalog.hostRoute(h.session.ID, g.ID, nil); errors.As(err, &loop) {
+				if err := a.catalogSvc().CheckHostGatewaySelection(h.session.ID, g.ID); errors.As(err, &loop) {
 					option.Detail, option.Disabled = locales.T("messageRoutesThroughThisHost"), true
 				}
 			}
@@ -192,18 +191,8 @@ func (a *app) gatewayChain(id string) []gatewayConfig {
 	if id == "" {
 		return nil
 	}
-	chain, _ := a.gatewayCatalog().chain(id)
+	chain, _ := a.catalogSvc().GatewayChain(id, nil)
 	return chain
-}
-
-func (r gatewayCatalog) chain(id string) ([]gatewayConfig, error) {
-	ids, err := r.gatewayRoute(id, nil)
-	chain := make([]gatewayConfig, 0, len(ids))
-	for _, hop := range ids {
-		g, _ := r.gateway(hop)
-		chain = append(chain, g)
-	}
-	return chain, err
 }
 
 func (a *app) gatewayHost(g gatewayConfig) (host, hostID, bool) {
@@ -336,29 +325,31 @@ func (a *app) gatewayRuntimeReferences(id string) []gatewayRef {
 	runtime := func(label string) {
 		refs = append(refs, gatewayRef{kind: gatewayRefRuntime, label: label, detail: locales.T("messageReleasedWhenClosed")})
 	}
-	if a.gatewayPool.inUse(id) {
+	if a.core != nil && a.core.Conn().RefCount(svcconn.RefFilter{GatewayID: id}) > 0 {
 		runtime(locales.T("messageActiveGatewayConnection"))
 	}
 	for _, group := range a.runtimeSSHGroups() {
-		if slices.ContainsFunc(group.plan.route, func(h gatewayHop) bool { return h.ID == id }) {
+		if route := group.endpoint.session.GatewayRoute; route != nil && slices.ContainsFunc(*route, func(h gatewayHop) bool { return h.ID == id }) {
 			runtime(locales.T("messageTerminalTransferOrRecoverableTab"))
 			break
 		}
 	}
-	files := slices.Clone(a.fileSessions)
+	fileRoutes := make([]*[]gatewayHop, 0, len(a.fileSessions))
+	for _, session := range a.fileSessions {
+		fileRoutes = append(fileRoutes, session.endpoint.session.GatewayRoute)
+	}
 	for _, closed := range a.closedTabs {
-		if closed.section == sectionFiles {
-			files = append(files, closed.file)
+		if closed.section == sectionFiles && closed.file != nil {
+			fileRoutes = append(fileRoutes, closed.file.endpoint.session.GatewayRoute)
 		}
 	}
-	for _, task := range a.transfers.Tasks {
-		files = append(files, task.Session)
+	if a.core != nil {
+		for _, task := range a.core.Transfer().Snapshot().Tasks {
+			fileRoutes = append(fileRoutes, task.Session.Endpoint.GatewayRoute)
+		}
 	}
-	if a.core != nil && a.core.Conn().RefCount(svcconn.RefFilter{Scope: svcconn.ScopeMCP, GatewayID: id}) > 0 {
-		runtime(locales.T("messageFileSessionOrTransfer"))
-	}
-	for _, session := range files {
-		if route := session.endpoint.session.GatewayRoute; route != nil && slices.ContainsFunc(*route, func(h gatewayHop) bool { return h.ID == id }) {
+	for _, route := range fileRoutes {
+		if route != nil && slices.ContainsFunc(*route, func(h gatewayHop) bool { return h.ID == id }) {
 			runtime(locales.T("messageFileSessionOrTransfer"))
 			break
 		}
@@ -370,7 +361,7 @@ func (a *app) gatewayLive(id string) bool { return len(a.gatewayRuntimeReference
 
 func (a *app) setDefaultGateway(id string) {
 	a.commitCatalogMoveAsync(
-		func() { a.defaultGateway = id },
+		func() error { return a.catalogSvc().SetDefaultGateway(id) },
 		func(err error) { a.persistenceNotice(locales.Fn("messageUnableToSaveDefaultGateway"), err) },
 	)
 }
@@ -1229,18 +1220,32 @@ func (a *app) startGatewayTest(id string) {
 	a.cancelGatewayTest()
 	state := &a.gatewayUI
 	delete(state.results, id)
-	progress := &gatewayTestProgress{}
-	work, err := a.prepareGatewayTest(id, progress)
+	route, err := a.catalogSvc().ResolveGatewayRoute(id)
 	if err != nil {
 		a.recordGatewayTest(id, gatewayTestRecord{result: connectionTestResult{
 			Summary: locales.Key("messageUnableToTestGateway"), Detail: locales.ErrorText(err), Err: err,
 		}, failed: -1})
 		return
 	}
-	ctx, cancel := context.WithCancel(a.ctx)
+	progress := &gatewayTestProgress{route: route}
+	progress.current.Store(-1)
+	ctx, cancel := context.WithCancel(a.appCtx())
 	results := make(chan connectionTestResult, 1)
 	state.testGateway, state.testCancel, state.testResults, state.testProgress = id, cancel, results, progress
-	a.sshWorkers.Go(func() { results <- work(ctx) })
+	a.sshWorkers.Go(func() {
+		if a.core == nil {
+			results <- connectionTestResult{Summary: locales.Key("messageUnableToTestGateway"), Err: errAppUnavailable}
+			return
+		}
+		res := a.core.Conn().TestGatewayChain(ctx, route, func(p svcconn.GatewayTestProgress) {
+			progress.proven.Store(int32(p.ProvenHops))
+			progress.current.Store(int32(p.CurrentHop))
+			if w := a.windowAtomic.Load(); w != nil {
+				w.Invalidate()
+			}
+		})
+		results <- gatewayTestFromConn(res)
+	})
 }
 
 func (a *app) recordGatewayTest(id string, record gatewayTestRecord) {
@@ -1383,12 +1388,11 @@ func (a *app) gatewayDraftFields(c *ui.Context, d *gatewayDraft) {
 	uikit.FormRow(c, locales.T("commonName"), uikit.FormRowProps{Key: "name"}, func() ui.Element {
 		return uikit.Input(c, &d.value.Name, uikit.InputProps{Label: locales.T("messageGatewayName"), Placeholder: locales.T("messageForExampleBastionHk")})
 	})
-	catalog := a.gatewayCatalog()
 	loops := func(edit func(*gatewayConfig)) bool {
-		candidate := d.value
+		candidate := d.value.Clone()
 		edit(&candidate)
 		var loop *gatewayLoop
-		_, err := catalog.withGateway(candidate).gatewayRoute(candidate.ID, nil)
+		_, err := a.catalogSvc().GatewayChain(candidate.ID, &candidate)
 		return errors.As(err, &loop)
 	}
 	switch d.value.Kind {
@@ -1409,7 +1413,7 @@ func (a *app) gatewayDraftFields(c *ui.Context, d *gatewayDraft) {
 		})
 		uikit.FormRow(c, locales.T("messageUpstreamGateway"), uikit.FormRowProps{Key: "upstream", Help: locales.T("messageAnSshGatewayUsesItsSourceHostSGatewayRouteJustLikeA")}, func() ui.Element {
 			return ui.Row(c).FillWidth().Height(t.Size.Control).Gap(6).AlignItems(ui.Center).Children(func() {
-				source, ok := catalog.sshHost(d.value.SSHProfileID)
+				source, _, ok := a.gatewayHost(d.value)
 				if !ok {
 					uikit.Text(c, locales.T("messageSelectAnSshHostFirst"), uikit.TextProps{Tone: uikit.ToneTertiary})
 					return
@@ -1596,87 +1600,18 @@ func (a *app) importWireguard(d *gatewayDraft) {
 	})
 }
 
-func parseOptionalInt(text string, invalidErr error) (int, error) {
-	s := strings.TrimSpace(text)
-	if s == "" {
-		return 0, nil
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return 0, invalidErr
-	}
-	return n, nil
-}
-
-func (a *app) prepareWireguardSave(d *gatewayDraft) (gatewayConfig, []vault.PlainItem, error) {
-	g := d.value
-	g.SOCKS, g.SSHProfileID, g.UpstreamID = nil, "", ""
-	config := cloneWGConfig(*g.WG)
-	config.Endpoint, config.PublicKey = strings.TrimSpace(config.Endpoint), strings.TrimSpace(config.PublicKey)
-	config.Addresses, config.AllowedIPs, config.DNS = wggateway.SplitList(d.wg.addresses), wggateway.SplitList(d.wg.allowed), wggateway.SplitList(d.wg.dns)
-	var err error
-	if config.MTU, err = strconv.Atoi(strings.TrimSpace(d.wg.mtu)); err != nil {
-		return g, nil, locales.Err("wgInvalidMTU")
-	}
-	if config.Keepalive, err = parseOptionalInt(d.wg.keepalive, locales.Err("wgInvalidKeepalive")); err != nil {
-		return g, nil, err
-	}
-	if config.ListenPort, err = parseOptionalInt(d.wg.listenPort, locales.Err("wgInvalidListenPort")); err != nil {
-		return g, nil, err
-	}
-	var items []vault.PlainItem
-	if config.CredentialRevision == "" || d.wg.private != "" || d.wg.psk != "" || d.wg.removePSK {
-		var credential wggateway.Credential
-		if config.CredentialRevision != "" {
-			if credential, err = a.wgGatewayCredential(a.ctx, gatewayHop{ID: g.ID, WG: &config}); err != nil {
-				return g, nil, err
-			}
-		}
-		if d.wg.private != "" {
-			credential.PrivateKey = strings.TrimSpace(d.wg.private)
-		}
-		if credential.PrivateKey == "" {
-			return g, nil, locales.Err("wgMissingPrivateKey")
-		}
-		if d.wg.removePSK {
-			credential.PresharedKey = ""
-		}
-		if d.wg.psk != "" {
-			credential.PresharedKey = strings.TrimSpace(d.wg.psk)
-		}
-		if config.ClientPublicKey, err = wggateway.PublicKey(credential.PrivateKey); err != nil {
-			return g, nil, err
-		}
-		if credential.PresharedKey != "" {
-			key, err := wggateway.DecodeKey(credential.PresharedKey)
-			if err != nil {
-				return g, nil, err
-			}
-			clear(key)
-		}
-		config.CredentialRevision = newSessionID()
-		credential.Revision = config.CredentialRevision
-		data, err := json.Marshal(credential)
-		if err != nil {
-			return g, nil, err
-		}
-		items = append(items, vault.PlainItem{ID: wgCredentialKey(g.ID), Kind: "gateway_password", Revision: credential.Revision, Data: data})
-	}
-	g.WG = &config
-	return g, items, nil
-}
-
 func (a *app) gatewayRoutePreview(c *ui.Context, d *gatewayDraft) ui.Element {
 	t := theme.Current()
 	chain, err := []gatewayConfig{d.value}, error(nil)
 	if d.value.Kind != "ssh" || d.value.SSHProfileID != "" {
-		chain, err = a.gatewayCatalog().withGateway(d.value).chain(d.value.ID)
+		preview := d.value.Clone()
+		chain, err = a.catalogSvc().GatewayChain(preview.ID, &preview)
 	}
 	if err != nil {
 		return ui.Row(c).FillWidth().Gap(6).Padding(8, 10).AlignItems(ui.Center).
 			Radius(t.Radius.Control).Background(uikit.Color(t.Color.Danger.Subtle)).Children(func() {
 			uikit.Icon(c, sessionAlertIcon, uikit.IconProps{Size: uikit.SizeSm}).TextColor(uikit.Color(t.Color.Danger.Default))
-			uikit.Text(c, err.Error(), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneDanger}).Grow(1).MinWidth(0)
+			uikit.Text(c, locales.ErrorText(err).String(), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneDanger}).Grow(1).MinWidth(0)
 		})
 	}
 	chain = chain[:len(chain)-1]
@@ -1727,79 +1662,99 @@ func (a *app) saveGateway(d *gatewayDraft) {
 	if a.catalogSaving || d.wg.importing {
 		return
 	}
-	g := d.value
-	var items []vault.PlainItem
-	var deleted []string
+	g := d.value.Clone()
 	switch g.Kind {
 	case "ssh":
 		g.SOCKS, g.WG, g.UpstreamID = nil, nil, ""
-		deleted = append(deleted, gatewayCredentialKey(g.ID), wgCredentialKey(g.ID))
-	case "wireguard":
-		var err error
-		if g, items, err = a.prepareWireguardSave(d); err != nil {
+		g.Name = strings.TrimSpace(g.Name)
+		changes, err := a.catalogSvc().PrepareDeleteGatewaySecrets(g.ID)
+		if err != nil {
 			d.errorText = locales.ErrorText(err)
 			return
 		}
-		deleted = append(deleted, gatewayCredentialKey(g.ID))
+		a.commitGatewaySave(d, g, changes)
+	case "wireguard":
+		input := svccatalog.WireGuardSaveInput{
+			ID:                 g.ID,
+			Name:               g.Name,
+			Endpoint:           g.WG.Endpoint,
+			PublicKey:          g.WG.PublicKey,
+			ClientPublicKey:    g.WG.ClientPublicKey,
+			Addresses:          d.wg.addresses,
+			AllowedIPs:         d.wg.allowed,
+			DNS:                d.wg.dns,
+			MTU:                d.wg.mtu,
+			Keepalive:          d.wg.keepalive,
+			ListenPort:         d.wg.listenPort,
+			CredentialRevision: g.WG.CredentialRevision,
+			PrivateKey:         d.wg.private,
+			PresharedKey:       d.wg.psk,
+			RemovePresharedKey: d.wg.removePSK,
+		}
+		d.wg.importing = true
+		ctx := a.appCtx()
+		a.sshWorkers.Go(func() {
+			prepared, items, err := a.catalogSvc().PrepareWireGuardGateway(ctx, input)
+			defer func() {
+				for _, item := range items {
+					clear(item.Data)
+				}
+			}()
+			var changes *store.VaultChanges
+			if err == nil {
+				changes, err = a.catalogSvc().PrepareCatalogVaultChanges(items, []string{svccatalog.GatewayCredentialKey(prepared.ID)})
+			}
+			a.dispatchUI(func() {
+				if a.gatewayUI.draft != d || !a.gatewayUI.open {
+					return
+				}
+				d.wg.importing = false
+				if err != nil {
+					d.errorText = locales.ErrorText(err)
+					return
+				}
+				a.commitGatewaySave(d, prepared, changes)
+			})
+		})
 	default:
-		g.WG, g.SSHProfileID = nil, ""
-		options := *g.SOCKS
-		options.Port, _ = strconv.Atoi(d.port)
-		options.Address, options.Username = strings.TrimSpace(options.Address), strings.TrimSpace(options.Username)
+		port, _ := strconv.Atoi(d.port)
+		username := g.SOCKS.Username
 		if d.auth == 0 {
-			options.Username = ""
+			username = ""
 		}
-		if d.clearPassword || options.Username == "" {
-			options.PasswordSaved, options.PasswordRevision = false, ""
-			deleted = append(deleted, gatewayCredentialKey(g.ID))
+		prepared, items, deleted, err := svccatalog.PrepareSOCKSGateway(svccatalog.SOCKSSaveInput{
+			ID:              g.ID,
+			Name:            g.Name,
+			UpstreamID:      g.UpstreamID,
+			Address:         g.SOCKS.Address,
+			Port:            port,
+			Username:        username,
+			Password:        d.password,
+			PasswordSaved:   g.SOCKS.PasswordSaved,
+			PasswordRev:     g.SOCKS.PasswordRevision,
+			PasswordChanged: d.passwordChanged,
+			ClearPassword:   d.clearPassword,
+		})
+		for _, item := range items {
+			defer clear(item.Data)
 		}
-		if d.passwordChanged && d.password != "" && options.Username != "" {
-			if len(d.password) > 255 {
-				d.errorText = locales.Key("messageTheSocks5PasswordCannotExceedBytes")
-				return
-			}
-			options.PasswordSaved, options.PasswordRevision = true, newSessionID()
-			data, err := json.Marshal(sessionCredential{Revision: options.PasswordRevision, Secret: d.password})
-			if err != nil {
-				d.errorText = locales.ErrorText(err)
-				return
-			}
-			defer clear(data)
-			items = append(items, vault.PlainItem{ID: gatewayCredentialKey(g.ID), Kind: "gateway_password", Revision: options.PasswordRevision, Data: data})
-			deleted = nil
+		if err != nil {
+			d.errorText = locales.ErrorText(err)
+			return
 		}
-		deleted = append(deleted, wgCredentialKey(g.ID))
-		g.SOCKS = &options
-	}
-	g.Name = strings.TrimSpace(g.Name)
-	for _, item := range items {
-		defer clear(item.Data)
-	}
-	index := slices.IndexFunc(a.gateways, func(v gatewayConfig) bool { return v.ID == g.ID })
-	previous := a.gateways
-	a.gateways = slices.Clone(previous)
-	if index < 0 {
-		a.gateways = append(a.gateways, g)
-	} else {
-		a.gateways[index] = g
-	}
-	err := a.validateGateways()
-	a.gateways = previous
-	if err != nil {
-		d.errorText = locales.ErrorText(err)
-		return
-	}
-	changes, err := a.vault.Prepare(items, deleted)
-	if err != nil {
-		d.errorText = locales.ErrorText(err)
-		return
-	}
-	a.commitCatalogSecretsAsync(changes, func() {
-		if index < 0 {
-			a.gateways = append(a.gateways, g)
-		} else {
-			a.gateways[index] = g
+		changes, err := a.catalogSvc().PrepareCatalogVaultChanges(items, deleted)
+		if err != nil {
+			d.errorText = locales.ErrorText(err)
+			return
 		}
+		a.commitGatewaySave(d, prepared, changes)
+	}
+}
+
+func (a *app) commitGatewaySave(d *gatewayDraft, g gatewayConfig, changes *store.VaultChanges) {
+	a.commitCatalogSecretsAsync(changes, func() error {
+		_, err := a.catalogSvc().UpsertGateway(g)
+		return err
 	}, func(err error) {
 		if err != nil {
 			d.errorText = locales.ErrorText(err)
@@ -1821,22 +1776,24 @@ func (a *app) deleteGateway(d *gatewayDraft) {
 		d.errorText = locales.Key("messageTheGatewayIsStillReferenced")
 		return
 	}
-	changes, err := a.vault.Prepare(nil, []string{gatewayCredentialKey(d.value.ID), wgCredentialKey(d.value.ID)})
+	changes, err := a.catalogSvc().PrepareDeleteGatewaySecrets(d.value.ID)
 	if err != nil {
 		d.errorText = locales.ErrorText(err)
 		return
 	}
-	a.commitCatalogSecretsAsync(changes, func() {
-		a.gateways = slices.DeleteFunc(a.gateways, func(g gatewayConfig) bool { return g.ID == d.value.ID })
+	id := d.value.ID
+	a.commitCatalogSecretsAsync(changes, func() error {
+		_, err := a.catalogSvc().DeleteGateway(id)
+		return err
 	}, func(err error) {
 		if err != nil {
 			d.errorText = locales.ErrorText(err)
 			return
 		}
-		if a.gatewayUI.testGateway == d.value.ID {
+		if a.gatewayUI.testGateway == id {
 			a.cancelGatewayTest()
 		}
-		delete(a.gatewayUI.results, d.value.ID)
+		delete(a.gatewayUI.results, id)
 		d.modal.Close()
 	})
 }

@@ -252,25 +252,22 @@ func (a *app) exportMigration(d *migrationDraft) {
 					d.err = migrationErrorText(err)
 					return
 				}
-				a.persistTransfersDone(func(err error) {
-					if err != nil {
-						d.busy = false
-						d.err = migrationErrorText(err)
-						return
-					}
-					a.writeMigration(d, path, password)
-				})
+				a.writeMigration(d, path, password)
 			})
 		})
 	})
 }
 
 func (a *app) writeMigration(d *migrationDraft, path, password string) {
-	a.persist(func() error {
-		return migration.Export(a.ctx, a.vault, migration.ExportOptions{
+	if a.core == nil {
+		return
+	}
+	ch := a.core.PersistWriter().SubmitAsync(a.appCtx(), func(ctx context.Context) error {
+		return migration.Export(ctx, a.coreVault(), migration.ExportOptions{
 			Directory: a.dataDirectory, Destination: path, Version: appVersion(), Password: password,
 		})
-	}, func(err error) {
+	})
+	a.awaitPersist(ch, nil, func(err error) {
 		d.busy = false
 		if err != nil {
 			d.err = migrationErrorText(err)
@@ -301,7 +298,7 @@ func (a *app) validateMigration(d *migrationDraft) {
 				Directory: a.dataDirectory, Source: path, Version: appVersion(), Password: password,
 			})
 			if err == nil {
-				requiresPassword, err = migration.Preflight(a.ctx, a.store, stage, a.validateMigrationRecords)
+				requiresPassword, err = migration.Preflight(a.ctx, a.coreStore(), stage, a.validateMigrationRecords)
 				if err != nil {
 					err = errors.Join(err, os.RemoveAll(stage))
 					stage = ""
@@ -346,7 +343,6 @@ func (a *app) discardRequestedMigration() {
 	}
 	a.syncLifecycle()
 	a.refreshTray()
-	a.scheduleTransfers()
 }
 
 func migrationErrorText(err error) locales.Text {

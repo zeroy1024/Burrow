@@ -239,6 +239,8 @@ func (a *app) appShortcuts(c *ui.Context) {
 				// opening the same site from the catalog still creates a new one.
 				session := closed.file
 				a.fileSessions = append(a.fileSessions, session)
+				a.syncActiveTransferViews()
+				a.reattachFileSessionTransfers(session)
 				a.activeFile = len(a.fileSessions) - 1
 				a.reconnectFileSession(session)
 			} else {
@@ -396,7 +398,7 @@ var appModalGuards = []modalGuard{
 	{"file-dialog", func(a *app) bool { return a.files.dialog != nil }},
 	{"file-conflict", func(a *app) bool { return a.files.conflict != nil }},
 	{"credential-dialog", func(a *app) bool { return a.credentials.draft != nil }},
-	{"ssh-prompt", func(a *app) bool { return len(a.sshPrompts) > 0 }},
+	{"ssh-prompt", func(a *app) bool { return a.hasSSHPrompt() }},
 	{"close-tab", func(a *app) bool { return a.closeRequest != nil }},
 	{"close-file-tab", func(a *app) bool { return a.closeFileRequest != nil }},
 	{"close-pane", func(a *app) bool { return a.closePaneRequest != nil }},
