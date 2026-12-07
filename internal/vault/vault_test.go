@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/store"
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 func openTestStore(t *testing.T, dir string) *store.Store {
@@ -434,12 +436,33 @@ func TestOpenGCOrphanLocalKeys(t *testing.T) {
 
 		keysDir := filepath.Join(dir, "vault-keys")
 		activePath := mgr.localPath(snap.Header.LocalKeyID)
-		orphanHex := filepath.Join(keysDir, randomID()+".key")
-		orphanNamed := filepath.Join(keysDir, "stale.key")
+		orphanCorrupt := filepath.Join(keysDir, randomID()+".key")
+		orphanSameVaultID := randomID()
+		orphanSameVault := filepath.Join(keysDir, orphanSameVaultID+".key")
+		otherVaultKeyID := randomID()
+		otherVaultKey := filepath.Join(keysDir, otherVaultKeyID+".key")
+		keepNonHexKey := filepath.Join(keysDir, "custom.key")
 		keepNote := filepath.Join(keysDir, "keep.txt")
 		keepSubdir := filepath.Join(keysDir, "subdir.key")
-		for _, p := range []string{orphanHex, orphanNamed, keepNote} {
-			if err := os.WriteFile(p, []byte("orphan"), 0600); err != nil {
+		if err := os.WriteFile(orphanCorrupt, []byte("orphan"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		sameVaultData, err := json.Marshal(localKey{Version: 1, VaultID: snap.Header.ID, ID: orphanSameVaultID, Key: randomBytes(32)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(orphanSameVault, sameVaultData, 0600); err != nil {
+			t.Fatal(err)
+		}
+		otherVaultData, err := json.Marshal(localKey{Version: 1, VaultID: randomID(), ID: otherVaultKeyID, Key: randomBytes(32)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(otherVaultKey, otherVaultData, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{keepNonHexKey, keepNote} {
+			if err := os.WriteFile(p, []byte("keep"), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -471,13 +494,15 @@ func TestOpenGCOrphanLocalKeys(t *testing.T) {
 		if _, err := os.Stat(activePath); err != nil {
 			t.Fatalf("active key removed: %v", err)
 		}
-		for _, p := range []string{orphanHex, orphanNamed} {
+		for _, p := range []string{orphanCorrupt, orphanSameVault} {
 			if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("stale key %s was not removed: %v", filepath.Base(p), err)
 			}
 		}
-		if _, err := os.Stat(keepNote); err != nil {
-			t.Fatalf("non-key file removed: %v", err)
+		for _, p := range []string{otherVaultKey, keepNonHexKey, keepNote} {
+			if _, err := os.Stat(p); err != nil {
+				t.Fatalf("protected file %s was removed: %v", filepath.Base(p), err)
+			}
 		}
 		if info, err := os.Stat(keepSubdir); err != nil || !info.IsDir() {
 			t.Fatalf("subdirectory removed: info=%v err=%v", info, err)
@@ -489,6 +514,133 @@ func TestOpenGCOrphanLocalKeys(t *testing.T) {
 			if _, err := os.Stat(symlinkTarget); err != nil {
 				t.Fatalf("symlink target removed: %v", err)
 			}
+		}
+	})
+
+	t.Run("preserves case-variant active key, hardlink, and read-only snapshots", func(t *testing.T) {
+		dir := t.TempDir()
+		db := openTestStore(t, dir)
+		mgr, err := OpenWithKeyStore(ctx, db, dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mgr.Initialize(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := db.ReadVault(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activePath := mgr.localPath(snap.Header.LocalKeyID)
+		mgr.Close()
+
+		// A hard link under another 32-hex name points to the same inode as the active key
+		// and must never be removed by GC (exercises os.SameFile on all platforms).
+		hardLink := filepath.Join(dir, "vault-keys", randomID()+".key")
+		if err := os.Link(activePath, hardLink); err != nil {
+			t.Fatal(err)
+		}
+
+		// On case-insensitive filesystems (macOS APFS / Windows NTFS), renaming the active
+		// key to uppercase hex must not cause GC to delete it.
+		upperPath := filepath.Join(dir, "vault-keys", strings.ToUpper(snap.Header.LocalKeyID)+".key")
+		if err := os.Rename(activePath, upperPath); err == nil {
+			if _, err := os.Stat(activePath); err != nil {
+				// Case-sensitive filesystem: restore lowercase active name.
+				if err := os.Rename(upperPath, activePath); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+
+		// Read-only OpenSnapshot must never delete orphan keys.
+		roOrphan := filepath.Join(dir, "vault-keys", randomID()+".key")
+		if err := os.WriteFile(roOrphan, []byte("orphan"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		snapshotPath := filepath.Join(t.TempDir(), "snapshot.db")
+		if err := db.Backup(ctx, snapshotPath); err != nil {
+			t.Fatal(err)
+		}
+		roDB, err := store.OpenSnapshot(ctx, snapshotPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roMgr, err := OpenWithKeyStore(ctx, roDB, dir, nil)
+		if err != nil {
+			roDB.Close()
+			t.Fatalf("read-only OpenWithKeyStore failed: %v", err)
+		}
+		roMgr.Close()
+		roDB.Close()
+		if _, err := os.Stat(roOrphan); err != nil {
+			t.Fatalf("read-only OpenSnapshot deleted orphan key: %v", err)
+		}
+
+		// Reopening writable store removes roOrphan while preserving the active key (even if uppercase) and hardLink.
+		reopened, err := OpenWithKeyStore(ctx, db, dir, nil)
+		if err != nil {
+			t.Fatalf("writable OpenWithKeyStore failed: %v", err)
+		}
+		defer reopened.Close()
+		if _, err := os.Stat(activePath); err != nil {
+			t.Fatalf("active key removed: %v", err)
+		}
+		if _, err := os.Stat(hardLink); err != nil {
+			t.Fatalf("same-inode active key link removed: %v", err)
+		}
+		if _, err := os.Stat(roOrphan); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("writable OpenWithKeyStore failed to remove orphan key: %v", err)
+		}
+	})
+
+	t.Run("cleans orphan keys on v1 file-backed local vaults", func(t *testing.T) {
+		dir := t.TempDir()
+		db := openTestStore(t, dir)
+		mgr, err := OpenWithKeyStore(ctx, db, dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mgr.Initialize(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := db.ReadVault(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr.Close()
+
+		// Rewrite header to valid v1 file-backed local vault (Version=1, KeyStorage="").
+		kek, err := mgr.readLocalKey(snap.Header, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := unwrap(snap.Header, kek)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v1 := snap
+		v1.Header.Version = 1
+		v1.Header.KeyStorage = ""
+		aead, err := chacha20poly1305.NewX(kek)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v1.Header.WrappedKey = aead.Seal(nil, v1.Header.Nonce, key, headerAAD(v1.Header))
+		if err := db.ReplaceVault(ctx, snap, v1, nil); err != nil {
+			t.Fatal(err)
+		}
+		orphan := filepath.Join(dir, "vault-keys", randomID()+".key")
+		if err := os.WriteFile(orphan, []byte("orphan"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := OpenWithKeyStore(ctx, db, dir, nil)
+		if err != nil {
+			t.Fatalf("v1 OpenWithKeyStore failed: %v", err)
+		}
+		defer reopened.Close()
+		if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("v1 vault did not remove orphan key: %v", err)
 		}
 	})
 

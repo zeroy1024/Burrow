@@ -40,7 +40,7 @@ func (s *paintScalar) Set(now time.Time, target float32, anim ui.Animation, inst
 	}
 	if to != s.target {
 		s.retarget(to, anim)
-	} else if s.moving && !s.curve && anim.Duration == 0 {
+	} else if s.moving && !s.curve && anim.Duration <= 0 {
 		s.m, s.k, s.c, s.eps = springPhysics(anim.Spring)
 	}
 }
@@ -136,7 +136,15 @@ func springPhysics(o ui.SpringOptions) (m, k, c, eps float64) {
 		}
 		k, c = w*w*m, 2*ratio*w*m
 	}
-	if w, a := k/m, c/m; !(w > 0) || !(a > 0) || math.IsInf(w, 0) || math.IsInf(a, 0) {
+	w2, a := k/m, (c/m)/2
+	if !(w2 > 0) || !(a > 0) || w2 > 1e12 || a > 1e6 {
+		return 1, 170, 26, eps
+	}
+	decay := a
+	if d := a*a - w2; d > 0 {
+		decay = w2 / (a + math.Sqrt(d))
+	}
+	if !(decay >= 1e-2) {
 		return 1, 170, 26, eps
 	}
 	return m, k, c, eps

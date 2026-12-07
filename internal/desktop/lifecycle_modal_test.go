@@ -57,15 +57,19 @@ func TestAppLifecyclePhaseAndUpdaterSync(t *testing.T) {
 	a.security.changing = false
 	assertPhase("restored ready after protection change", phaseReady, true)
 
-	// Device migration modal idle keeps ready; active export/import enters phaseMigrating.
+	// Device migration dialog/file-picker busy keeps businessReady() true so active
+	// MCP requests and transfers are not interrupted; only staged restart enters phaseMigrating.
 	a.migrationDraft = &migrationDraft{step: migrationExport}
 	assertPhase("migration dialog idle", phaseReady, true)
 	a.migrationDraft.busy = true
-	assertPhase("migration dialog busy", phaseMigrating, false)
+	assertPhase("migration dialog busy", phaseReady, true)
 	a.migrationDraft = nil
 	a.migrationStage = "/tmp/staged"
 	assertPhase("migration staged for restart", phaseMigrating, false)
-	a.migrationStage = ""
+	a.discardRequestedMigration()
+	if got := a.lifecyclePhase(); got != phaseReady {
+		t.Fatalf("after discardRequestedMigration: lifecyclePhase() = %s, want %s", got, phaseReady)
+	}
 	assertPhase("ready after discarding migration", phaseReady, true)
 
 	// Quitting flags and context cancellation take highest precedence.
@@ -78,8 +82,28 @@ func TestAppLifecyclePhaseAndUpdaterSync(t *testing.T) {
 	a.quitReady = true
 	assertPhase("quitReady", phaseQuitting, false)
 	a.quitReady = false
-	cancel()
-	assertPhase("context canceled", phaseQuitting, false)
+	a.closeConnections()
+	if got := a.lifecyclePhase(); got != phaseQuitting {
+		t.Fatalf("after closeConnections: lifecyclePhase() = %s, want %s", got, phaseQuitting)
+	}
+	if a.updatesAllowed() {
+		t.Fatal("updatesAllowed() remained true after closeConnections")
+	}
+}
+
+func TestSetHostWithEmptyIDPreservesLazyHostIndex(t *testing.T) {
+	a := &app{
+		hosts: []host{
+			{name: "Existing", session: sessionConfig{ID: "existing-host"}},
+		},
+	}
+	a.setHost(host{name: "Unbound"})
+	if !a.hasHost("existing-host") {
+		t.Fatal("existing host disappeared from hostIndex after setHost with empty ID")
+	}
+	if got, ok := a.hostByID("existing-host"); !ok || got.name != "Existing" {
+		t.Fatalf("hostByID(existing-host) = (%+v, %v), want Existing", got, ok)
+	}
 }
 
 func TestCentralModalGuardCoversEveryModalFlag(t *testing.T) {

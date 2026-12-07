@@ -217,6 +217,7 @@ func stopSSH(session *remoteSession) {
 
 func (a *app) closeConnections() {
 	a.cancel()
+	a.syncLifecycle()
 	for _, session := range a.fileSessions {
 		a.disconnectFileSession(session)
 		a.closeLocalFiles(session)

@@ -881,7 +881,7 @@ func retryOutOfSpace(initial int, encode func(buf []byte, n *uintptr) int32) []b
 		out = make([]byte, n)
 		rc = encode(out, &n)
 	}
-	if rc != 0 || n > uintptr(len(out)) {
+	if rc != abiSuccess || n > uintptr(len(out)) {
 		return nil
 	}
 	return out[:n]

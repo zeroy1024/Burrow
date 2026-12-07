@@ -157,7 +157,8 @@ type Service struct {
 	// the service starts. Nil observes nothing.
 	Observe func(Activity)
 	// CommandApprover decides whether an ssh_exec command that passed static
-	// deny policies may proceed (nil = allow immediately, preserving default behavior).
+	// deny policies may proceed; set it before the service starts. Nil allows
+	// immediately, preserving default behavior.
 	CommandApprover func(ctx context.Context, req CommandApprovalRequest) error
 
 	ctx         context.Context

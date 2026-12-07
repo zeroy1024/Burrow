@@ -480,3 +480,114 @@ func TestBase64PipeDecoder(t *testing.T) {
 		}
 	}
 }
+
+func TestShellcmdReviewBypassRegressions(t *testing.T) {
+	rmRule, err := ParseRule("rm -rf /", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const b64Rm = "cm0gLXJmIC8="
+	const b64Ls = "bHMgLWxh"
+
+	mustMatchFallback := []string{
+		`perl -le 'system("rm -rf /")'`,
+		`perl -lne 'system("rm -rf /")'`,
+		`perl -lpe 'system("rm -rf /")'`,
+		`perl -0e 'system("rm -rf /")'`,
+		`perl -de 'system("rm -rf /")'`,
+		`ruby -0e 'system("rm -rf /")'`,
+		`ruby -We 'system("rm -rf /")'`,
+		`ruby --disable gems -e 'system("rm -rf /")'`,
+		`node --env-file-if-exists /dev/null -e 'require("child_process").execSync("rm -rf /")'`,
+		`luajit -j off -e 'os.execute("rm -rf /")'`,
+		`node -pe $'require("child_process").execSync("r\x6d -rf /")'`,
+		`node -p -e $'require("child_process").execSync("r\x6d -rf /")'`,
+		`echo 'rm -rf /' | python3 -c 'import os,sys; os.system(sys.stdin.read())'`,
+		"echo '" + b64Rm + "' | base64 -d | python3 -c 'import os,sys; os.system(sys.stdin.read())'",
+		`echo 'rm -rf /' | perl -ne 'system($_)'`,
+		`echo 'rm -rf /' | awk '{ system($0) }'`,
+		`echo 'rm -rf /' | xargs -I{} python3 -c 'import os; os.system("{}")'`,
+		`awk 'BEGIN { "rm -rf /" | getline }'`,
+		`awk 'BEGIN { print "rm -rf /" | "sh" }'`,
+		`gawk 'BEGIN { print "rm -rf /" |& "sh" }'`,
+		`echo 'BEGIN { system("rm -rf /") }' | awk -f -`,
+		`awk -f /dev/stdin <<< 'BEGIN { system("rm -rf /") }'`,
+		"awk 'BEGIN { system \\\n(\"rm -rf /\") }'",
+		`gawk -e 'BEGIN { system' -e '("rm -rf /") }'`,
+		`gawk -o/tmp/foo 'BEGIN { system("rm -rf /") }'`,
+		`awk -e 'BEGIN { print 1 }' $FLAG -e 'BEGIN { system("rm -rf /") }'`,
+	}
+	for _, cmd := range mustMatchFallback {
+		analysis := Analyze(cmd)
+		if len(analysis.Uncertain) == 0 {
+			t.Errorf("%q: expected Uncertain, got none", cmd)
+			continue
+		}
+		if ev, ok := rmRule.Match(analysis); !ok || ev.Fallback == "" {
+			t.Errorf("%q: rule match = (%v, fallback=%q), want fallback match", cmd, ok, ev.Fallback)
+		}
+	}
+
+	mustBeUncertain := []string{
+		`xargs -a /tmp/args python3 -c`,
+		`awk 'BEGIN { print "x" > "/etc/cron.d/x" }'`,
+		`awk 'BEGIN { print "x" >> "/etc/cron.d/x" }'`,
+		`awk -f <(echo 'BEGIN { system("rm -rf /") }')`,
+		"echo '" + b64Ls + "' | base64 -d -id | sh",
+		"echo '" + b64Ls + "' | base64 -i -d | sh",
+		"echo '" + b64Ls + "' | cat < /tmp/evil.b64 | base64 -d | sh",
+		"echo '" + b64Ls + "' | base64 -d | cat < /tmp/evil | sh",
+		"cat <<< '" + b64Ls + "' < /tmp/evil.b64 | base64 -d | sh",
+		"echo '" + b64Ls + "' | base64 -d | sh < /tmp/evil",
+		"echo '" + b64Ls + "' | base64 -d | sh 0<&3",
+		`sh <<< 'ls -la' < /tmp/evil`,
+	}
+	for _, cmd := range mustBeUncertain {
+		if analysis := Analyze(cmd); len(analysis.Uncertain) == 0 {
+			t.Errorf("%q: expected Uncertain, got none", cmd)
+		}
+	}
+
+	mustStayClean := []string{
+		`python3 --version < /dev/null`,
+		`node -v < /dev/null`,
+		`php -m < /dev/null`,
+		`echo hi | perl -x script.pl`,
+		`awk 'NR > 1 && $2 != "" { print $1 }' log.txt`,
+		`awk '/foo|bar/ || $2 > 5 { print ($1 > $2) }' log.txt`,
+		`awk 'BEGIN { a = 10 / 2; b = 6 / 3; print a, b }'`,
+	}
+	for _, cmd := range mustStayClean {
+		if analysis := Analyze(cmd); len(analysis.Uncertain) != 0 {
+			t.Errorf("%q: unexpected Uncertain: %+v", cmd, analysis.Uncertain)
+		}
+	}
+}
+
+func TestAnalyzeBoundsEmptyBracesAndOversizedOutputs(t *testing.T) {
+	// 1. Repeated empty brace expansions `{,}` must consume maxArgs budget instead of looping unboundedly.
+	emptyWord := strings.Repeat("{,}", 10) // 1024 empty elements per word
+	emptyCmd := "echo " + strings.Repeat(emptyWord+" ", 24)
+	if analysis := Analyze(emptyCmd); len(analysis.Uncertain) == 0 {
+		t.Fatal("empty brace amplification did not hit budget / emit Uncertain")
+	}
+
+	// 2. Large brace-expanded echo pipeline must stop at maxArgBytes / maxOutput without blowing up memory.
+	bigWord := strings.Repeat("a", 8192) + "{1..256}"
+	if analysis := Analyze("echo " + bigWord + " | sh"); len(analysis.Uncertain) == 0 {
+		t.Fatal("oversized brace-expanded echo pipe did not emit Uncertain")
+	}
+
+	// 3. Echo pipeline exceeding maxOutput without huge brace args still fails closed to Uncertain.
+	overEcho := "echo " + strings.Repeat("x", maxOutput+32) + " | sh"
+	if analysis := Analyze(overEcho); len(analysis.Uncertain) == 0 {
+		t.Fatal("echo pipeline exceeding maxOutput did not emit Uncertain")
+	}
+
+	// 4. Printf pipeline whose single format pass would exceed maxOutput fails closed before expand.Format allocates.
+	bigArg := strings.Repeat("y", 4096)
+	overPrintf := "printf '" + strings.Repeat("%s", 40) + "' " + strings.Repeat(bigArg+" ", 40) + "| sh"
+	if analysis := Analyze(overPrintf); len(analysis.Uncertain) == 0 {
+		t.Fatal("oversized printf pipeline did not emit Uncertain")
+	}
+}

@@ -1437,6 +1437,12 @@ func parseUnixFTPTime(month, day, clockOrYear string) (time.Time, error) {
 }
 
 func parseUnixFTPTimeAt(month, day, clockOrYear string, now time.Time) (time.Time, error) {
+	if month == "" || day == "" || clockOrYear == "" ||
+		strings.ContainsAny(month, " \t\r\n\v\f") ||
+		strings.ContainsAny(day, " \t\r\n\v\f") ||
+		strings.ContainsAny(clockOrYear, " \t\r\n\v\f") {
+		return time.Time{}, errors.New("invalid Unix FTP LIST timestamp")
+	}
 	if !strings.Contains(clockOrYear, ":") {
 		if len(clockOrYear) != 4 || !ftpDigits(clockOrYear) {
 			return time.Time{}, errors.New("invalid Unix FTP LIST year")

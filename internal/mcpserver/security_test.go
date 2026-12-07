@@ -81,15 +81,19 @@ func (c *mockFileClient) ResolveCanonicalDirectory(ctx context.Context, p string
 }
 
 type testMCPBackend struct {
-	connections []Connection
-	openFilesFn func(context.Context, Connection) (fileclient.Client, error)
-	execFn      func(context.Context, Connection, string, func(bool, []byte)) (sshclient.ExecResult, error)
-	writeTextFn func(context.Context, Connection, string, string, string, func(context.Context, fileclient.Client, string) error) error
-	openCalls   atomic.Int32
+	connections   []Connection
+	connectionsFn func(context.Context) ([]Connection, error)
+	openFilesFn   func(context.Context, Connection) (fileclient.Client, error)
+	execFn        func(context.Context, Connection, string, func(bool, []byte)) (sshclient.ExecResult, error)
+	writeTextFn   func(context.Context, Connection, string, string, string, func(context.Context, fileclient.Client, string) error) error
+	openCalls     atomic.Int32
 }
 
 func (b *testMCPBackend) Available(context.Context) error { return nil }
-func (b *testMCPBackend) Connections(context.Context) ([]Connection, error) {
+func (b *testMCPBackend) Connections(ctx context.Context) ([]Connection, error) {
+	if b.connectionsFn != nil {
+		return b.connectionsFn(ctx)
+	}
 	return b.connections, nil
 }
 func (b *testMCPBackend) OpenFiles(ctx context.Context, c Connection) (fileclient.Client, error) {
@@ -1085,7 +1089,8 @@ func TestConnectionCapabilityMetadataFilePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Explicit CaseSensitive=true on darwin uses exact case (allows different case, blocks exact match).
+	// Explicit CaseSensitive=true on darwin uses exact case (allows different case, blocks exact match)
+	// while still normalizing Unicode NFC/NFD aliases.
 	rawDiffCase, _ := json.Marshal(map[string]any{"connection_id": darwinCS.ID, "path": "/Users/alice/.ssh/ID_ED25519"})
 	if out, err := s.Call(ctx, key.ID, "files_read", rawDiffCase); err != nil || out["text"] != "ok" {
 		t.Fatalf("darwin CaseSensitive=true different case = (%v, %v), want allowed", out, err)
@@ -1094,14 +1099,28 @@ func TestConnectionCapabilityMetadataFilePolicy(t *testing.T) {
 	if _, err := s.Call(ctx, key.ID, "files_read", rawExactCase); errorCode(err) != "intercepted" {
 		t.Fatalf("darwin CaseSensitive=true exact case = %q (%v), want intercepted", errorCode(err), err)
 	}
+	if err := s.CheckFileForConnection(ctx, key.ID, darwinCS, "remote", "/Users/alice/cafe\u0301", "read", client); errorCode(err) != "intercepted" {
+		t.Fatalf("darwin CaseSensitive=true NFD mismatch = %q (%v), want intercepted", errorCode(err), err)
+	}
 
-	// Explicit CaseSensitive=false on linux conservatively folds case and NFC.
+	// Explicit CaseSensitive=false on linux conservatively folds case and NFC (including UAX #15 D145).
+	if err := s.SavePolicy(ctx, store.MCPPolicy{
+		Name: "protect-d145", Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+		FileRules: []store.MCPFileRule{
+			{Side: "remote", Kind: "file", Path: "/tmp/\u1e69", DeniedActions: map[string]bool{"read": true}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	rawLinDiff, _ := json.Marshal(map[string]any{"connection_id": linuxCI.ID, "path": "/Users/alice/.ssh/ID_ED25519"})
 	if _, err := s.Call(ctx, key.ID, "files_read", rawLinDiff); errorCode(err) != "intercepted" {
 		t.Fatalf("linux CaseSensitive=false case mismatch = %q (%v), want intercepted", errorCode(err), err)
 	}
 	if err := s.CheckFileForConnection(ctx, key.ID, linuxCI, "remote", "/Users/alice/cafe\u0301", "read", client); errorCode(err) != "intercepted" {
 		t.Fatalf("linux CaseSensitive=false NFD mismatch = %q (%v), want intercepted", errorCode(err), err)
+	}
+	if err := s.CheckFileForConnection(ctx, key.ID, linuxCI, "remote", "/tmp/\u1e9b\u0323", "read", client); errorCode(err) != "intercepted" {
+		t.Fatalf("linux CaseSensitive=false canonical caseless mismatch = %q (%v), want intercepted", errorCode(err), err)
 	}
 
 	// Explicit CanonicalPaths=false fails closed before probing remote Stat/ResolveCanonicalDirectory.
@@ -1113,5 +1132,123 @@ func TestConnectionCapabilityMetadataFilePolicy(t *testing.T) {
 	}
 	if statCalls.Load() != 0 || resolveCalls.Load() != 0 {
 		t.Fatalf("CanonicalPaths=false probed remote client: stat=%d resolve=%d", statCalls.Load(), resolveCalls.Load())
+	}
+}
+
+func TestCommandApproverReleasesSlotsReauthorizesAndRespectsTimeout(t *testing.T) {
+	ctx := t.Context()
+	conn := Connection{ID: "ssh-1", Name: "Box", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root", Identity: "id-1"}
+	var mu sync.Mutex
+	var execCalls atomic.Int32
+	backend := &testMCPBackend{
+		connections: []Connection{conn},
+		execFn: func(_ context.Context, _ Connection, _ string, _ func(bool, []byte)) (sshclient.ExecResult, error) {
+			execCalls.Add(1)
+			code := 0
+			return sshclient.ExecResult{Stdout: []byte("ok"), ExitCode: &code}, nil
+		},
+	}
+	backend.connectionsFn = func(context.Context) ([]Connection, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]Connection(nil), backend.connections...), nil
+	}
+	s, _, _ := newTestService(t, backend)
+	s.accepting.Store(true)
+	key, _, err := s.CreateKey(ctx, store.MCPKey{
+		Name:   "approver-hardening",
+		Grants: []store.MCPGrant{{ConnectionID: conn.ID, EndpointDigest: conn.Identity, Exec: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Waiting approvals release s.slots so 8+ concurrent waiting ssh_exec calls do not starve other tools.
+	entered := make(chan struct{}, 10)
+	release := make(chan struct{})
+	s.CommandApprover = func(approveCtx context.Context, _ CommandApprovalRequest) error {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return errors.New("denied")
+		case <-approveCtx.Done():
+			return approveCtx.Err()
+		}
+	}
+	rawExec, _ := json.Marshal(map[string]any{"connection_id": conn.ID, "command": "echo hi", "timeout_seconds": 30})
+	var wg sync.WaitGroup
+	// Launch 9 calls one at a time up to the approval barrier so all 9 are
+	// simultaneously blocked inside CommandApprover (exceeding cap(s.slots)=8).
+	for range 9 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = s.Call(ctx, key.ID, "ssh_exec", rawExec)
+		}()
+		<-entered
+	}
+	if _, err := s.Call(ctx, key.ID, "connections_list", []byte(`{}`)); err != nil {
+		t.Fatalf("connections_list starved by waiting approvals: %v", err)
+	}
+	close(release)
+	wg.Wait()
+
+	// 2. Endpoint identity change during approval wait is rejected before Exec.
+	s.CommandApprover = func(_ context.Context, _ CommandApprovalRequest) error {
+		mu.Lock()
+		backend.connections[0].Identity = "id-2"
+		mu.Unlock()
+		return nil
+	}
+	if _, err := s.Call(ctx, key.ID, "ssh_exec", rawExec); errorCode(err) != "permission_denied" {
+		t.Fatalf("identity drift during approval = %q (%v), want permission_denied", errorCode(err), err)
+	}
+	if execCalls.Load() != 0 {
+		t.Fatalf("Exec ran after endpoint identity changed during approval")
+	}
+
+	// 3. Timeout bounds approval wait and sets timed_out=true.
+	mu.Lock()
+	backend.connections[0].Identity = "id-1"
+	mu.Unlock()
+	s.CommandApprover = func(approveCtx context.Context, _ CommandApprovalRequest) error {
+		<-approveCtx.Done()
+		return approveCtx.Err()
+	}
+	rawShort, _ := json.Marshal(map[string]any{"connection_id": conn.ID, "command": "echo hi", "timeout_seconds": 1})
+	out, err := s.Call(ctx, key.ID, "ssh_exec", rawShort)
+	if !errors.Is(err, context.DeadlineExceeded) || out["timed_out"] != true {
+		t.Fatalf("approval timeout = (%v, %v), want DeadlineExceeded + timed_out=true", out, err)
+	}
+
+	// 4. agentHits does not panic when Failure.Hits exceeds Failure.Matches.
+	hits := agentHits(&Failure{
+		Code: "approval_denied",
+		Hits: []store.MCPHit{{PolicyID: "p1", Name: "P1", Version: 1, Category: "command", Rule: "rm", Action: "exec"}},
+	})
+	if len(hits) != 1 || hits[0]["policy_id"] != "p1" {
+		t.Fatalf("agentHits mismatch: %+v", hits)
+	}
+}
+
+func TestValidatePolicyRejectsNestedQuantifierExplosion(t *testing.T) {
+	p := store.MCPPolicy{
+		Name:           "nested-quantifier",
+		Category:       "ssh",
+		Enabled:        true,
+		AllConnections: true,
+		AllKeys:        true,
+		CommandRules: []store.MCPCommandRule{
+			{Mode: "regex", Pattern: `((a{100}){100}){300}`},
+		},
+	}
+	if err := ValidatePolicy(p); err == nil {
+		t.Fatal("ValidatePolicy accepted nested quantifier bomb")
+	}
+
+	// Normal bounded quantifiers remain valid.
+	p.CommandRules[0].Pattern = `^(sudo\s+)?(rm|mv)\s+-[rf]{1,4}\s+/[a-z0-9_]{1,64}$`
+	if err := ValidatePolicy(p); err != nil {
+		t.Fatalf("ValidatePolicy rejected normal bounded regex: %v", err)
 	}
 }

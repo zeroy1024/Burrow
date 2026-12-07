@@ -69,7 +69,6 @@ func migrationFilters() []mygo.FileFilter {
 func (a *app) chooseMigration() {
 	d := &migrationDraft{step: migrationChoose, busy: true}
 	a.migrationDraft = d
-	a.syncLifecycle()
 	parent := a.window
 	a.sshWorkers.Go(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -80,7 +79,6 @@ func (a *app) chooseMigration() {
 		}
 		parent.Update(func() {
 			d.busy = false
-			a.syncLifecycle()
 			if err != nil {
 				d.err = migrationErrorText(err)
 				return
@@ -213,6 +211,7 @@ func (a *app) submitMigration(d *migrationDraft) {
 	case migrationReplace:
 		a.migrationStage, d.stage = d.stage, ""
 		a.syncLifecycle()
+		a.refreshTray()
 		d.modal.Close()
 		mygo.App.Quit()
 	}
@@ -220,7 +219,6 @@ func (a *app) submitMigration(d *migrationDraft) {
 
 func (a *app) exportMigration(d *migrationDraft) {
 	d.busy = true
-	a.syncLifecycle()
 	parent := a.window
 	password := d.secret
 	d.secret, d.repeat = "", ""
@@ -232,7 +230,6 @@ func (a *app) exportMigration(d *migrationDraft) {
 		parent.Update(func() {
 			if err != nil || path == "" {
 				d.busy = false
-				a.syncLifecycle()
 				if err != nil {
 					d.err = migrationErrorText(err)
 				}
@@ -243,7 +240,6 @@ func (a *app) exportMigration(d *migrationDraft) {
 				path += suffix
 				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 					d.busy = false
-					a.syncLifecycle()
 					d.err = locales.Key("migrationChooseNewName")
 					return
 				}
@@ -251,14 +247,12 @@ func (a *app) exportMigration(d *migrationDraft) {
 			a.persistBeforeClose(func(err error) {
 				if err != nil {
 					d.busy = false
-					a.syncLifecycle()
 					d.err = migrationErrorText(err)
 					return
 				}
 				a.persistTransfersDone(func(err error) {
 					if err != nil {
 						d.busy = false
-						a.syncLifecycle()
 						d.err = migrationErrorText(err)
 						return
 					}
@@ -276,7 +270,6 @@ func (a *app) writeMigration(d *migrationDraft, path, password string) {
 		})
 	}, func(err error) {
 		d.busy = false
-		a.syncLifecycle()
 		if err != nil {
 			d.err = migrationErrorText(err)
 			return
@@ -291,7 +284,6 @@ func (a *app) writeMigration(d *migrationDraft, path, password string) {
 
 func (a *app) validateMigration(d *migrationDraft) {
 	d.busy = true
-	a.syncLifecycle()
 	password := d.secret
 	d.secret = ""
 	stage, step, path := d.stage, d.step, d.path
@@ -317,7 +309,6 @@ func (a *app) validateMigration(d *migrationDraft) {
 		a.window.Update(func() {
 			d.busy = false
 			d.stage = stage
-			a.syncLifecycle()
 			if err != nil {
 				d.err = migrationErrorText(err)
 				return
@@ -419,6 +410,8 @@ func (a *app) discardRequestedMigration() {
 	}
 	a.migrationStage = ""
 	a.syncLifecycle()
+	a.refreshTray()
+	a.scheduleTransfers()
 }
 
 func migrationErrorText(err error) locales.Text {

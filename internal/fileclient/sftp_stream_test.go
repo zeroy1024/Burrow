@@ -260,6 +260,144 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 	}
 }
 
+func TestSFTPOpenWriteCleansUpOnFstatErrorAndTruncatesWithoutAttrSize(t *testing.T) {
+	newProxyClient := func(t *testing.T, root string, failFstat, stripAttrSize bool) *sftpClient {
+		t.Helper()
+		cliConn, proxyCli := net.Pipe()
+		proxySrv, srvConn := net.Pipe()
+		server, err := sftp.NewServer(srvConn, sftp.WithServerWorkingDirectory(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			_ = server.Serve()
+			srvConn.Close()
+		}()
+		t.Cleanup(func() {
+			server.Close()
+			cliConn.Close()
+			proxyCli.Close()
+			proxySrv.Close()
+		})
+
+		readPacket := func(r io.Reader) ([]byte, error) {
+			var hdr [4]byte
+			if _, err := io.ReadFull(r, hdr[:]); err != nil {
+				return nil, err
+			}
+			buf := make([]byte, binary.BigEndian.Uint32(hdr[:]))
+			if _, err := io.ReadFull(r, buf); err != nil {
+				return nil, err
+			}
+			return buf, nil
+		}
+		writePacket := func(w io.Writer, payload []byte) error {
+			var hdr [4]byte
+			binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)))
+			if _, err := w.Write(hdr[:]); err != nil {
+				return err
+			}
+			_, err := w.Write(payload)
+			return err
+		}
+
+		go func() {
+			for {
+				pkt, err := readPacket(proxyCli)
+				if err != nil {
+					return
+				}
+				if failFstat && len(pkt) >= 5 && pkt[0] == 8 { // SSH_FXP_FSTAT
+					resp := make([]byte, 17)
+					resp[0] = 101 // SSH_FXP_STATUS
+					copy(resp[1:5], pkt[1:5])
+					binary.BigEndian.PutUint32(resp[5:9], 8) // SSH_FX_OP_UNSUPPORTED
+					_ = writePacket(proxyCli, resp)
+					continue
+				}
+				if err := writePacket(proxySrv, pkt); err != nil {
+					return
+				}
+			}
+		}()
+		go func() {
+			for {
+				pkt, err := readPacket(proxySrv)
+				if err != nil {
+					return
+				}
+				if stripAttrSize && len(pkt) >= 17 && pkt[0] == 105 { // SSH_FXP_ATTRS
+					flags := binary.BigEndian.Uint32(pkt[5:9])
+					if flags&0x01 != 0 {
+						stripped := make([]byte, 0, len(pkt)-8)
+						stripped = append(stripped, pkt[:5]...)
+						var newFlags [4]byte
+						binary.BigEndian.PutUint32(newFlags[:], flags&^uint32(0x01))
+						stripped = append(stripped, newFlags[:]...)
+						stripped = append(stripped, pkt[17:]...)
+						pkt = stripped
+					}
+				}
+				if err := writePacket(proxyCli, pkt); err != nil {
+					return
+				}
+			}
+		}()
+
+		sc, err := sftp.NewClientPipe(cliConn, cliConn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { sc.Close() })
+		return &sftpClient{
+			client:   sc,
+			stream:   cliConn,
+			cancel:   func() {},
+			home:     root,
+			done:     make(chan struct{}),
+			readGate: make(chan struct{}, 1),
+			codec:    filenameCodec{name: "UTF-8"},
+		}
+	}
+
+	t.Run("removes newly created exclusive file if FSTAT fails", func(t *testing.T) {
+		root := t.TempDir()
+		client := newProxyClient(t, root, true, false)
+		target := filepath.Join(root, "orphan.part")
+		if w, err := client.OpenCreateExclusive(t.Context(), target); err == nil {
+			_ = w.Close()
+			t.Fatal("expected error when FSTAT fails")
+		}
+		if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("orphan file remained after FSTAT error: %v", err)
+		}
+	})
+
+	t.Run("truncates existing file even when server omits ATTR_SIZE", func(t *testing.T) {
+		root := t.TempDir()
+		client := newProxyClient(t, root, false, true)
+		target := filepath.Join(root, "shrink.txt")
+		if err := os.WriteFile(target, []byte("long-old-content"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w, err := client.OpenWrite(t.Context(), target, 0, true)
+		if err != nil {
+			t.Fatalf("OpenWrite = %v", err)
+		}
+		if _, err := io.WriteString(w, "hi"); err != nil {
+			_ = w.Close()
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(target)
+		if err != nil || string(got) != "hi" {
+			t.Fatalf("content after overwrite without ATTR_SIZE = %q, err = %v", got, err)
+		}
+	})
+}
+
 func TestSFTPOwnershipResetsAfterDesyncedIOError(t *testing.T) {
 	opened := 0
 	client := &sftpClient{

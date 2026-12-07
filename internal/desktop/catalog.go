@@ -84,6 +84,9 @@ func (a *app) hasHost(id hostID) bool {
 }
 
 func (a *app) setHost(h host) hostID {
+	if a.hostIndex == nil && len(a.hosts) > 0 {
+		a.rebuildHostIndex()
+	}
 	id := hostID(h.session.ID)
 	if idx, ok := a.hostIndexByID(id); ok {
 		a.hosts[idx] = h

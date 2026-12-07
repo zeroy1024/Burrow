@@ -79,6 +79,23 @@
   "sshHealthCheckDisabled": "秒 · 0 为关闭健康检测",
   "sshHealthCheckInvalid": "SSH 健康检测间隔必须介于 0 和 3600 秒之间。",
   "agentSessionDropped": "已省略较早的 %d 行",
+  "agentSessionExpandAll": "展开全部（{count} 行）",
+  "@agentSessionExpandAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSessionCollapse": "收起",
+  "agentSessionCollapsedLines": "已折叠 {count} 行",
+  "@agentSessionCollapsedLines": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "agentSessionInput": "输入",
   "agentSessionOutput": "输出",
   "trayAgentSessions": "AI 会话",

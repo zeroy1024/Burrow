@@ -262,6 +262,10 @@ func TestSpringPhysicsBoundaryInvariants(t *testing.T) {
 		{"duration_negative", ui.SpringOptions{Duration: -250 * time.Millisecond, Bounce: 0.2}},
 		{"non_finite_mass_stiffness", ui.SpringOptions{Mass: math.NaN(), Stiffness: math.Inf(1), Damping: -5, Precision: -1}},
 		{"non_finite_velocity", ui.SpringOptions{Duration: 200 * time.Millisecond, Velocity: float32(math.NaN())}},
+		{"huge_damping_overflow", ui.SpringOptions{Mass: 1, Stiffness: 170, Damping: 1e160}},
+		{"tiny_mass_overflow", ui.SpringOptions{Mass: 1e-200, Stiffness: 170, Damping: 26}},
+		{"tiny_damping_undamped", ui.SpringOptions{Mass: 1, Stiffness: 170, Damping: 1e-20}},
+		{"extreme_overdamped_stall", ui.SpringOptions{Mass: 1, Stiffness: 170, Damping: 1e10}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

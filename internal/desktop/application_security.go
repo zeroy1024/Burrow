@@ -89,7 +89,7 @@ func (a *app) lifecyclePhase() appLifecyclePhase {
 	if a.security.changing {
 		return phaseLocked
 	}
-	if a.migrationStage != "" || (a.migrationDraft != nil && a.migrationDraft.busy) {
+	if a.migrationStage != "" {
 		return phaseMigrating
 	}
 	return phaseReady

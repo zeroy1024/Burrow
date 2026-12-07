@@ -55,6 +55,61 @@ func TestAgentActivityQueueCoalescesOutputAndPreservesOrder(t *testing.T) {
 	}
 }
 
+func TestAgentActivityQueueThrottlesOutputBurstsAndFlushesLifecycleImmediately(t *testing.T) {
+	q := agentActivityQueue{minOutputInterval: 40 * time.Millisecond}
+	dispatchCh := make(chan func(), 8)
+	dispatch := func(fn func()) { dispatchCh <- fn }
+	var applied []mcpserver.Activity
+	apply := func(ev mcpserver.Activity) { applied = append(applied, ev) }
+
+	now := time.Now()
+	// First output chunk flushes immediately (0ms initial latency).
+	q.push(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op1", Data: []byte("first\n"), At: now}, dispatch, apply)
+	select {
+	case fn := <-dispatchCh:
+		fn()
+	default:
+		t.Fatal("first output chunk did not dispatch immediately")
+	}
+	if len(applied) != 1 || string(applied[0].Data) != "first\n" {
+		t.Fatalf("first applied = %+v", applied)
+	}
+
+	// Rapid subsequent output chunks coalesce behind minOutputInterval without immediate dispatch.
+	for range 5 {
+		q.push(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op1", Data: []byte("x"), At: now}, dispatch, apply)
+	}
+	select {
+	case <-dispatchCh:
+		t.Fatal("throttled output burst dispatched immediately instead of pacing")
+	default:
+	}
+
+	// ActivityFinished bypasses output throttle and flushes both coalesced output and finish immediately.
+	q.push(mcpserver.Activity{Phase: mcpserver.ActivityFinished, OperationID: "op1", Status: "completed", At: now}, dispatch, apply)
+	select {
+	case fn := <-dispatchCh:
+		fn()
+	default:
+		t.Fatal("ActivityFinished did not cancel throttle and flush immediately")
+	}
+	if len(applied) != 3 || string(applied[1].Data) != "xxxxx" || applied[2].Phase != mcpserver.ActivityFinished {
+		t.Fatalf("applied after urgent finish = %+v", applied)
+	}
+
+	// Output burst without finish flushes automatically once minOutputInterval elapses.
+	q.push(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op2", Data: []byte("delayed"), At: now}, dispatch, apply)
+	select {
+	case fn := <-dispatchCh:
+		fn()
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("delayed output timer never fired")
+	}
+	if len(applied) != 4 || string(applied[3].Data) != "delayed" {
+		t.Fatalf("applied after delayed flush = %+v", applied)
+	}
+}
+
 func TestValidateMigrationMCPRejectsCorruptRecords(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "burrow.db"))

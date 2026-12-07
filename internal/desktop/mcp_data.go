@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -64,8 +63,9 @@ func (a *app) initMCPBackend() error {
 		}
 	}()
 	// Activities keep their order through the window thread's queue while
-	// coalescing consecutive output chunks per stream into one UI update.
-	var activities agentActivityQueue
+	// coalescing consecutive output chunks per stream and frame-pacing rapid
+	// output bursts so streaming logs cannot saturate the UI thread.
+	activities := agentActivityQueue{minOutputInterval: 33 * time.Millisecond}
 	service.Observe = func(event mcpserver.Activity) {
 		if a.window == nil {
 			return
@@ -90,9 +90,12 @@ func (a *app) initMCPBackend() error {
 const maxCoalescedAgentChunk = 256 * 1024
 
 type agentActivityQueue struct {
-	mu        sync.Mutex
-	pending   []mcpserver.Activity
-	scheduled atomic.Bool
+	mu                sync.Mutex
+	pending           []mcpserver.Activity
+	dispatched        bool
+	lastFlush         time.Time
+	timer             *time.Timer
+	minOutputInterval time.Duration
 }
 
 func (q *agentActivityQueue) push(event mcpserver.Activity, dispatch func(func()), apply func(mcpserver.Activity)) {
@@ -102,19 +105,58 @@ func (q *agentActivityQueue) push(event mcpserver.Activity, dispatch func(func()
 		if last.Phase == mcpserver.ActivityOutput && last.OperationID == event.OperationID && last.Stderr == event.Stderr && len(last.Data)+len(event.Data) <= maxCoalescedAgentChunk {
 			last.Data = append(last.Data, event.Data...)
 			last.At = event.At
-			q.mu.Unlock()
-			if q.scheduled.CompareAndSwap(false, true) {
-				dispatch(func() { q.flush(apply) })
+		} else {
+			event.Data = bytes.Clone(event.Data)
+			q.pending = append(q.pending, event)
+		}
+	} else {
+		if event.Phase == mcpserver.ActivityOutput {
+			event.Data = bytes.Clone(event.Data)
+		}
+		q.pending = append(q.pending, event)
+	}
+
+	// Lifecycle boundaries (start/finish) flush immediately; rapid output chunks
+	// coalesce across minOutputInterval once an initial flush has already run.
+	urgent := event.Phase != mcpserver.ActivityOutput
+	var flushNow bool
+	if urgent {
+		if q.timer != nil {
+			q.timer.Stop()
+			q.timer = nil
+		}
+		if !q.dispatched {
+			q.dispatched = true
+			flushNow = true
+		}
+	} else if !q.dispatched {
+		if q.minOutputInterval <= 0 || q.lastFlush.IsZero() {
+			q.dispatched = true
+			flushNow = true
+		} else if elapsed := time.Since(q.lastFlush); elapsed >= q.minOutputInterval {
+			if q.timer != nil {
+				q.timer.Stop()
+				q.timer = nil
 			}
-			return
+			q.dispatched = true
+			flushNow = true
+		} else if q.timer == nil {
+			delay := q.minOutputInterval - elapsed
+			q.timer = time.AfterFunc(delay, func() {
+				q.mu.Lock()
+				q.timer = nil
+				if len(q.pending) == 0 || q.dispatched {
+					q.mu.Unlock()
+					return
+				}
+				q.dispatched = true
+				q.mu.Unlock()
+				dispatch(func() { q.flush(apply) })
+			})
 		}
 	}
-	if event.Phase == mcpserver.ActivityOutput {
-		event.Data = bytes.Clone(event.Data)
-	}
-	q.pending = append(q.pending, event)
 	q.mu.Unlock()
-	if q.scheduled.CompareAndSwap(false, true) {
+	if flushNow {
 		dispatch(func() { q.flush(apply) })
 	}
 }
@@ -123,7 +165,12 @@ func (q *agentActivityQueue) flush(apply func(mcpserver.Activity)) {
 	q.mu.Lock()
 	batch := q.pending
 	q.pending = nil
-	q.scheduled.Store(false)
+	q.dispatched = false
+	q.lastFlush = time.Now()
+	if q.timer != nil {
+		q.timer.Stop()
+		q.timer = nil
+	}
 	q.mu.Unlock()
 	for _, event := range batch {
 		apply(event)

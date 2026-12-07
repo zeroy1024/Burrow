@@ -93,7 +93,7 @@ func (b localStageBackend) Prepare(ctx context.Context, job *Job, node *Node, _ 
 	}
 	if node.Temporary != "" {
 		if stageNeedsReadAccess(node) {
-			if err := restoreStageRead(ctx, b.target, node); err != nil {
+			if err := restoreStageRead(ctx, b.target, node); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
 		}
@@ -221,12 +221,9 @@ func (b sftpStageBackend) Prepare(ctx context.Context, job *Job, node *Node, run
 	}
 	if node.Temporary != "" {
 		if stageNeedsReadAccess(node) {
-			if err := restoreStageRead(ctx, b.target, node); err != nil {
+			if err := restoreStageRead(ctx, b.target, node); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
-		}
-		if writer != nil {
-			return sftpPrivateStageHandle{writer: writer}, nil
 		}
 		return plainStageHandle{target: b.target, exclusive: true}, nil
 	}
@@ -461,7 +458,7 @@ func (b ftpStageBackend) Prepare(ctx context.Context, job *Job, node *Node, run 
 	}
 	if node.Temporary != "" {
 		if stageNeedsReadAccess(node) {
-			if err := restoreStageRead(ctx, b.target, node); err != nil {
+			if err := restoreStageRead(ctx, b.target, node); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
 		}
@@ -816,7 +813,23 @@ func prepareTransferResume(ctx context.Context, target fileclient.Client, node *
 		return resume, nil
 	}
 	if node.Staged != nil && !sameTransferEntry(partial, *node.Staged) {
-		return resume, locales.Errf("messageTheVerifiedTemporaryFileHasChanged", node.Temporary)
+		if !stagedMatchesPreCommitChmod(node, partial) {
+			return resume, locales.Errf("messageTheVerifiedTemporaryFileHasChanged", node.Temporary)
+		}
+		// A crash occurred after PreservePermissions applied the approved
+		// destination mode (e.g. 0200/0400) and before PhaseCommitting was
+		// journaled. Restore 0600 so prefix SHA-256 verification can read back
+		// and validate the staged bytes before retrying commit.
+		if err := restoreStageRead(ctx, target, node); err != nil {
+			return resume, err
+		}
+		partial, err = target.Stat(ctx, node.Temporary)
+		if err != nil {
+			return resume, err
+		}
+		if !sameTransferEntry(partial, *node.Staged) {
+			return resume, locales.Errf("messageTheVerifiedTemporaryFileHasChanged", node.Temporary)
+		}
 	}
 	if node.Partial != nil && !sameTransferEntry(partial, *node.Partial) {
 		return resume, locales.Errf("messageTheRecordedPartialFileHasChanged", node.Temporary)

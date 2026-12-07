@@ -86,6 +86,8 @@ type app struct {
 	terminalCapture        terminalCaptureState
 	terminalPreviews       map[*remoteSession]*terminalPreview
 	agents                 map[string]*agentView
+	agentRev               uint64
+	agentCache             agentFeedCache
 	nextAgentSeq           int
 	agentPopoverOpen       bool
 	hostFacts              hostFactsState
@@ -845,4 +847,5 @@ func (a *app) resetQuitAttempt() {
 	a.quitReady, a.quitPending, a.transfers.Quitting = false, false, false
 	a.syncLifecycle()
 	a.refreshTray()
+	a.scheduleTransfers()
 }

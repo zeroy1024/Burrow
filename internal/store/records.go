@@ -187,7 +187,7 @@ func OpenSnapshot(ctx context.Context, name string) (*Store, error) {
 	if (version != 5 && version != schemaVersion) || application != applicationID {
 		return nil, errors.Join(fmt.Errorf("invalid Burrow snapshot schema %d (application %x)", version, application), db.Close())
 	}
-	return &Store{db: db, transferCheckpoints: version >= 6}, nil
+	return &Store{db: db, readOnly: true, transferCheckpoints: version >= 6}, nil
 }
 
 func (s *Store) ValidateSnapshot(ctx context.Context, snapshot *Store) error {

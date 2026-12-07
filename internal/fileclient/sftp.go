@@ -427,7 +427,13 @@ func (c *sftpClient) openWrite(ctx context.Context, name string, offset int64, t
 		}
 		opened, err := file.Stat()
 		if err != nil {
-			return nil, errors.Join(err, file.Close())
+			closeErr := file.Close()
+			if flags&os.O_EXCL != 0 {
+				if removeErr := c.client.Remove(wire); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+					closeErr = errors.Join(closeErr, removeErr)
+				}
+			}
+			return nil, errors.Join(err, closeErr)
 		}
 		if !sftpRegularFile(opened) {
 			return nil, errors.Join(fs.ErrInvalid, file.Close())
@@ -442,7 +448,7 @@ func (c *sftpClient) openWrite(ctx context.Context, name string, offset int64, t
 			if !sftpRegularFile(after) || !sameSFTPFileInfo(existing, opened) || !sameSFTPFileInfo(existing, after) {
 				return nil, errors.Join(fs.ErrInvalid, file.Close())
 			}
-			if truncate && opened.Size() != 0 {
+			if truncate {
 				if err := file.Truncate(0); err != nil {
 					return nil, errors.Join(err, file.Close())
 				}

@@ -1,8 +1,10 @@
 package desktop
 
 import (
+	"fmt"
 	"image"
 	"image/color"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,4 +251,205 @@ func TestAgentActivityTogglePopoverRevealsMCPSession(t *testing.T) {
 	if a.agentPopoverOpen {
 		t.Fatal("popover remained open after selecting a session")
 	}
+}
+
+func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *app {
+	a := &app{ctx: nil, section: sectionMCP}
+	a.terminal.prefs = termtheme.DefaultPrefs()
+	a.initMCPUI()
+	a.mcp.activeTab = mcpTabSessions
+	a.mcp.selectedAgentID = agentAllSessionsID
+
+	var payload strings.Builder
+	payload.Grow(linesPerOp * 28)
+	for i := range linesPerOp {
+		fmt.Fprintf(&payload, "cloud-node-%04d.example.com\n", i)
+	}
+	outputBytes := []byte(payload.String())
+	exitZero := 0
+	t0 := time.Unix(1700000000, 0)
+
+	opSeq := 0
+	for s := range sessions {
+		conn := mcpserver.Connection{
+			ID:       fmt.Sprintf("conn-%02d", s),
+			Name:     fmt.Sprintf("Host %02d", s),
+			Protocol: "ssh",
+			Host:     fmt.Sprintf("10.0.0.%d", s+1),
+			User:     "root",
+			Port:     22,
+		}
+		for range opsPerSession {
+			opSeq++
+			opID := fmt.Sprintf("op-%04d", opSeq)
+			at := t0.Add(time.Duration(opSeq) * time.Second)
+			a.agentActivity(mcpserver.Activity{
+				OperationID: opID,
+				Phase:       mcpserver.ActivityStarted,
+				KeyID:       "k-codex",
+				KeyName:     "codex",
+				Tool:        "ssh_exec",
+				Command:     fmt.Sprintf("cat /etc/domains-%04d.txt", opSeq),
+				Connection:  conn,
+				At:          at,
+			})
+			a.agentActivity(mcpserver.Activity{
+				OperationID: opID,
+				Phase:       mcpserver.ActivityOutput,
+				KeyID:       "k-codex",
+				KeyName:     "codex",
+				Connection:  conn,
+				Data:        outputBytes,
+				At:          at.Add(10 * time.Millisecond),
+			})
+			a.agentActivity(mcpserver.Activity{
+				OperationID: opID,
+				Phase:       mcpserver.ActivityFinished,
+				KeyID:       "k-codex",
+				KeyName:     "codex",
+				Connection:  conn,
+				Status:      "completed",
+				ExitCode:    &exitZero,
+				At:          at.Add(20 * time.Millisecond),
+			})
+		}
+	}
+	return a
+}
+
+func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testing.T) {
+	// 21 sessions × 10 ops = 210 total ops (trimmed to 200 in All Live Activity),
+	// each with 2000 output lines = 400,000 lines in the feed.
+	a := seedHeavyAgentSessions(21, 10, 2000)
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Children(func() { a.mcpAgentSessionsTab(c) })
+	}, 1100, 680)
+	// Let bounds stabilize across a second frame.
+	tt.Frame()
+
+	if len(a.agentCache.allItems) != agentBlockLimit {
+		t.Fatalf("allItems = %d, want %d", len(a.agentCache.allItems), agentBlockLimit)
+	}
+	vs := &a.mcp.agentAllVirtual
+	if vs.lastRenderedCards <= 0 || vs.lastRenderedCards > 12 {
+		t.Fatalf("collapsed virtual feed rendered %d cards, want 1..12 out of 200", vs.lastRenderedCards)
+	}
+	if vs.lastRenderedLines <= 0 || vs.lastRenderedLines > 260 {
+		t.Fatalf("collapsed virtual feed rendered %d lines, want 1..260 out of 400,000", vs.lastRenderedLines)
+	}
+
+	// Steady frames reuse the cached sorted allItems slice without rebuilding.
+	firstItemPtr := &a.agentCache.allItems[0]
+	tt.Frame()
+	if &a.agentCache.allItems[0] != firstItemPtr {
+		t.Fatal("allItems cache rebuilt on steady frame without agentRev change")
+	}
+
+	// Copy still produces all 2000 lines even while the block is collapsed.
+	lastBlock := a.agentCache.allItems[len(a.agentCache.allItems)-1].block
+	if lastBlock.expanded {
+		t.Fatal("2000-line block should start collapsed")
+	}
+	plain := agentBlockPlainText(lastBlock.lines, lastBlock.cachedTail())
+	if got := strings.Count(plain, "\n") + 1; got != 2000 {
+		t.Fatalf("plain text line count = %d, want 2000", got)
+	}
+
+	// Expanding a 2000-line block must virtualize lines instead of rendering all 2000 lines.
+	lastBlock.expanded = true
+	tt.Frame()
+	tt.Frame()
+	if vs.lastRenderedLines <= 0 || vs.lastRenderedLines > 160 {
+		t.Fatalf("expanded 2000-line block rendered %d lines, want 1..160 via line virtualization", vs.lastRenderedLines)
+	}
+	if _, ok := tt.Find(locales.T("agentSessionCollapse")); !ok {
+		t.Fatal("collapse button not rendered on expanded long output")
+	}
+
+	// Scroll anchoring: when scrolled away from bottom and older ops get evicted,
+	// scroll offset compensates so the visible anchor card does not jump.
+	lastBlock.expanded = false
+	a.mcp.agentAllScroll.offset.Y = 4000
+	tt.Frame()
+	tt.Frame()
+	anchorBefore := vs.anchorID
+	scrollBefore := a.mcp.agentAllScroll.offset.Y
+	if anchorBefore == "" {
+		t.Fatal("expected non-empty virtual scroll anchor")
+	}
+	conn0 := mcpserver.Connection{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
+	for i := range 5 {
+		opID := fmt.Sprintf("op-new-%d", i)
+		at := time.Unix(1700010000+int64(i), 0)
+		a.agentActivity(mcpserver.Activity{OperationID: opID, Phase: mcpserver.ActivityStarted, KeyID: "k-codex", KeyName: "codex", Tool: "ssh_exec", Command: "date", Connection: conn0, At: at})
+		a.agentActivity(mcpserver.Activity{OperationID: opID, Phase: mcpserver.ActivityFinished, KeyID: "k-codex", KeyName: "codex", Connection: conn0, Status: "completed", At: at})
+	}
+	tt.Frame()
+	if vs.anchorID != anchorBefore {
+		t.Fatalf("scroll anchor jumped after evicting 5 older blocks: got %q, want %q", vs.anchorID, anchorBefore)
+	}
+	if a.mcp.agentAllScroll.offset.Y >= scrollBefore {
+		t.Fatalf("scroll.Y did not shift up to compensate for 5 evicted blocks: before=%v after=%v", scrollBefore, a.mcp.agentAllScroll.offset.Y)
+	}
+}
+
+func BenchmarkMCPAgentAllSessions200x2000(b *testing.B) {
+	a := seedHeavyAgentSessions(21, 10, 2000)
+	// Keep one operation running to include live Spinner animation overhead.
+	conn := mcpserver.Connection{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
+	a.agentActivity(mcpserver.Activity{
+		OperationID: "op-live",
+		Phase:       mcpserver.ActivityStarted,
+		KeyID:       "k-codex",
+		KeyName:     "codex",
+		Tool:        "ssh_exec",
+		Command:     "tail -f /var/log/app.log",
+		Connection:  conn,
+		At:          time.Unix(1700020000, 0),
+	})
+	a.agentActivity(mcpserver.Activity{
+		OperationID: "op-live",
+		Phase:       mcpserver.ActivityOutput,
+		KeyID:       "k-codex",
+		KeyName:     "codex",
+		Connection:  conn,
+		Data:        []byte(strings.Repeat("streaming-line-output.example.com\n", 500)),
+		At:          time.Unix(1700020001, 0),
+	})
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Children(func() { a.mcpAgentSessionsTab(c) })
+	}, 1100, 680)
+	tt.Frame()
+
+	b.Run("collapsed_live", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			tt.Frame()
+		}
+		b.ReportMetric(float64(a.mcp.agentAllVirtual.lastRenderedCards), "cards/frame")
+		b.ReportMetric(float64(a.mcp.agentAllVirtual.lastRenderedLines), "lines/frame")
+	})
+
+	// Expand a 2000-line block and scroll through it continuously to benchmark line virtualization.
+	targetBlock := a.agentCache.allItems[len(a.agentCache.allItems)-2].block
+	targetBlock.expanded = true
+	tt.Frame()
+	tt.Frame()
+	baseY := max(float32(0), a.mcp.agentAllScroll.offset.MaxY-20000)
+
+	b.Run("expanded_2000_scroll", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			a.mcp.agentAllScroll.offset.Y = baseY + float32((i%40)*120)
+			tt.Frame()
+		}
+		b.ReportMetric(float64(a.mcp.agentAllVirtual.lastRenderedCards), "cards/frame")
+		b.ReportMetric(float64(a.mcp.agentAllVirtual.lastRenderedLines), "lines/frame")
+	})
 }

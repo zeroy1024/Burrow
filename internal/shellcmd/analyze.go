@@ -20,11 +20,12 @@ import (
 // Budgets bound the work for one command line. Hitting one makes the affected
 // text uncertain instead of silently skipping it.
 const (
-	maxDepth   = 8
-	maxCalls   = 4096
-	maxScripts = 256
-	maxArgs    = 16384
-	maxOutput  = 64 * 1024
+	maxDepth    = 8
+	maxCalls    = 4096
+	maxScripts  = 256
+	maxArgs     = 16384
+	maxArgBytes = 1 << 20
+	maxOutput   = 64 * 1024
 )
 
 // Arg is one argument after quote removal and brace expansion.
@@ -70,11 +71,12 @@ func Analyze(command string) Analysis {
 }
 
 type analyzer struct {
-	out     Analysis
-	parsed  map[string]bool
-	scripts int
-	args    int
-	cfg     *expand.Config
+	out      Analysis
+	parsed   map[string]bool
+	scripts  int
+	args     int
+	argBytes int
+	cfg      *expand.Config
 }
 
 // input is text a command reads on stdin. Shells run it as a script; when it
@@ -142,6 +144,9 @@ func (a *analyzer) script(src string, via []string, depth int) {
 	}
 	for _, outer := range compounds {
 		outerStdin := append(a.redirectInput(src, outer), feeds[outer]...)
+		if hasInputRedirect(outer) {
+			outerStdin = append(outerStdin, input{text: span(src, outer)})
+		}
 		if !piped[outer] && !hasInputRedirect(outer) && len(outerStdin) == 0 {
 			continue
 		}
@@ -166,6 +171,9 @@ func (a *analyzer) script(src string, via []string, depth int) {
 			continue
 		}
 		stdin := append(a.redirectInput(src, stmt), feeds[stmt]...)
+		if hasInputRedirect(stmt) {
+			stdin = append(stdin, input{text: span(src, stmt)})
+		}
 		hasStdin := piped[stmt] || hasInputRedirect(stmt) || len(stdin) > 0
 		args, ok := a.words(src, call.Args)
 		if !ok {
@@ -260,6 +268,9 @@ func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
 					return []input{{text: span(src, stmt)}}
 				}
 				if len(args) == 1 && !args[0].Dynamic && programNames(args[0])[0] == "cat" {
+					if hasInputRedirect(bin.Y) {
+						return []input{{text: span(src, stmt)}}
+					}
 					return append(a.redirectInput(src, bin.Y), a.output(src, bin.X)...)
 				}
 				switch base64DecodeMode(args) {
@@ -299,8 +310,16 @@ func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
 			rest = rest[1:]
 		}
 		values := make([]string, len(rest))
+		total := 0
 		for i, arg := range rest {
 			if arg.Dynamic {
+				return []input{{text: span(src, call)}}
+			}
+			if i > 0 {
+				total++
+			}
+			total += len(arg.Value)
+			if total > maxOutput {
 				return []input{{text: span(src, call)}}
 			}
 			values[i] = arg.Value
@@ -308,6 +327,9 @@ func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
 		text := strings.Join(values, " ")
 		if interpretEscapes {
 			text = decodeEchoEscapes(text)
+		}
+		if len(text) > maxOutput {
+			return []input{{text: span(src, call)}}
 		}
 		return []input{{text: text, parse: true}}
 	case "printf":
@@ -339,6 +361,9 @@ func (a *analyzer) output(src string, stmt *syntax.Stmt) []input {
 		return []input{{text: text, parse: true}}
 	case "cat":
 		if len(rest) == 0 {
+			if hasInputRedirect(stmt) {
+				return []input{{text: span(src, stmt)}}
+			}
 			return a.redirectInput(src, stmt)
 		}
 		return nil
@@ -405,6 +430,14 @@ func base64DecodeMode(args []Arg) base64Mode {
 					case 'd', 'D':
 						decode = true
 					case 'i':
+						// macOS/BSD base64 treats -i as --input <file>, while GNU uses it
+						// for --ignore-garbage. Fail closed whenever an argument follows -i
+						// (attached like -id or next word like -i -d); trailing -di on BSD
+						// fails immediately with exit 64 and on GNU decodes stdin.
+						if j+1 < len(v) || i+1 < len(args) {
+							dynamicOrFile = true
+							j = len(v)
+						}
 					case 'w', 'b':
 						if j+1 == len(v) {
 							i++
@@ -534,12 +567,25 @@ func decodeBase64Payload(text string) (string, bool) {
 }
 
 func (a *analyzer) formatPrintf(format string, args []string) (string, bool) {
-	if len(format) > maxOutput || hasWidthPrintfSpecifier(format) {
+	if len(format) > maxOutput {
+		return "", false
+	}
+	specs, ok := countSimplePrintfSpecs(format)
+	if !ok {
 		return "", false
 	}
 	var out strings.Builder
 	remaining := args
 	for pass := 0; pass < 256; pass++ {
+		est := len(format)
+		if specs > 0 {
+			for i := 0; i < specs && i < len(remaining); i++ {
+				est += max(len(remaining[i]), 24)
+				if out.Len()+est > maxOutput*2 {
+					return "", false
+				}
+			}
+		}
 		chunk, consumed, err := expand.Format(a.cfg, format, remaining)
 		if err != nil || out.Len()+len(chunk) > maxOutput {
 			return "", false
@@ -553,9 +599,11 @@ func (a *analyzer) formatPrintf(format string, args []string) (string, bool) {
 	return "", false
 }
 
-// hasWidthPrintfSpecifier rejects field widths/flags after '%' so a format like
-// "%999999999s" cannot trigger huge allocations inside expand.Format.
-func hasWidthPrintfSpecifier(format string) bool {
+// countSimplePrintfSpecs rejects field widths/flags after '%' so a format like
+// "%999999999s" cannot trigger huge allocations inside expand.Format, and
+// returns the number of argument-consuming format specifiers.
+func countSimplePrintfSpecs(format string) (int, bool) {
+	specs := 0
 	for i := 0; i < len(format); i++ {
 		if format[i] == '\\' {
 			i++
@@ -565,16 +613,19 @@ func hasWidthPrintfSpecifier(format string) bool {
 			continue
 		}
 		if i+1 >= len(format) {
-			return true
+			return 0, false
 		}
 		switch format[i+1] {
-		case '%', 's', 'b', 'c', 'd', 'i', 'u', 'o', 'x':
+		case '%':
+			i++
+		case 's', 'b', 'c', 'd', 'i', 'u', 'o', 'x':
+			specs++
 			i++
 		default:
-			return true
+			return 0, false
 		}
 	}
-	return false
+	return specs, true
 }
 
 func decodeEchoEscapes(s string) string {
@@ -706,6 +757,14 @@ func (a *analyzer) redirectInput(src string, stmt *syntax.Stmt) []input {
 	return out
 }
 
+func (a *analyzer) chargeArgBytes(n int) bool {
+	if n < 0 {
+		return false
+	}
+	a.argBytes += n
+	return a.argBytes <= maxArgBytes
+}
+
 func (a *analyzer) words(src string, list []*syntax.Word) ([]Arg, bool) {
 	var args []Arg
 	for _, w := range list {
@@ -716,6 +775,9 @@ func (a *analyzer) words(src string, list []*syntax.Word) ([]Arg, bool) {
 			}
 			a.args++
 			tail, glob := a.literalTail(w)
+			if !a.chargeArgBytes(len(raw) + len(tail) + len(glob)) {
+				return nil, false
+			}
 			args = append(args, Arg{Dynamic: true, raw: raw, tail: tail, glob: glob})
 			continue
 		}
@@ -725,29 +787,35 @@ func (a *analyzer) words(src string, list []*syntax.Word) ([]Arg, bool) {
 		syntax.SplitBraces(&word)
 		start := len(args)
 		for field, err := range expand.BracesSeq(a.cfg, &word) {
-			if err != nil {
-				if a.args >= maxArgs {
-					return nil, false
-				}
-				a.args++
-				args = append(args[:start], Arg{Dynamic: true, raw: raw})
-				break
-			}
-			// Bash elides unquoted empty brace elements such as `{,}`.
-			if unquotedEmpty(field) {
-				continue
-			}
 			if a.args >= maxArgs {
 				return nil, false
 			}
 			a.args++
+			if err != nil {
+				if !a.chargeArgBytes(len(raw)) {
+					return nil, false
+				}
+				args = append(args[:start], Arg{Dynamic: true, raw: raw})
+				break
+			}
+			// Bash elides unquoted empty brace elements such as `{,}`, but each
+			// generated element still consumes expansion budget above.
+			if unquotedEmpty(field) {
+				continue
+			}
 			arg, ok, err := a.staticArg(field, raw)
 			if err != nil {
+				if !a.chargeArgBytes(len(raw)) {
+					return nil, false
+				}
 				args = append(args[:start], Arg{Dynamic: true, raw: raw})
 				break
 			}
 			if !ok {
 				continue
+			}
+			if !a.chargeArgBytes(len(arg.Value) + len(arg.glob)) {
+				return nil, false
 			}
 			args = append(args, arg)
 		}

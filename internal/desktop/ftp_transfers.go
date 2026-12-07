@@ -484,10 +484,7 @@ func transferFraction(task *transferTask) float32 {
 }
 
 func (a *app) scheduleTransfers() {
-	if !a.businessReady() {
-		return
-	}
-	if a.ctx.Err() != nil {
+	if !a.businessReady() || a.ctx == nil || a.ctx.Err() != nil {
 		return
 	}
 	a.transfers.Schedule(a.prefs.TransferParallel, a.store != nil, func(s *fileSession) bool {

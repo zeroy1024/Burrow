@@ -25,30 +25,351 @@ type agentCardItem struct {
 	source  string
 }
 
+type agentFeedCache struct {
+	sortedViewsRev    uint64
+	sortedViewsCount  int
+	sortedViews       []*agentView
+	allItemsRev       uint64
+	allItemsViewCount int
+	allItems          []agentCardItem
+	allRunning        bool
+}
+
+type agentMeasuredCard struct {
+	height       float32
+	outputOffset float32
+	lines        int
+	expanded     bool
+	results      int
+	running      bool
+	last         bool
+}
+
+type agentVirtualState struct {
+	width       float32
+	fontSize    float32
+	lineHeight  float32
+	heights     map[string]agentMeasuredCard
+	anchorID    string
+	anchorY     float32
+	selectedOps map[string]struct{}
+	// Metrics inspected by benchmarks/tests.
+	lastRenderedCards int
+	lastRenderedLines int
+}
+
+type agentViewportWindow struct {
+	scroll         *terminalScrollState
+	virtual        *agentVirtualState
+	viewportHeight float32
+}
+
+type agentLineViewport struct {
+	active   bool
+	cardTop  float32
+	visTop   float32
+	visBot   float32
+	textW    float32
+	measured agentMeasuredCard
+	hasMeas  bool
+}
+
+const (
+	agentCollapsedLimit       = 20
+	agentCollapsedHead        = 10
+	agentCollapsedTail        = 6
+	agentRunningPreview       = 18
+	agentLineVirtualThreshold = 48
+	agentOverscanPx           = 320
+	agentLineOverscan         = 12
+	agentSpanCacheLimit       = 512
+)
+
 func (a *app) agentCardList(c *ui.Context, items []agentCardItem, contentWidth float32, scheme *termtheme.Scheme) {
+	a.agentCardListVirtual(c, items, contentWidth, scheme, agentViewportWindow{})
+}
+
+func (a *app) agentCardListVirtual(c *ui.Context, items []agentCardItem, contentWidth float32, scheme *termtheme.Scheme, viewport agentViewportWindow) {
 	t := theme.Current()
+	prefs := a.terminal.prefs
 	column := ui.Column(c).FillWidth().MinWidth(0).Selectable()
+	colWidth := float32(0)
 	if contentWidth > 0 {
-		column.Width(max(1, contentWidth-2*20)).Shrink(0)
+		colWidth = max(1, contentWidth-2*20)
+		column.Width(colWidth).Shrink(0)
 	}
 	translucent := a.surfaceTranslucent(c)
-	key := agentRecordPaletteKey{theme: t, scheme: scheme, translucent: translucent}
+	monoFamily := strings.Join(prefs.FontFamily, ", ")
+	key := agentRecordPaletteKey{
+		theme:       t,
+		scheme:      scheme,
+		translucent: translucent,
+		monoFamily:  monoFamily,
+		monoSize:    prefs.FontSize,
+	}
 	cache := ui.Local(column, "agent-record-palette", func() agentRecordPaletteCache {
 		return agentRecordPaletteCache{}
 	})
 	if cache.key != key {
-		cache.key, cache.palette = key, newNativeAgentRecordPalette(t, scheme, translucent)
+		palette := newNativeAgentRecordPalette(t, scheme, translucent)
+		palette.monoAdvance = measureMonoAdvance(monoFamily, prefs.FontSize)
+		cache.key, cache.palette = key, palette
 	}
-	style := agentRecordStyle{agentRecordPalette: &cache.palette, selected: terminalSelection(column)}
+	style := agentRecordStyle{
+		agentRecordPalette: &cache.palette,
+		paletteKey:         key,
+		selected:           terminalSelection(column),
+	}
 	column.SelectionColor(uikit.Color(style.scheme.SelectionBg))
+
+	textWidth := max(float32(120), colWidth-24-12-24)
+	if colWidth == 0 {
+		textWidth = 640
+	}
+
+	virtualActive := viewport.scroll != nil && viewport.virtual != nil && viewport.viewportHeight > 0 && len(items) > 0
+	first, last := 0, len(items)-1
+	var offsets []float32
+	var visTop, visBot float32
+	if virtualActive {
+		vs := viewport.virtual
+		if vs.heights == nil || vs.width != colWidth || vs.fontSize != prefs.FontSize || vs.lineHeight != prefs.LineHeight {
+			vs.width, vs.fontSize, vs.lineHeight = colWidth, prefs.FontSize, prefs.LineHeight
+			vs.heights = make(map[string]agentMeasuredCard, min(len(items), agentBlockLimit))
+			vs.anchorID = ""
+		}
+		offsets = make([]float32, len(items)+1)
+		anchorIdx := -1
+		for i, item := range items {
+			opID := item.block.request.OperationID
+			if opID == vs.anchorID && anchorIdx < 0 {
+				anchorIdx = i
+			}
+			totalLines := item.block.totalLineCount()
+			isLast := i == len(items)-1
+			var h float32
+			if m, ok := vs.heights[opID]; ok &&
+				m.lines == totalLines && m.expanded == item.block.expanded &&
+				m.results == len(item.block.results) && m.running == item.running && m.last == isLast {
+				h = m.height
+			} else {
+				h = estimateAgentCardHeight(item, totalLines, textWidth, style.monoAdvance, prefs, isLast)
+			}
+			offsets[i+1] = offsets[i] + h
+		}
+		totalH := offsets[len(items)]
+		scroll := &viewport.scroll.offset
+		autoFollow := scroll.Y >= math.MaxFloat32/2
+		if !autoFollow && anchorIdx >= 0 && scroll.MaxY > 0 && scroll.Y < scroll.MaxY-4 {
+			if delta := offsets[anchorIdx] - vs.anchorY; delta != 0 {
+				scroll.Y = max(0, scroll.Y+delta)
+			}
+		}
+		effectiveY := scroll.Y
+		if autoFollow {
+			effectiveY = max(0, totalH-viewport.viewportHeight)
+		} else {
+			effectiveY = min(max(0, effectiveY), max(0, totalH-viewport.viewportHeight))
+		}
+		visTop = effectiveY - agentOverscanPx
+		visBot = effectiveY + viewport.viewportHeight + agentOverscanPx
+
+		first = agentFindFirstCard(offsets, visTop)
+		last = agentFindLastCard(offsets, visBot, first)
+		if len(style.selected) > 0 && len(vs.selectedOps) > 0 {
+			for i, item := range items {
+				if _, ok := vs.selectedOps[item.block.request.OperationID]; ok {
+					if i < first {
+						first = i
+					}
+					if i > last {
+						last = i
+					}
+				}
+			}
+		}
+		visibleFirst := agentFindFirstCard(offsets, effectiveY)
+		vs.anchorID = items[visibleFirst].block.request.OperationID
+		vs.anchorY = offsets[visibleFirst]
+	}
+
+	renderedCards := 0
+	renderedLines := 0
+	var nextSelectedOps map[string]struct{}
+
 	column.Children(func() {
-		for index, item := range items {
-			a.agentTimelineStep(c, item.block, item.running, item.source, index == len(items)-1, &style)
+		if virtualActive && offsets[first] > 0 {
+			ui.Box(c).Key("agent-virtual-top").Height(offsets[first]).Shrink(0).PassThrough()
+		}
+		for index := first; index <= last; index++ {
+			item := items[index]
+			opID := item.block.request.OperationID
+			isLast := index == len(items)-1
+			var lineVP agentLineViewport
+			if virtualActive {
+				m, hasMeas := viewport.virtual.heights[opID]
+				lineVP = agentLineViewport{
+					active:   true,
+					cardTop:  offsets[index],
+					visTop:   visTop,
+					visBot:   visBot,
+					textW:    textWidth,
+					measured: m,
+					hasMeas:  hasMeas,
+				}
+			}
+			prevSelCount := len(style.selectedParagraphs)
+			row, outOffset, linesDrawn := a.agentTimelineStep(c, item.block, item.running, item.source, isLast, &style, lineVP)
+			renderedCards++
+			renderedLines += linesDrawn
+			if len(style.selectedParagraphs) > prevSelCount {
+				if nextSelectedOps == nil {
+					nextSelectedOps = map[string]struct{}{}
+				}
+				nextSelectedOps[opID] = struct{}{}
+			}
+			if virtualActive {
+				if h := row.Bounds().H; h > 0 {
+					vs := viewport.virtual
+					if len(vs.heights) > agentBlockLimit*2 {
+						clear(vs.heights)
+					}
+					prev := vs.heights[opID]
+					if outOffset <= 0 {
+						outOffset = prev.outputOffset
+					}
+					vs.heights[opID] = agentMeasuredCard{
+						height:       h,
+						outputOffset: outOffset,
+						lines:        item.block.totalLineCount(),
+						expanded:     item.block.expanded,
+						results:      len(item.block.results),
+						running:      item.running,
+						last:         isLast,
+					}
+				}
+			}
+		}
+		if virtualActive {
+			if botH := offsets[len(items)] - offsets[last+1]; botH > 0 {
+				ui.Box(c).Key("agent-virtual-bot").Height(botH).Shrink(0).PassThrough()
+			}
 		}
 	})
+	if viewport.virtual != nil {
+		viewport.virtual.lastRenderedCards = renderedCards
+		viewport.virtual.lastRenderedLines = renderedLines
+		if len(style.selected) == 0 {
+			viewport.virtual.selectedOps = nil
+		} else {
+			viewport.virtual.selectedOps = nextSelectedOps
+		}
+	}
 	for _, build := range style.selectedParagraphs {
 		build()
 	}
+}
+
+func agentFindFirstCard(offsets []float32, visTop float32) int {
+	n := len(offsets) - 1
+	if n <= 0 || visTop <= 0 {
+		return 0
+	}
+	lo, hi := 0, n-1
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if offsets[mid+1] < visTop {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+func agentFindLastCard(offsets []float32, visBot float32, first int) int {
+	n := len(offsets) - 1
+	if n <= 0 {
+		return -1
+	}
+	lo, hi := first, n-1
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		if offsets[mid] <= visBot {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return lo
+}
+
+func estimateAgentLineRows(line terminalLine, textWidth, monoAdvance float32) int {
+	if textWidth <= 0 || monoAdvance <= 0 || len(line) == 0 {
+		return 1
+	}
+	byteLen := 0
+	for _, span := range line {
+		byteLen += len(span.Text)
+	}
+	if float32(byteLen)*monoAdvance <= textWidth*0.85 {
+		return 1
+	}
+	cols := 0
+	for _, span := range line {
+		for _, r := range span.Text {
+			if r >= 0x1100 {
+				cols += 2
+			} else {
+				cols++
+			}
+		}
+	}
+	maxCols := max(1, int(textWidth/monoAdvance))
+	if cols <= maxCols {
+		return 1
+	}
+	return (cols + maxCols - 1) / maxCols
+}
+
+func estimateAgentCardHeight(item agentCardItem, totalLines int, textWidth, monoAdvance float32, prefs termtheme.Prefs, last bool) float32 {
+	lineH := max(float32(14), prefs.LineHeight)
+	_, inputLines := item.block.preparedInput()
+	inputRows := 0
+	for _, line := range inputLines {
+		inputRows += estimateAgentLineRows(line, textWidth, monoAdvance)
+	}
+	if inputRows == 0 {
+		inputRows = 1
+	}
+	// Step header (24) + gap (8) + input section chrome (48) + input lines.
+	h := float32(24+8+48) + float32(inputRows)*lineH
+	for _, res := range item.block.results {
+		if res.detail != "" && res.exitCode == nil {
+			h += 38
+		}
+	}
+	if totalLines > 0 {
+		h += 48 // Output section padding + header row + divider.
+		switch {
+		case totalLines <= agentCollapsedLimit:
+			h += float32(totalLines) * lineH
+		case !item.block.expanded:
+			if item.running {
+				h += float32(min(totalLines, agentRunningPreview))*lineH + 28
+			} else {
+				h += float32(agentCollapsedHead+agentCollapsedTail)*lineH + 34
+			}
+		default:
+			tail := item.block.cachedTail()
+			rows := item.block.ensureWrapPrefix(totalLines, tail, textWidth, monoAdvance)
+			h += float32(rows)*lineH + 28
+		}
+	}
+	if !last {
+		h += 18
+	}
+	return h
 }
 
 func (a *app) selectedAgentView(views []*agentView) (*agentView, bool) {
@@ -296,13 +617,18 @@ func agentFeedScheme(t *theme.Theme) *termtheme.Scheme {
 
 func (a *app) agentSessionPane(c *ui.Context, view *agentView) {
 	h := view.endpoint
-	items := make([]agentCardItem, 0, len(view.blocks))
-	for _, block := range view.blocks {
-		items = append(items, agentCardItem{
-			block:   block,
-			running: view.running[block.request.OperationID] == block && !block.queued,
-		})
+	if a.agentRev == 0 || view.itemsRev != a.agentRev || len(view.cachedItems) != len(view.blocks) {
+		items := make([]agentCardItem, 0, len(view.blocks))
+		for _, block := range view.blocks {
+			items = append(items, agentCardItem{
+				block:   block,
+				running: view.running[block.request.OperationID] == block && !block.queued,
+			})
+		}
+		view.cachedItems = items
+		view.itemsRev = a.agentRev
 	}
+	items := view.cachedItems
 	protocol := strings.ToUpper(h.protocol)
 	if protocol == "" {
 		protocol = "SSH"
@@ -317,6 +643,7 @@ func (a *app) agentSessionPane(c *ui.Context, view *agentView) {
 		opCount:     len(items),
 		running:     len(view.running) > 0,
 		scroll:      &view.scroll,
+		virtual:     &view.virtual,
 		widthRef:    &view.contentWidth,
 		items:       items,
 		sessionView: view,
@@ -324,33 +651,45 @@ func (a *app) agentSessionPane(c *ui.Context, view *agentView) {
 }
 
 func (a *app) agentAllSessionsPane(c *ui.Context, views []*agentView) {
-	items := make([]agentCardItem, 0)
-	runningAny := false
-	for _, view := range views {
-		if len(view.running) > 0 {
-			runningAny = true
+	if a.agentRev == 0 || a.agentCache.allItemsRev != a.agentRev || a.agentCache.allItemsViewCount != len(views) {
+		total := 0
+		for _, view := range views {
+			total += len(view.blocks)
 		}
-		source := view.endpoint.name
-		if view.keyName != "" {
-			source += " · " + view.keyName
+		items := make([]agentCardItem, 0, total)
+		runningAny := false
+		for _, view := range views {
+			if len(view.running) > 0 {
+				runningAny = true
+			}
+			source := view.endpoint.name
+			if view.keyName != "" {
+				source += " · " + view.keyName
+			}
+			for _, block := range view.blocks {
+				items = append(items, agentCardItem{
+					block:   block,
+					running: view.running[block.request.OperationID] == block && !block.queued,
+					source:  source,
+				})
+			}
 		}
-		for _, block := range view.blocks {
-			items = append(items, agentCardItem{
-				block:   block,
-				running: view.running[block.request.OperationID] == block && !block.queued,
-				source:  source,
-			})
+		slices.SortStableFunc(items, func(left, right agentCardItem) int {
+			if order := left.block.request.At.Compare(right.block.request.At); order != 0 {
+				return order
+			}
+			return strings.Compare(left.block.request.OperationID, right.block.request.OperationID)
+		})
+		if over := len(items) - agentBlockLimit; over > 0 {
+			items = items[over:]
 		}
+		a.agentCache.allItems = items
+		a.agentCache.allRunning = runningAny
+		a.agentCache.allItemsRev = a.agentRev
+		a.agentCache.allItemsViewCount = len(views)
 	}
-	slices.SortStableFunc(items, func(left, right agentCardItem) int {
-		if order := left.block.request.At.Compare(right.block.request.At); order != 0 {
-			return order
-		}
-		return strings.Compare(left.block.request.OperationID, right.block.request.OperationID)
-	})
-	if over := len(items) - agentBlockLimit; over > 0 {
-		items = items[over:]
-	}
+	items := a.agentCache.allItems
+	runningAny := a.agentCache.allRunning
 	a.renderAgentDetail(c, agentDetailProps{
 		key:      agentAllSessionsID,
 		icon:     uikit.IconActivity,
@@ -360,6 +699,7 @@ func (a *app) agentAllSessionsPane(c *ui.Context, views []*agentView) {
 		opCount:  len(items),
 		running:  runningAny,
 		scroll:   &a.mcp.agentAllScroll,
+		virtual:  &a.mcp.agentAllVirtual,
 		widthRef: &a.mcp.agentAllWidth,
 		items:    items,
 	})
@@ -375,6 +715,7 @@ type agentDetailProps struct {
 	opCount     int
 	running     bool
 	scroll      *terminalScrollState
+	virtual     *agentVirtualState
 	widthRef    *float32
 	items       []agentCardItem
 	sessionView *agentView
@@ -462,11 +803,17 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 
 	// 2. Scrollable timeline feed
 	feedFrame := ui.Box(c).Key(props.key).Grow(1).MinHeight(0).FillWidth().Clip()
-	if width := feedFrame.Bounds().W; width > 0 && *props.widthRef != width {
+	feedBounds := feedFrame.Bounds()
+	if width := feedBounds.W; width > 0 && *props.widthRef != width {
 		if props.scroll.offset.Y >= props.scroll.offset.MaxY {
 			props.scroll.offset.Y = math.MaxFloat32
 		}
 		*props.widthRef = width
+	}
+	viewportH := feedBounds.H
+	if viewportH <= 0 {
+		_, winH := c.Size()
+		viewportH = max(0, winH-200)
 	}
 	feedFrame.Children(func() {
 		output := ui.Scroll(c.Key("output")).Fill().MinWidth(0).MinHeight(0).
@@ -474,9 +821,13 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 			TrackScroll(&props.scroll.offset).
 			Padding(18, 20).
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
-			TextColor(uikit.Color(t.Color.Text.Primary)).SelectionColor(uikit.Color(scheme.SelectionBg)).Cache()
+			TextColor(uikit.Color(t.Color.Text.Primary)).SelectionColor(uikit.Color(scheme.SelectionBg))
 		output.Children(func() {
-			a.agentCardList(c, props.items, *props.widthRef, scheme)
+			a.agentCardListVirtual(c, props.items, *props.widthRef, scheme, agentViewportWindow{
+				scroll:         props.scroll,
+				virtual:        props.virtual,
+				viewportHeight: viewportH,
+			})
 		})
 		uikit.Scrollbars(c, feedFrame, output, &props.scroll.offset, uikit.ScrollbarProps{
 			Label: locales.T("agentSessionsScrollbar"), State: &props.scroll.scrollbarState,
@@ -632,16 +983,22 @@ func agentEndpointLabel(h host) string {
 	return agentEndpointHost(h)
 }
 
-func agentLinesPlainText(lines []terminalLine) string {
+func agentBlockPlainText(lines, tail []terminalLine) string {
 	var b strings.Builder
-	for i, line := range lines {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		for _, span := range line {
-			b.WriteString(span.Text)
+	first := true
+	writeLines := func(src []terminalLine) {
+		for _, line := range src {
+			if !first {
+				b.WriteByte('\n')
+			}
+			first = false
+			for _, span := range line {
+				b.WriteString(span.Text)
+			}
 		}
 	}
+	writeLines(lines)
+	writeLines(tail)
 	return b.String()
 }
 
@@ -653,6 +1010,8 @@ type agentRecordPaletteKey struct {
 	theme       *theme.Theme
 	scheme      *termtheme.Scheme
 	translucent bool
+	monoFamily  string
+	monoSize    float32
 }
 
 type agentRecordPaletteCache struct {
@@ -672,14 +1031,29 @@ type agentRecordPalette struct {
 	sourceBg             color.NRGBA
 	promptInk            color.NRGBA
 	railColor            color.NRGBA
+	monoAdvance          float32
 	badges               [uikit.ToneMuted + 1]agentStatusColors
 }
 
 type agentRecordStyle struct {
 	*agentRecordPalette
+	paletteKey         agentRecordPaletteKey
 	selected           map[uint64]ui.SelectedText
 	selectedParagraphs []func()
 	keyboardFocused    bool
+}
+
+func measureMonoAdvance(family string, size float32) float32 {
+	if size <= 0 {
+		size = 13
+	}
+	if family != "" {
+		w, _ := ui.ShapeText("MMMMMMMMMM", ui.Font{Family: family, Size: size}, 0).Size()
+		if w > 0 {
+			return w / 10
+		}
+	}
+	return size * 0.62
 }
 
 func newNativeAgentRecordPalette(t *theme.Theme, scheme *termtheme.Scheme, translucent bool) agentRecordPalette {
@@ -705,6 +1079,7 @@ func newNativeAgentRecordPalette(t *theme.Theme, scheme *termtheme.Scheme, trans
 		title:       t.Color.Text.Primary,
 		caption:     theme.EnsureContrast(t.Color.Text.Secondary, boxBg, 4.5),
 		icon:        t.Color.Icon.Default,
+		monoAdvance: 8,
 	}
 	palette.scheme.Background = boxBg
 	palette.scheme.Foreground = t.Color.Text.Primary
@@ -800,36 +1175,54 @@ func agentStepIcon(block *agentBlock, running bool) uikit.IconName {
 // agentTimelineStep renders one MCP operation in the native timeline layout:
 // a left semantic status rail connected between steps, a step title header
 // aligned with the node, and a crisp bordered execution card underneath.
-func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, source string, last bool, style *agentRecordStyle) {
+func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, source string, last bool, style *agentRecordStyle, lineVP agentLineViewport) (ui.Element, float32, int) {
 	t := theme.Current()
 	prefs := a.terminal.prefs
 	request := block.request
 	family := t.Font.Family.Ui
 	cardTone := agentCardTone(block, running)
 	accent := style.badges[cardTone]
+	lineStyle := terminalTextStyle{background: uikit.Color(style.background), boldIsBright: prefs.BoldIsBright}
+	linesDrawn := 0
 
 	caption := func(text string) ui.Element {
 		return style.label(c, text).Font(family).FontSize(t.Font.Size.Caption).TextColor(uikit.Color(style.caption)).SingleLine().Shrink(0)
 	}
-	renderLines := func(key string, lines []terminalLine, prefix string, textBG color.NRGBA) {
-		lineStyle := terminalTextStyle{background: uikit.Color(textBG), boldIsBright: prefs.BoldIsBright}
-		ui.Row(c).Key(key).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
+	renderParagraphLine := func(key any, line terminalLine, cachedSpans []ui.Span) {
+		linesDrawn++
+		if len(style.selected) == 0 {
+			if cachedSpans == nil {
+				cachedSpans = terminalSpans(line, &style.scheme, lineStyle, 0, 0)
+			}
+			ui.RichText(c, cachedSpans...).Key(key).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
+			return
+		}
+		paragraph := ui.RichText(c).Key(key).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
+		style.buildParagraph(paragraph, func(selection ui.SelectedText) {
+			if selection.Start >= selection.End && cachedSpans != nil {
+				ui.RichText(c, cachedSpans...)
+				return
+			}
+			ui.RichText(c, terminalSpans(line, &style.scheme, lineStyle, selection.Start, selection.End)...)
+		})
+	}
+	renderInputLines := func(lines []terminalLine, prefix string) {
+		ui.Row(c).Key("input").FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
 			if prefix != "" {
 				ui.Text(c, prefix).Font(t.Font.Family.Mono).FontSize(prefs.FontSize).
 					FixedLineHeight(prefs.LineHeight).TextColor(uikit.Color(style.promptInk)).Shrink(0).PassThrough()
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				for _, line := range lines {
-					paragraph := ui.RichText(c).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
-					style.buildParagraph(paragraph, func(selection ui.SelectedText) {
-						ui.RichText(c, terminalSpans(line, &style.scheme, lineStyle, selection.Start, selection.End)...)
-					})
+				for idx, line := range lines {
+					renderParagraphLine(idx, line, nil)
 				}
 			})
 		})
 	}
 
-	ui.Row(c).Key(request.OperationID).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Stretch).Children(func() {
+	var outputBodyCol ui.Element
+	row := ui.Row(c).Key(request.OperationID).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Stretch)
+	row.Children(func() {
 		// Left vertical timeline node & rail
 		ui.Column(c).Width(24).Shrink(0).AlignItems(ui.Center).Children(func() {
 			node := ui.Box(c).Size(24, 24).Radius(12).Background(uikit.Color(accent.bg)).
@@ -898,8 +1291,8 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 					})
 				}
 
-				// Input section
-				requestText := agentRequestText(request)
+				// Input section (precomputed once per block)
+				requestText, inputLines := block.preparedInput()
 				ui.Column(c).FillWidth().MinWidth(0).Padding(10, 12).Gap(6).Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 						sectionTag(locales.T("agentSessionInput"))
@@ -912,24 +1305,21 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 							}
 						}
 					})
-					var input []terminalLine
-					for line := range strings.SplitSeq(requestText, "\n") {
-						input = append(input, terminalLine{{Text: line, Bold: true}})
-					}
 					prefix := ""
 					if request.Tool == "ssh_exec" {
 						prefix = "$"
 					}
-					renderLines("input", input, prefix, style.background)
+					renderInputLines(inputLines, prefix)
 				})
 
 				// Error / policy interception strip
-				for index, result := range block.results {
+				for index := range block.results {
+					result := &block.results[index]
 					if result.detail == "" || result.exitCode != nil {
 						continue
 					}
-					text := strings.Join(strings.Fields(agentText(result.detail)), " ")
-					tone := agentResultTone(result)
+					text := result.cleanedDetail()
+					tone := agentResultTone(*result)
 					colors := style.badges[tone]
 					calloutIcon := uikit.IconAlertCircle
 					if result.status == "intercepted" || result.status == "partial_intercepted" {
@@ -946,13 +1336,21 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 					})
 				}
 
-				// Output section (identical background, header, and body geometry as Input)
-				lines := block.lines
-				if tail := block.tail(); len(tail) > 0 {
-					lines = append(slices.Clone(block.lines), tail...)
-				}
-				if len(lines) == 0 {
+				// Output section (zero slice cloning; collapsible preview + line virtualization)
+				tail := block.cachedTail()
+				totalLines := len(block.lines) + len(tail)
+				if totalLines == 0 {
 					return
+				}
+				collapsible := totalLines > agentCollapsedLimit
+				spanKey := agentSpanCacheKey{palette: style.paletteKey, boldIsBright: prefs.BoldIsBright}
+				renderOutputIndex := func(idx int) {
+					line := block.lineAt(idx, tail)
+					var spans []ui.Span
+					if idx < len(block.lines) {
+						spans = block.cachedOutputSpans(block.dropped+idx, line, &style.scheme, lineStyle, spanKey)
+					}
+					renderParagraphLine(block.dropped+idx, line, spans)
 				}
 				ui.Column(c).FillWidth().MinWidth(0).
 					BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(uikit.Color(style.divider)).
@@ -963,17 +1361,161 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 							caption(fmt.Sprintf(locales.T("agentSessionDropped"), block.dropped))
 						}
 						ui.Spacer(c)
+						if collapsible {
+							if block.expanded {
+								if uikit.Button(c.Key("collapse-output"), locales.T("agentSessionCollapse"), uikit.ButtonProps{
+									Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
+								}).Clicked() {
+									block.expanded = false
+								}
+							} else {
+								if uikit.Button(c.Key("expand-output"), locales.Named("agentSessionExpandAll", "count", totalLines), uikit.ButtonProps{
+									Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
+								}).Clicked() {
+									block.expanded = true
+								}
+							}
+						}
 						if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{
 							Key: "copy-output", Label: locales.T("commonCopy") + locales.T("agentSessionOutput"), Size: uikit.SizeXs,
 						}).Clicked() {
-							mygo.Clipboard.WriteText(agentLinesPlainText(lines))
+							mygo.Clipboard.WriteText(agentBlockPlainText(block.lines, tail))
 						}
 					})
-					renderLines("output", lines, "", style.background)
+
+					outputBodyCol = ui.Column(c).Key("output").FillWidth().MinWidth(0)
+					outputBodyCol.Children(func() {
+						switch {
+						case !collapsible:
+							for idx := 0; idx < totalLines; idx++ {
+								renderOutputIndex(idx)
+							}
+						case !block.expanded:
+							if running {
+								start := max(0, totalLines-agentRunningPreview)
+								if start > 0 {
+									ui.Row(c).Key("collapsed-running-banner").FillWidth().Padding(4, 0, 6, 0).AlignItems(ui.Center).Gap(8).Children(func() {
+										caption(locales.Named("agentSessionCollapsedLines", "count", start))
+										if uikit.Button(c.Key("expand-inline"), locales.Named("agentSessionExpandAll", "count", totalLines), uikit.ButtonProps{
+											Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
+										}).Clicked() {
+											block.expanded = true
+										}
+									})
+								}
+								for idx := start; idx < totalLines; idx++ {
+									renderOutputIndex(idx)
+								}
+							} else {
+								headEnd := min(agentCollapsedHead, totalLines)
+								tailStart := max(headEnd, totalLines-agentCollapsedTail)
+								for idx := 0; idx < headEnd; idx++ {
+									renderOutputIndex(idx)
+								}
+								if hidden := tailStart - headEnd; hidden > 0 {
+									ui.Row(c).Key("collapsed-divider").FillWidth().Margin(4, 0).Padding(4, 8).
+										Radius(t.Radius.ControlSm).Background(uikit.Color(tagBg)).
+										AlignItems(ui.Center).Gap(8).Children(func() {
+										caption(locales.Named("agentSessionCollapsedLines", "count", hidden))
+										ui.Spacer(c)
+										if uikit.Button(c.Key("expand-middle"), locales.Named("agentSessionExpandAll", "count", totalLines), uikit.ButtonProps{
+											Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
+										}).Clicked() {
+											block.expanded = true
+										}
+									})
+								}
+								for idx := tailStart; idx < totalLines; idx++ {
+									renderOutputIndex(idx)
+								}
+							}
+						default:
+							// Expanded output: virtualize lines when long and inside an active scroll viewport.
+							if totalLines > agentLineVirtualThreshold && lineVP.active {
+								lineH := max(float32(14), prefs.LineHeight)
+								totalRows := block.ensureWrapPrefix(totalLines, tail, lineVP.textW, style.monoAdvance)
+								outOffset := lineVP.measured.outputOffset
+								if !lineVP.hasMeas || outOffset <= 0 {
+									outOffset = 128
+								}
+								relTop := lineVP.visTop - (lineVP.cardTop + outOffset)
+								relBot := lineVP.visBot - (lineVP.cardTop + outOffset)
+								lineFirst, lineLast := agentFindLineRange(block.wrapPrefix, lineH, relTop, relBot, totalLines)
+								if topH := float32(block.wrapPrefix[lineFirst]) * lineH; topH > 0 {
+									ui.Box(c).Key("lines-top-spacer").Height(topH).Shrink(0).PassThrough()
+								}
+								for idx := lineFirst; idx <= lineLast; idx++ {
+									renderOutputIndex(idx)
+								}
+								if botRows := totalRows - block.wrapPrefix[lineLast+1]; botRows > 0 {
+									ui.Box(c).Key("lines-bot-spacer").Height(float32(botRows) * lineH).Shrink(0).PassThrough()
+								}
+							} else {
+								for idx := 0; idx < totalLines; idx++ {
+									renderOutputIndex(idx)
+								}
+							}
+							if totalLines > 40 {
+								ui.Row(c).Key("collapse-bottom-row").FillWidth().Padding(6, 0, 0, 0).Justify(ui.End).Children(func() {
+									if uikit.Button(c.Key("collapse-bottom"), locales.T("agentSessionCollapse"), uikit.ButtonProps{
+										Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
+									}).Clicked() {
+										block.expanded = false
+									}
+								})
+							}
+						}
+					})
 				})
 			})
 		})
 	})
+
+	var outOffset float32
+	if outputBodyCol.ID() != 0 {
+		rb, ob := row.Bounds(), outputBodyCol.Bounds()
+		if rb.H > 0 && ob.Y >= rb.Y {
+			outOffset = ob.Y - rb.Y
+		}
+	}
+	return row, outOffset, linesDrawn
+}
+
+func agentFindLineRange(prefix []int, lineH, relTop, relBot float32, totalLines int) (int, int) {
+	if totalLines <= 0 {
+		return 0, -1
+	}
+	first := 0
+	if relTop > 0 {
+		targetRow := int(relTop / lineH)
+		lo, hi := 0, totalLines-1
+		for lo < hi {
+			mid := lo + (hi-lo)/2
+			if prefix[mid+1] <= targetRow {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		first = max(0, lo-agentLineOverscan)
+	}
+	last := totalLines - 1
+	if relBot >= 0 {
+		targetRow := int(math.Ceil(float64(relBot / lineH)))
+		lo, hi := first, totalLines-1
+		for lo < hi {
+			mid := lo + (hi-lo+1)/2
+			if prefix[mid] <= targetRow {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		last = min(totalLines-1, lo+agentLineOverscan)
+	} else {
+		last = min(totalLines-1, first+agentLineOverscan)
+	}
+	return first, last
 }
 
 func agentResultTone(result agentResult) uikit.Tone {
@@ -1046,8 +1588,16 @@ type agentView struct {
 	running      map[string]*agentBlock // by operation ID
 	last         time.Time
 	scroll       terminalScrollState
+	virtual      agentVirtualState
 	contentWidth float32
 	unread       bool
+	itemsRev     uint64
+	cachedItems  []agentCardItem
+}
+
+type agentSpanCacheKey struct {
+	palette      agentRecordPaletteKey
+	boldIsBright bool
 }
 
 // agentBlock is one operation: its request, its output and how it ended.
@@ -1061,8 +1611,23 @@ type agentBlock struct {
 	dropped int
 	// results has one entry, or for an accepted transfer its queueing and
 	// latest task state, replaced when the task is resumed or changes state.
-	results []agentResult
-	queued  bool
+	results  []agentResult
+	queued   bool
+	expanded bool
+
+	// Render-side caches populated lazily and invalidated only on mutation.
+	inputPrepared bool
+	inputText     string
+	inputLines    []terminalLine
+	tailLines     []terminalLine
+	tailDirty     bool
+	spanKey       agentSpanCacheKey
+	lineSpans     map[int][]ui.Span
+	wrapWidth     float32
+	wrapAdvance   float32
+	wrapDropped   int
+	wrapCount     int
+	wrapPrefix    []int
 }
 
 // agentStream is stdout or stderr: what of an escape sequence and of a line
@@ -1075,8 +1640,84 @@ type agentStream struct {
 
 type agentResult struct {
 	status, detail string
+	cleanDetail    string
 	exitCode       *int
 	elapsed        time.Duration
+}
+
+func (r *agentResult) cleanedDetail() string {
+	if r.cleanDetail == "" && r.detail != "" {
+		r.cleanDetail = strings.Join(strings.Fields(agentText(r.detail)), " ")
+	}
+	return r.cleanDetail
+}
+
+func (b *agentBlock) preparedInput() (string, []terminalLine) {
+	if !b.inputPrepared {
+		b.inputText = agentRequestText(b.request)
+		for line := range strings.SplitSeq(b.inputText, "\n") {
+			b.inputLines = append(b.inputLines, terminalLine{{Text: line, Bold: true}})
+		}
+		b.inputPrepared = true
+	}
+	return b.inputText, b.inputLines
+}
+
+func (b *agentBlock) cachedTail() []terminalLine {
+	hasPending := len(b.streams[0].pending) > 0 || len(b.streams[1].pending) > 0
+	if !hasPending {
+		b.tailLines = nil
+		b.tailDirty = false
+		return nil
+	}
+	if b.tailDirty || len(b.tailLines) == 0 {
+		b.tailLines = b.tail()
+		b.tailDirty = false
+	}
+	return b.tailLines
+}
+
+func (b *agentBlock) totalLineCount() int {
+	return len(b.lines) + len(b.cachedTail())
+}
+
+func (b *agentBlock) lineAt(idx int, tail []terminalLine) terminalLine {
+	if idx < len(b.lines) {
+		return b.lines[idx]
+	}
+	return tail[idx-len(b.lines)]
+}
+
+func (b *agentBlock) cachedOutputSpans(absIdx int, line terminalLine, scheme *termtheme.Scheme, style terminalTextStyle, key agentSpanCacheKey) []ui.Span {
+	if b.spanKey != key || b.lineSpans == nil || len(b.lineSpans) > agentSpanCacheLimit {
+		b.spanKey = key
+		b.lineSpans = make(map[int][]ui.Span, 64)
+	}
+	if spans, ok := b.lineSpans[absIdx]; ok {
+		return spans
+	}
+	spans := terminalSpans(line, scheme, style, 0, 0)
+	b.lineSpans[absIdx] = spans
+	return spans
+}
+
+func (b *agentBlock) ensureWrapPrefix(totalLines int, tail []terminalLine, textWidth, monoAdvance float32) int {
+	if b.wrapWidth == textWidth && b.wrapAdvance == monoAdvance &&
+		b.wrapDropped == b.dropped && b.wrapCount == totalLines && len(b.wrapPrefix) == totalLines+1 {
+		return b.wrapPrefix[totalLines]
+	}
+	prefix := make([]int, totalLines+1)
+	for i := 0; i < totalLines; i++ {
+		prefix[i+1] = prefix[i] + estimateAgentLineRows(b.lineAt(i, tail), textWidth, monoAdvance)
+	}
+	b.wrapWidth, b.wrapAdvance = textWidth, monoAdvance
+	b.wrapDropped, b.wrapCount = b.dropped, totalLines
+	b.wrapPrefix = prefix
+	return prefix[totalLines]
+}
+
+func (a *app) bumpAgentRev() {
+	a.agentRev++
 }
 
 // agentActivity runs on the window thread for every MCP activity, in order.
@@ -1106,10 +1747,12 @@ func (a *app) agentActivity(event mcpserver.Activity) {
 		view.last, view.keyID, view.keyName, view.connectionID = event.At, event.KeyID, event.KeyName, displayID
 		view.endpoint = agentEndpoint(event.Connection)
 		block := &agentBlock{request: event}
+		block.preparedInput()
 		view.running[event.OperationID] = block
 		view.blocks = append(view.blocks, block)
 		view.trimBlocks()
 		a.trimAgentViews()
+		a.bumpAgentRev()
 		a.agentChanged(view)
 		return
 	}
@@ -1127,19 +1770,23 @@ func (a *app) agentActivity(event mcpserver.Activity) {
 			stream = 1
 		}
 		block.write(stream, event.Data)
+		a.bumpAgentRev()
 		a.agentChanged(view)
 		return
 	}
 	block.flush()
-	block.results = append(block.results, agentResult{
+	res := agentResult{
 		status: event.Status, detail: event.Error, exitCode: event.ExitCode, elapsed: event.At.Sub(block.request.At),
-	})
+	}
+	res.cleanedDetail()
+	block.results = append(block.results, res)
 	if event.Status == "queued" {
 		block.queued = true
 	} else {
 		delete(view.running, event.OperationID)
 		view.trimBlocks()
 	}
+	a.bumpAgentRev()
 	a.agentChanged(view)
 }
 
@@ -1163,9 +1810,12 @@ func (a *app) agentTransferChanged(operationID, status, detail string) {
 		view.last = time.Now()
 		block.results = block.results[:1]
 		if status != "queued" {
-			block.results = append(block.results, agentResult{status: status, detail: detail, elapsed: view.last.Sub(block.request.At)})
+			res := agentResult{status: status, detail: detail, elapsed: view.last.Sub(block.request.At)}
+			res.cleanedDetail()
+			block.results = append(block.results, res)
 		}
 		view.trimBlocks()
+		a.bumpAgentRev()
 		a.agentChanged(view)
 		return
 	}
@@ -1222,6 +1872,7 @@ func (v *agentView) trimBlocks() {
 func (b *agentBlock) write(stream int, data []byte) {
 	s := &b.streams[stream]
 	s.pending = append(s.pending, s.filter.filter(data)...)
+	b.tailDirty = true
 	end := bytes.LastIndexByte(s.pending, '\n') + 1
 	if end == 0 && len(s.pending) > agentPendingLimit {
 		end = len(s.pending)
@@ -1253,6 +1904,8 @@ func (b *agentBlock) flush() {
 			s.pending = nil
 		}
 	}
+	b.tailLines = nil
+	b.tailDirty = false
 }
 
 func terminalLineBytes(line terminalLine) int {
@@ -1401,6 +2054,9 @@ func (a *app) sortedAgentViews() []*agentView {
 	if len(a.agents) == 0 {
 		return nil
 	}
+	if a.agentRev != 0 && a.agentCache.sortedViewsRev == a.agentRev && a.agentCache.sortedViewsCount == len(a.agents) {
+		return a.agentCache.sortedViews
+	}
 	views := make([]*agentView, 0, len(a.agents))
 	for _, view := range a.agents {
 		views = append(views, view)
@@ -1411,6 +2067,11 @@ func (a *app) sortedAgentViews() []*agentView {
 		}
 		return left.seq - right.seq
 	})
+	if a.agentRev != 0 {
+		a.agentCache.sortedViews = views
+		a.agentCache.sortedViewsRev = a.agentRev
+		a.agentCache.sortedViewsCount = len(a.agents)
+	}
 	return views
 }
 
@@ -1492,6 +2153,7 @@ func (a *app) clearAgentSession(view *agentView) bool {
 	if a.mcp.selectedAgentID == view.id {
 		a.mcp.selectedAgentID = ""
 	}
+	a.bumpAgentRev()
 	return true
 }
 
@@ -1509,6 +2171,9 @@ func (a *app) clearIdleAgentSessions() int {
 	}
 	if len(a.agents) <= 1 && a.mcp.selectedAgentID == agentAllSessionsID {
 		a.mcp.selectedAgentID = ""
+	}
+	if removed > 0 {
+		a.bumpAgentRev()
 	}
 	return removed
 }

@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"runtime"
 	"slices"
 	"strings"
@@ -54,7 +55,7 @@ func ValidatePolicy(p store.MCPPolicy) error {
 					return fail("invalid_argument", err.Error())
 				}
 			case "regex":
-				if _, err := regexp.Compile(r.Pattern); err != nil {
+				if _, err := compilePolicyRegex(r.Pattern); err != nil {
 					return locales.Errf("messageInvalidRegularExpression2", err)
 				}
 			default:
@@ -250,10 +251,83 @@ func (s *Service) cachedCommandRule(policy store.MCPPolicy, idx int, r store.MCP
 
 func (s *Service) cachedRegexRule(policy store.MCPPolicy, idx int, r store.MCPCommandRule) (*regexp.Regexp, error) {
 	cr, err := s.cachedRule(policy, idx, r, func() (compiledCommandRule, error) {
-		re, err := regexp.Compile(r.Pattern)
+		re, err := compilePolicyRegex(r.Pattern)
 		return compiledCommandRule{re: re}, err
 	}, func(cr compiledCommandRule) bool { return cr.re != nil })
 	return cr.re, err
+}
+
+const maxPolicyRegexComplexity = 16384
+
+// compilePolicyRegex bounds bounded-repetition AST expansion before
+// regexp.Compile runs Simplify(), preventing nested quantifiers such as
+// ((a{100}){100}){300} from allocating tens of megabytes.
+func compilePolicyRegex(pattern string) (*regexp.Regexp, error) {
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := regexExpansionCost(parsed, maxPolicyRegexComplexity); !ok {
+		return nil, errors.New("regular expression repetition complexity exceeds limit")
+	}
+	return regexp.Compile(pattern)
+}
+
+func regexExpansionCost(re *syntax.Regexp, limit int) (int, bool) {
+	if re == nil {
+		return 0, true
+	}
+	switch re.Op {
+	case syntax.OpRepeat:
+		child := 1
+		if len(re.Sub) > 0 {
+			var ok bool
+			child, ok = regexExpansionCost(re.Sub[0], limit)
+			if !ok {
+				return 0, false
+			}
+		}
+		copies := re.Max
+		if copies < 0 {
+			copies = re.Min + 1
+		}
+		if copies < 1 {
+			copies = 1
+		}
+		if child > limit/copies {
+			return 0, false
+		}
+		cost := child * copies
+		if cost > limit {
+			return 0, false
+		}
+		return max(cost, 1), true
+	case syntax.OpCharClass:
+		cost := max(len(re.Rune)/2, 1)
+		if cost > limit {
+			return 0, false
+		}
+		return cost, true
+	default:
+		cost := 1
+		if re.Op == syntax.OpLiteral && len(re.Rune) > 1 {
+			cost = len(re.Rune)
+		}
+		if cost > limit {
+			return 0, false
+		}
+		for _, sub := range re.Sub {
+			subCost, ok := regexExpansionCost(sub, limit-cost)
+			if !ok {
+				return 0, false
+			}
+			cost += subCost
+			if cost > limit {
+				return 0, false
+			}
+		}
+		return cost, true
+	}
 }
 
 // commandWord widens a match to the surrounding whitespace-delimited word so
@@ -329,12 +403,15 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side strin
 	var matches []Match
 	var reasons []string
 	foldRemote := false
+	nfcRemote := false
 	if side == "remote" {
 		if caps.caseSensitive != nil {
 			foldRemote = !*caps.caseSensitive
 		} else {
 			foldRemote = !strings.EqualFold(caps.os, "linux")
 		}
+		// Case-sensitive APFS/HFS+ on macOS still treats NFC and NFD paths identically.
+		nfcRemote = foldRemote || strings.EqualFold(caps.os, "darwin")
 	}
 	for _, p := range policies {
 		if !applies(p, keyID, connectionID, "files", aliases...) {
@@ -360,11 +437,13 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side strin
 			// are common (including unprobed remote hosts). This only broadens
 			// a denial, never a grant.
 			if side == "local" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
-				target, protected = cases.Fold().String(norm.NFC.String(target)), cases.Fold().String(norm.NFC.String(protected))
+				target, protected = canonicalCaseless(target), canonicalCaseless(protected)
 			} else if side == "remote" {
 				target, protected = path.Clean(target), path.Clean(protected)
 				if foldRemote {
-					target, protected = cases.Fold().String(norm.NFC.String(target)), cases.Fold().String(norm.NFC.String(protected))
+					target, protected = canonicalCaseless(target), canonicalCaseless(protected)
+				} else if nfcRemote {
+					target, protected = norm.NFC.String(target), norm.NFC.String(protected)
 				}
 			}
 			matched := target == protected
@@ -397,6 +476,12 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side strin
 		return &Failure{Code: "intercepted", Message: locales.T("messageFileOperationDeniedByInterceptionPolicy") + strings.Join(reasons, "; "), Hits: hits, Matches: matches}
 	}
 	return nil
+}
+
+// canonicalCaseless implements Unicode UAX #15 / D145 canonical caseless
+// normalization (NFC -> Fold -> NFC) so folded decompositions still match.
+func canonicalCaseless(s string) string {
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(s)))
 }
 
 // Canonicalize the existing ancestor; a create target may not exist yet. A

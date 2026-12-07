@@ -126,6 +126,29 @@ func stageNeedsReadAccess(node *Node) bool {
 	return stagedAtFinalMode(node) && node.Staged.Mode&0400 == 0
 }
 
+// stagedMatchesPreCommitChmod reports whether entry on disk matches a completed
+// stage whose approved destination mode (such as 0200 or 0400) was applied by
+// PreservePermissions before a crash could journal PhaseCommitting.
+func stagedMatchesPreCommitChmod(node *Node, entry fileclient.Entry) bool {
+	if node.Staged == nil || node.Approved == nil || node.Checkpoint == nil ||
+		node.Checkpoint.Offset != node.Entry.Size || node.Digest == "" ||
+		node.Checkpoint.Digest != node.Digest || !node.Approved.ModeKnown || !entry.ModeKnown ||
+		!entry.Mode.IsRegular() {
+		return false
+	}
+	mask := fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+	if entry.Mode&mask != node.Approved.Mode&mask {
+		return false
+	}
+	expected := *node.Staged
+	expected.Mode, expected.ModeKnown = entry.Mode, true
+	if !sameTransferEntry(entry, expected) {
+		return false
+	}
+	return node.Staged.Owner == "" || entry.Owner == node.Staged.Owner ||
+		(node.Approved.Owner != "" && entry.Owner == node.Approved.Owner)
+}
+
 func recordPrivateStageMode(node *Node) {
 	for _, baseline := range []*fileclient.Entry{node.Staged, node.Partial} {
 		if baseline != nil {

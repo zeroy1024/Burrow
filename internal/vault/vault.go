@@ -99,15 +99,17 @@ func OpenWithKeyStore(ctx context.Context, db *store.Store, directory string, ke
 	}
 	// Retain the header only. Secret ciphertext is read when requested.
 	m.snapshot.Items = nil
-	if snapshot.State == "ready" && snapshot.Header.Mode == "local" && snapshot.Header.KeyStorage == "keychain" {
-		// Unlock with the original Keychain item before rotating into a file-backed
-		// generation. Keep that item available for old backups and failed upgrades.
-		if _, err := m.ChangeProtection(ctx, "", "", false); err != nil {
-			m.Close()
-			return nil, err
+	if !db.ReadOnly() {
+		if snapshot.State == "ready" && snapshot.Header.Mode == "local" && snapshot.Header.KeyStorage == "keychain" {
+			// Unlock with the original Keychain item before rotating into a file-backed
+			// generation. Keep that item available for old backups and failed upgrades.
+			if _, err := m.ChangeProtection(ctx, "", "", false); err != nil {
+				m.Close()
+				return nil, err
+			}
 		}
+		m.gcOrphanLocalKeys()
 	}
-	m.gcOrphanLocalKeys()
 	return m, nil
 }
 
@@ -349,13 +351,13 @@ func (m *Manager) cleanupUncommittedLocalKey(h store.VaultHeader) {
 
 // gcOrphanLocalKeys removes stale local wrapping key files left behind by
 // interrupted rotations or failed post-commit cleanups. It runs only after
-// startup verifies and unlocks a file-backed local header.
+// startup verifies and unlocks a file-backed local header on a writable store.
 func (m *Manager) gcOrphanLocalKeys() {
-	if m.blocked || m.snapshot.State != "ready" || len(m.key) != 32 || m.directory == "" {
+	if m.blocked || m.db == nil || m.db.ReadOnly() || m.snapshot.State != "ready" || len(m.key) != 32 || m.directory == "" {
 		return
 	}
 	h := m.snapshot.Header
-	if h.Mode != "local" || h.KeyStorage != "file" || validateHeader(h) != nil {
+	if h.Mode != "local" || h.KeyStorage == "keychain" || validateHeader(h) != nil {
 		return
 	}
 	dir := filepath.Join(m.directory, "vault-keys")
@@ -363,27 +365,58 @@ func (m *Manager) gcOrphanLocalKeys() {
 	if err != nil || !info.IsDir() {
 		return
 	}
+	activeInfo, err := os.Lstat(m.localPath(h.LocalKeyID))
+	if err != nil || !activeInfo.Mode().IsRegular() {
+		return
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
-	active := h.LocalKeyID + ".key"
 	removed := false
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
 			continue
 		}
 		name := entry.Name()
-		if !strings.HasSuffix(name, ".key") || name == active {
+		stem, ok := strings.CutSuffix(name, ".key")
+		if !ok || !validID(stem) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(dir, name)); err == nil {
+		candidate := filepath.Join(dir, name)
+		entryInfo, err := os.Lstat(candidate)
+		if err != nil || !entryInfo.Mode().IsRegular() || os.SameFile(activeInfo, entryInfo) {
+			continue
+		}
+		if belongsToOtherVault(candidate, h.ID) {
+			continue
+		}
+		if err := os.Remove(candidate); err == nil {
 			removed = true
 		}
 	}
 	if removed {
 		_ = syncDirectory(dir)
 	}
+}
+
+func belongsToOtherVault(path, vaultID string) bool {
+	f, err := openRegularKeyFile(path)
+	if err != nil {
+		return true
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, 4097))
+	closeErr := f.Close()
+	defer clear(data)
+	if readErr != nil || closeErr != nil || len(data) > 4096 {
+		return true
+	}
+	var saved localKey
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return false
+	}
+	defer clear(saved.Key)
+	return saved.VaultID != "" && saved.VaultID != vaultID
 }
 
 func (m *Manager) prepareHeader(password string, protected bool) (store.VaultSnapshot, []byte, error) {

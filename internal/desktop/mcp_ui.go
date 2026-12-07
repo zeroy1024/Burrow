@@ -150,6 +150,7 @@ type mcpUIState struct {
 	keysScroll, policiesScroll, auditScroll, drawerScroll, agentListScroll               ui.ScrollState
 	agentListBar                                                                         scrollbarState
 	agentAllScroll                                                                       terminalScrollState
+	agentAllVirtual                                                                      agentVirtualState
 	keys                                                                                 []mcpSecretKey
 	policies                                                                             []mcpPolicy
 	audits                                                                               []mcpAuditItem

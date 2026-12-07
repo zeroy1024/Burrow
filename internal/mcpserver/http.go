@@ -402,16 +402,19 @@ func agentHits(failure *Failure) []map[string]any {
 	hits := make([]map[string]any, 0, len(failure.Hits))
 	for i, h := range failure.Hits {
 		hit := map[string]any{"policy_id": h.PolicyID, "policy_name": h.Name, "policy_version": h.Version,
-			"category": h.Category, "rule": h.Rule, "action": h.Action, "matched": failure.Matches[i].Text}
-		m := failure.Matches[i]
-		if m.Context != "" && m.Context != m.Text {
-			hit["context"] = m.Context
-		}
-		if m.Via != "" {
-			hit["via"] = m.Via
-		}
-		if m.Fallback != "" {
-			hit["fallback"] = m.Fallback
+			"category": h.Category, "rule": h.Rule, "action": h.Action}
+		if i < len(failure.Matches) {
+			m := failure.Matches[i]
+			hit["matched"] = m.Text
+			if m.Context != "" && m.Context != m.Text {
+				hit["context"] = m.Context
+			}
+			if m.Via != "" {
+				hit["via"] = m.Via
+			}
+			if m.Fallback != "" {
+				hit["fallback"] = m.Fallback
+			}
 		}
 		hits = append(hits, hit)
 	}

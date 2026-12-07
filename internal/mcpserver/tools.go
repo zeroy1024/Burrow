@@ -142,9 +142,15 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	s.operations.Add(1)
 	s.mu.Unlock()
 	defer s.operations.Done()
+	slotHeld := false
 	select {
 	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
+		slotHeld = true
+		defer func() {
+			if slotHeld {
+				<-s.slots
+			}
+		}()
 	default:
 		busy := store.MCPOperation{ID: rand.Text(), KeyID: keyID, Action: name, Status: "failed", ErrorCode: "busy", StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC()}
 		if inbound != nil {
@@ -386,6 +392,8 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		if err != nil {
 			return out, err
 		}
+		execCtx, execCancel := context.WithTimeout(ctx, time.Duration(in.Timeout)*time.Second)
+		defer execCancel()
 		if approver != nil {
 			req := CommandApprovalRequest{
 				OperationID: op.ID,
@@ -395,19 +403,50 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 				Command:     in.Command,
 				Uncertain:   analysis.Uncertain,
 			}
-			if err := approver(ctx, req); err != nil {
+			// Release the execution slot while awaiting approval so stalled
+			// interactive prompts cannot starve other MCP tool calls.
+			<-s.slots
+			slotHeld = false
+			err := approver(execCtx, req)
+			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) || errors.Is(execCtx.Err(), context.DeadlineExceeded) {
+					out["timed_out"] = true
+				}
 				var failure *Failure
 				if !errors.As(err, &failure) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 					err = fail("approval_denied", err.Error())
 				}
 				return out, err
 			}
-			if err := ctx.Err(); err != nil {
+			if err := execCtx.Err(); err != nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					out["timed_out"] = true
+				}
+				return out, err
+			}
+			select {
+			case s.slots <- struct{}{}:
+				slotHeld = true
+			case <-execCtx.Done():
+				if errors.Is(execCtx.Err(), context.DeadlineExceeded) {
+					out["timed_out"] = true
+				}
+				return out, execCtx.Err()
+			}
+			// Re-verify authorization, endpoint identity, and command policy after
+			// potentially long approval waits.
+			_, current, err := s.Authorize(execCtx, key.ID, connection.ID, "exec")
+			if err != nil {
+				return out, err
+			}
+			if current.ID != connection.ID || current.Identity != connection.Identity || current.Protocol != "ssh" {
+				return out, fail("permission_denied", locales.T("messageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged"))
+			}
+			connection = current
+			if _, err := s.checkCommand(execCtx, key.ID, connection.ID, in.Command, false); err != nil {
 				return out, err
 			}
 		}
-		execCtx, execCancel := context.WithTimeout(ctx, time.Duration(in.Timeout)*time.Second)
-		defer execCancel()
 		var observe func(bool, []byte)
 		if observed != nil {
 			chunk := *observed

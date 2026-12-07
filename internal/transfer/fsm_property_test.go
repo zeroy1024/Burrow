@@ -1468,6 +1468,167 @@ func TestTransferFSMWriteOnlyCommitRecoveryAcrossBackends(t *testing.T) {
 			})
 		}
 	}
+
+	// Simulate a true SIGKILL right after PreservePermissions Chmod(0200) and
+	// before PhaseCommitting is persisted: reload the LAST successfully journaled
+	// snapshot (which still has PhaseStaged, Committing=false, Staged.Mode=0600)
+	// while the staged file on disk is already 0200.
+	for _, backendName := range []string{"local", "sftp", "ftp"} {
+		t.Run(backendName+"/sigkill_post_chmod_pre_commit_journal", func(t *testing.T) {
+			payload := []byte("sigkill-post-chmod-payload")
+			original := []byte("old-write-only-content")
+			batch := &Batch{ID: 1}
+			batch.Policy.Store(1) // Overwrite
+
+			var (
+				job        *Job
+				newClients func() (fileclient.Client, fileclient.Client, func())
+				verify     func(string)
+				listParts  func() []string
+			)
+			switch backendName {
+			case "local":
+				base, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				srcDir := filepath.Join(base, "src")
+				dstDir := filepath.Join(base, "dst")
+				if err := os.MkdirAll(srcDir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(dstDir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				srcFile := filepath.Join(srcDir, "secret.txt")
+				dstFile := filepath.Join(dstDir, "secret.txt")
+				if err := os.WriteFile(srcFile, payload, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(dstFile, original, 0200); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(dstFile, 0600) })
+				job = &Job{
+					SourceRemote: true, SourcePath: srcFile, TargetPath: dstDir,
+					Name: "secret.txt", DestinationKey: "local", Batch: batch,
+					Temporary: make(map[string]struct{}),
+				}
+				newClients = func() (fileclient.Client, fileclient.Client, func()) {
+					s := fileclient.NewLocal()
+					d, err := fileclient.OpenLocalRoot(ctx, dstDir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return s, d, func() { _ = s.Close(); _ = d.Close() }
+				}
+				verify = func(p string) {
+					info, err := os.Lstat(p)
+					if err != nil {
+						t.Fatalf("stat %s: %v", p, err)
+					}
+					if info.Mode().Perm() != 0200 {
+						t.Fatalf("local mode = %o, want 0200", info.Mode().Perm())
+					}
+					_ = os.Chmod(p, 0600)
+					got, err := os.ReadFile(p)
+					if err != nil || !bytes.Equal(got, payload) {
+						t.Fatalf("local payload = %q err=%v", got, err)
+					}
+				}
+				listParts = func() []string { return leftoverLocalParts(t, dstDir) }
+			case "sftp":
+				srcFS := newVFS(false)
+				dstFS := newVFS(false)
+				srcFS.mkdirAll("/src")
+				dstFS.mkdirAll("/dst")
+				srcFS.writeFile("/src/secret.txt", payload, 0600)
+				dstFS.writeFile("/dst/secret.txt", original, 0200)
+				job = &Job{
+					SourceRemote: false, SourcePath: "/src/secret.txt", TargetPath: "/dst",
+					Name: "secret.txt", DestinationKey: "remote", Batch: batch,
+					Temporary: make(map[string]struct{}),
+				}
+				newClients = func() (fileclient.Client, fileclient.Client, func()) {
+					s := newMockSFTPClient(srcFS, nil)
+					d := newMockSFTPClient(dstFS, nil)
+					return s, d, func() { _ = s.Close(); _ = d.Close() }
+				}
+				verify = func(p string) {
+					got, mode, ok := dstFS.readFileRaw(p)
+					if !ok || mode != 0200 || !bytes.Equal(got, payload) {
+						t.Fatalf("sftp target: ok=%v mode=%o got=%q", ok, mode, got)
+					}
+				}
+				listParts = func() []string { return dstFS.leftoverPartFiles("/dst") }
+			case "ftp":
+				srcFS := newVFS(false)
+				dstFS := newVFS(false)
+				srcFS.mkdirAll("/src")
+				dstFS.mkdirAll("/dst")
+				srcFS.writeFile("/src/secret.txt", payload, 0600)
+				dstFS.writeFile("/dst/secret.txt", original, 0200)
+				job = &Job{
+					SourceRemote: false, SourcePath: "/src/secret.txt", TargetPath: "/dst",
+					Name: "secret.txt", DestinationKey: "remote", Batch: batch,
+					Temporary: make(map[string]struct{}),
+				}
+				newClients = func() (fileclient.Client, fileclient.Client, func()) {
+					s := newMockSFTPClient(srcFS, nil)
+					d := newMockFTPClient(dstFS, nil)
+					return s, d, func() { _ = s.Close(); _ = d.Close() }
+				}
+				verify = func(p string) {
+					got, mode, ok := dstFS.readFileRaw(p)
+					if !ok || mode != 0200 || !bytes.Equal(got, payload) {
+						t.Fatalf("ftp target: ok=%v mode=%o got=%q", ok, mode, got)
+					}
+				}
+				listParts = func() []string { return dstFS.leftoverPartFiles("/dst") }
+			}
+
+			var recovered *Job
+			var locks Locks
+			src, dst, closeFn := newClients()
+			err := job.Execute(ctx, &Run{
+				JournalNode: func(n *Node) error {
+					if n.Phase() == PhaseCommitting {
+						// Fail BEFORE persisting PhaseCommitting, simulating SIGKILL right after Chmod(0200).
+						return errInjectedCrash
+					}
+					recovered = roundTripAndValidateJob(t, job)
+					return nil
+				},
+			}, src, dst, &locks)
+			closeFn()
+			assertNoLeakedLocks(t, &locks)
+			if err == nil {
+				t.Fatal("expected injected SIGKILL crash before PhaseCommitting journal")
+			}
+			if recovered == nil {
+				t.Fatal("no pre-Chmod journal snapshot recorded")
+			}
+			if recovered.Root.Phase() != PhaseStaged || recovered.Root.Staged == nil || recovered.Root.Staged.Mode.Perm()&0600 != 0600 {
+				t.Fatalf("persisted snapshot phase=%s staged=%+v, want PhaseStaged with pre-Chmod rw mode", recovered.Root.Phase(), recovered.Root.Staged)
+			}
+
+			// Retry must recover cleanly to PhaseDone with 0200 preserved and zero leftover temps.
+			src2, dst2, closeFn2 := newClients()
+			err = recovered.Execute(ctx, &Run{}, src2, dst2, &locks)
+			closeFn2()
+			assertNoLeakedLocks(t, &locks)
+			if err != nil {
+				t.Fatalf("recovery after SIGKILL post-Chmod failed: %v", err)
+			}
+			if recovered.Root.Phase() != PhaseDone {
+				t.Fatalf("final phase = %s, want done", recovered.Root.Phase())
+			}
+			if len(recovered.Temporary) != 0 || len(listParts()) != 0 {
+				t.Fatalf("leftover temps: job=%v fs=%v", recovered.Temporary, listParts())
+			}
+			verify(recovered.Root.Destination)
+		})
+	}
 }
 
 func TestTransferFSMCaseInsensitiveDirectoryCollisionPreventsSilentOverwrite(t *testing.T) {

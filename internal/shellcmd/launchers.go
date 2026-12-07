@@ -842,9 +842,15 @@ func containerEntrypoint(args []Arg) *Arg {
 type inlineRunner struct {
 	codeShort      []byte
 	codeLong       []string
+	printEval      bool // node -p / --print: evaluates positional or pairs with -e/--eval
 	valShort       []byte
 	valLong        []string
 	optValShort    []byte
+	octalOptShort  []byte
+	perlDebugShort bool // perl -d[:mod] consumes rest only when followed by ':'
+	rubyWarnShort  bool // ruby -W[0|1|2|:] / -K[code]
+	noRunShort     []byte
+	noRunLong      []string
 	targetShort    []byte
 	targetLong     []string
 	stopTargetOnly bool
@@ -856,40 +862,64 @@ var (
 		codeShort:      []byte{'c'},
 		valShort:       []byte{'W', 'X'},
 		valLong:        []string{"--check-hash-based-pycs"},
+		noRunShort:     []byte{'V', 'h'},
+		noRunLong:      []string{"--version", "--help", "--help-env", "--help-xoptions", "--help-all"},
 		targetShort:    []byte{'m'},
 		stopTargetOnly: true,
 		oneCode:        true,
 	}
 	perlRunner = &inlineRunner{
-		codeShort:   []byte{'e', 'E'},
-		valShort:    []byte{'I', 'x', 'F', 'M', 'm'},
-		optValShort: []byte{'i', '0', 'C', 'd', 'D', 'l'},
+		codeShort:      []byte{'e', 'E'},
+		valShort:       []byte{'I', 'F', 'M', 'm'},
+		optValShort:    []byte{'i', 'C', 'D', 'x'},
+		octalOptShort:  []byte{'0', 'l'},
+		perlDebugShort: true,
+		noRunShort:     []byte{'v', 'V', 'h'},
+		noRunLong:      []string{"--version", "--help"},
 	}
 	rubyRunner = &inlineRunner{
-		codeShort:   []byte{'e'},
-		valShort:    []byte{'I', 'r', 'C', 'F', 'E'},
-		valLong:     []string{"--encoding", "--external-encoding", "--internal-encoding"},
-		optValShort: []byte{'i', 'W', 'K', '0'},
+		codeShort:     []byte{'e'},
+		valShort:      []byte{'I', 'r', 'C', 'F', 'E'},
+		valLong:       []string{"--encoding", "--external-encoding", "--internal-encoding", "--disable", "--enable", "--parser", "--backtrace-limit"},
+		optValShort:   []byte{'i'},
+		octalOptShort: []byte{'0'},
+		rubyWarnShort: true,
+		noRunShort:    []byte{'v', 'h'},
+		noRunLong:     []string{"--version", "--help", "--copyright"},
 	}
 	nodeRunner = &inlineRunner{
-		codeShort: []byte{'e', 'p'},
-		codeLong:  []string{"--eval", "--print"},
+		codeShort: []byte{'e'},
+		codeLong:  []string{"--eval"},
+		printEval: true,
 		valShort:  []byte{'r', 'C'},
-		valLong: []string{"--require", "--import", "--conditions", "--env-file", "--input-type",
-			"--loader", "--experimental-loader", "--redirect-warnings", "--diagnostic-dir",
-			"--heapsnapshot-signal", "--title"},
+		valLong: []string{
+			"--require", "--import", "--conditions", "--env-file", "--env-file-if-exists",
+			"--input-type", "--loader", "--experimental-loader", "--redirect-warnings",
+			"--diagnostic-dir", "--report-dir", "--report-directory", "--report-filename",
+			"--report-signal", "--cpu-prof-dir", "--cpu-prof-name", "--cpu-prof-interval",
+			"--heap-prof-dir", "--heap-prof-name", "--heap-prof-interval", "--icu-data-dir",
+			"--openssl-config", "--tls-cipher-list", "--heapsnapshot-signal", "--title",
+			"--watch-path", "--test-name-pattern", "--test-reporter", "--test-reporter-destination",
+			"--test-shard", "--allow-fs-read", "--allow-fs-write",
+		},
+		noRunShort: []byte{'v', 'h'},
+		noRunLong:  []string{"--version", "--help"},
 	}
 	phpRunner = &inlineRunner{
 		codeShort:   []byte{'r', 'R', 'B', 'E', 'e'},
 		codeLong:    []string{"--run", "--process-code", "--process-begin", "--process-end"},
 		valShort:    []byte{'c', 'd', 'z', 'S', 't'},
 		valLong:     []string{"--php-ini", "--define", "--zend-extension"},
+		noRunShort:  []byte{'v', 'h', 'm', 'i'},
+		noRunLong:   []string{"--version", "--help", "--modules", "--info"},
 		targetShort: []byte{'f', 'F'},
 		targetLong:  []string{"--file", "--process-file"},
 	}
 	luaRunner = &inlineRunner{
-		codeShort: []byte{'e'},
-		valShort:  []byte{'l'},
+		codeShort:   []byte{'e'},
+		valShort:    []byte{'l', 'j'},
+		optValShort: []byte{'O'},
+		noRunShort:  []byte{'v'},
 	}
 )
 
@@ -942,7 +972,10 @@ func argsHaveDynamic(args []Arg) bool {
 // gates inspect them without statically parsing every host language.
 func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f frame) {
 	var codes []Arg
+	hasCodeFlag := false
+	printEval := false
 	hasTarget := false
+	noRun := false
 	optionsDone := false
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
@@ -951,12 +984,18 @@ func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f fram
 				a.uncertain(f.script, name+locales.T("messageArgumentsContainDynamicContent"), f.through(name).via)
 				return
 			}
-			hasTarget = true
+			if printEval && len(codes) == 0 {
+				codes = append(codes, arg)
+			} else {
+				hasTarget = true
+			}
 			break
 		}
 		v := arg.Value
 		if optionsDone || len(v) < 2 || v[0] != '-' {
-			if v != "-" {
+			if printEval && len(codes) == 0 {
+				codes = append(codes, arg)
+			} else if v != "-" {
 				hasTarget = true
 			}
 			break
@@ -968,7 +1007,14 @@ func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f fram
 		if strings.HasPrefix(v, "--") {
 			opt, attached, hasEq := strings.Cut(v, "=")
 			switch {
+			case r.printEval && opt == "--print":
+				hasCodeFlag = true
+				printEval = true
+				if hasEq {
+					codes = append(codes, Arg{Value: attached, raw: attached})
+				}
 			case slices.Contains(r.codeLong, opt):
+				hasCodeFlag = true
 				if hasEq {
 					codes = append(codes, Arg{Value: attached, raw: attached})
 				} else if i+1 < len(args) {
@@ -987,6 +1033,8 @@ func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f fram
 				if !hasEq {
 					i++
 				}
+			case slices.Contains(r.noRunLong, opt):
+				noRun = true
 			}
 			continue
 		}
@@ -995,7 +1043,11 @@ func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f fram
 			ch := v[j]
 			rest := v[j+1:]
 			switch {
+			case r.printEval && ch == 'p':
+				hasCodeFlag = true
+				printEval = true
 			case slices.Contains(r.codeShort, ch):
+				hasCodeFlag = true
 				if rest != "" {
 					codes = append(codes, Arg{Value: rest, raw: rest})
 				} else if i+1 < len(args) {
@@ -1020,19 +1072,39 @@ func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f fram
 					i++
 				}
 				j = len(v)
+			case slices.Contains(r.octalOptShort, ch):
+				for j+1 < len(v) && v[j+1] >= '0' && v[j+1] <= '7' {
+					j++
+				}
+			case r.perlDebugShort && ch == 'd':
+				if strings.HasPrefix(rest, ":") {
+					j = len(v)
+				}
+			case r.rubyWarnShort && ch == 'W':
+				if strings.HasPrefix(rest, ":") {
+					j = len(v)
+				} else if len(rest) > 0 && (rest[0] == '0' || rest[0] == '1' || rest[0] == '2') {
+					j++
+				}
+			case r.rubyWarnShort && ch == 'K':
+				if len(rest) > 0 {
+					j++
+				}
 			case slices.Contains(r.optValShort, ch):
 				j = len(v)
+			case slices.Contains(r.noRunShort, ch):
+				noRun = true
 			}
 		}
 		if stopLoop {
 			break
 		}
 	}
-	if len(codes) > 0 {
+	if len(codes) > 0 || hasCodeFlag {
 		a.markInlineUncertain(name, codes, args[1:], f)
 		return
 	}
-	if !hasTarget && f.hasStdin {
+	if !hasTarget && !noRun && f.hasStdin {
 		a.markStdinUncertain(f.through(name))
 	}
 }
@@ -1053,6 +1125,15 @@ func (a *analyzer) markInlineUncertain(name string, codes, allArgs []Arg, f fram
 	if joined := strings.Join(staticParts, "\n"); joined != "" && !strings.Contains(text, joined) {
 		text += "\n" + joined
 	}
+	for _, in := range f.stdin {
+		part := f.script
+		if in.parse {
+			part = in.text
+		}
+		if part != "" && !strings.Contains(text, part) {
+			text += "\n" + part
+		}
+	}
 	a.uncertain(text, reason, subFrame.via)
 }
 
@@ -1071,18 +1152,32 @@ func (a *analyzer) markStdinUncertain(f frame) {
 	}
 }
 
+func isStdinProgramPath(v string) bool {
+	return v == "-" || v == "/dev/stdin" || v == "/dev/fd/0"
+}
+
 func (a *analyzer) awk(name string, args []Arg, f frame) {
 	var programs []Arg
 	hasProgramFile := false
 	hasInlineOpt := false
+	readsStdinProgram := false
 	optionsDone := false
+	recordProgramFile := func(fileArg Arg) {
+		hasProgramFile = true
+		if fileArg.Dynamic {
+			programs = append(programs, fileArg)
+		} else if isStdinProgramPath(fileArg.Value) {
+			readsStdinProgram = true
+		}
+	}
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
 		if arg.Dynamic {
 			if !hasProgramFile && !hasInlineOpt && len(programs) == 0 {
 				programs = append(programs, arg)
+				break
 			}
-			break
+			continue
 		}
 		v := arg.Value
 		if !optionsDone && len(v) > 1 && v[0] == '-' {
@@ -1102,9 +1197,13 @@ func (a *analyzer) awk(name string, args []Arg, f frame) {
 						programs = append(programs, args[i])
 					}
 				case "--file", "--exec":
-					hasProgramFile = true
-					if !hasEq {
+					if hasEq {
+						recordProgramFile(Arg{Value: attached, raw: attached})
+					} else if i+1 < len(args) {
 						i++
+						recordProgramFile(args[i])
+					} else {
+						hasProgramFile = true
 					}
 					if opt == "--exec" {
 						i = len(args)
@@ -1131,9 +1230,13 @@ func (a *analyzer) awk(name string, args []Arg, f frame) {
 					}
 					j = len(v)
 				case 'f', 'E':
-					hasProgramFile = true
-					if rest == "" {
+					if rest != "" {
+						recordProgramFile(Arg{Value: rest, raw: rest})
+					} else if i+1 < len(args) {
 						i++
+						recordProgramFile(args[i])
+					} else {
+						hasProgramFile = true
 					}
 					if ch == 'E' {
 						stopLoop = true
@@ -1143,6 +1246,9 @@ func (a *analyzer) awk(name string, args []Arg, f frame) {
 					if rest == "" {
 						i++
 					}
+					j = len(v)
+				case 'o', 'p', 'd', 'D':
+					// gawk short flags with optional attached filenames (e.g. -o/tmp/foo).
 					j = len(v)
 				}
 			}
@@ -1156,14 +1262,26 @@ func (a *analyzer) awk(name string, args []Arg, f frame) {
 		}
 		break
 	}
+	if readsStdinProgram {
+		a.markStdinUncertain(f.through(name))
+	}
 	if len(programs) == 0 {
 		return
 	}
 	var flagged []Arg
+	var combined strings.Builder
 	for _, p := range programs {
-		if p.Dynamic || hasAwkSystemCall(p.Value) {
+		if p.Dynamic {
 			flagged = append(flagged, p)
+			continue
 		}
+		if combined.Len() > 0 {
+			combined.WriteByte('\n')
+		}
+		combined.WriteString(p.Value)
+	}
+	if combined.Len() > 0 && hasAwkDangerousOp(combined.String()) {
+		flagged = append(flagged, programs...)
 	}
 	if len(flagged) == 0 {
 		return
@@ -1171,28 +1289,165 @@ func (a *analyzer) awk(name string, args []Arg, f frame) {
 	a.markInlineUncertain(name, flagged, args[1:], f)
 }
 
-func hasAwkSystemCall(program string) bool {
-	for offset := 0; offset < len(program); {
-		idx := strings.Index(program[offset:], "system")
-		if idx < 0 {
-			return false
+// hasAwkDangerousOp scans an awk program (ignoring comments, double-quoted
+// strings, and /.../ regex literals) for external command execution or file
+// redirection: system(...), pipe/coprocess operators (|, |&), append (>>), or
+// output redirection (>) inside print/printf statements.
+func hasAwkDangerousOp(program string) bool {
+	inPrint := false
+	parenDepth := 0
+	regexAllowed := true
+	n := len(program)
+	skipLineCont := func(i int) int {
+		for i < n && program[i] == '\\' {
+			if i+1 < n && program[i+1] == '\n' {
+				i += 2
+				continue
+			}
+			if i+2 < n && program[i+1] == '\r' && program[i+2] == '\n' {
+				i += 3
+				continue
+			}
+			break
 		}
-		pos := offset + idx
-		offset = pos + len("system")
-		if pos > 0 && isIdentChar(program[pos-1]) {
-			continue
+		return i
+	}
+	for i := 0; i < n; {
+		i = skipLineCont(i)
+		if i >= n {
+			break
 		}
-		j := offset
-		for j < len(program) && (program[j] == ' ' || program[j] == '\t' || program[j] == '\r' || program[j] == '\n') {
-			j++
-		}
-		if j < len(program) && program[j] == '(' {
+		ch := program[i]
+		switch {
+		case ch == '#':
+			for i < n && program[i] != '\n' {
+				i++
+			}
+		case ch == '"':
+			i++
+			for i < n && program[i] != '"' {
+				if program[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				i++
+			}
+			if i < n {
+				i++
+			}
+			regexAllowed = false
+		case ch == '/' && regexAllowed:
+			i++
+			inClass := false
+			for i < n {
+				c := program[i]
+				if c == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if c == '[' {
+					inClass = true
+				} else if c == ']' {
+					inClass = false
+				} else if c == '/' && !inClass {
+					i++
+					break
+				} else if c == '\n' {
+					break
+				}
+				i++
+			}
+			regexAllowed = false
+		case ch == '|':
+			if i+1 < n && program[i+1] == '|' {
+				i += 2
+				regexAllowed = true
+				continue
+			}
 			return true
+		case ch == '>':
+			if i+1 < n && program[i+1] == '>' {
+				return true
+			}
+			if inPrint && parenDepth == 0 {
+				return true
+			}
+			if i+1 < n && program[i+1] == '=' {
+				i += 2
+			} else {
+				i++
+			}
+			regexAllowed = true
+		case ch == '(':
+			parenDepth++
+			i++
+			regexAllowed = true
+		case ch == ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
+			i++
+			regexAllowed = false
+		case ch == ';' || ch == '\n' || ch == '{' || ch == '}':
+			if parenDepth == 0 {
+				inPrint = false
+			}
+			i++
+			regexAllowed = true
+		case ch == ' ' || ch == '\t' || ch == '\r':
+			i++
+		case isIdentStart(ch):
+			start := i
+			i++
+			for i < n && isIdentChar(program[i]) {
+				i++
+			}
+			ident := program[start:i]
+			switch ident {
+			case "system":
+				j := i
+				for j < n {
+					j = skipLineCont(j)
+					if j < n && (program[j] == ' ' || program[j] == '\t' || program[j] == '\r' || program[j] == '\n') {
+						j++
+						continue
+					}
+					break
+				}
+				if j < n && program[j] == '(' {
+					return true
+				}
+				regexAllowed = false
+			case "print", "printf":
+				if parenDepth == 0 {
+					inPrint = true
+				}
+				regexAllowed = true
+			case "return", "in", "delete", "do", "else":
+				regexAllowed = true
+			default:
+				regexAllowed = false
+			}
+		case ch >= '0' && ch <= '9':
+			for i < n && ((program[i] >= '0' && program[i] <= '9') || program[i] == '.') {
+				i++
+			}
+			regexAllowed = false
+		case ch == ']':
+			i++
+			regexAllowed = false
+		default:
+			i++
+			regexAllowed = true
 		}
 	}
 	return false
 }
 
+func isIdentStart(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
 func isIdentChar(b byte) bool {
-	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+	return isIdentStart(b) || (b >= '0' && b <= '9')
 }

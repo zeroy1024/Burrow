@@ -205,6 +205,8 @@ func FuzzParseUnixFTPTimeAt(f *testing.F) {
 	f.Add("Bad", "1", "12:00", jul01)
 	f.Add("Jan", "1", "202", jul01)
 	f.Add("Jan", "1", "25:00", jul01)
+	f.Add("Jan 1", "", "2025", int64(0))
+	f.Add("Jan 1", "", "12:00", jul01)
 
 	f.Fuzz(func(t *testing.T, month, day, clockOrYear string, nowUnix int64) {
 		now := time.Unix(nowUnix, 0).UTC()

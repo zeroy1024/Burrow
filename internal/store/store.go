@@ -33,7 +33,14 @@ var vaultSchema string
 type Store struct {
 	db                  *sql.DB
 	lock                *os.File
+	readOnly            bool
 	transferCheckpoints bool
+}
+
+// ReadOnly reports whether the store was opened as an immutable snapshot without
+// acquiring the database lock.
+func (s *Store) ReadOnly() bool {
+	return s.readOnly
 }
 
 type rowScanner interface{ Scan(...any) error }
