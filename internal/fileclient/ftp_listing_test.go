@@ -420,6 +420,12 @@ func TestFTPM15TimeMLSDAndSymlinkReconciliation(t *testing.T) {
 	if err != nil || feb29.Year() != 2024 || feb29.Day() != 29 {
 		t.Fatalf("parseUnixFTPTimeAt(Feb 29 in 2025) = %v, %v; want 2024-02-29", feb29, err)
 	}
+	// Feb 29 late in a leap year (>6 months later) must not shift into a non-leap year (Mar 1).
+	decLeap := time.Date(2024, 12, 1, 0, 0, 0, 0, time.UTC)
+	feb29Late, err := parseUnixFTPTimeAt("Feb", "29", "12:00", decLeap)
+	if err != nil || feb29Late.Year() != 2024 || feb29Late.Month() != time.February || feb29Late.Day() != 29 {
+		t.Fatalf("parseUnixFTPTimeAt(Feb 29 on 2024-12-01) = %v, %v; want 2024-02-29", feb29Late, err)
+	}
 
 	// MLSD symlink target containing spaces & Unix special entry types.
 	for _, tc := range []struct {

@@ -198,6 +198,14 @@ func (c *localClient) OpenWrite(ctx context.Context, name string, offset int64, 
 	return stream, nil
 }
 
+func (c *localClient) OpenCreateExclusive(ctx context.Context, name string) (io.WriteCloser, error) {
+	stream, err := c.open(ctx, name, 0, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
 func (c *localClient) open(ctx context.Context, name string, offset int64, flags int) (*localFile, error) {
 	if offset < 0 {
 		return nil, &fs.PathError{Op: "seek", Path: name, Err: fs.ErrInvalid}
@@ -212,9 +220,15 @@ func (c *localClient) open(ctx context.Context, name string, offset int64, flags
 	}
 	defer parent.Close()
 	base := filepath.Base(name)
+	exclusive := flags&os.O_EXCL != 0
 	info, err := parent.Lstat(base)
-	if err == nil && !info.Mode().IsRegular() {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	if err == nil {
+		if exclusive {
+			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrExist}
+		}
+		if !info.Mode().IsRegular() {
+			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+		}
 	}
 	if err != nil && !(flags&os.O_CREATE != 0 && errors.Is(err, fs.ErrNotExist)) {
 		return nil, err

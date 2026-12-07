@@ -63,6 +63,12 @@ type PrivateStageWriter interface {
 	OpenPrivateWrite(ctx context.Context, name string, offset int64, truncate, create bool) (stream io.WriteCloser, created bool, err error)
 }
 
+// ExclusiveWriter creates a brand-new regular file atomically (O_CREAT|O_EXCL),
+// failing with fs.ErrExist if any entry already exists at name without following symlinks.
+type ExclusiveWriter interface {
+	OpenCreateExclusive(ctx context.Context, name string) (io.WriteCloser, error)
+}
+
 // PrivateDirectoryMaker creates a new empty directory and verifies 0700 before
 // callers may write into it. created remains true after a permission failure,
 // allowing cleanup of this call's directory without taking over existing paths.

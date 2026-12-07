@@ -318,3 +318,46 @@ func TestLocalOpenWritePostCreateFailureUnlinksLeaf(t *testing.T) {
 		t.Fatalf("unexpected leaf created on error: %v", err)
 	}
 }
+
+func TestLocalOpenCreateExclusive(t *testing.T) {
+	t.Parallel()
+	base := localTestDirectory(t)
+	client := fileclient.NewLocal()
+	t.Cleanup(func() { localTestClose(t, client) })
+
+	excl, ok := client.(fileclient.ExclusiveWriter)
+	if !ok {
+		t.Fatal("local client does not implement ExclusiveWriter")
+	}
+	part := filepath.Join(base, ".burrow-excl.part")
+	w, err := excl.OpenCreateExclusive(t.Context(), part)
+	if err != nil {
+		t.Fatalf("OpenCreateExclusive new file = %v", err)
+	}
+	if _, err := io.WriteString(w, "hello"); err != nil {
+		_ = w.Close()
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := excl.OpenCreateExclusive(t.Context(), part); !errors.Is(err, fs.ErrExist) {
+		if w != nil {
+			_ = w.Close()
+		}
+		t.Fatalf("OpenCreateExclusive existing file = %v, want fs.ErrExist", err)
+	}
+	localTestContent(t, part, "hello")
+
+	sym := filepath.Join(base, ".burrow-sym.part")
+	if err := os.Symlink(part, sym); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := excl.OpenCreateExclusive(t.Context(), sym); !errors.Is(err, fs.ErrExist) {
+		if w != nil {
+			_ = w.Close()
+		}
+		t.Fatalf("OpenCreateExclusive symlink = %v, want fs.ErrExist", err)
+	}
+	localTestContent(t, part, "hello")
+}

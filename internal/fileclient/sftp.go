@@ -375,15 +375,100 @@ func (c *sftpClient) OpenRead(ctx context.Context, name string, offset int64) (i
 }
 
 func (c *sftpClient) OpenWrite(ctx context.Context, name string, offset int64, truncate bool) (io.WriteCloser, error) {
-	flags := os.O_WRONLY | os.O_CREATE
-	if truncate {
-		flags |= os.O_TRUNC
-	}
-	stream, err := c.open(ctx, name, offset, flags)
+	stream, err := c.openWrite(ctx, name, offset, truncate, false)
 	if err != nil {
 		return nil, err
 	}
 	return stream, nil
+}
+
+func (c *sftpClient) OpenCreateExclusive(ctx context.Context, name string) (io.WriteCloser, error) {
+	stream, err := c.openWrite(ctx, name, 0, false, true)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
+func (c *sftpClient) openWrite(ctx context.Context, name string, offset int64, truncate, exclusive bool) (*sftpFileStream, error) {
+	if offset < 0 {
+		return nil, fs.ErrInvalid
+	}
+	wire, err := c.wirePath(name)
+	if err != nil {
+		return nil, err
+	}
+	file, err := sftpOperation(c, ctx, func() (*sftp.File, error) {
+		var existing os.FileInfo
+		flags := os.O_WRONLY
+		if exclusive {
+			flags |= os.O_CREATE | os.O_EXCL
+		} else {
+			info, statErr := c.client.Lstat(wire)
+			if statErr == nil {
+				if !sftpRegularFile(info) {
+					return nil, fs.ErrInvalid
+				}
+				existing = info
+			} else if errors.Is(statErr, fs.ErrNotExist) {
+				flags |= os.O_CREATE | os.O_EXCL
+			} else {
+				return nil, statErr
+			}
+		}
+		file, err := c.client.OpenFile(wire, flags)
+		if err != nil {
+			if flags&os.O_EXCL != 0 {
+				if _, statErr := c.client.Lstat(wire); statErr == nil {
+					return nil, errors.Join(fs.ErrExist, err)
+				}
+			}
+			return nil, err
+		}
+		opened, err := file.Stat()
+		if err != nil {
+			return nil, errors.Join(err, file.Close())
+		}
+		if !sftpRegularFile(opened) {
+			return nil, errors.Join(fs.ErrInvalid, file.Close())
+		}
+		if existing != nil {
+			// Verify the opened handle still matches the pre-open regular file and
+			// the path was not swapped to a symlink before truncating or writing.
+			after, err := c.client.Lstat(wire)
+			if err != nil {
+				return nil, errors.Join(err, file.Close())
+			}
+			if !sftpRegularFile(after) || !sameSFTPFileInfo(existing, opened) || !sameSFTPFileInfo(existing, after) {
+				return nil, errors.Join(fs.ErrInvalid, file.Close())
+			}
+			if truncate && opened.Size() != 0 {
+				if err := file.Truncate(0); err != nil {
+					return nil, errors.Join(err, file.Close())
+				}
+			}
+		}
+		if offset != 0 {
+			if _, err := file.Seek(offset, io.SeekStart); err != nil {
+				return nil, errors.Join(err, file.Close())
+			}
+		}
+		return file, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open SFTP file: %w", err)
+	}
+	return newSFTPFileStream(c, file, ctx), nil
+}
+
+func sftpRegularFile(info os.FileInfo) bool {
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	if stat, ok := info.Sys().(*sftp.FileStat); ok && stat.Mode&0o170000 != 0 {
+		return stat.Mode&0o170000 == 0o100000
+	}
+	return true
 }
 
 func (c *sftpClient) open(ctx context.Context, name string, offset int64, flags int) (*sftpFileStream, error) {

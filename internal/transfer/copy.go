@@ -2,25 +2,19 @@ package transfer
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"io/fs"
 	"math"
-	"net"
-	"net/textproto"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -91,7 +85,8 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 			return err
 		}
 	}
-	if err := reconcileTransferCommits(ctx, target, job, job.Root, run); err != nil {
+	committer := newStageCommitter(target, job)
+	if err := reconcileTransferCommits(ctx, committer, job.Root, run); err != nil {
 		return err
 	}
 	run.localCompleted = make(map[string][]string)
@@ -104,11 +99,11 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 			return err
 		}
 	}
-	if err := job.copyNode(ctx, run, source, target, job.Root,
+	if err := job.copyNode(ctx, run, source, target, committer, job.Root,
 		Join(!job.SourceRemote, job.TargetPath, job.Name), reserve); err != nil {
 		return err
 	}
-	return cleanupTransferDirectories(ctx, target, job, job.Root)
+	return committer.CleanupDirectories(ctx, job.Root)
 }
 
 func buildTransferManifest(ctx context.Context, client fileclient.Client, remote bool, source string) (*Node, error) {
@@ -163,23 +158,7 @@ func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remo
 	return node, nil
 }
 
-func (job *Job) copyNode(ctx context.Context, run *Run,
-	source, target fileclient.Client, node *Node, proposed string, reserve func(string, bool) (func(), error),
-) (result error) {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if node.Done || node.Skipped {
-		return nil
-	}
-	if job.MCPFinish != nil {
-		defer func() { result = errors.Join(result, job.MCPFinish(context.WithoutCancel(ctx), node, result)) }()
-	}
-	if job.MCPCheck != nil {
-		if err := job.MCPCheck(ctx, source, target, node, proposed); err != nil {
-			return err
-		}
-	}
+func verifySourceUnchanged(ctx context.Context, source fileclient.Client, node *Node) error {
 	fresh, err := source.Stat(ctx, node.Source)
 	if err != nil {
 		return err
@@ -190,52 +169,116 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 	if fresh.Symlink || fresh.Directory != node.Entry.Directory || (!fresh.Directory && !sameTransferEntry(fresh, node.Entry)) {
 		return locales.Errf("messageTheSourceFileChangedDuringTransfer", node.Source)
 	}
+	return nil
+}
+
+func (job *Job) copyNode(ctx context.Context, run *Run,
+	source, target fileclient.Client, committer *stageCommitter, node *Node, proposed string, reserve func(string, bool) (func(), error),
+) (result error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if phase := node.Phase(); phase == PhaseDone || phase == PhaseSkipped {
+		return nil
+	}
+	if job.MCPFinish != nil {
+		defer func() { result = errors.Join(result, job.MCPFinish(context.WithoutCancel(ctx), node, result)) }()
+	}
+	if job.MCPCheck != nil {
+		if err := job.MCPCheck(ctx, source, target, node, proposed); err != nil {
+			return err
+		}
+	}
+	if err := verifySourceUnchanged(ctx, source, node); err != nil {
+		return err
+	}
 	destRelease, err := job.prepareDestination(ctx, run, source, target, node, proposed, reserve)
-	if err != nil || node.Skipped {
+	if err != nil || node.Phase() == PhaseSkipped {
 		return err
 	}
 	if node.Entry.Directory {
-		if err := run.journalNode(node); err != nil {
-			return err
-		}
-		for _, child := range node.Children {
-			if err := job.copyNode(ctx, run, source, target, child,
-				Join(!job.SourceRemote, node.Destination, child.Entry.Name), reserve); err != nil {
+		return job.copyDirectoryNode(ctx, run, source, target, committer, node, reserve)
+	}
+
+	var handle stageHandle
+	stageVerified := false
+	for {
+		switch node.Phase() {
+		case PhaseDone, PhaseSkipped:
+			return nil
+		case PhasePlanned, PhaseStaging:
+			handle, err = job.stageFileNode(ctx, run, source, target, committer, node)
+			if err != nil {
 				return err
 			}
+			stageVerified = true
+		case PhaseStaged:
+			if !stageVerified {
+				// On retry into PhaseStaged, revalidate the persisted stage and source
+				// bytes before committing; if the artifact vanished, staging streams it fresh.
+				handle, err = job.stageFileNode(ctx, run, source, target, committer, node)
+				if err != nil {
+					return err
+				}
+				stageVerified = true
+				continue
+			}
+			var done bool
+			done, destRelease, err = committer.CommitStaged(ctx, run, source, node, handle, destRelease, reserve)
+			if err != nil || done {
+				return err
+			}
+		default:
+			return locales.Err("messageInvalidTransferCommitPhase")
 		}
-		node.Done = true
-		run.rememberLocalDestination(node.Destination)
-		return run.journalNode(node)
 	}
-	privateWriter, err := prepareStaging(ctx, target, job, node, run)
-	if err != nil {
-		return err
-	}
-	if node.Checkpoint == nil {
-		empty := sha256.Sum256(nil)
-		node.Checkpoint = &Checkpoint{Offset: 0, Digest: hex.EncodeToString(empty[:])}
-	}
+}
+
+func (job *Job) copyDirectoryNode(ctx context.Context, run *Run,
+	source, target fileclient.Client, committer *stageCommitter, node *Node, reserve func(string, bool) (func(), error),
+) error {
 	if err := run.journalNode(node); err != nil {
 		return err
 	}
+	for _, child := range node.Children {
+		if err := job.copyNode(ctx, run, source, target, committer, child,
+			Join(!job.SourceRemote, node.Destination, child.Entry.Name), reserve); err != nil {
+			return err
+		}
+	}
+	node.Done = true
+	run.rememberLocalDestination(node.Destination)
+	return run.journalNode(node)
+}
+
+func (job *Job) stageFileNode(ctx context.Context, run *Run,
+	source, target fileclient.Client, committer *stageCommitter, node *Node,
+) (stageHandle, error) {
+	handle, err := committer.PrepareStage(ctx, node, run)
+	if err != nil {
+		return nil, err
+	}
+	node.initZeroCheckpoint()
+	if err := run.journalNode(node); err != nil {
+		return nil, err
+	}
 	resume, err := prepareTransferResume(ctx, target, node)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	offset := resume.offset
 	run.Bytes.Store(job.DoneBytes + offset)
 	input, err := source.OpenRead(ctx, node.Source, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if offset > 0 {
 		prefix := sha256.New()
 		if _, err := io.CopyN(prefix, input, offset); err != nil {
-			return errors.Join(err, input.Close())
+			return nil, errors.Join(err, input.Close())
 		}
 		if hex.EncodeToString(prefix.Sum(nil)) != node.Checkpoint.Digest {
-			return errors.Join(locales.Errf("messageTheSourceFileChangedDuringTransfer", node.Source), input.Close())
+			return nil, errors.Join(locales.Errf("messageTheSourceFileChangedDuringTransfer", node.Source), input.Close())
 		}
 	}
 	var copied int64
@@ -243,32 +286,24 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 	if offset < node.Entry.Size || !resume.exists {
 		node.Partial = nil
 		var output io.WriteCloser
-		if privateWriter != nil {
-			output, _, err = privateWriter.OpenPrivateWrite(ctx, node.Temporary, offset, offset == 0, false)
-		} else {
-			output, err = target.OpenWrite(ctx, node.Temporary, offset, offset == 0)
-		}
+		output, err = handle.OpenWrite(ctx, node.Temporary, offset, offset == 0, !resume.exists)
 		if err != nil && offset > 0 && errors.Is(err, fileclient.ErrResumeUnsupported) {
 			if closeErr := input.Close(); closeErr != nil {
-				return errors.Join(err, closeErr)
+				return nil, errors.Join(err, closeErr)
 			}
 			offset = 0
 			resume.offset = 0
 			resume.hash = sha256.New()
-			node.Checkpoint = nil
+			node.resetStaging()
 			run.Bytes.Store(job.DoneBytes)
 			input, err = source.OpenRead(ctx, node.Source, 0)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			if privateWriter != nil {
-				output, _, err = privateWriter.OpenPrivateWrite(ctx, node.Temporary, 0, true, false)
-			} else {
-				output, err = target.OpenWrite(ctx, node.Temporary, 0, true)
-			}
+			output, err = handle.OpenWrite(ctx, node.Temporary, 0, true, false)
 		}
 		if err != nil {
-			return errors.Join(err, input.Close())
+			return nil, errors.Join(err, input.Close())
 		}
 		writer := transferCountingWriter{
 			writer: output, bytes: &run.Bytes, written: &run.Written,
@@ -290,602 +325,26 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 		copyErr = locales.Errf("messageTheSourceFileSizeChangedDuringTransfer", node.Source)
 	}
 	if err := errors.Join(copyErr, outputErr, input.Close()); err != nil {
-		return err
+		return nil, err
 	}
 	digest := hex.EncodeToString(resume.hash.Sum(nil))
-	fresh, err = source.Stat(ctx, node.Source)
+	fresh, err := source.Stat(ctx, node.Source)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !sameTransferEntry(fresh, node.Entry) || node.Digest != "" && node.Digest != digest {
-		return locales.Errf("messageTheSourceFileChangedDuringTransfer", node.Source)
+		return nil, locales.Errf("messageTheSourceFileChangedDuringTransfer", node.Source)
 	}
 	written, err := target.Stat(ctx, node.Temporary)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if written.Symlink || written.Directory || written.Size != node.Entry.Size ||
 		written.ModeKnown && !written.Mode.IsRegular() {
-		return locales.Errf("messageTheDestinationTemporaryFileSizeDoesNotMatch", node.Temporary)
+		return nil, locales.Errf("messageTheDestinationTemporaryFileSizeDoesNotMatch", node.Temporary)
 	}
-	node.Staged, node.Partial, node.Digest = &written, &written, digest
-	for {
-		current, err := target.Stat(ctx, node.Destination)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			// Approval belonged to the previous inode. A later arrival must win
-			// an exclusive commit and get its own conflict/permission decision.
-			node.Approved = nil
-		}
-		if err == nil && (node.Approved == nil || !sameTransferEntry(current, *node.Approved)) {
-			destination, approved, newRelease, skip, err := job.chooseDestination(ctx, run, target,
-				node.Destination, node.Entry, reserve)
-			if err != nil {
-				return err
-			}
-			if skip {
-				if destRelease != nil {
-					destRelease()
-				}
-				if err := discardTransferStage(ctx, target, job, node); err != nil {
-					return err
-				}
-				node.Skipped = true
-				job.Total -= node.Total
-				run.Total.Store(job.Total)
-				run.Bytes.Store(job.DoneBytes)
-				return run.journalNode(node)
-			}
-			if !job.SourceRemote && node.StageDirectory == "" && privateWriter == nil && approved != nil && approved.Mode.Perm()&0044 != 0044 {
-				newRelease()
-				return locales.Err("messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot")
-			}
-			if destRelease != nil {
-				destRelease()
-			}
-			destRelease = newRelease
-			node.Destination, node.Approved = destination, approved
-			if node == job.Root && run.DestinationChanged != nil {
-				run.DestinationChanged(job.SourceRemote, destination)
-			}
-			continue // Refresh metadata if conflict handling selected another name.
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
-			return err
-		}
-		if job.MCPCheck != nil {
-			if err := job.MCPCheck(ctx, source, target, node, node.Destination); err != nil {
-				return err
-			}
-		}
-		if err == nil && current.ModeKnown && current.Mode.Perm()&0600 != 0600 {
-			// Persist the completed stage baseline before Chmod strips owner
-			// read/write bits so a crash before Commit cannot retry OpenWrite on
-			// an unwritable staging file.
-			if err := run.journalNode(node); err != nil {
-				return err
-			}
-		}
-		if err := preserveTransferPermissions(ctx, target, node, current, err == nil); err != nil {
-			return err
-		}
-		node.Committing = true
-		if err := run.journalNode(node); err != nil {
-			return err
-		}
-		noReplace := node.Approved == nil
-		err = target.Rename(ctx, node.Temporary, node.Destination, fileclient.RenameOptions{NoReplace: noReplace})
-		if err == nil {
-			markTransferCommitted(job, node, run)
-			run.rememberLocalDestination(node.Destination)
-			return run.journalNode(node)
-		}
-		if noReplace && errors.Is(err, fs.ErrExist) {
-			node.Committing = false
-			continue // The exclusive commit lost a race; ask about the real target.
-		}
-		if !uncertainTransferCommit(ctx, target, err) {
-			node.Committing = false
-			return locales.Errf("messageUnableToCommitTransferredFile", err)
-		}
-		return locales.Errf("messageTheCommitResultIsUncertainRetryingWillVerifyTheStagedFileAndDestination", err)
-	}
-}
-
-type transferCountingWriter struct {
-	journal       func(*Node) error
-	lastJournal   time.Time
-	journalOffset int64
-	writer        io.Writer
-	bytes         *atomic.Int64
-	written       *atomic.Int64
-	hash          hash.Hash
-	offset        int64
-	node          *Node
-}
-
-func (w *transferCountingWriter) Write(buffer []byte) (int, error) {
-	n, err := w.writer.Write(buffer)
-	w.bytes.Add(int64(n))
-	w.written.Add(int64(n))
-	if n > 0 {
-		w.hash.Write(buffer[:n])
-		w.offset += int64(n)
-		w.node.Partial = nil
-		w.node.Checkpoint = &Checkpoint{Offset: w.offset, Digest: hex.EncodeToString(w.hash.Sum(nil))}
-	}
-	if n > 0 && err == nil && (time.Since(w.lastJournal) >= time.Second || w.offset-w.journalOffset >= 4<<20) {
-		if saveErr := w.journal(w.node); saveErr != nil {
-			return n, saveErr
-		}
-		w.lastJournal, w.journalOffset = time.Now(), w.offset
-	}
-	return n, err
-}
-
-type transferResume struct {
-	offset int64
-	hash   hash.Hash
-	exists bool
-}
-
-func prepareTransferResume(ctx context.Context, target fileclient.Client, node *Node) (resume transferResume, err error) {
-	resume.hash = sha256.New()
-	partial, err := target.Stat(ctx, node.Temporary)
-	if errors.Is(err, fs.ErrNotExist) {
-		node.Staged, node.Partial, node.Checkpoint, node.Digest = nil, nil, nil, ""
-		node.Checkpoint = &Checkpoint{Digest: hex.EncodeToString(resume.hash.Sum(nil))}
-		return resume, nil
-	}
-	if err != nil {
-		return resume, err
-	}
-	resume.exists = true
-	if partial.Symlink || partial.Directory || partial.Size < 0 || partial.Size > node.Entry.Size ||
-		partial.ModeKnown && !partial.Mode.IsRegular() {
-		return resume, locales.Errf("messageInvalidTemporaryFileState", node.Temporary)
-	}
-	if checkpoint := node.Checkpoint; checkpoint != nil && checkpoint.Offset > partial.Size {
-		// A failed network write may have acknowledged more bytes than the server
-		// retained. None of that prefix is trusted; rewrite this owned part fully.
-		node.Staged, node.Partial, node.Digest = nil, nil, ""
-		node.Checkpoint = &Checkpoint{Digest: hex.EncodeToString(resume.hash.Sum(nil))}
-		return resume, nil
-	}
-	if node.Staged != nil && !sameTransferEntry(partial, *node.Staged) {
-		return resume, locales.Errf("messageTheVerifiedTemporaryFileHasChanged", node.Temporary)
-	}
-	if node.Partial != nil && !sameTransferEntry(partial, *node.Partial) {
-		return resume, locales.Errf("messageTheRecordedPartialFileHasChanged", node.Temporary)
-	}
-	checkpoint := node.Checkpoint
-	if checkpoint == nil {
-		if partial.Size != 0 {
-			return resume, locales.Err("messageTheStagedFileHasNoVerifiableCheckpoint")
-		}
-		checkpoint = &Checkpoint{Digest: hex.EncodeToString(resume.hash.Sum(nil))}
-	}
-
-	if checkpoint.Offset > 0 {
-		limit := partial.Size
-		if node.Partial == nil && node.Staged == nil {
-			// After a crash the server may still be receiving write buffers
-			// that were queued before the process closed its socket.
-			limit = node.Entry.Size
-		}
-		resume.hash, partial, err = verifiedTransferPrefix(ctx, target, node.Temporary, partial, checkpoint, limit)
-		if err != nil {
-			return resume, err
-		}
-	} else if checkpoint.Digest != hex.EncodeToString(resume.hash.Sum(nil)) {
-		return resume, locales.Err("messageInvalidTransferPrefixCheckpoint")
-	}
-	resume.offset = checkpoint.Offset
-	node.Checkpoint, node.Partial = checkpoint, &partial
-	return resume, nil
-}
-
-func verifiedTransferPrefix(ctx context.Context, target fileclient.Client, name string, partial fileclient.Entry, checkpoint *Checkpoint, limit int64) (hash.Hash, fileclient.Entry, error) {
-	mayGrow := limit > partial.Size
-	for {
-		h, size, err := readTransferPrefix(ctx, target, name, checkpoint, limit)
-		if err != nil {
-			return nil, partial, err
-		}
-		fresh, err := target.Stat(ctx, name)
-		if err != nil {
-			return nil, partial, err
-		}
-		if size == partial.Size && sameTransferEntry(fresh, partial) && partial.Owner == fresh.Owner {
-			return h, fresh, nil
-		}
-
-		// Retry once when only the unconfirmed tail grew. The stored prefix
-		// must still match, and the next read must see a stable file.
-		baseline := fresh
-		baseline.Size, baseline.Modified = partial.Size, partial.Modified
-		if !mayGrow || !sameTransferEntry(baseline, partial) || partial.Owner != fresh.Owner ||
-			partial.ModeKnown != fresh.ModeKnown || fresh.Size <= partial.Size ||
-			size < partial.Size || size > fresh.Size || fresh.Size > limit {
-			return nil, partial, locales.Errf("messageThePartialFileChangedDuringVerification", name)
-		}
-		partial, mayGrow = fresh, false
-	}
-}
-
-func readTransferPrefix(ctx context.Context, target fileclient.Client, name string, checkpoint *Checkpoint, limit int64) (hash.Hash, int64, error) {
-	input, err := target.OpenRead(ctx, name, 0)
-	if err != nil {
-		return nil, 0, locales.Errf("messageUnableToVerifyTheTransferredPortionItWasNotReused", name, err)
-	}
-	h := sha256.New()
-	prefix, readErr := io.CopyN(h, input, checkpoint.Offset)
-	tail := int64(0)
-	if readErr == nil {
-		// FTP requires the RETR data stream to reach EOF before its final reply.
-		// Unacknowledged trailing bytes are discarded and overwritten on resume.
-		tail, readErr = io.Copy(io.Discard, transferSizedReader(input, limit-checkpoint.Offset))
-	}
-	closeErr := input.Close()
-	if readErr != nil || closeErr != nil {
-		return nil, 0, errors.Join(readErr, closeErr)
-	}
-	if hex.EncodeToString(h.Sum(nil)) != checkpoint.Digest {
-		return nil, 0, locales.Errf("messageTheTransferredContentHasChangedItWasNotReused", name)
-	}
-	if tail > limit-checkpoint.Offset {
-		return nil, 0, locales.Errf("messageThePartialFileChangedDuringVerification", name)
-	}
-	return h, prefix + tail, nil
-}
-
-func preserveTransferPermissions(ctx context.Context, target fileclient.Client, node *Node, current fileclient.Entry, exists bool) error {
-	if !exists {
-		// A new target keeps its client's creation policy. Requiring chmod here
-		// would reject otherwise valid uploads to FTP servers without SITE CHMOD.
-		return nil
-	}
-	if preserver, ok := target.(fileclient.PermissionPreserver); ok {
-		if err := preserver.PreservePermissions(ctx, node.Destination, node.Temporary); err != nil {
-			return locales.Errf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
-		}
-		staged, err := target.Stat(ctx, node.Temporary)
-		if err != nil {
-			return err
-		}
-		if staged.Symlink || staged.Directory || staged.Size != node.Entry.Size {
-			return locales.Errf("messageTheStagedFileHasChangedFileNotCommitted", node.Temporary)
-		}
-		node.Staged, node.Partial = &staged, &staged
-		return nil
-	}
-	if !current.ModeKnown {
-		return locales.Errf("messageUnableToVerifyTheExistingDestinationSPermissionsOverwritingBlocked", node.Destination)
-	}
-	if !current.Mode.IsRegular() {
-		return locales.Errf("messageTheDestinationIsNotARegularFileOverwritingBlocked", node.Destination)
-	}
-	mask := fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
-	mode := current.Mode & mask
-	setter, ok := target.(fileclient.PermissionSetter)
-	if !ok {
-		return locales.Errf("messageTheDestinationDoesNotSupportPreservingFilePermissionsFileNotCommitted", node.Destination)
-	}
-	stager, isSFTP := target.(fileclient.PrivateStageDirectory)
-	verifyOwner := isSFTP && current.Mode.Perm()&0044 != 0044
-	refreshStage := func() {
-		statCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if latest, statErr := target.Stat(statCtx, node.Temporary); statErr == nil &&
-			!latest.Symlink && !latest.Directory && latest.Size == node.Entry.Size {
-			node.Staged, node.Partial = &latest, &latest
-		}
-	}
-	if verifyOwner {
-		if err := stager.PreserveStageGroup(ctx, node.Temporary, node.Destination); err != nil {
-			return locales.Errf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
-		}
-	}
-	if err := setter.Chmod(ctx, node.Temporary, mode); err != nil {
-		if verifyOwner {
-			refreshStage()
-		}
-		return locales.Errf("messageUnableToPreserveDestinationPermissionsFileNotCommitted", node.Destination, err)
-	}
-	// Record the new permission bits before Stat so a subsequent cancel or drop
-	// does not leave node.Staged stuck on the pre-Chmod 0600 baseline.
-	if node.Staged != nil {
-		updated := *node.Staged
-		updated.Mode = (updated.Mode &^ mask) | mode
-		updated.ModeKnown = true
-		if verifyOwner {
-			updated.Owner = current.Owner
-		}
-		node.Staged, node.Partial = &updated, &updated
-	}
-	staged, err := target.Stat(ctx, node.Temporary)
-	if err != nil {
-		refreshStage()
-		return err
-	}
-	if staged.Symlink || staged.Directory || staged.Size != node.Entry.Size ||
-		!staged.ModeKnown || staged.Mode&mask != mode || verifyOwner && staged.Owner != current.Owner {
-		return locales.Errf("messageUnableToVerifyStagedFilePermissionsFileNotCommitted", node.Temporary)
-	}
-	node.Staged, node.Partial = &staged, &staged
-	return nil
-}
-
-func transferSizedReader(reader io.Reader, size int64) io.Reader {
-	if size < math.MaxInt64 {
-		return io.LimitReader(reader, size+1)
-	}
-	return reader
-}
-
-func hashTransferFile(ctx context.Context, client fileclient.Client, name string, size int64) (string, error) {
-	input, err := client.OpenRead(ctx, name, 0)
-	if err != nil {
-		return "", err
-	}
-	hash := sha256.New()
-	count, copyErr := io.CopyBuffer(hash, transferSizedReader(input, size), make([]byte, 64<<10))
-	closeErr := input.Close()
-	if copyErr != nil || closeErr != nil {
-		return "", errors.Join(copyErr, closeErr)
-	}
-	if count != size {
-		return "", locales.Errf("messageTheVerificationFileSizeHasChanged", name)
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func uncertainTransferCommit(ctx context.Context, target fileclient.Client, err error) bool {
-	if ctx.Err() != nil || errors.Is(err, fs.ErrClosed) || errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, net.ErrClosed) ||
-		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var network net.Error
-	var protocol textproto.ProtocolError
-	if errors.As(err, &network) || errors.As(err, &protocol) {
-		return true
-	}
-	select {
-	case <-target.Done():
-		return true
-	default:
-		return false
-	}
-}
-
-func markTransferCommitted(job *Job, node *Node, run *Run) {
-	delete(job.Temporary, node.Temporary)
-	node.Temporary, node.Done, node.Committing = "", true, false
-	node.Partial, node.Checkpoint = nil, nil
-	job.DoneBytes += node.Entry.Size
-	run.Bytes.Store(job.DoneBytes)
-}
-
-func discardTransferStage(ctx context.Context, target fileclient.Client, job *Job, node *Node) error {
-	absent, err := prepareStageCleanup(ctx, target, node)
-	if err != nil {
-		return err
-	}
-	if node.Temporary != "" {
-		if !absent[node.Temporary] {
-			if err := target.Remove(ctx, node.Temporary, false); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
-		job.forgetTemporary(node, node.Temporary)
-	}
-	if node.StageDirectory != "" {
-		if !absent[node.StageDirectory] {
-			if err := target.Remove(ctx, node.StageDirectory, true); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
-		delete(job.Temporary, node.StageDirectory)
-		node.StageDirectory = ""
-		node.StageSetupFailed = false
-	}
-	return nil
-}
-
-func verifyCompletedTransfers(ctx context.Context, target fileclient.Client, node *Node, run *Run) error {
-	if node.Skipped {
-		return nil
-	}
-	if node.Done {
-		entry, err := target.Stat(ctx, node.Destination)
-		if err != nil {
-			return locales.Errf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, err)
-		}
-		if entry.Symlink || entry.Directory != node.Entry.Directory ||
-			!entry.Directory && (entry.Size != node.Entry.Size || entry.ModeKnown && !entry.Mode.IsRegular()) {
-			return locales.Errf("messageTheCompletedDestinationTypeOrSizeHasChangedQueueItAgain", node.Destination)
-		}
-		// Skip redundant full-file network re-hashing for already-committed files
-		// whose remote/local stat metadata still matches the staged baseline.
-		if !entry.Directory && node.Digest != "" && !matchesCommittedStat(node, entry) {
-			digest, err := hashTransferFile(ctx, target, node.Destination, node.Entry.Size)
-			if err != nil && !matchesUnreadableDestination(node, entry, err) {
-				return locales.Errf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, err)
-			}
-			if err == nil && digest != node.Digest {
-				return locales.Errf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, locales.Err("messageTheDestinationContentsDoNotMatch"))
-			}
-		}
-		if err := run.checkLocalDestination(ctx, target, node.Destination); err != nil {
-			return err
-		}
-		run.rememberLocalDestination(node.Destination)
-	}
-	for _, child := range node.Children {
-		if err := verifyCompletedTransfers(ctx, target, child, run); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func matchesCommittedStat(node *Node, entry fileclient.Entry) bool {
-	return node.Staged != nil && !node.Staged.Modified.IsZero() &&
-		entry.ModeKnown == node.Staged.ModeKnown && entry.Owner == node.Staged.Owner &&
-		sameTransferEntry(entry, *node.Staged)
-}
-
-func matchesUnreadableDestination(node *Node, entry fileclient.Entry, err error) bool {
-	// An overwrite can deliberately preserve a write-only target. In that case
-	// only the committed metadata is available to the same user on retry.
-	return errors.Is(err, fs.ErrPermission) && node.Approved != nil && node.Staged != nil &&
-		node.Approved.ModeKnown && node.Approved.Mode.Perm()&0400 == 0 &&
-		node.Staged.ModeKnown && entry.ModeKnown && entry.Mode == node.Staged.Mode &&
-		entry.Owner != "" && entry.Owner == node.Staged.Owner && sameTransferEntry(entry, *node.Staged)
-}
-
-func reconcileTransferCommits(ctx context.Context, target fileclient.Client, job *Job, node *Node, run *Run) error {
-	if node.Committing {
-		if err := recoverTransferCommit(ctx, target, job, node, run); err != nil {
-			return err
-		}
-	}
-	for _, child := range node.Children {
-		if err := reconcileTransferCommits(ctx, target, job, child, run); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func recoverTransferCommit(ctx context.Context, target fileclient.Client, job *Job, node *Node, run *Run) error {
-	uncertain := func(err error) error {
-		return locales.Errf("messageTheCommitResultIsStillUncertainVerifyItThenRetryOrCancelAnd", node.Destination, err)
-	}
-	var partial fileclient.Entry
-	var partialErr error
-	if node.StageDirectory != "" {
-		err := checkStageDirectory(ctx, target, node)
-		if errors.Is(err, fileclient.ErrStageAbsent) {
-			partialErr = fs.ErrNotExist
-		} else if err != nil {
-			return uncertain(err)
-		}
-	}
-	if partialErr == nil {
-		partial, partialErr = target.Stat(ctx, node.Temporary)
-	}
-	if partialErr != nil && !errors.Is(partialErr, fs.ErrNotExist) {
-		return uncertain(partialErr)
-	}
-	partialExists := partialErr == nil
-	if partialExists && (partial.Symlink || partial.Directory || partial.Size < 0 || partial.Size > node.Entry.Size) {
-		return uncertain(locales.Err("messageTheStagedFileTypeOrSizeHasChanged"))
-	}
-	_, isPrivateStage := target.(fileclient.PrivateStageDirectory)
-	identity, isLocalIdentity := target.(fileclient.FileIdentity)
-	if (isPrivateStage || isLocalIdentity) && partialExists && stageNeedsReadAccess(node) && partial.Mode == 0600 {
-		if isPrivateStage && node.StageDirectory == "" {
-			if err := checkLegacyStage(ctx, target, node); err != nil {
-				return uncertain(err)
-			}
-		}
-		if !matchesStageBaseline(node, partial) {
-			return uncertain(locales.Err("messageTheVerifiedStagedFileHasChanged"))
-		}
-		recordPrivateStageMode(node)
-	}
-	if partialExists && node.Staged != nil && !sameTransferEntry(partial, *node.Staged) {
-		return uncertain(locales.Err("messageTheVerifiedStagedFileHasChanged"))
-	}
-	entry, targetErr := target.Stat(ctx, node.Destination)
-	if errors.Is(targetErr, fs.ErrNotExist) {
-		if partialExists {
-			node.Committing = false
-			return nil // The owned bytes remain staged; no final target exists.
-		}
-		return uncertain(locales.Err("messageNeitherTheStagedFileNorTheDestinationExists"))
-	}
-	if targetErr != nil {
-		return uncertain(targetErr)
-	}
-	if entry.Symlink || entry.Directory || entry.Size != node.Entry.Size ||
-		entry.ModeKnown && !entry.Mode.IsRegular() {
-		if partialExists {
-			node.Committing = false
-			return nil
-		}
-		return uncertain(locales.Err("messageTheDestinationTypeOrSizeDoesNotMatch"))
-	}
-	if node.Digest == "" {
-		return uncertain(locales.Err("messageTheCommitCheckpointIsMissingItsDigest"))
-	}
-	if partialExists && node.Approved == nil {
-		if isLocalIdentity {
-			same, err := identity.SameFile(ctx, node.Temporary, node.Destination)
-			if err != nil {
-				return uncertain(err)
-			}
-			if !same {
-				// Distinct inode means the NoReplace commit did not succeed; let
-				// normal conflict handling decide instead of adopting an unrelated file.
-				node.Committing = false
-				return nil
-			}
-		} else if isPrivateStage {
-			// SFTP rename consumes the stage on success; a surviving stage proves
-			// the destination was not replaced by this commit.
-			node.Committing = false
-			return nil
-		}
-	}
-	if (isPrivateStage || isLocalIdentity) && partialExists && node.Approved != nil && entry.ModeKnown && entry.Mode.Perm()&0400 == 0 && sameTransferEntry(entry, *node.Approved) && entry.Owner == node.Approved.Owner {
-		// A successful SFTP or local rename consumes the stage. A surviving stage and
-		// the approved write-only target can retry without reading the original.
-		node.Committing = false
-		return nil
-	}
-	digest, err := hashTransferFile(ctx, target, node.Destination, node.Entry.Size)
-	if err != nil {
-		if !partialExists && matchesUnreadableDestination(node, entry, err) {
-			markTransferCommitted(job, node, run)
-			return nil
-		}
-		return uncertain(locales.Errf("messageUnableToReadBackTheDestinationForVerification", err))
-	}
-	fresh, err := target.Stat(ctx, node.Destination)
-	if err != nil {
-		return uncertain(err)
-	}
-	if !sameTransferEntry(fresh, entry) {
-		return uncertain(locales.Err("messageTheDestinationChangedDuringVerification"))
-	}
-	if digest != node.Digest {
-		if partialExists {
-			node.Committing = false
-			return nil
-		}
-		return uncertain(locales.Err("messageTheDestinationContentsDoNotMatch"))
-	}
-	if partialExists {
-		absent, err := prepareStageCleanup(ctx, target, node)
-		if err != nil {
-			return uncertain(err)
-		}
-		if !absent[node.Temporary] {
-			if err := target.Remove(ctx, node.Temporary, false); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return uncertain(locales.Errf("messageDestinationContentsVerifiedButTheStagedCopyCouldNotBeCleanedUp", err))
-			}
-		}
-	}
-	markTransferCommitted(job, node, run)
-	return nil
+	node.markStaged(written, digest)
+	return handle, nil
 }
 
 func (job *Job) prepareDestination(ctx context.Context, run *Run,
@@ -904,9 +363,7 @@ func (job *Job) prepareDestination(ctx context.Context, run *Run,
 				return nil, err
 			}
 			if skip {
-				node.Skipped = true
-				job.Total -= node.Total
-				run.Total.Store(job.Total)
+				node.markSkipped(job, run)
 				return nil, run.journalNode(node)
 			}
 		} else {
@@ -1088,13 +545,6 @@ func validTransferDestinationName(source, target string, directory bool) bool {
 	return true
 }
 
-func sameTransferEntry(left, right fileclient.Entry) bool {
-	modeMatches := !left.ModeKnown || !right.ModeKnown ||
-		left.Mode.Perm() == right.Mode.Perm() && left.Mode.Type() == right.Mode.Type()
-	return left.Size == right.Size && left.Directory == right.Directory && left.Symlink == right.Symlink &&
-		left.Modified.Equal(right.Modified) && modeMatches
-}
-
 func SafeName(name string) bool {
 	return utf8.ValidString(name) && localfs.ValidName(name)
 }
@@ -1211,364 +661,6 @@ func transferAbsolute(ctx context.Context, client fileclient.Client, remote bool
 	return filepath.Clean(name), nil
 }
 
-func prepareStaging(ctx context.Context, target fileclient.Client, job *Job, node *Node, run *Run) (fileclient.PrivateStageWriter, error) {
-	maker, canMakeDirectory := target.(fileclient.PrivateDirectoryMaker)
-	writer, _ := target.(fileclient.PrivateStageWriter)
-	private := node.StageDirectory != ""
-	if !job.SourceRemote && node.Approved != nil {
-		if !node.Approved.ModeKnown {
-			return nil, locales.Errf("messageUnableToVerifyTheExistingDestinationSPermissionsOverwritingBlocked", node.Destination)
-		}
-		private = private || node.Approved.Mode.Perm()&0044 != 0044
-	}
-	if !private {
-		writer = nil
-	} else if !canMakeDirectory {
-		return nil, locales.Errf("messageThisConnectionCannotSafelyCreateAPrivateTemporaryFileBeforeUploadingOverwritingThe", node.Destination)
-	}
-
-	if node.StageDirectory != "" {
-		err := checkStageDirectory(ctx, target, node)
-		switch {
-		case errors.Is(err, fileclient.ErrStageAbsent):
-			dir, part := node.StageDirectory, node.Temporary
-			if part != "" {
-				job.forgetTemporary(node, part)
-			}
-			job.forgetTemporary(node, dir)
-		case errors.Is(err, fileclient.ErrPendingStageFile):
-			if err := target.Remove(ctx, Join(true, node.StageDirectory, "content"), false); err != nil {
-				return nil, err
-			}
-		case err != nil:
-			return nil, err
-		}
-	}
-
-	if private && node.Temporary != "" {
-		if writer == nil && node.StageDirectory == "" {
-			return nil, locales.Err("messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot")
-		}
-		if writer != nil {
-			if node.StageDirectory == "" {
-				err := checkLegacyStage(ctx, target, node)
-				if err == nil && stagedAtFinalMode(node) && !stageNeedsReadAccess(node) {
-					// The next step reads back the full checkpoint. Reuse a verified
-					// finished part without reopening it for writes or changing its mode.
-					return writer, nil
-				}
-				if err == nil && stageNeedsReadAccess(node) {
-					if err := restoreStageRead(ctx, target, node); err != nil {
-						return nil, err
-					}
-				}
-				if err != nil && !errors.Is(err, fileclient.ErrStageAbsent) {
-					return nil, err
-				}
-			}
-			output, _, err := writer.OpenPrivateWrite(ctx, node.Temporary, 0, false, false)
-			if err == nil {
-				recordPrivateStageMode(node)
-				return writer, output.Close()
-			}
-			if !errors.Is(err, fileclient.ErrStageAbsent) {
-				return nil, err
-			}
-			job.forgetTemporary(node, node.Temporary)
-		}
-	}
-	if node.Temporary != "" {
-		if stageNeedsReadAccess(node) {
-			if err := restoreStageRead(ctx, target, node); err != nil {
-				return nil, err
-			}
-		}
-		return writer, nil
-	}
-	for node.StageDirectory == "" {
-		var suffix [16]byte
-		if _, err := rand.Read(suffix[:]); err != nil {
-			return nil, err
-		}
-		name := ".burrow-" + hex.EncodeToString(suffix[:]) + ".part"
-		temporary := Join(!job.SourceRemote, Dir(!job.SourceRemote, node.Destination), name)
-		if temporary == node.Destination {
-			continue
-		}
-		if private {
-			created, err := maker.MkdirPrivate(ctx, temporary)
-			if created {
-				node.StageDirectory = temporary
-				node.StageSetupFailed = err != nil
-				job.Temporary[temporary] = struct{}{}
-				err = errors.Join(err, run.journalNode(node))
-			} else if errors.Is(err, fs.ErrExist) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			if _, err := target.Stat(ctx, temporary); err == nil {
-				continue
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
-			}
-			node.Temporary = temporary
-			job.Temporary[temporary] = struct{}{}
-			return nil, nil
-		}
-	}
-	if node.StageSetupFailed {
-		node.StageSetupFailed = false
-		if err := run.journalNode(node); err != nil {
-			return nil, err
-		}
-	}
-	name := Join(!job.SourceRemote, node.StageDirectory, "content")
-	if writer != nil {
-		file, created, err := writer.OpenPrivateWrite(ctx, name, 0, false, true)
-		if created {
-			node.Temporary = name
-			job.Temporary[name] = struct{}{}
-		}
-		if err != nil {
-			return nil, err
-		}
-		return writer, file.Close()
-	}
-	node.Temporary = name
-	job.Temporary[name] = struct{}{}
-	return nil, nil
-}
-
-func checkStageDirectory(ctx context.Context, target fileclient.Client, node *Node) error {
-	if node.StageDirectory == "" {
-		return nil
-	}
-	if checker, ok := target.(fileclient.PrivateStageDirectory); ok {
-		use := fileclient.StageWithContent
-		if node.Temporary == "" {
-			use = fileclient.StageCreatePending
-			if node.StageSetupFailed {
-				use = fileclient.StageEmpty
-			}
-		}
-		return checker.CheckPrivateDirectory(ctx, node.StageDirectory, use)
-	}
-	entry, err := target.Stat(ctx, node.StageDirectory)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return fileclient.ErrStageAbsent
-		}
-		return err
-	}
-	if !entry.Directory || entry.Symlink || !entry.ModeKnown || entry.Mode.Perm() != 0700 {
-		return locales.Err("messagePrivateStagingDirectoryPermissionsChangedUploadWillNotContinue")
-	}
-	return nil
-}
-
-// A recovered commit may already have applied the approved destination's permissions.
-func stagedAtFinalMode(node *Node) bool {
-	return node.Staged != nil && node.Approved != nil && node.Checkpoint != nil &&
-		node.Checkpoint.Offset == node.Entry.Size && node.Digest != "" &&
-		node.Checkpoint.Digest == node.Digest && node.Staged.ModeKnown && node.Staged.Mode == node.Approved.Mode
-}
-
-func stageNeedsReadAccess(node *Node) bool {
-	return stagedAtFinalMode(node) && node.Staged.Mode&0400 == 0
-}
-
-func recordPrivateStageMode(node *Node) {
-	for _, baseline := range []*fileclient.Entry{node.Staged, node.Partial} {
-		if baseline != nil {
-			baseline.Mode, baseline.ModeKnown = 0600, true
-		}
-	}
-}
-
-func checkLegacyStage(ctx context.Context, target fileclient.Client, node *Node) error {
-	checker, ok := target.(fileclient.PrivateStageDirectory)
-	if !ok {
-		return nil
-	}
-	var finalMode fs.FileMode
-	if stagedAtFinalMode(node) {
-		finalMode = node.Staged.Mode
-	}
-	if err := checker.CheckLegacyStage(ctx, node.Temporary, finalMode); err != nil {
-		return err
-	}
-	if node.Staged == nil && node.Partial == nil {
-		return nil
-	}
-	entry, err := target.Stat(ctx, node.Temporary)
-	if err != nil {
-		return err
-	}
-	if !matchesStageBaseline(node, entry) {
-		return locales.Errf("messageTheRecordedPartialFileHasChanged", node.Temporary)
-	}
-	return nil
-}
-
-func matchesStageBaseline(node *Node, entry fileclient.Entry) bool {
-	for _, baseline := range []*fileclient.Entry{node.Staged, node.Partial} {
-		if baseline == nil {
-			continue
-		}
-		expected := *baseline
-		if stageNeedsReadAccess(node) && entry.Mode == 0600 {
-			expected.Mode = 0600
-		}
-		if !sameTransferEntry(entry, expected) || entry.Owner != baseline.Owner {
-			return false
-		}
-	}
-	return true
-}
-
-// Keep the approved destination mode intact; it is reapplied immediately before rename.
-func restoreStageRead(ctx context.Context, target fileclient.Client, node *Node) error {
-	setter, ok := target.(fileclient.PermissionSetter)
-	if !ok {
-		return errors.ErrUnsupported
-	}
-	if err := setter.Chmod(ctx, node.Temporary, 0600); err != nil {
-		return err
-	}
-	recordPrivateStageMode(node)
-	return nil
-}
-
-func Cleanup(ctx context.Context, target fileclient.Client, job *Job) error {
-	absent, err := prepareStageCleanup(ctx, target, job.Root)
-	if err != nil {
-		return err
-	}
-	var failures []error
-	names := make([]string, 0, len(job.Temporary))
-	for name := range job.Temporary {
-		names = append(names, name)
-	}
-	slices.SortFunc(names, func(a, b string) int { return len(b) - len(a) })
-	for _, name := range names {
-		if !absent[name] {
-			entry, err := target.Stat(ctx, name)
-			if err == nil {
-				privateDirectory := transferPrivateDirectory(job.Root, name)
-				if entry.Symlink || entry.Directory != privateDirectory {
-					err = locales.Err("messageTheTemporaryFileWasReplacedDeletionBlocked")
-				} else {
-					err = target.Remove(ctx, name, privateDirectory)
-				}
-			} else if errors.Is(err, fs.ErrNotExist) {
-				err = nil
-			}
-			if err != nil {
-				failures = append(failures, fmt.Errorf("%s: %w", name, err))
-				continue
-			}
-		}
-		job.forgetTemporary(job.Root, name)
-	}
-	return errors.Join(failures...)
-}
-
-// Validate the whole manifest before removing any pending empty create slots.
-func prepareStageCleanup(ctx context.Context, target fileclient.Client, node *Node) (map[string]bool, error) {
-	absent := make(map[string]bool)
-	var pending []string
-	if err := checkCleanupStages(ctx, target, node, absent, &pending); err != nil {
-		return nil, err
-	}
-	for _, slot := range pending {
-		if err := target.Remove(ctx, slot, false); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-	}
-	return absent, nil
-}
-
-func checkCleanupStages(ctx context.Context, target fileclient.Client, node *Node, absent map[string]bool, pending *[]string) error {
-	checker, ok := target.(fileclient.PrivateStageDirectory)
-	if !ok || node == nil {
-		return nil
-	}
-	var err error
-	switch {
-	case node.StageDirectory != "":
-		use := fileclient.StageWithContent
-		if node.Temporary == "" {
-			use = fileclient.StageCancelPending
-			if node.Done || node.Skipped || node.StageSetupFailed {
-				use = fileclient.StageRemoveEmpty
-			}
-		}
-		err = checker.CheckPrivateDirectory(ctx, node.StageDirectory, use)
-		if errors.Is(err, fileclient.ErrPendingStageFile) {
-			*pending = append(*pending, Join(true, node.StageDirectory, "content"))
-			err = nil
-		}
-		if errors.Is(err, fileclient.ErrStageAbsent) {
-			absent[node.StageDirectory] = true
-			if node.Temporary != "" {
-				absent[node.Temporary] = true
-			}
-			err = nil
-		}
-	case node.Temporary != "" && node.Approved != nil && node.Approved.Mode.Perm()&0044 != 0044:
-		err = checkLegacyStage(ctx, target, node)
-		if errors.Is(err, fileclient.ErrStageAbsent) {
-			absent[node.Temporary] = true
-			err = nil
-		}
-
-	}
-	if err == nil && node.Temporary != "" && !absent[node.Temporary] && (node.StageDirectory != "" || node.Approved != nil && node.Approved.Mode.Perm()&0044 != 0044) {
-		entry, statErr := target.Stat(ctx, node.Temporary)
-		switch {
-		case errors.Is(statErr, fs.ErrNotExist):
-			absent[node.Temporary] = true
-		case statErr != nil:
-			err = statErr
-		case !matchesStageBaseline(node, entry):
-			err = locales.Err("messageTheTemporaryFileWasReplacedDeletionBlocked")
-		case node.Checkpoint != nil && node.Checkpoint.Offset > 0:
-			if entry.Size < node.Checkpoint.Offset {
-				err = locales.Err("messageTheTemporaryFileWasReplacedDeletionBlocked")
-			} else {
-				if stageNeedsReadAccess(node) {
-					err = restoreStageRead(ctx, target, node)
-					entry.Mode = 0600
-				}
-				if err == nil {
-					_, _, err = verifiedTransferPrefix(ctx, target, node.Temporary, entry, node.Checkpoint, entry.Size)
-				}
-			}
-		case node.Checkpoint != nil && node.Checkpoint.Offset == 0:
-			empty := sha256.Sum256(nil)
-			if node.Checkpoint.Digest != hex.EncodeToString(empty[:]) {
-				err = locales.Err("messageInvalidTransferPrefixCheckpoint")
-			} else if entry.Symlink || entry.Directory || entry.Size < 0 || entry.Size > node.Entry.Size || entry.ModeKnown && !entry.Mode.IsRegular() {
-				err = locales.Err("messageTheTemporaryFileWasReplacedDeletionBlocked")
-			}
-		case entry.Size != 0:
-			err = locales.Err("messageTheStagedFileHasNoVerifiableCheckpoint")
-		}
-	}
-	if err != nil {
-		return err
-	}
-	for _, child := range node.Children {
-		if err := checkCleanupStages(ctx, target, child, absent, pending); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (job *Job) forgetTemporary(node *Node, name string) {
 	delete(job.Temporary, name)
 	clearTransferTemporary(node, name)
@@ -1606,35 +698,4 @@ func transferPrivateDirectory(node *Node, name string) bool {
 		}
 	}
 	return false
-}
-
-func cleanupTransferDirectories(ctx context.Context, target fileclient.Client, job *Job, node *Node) error {
-	for _, child := range node.Children {
-		if err := cleanupTransferDirectories(ctx, target, job, child); err != nil {
-			return err
-		}
-	}
-	name := node.StageDirectory
-	if _, owned := job.Temporary[name]; !owned {
-		return nil
-	}
-	entry, err := target.Stat(ctx, name)
-	if err == nil {
-		if !entry.Directory || entry.Symlink {
-			return locales.Err("messageThePrivateStagingDirectoryWasReplacedCleanupBlocked")
-		}
-		if checker, ok := target.(fileclient.PrivateStageDirectory); ok {
-			if err := checker.CheckPrivateDirectory(ctx, name, fileclient.StageRemoveEmpty); err != nil {
-				return err
-			}
-		}
-		if err := target.Remove(ctx, name, true); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	delete(job.Temporary, name)
-	node.StageDirectory, node.StageSetupFailed = "", false
-	return nil
 }

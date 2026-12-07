@@ -1468,7 +1468,7 @@ func parseUnixFTPTimeAt(month, day, clockOrYear string, now time.Time) (time.Tim
 	if err != nil {
 		return time.Time{}, fmt.Errorf("parse Unix FTP LIST time: %w", err)
 	}
-	if value.Year() == now.Year() {
+	if value.Year() == now.Year() && !(value.Month() == time.February && value.Day() == 29) {
 		if !value.Before(now.AddDate(0, 6, 0)) {
 			value = value.AddDate(-1, 0, 0)
 		} else if value.Before(now.AddDate(0, -6, 0)) {

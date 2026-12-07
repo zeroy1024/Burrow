@@ -102,6 +102,164 @@ func TestSFTPFileStreamReusesWorkerAndBufferAndRenameMetadata(t *testing.T) {
 	}
 }
 
+func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
+	var _ ExclusiveWriter = (*sftpClient)(nil)
+
+	root := t.TempDir()
+	c1, c2 := net.Pipe()
+	server, err := sftp.NewServer(c2, sftp.WithServerWorkingDirectory(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_ = server.Serve()
+		c2.Close()
+	}()
+	t.Cleanup(func() {
+		server.Close()
+		c1.Close()
+	})
+
+	sc, err := sftp.NewClientPipe(c1, c1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sc.Close() })
+
+	client := &sftpClient{
+		client:   sc,
+		stream:   c1,
+		cancel:   func() {},
+		home:     root,
+		done:     make(chan struct{}),
+		readGate: make(chan struct{}, 1),
+		codec:    filenameCodec{name: "UTF-8"},
+	}
+
+	// 1. Overwrite-truncate on an existing regular file must truncate stale tail bytes.
+	regular := filepath.Join(root, "regular.txt")
+	if err := os.WriteFile(regular, []byte("old-longer-payload"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := client.OpenWrite(t.Context(), regular, 0, true)
+	if err != nil {
+		t.Fatalf("OpenWrite truncate existing regular = %v", err)
+	}
+	if _, err := io.WriteString(w, "short"); err != nil {
+		_ = w.Close()
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(regular)
+	if err != nil || string(got) != "short" {
+		t.Fatalf("overwrite-truncate content = %q, err = %v", got, err)
+	}
+
+	// 2. Resume write at non-zero offset preserves existing prefix.
+	w, err = client.OpenWrite(t.Context(), regular, 5, false)
+	if err != nil {
+		t.Fatalf("OpenWrite resume existing regular = %v", err)
+	}
+	if _, err := io.WriteString(w, "-tail"); err != nil {
+		_ = w.Close()
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err = os.ReadFile(regular)
+	if err != nil || string(got) != "short-tail" {
+		t.Fatalf("resume content = %q, err = %v", got, err)
+	}
+
+	// 3. Symlink to a regular victim file must be rejected without truncating or modifying the victim.
+	victim := filepath.Join(root, "victim.txt")
+	if err := os.WriteFile(victim, []byte("precious-data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sym := filepath.Join(root, ".burrow-sym.part")
+	if err := os.Symlink(victim, sym); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := client.OpenWrite(t.Context(), sym, 0, true); !errors.Is(err, fs.ErrInvalid) {
+		if w != nil {
+			_ = w.Close()
+		}
+		t.Fatalf("OpenWrite on symlink = %v, want fs.ErrInvalid", err)
+	}
+	if data, err := os.ReadFile(victim); err != nil || string(data) != "precious-data" {
+		t.Fatalf("symlink victim was modified: %q, err = %v", data, err)
+	}
+
+	// 4. Dangling symlink must be rejected without creating its target.
+	danglingTarget := filepath.Join(root, "should-not-exist.txt")
+	dangling := filepath.Join(root, ".burrow-dangling.part")
+	if err := os.Symlink(danglingTarget, dangling); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := client.OpenWrite(t.Context(), dangling, 0, true); !errors.Is(err, fs.ErrInvalid) {
+		if w != nil {
+			_ = w.Close()
+		}
+		t.Fatalf("OpenWrite on dangling symlink = %v, want fs.ErrInvalid", err)
+	}
+	if _, err := os.Lstat(danglingTarget); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("dangling symlink target was created: %v", err)
+	}
+
+	// 5. Directory must be rejected.
+	subdir := filepath.Join(root, "subdir")
+	if err := os.Mkdir(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := client.OpenWrite(t.Context(), subdir, 0, true); !errors.Is(err, fs.ErrInvalid) {
+		if w != nil {
+			_ = w.Close()
+		}
+		t.Fatalf("OpenWrite on directory = %v, want fs.ErrInvalid", err)
+	}
+
+	// 6. OpenCreateExclusive creates new files atomically and rejects existing files and symlinks.
+	excl := filepath.Join(root, ".burrow-excl.part")
+	w, err = client.OpenCreateExclusive(t.Context(), excl)
+	if err != nil {
+		t.Fatalf("OpenCreateExclusive new file = %v", err)
+	}
+	if _, err := io.WriteString(w, "fresh"); err != nil {
+		_ = w.Close()
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := client.OpenCreateExclusive(t.Context(), excl); !errors.Is(err, fs.ErrExist) {
+		if w != nil {
+			_ = w.Close()
+		}
+		t.Fatalf("OpenCreateExclusive existing file = %v, want fs.ErrExist", err)
+	}
+	if data, err := os.ReadFile(excl); err != nil || string(data) != "fresh" {
+		t.Fatalf("existing file modified by failed OpenCreateExclusive: %q, err = %v", data, err)
+	}
+	if w, err := client.OpenCreateExclusive(t.Context(), sym); !errors.Is(err, fs.ErrExist) {
+		if w != nil {
+			_ = w.Close()
+		}
+		t.Fatalf("OpenCreateExclusive symlink = %v, want fs.ErrExist", err)
+	}
+	if w, err := client.OpenCreateExclusive(t.Context(), dangling); !errors.Is(err, fs.ErrExist) {
+		if w != nil {
+			_ = w.Close()
+		}
+		t.Fatalf("OpenCreateExclusive dangling symlink = %v, want fs.ErrExist", err)
+	}
+	if _, err := os.Lstat(danglingTarget); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("dangling symlink target created by OpenCreateExclusive: %v", err)
+	}
+}
+
 func TestSFTPOwnershipResetsAfterDesyncedIOError(t *testing.T) {
 	opened := 0
 	client := &sftpClient{
