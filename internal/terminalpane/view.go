@@ -33,7 +33,7 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 	if !t.closed && e.Focused() != t.focused {
 		t.focused = e.Focused()
 		t.startBlink = c.Now()
-		if t.g.mode(1004) {
+		if t.g.mode(modeFocusEvent) {
 			if t.focused {
 				t.queueWrite([]byte("\x1b[I"))
 			} else {
@@ -190,20 +190,20 @@ func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered, highContrast bool,
 		p.Fill(ui.Rect{X: rect.X, Y: rect.Y + rect.H - 1, W: box.W, H: 1}, cursorColor, 0)
 		return
 	}
-	if !t.focused || cur.Shape == 3 {
+	if !t.focused || cur.Shape == cursorStyleBlockHollow {
 		p.Stroke(rect, cursorColor, 0, 1/t.scale)
 		return
 	}
 	switch cur.Shape {
-	case 0:
+	case cursorStyleBar:
 		rect.W = max(1, 1.5*t.scale) / t.scale
-	case 2:
+	case cursorStyleUnderline:
 		h := float32(math.Round(float64(1.5*t.scale))) / t.scale
 		rect.Y += rect.H - h
 		rect.H = h
 	}
 	p.Fill(rect, cursorColor, 0)
-	if cur.Shape == 1 {
+	if cur.Shape == cursorStyleBlock {
 		for _, row := range f.rows {
 			if row.y == int(cur.Y) {
 				for _, cell := range row.cells {

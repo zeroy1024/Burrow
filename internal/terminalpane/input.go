@@ -17,36 +17,36 @@ import (
 )
 
 type physicalKey struct {
-	code int32
+	code ghosttyKey
 	base rune
 }
 type pendingKey struct {
 	physicalKey
 	mods         ui.Modifiers
-	action       int32
+	action       keyAction
 	taken, local bool
 }
 
 // GhosttyKey uses physical key positions; text events carry the characters
 // actually committed by the active keyboard layout or input method.
 var specialKeys = map[ui.Key]physicalKey{
-	ui.KeyBackquote: {1, '`'}, ui.KeyBackslash: {2, '\\'}, ui.KeyBracketLeft: {3, '['}, ui.KeyBracketRight: {4, ']'}, ui.KeyComma: {5, ','}, ui.KeyEqual: {16, '='},
-	ui.KeyMinus: {46, '-'}, ui.KeyPeriod: {47, '.'}, ui.KeyQuote: {48, '\''}, ui.KeySemicolon: {49, ';'}, ui.KeySlash: {50, '/'},
-	ui.KeyBackspace: {53, 0}, ui.KeyContextMenu: {55, 0}, ui.KeyEnter: {58, '\r'}, ui.KeySpace: {63, ' '}, ui.KeyTab: {64, '\t'},
-	ui.KeyDelete: {68, 0}, ui.KeyEnd: {69, 0}, ui.KeyHome: {71, 0}, ui.KeyInsert: {72, 0}, ui.KeyPageDown: {73, 0}, ui.KeyPageUp: {74, 0},
-	ui.KeyDown: {75, 0}, ui.KeyLeft: {76, 0}, ui.KeyRight: {77, 0}, ui.KeyUp: {78, 0}, ui.KeyEscape: {120, 0},
+	ui.KeyBackquote: {keyBackquote, '`'}, ui.KeyBackslash: {keyBackslash, '\\'}, ui.KeyBracketLeft: {keyBracketLeft, '['}, ui.KeyBracketRight: {keyBracketRight, ']'}, ui.KeyComma: {keyComma, ','}, ui.KeyEqual: {keyEqual, '='},
+	ui.KeyMinus: {keyMinus, '-'}, ui.KeyPeriod: {keyPeriod, '.'}, ui.KeyQuote: {keyQuote, '\''}, ui.KeySemicolon: {keySemicolon, ';'}, ui.KeySlash: {keySlash, '/'},
+	ui.KeyBackspace: {keyBackspace, 0}, ui.KeyContextMenu: {keyContextMenu, 0}, ui.KeyEnter: {keyEnter, '\r'}, ui.KeySpace: {keySpace, ' '}, ui.KeyTab: {keyTab, '\t'},
+	ui.KeyDelete: {keyDelete, 0}, ui.KeyEnd: {keyEnd, 0}, ui.KeyHome: {keyHome, 0}, ui.KeyInsert: {keyInsert, 0}, ui.KeyPageDown: {keyPageDown, 0}, ui.KeyPageUp: {keyPageUp, 0},
+	ui.KeyDown: {keyArrowDown, 0}, ui.KeyLeft: {keyArrowLeft, 0}, ui.KeyRight: {keyArrowRight, 0}, ui.KeyUp: {keyArrowUp, 0}, ui.KeyEscape: {keyEscape, 0},
 }
 
 func keyFor(key ui.Key) physicalKey {
 	switch {
 	case key >= ui.KeyA && key <= ui.KeyZ:
 		i := key - ui.KeyA
-		return physicalKey{20 + int32(i), 'a' + rune(i)}
+		return physicalKey{keyA + ghosttyKey(i), 'a' + rune(i)}
 	case key >= ui.Key0 && key <= ui.Key9:
 		i := key - ui.Key0
-		return physicalKey{6 + int32(i), '0' + rune(i)}
+		return physicalKey{keyDigit0 + ghosttyKey(i), '0' + rune(i)}
 	case key >= ui.KeyF1 && key <= ui.KeyF12:
-		return physicalKey{121 + int32(key-ui.KeyF1), 0}
+		return physicalKey{keyF1 + ghosttyKey(key-ui.KeyF1), 0}
 	}
 	return specialKeys[key]
 }
@@ -58,7 +58,7 @@ func (t *Terminal) typeBytes(b []byte) {
 	t.lag = 0
 	t.startBlink = time.Now()
 	t.typingUntil = t.startBlink.Add(120 * time.Millisecond)
-	t.g.setTerm(t.g.term, 21, nil)
+	t.g.setTerm(t.g.term, termOptSelection, nil)
 	t.revision++
 	t.queueWrite(b)
 }
@@ -72,8 +72,8 @@ func (t *Terminal) command(s ui.Services, name string) bool {
 		t.typeBytes(t.g.pasteBytes(s.ReadClipboard()))
 	case "selectAll":
 		sel := nativeSelection{Size: unsafe.Sizeof(nativeSelection{})}
-		if t.g.selectAll(t.g.term, &sel) == 0 {
-			t.g.setTerm(t.g.term, 21, unsafe.Pointer(&sel))
+		if t.g.selectAll(t.g.term, &sel) == abiSuccess {
+			t.g.setTerm(t.g.term, termOptSelection, unsafe.Pointer(&sel))
 			t.revision++
 		}
 	default:
@@ -88,12 +88,12 @@ func (t *Terminal) keyDown(e ui.InputEvent, s ui.Services) bool {
 		t.pending = pendingKey{physicalKey: k, taken: true, local: true}
 		return true
 	}
-	if e.Mods&ui.Super != 0 || k.code == 0 {
+	if e.Mods&ui.Super != 0 || k.code == keyUnidentified {
 		return false
 	}
-	action := int32(1)
+	action := keyActionPress
 	if e.Repeat {
-		action = 2
+		action = keyActionRepeat
 	}
 	if k.base >= ' ' && (e.Mods&(ui.Ctrl|ui.Alt) == 0 || (runtime.GOOS == "darwin" && e.Mods&ui.Ctrl == 0 && !t.opts.OptionAsAlt) || (runtime.GOOS == "windows" && e.Mods&(ui.Ctrl|ui.Alt) == ui.Ctrl|ui.Alt)) {
 		t.pending = pendingKey{physicalKey: k, mods: e.Mods, action: action}
@@ -134,7 +134,7 @@ func (t *Terminal) event(e ui.InputEvent, s ui.Services) bool {
 	case ui.InputKeyDown:
 		return t.keyDown(e, s)
 	case ui.InputKeyUp:
-		if t.pending.taken && (t.pending.code == 0 || t.pending.code == keyFor(e.Key).code) {
+		if t.pending.taken && (t.pending.code == keyUnidentified || t.pending.code == keyFor(e.Key).code) {
 			local := t.pending.local
 			t.pending = pendingKey{}
 			if local {
@@ -142,17 +142,17 @@ func (t *Terminal) event(e ui.InputEvent, s ui.Services) bool {
 			}
 		}
 		k := keyFor(e.Key)
-		if k.code == 0 || t.preedit != "" || e.Mods&ui.Super != 0 {
+		if k.code == keyUnidentified || t.preedit != "" || e.Mods&ui.Super != 0 {
 			return false
 		}
-		t.queueWrite(t.g.keyBytes(t.input, 0, k.code, uint16(e.Mods), 0, k.base, ""))
+		t.queueWrite(t.g.keyBytes(t.input, keyActionRelease, k.code, uint16(e.Mods), 0, k.base, ""))
 	case ui.InputText:
 		k := t.pending
 		t.pending = pendingKey{}
 		t.preedit = ""
 		if !k.taken && e.Text != "" {
 			data := []byte(e.Text)
-			if k.code != 0 {
+			if k.code != keyUnidentified {
 				if b := t.g.keyBytes(t.input, k.action, k.code, uint16(k.mods), uint16(k.mods&(ui.Alt|ui.Shift)), k.base, e.Text); len(b) > 0 {
 					data = b
 				}
@@ -219,21 +219,21 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 			t.zoom(action)
 			return true
 		}
-		if track || (t.follow && t.g.alternate() && t.g.mode(1007) && e.Mods&ui.Shift == 0) {
+		if track || (t.follow && t.g.alternate() && t.g.mode(modeAltScroll) && e.Mods&ui.Shift == 0) {
 			if e.DY == 0 {
 				return false
 			}
-			button, key := int32(5), ui.KeyDown
+			button, key := mouseButtonFive, ui.KeyDown
 			if e.DY < 0 {
-				button, key = 4, ui.KeyUp
+				button, key = mouseButtonFour, ui.KeyUp
 			}
 			count := max(1, int(math.Round(math.Abs(float64(e.DY/l.LineHeight)))))
 			for range count {
 				if track {
-					t.queueWrite(t.g.mouseBytes(t.input, l, t.scale, 0, button, uint16(e.Mods), e.X, e.Y, false))
+					t.queueWrite(t.g.mouseBytes(t.input, l, t.scale, mouseActionPress, button, uint16(e.Mods), e.X, e.Y, false))
 				} else {
 					k := keyFor(key)
-					t.queueWrite(t.g.keyBytes(t.input, 1, k.code, 0, 0, 0, ""))
+					t.queueWrite(t.g.keyBytes(t.input, keyActionPress, k.code, 0, 0, 0, ""))
 				}
 			}
 		} else {
@@ -254,18 +254,18 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 		remote = track
 	}
 	if remote {
-		act := int32(2)
-		btn := int32(e.Button + 1)
+		act := mouseActionMotion
+		btn := mouseButton(e.Button) + mouseButtonLeft
 		switch e.Kind {
 		case ui.InputPointerDown:
 			t.remotePressed = true
-			act = 0
+			act = mouseActionPress
 		case ui.InputPointerUp:
 			t.remotePressed = false
-			act = 1
+			act = mouseActionRelease
 		default:
 			if !t.remotePressed {
-				btn = 0
+				btn = mouseButtonUnknown
 			}
 		}
 		t.queueWrite(t.g.mouseBytes(t.input, l, t.scale, act, btn, uint16(e.Mods), e.X, e.Y, t.remotePressed))
@@ -322,7 +322,7 @@ func (t *Terminal) perform(action terminal.Action, performable bool, s ui.Servic
 		}
 		s.WriteClipboard(text)
 		if performable {
-			t.g.setTerm(t.g.term, 21, nil)
+			t.g.setTerm(t.g.term, termOptSelection, nil)
 			t.revision++
 		}
 	case terminal.ActionPaste:
@@ -340,7 +340,7 @@ func (t *Terminal) perform(action terminal.Action, performable bool, s ui.Servic
 			return false
 		}
 		var ready bool
-		if err := nativeError(t.g.getTerm(t.g.term, 38, unsafe.Pointer(&ready))); err != nil {
+		if err := nativeError(t.g.getTerm(t.g.term, termQueryVTGround, unsafe.Pointer(&ready))); err != nil {
 			t.report(err)
 			return false
 		}
@@ -422,9 +422,9 @@ func (t *Terminal) menu(m *ui.Menu, s ui.Services) {
 type selectionABI struct {
 	newGesture       func(uintptr, *uintptr) int32
 	freeGesture      func(uintptr, uintptr)
-	newGestureEvent  func(uintptr, *uintptr, int32) int32
+	newGestureEvent  func(uintptr, *uintptr, gestureEventType) int32
 	freeGestureEvent func(uintptr)
-	gestureSet       func(uintptr, int32, unsafe.Pointer) int32
+	gestureSet       func(uintptr, gestureEventOption, unsafe.Pointer) int32
 	gestureApply     func(uintptr, uintptr, uintptr, *nativeSelection) int32
 	hyperlink        func(*gridRef, *byte, uintptr, *uintptr) int32
 }
@@ -437,8 +437,8 @@ func (g *grid) openGesture() error {
 	if err := nativeError(g.newGesture(0, &g.selection.handle)); err != nil {
 		return err
 	}
-	for i := range g.selection.events {
-		if err := nativeError(g.newGestureEvent(0, &g.selection.events[i], int32(i))); err != nil {
+	for i, typ := range [3]gestureEventType{gestureEventPress, gestureEventRelease, gestureEventDrag} {
+		if err := nativeError(g.newGestureEvent(0, &g.selection.events[i], typ)); err != nil {
 			return err
 		}
 	}
@@ -457,54 +457,59 @@ func (g *grid) closeGesture() {
 }
 func (g *grid) refAt(x, y int) (ref gridRef, ok bool) {
 	ref.Size = unsafe.Sizeof(ref)
-	return ref, g.point(g.term, gridPoint{Tag: 2, X: uint16(x), Y: uint32(y)}, &ref) == 0
+	return ref, g.point(g.term, gridPoint{Tag: pointTagScreen, X: uint16(x), Y: uint32(y)}, &ref) == abiSuccess
 }
 func (t *Terminal) selectAt(e ui.InputEvent, ref *gridRef) bool {
 	g := t.g
-	var typ int
+	var typ gestureEventType
 	switch e.Kind {
 	case ui.InputPointerDown:
 		t.pressed = true
-		typ = 0
+		typ = gestureEventPress
 	case ui.InputPointerMove:
 		if !t.pressed {
 			return false
 		}
-		typ = 2
+		typ = gestureEventDrag
 	case ui.InputPointerUp:
 		if !t.pressed {
 			return false
 		}
 		t.pressed = false
-		typ = 1
+		typ = gestureEventRelease
 	}
 	ev := g.selection.events[typ]
-	g.gestureSet(ev, 0, unsafe.Pointer(ref))
-	pos := [2]float64{float64(e.X * t.scale), float64(e.Y * t.scale)}
-	if typ != 1 {
-		g.gestureSet(ev, 1, unsafe.Pointer(&pos[0]))
+	g.gestureSet(ev, gestureOptRef, unsafe.Pointer(ref))
+	pos := surfacePos{X: float64(e.X * t.scale), Y: float64(e.Y * t.scale)}
+	if typ != gestureEventRelease {
+		g.gestureSet(ev, gestureOptPosition, unsafe.Pointer(&pos))
 	}
 	switch typ {
-	case 0:
+	case gestureEventPress:
 		now := uint64(time.Now().UnixNano())
 		interval := uint64(500 * time.Millisecond)
 		distance := float64(5 * t.scale)
-		g.gestureSet(ev, 3, unsafe.Pointer(&now))
-		g.gestureSet(ev, 4, unsafe.Pointer(&interval))
-		g.gestureSet(ev, 2, unsafe.Pointer(&distance))
-	case 2:
-		geometry := [4]uint32{uint32(g.cols), uint32(t.cellPixelsX), uint32(t.layout.Side * t.scale), uint32(t.layout.Height * t.scale)}
+		g.gestureSet(ev, gestureOptTimeNS, unsafe.Pointer(&now))
+		g.gestureSet(ev, gestureOptRepeatIntervalNS, unsafe.Pointer(&interval))
+		g.gestureSet(ev, gestureOptRepeatDistance, unsafe.Pointer(&distance))
+	case gestureEventDrag:
+		geometry := gestureGeometry{
+			Columns:      uint32(g.cols),
+			CellWidth:    uint32(t.cellPixelsX),
+			PaddingLeft:  uint32(t.layout.Side * t.scale),
+			ScreenHeight: uint32(t.layout.Height * t.scale),
+		}
 		rect := e.Mods&ui.Alt != 0
-		g.gestureSet(ev, 8, unsafe.Pointer(&geometry[0]))
-		g.gestureSet(ev, 7, unsafe.Pointer(&rect))
+		g.gestureSet(ev, gestureOptGeometry, unsafe.Pointer(&geometry))
+		g.gestureSet(ev, gestureOptRectangle, unsafe.Pointer(&rect))
 	}
 	sel := nativeSelection{Size: unsafe.Sizeof(nativeSelection{})}
 	rc := g.gestureApply(g.selection.handle, g.term, ev, &sel)
-	if typ != 1 {
-		if rc == 0 {
-			g.setTerm(g.term, 21, unsafe.Pointer(&sel))
-		} else if typ == 0 {
-			g.setTerm(g.term, 21, nil)
+	if typ != gestureEventRelease {
+		if rc == abiSuccess {
+			g.setTerm(g.term, termOptSelection, unsafe.Pointer(&sel))
+		} else if typ == gestureEventPress {
+			g.setTerm(g.term, termOptSelection, nil)
 		}
 	}
 	t.revision++
@@ -531,11 +536,11 @@ func (t *Terminal) linkAt(ref *gridRef, col, viewRow int) string {
 	rc := t.g.hyperlink(ref, &small[0], uintptr(len(small)), &n)
 	var link string
 	switch rc {
-	case 0:
+	case abiSuccess:
 		link = string(small[:n])
-	case -3:
+	case outOfSpace:
 		data := make([]byte, n)
-		if n > 0 && t.g.hyperlink(ref, &data[0], n, &n) == 0 {
+		if n > 0 && t.g.hyperlink(ref, &data[0], n, &n) == abiSuccess {
 			link = string(data[:n])
 		}
 	}

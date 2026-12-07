@@ -61,8 +61,8 @@ func (s *paintScalar) retarget(target float64, anim ui.Animation) {
 	}
 	s.curve = false
 	s.m, s.k, s.c, s.eps = springPhysics(anim.Spring)
-	if anim.Spring.Velocity != 0 {
-		s.velocity = float64(anim.Spring.Velocity)
+	if v := float64(anim.Spring.Velocity); v != 0 && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		s.velocity = v
 	}
 }
 
@@ -99,34 +99,47 @@ func (s *paintScalar) advance(now time.Time) {
 	}
 }
 
+const maxSpringBounce = 0.99
+
 func springPhysics(o ui.SpringOptions) (m, k, c, eps float64) {
 	m, eps = o.Mass, o.Precision
-	if m == 0 {
+	if !(m > 0) || math.IsInf(m, 0) {
 		m = 1
 	}
-	if eps == 0 {
+	if !(eps > 0) || math.IsInf(eps, 0) {
 		eps = 0.001
 	}
 	if o.Stiffness != 0 || o.Damping != 0 {
 		k, c = o.Stiffness, o.Damping
-		if k == 0 {
+		if !(k > 0) || math.IsInf(k, 0) {
 			k = 170
 		}
-		if c == 0 {
+		if !(c > 0) || math.IsInf(c, 0) {
 			c = 26
 		}
-		return m, k, c, eps
+	} else {
+		d := o.Duration
+		if d <= 0 {
+			d = 500 * time.Millisecond
+		}
+		w := 2 * math.Pi / d.Seconds()
+		// Keep Bounce strictly inside (-1, 1) so damping stays positive and finite.
+		bounce := o.Bounce
+		if math.IsNaN(bounce) || math.IsInf(bounce, 0) {
+			bounce = 0
+		} else {
+			bounce = min(max(bounce, -maxSpringBounce), maxSpringBounce)
+		}
+		ratio := 1 - bounce
+		if bounce < 0 {
+			ratio = 1 / (1 + bounce)
+		}
+		k, c = w*w*m, 2*ratio*w*m
 	}
-	d := o.Duration
-	if d == 0 {
-		d = 500 * time.Millisecond
+	if w, a := k/m, c/m; !(w > 0) || !(a > 0) || math.IsInf(w, 0) || math.IsInf(a, 0) {
+		return 1, 170, 26, eps
 	}
-	w := 2 * math.Pi / d.Seconds()
-	ratio := 1 - o.Bounce
-	if o.Bounce < 0 {
-		ratio = 1 / (1 + o.Bounce)
-	}
-	return m, w * w * m, 2 * ratio * w * m, eps
+	return m, k, c, eps
 }
 
 func solvePaintSpring(x, v, m, k, c, dt float64) (float64, float64) {
@@ -234,7 +247,7 @@ func mixPaintColor(a, b ui.Color, t float32) ui.Color {
 // only the overlay part instead of rebuilding the view tree.
 func DrawFadeOver(c *ui.Context, e ui.Element, key any, target float32, duration time.Duration, draw func(p *ui.Painter, r ui.Rect, opacity float32)) {
 	fade := ui.Local(e, key, func() paintScalar { return paintScalar{} })
-	fade.Set(c.Now(), target, Tween(duration), c.Instant())
+	fade.Set(c.Now(), target, Tween(duration), c.Instant() || duration <= 0)
 	if target <= 0 && !fade.moving && fade.value <= 0 {
 		return
 	}

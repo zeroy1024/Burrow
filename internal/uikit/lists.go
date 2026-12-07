@@ -1115,7 +1115,7 @@ func Sparkline(c *ui.Context, samples []SparklinePoint, props SparklineProps) ui
 	}
 	width := t.Size.SparklineStroke
 	top := props.Max
-	if top == 0 {
+	if !(top > 0) || math.IsInf(top, 0) {
 		top = 1
 	}
 	tint, stroke := Color(t.Color.Accent.Default), t.Color.Accent.Default
@@ -1157,6 +1157,9 @@ func Sparkline(c *ui.Context, samples []SparklinePoint, props SparklineProps) ui
 			dashes.MoveTo(left, upper).LineTo(r.X+r.W, upper).MoveTo(left, middle).LineTo(r.X+r.W, middle)
 			painter.StrokePath(dashes.Cap(ui.ButtCap).Dash(0, 2, 3), 1, grid)
 			painter.Line(left, r.Y+r.H-0.5, r.X+r.W, r.Y+r.H-0.5, 1, grid)
+		}
+		if props.Window <= 0 {
+			return
 		}
 		var line, fill ui.Path
 		var x, y float32

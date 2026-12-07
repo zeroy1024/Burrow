@@ -298,11 +298,11 @@ func TestKeyBytesPasteBytesOutOfSpaceAndGestureCleanup(t *testing.T) {
 	}
 
 	// Real keyBytes with empty text and non-empty text, and pasteBytes in bracketed mode.
-	kEmpty := g.keyBytes(enc, 1, specialKeys[ui.KeyEnter].code, 0, 0, '\r', "")
+	kEmpty := g.keyBytes(enc, keyActionPress, specialKeys[ui.KeyEnter].code, 0, 0, '\r', "")
 	if string(kEmpty) != "\r" {
 		t.Fatalf("keyBytes(Enter) = %q, want \\r", kEmpty)
 	}
-	kText := g.keyBytes(enc, 1, keyFor(ui.KeyA).code, 0, 0, 'a', "abc")
+	kText := g.keyBytes(enc, keyActionPress, keyFor(ui.KeyA).code, 0, 0, 'a', "abc")
 	if len(kText) == 0 {
 		t.Fatal("keyBytes with text returned empty")
 	}
@@ -354,7 +354,7 @@ func TestNewValidationSetCursorSetThemeNilAndExtremeResize(t *testing.T) {
 	if ferr != nil {
 		t.Fatal(ferr)
 	}
-	if term.opts.Cursor != terminal.CursorUnderline || !term.opts.NoBlink || f.cursor.Shape != 2 || f.cursor.Blinking {
+	if term.opts.Cursor != terminal.CursorUnderline || !term.opts.NoBlink || f.cursor.Shape != cursorStyleUnderline || f.cursor.Blinking {
 		t.Fatalf("SetCursor did not apply: opts=%+v cursor=%+v", term.opts, f.cursor)
 	}
 	term.SetCursor(terminal.CursorBar, true)
@@ -364,7 +364,7 @@ func TestNewValidationSetCursorSetThemeNilAndExtremeResize(t *testing.T) {
 	if ferr2 != nil {
 		t.Fatal(ferr2)
 	}
-	if term.opts.Cursor != terminal.CursorBar || term.opts.NoBlink || f2.cursor.Shape != 0 || !f2.cursor.Blinking {
+	if term.opts.Cursor != terminal.CursorBar || term.opts.NoBlink || f2.cursor.Shape != cursorStyleBar || !f2.cursor.Blinking {
 		t.Fatalf("SetCursor(Bar, true) did not apply: opts=%+v cursor=%+v", term.opts, f2.cursor)
 	}
 	term.SetCursor(terminal.CursorStyle(-1), true)

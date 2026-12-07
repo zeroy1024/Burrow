@@ -245,3 +245,138 @@ func TestMenuOnChoosePreservesNewFocus(t *testing.T) {
 		t.Fatalf("menu stole focus back to trigger: targetFocused=%v triggerFocused=%v", targetFocused, triggerFocused)
 	}
 }
+
+func TestSpringPhysicsBoundaryInvariants(t *testing.T) {
+	cases := []struct {
+		name string
+		opts ui.SpringOptions
+	}{
+		{"bounce_nan", ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: math.NaN()}},
+		{"bounce_pos_inf", ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: math.Inf(1)}},
+		{"bounce_neg_inf", ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: math.Inf(-1)}},
+		{"bounce_one", ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 1}},
+		{"bounce_gt_one", ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 2.5}},
+		{"bounce_neg_one", ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: -1}},
+		{"bounce_lt_neg_one", ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: -3}},
+		{"duration_zero", ui.SpringOptions{Duration: 0, Bounce: 0.2}},
+		{"duration_negative", ui.SpringOptions{Duration: -250 * time.Millisecond, Bounce: 0.2}},
+		{"non_finite_mass_stiffness", ui.SpringOptions{Mass: math.NaN(), Stiffness: math.Inf(1), Damping: -5, Precision: -1}},
+		{"non_finite_velocity", ui.SpringOptions{Duration: 200 * time.Millisecond, Velocity: float32(math.NaN())}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, k, c, eps := springPhysics(tc.opts)
+			for label, v := range map[string]float64{"m": m, "k": k, "c": c, "eps": eps} {
+				if !(v > 0) || math.IsInf(v, 0) {
+					t.Fatalf("springPhysics %s = %v, want finite > 0", label, v)
+				}
+			}
+			var s paintScalar
+			t0 := time.Unix(100, 0)
+			s.Set(t0, 0, ui.Animation{Spring: tc.opts}, false)
+			s.Set(t0, 1, ui.Animation{Spring: tc.opts}, false)
+			settled := false
+			for step := 1; step <= 600; step++ {
+				v, moving := s.Sample(t0.Add(time.Duration(step) * 500 * time.Millisecond))
+				if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || math.Abs(float64(v)) > 1e6 {
+					t.Fatalf("spring diverged at step %d: value=%v", step, v)
+				}
+				if !moving {
+					if v != 1 {
+						t.Fatalf("spring settled at %v, want 1", v)
+					}
+					settled = true
+					break
+				}
+			}
+			if !settled {
+				t.Fatalf("spring never settled: value=%v velocity=%v", s.value, s.velocity)
+			}
+		})
+	}
+}
+
+func TestDrawFadeOverNonPositiveDurationSettlesImmediately(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	theme.Set(theme.Light())
+
+	for _, duration := range []time.Duration{0, -100 * time.Millisecond} {
+		t.Run(duration.String(), func(t *testing.T) {
+			target := float32(0)
+			var painted []float32
+			tt := ui.NewTester(func(c *ui.Context) {
+				Install(c)
+				box := ui.Box(c).Size(40, 40)
+				DrawFadeOver(c, box, "fade", target, duration, func(p *ui.Painter, r ui.Rect, opacity float32) {
+					painted = append(painted, opacity)
+					p.Fill(r, ui.RGBA(0, 0, 0, opacity), 0)
+				})
+			}, 60, 60)
+			tt.Frame()
+			if len(painted) != 0 {
+				t.Fatalf("initial hidden fade painted %v, want none", painted)
+			}
+
+			// Show with duration <= 0 must jump straight to 1 without a 500ms fallback spring.
+			target = 1
+			tt.Frame()
+			if len(painted) != 1 || painted[0] != 1 {
+				t.Fatalf("show painted %v, want [1]", painted)
+			}
+			// Advancing 16ms must NOT keep animating intermediate frames.
+			painted = nil
+			tt.Advance(16 * time.Millisecond)
+			if len(painted) != 0 {
+				t.Fatalf("settled show kept scheduling animation frames: %v", painted)
+			}
+
+			// Hide with duration <= 0 must settle to 0 immediately without painting.
+			target = 0
+			tt.Frame()
+			if len(painted) != 0 {
+				t.Fatalf("hide painted %v, want immediate settle with no draw", painted)
+			}
+		})
+	}
+}
+
+func TestSparklineNonPositiveWindowGuard(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	th := theme.Light()
+	theme.Set(th)
+
+	render := func(samples []SparklinePoint, props SparklineProps) []byte {
+		return slices.Clone(ui.Render(func(c *ui.Context) {
+			Install(c)
+			c.Root().Background(Color(th.Color.Surface.Card))
+			Sparkline(c, samples, props).Width(100)
+		}, 100, 42, 2).Pix)
+	}
+
+	now := time.Unix(1000, 0)
+	v := 0.5
+	samples := []SparklinePoint{
+		{At: now.Add(-time.Second), Value: &v},
+		{At: now, Value: &v},
+	}
+
+	for _, grid := range []bool{false, true} {
+		emptyPix := render(nil, SparklineProps{Height: 40, Window: time.Second, Grid: grid})
+		for _, tc := range []struct {
+			name   string
+			window time.Duration
+			maxVal float64
+		}{
+			{"zero_window", 0, 1},
+			{"negative_window", -time.Second, 1},
+			{"zero_window_nan_max", 0, math.NaN()},
+		} {
+			got := render(samples, SparklineProps{Height: 40, Window: tc.window, Max: tc.maxVal, Grid: grid})
+			if !bytes.Equal(got, emptyPix) {
+				t.Fatalf("grid=%v %s: non-positive window drew unexpected pixels", grid, tc.name)
+			}
+		}
+	}
+}

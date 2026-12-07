@@ -75,14 +75,14 @@ type Terminal struct {
 	stopped                  bool
 }
 
-func cursorShapeCode(style terminal.CursorStyle) (int32, bool) {
+func cursorShapeCode(style terminal.CursorStyle) (cursorVisualStyle, bool) {
 	switch style {
 	case terminal.CursorBlock:
-		return 1, true
+		return cursorStyleBlock, true
 	case terminal.CursorBar:
-		return 0, true
+		return cursorStyleBar, true
 	case terminal.CursorUnderline:
-		return 2, true
+		return cursorStyleUnderline, true
 	default:
 		return 0, false
 	}
@@ -120,10 +120,10 @@ func New(opts terminal.Options, cols, rows int, wake func()) (*Terminal, error) 
 		}
 	}
 	blink := !opts.NoBlink
-	g.setTerm(g.term, 22, unsafe.Pointer(&shape))
-	g.setTerm(g.term, 23, unsafe.Pointer(&blink))
-	cluster := modeValue{Mode: 2027, Enabled: true}
-	g.setTerm(g.term, 33, unsafe.Pointer(&cluster))
+	g.setTerm(g.term, termOptDefaultCursorStyle, unsafe.Pointer(&shape))
+	g.setTerm(g.term, termOptDefaultCursorBlink, unsafe.Pointer(&blink))
+	cluster := modeValue{Mode: modeGraphemeCluster, Enabled: true}
+	g.setTerm(g.term, termOptModeDefault, unsafe.Pointer(&cluster))
 	t.theme(opts.Theme)
 	t.setFont(opts.Font)
 	go t.writeLoop()
@@ -175,9 +175,9 @@ func (t *Terminal) theme(th *terminal.Theme) {
 	toRGB := func(c ui.Color) rgb { return rgb{c.R, c.G, c.B} }
 	fg, bg, cur := toRGB(th.Foreground), toRGB(th.Background), toRGB(resolved.Cursor)
 	g := t.g
-	g.setTerm(g.term, 11, unsafe.Pointer(&fg))
-	g.setTerm(g.term, 12, unsafe.Pointer(&bg))
-	g.setTerm(g.term, 13, unsafe.Pointer(&cur))
+	g.setTerm(g.term, termOptColorForeground, unsafe.Pointer(&fg))
+	g.setTerm(g.term, termOptColorBackground, unsafe.Pointer(&bg))
+	g.setTerm(g.term, termOptColorCursor, unsafe.Pointer(&cur))
 	var pal [256]rgb
 	for i, c := range th.Palette {
 		pal[i] = toRGB(c)
@@ -190,7 +190,7 @@ func (t *Terminal) theme(th *terminal.Theme) {
 		v := uint8(8 + 10*i)
 		pal[232+i] = rgb{v, v, v}
 	}
-	g.setTerm(g.term, 14, unsafe.Pointer(&pal[0]))
+	g.setTerm(g.term, termOptColorPalette, unsafe.Pointer(&pal[0]))
 	t.themePalette = pal
 	t.revision++
 }
@@ -259,8 +259,8 @@ func (t *Terminal) SetCursor(style terminal.CursorStyle, blink bool) {
 	if t.closed {
 		return
 	}
-	t.g.setTerm(t.g.term, 22, unsafe.Pointer(&shape))
-	t.g.setTerm(t.g.term, 23, unsafe.Pointer(&blink))
+	t.g.setTerm(t.g.term, termOptDefaultCursorStyle, unsafe.Pointer(&shape))
+	t.g.setTerm(t.g.term, termOptDefaultCursorBlink, unsafe.Pointer(&blink))
 	t.opts.Cursor = style
 	t.opts.NoBlink = !blink
 	t.revision++
@@ -375,6 +375,7 @@ func (t *Terminal) Close() error {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.closed = true
+		t.visible = frame{}
 		callbackOwners.Delete(t.g.term)
 		t.g.freeInput(t.input)
 		t.g.close()
@@ -470,11 +471,13 @@ func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) bool 
 		}
 		if protect {
 			pull := false
-			if err := nativeError(t.g.setTerm(t.g.term, 40, unsafe.Pointer(&pull))); err != nil {
+			if err := nativeError(t.g.setTerm(t.g.term, termOptResizePullScrollback, unsafe.Pointer(&pull))); err != nil {
 				t.report(err)
 				return false
 			}
-			defer func() { t.report(nativeError(t.g.setTerm(t.g.term, 40, nil))) }()
+			defer func() {
+				t.report(nativeError(t.g.setTerm(t.g.term, termOptResizePullScrollback, nil)))
+			}()
 		}
 		if err := nativeError(t.g.resize(t.g.term, uint16(cols), uint16(rows), uint32(x), uint32(y))); err != nil {
 			t.report(err)
@@ -488,6 +491,7 @@ func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) bool 
 	}
 	t.layout, t.scale, t.baseline = l, scale, baseline
 	t.visible = frame{}
+	t.g.releaseKittyBytes()
 	t.resetSlide()
 	t.revision++
 	return true
@@ -531,7 +535,7 @@ func (t *Terminal) scrollTo(p float64) {
 	t.follow = p == last
 	if t.follow {
 		t.fraction = 0
-		t.g.scroll(t.g.term, scrollRequest{Tag: 1})
+		t.g.scroll(t.g.term, scrollRequest{Tag: scrollViewportBottom})
 	} else {
 		base := int(p)
 		t.fraction = p - float64(base)
@@ -554,67 +558,33 @@ func (t *Terminal) bottom() {
 	}
 }
 
-// Public C ABI of the Ghostty revision pinned by the terminal plugin.
-type scrollRequest struct {
-	Tag     int32
-	Padding int32
-	Value   [2]uint64
-}
-type scrollRange struct{ Total, Offset, Len uint64 }
-type rowID [2]uint64
-type rgb struct{ R, G, B uint8 }
-type styleColor struct {
-	Tag   int32
-	Pad   int32
-	Value [8]byte
-}
-type cellStyle struct {
-	Size                                                             uintptr
-	FG, BG, UnderlineColor                                           styleColor
-	Bold, Italic, Faint, Blink, Inverse, Invisible, Strike, Overline bool
-	Underline                                                        int32
-}
-type frameColors struct {
-	Size                           uintptr
-	Background, Foreground, Cursor rgb
-	HasCursor                      bool
-	Palette                        [256]rgb
-}
-type frameCursor struct {
-	Size                                  uintptr
-	InView                                bool
-	X, Y                                  uint16
-	WideTail, Visible, Blinking, Password bool
-	Shape                                 int32
-}
-
-const (
-	outOfSpace int32 = -3 // GHOSTTY_OUT_OF_SPACE
-	noValue    int32 = -4 // GHOSTTY_NO_VALUE
-)
-
 type abi struct {
 	untilGround  func(uintptr, *byte, uintptr, *uintptr) int32
 	trackPoint   func(uintptr, gridPoint, *uintptr) int32
 	movePoint    func(uintptr, uintptr, gridPoint) int32
-	trackedPoint func(uintptr, int32, unsafe.Pointer) int32
+	trackedPoint func(uintptr, pointTag, unsafe.Pointer) int32
 	freePoint    func(uintptr)
 	refRow       func(*gridRef, *uint64) int32
-	rowData      func(uint64, int32, unsafe.Pointer) int32
+	rowData      func(uint64, rowDataKey, unsafe.Pointer) int32
 	selectionABI
 	imageABI
 	protocolABI
-	newTerm                                               func(uintptr, *uintptr, uint16, uint16) int32
-	newState, newIter, newCells                           func(uintptr, *uintptr) int32
-	freeTerm, freeState, freeIter, freeCells              func(uintptr)
-	setTerm, getTerm, setState, getState, getRow, getCell func(uintptr, int32, unsafe.Pointer) int32
-	nextRow                                               func(uintptr) bool
-	selectCell                                            func(uintptr, uint16) int32
-	writeVT                                               func(uintptr, *byte, uintptr)
-	resize                                                func(uintptr, uint16, uint16, uint32, uint32) int32
-	scroll                                                func(uintptr, scrollRequest)
-	begin                                                 func(uintptr, uintptr) int32
-	end, clean                                            func(uintptr) int32
+	newTerm                                  func(uintptr, *uintptr, uint16, uint16) int32
+	newState, newIter, newCells              func(uintptr, *uintptr) int32
+	freeTerm, freeState, freeIter, freeCells func(uintptr)
+	setTerm                                  func(uintptr, termOption, unsafe.Pointer) int32
+	getTerm                                  func(uintptr, termQuery, unsafe.Pointer) int32
+	setState                                 func(uintptr, renderStateOption, unsafe.Pointer) int32
+	getState                                 func(uintptr, renderStateKey, unsafe.Pointer) int32
+	getRow                                   func(uintptr, renderRowKey, unsafe.Pointer) int32
+	getCell                                  func(uintptr, renderCellKey, unsafe.Pointer) int32
+	nextRow                                  func(uintptr) bool
+	selectCell                               func(uintptr, uint16) int32
+	writeVT                                  func(uintptr, *byte, uintptr)
+	resize                                   func(uintptr, uint16, uint16, uint32, uint32) int32
+	scroll                                   func(uintptr, scrollRequest)
+	begin                                    func(uintptr, uintptr) int32
+	end, clean                               func(uintptr) int32
 }
 
 var loadABI = sync.OnceValues(func() (*abi, error) {
@@ -660,7 +630,7 @@ var loadABI = sync.OnceValues(func() (*abi, error) {
 })
 
 func nativeError(rc int32) error {
-	if rc != 0 {
+	if rc != abiSuccess {
 		return fmt.Errorf("Ghostty VT returned %d", rc)
 	}
 	return nil
@@ -672,6 +642,8 @@ type grid struct {
 	*abi
 	term, state, iterator, cells, placementsIt uintptr
 	cols, rows                                 int
+	kittyBytes                                 uint64
+	kittyBudget                                *kittyBudget
 }
 
 func newGrid(cols, rows int) (*grid, error) {
@@ -701,18 +673,19 @@ func newGrid(cols, rows int) (*grid, error) {
 		return nil, err
 	}
 	imageLimit := uint64(64 << 20)
-	if err := nativeError(g.setTerm(g.term, 15, unsafe.Pointer(&imageLimit))); err != nil {
+	if err := nativeError(g.setTerm(g.term, termOptKittyImageStorageLimit, unsafe.Pointer(&imageLimit))); err != nil {
 		g.close()
 		return nil, err
 	}
 	limit := uintptr(10 << 20)
-	if err := nativeError(g.setTerm(g.term, 27, unsafe.Pointer(&limit))); err != nil {
+	if err := nativeError(g.setTerm(g.term, termOptScrollbackMaxBytes, unsafe.Pointer(&limit))); err != nil {
 		g.close()
 		return nil, err
 	}
 	return g, nil
 }
 func (g *grid) close() {
+	g.releaseKittyBytes()
 	if g.pageStart != 0 {
 		g.freePoint(g.pageStart)
 		g.pageStart = 0
@@ -747,76 +720,19 @@ func (g *grid) write(b []byte) {
 }
 func (g *grid) scrollbar() (scrollRange, error) {
 	var s scrollRange
-	err := nativeError(g.getTerm(g.term, 9, unsafe.Pointer(&s)))
+	err := nativeError(g.getTerm(g.term, termQueryScrollbar, unsafe.Pointer(&s)))
 	return s, err
 }
 func (g *grid) at(row int) {
-	g.scroll(g.term, scrollRequest{Tag: 3, Value: [2]uint64{uint64(max(0, row))}})
+	g.scroll(g.term, scrollRequest{Tag: scrollViewportRow, Value: [2]uint64{uint64(max(0, row))}})
 }
 func (g *grid) setOverscan(above, below uint16) error {
-	req := [2]uint16{above, below}
-	return nativeError(g.setState(g.state, 1, unsafe.Pointer(&req)))
-}
-
-type gridPoint struct {
-	Tag int32
-	_   uint32
-	X   uint16
-	_   uint16
-	Y   uint32
-	_   uint64
-}
-type gridRef struct {
-	Size, Node uintptr
-	X, Y       uint16
-}
-type nativeSelection struct {
-	Size        uintptr
-	Start, End  gridRef
-	Rectangular bool
-}
-type selectFormat struct {
-	Size         uintptr
-	Emit         int32
-	Unwrap, Trim bool
-	Selection    uintptr
-}
-type screenFormat struct {
-	Size                                                          uintptr
-	Cursor, Style, Hyperlink, Protection, KittyKeyboard, Charsets bool
-}
-type formatExtra struct {
-	Size                                              uintptr
-	Palette, Modes, Region, Tabs, Directory, Keyboard bool
-	Screen                                            screenFormat
-}
-type formatOptions struct {
-	Size         uintptr
-	Emit         int32
-	Unwrap, Trim bool
-	Extra        formatExtra
-	Selection    uintptr
-}
-type selectionRange struct {
-	Size        uintptr
-	First, Last uint16
-}
-type modeValue struct {
-	Mode    uint16
-	Enabled bool
-}
-type mouseSize struct {
-	Size                                                  uintptr
-	Width, Height, CellW, CellH, Top, Bottom, Right, Left uint32
-}
-type mousePos struct{ X, Y float32 }
-type colorReport struct {
-	Rows, Cols   uint16
-	CellW, CellH uint32
+	req := overscanRequest{Above: above, Below: below}
+	return nativeError(g.setState(g.state, renderStateOptOverscan, unsafe.Pointer(&req)))
 }
 
 type protocolABI struct {
-	setPointer                                       func(uintptr, int32, uintptr) int32
+	setPointer                                       func(uintptr, callbackKey, uintptr) int32
 	point                                            func(uintptr, gridPoint, *gridRef) int32
 	selectAll                                        func(uintptr, *nativeSelection) int32
 	selectionText                                    func(uintptr, uintptr, selectFormat, **byte, *uintptr) int32
@@ -827,13 +743,16 @@ type protocolABI struct {
 	newKey, newKeyEvent, newMouse, newMouseEvent     func(uintptr, *uintptr) int32
 	freeKey, freeKeyEvent, freeMouse, freeMouseEvent func(uintptr)
 	keySync, mouseSync                               func(uintptr, uintptr)
-	keyAction, keyCode, mouseAction, mouseButton     func(uintptr, int32)
+	keyAction                                        func(uintptr, keyAction)
+	keyCode                                          func(uintptr, ghosttyKey)
+	mouseAction                                      func(uintptr, mouseAction)
+	mouseButton                                      func(uintptr, mouseButton)
 	keyMods, keyConsumed, mouseMods                  func(uintptr, uint16)
 	keyRune                                          func(uintptr, uint32)
 	keyText                                          func(uintptr, *byte, uintptr)
 	mouseClear                                       func(uintptr)
 	mousePosition                                    func(uintptr, mousePos)
-	mouseOpt                                         func(uintptr, int32, unsafe.Pointer)
+	mouseOpt                                         func(uintptr, mouseOptKey, unsafe.Pointer)
 	keyEncode, mouseEncode                           func(uintptr, uintptr, *byte, uintptr, *uintptr) int32
 	paste                                            func(*byte, uintptr, bool, *byte, uintptr, *uintptr) int32
 }
@@ -854,34 +773,34 @@ func (a *abi) bindProtocol(h uintptr) error {
 	return nil
 }
 
-func (g *grid) mode(n uint16) bool {
+func (g *grid) mode(n terminalMode) bool {
 	m := modeValue{Mode: n}
-	return g.getTerm(g.term, 37, unsafe.Pointer(&m)) == 0 && m.Enabled
+	return g.getTerm(g.term, termQueryMode, unsafe.Pointer(&m)) == abiSuccess && m.Enabled
 }
 func (g *grid) alternate() bool {
-	var v int32
-	return g.getTerm(g.term, 6, unsafe.Pointer(&v)) == 0 && v == 1
+	var v termScreen
+	return g.getTerm(g.term, termQueryActiveScreen, unsafe.Pointer(&v)) == abiSuccess && v == termScreenAlternate
 }
 func (g *grid) tracking() bool {
 	var v bool
-	return g.getTerm(g.term, 11, unsafe.Pointer(&v)) == 0 && v
+	return g.getTerm(g.term, termQueryMouseTracking, unsafe.Pointer(&v)) == abiSuccess && v
 }
 func (g *grid) selected() string {
 	var data *byte
 	var n uintptr
-	f := selectFormat{Size: unsafe.Sizeof(selectFormat{}), Unwrap: true, Trim: true}
-	if g.selectionText(g.term, 0, f, &data, &n) != 0 || data == nil {
+	f := selectFormat{Size: unsafe.Sizeof(selectFormat{}), Emit: formatterPlain, Unwrap: true, Trim: true}
+	if g.selectionText(g.term, 0, f, &data, &n) != abiSuccess || data == nil {
 		return ""
 	}
 	defer g.free(0, unsafe.Pointer(data), n)
 	return string(unsafe.Slice(data, n))
 }
 func (g *grid) formatScreen(vt, restore bool) []byte {
-	o := formatOptions{Size: unsafe.Sizeof(formatOptions{}), Unwrap: !vt, Trim: !restore}
+	o := formatOptions{Size: unsafe.Sizeof(formatOptions{}), Emit: formatterPlain, Unwrap: !vt, Trim: !restore}
 	o.Extra.Size = unsafe.Sizeof(o.Extra)
 	o.Extra.Screen.Size = unsafe.Sizeof(o.Extra.Screen)
 	if vt {
-		o.Emit = 1
+		o.Emit = formatterVT
 	}
 	if restore {
 		o.Extra.Modes = true
@@ -892,22 +811,20 @@ func (g *grid) formatScreen(vt, restore bool) []byte {
 		o.Extra.Screen = screenFormat{unsafe.Sizeof(screenFormat{}), true, true, true, true, true, true}
 	}
 	var f uintptr
-	if g.newFormatter(0, &f, g.term, o) != 0 {
+	if g.newFormatter(0, &f, g.term, o) != abiSuccess {
 		return nil
 	}
 	defer g.freeFormatter(f)
 	var data *byte
 	var n uintptr
-	if g.format(f, 0, &data, &n) != 0 || data == nil {
+	if g.format(f, 0, &data, &n) != abiSuccess || data == nil {
 		return nil
 	}
 	defer g.free(0, unsafe.Pointer(data), n)
 	b := bytes.Clone(unsafe.Slice(data, n))
 	if restore && !g.alternate() {
 		bar, _ := g.scrollbar()
-		var x, y uint16
-		g.getTerm(g.term, 3, unsafe.Pointer(&x))
-		g.getTerm(g.term, 4, unsafe.Pointer(&y))
+		x, y := g.cursorPosition()
 		pos := bytes.LastIndex(b, fmt.Appendf(nil, "\x1b[%d;%dH", y+1, x+1))
 		if pos >= 0 && bar.Total > bar.Len {
 			missing := int(bar.Total) - bytes.Count(b[:pos], []byte("\r\n")) - 1
@@ -936,7 +853,7 @@ func (g *grid) newInput() (encoders, error) {
 		}
 	}
 	one := true
-	g.mouseOpt(e.mouse, 4, unsafe.Pointer(&one))
+	g.mouseOpt(e.mouse, mouseOptTrackLastCell, unsafe.Pointer(&one))
 	return e, nil
 }
 func (g *grid) freeInput(e encoders) {
@@ -970,7 +887,7 @@ func retryOutOfSpace(initial int, encode func(buf []byte, n *uintptr) int32) []b
 	return out[:n]
 }
 
-func (g *grid) keyBytes(e encoders, action, code int32, mods, consumed uint16, base rune, text string) []byte {
+func (g *grid) keyBytes(e encoders, action keyAction, code ghosttyKey, mods, consumed uint16, base rune, text string) []byte {
 	g.keySync(e.key, g.term)
 	g.keyAction(e.event, action)
 	g.keyCode(e.event, code)
@@ -990,13 +907,13 @@ func (g *grid) keyBytes(e encoders, action, code int32, mods, consumed uint16, b
 	g.keyText(e.event, nil, 0)
 	return out
 }
-func (g *grid) mouseBytes(e encoders, l Layout, scale float32, act, button int32, mods uint16, x, y float32, down bool) []byte {
+func (g *grid) mouseBytes(e encoders, l Layout, scale float32, act mouseAction, button mouseButton, mods uint16, x, y float32, down bool) []byte {
 	g.mouseSync(e.mouse, g.term)
 	s := mouseSize{Size: unsafe.Sizeof(mouseSize{}), Width: uint32(l.CellWidth * float32(l.Columns) * scale), Height: uint32(l.LineHeight * float32(l.Rows) * scale), CellW: uint32(l.CellWidth * scale), CellH: uint32(l.LineHeight * scale)}
-	g.mouseOpt(e.mouse, 2, unsafe.Pointer(&s))
-	g.mouseOpt(e.mouse, 3, unsafe.Pointer(&down))
+	g.mouseOpt(e.mouse, mouseOptSize, unsafe.Pointer(&s))
+	g.mouseOpt(e.mouse, mouseOptAnyButtonPressed, unsafe.Pointer(&down))
 	g.mouseAction(e.pointer, act)
-	if button == 0 {
+	if button == mouseButtonUnknown {
 		g.mouseClear(e.pointer)
 	} else {
 		g.mouseButton(e.pointer, button)
@@ -1005,7 +922,7 @@ func (g *grid) mouseBytes(e encoders, l Layout, scale float32, act, button int32
 	g.mousePosition(e.pointer, mousePos{max(0, (x-l.Side)*scale), max(0, (y-l.GridTop)*scale)})
 	var out [128]byte
 	var n uintptr
-	if g.mouseEncode(e.mouse, e.pointer, &out[0], uintptr(len(out)), &n) != 0 {
+	if g.mouseEncode(e.mouse, e.pointer, &out[0], uintptr(len(out)), &n) != abiSuccess {
 		return nil
 	}
 	return out[:n]
@@ -1015,28 +932,28 @@ func (g *grid) pasteBytes(text string) []byte {
 	if len(data) == 0 {
 		return nil
 	}
-	bracketed := g.mode(2004)
+	bracketed := g.mode(modeBracketedPaste)
 	return retryOutOfSpace(len(data)+32, func(buf []byte, n *uintptr) int32 {
 		return g.paste(&data[0], uintptr(len(data)), bracketed, &buf[0], uintptr(len(buf)), n)
 	})
 }
 
 var callbackOwners sync.Map // native terminal handle -> owning session
-var nativeCallbacks = sync.OnceValue(func() map[int32]uintptr {
-	return map[int32]uintptr{
-		1: purego.NewCallback(func(handle, _ uintptr, p *byte, n uintptr) uintptr {
+var nativeCallbacks = sync.OnceValue(func() map[callbackKey]uintptr {
+	return map[callbackKey]uintptr{
+		callbackWritePTY: purego.NewCallback(func(handle, _ uintptr, p *byte, n uintptr) uintptr {
 			if v, ok := callbackOwners.Load(handle); ok && n > 0 {
 				v.(*Terminal).queueWrite(unsafe.Slice(p, n))
 			}
 			return 0
 		}),
-		2: purego.NewCallback(func(handle, _ uintptr) uintptr {
+		callbackBell: purego.NewCallback(func(handle, _ uintptr) uintptr {
 			if v, ok := callbackOwners.Load(handle); ok {
 				v.(*Terminal).bell = true
 			}
 			return 0
 		}),
-		6: purego.NewCallback(func(handle, _ uintptr, out *colorReport) uintptr {
+		callbackSize: purego.NewCallback(func(handle, _ uintptr, out *colorReport) uintptr {
 			if v, ok := callbackOwners.Load(handle); ok {
 				t := v.(*Terminal)
 				*out = colorReport{uint16(t.g.rows), uint16(t.g.cols), uint32(t.cellPixelsX), uint32(t.cellPixelsY)}
@@ -1048,24 +965,77 @@ var nativeCallbacks = sync.OnceValue(func() map[int32]uintptr {
 })
 
 type imageABI struct {
-	graphicsGet, imageGet, placementGet func(uintptr, int32, unsafe.Pointer) int32
-	imageByID                           func(uintptr, uint32) uintptr
-	newPlacements                       func(uintptr, *uintptr) int32
-	freePlacements                      func(uintptr)
-	nextPlacement                       func(uintptr) bool
-	placementInfo                       func(uintptr, uintptr, uintptr, *placementInfo) int32
+	graphicsGet    func(uintptr, kittyGraphicsKey, unsafe.Pointer) int32
+	imageGet       func(uintptr, kittyImageKey, unsafe.Pointer) int32
+	placementGet   func(uintptr, kittyPlacementKey, unsafe.Pointer) int32
+	imageByID      func(uintptr, uint32) uintptr
+	newPlacements  func(uintptr, *uintptr) int32
+	freePlacements func(uintptr)
+	nextPlacement  func(uintptr) bool
+	placementInfo  func(uintptr, uintptr, uintptr, *placementInfo) int32
 }
-type placementInfo struct {
-	Size                         uintptr
-	Width, Height, Columns, Rows uint32
-	Col, Row                     int32
-	Visible                      bool
-	X, Y, W, H                   uint32
-}
+
 const (
-	maxKittyImageSide = 8192
-	maxKittyPaneBytes = 128 << 20
+	maxKittyImageSide   = 8192
+	maxKittyPaneBytes   = 128 << 20
+	maxKittyGlobalBytes = 256 << 20
 )
+
+// kittyBudget caps decoded Kitty RGBA bitmaps across all open terminal panes.
+type kittyBudget struct {
+	mu    sync.Mutex
+	used  uint64
+	limit uint64
+}
+
+func (b *kittyBudget) tryReserve(bytes uint64) bool {
+	if bytes == 0 {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if bytes > b.limit || b.used > b.limit-bytes {
+		return false
+	}
+	b.used += bytes
+	return true
+}
+
+func (b *kittyBudget) release(bytes uint64) {
+	if bytes == 0 {
+		return
+	}
+	b.mu.Lock()
+	if bytes >= b.used {
+		b.used = 0
+	} else {
+		b.used -= bytes
+	}
+	b.mu.Unlock()
+}
+
+func (b *kittyBudget) usedBytes() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used
+}
+
+var globalKittyBudget = kittyBudget{limit: maxKittyGlobalBytes}
+
+func (g *grid) budget() *kittyBudget {
+	if g.kittyBudget != nil {
+		return g.kittyBudget
+	}
+	return &globalKittyBudget
+}
+
+func (g *grid) releaseKittyBytes() {
+	if g.kittyBytes == 0 {
+		return
+	}
+	g.budget().release(g.kittyBytes)
+	g.kittyBytes = 0
+}
 
 type picture struct {
 	bitmap     *ui.Bitmap
@@ -1082,72 +1052,123 @@ type placement struct {
 
 func (g *grid) placements(cache map[uint32]*picture, rows []screenRow, l Layout, scale float32) ([]placement, map[uint32]*picture) {
 	var store uintptr
-	if g.getTerm(g.term, 30, unsafe.Pointer(&store)) != 0 || store == 0 {
+	if g.getTerm(g.term, termQueryKittyGraphics, unsafe.Pointer(&store)) != abiSuccess || store == 0 {
+		g.releaseKittyBytes()
 		return nil, nil
 	}
-	if g.graphicsGet(store, 1, unsafe.Pointer(&g.placementsIt)) != 0 {
+	if g.graphicsGet(store, kittyGraphicsPlacementIterator, unsafe.Pointer(&g.placementsIt)) != abiSuccess {
+		g.releaseKittyBytes()
 		return nil, nil
 	}
-	var placements []placement
-	type imageKey struct{ id, placement uint32 }
-	var virtuals map[imageKey]placement
-	var current map[uint32]*picture
-	var usedBytes uint64
+	type pendingPlacement struct {
+		imageID     uint32
+		placementID uint32
+		virtual     bool
+		p           placement
+	}
+	type pendingImage struct {
+		id  uint32
+		img uintptr
+		gen uint64
+	}
+	var pending []pendingPlacement
+	var orderedImages []pendingImage
+	var seenImages map[uint32]struct{}
 	for g.nextPlacement(g.placementsIt) {
 		var id uint32
-		g.placementGet(g.placementsIt, 1, unsafe.Pointer(&id))
+		g.placementGet(g.placementsIt, kittyPlacementImageID, unsafe.Pointer(&id))
 		img := g.imageByID(store, id)
-		p := placement{info: placementInfo{Size: unsafe.Sizeof(placementInfo{})}}
 		if img == 0 {
 			continue
 		}
+		p := placement{info: placementInfo{Size: unsafe.Sizeof(placementInfo{})}}
 		var virtual bool
-		g.placementGet(g.placementsIt, 3, unsafe.Pointer(&virtual))
+		g.placementGet(g.placementsIt, kittyPlacementIsVirtual, unsafe.Pointer(&virtual))
 		if !virtual {
-			if g.placementInfo(g.placementsIt, img, g.term, &p.info) != 0 || !p.info.Visible ||
+			if g.placementInfo(g.placementsIt, img, g.term, &p.info) != abiSuccess || !p.info.Visible ||
 				p.info.Width == 0 || p.info.Height == 0 || p.info.W == 0 || p.info.H == 0 {
 				continue
 			}
 			p.src = ui.Rect{X: float32(p.info.X), Y: float32(p.info.Y), W: float32(p.info.W), H: float32(p.info.H)}
 		}
 		var gen uint64
-		g.imageGet(img, 9, unsafe.Pointer(&gen))
-		pic := current[id]
-		if pic == nil {
-			if cached := cache[id]; cached != nil && cached.generation == gen {
-				if usedBytes+cached.bytes > maxKittyPaneBytes {
-					continue
-				}
-				pic = cached
-			} else {
-				if usedBytes >= maxKittyPaneBytes {
-					continue
-				}
-				bitmap, decodedBytes := g.bitmap(img, maxKittyPaneBytes-usedBytes)
-				if bitmap == nil {
-					continue
-				}
-				pic = &picture{bitmap: bitmap, generation: gen, bytes: decodedBytes}
-			}
-			if current == nil {
-				current = make(map[uint32]*picture)
-			}
-			current[id] = pic
-			usedBytes += pic.bytes
-		}
-		p.picture = pic
-		g.placementGet(g.placementsIt, 4, unsafe.Pointer(&p.dx))
-		g.placementGet(g.placementsIt, 5, unsafe.Pointer(&p.dy))
-		g.placementGet(g.placementsIt, 12, unsafe.Pointer(&p.z))
+		g.imageGet(img, kittyImageGeneration, unsafe.Pointer(&gen))
+		g.placementGet(g.placementsIt, kittyPlacementXOffset, unsafe.Pointer(&p.dx))
+		g.placementGet(g.placementsIt, kittyPlacementYOffset, unsafe.Pointer(&p.dy))
+		g.placementGet(g.placementsIt, kittyPlacementZ, unsafe.Pointer(&p.z))
+		var placementID uint32
 		if virtual {
-			var placementID uint32
-			g.placementGet(g.placementsIt, 2, unsafe.Pointer(&placementID))
-			g.placementGet(g.placementsIt, 10, unsafe.Pointer(&p.info.Columns))
-			g.placementGet(g.placementsIt, 11, unsafe.Pointer(&p.info.Rows))
+			g.placementGet(g.placementsIt, kittyPlacementID, unsafe.Pointer(&placementID))
+			g.placementGet(g.placementsIt, kittyPlacementColumns, unsafe.Pointer(&p.info.Columns))
+			g.placementGet(g.placementsIt, kittyPlacementRows, unsafe.Pointer(&p.info.Rows))
+		}
+		pending = append(pending, pendingPlacement{imageID: id, placementID: placementID, virtual: virtual, p: p})
+		if _, seen := seenImages[id]; !seen {
+			if seenImages == nil {
+				seenImages = make(map[uint32]struct{})
+			}
+			seenImages[id] = struct{}{}
+			orderedImages = append(orderedImages, pendingImage{id: id, img: img, gen: gen})
+		}
+	}
+	if len(pending) == 0 {
+		g.releaseKittyBytes()
+		return nil, nil
+	}
+
+	// Reclaim bytes from dropped or stale cached bitmaps before decoding new
+	// ones so in-place image updates do not false-fail under a tight budget.
+	var current map[uint32]*picture
+	var usedBytes uint64
+	var toDecode []pendingImage
+	for _, item := range orderedImages {
+		if cached := cache[item.id]; cached != nil && cached.generation == item.gen {
+			if usedBytes+cached.bytes <= maxKittyPaneBytes {
+				if current == nil {
+					current = make(map[uint32]*picture, len(orderedImages))
+				}
+				current[item.id] = cached
+				usedBytes += cached.bytes
+			}
+			continue
+		}
+		toDecode = append(toDecode, item)
+	}
+	if g.kittyBytes > usedBytes {
+		g.budget().release(g.kittyBytes - usedBytes)
+		g.kittyBytes = usedBytes
+	}
+	for _, item := range toDecode {
+		if usedBytes >= maxKittyPaneBytes {
+			break
+		}
+		bitmap, decodedBytes := g.bitmap(item.img, maxKittyPaneBytes-usedBytes)
+		if bitmap == nil {
+			continue
+		}
+		if current == nil {
+			current = make(map[uint32]*picture, len(orderedImages))
+		}
+		current[item.id] = &picture{bitmap: bitmap, generation: item.gen, bytes: decodedBytes}
+		usedBytes += decodedBytes
+		g.kittyBytes += decodedBytes
+	}
+
+	var placements []placement
+	type imageKey struct{ id, placement uint32 }
+	var virtuals map[imageKey]placement
+	for _, entry := range pending {
+		pic := current[entry.imageID]
+		if pic == nil {
+			continue
+		}
+		p := entry.p
+		p.picture = pic
+		if entry.virtual {
 			if virtuals == nil {
 				virtuals = make(map[imageKey]placement)
 			}
-			virtuals[imageKey{id, placementID}] = p
+			virtuals[imageKey{entry.imageID, entry.placementID}] = p
 		} else {
 			placements = append(placements, p)
 		}
@@ -1184,25 +1205,41 @@ func (g *grid) placements(cache map[uint32]*picture, rows []screenRow, l Layout,
 }
 func (g *grid) bitmap(img uintptr, maxBytes uint64) (*ui.Bitmap, uint64) {
 	var w, h uint32
-	var format int32
+	var format kittyImageFormat
 	var ptr *byte
 	var length uintptr
 	for _, v := range []struct {
-		key int32
+		key kittyImageKey
 		out unsafe.Pointer
-	}{{3, unsafe.Pointer(&w)}, {4, unsafe.Pointer(&h)}, {5, unsafe.Pointer(&format)}, {7, unsafe.Pointer(&ptr)}, {8, unsafe.Pointer(&length)}} {
-		if g.imageGet(img, v.key, v.out) != 0 {
+	}{
+		{kittyImageWidth, unsafe.Pointer(&w)},
+		{kittyImageHeight, unsafe.Pointer(&h)},
+		{kittyImageFormatKey, unsafe.Pointer(&format)},
+		{kittyImageDataPtr, unsafe.Pointer(&ptr)},
+		{kittyImageDataLen, unsafe.Pointer(&length)},
+	} {
+		if g.imageGet(img, v.key, v.out) != abiSuccess {
 			return nil, 0
 		}
 	}
-	channels := map[int32]uint64{0: 3, 1: 4, 3: 2, 4: 1}[format]
+	var channels uint64
+	switch format {
+	case kittyFormatRGB:
+		channels = 3
+	case kittyFormatRGBA:
+		channels = 4
+	case kittyFormatGrayAlpha:
+		channels = 2
+	case kittyFormatGray:
+		channels = 1
+	}
 	if channels == 0 || ptr == nil || w == 0 || h == 0 || w > maxKittyImageSide || h > maxKittyImageSide {
 		return nil, 0
 	}
 	pixels := uint64(w) * uint64(h)
 	decodedBytes := pixels * 4
 	// Never size a Go allocation from an incomplete, oversized, or inconsistent native image.
-	if pixels > uint64(length)/channels || decodedBytes > maxBytes {
+	if pixels > uint64(length)/channels || decodedBytes > maxBytes || !g.budget().tryReserve(decodedBytes) {
 		return nil, 0
 	}
 	raw := unsafe.Slice(ptr, int(pixels*channels))
@@ -1387,17 +1424,17 @@ func (g *grid) erasedWholeScreen(mode byte) bool {
 }
 
 func (g *grid) cursorPosition() (x, y uint16) {
-	g.getTerm(g.term, 3, unsafe.Pointer(&x))
-	g.getTerm(g.term, 4, unsafe.Pointer(&y))
+	g.getTerm(g.term, termQueryCursorX, unsafe.Pointer(&x))
+	g.getTerm(g.term, termQueryCursorY, unsafe.Pointer(&y))
 	return
 }
 
-// ACTIVE (tag 0) refers to the live screen even while the user reads history.
+// ACTIVE refers to the live screen even while the user reads history.
 func (g *grid) trackActiveTop(handle *uintptr) error {
 	if *handle == 0 {
-		return nativeError(g.trackPoint(g.term, gridPoint{}, handle))
+		return nativeError(g.trackPoint(g.term, gridPoint{Tag: pointTagActive}, handle))
 	}
-	return nativeError(g.movePoint(*handle, g.term, gridPoint{}))
+	return nativeError(g.movePoint(*handle, g.term, gridPoint{Tag: pointTagActive}))
 }
 
 func (t *Terminal) startPage() error {
@@ -1405,18 +1442,13 @@ func (t *Terminal) startPage() error {
 	return t.g.trackActiveTop(&t.g.pageStart)
 }
 
-type pagePoint struct {
-	X uint16
-	Y uint32
-}
-
 func (g *grid) locate(handle *uintptr) (pagePoint, bool, error) {
 	if *handle == 0 || g.alternate() {
 		return pagePoint{}, false, nil
 	}
 	var p pagePoint
-	switch rc := g.trackedPoint(*handle, 2, unsafe.Pointer(&p)); rc {
-	case 0:
+	switch rc := g.trackedPoint(*handle, pointTagScreen, unsafe.Pointer(&p)); rc {
+	case abiSuccess:
 		return p, true, nil
 	case noValue: // the marked page was pruned or reset.
 		g.freePoint(*handle)
@@ -1522,13 +1554,13 @@ func (t *Terminal) clearLocal() {
 		ref := gridRef{Size: unsafe.Sizeof(gridRef{})}
 		var raw uint64
 		var wraps bool
-		if t.g.point(t.g.term, gridPoint{Y: uint32(scroll - 1)}, &ref) != 0 || t.g.refRow(&ref, &raw) != 0 || t.g.rowData(raw, 1, unsafe.Pointer(&wraps)) != 0 || !wraps {
+		if t.g.point(t.g.term, gridPoint{Tag: pointTagActive, Y: uint32(scroll - 1)}, &ref) != abiSuccess || t.g.refRow(&ref, &raw) != abiSuccess || t.g.rowData(raw, rowDataWrap, unsafe.Pointer(&wraps)) != abiSuccess || !wraps {
 			break
 		}
 		scroll--
 	}
 	t.bottom()
-	t.g.setTerm(t.g.term, 21, nil)
+	t.g.setTerm(t.g.term, termOptSelection, nil)
 	// Do not inject SU/CUU while DECSTBM margins are active; scrolling inside a
 	// sub-region discards lines without pushing them to scrollback and misplaces
 	// the cursor relative to the remote program.
@@ -1550,9 +1582,9 @@ type virtualCell struct {
 
 func pictureID(c styleColor) uint32 {
 	switch c.Tag {
-	case 1:
+	case styleColorPalette:
 		return uint32(c.Value[0])
-	case 2:
+	case styleColorRGB:
 		return uint32(c.Value[0])<<16 | uint32(c.Value[1])<<8 | uint32(c.Value[2])
 	}
 	return 0
