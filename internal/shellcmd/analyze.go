@@ -91,14 +91,14 @@ func (a *analyzer) script(src string, via []string, depth int) {
 		return
 	}
 	if depth > maxDepth || a.scripts >= maxScripts {
-		a.uncertain(src, locales.MessageNestingDepthOrParsingVolumeExceedsTheLimit(), via)
+		a.uncertain(src, locales.T("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
 		return
 	}
 	a.parsed[src] = true
 	a.scripts++
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
 	if err != nil {
-		a.uncertain(src, locales.MessageUnableToFullyParseTheCommand()+err.Error(), via)
+		a.uncertain(src, locales.T("messageUnableToFullyParseTheCommand")+err.Error(), via)
 		return
 	}
 	// Collect before expanding: expansion may rewrite brace words into nodes
@@ -157,11 +157,11 @@ func (a *analyzer) invoke(args []Arg, f frame) {
 	}
 	program := args[0]
 	if program.Dynamic && program.tail == "" {
-		a.uncertain(f.script, locales.MessageTheCommandNameCannotBeDeterminedStatically(), f.via)
+		a.uncertain(f.script, locales.T("messageTheCommandNameCannotBeDeterminedStatically"), f.via)
 		return
 	}
 	if len(a.out.Calls) >= maxCalls {
-		a.uncertain(f.script, locales.MessageTheNumberOfCommandsExceedsTheLimit(), f.via)
+		a.uncertain(f.script, locales.T("messageTheNumberOfCommandsExceedsTheLimit"), f.via)
 		return
 	}
 	names := programNames(program)
@@ -181,10 +181,10 @@ func (a *analyzer) nested(arg Arg, reason string, f frame) {
 }
 
 func (a *analyzer) stdinScripts(f frame) {
-	f = f.through(locales.MessageStandardInput())
+	f = f.through(locales.T("messageStandardInput"))
 	if len(f.stdin) == 0 {
 		if f.hasStdin {
-			a.uncertain(f.script, locales.MessageStandardInputContainsDynamicContent(), f.via)
+			a.uncertain(f.script, locales.T("messageStandardInputContainsDynamicContent"), f.via)
 		}
 		return
 	}
@@ -192,7 +192,7 @@ func (a *analyzer) stdinScripts(f frame) {
 		if in.parse {
 			a.script(in.text, f.via, f.depth+1)
 		} else {
-			a.uncertain(f.script, locales.MessageStandardInputContainsDynamicContent(), f.via)
+			a.uncertain(f.script, locales.T("messageStandardInputContainsDynamicContent"), f.via)
 		}
 	}
 }

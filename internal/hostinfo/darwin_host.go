@@ -48,7 +48,7 @@ func (darwinCollector) Facts(ctx context.Context, r Runner, _ Detection) (Facts,
 		facts.OSName = strings.TrimSpace(facts.OSName + " " + facts.OSVersion)
 	}
 	if !facts.Valid() {
-		return Facts{}, locales.NewError(locales.MessageUnableToReadMacosHostnameOrKernelVersion)
+		return Facts{}, locales.Err("messageUnableToReadMacosHostnameOrKernelVersion")
 	}
 	return facts, nil
 }

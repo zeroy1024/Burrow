@@ -10,7 +10,7 @@ import (
 func TestForwardRuleBindAddressSOCKSRequiresLoopback(t *testing.T) {
 	for _, host := range []string{"0.0.0.0", "::", "192.0.2.10", "2001:db8::1"} {
 		rule := ForwardRule{ID: "r1", ListenHost: host, LocalPort: 1080, SOCKS: true}
-		if _, err := rule.BindAddress(); err == nil || err.Error() != locales.ForwardInvalidListenHost() {
+		if _, err := rule.BindAddress(); err == nil || err.Error() != locales.T("forwardInvalidListenHost") {
 			t.Fatalf("SOCKS rule with host %q got err=%v, want ForwardInvalidListenHost", host, err)
 		}
 	}

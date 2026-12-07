@@ -3,7 +3,6 @@ package uikit
 import (
 	"math"
 	"strconv"
-	"strings"
 
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/theme"
@@ -42,13 +41,13 @@ const (
 func (state ConnState) Label() string {
 	switch state {
 	case ConnConnected:
-		return locales.MessageConnected()
+		return locales.T("messageConnected")
 	case ConnConnecting:
-		return locales.MessageConnecting2()
+		return locales.T("messageConnecting2")
 	case ConnError:
-		return locales.MessageConnectionFailed()
+		return locales.T("messageConnectionFailed")
 	}
-	return locales.MessageDisconnected()
+	return locales.T("messageDisconnected")
 }
 
 type SessionTabVariant uint8
@@ -74,9 +73,9 @@ type SessionTabProps struct {
 
 func SessionTab(c *ui.Context, props SessionTabProps) ui.Element {
 	t := theme.Current()
-	p := t.C.Tab
-	button := ui.ButtonBase(c).Key(props.Key).Height(p.Height).
-		Padding(0, p.PaddingRight, 0, p.PaddingLeft).Gap(p.Gap).Radius(p.Radius).FocusRing(false)
+
+	button := ui.ButtonBase(c).Key(props.Key).Height(t.Size.Control).
+		Padding(0, 8, 0, 10).Gap(7).Radius(t.Radius.Control).FocusRing(false)
 	if props.Handle != nil {
 		button.Bind(props.Handle)
 	}
@@ -96,7 +95,7 @@ func SessionTab(c *ui.Context, props SessionTabProps) ui.Element {
 	})
 	*selected = props.Selected
 	foreground := sessionTabForeground(props, button.Hovered())
-	animation := Tween(p.StateTransition)
+	animation := Tween(t.Motion.Duration.Focus)
 	hint := props.Hint
 	if hint != "" {
 		hint += " · "
@@ -105,10 +104,10 @@ func SessionTab(c *ui.Context, props SessionTabProps) ui.Element {
 	Tip(c, button, hint)
 	background := ui.Transparent
 	if props.Selected {
-		background = Color(p.BgSelected)
-		Shadow(button, p.ShadowSelected)
+		background = Color(t.Color.Glass.TitleTab)
+		Shadow(button, t.Shadow.TitleTab)
 	} else if button.Hovered() {
-		background = Color(p.BgHover)
+		background = Color(t.Color.State.TabHover)
 	}
 	// The window material switches appearance immediately. Only interpolate
 	// between tab states that belong to the same light or dark palette.
@@ -131,14 +130,14 @@ type SessionTabParts struct {
 // SessionTabWidth measures the same label and close slot used by live tabs.
 func SessionTabWidth(props SessionTabProps) float32 {
 	t := theme.Current()
-	p := t.C.Tab
-	font := ui.Font{Family: strings.Join(t.Font.Family.Ui, ", "), Size: p.FontSize, Weight: p.WeightSelected}
+
+	font := ui.Font{Family: t.Font.Family.Ui, Size: t.Font.Size.Body, Weight: t.Font.Weight.Medium}
 	titleWidth, _ := ui.ShapeText(props.Title, font, 0).Size()
-	width := p.PaddingLeft + sessionTabLeadingWidth(props) + titleWidth + t.Size.Icon + 2*p.Gap + p.PaddingRight
+	width := 10 + sessionTabLeadingWidth(props) + titleWidth + t.Size.Icon + 2*7 + 8
 	if props.Extra > 0 {
 		font.Size, font.Weight, font.Features = t.Font.Size.Caption, t.Font.Weight.Regular, "tnum"
 		countWidth, _ := ui.ShapeText("+"+strconv.Itoa(props.Extra), font, 0).Size()
-		width += p.Gap + countWidth
+		width += 7 + countWidth
 	}
 	return width
 }
@@ -146,33 +145,30 @@ func SessionTabWidth(props SessionTabProps) float32 {
 // SessionTabPreview draws a selected tab without input, focus, or tooltip ownership.
 func SessionTabPreview(c *ui.Context, props SessionTabProps) ui.Element {
 	t := theme.Current()
-	p := t.C.Tab
+
 	props.Selected = true
-	preview := ui.Row(c).Key(props.Key).Height(p.Height).Shrink(0).
-		Padding(0, p.PaddingRight, 0, p.PaddingLeft).Gap(p.Gap).Radius(p.Radius).
-		Center().Background(Color(p.BgSelected)).TextColor(sessionTabForeground(props, false)).Clip().PassThrough()
-	Shadow(preview, p.ShadowSelected)
+	preview := ui.Row(c).Key(props.Key).Height(t.Size.Control).Shrink(0).
+		Padding(0, 8, 0, 10).Gap(7).Radius(t.Radius.Control).
+		Center().Background(Color(t.Color.Glass.TitleTab)).TextColor(sessionTabForeground(props, false)).Clip().PassThrough()
+	Shadow(preview, t.Shadow.TitleTab)
 	return preview.Children(func() {
 		sessionTabLabel(c, props)
-		ui.Box(c).Key("close-tab").Size(t.Size.Icon, p.ContentHeight).Shrink(0).Center().PassThrough().Children(func() {
-			ui.Icon(c, props.CloseIcon).Size(t.C.IconButton.IconSize, t.C.IconButton.IconSize).
-				TextColor(Color(t.C.IconButton.Icon)).PassThrough()
+		ui.Box(c).Key("close-tab").Size(t.Size.Icon, t.Size.TabContentHeight).Shrink(0).Center().PassThrough().Children(func() {
+			ui.Icon(c, props.CloseIcon).Size(t.Size.Icon, t.Size.Icon).
+				TextColor(Color(t.Color.Icon.Default)).PassThrough()
 		})
 	})
 }
 
 func sessionTabForeground(props SessionTabProps, hovered bool) ui.Color {
-	p := theme.Current().C.Tab
+	t := theme.Current()
 	if props.Variant == SessionTabFiles && props.State == ConnError && props.Selected {
-		return Color(p.TextErrorSelected)
+		return Color(t.Color.Danger.OnTitleTab)
 	}
 	if props.Selected || hovered {
-		return Color(p.TextSelected)
+		return Color(t.Color.Text.Primary)
 	}
-	if props.State == ConnDisconnected {
-		return Color(p.TextDisconnected)
-	}
-	return Color(p.Text)
+	return Color(t.Color.Text.Secondary)
 }
 
 func sessionTabLeadingWidth(props SessionTabProps) float32 {
@@ -180,12 +176,12 @@ func sessionTabLeadingWidth(props SessionTabProps) float32 {
 	if props.Variant == SessionTabTerminal && props.Extra > 0 {
 		return t.Size.IconXs
 	}
-	return t.C.Tab.SpinnerSize
+	return t.Size.TabSpinner
 }
 
 func sessionTabLabel(c *ui.Context, props SessionTabProps) {
-	p := theme.Current().C.Tab
-	ui.Box(c).Width(sessionTabLeadingWidth(props)).Height(p.ContentHeight).Shrink(0).Center().PassThrough().Children(func() {
+	p := theme.Current()
+	ui.Box(c).Width(sessionTabLeadingWidth(props)).Height(p.Size.TabContentHeight).Shrink(0).Center().PassThrough().Children(func() {
 		if props.Variant == SessionTabTerminal && props.Extra > 0 {
 			Icon(c, IconGrid, IconProps{Size: SizeXs, Tone: ToneSecondary}).PassThrough()
 			return
@@ -194,26 +190,26 @@ func sessionTabLabel(c *ui.Context, props SessionTabProps) {
 			Motion: MotionOverride(props.ReduceMotion),
 		}).PassThrough()
 	})
-	ui.Text(c, props.Title).FontSize(p.FontSize).FontWeight(p.WeightSelected).
-		FixedLineHeight(p.ContentHeight).Top(p.TitleOffset).SingleLine().PassThrough()
+	ui.Text(c, props.Title).FontSize(p.Font.Size.Body).FontWeight(p.Font.Weight.Medium).
+		FixedLineHeight(p.Size.TabContentHeight).Top(p.Size.TabTitleOffset).SingleLine().PassThrough()
 	if props.Extra > 0 {
-		Count(c, props.Extra, CountProps{Style: CountInline}).FixedLineHeight(p.ContentHeight).Top(p.CountOffset)
+		Count(c, props.Extra, CountProps{Style: CountInline}).FixedLineHeight(p.Size.TabContentHeight).Top(p.Size.TabCountOffset)
 	}
 }
 
 // SessionTabContents leaves close, activation, menus and drag ownership with the caller.
 func SessionTabContents(c *ui.Context, root ui.Element, props SessionTabProps) SessionTabParts {
 	t := theme.Current()
-	p := t.C.Tab
+
 	sessionTabLabel(c, props)
-	parts := SessionTabParts{Close: IconButton(c, props.CloseIcon, IconButtonProps{Key: "close-tab", Label: props.CloseLabel}).Size(t.Size.Icon, p.ContentHeight)}
+	parts := SessionTabParts{Close: IconButton(c, props.CloseIcon, IconButtonProps{Key: "close-tab", Label: props.CloseLabel}).Size(t.Size.Icon, t.Size.TabContentHeight)}
 	visible := float32(0)
 	if props.Selected || root.Hovered() || parts.Close.FocusVisible() {
 		visible = 1
 	}
-	parts.Close.Opacity(Visual(parts.Close, "visible", visible, p.StateTransition))
+	parts.Close.Opacity(Visual(parts.Close, "visible", visible, t.Motion.Duration.Focus))
 	if props.Variant == SessionTabTerminal {
-		parts.DragHandle = ui.Box(c).Key("tab-drag-handle").Absolute().Top(0).Bottom(0).Left(0).Right(p.DragHandleInset).Label(props.DragLabel)
+		parts.DragHandle = ui.Box(c).Key("tab-drag-handle").Absolute().Top(0).Bottom(0).Left(0).Right(t.Size.TabDragHandleInset).Label(props.DragLabel)
 	}
 	return parts
 }
@@ -285,22 +281,10 @@ func SessionTabInput(c *ui.Context, list, tab ui.Element, index, count int) TabI
 	return result
 }
 
-type TabItem struct {
-	ID          any
-	Title, Hint string
-	State       ConnState
-	Extra       int
-}
-
 type TabsResult struct {
 	Root, Row, Scroller ui.Element
-	Close               int
 	Select              int
-	Add                 bool
-	Moved               [2]int
 }
-
-type tabReorder struct{ ID any }
 
 type SessionTabsProps struct {
 	Scroll     *ui.ScrollState
@@ -314,18 +298,9 @@ type SessionTabsProps struct {
 	AfterBuild func(strip ui.Element)
 }
 
-// SessionTabs owns the shared viewport, scroller and keyboard group. BuildTabs
-// adapts an existing docking controller without changing its source hierarchy.
-func SessionTabs(c *ui.Context, items []TabItem, active *int, options ...SessionTabsProps) TabsResult {
-	t := theme.Current()
-	props := SessionTabsProps{}
-	if len(options) != 0 {
-		props = options[0]
-	}
-	result := TabsResult{
-		Root:  SessionTabsViewport(c).Row().Gap(t.C.Titlebar.TabsGap),
-		Close: -1, Select: -1, Moved: [2]int{-1, -1},
-	}
+// SessionTabs owns the shared viewport, scroller and keyboard group.
+func SessionTabs(c *ui.Context, props SessionTabsProps) TabsResult {
+	result := TabsResult{Root: SessionTabsViewport(c).Row().Gap(2), Select: -1}
 	scroll := props.Scroll
 	if scroll == nil {
 		scroll = ui.Local(result.Root, "uikit.tabs.scroll", func() ui.ScrollState { return ui.ScrollState{} })
@@ -343,42 +318,6 @@ func SessionTabs(c *ui.Context, items []TabItem, active *int, options ...Session
 			result.Row.Children(func() {
 				if props.BuildTabs != nil {
 					props.BuildTabs(result.Row)
-				} else {
-					for index, item := range items {
-						props := SessionTabProps{Key: item.ID, Title: item.Title, Hint: item.Hint, State: item.State, Extra: item.Extra,
-							Selected: index == *active, CloseLabel: locales.MessageCloseTab2() + item.Title, CloseIcon: IconSVG(IconClose),
-							ReduceMotion: MotionReduced(c, props.Motion), PositionAnimation: Anim(c, t.C.Tab.StateTransition, props.Motion)}
-						tab := SessionTab(c, props)
-						input := SessionTabInput(c, result.Row, tab, index, len(items))
-						if tab.Clicked() {
-							*active = index
-						}
-						if input.Select >= 0 {
-							*active = input.Select
-						}
-						if input.Close {
-							result.Close = index
-						}
-						tab.Drag(tabReorder{item.ID}).Cursor(ui.CursorDefault)
-						if tab.Dragging() {
-							tab.Cursor(ui.CursorGrabbing)
-						}
-						if source, dropped := ui.Drop[tabReorder](tab); dropped && source.ID != item.ID {
-							for from, candidate := range items {
-								if candidate.ID == source.ID {
-									result.Moved = [2]int{from, index}
-									break
-								}
-							}
-						}
-						tab.Children(func() {
-							parts := SessionTabContents(c, tab, props)
-							if parts.Close.Clicked() {
-								result.Close = index
-							}
-							parts.DragHandle.PassThrough()
-						})
-					}
 				}
 			})
 		})
@@ -393,9 +332,6 @@ func SessionTabs(c *ui.Context, items []TabItem, active *int, options ...Session
 			if result.Select >= 0 {
 				follow := ui.Local(result.Row, "uikit.tabs.follow", func() int { return -1 })
 				*follow = result.Select
-				if props.BuildTabs == nil {
-					*active = result.Select
-				}
 				c.Invalidate()
 			}
 		}
@@ -452,15 +388,9 @@ func sessionTabsActions(c *ui.Context, parts *TabsResult, scroll *ui.ScrollState
 			"RightExtent": min(t.Size.FadeExtent, maxX-scrollX),
 		}}))
 	}
-	ui.Row(c).Key("tab-add").Size(t.C.IconButton.Size, t.C.IconButton.Size).
-		Shrink(0).Center().Children(func() {
-		if props.BuildAdd != nil {
-			props.BuildAdd()
-			return
-		}
-		add := IconButton(c, IconPlus, IconButtonProps{Key: "add-tab", Label: locales.MessageNewTab()})
-		parts.Add = add.Clicked()
-	})
+	if props.BuildAdd != nil {
+		ui.Row(c).Key("tab-add").Size(t.Size.ControlMd, t.Size.ControlMd).Shrink(0).Center().Children(props.BuildAdd)
+	}
 	// Layout updates the scroll range after the view built the edge fades.
 	ui.Box(c).Key("tab-action-layout").Absolute().Fill().PassThrough().Role(ui.RoleNone).
 		DrawOver(func(_ *ui.Painter, _ ui.Rect) {

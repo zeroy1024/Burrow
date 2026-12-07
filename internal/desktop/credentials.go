@@ -135,7 +135,7 @@ func (a *app) credentialWork(work func(context.Context) credentialResult) {
 					}
 					if result.publicKey != "" {
 						mygo.Clipboard.WriteText(result.publicKey)
-						a.credentials.notice = locales.Deferred(locales.MessagePublicKeyCopied)
+						a.credentials.notice = locales.Key("messagePublicKeyCopied")
 					}
 					if !result.notice.Empty() {
 						a.credentials.notice = result.notice
@@ -162,9 +162,7 @@ func (a *app) clearStoredPasswords(ctx context.Context, ids []string) credential
 		deleted = append(deleted, sessionCredentialKey(id))
 	}
 	changes, err := a.vault.Prepare(nil, deleted)
-	return credentialResult{clearedIDs: ids, changes: changes, notice: locales.Deferred(
-		locales.MessageAllSavedSessionPasswordsCleared,
-	), err: err}
+	return credentialResult{clearedIDs: ids, changes: changes, notice: locales.Key("messageAllSavedSessionPasswordsCleared"), err: err}
 }
 
 // Run on the UI thread. Catalog persistence commits before cached credentials
@@ -240,16 +238,16 @@ func (a *app) choosePrivateKey() {
 	}
 	parent := a.window
 	a.credentialWork(func(ctx context.Context) credentialResult {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: locales.MessageImportSshPrivateKey(), ShowHiddenFiles: true})
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: locales.T("messageImportSshPrivateKey"), ShowHiddenFiles: true})
 		if err != nil {
-			return credentialResult{err: locales.Errorf(locales.MessageChoosePrivateKey, err)}
+			return credentialResult{err: locales.Errf("messageChoosePrivateKey", err)}
 		}
 		if len(paths) == 0 || ctx.Err() != nil {
 			return credentialResult{}
 		}
 		data, err := os.ReadFile(paths[0])
 		if err != nil {
-			return credentialResult{err: locales.Errorf(locales.MessageReadPrivateKey, err)}
+			return credentialResult{err: locales.Errf("messageReadPrivateKey", err)}
 		}
 		defer clear(data)
 		raw, err := ssh.ParseRawPrivateKey(data)
@@ -258,7 +256,7 @@ func (a *app) choosePrivateKey() {
 			return credentialResult{draft: &credentialDraft{kind: "import", name: filepath.Base(paths[0]), data: slices.Clone(data), remember: true}}
 		}
 		if err != nil {
-			return credentialResult{err: locales.Errorf(locales.MessageParsePrivateKey, err)}
+			return credentialResult{err: locales.Errf("messageParsePrivateKey", err)}
 		}
 		return a.storeManagedKey(ctx, data, raw, filepath.Base(paths[0]), "", "", false)
 	})
@@ -270,12 +268,12 @@ func (a *app) beginKeyGeneration() {
 	}
 	current, err := user.Current()
 	if err != nil {
-		a.credentials.notice = locales.Concat(locales.Deferred(locales.MessageReadCurrentUsername), locales.ErrorText(err))
+		a.credentials.notice = locales.Concat(locales.Key("messageReadCurrentUsername"), locales.ErrorText(err))
 		return
 	}
 	hostname, err := os.Hostname()
 	if err != nil {
-		a.credentials.notice = locales.Concat(locales.Deferred(locales.MessageReadLocalHostname), locales.ErrorText(err))
+		a.credentials.notice = locales.Concat(locales.Key("messageReadLocalHostname"), locales.ErrorText(err))
 		return
 	}
 	a.credentials.draft = &credentialDraft{kind: "generate", keyType: "Ed25519", comment: current.Username + "@" + hostname, remember: true}
@@ -288,7 +286,7 @@ func (a *app) submitCredentialDraft() {
 	}
 	name := strings.TrimSpace(d.name)
 	if name == "" {
-		d.errorText = locales.Deferred(locales.MessageEnterAKeyName)
+		d.errorText = locales.Key("messageEnterAKeyName")
 		return
 	}
 	snapshot := *d
@@ -303,7 +301,7 @@ func (a *app) submitCredentialDraft() {
 		case "import":
 			raw, err = ssh.ParseRawPrivateKeyWithPassphrase(data, []byte(snapshot.passphrase))
 			if err != nil {
-				return credentialResult{err: locales.Errorf(locales.MessageIncorrectKeyPassphraseOrUnsupportedFormat, err)}
+				return credentialResult{err: locales.Errf("messageIncorrectKeyPassphraseOrUnsupportedFormat", err)}
 			}
 		case "generate":
 			if snapshot.keyType == "RSA 4096" {
@@ -312,7 +310,7 @@ func (a *app) submitCredentialDraft() {
 				_, raw, err = ed25519.GenerateKey(rand.Reader)
 			}
 			if err != nil {
-				return credentialResult{err: locales.Errorf(locales.MessageGeneratePrivateKey, err)}
+				return credentialResult{err: locales.Errf("messageGeneratePrivateKey", err)}
 			}
 			if ctx.Err() != nil {
 				return credentialResult{err: ctx.Err()}
@@ -324,12 +322,12 @@ func (a *app) submitCredentialDraft() {
 				block, err = ssh.MarshalPrivateKey(raw, snapshot.comment)
 			}
 			if err != nil {
-				return credentialResult{err: locales.Errorf(locales.MessageEncodePrivateKey, err)}
+				return credentialResult{err: locales.Errf("messageEncodePrivateKey", err)}
 			}
 			data = pem.EncodeToMemory(block)
 			defer clear(data)
 		default:
-			return credentialResult{err: locales.NewError(locales.MessageUnknownKeyOperation)}
+			return credentialResult{err: locales.Err("messageUnknownKeyOperation")}
 		}
 		return a.storeManagedKey(ctx, data, raw, snapshot.name, snapshot.comment, snapshot.passphrase, snapshot.remember)
 	})
@@ -341,7 +339,7 @@ func (a *app) storeManagedKey(ctx context.Context, data []byte, raw any, name, c
 	}
 	signer, err := ssh.NewSignerFromKey(raw)
 	if err != nil {
-		return credentialResult{err: locales.Errorf(locales.MessageReadPublicKey, err)}
+		return credentialResult{err: locales.Errf("messageReadPublicKey", err)}
 	}
 	id := newSessionID()
 	public := ssh.MarshalAuthorizedKey(signer.PublicKey())
@@ -360,9 +358,7 @@ func (a *app) storeManagedKey(ctx context.Context, data []byte, raw any, name, c
 	}
 	keyType, bits := managedKeyType(raw, signer.PublicKey())
 	key := managedKey{ID: id, SecretID: privateCredentialKey(id), PublicKey: public, Name: name, Type: keyType, Bits: bits, Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()), Comment: comment, CreatedAt: time.Now().UTC()}
-	return credentialResult{key: &key, changes: changes, notice: locales.Deferred(
-		locales.MessageKeySavedYouCanSelectItInTheSessionAuthenticationOptions,
-	)}
+	return credentialResult{key: &key, changes: changes, notice: locales.Key("messageKeySavedYouCanSelectItInTheSessionAuthenticationOptions")}
 }
 
 func managedKeyType(raw any, pub ssh.PublicKey) (string, int) {

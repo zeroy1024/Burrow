@@ -1,0 +1,264 @@
+package uikit
+
+import (
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// paintScalar drives a scalar animation inside Painter callbacks so MyGo can
+// repaint only the affected Draw part instead of rebuilding the full view tree.
+type paintScalar struct {
+	init                    bool
+	value, velocity, target float64
+	at                      time.Time
+	moving                  bool
+	m, k, c, eps            float64
+	curve                   bool
+	from                    float64
+	start                   time.Time
+	duration                time.Duration
+	ease                    ui.Easing
+}
+
+func (s *paintScalar) Jump(now time.Time, value float32) {
+	v := float64(value)
+	s.init, s.value, s.target, s.velocity, s.moving, s.at = true, v, v, 0, false, now
+}
+
+func (s *paintScalar) Set(now time.Time, target float32, anim ui.Animation, instant bool) {
+	to := float64(target)
+	if !s.init {
+		s.Jump(now, target)
+		return
+	}
+	s.advance(now)
+	if instant {
+		s.value, s.target, s.velocity, s.moving, s.at = to, to, 0, false, now
+		return
+	}
+	if to != s.target {
+		s.retarget(to, anim)
+	} else if s.moving && !s.curve && anim.Duration == 0 {
+		s.m, s.k, s.c, s.eps = springPhysics(anim.Spring)
+	}
+}
+
+func (s *paintScalar) Sample(now time.Time) (float32, bool) {
+	s.advance(now)
+	return float32(s.value), s.moving
+}
+
+func (s *paintScalar) retarget(target float64, anim ui.Animation) {
+	s.target, s.moving = target, true
+	if anim.Duration > 0 {
+		s.curve, s.from, s.start, s.duration, s.ease = true, s.value, s.at, anim.Duration, anim.Ease
+		if s.ease == nil {
+			s.ease = ui.EaseOut
+		}
+		return
+	}
+	s.curve = false
+	s.m, s.k, s.c, s.eps = springPhysics(anim.Spring)
+	if anim.Spring.Velocity != 0 {
+		s.velocity = float64(anim.Spring.Velocity)
+	}
+}
+
+func (s *paintScalar) advance(now time.Time) {
+	dt := now.Sub(s.at).Seconds()
+	if dt <= 0 {
+		s.at = now
+		return
+	}
+	s.at = now
+	if !s.moving {
+		s.velocity = 0
+		return
+	}
+	if s.curve {
+		d := s.duration.Seconds()
+		t := now.Sub(s.start).Seconds() / d
+		if t >= 1 {
+			s.value, s.velocity, s.moving = s.target, 0, false
+			return
+		}
+		t = max(t, 0)
+		span := s.target - s.from
+		s.value = s.from + span*float64(s.ease(float32(t)))
+		const h = 1e-3
+		lo, hi := max(t-h, 0), min(t+h, 1)
+		s.velocity = span * float64(s.ease(float32(hi))-s.ease(float32(lo))) / (hi - lo) / d
+		return
+	}
+	x, v := solvePaintSpring(s.value-s.target, s.velocity, s.m, s.k, s.c, dt)
+	s.value, s.velocity = s.target+x, v
+	if math.Abs(x) <= s.eps && math.Abs(v) <= s.eps*math.Sqrt(s.k/s.m) {
+		s.value, s.velocity, s.moving = s.target, 0, false
+	}
+}
+
+func springPhysics(o ui.SpringOptions) (m, k, c, eps float64) {
+	m, eps = o.Mass, o.Precision
+	if m == 0 {
+		m = 1
+	}
+	if eps == 0 {
+		eps = 0.001
+	}
+	if o.Stiffness != 0 || o.Damping != 0 {
+		k, c = o.Stiffness, o.Damping
+		if k == 0 {
+			k = 170
+		}
+		if c == 0 {
+			c = 26
+		}
+		return m, k, c, eps
+	}
+	d := o.Duration
+	if d == 0 {
+		d = 500 * time.Millisecond
+	}
+	w := 2 * math.Pi / d.Seconds()
+	ratio := 1 - o.Bounce
+	if o.Bounce < 0 {
+		ratio = 1 / (1 + o.Bounce)
+	}
+	return m, w * w * m, 2 * ratio * w * m, eps
+}
+
+func solvePaintSpring(x, v, m, k, c, dt float64) (float64, float64) {
+	if x == 0 && v == 0 {
+		return 0, 0
+	}
+	w := math.Sqrt(k / m)
+	a := (c / m) / 2
+	switch d := a*a - w*w; {
+	case math.Abs(d) < 1e-8*w*w:
+		b := v + a*x
+		decay := math.Exp(-a * dt)
+		return (x + b*dt) * decay, (v - a*b*dt) * decay
+	case d < 0:
+		f := math.Sqrt(-d)
+		sn, cs := math.Sincos(f * dt)
+		b := (v + a*x) / f
+		decay := math.Exp(-a * dt)
+		y := x*cs + b*sn
+		return y * decay, (f*(-x*sn+b*cs) - a*y) * decay
+	default:
+		f := math.Sqrt(d)
+		r1 := -w * w / (a + f)
+		r2 := -a - f
+		c1 := (v - r2*x) / (r1 - r2)
+		c2 := x - c1
+		u, z := c1*math.Exp(r1*dt), c2*math.Exp(r2*dt)
+		return u + z, r1*u + r2*z
+	}
+}
+
+type paintColor struct {
+	init            bool
+	from, to, shown ui.Color
+	k               paintScalar
+}
+
+func (c *paintColor) Set(now time.Time, target ui.Color, anim ui.Animation, instant bool) {
+	if !c.init {
+		c.init, c.from, c.to, c.shown = true, target, target, target
+		c.k.Jump(now, 1)
+		return
+	}
+	c.sampleAt(now)
+	if instant {
+		c.from, c.to, c.shown = target, target, target
+		c.k.Jump(now, 1)
+		return
+	}
+	if target == c.to {
+		return
+	}
+	c.to = target
+	c.from = c.shown
+	c.k.Jump(now, 0)
+	c.k.Set(now, 1, anim, false)
+}
+
+func (c *paintColor) Sample(now time.Time) (ui.Color, bool) {
+	return c.sampleAt(now)
+}
+
+func (c *paintColor) sampleAt(now time.Time) (ui.Color, bool) {
+	t, moving := c.k.Sample(now)
+	if moving {
+		c.shown = mixPaintColor(c.from, c.to, min(max(t, 0), 1))
+	} else {
+		c.shown = c.to
+	}
+	return c.shown, moving
+}
+
+func mixPaintColor(a, b ui.Color, t float32) ui.Color {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	if a.A == 0 {
+		a.R, a.G, a.B = b.R, b.G, b.B
+	} else if b.A == 0 {
+		b.R, b.G, b.B = a.R, a.G, a.B
+	}
+	fa, fb := float32(a.A)/255, float32(b.A)/255
+	oa := fa + (fb-fa)*t
+	if oa <= 0 {
+		return ui.Color{}
+	}
+	inv := 1 / oa
+	ch := func(ca, cb uint8) uint8 {
+		pa := float32(ca) * fa
+		pb := float32(cb) * fb
+		return uint8(min(255, max(0, math.Round(float64((pa+(pb-pa)*t)*inv)))))
+	}
+	return ui.Color{
+		R: ch(a.R, b.R),
+		G: ch(a.G, b.G),
+		B: ch(a.B, b.B),
+		A: uint8(min(255, max(0, math.Round(float64(oa*255))))),
+	}
+}
+
+// DrawFadeOver animates an overlay opacity inside DrawOver so MyGo repaints
+// only the overlay part instead of rebuilding the view tree.
+func DrawFadeOver(c *ui.Context, e ui.Element, key any, target float32, duration time.Duration, draw func(p *ui.Painter, r ui.Rect, opacity float32)) {
+	fade := ui.Local(e, key, func() paintScalar { return paintScalar{} })
+	fade.Set(c.Now(), target, Tween(duration), c.Instant())
+	if target <= 0 && !fade.moving && fade.value <= 0 {
+		return
+	}
+	e.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		opacity, moving := fade.Sample(p.Now())
+		if moving {
+			p.AnimationFrame()
+		}
+		if opacity > 0 {
+			draw(p, r, min(max(opacity, 0), 1))
+		}
+	})
+}
+
+// DrawScalar animates a scalar inside Draw so MyGo repaints only the affected
+// element instead of rebuilding the view tree.
+func DrawScalar(c *ui.Context, e ui.Element, key any, target float32, anim ui.Animation, instant bool, draw func(p *ui.Painter, r ui.Rect, value float32)) {
+	motion := ui.Local(e, key, func() paintScalar { return paintScalar{} })
+	motion.Set(c.Now(), target, anim, instant || c.Instant())
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		value, moving := motion.Sample(p.Now())
+		if moving {
+			p.AnimationFrame()
+		}
+		draw(p, r, value)
+	})
+}

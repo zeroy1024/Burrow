@@ -16,7 +16,10 @@ type OSAsset struct {
 	Brand color.NRGBA
 }
 
-var osAssets = map[string]OSAsset{}
+var (
+	osAssets    = map[string]OSAsset{}
+	domainLinux = BrandIcon(`<ellipse cx="12" cy="14" rx="6" ry="8" fill="currentColor"/><ellipse cx="12" cy="15" rx="4" ry="5.5" fill="white" stroke="none"/><circle cx="12" cy="6" r="3.5" fill="currentColor"/><path d="m10 7 2 2 2-2M8 19l-3 2h5m6-2 3 2h-5"/>`)
+)
 
 // RegisterOS installs application resources before the first view is built.
 func RegisterOS(name string, asset OSAsset) { osAssets[strings.ToLower(name)] = asset }
@@ -30,9 +33,9 @@ func OsLogo(c *ui.Context, name string, size Size) {
 	if !ok {
 		asset = OSAsset{Icon: domainLinux, Brand: t.Color.Text.Primary}
 	}
-	tile := domainSize(size, t.C.OsLogo.Size)
-	glyph := tile * t.C.OsLogo.GlyphSize / t.C.OsLogo.Size
-	ui.Box(c).Size(tile, tile).Shrink(0).Radius(t.C.OsLogo.Radius).
+	tile := domainSize(size, t.Size.OsLogo)
+	glyph := tile * t.Size.OsGlyph / t.Size.OsLogo
+	ui.Box(c).Size(tile, tile).Shrink(0).Radius(t.Radius.Control).
 		Background(Color(t.OSLogoBg(asset.Brand))).Center().PassThrough().Children(func() {
 		ui.Image(c, asset.Icon).Size(glyph, glyph).TextColor(Color(OSLogoInk(asset.Brand))).PassThrough()
 	})
@@ -69,19 +72,19 @@ const (
 )
 
 func ProtocolIcon(c *ui.Context, protocol Protocol, size Size) {
-	p := theme.Current().C.ProtocolIcon
-	background, foreground, icon := p.SftpBg, p.SftpGlyph, IconSVG(IconFolderLock)
+	p := theme.Current()
+	background, foreground, icon := p.Color.Protocol.SftpBg, p.Color.Protocol.SftpGlyph, IconSVG(IconFolderLock)
 	if protocol == ProtocolFTP {
-		background, foreground, icon = p.FtpBg, p.FtpGlyph, IconSVG(IconFolder)
+		background, foreground, icon = p.Color.Protocol.FtpBg, p.Color.Protocol.FtpGlyph, IconSVG(IconFolder)
 	}
 	if protocol == ProtocolSSH {
 		background = theme.Current().Color.Surface.Control
 		foreground = theme.Current().Color.Icon.Default
 		icon = IconSVG(IconTerminal)
 	}
-	tile := domainSize(size, p.Size)
-	glyph := tile * p.Glyph / p.Size
-	ui.Box(c).Size(tile, tile).Shrink(0).Radius(p.Radius).Background(Color(background)).
+	tile := domainSize(size, p.Size.OsLogo)
+	glyph := tile * p.Size.OsGlyph / p.Size.OsLogo
+	ui.Box(c).Size(tile, tile).Shrink(0).Radius(p.Radius.Control).Background(Color(background)).
 		Center().PassThrough().Children(func() { ui.Icon(c, icon).Size(glyph, glyph).TextColor(Color(foreground)).PassThrough() })
 }
 
@@ -116,10 +119,10 @@ func fileIconAppearance(kind FileKind, name string, options ...FileIconProps) (*
 	if kind == FileRegular {
 		kind = fileKind(name)
 	}
-	icon, ink := IconSVG(IconDocument), t.C.FileList.FileIcon
+	icon, ink := IconSVG(IconDocument), t.Color.Icon.Subtle
 	switch kind {
 	case FileDirectory:
-		icon, ink = IconSVG(IconFolder), t.C.FileList.FolderIcon
+		icon, ink = IconSVG(IconFolder), t.Color.Icon.Folder
 	case FileCode:
 		icon = IconSVG(IconCode)
 	case FileImage:
@@ -132,9 +135,9 @@ func fileIconAppearance(kind FileKind, name string, options ...FileIconProps) (*
 		icon = IconSVG(IconLink)
 	}
 	if len(options) > 0 && options[0].Selected {
-		ink = t.C.FilePaneFocus.SelTextInactive
+		ink = t.Color.Text.Primary
 		if options[0].Focused {
-			ink = t.C.FilePaneFocus.SelTextActive
+			ink = t.Color.Text.SelectedAccent
 		}
 	}
 	return icon, Color(ink)
@@ -169,9 +172,9 @@ func domainSize(size Size, standard float32) float32 {
 	case SizeXs:
 		return t.Size.Icon
 	case SizeSm:
-		return standard - t.Space.N2
+		return standard - 2
 	case SizeLg:
-		return standard + t.Space.N4
+		return standard + 4
 	}
 	return standard
 }
@@ -190,20 +193,20 @@ type HostLabelProps struct {
 
 func HostLabel(c *ui.Context, name, userHost string, props HostLabelProps) ui.Element {
 	t := theme.Current()
-	root := ui.Row(c).Gap(t.Space.N6).MinWidth(0).PassThrough()
+	root := ui.Row(c).Gap(6).MinWidth(0).PassThrough()
 	if props.Stacked {
-		root.Column().Gap(t.Space.N2)
+		root.Column().Gap(2)
 	}
-	nameFont := ui.Font{Family: strings.Join(t.Font.Family.Ui, ", "), Size: t.Font.Size.Body, Weight: t.Font.Weight.Medium}
-	metaFont := ui.Font{Family: strings.Join(t.Font.Family.Mono, ", "), Size: t.Font.Size.Footnote}
+	nameFont := ui.Font{Family: t.Font.Family.Ui, Size: t.Font.Size.Body, Weight: t.Font.Weight.Medium}
+	metaFont := ui.Font{Family: t.Font.Family.Mono, Size: t.Font.Size.Footnote}
 	nameLine, metaLine := float32(0), float32(0)
 	metaInk := Color(t.Color.Text.Secondary)
 	if props.Profile == HostLabelCatalog {
-		p := t.C.SiderItem
-		root.Gap(t.Space.N1)
-		nameFont.Size, nameFont.Weight, nameLine = p.NameSize, p.NameWeight, p.NameLineHeight
-		metaFont.Family, metaFont.Size, metaLine = strings.Join(p.SubFamily, ", "), p.SubSize, p.SubLineHeight
-		metaInk = Color(p.SubColor)
+
+		root.Gap(1)
+		nameFont.Size, nameFont.Weight, nameLine = t.Font.Size.BodyLg, t.Font.Weight.Medium, t.Font.LineHeight.Name
+		metaFont.Family, metaFont.Size, metaLine = t.Font.Family.Mono, t.Font.Size.Footnote, t.Font.LineHeight.Sub
+		metaInk = Color(t.Color.Text.Secondary)
 	}
 	return root.Children(func() {
 		ink := t.Color.Text.Primary
@@ -216,7 +219,7 @@ func HostLabel(c *ui.Context, name, userHost string, props HostLabelProps) ui.El
 			nameLabel.FillWidth()
 			metaLabel.FillWidth()
 		} else {
-			nameLabel.Basis(measuredTextWidth(name, nameFont)).Shrink(1)
+			nameLabel.Basis(cachedTextWidth(nameLabel, name, nameFont)).Shrink(1)
 			metaLabel.Grow(1)
 		}
 	})
@@ -230,9 +233,20 @@ type MiddleLabelProps struct {
 	Prefix     string
 }
 
-func measuredTextWidth(text string, font ui.Font) float32 {
-	measured, _ := ui.ShapeText(text, font, 0).Size()
-	return float32(math.Ceil(float64(measured)))
+func cachedTextWidth(e ui.Element, text string, font ui.Font) float32 {
+	type textWidthCache struct {
+		valid bool
+		text  string
+		font  ui.Font
+		width float32
+	}
+	cache := ui.Local(e, "uikit.text.width", func() textWidthCache { return textWidthCache{} })
+	if !cache.valid || cache.text != text || cache.font != font {
+		measured, _ := ui.ShapeText(text, font, 0).Size()
+		cache.valid, cache.text, cache.font = true, text, font
+		cache.width = float32(math.Ceil(float64(measured)))
+	}
+	return cache.width
 }
 
 func middleLabel(c *ui.Context, text string, font ui.Font, ink ui.Color, lineHeight float32, path bool) ui.Element {
@@ -242,7 +256,8 @@ func middleLabel(c *ui.Context, text string, font ui.Font, ink ui.Color, lineHei
 // middleRowLabel sizes its flex basis to the full text so horizontal rows
 // allocate full space when available instead of ratcheting to truncated text.
 func middleRowLabel(c *ui.Context, text string, font ui.Font, ink ui.Color, lineHeight float32, path bool) ui.Element {
-	return middleLabel(c, text, font, ink, lineHeight, path).Basis(measuredTextWidth(text, font)).Shrink(1)
+	e := middleLabel(c, text, font, ink, lineHeight, path)
+	return e.Basis(cachedTextWidth(e, text, font)).Shrink(1)
 }
 
 // MiddleLabel measures the available width while retaining the complete label
@@ -250,19 +265,33 @@ func middleRowLabel(c *ui.Context, text string, font ui.Font, ink ui.Color, line
 func MiddleLabel(c *ui.Context, text string, props MiddleLabelProps) ui.Element {
 	box := ui.Box(c).MinWidth(0).PassThrough().Role(ui.RoleText).Label(props.Prefix + text)
 	width := box.LayoutBounds().W
-	shown := text
-	if width > 0 {
-		available := width
-		if props.Prefix != "" {
-			prefixWidth, _ := ui.ShapeText(props.Prefix, props.Font, 0).Size()
-			available = max(0, width-prefixWidth)
-		}
-		if props.Path {
-			shown = MiddlePath(text, available, props.Font)
-		} else {
-			shown = MiddleText(text, available, props.Font)
-		}
+	type middleLabelCache struct {
+		valid  bool
+		text   string
+		prefix string
+		font   ui.Font
+		path   bool
+		width  float32
+		shown  string
 	}
+	cache := ui.Local(box, "uikit.middle.label", func() middleLabelCache { return middleLabelCache{} })
+	if !cache.valid || cache.text != text || cache.prefix != props.Prefix || cache.font != props.Font || cache.path != props.Path || cache.width != width {
+		shown := text
+		if width > 0 {
+			available := width
+			if props.Prefix != "" {
+				prefixWidth, _ := ui.ShapeText(props.Prefix, props.Font, 0).Size()
+				available = max(0, width-prefixWidth)
+			}
+			if props.Path {
+				shown = MiddlePath(text, available, props.Font)
+			} else {
+				shown = MiddleText(text, available, props.Font)
+			}
+		}
+		cache.valid, cache.text, cache.prefix, cache.font, cache.path, cache.width, cache.shown = true, text, props.Prefix, props.Font, props.Path, width, shown
+	}
+	shown := cache.shown
 	box.Children(func() {
 		text := ui.Text(c, props.Prefix+shown).Font(props.Font.Family).FontSize(props.Font.Size).FontWeight(props.Font.Weight).
 			TextColor(props.Color).SingleLine().MinWidth(0).PassThrough()
@@ -304,17 +333,17 @@ func MiddlePath(text string, width float32, font ui.Font) string {
 
 func ConnectionDot(c *ui.Context, state ConnState, size float32) {
 	t := theme.Current()
-	ink, halo := Color(t.C.ConnectionIndicator.Offline), Color(t.C.ConnectionIndicator.Offline)
+	ink, halo := Color(t.Color.Status.Offline), Color(t.Color.Status.Offline)
 	if state == ConnConnected {
-		ink, halo = Color(t.C.ConnectionIndicator.Connected), Color(t.C.ConnectionIndicator.ConnectedHalo)
+		ink, halo = Color(t.Color.Success.Default), Color(t.Color.Success.Halo)
 	}
 	if state == ConnConnecting {
-		ink, halo = Color(t.C.ConnectionIndicator.Connecting), Color(t.C.ConnectionIndicator.ConnectingHalo)
+		ink, halo = Color(t.Color.Warning.Default), Color(t.Color.Warning.Halo)
 	}
-	ui.Box(c).Size(size+2*t.C.ConnectionIndicator.Halo, size+2*t.C.ConnectionIndicator.Halo).Center().PassThrough().Children(func() {
+	ui.Box(c).Size(size+2*t.Size.DotHalo, size+2*t.Size.DotHalo).Center().PassThrough().Children(func() {
 		dot := ui.Box(c).Size(size, size).Radius(t.Radius.Pill).Background(ink).PassThrough()
 		if state != ConnDisconnected {
-			dot.Border(t.C.ConnectionIndicator.Halo, halo).Size(size+2*t.C.ConnectionIndicator.Halo, size+2*t.C.ConnectionIndicator.Halo).
+			dot.Border(t.Size.DotHalo, halo).Size(size+2*t.Size.DotHalo, size+2*t.Size.DotHalo).
 				Background(ui.Transparent).Children(func() {
 				ui.Box(c).Fill().Radius(t.Radius.Pill).Background(ink).PassThrough()
 			})
@@ -331,7 +360,7 @@ func ConnectionBadge(c *ui.Context, state ConnState, surface *theme.Theme) ui.El
 }
 
 func ProtocolBadge(c *ui.Context, protocol string) ui.Element {
-	return Badge(c, protocol+locales.MessageConnectedDemo(), BadgeProps{Tone: ToneSuccess, Dot: true})
+	return Badge(c, protocol+locales.T("messageConnectedDemo"), BadgeProps{Tone: ToneSuccess, Dot: true})
 }
 
 type LatencyProps struct {
@@ -347,21 +376,21 @@ func Latency(c *ui.Context, ms int, props LatencyProps) ui.Element {
 	if surface == nil {
 		surface = t
 	}
-	p := surface.C.Latency
+
 	value := "—"
-	ink := p.Normal
+	ink := surface.Color.Text.Secondary
 	if ms >= 0 {
 		value = fmt.Sprintf("%d ms", ms)
-		if float32(ms) >= p.BadMs {
-			ink = p.Bad
-		} else if float32(ms) >= p.WarnMs {
-			ink = p.Warn
+		if float32(ms) >= surface.Size.LatencyBad {
+			ink = surface.Color.Danger.Text
+		} else if float32(ms) >= surface.Size.LatencyWarn {
+			ink = surface.Color.Warning.Text
 		}
 	}
 	if props.Label != "" {
 		return paneReading(c, IconZap, value, props.Label, Color(ink), surface)
 	}
-	return ui.Text(c, value).FontSize(surface.C.StatusBar.FontSize).SingleLine().TextColor(Color(ink)).FontFeatures("tnum")
+	return ui.Text(c, value).FontSize(surface.Font.Size.Footnote).SingleLine().TextColor(Color(ink)).FontFeatures("tnum")
 }
 
 // PaneMetric is a pane-footer reading whose icon stands in for a caption;
@@ -370,13 +399,13 @@ func PaneMetric(c *ui.Context, icon IconName, value, label string, surface *them
 	if surface == nil {
 		surface = theme.Current()
 	}
-	return paneReading(c, icon, value, label, Color(surface.C.PaneFooter.Text), surface)
+	return paneReading(c, icon, value, label, Color(surface.Color.Text.Secondary), surface)
 }
 
 func paneReading(c *ui.Context, icon IconName, value, label string, ink ui.Color, surface *theme.Theme) ui.Element {
-	p, size := surface.C.PaneFooter, surface.C.IconButton.IconSizeXs
-	return ui.Row(c).Shrink(0).Gap(p.MetricIconGap).AlignItems(ui.Center).Label(label + " " + value).Children(func() {
+	size := surface.Size.IconXs
+	return ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Label(label + " " + value).Children(func() {
 		ui.Icon(c, IconSVG(icon)).Size(size, size).TextColor(ink)
-		ui.Text(c, value).FontSize(surface.C.StatusBar.FontSize).SingleLine().TextColor(ink).FontFeatures("tnum")
+		ui.Text(c, value).FontSize(surface.Font.Size.Footnote).SingleLine().TextColor(ink).FontFeatures("tnum")
 	})
 }

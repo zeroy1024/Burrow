@@ -27,13 +27,13 @@ type settingsCategory struct {
 
 func settingsCategories() []settingsCategory {
 	return []settingsCategory{
-		{"general", locales.MessageGeneral(), locales.MessageLanguageStartupAndTabs(), settingsIcon},
-		{"appearance", locales.MessageAppearance(), locales.MessageThemeAccentAndMotion(), paletteIcon},
-		{"terminal", locales.MessageTerminal(), locales.MessageColorsBackgroundFontAndCursorChangesApplyImmediately(), terminalIcon},
-		{"files", locales.FilesTitle(), locales.MessageDirectoriesTransfersAndNameConflicts(), filesIcon},
-		{"shortcuts", locales.MessageKeyboardShortcuts(), locales.MessageClickAShortcutToRecordEscCancelsDeleteClears(), textCursorIcon},
-		{"keys", locales.MessageKeysCredentials(), locales.MessagePrivateKeysSshAgentAndSavedPasswords(), lockIcon},
-		{"about", locales.AboutTitle(), locales.MessageBurrowAndOpenSourceLicenses(), infoIcon},
+		{"general", locales.T("messageGeneral"), locales.T("messageLanguageStartupAndTabs"), settingsIcon},
+		{"appearance", locales.T("messageAppearance"), locales.T("messageThemeAccentAndMotion"), paletteIcon},
+		{"terminal", locales.T("messageTerminal"), locales.T("messageColorsBackgroundFontAndCursorChangesApplyImmediately"), terminalIcon},
+		{"files", locales.T("filesTitle"), locales.T("messageDirectoriesTransfersAndNameConflicts"), filesIcon},
+		{"shortcuts", locales.T("messageKeyboardShortcuts"), locales.T("messageClickAShortcutToRecordEscCancelsDeleteClears"), textCursorIcon},
+		{"keys", locales.T("messageKeysCredentials"), locales.T("messagePrivateKeysSshAgentAndSavedPasswords"), lockIcon},
+		{"about", locales.T("aboutTitle"), locales.T("messageBurrowAndOpenSourceLicenses"), infoIcon},
 	}
 }
 
@@ -48,21 +48,20 @@ func (a *app) settingsPage(c *ui.Context) {
 		return
 	}
 	t := theme.Current()
-	p := t.C.Settings
-	ui.Row(c).Key("settings-page").Fill().Gap(t.C.Window.Gutter).Children(func() {
-		uikit.Card(c, a.cardProps(c, uikit.CardSidebar)).Width(p.NavWidth).Shrink(0).FillHeight().Children(func() { a.settingsSidebar(c, 1) })
+
+	ui.Row(c).Key("settings-page").Fill().Gap(8).Children(func() {
+		uikit.Card(c, a.cardProps(c, uikit.CardSidebar)).Width(t.Size.Sider).Shrink(0).FillHeight().Children(func() { a.settingsSidebar(c, 1) })
 		a.settings(c)
 	})
 }
 
 func (a *app) settingsSidebar(c *ui.Context, shown float32) {
-	t := theme.Current()
 	ui.Column(c).Fill().Children(func() {
-		uikit.SiderHeader(c, uikit.SiderHeaderProps{Title: locales.SettingsTitle(), HideAdd: true})
+		uikit.SiderHeader(c, uikit.SiderHeaderProps{Title: locales.T("settingsTitle"), HideAdd: true})
 		a.sidebarSearch(c.Key("settings-search"), &a.settingsUI.query, &a.settingsUI.search,
-			locales.MessageSearchSettings(), locales.MessageSearchSettings())
+			locales.T("messageSearchSettings"), locales.T("messageSearchSettings"))
 		categories := settingsCategories()
-		navList := ui.Column(c).Key("settings-nav-list").FillWidth().Padding(t.C.Catalog.ListPaddingY, t.C.Catalog.ListPaddingX).Gap(t.C.Catalog.RowGap)
+		navList := ui.Column(c).Key("settings-nav-list").FillWidth().Padding(2, 8).Gap(2)
 		items := make([]ui.Element, len(categories))
 		navList.Children(func() {
 			for index, category := range categories {
@@ -75,7 +74,7 @@ func (a *app) settingsSidebar(c *ui.Context, shown float32) {
 		uikit.AnimateSettingsNavPill(c, navList, items, a.settingsCategory, a.reduceMotion(c))
 		ui.Box(c).Grow(1)
 		ui.Row(c).FillWidth().
-			Padding(t.Space.N10, t.Space.N16).Gap(t.Space.N8).AlignItems(ui.Center).Children(func() {
+			Padding(10, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			uikit.Icon(c, infoIcon, uikit.IconProps{Tone: uikit.ToneTertiary})
 			uikit.Text(c, "Burrow "+appVersion(), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneTertiary})
 		})
@@ -90,7 +89,7 @@ func (a *app) settings(c *ui.Context) {
 			visible = slices.ContainsFunc(defaultShortcutActions(), func(action shortcutAction) bool {
 				return action.id == a.settingsUI.recording && a.settingMatches(
 					action.label,
-					action.group+locales.MessageKeyboardShortcuts(),
+					action.group+locales.T("messageKeyboardShortcuts"),
 				)
 			})
 		}
@@ -99,13 +98,13 @@ func (a *app) settings(c *ui.Context) {
 		}
 	}
 	t := theme.Current()
-	p := t.C.Settings
+
 	searching := strings.TrimSpace(a.settingsUI.query) != ""
 	reduced := a.reduceMotion(c)
 	var switchTransition ui.ElementTransition
 	if !reduced {
-		enter := ui.Motion{Opacity: 1, Y: p.SwitchY}
-		anim := ui.Animation{Spring: uikit.Spring(p.Enter)}
+		enter := ui.Motion{Opacity: 1, Y: 4}
+		anim := ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)}
 		switchTransition = ui.ElementTransition{
 			Animation: &anim,
 			Enter:     &enter,
@@ -117,25 +116,25 @@ func (a *app) settings(c *ui.Context) {
 	}
 	// The navigation has a fixed width, so the content takes the remainder.
 	uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("settings-content").Basis(0).Grow(1).MinWidth(0).FillHeight().Children(func() {
-		ui.Row(c).FillWidth().Shrink(0).Padding(p.HeaderPaddingTop, p.HeaderPaddingRight, p.HeaderPaddingBottom, p.HeaderPaddingLeft).
+		ui.Row(c).FillWidth().Shrink(0).Padding(16, 14, 14, t.Size.SettingsHeaderPaddingX).
 			BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).AlignItems(ui.Center).Children(func() {
 			category := settingsCategories()[a.settingsCategory]
-			ui.Box(c).Key("settings-header-stage").Grow(1).Children(func() {
-				header := ui.Column(c).Key(stageKey).FillWidth().Gap(t.Space.N4)
+			ui.Box(c).Key("settings-header-stage").Basis(0).Grow(1).MinWidth(0).Children(func() {
+				header := ui.Column(c).Key(stageKey).FillWidth().Gap(4)
 				if !reduced {
 					header.Transition(switchTransition)
 				}
 				header.Children(func() {
 					title, subtitle := category.label, category.subtitle
 					if searching {
-						title, subtitle = locales.MessageSearchResults(), locales.MessageMatchingSettingNamesAndDescriptionsChangesApplyImmediately()
+						title, subtitle = locales.T("messageSearchResults"), locales.T("messageMatchingSettingNamesAndDescriptionsChangesApplyImmediately")
 					}
 					uikit.Text(c, title, uikit.TextProps{Style: uikit.TextTitle})
 					uikit.Text(c, subtitle, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
 				})
 			})
 		})
-		viewport := ui.Box(c).Grow(1).MinHeight(0).FillWidth()
+		viewport := ui.Box(c).Basis(0).Grow(1).MinHeight(0).FillWidth()
 		scroll := &a.settingsUI.scroll[a.settingsCategory]
 		previousMax := scroll.MaxY
 		viewport.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
@@ -146,9 +145,9 @@ func (a *app) settings(c *ui.Context) {
 		viewport.Children(func() {
 			contentScroll := ui.Scroll(c).Fill().TrackScroll(scroll).Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Key("settings-content-stage").FillWidth().MaxWidth(p.ContentMax + 2*p.ContentPaddingX).Children(func() {
+					ui.Box(c).Key("settings-content-stage").FillWidth().MaxWidth(t.Size.SettingsContent + 2*t.Size.SettingsHeaderPaddingX).Children(func() {
 						content := ui.Column(c).Key(stageKey).FillWidth().
-							Padding(p.ContentPaddingY, p.ContentPaddingX).Gap(p.GroupGap)
+							Padding(20, t.Size.SettingsHeaderPaddingX).Gap(22)
 						if !reduced {
 							content.Transition(switchTransition)
 						}
@@ -165,7 +164,7 @@ func (a *app) settings(c *ui.Context) {
 									}
 								}
 								if count == 0 {
-									uikit.EmptyMessage(c, locales.MessageNoMatchingSettings(), uikit.EmptySettingsSearch)
+									uikit.EmptyMessage(c, locales.T("messageNoMatchingSettings"), uikit.EmptySettingsSearch)
 								}
 							} else {
 								a.settingsCategoryContent(c, a.settingsCategory)
@@ -176,7 +175,7 @@ func (a *app) settings(c *ui.Context) {
 			})
 			if scroll.Y < scroll.MaxY {
 				uikit.ScrollFade(c, uikit.EdgeBottom, uikit.ScrollFadeProps{
-					Height: p.FadeHeight, Gradient: true, Background: uikit.CardSurfaceBg(c, t),
+					Height: t.Size.SettingsFadeHeight, Gradient: true, Background: uikit.CardSurfaceBg(c, t),
 				})
 			}
 			uikit.Scrollbars(
@@ -184,7 +183,7 @@ func (a *app) settings(c *ui.Context) {
 				viewport,
 				contentScroll,
 				scroll,
-				uikit.ScrollbarProps{Label: locales.MessageSettingsContentScrollbar()},
+				uikit.ScrollbarProps{Label: locales.T("messageSettingsContentScrollbar")},
 			)
 		})
 	})
@@ -238,8 +237,8 @@ func (a *app) settingsCategoryHasMatch(index int) bool {
 		"关于 版本 GitHub 项目 地址 仓库 zeroy1024 Burrow 软件更新 检查更新 自动检查 更新渠道 正式版 预览版 系统代理 GitHub 镜像 开源许可 MyGo Catppuccin JetBrains Mono",
 	}
 	english := []string{"language system startup restore sessions close last tab active connection confirmation background main window menu bar tray hide dock icon command q cmd q", "app theme light dark system accent preview reduce motion window translucency global background blur macOS", "color scheme follow app fixed light dark terminal background font size line height cursor style blink", "default local directory concurrent transfers name conflict", "keyboard shortcuts new close reopen select tabs previous next sidebar terminal file mode split search current page settings", "private key import generate ssh-agent saved passwords add to agent credentials", "about version GitHub project repository URL zeroy1024 Burrow software update check for updates automatic channel stable preview system proxy GitHub mirror open source license MyGo Catppuccin JetBrains Mono"}
-	if index == 0 && (a.settingMatches(locales.MigrationExport(), locales.MigrationExportDescription()) ||
-		a.settingMatches(locales.MigrationImport(), locales.MigrationImportDescription())) {
+	if index == 0 && (a.settingMatches(locales.T("migrationExport"), locales.T("migrationExportDescription")) ||
+		a.settingMatches(locales.T("migrationImport"), locales.T("migrationImportDescription"))) {
 		return true
 	}
 	if index == 6 {
@@ -283,22 +282,22 @@ func (a *app) settingsGroup(c *ui.Context, id, title, help string, fields []sett
 		return
 	}
 	t := theme.Current()
-	p := t.C.Settings
+
 	uikit.SettingsGroup(c, uikit.SettingsGroupProps{Key: id, Title: title, Help: help}, func() {
 		for index, field := range fields {
 			uikit.SettingsRow(c, uikit.SettingsRowProps{
-				Key: field.id, Gap: p.RowGap, Title: field.label, Detail: field.description,
+				Key: field.id, Gap: 16, Title: field.label, Detail: field.description,
 				Divider: index > 0,
 				Text: func() {
 					uikit.SettingsLabel(c, field.help, func() {
-						a.settingsText(c, field.label, uikit.TextProps{}, p.RowLabelSize)
+						a.settingsText(c, field.label, uikit.TextProps{}, t.Font.Size.BodyLg)
 					})
 					if field.description != "" {
-						a.settingsText(c, field.description, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}, p.RowDescSize)
+						a.settingsText(c, field.description, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}, t.Font.Size.Footnote)
 					}
 				},
 				Control: func() {
-					ui.Row(c).Gap(t.Space.N6).Shrink(0).AlignItems(ui.Center).Children(field.control)
+					ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(field.control)
 				},
 			})
 		}
@@ -310,64 +309,64 @@ func (a *app) settingsSegment(c *ui.Context, id, label string, options []string,
 	for index, label := range options {
 		items[index] = uikit.SegItem{Label: label}
 	}
-	if uikit.Segmented(c.Key(id), &current, items, uikit.SegmentedProps{Motion: uikit.MotionOverride(a.reduceMotion(c)), Label: label}).Changed() {
+	if uikit.Segmented(c.Key(id), &current, items, uikit.SegmentedProps{Motion: a.motion(c), Label: label}).Changed() {
 		change(current)
 	}
 }
 
 func (a *app) preferenceSwitch(c *ui.Context, label string, value *bool) {
-	p := theme.Current().C.Switch
-	if uikit.Switch(c, value, uikit.ToggleProps{Label: label, Motion: uikit.MotionOverride(a.reduceMotion(c))}).Size(p.W, p.H).Label(label).Changed() {
+	p := theme.Current()
+	if uikit.Switch(c, value, uikit.ToggleProps{Label: label, Motion: a.motion(c)}).Size(p.Size.SwitchWidth, p.Size.SwitchHeight).Label(label).Changed() {
 		a.preferencesChanged()
 	}
 }
 
 func (a *app) generalSettings(c *ui.Context) {
-	a.settingsGroup(c, "SettingsLanguage", locales.SettingsLanguage(), "", []settingField{{"SettingsLanguage", locales.SettingsLanguage(), "", locales.MessageChangesApplyImmediately(), func() {
-		options := []uikit.Option[string]{{Value: "", Label: locales.SettingsLanguageSystem()}}
+	a.settingsGroup(c, "SettingsLanguage", locales.T("settingsLanguage"), "", []settingField{{"SettingsLanguage", locales.T("settingsLanguage"), "", locales.T("messageChangesApplyImmediately"), func() {
+		options := []uikit.Option[string]{{Value: "", Label: locales.T("settingsLanguageSystem")}}
 		for _, tag := range mygo.App.Languages() {
 			options = append(options, uikit.Option[string]{Value: tag, Label: i18n.Autonym(tag)})
 		}
-		if uikit.Select(c, &a.prefs.Locale, options, uikit.SelectProps{Motion: uikit.MotionOverride(a.reduceMotion(c)), Label: locales.SettingsLanguage()}).
-			Width(theme.Current().C.Settings.ContentMax / 3).Label(locales.SettingsLanguage()).Changed() {
+		if uikit.Select(c, &a.prefs.Locale, options, uikit.SelectProps{Motion: a.motion(c), Label: locales.T("settingsLanguage")}).
+			Width(theme.Current().Size.SettingsContent / 3).Label(locales.T("settingsLanguage")).Changed() {
 			mygo.App.SetLocale(a.prefs.Locale)
 			a.preferencesChanged()
 		}
 	}}})
-	a.settingsGroup(c, "MessageStartupTabs", locales.MessageStartupTabs(), "", []settingField{
-		{"MessageRestoreSessionsOnStartup", locales.MessageRestoreSessionsOnStartup(), "", locales.MessageReopenTabsFromThePreviousSessionWithoutSubmittingPasswords(), func() {
+	a.settingsGroup(c, "MessageStartupTabs", locales.T("messageStartupTabs"), "", []settingField{
+		{"MessageRestoreSessionsOnStartup", locales.T("messageRestoreSessionsOnStartup"), "", locales.T("messageReopenTabsFromThePreviousSessionWithoutSubmittingPasswords"), func() {
 			a.preferenceSwitch(
 				c,
-				locales.MessageRestoreSessionsOnStartup(),
+				locales.T("messageRestoreSessionsOnStartup"),
 				&a.prefs.RestoreSessions,
 			)
 		}},
-		{"MessageWhenTheLastTabCloses", locales.MessageWhenTheLastTabCloses(), "", "", func() {
+		{"MessageWhenTheLastTabCloses", locales.T("messageWhenTheLastTabCloses"), "", "", func() {
 			values := []string{"keep", "closeWindow", "quit"}
-			a.settingsSegment(c, "last-tab-close", locales.MessageWhenTheLastTabCloses(), []string{locales.MessageKeepWindow(), locales.MessageCloseWindow(), locales.MessageQuitApp()}, slices.Index(values, a.prefs.LastTabClose), func(index int) { a.prefs.LastTabClose = values[index]; a.preferencesChanged() })
+			a.settingsSegment(c, "last-tab-close", locales.T("messageWhenTheLastTabCloses"), []string{locales.T("messageKeepWindow"), locales.T("messageCloseWindow"), locales.T("messageQuitApp")}, slices.Index(values, a.prefs.LastTabClose), func(index int) { a.prefs.LastTabClose = values[index]; a.preferencesChanged() })
 		}},
-		{"MessageConfirmBeforeClosingAnActiveConnection", locales.MessageConfirmBeforeClosingAnActiveConnection(), "", "", func() {
-			a.preferenceSwitch(c, locales.MessageConfirmBeforeClosingAnActiveConnection(), &a.prefs.ConfirmCloseActive)
+		{"MessageConfirmBeforeClosingAnActiveConnection", locales.T("messageConfirmBeforeClosingAnActiveConnection"), "", "", func() {
+			a.preferenceSwitch(c, locales.T("messageConfirmBeforeClosingAnActiveConnection"), &a.prefs.ConfirmCloseActive)
 		}},
 	})
 	backgroundFields := []settingField{
-		{"MessageWhenTheMainWindowCloses", locales.MessageWhenTheMainWindowCloses(), "",
-			locales.MessageBackgroundRunningKeepsServicesAndConnections(), func() {
+		{"MessageWhenTheMainWindowCloses", locales.T("messageWhenTheMainWindowCloses"), "",
+			locales.T("messageBackgroundRunningKeepsServicesAndConnections"), func() {
 				values := []string{"quit", "background"}
 				a.settingsSegment(
 					c,
 					"window-close",
-					locales.MessageWhenTheMainWindowCloses(),
-					[]string{locales.MessageQuitApp(), locales.MessageRunInBackground()},
+					locales.T("messageWhenTheMainWindowCloses"),
+					[]string{locales.T("messageQuitApp"), locales.T("messageRunInBackground")},
 					slices.Index(values, a.prefs.WindowClose),
 					func(index int) { a.setBackgroundPreferences(values[index], a.prefs.ShowTray, a.prefs.CmdQBackground) },
 				)
 			}},
-		{"MessageShowTrayIcon", locales.MessageShowTrayIcon(), "", locales.MessageBackgroundRunningRequiresTrayIcon(), func() {
+		{"MessageShowTrayIcon", locales.T("messageShowTrayIcon"), "", locales.T("messageBackgroundRunningRequiresTrayIcon"), func() {
 			shown := a.prefs.ShowTray
 			if uikit.Switch(c, &shown, uikit.ToggleProps{
-				Label: locales.MessageShowTrayIcon(), Disabled: a.prefs.backgroundEnabled(),
-				Motion: uikit.MotionOverride(a.reduceMotion(c)),
+				Label: locales.T("messageShowTrayIcon"), Disabled: a.prefs.backgroundEnabled(),
+				Motion: a.motion(c),
 			}).Changed() {
 				a.setBackgroundPreferences(a.prefs.WindowClose, shown, a.prefs.CmdQBackground)
 			}
@@ -375,35 +374,35 @@ func (a *app) generalSettings(c *ui.Context) {
 	}
 	if runtime.GOOS == "darwin" {
 		backgroundFields = slices.Insert(backgroundFields, 2, settingField{
-			id: "MessageHideDockIcon", label: locales.MessageHideDockIcon(),
-			help: locales.MessageHideDockIconHelp(), control: func() {
-				a.preferenceSwitch(c, locales.MessageHideDockIcon(), &a.prefs.HideDockInBackground)
+			id: "MessageHideDockIcon", label: locales.T("messageHideDockIcon"),
+			help: locales.T("messageHideDockIconHelp"), control: func() {
+				a.preferenceSwitch(c, locales.T("messageHideDockIcon"), &a.prefs.HideDockInBackground)
 			},
 		}, settingField{
-			id: "MessageCommandQBackground", label: locales.MessageCommandQBackground(),
-			help: locales.MessageCommandQBackgroundHelp(), control: func() {
+			id: "MessageCommandQBackground", label: locales.T("messageCommandQBackground"),
+			help: locales.T("messageCommandQBackgroundHelp"), control: func() {
 				enabled := a.prefs.CmdQBackground
 				if uikit.Switch(c, &enabled, uikit.ToggleProps{
-					Label:  locales.MessageCommandQBackground(),
-					Motion: uikit.MotionOverride(a.reduceMotion(c)),
+					Label:  locales.T("messageCommandQBackground"),
+					Motion: a.motion(c),
 				}).Changed() {
 					a.setBackgroundPreferences(a.prefs.WindowClose, a.prefs.ShowTray, enabled)
 				}
 			},
 		})
 	}
-	a.settingsGroup(c, "MessageBackgroundRunning", locales.MessageBackgroundRunning(), "", backgroundFields)
+	a.settingsGroup(c, "MessageBackgroundRunning", locales.T("messageBackgroundRunning"), "", backgroundFields)
 	a.migrationSettings(c)
 }
 
 func (a *app) appearanceSettings(c *ui.Context) {
 	t := theme.Current()
-	a.settingsGroup(c, "MessageAppTheme", locales.MessageAppTheme(), "", []settingField{{"MessageAppTheme", locales.MessageAppTheme(), "", "", func() {
-		ui.Row(c).Gap(t.Space.N12).Width(t.C.Settings.ContentMax * 2 / 3).Children(func() {
+	a.settingsGroup(c, "MessageAppTheme", locales.T("messageAppTheme"), "", []settingField{{"MessageAppTheme", locales.T("messageAppTheme"), "", "", func() {
+		ui.Row(c).Gap(12).Width(t.Size.SettingsContent * 2 / 3).Children(func() {
 			choice := a.appearance
-			for index, label := range []string{locales.MessageLight2(), locales.MessageDark2(), locales.SettingsLanguageSystem()} {
+			for index, label := range []string{locales.T("messageLight2"), locales.T("messageDark2"), locales.T("settingsLanguageSystem")} {
 				uikit.ThemeCard(c, uikit.ThemeCardProps{Key: index, Label: label, Appearance: index,
-					Selected: a.appearance == index, Choice: &choice, Motion: uikit.MotionOverride(a.reduceMotion(c)),
+					Selected: a.appearance == index, Choice: &choice, Motion: a.motion(c),
 				}).OnClick(func() { a.setAppearance(index) })
 			}
 			if choice != a.appearance {
@@ -411,9 +410,9 @@ func (a *app) appearanceSettings(c *ui.Context) {
 			}
 		})
 	}}})
-	a.settingsGroup(c, "MessageAccentColor", locales.MessageAccentColor(), "", []settingField{{"MessageAccentColor", locales.MessageAccentColor(), a.accentName(), "", func() {
-		p := t.C.AccentSwatch
-		ui.Row(c).Gap(p.Gap).AlignItems(ui.Center).Children(func() {
+	a.settingsGroup(c, "MessageAccentColor", locales.T("messageAccentColor"), "", []settingField{{"MessageAccentColor", locales.T("messageAccentColor"), a.accentName(), "", func() {
+
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			colors := make([]color.NRGBA, 0, len(appAccentOptions))
 			for _, option := range appAccentOptions {
 				colors = append(colors, option.swatch(t))
@@ -424,7 +423,7 @@ func (a *app) appearanceSettings(c *ui.Context) {
 				a.preferencesChanged()
 			}
 			uikit.AccentSwatch(c, uikit.AccentSwatchProps{
-				Key: systemAccent, Label: locales.SettingsLanguageSystem(), Selected: a.prefs.Accent == systemAccent,
+				Key: systemAccent, Label: locales.T("settingsLanguageSystem"), Selected: a.prefs.Accent == systemAccent,
 				Colors: colors, SystemGradient: true,
 			}).OnClick(func() { choose(systemAccent) })
 			selected := savedAccentOption(a.prefs.Accent)
@@ -435,27 +434,27 @@ func (a *app) appearanceSettings(c *ui.Context) {
 				}).OnClick(func() { choose(option.legacy) })
 			}
 		})
-	}}, {"MessagePreview", locales.MessagePreview(), "", "", func() {
-		ui.Row(c).Gap(t.Space.N12).AlignItems(ui.Center).Children(func() {
-			uikit.Button(c, locales.MessagePrimary(), uikit.ButtonProps{Variant: uikit.ButtonPrimary})
-			a.settingsSegment(c, "accent-preview", locales.MessagePreview(), []string{locales.MessageOne(), locales.MessageTwo()}, 0, func(int) {})
+	}}, {"MessagePreview", locales.T("messagePreview"), "", "", func() {
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			uikit.Button(c, locales.T("messagePrimary"), uikit.ButtonProps{Variant: uikit.ButtonPrimary})
+			a.settingsSegment(c, "accent-preview", locales.T("messagePreview"), []string{locales.T("messageOne"), locales.T("messageTwo")}, 0, func(int) {})
 			on := true
 			uikit.Progress(c.Key("accent-progress-preview"), uikit.ProgressProps{
-				Value: 0.5, Height: t.C.Progress.Height, Track: t.C.Progress.Track, Fill: t.C.Progress.Fill,
-			}).Width(t.Space.N24 * 2)
+				Value: 0.5, Height: t.Size.Progress, Track: t.Color.Border.Subtle, Fill: t.Color.Accent.Default,
+			}).Width(24 * 2)
 			uikit.Switch(
 				c,
 				&on,
-				uikit.ToggleProps{Label: locales.MessageSwitchPreview(), Disabled: true, Motion: uikit.MotionOverride(a.reduceMotion(c))},
+				uikit.ToggleProps{Label: locales.T("messageSwitchPreview"), Disabled: true, Motion: a.motion(c)},
 			)
 		})
 	}}})
-	a.settingsGroup(c, "MessageAccessibility", locales.MessageAccessibility(), locales.MessageSystemReducedMotionStillAppliesToMygoControlsWhenAppReducedMotionIs(), []settingField{
-		{"MessageReduceMotion", locales.MessageReduceMotion(), "", locales.MessageReduceMovementAndScalingWhileRetainingFadesAndColorTransitions(), func() {
+	a.settingsGroup(c, "MessageAccessibility", locales.T("messageAccessibility"), locales.T("messageSystemReducedMotionStillAppliesToMygoControlsWhenAppReducedMotionIs"), []settingField{
+		{"MessageReduceMotion", locales.T("messageReduceMotion"), "", locales.T("messageReduceMovementAndScalingWhileRetainingFadesAndColorTransitions"), func() {
 			values := []string{"system", "on", "off"}
-			a.settingsSegment(c, "reduce-motion", locales.MessageReduceMotion(), []string{locales.SettingsLanguageSystem(), locales.MessageAlwaysOn(), locales.CommonClose()}, slices.Index(values, a.prefs.ReduceMotion), func(index int) { a.prefs.ReduceMotion = values[index]; a.preferencesChanged() })
+			a.settingsSegment(c, "reduce-motion", locales.T("messageReduceMotion"), []string{locales.T("settingsLanguageSystem"), locales.T("messageAlwaysOn"), locales.T("commonClose")}, slices.Index(values, a.prefs.ReduceMotion), func(index int) { a.prefs.ReduceMotion = values[index]; a.preferencesChanged() })
 		}},
-		{"MessageWindowTranslucency", locales.MessageWindowTranslucency(), "", locales.MessageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem(), func() {
+		{"MessageWindowTranslucency", locales.T("messageWindowTranslucency"), "", locales.T("messageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem"), func() {
 			value := a.prefs.Translucency
 			locked := a.reduceTransparency
 			if locked {
@@ -464,7 +463,7 @@ func (a *app) appearanceSettings(c *ui.Context) {
 			if uikit.Switch(
 				c,
 				&value,
-				uikit.ToggleProps{Label: locales.MessageWindowTranslucency(), Disabled: locked, Motion: uikit.MotionOverride(a.reduceMotion(c))},
+				uikit.ToggleProps{Label: locales.T("messageWindowTranslucency"), Disabled: locked, Motion: a.motion(c)},
 			).Changed() {
 				a.prefs.Translucency = value
 				a.syncAppearance()
@@ -485,27 +484,27 @@ type appAccentOption struct {
 
 // The picker keeps its original stored hex values for older application builds.
 var appAccentOptions = [...]appAccentOption{
-	{theme.AccentBlue, "#0a84ff", locales.MessageBlue,
+	{theme.AccentBlue, "#0a84ff", locales.Fn("messageBlue"),
 		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Blue }},
-	{theme.AccentPurple, "#8e5cf7", locales.MessagePurple,
+	{theme.AccentPurple, "#8e5cf7", locales.Fn("messagePurple"),
 		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Purple }},
-	{theme.AccentPink, "#ec4899", locales.MessagePink,
+	{theme.AccentPink, "#ec4899", locales.Fn("messagePink"),
 		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Pink }},
-	{theme.AccentRed, "#ff3b30", locales.MessageRed,
+	{theme.AccentRed, "#ff3b30", locales.Fn("messageRed"),
 		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Red }},
-	{theme.AccentOrange, "#ff9500", locales.MessageOrange,
+	{theme.AccentOrange, "#ff9500", locales.Fn("messageOrange"),
 		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Orange }},
-	{theme.AccentYellow, "#f5b400", locales.MessageYellow,
+	{theme.AccentYellow, "#f5b400", locales.Fn("messageYellow"),
 		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Yellow }},
-	{theme.AccentGreen, "#30c45a", locales.MessageGreen,
+	{theme.AccentGreen, "#30c45a", locales.Fn("messageGreen"),
 		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Green }},
-	{theme.AccentGraphite, "#8e8e93", locales.MessageGraphite,
+	{theme.AccentGraphite, "#8e8e93", locales.Fn("messageGraphite"),
 		func(t *theme.Theme) color.NRGBA { return t.Color.AccentChoices.Graphite }},
 }
 
 func (a *app) accentName() string {
 	if a.prefs.Accent == systemAccent {
-		return locales.SettingsLanguageSystem()
+		return locales.T("settingsLanguageSystem")
 	}
 	if option := savedAccentOption(a.prefs.Accent); option != nil {
 		return option.label()
@@ -528,8 +527,8 @@ func (a *app) terminalPreview(c *ui.Context) {
 	colors := uikit.ResolveTerminalColors(scheme, prefs.Background, false)
 	style := terminalTextStyle{background: uikit.Color(colors.Background), boldIsBright: prefs.BoldIsBright}
 	uikit.SettingsGroupBody(c).Clip().Children(func() {
-		ui.Row(c).FillWidth().Padding(t.Space.N10, t.Space.N14).Children(func() {
-			uikit.SettingsGroupTitle(c, locales.MessagePreview(), "", func() {
+		ui.Row(c).FillWidth().Padding(10, 14).Children(func() {
+			uikit.SettingsGroupTitle(c, locales.T("messagePreview"), "", func() {
 				uikit.Text(
 					c,
 					fmt.Sprintf(
@@ -538,13 +537,13 @@ func (a *app) terminalPreview(c *ui.Context) {
 						prefs.FontFamily[0],
 						prefs.FontSize,
 						prefs.LineHeight,
-						[]string{locales.MessageBlockCursor(), locales.MessageBarCursor(), locales.MessageUnderlineCursor()}[prefs.CursorShape],
+						[]string{locales.T("messageBlockCursor"), locales.T("messageBarCursor"), locales.T("messageUnderlineCursor")}[prefs.CursorShape],
 					),
 					uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary},
 				)
 			})
 		})
-		ui.Column(c).FillWidth().Padding(t.Space.N14).Background(uikit.Color(colors.Background)).
+		ui.Column(c).FillWidth().Padding(14).Background(uikit.Color(colors.Background)).
 			TextColor(uikit.Color(colors.Foreground)).SelectionColor(uikit.Color(colors.Selection)).
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).Children(func() {
 			ui.RichText(c, terminalSpans(terminalPreviewOutput(), scheme, style, 0, 0)...).
@@ -592,30 +591,29 @@ func terminalPreviewOutput() terminalLine {
 }
 
 func (a *app) terminalColorSettings(c *ui.Context) {
-	t := theme.Current()
 	if a.settingMatches(
-		locales.MessageColorSchemes(),
+		locales.T("messageColorSchemes"),
 		"方案 跟随应用明暗 固定一种 配色 浅色外观时 深色外观时",
 	) {
 		uikit.SettingsGroup(c, uikit.SettingsGroupProps{
-			Title: locales.MessageColorSchemes(),
-			Help:  locales.MessageClickACardToAssignItsLightOrDarkSlotImportAcceptsGhostty(),
+			Title: locales.T("messageColorSchemes"),
+			Help:  locales.T("messageClickACardToAssignItsLightOrDarkSlotImportAcceptsGhostty"),
 			Actions: func() {
 				uikit.Button(
 					c,
-					locales.MessageImportScheme(),
+					locales.T("messageImportScheme"),
 					uikit.ButtonProps{Disabled: a.terminal.importing},
 				).OnClick(a.chooseTerminalTheme)
 			},
 		}, func() {
 			uikit.SettingsRow(c, uikit.SettingsRowProps{
-				Gap: t.C.Settings.RowGap, Title: locales.MessageMode(), Help: locales.MessageFollowSwitchBetweenTheLightAndDarkSchemesWithAppAppearance(),
+				Gap: 16, Title: locales.T("messageMode"), Help: locales.T("messageFollowSwitchBetweenTheLightAndDarkSchemesWithAppAppearance"),
 				Control: func() {
 					index := 0
 					if a.terminal.mode.Kind == termtheme.FixedScheme {
 						index = 1
 					}
-					a.settingsSegment(c, "scheme-mode", locales.MessageColorSchemeMode(), []string{locales.MessageFollowAppAppearance(), locales.MessageFixedScheme()}, index, func(index int) {
+					a.settingsSegment(c, "scheme-mode", locales.T("messageColorSchemeMode"), []string{locales.T("messageFollowAppAppearance"), locales.T("messageFixedScheme")}, index, func(index int) {
 						a.changeTerminalSettings(func() {
 							if index == 0 {
 								a.terminal.mode = termtheme.FollowAppTheme()
@@ -630,19 +628,19 @@ func (a *app) terminalColorSettings(c *ui.Context) {
 			a.schemeGrid(c, names)
 			options := settingsSchemeOptions(c, names)
 			if a.terminal.mode.Kind == termtheme.FollowApp {
-				a.schemeSelectRow(c, locales.MessageLightAppearance(), &a.terminal.followLight, options)
-				a.schemeSelectRow(c, locales.MessageDarkAppearance(), &a.terminal.followDark, options)
+				a.schemeSelectRow(c, locales.T("messageLightAppearance"), &a.terminal.followLight, options)
+				a.schemeSelectRow(c, locales.T("messageDarkAppearance"), &a.terminal.followDark, options)
 			} else {
 				selected := a.terminal.mode.Name
-				a.schemeSelectRow(c, locales.MessageScheme(), &selected, options)
+				a.schemeSelectRow(c, locales.T("messageScheme"), &selected, options)
 				if selected != a.terminal.mode.Name {
 					a.changeTerminalSettings(func() { a.terminal.mode = termtheme.Fixed(selected) })
 				}
 			}
 		})
 	}
-	a.settingsGroup(c, "MessageBackground", locales.MessageBackground(), "", []settingField{{"MessageTerminalBackground", locales.MessageTerminalBackground(), "", locales.MessageSchemeUseItsBackgroundInAnyAppearanceMatchCardUseTheCardBackground(), func() {
-		a.settingsSegment(c, "terminal-bg", locales.MessageTerminalBackground(), []string{locales.MessageSchemeDefault(), locales.MessageMatchCard()}, int(a.terminal.prefs.Background), func(index int) {
+	a.settingsGroup(c, "MessageBackground", locales.T("messageBackground"), "", []settingField{{"MessageTerminalBackground", locales.T("messageTerminalBackground"), "", locales.T("messageSchemeUseItsBackgroundInAnyAppearanceMatchCardUseTheCardBackground"), func() {
+		a.settingsSegment(c, "terminal-bg", locales.T("messageTerminalBackground"), []string{locales.T("messageSchemeDefault"), locales.T("messageMatchCard")}, int(a.terminal.prefs.Background), func(index int) {
 			a.changeTerminalSettings(func() { a.terminal.prefs.Background = termtheme.BackgroundSource(index) })
 		})
 	}}})
@@ -650,13 +648,13 @@ func (a *app) terminalColorSettings(c *ui.Context) {
 
 func (a *app) schemeSelectRow(c *ui.Context, label string, value *string, options []uikit.Option[string]) {
 	uikit.SettingsRow(c, uikit.SettingsRowProps{
-		Key: label, Gap: theme.Current().C.Settings.RowGap, Divider: true, Title: label,
+		Key: label, Gap: 16, Divider: true, Title: label,
 		Control: func() {
 			selected := *value
 			// The value is a per-frame copy; key the control independently of it.
 			uikit.Select(c.Key("settings-scheme"), &selected, options, uikit.SelectProps{
-				Motion: uikit.MotionOverride(a.reduceMotion(c)), Label: label,
-			}).Width(theme.Current().C.Settings.SelectWidth)
+				Motion: a.motion(c), Label: label,
+			}).Width(theme.Current().Size.SettingsSelect)
 			if selected != *value {
 				a.changeTerminalSettings(func() { *value = selected })
 			}
@@ -665,7 +663,6 @@ func (a *app) schemeSelectRow(c *ui.Context, label string, value *string, option
 }
 
 func (a *app) schemeGrid(c *ui.Context, allNames []string) {
-	t := theme.Current()
 	names := []string{termtheme.DefaultLight, termtheme.DefaultDark, "Dracula", "Nord"}
 	for _, name := range allNames {
 		if !slices.Contains(names, name) {
@@ -676,9 +673,9 @@ func (a *app) schemeGrid(c *ui.Context, allNames []string) {
 	if !a.settingsUI.allSchemes && count > 8 {
 		names = names[:8]
 	}
-	ui.Column(c).FillWidth().Padding(t.Space.N6, t.Space.N14, t.Space.N16).Gap(t.Space.N12).Children(func() {
+	ui.Column(c).FillWidth().Padding(6, 14, 16).Gap(12).Children(func() {
 		for start := 0; start < len(names); start += 4 {
-			ui.Row(c).FillWidth().Gap(t.Space.N12).Children(func() {
+			ui.Row(c).FillWidth().Gap(12).Children(func() {
 				for index := start; index < start+4; index++ {
 					if index < len(names) {
 						a.schemeCard(c, names[index])
@@ -689,9 +686,9 @@ func (a *app) schemeGrid(c *ui.Context, allNames []string) {
 			})
 		}
 		if count > 8 {
-			label := locales.SettingsSchemesCount(count)
+			label := locales.Named("settingsSchemesCount", "count", count)
 			if a.settingsUI.allSchemes {
-				label = locales.MessageShowFewer()
+				label = locales.T("messageShowFewer")
 			}
 			uikit.Button(c, label, uikit.ButtonProps{}).OnClick(func() { a.settingsUI.allSchemes = !a.settingsUI.allSchemes })
 		}
@@ -700,7 +697,7 @@ func (a *app) schemeGrid(c *ui.Context, allNames []string) {
 
 func (a *app) schemeCard(c *ui.Context, name string) {
 	t := theme.Current()
-	p := t.C.SchemeCard
+
 	scheme, ok := termtheme.Lookup(name)
 	if !ok {
 		return
@@ -710,11 +707,11 @@ func (a *app) schemeCard(c *ui.Context, name string) {
 	if a.terminal.mode.Kind == termtheme.FollowApp {
 		if name == a.terminal.followLight {
 			selected = true
-			badge = locales.MessageLight()
+			badge = locales.T("messageLight")
 		}
 		if name == a.terminal.followDark {
 			selected = true
-			badge = locales.MessageDark()
+			badge = locales.T("messageDark")
 		}
 	}
 	colors := uikit.ResolveTerminalColors(scheme, termtheme.BackgroundScheme, false)
@@ -729,7 +726,7 @@ func (a *app) schemeCard(c *ui.Context, name string) {
 		}
 		for _, line := range lines {
 			ui.RichText(c, terminalSpans(line, scheme, style, 0, 0)...).
-				Height(p.PreviewLineHeight).FixedLineHeight(p.PreviewLineHeight).SingleLine().PassThrough()
+				Height(t.Size.SchemePreviewLineHeight).FixedLineHeight(t.Size.SchemePreviewLineHeight).SingleLine().PassThrough()
 		}
 	}).OnClick(func() {
 		a.changeTerminalSettings(func() {
@@ -763,21 +760,21 @@ var terminalFontOptions = sync.OnceValue(func() []uikit.Option[string] {
 
 func (a *app) terminalTextSettings(c *ui.Context) {
 	t := theme.Current()
-	a.settingsGroup(c, "MessageFont", locales.MessageFont(), "", []settingField{
-		{"MessageFont", locales.MessageFont(), "", "", func() {
+	a.settingsGroup(c, "MessageFont", locales.T("messageFont"), "", []settingField{
+		{"MessageFont", locales.T("messageFont"), "", "", func() {
 			selected := a.terminal.prefs.FontFamily[0]
 			if uikit.Select(
 				c,
 				&selected,
 				terminalFontOptions(),
-				uikit.SelectProps{Motion: uikit.MotionOverride(a.reduceMotion(c)), Label: locales.MessageFont()},
-			).Width(t.C.Settings.SelectWidth).Label(locales.MessageFont()).Changed() {
+				uikit.SelectProps{Motion: a.motion(c), Label: locales.T("messageFont")},
+			).Width(t.Size.SettingsSelect).Label(locales.T("messageFont")).Changed() {
 				a.changeTerminalSettings(func() { a.terminal.prefs.FontFamily = []string{selected, "monospace"} })
 			}
 		}},
-		{"MessageFontSize", locales.MessageFontSize(), "", "", func() {
+		{"MessageFontSize", locales.T("messageFontSize"), "", "", func() {
 			value := float64(a.terminal.prefs.FontSize)
-			if settingsNumberInput(c, locales.MessageFontSize(), &value, 9, 24, 0.5, t.C.Settings.NumberWidth) {
+			if settingsNumberInput(c, locales.T("messageFontSize"), &value, 9, 24, 0.5, t.Size.SettingsNumber) {
 				a.changeTerminalSettings(func() {
 					a.terminal.prefs.FontSize = float32(value)
 					if !a.prefs.LineHeightEdited {
@@ -791,26 +788,26 @@ func (a *app) terminalTextSettings(c *ui.Context) {
 			}
 			uikit.Text(c, "px", uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneTertiary})
 		}},
-		{"MessageLineHeight", locales.MessageLineHeight(), "", "", func() {
+		{"MessageLineHeight", locales.T("messageLineHeight"), "", "", func() {
 			value := float64(a.terminal.prefs.LineHeight)
-			if settingsNumberInput(c, locales.MessageLineHeight(), &value, math.Ceil(float64(a.terminal.prefs.FontSize)*1.2), 40, 1, t.C.Settings.NumberWidth) {
+			if settingsNumberInput(c, locales.T("messageLineHeight"), &value, math.Ceil(float64(a.terminal.prefs.FontSize)*1.2), 40, 1, t.Size.SettingsNumber) {
 				a.changeTerminalSettings(func() { a.terminal.prefs.LineHeight = float32(value); a.prefs.LineHeightEdited = true })
 			}
 			uikit.Text(c, "px", uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneTertiary})
 		}},
 	})
-	a.settingsGroup(c, "MessageCursor", locales.MessageCursor(), "", []settingField{
-		{"MessageStyle", locales.MessageStyle(), "", "", func() {
-			a.settingsSegment(c, "cursor-shape", locales.MessageCursorStyle(), []string{locales.MessageBlock(), locales.MessageBar(), locales.MessageUnderline()}, int(a.terminal.prefs.CursorShape), func(index int) {
+	a.settingsGroup(c, "MessageCursor", locales.T("messageCursor"), "", []settingField{
+		{"MessageStyle", locales.T("messageStyle"), "", "", func() {
+			a.settingsSegment(c, "cursor-shape", locales.T("messageCursorStyle"), []string{locales.T("messageBlock"), locales.T("messageBar"), locales.T("messageUnderline")}, int(a.terminal.prefs.CursorShape), func(index int) {
 				a.changeTerminalSettings(func() { a.terminal.prefs.CursorShape = termtheme.CursorShape(index) })
 			})
 		}},
-		{"MessageBlink", locales.MessageBlink(), "", "", func() {
+		{"MessageBlink", locales.T("messageBlink"), "", "", func() {
 			value := a.terminal.prefs.CursorBlink
 			if uikit.Switch(
 				c,
 				&value,
-				uikit.ToggleProps{Label: locales.MessageCursorBlink(), Motion: uikit.MotionOverride(a.reduceMotion(c))},
+				uikit.ToggleProps{Label: locales.T("messageCursorBlink"), Motion: a.motion(c)},
 			).Changed() {
 				a.changeTerminalSettings(func() { a.terminal.prefs.CursorBlink = value })
 			}
@@ -820,31 +817,31 @@ func (a *app) terminalTextSettings(c *ui.Context) {
 
 func (a *app) fileSettings(c *ui.Context) {
 	t := theme.Current()
-	a.settingsGroup(c, "MessageDirectories", locales.MessageDirectories(), "", []settingField{{"MessageDefaultLocalDirectory", locales.MessageDefaultLocalDirectory(), "", locales.MessageDirectoryOpenedWhenShowingTheLocalPane(), func() {
+	a.settingsGroup(c, "MessageDirectories", locales.T("messageDirectories"), "", []settingField{{"MessageDefaultLocalDirectory", locales.T("messageDefaultLocalDirectory"), "", locales.T("messageDirectoryOpenedWhenShowingTheLocalPane"), func() {
 		if uikit.Input(
 			c,
 			&a.prefs.DefaultLocalDir,
-			uikit.InputProps{Mono: true, Label: locales.MessageDefaultLocalDirectory()},
-		).Width(t.C.Settings.SelectWidth).Changed() {
+			uikit.InputProps{Mono: true, Label: locales.T("messageDefaultLocalDirectory")},
+		).Width(t.Size.SettingsSelect).Changed() {
 			a.preferencesChanged()
 		}
 		uikit.IconButton(
 			c,
 			filesIcon,
-			uikit.IconButtonProps{Key: "default-local-folder", Label: locales.MessageChooseLocalDirectory(), Disabled: a.choosingDefaultLocalDir},
+			uikit.IconButtonProps{Key: "default-local-folder", Label: locales.T("messageChooseLocalDirectory"), Disabled: a.choosingDefaultLocalDir},
 		).OnClick(a.chooseDefaultLocalDirectory)
 	}}})
-	a.settingsGroup(c, "MessageTransfers", locales.MessageTransfers(), "", []settingField{
-		{"MessageConcurrentTransfers", locales.MessageConcurrentTransfers(), "", "", func() {
+	a.settingsGroup(c, "MessageTransfers", locales.T("messageTransfers"), "", []settingField{
+		{"MessageConcurrentTransfers", locales.T("messageConcurrentTransfers"), "", "", func() {
 			value := float64(a.prefs.TransferParallel)
-			if settingsNumberInput(c, locales.MessageConcurrentTransfers(), &value, 1, 8, 1, t.C.Settings.NumberWidth) {
+			if settingsNumberInput(c, locales.T("messageConcurrentTransfers"), &value, 1, 8, 1, t.Size.SettingsNumber) {
 				a.prefs.TransferParallel = int(value)
 				a.preferencesChanged()
 			}
 		}},
-		{"MessageNameConflicts", locales.MessageNameConflicts(), "", "", func() {
+		{"MessageNameConflicts", locales.T("messageNameConflicts"), "", "", func() {
 			values := []string{"ask", "overwrite", "skip", "rename"}
-			a.settingsSegment(c, "conflict-policy", locales.MessageNameConflicts(), []string{locales.MessageAsk(), locales.MessageOverwrite(), locales.MessageSkip(), locales.MessageRename()}, slices.Index(values, a.prefs.ConflictPolicy), func(index int) { a.prefs.ConflictPolicy = values[index]; a.preferencesChanged() })
+			a.settingsSegment(c, "conflict-policy", locales.T("messageNameConflicts"), []string{locales.T("messageAsk"), locales.T("messageOverwrite"), locales.T("messageSkip"), locales.T("messageRename")}, slices.Index(values, a.prefs.ConflictPolicy), func(index int) { a.prefs.ConflictPolicy = values[index]; a.preferencesChanged() })
 		}},
 	})
 }
@@ -856,7 +853,7 @@ func (a *app) chooseDefaultLocalDirectory() {
 	}
 	a.choosingDefaultLocalDir = true
 	a.sshWorkers.Go(func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: locales.MessageDefaultLocalDirectory(), Directory: true})
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: locales.T("messageDefaultLocalDirectory"), Directory: true})
 		window.Update(func() {
 			a.choosingDefaultLocalDir = false
 			if err != nil {
@@ -864,8 +861,8 @@ func (a *app) chooseDefaultLocalDirectory() {
 					a.settingsUI.notice = locales.ErrorText(err)
 				} else {
 					a.files.notice = &uikit.ToastProps{
-						ID: locales.MessageUnableToChooseLocalDirectory() + err.Error(), Tone: uikit.ToneDanger,
-						Title: locales.Deferred(locales.MessageUnableToChooseLocalDirectory2), Detail: locales.ErrorText(err),
+						ID: locales.T("messageUnableToChooseLocalDirectory") + err.Error(), Tone: uikit.ToneDanger,
+						Title: locales.Key("messageUnableToChooseLocalDirectory2"), Detail: locales.ErrorText(err),
 					}
 				}
 				return

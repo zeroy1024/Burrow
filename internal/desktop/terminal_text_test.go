@@ -102,7 +102,7 @@ func TestTerminalBoldDimReverseAndBackground(t *testing.T) {
 	}
 	for _, source := range []termtheme.BackgroundSource{termtheme.BackgroundScheme, termtheme.BackgroundCard} {
 		run = terminalSpan{Reverse: true}
-		expected := termtheme.TerminalBackground(scheme, theme.Current().C.Pane.Bg, source)
+		expected := termtheme.TerminalBackground(scheme, theme.Current().Color.Surface.Terminal, source)
 		style.background = uikit.Color(uikit.ResolveTerminalColors(scheme, source, false).Background)
 		fg, bg = terminalSpanColors(run, scheme, style)
 		if fg != uikit.Color(expected) || bg != uikit.Color(scheme.Foreground) {

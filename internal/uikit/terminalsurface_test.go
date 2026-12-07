@@ -52,7 +52,7 @@ func TestTerminalPaneFocusKeepsSplitGapClear(t *testing.T) {
 	surface := theme.Dark()
 	colors := TerminalColors{Background: color.NRGBA{R: 30, G: 30, B: 46, A: 255}}
 	window := color.NRGBA{R: 232, G: 230, B: 230, A: 255}
-	ring := color.RGBA(surface.C.PaneFocus.RingFocused[0].Color)
+	ring := color.RGBA(surface.Shadow.FocusRing[0].Color)
 	gapStart, gapEnd := (left+width)*scale, (left+width+gap)*scale
 	y := (top + height/2) * scale
 	for active := range 2 {
@@ -62,7 +62,7 @@ func TestTerminalPaneFocusKeepsSplitGapClear(t *testing.T) {
 					props := PaneProps{Surface: surface, Multiple: true, Focused: index == active}
 					pane := Pane(c, props).Absolute().Top(top).Left(float32(left+index*(width+gap))).Size(width, height)
 					pane.Children(func() {
-						card := TerminalPaneCard(c, surface.C.Pane.Radius, colors, true)
+						card := TerminalPaneCard(c, surface.Radius.Pane, colors, true)
 						StylePaneFocus(pane, card, props)
 					})
 				}
@@ -86,23 +86,23 @@ func TestTerminalChromeAdaptsToActualBackground(t *testing.T) {
 		t.Run(hex, func(t *testing.T) {
 			background := theme.Hex(hex)
 			surface := TerminalChrome(background, light, dark)
-			focus, activity := surface.C.PaneFocus, surface.C.ActivityBadge
+
 			for _, role := range []struct {
 				name            string
 				ink, background color.NRGBA
 				minimum         float64
 			}{
-				{"title", focus.NameFocused, background, 4.5},
-				{"inactive title", focus.NameUnfocused, background, 4.5},
-				{"login", focus.HostUnfocused, background, 4.5},
-				{"shortcut", focus.KbdText, theme.Composite(focus.KbdBg, background), 4.5},
-				{"status bar", surface.C.PaneFooter.Text, background, 4.5},
-				{"latency warning", surface.C.Latency.Warn, background, 4.5},
-				{"new output", activity.OutputText, theme.Composite(activity.OutputBg, background), 4.5},
-				{"new output dot", activity.OutputDot, theme.Composite(activity.OutputBg, background), 3},
-				{"bell", activity.BellText, theme.Composite(activity.BellBg, background), 3},
-				{"focus outline", focus.RingFocused[0].Color, background, 3},
-				{"scrollbar", surface.C.Scrollbar.Color, background, 3},
+				{"title", surface.Color.Text.Primary, background, 4.5},
+				{"inactive title", surface.Color.Text.Muted, background, 4.5},
+				{"login", surface.Color.Text.Disabled, background, 4.5},
+				{"shortcut", surface.Color.Pane.KbdText, theme.Composite(surface.Color.Fill.Quiet, background), 4.5},
+				{"status bar", surface.Color.Text.Secondary, background, 4.5},
+				{"latency warning", surface.Color.Warning.Text, background, 4.5},
+				{"new output", surface.Color.Text.Accent, theme.Composite(surface.Color.Accent.Tint10, background), 4.5},
+				{"new output dot", surface.Color.Accent.Indicator, theme.Composite(surface.Color.Accent.Tint10, background), 3},
+				{"bell", surface.Color.Pane.BellText, theme.Composite(surface.Color.Warning.Tint14, background), 3},
+				{"focus outline", surface.Shadow.FocusRing[0].Color, background, 3},
+				{"scrollbar", surface.Color.Status.Scrollbar, background, 3},
 			} {
 				if got := theme.Contrast(role.ink, role.background); got < role.minimum {
 					t.Errorf("%s contrast = %.2f, want at least %.1f", role.name, got, role.minimum)
@@ -168,9 +168,9 @@ func TestTerminalGlassKeepsTextReadableOverOutput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			bg, output := theme.Hex(tc.background), theme.Hex(tc.output)
 			surface := TerminalChrome(bg, light, dark)
-			header, footer := int(surface.C.Pane.HeaderHeight), int(surface.C.PaneFooter.Height)
+			header, footer := int(surface.Size.PaneHeader), int(surface.Size.PaneStatusBar)
 			for _, inactive := range []float64{0, .5, 1} {
-				paneBackground := theme.Mix(bg, theme.Hex("#000000"), float64(surface.C.PaneFocus.InactiveTint)*inactive)
+				paneBackground := theme.Mix(bg, theme.Hex("#000000"), float64(surface.Opacity.InactivePaneTint)*inactive)
 				for _, translucent := range []bool{true, false} {
 					frame := ui.Render(func(c *ui.Context) {
 						// Reverse video passing beneath the bars stresses the same pane
@@ -180,7 +180,7 @@ func TestTerminalGlassKeepsTextReadableOverOutput(t *testing.T) {
 							Height:          float32(header),
 							Background:      Color(paneBackground),
 							Translucent:     translucent,
-							TextBandOpacity: surface.C.FadeBar.TextBandOpacity,
+							TextBandOpacity: surface.Glass.Fade.TextBandOpacity,
 						}
 						ScrollFade(c.Key("header"), EdgeTop, props)
 						props.Height = float32(footer)
@@ -191,8 +191,8 @@ func TestTerminalGlassKeepsTextReadableOverOutput(t *testing.T) {
 						centerY, edgeY int
 						ink            color.NRGBA
 					}{
-						{"header", header / 2, header - 2, surface.C.PaneFocus.HostUnfocused},
-						{"footer", height - footer/2, height - footer + 2, surface.C.PaneFooter.Text},
+						{"header", header / 2, header - 2, surface.Color.Text.Disabled},
+						{"footer", height - footer/2, height - footer + 2, surface.Color.Text.Secondary},
 					} {
 						sample := func(y int) color.NRGBA {
 							return color.NRGBA(frame.RGBAAt(width*scale/2, y*scale))

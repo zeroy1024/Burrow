@@ -115,7 +115,7 @@ func (a *app) openFileClient(ctx context.Context, session *fileSession, complete
 				return
 			}
 			if len(plan.route) > 0 && h.session.Files != nil && h.session.Files.FTPMode == "active" {
-				deliver(nil, locales.NewError(locales.MessageActiveFtpDoesNotSupportGatewaysSelectPassiveMode), nil)
+				deliver(nil, locales.Err("messageActiveFtpDoesNotSupportGatewaysSelectPassiveMode"), nil)
 				return
 			}
 			dial, release, err := a.gatewayDialer(ctx, plan)
@@ -136,9 +136,7 @@ func (a *app) openFileClient(ctx context.Context, session *fileSession, complete
 				if err == nil && secret == "" {
 					answer := a.askSSH(
 						ctx,
-						&sshPrompt{title: locales.Deferred(
-							locales.MessageEnterFtpPassword,
-						), address: user + "@" + net.JoinHostPort(h.address, strconv.Itoa(h.port))},
+						&sshPrompt{title: locales.Key("messageEnterFtpPassword"), address: user + "@" + net.JoinHostPort(h.address, strconv.Itoa(h.port))},
 					)
 					if !answer.accepted {
 						err = errSSHConnectCanceled
@@ -313,9 +311,7 @@ func (a *app) startFileSession(session *fileSession, refresh bool) {
 				}
 				publish := func() {
 					if session.runtime == run && ctx.Err() == nil {
-						session.state, session.errorText, session.remote.loading = connectionFailed, locales.Deferred(
-							locales.MessageFileConnectionClosed,
-						), false
+						session.state, session.errorText, session.remote.loading = connectionFailed, locales.Key("messageFileConnectionClosed"), false
 					}
 				}
 				if drag := a.files.drag; drag != nil && drag.session == session {
@@ -365,7 +361,7 @@ func (a *app) queueFileDirectory(session *fileSession, pane *filePaneState, navi
 		run = session.runtime
 	}
 	if run == nil {
-		pane.errorText = locales.Deferred(locales.MessageFileSessionIsNotConnected)
+		pane.errorText = locales.Key("messageFileSessionIsNotConnected")
 		return
 	}
 	run.sequence++
@@ -416,7 +412,7 @@ func (a *app) readFileDirectory(session *fileSession, pane *filePaneState, run *
 		if err == nil && navigation.link != nil {
 			resolver, ok := run.client.(fileclient.DirectoryResolver)
 			if !ok {
-				err = locales.NewError(locales.MessageThisFileConnectionCannotResolveDirectoryLinks)
+				err = locales.Err("messageThisFileConnectionCannotResolveDirectoryLinks")
 			} else {
 				location, err = resolver.ResolveDirectory(run.ctx, location)
 			}
@@ -444,9 +440,7 @@ func (a *app) readFileDirectory(session *fileSession, pane *filePaneState, run *
 			}
 			if err != nil {
 				pane.errorText = locales.ErrorText(err)
-				a.files.notice = &uikit.ToastProps{ID: "directory-error", Tone: uikit.ToneDanger, Title: locales.Deferred(
-					locales.MessageUnableToReadDirectory,
-				), Detail: locales.ErrorText(
+				a.files.notice = &uikit.ToastProps{ID: "directory-error", Tone: uikit.ToneDanger, Title: locales.Key("messageUnableToReadDirectory"), Detail: locales.ErrorText(
 					err,
 				)}
 				return
@@ -486,7 +480,7 @@ func (a *app) readFileDirectory(session *fileSession, pane *filePaneState, run *
 					a.files.localPaths[key] = location
 				}
 				if err := a.writeFilePreferences(); err != nil {
-					pane.errorText = locales.Concat(locales.Deferred(locales.MessageSaveDirectoryHistory), locales.ErrorText(err))
+					pane.errorText = locales.Concat(locales.Key("messageSaveDirectoryHistory"), locales.ErrorText(err))
 				}
 			}
 		}
@@ -534,7 +528,7 @@ func localFileLocation(location string) (string, error) {
 		location = filepath.Join(home, rest)
 	}
 	if location == "" {
-		return "", locales.Errorf(locales.MessageDirectoryCannotBeEmpty)
+		return "", locales.Errf("messageDirectoryCannotBeEmpty")
 	}
 	return filepath.Abs(location)
 }

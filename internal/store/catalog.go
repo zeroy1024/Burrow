@@ -56,71 +56,51 @@ func EndpointID(value []byte) string { sum := sha256.Sum256(value); return hex.E
 
 func (s *Store) ReadCatalog(ctx context.Context) (Catalog, error) {
 	var c Catalog
-	// One read transaction prevents a catalog/workspace mix from separate commits.
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return c, err
-	}
-	defer tx.Rollback()
-	if err := readRows(ctx, tx, &c.Groups,
-		"SELECT id,scope,name,position,collapsed FROM catalog_groups ORDER BY position,id",
-		func(row rowScanner) (Group, error) {
-			var g Group
-			err := row.Scan(&g.ID, &g.Scope, &g.Name, &g.Position, &g.Collapsed)
-			return g, err
-		},
-	); err != nil {
-		return c, err
-	}
-	if err := readRows(ctx, tx, &c.Profiles,
-		"SELECT id,group_id,position,coalesce(key_id,''),coalesce(gateway_id,''),value FROM profiles ORDER BY group_id,position",
-		func(row rowScanner) (Profile, error) {
-			var p Profile
-			err := row.Scan(&p.ID, &p.GroupID, &p.Position, &p.KeyID, &p.GatewayID, &p.Value)
-			return p, err
-		},
-	); err != nil {
-		return c, err
-	}
-	if err := readRows(ctx, tx, &c.Gateways,
-		"SELECT id,coalesce(ssh_profile_id,''),coalesce(upstream_id,''),value FROM gateways ORDER BY rowid",
-		func(row rowScanner) (Gateway, error) {
-			var g Gateway
-			err := row.Scan(&g.ID, &g.SSHProfileID, &g.UpstreamID, &g.Value)
-			return g, err
-		},
-	); err != nil {
-		return c, err
-	}
-	if err := tx.QueryRowContext(ctx, "SELECT coalesce(default_id,'') FROM gateway_settings WHERE id=1").Scan(&c.DefaultGatewayID); err != nil {
-		return c, err
-	}
-	if err := readRows(ctx, tx, &c.Keys,
-		"SELECT id,name,kind,fingerprint,secret_id,comment,bits,created_at,public_key FROM managed_keys ORDER BY created_at,id",
-		func(row rowScanner) (Key, error) {
-			var k Key
-			err := row.Scan(
-				&k.ID, &k.Name, &k.Kind, &k.Fingerprint, &k.SecretID, &k.Comment, &k.Bits, &k.CreatedAt, &k.PublicKey,
-			)
-			return k, err
-		},
-	); err != nil {
-		return c, err
-	}
-	var layout []byte
-	err = tx.QueryRowContext(ctx, "SELECT layout FROM workspace WHERE id=1").Scan(&layout)
-	if err == nil {
-		c.Workspace = &Workspace{Layout: layout}
-		if err := readRows(ctx, tx, &c.Workspace.Endpoints,
-			"SELECT e.id,coalesce(e.key_id,''),e.value FROM endpoints e JOIN workspace_endpoints w ON w.endpoint_id=e.id",
-			scanEndpoint,
-		); err != nil {
-			return c, err
+	err := s.tx(ctx, true, func(tx *sql.Tx) error {
+		if err := readRows(ctx, tx, &c.Groups, "SELECT id,scope,name,position,collapsed FROM catalog_groups ORDER BY position,id",
+			func(r rowScanner) (Group, error) {
+				var g Group
+				return g, r.Scan(&g.ID, &g.Scope, &g.Name, &g.Position, &g.Collapsed)
+			}); err != nil {
+			return err
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return c, err
-	}
-	return c, tx.Commit()
+		if err := readRows(ctx, tx, &c.Profiles, "SELECT id,group_id,position,coalesce(key_id,''),coalesce(gateway_id,''),value FROM profiles ORDER BY group_id,position",
+			func(r rowScanner) (Profile, error) {
+				var p Profile
+				return p, r.Scan(&p.ID, &p.GroupID, &p.Position, &p.KeyID, &p.GatewayID, &p.Value)
+			}); err != nil {
+			return err
+		}
+		if err := readRows(ctx, tx, &c.Gateways, "SELECT id,coalesce(ssh_profile_id,''),coalesce(upstream_id,''),value FROM gateways ORDER BY rowid",
+			func(r rowScanner) (Gateway, error) {
+				var g Gateway
+				return g, r.Scan(&g.ID, &g.SSHProfileID, &g.UpstreamID, &g.Value)
+			}); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT coalesce(default_id,'') FROM gateway_settings WHERE id=1").Scan(&c.DefaultGatewayID); err != nil {
+			return err
+		}
+		if err := readRows(ctx, tx, &c.Keys, "SELECT id,name,kind,fingerprint,secret_id,comment,bits,created_at,public_key FROM managed_keys ORDER BY created_at,id",
+			func(r rowScanner) (Key, error) {
+				var k Key
+				return k, r.Scan(&k.ID, &k.Name, &k.Kind, &k.Fingerprint, &k.SecretID, &k.Comment, &k.Bits, &k.CreatedAt, &k.PublicKey)
+			}); err != nil {
+			return err
+		}
+		var layout []byte
+		err := tx.QueryRowContext(ctx, "SELECT layout FROM workspace WHERE id=1").Scan(&layout)
+		if err == nil {
+			c.Workspace = &Workspace{Layout: layout}
+			return readRows(ctx, tx, &c.Workspace.Endpoints,
+				"SELECT e.id,coalesce(e.key_id,''),e.value FROM endpoints e JOIN workspace_endpoints w ON w.endpoint_id=e.id", scanEndpoint)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		return nil
+	})
+	return c, err
 }
 
 func scanEndpoint(row rowScanner) (Endpoint, error) {
@@ -146,50 +126,43 @@ func nullable(value string) any {
 }
 
 func (s *Store) SaveCatalog(ctx context.Context, c Catalog) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := saveVaultChanges(ctx, tx, c.VaultChanges); err != nil {
-		return err
-	}
-	// The catalog is small and its order is a single user operation. Replace it
-	// atomically; immutable endpoints and task rows are never cascaded away.
-	for _, table := range []string{"profiles", "gateways", "catalog_groups", "managed_keys"} {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		if err := saveVaultChanges(ctx, tx, c.VaultChanges); err != nil {
 			return err
 		}
-	}
-	for _, k := range c.Keys {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO managed_keys VALUES(?,?,?,?,?,?,?,?,?)", k.ID, k.Name, k.Kind, k.Fingerprint, k.SecretID, k.Comment, k.Bits, k.CreatedAt, k.PublicKey); err != nil {
+		for _, table := range []string{"profiles", "gateways", "catalog_groups", "managed_keys"} {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+				return err
+			}
+		}
+		for _, k := range c.Keys {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO managed_keys VALUES(?,?,?,?,?,?,?,?,?)", k.ID, k.Name, k.Kind, k.Fingerprint, k.SecretID, k.Comment, k.Bits, k.CreatedAt, k.PublicKey); err != nil {
+				return err
+			}
+		}
+		for _, g := range c.Groups {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO catalog_groups VALUES(?,?,?,?,?)", g.ID, g.Scope, g.Name, g.Position, g.Collapsed); err != nil {
+				return err
+			}
+		}
+		for _, p := range c.Profiles {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO profiles VALUES(?,?,?,?,?,?)", p.ID, p.GroupID, p.Position, nullable(p.KeyID), nullable(p.GatewayID), string(p.Value)); err != nil {
+				return err
+			}
+		}
+		for _, g := range c.Gateways {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO gateways VALUES(?,?,?,?)", g.ID, nullable(g.SSHProfileID), nullable(g.UpstreamID), string(g.Value)); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE gateway_settings SET default_id=? WHERE id=1", nullable(c.DefaultGatewayID)); err != nil {
 			return err
 		}
-	}
-	for _, g := range c.Groups {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO catalog_groups VALUES(?,?,?,?,?)", g.ID, g.Scope, g.Name, g.Position, g.Collapsed); err != nil {
-			return err
+		if c.Workspace != nil {
+			return saveWorkspace(ctx, tx, c.Workspace)
 		}
-	}
-	for _, p := range c.Profiles {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO profiles VALUES(?,?,?,?,?,?)", p.ID, p.GroupID, p.Position, nullable(p.KeyID), nullable(p.GatewayID), string(p.Value)); err != nil {
-			return err
-		}
-	}
-	for _, g := range c.Gateways {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO gateways VALUES(?,?,?,?)", g.ID, nullable(g.SSHProfileID), nullable(g.UpstreamID), string(g.Value)); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE gateway_settings SET default_id=? WHERE id=1", nullable(c.DefaultGatewayID)); err != nil {
-		return err
-	}
-	if c.Workspace != nil {
-		if err := saveWorkspace(ctx, tx, c.Workspace); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 func saveEndpoints(ctx context.Context, tx *sql.Tx, table string, values []Endpoint) error {
@@ -252,32 +225,21 @@ func collectEndpoints(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (s *Store) SaveWorkspace(ctx context.Context, w Workspace) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := saveWorkspace(ctx, tx, &w); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.tx(ctx, false, func(tx *sql.Tx) error { return saveWorkspace(ctx, tx, &w) })
 }
 
 func (s *Store) SaveDesktopState(ctx context.Context, w *Workspace, settings map[string][]byte) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if w != nil {
-		if err := saveWorkspace(ctx, tx, w); err != nil {
-			return err
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		if w != nil {
+			if err := saveWorkspace(ctx, tx, w); err != nil {
+				return err
+			}
 		}
-	}
-	for key, value := range settings {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, string(value)); err != nil {
-			return err
+		for key, value := range settings {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, string(value)); err != nil {
+				return err
+			}
 		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }

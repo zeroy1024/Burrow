@@ -297,11 +297,11 @@ func (a *app) cycleTab(direction int) {
 
 func (a *app) installAppMenu() func() {
 	settings := &mygo.MenuItem{
-		Label: locales.MessageSettings(),
+		Label: locales.T("messageSettings"),
 		Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettingsFromMenu() },
 	}
 	checkUpdates := &mygo.MenuItem{
-		Label: locales.UpdateCheckMenu(),
+		Label: locales.T("updateCheckMenu"),
 		Click: func(*mygo.MenuItem, *mygo.Window) { updater.CheckForUpdates() },
 	}
 	cycle := func(direction int) func(*mygo.MenuItem, *mygo.Window) {
@@ -319,16 +319,16 @@ func (a *app) installAppMenu() func() {
 		}
 	}
 	previous := &mygo.MenuItem{
-		Label: locales.MessagePreviousTab(), Accelerator: "Ctrl+Shift+Tab", Click: cycle(-1),
+		Label: locales.T("messagePreviousTab"), Accelerator: "Ctrl+Shift+Tab", Click: cycle(-1),
 	}
 	next := &mygo.MenuItem{
-		Label: locales.MessageNextTab(), Accelerator: "Ctrl+Tab", Click: cycle(1),
+		Label: locales.T("messageNextTab"), Accelerator: "Ctrl+Tab", Click: cycle(1),
 	}
 	tabs := &mygo.MenuItem{
-		Label: locales.MessageTabs(), Submenu: []*mygo.MenuItem{previous, next},
+		Label: locales.T("messageTabs"), Submenu: []*mygo.MenuItem{previous, next},
 	}
 	a.backgroundMenu = &mygo.MenuItem{
-		Label: locales.MessageRunInBackground(), Hidden: true,
+		Label: locales.T("messageRunInBackground"), Hidden: true,
 		Click: func(*mygo.MenuItem, *mygo.Window) { a.hideMainWindow() },
 	}
 	a.quitMenu = &mygo.MenuItem{Role: mygo.RoleQuit}
@@ -344,12 +344,12 @@ func (a *app) installAppMenu() func() {
 	mygo.App.SetMenu(menu)
 	a.syncQuitShortcut()
 	return mygo.App.OnLocaleChanged(func(string) {
-		settings.SetLabel(locales.MessageSettings())
-		checkUpdates.SetLabel(locales.UpdateCheckMenu())
-		tabs.SetLabel(locales.MessageTabs())
-		previous.SetLabel(locales.MessagePreviousTab())
-		next.SetLabel(locales.MessageNextTab())
-		a.backgroundMenu.SetLabel(locales.MessageRunInBackground())
+		settings.SetLabel(locales.T("messageSettings"))
+		checkUpdates.SetLabel(locales.T("updateCheckMenu"))
+		tabs.SetLabel(locales.T("messageTabs"))
+		previous.SetLabel(locales.T("messagePreviousTab"))
+		next.SetLabel(locales.T("messageNextTab"))
+		a.backgroundMenu.SetLabel(locales.T("messageRunInBackground"))
 		a.refreshLocalizedViews()
 		a.refreshTray()
 	})
@@ -441,21 +441,21 @@ func (a *app) closeTabDialog(c *ui.Context) {
 	fileRequest := a.closeFileRequest
 	paneRequest := a.closePaneRequest
 	var key any = a.closeRequest
-	detail := locales.MessageClosingThisTabWillEndItsSessions()
-	button := locales.MessageCloseTab()
+	detail := locales.T("messageClosingThisTabWillEndItsSessions")
+	button := locales.T("messageCloseTab")
 	if fileRequest != nil {
-		key, detail = fileRequest, locales.MessageClosingThisTabWillEndTheFileSession()
+		key, detail = fileRequest, locales.T("messageClosingThisTabWillEndTheFileSession")
 	} else if paneRequest != nil {
-		key, detail, button = paneRequest.session, locales.MessageClosingThisPaneWillEndItsSession(), locales.MessageClosePane()
+		key, detail, button = paneRequest.session, locales.T("messageClosingThisPaneWillEndItsSession"), locales.T("messageClosePane")
 	}
 	closeRequested := false
 	result := uikit.Modal(c.Key(key), &open, uikit.ModalProps{
-		Title: locales.MessageCloseActiveConnection(), Compact: true, Width: t.C.Dialog.GroupWidth,
-		Motion: uikit.MotionOverride(a.reduceMotion(c)),
+		Title: locales.T("messageCloseActiveConnection"), Compact: true, Width: t.Size.GroupDialogWidth,
+		Motion: a.motion(c),
 	}, func(parts uikit.ModalParts) {
 		uikit.Text(c, detail, uikit.TextProps{})
-		ui.Row(c).Justify(ui.End).Gap(t.Space.N8).Children(func() {
-			uikit.Button(c, locales.CommonCancel(), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
+		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
+			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
 			closeRequested = uikit.Button(c, button, uikit.ButtonProps{Variant: uikit.ButtonDanger}).Clicked()
 		})
 	})

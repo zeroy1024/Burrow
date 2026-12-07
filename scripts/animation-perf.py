@@ -51,11 +51,11 @@ def add_animation_overlays(native, sdk, overlay_dir, mapping):
         ),
         desktop / "status.go": (
             ('"github.com/egoist/mygo/ui"', '"github.com/egoist/mygo"\n\t"github.com/egoist/mygo/ui"'),
-            ("progress := uikit.Easing(s.BeatEasing)",
-             'recordAnimationWindow("monitor-pulse", elapsed, live.beat, s.BeatDuration)\n'
-             "\t\t\t\t\tprogress := uikit.Easing(s.BeatEasing)"),
-            ("/ float32(s.ShimmerPeriod)\n",
-             '/ float32(s.ShimmerPeriod)\n\tmygo.MarkAnimationPerfActivity("monitor-skeleton", phase < .5)\n'),
+            ("progress := uikit.Easing(t.Motion.Easing.Out)(float32(max(elapsed, 0)) / float32(t.Motion.Duration.LiveBeat))",
+             'recordAnimationWindow("monitor-pulse", elapsed, live.beat, t.Motion.Duration.LiveBeat)\n'
+             "\t\t\t\t\tprogress := uikit.Easing(t.Motion.Easing.Out)(float32(max(elapsed, 0)) / float32(t.Motion.Duration.LiveBeat))"),
+            ("/ float32(t.Motion.Duration.Shimmer)\n",
+             '/ float32(t.Motion.Duration.Shimmer)\n\tmygo.MarkAnimationPerfActivity("monitor-skeleton", phase < .5)\n'),
         ),
         REPO / "internal/terminalpane/view.go": (
             ('"github.com/egoist/mygo/ui"', '"github.com/egoist/mygo"\n\t"github.com/egoist/mygo/ui"'),
@@ -68,9 +68,9 @@ def add_animation_overlays(native, sdk, overlay_dir, mapping):
         ),
         REPO / "internal/uikit/progress.go": (
             ('"github.com/egoist/mygo/ui"', '"github.com/egoist/mygo"\n\t"github.com/egoist/mygo/ui"'),
-            ('shown = bar.AnimateTo("progress", props.Value, props.Animation)\n\t}',
-             'shown = bar.AnimateTo("progress", props.Value, props.Animation)\n\t}\n'
-             '\tmygo.MarkAnimationPerfActivity("transfer-progress", props.Tone == ProgressRunning && !bar.Settled("progress"))'),
+            ('shown, moving := motion.Sample(painter.Now())',
+             'shown, moving := motion.Sample(painter.Now())\n'
+             '\t\tmygo.MarkAnimationPerfActivity("transfer-progress", props.Tone == ProgressRunning && moving)'),
         ),
         REPO / "internal/uikit/transfer.go": (
             ("row := result.Root",

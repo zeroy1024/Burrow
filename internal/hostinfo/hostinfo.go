@@ -39,11 +39,11 @@ func (p Platform) DisplayName() string {
 	case Windows:
 		return "Windows"
 	}
-	return locales.MessageOtherSystem()
+	return locales.T("messageOtherSystem")
 }
 
 // ErrUnsupported reports a platform without monitoring support.
-var ErrUnsupported = locales.NewError(locales.MessageMonitoringIsNotSupportedOnThisSystemYet)
+var ErrUnsupported = locales.Err("messageMonitoringIsNotSupportedOnThisSystemYet")
 
 // Runner is the access a collector needs to one remote host.
 type Runner interface {
@@ -158,11 +158,11 @@ func Detect(ctx context.Context, r Runner, banner string) (Detection, error) {
 	}
 	output, err := r.Exec(ctx, "uname -snr")
 	if err != nil {
-		return Detection{}, locales.Errorf(locales.MessageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettings, err)
+		return Detection{}, locales.Errf("messageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettings", err)
 	}
 	fields := strings.Fields(string(output))
 	if len(fields) == 0 {
-		return Detection{}, locales.NewError(locales.MessageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettingsUname)
+		return Detection{}, locales.Err("messageUnableToDetectTheRemoteSystemSetItManuallyInSessionSettingsUname")
 	}
 	d := Detection{System: fields[0], Platform: Other}
 	if len(fields) > 1 {

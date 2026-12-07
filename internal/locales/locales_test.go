@@ -130,3 +130,22 @@ func TestErrorfMultipleWraps(t *testing.T) {
 		t.Fatalf("err.Error() = %q", got)
 	}
 }
+
+func TestCatalogLookupHelpers(t *testing.T) {
+	if got := T("forwardTitle"); got == "" || got == "forwardTitle" {
+		t.Fatalf("T(forwardTitle) = %q", got)
+	}
+	if got := Key("forwardTitle").String(); got != T("forwardTitle") {
+		t.Fatalf("Key(forwardTitle) = %q, want %q", got, T("forwardTitle"))
+	}
+	if got := Named("agentSessionsSummary", "sessions", 2, "ops", 5); got == "" || got == "agentSessionsSummary" {
+		t.Fatalf("Named(agentSessionsSummary) = %q", got)
+	}
+	cause := errors.New("boom")
+	if err := Errf("migrationTransferHistoryInvalid", cause); !errors.Is(err, cause) {
+		t.Fatalf("Errf did not wrap cause: %v", err)
+	}
+	if err := Err("forwardTitle"); err.Error() != T("forwardTitle") {
+		t.Fatalf("Err(forwardTitle) = %q, want %q", err.Error(), T("forwardTitle"))
+	}
+}

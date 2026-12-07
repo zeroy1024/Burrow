@@ -184,17 +184,17 @@ func (a *app) updateMonitorDisk(lifetime context.Context, m *monitorState, key s
 // unsupported platforms show in the panel header instead.
 func monitorNotice(m *monitorState) string {
 	if !m.errorText.Empty() {
-		return locales.MessageMonitoringCollectionFailed() + m.errorText.String()
+		return locales.T("messageMonitoringCollectionFailed") + m.errorText.String()
 	}
 	if m.metrics == nil {
 		return ""
 	}
 	unavailable := append([]string(nil), m.metrics.Unavailable...)
 	if m.diskError != "" {
-		unavailable = append(unavailable, locales.MessageDiskCapacity())
+		unavailable = append(unavailable, locales.T("messageDiskCapacity"))
 	}
 	if len(unavailable) > 0 {
-		return locales.MessageUnavailable() + strings.Join(unavailable, locales.CommonListSeparator())
+		return locales.T("messageUnavailable") + strings.Join(unavailable, locales.T("commonListSeparator"))
 	}
 	return ""
 }
@@ -228,10 +228,10 @@ func monitorUptime(value *float64, brief bool) string {
 	minutes := int64(*value) / 60
 	days, hours := minutes/1440, minutes/60%24
 	if brief && days > 0 {
-		return fmt.Sprintf(locales.MessageDH(), days, hours)
+		return fmt.Sprintf(locales.T("messageDH"), days, hours)
 	}
 	if brief {
-		return fmt.Sprintf(locales.MessageHMin(), hours, minutes%60)
+		return fmt.Sprintf(locales.T("messageHMin"), hours, minutes%60)
 	}
-	return fmt.Sprintf(locales.MessageDHMin(), days, hours, minutes%60)
+	return fmt.Sprintf(locales.T("messageDHMin"), days, hours, minutes%60)
 }

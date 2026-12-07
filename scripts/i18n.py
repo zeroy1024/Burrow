@@ -12,23 +12,41 @@ GO_FUNCTION = re.compile(r"^func\s+(?:\([^\n]*?\)\s+)?(\w+)\s*\(", re.MULTILINE)
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 CJK_PUNCT = re.compile(r"[，。；：！？、“”‘’（）【】]")
 PRINTF = re.compile(r"%(?:\[\d+\])?[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:\[\d+\])?[a-zA-Z%]")
-CATALOG_METHOD = re.compile(
-    r'func \(msgs Messages\) (\w+)\([^)]*\) string \{\s*return Catalog\.Format\(msgs\.locale, "([^"]+)"'
-)
+LOCALE_CALL = re.compile(r'\blocales\.(T|Fn|Key|Err|Errf|Named)\(\s*"([^"]+)"')
+STRING_LIT = re.compile(r'"((?:\\.|[^"\\])*)"')
 
-# Pre-existing catalog keys retained for compatibility; new keys must be referenced in Go code.
-LEGACY_UNUSED_KEYS = {
-    "agentSessionLabel",
-    "agentSessionsAllActivityDetail",
-    "gatewaysCount",
-    "hostsCount",
-    "messageBlock2",
-    "messageHosts2",
-    "messageIsNotSupported",
-    "messageTheTemporaryFilenameIsAlreadyInUse",
-    "messageTheTemporaryFilenameIsTheSameAsTheDestination",
-    "sitesCount",
-}
+
+def extract_balanced_call(text, start):
+    """Given index right after '(', return slice inside matching ')'."""
+    depth = 1
+    i = start
+    while i < len(text) and depth > 0:
+        ch = text[i]
+        if ch in ('"', "'", "`"):
+            i += 1
+            if ch == "`":
+                end = text.find("`", i)
+                i = len(text) if end == -1 else end + 1
+            else:
+                while i < len(text):
+                    if text[i] == "\\":
+                        i += 2
+                    elif text[i] == ch:
+                        i += 1
+                        break
+                    else:
+                        i += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i]
+        i += 1
+    return text[start:]
+
+LEGACY_UNUSED_KEYS = set()
 
 # These literals are bilingual search terms or existing user-editable sample
 # catalog data. They are never translated at a general text-rendering boundary.
@@ -74,15 +92,38 @@ def main():
         if actual != expected:
             errors.append(f"en.json: printf arguments differ in {key}: {expected} != {actual}")
 
-    go_sources = []
+    used_keys = set()
+    placeholders = {
+        key[1:]: set(meta.get("placeholders", {}).keys())
+        for key, meta in source.items()
+        if key.startswith("@") and key != "@@locale" and isinstance(meta, dict) and meta.get("placeholders")
+    }
     for path in sorted((ROOT / "internal").rglob("*.go")):
         if path.parent == CATALOGS:
             continue
         text = path.read_text(encoding="utf-8")
-        go_sources.append(text)
+        relative = path.relative_to(ROOT).as_posix()
+        for match in LOCALE_CALL.finditer(text):
+            fn, key = match.group(1), match.group(2)
+            line = text.count("\n", 0, match.start()) + 1
+            if key not in keys:
+                errors.append(f"{relative}:{line}: unknown locale key {key!r}")
+                continue
+            used_keys.add(key)
+            expected_ph = placeholders.get(key, set())
+            if fn == "Named":
+                if not expected_ph:
+                    errors.append(f"{relative}:{line}: locales.Named used for key without placeholders {key!r}")
+                else:
+                    body = extract_balanced_call(text, match.end())
+                    lits = set(STRING_LIT.findall(body))
+                    missing = expected_ph - lits
+                    if missing:
+                        errors.append(f"{relative}:{line}: locales.Named({key!r}) missing placeholder(s) {sorted(missing)}")
+            elif expected_ph:
+                errors.append(f"{relative}:{line}: locales.{fn} used for parameterized key {key!r}; use locales.Named")
         if path.name.endswith("_test.go"):
             continue
-        relative = path.relative_to(ROOT).as_posix()
         functions = list(GO_FUNCTION.finditer(text))
         for token in GO_TOKENS.finditer(text):
             literal = token.group()
@@ -98,14 +139,9 @@ def main():
             line = text.count("\n", 0, token.start()) + 1
             errors.append(f"{relative}:{line}: untranslated source literal")
 
-    catalog_go = CATALOGS / "catalog_gen.go"
-    if catalog_go.is_file():
-        all_go = "\n".join(go_sources)
-        key_to_fn = {key: fn for fn, key in CATALOG_METHOD.findall(catalog_go.read_text(encoding="utf-8"))}
-        for key in sorted(keys):
-            fn = key_to_fn.get(key)
-            if fn and key not in LEGACY_UNUSED_KEYS and fn not in all_go:
-                errors.append(f"zh-Hans.json: unused locale key {key} ({fn})")
+    for key in sorted(keys):
+        if key not in LEGACY_UNUSED_KEYS and key not in used_keys:
+            errors.append(f"zh-Hans.json: unused locale key {key}")
 
     if errors:
         raise SystemExit("\n".join(errors))

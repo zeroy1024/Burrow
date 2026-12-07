@@ -52,7 +52,7 @@ func TestSplitPaneKeepsOutputAndStatusReadableWhenUnfocused(t *testing.T) {
 				tab.Focused = right
 				test.Frame()
 				surface := theme.Current()
-				test.Advance(surface.C.PaneFocus.Transition / 2)
+				test.Advance(surface.Motion.Duration.Focus / 2)
 				midway := assertPaneBackgroundMatchesBars(t, "during focus fade", test.Image())
 				test.Advance(time.Second)
 				unfocused := test.Image()
@@ -64,7 +64,7 @@ func TestSplitPaneKeepsOutputAndStatusReadableWhenUnfocused(t *testing.T) {
 					t.Fatalf("focus fade skipped the intermediate background: %v -> %v -> %v", activeBody, midway, passiveBody)
 				}
 
-				bodyStart := int(surface.C.Pane.HeaderHeight)
+				bodyStart := int(surface.Size.PaneHeader)
 				ink := color.RGBA(palette.Color(4))
 				ansiUnchanged := false
 				for y := bodyStart + 4; y < bodyStart+22; y++ {
@@ -78,7 +78,7 @@ func TestSplitPaneKeepsOutputAndStatusReadableWhenUnfocused(t *testing.T) {
 					theme.Contrast(palette.Foreground, passiveBody) < 4.5 {
 					t.Fatalf("focus loss changed readable terminal colors: ANSI=%v, background=%v", ansiUnchanged, passiveBody)
 				}
-				footerStart := height - int(surface.C.PaneFooter.Height)
+				footerStart := height - int(surface.Size.PaneStatusBar)
 				// The pane dimensions at the trailing end are plain text on the pane background.
 				footer := image.Rect(width/2-76, footerStart+4, width/2-12, height-4)
 				var footerContrast float64
@@ -157,7 +157,7 @@ func TestTerminalPaneRelayoutAnimatesSurvivor(t *testing.T) {
 	if tab.Root.Count() != 2 || shown != full {
 		t.Fatalf("split started at %v with %d panes, want the visible geometry %v", shown, tab.Root.Count(), full)
 	}
-	half := (workspace.Y - theme.Current().C.Pane.Gap) / 2
+	half := (workspace.Y - 8) / 2
 	tt.Advance(80 * time.Millisecond)
 	if shown.Y != full.Y || shown.H <= half || shown.H >= full.H {
 		t.Fatalf("existing pane did not retract through an intermediate frame: %v", shown)
@@ -248,7 +248,7 @@ func TestTerminalPaneDropKeepsTargetFarEdgeAnchored(t *testing.T) {
 		t.Fatalf("target did not retract in place with focus: %v", targetBounds)
 	}
 	tt.Advance(650 * time.Millisecond)
-	if gap := targetBounds.X - (movedBounds.X + movedBounds.W); gap != theme.Current().C.Pane.Gap || tab.Focused != middle {
+	if gap := targetBounds.X - (movedBounds.X + movedBounds.W); gap != 8 || tab.Focused != middle {
 		t.Fatalf("drop did not settle in the left slot: target=%v moved=%v", targetBounds, movedBounds)
 	}
 }

@@ -49,7 +49,7 @@ func TestProgressStatesContrastWithRenderedTrack(t *testing.T) {
 				t.Run(state.name, func(t *testing.T) {
 					pixels := ui.Render(func(c *ui.Context) {
 						Install(c)
-						c.Root().Background(Color(surface.C.Card.Bg))
+						c.Root().Background(Color(surface.Color.Surface.Card))
 						Progress(c, ProgressProps{
 							Value: .6, Height: 8, Tone: state.tone, Motion: MotionReduce,
 						}).Width(100)
@@ -72,7 +72,7 @@ func TestOrangeDataFillStaysColorfulAgainstTheTrack(t *testing.T) {
 	theme.Set(surface)
 	pixels := ui.Render(func(c *ui.Context) {
 		Install(c)
-		c.Root().Background(Color(surface.C.Card.Bg))
+		c.Root().Background(Color(surface.Color.Surface.Card))
 		ui.Column(c).Gap(4).Children(func() {
 			Meter(c, .6, 0, 1, MeterProps{Motion: MotionReduce}).Width(100)
 			Progress(c, ProgressProps{Value: .6, Motion: MotionReduce}).Width(100)
@@ -95,7 +95,7 @@ func TestOrangeDataFillStaysColorfulAgainstTheTrack(t *testing.T) {
 
 func TestProgressPaintPreservesFillAndRoundedClip(t *testing.T) {
 	const width, height = 80, 14
-	style := theme.Current().C.Progress
+	style := theme.Current()
 	track := color.NRGBA{R: 40, G: 50, B: 60, A: 255}
 	fill := color.NRGBA{R: 230, G: 150, B: 50, A: 255}
 	for _, direction := range []ui.Direction{ui.LeftToRight, ui.RightToLeft} {
@@ -106,8 +106,8 @@ func TestProgressPaintPreservesFillAndRoundedClip(t *testing.T) {
 				}, width+8, height+8, 2)
 			}
 			want := render(func(c *ui.Context) {
-				ui.Box(c).Height(height).Radius(style.Radius).Background(Color(track)).Clip().FillWidth().Children(func() {
-					ui.Box(c).Height(height).WidthPercent(value * 100).Radius(style.Radius).Background(Color(fill))
+				ui.Box(c).Height(height).Radius(style.Radius.Bar).Background(Color(track)).Clip().FillWidth().Children(func() {
+					ui.Box(c).Height(height).WidthPercent(value * 100).Radius(style.Radius.Bar).Background(Color(fill))
 				})
 			})
 			got := render(func(c *ui.Context) {

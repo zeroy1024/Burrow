@@ -208,40 +208,40 @@ func (a *app) applyUpdatePreferences() {
 
 func (a *app) updateSettings(c *ui.Context) {
 	t := theme.Current()
-	a.settingsGroup(c, "UpdateTitle", locales.UpdateTitle(), "", []settingField{
-		{"UpdateCheck", locales.UpdateCheck(), fmt.Sprintf(locales.UpdateCurrentVersion(), appVersion()), "", func() {
-			uikit.Button(c, locales.UpdateCheck(), uikit.ButtonProps{}).OnClick(updater.CheckForUpdates)
+	a.settingsGroup(c, "UpdateTitle", locales.T("updateTitle"), "", []settingField{
+		{"UpdateCheck", locales.T("updateCheck"), fmt.Sprintf(locales.T("updateCurrentVersion"), appVersion()), "", func() {
+			uikit.Button(c, locales.T("updateCheck"), uikit.ButtonProps{}).OnClick(updater.CheckForUpdates)
 		}},
-		{"UpdateAutomatic", locales.UpdateAutomatic(), locales.UpdateAutomaticDetail(), "", func() {
-			p := t.C.Switch
+		{"UpdateAutomatic", locales.T("updateAutomatic"), locales.T("updateAutomaticDetail"), "", func() {
+
 			automatic := updater.AutomaticChecks()
 			if uikit.Switch(c, &automatic, uikit.ToggleProps{
-				Label: locales.UpdateAutomatic(), Motion: uikit.MotionOverride(a.reduceMotion(c)),
-			}).Size(p.W, p.H).Label(locales.UpdateAutomatic()).Changed() {
+				Label: locales.T("updateAutomatic"), Motion: a.motion(c),
+			}).Size(t.Size.SwitchWidth, t.Size.SwitchHeight).Label(locales.T("updateAutomatic")).Changed() {
 				updater.SetAutomaticChecks(automatic)
 			}
 		}},
-		{"UpdateChannel", locales.UpdateChannel(), locales.UpdateChannelDetail(), "", func() {
+		{"UpdateChannel", locales.T("updateChannel"), locales.T("updateChannelDetail"), "", func() {
 			values := []string{"stable", "preview"}
-			a.settingsSegment(c, "update-channel", locales.UpdateChannel(),
-				[]string{locales.UpdateChannelStable(), locales.UpdateChannelPreview()},
+			a.settingsSegment(c, "update-channel", locales.T("updateChannel"),
+				[]string{locales.T("updateChannelStable"), locales.T("updateChannelPreview")},
 				slices.Index(values, a.prefs.UpdateChannel), func(index int) {
 					a.prefs.UpdateChannel = values[index]
 					a.updatePreferencesChanged()
 				})
 		}},
-		{"UpdateSystemProxy", locales.UpdateSystemProxy(), locales.UpdateSystemProxyDetail(), "", func() {
-			p := t.C.Switch
+		{"UpdateSystemProxy", locales.T("updateSystemProxy"), locales.T("updateSystemProxyDetail"), "", func() {
+
 			if uikit.Switch(c, &a.prefs.UpdateSystemProxy, uikit.ToggleProps{
-				Label: locales.UpdateSystemProxy(), Motion: uikit.MotionOverride(a.reduceMotion(c)),
-			}).Size(p.W, p.H).Label(locales.UpdateSystemProxy()).Changed() {
+				Label: locales.T("updateSystemProxy"), Motion: a.motion(c),
+			}).Size(t.Size.SwitchWidth, t.Size.SwitchHeight).Label(locales.T("updateSystemProxy")).Changed() {
 				a.updatePreferencesChanged()
 			}
 		}},
-		{"UpdateMirror", locales.UpdateMirror(), locales.UpdateMirrorDetail(), "", func() {
+		{"UpdateMirror", locales.T("updateMirror"), locales.T("updateMirrorDetail"), "", func() {
 			if uikit.Input(c, &a.prefs.UpdateMirror, uikit.InputProps{
-				Mono: true, Label: locales.UpdateMirror(), Placeholder: "https://",
-			}).Width(t.C.Settings.SelectWidth).Changed() {
+				Mono: true, Label: locales.T("updateMirror"), Placeholder: "https://",
+			}).Width(t.Size.SettingsSelect).Changed() {
 				a.updatePreferencesChanged()
 			}
 		}},

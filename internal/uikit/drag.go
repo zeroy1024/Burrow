@@ -69,7 +69,7 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 		*seeded = true
 		mix = ghost.Jump(dragMorphShape, target)
 	} else {
-		mix = ghost.AnimateTo(dragMorphShape, target, Anim(c, t.C.DragLift.LiftDuration, props.Motion))
+		mix = ghost.AnimateTo(dragMorphShape, target, Anim(c, t.Motion.Duration.Lift, props.Motion))
 	}
 	lerp := func(from, to float32) float32 { return from + (to-from)*mix }
 	rect := ui.Rect{
@@ -78,10 +78,12 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 		W: lerp(props.PaneRect.W, props.TabRect.W),
 		H: lerp(props.PaneRect.H, props.TabRect.H),
 	}
-	animation := ui.Animation{Spring: Spring(t.C.ReorderMotion.Cancel)}
+	spring := Spring(t.Motion.Spring.Smooth)
 	if props.Drop || props.Tab {
-		animation = ui.Animation{Spring: Spring(t.C.ReorderMotion.PaneDrop)}
+		spring = Spring(t.Motion.Spring.Drop)
 	}
+	spring.Precision = 0.25
+	animation := ui.Animation{Spring: spring}
 	geometry := func(key string, value float32) float32 {
 		if !props.Settling || reduced {
 			return ghost.Jump(key, value)
@@ -90,7 +92,7 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 	}
 	ghost.Left(geometry(dragMorphX, rect.X)).Top(geometry(dragMorphY, rect.Y)).
 		Size(geometry(dragMorphW, rect.W), geometry(dragMorphH, rect.H)).
-		Radius(lerp(t.C.DragGhost.Radius, t.C.Tab.Radius))
+		Radius(lerp(t.Radius.DropZone, t.Radius.Control))
 	if !reduced {
 		liftTarget := float32(1)
 		if props.Settling {
@@ -101,19 +103,28 @@ func DragMorphGhost(c *ui.Context, props DragMorphGhostProps, pane func(), tab f
 			*lifted = true
 			ghost.Jump(dragMorphLift, 0)
 		}
-		lift := ghost.AnimateTo(dragMorphLift, liftTarget, Anim(c, t.C.DragLift.LiftDuration, props.Motion))
-		scale := 1 + (t.C.DragLift.StandardScale-1)*lift
-		ghost.Scale(scale, scale)
+		lift := ghost.AnimateTo(dragMorphLift, liftTarget, Anim(c, t.Motion.Duration.Lift, props.Motion))
+		if scale := 1 + (t.Motion.Drag.StandardScale-1)*lift; scale != 1 {
+			ghost.Scale(scale, scale)
+		}
 	}
 	visible := target
 	if !snap {
-		visible = Visual(ghost, dragMorphAlpha, target, t.C.DragLift.LiftDuration)
+		visible = Visual(ghost, dragMorphAlpha, target, t.Motion.Duration.Lift)
 	}
 	return ghost.Children(func() {
-		ui.Box(c).Key("pane").Absolute().Left(0).Top(0).Size(props.PaneRect.W, props.PaneRect.H).
-			Opacity(1 - visible).Clip().PassThrough().Children(pane)
-		ui.Box(c).Key("tab").Absolute().Left(0).Top(0).Right(0).Height(t.C.Tab.Height).
-			Opacity(visible).Clip().PassThrough().Children(tab)
+		paneBox := ui.Box(c).Key("pane").Absolute().Left(0).Top(0).Size(props.PaneRect.W, props.PaneRect.H).
+			Opacity(1 - visible).Clip().PassThrough()
+		if !c.Instant() && 1-visible > 0 {
+			paneBox.Cache()
+		}
+		paneBox.Children(pane)
+		tabBox := ui.Box(c).Key("tab").Absolute().Left(0).Top(0).Right(0).Height(t.Size.Control).
+			Opacity(visible).Clip().PassThrough()
+		if !c.Instant() && visible > 0 && ghost.Settled(dragMorphShape) && ghost.Settled(dragMorphW) {
+			tabBox.Cache()
+		}
+		tabBox.Children(tab)
 	})
 }
 
@@ -128,48 +139,37 @@ func DragMorphSettled(ghost ui.Element) bool {
 
 func StyleDragGhost(ghost ui.Element, visible float32, duration time.Duration) {
 	ghost.Opacity(Visual(ghost, dragMorphVisible, visible, duration))
-	Shadow(ghost, theme.Current().C.DragGhost.Shadow)
-}
-
-func DragTabGhost(c *ui.Context, radius float32) ui.Element {
-	t := theme.Current()
-	return ui.Row(c).Fill().Padding(0, t.C.Tab.PaddingLeft).Gap(t.C.Tab.Gap).
-		Radius(radius).Background(Color(t.C.DragGhost.Bg)).PassThrough()
-}
-
-func DragTabTitle(c *ui.Context, title string) ui.Element {
-	p := theme.Current().C.Tab
-	return ui.Text(c, title).FontSize(p.FontSize).FontWeight(p.WeightSelected).TextColor(Color(p.TextSelected)).SingleLine().PassThrough()
+	Shadow(ghost, theme.Current().Shadow.Ghost)
 }
 
 func DragPaneGhost(c *ui.Context, background color.NRGBA, surface *theme.Theme) ui.Element {
-	p := surface.C.DragGhost
-	return ui.Column(c).Fill().Radius(p.Radius).Background(Color(background)).Clip().PassThrough().
-		Padding(p.PaddingY, p.PaddingRight, p.PaddingY, p.PaddingLeft).Gap(theme.Current().Space.N8)
+
+	return ui.Column(c).Fill().Radius(surface.Radius.DropZone).Background(Color(background)).Clip().PassThrough().
+		Padding(7, 12, 7, 10).Gap(8)
 }
 
 func DragPaneHeader(c *ui.Context, surface *theme.Theme) ui.Element {
-	return ui.Row(c).Height(surface.C.DragGhost.HeaderHeight).Shrink(0).Gap(theme.Current().Space.N8).PassThrough()
+	return ui.Row(c).Height(surface.Size.Control).Shrink(0).Gap(8).PassThrough()
 }
 
 func DragPaneTitle(c *ui.Context, title string, surface *theme.Theme) ui.Element {
-	return ui.Text(c, title).FontSize(surface.C.DragGhost.FontSize).FontWeight(theme.Current().Font.Weight.Medium).
-		TextColor(Color(surface.C.Pane.Name)).SingleLine().Ellipsis("…").MinWidth(0).PassThrough()
+	return ui.Text(c, title).FontSize(surface.Font.Size.Body).FontWeight(theme.Current().Font.Weight.Medium).
+		TextColor(Color(surface.Color.Text.Primary)).SingleLine().Ellipsis("…").MinWidth(0).PassThrough()
 }
 
 func DragSkeleton(c *ui.Context, surface *theme.Theme) ui.Element {
-	p := surface.C.DragGhost
-	return ui.Column(c).FillWidth().Grow(1).Justify(ui.Center).Gap(theme.Current().Space.N8).PassThrough().Children(func() {
-		for _, width := range []float32{p.LineLong, p.LineMedium, p.LineLong, p.LineShort} {
-			ui.Box(c).WidthPercent(width * 100).Height(p.LineHeight).Shrink(0).Radius(p.LineRadius).Background(Color(p.LineColor)).PassThrough()
+
+	return ui.Column(c).FillWidth().Grow(1).Justify(ui.Center).Gap(8).PassThrough().Children(func() {
+		for _, width := range []float32{surface.Size.PreviewLineLong, surface.Size.PreviewLineMedium, surface.Size.PreviewLineLong, surface.Size.PreviewLineShort} {
+			ui.Box(c).WidthPercent(width * 100).Height(surface.Size.PreviewLineHeight).Shrink(0).Radius(surface.Radius.Bar).Background(Color(surface.Color.Fill.Skeleton)).PassThrough()
 		}
 	})
 }
 
 func DragLift(c *ui.Context, key any, size ui.Point) ui.Element {
 	t := theme.Current()
-	return ui.Box(c).Key(key).Absolute().Radius(t.C.DragLift.Radius).
-		Height(size.Y).Width(size.X).TextColor(Color(t.C.SiderItem.NameColor)).PassThrough()
+	return ui.Box(c).Key(key).Absolute().Radius(t.Radius.Lift).
+		Height(size.Y).Width(size.X).TextColor(Color(t.Color.Text.Primary)).PassThrough()
 }
 
 type DragLiftProps struct {
@@ -179,28 +179,28 @@ type DragLiftProps struct {
 }
 
 func StyleDragLift(c *ui.Context, ghost ui.Element, props DragLiftProps) {
-	p := theme.Current().C.DragLift
+	p := theme.Current()
 	pose := ui.Pose{Scale: props.Scale, Rotate: props.Rotation}
 	if MotionReduced(c, props.Motion) {
 		pose.Scale, pose.Rotate = 1, 0
 	}
 	ghost.AnimatePose(pose, props.Animation)
-	alpha := Visual(ghost, "shadow", props.Shadow, p.LiftDuration)
-	ShadowOpacity(ghost, p.Shadow, alpha)
+	alpha := Visual(ghost, "shadow", props.Shadow, p.Motion.Duration.Lift)
+	ShadowOpacity(ghost, p.Shadow.Lift, alpha)
 }
 
 func DragLiftSheet(c *ui.Context, offset, height float32) ui.Element {
-	p := theme.Current().C.DragLift
+	p := theme.Current()
 	sheet := ui.Box(c).Absolute().Top(offset).Left(offset).Right(offset).Height(height).
-		Radius(p.Radius).Background(Color(p.StackBg)).Opacity(p.StackBackOpacity).PassThrough()
-	return Shadow(sheet, p.StackShadow)
+		Radius(p.Radius.Lift).Background(Color(p.Color.Surface.LiftStack)).Opacity(p.Opacity.LiftStackBack).PassThrough()
+	return Shadow(sheet, p.Shadow.LiftStack)
 }
 
 func DragLiftCard(c *ui.Context) ui.Element {
 	t := theme.Current()
 	return ui.Row(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).
-		Padding(0, t.C.SiderItem.PaddingRight, 0, t.C.SiderItem.PaddingLeft).Gap(t.C.SiderItem.Gap).
-		Radius(t.C.DragLift.Radius).Background(Color(t.C.DragLift.Bg)).PassThrough()
+		Padding(0, 6, 0, 8).Gap(9).
+		Radius(t.Radius.Lift).Background(Color(t.Color.Surface.Raised)).PassThrough()
 }
 
 type DragGroupLabelProps struct {
@@ -209,10 +209,10 @@ type DragGroupLabelProps struct {
 
 func DragGroupLabel(c *ui.Context, title string, count int, chevron *ui.SVG, props DragGroupLabelProps) {
 	t := theme.Current()
-	p := t.C.GroupHeader
-	ink, weight := Color(p.Text), p.Weight
+
+	ink, weight := Color(t.Color.Text.Secondary), t.Font.Weight.Medium
 	if props.Dragging {
-		ink, weight = Color(t.C.SiderItem.NameColor), t.Font.Weight.Semibold
+		ink, weight = Color(t.Color.Text.Primary), t.Font.Weight.Semibold
 	}
 	rotation := float32(-90)
 	if !props.Dragging && props.Expanded {
@@ -221,17 +221,17 @@ func DragGroupLabel(c *ui.Context, title string, count int, chevron *ui.SVG, pro
 	// The return preview uses the live header's expansion and count instead
 	// of keeping a collapsed stack until its position animation ends.
 	ui.Icon(c, chevron).Size(t.Font.Size.Caption, t.Font.Size.Caption).TextColor(ink).Rotate(rotation).PassThrough()
-	ui.Text(c, title).FontSize(p.FontSize).FontWeight(weight).TextColor(ink).PassThrough()
+	ui.Text(c, title).FontSize(t.Font.Size.Footnote).FontWeight(weight).TextColor(ink).PassThrough()
 	ui.Spacer(c).PassThrough()
 	if props.Dragging {
-		ui.Text(c, locales.DragGroupHostCount(count)).FontSize(p.CountSize).TextColor(Color(p.Count)).PassThrough()
+		ui.Text(c, locales.Named("dragGroupHostCount", "count", count)).FontSize(t.Font.Size.Caption).TextColor(Color(t.Color.Text.Quaternary)).PassThrough()
 	} else {
 		Count(c, count, CountProps{Style: CountQuiet})
 	}
 }
 
 func CatalogPlaceholder(c *ui.Context, key any, height float32, transition ui.ElementTransition) ui.Element {
-	return ui.Box(c).Key(key).FillWidth().Height(height).Shrink(0).Radius(theme.Current().C.DropIndicator.ZoneRadius).Transition(transition)
+	return ui.Box(c).Key(key).FillWidth().Height(height).Shrink(0).Radius(theme.Current().Radius.DropZone).Transition(transition)
 }
 
 func StyleCatalogPlaceholder(row ui.Element, background ui.Color, shadow theme.Shadow, animation ui.Animation) {
@@ -242,9 +242,9 @@ func StyleCatalogPlaceholder(row ui.Element, background ui.Color, shadow theme.S
 func StylePanePlaceholder(pane ui.Element) {
 	pane.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := theme.Current()
-		p.Fill(r, Color(t.C.DropIndicator.PlaceholderBg), t.C.Pane.Radius)
-		layer := t.C.DropIndicator.PlaceholderShadow[0]
-		p.StrokeDashed(r, Color(layer.Color), t.C.Pane.Radius, layer.Spread)
+		p.Fill(r, Color(t.Color.Fill.Placeholder), t.Radius.Pane)
+		layer := t.Shadow.Placeholder[0]
+		p.StrokeDashed(r, Color(layer.Color), t.Radius.Pane, layer.Spread)
 	})
 }
 
@@ -283,7 +283,9 @@ func DockPreview(c *ui.Context, props DockPreviewProps) ui.Element {
 		state.rect = *props.Target
 	}
 	reduced := MotionReduced(c, props.Motion)
-	anim := ui.Animation{Spring: Spring(t.C.ReorderMotion.PaneDisplace)}
+	spring := Spring(t.Motion.Spring.Displace)
+	spring.Precision = 0.25
+	anim := ui.Animation{Spring: spring}
 	move := func(key string, value float32) float32 {
 		if fresh || reduced {
 			return box.Jump(key, value)
@@ -294,7 +296,7 @@ func DockPreview(c *ui.Context, props DockPreviewProps) ui.Element {
 	if active {
 		targetAlpha = 1
 	}
-	alpha := Visual(box, "dock-preview-alpha", targetAlpha, t.C.PaneFocus.Transition)
+	alpha := Visual(box, "dock-preview-alpha", targetAlpha, t.Motion.Duration.Focus)
 	if alpha <= 0 {
 		state.shown = false
 		return box.Hidden(true)
@@ -304,24 +306,24 @@ func DockPreview(c *ui.Context, props DockPreviewProps) ui.Element {
 	y := move("dock-y", state.rect.Y)
 	w := move("dock-w", state.rect.W)
 	h := move("dock-h", state.rect.H)
-	bg := Color(t.C.DropIndicator.ZoneBg)
-	border := Color(t.C.DropIndicator.ZoneBorder)
+	bg := Color(t.Color.Accent.Tint035)
+	border := Color(t.Color.Accent.Indicator)
 	bg.A = uint8(float32(bg.A) * alpha)
 	border.A = uint8(float32(border.A) * alpha)
 	return box.Left(x).Top(y).Size(max(1, w), max(1, h)).Draw(func(p *ui.Painter, r ui.Rect) {
 		DrawDropIndicator(p, r, DropIndicatorProps{
 			Background:  bg,
 			Border:      border,
-			Radius:      t.C.DropIndicator.ZoneRadius,
-			BorderWidth: t.C.DropIndicator.ZoneBorderWidth,
+			Radius:      t.Radius.DropZone,
+			BorderWidth: t.Size.FocusRing,
 		})
 	})
 }
 
 func DropHint(c *ui.Context, label string, bottom float32) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).Absolute().Bottom(bottom).Left(t.Space.N12).Right(t.Space.N12).Center().PassThrough().Children(func() {
-		ui.Text(c, label).Padding(t.Space.N6, t.Space.N12).Radius(t.Radius.Pill).Background(Color(t.C.DropIndicator.HintBg)).
-			TextColor(Color(t.C.DropIndicator.HintText)).FontSize(t.Font.Size.Footnote).PassThrough()
+	return ui.Row(c).Absolute().Bottom(bottom).Left(12).Right(12).Center().PassThrough().Children(func() {
+		ui.Text(c, label).Padding(6, 12).Radius(t.Radius.Pill).Background(Color(t.Color.Accent.Subtle)).
+			TextColor(Color(t.Color.Text.AccentStrong)).FontSize(t.Font.Size.Footnote).PassThrough()
 	})
 }

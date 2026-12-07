@@ -17,35 +17,35 @@ import (
 
 func (a *app) keySettings(c *ui.Context) {
 	t := theme.Current()
-	p := t.C.Settings
+
 	a.applicationSecuritySettings(c)
-	a.credentialGroup(c, locales.MessagePrivateKeys(), func() {
-		uikit.Button(c, locales.MessageImport2(), uikit.ButtonProps{Disabled: a.credentials.busy}).OnClick(a.choosePrivateKey)
+	a.credentialGroup(c, locales.T("messagePrivateKeys"), func() {
+		uikit.Button(c, locales.T("messageImport2"), uikit.ButtonProps{Disabled: a.credentials.busy}).OnClick(a.choosePrivateKey)
 		uikit.Button(
 			c,
-			locales.MessageGenerate2(),
+			locales.T("messageGenerate2"),
 			uikit.ButtonProps{Disabled: a.credentials.busy},
 		).OnClick(a.beginKeyGeneration)
 	}, func() {
 		if len(a.keys) == 0 {
 			uikit.Text(
 				c,
-				locales.MessageNoPrivateKeysYetImportAKeyToUseItWithSshOr(),
+				locales.T("messageNoPrivateKeysYetImportAKeyToUseItWithSshOr"),
 				uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary},
-			).Padding(p.RowPaddingY, p.RowPaddingX)
+			).Padding(9, 14)
 		}
 		for _, key := range a.keys {
 			key := key
 			query := strings.ToLower(strings.TrimSpace(a.settingsUI.query))
 			if query != "" && !strings.Contains(
 				strings.ToLower(
-					locales.MessagePrivateKeys()+" "+locales.MessageKeysCredentials()+" "+key.Name+" "+key.Type+" "+key.Fingerprint+" ",
+					locales.T("messagePrivateKeys")+" "+locales.T("messageKeysCredentials")+" "+key.Name+" "+key.Type+" "+key.Fingerprint+" ",
 				),
 				query,
 			) {
 				continue
 			}
-			row := uikit.SettingsRow(c, uikit.SettingsRowProps{Key: key.ID, Gap: t.Space.N12})
+			row := uikit.SettingsRow(c, uikit.SettingsRowProps{Key: key.ID, Gap: 12})
 			if a.credentials.flashID == key.ID {
 				if a.credentials.flashAt.IsZero() {
 					a.credentials.flashAt = c.Now()
@@ -59,35 +59,35 @@ func (a *app) keySettings(c *ui.Context) {
 					alpha := 1 - float32(elapsed)/float32(t.Motion.Duration.Flash)
 					ink := theme.WithAlpha(t.Color.Accent.Default, float64(alpha)*float64(t.Color.Accent.Tint10.A)/255)
 					p.Fill(rect, uikit.Color(ink), 0)
-					p.AnimationFrame()
+					p.AnimationFrameRate(60)
 				})
 			}
 			row.Children(func() {
 				uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeLg}, func() {
 					uikit.Icon(c, uikit.IconKey, uikit.IconProps{Tone: uikit.ToneMuted})
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N3).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					uikit.Text(c, key.Name, uikit.TextProps{Style: uikit.TextBodyStrong})
-					ui.Row(c).Gap(t.Space.N8).Children(func() {
+					ui.Row(c).Gap(8).Children(func() {
 						uikit.Text(
 							c,
-							fmt.Sprintf(locales.MessageBits(), key.Type, key.Bits),
+							fmt.Sprintf(locales.T("messageBits"), key.Type, key.Bits),
 							uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary},
 						)
 						fingerprint := uikit.Button(c, key.Fingerprint, uikit.ButtonProps{Variant: uikit.ButtonPlain, Size: uikit.SizeXs}).
-							Label(locales.MessageCopyPrivateKeyFingerprint()).Padding(0).Height(t.Font.LineHeight.Sub).
-							Font(strings.Join(t.C.Input.MonoFont, ", ")).FontSize(p.RowDescSize).TextColor(uikit.Color(p.RowDesc)).
+							Label(locales.T("messageCopyPrivateKeyFingerprint")).Padding(0).Height(t.Font.LineHeight.Sub).
+							Font(t.Font.Family.Mono).FontSize(t.Font.Size.Footnote).TextColor(uikit.Color(t.Color.Text.Secondary)).
 							OnClick(func() { mygo.Clipboard.WriteText(key.Fingerprint) })
-						uikit.Tip(c, fingerprint, locales.MessageCopyFingerprint())
+						uikit.Tip(c, fingerprint, locales.T("messageCopyFingerprint"))
 					})
 					uikit.Text(
 						c,
-						locales.MessageEncryptedInBurrow(),
+						locales.T("messageEncryptedInBurrow"),
 						uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary},
 					)
 					uikit.Text(
 						c,
-						locales.KeysUsageCount(a.keyUseCount(key.ID)),
+						locales.Named("keysUsageCount", "count", a.keyUseCount(key.ID)),
 						uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary},
 					)
 				})
@@ -96,32 +96,32 @@ func (a *app) keySettings(c *ui.Context) {
 					uikit.IconButton(
 						c,
 						moreIcon,
-						uikit.IconButtonProps{Label: locales.MessageKeyActions(), Disabled: a.credentials.busy},
+						uikit.IconButtonProps{Label: locales.T("messageKeyActions"), Disabled: a.credentials.busy},
 					),
 					a.managedKeyMenu(c, key),
-					uikit.MotionOverride(a.reduceMotion(c)),
+					a.motion(c),
 				)
 			})
 		}
 	})
 	a.credentialGroup(c, "ssh-agent", nil, func() {
-		uikit.SettingsRow(c, uikit.SettingsRowProps{Gap: t.Space.N12}).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N4).Children(func() {
-				label, tone := locales.MessageSshAgentNotChecked(), uikit.ToneSecondary
+		uikit.SettingsRow(c, uikit.SettingsRowProps{Gap: 12}).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				label, tone := locales.T("messageSshAgentNotChecked"), uikit.ToneSecondary
 				if a.credentials.agentLoading {
-					label = locales.MessageCheckingSshAgent()
+					label = locales.T("messageCheckingSshAgent")
 				} else if a.credentials.agentChecked {
 					if a.credentials.agentError != nil {
-						label = locales.MessageSshAgentNotDetected()
+						label = locales.T("messageSshAgentNotDetected")
 					} else {
-						label = locales.KeysAgentConnectedCount(a.credentials.agentCount)
+						label = locales.Named("keysAgentConnectedCount", "count", a.credentials.agentCount)
 						tone = uikit.ToneSuccess
 					}
 				}
 				uikit.Text(c, label, uikit.TextProps{Style: uikit.TextBody, Tone: tone})
 				if socket := os.Getenv("SSH_AUTH_SOCK"); socket != "" {
 					uikit.MiddleLabel(c, socket, uikit.MiddleLabelProps{
-						Font:  ui.Font{Family: strings.Join(t.Font.Family.Mono, ", "), Size: t.Font.Size.Footnote, Weight: t.Font.Weight.Regular},
+						Font:  ui.Font{Family: t.Font.Family.Mono, Size: t.Font.Size.Footnote, Weight: t.Font.Weight.Regular},
 						Color: uikit.Color(t.Color.Text.Secondary), Path: true, Prefix: "SSH_AUTH_SOCK=",
 					}).FillWidth()
 				}
@@ -131,11 +131,11 @@ func (a *app) keySettings(c *ui.Context) {
 			})
 			uikit.Button(
 				c,
-				locales.MessageRefresh(),
+				locales.T("messageRefresh"),
 				uikit.ButtonProps{Disabled: a.credentials.agentLoading},
 			).OnClick(a.refreshCredentialAgent)
 		})
-		uikit.Button(c, locales.MessageAboutSshAgent(), uikit.ButtonProps{}).OnClick(func() {
+		uikit.Button(c, locales.T("messageAboutSshAgent"), uikit.ButtonProps{}).OnClick(func() {
 			go func() {
 				err := mygo.Shell.OpenExternal("https://www.openssh.com/manual.html")
 				if err != nil {
@@ -155,19 +155,17 @@ func (a *app) keySettings(c *ui.Context) {
 			count++
 		}
 	}
-	a.credentialGroup(c, locales.MessageSavedPasswords(), nil, func() {
-		a.credentialRow(c, locales.KeysSavedPasswordCount(
-			count,
-		), locales.MessagePasswordsAndKeyPassphrasesAreEncryptedOnThisDevice(), func() {
+	a.credentialGroup(c, locales.T("messageSavedPasswords"), nil, func() {
+		a.credentialRow(c, locales.Named("keysSavedPasswordCount", "count", count), locales.T("messagePasswordsAndKeyPassphrasesAreEncryptedOnThisDevice"), func() {
 			uikit.Button(
 				c,
-				locales.MessageClearAll2(),
+				locales.T("messageClearAll2"),
 				uikit.ButtonProps{Variant: uikit.ButtonDangerPlain, Disabled: count == 0 || a.credentials.busy},
 			).OnClick(func() { a.credentials.draft = &credentialDraft{kind: "clear-passwords"} })
 		})
 	})
 	if a.credentials.busy {
-		uikit.Text(c, locales.MessageProcessingKey(), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
+		uikit.Text(c, locales.T("messageProcessingKey"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 	}
 	if !a.credentials.notice.Empty() {
 		uikit.Text(c, a.credentials.notice.String(), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
@@ -178,14 +176,14 @@ func (a *app) credentialGroup(c *ui.Context, title string, actions, content func
 	if strings.TrimSpace(a.settingsUI.query) != "" {
 		description := ""
 		switch title {
-		case locales.MessagePrivateKeys():
+		case locales.T("messagePrivateKeys"):
 			description = "private keys import generate 导入 生成"
 			for _, key := range a.keys {
 				description += key.Name + key.Type + key.Fingerprint
 			}
 		case "ssh-agent":
 			description = "ssh-agent add refresh 添加到 agent 使用私钥连接成功后添加到 ssh-agent 已连接 刷新"
-		case locales.MessageSavedPasswords():
+		case locales.T("messageSavedPasswords"):
 			description = "saved passwords clear all 系统钥匙串 保存的密码 全部清除"
 		}
 		if !a.settingMatches(title, description) {
@@ -200,22 +198,22 @@ func (a *app) credentialRow(c *ui.Context, label, help string, control func()) {
 		return
 	}
 	uikit.SettingsRow(c, uikit.SettingsRowProps{
-		Gap: theme.Current().Space.N12, Title: label, Help: help, Control: control,
+		Gap: 12, Title: label, Help: help, Control: control,
 	})
 }
 
 func (a *app) managedKeyMenu(c *ui.Context, key managedKey) []uikit.MenuEntry {
 	used := a.keyUseCount(key.ID)
-	label := locales.MessageDelete()
+	label := locales.T("messageDelete")
 	if used > 0 {
-		label = locales.KeysDeleteUsedCount(used)
+		label = locales.Named("keysDeleteUsedCount", "count", used)
 	}
 	return []uikit.MenuEntry{
-		{ID: "rename", Label: locales.MessageRename2(), Icon: uikit.IconEdit, OnChoose: func() {
+		{ID: "rename", Label: locales.T("messageRename2"), Icon: uikit.IconEdit, OnChoose: func() {
 			a.credentials.draft = &credentialDraft{kind: "rename", keyID: key.ID, name: key.Name}
 		}},
-		{ID: "copy-public", Label: locales.MessageCopyPublicKey(), Icon: uikit.IconCopy, OnChoose: func() { a.copyManagedPublicKey(key) }},
-		{ID: "export", Label: locales.MessageExportPrivateKey2(), Icon: uikit.IconFolder, OnChoose: func() { a.exportManagedKey(key) }},
+		{ID: "copy-public", Label: locales.T("messageCopyPublicKey"), Icon: uikit.IconCopy, OnChoose: func() { a.copyManagedPublicKey(key) }},
+		{ID: "export", Label: locales.T("messageExportPrivateKey2"), Icon: uikit.IconFolder, OnChoose: func() { a.exportManagedKey(key) }},
 		{ID: "before-delete", Separator: true},
 		{ID: "delete", Label: label, Icon: uikit.IconTrash, Disabled: used > 0, Danger: true, OnChoose: func() {
 			a.credentials.draft = &credentialDraft{kind: "delete", keyID: key.ID, name: key.Name}
@@ -234,24 +232,24 @@ func (a *app) credentialDialogs(c *ui.Context) {
 		return
 	}
 	t := theme.Current()
-	p := t.C.Modal
-	title, action := locales.MessageImportPrivateKey(), locales.MessageImport()
+
+	title, action := locales.T("messageImportPrivateKey"), locales.T("messageImport")
 	switch d.kind {
 	case "generate":
-		title, action = locales.MessageGenerateSshKey(), locales.MessageGenerate()
+		title, action = locales.T("messageGenerateSshKey"), locales.T("messageGenerate")
 	case "rename":
-		title, action = locales.MessageRenameKey(), locales.CommonSave()
+		title, action = locales.T("messageRenameKey"), locales.T("commonSave")
 	case "delete":
-		title, action = locales.MessageDeleteKey(), locales.CommonDelete()
+		title, action = locales.T("messageDeleteKey"), locales.T("commonDelete")
 	case "clear-passwords":
-		title, action = locales.MessageClearSavedPasswords(), locales.MessageClearAll()
+		title, action = locales.T("messageClearSavedPasswords"), locales.T("messageClearAll")
 	}
 	open := true
-	props := uikit.ModalProps{Width: p.GenerateWidth, Title: title, Disabled: a.credentials.busy,
+	props := uikit.ModalProps{Width: t.Size.CredentialModal, Title: title, Disabled: a.credentials.busy,
 		Controller: &d.modal,
-		CloseLabel: locales.MessageCloseKeyWindow(), Motion: uikit.MotionOverride(a.reduceMotion(c))}
+		CloseLabel: locales.T("messageCloseKeyWindow"), Motion: a.motion(c)}
 	props.Header = func(parts uikit.ModalParts) {
-		parts.Panel.Padding(p.HeaderPaddingTop, p.BodyPaddingX, p.FooterPaddingBottom).Gap(t.Space.N14)
+		parts.Panel.Padding(18, 24, 16).Gap(14)
 		uikit.ModalHeader(c, props)
 	}
 	submit := func() {
@@ -271,39 +269,39 @@ func (a *app) credentialDialogs(c *ui.Context) {
 		initial := ui.Local(parts.Panel, "uikit.credentials.initial", func() credentialFormValues { return current })
 		parts.SetDirty(current != *initial || d.passphrase != "")
 		if d.kind == "delete" {
-			uikit.Text(c, fmt.Sprintf(locales.MessageDeleteTheManagedPrivateKeyThisCannotBeUndone(), d.name), uikit.TextProps{})
+			uikit.Text(c, fmt.Sprintf(locales.T("messageDeleteTheManagedPrivateKeyThisCannotBeUndone"), d.name), uikit.TextProps{})
 		} else if d.kind == "clear-passwords" {
-			uikit.Text(c, locales.MessageClearAllSavedSessionPasswordsYouWillNeedToEnterThemAgainWhen(), uikit.TextProps{})
+			uikit.Text(c, locales.T("messageClearAllSavedSessionPasswordsYouWillNeedToEnterThemAgainWhen"), uikit.TextProps{})
 		} else {
-			credentialField(c, locales.CommonName(), func() ui.Element {
-				return uikit.Input(c, &d.name, uikit.InputProps{}).Label(locales.MessageKeyName()).AutoFocus().FillWidth()
+			credentialField(c, locales.T("commonName"), func() ui.Element {
+				return uikit.Input(c, &d.name, uikit.InputProps{}).Label(locales.T("messageKeyName")).AutoFocus().FillWidth()
 			})
 			if d.kind == "generate" {
-				credentialField(c, locales.MessageType(), func() ui.Element {
+				credentialField(c, locales.T("messageType"), func() ui.Element {
 					// Its popup lives outside the disabled panel; reset that transient
 					// state when work starts so an already open menu cannot keep editing.
 					return uikit.Select(
 						c.Key(a.credentials.busy),
 						&d.keyType,
 						uikit.StringOptions([]string{"Ed25519", "RSA 4096"}),
-						uikit.SelectProps{Motion: uikit.MotionOverride(a.reduceMotion(c)), Label: locales.MessageKeyType(), Disabled: a.credentials.busy},
-					).Label(locales.MessageKeyType())
+						uikit.SelectProps{Motion: a.motion(c), Label: locales.T("messageKeyType"), Disabled: a.credentials.busy},
+					).Label(locales.T("messageKeyType"))
 				})
-				credentialField(c, locales.MessageComment(), func() ui.Element {
-					return uikit.Input(c, &d.comment, uikit.InputProps{}).Label(locales.MessageKeyComment()).FillWidth()
+				credentialField(c, locales.T("messageComment"), func() ui.Element {
+					return uikit.Input(c, &d.comment, uikit.InputProps{}).Label(locales.T("messageKeyComment")).FillWidth()
 				})
 			}
 			if d.kind == "generate" || d.kind == "import" {
-				credentialField(c, locales.MessagePassphrase(), func() ui.Element {
+				credentialField(c, locales.T("messagePassphrase"), func() ui.Element {
 					return uikit.PasswordInput(
 						c,
 						&d.passphrase,
-						uikit.InputProps{Label: locales.MessagePrivateKeyPassphrase(), Mono: true},
+						uikit.InputProps{Label: locales.T("messagePrivateKeyPassphrase"), Mono: true},
 					).Input.FillWidth()
 				})
 				uikit.Checkbox(
-					c, &d.remember, locales.MessageSaveTheKeyPassphraseWithEncryption(),
-					uikit.CheckProps{Motion: uikit.MotionOverride(a.reduceMotion(c))},
+					c, &d.remember, locales.T("messageSaveTheKeyPassphraseWithEncryption"),
+					uikit.CheckProps{Motion: a.motion(c)},
 				)
 			}
 		}
@@ -311,12 +309,12 @@ func (a *app) credentialDialogs(c *ui.Context) {
 			uikit.Banner(c, d.errorText.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
 		}
 		if a.credentials.busy {
-			uikit.Text(c, locales.MessageProcessing(), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
+			uikit.Text(c, locales.T("messageProcessing"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		}
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(p.FooterGap).Children(func() {
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 			uikit.Button(
 				c,
-				locales.CommonCancel(),
+				locales.T("commonCancel"),
 				uikit.ButtonProps{Disabled: a.credentials.busy},
 			).OnClick(parts.RequestDismiss)
 			variant := uikit.ButtonPrimary
@@ -344,12 +342,12 @@ func credentialField(c *ui.Context, label string, control func() ui.Element) {
 func (a *app) renameManagedKey(d *credentialDraft) {
 	name := strings.TrimSpace(d.name)
 	if name == "" {
-		d.errorText = locales.Deferred(locales.MessageEnterAKeyName)
+		d.errorText = locales.Key("messageEnterAKeyName")
 		return
 	}
 	index := slices.IndexFunc(a.keys, func(key managedKey) bool { return key.ID == d.keyID })
 	if index < 0 {
-		d.errorText = locales.Deferred(locales.MessageTheKeyNoLongerExists)
+		d.errorText = locales.Key("messageTheKeyNoLongerExists")
 		return
 	}
 	old := a.keys[index].Name
@@ -366,7 +364,7 @@ func (a *app) renameManagedKey(d *credentialDraft) {
 
 func (a *app) deleteManagedKey(d *credentialDraft) {
 	if a.keyUseCount(d.keyID) > 0 {
-		d.errorText = locales.Deferred(locales.MessageThisKeyIsUsedByASessionAndCannotBeDeleted)
+		d.errorText = locales.Key("messageThisKeyIsUsedByASessionAndCannotBeDeleted")
 		return
 	}
 	key, err := a.keyByID(d.keyID)
@@ -379,9 +377,7 @@ func (a *app) deleteManagedKey(d *credentialDraft) {
 			return credentialResult{err: err}
 		}
 		changes, err := a.vault.Prepare(nil, []string{key.SecretID, "key/" + key.ID + "/passphrase"})
-		return credentialResult{deletedID: key.ID, changes: changes, notice: locales.Deferred(
-			locales.MessageManagedPrivateKeyDeleted,
-		), err: err}
+		return credentialResult{deletedID: key.ID, changes: changes, notice: locales.Key("messageManagedPrivateKeyDeleted"), err: err}
 	})
 }
 

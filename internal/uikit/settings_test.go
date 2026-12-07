@@ -15,7 +15,7 @@ func TestSchemeCardPalettePreservesStripeGeometry(t *testing.T) {
 		{G: 230, B: 40, A: 255}, {R: 210, A: 255}, {B: 230, A: 255},
 		{R: 40, B: 40, A: 255}, {R: 220, G: 220, A: 255}, {G: 220, B: 220, A: 255},
 	}
-	p := theme.Current().C.SchemeCard
+	p := theme.Current()
 	for _, width := range []int{13, 31, 146, 175} {
 		for _, scale := range []float32{1, 1.25, 2} {
 			for _, direction := range []ui.Direction{ui.LeftToRight, ui.RightToLeft} {
@@ -26,9 +26,9 @@ func TestSchemeCardPalettePreservesStripeGeometry(t *testing.T) {
 					}, width+8, 22, scale).Pix
 				}
 				want := render(func(c *ui.Context) {
-					ui.Row(c).FillWidth().Gap(p.StripeGap).Children(func() {
+					ui.Row(c).FillWidth().Gap(2).Children(func() {
 						for _, ink := range colors {
-							ui.Box(c).Grow(1).Height(p.StripeHeight).Radius(p.StripeRadius).Background(Color(ink)).PassThrough()
+							ui.Box(c).Grow(1).Height(p.Size.Progress).Radius(p.Radius.Hair).Background(Color(ink)).PassThrough()
 						}
 					})
 				})

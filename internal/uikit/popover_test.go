@@ -27,14 +27,14 @@ func TestPopupGlassBlursAndTintsBackdrop(t *testing.T) {
 			}
 			glassPx := render(true)
 			opaquePx := render(false)
-			if opaquePx != th.C.Menu.Bg {
-				t.Errorf("opaque popup fill = %v, want %v", opaquePx, th.C.Menu.Bg)
+			if opaquePx != th.Color.Surface.Raised {
+				t.Errorf("opaque popup fill = %v, want %v", opaquePx, th.Color.Surface.Raised)
 			}
 			// Backdrop saturation boost keeps a vivid accent close to composite while remaining fully opaque over content.
 			if glassPx.A != 0xff {
 				t.Errorf("frosted popup alpha over content = %d, want 255 (no sharp bleed)", glassPx.A)
 			}
-			if glassPx == th.C.Menu.Bg {
+			if glassPx == th.Color.Surface.Raised {
 				t.Errorf("frosted popup pixel = %v, expected backdrop tint to show through", glassPx)
 			}
 		})

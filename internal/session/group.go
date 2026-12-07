@@ -1,12 +1,14 @@
-// Package session coordinates Burrow's running SSH connections and channels.
 package session
 
 import (
 	"context"
 	"errors"
 	"iter"
+	"net/netip"
 	"slices"
+	"time"
 
+	"github.com/zeroy1024/Burrow/internal/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/sshclient"
 )
 
@@ -224,4 +226,219 @@ func (d *Dial) publish(conn *sshclient.Connection, err error) {
 		}
 	}
 	g.next()
+}
+
+const (
+	sampleInterval = 2 * time.Second
+	sampleTimeout  = 5 * time.Second
+	MonitorGap     = sampleInterval + sampleTimeout
+)
+
+// Monitor samples on a worker until the last shell or transport closes.
+// publish receives the wall-clock sample time, including gaps across sleep.
+func (s *ShellServices) Monitor(sampler hostinfo.Sampler, publish func(time.Time, hostinfo.Metrics, error)) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	var last time.Time
+	for s.ctx.Err() == nil {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.Connection().Done():
+			return
+		case <-timer.C:
+		}
+		started := time.Now().Round(0)
+		metrics, err := s.sample(sampler)
+		at := time.Now().Round(0)
+		if err == nil {
+			if at.Before(started) || at.Sub(started) > sampleTimeout {
+				sampler.Reset()
+				timer.Reset(0)
+				continue
+			}
+			if !last.IsZero() && (at.Before(last) || at.Sub(last) > MonitorGap) {
+				metrics.CPU, metrics.Down, metrics.Up, metrics.Top = nil, nil, nil, nil
+			}
+			last = at
+		}
+		publish(at, metrics, err)
+		if errors.Is(err, hostinfo.ErrUnsupported) {
+			return
+		}
+		timer.Reset(sampleInterval)
+	}
+}
+
+func (s *ShellServices) sample(sampler hostinfo.Sampler) (hostinfo.Metrics, error) {
+	release, err := s.Connection().Retain()
+	if err != nil {
+		return hostinfo.Metrics{}, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(s.ctx, sampleTimeout)
+	defer cancel()
+	return sampler.Sample(ctx)
+}
+
+// ShellServices is shared by live shells on one authenticated transport.
+// The final shell closes its listeners even if SFTP still holds the transport.
+type ShellServices struct {
+	transport *transport
+	ctx       context.Context
+	cancel    context.CancelFunc
+	users     int
+	forwards  map[*Forward]struct{}
+}
+
+func (t *transport) holdShell() *ShellServices {
+	if t.services == nil {
+		ctx, cancel := context.WithCancel(t.ctx)
+		t.services = &ShellServices{transport: t, ctx: ctx, cancel: cancel, forwards: make(map[*Forward]struct{})}
+	}
+	t.services.users++
+	return t.services
+}
+
+func (s *ShellServices) Context() context.Context          { return s.ctx }
+func (s *ShellServices) Connection() *sshclient.Connection { return s.transport.conn }
+
+func (s *ShellServices) release() {
+	s.users--
+	if s.users == 0 {
+		s.cancel()
+		for forward := range s.forwards {
+			forward.Close()
+		}
+		s.transport.services = nil
+	}
+}
+
+type Forward struct {
+	owner    *ShellServices
+	listener *sshclient.ForwardListener
+	ctx      context.Context
+	cancel   context.CancelFunc
+}
+
+// Listen starts one TCP forward, or a SOCKS proxy when target is empty.
+// Call Listen and Close on the owner; Wait may block on a worker.
+func (s *ShellServices) Listen(bind netip.AddrPort, target string, onError func(error)) (*Forward, error) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	listener, err := s.Connection().ListenForward(ctx, bind, target, onError)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	f := &Forward{owner: s, listener: listener, ctx: ctx, cancel: cancel}
+	s.forwards[f] = struct{}{}
+	return f, nil
+}
+
+func (f *Forward) Context() context.Context { return f.ctx }
+func (f *Forward) Wait() error              { return f.listener.Wait() }
+func (f *Forward) Close() {
+	delete(f.owner.forwards, f)
+	f.cancel()
+	f.listener.Close()
+}
+
+// Shell owns a single PTY channel, independently of any terminal view.
+// Open runs on a worker; Close and the ready callback run on the group's owner.
+type Shell struct {
+	Request  Request
+	cancel   context.CancelFunc
+	stream   *sshclient.Conn
+	services *ShellServices
+}
+
+func NewShell(parent context.Context) *Shell {
+	ctx, cancel := context.WithCancel(parent)
+	return &Shell{Request: Request{Context: ctx}, cancel: cancel}
+}
+
+func (s *Shell) Context() context.Context { return s.Request.Context }
+func (s *Shell) Stream() *sshclient.Conn  { return s.stream }
+func (s *Shell) Services() *ShellServices { return s.services }
+
+// Close withdraws a pending open or closes only this shell's channel.
+func (s *Shell) Close() {
+	s.EndServices()
+	s.cancel()
+	s.Request.Cancel()
+	if s.stream != nil {
+		s.stream.Close()
+	}
+}
+
+// EndServices drops this shell's interest in monitoring and forwarding.
+func (s *Shell) EndServices() {
+	if s.services != nil {
+		s.services.release()
+		s.services = nil
+	}
+}
+
+func (s *Shell) Open(connection *sshclient.Connection, opts sshclient.ShellOptions,
+	post func(func()), ready func(),
+) {
+	parent := s.Context()
+	ctx, cancel := context.WithCancel(parent)
+	setup, endSetup := context.WithTimeout(ctx, 2*time.Minute)
+	defer endSetup()
+	stop := context.AfterFunc(setup, cancel)
+	defer stop()
+	var channel *sshclient.Conn
+	var err error
+	for {
+		if err = connection.WaitChannelReady(setup); err != nil {
+			break
+		}
+		channel, err = connection.OpenShell(ctx, opts)
+		if !errors.Is(err, sshclient.ErrChannelPending) {
+			break
+		}
+	}
+	if err != nil {
+		if reason := setup.Err(); reason != nil {
+			err = reason
+		}
+		cancel()
+		post(func() {
+			s.Request.Complete()
+			if parent.Err() == nil {
+				s.Request.Failed(err)
+			}
+		})
+		return
+	}
+	// Attach the reader before waiting for a potentially large initial echo.
+	post(func() {
+		s.Request.Complete()
+		if ctx.Err() != nil || parent.Err() != nil {
+			channel.Close()
+			return
+		}
+		s.stream = channel
+		s.services = s.Request.transport.holdShell()
+		ready()
+	})
+	select {
+	case <-channel.InitializationDone():
+	case <-setup.Done():
+	}
+	stop()
+	setupErr := setup.Err()
+	endSetup()
+	if setupErr != nil {
+		cancel()
+		if parent.Err() == nil && opts.OnError != nil {
+			opts.OnError(setupErr)
+		}
+	}
+	channel.Wait()
+	post(func() {
+		cancel()
+		s.EndServices()
+	})
 }

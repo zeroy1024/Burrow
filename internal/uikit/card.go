@@ -28,33 +28,33 @@ type CardProps struct {
 // CardSurfaceBg returns the painted card fill for the current window material,
 // keeping overlays such as scroll fades aligned with frosted cards.
 func CardSurfaceBg(c *ui.Context, t *theme.Theme) ui.Color {
-	bg := Color(t.C.Card.Bg)
+	bg := Color(t.Color.Surface.Card)
 	if BackdropTranslucent(c) {
-		return bg.Alpha(t.C.Card.FrostedOpacity)
+		return bg.Alpha(t.Opacity.CardFrosted)
 	}
 	return bg
 }
 
 func Card(c *ui.Context, options ...CardProps) ui.Element {
 	t := theme.Current()
-	p := t.C.Card
+
 	props := CardProps{Clip: true}
 	if len(options) != 0 {
 		props = options[0]
 	}
-	base := ui.Column(c).Radius(p.Radius).Padding(props.Padding)
+	base := ui.Column(c).Radius(t.Radius.Card).Padding(props.Padding)
 	if props.Translucent && props.Variant != CardSolid {
-		alpha := p.FrostedOpacity
+		alpha := t.Opacity.CardFrosted
 		if props.Variant == CardSidebar {
-			alpha = p.SidebarFrostedOpacity
+			alpha = t.Opacity.SidebarFrosted
 		}
-		card := Shadow(base.Background(Color(p.Bg).Alpha(alpha)), p.TranslucentShadow)
+		card := Shadow(base.Background(Color(t.Color.Surface.Card).Alpha(alpha)), t.Shadow.CardTranslucent)
 		if props.Clip {
 			card.Clip()
 		}
 		return card
 	}
-	card := Shadow(base.Background(Color(p.Bg)), p.Shadow)
+	card := Shadow(base.Background(Color(t.Color.Surface.Card)), t.Shadow.CardInset)
 	if props.Clip {
 		card.Clip()
 	}
@@ -73,44 +73,43 @@ type InsetProps struct {
 // Inset is a bordered panel set into a dialog or card body, such as a rule,
 // a task or a per-file result. Callers add its width and gap.
 func Inset(c *ui.Context, options ...InsetProps) ui.Element {
-	p := theme.Current().C.Inset
+	p := theme.Current()
 	var props InsetProps
 	if len(options) != 0 {
 		props = options[0]
 	}
-	bg, border := p.Bg, p.Border
+	bg, border := p.Color.Surface.Sunken, p.Color.Border.Subtle
 	if props.Raised {
-		bg = p.RaisedBg
+		bg = p.Color.Surface.Card
 	}
 	switch props.Tone {
 	case ToneWarning:
-		bg, border = p.WarningBg, p.WarningBorder
+		bg, border = p.Color.Warning.Subtle, p.Color.Warning.Default
 	case ToneDanger:
-		bg, border = p.DangerBg, p.DangerBorder
+		bg, border = p.Color.Danger.Subtle, p.Color.Danger.Default
 	}
-	inset := ui.Column(c).Padding(p.Padding).Radius(p.Radius)
+	inset := ui.Column(c).Padding(10).Radius(p.Radius.Control)
 	if props.Compact {
-		inset.Padding(p.CompactPaddingY, p.CompactPaddingX).Radius(p.CompactRadius)
+		inset.Padding(6, 8).Radius(p.Radius.ControlSm)
 	}
-	return inset.Background(Color(bg)).Border(p.BorderWidth, Color(border))
+	return inset.Background(Color(bg)).Border(p.Size.Hairline, Color(border))
 }
 
 func Workspace(c *ui.Context, key any) ui.Element {
-	t := theme.Current()
 	return ui.Row(c).Key(key).Fill().MinWidth(0).AlignItems(ui.Stretch).
-		Padding(0, t.C.Window.Gutter, t.C.Window.Gutter, 0)
+		Padding(0, 8, 8, 0)
 }
 
 // SidebarDivider is the resize target in the gutter after a sidebar.
 func SidebarDivider(c *ui.Context, label string, left, shown float32) ui.Element {
 	return gutterDivider(c, "resize-sidebar", label).Left(left).
-		Width(theme.Current().C.Window.Gutter * shown).Hidden(shown != 1)
+		Width(8 * shown).Hidden(shown != 1)
 }
 
 // DrawerDivider is the resize target in the gutter before a drawer whose
 // width is right.
 func DrawerDivider(c *ui.Context, key any, label string, right float32) ui.Element {
-	return gutterDivider(c, key, label).Right(right).Width(theme.Current().C.Window.Gutter)
+	return gutterDivider(c, key, label).Right(right).Width(8)
 }
 
 func gutterDivider(c *ui.Context, key any, label string) ui.Element {
@@ -122,7 +121,7 @@ func gutterDivider(c *ui.Context, key any, label string) ui.Element {
 // within [lo, hi] and draws its handle. A trailing panel, such as a drawer,
 // grows as the divider moves left. It reports whether the width changed.
 func ResizeGutter(c *ui.Context, divider ui.Element, width *float32, lo, hi float32, trailing bool) bool {
-	step := theme.Current().C.Desktop.SiderKeyboardStep
+	step := float32(10)
 	delta, _, dragging := divider.Dragged()
 	if dragging {
 		divider.Focus()
@@ -150,14 +149,14 @@ func ResizeGutter(c *ui.Context, divider ui.Element, width *float32, lo, hi floa
 
 func SplitterHandle(c *ui.Context, owner ui.Element, visible float32, dragging, horizontal bool) ui.Element {
 	t := theme.Current()
-	ink := Color(t.C.Desktop.DividerHandleColor)
+	ink := Color(t.Color.Status.DividerHandle)
 	if dragging {
-		ink = Color(t.C.DropIndicator.LineColor)
+		ink = Color(t.Color.Accent.Indicator)
 	}
-	width, height := t.C.Desktop.DividerHandleWidth, t.C.Desktop.DividerHandleHeight
+	width, height := t.Size.DividerHandleWidth, t.Size.DividerHandleHeight
 	if horizontal {
 		width, height = height, width
 	}
-	return ui.Box(c).Size(width, height).Radius(t.C.Desktop.DividerHandleRadius).Background(ink).PassThrough().
-		Opacity(Visual(owner, "handle", visible, t.C.Desktop.DividerFadeDuration))
+	return ui.Box(c).Size(width, height).Radius(t.Size.FocusRing).Background(ink).PassThrough().
+		Opacity(Visual(owner, "handle", visible, t.Motion.Duration.DividerFade))
 }

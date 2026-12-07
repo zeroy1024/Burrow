@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/xml"
 	"fmt"
+	"image/color"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -12,63 +13,64 @@ import (
 
 type IconName string
 
+// IconName values match their Lucide SVG filenames (except IconMCP which is inline).
 const (
-	IconClose        IconName = "close"
+	IconClose        IconName = "x"
 	IconSearch       IconName = "search"
 	IconEye          IconName = "eye"
 	IconEyeOff       IconName = "eye-off"
 	IconChevronDown  IconName = "chevron-down"
 	IconCheck        IconName = "check"
-	IconCheckCircle  IconName = "check-circle"
-	IconAlertCircle  IconName = "alert-circle"
+	IconCheckCircle  IconName = "circle-check"
+	IconAlertCircle  IconName = "circle-alert"
 	IconPlus         IconName = "plus"
-	IconMore         IconName = "more"
-	IconSidebar      IconName = "sidebar"
-	IconTerminal     IconName = "terminal"
-	IconFiles        IconName = "files"
+	IconMore         IconName = "ellipsis"
+	IconSidebar      IconName = "panel-left"
+	IconTerminal     IconName = "square-terminal"
+	IconFiles        IconName = "folder-sync"
 	IconSettings     IconName = "settings"
 	IconInfo         IconName = "info"
 	IconServer       IconName = "server"
 	IconActivity     IconName = "activity"
-	IconGrid         IconName = "grid"
-	IconExpand       IconName = "expand"
+	IconGrid         IconName = "layout-grid"
+	IconExpand       IconName = "maximize-2"
 	IconBell         IconName = "bell"
 	IconLock         IconName = "lock"
-	IconCode         IconName = "code"
-	IconArrowLeft    IconName = "arrow-left"
-	IconArrowRight   IconName = "arrow-right"
+	IconCode         IconName = "code-xml"
+	IconArrowLeft    IconName = "chevron-left"
+	IconArrowRight   IconName = "chevron-right"
 	IconFolder       IconName = "folder"
 	IconFolderLock   IconName = "folder-lock"
-	IconDocument     IconName = "document"
+	IconDocument     IconName = "file-text"
 	IconUpload       IconName = "upload"
 	IconDownload     IconName = "download"
 	IconTrash        IconName = "trash"
 	IconPause        IconName = "pause"
 	IconPlay         IconName = "play"
-	IconRetry        IconName = "retry"
+	IconRetry        IconName = "rotate-ccw"
 	IconCopy         IconName = "copy"
-	IconEdit         IconName = "edit"
+	IconEdit         IconName = "pencil"
 	IconImage        IconName = "image"
 	IconArchive      IconName = "archive"
-	IconKey          IconName = "key"
+	IconKey          IconName = "key-round"
 	IconMCP          IconName = "mcp"
 	IconShield       IconName = "shield"
 	IconBan          IconName = "ban"
-	IconSplit        IconName = "split"
-	IconRestore      IconName = "restore"
+	IconSplit        IconName = "columns-2"
+	IconRestore      IconName = "minimize-2"
 	IconPalette      IconName = "palette"
 	IconTextCursor   IconName = "text-cursor"
 	IconLaptop       IconName = "laptop"
 	IconFolderPlus   IconName = "folder-plus"
-	IconRefresh      IconName = "refresh"
-	IconSidebarClose IconName = "sidebar-close"
+	IconRefresh      IconName = "refresh-cw"
+	IconSidebarClose IconName = "panel-left-close"
 	IconLink         IconName = "link"
-	IconHelp         IconName = "help"
+	IconHelp         IconName = "circle-question-mark"
 	IconRoute        IconName = "route"
 	IconGlobe        IconName = "globe"
 	IconPower        IconName = "power"
 	IconCPU          IconName = "cpu"
-	IconMemory       IconName = "memory"
+	IconMemory       IconName = "memory-stick"
 	IconArrowDown    IconName = "arrow-down"
 	IconArrowUp      IconName = "arrow-up"
 	IconZap          IconName = "zap"
@@ -81,79 +83,13 @@ const LucideVersion = "1.67.0"
 //go:embed icons/lucide/*.svg
 var lucideIcons embed.FS
 
-// LucideLicense includes the ISC and Feather-derived MIT notices.
-//
 //go:embed icons/lucide/LICENSE
 var LucideLicense string
 
-var iconFiles = map[IconName]string{
-	IconClose:        "x",
-	IconSearch:       "search",
-	IconEye:          "eye",
-	IconEyeOff:       "eye-off",
-	IconChevronDown:  "chevron-down",
-	IconCheck:        "check",
-	IconCheckCircle:  "circle-check",
-	IconAlertCircle:  "circle-alert",
-	IconPlus:         "plus",
-	IconMore:         "ellipsis",
-	IconSidebar:      "panel-left",
-	IconTerminal:     "square-terminal",
-	IconFiles:        "folder-sync",
-	IconSettings:     "settings",
-	IconInfo:         "info",
-	IconServer:       "server",
-	IconActivity:     "activity",
-	IconGrid:         "layout-grid",
-	IconExpand:       "maximize-2",
-	IconBell:         "bell",
-	IconLock:         "lock",
-	IconCode:         "code-xml",
-	IconArrowLeft:    "chevron-left",
-	IconArrowRight:   "chevron-right",
-	IconFolder:       "folder",
-	IconFolderLock:   "folder-lock",
-	IconDocument:     "file-text",
-	IconUpload:       "upload",
-	IconDownload:     "download",
-	IconTrash:        "trash",
-	IconPause:        "pause",
-	IconPlay:         "play",
-	IconRetry:        "rotate-ccw",
-	IconCopy:         "copy",
-	IconEdit:         "pencil",
-	IconImage:        "image",
-	IconArchive:      "archive",
-	IconKey:          "key-round",
-	IconShield:       "shield",
-	IconBan:          "ban",
-	IconSplit:        "columns-2",
-	IconRestore:      "minimize-2",
-	IconPalette:      "palette",
-	IconTextCursor:   "text-cursor",
-	IconLaptop:       "laptop",
-	IconFolderPlus:   "folder-plus",
-	IconRefresh:      "refresh-cw",
-	IconSidebarClose: "panel-left-close",
-	IconLink:         "link",
-	IconHelp:         "circle-question-mark",
-	IconRoute:        "route",
-	IconGlobe:        "globe",
-	IconPower:        "power",
-	IconCPU:          "cpu",
-	IconMemory:       "memory-stick",
-	IconArrowDown:    "arrow-down",
-	IconArrowUp:      "arrow-up",
-	IconZap:          "zap",
-	IconBot:          "bot",
-}
-
-// The cache holds immutable SVG geometry, keyed by the current token stroke.
-// Theme colors remain inherited by the rendered icon on every frame.
 var namedIcons sync.Map
 
 func IconSVG(name IconName) *ui.SVG {
-	stroke := theme.Current().C.IconButton.Stroke
+	stroke := theme.Current().Size.IconStroke
 	key := struct {
 		Name   IconName
 		Stroke float32
@@ -163,33 +99,26 @@ func IconSVG(name IconName) *ui.SVG {
 	}
 	var shapes string
 	if name == IconMCP {
-		// Lucide excludes brand marks; keep the MCP mark separate from UI assets.
 		shapes = `<path d="M7.5 4.5 4.5 7.5a3.5 3.5 0 0 0 5 5l6-6a3.5 3.5 0 0 1 5 5l-3 3"/><path d="m16.5 19.5 3-3a3.5 3.5 0 0 0-5-5l-6 6a3.5 3.5 0 0 1-5-5l3-3"/>`
 	} else {
-		file, ok := iconFiles[name]
-		if !ok {
-			panic(fmt.Sprintf("uikit: unknown icon %q", name))
-		}
-		data, err := lucideIcons.ReadFile("icons/lucide/" + file + ".svg")
+		data, err := lucideIcons.ReadFile("icons/lucide/" + string(name) + ".svg")
 		if err != nil {
 			panic(err)
 		}
-		var document struct {
+		var doc struct {
 			Shapes string `xml:",innerxml"`
 		}
-		if err := xml.Unmarshal(data, &document); err != nil {
+		if err := xml.Unmarshal(data, &doc); err != nil {
 			panic(err)
 		}
-		shapes = document.Shapes
+		shapes = doc.Shapes
 	}
 	icon, _ := namedIcons.LoadOrStore(key, strokedIcon(shapes, stroke))
 	return icon.(*ui.SVG)
 }
 
-// BrandIcon keeps brand geometry independent from the application's UI stroke.
 func BrandIcon(shapes string) *ui.SVG { return strokedIcon(shapes, 1.6) }
 
-// LogoIcon is a filled single-color 24×24 logo path drawn in the text color.
 func LogoIcon(path string) *ui.SVG {
 	return ui.MustParseSVG(fmt.Appendf(nil, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="%s"/></svg>`, path))
 }
@@ -198,4 +127,122 @@ func strokedIcon(shapes string, stroke float32) *ui.SVG {
 	return ui.MustParseSVG(fmt.Appendf(nil, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
 fill="none" stroke="currentColor" stroke-width="%g" stroke-linecap="round" stroke-linejoin="round">%s</svg>`,
 		stroke, shapes))
+}
+
+type IconButtonProps struct {
+	Label, Shortcut string
+	Key             any
+	Size            Size
+	Variant         IconVariant
+	On              *bool
+	IconOn          *ui.SVG
+	Disabled        bool
+	Surface         *theme.Theme
+	IconTransition  *ui.ContentTransition
+}
+
+type IconVariant uint8
+
+const (
+	IconPlain IconVariant = iota
+	IconFilled
+	IconOnWindow
+)
+
+type IconProps struct {
+	Size Size
+	Tone Tone
+}
+
+type IconSource interface{ IconName | *ui.SVG }
+
+func resolveIcon[T IconSource](source T) *ui.SVG {
+	switch icon := any(source).(type) {
+	case IconName:
+		return IconSVG(icon)
+	case *ui.SVG:
+		return icon
+	}
+	panic("uikit: unsupported icon source")
+}
+
+func iconPx(t *theme.Theme, size Size) float32 {
+	switch size {
+	case SizeXs:
+		return t.Size.IconXs
+	case SizeSm:
+		return t.Size.IconSm
+	default:
+		return t.Size.Icon
+	}
+}
+
+func Icon[T IconSource](c *ui.Context, source T, props IconProps) ui.Element {
+	t := theme.Current()
+	size := iconPx(t, props.Size)
+	ink := Color(t.Color.Icon.Default)
+	if props.Tone != ToneNeutral {
+		ink = ToneColor(props.Tone)
+	}
+	return ui.Icon(c, resolveIcon(source)).Size(size, size).TextColor(ink)
+}
+
+func IconButton[T IconSource](c *ui.Context, icon T, props IconButtonProps) ui.Element {
+	t := theme.Current()
+	if props.Surface != nil {
+		t = props.Surface
+	}
+	if props.Key != nil {
+		c = c.Key(props.Key)
+	}
+	var button ui.Element
+	if props.On != nil {
+		button = ui.ToggleBase(c, props.On)
+	} else {
+		button = ui.ButtonBase(c)
+	}
+	button.Label(props.Label).Disabled(props.Disabled)
+	on := props.On != nil && *props.On
+	styleIconButton(c, button, t, props.Variant, on)
+	size, glyph := t.Size.ControlMd, t.Size.Icon
+	switch props.Size {
+	case SizeSm:
+		size, glyph = t.Size.ControlSm, t.Size.IconSm
+	case SizeXs:
+		size, glyph = t.Size.ControlXs, t.Size.IconXs
+	}
+	button.Size(size, size)
+	Tip(c, button, props.Label, props.Shortcut)
+	button.Children(func() {
+		image := resolveIcon(icon)
+		if props.On != nil && *props.On && props.IconOn != nil {
+			image = props.IconOn
+		}
+		imageElement := ui.Icon(c, image).Size(glyph, glyph).PassThrough()
+		if props.IconTransition != nil {
+			imageElement.ContentTransition(*props.IconTransition)
+		}
+	})
+	return StyleDisabled(button, props.Disabled)
+}
+
+type IconTileProps struct {
+	Size       Size
+	Background color.NRGBA
+}
+
+func IconTile(c *ui.Context, props IconTileProps, glyph func()) ui.Element {
+	t := theme.Current()
+	size, radius := t.Size.Control, t.Radius.Control
+	switch props.Size {
+	case SizeXs, SizeSm:
+		size, radius = t.Size.ControlSm, t.Radius.ControlSm
+	case SizeLg:
+		size, radius = t.Size.ModalIconTile, t.Radius.RailButton
+	}
+	bg := t.Color.Surface.Control
+	if props.Background.A != 0 {
+		bg = props.Background
+	}
+	return ui.Box(c).Size(size, size).Shrink(0).Radius(radius).Background(Color(bg)).Center().Children(glyph)
 }

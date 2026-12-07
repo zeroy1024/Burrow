@@ -37,12 +37,31 @@ type Store struct {
 }
 
 type rowScanner interface{ Scan(...any) error }
+type rowQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func (s *Store) tx(ctx context.Context, readOnly bool, fn func(*sql.Tx) error) error {
+	var opts *sql.TxOptions
+	if readOnly {
+		opts = &sql.TxOptions{ReadOnly: true}
+	}
+	tx, err := s.db.BeginTx(ctx, opts)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 // readRows keeps rows already read if a later scan or iteration fails.
 func readRows[T any](
-	ctx context.Context, tx *sql.Tx, values *[]T, query string, scan func(rowScanner) (T, error), args ...any,
+	ctx context.Context, q rowQuerier, values *[]T, query string, scan func(rowScanner) (T, error), args ...any,
 ) error {
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -124,16 +143,18 @@ func OpenPrepared(ctx context.Context, name string, prepare func() error) (*Stor
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&originalApplication); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	if originalVersion >= 1 && originalVersion <= 3 && originalApplication == applicationID {
-		backup := name + ".before-vault-" + time.Now().UTC().Format("20060102T150405.000000000") + ".bak"
-		if err := s.Backup(ctx, backup); err != nil {
-			return nil, errors.Join(fmt.Errorf("backup before vault upgrade: %w", err), db.Close())
-		}
-	}
-	if originalVersion == 4 && originalApplication == applicationID {
-		backup := name + ".before-gateways-" + time.Now().UTC().Format("20060102T150405.000000000") + ".bak"
-		if err := s.Backup(ctx, backup); err != nil {
-			return nil, errors.Join(fmt.Errorf("backup before gateway upgrade: %w", err), db.Close())
+	for _, upgrade := range []struct {
+		ok        bool
+		tag, desc string
+	}{
+		{originalVersion >= 1 && originalVersion <= 3 && originalApplication == applicationID, "before-vault", "vault"},
+		{originalVersion == 4 && originalApplication == applicationID, "before-gateways", "gateway"},
+	} {
+		if upgrade.ok {
+			backup := name + "." + upgrade.tag + "-" + time.Now().UTC().Format("20060102T150405.000000000") + ".bak"
+			if err := s.Backup(ctx, backup); err != nil {
+				return nil, errors.Join(fmt.Errorf("backup before %s upgrade: %w", upgrade.desc, err), db.Close())
+			}
 		}
 	}
 	if err := s.initialize(ctx); err != nil {
@@ -154,76 +175,73 @@ func sqliteURI(name string) string {
 }
 
 func (s *Store) initialize(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var version, application int
-	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if err := tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&application); err != nil {
-		return err
-	}
-	fresh := version == 0 && application == 0
-	if version == 0 && application == 0 {
-		var tables int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").Scan(&tables); err != nil {
+	if err := s.tx(ctx, false, func(tx *sql.Tx) error {
+		var version, application int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		if tables != 0 {
-			return errors.New("database is not an empty Burrow database")
+		if err := tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&application); err != nil {
+			return err
 		}
-		if _, err := tx.ExecContext(ctx, schema); err != nil {
-			return fmt.Errorf("create database schema: %w", err)
-		}
-		version = 1
-	} else if (version < 1 || version > schemaVersion) || application != applicationID {
-		return fmt.Errorf("unsupported Burrow database schema %d (application %x)", version, application)
-	}
-	if version == 1 {
-		if _, err := tx.ExecContext(ctx, mcpSchema); err != nil {
-			return fmt.Errorf("upgrade database schema to version 2: %w", err)
-		}
-		version = 2
-	}
-	if version == 2 {
-		if _, err := tx.ExecContext(ctx, mcpPayloadSchema); err != nil {
-			return fmt.Errorf("upgrade database schema to version 3: %w", err)
-		}
-		version = 3
-	}
-	if version == 3 {
-		if _, err := tx.ExecContext(ctx, vaultSchema); err != nil {
-			return fmt.Errorf("upgrade database schema to version 4: %w", err)
-		}
-		state := "pending_migration"
+		fresh := version == 0 && application == 0
 		if fresh {
-			state = "pending_init"
+			var tables int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").Scan(&tables); err != nil {
+				return err
+			}
+			if tables != 0 {
+				return errors.New("database is not an empty Burrow database")
+			}
+			if _, err := tx.ExecContext(ctx, schema); err != nil {
+				return fmt.Errorf("create database schema: %w", err)
+			}
+			version = 1
+		} else if version < 1 || version > schemaVersion || application != applicationID {
+			return fmt.Errorf("unsupported Burrow database schema %d (application %x)", version, application)
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO vault_meta VALUES(1,?,?)", state, "{}"); err != nil {
-			return err
+		if version == 1 {
+			if _, err := tx.ExecContext(ctx, mcpSchema); err != nil {
+				return fmt.Errorf("upgrade database schema to version 2: %w", err)
+			}
+			version = 2
 		}
-		version = 4
-	}
-	if version == 4 {
-		if err := migrateGateways(ctx, tx); err != nil {
-			return fmt.Errorf("upgrade database schema to version 5: %w", err)
+		if version == 2 {
+			if _, err := tx.ExecContext(ctx, mcpPayloadSchema); err != nil {
+				return fmt.Errorf("upgrade database schema to version 3: %w", err)
+			}
+			version = 3
 		}
-		version = 5
-	}
-	if version == 5 {
-		if _, err := tx.ExecContext(ctx, `CREATE TABLE transfer_checkpoints (
+		if version == 3 {
+			if _, err := tx.ExecContext(ctx, vaultSchema); err != nil {
+				return fmt.Errorf("upgrade database schema to version 4: %w", err)
+			}
+			state := "pending_migration"
+			if fresh {
+				state = "pending_init"
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO vault_meta VALUES(1,?,?)", state, "{}"); err != nil {
+				return err
+			}
+			version = 4
+		}
+		if version == 4 {
+			if err := migrateGateways(ctx, tx); err != nil {
+				return fmt.Errorf("upgrade database schema to version 5: %w", err)
+			}
+			version = 5
+		}
+		if version == 5 {
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE transfer_checkpoints (
  task_id INTEGER NOT NULL REFERENCES transfer_tasks(id) ON DELETE CASCADE,
  source TEXT NOT NULL, value TEXT NOT NULL CHECK(json_valid(value)),
  PRIMARY KEY(task_id, source)
 ) STRICT, WITHOUT ROWID;
  PRAGMA user_version=6;`); err != nil {
-			return fmt.Errorf("upgrade database schema to version 6: %w", err)
+				return fmt.Errorf("upgrade database schema to version 6: %w", err)
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
 	s.transferCheckpoints = true

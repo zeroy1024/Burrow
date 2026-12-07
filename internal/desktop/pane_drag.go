@@ -2,13 +2,15 @@ package desktop
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-
-	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 type paneTransfer struct {
@@ -148,7 +150,7 @@ func (a *app) paneDragHandle(c *ui.Context, source ui.Element, transfer paneTran
 		d.order = slices.Clone(a.tabs.Items)
 		bar := a.tabScroll.Bounds(c)
 		d.grab = ui.Point{X: a.tabPress.X + bar.X - r.X, Y: a.tabPress.Y + bar.Y - r.Y}
-		d.detached = a.pointer.Y > bar.Y+bar.H+t.C.Desktop.TabDetachDistance
+		d.detached = a.pointer.Y > bar.Y+bar.H+t.Size.TabDetachDistance
 		d.tabRect = r
 	}
 	a.drag = d
@@ -188,8 +190,8 @@ func (a *app) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 	}
 	r := parts.Scroller.Bounds()
 	var delta float32
-	zone := t.C.DropIndicator.AutoScrollZone
-	step := t.C.DropIndicator.AutoScrollMax * float32(t.C.Desktop.FrameInterval.Seconds())
+	zone := t.Motion.Drag.AutoScrollZone
+	step := t.Motion.Drag.AutoScrollMax * float32(t.Motion.Duration.FrameInterval.Seconds())
 	if over && a.pointer.X < r.X+zone {
 		depth := min(1, (r.X+zone-a.pointer.X)/zone)
 		delta = -step * depth * depth
@@ -202,21 +204,21 @@ func (a *app) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 		next := min(max(a.tabScroll.X+delta, 0), a.tabScroll.MaxX)
 		if next != a.tabScroll.X {
 			a.tabScroll.X = next
-			c.After(t.C.Desktop.FrameInterval)
+			c.After(t.Motion.Duration.FrameInterval)
 		}
 	}
 	if !source.fromTab {
 		if d == nil || d.phase != dragActive {
 			origin := source.session.frame.Bounds(c)
 			d = &paneDragState{kind: dragPane, session: source.session, originTab: source.tab, origin: origin,
-				grab: ui.Point{X: t.C.DragGhost.Width / 2, Y: t.C.Desktop.DragGrabY}, morphSeed: true,
-				paneRect: ui.Rect{X: origin.X, Y: origin.Y, W: t.C.DragGhost.Width, H: t.C.DragGhost.Height},
+				grab: ui.Point{X: t.Size.DragPreviewWidth / 2, Y: t.Size.DragGrabY}, morphSeed: true,
+				paneRect: ui.Rect{X: origin.X, Y: origin.Y, W: t.Size.DragPreviewWidth, H: t.Size.DragPreviewHeight},
 				viewport: terminalDragViewportFor(source.tab, source.session)}
 			a.drag = d
 		}
 		d.overTabs = true
 		d.tabRect = ui.Rect{X: slotX,
-			Y: r.Y + (r.H-t.C.Tab.Height)/2, W: paneWidth, H: t.C.Tab.Height}
+			Y: r.Y + (r.H-t.Size.Control)/2, W: paneWidth, H: t.Size.Control}
 		strip.Cursor(ui.CursorGrabbing)
 		if released {
 			a.pendingDock = func() {
@@ -250,7 +252,7 @@ func (a *app) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 		if i > from && center > x+width/2 {
 			to = max(to, i)
 		}
-		x += width + t.C.Titlebar.TabsGap
+		x += width + 2
 	}
 	if to != from {
 		a.tabs.Move(from, to)
@@ -271,9 +273,9 @@ func (a *app) paneTabInsertion(c *ui.Context, parts uikit.TabsResult, width floa
 		if index == len(a.tabs.Items) && a.pointer.X < x+w/2 {
 			index, slotX = i, x
 		}
-		x += w + t.C.Titlebar.TabsGap
+		x += w + 2
 		if i > 0 {
-			total += t.C.Titlebar.TabsGap
+			total += 2
 		}
 		total += w
 	}
@@ -282,7 +284,7 @@ func (a *app) paneTabInsertion(c *ui.Context, parts uikit.TabsResult, width floa
 	}
 	space := float32(0)
 	if width > 0 {
-		space = width + t.C.Titlebar.TabsGap
+		space = width + 2
 		for i, tab := range a.tabs.Items {
 			if i >= index {
 				c.Resolve(tab.frame).Left(space)
@@ -291,7 +293,7 @@ func (a *app) paneTabInsertion(c *ui.Context, parts uikit.TabsResult, width floa
 	}
 	// Keep the scroll range while the same spring restores the neighbours.
 	// Removing it immediately would clamp scrollX and visibly jump the strip.
-	animation := a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.C.ReorderMotion.TabDisplace)})
+	animation := a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Displace)})
 	gap := parts.Row.AnimateTo(paneTabSlotMotion, space, animation)
 	if space > 0 || !parts.Row.Settled(paneTabSlotMotion) {
 		parts.Row.Width(total + max(0, gap)).Shrink(0)
@@ -307,11 +309,10 @@ func (a *app) tabSlot(c *ui.Context, tab *workspaceTab) ui.Rect {
 	if index < 0 {
 		return ui.Rect{}
 	}
-	t := theme.Current()
 	r := tab.frame.Bounds(c)
 	r.X = a.tabScroll.Bounds(c).X - a.tabScroll.X
 	for _, before := range a.tabs.Items[:index] {
-		r.X += before.frame.Bounds(c).W + t.C.Titlebar.TabsGap
+		r.X += before.frame.Bounds(c).W + 2
 	}
 	return r
 }
@@ -368,28 +369,28 @@ func (a *app) dragPreview(c *ui.Context) {
 		return
 	}
 	t := theme.Current()
-	p := t.C.DragGhost
-	r := ui.Rect{W: p.Width, H: p.Height}
-	grab := ui.Point{X: min(d.grab.X, r.W/2), Y: t.C.Desktop.DragGrabY}
+
+	r := ui.Rect{W: t.Size.DragPreviewWidth, H: t.Size.DragPreviewHeight}
+	grab := ui.Point{X: min(d.grab.X, r.W/2), Y: t.Size.DragGrabY}
 	r.X, r.Y = a.pointer.X-grab.X, a.pointer.Y-grab.Y
-	animation := ui.Animation{Duration: t.C.Desktop.InstantDuration}
+	animation := ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
 	visible := float32(1)
-	fadeDuration := t.C.ReorderMotion.Cancel.Duration
+	fadeDuration := t.Motion.Spring.Smooth.Duration
 	if (d.phase == dragReturning || d.phase == dragPaneLanding) && d.returnStarted.IsZero() {
 		d.returnStarted = c.Now()
 	}
 	if d.phase == dragReturning {
 		r.X, r.Y = d.returnRect.X, d.returnRect.Y
-		animation = a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.C.ReorderMotion.Cancel)})
+		animation = a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)})
 		visible = 0
 	} else if d.phase == dragPaneLanding {
-		r = paneGhostLandingRect(d.returnRect, p.Width, p.Height, t.Space.N8)
-		animation = a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.C.ReorderMotion.PaneDrop)})
+		r = paneGhostLandingRect(d.returnRect, t.Size.DragPreviewWidth, t.Size.DragPreviewHeight, 8)
+		animation = a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Drop)})
 		visible = 0
-		fadeDuration = t.C.ReorderMotion.PaneDrop.Duration
+		fadeDuration = t.Motion.Spring.Drop.Duration
 	}
 	// Return the compact preview to its source without stretching it into a pane.
-	ghost := uikit.DragGhost(c, uikit.DragGhostProps{Key: d, Rect: r, Radius: p.Radius, Animation: animation})
+	ghost := uikit.DragGhost(c, uikit.DragGhostProps{Key: d, Rect: r, Radius: t.Radius.DropZone, Animation: animation})
 	uikit.StyleDragGhost(ghost, visible, fadeDuration)
 	ghost.Children(func() {
 		a.paneDragPreview(c, d.session)
@@ -418,7 +419,7 @@ func (a *app) paneTabProps(c *ui.Context, session *remoteSession) uikit.SessionT
 
 func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 	t := theme.Current()
-	p := t.C.DragGhost
+
 	targetKnown := true
 	if d.phase == dragTabLanding {
 		targetKnown = false
@@ -435,19 +436,19 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 	if (d.phase == dragReturning || d.phase == dragPaneLanding) && d.returnStarted.IsZero() {
 		d.returnStarted = c.Now()
 	}
-	pane := ui.Rect{W: p.Width, H: p.Height}
+	pane := ui.Rect{W: t.Size.DragPreviewWidth, H: t.Size.DragPreviewHeight}
 	switch d.phase {
 	case dragActive:
-		pane.X, pane.Y = a.pointer.X-min(d.grab.X, p.Width/2), a.pointer.Y-t.C.Desktop.DragGrabY
+		pane.X, pane.Y = a.pointer.X-min(d.grab.X, t.Size.DragPreviewWidth/2), a.pointer.Y-t.Size.DragGrabY
 		d.paneRect = pane
 	case dragReturning:
 		if d.kind == dragPane {
-			pane = paneGhostLandingRect(d.returnRect, p.Width, p.Height, t.Space.N8)
+			pane = paneGhostLandingRect(d.returnRect, t.Size.DragPreviewWidth, t.Size.DragPreviewHeight, 8)
 		} else {
 			pane = d.paneRect
 		}
 	case dragPaneLanding:
-		pane = paneGhostLandingRect(d.returnRect, p.Width, p.Height, t.Space.N8)
+		pane = paneGhostLandingRect(d.returnRect, t.Size.DragPreviewWidth, t.Size.DragPreviewHeight, 8)
 	case dragTabLanding:
 		pane = d.paneRect
 	}
@@ -479,7 +480,7 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 			// Hovering changes only the shape held at the pointer. Insertion and
 			// neighbour movement begin on release, as for a tab dragged into Shell.
 			tab = ui.Rect{X: a.pointer.X - min(d.grab.X, width/2),
-				Y: a.pointer.Y - min(d.grab.Y, t.C.Tab.Height/2), W: width, H: t.C.Tab.Height}
+				Y: a.pointer.Y - min(d.grab.Y, t.Size.Control/2), W: width, H: t.Size.Control}
 		}
 	case dragReturning:
 		if d.kind == dragTab {
@@ -506,7 +507,7 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 		Key: d, PaneRect: pane, TabRect: tab, StartRect: startRect, Tab: tabTarget,
 		Settling: d.phase != dragActive,
 		Drop:     d.phase == dragTabLanding || d.phase == dragPaneLanding,
-		Motion:   uikit.MotionOverride(a.reduceMotion(c)),
+		Motion:   a.motion(c),
 	}, func() {
 		colors := a.terminalPreviewColors(c, d.session)
 		background := colors.ChromeBackground
@@ -514,12 +515,12 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 		uikit.DragPaneGhost(c, background, surface).Children(func() {
 			uikit.DragPaneHeader(c, surface).Children(func() {
 				uikit.StatusDot(c, connectionIndicatorState(d.session.state), uikit.StatusDotProps{
-					Motion: uikit.MotionOverride(a.reduceMotion(c)),
+					Motion: a.motion(c),
 				}).PassThrough()
 				uikit.DragPaneTitle(c, d.session.endpoint.name, surface)
 			})
-			width := p.Width - p.PaddingLeft - p.PaddingRight
-			height := p.Height - 2*p.PaddingY - p.HeaderHeight - t.Space.N8
+			width := t.Size.DragPreviewWidth - 10 - 12
+			height := t.Size.DragPreviewHeight - 2*7 - t.Size.Control - 8
 			if d.viewport.Width > 0 && d.viewport.BodyHeight > 0 {
 				a.terminalDragContents(c, d.session, d.viewport, width, height, colors)
 			} else {
@@ -530,7 +531,7 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 		uikit.SessionTabPreview(c, tabProps).FillWidth()
 	})
 	visible := float32(1)
-	fadeDuration := t.C.ReorderMotion.Cancel.Duration
+	fadeDuration := t.Motion.Spring.Smooth.Duration
 	switch d.phase {
 	case dragReturning:
 		// Keep a tab solid while flying back to its slot (the real tab stays hidden until settled).
@@ -539,12 +540,12 @@ func (a *app) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 		}
 	case dragPaneLanding:
 		visible = 0
-		fadeDuration = t.C.ReorderMotion.PaneDrop.Duration
+		fadeDuration = t.Motion.Spring.Drop.Duration
 	}
 	uikit.StyleDragGhost(ghost, visible, fadeDuration)
 	if d.phase != dragActive && !seed && targetKnown && uikit.DragMorphSettled(ghost) {
 		if d.phase == dragReturning && d.kind == dragPane && !a.reduceMotion(c) {
-			d.session.splitFadeStarted = c.Now()
+			d.session.splitFadePending = true
 		}
 		d.phase = dragLanded
 		c.AnimationFrame()
@@ -557,7 +558,7 @@ func (a *app) paneDragPreview(c *ui.Context, session *remoteSession) {
 	// PassThrough is per element in MyGo; every preview descendant must opt out of hit testing.
 	uikit.DragPaneGhost(c, background, surface).Children(func() {
 		uikit.DragPaneHeader(c, surface).Children(func() {
-			uikit.ConnectionDot(c, connectionIndicatorState(session.state), surface.C.Tab.DotSize)
+			uikit.ConnectionDot(c, connectionIndicatorState(session.state), surface.Size.DotSm)
 			uikit.DragPaneTitle(c, session.endpoint.name, surface)
 		})
 		uikit.DragSkeleton(c, surface)
@@ -599,19 +600,19 @@ func (a *app) paneDrop(c *ui.Context, pane ui.Element, target *remoteSession, ca
 		// Anchor the drop indicator to the currently visible target card so it
 		// never bleeds over neighbouring panes that have not retracted yet.
 		r := target.layoutRect
-		inset := t.C.Desktop.PreviewInset
+		inset := t.Size.PreviewInset
 		r.X, r.Y, r.W, r.H = r.X+inset, r.Y+inset, r.W-2*inset, r.H-2*inset
 		switch plan.zone {
 		case dropLeft:
-			r.W = (r.W - t.C.Pane.Gap) / 2
+			r.W = (r.W - 8) / 2
 		case dropRight:
-			r.W = (r.W - t.C.Pane.Gap) / 2
-			r.X += r.W + t.C.Pane.Gap
+			r.W = (r.W - 8) / 2
+			r.X += r.W + 8
 		case dropTop:
-			r.H = (r.H - t.C.Pane.Gap) / 2
+			r.H = (r.H - 8) / 2
 		case dropBottom:
-			r.H = (r.H - t.C.Pane.Gap) / 2
-			r.Y += r.H + t.C.Pane.Gap
+			r.H = (r.H - 8) / 2
+			r.Y += r.H + 8
 		}
 		a.dockPreview = &r
 	}
@@ -839,7 +840,7 @@ func (a *app) dockSession(tab *workspaceTab, target *remoteSession, value any, p
 	}
 	a.setPaneZoom(tab, false)
 	a.startPaneRelayout(tab, session)
-	a.markPaneLayout(tab, t.C.ReorderMotion.PaneDrop.Duration)
+	a.markPaneLayout(tab, t.Motion.Spring.Drop.Duration)
 	if !tab.relayout.pending {
 		a.focusSession(tab, session)
 		startPaneReveal(session)
@@ -875,4 +876,548 @@ func (a *app) dockSession(tab *workspaceTab, target *remoteSession, value any, p
 
 func (a *app) paneSizeLabel(session *remoteSession) string {
 	return fmt.Sprintf("%d × %d", session.columns, session.rows)
+}
+
+const maxTerminalPanes = workspace.MaxPanes
+
+type terminalLayout = workspace.Layout[remoteSession]
+type paneTab = workspace.Tab[remoteSession]
+
+type panePlacement struct {
+	session  *remoteSession
+	rect     ui.Rect
+	resizing bool
+}
+
+type splitPlacement struct {
+	node         *terminalLayout
+	rect, parent ui.Rect
+}
+
+func minimumLayoutSize(n *terminalLayout) ui.Point {
+	if n == nil {
+		return ui.Point{}
+	}
+	t := theme.Current()
+	if n.Session != nil {
+		return ui.Point{X: t.Size.PaneMinWidth, Y: t.Size.PaneMinHeight}
+	}
+	a, b := minimumLayoutSize(n.First), minimumLayoutSize(n.Second)
+	if n.Stacked {
+		return ui.Point{X: max(a.X, b.X), Y: a.Y + b.Y + 8}
+	}
+	return ui.Point{X: a.X + b.X + 8, Y: max(a.Y, b.Y)}
+}
+
+func placeLayout(n *terminalLayout, r ui.Rect, panes *[]panePlacement, splits *[]splitPlacement) {
+	if n == nil {
+		return
+	}
+	if n.Session != nil {
+		*panes = append(*panes, panePlacement{session: n.Session, rect: r})
+		return
+	}
+	first, second, gap := divideLayout(n, r)
+	*splits = append(*splits, splitPlacement{node: n, rect: gap, parent: r})
+	placeLayout(n.First, first, panes, splits)
+	placeLayout(n.Second, second, panes, splits)
+}
+
+func clampSplitRatio(ratio, axis, firstMin, secondMin float32) float32 {
+	const minRatio, maxRatio = float32(0.05), float32(0.95)
+	if math.IsNaN(float64(ratio)) || math.IsInf(float64(ratio), 0) {
+		ratio = 0.5
+	}
+	if axis <= 0 {
+		return min(max(ratio, minRatio), maxRatio)
+	}
+	lo := firstMin / axis
+	hi := 1 - secondMin/axis
+	if lo >= hi {
+		if sum := firstMin + secondMin; sum > 0 {
+			ratio = firstMin / sum
+		} else {
+			ratio = 0.5
+		}
+	} else {
+		ratio = min(max(ratio, lo), hi)
+	}
+	return min(max(ratio, minRatio), maxRatio)
+}
+
+func divideLayout(n *terminalLayout, r ui.Rect) (first, second, gap ui.Rect) {
+	first, second, gap = r, r, r
+	if n == nil || n.First == nil || n.Second == nil {
+		return first, second, gap
+	}
+	a, b := minimumLayoutSize(n.First), minimumLayoutSize(n.Second)
+	if n.Stacked {
+		axis := r.H - 8
+		if axis <= 0 {
+			gapH := min(max(0, r.H), 8)
+			first.H = 0
+			gap.Y, gap.H = r.Y, gapH
+			second.Y, second.H = r.Y+gapH, 0
+			return first, second, gap
+		}
+		ratio := clampSplitRatio(n.Ratio, axis, a.Y, b.Y)
+		first.H = axis * ratio
+		second.Y, second.H = r.Y+first.H+8, max(0, axis-first.H)
+		gap.Y, gap.H = r.Y+first.H, 8
+	} else {
+		axis := r.W - 8
+		if axis <= 0 {
+			gapW := min(max(0, r.W), 8)
+			first.W = 0
+			gap.X, gap.W = r.X, gapW
+			second.X, second.W = r.X+gapW, 0
+			return first, second, gap
+		}
+		ratio := clampSplitRatio(n.Ratio, axis, a.X, b.X)
+		first.W = axis * ratio
+		second.X, second.W = r.X+first.W+8, max(0, axis-first.W)
+		gap.X, gap.W = r.X+first.W, 8
+	}
+	return first, second, gap
+}
+
+// Preserve displayed proportions when removing a pane releases a size constraint.
+func copyLayoutAt(n *terminalLayout, r ui.Rect) *terminalLayout {
+	if n == nil {
+		return nil
+	}
+	copied := *n
+	if n.Session == nil {
+		first, second, _ := divideLayout(n, r)
+		axis := r.W - 8
+		firstSize := first.W
+		if n.Stacked {
+			axis = r.H - 8
+			firstSize = first.H
+		}
+		if axis <= 0 {
+			if math.IsNaN(float64(n.Ratio)) || n.Ratio <= 0 || n.Ratio >= 1 {
+				copied.Ratio = 0.5
+			} else {
+				copied.Ratio = clampSplitRatio(n.Ratio, 0, 0, 0)
+			}
+		} else {
+			copied.Ratio = clampSplitRatio(firstSize/axis, axis, 0, 0)
+		}
+		copied.First, copied.Second = copyLayoutAt(n.First, first), copyLayoutAt(n.Second, second)
+	}
+	return &copied
+}
+
+type dropZone = workspace.Side
+
+const (
+	dropCenter = workspace.Center
+	dropLeft   = workspace.Left
+	dropRight  = workspace.Right
+	dropTop    = workspace.Top
+	dropBottom = workspace.Bottom
+)
+
+func zoneAt(x, y, w, h float32, edgeOnly bool) dropZone {
+	if w <= 0 || h <= 0 {
+		if edgeOnly {
+			return dropLeft
+		}
+		return dropCenter
+	}
+	t := theme.Current()
+	x, y = x/w, y/h
+	edge := t.Opacity.DropEdgeRatio
+	if !edgeOnly && x >= edge && x <= 1-edge && y >= edge && y <= 1-edge {
+		return dropCenter
+	}
+	zone, nearest := dropLeft, x
+	for _, edge := range []struct {
+		zone     dropZone
+		distance float32
+	}{
+		{zone: dropRight, distance: 1 - x},
+		{zone: dropTop, distance: y},
+		{zone: dropBottom, distance: 1 - y},
+	} {
+		if edge.distance < nearest {
+			zone, nearest = edge.zone, edge.distance
+		}
+	}
+	return zone
+}
+
+func canSplit(r ui.Rect, zone dropZone) bool {
+	t := theme.Current()
+	minimumWidth, minimumHeight, gap := t.Size.PaneMinWidth, t.Size.PaneMinHeight, float32(8)
+	if zone == dropTop || zone == dropBottom {
+		return r.H >= 2*minimumHeight+gap && r.W >= minimumWidth
+	}
+	return r.W >= 2*minimumWidth+gap && r.H >= minimumHeight
+}
+
+func (a *app) beginWorkspaceFrame(c *ui.Context) {
+	t := theme.Current()
+	a.dragSeen = false
+	a.dockPreview = nil
+	if d := a.drag; d != nil {
+		pressed := d.pressed
+		d.pressed = false
+		returnTimeout := 2 * t.Motion.Spring.Smooth.Duration
+		landingTimeout := 2 * t.Motion.Spring.Drop.Duration
+		if d.kind == dragHost {
+			returnTimeout = t.Motion.Spring.Smooth.Duration
+			landingTimeout = t.Motion.Spring.Drop.Duration
+		}
+		if d.phase == dragLanded {
+			a.drag = nil
+		} else if d.phase == dragReturning && !pressed && !d.returnStarted.IsZero() && c.Now().Sub(d.returnStarted) >= returnTimeout {
+			if d.kind == dragPane && d.session != nil && !a.reduceMotion(c) {
+				d.session.splitFadePending = true
+			}
+			a.drag = nil
+		} else if d.phase == dragPaneLanding && (d.landingTab != a.currentTab() || !d.returnStarted.IsZero() && c.Now().Sub(d.returnStarted) >= landingTimeout) {
+			a.drag = nil
+		} else if d.kind == dragTab && d.phase == dragActive {
+			bar := a.tabScroll.Bounds(c)
+			d.detached = a.pointer.Y > bar.Y+bar.H+t.Size.TabDetachDistance
+		}
+		if d.kind == dragPane && d.phase == dragActive {
+			d.overTabs = false
+		}
+	}
+	reduced := a.reduceMotion(c)
+	for _, tab := range a.tabs.Items {
+		if reduced {
+			tab.layoutUntil, tab.layoutPending = time.Time{}, false
+			continue
+		}
+		if tab.layoutPending {
+			tab.layoutUntil, tab.layoutPending = c.Now().Add(tab.layoutDuration), false
+		}
+	}
+}
+
+func (a *app) updatePaneClosures(c *ui.Context) {
+	t := theme.Current()
+	for _, tab := range a.tabs.Items {
+		for _, session := range tab.Root.Sessions() {
+			if !session.closing {
+				continue
+			}
+			if session.closeStarted.IsZero() {
+				session.closeStarted = c.Now()
+			}
+			remaining := t.Motion.Duration.PaneClose - c.Now().Sub(session.closeStarted)
+			if remaining <= 0 {
+				a.removePane(tab, session)
+			} else {
+				c.After(remaining)
+			}
+		}
+	}
+}
+
+func (a *app) markPaneLayout(tab *workspaceTab, duration time.Duration) {
+	tab.layoutDuration, tab.layoutPending = duration, true
+}
+
+type paneRelayout struct {
+	pending   bool
+	entering  []*remoteSession
+	focusFrom *remoteSession
+	from      map[*remoteSession]ui.Rect
+}
+
+func (a *app) startPaneRelayout(tab *workspaceTab, entering *remoteSession) {
+	if a.currentTab() != tab || a.activeSection() != sectionSSH {
+		return
+	}
+	a.resizing = nil
+	tab.relayout.pending = true
+	if entering != nil {
+		tab.relayout.entering = append(tab.relayout.entering, entering)
+		tab.relayout.focusFrom = tab.Focused
+	}
+}
+
+func (a *app) finishPaneRelayout(c *ui.Context, tab *workspaceTab) {
+	relayout := tab.relayout
+	tab.relayout = paneRelayout{}
+	var focus *remoteSession
+	for _, session := range relayout.entering {
+		if !session.closing && tab.Root.Find(session) != nil {
+			session.splitFadePending = true
+			focus = session
+		}
+	}
+	if focus != nil && tab.Focused == relayout.focusFrom {
+		a.focusSession(tab, focus)
+	}
+}
+
+func (a *app) paneRelayoutProgress(c *ui.Context, area ui.Element, tab *workspaceTab, panes []panePlacement) float32 {
+	const motion = "pane-relayout"
+	relayout := &tab.relayout
+	owner := ui.Local(area, "pane-relayout-tab", func() int { return -1 })
+	if *owner != tab.id {
+		*owner = tab.id
+		if !relayout.pending {
+			a.finishPaneRelayout(c, tab)
+		}
+	}
+	if a.reduceMotion(c) || slices.Contains(relayout.entering, tab.Focused) {
+		a.finishPaneRelayout(c, tab)
+		return 1
+	}
+	if relayout.pending {
+		workspace := a.workArea.Bounds(c)
+		relayout.from = make(map[*remoteSession]ui.Rect, len(panes))
+		for _, placement := range panes {
+			session := placement.session
+			if session.closing || slices.Contains(relayout.entering, session) {
+				continue
+			}
+			visible := visiblePaneBounds(c, session, workspace)
+			if visible.W > 0 && visible.H > 0 && visible != placement.rect {
+				relayout.from[session] = visible
+			}
+		}
+		relayout.pending = false
+		area.Jump(motion, 0)
+	}
+	if len(relayout.from) == 0 {
+		a.finishPaneRelayout(c, tab)
+		return 1
+	}
+	animation := ui.Animation{Spring: uikit.Spring(theme.Current().Motion.Spring.Smooth)}
+	progress := area.AnimateTo(motion, 1, a.positionAnimation(animation))
+	if area.Settled(motion) {
+		a.finishPaneRelayout(c, tab)
+		return 1
+	}
+	return min(max(progress, 0), 1)
+}
+
+func visiblePaneBounds(c *ui.Context, session *remoteSession, workspace ui.Rect) ui.Rect {
+	visible := session.frame.Bounds(c)
+	visible.X -= workspace.X
+	visible.Y -= workspace.Y
+	return visible
+}
+
+func (a *app) enforcePaneMinimum(c *ui.Context) {
+	t := theme.Current()
+	if a.window == nil {
+		return
+	}
+	active := a.activeSection()
+	minimum := ui.Point{X: t.Size.PaneMinWidth, Y: t.Size.PaneMinHeight}
+	if active == sectionFiles {
+		minimum.X = t.Size.PaneMinRemote
+		if a.files.localOpen {
+			minimum.X += t.Size.PaneMinLocal + 8
+		}
+	} else if active == sectionSSH {
+		if tab := a.currentTab(); tab != nil {
+			minimum = minimumLayoutSize(tab.Root)
+		}
+	}
+	width := minimum.X + t.Size.Rail + 8
+	if active.HasCatalog() && !a.page().sidebarCollapsed {
+		width += a.page().sidebarWidth + 8
+	}
+	if active == sectionSSH && a.statusVisible {
+		width += t.Size.StatsPanel + 8
+	}
+	if active == sectionSSH && a.forwardUI.visible && a.forwardSession() != nil {
+		minimum.Y += forwardMinimumHeight() + 8
+	}
+	size := [2]int{
+		max(int(t.Size.WindowMinWidth), int(math.Ceil(float64(width)))),
+		max(int(t.Size.WindowMinHeight), int(minimum.Y+t.Size.Titlebar+8)),
+	}
+	if size == a.minimumWindow {
+		return
+	}
+	a.minimumWindow = size
+	a.window.SetMinimumSize(size[0], size[1])
+	w, h := c.Size()
+	if w < float32(size[0]) || h < float32(size[1]) {
+		a.window.SetContentSize(max(int(w), size[0]), max(int(h), size[1]))
+	}
+}
+
+func (a *app) setPaneZoom(tab *workspaceTab, maximized bool) {
+	t := theme.Current()
+	if tab.Maximized == maximized {
+		return
+	}
+	tab.Maximized, tab.zoomFrom, tab.zoomPane = maximized, tab.zoomMix, nil
+	a.markPaneLayout(tab, t.Motion.Duration.Zoom)
+}
+
+func (a *app) togglePaneZoom(c *ui.Context, tab *workspaceTab, session *remoteSession) {
+	visible := visiblePaneBounds(c, session, a.workArea.Bounds(c))
+	a.focusSession(tab, session)
+	a.setPaneZoom(tab, !tab.Maximized)
+	if visible.W > 0 && visible.H > 0 {
+		tab.zoomPane, tab.zoomBounds = session, visible
+	}
+}
+
+func (a *app) zoomProgress(c *ui.Context, area ui.Element, tab *workspaceTab) float32 {
+	const motion = "pane-zoom"
+	target := float32(0)
+	if tab.Maximized {
+		target = 1
+	}
+	owner := ui.Local(area, "pane-zoom-tab", func() int { return -1 })
+	focusChanged := tab.zoomPane != nil && tab.zoomPane != tab.Focused
+	if *owner != tab.id || a.reduceMotion(c) || focusChanged {
+		*owner = tab.id
+		tab.zoomMix, tab.zoomPane = area.Jump(motion, target), nil
+		return 1
+	}
+	animation := ui.Animation{Spring: uikit.Spring(theme.Current().Motion.Spring.Smooth)}
+	tab.zoomMix = min(max(area.AnimateTo(motion, target, a.positionAnimation(animation)), 0), 1)
+	if area.Settled(motion) {
+		tab.zoomPane = nil
+		return 1
+	}
+	span := target - tab.zoomFrom
+	if span == 0 {
+		return 1
+	}
+	return min(max((tab.zoomMix-tab.zoomFrom)/span, 0), 1)
+}
+
+func interpolatePaneBounds(from, to ui.Rect, fraction float32) ui.Rect {
+	return ui.Rect{
+		X: from.X + (to.X-from.X)*fraction,
+		Y: from.Y + (to.Y-from.Y)*fraction,
+		W: max(1, from.W+(to.W-from.W)*fraction),
+		H: max(1, from.H+(to.H-from.H)*fraction),
+	}
+}
+
+func (a *app) paneMotion(c *ui.Context, pane ui.Element, tab *workspaceTab, placement panePlacement) {
+	t := theme.Current()
+	session := placement.session
+	reduced := a.reduceMotion(c)
+	if reduced {
+		session.revealing = false
+	}
+	animation := ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Displace)}
+	if tab.layoutDuration == t.Motion.Duration.Zoom {
+		spring := uikit.Spring(t.Motion.Spring.Smooth)
+		// Settle at subpixel distance so the terminal can adopt its final grid promptly.
+		spring.Precision = .5
+		animation = ui.Animation{Spring: spring}
+	}
+	animation = a.positionAnimation(animation)
+	transition := ui.ElementTransition{Position: true, Size: true, Animation: &animation}
+	instant := ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
+	if a.resizing != nil {
+		transition.Animation = &instant
+	}
+	// The workspace already animates its size; a second spring would lag behind it.
+	if !placement.resizing && session != tab.zoomPane && !session.revealing && !tab.workspaceResizedAt.Equal(c.Now()) {
+		pane.Transition(transition)
+	}
+	if tab.Maximized && tab.Focused != session && tab.zoomMix >= 1 {
+		pane.Hidden(true)
+	}
+}
+
+func startPaneReveal(session *remoteSession) {
+	session.revealing, session.revealStarted = true, time.Time{}
+}
+
+func paneReveal(c *ui.Context, card ui.Element, session *remoteSession, background ui.Color) {
+	if !session.revealing {
+		return
+	}
+	t := theme.Current()
+
+	card.Children(func() {
+		ui.Box(c).Key("drop-reveal").Absolute().Top(0).Right(0).Bottom(0).Left(0).
+			PassThrough().Draw(func(p *ui.Painter, rect ui.Rect) {
+			// The final-size pane content is already painted beneath this overlay.
+			if session.revealStarted.IsZero() {
+				session.revealStarted = p.Now()
+			}
+			progress := min(1, float32(p.Now().Sub(session.revealStarted))/float32(t.Motion.Duration.PaneReveal))
+			if progress == 1 {
+				session.revealing = false
+				c.Invalidate()
+				return
+			}
+			veil := 0.36 * (1 - uikit.Easing(t.Motion.Easing.Out)(progress))
+			if veil > 0.004 {
+				p.Fill(rect, background.Alpha(veil), 0)
+			}
+			p.AnimationFrameRate(60)
+		})
+	})
+}
+
+func (a *app) terminalDivider(c *ui.Context, split splitPlacement) {
+	t := theme.Current()
+	node, r := split.node, split.rect
+	edge := ui.Box(c).Key(node).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
+		Center().Focusable().FocusRing(false).Role(ui.RoleSplitter).Label(locales.T("messageResizeTerminalPanes"))
+	axis, delta := split.parent.W-8, float32(0)
+	firstMin, secondMin := minimumLayoutSize(node.First).X, minimumLayoutSize(node.Second).X
+	firstSize := r.X - split.parent.X
+	edge.Cursor(ui.CursorResizeEW)
+	dx, dy, held := edge.Dragged()
+	if node.Stacked {
+		edge.Cursor(ui.CursorResizeNS)
+		axis, delta = split.parent.H-8, dy
+		firstSize = r.Y - split.parent.Y
+		firstMin, secondMin = minimumLayoutSize(node.First).Y, minimumLayoutSize(node.Second).Y
+	} else {
+		delta = dx
+	}
+	if held {
+		a.resizing = node
+		if delta != 0 && axis > 0 {
+			node.Ratio = clampSplitRatio((firstSize+delta)/axis, axis, firstMin, secondMin)
+		}
+	} else if a.resizing == node {
+		a.resizing = nil
+		c.AnimationFrame()
+	}
+	animation := ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Displace)}
+	if held {
+		animation = ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
+	}
+	animation = a.positionAnimation(animation)
+	if !a.currentTab().workspaceResizedAt.Equal(c.Now()) {
+		edge.Transition(ui.ElementTransition{Position: true, Size: true, Animation: &animation})
+	}
+	if edge.DoubleClicked() {
+		node.Ratio = .5
+		a.markPaneLayout(a.currentTab(), t.Motion.Duration.PaneEnter)
+	}
+	if edge.Focused() {
+		var direction float32
+		if edge.Shortcut(0, ui.KeyLeft) || edge.Shortcut(0, ui.KeyUp) {
+			direction = -1
+		}
+		if edge.Shortcut(0, ui.KeyRight) || edge.Shortcut(0, ui.KeyDown) {
+			direction = 1
+		}
+		if direction != 0 && axis > 0 {
+			node.Ratio = clampSplitRatio(node.Ratio+direction*t.Size.DividerKeyboardStep/axis, axis, firstMin, secondMin)
+			a.markPaneLayout(a.currentTab(), t.Motion.Duration.PaneEnter)
+		}
+	}
+	target := float32(0)
+	if edge.Hovered() || held || edge.FocusVisible() {
+		target = 1
+	}
+	edge.Children(func() { uikit.SplitterHandle(c, edge, target, held, node.Stacked) })
 }

@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"fmt"
 	"image/color"
 	"math"
@@ -9,13 +10,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
-
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 type agentCardItem struct {
@@ -28,7 +29,7 @@ func (a *app) agentCardList(c *ui.Context, items []agentCardItem, contentWidth f
 	t := theme.Current()
 	column := ui.Column(c).FillWidth().MinWidth(0).Selectable()
 	if contentWidth > 0 {
-		column.Width(max(1, contentWidth-2*t.Space.N20)).Shrink(0)
+		column.Width(max(1, contentWidth-2*20)).Shrink(0)
 	}
 	translucent := a.surfaceTranslucent(c)
 	key := agentRecordPaletteKey{theme: t, scheme: scheme, translucent: translucent}
@@ -75,20 +76,19 @@ func (a *app) selectedAgentView(views []*agentView) (*agentView, bool) {
 }
 
 func (a *app) mcpAgentSessionsTab(c *ui.Context) {
-	t := theme.Current()
 	views := a.sortedAgentViews()
 	if len(views) == 0 {
 		uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("mcp-agent-sessions-empty").Grow(1).MinHeight(0).FillWidth().Center().Children(func() {
 			uikit.EmptyState(c, uikit.EmptyProps{
 				IconName: uikit.IconBot,
-				Title:    locales.AgentSessionsEmptyTitle(),
-				Detail:   locales.AgentSessionsEmptyDetail(),
+				Title:    locales.T("agentSessionsEmptyTitle"),
+				Detail:   locales.T("agentSessionsEmptyDetail"),
 			})
 		})
 		return
 	}
 	selected, allMode := a.selectedAgentView(views)
-	ui.Row(c).Key("mcp-agent-sessions").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Gap(t.C.Window.Gutter).Children(func() {
+	ui.Row(c).Key("mcp-agent-sessions").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Gap(8).Children(func() {
 		a.agentSessionListCard(c, views, selected, allMode)
 		uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("mcp-agent-session-detail").Grow(1).MinWidth(0).FillHeight().Children(func() {
 			if allMode {
@@ -102,7 +102,7 @@ func (a *app) mcpAgentSessionsTab(c *ui.Context) {
 
 func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *agentView, allMode bool) {
 	t := theme.Current()
-	listWidth := max(t.C.Sider.Width, float32(276))
+	listWidth := max(t.Size.Sider, float32(276))
 	totalOps := 0
 	var runningViews, idleViews []*agentView
 	for _, view := range views {
@@ -117,23 +117,23 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 	translucent := a.surfaceTranslucent(c)
 	uikit.Card(c, a.cardProps(c, uikit.CardSidebar)).Key("mcp-agent-list-card").Width(listWidth).Shrink(0).FillHeight().Children(func() {
 		// Card title header (matches Gateway / SSH sidebar cards)
-		ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.N14, t.Space.N14, t.Space.N10, t.Space.N16).
-			AlignItems(ui.Center).Gap(t.Space.N8).Children(func() {
-			uikit.Text(c, locales.TrayAgentSessions(), uikit.TextProps{Style: uikit.TextHeadline}).Grow(1)
+		ui.Row(c).FillWidth().Shrink(0).Padding(14, 14, 10, 16).
+			AlignItems(ui.Center).Gap(8).Children(func() {
+			uikit.Text(c, locales.T("trayAgentSessions"), uikit.TextProps{Style: uikit.TextHeadline}).Grow(1)
 			uikit.Count(c, len(views), uikit.CountProps{})
 		})
 
 		listBox := ui.Box(c).Key("mcp-agent-list-body").Grow(1).MinHeight(0).FillWidth().Clip()
 		listBox.Children(func() {
 			viewport := ui.Scroll(c.Key("mcp-agent-list-scroll")).TrackScroll(&a.mcp.agentListScroll).Fill().MinHeight(0).
-				Padding(0, t.Space.N8, t.Space.N8, t.Space.N8).Label(locales.AgentSessionsListLabel())
+				Padding(0, 8, 8, 8).Label(locales.T("agentSessionsListLabel"))
 			viewport.Children(func() {
-				ui.Column(c).FillWidth().Gap(t.Space.N2).Children(func() {
+				ui.Column(c).FillWidth().Gap(2).Children(func() {
 					if len(views) > 1 {
 						runningTotal := a.agentRunningCount()
 						allRow, allText := uikit.ListRowWithText(c, uikit.ListRowProps{
-							Key: agentAllSessionsID, Label: locales.AgentSessionsAllActivity(),
-							OnGlass: translucent, Selected: allMode, Focused: true, PaddingY: t.Space.N8,
+							Key: agentAllSessionsID, Label: locales.T("agentSessionsAllActivity"),
+							OnGlass: translucent, Selected: allMode, Focused: true, PaddingY: 8,
 						})
 						allRow.AlignItems(ui.Center).Children(func() {
 							tileBg := theme.WithAlpha(t.Color.Accent.Default, .12)
@@ -147,15 +147,15 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 							uikit.IconTile(c, uikit.IconTileProps{Background: tileBg}, func() {
 								uikit.Icon(c, uikit.IconActivity, uikit.IconProps{Tone: uikit.ToneAccent})
 							})
-							ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N2).PassThrough().Children(func() {
-								ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.N6).AlignItems(ui.Center).PassThrough().Children(func() {
-									uikit.Text(c, locales.AgentSessionsAllActivity(), uikit.TextProps{Style: uikit.TextBodyStrong}).
+							ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+									uikit.Text(c, locales.T("agentSessionsAllActivity"), uikit.TextProps{Style: uikit.TextBodyStrong}).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
 									if runningTotal > 0 {
 										agentRowRunningIndicator(c, allMode, translucent)
 									}
 								})
-								allText(c, locales.AgentSessionsSummary(len(views), totalOps), uikit.TextProps{
+								allText(c, locales.Named("agentSessionsSummary", "sessions", len(views), "ops", totalOps), uikit.TextProps{
 									Style: uikit.TextCaption, Tone: uikit.ToneSecondary,
 								}).SingleLine().Ellipsis("…").FontFeatures("tnum").PassThrough()
 							})
@@ -168,7 +168,7 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 						}
 					}
 					groupHeader := func(title string, count int) {
-						ui.Row(c).FillWidth().Padding(t.Space.N12, t.Space.N8, t.Space.N4, t.Space.N8).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).FillWidth().Padding(12, 8, 4, 8).AlignItems(ui.Center).Children(func() {
 							uikit.Text(c, title, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).
 								FontWeight(t.Font.Weight.Medium).Grow(1)
 							uikit.Text(c, fmt.Sprintf("%d", count), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).
@@ -181,7 +181,7 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 						isSelected := !allMode && selected == view
 						row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 							Key: view.id, Label: h.name,
-							OnGlass: translucent, Selected: isSelected, Focused: true, PaddingY: t.Space.N8,
+							OnGlass: translucent, Selected: isSelected, Focused: true, PaddingY: 8,
 						})
 						row.AlignItems(ui.Center).Children(func() {
 							tileProps := uikit.IconTileProps{}
@@ -200,8 +200,8 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 							uikit.IconTile(c, tileProps, func() {
 								uikit.Icon(c, agentSessionIcon(h.protocol), uikit.IconProps{Tone: iconTone})
 							})
-							ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N2).PassThrough().Children(func() {
-								ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.N6).AlignItems(ui.Center).PassThrough().Children(func() {
+							ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
 									uikit.Text(c, h.name, uikit.TextProps{Style: uikit.TextBodyStrong}).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
 									switch {
@@ -216,7 +216,7 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 										}).SingleLine().FontFeatures("tnum").Shrink(0).PassThrough()
 									}
 								})
-								ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.N6).AlignItems(ui.Center).PassThrough().Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
 									rowText(c, view.keyName, uikit.TextProps{
 										Style: uikit.TextCaption, Tone: uikit.ToneSecondary,
 									}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
@@ -230,26 +230,26 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 						}
 						menu := []uikit.MenuEntry{
 							{
-								ID: "audit", Label: locales.AgentSessionsViewAudit(), Icon: uikit.IconDocument,
+								ID: "audit", Label: locales.T("agentSessionsViewAudit"), Icon: uikit.IconDocument,
 								OnChoose: func() { a.openMCPAuditForAgent(view) },
 							},
 							{ID: "sep", Separator: true},
 							{
-								ID: "clear", Label: locales.AgentSessionsClearRecord(), Icon: uikit.IconTrash,
+								ID: "clear", Label: locales.T("agentSessionsClearRecord"), Icon: uikit.IconTrash,
 								Danger: true, Disabled: isRunning,
 								OnChoose: func() { a.clearAgentSession(view) },
 							},
 						}
-						uikit.ContextMenuOn(c, row, menu, uikit.MotionOverride(a.reduceMotion(c)))
+						uikit.ContextMenuOn(c, row, menu, a.motion(c))
 					}
 					if len(runningViews) > 0 {
-						groupHeader(locales.MessageInProgress(), len(runningViews))
+						groupHeader(locales.T("messageInProgress"), len(runningViews))
 						for _, view := range runningViews {
 							renderSessionRow(view)
 						}
 					}
 					if len(idleViews) > 0 {
-						groupHeader(locales.AgentSessionsRecent(), len(idleViews))
+						groupHeader(locales.T("agentSessionsRecent"), len(idleViews))
 						for _, view := range idleViews {
 							renderSessionRow(view)
 						}
@@ -257,7 +257,7 @@ func (a *app) agentSessionListCard(c *ui.Context, views []*agentView, selected *
 				})
 			})
 			uikit.Scrollbars(c, listBox, viewport, &a.mcp.agentListScroll, uikit.ScrollbarProps{
-				Label: locales.AgentSessionsScrollbar(), State: &a.mcp.agentListBar,
+				Label: locales.T("agentSessionsScrollbar"), State: &a.mcp.agentListBar,
 			})
 		})
 	})
@@ -269,16 +269,16 @@ func agentRowRunningIndicator(c *ui.Context, selected, onGlass bool) {
 	if onGlass {
 		bg = t.Color.Glass.SidebarBackdrop
 		if selected {
-			bg = theme.Composite(t.C.ListRow.BgSelectedOnGlass, bg)
+			bg = theme.Composite(t.Color.Accent.Tint16, bg)
 		}
 	} else if selected {
-		bg = theme.Composite(t.C.FilePaneFocus.SelBgActive, t.Color.Surface.Card)
+		bg = theme.Composite(t.Color.State.SelectedAccent, t.Color.Surface.Card)
 	}
 	ink := theme.EnsureContrast(t.Color.Accent.Default, bg, 4.5)
-	ui.Row(c).Gap(t.Space.N4).AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus).Label(locales.MessageRunning()).PassThrough().Children(func() {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus).Label(locales.T("messageRunning")).PassThrough().Children(func() {
 		ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Size.DotSm / 2).
 			Background(uikit.Color(t.Color.Accent.Default)).Shrink(0).PassThrough()
-		ui.Text(c, locales.MessageRunning()).FontSize(t.Font.Size.Caption).FontWeight(t.Font.Weight.Medium).
+		ui.Text(c, locales.T("messageRunning")).FontSize(t.Font.Size.Caption).FontWeight(t.Font.Weight.Medium).
 			TextColor(uikit.Color(ink)).SingleLine().PassThrough()
 	})
 }
@@ -313,7 +313,7 @@ func (a *app) agentSessionPane(c *ui.Context, view *agentView) {
 		title:       h.name,
 		protocol:    protocol,
 		endpoint:    agentEndpointLabel(h),
-		operator:    fmt.Sprintf(locales.AgentSessionOperatedBy(), view.keyName),
+		operator:    fmt.Sprintf(locales.T("agentSessionOperatedBy"), view.keyName),
 		opCount:     len(items),
 		running:     len(view.running) > 0,
 		scroll:      &view.scroll,
@@ -354,9 +354,9 @@ func (a *app) agentAllSessionsPane(c *ui.Context, views []*agentView) {
 	a.renderAgentDetail(c, agentDetailProps{
 		key:      agentAllSessionsID,
 		icon:     uikit.IconActivity,
-		title:    locales.AgentSessionsAllActivity(),
-		endpoint: locales.AgentSessionsSummary(len(views), len(items)),
-		operator: locales.AgentSessionReadOnly(),
+		title:    locales.T("agentSessionsAllActivity"),
+		endpoint: locales.Named("agentSessionsSummary", "sessions", len(views), "ops", len(items)),
+		operator: locales.T("agentSessionReadOnly"),
 		opCount:  len(items),
 		running:  runningAny,
 		scroll:   &a.mcp.agentAllScroll,
@@ -387,7 +387,7 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 
 	// 1. Detail card header (matches Gateway .d-head proportions)
 	ui.Row(c).Key("agent-detail-header").FillWidth().Shrink(0).
-		Padding(t.Space.N14, t.Space.N20).Gap(t.Space.N12).AlignItems(ui.Center).
+		Padding(14, 20).Gap(12).AlignItems(ui.Center).
 		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).Children(func() {
 		tileProps := uikit.IconTileProps{Size: uikit.SizeLg}
 		iconTone := uikit.ToneNeutral
@@ -398,26 +398,26 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 		uikit.IconTile(c, tileProps, func() {
 			uikit.Icon(c, props.icon, uikit.IconProps{Tone: iconTone})
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N2).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.N8).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				uikit.Text(c, props.title, uikit.TextProps{Style: uikit.TextHeadline}).SingleLine().Ellipsis("…")
 				if props.protocol != "" {
 					uikit.Badge(c, props.protocol, uikit.BadgeProps{Tone: uikit.ToneMuted}).
-						Radius(t.Radius.ControlSm).Font(strings.Join(t.Font.Family.Mono, ", "))
+						Radius(t.Radius.ControlSm).Font(t.Font.Family.Mono)
 				}
 				if props.running {
 					uikit.Spinner(c, uikit.SpinnerProps{
 						Size:   uikit.SizeXs,
 						Tone:   uikit.ToneAccent,
-						Label:  locales.MessageRunning(),
-						Motion: uikit.MotionOverride(a.reduceMotion(c)),
+						Label:  locales.T("messageRunning"),
+						Motion: a.motion(c),
 					})
-					uikit.Badge(c, locales.MessageRunning(), uikit.BadgeProps{Tone: uikit.ToneAccent, Dot: true})
+					uikit.Badge(c, locales.T("messageRunning"), uikit.BadgeProps{Tone: uikit.ToneAccent, Dot: true})
 				} else {
-					uikit.Badge(c, locales.AgentSessionsReadOnlyBadge(), uikit.BadgeProps{Tone: uikit.ToneMuted})
+					uikit.Badge(c, locales.T("agentSessionsReadOnlyBadge"), uikit.BadgeProps{Tone: uikit.ToneMuted})
 				}
 			})
-			ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.N8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				if props.endpoint != "" {
 					style := uikit.TextMono
 					if props.sessionView == nil {
@@ -427,24 +427,20 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 				}
 				if props.sessionView != nil {
 					uikit.Text(c, "·", uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
-					statusLabel := locales.AgentSessionReadOnly() + " " + props.operator
-					ui.Row(c).Gap(t.Space.N4).AlignItems(ui.Center).Role(ui.RoleStatus).Label(statusLabel).Children(func() {
+					statusLabel := locales.T("agentSessionReadOnly") + " " + props.operator
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Role(ui.RoleStatus).Label(statusLabel).Children(func() {
 						uikit.Icon(c, uikit.IconLock, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary}).PassThrough()
 						uikit.Text(c, props.operator, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).SingleLine().PassThrough()
 					})
 					uikit.Text(c, "·", uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
-					uikit.Text(c, locales.AgentSessionsOpCount(props.opCount), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary}).
+					uikit.Text(c, locales.Named("agentSessionsOpCount", "count", props.opCount), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary}).
 						SingleLine().FontFeatures("tnum")
 				}
 			})
 		})
 		if props.sessionView != nil {
-			ui.Row(c).Gap(t.Space.N6).Shrink(0).AlignItems(ui.Center).Children(func() {
-				if uikit.Button(
-					c,
-					locales.AgentSessionsViewAudit(),
-					uikit.ButtonProps{Size: uikit.SizeSm, Icon: uikit.IconDocument},
-				).Clicked() {
+			ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
+				if uikit.Button(c, locales.T("agentSessionsViewAudit"), uikit.ButtonProps{Size: uikit.SizeSm, Icon: uikit.IconDocument}).Clicked() {
 					a.openMCPAuditForAgent(props.sessionView)
 				}
 				if uikit.IconButton(
@@ -452,7 +448,7 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 					uikit.IconTrash,
 					uikit.IconButtonProps{
 						Key:      "clear-agent-session",
-						Label:    locales.AgentSessionsClearRecord(),
+						Label:    locales.T("agentSessionsClearRecord"),
 						Variant:  uikit.IconFilled,
 						Size:     uikit.SizeSm,
 						Disabled: props.running,
@@ -476,14 +472,14 @@ func (a *app) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 		output := ui.Scroll(c.Key("output")).Fill().MinWidth(0).MinHeight(0).
 			Focusable().FocusRing(false).
 			TrackScroll(&props.scroll.offset).
-			Padding(t.Space.N18, t.Space.N20).
+			Padding(18, 20).
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
 			TextColor(uikit.Color(t.Color.Text.Primary)).SelectionColor(uikit.Color(scheme.SelectionBg)).Cache()
 		output.Children(func() {
 			a.agentCardList(c, props.items, *props.widthRef, scheme)
 		})
 		uikit.Scrollbars(c, feedFrame, output, &props.scroll.offset, uikit.ScrollbarProps{
-			Label: locales.AgentSessionsScrollbar(), State: &props.scroll.scrollbarState,
+			Label: locales.T("agentSessionsScrollbar"), State: &props.scroll.scrollbarState,
 		})
 	})
 }
@@ -498,9 +494,9 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 	t := theme.Current()
 	running := a.agentRunningCount()
 	unread := a.agentUnreadCount()
-	label := locales.AgentSessionsTotalCount(len(a.agents))
+	label := locales.Named("agentSessionsTotalCount", "count", len(a.agents))
 	if running > 0 {
-		label = locales.AgentSessionsRunningCount(running)
+		label = locales.Named("agentSessionsRunningCount", "count", running)
 	}
 	button := uikit.IconButton(c, botIcon, uikit.IconButtonProps{
 		Key: "agent-activity-toggle", Label: label, Variant: uikit.IconOnWindow,
@@ -511,10 +507,10 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 	if (running > 0 || unread > 0) && !a.agentPopoverOpen {
 		dotTarget = 1
 	}
-	if opacity := uikit.Visual(button, "agent-activity-dot", dotTarget, t.C.IconButton.Transition); opacity > 0 {
+	if opacity := uikit.Visual(button, "agent-activity-dot", dotTarget, t.Motion.Duration.Focus); opacity > 0 {
 		button.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			size := t.Size.DotSm
-			p.Fill(ui.Rect{X: r.X + r.W - size - t.Space.N2, Y: r.Y + t.Space.N2, W: size, H: size},
+			p.Fill(ui.Rect{X: r.X + r.W - size - 2, Y: r.Y + 2, W: size, H: size},
 				uikit.Color(t.Color.Accent.Default).Alpha(opacity), size/2)
 		})
 	}
@@ -522,17 +518,17 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 	var listViewport ui.Element
 	var listScroll *ui.ScrollState
 	panel := uikit.Popover(c, button, &a.agentPopoverOpen, uikit.PopoverProps{
-		Width:     t.C.TrayPanel.Width,
+		Width:     t.Size.TrayPanel,
 		Placement: uikit.PlacementBottomEnd,
-		Label:     locales.TrayAgentSessions(),
-		Motion:    uikit.MotionOverride(a.reduceMotion(c)),
+		Label:     locales.T("trayAgentSessions"),
+		Motion:    a.motion(c),
 	}, func() {
 		views := a.sortedAgentViews()
-		ui.Row(c).FillWidth().Padding(t.Space.N4, t.Space.N6, t.Space.N6, t.Space.N6).AlignItems(ui.Center).Gap(t.Space.N6).Children(func() {
-			uikit.Text(c, locales.TrayAgentSessions(), uikit.TextProps{Style: uikit.TextBodyStrong})
+		ui.Row(c).FillWidth().Padding(4, 6, 6, 6).AlignItems(ui.Center).Gap(6).Children(func() {
+			uikit.Text(c, locales.T("trayAgentSessions"), uikit.TextProps{Style: uikit.TextBodyStrong})
 			uikit.Count(c, len(views), uikit.CountProps{})
 			ui.Spacer(c)
-			if uikit.Button(c, locales.AgentSessionsOpenInMcp(), uikit.ButtonProps{
+			if uikit.Button(c, locales.T("agentSessionsOpenInMcp"), uikit.ButtonProps{
 				Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
 			}).Clicked() {
 				a.revealAgentSession(nil)
@@ -544,15 +540,15 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 			sep.Background(uikit.Color(t.Color.Border.OnGlass))
 		}
 		listViewport = ui.Scroll(c.Key("agent-popover-scroll")).FillWidth().MinHeight(0).
-			MaxHeight(t.C.TrayPanel.SessionListMaxHeight).Padding(t.Space.N4, 0, 0, 0)
+			MaxHeight(t.Size.TraySessionListMaxHeight).Padding(4, 0, 0, 0)
 		listScroll = ui.Local(listViewport, "agent-popover-scroll-state", func() ui.ScrollState { return ui.ScrollState{} })
 		listViewport.TrackScroll(listScroll).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Space.N2).Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				for _, view := range views {
 					h := view.endpoint
 					isRunning := len(view.running) > 0
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
-						Key: view.id, Label: h.name, OnGlass: translucent, PaddingY: t.Space.N6,
+						Key: view.id, Label: h.name, OnGlass: translucent, PaddingY: 6,
 					})
 					row.AlignItems(ui.Center).Children(func() {
 						tileProps := uikit.IconTileProps{}
@@ -564,7 +560,7 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 						uikit.IconTile(c, tileProps, func() {
 							uikit.Icon(c, agentSessionIcon(h.protocol), uikit.IconProps{Tone: iconTone})
 						})
-						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N2).PassThrough().Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
 							uikit.Text(c, h.name, uikit.TextProps{Style: uikit.TextBodyStrong}).
 								SingleLine().Ellipsis("…").PassThrough()
 							rowText(c, view.keyName, uikit.TextProps{
@@ -588,7 +584,7 @@ func (a *app) agentActivityToggle(c *ui.Context) {
 	})
 	if listViewport.ID() != 0 {
 		uikit.Scrollbars(c, panel, listViewport, listScroll, uikit.ScrollbarProps{
-			Label: locales.AgentSessionsScrollbar(),
+			Label: locales.T("agentSessionsScrollbar"),
 		})
 	}
 }
@@ -808,7 +804,7 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 	t := theme.Current()
 	prefs := a.terminal.prefs
 	request := block.request
-	family := strings.Join(t.Font.Family.Ui, ", ")
+	family := t.Font.Family.Ui
 	cardTone := agentCardTone(block, running)
 	accent := style.badges[cardTone]
 
@@ -817,9 +813,9 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 	}
 	renderLines := func(key string, lines []terminalLine, prefix string, textBG color.NRGBA) {
 		lineStyle := terminalTextStyle{background: uikit.Color(textBG), boldIsBright: prefs.BoldIsBright}
-		ui.Row(c).Key(key).FillWidth().MinWidth(0).Gap(t.Space.N8).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Key(key).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
 			if prefix != "" {
-				ui.Text(c, prefix).Font(strings.Join(t.Font.Family.Mono, ", ")).FontSize(prefs.FontSize).
+				ui.Text(c, prefix).Font(t.Font.Family.Mono).FontSize(prefs.FontSize).
 					FixedLineHeight(prefs.LineHeight).TextColor(uikit.Color(style.promptInk)).Shrink(0).PassThrough()
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
@@ -833,7 +829,7 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 		})
 	}
 
-	ui.Row(c).Key(request.OperationID).FillWidth().MinWidth(0).Gap(t.Space.N12).AlignItems(ui.Stretch).Children(func() {
+	ui.Row(c).Key(request.OperationID).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Stretch).Children(func() {
 		// Left vertical timeline node & rail
 		ui.Column(c).Width(24).Shrink(0).AlignItems(ui.Center).Children(func() {
 			node := ui.Box(c).Size(24, 24).Radius(12).Background(uikit.Color(accent.bg)).
@@ -843,33 +839,33 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 					uikit.Spinner(c, uikit.SpinnerProps{
 						Size:   uikit.SizeXs,
 						Tone:   uikit.ToneAccent,
-						Label:  locales.MessageRunning(),
-						Motion: uikit.MotionOverride(a.reduceMotion(c)),
+						Label:  locales.T("messageRunning"),
+						Motion: a.motion(c),
 					})
 				} else {
 					ui.Icon(c, uikit.IconSVG(agentStepIcon(block, false))).
-						Size(t.C.IconButton.IconSizeXs, t.C.IconButton.IconSizeXs).
+						Size(t.Size.IconXs, t.Size.IconXs).
 						TextColor(uikit.Color(accent.ink)).PassThrough()
 				}
 			})
 			if !last {
-				ui.Box(c).Width(1.5).Grow(1).MinHeight(t.Space.N12).Margin(t.Space.N4, 0, t.Space.N4, 0).
+				ui.Box(c).Width(1.5).Grow(1).MinHeight(12).Margin(4, 0, 4, 0).
 					Background(uikit.Color(style.railColor))
 			}
 		})
 
 		// Right step header + crisp elevated execution box
-		bottomPad := t.Space.N18
+		bottomPad := float32(18)
 		if last {
 			bottomPad = 0
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Padding(0, 0, bottomPad, 0).Gap(t.Space.N8).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Padding(0, 0, bottomPad, 0).Gap(8).Children(func() {
 			// Step header aligned with the 24px timeline node
-			ui.Row(c).FillWidth().MinWidth(0).MinHeight(24).Gap(t.Space.N8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).MinHeight(24).Gap(8).AlignItems(ui.Center).Children(func() {
 				style.label(c, mcpActionName(request.Tool)).Font(family).FontSize(t.Font.Size.Body).
 					FontWeight(t.Font.Weight.Semibold).TextColor(uikit.Color(style.title)).SingleLine().Shrink(0)
 				if source != "" {
-					ui.Row(c).Height(t.C.Badge.HeightSm).Padding(0, t.Space.N6).Radius(t.Radius.ControlSm).
+					ui.Row(c).Height(t.Size.BadgeSmall).Padding(0, 6).Radius(t.Radius.ControlSm).
 						Background(uikit.Color(style.sourceBg)).AlignItems(ui.Center).Shrink(0).Children(func() {
 						caption(source)
 					})
@@ -877,7 +873,7 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 				caption(request.At.Local().Format(time.TimeOnly)).FontFeatures("tnum")
 				ui.Spacer(c)
 				if running {
-					style.pill(c, locales.MessageRunning(), uikit.ToneAccent, true)
+					style.pill(c, locales.T("messageRunning"), uikit.ToneAccent, true)
 				}
 				for index, result := range block.results {
 					caption(result.elapsed.Round(10 * time.Millisecond).String()).FontFeatures("tnum")
@@ -896,7 +892,7 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 			box.Children(func() {
 				tagBg := theme.Composite(theme.WithAlpha(t.Color.Text.Primary, .06), style.panelTint)
 				sectionTag := func(label string) {
-					ui.Row(c).Height(20).Padding(0, t.Space.N6).Radius(t.Radius.ControlSm).
+					ui.Row(c).Height(20).Padding(0, 6).Radius(t.Radius.ControlSm).
 						Background(uikit.Color(tagBg)).AlignItems(ui.Center).Shrink(0).Children(func() {
 						caption(label)
 					})
@@ -904,13 +900,13 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 
 				// Input section
 				requestText := agentRequestText(request)
-				ui.Column(c).FillWidth().MinWidth(0).Padding(t.Space.N10, t.Space.N12).Gap(t.Space.N6).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.N8).AlignItems(ui.Center).Children(func() {
-						sectionTag(locales.AgentSessionInput())
+				ui.Column(c).FillWidth().MinWidth(0).Padding(10, 12).Gap(6).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+						sectionTag(locales.T("agentSessionInput"))
 						ui.Spacer(c)
 						if requestText != "" {
 							if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{
-								Key: "copy-input", Label: locales.CommonCopy() + locales.AgentSessionInput(), Size: uikit.SizeXs,
+								Key: "copy-input", Label: locales.T("commonCopy") + locales.T("agentSessionInput"), Size: uikit.SizeXs,
 							}).Clicked() {
 								mygo.Clipboard.WriteText(requestText)
 							}
@@ -942,7 +938,7 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 					ui.Row(c.Key(index)).FillWidth().MinWidth(0).
 						Background(uikit.Color(colors.bg)).
 						BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(uikit.Color(colors.border)).
-						Padding(t.Space.N8, t.Space.N12).Gap(t.Space.N8).AlignItems(ui.Center).Children(func() {
+						Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, uikit.IconSVG(calloutIcon)).Size(t.Size.IconSm, t.Size.IconSm).
 							TextColor(uikit.Color(colors.ink)).Shrink(0).PassThrough()
 						style.label(c, text).Font(family).FontSize(t.Font.Size.Footnote).
@@ -960,15 +956,15 @@ func (a *app) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, 
 				}
 				ui.Column(c).FillWidth().MinWidth(0).
 					BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(uikit.Color(style.divider)).
-					Padding(t.Space.N10, t.Space.N12).Gap(t.Space.N6).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.N8).AlignItems(ui.Center).Children(func() {
-						sectionTag(locales.AgentSessionOutput())
+					Padding(10, 12).Gap(6).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+						sectionTag(locales.T("agentSessionOutput"))
 						if block.dropped > 0 {
-							caption(fmt.Sprintf(locales.AgentSessionDropped(), block.dropped))
+							caption(fmt.Sprintf(locales.T("agentSessionDropped"), block.dropped))
 						}
 						ui.Spacer(c)
 						if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{
-							Key: "copy-output", Label: locales.CommonCopy() + locales.AgentSessionOutput(), Size: uikit.SizeXs,
+							Key: "copy-output", Label: locales.T("commonCopy") + locales.T("agentSessionOutput"), Size: uikit.SizeXs,
 						}).Clicked() {
 							mygo.Clipboard.WriteText(agentLinesPlainText(lines))
 						}
@@ -1001,22 +997,628 @@ func agentResultTone(result agentResult) uikit.Tone {
 func agentResultLabel(result agentResult) string {
 	showExit := result.status == "completed" || result.status == "failed"
 	if code := result.exitCode; code != nil && showExit {
-		return fmt.Sprintf(locales.AgentSessionExit(), *code)
+		return fmt.Sprintf(locales.T("agentSessionExit"), *code)
 	}
 	return mcpStageName(result.status)
 }
 
 func (style *agentRecordStyle) pill(c *ui.Context, label string, tone uikit.Tone, dot bool) {
 	t := theme.Current()
-	p := t.C.Badge
+
 	colors := style.badges[tone]
-	ui.Row(c).Height(p.HeightSm).Shrink(0).Padding(0, p.PaddingXCompact).Gap(t.Space.N4).AlignItems(ui.Center).Radius(p.Radius).
+	ui.Row(c).Height(t.Size.BadgeSmall).Shrink(0).Padding(0, 7).Gap(4).AlignItems(ui.Center).Radius(t.Radius.Pill).
 		Background(uikit.Color(colors.bg)).Role(ui.RoleStatus).Label(label).Children(func() {
 		if dot {
 			ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Size.DotSm / 2).
 				Background(uikit.Color(colors.dot)).Shrink(0).PassThrough()
 		}
-		style.label(c, label).Font(strings.Join(t.Font.Family.Ui, ", ")).FontSize(p.FontSizeCompact).
+		style.label(c, label).Font(t.Font.Family.Ui).FontSize(t.Font.Size.Caption).
 			TextColor(uikit.Color(colors.ink)).SingleLine().PassThrough()
 	})
+}
+
+// The record keeps the latest sessions and blocks, and each block its latest output lines.
+const (
+	agentSessionLimit   = 50
+	agentBlockLimit     = 200
+	agentLineLimit      = 2000
+	agentBlockByteLimit = 512 * 1024
+	// agentPendingLimit ends an output line that has no line feed.
+	agentPendingLimit = 16 * 1024
+	agentStringLimit  = 4 * 1024
+)
+
+// agentAllSessionsID selects the merged live activity stream across all AI sessions.
+const agentAllSessionsID = "__all__"
+
+// agentView is the read-only record of what one access key does on one
+// connection through MCP: one block for each operation. Each call is an
+// independent non-PTY operation, so it lives in MCP live sessions rather than
+// crowding manual terminal tabs.
+type agentView struct {
+	id           string
+	seq          int
+	keyID        string
+	keyName      string
+	connectionID string
+	endpoint     host
+	blocks       []*agentBlock
+	running      map[string]*agentBlock // by operation ID
+	last         time.Time
+	scroll       terminalScrollState
+	contentWidth float32
+	unread       bool
+}
+
+// agentBlock is one operation: its request, its output and how it ended.
+type agentBlock struct {
+	request mcpserver.Activity
+	// lines are the finished output lines of both streams, as they arrived.
+	lines   []terminalLine
+	bytes   int
+	streams [2]agentStream
+	// dropped counts earlier lines given up to agentLineLimit / agentBlockByteLimit.
+	dropped int
+	// results has one entry, or for an accepted transfer its queueing and
+	// latest task state, replaced when the task is resumed or changes state.
+	results []agentResult
+	queued  bool
+}
+
+// agentStream is stdout or stderr: what of an escape sequence and of a line
+// is still to come, and the colors in force.
+type agentStream struct {
+	filter  agentFilter
+	text    terminalTextState
+	pending []byte
+}
+
+type agentResult struct {
+	status, detail string
+	exitCode       *int
+	elapsed        time.Duration
+}
+
+// agentActivity runs on the window thread for every MCP activity, in order.
+func (a *app) agentActivity(event mcpserver.Activity) {
+	if a.ctx != nil && a.ctx.Err() != nil {
+		return
+	}
+	displayID := event.Connection.DisplayID()
+	id := event.KeyID + "\x00" + displayID
+	view := a.agents[id]
+	if event.Phase == mcpserver.ActivityStarted {
+		if view == nil {
+			a.nextAgentSeq++
+			view = &agentView{
+				id:           id,
+				seq:          a.nextAgentSeq,
+				keyID:        event.KeyID,
+				connectionID: displayID,
+				running:      map[string]*agentBlock{},
+				scroll:       terminalScrollState{offset: ui.ScrollState{Y: math.MaxFloat32}},
+			}
+			if a.agents == nil {
+				a.agents = map[string]*agentView{}
+			}
+			a.agents[id] = view
+		}
+		view.last, view.keyID, view.keyName, view.connectionID = event.At, event.KeyID, event.KeyName, displayID
+		view.endpoint = agentEndpoint(event.Connection)
+		block := &agentBlock{request: event}
+		view.running[event.OperationID] = block
+		view.blocks = append(view.blocks, block)
+		view.trimBlocks()
+		a.trimAgentViews()
+		a.agentChanged(view)
+		return
+	}
+	if view == nil {
+		return
+	}
+	block := view.running[event.OperationID]
+	if block == nil {
+		return
+	}
+	view.last = event.At
+	if event.Phase == mcpserver.ActivityOutput {
+		stream := 0
+		if event.Stderr {
+			stream = 1
+		}
+		block.write(stream, event.Data)
+		a.agentChanged(view)
+		return
+	}
+	block.flush()
+	block.results = append(block.results, agentResult{
+		status: event.Status, detail: event.Error, exitCode: event.ExitCode, elapsed: event.At.Sub(block.request.At),
+	})
+	if event.Status == "queued" {
+		block.queued = true
+	} else {
+		delete(view.running, event.OperationID)
+		view.trimBlocks()
+	}
+	a.agentChanged(view)
+}
+
+// agentTransferChanged updates the retained card even after a failed attempt
+// has left running. A retry belongs to the same operation and card.
+func (a *app) agentTransferChanged(operationID, status, detail string) {
+	for _, view := range a.agents {
+		index := slices.IndexFunc(view.blocks, func(block *agentBlock) bool {
+			return block.request.OperationID == operationID && block.queued
+		})
+		if index < 0 {
+			continue
+		}
+		block := view.blocks[index]
+		switch status {
+		case "queued", "running", "cancel_requested":
+			view.running[operationID] = block
+		default:
+			delete(view.running, operationID)
+		}
+		view.last = time.Now()
+		block.results = block.results[:1]
+		if status != "queued" {
+			block.results = append(block.results, agentResult{status: status, detail: detail, elapsed: view.last.Sub(block.request.At)})
+		}
+		view.trimBlocks()
+		a.agentChanged(view)
+		return
+	}
+}
+
+func agentEndpoint(connection mcpserver.Connection) host {
+	var endpoint host
+	if runtime, ok := connection.Runtime.(*fileSession); ok && runtime != nil {
+		endpoint = cloneHostEndpoint(runtime.endpoint)
+	}
+	endpoint.protocol = connection.Protocol
+	endpoint.name, endpoint.user, endpoint.address, endpoint.port = connection.Name, connection.User, connection.Host, connection.Port
+	return endpoint
+}
+
+func (a *app) trimAgentViews() {
+	for len(a.agents) > agentSessionLimit {
+		var oldest *agentView
+		for _, view := range a.agents {
+			if len(view.running) > 0 {
+				continue
+			}
+			if oldest == nil || view.last.Before(oldest.last) || (view.last.Equal(oldest.last) && view.seq < oldest.seq) {
+				oldest = view
+			}
+		}
+		if oldest == nil {
+			return
+		}
+		delete(a.agents, oldest.id)
+		if a.mcp.selectedAgentID == oldest.id {
+			a.mcp.selectedAgentID = ""
+		}
+	}
+}
+
+// A burst can exceed the limit while its operations are still running.
+func (v *agentView) trimBlocks() {
+	excess := len(v.blocks) - agentBlockLimit
+	if excess <= 0 {
+		return
+	}
+	v.blocks = slices.DeleteFunc(v.blocks, func(block *agentBlock) bool {
+		if excess == 0 || v.running[block.request.OperationID] == block {
+			return false
+		}
+		excess--
+		return true
+	})
+}
+
+// write adds a chunk of one stream: its finished lines join the block, and
+// the rest waits for its line feed.
+func (b *agentBlock) write(stream int, data []byte) {
+	s := &b.streams[stream]
+	s.pending = append(s.pending, s.filter.filter(data)...)
+	end := bytes.LastIndexByte(s.pending, '\n') + 1
+	if end == 0 && len(s.pending) > agentPendingLimit {
+		end = len(s.pending)
+		// The writer may split a UTF-8 rune across chunks.
+		for at := end - 1; at > end-utf8.UTFMax; at-- {
+			if utf8.RuneStart(s.pending[at]) {
+				if !utf8.FullRune(s.pending[at:]) {
+					end = at
+				}
+				break
+			}
+		}
+	}
+	if end == 0 {
+		return
+	}
+	b.add(stream, s.pending[:end])
+	s.pending = append(s.pending[:0], s.pending[end:]...)
+	if cap(s.pending) > 4*agentPendingLimit && len(s.pending) <= agentPendingLimit {
+		s.pending = slices.Clone(s.pending)
+	}
+}
+
+// flush ends the lines left unfinished when the operation ends.
+func (b *agentBlock) flush() {
+	for stream := range b.streams {
+		if s := &b.streams[stream]; len(s.pending) > 0 {
+			b.add(stream, s.pending)
+			s.pending = nil
+		}
+	}
+}
+
+func terminalLineBytes(line terminalLine) int {
+	n := 0
+	for _, span := range line {
+		n += len(span.Text)
+	}
+	return n
+}
+
+func splitTerminalLineBytes(line terminalLine, limit int) []terminalLine {
+	if limit <= 0 || terminalLineBytes(line) <= limit {
+		return []terminalLine{line}
+	}
+	var out []terminalLine
+	var cur terminalLine
+	curBytes := 0
+	flushLine := func() {
+		if len(cur) > 0 {
+			out = append(out, cur)
+			cur = nil
+			curBytes = 0
+		}
+	}
+	for _, span := range line {
+		for len(span.Text) > 0 {
+			avail := limit - curBytes
+			if avail <= 0 {
+				flushLine()
+				avail = limit
+			}
+			if len(span.Text) <= avail {
+				cur = append(cur, span)
+				curBytes += len(span.Text)
+				break
+			}
+			cut := avail
+			for cut > 0 && !utf8.RuneStart(span.Text[cut]) {
+				cut--
+			}
+			if cut == 0 {
+				if curBytes > 0 {
+					flushLine()
+					continue
+				}
+				_, cut = utf8.DecodeRuneInString(span.Text)
+			}
+			part := span
+			part.Text = span.Text[:cut]
+			cur = append(cur, part)
+			curBytes += cut
+			span.Text = span.Text[cut:]
+			if curBytes >= limit {
+				flushLine()
+			}
+		}
+	}
+	flushLine()
+	return out
+}
+
+func (b *agentBlock) add(stream int, text []byte) {
+	lines, _ := b.streams[stream].text.parse(strings.ToValidUTF8(string(text), "\uFFFD"))
+	if stream == 1 {
+		agentMarkErrors(lines)
+	}
+	for _, line := range lines {
+		for _, chunk := range splitTerminalLineBytes(line, agentPendingLimit) {
+			b.lines = append(b.lines, chunk)
+			b.bytes += terminalLineBytes(chunk)
+		}
+	}
+	drop := 0
+	for len(b.lines)-drop > agentLineLimit || (len(b.lines)-drop > 1 && b.bytes > agentBlockByteLimit) {
+		b.bytes -= terminalLineBytes(b.lines[drop])
+		drop++
+	}
+	if drop > 0 {
+		// Copy to release the text of the lines given up.
+		b.lines, b.dropped = slices.Clone(b.lines[drop:]), b.dropped+drop
+	}
+}
+
+// tail is the unfinished line of each stream, shown while its rest is awaited.
+func (b *agentBlock) tail() []terminalLine {
+	var lines []terminalLine
+	for stream := range b.streams {
+		s := b.streams[stream]
+		if len(s.pending) == 0 {
+			continue
+		}
+		// s is a copy: parsing ahead must not move the stream's own colors.
+		parsed, _ := s.text.parse(strings.ToValidUTF8(string(s.pending), "\uFFFD"))
+		if stream == 1 {
+			agentMarkErrors(parsed)
+		}
+		for _, line := range parsed {
+			lines = append(lines, splitTerminalLineBytes(line, agentPendingLimit)...)
+		}
+	}
+	return lines
+}
+
+// agentMarkErrors gives stderr text that has no color of its own the palette's red.
+func agentMarkErrors(lines []terminalLine) {
+	for _, line := range lines {
+		for i := range line {
+			if line[i].Foreground.kind == terminalDefault {
+				line[i].Foreground = terminalIndexed(1)
+			}
+		}
+	}
+}
+
+// agentChanged follows new content when the record was scrolled to its end.
+func (a *app) agentChanged(view *agentView) {
+	if view.scroll.offset.Y >= view.scroll.offset.MaxY {
+		view.scroll.offset.Y = math.MaxFloat32
+	}
+	if a.mcp.agentAllScroll.offset.Y >= a.mcp.agentAllScroll.offset.MaxY {
+		a.mcp.agentAllScroll.offset.Y = math.MaxFloat32
+	}
+	if !a.agentSessionVisible(view) {
+		view.unread = true
+	}
+}
+
+func (a *app) agentSessionVisible(view *agentView) bool {
+	if a.activeSection() != sectionMCP || a.mcp.activeTab != mcpTabSessions {
+		return false
+	}
+	if a.mcp.selectedAgentID == agentAllSessionsID {
+		return true
+	}
+	if a.mcp.selectedAgentID == view.id {
+		return true
+	}
+	if a.mcp.selectedAgentID == "" {
+		views := a.sortedAgentViews()
+		return len(views) > 0 && views[0] == view
+	}
+	return false
+}
+
+func (a *app) sortedAgentViews() []*agentView {
+	if len(a.agents) == 0 {
+		return nil
+	}
+	views := make([]*agentView, 0, len(a.agents))
+	for _, view := range a.agents {
+		views = append(views, view)
+	}
+	slices.SortFunc(views, func(left, right *agentView) int {
+		if order := right.last.Compare(left.last); order != 0 {
+			return order
+		}
+		return left.seq - right.seq
+	})
+	return views
+}
+
+func (a *app) agentRunningCount() int {
+	total := 0
+	for _, view := range a.agents {
+		total += len(view.running)
+	}
+	return total
+}
+
+func (a *app) agentUnreadCount() int {
+	total := 0
+	for _, view := range a.agents {
+		if view.unread {
+			total++
+		}
+	}
+	return total
+}
+
+func (a *app) agentIdleCount() int {
+	total := 0
+	for _, view := range a.agents {
+		if len(view.running) == 0 {
+			total++
+		}
+	}
+	return total
+}
+
+// agentViewFor finds the record of an audited operation's key and connection,
+// if this run has one.
+func (a *app) agentViewFor(keyID, connectionID string) *agentView {
+	display := connectionID
+	if a.mcpBackend != nil {
+		for _, connection := range a.mcpBackend.connections {
+			if connection.ID == connectionID {
+				display = connection.DisplayID()
+				break
+			}
+		}
+	}
+	return a.agents[keyID+"\x00"+display]
+}
+
+// revealAgentSession switches to the MCP live sessions tab and selects the
+// requested session (or keeps/selects the latest session when view is nil).
+func (a *app) revealAgentSession(view *agentView) {
+	a.agentPopoverOpen = false
+	a.switchSection(sectionMCP)
+	a.mcp.activeTab = mcpTabSessions
+	if view != nil {
+		a.mcp.selectedAgentID = view.id
+		view.unread = false
+		return
+	}
+	if a.mcp.selectedAgentID == agentAllSessionsID {
+		for _, item := range a.agents {
+			item.unread = false
+		}
+		return
+	}
+	if selected := a.agents[a.mcp.selectedAgentID]; selected != nil {
+		selected.unread = false
+		return
+	}
+	if views := a.sortedAgentViews(); len(views) > 0 {
+		a.mcp.selectedAgentID = views[0].id
+		views[0].unread = false
+	}
+}
+
+func (a *app) clearAgentSession(view *agentView) bool {
+	if view == nil || len(view.running) > 0 {
+		return false
+	}
+	delete(a.agents, view.id)
+	if a.mcp.selectedAgentID == view.id {
+		a.mcp.selectedAgentID = ""
+	}
+	return true
+}
+
+func (a *app) clearIdleAgentSessions() int {
+	removed := 0
+	for id, view := range a.agents {
+		if len(view.running) > 0 {
+			continue
+		}
+		delete(a.agents, id)
+		if a.mcp.selectedAgentID == id {
+			a.mcp.selectedAgentID = ""
+		}
+		removed++
+	}
+	if len(a.agents) <= 1 && a.mcp.selectedAgentID == agentAllSessionsID {
+		a.mcp.selectedAgentID = ""
+	}
+	return removed
+}
+
+// agentText keeps control characters out of request text.
+func agentText(value string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r >= 0x7f && r < 0xa0 {
+			return -1
+		}
+		return r
+	}, value)
+}
+
+// agentRequestText is what the operation was asked to run, read or write.
+func agentRequestText(event mcpserver.Activity) string {
+	if event.Tool == "ssh_exec" {
+		return agentText(event.Command)
+	}
+	target := agentText(event.Path)
+	if event.LocalPath != "" {
+		target += "  ⇄  " + agentText(event.LocalPath)
+	}
+	return target
+}
+
+// agentFilter passes command output on with its colors but nothing else that
+// is not text: of the escape sequences only SGR survives, and of the control
+// characters only tab, line feed and carriage return. A sequence may be split
+// between chunks.
+type agentFilter struct {
+	state       int
+	pending     []byte
+	stringBytes int
+}
+
+const (
+	agentGround = iota
+	agentEscape
+	agentCSI
+	agentString // OSC, DCS, APC, PM and SOS run to BEL or ST
+	agentStringEscape
+)
+
+func (f *agentFilter) filter(data []byte) []byte {
+	out := make([]byte, 0, len(data))
+	for _, b := range data {
+		switch f.state {
+		case agentGround:
+			switch {
+			case b == 0x1b:
+				f.state, f.pending = agentEscape, append(f.pending[:0], b)
+			case b == '\n' || b == '\r' || b == '\t' || b >= 0x20 && b != 0x7f:
+				out = append(out, b)
+			}
+		case agentEscape:
+			switch b {
+			case '[':
+				f.state, f.pending = agentCSI, append(f.pending, b)
+			case ']', 'P', '_', '^', 'X':
+				f.state, f.stringBytes = agentString, 0
+			default:
+				f.state = agentGround
+			}
+		case agentCSI:
+			switch {
+			case b >= 0x40 && b <= 0x7e:
+				if b == 'm' {
+					out = append(append(out, f.pending...), b)
+				}
+				f.state = agentGround
+			case b == 0x1b:
+				f.state, f.pending = agentEscape, append(f.pending[:0], b)
+			case len(f.pending) < 64:
+				f.pending = append(f.pending, b)
+			default:
+				f.state = agentGround
+			}
+		case agentString:
+			switch b {
+			case 0x07:
+				f.state, f.stringBytes = agentGround, 0
+			case 0x1b:
+				f.stringBytes++
+				if f.stringBytes >= agentStringLimit {
+					f.state, f.stringBytes = agentGround, 0
+				} else {
+					f.state = agentStringEscape
+				}
+			default:
+				f.stringBytes++
+				if f.stringBytes >= agentStringLimit {
+					f.state, f.stringBytes = agentGround, 0
+				}
+			}
+		case agentStringEscape:
+			if b == '\\' {
+				f.state, f.stringBytes = agentGround, 0
+			} else {
+				f.stringBytes++
+				if f.stringBytes >= agentStringLimit {
+					f.state, f.stringBytes = agentGround, 0
+				} else if b != 0x1b {
+					f.state = agentString
+				}
+			}
+		}
+	}
+	return out
 }

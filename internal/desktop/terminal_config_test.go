@@ -125,7 +125,7 @@ func TestImportTerminalThemeRejectsInvalidAndConflictingFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := a.importTerminalTheme(path); err == nil || err.Error() != fmt.Sprintf(
-		locales.MessageAColorSchemeFileNamedAlreadyExistsRenameItBeforeImporting(),
+		locales.T("messageAColorSchemeFileNamedAlreadyExistsRenameItBeforeImporting"),
 		"Test Theme",
 	) {
 		t.Fatalf("expected filename conflict, got %v", err)
@@ -162,7 +162,7 @@ func TestImportTerminalThemeRejectsDuplicateSchemeName(t *testing.T) {
 			t.Fatal(err)
 		}
 		if index == 1 && (err == nil || err.Error() != fmt.Sprintf(
-			locales.MessageColorSchemeNameIsAlreadyUsedByFile(),
+			locales.T("messageColorSchemeNameIsAlreadyUsedByFile"),
 			"Duplicate Test Theme",
 			"first",
 		)) {

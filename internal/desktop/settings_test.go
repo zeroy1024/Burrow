@@ -106,14 +106,14 @@ func TestSystemContrastFollowsPreferencesAndPreservesAccent(t *testing.T) {
 			if high.Color.Accent.Default != wantAccent || high.IsDark != darkMode {
 				t.Fatalf("accent %s, dark %t: preference change replaced the selected appearance", accent, darkMode)
 			}
-			group := theme.Composite(high.C.Settings.GroupBg, high.C.Card.Bg)
-			if high.C.Input.Border == normal.C.Input.Border || theme.Contrast(high.C.Input.Border, group) < 4.5 ||
-				theme.Contrast(high.C.Input.Placeholder, group) < 7 || high.C.Scrollbar.Color.A <= normal.C.Scrollbar.Color.A ||
-				high.C.Input.FocusShadow[0].Spread <= normal.C.Input.FocusShadow[0].Spread || bytes.Equal(before, draw()) {
+			group := theme.Composite(high.Color.Surface.SettingsGroup, high.Color.Surface.Card)
+			if high.Color.Border.Field == normal.Color.Border.Field || theme.Contrast(high.Color.Border.Field, group) < 4.5 ||
+				theme.Contrast(high.Color.Text.Placeholder, group) < 7 || high.Color.Status.Scrollbar.A <= normal.Color.Status.Scrollbar.A ||
+				high.Shadow.InputFocus[0].Spread <= normal.Shadow.InputFocus[0].Spread || bytes.Equal(before, draw()) {
 				t.Fatalf("accent %s, dark %t: high contrast did not strengthen controls", accent, darkMode)
 			}
 			for _, surface := range []*theme.Theme{terminalLightSurface, terminalDarkSurface} {
-				if surface.Color.Accent.Default != wantAccent || surface.C.Scrollbar.Color.A != high.C.Scrollbar.Color.A {
+				if surface.Color.Accent.Default != wantAccent || surface.Color.Status.Scrollbar.A != high.Color.Status.Scrollbar.A {
 					t.Fatal("terminal chrome did not follow the accent and contrast preferences")
 				}
 			}
@@ -140,15 +140,15 @@ func TestNotificationSurfacePreferences(t *testing.T) {
 				a.prefs.Translucency = translucent
 				a.applyColorPreferences(isDark, mygo.ThemePreferences{ReduceTransparency: systemReduced})
 				s := theme.Current()
-				if wantOpaque := systemReduced || !translucent; (s.C.Toast.Bg.A == 255) != wantOpaque ||
-					s.C.Tooltip.Bg != s.C.Toast.Bg || uikit.UITheme(s).Inverse != uikit.Color(s.C.Tooltip.Bg) {
+				if wantOpaque := systemReduced || !translucent; (s.Color.Tooltip.Bg.A == 255) != wantOpaque ||
+					s.Color.Tooltip.Bg != s.Color.Tooltip.Bg || uikit.UITheme(s).Inverse != uikit.Color(s.Color.Tooltip.Bg) {
 					t.Errorf("dark=%t reduced=%t translucent=%t: notification and tooltip surfaces disagree with preference", isDark, systemReduced, translucent)
 				}
 				// White is the lightest backdrop that can show through these dark overlays.
-				background := theme.Composite(s.C.Toast.Bg, theme.Hex("#ffffff"))
-				kbd := s.C.Kbd
-				if theme.Contrast(s.C.Toast.Action, background) < 4.5 ||
-					theme.Contrast(kbd.InkText, theme.Composite(kbd.InkBg, background)) < 4.5 {
+				background := theme.Composite(s.Color.Tooltip.Bg, theme.Hex("#ffffff"))
+
+				if theme.Contrast(s.Color.Toast.Action, background) < 4.5 ||
+					theme.Contrast(s.Color.Keycap.InkText, theme.Composite(s.Color.Keycap.InkBg, background)) < 4.5 {
 					t.Errorf("%s: notification action or shortcut is faint over white", s.Name)
 				}
 			}

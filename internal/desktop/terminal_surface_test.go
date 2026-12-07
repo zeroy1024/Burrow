@@ -33,7 +33,7 @@ func TestTransparentTerminalBackgroundMatchesHistoryAndLiveGrid(t *testing.T) {
 			theme.Set(test.theme)
 			scheme := &termtheme.Scheme{Background: test.background, Foreground: test.theme.Color.Text.Primary}
 			backdrop := theme.Hex("#7082ac")
-			stable := theme.Composite(scheme.Background, test.theme.C.Window.Bg)
+			stable := theme.Composite(scheme.Background, test.theme.Color.Bg.Window)
 			a := &app{prefs: appPreferences{Translucency: true}}
 			session := new(remoteSession)
 			reader, writer := io.Pipe()

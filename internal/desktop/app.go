@@ -247,16 +247,16 @@ func Run() (runErr error) {
 		return nil
 	}
 	if err := localfs.MkdirAll(directory, 0700); err != nil {
-		return locales.Errorf(locales.MessageProtectAppDataDirectory, err)
+		return locales.Errf("messageProtectAppDataDirectory", err)
 	}
 	if err := nativeterm.Load(); err != nil {
-		return locales.Errorf(locales.MessageLoadNativeTerminal, err)
+		return locales.Errf("messageLoadNativeTerminal", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	data, err := openDesktopData(ctx, directory)
 	if err != nil {
 		cancel()
-		return locales.Errorf(locales.MessageOpenAppDatabase, err)
+		return locales.Errf("messageOpenAppDatabase", err)
 	}
 
 	a := &app{
@@ -288,7 +288,7 @@ func Run() (runErr error) {
 		}
 	})
 	for i := range a.pages {
-		a.pages[i].sidebarWidth = theme.Current().C.Sider.Width
+		a.pages[i].sidebarWidth = theme.Current().Size.Sider
 	}
 	a.terminalError = a.loadTerminalSettings()
 	if err := a.loadAppPreferences(); err != nil {
@@ -338,13 +338,13 @@ func Run() (runErr error) {
 		a.window = mygo.NewWindow(mygo.WindowOptions{
 			Title:                "Burrow",
 			Hidden:               true,
-			Width:                int(t.C.Desktop.WindowWidth),
-			Height:               int(t.C.Desktop.WindowHeight),
-			MinWidth:             int(t.C.Desktop.WindowMinWidth),
-			MinHeight:            int(t.C.Desktop.WindowMinHeight),
+			Width:                int(t.Size.WindowWidth),
+			Height:               int(t.Size.WindowHeight),
+			MinWidth:             int(t.Size.WindowMinWidth),
+			MinHeight:            int(t.Size.WindowMinHeight),
 			TitleBarStyle:        mygo.TitleBarHidden,
-			TitleBarHeight:       int(t.C.Titlebar.Height),
-			TrafficLightPosition: &mygo.Point{X: int(t.C.Desktop.TrafficLightX), Y: int(t.C.Desktop.TrafficLightY)},
+			TitleBarHeight:       int(t.Size.Titlebar),
+			TrafficLightPosition: &mygo.Point{X: int(12), Y: int(t.Size.TrafficLightY)},
 			BackgroundColor:      "#00000000",
 			Transparent:          true,
 			Vibrancy:             material,
@@ -413,9 +413,7 @@ func Run() (runErr error) {
 			a.resetQuitAttempt()
 			a.discardRequestedMigration()
 			e.PreventDefault()
-			a.files.notice = &uikit.ToastProps{ID: "work-before-quit", Tone: uikit.ToneWarning, Title: locales.Deferred(
-				locales.MessageAFileOrCredentialOperationIsInProgressWaitForItToFinish,
-			)}
+			a.files.notice = &uikit.ToastProps{ID: "work-before-quit", Tone: uikit.ToneWarning, Title: locales.Key("messageAFileOrCredentialOperationIsInProgressWaitForItToFinish")}
 			if a.window != nil {
 				a.showMainWindow()
 				a.window.Invalidate()
@@ -430,7 +428,7 @@ func Run() (runErr error) {
 				if err != nil {
 					a.quitPending = false
 					a.discardRequestedMigration()
-					a.persistenceNotice(locales.MessageUnableToSaveBeforeQuitting, err)
+					a.persistenceNotice(locales.Fn("messageUnableToSaveBeforeQuitting"), err)
 					a.showMainWindow()
 					return
 				}
@@ -442,7 +440,7 @@ func Run() (runErr error) {
 						if mcpWasRunning {
 							a.startMCPBackend()
 						}
-						a.persistenceNotice(locales.MessageUnableToStopTheMcpService, err)
+						a.persistenceNotice(locales.Fn("messageUnableToStopTheMcpService"), err)
 						a.showMainWindow()
 						return
 					}
@@ -453,7 +451,7 @@ func Run() (runErr error) {
 							if mcpWasRunning {
 								a.startMCPBackend()
 							}
-							a.persistenceNotice(locales.MessageUnableToSaveTransferHistory, err)
+							a.persistenceNotice(locales.Fn("messageUnableToSaveTransferHistory"), err)
 							a.showMainWindow()
 							return
 						}
@@ -464,7 +462,7 @@ func Run() (runErr error) {
 								if mcpWasRunning {
 									a.startMCPBackend()
 								}
-								a.persistenceNotice(locales.MigrationScheduleFailed, err)
+								a.persistenceNotice(locales.Fn("migrationScheduleFailed"), err)
 								a.showMainWindow()
 								return
 							}
@@ -522,7 +520,7 @@ func (a *app) view(c *ui.Context) {
 	t := theme.Current()
 	a.theme = uikit.Install(c)
 	uikit.SetBackdropTranslucent(c, a.surfaceTranslucent(c))
-	background := uikit.Color(t.C.Window.Bg)
+	background := uikit.Color(t.Color.Bg.Window)
 	headerBackground, contentBackground := ui.Transparent, ui.Transparent
 	if a.translucencyEnabled(c) && c.Vibrancy() {
 		switch runtime.GOOS {
@@ -530,7 +528,7 @@ func (a *app) view(c *ui.Context) {
 			// Let the native sidebar vibrancy show cleanly without a heavy gray veil;
 			// keep a light tint only under High Contrast for extra edge separation.
 			if c.Preferences().HighContrast {
-				background = background.Alpha(t.C.Window.TintOpacity)
+				background = background.Alpha(t.Opacity.WindowTint)
 			} else {
 				background = ui.Transparent
 			}
@@ -538,7 +536,7 @@ func (a *app) view(c *ui.Context) {
 			// Mica supplies the base color; content cards keep their own fills.
 			background = ui.Transparent
 		default:
-			headerBackground = background.Alpha(t.C.Titlebar.TintOpacity)
+			headerBackground = background.Alpha(t.Opacity.TitlebarTint)
 			contentBackground = background
 			background = ui.Transparent
 		}
@@ -588,7 +586,9 @@ func (a *app) view(c *ui.Context) {
 	if a.page().sidebarCollapsed {
 		target = 0
 	}
-	shown := root.AnimateTo(sidebarMotionKey(a.section), target, a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)}))
+	sidebarSpring := uikit.Spring(t.Motion.Spring.Smooth)
+	sidebarSpring.Precision = 0.002
+	shown := root.AnimateTo(sidebarMotionKey(a.section), target, a.positionAnimation(ui.Animation{Spring: sidebarSpring}))
 	root.Children(func() {
 		header := ui.Column(c).Key(pageHeaderKey(active)).FillWidth().Shrink(0).Background(headerBackground)
 		a.splash.pose(c, header, splashTabs)
@@ -613,12 +613,12 @@ func (a *app) view(c *ui.Context) {
 				case sectionSSH, sectionFiles:
 					a.workspace(c, shown)
 				case sectionMCP:
-					ui.Box(c).Fill().Padding(0, t.C.Window.Gutter, t.C.Window.Gutter, 0).
+					ui.Box(c).Fill().Padding(0, 8, 8, 0).
 						Children(func() { a.mcpPage(c) })
 				case sectionGateways:
-					ui.Box(c).Fill().Padding(0, t.C.Window.Gutter, t.C.Window.Gutter, 0).Children(func() { a.gatewayPage(c) })
+					ui.Box(c).Fill().Padding(0, 8, 8, 0).Children(func() { a.gatewayPage(c) })
 				case sectionSettings:
-					ui.Box(c).Fill().Padding(0, t.C.Window.Gutter, t.C.Window.Gutter, 0).
+					ui.Box(c).Fill().Padding(0, 8, 8, 0).
 						Children(func() { a.settingsPage(c) })
 				}
 			})
@@ -644,9 +644,7 @@ func (a *app) view(c *ui.Context) {
 		}
 		uikit.Toast(
 			c,
-			uikit.ToastProps{ID: "terminal-settings-error", Title: locales.Deferred(
-				locales.MessageTerminalSettings,
-			), Detail: locales.ErrorText(
+			uikit.ToastProps{ID: "terminal-settings-error", Title: locales.Key("messageTerminalSettings"), Detail: locales.ErrorText(
 				a.terminalError,
 			), Tone: uikit.ToneDanger},
 		)
@@ -695,10 +693,10 @@ func (a *app) view(c *ui.Context) {
 		uikit.Toast(c, *a.migrationNotice)
 		a.migrationNotice = nil
 	}
-	uikit.ToastViewport(c, uikit.MotionOverride(a.reduceMotion(c)))
+	uikit.ToastViewport(c, a.motion(c))
 	if a.interactionBlocked() {
 		ui.Overlay(c.Key("application-input-shield"), func() {
-			uikit.InputShield(c).Modal().AutoFocus().Role(ui.RoleStatus).Label(locales.MessageProcessing2())
+			uikit.InputShield(c).Modal().AutoFocus().Role(ui.RoleStatus).Label(locales.T("messageProcessing2"))
 		})
 	}
 	if a.splash.visible {
@@ -716,16 +714,16 @@ func (a *app) navigation(c *ui.Context) {
 	rail.Children(func() {
 		a.navigationButton(c, sectionSSH, "SSH", terminalIcon)
 		a.navigationButton(c, sectionFiles, "SFTP / FTP", filesIcon)
-		a.navigationButton(c, sectionGateways, locales.GatewaysTitle(), routeIcon)
+		a.navigationButton(c, sectionGateways, locales.T("gatewaysTitle"), routeIcon)
 		a.navigationButton(c, sectionMCP, "MCP", mcpIcon)
 		ui.Spacer(c).DragWindow()
-		a.navigationButton(c, sectionSettings, locales.SettingsTitle(), settingsIcon)
+		a.navigationButton(c, sectionSettings, locales.T("settingsTitle"), settingsIcon)
 	})
 }
 
 func (a *app) navigationButton(c *ui.Context, target section, label string, icon *ui.SVG) {
 	props := uikit.RailButtonProps{
-		Motion:   uikit.MotionOverride(a.reduceMotion(c)),
+		Motion:   a.motion(c),
 		Key:      label,
 		Label:    label,
 		Icon:     icon,
@@ -748,13 +746,11 @@ func (a *app) navigationButton(c *ui.Context, target section, label string, icon
 		if a.agentRunningCount() > 0 || (a.agentUnreadCount() > 0 && !onLiveSessions) {
 			dotTarget = 1
 		}
-		if opacity := uikit.Visual(button, "mcp-agent-dot", dotTarget, t.C.Rail.Transition); opacity > 0 {
-			button.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				size := t.Size.DotSm
-				p.Fill(ui.Rect{X: r.X + r.W - size - t.Space.N4, Y: r.Y + t.Space.N4, W: size, H: size},
-					uikit.Color(t.Color.Accent.Default).Alpha(opacity), size/2)
-			})
-		}
+		uikit.DrawFadeOver(c, button, "mcp-agent-dot", dotTarget, t.Motion.Duration.Focus, func(p *ui.Painter, r ui.Rect, opacity float32) {
+			size := t.Size.DotSm
+			p.Fill(ui.Rect{X: r.X + r.W - size - 4, Y: r.Y + 4, W: size, H: size},
+				uikit.Color(t.Color.Accent.Default).Alpha(opacity), size/2)
+		})
 	}
 }
 
@@ -765,11 +761,13 @@ func (a *app) workspace(c *ui.Context, shown float32) {
 	if a.section != sectionSSH || !a.statusVisible {
 		statusTarget = 0
 	}
-	statusShown := panel.AnimateTo("status", statusTarget, a.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)}))
-	statusOpacity := uikit.Visual(panel, "status-opacity", statusTarget, t.C.Desktop.SidebarDuration)
+	statusSpring := uikit.Spring(t.Motion.Spring.Smooth)
+	statusSpring.Precision = 0.002
+	statusShown := panel.AnimateTo("status", statusTarget, a.positionAnimation(ui.Animation{Spring: statusSpring}))
+	statusOpacity := uikit.Visual(panel, "status-opacity", statusTarget, t.Motion.Duration.Sidebar)
 	panel.Children(func() {
 		sidebar := uikit.Card(c, a.cardProps(c, uikit.CardSidebar)).Key("sessions").Width(a.page().sidebarWidth * shown).Shrink(0).
-			MarginEnd(t.C.Window.Gutter * shown).Hidden(shown == 0)
+			MarginEnd(8 * shown).Hidden(shown == 0)
 		a.splash.pose(c, sidebar, splashSidebar)
 		sidebar.Children(func() { a.sidebar(c, shown) })
 		if a.section == sectionFiles {
@@ -779,15 +777,15 @@ func (a *app) workspace(c *ui.Context, shown float32) {
 		}
 		width, height := c.Size()
 		// Both cards and the terminal use this frame's sidebar/monitor progress.
-		sidebarWidth := (a.page().sidebarWidth + t.C.Window.Gutter) * shown
-		statusWidth := (t.Size.StatsPanel + t.C.Window.Gutter) * statusShown
+		sidebarWidth := (a.page().sidebarWidth + 8) * shown
+		statusWidth := (t.Size.StatsPanel + 8) * statusShown
 		size := ui.Point{
-			X: width - t.C.Rail.Width - t.C.Window.Gutter - sidebarWidth - statusWidth,
-			Y: height - max(t.C.Titlebar.Height, c.TitleBar().Height) - t.C.Window.Gutter,
+			X: width - t.Size.Rail - 8 - sidebarWidth - statusWidth,
+			Y: height - max(t.Size.Titlebar, c.TitleBar().Height) - 8,
 		}
 		a.sshWorkspace(c, size)
 		status := uikit.Card(c, a.cardProps(c, uikit.CardDefault)).Key("status").Width(t.Size.StatsPanel * statusShown).Shrink(0).
-			MarginStart(t.C.Window.Gutter * statusShown).Hidden(statusShown == 0 && statusOpacity == 0)
+			MarginStart(8 * statusShown).Hidden(statusShown == 0 && statusOpacity == 0)
 		a.splash.pose(c, status, splashStatus)
 		if !a.statusVisible {
 			status.PassThrough()
@@ -800,7 +798,7 @@ func (a *app) workspace(c *ui.Context, shown float32) {
 		status.Opacity(statusOpacity).Children(func() {
 			if a.statusVisible {
 				uikit.SidePanelBody(c).Key("status-content").Transition(ui.ElementTransition{
-					Colors: true, Duration: t.C.Desktop.SidebarDuration, Exit: &ui.Motion{},
+					Colors: true, Duration: t.Motion.Duration.Sidebar, Exit: &ui.Motion{},
 				}).Children(func() { a.serverStatus(c) })
 			}
 		})
@@ -810,16 +808,16 @@ func (a *app) workspace(c *ui.Context, shown float32) {
 
 func (a *app) sidebarResizeHandle(c *ui.Context, shown float32) {
 	t := theme.Current()
-	label := locales.MessageResizeSessionSidebar()
+	label := locales.T("messageResizeSessionSidebar")
 	switch a.section {
 	case sectionFiles:
-		label = locales.MessageResizeSiteSidebar()
+		label = locales.T("messageResizeSiteSidebar")
 	case sectionSettings:
-		label = locales.MessageResizeSettingsSidebar()
+		label = locales.T("messageResizeSettingsSidebar")
 	}
 	// The transparent resize target covers the gap above both cards.
 	edge := uikit.SidebarDivider(c, label, a.page().sidebarWidth*shown, shown)
-	uikit.ResizeGutter(c, edge, &a.page().sidebarWidth, t.C.Desktop.SiderMinWidth, t.C.Desktop.SiderMaxWidth, false)
+	uikit.ResizeGutter(c, edge, &a.page().sidebarWidth, t.Size.SiderMinWidth, t.Size.SiderMaxWidth, false)
 }
 
 func (a *app) resetQuitAttempt() {

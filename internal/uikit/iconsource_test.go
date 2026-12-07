@@ -55,15 +55,10 @@ func TestLucideIconsCompleteAndParseable(t *testing.T) {
 		t.Fatal("no IconName constants found in iconsource.go")
 	}
 
-	usedFiles := make(map[string]bool, len(iconFiles))
+	usedFiles := make(map[string]bool, len(names))
 	for _, name := range names {
 		if name != IconMCP {
-			fileName, ok := iconFiles[name]
-			if !ok {
-				t.Errorf("IconName %q is missing from iconFiles", name)
-				continue
-			}
-			usedFiles[fileName+".svg"] = true
+			usedFiles[string(name)+".svg"] = true
 		}
 		if svg := IconSVG(name); svg == nil {
 			t.Errorf("IconSVG(%q) returned nil", name)

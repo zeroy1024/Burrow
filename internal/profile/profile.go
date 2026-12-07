@@ -1,0 +1,442 @@
+package profile
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/zeroy1024/Burrow/internal/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/sshclient"
+	"github.com/zeroy1024/Burrow/internal/wggateway"
+)
+
+type Config struct {
+	Gateway          string        `json:"gateway,omitempty"`
+	GatewayRoute     *[]GatewayHop `json:"gatewayRoute,omitempty"`
+	ID               string        `json:"id"`
+	Auth             string        `json:"auth"`
+	KeyID            string        `json:"keyId,omitempty"`
+	PortEdited       bool          `json:"portEdited"`
+	SSH              *SSHOptions   `json:"ssh,omitempty"`
+	Files            *FileOptions  `json:"files,omitempty"`
+	PasswordSaved    bool          `json:"passwordSaved,omitempty"`
+	PasswordRevision string        `json:"passwordRevision,omitempty"`
+	CreatedAt        time.Time     `json:"createdAt"`
+	UpdatedAt        time.Time     `json:"updatedAt"`
+}
+
+type SSHOptions struct {
+	KeepAlive   int      `json:"keepAlive"`             // TCP keepalive seconds
+	HealthCheck int      `json:"healthCheck,omitempty"` // SSH health-check seconds; zero is off
+	InitCommand string   `json:"initCommand,omitempty"`
+	TermScheme  string   `json:"termScheme,omitempty"`
+	Env         []string `json:"env,omitempty"`
+	// Platform pins the remote system; empty detects it on connect.
+	Platform string        `json:"platform,omitempty"`
+	Forwards []ForwardRule `json:"forwards,omitempty"`
+}
+
+type FileOptions struct {
+	RemoteDir string `json:"remoteDir,omitempty"`
+	LocalDir  string `json:"localDir,omitempty"`
+	Encoding  string `json:"encoding"`
+	FTPMode   string `json:"ftpMode,omitempty"`
+	FTPTLS    string `json:"ftpTls,omitempty"`
+}
+
+type Endpoint struct {
+	Config
+	Protocol string `json:"protocol"`
+	Name     string `json:"name"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	User     string `json:"user"`
+	GroupID  int    `json:"groupId"`
+	Order    int    `json:"order"`
+	OS       int    `json:"os"`
+	System   string `json:"system,omitempty"`
+}
+
+type SOCKSGateway struct {
+	Address          string `json:"address"`
+	Port             int    `json:"port"`
+	Username         string `json:"username,omitempty"`
+	PasswordSaved    bool   `json:"passwordSaved,omitempty"`
+	PasswordRevision string `json:"passwordRevision,omitempty"`
+}
+
+// Captured routes contain endpoint and credential references, never passwords.
+// A non-nil empty route means explicitly captured direct access.
+type GatewayHop struct {
+	ID    string            `json:"id"`
+	Name  string            `json:"name"`
+	Kind  string            `json:"kind"`
+	SSH   *Endpoint         `json:"ssh,omitempty"`
+	SOCKS *SOCKSGateway     `json:"socks,omitempty"`
+	WG    *wggateway.Config `json:"wireguard,omitempty"`
+}
+
+const DefaultForwardListenHost = "127.0.0.1"
+
+type ForwardRule struct {
+	ID         string `json:"id"`
+	Name       string `json:"name,omitempty"`
+	ListenHost string `json:"listenHost,omitempty"`
+	LocalPort  int    `json:"localPort"`
+	TargetHost string `json:"targetHost,omitempty"`
+	TargetPort int    `json:"targetPort,omitempty"`
+	SOCKS      bool   `json:"socks,omitempty"`
+}
+
+func (r ForwardRule) Target() (string, error) {
+	if r.SOCKS {
+		return "", nil
+	}
+	address, err := sshclient.ForwardTarget(r.TargetHost, r.TargetPort)
+	if err != nil {
+		return "", locales.Err("forwardInvalidTarget")
+	}
+	return address, nil
+}
+
+func (r ForwardRule) EffectiveListenHost() string {
+	if r.ListenHost == "" {
+		return DefaultForwardListenHost
+	}
+	return r.ListenHost
+}
+
+func ParseForwardListenIP(value string) (netip.Addr, error) {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		value = value[1 : len(value)-1]
+	}
+	ip, err := netip.ParseAddr(value)
+	if err != nil {
+		return netip.Addr{}, locales.Err("forwardInvalidListenHost")
+	}
+	return ip.Unmap(), nil
+}
+
+func (r ForwardRule) BindAddress() (netip.AddrPort, error) {
+	if r.LocalPort < 1024 || r.LocalPort > 65535 {
+		return netip.AddrPort{}, locales.Err("forwardInvalidLocalPort")
+	}
+	ip, err := ParseForwardListenIP(r.EffectiveListenHost())
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	if r.SOCKS && !ip.IsLoopback() {
+		return netip.AddrPort{}, locales.Err("forwardInvalidListenHost")
+	}
+	return netip.AddrPortFrom(ip, uint16(r.LocalPort)), nil
+}
+
+func (r ForwardRule) LocalAddress() string {
+	bind, _ := r.BindAddress()
+	return bind.String()
+}
+
+func (r ForwardRule) Kind() string {
+	if r.SOCKS {
+		return locales.T("forwardSOCKS")
+	}
+	return locales.T("forwardLocal")
+}
+
+func (r ForwardRule) Title() string {
+	if r.Name != "" {
+		return r.Name
+	}
+	return r.Kind()
+}
+
+func RouteIdentity(route []GatewayHop, scope string, sshStep func(int) (Endpoint, string, string)) string {
+	var identity strings.Builder
+	fmt.Fprintf(&identity, "%q\n", scope)
+	sshIndex := 0
+	for _, hop := range route {
+		fmt.Fprintf(&identity, "%q %q\n", hop.ID, hop.Kind)
+		switch hop.Kind {
+		case "wireguard":
+			if hop.WG != nil {
+				data, _ := json.Marshal(hop.WG)
+				fmt.Fprintf(&identity, "%s\n", data)
+			}
+		case "socks5":
+			if hop.SOCKS != nil {
+				s := hop.SOCKS
+				fmt.Fprintf(&identity, "%q %d %q %t %q\n", s.Address, s.Port, s.Username, s.PasswordSaved, s.PasswordRevision)
+			}
+		case "ssh":
+			var h Endpoint
+			var secretID, fingerprint string
+			if sshStep != nil {
+				h, secretID, fingerprint = sshStep(sshIndex)
+			} else if hop.SSH != nil {
+				h = *hop.SSH
+			}
+			sshIndex++
+			keepalive, healthCheck := 0, 0
+			if h.SSH != nil {
+				keepalive = h.SSH.KeepAlive
+				healthCheck = h.SSH.HealthCheck
+			}
+			fmt.Fprintf(&identity, "%q %q %d %q %q %q %t %q %d %d %q %q\n",
+				h.ID, h.Host, h.Port, h.User, h.Auth, h.KeyID,
+				h.PasswordSaved, h.PasswordRevision, keepalive, healthCheck, secretID, fingerprint)
+		}
+	}
+	return identity.String()
+}
+
+func SameRoute(left, right *[]GatewayHop) bool {
+	if (left == nil) != (right == nil) {
+		return false
+	}
+	if left == nil {
+		return true
+	}
+	identity := func(route []GatewayHop) string {
+		var steps []*Endpoint
+		for _, hop := range route {
+			if hop.Kind == "ssh" {
+				steps = append(steps, hop.SSH)
+			}
+		}
+		return RouteIdentity(route, "", func(i int) (Endpoint, string, string) {
+			if i < 0 || i >= len(steps) || steps[i] == nil {
+				return Endpoint{}, "", ""
+			}
+			return *steps[i], "", ""
+		})
+	}
+	return identity(*left) == identity(*right)
+}
+
+// System IDs are stored in endpoint snapshots. Append new values before SystemCount.
+const (
+	SystemUbuntu = iota
+	SystemDebian
+	SystemCentOS
+	SystemAlpine
+	SystemFedora
+	SystemLinux
+	SystemArch
+	SystemMacOS
+	SystemWindows
+	SystemRedHat
+	SystemRockyLinux
+	SystemAlmaLinux
+	SystemOpenSUSE
+	SystemKali
+	SystemLinuxMint
+	SystemRaspberryPiOS
+	SystemDeepin
+	SystemFreeBSD
+	SystemCount
+)
+
+var hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$`)
+
+func ValidHost(value string) bool {
+	if strings.IndexFunc(value, unicode.IsSpace) >= 0 {
+		return false
+	}
+	if strings.HasPrefix(value, "[") || strings.HasSuffix(value, "]") {
+		return strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") && net.ParseIP(value[1:len(value)-1]) != nil
+	}
+	if net.ParseIP(value) != nil {
+		return true
+	}
+	if len(value) > 253 || strings.ContainsAny(value, ":[]/") {
+		return false
+	}
+	value = strings.TrimSuffix(value, ".")
+	for _, label := range strings.Split(value, ".") {
+		if len(label) > 63 || !hostnamePattern.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func (config Config) Validate(protocol string, keyIDs map[string]bool) error {
+	if config.ID == "" {
+		return errors.New("empty session id")
+	}
+	if !slices.Contains([]string{"password", "key", "agent", "anonymous"}, config.Auth) {
+		return errors.New("invalid authentication method")
+	}
+	if protocol == "ftp" && config.Auth != "password" && config.Auth != "anonymous" {
+		return errors.New("invalid FTP authentication method")
+	}
+	if protocol != "ftp" && config.Auth == "anonymous" {
+		return errors.New("anonymous authentication requires FTP")
+	}
+	if config.Auth == "key" && !keyIDs[config.KeyID] {
+		return errors.New("session references a missing private key")
+	}
+	if options := config.SSH; options != nil {
+		if options.KeepAlive < 0 || options.KeepAlive > 3600 {
+			return errors.New("invalid keepalive interval")
+		}
+		if options.HealthCheck < 0 || options.HealthCheck > 3600 {
+			return locales.Err("sshHealthCheckInvalid")
+		}
+		if !validPlatformOverride(options.Platform) {
+			return errors.New("invalid remote platform")
+		}
+		if err := validateForwardRules(options.Forwards); err != nil {
+			return err
+		}
+	}
+	if config.GatewayRoute != nil {
+		if err := ValidateRoute(*config.GatewayRoute); err != nil {
+			return err
+		}
+	}
+	if options := config.Files; options != nil {
+		if !slices.Contains([]string{"UTF-8", "GBK", "GB18030", "Big5", "Shift_JIS", "EUC-KR", "ISO-8859-1"}, options.Encoding) {
+			return errors.New("invalid filename encoding")
+		}
+		if protocol == "ftp" && (!slices.Contains([]string{"passive", "active"}, options.FTPMode) || !slices.Contains([]string{"none", "explicit", "implicit"}, options.FTPTLS)) {
+			return errors.New("invalid FTP options")
+		}
+	}
+	return nil
+}
+
+func validPlatformOverride(platform string) bool {
+	return platform == "" || slices.Contains(hostinfo.Overrides, hostinfo.Platform(platform))
+}
+func validateForwardRules(rules []ForwardRule) error {
+	ids := make(map[string]bool, len(rules))
+	for _, rule := range rules {
+		if rule.ID == "" || ids[rule.ID] {
+			return errors.New("invalid or duplicate forwarding rule id")
+		}
+		ids[rule.ID] = true
+		if _, err := rule.BindAddress(); err != nil {
+			return err
+		}
+		if _, err := rule.Target(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func ValidateTransferEndpoint(endpoint Endpoint, files bool) error {
+	if strings.TrimSpace(endpoint.Name) == "" || !ValidHost(endpoint.Host) ||
+		strings.ContainsAny(endpoint.Host+endpoint.User, "\r\n\x00") || endpoint.Port < 1 || endpoint.Port > 65535 ||
+		endpoint.ID == "" || endpoint.OS < 0 || endpoint.OS >= SystemCount {
+		return locales.Err("messageInvalidTransferSessionSnapshot")
+	}
+	if files && endpoint.Protocol != "sftp" && endpoint.Protocol != "ftp" ||
+		!files && endpoint.Protocol != "" && endpoint.Protocol != "sftp" {
+		return locales.Err("messageInvalidTransferSessionProtocol")
+	}
+	if !slices.Contains([]string{"password", "key", "agent", "anonymous"}, endpoint.Auth) ||
+		endpoint.Protocol == "ftp" && endpoint.Auth != "password" && endpoint.Auth != "anonymous" ||
+		endpoint.Protocol != "ftp" && endpoint.Auth == "anonymous" {
+		return locales.Err("messageInvalidTransferAuthenticationMethod")
+	}
+	if endpoint.Auth == "key" && (endpoint.KeyID == "" || endpoint.KeyID == "." || endpoint.KeyID == ".." ||
+		filepath.Base(endpoint.KeyID) != endpoint.KeyID) {
+		return locales.Err("messageInvalidTransferPrivateKeyReference")
+	}
+	if options := endpoint.SSH; options != nil {
+		if options.KeepAlive < 0 || options.KeepAlive > 3600 {
+			return locales.Err("messageInvalidTransferKeepalive")
+		}
+		if options.HealthCheck < 0 || options.HealthCheck > 3600 {
+			return locales.Err("sshHealthCheckInvalid")
+		}
+		if !validPlatformOverride(options.Platform) {
+			return locales.Err("messageInvalidTransferRemoteSystem")
+		}
+		if err := validateForwardRules(options.Forwards); err != nil {
+			return err
+		}
+	}
+	if options := endpoint.Files; options != nil {
+		if !slices.Contains([]string{"UTF-8", "GBK", "GB18030", "Big5", "Shift_JIS", "EUC-KR", "ISO-8859-1"}, options.Encoding) {
+			return locales.Err("messageInvalidTransferFilenameEncoding")
+		}
+		if endpoint.Protocol == "ftp" && (!slices.Contains([]string{"none", "explicit", "implicit"}, options.FTPTLS) ||
+			!slices.Contains([]string{"passive", "active"}, options.FTPMode)) {
+			return locales.Err("messageInvalidFtpTransferOptions")
+		}
+	}
+	if endpoint.GatewayRoute != nil {
+		return ValidateRoute(*endpoint.GatewayRoute)
+	}
+	return nil
+}
+
+func SameTransferEndpoint(left, right Endpoint) bool {
+	return left.Host == right.Host && left.Port == right.Port && left.User == right.User &&
+		left.Auth == right.Auth && left.KeyID == right.KeyID && left.ID == right.ID
+}
+
+func ValidateRoute(route []GatewayHop) error {
+	seen := map[string]bool{}
+	for index, hop := range route {
+		if hop.ID == "" || seen[hop.ID] {
+			return locales.Err("messageInvalidGatewaySnapshotIdOrRoutingLoop")
+		}
+		seen[hop.ID] = true
+		switch hop.Kind {
+		case "ssh":
+			if hop.SSH == nil || hop.SOCKS != nil || hop.WG != nil || hop.SSH.Protocol != "" || hop.SSH.GatewayRoute != nil {
+				return locales.Err("messageInvalidSshGatewaySnapshot")
+			}
+			if err := ValidateTransferEndpoint(*hop.SSH, false); err != nil {
+				return err
+			}
+		case "socks5":
+			if hop.SSH != nil || hop.SOCKS == nil || hop.WG != nil {
+				return locales.Err("messageInvalidSocks5GatewaySnapshot")
+			}
+			if err := ValidateSOCKS(*hop.SOCKS); err != nil {
+				return err
+			}
+		case "wireguard":
+			if index != 0 || hop.WG == nil || hop.SSH != nil || hop.SOCKS != nil {
+				return locales.Err("wgRouteFirst")
+			}
+			if err := ValidateWireGuard(*hop.WG); err != nil {
+				return err
+			}
+		default:
+			return locales.Err("messageUnknownGatewaySnapshotType")
+		}
+	}
+	return nil
+}
+
+func ValidateSOCKS(s SOCKSGateway) error {
+	if !ValidHost(s.Address) || s.Port < 1 || s.Port > 65535 {
+		return locales.Err("messageInvalidSocks5AddressOrPort")
+	}
+	if len(s.Username) > 255 || s.PasswordSaved && (s.Username == "" || s.PasswordRevision == "") {
+		return locales.Err("messageInvalidSocks5AuthenticationInformation")
+	}
+	return nil
+}
+
+func ValidateWireGuard(config wggateway.Config) error {
+	if config.CredentialRevision == "" {
+		return locales.Err("wgMissingPrivateKey")
+	}
+	return config.Validate()
+}

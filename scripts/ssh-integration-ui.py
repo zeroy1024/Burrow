@@ -466,8 +466,8 @@ func legacyCredentialStore() mygo.SecretsModule {return mygo.Secrets.Service("de
     original = repo / "internal/desktop/ssh_terminal.go"
     replacement = overlay_dir / "ssh_terminal.go"
     content = replace_once(original.read_text(),
-        'Label(session.endpoint.name + locales.MessageSshTerminal())',
-        'Label(fmt.Sprintf("%s%s #%d", session.endpoint.name, locales.MessageSshTerminal(), session.id))')
+        'Label(session.endpoint.name + locales.T("messageSshTerminal"))',
+        'Label(fmt.Sprintf("%s%s #%d", session.endpoint.name, locales.T("messageSshTerminal"), session.id))')
     if '"fmt"' not in content:
         content = replace_once(content, "import (", 'import (\n "fmt"')
     replacement.write_text(content)

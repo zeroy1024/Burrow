@@ -294,7 +294,7 @@ def monitor_updates(driver, record):
         driver.menu("Toggle held monitor samples")
     _node(driver, "实时", ("status",))
     # Allow a full pulse after the next two-second sample, even if one just arrived.
-    record("live-samples", lambda: None, settle=3.25, frame_window="monitor-pulse")
+    record("live-samples", lambda: None, settle=3.25, target_fps=30, frame_window="monitor-pulse")
     _check(bool(_nodes(driver, "实时", ("status",))), "monitor lost its live connection during sampling")
     _button(driver, "服务器监控", ("toggleButton",))()
     _gone(driver, "服务器状态", ("text",))

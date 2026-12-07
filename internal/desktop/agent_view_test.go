@@ -138,7 +138,7 @@ func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T
 		t.Fatalf("copied after restoring focus %q, want %q", got, want)
 	}
 
-	caption := locales.AgentSessionOutput()
+	caption := locales.T("agentSessionOutput")
 	captionBox, ok := view.Find(caption)
 	if !ok {
 		t.Fatal("output caption not rendered")
@@ -165,7 +165,7 @@ func TestMCPAgentSessionsTabRendersSessionsAndAllActivity(t *testing.T) {
 		uikit.Install(c)
 		ui.Column(c).Fill().Children(func() { a.mcpAgentSessionsTab(c) })
 	}, 900, 560)
-	if _, ok := emptyView.Find(locales.AgentSessionsEmptyTitle()); !ok {
+	if _, ok := emptyView.Find(locales.T("agentSessionsEmptyTitle")); !ok {
 		t.Fatal("empty state title not rendered when no AI sessions exist")
 	}
 
@@ -195,7 +195,7 @@ func TestMCPAgentSessionsTabRendersSessionsAndAllActivity(t *testing.T) {
 		uikit.Install(c)
 		ui.Column(c).Fill().Children(func() { a.mcpAgentSessionsTab(c) })
 	}, 960, 600)
-	if _, ok := tabView.Find(locales.AgentSessionsAllActivity()); !ok {
+	if _, ok := tabView.Find(locales.T("agentSessionsAllActivity")); !ok {
 		t.Fatal("all live activity row not rendered when multiple AI sessions exist")
 	}
 	if _, ok := tabView.Find("/srv/app"); !ok {

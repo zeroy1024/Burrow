@@ -2,15 +2,20 @@ package desktop
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/fileclient"
@@ -48,8 +53,8 @@ func mcpOnUI[T any](ctx context.Context, b *mcpDesktop, fn func() (T, error)) (T
 			ready <- result{err: err}
 			return
 		}
-		value, err := fn()
-		ready <- result{value, err}
+		v, err := fn()
+		ready <- result{v, err}
 	})
 	select {
 	case r := <-ready:
@@ -104,9 +109,9 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 		makeIdentity := func(endpoint host) identity {
 			var options *fileOptions
 			if endpoint.session.Files != nil {
-				copy := *endpoint.session.Files
-				copy.LocalDir, copy.RemoteDir = "", ""
-				options = &copy
+				cp := *endpoint.session.Files
+				cp.LocalDir, cp.RemoteDir = "", ""
+				options = &cp
 			}
 			fingerprint := ""
 			for _, key := range b.a.keys {
@@ -125,19 +130,17 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 		chain := make([]identity, 0, len(plan.route)+1)
 		sshIndex := 0
 		for _, hop := range plan.route {
-			if hop.WG != nil {
+			switch {
+			case hop.WG != nil:
 				chain = append(chain, identity{WireGuard: hop.WG})
-				continue
-			}
-			if hop.Kind == "socks5" {
+			case hop.Kind == "socks5":
 				chain = append(chain, identity{SOCKS: hop.SOCKS})
-				continue
+			default:
+				chain = append(chain, makeIdentity(plan.steps[sshIndex].endpoint))
+				sshIndex++
 			}
-			chain = append(chain, makeIdentity(plan.steps[sshIndex].endpoint))
-			sshIndex++
 		}
 		chain = append(chain, makeIdentity(h))
-
 		data, err := json.Marshal(chain)
 		if err != nil {
 			return nil, err
@@ -151,8 +154,6 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 			h.session.GatewayRoute = &route
 			fileEndpoint := h
 			if protocol == "ssh" {
-				// Queue snapshots are file endpoints, even when the grant belongs
-				// to an SSH profile. Keep the original identity above unchanged.
 				fileEndpoint.protocol = "sftp"
 			}
 			session = b.a.newFileSession(hostID(i), fileEndpoint, false, nil)
@@ -164,21 +165,18 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 		if protocol == "ftp" && h.session.Files != nil && h.session.Files.FTPTLS != "" && h.session.Files.FTPTLS != "none" {
 			protocol = "ftps"
 		}
-		connection := mcpserver.Connection{ID: h.session.ID, Name: h.name, Protocol: protocol,
+		conn := mcpserver.Connection{ID: h.session.ID, Name: h.name, Protocol: protocol,
 			Host: h.address, Port: h.port, User: h.user, Identity: digest, Runtime: session}
 		if protocol == "ssh" {
 			platform := b.a.knownPlatform(h)
-			connection.OS = string(platform)
+			conn.OS = string(platform)
 			if facts := b.a.savedHostFacts(h); facts != nil && facts.Platform == platform {
-				connection.OSName, connection.Arch, connection.Shell = facts.OSName, facts.Arch, facts.Shell
+				conn.OSName, conn.Arch, conn.Shell = facts.OSName, facts.Arch, facts.Shell
 			}
 		}
-		connections = append(connections, connection)
+		connections = append(connections, conn)
 	}
-	maps.DeleteFunc(b.sessions, func(k string, _ *fileSession) bool {
-		_, ok := seen[k]
-		return !ok
-	})
+	maps.DeleteFunc(b.sessions, func(k string, _ *fileSession) bool { _, ok := seen[k]; return !ok })
 	b.groupConnections(connections)
 	return connections, nil
 }
@@ -282,8 +280,9 @@ func (b *mcpDesktop) WriteText(ctx context.Context, c mcpserver.Connection, remo
 	}()
 	batch := &transferBatch{}
 	batch.Policy.Store(1)
-	job := &transferJob{SourcePath: file.Name(), TargetPath: path.Dir(remotePath), Name: name,
-		Batch: batch, Temporary: make(map[string]struct{}), DestinationKey: fmt.Sprintf("%q/%q/%q/%d", c.Runtime.(*fileSession).endpoint.protocol, c.User, c.Host, c.Port),
+	job := &transferJob{
+		SourcePath: file.Name(), TargetPath: path.Dir(remotePath), Name: name, Batch: batch, Temporary: make(map[string]struct{}),
+		DestinationKey: fmt.Sprintf("%q/%q/%q/%d", c.Runtime.(*fileSession).endpoint.protocol, c.User, c.Host, c.Port),
 		MCPCheck: func(ctx context.Context, source, target fileclient.Client, node *transferNode, destination string) error {
 			entry, err := target.Stat(ctx, destination)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -293,12 +292,12 @@ func (b *mcpDesktop) WriteText(ctx context.Context, c mcpserver.Connection, remo
 				return fs.ErrInvalid
 			}
 			return check(ctx, target, destination, err == nil)
-		}}
+		},
+	}
 	run := &transferRun{Context: ctx}
 	task := &transferTask{Job: job, Run: run}
 	var locks *transferLocks
-	_, err = mcpOnUI(ctx, b, func() (bool, error) { locks = &b.a.transfers.Locks; return true, nil })
-	if err != nil {
+	if _, err = mcpOnUI(ctx, b, func() (bool, error) { locks = &b.a.transfers.Locks; return true, nil }); err != nil {
 		return err
 	}
 	b.a.bindTransferEvents(task, run)
@@ -306,8 +305,6 @@ func (b *mcpDesktop) WriteText(ctx context.Context, c mcpserver.Connection, remo
 	if err != nil && len(job.Temporary) > 0 {
 		err = errors.Join(err, remote.Close())
 		remote = nil
-		// Cancellation closes the original protocol client. Cleanup owns a new
-		// bounded connection and can never restart the business write.
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		cleanupClient, cleanupErr := b.OpenFiles(cleanupCtx, c)
 		if cleanupErr == nil {
@@ -323,8 +320,6 @@ func (b *mcpDesktop) WriteText(ctx context.Context, c mcpserver.Connection, remo
 }
 
 func (b *mcpDesktop) keepWriteCleanup(ctx context.Context, c mcpserver.Connection, job *transferJob, root string, cause error) error {
-	// This is already-owned remote work, so service/key shutdown or the normal
-	// business queue limit must not discard its cleanup journal.
 	saveCtx, cancel := context.WithTimeout(b.a.ctx, 30*time.Second)
 	defer cancel()
 	operationID, _ := mcpserver.OperationID(ctx)
@@ -338,20 +333,19 @@ func (b *mcpDesktop) keepWriteCleanup(ctx context.Context, c mcpserver.Connectio
 		a.transfers.NextID++
 		a.transfers.NextBatchID++
 		job.Batch.ID = a.transfers.NextBatchID
-		owner := &mcpTransferOwner{KeyID: op.KeyID, OperationID: op.ID, ConnectionID: c.ID, Identity: c.Identity, PolicyConnectionID: c.CanonicalID,
-			LocalRoot: root, Conflict: "overwrite", CleanupOnly: true, CreatedAt: time.Now().UTC()}
-		task := &transferTask{ID: a.transfers.NextID, MCP: owner, Job: job,
-			Session: a.snapshotTransferSession(c.Runtime.(*fileSession)),
-			State:   transferFailed, CleanupPending: true, ErrorText: locales.Concat(
-				locales.Deferred(locales.MessageTemporaryFileAwaitingCleanupAfterWriting),
-				locales.ErrorText(cause),
-			),
+		owner := &mcpTransferOwner{
+			KeyID: op.KeyID, OperationID: op.ID, ConnectionID: c.ID, Identity: c.Identity, PolicyConnectionID: c.CanonicalID,
+			LocalRoot: root, Conflict: "overwrite", CleanupOnly: true, CreatedAt: time.Now().UTC(),
+		}
+		task := &transferTask{
+			ID: a.transfers.NextID, MCP: owner, Job: job, Session: a.snapshotTransferSession(c.Runtime.(*fileSession)),
+			State: transferFailed, CleanupPending: true,
+			ErrorText:  locales.Concat(locales.Key("messageTemporaryFileAwaitingCleanupAfterWriting"), locales.ErrorText(cause)),
 			SourcePath: job.SourcePath, TargetPath: job.TargetPath, Total: job.Total, Transferred: job.DoneBytes,
-			Entry: fileclient.Entry{Name: job.Name, Size: job.Root.Entry.Size}}
+			Entry: fileclient.Entry{Name: job.Name, Size: job.Root.Entry.Size},
+		}
 		a.transfers.Tasks = append(a.transfers.Tasks, task)
-		a.persistTransfersDone(func(err error) {
-			ready <- err
-		})
+		a.persistTransfersDone(func(err error) { ready <- err })
 		return true, nil
 	})
 	if err == nil {
@@ -364,12 +358,12 @@ func (b *mcpDesktop) keepWriteCleanup(ctx context.Context, c mcpserver.Connectio
 	if err != nil {
 		return b.service.FailStorage(err)
 	}
-	return locales.NewError(locales.MessageAnOwnedTemporaryFileStillNeedsCleanupACleanupTaskHasBeenSaved)
+	return locales.Err("messageAnOwnedTemporaryFileStillNeedsCleanupACleanupTaskHasBeenSaved")
 }
 
 func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequest) (store.MCPTask, error) {
 	if !transfer.ValidPaths(request.LocalPath, request.RemotePath) {
-		return store.MCPTask{}, locales.NewError(locales.MessageTransferPathEncodingInvalid)
+		return store.MCPTask{}, locales.Err("messageTransferPathEncodingInvalid")
 	}
 	root := ""
 	dirs := request.Key.UploadDirs
@@ -377,8 +371,7 @@ func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequ
 		dirs = request.Key.DownloadDirs
 	}
 	for _, dir := range dirs {
-		rel, relErr := filepath.Rel(dir, request.LocalPath)
-		if relErr == nil && filepath.IsLocal(rel) {
+		if rel, err := filepath.Rel(dir, request.LocalPath); err == nil && filepath.IsLocal(rel) {
 			root = dir
 			break
 		}
@@ -386,55 +379,54 @@ func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequ
 	if root == "" {
 		return store.MCPTask{}, fs.ErrPermission
 	}
-	var entry fileclient.Entry
-	if request.Download {
-		client, openErr := b.OpenFiles(ctx, request.Connection)
-		if openErr != nil {
-			return store.MCPTask{}, openErr
+	checkSource := func(side, p string, client fileclient.Client, stat func() (fileclient.Entry, error)) (fileclient.Entry, error) {
+		check := func(action string) error {
+			return b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, side, p, action, client, request.Connection.CanonicalID, request.Connection.DisplayID())
 		}
-		if err := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "remote", request.RemotePath, "browse", client, request.Connection.CanonicalID, request.Connection.DisplayID()); err != nil {
-			return store.MCPTask{}, errors.Join(err, client.Close())
+		if err := check("browse"); err != nil {
+			return fileclient.Entry{}, err
 		}
-		var err error
-		entry, err = client.Stat(ctx, request.RemotePath)
+		entry, err := stat()
 		if err != nil {
-			if checkErr := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "remote", request.RemotePath, "read", client, request.Connection.CanonicalID, request.Connection.DisplayID()); checkErr != nil {
-				return store.MCPTask{}, errors.Join(checkErr, client.Close())
+			if checkErr := check("read"); checkErr != nil {
+				return fileclient.Entry{}, checkErr
 			}
-			return store.MCPTask{}, errors.Join(err, client.Close())
+			return fileclient.Entry{}, err
 		}
 		if !entry.Directory {
-			if err := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "remote", request.RemotePath, "read", client, request.Connection.CanonicalID, request.Connection.DisplayID()); err != nil {
-				return store.MCPTask{}, errors.Join(err, client.Close())
+			if err := check("read"); err != nil {
+				return fileclient.Entry{}, err
 			}
 		}
-		if err := client.Close(); err != nil {
+		return entry, nil
+	}
+	var entry fileclient.Entry
+	if request.Download {
+		client, err := b.OpenFiles(ctx, request.Connection)
+		if err != nil {
+			return store.MCPTask{}, err
+		}
+		entry, err = checkSource("remote", request.RemotePath, client, func() (fileclient.Entry, error) { return client.Stat(ctx, request.RemotePath) })
+		if err = errors.Join(err, client.Close()); err != nil {
 			return store.MCPTask{}, err
 		}
 	} else {
-		if err := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "local", request.LocalPath, "browse", nil, request.Connection.CanonicalID, request.Connection.DisplayID()); err != nil {
+		var err error
+		entry, err = checkSource("local", request.LocalPath, nil, func() (fileclient.Entry, error) {
+			info, err := os.Lstat(request.LocalPath)
+			if err != nil {
+				return fileclient.Entry{}, err
+			}
+			return fileclient.Entry{Name: info.Name(), Size: info.Size(), Directory: info.IsDir(), Symlink: info.Mode()&os.ModeSymlink != 0,
+				Mode: info.Mode(), ModeKnown: true, Modified: info.ModTime()}, nil
+		})
+		if err != nil {
 			return store.MCPTask{}, err
-		}
-		info, statErr := os.Lstat(request.LocalPath)
-		if statErr != nil {
-			if checkErr := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "local", request.LocalPath, "read", nil, request.Connection.CanonicalID, request.Connection.DisplayID()); checkErr != nil {
-				return store.MCPTask{}, checkErr
-			}
-			return store.MCPTask{}, statErr
-		}
-		entry = fileclient.Entry{Name: info.Name(), Size: info.Size(), Directory: info.IsDir(), Symlink: info.Mode()&os.ModeSymlink != 0,
-			Mode: info.Mode(), ModeKnown: true, Modified: info.ModTime()}
-		if !entry.Directory {
-			if err := b.service.CheckFile(ctx, request.Key.ID, request.Connection.ID, "local", request.LocalPath, "read", nil, request.Connection.CanonicalID, request.Connection.DisplayID()); err != nil {
-				return store.MCPTask{}, err
-			}
 		}
 	}
 	if entry.Symlink || !entry.Directory && entry.ModeKnown && !entry.Mode.IsRegular() {
 		return store.MCPTask{}, fs.ErrInvalid
 	}
-	// Once inserted into the application queue, acceptance outlives the HTTP
-	// request. The reply is delivered only after the queue and ownership commit.
 	acceptCtx, cancel := context.WithTimeout(b.a.ctx, 30*time.Second)
 	defer cancel()
 	ready := make(chan error, 1)
@@ -442,33 +434,35 @@ func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequ
 	_, err := mcpOnUI(acceptCtx, b, func() (bool, error) {
 		a := b.a
 		if a.siteDeletionPending(request.Connection.ID) || !slices.ContainsFunc(a.hosts, func(h host) bool { return h.session.ID == request.Connection.ID }) {
-			return false, locales.NewError(locales.SessionUnavailableForTransfer)
+			return false, locales.Err("sessionUnavailableForTransfer")
 		}
 		if !a.businessReady() || !b.service.Accepting() || a.quitPending || len(a.transfers.Tasks) >= 1000 || a.transfers.Quitting || a.transfers.StoreErr != nil || a.transfers.WriteErr != nil {
-			return false, locales.NewError(locales.MessageTheTransferQueueIsUnavailableOrAtCapacity)
+			return false, locales.Err("messageTheTransferQueueIsUnavailableOrAtCapacity")
 		}
 		batch := a.transfers.NewBatch(transfer.ParsePolicy(request.Conflict))
 		source, target := request.LocalPath, request.RemotePath
 		if request.Download {
 			source, target = request.RemotePath, request.LocalPath
 		}
-		owner := &mcpTransferOwner{KeyID: request.Key.ID, OperationID: request.Operation.ID,
-			ConnectionID: request.Connection.ID, Identity: request.Connection.Identity, PolicyConnectionID: request.Connection.CanonicalID, LocalRoot: root,
-			Conflict: request.Conflict, CreatedAt: time.Now().UTC()}
-		session := a.snapshotTransferSession(request.Connection.Runtime.(*fileSession))
-		task := &transferTask{Session: session, SourceRemote: request.Download,
+		owner := &mcpTransferOwner{
+			KeyID: request.Key.ID, OperationID: request.Operation.ID, ConnectionID: request.Connection.ID,
+			Identity: request.Connection.Identity, PolicyConnectionID: request.Connection.CanonicalID, LocalRoot: root,
+			Conflict: request.Conflict, CreatedAt: time.Now().UTC(),
+		}
+		task := &transferTask{
+			Session: a.snapshotTransferSession(request.Connection.Runtime.(*fileSession)), SourceRemote: request.Download,
 			SourcePath: source, TargetPath: target, MCP: owner,
 			Entry: fileclient.Entry{Name: transfer.Base(request.Download, source), Size: entry.Size, Directory: entry.Directory,
-				Symlink: entry.Symlink, Modified: entry.Modified, Permissions: entry.Permissions, Owner: entry.Owner}}
+				Symlink: entry.Symlink, Modified: entry.Modified, Permissions: entry.Permissions, Owner: entry.Owner},
+		}
 		a.transfers.Enqueue(task, batch)
 		b.attachTransfer(task)
-		saved = store.MCPTask{ID: task.ID, KeyID: owner.KeyID, OperationID: owner.OperationID, ConnectionID: owner.ConnectionID,
-			State: "queued", Total: max(entry.Size, 0), CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+		now := time.Now().UTC()
+		saved = store.MCPTask{ID: task.ID, KeyID: owner.KeyID, OperationID: owner.OperationID, ConnectionID: owner.ConnectionID, State: "queued", Total: max(entry.Size, 0), CreatedAt: now, UpdatedAt: now}
 		a.persistTransfersDone(func(err error) {
 			if err != nil {
 				a.transfers.Tasks = slices.DeleteFunc(a.transfers.Tasks, func(t *transferTask) bool { return t == task })
-			}
-			if err == nil {
+			} else {
 				a.mcpTransferChanged(task, nil)
 			}
 			ready <- err
@@ -488,7 +482,7 @@ func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequ
 
 func (b *mcpDesktop) ControlTask(ctx context.Context, id int, action string) error {
 	if action == "resume" && !b.service.Accepting() {
-		return locales.NewError(locales.MessageTheMcpServiceIsOffThisTaskCannotBeResumed)
+		return locales.Err("messageTheMcpServiceIsOffThisTaskCannotBeResumed")
 	}
 	_, err := mcpOnUI(ctx, b, func() (bool, error) {
 		if action == "resume" && !b.a.businessReady() {
@@ -510,7 +504,7 @@ func (b *mcpDesktop) ControlTask(ctx context.Context, id int, action string) err
 			}
 			return true, nil
 		}
-		return true, nil // A finished task remains queryable in its audit identity.
+		return true, nil
 	})
 	return err
 }
@@ -519,8 +513,7 @@ func (b *mcpDesktop) Quiesce(ctx context.Context, keyID string, pause bool) erro
 	var key store.MCPKey
 	var err error
 	if keyID != "" {
-		key, err = b.a.store.MCPKey(ctx, keyID)
-		if err != nil {
+		if key, err = b.a.store.MCPKey(ctx, keyID); err != nil {
 			return err
 		}
 	}
@@ -532,11 +525,10 @@ func (b *mcpDesktop) Quiesce(ctx context.Context, keyID string, pause bool) erro
 			if keyID != "" && key.State == "active" && mcpTaskAllowed(key, t) {
 				continue
 			}
-			if pause && t.State != transferQueued && t.State != transferRunning {
-				continue
-			}
 			if pause {
-				b.a.pauseTransfer(t)
+				if t.State == transferQueued || t.State == transferRunning {
+					b.a.pauseTransfer(t)
+				}
 			} else {
 				b.a.cancelTransfer(t)
 			}
@@ -549,21 +541,543 @@ func (b *mcpDesktop) Quiesce(ctx context.Context, keyID string, pause bool) erro
 func mcpTaskAllowed(key store.MCPKey, task *transferTask) bool {
 	for _, g := range key.Grants {
 		if g.ConnectionID == task.MCP.ConnectionID && g.EndpointDigest == task.MCP.Identity && (task.SourceRemote && g.Read || !task.SourceRemote && g.Write) {
-			local := task.SourcePath
+			local, dirs := task.SourcePath, key.UploadDirs
 			if task.SourceRemote {
-				local = task.TargetPath
-			}
-			dirs := key.UploadDirs
-			if task.SourceRemote {
-				dirs = key.DownloadDirs
+				local, dirs = task.TargetPath, key.DownloadDirs
 			}
 			for _, dir := range dirs {
-				rel, err := filepath.Rel(dir, local)
-				if err == nil && filepath.IsLocal(rel) {
+				if rel, err := filepath.Rel(dir, local); err == nil && filepath.IsLocal(rel) {
 					return true
 				}
 			}
 		}
 	}
 	return false
+}
+
+// ---------- Connection Grouping & Grants ----------
+
+func (b *mcpDesktop) groupConnections(connections []mcpserver.Connection) {
+	var ssh []int
+	for i, c := range connections {
+		if c.Protocol == "ssh" {
+			ssh = append(ssh, i)
+		}
+	}
+	slices.SortFunc(ssh, func(l, r int) int { return strings.Compare(connections[l].ID, connections[r].ID) })
+	for i, c := range connections {
+		if c.Protocol != "sftp" {
+			continue
+		}
+		for _, index := range ssh {
+			primary := connections[index]
+			if b.a.sameMCPSSH(primary.Runtime.(*fileSession).endpoint, c.Runtime.(*fileSession).endpoint) {
+				connections[i].CanonicalID = primary.ID
+				break
+			}
+		}
+	}
+}
+
+func (a *app) mcpConnectionFilterIDs(id string) []string {
+	if id == "all" {
+		return nil
+	}
+	ids := []string{id}
+	for _, c := range a.mcpBackend.connections {
+		if c.CanonicalID == id {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
+}
+
+func (a *app) sameMCPSSH(left, right host) bool {
+	l, r := left.session, right.session
+	if left.address != right.address || left.port != right.port || left.user != right.user ||
+		l.Auth != r.Auth || l.KeyID != r.KeyID || l.PasswordSaved != r.PasswordSaved || !profile.SameRoute(l.GatewayRoute, r.GatewayRoute) {
+		return false
+	}
+	if r.Files != nil && r.Files.Encoding != "" && !strings.EqualFold(r.Files.Encoding, "UTF-8") {
+		return false
+	}
+	if !l.PasswordSaved {
+		return true
+	}
+	if a.vault == nil {
+		return false
+	}
+	first, firstErr := a.sessionPassword(left)
+	second, secondErr := a.sessionPassword(right)
+	if firstErr != nil || secondErr != nil {
+		return false
+	}
+	fb, sb := []byte(first), []byte(second)
+	defer clear(fb)
+	defer clear(sb)
+	return subtle.ConstantTimeCompare(fb, sb) == 1
+}
+
+func cloneMCPGrants(grants []mcpKeyGrant) []mcpKeyGrant {
+	cloned := slices.Clone(grants)
+	for i := range cloned {
+		cloned[i].Sources = slices.Clone(cloned[i].Sources)
+	}
+	return cloned
+}
+
+func (g *mcpKeyGrant) updatePermissions() {
+	g.AllowRead, g.AllowWrite, g.AllowExec = false, false, false
+	for _, s := range g.Sources {
+		g.AllowRead, g.AllowWrite, g.AllowExec = g.AllowRead || s.Read, g.AllowWrite || s.Write, g.AllowExec || s.Exec
+	}
+}
+
+func (g *mcpKeyGrant) setPermission(capability string, enabled bool) {
+	for i := range g.Sources {
+		if enabled && i != 0 {
+			continue
+		}
+		switch capability {
+		case "read":
+			g.Sources[i].Read = enabled
+		case "write":
+			g.Sources[i].Write = enabled
+		case "exec":
+			g.Sources[i].Exec = enabled
+		}
+	}
+	g.updatePermissions()
+}
+
+func (g *mcpKeyGrant) loadPermissions(grants []store.MCPGrant) {
+	legacyFiles := false
+	for i := range g.Sources {
+		source := &g.Sources[i]
+		for _, grant := range grants {
+			if grant.ConnectionID != source.ConnectionID {
+				continue
+			}
+			if grant.EndpointDigest != source.EndpointDigest {
+				g.Warning = locales.Key("messageConnectionDetailsChangedAndThePreviousGrantIsInvalidSelectPermissionsAgainAnd")
+				continue
+			}
+			source.Read, source.Write, source.Exec = grant.Read, grant.Write, grant.Exec
+			legacyFiles = legacyFiles || i > 0 && (grant.Read || grant.Write)
+		}
+	}
+	if legacyFiles && g.Warning.Empty() {
+		g.Warning = locales.Key("messageShownAsOneConnectionExistingFileGrantsRetainTheOriginalSftpSettingsNew")
+	}
+	g.updatePermissions()
+}
+
+func (a *app) mcpGrants() []mcpKeyGrant {
+	if a.mcpBackend == nil {
+		return nil
+	}
+	connections := a.mcpBackend.connections
+	byID := make(map[string]mcpserver.Connection, len(connections))
+	for _, c := range connections {
+		byID[c.ID] = c
+	}
+	var grants []mcpKeyGrant
+	indices := map[string]int{}
+	for _, c := range connections {
+		id := c.DisplayID()
+		index, found := indices[id]
+		if !found {
+			primary := byID[id]
+			index = len(grants)
+			indices[id] = index
+			grants = append(grants, mcpKeyGrant{
+				ConnectionID: id, EndpointDigest: primary.Identity, Name: primary.Name, Protocol: primary.Protocol,
+				Endpoint:      primary.User + "@" + net.JoinHostPort(primary.Host, strconv.Itoa(primary.Port)),
+				SupportsFiles: primary.Supports("read"), SupportsSSH: primary.Supports("exec"),
+				Sources: []store.MCPGrant{{ConnectionID: id, EndpointDigest: primary.Identity}},
+			})
+		}
+		if c.ID != id {
+			grants[index].Sources = append(grants[index].Sources, store.MCPGrant{ConnectionID: c.ID, EndpointDigest: c.Identity})
+		}
+	}
+	return grants
+}
+
+// ---------- Prompt Observation ----------
+
+type mcpPromptObserverKey struct{}
+
+func (a *app) mcpPromptChanged(ctx context.Context, waiting bool, detail string) {
+	if observer, ok := ctx.Value(mcpPromptObserverKey{}).(func(bool, string)); ok {
+		observer(waiting, detail)
+	}
+	if id, taskID := mcpserver.OperationID(ctx); id != "" {
+		a.window.Update(func() { a.recordMCPWaiting(id, taskID, waiting, detail) })
+	}
+}
+
+func (b *mcpDesktop) observeGroup(group *sshConnectionGroup) {
+	if group == nil {
+		return
+	}
+	group.plan.gatewayScope = "mcp:" + strconv.Itoa(group.id)
+	group.plan.promptChanged = func(waiting bool, detail string) {
+		b.a.window.Update(func() {
+			for ctx := range group.transport.Waiting() {
+				if id, taskID := mcpserver.OperationID(ctx); id != "" {
+					b.a.recordMCPWaiting(id, taskID, waiting, detail)
+				}
+			}
+		})
+	}
+}
+
+func (a *app) recordMCPWaiting(id string, taskID int, waiting bool, detail string) {
+	if a.mcpBackend == nil || a.mcpBackend.service == nil {
+		return
+	}
+	a.persist(func() error {
+		op, err := a.store.MCPOperation(a.ctx, id)
+		if err != nil {
+			return err
+		}
+		if !op.FinishedAt.IsZero() || op.Status != "running" && op.Status != "queued" && op.Status != "waiting_user" {
+			return nil
+		}
+		op.Status = "running"
+		if waiting {
+			op.Status = "waiting_user"
+		}
+		now := time.Now().UTC()
+		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: detail, At: now})
+		if taskID > 0 {
+			task, err := a.store.MCPTask(a.ctx, taskID)
+			if err != nil {
+				return err
+			}
+			if task.State != "running" && task.State != "queued" && task.State != "waiting_user" {
+				return nil
+			}
+			task.State, task.UpdatedAt = op.Status, now
+			if err := a.store.MCPSaveTask(a.ctx, task); err != nil {
+				return err
+			}
+		}
+		return a.store.MCPFinish(a.ctx, op)
+	}, func(err error) {
+		if err != nil {
+			a.persistenceNotice(locales.Fn("messageUnableToRecordMcpWaitingState"), err)
+			a.mcpBackend.service.FailStorage(err)
+		}
+		a.refreshMCPBackend()
+	})
+}
+
+// ---------- Transfer Enforcement & Audit ----------
+
+func (b *mcpDesktop) authorizeTransfer(ctx context.Context, task *transferTask, identityErrMsg string) (store.MCPKey, mcpserver.Connection, error) {
+	capability := "write"
+	if task.SourceRemote {
+		capability = "read"
+	}
+	key, connection, err := b.service.Authorize(ctx, task.MCP.KeyID, task.MCP.ConnectionID, capability)
+	if err != nil {
+		return store.MCPKey{}, mcpserver.Connection{}, err
+	}
+	if connection.Identity != task.MCP.Identity {
+		return store.MCPKey{}, mcpserver.Connection{}, &mcpserver.Failure{Code: "permission_denied", Message: identityErrMsg}
+	}
+	return key, connection, nil
+}
+
+func (b *mcpDesktop) preflightTransfer(ctx context.Context, task *transferTask) error {
+	key, _, err := b.authorizeTransfer(ctx, task, locales.T("messageTheTaskSConnectionIdentityHasChanged"))
+	if err != nil {
+		return err
+	}
+	local := task.Job.SourcePath
+	if task.SourceRemote {
+		local = task.Job.TargetPath
+	}
+	_, err = mcpserver.AuthorizeLocal(key, local, task.SourceRemote)
+	return err
+}
+
+func (b *mcpDesktop) checkTransfer(ctx context.Context, task *transferTask, name, side, action string, client fileclient.Client) error {
+	key, connection, err := b.authorizeTransfer(ctx, task, locales.T("messageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain"))
+	if err != nil {
+		return err
+	}
+	if side == "local" {
+		if _, err := mcpserver.AuthorizeLocal(key, name, task.SourceRemote); err != nil {
+			return err
+		}
+	}
+	return b.service.CheckFile(ctx, task.MCP.KeyID, task.MCP.ConnectionID, side, name, action, client, task.MCP.PolicyConnectionID, connection.DisplayID())
+}
+
+func (b *mcpDesktop) attachTransfer(task *transferTask) {
+	b.observeGroup(task.Session.connection)
+	job := task.Job
+	job.MCPFailConflict = task.MCP.Conflict == "error"
+	job.MCPCheck = func(ctx context.Context, source, target fileclient.Client, node *transferNode, destination string) error {
+		sourceSide, targetSide := "local", "remote"
+		if task.SourceRemote {
+			sourceSide, targetSide = "remote", "local"
+		}
+		sourceAction := "read"
+		if node.Entry.Directory {
+			sourceAction = "browse"
+		}
+		node.MCPPath, node.MCPSide, node.MCPAction = node.Source, sourceSide, sourceAction
+		if err := b.checkTransfer(ctx, task, node.Source, sourceSide, sourceAction, source); err != nil {
+			return err
+		}
+		existing, err := target.Stat(ctx, destination)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err == nil && existing.Symlink {
+			return fs.ErrInvalid
+		}
+		if err == nil && node.Entry.Directory && existing.Directory {
+			node.MCPPath, node.MCPSide, node.MCPAction = destination, targetSide, "merge"
+			return nil
+		}
+		action := "create"
+		if err == nil {
+			action = "write"
+		}
+		node.MCPPath, node.MCPSide, node.MCPAction = destination, targetSide, action
+		if err := b.checkTransfer(ctx, task, destination, targetSide, action, target); err != nil {
+			return err
+		}
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := b.a.store.MCPAddFile(auditCtx, store.MCPFileEvent{OperationID: task.MCP.OperationID,
+			Path: destination, Side: targetSide, Action: action, Status: "running", At: time.Now().UTC()}); err != nil {
+			return b.service.FailStorage(err)
+		}
+		return nil
+	}
+	job.MCPFinish = func(ctx context.Context, node *transferNode, result error) error {
+		if node.Skipped {
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			sourceSide := "local"
+			if task.SourceRemote {
+				sourceSide = "remote"
+			}
+			now := time.Now().UTC()
+			if err := b.a.store.MCPAddFiles(ctx, []store.MCPFileEvent{
+				{OperationID: task.MCP.OperationID, Path: node.MCPPath, Side: node.MCPSide, Action: node.MCPAction, Status: "skipped", At: now},
+				{OperationID: task.MCP.OperationID, Path: node.Source, Side: sourceSide, Action: "read", Status: "skipped", At: now},
+			}); err != nil {
+				return b.service.FailStorage(err)
+			}
+			return nil
+		}
+		return b.service.FileEvent(ctx, task.MCP.OperationID, node.MCPPath, node.MCPSide, node.MCPAction, result, max(node.Entry.Size, 0))
+	}
+}
+
+type mcpSourceClient struct {
+	fileclient.Client
+	b       *mcpDesktop
+	task    *transferTask
+	side    string
+	entries int
+}
+
+func (b *mcpDesktop) sourceClient(task *transferTask, client fileclient.Client) fileclient.Client {
+	side := "local"
+	if task.SourceRemote {
+		side = "remote"
+	}
+	return &mcpSourceClient{Client: client, b: b, task: task, side: side}
+}
+
+func (c *mcpSourceClient) ResolveDirectory(ctx context.Context, name string) (string, error) {
+	if r, ok := c.Client.(fileclient.DirectoryResolver); ok {
+		return r.ResolveDirectory(ctx, name)
+	}
+	return "", fs.ErrInvalid
+}
+
+func (c *mcpSourceClient) ResolveCanonicalDirectory(ctx context.Context, name string) (string, error) {
+	if r, ok := c.Client.(fileclient.CanonicalDirectoryResolver); ok {
+		return r.ResolveCanonicalDirectory(ctx, name)
+	}
+	return "", fs.ErrInvalid
+}
+
+func (c *mcpSourceClient) ReadDir(ctx context.Context, name string) ([]fileclient.Entry, error) {
+	if err := c.b.checkTransfer(ctx, c.task, name, c.side, "browse", c.Client); err != nil {
+		return nil, err
+	}
+	entries, err := c.Client.ReadDir(ctx, name)
+	c.entries += len(entries)
+	if len(entries) > 10000 || c.entries > 100000 {
+		err = locales.Err("messageMcpDirectoryLimitExceededEntriesPerDirectoryPerTask")
+	}
+	if auditErr := c.b.service.FileEvent(context.WithoutCancel(ctx), c.task.MCP.OperationID, name, c.side, "browse", err, 0); auditErr != nil {
+		err = errors.Join(err, auditErr)
+	}
+	if err == nil {
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		events, now := make([]store.MCPFileEvent, 0, len(entries)), time.Now().UTC()
+		for _, entry := range entries {
+			status := "pending"
+			if entry.Symlink {
+				status = "skipped"
+			}
+			events = append(events, store.MCPFileEvent{OperationID: c.task.MCP.OperationID,
+				Path: transfer.Join(c.task.SourceRemote, name, entry.Name), Side: c.side, Action: "enumerated", Status: status, At: now})
+		}
+		if addErr := c.b.a.store.MCPAddFiles(auditCtx, events); addErr != nil {
+			return nil, c.b.service.FailStorage(addErr)
+		}
+	}
+	return entries, err
+}
+
+func (c *mcpSourceClient) OpenRead(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {
+	if err := c.b.checkTransfer(ctx, c.task, name, c.side, "read", c.Client); err != nil {
+		return nil, err
+	}
+	reader, err := c.Client.OpenRead(ctx, name, offset)
+	if err != nil {
+		return nil, err
+	}
+	return &mcpReadStream{ReadCloser: reader, done: func(size int64, result error) error {
+		return c.b.service.FileEvent(context.WithoutCancel(ctx), c.task.MCP.OperationID, name, c.side, "read", result, size)
+	}}, nil
+}
+
+type mcpReadStream struct {
+	io.ReadCloser
+	bytes int64
+	err   error
+	done  func(int64, error) error
+}
+
+func (r *mcpReadStream) Read(data []byte) (int, error) {
+	n, err := r.ReadCloser.Read(data)
+	r.bytes += int64(n)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.err = err
+	}
+	return n, err
+}
+
+func (r *mcpReadStream) Close() error {
+	err := errors.Join(r.err, r.ReadCloser.Close())
+	return errors.Join(err, r.done(r.bytes, err))
+}
+
+func (a *app) mcpTaskSnapshot(task *transferTask, result error) store.MCPTask {
+	owner := task.MCP
+	state := map[transferState]string{transferQueued: "queued", transferRunning: "running", transferPaused: "paused", transferDone: "completed", transferFailed: "failed"}[task.State]
+	if task.State == transferFailed && owner.Outcome != "" {
+		state = owner.Outcome
+	}
+	if task.RemoveRequested {
+		state = "cancelled"
+		if task.Run != nil {
+			state = "cancel_requested"
+		}
+	}
+	if owner.CleanupOnly {
+		state = "cleanup_pending"
+		if task.Run != nil {
+			state = "cleaning"
+		} else if len(task.Job.Temporary) == 0 {
+			state = "completed"
+		}
+	}
+	message := task.ErrorText.String()
+	if result != nil && task.State != transferPaused {
+		message = result.Error()
+	}
+	if owner.CleanupOnly && state == "completed" {
+		message = ""
+	}
+	done, total := task.Transferred, task.Total
+	if task.Run != nil {
+		done, total = task.Run.Bytes.Load(), task.Run.Total.Load()
+	}
+	return store.MCPTask{ID: task.ID, KeyID: owner.KeyID, OperationID: owner.OperationID,
+		ConnectionID: owner.ConnectionID, State: state, Error: message, Done: max(done, 0),
+		Total: max(total, done), CreatedAt: owner.CreatedAt, UpdatedAt: time.Now().UTC()}
+}
+
+func (a *app) mcpTransferChanged(task *transferTask, result error) {
+	if task.MCP == nil || a.mcpBackend == nil {
+		return
+	}
+	if errors.Is(result, context.Canceled) && (task.State == transferQueued || task.State == transferPaused || task.State == transferRunning) {
+		result = nil
+	}
+	setMCPTransferOutcome(task, result)
+	snapshot := a.mcpTaskSnapshot(task, result)
+	cleanupOnly := task.MCP.CleanupOnly
+	if !cleanupOnly {
+		a.agentTransferChanged(snapshot.OperationID, snapshot.State, snapshot.Error)
+	}
+	a.persist(func() error {
+		if cleanupOnly {
+			return a.store.MCPSaveTaskEvent(a.ctx, snapshot)
+		}
+		if err := a.store.MCPSaveTask(a.ctx, snapshot); err != nil {
+			return err
+		}
+		op, err := a.store.MCPOperation(a.ctx, snapshot.OperationID)
+		if err != nil {
+			return err
+		}
+		op.Status, op.Error = snapshot.State, snapshot.Error
+		if snapshot.State == "queued" || snapshot.State == "running" || snapshot.State == "paused" {
+			op.FinishedAt, op.ErrorCode = time.Time{}, ""
+		}
+		if result != nil {
+			var failure *mcpserver.Failure
+			if errors.As(result, &failure) {
+				op.ErrorCode = failure.Code
+				for _, hit := range failure.Hits {
+					if !slices.Contains(op.Hits, hit) {
+						op.Hits = append(op.Hits, hit)
+					}
+				}
+			}
+		}
+		if snapshot.State == "completed" || snapshot.State == "failed" || snapshot.State == "cancelled" || snapshot.State == "intercepted" || snapshot.State == "partial_intercepted" {
+			op.FinishedAt = time.Now().UTC()
+		}
+		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: op.Error, At: time.Now().UTC()})
+		return a.store.MCPFinish(a.ctx, op)
+	}, func(err error) {
+		if err != nil {
+			a.persistenceNotice(locales.Fn("messageUnableToSaveMcpTask"), err)
+			a.mcpBackend.service.FailStorage(err)
+		}
+		a.refreshMCPBackend()
+	})
+}
+
+func setMCPTransferOutcome(task *transferTask, result error) {
+	if task.MCP == nil {
+		return
+	}
+	if task.State == transferQueued || task.State == transferRunning {
+		task.MCP.Outcome = ""
+	}
+	var failure *mcpserver.Failure
+	if task.Run == nil && errors.As(result, &failure) && failure.Code == "intercepted" {
+		task.MCP.Outcome = "intercepted"
+		if task.Job.DoneBytes > 0 {
+			task.MCP.Outcome = "partial_intercepted"
+		}
+	}
 }

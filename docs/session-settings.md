@@ -94,7 +94,7 @@ System reduced transparency disables app translucency. Settings supports search.
 | Search current page | `⌘F` |
 | Open Settings | `⌘,` |
 
-The table uses macOS notation. Windows uses Ctrl for the command modifier, with labels such as `Ctrl+N` and `Ctrl+D`. Number and previous/next bindings select panes first when split, and tabs in a single pane or file view. The Settings page is authoritative for recordable bindings; source: [settings_shortcuts.go](../internal/desktop/settings_shortcuts.go).
+The table uses macOS notation. Windows uses Ctrl for the command modifier, with labels such as `Ctrl+N` and `Ctrl+D`. Number and previous/next bindings select panes first when split, and tabs in a single pane or file view. The Settings page is authoritative for recordable bindings; source: [settings_config.go](../internal/desktop/settings_config.go).
 
 ## App unlock
 

@@ -2,6 +2,7 @@ package fileclient
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -12,9 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/sshclient"
-
 	"github.com/pkg/sftp"
+	"github.com/zeroy1024/Burrow/internal/sshclient"
+	"golang.org/x/crypto/cryptobyte"
+	"golang.org/x/crypto/ssh"
 )
 
 var ErrSFTPInitPending = errors.New("an SFTP channel is still being initialized")
@@ -661,47 +663,10 @@ func (s *sftpFileStream) end(err error) error {
 	return err
 }
 
-func (s *sftpFileStream) Read(buffer []byte) (int, error) {
-	if err := s.acquireGate(); err != nil {
-		return 0, err
-	}
-	if err := s.begin(); err != nil {
-		s.gate <- struct{}{}
-		return 0, err
-	}
-	if cap(s.buf) < len(buffer) {
-		s.buf = make([]byte, len(buffer))
-	} else {
-		s.buf = s.buf[:len(buffer)]
-	}
-	reply := make(chan sftpIOResult, 1)
-	select {
-	case s.reqs <- sftpIORequest{size: len(buffer), reply: reply}:
-	case <-s.ctx.Done():
-		s.owner.Close()
-		s.gate <- struct{}{}
-		return 0, s.end(s.ctx.Err())
-	case <-s.owner.done:
-		s.gate <- struct{}{}
-		return 0, s.end(fs.ErrClosed)
-	case <-s.closedCh:
-		s.gate <- struct{}{}
-		return 0, s.end(fs.ErrClosed)
-	}
-	select {
-	case completed := <-reply:
-		copy(buffer, s.buf[:completed.n])
-		s.gate <- struct{}{}
-		return completed.n, s.end(completed.err)
-	case <-s.ctx.Done():
-		s.owner.Close()
-		return 0, s.end(s.ctx.Err())
-	case <-s.owner.done:
-		return 0, s.end(fs.ErrClosed)
-	}
-}
+func (s *sftpFileStream) Read(buffer []byte) (int, error)  { return s.transfer(buffer, false) }
+func (s *sftpFileStream) Write(buffer []byte) (int, error) { return s.transfer(buffer, true) }
 
-func (s *sftpFileStream) Write(buffer []byte) (int, error) {
+func (s *sftpFileStream) transfer(buffer []byte, write bool) (int, error) {
 	if err := s.acquireGate(); err != nil {
 		return 0, err
 	}
@@ -714,10 +679,12 @@ func (s *sftpFileStream) Write(buffer []byte) (int, error) {
 	} else {
 		s.buf = s.buf[:len(buffer)]
 	}
-	copy(s.buf, buffer)
+	if write {
+		copy(s.buf, buffer)
+	}
 	reply := make(chan sftpIOResult, 1)
 	select {
-	case s.reqs <- sftpIORequest{write: true, size: len(buffer), reply: reply}:
+	case s.reqs <- sftpIORequest{write: write, size: len(buffer), reply: reply}:
 	case <-s.ctx.Done():
 		s.owner.Close()
 		s.gate <- struct{}{}
@@ -731,6 +698,9 @@ func (s *sftpFileStream) Write(buffer []byte) (int, error) {
 	}
 	select {
 	case completed := <-reply:
+		if !write {
+			copy(buffer, s.buf[:completed.n])
+		}
 		s.gate <- struct{}{}
 		return completed.n, s.end(completed.err)
 	case <-s.ctx.Done():
@@ -768,4 +738,566 @@ func (c *sftpClient) Close() error {
 		c.closeErr = c.stream.Close()
 	})
 	return c.closeErr
+}
+
+// v1 FileStat discards the attribute-presence flags. Use a serialized,
+// read-only SFTP subsystem for the two queries on which staging trust depends.
+// Its lifetime is tied to the same SSH connection and cancellation as file I/O.
+type sftpOwnership struct {
+	stream     io.ReadWriteCloser
+	login      string
+	requestID  uint32
+	uid        uint32
+	identified bool
+	broken     bool
+}
+
+// Only a STATUS reply may confirm absence; an I/O or prerequisite error cannot.
+var errOwnershipNoSuchFile = errors.New("SFTP server reports no such file")
+
+const sftpUserNames = "users-groups-by-id" + "@openssh.com"
+
+func (p *sftpOwnership) packet(payload []byte) (byte, cryptobyte.String, error) {
+	frame := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
+	frame = append(frame, payload...)
+	if n, err := p.stream.Write(frame); err != nil {
+		return 0, nil, err
+	} else if n != len(frame) {
+		return 0, nil, io.ErrShortWrite
+	}
+	var header [4]byte
+	if _, err := io.ReadFull(p.stream, header[:]); err != nil {
+		return 0, nil, err
+	}
+	size := binary.BigEndian.Uint32(header[:])
+	if size < 1 || size > 256<<10 {
+		return 0, nil, errors.New("invalid SFTP ownership reply size")
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(p.stream, data); err != nil {
+		return 0, nil, err
+	}
+	return data[0], data[1:], nil
+}
+
+func readSFTPString(in *cryptobyte.String, out *cryptobyte.String) bool {
+	var size uint32
+	if !in.ReadUint32(&size) || uint64(size) > uint64(len(*in)) {
+		return false
+	}
+	*out = (*in)[:size]
+	*in = (*in)[size:]
+	return true
+}
+
+func (p *sftpOwnership) initialize() error {
+	kind, reply, err := p.packet([]byte{1, 0, 0, 0, 3}) // SSH_FXP_INIT, version 3
+	if err != nil {
+		return err
+	}
+	var version uint32
+	if kind != 2 || !reply.ReadUint32(&version) || version != 3 {
+		return errors.New("SFTP ownership checks require version 3")
+	}
+	for !reply.Empty() {
+		var name, value cryptobyte.String
+		if !readSFTPString(&reply, &name) || !readSFTPString(&reply, &value) {
+			return errors.New("invalid SFTP extension list")
+		}
+		if string(name) == sftpUserNames && string(value) == "1" {
+			return nil
+		}
+	}
+	return errors.New("SFTP server cannot map numeric owners to authenticated account names")
+}
+
+func (p *sftpOwnership) query(kind, want byte, args []byte) (cryptobyte.String, error) {
+	p.requestID++
+	req := binary.BigEndian.AppendUint32([]byte{kind}, p.requestID)
+	got, reply, err := p.packet(append(req, args...))
+	if err != nil {
+		p.broken = true
+		return nil, err
+	}
+	var id uint32
+	if !reply.ReadUint32(&id) || id != p.requestID {
+		p.broken = true
+		return nil, errors.New("SFTP ownership reply has the wrong request ID")
+	}
+	if got == 101 { // SSH_FXP_STATUS
+		var status uint32
+		if !reply.ReadUint32(&status) {
+			p.broken = true
+			return nil, errors.New("invalid SFTP status")
+		}
+		switch status {
+		case 2:
+			return nil, errOwnershipNoSuchFile
+		case 3:
+			return nil, fs.ErrPermission
+		default:
+			return nil, fmt.Errorf("SFTP ownership lookup returned status %d", status)
+		}
+	}
+	if got != want {
+		p.broken = true
+		return nil, fmt.Errorf("unexpected SFTP ownership reply %d", got)
+	}
+	return reply, nil
+}
+
+type stageAttrs struct {
+	sftp.FileStat
+	sizeKnown bool
+}
+
+func (p *sftpOwnership) stat(name string) (stageAttrs, error) {
+	reply, err := p.query(7, 105, ssh.Marshal(struct{ Path string }{name})) // LSTAT, ATTRS
+	if err != nil {
+		return stageAttrs{}, err
+	}
+	attrs, err := decodeStageAttrs(reply)
+	if err != nil {
+		p.broken = true
+	}
+	return attrs, err
+}
+
+func decodeStageAttrs(reply cryptobyte.String) (stageAttrs, error) {
+	var flags uint32
+	var stat stageAttrs
+	if !reply.ReadUint32(&flags) || flags&6 != 6 {
+		return stat, errors.New("SFTP server omitted ownership or permission attributes")
+	}
+	stat.sizeKnown = flags&1 != 0
+	if stat.sizeKnown && !reply.ReadUint64(&stat.Size) {
+		return stat, errors.New("incomplete SFTP staging size")
+	}
+	if !reply.ReadUint32(&stat.UID) || !reply.ReadUint32(&stat.GID) || !reply.ReadUint32(&stat.Mode) {
+		return stat, errors.New("incomplete SFTP staging attributes")
+	}
+	// FileStat.FileMode maps unknown wire types to a Go regular file.
+	switch stat.Mode & 0o170000 {
+	case 0o040000, 0o100000: // POSIX directory or regular file
+	default:
+		return stat, errors.New("SFTP staging requires a known directory or regular file type")
+	}
+	return stat, nil
+}
+
+// A successful mapping binds a UID to this transport's authenticated login.
+// REALPATH(".") can point at a root-owned chroot, independent of the login UID.
+func (p *sftpOwnership) identify(candidate uint32) error {
+	if p.identified {
+		if candidate != p.uid {
+			return errors.New("SFTP staging directory is owned by another account")
+		}
+		return nil
+	}
+	args := struct {
+		Name       string
+		UIDs, GIDs []byte
+	}{sftpUserNames, binary.BigEndian.AppendUint32(nil, candidate), nil}
+	reply, err := p.query(200, 201, ssh.Marshal(args))
+	if err != nil {
+		return err
+	}
+	var users, groups, name cryptobyte.String
+	if !readSFTPString(&reply, &users) || !readSFTPString(&reply, &groups) || !reply.Empty() || !groups.Empty() || !readSFTPString(&users, &name) || !users.Empty() || len(name) == 0 || string(name) != p.login {
+		return errors.New("SFTP server could not confirm the staging owner's authenticated account")
+	}
+	p.uid, p.identified = candidate, true
+	return nil
+}
+
+func (c *sftpClient) ownershipSession() (*sftpOwnership, error) {
+	if c.ownership != nil && c.ownership.broken {
+		_ = c.ownership.stream.Close()
+		c.ownership = nil
+	}
+	if c.ownership == nil {
+		proof, err := c.openOwnership()
+		if err != nil {
+			return nil, fmt.Errorf("cannot establish SFTP ownership: %w", err)
+		}
+		c.ownership = proof
+	}
+	return c.ownership, nil
+}
+
+func (c *sftpClient) ownershipStat(name string) (stageAttrs, error) {
+	ownership, err := c.ownershipSession()
+	if err != nil {
+		return stageAttrs{}, err
+	}
+	st, err := ownership.stat(name)
+	if err != nil && ownership.broken {
+		_ = ownership.stream.Close()
+		if c.ownership == ownership {
+			c.ownership = nil
+		}
+	}
+	return st, err
+}
+
+func (c *sftpClient) ownershipIdentify(uid uint32) error {
+	ownership, err := c.ownershipSession()
+	if err != nil {
+		return err
+	}
+	if err := ownership.identify(uid); err != nil {
+		if ownership.broken {
+			_ = ownership.stream.Close()
+			if c.ownership == ownership {
+				c.ownership = nil
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+// Strict metadata calls run under readGate. A failed prerequisite is never
+// reported as absence of the staging object the caller intends to remove.
+func (c *sftpClient) stageParentOwner(parent string) (uint32, error) {
+	if !path.IsAbs(parent) || path.Clean(parent) != parent {
+		return 0, fs.ErrInvalid
+	}
+	ownership, err := c.ownershipSession()
+	if err != nil {
+		return 0, err
+	}
+	first, err := c.ownershipStat(parent)
+	if err != nil {
+		return 0, fmt.Errorf("cannot verify SFTP staging parent %s: %w", parent, err)
+	}
+	if err := c.ownershipIdentify(first.UID); err != nil {
+		return 0, fmt.Errorf("cannot identify SFTP staging owner: %w", err)
+	}
+	for dir, stat := parent, first; ; {
+		mode := stat.FileMode()
+		if !mode.IsDir() || mode.Perm()&0022 != 0 || stat.UID != 0 && stat.UID != ownership.uid {
+			return 0, fmt.Errorf("SFTP staging parent is not trusted: %s", dir)
+		}
+		if dir == "/" {
+			return ownership.uid, nil
+		}
+		dir = path.Dir(dir)
+		stat, err = c.ownershipStat(dir)
+		if err != nil {
+			return 0, fmt.Errorf("cannot verify SFTP staging ancestor %s: %w", dir, err)
+		}
+	}
+}
+
+// Only a negative LSTAT for the requested stage, after parent verification,
+// means its remote cleanup is already complete.
+func (c *sftpClient) stageObject(wire string) (stageAttrs, error) {
+	st, err := c.ownershipStat(wire)
+	if err == errOwnershipNoSuchFile {
+		return st, ErrStageAbsent
+	}
+	return st, err
+}
+
+func verifyStageFile(info fs.FileInfo, uid uint32, legacy bool) error {
+	stat, ok := info.Sys().(*sftp.FileStat)
+	if !ok || stat.Mode == 0 || !info.Mode().IsRegular() || stat.UID != uid {
+		return errors.New("cannot verify the SFTP staging file owner or type")
+	}
+	if legacy && info.Mode()&(0077|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
+		return errors.New("legacy SFTP staging file has unexpected permissions")
+	}
+	return nil
+}
+
+func (c *sftpClient) checkPrivateDirectory(wire string, uid uint32, use StageDirectoryUse) error {
+	stat, err := c.stageObject(wire)
+	if err != nil {
+		return err
+	}
+	if stat.UID != uid || !stat.FileMode().IsDir() {
+		return errors.New("cannot verify SFTP staging directory owner or type")
+	}
+	// RMDIR is itself conditional on emptiness and needs no read permission.
+	if use == StageRemoveEmpty || use == StageCancelPending && stat.FileMode() != fs.ModeDir|0700 {
+		return nil
+	}
+	if stat.FileMode() != fs.ModeDir|0700 {
+		return errors.New("SFTP staging directory permissions could not be verified")
+	}
+	entries, err := c.client.ReadDir(wire)
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	if use == StageEmpty || len(entries) != 1 || entries[0].Name() != "content" {
+		return errors.New("SFTP staging directory contains an unrecognized entry")
+	}
+	name := path.Join(wire, "content")
+	child, err := c.ownershipStat(name)
+	if err != nil {
+		return err
+	}
+	if child.UID != uid || !child.FileMode().IsRegular() {
+		return errors.New("cannot verify the SFTP staging file owner or type")
+	}
+	if use == StageCreatePending || use == StageCancelPending {
+		// Directory ownership was journaled before OPEN; no payload may be
+		// written until the next journal records the child. Never adopt its handle.
+		if !child.sizeKnown || child.Size != 0 || child.FileMode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
+			return errors.New("unrecognized contents in pending SFTP stage")
+		}
+		return ErrPendingStageFile
+	}
+	return nil
+}
+
+// A private directory can break the destination parent's setgid inheritance.
+// Change only the staged file's group, and only while it is still private.
+func (c *sftpClient) PreserveStageGroup(ctx context.Context, stage, destination string) error {
+	part, err := c.wirePath(stage)
+	if err != nil {
+		return err
+	}
+	dst, err := c.wirePath(destination)
+	if err != nil {
+		return err
+	}
+	_, err = sftpOperation(c, ctx, func() (struct{}, error) {
+		if _, err := c.stageParentOwner(path.Dir(part)); err != nil {
+			return struct{}{}, err
+		}
+		original, err := c.ownershipStat(dst)
+		if err != nil {
+			return struct{}{}, err
+		}
+		staged, err := c.ownershipStat(part)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if !original.FileMode().IsRegular() || !staged.FileMode().IsRegular() || staged.UID != original.UID || staged.UID != c.ownership.uid {
+			return struct{}{}, errors.New("cannot preserve SFTP destination owner")
+		}
+		if staged.GID != original.GID {
+			if err := c.client.Chown(part, -1, int(original.GID)); err != nil {
+				return struct{}{}, err
+			}
+			staged, err = c.ownershipStat(part)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if staged.GID != original.GID || staged.UID != original.UID {
+				return struct{}{}, errors.New("SFTP server did not preserve destination ownership")
+			}
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func (c *sftpClient) CheckLegacyStage(ctx context.Context, name string, finalMode fs.FileMode) error {
+	wire, err := c.wirePath(name)
+	if err != nil {
+		return err
+	}
+	_, err = sftpOperation(c, ctx, func() (struct{}, error) {
+		uid, err := c.stageParentOwner(path.Dir(wire))
+		if err != nil {
+			return struct{}{}, err
+		}
+		st, err := c.stageObject(wire)
+		if err != nil {
+			return struct{}{}, err
+		}
+		mode := st.FileMode()
+		if st.UID != uid || st.Mode == 0 || !mode.IsRegular() || mode != finalMode && mode&(0077|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
+			return struct{}{}, errors.New("legacy SFTP staging file has unexpected owner, type or permissions")
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func (c *sftpClient) CheckPrivateDirectory(ctx context.Context, name string, use StageDirectoryUse) error {
+	wire, err := c.wirePath(name)
+	if err != nil {
+		return err
+	}
+	_, err = sftpOperation(c, ctx, func() (struct{}, error) {
+		uid, err := c.stageParentOwner(path.Dir(wire))
+		if err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, c.checkPrivateDirectory(wire, uid, use)
+	})
+	return err
+}
+
+func (c *sftpClient) MkdirPrivate(ctx context.Context, name string) (bool, error) {
+	wire, err := c.wirePath(name)
+	if err != nil {
+		return false, err
+	}
+	return sftpStageOperation(c, ctx, func() (bool, error) {
+		uid, err := c.stageParentOwner(path.Dir(wire))
+		if err != nil {
+			return false, err
+		}
+		if err := c.client.Mkdir(wire); err != nil {
+			if _, statErr := c.client.Lstat(wire); statErr == nil {
+				return false, errors.Join(fs.ErrExist, err)
+			}
+			return false, err
+		}
+		st, err := c.ownershipStat(wire)
+		if err != nil {
+			return true, err
+		}
+		if st.UID != uid || !st.FileMode().IsDir() {
+			return true, errors.New("cannot verify the new SFTP staging directory owner or type")
+		}
+		if st.FileMode() != fs.ModeDir|0700 {
+			if err := c.client.Chmod(wire, 0700); err != nil {
+				return true, err
+			}
+		}
+		return true, c.checkPrivateDirectory(wire, uid, StageEmpty)
+	})
+}
+
+// A canceled create may already have been acknowledged. Interrupt the subsystem
+// but let the operation return its ownership result for journal and cleanup.
+func sftpStageOperation[T any](c *sftpClient, ctx context.Context, operation func() (T, error)) (T, error) {
+	var zero T
+	select {
+	case c.readGate <- struct{}{}:
+		defer func() { <-c.readGate }()
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case <-c.done:
+		return zero, fs.ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	select {
+	case <-c.done:
+		return zero, fs.ErrClosed
+	default:
+	}
+	operationCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(operationCtx, func() { c.Close() })
+	defer stop()
+	value, err := operation()
+	return value, errors.Join(err, operationCtx.Err())
+}
+
+func (c *sftpClient) OpenPrivateWrite(ctx context.Context, name string, offset int64, truncate, create bool) (io.WriteCloser, bool, error) {
+	if offset < 0 || truncate && offset != 0 {
+		return nil, false, fs.ErrInvalid
+	}
+	wire, err := c.wirePath(name)
+	if err != nil {
+		return nil, false, err
+	}
+	type openedStage struct {
+		file    *sftp.File
+		created bool
+	}
+	operation := func() (openedStage, error) {
+		uid, err := c.stageParentOwner(path.Dir(wire))
+		if err != nil {
+			return openedStage{}, err
+		}
+		if create && path.Base(wire) != "content" {
+			return openedStage{}, fs.ErrInvalid
+		}
+		if path.Base(wire) == "content" {
+			use := StageWithContent
+			if create {
+				use = StageEmpty
+			}
+			if err := c.checkPrivateDirectory(path.Dir(wire), uid, use); err != nil {
+				return openedStage{}, err
+			}
+		}
+		flags := os.O_WRONLY
+		if create {
+			flags |= os.O_CREATE | os.O_EXCL
+		} else {
+			st, err := c.stageObject(wire)
+			if err != nil {
+				return openedStage{}, err
+			}
+			mode := st.FileMode()
+			if st.UID != uid || st.Mode == 0 || !mode.IsRegular() || path.Base(wire) != "content" && mode&(0077|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
+				return openedStage{}, errors.New("cannot verify SFTP staging file permissions or ownership")
+			}
+			if mode.Perm()&0200 == 0 {
+				// A full part may already carry the read-only final target mode.
+				// Restore owner access without truncating it before verification.
+				if err := c.client.Chmod(wire, 0600); err != nil {
+					return openedStage{}, err
+				}
+			}
+		}
+		file, err := c.client.OpenFile(wire, flags)
+		if err != nil {
+			return openedStage{}, err
+		}
+		result := openedStage{file: file, created: create}
+		fail := func(err error) (openedStage, error) {
+			result.file = nil
+			return result, errors.Join(err, file.Close())
+		}
+		if create {
+			created, err := c.stageObject(wire)
+			if err != nil {
+				return fail(err)
+			}
+			if created.UID != uid || !created.FileMode().IsRegular() {
+				return fail(errors.New("cannot verify ownership of newly created SFTP stage"))
+			}
+		}
+		info, err := file.Stat()
+		if err != nil {
+			return fail(err)
+		}
+		if err := verifyStageFile(info, uid, !create && path.Base(wire) != "content"); err != nil {
+			return fail(err)
+		}
+		if err := file.Chmod(0600); err != nil {
+			return fail(err)
+		}
+		info, err = file.Stat()
+		if err != nil {
+			return fail(err)
+		}
+		mask := fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+		if !info.Mode().IsRegular() || info.Mode()&mask != 0600 {
+			return fail(errors.New("SFTP staging file permissions could not be restricted to 0600"))
+		}
+		if truncate {
+			if err := file.Truncate(0); err != nil {
+				return fail(err)
+			}
+		}
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			return fail(err)
+		}
+		return result, nil
+	}
+	opened, err := sftpStageOperation(c, ctx, operation)
+	if err != nil {
+		if opened.file != nil {
+			err = errors.Join(err, opened.file.Close())
+		}
+		return nil, opened.created, fmt.Errorf("open private SFTP staging file: %w", err)
+	}
+	stream := newSFTPFileStream(c, opened.file, ctx)
+	return stream, opened.created, nil
 }

@@ -4,11 +4,10 @@ import (
 	"image/color"
 	"math"
 	"runtime"
-	"strings"
-
-	"github.com/zeroy1024/Burrow/internal/theme"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/theme"
 )
 
 type backdropTranslucentKey struct{}
@@ -90,29 +89,101 @@ func ShadowOpacity(e ui.Element, layers theme.Shadow, opacity float32) ui.Elemen
 func UITheme(t *theme.Theme) *ui.Theme {
 	return &ui.Theme{
 		Dark:           t.IsDark,
-		Background:     Color(t.C.Window.Bg),
-		Surface:        Color(t.C.Button.Bg),
-		SurfaceHover:   Color(t.C.Button.SecondaryBgHover),
-		SurfacePressed: Color(t.C.Button.BgPressed),
-		Border:         Color(t.C.Button.Border),
+		Background:     Color(t.Color.Bg.Window),
+		Surface:        Color(t.Color.Surface.Control),
+		SurfaceHover:   Color(t.Color.Surface.ControlStrong),
+		SurfacePressed: Color(t.Color.State.Pressed),
+		Border:         Color(t.Color.Border.Control),
 		Text:           Color(t.Color.Text.Primary),
 		TextMuted:      Color(t.Color.Text.Secondary),
-		Accent:         Color(t.C.Button.PrimaryBg),
-		AccentHover:    Color(t.C.Button.PrimaryBgHover),
-		AccentPressed:  Color(t.C.Button.PrimaryBgPressed),
-		AccentText:     Color(t.C.Button.PrimaryText),
+		Accent:         Color(t.Color.Accent.Solid),
+		AccentHover:    Color(t.Color.Accent.Hover),
+		AccentPressed:  Color(t.Color.Accent.Pressed),
+		AccentText:     Color(t.Color.Text.OnAccent),
 		Danger:         Color(t.Color.Danger.Text),
 		Warning:        Color(t.Color.Warning.Text),
 		Success:        Color(t.Color.Success.Text),
-		Selection:      Color(t.C.FileList.BgSelected),
+		Selection:      Color(t.Color.State.SelectedAccent),
 		Focus:          Color(t.Color.Focus.Ring),
-		Inverse:        Color(t.C.Tooltip.Bg),
-		InverseText:    Color(t.C.Tooltip.Text),
-		Scrollbar:      Color(t.C.Scrollbar.Color),
-		ScrollbarWidth: t.C.Scrollbar.ThumbWidth,
-		Radius:         t.C.Button.Radius,
-		Spacing:        t.Space.N4,
-		FontSize:       t.C.Button.FontSize,
-		Font:           strings.Join(t.Font.Family.Ui, ", "),
+		Inverse:        Color(t.Color.Tooltip.Bg),
+		InverseText:    Color(t.Color.Tooltip.Text),
+		Scrollbar:      Color(t.Color.Status.Scrollbar),
+		ScrollbarWidth: 6,
+		Radius:         t.Radius.Control,
+		Spacing:        4,
+		FontSize:       t.Font.Size.Body,
+		Font:           t.Font.Family.Ui,
 	}
+}
+
+func Spring(s theme.Spring) ui.SpringOptions {
+	if s.Stiffness != 0 || s.Damping != 0 {
+		return ui.SpringOptions{Stiffness: s.Stiffness, Damping: s.Damping}
+	}
+	return ui.SpringOptions{Duration: s.Duration, Bounce: s.Bounce}
+}
+
+func Easing(b theme.Bezier) ui.Easing { return ui.CubicBezier(b[0], b[1], b[2], b[3]) }
+
+func Tween(duration time.Duration) ui.Animation {
+	return ui.Animation{Duration: duration, Ease: Easing(theme.Current().Motion.Easing.Out)}
+}
+
+func MotionReduced(c *ui.Context, mode MotionMode) bool {
+	if mode == MotionReduce {
+		return true
+	}
+	if mode == MotionAllow {
+		return false
+	}
+	return c.Preferences().ReduceMotion
+}
+
+func MotionOverride(reduced bool) MotionMode {
+	if reduced {
+		return MotionReduce
+	}
+	return MotionAllow
+}
+
+func Dur(c *ui.Context, duration time.Duration, mode ...MotionMode) time.Duration {
+	policy := MotionSystem
+	if len(mode) != 0 {
+		policy = mode[0]
+	}
+	if MotionReduced(c, policy) {
+		return theme.Current().Motion.Duration.InstantNonzero
+	}
+	return duration
+}
+
+func Anim(c *ui.Context, duration time.Duration, mode ...MotionMode) ui.Animation {
+	return Tween(Dur(c, duration, mode...))
+}
+
+// Visual encodes opacity in an alpha channel so reduced motion keeps color
+// and opacity fades while MyGo suppresses positional scalar animations.
+func Visual(e ui.Element, key any, target float32, duration time.Duration) float32 {
+	c := ui.Color{A: uint8(math.Round(float64(target * 255)))}
+	if value := e.AnimateColor(key, c, Tween(duration)); value.A != c.A {
+		return float32(value.A) / 255
+	}
+	return target
+}
+
+func Reduced(c *ui.Context, mode string) bool {
+	if mode == "on" {
+		return true
+	}
+	if mode == "off" {
+		return false
+	}
+	return c.Preferences().ReduceMotion
+}
+
+func Position(animation ui.Animation, mode string) ui.Animation {
+	if mode == "on" {
+		return ui.Animation{Duration: theme.Current().Motion.Duration.InstantNonzero}
+	}
+	return animation
 }

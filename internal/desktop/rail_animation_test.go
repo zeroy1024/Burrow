@@ -29,7 +29,7 @@ func TestMainNavigationSelectionFadesInPlace(t *testing.T) {
 			a := &app{section: sectionSSH, prefs: appPreferences{ReduceMotion: policy.preference}}
 			tt := ui.NewTesterWith(func(c *ui.Context) {
 				uikit.Install(c)
-				c.Root().Background(uikit.Color(tm.C.Window.Bg))
+				c.Root().Background(uikit.Color(tm.Color.Bg.Window))
 				ui.Row(c).Fill().Padding(8, 18).Children(func() { a.navigation(c) })
 			}, 92, 360, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: policy.systemReduced}})
 			const scale = 2
@@ -43,15 +43,15 @@ func TestMainNavigationSelectionFadesInPlace(t *testing.T) {
 				return rect
 			}
 			ssh, files := bounds("SSH"), bounds("SFTP / FTP")
-			mcp, settings := bounds("MCP"), bounds(locales.SettingsTitle())
+			mcp, settings := bounds("MCP"), bounds(locales.T("settingsTitle"))
 			pixel := func(frame *image.RGBA, x, y float32) color.NRGBA {
 				return color.NRGBA(frame.RGBAAt(int(x*scale), int(y*scale)))
 			}
 			fill := func(rect ui.Rect) color.NRGBA {
 				return pixel(tt.Image(), rect.X+5, rect.Y+rect.H/2)
 			}
-			plain := tm.C.Window.Bg
-			full := theme.Composite(tm.C.Rail.BgOn, plain)
+			plain := tm.Color.Bg.Window
+			full := theme.Composite(tm.Color.State.RailSelected, plain)
 			fading := func(label string, got color.NRGBA) {
 				t.Helper()
 				if got.R <= full.R || got.R >= plain.R {
@@ -74,14 +74,14 @@ func TestMainNavigationSelectionFadesInPlace(t *testing.T) {
 			if !tt.Focused("SSH") {
 				t.Fatal("keyboard focus did not enter the current page's navigation item")
 			}
-			if err := tt.Click(locales.SettingsTitle()); err != nil {
+			if err := tt.Click(locales.T("settingsTitle")); err != nil {
 				t.Fatal(err)
 			}
 			if a.activeSection() != sectionSettings {
 				t.Fatal("clicking the Settings navigation item did not open it")
 			}
 			tt.Move(90, 2)
-			tt.Advance(tm.C.Rail.Transition / 4)
+			tt.Advance(tm.Motion.Duration.Focus / 4)
 			fading("old SSH", fill(ssh))
 			fading("new Settings", fill(settings))
 			clearSpacer()
@@ -89,12 +89,12 @@ func TestMainNavigationSelectionFadesInPlace(t *testing.T) {
 			// Interrupt the fade while both endpoints are still visible.
 			a.switchSection(sectionFiles)
 			tt.Frame()
-			tt.Advance(tm.C.Rail.Transition / 4)
+			tt.Advance(tm.Motion.Duration.Focus / 4)
 			fading("interrupted Settings", fill(settings))
 			fading("new Files", fill(files))
 			clearSpacer()
 
-			tt.Advance(tm.C.Rail.Transition)
+			tt.Advance(tm.Motion.Duration.Focus)
 			if fill(files) != full || fill(ssh) != plain || fill(settings) != plain {
 				t.Fatal("only the final selected item should keep its background")
 			}
@@ -108,7 +108,7 @@ func TestMainNavigationRemainsReadableOnAppearanceChange(t *testing.T) {
 	theme.Set(theme.Light())
 	view := ui.NewTester(func(c *ui.Context) {
 		uikit.Install(c)
-		c.Root().Background(uikit.Color(theme.Current().C.Window.Bg))
+		c.Root().Background(uikit.Color(theme.Current().Color.Bg.Window))
 		uikit.RailButton(c, uikit.RailButtonProps{
 			Key: "ssh", Label: "SSH", Icon: uikit.IconSVG(uikit.IconTerminal), Selected: true,
 		})

@@ -1,18 +1,24 @@
-// Package sshclient manages authenticated SSH connections and their independent channels.
 package sshclient
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 const (
@@ -425,6 +431,14 @@ func (l *lease) release(abort bool) {
 	})
 }
 
+func (c *Connection) snapshotLeasesLocked() []*lease {
+	leases := make([]*lease, 0, len(c.leases))
+	for l := range c.leases {
+		leases = append(leases, l)
+	}
+	return leases
+}
+
 func (c *Connection) watch() {
 	err := c.client.Wait()
 	c.mu.Lock()
@@ -437,10 +451,7 @@ func (c *Connection) watch() {
 		err = nil
 	}
 	c.waitErr = err
-	leases := make([]*lease, 0, len(c.leases))
-	for l := range c.leases {
-		leases = append(leases, l)
-	}
+	leases := c.snapshotLeasesLocked()
 	c.mu.Unlock()
 	c.stopCancel()
 	for _, l := range leases {
@@ -478,10 +489,7 @@ func (c *Connection) Close() error {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		c.closed, c.localClose = true, true
-		leases := make([]*lease, 0, len(c.leases))
-		for l := range c.leases {
-			leases = append(leases, l)
-		}
+		leases := c.snapshotLeasesLocked()
 		c.mu.Unlock()
 		c.stopCancel()
 		c.closeErr = c.raw.Close()
@@ -493,4 +501,745 @@ func (c *Connection) Close() error {
 		}
 	})
 	return c.closeErr
+}
+
+func authentication(ctx context.Context, cfg Config) (ssh.AuthMethod, net.Conn, error) {
+	switch cfg.Auth {
+	case "password":
+		return ssh.Password(cfg.Password), nil, nil
+	case "key":
+		if cfg.Signer != nil {
+			return ssh.PublicKeys(cfg.Signer), nil, nil
+		}
+		keyPath := cfg.KeyPath
+		if strings.HasPrefix(keyPath, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return nil, nil, fmt.Errorf("locate SSH key directory: %w", err)
+			}
+			keyPath = filepath.Join(home, keyPath[2:])
+		}
+		if keyPath == "" {
+			return nil, nil, errors.New("SSH private key path is required")
+		}
+		const maxPrivateKeyBytes = 1 << 20
+		file, err := os.Open(keyPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read SSH private key: %w", err)
+		}
+		data, err := io.ReadAll(io.LimitReader(file, maxPrivateKeyBytes+1))
+		closeErr := file.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			clear(data)
+			return nil, nil, fmt.Errorf("read SSH private key: %w", err)
+		}
+		defer clear(data)
+		if len(data) > maxPrivateKeyBytes {
+			return nil, nil, fmt.Errorf("read SSH private key: file exceeds %d bytes", maxPrivateKeyBytes)
+		}
+		var signer ssh.Signer
+		if cfg.Passphrase == "" {
+			signer, err = ssh.ParsePrivateKey(data)
+		} else {
+			passphrase := []byte(cfg.Passphrase)
+			signer, err = ssh.ParsePrivateKeyWithPassphrase(data, passphrase)
+			clear(passphrase)
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse SSH private key: %w", err)
+		}
+		return ssh.PublicKeys(signer), nil, nil
+	case "agent":
+		conn, err := DialAgent(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("connect SSH agent: %w", err)
+		}
+		if err := conn.SetDeadline(time.Now().Add(2 * time.Minute)); err != nil {
+			conn.Close()
+			return nil, nil, fmt.Errorf("set SSH agent deadline: %w", err)
+		}
+		return ssh.PublicKeysCallback(agent.NewClient(conn).Signers), conn, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported SSH authentication method %q", cfg.Auth)
+	}
+}
+
+// HostKeyStore separates SSH verification from the app's persistence backend.
+// TrustHostKey must atomically recheck before persisting an unknown key.
+type HostKeyStore interface {
+	CheckHostKey(context.Context, string, net.Addr, ssh.PublicKey) error
+	TrustHostKey(context.Context, string, net.Addr, ssh.PublicKey) error
+}
+
+// HostKeyAlgorithmProvider is an optional extension of HostKeyStore that returns
+// trusted public key algorithms for (host, port) in preference order.
+type HostKeyAlgorithmProvider interface {
+	HostKeyAlgorithms(ctx context.Context, host string, port int) ([]string, error)
+}
+
+// PreferredHostKeyAlgorithms returns trusted algorithms for (host, port) first,
+// followed by the remaining supported host key algorithms so key changes are
+// still detected during handshake verification.
+func PreferredHostKeyAlgorithms(ctx context.Context, store HostKeyStore, host string, port int) []string {
+	provider, ok := store.(HostKeyAlgorithmProvider)
+	if !ok || provider == nil {
+		return nil
+	}
+	trusted, err := provider.HostKeyAlgorithms(ctx, host, port)
+	if err != nil || len(trusted) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(trusted)+len(ssh.SupportedAlgorithms().HostKeys))
+	algos := make([]string, 0, len(trusted)+len(ssh.SupportedAlgorithms().HostKeys))
+	add := func(algo string) {
+		if algo == "" || seen[algo] {
+			return
+		}
+		seen[algo] = true
+		algos = append(algos, algo)
+	}
+	for _, algo := range trusted {
+		if algo == ssh.KeyAlgoRSA {
+			add(ssh.KeyAlgoRSASHA512)
+			add(ssh.KeyAlgoRSASHA256)
+		}
+		add(algo)
+	}
+	for _, algo := range ssh.SupportedAlgorithms().HostKeys {
+		add(algo)
+	}
+	return algos
+}
+
+// KnownHosts confirms only unknown hosts. Changed and revoked keys always fail;
+// no transaction or database connection is held while confirm waits for the UI.
+func KnownHosts(ctx context.Context, store HostKeyStore, confirm func(hostname, fingerprint, keyType string) bool) ssh.HostKeyCallback {
+	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		err := store.CheckHostKey(ctx, hostname, remote, key)
+		var unknown *knownhosts.KeyError
+		if err == nil || !errors.As(err, &unknown) || len(unknown.Want) > 0 {
+			return err
+		}
+		if confirm == nil || !confirm(hostname, ssh.FingerprintSHA256(key), key.Type()) {
+			return fmt.Errorf("SSH host key was not trusted for %s", hostname)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return store.TrustHostKey(ctx, hostname, remote, key)
+	}
+}
+
+// activityConn tracks SSH input, including replies and ordinary channel traffic.
+// Elapsed times share a monotonic origin and do not depend on wall-clock changes.
+type activityConn struct {
+	net.Conn
+	started  time.Time
+	received atomic.Int64
+}
+
+func (c *activityConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.received.Store(time.Since(c.started).Nanoseconds())
+	}
+	return n, err
+}
+
+func (c *Connection) healthCheck(interval time.Duration) {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	var pending <-chan error
+	lastReceived := c.activity.received.Load()
+	missed := 0
+	for {
+		select {
+		case <-c.done:
+			return
+		case <-c.ctx.Done():
+			return
+		case err := <-pending:
+			pending = nil
+			if err != nil {
+				c.failTransport(fmt.Errorf("SSH health check: %w", err))
+				return
+			}
+			missed = 0
+			timer.Reset(interval)
+		case <-timer.C:
+			received := c.activity.received.Load()
+			if received != lastReceived {
+				lastReceived, missed = received, 0
+			}
+			idle := time.Since(c.activity.started) - time.Duration(received)
+			if idle < interval {
+				missed = 0
+				timer.Reset(interval - idle)
+				continue
+			}
+			// Count observed idle intervals, so waking from sleep does not
+			// turn a single delayed timer into three failed checks.
+			missed++
+			if missed >= 3 {
+				c.failTransport(errors.New("SSH health check timed out"))
+				return
+			}
+			if pending == nil {
+				// SendRequest cannot be cancelled independently of the transport.
+				// Keep at most one pending request, even if the peer never replies.
+				result := make(chan error, 1)
+				pending = result
+				c.workers.Go(func() {
+					_, _, err := c.client.SendRequest("keepalive@"+"openssh.com", true, nil)
+					result <- err
+				})
+			}
+			timer.Reset(interval)
+		}
+	}
+}
+
+// TCPRTT reads the kernel's RTT estimate without sending SSH requests. Custom
+// dialers, proxies and tunnels have no direct endpoint socket here and report
+// errors.ErrUnsupported rather than presenting the carrier's RTT as the target's.
+// An idle connection may retain an estimate from its last traffic.
+func (c *Connection) TCPRTT() (time.Duration, error) {
+	c.mu.Lock()
+	if c.closed || c.ctx.Err() != nil {
+		c.mu.Unlock()
+		return 0, ErrClosed
+	}
+	c.mu.Unlock()
+	if c.tcp == nil {
+		return 0, errors.ErrUnsupported
+	}
+	return tcpRTT(c.tcp)
+}
+
+type ShellOptions struct {
+	Columns, Rows int
+	OnError       func(error)
+	Env           []string
+	InitCommand   string
+}
+
+// Stream is one leased SSH channel. It never closes a sibling channel.
+type Stream struct {
+	owner           *Connection
+	lease           *lease
+	session         *ssh.Session
+	stdin           io.Writer
+	input           chan streamWrite
+	initialized     chan struct{}
+	initializedOnce sync.Once
+	output          *io.PipeReader
+	sink            *io.PipeWriter
+	onError         func(error)
+	shell           bool
+	done            chan struct{}
+	waitErr         error
+	abortOnce       sync.Once
+	remoteCloseOnce sync.Once
+	errorOnce       sync.Once
+	discardOutput   atomic.Bool
+}
+
+type streamOutput struct{ stream *Stream }
+
+func (output streamOutput) Write(p []byte) (int, error) {
+	s := output.stream
+	if s.discardOutput.Load() {
+		return len(p), nil
+	}
+	n, err := s.sink.Write(p)
+	if err != nil && s.discardOutput.Load() {
+		// A canceled view stops displaying output, but SSH must keep draining
+		// this channel's receive window for the peer to complete channel close.
+		return len(p), nil
+	}
+	return n, err
+}
+
+type streamWrite struct {
+	data []byte
+	done chan streamWriteResult
+}
+
+type streamWriteResult struct {
+	n   int
+	err error
+}
+
+// Conn is an independent interactive Shell on a shared Connection.
+type Conn struct {
+	*Stream
+	resizeMu      sync.Mutex
+	columns, rows int
+}
+
+func (c *Connection) OpenShell(ctx context.Context, opts ShellOptions) (*Conn, error) {
+	if opts.Columns < 1 || opts.Rows < 1 {
+		return nil, errors.New("SSH terminal size must be positive")
+	}
+	stream, err := c.open(ctx, "", opts)
+	if err != nil {
+		return nil, err
+	}
+	return &Conn{Stream: stream, columns: opts.Columns, rows: opts.Rows}, nil
+}
+
+// InitializationDone closes after the initial-command write finishes or the
+// channel closes. Write failures are reported through ShellOptions.OnError.
+func (c *Conn) InitializationDone() <-chan struct{} { return c.initialized }
+
+// OpenSubsystem opens a binary subsystem without a PTY. Its stdout is the
+// protocol stream; stderr is drained separately and never mixed into it.
+func (c *Connection) OpenSubsystem(ctx context.Context, name string) (*Stream, error) {
+	if name == "" {
+		return nil, errors.New("SSH subsystem name must not be empty")
+	}
+	return c.open(ctx, name, ShellOptions{})
+}
+
+func (c *Connection) open(ctx context.Context, subsystem string, opts ShellOptions) (*Stream, error) {
+	l, err := c.beginOpen(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type result struct {
+		stream *Stream
+		err    error
+	}
+	ready := make(chan result, 1)
+	go func() {
+		defer c.workers.Done()
+		publish := func(opened result) {
+			c.endOpen()
+			ready <- opened
+		}
+		session, err := c.client.NewSession()
+		if err != nil {
+			l.release(false)
+			publish(result{err: fmt.Errorf("open SSH channel: %w", err)})
+			return
+		}
+		output, sink := io.Pipe()
+		s := &Stream{
+			owner: c, lease: l, session: session, output: output, sink: sink,
+			onError: opts.OnError, done: make(chan struct{}),
+			input: make(chan streamWrite), initialized: make(chan struct{}),
+			shell: subsystem == "",
+		}
+		if !l.bind(s.abort) {
+			s.abort()
+			publish(result{err: ctx.Err()})
+			return
+		}
+		stdin, err := session.StdinPipe()
+		s.stdin = stdin
+		if err == nil {
+			if subsystem == "" {
+				err = s.startShell(opts)
+			} else {
+				err = s.startSubsystem(subsystem)
+			}
+		}
+		if err != nil {
+			l.release(true)
+			publish(result{err: err})
+			return
+		}
+		select {
+		case <-l.done:
+			s.abort()
+			publish(result{err: ctx.Err()})
+		default:
+			publish(result{stream: s})
+			// Publish before starting the first write: its echoed output may
+			// need the caller's reader before stdin can make progress.
+			c.workers.Go(func() { s.writeInput(opts.InitCommand) })
+		}
+	}()
+	select {
+	case opened := <-ready:
+		if err := ctx.Err(); err != nil {
+			l.release(true)
+			return nil, err
+		}
+		if opened.stream == nil && opened.err == nil {
+			opened.err = ErrClosed
+		}
+		return opened.stream, opened.err
+	case <-ctx.Done():
+		l.release(true)
+		return nil, ctx.Err()
+	case <-c.done:
+		l.release(true)
+		return nil, ErrClosed
+	}
+}
+
+func (s *Stream) startShell(opts ShellOptions) error {
+	s.session.Stdout, s.session.Stderr = streamOutput{s}, streamOutput{s}
+	for _, value := range opts.Env {
+		name, value, ok := strings.Cut(value, "=")
+		if !ok || name == "" || strings.ContainsRune(name, '\x00') || strings.ContainsRune(value, '\x00') {
+			return errors.New("SSH environment entries must have the form KEY=VALUE without NUL")
+		}
+		if err := s.session.Setenv(name, value); err != nil {
+			return fmt.Errorf("set SSH environment %s: %w", name, err)
+		}
+	}
+	if err := s.session.RequestPty("xterm-256color", opts.Rows, opts.Columns, ssh.TerminalModes{
+		ssh.TTY_OP_ISPEED: 14400, ssh.TTY_OP_OSPEED: 14400,
+	}); err != nil {
+		return fmt.Errorf("request SSH terminal: %w", err)
+	}
+	if err := s.session.Shell(); err != nil {
+		return fmt.Errorf("start SSH shell: %w", err)
+	}
+	s.owner.workers.Go(func() { s.finish(s.session.Wait()) })
+	return nil
+}
+
+func (s *Stream) writeInput(initial string) {
+	select {
+	case <-s.lease.done:
+		s.completeInitialization()
+		return
+	default:
+	}
+	if initial != "" {
+		_, err := io.WriteString(s.stdin, initial+"\n")
+		if err != nil {
+			s.inputFailed(fmt.Errorf("write SSH initial command: %w", err))
+			s.completeInitialization()
+			return
+		}
+	}
+	s.completeInitialization()
+	for {
+		select {
+		case <-s.lease.done:
+			return
+		case request := <-s.input:
+			n, err := s.stdin.Write(request.data)
+			if err != nil {
+				s.inputFailed(fmt.Errorf("write SSH input: %w", err))
+			}
+			request.done <- streamWriteResult{n: n, err: err}
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+func (s *Stream) completeInitialization() {
+	s.initializedOnce.Do(func() { close(s.initialized) })
+}
+
+func (s *Stream) inputFailed(err error) {
+	select {
+	case <-s.lease.done:
+		// An explicit close/cancel already owns the view's final state.
+	default:
+		s.fail(err)
+	}
+}
+
+func (s *Stream) startSubsystem(name string) error {
+	stdout, err := s.session.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("open SSH subsystem output: %w", err)
+	}
+	stderr, err := s.session.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("open SSH subsystem errors: %w", err)
+	}
+	if err := s.session.RequestSubsystem(name); err != nil {
+		return fmt.Errorf("start SSH subsystem: %w", err)
+	}
+	s.owner.workers.Go(func() {
+		// Subsystem diagnostics are not protocol bytes.
+		_, _ = io.Copy(io.Discard, stderr)
+	})
+	s.owner.workers.Go(func() {
+		_, err := io.Copy(streamOutput{s}, stdout)
+		s.finish(err)
+	})
+	return nil
+}
+
+func (s *Stream) finish(err error) {
+	s.waitErr = err
+	// The final successful pipe Write has already been read by the consumer.
+	s.sink.Close()
+	s.closeRemote()
+	s.lease.release(false)
+	s.completeInitialization()
+	close(s.done)
+}
+
+func (s *Stream) Read(p []byte) (int, error) { return s.output.Read(p) }
+
+func (s *Stream) Write(p []byte) (int, error) {
+	select {
+	case <-s.lease.done:
+		return 0, io.ErrClosedPipe
+	default:
+	}
+	request := streamWrite{data: append([]byte(nil), p...), done: make(chan streamWriteResult, 1)}
+	select {
+	case <-s.lease.done:
+		return 0, io.ErrClosedPipe
+	case s.input <- request:
+	}
+	select {
+	case <-s.lease.done:
+		return 0, io.ErrClosedPipe
+	case result := <-request.done:
+		return result.n, result.err
+	}
+}
+
+func (s *Stream) fail(err error) {
+	s.errorOnce.Do(func() {
+		s.Close()
+		if s.onError != nil {
+			s.onError(err)
+		}
+	})
+}
+
+func (s *Stream) closeRemote() {
+	s.remoteCloseOnce.Do(func() {
+		// Session.Close can block on network I/O. Keep it off the caller/UI thread
+		// and join it when the connection owner shuts down.
+		s.owner.workers.Go(func() {
+			if s.shell {
+				// OpenSSH can keep a PTY alive while a canceled stdin write is
+				// flow-controlled. Hang up this shell's process group first;
+				// a peer that does not support signals still receives Close.
+				s.session.Signal(ssh.SIGHUP)
+			}
+			s.session.Close()
+		})
+	})
+}
+
+func (s *Stream) abort() {
+	s.abortOnce.Do(func() {
+		s.completeInitialization()
+		s.discardOutput.Store(true)
+		s.output.Close()
+		s.sink.Close()
+		s.closeRemote()
+	})
+}
+
+// Close ends local I/O immediately and initiates the channel-close request.
+
+func (s *Stream) Close() error {
+	s.abort()
+	s.lease.release(false)
+	return nil
+}
+
+func (s *Stream) Wait() error {
+	<-s.done
+	return s.waitErr
+}
+
+// Size returns the last PTY grid accepted by the server.
+func (c *Conn) Size() (columns, rows int) {
+	c.resizeMu.Lock()
+	defer c.resizeMu.Unlock()
+	return c.columns, c.rows
+}
+
+func (c *Conn) Resize(columns, rows int) error {
+	if columns < 1 || rows < 1 {
+		return errors.New("SSH terminal size must be positive")
+	}
+	select {
+	case <-c.lease.done:
+		return io.ErrClosedPipe
+	default:
+	}
+	c.resizeMu.Lock()
+	defer c.resizeMu.Unlock()
+	if columns == c.columns && rows == c.rows {
+		return nil
+	}
+	if err := c.session.WindowChange(rows, columns); err != nil {
+		err = fmt.Errorf("resize SSH terminal: %w", err)
+		c.inputFailed(err)
+		return err
+	}
+	c.columns, c.rows = columns, rows
+	return nil
+}
+
+const (
+	maxExecOutput = 1024 * 1024
+	maxExecStderr = 64 * 1024
+)
+
+var (
+	errExecOutputLimit    = errors.New("SSH command output exceeds its limit")
+	ErrCommandDiagnostics = errors.New("SSH command diagnostics")
+)
+
+type ExecResult struct {
+	Stdout    []byte
+	Stderr    []byte
+	ExitCode  *int
+	Truncated bool
+}
+
+type commandOutput struct {
+	buffer   bytes.Buffer
+	limit    int
+	abort    func()
+	exceeded bool
+	// observe sees the bytes kept in buffer as they arrive.
+	observe func([]byte)
+}
+
+func (b *commandOutput) Write(p []byte) (int, error) {
+	left := b.limit - b.buffer.Len()
+	if len(p) <= left {
+		if b.observe != nil {
+			b.observe(p)
+		}
+		return b.buffer.Write(p)
+	}
+	n, _ := b.buffer.Write(p[:left])
+	if b.observe != nil && n > 0 {
+		b.observe(p[:n])
+	}
+	b.exceeded = true
+	b.abort()
+	return n, errExecOutputLimit
+}
+
+// Exec runs a command in an independent channel with no PTY. Callers supply
+// fixed commands and a deadline. Stdout is limited to 1 MiB, stderr to 64 KiB;
+// stderr diagnostics accompany failures and are never mixed into stdout.
+// Concurrent channel opens share a bounded semaphore released once the command
+// starts, independent of interactive shells and forwarding tunnels.
+func (c *Connection) Exec(ctx context.Context, command string) ([]byte, error) {
+	result, err := c.ExecCommand(ctx, command)
+	// Remote stderr is arbitrary bytes, such as a Windows console code page.
+	// Error text reaches UI and accessibility APIs that require valid UTF-8.
+	diagnostics := strings.ToValidUTF8(strings.TrimSpace(string(result.Stderr)), "\uFFFD")
+	if err != nil && diagnostics != "" {
+		err = fmt.Errorf("%w; stderr: %s", err, diagnostics)
+	} else if err == nil && diagnostics != "" {
+		err = fmt.Errorf("%w: %s", ErrCommandDiagnostics, diagnostics)
+	}
+	return result.Stdout, err
+}
+
+// ExecCommand keeps diagnostics and the remote exit status separate. A nil
+// ExitCode means the remote result is unknown, including interrupted channels.
+func (c *Connection) ExecCommand(ctx context.Context, command string) (ExecResult, error) {
+	return c.ExecObserved(ctx, command, nil)
+}
+
+// ExecObserved is ExecCommand with a live view of the output: observe sees
+// each chunk within the limits as it arrives, before the result returns. The
+// two streams call it from separate goroutines, and it must not keep the
+// slice. Nil observes nothing.
+func (c *Connection) ExecObserved(ctx context.Context, command string, observe func(stderr bool, data []byte)) (ExecResult, error) {
+	if strings.TrimSpace(command) == "" {
+		return ExecResult{}, errors.New("SSH command must not be empty")
+	}
+	l, releaseSlot, err := c.acquireSlot(ctx, c.execSlots)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	type result struct {
+		output ExecResult
+		err    error
+	}
+	ready := make(chan result, 1)
+	go func() {
+		defer c.workers.Done()
+		defer releaseSlot()
+		session, err := c.client.NewSession()
+		if err != nil {
+			l.release(false)
+			ready <- result{err: fmt.Errorf("open SSH command channel: %w", err)}
+			return
+		}
+		var closeOnce sync.Once
+		var completed atomic.Bool
+		abort := func() {
+			closeOnce.Do(func() {
+				c.workers.Go(func() {
+					if !completed.Load() {
+						_ = session.Signal(ssh.SIGTERM)
+					}
+					_ = session.Close()
+				})
+			})
+		}
+		defer abort()
+		defer l.release(false)
+		if !l.bind(abort) {
+			ready <- result{err: ErrClosed}
+			return
+		}
+		stdout := &commandOutput{limit: maxExecOutput, abort: abort}
+		stderr := &commandOutput{limit: maxExecStderr, abort: abort}
+		if observe != nil {
+			stdout.observe = func(data []byte) { observe(false, data) }
+			stderr.observe = func(data []byte) { observe(true, data) }
+		}
+		session.Stdout, session.Stderr = stdout, stderr
+		err = session.Start(command)
+		releaseSlot()
+		if err == nil {
+			err = session.Wait()
+		}
+		completed.Store(true)
+		output := ExecResult{Stdout: stdout.buffer.Bytes(), Stderr: stderr.buffer.Bytes()}
+		var exit *ssh.ExitError
+		if err == nil {
+			code := 0
+			output.ExitCode = &code
+		} else if errors.As(err, &exit) {
+			code := exit.ExitStatus()
+			if code >= 0 {
+				output.ExitCode = &code
+			}
+		}
+		if stdout.exceeded || stderr.exceeded {
+			output.Truncated = true
+			err = errors.Join(errExecOutputLimit, err)
+		}
+		if err != nil {
+			err = fmt.Errorf("run SSH command: %w", err)
+		}
+		ready <- result{output: output, err: err}
+	}()
+	select {
+	case completed := <-ready:
+		if err := ctx.Err(); err != nil {
+			l.release(true)
+			return ExecResult{}, err
+		}
+		return completed.output, completed.err
+	case <-ctx.Done():
+		l.release(true)
+		return ExecResult{}, ctx.Err()
+	case <-c.done:
+		l.release(true)
+		return ExecResult{}, ErrClosed
+	}
 }

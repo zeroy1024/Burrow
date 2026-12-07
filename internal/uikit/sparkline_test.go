@@ -31,7 +31,7 @@ func TestSparklineKeepsDataStrokeAndDotVisible(t *testing.T) {
 				theme.Set(surface)
 				pixels := ui.Render(func(c *ui.Context) {
 					Install(c)
-					c.Root().Background(Color(surface.C.Card.Bg))
+					c.Root().Background(Color(surface.Color.Surface.Card))
 					value := .5
 					Sparkline(c, []SparklinePoint{
 						{At: c.Now().Add(-time.Second), Value: &value},

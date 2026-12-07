@@ -11,7 +11,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/vault"
 )
 
-var errAppUnavailable = locales.NewError(locales.MessageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain)
+var errAppUnavailable = locales.Err("messageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain")
 
 type applicationSecurityState struct {
 	ready, initialized, busy, changing bool
@@ -61,19 +61,19 @@ func (a *app) initializeBusiness() error {
 	if a.catalogError != nil {
 		return a.catalogError
 	}
-	a.files.ratio = theme.Current().C.FTPSplit.DefaultRatio
+	a.files.ratio = theme.Current().Opacity.SplitDefaultRatio
 	a.files.activeRemote = true
 	a.files.localPaths = map[string]string{}
 	if err := a.loadFilePreferences(); err != nil {
 		return err
 	}
 	if err := a.loadHostFacts(); err != nil {
-		a.persistenceNotice(locales.MessageUnableToReadHostInformation, err)
+		a.persistenceNotice(locales.Fn("messageUnableToReadHostInformation"), err)
 	}
 	a.restoreWorkspace()
 	a.initMCPUI()
 	if err := a.initMCPBackend(); err != nil {
-		a.persistenceNotice(locales.MessageUnableToInitializeMcp, err)
+		a.persistenceNotice(locales.Fn("messageUnableToInitializeMcp"), err)
 	}
 	if err := a.restoreTransfers(); err != nil {
 		return err
@@ -193,44 +193,44 @@ func (a *app) submitStartup() {
 func (a *app) startupView(c *ui.Context) {
 	t := theme.Current()
 	a.theme = uikit.Install(c)
-	c.Root().Background(uikit.Color(t.C.Window.Bg))
+	c.Root().Background(uikit.Color(t.Color.Bg.Window))
 	ui.Column(c).Fill().Children(func() {
 		uikit.TitleBar(c).FillWidth()
-		ui.Column(c).Grow(1).FillWidth().Center().Padding(t.Space.N24).Children(func() {
-			uikit.Card(c).Width(t.C.Modal.GenerateWidth).Padding(t.Space.N24).Children(func() {
-				ui.Column(c).FillWidth().Gap(t.Space.N16).Children(func() {
+		ui.Column(c).Grow(1).FillWidth().Center().Padding(24).Children(func() {
+			uikit.Card(c).Width(t.Size.CredentialModal).Padding(24).Children(func() {
+				ui.Column(c).FillWidth().Gap(16).Children(func() {
 					uikit.Text(c, "Burrow", uikit.TextProps{Style: uikit.TextTitle})
 					migration := a.security.migration
-					title := locales.MessageEnterYourUnlockPasswordToOpenTheApp()
+					title := locales.T("messageEnterYourUnlockPasswordToOpenTheApp")
 					if !a.security.requirePassword {
-						title = locales.MessageOpeningTheApp()
+						title = locales.T("messageOpeningTheApp")
 					}
 					if a.security.status == "blocked" {
-						title = locales.MessageUnableToOpenTheApp()
+						title = locales.T("messageUnableToOpenTheApp")
 					}
 					if migration {
-						title = locales.MessageMigrateSavedCredentials()
+						title = locales.T("messageMigrateSavedCredentials")
 					}
 					if a.security.status == "blocked" {
-						title = locales.MessageUnableToOpenTheApp()
+						title = locales.T("messageUnableToOpenTheApp")
 					}
 					uikit.Text(c, title, uikit.TextProps{Style: uikit.TextBodyStrong})
 					if migration {
 						uikit.Text(
 							c,
-							locales.MessageReadExistingSystemCredentialsAndManagedKeysOnceToMigrateThemNormalUse(),
+							locales.T("messageReadExistingSystemCredentialsAndManagedKeysOnceToMigrateThemNormalUse"),
 							uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
 						)
 					}
 					showPassword := !migration && a.security.requirePassword || a.security.migrationKey != nil || a.security.migrationPassword != nil
 					submitted := false
 					if showPassword && a.security.status != "blocked" {
-						label := locales.MessageUnlockPassword()
+						label := locales.T("messageUnlockPassword")
 						if a.security.migrationKey != nil {
-							label = locales.MessageOriginalKeyPassphrase()
+							label = locales.T("messageOriginalKeyPassphrase")
 						}
 						if a.security.migrationPassword != nil {
-							label = locales.MessageSessionPassword()
+							label = locales.T("messageSessionPassword")
 						}
 						field := uikit.PasswordInput(c, &a.security.password, uikit.InputProps{Label: label, Disabled: a.security.busy})
 						submitted = field.Input.AutoFocus().Submitted()
@@ -239,14 +239,14 @@ func (a *app) startupView(c *ui.Context) {
 						uikit.Banner(c, a.security.errorText.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
 					}
 					if a.security.busy {
-						uikit.Text(c, locales.MessageProcessing(), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
+						uikit.Text(c, locales.T("messageProcessing"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 					}
-					ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Space.N8).Children(func() {
-						uikit.Button(c, locales.MessageQuitApp(), uikit.ButtonProps{}).OnClick(func() { mygo.App.Quit() })
+					ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+						uikit.Button(c, locales.T("messageQuitApp"), uikit.ButtonProps{}).OnClick(func() { mygo.App.Quit() })
 						if a.vault != nil && a.security.status != "blocked" && (migration || a.security.requirePassword) {
-							label := locales.MessageUnlock()
+							label := locales.T("messageUnlock")
 							if migration {
-								label = locales.MessageReadAndMigrateCredentials()
+								label = locales.T("messageReadAndMigrateCredentials")
 							}
 							if uikit.Button(c, label, uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: a.security.busy}).Clicked() || submitted {
 								a.submitStartup()
@@ -262,11 +262,11 @@ func (a *app) startupView(c *ui.Context) {
 func (a *app) applicationSecuritySettings(c *ui.Context) {
 	on := a.security.requirePassword
 	fields := []settingField{
-		{"MessageRequireUnlockingWhenOpeningTheApp", locales.MessageRequireUnlockingWhenOpeningTheApp(), "", locales.MessageRequireTheUnlockPasswordEachTimeBurrowStarts(), func() {
+		{"MessageRequireUnlockingWhenOpeningTheApp", locales.T("messageRequireUnlockingWhenOpeningTheApp"), "", locales.T("messageRequireTheUnlockPasswordEachTimeBurrowStarts"), func() {
 			selected := on
 			if uikit.Switch(c, &selected, uikit.ToggleProps{
-				Label: locales.MessageRequireUnlockingWhenOpeningTheApp(), Disabled: a.credentials.busy || a.catalogSaving || a.security.changing,
-				Motion: uikit.MotionOverride(a.reduceMotion(c)),
+				Label: locales.T("messageRequireUnlockingWhenOpeningTheApp"), Disabled: a.credentials.busy || a.catalogSaving || a.security.changing,
+				Motion: a.motion(c),
 			}).Changed() {
 				kind := "enable"
 				if on {
@@ -277,15 +277,15 @@ func (a *app) applicationSecuritySettings(c *ui.Context) {
 		}},
 	}
 	if on {
-		fields = append(fields, settingField{"change-password", locales.MessageChangePassword(), "", "", func() {
+		fields = append(fields, settingField{"change-password", locales.T("messageChangePassword"), "", "", func() {
 			uikit.Button(
 				c,
-				locales.MessageChangePassword2(),
+				locales.T("messageChangePassword2"),
 				uikit.ButtonProps{Disabled: a.credentials.busy || a.catalogSaving || a.security.changing},
 			).OnClick(func() { a.security.dialog = &protectionDraft{kind: "change"} })
 		}})
 	}
-	a.settingsGroup(c, "MessageAppUnlock", locales.MessageAppUnlock(), "", fields)
+	a.settingsGroup(c, "MessageAppUnlock", locales.T("messageAppUnlock"), "", fields)
 }
 
 func (a *app) applicationSecurityDialog(c *ui.Context) {
@@ -294,12 +294,12 @@ func (a *app) applicationSecurityDialog(c *ui.Context) {
 		return
 	}
 	t := theme.Current()
-	title := locales.MessageSetUnlockPassword()
+	title := locales.T("messageSetUnlockPassword")
 	if d.kind == "change" {
-		title = locales.MessageChangeUnlockPassword()
+		title = locales.T("messageChangeUnlockPassword")
 	}
 	if d.kind == "disable" {
-		title = locales.MessageDisableAppUnlock()
+		title = locales.T("messageDisableAppUnlock")
 	}
 	d.submitted = false
 	open := true
@@ -307,14 +307,14 @@ func (a *app) applicationSecurityDialog(c *ui.Context) {
 	props := uikit.ModalProps{
 		Controller: &d.modal,
 		Title:      title,
-		Width:      t.C.Modal.GenerateWidth,
+		Width:      t.Size.CredentialModal,
 		Disabled:   a.security.changing,
-		Motion:     uikit.MotionOverride(a.reduceMotion(c)),
+		Motion:     a.motion(c),
 		Footer: func(parts uikit.ModalParts) {
 			uikit.ModalFooter(c).Justify(ui.End).Children(func() {
-				uikit.Button(c, locales.CommonCancel(), uikit.ButtonProps{Disabled: a.security.changing}).
+				uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Disabled: a.security.changing}).
 					OnClick(parts.RequestDismiss)
-				submit = uikit.Button(c, locales.CommonSave(), uikit.ButtonProps{
+				submit = uikit.Button(c, locales.T("commonSave"), uikit.ButtonProps{
 					Variant: uikit.ButtonPrimary, Disabled: a.security.changing,
 				}).Clicked()
 			})
@@ -330,7 +330,7 @@ func (a *app) applicationSecurityDialog(c *ui.Context) {
 					d.passwordField(
 						c,
 						protectionCurrent,
-						locales.MessageCurrentPassword(),
+						locales.T("messageCurrentPassword"),
 						&d.current,
 					)
 				}
@@ -338,19 +338,19 @@ func (a *app) applicationSecurityDialog(c *ui.Context) {
 					d.passwordField(
 						c,
 						protectionNew,
-						locales.MessageNewPassword(),
+						locales.T("messageNewPassword"),
 						&d.password,
 					)
 					d.passwordField(
 						c,
 						protectionConfirm,
-						locales.MessageConfirmPassword(),
+						locales.T("messageConfirmPassword"),
 						&d.confirm,
 					)
-					uikit.Text(c, locales.MessageKeepYourUnlockPasswordSafeSavedPasswordsAndManagedPrivateKeysCannotBe(),
+					uikit.Text(c, locales.T("messageKeepYourUnlockPasswordSafeSavedPasswordsAndManagedPrivateKeysCannotBe"),
 						uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).FillWidth()
 				} else {
-					uikit.Text(c, locales.MessageBurrowWillOpenWithoutAnUnlockPasswordYourSavedCredentialsWillBeKept(),
+					uikit.Text(c, locales.T("messageBurrowWillOpenWithoutAnUnlockPasswordYourSavedCredentialsWillBeKept"),
 						uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).FillWidth()
 				}
 				if !d.errorText.Empty() {
@@ -359,7 +359,7 @@ func (a *app) applicationSecurityDialog(c *ui.Context) {
 					})
 				}
 				if a.security.changing {
-					uikit.Text(c, locales.MessageProcessing(), uikit.TextProps{
+					uikit.Text(c, locales.T("messageProcessing"), uikit.TextProps{
 						Style: uikit.TextFootnote, Tone: uikit.ToneSecondary,
 					})
 				}
@@ -379,22 +379,22 @@ func (d *protectionDraft) fieldError(field int) locales.Text {
 	switch field {
 	case protectionCurrent:
 		if d.current == "" {
-			return locales.Deferred(locales.MessageEnterTheCurrentPassword)
+			return locales.Key("messageEnterTheCurrentPassword")
 		}
 		return d.verificationError
 	case protectionNew:
 		if d.password == "" {
-			return locales.Deferred(locales.MessageEnterANewPassword)
+			return locales.Key("messageEnterANewPassword")
 		}
 		if err := vault.ValidatePassword(d.password); err != nil {
 			return locales.ErrorText(err)
 		}
 	case protectionConfirm:
 		if d.confirm == "" {
-			return locales.Deferred(locales.MessageEnterTheNewPasswordAgain)
+			return locales.Key("messageEnterTheNewPasswordAgain")
 		}
 		if d.confirm != d.password {
-			return locales.Deferred(locales.MessageThePasswordsDoNotMatch)
+			return locales.Key("messageThePasswordsDoNotMatch")
 		}
 	}
 	return locales.Text{}
@@ -511,7 +511,7 @@ func (a *app) changeApplicationProtection(d *protectionDraft) {
 		a.security.requirePassword = protected
 		if cleanup != nil {
 			a.credentials.notice = locales.Concat(
-				locales.Deferred(locales.MessageUnlockSettingsSavedButPreviousUnlockMaterialCouldNotBeCleanedUp),
+				locales.Key("messageUnlockSettingsSavedButPreviousUnlockMaterialCouldNotBeCleanedUp"),
 				locales.ErrorText(cleanup.cause),
 			)
 		}
@@ -525,7 +525,7 @@ func (e *protectionCleanupError) Error() string { return e.cause.Error() }
 
 func (a *app) securitySettingsMatch() bool {
 	return a.settingMatches(
-		locales.MessageAppUnlock(),
+		locales.T("messageAppUnlock"),
 		"打开应用时需要解锁 修改密码 解锁密码 application unlock password",
 	)
 }

@@ -89,29 +89,30 @@ type remoteSession struct {
 	closeStarted                time.Time
 	revealing                   bool
 	revealStarted               time.Time
+	splitFadePending            bool
 	splitFadeStarted            time.Time
 }
 
 func demoHosts() []host {
 	hosts := []host{
 		{name: "prod-web-01", user: "root", address: "192.0.2.10", os: 0,
-			latency: 18, system: "Ubuntu 22.04.4", uptime: locales.MessageDaysHours(), cpu: 23, memory: 41, disk: 57},
+			latency: 18, system: "Ubuntu 22.04.4", uptime: locales.T("messageDaysHours"), cpu: 23, memory: 41, disk: 57},
 		{name: "prod-web-02", user: "root", address: "192.0.2.11", os: 0,
-			latency: 21, system: "Ubuntu 22.04.4", uptime: locales.MessageDaysHours2(), cpu: 16, memory: 35, disk: 43},
+			latency: 21, system: "Ubuntu 22.04.4", uptime: locales.T("messageDaysHours2"), cpu: 16, memory: 35, disk: 43},
 		{name: "prod-db-master", user: "admin", address: "192.0.2.12", os: 1,
-			latency: 9, system: "Debian 12", uptime: locales.MessageDaysHours3(), cpu: 12, memory: 62, disk: 71},
+			latency: 9, system: "Debian 12", uptime: locales.T("messageDaysHours3"), cpu: 12, memory: 62, disk: 71},
 		{name: "cdn-origin", user: "deploy", address: "192.0.2.13", os: 2,
-			latency: 32, system: "CentOS Stream 9", uptime: locales.MessageDaysHours4(), cpu: 8, memory: 24, disk: 38},
+			latency: 32, system: "CentOS Stream 9", uptime: locales.T("messageDaysHours4"), cpu: 8, memory: 24, disk: 38},
 		{name: "staging-api", user: "ubuntu", address: "192.0.2.14", os: 0,
-			latency: 46, system: "Ubuntu 24.04", uptime: locales.MessageDaysHours5(), cpu: 31, memory: 27, disk: 32},
+			latency: 46, system: "Ubuntu 24.04", uptime: locales.T("messageDaysHours5"), cpu: 31, memory: 27, disk: 32},
 		{name: "bastion", user: "ops", address: "192.0.2.15", os: 3,
-			latency: 12, system: "Alpine Linux 3.21", uptime: locales.MessageDaysHours6(), cpu: 4, memory: 18, disk: 22},
+			latency: 12, system: "Alpine Linux 3.21", uptime: locales.T("messageDaysHours6"), cpu: 4, memory: 18, disk: 22},
 		{name: "qa-runner", user: "ci", address: "192.0.2.16", os: 4,
-			latency: 28, system: "Fedora 42", uptime: locales.MessageDaysHour(), cpu: 38, memory: 48, disk: 44},
+			latency: 28, system: "Fedora 42", uptime: locales.T("messageDaysHour"), cpu: 38, memory: 48, disk: 44},
 		{name: "nas.home", user: "zero", address: "192.0.2.17", os: 5,
-			latency: 2, system: "Linux 6.6", uptime: locales.MessageDaysHours7(), cpu: 6, memory: 32, disk: 68},
+			latency: 2, system: "Linux 6.6", uptime: locales.T("messageDaysHours7"), cpu: 6, memory: 32, disk: 68},
 		{name: "vps-tokyo", user: "root", address: "192.0.2.18", os: 6,
-			latency: 54, system: "Arch Linux", uptime: locales.MessageDaysHours8(), cpu: 11, memory: 29, disk: 35},
+			latency: 54, system: "Arch Linux", uptime: locales.T("messageDaysHours8"), cpu: 11, memory: 29, disk: 35},
 	}
 	for i := range hosts {
 		hosts[i].port = 22
@@ -153,7 +154,7 @@ func disconnectSession(session *remoteSession) {
 		// The terminal reports its end with [Disconnected], and its OnExit adds the hint.
 		return
 	}
-	showSSHMessage(session, locales.MessageSessionDisconnected2())
+	showSSHMessage(session, locales.T("messageSessionDisconnected2"))
 	showReconnectHint(session, false)
 }
 
@@ -276,7 +277,7 @@ func (a *app) detachPaneToTab(source *workspaceTab, session *remoteSession, inde
 		focused = remaining.FirstSession()
 	}
 	*source = workspaceTab{id: source.id, frame: source.frame, paneTab: paneTab{Root: remaining, Focused: focused}}
-	a.markPaneLayout(source, theme.Current().C.ReorderMotion.PaneDrop.Duration)
+	a.markPaneLayout(source, theme.Current().Motion.Spring.Drop.Duration)
 	a.nextTab++
 	tab := &workspaceTab{id: a.nextTab, paneTab: workspace.NewTab(session)}
 	a.tabs.Items = slices.Insert(a.tabs.Items, index, tab)
@@ -351,7 +352,7 @@ func (a *app) splitSession(session *remoteSession, stacked bool) {
 	if !tab.relayout.pending {
 		startPaneReveal(child)
 	}
-	a.markPaneLayout(tab, theme.Current().C.PaneReveal.Duration)
+	a.markPaneLayout(tab, theme.Current().Motion.Duration.PaneReveal)
 	a.setPaneZoom(tab, false)
 	a.startSSHSession(child, false)
 }
@@ -416,7 +417,7 @@ func (a *app) removePane(tab *workspaceTab, session *remoteSession) {
 		}
 		a.setPaneZoom(tab, false)
 	}
-	a.markPaneLayout(tab, theme.Current().C.Desktop.PaneEnterDuration)
+	a.markPaneLayout(tab, theme.Current().Motion.Duration.PaneEnter)
 }
 
 // Runtime endpoints are snapshots; catalog edits cannot retarget a live channel.

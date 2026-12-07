@@ -121,7 +121,7 @@ func (a *app) attachSSH(session *remoteSession, run *sshRuntime) {
 					session.state = disconnected
 					if err != nil {
 						session.state, afterMessage = connectionFailed, true
-						showSSHMessage(session, locales.MessageSshSessionEnded()+err.Error())
+						showSSHMessage(session, locales.T("messageSshSessionEnded")+err.Error())
 					}
 				}
 				if session.awaitingConnect() {
@@ -142,7 +142,7 @@ func (a *app) attachSSH(session *remoteSession, run *sshRuntime) {
 		run.detachServices()
 		run.Close()
 		session.state = connectionFailed
-		showSSHMessage(session, locales.MessageUnableToStartTerminal()+err.Error())
+		showSSHMessage(session, locales.T("messageUnableToStartTerminal")+err.Error())
 		showReconnectHint(session, false)
 		return
 	}
@@ -258,7 +258,7 @@ func (a *app) syncSSHTerminal(session *remoteSession) {
 // geometry, clipping, opacity and chrome already used by the prototype.
 func (a *app) sshTerminalView(c *ui.Context, session *remoteSession, header, footer, side float32, background ui.Color) ui.Element {
 	output := terminalpane.ViewOnBackground(c, session.terminal.view, header, footer, side, background, a.reduceMotion(c)).
-		Bind(&session.focus).Label(session.endpoint.name + locales.MessageSshTerminal())
+		Bind(&session.focus).Label(session.endpoint.name + locales.T("messageSshTerminal"))
 	if session.focusPending {
 		if a.sshSessionFocused(session) {
 			output.Focus()
@@ -334,7 +334,7 @@ func showReconnectHint(session *remoteSession, newLine bool) {
 	if session.terminal == nil || terminalRunning(session) {
 		return
 	}
-	hint := "\x1b[0;2m" + locales.MessagePressEnterToReconnect() + "\x1b[0m"
+	hint := "\x1b[0;2m" + locales.T("messagePressEnterToReconnect") + "\x1b[0m"
 	if newLine {
 		hint = "\r\n" + hint
 	}

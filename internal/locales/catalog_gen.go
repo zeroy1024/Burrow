@@ -828,16 +828,6 @@ func (msgs Messages) AgentSessionDropped() string {
 	return Catalog.Format(msgs.locale, "agentSessionDropped", nil)
 }
 
-// AgentSessionLabel says "AI 会话"
-// in the language the app shows.
-func AgentSessionLabel() string { return In(i18n.Locale()).AgentSessionLabel() }
-
-// AgentSessionLabel says "AI 会话"
-// in the language of msgs.
-func (msgs Messages) AgentSessionLabel() string {
-	return Catalog.Format(msgs.locale, "agentSessionLabel", nil)
-}
-
 // AgentSessionInput says "输入"
 // in the language the app shows.
 func AgentSessionInput() string { return In(i18n.Locale()).AgentSessionInput() }
@@ -936,18 +926,6 @@ func AgentSessionsAllActivity() string { return In(i18n.Locale()).AgentSessionsA
 // in the language of msgs.
 func (msgs Messages) AgentSessionsAllActivity() string {
 	return Catalog.Format(msgs.locale, "agentSessionsAllActivity", nil)
-}
-
-// AgentSessionsAllActivityDetail says "按时间聚合全部 AI 会话的操作"
-// in the language the app shows.
-func AgentSessionsAllActivityDetail() string {
-	return In(i18n.Locale()).AgentSessionsAllActivityDetail()
-}
-
-// AgentSessionsAllActivityDetail says "按时间聚合全部 AI 会话的操作"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsAllActivityDetail() string {
-	return Catalog.Format(msgs.locale, "agentSessionsAllActivityDetail", nil)
 }
 
 // AgentSessionsViewAudit says "查看关联审计"
@@ -12640,30 +12618,6 @@ func (msgs Messages) MessageThePreviousTemporaryFileIsOutsideThePrivateDirectory
 	return Catalog.Format(msgs.locale, "messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot", nil)
 }
 
-// MessageTheTemporaryFilenameIsTheSameAsTheDestination says "临时文件名称与目标相同"
-// in the language the app shows.
-func MessageTheTemporaryFilenameIsTheSameAsTheDestination() string {
-	return In(i18n.Locale()).MessageTheTemporaryFilenameIsTheSameAsTheDestination()
-}
-
-// MessageTheTemporaryFilenameIsTheSameAsTheDestination says "临时文件名称与目标相同"
-// in the language of msgs.
-func (msgs Messages) MessageTheTemporaryFilenameIsTheSameAsTheDestination() string {
-	return Catalog.Format(msgs.locale, "messageTheTemporaryFilenameIsTheSameAsTheDestination", nil)
-}
-
-// MessageTheTemporaryFilenameIsAlreadyInUse says "临时文件名称已被占用"
-// in the language the app shows.
-func MessageTheTemporaryFilenameIsAlreadyInUse() string {
-	return In(i18n.Locale()).MessageTheTemporaryFilenameIsAlreadyInUse()
-}
-
-// MessageTheTemporaryFilenameIsAlreadyInUse says "临时文件名称已被占用"
-// in the language of msgs.
-func (msgs Messages) MessageTheTemporaryFilenameIsAlreadyInUse() string {
-	return Catalog.Format(msgs.locale, "messageTheTemporaryFilenameIsAlreadyInUse", nil)
-}
-
 // MessageTheSourceFileSizeChangedDuringTransfer says "源文件大小在传输期间已改变：%s"
 // in the language the app shows.
 func MessageTheSourceFileSizeChangedDuringTransfer() string {
@@ -15364,16 +15318,6 @@ func (msgs Messages) MessageConnectedDemo() string {
 	return Catalog.Format(msgs.locale, "messageConnectedDemo", nil)
 }
 
-// MessageHosts2 says " 台"
-// in the language the app shows.
-func MessageHosts2() string { return In(i18n.Locale()).MessageHosts2() }
-
-// MessageHosts2 says " 台"
-// in the language of msgs.
-func (msgs Messages) MessageHosts2() string {
-	return Catalog.Format(msgs.locale, "messageHosts2", nil)
-}
-
 // MessageConnectedMs2 says "连接成功 · %d ms"
 // in the language the app shows.
 func MessageConnectedMs2() string { return In(i18n.Locale()).MessageConnectedMs2() }
@@ -15474,16 +15418,6 @@ func (msgs Messages) MessageNextPage() string {
 	return Catalog.Format(msgs.locale, "messageNextPage", nil)
 }
 
-// MessageIsNotSupported says " 不支持"
-// in the language the app shows.
-func MessageIsNotSupported() string { return In(i18n.Locale()).MessageIsNotSupported() }
-
-// MessageIsNotSupported says " 不支持"
-// in the language of msgs.
-func (msgs Messages) MessageIsNotSupported() string {
-	return Catalog.Format(msgs.locale, "messageIsNotSupported", nil)
-}
-
 // MessageBrowse says "浏览"
 // in the language the app shows.
 func MessageBrowse() string { return In(i18n.Locale()).MessageBrowse() }
@@ -15564,16 +15498,6 @@ func MessageMove() string { return In(i18n.Locale()).MessageMove() }
 // in the language of msgs.
 func (msgs Messages) MessageMove() string {
 	return Catalog.Format(msgs.locale, "messageMove", nil)
-}
-
-// MessageBlock2 says "禁止"
-// in the language the app shows.
-func MessageBlock2() string { return In(i18n.Locale()).MessageBlock2() }
-
-// MessageBlock2 says "禁止"
-// in the language of msgs.
-func (msgs Messages) MessageBlock2() string {
-	return Catalog.Format(msgs.locale, "messageBlock2", nil)
 }
 
 // MessageNoneAdded says "未添加"
@@ -15862,16 +15786,6 @@ func MessageCurrently() string { return In(i18n.Locale()).MessageCurrently() }
 // in the language of msgs.
 func (msgs Messages) MessageCurrently() string {
 	return Catalog.Format(msgs.locale, "messageCurrently", nil)
-}
-
-// MessageNewTab says "新建选项卡"
-// in the language the app shows.
-func MessageNewTab() string { return In(i18n.Locale()).MessageNewTab() }
-
-// MessageNewTab says "新建选项卡"
-// in the language of msgs.
-func (msgs Messages) MessageNewTab() string {
-	return Catalog.Format(msgs.locale, "messageNewTab", nil)
 }
 
 // MessageDismissNotification says "关闭通知"
@@ -16164,26 +16078,6 @@ func (msgs Messages) KeysDeleteUsedCount(count int) string {
 	return Catalog.Format(msgs.locale, "keysDeleteUsedCount", map[string]any{"count": count})
 }
 
-// HostsCount says "{count} 台主机"
-// in the language the app shows.
-func HostsCount(count int) string { return In(i18n.Locale()).HostsCount(count) }
-
-// HostsCount says "{count} 台主机"
-// in the language of msgs.
-func (msgs Messages) HostsCount(count int) string {
-	return Catalog.Format(msgs.locale, "hostsCount", map[string]any{"count": count})
-}
-
-// SitesCount says "{count} 个站点"
-// in the language the app shows.
-func SitesCount(count int) string { return In(i18n.Locale()).SitesCount(count) }
-
-// SitesCount says "{count} 个站点"
-// in the language of msgs.
-func (msgs Messages) SitesCount(count int) string {
-	return Catalog.Format(msgs.locale, "sitesCount", map[string]any{"count": count})
-}
-
 // SettingsSchemesCount says "全部 {count} 种 ▾"
 // in the language the app shows.
 func SettingsSchemesCount(count int) string { return In(i18n.Locale()).SettingsSchemesCount(count) }
@@ -16288,18 +16182,6 @@ func TransferRecoverCount(count int) string { return In(i18n.Locale()).TransferR
 // in the language of msgs.
 func (msgs Messages) TransferRecoverCount(count int) string {
 	return Catalog.Format(msgs.locale, "transferRecoverCount", map[string]any{"count": count})
-}
-
-// GatewaysCount says "{count} 个网关 · {active} 个使用中"
-// in the language the app shows.
-func GatewaysCount(count int, active int) string {
-	return In(i18n.Locale()).GatewaysCount(count, active)
-}
-
-// GatewaysCount says "{count} 个网关 · {active} 个使用中"
-// in the language of msgs.
-func (msgs Messages) GatewaysCount(count int, active int) string {
-	return Catalog.Format(msgs.locale, "gatewaysCount", map[string]any{"count": count, "active": active})
 }
 
 // McpPaginationSummary says "共 {count} 条 · 每页 {pageSize} 条"

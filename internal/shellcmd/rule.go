@@ -44,33 +44,31 @@ const boundary = "[\\s;&|()<>`$'\"/\\\\={}]"
 func ParseRule(pattern string, ignoreCase bool) (Rule, error) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(pattern), "")
 	if err != nil {
-		return Rule{}, locales.Errorf(locales.MessageUnableToParseCommandRule, err)
+		return Rule{}, locales.Errf("messageUnableToParseCommandRule", err)
 	}
 	if len(file.Stmts) != 1 {
-		return Rule{}, locales.NewError(locales.MessageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate)
+		return Rule{}, locales.Err("messageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate")
 	}
 	stmt := file.Stmts[0]
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown || len(stmt.Redirs) > 0 ||
 		len(call.Assigns) > 0 || len(call.Args) == 0 {
-		return Rule{}, locales.NewError(locales.MessageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable)
+		return Rule{}, locales.Err("messageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable")
 	}
 	var tokens []string
 	for _, w := range call.Args {
 		if dynamic(w) {
-			return Rule{}, locales.NewError(
-				locales.MessageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions,
-			)
+			return Rule{}, locales.Err("messageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions")
 		}
 		fields, err := expand.Fields(nil, w)
 		if err != nil {
-			return Rule{}, locales.Errorf(locales.MessageUnableToParseCommandRule, err)
+			return Rule{}, locales.Errf("messageUnableToParseCommandRule", err)
 		}
 		tokens = append(tokens, fields...)
 	}
 	r := Rule{program: normalize(tokens[0]), ignoreCase: ignoreCase}
 	if r.program == "" {
-		return Rule{}, locales.NewError(locales.MessageTheCommandRuleIsMissingACommandName)
+		return Rule{}, locales.Err("messageTheCommandRuleIsMissingACommandName")
 	}
 	r.keywords = append(r.keywords, keyword(r.program, true))
 	optionsDone := false
@@ -143,7 +141,7 @@ func (r Rule) Match(a Analysis) (Evidence, bool) {
 		if r.matchKeywords(text) {
 			return Evidence{
 				Text:     text,
-				Fallback: r.program + locales.MessageArgumentsContainDynamicContent(),
+				Fallback: r.program + locales.T("messageArgumentsContainDynamicContent"),
 				Via:      call.Via,
 				Count:    1,
 			}, true

@@ -137,7 +137,7 @@ func (a *app) startMCPBackend() {
 			err := s.Start(a.ctx)
 			a.window.Update(func() {
 				if err != nil {
-					a.persistenceNotice(locales.MessageUnableToStartTheMcpService, err)
+					a.persistenceNotice(locales.Fn("messageUnableToStartTheMcpService"), err)
 				}
 				a.refreshMCPBackend()
 				a.refreshTray()
@@ -294,7 +294,7 @@ func (a *app) refreshMCPBackend() {
 	}
 	connections, err := b.captureConnections()
 	if err != nil {
-		a.persistenceNotice(locales.MessageUnableToReadMcpConnections, err)
+		a.persistenceNotice(locales.Fn("messageUnableToReadMcpConnections"), err)
 		return
 	}
 	b.connections = connections
@@ -309,7 +309,7 @@ func (a *app) refreshMCPBackend() {
 	a.persist(func() error { var err error; data, err = a.readMCPData(filter, detailID); return err }, func(err error) {
 		b.refreshing = false
 		if err != nil {
-			a.persistenceNotice(locales.MessageUnableToReadMcpData, err)
+			a.persistenceNotice(locales.Fn("messageUnableToReadMcpData"), err)
 		} else {
 			a.applyMCPData(data)
 		}
@@ -342,29 +342,26 @@ func (a *app) applyMCPData(data mcpData) {
 			grants[i].loadPermissions(key.Grants)
 			var capabilities []string
 			if grants[i].AllowRead {
-				capabilities = append(capabilities, locales.MessageRead())
+				capabilities = append(capabilities, locales.T("messageRead"))
 			}
 			if grants[i].AllowWrite {
-				capabilities = append(capabilities, locales.MessageWrite())
+				capabilities = append(capabilities, locales.T("messageWrite"))
 			}
 			if grants[i].AllowExec {
-				capabilities = append(capabilities, locales.MessageExecute())
+				capabilities = append(capabilities, locales.T("messageExecute"))
 			}
 			if len(capabilities) > 0 {
 				summary = append(summary, grants[i].Name+" ("+strings.Join(capabilities, "/")+")")
 			} else if !grants[i].Warning.Empty() {
-				summary = append(summary, grants[i].Name+locales.MessageRequiresAuthorizationAgain())
+				summary = append(summary, grants[i].Name+locales.T("messageRequiresAuthorizationAgain"))
 			}
 		}
-		lastUsed := locales.MessageNeverUsed()
+		lastUsed := locales.T("messageNeverUsed")
 		if !key.LastUsedAt.IsZero() {
 			lastUsed = localizedDate(key.LastUsedAt.Local(), i18n.MediumStyle, i18n.ShortStyle)
 		}
 		a.mcp.keys = append(a.mcp.keys, mcpSecretKey{ID: key.ID, Name: key.Name, Prefix: key.Prefix, State: key.State,
-			GrantsSummary: strings.Join(
-				summary,
-				locales.CommonListSeparator(),
-			), PolicyHint: locales.MessageSubjectToEnabledInterceptionPolicies(), Grants: grants,
+			GrantsSummary: strings.Join(summary, locales.T("commonListSeparator")), PolicyHint: locales.T("messageSubjectToEnabledInterceptionPolicies"), Grants: grants,
 			UploadDirs: key.UploadDirs, DownloadDirs: key.DownloadDirs, LastUsed: lastUsed, CreatedAt: localizedDate(key.CreatedAt.Local(), i18n.MediumStyle, i18n.ShortStyle)})
 	}
 	a.mcp.policies = nil
@@ -393,9 +390,9 @@ func (a *app) applyMCPData(data mcpData) {
 			}
 		}
 		view.ConnSummary = strings.Join(names, ", ")
-		view.ConnSub = locales.McpSelectedConnectionsCount(len(names))
+		view.ConnSub = locales.Named("mcpSelectedConnectionsCount", "count", len(names))
 		if p.AllConnections {
-			view.ConnSummary, view.ConnSub = locales.MessageAllConnections(), locales.MessageIncludesConnectionsAddedLater()
+			view.ConnSummary, view.ConnSub = locales.T("messageAllConnections"), locales.T("messageIncludesConnectionsAddedLater")
 		}
 		if p.Category == "ssh" {
 			for _, r := range p.CommandRules {
@@ -412,9 +409,9 @@ func (a *app) applyMCPData(data mcpData) {
 		if len(view.FileRules) > 0 {
 			view.RulePrimary = view.FileRules[0].Path
 		}
-		view.RuleSub = locales.McpRuleCount(len(view.CmdRules) + len(view.FileRules))
+		view.RuleSub = locales.Named("mcpRuleCount", "count", len(view.CmdRules)+len(view.FileRules))
 		if slices.ContainsFunc(view.CmdRules, func(r mcpCommandRule) bool { return r.Mode == "contains" }) {
-			view.RuleSub += locales.MessageIncludesFuzzyMatchingFalsePositivesArePossible()
+			view.RuleSub += locales.T("messageIncludesFuzzyMatchingFalsePositivesArePossible")
 		}
 		a.mcp.policies = append(a.mcp.policies, view)
 	}
@@ -428,7 +425,7 @@ func (a *app) applyMCPData(data mcpData) {
 	for _, op := range data.operations {
 		view, err := mcpAuditView(op, data.files[op.ID], data.tasks[op.TaskID])
 		if err != nil {
-			a.persistenceNotice(locales.MessageUnableToParseMcpAuditData, err)
+			a.persistenceNotice(locales.Fn("messageUnableToParseMcpAuditData"), err)
 			return
 		}
 		view.FileTotal, view.FileCounts = data.fileTotals[op.ID], data.fileStates[op.ID]
@@ -446,7 +443,7 @@ func (a *app) applyMCPData(data mcpData) {
 func (a *app) mcpConnectionOptions(category int, all bool) []uikit.Option[string] {
 	var options []uikit.Option[string]
 	if all {
-		options = append(options, uikit.Option[string]{Value: "all", Label: locales.MessageAll()})
+		options = append(options, uikit.Option[string]{Value: "all", Label: locales.T("messageAll")})
 	}
 	if a.mcpBackend == nil {
 		return options
@@ -466,7 +463,7 @@ func (a *app) mcpConnectionOptions(category int, all bool) []uikit.Option[string
 func (a *app) mcpKeyOptions(all bool) []uikit.Option[string] {
 	var options []uikit.Option[string]
 	if all {
-		options = append(options, uikit.Option[string]{Value: "all", Label: locales.MessageAll()})
+		options = append(options, uikit.Option[string]{Value: "all", Label: locales.T("messageAll")})
 	}
 	for _, k := range a.mcp.keys {
 		if k.State != "revoked" || all {
@@ -479,17 +476,11 @@ func (a *app) mcpKeyOptions(all bool) []uikit.Option[string] {
 func (a *app) mcpWork(work func() error, done func(error)) {
 	b := a.mcpBackend
 	if b == nil || b.service == nil {
-		a.persistenceNotice(
-			locales.MessageMcpUnavailable,
-			locales.NewError(locales.MessageTheMcpBackendWasNotInitializedSuccessfully),
-		)
+		a.persistenceNotice(locales.Fn("messageMcpUnavailable"), locales.Err("messageTheMcpBackendWasNotInitializedSuccessfully"))
 		return
 	}
 	if b.busy {
-		a.persistenceNotice(
-			locales.MessageMcpOperationNotPerformed,
-			locales.NewError(locales.MessageAnotherMcpManagementOperationIsInProgressTryAgainShortly),
-		)
+		a.persistenceNotice(locales.Fn("messageMcpOperationNotPerformed"), locales.Err("messageAnotherMcpManagementOperationIsInProgressTryAgainShortly"))
 		a.refreshMCPBackend()
 		return
 	}
@@ -501,7 +492,7 @@ func (a *app) mcpWork(work func() error, done func(error)) {
 			b.busy = false
 			a.refreshTray()
 			if err != nil {
-				a.persistenceNotice(locales.MessageMcpOperationFailed, err)
+				a.persistenceNotice(locales.Fn("messageMcpOperationFailed"), err)
 			}
 			if done != nil {
 				done(err)
@@ -537,12 +528,12 @@ func (a *app) configureMCPBackend() {
 	host, port, enabled, retention := a.mcp.host, a.mcp.port, a.mcp.running, a.mcp.retentionDays
 	portNumber, err := strconv.Atoi(port)
 	if err != nil {
-		a.persistenceNotice(locales.MessageInvalidListeningPort, err)
+		a.persistenceNotice(locales.Fn("messageInvalidListeningPort"), err)
 		return
 	}
 	days, err := strconv.Atoi(retention)
 	if err != nil {
-		a.persistenceNotice(locales.MessageInvalidAuditRetentionPeriod, err)
+		a.persistenceNotice(locales.Fn("messageInvalidAuditRetentionPeriod"), err)
 		return
 	}
 	a.mcpWork(func() error {
@@ -553,7 +544,7 @@ func (a *app) configureMCPBackend() {
 func (a *app) pruneMCPBackend() {
 	days, err := strconv.Atoi(a.mcp.retentionDays)
 	if err != nil {
-		a.persistenceNotice(locales.MessageInvalidRetentionPeriod, err)
+		a.persistenceNotice(locales.Fn("messageInvalidRetentionPeriod"), err)
 		return
 	}
 	a.mcpWork(func() error { return a.store.MCPPrune(a.ctx, time.Now().AddDate(0, 0, -days)) }, nil)
@@ -602,9 +593,9 @@ func (a *app) saveMCPBackendPolicy() {
 	form := &a.mcp.policyDraft
 	form.NameError, form.SaveError = locales.Text{}, locales.Text{}
 	if strings.TrimSpace(form.Name) == "" {
-		form.NameError = locales.Deferred(locales.MessageEnterAPolicyName)
+		form.NameError = locales.Key("messageEnterAPolicyName")
 	} else if len(form.Name) > 200 {
-		form.NameError = locales.Deferred(locales.MessageThePolicyNameIsTooLongUseNoMoreThanBytes)
+		form.NameError = locales.Key("messageThePolicyNameIsTooLongUseNoMoreThanBytes")
 	}
 	if !form.NameError.Empty() {
 		form.Scroll.ScrollTo(0, 0, a.positionAnimation(ui.Animation{}))
@@ -666,7 +657,7 @@ func (a *app) deleteMCPBackendPolicy(id string) {
 func (a *app) controlMCPBackendTask(id, action string) {
 	number, err := strconv.Atoi(id)
 	if err != nil {
-		a.persistenceNotice(locales.MessageInvalidTaskId, err)
+		a.persistenceNotice(locales.Fn("messageInvalidTaskId"), err)
 		return
 	}
 	a.mcpWork(func() error { return a.mcpBackend.ControlTask(a.ctx, number, action) }, nil)
@@ -687,14 +678,14 @@ func (a *app) stopMCPForQuit(done func(error)) {
 
 func mcpActionName(value string) string {
 	if strings.HasPrefix(value, "mcp.") {
-		return locales.MessageProtocolRequest()
+		return locales.T("messageProtocolRequest")
 	}
-	return map[string]string{"connections_list": locales.MessageConnectionDiscovery(), "ssh_exec": locales.MessageCommandExecution(), "files_list": locales.MessageDirectoryListing(), "files_stat": locales.MessageFileInformation(), "files_read": locales.MessageFileRead(), "files_write": locales.MessageFileWrite(), "files_upload": locales.MessageFileUpload(), "files_download": locales.MessageFileDownload(), "authentication": locales.MessageAuthenticationFailed(), "tasks_list": locales.MessageTaskList(), "tasks_get": locales.MessageTaskLookup(), "tasks_cancel": locales.MessageTaskCancellation()}[value]
+	return map[string]string{"connections_list": locales.T("messageConnectionDiscovery"), "ssh_exec": locales.T("messageCommandExecution"), "files_list": locales.T("messageDirectoryListing"), "files_stat": locales.T("messageFileInformation"), "files_read": locales.T("messageFileRead"), "files_write": locales.T("messageFileWrite"), "files_upload": locales.T("messageFileUpload"), "files_download": locales.T("messageFileDownload"), "authentication": locales.T("messageAuthenticationFailed"), "tasks_list": locales.T("messageTaskList"), "tasks_get": locales.T("messageTaskLookup"), "tasks_cancel": locales.T("messageTaskCancellation")}[value]
 }
 
 func mcpFileActionName(value string) string {
 	if value == "exec" {
-		return locales.MessageCommandExecution()
+		return locales.T("messageCommandExecution")
 	}
 	for _, action := range uikit.DefaultFilePolicyActions() {
 		if action.ID == value {
@@ -705,75 +696,36 @@ func mcpFileActionName(value string) string {
 }
 
 func mcpStageName(value string) string {
-	switch value {
-	case "accepted":
-		return locales.McpStateAccepted()
-	case "validated":
-		return locales.McpStateValidated()
-	case "queued":
-		return locales.MessageQueued()
-	case "running":
-		return locales.MessageRunning()
-	case "waiting":
-		return locales.McpStateWaiting()
-	case "waiting_user":
-		return locales.McpStateWaitingUser()
-	case "paused":
-		return locales.MessagePaused()
-	case "completed":
-		return locales.MessageCompleted()
-	case "failed":
-		return locales.MessageFailed()
-	case "intercepted":
-		return locales.MessageBlockedByPolicy()
-	case "partial_intercepted":
-		return locales.MessagePartiallyBlocked()
-	case "permission_denied":
-		return locales.MessagePermissionDenied()
-	case "authentication_failed":
-		return locales.MessageAuthenticationFailed()
-	case "cancel_requested":
-		return locales.MessageCancellationRequested()
-	case "cancelled":
-		return locales.McpStateCancelled()
-	case "timed_out":
-		return locales.McpStateTimedOut()
-	case "interrupted":
-		return locales.McpStateInterrupted()
-	case "skipped":
-		return locales.McpStateSkipped()
-	case "cleanup_pending":
-		return locales.McpStateCleanupPending()
-	case "cleaning":
-		return locales.McpStateCleaning()
-	default:
-		return value
+	names := map[string]string{
+		"accepted": locales.T("mcpStateAccepted"), "validated": locales.T("mcpStateValidated"),
+		"queued": locales.T("messageQueued"), "running": locales.T("messageRunning"),
+		"waiting": locales.T("mcpStateWaiting"), "waiting_user": locales.T("mcpStateWaitingUser"),
+		"paused": locales.T("messagePaused"), "completed": locales.T("messageCompleted"),
+		"failed": locales.T("messageFailed"), "intercepted": locales.T("messageBlockedByPolicy"),
+		"partial_intercepted": locales.T("messagePartiallyBlocked"), "permission_denied": locales.T("messagePermissionDenied"),
+		"authentication_failed": locales.T("messageAuthenticationFailed"), "cancel_requested": locales.T("messageCancellationRequested"),
+		"cancelled": locales.T("mcpStateCancelled"), "timed_out": locales.T("mcpStateTimedOut"),
+		"interrupted": locales.T("mcpStateInterrupted"), "skipped": locales.T("mcpStateSkipped"),
+		"cleanup_pending": locales.T("mcpStateCleanupPending"), "cleaning": locales.T("mcpStateCleaning"),
 	}
+	if name, ok := names[value]; ok {
+		return name
+	}
+	return value
 }
 
 func mcpUIStatus(value string) uikit.Status {
-	switch value {
-	case "queued":
-		return uikit.StatusConnecting
-	case "running", "waiting", "waiting_user":
-		return uikit.StatusRunning
-	case "paused", "interrupted":
-		return uikit.StatusPaused
-	case "completed":
-		return uikit.StatusDone
-	case "intercepted":
-		return uikit.StatusIntercepted
-	case "partial_intercepted":
-		return uikit.StatusPartialIntercepted
-	case "permission_denied":
-		return uikit.StatusPermissionDenied
-	case "authentication_failed":
-		return uikit.StatusAuthFailed
-	case "cancel_requested", "cancelling":
-		return uikit.StatusStopping
-	default:
-		return uikit.StatusError
+	statuses := map[string]uikit.Status{
+		"queued": uikit.StatusConnecting, "running": uikit.StatusRunning, "waiting": uikit.StatusRunning, "waiting_user": uikit.StatusRunning,
+		"paused": uikit.StatusPaused, "interrupted": uikit.StatusPaused, "completed": uikit.StatusDone,
+		"intercepted": uikit.StatusIntercepted, "partial_intercepted": uikit.StatusPartialIntercepted,
+		"permission_denied": uikit.StatusPermissionDenied, "authentication_failed": uikit.StatusAuthFailed,
+		"cancel_requested": uikit.StatusStopping, "cancelling": uikit.StatusStopping,
 	}
+	if st, ok := statuses[value]; ok {
+		return st
+	}
+	return uikit.StatusError
 }
 
 func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.MCPTask) (mcpAuditItem, error) {
@@ -794,10 +746,10 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 		Day:      localizedDateOptions(op.StartedAt.Local(), i18n.DateOptions{Skeleton: "MMMd"}),
 		ConnName: target.Name, ConnHost: target.Host, ConnPort: strconv.Itoa(target.Port), ConnUser: target.User,
 		ConnProtocol: strings.ToUpper(target.Protocol), ActionType: mcpActionName(op.Action), Status: mcpUIStatus(op.Status),
-		StartTime: localizedDate(op.StartedAt.Local(), i18n.MediumStyle, i18n.MediumStyle), EndTime: locales.MessageInProgress(), IsCommand: op.Action == "ssh_exec",
+		StartTime: localizedDate(op.StartedAt.Local(), i18n.MediumStyle, i18n.MediumStyle), EndTime: locales.T("messageInProgress"), IsCommand: op.Action == "ssh_exec",
 		CommandText: request.Command, RemotePath: request.Path, LocalPath: request.Local, OutputStatus: op.Error, Summary: request.Path}
 	if view.ActionType == "" {
-		view.ActionType = locales.MessageManagementOperation()
+		view.ActionType = locales.T("messageManagementOperation")
 	}
 	if view.IsCommand {
 		view.Summary = strings.Join(strings.Fields(request.Command), " ")
@@ -819,16 +771,12 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 	if err := json.Unmarshal(op.Result, &result); err != nil {
 		return view, err
 	}
-	view.ExitCodeText = locales.MessageUnknownOrNotExecuted()
+	view.ExitCodeText = locales.T("messageUnknownOrNotExecuted")
 	if result.ExitCode != nil {
 		view.ExitCodeText = strconv.Itoa(*result.ExitCode)
 	}
 	if view.IsCommand && op.Error == "" {
-		view.OutputStatus = locales.McpOutputSummary(
-			transferBytes(int64(result.Stdout)),
-			transferBytes(int64(result.Stderr)),
-			strconv.FormatBool(result.Truncated),
-		)
+		view.OutputStatus = locales.Named("mcpOutputSummary", "stdout", transferBytes(int64(result.Stdout)), "stderr", transferBytes(int64(result.Stderr)), "truncated", strconv.FormatBool(result.Truncated))
 	}
 	for _, event := range op.Timeline {
 		view.Timeline = append(view.Timeline, uikit.TimelineItem{
@@ -838,15 +786,11 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 		})
 	}
 	for i, h := range op.Hits {
-		category := locales.MessageFilePolicy()
+		category := locales.T("messageFilePolicy")
 		if h.Category == "ssh" {
-			category = locales.MessageCommandPolicy()
+			category = locales.T("messageCommandPolicy")
 		}
-		view.PolicyHits = append(view.PolicyHits, mcpPolicyHitSnapshot{PolicyID: h.PolicyID, PolicyName: h.Name, Category: category, Version: h.Version, RuleSummary: h.Rule, Action: h.Action, ForbiddenText: mcpFileActionName(h.Action), HitCountText: fmt.Sprintf(
-			locales.MessageMatchOf(),
-			i+1,
-			len(op.Hits),
-		)})
+		view.PolicyHits = append(view.PolicyHits, mcpPolicyHitSnapshot{PolicyID: h.PolicyID, PolicyName: h.Name, Category: category, Version: h.Version, RuleSummary: h.Rule, Action: h.Action, ForbiddenText: mcpFileActionName(h.Action), HitCountText: fmt.Sprintf(locales.T("messageMatchOf"), i+1, len(op.Hits))})
 	}
 	latest := make(map[string]int)
 	var summaries []store.MCPFileEvent
@@ -873,13 +817,13 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 			Paused: task.State == "paused" || task.State == "interrupted" || task.State == "failed" || task.State == "intercepted" || task.State == "partial_intercepted", CancelRequest: task.State == "cancel_requested" || task.State == "cancelled" || task.State == "completed"}
 		if op.Action == "files_write" {
 			view.Task.CleanupOnly = true
-			view.Task.Title = locales.MessageOwnedTemporaryFileCleanup() + target.Name
-			view.Task.Subtitle = map[string]string{"cleanup_pending": locales.MessageWaitingForAManualCleanupRetry(), "cleaning": locales.MessageCleaningUp(), "completed": locales.MessageCleanupComplete()}[task.State]
+			view.Task.Title = locales.T("messageOwnedTemporaryFileCleanup") + target.Name
+			view.Task.Subtitle = map[string]string{"cleanup_pending": locales.T("messageWaitingForAManualCleanupRetry"), "cleaning": locales.T("messageCleaningUp"), "completed": locales.T("messageCleanupComplete")}[task.State]
 			view.Task.Paused = task.State == "cleanup_pending"
 			view.Task.CancelRequest = task.State != "cleanup_pending"
 		}
 		if task.State == "waiting_user" && len(op.Timeline) > 0 {
-			view.Task.WaitingPrompt = locales.MessageWaitingForUser() + op.Timeline[len(op.Timeline)-1].Detail
+			view.Task.WaitingPrompt = locales.T("messageWaitingForUser") + op.Timeline[len(op.Timeline)-1].Detail
 		}
 		view.TransferStat = transferBytes(task.Done) + " / " + transferBytes(task.Total)
 	}

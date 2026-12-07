@@ -132,7 +132,7 @@ func TestConfigValidateUnmapCanonicalPortAndDNSFamily(t *testing.T) {
 	for _, ep := range []string{"127.0.0.1:051820", "127.0.0.1:+51820"} {
 		c := cfg
 		c.Endpoint = ep
-		if err := c.Validate(); err == nil || err.Error() != locales.WgInvalidEndpoint() {
+		if err := c.Validate(); err == nil || err.Error() != locales.T("wgInvalidEndpoint") {
 			t.Fatalf("endpoint %q got err=%v, want WgInvalidEndpoint", ep, err)
 		}
 	}
@@ -152,7 +152,7 @@ func TestConfigValidateUnmapCanonicalPortAndDNSFamily(t *testing.T) {
 	// Duplicate after unmapping is rejected.
 	dup := cfg
 	dup.Addresses = []string{"10.0.0.2/32", "::ffff:10.0.0.2/128"}
-	if err := dup.Validate(); err == nil || err.Error() != locales.WgInvalidAddress() {
+	if err := dup.Validate(); err == nil || err.Error() != locales.T("wgInvalidAddress") {
 		t.Fatalf("duplicate unmapped address got err=%v, want WgInvalidAddress", err)
 	}
 
@@ -160,7 +160,7 @@ func TestConfigValidateUnmapCanonicalPortAndDNSFamily(t *testing.T) {
 	v6DNS := cfg
 	v6DNS.AllowedIPs = []string{"10.0.0.0/24", "fd00::/64"}
 	v6DNS.DNS = []string{"fd00::1"}
-	if err := v6DNS.Validate(); err == nil || err.Error() != locales.WgInvalidDNS() {
+	if err := v6DNS.Validate(); err == nil || err.Error() != locales.T("wgInvalidDNS") {
 		t.Fatalf("IPv6 DNS with IPv4-only Addresses got err=%v, want WgInvalidDNS", err)
 	}
 
@@ -168,7 +168,7 @@ func TestConfigValidateUnmapCanonicalPortAndDNSFamily(t *testing.T) {
 	v4DNS.Addresses = []string{"fd00::2/128"}
 	v4DNS.AllowedIPs = []string{"10.0.0.0/24", "fd00::/64"}
 	v4DNS.DNS = []string{"10.0.0.1"}
-	if err := v4DNS.Validate(); err == nil || err.Error() != locales.WgInvalidDNS() {
+	if err := v4DNS.Validate(); err == nil || err.Error() != locales.T("wgInvalidDNS") {
 		t.Fatalf("IPv4 DNS with IPv6-only Addresses got err=%v, want WgInvalidDNS", err)
 	}
 
@@ -228,14 +228,14 @@ func TestOpenCanceledContextAndDialContextPreFilter(t *testing.T) {
 	if _, err := tunnel.DialContext(t.Context(), "udp", "10.0.0.1:53"); err == nil {
 		t.Fatal("expected unsupported network error for udp")
 	}
-	if _, err := tunnel.DialContext(t.Context(), "tcp", "192.0.2.1:22"); err == nil || err.Error() != locales.WgTargetOutsideAllowedIPs() {
+	if _, err := tunnel.DialContext(t.Context(), "tcp", "192.0.2.1:22"); err == nil || err.Error() != locales.T("wgTargetOutsideAllowedIPs") {
 		t.Fatalf("expected WgTargetOutsideAllowedIPs for disallowed IP, got %v", err)
 	}
-	if _, err := tunnel.DialContext(t.Context(), "tcp6", "10.0.0.1:22"); err == nil || err.Error() != locales.WgTargetOutsideAllowedIPs() {
+	if _, err := tunnel.DialContext(t.Context(), "tcp6", "10.0.0.1:22"); err == nil || err.Error() != locales.T("wgTargetOutsideAllowedIPs") {
 		t.Fatalf("expected WgTargetOutsideAllowedIPs for tcp6 on IPv4 target, got %v", err)
 	}
 	// IPv4-mapped IPv6 literal is unmapped and rejected if tcp6-only or dialed if tcp.
-	if _, err := tunnel.DialContext(t.Context(), "tcp6", "[::ffff:10.0.0.1]:22"); err == nil || err.Error() != locales.WgTargetOutsideAllowedIPs() {
+	if _, err := tunnel.DialContext(t.Context(), "tcp6", "[::ffff:10.0.0.1]:22"); err == nil || err.Error() != locales.T("wgTargetOutsideAllowedIPs") {
 		t.Fatalf("expected WgTargetOutsideAllowedIPs for tcp6 on mapped IPv4, got %v", err)
 	}
 }

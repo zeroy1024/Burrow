@@ -29,9 +29,7 @@ type MCPKey struct {
 
 type MCPCommandRule struct {
 	Mode, Pattern string
-	// IgnoreCase folds argument case for "command" rules; program names always
-	// compare case-insensitively.
-	IgnoreCase bool `json:",omitempty"`
+	IgnoreCase    bool `json:",omitempty"`
 }
 
 type MCPFileRule struct {
@@ -83,16 +81,26 @@ type MCPTask struct {
 }
 
 type MCPOperationFilter struct {
-	KeyID, Status, Action  string
-	PolicyID, ActionPrefix string
-	ToolsOnly              bool
-	ConnectionIDs          []string
-	Statuses               []string
-	Since, Until           time.Time
-	Limit, Offset          int
+	KeyID, Status, Action, PolicyID, ActionPrefix string
+	ToolsOnly                                     bool
+	ConnectionIDs, Statuses                       []string
+	Since, Until                                  time.Time
+	Limit, Offset                                 int
 }
 
-const mcpDateLayout = "2006-01-02T15:04:05.000000000Z"
+// MCPAuditPayload is loaded only for a selected operation. Nil fields mean
+// "not provided" when updating, preserving a request across task progress writes.
+type MCPAuditPayload struct {
+	Request, Response json.RawMessage
+}
+
+const (
+	mcpDateLayout       = "2006-01-02T15:04:05.000000000Z"
+	mcpKeyColumns       = "id,name,prefix,state,digest,created_at,last_used_at,grants,upload_dirs,download_dirs"
+	mcpOperationColumns = "id,key_id,key_name,connection_id,action,status,error_code,error,started_at,finished_at,target,request,result,hits,timeline,task_id"
+	mcpFileColumns      = "id,operation_id,path,side,action,status,error,bytes,at"
+	mcpTaskColumns      = "id,operation_id,key_id,connection_id,state,error,done,total,created_at,updated_at"
+)
 
 var ErrMCPKeyRevoked = errors.New("revoked MCP key cannot be reactivated")
 
@@ -110,16 +118,59 @@ func mcpParseDate(value string) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, value)
 }
 
-const mcpKeyColumns = "id,name,prefix,state,digest,created_at,last_used_at,grants,upload_dirs,download_dirs"
+func mcpRaw(value json.RawMessage) string {
+	if len(value) == 0 {
+		return "null"
+	}
+	return string(value)
+}
+
+func mcpChanged(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func mcpPage(limit, offset int) (int, error) {
+	if limit == 0 {
+		limit = 100
+	}
+	if limit < 1 || limit > 1000 || offset < 0 {
+		return 0, errors.New("MCP page requires a limit from 1 to 1000 and a nonnegative offset")
+	}
+	return limit, nil
+}
+
+func marshalMCPKeyFields(key MCPKey) (grants, upload, download string, err error) {
+	var g, u, d []byte
+	if g, err = json.Marshal(key.Grants); err != nil {
+		return
+	}
+	if u, err = json.Marshal(key.UploadDirs); err != nil {
+		return
+	}
+	if d, err = json.Marshal(key.DownloadDirs); err != nil {
+		return
+	}
+	return string(g), string(u), string(d), nil
+}
 
 func scanMCPKey(row rowScanner) (MCPKey, error) {
 	var key MCPKey
 	var created, used string
 	var grants, upload, download []byte
-	err := row.Scan(&key.ID, &key.Name, &key.Prefix, &key.State, &key.Digest, &created, &used, &grants, &upload, &download)
-	if err != nil {
+	if err := row.Scan(&key.ID, &key.Name, &key.Prefix, &key.State, &key.Digest, &created, &used, &grants, &upload, &download); err != nil {
 		return key, err
 	}
+	var err error
 	if key.CreatedAt, err = mcpParseDate(created); err != nil {
 		return key, err
 	}
@@ -136,20 +187,8 @@ func scanMCPKey(row rowScanner) (MCPKey, error) {
 }
 
 func (s *Store) MCPKeys(ctx context.Context) ([]MCPKey, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+mcpKeyColumns+" FROM mcp_keys ORDER BY created_at DESC,id")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	keys := []MCPKey{}
-	for rows.Next() {
-		key, err := scanMCPKey(rows)
-		if err != nil {
-			return nil, err
-		}
-		keys = append(keys, key)
-	}
-	return keys, closeRows(rows)
+	return keys, readRows(ctx, s.db, &keys, "SELECT "+mcpKeyColumns+" FROM mcp_keys ORDER BY created_at DESC,id", scanMCPKey)
 }
 
 func (s *Store) MCPKey(ctx context.Context, id string) (MCPKey, error) {
@@ -157,122 +196,76 @@ func (s *Store) MCPKey(ctx context.Context, id string) (MCPKey, error) {
 }
 
 func (s *Store) MCPCreateKey(ctx context.Context, key MCPKey) error {
-	grants, err := json.Marshal(key.Grants)
+	grants, upload, download, err := marshalMCPKeyFields(key)
 	if err != nil {
 		return err
 	}
-	upload, err := json.Marshal(key.UploadDirs)
-	if err != nil {
-		return err
-	}
-	download, err := json.Marshal(key.DownloadDirs)
-	if err != nil {
-		return err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO mcp_keys(`+mcpKeyColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		key.ID, key.Name, key.Prefix, key.State, key.Digest, mcpDate(key.CreatedAt), mcpDate(key.LastUsedAt),
-		string(grants), string(upload), string(download))
-	if err != nil {
-		return err
-	}
-	if err := mcpManagement(ctx, tx, "key.create", key); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_keys(`+mcpKeyColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			key.ID, key.Name, key.Prefix, key.State, key.Digest, mcpDate(key.CreatedAt), mcpDate(key.LastUsedAt), grants, upload, download); err != nil {
+			return err
+		}
+		return mcpManagement(ctx, tx, "key.create", key)
+	})
 }
 
 func (s *Store) MCPConfigure(ctx context.Context, config []byte) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES('mcp',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(config)); err != nil {
-		return err
-	}
-	if err := mcpManagement(ctx, tx, "service.configure", json.RawMessage(config)); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES('mcp',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(config)); err != nil {
+			return err
+		}
+		return mcpManagement(ctx, tx, "service.configure", json.RawMessage(config))
+	})
 }
 
 func (s *Store) MCPUpdateKey(ctx context.Context, key MCPKey) error {
-	grants, err := json.Marshal(key.Grants)
+	grants, upload, download, err := marshalMCPKeyFields(key)
 	if err != nil {
 		return err
 	}
-	upload, err := json.Marshal(key.UploadDirs)
-	if err != nil {
-		return err
-	}
-	download, err := json.Marshal(key.DownloadDirs)
-	if err != nil {
-		return err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var oldState string
-	if err := tx.QueryRowContext(ctx, "SELECT state FROM mcp_keys WHERE id=?", key.ID).Scan(&oldState); err != nil {
-		return err
-	}
-	if oldState == "revoked" && key.State != "revoked" {
-		return ErrMCPKeyRevoked
-	}
-	// Authentication touches last_used_at concurrently. A settings edit never
-	// overwrites that timestamp, the creation time, or the immutable secret digest.
-	_, err = tx.ExecContext(ctx, `UPDATE mcp_keys SET name=?,state=?,grants=?,upload_dirs=?,download_dirs=? WHERE id=?`,
-		key.Name, key.State, string(grants), string(upload), string(download), key.ID)
-	if err != nil {
-		return err
-	}
-	action := "key.update"
-	if oldState != key.State {
-		action = "key." + key.State
-	}
-	if err := mcpManagement(ctx, tx, action, key); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		var oldState string
+		if err := tx.QueryRowContext(ctx, "SELECT state FROM mcp_keys WHERE id=?", key.ID).Scan(&oldState); err != nil {
+			return err
+		}
+		if oldState == "revoked" && key.State != "revoked" {
+			return ErrMCPKeyRevoked
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE mcp_keys SET name=?,state=?,grants=?,upload_dirs=?,download_dirs=? WHERE id=?`,
+			key.Name, key.State, grants, upload, download, key.ID); err != nil {
+			return err
+		}
+		action := "key.update"
+		if oldState != key.State {
+			action = "key." + key.State
+		}
+		return mcpManagement(ctx, tx, action, key)
+	})
 }
 
 func (s *Store) MCPSetKeyState(ctx context.Context, id, state string) (MCPKey, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return MCPKey{}, err
-	}
-	defer tx.Rollback()
-	key, err := scanMCPKey(tx.QueryRowContext(ctx, "SELECT "+mcpKeyColumns+" FROM mcp_keys WHERE id=?", id))
-	if err != nil {
-		return MCPKey{}, err
-	}
-	if key.State == "revoked" && state != "revoked" {
-		return MCPKey{}, ErrMCPKeyRevoked
-	}
-	key.State = state
-	if state == "revoked" {
-		key.Grants, key.UploadDirs, key.DownloadDirs = nil, nil, nil
-		_, err = tx.ExecContext(ctx, "UPDATE mcp_keys SET state=?,grants='null',upload_dirs='null',download_dirs='null' WHERE id=?", state, id)
-	} else {
-		_, err = tx.ExecContext(ctx, "UPDATE mcp_keys SET state=? WHERE id=?", state, id)
-	}
-	if err != nil {
-		return MCPKey{}, err
-	}
-	if err := mcpManagement(ctx, tx, "key."+state, key); err != nil {
-		return MCPKey{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return MCPKey{}, err
-	}
-	return key, nil
+	var key MCPKey
+	err := s.tx(ctx, false, func(tx *sql.Tx) error {
+		var err error
+		if key, err = scanMCPKey(tx.QueryRowContext(ctx, "SELECT "+mcpKeyColumns+" FROM mcp_keys WHERE id=?", id)); err != nil {
+			return err
+		}
+		if key.State == "revoked" && state != "revoked" {
+			return ErrMCPKeyRevoked
+		}
+		key.State = state
+		if state == "revoked" {
+			key.Grants, key.UploadDirs, key.DownloadDirs = nil, nil, nil
+			_, err = tx.ExecContext(ctx, "UPDATE mcp_keys SET state=?,grants='null',upload_dirs='null',download_dirs='null' WHERE id=?", state, id)
+		} else {
+			_, err = tx.ExecContext(ctx, "UPDATE mcp_keys SET state=? WHERE id=?", state, id)
+		}
+		if err != nil {
+			return err
+		}
+		return mcpManagement(ctx, tx, "key."+state, key)
+	})
+	return key, err
 }
 
 func (s *Store) MCPTouchKey(ctx context.Context, id string) error {
@@ -281,24 +274,15 @@ func (s *Store) MCPTouchKey(ctx context.Context, id string) error {
 }
 
 func (s *Store) MCPPolicies(ctx context.Context) ([]MCPPolicy, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT value FROM mcp_policies ORDER BY id")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	policies := []MCPPolicy{}
-	for rows.Next() {
-		var value []byte
-		if err := rows.Scan(&value); err != nil {
-			return nil, err
+	return policies, readRows(ctx, s.db, &policies, "SELECT value FROM mcp_policies ORDER BY id", func(r rowScanner) (MCPPolicy, error) {
+		var raw []byte
+		var p MCPPolicy
+		if err := r.Scan(&raw); err != nil {
+			return p, err
 		}
-		var policy MCPPolicy
-		if err := json.Unmarshal(value, &policy); err != nil {
-			return nil, err
-		}
-		policies = append(policies, policy)
-	}
-	return policies, closeRows(rows)
+		return p, json.Unmarshal(raw, &p)
+	})
 }
 
 func (s *Store) MCPSavePolicy(ctx context.Context, policy MCPPolicy) error {
@@ -306,74 +290,54 @@ func (s *Store) MCPSavePolicy(ctx context.Context, policy MCPPolicy) error {
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var version int
-	err = tx.QueryRowContext(ctx, "SELECT version FROM mcp_policies WHERE id=?", policy.ID).Scan(&version)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	action := "policy.create"
-	if err == nil {
-		if policy.Version <= version {
-			return errors.New("MCP policy version must increase")
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		var version int
+		err := tx.QueryRowContext(ctx, "SELECT version FROM mcp_policies WHERE id=?", policy.ID).Scan(&version)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
-		action = "policy.update"
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO mcp_policies(id,version,enabled,category,value) VALUES(?,?,?,?,?)
+		action := "policy.create"
+		if err == nil {
+			if policy.Version <= version {
+				return errors.New("MCP policy version must increase")
+			}
+			action = "policy.update"
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_policies(id,version,enabled,category,value) VALUES(?,?,?,?,?)
  ON CONFLICT(id) DO UPDATE SET version=excluded.version,enabled=excluded.enabled,category=excluded.category,value=excluded.value`,
-		policy.ID, policy.Version, policy.Enabled, policy.Category, string(value))
-	if err != nil {
-		return err
-	}
-	if err := mcpManagement(ctx, tx, action, policy); err != nil {
-		return err
-	}
-	return tx.Commit()
+			policy.ID, policy.Version, policy.Enabled, policy.Category, string(value)); err != nil {
+			return err
+		}
+		return mcpManagement(ctx, tx, action, policy)
+	})
 }
 
 func (s *Store) MCPSetPolicyEnabled(ctx context.Context, id string, enabled bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var value []byte
-	if err := tx.QueryRowContext(ctx, `UPDATE mcp_policies
- SET enabled=?,value=json_set(value,'$.Enabled',json(?)) WHERE id=? RETURNING value`,
-		enabled, strconv.FormatBool(enabled), id).Scan(&value); err != nil {
-		return err
-	}
-	action := "policy.disable"
-	if enabled {
-		action = "policy.enable"
-	}
-	if err := mcpManagement(ctx, tx, action, json.RawMessage(value)); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		var value []byte
+		if err := tx.QueryRowContext(ctx, `UPDATE mcp_policies SET enabled=?,value=json_set(value,'$.Enabled',json(?)) WHERE id=? RETURNING value`,
+			enabled, strconv.FormatBool(enabled), id).Scan(&value); err != nil {
+			return err
+		}
+		action := "policy.disable"
+		if enabled {
+			action = "policy.enable"
+		}
+		return mcpManagement(ctx, tx, action, json.RawMessage(value))
+	})
 }
 
 func (s *Store) MCPDeletePolicy(ctx context.Context, id string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var value []byte
-	if err := tx.QueryRowContext(ctx, "SELECT value FROM mcp_policies WHERE id=?", id).Scan(&value); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM mcp_policies WHERE id=?", id); err != nil {
-		return err
-	}
-	if err := mcpManagement(ctx, tx, "policy.delete", json.RawMessage(value)); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		var value []byte
+		if err := tx.QueryRowContext(ctx, "SELECT value FROM mcp_policies WHERE id=?", id).Scan(&value); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM mcp_policies WHERE id=?", id); err != nil {
+			return err
+		}
+		return mcpManagement(ctx, tx, "policy.delete", json.RawMessage(value))
+	})
 }
 
 func mcpManagement(ctx context.Context, tx *sql.Tx, action string, target any) error {
@@ -383,21 +347,11 @@ func mcpManagement(ctx context.Context, tx *sql.Tx, action string, target any) e
 	}
 	now := time.Now().UTC()
 	return mcpInsertOperation(ctx, tx, MCPOperation{
-		ID: "op_" + rand.Text(), KeyName: locales.MessageBurrowLocalUser(), Action: action, Status: "completed",
+		ID: "op_" + rand.Text(), KeyName: locales.T("messageBurrowLocalUser"), Action: action, Status: "completed",
 		StartedAt: now, FinishedAt: now, Target: value,
 		Timeline: []MCPEvent{{Stage: "completed", Detail: action, At: now}},
 	})
 }
-
-func mcpRaw(value json.RawMessage) string {
-	if len(value) == 0 {
-		return "null"
-	}
-	return string(value)
-}
-
-const mcpOperationColumns = `id,key_id,key_name,connection_id,action,status,error_code,error,
- started_at,finished_at,target,request,result,hits,timeline,task_id`
 
 func mcpInsertOperation(ctx context.Context, tx *sql.Tx, op MCPOperation) error {
 	hits, err := json.Marshal(op.Hits)
@@ -419,6 +373,13 @@ func (s *Store) MCPBegin(ctx context.Context, op MCPOperation, task *MCPTask) er
 	return s.mcpBegin(ctx, op, task, nil)
 }
 
+func (s *Store) MCPBeginWithPayload(ctx context.Context, op MCPOperation, payload MCPAuditPayload) error {
+	if err := validateMCPPayload(payload); err != nil {
+		return err
+	}
+	return s.mcpBegin(ctx, op, nil, &payload)
+}
+
 func (s *Store) mcpBegin(ctx context.Context, op MCPOperation, task *MCPTask, payload *MCPAuditPayload) error {
 	if task != nil {
 		if task.OperationID != op.ID || task.KeyID != op.KeyID || task.ConnectionID != op.ConnectionID {
@@ -426,28 +387,23 @@ func (s *Store) mcpBegin(ctx context.Context, op MCPOperation, task *MCPTask, pa
 		}
 		op.TaskID = task.ID
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := mcpInsertOperation(ctx, tx, op); err != nil {
-		return err
-	}
-	if payload != nil {
-		if err := writeMCPPayload(ctx, tx, op.ID, *payload); err != nil {
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		if err := mcpInsertOperation(ctx, tx, op); err != nil {
 			return err
 		}
-	}
-	if task != nil {
-		_, err := tx.ExecContext(ctx, `INSERT INTO mcp_tasks(id,operation_id,key_id,connection_id,state,error,done,total,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?)`, task.ID, task.OperationID, task.KeyID, task.ConnectionID, task.State, task.Error,
-			task.Done, task.Total, mcpDate(task.CreatedAt), mcpDate(task.UpdatedAt))
-		if err != nil {
+		if payload != nil {
+			if err := writeMCPPayload(ctx, tx, op.ID, *payload); err != nil {
+				return err
+			}
+		}
+		if task != nil {
+			_, err := tx.ExecContext(ctx, `INSERT INTO mcp_tasks(`+mcpTaskColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+				task.ID, task.OperationID, task.KeyID, task.ConnectionID, task.State, task.Error,
+				task.Done, task.Total, mcpDate(task.CreatedAt), mcpDate(task.UpdatedAt))
 			return err
 		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 func (s *Store) MCPFinish(ctx context.Context, op MCPOperation) error {
@@ -473,12 +429,12 @@ func scanMCPOperation(row rowScanner) (MCPOperation, error) {
 	var op MCPOperation
 	var started, finished string
 	var target, request, result, hits, timeline []byte
-	err := row.Scan(&op.ID, &op.KeyID, &op.KeyName, &op.ConnectionID, &op.Action, &op.Status, &op.ErrorCode, &op.Error,
-		&started, &finished, &target, &request, &result, &hits, &timeline, &op.TaskID)
-	if err != nil {
+	if err := row.Scan(&op.ID, &op.KeyID, &op.KeyName, &op.ConnectionID, &op.Action, &op.Status, &op.ErrorCode, &op.Error,
+		&started, &finished, &target, &request, &result, &hits, &timeline, &op.TaskID); err != nil {
 		return op, err
 	}
 	op.Target, op.Request, op.Result = target, request, result
+	var err error
 	if op.StartedAt, err = mcpParseDate(started); err != nil {
 		return op, err
 	}
@@ -491,23 +447,12 @@ func scanMCPOperation(row rowScanner) (MCPOperation, error) {
 	return op, json.Unmarshal(timeline, &op.Timeline)
 }
 
-func mcpPage(limit, offset int) (int, error) {
-	if limit == 0 {
-		limit = 100
-	}
-	if limit < 1 || limit > 1000 || offset < 0 {
-		return 0, errors.New("MCP page requires a limit from 1 to 1000 and a nonnegative offset")
-	}
-	return limit, nil
-}
-
 func (s *Store) MCPOperations(ctx context.Context, filter MCPOperationFilter) ([]MCPOperation, int, error) {
 	limit, err := mcpPage(filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, 0, err
 	}
-	where := []string{"1=1"}
-	args := []any{}
+	where, args := []string{"1=1"}, []any{}
 	for _, field := range []struct{ column, value string }{
 		{"key_id", filter.KeyID}, {"status", filter.Status}, {"action", filter.Action},
 	} {
@@ -516,17 +461,15 @@ func (s *Store) MCPOperations(ctx context.Context, filter MCPOperationFilter) ([
 			args = append(args, field.value)
 		}
 	}
-	if len(filter.ConnectionIDs) > 0 {
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(filter.ConnectionIDs)), ",")
-		where = append(where, "connection_id IN ("+placeholders+")")
-		for _, id := range filter.ConnectionIDs {
-			args = append(args, id)
-		}
-	}
-	if len(filter.Statuses) > 0 {
-		where = append(where, "status IN ("+strings.TrimSuffix(strings.Repeat("?,", len(filter.Statuses)), ",")+")")
-		for _, status := range filter.Statuses {
-			args = append(args, status)
+	for _, in := range []struct {
+		column string
+		values []string
+	}{{"connection_id", filter.ConnectionIDs}, {"status", filter.Statuses}} {
+		if len(in.values) > 0 {
+			where = append(where, in.column+" IN ("+strings.TrimSuffix(strings.Repeat("?,", len(in.values)), ",")+")")
+			for _, v := range in.values {
+				args = append(args, v)
+			}
 		}
 	}
 	if filter.PolicyID != "" {
@@ -549,23 +492,16 @@ func (s *Store) MCPOperations(ctx context.Context, filter MCPOperationFilter) ([
 		args = append(args, mcpDate(filter.Until))
 	}
 	condition := strings.Join(where, " AND ")
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, 0, err
-	}
-	defer tx.Rollback()
-	var total int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM mcp_operations WHERE "+condition, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	ops := []MCPOperation{}
-	if err := readRows(ctx, tx, &ops,
-		"SELECT "+mcpOperationColumns+" FROM mcp_operations WHERE "+condition+" ORDER BY started_at DESC,id DESC LIMIT ? OFFSET ?",
-		scanMCPOperation, append(args, limit, filter.Offset)...,
-	); err != nil {
-		return nil, 0, err
-	}
-	return ops, total, tx.Commit()
+	ops, total := []MCPOperation{}, 0
+	err = s.tx(ctx, true, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM mcp_operations WHERE "+condition, args...).Scan(&total); err != nil {
+			return err
+		}
+		return readRows(ctx, tx, &ops,
+			"SELECT "+mcpOperationColumns+" FROM mcp_operations WHERE "+condition+" ORDER BY started_at DESC,id DESC LIMIT ? OFFSET ?",
+			scanMCPOperation, append(args, limit, filter.Offset)...)
+	})
+	return ops, total, err
 }
 
 func (s *Store) MCPAddFile(ctx context.Context, event MCPFileEvent) error {
@@ -578,25 +514,20 @@ func (s *Store) MCPAddFiles(ctx context.Context, events []MCPFileEvent) error {
 	if len(events) == 0 {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	statement, err := tx.PrepareContext(ctx, `INSERT INTO mcp_files(operation_id,path,side,action,status,error,bytes,at) VALUES(?,?,?,?,?,?,?,?)`)
-	if err != nil {
-		return err
-	}
-	defer statement.Close()
-	for _, event := range events {
-		if _, err := statement.ExecContext(ctx, event.OperationID, event.Path, event.Side, event.Action, event.Status, event.Error, event.Bytes, mcpDate(event.At)); err != nil {
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO mcp_files(operation_id,path,side,action,status,error,bytes,at) VALUES(?,?,?,?,?,?,?,?)`)
+		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		defer stmt.Close()
+		for _, e := range events {
+			if _, err := stmt.ExecContext(ctx, e.OperationID, e.Path, e.Side, e.Action, e.Status, e.Error, e.Bytes, mcpDate(e.At)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
-
-const mcpFileColumns = "id,operation_id,path,side,action,status,error,bytes,at"
 
 func scanMCPFile(row rowScanner) (MCPFileEvent, error) {
 	var file MCPFileEvent
@@ -609,79 +540,52 @@ func scanMCPFile(row rowScanner) (MCPFileEvent, error) {
 	return file, err
 }
 
-func (s *Store) MCPFiles(ctx context.Context, operationID string, limit, offset int) ([]MCPFileEvent, error) {
-	limit, err := mcpPage(limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx, "SELECT "+mcpFileColumns+" FROM mcp_files WHERE operation_id=? ORDER BY id LIMIT ? OFFSET ?", operationID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	files := []MCPFileEvent{}
-	for rows.Next() {
-		file, err := scanMCPFile(rows)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, file)
-	}
-	return files, closeRows(rows)
-}
-
 func (s *Store) MCPFileSummary(ctx context.Context, operationID string, limit, offset int) ([]MCPFileEvent, int, map[string]int, error) {
 	limit, err := mcpPage(limit, offset)
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	defer tx.Rollback()
 	const latest = `WITH latest AS (
  SELECT f.* FROM mcp_files f JOIN (
   SELECT max(id) id FROM mcp_files WHERE operation_id=? GROUP BY side,path
  ) grouped ON grouped.id=f.id
 ) `
-	rows, err := tx.QueryContext(ctx, latest+"SELECT status,count(*) FROM latest GROUP BY status", operationID)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	counts, total := map[string]int{}, 0
-	for rows.Next() {
-		var status string
-		var count int
-		if err := rows.Scan(&status, &count); err != nil {
-			rows.Close()
-			return nil, 0, nil, err
+	files, counts, total := []MCPFileEvent{}, map[string]int{}, 0
+	err = s.tx(ctx, true, func(tx *sql.Tx) error {
+		var rows []struct {
+			status string
+			count  int
 		}
-		counts[status] = count
-		total += count
-	}
-	if err := closeRows(rows); err != nil {
-		return nil, 0, nil, err
-	}
-	files := []MCPFileEvent{}
-	if err := readRows(ctx, tx, &files,
-		latest+"SELECT "+mcpFileColumns+" FROM latest ORDER BY side,path LIMIT ? OFFSET ?",
-		scanMCPFile, operationID, limit, offset,
-	); err != nil {
-		return nil, 0, nil, err
-	}
-	return files, total, counts, tx.Commit()
+		if err := readRows(ctx, tx, &rows, latest+"SELECT status,count(*) FROM latest GROUP BY status",
+			func(r rowScanner) (struct {
+				status string
+				count  int
+			}, error) {
+				var v struct {
+					status string
+					count  int
+				}
+				return v, r.Scan(&v.status, &v.count)
+			}, operationID); err != nil {
+			return err
+		}
+		for _, r := range rows {
+			counts[r.status] = r.count
+			total += r.count
+		}
+		return readRows(ctx, tx, &files, latest+"SELECT "+mcpFileColumns+" FROM latest ORDER BY side,path LIMIT ? OFFSET ?",
+			scanMCPFile, operationID, limit, offset)
+	})
+	return files, total, counts, err
 }
-
-const mcpTaskColumns = "id,operation_id,key_id,connection_id,state,error,done,total,created_at,updated_at"
 
 func scanMCPTask(row rowScanner) (MCPTask, error) {
 	var task MCPTask
 	var created, updated string
-	err := row.Scan(&task.ID, &task.OperationID, &task.KeyID, &task.ConnectionID, &task.State, &task.Error, &task.Done, &task.Total, &created, &updated)
-	if err != nil {
+	if err := row.Scan(&task.ID, &task.OperationID, &task.KeyID, &task.ConnectionID, &task.State, &task.Error, &task.Done, &task.Total, &created, &updated); err != nil {
 		return task, err
 	}
+	var err error
 	if task.CreatedAt, err = mcpParseDate(created); err != nil {
 		return task, err
 	}
@@ -689,107 +593,51 @@ func scanMCPTask(row rowScanner) (MCPTask, error) {
 	return task, err
 }
 
-func (s *Store) MCPTasks(ctx context.Context, keyID string) ([]MCPTask, error) {
-	query := "SELECT " + mcpTaskColumns + " FROM mcp_tasks"
-	args := []any{}
-	if keyID != "" {
-		query += " WHERE key_id=?"
-		args = append(args, keyID)
-	}
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY id DESC", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	tasks := []MCPTask{}
-	for rows.Next() {
-		task, err := scanMCPTask(rows)
-		if err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, task)
-	}
-	return tasks, closeRows(rows)
-}
-
 func (s *Store) MCPTasksPage(ctx context.Context, keyID, state string, limit, offset int) ([]MCPTask, int, error) {
 	if limit < 1 || limit > 1000 || offset < 0 {
 		return nil, 0, errors.New("MCP task page requires a limit from 1 to 1000 and a nonnegative offset")
 	}
-	where := "key_id=?"
-	args := []any{keyID}
+	where, args := "key_id=?", []any{keyID}
 	if state != "" {
 		where += " AND state=?"
 		args = append(args, state)
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, 0, err
-	}
-	defer tx.Rollback()
-	var total int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM mcp_tasks WHERE "+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	tasks := []MCPTask{}
-	if err := readRows(ctx, tx, &tasks,
-		"SELECT "+mcpTaskColumns+" FROM mcp_tasks WHERE "+where+" ORDER BY id DESC LIMIT ? OFFSET ?",
-		scanMCPTask, append(args, limit, offset)...,
-	); err != nil {
-		return nil, 0, err
-	}
-	return tasks, total, tx.Commit()
+	tasks, total := []MCPTask{}, 0
+	err := s.tx(ctx, true, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM mcp_tasks WHERE "+where, args...).Scan(&total); err != nil {
+			return err
+		}
+		return readRows(ctx, tx, &tasks, "SELECT "+mcpTaskColumns+" FROM mcp_tasks WHERE "+where+" ORDER BY id DESC LIMIT ? OFFSET ?",
+			scanMCPTask, append(args, limit, offset)...)
+	})
+	return tasks, total, err
 }
 
 func (s *Store) MCPTask(ctx context.Context, id int) (MCPTask, error) {
 	return scanMCPTask(s.db.QueryRowContext(ctx, "SELECT "+mcpTaskColumns+" FROM mcp_tasks WHERE id=?", id))
 }
 
-// MCPProgress updates counters without replaying a stale UI lifecycle state.
 func (s *Store) MCPProgress(ctx context.Context, id int, done, total int64) error {
 	result, err := s.db.ExecContext(ctx, "UPDATE mcp_tasks SET done=?,total=?,updated_at=? WHERE id=?", done, max(total, done), mcpDate(time.Now()), id)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err == nil && changed == 0 {
-		return sql.ErrNoRows
-	}
-	return err
+	return mcpChanged(result, err)
 }
 
 func (s *Store) MCPSaveTask(ctx context.Context, task MCPTask) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := mcpSaveTask(ctx, tx, task); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.tx(ctx, false, func(tx *sql.Tx) error { return mcpSaveTask(ctx, tx, task) })
 }
 
-// MCPSaveTaskEvent changes a cleanup task without replacing the parent
-// operation's business result, which may still be finishing on another worker.
 func (s *Store) MCPSaveTaskEvent(ctx context.Context, task MCPTask) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := mcpSaveTask(ctx, tx, task); err != nil {
-		return err
-	}
-	event, err := json.Marshal(MCPEvent{Stage: task.State, Detail: task.Error, At: task.UpdatedAt})
-	if err != nil {
-		return err
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE mcp_operations SET timeline=json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?)) WHERE id=?`, string(event), task.OperationID)
-	if err := mcpChanged(result, err); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		if err := mcpSaveTask(ctx, tx, task); err != nil {
+			return err
+		}
+		event, err := json.Marshal(MCPEvent{Stage: task.State, Detail: task.Error, At: task.UpdatedAt})
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE mcp_operations SET timeline=json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?)) WHERE id=?`, string(event), task.OperationID)
+		return mcpChanged(result, err)
+	})
 }
 
 func mcpSaveTask(ctx context.Context, tx *sql.Tx, task MCPTask) error {
@@ -806,46 +654,25 @@ func mcpSaveTask(ctx context.Context, tx *sql.Tx, task MCPTask) error {
 	return mcpChanged(result, err)
 }
 
-func mcpChanged(result sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return sql.ErrNoRows
-	}
-	return nil
-}
-
 func (s *Store) MCPInterrupt(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		now := time.Now().UTC()
+		event, err := json.Marshal(MCPEvent{Stage: "interrupted", Detail: "application stopped before completion; result requires verification", At: now})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE mcp_operations SET status='interrupted',error_code='interrupted',error='application stopped before completion; result requires verification',finished_at=?,timeline=json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?)) WHERE finished_at='' AND status IN ('queued','running','waiting','waiting_user','cancelling','cancel_requested','pausing')`, mcpDate(now), string(event)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE mcp_tasks SET state='interrupted',error='application stopped before completion; requires manual resume',updated_at=? WHERE state IN ('queued','running','waiting','waiting_user','cancelling','cancel_requested','pausing')`, mcpDate(now)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE mcp_tasks SET state='cleanup_pending',error='temporary file cleanup interrupted; requires manual retry',updated_at=? WHERE state='cleaning'`, mcpDate(now)); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE mcp_files SET status='interrupted',error='application stopped before completion' WHERE status IN ('queued','running','started','reading','writing')`)
 		return err
-	}
-	defer tx.Rollback()
-	now := time.Now().UTC()
-	event, err := json.Marshal(MCPEvent{Stage: "interrupted", Detail: "application stopped before completion; result requires verification", At: now})
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE mcp_operations SET status='interrupted',error_code='interrupted',error='application stopped before completion; result requires verification',finished_at=?,timeline=json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?)) WHERE finished_at='' AND status IN ('queued','running','waiting','waiting_user','cancelling','cancel_requested','pausing')`, mcpDate(now), string(event))
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE mcp_tasks SET state='interrupted',error='application stopped before completion; requires manual resume',updated_at=? WHERE state IN ('queued','running','waiting','waiting_user','cancelling','cancel_requested','pausing')`, mcpDate(now))
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE mcp_tasks SET state='cleanup_pending',error='temporary file cleanup interrupted; requires manual retry',updated_at=? WHERE state='cleaning'`, mcpDate(now)); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE mcp_files SET status='interrupted',error='application stopped before completion' WHERE status IN ('queued','running','started','reading','writing')`); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 func (s *Store) MCPPrune(ctx context.Context, before time.Time) error {
@@ -857,4 +684,40 @@ func (s *Store) MCPPrune(ctx context.Context, before time.Time) error {
  AND NOT EXISTS (SELECT 1 FROM mcp_tasks t WHERE t.operation_id=mcp_operations.id AND t.state NOT IN ('completed','done','success','failed','cancelled','canceled','intercepted','partial_intercepted'))
  AND NOT EXISTS (SELECT 1 FROM mcp_tasks t JOIN transfer_tasks q ON q.id=t.id WHERE t.operation_id=mcp_operations.id)`, mcpDate(before))
 	return err
+}
+
+func validateMCPPayload(payload MCPAuditPayload) error {
+	for _, value := range []json.RawMessage{payload.Request, payload.Response} {
+		if value != nil && !json.Valid(value) {
+			return errors.New("invalid MCP audit payload JSON")
+		}
+	}
+	return nil
+}
+
+func writeMCPPayload(ctx context.Context, tx *sql.Tx, operationID string, payload MCPAuditPayload) error {
+	var request, response any
+	if payload.Request != nil {
+		request = string(payload.Request)
+	}
+	if payload.Response != nil {
+		response = string(payload.Response)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO mcp_payloads(operation_id,request,response) VALUES(?,?,?)
+ ON CONFLICT(operation_id) DO UPDATE SET request=coalesce(excluded.request,mcp_payloads.request),
+ response=coalesce(excluded.response,mcp_payloads.response)`, operationID, request, response)
+	return err
+}
+
+func (s *Store) MCPUpdatePayload(ctx context.Context, operationID string, payload MCPAuditPayload) error {
+	if err := validateMCPPayload(payload); err != nil {
+		return err
+	}
+	return s.tx(ctx, false, func(tx *sql.Tx) error { return writeMCPPayload(ctx, tx, operationID, payload) })
+}
+
+func (s *Store) MCPPayload(ctx context.Context, operationID string) (MCPAuditPayload, error) {
+	var request, response []byte
+	err := s.db.QueryRowContext(ctx, "SELECT request,response FROM mcp_payloads WHERE operation_id=?", operationID).Scan(&request, &response)
+	return MCPAuditPayload{Request: request, Response: response}, err
 }

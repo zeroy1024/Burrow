@@ -26,3 +26,29 @@ func TestFilePaneSelectionUsesDisplayedEntries(t *testing.T) {
 		t.Fatalf("displayed selection = %v, want %v", selected, want)
 	}
 }
+
+func TestFilePaneRowCacheIsolatedFromEntriesMutation(t *testing.T) {
+	pane := newFilePane(false)
+	pane.path = "/fixture"
+	pane.directories[pane.path] = []fileEntry{
+		{name: "alpha.txt", path: "/fixture/alpha.txt", size: 10},
+		{name: "bravo.txt", path: "/fixture/bravo.txt", size: 20},
+		{name: "charlie.txt", path: "/fixture/charlie.txt", size: 30},
+	}
+	oldEntries := pane.entries()
+	snapshot := pane.rowCacheFor(oldEntries, "en-US")
+
+	// Shrink the live directory and rebuild pane.entries(), as happens on refresh
+	// while a translucent Exit ghost copy still holds the previous snapshot.
+	pane.directories[pane.path] = []fileEntry{
+		{name: "only.txt", path: "/fixture/only.txt", size: 1},
+	}
+	newEntries := pane.entries()
+	if len(newEntries) != 1 {
+		t.Fatalf("new entries len = %d, want 1", len(newEntries))
+	}
+	_, vals := snapshot.get(2)
+	if len(vals) == 0 || vals[0] != "charlie.txt" {
+		t.Fatalf("snapshot row 2 = %v, want charlie.txt", vals)
+	}
+}

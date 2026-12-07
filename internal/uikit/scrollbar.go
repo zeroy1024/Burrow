@@ -39,12 +39,12 @@ type ScrollbarProps struct {
 // The caller binds scroller to offset with TrackScroll before building content.
 func Scrollbars(c *ui.Context, host, scroller ui.Element, offset *ui.ScrollState, props ScrollbarProps) {
 	t := theme.Current()
-	p := t.C.Scrollbar
+
 	if !props.Horizontal && !props.Vertical {
 		props.Vertical = true
 	}
 	if props.Color.A == 0 {
-		props.Color = Color(p.Color)
+		props.Color = Color(t.Color.Status.Scrollbar)
 	}
 	state := props.State
 	if state == nil {
@@ -62,8 +62,8 @@ func Scrollbars(c *ui.Context, host, scroller ui.Element, offset *ui.ScrollState
 		// A bar shows as its content moves (drawAxis). Every scroller around
 		// the pointer sees the event before MyGo picks the one to move, so
 		// seeing it shows a bar only where this scroller keeps it.
-		if props.Contain && event.Kind == ui.InputScroll && state.contain(offset, event, p.GestureGap) {
-			state.y.visibleUntil = event.Time.Add(p.HoldDuration)
+		if props.Contain && event.Kind == ui.InputScroll && state.contain(offset, event, t.Motion.Duration.ScrollGesture) {
+			state.y.visibleUntil = event.Time.Add(t.Motion.Duration.ScrollbarHold)
 			c.Invalidate()
 			return true
 		}
@@ -101,12 +101,9 @@ func Scrollbars(c *ui.Context, host, scroller ui.Element, offset *ui.ScrollState
 	})
 }
 
-func (state *ScrollbarState) drawAxis(
-	c *ui.Context, area ui.Element, offset *ui.ScrollState, axis *scrollbarAxis,
-	props ScrollbarProps, horizontal bool, width, height float32,
-) {
+func (state *ScrollbarState) drawAxis(c *ui.Context, area ui.Element, offset *ui.ScrollState, axis *scrollbarAxis, props ScrollbarProps, horizontal bool, width, height float32) {
 	t := theme.Current()
-	p, now := t.C.Scrollbar, c.Now()
+	now := c.Now()
 	position, limit, viewport := offset.Y, offset.MaxY, height
 	start, end, cross := props.Top, props.Bottom, props.Right
 	key := "vertical"
@@ -114,20 +111,21 @@ func (state *ScrollbarState) drawAxis(
 		position, limit, viewport = offset.X, offset.MaxX, width
 		start, end, cross, key = props.Left, props.Right, props.Bottom, "horizontal"
 		if props.Vertical && offset.MaxY > 0 {
-			end += p.TrackWidth
+			end += 12
 		}
 	} else if props.Horizontal && offset.MaxX > 0 {
-		end += p.TrackWidth
+		end += 12
 	}
 	if axis.last != position {
-		axis.last, axis.visibleUntil = position, now.Add(p.HoldDuration)
+		axis.last, axis.visibleUntil = position, now.Add(t.Motion.Duration.ScrollbarHold)
 	}
-	length := viewport - start - end - 2*p.EndInset
-	if limit <= 0 || length <= p.MinThumb {
-		Visual(area, key, 0, p.FadeDuration)
+	fade := ui.Local(area, "uikit.scrollbar.fade."+key, func() paintScalar { return paintScalar{} })
+	length := viewport - start - end - 2*2
+	if limit <= 0 || length <= t.Size.ScrollbarMinThumb {
+		fade.Set(now, 0, Tween(t.Motion.Duration.ScrollbarFade), c.Instant())
 		return
 	}
-	thumbSize := min(length, max(p.MinThumb, length*viewport/(viewport+limit)))
+	thumbSize := min(length, max(t.Size.ScrollbarMinThumb, length*viewport/(viewport+limit)))
 	travel := length - thumbSize
 	if travel <= 0 {
 		return
@@ -139,7 +137,7 @@ func (state *ScrollbarState) drawAxis(
 		} else {
 			offset.Y = value
 		}
-		axis.visibleUntil = now.Add(p.HoldDuration)
+		axis.visibleUntil = now.Add(t.Motion.Duration.ScrollbarHold)
 		c.Invalidate()
 	}
 	track := ui.Box(c.Key(key)).Absolute().KeepFocus().Label(props.Label).HandleInput(func(event ui.InputEvent) bool {
@@ -157,17 +155,25 @@ func (state *ScrollbarState) drawAxis(
 		return true
 	})
 	if horizontal {
-		track.Left(start + p.EndInset).Right(end + p.EndInset).Bottom(cross).Height(p.TrackWidth)
+		track.Left(start + 2).Right(end + 2).Bottom(cross).Height(12)
 	} else {
-		track.Top(start + p.EndInset).Bottom(end + p.EndInset).Right(cross).Width(p.TrackWidth)
+		track.Top(start + 2).Bottom(end + 2).Right(cross).Width(12)
 	}
 	dragging := false
 	track.Children(func() {
-		thumb := ui.Box(c).Key("thumb").Absolute().KeepFocus().Radius(t.Radius.Pill).Background(props.Color)
+		thumb := ui.Box(c).Key("thumb").Absolute().KeepFocus().Draw(func(p *ui.Painter, r ui.Rect) {
+			alpha, moving := fade.Sample(p.Now())
+			if moving {
+				p.AnimationFrame()
+			}
+			if alpha > 0 {
+				p.Fill(r, props.Color.Alpha(alpha), t.Radius.Pill)
+			}
+		})
 		if horizontal {
-			thumb.Bottom(p.ThumbInset).Height(p.ThumbWidth).Left(travel * position / limit).Width(thumbSize)
+			thumb.Bottom(3).Height(6).Left(travel * position / limit).Width(thumbSize)
 		} else {
-			thumb.Right(p.ThumbInset).Width(p.ThumbWidth).Top(travel * position / limit).Height(thumbSize)
+			thumb.Right(3).Width(6).Top(travel * position / limit).Height(thumbSize)
 		}
 		if dx, dy, held := thumb.Dragged(); held {
 			dragging = true
@@ -178,7 +184,7 @@ func (state *ScrollbarState) drawAxis(
 			if delta != 0 {
 				set(position + delta*limit/travel)
 			}
-			axis.visibleUntil = now.Add(p.HoldDuration)
+			axis.visibleUntil = now.Add(t.Motion.Duration.ScrollbarHold)
 		}
 	})
 	if track.Clicked() {
@@ -190,15 +196,15 @@ func (state *ScrollbarState) drawAxis(
 		set((at - thumbSize/2) * limit / travel)
 	}
 	x, y, over := area.PointerPosition()
-	near := over && x >= width-cross-p.RevealZone && y >= start && y <= height-end
+	near := over && x >= width-cross-t.Size.ScrollbarRevealZone && y >= start && y <= height-end
 	if horizontal {
-		near = over && y >= height-cross-min(p.RevealZone, p.TrackWidth) && x >= start && x <= width-end
+		near = over && y >= height-cross-min(t.Size.ScrollbarRevealZone, 12) && x >= start && x <= width-end
 	}
 	target := float32(0)
 	if near || dragging || now.Before(axis.visibleUntil) {
 		target = 1
 	}
-	track.Opacity(Visual(area, key, target, p.FadeDuration))
+	fade.Set(now, target, Tween(t.Motion.Duration.ScrollbarFade), c.Instant())
 	if now.Before(axis.visibleUntil) {
 		c.After(axis.visibleUntil.Sub(now))
 	}

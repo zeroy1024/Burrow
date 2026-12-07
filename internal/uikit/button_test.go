@@ -50,13 +50,13 @@ func TestSolidButtonForegroundMatchesFilledBackground(t *testing.T) {
 				}
 				tt := ui.NewTester(func(c *ui.Context) {
 					Install(c)
-					c.Root().Background(Color(surface.C.Card.Bg))
+					c.Root().Background(Color(surface.Color.Surface.Card))
 					Button(c, label, ButtonProps{Variant: choice.variant, Kbd: shortcut}).
 						Absolute().Left(left).Top(top).Width(width)
 				}, 180, 62)
 				tt.SetScale(scale)
 
-				x, y := float32(left+width/2), float32(top)+surface.C.Button.Height/2
+				x, y := float32(left+width/2), float32(top)+surface.Size.Control/2
 				middle := int(y * scale)
 				var previousFill color.NRGBA
 				for _, state := range []struct {
@@ -68,7 +68,7 @@ func TestSolidButtonForegroundMatchesFilledBackground(t *testing.T) {
 					{"press", func() { tt.Press(x, y) }},
 				} {
 					state.input()
-					tt.Advance(2 * surface.C.Button.Transition)
+					tt.Advance(2 * surface.Motion.Duration.Focus)
 					key, ok := tt.Find(shortcut)
 					if !ok {
 						t.Fatal("shortcut not drawn")
@@ -116,7 +116,7 @@ func TestPrimaryButtonKeepsReadableTextWhenAccentChanges(t *testing.T) {
 	}, 140, 62)
 	tt.SetScale(scale)
 	tt.Move(40, 26)
-	tt.Advance(2 * blue.C.Button.Transition)
+	tt.Advance(2 * blue.Motion.Duration.Focus)
 
 	for _, next := range []*theme.Theme{yellow, blue} {
 		theme.Set(next)
@@ -128,7 +128,7 @@ func TestPrimaryButtonKeepsReadableTextWhenAccentChanges(t *testing.T) {
 			if ink, contrast := strongestButtonInk(frame, rect, fill); contrast < 4.5 {
 				t.Errorf("%s after selecting %v: ink %v on %v gives %.2f:1", moment, next.Color.Accent.Default, ink, fill, contrast)
 			}
-			tt.Advance(next.C.Button.Transition / 2)
+			tt.Advance(next.Motion.Duration.Focus / 2)
 		}
 	}
 }
@@ -147,7 +147,7 @@ func TestDangerButtonKeepsWhiteTextWhenAppearanceChanges(t *testing.T) {
 	}, 180, 62)
 	tt.SetScale(scale)
 	tt.Press(42, 26)
-	tt.Advance(2 * light.C.Button.Transition)
+	tt.Advance(2 * light.Motion.Duration.Focus)
 
 	for _, next := range []*theme.Theme{dark, light} {
 		t.Run(next.Name, func(t *testing.T) {
@@ -159,7 +159,7 @@ func TestDangerButtonKeepsWhiteTextWhenAppearanceChanges(t *testing.T) {
 			}
 			frame := tt.Image()
 			fill := color.NRGBA(frame.RGBAAt(156*scale, 26*scale))
-			if want := next.C.Button.DangerBgPressed; fill != want {
+			if want := next.Color.Danger.Pressed; fill != want {
 				t.Errorf("first frame uses %v for the pressed button, want %v", fill, want)
 			}
 			keyFill := color.NRGBA(frame.RGBAAt(int((key.X+2)*scale), 26*scale))
@@ -239,21 +239,21 @@ func TestActiveWindowToggleUsesAccentFeedback(t *testing.T) {
 	for _, surface := range []*theme.Theme{theme.Light(), theme.WithAccentPreset(dark, theme.AccentPurple)} {
 		t.Run(surface.Name, func(t *testing.T) {
 			const inset = 16
-			size := surface.C.IconButton.Size
+			size := surface.Size.ControlMd
 			center := inset + size/2
 			var on bool
 			tt := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(Color(surface.C.Window.Bg))
+				c.Root().Background(Color(surface.Color.Bg.Window))
 				IconButton(c, IconActivity, IconButtonProps{Variant: IconOnWindow, On: &on, Surface: surface}).
 					Absolute().Left(inset).Top(inset)
 			}, 80, 64)
 			check := func(state string, tint color.NRGBA) {
 				t.Helper()
-				tt.Advance(surface.C.IconButton.Transition)
+				tt.Advance(surface.Motion.Duration.Focus)
 				reference := ui.Render(func(c *ui.Context) {
-					c.Root().Background(Color(surface.C.Window.Bg))
+					c.Root().Background(Color(surface.Color.Bg.Window))
 					ui.Box(c).Absolute().Left(inset).Top(inset).Size(size, size).
-						Radius(surface.C.IconButton.Radius).Background(Color(tint))
+						Radius(surface.Radius.ControlSm).Background(Color(tint))
 				}, 80, 64, 1)
 				x, y := int(center), inset+3
 				if got, want := tt.Image().RGBAAt(x, y), reference.RGBAAt(x, y); got != want {

@@ -33,7 +33,7 @@ type ModalBounds struct {
 
 type modalState struct {
 	Requested, CloseRequested, Confirm, Discard, Closing, Dirty bool
-	EnterStarted, CloseStarted                                  time.Time
+	EnterStarted, EnterCacheUntil, CloseStarted                 time.Time
 }
 
 type modalLayerKey struct {
@@ -54,9 +54,7 @@ type ModalParts struct {
 	context         *ui.Context
 }
 
-func (parts ModalParts) SetDirty(dirty bool) {
-	parts.state.Dirty = dirty
-}
+func (parts ModalParts) SetDirty(dirty bool) { parts.state.Dirty = dirty }
 
 func (parts ModalParts) RequestDismiss() {
 	parts.state.Requested = true
@@ -82,7 +80,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 	if !*open {
 		return result
 	}
-	p := theme.Current().C.Modal
+	t := theme.Current()
 	// Keep the controller outside DialogBase so a completed exit never mounts
 	// a final backdrop. The anchor has no layout or painted content.
 	anchor := ui.Box(c).Absolute().Size(0, 0).PassThrough().Role(ui.RoleNone)
@@ -97,8 +95,9 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 		state.Closing, state.CloseStarted = true, c.Now()
 	}
 	if state.Closing {
-		remaining := p.Exit - c.Now().Sub(state.CloseStarted)
+		remaining := t.Motion.Duration.Exit - c.Now().Sub(state.CloseStarted)
 		if remaining <= 0 {
+			*state = modalState{}
 			*open, result.Dismissed = false, true
 			return result
 		}
@@ -109,20 +108,19 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 		c.Invalidate()
 	}
 	result.Close = requestClose
-	compact := theme.Current().C.Dialog
 	width, height := c.Size()
-	top := max(p.TopMin, height*p.TopRatio)
-	bounds := ModalBounds{Top: top, MaxWidth: max(0, width-2*p.BodyPaddingX), MaxHeight: max(0, height-top-p.BottomMargin)}
+	top := max(t.Size.ModalTopMin, height*t.Size.ModalTopRatio)
+	bounds := ModalBounds{Top: top, MaxWidth: max(0, width-48), MaxHeight: max(0, height-top-24)}
 	panelWidth := props.Width
 	if panelWidth == 0 {
-		panelWidth = p.Width
+		panelWidth = t.Size.Modal
 	}
 	if props.Compact {
-		bounds = ModalBounds{Top: compact.ViewportInset, MaxWidth: max(0, width-2*compact.ViewportInset), MaxHeight: max(0, height-2*compact.ViewportInset)}
+		bounds = ModalBounds{Top: 20, MaxWidth: max(0, width-40), MaxHeight: max(0, height-40)}
 		if props.Width == 0 {
-			panelWidth = compact.GroupWidth
+			panelWidth = t.Size.GroupDialogWidth
 		}
-		panelWidth += 2 * compact.Padding
+		panelWidth += 40
 	}
 	label := props.Title
 	if props.Label != "" {
@@ -135,69 +133,68 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			result.Panel, result.Backdrop = panel, backdrop
 			backdrop.Column().Justify(ui.Start).AlignItems(ui.Center).Padding(top, 0, 0, 0)
 			panel.Column().Width(panelWidth).MaxWidth(bounds.MaxWidth).MaxHeight(bounds.MaxHeight).
-				Padding(0).Gap(0).Radius(p.Radius).Background(Color(p.Bg)).Label(label)
+				Padding(0).Gap(0).Radius(t.Radius.Window).Background(Color(t.Color.Surface.Card)).Label(label)
 			if props.Compact {
-				backdrop.Justify(ui.Center).Padding(compact.ViewportInset)
+				backdrop.Justify(ui.Center).Padding(20)
 				gap := props.ContentGap
 				if gap == 0 {
-					gap = theme.Current().Space.N14
+					gap = 14
 				}
-				panel.Padding(compact.Padding).Gap(gap).Radius(compact.Radius).Background(Color(compact.Bg))
-			}
-			if props.Compact {
-				Shadow(panel, compact.Shadow)
+				panel.Padding(20).Gap(gap).Radius(t.Radius.Card).Background(Color(t.Color.Surface.Raised))
+				Shadow(panel, t.Shadow.Dialog)
 			} else {
-				Shadow(panel, p.Shadow)
+				Shadow(panel, t.Shadow.Modal)
 			}
-			if panel.Dismissed() {
-				if !dismissDisabled {
-					state.Requested = true
-				}
+			if panel.Dismissed() && !dismissDisabled {
+				state.Requested = true
 			}
-			t := theme.Current()
 			reduced := MotionReduced(c, props.Motion)
 			fade, scale, y := float32(0), float32(1), float32(0)
 			if state.EnterStarted.IsZero() {
 				state.EnterStarted = c.Now()
+				if !reduced {
+					cacheDuration := max(t.Motion.Duration.Focus, Spring(t.Motion.Spring.Smooth).SettleTime())
+					state.EnterCacheUntil = state.EnterStarted.Add(cacheDuration)
+				}
 			}
 			// A frame may rebuild the view before committing its first pose.
 			// Keep that pose for every pass of the opening frame.
 			if c.Now().Equal(state.EnterStarted) {
 				fade = 1
 				if !reduced {
-					scale, y = p.EnterScale, t.Space.N6
+					scale, y = t.Opacity.ModalEnterScale, 6
 				}
 				c.AnimationFrame()
 			}
-			backdropAnimation := Tween(p.Fade)
-			panelAnimation := ui.Animation{Spring: Spring(p.Enter)}
+			backdropAnimation := Tween(t.Motion.Duration.Focus)
+			panelAnimation := ui.Animation{Spring: Spring(t.Motion.Spring.Smooth)}
 			if reduced {
-				backdropAnimation = Tween(p.ReduceFade)
 				panelAnimation = ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
 			}
 			if state.Closing {
 				fade = 1
-				backdropAnimation = ui.Animation{Duration: p.Exit, Ease: Easing(t.Motion.Easing.In)}
+				backdropAnimation = ui.Animation{Duration: t.Motion.Duration.Exit, Ease: Easing(t.Motion.Easing.In)}
 				if !reduced {
-					scale, y = p.ExitScale, t.Space.N4
+					scale, y = t.Opacity.ModalExitScale, 4
 					panelAnimation = backdropAnimation
 				}
 			}
+			scrim := t.Color.Scrim
 			if props.Compact {
-				styleModalScrim(backdrop, 1, Color(compact.Backdrop))
-			} else {
-				StyleModalScrim(backdrop, 1)
+				scrim = t.Color.Overlay.Backdrop
 			}
-			backdrop.AnimatePose(ui.Pose{Fade: fade}, backdropAnimation)
+			backdrop.Background(Color(scrim)).AnimatePose(ui.Pose{Fade: fade}, backdropAnimation)
 			panel.AnimatePose(ui.Pose{Y: y, Scale: scale}, panelAnimation)
 			if !reduced && !c.Instant() {
-				// Keep the form's drawing while it moves inside the backdrop's
-				// opacity group, then return to direct painting at rest.
-				openingFade := p.Fade - c.Now().Sub(state.EnterStarted)
-				if state.Closing || openingFade > 0 {
+				// Keep the form cached while the backdrop fades and the panel's
+				// scale spring is active (turning Cache off mid-scale forces
+				// per-frame scaled glyph/shadow rasterization), then return to
+				// direct painting once Scale has settled.
+				openingCache := state.EnterCacheUntil.Sub(c.Now())
+				if state.Closing || openingCache > 0 {
 					panel.Cache()
 					if !state.Closing {
-						c.After(openingFade)
+						c.After(openingCache)
 					}
 				}
 			}
@@ -206,9 +203,9 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 				props.Header(parts)
 			} else if props.Title != "" {
 				if props.Compact {
-					Text(c, props.Title, TextProps{Style: TextTitle}).FontSize(compact.TitleSize)
+					Text(c, props.Title, TextProps{Style: TextTitle}).FontSize(t.Size.DialogTitleSize)
 				} else {
-					ModalHeader(c, props).Padding(p.HeaderPaddingTop, p.BodyPaddingX, p.HeaderPaddingBottom)
+					ModalHeader(c, props).Padding(18, 24, 14)
 				}
 			}
 			body(parts)
@@ -218,13 +215,11 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			if !props.Compact {
 				closeLabel := props.CloseLabel
 				if closeLabel == "" {
-					closeLabel = locales.MessageCloseWindow()
+					closeLabel = locales.T("messageCloseWindow")
 				}
-				closeButton := IconButton(c, IconClose, IconButtonProps{
+				if IconButton(c, IconClose, IconButtonProps{
 					Key: props.CloseKey, Label: closeLabel, Size: SizeSm, Disabled: dismissDisabled,
-				}).
-					Absolute().Top(p.HeaderPaddingTop).Right(p.HeaderPaddingRight)
-				if closeButton.Clicked() {
+				}).Absolute().Top(18).Right(16).Clicked() {
 					parts.RequestDismiss()
 				}
 			}
@@ -243,28 +238,27 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			}
 			if props.Disabled || state.Closing {
 				ui.Overlay(c.Key(modalLayerKey{owner: anchor.ID(), part: "input"}), func() {
-					InputShield(c).Modal().AutoFocus().Role(ui.RoleStatus).Label(locales.MessageProcessing2())
+					InputShield(c).Modal().AutoFocus().Role(ui.RoleStatus).Label(locales.T("messageProcessing2"))
 				})
 			}
 		})
 	})
 	if state.Confirm {
 		confirm := Modal(c.Key(modalLayerKey{owner: anchor.ID(), part: "confirm"}), &state.Confirm, ModalProps{
-			Title: locales.MessageDiscardUnsavedChanges(), Compact: true, Motion: props.Motion, ContentGap: compact.Gap,
+			Title: locales.T("messageDiscardUnsavedChanges"), Compact: true, Motion: props.Motion, ContentGap: 12,
 		}, func(parts ModalParts) {
-			t := theme.Current()
-			Text(c, locales.MessageUnsavedChangesInThisWindowWillBeLostIfYouCloseIt(), TextProps{})
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Space.N8).Children(func() {
-				if Button(c, locales.MessageKeepEditing(), ButtonProps{}).Clicked() {
+			Text(c, locales.T("messageUnsavedChangesInThisWindowWillBeLostIfYouCloseIt"), TextProps{})
+			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+				if Button(c, locales.T("messageKeepEditing"), ButtonProps{}).Clicked() {
 					parts.RequestDismiss()
 				}
-				if Button(c, locales.MessageDiscardChanges(), ButtonProps{Variant: ButtonDanger}).Clicked() {
+				if Button(c, locales.T("messageDiscardChanges"), ButtonProps{Variant: ButtonDanger}).Clicked() {
 					state.Discard = true
 					parts.Close()
 				}
 			})
 		})
-		confirm.Panel.Role(ui.RoleAlertDialog).Label(locales.MessageDiscardUnsavedChanges2())
+		confirm.Panel.Role(ui.RoleAlertDialog).Label(locales.T("messageDiscardUnsavedChanges2"))
 		if confirm.Submit {
 			state.Discard = true
 			confirm.Close()
@@ -284,40 +278,29 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 
 func ModalHeader(c *ui.Context, props ModalProps) ui.Element {
 	t := theme.Current()
-	p := t.C.Modal
-	return ui.Row(c).FillWidth().Gap(p.HeaderGap).AlignItems(ui.Center).Children(func() {
+
+	return ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		if props.Icon != nil {
 			IconTile(c, IconTileProps{Size: SizeLg}, func() {
 				ui.Icon(c, props.Icon).Size(t.Size.Icon, t.Size.Icon).PassThrough()
 			})
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Current().Space.N4).Children(func() {
-			ui.Text(c, props.Title).FontSize(p.TitleSize).FontWeight(p.TitleWeight)
+		ui.Column(c).Basis(0).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Text(c, props.Title).FontSize(t.Font.Size.Title).FontWeight(t.Font.Weight.Semibold)
 			if props.Subtitle != "" {
-				ui.Text(c, props.Subtitle).FontSize(p.SubtitleSize).TextColor(Color(p.Subtitle))
+				ui.Text(c, props.Subtitle).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary))
 			}
 		})
 	})
 }
 
 func ModalBody(c *ui.Context) ui.Element {
-	t := theme.Current()
-	return ui.Column(c).FillWidth().MinHeight(0).Padding(t.Space.N8, t.C.Modal.BodyPaddingX, t.Space.N16).
-		Gap(t.C.FormRow.RowGap)
+	return ui.Column(c).FillWidth().MinHeight(0).Padding(8, 24, 16).
+		Gap(12)
 }
 
 func ModalFooter(c *ui.Context) ui.Element {
 	t := theme.Current()
-	p := t.C.Modal
-	return ui.Row(c).FillWidth().Shrink(0).Padding(p.FooterPaddingTop, p.FooterPaddingRight, p.FooterPaddingBottom, p.FooterPaddingLeft).
-		BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(p.Divider)).Gap(p.FooterGap).AlignItems(ui.Center)
-}
-
-func StyleModalScrim(backdrop ui.Element, alpha float32) ui.Element {
-	return styleModalScrim(backdrop, alpha, Color(theme.Current().C.Modal.Scrim))
-}
-
-func styleModalScrim(backdrop ui.Element, alpha float32, scrim ui.Color) ui.Element {
-	scrim.A = uint8(float32(scrim.A) * alpha)
-	return backdrop.Background(scrim)
+	return ui.Row(c).FillWidth().Shrink(0).Padding(14, 16, 16, 24).
+		BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(t.Color.Border.Divider)).Gap(8).AlignItems(ui.Center)
 }

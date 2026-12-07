@@ -2,7 +2,6 @@ package uikit
 
 import (
 	"image/color"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/locales"
@@ -15,12 +14,12 @@ func TransferDock(c *ui.Context) ui.Element {
 
 func TransferDockCard(c *ui.Context) ui.Element {
 	t := theme.Current()
-	p := t.C.TransferDock
-	card := ui.Column(c).Key("transfer-dock-card").Fill().MinHeight(0).Radius(p.Radius)
+
+	card := ui.Column(c).Key("transfer-dock-card").Fill().MinHeight(0).Radius(t.Radius.Card)
 	if BackdropTranslucent(c) {
-		Shadow(card.Background(Color(p.Bg).Alpha(t.C.Card.FrostedOpacity)), t.C.Card.TranslucentShadow)
+		Shadow(card.Background(Color(t.Color.Surface.Card).Alpha(t.Opacity.CardFrosted)), t.Shadow.CardTranslucent)
 	} else {
-		card.Background(Color(p.Bg))
+		card.Background(Color(t.Color.Surface.Card))
 	}
 	return card.Clip()
 }
@@ -28,41 +27,40 @@ func TransferDockCard(c *ui.Context) ui.Element {
 func TransferDockEmpty(c *ui.Context, message string) ui.Element {
 	t := theme.Current()
 	return Text(c, message, TextProps{Style: TextFootnote, Tone: ToneSecondary}).
-		Height(t.C.TransferDock.RowHeight).Padding(t.Space.N12).TextColor(Color(t.C.FileList.Meta))
+		Height(t.Size.DockRow).Padding(12).TextColor(Color(t.Color.Text.Secondary))
 }
 
 func TransferDockDivider(c *ui.Context, label, hint string) ui.Element {
-	p := theme.Current().C.FTPSplit
 	return Tip(c, ui.Box(c).Key("transfer-dock-divider").Absolute().Left(0).Right(0).
-		Top(-p.Gutter).Height(p.Gutter).Cursor(ui.CursorResizeNS).Focusable().FocusRing(false).Role(ui.RoleSplitter).Label(label), hint)
+		Top(-8).Height(8).Cursor(ui.CursorResizeNS).Focusable().FocusRing(false).Role(ui.RoleSplitter).Label(label), hint)
 }
 
 func TransferDockGrip(c *ui.Context, divider ui.Element, active bool) {
-	p := theme.Current().C.FTPSplit
-	ink := p.Grip
+	p := theme.Current()
+	ink := p.Color.Text.Placeholder
 	if active {
-		ink = p.GripActive
+		ink = p.Color.Accent.Indicator
 	}
 	divider.Center().Children(func() {
-		ui.Box(c).Size(p.GripH, p.GripW).Radius(p.GripW).Background(Color(ink)).PassThrough()
+		ui.Box(c).Size(p.Size.SplitGripHeight, 4).Radius(4).Background(Color(ink)).PassThrough()
 	})
 }
 
 func TransferHeader(c *ui.Context) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).Height(t.C.TransferDock.HeaderHeight).Shrink(0).Padding(0, t.Space.N8).Gap(t.Space.N6).AlignItems(ui.Center)
+	return ui.Row(c).Height(t.Size.DockHeader).Shrink(0).Padding(0, 8).Gap(6).AlignItems(ui.Center)
 }
 
 func TransferHeaderTitle(c *ui.Context, title string, icon *ui.SVG) {
 	t := theme.Current()
-	ui.Icon(c, icon).Size(t.Size.Icon, t.Size.Icon).TextColor(Color(t.C.TransferRow.UpIcon))
+	ui.Icon(c, icon).Size(t.Size.Icon, t.Size.Icon).TextColor(Color(t.Color.Accent.Indicator))
 	Text(c, title, TextProps{Style: TextBodyStrong}).FontWeight(t.Font.Weight.Semibold).SingleLine()
 }
 
 func TransferHeaderSummary(c *ui.Context, summary string) ui.Element {
 	t := theme.Current()
 	return Text(c, summary, TextProps{Style: TextFootnote, Tone: ToneSecondary}).
-		TextColor(Color(t.C.FileList.Meta)).SingleLine().Shrink(1)
+		TextColor(Color(t.Color.Text.Secondary)).SingleLine().Shrink(1)
 }
 
 func TransferFilters(c *ui.Context, label string, selected *int, items []SegItem, motion MotionMode) ui.Element {
@@ -72,7 +70,7 @@ func TransferFilters(c *ui.Context, label string, selected *int, items []SegItem
 func TransferAction(c *ui.Context, key, label string, icon *ui.SVG, disabled bool) ui.Element {
 	t := theme.Current()
 	surface := *t
-	surface.C.IconButton.Icon = t.C.IconButton.IconSubtle
+	surface.Color.Icon.Default = t.Color.Icon.Subtle
 	return IconButton(c, icon, IconButtonProps{Key: key, Label: label, Size: SizeSm, Disabled: disabled, Surface: &surface})
 }
 
@@ -83,13 +81,13 @@ type transferRowProps struct {
 
 func transferRowShell(c *ui.Context, props transferRowProps) ui.Element {
 	t := theme.Current()
-	p := t.C.TransferRow
-	row := ui.Row(c).Key(props.Key).Height(t.C.TransferDock.RowHeight).Shrink(0).FillWidth().Padding(0, p.PaddingX).
-		Gap(p.Gap).AlignItems(ui.Center).Radius(t.C.FileList.RowRadius)
+
+	row := ui.Row(c).Key(props.Key).Height(t.Size.DockRow).Shrink(0).FillWidth().Padding(0, 12).
+		Gap(8).AlignItems(ui.Center).Radius(t.Radius.ControlSm)
 	if props.Zebra {
-		zebra := t.C.FileList.Zebra
+		zebra := t.Color.Surface.Zebra
 		if BackdropTranslucent(c) {
-			zebra = t.C.FileList.ZebraOnGlass
+			zebra = t.Color.Glass.Zebra
 		}
 		row.Background(Color(zebra))
 	}
@@ -104,41 +102,41 @@ func TransferIcon(c *ui.Context, icon *ui.SVG, background, foreground color.NRGB
 }
 
 func TransferNameColumn(c *ui.Context) ui.Element {
-	return ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Current().Space.N2)
+	return ui.Column(c).Grow(1).MinWidth(0).Gap(2)
 }
 
 func TransferName(c *ui.Context, name string) ui.Element {
 	t := theme.Current()
-	return Text(c, name, TextProps{Style: TextBodyStrong}).FontSize(t.C.TransferRow.NameSize).TextColor(Color(t.C.Pane.Name)).SingleLine()
+	return Text(c, name, TextProps{Style: TextBodyStrong}).FontSize(t.Font.Size.Body).TextColor(Color(t.Color.Text.Primary)).SingleLine()
 }
 
 func TransferPath(c *ui.Context, path string) ui.Element {
 	t := theme.Current()
 	return MiddleLabel(c, path, MiddleLabelProps{
-		Font:  ui.Font{Family: strings.Join(t.Font.Family.Mono, ", "), Size: t.C.TransferRow.PathSize},
-		Color: Color(t.C.FileList.Meta), Path: true,
+		Font:  ui.Font{Family: t.Font.Family.Mono, Size: t.Font.Size.Caption},
+		Color: Color(t.Color.Text.Secondary), Path: true,
 	}).FillWidth()
 }
 
 func TransferProgressColumn(c *ui.Context, amount, percent string, progress func()) ui.Element {
 	t := theme.Current()
-	p := t.C.TransferRow
-	return ui.Column(c).Width(p.ProgressWidth).Shrink(0).Gap(t.Space.N3).Children(func() {
+
+	return ui.Column(c).Width(t.Size.TransferProgressWidth).Shrink(0).Gap(3).Children(func() {
 		ui.Row(c).FillWidth().Children(func() {
-			TransferDetail(c, amount, t.C.FileList.Meta, false)
+			TransferDetail(c, amount, t.Color.Text.Secondary, false)
 			ui.Spacer(c)
-			TransferDetail(c, percent, t.C.FileList.Meta, false)
+			TransferDetail(c, percent, t.Color.Text.Secondary, false)
 		})
 		progress()
 	})
 }
 
 func TransferSpeedColumn(c *ui.Context) ui.Element {
-	return ui.Column(c).Width(theme.Current().C.TransferRow.SpeedWidth).Shrink(0).Gap(theme.Current().Space.N2)
+	return ui.Column(c).Width(theme.Current().Size.TransferSpeedWidth).Shrink(0).Gap(2)
 }
 
 func TransferDetail(c *ui.Context, text string, foreground color.NRGBA, tooltip bool) ui.Element {
-	item := Text(c, text, TextProps{Style: TextFootnote}).FontSize(theme.Current().C.TransferRow.DetailSize).TextColor(Color(foreground)).SingleLine()
+	item := Text(c, text, TextProps{Style: TextFootnote}).FontSize(theme.Current().Font.Size.Caption).TextColor(Color(foreground)).SingleLine()
 	if tooltip {
 		return Tip(c, item, text)
 	}
@@ -146,13 +144,13 @@ func TransferDetail(c *ui.Context, text string, foreground color.NRGBA, tooltip 
 }
 
 func TransferStatus(c *ui.Context) ui.Element {
-	return ui.Row(c).Width(theme.Current().C.TransferRow.StatusWidth).Shrink(0).Justify(ui.End).AlignItems(ui.Center)
+	return ui.Row(c).Width(theme.Current().Size.TransferStatusWidth).Shrink(0).Justify(ui.End).AlignItems(ui.Center)
 }
 
 func TransferActions(c *ui.Context) ui.Element {
 	t := theme.Current()
-	p := t.C.TransferRow
-	return ui.Row(c).Key("transfer-actions").Width(2*t.C.IconButton.SizeSm + p.Gap).Shrink(0).Gap(p.Gap).Justify(ui.End).AlignItems(ui.Center)
+
+	return ui.Row(c).Key("transfer-actions").Width(2*t.Size.ControlSm + 8).Shrink(0).Gap(8).Justify(ui.End).AlignItems(ui.Center)
 }
 
 type TransferState uint8
@@ -184,15 +182,15 @@ type TransferRowResult struct {
 
 func TransferRow(c *ui.Context, transfer *Transfer) TransferRowResult {
 	t := theme.Current()
-	p := t.C.TransferRow
+
 	result := TransferRowResult{Root: transferRowShell(c, transferRowProps{Key: transfer.Key, Zebra: transfer.Zebra}).Disabled(transfer.Disabled)}
 	StyleDisabled(result.Root, transfer.Disabled)
 	row := result.Root
-	compact := row.Bounds().W < t.C.TransferDock.CompactBreakpoint
+	compact := row.Bounds().W < t.Size.FileCompactWidth
 	progressTone, status := ProgressPaused, StatusPaused
-	icon, bg, ink := IconUpload, p.UpBg, p.UpIcon
+	icon, bg, ink := IconUpload, t.Color.Accent.Subtle, t.Color.Accent.Indicator
 	if transfer.Download {
-		icon, bg, ink = IconDownload, p.DownBg, p.DownIcon
+		icon, bg, ink = IconDownload, t.Color.Surface.Control, t.Color.Text.Muted
 	}
 	switch transfer.State {
 	case TransferRunning:
@@ -201,13 +199,15 @@ func TransferRow(c *ui.Context, transfer *Transfer) TransferRowResult {
 		progressTone, status = ProgressPaused, StatusPaused
 	case TransferDone:
 		progressTone, status = ProgressDone, StatusDone
-		icon, bg, ink = IconCheck, p.DoneBg, p.DoneIcon
+		icon, bg, ink = IconCheck, t.Color.Success.Subtle, t.Color.Success.Text
 	case TransferFailed:
 		progressTone, status = ProgressError, StatusError
-		icon, bg, ink = IconAlertCircle, p.ErrBg, p.ErrIcon
+		icon, bg, ink = IconAlertCircle, t.Color.Danger.Subtle, t.Color.Danger.Text
 	}
 	progress := func() {
-		Progress(c, ProgressProps{Value: transfer.Value, Tone: progressTone, Motion: transfer.Motion, Label: transfer.Name + locales.MessageTransferProgress(), Animation: ui.Animation{Spring: Spring(t.C.TransferDock.Grow)}})
+		progressSpring := Spring(t.Motion.Spring.Smooth)
+		progressSpring.Precision = 0.003
+		Progress(c, ProgressProps{Value: transfer.Value, Tone: progressTone, Motion: transfer.Motion, Label: transfer.Name + locales.T("messageTransferProgress"), Animation: ui.Animation{Spring: progressSpring}})
 	}
 	row.Children(func() {
 		TransferIcon(c, IconSVG(icon), bg, ink)
@@ -242,7 +242,7 @@ func TransferRow(c *ui.Context, transfer *Transfer) TransferRowResult {
 				case TransferDone:
 					primary, secondary = transfer.Elapsed, transfer.Completed
 				case TransferFailed:
-					primary, secondary = locales.MessageTransferFailed2(), transfer.Error
+					primary, secondary = locales.T("messageTransferFailed2"), transfer.Error
 				}
 				TransferDetail(c, primary, foreground, false)
 				TransferDetail(c, secondary, t.Color.Text.Secondary, true)
@@ -252,22 +252,22 @@ func TransferRow(c *ui.Context, transfer *Transfer) TransferRowResult {
 			if compact && transfer.State == TransferRunning {
 				TransferDetail(c, transfer.Speed, t.Color.Text.Accent, false)
 			} else if transfer.State == TransferQueued {
-				Badge(c, locales.MessageQueued(), BadgeProps{Tone: ToneMuted, Dot: true})
+				Badge(c, locales.T("messageQueued"), BadgeProps{Tone: ToneMuted, Dot: true})
 			} else {
 				StatusPill(c, status)
 			}
 		})
 		TransferActions(c).Children(func() {
 			if transfer.State == TransferDone {
-				result.Reveal = TransferAction(c, "reveal", locales.MessageShowInFolder(), IconSVG(IconFolder), transfer.Disabled).Clicked()
+				result.Reveal = TransferAction(c, "reveal", locales.T("messageShowInFolder"), IconSVG(IconFolder), transfer.Disabled).Clicked()
 				return
 			}
-			icon, label := IconPause, locales.MessagePauseTransfer()
+			icon, label := IconPause, locales.T("messagePauseTransfer")
 			if transfer.State == TransferPaused {
-				icon, label = IconPlay, locales.MessageResumeTransfer()
+				icon, label = IconPlay, locales.T("messageResumeTransfer")
 			}
 			if transfer.State == TransferFailed {
-				icon, label = IconRetry, locales.MessageRetryTransfer()
+				icon, label = IconRetry, locales.T("messageRetryTransfer")
 			}
 			if TransferAction(c, "toggle-transfer", label, IconSVG(icon), transfer.Disabled).Clicked() {
 				switch transfer.State {
@@ -279,9 +279,9 @@ func TransferRow(c *ui.Context, transfer *Transfer) TransferRowResult {
 					result.Pause = true
 				}
 			}
-			label = locales.MessageCancelTransfer()
+			label = locales.T("messageCancelTransfer")
 			if transfer.State == TransferFailed {
-				label = locales.MessageRemoveFailedTask()
+				label = locales.T("messageRemoveFailedTask")
 			}
 			result.Cancel = TransferAction(c, "remove-transfer", label, IconSVG(IconClose), transfer.Disabled).Clicked()
 		})

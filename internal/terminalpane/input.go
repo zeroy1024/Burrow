@@ -2,12 +2,16 @@ package terminalpane
 
 import (
 	"math"
+	"net/url"
+	"regexp"
 	"runtime"
+	"strings"
 	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/locales"
 )
 
 type physicalKey struct {
@@ -292,4 +296,327 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 		}
 	}
 	return t.selectAt(e, &ref)
+}
+
+var defaultBindings = terminal.DefaultKeybinds()
+
+func (t *Terminal) shortcut(e ui.InputEvent, s ui.Services) bool {
+	for _, b := range defaultBindings {
+		if b.Mods != e.Mods || b.Key != e.Key {
+			continue
+		}
+		performed := t.perform(b.Action, b.Performable, s)
+		return performed || !b.Performable
+	}
+	return false
+}
+func (t *Terminal) perform(action terminal.Action, performable bool, s ui.Services) bool {
+	switch action {
+	case terminal.ActionCopy:
+		text := t.g.selected()
+		if text == "" {
+			return false
+		}
+		s.WriteClipboard(text)
+		if performable {
+			t.g.setTerm(t.g.term, 21, nil)
+			t.revision++
+		}
+	case terminal.ActionPaste:
+		text := s.ReadClipboard()
+		if text == "" {
+			return false
+		}
+		t.typeBytes(t.g.pasteBytes(text))
+	case terminal.ActionSelectAll:
+		return t.command(s, "selectAll")
+	case terminal.ActionResetFontSize, terminal.ActionIncreaseFontSize, terminal.ActionDecreaseFontSize:
+		t.zoom(action)
+	case terminal.ActionClearScreen:
+		if t.g.alternate() {
+			return false
+		}
+		var ready bool
+		if err := nativeError(t.g.getTerm(t.g.term, 38, unsafe.Pointer(&ready))); err != nil {
+			t.report(err)
+			return false
+		}
+		if ready {
+			t.clearLocal()
+		} else {
+			t.clearPending = true
+		}
+	case terminal.ActionScrollPageUp, terminal.ActionScrollPageDown, terminal.ActionScrollToTop, terminal.ActionScrollToBottom:
+		if t.g.alternate() {
+			return false
+		}
+		bar, err := t.g.scrollbar()
+		if err != nil {
+			t.report(err)
+			return false
+		}
+		delta := float64(max(1, t.g.rows-1))
+		switch action {
+		case terminal.ActionScrollPageUp:
+			delta = -delta
+		case terminal.ActionScrollToTop:
+			delta = math.Inf(-1)
+		case terminal.ActionScrollToBottom:
+			delta = math.Inf(1)
+		}
+		t.scrollTo(t.position(bar) + delta)
+	default:
+		return false
+	}
+	return true
+}
+func (t *Terminal) zoom(action terminal.Action) {
+	size := t.font.Size
+	switch action {
+	case terminal.ActionIncreaseFontSize:
+		size++
+	case terminal.ActionDecreaseFontSize:
+		size = max(1, size-1)
+	default:
+		size = t.opts.Font.Size
+	}
+	base := t.opts.Font
+	base.Size = size
+	t.font, t.requestedHeight = face(base)
+	t.layout = Layout{}
+	t.revision++
+}
+
+func (t *Terminal) menu(m *ui.Menu, s ui.Services) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.g.tracking() {
+		return
+	}
+	for _, entry := range []struct {
+		label    string
+		action   terminal.Action
+		disabled bool
+	}{
+		{locales.T("commonCopy"), terminal.ActionCopy, t.g.selected() == ""},
+		{locales.T("commonPaste"), terminal.ActionPaste, false},
+		{locales.T("commonSelectAll"), terminal.ActionSelectAll, false},
+		{locales.T("terminalClearScreen"), terminal.ActionClearScreen, t.g.alternate()},
+	} {
+		item := m.Item(entry.label).Disabled(entry.disabled)
+		for _, binding := range defaultBindings {
+			if binding.Action == entry.action {
+				item.Shortcut(binding.Mods, binding.Key)
+				break
+			}
+		}
+		if item.Chosen() {
+			t.perform(entry.action, false, s)
+		}
+	}
+}
+
+type selectionABI struct {
+	newGesture       func(uintptr, *uintptr) int32
+	freeGesture      func(uintptr, uintptr)
+	newGestureEvent  func(uintptr, *uintptr, int32) int32
+	freeGestureEvent func(uintptr)
+	gestureSet       func(uintptr, int32, unsafe.Pointer) int32
+	gestureApply     func(uintptr, uintptr, uintptr, *nativeSelection) int32
+	hyperlink        func(*gridRef, *byte, uintptr, *uintptr) int32
+}
+type gesture struct {
+	handle uintptr
+	events [3]uintptr
+}
+
+func (g *grid) openGesture() error {
+	if err := nativeError(g.newGesture(0, &g.selection.handle)); err != nil {
+		return err
+	}
+	for i := range g.selection.events {
+		if err := nativeError(g.newGestureEvent(0, &g.selection.events[i], int32(i))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (g *grid) closeGesture() {
+	for _, e := range g.selection.events {
+		if e != 0 {
+			g.freeGestureEvent(e)
+		}
+	}
+	if g.selection.handle != 0 {
+		g.freeGesture(g.selection.handle, g.term)
+	}
+	g.selection = gesture{}
+}
+func (g *grid) refAt(x, y int) (ref gridRef, ok bool) {
+	ref.Size = unsafe.Sizeof(ref)
+	return ref, g.point(g.term, gridPoint{Tag: 2, X: uint16(x), Y: uint32(y)}, &ref) == 0
+}
+func (t *Terminal) selectAt(e ui.InputEvent, ref *gridRef) bool {
+	g := t.g
+	var typ int
+	switch e.Kind {
+	case ui.InputPointerDown:
+		t.pressed = true
+		typ = 0
+	case ui.InputPointerMove:
+		if !t.pressed {
+			return false
+		}
+		typ = 2
+	case ui.InputPointerUp:
+		if !t.pressed {
+			return false
+		}
+		t.pressed = false
+		typ = 1
+	}
+	ev := g.selection.events[typ]
+	g.gestureSet(ev, 0, unsafe.Pointer(ref))
+	pos := [2]float64{float64(e.X * t.scale), float64(e.Y * t.scale)}
+	if typ != 1 {
+		g.gestureSet(ev, 1, unsafe.Pointer(&pos[0]))
+	}
+	switch typ {
+	case 0:
+		now := uint64(time.Now().UnixNano())
+		interval := uint64(500 * time.Millisecond)
+		distance := float64(5 * t.scale)
+		g.gestureSet(ev, 3, unsafe.Pointer(&now))
+		g.gestureSet(ev, 4, unsafe.Pointer(&interval))
+		g.gestureSet(ev, 2, unsafe.Pointer(&distance))
+	case 2:
+		geometry := [4]uint32{uint32(g.cols), uint32(t.cellPixelsX), uint32(t.layout.Side * t.scale), uint32(t.layout.Height * t.scale)}
+		rect := e.Mods&ui.Alt != 0
+		g.gestureSet(ev, 8, unsafe.Pointer(&geometry[0]))
+		g.gestureSet(ev, 7, unsafe.Pointer(&rect))
+	}
+	sel := nativeSelection{Size: unsafe.Sizeof(nativeSelection{})}
+	rc := g.gestureApply(g.selection.handle, g.term, ev, &sel)
+	if typ != 1 {
+		if rc == 0 {
+			g.setTerm(g.term, 21, unsafe.Pointer(&sel))
+		} else if typ == 0 {
+			g.setTerm(g.term, 21, nil)
+		}
+	}
+	t.revision++
+	return true
+}
+
+var printedLink = regexp.MustCompile(`(?i)(https?://|mailto:)[^[:space:]<>"']+`)
+
+func (t *Terminal) linkAt(ref *gridRef, col, row int) string {
+	var small [256]byte
+	var n uintptr
+	rc := t.g.hyperlink(ref, &small[0], uintptr(len(small)), &n)
+	var link string
+	switch rc {
+	case 0:
+		link = string(small[:n])
+	case -3:
+		data := make([]byte, n)
+		if n > 0 && t.g.hyperlink(ref, &data[0], n, &n) == 0 {
+			link = string(data[:n])
+		}
+	}
+	if link == "" {
+		list := t.visible.rows
+		idx := row - int(t.visible.scroll.Offset)
+		for i, r := range list {
+			if r.y == idx {
+				start := i
+				for start > 0 && list[start-1].wrapped {
+					start--
+				}
+				var line strings.Builder
+				offset := -1
+				for j := start; j < len(list); j++ {
+					x := 0
+					for _, c := range list[j].cells {
+						for x < c.column {
+							line.WriteByte(' ')
+							x++
+						}
+						if j == i && c.column == col {
+							offset = line.Len()
+						}
+						line.WriteString(c.text)
+						x = c.column + 1
+					}
+					if !list[j].wrapped {
+						break
+					}
+				}
+				text := line.String()
+				for _, bounds := range printedLink.FindAllStringIndex(text, -1) {
+					if offset >= bounds[0] && offset < bounds[1] {
+						link = strings.TrimRight(text[bounds[0]:bounds[1]], ".,;:!?)]}")
+						break
+					}
+				}
+				break
+			}
+		}
+	}
+	parsed, err := url.Parse(link)
+	if err != nil {
+		return ""
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		if parsed.Host != "" {
+			return link
+		}
+	case "mailto":
+		return link
+	}
+	return ""
+}
+
+// Layout describes the logical PTY inside the fixed pane chrome. All distances
+// are DIPs, including the cell metrics rounded to the device pixel grid.
+type Layout struct {
+	Columns, Rows                                                       int
+	Width, Height, Header, Footer, Side, CellWidth, LineHeight, GridTop float32
+}
+
+const topInset = 2
+
+func NewLayout(width, height, header, footer, side, cellWidth, lineHeight float32) Layout {
+	cols, rows := 1, 1
+	if cellWidth > 0 {
+		cols = min(max(1, int((width-2*side)/cellWidth)), 65535)
+	}
+	if lineHeight > 0 {
+		rows = min(max(1, int((height-header-footer-topInset)/lineHeight)), 65535)
+	}
+	return Layout{Columns: cols, Rows: rows, Width: width, Height: height, Header: header, Footer: footer, Side: side, CellWidth: cellWidth, LineHeight: lineHeight, GridTop: header + topInset}
+}
+
+func (l Layout) RowTop(viewportY int) float32 {
+	return l.GridTop + float32(viewportY)*l.LineHeight
+}
+
+// Height available for the trailing slice of a preceding row once output overflows.
+func (l Layout) partialHeight() float32 {
+	return max(0, l.Height-l.Footer-l.RowTop(l.Rows))
+}
+
+// At the live edge, a preceding post-clear row fills the spare vertical space.
+func (l Layout) visibleHistoryHeight(tail uint64, pageStart uint32) float32 {
+	if tail <= uint64(pageStart) {
+		return 0
+	}
+	return l.partialHeight()
+}
+
+func (l Layout) overscan() (uint16, uint16) {
+	above := math.Ceil(float64(max(0, l.GridTop)/l.LineHeight)) + 1
+	below := math.Ceil(float64((l.Footer+l.partialHeight())/l.LineHeight)) + 1
+	return uint16(min(above, 65535)), uint16(min(below, 65535))
 }

@@ -23,7 +23,7 @@ func (s *Service) Configure(ctx context.Context, cfg Config) (result error) {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
 	if cfg.Host == "" || cfg.Port < 1 || cfg.Port > 65535 || cfg.RetentionDays < 1 || cfg.RetentionDays > 3650 {
-		return fail("invalid_argument", locales.MessageInvalidMcpListenerOrRetentionConfiguration())
+		return fail("invalid_argument", locales.T("messageInvalidMcpListenerOrRetentionConfiguration"))
 	}
 	s.mu.Lock()
 	previous, previousServer := s.config, s.server
@@ -135,7 +135,7 @@ func (s *Service) listenAddress(ctx context.Context, cfg Config) (string, error)
 	}
 	for _, ip := range ips {
 		if !ip.Unmap().IsLoopback() {
-			err = locales.NewError(locales.MessageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress)
+			err = locales.Err("messageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress")
 			break
 		}
 	}
@@ -286,14 +286,14 @@ func (s *Service) Handler(cfg Config) http.Handler {
 		if strings.HasPrefix(token, "Bearer ") && len(r.Header.Values("Authorization")) == 1 {
 			key, err = s.Authenticate(r.Context(), strings.TrimPrefix(token, "Bearer "))
 		} else {
-			err = fail("authentication_failed", locales.MessageMissingAccessKey())
+			err = fail("authentication_failed", locales.T("messageMissingAccessKey"))
 		}
 		if err != nil {
 			s.authLimiter().penalize()
 			op := store.MCPOperation{ID: rand.Text(), Action: "authentication", Status: "authentication_failed",
 				KeyID: key.ID, KeyName: key.Name, StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(), ErrorCode: "authentication_failed"}
 			if op.KeyName == "" {
-				op.KeyName = locales.MessageUnknownClient()
+				op.KeyName = locales.T("messageUnknownClient")
 			}
 			auditCtx, auditCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
 			defer auditCancel()
@@ -343,7 +343,7 @@ func (s *Service) protocolServer(key store.MCPKey, requestContext context.Contex
 			detail := map[string]any{"code": errorCode(err), "message": err.Error()}
 			var failure *Failure
 			if errors.As(err, &failure) && len(failure.Hits) > 0 {
-				detail["hits"], detail["hint"] = agentHits(failure), locales.McpInterceptionHint()
+				detail["hits"], detail["hint"] = agentHits(failure), locales.T("mcpInterceptionHint")
 			}
 			result["error"] = detail
 		}

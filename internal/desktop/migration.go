@@ -44,26 +44,26 @@ type migrationDraft struct {
 }
 
 func (a *app) migrationSettings(c *ui.Context) {
-	a.settingsGroup(c, "migration", locales.MigrationTitle(), "", []settingField{
+	a.settingsGroup(c, "migration", locales.T("migrationTitle"), "", []settingField{
 		{
-			id: "migration-export", label: locales.MigrationExport(), description: locales.MigrationExportDescription(),
+			id: "migration-export", label: locales.T("migrationExport"), description: locales.T("migrationExportDescription"),
 			control: func() {
-				uikit.Button(c, locales.MigrationExport(), uikit.ButtonProps{}).OnClick(func() {
+				uikit.Button(c, locales.T("migrationExport"), uikit.ButtonProps{}).OnClick(func() {
 					a.migrationDraft = &migrationDraft{step: migrationExport}
 				})
 			},
 		},
 		{
-			id: "migration-import", label: locales.MigrationImport(), description: locales.MigrationImportDescription(),
+			id: "migration-import", label: locales.T("migrationImport"), description: locales.T("migrationImportDescription"),
 			control: func() {
-				uikit.Button(c, locales.MigrationImport(), uikit.ButtonProps{}).OnClick(a.chooseMigration)
+				uikit.Button(c, locales.T("migrationImport"), uikit.ButtonProps{}).OnClick(a.chooseMigration)
 			},
 		},
 	})
 }
 
 func migrationFilters() []mygo.FileFilter {
-	return []mygo.FileFilter{{Name: locales.MigrationFileType(), Extensions: []string{migration.Extension}}}
+	return []mygo.FileFilter{{Name: locales.T("migrationFileType"), Extensions: []string{migration.Extension}}}
 }
 
 func (a *app) chooseMigration() {
@@ -72,7 +72,7 @@ func (a *app) chooseMigration() {
 	parent := a.window
 	a.sshWorkers.Go(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: parent, Title: locales.MigrationImport(), Filters: migrationFilters(),
+			Parent: parent, Title: locales.T("migrationImport"), Filters: migrationFilters(),
 		})
 		if err == nil && len(paths) != 0 {
 			err = migration.CheckVersion(paths[0], appVersion())
@@ -99,20 +99,20 @@ func (a *app) migrationDialog(c *ui.Context) {
 		return
 	}
 
-	title, action := locales.MigrationImport(), locales.MigrationContinue()
+	title, action := locales.T("migrationImport"), locales.T("migrationContinue")
 	description := ""
 	variant := uikit.ButtonPrimary
 	switch d.step {
 	case migrationExport:
-		title, action = locales.MigrationExport(), locales.MigrationExport()
-		description = locales.MigrationPasswordAdvice()
+		title, action = locales.T("migrationExport"), locales.T("migrationExport")
+		description = locales.T("migrationPasswordAdvice")
 	case migrationDecrypt:
 		description = filepath.Base(d.path)
 	case migrationUnlock:
-		description = locales.MigrationSourceUnlockDescription()
+		description = locales.T("migrationSourceUnlockDescription")
 	case migrationReplace:
-		title, action = locales.MigrationReplaceTitle(), locales.MigrationReplaceAction()
-		description = locales.MigrationReplaceDescription()
+		title, action = locales.T("migrationReplaceTitle"), locales.T("migrationReplaceAction")
+		description = locales.T("migrationReplaceDescription")
 		variant = uikit.ButtonDanger
 	}
 
@@ -121,11 +121,11 @@ func (a *app) migrationDialog(c *ui.Context) {
 		c.Key("device-migration").Key(d),
 		&open,
 		uikit.ModalProps{
-			Controller: &d.modal, Title: title, Width: theme.Current().C.Modal.GenerateWidth,
-			Disabled: d.busy, Motion: uikit.MotionOverride(a.reduceMotion(c)),
+			Controller: &d.modal, Title: title, Width: theme.Current().Size.CredentialModal,
+			Disabled: d.busy, Motion: a.motion(c),
 			Footer: func(parts uikit.ModalParts) {
 				uikit.ModalFooter(c).Justify(ui.End).Children(func() {
-					uikit.Button(c, locales.CommonCancel(), uikit.ButtonProps{Disabled: d.busy}).
+					uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Disabled: d.busy}).
 						OnClick(parts.RequestDismiss)
 					if d.step != migrationChoose {
 						buttonSubmitted = uikit.Button(c, action, uikit.ButtonProps{Variant: variant, Disabled: d.busy}).Clicked()
@@ -140,19 +140,19 @@ func (a *app) migrationDialog(c *ui.Context) {
 				}
 				switch d.step {
 				case migrationExport, migrationDecrypt:
-					inputSubmitted = d.passwordField(c.Key(d.step), locales.MigrationPackagePassword(), &d.secret, true)
+					inputSubmitted = d.passwordField(c.Key(d.step), locales.T("migrationPackagePassword"), &d.secret, true)
 				case migrationUnlock:
-					inputSubmitted = d.passwordField(c.Key(d.step), locales.MigrationSourceUnlockPassword(), &d.secret, true)
+					inputSubmitted = d.passwordField(c.Key(d.step), locales.T("migrationSourceUnlockPassword"), &d.secret, true)
 				}
 				if d.step == migrationExport {
-					inputSubmitted = d.passwordField(c.Key("repeat"), locales.MessageConfirmPassword(), &d.repeat, false) ||
+					inputSubmitted = d.passwordField(c.Key("repeat"), locales.T("messageConfirmPassword"), &d.repeat, false) ||
 						inputSubmitted
 				}
 				if !d.err.Empty() {
 					uikit.Banner(c, d.err.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
 				}
 				if d.busy {
-					uikit.Text(c, locales.MessageProcessing(), uikit.TextProps{
+					uikit.Text(c, locales.T("messageProcessing"), uikit.TextProps{
 						Style: uikit.TextFootnote, Tone: uikit.ToneSecondary,
 					})
 				}
@@ -168,7 +168,7 @@ func (a *app) migrationDialog(c *ui.Context) {
 		a.migrationDraft = nil
 		if d.stage != "" {
 			if err := os.RemoveAll(d.stage); err != nil {
-				a.persistenceNotice(locales.MigrationCleanupFailed, err)
+				a.persistenceNotice(locales.Fn("migrationCleanupFailed"), err)
 			}
 		}
 	}
@@ -196,15 +196,15 @@ func (a *app) submitMigration(d *migrationDraft) {
 		case !migration.ValidVersion(appVersion()):
 			d.err = migrationErrorText(migration.ErrVersion)
 		case length < 12 || length > 128:
-			d.err = locales.Deferred(locales.MigrationPasswordLength)
+			d.err = locales.Key("migrationPasswordLength")
 		case d.secret != d.repeat:
-			d.err = locales.Deferred(locales.MigrationPasswordsDiffer)
+			d.err = locales.Key("migrationPasswordsDiffer")
 		default:
 			a.exportMigration(d)
 		}
 	case migrationDecrypt, migrationUnlock:
 		if d.secret == "" {
-			d.err = locales.Deferred(locales.MigrationPasswordRequired)
+			d.err = locales.Key("migrationPasswordRequired")
 			return
 		}
 		a.validateMigration(d)
@@ -222,7 +222,7 @@ func (a *app) exportMigration(d *migrationDraft) {
 	d.secret, d.repeat = "", ""
 	a.sshWorkers.Go(func() {
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: parent, Title: locales.MigrationExport(), Filters: migrationFilters(),
+			Parent: parent, Title: locales.T("migrationExport"), Filters: migrationFilters(),
 			DefaultPath: "Burrow-" + appVersion() + "." + migration.Extension,
 		})
 		parent.Update(func() {
@@ -238,7 +238,7 @@ func (a *app) exportMigration(d *migrationDraft) {
 				path += suffix
 				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 					d.busy = false
-					d.err = locales.Deferred(locales.MigrationChooseNewName)
+					d.err = locales.Key("migrationChooseNewName")
 					return
 				}
 			}
@@ -273,7 +273,7 @@ func (a *app) writeMigration(d *migrationDraft, path, password string) {
 			return
 		}
 		a.files.notice = &uikit.ToastProps{
-			ID: "migration-exported", Title: locales.Deferred(locales.MigrationExported),
+			ID: "migration-exported", Title: locales.Key("migrationExported"),
 			Tone: uikit.ToneSuccess,
 		}
 		d.modal.Close()
@@ -333,7 +333,7 @@ func (a *app) validateMigrationRecords(db *store.Store) error {
 		return err
 	}
 	if _, err := snapshot.readAppPreferences(); err != nil {
-		return locales.Errorf(locales.MessageReadSettings, err)
+		return locales.Errf("messageReadSettings", err)
 	}
 	if err := snapshot.loadFilePreferences(); err != nil {
 		return err
@@ -342,7 +342,7 @@ func (a *app) validateMigrationRecords(db *store.Store) error {
 	// receiving platform before replacing its data.
 	_, err := snapshot.readSavedTransfers()
 	if err != nil {
-		return locales.Errorf(locales.MigrationTransferHistoryInvalid, err)
+		return locales.Errf("migrationTransferHistoryInvalid", err)
 	}
 	if err := validateMigrationMCP(snapshot.ctx, db); err != nil {
 		return err
@@ -362,7 +362,7 @@ func validateMigrationMCP(ctx context.Context, db *store.Store) error {
 			return fmt.Errorf("read MCP settings: %w", err)
 		}
 		if cfg.Host == "" || cfg.Port < 1 || cfg.Port > 65535 || cfg.RetentionDays < 1 || cfg.RetentionDays > 3650 {
-			return locales.NewError(locales.MessageInvalidMcpListenerOrRetentionConfiguration)
+			return locales.Err("messageInvalidMcpListenerOrRetentionConfiguration")
 		}
 	}
 	keys, err := db.MCPKeys(ctx)
@@ -404,7 +404,7 @@ func (a *app) discardRequestedMigration() {
 		return
 	}
 	if err := os.RemoveAll(a.migrationStage); err != nil {
-		a.persistenceNotice(locales.MigrationCleanupFailed, err)
+		a.persistenceNotice(locales.Fn("migrationCleanupFailed"), err)
 	}
 	a.migrationStage = ""
 }
@@ -414,17 +414,17 @@ func migrationErrorText(err error) locales.Text {
 	switch {
 	case errors.As(err, &mismatch):
 		if mismatch.Upgrade {
-			return locales.Format(locales.MigrationUpgradeRequired, mismatch.Current, mismatch.Exported)
+			return locales.Format(locales.Fn("migrationUpgradeRequired"), mismatch.Current, mismatch.Exported)
 		}
-		return locales.Format(locales.MigrationVersionUnsupported, mismatch.Current, mismatch.Exported)
+		return locales.Format(locales.Fn("migrationVersionUnsupported"), mismatch.Current, mismatch.Exported)
 	case errors.Is(err, migration.ErrVersion):
-		return locales.Deferred(locales.MigrationVersionUnknown)
+		return locales.Key("migrationVersionUnknown")
 	case errors.Is(err, migration.ErrInvalid):
-		return locales.Deferred(locales.MigrationPackageInvalid)
+		return locales.Key("migrationPackageInvalid")
 	case errors.Is(err, migration.ErrDecrypt):
-		return locales.Deferred(locales.MigrationDecryptFailed)
+		return locales.Key("migrationDecryptFailed")
 	case errors.Is(err, vault.ErrUnlock):
-		return locales.Deferred(locales.MigrationSourceUnlockFailed)
+		return locales.Key("migrationSourceUnlockFailed")
 	default:
 		return locales.ErrorText(err)
 	}

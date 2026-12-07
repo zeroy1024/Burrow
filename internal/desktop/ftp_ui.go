@@ -34,30 +34,30 @@ func (a *app) fileWorkspace(c *ui.Context) {
 		session := a.currentFileSession()
 		if session == nil {
 			uikit.EmptyState(c, uikit.EmptyProps{Kind: uikit.EmptyFiles, Icon: filesIcon,
-				Title: locales.MessageSelectASiteToBrowseRemoteFiles(), Detail: locales.MessageOpenAnSftpFtpSessionFromTheSiteSidebar()})
+				Title: locales.T("messageSelectASiteToBrowseRemoteFiles"), Detail: locales.T("messageOpenAnSftpFtpSessionFromTheSiteSidebar")})
 		} else if session.state != connected {
 			a.fileConnectionPage(c, session)
 		} else {
 			a.filePanels(c, session)
 		}
-		minFileHeight := t.C.FilePane.HeaderHeight + t.C.FileList.HeaderHeight +
-			t.C.FileList.RowHeight + t.C.FilePane.StatusHeight
-		a.transferDock(c, workspace.Bounds().H-minFileHeight-t.C.FTPSplit.Gutter)
+		minFileHeight := t.Size.FileToolbar + t.Size.ListRow +
+			t.Size.ListRow + t.Size.StatusBar
+		a.transferDock(c, workspace.Bounds().H-minFileHeight-8)
 	})
 }
 
 func (a *app) fileConnectionPage(c *ui.Context, session *fileSession) {
-	message := locales.MessageSessionDisconnected()
+	message := locales.T("messageSessionDisconnected")
 	switch session.state {
 	case connecting:
-		message = locales.MessageConnectingTo() + session.endpoint.name + "…"
+		message = locales.T("messageConnectingTo") + session.endpoint.name + "…"
 	case connectionFailed:
-		message = locales.MessageConnectionFailed()
+		message = locales.T("messageConnectionFailed")
 	}
 	props := uikit.EmptyProps{Kind: uikit.EmptyConnection, Icon: filesIcon, Title: message,
 		Error: session.errorText.String(), Detail: session.endpoint.user + "@" + session.endpoint.address}
 	if session.state != connecting {
-		props.Action = locales.MessageReconnect()
+		props.Action = locales.T("messageReconnect")
 	}
 	parts := uikit.EmptyState(c, props)
 	if props.Action != "" {
@@ -81,7 +81,7 @@ func (a *app) toggleLocalFiles(c *ui.Context) {
 
 func (a *app) filePanels(c *ui.Context, session *fileSession) {
 	t := theme.Current()
-	split := t.C.FTPSplit
+
 	area := uikit.FilePanels(c)
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
 		a.toggleLocalFiles(c)
@@ -91,33 +91,42 @@ func (a *app) filePanels(c *ui.Context, session *fileSession) {
 		c.AnimationFrame()
 		return
 	}
-	available := width - split.Gutter
-	localWidth := max(split.MinLocal, min(available*a.files.ratio, available-split.MinRemote))
+	available := width - 8
+	localWidth := max(t.Size.PaneMinLocal, min(available*a.files.ratio, available-t.Size.PaneMinRemote))
 	// The remote pane keeps its minimum; on a narrow window the local drawer
 	// clips rather than reflowing its contents during a spring or resize.
-	canExpand := available >= split.MinLocal+split.MinRemote
+	canExpand := available >= t.Size.PaneMinLocal+t.Size.PaneMinRemote
 	if !canExpand {
-		localWidth = split.MinLocal
+		localWidth = t.Size.PaneMinLocal
 	}
 	target := float32(0)
 	if a.files.localOpen && canExpand {
 		target = 1
 	}
-	progress := area.AnimateTo("local-open", target, a.positionAnimation(ui.Animation{Spring: uikit.Spring(split.Expand)}))
-	opacity := split.RevealOpacityFrom + (1-split.RevealOpacityFrom)*min(max(progress, 0), 1)
-	if a.reduceMotion(c) {
-		opacity = uikit.Visual(area, "local-fade", target, split.Crossfade)
+	localSpring := uikit.Spring(t.Motion.Spring.Displace)
+	localSpring.Precision = 0.003
+	if target == 1 && area.Settled("local-open") && area.Velocity("local-open") < 0 {
+		// Clear any residual negative velocity left by the overshoot clamp below.
+		localSpring.Velocity = 1e-6
 	}
-	remoteLeft := max(progress, 0) * (localWidth + split.Gutter)
+	progress := area.AnimateTo("local-open", target, a.positionAnimation(ui.Animation{Spring: localSpring}))
+	if target == 0 && progress < 0 {
+		progress = area.Jump("local-open", 0)
+	}
+	opacity := t.Opacity.RevealFrom + (1-t.Opacity.RevealFrom)*min(max(progress, 0), 1)
+	if a.reduceMotion(c) {
+		opacity = uikit.Visual(area, "local-fade", target, t.Motion.Duration.Focus)
+	}
+	remoteLeft := max(progress, 0) * (localWidth + 8)
 	remoteTargetWidth := width
 	if target == 1 {
-		remoteTargetWidth -= localWidth + split.Gutter
+		remoteTargetWidth -= localWidth + 8
 	}
 	area.Children(func() {
 		localVisible := target != 0 || !area.Settled("local-open") || a.reduceMotion(c) && opacity > 0
 		localOverlay := a.reduceMotion(c) && target == 0 && opacity > 0
 		localPane := func() {
-			x := -(1 - progress) * (localWidth + split.Gutter)
+			x := -(1 - progress) * (localWidth + 8)
 			if a.reduceMotion(c) {
 				x = 0
 			}
@@ -126,7 +135,7 @@ func (a *app) filePanels(c *ui.Context, session *fileSession) {
 			local.Children(func() {
 				if target == 1 {
 					ui.Box(c).Key("local-content").Fill().Transition(ui.ElementTransition{
-						Duration: split.Crossfade, Exit: &ui.Motion{},
+						Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{},
 					}).Children(func() { a.filePane(c, session, session.local, localWidth) })
 				}
 			})
@@ -144,25 +153,25 @@ func (a *app) filePanels(c *ui.Context, session *fileSession) {
 			divider := uikit.FileDivider(c, localWidth)
 			dx, _, dragging := divider.Dragged()
 			if dragging {
-				a.files.ratio = min(max((localWidth+dx)/available, split.MinLocal/available), 1-split.MinRemote/available)
+				a.files.ratio = min(max((localWidth+dx)/available, t.Size.PaneMinLocal/available), 1-t.Size.PaneMinRemote/available)
 			}
 			if a.files.resizing && !dragging {
 				a.saveFilePreferences(c)
 			}
 			a.files.resizing = dragging
 			if divider.DoubleClicked() {
-				a.files.ratio = split.DefaultRatio
+				a.files.ratio = t.Opacity.SplitDefaultRatio
 				a.saveFilePreferences(c)
 			}
 			if divider.Shortcut(0, ui.KeyLeft) {
-				a.files.ratio = max(split.MinLocal/available, a.files.ratio-t.C.Desktop.SiderKeyboardStep/available)
+				a.files.ratio = max(t.Size.PaneMinLocal/available, a.files.ratio-10/available)
 				a.saveFilePreferences(c)
 			}
 			if divider.Shortcut(0, ui.KeyRight) {
-				a.files.ratio = min(1-split.MinRemote/available, a.files.ratio+t.C.Desktop.SiderKeyboardStep/available)
+				a.files.ratio = min(1-t.Size.PaneMinRemote/available, a.files.ratio+10/available)
 				a.saveFilePreferences(c)
 			}
-			divider.Range(float64(split.MinLocal), float64(available-split.MinRemote), float64(localWidth))
+			divider.Range(float64(t.Size.PaneMinLocal), float64(available-t.Size.PaneMinRemote), float64(localWidth))
 			uikit.StyleFileDivider(c, divider, dragging)
 		}
 	})
@@ -170,12 +179,12 @@ func (a *app) filePanels(c *ui.Context, session *fileSession) {
 
 func (a *app) filePane(c *ui.Context, session *fileSession, pane *filePaneState, targetWidth float32) {
 	t := theme.Current()
-	compact := targetWidth < t.C.FilePane.CompactWidth
+	compact := targetWidth < t.Size.FileCompactWidth
 	columns := fileTableColumns(t, compact)
 	card := uikit.FilePane(
 		c,
 		pane,
-		map[bool]string{true: locales.MessageRemoteFiles(), false: locales.MessageLocalFiles()}[pane.remote],
+		map[bool]string{true: locales.T("messageRemoteFiles"), false: locales.T("messageLocalFiles")}[pane.remote],
 		&pane.focus,
 		a.files.activeRemote == pane.remote,
 	)
@@ -187,16 +196,20 @@ func (a *app) filePane(c *ui.Context, session *fileSession, pane *filePaneState,
 		pane.focus.Focus()
 	}
 	a.filePaneKeys(c, card, session, pane)
-	headHeight := t.C.FilePane.HeaderHeight + t.C.FileList.HeaderHeight
-	footerHeight := t.C.FilePane.StatusHeight
+	headHeight := t.Size.FileToolbar + t.Size.ListRow
+	footerHeight := t.Size.StatusBar
 	var folderTarget string
 	card.Children(func() {
 		entries := pane.entries()
+		formatLocale := mygo.App.Region().FormatLocale(mygo.App.Locale())
+		rows := pane.rowCacheFor(entries, formatLocale)
+		selection := pane.selectionFromEntries(entries)
+		menu := a.filePaneMenu(c, session, pane, selection)
 		var backdrop func(int) uikit.TableBackdropRow
 		if a.translucencyEnabled(c) {
 			backdrop = func(index int) uikit.TableBackdropRow {
-				entry := entries[index]
-				kind, values := fileTableRowData(entry)
+				entry := rows.entries[index]
+				kind, values := rows.get(index)
 				return uikit.TableBackdropRow{Values: values, Leading: func(p *ui.Painter, rect ui.Rect) {
 					uikit.PaintFileIcon(p, rect, kind, entry.name, uikit.FileIconProps{
 						Selected: pane.table.Selection.Has(entry.path), Focused: a.files.activeRemote == pane.remote,
@@ -206,19 +219,23 @@ func (a *app) filePane(c *ui.Context, session *fileSession, pane *filePaneState,
 		}
 		table := uikit.DataTable(c.Key("file-scroll"), &pane.table, &pane.scroll, columns, uikit.TableProps{
 			Count: len(entries), HeaderHeight: headHeight, FooterHeight: footerHeight,
-			Width: targetWidth, Focused: a.files.activeRemote == pane.remote, Zebra: true, Label: map[bool]string{true: locales.MessageRemoteFiles(), false: locales.MessageLocalFiles()}[pane.remote],
+			Width: targetWidth, Focused: a.files.activeRemote == pane.remote, Zebra: true, Label: map[bool]string{true: locales.T("messageRemoteFiles"), false: locales.T("messageLocalFiles")}[pane.remote],
 			Key: func(index int) string { return entries[index].path }, RowLabel: func(index int) string { return entries[index].name }, Reveal: pane.reveal,
 			Underlay: func() { a.fileScrollEdge(c, headHeight, false); a.fileScrollEdge(c, footerHeight, true) },
 			Backdrop: backdrop,
 		}, func(row uikit.TableRow, table uikit.TableParts) {
-			selection := pane.selectionFromEntries(entries)
-			if target := a.fileRow(c, session, pane, entries[row.Index], selection, row, table); target != "" {
+			if row.Element.Clicked() || row.Element.RightClicked() {
+				selection = pane.selectionFromEntries(entries)
+				menu = a.filePaneMenu(c, session, pane, selection)
+			}
+			kind, values := rows.get(row.Index)
+			if target := a.fileRow(c, session, pane, entries[row.Index], selection, menu, kind, values, row, table); target != "" {
 				folderTarget = target
 			}
 		}, func() {
-			message := locales.MessageThisFolderIsEmpty()
+			message := locales.T("messageThisFolderIsEmpty")
 			if pane.loading {
-				message = locales.MessageReadingDirectory()
+				message = locales.T("messageReadingDirectory")
 			} else if !pane.errorText.Empty() {
 				message = pane.errorText.String()
 			}
@@ -241,7 +258,7 @@ func (a *app) filePane(c *ui.Context, session *fileSession, pane *filePaneState,
 		if table.Preview >= 0 && table.Preview < len(entries) && a.files.drag == nil {
 			a.files.dialog = &fileActionDialog{session: session, pane: pane, kind: "preview", preview: entries[table.Preview]}
 		}
-		if table.Delete >= 0 && len(pane.selection()) > 0 && fileWritable(pane, pane.path) {
+		if table.Delete >= 0 && pane.table.Selection.Len() > 0 && fileWritable(pane, pane.path) {
 			a.files.dialog = &fileActionDialog{session: session, pane: pane, kind: "delete"}
 		}
 		ui.Column(c).Absolute().Top(0).Left(0).Right(0).PassThrough().Children(func() {
@@ -257,11 +274,11 @@ func (a *app) filePane(c *ui.Context, session *fileSession, pane *filePaneState,
 		if pane.hoverFolder != folderTarget {
 			pane.hoverFolder, pane.hoverStarted = folderTarget, c.Now()
 		}
-		if c.Now().Sub(pane.hoverStarted) >= t.C.GroupHeader.ExpandDelay {
+		if c.Now().Sub(pane.hoverStarted) >= t.Motion.Duration.AutoExpand {
 			a.navigateFiles(c, session, pane, folderTarget)
 			pane.hoverFolder = ""
 		} else {
-			c.After(t.C.GroupHeader.ExpandDelay - c.Now().Sub(pane.hoverStarted))
+			c.After(t.Motion.Duration.AutoExpand - c.Now().Sub(pane.hoverStarted))
 		}
 	}
 }
@@ -270,9 +287,9 @@ func (a *app) fileToolbar(c *ui.Context, session *fileSession, pane *filePaneSta
 	t := theme.Current()
 	uikit.FilePaneHeader(c).Children(func() {
 		if pane.remote {
-			label := locales.MessageShowLocalPane()
+			label := locales.T("messageShowLocalPane")
 			if a.files.localOpen {
-				label = locales.MessageHideLocalPane()
+				label = locales.T("messageHideLocalPane")
 			}
 			toggle := uikit.PaneToggle(c, &a.files.localOpen, uikit.PaneToggleProps{
 				Label: label, Icon: sidebarIcon, IconOn: fileSidebarOnIcon, Shortcut: shortcutDisplay("Cmd+Shift+L"),
@@ -292,9 +309,9 @@ func (a *app) fileToolbar(c *ui.Context, session *fileSession, pane *filePaneSta
 		history.Forward.OnClick(func() { a.fileHistory(c, session, pane, 1) })
 		if compact {
 			a.fileSearchSlot(c, session, pane)
-			label := locales.MessageSearchCurrentFolder()
+			label := locales.T("messageSearchCurrentFolder")
 			if pane.searchOpen {
-				label = locales.MessageCloseSearch()
+				label = locales.T("messageCloseSearch")
 			}
 			uikit.IconButton(c, searchIcon, uikit.IconButtonProps{Key: "file-search-toggle", Label: label}).
 				Expanded(pane.searchOpen).OnClick(func() {
@@ -309,50 +326,42 @@ func (a *app) fileToolbar(c *ui.Context, session *fileSession, pane *filePaneSta
 			})
 		} else {
 			a.fileBreadcrumbs(c, session, pane)
-			fileSearchInput(c, pane).Width(t.C.FilePane.SearchWidth)
+			fileSearchInput(c, pane).Width(t.Size.FileSearchWidth)
 		}
 		if pane.remote {
-			uikit.IconButton(c, transferUpIcon, uikit.IconButtonProps{Label: locales.MessageUploadFiles()}).
+			uikit.IconButton(c, transferUpIcon, uikit.IconButtonProps{Label: locales.T("messageUploadFiles")}).
 				OnClick(func() { a.chooseUpload(c, session) })
 		}
-		uikit.IconButton(
-			c,
-			fileNewFolderIcon,
-			uikit.IconButtonProps{Label: locales.MessageNewFolder(), Disabled: !fileWritable(pane, pane.path)},
-		).OnClick(func() {
-			a.files.dialog = &fileActionDialog{session: session, pane: pane, kind: "mkdir", name: locales.MessageNewFolder()}
+		uikit.IconButton(c, fileNewFolderIcon, uikit.IconButtonProps{Label: locales.T("messageNewFolder"), Disabled: !fileWritable(pane, pane.path)}).OnClick(func() {
+			a.files.dialog = &fileActionDialog{session: session, pane: pane, kind: "mkdir", name: locales.T("messageNewFolder")}
 		})
-		uikit.IconButton(
-			c,
-			fileRefreshIcon,
-			uikit.IconButtonProps{Label: locales.MessageRefresh()},
-		).OnClick(func() { a.refreshFilePane(session, pane) })
+		uikit.IconButton(c, fileRefreshIcon, uikit.IconButtonProps{Label: locales.T("messageRefresh")}).OnClick(func() { a.refreshFilePane(session, pane) })
 		uikit.MenuOn(
 			c,
-			uikit.IconButton(c, moreIcon, uikit.IconButtonProps{Label: locales.MessageMoreFileActions()}),
+			uikit.IconButton(c, moreIcon, uikit.IconButtonProps{Label: locales.T("messageMoreFileActions")}),
 			a.filePaneMenu(c, session, pane, pane.selection()),
-			uikit.MotionOverride(a.reduceMotion(c)),
+			a.motion(c),
 		)
 	})
 }
 
 func (a *app) fileSearchSlot(c *ui.Context, session *fileSession, pane *filePaneState) {
 	t := theme.Current()
-	slot := ui.Row(c).Key("file-location-search").Grow(1).MinWidth(0).Height(t.C.Breadcrumb.Height).ClipX()
+	slot := ui.Row(c).Key("file-location-search").Grow(1).MinWidth(0).Height(t.Size.ControlMd).ClipX()
 	target := float32(0)
 	if pane.searchOpen {
 		target = 1
 	}
 	progress := slot.AnimateTo("search-open", target, a.positionAnimation(ui.Animation{
-		Duration: t.C.Search.Transition, Ease: uikit.Easing(t.C.Search.Easing),
+		Duration: t.Motion.Duration.Focus, Ease: uikit.Easing(t.Motion.Easing.Search),
 	}))
 	reduced := a.reduceMotion(c)
-	transition := ui.ElementTransition{Duration: t.C.Search.Transition, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
+	transition := ui.ElementTransition{Duration: t.Motion.Duration.Focus, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
 	slot.Children(func() {
 		location := ui.Box(c).Key("file-location").WidthPercent((1 - progress) * 100).Shrink(0).
-			Height(t.C.Breadcrumb.Height).MinWidth(0).ClipX().PassThrough()
+			Height(t.Size.ControlMd).MinWidth(0).ClipX().PassThrough()
 		search := ui.Box(c).Key("file-search").WidthPercent(progress * 100).Shrink(0).
-			Height(t.C.Breadcrumb.Height).MinWidth(0).ClipX().PassThrough()
+			Height(t.Size.ControlMd).MinWidth(0).ClipX().PassThrough()
 		if reduced {
 			location.Absolute().Top(0).Left(0).WidthPercent(100)
 			search.Absolute().Top(0).Left(0).WidthPercent(100)
@@ -374,15 +383,15 @@ func (a *app) fileSearchSlot(c *ui.Context, session *fileSession, pane *filePane
 
 func fileSearchInput(c *ui.Context, pane *filePaneState) ui.Element {
 	t := theme.Current()
-	parts := uikit.SearchField(c.Key("file-query"), &pane.query, uikit.SearchProps{Variant: uikit.SearchFilter, Height: t.C.Breadcrumb.Height,
-		Handle: &pane.search, Label: locales.MessageSearchCurrentFolder(), Placeholder: locales.MessageSearchFiles()})
+	parts := uikit.SearchField(c.Key("file-query"), &pane.query, uikit.SearchProps{Variant: uikit.SearchFilter, Height: t.Size.ControlMd,
+		Handle: &pane.search, Label: locales.T("messageSearchCurrentFolder"), Placeholder: locales.T("messageSearchFiles")})
 	return parts.Root.MinWidth(0)
 }
 
 func (a *app) filePaneLabel(c *ui.Context, pane *filePaneState) {
-	label := locales.MessageLocal()
+	label := locales.T("messageLocal")
 	if pane.remote {
-		label = locales.MessageRemote()
+		label = locales.T("messageRemote")
 	}
 	uikit.PaneLabel(c, label, a.files.localOpen, a.files.activeRemote == pane.remote)
 }
@@ -445,7 +454,7 @@ func (a *app) fileBreadcrumbs(c *ui.Context, session *fileSession, pane *filePan
 	if pane.remote {
 		icon = serverIcon
 	}
-	bar := uikit.PathBar(c, uikit.PathBarProps{Motion: uikit.MotionOverride(a.reduceMotion(c)), Path: pane.path, Segments: segments, Icon: icon, Separator: fileForwardIcon})
+	bar := uikit.PathBar(c, uikit.PathBarProps{Motion: a.motion(c), Path: pane.path, Segments: segments, Icon: icon, Separator: fileForwardIcon})
 	if bar.Chosen {
 		a.navigateFiles(c, session, pane, bar.Target)
 	}
@@ -453,11 +462,11 @@ func (a *app) fileBreadcrumbs(c *ui.Context, session *fileSession, pane *filePan
 
 func fileTableColumns(t *theme.Theme, compact bool) []uikit.Column {
 	columns := []uikit.Column{
-		{ID: "name", Title: locales.CommonName(), SortLabel: locales.MessageSortByName(), MinWidth: t.C.FilePane.NameMinWidth, LeadingWidth: t.Size.Icon + t.C.FileList.ColumnGap, MiddleEllipsis: true, Sortable: true},
-		{ID: "size", Title: locales.MessageSize(), SortLabel: locales.MessageSortBySize(), Width: t.C.FilePane.SizeWidth, MinWidth: t.C.FilePane.SizeWidth, Align: uikit.AlignEnd, Sortable: true, TextStyle: uikit.ColumnMetadata},
-		{ID: "modified", Title: locales.MessageModified(), SortLabel: locales.MessageSortByModifiedDate(), Width: t.C.FilePane.DateWidth, MinWidth: t.C.FilePane.DateWidth, Sortable: true, TextStyle: uikit.ColumnMetadata},
-		{ID: "permissions", Title: locales.MessagePermissions(), SortLabel: locales.MessageSortByPermissions(), Width: t.C.FilePane.PermissionsWidth, MinWidth: t.C.FilePane.PermissionsWidth, TextStyle: uikit.ColumnMonoMetadata},
-		{ID: "owner", Title: locales.MessageOwner(), SortLabel: locales.MessageSortByOwner(), Width: t.C.FilePane.OwnerWidth, MinWidth: t.C.FilePane.OwnerWidth, TextStyle: uikit.ColumnMetadata},
+		{ID: "name", Title: locales.T("commonName"), SortLabel: locales.T("messageSortByName"), MinWidth: t.Size.FileNameMinWidth, LeadingWidth: t.Size.Icon + 16, MiddleEllipsis: true, Sortable: true},
+		{ID: "size", Title: locales.T("messageSize"), SortLabel: locales.T("messageSortBySize"), Width: t.Size.FileSizeWidth, MinWidth: t.Size.FileSizeWidth, Align: uikit.AlignEnd, Sortable: true, TextStyle: uikit.ColumnMetadata},
+		{ID: "modified", Title: locales.T("messageModified"), SortLabel: locales.T("messageSortByModifiedDate"), Width: t.Size.FileDateWidth, MinWidth: t.Size.FileDateWidth, Sortable: true, TextStyle: uikit.ColumnMetadata},
+		{ID: "permissions", Title: locales.T("messagePermissions"), SortLabel: locales.T("messageSortByPermissions"), Width: t.Size.FilePermissionsWidth, MinWidth: t.Size.FilePermissionsWidth, TextStyle: uikit.ColumnMonoMetadata},
+		{ID: "owner", Title: locales.T("messageOwner"), SortLabel: locales.T("messageSortByOwner"), Width: t.Size.FileOwnerWidth, MinWidth: t.Size.FileOwnerWidth, TextStyle: uikit.ColumnMetadata},
 	}
 	if compact {
 		return columns[:3]
@@ -471,6 +480,9 @@ func (a *app) fileRow(
 	pane *filePaneState,
 	entry fileEntry,
 	selection []fileEntry,
+	menu []uikit.MenuEntry,
+	kind uikit.FileKind,
+	values []string,
 	tableRow uikit.TableRow,
 	table uikit.TableParts,
 ) string {
@@ -482,7 +494,7 @@ func (a *app) fileRow(
 		if !pane.table.Selection.Has(entry.path) {
 			dragEntries = []fileEntry{entry}
 		}
-		*drag = fileDrag{session: session, remote: pane.remote, entries: slices.Clone(dragEntries)}
+		*drag = fileDrag{session: session, remote: pane.remote, entries: dragEntries}
 	}
 	row.Drag(*drag)
 	row.HandleInput(func(event ui.InputEvent) bool {
@@ -496,16 +508,15 @@ func (a *app) fileRow(
 	}
 	if drag := a.files.drag; drag != nil && drag.session == session && drag.remote == pane.remote &&
 		slices.ContainsFunc(drag.entries, func(source fileEntry) bool { return source.path == entry.path }) {
-		row.Opacity(t.C.DragLift.SourceOpacity)
+		row.Opacity(t.Opacity.DragSource)
 	}
 	uikit.ContextMenuOn(
 		tableRow.Context,
 		row,
-		a.filePaneMenu(c, session, pane, selection),
+		menu,
 		uikit.MotionOverride(a.reduceMotion(tableRow.Context)),
 	)
 	row.Children(func() {
-		kind, values := fileTableRowData(entry)
 		uikit.FileIcon(c, kind, entry.name, uikit.FileIconProps{Selected: tableRow.Selected, Focused: tableRow.Focused})
 		table.Cells(c, values)
 	})
@@ -515,20 +526,20 @@ func (a *app) fileRow(
 	return ""
 }
 
-func fileTableRowData(entry fileEntry) (uikit.FileKind, []string) {
+func fileTableRowData(entry fileEntry, formatLocale string) (uikit.FileKind, []string) {
 	kind, size := uikit.FileRegular, "—"
 	if entry.dir {
 		kind = uikit.FileDirectory
 	} else {
 		size = transferBytes(entry.size)
 	}
-	return kind, []string{entry.name, size, localizedDateOptions(entry.modified, i18n.DateOptions{Skeleton: "MMMdjm"}), entry.permissions, entry.owner}
+	return kind, []string{entry.name, size, i18n.FormatDate(formatLocale, entry.modified, i18n.DateOptions{Skeleton: "MMMdjm"}), entry.permissions, entry.owner}
 }
 
 func (a *app) filePaneMenu(c *ui.Context, session *fileSession, pane *filePaneState, selection []fileEntry) []uikit.MenuEntry {
-	label, icon := locales.MessageUploadSelectedItems(), uikit.IconUpload
+	label, icon := locales.T("messageUploadSelectedItems"), uikit.IconUpload
 	if pane.remote {
-		label, icon = locales.MessageDownloadSelectedItems(), uikit.IconDownload
+		label, icon = locales.T("messageDownloadSelectedItems"), uikit.IconDownload
 	}
 	writable := fileWritable(pane, pane.path)
 	entries := []uikit.MenuEntry{
@@ -541,23 +552,23 @@ func (a *app) filePaneMenu(c *ui.Context, session *fileSession, pane *filePaneSt
 			a.requestFileTransfer(c, fileDrag{session: session, remote: pane.remote, entries: selection}, target, target.path)
 		}},
 		{ID: "transfer-divider", Separator: true},
-		{ID: "mkdir", Label: locales.MessageNewFolder(), Icon: uikit.IconFolder, Disabled: !writable, OnChoose: func() {
-			a.files.dialog = &fileActionDialog{session: session, pane: pane, kind: "mkdir", name: locales.MessageNewFolder()}
+		{ID: "mkdir", Label: locales.T("messageNewFolder"), Icon: uikit.IconFolder, Disabled: !writable, OnChoose: func() {
+			a.files.dialog = &fileActionDialog{session: session, pane: pane, kind: "mkdir", name: locales.T("messageNewFolder")}
 		}},
-		{ID: "rename", Label: locales.MessageRename(), Icon: uikit.IconEdit, Disabled: len(selection) != 1 || !writable, OnChoose: func() {
+		{ID: "rename", Label: locales.T("messageRename"), Icon: uikit.IconEdit, Disabled: len(selection) != 1 || !writable, OnChoose: func() {
 			a.files.dialog = &fileActionDialog{session: session, pane: pane, kind: "rename", name: selection[0].name, original: selection[0].name}
 		}},
-		{ID: "copy-path", Label: locales.MessageCopyPath(), Icon: uikit.IconCopy, Disabled: len(selection) != 1, OnChoose: func() { mygo.Clipboard.WriteText(selection[0].path) }},
+		{ID: "copy-path", Label: locales.T("messageCopyPath"), Icon: uikit.IconCopy, Disabled: len(selection) != 1, OnChoose: func() { mygo.Clipboard.WriteText(selection[0].path) }},
 	}
 	if !pane.remote {
 		entries = append(entries, uikit.MenuEntry{ID: "local-divider", Separator: true},
 			uikit.MenuEntry{
-				ID: "local-reveal", Label: locales.MessageShowInFileManager(), Icon: uikit.IconFolder,
+				ID: "local-reveal", Label: locales.T("messageShowInFileManager"), Icon: uikit.IconFolder,
 				Disabled: len(selection) != 1, OnChoose: func() { mygo.Shell.ShowItemInFolder(selection[0].path) },
 			})
 	}
 	entries = append(entries, uikit.MenuEntry{ID: "danger-divider", Separator: true},
-		uikit.MenuEntry{ID: "delete", Label: locales.MessageDeleteSelectedItems(), Icon: uikit.IconTrash, Danger: true, Disabled: len(selection) == 0 || !writable, OnChoose: func() {
+		uikit.MenuEntry{ID: "delete", Label: locales.T("messageDeleteSelectedItems"), Icon: uikit.IconTrash, Danger: true, Disabled: len(selection) == 0 || !writable, OnChoose: func() {
 			a.files.dialog = &fileActionDialog{session: session, pane: pane, kind: "delete"}
 		}})
 	return entries
@@ -601,7 +612,7 @@ func (a *app) fileStatus(c *ui.Context, session *fileSession, pane *filePaneStat
 	items := []string{}
 	source := ""
 	if !compact || !pane.remote {
-		source = locales.MessageThisComputer()
+		source = locales.T("messageThisComputer")
 		if pane.remote {
 			h := session.endpoint
 			source = h.user + "@" + h.name
@@ -614,7 +625,7 @@ func (a *app) fileStatus(c *ui.Context, session *fileSession, pane *filePaneStat
 	footer := uikit.FilePaneFooter(c, uikit.FooterProps{
 		LeadingSVG: map[bool]*ui.SVG{true: lockIcon, false: fileLaptopIcon}[pane.remote],
 		Source:     source, Items: items, NoDividers: true,
-	}).FontSize(t.C.StatusBar.FontSize)
+	}).FontSize(t.Font.Size.Footnote)
 	footer.Children(func() {
 		if showProtocol {
 			protocol := "SFTP"
@@ -623,20 +634,13 @@ func (a *app) fileStatus(c *ui.Context, session *fileSession, pane *filePaneStat
 			}
 			uikit.ProtocolBadge(c, protocol)
 			uikit.Text(c, count, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).
-				FontSize(t.C.StatusBar.FontSize).TextColor(uikit.Color(t.C.StatusBar.Text)).SingleLine().MinWidth(0)
+				FontSize(t.Font.Size.Footnote).TextColor(uikit.Color(t.Color.Text.Secondary)).SingleLine().MinWidth(0)
 		}
 		ui.Spacer(c)
 	})
 }
 
-func (a *app) fileDropTarget(
-	c *ui.Context,
-	element ui.Element,
-	session *fileSession,
-	pane *filePaneState,
-	directory string,
-	decorate bool,
-) string {
+func (a *app) fileDropTarget(c *ui.Context, element ui.Element, session *fileSession, pane *filePaneState, directory string, decorate bool) string {
 	if a.files.drag != nil && a.files.drag.cancelRequested() {
 		return ""
 	}
@@ -657,16 +661,16 @@ func (a *app) fileDropTarget(
 		return ""
 	}
 	if !writable {
-		uikit.Tip(c, element, locales.MessageThisDirectoryIsNotWritable())
+		uikit.Tip(c, element, locales.T("messageThisDirectoryIsNotWritable"))
 		return ""
 	}
 	element.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if directory == pane.path {
-			uikit.DrawDropIndicator(p, r, uikit.DropIndicatorProps{Background: uikit.Color(t.C.DropIndicator.ZoneBg),
-				Border: uikit.Color(t.C.DropIndicator.ZoneBorder), Radius: t.C.Card.Radius, BorderWidth: t.C.DropIndicator.ZoneBorderWidth})
+			uikit.DrawDropIndicator(p, r, uikit.DropIndicatorProps{Background: uikit.Color(t.Color.Accent.Tint035),
+				Border: uikit.Color(t.Color.Accent.Indicator), Radius: t.Radius.Card, BorderWidth: t.Size.FocusRing})
 		} else {
-			uikit.DrawDropIndicator(p, r, uikit.DropIndicatorProps{Background: uikit.Color(t.C.DropIndicator.PlaceholderAccentBg),
-				Border: uikit.Color(t.C.DropIndicator.ZoneBorder), Radius: t.C.FileList.RowRadius, BorderWidth: t.C.DropIndicator.ZoneBorderWidth})
+			uikit.DrawDropIndicator(p, r, uikit.DropIndicatorProps{Background: uikit.Color(t.Color.Accent.Tint06),
+				Border: uikit.Color(t.Color.Accent.Indicator), Radius: t.Radius.ControlSm, BorderWidth: t.Size.FocusRing})
 		}
 	})
 	if directory == pane.path {
@@ -674,16 +678,16 @@ func (a *app) fileDropTarget(
 		if pane.remote {
 			direction = "upload"
 		}
-		label := locales.FilesDropTarget(direction, directory)
+		label := locales.Named("filesDropTarget", "direction", direction, "target", directory)
 		if valid {
 			var total int64
 			for _, entry := range drag.entries {
 				total += entry.size
 			}
-			label += locales.FilesDropCount(len(drag.entries), transferBytes(total))
+			label += locales.Named("filesDropCount", "count", len(drag.entries), "size", transferBytes(total))
 		}
 		element.Children(func() {
-			uikit.DropHint(c, label, t.C.FilePane.StatusHeight+t.Space.N12)
+			uikit.DropHint(c, label, t.Size.StatusBar+12)
 		})
 		return ""
 	}
@@ -692,17 +696,13 @@ func (a *app) fileDropTarget(
 
 func (a *app) chooseUpload(c *ui.Context, session *fileSession) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent: a.window, Title: locales.MessageChooseFilesToUpload(), Multiple: true,
-		Message: locales.MessageUploadToTheCurrentRemoteDirectory(),
+		Parent: a.window, Title: locales.T("messageChooseFilesToUpload"), Multiple: true,
+		Message: locales.T("messageUploadToTheCurrentRemoteDirectory"),
 	})
 	if err != nil {
 		uikit.Toast(
 			c,
-			uikit.ToastProps{ID: locales.MessageUnableToOpenFilePicker() + err.Error(), Tone: uikit.ToneDanger, Title: locales.Deferred(
-				locales.MessageUnableToOpenFilePicker2,
-			), Detail: locales.ErrorText(
-				err,
-			)},
+			uikit.ToastProps{ID: locales.T("messageUnableToOpenFilePicker") + err.Error(), Tone: uikit.ToneDanger, Title: locales.Key("messageUnableToOpenFilePicker2"), Detail: locales.ErrorText(err)},
 		)
 		return
 	}
@@ -716,17 +716,13 @@ func (a *app) uploadFinderPaths(c *ui.Context, session *fileSession, paths []str
 		if err != nil {
 			uikit.Toast(
 				c,
-				uikit.ToastProps{ID: locales.MessageUnableToReadFileInformation() + err.Error(), Tone: uikit.ToneDanger, Title: locales.Deferred(
-					locales.MessageUnableToReadFileInformation2,
-				), Detail: locales.ErrorText(
-					err,
-				)},
+				uikit.ToastProps{ID: locales.T("messageUnableToReadFileInformation") + err.Error(), Tone: uikit.ToneDanger, Title: locales.Key("messageUnableToReadFileInformation2"), Detail: locales.ErrorText(err)},
 			)
 			return
 		}
 		entries = append(entries, fileEntry{
 			name: filepath.Base(source), path: source, size: info.Size(), dir: info.IsDir(),
-			modified: info.ModTime(), permissions: info.Mode().Perm().String(), owner: locales.MessageThisComputer(),
+			modified: info.ModTime(), permissions: info.Mode().Perm().String(), owner: locales.T("messageThisComputer"),
 		})
 	}
 	a.requestFileTransfer(c, fileDrag{session: session, entries: entries}, session.remote, target)

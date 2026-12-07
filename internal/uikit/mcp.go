@@ -30,14 +30,14 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 	t := theme.Current()
 	label := props.Label
 	if label == "" {
-		label = locales.MessageCopy() + value
+		label = locales.T("messageCopy") + value
 	}
-	root := ui.ButtonBase(c).Height(t.Size.ControlSm).Gap(t.Space.N6).
+	root := ui.ButtonBase(c).Height(t.Size.ControlSm).Gap(6).
 		Radius(t.Radius.ControlSm).AlignItems(ui.Center).FocusRing(false).Label(label)
 	if props.Plain {
-		root.Padding(0, t.Space.N6).Background(ui.Transparent).Justify(ui.Start)
+		root.Padding(0, 6).Background(ui.Transparent).Justify(ui.Start)
 	} else {
-		root.Padding(0, t.Space.N8).Border(t.Size.Hairline, Color(t.Color.Border.Control)).
+		root.Padding(0, 8).Border(t.Size.Hairline, Color(t.Color.Border.Control)).
 			Background(Color(t.Color.Surface.Sunken))
 	}
 	if props.Key != nil {
@@ -61,10 +61,10 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 		root.Background(Color(t.Color.State.Hover))
 	}
 	if root.FocusVisible() {
-		Shadow(root, t.C.Button.FocusShadow)
+		Shadow(root, t.Shadow.ControlFocus)
 	}
 	root.Children(func() {
-		text := ui.Text(c, value).Font(strings.Join(t.Font.Family.Mono, ", ")).FontSize(t.Font.Size.Footnote).
+		text := ui.Text(c, value).Font(t.Font.Family.Mono).FontSize(t.Font.Size.Footnote).
 			TextColor(Color(t.Color.Text.Primary)).SingleLine().Ellipsis("…").PassThrough()
 		if props.Fill {
 			text.MinWidth(0)
@@ -84,9 +84,9 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 		if props.ButtonLabel != "" {
 			btnText := props.ButtonLabel
 			if copied {
-				btnText = locales.MessageCopied()
+				btnText = locales.T("messageCopied")
 			}
-			ui.Row(c).Gap(t.Space.N4).AlignItems(ui.Center).PassThrough().Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
 				ui.Icon(c, IconSVG(icon)).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(ink)).PassThrough()
 				ui.Text(c, btnText).FontSize(t.Font.Size.Caption).TextColor(Color(ink)).SingleLine().PassThrough()
 			})
@@ -120,7 +120,7 @@ func FilterChip[T comparable](c *ui.Context, prefix string, selected *T, options
 	if aria == "" {
 		aria = prefix + " " + currentLabel
 	}
-	trigger := ui.ButtonBase(c).Height(t.Size.ControlSm).Padding(0, t.Space.N10).Gap(t.Space.N6).
+	trigger := ui.ButtonBase(c).Height(t.Size.ControlSm).Padding(0, 10).Gap(6).
 		Radius(t.Radius.ControlSm).Border(t.Size.Hairline, Color(t.Color.Border.Control)).
 		Background(Color(t.Color.Surface.Card)).AlignItems(ui.Center).FocusRing(false).Label(aria)
 	if props.Key != nil {
@@ -130,7 +130,7 @@ func FilterChip[T comparable](c *ui.Context, prefix string, selected *T, options
 		trigger.Background(Color(t.Color.State.Hover))
 	}
 	if trigger.FocusVisible() {
-		Shadow(trigger, t.C.Button.FocusShadow)
+		Shadow(trigger, t.Shadow.ControlFocus)
 	}
 	var entries []MenuEntry
 	for _, opt := range options {
@@ -174,26 +174,26 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 	}
 	summary := props.Summary
 	if summary == "" {
-		summary = locales.McpPaginationSummary(props.Total, pageSize)
+		summary = locales.Named("mcpPaginationSummary", "count", props.Total, "pageSize", pageSize)
 	}
-	return ui.Row(c).FillWidth().Height(t.Size.StatusBar+t.Space.N8).Shrink(0).
-		Padding(0, t.Space.N14).BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(t.Color.Border.Divider)).
-		AlignItems(ui.Center).Gap(t.Space.N8).Children(func() {
+	return ui.Row(c).FillWidth().Height(t.Size.StatusBar+8).Shrink(0).
+		Padding(0, 14).BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(t.Color.Border.Divider)).
+		AlignItems(ui.Center).Gap(8).Children(func() {
 		ui.Text(c, summary).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary)).FontFeatures("tnum")
 		ui.Spacer(c)
-		prev := IconButton(c.Key("prev"), IconArrowLeft, IconButtonProps{Label: locales.MessagePreviousPage(), Size: SizeXs, Disabled: *page <= 1})
+		prev := IconButton(c.Key("prev"), IconArrowLeft, IconButtonProps{Label: locales.T("messagePreviousPage"), Size: SizeXs, Disabled: *page <= 1})
 		if prev.Clicked() && *page > 1 {
 			*page--
 		}
 		for _, slot := range paginationSlots(*page, totalPages) {
 			if slot <= 0 {
-				ui.Text(c.Key(slot), "…").FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Tertiary)).Padding(0, t.Space.N4)
+				ui.Text(c.Key(slot), "…").FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Tertiary)).Padding(0, 4)
 				continue
 			}
 			pageNum := slot
 			active := *page == pageNum
 			btn := ui.ButtonBase(c.Key(pageNum)).Size(t.Size.ControlXs, t.Size.ControlXs).Radius(t.Radius.ControlSm).
-				Center().FocusRing(false).Label(locales.McpPageNumber(pageNum))
+				Center().FocusRing(false).Label(locales.Named("mcpPageNumber", "page", pageNum))
 			bg, fg := ui.Transparent, Color(t.Color.Text.Secondary)
 			if active {
 				bg, fg = Color(t.Color.Accent.Solid), Color(t.Color.Text.OnAccent)
@@ -202,7 +202,7 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 			}
 			btn.Background(bg).TextColor(fg)
 			if btn.FocusVisible() {
-				Shadow(btn, t.C.Button.FocusShadow)
+				Shadow(btn, t.Shadow.ControlFocus)
 			}
 			btn.Children(func() {
 				ui.Text(c, strconv.Itoa(pageNum)).FontSize(t.Font.Size.Footnote).FontWeight(t.Font.Weight.Semibold).
@@ -212,7 +212,7 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 				*page = pageNum
 			}
 		}
-		next := IconButton(c.Key("next"), IconArrowRight, IconButtonProps{Label: locales.MessageNextPage(), Size: SizeXs, Disabled: *page >= totalPages})
+		next := IconButton(c.Key("next"), IconArrowRight, IconButtonProps{Label: locales.T("messageNextPage"), Size: SizeXs, Disabled: *page >= totalPages})
 		if next.Clicked() && *page < totalPages {
 			*page++
 		}
@@ -267,8 +267,8 @@ func Timeline(c *ui.Context, items []TimelineItem) ui.Element {
 	return ui.Column(c).FillWidth().Gap(0).Children(func() {
 		for idx, item := range items {
 			last := idx == len(items)-1
-			ui.Row(c).Key(idx).FillWidth().Gap(t.Space.N10).AlignItems(ui.Stretch).Children(func() {
-				ui.Column(c).Width(t.Space.N14).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Key(idx).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+				ui.Column(c).Width(14).Shrink(0).AlignItems(ui.Center).Children(func() {
 					dotColor := t.Color.Text.Muted
 					switch item.Tone {
 					case ToneSuccess:
@@ -280,23 +280,23 @@ func Timeline(c *ui.Context, items []TimelineItem) ui.Element {
 					case ToneAccent:
 						dotColor = t.Color.Accent.Indicator
 					}
-					dot := ui.Box(c).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Pill).Margin(t.Space.N4, 0, 0, 0)
+					dot := ui.Box(c).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Pill).Margin(4, 0, 0, 0)
 					if item.Pending {
 						dot.Border(t.Size.Hairline*2, Color(dotColor))
 					} else {
 						dot.Background(Color(dotColor))
 					}
 					if !last {
-						ui.Box(c).Width(t.Size.Divider).Grow(1).MinHeight(t.Space.N12).Background(Color(t.Color.Border.Subtle))
+						ui.Box(c).Width(t.Size.Divider).Grow(1).MinHeight(12).Background(Color(t.Color.Border.Subtle))
 					}
 				})
-				ui.Row(c).Grow(1).MinWidth(0).Padding(0, 0, t.Space.N8, 0).Gap(t.Space.N8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).Padding(0, 0, 8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, item.Stage).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Semibold).
 						TextColor(Color(t.Color.Text.Primary)).Shrink(0)
 					ui.Text(c, item.Detail).Grow(1).MinWidth(0).FontSize(t.Font.Size.Footnote).
 						TextColor(Color(t.Color.Text.Secondary)).SingleLine().Ellipsis("…")
 					if item.Time != "" {
-						ui.Text(c, item.Time).Font(strings.Join(t.Font.Family.Mono, ", ")).FontSize(t.Font.Size.Caption).
+						ui.Text(c, item.Time).Font(t.Font.Family.Mono).FontSize(t.Font.Size.Caption).
 							TextColor(Color(t.Color.Text.Tertiary)).FontFeatures("tnum").Shrink(0)
 					}
 				})
@@ -321,25 +321,22 @@ type PermissionMatrixRow struct {
 // PermissionMatrix renders the read/write/exec checkbox table of the Secret
 // Key authorization modal as one bordered panel with row dividers. empty is
 // shown in place of rows when there are none.
-func PermissionMatrix(
-	c *ui.Context, rows []PermissionMatrixRow, empty string, motion MotionMode,
-	onToggle func(id, capability string, enabled bool),
-) ui.Element {
+func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, motion MotionMode, onToggle func(id, capability string, enabled bool)) ui.Element {
 	t := theme.Current()
-	colW := t.C.Mcp.PermissionColumn
+	colW := t.Size.McpPermissionColumn
 	return Inset(c, InsetProps{Raised: true}).FillWidth().Padding(0).Clip().Children(func() {
-		ui.Row(c).FillWidth().Height(t.Size.ControlLg).Padding(0, t.Space.N12).Gap(t.Space.N4).
+		ui.Row(c).FillWidth().Height(t.Size.ControlLg).Padding(0, 12).Gap(4).
 			Background(Color(t.Color.Surface.Sunken)).AlignItems(ui.Center).Children(func() {
-			Text(c, locales.MessageConnect(), TextProps{Style: TextFootnote, Tone: ToneSecondary}).
+			Text(c, locales.T("messageConnect"), TextProps{Style: TextFootnote, Tone: ToneSecondary}).
 				FontWeight(t.Font.Weight.Medium).Grow(1).MinWidth(0)
-			for _, header := range []string{locales.MessageFileRead(), locales.MessageFileWrite(), locales.MessageCommandExecution()} {
+			for _, header := range []string{locales.T("messageFileRead"), locales.T("messageFileWrite"), locales.T("messageCommandExecution")} {
 				Text(c, header, TextProps{Style: TextFootnote, Tone: ToneSecondary}).
 					FontWeight(t.Font.Weight.Medium).Width(colW).Shrink(0).TextAlign(ui.Center)
 			}
 		})
 		Divider(c)
 		if len(rows) == 0 {
-			ui.Box(c).FillWidth().Padding(t.Space.N18, t.Space.N12).Center().Children(func() {
+			ui.Box(c).FillWidth().Padding(18, 12).Center().Children(func() {
 				Text(c, empty, TextProps{Style: TextSmall, Tone: ToneSecondary})
 			})
 			return
@@ -349,9 +346,9 @@ func PermissionMatrix(
 			if index > 0 {
 				Divider(c)
 			}
-			ui.Column(c).Key(item.ID).FillWidth().Padding(t.Space.N8, t.Space.N12).Gap(t.Space.N6).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N4).Children(func() {
-					ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.N10).Children(func() {
+			ui.Column(c).Key(item.ID).FillWidth().Padding(8, 12).Gap(6).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
+					ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).Children(func() {
 						kind := ProtocolFTP
 						switch item.Protocol {
 						case "ssh":
@@ -360,15 +357,15 @@ func PermissionMatrix(
 							kind = ProtocolSFTP
 						}
 						ProtocolIcon(c, kind, SizeSm)
-						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N2).Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N6).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 								Text(c, item.Name, TextProps{Style: TextBody}).FontWeight(t.Font.Weight.Semibold).
 									SingleLine().Ellipsis("…").MinWidth(0)
 								if item.Merged > 1 {
-									Badge(c, locales.McpMergedConfigurations(item.Merged), BadgeProps{Tone: ToneMuted})
+									Badge(c, locales.Named("mcpMergedConfigurations", "count", item.Merged), BadgeProps{Tone: ToneMuted})
 								}
 							})
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N6).Children(func() {
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 								Text(c, strings.ToUpper(item.Protocol), TextProps{Style: TextCaption, Tone: ToneSecondary}).
 									FontWeight(t.Font.Weight.Semibold).Shrink(0)
 								Text(c, item.Endpoint, TextProps{Style: TextCaption, Tone: ToneSecondary, Mono: true}).
@@ -380,7 +377,7 @@ func PermissionMatrix(
 						ui.Box(c).Key(capKey).Width(colW).Shrink(0).Center().Children(func() {
 							if !supported {
 								ui.Text(c, "—").FontSize(t.Font.Size.Small).TextColor(Color(t.Color.Text.Muted)).
-									Label(locales.McpCapabilityUnsupported(strings.ToUpper(item.Protocol), capLabel))
+									Label(locales.Named("mcpCapabilityUnsupported", "protocol", strings.ToUpper(item.Protocol), "capability", capLabel))
 								return
 							}
 							val := current
@@ -390,9 +387,9 @@ func PermissionMatrix(
 							}
 						})
 					}
-					cell("read", locales.MessageFileRead(), item.SupportsFiles, item.AllowRead)
-					cell("write", locales.MessageFileWrite(), item.SupportsFiles, item.AllowWrite)
-					cell("exec", locales.MessageCommandExecution(), item.SupportsSSH, item.AllowExec)
+					cell("read", locales.T("messageFileRead"), item.SupportsFiles, item.AllowRead)
+					cell("write", locales.T("messageFileWrite"), item.SupportsFiles, item.AllowWrite)
+					cell("exec", locales.T("messageCommandExecution"), item.SupportsSSH, item.AllowExec)
 				})
 				if item.Warning != "" {
 					Banner(c, item.Warning, BannerProps{Tone: ToneWarning, Icon: IconSVG(IconAlertCircle)})
@@ -410,20 +407,20 @@ type PolicyActionItem struct {
 // DefaultFilePolicyActions returns the 7 file interception actions defined in the MCP spec.
 func DefaultFilePolicyActions() []PolicyActionItem {
 	return []PolicyActionItem{
-		{ID: "browse", Label: locales.MessageBrowse(), Hint: locales.MessageDirectoriesAndAttributes()},
-		{ID: "read", Label: locales.MessageRead(), Hint: locales.MessageContentsAndTransfers()},
-		{ID: "create", Label: locales.MessageCreate(), Hint: locales.MessageCreateAndUpload()},
-		{ID: "write", Label: locales.MessageWrite(), Hint: locales.MessageModifyAndOverwrite()},
-		{ID: "rename", Label: locales.MessageRename3(), Hint: locales.MessageToolNotAvailableYet(), Deferred: true},
-		{ID: "move", Label: locales.MessageMove(), Hint: locales.MessageToolNotAvailableYet(), Deferred: true},
-		{ID: "delete", Label: locales.CommonDelete(), Hint: locales.MessageToolNotAvailableYet(), Deferred: true},
+		{ID: "browse", Label: locales.T("messageBrowse"), Hint: locales.T("messageDirectoriesAndAttributes")},
+		{ID: "read", Label: locales.T("messageRead"), Hint: locales.T("messageContentsAndTransfers")},
+		{ID: "create", Label: locales.T("messageCreate"), Hint: locales.T("messageCreateAndUpload")},
+		{ID: "write", Label: locales.T("messageWrite"), Hint: locales.T("messageModifyAndOverwrite")},
+		{ID: "rename", Label: locales.T("messageRename3"), Hint: locales.T("messageToolNotAvailableYet"), Deferred: true},
+		{ID: "move", Label: locales.T("messageMove"), Hint: locales.T("messageToolNotAvailableYet"), Deferred: true},
+		{ID: "delete", Label: locales.T("commonDelete"), Hint: locales.T("messageToolNotAvailableYet"), Deferred: true},
 	}
 }
 
 // PolicyActionMatrix renders the 7-action multi-select grid for a file policy path rule.
 func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyActionItem, onToggle func(id string, checked bool)) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).FillWidth().Gap(t.Space.N6).AlignItems(ui.Stretch).Children(func() {
+	return ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
 		for _, action := range items {
 			item := action
 			checked := selected[item.ID]
@@ -444,18 +441,18 @@ func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyA
 					hintFg = t.Color.Danger.Text
 				}
 			}
-			tile := ui.ButtonBase(c.Key(item.ID)).Grow(1).Basis(0).MinWidth(0).Padding(t.Space.N6, t.Space.N6).
+			tile := ui.ButtonBase(c.Key(item.ID)).Grow(1).Basis(0).MinWidth(0).Padding(6, 6).
 				Radius(t.Radius.ControlSm).Background(Color(bg)).Border(t.Size.Hairline, Color(border)).
-				Column().AlignItems(ui.Start).Gap(t.Space.N2).FocusRing(false).
-				Role(ui.RoleCheckBox).Checked(checked).Label(locales.McpBlockAction(item.Label))
+				Column().AlignItems(ui.Start).Gap(2).FocusRing(false).
+				Role(ui.RoleCheckBox).Checked(checked).Label(locales.Named("mcpBlockAction", "action", item.Label))
 			if tile.Hovered() && !checked {
 				tile.Background(Color(t.Color.State.Hover))
 			}
 			if tile.FocusVisible() {
-				Shadow(tile, t.C.Button.FocusShadow)
+				Shadow(tile, t.Shadow.ControlFocus)
 			}
 			tile.Children(func() {
-				ui.Row(c).Gap(t.Space.N4).AlignItems(ui.Center).PassThrough().Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
 					if checked {
 						ui.Icon(c, IconSVG(IconCheck)).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(fg)).PassThrough()
 					} else {
@@ -486,21 +483,21 @@ type DirectoryListEditorProps struct {
 // groups inside one shared panel, separated by a Divider.
 func DirectoryListEditor(c *ui.Context, paths []string, props DirectoryListEditorProps) ui.Element {
 	t := theme.Current()
-	return ui.Column(c).FillWidth().Padding(t.Space.N10, t.Space.N8, t.Space.N10, t.Space.N12).Gap(t.Space.N8).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N10).Children(func() {
+	return ui.Column(c).FillWidth().Padding(10, 8, 10, 12).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			IconTile(c, IconTileProps{Size: SizeSm}, func() { Icon(c, props.Icon, IconProps{Size: SizeSm}) })
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.N2).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Space.N6).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					Text(c, props.Title, TextProps{Style: TextBody}).FontWeight(t.Font.Weight.Semibold).SingleLine()
-					count := locales.MessageNoneAdded()
+					count := locales.T("messageNoneAdded")
 					if len(paths) > 0 {
-						count = fmt.Sprintf(locales.Message2(), len(paths))
+						count = fmt.Sprintf(locales.T("message2"), len(paths))
 					}
 					Badge(c, count, BadgeProps{Tone: ToneMuted})
 				})
 				Text(c, props.Description, TextProps{Style: TextCaption, Tone: ToneSecondary})
 			})
-			if Button(c.Key("add"), locales.MessageAddDirectory(), ButtonProps{Variant: ButtonPlain, Size: SizeSm, Icon: IconPlus}).
+			if Button(c.Key("add"), locales.T("messageAddDirectory"), ButtonProps{Variant: ButtonPlain, Size: SizeSm, Icon: IconPlus}).
 				TextColor(Color(t.Color.Text.Accent)).Clicked() && props.OnAdd != nil {
 				props.OnAdd()
 			}
@@ -509,15 +506,15 @@ func DirectoryListEditor(c *ui.Context, paths []string, props DirectoryListEdito
 			return
 		}
 		// Paths align with the title text, past the icon tile.
-		ui.Column(c).FillWidth().PaddingStart(t.C.IconTile.SizeSm + t.Space.N10).Gap(t.Space.N4).Children(func() {
+		ui.Column(c).FillWidth().PaddingStart(t.Size.ControlSm + 10).Gap(4).Children(func() {
 			for idx, dir := range paths {
 				removeIdx := idx
 				dirPath := dir
-				Inset(c, InsetProps{Compact: true}).Key(dirPath).FillWidth().Shrink(0).Padding(t.Space.N2, t.Space.N2, t.Space.N2, t.Space.N8).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.N8).Children(func() {
+				Inset(c, InsetProps{Compact: true}).Key(dirPath).FillWidth().Shrink(0).Padding(2, 2, 2, 8).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 						Icon(c, IconFolder, IconProps{Size: SizeSm})
 						Text(c, dirPath, TextProps{Style: TextMono}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						if IconButton(c, IconClose, IconButtonProps{Key: "rm", Label: locales.MessageRemoveDirectory() + dirPath, Size: SizeXs}).Clicked() && props.OnRemove != nil {
+						if IconButton(c, IconClose, IconButtonProps{Key: "rm", Label: locales.T("messageRemoveDirectory") + dirPath, Size: SizeXs}).Clicked() && props.OnRemove != nil {
 							props.OnRemove(removeIdx)
 						}
 					})
@@ -536,25 +533,24 @@ type OneTimeSecretProps struct {
 
 // OneTimeSecretCard renders the post-creation one-time secret view inside the Key modal.
 func OneTimeSecretCard(c *ui.Context, props OneTimeSecretProps) ui.Element {
-	t := theme.Current()
-	return ui.Column(c).FillWidth().Gap(t.Space.N10).Children(func() {
-		Banner(c, locales.MessageCopyAndSaveThisKeySecurelyItsPlainTextCannotBeViewedAgain(), BannerProps{
+	return ui.Column(c).FillWidth().Gap(10).Children(func() {
+		Banner(c, locales.T("messageCopyAndSaveThisKeySecurelyItsPlainTextCannotBeViewedAgain"), BannerProps{
 			Tone: ToneWarning, Icon: IconSVG(IconAlertCircle),
 		})
-		ui.Column(c).FillWidth().Gap(t.Space.N4).Children(func() {
-			Text(c, locales.McpPlainTextKeyName(props.KeyName), TextProps{Style: TextFootnote, Tone: ToneSecondary})
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			Text(c, locales.Named("mcpPlainTextKeyName", "name", props.KeyName), TextProps{Style: TextFootnote, Tone: ToneSecondary})
 			copyRes := CopyField(c, props.Secret, CopyFieldProps{
-				Key: "secret-copy", Label: locales.MessageCopyAccessKey(), ButtonLabel: locales.MessageCopyKey(), Fill: true,
+				Key: "secret-copy", Label: locales.T("messageCopyAccessKey"), ButtonLabel: locales.T("messageCopyKey"), Fill: true,
 			})
 			if copyRes.Copied && props.OnCopySecret != nil {
 				props.OnCopySecret()
 			}
 		})
-		if CodeBlock(c.Key("config"), locales.MessageClientConfigurationReplaceTheKeyPlaceholder(), props.ConfigJSON).Copy && props.OnCopyConfig != nil {
+		if CodeBlock(c.Key("config"), locales.T("messageClientConfigurationReplaceTheKeyPlaceholder"), props.ConfigJSON).Copy && props.OnCopyConfig != nil {
 			props.OnCopyConfig()
 		}
 		if props.Confirmed != nil {
-			Checkbox(c, props.Confirmed, locales.MessageIHaveCopiedAndSecurelySavedTheKey(), CheckProps{Motion: props.Motion})
+			Checkbox(c, props.Confirmed, locales.T("messageIHaveCopiedAndSecurelySavedTheKey"), CheckProps{Motion: props.Motion})
 		}
 	})
 }

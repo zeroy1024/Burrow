@@ -79,7 +79,6 @@
   "sshHealthCheckDisabled": "秒 · 0 为关闭健康检测",
   "sshHealthCheckInvalid": "SSH 健康检测间隔必须介于 0 和 3600 秒之间。",
   "agentSessionDropped": "已省略较早的 %d 行",
-  "agentSessionLabel": "AI 会话",
   "agentSessionInput": "输入",
   "agentSessionOutput": "输出",
   "trayAgentSessions": "AI 会话",
@@ -90,7 +89,6 @@
   "agentSessionsEmptyTitle": "还没有 AI 会话",
   "agentSessionsEmptyDetail": "当 AI agent 通过 MCP 对已授权连接执行命令或文件操作时，实时只读记录会显示在这里，不再占用顶部标签栏。",
   "agentSessionsAllActivity": "全部实时动态",
-  "agentSessionsAllActivityDetail": "按时间聚合全部 AI 会话的操作",
   "agentSessionsViewAudit": "查看关联审计",
   "agentSessionsClearIdle": "清除空闲会话",
   "agentSessionsClearRecord": "清除记录",
@@ -1224,8 +1222,6 @@
   "messageThisConnectionCannotSafelyCreateAPrivateTemporaryFileBeforeUploadingOverwritingThe": "此连接无法在上传前安全创建私有临时文件，未执行受限权限文件的覆盖：%s",
   "messagePrivateStagingDirectoryPermissionsChangedUploadWillNotContinue": "私有暂存目录权限已改变，拒绝继续上传",
   "messageThePreviousTemporaryFileIsOutsideThePrivateDirectoryTheRestrictedDestinationCannot": "旧临时文件不在私有目录中，不能安全覆盖受限目标",
-  "messageTheTemporaryFilenameIsTheSameAsTheDestination": "临时文件名称与目标相同",
-  "messageTheTemporaryFilenameIsAlreadyInUse": "临时文件名称已被占用",
   "messageTheSourceFileSizeChangedDuringTransfer": "源文件大小在传输期间已改变：%s",
   "messageTheDestinationTemporaryFileSizeDoesNotMatch": "目标临时文件大小不匹配：%s",
   "messageUnableToCommitTransferredFile": "提交传输文件失败：%w",
@@ -1458,7 +1454,6 @@
   "messageDelete3": "删除 ",
   "messageScrollbar": "滚动条",
   "messageConnectedDemo": " 已连接 · 演示",
-  "messageHosts2": " 台",
   "messageConnectedMs2": "连接成功 · %d ms",
   "messageResizeLocalPane": "调整本地面板宽度",
   "messageBack": "后退",
@@ -1469,7 +1464,6 @@
   "messageCopied": "已复制",
   "messagePreviousPage": "上一页",
   "messageNextPage": "下一页",
-  "messageIsNotSupported": " 不支持",
   "messageBrowse": "浏览",
   "messageDirectoriesAndAttributes": "目录与属性",
   "messageContentsAndTransfers": "正文与传输",
@@ -1478,7 +1472,6 @@
   "messageRename3": "改名",
   "messageToolNotAvailableYet": "工具待上线",
   "messageMove": "移动",
-  "messageBlock2": "禁止",
   "messageNoneAdded": "未添加",
   "message2": "%d 个",
   "messageAddDirectory": "添加目录",
@@ -1507,7 +1500,6 @@
   "messageRowHeading": "行标题 · ",
   "messageCurrentlySortPriority": "%s，当前%s，第%d排序条件",
   "messageCurrently": "%s，当前%s",
-  "messageNewTab": "新建选项卡",
   "messageDismissNotification": "关闭通知",
   "messageTransferProgress": "传输进度",
   "messageTransferFailed2": "传输失败",
@@ -1591,22 +1583,6 @@
       }
     }
   },
-  "hostsCount": "{count} 台主机",
-  "@hostsCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "sitesCount": "{count} 个站点",
-  "@sitesCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "settingsSchemesCount": "全部 {count} 种 ▾",
   "@settingsSchemesCount": {
     "placeholders": {
@@ -1683,17 +1659,6 @@
   "@transferRecoverCount": {
     "placeholders": {
       "count": {
-        "type": "int"
-      }
-    }
-  },
-  "gatewaysCount": "{count} 个网关 · {active} 个使用中",
-  "@gatewaysCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      },
-      "active": {
         "type": "int"
       }
     }

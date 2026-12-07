@@ -31,7 +31,7 @@ func TestServerStatusIdentifiesDisconnectedPinnedSession(t *testing.T) {
 		uikit.Install(c)
 		a.serverStatus(c)
 	}, 320, 460)
-	for _, label := range []string{locales.MessageServerStatus(), name, hostinfo.Windows.DisplayName()} {
+	for _, label := range []string{locales.T("messageServerStatus"), name, hostinfo.Windows.DisplayName()} {
 		if _, ok := view.Find(label); !ok {
 			t.Errorf("server status did not show %q", label)
 		}
@@ -81,8 +81,8 @@ func TestServerStatusGuardsInvalidDiskStats(t *testing.T) {
 
 func TestStatusConnectionErrorSummaryClassifiesRevokedHostKey(t *testing.T) {
 	err := fmt.Errorf("authenticate SSH: %w", &knownhosts.RevokedError{})
-	if got := connectionErrorSummary(err); got != locales.MessageRevoked() {
-		t.Fatalf("connectionErrorSummary(RevokedError) = %q, want %q", got, locales.MessageRevoked())
+	if got := connectionErrorSummary(err); got != locales.T("messageRevoked") {
+		t.Fatalf("connectionErrorSummary(RevokedError) = %q, want %q", got, locales.T("messageRevoked"))
 	}
 }
 

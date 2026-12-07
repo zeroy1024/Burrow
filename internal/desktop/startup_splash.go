@@ -18,7 +18,6 @@ const (
 	splashPartLead     = 70 * time.Millisecond
 	splashPartStagger  = 45 * time.Millisecond
 	splashPartTime     = 450 * time.Millisecond
-	splashPartScaleLag = 40 * time.Millisecond
 	splashInitialScale = .10
 	splashPartBounce   = .12
 )
@@ -96,7 +95,7 @@ func (a *app) drawStartupSplash(c *ui.Context) {
 	s := &a.splash
 	frame := uikit.StartupSplashFrame{
 		Age:       c.Now().Sub(s.started),
-		Window:    uikit.Color(theme.Current().C.Window.Bg),
+		Window:    uikit.Color(theme.Current().Color.Bg.Window),
 		Reduced:   s.reduced,
 		Opening:   !s.opening.IsZero(),
 		StillFade: splashStillFade,
@@ -110,7 +109,7 @@ func (a *app) drawStartupSplash(c *ui.Context) {
 func (a *app) startupSplashOverlay(c *ui.Context) {
 	s := &a.splash
 	ui.Overlay(c.Key("startup-splash"), func() {
-		shield := uikit.InputShield(c).Modal().AutoFocus().Role(ui.RoleButton).Label(locales.MessageSkip()).
+		shield := uikit.InputShield(c).Modal().AutoFocus().Role(ui.RoleButton).Label(locales.T("messageSkip")).
 			OnClick(s.dismiss).HandleInput(func(event ui.InputEvent) bool {
 			switch event.Kind {
 			case ui.InputKeyDown, ui.InputPointerDown:
@@ -137,8 +136,7 @@ func (s *startupSplash) pose(c *ui.Context, part ui.Element, order splashPart) {
 	}
 	delay := splashPartLead + time.Duration(order)*splashPartStagger
 	moving := !s.opening.IsZero() && c.Now().Sub(s.opening) >= delay
-	start := ui.Pose{}
-	targetScale := float32(1)
+	start := ui.Pose{Scale: 1}
 	motion := ui.Animation{Spring: uikit.Spring(theme.Spring{Duration: splashPartTime, Bounce: splashPartBounce})}
 	if !moving {
 		bounds := part.LayoutBounds()
@@ -147,17 +145,12 @@ func (s *startupSplash) pose(c *ui.Context, part ui.Element, order splashPart) {
 		start = ui.Pose{
 			X:      origin.X - bounds.X - bounds.W/2,
 			Y:      origin.Y - bounds.Y - bounds.H/2,
+			Scale:  splashInitialScale,
 			Rotate: float32(order)*2.4 - 6,
 			Fade:   1,
 		}
-		targetScale = splashInitialScale
 		motion = ui.Animation{Duration: time.Nanosecond}
 	}
-	scaling := motion
-	if moving {
-		scaling.Delay = splashPartScaleLag
-	}
-	scale := part.AnimateTo("startup-splash-scale", targetScale, scaling)
 	// Composite the moving control as one layer while its descendants stay at layout size.
-	part.Cache().TransformOrigin(.5, .5).Scale(scale, scale).AnimatePose(start, motion)
+	part.Cache().TransformOrigin(.5, .5).AnimatePose(start, motion)
 }

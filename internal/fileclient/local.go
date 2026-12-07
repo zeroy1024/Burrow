@@ -186,12 +186,7 @@ func (c *localClient) OpenRead(ctx context.Context, name string, offset int64) (
 	return stream, nil
 }
 
-func (c *localClient) OpenWrite(
-	ctx context.Context,
-	name string,
-	offset int64,
-	truncate bool,
-) (io.WriteCloser, error) {
+func (c *localClient) OpenWrite(ctx context.Context, name string, offset int64, truncate bool) (io.WriteCloser, error) {
 	flags := os.O_CREATE | os.O_WRONLY
 	if truncate {
 		flags |= os.O_TRUNC

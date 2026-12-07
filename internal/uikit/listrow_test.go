@@ -20,7 +20,7 @@ func TestListRowMetadataStaysReadableThroughSelection(t *testing.T) {
 				const scale = 3
 				tester := ui.NewTester(func(c *ui.Context) {
 					Install(c)
-					c.Root().Background(Color(th.C.Card.Bg))
+					c.Root().Background(Color(th.Color.Surface.Card))
 					row, text := ListRowWithText(c, ListRowProps{
 						Table: true, Selected: selected, Focused: true,
 					})
@@ -37,12 +37,12 @@ func TestListRowMetadataStaysReadableThroughSelection(t *testing.T) {
 					{name: "unselected", change: func() { tester.Move(0, 39) }, isClear: true},
 					{name: "selecting", change: func() {
 						tester.ClickAt(140, 18)
-						tester.Advance(th.C.FilePaneFocus.Transition / 2)
+						tester.Advance(th.Motion.Duration.Focus / 2)
 					}},
-					{name: "selected", change: func() { tester.Advance(th.C.FilePaneFocus.Transition) }},
+					{name: "selected", change: func() { tester.Advance(th.Motion.Duration.Focus) }},
 					{name: "leaving", change: func() {
 						tester.ClickAt(140, 18)
-						tester.Advance(th.C.FilePaneFocus.Transition / 2)
+						tester.Advance(th.Motion.Duration.Focus / 2)
 					}},
 				} {
 					step.change()
@@ -90,8 +90,8 @@ func TestListRowOnGlassScopesTranslucentStyling(t *testing.T) {
 			}
 			glassFill := render(true)
 			opaqueFill := render(false)
-			wantGlass := theme.Composite(th.C.ListRow.BgSelectedOnGlass, th.Color.Glass.SidebarBackdrop)
-			wantOpaque := theme.Composite(th.C.FilePaneFocus.SelBgActive, th.Color.Glass.SidebarBackdrop)
+			wantGlass := theme.Composite(th.Color.Accent.Tint16, th.Color.Glass.SidebarBackdrop)
+			wantOpaque := theme.Composite(th.Color.State.SelectedAccent, th.Color.Glass.SidebarBackdrop)
 			if glassFill != wantGlass {
 				t.Errorf("onGlass selected fill = %v, want %v", glassFill, wantGlass)
 			}
@@ -112,15 +112,15 @@ func TestListRowOddUsesZebraOnGlassWhenTranslucent(t *testing.T) {
 				img := ui.Render(func(c *ui.Context) {
 					Install(c)
 					SetBackdropTranslucent(c, translucent)
-					c.Root().Background(Color(th.C.Card.Bg))
+					c.Root().Background(Color(th.Color.Surface.Card))
 					ListRow(c, ListRowProps{
 						Odd: true, OnGlass: onGlass,
 					}).Height(36)
 				}, 120, 40, 1)
 				return color.NRGBA(img.RGBAAt(60, 18))
 			}
-			wantGlass := theme.Composite(th.C.FileList.ZebraOnGlass, th.C.Card.Bg)
-			wantOpaque := theme.Composite(th.C.FileList.Zebra, th.C.Card.Bg)
+			wantGlass := theme.Composite(th.Color.Glass.Zebra, th.Color.Surface.Card)
+			wantOpaque := theme.Composite(th.Color.Surface.Zebra, th.Color.Surface.Card)
 			for _, onGlass := range []bool{false, true} {
 				if got := render(true, onGlass); got != wantGlass {
 					t.Errorf("translucent odd row (onGlass=%t) = %v, want %v", onGlass, got, wantGlass)

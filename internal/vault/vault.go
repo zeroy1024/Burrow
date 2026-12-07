@@ -26,9 +26,9 @@ import (
 )
 
 var (
-	ErrLocked   = locales.NewError(locales.MessageTheCredentialVaultIsLocked)
-	ErrNotFound = locales.NewError(locales.MessageTheCredentialDoesNotExist)
-	ErrUnlock   = locales.NewError(locales.MessageUnableToUnlockCheckYourPasswordOrCredentialData)
+	ErrLocked   = locales.Err("messageTheCredentialVaultIsLocked")
+	ErrNotFound = locales.Err("messageTheCredentialDoesNotExist")
+	ErrUnlock   = locales.Err("messageUnableToUnlockCheckYourPasswordOrCredentialData")
 )
 
 type PlainItem struct {
@@ -137,7 +137,7 @@ func (m *Manager) Close() {
 func ValidatePassword(password string) error {
 	length := utf8.RuneCountInString(password)
 	if !utf8.ValidString(password) || length < 6 || length > 64 {
-		return locales.NewError(locales.MessageTheUnlockPasswordMustBeCharactersLong)
+		return locales.Err("messageTheUnlockPasswordMustBeCharactersLong")
 	}
 	return nil
 }
@@ -365,7 +365,7 @@ func (m *Manager) commit(ctx context.Context, next store.VaultSnapshot, key []by
 	observed, readErr := m.db.ReadVault(finish)
 	if readErr != nil {
 		m.invalidate()
-		return errors.Join(err, locales.Errorf(locales.MessageUnableToConfirmTheCredentialVaultCommitResult, readErr))
+		return errors.Join(err, locales.Errf("messageUnableToConfirmTheCredentialVaultCommitResult", readErr))
 	}
 	if observed.State == "ready" && reflect.DeepEqual(observed.Header, next.Header) {
 		if len(observed.Items) != len(next.Items) {
@@ -388,7 +388,7 @@ func (m *Manager) commit(ctx context.Context, next store.VaultSnapshot, key []by
 	}
 	if !reflect.DeepEqual(observed.Header, m.snapshot.Header) || observed.State != m.snapshot.State {
 		m.invalidate()
-		return errors.Join(err, locales.NewError(locales.MessageInconsistentCredentialVaultCommitState))
+		return errors.Join(err, locales.Err("messageInconsistentCredentialVaultCommitState"))
 	}
 	if err == nil {
 		return errors.New("vault replacement was not committed")
@@ -479,7 +479,7 @@ func decrypt(h store.VaultHeader, key []byte, item store.VaultItem) ([]byte, err
 	}
 	data, err := aead.Open(nil, item.Nonce, item.Ciphertext, itemAAD(h, item))
 	if err != nil {
-		return nil, locales.Errorf(locales.MessageCredentialIntegrityCheckFailed, err)
+		return nil, locales.Errf("messageCredentialIntegrityCheckFailed", err)
 	}
 	return data, nil
 }
@@ -561,7 +561,7 @@ func (m *Manager) writeLocalKey(h store.VaultHeader, kek []byte) error {
 		return err
 	}
 	if !bytes.Equal(kek, verified) {
-		return locales.NewError(locales.MessageTheLocalUnlockKeyDoesNotMatchTheCredentialVault)
+		return locales.Err("messageTheLocalUnlockKeyDoesNotMatchTheCredentialVault")
 	}
 	cleanup = false
 	return nil
@@ -575,21 +575,19 @@ func (m *Manager) readLocalKey(h store.VaultHeader, keys KeyStore) ([]byte, erro
 	var err error
 	if h.KeyStorage == "keychain" {
 		if keys == nil {
-			return nil, locales.NewError(
-				locales.MessageThisCredentialVaultRequiresMacosKeychainToUnlockRestoreItUsingItsMatching,
-			)
+			return nil, locales.Err("messageThisCredentialVaultRequiresMacosKeychainToUnlockRestoreItUsingItsMatching")
 		}
 		data, err = keys.Get(keychainAccount(h))
 	} else {
 		path := m.localPath(h.LocalKeyID)
 		f, openErr := openRegularKeyFile(path)
 		if openErr != nil {
-			return nil, locales.Errorf(locales.MessageReadLocalUnlockKey, openErr)
+			return nil, locales.Errf("messageReadLocalUnlockKey", openErr)
 		}
 		info, statErr := f.Stat()
 		if statErr != nil {
 			_ = f.Close()
-			return nil, locales.Errorf(locales.MessageReadLocalUnlockKey, statErr)
+			return nil, locales.Errf("messageReadLocalUnlockKey", statErr)
 		}
 		if !info.Mode().IsRegular() || info.Size() > 4096 {
 			_ = f.Close()
@@ -607,7 +605,7 @@ func (m *Manager) readLocalKey(h store.VaultHeader, keys KeyStore) ([]byte, erro
 		}
 	}
 	if err != nil {
-		return nil, locales.Errorf(locales.MessageReadAutomaticUnlockKey, err)
+		return nil, locales.Errf("messageReadAutomaticUnlockKey", err)
 	}
 	defer clear(data)
 	var saved localKey
@@ -616,7 +614,7 @@ func (m *Manager) readLocalKey(h store.VaultHeader, keys KeyStore) ([]byte, erro
 	}
 	if saved.Version != 1 || saved.ID != h.LocalKeyID || saved.VaultID != h.ID || len(saved.Key) != 32 {
 		clear(saved.Key)
-		return nil, locales.NewError(locales.MessageTheLocalUnlockKeyDoesNotMatchTheCredentialVault)
+		return nil, locales.Err("messageTheLocalUnlockKeyDoesNotMatchTheCredentialVault")
 	}
 	return saved.Key, nil
 }

@@ -106,7 +106,7 @@ func TestCopyFieldImmediateFeedback(t *testing.T) {
 		}
 	}, 300, 60)
 	tt.Frame()
-	if tt.HasText(locales.MessageCopied()) {
+	if tt.HasText(locales.T("messageCopied")) {
 		t.Fatal("copied label should not show before click")
 	}
 	if err := tt.Click("Copy"); err != nil {
@@ -115,7 +115,7 @@ func TestCopyFieldImmediateFeedback(t *testing.T) {
 	if !copied {
 		t.Fatal("CopyFieldResult.Copied = false on click")
 	}
-	if !tt.HasText(locales.MessageCopied()) {
+	if !tt.HasText(locales.T("messageCopied")) {
 		t.Fatal("copied feedback had 1-frame delay; expected immediate feedback on click frame")
 	}
 }
@@ -157,7 +157,7 @@ func TestDragMorphGhostAlphaAndSettled(t *testing.T) {
 	if !alphaSettled {
 		t.Fatal("initial dragMorphAlpha should start settled at initial target")
 	}
-	tt.Advance(2 * th.C.DragLift.LiftDuration)
+	tt.Advance(2 * th.Motion.Duration.Lift)
 	if !settled || !liftSettled {
 		t.Fatal("ghost should settle after initial lift duration")
 	}
@@ -165,11 +165,11 @@ func TestDragMorphGhostAlphaAndSettled(t *testing.T) {
 	// Crossfade to tab: dragMorphAlpha (Visual color channel) must report unsettled mid-fade.
 	isTab = true
 	tt.Frame()
-	tt.Advance(th.C.DragLift.LiftDuration / 2)
+	tt.Advance(th.Motion.Duration.Lift / 2)
 	if alphaSettled || settled {
 		t.Fatalf("mid-crossfade: alphaSettled=%t settled=%t, both want false", alphaSettled, settled)
 	}
-	tt.Advance(2 * th.C.DragLift.LiftDuration)
+	tt.Advance(2 * th.Motion.Duration.Lift)
 	if !alphaSettled || !settled {
 		t.Fatalf("after crossfade: alphaSettled=%t settled=%t, both want true", alphaSettled, settled)
 	}
@@ -177,7 +177,7 @@ func TestDragMorphGhostAlphaAndSettled(t *testing.T) {
 	// Settling drop: dragMorphLift returns from 1->0 and must keep DragMorphSettled false until complete.
 	settling = true
 	tt.Frame()
-	tt.Advance(th.C.DragLift.LiftDuration / 2)
+	tt.Advance(th.Motion.Duration.Lift / 2)
 	if liftSettled || settled {
 		t.Fatalf("mid-settling: liftSettled=%t settled=%t, both want false", liftSettled, settled)
 	}

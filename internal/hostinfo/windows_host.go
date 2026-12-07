@@ -78,7 +78,7 @@ func (windowsCollector) Facts(ctx context.Context, r Runner, _ Detection) (Facts
 func (windowsCollector) NewSampler(Runner) Sampler { return unsupportedSampler{} }
 
 func parseWindowsFacts(output string, collectedAt time.Time) (Facts, error) {
-	invalid := locales.NewError(locales.MessageTheServerReturnedUnrecognizedWindowsInformation)
+	invalid := locales.Err("messageTheServerReturnedUnrecognizedWindowsInformation")
 	_, encoded, found := strings.Cut(output, windowsFactsMarker)
 	if !found {
 		return Facts{}, invalid
@@ -93,7 +93,7 @@ func parseWindowsFacts(output string, collectedAt time.Time) (Facts, error) {
 		raw[name] = string(data)
 	}
 	if raw["error"] != "" {
-		return Facts{}, errors.New(locales.MessageUnableToReadWindowsInformation() + raw["error"])
+		return Facts{}, errors.New(locales.T("messageUnableToReadWindowsInformation") + raw["error"])
 	}
 	facts := Facts{Platform: Windows, OSID: "windows", OSName: strings.TrimSpace(raw["caption"]), Hostname: raw["hostname"],
 		OSVersion: raw["display"], Kernel: raw["version"], Arch: raw["arch"], Shell: windowsShell(raw["shell"]), CollectedAt: collectedAt}
@@ -107,7 +107,7 @@ func parseWindowsFacts(output string, collectedAt time.Time) (Facts, error) {
 		facts.Kernel += "." + raw["ubr"]
 	}
 	if !facts.Valid() {
-		return Facts{}, locales.NewError(locales.MessageUnableToReadWindowsHostnameOrSystemVersion)
+		return Facts{}, locales.Err("messageUnableToReadWindowsHostnameOrSystemVersion")
 	}
 	return facts, nil
 }

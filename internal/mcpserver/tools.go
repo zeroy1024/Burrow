@@ -49,29 +49,29 @@ func decodeInput(name string, raw json.RawMessage) (Input, error) {
 	}
 	var object map[string]json.RawMessage
 	if !utf8.Valid(raw) {
-		return in, fail("invalid_argument", locales.MessageToolArgumentsMustBeAJsonObject())
+		return in, fail("invalid_argument", locales.T("messageToolArgumentsMustBeAJsonObject"))
 	}
 	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
-		return in, fail("invalid_argument", locales.MessageToolArgumentsMustBeAJsonObject())
+		return in, fail("invalid_argument", locales.T("messageToolArgumentsMustBeAJsonObject"))
 	}
 	schema := toolSchema(name)
 	for key := range object {
 		if _, ok := schema["properties"].(map[string]any)[key]; !ok {
-			return in, fail("invalid_argument", locales.MessageUnsupportedToolArgument())
+			return in, fail("invalid_argument", locales.T("messageUnsupportedToolArgument"))
 		}
 	}
 	for _, key := range schema["required"].([]string) {
 		if value, ok := object[key]; !ok || string(value) == "null" {
-			return in, fail("invalid_argument", locales.MessageMissingRequiredToolArgument())
+			return in, fail("invalid_argument", locales.T("messageMissingRequiredToolArgument"))
 		}
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
-		return in, fail("invalid_argument", locales.MessageIncorrectToolArgumentType())
+		return in, fail("invalid_argument", locales.T("messageIncorrectToolArgumentType"))
 	}
 	if in.Timeout < 0 || in.Timeout > int(maxExecTimeout/time.Second) || in.Offset < 0 ||
 		name != "files_read" && in.Offset > 1000000 || in.Limit < 0 || in.Limit > 1000 ||
 		in.Length < 0 || in.Length > MaxText {
-		return in, fail("invalid_argument", locales.MessageArgumentsExceedServerLimits())
+		return in, fail("invalid_argument", locales.T("messageArgumentsExceedServerLimits"))
 	}
 	if in.Limit == 0 {
 		in.Limit = 100
@@ -83,26 +83,26 @@ func decodeInput(name string, raw json.RawMessage) (Input, error) {
 		in.Length = 65536
 	}
 	if len(in.Path) > 4096 || len(in.LocalPath) > 4096 || len(in.Command) > 65536 || len(in.Text) > MaxText || strings.ContainsRune(in.Command, 0) || strings.ContainsRune(in.Path, 0) {
-		return in, fail("invalid_argument", locales.MessageTheCommandPathOrTextExceedsLimitsOrContainsInvalidCharacters())
+		return in, fail("invalid_argument", locales.T("messageTheCommandPathOrTextExceedsLimitsOrContainsInvalidCharacters"))
 	}
 	if name == "ssh_exec" && strings.TrimSpace(in.Command) == "" {
-		return in, fail("invalid_argument", locales.MessageCommandCannotBeEmpty())
+		return in, fail("invalid_argument", locales.T("messageCommandCannotBeEmpty"))
 	}
 	if strings.HasPrefix(name, "files_") {
 		if !path.IsAbs(in.Path) || in.Path == "" {
-			return in, fail("invalid_argument", locales.MessageRemotePathMustBeAbsolute())
+			return in, fail("invalid_argument", locales.T("messageRemotePathMustBeAbsolute"))
 		}
 		if hasDotPathSegment(in.Path) {
-			return in, fail("invalid_argument", locales.MessageTheCommandPathOrTextExceedsLimitsOrContainsInvalidCharacters())
+			return in, fail("invalid_argument", locales.T("messageTheCommandPathOrTextExceedsLimitsOrContainsInvalidCharacters"))
 		}
 		in.Path = path.Clean(in.Path)
 	}
 	if name == "files_write" && in.Mode != "create" && in.Mode != "replace" {
-		return in, fail("invalid_argument", locales.MessageWriteModeMustBeCreateOrReplace())
+		return in, fail("invalid_argument", locales.T("messageWriteModeMustBeCreateOrReplace"))
 	}
 	if name == "files_upload" || name == "files_download" {
 		if !slices.Contains([]string{"error", "overwrite", "skip", "rename"}, in.Conflict) {
-			return in, fail("invalid_argument", locales.MessageSpecifyAnErrorOverwriteSkipOrRenameConflictPolicy())
+			return in, fail("invalid_argument", locales.T("messageSpecifyAnErrorOverwriteSkipOrRenameConflictPolicy"))
 		}
 	}
 	return in, nil
@@ -133,7 +133,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
-		return out, fail("service_stopped", locales.MessageMcpServiceStopped())
+		return out, fail("service_stopped", locales.T("messageMcpServiceStopped"))
 	}
 	s.operations.Add(1)
 	s.mu.Unlock()
@@ -159,7 +159,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			return out, s.storageFault(err)
 		}
 		out["operation_id"] = busy.ID
-		return out, fail("busy", locales.MessageTheMaximumNumberOfConcurrentMcpCallsHasBeenReached())
+		return out, fail("busy", locales.T("messageTheMaximumNumberOfConcurrentMcpCallsHasBeenReached"))
 	}
 	op := store.MCPOperation{ID: rand.Text(), KeyID: keyID, Action: name, Status: "running", StartedAt: time.Now().UTC(), Timeline: []store.MCPEvent{{Stage: "accepted", At: time.Now().UTC()}}}
 	if inbound != nil {
@@ -267,13 +267,13 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		s.Changed()
 	}()
 	if key.State != "active" || s.fault.Load() {
-		return out, fail("permission_denied", locales.MessageTheAccessKeyIsInvalidOrMcpStorageIsUnavailable())
+		return out, fail("permission_denied", locales.T("messageTheAccessKeyIsInvalidOrMcpStorageIsUnavailable"))
 	}
 	if !s.Accepting() && !strings.HasPrefix(name, "tasks_") {
-		return out, fail("service_stopped", locales.MessageMcpServiceStopped())
+		return out, fail("service_stopped", locales.T("messageMcpServiceStopped"))
 	}
 	if toolDescription(name) == "" {
-		return out, fail("unknown_tool", locales.MessageUnsupportedTool())
+		return out, fail("unknown_tool", locales.T("messageUnsupportedTool"))
 	}
 	in, err := decodeInput(name, raw)
 	if err != nil {
@@ -321,12 +321,9 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		started.Command, started.Path, started.LocalPath = redact(in.Command), redact(in.Path), redact(in.LocalPath)
 		s.Observe(started)
 	}
-	policies, err := s.Store.MCPPolicies(ctx)
+	policies, err := s.loadPolicies(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return out, ctx.Err()
-		}
-		return out, s.storageFault(err)
+		return out, err
 	}
 	versions := make(map[string]int)
 	category := "files"
@@ -366,7 +363,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	}
 	if name == "ssh_exec" {
 		if connection.Protocol != "ssh" {
-			return out, fail("invalid_argument", locales.MessageThisConnectionDoesNotSupportSshCommands())
+			return out, fail("invalid_argument", locales.T("messageThisConnectionDoesNotSupportSshCommands"))
 		}
 		if err := s.CheckCommand(ctx, key.ID, connection.ID, in.Command); err != nil {
 			return out, err
@@ -400,7 +397,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			return out, errors.Join(err, encodeErr)
 		}
 		if result.Truncated {
-			return out, fail("output_limit", locales.MessageCommandOutputExceededTheServerLimitAndWasTruncated())
+			return out, fail("output_limit", locales.T("messageCommandOutputExceededTheServerLimitAndWasTruncated"))
 		}
 		return out, err
 	}
@@ -471,7 +468,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		return out, err
 	}
 	if entry.Symlink && name != "files_stat" {
-		return out, fail("path_unverifiable", locales.MessageFileToolsDoNotFollowSymbolicLinks())
+		return out, fail("path_unverifiable", locales.T("messageFileToolsDoNotFollowSymbolicLinks"))
 	}
 	observedBytes := int64(0)
 	switch name {
@@ -487,7 +484,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		out["entries"], out["total"], out["has_more"] = entries[from:min(from+in.Limit, len(entries))], len(entries), from+in.Limit < len(entries)
 	case "files_read":
 		if entry.Directory || entry.ModeKnown && !entry.Mode.IsRegular() {
-			return out, fail("invalid_argument", locales.MessageOnlyRegularTextFilesCanBeRead())
+			return out, fail("invalid_argument", locales.T("messageOnlyRegularTextFilesCanBeRead"))
 		}
 		reader, err := client.OpenRead(ctx, cleanPath, in.Offset)
 		if err != nil {
@@ -510,7 +507,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			return out, err
 		}
 		if current.ID != connection.ID || current.Identity != connection.Identity {
-			return out, fail("permission_denied", locales.MessageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged())
+			return out, fail("permission_denied", locales.T("messageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged"))
 		}
 		var reopened fileclient.Client
 		defer func() {
@@ -543,7 +540,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		out["text"], out["offset"], out["bytes"], out["truncated"] = string(data), in.Offset, len(data), truncated || more
 		observedBytes = int64(len(data))
 	default:
-		return out, fail("unknown_tool", locales.MessageUnsupportedTool())
+		return out, fail("unknown_tool", locales.T("messageUnsupportedTool"))
 	}
 	op.Result, err = json.Marshal(map[string]any{"bytes": observedBytes, "offset": in.Offset, "truncated": out["truncated"], "total": out["total"]})
 	if err != nil {
@@ -562,16 +559,16 @@ func textWindow(data []byte, length int) ([]byte, bool, error) {
 		if end < length {
 			r, size := utf8.DecodeRune(data[end:])
 			if r == utf8.RuneError && size == 1 || end+size <= length {
-				return nil, false, fail("invalid_argument", locales.MessageTheRequestedRangeIsNotValidUtfText())
+				return nil, false, fail("invalid_argument", locales.T("messageTheRequestedRangeIsNotValidUtfText"))
 			}
 			if end == 0 {
-				return nil, false, fail("invalid_argument", locales.MessageReadLengthTooSmallForUtf8())
+				return nil, false, fail("invalid_argument", locales.T("messageReadLengthTooSmallForUtf8"))
 			}
 		}
 		data = data[:end]
 	}
 	if !utf8.Valid(data) {
-		return nil, false, fail("invalid_argument", locales.MessageTheRequestedRangeIsNotValidUtfText())
+		return nil, false, fail("invalid_argument", locales.T("messageTheRequestedRangeIsNotValidUtfText"))
 	}
 	return data, truncated, nil
 }
@@ -605,7 +602,7 @@ func (s *Service) taskTool(ctx context.Context, keyID, name string, in Input, ou
 	task, err := s.Store.MCPTask(ctx, in.TaskID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return out, fail("permission_denied", locales.MessageTheTaskDoesNotExistOrDoesNotBelongToThisKey())
+			return out, fail("permission_denied", locales.T("messageTheTaskDoesNotExistOrDoesNotBelongToThisKey"))
 		}
 		if ctx.Err() != nil {
 			return out, ctx.Err()
@@ -613,7 +610,7 @@ func (s *Service) taskTool(ctx context.Context, keyID, name string, in Input, ou
 		return out, s.storageFault(err)
 	}
 	if task.KeyID != keyID {
-		return out, fail("permission_denied", locales.MessageTheTaskDoesNotExistOrDoesNotBelongToThisKey())
+		return out, fail("permission_denied", locales.T("messageTheTaskDoesNotExistOrDoesNotBelongToThisKey"))
 	}
 	if name == "tasks_cancel" {
 		if err := s.Backend.ControlTask(ctx, task.ID, "cancel"); err != nil {
@@ -640,6 +637,6 @@ func (s *Service) recoveryTool(ctx context.Context, key store.MCPKey, name strin
 		return out, err
 	}
 	out["audit_persisted"] = false
-	out["audit_warning"] = locales.MessageAuditStorageFailedThisQueryOrCancellationCouldNotBePersisted()
+	out["audit_warning"] = locales.T("messageAuditStorageFailedThisQueryOrCancellationCouldNotBePersisted")
 	return s.taskTool(ctx, key.ID, name, in, out)
 }
