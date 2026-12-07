@@ -2,17 +2,15 @@ package desktop
 
 import (
 	"fmt"
-	"github.com/zeroy1024/Burrow/internal/workspace"
-	"runtime"
 	"slices"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
+	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/termtheme"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
+	"github.com/zeroy1024/Burrow/internal/workspace"
 )
 
 type closedWorkspaceTab struct {
@@ -33,56 +31,34 @@ func (a *app) navigationSelected(target section) bool {
 	return a.activeSection() == target
 }
 
-func (a *app) translucencyEnabled(c *ui.Context) bool {
-	return a.prefs.Translucency && !a.reduceTransparency
+func (a *app) themeEnv() desktophost.ThemeEnv {
+	return desktophost.ThemeEnv{
+		Tokens:             theme.Current(),
+		UITheme:            a.theme,
+		Translucency:       a.prefs.Translucency,
+		ReduceTransparency: a.reduceTransparency,
+		HighContrast:       a.highContrast,
+		ReduceMotion:       a.prefs.ReduceMotion,
+	}
 }
 
-func windowContentVibrancy() bool {
-	return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+func (a *app) translucencyEnabled(c *ui.Context) bool {
+	return a.themeEnv().TranslucencyEnabled()
 }
 
 func (a *app) surfaceTranslucent(c *ui.Context) bool {
-	return windowContentVibrancy() && a.translucencyEnabled(c) && c.Vibrancy() && !c.Preferences().HighContrast
+	return a.themeEnv().SurfaceTranslucent(c)
 }
 
 func (a *app) cardProps(c *ui.Context, variant uikit.CardVariant) uikit.CardProps {
-	return uikit.CardProps{
-		Clip:        true,
-		Variant:     variant,
-		Translucent: a.surfaceTranslucent(c),
-	}
-}
-
-func windowVibrancy() mygo.Vibrancy {
-	switch runtime.GOOS {
-	case "darwin":
-		return mygo.VibrancySidebar
-	case "windows":
-		return mygo.VibrancyMica
-	default:
-		return mygo.VibrancyTitlebar
-	}
-}
-
-func flyoutVibrancy() mygo.Vibrancy {
-	switch runtime.GOOS {
-	case "darwin":
-		return mygo.VibrancyPopover
-	case "windows":
-		return mygo.VibrancyAcrylic
-	default:
-		return mygo.VibrancyNone
-	}
+	return a.themeEnv().CardProps(c, variant)
 }
 
 func (a *app) syncWindowMaterial() {
 	if a.window == nil {
 		return
 	}
-	material := mygo.VibrancyNone
-	if a.prefs.Translucency && !a.reduceTransparency {
-		material = windowVibrancy()
-	}
+	material := desktophost.DesiredWindowVibrancy(a.themeEnv().TranslucencyEnabled())
 	if material != a.windowMaterial {
 		a.windowMaterial = material
 		a.window.SetVibrancy(material)
@@ -90,7 +66,7 @@ func (a *app) syncWindowMaterial() {
 }
 
 func (a *app) positionAnimation(animation ui.Animation) ui.Animation {
-	return uikit.Position(animation, a.prefs.ReduceMotion)
+	return a.themeEnv().PositionAnimation(animation)
 }
 
 func (a *app) actionPressed(c *ui.Context, id string) bool {
@@ -297,22 +273,20 @@ func (a *app) cycleTab(direction int) {
 	}
 }
 
+func appMenuLabels() desktophost.AppMenuLabels {
+	return desktophost.AppMenuLabels{
+		Settings:        locales.T("messageSettings"),
+		CheckUpdates:    locales.T("updateCheckMenu"),
+		Tabs:            locales.T("messageTabs"),
+		PreviousTab:     locales.T("messagePreviousTab"),
+		NextTab:         locales.T("messageNextTab"),
+		RunInBackground: locales.T("messageRunInBackground"),
+	}
+}
+
 func (a *app) installAppMenu() func() {
-	settings := &mygo.MenuItem{
-		Label: locales.T("messageSettings"),
-		Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettingsFromMenu() },
-	}
-	checkUpdates := &mygo.MenuItem{
-		Label: locales.T("updateCheckMenu"),
-		Click: func(*mygo.MenuItem, *mygo.Window) {
-			if !a.businessReady() || a.migrationDraft != nil {
-				return
-			}
-			updater.CheckForUpdates()
-		},
-	}
-	cycle := func(direction int) func(*mygo.MenuItem, *mygo.Window) {
-		return func(*mygo.MenuItem, *mygo.Window) {
+	cycle := func(direction int) func() {
+		return func() {
 			// AppKit handles Control-Tab before the native view's keyDown.
 			// Menu accelerators need their own guard for the UI's modal scope.
 			if !a.businessReady() || a.settingsUI.open || a.settingsUI.recording != "" || a.anyModalOpen() {
@@ -322,58 +296,28 @@ func (a *app) installAppMenu() func() {
 			a.window.Invalidate()
 		}
 	}
-	previous := &mygo.MenuItem{
-		Label: locales.T("messagePreviousTab"), Accelerator: "Ctrl+Shift+Tab", Click: cycle(-1),
-	}
-	next := &mygo.MenuItem{
-		Label: locales.T("messageNextTab"), Accelerator: "Ctrl+Tab", Click: cycle(1),
-	}
-	tabs := &mygo.MenuItem{
-		Label: locales.T("messageTabs"), Submenu: []*mygo.MenuItem{previous, next},
-	}
-	a.backgroundMenu = &mygo.MenuItem{
-		Label: locales.T("messageRunInBackground"), Hidden: true,
-		Click: func(*mygo.MenuItem, *mygo.Window) { a.hideMainWindow() },
-	}
-	a.quitMenu = &mygo.MenuItem{Role: mygo.RoleQuit}
-	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "Burrow", Submenu: []*mygo.MenuItem{
-			settings, checkUpdates,
-			{Type: mygo.MenuItemSeparator}, a.backgroundMenu, a.quitMenu,
-		}},
-		{Role: mygo.RoleEditMenu},
-		tabs,
-		{Role: mygo.RoleWindowMenu},
+	a.appMenu = desktophost.InstallAppMenu(appMenuLabels(), desktophost.AppMenuHandlers{
+		OnSettings: a.openSettingsFromMenu,
+		OnCheckUpdates: func() {
+			if !a.businessReady() || a.migrationDraft != nil {
+				return
+			}
+			desktophost.CheckForUpdates()
+		},
+		OnPreviousTab: cycle(-1),
+		OnNextTab:     cycle(1),
+		OnBackground:  a.hideMainWindow,
 	})
-	mygo.App.SetMenu(menu)
 	a.syncQuitShortcut()
-	return mygo.App.OnLocaleChanged(func(string) {
-		settings.SetLabel(locales.T("messageSettings"))
-		checkUpdates.SetLabel(locales.T("updateCheckMenu"))
-		tabs.SetLabel(locales.T("messageTabs"))
-		previous.SetLabel(locales.T("messagePreviousTab"))
-		next.SetLabel(locales.T("messageNextTab"))
-		a.backgroundMenu.SetLabel(locales.T("messageRunInBackground"))
+	return desktophost.OnLocaleChanged(func(string) {
+		a.appMenu.SetLabels(appMenuLabels())
 		a.refreshLocalizedViews()
 		a.refreshTray()
 	})
 }
 
 func (a *app) syncQuitShortcut() {
-	if runtime.GOOS != "darwin" {
-		return
-	}
-	quitShortcut, backgroundShortcut := "Cmd+Q", ""
-	if a.prefs.CmdQBackground {
-		quitShortcut, backgroundShortcut = "", "Cmd+Q"
-	}
-	// Keep explicit quit actions intact; only the app menu owns Command+Q.
-	a.quitMenu.SetAccelerator(quitShortcut)
-	a.backgroundMenu.SetAccelerator(backgroundShortcut)
-	a.backgroundMenu.SetVisible(a.prefs.CmdQBackground)
-	if a.tray.quit != nil {
-		a.tray.quit.SetAccelerator("")
-	}
+	a.appMenu.SyncQuitShortcut(a.prefs.CmdQBackground, &a.tray.host)
 }
 
 func (a *app) openSettingsFromMenu() {
@@ -531,7 +475,7 @@ func (a *app) afterLastTabClosed() {
 	case "closeWindow":
 		a.window.Close()
 	case "quit":
-		mygo.App.Quit()
+		desktophost.Quit()
 	}
 }
 

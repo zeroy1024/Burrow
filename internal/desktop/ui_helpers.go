@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/profile"
 	"github.com/zeroy1024/Burrow/internal/theme"
@@ -82,14 +82,20 @@ var systems = [profile.SystemCount]systemStyle{
 	profile.SystemFreeBSD:       {name: "FreeBSD", color: brand(0xAB2B28), icon: uikit.LogoIcon(freeBSDLogo), ids: []string{"freebsd"}},
 }
 
-func init() {
+func registerOSLogos() {
+	logos := make([]desktophost.OSLogo, 0, len(systems))
 	for _, system := range systems {
-		uikit.RegisterOS(system.name, uikit.OSAsset{Icon: system.icon, Brand: system.color})
+		logos = append(logos, desktophost.OSLogo{
+			Name:  system.name,
+			Icon:  system.icon,
+			Brand: system.color,
+		})
 	}
+	desktophost.RegisterOSLogos(logos)
 }
 
 func (a *app) motion(c *ui.Context) uikit.MotionMode {
-	return uikit.MotionOverride(a.reduceMotion(c))
+	return a.themeEnv().Motion(c)
 }
 
 func (a *app) sidebarSearch(c *ui.Context, value *string, focus *ui.Handle, label, placeholder string) {
@@ -110,7 +116,7 @@ func localizedDate(value time.Time, date, clock i18n.Style) string {
 }
 
 func localizedDateOptions(value time.Time, options i18n.DateOptions) string {
-	return i18n.FormatDate(mygo.App.Region().FormatLocale(mygo.App.Locale()), value, options)
+	return i18n.FormatDate(desktophost.FormatLocale(), value, options)
 }
 
 func (a *app) refreshLocalizedViews() {

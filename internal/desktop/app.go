@@ -11,9 +11,9 @@ import (
 
 	"github.com/egoist/mygo"
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
-	updatewindow "github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/localfs"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
@@ -140,8 +140,7 @@ type app struct {
 	forwardUI               forwardPanel
 	window                  *mygo.Window
 	tray                    trayState
-	quitMenu                *mygo.MenuItem
-	backgroundMenu          *mygo.MenuItem
+	appMenu                 *desktophost.AppMenu
 	windowMaterial          mygo.Vibrancy
 	minimumWindow           [2]int
 	workArea                ui.Handle
@@ -275,15 +274,12 @@ func (a *app) flushFileDrag(drag *fileDrag) {
 }
 
 func appVersion() string {
-	if version := mygo.App.Version(); version != "" {
-		return version
-	}
-	// Plain go run has no package version metadata.
-	return "dev"
+	return desktophost.AppVersion()
 }
 
 // Run starts the native desktop application and its main window.
 func Run() (runErr error) {
+	registerOSLogos()
 	directory, err := configureDataDirectory()
 	if err != nil {
 		return err
@@ -361,7 +357,7 @@ func Run() (runErr error) {
 		a.security.errorText = locales.ErrorText(err)
 	}
 	a.applyUpdatePreferences()
-	mygo.Use(updatewindow.Plugin)
+	desktophost.EnableUpdaterWindow()
 	if vaultErr != nil {
 		a.security.errorText = locales.ErrorText(vaultErr)
 		a.security.status = "blocked"
@@ -375,9 +371,7 @@ func Run() (runErr error) {
 		if a.window != nil {
 			a.window.Invalidate()
 		}
-		if a.tray.panel != nil {
-			a.tray.panel.Invalidate()
-		}
+		a.tray.host.InvalidatePanel()
 	})
 	defer stopTokens()
 	stopTerminal := termtheme.OnChange(func(*termtheme.Scheme) {
@@ -401,7 +395,7 @@ func Run() (runErr error) {
 		a.highContrast = mygo.Theme.Preferences().HighContrast
 		a.syncAppearance()
 		t := theme.Current()
-		material := windowVibrancy()
+		material := desktophost.WindowVibrancy()
 		a.window = mygo.NewWindow(mygo.WindowOptions{
 			Title:                "Burrow",
 			Hidden:               true,
@@ -426,13 +420,13 @@ func Run() (runErr error) {
 			}
 			e.PreventDefault()
 			if a.prefs.WindowClose == "background" {
-				if a.tray.icon != nil {
+				if a.tray.host.Active() {
 					a.hideMainWindow()
 					return
 				}
-				a.reportTrayError(a.tray.err)
+				a.reportTrayError(a.tray.host.Err())
 			}
-			mygo.App.Quit()
+			desktophost.Quit()
 		})
 		if stopMenuLocale != nil {
 			stopMenuLocale()
@@ -533,9 +527,9 @@ func Run() (runErr error) {
 					a.quitReady = true
 					a.syncLifecycle()
 					if a.migrationRestart {
-						mygo.App.Relaunch()
+						desktophost.Relaunch()
 					} else {
-						mygo.App.Quit()
+						desktophost.Quit()
 					}
 				})
 			})

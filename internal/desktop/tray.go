@@ -4,84 +4,39 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"runtime"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/assets"
+	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/locales"
 	"github.com/zeroy1024/Burrow/internal/theme"
 	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 type trayState struct {
-	icon                                 *mygo.Tray
-	open, status, toggle, settings, quit *mygo.MenuItem
-	err                                  error
-	// panel is the open flyout of a click on the icon, nil while closed;
-	// panelHeight is its last measured height, which it opens at again.
-	panel       *mygo.Window
-	panelHeight int
+	host  desktophost.Tray
+	panel *mygo.Window // mirrored from host.Tray.Panel() while core_bridge reads a.tray.panel
 }
-
-// trayPanelSupported reports whether the icon reports clicks, so a click can
-// open the panel. Linux's AppIndicator only shows menus.
-func trayPanelSupported() bool { return runtime.GOOS != "linux" }
 
 func (a *app) syncTray() error {
 	if !a.prefs.ShowTray {
 		a.destroyTray()
 		return nil
 	}
-	if a.tray.icon != nil {
+	if a.tray.host.Active() {
 		a.refreshTray()
 		return nil
 	}
-	a.tray.open = &mygo.MenuItem{Click: func(*mygo.MenuItem, *mygo.Window) { a.showMainWindow() }}
-	a.tray.status = &mygo.MenuItem{Disabled: true}
-	a.tray.toggle = &mygo.MenuItem{Click: func(*mygo.MenuItem, *mygo.Window) { a.toggleMCPFromTray() }}
-	a.tray.settings = &mygo.MenuItem{Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettingsFromMenu() }}
-	a.tray.quit = &mygo.MenuItem{Role: mygo.RoleQuit}
-	menu := mygo.NewMenu([]*mygo.MenuItem{
-		a.tray.open,
-		mygo.Separator(),
-		a.tray.status,
-		a.tray.toggle,
-		mygo.Separator(),
-		a.tray.settings,
-		a.tray.quit,
-	})
-	options := mygo.TrayOptions{
-		ID: "burrow", Icon: assets.IconPNG, ToolTip: "Burrow", Menu: menu,
-	}
-	if runtime.GOOS == "darwin" {
-		options.Icon = assets.TrayTemplatePNG
-		options.IconIsTemplate = true
-	}
-	if trayPanelSupported() {
-		// Without a menu the click reaches OnClick; the native menu stays
-		// on the secondary click.
-		options.Menu = nil
-	}
-	icon, err := mygo.NewTray(options)
-	if err != nil {
-		a.tray = trayState{err: err}
+	if err := a.tray.host.Ensure(desktophost.TrayHandlers{
+		OnOpen:         a.showMainWindow,
+		OnToggleMCP:    a.toggleMCPFromTray,
+		OnOpenSettings: a.openSettingsFromMenu,
+		OnTogglePanel:  a.toggleTrayPanel,
+	}); err != nil {
 		return err
-	}
-	a.tray.err = nil
-	a.tray.icon = icon
-	if trayPanelSupported() {
-		icon.OnClick(a.toggleTrayPanel)
-		icon.OnRightClick(func() {
-			a.closeTrayPanel()
-			// Set for this popup only, so that clicks keep toggling the panel.
-			icon.SetMenu(menu)
-			defer icon.SetMenu(nil)
-			icon.PopUpMenu()
-		})
 	}
 	a.syncQuitShortcut()
 	a.refreshTray()
@@ -89,23 +44,14 @@ func (a *app) syncTray() error {
 }
 
 func (a *app) destroyTray() {
-	a.closeTrayPanel()
-	if a.tray.icon != nil {
-		a.tray.icon.Destroy()
-	}
+	a.tray.host.Destroy()
 	a.tray = trayState{}
 }
 
 func (a *app) refreshTray() {
-	if a.tray.icon == nil {
+	if !a.tray.host.Active() {
 		return
 	}
-	if a.tray.panel != nil {
-		a.tray.panel.Invalidate()
-	}
-	a.tray.open.SetLabel(locales.T("messageOpenBurrow"))
-	a.tray.settings.SetLabel(locales.T("messageSettings"))
-	a.tray.settings.SetEnabled(a.businessReady())
 	status := locales.T("messageMcpUnavailable")
 	running := false
 	available := a.mcpCtrl != nil
@@ -122,13 +68,18 @@ func (a *app) refreshTray() {
 			status = locales.T("messageMcpServiceError")
 		}
 	}
-	a.tray.status.SetLabel(fmt.Sprintf(locales.T("messageTrayMcpStatus"), status))
 	label := locales.T("messageStartMcpService")
 	if running {
 		label = locales.T("messageStopMcpService")
 	}
-	a.tray.toggle.SetLabel(label)
-	a.tray.toggle.SetEnabled(available && a.businessReady() && !a.mcpBusy())
+	a.tray.host.UpdateMenu(desktophost.TrayLabels{
+		Open:            locales.T("messageOpenBurrow"),
+		Settings:        locales.T("messageSettings"),
+		SettingsEnabled: a.businessReady(),
+		Status:          fmt.Sprintf(locales.T("messageTrayMcpStatus"), status),
+		Toggle:          label,
+		ToggleEnabled:   available && a.businessReady() && !a.mcpBusy(),
+	})
 }
 
 func (a *app) toggleMCPFromTray() {
@@ -154,7 +105,7 @@ func (a *app) setBackgroundPreferences(closeAction string, showTray, cmdQBackgro
 	}
 	a.prefs.ShowTray = showTray
 	trayChanged := showTray != previousTray
-	needsBackgroundIcon := a.prefs.BackgroundEnabled() && a.tray.icon == nil
+	needsBackgroundIcon := a.prefs.BackgroundEnabled() && !a.tray.host.Active()
 	if trayChanged || needsBackgroundIcon {
 		if err := a.syncTray(); err != nil {
 			a.prefs.WindowClose, a.prefs.ShowTray = previousClose, previousTray
@@ -177,9 +128,7 @@ func (a *app) reportTrayError(err error) {
 
 func (a *app) showMainWindow() {
 	if a.window != nil {
-		if runtime.GOOS == "darwin" && mygo.App.ActivationPolicy() != mygo.ActivationPolicyRegular {
-			mygo.App.Dock.Show()
-		}
+		desktophost.ShowDockIfHidden()
 		a.window.Show()
 		a.syncMCPApproverAttached(true)
 		a.refreshTray()
@@ -190,15 +139,15 @@ func (a *app) hideMainWindow() {
 	if a.lifecyclePhase() == phaseQuitting {
 		return
 	}
-	if a.tray.icon == nil {
-		a.reportTrayError(a.tray.err)
+	if !a.tray.host.Active() {
+		a.reportTrayError(a.tray.host.Err())
 		return
 	}
 	a.splash.dismiss()
 	a.window.Hide()
 	a.syncMCPApproverAttached(false)
-	if runtime.GOOS == "darwin" && a.prefs.HideDockInBackground {
-		mygo.App.Dock.Hide()
+	if a.prefs.HideDockInBackground {
+		desktophost.HideDock()
 	}
 	if !a.security.initialized {
 		return
@@ -229,44 +178,27 @@ const trayPanelRefresh = time.Second
 const trayPanelHeight = 240
 
 func (a *app) toggleTrayPanel() {
-	if a.tray.panel != nil {
+	if a.tray.host.PanelOpen() {
 		a.closeTrayPanel()
 		return
 	}
 	t := theme.Current()
-	height := a.tray.panelHeight
-	if height == 0 {
-		height = trayPanelHeight
-	}
-	material := mygo.VibrancyNone
-	if a.prefs.Translucency && !a.reduceTransparency && !a.highContrast {
-		material = flyoutVibrancy()
-	}
-	panel := mygo.NewFlyout(mygo.FlyoutOptions{
-		Tray:         a.tray.icon,
-		Placement:    mygo.PlacementBottom,
-		Gap:          int(4),
+	a.tray.host.OpenPanel(desktophost.FlyoutConfig{
 		Width:        int(t.Size.TrayPanel),
-		Height:       height,
-		Focusable:    true,
-		Shadow:       true,
-		Vibrancy:     material,
+		Height:       trayPanelHeight,
 		CornerRadius: int(t.Radius.Window),
-		Content:      ui.View(a.trayPanelView),
+		Translucent:  a.prefs.Translucency && !a.reduceTransparency && !a.highContrast,
+		Content:      a.trayPanelView,
+		OnClosed: func() {
+			a.tray.panel = a.tray.host.Panel()
+		},
 	})
-	a.tray.panel = panel
-	panel.OnClosed(func() {
-		if a.tray.panel == panel {
-			a.tray.panel = nil
-		}
-	})
+	a.tray.panel = a.tray.host.Panel()
 }
 
 func (a *app) closeTrayPanel() {
-	if a.tray.panel != nil {
-		a.tray.panel.Close()
-		a.tray.panel = nil
-	}
+	a.tray.host.ClosePanel()
+	a.tray.panel = nil
 }
 
 func (a *app) trayPanelView(c *ui.Context) {
@@ -301,11 +233,8 @@ func (a *app) trayPanelView(c *ui.Context) {
 	}
 	// Native UI does not fit a flyout to its content: follow the column's
 	// height as sessions and transfers come and go.
-	if height := int(math.Ceil(float64(content.Bounds().H))); height > 0 && height != a.tray.panelHeight {
-		a.tray.panelHeight = height
-		if a.tray.panel != nil {
-			a.tray.panel.SetSize(int(t.Size.TrayPanel), height)
-		}
+	if height := int(math.Ceil(float64(content.Bounds().H))); height > 0 {
+		a.tray.host.ResizePanel(int(t.Size.TrayPanel), height)
 	}
 	if a.ctx.Err() == nil {
 		live := make([]*remoteSession, 0, len(sessions))
@@ -360,7 +289,7 @@ func (a *app) trayPanelMCP(c *ui.Context) {
 				})
 				addressCopy.Root.AlignSelf(ui.Start).MinWidth(0)
 				if addressCopy.Copied {
-					mygo.Clipboard.WriteText("http://" + address + "/mcp")
+					desktophost.WriteClipboardText("http://" + address + "/mcp")
 				}
 			})
 			calls := locales.T("messageCallsToday") + " " + strconv.Itoa(a.mcp.todayCalls)
@@ -578,7 +507,7 @@ func (a *app) trayPanelActions(c *ui.Context) {
 			Key: "tray-quit", Label: locales.T("messageQuitApp"),
 		}).Clicked() {
 			a.closeTrayPanel()
-			mygo.App.Quit()
+			desktophost.Quit()
 		}
 	})
 }

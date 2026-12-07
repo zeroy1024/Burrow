@@ -2,6 +2,11 @@
 
 package desktop
 
-import "github.com/zeroy1024/Burrow/internal/vault"
+import (
+	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/vault"
+)
 
-func legacyUnlockKeys() vault.KeyStore { return nil }
+func legacyUnlockKeys() vault.KeyStore {
+	return desktophost.LegacyUnlockKeys()
+}

@@ -1,8 +1,9 @@
-package desktop
+package host
 
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -38,13 +39,13 @@ func TestUpdateSourceMirrorPrefixesGitHubDownloads(t *testing.T) {
 		path, agent = r.URL.Path, r.Header.Get("User-Agent")
 		io.WriteString(w, "manifest")
 	})
-	body, err := updateSource{mirror: "https://mirror.example/"}.Manifest(t.Context(), false)
+	body, err := UpdateSource{Mirror: "https://mirror.example/"}.Manifest(t.Context(), false)
 	if err != nil {
 		t.Fatalf("Manifest: %v", err)
 	}
 	data, _ := io.ReadAll(body)
 	body.Close()
-	want := "/https://github.com/" + updateRepository + "/releases/latest/download/update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
+	want := "/https://github.com/" + UpdateRepository + "/releases/latest/download/update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
 	if string(data) != "manifest" || path != want || agent != "burrow-updater" {
 		t.Fatalf("mirror request = %q (agent %q, body %q), want %q", path, agent, data, want)
 	}
@@ -54,7 +55,7 @@ func TestUpdateSourceMirrorLeavesOtherHostsAlone(t *testing.T) {
 	var path string
 	useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) { path = r.URL.Path })
 	// Only github.com URLs are rewritten; GitHub release asset CDN URLs are fetched as given.
-	body, err := updateSource{mirror: "https://mirror.example"}.Open(t.Context(), "https://objects.githubusercontent.com/burrow/asset.zip")
+	body, err := UpdateSource{Mirror: "https://mirror.example"}.Open(t.Context(), "https://objects.githubusercontent.com/burrow/asset.zip")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -66,25 +67,25 @@ func TestUpdateSourceMirrorLeavesOtherHostsAlone(t *testing.T) {
 
 func TestUpdateSourceRequiresHTTPSAndSuccess(t *testing.T) {
 	useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/repos/"+updateRepository+"/releases" {
+		if r.URL.Path == "/repos/"+UpdateRepository+"/releases" {
 			io.WriteString(w, `[{"tag_name":"   "}]`)
 			return
 		}
 		http.NotFound(w, r)
 	})
-	if body, err := (updateSource{}).Open(t.Context(), "http://github.com/"+updateRepository+"/releases/latest/download/asset.zip"); err == nil {
+	if body, err := (UpdateSource{}).Open(t.Context(), "http://github.com/"+UpdateRepository+"/releases/latest/download/asset.zip"); err == nil {
 		body.Close()
 		t.Fatal("downloaded an update over plain HTTP")
 	} else if !strings.Contains(err.Error(), "HTTPS") {
 		t.Fatalf("plain HTTP error does not name the requirement: %v", err)
 	}
-	if body, err := (updateSource{}).Open(t.Context(), "https://github.com/"+updateRepository+"/releases/latest/download/missing.json"); err == nil {
+	if body, err := (UpdateSource{}).Open(t.Context(), "https://github.com/"+UpdateRepository+"/releases/latest/download/missing.json"); err == nil {
 		body.Close()
 		t.Fatal("a 404 response was returned as update content")
 	} else if !strings.Contains(err.Error(), "404") {
 		t.Fatalf("status error does not carry the response status: %v", err)
 	}
-	if body, err := (updateSource{}).Manifest(t.Context(), true); err == nil {
+	if body, err := (UpdateSource{}).Manifest(t.Context(), true); err == nil {
 		body.Close()
 		t.Fatal("Manifest accepted an empty tag_name")
 	}
@@ -107,7 +108,7 @@ func TestUpdateSourceBlocksUnsafeRedirects(t *testing.T) {
 			useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
 				http.Redirect(w, r, tt.location, http.StatusFound)
 			})
-			if body, err := (updateSource{}).Open(t.Context(), "https://github.com/"+updateRepository+"/releases/latest/download/asset.zip"); err == nil {
+			if body, err := (UpdateSource{}).Open(t.Context(), "https://github.com/"+UpdateRepository+"/releases/latest/download/asset.zip"); err == nil {
 				body.Close()
 				t.Fatalf("redirect to %q unexpectedly succeeded", tt.location)
 			}
@@ -118,7 +119,7 @@ func TestUpdateSourceBlocksUnsafeRedirects(t *testing.T) {
 		useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://objects.githubusercontent.com/hop", http.StatusFound)
 		})
-		if body, err := (updateSource{}).Open(t.Context(), "https://github.com/"+updateRepository+"/releases/latest/download/asset.zip"); err == nil {
+		if body, err := (UpdateSource{}).Open(t.Context(), "https://github.com/"+UpdateRepository+"/releases/latest/download/asset.zip"); err == nil {
 			body.Close()
 			t.Fatal("more than 5 redirects unexpectedly succeeded")
 		}
@@ -138,16 +139,16 @@ func TestUpdateMirrorAndOriginValidation(t *testing.T) {
 		"https://mirror.example#frag",
 		"https:///missing-host",
 	}
-	validURL := "https://github.com/" + updateRepository + "/releases/latest/download/update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
+	validURL := "https://github.com/" + UpdateRepository + "/releases/latest/download/update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
 	for _, mirror := range invalidMirrors {
-		prefs := defaultAppPreferences(defaultTerminalSettings())
+		prefs := svccatalog.DefaultPreferences(svccatalog.DefaultTerminalConfig())
 		prefs.UpdateMirror = mirror
 		if err := svccatalog.ValidatePreferences(prefs, nil, []string{"zh-Hans", "en"}); err == nil {
 			t.Errorf("ValidatePreferences accepted invalid UpdateMirror %q", mirror)
 		}
-		if body, err := (updateSource{mirror: mirror}).Open(t.Context(), validURL); err == nil {
+		if body, err := (UpdateSource{Mirror: mirror}).Open(t.Context(), validURL); err == nil {
 			body.Close()
-			t.Errorf("updateSource.Open accepted invalid mirror %q", mirror)
+			t.Errorf("UpdateSource.Open accepted invalid mirror %q", mirror)
 		}
 	}
 
@@ -158,15 +159,15 @@ func TestUpdateMirrorAndOriginValidation(t *testing.T) {
 	for _, badURL := range []string{
 		"https://evil.example/update.zip",
 		"https://github.com/other/repo/releases/latest/download/update.zip",
-		"https://github.com/" + updateRepository + "/releases/../../other/evil",
+		"https://github.com/" + UpdateRepository + "/releases/../../other/evil",
 	} {
-		if body, err := (updateSource{}).Open(t.Context(), badURL); err == nil {
+		if body, err := (UpdateSource{}).Open(t.Context(), badURL); err == nil {
 			body.Close()
-			t.Errorf("updateSource.Open accepted untrusted URL %q", badURL)
+			t.Errorf("UpdateSource.Open accepted untrusted URL %q", badURL)
 		}
 	}
 
-	prefs := defaultAppPreferences(defaultTerminalSettings())
+	prefs := svccatalog.DefaultPreferences(svccatalog.DefaultTerminalConfig())
 	prefs.UpdateMirror = "https://mirror.example/"
 	if err := svccatalog.ValidatePreferences(prefs, nil, []string{"zh-Hans", "en"}); err != nil {
 		t.Fatalf("ValidatePreferences rejected valid mirror: %v", err)
@@ -176,7 +177,7 @@ func TestUpdateMirrorAndOriginValidation(t *testing.T) {
 func TestUpdateSourceWaitsForReadyAndTimesOutStalledBody(t *testing.T) {
 	ready := make(chan struct{})
 	appCtx, appCancel := context.WithCancel(t.Context())
-	src := updateSource{ready: ready, appCtx: appCtx, isReady: func() bool { return false }}
+	src := UpdateSource{Ready: ready, AppCtx: appCtx, IsReady: func() bool { return false }}
 
 	// While locked, Manifest must wait until ready or app cancellation without hitting network.
 	done := make(chan error, 1)
@@ -192,6 +193,17 @@ func TestUpdateSourceWaitsForReadyAndTimesOutStalledBody(t *testing.T) {
 	appCancel()
 	if err := <-done; err == nil {
 		t.Fatal("Manifest succeeded after app cancel while locked")
+	}
+
+	// Ready closed while IsReady returns false must return UnavailableErr / default error.
+	close(ready)
+	sentinel := errors.New("app locked")
+	if _, err := (UpdateSource{
+		Ready:          ready,
+		IsReady:        func() bool { return false },
+		UnavailableErr: sentinel,
+	}).Manifest(t.Context(), false); !errors.Is(err, sentinel) {
+		t.Fatalf("Manifest unavailable error = %v, want %v", err, sentinel)
 	}
 
 	// stalledReadCloser must close an idle stream after its stall timeout.
