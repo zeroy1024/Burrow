@@ -63,6 +63,14 @@ var XtermANSI = [16]color.NRGBA{
 	{0x5c, 0x5c, 0xff, 0xff}, {0xff, 0x00, 0xff, 0xff}, {0x00, 0xff, 0xff, 0xff}, {0xff, 0xff, 0xff, 0xff},
 }
 
+const (
+	// maxCommentBodyBytes caps parsed comment/name payloads so untrusted files
+	// stay bounded while Format's "# name: <v>\n" / "# <c>\n" framing always
+	// fits within maxScanLineBytes on re-Parse.
+	maxCommentBodyBytes = 64 * 1024
+	maxScanLineBytes    = maxCommentBodyBytes + 64
+)
+
 // Parse reads a Ghostty-format theme. Missing keys get fallbacks:
 // background/foreground → Ghostty defaults, cursor-color → foreground,
 // cursor-text → background, selection-background → foreground,
@@ -74,6 +82,7 @@ func Parse(r io.Reader) (*Scheme, error) {
 	var ansiSet [16]bool
 	recognized := false
 	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 4096), maxScanLineBytes)
 	ln := 0
 	leading := true
 	for sc.Scan() {
@@ -88,8 +97,14 @@ func Parse(r io.Reader) (*Scheme, error) {
 		if strings.HasPrefix(line, "#") {
 			body := strings.TrimSpace(strings.TrimPrefix(line, "#"))
 			if v, ok := cutKey(body, "name"); ok && s.Name == "" {
+				if len(v) > maxCommentBodyBytes {
+					return nil, fmt.Errorf("termtheme: line %d: scheme name exceeds %d bytes", ln, maxCommentBodyBytes)
+				}
 				s.Name = v
 			} else if leading {
+				if len(body) > maxCommentBodyBytes {
+					return nil, fmt.Errorf("termtheme: line %d: comment exceeds %d bytes", ln, maxCommentBodyBytes)
+				}
 				s.Comments = append(s.Comments, body)
 			}
 			continue

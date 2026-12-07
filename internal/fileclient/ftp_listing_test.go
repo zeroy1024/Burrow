@@ -346,10 +346,10 @@ func TestFilenameCodecBijectivityAndFTPErrorNormalization(t *testing.T) {
 	for _, tc := range []struct {
 		enc, raw string
 	}{
-		{"GBK", "\xA2\xE3.txt"},      // non-canonical Euro sign (encodes back as 0x80)
-		{"GB18030", "\x80.txt"},      // non-canonical Euro sign (encodes back as 0xA2 0xE3)
+		{"GBK", "\xA2\xE3.txt"},       // non-canonical Euro sign (encodes back as 0x80)
+		{"GB18030", "\x80.txt"},       // non-canonical Euro sign (encodes back as 0xA2 0xE3)
 		{"Shift_JIS", "\xFA\x4A.txt"}, // non-canonical Roman numeral I (encodes back as 0x87 0x54)
-		{"Shift_JIS", "\x80.txt"},    // decodes to U+0080 without FFFD, fails to re-encode
+		{"Shift_JIS", "\x80.txt"},     // decodes to U+0080 without FFFD, fails to re-encode
 	} {
 		codec, err := newFilenameCodec(tc.enc)
 		if err != nil {
@@ -358,6 +358,14 @@ func TestFilenameCodecBijectivityAndFTPErrorNormalization(t *testing.T) {
 		if decoded, err := codec.decode(tc.raw); err == nil {
 			t.Errorf("%s codec.decode(%x) = %q, want bijectivity error", tc.enc, tc.raw, decoded)
 		}
+	}
+	gb18030, err := newFilenameCodec("GB18030")
+	if err != nil {
+		t.Fatalf("newFilenameCodec(GB18030): %v", err)
+	}
+	// GB18030 PUA U+E6B6 encodes to 8339c635 which decodes as U+F6CA.
+	if encoded, err := gb18030.encode("\ue6b6.txt"); err == nil {
+		t.Errorf("GB18030 codec.encode(U+E6B6) = %x, want bijectivity error", encoded)
 	}
 
 	// Standard Linux FTP server 550 messages must normalize to fs.ErrNotExist.

@@ -166,8 +166,13 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 		if protocol == "ftp" && h.session.Files != nil && h.session.Files.FTPTLS != "" && h.session.Files.FTPTLS != "none" {
 			protocol = "ftps"
 		}
-		conn := mcpserver.Connection{ID: h.session.ID, Name: h.name, Protocol: protocol,
-			Host: h.address, Port: h.port, User: h.user, Identity: digest, Runtime: session}
+		// Leave CaseSensitive nil: remote filesystem case sensitivity is not probed,
+		// so mcpserver keeps its conservative OS-based matching default.
+		conn := mcpserver.Connection{
+			ID: h.session.ID, Name: h.name, Protocol: protocol,
+			Host: h.address, Port: h.port, User: h.user, Identity: digest, Runtime: session,
+			CanonicalPaths: mcpCanonicalPaths(protocol),
+		}
 		if protocol == "ssh" {
 			platform := b.a.knownPlatform(h)
 			conn.OS = string(platform)
@@ -180,6 +185,19 @@ func (b *mcpDesktop) captureConnections() ([]mcpserver.Connection, error) {
 	maps.DeleteFunc(b.sessions, func(k string, _ *fileSession) bool { _, ok := seen[k]; return !ok })
 	b.groupConnections(connections)
 	return connections, nil
+}
+
+func mcpCanonicalPaths(protocol string) *bool {
+	switch protocol {
+	case "ssh", "sftp":
+		v := true
+		return &v
+	case "ftp", "ftps":
+		v := false
+		return &v
+	default:
+		return nil
+	}
 }
 
 func (b *mcpDesktop) OpenFiles(ctx context.Context, c mcpserver.Connection) (fileclient.Client, error) {
@@ -407,7 +425,7 @@ func (b *mcpDesktop) Enqueue(ctx context.Context, request mcpserver.TransferRequ
 	}
 	checkSource := func(side, p string, client fileclient.Client, stat func() (fileclient.Entry, error)) (fileclient.Entry, error) {
 		check := func(action string) error {
-			return b.service.CheckFileForOS(ctx, request.Key.ID, request.Connection.ID, side, request.Connection.OS, p, action, client, request.Connection.CanonicalID, request.Connection.DisplayID())
+			return b.service.CheckFileForConnection(ctx, request.Key.ID, request.Connection, side, p, action, client, request.Connection.CanonicalID)
 		}
 		if err := check("browse"); err != nil {
 			return fileclient.Entry{}, err
@@ -840,7 +858,7 @@ func (b *mcpDesktop) checkTransfer(ctx context.Context, task *transferTask, name
 			return err
 		}
 	}
-	return b.service.CheckFileForOS(ctx, task.MCP.KeyID, task.MCP.ConnectionID, side, connection.OS, name, action, client, task.MCP.PolicyConnectionID, connection.DisplayID())
+	return b.service.CheckFileForConnection(ctx, task.MCP.KeyID, connection, side, name, action, client, task.MCP.ConnectionID, task.MCP.PolicyConnectionID)
 }
 
 func (b *mcpDesktop) attachTransfer(task *transferTask) {

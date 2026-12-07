@@ -61,6 +61,90 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLongCommentAndNameRoundTrip(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  func(t *testing.T, s *Scheme)
+	}{
+		{
+			name:  "65535-byte comment line",
+			input: "#" + strings.Repeat("a", 65534) + "\nbackground = #112233\n",
+			want: func(t *testing.T, s *Scheme) {
+				if len(s.Comments) != 1 || len(s.Comments[0]) != 65534 {
+					t.Fatalf("comments len = %d, item0 len = %d", len(s.Comments), len(s.Comments[0]))
+				}
+			},
+		},
+		{
+			name:  "65535-byte name line",
+			input: "#name:" + strings.Repeat("a", 65529) + "\nbackground = #112233\n",
+			want: func(t *testing.T, s *Scheme) {
+				if len(s.Name) != 65529 {
+					t.Fatalf("name len = %d, want 65529", len(s.Name))
+				}
+			},
+		},
+		{
+			name:  "maxCommentBodyBytes comment",
+			input: "#" + strings.Repeat("c", maxCommentBodyBytes) + "\nbackground = #112233\n",
+			want: func(t *testing.T, s *Scheme) {
+				if len(s.Comments) != 1 || len(s.Comments[0]) != maxCommentBodyBytes {
+					t.Fatalf("comments = %d (len0=%d)", len(s.Comments), len(s.Comments[0]))
+				}
+			},
+		},
+		{
+			name:  "maxCommentBodyBytes name at EOF without newline",
+			input: "background = #112233\n#name:" + strings.Repeat("n", maxCommentBodyBytes),
+			want: func(t *testing.T, s *Scheme) {
+				if len(s.Name) != maxCommentBodyBytes {
+					t.Fatalf("name len = %d, want %d", len(s.Name), maxCommentBodyBytes)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s1, err := Parse(strings.NewReader(tc.input))
+			if err != nil {
+				t.Fatalf("Parse failed: %v", err)
+			}
+			tc.want(t, s1)
+			var buf bytes.Buffer
+			if err := Format(&buf, s1); err != nil {
+				t.Fatalf("Format failed: %v", err)
+			}
+			s2, err := Parse(&buf)
+			if err != nil {
+				t.Fatalf("re-Parse after Format failed: %v", err)
+			}
+			if s2.Name != s1.Name || len(s2.Comments) != len(s1.Comments) || s2.Background != s1.Background {
+				t.Fatalf("round-trip mismatch: got name=%d comments=%d, want name=%d comments=%d",
+					len(s2.Name), len(s2.Comments), len(s1.Name), len(s1.Comments))
+			}
+			for i := range s1.Comments {
+				if s2.Comments[i] != s1.Comments[i] {
+					t.Fatalf("comment[%d] mismatch after round-trip", i)
+				}
+			}
+		})
+	}
+
+	// Oversized comments/names and scanner lines are rejected instead of overflowing or OOMing.
+	reject := []string{
+		"#" + strings.Repeat("a", maxCommentBodyBytes+1) + "\nbackground = #112233\n",
+		"#name:" + strings.Repeat("a", maxCommentBodyBytes+1) + "\nbackground = #112233\n",
+		"#" + strings.Repeat("a", maxScanLineBytes+1) + "\nbackground = #112233\n",
+	}
+	for i, input := range reject {
+		if _, err := Parse(strings.NewReader(input)); err == nil {
+			t.Fatalf("reject case %d unexpectedly succeeded", i)
+		}
+	}
+}
+
 func TestColor256(t *testing.T) {
 	s, _ := Lookup(DefaultLight)
 	cases := map[int]string{3: Hex(s.ANSI[3]), 16: "#000000", 21: "#0000ff", 196: "#ff0000", 231: "#ffffff", 232: "#080808", 244: "#808080", 255: "#eeeeee"}

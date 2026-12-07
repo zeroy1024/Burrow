@@ -216,16 +216,12 @@ func FuzzParseUnixFTPTimeAt(f *testing.F) {
 		if err1 != nil {
 			return
 		}
-		// Skip month/day check for Feb 29: parseUnixFTPTimeAt currently overflows
-		// leap-year Feb 29 to Mar 1 via AddDate(1, 0, 0) when now is >6 months later.
-		if !(strings.EqualFold(month, "Feb") && strings.TrimLeft(strings.TrimSpace(day), "0") == "29") {
-			if !strings.EqualFold(got1.Format("Jan"), strings.TrimSpace(month)) {
-				t.Fatalf("parseUnixFTPTimeAt(%q, %q, %q, %s) returned wrong month %s (%v)", month, day, clockOrYear, now.Format(time.RFC3339), got1.Format("Jan"), got1)
-			}
-			wantDay, err := strconv.Atoi(strings.TrimSpace(day))
-			if err != nil || got1.Day() != wantDay {
-				t.Fatalf("parseUnixFTPTimeAt(%q, %q, %q, %s) returned wrong day %d (%v)", month, day, clockOrYear, now.Format(time.RFC3339), got1.Day(), got1)
-			}
+		if !strings.EqualFold(got1.Format("Jan"), strings.TrimSpace(month)) {
+			t.Fatalf("parseUnixFTPTimeAt(%q, %q, %q, %s) returned wrong month %s (%v)", month, day, clockOrYear, now.Format(time.RFC3339), got1.Format("Jan"), got1)
+		}
+		wantDay, err := strconv.Atoi(strings.TrimSpace(day))
+		if err != nil || got1.Day() != wantDay {
+			t.Fatalf("parseUnixFTPTimeAt(%q, %q, %q, %s) returned wrong day %d (%v)", month, day, clockOrYear, now.Format(time.RFC3339), got1.Day(), got1)
 		}
 		if !strings.Contains(clockOrYear, ":") {
 			wantYear, err := strconv.Atoi(clockOrYear)
@@ -258,6 +254,7 @@ func FuzzFilenameCodecBijectivity(f *testing.F) {
 		{4, []byte("bar\u203e.txt")},        // Shift_JIS overline U+203E
 		{1, []byte("euro\u20ac.txt")},       // GBK Euro sign U+20AC
 		{2, []byte("euro\u20ac.txt")},       // GB18030 Euro sign U+20AC
+		{2, []byte("\ue6b6.txt")},           // GB18030 non-bijective PUA U+E6B6 -> U+F6CA
 		{5, []byte("\xc7\xd1\xb1\xdb.txt")}, // valid EUC-KR "한글.txt"
 		{6, []byte("\xe9\xf1\xfc.txt")},     // valid ISO-8859-1
 		{6, []byte{0x00, 0x7f, 0x80, 0xff}},

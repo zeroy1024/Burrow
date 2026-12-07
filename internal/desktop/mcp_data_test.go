@@ -1,13 +1,17 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/fileclient"
 	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	"github.com/zeroy1024/Burrow/internal/store"
 )
@@ -162,5 +166,135 @@ func TestRemoveSecretFileDeletesWithoutTrash(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("secret file still exists after removeSecretFile: %v", err)
+	}
+}
+
+type mcpPolicyStubClient struct {
+	fileclient.Client
+	statCalls    int
+	resolveCalls int
+}
+
+func (c *mcpPolicyStubClient) Stat(_ context.Context, p string) (fileclient.Entry, error) {
+	c.statCalls++
+	if path.Clean(p) == "/srv" {
+		return fileclient.Entry{Name: "srv", Directory: true, Mode: fs.ModeDir | 0755, ModeKnown: true}, nil
+	}
+	return fileclient.Entry{Name: path.Base(p), Size: 4, Mode: 0644, ModeKnown: true}, nil
+}
+
+func (c *mcpPolicyStubClient) ResolveCanonicalDirectory(_ context.Context, p string) (string, error) {
+	c.resolveCalls++
+	return path.Clean(p), nil
+}
+
+func TestMCPCaptureConnectionsCapabilitiesAndPolicy(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "burrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	svc, err := mcpserver.New(ctx, db, nil, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { svc.Close() })
+
+	if err := db.MCPSavePolicy(ctx, store.MCPPolicy{
+		ID: "p1", Name: "protect-secret", Category: "files", Enabled: true, AllConnections: true, AllKeys: true, Version: 1,
+		FileRules: []store.MCPFileRule{
+			{Side: "remote", Kind: "file", Path: "/srv/secret.txt", DeniedActions: map[string]bool{"read": true}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &app{
+		ctx:   ctx,
+		store: db,
+		hosts: []host{
+			{name: "ssh-lin", protocol: "ssh", address: "10.0.0.1", port: 22, user: "u",
+				session: sessionConfig{ID: "ssh-lin", SSH: &sshOptions{Platform: "linux"}}},
+			{name: "ssh-mac", protocol: "ssh", address: "10.0.0.2", port: 22, user: "u",
+				session: sessionConfig{ID: "ssh-mac", SSH: &sshOptions{Platform: "darwin"}}},
+			{name: "ssh-unk", protocol: "ssh", address: "10.0.0.3", port: 22, user: "u",
+				session: sessionConfig{ID: "ssh-unk"}},
+			{name: "sftp-only", protocol: "sftp", address: "10.0.0.4", port: 22, user: "u",
+				session: sessionConfig{ID: "sftp-only"}},
+			{name: "ftp-plain", protocol: "ftp", address: "10.0.0.5", port: 21, user: "u",
+				session: sessionConfig{ID: "ftp-plain"}},
+			{name: "ftps-tls", protocol: "ftp", address: "10.0.0.6", port: 21, user: "u",
+				session: sessionConfig{ID: "ftps-tls", Files: &fileOptions{FTPTLS: "explicit"}}},
+		},
+	}
+	b := &mcpDesktop{a: a, service: svc, sessions: map[string]*fileSession{}}
+
+	conns, err := b.captureConnections()
+	if err != nil {
+		t.Fatalf("captureConnections: %v", err)
+	}
+	byID := make(map[string]mcpserver.Connection, len(conns))
+	for _, c := range conns {
+		byID[c.ID] = c
+	}
+
+	wantCanonical := map[string]bool{
+		"ssh-lin":   true,
+		"ssh-mac":   true,
+		"ssh-unk":   true,
+		"sftp-only": true,
+		"ftp-plain": false,
+		"ftps-tls":  false,
+	}
+	for id, want := range wantCanonical {
+		c, ok := byID[id]
+		if !ok {
+			t.Fatalf("missing connection %q", id)
+		}
+		if c.CanonicalPaths == nil || *c.CanonicalPaths != want {
+			t.Fatalf("%s CanonicalPaths = %v, want %v", id, c.CanonicalPaths, want)
+		}
+		if c.CaseSensitive != nil {
+			t.Fatalf("%s CaseSensitive = %v, want nil (unprobed)", id, *c.CaseSensitive)
+		}
+	}
+	if byID["ftps-tls"].Protocol != "ftps" {
+		t.Fatalf("ftps-tls Protocol = %q, want ftps", byID["ftps-tls"].Protocol)
+	}
+
+	// FTP/FTPS must fail closed with path_unverifiable before probing remote Stat/ResolveCanonicalDirectory.
+	for _, id := range []string{"ftp-plain", "ftps-tls"} {
+		stub := &mcpPolicyStubClient{}
+		err := svc.CheckFileForConnection(ctx, "k1", byID[id], "remote", "/srv/public.txt", "read", stub)
+		var failure *mcpserver.Failure
+		if !errors.As(err, &failure) || failure.Code != "path_unverifiable" {
+			t.Fatalf("%s CheckFileForConnection = %v, want path_unverifiable", id, err)
+		}
+		if stub.statCalls != 0 || stub.resolveCalls != 0 {
+			t.Fatalf("%s probed remote client despite CanonicalPaths=false: stat=%d resolve=%d", id, stub.statCalls, stub.resolveCalls)
+		}
+	}
+
+	// Unprobed SSH, macOS SSH, and standalone SFTP keep conservative case-folding.
+	for _, id := range []string{"ssh-unk", "ssh-mac", "sftp-only"} {
+		stub := &mcpPolicyStubClient{}
+		err := svc.CheckFileForConnection(ctx, "k1", byID[id], "remote", "/srv/SECRET.txt", "read", stub)
+		var failure *mcpserver.Failure
+		if !errors.As(err, &failure) || failure.Code != "intercepted" {
+			t.Fatalf("%s CheckFileForConnection(/srv/SECRET.txt) = %v, want intercepted", id, err)
+		}
+	}
+
+	// Confirmed Linux SSH preserves case-sensitive matching.
+	linStub := &mcpPolicyStubClient{}
+	if err := svc.CheckFileForConnection(ctx, "k1", byID["ssh-lin"], "remote", "/srv/SECRET.txt", "read", linStub); err != nil {
+		t.Fatalf("ssh-lin CheckFileForConnection(/srv/SECRET.txt) = %v, want nil", err)
+	}
+	err = svc.CheckFileForConnection(ctx, "k1", byID["ssh-lin"], "remote", "/srv/secret.txt", "read", linStub)
+	var failure *mcpserver.Failure
+	if !errors.As(err, &failure) || failure.Code != "intercepted" {
+		t.Fatalf("ssh-lin CheckFileForConnection(/srv/secret.txt) = %v, want intercepted", err)
 	}
 }

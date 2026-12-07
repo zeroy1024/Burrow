@@ -202,6 +202,13 @@ func (c filenameCodec) encode(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("encode filename as %s: %w", c.name, err)
 	}
+	// Enforce round-trip bijectivity symmetrically with decode: x/text encoders
+	// can map distinct runes (e.g. GB18030 PUA U+E6B6 -> 8339c635 -> U+F6CA)
+	// onto another rune's canonical wire bytes.
+	decoded, err := c.encoding.NewDecoder().String(encoded)
+	if err != nil || decoded != name {
+		return "", fmt.Errorf("filename is not a canonical %s name", c.name)
+	}
 	return encoded, nil
 }
 
