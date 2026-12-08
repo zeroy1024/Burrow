@@ -1,0 +1,200 @@
+package sshview
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+)
+
+func TestTerminalPaneZoomSurvivesWorkspaceResize(t *testing.T) {
+	v := newTestView(host.ThemeEnv{ReduceMotion: "off"})
+	t.Cleanup(v.Close)
+	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "Left", Port: 22}, false, nil)
+	below := v.newDisconnectedSession("below", profile.Endpoint{Name: "Below", Port: 22}, false, nil)
+	right := v.newDisconnectedSession("right", profile.Endpoint{Name: "Right", Port: 22}, false, nil)
+	tab := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{
+		First: &terminalLayout{
+			First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: below}, Stacked: true, Ratio: .5,
+		},
+		Second: &terminalLayout{Session: right}, Ratio: .5,
+	}, Focused: left}}
+	v.tabs.Items = []*workspaceTab{tab}
+	workspaceSize := ui.Point{X: 660, Y: 400}
+	var shown ui.Rect
+	var zoomAndResize bool
+	var sidebarProgress float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		if zoomAndResize {
+			zoomAndResize = false
+			v.togglePaneZoom(c, tab, left)
+			workspaceSize.X -= 16
+		}
+		v.beginWorkspaceFrame(c)
+		root := ui.Column(c).Fill()
+		target := float32(0)
+		if tab.Maximized {
+			target = 1
+		}
+		spring := uikit.Spring(theme.Current().Motion.Spring.Smooth)
+		sidebarProgress = root.AnimateTo("sidebar-reference", target, ui.Animation{Spring: spring})
+		root.Children(func() { v.terminals(c, workspaceSize) })
+		root.DrawOver(func(_ *ui.Painter, _ ui.Rect) { shown = left.frame.Bounds(c) })
+	}, 660, 400)
+	tt.SetScale(.5)
+	tt.Advance(32 * time.Millisecond)
+	start := shown
+	zoomAndResize = true
+	tt.Frame()
+	if shown != start {
+		t.Fatalf("first zoom frame is %v, want the previous visible bounds %v", shown, start)
+	}
+	tt.Advance(64 * time.Millisecond)
+	if shown.W <= start.W || shown.W >= workspaceSize.X || shown.H <= start.H || shown.H >= workspaceSize.Y {
+		t.Fatalf("zoom skipped its intermediate geometry: start=%v shown=%v target=%v", start, shown, workspaceSize)
+	}
+	progress := (shown.W - start.W) / (workspaceSize.X - start.W)
+	if math.Abs(float64(progress-sidebarProgress)) > .001 {
+		t.Fatalf("zoom progress = %g, want sidebar progress %g", progress, sidebarProgress)
+	}
+	if left.contentWidth != start.W || left.contentHeight != start.H {
+		t.Fatalf("terminal reflowed during zoom: %g×%g", left.contentWidth, left.contentHeight)
+	}
+}
+
+func TestSSHLifecycleEdgeCases(t *testing.T) {
+	// 1. updatePaneClosures emptying a tab with another tab present must not nil-panic.
+	v := newTestView(host.ThemeEnv{ReduceMotion: "off"})
+	t.Cleanup(v.Close)
+	s1 := v.newDisconnectedSession("s1", profile.Endpoint{Name: "S1", Port: 22}, false, nil)
+	s2 := v.newDisconnectedSession("s2", profile.Endpoint{Name: "S2", Port: 22}, false, nil)
+	s1.closing = true
+	s1.closeStarted = time.Now().Add(-10 * time.Second)
+	tab1 := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{Session: s1}, Focused: s1}}
+	tab2 := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{Session: s2}, Focused: s2}}
+	v.tabs.Items = []*workspaceTab{tab1, tab2}
+	tt := ui.NewTester(func(c *ui.Context) {
+		v.updatePaneClosures(c)
+	}, 200, 100)
+	tt.Frame()
+	if len(v.tabs.Items) != 1 || v.tabs.Items[0] != tab2 {
+		t.Fatalf("tabs after updatePaneClosures = %v, want only tab2", v.tabs.Items)
+	}
+
+	// 2. startSSHHostFacts must not panic when App / Conn is absent.
+	group := v.newSSHGroup(profile.Endpoint{Name: "H", Host: "10.0.0.1", Port: 22})
+	v.startSSHHostFacts(group)
+
+	// 3. ActiveModal reports forward-dialog, close-tab, and close-pane accurately.
+	if got := v.ActiveModal(); got != "" {
+		t.Fatalf("ActiveModal on clean view = %q, want empty", got)
+	}
+	v.forwardUI.dialog = &forwardDialog{}
+	if got := v.ActiveModal(); got != "forward-dialog" {
+		t.Fatalf("ActiveModal with forward dialog = %q, want forward-dialog", got)
+	}
+	v.forwardUI.dialog = nil
+	v.closePaneRequest = &paneCloseRequest{tab: tab2, session: s2}
+	if got := v.ActiveModal(); got != "close-pane" {
+		t.Fatalf("ActiveModal with close-pane = %q, want close-pane", got)
+	}
+	v.closePaneRequest = nil
+	v.closeRequest = tab2
+	if got := v.ActiveModal(); got != "close-tab" {
+		t.Fatalf("ActiveModal with close-tab = %q, want close-tab", got)
+	}
+	v.closeRequest = nil
+}
+
+func TestSplitDividerClampingAndZeroAxisGuards(t *testing.T) {
+	first := &remoteSession{id: 1}
+	second := &remoteSession{id: 2}
+	root := &terminalLayout{
+		First:  &terminalLayout{Session: first},
+		Second: &terminalLayout{Session: second},
+		Ratio:  0.5,
+	}
+
+	// Zero / negative rect axis must not produce NaN, Inf, or negative dimensions.
+	for _, stacked := range []bool{false, true} {
+		root.Stacked = stacked
+		f, s, g := divideLayout(root, ui.Rect{W: 4, H: 4}, theme.Current())
+		if f.W < 0 || f.H < 0 || s.W < 0 || s.H < 0 || g.W < 0 || g.H < 0 {
+			t.Fatalf("negative rects on tiny axis (stacked=%v): f=%+v s=%+v g=%+v", stacked, f, s, g)
+		}
+		copied := copyLayoutAt(root, ui.Rect{W: 4, H: 4}, theme.Current())
+		if math.IsNaN(float64(copied.Ratio)) || copied.Ratio < 0.05 || copied.Ratio > 0.95 {
+			t.Fatalf("copyLayoutAt invalid ratio on tiny axis: %v", copied.Ratio)
+		}
+	}
+
+	if got := clampSplitRatio(0.9, 100, 80, 80); math.Abs(float64(got-0.5)) > 1e-4 {
+		t.Fatalf("equal inverted mins gave %v, want 0.5", got)
+	}
+	if got := clampSplitRatio(0.1, 100, 90, 30); math.Abs(float64(got-0.75)) > 1e-4 {
+		t.Fatalf("3:1 inverted mins gave %v, want 0.75", got)
+	}
+	if got := clampSplitRatio(0.99, 100, 99, 1); got != 0.95 {
+		t.Fatalf("upper clamp gave %v, want 0.95", got)
+	}
+	if got := clampSplitRatio(0.01, 100, 1, 99); got != 0.05 {
+		t.Fatalf("lower clamp gave %v, want 0.05", got)
+	}
+	if got := clampSplitRatio(float32(math.NaN()), 100, 10, 10); got != 0.5 {
+		t.Fatalf("NaN ratio gave %v, want 0.5", got)
+	}
+
+	if z := zoneAt(10, 10, 0, 100, false, theme.Current()); z != dropCenter {
+		t.Fatalf("zoneAt w=0 edgeOnly=false got %v, want dropCenter", z)
+	}
+	if z := zoneAt(10, 10, 100, 0, true, theme.Current()); z != dropLeft {
+		t.Fatalf("zoneAt h=0 edgeOnly=true got %v, want dropLeft", z)
+	}
+}
+
+func TestShowSSHMessageStripsControlChars(t *testing.T) {
+	session := &remoteSession{}
+	raw := "ok\x1b[2J\x1b]52;c;ZXZpbA==\x07\x08\x9b31m\u0085\r\nnext\rline\x7f"
+	showSSHMessage(session, raw)
+	if len(session.output) != 1 || len(session.output[0]) != 1 {
+		t.Fatalf("unexpected output lines: %+v", session.output)
+	}
+	got := session.output[0][0].Text
+	if strings.ContainsAny(got, "\x1b\x07\x08\x9b\r\x7f") || strings.ContainsRune(got, '\u0085') || strings.ContainsRune(got, '\uFFFD') {
+		t.Fatalf("control chars survived sanitization: %q", got)
+	}
+	if !strings.Contains(got, "\nnextline") {
+		t.Fatalf("normalized newline was lost: %q", got)
+	}
+}
+
+func TestClosedTabsCapAndRemovePaneClosesEmptyTab(t *testing.T) {
+	v := New(Deps{})
+	t.Cleanup(v.Close)
+	for i := range maxClosedTabs + 5 {
+		v.pushClosedTab(closedWorkspaceTab{host: fmt.Sprintf("host-%d", i)})
+	}
+	if len(v.closedTabs) != maxClosedTabs {
+		t.Fatalf("len(closedTabs) = %d, want %d", len(v.closedTabs), maxClosedTabs)
+	}
+	if v.closedTabs[0].host != "host-5" {
+		t.Fatalf("oldest retained closedTab host = %q, want %q", v.closedTabs[0].host, "host-5")
+	}
+
+	s := &remoteSession{id: 1}
+	tab := &workspaceTab{id: 1, paneTab: workspace.NewTab(s)}
+	v.tabs.Items = []*workspaceTab{tab}
+	v.tabs.Active = 0
+	v.removePane(tab, s)
+	if len(v.tabs.Items) != 0 {
+		t.Fatalf("removePane left empty tab in v.tabs.Items: %+v", v.tabs.Items)
+	}
+}
