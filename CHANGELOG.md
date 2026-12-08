@@ -6,6 +6,22 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+## 0.1.15 - 2026-12-08
+
+- Fix high idle CPU usage caused by repeated MCP refreshes. Keep live AI activity responsive, load audit data when the MCP page is visible, and load per-file records when you open an audit detail.
+- Keep AI session output, unread markers, and transfer status in sync. Background transfers preserve the file browser's current navigation and refresh the resolved destination directory.
+- Preserve SSH command results when a connection closes, let long commands share a transport with other requests, and report the underlying SFTP setup error. Closing a host cancels pending FTP connections, and active FTP and FTPS clients count toward gateway references.
+- Save the final MCP transfer status together with its removal from the recovery queue. Restart also clears stale queue entries for completed transfers left by earlier versions.
+- Keep the app open when saving fails during quit, retry failed workspace and preference autosaves, and validate transfer ownership before importing a migration backup. Publish the pending migration while the data-directory lock is still held.
+
+**简体中文**
+
+- 修复 MCP 反复刷新导致的空闲高 CPU 占用。AI 会话仍实时更新，MCP 页面可见时才加载审计数据，打开审计详情时才读取逐文件记录。
+- 修复 AI 会话输出、未读标记和传输状态不同步的问题。后台传输完成后保留文件面板的当前导航，并刷新解析后的实际目标目录。
+- 修复连接关闭时 SSH 命令结果丢失的问题，长命令可与其他请求共用 SSH 连接，SFTP 初始化失败会显示具体原因。关闭主机会取消正在建立的 FTP 连接，活动中的 FTP 和 FTPS 客户端也会计入网关引用。
+- 将 MCP 传输的最终状态与恢复队列移除一并提交。重启时会清理旧版本遗留的已完成传输队列记录。
+- 退出前保存失败时保留窗口，工作区与偏好自动保存失败后会重试。迁移会先检查备份中的传输归属，并在仍持有数据目录锁时登记待导入的数据。
+
 ## 0.1.14 - 2026-12-08
 
 - Separate core state, connection pooling, catalog and vault storage, file transfer scheduling, server monitoring, and the local MCP server into headless services decoupled from the desktop UI, laying the foundation for future tablet and mobile clients.
