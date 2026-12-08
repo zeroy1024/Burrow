@@ -84,6 +84,7 @@ type Controller struct {
 	connections []Connection
 
 	closed    atomic.Bool
+	dataRev   atomic.Uint64
 	asyncWG   sync.WaitGroup
 	closeOnce sync.Once
 	closeErr  error
@@ -137,7 +138,7 @@ func New(a *app.App, opts Options) (*Controller, error) {
 	if version == "" {
 		version = "dev"
 	}
-	svc, err := NewService(a.Context(), db, c.backend, version, c.markDirty)
+	svc, err := NewService(a.Context(), db, c.backend, version, c.markDataDirty)
 	if err != nil {
 		c.activity.Close()
 		c.approvals.Close()
@@ -190,6 +191,14 @@ func (c *Controller) Approvals() *ApprovalQueue { return c.approvals }
 
 // Activity returns the bounded live AI session activity store.
 func (c *Controller) Activity() *ActivityStore { return c.activity }
+
+// DataRevision tracks changes to the persisted MCP management data.
+func (c *Controller) DataRevision() uint64 { return c.dataRev.Load() }
+
+func (c *Controller) markDataDirty() {
+	c.dataRev.Add(1)
+	c.markDirty()
+}
 
 func (c *Controller) markDirty() {
 	c.mu.Lock()
@@ -368,7 +377,7 @@ func (c *Controller) observeAsyncPersist(done <-chan error) {
 		}
 	}
 	if !c.closed.Load() {
-		c.markDirty()
+		c.markDataDirty()
 	}
 }
 

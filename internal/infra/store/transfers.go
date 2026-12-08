@@ -81,7 +81,7 @@ func (s *Store) SaveTransfers(ctx context.Context, q Transfers) error {
 }
 
 // SaveTransfersWithMCP commits the recoverable queue and MCP ownership together.
-// A task is not accepted while only its public identity is durable.
+// The first checkpoint links ownership without replacing later lifecycle state.
 func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []MCPTask) error {
 	return s.tx(ctx, false, func(tx *sql.Tx) error {
 		var old []int
@@ -156,7 +156,7 @@ func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []M
 			if !keep[task.ID] {
 				return errors.New("MCP task has no recoverable transfer row")
 			}
-			if err := mcpSaveTask(ctx, tx, task); err != nil {
+			if err := mcpEnsureTaskOwner(ctx, tx, task); err != nil {
 				return err
 			}
 		}

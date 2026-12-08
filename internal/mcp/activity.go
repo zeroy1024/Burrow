@@ -192,15 +192,14 @@ type ActivityStore struct {
 	limits  ActivityLimits
 	onDirty func()
 
-	// batchMu protects the coalescing batch queue and throttle timer.
-	// Lock ordering: batchMu and mu are never held simultaneously.
-	batchMu   sync.Mutex
-	closed    bool
-	pending   []Activity
-	lastFlush time.Time
-	timer     *time.Timer
-
+	// The output batch and the feed share a lock so a drained batch reaches the
+	// feed before a newer lifecycle event can overtake it.
 	mu               sync.RWMutex
+	closed           bool
+	pending          []Activity
+	lastFlush        time.Time
+	timer            *time.Timer
+	timerGeneration  uint64
 	rev              uint64
 	nextSeq          uint64
 	sessions         map[string]*activitySession
@@ -223,26 +222,22 @@ func (s *ActivityStore) notifyDirty() {
 	}
 }
 
-// Close stops any pending coalescing timer cleanly so no background callbacks
-// fire after teardown. Close is idempotent.
+// Close stops the coalescing timer and discards buffered activity.
 func (s *ActivityStore) Close() {
-	s.batchMu.Lock()
+	s.mu.Lock()
 	s.closed = true
-	if s.timer != nil {
-		s.timer.Stop()
-		s.timer = nil
-	}
+	s.stopTimerLocked()
 	s.pending = nil
-	s.batchMu.Unlock()
+	s.mu.Unlock()
 }
 
 // Push accepts a streaming Activity event, coalescing consecutive
 // output chunks (up to 256 KiB per chunk) across MinOutputInterval (33ms) while
 // flushing lifecycle boundaries (ActivityStarted / ActivityFinished) immediately.
 func (s *ActivityStore) Push(event Activity) {
-	s.batchMu.Lock()
+	s.mu.Lock()
 	if s.closed {
-		s.batchMu.Unlock()
+		s.mu.Unlock()
 		return
 	}
 	if event.Phase == ActivityOutput && len(s.pending) > 0 {
@@ -264,102 +259,89 @@ func (s *ActivityStore) Push(event Activity) {
 		s.pending = append(s.pending, event)
 	}
 
-	urgent := event.Phase != ActivityOutput
-	var batch []Activity
-	if urgent {
-		if s.timer != nil {
-			s.timer.Stop()
-			s.timer = nil
+	delay := s.limits.MinOutputInterval - time.Since(s.lastFlush)
+	if event.Phase != ActivityOutput || delay <= 0 {
+		changed := s.flushLocked()
+		s.mu.Unlock()
+		if changed {
+			s.notifyDirty()
 		}
-		batch = s.drainBatchLocked()
-	} else if s.limits.MinOutputInterval <= 0 || s.lastFlush.IsZero() {
-		if s.timer != nil {
-			s.timer.Stop()
-			s.timer = nil
-		}
-		batch = s.drainBatchLocked()
-	} else if elapsed := time.Since(s.lastFlush); elapsed >= s.limits.MinOutputInterval {
-		if s.timer != nil {
-			s.timer.Stop()
-			s.timer = nil
-		}
-		batch = s.drainBatchLocked()
-	} else if s.timer == nil {
-		delay := s.limits.MinOutputInterval - elapsed
-		s.timer = time.AfterFunc(delay, s.flushFromTimer)
-	}
-	s.batchMu.Unlock()
-
-	if len(batch) > 0 {
-		s.applyBatch(batch)
-	}
-}
-
-func (s *ActivityStore) flushFromTimer() {
-	s.batchMu.Lock()
-	s.timer = nil
-	if s.closed || len(s.pending) == 0 {
-		s.batchMu.Unlock()
 		return
 	}
-	batch := s.drainBatchLocked()
-	s.batchMu.Unlock()
+	if s.timer == nil {
+		s.timerGeneration++
+		generation := s.timerGeneration
+		s.timer = time.AfterFunc(delay, func() { s.flushFromTimer(generation) })
+	}
+	s.mu.Unlock()
+}
 
-	if len(batch) > 0 {
-		s.applyBatch(batch)
+func (s *ActivityStore) flushFromTimer(generation uint64) {
+	s.mu.Lock()
+	if s.timer == nil || s.timerGeneration != generation {
+		s.mu.Unlock()
+		return
+	}
+	changed := s.flushLocked()
+	s.mu.Unlock()
+	if changed {
+		s.notifyDirty()
 	}
 }
 
-func (s *ActivityStore) drainBatchLocked() []Activity {
+func (s *ActivityStore) stopTimerLocked() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+}
+
+func (s *ActivityStore) flushLocked() bool {
+	s.stopTimerLocked()
 	batch := s.pending
 	s.pending = nil
 	s.lastFlush = time.Now()
-	return batch
+	changed := false
+	for _, event := range batch {
+		if s.applyEventLocked(event) {
+			changed = true
+		}
+	}
+	if changed {
+		s.rev++
+	}
+	return changed
 }
 
 // Flush immediately applies any coalesced output events buffered in the
 // throttle queue.
 func (s *ActivityStore) Flush() {
-	s.batchMu.Lock()
+	s.mu.Lock()
 	if s.closed {
-		s.batchMu.Unlock()
+		s.mu.Unlock()
 		return
 	}
-	if s.timer != nil {
-		s.timer.Stop()
-		s.timer = nil
-	}
-	batch := s.drainBatchLocked()
-	s.batchMu.Unlock()
-
-	if len(batch) > 0 {
-		s.applyBatch(batch)
+	changed := s.flushLocked()
+	s.mu.Unlock()
+	if changed {
+		s.notifyDirty()
 	}
 }
 
-// Record synchronously flushes any pending coalesced output and applies event
-// immediately.
+// Record synchronously applies buffered output followed by event.
 func (s *ActivityStore) Record(event Activity) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	if event.Phase == ActivityOutput {
 		event.Data = bytes.Clone(event.Data)
 	}
-	s.Flush()
-	s.applyBatch([]Activity{event})
-}
-
-func (s *ActivityStore) applyBatch(batch []Activity) {
-	s.mu.Lock()
-	mutated := false
-	for _, ev := range batch {
-		if s.applyEventLocked(ev) {
-			mutated = true
-		}
-	}
-	if mutated {
-		s.rev++
-	}
+	s.pending = append(s.pending, event)
+	changed := s.flushLocked()
 	s.mu.Unlock()
-	if mutated {
+	if changed {
 		s.notifyDirty()
 	}
 }
@@ -456,10 +438,12 @@ func (s *ActivityStore) RecordTransferState(operationID, status, detail string) 
 	if operationID == "" {
 		return
 	}
-	s.Flush()
-
 	s.mu.Lock()
-	mutated := false
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	mutated := s.flushLocked()
 	now := time.Now()
 	for _, sess := range s.sessions {
 		index := slices.IndexFunc(sess.ops, func(op *activityOp) bool {

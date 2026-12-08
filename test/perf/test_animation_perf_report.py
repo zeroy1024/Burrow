@@ -23,6 +23,23 @@ class AnimationPerfReportTests(unittest.TestCase):
         trace.write_text("".join(json.dumps(callback) + "\n" for callback in reversed(callbacks)), encoding="utf-8")
         return trace
 
+    def test_workspace_probe_matches_desktop_sources(self):
+        perf = runpy.run_path(Path(__file__).with_name("animation-perf.py"))
+        native = perf["native_driver"]()
+        desktop = perf["REPO"] / "internal/desktop"
+        menu = desktop / "shell/zz_docker_integration_probe.go"
+        probe = self.directory / "shell-menu.go"
+        probe.write_text(native.PROBE_SOURCE)
+        mapping = {str(menu): str(probe)}
+        perf["add_workspace_animation_overlays"](native, self.directory, mapping)
+        for source, overlay in mapping.items():
+            with self.subTest(source=source):
+                siblings = Path(source).parent.glob("*.go")
+                owner = next(p for p in siblings if not p.name.endswith("_test.go"))
+                package = next(line for line in owner.read_text().splitlines() if line.startswith("package "))
+                self.assertIn(package, Path(overlay).read_text().splitlines())
+        self.assertIn("toggleAnimationMonitorSamples()", Path(mapping[str(menu)]).read_text())
+
     def test_bounded_sample_can_measure_part_of_an_ongoing_animation(self):
         completed_windows = runpy.run_path(Path(__file__).with_name("animation-perf.py"))["completed_windows"]
         trace = self.trace("progress", [10.005 + index / 60 for index in range(25)])

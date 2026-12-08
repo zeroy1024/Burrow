@@ -19,8 +19,9 @@ import (
 )
 
 type workspaceSaveState struct {
-	last    []byte
-	dirtyAt time.Time
+	committed, pending []byte
+	dirtyAt            time.Time
+	writing            bool
 }
 
 type preferenceSaveState struct {
@@ -106,7 +107,8 @@ func (s *Shell) restoreWorkspace() {
 }
 
 func (s *Shell) tickWorkspace(c *ui.Context) {
-	if s.core == nil || s.core.Store() == nil || s.core.Catalog().LoadErrors().Catalog != nil ||
+	state := &s.workspaceSave
+	if state.writing || s.core == nil || s.core.Store() == nil || s.core.Catalog().LoadErrors().Catalog != nil ||
 		s.isCatalogSaving() || s.lifecyclePhase() == coreapp.PhaseQuitting {
 		return
 	}
@@ -116,27 +118,32 @@ func (s *Shell) tickWorkspace(c *ui.Context) {
 		s.persistenceNotice(locales.Fn("messageUnableToSaveWorkspace"), err)
 		return
 	}
-	if !bytes.Equal(data, s.workspaceSave.last) {
-		s.workspaceSave.last = data
-		s.workspaceSave.dirtyAt = c.Now()
-	}
-	if s.workspaceSave.dirtyAt.IsZero() {
+	if bytes.Equal(data, state.committed) {
+		state.pending = nil
 		return
 	}
-	remaining := 300*time.Millisecond - c.Now().Sub(s.workspaceSave.dirtyAt)
+	if !bytes.Equal(data, state.pending) {
+		state.pending = data
+		state.dirtyAt = c.Now()
+	}
+	remaining := 300*time.Millisecond - c.Now().Sub(state.dirtyAt)
 	if remaining > 0 {
 		c.After(remaining)
 		return
 	}
-	s.workspaceSave.dirtyAt = time.Time{}
+	state.writing = true
 	s.publishWorkspaceSnapshotValue(*saved)
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(s.appCtx()), 10*time.Second)
 	s.awaitPersist(s.core.SaveWorkspaceAsync(saveCtx, saved), cancel, func(err error) {
+		state.writing = false
+		state.pending = nil
 		if err == nil {
+			state.committed = data
 			s.savedWorkspace = saved
 		} else {
 			s.persistenceNotice(locales.Fn("messageUnableToSaveWorkspace"), err)
 		}
+		s.Invalidate()
 	})
 }
 

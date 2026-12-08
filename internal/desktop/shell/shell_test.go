@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -26,6 +27,49 @@ import (
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
+
+func TestWorkspaceAutosaveRetriesUnchangedLayoutAfterWriteError(t *testing.T) {
+	dir := t.TempDir()
+	s := newTestShell(t, dir)
+	if err := s.core.Boot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "burrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TRIGGER fail_workspace BEFORE INSERT ON workspace BEGIN SELECT RAISE(ABORT, 'save failed'); END"); err != nil {
+		t.Fatal(err)
+	}
+	// Deliver the completion on the test UI thread, just like Window.Update.
+	callback := make(chan func(), 1)
+	s.uiDispatch = func(f func()) { callback <- f }
+	s.section = desktophost.SectionFiles
+	tt := ui.NewTester(s.tickWorkspace, 100, 100)
+	finishSave := func() {
+		t.Helper()
+		tt.Advance(301 * time.Millisecond)
+		select {
+		case f := <-callback:
+			f()
+		case <-time.After(2 * time.Second):
+			t.Fatal("workspace save did not complete")
+		}
+	}
+	finishSave()
+	if len(s.workspaceSave.committed) != 0 {
+		t.Fatal("failed write acknowledged a workspace")
+	}
+	if _, err := db.Exec("DROP TRIGGER fail_workspace"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	finishSave()
+	if saved := s.core.SavedWorkspace(); saved == nil || saved.Section != desktophost.SectionFiles {
+		t.Fatalf("unchanged workspace was not retried: %+v", saved)
+	}
+}
 
 func bootedShellForCatalogTest(t *testing.T, dir string) *Shell {
 	t.Helper()

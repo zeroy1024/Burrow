@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,84 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 )
+
+func TestMCPCompletionCannotOvertakeRunningNotification(t *testing.T) {
+	remote := newMemRemoteFS()
+	remote.putFile("/remote/small.txt", []byte("one"))
+	local := t.TempDir()
+	runningStarted := make(chan struct{})
+	releaseRunning := make(chan struct{})
+	states := make(chan State, 3)
+	svc := New(Options{
+		MaxConcurrent: 1,
+		OpenClient: func(ctx context.Context, _ SessionSpec) (fileclient.Client, error) {
+			select {
+			case <-runningStarted:
+				return remote.client(), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+		OnMCPStateChange: func(task TaskSnapshot, _ error) {
+			if task.State == Running {
+				close(runningStarted)
+				<-releaseRunning
+			}
+			states <- task.State
+		},
+	})
+	defer svc.Close()
+	release := sync.OnceFunc(func() { close(releaseRunning) })
+	defer release()
+
+	enqueued := make(chan error, 1)
+	go func() {
+		_, err := svc.Enqueue(EnqueueRequest{
+			Owner:          OwnerMCP,
+			Session:        testSessionSpec("profile", "", "sftp", local),
+			SourceRemote:   true,
+			SourcePath:     "/remote/small.txt",
+			TargetPath:     local,
+			Entry:          fileclient.Entry{Name: "small.txt", Size: 3},
+			ConflictPolicy: "overwrite",
+			MCP: &MCPMeta{
+				KeyID: "key", OperationID: "op", ConnectionID: "profile", Identity: "fixture", LocalRoot: local,
+			},
+		})
+		enqueued <- err
+	}()
+	select {
+	case <-runningStarted:
+	case err := <-enqueued:
+		t.Fatalf("enqueue returned before the Running hook: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("waiting for the Running hook")
+	}
+	finished := make(chan struct{})
+	go func() {
+		svc.workers.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the transfer worker did not finish while the earlier hook was blocked")
+	}
+	if got, err := os.ReadFile(filepath.Join(local, "small.txt")); err != nil || string(got) != "one" {
+		t.Fatalf("transfer did not commit: %q, %v", got, err)
+	}
+	release()
+	if err := <-enqueued; err != nil {
+		t.Fatal(err)
+	}
+	var got []State
+	for len(states) > 0 {
+		got = append(got, <-states)
+	}
+	if want := []State{Queued, Running, Done}; !slices.Equal(got, want) {
+		t.Fatalf("MCP state delivery = %v, want %v", got, want)
+	}
+}
 
 // ---------- Deterministic In-Memory Remote Client ----------
 

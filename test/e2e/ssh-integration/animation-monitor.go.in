@@ -1,0 +1,26 @@
+package sshview
+
+import (
+	"time"
+
+	"github.com/egoist/mygo"
+)
+
+type animationWindow struct {
+	Start, End float64
+}
+
+var AnimationMonitorWindows = map[string][]animationWindow{}
+var animationLastStart = map[string]time.Time{}
+var AnimationHideMonitorSamples bool
+
+func recordAnimationWindow(name string, age time.Duration, start time.Time, duration time.Duration) {
+	if animationLastStart[name] == start {
+		return
+	}
+	if now := mygo.AnimationPerfClock(); now > 0 {
+		begin := now - age.Seconds()
+		AnimationMonitorWindows[name] = append(AnimationMonitorWindows[name], animationWindow{begin, begin + duration.Seconds()})
+		animationLastStart[name] = start
+	}
+}

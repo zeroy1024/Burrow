@@ -168,6 +168,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		if err != nil {
 			return out, s.storageFault(err)
 		}
+		s.Changed()
 		out["operation_id"] = busy.ID
 		return out, failErr("busy", errcode.New("messageTheMaximumNumberOfConcurrentMcpCallsHasBeenReached"))
 	}
@@ -218,6 +219,8 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 	}
 	if inbound != nil {
 		inbound.managed.Store(true)
+	} else {
+		s.Changed()
 	}
 	background := false
 	// observed is set once the call's connection is authorized and announced.

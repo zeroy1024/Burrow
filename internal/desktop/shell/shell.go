@@ -30,10 +30,10 @@ import (
 	settingsview "github.com/zeroy1024/Burrow/internal/desktop/views/settings"
 	sshview "github.com/zeroy1024/Burrow/internal/desktop/views/ssh"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/localfs"
-	"github.com/zeroy1024/Burrow/internal/infra/migration"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
@@ -117,8 +117,7 @@ type Shell struct {
 	terminalErrorAlert error
 	terminalErrorModal uikit.ModalController
 
-	migrationStage   string
-	migrationRestart bool
+	migrationStage string
 
 	catalogSaving bool
 	catalogReady  []func()
@@ -583,7 +582,7 @@ func Run(cfg Config) (runErr error) {
 		}
 		if s.core != nil {
 			quitCtx, quitCancel := context.WithTimeout(context.Background(), 15*time.Second)
-			runErr = errors.Join(runErr, s.core.PrepareQuit(quitCtx))
+			runErr = errors.Join(runErr, s.core.Shutdown(quitCtx))
 			quitCancel()
 		}
 		if s.mcpCtrl != nil {
@@ -741,55 +740,7 @@ func Run(cfg Config) (runErr error) {
 		}
 		if !s.quitReady {
 			e.PreventDefault()
-			s.quitPending = true
-			s.syncLifecycle()
-			s.refreshTray()
-			loadErrs := s.core.Catalog().LoadErrors()
-			if loadErrs.Catalog == nil {
-				s.publishWorkspaceSnapshot()
-			}
-			if loadErrs.Preferences == nil {
-				_, _ = s.settings.PreferencesData()
-			}
-			if loadErrs.FilePrefs == nil {
-				_, _ = s.filePreferencesData()
-			}
-			if s.promptQueue != nil {
-				s.promptQueue.CancelAll()
-			}
-			s.files.CancelAllConflicts()
-			stage := s.stagedMigrationDir()
-			s.workers.Go(func() {
-				quitCtx, quitCancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer quitCancel()
-				err := s.core.PrepareQuit(quitCtx)
-				var schedErr error
-				scheduled := false
-				if err == nil && stage != "" {
-					if schedErr = migration.Schedule(s.dataDirectory, stage); schedErr == nil {
-						scheduled = true
-					}
-				}
-				s.RunOnUI(func() {
-					s.quitPending = false
-					if scheduled {
-						_ = s.takeStagedMigrationDir()
-						s.migrationRestart = true
-					}
-					if schedErr != nil {
-						s.persistenceNotice(locales.Fn("migrationScheduleFailed"), schedErr)
-					} else if err != nil {
-						s.persistenceNotice(locales.Fn("messageUnableToSaveBeforeQuitting"), err)
-					}
-					s.quitReady = true
-					s.syncLifecycle()
-					if s.migrationRestart {
-						desktophost.Relaunch()
-					} else {
-						desktophost.Quit()
-					}
-				})
-			})
+			s.beginQuitAttempt()
 			return
 		}
 		s.settings.CancelCredentialWork()
@@ -812,6 +763,72 @@ func Run(cfg Config) (runErr error) {
 
 	appErr := mygo.App.Run()
 	return errors.Join(runErr, appErr)
+}
+
+func (s *Shell) beginQuitAttempt() {
+	loadErrs := s.core.Catalog().LoadErrors()
+	if loadErrs.Preferences == nil {
+		if _, err := s.settings.PreferencesData(); err != nil {
+			s.abortQuitAttempt(err, false)
+			return
+		}
+	}
+	if loadErrs.FilePrefs == nil {
+		if _, err := s.filePreferencesData(); err != nil {
+			s.abortQuitAttempt(err, false)
+			return
+		}
+	}
+	if loadErrs.Catalog == nil {
+		s.publishWorkspaceSnapshot()
+	}
+
+	mcpWasRunning := s.mcpCtrl != nil && s.mcpCtrl.StatusSnapshot().Running
+	s.quitPending = true
+	s.syncLifecycle()
+	s.refreshTray()
+	if s.promptQueue != nil {
+		s.promptQueue.CancelAll()
+	}
+	s.files.CancelAllConflicts()
+	migrating := s.core.MigrationStage() != ""
+	s.workers.Go(func() {
+		quitCtx, quitCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer quitCancel()
+		err := s.core.PrepareQuit(quitCtx)
+		s.RunOnUI(func() {
+			if err != nil && s.core.Context().Err() == nil {
+				s.abortQuitAttempt(err, mcpWasRunning)
+				return
+			}
+			if err != nil {
+				s.persistenceNotice(locales.Fn("messageUnableToSaveBeforeQuitting"), err)
+			}
+			s.quitPending = false
+			s.quitReady = true
+			s.syncLifecycle()
+			if migrating {
+				_ = s.takeStagedMigrationDir()
+				desktophost.Relaunch()
+			} else {
+				desktophost.Quit()
+			}
+		})
+	})
+}
+
+func (s *Shell) abortQuitAttempt(err error, restartMCP bool) {
+	s.resetQuitAttempt()
+	s.discardRequestedMigration()
+	if restartMCP && !s.mcpCtrl.StatusSnapshot().Running {
+		s.startMCPBackend()
+	}
+	if errcode.IsCode(err, "migrationScheduleFailed") {
+		s.persistenceNotice(locales.Fn("migrationScheduleFailed"), errors.Unwrap(err))
+	} else {
+		s.persistenceNotice(locales.Fn("messageUnableToSaveBeforeQuitting"), err)
+	}
+	s.showMainWindow()
 }
 
 // --- host.ShellActions implementation ---

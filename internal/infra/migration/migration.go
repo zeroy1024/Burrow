@@ -537,23 +537,33 @@ func VerifyPassword(ctx context.Context, stage string, password []byte) (result 
 	return manager.VerifyItems(ctx)
 }
 
-// Schedule publishes the already verified stage after the quit-time writes.
-func Schedule(directory, stage string) error {
+// Schedule publishes the verified stage under the data-directory lock. The
+// result still reports publication if syncing fails and the rename cannot be
+// rolled back, so the caller treats the migration as pending before releasing
+// the lock.
+func Schedule(directory, stage string) (published bool, err error) {
+	return schedule(directory, stage, syncDirectory)
+}
+
+func schedule(directory, stage string, syncDir func(string) error) (bool, error) {
 	pending := filepath.Join(directory, pendingName)
 	exists, err := pathExists(pending)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if exists {
-		return errors.New("a Burrow migration is already pending")
+		return false, errors.New("a Burrow migration is already pending")
 	}
 	if err := os.Rename(stage, pending); err != nil {
-		return err
+		return false, err
 	}
-	if err := syncDirectory(directory); err != nil {
-		return errors.Join(err, os.Rename(pending, stage))
+	if err := syncDir(directory); err != nil {
+		if rollbackErr := os.Rename(pending, stage); rollbackErr != nil {
+			return true, errors.Join(err, rollbackErr)
+		}
+		return false, errors.Join(err, syncDir(directory))
 	}
-	return nil
+	return true, nil
 }
 
 // Restore owns the journal while starting the candidate database. The live

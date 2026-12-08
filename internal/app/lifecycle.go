@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/localfs"
 	"github.com/zeroy1024/Burrow/internal/infra/migration"
@@ -432,14 +431,10 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 			if restoreErr := a.transfer.Restore(decodedTransfers, transfer.RestoreOptions{
 				KnownProfiles: knownProfiles,
 				VerifyMCP: func(task transfer.TaskSnapshot) (string, error) {
-					owner, ownerErr := db.MCPTask(ctx, task.ID)
-					if ownerErr != nil {
-						return "", ownerErr
-					}
-					if owner.KeyID != task.MCPKeyID || owner.OperationID != task.MCPOperationID || owner.ConnectionID != task.MCPConnectionID {
-						return "", errcode.New("messageMcpTransferOwnershipDoesNotMatchTheQueue")
-					}
-					return owner.State, nil
+					return verifyMCPTransferOwner(ctx, db, store.MCPTask{
+						ID: task.ID, KeyID: task.MCPKeyID,
+						OperationID: task.MCPOperationID, ConnectionID: task.MCPConnectionID,
+					})
 				},
 			}); restoreErr != nil {
 				a.transfer.SetStoreErr(restoreErr)

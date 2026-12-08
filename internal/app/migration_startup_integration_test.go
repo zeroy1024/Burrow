@@ -46,11 +46,21 @@ func TestMigrationIntegrationStartupRollsBackUnopenableDatabase(t *testing.T) {
 	requireOK(sourceDB.Close())
 
 	targetDB, targetVault := create(target, `"target"`)
+	targetVault.Close()
+	requireOK(targetDB.Close())
+	caps := Capabilities{
+		DataDir:          target,
+		AppVersion:       version,
+		SupportedLocales: []string{"zh-Hans", "en"},
+	}
+	receiver := New(caps, DesktopProfile())
+	t.Cleanup(func() { _ = receiver.Close() })
+	requireOK(receiver.Boot(ctx))
 	stage, err := migration.Extract(ctx, migration.ImportOptions{
 		Directory: target, Source: archive, Version: version, Password: fixturePhrase,
 	})
 	requireOK(err)
-	_, err = migration.Preflight(ctx, targetDB, stage, func(db *store.Store) error {
+	_, err = migration.Preflight(ctx, receiver.Store(), stage, func(db *store.Store) error {
 		return ValidateDatabase(ctx, db, svccatalog.Options{SupportedLocales: []string{"zh-Hans", "en"}})
 	})
 	requireOK(err)
@@ -58,15 +68,10 @@ func TestMigrationIntegrationStartupRollsBackUnopenableDatabase(t *testing.T) {
 	// Corrupt only the validated staging file, as if it were damaged between
 	// confirmation and restart. Startup must still open the receiving data.
 	requireOK(os.WriteFile(filepath.Join(stage, "incoming", "burrow.db"), []byte("corrupt"), 0600))
-	requireOK(migration.Schedule(target, stage))
-	targetVault.Close()
-	requireOK(targetDB.Close())
+	receiver.SetMigrationStage(stage)
+	requireOK(receiver.PrepareQuit(ctx))
 
-	core := New(Capabilities{
-		DataDir:          target,
-		AppVersion:       version,
-		SupportedLocales: []string{"zh-Hans", "en"},
-	}, DesktopProfile())
+	core := New(caps, DesktopProfile())
 	requireOK(core.Boot(ctx))
 	defer func() {
 		requireOK(core.Close())

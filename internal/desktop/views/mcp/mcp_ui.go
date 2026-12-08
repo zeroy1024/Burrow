@@ -8,12 +8,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 var (
@@ -121,8 +123,9 @@ func (v *View) serviceBarRow(c *ui.Context) {
 	ui.Row(c).Key("mcp-service-bar").FillWidth().Shrink(0).Padding(10, 16).
 		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).
 		AlignItems(ui.Center).Gap(14).Children(func() {
-		if uikit.Switch(c, &v.state.running, uikit.ToggleProps{Label: locales.T("messageEnableMcpService"), Motion: v.motion(c)}).Changed() {
-			v.configureBackend()
+		running := v.state.running
+		if uikit.Switch(c, &running, uikit.ToggleProps{Label: locales.T("messageEnableMcpService"), Motion: v.motion(c)}).Changed() {
+			v.ToggleService()
 		}
 		uikit.Text(c, locales.T("messageMcpService"), uikit.TextProps{Style: uikit.TextBodyStrong})
 		statusText, statusTone := locales.T("messageRunning"), uikit.ToneSuccess
@@ -148,7 +151,11 @@ func (v *View) serviceBarRow(c *ui.Context) {
 				uikit.Text(c, val, uikit.TextProps{Style: uikit.TextBodyStrong, Tone: tone}).FontFeatures("tnum")
 			})
 		}
-		statPair(locales.T("messageUptime"), v.state.uptime, false)
+		uptime := "—"
+		if v.state.running {
+			uptime = time.Since(v.state.started).Round(time.Second).String()
+		}
+		statPair(locales.T("messageUptime"), uptime, false)
 		statPair(locales.T("messageEnableKey"), strconv.Itoa(activeKeys), false)
 		statPair(locales.T("messageEnablePolicy"), strconv.Itoa(enabledPolicies), false)
 		statPair(locales.T("messageCallsToday"), strconv.Itoa(v.state.todayCalls), false)
@@ -1530,8 +1537,7 @@ func (v *View) listenModal(c *ui.Context) {
 		portNum, err := strconv.Atoi(v.state.portDraft)
 		valid := hostError == "" && err == nil && portNum >= 1 && portNum <= 65535
 		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageSaveConfiguration"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid}, func() {
-			v.state.host, v.state.port = listenHost, v.state.portDraft
-			v.configureBackend()
+			v.configureBackend(func(cfg *mcpctrl.Config) { cfg.Host, cfg.Port = listenHost, portNum })
 			parts.RequestDismiss()
 		})
 	})
@@ -1553,7 +1559,10 @@ func (v *View) retentionModal(c *ui.Context) {
 				{Value: "7", Label: locales.T("messageDays")}, {Value: "30", Label: locales.T("messageDays2")}, {Value: "90", Label: locales.T("messageDays3")},
 			}, uikit.FilterChipProps{Motion: v.motion(c), Key: "ret-days"}).Disabled(busy)
 			if prev != v.state.retentionDays {
-				v.configureBackend()
+				days, err := strconv.Atoi(v.state.retentionDays)
+				if err == nil {
+					v.configureBackend(func(cfg *mcpctrl.Config) { cfg.RetentionDays = days })
+				}
 			}
 		})
 		modalActionRow(c, parts, locales.T("commonClose"), locales.T("messageCleanUpRecords"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: busy}, func() {

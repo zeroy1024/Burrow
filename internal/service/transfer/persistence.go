@@ -405,6 +405,7 @@ func (s *Service) persistLoop() {
 				}
 			}
 		}
+		s.queueMCPNotificationsLocked(pendingCallbacks)
 		s.bumpLocked()
 		s.mu.Unlock()
 
@@ -412,7 +413,7 @@ func (s *Service) persistLoop() {
 			req.done <- err
 			close(req.done)
 		}
-		s.emitMCPNotifications(pendingCallbacks)
+		s.emitMCPNotifications()
 		s.notifyDirty()
 	}
 }

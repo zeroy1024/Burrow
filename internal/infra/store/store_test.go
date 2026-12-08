@@ -32,6 +32,49 @@ func openTestStore(t *testing.T) (*Store, string) {
 	return s, path
 }
 
+func TestTransferCheckpointPreservesPublishedMCPOutcome(t *testing.T) {
+	ctx := t.Context()
+	db, _ := openTestStore(t)
+	now := time.Now().UTC()
+	op := MCPOperation{
+		ID: "transfer", KeyID: "key", ConnectionID: "connection",
+		Action: "files_upload", Status: "running", StartedAt: now,
+	}
+	if err := db.MCPBegin(ctx, op, nil); err != nil {
+		t.Fatal(err)
+	}
+	running := MCPTask{
+		ID: 1, OperationID: op.ID, KeyID: op.KeyID, ConnectionID: op.ConnectionID,
+		State: "running", Total: 3, CreatedAt: now, UpdatedAt: now,
+	}
+	queue := Transfers{
+		NextID: 1, NextBatchID: 1,
+		Batches:  []TransferBatch{{ID: 1}},
+		Sessions: []TransferValue{{ID: 1, Value: []byte(`{}`)}},
+		Tasks:    []TransferTask{{ID: 1, BatchID: 1, SessionID: 1, Value: []byte(`{}`)}},
+	}
+	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{running}); err != nil {
+		t.Fatal(err)
+	}
+	completed := running
+	completed.State, completed.Done, completed.UpdatedAt = "completed", 3, now.Add(time.Second)
+	if err := db.MCPSaveTask(ctx, completed); err != nil {
+		t.Fatal(err)
+	}
+	// An older queue snapshot can be encoded with a later write timestamp.
+	running.UpdatedAt = now.Add(2 * time.Second)
+	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{running}); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := db.MCPTask(ctx, running.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual.State != completed.State || actual.Done != completed.Done || !actual.UpdatedAt.Equal(completed.UpdatedAt) {
+		t.Fatalf("late checkpoint reset the published outcome: %+v", actual)
+	}
+}
+
 func testSSHKey(t *testing.T) ssh.PublicKey {
 	t.Helper()
 	pub, _, err := ed25519.GenerateKey(rand.Reader)

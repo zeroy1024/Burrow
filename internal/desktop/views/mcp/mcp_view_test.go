@@ -5,6 +5,7 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -268,7 +269,7 @@ func TestSyncActivitySnapshotProjectsLinesAndResultsIncrementally(t *testing.T) 
 
 	snap := activity.ActivitySnapshot()
 	v := New(Deps{})
-	v.syncActivitySnapshot(snap, activity)
+	v.syncActivitySnapshot(snap)
 	view := v.agents[snap.Sessions[0].ID]
 	if view == nil || len(view.blocks) != 1 {
 		t.Fatalf("agent views not synced: %+v", v.agents)
@@ -284,6 +285,117 @@ func TestSyncActivitySnapshotProjectsLinesAndResultsIncrementally(t *testing.T) 
 	summaries := v.AgentSessions()
 	if len(summaries) != 1 || summaries[0].Name != "web-1" || summaries[0].EndpointHost != "root@10.0.0.1" {
 		t.Fatalf("AgentSessions() = %+v", summaries)
+	}
+}
+
+func TestFirstAgentSessionReadsOnlyWhenVisible(t *testing.T) {
+	core, ctrl := bootAppAndMCPController(t)
+	shell := &stubShellActions{section: host.SectionMCP}
+	v := New(Deps{App: core, MCP: ctrl, Host: shell})
+	v.SetTab(TabSessions)
+	activity := ctrl.Activity()
+	event := mcpctrl.Activity{
+		Phase: mcpctrl.ActivityStarted, OperationID: "op1", KeyID: "k1", Tool: "ssh_exec",
+		Connection: mcpctrl.Connection{ID: "c1", Name: "web-1", Protocol: "ssh"}, At: time.Now(),
+	}
+	activity.Record(event)
+	v.SyncFromController()
+	if sessions, _, unread := v.ActiveAgentCounts(); sessions != 1 || unread != 1 {
+		t.Fatalf("first session projection: got %d sessions and %d unread", sessions, unread)
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Render(c)
+	}, 1100, 720)
+	tester.Frame()
+	if sessions := activity.ActivitySnapshot().Sessions; sessions[0].Unread {
+		t.Fatal("the first visible session remained unread")
+	}
+
+	tester.SetWindowHidden(true)
+	event.Phase, event.Data = mcpctrl.ActivityOutput, []byte("hidden output\n")
+	activity.Record(event)
+	v.SyncFromController()
+	tester.Frame()
+	if sessions := activity.ActivitySnapshot().Sessions; !sessions[0].Unread {
+		t.Fatal("hidden window acknowledged the new output")
+	}
+	tester.SetWindowHidden(false)
+	tester.Frame()
+	if sessions := activity.ActivitySnapshot().Sessions; sessions[0].Unread {
+		t.Fatal("reopened session did not acknowledge the visible output")
+	}
+}
+
+func TestActivitySnapshotAcknowledgesOnlyProjectedRevision(t *testing.T) {
+	core, ctrl := bootAppAndMCPController(t)
+	v := New(Deps{App: core, MCP: ctrl})
+	activity := ctrl.Activity()
+	event := mcpctrl.Activity{
+		Phase: mcpctrl.ActivityStarted, OperationID: "op1", KeyID: "k1", Tool: "ssh_exec",
+		Connection: mcpctrl.Connection{ID: "c1", Name: "web-1", Protocol: "ssh"}, At: time.Now(),
+	}
+	activity.Record(event)
+	first := activity.ActivitySnapshot()
+	event.Phase, event.Data = mcpctrl.ActivityOutput, []byte("second revision\n")
+	activity.Record(event)
+	v.syncActivitySnapshot(first)
+	if v.activityRev != first.Rev || v.activityRev == activity.Rev() {
+		t.Fatalf("applied revision = %d, first = %d, latest = %d", v.activityRev, first.Rev, activity.Rev())
+	}
+	v.SyncFromController()
+	block := v.agents[first.Sessions[0].ID].blocks[0]
+	if v.activityRev != activity.Rev() || len(block.lines) != 1 || block.lines[0][0].Text != "second revision" {
+		t.Fatalf("later output did not load: revision=%d lines=%v", v.activityRev, block.lines)
+	}
+}
+
+func TestEditingMCPSettingsPreservesEnabledWhileStopped(t *testing.T) {
+	core, ctrl := bootAppAndMCPController(t)
+	freePort := func() int {
+		t.Helper()
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := listener.Addr().(*net.TCPAddr).Port
+		if err := listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return port
+	}
+	ctx := t.Context()
+	cfg, _, _, _ := ctrl.Service().Status()
+	cfg.Enabled, cfg.Port = true, freePort()
+	if err := ctrl.Configure(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	v := New(Deps{App: core, MCP: ctrl, Host: &stubShellActions{section: host.SectionMCP}})
+	port := freePort()
+	for _, test := range []struct {
+		name   string
+		update func(*mcpctrl.Config)
+		check  func(mcpctrl.Config) bool
+	}{
+		{"retention", func(c *mcpctrl.Config) { c.RetentionDays = 90 }, func(c mcpctrl.Config) bool { return c.RetentionDays == 90 && c.Port == cfg.Port }},
+		{"listener", func(c *mcpctrl.Config) { c.Port = port }, func(c mcpctrl.Config) bool { return c.Port == port && c.RetentionDays == 90 }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := ctrl.Stop(ctx); err != nil {
+				t.Fatal(err)
+			}
+			v.SyncFromController()
+			if v.state.running {
+				t.Fatal("MCP service is still running before the edit")
+			}
+			v.configureBackend(test.update)
+			v.Wait()
+			got, running, _, err := ctrl.Service().Status()
+			if err != nil || !got.Enabled || !running || !test.check(got) {
+				t.Fatalf("edited config = %+v, running=%t, err=%v", got, running, err)
+			}
+		})
 	}
 }
 
@@ -335,7 +447,7 @@ func TestAuditKeyNameAndCommandRuleValidation(t *testing.T) {
 	}
 }
 
-func TestLoadInitialRenderTabsAndModalsSmoke(t *testing.T) {
+func TestRenderTabsAndModalsAfterFirstRefresh(t *testing.T) {
 	core, ctrl := bootAppAndMCPController(t)
 	shell := &stubShellActions{section: host.SectionMCP}
 	var copied string
@@ -346,9 +458,8 @@ func TestLoadInitialRenderTabsAndModalsSmoke(t *testing.T) {
 		CopyText:     func(s string) { copied = s },
 		FormatLocale: func() string { return "en-US" },
 	})
-	if err := v.LoadInitial(t.Context()); err != nil {
-		t.Fatalf("LoadInitial: %v", err)
-	}
+	v.Tick(nil)
+	v.Wait()
 
 	for _, tab := range []Tab{TabKeys, TabPolicies, TabAudit, TabSessions} {
 		v.SetTab(tab)
@@ -395,9 +506,8 @@ func TestSaveKeyAndPolicyAsyncWorkflowUnderRace(t *testing.T) {
 			dirty.Add(1)
 		},
 	})
-	if err := v.LoadInitial(t.Context()); err != nil {
-		t.Fatalf("LoadInitial: %v", err)
-	}
+	v.Tick(nil)
+	v.Wait()
 
 	// Create an access key via the modal draft and verify OneTimeView + persisted refresh.
 	mu.Lock()
@@ -407,6 +517,10 @@ func TestSaveKeyAndPolicyAsyncWorkflowUnderRace(t *testing.T) {
 	mu.Unlock()
 	v.Wait()
 
+	mu.Lock()
+	v.Tick(nil)
+	mu.Unlock()
+	v.Wait()
 	mu.Lock()
 	if !v.state.keyModal.OneTimeView || v.state.keyModal.GeneratedKey == "" {
 		mu.Unlock()
@@ -430,6 +544,10 @@ func TestSaveKeyAndPolicyAsyncWorkflowUnderRace(t *testing.T) {
 	v.Wait()
 
 	mu.Lock()
+	v.Tick(nil)
+	mu.Unlock()
+	v.Wait()
+	mu.Lock()
 	if len(v.state.policies) != 1 || v.state.policies[0].Name != "block-rm" {
 		pols := slices.Clone(v.state.policies)
 		mu.Unlock()
@@ -441,6 +559,146 @@ func TestSaveKeyAndPolicyAsyncWorkflowUnderRace(t *testing.T) {
 
 	if dirty.Load() == 0 {
 		t.Fatal("expected OnDirty to fire during async MCP operations")
+	}
+}
+
+func TestRefreshConnectionsDoesNotNotifyView(t *testing.T) {
+	core, ctrl := bootAppAndMCPController(t)
+	view := New(Deps{App: core, MCP: ctrl, FormatLocale: func() string { return "en-US" }})
+	var notices atomic.Int32
+	unsubscribe := core.SubscribeDirty(func(topic coreapp.Topic) {
+		if topic.Has(coreapp.TopicMCP) {
+			notices.Add(1)
+		}
+	})
+	defer unsubscribe()
+
+	view.Refresh()
+	view.Tick(nil)
+	view.Wait()
+	if view.state.refreshed.IsZero() || view.state.refreshFailed {
+		t.Fatal("requested refresh did not load the MCP view")
+	}
+	if got := notices.Load(); got != 0 {
+		t.Fatalf("reading the current connection snapshot sent %d MCP change notifications", got)
+	}
+}
+
+func TestMCPRefreshDefersHiddenDataAndKeepsActivityLive(t *testing.T) {
+	core, ctrl := bootAppAndMCPController(t)
+	shell := &stubShellActions{section: host.SectionSSH}
+	var uiMu sync.Mutex
+	view := New(Deps{
+		App:          core,
+		MCP:          ctrl,
+		Host:         &lockedShellActions{mu: &uiMu, inner: shell},
+		FormatLocale: func() string { return "en-US" },
+	})
+	tester := ui.NewTester(func(c *ui.Context) {
+		uiMu.Lock()
+		defer uiMu.Unlock()
+		view.Tick(c)
+	}, 640, 480)
+
+	op := store.MCPOperation{
+		ID:        "audit-visible-after-return",
+		KeyID:     "fixture-key",
+		Action:    "ssh_exec",
+		Status:    "running",
+		StartedAt: time.Now(),
+	}
+	if err := core.Store().MCPBegin(t.Context(), op, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctrl.Service().Changed()
+	view.Refresh()
+	tester.Frame()
+	view.Wait()
+	if !view.state.refreshed.IsZero() {
+		t.Fatal("the SSH page loaded full MCP data")
+	}
+
+	dataRev := ctrl.DataRevision()
+	connection := mcpctrl.Connection{ID: "fixture-host", Name: "Fixture", Protocol: "ssh"}
+	ctrl.Activity().Record(mcpctrl.Activity{
+		Phase: mcpctrl.ActivityStarted, OperationID: op.ID, Connection: connection,
+		Tool: op.Action, KeyID: op.KeyID, At: op.StartedAt,
+	})
+	ctrl.Activity().Record(mcpctrl.Activity{
+		Phase: mcpctrl.ActivityOutput, OperationID: op.ID, Connection: connection,
+		Tool: op.Action, KeyID: op.KeyID, At: op.StartedAt, Data: []byte("running\n"),
+	})
+	sessions, running, _ := view.ActiveAgentCounts()
+	if sessions != 1 || running != 1 || ctrl.DataRevision() != dataRev {
+		t.Fatalf("live activity did not stay independent of persisted MCP data: sessions=%d running=%d", sessions, running)
+	}
+
+	shell.section = host.SectionMCP
+	tester.SetWindowHidden(true)
+	tester.Frame()
+	view.Wait()
+	if !view.state.refreshed.IsZero() {
+		t.Fatal("the hidden MCP page loaded full MCP data")
+	}
+
+	tester.SetWindowHidden(false)
+	tester.Frame()
+	view.Wait()
+	if len(view.state.audits) != 1 || view.state.audits[0].ID != op.ID || view.state.loadedDataRev != dataRev {
+		t.Fatal("restoring the MCP page did not load the queued audit update")
+	}
+	ctrl.Activity().Record(mcpctrl.Activity{
+		Phase: mcpctrl.ActivityOutput, OperationID: op.ID, Connection: connection,
+		Tool: op.Action, KeyID: op.KeyID, At: op.StartedAt, Data: []byte("still running\n"),
+	})
+	lastRefresh := time.Now()
+	view.state.refreshed = lastRefresh
+	view.SyncFromController()
+	tester.Frame()
+	view.Wait()
+	if view.state.refreshed != lastRefresh {
+		t.Fatal("streaming output triggered an audit reload before the regular refresh")
+	}
+	count, err := ctrl.CallCountSince(t.Context(), op.StartedAt.Add(-time.Minute))
+	if err != nil || count != 1 {
+		t.Fatalf("tray count = %d, err = %v, want one recorded tool call", count, err)
+	}
+}
+
+func TestMCPRefreshRetriesUnappliedDataRevision(t *testing.T) {
+	core, ctrl := bootAppAndMCPController(t)
+	view := New(Deps{App: core, MCP: ctrl, FormatLocale: func() string { return "en-US" }})
+	view.Tick(nil)
+	view.Wait()
+	loaded := view.state.loadedDataRev
+
+	op := store.MCPOperation{
+		ID:         "audit-retry",
+		Action:     "ssh_exec",
+		Status:     "completed",
+		StartedAt:  time.Now(),
+		FinishedAt: time.Now(),
+		Request:    []byte(`[]`),
+	}
+	if err := core.Store().MCPBegin(t.Context(), op, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctrl.Service().Changed()
+	view.Tick(nil)
+	view.Wait()
+	if !view.state.refreshFailed || view.state.loadedDataRev != loaded {
+		t.Fatal("failed refresh acknowledged the new data revision")
+	}
+
+	op.Request = []byte(`{}`)
+	if err := core.Store().MCPFinish(t.Context(), op); err != nil {
+		t.Fatal(err)
+	}
+	view.state.refreshed = time.Time{}
+	view.Tick(nil)
+	view.Wait()
+	if view.state.refreshFailed || view.state.loadedDataRev != ctrl.DataRevision() || len(view.state.audits) != 1 {
+		t.Fatal("the next visible refresh did not retry the same revision")
 	}
 }
 

@@ -641,13 +641,14 @@ func TestHeadlessLifecyclePhaseGatingGroupingAndControlAPI(t *testing.T) {
 	}
 
 	// PhaseMigrating immediately rejects Available & Connections.
-	a.SetMigrationStage("/tmp/stage")
+	a.SetMigrationStage(filepath.Join(t.TempDir(), "stage"))
 	if a.Phase() != app.PhaseMigrating {
 		t.Fatalf("Phase = %v, want PhaseMigrating", a.Phase())
 	}
 	if err := ctrl.Backend().Available(ctx); !errors.Is(err, ErrAppUnavailable) {
 		t.Fatalf("Available while PhaseMigrating = %v, want ErrAppUnavailable", err)
 	}
+	a.SetMigrationStage("")
 
 	// PhaseQuitting via app.PrepareQuit immediately rejects Available & Connections.
 	if err := a.PrepareQuit(ctx); err != nil {

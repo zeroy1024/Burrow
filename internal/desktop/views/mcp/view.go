@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -180,13 +181,13 @@ type mcpPolicyDraft struct {
 type mcpUIState struct {
 	auditResponseTab, keyPage, auditTotal, auditFiltered, todayCalls, todayIntercepts    int
 	activeTab, policyCategorySeg, auditFileFilter, auditPage, policyPage                 int
-	lastStatusRev                                                                        uint64
+	loadedDataRev                                                                        uint64
 	detail                                                                               *mcpAuditItem
-	refreshed                                                                            time.Time
-	running, busy, refreshing, refreshDue                                                bool
+	refreshed, started                                                                   time.Time
+	running, busy, refreshing, refreshDue, refreshFailed                                 bool
 	policyModalOpen, auditDrawerOpen, auditFilesOpen                                     bool
 	listenModalOpen, retentionOpen, configModalOpen                                      bool
-	auditPolicyID, query, host, port, uptime, retentionDays, hostDraft, portDraft        string
+	auditPolicyID, query, host, port, retentionDays, hostDraft, portDraft                string
 	selectedKeyID, selectedPolicyID, selectedAuditID, selectedAgentID                    string
 	policyConnFilter, policyKeyFilter, policyStateFilter                                 string
 	auditKeyFilter, auditConnFilter, auditTypeFilter, auditTimeFilter, auditResultFilter string
@@ -267,8 +268,9 @@ func (v *View) initState() {
 func (v *View) SetController(ctrl *mcpctrl.Controller) {
 	v.deps.MCP = ctrl
 	v.activityRev = 0
-	v.state.lastStatusRev = 0
-	v.state.query = ""
+	v.state.loadedDataRev = 0
+	v.state.refreshDue = true
+	v.SyncFromController()
 }
 
 // Wait blocks until all async background workers owned internally by View finish.
@@ -319,11 +321,6 @@ func (v *View) SetTab(tab Tab) {
 // Busy reports whether an asynchronous MCP management operation is in flight.
 func (v *View) Busy() bool {
 	return v.state.busy
-}
-
-// TodayCalls returns the latest cached count of MCP calls recorded today.
-func (v *View) TodayCalls() int {
-	return v.state.todayCalls
 }
 
 // HasPendingApproval reports whether at least one interactive command approval
@@ -484,86 +481,56 @@ func (v *View) ToggleService() {
 	})
 }
 
-// SyncFromController reconciles live activity, pending command approvals, and
-// backend status revisions after an app.TopicMCP dirty notification.
+// SyncFromController reconciles live activity, pending approvals, and listener
+// status after an app.TopicMCP notification, including while the page is hidden.
 func (v *View) SyncFromController() {
 	if v.deps.MCP == nil {
 		return
 	}
 	v.syncActivity()
 	v.syncPendingApprovals()
-	status := v.deps.MCP.StatusSnapshot()
-	if status.Rev != v.state.lastStatusRev {
-		v.notifyDirty()
-		if v.businessReady() {
-			v.Refresh()
-		}
+	cfg, running, started, _ := v.deps.MCP.Service().Status()
+	v.state.running, v.state.started = running, started
+	v.state.host, v.state.port = cfg.Host, strconv.Itoa(cfg.Port)
+	if !v.state.retentionOpen {
+		v.state.retentionDays = strconv.Itoa(cfg.RetentionDays)
 	}
 }
 
-// LoadInitial synchronously refreshes MCP connections and loads the initial
-// keys, policies, and audit page into the view.
-func (v *View) LoadInitial(ctx context.Context) error {
-	if v.deps.MCP == nil || !v.businessReady() {
-		return nil
-	}
-	if ctx == nil {
-		ctx = v.ctx()
-	}
-	if _, err := v.deps.MCP.RefreshConnections(ctx); err != nil {
-		return err
-	}
-	locale := v.formatLocale()
-	data, err := v.readData(ctx, store.MCPOperationFilter{Limit: 20}, "", locale)
-	if err != nil {
-		return err
-	}
-	v.applyData(data, locale)
-	return nil
-}
-
-// Tick advances per-frame MCP synchronization (activity, pending approvals,
-// audit filter changes, and 1-second refresh while viewing the MCP section).
+// Tick loads persisted MCP data only while the main window shows the MCP page.
 func (v *View) Tick(c *ui.Context) {
-	if v.deps.MCP == nil {
-		return
-	}
-	v.syncActivity()
-	v.syncPendingApprovals()
-	f := v.auditFilter()
-	signature := v.auditQuerySignature(f)
-	if v.state.query != signature {
-		v.state.query = signature
-		v.Refresh()
-	}
-	if v.inMCPSection() {
-		if time.Since(v.state.refreshed) >= time.Second {
-			v.Refresh()
-		}
-		if c != nil {
-			c.After(time.Second)
-		}
-	}
-}
-
-// Refresh asynchronously reloads MCP connections, keys, policies, filtered
-// audit operations, and any open audit detail drawer from the controller.
-func (v *View) Refresh() {
 	ctrl := v.deps.MCP
-	if ctrl == nil || !v.businessReady() {
+	if ctrl == nil {
 		return
+	}
+	v.SyncFromController()
+	hidden := c != nil && c.WindowHidden()
+	if hidden || !v.inMCPSection() || !v.businessReady() {
+		return
+	}
+	if c != nil {
+		c.After(time.Second)
 	}
 	if v.state.refreshing {
-		v.state.refreshDue = true
 		return
 	}
-	v.state.refreshing = true
-	v.state.refreshed = time.Now()
-	filter := v.auditFilter()
-	detailID := v.state.selectedAuditID
-	if !v.state.auditDrawerOpen {
-		detailID = ""
+	recent := time.Since(v.state.refreshed) < time.Second
+	if v.state.refreshFailed && recent && !v.state.refreshDue {
+		return
 	}
+	filter := v.auditFilter()
+	var detailID string
+	if v.state.auditDrawerOpen {
+		detailID = v.state.selectedAuditID
+	}
+	query := v.auditQuerySignature(filter, detailID)
+	dataRev := ctrl.DataRevision()
+	current := v.state.loadedDataRev == dataRev && v.state.query == query
+	if current && recent && !v.state.refreshDue {
+		return
+	}
+	v.state.refreshDue = false
+	v.state.refreshing = true
 	ctx := v.ctx()
 	locale := v.formatLocale()
 	v.goWorker(func() {
@@ -573,10 +540,16 @@ func (v *View) Refresh() {
 			dataErr error
 		)
 		if connErr == nil {
-			data, dataErr = v.readData(ctx, filter, detailID, locale)
+			data, dataErr = readData(ctx, ctrl, filter, detailID, locale)
 		}
 		v.runOnUI(func() {
 			v.state.refreshing = false
+			if ctrl != v.deps.MCP {
+				v.notifyDirty()
+				return
+			}
+			v.state.refreshed = time.Now()
+			v.state.refreshFailed = true
 			if connErr != nil {
 				if !isBenignMCPError(connErr) {
 					v.showErrorToast(locales.Fn("messageUnableToReadMcpConnections"), connErr)
@@ -585,15 +558,21 @@ func (v *View) Refresh() {
 				if !isBenignMCPError(dataErr) {
 					v.showErrorToast(locales.Fn("messageUnableToReadMcpData"), dataErr)
 				}
+			} else if err := v.applyData(data, locale); err != nil {
+				v.showErrorToast(locales.Fn("messageUnableToParseMcpAuditData"), err)
 			} else {
-				v.applyData(data, locale)
+				v.state.refreshFailed = false
+				v.state.loadedDataRev, v.state.query = dataRev, query
 			}
-			if v.state.refreshDue {
-				v.state.refreshDue = false
-				v.Refresh()
-			}
+			v.notifyDirty()
 		})
 	})
+}
+
+// Refresh requests a reload on the next visible MCP frame.
+func (v *View) Refresh() {
+	v.state.refreshDue = true
+	v.notifyDirty()
 }
 
 func (v *View) theme() *theme.Theme {

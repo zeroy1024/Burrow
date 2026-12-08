@@ -452,6 +452,17 @@ func scanMCPOperation(row rowScanner) (MCPOperation, error) {
 	return op, json.Unmarshal(timeline, &op.Timeline)
 }
 
+const mcpToolOperations = "key_id<>'' AND action<>'authentication' AND substr(action,1,4)<>'mcp.'"
+
+func (s *Store) MCPCallCountSince(ctx context.Context, since time.Time) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx,
+		"SELECT count(*) FROM mcp_operations WHERE "+mcpToolOperations+" AND started_at>=?",
+		mcpDate(since),
+	).Scan(&count)
+	return count, err
+}
+
 func (s *Store) MCPOperations(ctx context.Context, filter MCPOperationFilter) ([]MCPOperation, int, error) {
 	limit, err := mcpPage(filter.Limit, filter.Offset)
 	if err != nil {
@@ -486,7 +497,7 @@ func (s *Store) MCPOperations(ctx context.Context, filter MCPOperationFilter) ([
 		args = append(args, filter.ActionPrefix, filter.ActionPrefix)
 	}
 	if filter.ToolsOnly {
-		where = append(where, "key_id<>''", "action<>'authentication'", "substr(action,1,4)<>'mcp.'")
+		where = append(where, mcpToolOperations)
 	}
 	if !filter.Since.IsZero() {
 		where = append(where, "started_at>=?")
@@ -646,13 +657,23 @@ func (s *Store) MCPSaveTaskEvent(ctx context.Context, task MCPTask) error {
 }
 
 func mcpSaveTask(ctx context.Context, tx *sql.Tx, task MCPTask) error {
+	return mcpUpsertTask(ctx, tx, task,
+		"state=excluded.state,error=excluded.error,done=excluded.done,total=excluded.total,updated_at=excluded.updated_at")
+}
+
+func mcpEnsureTaskOwner(ctx context.Context, tx *sql.Tx, task MCPTask) error {
+	// An already-linked task's lifecycle is owned by its state notifications.
+	return mcpUpsertTask(ctx, tx, task, "id=excluded.id")
+}
+
+func mcpUpsertTask(ctx context.Context, tx *sql.Tx, task MCPTask, conflictUpdate string) error {
 	result, err := tx.ExecContext(ctx, `UPDATE mcp_operations SET task_id=? WHERE id=? AND key_id=? AND connection_id=? AND task_id IN (0,?)`,
 		task.ID, task.OperationID, task.KeyID, task.ConnectionID, task.ID)
 	if err := mcpChanged(result, err); err != nil {
 		return err
 	}
 	result, err = tx.ExecContext(ctx, `INSERT INTO mcp_tasks(`+mcpTaskColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)
- ON CONFLICT(id) DO UPDATE SET state=excluded.state,error=excluded.error,done=excluded.done,total=excluded.total,updated_at=excluded.updated_at
+ ON CONFLICT(id) DO UPDATE SET `+conflictUpdate+`
  WHERE mcp_tasks.operation_id=excluded.operation_id AND mcp_tasks.key_id=excluded.key_id AND mcp_tasks.connection_id=excluded.connection_id`,
 		task.ID, task.OperationID, task.KeyID, task.ConnectionID, task.State, task.Error,
 		task.Done, task.Total, mcpDate(task.CreatedAt), mcpDate(task.UpdatedAt))

@@ -762,8 +762,6 @@
   "messageMcpOperationNotPerformed": "MCP 操作未执行",
   "messageAnotherMcpManagementOperationIsInProgressTryAgainShortly": "另一个 MCP 管理操作进行中，请稍后重试",
   "messageMcpOperationFailed": "MCP 操作失败",
-  "messageInvalidListeningPort": "无效的监听端口",
-  "messageInvalidAuditRetentionPeriod": "无效的审计保留周期",
   "messageInvalidRetentionPeriod": "无效的保留周期",
   "messageEnterAPolicyName": "请输入策略名称",
   "messageThePolicyNameIsTooLongUseNoMoreThanBytes": "策略名称过长，请缩短后重试（最多 200 字节）",

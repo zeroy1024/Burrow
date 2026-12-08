@@ -1,14 +1,14 @@
-package desktop
+package shell
 
 import (
 	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
+	sshview "github.com/zeroy1024/Burrow/internal/desktop/views/ssh"
 )
 
 var animationStartup struct {
@@ -16,23 +16,20 @@ var animationStartup struct {
 	Reduced             bool
 }
 
-type animationWindow struct {
-	Start, End float64
+func toggleAnimationMonitorSamples() {
+	sshview.AnimationHideMonitorSamples = !sshview.AnimationHideMonitorSamples
+	dockerIntegrationShell.Invalidate()
 }
 
-var animationWindows = map[string][]animationWindow{}
-var animationLastStart = map[string]time.Time{}
-var animationHideMonitorSamples bool
-
 func writeAnimationDisplay() {
-	window := objc.ID(dockerIntegrationApp.window.NativeHandle())
+	window := objc.ID(dockerIntegrationShell.window.NativeHandle())
 	screen := window.Send(objc.RegisterName("screen"))
 	description := screen.Send(objc.RegisterName("deviceDescription"))
 	key := objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), "NSScreenNumber")
 	number := description.Send(objc.RegisterName("objectForKey:"), key)
 	displayID := objc.Send[uint32](number, objc.RegisterName("unsignedIntValue"))
 	visible := objc.Send[uintptr](window, objc.RegisterName("occlusionState"))&2 != 0
-	content := dockerIntegrationApp.window.ContentBounds()
+	content := dockerIntegrationShell.window.ContentBounds()
 	data, err := json.Marshal(map[string]any{
 		"id": displayID, "onscreen": visible, "at": mygo.AnimationPerfClock(),
 		"window_width": content.Width, "window_height": content.Height,
@@ -45,24 +42,13 @@ func writeAnimationDisplay() {
 	}
 }
 
-func recordAnimationWindow(name string, age time.Duration, start time.Time, duration time.Duration) {
-	if animationLastStart[name] == start {
-		return
-	}
-	if now := mygo.AnimationPerfClock(); now > 0 {
-		begin := now - age.Seconds()
-		animationWindows[name] = append(animationWindows[name], animationWindow{begin, begin + duration.Seconds()})
-		animationLastStart[name] = start
-	}
-}
-
 func init() {
 	path := os.Getenv("BURROW_ANIMATION_TRACE")
 	if path == "" {
 		return
 	}
 	mygo.App.OnQuit(func() {
-		data, err := json.Marshal(map[string]any{"startup": animationStartup, "windows": animationWindows})
+		data, err := json.Marshal(map[string]any{"startup": animationStartup, "windows": sshview.AnimationMonitorWindows})
 		if err == nil {
 			err = os.WriteFile(path+".startup.json", data, 0600)
 		}

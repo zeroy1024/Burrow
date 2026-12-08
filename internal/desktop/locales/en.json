@@ -717,8 +717,6 @@
   "messageMcpOperationNotPerformed": "MCP operation not performed",
   "messageAnotherMcpManagementOperationIsInProgressTryAgainShortly": "Another MCP management operation is in progress. Try again shortly.",
   "messageMcpOperationFailed": "MCP operation failed",
-  "messageInvalidListeningPort": "Invalid listening port",
-  "messageInvalidAuditRetentionPeriod": "Invalid audit retention period",
   "messageInvalidRetentionPeriod": "Invalid retention period",
   "messageEnterAPolicyName": "Enter a policy name",
   "messageThePolicyNameIsTooLongUseNoMoreThanBytes": "The policy name is too long. Use no more than 200 bytes.",

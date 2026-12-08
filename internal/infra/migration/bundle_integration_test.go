@@ -44,7 +44,8 @@ func TestMigrationIntegrationRoundTrip(t *testing.T) {
 
 			stage := stageMigrationData(t, target, bundle, tc.password)
 			assertMigrationData(t, target, "target", false)
-			requireMigrationOK(t, Schedule(target, stage))
+			_, err = Schedule(target, stage)
+			requireMigrationOK(t, err)
 			restore, err := Apply(target, testVersion)
 			requireMigrationOK(t, err)
 			backup, err := restore.Commit()
@@ -78,7 +79,8 @@ func TestMigrationIntegrationImportsVersionFiveDatabase(t *testing.T) {
 	requireMigrationOK(t, writeBundle(t.Context(), output, ExportOptions{Version: testVersion, Password: testBundlePhrase}, files))
 	requireMigrationOK(t, output.Close())
 	stage := stageMigrationData(t, target, bundle, false)
-	requireMigrationOK(t, Schedule(target, stage))
+	_, err = Schedule(target, stage)
+	requireMigrationOK(t, err)
 	restore, err := Apply(target, testVersion)
 	requireMigrationOK(t, err)
 	// Opening the restored database must upgrade it before committing the migration.
@@ -152,8 +154,9 @@ func TestMigrationIntegrationRollback(t *testing.T) {
 	seedMigrationData(t, source, "source", false)
 	seedMigrationData(t, target, "target", false)
 	stage := stageMigrationData(t, target, exportMigrationData(t, source, false), false)
-	requireMigrationOK(t, Schedule(target, stage))
-	_, err := Apply(target, testVersion)
+	_, err := Schedule(target, stage)
+	requireMigrationOK(t, err)
+	_, err = Apply(target, testVersion)
 	requireMigrationOK(t, err)
 	assertMigrationData(t, target, "source", false)
 

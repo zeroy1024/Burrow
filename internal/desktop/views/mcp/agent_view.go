@@ -385,31 +385,14 @@ func (v *View) selectedAgentView(views []*agentView) (*agentView, bool) {
 		v.state.selectedAgentID = ""
 		return nil, false
 	}
-	if v.state.selectedAgentID == AllSessionsID {
-		if len(views) > 1 {
-			for _, view := range views {
-				view.unread = false
-			}
-			if v.deps.MCP != nil {
-				v.deps.MCP.Activity().MarkAllRead()
-			}
-			return nil, true
-		}
-		v.state.selectedAgentID = views[0].id
+	if v.state.selectedAgentID == AllSessionsID && len(views) > 1 {
+		return nil, true
 	}
 	if selected := v.agents[v.state.selectedAgentID]; selected != nil {
-		if selected.unread && v.deps.MCP != nil {
-			v.deps.MCP.Activity().MarkRead(selected.id)
-		}
-		selected.unread = false
 		return selected, false
 	}
 	selected := views[0]
 	v.state.selectedAgentID = selected.id
-	if selected.unread && v.deps.MCP != nil {
-		v.deps.MCP.Activity().MarkRead(selected.id)
-	}
-	selected.unread = false
 	return selected, false
 }
 
@@ -426,6 +409,21 @@ func (v *View) agentSessionsTab(c *ui.Context) {
 		return
 	}
 	selected, allMode := v.selectedAgentView(views)
+	if !c.WindowHidden() {
+		if allMode {
+			for _, view := range views {
+				view.unread = false
+			}
+			if v.deps.MCP != nil {
+				v.deps.MCP.Activity().MarkAllRead()
+			}
+		} else if selected.unread {
+			selected.unread = false
+			if v.deps.MCP != nil {
+				v.deps.MCP.Activity().MarkRead(selected.id)
+			}
+		}
+	}
 	ui.Row(c).Key("mcp-agent-sessions").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Gap(8).Children(func() {
 		v.agentSessionListCard(c, views, selected, allMode)
 		uikit.Card(c, v.cardProps(c, uikit.CardDefault)).Key("mcp-agent-session-detail").Grow(1).MinWidth(0).FillHeight().Children(func() {
@@ -1733,10 +1731,10 @@ func (v *View) syncActivity() {
 		return
 	}
 	snap := activityStore.ActivitySnapshot()
-	v.syncActivitySnapshot(snap, activityStore)
+	v.syncActivitySnapshot(snap)
 }
 
-func (v *View) syncActivitySnapshot(snap mcpctrl.ActivitySnapshot, activityStore *mcpctrl.ActivityStore) {
+func (v *View) syncActivitySnapshot(snap mcpctrl.ActivitySnapshot) {
 	if v.agents == nil {
 		v.agents = map[string]*agentView{}
 	}
@@ -1803,14 +1801,7 @@ func (v *View) syncActivitySnapshot(snap mcpctrl.ActivitySnapshot, activityStore
 		view.blocks = nextBlocks
 		view.running = nextRunning
 
-		if s.Unread && v.agentSessionVisible(view) {
-			view.unread = false
-			if activityStore != nil {
-				activityStore.MarkRead(s.ID)
-			}
-		} else {
-			view.unread = s.Unread
-		}
+		view.unread = s.Unread
 		if viewMutated {
 			view.scroll.FollowEnd()
 			v.state.agentAllScroll.FollowEnd()
@@ -1828,11 +1819,7 @@ func (v *View) syncActivitySnapshot(snap mcpctrl.ActivitySnapshot, activityStore
 	if len(v.agents) <= 1 && v.state.selectedAgentID == AllSessionsID {
 		v.state.selectedAgentID = ""
 	}
-	if activityStore != nil {
-		v.activityRev = activityStore.Rev()
-	} else {
-		v.activityRev = snap.Rev
-	}
+	v.activityRev = snap.Rev
 	v.bumpAgentRev()
 }
 
@@ -2244,8 +2231,9 @@ func (v *View) clearAgentSession(view *agentView) bool {
 		return false
 	}
 	if v.deps.MCP != nil {
-		v.deps.MCP.Activity().ClearSession(view.id)
-		v.activityRev = v.deps.MCP.Activity().Rev()
+		removed := v.deps.MCP.Activity().ClearSession(view.id)
+		v.syncActivity()
+		return removed
 	}
 	delete(v.agents, view.id)
 	if v.state.selectedAgentID == view.id {
@@ -2257,8 +2245,9 @@ func (v *View) clearAgentSession(view *agentView) bool {
 
 func (v *View) clearIdleAgentSessions() int {
 	if v.deps.MCP != nil {
-		v.deps.MCP.Activity().PruneIdleSessions()
-		v.activityRev = v.deps.MCP.Activity().Rev()
+		removed := v.deps.MCP.Activity().PruneIdleSessions()
+		v.syncActivity()
+		return removed
 	}
 	removed := 0
 	for id, view := range v.agents {

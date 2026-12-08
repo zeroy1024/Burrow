@@ -9,13 +9,75 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
+	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
 )
+
+func TestValidateMigrationChecksMCPTransferOwnership(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db, err := store.Open(ctx, filepath.Join(dir, DatabaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ftp := profile.Endpoint{
+		Name: "FTP", Host: "example.invalid", Protocol: "ftp", Port: 21,
+		Config: profile.Config{ID: "site", Auth: "anonymous"},
+	}
+	owner := &transfer.MCPOwner{
+		KeyID: "key", OperationID: "operation", ConnectionID: "site",
+		Identity: "identity", LocalRoot: dir, CreatedAt: time.Now(),
+	}
+	saved := &transfer.SavedSnapshot{
+		Version: 4, NextID: 1, NextBatchID: 1,
+		Batches:  []transfer.SavedBatch{{ID: 1}},
+		Sessions: []transfer.SavedSession{{ID: 1, Session: workspace.Session{Endpoint: ftp}}},
+		Tasks: []transfer.SavedTask{{
+			ID: 1, Session: 1, Batch: 1, Name: "example.txt", Entry: fileclient.Entry{Name: "example.txt"},
+			State: transfer.Paused, SourcePath: filepath.Join(dir, "example.txt"), TargetPath: "/target", MCP: owner,
+		}},
+	}
+	writeQueue := func() {
+		t.Helper()
+		encoded, err := EncodeTransfers(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SaveTransfers(ctx, encoded); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeQueue()
+	if err := ValidateDatabase(ctx, db, catalog.Options{}); !errcode.IsCode(err, "migrationTransferHistoryInvalid") {
+		t.Fatalf("expected missing ownership to invalidate migration, got %v", err)
+	}
+	op := store.MCPOperation{
+		ID: owner.OperationID, KeyID: owner.KeyID, ConnectionID: owner.ConnectionID,
+		Action: "transfer", Status: "paused", StartedAt: owner.CreatedAt,
+	}
+	if err := db.MCPBegin(ctx, op, &store.MCPTask{
+		ID: 1, OperationID: op.ID, KeyID: op.KeyID, ConnectionID: op.ConnectionID,
+		State: "paused", CreatedAt: op.StartedAt, UpdatedAt: op.StartedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateDatabase(ctx, db, catalog.Options{}); err != nil {
+		t.Fatalf("matching ownership should allow migration: %v", err)
+	}
+	owner.KeyID = "different-key"
+	writeQueue()
+	if err := ValidateDatabase(ctx, db, catalog.Options{}); !errcode.IsCode(err, "messageMcpTransferOwnershipDoesNotMatchTheQueue") {
+		t.Fatalf("expected mismatched ownership to invalidate migration, got %v", err)
+	}
+}
 
 func TestTransferCheckpointRecoveryPreservesManifestAndQueueState(t *testing.T) {
 	ctx := t.Context()

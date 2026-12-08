@@ -403,6 +403,10 @@ func (a *App) SaveWorkspace(ctx context.Context, ws *workspace.Snapshot) error {
 // with preferences and file preferences, then enqueues the atomic SQLite write
 // in strict FIFO order on PersistWriter.
 func (a *App) SaveDesktopStateAsync(ctx context.Context, ws *workspace.Snapshot) <-chan error {
+	return a.saveDesktopStateAsync(ctx, ws, true)
+}
+
+func (a *App) saveDesktopStateAsync(ctx context.Context, ws *workspace.Snapshot, captureWorkspace bool) <-chan error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -410,7 +414,7 @@ func (a *App) SaveDesktopStateAsync(ctx context.Context, ws *workspace.Snapshot)
 	if db == nil {
 		return errChan(ErrNotBooted)
 	}
-	if ws == nil {
+	if ws == nil && captureWorkspace {
 		ws = a.captureWorkspaceSnapshot()
 	}
 
@@ -529,9 +533,8 @@ func (a *App) DeleteTheme(ctx context.Context, name string) error {
 
 // ValidateDatabase validates an incoming or standby SQLite store completely in
 // memory without mutating any running service or global theme registry. It
-// composes catalog.ValidateMigrationStore (including workspace validation),
-// DecodeTransfers + transfer.SavedSnapshot.Validate, and any optional
-// MCP validators.
+// checks the catalog and workspace, transfer snapshots and their durable MCP
+// ownership, and any optional MCP validators.
 func ValidateDatabase(
 	ctx context.Context,
 	db *store.Store,
@@ -570,6 +573,17 @@ func ValidateDatabase(
 	if err := decodedTransfers.Validate(); err != nil {
 		return errcode.Wrap("migrationTransferHistoryInvalid", err)
 	}
+	for _, task := range decodedTransfers.Tasks {
+		if task.MCP == nil {
+			continue
+		}
+		if _, err := verifyMCPTransferOwner(ctx, db, store.MCPTask{
+			ID: task.ID, KeyID: task.MCP.KeyID,
+			OperationID: task.MCP.OperationID, ConnectionID: task.MCP.ConnectionID,
+		}); err != nil {
+			return errcode.Wrap("migrationTransferHistoryInvalid", err)
+		}
+	}
 
 	for _, fn := range validateMCP {
 		if fn != nil {
@@ -579,4 +593,15 @@ func ValidateDatabase(
 		}
 	}
 	return nil
+}
+
+func verifyMCPTransferOwner(ctx context.Context, db *store.Store, task store.MCPTask) (string, error) {
+	owner, err := db.MCPTask(ctx, task.ID)
+	if err != nil {
+		return "", err
+	}
+	if owner.KeyID != task.KeyID || owner.OperationID != task.OperationID || owner.ConnectionID != task.ConnectionID {
+		return "", errcode.New("messageMcpTransferOwnershipDoesNotMatchTheQueue")
+	}
+	return owner.State, nil
 }

@@ -27,7 +27,7 @@ type shellSecurityState struct {
 
 func (s *Shell) lifecyclePhase() coreapp.Phase {
 	if s.quitPending || s.quitReady ||
-		(s.core != nil && s.core.Transfer().Snapshot().Quitting) ||
+		(s.core != nil && s.core.Transfer().IsQuitting()) ||
 		(s.ctx != nil && s.ctx.Err() != nil) {
 		return coreapp.PhaseQuitting
 	}
@@ -285,22 +285,8 @@ func (s *Shell) initMCPBackend() error {
 	// mcpctrl.New installs ctrl.Stop directly on s.core; restore the desktop
 	// wrapper so shutdown and lock errors retain their localized errcode wrap.
 	s.core.SetStopMCP(s.stopMCPForCore)
-	initialized := false
-	defer func() {
-		if !initialized {
-			_ = ctrl.Close()
-		}
-	}()
 	s.mcpCtrl = ctrl
 	s.mcp.SetController(ctrl)
-	if s.core.BusinessReady() {
-		if err := s.mcp.LoadInitial(s.appCtx()); err != nil {
-			s.mcpCtrl = nil
-			s.mcp.SetController(nil)
-			return err
-		}
-	}
-	initialized = true
 	return nil
 }
 

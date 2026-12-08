@@ -147,6 +147,44 @@ func TestAgentActivityQueueThrottlesOutputBurstsAndFlushesLifecycleImmediately(t
 	}
 }
 
+func TestAgentActivityStoppedTimerCannotFlushNewerBatch(t *testing.T) {
+	activity := NewActivityStore(ActivityLimits{MinOutputInterval: time.Hour}, nil)
+	defer activity.Close()
+	connection := Connection{ID: "host", Protocol: "ssh"}
+	now := time.Now()
+	event := func(operation string, phase ActivityPhase, data string) Activity {
+		return Activity{
+			OperationID: operation, Phase: phase, KeyID: "key", Connection: connection,
+			Tool: "ssh_exec", Data: []byte(data), At: now, Status: "completed",
+		}
+	}
+	activity.Push(event("before", ActivityStarted, ""))
+	activity.Push(event("before", ActivityOutput, "first"))
+	stoppedGeneration := activity.timerGeneration
+	activity.Record(event("before", ActivityFinished, ""))
+	activity.Push(event("after", ActivityStarted, ""))
+	activity.Push(event("after", ActivityOutput, "second\n"))
+	newGeneration := activity.timerGeneration
+	beforeStaleFlush := activity.Rev()
+
+	// A timer callback may already be queued when Record stops the timer.
+	activity.flushFromTimer(stoppedGeneration)
+	if activity.Rev() != beforeStaleFlush {
+		t.Fatal("a stopped timer flushed the newer operation's pending output")
+	}
+	activity.flushFromTimer(newGeneration)
+	activity.Record(event("after", ActivityFinished, ""))
+	ops := activity.ActivitySnapshot().Sessions[0].Operations
+	if len(ops) != 2 {
+		t.Fatalf("operations = %d, want 2", len(ops))
+	}
+	for i, want := range []string{"first", "second"} {
+		if len(ops[i].Lines) != 1 || ops[i].Lines[0].Text != want || ops[i].Running {
+			t.Fatalf("operation %d = %+v, want completed with output %q", i, ops[i], want)
+		}
+	}
+}
+
 func TestValidateMigrationMCPRejectsCorruptRecords(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "burrow.db"))

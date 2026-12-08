@@ -7574,28 +7574,6 @@ func (msgs Messages) MessageMcpOperationFailed() string {
 	return Catalog.Format(msgs.locale, "messageMcpOperationFailed", nil)
 }
 
-// MessageInvalidListeningPort says "无效的监听端口"
-// in the language the app shows.
-func MessageInvalidListeningPort() string { return In(i18n.Locale()).MessageInvalidListeningPort() }
-
-// MessageInvalidListeningPort says "无效的监听端口"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidListeningPort() string {
-	return Catalog.Format(msgs.locale, "messageInvalidListeningPort", nil)
-}
-
-// MessageInvalidAuditRetentionPeriod says "无效的审计保留周期"
-// in the language the app shows.
-func MessageInvalidAuditRetentionPeriod() string {
-	return In(i18n.Locale()).MessageInvalidAuditRetentionPeriod()
-}
-
-// MessageInvalidAuditRetentionPeriod says "无效的审计保留周期"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidAuditRetentionPeriod() string {
-	return Catalog.Format(msgs.locale, "messageInvalidAuditRetentionPeriod", nil)
-}
-
 // MessageInvalidRetentionPeriod says "无效的保留周期"
 // in the language the app shows.
 func MessageInvalidRetentionPeriod() string { return In(i18n.Locale()).MessageInvalidRetentionPeriod() }

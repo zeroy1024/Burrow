@@ -25,7 +25,6 @@ import (
 )
 
 type mcpData struct {
-	status                              mcpctrl.StatusSnapshot
 	connections                         []mcpctrl.Connection
 	payload                             *store.MCPAuditPayload
 	detailView                          *mcpAuditItem
@@ -175,17 +174,14 @@ func (v *View) auditFilter() store.MCPOperationFilter {
 	return f
 }
 
-func (v *View) auditQuerySignature(f store.MCPOperationFilter) string {
-	return fmt.Sprintf("%d/%d/%s/%v/%s/%s/%s/%v/%s/%s/%s/%t",
+func (v *View) auditQuerySignature(f store.MCPOperationFilter, detailID string) string {
+	return fmt.Sprintf("%d/%d/%s/%v/%s/%s/%s/%v/%s/%s/%s",
 		f.Limit, f.Offset, f.KeyID, f.ConnectionIDs, f.Action, f.ActionPrefix,
-		f.Status, f.Statuses, f.PolicyID, v.state.auditTimeFilter,
-		v.state.selectedAuditID, v.state.auditDrawerOpen)
+		f.Status, f.Statuses, f.PolicyID, v.state.auditTimeFilter, detailID)
 }
 
-func (v *View) readData(ctx context.Context, filter store.MCPOperationFilter, detailID, locale string) (mcpData, error) {
-	ctrl := v.deps.MCP
+func readData(ctx context.Context, ctrl *mcpctrl.Controller, filter store.MCPOperationFilter, detailID, locale string) (mcpData, error) {
 	data := mcpData{
-		status:      ctrl.StatusSnapshot(),
 		connections: ctrl.ConnectionsSnapshot(),
 		files:       make(map[string][]store.MCPFileEvent),
 		fileTotals:  make(map[string]int),
@@ -242,18 +238,17 @@ func (v *View) readData(ctx context.Context, filter store.MCPOperationFilter, de
 	return data, nil
 }
 
-func (v *View) applyData(data mcpData, locale string) {
+func (v *View) applyData(data mcpData, locale string) error {
+	audits := make([]mcpAuditItem, 0, len(data.operations))
+	for _, op := range data.operations {
+		view, err := mcpAuditView(op, data.files[op.ID], data.tasks[op.TaskID], locale)
+		if err != nil {
+			return err
+		}
+		view.FileTotal, view.FileCounts = data.fileTotals[op.ID], data.fileStates[op.ID]
+		audits = append(audits, view)
+	}
 	v.state.rawKeys, v.state.rawPolicies = data.keys, data.policies
-	v.state.lastStatusRev = data.status.Rev
-	cfg, running, started := data.status.Config, data.status.Running, data.status.StartedAt
-	v.state.running, v.state.host, v.state.port = running, cfg.Host, strconv.Itoa(cfg.Port)
-	if !v.state.retentionOpen {
-		v.state.retentionDays = strconv.Itoa(cfg.RetentionDays)
-	}
-	v.state.uptime = "—"
-	if running {
-		v.state.uptime = time.Since(started).Round(time.Second).String()
-	}
 	v.state.todayCalls, v.state.todayIntercepts = data.calls, data.intercepted
 	v.state.auditTotal, v.state.auditFiltered = data.total, data.filtered
 	v.state.keys = nil
@@ -345,27 +340,16 @@ func (v *View) applyData(data mcpData, locale string) {
 		}
 		v.state.policies = append(v.state.policies, view)
 	}
-	v.state.audits = nil
-	v.state.detail = nil
+	v.state.audits = audits
 	if data.detailMissing {
 		v.state.selectedAuditID = ""
 		v.state.auditDrawerOpen = false
 	}
 	v.state.detail = data.detailView
-	for _, op := range data.operations {
-		view, err := mcpAuditView(op, data.files[op.ID], data.tasks[op.TaskID], locale)
-		if err != nil {
-			v.showErrorToast(locales.Fn("messageUnableToParseMcpAuditData"), err)
-			return
-		}
-		view.FileTotal, view.FileCounts = data.fileTotals[op.ID], data.fileStates[op.ID]
-		v.state.audits = append(v.state.audits, view)
-	}
 	if v.state.selectedAuditID == "" && len(v.state.audits) > 0 {
 		v.state.selectedAuditID = v.state.audits[0].ID
 	}
-	v.state.refreshed = time.Now()
-	v.notifyDirty()
+	return nil
 }
 
 func (v *View) connectionOptions(category int, all bool) []uikit.Option[string] {
@@ -467,23 +451,15 @@ func (v *View) firstPausedOperationID() string {
 	return ""
 }
 
-func (v *View) configureBackend() {
-	hostAddr, port, enabled, retention := v.state.host, v.state.port, v.state.running, v.state.retentionDays
-	portNumber, err := strconv.Atoi(port)
-	if err != nil {
-		v.showErrorToast(locales.Fn("messageInvalidListeningPort"), err)
-		return
-	}
-	days, err := strconv.Atoi(retention)
-	if err != nil {
-		v.showErrorToast(locales.Fn("messageInvalidAuditRetentionPeriod"), err)
-		return
-	}
+func (v *View) configureBackend(update func(*mcpctrl.Config)) {
 	ctrl := v.deps.MCP
+	if ctrl == nil {
+		return
+	}
+	cfg, _, _, _ := ctrl.Service().Status()
+	update(&cfg)
 	ctx := v.ctx()
-	v.runWork(func() error {
-		return ctrl.Configure(ctx, mcpctrl.Config{Host: hostAddr, Port: portNumber, Enabled: enabled, RetentionDays: days})
-	}, nil)
+	v.runWork(func() error { return ctrl.Configure(ctx, cfg) }, nil)
 }
 
 func (v *View) pruneBackend(onDone func()) {

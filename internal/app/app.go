@@ -333,9 +333,9 @@ func (a *App) handleCollectedHostFacts(key string, facts hostinfo.Facts) {
 	})
 }
 
-// Close is an idempotent teardown helper delegating to PrepareQuit.
+// Close releases resources even if saving fails.
 func (a *App) Close() error {
-	return a.PrepareQuit(context.Background())
+	return a.Shutdown(context.Background())
 }
 
 // catalogSecretProvider adapts *catalog.Service to conn.SecretProvider.

@@ -236,7 +236,6 @@ func (c *Controller) RefreshConnections(ctx context.Context) ([]Connection, erro
 	for i, item := range conns {
 		out[i] = sanitizeConnection(item)
 	}
-	c.markDirty()
 	return out, nil
 }
 
@@ -456,7 +455,7 @@ func (c *Controller) ListOperations(ctx context.Context, filter store.MCPOperati
 	}
 	now := time.Now()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	_, page.TodayCalls, err = db.MCPOperations(ctx, store.MCPOperationFilter{Since: today, Limit: 1, ToolsOnly: true})
+	page.TodayCalls, err = db.MCPCallCountSince(ctx, today)
 	if err != nil {
 		return OperationPage{}, err
 	}
@@ -485,6 +484,18 @@ func (c *Controller) ListOperations(ctx context.Context, filter store.MCPOperati
 		}
 	}
 	return page, nil
+}
+
+// CallCountSince returns the audit count of tool calls since the given time.
+func (c *Controller) CallCountSince(ctx context.Context, since time.Time) (int, error) {
+	if err := c.checkReady(ctx); err != nil {
+		return 0, err
+	}
+	db := c.app.Store()
+	if db == nil {
+		return 0, app.ErrNotBooted
+	}
+	return db.MCPCallCountSince(ctx, since)
 }
 
 // OperationDetail loads the complete audit detail for a single operation ID,
@@ -549,7 +560,7 @@ func (c *Controller) PruneAudit(ctx context.Context, retentionDays int) error {
 	if err := db.MCPPrune(ctx, time.Now().AddDate(0, 0, -retentionDays)); err != nil {
 		return err
 	}
-	c.markDirty()
+	c.markDataDirty()
 	return nil
 }
 

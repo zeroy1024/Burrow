@@ -43,11 +43,39 @@ def native_driver():
 
 def add_animation_overlays(native, sdk, overlay_dir, mapping):
     add_presentation_probe(sdk, overlay_dir, mapping)
+    write_animation_patches(native, overlay_dir, mapping, {
+        sdk / "ui/framestats.go": (
+            ('"github.com/egoist/mygo/internal/pacing"',
+             '"github.com/egoist/mygo/internal/gpu/metal"\n\t"github.com/egoist/mygo/internal/pacing"'),
+            ('"mygo: frame %d took', '"mygo: frame @%.9f %d took'),
+            ('rt.frame, ms(total),', 'metal.AnimationPerfClock(), rt.frame, ms(total),'),
+        ),
+        sdk / "ui/preferences.go": (
+            ("ReduceMotion:       p.ReduceMotion,", "ReduceMotion:       false, // Isolated full-motion benchmark."),
+        ),
+    })
+    add_workspace_animation_overlays(native, overlay_dir, mapping)
+
+
+def write_animation_patches(native, overlay_dir, mapping, patches):
+    for source, replacements in patches.items():
+        code = Path(mapping.get(str(source), source)).read_text()
+        for before, after in replacements:
+            code = native.replace_once(code, before, after)
+        target = overlay_dir / ("perf-" + source.name)
+        target.write_text(code)
+        mapping[str(source)] = str(target)
+
+
+def add_workspace_animation_overlays(native, overlay_dir, mapping):
     desktop = REPO / "internal/desktop"
-    mapping[str(desktop / "zz_animation_startup.go")] = str(REPO / "test/e2e/ssh-integration/animation-startup.go.in")
+    shell = desktop / "shell"
+    ssh = desktop / "views/ssh"
+    mapping[str(ssh / "zz_animation_monitor.go")] = str(REPO / "test/e2e/ssh-integration/animation-monitor.go.in")
+    mapping[str(shell / "zz_animation_startup.go")] = str(REPO / "test/e2e/ssh-integration/animation-startup.go.in")
     # Reuse the same host clock for timing windows and diagnostic logs.
     patches = {
-        desktop / "startup_splash.go": (
+        shell / "startup_splash.go": (
             ('"time"', '"time"\n\n\t"github.com/egoist/mygo"'),
             ("s.visible, s.returnFocus = false, true",
              "s.visible, s.returnFocus = false, true\n\t\tanimationStartup.End = mygo.AnimationPerfClock()"),
@@ -56,7 +84,9 @@ def add_animation_overlays(native, sdk, overlay_dir, mapping):
              "\t\tanimationStartup.Reduced = reduced"),
             ("s.opening = now", "s.opening = now\n\t\tanimationStartup.Opening = mygo.AnimationPerfClock()"),
         ),
-        desktop / "status.go": (
+        ssh / "status.go": (
+            ("if snap, ok := v.sessionMonitorSnapshot(session); ok {",
+             "if snap, ok := v.sessionMonitorSnapshot(session); ok && !AnimationHideMonitorSamples {"),
             ('"github.com/egoist/mygo/ui"', '"github.com/egoist/mygo"\n\t"github.com/egoist/mygo/ui"'),
             ("progress := uikit.Easing(t.Motion.Easing.Out)(float32(max(elapsed, 0)) / float32(t.Motion.Duration.LiveBeat))",
              'recordAnimationWindow("monitor-pulse", elapsed, live.beat, t.Motion.Duration.LiveBeat)\n'
@@ -94,35 +124,13 @@ def add_animation_overlays(native, sdk, overlay_dir, mapping):
              '\t\t\t\tp.MarkAnimationPerfFrame(bounds, "toast-visible:"+toast.Title)\n\t\t\t})\n'
              "\t\t\troot.Children(func() {"),
         ),
-        desktop / "status_backend.go": (
-            ("func (a *app) sessionMonitor(session *remoteSession) *monitorState {",
-             "func (a *app) sessionMonitor(session *remoteSession) *monitorState {\n"
-             "\tif animationHideMonitorSamples { return nil }"),
-        ),
-        desktop / "zz_docker_integration_probe.go": (
-            ('{Label:"Quit",', '{Label:"Toggle held monitor samples", Click:func(*mygo.MenuItem,*mygo.Window){\n'
-             '\t\tanimationHideMonitorSamples = !animationHideMonitorSamples\n'
-             '\t\tdockerIntegrationApp.window.Invalidate()\n\t}},\n'
-             '\t{Label:"Observe display", Click:func(*mygo.MenuItem,*mygo.Window){writeAnimationDisplay()}},\n'
-             '\t{Label:"Quit",'),
-        ),
-        sdk / "ui/framestats.go": (
-            ('"github.com/egoist/mygo/internal/pacing"',
-             '"github.com/egoist/mygo/internal/gpu/metal"\n\t"github.com/egoist/mygo/internal/pacing"'),
-            ('"mygo: frame %d took', '"mygo: frame @%.9f %d took'),
-            ('rt.frame, ms(total),', 'metal.AnimationPerfClock(), rt.frame, ms(total),'),
-        ),
-        sdk / "ui/preferences.go": (
-            ("ReduceMotion:       p.ReduceMotion,", "ReduceMotion:       false, // Isolated full-motion benchmark."),
+        shell / "zz_docker_integration_probe.go": (
+            ('{Label: "Quit",', '{Label: "Toggle held monitor samples", Click: func(*mygo.MenuItem, *mygo.Window) { toggleAnimationMonitorSamples() }},\n'
+             '\t\t{Label: "Observe display", Click: func(*mygo.MenuItem, *mygo.Window) { writeAnimationDisplay() }},\n'
+             '\t\t{Label: "Quit",'),
         ),
     }
-    for source, replacements in patches.items():
-        code = Path(mapping.get(str(source), source)).read_text()
-        for before, after in replacements:
-            code = native.replace_once(code, before, after)
-        target = overlay_dir / ("perf-" + source.name)
-        target.write_text(code)
-        mapping[str(source)] = str(target)
+    write_animation_patches(native, overlay_dir, mapping, patches)
 
 
 def host_clock():

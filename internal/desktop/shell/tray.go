@@ -277,11 +277,45 @@ func (s *Shell) trayPanelMCP(c *ui.Context) {
 					desktophost.WriteClipboardText("http://" + address + "/mcp")
 				}
 			})
-			calls := locales.T("messageCallsToday") + " " + strconv.Itoa(s.mcp.TodayCalls())
+			calls := locales.T("messageCallsToday") + " " + s.trayMCPCallsToday(c)
 			uikit.Badge(c, calls, uikit.BadgeProps{Tone: uikit.ToneMuted}).
 				Radius(t.Radius.ControlSm).FontFeatures("tnum").Margin(0, 0, 2, 0)
 		})
 	})
+}
+
+type trayMCPCallCount struct {
+	day     time.Time
+	rev     uint64
+	count   int
+	loading bool
+}
+
+func (s *Shell) trayMCPCallsToday(c *ui.Context) string {
+	ctrl := s.mcpCtrl
+	cached := ui.Local(c.Root(), "tray-mcp-today-calls", func() trayMCPCallCount { return trayMCPCallCount{} })
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	rev := ctrl.DataRevision()
+	stale := !cached.day.Equal(today) || cached.rev != rev
+	if stale && !cached.loading {
+		cached.loading = true
+		ctx := s.appCtx()
+		s.workers.Go(func() {
+			count, err := ctrl.CallCountSince(ctx, today)
+			s.RunOnUI(func() {
+				cached.loading = false
+				if err == nil {
+					cached.day, cached.rev, cached.count = today, rev, count
+					s.tray.InvalidatePanel()
+				}
+			})
+		})
+	}
+	if !cached.day.Equal(today) {
+		return "—"
+	}
+	return strconv.Itoa(cached.count)
 }
 
 // trayPanelAgents lists this run's AI session records, the latest active first.

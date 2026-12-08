@@ -1021,6 +1021,7 @@ func (s *Service) auditHTTP(w http.ResponseWriter, r *http.Request, key store.MC
 		http.Error(w, "MCP audit storage unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	s.Changed()
 	entry := &inboundAudit{op: op, secret: secret}
 	capture := &auditResponseWriter{ResponseWriter: w}
 	if readErr != nil {

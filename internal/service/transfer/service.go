@@ -69,6 +69,8 @@ type Service struct {
 	drainingProfiles map[string]bool
 	activeConflicts  map[int]*conflictWaiter
 	notifyCh         chan struct{}
+	mcpNotifications []mcpNotification
+	mcpNotifying     bool
 
 	workers sync.WaitGroup
 
@@ -174,9 +176,10 @@ func (s *Service) SetMaxConcurrent(limit int) {
 	s.maxConcurrent = limit
 	callbacks := s.scheduleLocked()
 	s.bumpLocked()
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
-	s.emitMCPNotifications(callbacks)
+	s.emitMCPNotifications()
 	s.notifyDirty()
 }
 
@@ -216,6 +219,13 @@ func (s *Service) currentMCPHooks() MCPHooks {
 		return *p
 	}
 	return MCPHooks{}
+}
+
+// IsQuitting reports whether queue shutdown is in progress.
+func (s *Service) IsQuitting() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.queue.Quitting
 }
 
 // Snapshot returns a deep-copied, immutable snapshot of the queue state with a
@@ -499,6 +509,7 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 		}
 		callbacks = append(callbacks, s.scheduleLocked()...)
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
 	if waitDurable && persistDone != nil {
@@ -510,14 +521,14 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 		s.mu.Lock()
 		if current := s.findTaskLocked(task.ID); current != nil {
 			snap = snapshotTask(current)
+			if owner == OwnerMCP && snap.State == Queued {
+				s.queueMCPNotificationsLocked([]mcpNotification{{task: snap}})
+			}
 		}
 		s.mu.Unlock()
-		if owner == OwnerMCP && snap.State == Queued {
-			callbacks = append(callbacks, mcpNotification{task: snap})
-		}
 	}
 
-	s.emitMCPNotifications(callbacks)
+	s.emitMCPNotifications()
 	s.notifyDirty()
 	return snap, nil
 }
@@ -583,6 +594,7 @@ func (s *Service) EnqueueBatch(req EnqueueBatchRequest) ([]TaskSnapshot, error) 
 	if s.opts.OnPersist == nil {
 		callbacks = s.scheduleLocked()
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
 	if waitDurable && persistDone != nil {
@@ -599,7 +611,7 @@ func (s *Service) EnqueueBatch(req EnqueueBatchRequest) ([]TaskSnapshot, error) 
 		s.mu.Unlock()
 	}
 
-	s.emitMCPNotifications(callbacks)
+	s.emitMCPNotifications()
 	s.notifyDirty()
 	return snaps, nil
 }
@@ -733,10 +745,11 @@ func (s *Service) Pause(id int) error {
 		_, _ = s.enqueuePersistLocked(nil, false, false)
 		s.bumpLocked()
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
 	if changed {
-		s.emitMCPNotifications(callbacks)
+		s.emitMCPNotifications()
 		s.notifyDirty()
 	}
 	return nil
@@ -806,10 +819,11 @@ func (s *Service) resumeByID(id int, retryOnly bool) error {
 		}
 		s.bumpLocked()
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
 	if changed {
-		s.emitMCPNotifications(callbacks)
+		s.emitMCPNotifications()
 		s.notifyDirty()
 	}
 	return nil
@@ -848,10 +862,11 @@ func (s *Service) Remove(id int) error {
 		}
 		s.bumpLocked()
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
 	if changed {
-		s.emitMCPNotifications(callbacks)
+		s.emitMCPNotifications()
 		s.notifyDirty()
 	}
 	return nil
@@ -917,9 +932,10 @@ func (s *Service) ResumeAll(viewID string) {
 		}
 		s.bumpLocked()
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 	if changed {
-		s.emitMCPNotifications(callbacks)
+		s.emitMCPNotifications()
 		s.notifyDirty()
 	}
 }
@@ -1017,10 +1033,11 @@ func (s *Service) QuiesceByMCPKeyFilter(keyID string, pause bool, keep func(Task
 		}
 		s.bumpLocked()
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
 	if changed {
-		s.emitMCPNotifications(callbacks)
+		s.emitMCPNotifications()
 		s.notifyDirty()
 	}
 	return nil
@@ -1074,6 +1091,7 @@ func (s *Service) CancelByProfile(ctx context.Context, profileID string) error {
 		callbacks = append(callbacks, s.scheduleLocked()...)
 	}
 	s.bumpLocked()
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
 	defer func() {
@@ -1084,7 +1102,7 @@ func (s *Service) CancelByProfile(ctx context.Context, profileID string) error {
 		s.notifyDirty()
 	}()
 
-	s.emitMCPNotifications(callbacks)
+	s.emitMCPNotifications()
 	s.notifyDirty()
 
 	if persistErr != nil {
@@ -1178,10 +1196,14 @@ func (s *Service) PrepareQuit(ctx context.Context) error {
 		return nil
 	}
 	s.queue.Quitting = true
+	var callbacks []mcpNotification
 	for _, task := range s.queue.Tasks {
 		if task.State == Running || task.State == Queued {
 			task.State = Paused
 			task.Speed = 0
+			if task.MCP != nil {
+				callbacks = append(callbacks, mcpNotification{task: snapshotTask(task)})
+			}
 		}
 		if task.Run != nil {
 			task.Run.Cancel()
@@ -1191,18 +1213,14 @@ func (s *Service) PrepareQuit(ctx context.Context) error {
 	for _, waiter := range s.activeConflicts {
 		waiter.deliver(conflictResult{err: ErrConflictCanceled})
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.bumpLocked()
 	s.mu.Unlock()
+	s.emitMCPNotifications()
 	s.notifyDirty()
 
 	rollbackQuit := func(err error) error {
-		s.mu.Lock()
-		if !s.closed {
-			s.queue.Quitting = false
-			s.bumpLocked()
-		}
-		s.mu.Unlock()
-		s.notifyDirty()
+		s.CancelPrepareQuit()
 		return err
 	}
 
@@ -1267,6 +1285,20 @@ func (s *Service) PrepareQuit(ctx context.Context) error {
 	}
 }
 
+// CancelPrepareQuit allows more work after an aborted shutdown. Transfers
+// already paused during preparation remain paused for the user to resume.
+func (s *Service) CancelPrepareQuit() {
+	s.mu.Lock()
+	if s.closed || !s.queue.Quitting {
+		s.mu.Unlock()
+		return
+	}
+	s.queue.Quitting = false
+	s.bumpLocked()
+	s.mu.Unlock()
+	s.notifyDirty()
+}
+
 // OnBackground suspends queue scheduling when the application moves to the
 // background (mobile/Pad lifecycle), pausing active non-cleanup transfers and
 // waiting (bounded by ctx) for their checkpoints to flush.
@@ -1297,9 +1329,10 @@ func (s *Service) OnBackground(ctx context.Context) {
 		}
 	}
 	s.bumpLocked()
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
-	s.emitMCPNotifications(callbacks)
+	s.emitMCPNotifications()
 	s.notifyDirty()
 
 	if !pausedAny {
@@ -1388,9 +1421,11 @@ func (s *Service) OnForeground() {
 	if !resumedAny || s.opts.OnPersist == nil {
 		callbacks = append(callbacks, s.scheduleLocked()...)
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
 	if len(mcpCheckIDs) > 0 && hooks.MCPAccepting() {
+		var callbacks []mcpNotification
 		s.mu.Lock()
 		if !s.background && !s.closed && !s.queue.Quitting {
 			mcpResumed := false
@@ -1412,10 +1447,11 @@ func (s *Service) OnForeground() {
 				}
 			}
 		}
+		s.queueMCPNotificationsLocked(callbacks)
 		s.mu.Unlock()
 	}
 
-	s.emitMCPNotifications(callbacks)
+	s.emitMCPNotifications()
 	s.notifyDirty()
 }
 
@@ -1596,8 +1632,11 @@ func (s *Service) markClientReady(task *Task[SessionSpec], run *Run) {
 		run.AwaitingClient = false
 		callbacks = s.scheduleLocked()
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
-	s.emitMCPNotifications(callbacks)
+	if len(callbacks) > 0 {
+		s.emitMCPNotifications()
+	}
 }
 
 func (s *Service) finishTask(task *Task[SessionSpec], run *Run, cleanup bool, err error) {
@@ -1664,12 +1703,13 @@ func (s *Service) finishTask(task *Task[SessionSpec], run *Run, cleanup bool, er
 	}
 	mcpCallbacks = append(mcpCallbacks, s.scheduleLocked()...)
 	s.bumpLocked()
+	s.queueMCPNotificationsLocked(mcpCallbacks)
 	s.mu.Unlock()
 
 	if completedSnap != nil && s.opts.OnTaskComplete != nil {
 		s.opts.OnTaskComplete(*completedSnap)
 	}
-	s.emitMCPNotifications(mcpCallbacks)
+	s.emitMCPNotifications()
 	s.notifyDirty()
 }
 
@@ -1853,10 +1893,11 @@ func (s *Service) cancelBatchConflict(batch *Batch, originTaskID int) {
 		_, _ = s.enqueuePersistLocked(nil, false, false)
 		s.bumpLocked()
 	}
+	s.queueMCPNotificationsLocked(callbacks)
 	s.mu.Unlock()
 
 	if changed {
-		s.emitMCPNotifications(callbacks)
+		s.emitMCPNotifications()
 		s.notifyDirty()
 	}
 }
@@ -2047,16 +2088,37 @@ func (s *Service) notifyDirty() {
 	}
 }
 
-func (s *Service) emitMCPNotifications(notifications []mcpNotification) {
-	hooks := s.currentMCPHooks()
-	for _, n := range notifications {
-		if n.finish && hooks.OnMCPFinish != nil {
-			hooks.OnMCPFinish(n.task, n.err)
-		}
-		if hooks.OnMCPStateChange != nil {
-			hooks.OnMCPStateChange(n.task, n.err)
-		}
+func (s *Service) queueMCPNotificationsLocked(notifications []mcpNotification) {
+	s.mcpNotifications = append(s.mcpNotifications, notifications...)
+}
+
+// Deliver transitions in mutation order while keeping hooks off the queue lock.
+func (s *Service) emitMCPNotifications() {
+	s.mu.Lock()
+	if s.mcpNotifying || len(s.mcpNotifications) == 0 {
+		s.mu.Unlock()
+		return
 	}
+	s.mcpNotifying = true
+	for len(s.mcpNotifications) > 0 {
+		batch := s.mcpNotifications
+		s.mcpNotifications = nil
+		s.mu.Unlock()
+
+		hooks := s.currentMCPHooks()
+		for _, n := range batch {
+			if n.finish && hooks.OnMCPFinish != nil {
+				hooks.OnMCPFinish(n.task, n.err)
+			}
+			if hooks.OnMCPStateChange != nil {
+				hooks.OnMCPStateChange(n.task, n.err)
+			}
+		}
+
+		s.mu.Lock()
+	}
+	s.mcpNotifying = false
+	s.mu.Unlock()
 }
 
 func prepareSessionSpec(owner Owner, spec SessionSpec) *SessionSpec {

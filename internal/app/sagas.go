@@ -8,6 +8,7 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+	"github.com/zeroy1024/Burrow/internal/infra/migration"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 )
@@ -220,13 +221,20 @@ func (a *App) ChangeVaultProtection(ctx context.Context, req catalog.ProtectionC
 	return applyErr
 }
 
-// PrepareQuit executes the ordered application shutdown sequence:
-// transitions to PhaseQuitting, stops MCP, drains transfers via
-// transfer.PrepareQuit, saves desktop state and flushes PersistWriter, closes
-// all connection, monitor, and transfer workers, closes PersistWriter, zeroes
-// the vault DEK via catalog.CloseVault, and closes the SQLite store.
-// PrepareQuit is idempotent.
+// PrepareQuit saves and drains the app before closing it. Retriable failures
+// leave the app open. A confirmed migration is scheduled before the SQLite
+// store releases the data-directory lock.
 func (a *App) PrepareQuit(ctx context.Context) error {
+	return a.shutdown(ctx, false)
+}
+
+// Shutdown releases resources even if saving fails. Use it only once the host
+// is already exiting and cannot keep the app open for a retry.
+func (a *App) Shutdown(ctx context.Context) error {
+	return a.shutdown(ctx, true)
+}
+
+func (a *App) shutdown(ctx context.Context, force bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -236,31 +244,20 @@ func (a *App) PrepareQuit(ctx context.Context) error {
 	if a.quitDone {
 		return a.quitErr
 	}
-	a.quitDone = true
-
-	var errs []error
+	previousPhase := a.Phase()
 	a.SetPhase(PhaseQuitting)
-
-	if stopMCP := a.currentStopMCP(); stopMCP != nil {
-		if err := stopMCP(ctx); err != nil {
-			errs = append(errs, err)
-		}
+	err := a.flushQuitState(ctx, force)
+	published := false
+	if !force && err == nil {
+		published, err = a.scheduleQuitMigration(ctx)
+	}
+	if !force && !published && err != nil {
+		a.transfer.CancelPrepareQuit()
+		a.SetPhase(previousPhase)
+		return err
 	}
 
-	if err := a.transfer.PrepareQuit(ctx); err != nil {
-		errs = append(errs, err)
-	}
-
-	if a.Store() != nil && a.businessInitialized.Load() {
-		if err := a.SaveDesktopState(ctx, nil); err != nil {
-			errs = append(errs, err)
-		}
-	}
-
-	if err := a.writer.Flush(ctx); err != nil {
-		errs = append(errs, err)
-	}
-
+	a.quitDone = true
 	a.cancel()
 	a.transfer.Close()
 	a.conn.CloseAll()
@@ -276,13 +273,60 @@ func (a *App) PrepareQuit(ctx context.Context) error {
 	a.stateMu.Unlock()
 
 	if db != nil {
-		if err := db.Close(); err != nil {
+		err = errors.Join(err, db.Close())
+	}
+
+	a.quitErr = err
+	return a.quitErr
+}
+
+func (a *App) flushQuitState(ctx context.Context, force bool) error {
+	steps := []func(context.Context) error{
+		func(ctx context.Context) error {
+			if a.Store() == nil || !a.businessInitialized.Load() {
+				return nil
+			}
+			capture := a.WorkspaceLoadErr() == nil && a.catalog.LoadErrors().Catalog == nil
+			return waitPersistResult(ctx, a.saveDesktopStateAsync(ctx, nil, capture))
+		},
+		a.currentStopMCP(),
+		a.transfer.PrepareQuit,
+		a.writer.Flush,
+	}
+	var errs []error
+	for _, step := range steps {
+		if step == nil {
+			continue
+		}
+		if err := step(ctx); err != nil {
+			if !force {
+				return err
+			}
 			errs = append(errs, err)
 		}
 	}
+	return errors.Join(errs...)
+}
 
-	a.quitErr = errors.Join(errs...)
-	return a.quitErr
+func (a *App) scheduleQuitMigration(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	stage := a.MigrationStage()
+	if stage == "" {
+		return false, nil
+	}
+	if a.Store() == nil {
+		return false, errcode.Wrap("migrationScheduleFailed", ErrNotBooted)
+	}
+	published, err := migration.Schedule(a.caps.DataDir, stage)
+	if published {
+		a.SetMigrationStage("")
+	}
+	if err != nil {
+		err = errcode.Wrap("migrationScheduleFailed", err)
+	}
+	return published, err
 }
 
 func filterWorkspaceExcludingProfile(ws *workspace.Snapshot, excludeProfileID string) *workspace.Snapshot {
