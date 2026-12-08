@@ -2,7 +2,7 @@
   "name": "Burrow",
   "slug": "burrow",
   "identifier": "dev.burrow.app",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "icon": "assets/icon.png",
   "out": "build",
   "resources": [
