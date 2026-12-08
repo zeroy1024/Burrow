@@ -10,5 +10,19 @@ condition = "AND"
 regexTarget = "secret"
 regexes = ['''^plain/encrypted$''']
 paths = [
+    '''^dev/ssh-integration/README\.md$''',
     '''^docs/platform-support\.md$''',
+]
+
+[[rules.allowlists]]
+description = "Go test identifiers mistaken for generic API keys near key-related names."
+condition = "AND"
+regexTarget = "secret"
+regexes = [
+    '''^orphanSameVaultID\+$''',
+    '''^r3\.MCPOperationID$''',
+]
+paths = [
+    '''^internal/(infra/)?vault/vault_test\.go$''',
+    '''^internal/service/transfer/service_test\.go$''',
 ]
