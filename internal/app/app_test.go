@@ -25,12 +25,10 @@ import (
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/service/monitor"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -694,7 +692,7 @@ func TestDeleteSiteSagaDrainsTransferDeletesSecretWorkspaceAndEvictsConn(t *test
 	if storedCat.Workspace == nil {
 		t.Fatal("expected persisted workspace in store.Catalog")
 	}
-	decodedWS, err := persistence.DecodeWorkspace(*storedCat.Workspace)
+	decodedWS, err := DecodeWorkspace(*storedCat.Workspace)
 	if err != nil {
 		t.Fatalf("DecodeWorkspace: %v", err)
 	}
@@ -1040,7 +1038,7 @@ func TestPersistWriterSaveValidateDatabaseAndPrepareQuitZeroLeaks(t *testing.T) 
 	// Persist an empty valid transfer queue via SaveTransfersWithMCP.
 	if err := a.SaveTransfersWithMCP(ctx, transfer.PersistPayload{
 		Revision: 1,
-		Snapshot: &coretransfer.Snapshot{Version: 4},
+		Snapshot: &transfer.SavedSnapshot{Version: 4},
 	}); err != nil {
 		t.Fatalf("SaveTransfersWithMCP: %v", err)
 	}

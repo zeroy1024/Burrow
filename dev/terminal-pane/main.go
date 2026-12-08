@@ -17,9 +17,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
-	"github.com/zeroy1024/Burrow/internal/terminalpane"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -27,7 +27,7 @@ const header, footer, side = 38, 32, 12
 
 var labFont = terminal.Font{Family: "Menlo, PingFang SC, monospace", Size: 16, LineHeight: 1.2}
 
-func connectFixture(ctx context.Context, dir string, cols, rows int, wake func()) (*terminalpane.Terminal, error) {
+func connectFixture(ctx context.Context, dir string, cols, rows int, wake func()) (*vt.Terminal, error) {
 	var fixture struct{ Address, User string }
 	data, err := os.ReadFile(filepath.Join(dir, "server.json"))
 	if err != nil {
@@ -64,16 +64,16 @@ func connectFixture(ctx context.Context, dir string, cols, rows int, wake func()
 		client.Close()
 		return nil, err
 	}
-	t, err := terminalpane.New(terminal.Options{Conn: stream, Theme: terminal.DarkTheme(), Font: labFont}, cols, rows, wake)
+	t, err := vt.New(terminal.Options{Conn: stream, Theme: terminal.DarkTheme(), Font: labFont}, cols, rows, wake)
 	if err != nil {
 		stream.Close()
 	}
 	return t, err
 }
-func pane(c *ui.Context, t *terminalpane.Terminal) {
+func pane(c *ui.Context, t *vt.Terminal) {
 	bg := terminal.DarkTheme().Background
 	ui.Box(c).Fill().Background(bg).Clip().Children(func() {
-		terminalpane.View(c, t, header, footer, side).Absolute().Fill().AutoFocus().Label("SSH pane")
+		vt.View(c, t, header, footer, side).Absolute().Fill().AutoFocus().Label("SSH pane")
 		for _, edge := range []uikit.Edge{uikit.EdgeTop, uikit.EdgeBottom} {
 			h := float32(header)
 			if edge == uikit.EdgeBottom {
@@ -93,7 +93,7 @@ func main() {
 		log.Fatal("-fixture is required")
 	}
 	mygo.App.WhenReady(func() {
-		var t *terminalpane.Terminal
+		var t *vt.Terminal
 		var started bool
 		var window *mygo.Window
 		ctx, cancel := context.WithCancel(context.Background())
@@ -107,7 +107,7 @@ func main() {
 					return
 				}
 				started = true
-				l := terminalpane.Measure(r.W, r.H, header, footer, side, labFont, p.Scale())
+				l := vt.Measure(r.W, r.H, header, footer, side, labFont, p.Scale())
 				go func() {
 					term, err := connectFixture(ctx, *dir, l.Columns, l.Rows, window.Invalidate)
 					if err != nil {

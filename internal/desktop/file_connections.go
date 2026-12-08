@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	"github.com/zeroy1024/Burrow/internal/transfer"
-	"github.com/zeroy1024/Burrow/internal/uikit"
+	"github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 type fileNavigation struct {

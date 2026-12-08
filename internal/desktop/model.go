@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	"github.com/zeroy1024/Burrow/internal/locales"
 
 	"github.com/egoist/mygo/ui"
 )

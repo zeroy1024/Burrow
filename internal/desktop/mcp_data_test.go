@@ -14,15 +14,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
-	"github.com/zeroy1024/Burrow/internal/persistence"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 func bootCoreForMCPTest(t *testing.T) (*app, *mcpctrl.Controller) {
@@ -73,12 +71,12 @@ func TestAgentActivityQueueCoalescesOutputAndPreservesOrder(t *testing.T) {
 	defer activity.Close()
 
 	now := time.Now()
-	conn := mcpserver.Connection{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
-	activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityStarted, OperationID: "op1", KeyID: "k1", KeyName: "agent", Connection: conn, Tool: "ssh_exec", Command: "echo hi", At: now})
-	activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: false, Data: []byte("hel"), At: now})
-	activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: false, Data: []byte("lo\n"), At: now})
-	activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: true, Data: []byte("err\n"), At: now})
-	activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityFinished, OperationID: "op1", KeyID: "k1", Connection: conn, Status: "completed", At: now})
+	conn := mcpctrl.Connection{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
+	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityStarted, OperationID: "op1", KeyID: "k1", KeyName: "agent", Connection: conn, Tool: "ssh_exec", Command: "echo hi", At: now})
+	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: false, Data: []byte("hel"), At: now})
+	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: false, Data: []byte("lo\n"), At: now})
+	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: true, Data: []byte("err\n"), At: now})
+	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityFinished, OperationID: "op1", KeyID: "k1", Connection: conn, Status: "completed", At: now})
 
 	snap := activity.ActivitySnapshot()
 	if len(snap.Sessions) != 1 || len(snap.Sessions[0].Operations) != 1 {
@@ -131,13 +129,13 @@ func TestAgentActivityQueueThrottlesOutputBurstsAndFlushesLifecycleImmediately(t
 	}
 
 	now := time.Now()
-	conn := mcpserver.Connection{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
-	activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityStarted, OperationID: "op1", KeyID: "k1", Connection: conn, Tool: "ssh_exec", Command: "stream", At: now})
+	conn := mcpctrl.Connection{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
+	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityStarted, OperationID: "op1", KeyID: "k1", Connection: conn, Tool: "ssh_exec", Command: "stream", At: now})
 	drainDirty()
 
 	// Rapid subsequent output chunks coalesce behind MinOutputInterval without immediate flush.
 	for range 5 {
-		activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Data: []byte("x"), At: now})
+		activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Data: []byte("x"), At: now})
 	}
 	select {
 	case <-dirtyCh:
@@ -146,7 +144,7 @@ func TestAgentActivityQueueThrottlesOutputBurstsAndFlushesLifecycleImmediately(t
 	}
 
 	// ActivityFinished bypasses output throttle and flushes both coalesced output and finish immediately.
-	activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityFinished, OperationID: "op1", KeyID: "k1", Connection: conn, Status: "completed", At: now})
+	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityFinished, OperationID: "op1", KeyID: "k1", Connection: conn, Status: "completed", At: now})
 	select {
 	case <-dirtyCh:
 	default:
@@ -160,9 +158,9 @@ func TestAgentActivityQueueThrottlesOutputBurstsAndFlushesLifecycleImmediately(t
 
 	// Output burst without finish flushes automatically once MinOutputInterval elapses.
 	drainDirty()
-	activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityStarted, OperationID: "op2", KeyID: "k1", Connection: conn, Tool: "ssh_exec", Command: "tail", At: now})
+	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityStarted, OperationID: "op2", KeyID: "k1", Connection: conn, Tool: "ssh_exec", Command: "tail", At: now})
 	drainDirty()
-	activity.Push(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op2", KeyID: "k1", Connection: conn, Data: []byte("delayed\n"), At: now})
+	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityOutput, OperationID: "op2", KeyID: "k1", Connection: conn, Data: []byte("delayed\n"), At: now})
 	select {
 	case <-dirtyCh:
 	case <-time.After(500 * time.Millisecond):
@@ -185,7 +183,7 @@ func TestValidateMigrationMCPRejectsCorruptRecords(t *testing.T) {
 	a := &app{ctx: ctx}
 
 	// Valid baseline passes both headless validator and desktop preflight wrapper.
-	cfgBytes, _ := json.Marshal(mcpserver.Config{Enabled: true, Host: "127.0.0.1", Port: 7801, RetentionDays: 30})
+	cfgBytes, _ := json.Marshal(mcpctrl.Config{Enabled: true, Host: "127.0.0.1", Port: 7801, RetentionDays: 30})
 	if err := db.SaveSetting(ctx, "mcp", cfgBytes); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +195,7 @@ func TestValidateMigrationMCPRejectsCorruptRecords(t *testing.T) {
 	}
 
 	// Corrupt settings['mcp'] port is rejected.
-	badCfg, _ := json.Marshal(mcpserver.Config{Enabled: true, Host: "127.0.0.1", Port: 0, RetentionDays: 30})
+	badCfg, _ := json.Marshal(mcpctrl.Config{Enabled: true, Host: "127.0.0.1", Port: 0, RetentionDays: 30})
 	if err := db.SaveSetting(ctx, "mcp", badCfg); err != nil {
 		t.Fatal(err)
 	}
@@ -249,27 +247,27 @@ func TestMCPEnqueueChecksSourcePolicyBeforeLstat(t *testing.T) {
 	}
 
 	key := store.MCPKey{ID: "k1", UploadDirs: []string{uploadRoot}}
-	conn := mcpserver.Connection{ID: "c1", Protocol: "sftp"}
+	conn := mcpctrl.Connection{ID: "c1", Protocol: "sftp"}
 
 	// Protected existing file must fail with intercepted (not expose size or enqueue).
-	if _, err := ctrl.Backend().Enqueue(ctx, mcpserver.TransferRequest{
+	if _, err := ctrl.Backend().Enqueue(ctx, mcpctrl.TransferRequest{
 		Connection: conn, Key: key, LocalPath: secretFile, RemotePath: "/dst.txt", Conflict: "error",
 	}); err == nil {
 		t.Fatal("Enqueue allowed protected existing file")
 	} else {
-		var failure *mcpserver.Failure
+		var failure *mcpctrl.Failure
 		if !errors.As(err, &failure) || failure.Code != "intercepted" {
 			t.Fatalf("Enqueue(existing protected) = %v, want intercepted", err)
 		}
 	}
 
 	// Protected missing file must fail with intercepted rather than leaking ErrNotExist.
-	if _, err := ctrl.Backend().Enqueue(ctx, mcpserver.TransferRequest{
+	if _, err := ctrl.Backend().Enqueue(ctx, mcpctrl.TransferRequest{
 		Connection: conn, Key: key, LocalPath: missingProtected, RemotePath: "/dst.txt", Conflict: "error",
 	}); err == nil {
 		t.Fatal("Enqueue allowed protected missing file")
 	} else {
-		var failure *mcpserver.Failure
+		var failure *mcpctrl.Failure
 		if !errors.As(err, &failure) || failure.Code != "intercepted" {
 			t.Fatalf("Enqueue(missing protected) = %v, want intercepted (not ErrNotExist)", err)
 		}
@@ -362,7 +360,7 @@ func TestMCPCaptureConnectionsCapabilitiesAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Connections: %v", err)
 	}
-	byID := make(map[string]mcpserver.Connection, len(conns))
+	byID := make(map[string]mcpctrl.Connection, len(conns))
 	for _, c := range conns {
 		byID[c.ID] = c
 	}
@@ -395,7 +393,7 @@ func TestMCPCaptureConnectionsCapabilitiesAndPolicy(t *testing.T) {
 	for _, id := range []string{"ftp-plain", "ftps-tls"} {
 		stub := &mcpPolicyStubClient{}
 		err := svc.CheckFileForConnection(ctx, "k1", byID[id], "remote", "/srv/public.txt", "read", stub)
-		var failure *mcpserver.Failure
+		var failure *mcpctrl.Failure
 		if !errors.As(err, &failure) || failure.Code != "path_unverifiable" {
 			t.Fatalf("%s CheckFileForConnection = %v, want path_unverifiable", id, err)
 		}
@@ -408,7 +406,7 @@ func TestMCPCaptureConnectionsCapabilitiesAndPolicy(t *testing.T) {
 	for _, id := range []string{"ssh-unk", "ssh-mac", "sftp-only"} {
 		stub := &mcpPolicyStubClient{}
 		err := svc.CheckFileForConnection(ctx, "k1", byID[id], "remote", "/srv/SECRET.txt", "read", stub)
-		var failure *mcpserver.Failure
+		var failure *mcpctrl.Failure
 		if !errors.As(err, &failure) || failure.Code != "intercepted" {
 			t.Fatalf("%s CheckFileForConnection(/srv/SECRET.txt) = %v, want intercepted", id, err)
 		}
@@ -420,7 +418,7 @@ func TestMCPCaptureConnectionsCapabilitiesAndPolicy(t *testing.T) {
 		t.Fatalf("ssh-lin CheckFileForConnection(/srv/SECRET.txt) = %v, want nil", err)
 	}
 	err = svc.CheckFileForConnection(ctx, "k1", byID["ssh-lin"], "remote", "/srv/secret.txt", "read", linStub)
-	var failure *mcpserver.Failure
+	var failure *mcpctrl.Failure
 	if !errors.As(err, &failure) || failure.Code != "intercepted" {
 		t.Fatalf("ssh-lin CheckFileForConnection(/srv/secret.txt) = %v, want intercepted", err)
 	}
@@ -435,11 +433,11 @@ func TestMCPApprovalModalFlow(t *testing.T) {
 		t.Fatal("interactive approver was not attached")
 	}
 
-	req := mcpserver.CommandApprovalRequest{
+	req := mcpctrl.CommandApprovalRequest{
 		OperationID: "op-approve",
 		KeyID:       "k1",
 		KeyName:     "Claude",
-		Connection:  mcpserver.Connection{ID: "c1", Name: "prod-1", Protocol: "ssh", Host: "10.0.0.9", Port: 22, User: "ops"},
+		Connection:  mcpctrl.Connection{ID: "c1", Name: "prod-1", Protocol: "ssh", Host: "10.0.0.9", Port: 22, User: "ops"},
 		Command:     "systemctl restart nginx",
 	}
 
@@ -586,7 +584,7 @@ func TestUnifiedTransferQueuePreservesDesktopAndMCPRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadTransfers: %v", err)
 	}
-	decoded, err := persistence.DecodeTransfers(stored)
+	decoded, err := coreapp.DecodeTransfers(stored)
 	if err != nil {
 		t.Fatalf("DecodeTransfers: %v", err)
 	}

@@ -2496,7 +2496,7 @@ The copyright/license for each individual theme belongs to the author of that th
 ```
 ~~~~
 
-## internal/uikit/icons/lucide/LICENSE
+## internal/desktop/uikit/icons/lucide/LICENSE
 
 ~~~~text
 ISC License

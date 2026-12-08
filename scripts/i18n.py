@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CATALOGS = ROOT / "internal" / "locales"
+CATALOGS = ROOT / "internal" / "desktop" / "locales"
 GO_TOKENS = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|`[^`]*`')
 GO_FUNCTION = re.compile(r"^func\s+(?:\([^\n]*?\)\s+)?(\w+)\s*\(", re.MULTILINE)
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")

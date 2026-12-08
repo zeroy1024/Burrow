@@ -1,380 +1,1094 @@
-// Package mcp provides Burrow's headless L4 MCP protocol entrypoint, control
-// surface, Ch3 command approval queue, and bounded live AI activity stream.
-//
-// It composes *app.App, service/catalog, service/conn (strictly under
-// conn.ScopeMCP), service/transfer, store.Store, and internal/mcpserver without
-// any UI framework or localization runtime dependencies.
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
+	"github.com/zeroy1024/Burrow/internal/infra/shellcmd"
+	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
-	"github.com/zeroy1024/Burrow/internal/service/conn"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
-var (
-	// ErrAppUnavailable reports that the application is locked, migrating,
-	// booting, or quitting and cannot serve MCP requests.
-	ErrAppUnavailable = errcode.New("messageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain")
+const MaxText = 1024 * 1024
 
-	// ErrControllerClosed reports operations invoked after Controller.Close.
-	ErrControllerClosed = errors.New("MCP controller is closed")
+type Connection struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Protocol string `json:"protocol"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	User     string `json:"user"`
+	// OS is the SSH host's pinned or last detected platform (linux, darwin,
+	// windows or other); empty until detected.
+	OS string `json:"os,omitempty"`
+	// OSName, Arch and Shell come from the last facts collected for that
+	// platform; Shell is set for Windows hosts.
+	OSName   string `json:"os_name,omitempty"`
+	Arch     string `json:"arch,omitempty"`
+	Shell    string `json:"shell,omitempty"`
+	Identity string `json:"-"`
+	Runtime  any    `json:"-"`
+	// CanonicalID groups equivalent SSH/SFTP profiles for display. Grants,
+	// policies and accepted work retain the actual source ID and identity.
+	CanonicalID string `json:"-"`
+	// CaseSensitive and CanonicalPaths record probed remote filesystem
+	// capabilities when known; nil preserves conservative OS-based defaults.
+	CaseSensitive  *bool `json:"case_sensitive,omitempty"`
+	CanonicalPaths *bool `json:"canonical_paths,omitempty"`
+}
+
+type TransferRequest struct {
+	Operation  store.MCPOperation
+	Connection Connection
+	Key        store.MCPKey
+	RemotePath string
+	LocalPath  string
+	Download   bool
+	Conflict   string
+}
+
+type operationContextKey struct{}
+type operationContext struct {
+	ID     string
+	TaskID int
+}
+
+func WithOperation(ctx context.Context, id string, taskID int) context.Context {
+	return context.WithValue(ctx, operationContextKey{}, operationContext{id, taskID})
+}
+
+func OperationID(ctx context.Context) (string, int) {
+	value, _ := ctx.Value(operationContextKey{}).(operationContext)
+	return value.ID, value.TaskID
+}
+
+// All methods may be called from HTTP workers. The adapter is responsible for
+// dispatching access to desktop-owned state onto the window thread.
+type Backend interface {
+	Available(context.Context) error
+	Connections(context.Context) ([]Connection, error)
+	OpenFiles(context.Context, Connection) (fileclient.Client, error)
+	// Exec reports output to observe as it arrives; see sshclient.ExecObserved.
+	Exec(ctx context.Context, c Connection, command string, observe func(stderr bool, data []byte)) (sshclient.ExecResult, error)
+	WriteText(context.Context, Connection, string, string, string, func(context.Context, fileclient.Client, string) error) error
+	Enqueue(context.Context, TransferRequest) (store.MCPTask, error)
+	ControlTask(context.Context, int, string) error
+	Quiesce(context.Context, string, bool) error
+}
+
+type Config struct {
+	Enabled       bool   `json:"enabled"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	RetentionDays int    `json:"retention_days"`
+}
+
+type activeOperation struct {
+	keyID                                       string
+	connectionID, capability, identity, command string
+	cancel                                      context.CancelFunc
+}
+
+// ActivityPhase is the stage of a tool call that an Activity reports.
+type ActivityPhase int
+
+const (
+	ActivityStarted ActivityPhase = iota
+	ActivityOutput
+	ActivityFinished
 )
 
-// Options configures a headless MCP Controller.
-type Options struct {
-	// RequireCommandApproval configures the built-in ApprovalQueue to fail
-	// closed (FallbackDeny) when no interactive approver UI is attached.
-	// When false and ApprovalFallback is nil, commands proceed while headless
-	// and automatically enter interactive approval once
-	// Approvals().SetInteractiveApproverAttached(true) is called.
-	RequireCommandApproval bool
-
-	// ApprovalFallback explicitly overrides the fallback policy used when no
-	// interactive approver UI is attached.
-	ApprovalFallback *FallbackPolicy
-
-	// ApprovalTimeout optionally bounds how long a pending command approval
-	// waits before timing out with context.DeadlineExceeded. Zero waits until
-	// explicitly approved/denied, caller ctx expires, or CancelAll is called.
-	ApprovalTimeout time.Duration
-
-	// InteractiveApproverAttached marks an interactive approver UI as attached
-	// immediately on construction.
-	InteractiveApproverAttached bool
-
-	// CommandApprover optionally overrides the built-in ApprovalQueue as
-	// mcpserver.Service.CommandApprover.
-	CommandApprover func(ctx context.Context, req mcpserver.CommandApprovalRequest) error
-
-	// ActivityMinOutputInterval overrides the default 33ms output burst
-	// coalescing interval. Zero selects DefaultActivityOutputInterval; a
-	// negative value disables burst throttling.
-	ActivityMinOutputInterval time.Duration
-
-	// OnStorageFault optionally observes asynchronous MCP audit or transfer
-	// state persistence errors. Always invoked outside internal locks.
-	OnStorageFault func(error)
+// Activity describes an authorized tool call on a connection as it happens,
+// for a live view beside the audit. Calls rejected before their connection is
+// authorized are only audited. Request and error text have the caller's own
+// key redacted as in the audit; command output is passed as received.
+type Activity struct {
+	Phase          ActivityPhase
+	OperationID    string
+	KeyID, KeyName string
+	Connection     Connection
+	Tool           string
+	At             time.Time
+	// Started: the request.
+	Command, Path, LocalPath string
+	// Output: one chunk of an ssh_exec stream.
+	Stderr bool
+	Data   []byte
+	// Finished: the audit status, or "queued" for an accepted transfer.
+	Status   string
+	ExitCode *int
+	Error    string
 }
 
-// Controller is the headless L4 coordinator for Burrow's MCP subsystem.
-// It owns the mcpserver.Service, headless mcpserver.Backend, Ch3 ApprovalQueue,
-// and bounded ActivityStore, wiring lifecycle shutdown, memory trimming,
-// transfer queue hooks, and ScopeMCP prompt observation onto *app.App.
-type Controller struct {
-	app            *app.App
-	service        *mcpserver.Service
-	backend        *Backend
-	approvals      *ApprovalQueue
-	activity       *ActivityStore
-	onStorageFault func(error)
-	unregisterTrim func()
-
-	mu          sync.RWMutex
-	rev         uint64
-	connections []mcpserver.Connection
-
-	closed    atomic.Bool
-	asyncWG   sync.WaitGroup
-	closeOnce sync.Once
-	closeErr  error
+type CommandApprovalRequest struct {
+	OperationID string
+	KeyID       string
+	KeyName     string
+	Connection  Connection
+	Command     string
+	Uncertain   []shellcmd.Uncertain
 }
 
-// New constructs a headless MCP Controller bound to an already-booted *app.App.
-// It wires app.SetStopMCP, app.RegisterTrimHook, app.Transfer().SetMCPHooks,
-// and app.Conn().SetPromptStateHook cleanly without any UI dependencies.
-func New(a *app.App, opts Options) (*Controller, error) {
-	if a == nil {
-		return nil, errors.New("app is required")
-	}
-	db := a.Store()
-	if db == nil {
-		return nil, app.ErrNotBooted
-	}
+type Service struct {
+	Store   *store.Store
+	Backend Backend
+	// Observe receives every Activity on the calling goroutine; set it before
+	// the service starts. Nil observes nothing.
+	Observe func(Activity)
+	// CommandApprover decides whether an ssh_exec command that passed static
+	// deny policies may proceed; set it before the service starts. Nil allows
+	// immediately, preserving default behavior.
+	CommandApprover func(ctx context.Context, req CommandApprovalRequest) error
 
-	c := &Controller{
-		app:            a,
-		onStorageFault: opts.OnStorageFault,
-	}
+	ctx         context.Context
+	version     string
+	notify      func()
+	mu          sync.Mutex
+	lifecycle   sync.Mutex
+	config      Config
+	server      *http.Server
+	started     time.Time
+	lastErr     error
+	active      map[string]activeOperation
+	fault       atomic.Bool
+	accepting   atomic.Bool
+	slots       chan struct{}
+	authInit    sync.Once
+	authSlots   chan struct{}
+	authLimit   *authRateLimiter
+	authKeyMu   sync.RWMutex
+	activeKeys  map[string][32]byte
+	policyMu    sync.Mutex
+	policyCache map[string]compiledPolicyEntry
+	serveWG     sync.WaitGroup
+	requests    sync.WaitGroup
+	operations  sync.WaitGroup
+	closing     bool
+}
 
-	fallback := FallbackAllow
-	if opts.RequireCommandApproval {
-		fallback = FallbackDeny
+type compiledPolicyEntry struct {
+	version int
+	rules   []compiledCommandRule
+}
+
+type compiledCommandRule struct {
+	mode       string
+	pattern    string
+	ignoreCase bool
+	cmdReady   bool
+	cmdRule    shellcmd.Rule
+	re         *regexp.Regexp
+}
+
+type authRateLimiter struct {
+	mu         sync.Mutex
+	tokens     float64
+	burst      float64
+	ratePerSec float64
+	last       time.Time
+}
+
+func newAuthRateLimiter(burst int, ratePerSec float64) *authRateLimiter {
+	return &authRateLimiter{
+		tokens:     float64(burst),
+		burst:      float64(burst),
+		ratePerSec: ratePerSec,
+		last:       time.Now(),
 	}
-	if opts.ApprovalFallback != nil {
-		fallback = *opts.ApprovalFallback
+}
+
+func (l *authRateLimiter) refillLocked(now time.Time) {
+	if now.After(l.last) {
+		l.tokens = min(l.burst, l.tokens+now.Sub(l.last).Seconds()*l.ratePerSec)
+		l.last = now
 	}
-	c.approvals = NewApprovalQueue(ApprovalOptions{
-		Timeout:             opts.ApprovalTimeout,
-		Fallback:            fallback,
-		InteractiveAttached: opts.InteractiveApproverAttached,
-		OnDirty:             c.markDirty,
+}
+
+func (l *authRateLimiter) limited() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.refillLocked(time.Now())
+	return l.tokens < 1
+}
+
+func (l *authRateLimiter) penalize() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.refillLocked(time.Now())
+	l.tokens = max(0, l.tokens-1)
+}
+
+func (s *Service) initAuthGuard() {
+	s.authInit.Do(func() {
+		s.authSlots = make(chan struct{}, 16)
+		s.authLimit = newAuthRateLimiter(20, 10)
 	})
+}
 
-	limits := ActivityLimitsFromProfile(a.Profile())
-	if opts.ActivityMinOutputInterval < 0 {
-		limits.MinOutputInterval = 0
-	} else if opts.ActivityMinOutputInterval > 0 {
-		limits.MinOutputInterval = opts.ActivityMinOutputInterval
+func (s *Service) acquireAuthSlot() (func(), bool) {
+	s.initAuthGuard()
+	select {
+	case s.authSlots <- struct{}{}:
+		return func() { <-s.authSlots }, true
+	default:
+		return nil, false
 	}
-	c.activity = NewActivityStore(limits, c.markDirty)
+}
 
-	c.backend = &Backend{
-		app:  a,
-		ctrl: c,
-	}
+func (s *Service) authLimiter() *authRateLimiter {
+	s.initAuthGuard()
+	return s.authLimit
+}
 
-	version := a.Capabilities().AppVersion
-	if version == "" {
-		version = "dev"
+func (s *Service) cacheActiveKey(key store.MCPKey) {
+	s.authKeyMu.Lock()
+	defer s.authKeyMu.Unlock()
+	if s.activeKeys == nil {
+		s.activeKeys = make(map[string][32]byte)
 	}
-	svc, err := mcpserver.New(a.Context(), db, c.backend, version, c.markDirty)
-	if err != nil {
-		c.activity.Close()
-		c.approvals.Close()
-		return nil, err
-	}
-	c.service = svc
-	c.backend.service = svc
-	svc.Observe = c.activity.Push
-	if opts.CommandApprover != nil {
-		svc.CommandApprover = opts.CommandApprover
+	if key.State == "active" && len(key.Digest) == 32 {
+		var digest [32]byte
+		copy(digest[:], key.Digest)
+		s.activeKeys[key.ID] = digest
 	} else {
-		svc.CommandApprover = c.approvals.Request
-	}
-
-	initialized := false
-	defer func() {
-		if !initialized {
-			_ = svc.Close()
-			c.activity.Close()
-			c.approvals.Close()
-		}
-	}()
-
-	if a.BusinessReady() {
-		if _, err := c.backend.Connections(a.Context()); err != nil {
-			return nil, err
-		}
-	}
-
-	a.SetStopMCP(c.Stop)
-	c.unregisterTrim = a.RegisterTrimHook(c.activity.TrimMemory)
-	a.Transfer().SetMCPHooks(c.transferHooks())
-	a.Conn().SetPromptStateHook(c.handlePromptState)
-
-	initialized = true
-	return c, nil
-}
-
-// App returns the bound *app.App coordinator.
-func (c *Controller) App() *app.App { return c.app }
-
-// Service returns the underlying *mcpserver.Service protocol handler.
-func (c *Controller) Service() *mcpserver.Service { return c.service }
-
-// Backend returns the headless mcpserver.Backend implementation.
-func (c *Controller) Backend() *Backend { return c.backend }
-
-// Approvals returns the Ch3 command approval queue.
-func (c *Controller) Approvals() *ApprovalQueue { return c.approvals }
-
-// Activity returns the bounded live AI session activity store.
-func (c *Controller) Activity() *ActivityStore { return c.activity }
-
-func (c *Controller) markDirty() {
-	c.mu.Lock()
-	c.rev++
-	c.mu.Unlock()
-	if c.app != nil {
-		c.app.NotifyDirty(app.TopicMCP)
+		delete(s.activeKeys, key.ID)
 	}
 }
 
-func (c *Controller) setCachedConnections(conns []mcpserver.Connection) {
-	sanitized := make([]mcpserver.Connection, len(conns))
-	for i, item := range conns {
-		sanitized[i] = sanitizeConnection(item)
-	}
-	c.mu.Lock()
-	c.connections = sanitized
-	c.mu.Unlock()
+func (s *Service) evictActiveKey(id string) {
+	s.authKeyMu.Lock()
+	delete(s.activeKeys, id)
+	s.authKeyMu.Unlock()
 }
 
-func (c *Controller) cachedConnections() []mcpserver.Connection {
-	c.mu.RLock()
-	out := make([]mcpserver.Connection, len(c.connections))
-	for i, item := range c.connections {
-		out[i] = sanitizeConnection(item)
-	}
-	c.mu.RUnlock()
-	return out
-}
-
-func (c *Controller) transferHooks() svctransfer.MCPHooks {
-	return svctransfer.MCPHooks{
-		OnMCPProgress:      c.recordTransferProgress,
-		OnMCPStateChange:   c.handleTransferStateChange,
-		MCPAccepting:       c.accepting,
-		MCPPreflight:       c.backend.preflightTransfer,
-		MCPWrapSource:      c.backend.sourceClient,
-		MCPCheck:           c.backend.checkTransferNode,
-		MCPFinish:          c.backend.finishTransferNode,
-		EnrichMCPContext:   enrichTransferContext,
-		ClassifyMCPOutcome: classifyTransferOutcome,
-	}
-}
-
-func (c *Controller) accepting() bool {
-	if c.closed.Load() || c.app == nil || c.service == nil {
+func (s *Service) matchesCachedActiveKey(secret string) bool {
+	id, _, ok := strings.Cut(strings.TrimPrefix(secret, "brw_mcp_"), ".")
+	if !ok || len(id) != 26 || len(secret) > 128 || !strings.HasPrefix(secret, "brw_mcp_") {
 		return false
 	}
-	return c.app.BusinessReady() && c.service.Accepting()
+	s.authKeyMu.RLock()
+	expected, found := s.activeKeys[id]
+	s.authKeyMu.RUnlock()
+	if !found {
+		return false
+	}
+	digest := sha256.Sum256([]byte(secret))
+	return subtle.ConstantTimeCompare(expected[:], digest[:]) == 1
 }
 
-func (c *Controller) recordTransferProgress(ctx context.Context, taskID int, transferred, total int64) error {
-	db := c.app.Store()
-	if db == nil {
+type Failure struct {
+	Code    string
+	Message string
+	Text    errcode.Text
+	Hits    []store.MCPHit
+	// Matches[i] is the part of the request that triggered Hits[i]. It goes
+	// back to the calling agent and is retained in the captured response;
+	// audit hits stay deduplicated per rule.
+	Matches []Match
+}
+
+// Match is the matched command text, or the canonical path for a file rule.
+// Context is the whitespace-delimited command word containing Text for text
+// rules. A command rule reports the launchers it ran through (Via), or why it
+// fell back to keyword matching.
+type Match struct {
+	Text, Context, Via, Fallback string
+}
+
+func (e *Failure) Error() string {
+	if e == nil {
+		return ""
+	}
+	if msg := e.Text.String(); msg != "" {
+		return msg
+	}
+	return e.Message
+}
+
+func (e *Failure) Unwrap() error {
+	if e == nil {
 		return nil
 	}
-	return db.MCPProgress(ctx, taskID, max(transferred, 0), max(total, 0))
+	return e.Text.Err
 }
 
-func (c *Controller) handlePromptState(ctx context.Context, waiting bool, detail errcode.Text) {
-	if c.closed.Load() || c.app == nil || c.service == nil {
-		return
+func failErr(code string, err error) error {
+	text := errcode.FromError(err)
+	return &Failure{Code: code, Message: text.String(), Text: text}
+}
+
+func errorCode(err error) string {
+	var failure *Failure
+	if errors.As(err, &failure) {
+		return failure.Code
 	}
-	id, taskID := mcpserver.OperationID(ctx)
-	if id == "" {
-		return
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timed_out"
+	case errors.Is(err, fs.ErrExist):
+		return "conflict"
+	case errors.Is(err, fs.ErrNotExist):
+		return "not_found"
+	default:
+		return "operation_failed"
 	}
-	detailStr := detail.String()
-	done := c.app.PersistWriter().SubmitAsync(c.app.Context(), func(wctx context.Context) error {
-		db := c.app.Store()
-		if db == nil {
-			return nil
+}
+
+func NewService(ctx context.Context, db *store.Store, backend Backend, version string, changed func()) (*Service, error) {
+	s := &Service{Store: db, Backend: backend, ctx: ctx, version: version, notify: changed,
+		config: Config{Host: "127.0.0.1", Port: 7801, RetentionDays: 30},
+		active: make(map[string]activeOperation), slots: make(chan struct{}, 8),
+		activeKeys:  make(map[string][32]byte),
+		policyCache: make(map[string]compiledPolicyEntry)}
+	s.initAuthGuard()
+	var data []byte
+	found, err := db.ReadSetting(ctx, "mcp", &data)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		if err := json.Unmarshal(data, &s.config); err != nil {
+			return nil, fmt.Errorf("read MCP settings: %w", err)
 		}
-		op, err := db.MCPOperation(wctx, id)
-		if err != nil {
-			return err
+	}
+	if s.config.Host == "" || s.config.Port < 1 || s.config.Port > 65535 || s.config.RetentionDays < 1 {
+		return nil, errors.New("invalid saved MCP settings")
+	}
+	if err := db.MCPInterrupt(ctx); err != nil {
+		return nil, err
+	}
+	keys, err := db.MCPKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		s.cacheActiveKey(key)
+	}
+	return s, nil
+}
+
+func (s *Service) Changed() {
+	if s.notify != nil {
+		s.notify()
+	}
+}
+
+func (s *Service) Status() (Config, bool, time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.config, s.server != nil && !s.fault.Load(), s.started, s.lastErr
+}
+
+func (s *Service) storageFault(err error) error {
+	s.fault.Store(true)
+	s.accepting.Store(false)
+	s.mu.Lock()
+	s.lastErr = fmt.Errorf("MCP storage: %w", err)
+	for _, op := range s.active {
+		op.cancel()
+	}
+	s.mu.Unlock()
+	s.Changed()
+	return failErr("audit_unavailable", errcode.New("messageMcpStorageIsUnavailableNewOperationsAreBlocked"))
+}
+
+func (s *Service) FailStorage(err error) error { return s.storageFault(err) }
+
+func (s *Service) Accepting() bool { return s.accepting.Load() && !s.fault.Load() }
+
+func (s *Service) DeletePolicy(ctx context.Context, id string) error {
+	if err := s.Store.MCPDeletePolicy(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return failErr("not_found", errcode.New("messageThePolicyNoLongerExistsRefreshAndTryAgain"))
 		}
-		if !op.FinishedAt.IsZero() || (op.Status != "running" && op.Status != "queued" && op.Status != "waiting_user") {
-			return nil
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		op.Status = "running"
-		if waiting {
-			op.Status = "waiting_user"
+		return s.storageFault(err)
+	}
+	s.Changed()
+	return nil
+}
+
+func (s *Service) Authenticate(ctx context.Context, secret string) (store.MCPKey, error) {
+	key, err := s.verifySecret(ctx, secret)
+	if err != nil {
+		return key, err
+	}
+	if !s.fault.Load() {
+		if err := s.Store.MCPTouchKey(ctx, key.ID); err != nil {
+			if ctx.Err() != nil {
+				return store.MCPKey{}, ctx.Err()
+			}
+			if errors.Is(err, sql.ErrNoRows) {
+				s.evictActiveKey(key.ID)
+				return store.MCPKey{}, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
+			}
+			// A readable key still authenticates recovery controls. Call rejects
+			// new business operations after this write fault.
+			s.storageFault(err)
 		}
-		now := time.Now().UTC()
-		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: detailStr, At: now})
-		if taskID > 0 {
-			task, err := db.MCPTask(wctx, taskID)
+	}
+	s.cacheActiveKey(key)
+	return key, nil
+}
+
+func (s *Service) verifySecret(ctx context.Context, secret string) (store.MCPKey, error) {
+	var key store.MCPKey
+	id, _, ok := strings.Cut(strings.TrimPrefix(secret, "brw_mcp_"), ".")
+	if !ok || len(id) != 26 || len(secret) > 128 || !strings.HasPrefix(secret, "brw_mcp_") {
+		return key, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
+	}
+	key, err := s.Store.MCPKey(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		s.evictActiveKey(id)
+		return key, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return key, ctx.Err()
+		}
+		return key, s.storageFault(err)
+	}
+	digest := sha256.Sum256([]byte(secret))
+	if subtle.ConstantTimeCompare(key.Digest, digest[:]) != 1 {
+		return store.MCPKey{}, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
+	}
+	if key.State != "active" {
+		s.evictActiveKey(id)
+		return key, failErr("authentication_failed", errcode.New("messageInvalidAccessKey"))
+	}
+	return key, nil
+}
+
+func (s *Service) CreateKey(ctx context.Context, key store.MCPKey) (store.MCPKey, string, error) {
+	key.ID, key.State, key.CreatedAt = rand.Text(), "active", time.Now().UTC()
+	secret := "brw_mcp_" + key.ID + "." + base64.RawURLEncoding.EncodeToString(randBytes())
+	digest := sha256.Sum256([]byte(secret))
+	key.Digest, key.Prefix = digest[:], "brw_mcp_"+key.ID[:8]+"…"
+	if err := s.validateKey(ctx, &key); err != nil {
+		return store.MCPKey{}, "", err
+	}
+	if err := s.Store.MCPCreateKey(ctx, key); err != nil {
+		if ctx.Err() != nil {
+			return store.MCPKey{}, "", ctx.Err()
+		}
+		return store.MCPKey{}, "", s.storageFault(err)
+	}
+	s.cacheActiveKey(key)
+	s.Changed()
+	return key, secret, nil
+}
+
+func randBytes() []byte {
+	data := make([]byte, 32)
+	if _, err := rand.Read(data); err != nil {
+		panic(err)
+	}
+	return data
+}
+
+func (s *Service) validateKey(ctx context.Context, key *store.MCPKey) error {
+	key.Grants = slices.Clone(key.Grants)
+	key.UploadDirs, key.DownloadDirs = slices.Clone(key.UploadDirs), slices.Clone(key.DownloadDirs)
+	key.Name = strings.TrimSpace(key.Name)
+	if key.Name == "" || len(key.Name) > 200 {
+		return failErr("invalid_argument", errcode.New("messageEnterAValidKeyNameUpToBytes"))
+	}
+	connections, err := s.Backend.Connections(ctx)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool)
+	for i := range key.Grants {
+		g := &key.Grants[i]
+		index := slices.IndexFunc(connections, func(c Connection) bool { return c.ID == g.ConnectionID })
+		if index < 0 || seen[g.ConnectionID] {
+			return failErr("invalid_argument", errcode.New("messageAnAuthorizedConnectionIsMissingOrDuplicated"))
+		}
+		seen[g.ConnectionID] = true
+		c := connections[index]
+		if g.Read && !c.Supports("read") || g.Write && !c.Supports("write") || g.Exec && !c.Supports("exec") {
+			return failErr("invalid_argument", errcode.New("messageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities"))
+		}
+		if g.EndpointDigest == "" {
+			g.EndpointDigest = c.Identity
+		} else if g.EndpointDigest != c.Identity {
+			return failErr("invalid_argument", errcode.New("messageConnectionDetailsChangedConfirmAuthorizationAgain"))
+		}
+	}
+	for _, dirs := range [][]string{key.UploadDirs, key.DownloadDirs} {
+		for i, dir := range dirs {
+			absolute, err := LocalPath(dir)
 			if err != nil {
 				return err
 			}
-			if task.State != "running" && task.State != "queued" && task.State != "waiting_user" {
-				return nil
-			}
-			task.State, task.UpdatedAt = op.Status, now
-			if err := db.MCPSaveTask(wctx, task); err != nil {
-				return err
-			}
+			dirs[i] = absolute
 		}
-		err = db.MCPFinish(wctx, op)
-		if err != nil && !errors.Is(err, context.Canceled) {
-			return errors.Join(errcode.New("messageUnableToRecordMcpWaitingState"), err)
-		}
-		return err
-	})
-	c.asyncWG.Add(1)
-	go func() {
-		defer c.asyncWG.Done()
-		c.observeAsyncPersist(done)
-	}()
+	}
+	return nil
 }
 
-func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, result error) {
-	if c.closed.Load() || c.app == nil || c.service == nil || task.Owner != svctransfer.OwnerMCP {
-		return
+func (s *Service) UpdateKey(ctx context.Context, key store.MCPKey) error {
+	old, err := s.Store.MCPKey(ctx, key.ID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return failErr("not_found", errcode.New("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
+		}
+		return err
 	}
-	snapshot := mcpTaskSnapshot(task, result)
-	cleanupOnly := task.MCPCleanupOnly
-	if !cleanupOnly {
-		c.activity.RecordTransferState(snapshot.OperationID, snapshot.State, snapshot.Error)
+	if old.State == "revoked" {
+		return failErr("invalid_argument", errcode.New("messageARevokedKeyCannotBeRestored"))
 	}
-	done := c.app.PersistWriter().SubmitAsync(context.WithoutCancel(c.app.Context()), func(wctx context.Context) error {
-		db := c.app.Store()
-		if db == nil {
-			return nil
+	if key.State != "active" && key.State != "disabled" && key.State != "revoked" {
+		return failErr("invalid_argument", errcode.New("messageInvalidKeyState"))
+	}
+	key.Digest, key.CreatedAt, key.Prefix, key.LastUsedAt = old.Digest, old.CreatedAt, old.Prefix, old.LastUsedAt
+	if key.State == "revoked" {
+		key.Grants, key.UploadDirs, key.DownloadDirs = nil, nil, nil
+	} else if err := s.validateKey(ctx, &key); err != nil {
+		return err
+	}
+	if err := s.Store.MCPUpdateKey(ctx, key); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return failErr("not_found", errcode.New("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
 		}
-		saveCtx, cancel := context.WithTimeout(wctx, 10*time.Second)
-		defer cancel()
-		if cleanupOnly {
-			return db.MCPSaveTaskEvent(saveCtx, snapshot)
+		if errors.Is(err, store.ErrMCPKeyRevoked) {
+			return failErr("invalid_argument", errcode.New("messageARevokedKeyCannotBeRestored"))
 		}
-		if err := db.MCPSaveTask(saveCtx, snapshot); err != nil {
-			return err
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		op, err := db.MCPOperation(saveCtx, snapshot.OperationID)
-		if err != nil {
-			return err
+		return s.storageFault(err)
+	}
+	s.cacheActiveKey(key)
+	return s.keyChanged(ctx, key)
+}
+
+func (s *Service) SetKeyState(ctx context.Context, id, state string) error {
+	if state != "active" && state != "disabled" && state != "revoked" {
+		return failErr("invalid_argument", errcode.New("messageInvalidKeyState"))
+	}
+	key, err := s.Store.MCPSetKeyState(ctx, id, state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return failErr("not_found", errcode.New("messageTheKeyNoLongerExistsRefreshAndTryAgain"))
+	}
+	if errors.Is(err, store.ErrMCPKeyRevoked) {
+		return failErr("invalid_argument", errcode.New("messageARevokedKeyCannotBeRestored"))
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		op.Status, op.Error = snapshot.State, snapshot.Error
-		if snapshot.State == "queued" || snapshot.State == "running" || snapshot.State == "paused" {
-			op.FinishedAt, op.ErrorCode = time.Time{}, ""
+		return s.storageFault(err)
+	}
+	s.cacheActiveKey(key)
+	return s.keyChanged(ctx, key)
+}
+
+func (s *Service) keyChanged(ctx context.Context, key store.MCPKey) error {
+	// Registered operations are cancelled after the durable change. A request
+	// registers before re-reading its current key, closing the admission race.
+	s.mu.Lock()
+	for _, op := range s.active {
+		if op.keyID != key.ID {
+			continue
 		}
-		if result != nil {
-			var failure *mcpserver.Failure
-			if errors.As(result, &failure) {
-				op.ErrorCode = failure.Code
-				for _, hit := range failure.Hits {
-					if !slices.Contains(op.Hits, hit) {
-						op.Hits = append(op.Hits, hit)
-					}
+		allowed := key.State == "active" && op.connectionID == ""
+		for _, g := range key.Grants {
+			if key.State == "active" && g.ConnectionID == op.connectionID && (op.identity == "" || g.EndpointDigest == op.identity) &&
+				(op.capability == "read" && g.Read || op.capability == "write" && g.Write || op.capability == "exec" && g.Exec) {
+				allowed = true
+			}
+		}
+		if !allowed {
+			op.cancel()
+		}
+	}
+	s.mu.Unlock()
+	if err := s.Backend.Quiesce(ctx, key.ID, false); err != nil {
+		return err
+	}
+	s.Changed()
+	return nil
+}
+
+func (s *Service) cancelKey(keyID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, op := range s.active {
+		if keyID == "" || op.keyID == keyID {
+			op.cancel()
+		}
+	}
+}
+
+func (s *Service) SavePolicy(ctx context.Context, p store.MCPPolicy) error {
+	if err := ValidatePolicy(p); err != nil {
+		return err
+	}
+	// Legacy policies may contain inactive rules from the other editor.
+	if p.Category == "ssh" {
+		p.FileRules = nil
+	} else {
+		p.CommandRules = nil
+	}
+	connections, err := s.Backend.Connections(ctx)
+	if err != nil {
+		return err
+	}
+	var scoped []string
+	for _, id := range p.ConnectionIDs {
+		i := slices.IndexFunc(connections, func(c Connection) bool { return c.ID == id })
+		if i < 0 || p.Category == "ssh" && !connections[i].Supports("exec") || p.Category == "files" && !connections[i].Supports("read") {
+			return failErr("invalid_argument", errcode.New("messageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol"))
+		}
+		if !slices.Contains(scoped, id) {
+			scoped = append(scoped, id)
+		}
+		// A newly selected merged file connection protects its members too.
+		// Persist those IDs so later regrouping cannot drop the restriction.
+		// Explicit legacy member scopes remain unchanged.
+		if p.Category == "files" && connections[i].DisplayID() == id {
+			for _, c := range connections {
+				if c.DisplayID() == id && !slices.Contains(scoped, c.ID) {
+					scoped = append(scoped, c.ID)
 				}
 			}
 		}
-		if snapshot.State == "completed" || snapshot.State == "failed" || snapshot.State == "cancelled" ||
-			snapshot.State == "intercepted" || snapshot.State == "partial_intercepted" {
-			op.FinishedAt = time.Now().UTC()
+	}
+	p.ConnectionIDs = scoped
+	if len(p.ConnectionIDs) > 1000 {
+		return failErr("invalid_argument", errcode.New("messageTheNumberOfPolicyConnectionsExceedsTheLimit"))
+	}
+	if p.ID == "" {
+		p.ID, p.Version = rand.Text(), 1
+	}
+	if err := s.Store.MCPSavePolicy(ctx, p); err != nil {
+		if errors.Is(err, store.ErrMCPPolicyVersion) {
+			return failErr("conflict", err)
 		}
-		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: op.Error, At: time.Now().UTC()})
-		return db.MCPFinish(saveCtx, op)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return s.storageFault(err)
+	}
+	s.recheckActiveCommands(ctx)
+	s.Changed()
+	return nil
+}
+
+func (s *Service) SetPolicyEnabled(ctx context.Context, id string, enabled bool) error {
+	if err := s.Store.MCPSetPolicyEnabled(ctx, id, enabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return failErr("not_found", errcode.New("messageThePolicyNoLongerExistsRefreshAndTryAgain"))
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return s.storageFault(err)
+	}
+	s.recheckActiveCommands(ctx)
+	s.Changed()
+	return nil
+}
+
+func (s *Service) recheckActiveCommands(ctx context.Context) {
+	s.mu.Lock()
+	active := make([]activeOperation, 0, len(s.active))
+	for _, op := range s.active {
+		active = append(active, op)
+	}
+	s.mu.Unlock()
+	for _, op := range active {
+		if op.capability == "exec" && op.command != "" {
+			if err := s.CheckCommand(ctx, op.keyID, op.connectionID, op.command); err != nil {
+				op.cancel()
+			}
+		}
+	}
+}
+
+func (s *Service) Authorize(ctx context.Context, keyID, connectionID, capability string) (store.MCPKey, Connection, error) {
+	key, err := s.Store.MCPKey(ctx, keyID)
+	if err != nil {
+		return key, Connection{}, err
+	}
+	if key.State != "active" || !s.Accepting() {
+		return key, Connection{}, failErr("permission_denied", errcode.New("messageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting"))
+	}
+	connections, err := s.Backend.Connections(ctx)
+	if err != nil {
+		return key, Connection{}, err
+	}
+	index := slices.IndexFunc(connections, func(c Connection) bool { return c.ID == connectionID })
+	if index >= 0 {
+		requested := connections[index]
+		if grantedConnection(key, requested, capability) {
+			return key, requested, nil
+		}
+		// The merged entry can use an existing member grant, but the returned
+		// source keeps that grant's credentials, policies and task identity.
+		// A legacy member ID never inherits permissions from another member.
+		if requested.ID == requested.DisplayID() {
+			for _, c := range connections {
+				if c.DisplayID() == requested.ID && grantedConnection(key, c, capability) {
+					return key, c, nil
+				}
+			}
+		}
+	}
+	return key, Connection{}, failErr("permission_denied", errcode.New("messageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged"))
+}
+
+func LocalPath(name string) (string, error) {
+	if strings.ContainsRune(name, 0) || name == "" {
+		return "", failErr("invalid_argument", errcode.New("messageLocalPathCannotBeEmpty"))
+	}
+	if name == "~" || strings.HasPrefix(name, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		if name == "~" {
+			name = home
+		} else {
+			name = filepath.Join(home, strings.TrimPrefix(name, "~/"))
+		}
+	}
+	if !filepath.IsAbs(name) {
+		return "", failErr("invalid_argument", errcode.New("messageLocalPathMustBeAbsolute"))
+	}
+	return filepath.Clean(name), nil
+}
+
+func (c Connection) DisplayID() string {
+	if c.CanonicalID != "" {
+		return c.CanonicalID
+	}
+	return c.ID
+}
+
+func (c Connection) Supports(capability string) bool {
+	switch capability {
+	case "exec":
+		return c.Protocol == "ssh"
+	case "read", "write":
+		return c.Protocol == "ssh" || c.Protocol == "sftp" || c.Protocol == "ftp" || c.Protocol == "ftps"
+	}
+	return false
+}
+
+func grantedConnection(key store.MCPKey, c Connection, capability string) bool {
+	if !c.Supports(capability) {
+		return false
+	}
+	for _, g := range key.Grants {
+		if g.ConnectionID == c.ID && g.EndpointDigest == c.Identity &&
+			(capability == "read" && g.Read || capability == "write" && g.Write || capability == "exec" && g.Exec) {
+			return true
+		}
+	}
+	return false
+}
+
+func visibleConnections(key store.MCPKey, connections []Connection, protocol string) []map[string]any {
+	byID := make(map[string]Connection, len(connections))
+	for _, c := range connections {
+		byID[c.ID] = c
+	}
+	visible := []map[string]any{}
+	indices := map[string]int{}
+	for _, c := range connections {
+		if protocol != "" && c.Protocol != protocol {
+			continue
+		}
+		read, write, exec := grantedConnection(key, c, "read"), grantedConnection(key, c, "write"), grantedConnection(key, c, "exec")
+		if !read && !write && !exec {
+			continue
+		}
+		id := c.DisplayID()
+		if protocol != "" {
+			// Preserve explicit protocol filters and legacy source IDs.
+			id = c.ID
+		}
+		index, found := indices[id]
+		if !found {
+			index = len(visible)
+			indices[id] = index
+			visible = append(visible, map[string]any{"connection": byID[id], "files_read": false, "files_write": false, "ssh_exec": false})
+		}
+		item := visible[index]
+		item["files_read"] = item["files_read"].(bool) || read
+		item["files_write"] = item["files_write"].(bool) || write
+		item["ssh_exec"] = item["ssh_exec"].(bool) || exec
+	}
+	return visible
+}
+
+const maxAuditResponse = 4 << 20
+
+func decodeAuditJSON(data []byte, value *any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(value); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return errors.New("MCP audit payload has trailing JSON data")
+	}
+	return nil
+}
+
+type inboundAuditKey struct{}
+
+type inboundAudit struct {
+	op      store.MCPOperation
+	managed atomic.Bool
+	secret  string
+}
+
+func redactAuditKey(value []byte, secret string) []byte {
+	return bytes.ReplaceAll(value, []byte(secret), []byte(errcode.Key("messageAccessKeyHidden").String()))
+}
+
+type auditResponseWriter struct {
+	http.ResponseWriter
+	body        bytes.Buffer
+	status      int
+	bytes       int64
+	truncated   bool
+	writeFailed bool
+}
+
+func (w *auditResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *auditResponseWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+		w.ResponseWriter.WriteHeader(status)
+	}
+}
+
+func (w *auditResponseWriter) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	w.bytes += int64(len(data))
+	remaining := maxAuditResponse - w.body.Len()
+	if len(data) > remaining {
+		w.truncated = true
+	}
+	w.body.Write(data[:min(len(data), remaining)])
+	n, err := w.ResponseWriter.Write(data)
+	w.writeFailed = w.writeFailed || err != nil
+	return n, err
+}
+
+func (w *auditResponseWriter) Flush() {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil {
+		w.writeFailed = true
+	}
+}
+
+// auditValue never receives HTTP headers or SDK request extras. File bodies are
+// omitted, while commands and their bounded stdout/stderr remain inspectable.
+func auditValue(value any, tool string, request bool) any {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, child := range v {
+			sensitive := strings.ToLower(strings.ReplaceAll(key, "_", ""))
+			credential := sensitive == "authorization" || sensitive == "secretkey" || sensitive == "password" ||
+				sensitive == "passphrase" || sensitive == "privatekey" || sensitive == "token" || sensitive == "apikey" || sensitive == "secret"
+			if credential {
+				v[key] = errcode.Key("messageAuthenticationInformationHidden").String()
+				continue
+			}
+			fileBody := key == "text" && (request && tool == "files_write" || !request && tool == "files_read")
+			if fileBody {
+				if text, ok := child.(string); ok {
+					v["omitted_text_bytes"] = len(text)
+				}
+				delete(v, key)
+				v["file_body_omitted"] = true
+				continue
+			}
+			// StructuredContent contains the same tool result as the encoded text
+			// content. Keep one copy, including the file-body omission markers.
+			if key == "content" && v["structuredContent"] != nil {
+				delete(v, key)
+				v["duplicate_content_omitted"] = true
+				continue
+			}
+			v[key] = auditValue(child, tool, request)
+		}
+	case []any:
+		for i, child := range v {
+			v[i] = auditValue(child, tool, request)
+		}
+	}
+	return value
+}
+
+func auditRequestValue(value any) any {
+	if batch, ok := value.([]any); ok {
+		for i, message := range batch {
+			batch[i] = auditRequestValue(message)
+		}
+		return batch
+	}
+	tool := ""
+	if message, ok := value.(map[string]any); ok && message["method"] == "tools/call" {
+		if params, ok := message["params"].(map[string]any); ok {
+			tool, _ = params["name"].(string)
+		}
+	}
+	// Only an RPC envelope determines the tool. Nested argument objects cannot
+	// redefine the scope used to omit file text.
+	return auditValue(value, tool, true)
+}
+
+func (s *Service) auditHTTP(w http.ResponseWriter, r *http.Request, key store.MCPKey, next http.Handler) {
+	raw, readErr := io.ReadAll(r.Body)
+	readErr = errors.Join(readErr, r.Body.Close())
+	var request any
+	valid := readErr == nil && decodeAuditJSON(raw, &request) == nil
+	_, isBatch := request.([]any)
+	method, tool := "", ""
+	if object, ok := request.(map[string]any); ok {
+		method, _ = object["method"].(string)
+		if params, ok := object["params"].(map[string]any); ok && method == "tools/call" {
+			tool, _ = params["name"].(string)
+		}
+	}
+	action := "mcp." + method
+	if method == "" || len(method) > 128 {
+		action = "mcp.invalid_request"
+	}
+	if method == "tools/call" && tool != "" && len(tool) <= 128 {
+		action = tool
+	}
+	if !valid {
+		request = map[string]any{"http_method": r.Method, "body_bytes": len(raw), "body_omitted": errcode.Key("messageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit").String()}
+	}
+	requestJSON, err := json.Marshal(auditRequestValue(request))
+	if err != nil {
+		http.Error(w, "MCP audit encoding failed", http.StatusInternalServerError)
+		return
+	}
+	secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	requestJSON = redactAuditKey(requestJSON, secret)
+	op := store.MCPOperation{ID: rand.Text(), KeyID: key.ID, KeyName: key.Name, Action: action,
+		Status: "running", StartedAt: time.Now().UTC()}
+	op.Timeline = []store.MCPEvent{{Stage: "accepted", At: op.StartedAt}}
+	auditCtx, auditCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	err = s.Store.MCPBeginWithPayload(auditCtx, op, store.MCPAuditPayload{Request: requestJSON})
+	auditCancel()
+	if err != nil {
+		s.storageFault(err)
+		if method == "tools/call" && strings.HasPrefix(tool, "tasks_") {
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			next.ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "MCP audit storage unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	entry := &inboundAudit{op: op, secret: secret}
+	capture := &auditResponseWriter{ResponseWriter: w}
+	if readErr != nil {
+		http.Error(capture, "MCP request body exceeds limit or could not be read", http.StatusRequestEntityTooLarge)
+	} else if isBatch {
+		http.Error(capture, "JSON-RPC batch requests are not supported", http.StatusBadRequest)
+	} else {
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		next.ServeHTTP(capture, r.WithContext(context.WithValue(r.Context(), inboundAuditKey{}, entry)))
+	}
+	if capture.status == 0 {
+		capture.status = http.StatusOK
+	}
+	var body any
+	if !capture.truncated && decodeAuditJSON(capture.body.Bytes(), &body) == nil {
+		body = auditValue(body, tool, false)
+	} else if capture.truncated {
+		body = map[string]any{"body_omitted": errcode.Key("messageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved").String()}
+	} else if strings.HasPrefix(capture.Header().Get("Content-Type"), "text/event-stream") {
+		events := []any{}
+		for _, line := range bytes.Split(capture.body.Bytes(), []byte("\n")) {
+			if !bytes.HasPrefix(line, []byte("data:")) {
+				continue
+			}
+			var event any
+			if decodeAuditJSON(bytes.TrimSpace(line[5:]), &event) == nil {
+				events = append(events, auditValue(event, tool, false))
+			}
+		}
+		body = map[string]any{"sse_events": events}
+	} else if capture.body.Len() > 0 {
+		body = map[string]any{"text": capture.body.String()}
+	}
+	responseJSON, encodeErr := json.Marshal(map[string]any{
+		"http_status": capture.status, "data": body, "response_bytes": capture.bytes,
+		"capture_truncated": capture.truncated,
+		"write_failed":      capture.writeFailed,
 	})
-	c.asyncWG.Add(1)
-	go func() {
-		defer c.asyncWG.Done()
-		c.observeAsyncPersist(done)
-	}()
-}
-
-func (c *Controller) observeAsyncPersist(done <-chan error) {
-	err := <-done
-	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, app.ErrPersistWriterClosed) && c.app.Phase() != app.PhaseQuitting {
-		if c.service != nil {
-			_ = c.service.FailStorage(err)
+	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer finishCancel()
+	if encodeErr != nil {
+		s.storageFault(encodeErr)
+		return
+	}
+	responseJSON = redactAuditKey(responseJSON, secret)
+	if !entry.managed.Load() {
+		op.FinishedAt, op.Status = time.Now().UTC(), "completed"
+		if capture.status >= 400 {
+			op.Status, op.ErrorCode, op.Error = "failed", "protocol_error", http.StatusText(capture.status)
 		}
-		if c.onStorageFault != nil {
-			c.onStorageFault(err)
+		if object, ok := body.(map[string]any); ok && object["error"] != nil {
+			op.Status, op.ErrorCode = "failed", "protocol_error"
+			op.Error = errcode.Key("messageTheMcpProtocolRequestFailedSeeResponseDetails").String()
+		}
+		if object, ok := body.(map[string]any); ok {
+			if result, ok := object["result"].(map[string]any); ok && result["isError"] == true {
+				op.Status, op.ErrorCode, op.Error = "failed", "tool_error", errcode.Key("messageTheToolRequestFailedSeeResponseDetails").String()
+			}
+		}
+		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, At: op.FinishedAt, Detail: op.Error})
+		if err := s.Store.MCPFinish(finishCtx, op); err != nil {
+			s.storageFault(err)
+			return
 		}
 	}
-	if !c.closed.Load() {
-		c.markDirty()
+	if err := s.Store.MCPUpdatePayload(finishCtx, op.ID, store.MCPAuditPayload{Response: responseJSON}); err != nil {
+		s.storageFault(err)
+		return
 	}
-}
-
-func (c *Controller) closeMCPTransports() {
-	if c.app != nil && c.app.Conn() != nil {
-		c.app.Conn().CloseScope(conn.ScopeMCP)
-	}
+	s.Changed()
 }

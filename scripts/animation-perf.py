@@ -57,7 +57,7 @@ def add_animation_overlays(native, sdk, overlay_dir, mapping):
             ("/ float32(t.Motion.Duration.Shimmer)\n",
              '/ float32(t.Motion.Duration.Shimmer)\n\tmygo.MarkAnimationPerfActivity("monitor-skeleton", phase < .5)\n'),
         ),
-        REPO / "internal/terminalpane/view.go": (
+        REPO / "internal/desktop/vt/view.go": (
             ('"github.com/egoist/mygo/ui"', '"github.com/egoist/mygo"\n\t"github.com/egoist/mygo/ui"'),
             ("mask := t.pageClip()",
              'mygo.MarkAnimationPerfActivity("terminal-slide", t.lag > 0)\n\tmask := t.pageClip()'),
@@ -66,18 +66,18 @@ def add_animation_overlays(native, sdk, overlay_dir, mapping):
              '\tmygo.MarkAnimationPerfActivity("scrollbar-fade", bar.Scrolls() && !lit && !t.barSeen.IsZero() && '
              'animationAge >= scrollbarHold && animationAge < scrollbarHold+scrollbarFade)'),
         ),
-        REPO / "internal/uikit/progress.go": (
+        REPO / "internal/desktop/uikit/progress.go": (
             ('"github.com/egoist/mygo/ui"', '"github.com/egoist/mygo"\n\t"github.com/egoist/mygo/ui"'),
             ('shown, moving := motion.Sample(painter.Now())',
              'shown, moving := motion.Sample(painter.Now())\n'
              '\t\tmygo.MarkAnimationPerfActivity("transfer-progress", props.Tone == ProgressRunning && moving)'),
         ),
-        REPO / "internal/uikit/transfer.go": (
+        REPO / "internal/desktop/uikit/transfer.go": (
             ("row := result.Root",
              'row := result.Root\n\trow.DrawOver(func(p *ui.Painter, bounds ui.Rect) {\n'
              '\t\tp.MarkAnimationPerfFrame(bounds, "transfer-row:"+transfer.Name)\n\t})'),
         ),
-        REPO / "internal/uikit/toast.go": (
+        REPO / "internal/desktop/uikit/toast.go": (
             ("for _, toast := range toasts {",
              'if len(toasts) == 0 {\n\t\t\tviewport.DrawOver(func(p *ui.Painter, bounds ui.Rect) {\n'
              '\t\t\t\tp.MarkAnimationPerfFrame(bounds, "toast-cleared")\n\t\t\t})\n\t\t}\n'

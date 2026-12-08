@@ -10,10 +10,8 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 )
 
 type persistJob struct {
@@ -207,7 +205,7 @@ func (a *App) SaveCatalogWithWorkspaceAsync(ctx context.Context, ws *workspace.S
 		if err := ws.Validate(keyIDs); err != nil {
 			return errChan(err)
 		}
-		encodedWS, err := persistence.EncodeWorkspace(ws)
+		encodedWS, err := EncodeWorkspace(ws)
 		if err != nil {
 			return errChan(err)
 		}
@@ -236,7 +234,7 @@ func (a *App) SaveCatalogWithWorkspace(ctx context.Context, ws *workspace.Snapsh
 	return waitPersistResult(ctx, a.SaveCatalogWithWorkspaceAsync(ctx, ws, vaultChanges))
 }
 
-// SaveTransfersWithMCP validates and encodes payload via persistence.EncodeTransfers,
+// SaveTransfersWithMCP validates and encodes payload via EncodeTransfers,
 // derives store.MCPTask rows from payload.MCPTasks, and commits them atomically
 // via PersistWriter -> store.SaveTransfersWithMCP.
 func (a *App) SaveTransfersWithMCP(ctx context.Context, payload transfer.PersistPayload) error {
@@ -253,7 +251,7 @@ func (a *App) SaveTransfersWithMCP(ctx context.Context, payload transfer.Persist
 	if err := payload.Snapshot.Validate(); err != nil {
 		return err
 	}
-	encoded, err := persistence.EncodeTransfers(payload.Snapshot)
+	encoded, err := EncodeTransfers(payload.Snapshot)
 	if err != nil {
 		return err
 	}
@@ -310,14 +308,14 @@ func (a *App) saveMCPTransferProgress(ctx context.Context, taskID int, transferr
 }
 
 func encodeMCPTaskRow(task transfer.TaskSnapshot, now time.Time) store.MCPTask {
-	state := map[coretransfer.State]string{
-		coretransfer.Queued:  "queued",
-		coretransfer.Running: "running",
-		coretransfer.Paused:  "paused",
-		coretransfer.Done:    "completed",
-		coretransfer.Failed:  "failed",
+	state := map[transfer.State]string{
+		transfer.Queued:  "queued",
+		transfer.Running: "running",
+		transfer.Paused:  "paused",
+		transfer.Done:    "completed",
+		transfer.Failed:  "failed",
 	}[task.State]
-	if task.State == coretransfer.Failed && task.MCPOutcome != "" {
+	if task.State == transfer.Failed && task.MCPOutcome != "" {
 		state = task.MCPOutcome
 	}
 	if task.RemoveRequested {
@@ -378,7 +376,7 @@ func (a *App) SaveWorkspaceAsync(ctx context.Context, ws *workspace.Snapshot) <-
 	if err := ws.Validate(keyIDs); err != nil {
 		return errChan(err)
 	}
-	encoded, err := persistence.EncodeWorkspace(ws)
+	encoded, err := EncodeWorkspace(ws)
 	if err != nil {
 		return errChan(err)
 	}
@@ -427,7 +425,7 @@ func (a *App) SaveDesktopStateAsync(ctx context.Context, ws *workspace.Snapshot)
 		if err := ws.Validate(keyIDs); err != nil {
 			return errChan(err)
 		}
-		encoded, err := persistence.EncodeWorkspace(ws)
+		encoded, err := EncodeWorkspace(ws)
 		if err != nil {
 			return errChan(err)
 		}
@@ -532,7 +530,7 @@ func (a *App) DeleteTheme(ctx context.Context, name string) error {
 // ValidateDatabase validates an incoming or standby SQLite store completely in
 // memory without mutating any running service or global theme registry. It
 // composes catalog.ValidateMigrationStore (including workspace validation),
-// persistence.DecodeTransfers + transfer.Snapshot.Validate, and any optional
+// DecodeTransfers + transfer.SavedSnapshot.Validate, and any optional
 // MCP validators.
 func ValidateDatabase(
 	ctx context.Context,
@@ -550,7 +548,7 @@ func ValidateDatabase(
 	_, err := catalog.ValidateMigrationStore(ctx, db, catalog.ValidationOptions{
 		SupportedLocales: opts.SupportedLocales,
 		ValidateWorkspace: func(ws *store.Workspace, keyIDs map[string]bool) error {
-			decoded, err := persistence.DecodeWorkspace(*ws)
+			decoded, err := DecodeWorkspace(*ws)
 			if err != nil {
 				return err
 			}
@@ -565,7 +563,7 @@ func ValidateDatabase(
 	if err != nil {
 		return errcode.Wrap("migrationTransferHistoryInvalid", err)
 	}
-	decodedTransfers, err := persistence.DecodeTransfers(rawTransfers)
+	decodedTransfers, err := DecodeTransfers(rawTransfers)
 	if err != nil {
 		return errcode.Wrap("migrationTransferHistoryInvalid", err)
 	}

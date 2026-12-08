@@ -43,4 +43,4 @@
 
 可见窗格的拖动预览优先使用按下时捕获的正文。不可见来源或捕获失败时使用独立终端状态快照，该备用方式不能保证历史中部的逐像素位置一致。
 
-实现入口为 [ssh_terminal.go](../internal/desktop/ssh_terminal.go)、[terminal.go](../internal/desktop/terminal.go) 和 [chrome.go](../internal/uikit/chrome.go)。已知验证边界见[已知限制](limitations.zh.md)。
+实现入口为 [ssh_terminal.go](../internal/desktop/ssh_terminal.go)、[terminal.go](../internal/desktop/terminal.go) 和 [chrome.go](../internal/desktop/uikit/chrome.go)。已知验证边界见[已知限制](limitations.zh.md)。

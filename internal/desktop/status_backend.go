@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
 	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	svcmonitor "github.com/zeroy1024/Burrow/internal/service/monitor"
 )

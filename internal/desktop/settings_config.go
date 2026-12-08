@@ -16,9 +16,9 @@ import (
 	"github.com/zeroy1024/Burrow/assets"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 type appPreferences = svccatalog.Preferences

@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
-	"github.com/zeroy1024/Burrow/internal/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 )
 
 // ScrollState combines native scroll offset tracking with scrollbar presentation state.

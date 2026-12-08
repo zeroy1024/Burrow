@@ -5,9 +5,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 // Section identifies a top-level workspace page in the desktop shell.

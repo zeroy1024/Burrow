@@ -1,4 +1,4 @@
-package terminalpane
+package vt
 
 import "github.com/egoist/mygo/ui"
 

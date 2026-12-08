@@ -5,10 +5,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )

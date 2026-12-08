@@ -23,23 +23,21 @@ import (
 	"github.com/zeroy1024/Burrow/internal/infra/localfs"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 )
 
-// Backend implements mcpserver.Backend directly over Burrow's headless L2/L3
+// AppBackend implements Backend directly over Burrow's headless L2/L3
 // services without any UI-thread dispatch. Every transport dial runs strictly
 // inside conn.ScopeMCP so MCP sessions stay isolated from terminal sessions.
-type Backend struct {
+type AppBackend struct {
 	app     *app.App
 	ctrl    *Controller
-	service *mcpserver.Service
+	service *Service
 }
 
-var _ mcpserver.Backend = (*Backend)(nil)
+var _ Backend = (*AppBackend)(nil)
 
 type connectionRuntime struct {
 	profileID    string
@@ -92,7 +90,7 @@ func (r *connectionRuntime) transferSessionSpec() svctransfer.SessionSpec {
 // Available reports whether the application is in PhaseReady and able to serve
 // MCP requests. It checks app.BusinessReady() atomically without locking UI
 // state, rejecting PhaseBooting, PhaseLocked, PhaseMigrating, and PhaseQuitting.
-func (b *Backend) Available(ctx context.Context) error {
+func (b *AppBackend) Available(ctx context.Context) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -113,7 +111,7 @@ func (b *Backend) Available(ctx context.Context) error {
 // Connections snapshots all catalog hosts as MCP connections, computing stable
 // endpoint digests, capabilities, known host facts, and equivalent SSH/SFTP
 // canonical groupings.
-func (b *Backend) Connections(ctx context.Context) ([]mcpserver.Connection, error) {
+func (b *AppBackend) Connections(ctx context.Context) ([]Connection, error) {
 	if err := b.Available(ctx); err != nil {
 		return nil, err
 	}
@@ -135,7 +133,7 @@ type endpointIdentity struct {
 	WireGuard                                                   *profile.WireGuardConfig `json:",omitempty"`
 }
 
-func (b *Backend) captureConnections(ctx context.Context) ([]mcpserver.Connection, error) {
+func (b *AppBackend) captureConnections(ctx context.Context) ([]Connection, error) {
 	if err := b.Available(ctx); err != nil {
 		return nil, err
 	}
@@ -166,7 +164,7 @@ func (b *Backend) captureConnections(ctx context.Context) ([]mcpserver.Connectio
 		}
 	}
 
-	connections := make([]mcpserver.Connection, 0, len(snap.Hosts))
+	connections := make([]Connection, 0, len(snap.Hosts))
 	for _, rec := range snap.Hosts {
 		ep := catalog.CloneEndpoint(rec.Endpoint)
 		protocol := ep.Protocol
@@ -205,8 +203,8 @@ func (b *Backend) captureConnections(ctx context.Context) ([]mcpserver.Connectio
 		}
 
 		// Leave CaseSensitive nil: remote filesystem case sensitivity is not
-		// probed, so mcpserver keeps its conservative OS-based matching default.
-		c := mcpserver.Connection{
+		// probed, so Service keeps its conservative OS-based matching default.
+		c := Connection{
 			ID:             ep.ID,
 			Name:           ep.Name,
 			Protocol:       advertisedProtocol,
@@ -304,7 +302,7 @@ func knownPlatform(ep profile.Endpoint, facts *hostinfo.Facts) hostinfo.Platform
 	return ""
 }
 
-func (b *Backend) groupConnections(ctx context.Context, connections []mcpserver.Connection) {
+func (b *AppBackend) groupConnections(ctx context.Context, connections []Connection) {
 	var sshIndices []int
 	for i, c := range connections {
 		if c.Protocol == "ssh" {
@@ -336,7 +334,7 @@ func (b *Backend) groupConnections(ctx context.Context, connections []mcpserver.
 	}
 }
 
-func (b *Backend) sameMCPSSH(ctx context.Context, left, right profile.Endpoint) bool {
+func (b *AppBackend) sameMCPSSH(ctx context.Context, left, right profile.Endpoint) bool {
 	if left.Host != right.Host || left.Port != right.Port || left.User != right.User ||
 		left.Auth != right.Auth || left.KeyID != right.KeyID || left.PasswordSaved != right.PasswordSaved ||
 		!profile.SameRoute(left.GatewayRoute, right.GatewayRoute) {
@@ -366,7 +364,7 @@ func (b *Backend) sameMCPSSH(ctx context.Context, left, right profile.Endpoint) 
 }
 
 // OpenFiles opens an SFTP/FTP fileclient.Client strictly within conn.ScopeMCP.
-func (b *Backend) OpenFiles(ctx context.Context, c mcpserver.Connection) (fileclient.Client, error) {
+func (b *AppBackend) OpenFiles(ctx context.Context, c Connection) (fileclient.Client, error) {
 	if err := b.Available(ctx); err != nil {
 		return nil, err
 	}
@@ -379,7 +377,7 @@ func (b *Backend) OpenFiles(ctx context.Context, c mcpserver.Connection) (filecl
 
 // Exec runs one non-PTY command strictly within conn.ScopeMCP, reusing the
 // ScopeMCP SSH transport shared with SFTP file tools for the same endpoint.
-func (b *Backend) Exec(ctx context.Context, c mcpserver.Connection, command string, observe func(stderr bool, data []byte)) (sshclient.ExecResult, error) {
+func (b *AppBackend) Exec(ctx context.Context, c Connection, command string, observe func(stderr bool, data []byte)) (sshclient.ExecResult, error) {
 	if err := b.Available(ctx); err != nil {
 		return sshclient.ExecResult{}, err
 	}
@@ -393,9 +391,9 @@ func (b *Backend) Exec(ctx context.Context, c mcpserver.Connection, command stri
 // WriteText stages UTF-8 content locally and commits it atomically to remotePath
 // via transfer.Service.ExecuteDirect so destination locks coordinate with queued
 // transfers. Uncleaned remote temp files are persisted as CleanupOnly tasks.
-func (b *Backend) WriteText(
+func (b *AppBackend) WriteText(
 	ctx context.Context,
-	c mcpserver.Connection,
+	c Connection,
 	remotePath, text, mode string,
 	check func(context.Context, fileclient.Client, string) error,
 ) (result error) {
@@ -407,7 +405,7 @@ func (b *Backend) WriteText(
 		return err
 	}
 	name := path.Base(remotePath)
-	if !coretransfer.SafeName(name) {
+	if !svctransfer.SafeName(name) {
 		return fs.ErrInvalid
 	}
 	stagingRoot := os.TempDir()
@@ -450,16 +448,16 @@ func (b *Backend) WriteText(
 		}
 	}()
 
-	batch := &coretransfer.Batch{}
+	batch := &svctransfer.Batch{}
 	batch.Policy.Store(1)
-	job := &coretransfer.Job{
+	job := &svctransfer.Job{
 		SourcePath:     file.Name(),
 		TargetPath:     path.Dir(remotePath),
 		Name:           name,
 		Batch:          batch,
 		Temporary:      make(map[string]struct{}),
 		DestinationKey: fmt.Sprintf("%q/%q/%q/%d", rt.fileEndpoint.Protocol, c.User, strings.ToLower(c.Host), c.Port),
-		MCPCheck: func(ctx context.Context, source, target fileclient.Client, node *coretransfer.Node, destination string) error {
+		MCPCheck: func(ctx context.Context, source, target fileclient.Client, node *svctransfer.Node, destination string) error {
 			// Enforce authorization and interception rules before probing
 			// remote path existence or type.
 			if err := check(ctx, target, destination); err != nil {
@@ -489,7 +487,7 @@ func (b *Backend) WriteText(
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		cleanupClient, cleanupErr := b.OpenFiles(cleanupCtx, c)
 		if cleanupErr == nil {
-			cleanupErr = errors.Join(coretransfer.Cleanup(cleanupCtx, cleanupClient, job), cleanupClient.Close())
+			cleanupErr = errors.Join(svctransfer.Cleanup(cleanupCtx, cleanupClient, job), cleanupClient.Close())
 		}
 		cancel()
 		err = errors.Join(err, cleanupErr)
@@ -500,11 +498,11 @@ func (b *Backend) WriteText(
 	return err
 }
 
-func (b *Backend) keepWriteCleanup(
+func (b *AppBackend) keepWriteCleanup(
 	ctx context.Context,
-	c mcpserver.Connection,
+	c Connection,
 	rt *connectionRuntime,
-	job *coretransfer.Job,
+	job *svctransfer.Job,
 	root string,
 	cause error,
 ) error {
@@ -514,7 +512,7 @@ func (b *Backend) keepWriteCleanup(
 	if db == nil {
 		return b.service.FailStorage(app.ErrNotBooted)
 	}
-	operationID, _ := mcpserver.OperationID(ctx)
+	operationID, _ := OperationID(ctx)
 	op, err := db.MCPOperation(saveCtx, operationID)
 	if err != nil {
 		return b.service.FailStorage(err)
@@ -544,8 +542,8 @@ func (b *Backend) keepWriteCleanup(
 
 // Enqueue validates source policy and path safety before adding an OwnerMCP
 // background transfer task to the shared app.Transfer() queue.
-func (b *Backend) Enqueue(ctx context.Context, request mcpserver.TransferRequest) (store.MCPTask, error) {
-	if !coretransfer.ValidPaths(request.LocalPath, request.RemotePath) {
+func (b *AppBackend) Enqueue(ctx context.Context, request TransferRequest) (store.MCPTask, error) {
+	if !svctransfer.ValidPaths(request.LocalPath, request.RemotePath) {
 		return store.MCPTask{}, errcode.New("messageTransferPathEncodingInvalid")
 	}
 	if err := b.Available(ctx); err != nil {
@@ -662,7 +660,7 @@ func (b *Backend) Enqueue(ctx context.Context, request mcpserver.TransferRequest
 		MCP:            meta,
 		WaitDurable:    true,
 		Entry: fileclient.Entry{
-			Name:        coretransfer.Base(request.Download, source),
+			Name:        svctransfer.Base(request.Download, source),
 			Size:        entry.Size,
 			Directory:   entry.Directory,
 			Symlink:     entry.Symlink,
@@ -688,7 +686,7 @@ func (b *Backend) Enqueue(ctx context.Context, request mcpserver.TransferRequest
 }
 
 // ControlTask pauses, resumes, or cancels one OwnerMCP task in app.Transfer().
-func (b *Backend) ControlTask(ctx context.Context, id int, action string) error {
+func (b *AppBackend) ControlTask(ctx context.Context, id int, action string) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -728,7 +726,7 @@ func (b *Backend) ControlTask(ctx context.Context, id int, action string) error 
 
 // Quiesce pauses or cancels non-cleanup OwnerMCP transfer tasks, retaining
 // still-authorized tasks when keyID is active and grants were only narrowed.
-func (b *Backend) Quiesce(ctx context.Context, keyID string, pause bool) error {
+func (b *AppBackend) Quiesce(ctx context.Context, keyID string, pause bool) error {
 	if ctx == nil {
 		ctx = b.app.Context()
 	}
@@ -780,18 +778,18 @@ func matchingLocalRoot(dirs []string, localPath string) string {
 
 // ---------- Transfer Policy Enforcement & Audit Hooks ----------
 
-func (b *Backend) authorizeTransfer(ctx context.Context, task svctransfer.TaskSnapshot, identityErrCode errcode.Code) (store.MCPKey, mcpserver.Connection, error) {
+func (b *AppBackend) authorizeTransfer(ctx context.Context, task svctransfer.TaskSnapshot, identityErrCode errcode.Code) (store.MCPKey, Connection, error) {
 	capability := "write"
 	if task.SourceRemote {
 		capability = "read"
 	}
 	key, connection, err := b.service.Authorize(ctx, task.MCPKeyID, task.MCPConnectionID, capability)
 	if err != nil {
-		return store.MCPKey{}, mcpserver.Connection{}, err
+		return store.MCPKey{}, Connection{}, err
 	}
 	if connection.Identity != task.MCPIdentity {
 		text := errcode.Key(identityErrCode)
-		return store.MCPKey{}, mcpserver.Connection{}, &mcpserver.Failure{
+		return store.MCPKey{}, Connection{}, &Failure{
 			Code:    "permission_denied",
 			Message: text.String(),
 			Text:    text,
@@ -800,7 +798,7 @@ func (b *Backend) authorizeTransfer(ctx context.Context, task svctransfer.TaskSn
 	return key, connection, nil
 }
 
-func (b *Backend) preflightTransfer(ctx context.Context, task svctransfer.TaskSnapshot) error {
+func (b *AppBackend) preflightTransfer(ctx context.Context, task svctransfer.TaskSnapshot) error {
 	key, _, err := b.authorizeTransfer(ctx, task, errcode.Code("messageTheTaskSConnectionIdentityHasChanged"))
 	if err != nil {
 		return err
@@ -809,28 +807,28 @@ func (b *Backend) preflightTransfer(ctx context.Context, task svctransfer.TaskSn
 	if task.SourceRemote {
 		local = task.TargetPath
 	}
-	_, err = mcpserver.AuthorizeLocal(key, local, task.SourceRemote)
+	_, err = AuthorizeLocal(key, local, task.SourceRemote)
 	return err
 }
 
-func (b *Backend) checkTransfer(ctx context.Context, task svctransfer.TaskSnapshot, name, side, action string, client fileclient.Client) error {
+func (b *AppBackend) checkTransfer(ctx context.Context, task svctransfer.TaskSnapshot, name, side, action string, client fileclient.Client) error {
 	key, connection, err := b.authorizeTransfer(ctx, task, errcode.Code("messageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain"))
 	if err != nil {
 		return err
 	}
 	if side == "local" {
-		if _, err := mcpserver.AuthorizeLocal(key, name, task.SourceRemote); err != nil {
+		if _, err := AuthorizeLocal(key, name, task.SourceRemote); err != nil {
 			return err
 		}
 	}
 	return b.service.CheckFileForConnection(ctx, task.MCPKeyID, connection, side, name, action, client, task.MCPConnectionID, task.MCPPolicyConnectionID)
 }
 
-func (b *Backend) checkTransferNode(
+func (b *AppBackend) checkTransferNode(
 	ctx context.Context,
 	task svctransfer.TaskSnapshot,
 	source, target fileclient.Client,
-	node *coretransfer.Node,
+	node *svctransfer.Node,
 	destination string,
 ) error {
 	sourceSide, targetSide := "local", "remote"
@@ -883,7 +881,7 @@ func (b *Backend) checkTransferNode(
 	return nil
 }
 
-func (b *Backend) finishTransferNode(ctx context.Context, task svctransfer.TaskSnapshot, node *coretransfer.Node, result error) error {
+func (b *AppBackend) finishTransferNode(ctx context.Context, task svctransfer.TaskSnapshot, node *svctransfer.Node, result error) error {
 	if node.Skipped {
 		db := b.app.Store()
 		if db == nil {
@@ -909,13 +907,13 @@ func (b *Backend) finishTransferNode(ctx context.Context, task svctransfer.TaskS
 
 type mcpSourceClient struct {
 	fileclient.Client
-	b       *Backend
+	b       *AppBackend
 	task    svctransfer.TaskSnapshot
 	side    string
 	entries int
 }
 
-func (b *Backend) sourceClient(task svctransfer.TaskSnapshot, client fileclient.Client) fileclient.Client {
+func (b *AppBackend) sourceClient(task svctransfer.TaskSnapshot, client fileclient.Client) fileclient.Client {
 	side := "local"
 	if task.SourceRemote {
 		side = "remote"
@@ -965,7 +963,7 @@ func (c *mcpSourceClient) ReadDir(ctx context.Context, name string) ([]fileclien
 			}
 			events = append(events, store.MCPFileEvent{
 				OperationID: c.task.MCPOperationID,
-				Path:        coretransfer.Join(c.task.SourceRemote, name, entry.Name),
+				Path:        svctransfer.Join(c.task.SourceRemote, name, entry.Name),
 				Side:        c.side,
 				Action:      "enumerated",
 				Status:      status,
@@ -1016,7 +1014,7 @@ func (r *mcpReadStream) Close() error {
 	return errors.Join(err, r.done(r.bytes, err))
 }
 
-func (b *Backend) resolveRuntime(c mcpserver.Connection) (*connectionRuntime, error) {
+func (b *AppBackend) resolveRuntime(c Connection) (*connectionRuntime, error) {
 	if rt, ok := c.Runtime.(*connectionRuntime); ok && rt != nil {
 		return rt, nil
 	}
@@ -1044,11 +1042,11 @@ func (b *Backend) resolveRuntime(c mcpserver.Connection) (*connectionRuntime, er
 }
 
 func enrichTransferContext(ctx context.Context, task svctransfer.TaskSnapshot) context.Context {
-	return mcpserver.WithOperation(ctx, task.MCPOperationID, task.ID)
+	return WithOperation(ctx, task.MCPOperationID, task.ID)
 }
 
 func classifyTransferOutcome(_ svctransfer.TaskSnapshot, doneBytes int64, err error) string {
-	var failure *mcpserver.Failure
+	var failure *Failure
 	if errors.As(err, &failure) && failure.Code == "intercepted" {
 		if doneBytes > 0 {
 			return "partial_intercepted"
@@ -1059,14 +1057,14 @@ func classifyTransferOutcome(_ svctransfer.TaskSnapshot, doneBytes int64, err er
 }
 
 func mcpTaskSnapshot(task svctransfer.TaskSnapshot, result error) store.MCPTask {
-	state := map[coretransfer.State]string{
-		coretransfer.Queued:  "queued",
-		coretransfer.Running: "running",
-		coretransfer.Paused:  "paused",
-		coretransfer.Done:    "completed",
-		coretransfer.Failed:  "failed",
+	state := map[svctransfer.State]string{
+		svctransfer.Queued:  "queued",
+		svctransfer.Running: "running",
+		svctransfer.Paused:  "paused",
+		svctransfer.Done:    "completed",
+		svctransfer.Failed:  "failed",
 	}[task.State]
-	if task.State == coretransfer.Failed && task.MCPOutcome != "" {
+	if task.State == svctransfer.Failed && task.MCPOutcome != "" {
 		state = task.MCPOutcome
 	}
 	if task.RemoveRequested {
@@ -1084,7 +1082,7 @@ func mcpTaskSnapshot(task svctransfer.TaskSnapshot, result error) store.MCPTask 
 		}
 	}
 	message := task.ErrorText.String()
-	if result != nil && task.State != coretransfer.Paused {
+	if result != nil && task.State != svctransfer.Paused {
 		message = result.Error()
 	}
 	if task.MCPCleanupOnly && state == "completed" {
@@ -1106,7 +1104,7 @@ func mcpTaskSnapshot(task svctransfer.TaskSnapshot, result error) store.MCPTask 
 	}
 }
 
-func sanitizeConnection(c mcpserver.Connection) mcpserver.Connection {
+func sanitizeConnection(c Connection) Connection {
 	c.Runtime = nil
 	if c.CaseSensitive != nil {
 		v := *c.CaseSensitive

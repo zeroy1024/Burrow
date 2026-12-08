@@ -14,12 +14,12 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/infra/shellcmd"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 type mcpKeyGrant struct {

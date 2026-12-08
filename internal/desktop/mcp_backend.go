@@ -3,16 +3,16 @@ package desktop
 import (
 	"slices"
 
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
+	"github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 func (a *app) mcpAccepting() bool {
 	return a.mcpCtrl != nil && a.mcpCtrl.StatusSnapshot().Accepting
 }
 
-func (a *app) mcpConnections() []mcpserver.Connection {
+func (a *app) mcpConnections() []mcp.Connection {
 	if a.mcpCtrl == nil {
 		return nil
 	}

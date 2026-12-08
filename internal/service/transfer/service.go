@@ -13,7 +13,6 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 )
 
 type mcpNotification struct {
@@ -57,7 +56,7 @@ type Service struct {
 	rootCancel context.CancelFunc
 
 	mu               sync.Mutex
-	queue            coretransfer.Queue[SessionSpec]
+	queue            Queue[SessionSpec]
 	rev              uint64
 	maxConcurrent    int
 	maxQueueSize     int
@@ -141,7 +140,7 @@ func (s *Service) Close() {
 		}
 	}
 	for _, waiter := range s.activeConflicts {
-		waiter.deliver(conflictResult{err: coretransfer.ErrConflictCanceled})
+		waiter.deliver(conflictResult{err: ErrConflictCanceled})
 	}
 	s.bumpLocked()
 	s.mu.Unlock()
@@ -232,7 +231,7 @@ func (s *Service) Snapshot() Snapshot {
 	return Snapshot{
 		Rev:        s.rev,
 		Tasks:      tasks,
-		Summary:    coretransfer.Summarize(s.queue.Tasks),
+		Summary:    Summarize(s.queue.Tasks),
 		Quitting:   s.queue.Quitting,
 		Background: s.background,
 		StoreErr:   s.queue.StoreErr,
@@ -413,7 +412,7 @@ func (s *Service) HasActiveForProfile(profileID string) bool {
 		if !matchesProfile(task.Session, profileID) {
 			continue
 		}
-		if task.State != coretransfer.Done || task.Run != nil || task.CleanupPending || task.RemoveRequested {
+		if task.State != Done || task.Run != nil || task.CleanupPending || task.RemoveRequested {
 			return true
 		}
 	}
@@ -467,12 +466,12 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 	}
 
 	spec := prepareSessionSpec(owner, req.Session)
-	var batch *coretransfer.Batch
+	var batch *Batch
 	if req.BatchID > 0 {
 		batch = s.findBatchLocked(req.BatchID)
 	}
 	if batch == nil {
-		batch = s.queue.NewBatch(coretransfer.ParsePolicy(req.ConflictPolicy))
+		batch = s.queue.NewBatch(ParsePolicy(req.ConflictPolicy))
 	}
 
 	task := s.buildTaskLocked(owner, spec, req.SourceRemote, sourcePath, req.TargetPath, entry, req.MCP)
@@ -503,7 +502,7 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 	s.mu.Unlock()
 
 	if waitDurable && persistDone != nil {
-		err := s.waitPersistOrRollback(req.Context, persistDone, []*coretransfer.Task[SessionSpec]{task})
+		err := s.waitPersistOrRollback(req.Context, persistDone, []*Task[SessionSpec]{task})
 		if err != nil {
 			s.notifyDirty()
 			return TaskSnapshot{}, err
@@ -513,7 +512,7 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 			snap = snapshotTask(current)
 		}
 		s.mu.Unlock()
-		if owner == OwnerMCP && snap.State == coretransfer.Queued {
+		if owner == OwnerMCP && snap.State == Queued {
 			callbacks = append(callbacks, mcpNotification{task: snap})
 		}
 	}
@@ -559,8 +558,8 @@ func (s *Service) EnqueueBatch(req EnqueueBatchRequest) ([]TaskSnapshot, error) 
 	}
 
 	spec := prepareSessionSpec(owner, req.Session)
-	batch := s.queue.NewBatch(coretransfer.ParsePolicy(req.ConflictPolicy))
-	tasks := make([]*coretransfer.Task[SessionSpec], 0, len(items))
+	batch := s.queue.NewBatch(ParsePolicy(req.ConflictPolicy))
+	tasks := make([]*Task[SessionSpec], 0, len(items))
 	snaps := make([]TaskSnapshot, 0, len(items))
 	for _, item := range items {
 		task := s.buildTaskLocked(owner, spec, req.SourceRemote, item.sourcePath, req.TargetPath, item.entry, nil)
@@ -631,13 +630,13 @@ func (s *Service) EnqueueCleanup(req CleanupRequest) (TaskSnapshot, error) {
 	s.queue.NextID++
 	s.queue.NextBatchID++
 	if req.Job.Batch == nil {
-		req.Job.Batch = &coretransfer.Batch{}
-		req.Job.Batch.Policy.Store(int32(coretransfer.ParsePolicy(meta.Conflict)))
+		req.Job.Batch = &Batch{}
+		req.Job.Batch.Policy.Store(int32(ParsePolicy(meta.Conflict)))
 	}
 	req.Job.Batch.ID = s.queue.NextBatchID
 
 	spec := prepareSessionSpec(OwnerMCP, req.Session)
-	owner := &coretransfer.MCPOwner{
+	owner := &MCPOwner{
 		KeyID:              meta.KeyID,
 		OperationID:        meta.OperationID,
 		ConnectionID:       meta.ConnectionID,
@@ -657,12 +656,12 @@ func (s *Service) EnqueueCleanup(req CleanupRequest) (TaskSnapshot, error) {
 	if req.Cause != nil {
 		errText = errcode.Concat("", errText, errcode.FromError(req.Cause))
 	}
-	task := &coretransfer.Task[SessionSpec]{
+	task := &Task[SessionSpec]{
 		ID:             s.queue.NextID,
 		MCP:            owner,
 		Job:            req.Job,
 		Session:        spec,
-		State:          coretransfer.Failed,
+		State:          Failed,
 		CleanupPending: true,
 		ErrorText:      errText,
 		SourceRemote:   req.Job.SourceRemote,
@@ -689,7 +688,7 @@ func (s *Service) EnqueueCleanup(req CleanupRequest) (TaskSnapshot, error) {
 	s.mu.Unlock()
 
 	if waitDurable && persistDone != nil {
-		if err := s.waitPersistOrRollback(req.Context, persistDone, []*coretransfer.Task[SessionSpec]{task}); err != nil {
+		if err := s.waitPersistOrRollback(req.Context, persistDone, []*Task[SessionSpec]{task}); err != nil {
 			s.notifyDirty()
 			return TaskSnapshot{}, err
 		}
@@ -706,11 +705,11 @@ func (s *Service) EnqueueCleanup(req CleanupRequest) (TaskSnapshot, error) {
 
 // ExecuteDirect executes a standalone transfer.Job (such as MCP WriteText)
 // while participating in the service's shared destination path Locks.
-func (s *Service) ExecuteDirect(ctx context.Context, job *coretransfer.Job, source, target fileclient.Client) error {
+func (s *Service) ExecuteDirect(ctx context.Context, job *Job, source, target fileclient.Client) error {
 	if job == nil {
 		return errcode.New("messageInvalidTransferTaskRecord")
 	}
-	run := &coretransfer.Run{Context: ctx}
+	run := &Run{Context: ctx}
 	return job.Execute(ctx, run, source, target, &s.queue.Locks)
 }
 
@@ -783,7 +782,7 @@ func (s *Service) resumeByID(id int, retryOnly bool) error {
 		s.mu.Unlock()
 		return errcode.New("sessionUnavailableForTransfer")
 	}
-	if retryOnly && task.State != coretransfer.Failed && !task.CleanupPending {
+	if retryOnly && task.State != Failed && !task.CleanupPending {
 		s.mu.Unlock()
 		return nil
 	}
@@ -831,7 +830,7 @@ func (s *Service) Remove(id int) error {
 	}
 	var callbacks []mcpNotification
 	changed := false
-	if task.State == coretransfer.Done && task.Run == nil && !task.CleanupPending {
+	if task.State == Done && task.Run == nil && !task.CleanupPending {
 		s.removeTaskPointerLocked(task)
 		changed = true
 	} else if s.queue.Cancel(task) {
@@ -902,7 +901,7 @@ func (s *Service) ResumeAll(viewID string) {
 		if viewID != "" && (task.Session == nil || task.Session.ViewID != viewID) {
 			continue
 		}
-		if task.State != coretransfer.Paused || s.isDrainingProfileLocked(task.Session) {
+		if task.State != Paused || s.isDrainingProfileLocked(task.Session) {
 			continue
 		}
 		if task.Resume() {
@@ -930,8 +929,8 @@ func (s *Service) ResumeAll(viewID string) {
 func (s *Service) ClearFinished(viewID string) {
 	s.mu.Lock()
 	before := len(s.queue.Tasks)
-	s.queue.Tasks = slices.DeleteFunc(s.queue.Tasks, func(task *coretransfer.Task[SessionSpec]) bool {
-		if task.State != coretransfer.Done || task.Run != nil {
+	s.queue.Tasks = slices.DeleteFunc(s.queue.Tasks, func(task *Task[SessionSpec]) bool {
+		if task.State != Done || task.Run != nil {
 			return false
 		}
 		if viewID == "" {
@@ -966,7 +965,7 @@ func (s *Service) QuiesceByMCPKeyFilter(keyID string, pause bool, keep func(Task
 		snap := s.Snapshot()
 		skipped = make(map[int]bool)
 		for _, task := range snap.Tasks {
-			if task.Owner != OwnerMCP || task.MCPCleanupOnly || task.State == coretransfer.Done {
+			if task.Owner != OwnerMCP || task.MCPCleanupOnly || task.State == Done {
 				continue
 			}
 			if keyID != "" && task.MCPKeyID != keyID {
@@ -986,7 +985,7 @@ func (s *Service) QuiesceByMCPKeyFilter(keyID string, pause bool, keep func(Task
 	var callbacks []mcpNotification
 	changed := false
 	for _, task := range slices.Clone(s.queue.Tasks) {
-		if task.MCP == nil || task.MCP.CleanupOnly || task.State == coretransfer.Done {
+		if task.MCP == nil || task.MCP.CleanupOnly || task.State == Done {
 			continue
 		}
 		if keyID != "" && task.MCP.KeyID != keyID {
@@ -1057,7 +1056,7 @@ func (s *Service) CancelByProfile(ctx context.Context, profileID string) error {
 			continue
 		}
 		delete(s.backgroundPaused, task.ID)
-		if task.State == coretransfer.Done && task.Run == nil && !task.CleanupPending && !task.RemoveRequested {
+		if task.State == Done && task.Run == nil && !task.CleanupPending && !task.RemoveRequested {
 			s.removeTaskPointerLocked(task)
 			continue
 		}
@@ -1180,8 +1179,8 @@ func (s *Service) PrepareQuit(ctx context.Context) error {
 	}
 	s.queue.Quitting = true
 	for _, task := range s.queue.Tasks {
-		if task.State == coretransfer.Running || task.State == coretransfer.Queued {
-			task.State = coretransfer.Paused
+		if task.State == Running || task.State == Queued {
+			task.State = Paused
 			task.Speed = 0
 		}
 		if task.Run != nil {
@@ -1190,7 +1189,7 @@ func (s *Service) PrepareQuit(ctx context.Context) error {
 		}
 	}
 	for _, waiter := range s.activeConflicts {
-		waiter.deliver(conflictResult{err: coretransfer.ErrConflictCanceled})
+		waiter.deliver(conflictResult{err: ErrConflictCanceled})
 	}
 	s.bumpLocked()
 	s.mu.Unlock()
@@ -1285,7 +1284,7 @@ func (s *Service) OnBackground(ctx context.Context) {
 	var callbacks []mcpNotification
 	pausedAny := false
 	for _, task := range s.queue.Tasks {
-		if task.Run == nil || task.RemoveRequested || task.CleanupPending || task.State != coretransfer.Running {
+		if task.Run == nil || task.RemoveRequested || task.CleanupPending || task.State != Running {
 			continue
 		}
 		if task.Pause() {
@@ -1365,7 +1364,7 @@ func (s *Service) OnForeground() {
 	resumedAny := false
 	for id := range pausedIDs {
 		task := s.findTaskLocked(id)
-		if task == nil || task.State != coretransfer.Paused || task.RemoveRequested || task.CleanupPending {
+		if task == nil || task.State != Paused || task.RemoveRequested || task.CleanupPending {
 			continue
 		}
 		if s.isDrainingProfileLocked(task.Session) {
@@ -1397,7 +1396,7 @@ func (s *Service) OnForeground() {
 			mcpResumed := false
 			for _, id := range mcpCheckIDs {
 				task := s.findTaskLocked(id)
-				if task == nil || task.State != coretransfer.Paused || task.RemoveRequested || task.CleanupPending || s.isDrainingProfileLocked(task.Session) {
+				if task == nil || task.State != Paused || task.RemoveRequested || task.CleanupPending || s.isDrainingProfileLocked(task.Session) {
 					continue
 				}
 				if task.Resume() {
@@ -1437,7 +1436,7 @@ func (s *Service) scheduleLocked() []mcpNotification {
 		}
 		return spec.Endpoint.Protocol == "ftp" && spec.Endpoint.Auth != "anonymous" && !spec.Endpoint.PasswordSaved
 	}
-	s.queue.Schedule(s.maxConcurrent, s.opts.OnPersist != nil, needsPassword, func(task *coretransfer.Task[SessionSpec], cleanup bool) {
+	s.queue.Schedule(s.maxConcurrent, s.opts.OnPersist != nil, needsPassword, func(task *Task[SessionSpec], cleanup bool) {
 		started = true
 		if n, ok := s.startTaskLocked(task, cleanup); ok {
 			callbacks = append(callbacks, n)
@@ -1450,7 +1449,7 @@ func (s *Service) scheduleLocked() []mcpNotification {
 	return callbacks
 }
 
-func (s *Service) startTaskLocked(task *coretransfer.Task[SessionSpec], cleanup bool) (mcpNotification, bool) {
+func (s *Service) startTaskLocked(task *Task[SessionSpec], cleanup bool) (mcpNotification, bool) {
 	baseCtx := s.rootCtx
 	preSnap := snapshotTask(task)
 	hooks := s.currentMCPHooks()
@@ -1468,7 +1467,7 @@ func (s *Service) startTaskLocked(task *coretransfer.Task[SessionSpec], cleanup 
 	}
 
 	run.Journal = func() error { return s.journalManifest(task.ID, run, job) }
-	run.JournalNode = func(node *coretransfer.Node) error { return s.journalNode(task.ID, run, job, node) }
+	run.JournalNode = func(node *Node) error { return s.journalNode(task.ID, run, job, node) }
 	run.DestinationChanged = func(sourceRemote bool, destination string) {
 		s.handleDestinationChanged(task, run, sourceRemote, destination)
 	}
@@ -1504,10 +1503,10 @@ func (s *Service) startTaskLocked(task *coretransfer.Task[SessionSpec], cleanup 
 }
 
 func (s *Service) runWorker(
-	task *coretransfer.Task[SessionSpec],
-	run *coretransfer.Run,
-	job *coretransfer.Job,
-	locks *coretransfer.Locks,
+	task *Task[SessionSpec],
+	run *Run,
+	job *Job,
+	locks *Locks,
 	spec SessionSpec,
 	startSnap TaskSnapshot,
 	cleanup bool,
@@ -1559,7 +1558,7 @@ func (s *Service) runWorker(
 				}
 				s.markClientReady(task, run)
 				select {
-				case run.Ready <- coretransfer.ClientResult{Client: client, Err: openErr}:
+				case run.Ready <- ClientResult{Client: client, Err: openErr}:
 				case <-workDone:
 					if client != nil {
 						_ = client.Close()
@@ -1590,7 +1589,7 @@ func (s *Service) runWorker(
 	s.finishTask(task, run, cleanup, err)
 }
 
-func (s *Service) markClientReady(task *coretransfer.Task[SessionSpec], run *coretransfer.Run) {
+func (s *Service) markClientReady(task *Task[SessionSpec], run *Run) {
 	s.mu.Lock()
 	var callbacks []mcpNotification
 	if task.Run == run && run.AwaitingClient {
@@ -1601,7 +1600,7 @@ func (s *Service) markClientReady(task *coretransfer.Task[SessionSpec], run *cor
 	s.emitMCPNotifications(callbacks)
 }
 
-func (s *Service) finishTask(task *coretransfer.Task[SessionSpec], run *coretransfer.Run, cleanup bool, err error) {
+func (s *Service) finishTask(task *Task[SessionSpec], run *Run, cleanup bool, err error) {
 	var (
 		completedSnap *TaskSnapshot
 		mcpCallbacks  []mcpNotification
@@ -1621,8 +1620,8 @@ func (s *Service) finishTask(task *coretransfer.Task[SessionSpec], run *coretran
 	// interrupted an in-flight ResolveConflict instead of treating it as a user
 	// conflict cancellation that would delete the task.
 	finishErr := err
-	if !cleanup && errors.Is(err, coretransfer.ErrConflictCanceled) && !task.RemoveRequested &&
-		(task.State == coretransfer.Paused || s.queue.Quitting) && run.Context.Err() != nil {
+	if !cleanup && errors.Is(err, ErrConflictCanceled) && !task.RemoveRequested &&
+		(task.State == Paused || s.queue.Quitting) && run.Context.Err() != nil {
 		finishErr = run.Context.Err()
 	}
 
@@ -1634,7 +1633,7 @@ func (s *Service) finishTask(task *coretransfer.Task[SessionSpec], run *coretran
 
 	if task.MCP != nil {
 		hooks := s.currentMCPHooks()
-		if task.State == coretransfer.Queued || task.State == coretransfer.Running {
+		if task.State == Queued || task.State == Running {
 			task.MCP.Outcome = ""
 		} else if hooks.ClassifyMCPOutcome != nil && task.Run == nil && finishErr != nil {
 			doneBytes := int64(0)
@@ -1647,7 +1646,7 @@ func (s *Service) finishTask(task *coretransfer.Task[SessionSpec], run *coretran
 		}
 		mcpErr := finishErr
 		if errors.Is(mcpErr, context.Canceled) &&
-			(task.State == coretransfer.Queued || task.State == coretransfer.Paused || task.State == coretransfer.Running) {
+			(task.State == Queued || task.State == Paused || task.State == Running) {
 			mcpErr = nil
 		}
 		mcpCallbacks = append(mcpCallbacks, mcpNotification{
@@ -1655,7 +1654,7 @@ func (s *Service) finishTask(task *coretransfer.Task[SessionSpec], run *coretran
 			err:    mcpErr,
 			finish: true,
 		})
-		if task.State == coretransfer.Done {
+		if task.State == Done {
 			s.removeTaskPointerLocked(task)
 		}
 	}
@@ -1674,9 +1673,9 @@ func (s *Service) finishTask(task *coretransfer.Task[SessionSpec], run *coretran
 	s.notifyDirty()
 }
 
-func (s *Service) handleDestinationChanged(task *coretransfer.Task[SessionSpec], run *coretransfer.Run, sourceRemote bool, destination string) {
-	name := coretransfer.Base(!sourceRemote, destination)
-	dir := coretransfer.Dir(!sourceRemote, destination)
+func (s *Service) handleDestinationChanged(task *Task[SessionSpec], run *Run, sourceRemote bool, destination string) {
+	name := Base(!sourceRemote, destination)
+	dir := Dir(!sourceRemote, destination)
 	s.mu.Lock()
 	changed := false
 	if task.Run == run {
@@ -1691,7 +1690,7 @@ func (s *Service) handleDestinationChanged(task *coretransfer.Task[SessionSpec],
 	}
 }
 
-func (s *Service) handleProgressChanged(task *coretransfer.Task[SessionSpec], run *coretransfer.Run, bytes, total int64, speed float64) {
+func (s *Service) handleProgressChanged(task *Task[SessionSpec], run *Run, bytes, total int64, speed float64) {
 	s.mu.Lock()
 	changed := false
 	if task.Run == run && run.Context.Err() == nil {
@@ -1709,9 +1708,9 @@ func (s *Service) handleProgressChanged(task *coretransfer.Task[SessionSpec], ru
 
 func (s *Service) resolveConflict(
 	ctx context.Context,
-	task *coretransfer.Task[SessionSpec],
-	run *coretransfer.Run,
-	job *coretransfer.Job,
+	task *Task[SessionSpec],
+	run *Run,
+	job *Job,
 	dir string,
 	entry fileclient.Entry,
 ) (int, error) {
@@ -1725,9 +1724,9 @@ func (s *Service) resolveConflict(
 		return policy, nil
 	}
 	if s.opts.ResolveConflict == nil || s.closed || s.queue.Quitting ||
-		task.Run != run || task.RemoveRequested || task.State == coretransfer.Paused || ctx.Err() != nil {
+		task.Run != run || task.RemoveRequested || task.State == Paused || ctx.Err() != nil {
 		s.mu.Unlock()
-		return 0, coretransfer.ErrConflictCanceled
+		return 0, ErrConflictCanceled
 	}
 
 	var conflictCtx context.Context
@@ -1774,15 +1773,15 @@ func (s *Service) resolveConflict(
 	go func() {
 		decision, err := resolver(conflictCtx, req)
 		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, coretransfer.ErrConflictCanceled) {
-				waiter.deliver(conflictResult{err: coretransfer.ErrConflictCanceled})
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrConflictCanceled) {
+				waiter.deliver(conflictResult{err: ErrConflictCanceled})
 				return
 			}
 			waiter.deliver(conflictResult{err: err})
 			return
 		}
 		if decision.Action == ConflictCancel || decision.Action < ConflictOverwrite || decision.Action > ConflictRename {
-			waiter.deliver(conflictResult{err: coretransfer.ErrConflictCanceled, userCancel: true})
+			waiter.deliver(conflictResult{err: ErrConflictCanceled, userCancel: true})
 			return
 		}
 		waiter.deliver(conflictResult{action: decision.Action, applyAll: decision.ApplyAll})
@@ -1792,7 +1791,7 @@ func (s *Service) resolveConflict(
 	select {
 	case res = <-waiter.done:
 	case <-conflictCtx.Done():
-		waiter.deliver(conflictResult{err: coretransfer.ErrConflictCanceled})
+		waiter.deliver(conflictResult{err: ErrConflictCanceled})
 		res = <-waiter.done
 	}
 
@@ -1809,7 +1808,7 @@ func (s *Service) resolveConflict(
 	return int(res.action), nil
 }
 
-func (s *Service) applyBatchConflictPolicy(batch *coretransfer.Batch, action ConflictAction) {
+func (s *Service) applyBatchConflictPolicy(batch *Batch, action ConflictAction) {
 	s.mu.Lock()
 	batch.Policy.Store(int32(action))
 	for _, waiter := range s.activeConflicts {
@@ -1823,25 +1822,25 @@ func (s *Service) applyBatchConflictPolicy(batch *coretransfer.Batch, action Con
 	s.notifyDirty()
 }
 
-func (s *Service) cancelBatchConflict(batch *coretransfer.Batch, originTaskID int) {
+func (s *Service) cancelBatchConflict(batch *Batch, originTaskID int) {
 	s.mu.Lock()
 	tasks := slices.Clone(s.queue.Tasks)
 	// Pause queued rows of this batch first so cancelling siblings cannot start
 	// another row of the same cancelled batch.
 	for _, task := range tasks {
-		if task.Job != nil && task.Job.Batch == batch && task.State == coretransfer.Queued {
-			task.State = coretransfer.Paused
+		if task.Job != nil && task.Job.Batch == batch && task.State == Queued {
+			task.State = Paused
 		}
 	}
 	for id, waiter := range s.activeConflicts {
 		if waiter.batchID == batch.ID && id != originTaskID {
-			waiter.deliver(conflictResult{err: coretransfer.ErrConflictCanceled})
+			waiter.deliver(conflictResult{err: ErrConflictCanceled})
 		}
 	}
 	var callbacks []mcpNotification
 	changed := false
 	for _, task := range tasks {
-		if task.Job != nil && task.Job.Batch == batch && task.State != coretransfer.Done {
+		if task.Job != nil && task.Job.Batch == batch && task.State != Done {
 			if s.queue.Cancel(task) {
 				changed = true
 				if task.MCP != nil {
@@ -1864,18 +1863,18 @@ func (s *Service) cancelBatchConflict(batch *coretransfer.Batch, originTaskID in
 
 func (s *Service) cancelConflictLocked(taskID int) {
 	if waiter, ok := s.activeConflicts[taskID]; ok {
-		waiter.deliver(conflictResult{err: coretransfer.ErrConflictCanceled})
+		waiter.deliver(conflictResult{err: ErrConflictCanceled})
 	}
 }
 
-func (s *Service) attachMCPHooksLocked(task *coretransfer.Task[SessionSpec]) {
+func (s *Service) attachMCPHooksLocked(task *Task[SessionSpec]) {
 	if task.MCP == nil || task.Job == nil {
 		return
 	}
 	task.Job.MCPFailConflict = task.MCP.Conflict == "error"
 	hooks := s.currentMCPHooks()
 	if hooks.MCPCheck != nil {
-		task.Job.MCPCheck = func(ctx context.Context, source, target fileclient.Client, node *coretransfer.Node, destination string) error {
+		task.Job.MCPCheck = func(ctx context.Context, source, target fileclient.Client, node *Node, destination string) error {
 			checkFn := s.currentMCPHooks().MCPCheck
 			if checkFn == nil {
 				return nil
@@ -1889,7 +1888,7 @@ func (s *Service) attachMCPHooksLocked(task *coretransfer.Task[SessionSpec]) {
 		task.Job.MCPCheck = nil
 	}
 	if hooks.MCPFinish != nil {
-		task.Job.MCPFinish = func(ctx context.Context, node *coretransfer.Node, err error) error {
+		task.Job.MCPFinish = func(ctx context.Context, node *Node, err error) error {
 			finishFn := s.currentMCPHooks().MCPFinish
 			if finishFn == nil {
 				return nil
@@ -1941,18 +1940,18 @@ func (s *Service) buildTaskLocked(
 	sourcePath, targetPath string,
 	entry fileclient.Entry,
 	mcpMeta *MCPMeta,
-) *coretransfer.Task[SessionSpec] {
+) *Task[SessionSpec] {
 	var view *SessionSpec
 	if owner == OwnerDesktop && spec.ViewID != "" {
 		view = spec
 	}
-	var mcpOwner *coretransfer.MCPOwner
+	var mcpOwner *MCPOwner
 	if owner == OwnerMCP && mcpMeta != nil {
 		createdAt := mcpMeta.CreatedAt
 		if createdAt.IsZero() {
 			createdAt = time.Now().UTC()
 		}
-		mcpOwner = &coretransfer.MCPOwner{
+		mcpOwner = &MCPOwner{
 			KeyID:              mcpMeta.KeyID,
 			OperationID:        mcpMeta.OperationID,
 			ConnectionID:       mcpMeta.ConnectionID,
@@ -1965,7 +1964,7 @@ func (s *Service) buildTaskLocked(
 			CreatedAt:          createdAt,
 		}
 	}
-	return &coretransfer.Task[SessionSpec]{
+	return &Task[SessionSpec]{
 		MCP:          mcpOwner,
 		Session:      spec,
 		View:         view,
@@ -1976,7 +1975,7 @@ func (s *Service) buildTaskLocked(
 	}
 }
 
-func (s *Service) waitPersistOrRollback(ctx context.Context, done <-chan error, tasks []*coretransfer.Task[SessionSpec]) error {
+func (s *Service) waitPersistOrRollback(ctx context.Context, done <-chan error, tasks []*Task[SessionSpec]) error {
 	if ctx == nil {
 		ctx = s.rootCtx
 	}
@@ -2010,7 +2009,7 @@ func (s *Service) waitPersistOrRollback(ctx context.Context, done <-chan error, 
 	return err
 }
 
-func (s *Service) findTaskLocked(id int) *coretransfer.Task[SessionSpec] {
+func (s *Service) findTaskLocked(id int) *Task[SessionSpec] {
 	for _, task := range s.queue.Tasks {
 		if task.ID == id {
 			return task
@@ -2019,7 +2018,7 @@ func (s *Service) findTaskLocked(id int) *coretransfer.Task[SessionSpec] {
 	return nil
 }
 
-func (s *Service) findBatchLocked(batchID int) *coretransfer.Batch {
+func (s *Service) findBatchLocked(batchID int) *Batch {
 	for _, task := range s.queue.Tasks {
 		if task.Job != nil && task.Job.Batch != nil && task.Job.Batch.ID == batchID {
 			return task.Job.Batch
@@ -2028,9 +2027,9 @@ func (s *Service) findBatchLocked(batchID int) *coretransfer.Batch {
 	return nil
 }
 
-func (s *Service) removeTaskPointerLocked(target *coretransfer.Task[SessionSpec]) bool {
+func (s *Service) removeTaskPointerLocked(target *Task[SessionSpec]) bool {
 	before := len(s.queue.Tasks)
-	s.queue.Tasks = slices.DeleteFunc(s.queue.Tasks, func(candidate *coretransfer.Task[SessionSpec]) bool {
+	s.queue.Tasks = slices.DeleteFunc(s.queue.Tasks, func(candidate *Task[SessionSpec]) bool {
 		return candidate == target
 	})
 	return len(s.queue.Tasks) != before
@@ -2082,16 +2081,16 @@ func normalizeEnqueueItem(spec SessionSpec, sourceRemote bool, sourcePath, targe
 			dir = spec.RemoteDir
 		}
 		if dir != "" && entry.Name != "" {
-			sourcePath = coretransfer.Join(sourceRemote, dir, entry.Name)
+			sourcePath = Join(sourceRemote, dir, entry.Name)
 		}
 	}
 	if entry.Name == "" && sourcePath != "" {
-		entry.Name = coretransfer.Base(sourceRemote, sourcePath)
+		entry.Name = Base(sourceRemote, sourcePath)
 	}
-	if !coretransfer.ValidPaths(sourcePath, targetPath) {
+	if !ValidPaths(sourcePath, targetPath) {
 		return "", fileclient.Entry{}, errcode.New("messageTransferPathEncodingInvalid")
 	}
-	if !coretransfer.SafeName(entry.Name) {
+	if !SafeName(entry.Name) {
 		return "", fileclient.Entry{}, errcode.New("messageTheFilenameCannotBeSafelyUsedInTheDestinationPath")
 	}
 	return sourcePath, entry, nil
@@ -2105,7 +2104,7 @@ func validateMCPMeta(meta *MCPMeta, sourceRemote bool, sourcePath string) error 
 	return nil
 }
 
-func snapshotTask(task *coretransfer.Task[SessionSpec]) TaskSnapshot {
+func snapshotTask(task *Task[SessionSpec]) TaskSnapshot {
 	snap := TaskSnapshot{
 		ID:              task.ID,
 		Owner:           ownerOf(task),

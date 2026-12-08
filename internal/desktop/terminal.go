@@ -10,10 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
-	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/terminalpane"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 func (a *app) terminals(c *ui.Context, size ui.Point) {
@@ -231,7 +230,7 @@ func (a *app) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlace
 			session.contentWidth, session.contentHeight = rect.W, rect.H
 		}
 		if session.terminal == nil {
-			grid := terminalpane.NewLayout(rect.W, rect.H, headerHeight, surface.Size.PaneStatusBar, 8, a.cellWidth, prefs.LineHeight)
+			grid := vt.NewLayout(rect.W, rect.H, headerHeight, surface.Size.PaneStatusBar, 8, a.cellWidth, prefs.LineHeight)
 			session.columns, session.rows = grid.Columns, grid.Rows
 		}
 	}

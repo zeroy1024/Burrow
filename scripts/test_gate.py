@@ -59,7 +59,7 @@ class CommitGateTests(unittest.TestCase):
         sequence = Mock()
         for name, layer in layers.items():
             sequence.attach_mock(layer, name)
-        paths = ["internal/desktop/app.go", "internal/mcpserver/tools.go"]
+        paths = ["internal/desktop/app.go", "internal/mcp/tools.go"]
         with (
             patch.object(sys, "argv", ["gate.py", "--base", "base"]),
             patch.object(gate, "LAYERS", layers),
@@ -82,7 +82,7 @@ class CommitGateTests(unittest.TestCase):
     def test_plan_does_not_require_or_change_clean_checkout(self):
         with (
             patch.object(gate.repo_rules, "revision", side_effect=["head", "base"]),
-            patch.object(gate.repo_rules, "changed_paths", return_value=["internal/mcpserver/tools.go"]),
+            patch.object(gate.repo_rules, "changed_paths", return_value=["internal/mcp/tools.go"]),
             patch.object(gate, "require_clean_head") as clean,
             patch.object(gate, "standard_checks") as standard,
             redirect_stdout(StringIO()),

@@ -15,7 +15,7 @@ import (
 
     "github.com/egoist/mygo"
     "github.com/zeroy1024/Burrow/internal/infra/store"
-    "github.com/zeroy1024/Burrow/internal/mcpserver"
+    "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 type mcpIntegrationRequest struct {
@@ -34,7 +34,7 @@ type mcpIntegrationKey struct { ID, Secret string }
 type mcpIntegrationState struct {
     Endpoint string
     Keys map[string]mcpIntegrationKey
-    Connections []mcpserver.Connection
+    Connections []mcp.Connection
 }
 
 func mcpIntegrationPath(name string) string {
@@ -96,7 +96,7 @@ func mcpIntegrationSetup(a *app) error {
     address:=listener.Addr().(*net.TCPAddr)
     port:=address.Port
     if err:=listener.Close();err!=nil { return err }
-    cfg:=mcpserver.Config{Host:"127.0.0.1",Port:port,Enabled:true,RetentionDays:30}
+    cfg:=mcp.Config{Host:"127.0.0.1",Port:port,Enabled:true,RetentionDays:30}
     if err:=a.mcpBackend.service.Configure(a.ctx,cfg);err!=nil { return err }
     state.Endpoint="http://"+net.JoinHostPort(cfg.Host,strconv.Itoa(port))+"/mcp"
     data,err:=json.Marshal(state)

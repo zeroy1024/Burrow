@@ -43,4 +43,4 @@ When a pane dims on focus loss, its title bar, terminal body and status bar shar
 
 Drag previews prefer terminal content captured on pointer press. Hidden sources or capture failures use an independent terminal-state snapshot; this fallback cannot guarantee pixel alignment in the middle of history.
 
-Entry points: [ssh_terminal.go](../internal/desktop/ssh_terminal.go), [terminal.go](../internal/desktop/terminal.go), and [chrome.go](../internal/uikit/chrome.go). See [known limitations](limitations.md) for acceptance boundaries.
+Entry points: [ssh_terminal.go](../internal/desktop/ssh_terminal.go), [terminal.go](../internal/desktop/terminal.go), and [chrome.go](../internal/desktop/uikit/chrome.go). See [known limitations](limitations.md) for acceptance boundaries.

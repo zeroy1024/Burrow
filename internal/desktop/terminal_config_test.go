@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 

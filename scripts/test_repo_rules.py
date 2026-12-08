@@ -45,11 +45,11 @@ class RepositoryRuleTests(unittest.TestCase):
         for paths, tag, expected in (
             (["CONTRIBUTING.md", "docs/image.png"], "", []),
             (["main.go"], "", ["protocol"]),
-            (["internal/uikit/widget.go"], "", ["protocol", "native"]),
+            (["internal/desktop/uikit/widget.go"], "", ["protocol", "native"]),
             (["internal/design/theme/theme.go"], "", ["protocol", "native"]),
-            (["internal/locales/text.go"], "", ["protocol", "native"]),
+            (["internal/desktop/locales/text.go"], "", ["protocol", "native"]),
             (["internal/design/termtheme/scheme.go"], "", ["protocol", "native"]),
-            (["internal/uikit/mcp.go"], "", ["protocol", "native", "mcp"]),
+            (["internal/desktop/uikit/mcp.go"], "", ["protocol", "native", "mcp"]),
             (["dev/ssh-integration/pane-capture.go.in"], "", ["protocol", "native", "mcp"]),
             (["scripts/ssh_e2e_terminal.py"], "", ["protocol", "native"]),
             (["other/scripts/ssh_e2e_terminal.py"], "", ["protocol"]),
@@ -62,7 +62,7 @@ class RepositoryRuleTests(unittest.TestCase):
             (["internal/desktop/agent_view.go"], "", ["protocol", "native", "mcp"]),
             (["internal/infra/store/mcp.go"], "", ["protocol", "mcp"]),
             (["internal/infra/store/mcp_schema.sql"], "", ["protocol", "mcp"]),
-            (["internal/desktop/window.go", "internal/mcpserver/tool.go"], "", ["protocol", "native", "mcp"]),
+            (["internal/desktop/window.go", "internal/mcp/tools.go"], "", ["protocol", "native", "mcp"]),
             (["CHANGELOG.md"], "v1.0.1", ["protocol", "native", "mcp"]),
         ):
             with self.subTest(paths=paths, tag=tag):

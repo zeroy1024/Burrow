@@ -16,13 +16,12 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/localfs"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
-	"github.com/zeroy1024/Burrow/internal/transfer"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 type fileSession struct {
@@ -710,7 +709,7 @@ func (a *app) completeFileTransfer(task svctransfer.TaskSnapshot) {
 
 func (a *app) revealTransferredFile(c *ui.Context, task svctransfer.TaskSnapshot) {
 	if task.SourceRemote {
-		location, err := localFileLocation(transfer.Join(false, task.TargetPath, task.Entry.Name))
+		location, err := localFileLocation(svctransfer.Join(false, task.TargetPath, task.Entry.Name))
 		if err != nil {
 			uikit.Toast(
 				c,
@@ -752,7 +751,7 @@ func (a *app) revealTransferredFile(c *ui.Context, task svctransfer.TaskSnapshot
 		a.startFileSession(view, false)
 	}
 	pane := view.remote
-	pane.reveal = transfer.Join(pane.remote, task.TargetPath, task.Entry.Name)
+	pane.reveal = svctransfer.Join(pane.remote, task.TargetPath, task.Entry.Name)
 	pane.query = ""
 	a.files.activeRemote = pane.remote
 	a.queueFileDirectory(view, pane, fileNavigation{path: task.TargetPath, historyIndex: -1})
@@ -918,7 +917,7 @@ func (a *app) fileConflictModal(c *ui.Context) {
 		uikit.Text(c, entry.Name, uikit.TextProps{Style: uikit.TextHeadline})
 		uikit.Text(
 			c,
-			locales.T("messageDestination")+transfer.Join(!conflict.req.SourceRemote, conflict.req.TargetDir, entry.Name),
+			locales.T("messageDestination")+svctransfer.Join(!conflict.req.SourceRemote, conflict.req.TargetDir, entry.Name),
 			uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
 		)
 		uikit.Checkbox(c, &conflict.applyAll, locales.T("messageApplyThisChoiceToAllConflicts"), uikit.CheckProps{Motion: a.motion(c)})
@@ -1137,10 +1136,10 @@ func (a *app) applyFileAction(c *ui.Context, dialog *fileActionDialog) bool {
 		var reveal string
 		switch kind {
 		case "mkdir":
-			reveal = transfer.Join(remote, directory, name)
+			reveal = svctransfer.Join(remote, directory, name)
 			err = client.Mkdir(ctx, reveal)
 		case "rename":
-			reveal = transfer.Join(remote, directory, name)
+			reveal = svctransfer.Join(remote, directory, name)
 			if selected[0].path != reveal {
 				err = client.Rename(ctx, selected[0].path, reveal, fileclient.RenameOptions{NoReplace: true})
 			}

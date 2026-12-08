@@ -10,7 +10,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 )
 
 const (
@@ -124,7 +123,7 @@ type EnqueueBatchRequest struct {
 type CleanupRequest struct {
 	Context context.Context
 	Session SessionSpec
-	Job     *coretransfer.Job
+	Job     *Job
 	MCP     MCPMeta
 	Cause   error
 }
@@ -174,7 +173,7 @@ type CheckpointUpdate struct {
 // durable persistence (for example app/persist.go -> store.SaveTransfersWithMCP).
 type PersistPayload struct {
 	Revision         uint64
-	Snapshot         *coretransfer.Snapshot
+	Snapshot         *SavedSnapshot
 	PreserveManifest map[int]bool
 	MCPTasks         []TaskSnapshot
 }
@@ -216,7 +215,7 @@ type TaskSnapshot struct {
 	SourcePath      string
 	TargetPath      string
 	Entry           fileclient.Entry
-	State           coretransfer.State
+	State           State
 	Transferred     int64
 	Total           int64
 	Speed           float64
@@ -246,7 +245,7 @@ type TaskSnapshot struct {
 type Snapshot struct {
 	Rev        uint64
 	Tasks      []TaskSnapshot
-	Summary    coretransfer.Summary
+	Summary    Summary
 	Quitting   bool
 	Background bool
 	StoreErr   error
@@ -337,10 +336,10 @@ type Options struct {
 	MCPWrapSource func(task TaskSnapshot, client fileclient.Client) fileclient.Client
 
 	// MCPCheck enforces per-node MCP policy before staging/committing.
-	MCPCheck func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *coretransfer.Node, destination string) error
+	MCPCheck func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *Node, destination string) error
 
 	// MCPFinish records per-node MCP audit completion.
-	MCPFinish func(ctx context.Context, task TaskSnapshot, node *coretransfer.Node, err error) error
+	MCPFinish func(ctx context.Context, task TaskSnapshot, node *Node, err error) error
 
 	// EnrichMCPContext attaches MCP operation context values to a worker context.
 	EnrichMCPContext func(ctx context.Context, task TaskSnapshot) context.Context
@@ -359,8 +358,8 @@ type MCPHooks struct {
 	MCPAccepting       func() bool
 	MCPPreflight       func(ctx context.Context, task TaskSnapshot) error
 	MCPWrapSource      func(task TaskSnapshot, client fileclient.Client) fileclient.Client
-	MCPCheck           func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *coretransfer.Node, destination string) error
-	MCPFinish          func(ctx context.Context, task TaskSnapshot, node *coretransfer.Node, err error) error
+	MCPCheck           func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *Node, destination string) error
+	MCPFinish          func(ctx context.Context, task TaskSnapshot, node *Node, err error) error
 	EnrichMCPContext   func(ctx context.Context, task TaskSnapshot) context.Context
 	ClassifyMCPOutcome func(task TaskSnapshot, doneBytes int64, err error) string
 }
@@ -454,7 +453,7 @@ func matchesProfile(spec *SessionSpec, profileID string) bool {
 	return spec.ProfileID == profileID || spec.Endpoint.ID == profileID
 }
 
-func ownerOf(task *coretransfer.Task[SessionSpec]) Owner {
+func ownerOf(task *Task[SessionSpec]) Owner {
 	if task != nil && task.MCP != nil {
 		return OwnerMCP
 	}

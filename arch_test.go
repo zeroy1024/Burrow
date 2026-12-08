@@ -19,7 +19,8 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/design/termtheme": true,
 	}
 	forbidden := map[string][]string{
-		"internal/uikit": {
+		"internal/desktop/uikit": {
+			"internal/app",
 			"internal/desktop",
 			"internal/domain/profile",
 			"internal/domain/workspace",
@@ -33,23 +34,29 @@ func TestPackageLayerBoundaries(t *testing.T) {
 			"internal/infra/store",
 			"internal/infra/vault",
 			"internal/infra/wggateway",
-			"internal/mcpserver",
-			"internal/persistence",
-			"internal/transfer",
+			"internal/mcp",
+			"internal/service/catalog",
+			"internal/service/conn",
+			"internal/service/monitor",
+			"internal/service/transfer",
 		},
 		"internal/infra/store": {
+			"internal/app",
 			"internal/desktop",
+			"internal/desktop/locales",
+			"internal/desktop/uikit",
+			"internal/desktop/vt",
 			"internal/infra/vault",
-			"internal/mcpserver",
-			"internal/uikit",
+			"internal/mcp",
 		},
-		"internal/mcpserver": {
+		"internal/mcp": {
 			"internal/desktop",
+			"internal/desktop/locales",
+			"internal/desktop/uikit",
+			"internal/desktop/vt",
 			"internal/infra/vault",
-			"internal/terminalpane",
-			"internal/uikit",
 		},
-		"internal/terminalpane": {
+		"internal/desktop/vt": {
 			"internal/desktop",
 			"internal/infra/sshclient",
 			"internal/infra/store",

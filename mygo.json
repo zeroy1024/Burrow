@@ -16,7 +16,7 @@
     "entitlements": "assets/macos.entitlements.plist"
   },
   "i18n": {
-    "dir": "internal/locales",
+    "dir": "internal/desktop/locales",
     "source": "zh-Hans"
   },
   "updates": {

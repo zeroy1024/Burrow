@@ -12,9 +12,9 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
-	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
-	"github.com/zeroy1024/Burrow/internal/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 func TestAgentRecordStatusColorsFollowActualCardBackground(t *testing.T) {
@@ -75,7 +75,7 @@ func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T
 	a.terminal.prefs = termtheme.DefaultPrefs()
 	items := []agentCardItem{{
 		block: &agentBlock{
-			request: mcpserver.Activity{OperationID: "test", Tool: "ssh_exec", Command: "printf"},
+			request: mcp.Activity{OperationID: "test", Tool: "ssh_exec", Command: "printf"},
 			lines: []terminalLine{
 				{{Text: first, Foreground: terminalIndexed(1)}},
 				{{Text: second}},
@@ -172,24 +172,24 @@ func TestMCPAgentSessionsTabRendersSessionsAndAllActivity(t *testing.T) {
 	}
 
 	t0 := time.Unix(1700000200, 0)
-	a.agentActivity(mcpserver.Activity{
+	a.agentActivity(mcp.Activity{
 		OperationID: "op-a",
-		Phase:       mcpserver.ActivityStarted,
+		Phase:       mcp.ActivityStarted,
 		KeyID:       "k1",
 		KeyName:     "ops-bot",
 		Tool:        "ssh_exec",
 		Command:     "uptime",
-		Connection:  mcpserver.Connection{ID: "c1", Name: "web-01", Host: "10.0.0.1", User: "root", Port: 22},
+		Connection:  mcp.Connection{ID: "c1", Name: "web-01", Host: "10.0.0.1", User: "root", Port: 22},
 		At:          t0,
 	})
-	a.agentActivity(mcpserver.Activity{
+	a.agentActivity(mcp.Activity{
 		OperationID: "op-b",
-		Phase:       mcpserver.ActivityStarted,
+		Phase:       mcp.ActivityStarted,
 		KeyID:       "k2",
 		KeyName:     "sync-bot",
 		Tool:        "files_list",
 		Path:        "/srv/app",
-		Connection:  mcpserver.Connection{ID: "c2", Name: "files-01", Protocol: "sftp", Host: "10.0.0.2", User: "deploy", Port: 22},
+		Connection:  mcp.Connection{ID: "c2", Name: "files-01", Protocol: "sftp", Host: "10.0.0.2", User: "deploy", Port: 22},
 		At:          t0.Add(time.Second),
 	})
 
@@ -222,14 +222,14 @@ func TestAgentActivityTogglePopoverRevealsMCPSession(t *testing.T) {
 	a.terminal.prefs = termtheme.DefaultPrefs()
 	a.initMCPUI()
 
-	a.agentActivity(mcpserver.Activity{
+	a.agentActivity(mcp.Activity{
 		OperationID: "op-pop",
-		Phase:       mcpserver.ActivityStarted,
+		Phase:       mcp.ActivityStarted,
 		KeyID:       "k1",
 		KeyName:     "ops-bot",
 		Tool:        "ssh_exec",
 		Command:     "ls",
-		Connection:  mcpserver.Connection{ID: "c1", Name: "edge-01", Host: "10.0.0.5", User: "admin", Port: 22},
+		Connection:  mcp.Connection{ID: "c1", Name: "edge-01", Host: "10.0.0.5", User: "admin", Port: 22},
 		At:          time.Unix(1700000300, 0),
 	})
 
@@ -271,7 +271,7 @@ func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *app {
 
 	opSeq := 0
 	for s := range sessions {
-		conn := mcpserver.Connection{
+		conn := mcp.Connection{
 			ID:       fmt.Sprintf("conn-%02d", s),
 			Name:     fmt.Sprintf("Host %02d", s),
 			Protocol: "ssh",
@@ -283,9 +283,9 @@ func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *app {
 			opSeq++
 			opID := fmt.Sprintf("op-%04d", opSeq)
 			at := t0.Add(time.Duration(opSeq) * time.Second)
-			a.agentActivity(mcpserver.Activity{
+			a.agentActivity(mcp.Activity{
 				OperationID: opID,
-				Phase:       mcpserver.ActivityStarted,
+				Phase:       mcp.ActivityStarted,
 				KeyID:       "k-codex",
 				KeyName:     "codex",
 				Tool:        "ssh_exec",
@@ -293,18 +293,18 @@ func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *app {
 				Connection:  conn,
 				At:          at,
 			})
-			a.agentActivity(mcpserver.Activity{
+			a.agentActivity(mcp.Activity{
 				OperationID: opID,
-				Phase:       mcpserver.ActivityOutput,
+				Phase:       mcp.ActivityOutput,
 				KeyID:       "k-codex",
 				KeyName:     "codex",
 				Connection:  conn,
 				Data:        outputBytes,
 				At:          at.Add(10 * time.Millisecond),
 			})
-			a.agentActivity(mcpserver.Activity{
+			a.agentActivity(mcp.Activity{
 				OperationID: opID,
-				Phase:       mcpserver.ActivityFinished,
+				Phase:       mcp.ActivityFinished,
 				KeyID:       "k-codex",
 				KeyName:     "codex",
 				Connection:  conn,
@@ -379,12 +379,12 @@ func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testin
 	if anchorBefore == "" {
 		t.Fatal("expected non-empty virtual scroll anchor")
 	}
-	conn0 := mcpserver.Connection{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
+	conn0 := mcp.Connection{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
 	for i := range 5 {
 		opID := fmt.Sprintf("op-new-%d", i)
 		at := time.Unix(1700010000+int64(i), 0)
-		a.agentActivity(mcpserver.Activity{OperationID: opID, Phase: mcpserver.ActivityStarted, KeyID: "k-codex", KeyName: "codex", Tool: "ssh_exec", Command: "date", Connection: conn0, At: at})
-		a.agentActivity(mcpserver.Activity{OperationID: opID, Phase: mcpserver.ActivityFinished, KeyID: "k-codex", KeyName: "codex", Connection: conn0, Status: "completed", At: at})
+		a.agentActivity(mcp.Activity{OperationID: opID, Phase: mcp.ActivityStarted, KeyID: "k-codex", KeyName: "codex", Tool: "ssh_exec", Command: "date", Connection: conn0, At: at})
+		a.agentActivity(mcp.Activity{OperationID: opID, Phase: mcp.ActivityFinished, KeyID: "k-codex", KeyName: "codex", Connection: conn0, Status: "completed", At: at})
 	}
 	tt.Frame()
 	if vs.anchorID != anchorBefore {
@@ -398,10 +398,10 @@ func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testin
 func BenchmarkMCPAgentAllSessions200x2000(b *testing.B) {
 	a := seedHeavyAgentSessions(21, 10, 2000)
 	// Keep one operation running to include live Spinner animation overhead.
-	conn := mcpserver.Connection{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
-	a.agentActivity(mcpserver.Activity{
+	conn := mcp.Connection{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
+	a.agentActivity(mcp.Activity{
 		OperationID: "op-live",
-		Phase:       mcpserver.ActivityStarted,
+		Phase:       mcp.ActivityStarted,
 		KeyID:       "k-codex",
 		KeyName:     "codex",
 		Tool:        "ssh_exec",
@@ -409,9 +409,9 @@ func BenchmarkMCPAgentAllSessions200x2000(b *testing.B) {
 		Connection:  conn,
 		At:          time.Unix(1700020000, 0),
 	})
-	a.agentActivity(mcpserver.Activity{
+	a.agentActivity(mcp.Activity{
 		OperationID: "op-live",
-		Phase:       mcpserver.ActivityOutput,
+		Phase:       mcp.ActivityOutput,
 		KeyID:       "k-codex",
 		KeyName:     "codex",
 		Connection:  conn,

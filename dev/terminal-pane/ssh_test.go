@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/internal/terminalpane"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 )
 
 // Confirm composition and command submission separately at the remote PTY.
@@ -18,7 +18,7 @@ func TestSSHPaneComposition(t *testing.T) {
 	if dir == "" {
 		t.Skip("requires the Docker SSH fixture")
 	}
-	layout := terminalpane.Measure(700, 424, header, footer, side, labFont, 2)
+	layout := vt.Measure(700, 424, header, footer, side, labFont, 2)
 	term, err := connectFixture(t.Context(), dir, layout.Columns, layout.Rows, func() {})
 	if err != nil {
 		t.Fatal(err)

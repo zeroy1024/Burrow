@@ -23,9 +23,9 @@ STANDALONE_DOCS = {"AGENTS.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "inter
 SKIP_LINK_CHECK_DOCS = {"CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/design/termtheme/LICENSES.md"}
 MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
 NATIVE_PATHS = (
-    "internal/desktop/", "internal/infra/session/", "internal/domain/profile/", "internal/domain/workspace/",
-    "internal/transfer/", "internal/persistence/", "internal/uikit/", "internal/terminalpane/",
-    "internal/design/theme/", "internal/locales/", "internal/design/termtheme/",
+    "internal/desktop/", "internal/app/", "internal/service/transfer/",
+    "internal/infra/session/", "internal/domain/profile/", "internal/domain/workspace/",
+    "internal/design/theme/", "internal/design/termtheme/",
 )
 SHARED_NATIVE_TEST_PATHS = {
     "scripts/gate.py", "scripts/ssh-integration-server.py", "scripts/ssh-integration-ui.py",
@@ -104,12 +104,12 @@ def required_layers(paths, tag=""):
     ):
         layers.append("native")
     if shared_native or any(
-        path.startswith("internal/mcpserver/")
+        path.startswith("internal/mcp/")
         or matches_file(path, "internal/desktop", "mcp*.go")
         or matches_file(path, "internal/desktop", "agent*.go")
         or matches_file(path, "internal/infra/store", "mcp*.go")
         or matches_file(path, "internal/infra/store", "mcp*.sql")
-        or path in ("internal/uikit/mcp.go", "scripts/mcp-integration-ui.py", "dev/mcp-integration/probe.go.tmpl")
+        or path in ("internal/desktop/uikit/mcp.go", "scripts/mcp-integration-ui.py", "dev/mcp-integration/probe.go.tmpl")
         for path in paths
     ):
         layers.append("mcp")

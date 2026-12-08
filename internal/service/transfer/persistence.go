@@ -9,7 +9,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 )
 
 type persistRequest struct {
@@ -24,24 +23,24 @@ type checkpointHeader struct {
 	Total, Done int64
 }
 
-// EncodeSnapshot builds a validated, deep-copied transfer.Snapshot suitable for
-// atomic persistence (e.g. app/persist.go -> persistence.EncodeTransfers).
+// EncodeSnapshot builds a validated, deep-copied SavedSnapshot suitable for
+// atomic persistence (e.g. app/persist.go -> app.EncodeTransfers).
 // It does not mutate service state.
-func (s *Service) EncodeSnapshot() (*coretransfer.Snapshot, error) {
+func (s *Service) EncodeSnapshot() (*SavedSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.encodeSnapshotLocked()
 }
 
-func (s *Service) encodeSnapshotLocked() (*coretransfer.Snapshot, error) {
-	result := &coretransfer.Snapshot{
+func (s *Service) encodeSnapshotLocked() (*SavedSnapshot, error) {
+	result := &SavedSnapshot{
 		Version:     4,
 		NextID:      s.queue.NextID,
 		NextBatchID: s.queue.NextBatchID,
-		Batches:     []coretransfer.SavedBatch{},
-		Sessions:    []coretransfer.SavedSession{},
-		Connections: []coretransfer.SavedConnection{},
-		Tasks:       []coretransfer.SavedTask{},
+		Batches:     []SavedBatch{},
+		Sessions:    []SavedSession{},
+		Connections: []SavedConnection{},
+		Tasks:       []SavedTask{},
 	}
 
 	type connEntry struct {
@@ -73,7 +72,7 @@ func (s *Service) encodeSnapshotLocked() (*coretransfer.Snapshot, error) {
 				steps[i] = cloneEndpoint(step)
 			}
 		}
-		result.Connections = append(result.Connections, coretransfer.SavedConnection{
+		result.Connections = append(result.Connections, SavedConnection{
 			ID:       id,
 			Endpoint: connEP,
 			Steps:    steps,
@@ -85,10 +84,10 @@ func (s *Service) encodeSnapshotLocked() (*coretransfer.Snapshot, error) {
 	}
 
 	sessions := map[*SessionSpec]int{}
-	batches := map[*coretransfer.Batch]bool{}
+	batches := map[*Batch]bool{}
 
 	for _, task := range s.queue.Tasks {
-		if task.MCP == nil && task.State == coretransfer.Done && s.opts.KeepCompletedForView != nil {
+		if task.MCP == nil && task.State == Done && s.opts.KeepCompletedForView != nil {
 			viewID := ""
 			if task.Session != nil {
 				viewID = task.Session.ViewID
@@ -107,7 +106,7 @@ func (s *Service) encodeSnapshotLocked() (*coretransfer.Snapshot, error) {
 			if !spec.Temporary {
 				profileID = ep.ID
 			}
-			result.Sessions = append(result.Sessions, coretransfer.SavedSession{
+			result.Sessions = append(result.Sessions, SavedSession{
 				ID:     sessionID,
 				ViewID: spec.RestoreID,
 				Session: workspace.Session{
@@ -123,7 +122,7 @@ func (s *Service) encodeSnapshotLocked() (*coretransfer.Snapshot, error) {
 		job := task.Job
 		if !batches[job.Batch] {
 			batches[job.Batch] = true
-			result.Batches = append(result.Batches, coretransfer.SavedBatch{
+			result.Batches = append(result.Batches, SavedBatch{
 				ID:     job.Batch.ID,
 				Policy: int(job.Batch.Policy.Load()),
 			})
@@ -157,7 +156,7 @@ func normalizeTransferEndpoint(ep profile.Endpoint, profileID string) profile.En
 // and non-Failed tasks are restored in Paused state (matching transfer.RestoreTask).
 // Any validation or MCP ownership verification error records StoreErr so
 // subsequent saves or quit cannot overwrite an unreadable journal.
-func (s *Service) Restore(saved *coretransfer.Snapshot, opts RestoreOptions) error {
+func (s *Service) Restore(saved *SavedSnapshot, opts RestoreOptions) error {
 	if saved == nil {
 		s.mu.Lock()
 		s.queue.StoreErr = nil
@@ -171,7 +170,7 @@ func (s *Service) Restore(saved *coretransfer.Snapshot, opts RestoreOptions) err
 		return err
 	}
 
-	conns := make(map[int]coretransfer.SavedConnection, len(saved.Connections))
+	conns := make(map[int]SavedConnection, len(saved.Connections))
 	for _, conn := range saved.Connections {
 		conns[conn.ID] = conn
 	}
@@ -225,14 +224,14 @@ func (s *Service) Restore(saved *coretransfer.Snapshot, opts RestoreOptions) err
 		}
 	}
 
-	batches := make(map[int]*coretransfer.Batch, len(saved.Batches))
+	batches := make(map[int]*Batch, len(saved.Batches))
 	for _, stored := range saved.Batches {
-		batch := &coretransfer.Batch{ID: stored.ID}
+		batch := &Batch{ID: stored.ID}
 		batch.Policy.Store(int32(stored.Policy))
 		batches[stored.ID] = batch
 	}
 
-	tasks := make([]*coretransfer.Task[SessionSpec], 0, len(saved.Tasks))
+	tasks := make([]*Task[SessionSpec], 0, len(saved.Tasks))
 	for _, stored := range saved.Tasks {
 		var view *SessionSpec
 		if stored.MCP == nil {
@@ -242,7 +241,7 @@ func (s *Service) Restore(saved *coretransfer.Snapshot, opts RestoreOptions) err
 			cp := *stored.MCP
 			stored.MCP = &cp
 		}
-		task := coretransfer.RestoreTask(stored, batches[stored.Batch], sessions[stored.Session], view)
+		task := RestoreTask(stored, batches[stored.Batch], sessions[stored.Session], view)
 		if task.MCP != nil {
 			if task.Session != nil {
 				task.Session.ViewID = ""
@@ -256,7 +255,7 @@ func (s *Service) Restore(saved *coretransfer.Snapshot, opts RestoreOptions) err
 					s.SetStoreErr(err)
 					return err
 				}
-				if task.State == coretransfer.Failed && (outcome == "intercepted" || outcome == "partial_intercepted") {
+				if task.State == Failed && (outcome == "intercepted" || outcome == "partial_intercepted") {
 					task.MCP.Outcome = outcome
 				}
 			}
@@ -440,8 +439,8 @@ func (s *Service) checkpointCallContext() (context.Context, context.CancelFunc) 
 	return context.WithTimeout(context.WithoutCancel(s.rootCtx), timeout)
 }
 
-func (s *Service) journalManifest(taskID int, run *coretransfer.Run, job *coretransfer.Job) error {
-	m := coretransfer.SnapshotManifest(job)
+func (s *Service) journalManifest(taskID int, run *Run, job *Job) error {
+	m := SnapshotManifest(job)
 	slices.Sort(m.Temporary)
 	run.Manifest.Store(m)
 
@@ -463,7 +462,7 @@ func (s *Service) journalManifest(taskID int, run *coretransfer.Run, job *coretr
 		}
 		name := job.Name
 		if m.Root != nil && m.Root.Destination != "" {
-			name = coretransfer.Base(!job.SourceRemote, m.Root.Destination)
+			name = Base(!job.SourceRemote, m.Root.Destination)
 		}
 		if err := s.opts.SaveManifest(ctx, ManifestUpdate{
 			TaskID:     taskID,
@@ -481,7 +480,7 @@ func (s *Service) journalManifest(taskID int, run *coretransfer.Run, job *coretr
 	return s.journalMCPProgress(ctx, taskID, run)
 }
 
-func (s *Service) journalNode(taskID int, run *coretransfer.Run, job *coretransfer.Job, node *coretransfer.Node) error {
+func (s *Service) journalNode(taskID int, run *Run, job *Job, node *Node) error {
 	onMCPProgress := s.currentMCPHooks().OnMCPProgress
 	if s.opts.SaveCheckpoint == nil && (run.MCP == nil || onMCPProgress == nil) {
 		return nil
@@ -490,13 +489,13 @@ func (s *Service) journalNode(taskID int, run *coretransfer.Run, job *coretransf
 	defer cancel()
 
 	if s.opts.SaveCheckpoint != nil {
-		state, err := json.Marshal(coretransfer.SnapshotNodeState(node))
+		state, err := json.Marshal(SnapshotNodeState(node))
 		if err != nil {
 			return err
 		}
 		name := job.Name
 		if job.Root != nil && job.Root.Destination != "" {
-			name = coretransfer.Base(!job.SourceRemote, job.Root.Destination)
+			name = Base(!job.SourceRemote, job.Root.Destination)
 		}
 		header, err := json.Marshal(checkpointHeader{
 			EntryName: name,
@@ -518,7 +517,7 @@ func (s *Service) journalNode(taskID int, run *coretransfer.Run, job *coretransf
 	return s.journalMCPProgress(ctx, taskID, run)
 }
 
-func (s *Service) journalMCPProgress(ctx context.Context, taskID int, run *coretransfer.Run) error {
+func (s *Service) journalMCPProgress(ctx context.Context, taskID int, run *Run) error {
 	if onMCPProgress := s.currentMCPHooks().OnMCPProgress; run.MCP != nil && onMCPProgress != nil {
 		return onMCPProgress(ctx, taskID, max(run.Bytes.Load(), 0), max(run.Total.Load(), 0))
 	}

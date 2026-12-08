@@ -12,14 +12,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
 	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	"github.com/zeroy1024/Burrow/internal/terminalpane"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 var errSSHConnectCanceled = svcconn.ErrCanceled
@@ -143,7 +143,7 @@ func (a *app) initialSSHSize(session *remoteSession) (int, int) {
 			if len(panes) > 1 {
 				header = surface.Size.PaneHeader
 			}
-			grid := terminalpane.Measure(rect.W, rect.H, header, surface.Size.PaneStatusBar, 8, a.sshFont(), a.sshAreaScale)
+			grid := vt.Measure(rect.W, rect.H, header, surface.Size.PaneStatusBar, 8, a.sshFont(), a.sshAreaScale)
 			return grid.Columns, grid.Rows
 		}
 	}

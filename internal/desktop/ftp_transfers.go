@@ -8,24 +8,23 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
-	"github.com/zeroy1024/Burrow/internal/transfer"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 type transferTask = svctransfer.TaskSnapshot
-type transferState = transfer.State
-type transferSummary = transfer.Summary
+type transferState = svctransfer.State
+type transferSummary = svctransfer.Summary
 
 const (
-	transferQueued  = transfer.Queued
-	transferRunning = transfer.Running
-	transferPaused  = transfer.Paused
-	transferDone    = transfer.Done
-	transferFailed  = transfer.Failed
+	transferQueued  = svctransfer.Queued
+	transferRunning = svctransfer.Running
+	transferPaused  = svctransfer.Paused
+	transferDone    = svctransfer.Done
+	transferFailed  = svctransfer.Failed
 )
 
 type transferQueueState struct {
@@ -286,11 +285,11 @@ func (a *app) enqueueFiles(c *ui.Context, session *fileSession, sourceRemote boo
 			if sourceRemote {
 				pane = session.remote
 			}
-			sourcePath = transfer.Join(sourceRemote, pane.path, entry.name)
+			sourcePath = svctransfer.Join(sourceRemote, pane.path, entry.name)
 		}
-		if !transfer.SafeName(entry.name) || !transfer.ValidPaths(sourcePath, targetPath) {
+		if !svctransfer.SafeName(entry.name) || !svctransfer.ValidPaths(sourcePath, targetPath) {
 			title := locales.Fn("messageTheFilenameCannotBeSafelyUsedInTheDestinationPath")
-			if !transfer.ValidPaths(sourcePath, targetPath) {
+			if !svctransfer.ValidPaths(sourcePath, targetPath) {
 				title = locales.Fn("messageTransferPathEncodingInvalid")
 			}
 			uikit.Toast(c, uikit.ToastProps{ID: "transfer-invalid-name", Tone: uikit.ToneDanger,
@@ -554,7 +553,7 @@ func (a *app) transferRow(c *ui.Context, task svctransfer.TaskSnapshot) {
 	}
 	view := uikit.Transfer{
 		Key: task.ID, Name: task.Entry.Name, SourcePath: task.SourcePath,
-		TargetPath: transfer.Join(!task.SourceRemote, task.TargetPath, task.Entry.Name),
+		TargetPath: svctransfer.Join(!task.SourceRemote, task.TargetPath, task.Entry.Name),
 		Amount:     transferBytes(task.Transferred) + " / " + transferBytes(task.Total),
 		Percent:    fmt.Sprintf("%d%%", int(transferFraction(task)*100)),
 		Value:      transferFraction(task),

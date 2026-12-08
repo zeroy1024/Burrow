@@ -6,20 +6,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
+	"github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 func TestAgentActivityRetainsRunningOperationsAndTrimsCompletedBurst(t *testing.T) {
 	a := &app{ctx: t.Context()}
-	event := mcpserver.Activity{
+	event := mcp.Activity{
 		KeyID:      "key",
 		KeyName:    "deploy",
-		Connection: mcpserver.Connection{ID: "build-server", Name: "build-server", Host: "10.0.0.1", User: "ops", Port: 22},
+		Connection: mcp.Connection{ID: "build-server", Name: "build-server", Host: "10.0.0.1", User: "ops", Port: 22},
 		At:         time.Unix(1700000000, 0),
 	}
 	const burst = agentBlockLimit + 3
 	for index := range burst {
-		event.OperationID, event.Phase = strconv.Itoa(index), mcpserver.ActivityStarted
+		event.OperationID, event.Phase = strconv.Itoa(index), mcp.ActivityStarted
 		a.agentActivity(event)
 	}
 	view := a.agents["key\x00build-server"]
@@ -30,7 +30,7 @@ func TestAgentActivityRetainsRunningOperationsAndTrimsCompletedBurst(t *testing.
 		t.Fatal("burst discarded a running operation")
 	}
 	for index := range burst {
-		event.OperationID, event.Phase, event.Status = strconv.Itoa(index), mcpserver.ActivityFinished, "completed"
+		event.OperationID, event.Phase, event.Status = strconv.Itoa(index), mcp.ActivityFinished, "completed"
 		a.agentActivity(event)
 	}
 	if len(view.blocks) != agentBlockLimit || len(view.running) != 0 {
@@ -44,24 +44,24 @@ func TestAgentActivityRetainsRunningOperationsAndTrimsCompletedBurst(t *testing.
 func TestAgentActivityDoesNotOpenSSHTabsAndTracksUnread(t *testing.T) {
 	a := &app{ctx: t.Context(), section: sectionSSH}
 	t0 := time.Unix(1700000100, 0)
-	a.agentActivity(mcpserver.Activity{
+	a.agentActivity(mcp.Activity{
 		OperationID: "op-1",
-		Phase:       mcpserver.ActivityStarted,
+		Phase:       mcp.ActivityStarted,
 		KeyID:       "key-1",
 		KeyName:     "ci-bot",
 		Tool:        "ssh_exec",
 		Command:     "uname -a",
-		Connection:  mcpserver.Connection{ID: "srv-1", Name: "prod-1", Host: "10.0.0.10", User: "root", Port: 22},
+		Connection:  mcp.Connection{ID: "srv-1", Name: "prod-1", Host: "10.0.0.10", User: "root", Port: 22},
 		At:          t0,
 	})
-	a.agentActivity(mcpserver.Activity{
+	a.agentActivity(mcp.Activity{
 		OperationID: "op-2",
-		Phase:       mcpserver.ActivityStarted,
+		Phase:       mcp.ActivityStarted,
 		KeyID:       "key-1",
 		KeyName:     "ci-bot",
 		Tool:        "files_list",
 		Path:        "/var/log",
-		Connection:  mcpserver.Connection{ID: "ftp-1", Name: "backup-ftp", Protocol: "ftp", Host: "10.0.0.20", User: "ftp", Port: 21},
+		Connection:  mcp.Connection{ID: "ftp-1", Name: "backup-ftp", Protocol: "ftp", Host: "10.0.0.20", User: "ftp", Port: 21},
 		At:          t0.Add(time.Second),
 	})
 
@@ -91,12 +91,12 @@ func TestAgentActivityDoesNotOpenSSHTabsAndTracksUnread(t *testing.T) {
 	}
 
 	// Finish op-1; idle cleanup should remove only finished sessions.
-	a.agentActivity(mcpserver.Activity{
+	a.agentActivity(mcp.Activity{
 		OperationID: "op-1",
-		Phase:       mcpserver.ActivityFinished,
+		Phase:       mcp.ActivityFinished,
 		Status:      "completed",
 		KeyID:       "key-1",
-		Connection:  mcpserver.Connection{ID: "srv-1"},
+		Connection:  mcp.Connection{ID: "srv-1"},
 		At:          t0.Add(2 * time.Second),
 	})
 	if views[1].unread {
@@ -140,15 +140,15 @@ func TestAgentMemoryBoundsAndFilterStringReset(t *testing.T) {
 	base := time.Unix(1700001000, 0)
 	for i := range agentSessionLimit + 5 {
 		op := "op-" + strconv.Itoa(i)
-		conn := mcpserver.Connection{ID: "srv-" + strconv.Itoa(i), Name: "srv"}
-		a.agentActivity(mcpserver.Activity{
-			OperationID: op, Phase: mcpserver.ActivityStarted, KeyID: "k", Connection: conn,
+		conn := mcp.Connection{ID: "srv-" + strconv.Itoa(i), Name: "srv"}
+		a.agentActivity(mcp.Activity{
+			OperationID: op, Phase: mcp.ActivityStarted, KeyID: "k", Connection: conn,
 			At: base.Add(time.Duration(i) * time.Second),
 		})
 		// Keep the earliest session running so eviction must skip it and evict idle ones instead.
 		if i > 0 {
-			a.agentActivity(mcpserver.Activity{
-				OperationID: op, Phase: mcpserver.ActivityFinished, Status: "completed", KeyID: "k", Connection: conn,
+			a.agentActivity(mcp.Activity{
+				OperationID: op, Phase: mcp.ActivityFinished, Status: "completed", KeyID: "k", Connection: conn,
 				At: base.Add(time.Duration(i)*time.Second + time.Millisecond),
 			})
 		}

@@ -5,7 +5,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/internal/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 )
 
 // OSLogo describes an operating system's vector icon and official brand color

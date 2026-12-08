@@ -5,7 +5,7 @@ import (
 	"sync"
 
 	"github.com/zeroy1024/Burrow/internal/design/theme"
-	"github.com/zeroy1024/Burrow/internal/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 )
 
 // DefaultSurfaceCacheLimit bounds cached chrome palettes while allowing a

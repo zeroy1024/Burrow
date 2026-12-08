@@ -20,7 +20,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 )
 
 // ---------- Deterministic In-Memory Remote Client ----------
@@ -481,7 +480,7 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 		t.Fatalf("enqueue mcpB: %v", err)
 	}
 
-	cleanupJob := &coretransfer.Job{
+	cleanupJob := &Job{
 		SourcePath: mcpFileA,
 		TargetPath: "/remote",
 		Name:       "mcp-a.txt",
@@ -511,16 +510,16 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 	gotB, _ := svc.Task(mcpB.ID)
 	gotClean, _ := svc.Task(cleanupTask.ID)
 	gotT2, _ := svc.Task(t2.ID)
-	if gotA.State != coretransfer.Paused {
+	if gotA.State != Paused {
 		t.Fatalf("mcpA state = %v, want Paused", gotA.State)
 	}
-	if gotB.State != coretransfer.Queued {
+	if gotB.State != Queued {
 		t.Fatalf("mcpB state = %v, want Queued", gotB.State)
 	}
-	if gotClean.State != coretransfer.Failed || !gotClean.CleanupPending || !gotClean.MCPCleanupOnly {
+	if gotClean.State != Failed || !gotClean.CleanupPending || !gotClean.MCPCleanupOnly {
 		t.Fatalf("cleanupTask unexpectedly changed: %+v", gotClean)
 	}
-	if gotT2.State != coretransfer.Queued {
+	if gotT2.State != Queued {
 		t.Fatalf("desktop t2 state = %v, want Queued", gotT2.State)
 	}
 
@@ -548,7 +547,7 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 	}
 	waitForCondition(t, 3*time.Second, "t1 paused and idle", func() bool {
 		snap, ok := svc.Task(t1.ID)
-		return ok && snap.State == coretransfer.Paused && !snap.Active
+		return ok && snap.State == Paused && !snap.Active
 	})
 
 	// Remove t2 while queued/running.
@@ -577,7 +576,7 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 
 	waitForCondition(t, 5*time.Second, "tRetry failed", func() bool {
 		snap, ok := svc.Task(tRetry.ID)
-		return ok && snap.State == coretransfer.Failed && snap.FailureNotice
+		return ok && snap.State == Failed && snap.FailureNotice
 	})
 	svc.AckFailureNotice(tRetry.ID)
 	if snap, _ := svc.Task(tRetry.ID); snap.FailureNotice {
@@ -591,8 +590,8 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 		s1, ok1 := svc.Task(t1.ID)
 		sr, okr := svc.Task(tRetry.ID)
 		_, okb := svc.Task(mcpB.ID) // completed MCP tasks auto-remove from active queue
-		return ok1 && s1.State == coretransfer.Done &&
-			okr && sr.State == coretransfer.Done &&
+		return ok1 && s1.State == Done &&
+			okr && sr.State == Done &&
 			!okb
 	})
 
@@ -605,7 +604,7 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 	if got, ok := remote.getFile("/remote/retry.txt"); !ok || string(got) != "retry payload" {
 		t.Fatalf("remote retry.txt = %q (ok=%v)", got, ok)
 	}
-	if state, ok := mcpFinished.Load(mcpB.ID); !ok || state != coretransfer.Done {
+	if state, ok := mcpFinished.Load(mcpB.ID); !ok || state != Done {
 		t.Fatalf("OnMCPFinish for mcpB = (%v, %v), want Done", state, ok)
 	}
 	if _, ok := completedIDs.Load(t1.ID); !ok {
@@ -934,7 +933,7 @@ func TestConflictResolutionCtxCancelTimeoutAndPrepareQuit(t *testing.T) {
 
 		promptEntered := make(chan struct{})
 		promptCtxDone := make(chan error, 1)
-		var lastSaved *coretransfer.Snapshot
+		var lastSaved *SavedSnapshot
 		var saveMu sync.Mutex
 
 		svc := New(Options{
@@ -988,13 +987,13 @@ func TestConflictResolutionCtxCancelTimeoutAndPrepareQuit(t *testing.T) {
 			t.Fatalf("expected Snapshot.Quitting == true")
 		}
 		got, ok := svc.Task(task.ID)
-		if !ok || got.State != coretransfer.Paused || got.Active {
+		if !ok || got.State != Paused || got.Active {
 			t.Fatalf("expected paused inactive task after PrepareQuit, got ok=%v task=%+v", ok, got)
 		}
 		saveMu.Lock()
 		saved := lastSaved
 		saveMu.Unlock()
-		if saved == nil || len(saved.Tasks) != 1 || saved.Tasks[0].State != coretransfer.Paused {
+		if saved == nil || len(saved.Tasks) != 1 || saved.Tasks[0].State != Paused {
 			t.Fatalf("final persisted snapshot = %+v, want 1 paused task", saved)
 		}
 	})
@@ -1141,13 +1140,13 @@ func TestOnBackgroundAndOnForeground(t *testing.T) {
 	gotRun, _ := svc.Task(tRun.ID)
 	gotQueue, _ := svc.Task(tQueue.ID)
 	gotUserPaused, _ := svc.Task(tUserPaused.ID)
-	if gotRun.State != coretransfer.Paused || gotRun.Active {
+	if gotRun.State != Paused || gotRun.Active {
 		t.Fatalf("tRun after OnBackground = %+v, want Paused inactive", gotRun)
 	}
-	if gotQueue.State != coretransfer.Queued || gotQueue.Active {
+	if gotQueue.State != Queued || gotQueue.Active {
 		t.Fatalf("tQueue after OnBackground = %+v, want Queued inactive", gotQueue)
 	}
-	if gotUserPaused.State != coretransfer.Paused {
+	if gotUserPaused.State != Paused {
 		t.Fatalf("tUserPaused after OnBackground = %+v, want Paused", gotUserPaused)
 	}
 
@@ -1158,10 +1157,10 @@ func TestOnBackgroundAndOnForeground(t *testing.T) {
 	waitForCondition(t, 5*time.Second, "tRun and tQueue completed after OnForeground", func() bool {
 		sRun, _ := svc.Task(tRun.ID)
 		sQueue, _ := svc.Task(tQueue.ID)
-		return sRun.State == coretransfer.Done && sQueue.State == coretransfer.Done
+		return sRun.State == Done && sQueue.State == Done
 	})
 	gotUserPaused, _ = svc.Task(tUserPaused.ID)
-	if gotUserPaused.State != coretransfer.Paused {
+	if gotUserPaused.State != Paused {
 		t.Fatalf("user-paused task must remain Paused after OnForeground, got %v", gotUserPaused.State)
 	}
 }
@@ -1226,7 +1225,7 @@ func TestRestoreAndEncodeSnapshotRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal snapshot: %v", err)
 	}
-	var decoded coretransfer.Snapshot
+	var decoded SavedSnapshot
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("unmarshal snapshot: %v", err)
 	}
@@ -1263,7 +1262,7 @@ func TestRestoreAndEncodeSnapshotRoundTrip(t *testing.T) {
 		t.Fatalf("missing restored tasks: ok1=%v ok2=%v ok3=%v", ok1, ok2, ok3)
 	}
 	// Restored non-Done/non-Failed tasks must start Paused.
-	if r1.State != coretransfer.Paused || r2.State != coretransfer.Paused || r3.State != coretransfer.Paused {
+	if r1.State != Paused || r2.State != Paused || r3.State != Paused {
 		t.Fatalf("restored states = (%v, %v, %v), want all Paused", r1.State, r2.State, r3.State)
 	}
 	// tab-open stays attached; tab-closed becomes detached while preserving RestoreID.
@@ -1295,7 +1294,7 @@ func TestRestoreAndEncodeSnapshotRoundTrip(t *testing.T) {
 	}
 
 	// Invalid snapshot sets StoreErr.
-	bad := &coretransfer.Snapshot{Version: 999}
+	bad := &SavedSnapshot{Version: 999}
 	svc3 := New(Options{})
 	defer svc3.Close()
 	if err := svc3.Restore(bad, RestoreOptions{}); err == nil {
@@ -1361,7 +1360,7 @@ func TestSnapshotImmutabilityAndMonotonicRevUnderRace(t *testing.T) {
 	}
 	waitForCondition(t, 3*time.Second, "badTask failed", func() bool {
 		snap, ok := badSvc.Task(badTask.ID)
-		return ok && snap.State == coretransfer.Failed
+		return ok && snap.State == Failed
 	})
 	sA := badSvc.Snapshot()
 	if sA.Tasks[0].ErrorText.Args == nil {
@@ -1570,11 +1569,11 @@ func TestConflictCancelAndPrepareQuitRollbackAndDownloadMCPHooks(t *testing.T) {
 				wrapSourceCalled.Add(1)
 				return client
 			},
-			MCPCheck: func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *coretransfer.Node, destination string) error {
+			MCPCheck: func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *Node, destination string) error {
 				mcpCheckCalled.Add(1)
 				return nil
 			},
-			MCPFinish: func(ctx context.Context, task TaskSnapshot, node *coretransfer.Node, err error) error {
+			MCPFinish: func(ctx context.Context, task TaskSnapshot, node *Node, err error) error {
 				mcpFinishCalled.Add(1)
 				return nil
 			},
@@ -1583,7 +1582,7 @@ func TestConflictCancelAndPrepareQuitRollbackAndDownloadMCPHooks(t *testing.T) {
 				return nil
 			},
 			OnMCPFinish: func(task TaskSnapshot, err error) {
-				if err == nil && task.State == coretransfer.Done {
+				if err == nil && task.State == Done {
 					mcpDoneCh <- task
 				}
 			},
@@ -1639,9 +1638,9 @@ func TestConflictCancelAndPrepareQuitRollbackAndDownloadMCPHooks(t *testing.T) {
 		remoteClient := remote.client()
 		defer remoteClient.Close()
 
-		batch := &coretransfer.Batch{}
+		batch := &Batch{}
 		batch.Policy.Store(int32(ConflictOverwrite))
-		job := &coretransfer.Job{
+		job := &Job{
 			SourcePath:     directSrc,
 			TargetPath:     "/remote",
 			Name:           "direct.txt",

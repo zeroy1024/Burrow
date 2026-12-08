@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/egoist/mygo"
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 type migrationPassphraseError = svccatalog.MigrationPassphraseError

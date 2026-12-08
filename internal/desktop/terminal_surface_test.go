@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
-	"github.com/zeroy1024/Burrow/internal/terminalpane"
-	"github.com/zeroy1024/Burrow/internal/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 )
 
 type terminalSurfaceTestStream struct{ *io.PipeReader }
@@ -38,7 +38,7 @@ func TestTransparentTerminalBackgroundMatchesHistoryAndLiveGrid(t *testing.T) {
 			session := new(remoteSession)
 			reader, writer := io.Pipe()
 			t.Cleanup(func() { writer.Close() })
-			live, err := terminalpane.New(terminal.Options{
+			live, err := vt.New(terminal.Options{
 				Conn:        terminalSurfaceTestStream{reader},
 				Font:        terminal.Font{Family: "monospace", Size: 12},
 				Theme:       &terminal.Theme{Background: uikit.Color(scheme.Background), Foreground: uikit.Color(scheme.Foreground)},
@@ -57,7 +57,7 @@ func TestTransparentTerminalBackgroundMatchesHistoryAndLiveGrid(t *testing.T) {
 				card := uikit.TerminalPaneCard(c, 8, colors, true)
 				if session.terminal != nil {
 					card.Children(func() {
-						terminalpane.ViewOnBackground(c, live, 0, 0, 4, uikit.Color(colors.ChromeBackground), false).Fill()
+						vt.ViewOnBackground(c, live, 0, 0, 4, uikit.Color(colors.ChromeBackground), false).Fill()
 					})
 				}
 			}, 200, 100)
@@ -104,7 +104,7 @@ func TestRemoteColorsKeepInactiveTerminalBackground(t *testing.T) {
 	for i, ink := range scheme.ANSI {
 		colors.Palette[i] = uikit.Color(ink)
 	}
-	live, err := terminalpane.New(terminal.Options{
+	live, err := vt.New(terminal.Options{
 		Conn:  terminalSurfaceTestStream{reader},
 		Font:  terminal.Font{Family: "monospace", Size: 12},
 		Theme: &colors,
@@ -126,7 +126,7 @@ func TestRemoteColorsKeepInactiveTerminalBackground(t *testing.T) {
 		}
 		background := uikit.Color(colors.Background)
 		body.Background(background).Children(func() {
-			terminalpane.ViewOnBackground(c, live, 0, 0, 4, background, false).Fill()
+			vt.ViewOnBackground(c, live, 0, 0, 4, background, false).Fill()
 		})
 	}, 200, 100)
 	view.Frame()
@@ -169,7 +169,7 @@ func TestLiveTerminalUsesOneFrameForTextAndBackground(t *testing.T) {
 	reader, writer := io.Pipe()
 	t.Cleanup(func() { writer.Close() })
 	ink := uikit.Color(scheme.Foreground)
-	live, err := terminalpane.New(terminal.Options{
+	live, err := vt.New(terminal.Options{
 		Conn: terminalSurfaceTestStream{reader},
 		Font: terminal.Font{Family: "monospace", Size: 14},
 		Theme: &terminal.Theme{
@@ -195,7 +195,7 @@ func TestLiveTerminalUsesOneFrameForTextAndBackground(t *testing.T) {
 		}
 		card := uikit.TerminalPaneCard(c, 0, colors, true)
 		card.Children(func() {
-			terminalpane.ViewOnBackground(c, live, 0, 0, 4, uikit.Color(colors.ChromeBackground), false).Fill()
+			vt.ViewOnBackground(c, live, 0, 0, 4, uikit.Color(colors.ChromeBackground), false).Fill()
 		})
 	}, 230, 120)
 

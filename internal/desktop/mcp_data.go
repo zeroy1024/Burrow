@@ -15,18 +15,16 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 type mcpData struct {
 	status                              mcpctrl.StatusSnapshot
-	connections                         []mcpserver.Connection
+	connections                         []mcpctrl.Connection
 	payload                             *store.MCPAuditPayload
 	detailView                          *mcpAuditItem
 	detail                              *store.MCPOperation
@@ -490,7 +488,7 @@ func (a *app) mcpQueuedTasks(keyID string) int {
 	}
 	count := 0
 	for _, task := range a.core.Transfer().Snapshot().Tasks {
-		if task.Owner == svctransfer.OwnerMCP && task.MCPKeyID == keyID && task.State == coretransfer.Queued {
+		if task.Owner == svctransfer.OwnerMCP && task.MCPKeyID == keyID && task.State == svctransfer.Queued {
 			count++
 		}
 	}
@@ -506,7 +504,7 @@ func (a *app) mcpPausedTasks() int {
 	}
 	count := 0
 	for _, task := range a.core.Transfer().Snapshot().Tasks {
-		if task.Owner == svctransfer.OwnerMCP && task.State == coretransfer.Paused {
+		if task.Owner == svctransfer.OwnerMCP && task.State == svctransfer.Paused {
 			count++
 		}
 	}
@@ -518,7 +516,7 @@ func (a *app) mcpFirstPausedOperationID() string {
 		return ""
 	}
 	for _, task := range a.core.Transfer().Snapshot().Tasks {
-		if task.Owner == svctransfer.OwnerMCP && task.State == coretransfer.Paused {
+		if task.Owner == svctransfer.OwnerMCP && task.State == svctransfer.Paused {
 			return task.MCPOperationID
 		}
 	}
@@ -539,7 +537,7 @@ func (a *app) configureMCPBackend() {
 	}
 	ctrl := a.mcpCtrl
 	a.mcpWork(func() error {
-		return ctrl.Configure(a.ctx, mcpserver.Config{Host: host, Port: portNumber, Enabled: enabled, RetentionDays: days})
+		return ctrl.Configure(a.ctx, mcpctrl.Config{Host: host, Port: portNumber, Enabled: enabled, RetentionDays: days})
 	}, nil)
 }
 
@@ -623,7 +621,7 @@ func (a *app) saveMCPBackendPolicy() {
 			p.FileRules = append(p.FileRules, store.MCPFileRule{Side: r.Side, Kind: r.Kind, Path: r.Path, IncludeSubdirs: r.IncludeSubdir, DeniedActions: maps.Clone(r.DeniedActions)})
 		}
 	}
-	if err := mcpserver.ValidatePolicy(p); err != nil {
+	if err := mcpctrl.ValidatePolicy(p); err != nil {
 		form.SaveError = locales.ErrorText(err)
 		form.Scroll.ScrollTo(0, 0, a.positionAnimation(ui.Animation{}))
 		return
@@ -760,7 +758,7 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 	if err := json.Unmarshal(op.Request, &request); err != nil {
 		return mcpAuditItem{}, err
 	}
-	var target mcpserver.Connection
+	var target mcpctrl.Connection
 	if err := json.Unmarshal(op.Target, &target); err != nil {
 		return mcpAuditItem{}, err
 	}

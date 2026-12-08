@@ -14,11 +14,10 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 )
 
 type agentCardItem struct {
@@ -1596,7 +1595,7 @@ type agentSpanCacheKey struct {
 
 // agentBlock is one operation: its request, its output and how it ended.
 type agentBlock struct {
-	request mcpserver.Activity
+	request mcpctrl.Activity
 	// lines are the finished output lines of both streams, as they arrived.
 	lines   []vt.TextLine
 	bytes   int
@@ -1779,7 +1778,7 @@ func (a *app) syncMCPActivitySnapshot(snap mcpctrl.ActivitySnapshot, store *mcpc
 			blk := existingBlocks[op.OperationID]
 			if blk == nil {
 				blk = &agentBlock{
-					request: mcpserver.Activity{
+					request: mcpctrl.Activity{
 						OperationID: op.OperationID,
 						KeyID:       s.KeyID,
 						KeyName:     s.KeyName,
@@ -1935,7 +1934,7 @@ func resultsDiffer(local []agentResult, remote []mcpctrl.ActivityResult) bool {
 	return false
 }
 
-func (a *app) agentEndpointFor(connection mcpserver.Connection) host {
+func (a *app) agentEndpointFor(connection mcpctrl.Connection) host {
 	if existing, ok := a.hostByID(hostID(connection.DisplayID())); ok {
 		endpoint := cloneHostEndpoint(existing)
 		endpoint.protocol = connection.Protocol
@@ -1946,14 +1945,14 @@ func (a *app) agentEndpointFor(connection mcpserver.Connection) host {
 }
 
 // agentActivity runs on the window thread for every MCP activity, in order.
-func (a *app) agentActivity(event mcpserver.Activity) {
+func (a *app) agentActivity(event mcpctrl.Activity) {
 	if a.ctx != nil && a.ctx.Err() != nil {
 		return
 	}
 	displayID := event.Connection.DisplayID()
 	id := event.KeyID + "\x00" + displayID
 	view := a.agents[id]
-	if event.Phase == mcpserver.ActivityStarted {
+	if event.Phase == mcpctrl.ActivityStarted {
 		if view == nil {
 			a.nextAgentSeq++
 			view = &agentView{
@@ -1989,7 +1988,7 @@ func (a *app) agentActivity(event mcpserver.Activity) {
 		return
 	}
 	view.last = event.At
-	if event.Phase == mcpserver.ActivityOutput {
+	if event.Phase == mcpctrl.ActivityOutput {
 		stream := 0
 		if event.Stderr {
 			stream = 1
@@ -2015,7 +2014,7 @@ func (a *app) agentActivity(event mcpserver.Activity) {
 	a.agentChanged(view)
 }
 
-func agentEndpoint(connection mcpserver.Connection) host {
+func agentEndpoint(connection mcpctrl.Connection) host {
 	var endpoint host
 	endpoint.protocol = connection.Protocol
 	endpoint.name, endpoint.user, endpoint.address, endpoint.port = connection.Name, connection.User, connection.Host, connection.Port
@@ -2348,7 +2347,7 @@ func agentText(value string) string {
 }
 
 // agentRequestText is what the operation was asked to run, read or write.
-func agentRequestText(event mcpserver.Activity) string {
+func agentRequestText(event mcpctrl.Activity) string {
 	if event.Tool == "ssh_exec" {
 		return agentText(event.Command)
 	}

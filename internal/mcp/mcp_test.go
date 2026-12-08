@@ -29,11 +29,9 @@ import (
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -526,7 +524,7 @@ func TestHeadlessLifecyclePhaseGatingGroupingAndControlAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Connections in PhaseReady: %v", err)
 	}
-	byID := make(map[string]mcpserver.Connection, len(conns))
+	byID := make(map[string]Connection, len(conns))
 	for _, c := range conns {
 		byID[c.ID] = c
 	}
@@ -567,7 +565,7 @@ func TestHeadlessLifecyclePhaseGatingGroupingAndControlAPI(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 
-	if err := ctrl.Configure(ctx, mcpserver.Config{
+	if err := ctrl.Configure(ctx, Config{
 		Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30,
 	}); err != nil {
 		t.Fatalf("Configure(enabled): %v", err)
@@ -816,7 +814,7 @@ func TestTransferEnqueueControlQuiesceAndPolicy(t *testing.T) {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
-	if err := ctrl.Configure(ctx, mcpserver.Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}); err != nil {
+	if err := ctrl.Configure(ctx, Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}); err != nil {
 		t.Fatalf("Configure: %v", err)
 	}
 
@@ -860,14 +858,14 @@ func TestTransferEnqueueControlQuiesceAndPolicy(t *testing.T) {
 	}
 
 	for _, blockedPath := range []string{secretFile, missingSecret} {
-		_, err := ctrl.Backend().Enqueue(ctx, mcpserver.TransferRequest{
+		_, err := ctrl.Backend().Enqueue(ctx, TransferRequest{
 			Connection: conns[0],
 			Key:        key,
 			LocalPath:  blockedPath,
 			RemotePath: "/srv",
 			Conflict:   "error",
 		})
-		var failure *mcpserver.Failure
+		var failure *Failure
 		if !errors.As(err, &failure) || failure.Code != "intercepted" {
 			t.Fatalf("Enqueue(%s) = %v, want intercepted", blockedPath, err)
 		}
@@ -895,7 +893,7 @@ func TestTransferEnqueueControlQuiesceAndPolicy(t *testing.T) {
 		t.Fatalf("desktopTask.Owner = %q, want desktop", desktopTask.Owner)
 	}
 
-	// Enqueue an MCP upload via mcpserver.Service.Call("files_upload") so operation & task rows are linked.
+	// Enqueue an MCP upload via Service.Call("files_upload") so operation & task rows are linked.
 	rawArgs, _ := json.Marshal(map[string]any{
 		"connection_id": "ftp-tr",
 		"local_path":    allowedFile,
@@ -923,7 +921,7 @@ func TestTransferEnqueueControlQuiesceAndPolicy(t *testing.T) {
 	}
 	waitUntil(t, 2*time.Second, func() bool {
 		ts, ok := a.Transfer().Task(taskID)
-		return ok && ts.State == coretransfer.Paused
+		return ok && ts.State == svctransfer.Paused
 	}, "MCP task did not pause")
 
 	if err := ctrl.ControlTask(ctx, taskID, "resume"); err != nil {
@@ -931,7 +929,7 @@ func TestTransferEnqueueControlQuiesceAndPolicy(t *testing.T) {
 	}
 	waitUntil(t, 2*time.Second, func() bool {
 		ts, ok := a.Transfer().Task(taskID)
-		return ok && (ts.State == coretransfer.Queued || ts.State == coretransfer.Running)
+		return ok && (ts.State == svctransfer.Queued || ts.State == svctransfer.Running)
 	}, "MCP task did not resume")
 
 	// Quiesce all MCP tasks (pause=true) must pause MCP task and leave desktop task unpaused.
@@ -940,9 +938,9 @@ func TestTransferEnqueueControlQuiesceAndPolicy(t *testing.T) {
 	}
 	waitUntil(t, 2*time.Second, func() bool {
 		ts, ok := a.Transfer().Task(taskID)
-		return ok && ts.State == coretransfer.Paused
+		return ok && ts.State == svctransfer.Paused
 	}, "MCP task did not pause on Quiesce")
-	if dt, ok := a.Transfer().Task(desktopTask.ID); !ok || dt.State == coretransfer.Paused {
+	if dt, ok := a.Transfer().Task(desktopTask.ID); !ok || dt.State == svctransfer.Paused {
 		t.Fatalf("desktop task affected by MCP Quiesce: %+v (ok=%v)", dt, ok)
 	}
 
@@ -994,17 +992,17 @@ func TestApprovalQueueBidirectionalCancelTimeoutAndRace(t *testing.T) {
 	})
 	defer q.Close()
 
-	req := mcpserver.CommandApprovalRequest{
+	req := CommandApprovalRequest{
 		OperationID: "op-1",
 		KeyID:       "key-1",
 		KeyName:     "agent",
-		Connection:  mcpserver.Connection{ID: "srv-1", Name: "prod", Protocol: "ssh"},
+		Connection:  Connection{ID: "srv-1", Name: "prod", Protocol: "ssh"},
 		Command:     "systemctl restart app",
 	}
 
 	// 1. Unattached FallbackDeny fails closed immediately.
 	err := q.Request(t.Context(), req)
-	var failure *mcpserver.Failure
+	var failure *Failure
 	if !errors.As(err, &failure) || failure.Code != "approval_denied" || !errors.Is(err, ErrNoInteractiveApprover) {
 		t.Fatalf("FallbackDeny Request = %v, want approval_denied wrapping ErrNoInteractiveApprover", err)
 	}
@@ -1086,7 +1084,7 @@ func TestApprovalQueueBidirectionalCancelTimeoutAndRace(t *testing.T) {
 	for i := range waiters {
 		r := req
 		r.OperationID = "cancel-all-" + strconv.Itoa(i)
-		go func(ar mcpserver.CommandApprovalRequest) {
+		go func(ar CommandApprovalRequest) {
 			errs <- q.Request(t.Context(), ar)
 		}(r)
 	}
@@ -1185,35 +1183,35 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	base := time.Unix(1700000000, 0)
 	// Push ActivityStarted (flushes immediately) + rapid output burst + ActivityFinished (flushes immediately).
 	rev0 := act.Rev()
-	act.Push(mcpserver.Activity{
-		Phase:       mcpserver.ActivityStarted,
+	act.Push(Activity{
+		Phase:       ActivityStarted,
 		OperationID: "op-burst",
 		KeyID:       "k1",
 		KeyName:     "ci",
 		Tool:        "ssh_exec",
 		Command:     "echo hi",
-		Connection:  mcpserver.Connection{ID: "srv-a", Name: "srv-a", Protocol: "ssh"},
+		Connection:  Connection{ID: "srv-a", Name: "srv-a", Protocol: "ssh"},
 		At:          base,
 	})
 	rev1 := act.Rev()
 	if rev1 <= rev0 {
 		t.Fatalf("Rev did not advance on ActivityStarted: %d -> %d", rev0, rev1)
 	}
-	act.Push(mcpserver.Activity{
-		Phase: mcpserver.ActivityOutput, OperationID: "op-burst", KeyID: "k1",
-		Connection: mcpserver.Connection{ID: "srv-a"}, Data: []byte("hel"), At: base.Add(time.Millisecond),
+	act.Push(Activity{
+		Phase: ActivityOutput, OperationID: "op-burst", KeyID: "k1",
+		Connection: Connection{ID: "srv-a"}, Data: []byte("hel"), At: base.Add(time.Millisecond),
 	})
-	act.Push(mcpserver.Activity{
-		Phase: mcpserver.ActivityOutput, OperationID: "op-burst", KeyID: "k1",
-		Connection: mcpserver.Connection{ID: "srv-a"}, Data: []byte("lo\n"), At: base.Add(2 * time.Millisecond),
+	act.Push(Activity{
+		Phase: ActivityOutput, OperationID: "op-burst", KeyID: "k1",
+		Connection: Connection{ID: "srv-a"}, Data: []byte("lo\n"), At: base.Add(2 * time.Millisecond),
 	})
-	act.Push(mcpserver.Activity{
-		Phase: mcpserver.ActivityOutput, OperationID: "op-burst", KeyID: "k1", Stderr: true,
-		Connection: mcpserver.Connection{ID: "srv-a"}, Data: []byte("warn\n"), At: base.Add(3 * time.Millisecond),
+	act.Push(Activity{
+		Phase: ActivityOutput, OperationID: "op-burst", KeyID: "k1", Stderr: true,
+		Connection: Connection{ID: "srv-a"}, Data: []byte("warn\n"), At: base.Add(3 * time.Millisecond),
 	})
-	act.Push(mcpserver.Activity{
-		Phase: mcpserver.ActivityFinished, OperationID: "op-burst", KeyID: "k1", Status: "completed",
-		Connection: mcpserver.Connection{ID: "srv-a"}, At: base.Add(4 * time.Millisecond),
+	act.Push(Activity{
+		Phase: ActivityFinished, OperationID: "op-burst", KeyID: "k1", Status: "completed",
+		Connection: Connection{ID: "srv-a"}, At: base.Add(4 * time.Millisecond),
 	})
 
 	snap := act.ActivitySnapshot()
@@ -1229,18 +1227,18 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	// Keep srv-0 running; finish srv-1..srv-5 so total sessions cap at 4 and srv-0 survives.
 	for i := range 6 {
 		opID := "sess-op-" + strconv.Itoa(i)
-		c := mcpserver.Connection{ID: "srv-" + strconv.Itoa(i), Name: "srv-" + strconv.Itoa(i), Protocol: "ssh"}
-		act.Record(mcpserver.Activity{
-			Phase: mcpserver.ActivityStarted, OperationID: opID, KeyID: "k1", Tool: "ssh_exec",
+		c := Connection{ID: "srv-" + strconv.Itoa(i), Name: "srv-" + strconv.Itoa(i), Protocol: "ssh"}
+		act.Record(Activity{
+			Phase: ActivityStarted, OperationID: opID, KeyID: "k1", Tool: "ssh_exec",
 			Command: "cmd", Connection: c, At: base.Add(time.Duration(10+i) * time.Second),
 		})
-		act.Record(mcpserver.Activity{
-			Phase: mcpserver.ActivityOutput, OperationID: opID, KeyID: "k1",
+		act.Record(Activity{
+			Phase: ActivityOutput, OperationID: opID, KeyID: "k1",
 			Connection: c, Data: []byte(strings.Repeat("x", 300) + "\n"), At: base.Add(time.Duration(10+i)*time.Second + time.Millisecond),
 		})
 		if i > 0 {
-			act.Record(mcpserver.Activity{
-				Phase: mcpserver.ActivityFinished, OperationID: opID, KeyID: "k1", Status: "completed",
+			act.Record(Activity{
+				Phase: ActivityFinished, OperationID: opID, KeyID: "k1", Status: "completed",
 				Connection: c, At: base.Add(time.Duration(10+i)*time.Second + 2*time.Millisecond),
 			})
 		}
@@ -1260,15 +1258,15 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	}
 
 	// Part C: MaxAgentOpsPerSession (5) trims oldest finished ops while keeping running ops.
-	cRun := mcpserver.Connection{ID: "srv-0", Name: "srv-0", Protocol: "ssh"}
+	cRun := Connection{ID: "srv-0", Name: "srv-0", Protocol: "ssh"}
 	for i := range 8 {
 		opID := "extra-" + strconv.Itoa(i)
-		act.Record(mcpserver.Activity{
-			Phase: mcpserver.ActivityStarted, OperationID: opID, KeyID: "k1", Tool: "ssh_exec",
+		act.Record(Activity{
+			Phase: ActivityStarted, OperationID: opID, KeyID: "k1", Tool: "ssh_exec",
 			Command: "ls", Connection: cRun, At: base.Add(time.Duration(30+i) * time.Second),
 		})
-		act.Record(mcpserver.Activity{
-			Phase: mcpserver.ActivityFinished, OperationID: opID, KeyID: "k1", Status: "completed",
+		act.Record(Activity{
+			Phase: ActivityFinished, OperationID: opID, KeyID: "k1", Status: "completed",
 			Connection: cRun, At: base.Add(time.Duration(30+i)*time.Second + time.Millisecond),
 		})
 	}
@@ -1305,8 +1303,8 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	}
 
 	// Finish srv-0 and verify PruneIdleSessions removes it cleanly.
-	act.Record(mcpserver.Activity{
-		Phase: mcpserver.ActivityFinished, OperationID: "sess-op-0", KeyID: "k1", Status: "completed",
+	act.Record(Activity{
+		Phase: ActivityFinished, OperationID: "sess-op-0", KeyID: "k1", Status: "completed",
 		Connection: cRun, At: base.Add(100 * time.Second),
 	})
 	if removed := act.PruneIdleSessions(); removed != 1 {
@@ -1325,12 +1323,12 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	input := prefix + tail + "\n"
 	for cut := 1; cut < len("𠮷"); cut++ {
 		storeUTF8 := NewActivityStore(ActivityLimits{MinOutputInterval: 0}, nil)
-		c := mcpserver.Connection{ID: "u"}
-		storeUTF8.Record(mcpserver.Activity{Phase: mcpserver.ActivityStarted, OperationID: "op", KeyID: "k", Connection: c, At: base})
+		c := Connection{ID: "u"}
+		storeUTF8.Record(Activity{Phase: ActivityStarted, OperationID: "op", KeyID: "k", Connection: c, At: base})
 		split := len(prefix) + cut
-		storeUTF8.Record(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op", KeyID: "k", Connection: c, Data: []byte(input[:split]), At: base})
-		storeUTF8.Record(mcpserver.Activity{Phase: mcpserver.ActivityOutput, OperationID: "op", KeyID: "k", Connection: c, Data: []byte(input[split:]), At: base})
-		storeUTF8.Record(mcpserver.Activity{Phase: mcpserver.ActivityFinished, OperationID: "op", KeyID: "k", Status: "completed", Connection: c, At: base})
+		storeUTF8.Record(Activity{Phase: ActivityOutput, OperationID: "op", KeyID: "k", Connection: c, Data: []byte(input[:split]), At: base})
+		storeUTF8.Record(Activity{Phase: ActivityOutput, OperationID: "op", KeyID: "k", Connection: c, Data: []byte(input[split:]), At: base})
+		storeUTF8.Record(Activity{Phase: ActivityFinished, OperationID: "op", KeyID: "k", Status: "completed", Connection: c, At: base})
 		var b strings.Builder
 		for _, l := range storeUTF8.ActivitySnapshot().Sessions[0].Operations[0].Lines {
 			b.WriteString(l.Text)
@@ -1353,7 +1351,7 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = migDB.Close() })
 
-	validCfg, _ := json.Marshal(mcpserver.Config{Enabled: true, Host: "127.0.0.1", Port: 7801, RetentionDays: 30})
+	validCfg, _ := json.Marshal(Config{Enabled: true, Host: "127.0.0.1", Port: 7801, RetentionDays: 30})
 	if err := migDB.SaveSetting(ctx, "mcp", validCfg); err != nil {
 		t.Fatal(err)
 	}
@@ -1361,7 +1359,7 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 		t.Fatalf("ValidateDatabase(valid MCP): %v", err)
 	}
 
-	badCfg, _ := json.Marshal(mcpserver.Config{Enabled: true, Host: "127.0.0.1", Port: 0, RetentionDays: 30})
+	badCfg, _ := json.Marshal(Config{Enabled: true, Host: "127.0.0.1", Port: 0, RetentionDays: 30})
 	if err := migDB.SaveSetting(ctx, "mcp", badCfg); err != nil {
 		t.Fatal(err)
 	}
@@ -1417,7 +1415,7 @@ func TestEndToEndSSHExecWithApprovalQueueAndActivityFeed(t *testing.T) {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
-	if err := ctrl.Configure(ctx, mcpserver.Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}); err != nil {
+	if err := ctrl.Configure(ctx, Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}); err != nil {
 		t.Fatalf("Configure: %v", err)
 	}
 
@@ -1481,7 +1479,7 @@ func TestEndToEndSSHExecWithApprovalQueueAndActivityFeed(t *testing.T) {
 		t.Fatal("Deny returned false")
 	}
 	res = <-resCh
-	var failure *mcpserver.Failure
+	var failure *Failure
 	if !errors.As(res.err, &failure) || failure.Code != "approval_denied" {
 		t.Fatalf("denied ssh_exec err = %v, want approval_denied", res.err)
 	}

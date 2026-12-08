@@ -19,7 +19,7 @@ import (
 	"github.com/egoist/mygo/netproxy"
 	"github.com/egoist/mygo/plugins/updater"
 	updatewindow "github.com/egoist/mygo/plugins/updater/native"
-	"github.com/zeroy1024/Burrow/internal/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 

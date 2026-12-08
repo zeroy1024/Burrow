@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	"github.com/zeroy1024/Burrow/internal/transfer"
+	"github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 func TestSSHIntegrationResumeQueuedUpload(t *testing.T) {

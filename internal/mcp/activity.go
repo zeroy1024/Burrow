@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/app"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
 )
 
 const (
@@ -138,7 +137,7 @@ type ActivitySessionSnapshot struct {
 	KeyID        string                      `json:"keyId"`
 	KeyName      string                      `json:"keyName"`
 	ConnectionID string                      `json:"connectionId"`
-	Connection   mcpserver.Connection        `json:"connection"`
+	Connection   Connection                  `json:"connection"`
 	LastAt       time.Time                   `json:"lastAt"`
 	Unread       bool                        `json:"unread"`
 	RunningCount int                         `json:"runningCount"`
@@ -162,7 +161,7 @@ type activityStream struct {
 }
 
 type activityOp struct {
-	request mcpserver.Activity
+	request Activity
 	reqText string
 	lines   []ActivityLine
 	bytes   int
@@ -178,7 +177,7 @@ type activitySession struct {
 	keyID        string
 	keyName      string
 	connectionID string
-	connection   mcpserver.Connection
+	connection   Connection
 	ops          []*activityOp
 	running      map[string]*activityOp
 	lastAt       time.Time
@@ -197,7 +196,7 @@ type ActivityStore struct {
 	// Lock ordering: batchMu and mu are never held simultaneously.
 	batchMu   sync.Mutex
 	closed    bool
-	pending   []mcpserver.Activity
+	pending   []Activity
 	lastFlush time.Time
 	timer     *time.Timer
 
@@ -237,18 +236,18 @@ func (s *ActivityStore) Close() {
 	s.batchMu.Unlock()
 }
 
-// Push accepts a streaming mcpserver.Activity event, coalescing consecutive
+// Push accepts a streaming Activity event, coalescing consecutive
 // output chunks (up to 256 KiB per chunk) across MinOutputInterval (33ms) while
 // flushing lifecycle boundaries (ActivityStarted / ActivityFinished) immediately.
-func (s *ActivityStore) Push(event mcpserver.Activity) {
+func (s *ActivityStore) Push(event Activity) {
 	s.batchMu.Lock()
 	if s.closed {
 		s.batchMu.Unlock()
 		return
 	}
-	if event.Phase == mcpserver.ActivityOutput && len(s.pending) > 0 {
+	if event.Phase == ActivityOutput && len(s.pending) > 0 {
 		last := &s.pending[len(s.pending)-1]
-		if last.Phase == mcpserver.ActivityOutput &&
+		if last.Phase == ActivityOutput &&
 			last.OperationID == event.OperationID &&
 			last.Stderr == event.Stderr &&
 			len(last.Data)+len(event.Data) <= s.limits.MaxCoalescedChunkBytes {
@@ -259,14 +258,14 @@ func (s *ActivityStore) Push(event mcpserver.Activity) {
 			s.pending = append(s.pending, event)
 		}
 	} else {
-		if event.Phase == mcpserver.ActivityOutput {
+		if event.Phase == ActivityOutput {
 			event.Data = bytes.Clone(event.Data)
 		}
 		s.pending = append(s.pending, event)
 	}
 
-	urgent := event.Phase != mcpserver.ActivityOutput
-	var batch []mcpserver.Activity
+	urgent := event.Phase != ActivityOutput
+	var batch []Activity
 	if urgent {
 		if s.timer != nil {
 			s.timer.Stop()
@@ -311,7 +310,7 @@ func (s *ActivityStore) flushFromTimer() {
 	}
 }
 
-func (s *ActivityStore) drainBatchLocked() []mcpserver.Activity {
+func (s *ActivityStore) drainBatchLocked() []Activity {
 	batch := s.pending
 	s.pending = nil
 	s.lastFlush = time.Now()
@@ -340,15 +339,15 @@ func (s *ActivityStore) Flush() {
 
 // Record synchronously flushes any pending coalesced output and applies event
 // immediately.
-func (s *ActivityStore) Record(event mcpserver.Activity) {
-	if event.Phase == mcpserver.ActivityOutput {
+func (s *ActivityStore) Record(event Activity) {
+	if event.Phase == ActivityOutput {
 		event.Data = bytes.Clone(event.Data)
 	}
 	s.Flush()
-	s.applyBatch([]mcpserver.Activity{event})
+	s.applyBatch([]Activity{event})
 }
 
-func (s *ActivityStore) applyBatch(batch []mcpserver.Activity) {
+func (s *ActivityStore) applyBatch(batch []Activity) {
 	s.mu.Lock()
 	mutated := false
 	for _, ev := range batch {
@@ -365,7 +364,7 @@ func (s *ActivityStore) applyBatch(batch []mcpserver.Activity) {
 	}
 }
 
-func (s *ActivityStore) applyEventLocked(event mcpserver.Activity) bool {
+func (s *ActivityStore) applyEventLocked(event Activity) bool {
 	displayID := event.Connection.DisplayID()
 	id := event.KeyID + "\x00" + displayID
 	sess := s.sessions[id]
@@ -374,7 +373,7 @@ func (s *ActivityStore) applyEventLocked(event mcpserver.Activity) bool {
 		at = time.Now()
 	}
 
-	if event.Phase == mcpserver.ActivityStarted {
+	if event.Phase == ActivityStarted {
 		if sess == nil {
 			s.nextSeq++
 			sess = &activitySession{
@@ -418,7 +417,7 @@ func (s *ActivityStore) applyEventLocked(event mcpserver.Activity) bool {
 	sess.lastAt = at
 	sess.unread = true
 
-	if event.Phase == mcpserver.ActivityOutput {
+	if event.Phase == ActivityOutput {
 		streamIdx := 0
 		if event.Stderr {
 			streamIdx = 1
@@ -1014,7 +1013,7 @@ func sanitizeControlText(value string) string {
 	}, value)
 }
 
-func sanitizeRequestText(event mcpserver.Activity) string {
+func sanitizeRequestText(event Activity) string {
 	if event.Tool == "ssh_exec" {
 		return sanitizeControlText(event.Command)
 	}

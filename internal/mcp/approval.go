@@ -13,7 +13,6 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/infra/shellcmd"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
 )
 
 var (
@@ -79,7 +78,7 @@ type PendingApproval struct {
 	KeyID        string               `json:"keyId"`
 	KeyName      string               `json:"keyName"`
 	ConnectionID string               `json:"connectionId"`
-	Connection   mcpserver.Connection `json:"connection"`
+	Connection   Connection           `json:"connection"`
 	Command      string               `json:"command"`
 	Uncertain    []shellcmd.Uncertain `json:"uncertain,omitempty"`
 	RequestedAt  time.Time            `json:"requestedAt"`
@@ -92,7 +91,7 @@ type approvalEntry struct {
 }
 
 // ApprovalQueue implements Ch3 pluggable command approval for
-// mcpserver.Service.CommandApprover with strict bidirectional ctx + sync.Once
+// Service.CommandApprover with strict bidirectional ctx + sync.Once
 // lifecycle guarantees: whichever of Approve, Deny, ctx.Done, Timeout, or
 // CancelAll fires first cleans up the pending entry once, notifies OnDirty
 // outside the mutex, and unblocks the caller with zero leaked goroutines.
@@ -211,10 +210,10 @@ func (q *ApprovalQueue) PendingApprovals() []PendingApproval {
 	return out
 }
 
-// Request implements mcpserver.Service.CommandApprover. It blocks until
+// Request implements Service.CommandApprover. It blocks until
 // Approve(id), Deny(id, reason), ctx.Done(), configured Timeout, or
 // CancelAll()/Close() fires.
-func (q *ApprovalQueue) Request(ctx context.Context, req mcpserver.CommandApprovalRequest) error {
+func (q *ApprovalQueue) Request(ctx context.Context, req CommandApprovalRequest) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -237,7 +236,7 @@ func (q *ApprovalQueue) Request(ctx context.Context, req mcpserver.CommandApprov
 		case FallbackAllow:
 			return nil
 		case FallbackDeny:
-			return &mcpserver.Failure{
+			return &Failure{
 				Code:    "approval_denied",
 				Message: ErrNoInteractiveApprover.Error(),
 				Text:    errcode.FromError(ErrNoInteractiveApprover),
@@ -344,7 +343,7 @@ func (q *ApprovalQueue) Deny(id, reason string) bool {
 	if reason != "" {
 		cause = fmt.Errorf("%w: %s", ErrApprovalDenied, reason)
 	}
-	return entry.resolve(&mcpserver.Failure{
+	return entry.resolve(&Failure{
 		Code:    "approval_denied",
 		Message: cause.Error(),
 		Text:    errcode.FromError(cause),

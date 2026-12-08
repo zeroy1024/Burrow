@@ -16,27 +16,25 @@ import (
 	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/mcpserver"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
-	coretransfer "github.com/zeroy1024/Burrow/internal/transfer"
 )
 
 // StatusSnapshot is a pure-value, immutable point-in-time summary of the MCP
 // subsystem suitable for Desktop UI, mobile/Pad clients, and FFI boundaries.
 type StatusSnapshot struct {
-	Rev              uint64           `json:"rev"`
-	Config           mcpserver.Config `json:"config"`
-	Running          bool             `json:"running"`
-	Accepting        bool             `json:"accepting"`
-	StartedAt        time.Time        `json:"startedAt,omitempty"`
-	LastError        string           `json:"lastError,omitempty"`
-	ConnectionCount  int              `json:"connectionCount"`
-	PendingApprovals int              `json:"pendingApprovals"`
-	RunningOps       int              `json:"runningOps"`
-	UnreadSessions   int              `json:"unreadSessions"`
-	IdleSessions     int              `json:"idleSessions"`
-	QueuedTasks      int              `json:"queuedTasks"`
-	PausedTasks      int              `json:"pausedTasks"`
+	Rev              uint64    `json:"rev"`
+	Config           Config    `json:"config"`
+	Running          bool      `json:"running"`
+	Accepting        bool      `json:"accepting"`
+	StartedAt        time.Time `json:"startedAt,omitempty"`
+	LastError        string    `json:"lastError,omitempty"`
+	ConnectionCount  int       `json:"connectionCount"`
+	PendingApprovals int       `json:"pendingApprovals"`
+	RunningOps       int       `json:"runningOps"`
+	UnreadSessions   int       `json:"unreadSessions"`
+	IdleSessions     int       `json:"idleSessions"`
+	QueuedTasks      int       `json:"queuedTasks"`
+	PausedTasks      int       `json:"pausedTasks"`
 }
 
 // GrantTemplate describes one merged display connection entry available for
@@ -155,7 +153,7 @@ func (c *Controller) Close() error {
 // Configure updates and persists the MCP listener and audit retention settings.
 // When disabling the service, pending approvals are canceled and ScopeMCP
 // transports are closed.
-func (c *Controller) Configure(ctx context.Context, cfg mcpserver.Config) error {
+func (c *Controller) Configure(ctx context.Context, cfg Config) error {
 	if ctx == nil {
 		ctx = c.app.Context()
 	}
@@ -193,9 +191,9 @@ func (c *Controller) StatusSnapshot() StatusSnapshot {
 				continue
 			}
 			switch task.State {
-			case coretransfer.Queued:
+			case svctransfer.Queued:
 				queuedTasks++
-			case coretransfer.Paused:
+			case svctransfer.Paused:
 				pausedTasks++
 			}
 		}
@@ -223,7 +221,7 @@ func (c *Controller) StatusSnapshot() StatusSnapshot {
 
 // RefreshConnections recaptures all catalog hosts into MCP connection entries,
 // updates the cached snapshot, and returns a pure-value copy.
-func (c *Controller) RefreshConnections(ctx context.Context) ([]mcpserver.Connection, error) {
+func (c *Controller) RefreshConnections(ctx context.Context) ([]Connection, error) {
 	if ctx == nil {
 		ctx = c.app.Context()
 	}
@@ -234,7 +232,7 @@ func (c *Controller) RefreshConnections(ctx context.Context) ([]mcpserver.Connec
 	if err != nil {
 		return nil, err
 	}
-	out := make([]mcpserver.Connection, len(conns))
+	out := make([]Connection, len(conns))
 	for i, item := range conns {
 		out[i] = sanitizeConnection(item)
 	}
@@ -243,7 +241,7 @@ func (c *Controller) RefreshConnections(ctx context.Context) ([]mcpserver.Connec
 }
 
 // ConnectionsSnapshot returns the latest cached pure-value MCP connections list.
-func (c *Controller) ConnectionsSnapshot() []mcpserver.Connection {
+func (c *Controller) ConnectionsSnapshot() []Connection {
 	return c.cachedConnections()
 }
 
@@ -266,7 +264,7 @@ func (c *Controller) ConnectionFilterIDs(id string) []string {
 // connection snapshot for key-management UIs.
 func (c *Controller) GrantTemplates() []GrantTemplate {
 	connections := c.cachedConnections()
-	byID := make(map[string]mcpserver.Connection, len(connections))
+	byID := make(map[string]Connection, len(connections))
 	for _, item := range connections {
 		byID[item.ID] = item
 	}
@@ -592,7 +590,7 @@ func ValidateMigration(ctx context.Context, db *store.Store) error {
 		return err
 	}
 	if found {
-		var cfg mcpserver.Config
+		var cfg Config
 		if err := json.Unmarshal(mcpData, &cfg); err != nil {
 			return fmt.Errorf("read MCP settings: %w", err)
 		}
@@ -612,7 +610,7 @@ func ValidateMigration(ctx context.Context, db *store.Store) error {
 		if key.State != "revoked" {
 			for _, dirs := range [][]string{key.UploadDirs, key.DownloadDirs} {
 				for _, dir := range dirs {
-					if _, err := mcpserver.LocalPath(dir); err != nil {
+					if _, err := LocalPath(dir); err != nil {
 						return err
 					}
 				}
@@ -627,7 +625,7 @@ func ValidateMigration(ctx context.Context, db *store.Store) error {
 		if p.ID == "" || p.Version < 1 {
 			return errors.New("invalid MCP policy record")
 		}
-		if err := mcpserver.ValidatePolicy(p); err != nil {
+		if err := ValidatePolicy(p); err != nil {
 			return err
 		}
 	}

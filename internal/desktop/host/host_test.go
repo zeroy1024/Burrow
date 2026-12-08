@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/zeroy1024/Burrow/internal/locales"
-	"github.com/zeroy1024/Burrow/internal/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 )
 
 func TestTrayAndAppMenuNilSafety(t *testing.T) {

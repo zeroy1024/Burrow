@@ -9,7 +9,7 @@ output = project_root / "THIRD_PARTY_NOTICES.md"
 sources = [
     *sorted((project_root / "internal/desktop/licenses").glob("*.txt")),
     project_root / "internal/design/termtheme/LICENSES.md",
-    project_root / "internal/uikit/icons/lucide/LICENSE",
+    project_root / "internal/desktop/uikit/icons/lucide/LICENSE",
 ]
 
 

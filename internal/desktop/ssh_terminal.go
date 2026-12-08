@@ -10,18 +10,17 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
-	"github.com/zeroy1024/Burrow/internal/locales"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	"github.com/zeroy1024/Burrow/internal/terminalpane"
-	"github.com/zeroy1024/Burrow/internal/uikit"
 
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
 
 type sshTerminal struct {
-	view    *terminalpane.Terminal
+	view    *vt.Terminal
 	colors  nativeterm.Theme
 	font    nativeterm.Font
 	cursor  termtheme.CursorShape
@@ -93,8 +92,8 @@ func (a *app) attachSSH(session *remoteSession, run *sshRuntime) {
 	prefs := a.terminal.prefs
 	blink := prefs.CursorBlink
 	columns, rows := run.Stream().Size()
-	var view *terminalpane.Terminal
-	view, err := terminalpane.New(nativeterm.Options{
+	var view *vt.Terminal
+	view, err := vt.New(nativeterm.Options{
 		Conn: transport, Font: a.sshFont(), Theme: a.sshColors(session),
 		Cursor: nativeterm.CursorStyle(prefs.CursorShape), NoBlink: !blink,
 		Transparent:      true,
@@ -258,7 +257,7 @@ func (a *app) syncSSHTerminal(session *remoteSession) {
 // sshTerminalView supplies the native text surface; its caller retains the pane
 // geometry, clipping, opacity and chrome already used by the prototype.
 func (a *app) sshTerminalView(c *ui.Context, session *remoteSession, header, footer, side float32, background ui.Color) ui.Element {
-	output := terminalpane.ViewOnBackground(c, session.terminal.view, header, footer, side, background, a.reduceMotion(c)).
+	output := vt.ViewOnBackground(c, session.terminal.view, header, footer, side, background, a.reduceMotion(c)).
 		Bind(&session.focus).Label(session.endpoint.name + locales.T("messageSshTerminal"))
 	if session.focusPending {
 		if a.sshSessionFocused(session) {

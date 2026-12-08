@@ -11,7 +11,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/infra/migration"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	"github.com/zeroy1024/Burrow/internal/persistence"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
 )
@@ -406,7 +405,7 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 	var decodedWS *workspace.Snapshot
 	var wsLoadErr error
 	if initial.Catalog.Workspace != nil {
-		ws, err := persistence.DecodeWorkspace(*initial.Catalog.Workspace)
+		ws, err := DecodeWorkspace(*initial.Catalog.Workspace)
 		if err != nil {
 			wsLoadErr = err
 		} else if err := ws.Validate(keyIDs); err != nil {
@@ -420,7 +419,7 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 	if err != nil {
 		a.transfer.SetStoreErr(err)
 	} else {
-		decodedTransfers, decErr := persistence.DecodeTransfers(rawTransfers)
+		decodedTransfers, decErr := DecodeTransfers(rawTransfers)
 		if decErr != nil {
 			a.transfer.SetStoreErr(decErr)
 		} else if valErr := decodedTransfers.Validate(); valErr != nil {
