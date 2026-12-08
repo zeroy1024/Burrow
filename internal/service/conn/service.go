@@ -42,14 +42,22 @@ type ftpSecretKey struct {
 }
 
 type trackedFile struct {
-	scope      Scope
-	profileID  string
-	groupID    string
-	gatewayIDs []string
-	keyIDs     []string
-	profileRef []string
-	client     fileclient.Client
-	cancel     context.CancelFunc
+	sharesSSHGroup bool
+	scope          Scope
+	profileID      string
+	groupID        string
+	gatewayIDs     []string
+	keyIDs         []string
+	profileRef     []string
+	client         fileclient.Client
+	cancel         context.CancelFunc
+}
+
+func (f *trackedFile) close() {
+	f.cancel()
+	if f.client != nil {
+		f.client.Close()
+	}
 }
 
 type sshLatencyState struct {
@@ -475,10 +483,7 @@ func (s *Service) RefCount(filter RefFilter) int {
 		}
 	}
 	for f := range s.activeFiles {
-		// SFTP file clients belonging to a live SSH group are already counted
-		// through that group when groupID != ""; standalone FTP clients have
-		// groupID == "" and are counted directly here.
-		if f.groupID != "" {
+		if f.sharesSSHGroup {
 			continue
 		}
 		if filter.Scope != "" && f.scope != filter.Scope {
@@ -548,8 +553,7 @@ func (s *Service) CloseGroup(scope Scope, groupID string) {
 	s.mu.Unlock()
 
 	for _, f := range files {
-		f.cancel()
-		f.client.Close()
+		f.close()
 	}
 	for _, conn := range conns {
 		conn.Close()
@@ -619,8 +623,7 @@ func (s *Service) CloseByProfile(profileID string, scopes ...Scope) {
 	s.mu.Unlock()
 
 	for _, f := range files {
-		f.cancel()
-		f.client.Close()
+		f.close()
 	}
 	for _, conn := range conns {
 		conn.Close()
@@ -668,8 +671,7 @@ func (s *Service) CloseScope(scope Scope) {
 	s.mu.Unlock()
 
 	for _, f := range files {
-		f.cancel()
-		f.client.Close()
+		f.close()
 	}
 	for _, conn := range conns {
 		conn.Close()
@@ -754,6 +756,9 @@ func (s *Service) pruneDeadTransports(backgrounded bool) bool {
 		}
 	}
 	for f := range s.activeFiles {
+		if f.client == nil {
+			continue
+		}
 		select {
 		case <-f.client.Done():
 			deadFiles = append(deadFiles, f)
@@ -775,8 +780,7 @@ func (s *Service) pruneDeadTransports(backgrounded bool) bool {
 	}
 
 	for _, f := range deadFiles {
-		f.cancel()
-		f.client.Close()
+		f.close()
 	}
 	for _, c := range deadConns {
 		c.Close()
@@ -819,8 +823,7 @@ func (s *Service) CloseAll() {
 		pq.CancelAll()
 	}
 	for _, f := range files {
-		f.cancel()
-		f.client.Close()
+		f.close()
 	}
 	for _, conn := range conns {
 		conn.Close()

@@ -233,6 +233,7 @@ func (s *Service) Restore(saved *SavedSnapshot, opts RestoreOptions) error {
 	}
 
 	tasks := make([]*Task[SessionSpec], 0, len(saved.Tasks))
+	pruned := false
 	for _, stored := range saved.Tasks {
 		var view *SessionSpec
 		if stored.MCP == nil {
@@ -255,6 +256,10 @@ func (s *Service) Restore(saved *SavedSnapshot, opts RestoreOptions) error {
 				if err != nil {
 					s.SetStoreErr(err)
 					return err
+				}
+				if outcome == "completed" || (outcome == "cancelled" && len(stored.Temporary) == 0) {
+					pruned = true
+					continue
 				}
 				if task.State == Failed && (outcome == "intercepted" || outcome == "partial_intercepted") {
 					task.MCP.Outcome = outcome
@@ -279,6 +284,9 @@ func (s *Service) Restore(saved *SavedSnapshot, opts RestoreOptions) error {
 	s.queue.NextBatchID = saved.NextBatchID
 	s.queue.StoreErr = nil
 	s.queue.WriteErr = nil
+	if pruned {
+		_, _ = s.enqueuePersistLocked(nil, false, false)
+	}
 	s.bumpLocked()
 	s.mu.Unlock()
 	s.notifyDirty()
@@ -323,7 +331,7 @@ func (s *Service) buildPersistPayloadLocked(markUnpersisted bool) (PersistPayloa
 		Snapshot:         saved,
 		PreserveManifest: preserve,
 		MCPTasks:         mcpTasks,
-		MCPCompleted:     slices.Collect(maps.Values(s.mcpCompleted)),
+		MCPFinalized:     slices.Collect(maps.Values(s.mcpFinalized)),
 	}, nil
 }
 
@@ -392,8 +400,8 @@ func (s *Service) persistLoop() {
 			s.queue.WriteErr = err
 		} else {
 			s.queue.WriteErr = nil
-			for _, task := range req.payload.MCPCompleted {
-				delete(s.mcpCompleted, task.ID)
+			for _, task := range req.payload.MCPFinalized {
+				delete(s.mcpFinalized, task.ID)
 			}
 			if req.payload.Revision == s.persistRev {
 				savedIDs := make(map[int]bool, len(req.payload.Snapshot.Tasks))

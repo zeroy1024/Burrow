@@ -53,15 +53,12 @@ type GrantTemplate struct {
 // OperationPage holds a filtered page of audit operations along with summary
 // counters and associated file-event and task rows.
 type OperationPage struct {
-	Operations       []store.MCPOperation            `json:"operations"`
-	Filtered         int                             `json:"filtered"`
-	Total            int                             `json:"total"`
-	TodayCalls       int                             `json:"todayCalls"`
-	TodayIntercepted int                             `json:"todayIntercepted"`
-	Files            map[string][]store.MCPFileEvent `json:"files,omitempty"`
-	FileTotals       map[string]int                  `json:"fileTotals,omitempty"`
-	FileStates       map[string]map[string]int       `json:"fileStates,omitempty"`
-	Tasks            map[int]store.MCPTask           `json:"tasks,omitempty"`
+	Operations       []store.MCPOperation  `json:"operations"`
+	Filtered         int                   `json:"filtered"`
+	Total            int                   `json:"total"`
+	TodayCalls       int                   `json:"todayCalls"`
+	TodayIntercepted int                   `json:"todayIntercepted"`
+	Tasks            map[int]store.MCPTask `json:"tasks,omitempty"`
 }
 
 // OperationDetail holds full audit details for one operation, including its
@@ -425,7 +422,7 @@ func (c *Controller) DeletePolicy(ctx context.Context, id string) error {
 }
 
 // ListOperations queries paginated MCP audit operations along with overall/today
-// totals and per-operation file and task summaries.
+// totals and per-operation task summaries. File details are loaded on demand.
 func (c *Controller) ListOperations(ctx context.Context, filter store.MCPOperationFilter) (OperationPage, error) {
 	if ctx == nil {
 		ctx = c.app.Context()
@@ -438,12 +435,7 @@ func (c *Controller) ListOperations(ctx context.Context, filter store.MCPOperati
 		return OperationPage{}, app.ErrNotBooted
 	}
 
-	page := OperationPage{
-		Files:      make(map[string][]store.MCPFileEvent),
-		FileTotals: make(map[string]int),
-		FileStates: make(map[string]map[string]int),
-		Tasks:      make(map[int]store.MCPTask),
-	}
+	page := OperationPage{Tasks: make(map[int]store.MCPTask)}
 	var err error
 	page.Operations, page.Filtered, err = db.MCPOperations(ctx, filter)
 	if err != nil {
@@ -468,13 +460,6 @@ func (c *Controller) ListOperations(ctx context.Context, filter store.MCPOperati
 		return OperationPage{}, err
 	}
 	for _, op := range page.Operations {
-		files, fileTotal, fileStates, err := db.MCPFileSummary(ctx, op.ID, 1000, 0)
-		if err != nil {
-			return OperationPage{}, err
-		}
-		page.Files[op.ID] = files
-		page.FileTotals[op.ID] = fileTotal
-		page.FileStates[op.ID] = fileStates
 		if op.TaskID > 0 {
 			task, err := db.MCPTask(ctx, op.TaskID)
 			if err != nil {

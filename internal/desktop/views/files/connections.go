@@ -74,14 +74,15 @@ type fileNavigation struct {
 }
 
 type fileRuntime struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	client     fileclient.Client
-	listing    bool
-	sequence   int
-	navigation fileNavigation
-	initial    string
-	reveal     string
+	ctx            context.Context
+	cancel         context.CancelFunc
+	client         fileclient.Client
+	listing        bool
+	sequence       int
+	navigation     fileNavigation
+	initial        string
+	reveal         string
+	refreshTargets map[string]struct{}
 }
 
 func (v *View) nextGroupID() string {
@@ -475,6 +476,7 @@ func (v *View) queueDirectory(session *fileSession, pane *filePaneState, navigat
 	}
 	run.sequence++
 	run.navigation = navigation
+	run.refreshTargets = nil
 	reveal := pane.reveal
 	if reveal == "" {
 		reveal = run.reveal
@@ -528,6 +530,12 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 			}
 			run.listing = false
 			if sequence != run.sequence {
+				v.readDirectory(session, pane, run)
+				return
+			}
+			_, refresh := run.refreshTargets[location]
+			run.refreshTargets = nil
+			if err == nil && refresh {
 				v.readDirectory(session, pane, run)
 				return
 			}

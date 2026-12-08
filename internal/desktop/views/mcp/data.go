@@ -30,12 +30,9 @@ type mcpData struct {
 	detailView                          *mcpAuditItem
 	detail                              *store.MCPOperation
 	detailMissing                       bool
-	fileTotals                          map[string]int
-	fileStates                          map[string]map[string]int
 	keys                                []store.MCPKey
 	policies                            []store.MCPPolicy
 	operations                          []store.MCPOperation
-	files                               map[string][]store.MCPFileEvent
 	tasks                               map[int]store.MCPTask
 	total, filtered, calls, intercepted int
 }
@@ -181,13 +178,7 @@ func (v *View) auditQuerySignature(f store.MCPOperationFilter, detailID string) 
 }
 
 func readData(ctx context.Context, ctrl *mcpctrl.Controller, filter store.MCPOperationFilter, detailID, locale string) (mcpData, error) {
-	data := mcpData{
-		connections: ctrl.ConnectionsSnapshot(),
-		files:       make(map[string][]store.MCPFileEvent),
-		fileTotals:  make(map[string]int),
-		fileStates:  make(map[string]map[string]int),
-		tasks:       make(map[int]store.MCPTask),
-	}
+	data := mcpData{connections: ctrl.ConnectionsSnapshot()}
 	var err error
 	data.keys, err = ctrl.ListKeys(ctx)
 	if err != nil {
@@ -206,9 +197,6 @@ func readData(ctx context.Context, ctrl *mcpctrl.Controller, filter store.MCPOpe
 	data.total = page.Total
 	data.calls = page.TodayCalls
 	data.intercepted = page.TodayIntercepted
-	data.files = page.Files
-	data.fileTotals = page.FileTotals
-	data.fileStates = page.FileStates
 	data.tasks = page.Tasks
 	if detailID != "" {
 		detail, err := ctrl.OperationDetail(ctx, detailID)
@@ -241,11 +229,10 @@ func readData(ctx context.Context, ctrl *mcpctrl.Controller, filter store.MCPOpe
 func (v *View) applyData(data mcpData, locale string) error {
 	audits := make([]mcpAuditItem, 0, len(data.operations))
 	for _, op := range data.operations {
-		view, err := mcpAuditView(op, data.files[op.ID], data.tasks[op.TaskID], locale)
+		view, err := mcpAuditView(op, nil, data.tasks[op.TaskID], locale)
 		if err != nil {
 			return err
 		}
-		view.FileTotal, view.FileCounts = data.fileTotals[op.ID], data.fileStates[op.ID]
 		audits = append(audits, view)
 	}
 	v.state.rawKeys, v.state.rawPolicies = data.keys, data.policies

@@ -1069,7 +1069,7 @@ func mcpTaskSnapshot(task svctransfer.TaskSnapshot, result error) store.MCPTask 
 	}
 	if task.RemoveRequested {
 		state = "cancelled"
-		if task.Active {
+		if task.MCPFinalizedAt.IsZero() && (task.Active || task.CleanupPending) {
 			state = "cancel_requested"
 		}
 	}

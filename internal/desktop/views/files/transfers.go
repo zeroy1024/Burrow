@@ -459,8 +459,11 @@ func (v *View) completeTransfer(task svctransfer.TaskSnapshot) {
 		return
 	}
 	if pane.loading && run != nil {
-		if run.navigation.path == task.TargetPath {
-			v.queueDirectory(session, pane, run.navigation)
+		if run.listing {
+			if run.refreshTargets == nil {
+				run.refreshTargets = make(map[string]struct{})
+			}
+			run.refreshTargets[task.TargetPath] = struct{}{}
 		}
 		return
 	}

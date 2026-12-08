@@ -393,7 +393,7 @@ func (s *ActivityStore) applyEventLocked(event Activity) bool {
 		return false
 	}
 	op := sess.running[event.OperationID]
-	if op == nil {
+	if op == nil || (event.Phase == ActivityFinished && event.Status == "queued" && op.queued) {
 		return false
 	}
 	sess.lastAt = at
@@ -410,9 +410,6 @@ func (s *ActivityStore) applyEventLocked(event Activity) bool {
 	}
 
 	// ActivityFinished
-	if event.Status == "queued" && op.queued {
-		return false
-	}
 	s.flushOpStreamsLocked(op)
 	detail := sanitizeControlText(event.Error)
 	res := ActivityResult{

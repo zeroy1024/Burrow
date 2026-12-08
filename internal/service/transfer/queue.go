@@ -48,6 +48,7 @@ type Task[S any] struct {
 	RemoveRequested        bool
 	FailureNotice          bool
 	CleanupPending         bool
+	mcpFinalizedAt         time.Time
 }
 
 type Summary struct {

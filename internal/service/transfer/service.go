@@ -66,7 +66,7 @@ type Service struct {
 	activeWorkers    int
 	persistRev       uint64
 	persistInFlight  int
-	mcpCompleted     map[int]TaskSnapshot
+	mcpFinalized     map[int]TaskSnapshot
 	drainingProfiles map[string]bool
 	activeConflicts  map[int]*conflictWaiter
 	notifyCh         chan struct{}
@@ -804,7 +804,7 @@ func (s *Service) resumeByID(id int, retryOnly bool) error {
 	var callbacks []mcpNotification
 	changed := false
 	if task.CleanupPending {
-		changed = s.queue.Cancel(task)
+		changed = s.cancelTaskLocked(task)
 	} else {
 		changed = task.Resume()
 	}
@@ -847,8 +847,9 @@ func (s *Service) Remove(id int) error {
 	changed := false
 	if task.State == Done && task.Run == nil && !task.CleanupPending {
 		s.removeTaskPointerLocked(task)
+		s.recordMCPRemovalLocked(task, nil)
 		changed = true
-	} else if s.queue.Cancel(task) {
+	} else if s.cancelTaskLocked(task) {
 		changed = true
 		s.cancelConflictLocked(id)
 		if task.MCP != nil {
@@ -1019,7 +1020,7 @@ func (s *Service) QuiesceByMCPKeyFilter(keyID string, pause bool, keep func(Task
 				changed = true
 			}
 		} else {
-			if s.queue.Cancel(task) {
+			if s.cancelTaskLocked(task) {
 				delete(s.backgroundPaused, task.ID)
 				s.cancelConflictLocked(task.ID)
 				callbacks = append(callbacks, mcpNotification{task: snapshotTask(task)})
@@ -1076,9 +1077,10 @@ func (s *Service) CancelByProfile(ctx context.Context, profileID string) error {
 		delete(s.backgroundPaused, task.ID)
 		if task.State == Done && task.Run == nil && !task.CleanupPending && !task.RemoveRequested {
 			s.removeTaskPointerLocked(task)
+			s.recordMCPRemovalLocked(task, nil)
 			continue
 		}
-		if s.queue.Cancel(task) {
+		if s.cancelTaskLocked(task) {
 			s.cancelConflictLocked(task.ID)
 			if task.MCP != nil {
 				callbacks = append(callbacks, mcpNotification{task: snapshotTask(task)})
@@ -1689,20 +1691,15 @@ func (s *Service) finishTask(task *Task[SessionSpec], run *Run, cleanup bool, er
 			(task.State == Queued || task.State == Paused || task.State == Running) {
 			mcpErr = nil
 		}
+		if task.State == Done {
+			s.removeTaskPointerLocked(task)
+		}
+		s.recordMCPRemovalLocked(task, mcpErr)
 		mcpCallbacks = append(mcpCallbacks, mcpNotification{
 			task:   snapshotTask(task),
 			err:    mcpErr,
 			finish: true,
 		})
-		if task.State == Done {
-			if s.opts.OnPersist != nil {
-				if s.mcpCompleted == nil {
-					s.mcpCompleted = make(map[int]TaskSnapshot)
-				}
-				s.mcpCompleted[task.ID] = snapshotTask(task)
-			}
-			s.removeTaskPointerLocked(task)
-		}
 	}
 
 	if !s.queue.Quitting {
@@ -1888,7 +1885,7 @@ func (s *Service) cancelBatchConflict(batch *Batch, originTaskID int) {
 	changed := false
 	for _, task := range tasks {
 		if task.Job != nil && task.Job.Batch == batch && task.State != Done {
-			if s.queue.Cancel(task) {
+			if s.cancelTaskLocked(task) {
 				changed = true
 				if task.MCP != nil {
 					callbacks = append(callbacks, mcpNotification{task: snapshotTask(task)})
@@ -2075,6 +2072,29 @@ func (s *Service) findBatchLocked(batchID int) *Batch {
 	return nil
 }
 
+func (s *Service) cancelTaskLocked(task *Task[SessionSpec]) bool {
+	if !s.queue.Cancel(task) {
+		return false
+	}
+	s.recordMCPRemovalLocked(task, nil)
+	return true
+}
+
+func (s *Service) recordMCPRemovalLocked(task *Task[SessionSpec], result error) {
+	if task.MCP == nil || s.opts.OnPersist == nil || s.findTaskLocked(task.ID) != nil {
+		return
+	}
+	if s.mcpFinalized == nil {
+		s.mcpFinalized = make(map[int]TaskSnapshot)
+	}
+	task.mcpFinalizedAt = time.Now().UTC()
+	snapshot := snapshotTask(task)
+	if result != nil {
+		snapshot.ErrorText = errcode.FromError(result)
+	}
+	s.mcpFinalized[task.ID] = snapshot
+}
+
 func (s *Service) removeTaskPointerLocked(target *Task[SessionSpec]) bool {
 	before := len(s.queue.Tasks)
 	s.queue.Tasks = slices.DeleteFunc(s.queue.Tasks, func(candidate *Task[SessionSpec]) bool {
@@ -2230,6 +2250,7 @@ func snapshotTask(task *Task[SessionSpec]) TaskSnapshot {
 		snap.MCPOutcome = task.MCP.Outcome
 		snap.MCPCleanupOnly = task.MCP.CleanupOnly
 		snap.MCPCreatedAt = task.MCP.CreatedAt
+		snap.MCPFinalizedAt = task.mcpFinalizedAt
 	}
 	return snap
 }

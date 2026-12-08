@@ -163,11 +163,56 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 	if err := profile.ValidateRoute(spec.Route); err != nil {
 		return nil, err
 	}
+
+	clientCtx, cancelClient := context.WithCancel(ctx)
+	tf := &trackedFile{scope: scope, profileID: spec.ProfileID, groupID: spec.GroupID, cancel: cancelClient}
+	for _, hop := range spec.Route {
+		tf.gatewayIDs = append(tf.gatewayIDs, hop.ID)
+		if hop.SSH != nil {
+			if hop.SSH.ID != "" {
+				tf.profileRef = append(tf.profileRef, hop.SSH.ID)
+			}
+			if hop.SSH.KeyID != "" {
+				tf.keyIDs = append(tf.keyIDs, hop.SSH.KeyID)
+			}
+		}
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		cancelClient()
+		return nil, ErrServiceClosed
+	}
+	epoch := s.credentialEpoch
+	s.activeFiles[tf] = struct{}{}
+	s.rev++
+	s.mu.Unlock()
+	s.notifyDirty()
+
+	stopServiceCancel := context.AfterFunc(s.ctx, cancelClient)
+	var releaseGateway func()
+	var client fileclient.Client
+	handedOff := false
+	defer func() {
+		if handedOff {
+			return
+		}
+		stopServiceCancel()
+		cancelClient()
+		if client != nil {
+			client.Close()
+		}
+		if releaseGateway != nil {
+			releaseGateway()
+		}
+		s.runSerialized(func() { delete(s.activeFiles, tf) })
+	}()
+
 	gatewayScope := spec.GatewayScope
 	if gatewayScope == "" && scope == ScopeMCP {
 		gatewayScope = "mcp:" + spec.ProfileID
 	}
-	plan, err := s.captureRoutePlan(ctx, spec.Route, gatewayScope)
+	plan, err := s.captureRoutePlan(clientCtx, spec.Route, gatewayScope)
 	if err != nil {
 		return nil, err
 	}
@@ -190,15 +235,15 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 
 	secretKey := makeFTPSecretKey(scope, spec, plan)
 	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return nil, ErrServiceClosed
+	for _, step := range plan.steps {
+		if step.key.ID != "" {
+			tf.keyIDs = append(tf.keyIDs, step.key.ID)
+		}
 	}
-	epoch := s.credentialEpoch
 	cachedSecret := s.ftpSecrets[secretKey]
 	s.mu.Unlock()
 
-	dial, releaseGateway, err := s.dialGatewayChain(ctx, scope, plan)
+	dial, releaseGateway, err := s.dialGatewayChain(clientCtx, scope, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +259,7 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 		case cachedSecret != "":
 			secret = cachedSecret
 		case spec.Endpoint.PasswordSaved && s.secrets != nil:
-			secret, err = s.secrets.SessionPassword(ctx, spec.ProfileID, spec.Endpoint.PasswordRevision)
+			secret, err = s.secrets.SessionPassword(clientCtx, spec.ProfileID, spec.Endpoint.PasswordRevision)
 			if isSecretNotFound(err) {
 				err = nil
 				secret = ""
@@ -222,7 +267,7 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 		}
 		if err == nil && secret == "" {
 			addr := userName + "@" + net.JoinHostPort(strings.Trim(spec.Endpoint.Host, "[]"), strconv.Itoa(spec.Endpoint.Port))
-			reply, promptErr := s.promptAuth(ctx, AuthPromptRequest{
+			reply, promptErr := s.promptAuth(clientCtx, AuthPromptRequest{
 				Kind:      AuthPromptFTPPassword,
 				Scope:     scope,
 				ProfileID: spec.ProfileID,
@@ -239,18 +284,14 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 		}
 	}
 	if err != nil {
-		releaseGateway()
 		return nil, err
 	}
-
-	clientCtx, cancelClient := context.WithCancel(ctx)
-	stopServiceCancel := context.AfterFunc(s.ctx, cancelClient)
 
 	dialCtx := dial
 	if dialCtx == nil && s.customBaseDial {
 		dialCtx = s.baseDial
 	}
-	client, err := s.dialFTP(clientCtx, fileclient.FTPConfig{
+	client, err = s.dialFTP(clientCtx, fileclient.FTPConfig{
 		DialContext: dialCtx,
 		Host:        strings.Trim(spec.Endpoint.Host, "[]"),
 		Port:        spec.Endpoint.Port,
@@ -261,59 +302,27 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 		Encoding:    options.Encoding,
 	})
 	if err != nil {
-		secret = ""
-		stopServiceCancel()
-		cancelClient()
-		releaseGateway()
 		return nil, err
 	}
 
-	tf := &trackedFile{
-		scope:     scope,
-		profileID: spec.ProfileID,
-		groupID:   spec.GroupID,
-		client:    client,
-		cancel:    cancelClient,
-	}
-	for _, hop := range plan.route {
-		tf.gatewayIDs = append(tf.gatewayIDs, hop.ID)
-		if hop.SSH != nil {
-			if hop.SSH.ID != "" {
-				tf.profileRef = append(tf.profileRef, hop.SSH.ID)
-			}
-			if hop.SSH.KeyID != "" {
-				tf.keyIDs = append(tf.keyIDs, hop.SSH.KeyID)
-			}
-		}
-	}
-	for _, step := range plan.steps {
-		if step.key.ID != "" {
-			tf.keyIDs = append(tf.keyIDs, step.key.ID)
-		}
-	}
-
 	s.mu.Lock()
-	if s.closed || clientCtx.Err() != nil {
+	if _, tracked := s.activeFiles[tf]; !tracked || clientCtx.Err() != nil {
 		s.mu.Unlock()
-		secret = ""
-		stopServiceCancel()
-		cancelClient()
-		client.Close()
-		releaseGateway()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, ErrServiceClosed
 	}
+	tf.client = client
+
 	// Cache the verified FTP password in memory only if no credential clear or
 	// scope/profile eviction raced with this dial.
 	if spec.Endpoint.Auth != "anonymous" && secret != "" && s.credentialEpoch == epoch {
 		s.ftpSecrets[secretKey] = secret
 	}
 	secret = ""
-	s.activeFiles[tf] = struct{}{}
 	s.rev++
-	started := s.goWorkerLocked(func() {
+	_ = s.goWorkerLocked(func() {
 		defer stopServiceCancel()
 		defer cancelClient()
 		defer releaseGateway()
@@ -326,15 +335,7 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 			delete(s.activeFiles, tf)
 		})
 	})
-	if !started {
-		delete(s.activeFiles, tf)
-		s.mu.Unlock()
-		stopServiceCancel()
-		cancelClient()
-		client.Close()
-		releaseGateway()
-		return nil, ErrServiceClosed
-	}
+	handedOff = true
 	s.mu.Unlock()
 	s.notifyDirty()
 	return client, nil
@@ -432,11 +433,12 @@ func (s *Service) openSFTPFile(ctx context.Context, scope Scope, spec EndpointSp
 			}
 			req.Complete()
 			tf := &trackedFile{
-				scope:     scope,
-				profileID: spec.ProfileID,
-				groupID:   group.id,
-				client:    client,
-				cancel:    cancelClient,
+				scope:          scope,
+				profileID:      spec.ProfileID,
+				groupID:        group.id,
+				sharesSSHGroup: true,
+				client:         client,
+				cancel:         cancelClient,
 			}
 			s.activeFiles[tf] = struct{}{}
 			s.rev++

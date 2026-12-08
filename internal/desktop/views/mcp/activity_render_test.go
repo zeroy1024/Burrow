@@ -53,3 +53,22 @@ func TestWrapCacheTracksPartialLineGrowth(t *testing.T) {
 		t.Errorf("wrapped rows = %d, latest partial line needs %d", got, expected)
 	}
 }
+
+func TestDuplicateQueuedEventDoesNotMutatePublishedState(t *testing.T) {
+	_, ctrl := bootAppAndMCPController(t)
+	activity := ctrl.Activity()
+	event := mcp.Activity{
+		Phase: mcp.ActivityStarted, OperationID: "batch", KeyID: "key", Tool: "files_download", At: time.Now(),
+		Connection: mcp.Connection{ID: "host", Name: "host", Protocol: "sftp"},
+	}
+	activity.Record(event)
+	activity.RecordTransferState(event.OperationID, "running", "")
+	activity.MarkAllRead()
+	initial := activity.ActivitySnapshot()
+	event.Phase, event.Status, event.At = mcp.ActivityFinished, "queued", time.Now()
+	activity.Record(event)
+	current := activity.ActivitySnapshot()
+	if initial.Rev != current.Rev || initial.UnreadCount != current.UnreadCount || !initial.Sessions[0].LastAt.Equal(current.Sessions[0].LastAt) {
+		t.Fatalf("ignore path mutated snapshot without publication: before rev=%d unread=%d; after rev=%d unread=%d", initial.Rev, initial.UnreadCount, current.Rev, current.UnreadCount)
+	}
+}

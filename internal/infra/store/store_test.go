@@ -79,7 +79,7 @@ func TestTransferCheckpointPreservesPublishedMCPOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty := Transfers{NextID: 1, NextBatchID: 1}
-	if err := db.SaveTransfersWithMCP(ctx, empty, nil, completed); err == nil {
+	if err := db.SaveTransfersWithMCP(ctx, empty, nil, MCPTaskFinalization{Task: completed}); err == nil {
 		t.Fatal("expected audit write failure")
 	}
 	preserved, err := db.ReadTransfers(ctx)
@@ -89,7 +89,7 @@ func TestTransferCheckpointPreservesPublishedMCPOutcome(t *testing.T) {
 	if _, err := db.db.Exec("DROP TRIGGER block_mcp_completion"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveTransfersWithMCP(ctx, empty, nil, completed); err != nil {
+	if err := db.SaveTransfersWithMCP(ctx, empty, nil, MCPTaskFinalization{Task: completed}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.MCPInterrupt(ctx); err != nil {

@@ -82,8 +82,8 @@ func (s *Store) SaveTransfers(ctx context.Context, q Transfers) error {
 
 // SaveTransfersWithMCP commits the recoverable queue and MCP ownership together.
 // The first checkpoint links ownership without replacing later lifecycle state.
-// A completed task's audit is saved in the same transaction as queue removal.
-func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []MCPTask, completed ...MCPTask) error {
+// Terminal MCP audit updates are saved in the same transaction as queue removal.
+func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []MCPTask, finalized ...MCPTaskFinalization) error {
 	return s.tx(ctx, false, func(tx *sql.Tx) error {
 		var old []int
 		if err := readRows(ctx, tx, &old, "SELECT id FROM transfer_tasks",
@@ -161,11 +161,12 @@ func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []M
 				return err
 			}
 		}
-		for _, task := range completed {
-			if task.State != "completed" || keep[task.ID] {
-				return errors.New("invalid completed MCP transfer")
+		for _, final := range finalized {
+			task := final.Task
+			if (task.State != "completed" && task.State != "cancelled") || task.UpdatedAt.IsZero() || keep[task.ID] {
+				return errors.New("invalid finalized MCP transfer")
 			}
-			if err := mcpCompleteTask(ctx, tx, task); err != nil {
+			if err := mcpFinalizeTask(ctx, tx, final); err != nil {
 				return err
 			}
 		}

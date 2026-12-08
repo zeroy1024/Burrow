@@ -263,12 +263,14 @@ func (a *App) SaveTransfersWithMCP(ctx context.Context, payload transfer.Persist
 	for _, task := range payload.MCPTasks {
 		owners = append(owners, encodeMCPTaskRow(task, now))
 	}
-	var completed []store.MCPTask
-	for _, task := range payload.MCPCompleted {
-		completed = append(completed, encodeMCPTaskRow(task, task.Completed))
+	var finalized []store.MCPTaskFinalization
+	for _, task := range payload.MCPFinalized {
+		finalized = append(finalized, store.MCPTaskFinalization{
+			Task: encodeMCPTaskRow(task, task.MCPFinalizedAt), CleanupOnly: task.MCPCleanupOnly,
+		})
 	}
 	return a.writer.Submit(ctx, func(wctx context.Context) error {
-		return db.SaveTransfersWithMCP(wctx, encoded, owners, completed...)
+		return db.SaveTransfersWithMCP(wctx, encoded, owners, finalized...)
 	})
 }
 
@@ -324,7 +326,7 @@ func encodeMCPTaskRow(task transfer.TaskSnapshot, now time.Time) store.MCPTask {
 	}
 	if task.RemoveRequested {
 		state = "cancelled"
-		if task.Active {
+		if task.MCPFinalizedAt.IsZero() && (task.Active || task.CleanupPending) {
 			state = "cancel_requested"
 		}
 	}

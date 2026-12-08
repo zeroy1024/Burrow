@@ -176,7 +176,7 @@ type PersistPayload struct {
 	Snapshot         *SavedSnapshot
 	PreserveManifest map[int]bool
 	MCPTasks         []TaskSnapshot
-	MCPCompleted     []TaskSnapshot
+	MCPFinalized     []TaskSnapshot // Terminal audit states committed with queue removal.
 }
 
 // RestoreOptions configures how Restore hydrates persisted transfer records.
@@ -240,6 +240,7 @@ type TaskSnapshot struct {
 	MCPOutcome            string
 	MCPCleanupOnly        bool
 	MCPCreatedAt          time.Time
+	MCPFinalizedAt        time.Time // Nonzero when the queue writer owns this terminal state.
 }
 
 // Snapshot is an immutable, versioned view of the entire transfer queue state.

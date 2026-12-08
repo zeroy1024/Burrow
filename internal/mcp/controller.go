@@ -298,6 +298,10 @@ func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, re
 	if !cleanupOnly {
 		c.activity.RecordTransferState(snapshot.OperationID, snapshot.State, snapshot.Error)
 	}
+	if !task.MCPFinalizedAt.IsZero() {
+		c.markDataDirty()
+		return
+	}
 	done := c.app.PersistWriter().SubmitAsync(context.WithoutCancel(c.app.Context()), func(wctx context.Context) error {
 		db := c.app.Store()
 		if db == nil {
@@ -308,22 +312,18 @@ func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, re
 		if cleanupOnly {
 			return db.MCPSaveTaskEvent(saveCtx, snapshot)
 		}
-		if snapshot.State == "completed" {
-			snapshot.UpdatedAt = task.Completed
-			return db.MCPCompleteTask(saveCtx, snapshot)
-		}
 		op, err := db.MCPOperation(saveCtx, snapshot.OperationID)
 		if err != nil {
 			return err
 		}
-		if op.TaskID == snapshot.ID && op.Status == "completed" {
+		if op.TaskID == snapshot.ID && (op.Status == "completed" || op.Status == "cancelled") {
 			return nil
 		}
 		if err := db.MCPSaveTask(saveCtx, snapshot); err != nil {
 			return err
 		}
 		op.Status, op.Error = snapshot.State, snapshot.Error
-		if snapshot.State == "queued" || snapshot.State == "running" || snapshot.State == "paused" {
+		if snapshot.State == "queued" || snapshot.State == "running" || snapshot.State == "paused" || snapshot.State == "cancel_requested" {
 			op.FinishedAt, op.ErrorCode = time.Time{}, ""
 		}
 		if result != nil {

@@ -668,40 +668,58 @@ func (s *Store) MCPSaveTask(ctx context.Context, task MCPTask) error {
 	return s.tx(ctx, false, func(tx *sql.Tx) error { return mcpSaveTask(ctx, tx, task) })
 }
 
-func (s *Store) MCPCompleteTask(ctx context.Context, task MCPTask) error {
-	return s.tx(ctx, false, func(tx *sql.Tx) error { return mcpCompleteTask(ctx, tx, task) })
+type MCPTaskFinalization struct {
+	Task        MCPTask
+	CleanupOnly bool
 }
 
-func mcpCompleteTask(ctx context.Context, tx *sql.Tx, task MCPTask) error {
-	event, err := json.Marshal(MCPEvent{Stage: "completed", At: task.UpdatedAt})
+func mcpFinalizeTask(ctx context.Context, tx *sql.Tx, final MCPTaskFinalization) error {
+	task := final.Task
+	if final.CleanupOnly {
+		return mcpSaveTaskEvent(ctx, tx, task)
+	}
+	if err := mcpSaveTask(ctx, tx, task); err != nil {
+		return err
+	}
+	event, err := json.Marshal(MCPEvent{Stage: task.State, Detail: task.Error, At: task.UpdatedAt})
 	if err != nil {
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE mcp_operations SET
-		finished_at=CASE WHEN status='completed' THEN finished_at ELSE ? END,
-		timeline=CASE WHEN status='completed' THEN timeline
+		finished_at=CASE WHEN status=? AND finished_at<>'' THEN finished_at ELSE ? END,
+		timeline=CASE WHEN status=? AND finished_at<>'' THEN timeline
 			ELSE json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?)) END,
-		status='completed', error='', error_code=''
+		status=?, error=?, error_code=''
 		WHERE id=? AND task_id=?`,
-		mcpDate(task.UpdatedAt), string(event), task.OperationID, task.ID)
-	if err := mcpChanged(result, err); err != nil {
-		return err
-	}
-	return mcpSaveTask(ctx, tx, task)
+		task.State, mcpDate(task.UpdatedAt), task.State, string(event),
+		task.State, task.Error, task.OperationID, task.ID)
+	return mcpChanged(result, err)
 }
 
 func (s *Store) MCPSaveTaskEvent(ctx context.Context, task MCPTask) error {
-	return s.tx(ctx, false, func(tx *sql.Tx) error {
-		if err := mcpSaveTask(ctx, tx, task); err != nil {
-			return err
-		}
-		event, err := json.Marshal(MCPEvent{Stage: task.State, Detail: task.Error, At: task.UpdatedAt})
-		if err != nil {
-			return err
-		}
-		result, err := tx.ExecContext(ctx, `UPDATE mcp_operations SET timeline=json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?)) WHERE id=?`, string(event), task.OperationID)
-		return mcpChanged(result, err)
-	})
+	return s.tx(ctx, false, func(tx *sql.Tx) error { return mcpSaveTaskEvent(ctx, tx, task) })
+}
+
+func mcpSaveTaskEvent(ctx context.Context, tx *sql.Tx, task MCPTask) error {
+	current, err := scanMCPTask(tx.QueryRowContext(ctx,
+		"SELECT "+mcpTaskColumns+" FROM mcp_tasks WHERE id=?",
+		task.ID))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if current.OperationID == task.OperationID && current.KeyID == task.KeyID &&
+		current.ConnectionID == task.ConnectionID && current.State == "completed" {
+		return nil
+	}
+	if err := mcpSaveTask(ctx, tx, task); err != nil {
+		return err
+	}
+	event, err := json.Marshal(MCPEvent{Stage: task.State, Detail: task.Error, At: task.UpdatedAt})
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE mcp_operations SET timeline=json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?)) WHERE id=?`, string(event), task.OperationID)
+	return mcpChanged(result, err)
 }
 
 func mcpSaveTask(ctx context.Context, tx *sql.Tx, task MCPTask) error {
