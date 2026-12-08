@@ -47,4 +47,4 @@ Windows ACLs, handle-based rename, agent, system credentials, window interaction
 
 Recent ShellCard scroll-edge fixes passed existing tests, static checks, and builds, but have not received another native GPU visual check. Record device, server, and visual results separately; do not infer them from old logs or the presence of code.
 
-See [mise.toml](../mise.toml) and [scripts/gate.py](../scripts/gate.py) for check commands, controlled fixtures, and native E2E entry points.
+See [mise.toml](../mise.toml) and [tools/check/gate.py](../tools/check/gate.py) for check commands, controlled fixtures, and native E2E entry points.

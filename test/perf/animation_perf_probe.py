@@ -57,6 +57,6 @@ def add_presentation_probe(mygo_dir: Path, overlay_dir: Path, mapping: dict[str,
         target.write_text(code)
         mapping[str(source)] = str(target)
 
-    templates = Path(__file__).resolve().parents[1] / "dev/ssh-integration"
+    templates = Path(__file__).resolve().parents[2] / "test/e2e/ssh-integration"
     mapping[str(metal / "zz_animation_probe_darwin.go")] = str(templates / "animation-present.go.in")
     mapping[str(mygo_dir / "zz_animation_activity_darwin.go")] = str(templates / "animation-activity.go.in")

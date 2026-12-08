@@ -34,7 +34,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl
 
       - name: 扫描当前文件与 Git 历史
-        run: bash scripts/check-secrets.sh
+        run: bash tools/check/check-secrets.sh
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -43,7 +43,7 @@ jobs:
           cache: false
 
       - name: 核对提交范围的仓库约束
-        run: python3 -B scripts/repo_rules.py --github
+        run: python3 -B tools/check/repo_rules.py --github
 
       - name: 检查 Go 格式
         run: |
@@ -56,20 +56,24 @@ jobs:
       - name: 检查 Python 脚本语法
         run: |
           python3 - <<'PY'
-          import ast
           from pathlib import Path
+          import py_compile
+          import tempfile
 
-          for source in Path("scripts").glob("*.py"):
-              ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+          with tempfile.TemporaryDirectory() as tmp:
+              for root in (Path("tools"), Path("test")):
+                  for source in sorted(root.rglob("*.py")):
+                      py_compile.compile(str(source), cfile=str(Path(tmp) / (source.stem + ".pyc")), doraise=True)
           PY
-          python3 -B -m unittest discover -s scripts -p 'test_*.py'
+          python3 -B -m unittest discover -s tools/check -p 'test_*.py'
+          python3 -B -m unittest discover -s test/perf -p 'test_*.py'
 
       - name: 检查第三方许可汇总
-        run: python3 scripts/licenses.py --check
+        run: python3 tools/check/licenses.py --check
 
       - name: 检查语言资源
         run: |
-          python3 scripts/i18n.py
+          python3 tools/check/i18n.py
           go tool mygo i18n check
           go tool mygo generate
           git diff --exit-code -- internal/desktop/locales/catalog_gen.go

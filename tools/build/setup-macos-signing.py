@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 CERTIFICATE = ROOT / "assets/signing/burrow-local.pem"
 IDENTITY_NAME = "Burrow Local Code Signing"
 
@@ -99,7 +99,7 @@ def main():
             )
     else:
         if args.check:
-            raise RuntimeError("Run scripts/setup-macos-signing.py once to create the signing identity")
+            raise RuntimeError("Run tools/build/setup-macos-signing.py once to create the signing identity")
         matching = [digest for digest, name in available if name == IDENTITY_NAME]
         if len(matching) > 1:
             raise RuntimeError("More than one Burrow signing identity exists; resolve it before setup")

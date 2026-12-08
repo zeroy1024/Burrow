@@ -11,7 +11,7 @@ import resvg_py
 
 
 def main():
-    assets = Path(__file__).resolve().parent.parent / "assets"
+    assets = Path(__file__).resolve().parents[2] / "assets"
     image = resvg_py.svg_to_bytes(
         svg_path=str(assets / "tray-template.svg"),
         width=72,

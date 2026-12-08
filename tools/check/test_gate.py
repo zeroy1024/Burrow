@@ -59,7 +59,7 @@ class CommitGateTests(unittest.TestCase):
         sequence = Mock()
         for name, layer in layers.items():
             sequence.attach_mock(layer, name)
-        paths = ["internal/desktop/app.go", "internal/mcp/tools.go"]
+        paths = ["internal/desktop/shell/shell.go", "internal/mcp/tools.go"]
         with (
             patch.object(sys, "argv", ["gate.py", "--base", "base"]),
             patch.object(gate, "LAYERS", layers),

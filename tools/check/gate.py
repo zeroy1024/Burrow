@@ -20,8 +20,8 @@ import time
 import repo_rules
 
 
-REPO = Path(__file__).resolve().parents[1]
-SERVER = REPO / "scripts/ssh-integration-server.py"
+REPO = Path(__file__).resolve().parents[2]
+SERVER = REPO / "test/e2e/ssh-integration-server.py"
 FIXTURES = dict(ftp=["--ftp"], ftps=["--ftps"], ftps_implicit=["--ftps", "--implicit"], gateways=["--gateways"])
 
 
@@ -129,7 +129,7 @@ def native():
     require_macos("native")
     with build_template() as template, fixtures(("ftp", "gateways")) as env:
         for mode in ([], ["--concurrent-split"], ["--file-protocols"], ["--core-e2e"], ["--coverage"], ["--migration"]):
-            subprocess.run([sys.executable, "-B", "-u", str(REPO / "scripts/ssh-integration-ui.py"),
+            subprocess.run([sys.executable, "-B", "-u", str(REPO / "test/e2e/ssh-integration-ui.py"),
                             "--template", template, *mode],
                            cwd=REPO, env=env, check=True)
 
@@ -137,7 +137,7 @@ def native():
 def mcp():
     require_macos("mcp")
     with build_template() as template, fixtures(("ftp", "ftps", "ftps_implicit")) as env:
-        subprocess.run([sys.executable, "-B", "-u", str(REPO / "scripts/mcp-integration-ui.py"),
+        subprocess.run([sys.executable, "-B", "-u", str(REPO / "test/e2e/mcp-integration-ui.py"),
                         "--template", template],
                        cwd=REPO, env=env, check=True)
 
@@ -160,9 +160,10 @@ def standard_checks(base, head, paths):
     if subprocess.run(["git", "diff", "--check", base, head], cwd=REPO, env=env,
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         raise RuntimeError("git diff --check failed for the selected commits")
-    run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")
-    run(sys.executable, "-B", "scripts/licenses.py", "--check")
-    run(sys.executable, "-B", "scripts/i18n.py")
+    run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/check", "-p", "test_*.py")
+    run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "test/perf", "-p", "test_*.py")
+    run(sys.executable, "-B", "tools/check/licenses.py", "--check")
+    run(sys.executable, "-B", "tools/check/i18n.py")
     run("go", "tool", "mygo", "i18n", "check")
     run("go", "tool", "mygo", "generate")
     for command in (("go", "mod", "verify"), ("go", "vet", "./..."), ("go", "test", "./..."),

@@ -24,6 +24,12 @@ import sys
 import tempfile
 import time
 
+_E2E_DIR = Path(__file__).resolve().parent
+_CHECK_DIR = Path(__file__).resolve().parents[2] / "tools/check"
+for _path in (str(_E2E_DIR), str(_CHECK_DIR)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
 from gate import macos_template_path
 
 
@@ -630,8 +636,8 @@ func (secrets) DeleteSecret(service, account string) error {
     pane_probe = overlay_dir / "pane-view.go"
     pane_probe.write_text(instrumented)
     mapping[str(pane_view)] = str(pane_probe)
-    mapping[str(repo / "internal/desktop/vt/zz_pane_observation.go")] = str(repo / "dev/ssh-integration/pane-observation.go.in")
-    mapping[str(repo / "internal/desktop/zz_pane_capture.go")] = str(repo / "dev/ssh-integration/pane-capture.go.in")
+    mapping[str(repo / "internal/desktop/vt/zz_pane_observation.go")] = str(repo / "test/e2e/ssh-integration/pane-observation.go.in")
+    mapping[str(repo / "internal/desktop/zz_pane_capture.go")] = str(repo / "test/e2e/ssh-integration/pane-capture.go.in")
     extra = overlay_dir / "integration_probe.go"
     extra.write_text(PROBE_SOURCE)
     mapping[str(repo / "internal/desktop/zz_docker_integration_probe.go")] = str(extra)
@@ -1443,7 +1449,7 @@ def main():
     modes.add_argument("--migration", action="store_true", help="run device migration between isolated configurations")
     parser.add_argument("--scenario", action="append", help="with --coverage: run only the named scenario; repeatable")
     args = parser.parse_args()
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[2]
     task_dir = Path(os.environ["BURROW_TEST_DIR"]).resolve()
     if not args.prepare_only:
         ensure_unlocked()

@@ -50,19 +50,19 @@ class RepositoryRuleTests(unittest.TestCase):
             (["internal/desktop/locales/text.go"], "", ["protocol", "native"]),
             (["internal/design/termtheme/scheme.go"], "", ["protocol", "native"]),
             (["internal/desktop/uikit/mcp.go"], "", ["protocol", "native", "mcp"]),
-            (["dev/ssh-integration/pane-capture.go.in"], "", ["protocol", "native", "mcp"]),
-            (["scripts/ssh_e2e_terminal.py"], "", ["protocol", "native"]),
-            (["other/scripts/ssh_e2e_terminal.py"], "", ["protocol"]),
-            (["scripts/gate.py"], "", ["protocol", "native", "mcp"]),
-            (["scripts/ssh-integration-server.py"], "", ["protocol", "native", "mcp"]),
-            (["scripts/ssh-integration-ui.py"], "", ["protocol", "native", "mcp"]),
-            (["scripts/mcp-integration-ui.py"], "", ["protocol", "mcp"]),
-            (["dev/mcp-integration/probe.go.tmpl"], "", ["protocol", "mcp"]),
-            (["internal/desktop/mcp_backend.go"], "", ["protocol", "native", "mcp"]),
-            (["internal/desktop/agent_view.go"], "", ["protocol", "native", "mcp"]),
+            (["test/e2e/ssh-integration/pane-capture.go.in"], "", ["protocol", "native", "mcp"]),
+            (["test/e2e/ssh_e2e_terminal.py"], "", ["protocol", "native"]),
+            (["other/test/e2e/ssh_e2e_terminal.py"], "", ["protocol"]),
+            (["tools/check/gate.py"], "", ["protocol", "native", "mcp"]),
+            (["test/e2e/ssh-integration-server.py"], "", ["protocol", "native", "mcp"]),
+            (["test/e2e/ssh-integration-ui.py"], "", ["protocol", "native", "mcp"]),
+            (["test/e2e/mcp-integration-ui.py"], "", ["protocol", "mcp"]),
+            (["test/e2e/mcp-integration/probe.go.tmpl"], "", ["protocol", "mcp"]),
+            (["internal/desktop/views/mcp/mcp_ui.go"], "", ["protocol", "native", "mcp"]),
+            (["internal/desktop/views/mcp/agent_view.go"], "", ["protocol", "native", "mcp"]),
             (["internal/infra/store/mcp.go"], "", ["protocol", "mcp"]),
             (["internal/infra/store/mcp_schema.sql"], "", ["protocol", "mcp"]),
-            (["internal/desktop/window.go", "internal/mcp/tools.go"], "", ["protocol", "native", "mcp"]),
+            (["internal/desktop/shell/shell.go", "internal/mcp/tools.go"], "", ["protocol", "native", "mcp"]),
             (["CHANGELOG.md"], "v1.0.1", ["protocol", "native", "mcp"]),
         ):
             with self.subTest(paths=paths, tag=tag):
@@ -93,7 +93,9 @@ class RepositoryRuleTests(unittest.TestCase):
                 with self.assertRaises(repo_rules.RuleError) as caught:
                     repo_rules.check_added_lines(".github/workflows/package.yml", [line])
                 self.assertNotIn("local-disposable-value", str(caught.exception))
-        repo_rules.check_added_lines("scripts/build.py", ["# UPX is prohibited"])
+        repo_rules.check_added_lines("tools/build/build.py", ["# UPX is prohibited"])
+        with self.assertRaises(repo_rules.RuleError):
+            repo_rules.check_added_lines("tools/build/build.py", ["apt-get install upx-ucl"])
         repo_rules.check_added_lines("docs/development.md", ["UPX is prohibited"])
 
     def test_built_binary_with_known_packer_headers_is_rejected(self):

@@ -80,7 +80,7 @@ def start_ftp(project, tls_mode="none"):
     runtime = Path(os.environ["BURROW_TEST_DIR"]).resolve()
     password = (runtime / "password").read_text()
     image = "burrow/integration-ftpd:local"
-    subprocess.run(["docker", "build", "-t", image, str(project / "dev/ftp-integration")], check=True)
+    subprocess.run(["docker", "build", "-t", image, str(project / "test/e2e/ftp-integration")], check=True)
     first, last = passive_range()
     name = "burrow-" + ("ftp" if tls_mode == "none" else "ftps-" + tls_mode) + "-integration-" + secrets.token_hex(4)
     port = 990 if tls_mode == "implicit" else 21
@@ -147,7 +147,7 @@ def start_gateways(project):
                    input=("burrow:" + password + "\n").encode(), check=True)
 
     image = "burrow/integration-gateway:local"
-    subprocess.run(["docker", "build", "-t", image, str(project / "dev/gateway-integration")], check=True)
+    subprocess.run(["docker", "build", "-t", image, str(project / "test/e2e/gateway-integration")], check=True)
 
     socks = "burrow-socks-integration-" + suffix
     subprocess.run(["docker", "create", "--name", socks, *labels,
@@ -224,7 +224,7 @@ def main():
     parser.add_argument("--implicit", action="store_true", help="use implicit FTPS instead of explicit AUTH TLS")
     parser.add_argument("--scratch", default="/private/tmp", help="parent directory for isolated SSH fixture data")
     args = parser.parse_args()
-    project = Path(__file__).resolve().parents[1]
+    project = Path(__file__).resolve().parents[2]
     if args.ftp and args.ftps or args.implicit and not args.ftps:
         parser.error("use --ftp, --ftps, or --ftps --implicit")
     if args.gateways:
@@ -255,7 +255,7 @@ def main():
     authorized = runtime / "authorized_keys"
     authorized.write_bytes((runtime / "key_plain.pub").read_bytes() + (runtime / "key_encrypted.pub").read_bytes())
     image = "burrow/integration-sshd:local"
-    subprocess.run(["docker", "build", "-t", image, str(project / "dev/ssh-integration")], check=True)
+    subprocess.run(["docker", "build", "-t", image, str(project / "test/e2e/ssh-integration")], check=True)
     name = "burrow-integration-" + secrets.token_hex(4)
     subprocess.run(
         ["docker", "run", "-d", "--name", name, *integration_labels(),

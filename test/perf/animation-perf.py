@@ -14,8 +14,15 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+
+_PERF_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+for _path in (str(_PERF_DIR), str(_REPO_ROOT / "tools/check"), str(_REPO_ROOT / "test/e2e")):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 from animation_perf_probe import add_presentation_probe
 from animation_perf_report import write_report
@@ -28,7 +35,7 @@ FRAME_LOG = re.compile(r"mygo: frame @([0-9.]+) (\d+ took .*)")
 
 
 def native_driver():
-    spec = importlib.util.spec_from_file_location("burrow_native_integration", REPO / "scripts/ssh-integration-ui.py")
+    spec = importlib.util.spec_from_file_location("burrow_native_integration", REPO / "test/e2e/ssh-integration-ui.py")
     driver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(driver)
     return driver
@@ -37,7 +44,7 @@ def native_driver():
 def add_animation_overlays(native, sdk, overlay_dir, mapping):
     add_presentation_probe(sdk, overlay_dir, mapping)
     desktop = REPO / "internal/desktop"
-    mapping[str(desktop / "zz_animation_startup.go")] = str(REPO / "dev/ssh-integration/animation-startup.go.in")
+    mapping[str(desktop / "zz_animation_startup.go")] = str(REPO / "test/e2e/ssh-integration/animation-startup.go.in")
     # Reuse the same host clock for timing windows and diagnostic logs.
     patches = {
         desktop / "startup_splash.go": (

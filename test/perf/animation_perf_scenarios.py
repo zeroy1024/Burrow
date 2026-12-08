@@ -1,8 +1,14 @@
 """Native animation scenarios using disposable E2E fixtures and real input."""
 
 import json
+from pathlib import Path
+import sys
 import time
 import uuid
+
+_E2E_DIR = str(Path(__file__).resolve().parents[2] / "test/e2e")
+if _E2E_DIR not in sys.path:
+    sys.path.insert(0, _E2E_DIR)
 
 from ssh_e2e_coverage import _checked, _preferences, _settings_page
 from ssh_e2e_scenarios import (

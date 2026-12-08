@@ -4,67 +4,135 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-const modulePrefix = "github.com/zeroy1024/Burrow/"
+const (
+	modulePrefix = "github.com/zeroy1024/Burrow/"
+	mygoModule   = "github.com/egoist/mygo"
+)
+
+type archLayer int
+
+const (
+	layerL0Domain archLayer = iota
+	layerDesign
+	layerL1Infra
+	layerL2Service
+	layerL3App
+	layerL4MCP
+	layerL4Desktop
+)
+
+func (l archLayer) String() string {
+	switch l {
+	case layerL0Domain:
+		return "L0Domain"
+	case layerDesign:
+		return "Design"
+	case layerL1Infra:
+		return "L1Infra"
+	case layerL2Service:
+		return "L2Service"
+	case layerL3App:
+		return "L3App"
+	case layerL4MCP:
+		return "L4MCP"
+	case layerL4Desktop:
+		return "L4Desktop"
+	default:
+		return "Unknown"
+	}
+}
+
+func isMygoImport(imp string) bool {
+	return imp == mygoModule || strings.HasPrefix(imp, mygoModule+"/")
+}
+
+func goBinaryPath() string {
+	name := "go"
+	if runtime.GOOS == "windows" {
+		name = "go.exe"
+	}
+	if goroot := runtime.GOROOT(); goroot != "" {
+		candidate := filepath.Join(goroot, "bin", name)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return name
+}
 
 func TestPackageLayerBoundaries(t *testing.T) {
-	stdlibOnly := map[string]bool{
-		"internal/design/theme":     true,
-		"internal/design/termtheme": true,
-	}
-	forbidden := map[string][]string{
-		"internal/desktop/uikit": {
-			"internal/app",
-			"internal/desktop",
-			"internal/domain/profile",
-			"internal/domain/workspace",
-			"internal/infra/fileclient",
-			"internal/infra/hostinfo",
-			"internal/infra/localfs",
-			"internal/infra/migration",
-			"internal/infra/session",
-			"internal/infra/shellcmd",
-			"internal/infra/sshclient",
-			"internal/infra/store",
-			"internal/infra/vault",
-			"internal/infra/wggateway",
-			"internal/mcp",
-			"internal/service/catalog",
-			"internal/service/conn",
-			"internal/service/monitor",
-			"internal/service/transfer",
-		},
-		"internal/infra/store": {
-			"internal/app",
-			"internal/desktop",
-			"internal/desktop/locales",
-			"internal/desktop/uikit",
-			"internal/desktop/vt",
-			"internal/infra/vault",
-			"internal/mcp",
-		},
-		"internal/mcp": {
-			"internal/desktop",
-			"internal/desktop/locales",
-			"internal/desktop/uikit",
-			"internal/desktop/vt",
-			"internal/infra/vault",
-		},
-		"internal/desktop/vt": {
-			"internal/desktop",
-			"internal/infra/sshclient",
-			"internal/infra/store",
-			"internal/infra/vault",
-		},
+	pkgLayers := map[string]archLayer{
+		// L0Domain: Go stdlib + L0Domain only.
+		"internal/domain/errcode":   layerL0Domain,
+		"internal/domain/profile":   layerL0Domain,
+		"internal/domain/workspace": layerL0Domain,
+
+		// Design: Go stdlib + Design only.
+		"internal/design/theme":     layerDesign,
+		"internal/design/termtheme": layerDesign,
+
+		// L1Infra: L0Domain + L1Infra only.
+		"internal/infra/fileclient": layerL1Infra,
+		"internal/infra/hostinfo":   layerL1Infra,
+		"internal/infra/localfs":    layerL1Infra,
+		"internal/infra/migration":  layerL1Infra,
+		"internal/infra/session":    layerL1Infra,
+		"internal/infra/shellcmd":   layerL1Infra,
+		"internal/infra/sshclient":  layerL1Infra,
+		"internal/infra/store":      layerL1Infra,
+		"internal/infra/vault":      layerL1Infra,
+		"internal/infra/wggateway":  layerL1Infra,
+
+		// L2Service: L0Domain + Design + L1Infra only (no cross-L2 edges).
+		"internal/service/catalog":  layerL2Service,
+		"internal/service/conn":     layerL2Service,
+		"internal/service/monitor":  layerL2Service,
+		"internal/service/transfer": layerL2Service,
+
+		// L3App: L0Domain + Design + L1Infra + L2Service.
+		"internal/app": layerL3App,
+
+		// L4MCP: L0Domain + Design + L1Infra + L2Service + L3App.
+		"internal/mcp": layerL4MCP,
+
+		// L4Desktop: desktop entry, host adapter, locales, UI kit, VT, views, and shell.
+		"internal/desktop":                layerL4Desktop,
+		"internal/desktop/host":           layerL4Desktop,
+		"internal/desktop/locales":        layerL4Desktop,
+		"internal/desktop/shell":          layerL4Desktop,
+		"internal/desktop/uikit":          layerL4Desktop,
+		"internal/desktop/vt":             layerL4Desktop,
+		"internal/desktop/views/catalog":  layerL4Desktop,
+		"internal/desktop/views/files":    layerL4Desktop,
+		"internal/desktop/views/gateway":  layerL4Desktop,
+		"internal/desktop/views/mcp":      layerL4Desktop,
+		"internal/desktop/views/settings": layerL4Desktop,
+		"internal/desktop/views/ssh":      layerL4Desktop,
 	}
 
+	allowedLayers := map[archLayer][]archLayer{
+		layerL0Domain:  {layerL0Domain},
+		layerDesign:    {layerDesign},
+		layerL1Infra:   {layerL0Domain, layerL1Infra},
+		layerL2Service: {layerL0Domain, layerDesign, layerL1Infra},
+		layerL3App:     {layerL0Domain, layerDesign, layerL1Infra, layerL2Service},
+		layerL4MCP:     {layerL0Domain, layerDesign, layerL1Infra, layerL2Service, layerL3App},
+		layerL4Desktop: {layerL0Domain, layerDesign, layerL1Infra, layerL2Service, layerL3App, layerL4MCP, layerL4Desktop},
+	}
+
+	seen := make(map[string]bool, len(pkgLayers))
+	unregistered := make(map[string]bool)
 	fset := token.NewFileSet()
+
 	err := filepath.WalkDir("internal", func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -73,6 +141,16 @@ func TestPackageLayerBoundaries(t *testing.T) {
 			return nil
 		}
 		pkgDir := filepath.ToSlash(filepath.Dir(path))
+		srcLayer, ok := pkgLayers[pkgDir]
+		if !ok {
+			if !unregistered[pkgDir] {
+				unregistered[pkgDir] = true
+				t.Errorf("unregistered internal package %q (discovered via %s); register it in arch_test.go", pkgDir, path)
+			}
+			return nil
+		}
+		seen[pkgDir] = true
+
 		file, parseErr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
 		if parseErr != nil {
 			return parseErr
@@ -82,16 +160,47 @@ func TestPackageLayerBoundaries(t *testing.T) {
 			if unquoteErr != nil {
 				return unquoteErr
 			}
-			if stdlibOnly[pkgDir] {
-				first, _, _ := strings.Cut(imp, "/")
-				if strings.Contains(first, ".") {
-					t.Errorf("%s imports non-stdlib package %q; %s must remain stdlib-only", path, imp, pkgDir)
-				}
+			first, _, _ := strings.Cut(imp, "/")
+			if !strings.Contains(first, ".") {
+				continue // Go standard library.
 			}
-			if denied, ok := forbidden[pkgDir]; ok && strings.HasPrefix(imp, modulePrefix) {
+
+			if strings.HasPrefix(imp, modulePrefix) {
 				rel := strings.TrimPrefix(imp, modulePrefix)
-				if slices.Contains(denied, rel) {
-					t.Errorf("%s imports forbidden package %q (layering violation for %s)", path, rel, pkgDir)
+				if rel == "assets" {
+					if srcLayer != layerL4Desktop || pkgDir == "internal/desktop/locales" {
+						t.Errorf("%s imports %q; assets is only allowed in L4Desktop UI/host packages", path, rel)
+					}
+					continue
+				}
+				dstLayer, known := pkgLayers[rel]
+				if !known {
+					t.Errorf("%s imports unregistered module package %q", path, rel)
+					continue
+				}
+				if !slices.Contains(allowedLayers[srcLayer], dstLayer) {
+					t.Errorf("%s (%s) imports %q (%s); disallowed layer dependency", path, srcLayer, rel, dstLayer)
+					continue
+				}
+				checkPackageSpecificImport(t, path, pkgDir, rel, dstLayer)
+				continue
+			}
+
+			// External third-party import.
+			if srcLayer == layerL0Domain || srcLayer == layerDesign {
+				t.Errorf("%s imports third-party package %q; %s must remain stdlib-only", path, imp, srcLayer)
+				continue
+			}
+			if srcLayer != layerL4Desktop && isMygoImport(imp) {
+				t.Errorf("%s imports forbidden mygo package %q; %s must stay headless", path, imp, srcLayer)
+				continue
+			}
+			if strings.HasPrefix(pkgDir, "internal/desktop/views/") && isMygoImport(imp) {
+				allowed := imp == mygoModule+"/ui" ||
+					imp == mygoModule+"/i18n" ||
+					(pkgDir == "internal/desktop/views/ssh" && imp == mygoModule+"/plugins/terminal")
+				if !allowed {
+					t.Errorf("%s imports disallowed mygo package %q; views may only import mygo/ui, mygo/i18n (and mygo/plugins/terminal in views/ssh)", path, imp)
 				}
 			}
 		}
@@ -99,6 +208,97 @@ func TestPackageLayerBoundaries(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk internal packages: %v", err)
+	}
+
+	for pkg := range pkgLayers {
+		if !seen[pkg] {
+			t.Errorf("registered package %q has no non-test .go files; remove stale entry from arch_test.go", pkg)
+		}
+	}
+}
+
+func checkPackageSpecificImport(t *testing.T, path, pkgDir, rel string, dstLayer archLayer) {
+	t.Helper()
+	switch pkgDir {
+	case "internal/infra/store":
+		if rel == "internal/infra/vault" {
+			t.Errorf("%s imports forbidden package %q (store must not depend on vault)", path, rel)
+		}
+	case "internal/mcp":
+		if rel == "internal/infra/vault" {
+			t.Errorf("%s imports forbidden package %q (mcp must not depend directly on vault)", path, rel)
+		}
+	case "internal/desktop":
+		if rel != "internal/desktop/shell" {
+			t.Errorf("%s imports %q; thin internal/desktop entry may only import internal/desktop/shell", path, rel)
+		}
+	case "internal/desktop/locales":
+		if dstLayer != layerL0Domain {
+			t.Errorf("%s imports %q; internal/desktop/locales may only import L0Domain packages", path, rel)
+		}
+	case "internal/desktop/uikit":
+		if dstLayer != layerDesign && rel != "internal/desktop/locales" {
+			t.Errorf("%s imports forbidden package %q; uikit may only import Design, internal/desktop/locales, and assets", path, rel)
+		}
+	case "internal/desktop/host":
+		if rel == "internal/desktop" ||
+			rel == "internal/desktop/shell" ||
+			rel == "internal/desktop/vt" ||
+			rel == "internal/mcp" ||
+			strings.HasPrefix(rel, "internal/desktop/views/") {
+			t.Errorf("%s imports forbidden package %q (layering violation for internal/desktop/host)", path, rel)
+		}
+	case "internal/desktop/vt":
+		if rel == "internal/desktop" ||
+			rel == "internal/desktop/shell" ||
+			strings.HasPrefix(rel, "internal/desktop/views/") ||
+			rel == "internal/infra/sshclient" ||
+			rel == "internal/infra/store" ||
+			rel == "internal/infra/vault" ||
+			rel == "internal/mcp" {
+			t.Errorf("%s imports forbidden package %q (layering violation for internal/desktop/vt)", path, rel)
+		}
+	case "internal/desktop/shell":
+		if rel == "internal/desktop" {
+			t.Errorf("%s imports forbidden root entry package %q", path, rel)
+		}
+	default:
+		if strings.HasPrefix(pkgDir, "internal/desktop/views/") {
+			if rel == "internal/desktop" ||
+				rel == "internal/desktop/shell" ||
+				strings.HasPrefix(rel, "internal/desktop/views/") {
+				t.Errorf("%s imports forbidden package %q (views must stay isolated from desktop root, shell, and sibling views)", path, rel)
+			}
+		}
+	}
+}
+
+func TestHeadlessCoreZeroMygo(t *testing.T) {
+	goBin := goBinaryPath()
+	cmd := exec.Command(
+		goBin, "list", "-deps",
+		"./internal/domain/...",
+		"./internal/design/...",
+		"./internal/infra/...",
+		"./internal/service/...",
+		"./internal/app",
+		"./internal/mcp",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s list -deps failed: %v\n%s", goBin, err, out)
+	}
+	for dep := range strings.SplitSeq(string(out), "\n") {
+		dep = strings.TrimSpace(dep)
+		if dep == "" {
+			continue
+		}
+		if isMygoImport(dep) {
+			t.Errorf("headless core transitively depends on forbidden mygo package %q", dep)
+		}
+		if dep == modulePrefix+"internal/desktop" || strings.HasPrefix(dep, modulePrefix+"internal/desktop/") {
+			t.Errorf("headless core transitively depends on forbidden desktop package %q", dep)
+		}
 	}
 }
 

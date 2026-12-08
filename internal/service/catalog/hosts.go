@@ -26,7 +26,7 @@ const (
 )
 
 // defaultPersonalGroupName is the legacy default personal group name ("个人"),
-// written using Unicode escapes so scripts/i18n.py does not flag it as an
+// written using Unicode escapes so tools/check/i18n.py does not flag it as an
 // untranslated UI literal.
 const defaultPersonalGroupName = "\u4e2a\u4eba"
 

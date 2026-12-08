@@ -27,7 +27,7 @@ type gatewayFixture struct {
 }
 
 // wireGuardFixture loads the disposable peer started by
-// scripts/ssh-integration-server.py --gateways. The SSH target is a Docker
+// test/e2e/ssh-integration-server.py --gateways. The SSH target is a Docker
 // bridge address that the host cannot reach without the tunnel.
 func wireGuardFixture(t *testing.T) (gatewayFixture, wggateway.Config, wggateway.Credential) {
 	t.Helper()

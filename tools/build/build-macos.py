@@ -11,10 +11,12 @@ import sys
 
 import dmgbuild
 
+project_root = Path(__file__).resolve().parents[2]
+_check_dir = str(project_root / "tools/check")
+if _check_dir not in sys.path:
+    sys.path.insert(0, _check_dir)
+
 from repo_rules import check_runtime_binaries
-
-
-project_root = Path(__file__).resolve().parent.parent
 config = json.loads((project_root / "mygo.json").read_text(encoding="utf-8"))
 parser = argparse.ArgumentParser(description="Build the macOS APP, DMG, and ZIP")
 parser.add_argument("--arch", choices=("amd64", "arm64"))
@@ -29,7 +31,7 @@ app_path = output_dir / f"{config['name']}.app"
 
 if not args.dmg_only:
     subprocess.run(
-        [sys.executable, str(project_root / "scripts/setup-macos-signing.py"), "--check"],
+        [sys.executable, str(project_root / "tools/build/setup-macos-signing.py"), "--check"],
         cwd=project_root,
         check=True,
     )

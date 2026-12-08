@@ -9,12 +9,15 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 import zipfile
 
+project_root = Path(__file__).resolve().parents[2]
+_check_dir = str(project_root / "tools/check")
+if _check_dir not in sys.path:
+    sys.path.insert(0, _check_dir)
+
 from repo_rules import check_runtime_binaries
-
-
-project_root = Path(__file__).resolve().parent.parent
 
 
 def main():
@@ -40,7 +43,7 @@ def main():
         if system == "darwin":
             # Keep the existing signed APP and custom DMG/ZIP delivery intact.
             subprocess.run(
-                ["uv", "run", "--script", "scripts/build-macos.py", "--arch", arch],
+                ["uv", "run", "--script", "tools/build/build-macos.py", "--arch", arch],
                 cwd=project_root,
                 check=True,
             )

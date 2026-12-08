@@ -14,7 +14,7 @@
 | Linux amd64 | 已有目标编译检查；构建入口复用 MyGo | 未验证发行版依赖、X11/Wayland、系统凭据及桌面交互 |
 | Linux arm64 | 构建入口可选择 | 本次未验证 |
 
-构建方式与产物位置见 [mise.toml](../mise.toml) 与 [scripts/build.py](../scripts/build.py)。本机构建由 MyGo 准备 NSIS，交叉构建安装程序需主机提供 `makensis`。GitHub 标签工作流使用托管 `ubuntu-24.04` 和 Apple Silicon `macos-15`，macOS 签名身份通过仓库 Secret 导入临时钥匙串。工作流配置存在不表示标签触发、附件上传或原生运行已经通过，远端结果需分别记录。
+构建方式与产物位置见 [mise.toml](../mise.toml) 与 [tools/build/build.py](../tools/build/build.py)。本机构建由 MyGo 准备 NSIS，交叉构建安装程序需主机提供 `makensis`。GitHub 标签工作流使用托管 `ubuntu-24.04` 和 Apple Silicon `macos-15`，macOS 签名身份通过仓库 Secret 导入临时钥匙串。工作流配置存在不表示标签触发、附件上传或原生运行已经通过，远端结果需分别记录。
 
 ## 已接入的平台差异
 

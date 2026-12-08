@@ -28,7 +28,7 @@ NATIVE_PATHS = (
     "internal/design/theme/", "internal/design/termtheme/",
 )
 SHARED_NATIVE_TEST_PATHS = {
-    "scripts/gate.py", "scripts/ssh-integration-server.py", "scripts/ssh-integration-ui.py",
+    "tools/check/gate.py", "test/e2e/ssh-integration-server.py", "test/e2e/ssh-integration-ui.py",
 }
 SECTION = re.compile(r"^##[ \t]+(.+?)\s*$", re.MULTILINE)
 RELEASE_HEADING = re.compile(r"(\S+) - (\d{4}-\d{2}-\d{2})")
@@ -96,20 +96,19 @@ def required_layers(paths, tag=""):
         return []
     layers = ["protocol"]
     shared_native = any(
-        path in SHARED_NATIVE_TEST_PATHS or matches_file(path, "dev/ssh-integration", "pane-*.go.in")
+        path in SHARED_NATIVE_TEST_PATHS or matches_file(path, "test/e2e/ssh-integration", "pane-*.go.in")
         for path in paths
     )
     if shared_native or any(
-        path.startswith(NATIVE_PATHS) or matches_file(path, "scripts", "ssh_e2e_*.py") for path in paths
+        path.startswith(NATIVE_PATHS) or matches_file(path, "test/e2e", "ssh_e2e_*.py") for path in paths
     ):
         layers.append("native")
     if shared_native or any(
         path.startswith("internal/mcp/")
-        or matches_file(path, "internal/desktop", "mcp*.go")
-        or matches_file(path, "internal/desktop", "agent*.go")
+        or path.startswith("internal/desktop/views/mcp/")
         or matches_file(path, "internal/infra/store", "mcp*.go")
         or matches_file(path, "internal/infra/store", "mcp*.sql")
-        or path in ("internal/desktop/uikit/mcp.go", "scripts/mcp-integration-ui.py", "dev/mcp-integration/probe.go.tmpl")
+        or path in ("internal/desktop/uikit/mcp.go", "test/e2e/mcp-integration-ui.py", "test/e2e/mcp-integration/probe.go.tmpl")
         for path in paths
     ):
         layers.append("mcp")
@@ -204,7 +203,7 @@ def changelog_at(commit):
 def build_automation(path):
     name = Path(path).name
     return path.startswith(".github/workflows/") or path in {"mise.toml", "mygo.json", "Makefile"} or (
-        path.startswith("scripts/") and not name.startswith("test_") and name != "repo_rules.py"
+        path.startswith("tools/") and not name.startswith("test_") and name != "repo_rules.py"
     )
 
 

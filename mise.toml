@@ -4,16 +4,16 @@ uv = "0.13.6"
 
 [tasks.build]
 description = "构建当前平台产物，可用 --platform 指定 macOS/Windows/Linux"
-run = "uv run --script scripts/build.py"
+run = "uv run --script tools/build/build.py"
 
 [tasks.gate]
 description = "推送前门禁，使用 --base 按 Git 差异执行，也可直接选择 protocol/native/mcp/all"
-run = "python3 -B scripts/gate.py"
+run = "python3 -B tools/check/gate.py"
 
 [tasks.animation-perf]
 description = "在 macOS 原生窗口自动测量动画上屏帧并生成报告"
-run = "python3 -B -u scripts/animation-perf.py"
+run = "python3 -B -u test/perf/animation-perf.py"
 
 [tasks.i18n]
 description = "生成语言资源并检查中英文完整性"
-run = ["go tool mygo generate", "go tool mygo i18n check", "python3 scripts/i18n.py"]
+run = ["go tool mygo generate", "go tool mygo i18n check", "python3 tools/check/i18n.py"]

@@ -26,7 +26,7 @@ type gatewayFixture struct {
 }
 
 // gatewayFixtures loads the gateways started by
-// scripts/ssh-integration-server.py --gateways. Routes end at the SSH
+// test/e2e/ssh-integration-server.py --gateways. Routes end at the SSH
 // fixture's Docker bridge address, which the host cannot reach directly.
 func gatewayFixtures(t *testing.T) gatewayFixture {
 	t.Helper()

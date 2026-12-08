@@ -21,6 +21,7 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -28,11 +29,15 @@ import urllib.request
 import urllib.parse
 import uuid
 
+_CHECK_DIR = str(Path(__file__).resolve().parents[2] / "tools/check")
+if _CHECK_DIR not in sys.path:
+    sys.path.insert(0, _CHECK_DIR)
+
 from gate import macos_template_path
 
 
 def load_native(repo):
-    spec = importlib.util.spec_from_file_location("burrow_native_integration", repo / "scripts/ssh-integration-ui.py")
+    spec = importlib.util.spec_from_file_location("burrow_native_integration", repo / "test/e2e/ssh-integration-ui.py")
     native = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(native)
     return native
@@ -93,7 +98,7 @@ def prepare(repo, task_dir, native):
         raise RuntimeError("native MCP menu isolation seam changed")
     probe.write_text(source.replace(before, before + '\n mcpIntegrationMenu(),', 1))
     extra = overlay.parent / "mcp-integration-probe.go"
-    extra.write_text((repo / "dev/mcp-integration/probe.go.tmpl").read_text())
+    extra.write_text((repo / "test/e2e/mcp-integration/probe.go.tmpl").read_text())
     mapping[str(repo / "internal/desktop/zz_mcp_integration_probe.go")] = str(extra)
     original = repo / "internal/desktop/file_connections.go"
     source = original.read_text()
@@ -738,7 +743,7 @@ def main():
     args = parser.parse_args()
     if not args.fixture:
         parser.error("--fixture or BURROW_TEST_DIR is required")
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[2]
     task_dir = Path(args.fixture).resolve()
     native = load_native(repo)
     native.ensure_unlocked()

@@ -47,4 +47,4 @@ Windows 的 ACL、句柄重命名、agent、系统凭据、窗口交互和安装
 
 最近的 ShellCard 滚动边缘修复通过已有测试、静态检查和构建，尚未进行原生 GPU 视觉复测。设备、服务器和视觉结果应按实际运行单独记录，不能由历史日志或代码存在推定通过。
 
-检查命令、受控夹具与原生 E2E 入口见 [mise.toml](../mise.toml) 与 [scripts/gate.py](../scripts/gate.py)。
+检查命令、受控夹具与原生 E2E 入口见 [mise.toml](../mise.toml) 与 [tools/check/gate.py](../tools/check/gate.py)。
