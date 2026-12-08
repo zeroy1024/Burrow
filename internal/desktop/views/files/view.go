@@ -17,6 +17,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
@@ -809,21 +810,21 @@ func (v *View) HasSSHJumpRef(profileID string) bool {
 	return slices.ContainsFunc(v.sessions, has) || slices.ContainsFunc(v.closedTabs, has)
 }
 
-// KeyUseCount returns the number of unique profile/hop references to managed
-// SSH key keyID across open and recoverable file sessions.
-func (v *View) KeyUseCount(keyID string) int {
+// KeyUseRefs returns the unique profile/hop IDs referencing managed SSH key
+// keyID across open and recoverable file sessions.
+func (v *View) KeyUseRefs(keyID string) []string {
 	if v == nil || keyID == "" {
-		return 0
+		return nil
 	}
 	refs := map[string]bool{}
 	add := func(cfg profile.Config) {
 		if cfg.KeyID == keyID {
-			refs["file/"+cfg.ID] = true
+			refs[cfg.ID] = true
 		}
 		if cfg.GatewayRoute != nil {
 			for _, hop := range *cfg.GatewayRoute {
 				if hop.SSH != nil && hop.SSH.KeyID == keyID {
-					refs["file-hop/"+hop.SSH.ID] = true
+					refs[hop.SSH.ID] = true
 				}
 			}
 		}
@@ -843,7 +844,17 @@ func (v *View) KeyUseCount(keyID string) int {
 	for _, s := range v.closedTabs {
 		inspect(s)
 	}
-	return len(refs)
+	out := make([]string, 0, len(refs))
+	for id := range refs {
+		out = append(out, id)
+	}
+	return out
+}
+
+// KeyUseCount returns the number of unique profile/hop references to managed
+// SSH key keyID across open and recoverable file sessions.
+func (v *View) KeyUseCount(keyID string) int {
+	return len(v.KeyUseRefs(keyID))
 }
 
 // ClearTransientGestures cancels in-flight file drag or split-resize gestures
@@ -1089,6 +1100,9 @@ func (v *View) closeSessionAt(index int) {
 	v.sessions = slices.Delete(v.sessions, index, index+1)
 	if v.deps.App != nil && closed.restoreID != "" {
 		v.deps.App.Transfer().DetachView(closed.restoreID)
+		if isFTPProtocol(closed.endpoint.Protocol) && !v.hasTransfersForRestoreID(closed.restoreID) {
+			v.deps.App.Conn().CloseGroup(svcconn.ScopeTerminal, closed.restoreID)
+		}
 	}
 	switch {
 	case len(v.sessions) == 0:
@@ -1105,6 +1119,18 @@ func (v *View) closeSessionAt(index int) {
 		v.FocusActivePane()
 	}
 	v.markDirty()
+}
+
+func (v *View) hasTransfersForRestoreID(restoreID string) bool {
+	if v.deps.App == nil || restoreID == "" {
+		return false
+	}
+	for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
+		if task.Owner == svctransfer.OwnerDesktop && (task.RestoreID == restoreID || task.ViewID == restoreID) {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *View) setDialog(dialog *fileActionDialog) {

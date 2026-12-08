@@ -112,6 +112,7 @@ type Deps struct {
 	SaveCatalog             func(ctx context.Context, changes *store.VaultChanges) error
 	PersistBeforeExport     func(done func(error))
 	CheckThemeInUse         func(name string) string
+	ExtraKeyUseRefs         func(keyID string) []string
 	ExtraKeyUseCount        func(keyID string) int
 	IsBusy                  func() bool
 	OnPrefsApplied          func(svccatalog.Preferences)

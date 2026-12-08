@@ -29,6 +29,7 @@ type standaloneRouteRef struct {
 
 type ftpSecretKey struct {
 	scope            Scope
+	groupID          string
 	profileID        string
 	host             string
 	port             int
@@ -521,16 +522,27 @@ func (s *Service) CloseGroup(scope Scope, groupID string) {
 
 	s.mu.Lock()
 	g := s.findGroupLocked(scope, groupID)
+	clearedSecrets := false
 	if g != nil {
 		if conn := s.closeGroupLocked(g); conn != nil {
 			conns = append(conns, conn)
 		}
+	}
+	if groupID != "" {
 		for f := range s.activeFiles {
 			if f.scope == scope && f.groupID == groupID {
 				files = append(files, f)
 				delete(s.activeFiles, f)
 			}
 		}
+		for k := range s.ftpSecrets {
+			if k.scope == scope && k.groupID == groupID {
+				delete(s.ftpSecrets, k)
+				clearedSecrets = true
+			}
+		}
+	}
+	if g != nil || len(files) > 0 || clearedSecrets {
 		s.rev++
 	}
 	s.mu.Unlock()

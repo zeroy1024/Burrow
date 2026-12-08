@@ -1931,4 +1931,25 @@ func TestGroupSnapshotHasCachedFTPPasswordAndSetForwardRule(t *testing.T) {
 	if svc.HasCachedFTPPassword(ScopeMCP, ftpSpec) {
 		t.Fatal("ScopeTerminal FTP password cache leaked into ScopeMCP")
 	}
+
+	// 3. Group-scoped FTP passwords stay isolated across tabs and clear on CloseGroup.
+	tabA := ftpSpec
+	tabA.GroupID = "tab-a"
+	tabB := ftpSpec
+	tabB.GroupID = "tab-b"
+	fcA, err := svc.OpenFiles(ctx, ScopeTerminal, tabA)
+	if err != nil {
+		t.Fatalf("OpenFiles(FTP tab-a): %v", err)
+	}
+	_ = fcA.Close()
+	if !svc.HasCachedFTPPassword(ScopeTerminal, tabA) {
+		t.Fatal("expected tab-a FTP password to be cached")
+	}
+	if svc.HasCachedFTPPassword(ScopeTerminal, tabB) {
+		t.Fatal("tab-a unsaved FTP password leaked into tab-b")
+	}
+	svc.CloseGroup(ScopeTerminal, "tab-a")
+	if svc.HasCachedFTPPassword(ScopeTerminal, tabA) {
+		t.Fatal("CloseGroup did not evict tab-a cached FTP password")
+	}
 }

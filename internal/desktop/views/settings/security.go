@@ -529,9 +529,6 @@ func (v *View) changeApplicationProtection(d *protectionDraft) {
 	}
 	v.security.changing = true
 	d.errorText = locales.Text{}
-	if v.deps.OnVaultStatusChanged != nil {
-		v.deps.OnVaultStatusChanged()
-	}
 	v.invalidate()
 
 	ctx := v.appCtx()

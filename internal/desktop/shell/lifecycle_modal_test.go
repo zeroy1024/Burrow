@@ -769,6 +769,13 @@ func TestInitMCPBackendPreservesStopMCPWrapper(t *testing.T) {
 	if s.mcpCtrl == nil {
 		t.Fatal("expected initMCPBackend to initialize mcpCtrl")
 	}
+	if s.mcpCtrl.Approvals().InteractiveApproverAttached() {
+		t.Fatal("desktop shell must not enable interactive command approval by default")
+	}
+	s.syncMCPApproverAttached(true)
+	if s.mcpCtrl.Approvals().InteractiveApproverAttached() {
+		t.Fatal("syncMCPApproverAttached(true) must not auto-attach interactive command approval")
+	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

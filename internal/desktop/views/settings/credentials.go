@@ -97,8 +97,8 @@ func (v *View) coreVault() *vault.Manager {
 func (v *View) KeyUseCount(id string) int {
 	v.syncFromCatalog()
 	references := map[string]bool{}
-	if v.deps.App != nil && v.deps.App.Conn().RefCount(svcconn.RefFilter{KeyID: id}) > 0 {
-		references["conn/"+id] = true
+	if v.deps.App != nil && v.deps.App.Conn().Snapshot().ActiveKeyUses[id] > 0 {
+		references["gateway/"+id] = true
 	}
 	addConfig := func(cfg profile.Config) {
 		if cfg.KeyID == id {
@@ -119,6 +119,14 @@ func (v *View) KeyUseCount(id string) int {
 		for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
 			addConfig(task.Session.Endpoint.Config)
 		}
+	}
+	if v.deps.ExtraKeyUseRefs != nil {
+		for _, ref := range v.deps.ExtraKeyUseRefs(id) {
+			references[ref] = true
+		}
+	}
+	if len(references) == 0 && v.deps.App != nil && v.deps.App.Conn().RefCount(svcconn.RefFilter{KeyID: id}) > 0 {
+		references["conn/"+id] = true
 	}
 	count := len(references)
 	if v.deps.ExtraKeyUseCount != nil {

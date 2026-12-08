@@ -237,7 +237,7 @@ func (v *View) BeginFrame(c *ui.Context, pointer ui.Point, active bool) {
 // Render builds the SSH workspace body (split-pane terminals, port forwarding
 // dock, and animated server status sidebar) filling its parent container.
 func (v *View) Render(c *ui.Context) {
-	container := ui.Box(c).Key("ssh-view-root").Grow(1).MinWidth(0).MinHeight(0)
+	container := ui.Row(c).Key("ssh-view-root").Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch)
 	bounds := container.LayoutBounds()
 	size := ui.Point{X: bounds.W, Y: bounds.H}
 	if size.X <= 0 || size.Y <= 0 {
@@ -259,7 +259,7 @@ func (v *View) RenderWorkspace(c *ui.Context, available ui.Point) {
 		v.BeginFrame(c, ui.Point{X: x, Y: y}, v.isActiveSection())
 	}
 	t := v.tokens()
-	panel := ui.Row(c).Key("ssh-view-panel").Fill().MinWidth(0).MinHeight(0)
+	panel := ui.Row(c).Key("ssh-view-panel").Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch)
 	statusTarget := float32(1)
 	if !v.statusVisible {
 		statusTarget = 0
@@ -657,22 +657,21 @@ func (v *View) HasGatewayRef(gatewayID string) bool {
 	return false
 }
 
-// KeyUseCount returns the number of unique profile/hop references to managed
-// SSH key keyID across open tabs, recoverable closed tabs, and runtime
-// connection groups.
-func (v *View) KeyUseCount(keyID string) int {
+// KeyUseRefs returns the unique profile/hop IDs referencing managed SSH key
+// keyID across open tabs, recoverable closed tabs, and runtime connection groups.
+func (v *View) KeyUseRefs(keyID string) []string {
 	if v == nil || keyID == "" {
-		return 0
+		return nil
 	}
 	refs := map[string]bool{}
 	add := func(cfg profile.Config) {
 		if cfg.KeyID == keyID {
-			refs["ssh/"+cfg.ID] = true
+			refs[cfg.ID] = true
 		}
 		if cfg.GatewayRoute != nil {
 			for _, hop := range *cfg.GatewayRoute {
 				if hop.SSH != nil && hop.SSH.KeyID == keyID {
-					refs["ssh-hop/"+hop.SSH.ID] = true
+					refs[hop.SSH.ID] = true
 				}
 			}
 		}
@@ -691,7 +690,18 @@ func (v *View) KeyUseCount(keyID string) int {
 	for _, group := range v.runtimeSSHGroups() {
 		add(group.endpoint.Config)
 	}
-	return len(refs)
+	out := make([]string, 0, len(refs))
+	for id := range refs {
+		out = append(out, id)
+	}
+	return out
+}
+
+// KeyUseCount returns the number of unique profile/hop references to managed
+// SSH key keyID across open tabs, recoverable closed tabs, and runtime
+// connection groups.
+func (v *View) KeyUseCount(keyID string) int {
+	return len(v.KeyUseRefs(keyID))
 }
 
 // ClearSavedPasswordFlags clears cached PasswordSaved/PasswordRevision flags on

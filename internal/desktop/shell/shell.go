@@ -463,8 +463,8 @@ func (s *Shell) initViews(cfg Config, version string) {
 		SaveCatalog:          s.saveCatalogForView,
 		PersistBeforeExport:  s.persistBeforeClose,
 		CheckThemeInUse:      s.ssh.ImportedThemeUse,
-		ExtraKeyUseCount: func(keyID string) int {
-			return s.ssh.KeyUseCount(keyID) + s.files.KeyUseCount(keyID)
+		ExtraKeyUseRefs: func(keyID string) []string {
+			return append(s.ssh.KeyUseRefs(keyID), s.files.KeyUseRefs(keyID)...)
 		},
 		IsBusy: func() bool {
 			return s.isCatalogSaving() || s.catalog.Busy()

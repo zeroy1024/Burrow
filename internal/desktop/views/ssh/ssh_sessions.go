@@ -74,7 +74,6 @@ func (run *sshRuntime) Close() {
 	}
 	if run.handle != nil {
 		_ = run.handle.Close()
-		run.handle = nil
 	}
 }
 

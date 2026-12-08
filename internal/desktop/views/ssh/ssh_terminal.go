@@ -81,10 +81,11 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 			history = append(history, '\r', '\n')
 		}
 	}
+	stream := run.Stream()
 	var outputPending atomic.Bool
 	transport := &sshTerminalConn{
-		ShellStream: run.Stream(),
-		reader:      io.MultiReader(bytes.NewReader(history), run.Stream()),
+		ShellStream: stream,
+		reader:      io.MultiReader(bytes.NewReader(history), stream),
 		activity: func() {
 			// Collapse bursts of output into one UI notification per pending frame.
 			if !outputPending.CompareAndSwap(false, true) {
@@ -107,7 +108,7 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 	}
 	prefs := v.terminalPrefs
 	blink := prefs.CursorBlink
-	columns, rows := run.Stream().Size()
+	columns, rows := stream.Size()
 	var view *vt.Terminal
 	view, err := vt.New(nativeterm.Options{
 		Conn:             transport,
@@ -126,7 +127,7 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 			})
 		},
 		OnExit: func(int) {
-			err := run.Stream().Wait()
+			err := stream.Wait()
 			v.runOnUI(func() {
 				run.detachServices()
 				if session.terminal == nil || session.terminal.view != view {

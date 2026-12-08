@@ -353,8 +353,13 @@ func (s *Shell) transferNeedsPassword(spec svctransfer.SessionSpec) bool {
 	if s.core == nil {
 		return true
 	}
+	groupID := spec.ConnectionID
+	if groupID == "" {
+		groupID = spec.RestoreID
+	}
 	return !s.core.Conn().HasCachedFTPPassword(svcconn.ScopeTerminal, svcconn.EndpointSpec{
 		ProfileID: spec.ProfileID,
+		GroupID:   groupID,
 		Endpoint:  ep,
 	})
 }

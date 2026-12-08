@@ -291,6 +291,9 @@ func (v *View) openFileClient(ctx context.Context, session *fileSession, complet
 		}
 		route = captured
 	}
+	if groupID == "" && isFTPProtocol(ep.Protocol) {
+		groupID = session.restoreID
+	}
 	spec := v.connEndpointSpec(groupID, ep, session.temporary, session.gatewayScope, session.tempPassword)
 	spec.Route = route
 	v.goWorker(func() {

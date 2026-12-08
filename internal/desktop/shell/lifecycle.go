@@ -40,8 +40,7 @@ func (s *Shell) lifecyclePhase() coreapp.Phase {
 		}
 		return coreapp.PhaseBooting
 	}
-	if (s.settings != nil && s.settings.ProtectionChanging()) ||
-		(s.core != nil && s.core.Catalog().VaultStatus().Changing) {
+	if s.core != nil && s.core.Catalog().VaultStatus().Changing {
 		return coreapp.PhaseLocked
 	}
 	if s.stagedMigrationDir() != "" {
@@ -273,9 +272,7 @@ func (s *Shell) initMCPBackend() error {
 	if s.core == nil {
 		return nil
 	}
-	attached := s.window != nil && s.window.IsVisible()
 	ctrl, err := mcpctrl.New(s.core, mcpctrl.Options{
-		InteractiveApproverAttached: attached,
 		OnStorageFault: func(err error) {
 			s.RunOnUI(func() {
 				s.persistenceNotice(locales.Fn("messageUnableToSaveMcpTask"), err)
@@ -338,8 +335,10 @@ func (s *Shell) stopMCPForCore(ctx context.Context) error {
 }
 
 func (s *Shell) syncMCPApproverAttached(attached bool) {
-	if s.mcpCtrl != nil {
-		s.mcpCtrl.Approvals().SetInteractiveApproverAttached(attached)
+	// Per-command interactive approval is opt-in; never auto-attach on window show,
+	// while still detaching cleanly when hiding to tray or quitting.
+	if !attached && s.mcpCtrl != nil {
+		s.mcpCtrl.Approvals().SetInteractiveApproverAttached(false)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 func TestViewPublicLifecycleWorkspaceSnapshotAndCloseByProfile(t *testing.T) {
@@ -173,6 +174,88 @@ func TestForwardPersistAddsAndRollsBackOnSaveError(t *testing.T) {
 	if got := v.savedForwardRules(ep); len(got) != 1 || got[0].ID != "r-1" {
 		t.Fatalf("savedForwardRules after rollback = %+v, want [r-1]", got)
 	}
+}
+
+func TestRenderWorkspaceFillsHeightBesideSidebar(t *testing.T) {
+	v := New(Deps{
+		ThemeEnv: func() host.ThemeEnv { return host.ThemeEnv{ReduceMotion: "on"} },
+	})
+	t.Cleanup(v.Close)
+
+	const winW, winH = 1200, 800
+	const sidebarW = 240
+	const padEnd, padBottom = 8, 8
+	var sidebarHandle ui.Handle
+	var areaBounds, sidebarBounds ui.Rect
+
+	render := func(c *ui.Context) {
+		uikit.Install(c)
+		v.BeginFrame(c, ui.Point{}, true)
+		root := ui.Column(c).Fill()
+		root.Children(func() {
+			panel := uikit.Workspace(c, host.SectionSSH)
+			panel.Children(func() {
+				uikit.Card(c, uikit.CardProps{}).Key("sessions").Width(sidebarW).Shrink(0).MarginEnd(8).Bind(&sidebarHandle)
+				available := ui.Point{X: winW - sidebarW - 8 - padEnd, Y: winH - padBottom}
+				v.RenderWorkspace(c, available)
+			})
+		})
+		root.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			sidebarBounds = sidebarHandle.Bounds(c)
+			areaBounds = v.workArea.Bounds(c)
+		})
+	}
+
+	// Empty state: workspace card must start flush with the sidebar top and fill the full height.
+	tester := ui.NewTester(render, winW, winH)
+	tester.Frame()
+	if sidebarBounds.H < 700 {
+		t.Fatalf("unexpected sidebar bounds %+v", sidebarBounds)
+	}
+	if areaBounds.Y != sidebarBounds.Y || areaBounds.H != sidebarBounds.H {
+		t.Fatalf("empty workspace vertical mismatch: area=%+v sidebar=%+v", areaBounds, sidebarBounds)
+	}
+	if wantW := float32(winW - sidebarW - 8 - padEnd); areaBounds.W != wantW {
+		t.Fatalf("empty workspace width = %.1f, want %.1f (area=%+v)", areaBounds.W, wantW, areaBounds)
+	}
+
+	// Open session tab: terminal area must stay flush with sidebar top and fill full height (no top gap).
+	v.OpenEndpoint(profile.Endpoint{Name: "openwrt", Host: "192.168.2.254", Port: 22, User: "root"}, "")
+	tester.Frame()
+	if areaBounds.Y != sidebarBounds.Y || areaBounds.H != sidebarBounds.H {
+		t.Fatalf("terminal workspace vertical mismatch: area=%+v sidebar=%+v", areaBounds, sidebarBounds)
+	}
+	if wantW := float32(winW - sidebarW - 8 - padEnd); areaBounds.W != wantW {
+		t.Fatalf("terminal workspace width = %.1f, want %.1f (area=%+v)", areaBounds.W, wantW, areaBounds)
+	}
+
+	// Open status sidebar too: terminal area must still stay flush top/bottom and yield StatsPanel width.
+	v.ToggleStatus()
+	tester.Advance(time.Second)
+	if areaBounds.Y != sidebarBounds.Y || areaBounds.H != sidebarBounds.H {
+		t.Fatalf("terminal+status workspace vertical mismatch: area=%+v sidebar=%+v", areaBounds, sidebarBounds)
+	}
+	if wantW := float32(winW-sidebarW-8-padEnd) - (v.tokens().Size.StatsPanel + 8); areaBounds.W != wantW {
+		t.Fatalf("terminal+status workspace width = %.1f, want %.1f (area=%+v)", areaBounds.W, wantW, areaBounds)
+	}
+}
+
+func TestSSHRuntimeCloseDoesNotRaceStream(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	run := &sshRuntime{
+		ctx:    ctx,
+		cancel: cancel,
+		handle: &svcconn.ShellHandle{},
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100 {
+			_ = run.Stream()
+		}
+	}()
+	run.Close()
+	<-done
 }
 
 func TestStrictImportBoundaries(t *testing.T) {

@@ -127,6 +127,7 @@ func (s *Service) HasCachedFTPPassword(scope Scope, spec EndpointSpec) bool {
 			continue
 		}
 		if k.scope == scope &&
+			k.groupID == spec.GroupID &&
 			k.profileID == spec.ProfileID &&
 			k.host == host &&
 			k.port == ep.Port &&
@@ -145,6 +146,7 @@ func makeFTPSecretKey(scope Scope, spec EndpointSpec, plan sshDialPlan) ftpSecre
 	ep := spec.Endpoint
 	return ftpSecretKey{
 		scope:            scope,
+		groupID:          spec.GroupID,
 		profileID:        spec.ProfileID,
 		host:             strings.Trim(ep.Host, "[]"),
 		port:             ep.Port,
@@ -269,6 +271,7 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 	tf := &trackedFile{
 		scope:     scope,
 		profileID: spec.ProfileID,
+		groupID:   spec.GroupID,
 		client:    client,
 		cancel:    cancelClient,
 	}

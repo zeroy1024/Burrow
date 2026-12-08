@@ -678,8 +678,10 @@ func TestShortcutCaptureConflictReplaceAndRollback(t *testing.T) {
 
 func TestCredentialsGenerateRenameRefCountDeleteAndClearPasswords(t *testing.T) {
 	extraRef := 0
+	var extraRefs []string
 	var cleared []string
 	v, core, _ := bootedSettingsView(t, t.TempDir(), func(d *Deps) {
+		d.ExtraKeyUseRefs = func(string) []string { return extraRefs }
 		d.ExtraKeyUseCount = func(string) int { return extraRef }
 		d.OnPasswordsCleared = func(ids []string) { cleared = append(cleared, ids...) }
 	})
@@ -723,6 +725,12 @@ func TestCredentialsGenerateRenameRefCountDeleteAndClearPasswords(t *testing.T) 
 	if got := v.KeyUseCount(keyID); got != 1 {
 		t.Fatalf("KeyUseCount = %d, want 1", got)
 	}
+	// Duplicate profile ID reported by open/closed view tabs must deduplicate against catalog.
+	extraRefs = []string{"host-1", "host-1"}
+	if got := v.KeyUseCount(keyID); got != 1 {
+		t.Fatalf("KeyUseCount with duplicate ExtraKeyUseRefs = %d, want 1", got)
+	}
+	extraRefs = nil
 	v.credentials.draft = &credentialDraft{kind: "delete", keyID: keyID, name: renamed.Name}
 	v.deleteManagedKey(v.credentials.draft)
 	v.Wait()

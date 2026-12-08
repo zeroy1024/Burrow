@@ -468,9 +468,13 @@ func (o connClientOpener) OpenClient(ctx context.Context, spec transfer.SessionS
 		}
 		route = captured
 	}
+	groupID := spec.ConnectionID
+	if groupID == "" && (strings.EqualFold(spec.Endpoint.Protocol, "ftp") || strings.EqualFold(spec.Endpoint.Protocol, "ftps")) {
+		groupID = spec.RestoreID
+	}
 	return o.conn.OpenFiles(ctx, scope, conn.EndpointSpec{
 		ProfileID:    spec.ProfileID,
-		GroupID:      spec.ConnectionID,
+		GroupID:      groupID,
 		Endpoint:     catalog.CloneEndpoint(spec.Endpoint),
 		Route:        route,
 		GatewayScope: spec.GatewayScope,
