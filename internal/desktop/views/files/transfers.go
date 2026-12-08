@@ -451,14 +451,22 @@ func (v *View) completeTransfer(task svctransfer.TaskSnapshot) {
 	if session == nil || (!task.SourceRemote && !sameTransferViewSpec(session, task.Session)) {
 		return
 	}
-	pane := session.remote
+	pane, run := session.remote, session.runtime
 	if task.SourceRemote {
-		pane = session.local
+		pane, run = session.local, session.localRuntime
 	}
 	if pane.remote && session.state != connConnected {
 		return
 	}
-	v.refreshPane(session, pane)
+	if pane.loading && run != nil {
+		if run.navigation.path == task.TargetPath {
+			v.queueDirectory(session, pane, run.navigation)
+		}
+		return
+	}
+	if pane.path == task.TargetPath {
+		v.refreshPane(session, pane)
+	}
 }
 
 func (v *View) revealTransferredFile(task svctransfer.TaskSnapshot) {

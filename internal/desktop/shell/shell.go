@@ -353,7 +353,8 @@ func (s *Shell) initViews(cfg Config, version string) {
 		Theme:    theme.Current,
 		ThemeEnv: s.themeEnv,
 		SaveFilePrefs: func(svccatalog.FilePrefs) {
-			s.filePrefsSave = preferenceSaveState{dirty: true}
+			s.filePrefsSave.dirty = true
+			s.filePrefsSave.dirtyAt = time.Time{}
 		},
 		SaveWorkspace: s.publishWorkspaceSnapshot,
 		OnDirty:       s.Invalidate,

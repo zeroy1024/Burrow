@@ -176,6 +176,7 @@ type PersistPayload struct {
 	Snapshot         *SavedSnapshot
 	PreserveManifest map[int]bool
 	MCPTasks         []TaskSnapshot
+	MCPCompleted     []TaskSnapshot
 }
 
 // RestoreOptions configures how Restore hydrates persisted transfer records.

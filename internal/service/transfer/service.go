@@ -66,6 +66,7 @@ type Service struct {
 	activeWorkers    int
 	persistRev       uint64
 	persistInFlight  int
+	mcpCompleted     map[int]TaskSnapshot
 	drainingProfiles map[string]bool
 	activeConflicts  map[int]*conflictWaiter
 	notifyCh         chan struct{}
@@ -1694,6 +1695,12 @@ func (s *Service) finishTask(task *Task[SessionSpec], run *Run, cleanup bool, er
 			finish: true,
 		})
 		if task.State == Done {
+			if s.opts.OnPersist != nil {
+				if s.mcpCompleted == nil {
+					s.mcpCompleted = make(map[int]TaskSnapshot)
+				}
+				s.mcpCompleted[task.ID] = snapshotTask(task)
+			}
 			s.removeTaskPointerLocked(task)
 		}
 	}

@@ -305,18 +305,22 @@ func (v *View) Tick(c *ui.Context) {
 	}
 	data, err := v.PreferencesData()
 	if err != nil {
+		v.prefsSave.complete(nil)
 		v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		return
 	}
 	if v.deps.App == nil || v.deps.App.Store() == nil || len(data) == 0 {
+		v.prefsSave.complete(nil)
 		return
 	}
 	ch := v.deps.App.SaveSettingAsync(v.appCtx(), "preferences", data)
 	v.awaitPersist(ch, nil, func(err error) {
+		v.prefsSave.complete(err)
 		if err != nil {
 			v.notice = locales.ErrorText(err)
 			v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		}
+		v.invalidate()
 	})
 }
 

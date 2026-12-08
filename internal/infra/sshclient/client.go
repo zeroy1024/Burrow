@@ -1187,6 +1187,12 @@ func (c *Connection) ExecCommand(ctx context.Context, command string) (ExecResul
 // two streams call it from separate goroutines, and it must not keep the
 // slice. Nil observes nothing.
 func (c *Connection) ExecObserved(ctx context.Context, command string, observe func(stderr bool, data []byte)) (ExecResult, error) {
+	return c.ExecObservedWithSetup(ctx, command, observe, nil)
+}
+
+// ExecObservedWithSetup calls started once the command's channel owns its
+// transport lease, so the caller can release its channel setup reservation.
+func (c *Connection) ExecObservedWithSetup(ctx context.Context, command string, observe func(stderr bool, data []byte), started func()) (ExecResult, error) {
 	if strings.TrimSpace(command) == "" {
 		return ExecResult{}, errors.New("SSH command must not be empty")
 	}
@@ -1236,6 +1242,9 @@ func (c *Connection) ExecObserved(ctx context.Context, command string, observe f
 		err = session.Start(command)
 		releaseSlot()
 		if err == nil {
+			if started != nil {
+				started()
+			}
 			err = session.Wait()
 		}
 		completed.Store(true)

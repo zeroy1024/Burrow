@@ -26,11 +26,12 @@ type workspaceSaveState struct {
 
 type preferenceSaveState struct {
 	dirty   bool
+	saving  bool
 	dirtyAt time.Time
 }
 
 func (p *preferenceSaveState) ready(c *ui.Context) bool {
-	if !p.dirty {
+	if !p.dirty || p.saving {
 		return false
 	}
 	now := c.Now()
@@ -42,7 +43,16 @@ func (p *preferenceSaveState) ready(c *ui.Context) bool {
 		return false
 	}
 	p.dirty = false
+	p.saving = true
 	return true
+}
+
+func (p *preferenceSaveState) complete(err error) {
+	p.saving = false
+	if err != nil {
+		p.dirty = true
+		p.dirtyAt = time.Time{}
+	}
 }
 
 func (s *Shell) workspaceSnapshot() *workspace.Snapshot {
@@ -153,16 +163,22 @@ func (s *Shell) tickFilePreferences(c *ui.Context) {
 	}
 	data, err := s.filePreferencesData()
 	if err != nil {
+		s.filePrefsSave.complete(nil)
 		s.persistenceNotice(locales.Fn("messageUnableToSaveFileTransferPreferences2"), err)
 		return
 	}
 	if s.core == nil || s.core.Store() == nil || len(data) == 0 {
+		s.filePrefsSave.complete(nil)
 		return
 	}
 	s.awaitPersist(
 		s.core.SaveSettingAsync(s.appCtx(), "files", data),
 		nil,
-		func(err error) { s.persistenceNotice(locales.Fn("messageUnableToSaveFileTransferPreferences2"), err) },
+		func(err error) {
+			s.filePrefsSave.complete(err)
+			s.persistenceNotice(locales.Fn("messageUnableToSaveFileTransferPreferences2"), err)
+			s.Invalidate()
+		},
 	)
 }
 

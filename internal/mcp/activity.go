@@ -410,6 +410,9 @@ func (s *ActivityStore) applyEventLocked(event Activity) bool {
 	}
 
 	// ActivityFinished
+	if event.Status == "queued" && op.queued {
+		return false
+	}
 	s.flushOpStreamsLocked(op)
 	detail := sanitizeControlText(event.Error)
 	res := ActivityResult{
@@ -447,12 +450,17 @@ func (s *ActivityStore) RecordTransferState(operationID, status, detail string) 
 	now := time.Now()
 	for _, sess := range s.sessions {
 		index := slices.IndexFunc(sess.ops, func(op *activityOp) bool {
-			return op.request.OperationID == operationID && op.queued
+			return op.request.OperationID == operationID &&
+				(op.request.Tool == "files_upload" || op.request.Tool == "files_download")
 		})
 		if index < 0 {
 			continue
 		}
 		op := sess.ops[index]
+		if !op.queued {
+			op.queued = true
+			op.results = append(op.results, ActivityResult{Status: "queued", Elapsed: now.Sub(op.request.At), At: now})
+		}
 		switch status {
 		case "queued", "running", "cancel_requested":
 			sess.running[operationID] = op

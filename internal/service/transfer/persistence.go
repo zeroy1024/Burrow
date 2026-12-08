@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
@@ -322,6 +323,7 @@ func (s *Service) buildPersistPayloadLocked(markUnpersisted bool) (PersistPayloa
 		Snapshot:         saved,
 		PreserveManifest: preserve,
 		MCPTasks:         mcpTasks,
+		MCPCompleted:     slices.Collect(maps.Values(s.mcpCompleted)),
 	}, nil
 }
 
@@ -390,6 +392,9 @@ func (s *Service) persistLoop() {
 			s.queue.WriteErr = err
 		} else {
 			s.queue.WriteErr = nil
+			for _, task := range req.payload.MCPCompleted {
+				delete(s.mcpCompleted, task.ID)
+			}
 			if req.payload.Revision == s.persistRev {
 				savedIDs := make(map[int]bool, len(req.payload.Snapshot.Tasks))
 				for _, savedTask := range req.payload.Snapshot.Tasks {

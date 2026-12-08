@@ -368,7 +368,6 @@ func (s *Service) openSFTPFile(ctx context.Context, scope Scope, spec EndpointSp
 		req         *sshsession.Request
 		dispatched  bool
 		decremented bool
-		delivered   bool
 	)
 
 	finishFileAccountingLocked := func() {
@@ -411,8 +410,15 @@ func (s *Service) openSFTPFile(ctx context.Context, scope Scope, spec EndpointSp
 				client, openErr = openSFTPManaged(clientCtx, cancelClient, connection, fileclient.SFTPOptions{Encoding: encoding})
 			}
 			s.mu.Lock()
-			req.Complete()
 			if openErr != nil || s.closed || group.closed || clientCtx.Err() != nil {
+				if openErr == nil {
+					openErr = ctx.Err()
+					if openErr == nil {
+						openErr = ErrServiceClosed
+					}
+				}
+				resolve(fileOutcome{err: openErr})
+				req.Complete()
 				finishFileAccountingLocked()
 				s.rev++
 				s.mu.Unlock()
@@ -421,17 +427,10 @@ func (s *Service) openSFTPFile(ctx context.Context, scope Scope, spec EndpointSp
 				}
 				stopGroupCancel()
 				cancelClient()
-				if openErr == nil {
-					if ctx.Err() != nil {
-						openErr = ctx.Err()
-					} else {
-						openErr = ErrServiceClosed
-					}
-				}
-				resolve(fileOutcome{err: openErr})
 				s.notifyDirty()
 				return
 			}
+			req.Complete()
 			tf := &trackedFile{
 				scope:     scope,
 				profileID: spec.ProfileID,
@@ -440,7 +439,6 @@ func (s *Service) openSFTPFile(ctx context.Context, scope Scope, spec EndpointSp
 				cancel:    cancelClient,
 			}
 			s.activeFiles[tf] = struct{}{}
-			delivered = true
 			s.rev++
 			watched := s.goWorkerLocked(func() {
 				defer stopGroupCancel()
@@ -466,8 +464,8 @@ func (s *Service) openSFTPFile(ctx context.Context, scope Scope, spec EndpointSp
 				return
 			}
 			s.mu.Unlock()
-			s.notifyDirty()
 			resolve(fileOutcome{client: client})
+			s.notifyDirty()
 		}) {
 			req.Complete()
 			finishFileAccountingLocked()
@@ -500,42 +498,29 @@ func (s *Service) openSFTPFile(ctx context.Context, scope Scope, spec EndpointSp
 	})
 	defer stopCancel()
 
+	var out fileOutcome
 	select {
-	case out := <-readyCh:
-		if out.err != nil {
-			stopGroupCancel()
-			cancelClient()
-			return nil, out.err
-		}
-		return out.client, nil
-	case <-clientCtx.Done():
+	case out = <-readyCh:
+	case <-ctx.Done():
+		out.err = ctx.Err()
+	case <-group.ctx.Done():
 		select {
-		case out := <-readyCh:
-			if out.err != nil {
-				stopGroupCancel()
-				cancelClient()
-				return nil, out.err
-			}
-			return out.client, nil
+		case out = <-readyCh:
 		default:
+			out.err = ErrServiceClosed
 		}
-		wasDelivered := false
+	}
+	if out.err != nil {
+		stopGroupCancel()
+		cancelClient()
 		s.runSerialized(func() {
-			wasDelivered = delivered
 			req.Cancel()
 			if !dispatched {
 				finishFileAccountingLocked()
 			}
 		})
-		if !wasDelivered {
-			stopGroupCancel()
-			cancelClient()
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, ErrServiceClosed
 	}
+	return out.client, out.err
 }
 
 func remoteFileLocation(initial, location string) string {

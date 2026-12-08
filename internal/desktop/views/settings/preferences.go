@@ -46,11 +46,12 @@ var appAccentOptions = [...]appAccentOption{
 
 type preferenceSaveState struct {
 	dirty   bool
+	saving  bool
 	dirtyAt time.Time
 }
 
 func (s *preferenceSaveState) ready(c *ui.Context) bool {
-	if !s.dirty {
+	if !s.dirty || s.saving {
 		return false
 	}
 	now := c.Now()
@@ -62,7 +63,16 @@ func (s *preferenceSaveState) ready(c *ui.Context) bool {
 		return false
 	}
 	s.dirty = false
+	s.saving = true
 	return true
+}
+
+func (s *preferenceSaveState) complete(err error) {
+	s.saving = false
+	if err != nil {
+		s.dirty = true
+		s.dirtyAt = time.Time{}
+	}
 }
 
 func (v *View) syncFromCatalog() {
@@ -144,7 +154,8 @@ func (v *View) commitPreferences() error {
 	if v.deps.App != nil {
 		v.deps.App.Transfer().SetMaxConcurrent(v.prefs.TransferParallel)
 	}
-	v.prefsSave = preferenceSaveState{dirty: true}
+	v.prefsSave.dirty = true
+	v.prefsSave.dirtyAt = time.Time{}
 	if v.deps.OnPrefsApplied != nil {
 		v.deps.OnPrefsApplied(v.prefs.Clone())
 	}
@@ -201,11 +212,14 @@ func (v *View) FlushPreferences(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	v.prefsSave.dirty = false
 	if v.deps.App == nil || v.deps.App.Store() == nil || len(data) == 0 {
 		return nil
 	}
-	return v.deps.App.SaveSetting(ctx, "preferences", data)
+	if err := v.deps.App.SaveSetting(ctx, "preferences", data); err != nil {
+		return err
+	}
+	v.prefsSave.dirty = false
+	return nil
 }
 
 // Appearance returns the selected app theme index (0=light, 1=dark, 2=system).

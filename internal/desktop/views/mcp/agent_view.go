@@ -1609,7 +1609,6 @@ type agentBlock struct {
 	syncedLines         int
 	syncedPendingStdout string
 	syncedPendingStderr string
-	syncedResults       int
 	syncedRunning       bool
 	inputPrepared       bool
 	inputText           string
@@ -1622,6 +1621,7 @@ type agentBlock struct {
 	wrapAdvance         float32
 	wrapDropped         int
 	wrapCount           int
+	wrapFinalCount      int
 	wrapPrefix          []int
 }
 
@@ -1671,6 +1671,7 @@ func (b *agentBlock) cachedTail() []vt.TextLine {
 	if b.tailDirty || len(b.tailLines) == 0 {
 		b.tailLines = b.tail()
 		b.tailDirty = false
+		b.wrapCount = -1
 	}
 	return b.tailLines
 }
@@ -1700,16 +1701,22 @@ func (b *agentBlock) cachedOutputSpans(absIdx int, line vt.TextLine, scheme *ter
 }
 
 func (b *agentBlock) ensureWrapPrefix(totalLines int, tail []vt.TextLine, textWidth, monoAdvance float32) int {
-	if b.wrapWidth == textWidth && b.wrapAdvance == monoAdvance &&
-		b.wrapDropped == b.dropped && b.wrapCount == totalLines && len(b.wrapPrefix) == totalLines+1 {
+	sameGeometry := b.wrapWidth == textWidth && b.wrapAdvance == monoAdvance && b.wrapDropped == b.dropped
+	if sameGeometry && b.wrapCount == totalLines && len(b.wrapPrefix) == totalLines+1 {
 		return b.wrapPrefix[totalLines]
 	}
-	prefix := make([]int, totalLines+1)
-	for i := 0; i < totalLines; i++ {
-		prefix[i+1] = prefix[i] + estimateAgentLineRows(b.lineAt(i, tail), textWidth, monoAdvance)
+	prefix := b.wrapPrefix[:0]
+	if sameGeometry && len(b.wrapPrefix) > 0 {
+		prefix = b.wrapPrefix[:min(b.wrapFinalCount, len(b.lines))+1]
+	} else {
+		prefix = append(prefix, 0)
+	}
+	for i := len(prefix) - 1; i < totalLines; i++ {
+		prefix = append(prefix, prefix[i]+estimateAgentLineRows(b.lineAt(i, tail), textWidth, monoAdvance))
 	}
 	b.wrapWidth, b.wrapAdvance = textWidth, monoAdvance
 	b.wrapDropped, b.wrapCount = b.dropped, totalLines
+	b.wrapFinalCount = len(b.lines)
 	b.wrapPrefix = prefix
 	return prefix[totalLines]
 }
@@ -1824,12 +1831,13 @@ func (v *View) syncActivitySnapshot(snap mcpctrl.ActivitySnapshot) {
 }
 
 func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnapshot) bool {
+	changedResults := resultsDiffer(b.results, op.Results)
 	if b.syncedFromCore &&
 		b.syncedDropped == op.DroppedLines &&
 		b.syncedLines == len(op.Lines) &&
 		b.syncedPendingStdout == op.PendingStdout &&
 		b.syncedPendingStderr == op.PendingStderr &&
-		b.syncedResults == len(op.Results) &&
+		b.queued == op.Queued && !changedResults &&
 		b.syncedRunning == op.Running {
 		return false
 	}
@@ -1884,11 +1892,12 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 		}
 		b.tailLines = tail
 		b.tailDirty = false
+		b.wrapCount = -1
 		b.syncedPendingStdout = op.PendingStdout
 		b.syncedPendingStderr = op.PendingStderr
 	}
 
-	if len(b.results) != len(op.Results) || resultsDiffer(b.results, op.Results) {
+	if changedResults {
 		results := make([]agentResult, len(op.Results))
 		for i, r := range op.Results {
 			results[i] = agentResult{
@@ -1900,7 +1909,6 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 			}
 		}
 		b.results = results
-		b.syncedResults = len(op.Results)
 	}
 	b.syncedRunning = op.Running
 	return true
@@ -1912,6 +1920,10 @@ func resultsDiffer(local []agentResult, remote []mcpctrl.ActivityResult) bool {
 	}
 	for i := range local {
 		if local[i].status != remote[i].Status || local[i].detail != remote[i].Detail || local[i].elapsed != remote[i].Elapsed {
+			return true
+		}
+		a, b := local[i].exitCode, remote[i].ExitCode
+		if (a == nil) != (b == nil) || (a != nil && *a != *b) {
 			return true
 		}
 	}

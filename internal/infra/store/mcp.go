@@ -426,6 +426,32 @@ func (s *Store) MCPFinish(ctx context.Context, op MCPOperation) error {
 	return mcpChanged(result, err)
 }
 
+// MCPRecordPrompt updates only the status and timeline of a live operation.
+func (s *Store) MCPRecordPrompt(ctx context.Context, id string, taskID int, event MCPEvent) error {
+	data, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE mcp_operations
+			SET status=?, timeline=json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?))
+			WHERE id=? AND finished_at='' AND status IN ('running','queued','waiting_user')
+			AND (?=0 OR EXISTS (SELECT 1 FROM mcp_tasks WHERE id=? AND operation_id=?
+				AND state IN ('running','queued','waiting_user')))`,
+			event.Stage, string(data), id, taskID, taskID, id)
+		if err != nil || taskID == 0 {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil || count == 0 {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE mcp_tasks SET state=?, updated_at=? WHERE id=? AND operation_id=?",
+			event.Stage, mcpDate(event.At), taskID, id)
+		return err
+	})
+}
+
 func (s *Store) MCPOperation(ctx context.Context, id string) (MCPOperation, error) {
 	return scanMCPOperation(s.db.QueryRowContext(ctx, "SELECT "+mcpOperationColumns+" FROM mcp_operations WHERE id=?", id))
 }
@@ -640,6 +666,28 @@ func (s *Store) MCPProgress(ctx context.Context, id int, done, total int64) erro
 
 func (s *Store) MCPSaveTask(ctx context.Context, task MCPTask) error {
 	return s.tx(ctx, false, func(tx *sql.Tx) error { return mcpSaveTask(ctx, tx, task) })
+}
+
+func (s *Store) MCPCompleteTask(ctx context.Context, task MCPTask) error {
+	return s.tx(ctx, false, func(tx *sql.Tx) error { return mcpCompleteTask(ctx, tx, task) })
+}
+
+func mcpCompleteTask(ctx context.Context, tx *sql.Tx, task MCPTask) error {
+	event, err := json.Marshal(MCPEvent{Stage: "completed", At: task.UpdatedAt})
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE mcp_operations SET
+		finished_at=CASE WHEN status='completed' THEN finished_at ELSE ? END,
+		timeline=CASE WHEN status='completed' THEN timeline
+			ELSE json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?)) END,
+		status='completed', error='', error_code=''
+		WHERE id=? AND task_id=?`,
+		mcpDate(task.UpdatedAt), string(event), task.OperationID, task.ID)
+	if err := mcpChanged(result, err); err != nil {
+		return err
+	}
+	return mcpSaveTask(ctx, tx, task)
 }
 
 func (s *Store) MCPSaveTaskEvent(ctx context.Context, task MCPTask) error {

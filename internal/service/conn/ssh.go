@@ -127,9 +127,9 @@ func dialPlanKey(scope Scope, profileID string, plan sshDialPlan) string {
 			keepalive = ep.SSH.KeepAlive
 			healthCheck = ep.SSH.HealthCheck
 		}
-		b = fmt.Appendf(b, "%q %q %d %q %q %q %t %q %d %d %d %q %q %q\n",
+		b = fmt.Appendf(b, "%q %q %d %q %q %q %t %q %d %d %q %q %q\n",
 			ep.ID, ep.Host, ep.Port, ep.User, ep.Auth, ep.KeyID,
-			ep.PasswordSaved, ep.PasswordRevision, ep.UpdatedAt.UnixNano(),
+			ep.PasswordSaved, ep.PasswordRevision,
 			keepalive, healthCheck, step.key.ID, step.key.SecretID, step.key.Fingerprint)
 	}
 	return sha256Hex(b)
@@ -153,7 +153,7 @@ func sameDialPlan(left, right sshDialPlan) bool {
 		a, b := one.endpoint, two.endpoint
 		if a.Host != b.Host || a.Port != b.Port || a.User != b.User || a.ID != b.ID ||
 			a.Auth != b.Auth || a.KeyID != b.KeyID || a.PasswordSaved != b.PasswordSaved || a.PasswordRevision != b.PasswordRevision ||
-			!a.UpdatedAt.Equal(b.UpdatedAt) || liveness(a) != liveness(b) ||
+			liveness(a) != liveness(b) ||
 			one.key.ID != two.key.ID || one.key.SecretID != two.key.SecretID || one.key.Fingerprint != two.key.Fingerprint {
 			return false
 		}
@@ -173,9 +173,9 @@ func (s *Service) resolveOrCreateGroupLocked(scope Scope, spec EndpointSpec, pla
 		if sameDialPlan(existing.plan, plan) {
 			return existing
 		}
-		// Plan changed for an explicitly addressed group: retire the stale slot
-		// without forcibly breaking unrelated groups, and install fresh group.
-		existing.closed = true
+		if connection := s.closeGroupLocked(existing); connection != nil {
+			s.goWorkerLocked(func() { _ = connection.Close() })
+		}
 	}
 
 	gctx, gcancel := context.WithCancel(s.ctx)
@@ -528,7 +528,9 @@ func (s *Service) Exec(
 		group.serverVer = connection.ServerVersion()
 		group.lastErr = nil
 		if !s.goWorkerLocked(func() {
-			output, err := connection.ExecObserved(execCtx, command, observe)
+			output, err := connection.ExecObservedWithSetup(execCtx, command, observe, func() {
+				s.runSerialized(req.Complete)
+			})
 			s.runSerialized(func() {
 				// Releasing the last request can cancel the group's context.
 				resolve(execOutcome{result: output, err: err})

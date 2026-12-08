@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -72,6 +73,65 @@ func TestTransferCheckpointPreservesPublishedMCPOutcome(t *testing.T) {
 	}
 	if actual.State != completed.State || actual.Done != completed.Done || !actual.UpdatedAt.Equal(completed.UpdatedAt) {
 		t.Fatalf("late checkpoint reset the published outcome: %+v", actual)
+	}
+	// If persisting the audit fails, the same transaction must preserve the queue.
+	if _, err := db.db.Exec("CREATE TRIGGER block_mcp_completion BEFORE UPDATE OF status ON mcp_operations BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END"); err != nil {
+		t.Fatal(err)
+	}
+	empty := Transfers{NextID: 1, NextBatchID: 1}
+	if err := db.SaveTransfersWithMCP(ctx, empty, nil, completed); err == nil {
+		t.Fatal("expected audit write failure")
+	}
+	preserved, err := db.ReadTransfers(ctx)
+	if err != nil || len(preserved.Tasks) != 1 {
+		t.Fatalf("lost the recovery row: %+v, %v", preserved.Tasks, err)
+	}
+	if _, err := db.db.Exec("DROP TRIGGER block_mcp_completion"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveTransfersWithMCP(ctx, empty, nil, completed); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MCPInterrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	final, err := db.MCPOperation(ctx, op.ID)
+	if err != nil || final.Status != "completed" || !final.FinishedAt.Equal(completed.UpdatedAt) {
+		t.Fatalf("completion did not survive recovery: %+v, %v", final, err)
+	}
+	if restored, err := db.ReadTransfers(ctx); err != nil || len(restored.Tasks) != 0 {
+		t.Fatalf("completed queue entry survived: %+v, %v", restored.Tasks, err)
+	}
+}
+
+func TestMCPRecordPromptCannotReopenFinishedOperation(t *testing.T) {
+	ctx := t.Context()
+	db, _ := openTestStore(t)
+	now := time.Now()
+	op := MCPOperation{ID: "command", Status: "running", StartedAt: now, Action: "ssh_exec"}
+	if err := db.MCPBegin(ctx, op, nil); err != nil {
+		t.Fatal(err)
+	}
+	event := MCPEvent{Stage: "waiting_user", At: now, Detail: "waiting"}
+	if err := db.MCPRecordPrompt(ctx, op.ID, 0, event); err != nil {
+		t.Fatal(err)
+	}
+	op, err := db.MCPOperation(ctx, op.ID)
+	if err != nil || op.Status != "waiting_user" || len(op.Timeline) != 1 {
+		t.Fatalf("pending prompt not recorded: %+v, %v", op, err)
+	}
+	op.Status, op.FinishedAt, op.Result = "completed", now.Add(time.Second), []byte(`{"exit_code":0}`)
+	if err := db.MCPFinish(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	event.Stage = "running"
+	if err := db.MCPRecordPrompt(ctx, op.ID, 0, event); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := db.MCPOperation(ctx, op.ID)
+	if err != nil || actual.Status != "completed" || !actual.FinishedAt.Equal(op.FinishedAt) ||
+		len(actual.Timeline) != 1 || !bytes.Equal(actual.Result, op.Result) {
+		t.Fatalf("late prompt replaced a command result: %+v, %v", actual, err)
 	}
 }
 

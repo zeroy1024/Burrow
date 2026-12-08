@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
@@ -177,6 +179,41 @@ func TestSettingsSearchFindsNoticesByName(t *testing.T) {
 	v.SetQuery("unlock")
 	if !v.CategoryHasMatch(CategoryKeys) {
 		t.Fatal("Keys settings should match unlock keyword")
+	}
+}
+
+func TestPreferencesRetryAfterWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	v, core, shell := bootedSettingsView(t, dir)
+	db, err := sql.Open("sqlite", filepath.Join(dir, coreapp.DatabaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TRIGGER fail_preferences BEFORE INSERT ON settings WHEN new.key='preferences' BEGIN SELECT RAISE(ABORT, 'save failed'); END"); err != nil {
+		t.Fatal(err)
+	}
+	v.prefsSave.dirty = true
+	tt := ui.NewTester(func(c *ui.Context) {
+		shell.uiMu.Lock()
+		defer shell.uiMu.Unlock()
+		v.Tick(c)
+	}, 100, 100)
+	tt.Advance(301 * time.Millisecond)
+	v.Wait()
+	if !v.prefsSave.dirty || v.prefsSave.saving {
+		t.Fatalf("failed preferences write lost the pending update: %+v", v.prefsSave)
+	}
+	if _, err := db.Exec("DROP TRIGGER fail_preferences"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(301 * time.Millisecond)
+	v.Wait()
+	var saved []byte
+	found, err := core.Store().ReadSetting(t.Context(), "preferences", &saved)
+	if err != nil || !found || v.prefsSave.dirty || v.prefsSave.saving {
+		t.Fatalf("preferences retry did not commit: found=%v, pending=%+v, err=%v", found, v.prefsSave, err)
 	}
 }
 

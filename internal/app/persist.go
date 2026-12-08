@@ -263,8 +263,12 @@ func (a *App) SaveTransfersWithMCP(ctx context.Context, payload transfer.Persist
 	for _, task := range payload.MCPTasks {
 		owners = append(owners, encodeMCPTaskRow(task, now))
 	}
+	var completed []store.MCPTask
+	for _, task := range payload.MCPCompleted {
+		completed = append(completed, encodeMCPTaskRow(task, task.Completed))
+	}
 	return a.writer.Submit(ctx, func(wctx context.Context) error {
-		return db.SaveTransfersWithMCP(wctx, encoded, owners)
+		return db.SaveTransfersWithMCP(wctx, encoded, owners, completed...)
 	})
 }
 

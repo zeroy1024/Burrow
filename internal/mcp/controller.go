@@ -272,33 +272,11 @@ func (c *Controller) handlePromptState(ctx context.Context, waiting bool, detail
 		if db == nil {
 			return nil
 		}
-		op, err := db.MCPOperation(wctx, id)
-		if err != nil {
-			return err
-		}
-		if !op.FinishedAt.IsZero() || (op.Status != "running" && op.Status != "queued" && op.Status != "waiting_user") {
-			return nil
-		}
-		op.Status = "running"
+		status := "running"
 		if waiting {
-			op.Status = "waiting_user"
+			status = "waiting_user"
 		}
-		now := time.Now().UTC()
-		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: detailStr, At: now})
-		if taskID > 0 {
-			task, err := db.MCPTask(wctx, taskID)
-			if err != nil {
-				return err
-			}
-			if task.State != "running" && task.State != "queued" && task.State != "waiting_user" {
-				return nil
-			}
-			task.State, task.UpdatedAt = op.Status, now
-			if err := db.MCPSaveTask(wctx, task); err != nil {
-				return err
-			}
-		}
-		err = db.MCPFinish(wctx, op)
+		err := db.MCPRecordPrompt(wctx, id, taskID, store.MCPEvent{Stage: status, Detail: detailStr, At: time.Now().UTC()})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			return errors.Join(errcode.New("messageUnableToRecordMcpWaitingState"), err)
 		}
@@ -330,11 +308,18 @@ func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, re
 		if cleanupOnly {
 			return db.MCPSaveTaskEvent(saveCtx, snapshot)
 		}
-		if err := db.MCPSaveTask(saveCtx, snapshot); err != nil {
-			return err
+		if snapshot.State == "completed" {
+			snapshot.UpdatedAt = task.Completed
+			return db.MCPCompleteTask(saveCtx, snapshot)
 		}
 		op, err := db.MCPOperation(saveCtx, snapshot.OperationID)
 		if err != nil {
+			return err
+		}
+		if op.TaskID == snapshot.ID && op.Status == "completed" {
+			return nil
+		}
+		if err := db.MCPSaveTask(saveCtx, snapshot); err != nil {
 			return err
 		}
 		op.Status, op.Error = snapshot.State, snapshot.Error
@@ -352,7 +337,7 @@ func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, re
 				}
 			}
 		}
-		if snapshot.State == "completed" || snapshot.State == "failed" || snapshot.State == "cancelled" ||
+		if snapshot.State == "failed" || snapshot.State == "cancelled" ||
 			snapshot.State == "intercepted" || snapshot.State == "partial_intercepted" {
 			op.FinishedAt = time.Now().UTC()
 		}

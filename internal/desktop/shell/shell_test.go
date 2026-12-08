@@ -71,6 +71,50 @@ func TestWorkspaceAutosaveRetriesUnchangedLayoutAfterWriteError(t *testing.T) {
 	}
 }
 
+func TestFilePreferencesRetryAfterWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	s := newTestShell(t, dir)
+	if err := s.core.Boot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "burrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TRIGGER fail_file_preferences BEFORE INSERT ON settings WHEN new.key='files' BEGIN SELECT RAISE(ABORT, 'save failed'); END"); err != nil {
+		t.Fatal(err)
+	}
+	callback := make(chan func(), 1)
+	s.uiDispatch = func(f func()) { callback <- f }
+	s.filePrefsSave.dirty = true
+	tt := ui.NewTester(s.tickFilePreferences, 100, 100)
+	finishSave := func() {
+		t.Helper()
+		tt.Advance(301 * time.Millisecond)
+		select {
+		case f := <-callback:
+			f()
+		case <-time.After(2 * time.Second):
+			t.Fatal("file preferences save did not complete")
+		}
+	}
+	finishSave()
+	if !s.filePrefsSave.dirty || s.filePrefsSave.saving {
+		t.Fatalf("failed file preferences write lost the pending update: %+v", s.filePrefsSave)
+	}
+	if _, err := db.Exec("DROP TRIGGER fail_file_preferences"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	finishSave()
+	var saved []byte
+	found, err := s.core.Store().ReadSetting(t.Context(), "files", &saved)
+	if err != nil || !found || s.filePrefsSave.dirty || s.filePrefsSave.saving {
+		t.Fatalf("file preferences retry did not commit: found=%v, pending=%+v, err=%v", found, s.filePrefsSave, err)
+	}
+}
+
 func bootedShellForCatalogTest(t *testing.T, dir string) *Shell {
 	t.Helper()
 	s := newTestShell(t, dir)
