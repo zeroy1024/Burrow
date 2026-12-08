@@ -1749,6 +1749,46 @@ func TestReconnectGroupAndHostFactsCollection(t *testing.T) {
 	}
 }
 
+func TestExecPublishesResultBeforeIdleGroupCleanup(t *testing.T) {
+	srv := startTestSSHServer(t, sshServerOpts{password: "pw"})
+	spec := makeSSHSpec("exec-result", srv, "pw")
+	spec.GroupID = "unshared"
+	release := make(chan struct{})
+	var svc *Service
+	svc = New(Options{
+		HostKeys: newMemHostKeyStore(srv.hostPubKey),
+		OnDirty: func() {
+			if srv.execCount.Load() == 0 {
+				return
+			}
+			group, ok := svc.GroupSnapshot(ScopeMCP, spec.GroupID)
+			if !ok || group.ActiveExecs == 0 {
+				// Hold cleanup notifications after the last command finishes.
+				<-release
+			}
+		},
+	})
+	defer svc.CloseAll()
+	defer close(release)
+
+	result := make(chan error, 1)
+	go func() {
+		out, err := svc.Exec(t.Context(), ScopeMCP, spec, "whoami", nil)
+		if err == nil && (string(out.Stdout) != "out:whoami" || out.ExitCode == nil || *out.ExitCode != 0) {
+			err = fmt.Errorf("unexpected command result: %+v", out)
+		}
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("completed command did not return its result while cleanup notifications were pending")
+	}
+}
+
 func TestConcurrentAcquireExecOpenFilesSnapshotRace(t *testing.T) {
 	srv := startTestSSHServer(t, sshServerOpts{password: "pw"})
 	svc := New(Options{

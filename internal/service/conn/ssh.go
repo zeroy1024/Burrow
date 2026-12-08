@@ -530,10 +530,11 @@ func (s *Service) Exec(
 		if !s.goWorkerLocked(func() {
 			output, err := connection.ExecObserved(execCtx, command, observe)
 			s.runSerialized(func() {
+				// Releasing the last request can cancel the group's context.
+				resolve(execOutcome{result: output, err: err})
 				req.Complete()
 				finishExecAccountingLocked()
 			})
-			resolve(execOutcome{result: output, err: err})
 		}) {
 			req.Complete()
 			finishExecAccountingLocked()
