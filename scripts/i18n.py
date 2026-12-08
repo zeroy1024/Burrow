@@ -105,12 +105,7 @@ LEGACY_UNUSED_KEYS = set()
 
 # These literals are bilingual search terms or existing user-editable sample
 # catalog data. They are never translated at a general text-rendering boundary.
-LITERAL_DATA = {
-    "internal/desktop/catalog.go": {"demoGroups", "groupDeleteDestination"},
-    "internal/desktop/settings.go": {"settingsCategoryHasMatch", "terminalColorSettings"},
-    "internal/desktop/credentials_ui.go": {"credentialGroup"},
-    "internal/desktop/application_security.go": {"securitySettingsMatch"},
-}
+LITERAL_DATA = {}
 
 
 def load_catalog(path):

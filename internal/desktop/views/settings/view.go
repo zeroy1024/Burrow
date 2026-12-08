@@ -148,6 +148,7 @@ type View struct {
 	appearance         int
 	reduceTransparency bool
 	category           Category
+	sidebarWidth       float32
 
 	searchHandle       ui.Handle
 	query              string
@@ -261,12 +262,17 @@ func (v *View) Render(c *ui.Context) {
 	v.Tick(c)
 	t := v.palette()
 	env := v.themeEnv()
+	if v.sidebarWidth <= 0 {
+		v.sidebarWidth = t.Size.Sider
+	}
 
 	ui.Row(c).Key("settings-page").Fill().Gap(8).Children(func() {
-		uikit.Card(c, env.CardProps(c, uikit.CardSidebar)).Width(t.Size.Sider).Shrink(0).FillHeight().Children(func() {
+		uikit.Card(c, env.CardProps(c, uikit.CardSidebar)).Width(v.sidebarWidth).Shrink(0).FillHeight().Children(func() {
 			v.settingsSidebar(c)
 		})
 		v.settingsContent(c)
+		edge := uikit.SidebarDivider(c, locales.T("messageResizeSettingsSidebar"), v.sidebarWidth, 1)
+		uikit.ResizeGutter(c, edge, &v.sidebarWidth, t.Size.SiderMinWidth, t.Size.SiderMaxWidth, false)
 	})
 }
 

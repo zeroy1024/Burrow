@@ -127,6 +127,11 @@ func (v *View) KeyUseCount(id string) int {
 	return count
 }
 
+// BeginKeyImport opens the native file picker to import an SSH private key.
+func (v *View) BeginKeyImport() {
+	v.choosePrivateKey()
+}
+
 // BeginKeyGeneration opens the Generate SSH Key modal prefilled with the
 // current OS user@hostname comment.
 func (v *View) BeginKeyGeneration() {

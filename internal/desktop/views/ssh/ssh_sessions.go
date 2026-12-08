@@ -215,6 +215,12 @@ func (v *View) startSSHSession(session *remoteSession, refresh bool) {
 	conn := v.deps.App.Conn()
 	v.workers.Go(func() {
 		handle, err := conn.OpenShell(ctx, svcconn.ScopeTerminal, spec, ptyOpts)
+		if ctx.Err() != nil || v.closed.Load() {
+			if handle != nil {
+				_ = handle.Close()
+			}
+			return
+		}
 		v.runOnUI(func() {
 			if session.ssh != run || ctx.Err() != nil {
 				if handle != nil {

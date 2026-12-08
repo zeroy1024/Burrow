@@ -380,6 +380,16 @@ func (v *View) CloseActiveTab() {
 	v.requestCloseTab(v.tabs.Active)
 }
 
+// CloseActivePaneOrTab closes the focused pane when the active tab is split,
+// or closes the active tab when it contains a single pane.
+func (v *View) CloseActivePaneOrTab() {
+	if tab := v.currentTab(); tab != nil && tab.Root != nil && tab.Root.Count() > 1 {
+		v.CloseActivePane()
+		return
+	}
+	v.CloseActiveTab()
+}
+
 // ToggleZoom maximizes or restores the focused pane in a multi-pane tab.
 func (v *View) ToggleZoom() {
 	tab := v.currentTab()

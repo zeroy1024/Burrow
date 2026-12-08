@@ -809,6 +809,43 @@ func (v *View) HasSSHJumpRef(profileID string) bool {
 	return slices.ContainsFunc(v.sessions, has) || slices.ContainsFunc(v.closedTabs, has)
 }
 
+// KeyUseCount returns the number of unique profile/hop references to managed
+// SSH key keyID across open and recoverable file sessions.
+func (v *View) KeyUseCount(keyID string) int {
+	if v == nil || keyID == "" {
+		return 0
+	}
+	refs := map[string]bool{}
+	add := func(cfg profile.Config) {
+		if cfg.KeyID == keyID {
+			refs["file/"+cfg.ID] = true
+		}
+		if cfg.GatewayRoute != nil {
+			for _, hop := range *cfg.GatewayRoute {
+				if hop.SSH != nil && hop.SSH.KeyID == keyID {
+					refs["file-hop/"+hop.SSH.ID] = true
+				}
+			}
+		}
+	}
+	inspect := func(s *fileSession) {
+		if s == nil {
+			return
+		}
+		add(s.endpoint.Config)
+		if s.connection != nil {
+			add(s.connection.endpoint.Config)
+		}
+	}
+	for _, s := range v.sessions {
+		inspect(s)
+	}
+	for _, s := range v.closedTabs {
+		inspect(s)
+	}
+	return len(refs)
+}
+
 // ClearTransientGestures cancels in-flight file drag or split-resize gestures
 // and flushes any deferred directory/disconnect/action callbacks.
 func (v *View) ClearTransientGestures() {

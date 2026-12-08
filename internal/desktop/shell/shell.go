@@ -1,0 +1,1410 @@
+// Package shell composes Burrow's desktop views, native window, navigation
+// rail, titlebar, tray flyout, global shortcuts, central modal registry,
+// startup splash, and lifecycle coordination over internal/app and internal/mcp.
+package shell
+
+import (
+	"context"
+	"errors"
+	"math"
+	"os"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo"
+	nativeterm "github.com/egoist/mygo/plugins/terminal"
+	mygotransfer "github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/design/termtheme"
+	"github.com/zeroy1024/Burrow/internal/design/theme"
+	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	catalogview "github.com/zeroy1024/Burrow/internal/desktop/views/catalog"
+	filesview "github.com/zeroy1024/Burrow/internal/desktop/views/files"
+	gatewayview "github.com/zeroy1024/Burrow/internal/desktop/views/gateway"
+	mcpview "github.com/zeroy1024/Burrow/internal/desktop/views/mcp"
+	settingsview "github.com/zeroy1024/Burrow/internal/desktop/views/settings"
+	sshview "github.com/zeroy1024/Burrow/internal/desktop/views/ssh"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+	"github.com/zeroy1024/Burrow/internal/infra/localfs"
+	"github.com/zeroy1024/Burrow/internal/infra/migration"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
+	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
+)
+
+type pageHeaderKey desktophost.Section
+
+var (
+	sidebarIcon  = uikit.IconSVG(uikit.IconSidebar)
+	terminalIcon = uikit.IconSVG(uikit.IconTerminal)
+	filesIcon    = uikit.IconSVG(uikit.IconFiles)
+	routeIcon    = uikit.IconSVG(uikit.IconRoute)
+	mcpIcon      = uikit.IconSVG(uikit.IconMCP)
+	settingsIcon = uikit.IconSVG(uikit.IconSettings)
+)
+
+// Config supplies injected static resources and optional test hooks when
+// building or running the desktop shell.
+type Config struct {
+	LicenseTexts map[string]string
+	DataDir      string
+	Dialogs      desktophost.Dialogs
+	UIDispatch   func(func())
+	AppVersion   string
+}
+
+// Shell coordinates Burrow's native desktop window, all six feature-sliced
+// views, the central modal registry, global toasts, tray, and lifecycle.
+type Shell struct {
+	core    *coreapp.App
+	mcpCtrl *mcpctrl.Controller
+
+	catalog  *catalogview.View
+	ssh      *sshview.View
+	files    *filesview.View
+	gateway  *gatewayview.View
+	mcp      *mcpview.View
+	settings *settingsview.View
+
+	modals   desktophost.ModalRegistry
+	surfaces *vt.SurfaceCache
+	dialogs  desktophost.Dialogs
+
+	ctx     context.Context
+	cancel  context.CancelFunc
+	workers sync.WaitGroup
+
+	dataDirectory string
+	coreBootErr   error
+
+	window         *mygo.Window
+	windowAtomic   atomic.Pointer[mygo.Window]
+	windowMaterial mygo.Vibrancy
+	minimumWindow  [2]int
+	uiDispatch     func(func())
+
+	tray    desktophost.Tray
+	appMenu *desktophost.AppMenu
+
+	section               desktophost.Section
+	settingsOpen          bool
+	settingsReturnSection desktophost.Section
+	settingsPrevFocus     ui.Handle
+	settingsButton        ui.Handle
+
+	security shellSecurityState
+	splash   startupSplash
+
+	promptQueue *svcconn.PromptQueue
+	promptUI    sshPromptUIState
+
+	toastsMu      sync.Mutex
+	pendingToasts []desktophost.Toast
+	fallbackUIMu  sync.Mutex
+
+	quitReady          bool
+	quitPending        bool
+	quitConfirmOpen    bool
+	quitConfirmModal   uikit.ModalController
+	terminalError      error
+	terminalErrorAlert error
+	terminalErrorModal uikit.ModalController
+
+	migrationStage   string
+	migrationRestart bool
+
+	catalogSaving bool
+	catalogReady  []func()
+
+	workspaceSave  workspaceSaveState
+	filePrefsSave  preferenceSaveState
+	savedWorkspace *workspace.Snapshot
+
+	wsSnapMu            sync.Mutex
+	wsSnapCached        workspace.Snapshot
+	wsSnapValid         bool
+	activeViewsMu       sync.RWMutex
+	activeViews         map[string]bool
+	restoreSessionsFlag atomic.Bool
+
+	coreDirtyUnsub func()
+	dirtyPending   atomic.Bool
+	catalogDirty   atomic.Bool
+	connDirty      atomic.Bool
+	transferDirty  atomic.Bool
+	mcpDirty       atomic.Bool
+	lifecycleDirty atomic.Bool
+
+	uiTheme            *ui.Theme
+	reduceTransparency bool
+	highContrast       bool
+	pointer            ui.Point
+
+	updateReadyCh   chan struct{}
+	updateReadyOnce sync.Once
+	publishedPhase  atomic.Uint32
+}
+
+var _ desktophost.ShellActions = (*Shell)(nil)
+
+// New constructs a Shell wired to internal/app, all six views, the shared
+// SurfaceCache, DialogHost, and central ModalRegistry. Call Boot (or Run) to
+// open storage and start the desktop lifecycle.
+func New(cfg Config) *Shell {
+	RegisterOSLogos()
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Shell{
+		ctx:           ctx,
+		cancel:        cancel,
+		dataDirectory: cfg.DataDir,
+		uiDispatch:    cfg.UIDispatch,
+		section:       desktophost.SectionSSH,
+		surfaces:      vt.NewSurfaceCache(),
+		updateReadyCh: make(chan struct{}),
+		activeViews:   map[string]bool{},
+	}
+	s.promptQueue = svcconn.NewPromptQueue(s.onConnPromptChange)
+
+	version := cfg.AppVersion
+	if version == "" {
+		version = desktophost.AppVersion()
+	}
+
+	s.core = coreapp.New(coreapp.Capabilities{
+		DataDir:               cfg.DataDir,
+		EnableMCP:             true,
+		LegacyKeyStore:        desktophost.LegacyUnlockKeys(),
+		LegacyCredentialStore: desktophost.LegacyCredentialStore(),
+		Prompter:              s.promptQueue,
+		ConflictResolver:      coreapp.ConflictResolverFunc(s.resolveTransferConflict),
+		WorkspaceSnapshot:     s.cachedWorkspaceSnapshot,
+		StopMCP:               s.stopMCPForCore,
+		AppVersion:            version,
+		SupportedLocales:      []string{"zh-Hans", "en"},
+		SyncGlobalTermTheme:   true,
+		TransferOptions: &svctransfer.Options{
+			OnTaskComplete:       s.onCoreTransferComplete,
+			KeepCompletedForView: s.shouldKeepCompletedForView,
+			NeedsPassword:        s.transferNeedsPassword,
+		},
+	}, coreapp.DesktopProfile())
+	s.coreDirtyUnsub = s.core.SubscribeDirty(s.handleCoreDirty)
+
+	if cfg.Dialogs != nil {
+		s.dialogs = cfg.Dialogs
+	} else {
+		s.dialogs = desktophost.NewDialogHost(func() *mygo.Window {
+			return s.windowAtomic.Load()
+		}, s.RunOnUI, &s.workers)
+	}
+
+	s.initViews(cfg, version)
+	s.registerModalSources()
+	return s
+}
+
+func (s *Shell) initViews(cfg Config, version string) {
+	s.catalog = catalogview.New(catalogview.Deps{
+		App:             s.core,
+		Host:            s,
+		Dialogs:         s.dialogs,
+		Theme:           theme.Current,
+		ThemeEnv:        s.themeEnv,
+		SaveCatalog:     s.saveCatalogForView,
+		SavePreferences: s.savePreferencesForView,
+		DeleteSite:      s.deleteSite,
+		OnOpenHost: func(scope svccatalog.Scope, hostID string) {
+			if scope == svccatalog.ScopeFiles {
+				s.OpenFileSession(hostID)
+				return
+			}
+			s.OpenHostSession(hostID)
+		},
+		OnQuickConnect: func(ep profile.Endpoint, tempPassword string) {
+			if ep.Protocol == "sftp" || ep.Protocol == "ftp" || ep.Protocol == "ftps" {
+				s.SwitchSection(desktophost.SectionFiles)
+				s.files.OpenEndpoint(ep, tempPassword)
+				return
+			}
+			s.SwitchSection(desktophost.SectionSSH)
+			s.ssh.OpenEndpoint(ep, tempPassword)
+		},
+		OnDirty:  s.Invalidate,
+		CopyText: desktophost.WriteClipboardText,
+		OnManageCredentials: func() {
+			s.openSettingsCategory(settingsview.CategoryKeys)
+		},
+		OnImportPrivateKey: func() {
+			s.settings.BeginKeyImport()
+		},
+		OnViewTransfers: func(profileID string) {
+			if s.core == nil || profileID == "" {
+				return
+			}
+			var matched []svctransfer.TaskSnapshot
+			for _, task := range s.core.Transfer().Snapshot().Tasks {
+				if task.Owner == svctransfer.OwnerDesktop && task.ProfileID == profileID && !task.Session.Temporary {
+					matched = append(matched, task)
+				}
+			}
+			if len(matched) > 0 {
+				s.files.RecoverTransferTabs(matched)
+			}
+		},
+		OnSiteDeleted: func(hostID string) {
+			s.ssh.CloseByProfile(hostID)
+			s.files.CloseByProfile(hostID)
+			s.catalog.CleanupDeletedHost(hostID)
+			s.publishWorkspaceSnapshot()
+			s.Invalidate()
+		},
+		OpenTabCount: func(hostID string) int {
+			return s.ssh.OpenTabCountForHost(hostID) + s.files.OpenTabCountForHost(hostID)
+		},
+		ShortcutBinding: func(actionID string) string {
+			if s.settings == nil {
+				return ""
+			}
+			return s.settings.ShortcutBinding(actionID)
+		},
+		IsQuitting: func() bool {
+			return s.lifecyclePhase() == coreapp.PhaseQuitting
+		},
+		OnHostDragPreview: func(scope svccatalog.Scope, drag catalogview.HostDragTransfer) bool {
+			if scope != svccatalog.ScopeSSH {
+				return false
+			}
+			if !drag.InsideSidebar {
+				s.ssh.SyncCatalogHostDrag(drag.HostID, drag.Origin, drag.Held)
+				return true
+			}
+			s.ssh.ClearCatalogHostDrag()
+			return false
+		},
+		OnHostDragSettle: func(scope svccatalog.Scope, settleRect ui.Rect, externalDrop bool) {
+			if scope != svccatalog.ScopeSSH {
+				return
+			}
+			s.ssh.FinishCatalogHostDrag(settleRect, externalDrop)
+		},
+	})
+
+	s.ssh = sshview.New(sshview.Deps{
+		App:           s.core,
+		Host:          s,
+		Theme:         theme.Current,
+		ThemeEnv:      s.themeEnv,
+		Surfaces:      s.surfaces,
+		SaveWorkspace: s.publishWorkspaceSnapshot,
+		SaveCatalog:   s.saveCatalogForSSH,
+		CatalogSaving: s.isCatalogSaving,
+		OnOpenFilesForHost: func(hostID string) {
+			s.OpenFileSession(hostID)
+		},
+		OnAddHost: func() {
+			s.catalog.OpenAddHost(svccatalog.ScopeSSH)
+		},
+		OnEditHost: func(hostID string) {
+			s.catalog.OpenEditHost(hostID)
+		},
+		OnLastTabClosed: s.afterLastTabClosed,
+		OnDirty:         s.Invalidate,
+		CapturePage: func() ([]byte, error) {
+			if s.window == nil {
+				return nil, errors.New("window unavailable")
+			}
+			return s.window.CapturePage()
+		},
+		CopyText: func(text string) error {
+			return mygo.Clipboard.Write(mygotransfer.TextData(text))
+		},
+		ShortcutBinding: func(actionID string) string {
+			if s.settings == nil {
+				return ""
+			}
+			return s.settings.ShortcutBinding(actionID)
+		},
+		WindowVisible: func() bool {
+			return s.window != nil && s.window.IsVisible()
+		},
+		CatalogDrag: func() (sshview.CatalogHostDrag, bool, bool) {
+			drag, ok := s.catalog.ActiveHostDrag(svccatalog.ScopeSSH)
+			if !ok {
+				return sshview.CatalogHostDrag{}, false, false
+			}
+			return sshview.CatalogHostDrag{HostID: drag.HostID, Origin: drag.Origin}, true, drag.Released
+		},
+		OnCatalogDrop: func() {
+			s.catalog.MarkExternalDrop(svccatalog.ScopeSSH)
+		},
+		ResolveOSIcon: resolveOSIcon,
+	})
+
+	s.files = filesview.New(filesview.Deps{
+		App:      s.core,
+		Host:     s,
+		Dialogs:  s.dialogs,
+		Theme:    theme.Current,
+		ThemeEnv: s.themeEnv,
+		SaveFilePrefs: func(svccatalog.FilePrefs) {
+			s.filePrefsSave = preferenceSaveState{dirty: true}
+		},
+		SaveWorkspace: s.publishWorkspaceSnapshot,
+		OnDirty:       s.Invalidate,
+		Context:       s.appCtx,
+		CopyText:      desktophost.WriteClipboardText,
+		ShowInFolder: func(p string) {
+			mygo.Shell.ShowItemInFolder(p)
+		},
+		FormatLocale: desktophost.FormatLocale,
+		OnEditHost: func(hostID string) {
+			s.catalog.OpenEditHost(hostID)
+		},
+		OnActiveViewsChanged: s.syncActiveTransferViews,
+		OnLastTabClosed:      s.afterLastTabClosed,
+		DeferDragAction:      s.deferWorkspaceDragAction,
+	})
+
+	s.gateway = gatewayview.New(gatewayview.Deps{
+		App:             s.core,
+		Host:            s,
+		Dialogs:         s.dialogs,
+		ThemeEnv:        s.themeEnv,
+		SaveCatalog:     s.saveCatalogForView,
+		IsCatalogSaving: s.isCatalogSaving,
+		ExtraRuntimeRefs: func(gatewayID string) gatewayview.RuntimeRefPresence {
+			return gatewayview.RuntimeRefPresence{
+				Terminal: s.ssh.HasGatewayRef(gatewayID),
+				Files:    s.files.HasGatewayRef(gatewayID),
+			}
+		},
+		OnEditHost: func(scope svccatalog.Scope, hostID string) {
+			s.SwitchSection(sectionForScope(scope))
+			s.catalog.OpenEditHost(hostID)
+		},
+		OnDirty: s.Invalidate,
+	})
+
+	s.mcp = mcpview.New(mcpview.Deps{
+		App:            s.core,
+		MCP:            s.mcpCtrl,
+		Host:           s,
+		Dialogs:        s.dialogs,
+		Theme:          theme.Current,
+		ThemeEnv:       s.themeEnv,
+		Surfaces:       s.surfaces,
+		CopyText:       desktophost.WriteClipboardText,
+		OpenInFolder:   func(p string) { mygo.Shell.ShowItemInFolder(p) },
+		ShowMainWindow: s.showMainWindow,
+		FormatLocale:   desktophost.FormatLocale,
+		OnDirty: func() {
+			s.Invalidate()
+			s.refreshTray()
+		},
+		Workers: &s.workers,
+	})
+
+	s.settings = settingsview.New(settingsview.Deps{
+		App:                  s.core,
+		Host:                 s,
+		Dialogs:              s.dialogs,
+		Palette:              theme.Current,
+		ThemeEnv:             s.themeEnv,
+		Surfaces:             s.surfaces,
+		ValidateMigrationMCP: mcpctrl.ValidateMigration,
+		LicenseTexts:         cfg.LicenseTexts,
+		AppVersion:           func() string { return version },
+		DataDirectory:        func() string { return s.dataDirectory },
+		SetLocale:            func(locale string) { mygo.App.SetLocale(locale) },
+		SetAppTheme: func(mode string) {
+			source := mygo.ThemeSystem
+			switch mode {
+			case "light":
+				source = mygo.ThemeLight
+			case "dark":
+				source = mygo.ThemeDark
+			}
+			mygo.Theme.SetSource(source)
+		},
+		SystemTheme: func() (bool, settingsview.SystemThemePreferences) {
+			p := mygo.Theme.Preferences()
+			return mygo.Theme.IsDark(), settingsview.SystemThemePreferences{
+				Accent:             p.Accent,
+				HighContrast:       p.HighContrast,
+				ReduceTransparency: p.ReduceTransparency,
+			}
+		},
+		CopyText: func(text string) error {
+			return mygo.Clipboard.Write(mygotransfer.TextData(text))
+		},
+		OpenExternal:          func(url string) error { return mygo.Shell.OpenExternal(url) },
+		CheckForUpdates:       desktophost.CheckForUpdates,
+		AutomaticUpdateChecks: desktophost.AutomaticUpdateChecks,
+		SetAutomaticUpdate:    desktophost.SetAutomaticUpdateChecks,
+		ConfigureUpdater: func(prefs svccatalog.Preferences) {
+			desktophost.ConfigureUpdater(desktophost.UpdateConfig{
+				Prereleases:    prefs.UpdateChannel == "preview",
+				SystemProxy:    prefs.UpdateSystemProxy,
+				Mirror:         prefs.UpdateMirror,
+				Ready:          s.updateReadyCh,
+				AppCtx:         s.ctx,
+				IsReady:        s.updatesAllowed,
+				UnavailableErr: errAppUnavailable,
+			})
+		},
+		ApplyBackgroundPrefs: s.applyBackgroundPreferences,
+		SaveCatalog:          s.saveCatalogForView,
+		PersistBeforeExport:  s.persistBeforeClose,
+		CheckThemeInUse:      s.ssh.ImportedThemeUse,
+		ExtraKeyUseCount: func(keyID string) int {
+			return s.ssh.KeyUseCount(keyID) + s.files.KeyUseCount(keyID)
+		},
+		IsBusy: func() bool {
+			return s.isCatalogSaving() || s.catalog.Busy()
+		},
+		OnPrefsApplied: func(prefs svccatalog.Preferences) {
+			s.restoreSessionsFlag.Store(prefs.RestoreSessions)
+			s.syncWindowMaterial()
+			s.ssh.SyncCatalog()
+			s.Invalidate()
+		},
+		OnTerminalConfigChanged: func() {
+			s.ssh.SyncTerminalConfig()
+			s.Invalidate()
+		},
+		OnPasswordsCleared: func(profileIDs []string) {
+			ids := make(map[string]bool, len(profileIDs))
+			for _, id := range profileIDs {
+				ids[id] = true
+			}
+			s.files.ClearSavedPasswordFlags(ids)
+			s.ssh.ClearSavedPasswordFlags(ids)
+		},
+		OnMigrationStaged: func(stageDir string) {
+			s.migrationStage = stageDir
+			s.syncLifecycle()
+			s.refreshTray()
+		},
+		OnVaultLocked: func() {
+			s.security.ready = false
+			s.security.status = "blocked"
+			s.syncLifecycle()
+			s.refreshTray()
+		},
+		OnVaultUnlocked: func() {
+			s.completeStartup(nil)
+		},
+		OnVaultStatusChanged: func() {
+			s.syncLifecycle()
+			s.refreshTray()
+		},
+		OnDirty: s.Invalidate,
+	})
+}
+
+func (s *Shell) registerModalSources() {
+	// Register shell's own modals and all six feature views in priority order.
+	s.modals.Register(desktophost.ModalSourceFunc(func() string {
+		if s.hasSSHPrompt() {
+			return "ssh-prompt"
+		}
+		if s.quitConfirmOpen {
+			return "quit-confirm"
+		}
+		if s.terminalErrorAlert != nil {
+			return "terminal-error"
+		}
+		if s.startupModalActive() {
+			return "startup-unlock"
+		}
+		return ""
+	}))
+	s.modals.Register(s.catalog)
+	s.modals.Register(s.files)
+	s.modals.Register(s.ssh)
+	s.modals.Register(s.gateway)
+	s.modals.Register(s.mcp)
+	s.modals.Register(s.settings)
+}
+
+// Run starts the native desktop application, boots internal/app, creates the
+// main window, and runs MyGo's event loop until shutdown completes.
+func Run(cfg Config) (runErr error) {
+	RegisterOSLogos()
+	directory, err := desktophost.ConfigureDataDirectory()
+	if err != nil {
+		return err
+	}
+	if !mygo.App.RequestSingleInstanceLock() {
+		return nil
+	}
+	if err := localfs.MkdirAll(directory, 0700); err != nil {
+		return locales.Errf("messageProtectAppDataDirectory", err)
+	}
+	if err := nativeterm.Load(); err != nil {
+		return locales.Errf("messageLoadNativeTerminal", err)
+	}
+
+	cfg.DataDir = directory
+	s := New(cfg)
+	bootErr := s.core.Boot(s.ctx)
+	if s.core.Store() == nil {
+		if s.coreDirtyUnsub != nil {
+			s.coreDirtyUnsub()
+			s.coreDirtyUnsub = nil
+		}
+		_ = s.core.Close()
+		s.cancel()
+		return locales.Errf("messageOpenAppDatabase", bootErr)
+	}
+	if toast := startupNoticeToast(s.core.StartupNotice()); toast != nil {
+		s.ShowToast(*toast)
+	}
+	var vaultErr error
+	if s.core.Vault() == nil {
+		vaultErr = bootErr
+	} else if bootErr != nil {
+		s.coreBootErr = bootErr
+	}
+
+	finish := sync.OnceFunc(func() {
+		s.cancel()
+		s.syncLifecycle()
+		s.syncMCPApproverAttached(false)
+		s.windowAtomic.Store(nil)
+		if s.promptQueue != nil {
+			s.promptQueue.CancelAll()
+		}
+		s.files.CancelAllConflicts()
+		if s.coreDirtyUnsub != nil {
+			s.coreDirtyUnsub()
+			s.coreDirtyUnsub = nil
+		}
+		if s.core != nil {
+			quitCtx, quitCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			runErr = errors.Join(runErr, s.core.PrepareQuit(quitCtx))
+			quitCancel()
+		}
+		if s.mcpCtrl != nil {
+			runErr = errors.Join(runErr, s.mcpCtrl.Close())
+		}
+		s.catalog.Close()
+		s.ssh.Close()
+		s.files.Close()
+		s.gateway.ClearTransientState()
+		s.gateway.Wait()
+		s.mcp.Wait()
+		s.settings.Close()
+		s.workers.Wait()
+		if stage := s.takeStagedMigrationDir(); stage != "" {
+			runErr = errors.Join(runErr, os.RemoveAll(stage))
+		}
+	})
+	defer finish()
+
+	s.terminalError = s.core.Catalog().LoadErrors().Terminal
+	if err := s.settings.ApplyLoadedPreferences(); err != nil {
+		s.settings.SetStartupError(err)
+		s.security.status = "blocked"
+	}
+	s.settings.ApplyUpdatePreferences()
+	desktophost.EnableUpdaterWindow()
+	if vaultErr != nil {
+		s.settings.SetStartupError(vaultErr)
+		s.security.status = "blocked"
+	} else if status := s.core.Catalog().VaultStatus(); s.core.Vault() != nil {
+		s.security.migration = status.State == "pending_migration"
+		s.security.requirePassword = status.RequirePassword
+	}
+	s.syncLifecycle()
+
+	mygo.Theme.SetSource([]mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark, mygo.ThemeSystem}[s.settings.Appearance()])
+	stopTokens := theme.OnChange(func(*theme.Theme) {
+		s.Invalidate()
+		s.tray.InvalidatePanel()
+	})
+	defer stopTokens()
+	stopTerminal := termtheme.OnChange(func(*termtheme.Scheme) {
+		s.Invalidate()
+	})
+	defer stopTerminal()
+	stopAppearance := mygo.Theme.OnUpdated(func() {
+		p := mygo.Theme.Preferences()
+		s.highContrast = p.HighContrast
+		s.reduceTransparency = p.ReduceTransparency
+		s.settings.SyncAppearance()
+		s.syncWindowMaterial()
+	})
+	defer stopAppearance()
+
+	var stopMenuLocale func()
+	defer func() {
+		if stopMenuLocale != nil {
+			stopMenuLocale()
+		}
+	}()
+
+	openWindow := func() {
+		p := mygo.Theme.Preferences()
+		s.highContrast = p.HighContrast
+		s.reduceTransparency = p.ReduceTransparency
+		s.settings.SyncAppearance()
+		t := theme.Current()
+		material := desktophost.WindowVibrancy()
+		s.window = mygo.NewWindow(mygo.WindowOptions{
+			Title:                "Burrow",
+			Hidden:               true,
+			Width:                int(t.Size.WindowWidth),
+			Height:               int(t.Size.WindowHeight),
+			MinWidth:             int(t.Size.WindowMinWidth),
+			MinHeight:            int(t.Size.WindowMinHeight),
+			TitleBarStyle:        mygo.TitleBarHidden,
+			TitleBarHeight:       int(t.Size.Titlebar),
+			TrafficLightPosition: &mygo.Point{X: 12, Y: int(t.Size.TrafficLightY)},
+			BackgroundColor:      "#00000000",
+			Transparent:          true,
+			Vibrancy:             material,
+			Content:              ui.View(s.view),
+		})
+		s.windowAtomic.Store(s.window)
+		s.windowMaterial = material
+		s.syncWindowMaterial()
+		s.window.OnClose(func(e *mygo.CloseEvent) {
+			if s.quitReady {
+				return
+			}
+			e.PreventDefault()
+			if s.prefs().WindowClose == "background" {
+				if s.tray.Active() {
+					s.hideMainWindow()
+					return
+				}
+				s.reportTrayError(s.tray.Err())
+			}
+			desktophost.Quit()
+		})
+		if stopMenuLocale != nil {
+			stopMenuLocale()
+		}
+		stopMenuLocale = s.installAppMenu()
+		if err := s.syncTray(); err != nil {
+			s.reportTrayError(err)
+		}
+		// Windows can build the first frame synchronously when shown. Choose the
+		// startup surface before that frame, while initialization runs in parallel.
+		s.beginStartup()
+		s.showMainWindow()
+	}
+	mygo.App.WhenReady(openWindow)
+
+	stopSecondInstance := mygo.App.OnSecondInstance(func([]string, string) {
+		s.splash.dismiss()
+		s.showMainWindow()
+	})
+	defer stopSecondInstance()
+
+	stopActivate := mygo.App.OnActivate(func(visible bool) {
+		if !visible && s.ctx.Err() == nil {
+			s.splash.dismiss()
+			s.showMainWindow()
+		}
+	})
+	defer stopActivate()
+
+	stopQuit := mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if !s.security.initialized {
+			if s.security.busy || s.settings.IsBusy() {
+				e.PreventDefault()
+				return
+			}
+			s.quitReady = true
+			s.cancel()
+			s.syncLifecycle()
+			return
+		}
+		if s.settings.ProtectionChanging() || s.settings.ActiveModal() == "migration-dialog" && s.settings.IsBusy() {
+			e.PreventDefault()
+			return
+		}
+		if s.quitPending {
+			e.PreventDefault()
+			return
+		}
+		if s.mcp.Busy() || s.settings.IsBusy() || s.catalog.Busy() || s.ssh.Busy() || s.gateway.Busy() || s.files.Busy() || s.catalogSaving {
+			s.resetQuitAttempt()
+			s.discardRequestedMigration()
+			e.PreventDefault()
+			s.ShowToast(desktophost.Toast{
+				ID:        "work-before-quit",
+				Tone:      uikit.ToneWarning,
+				TitleText: locales.Key("messageAFileOrCredentialOperationIsInProgressWaitForItToFinish"),
+			})
+			if s.window != nil {
+				s.showMainWindow()
+				s.window.Invalidate()
+			}
+			return
+		}
+		if !s.quitReady {
+			e.PreventDefault()
+			s.quitPending = true
+			s.syncLifecycle()
+			s.refreshTray()
+			loadErrs := s.core.Catalog().LoadErrors()
+			if loadErrs.Catalog == nil {
+				s.publishWorkspaceSnapshot()
+			}
+			if loadErrs.Preferences == nil {
+				_, _ = s.settings.PreferencesData()
+			}
+			if loadErrs.FilePrefs == nil {
+				_, _ = s.filePreferencesData()
+			}
+			if s.promptQueue != nil {
+				s.promptQueue.CancelAll()
+			}
+			s.files.CancelAllConflicts()
+			stage := s.stagedMigrationDir()
+			s.workers.Go(func() {
+				quitCtx, quitCancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer quitCancel()
+				err := s.core.PrepareQuit(quitCtx)
+				var schedErr error
+				scheduled := false
+				if err == nil && stage != "" {
+					if schedErr = migration.Schedule(s.dataDirectory, stage); schedErr == nil {
+						scheduled = true
+					}
+				}
+				s.RunOnUI(func() {
+					s.quitPending = false
+					if scheduled {
+						_ = s.takeStagedMigrationDir()
+						s.migrationRestart = true
+					}
+					if schedErr != nil {
+						s.persistenceNotice(locales.Fn("migrationScheduleFailed"), schedErr)
+					} else if err != nil {
+						s.persistenceNotice(locales.Fn("messageUnableToSaveBeforeQuitting"), err)
+					}
+					s.quitReady = true
+					s.syncLifecycle()
+					if s.migrationRestart {
+						desktophost.Relaunch()
+					} else {
+						desktophost.Quit()
+					}
+				})
+			})
+			return
+		}
+		s.settings.CancelCredentialWork()
+		s.catalog.ClearTransientState()
+	})
+	defer stopQuit()
+
+	stopShutdown := mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		s.destroyTray()
+		s.closeConnections()
+	})
+	defer stopShutdown()
+
+	// MyGo relaunches (both migration and updater) before Run returns. Release
+	// the database lock, vault, persistence writer, and MCP listener first.
+	stopFinish := mygo.App.OnQuit(func() {
+		finish()
+	})
+	defer stopFinish()
+
+	appErr := mygo.App.Run()
+	return errors.Join(runErr, appErr)
+}
+
+// --- host.ShellActions implementation ---
+
+// Invalidate schedules a redraw of the main window if attached.
+func (s *Shell) Invalidate() {
+	if w := s.windowAtomic.Load(); w != nil {
+		w.Invalidate()
+	}
+}
+
+// RunOnUI marshals fn onto the main UI thread (or invokes the test dispatcher).
+func (s *Shell) RunOnUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if s.uiDispatch != nil {
+		s.uiDispatch(fn)
+		return
+	}
+	if w := s.windowAtomic.Load(); w != nil {
+		w.Update(fn)
+		return
+	}
+	s.fallbackUIMu.Lock()
+	defer s.fallbackUIMu.Unlock()
+	fn()
+}
+
+// ShowToast enqueues a transient notification onto the central shell toast queue.
+func (s *Shell) ShowToast(toast desktophost.Toast) {
+	s.toastsMu.Lock()
+	if toast.ID != "" {
+		for i := range s.pendingToasts {
+			if s.pendingToasts[i].ID == toast.ID {
+				s.pendingToasts[i] = toast
+				s.toastsMu.Unlock()
+				s.Invalidate()
+				return
+			}
+		}
+	}
+	s.pendingToasts = append(s.pendingToasts, toast)
+	s.toastsMu.Unlock()
+	s.Invalidate()
+}
+
+func (s *Shell) flushToasts(c *ui.Context) {
+	s.toastsMu.Lock()
+	queued := s.pendingToasts
+	s.pendingToasts = nil
+	s.toastsMu.Unlock()
+	for _, toast := range queued {
+		uikit.Toast(c, toast.ToUIKitProps())
+	}
+}
+
+// OpenHostSession switches to the SSH section and opens a session tab for hostID.
+func (s *Shell) OpenHostSession(hostID string) {
+	if hostID == "" {
+		return
+	}
+	s.SwitchSection(desktophost.SectionSSH)
+	s.ssh.OpenHost(hostID)
+	s.Invalidate()
+}
+
+// OpenFileSession switches to the Files section and opens a file session for hostID.
+func (s *Shell) OpenFileSession(hostID string) {
+	if hostID == "" {
+		return
+	}
+	s.SwitchSection(desktophost.SectionFiles)
+	s.files.OpenHost(hostID)
+	s.Invalidate()
+}
+
+// RevealAgentSession switches to MCP Live AI Sessions and selects sessionID.
+func (s *Shell) RevealAgentSession(sessionID string) {
+	s.mcp.RevealSession(sessionID)
+	s.Invalidate()
+}
+
+// CurrentSection returns the currently visible top-level section (Settings overlays
+// the remembered workspace section while open).
+func (s *Shell) CurrentSection() desktophost.Section {
+	if s.settingsOpen {
+		return desktophost.SectionSettings
+	}
+	return s.section
+}
+
+// SwitchSection switches the active top-level section and cleans up transient state.
+func (s *Shell) SwitchSection(target desktophost.Section) {
+	if target == desktophost.SectionSettings {
+		s.openSettings()
+		return
+	}
+	if s.CurrentSection() == target {
+		return
+	}
+	if s.section == desktophost.SectionGateways {
+		s.gateway.CancelTest()
+	}
+	if s.settingsOpen {
+		s.settingsPrevFocus = ui.Handle{}
+		s.closeSettings()
+	}
+	s.clearWorkspaceGestures()
+	s.mcp.ClearTransientState()
+	s.section = target
+	s.focusWorkspace()
+	s.Invalidate()
+}
+
+// RequestQuit triggers the native application quit flow.
+func (s *Shell) RequestQuit() {
+	desktophost.Quit()
+}
+
+// AnyModalOpen reports whether any registered view or shell modal is open.
+func (s *Shell) AnyModalOpen() bool {
+	return s.modals.AnyOpen()
+}
+
+// ActiveModal returns the first open modal identifier across the central
+// ModalRegistry, or "" when no modal is open.
+func (s *Shell) ActiveModal() string {
+	return s.modals.ActiveModal()
+}
+
+// --- Workspace navigation, settings overlay, theme, and root view ---
+
+func (s *Shell) appCtx() context.Context {
+	if s.ctx != nil {
+		return s.ctx
+	}
+	return context.Background()
+}
+
+func (s *Shell) prefs() svccatalog.Preferences {
+	if s.settings != nil {
+		return s.settings.Preferences()
+	}
+	if s.core != nil {
+		return s.core.Catalog().Snapshot().Preferences
+	}
+	return svccatalog.DefaultPreferences(svccatalog.DefaultTerminalConfig())
+}
+
+func (s *Shell) themeEnv() desktophost.ThemeEnv {
+	prefs := s.prefs()
+	return desktophost.ThemeEnv{
+		Tokens:             theme.Current(),
+		UITheme:            s.uiTheme,
+		Translucency:       prefs.Translucency,
+		ReduceTransparency: s.reduceTransparency,
+		HighContrast:       s.highContrast,
+		ReduceMotion:       prefs.ReduceMotion,
+	}
+}
+
+func (s *Shell) surfaceTranslucent(c *ui.Context) bool {
+	return s.themeEnv().SurfaceTranslucent(c)
+}
+
+func (s *Shell) reduceMotion(c *ui.Context) bool {
+	return s.themeEnv().ReducedMotion(c)
+}
+
+func (s *Shell) motion(c *ui.Context) uikit.MotionMode {
+	return s.themeEnv().Motion(c)
+}
+
+func (s *Shell) syncWindowMaterial() {
+	if s.window == nil {
+		return
+	}
+	material := desktophost.DesiredWindowVibrancy(s.themeEnv().TranslucencyEnabled())
+	if material != s.windowMaterial {
+		s.windowMaterial = material
+		s.window.SetVibrancy(material)
+	}
+}
+
+func (s *Shell) openSettings() {
+	if s.settingsOpen {
+		return
+	}
+	if s.section == desktophost.SectionGateways {
+		s.gateway.CancelTest()
+	}
+	s.settingsReturnSection = s.section
+	if s.section == desktophost.SectionFiles {
+		s.settingsPrevFocus = s.files.ActiveFocusHandle()
+	} else {
+		s.settingsPrevFocus = ui.Handle{}
+	}
+	s.clearWorkspaceGestures()
+	s.settingsOpen = true
+	s.settings.FocusSearch()
+}
+
+func (s *Shell) openSettingsCategory(cat settingsview.Category) {
+	s.openSettings()
+	s.settings.SetCategory(cat)
+}
+
+func (s *Shell) closeSettings() {
+	if !s.settingsOpen {
+		return
+	}
+	previousFocus := s.settingsPrevFocus
+	s.settingsOpen = false
+	s.settingsPrevFocus = ui.Handle{}
+	s.settings.ClearTransientState()
+	if previousFocus != (ui.Handle{}) {
+		previousFocus.Focus()
+	} else if s.section == desktophost.SectionSSH {
+		s.ssh.FocusActive()
+	}
+}
+
+func (s *Shell) focusWorkspace() {
+	switch s.CurrentSection() {
+	case desktophost.SectionSSH:
+		s.ssh.FocusActive()
+	case desktophost.SectionFiles:
+		s.files.FocusActivePane()
+	}
+}
+
+func (s *Shell) clearWorkspaceGestures() {
+	if s.catalog != nil {
+		s.catalog.ClearTransientState()
+	}
+	if s.ssh != nil {
+		s.ssh.ClearTransientGestures()
+	}
+	if s.files != nil {
+		s.files.ClearTransientGestures()
+	}
+}
+
+func (s *Shell) deferWorkspaceDragAction(action func()) bool {
+	if s.ssh != nil && s.ssh.DeferDragAction(action) {
+		return true
+	}
+	if s.files != nil && s.files.DeferDragAction(action) {
+		return true
+	}
+	return false
+}
+
+func (s *Shell) interactionBlocked() bool {
+	return s.lifecyclePhase() == coreapp.PhaseQuitting ||
+		s.isCatalogSaving() ||
+		(s.catalog != nil && s.catalog.SiteDeletionPending()) ||
+		(s.settings != nil && s.settings.InteractionBlocked())
+}
+
+func (s *Shell) view(c *ui.Context) {
+	s.highContrast = c.Preferences().HighContrast
+	s.advanceStartupSplash(c)
+	if !s.security.ready {
+		if s.splash.visible {
+			s.startupSplashOverlay(c)
+		} else {
+			s.uiTheme = uikit.Install(c)
+			s.settings.RenderUnlockScreen(c)
+		}
+		return
+	}
+
+	s.mcp.Tick(c)
+	t := theme.Current()
+	s.uiTheme = uikit.Install(c)
+	uikit.SetBackdropTranslucent(c, s.surfaceTranslucent(c))
+
+	background := uikit.Color(t.Color.Bg.Window)
+	headerBackground, contentBackground := ui.Transparent, ui.Transparent
+	if s.themeEnv().TranslucencyEnabled() && c.Vibrancy() {
+		switch runtime.GOOS {
+		case "darwin":
+			if c.Preferences().HighContrast {
+				background = background.Alpha(t.Opacity.WindowTint)
+			} else {
+				background = ui.Transparent
+			}
+		case "windows":
+			background = ui.Transparent
+		default:
+			headerBackground = background.Alpha(t.Opacity.TitlebarTint)
+			contentBackground = background
+			background = ui.Transparent
+		}
+	}
+	c.Root().Background(background)
+	handoff := s.splash.behindWorkspace()
+	if handoff {
+		s.drawStartupSplash(c)
+		headerBackground, contentBackground = ui.Transparent, ui.Transparent
+	}
+
+	root := ui.Column(c).Fill()
+	if handoff {
+		// MyGo paints absolute children after flow siblings. Keep the workspace
+		// above the splash artwork while both occupy the full client area.
+		root.Absolute().Top(0).Left(0)
+	}
+	x, y, _ := root.PointerPosition()
+	s.pointer = ui.Point{X: x, Y: y}
+
+	if s.splash.returnFocus {
+		s.splash.returnFocus = false
+		if !s.interactionBlocked() {
+			s.focusWorkspace()
+		}
+	}
+	if !s.interactionBlocked() && !s.splash.visible {
+		s.appShortcuts(c)
+	}
+
+	active := s.CurrentSection()
+	s.ssh.BeginFrame(c, s.pointer, active == desktophost.SectionSSH)
+	if active.HasCatalog() {
+		s.catalog.BeginFrame(c, scopeForSection(active))
+	}
+	s.enforcePaneMinimum(c)
+	s.files.Tick()
+	s.settings.Tick(c)
+	s.tickFilePreferences(c)
+	s.tickWorkspace(c)
+
+	shown := float32(1)
+	if active.HasCatalog() {
+		shown = s.catalog.AnimateSidebarShown(root, scopeForSection(active))
+	}
+
+	root.Children(func() {
+		header := ui.Column(c).Key(pageHeaderKey(active)).FillWidth().Shrink(0).Background(headerBackground)
+		s.splash.pose(c, header, splashTabs)
+		header.Children(func() {
+			switch active {
+			case desktophost.SectionSSH:
+				s.sshTitleBar(c, shown)
+			case desktophost.SectionFiles:
+				s.fileTitleBar(c, shown)
+			case desktophost.SectionMCP, desktophost.SectionSettings, desktophost.SectionGateways:
+				uikit.TitleBar(c).FillWidth()
+			}
+		})
+		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Background(contentBackground).Children(func() {
+			s.navigation(c)
+			content := ui.Box(c).Key(active).Grow(1).MinWidth(0).FillHeight()
+			if !active.HasCatalog() {
+				s.splash.pose(c, content, splashMainPane)
+			}
+			content.Children(func() {
+				switch active {
+				case desktophost.SectionSSH:
+					s.sshWorkspacePanel(c, shown)
+				case desktophost.SectionFiles:
+					s.filesWorkspacePanel(c)
+				case desktophost.SectionMCP:
+					ui.Box(c).Fill().Padding(0, 8, 8, 0).Children(func() { s.mcp.Render(c) })
+				case desktophost.SectionGateways:
+					ui.Box(c).Fill().Padding(0, 8, 8, 0).Children(func() { s.gateway.Render(c) })
+				case desktophost.SectionSettings:
+					ui.Box(c).Fill().Padding(0, 8, 8, 0).Children(func() { s.settings.Render(c) })
+				}
+			})
+		})
+		if active == desktophost.SectionSSH {
+			s.ssh.RenderDragOverlay(c)
+		}
+		if active.HasCatalog() {
+			s.catalog.RenderDragOverlay(c, scopeForSection(active))
+		}
+	})
+
+	if s.terminalError != nil {
+		if s.settingsOpen {
+			s.settings.SetNotice(locales.ErrorText(s.terminalError))
+		}
+		s.ShowToast(desktophost.Toast{
+			ID:         "terminal-settings-error",
+			TitleText:  locales.Key("messageTerminalSettings"),
+			DetailText: locales.ErrorText(s.terminalError),
+			Tone:       uikit.ToneDanger,
+		})
+		s.terminalError = nil
+	}
+
+	if active.HasCatalog() {
+		s.catalog.RenderModals(c)
+	}
+	if active == desktophost.SectionFiles || s.files.ActiveModal() == "file-conflict" {
+		s.files.RenderModals(c)
+	}
+	if active == desktophost.SectionMCP {
+		s.mcp.RenderModals(c)
+	}
+	s.mcp.RenderApprovalModal(c)
+	s.gateway.RenderModals(c)
+	s.renderSSHPromptModal(c)
+	s.ssh.RenderModals(c)
+	s.settings.RenderModals(c)
+	s.renderQuitConfirmModal(c)
+	s.renderTerminalErrorModal(c)
+
+	s.flushToasts(c)
+	uikit.ToastViewport(c, s.motion(c))
+	if s.interactionBlocked() {
+		ui.Overlay(c.Key("application-input-shield"), func() {
+			uikit.InputShield(c).Modal().AutoFocus().Role(ui.RoleStatus).Label(locales.T("messageProcessing2"))
+		})
+	}
+	if s.splash.visible {
+		s.startupSplashOverlay(c)
+	}
+}
+
+func (s *Shell) navigation(c *ui.Context) {
+	rail := uikit.Rail(c)
+	s.splash.pose(c, rail, splashRail)
+	rail.Children(func() {
+		s.navigationButton(c, desktophost.SectionSSH, "SSH", terminalIcon)
+		s.navigationButton(c, desktophost.SectionFiles, "SFTP / FTP", filesIcon)
+		s.navigationButton(c, desktophost.SectionGateways, locales.T("gatewaysTitle"), routeIcon)
+		s.navigationButton(c, desktophost.SectionMCP, "MCP", mcpIcon)
+		ui.Spacer(c).DragWindow()
+		s.navigationButton(c, desktophost.SectionSettings, locales.T("settingsTitle"), settingsIcon)
+	})
+}
+
+func (s *Shell) navigationButton(c *ui.Context, target desktophost.Section, label string, icon *ui.SVG) {
+	props := uikit.RailButtonProps{
+		Motion:   s.motion(c),
+		Key:      label,
+		Label:    label,
+		Icon:     icon,
+		Selected: s.CurrentSection() == target,
+	}
+	if target == desktophost.SectionSettings {
+		props.Handle = &s.settingsButton
+	}
+	button := uikit.RailButton(c, props).OnClick(func() {
+		opening := target == desktophost.SectionSettings && !s.settingsOpen
+		s.SwitchSection(target)
+		if opening {
+			s.settingsPrevFocus = s.settingsButton
+		}
+	})
+	if target == desktophost.SectionMCP && s.mcp != nil {
+		t := theme.Current()
+		dotTarget := float32(0)
+		onLiveSessions := s.CurrentSection() == desktophost.SectionMCP && s.mcp.ActiveTab() == mcpview.TabSessions
+		_, running, unread := s.mcp.ActiveAgentCounts()
+		if running > 0 || (unread > 0 && !onLiveSessions) {
+			dotTarget = 1
+		}
+		uikit.DrawFadeOver(c, button, "mcp-agent-dot", dotTarget, t.Motion.Duration.Focus, func(p *ui.Painter, r ui.Rect, opacity float32) {
+			size := t.Size.DotSm
+			p.Fill(ui.Rect{X: r.X + r.W - size - 4, Y: r.Y + 4, W: size, H: size},
+				uikit.Color(t.Color.Accent.Default).Alpha(opacity), size/2)
+		})
+	}
+}
+
+func (s *Shell) titleBarSidebarToggle(c *ui.Context, scope svccatalog.Scope, shown float32, collapseLabel, expandLabel string) {
+	t := theme.Current()
+	width := s.catalog.SidebarWidth(scope)
+	uikit.TitleBarLeading(c, t.Size.Rail+(width+8)*shown).Children(func() {
+		label := collapseLabel
+		if s.catalog.SidebarCollapsed(scope) {
+			label = expandLabel
+		}
+		uikit.IconButton(c, sidebarIcon, uikit.IconButtonProps{
+			Key: "sidebar-toggle", Label: label, Variant: uikit.IconOnWindow,
+			Disabled: s.CurrentSection() == desktophost.SectionSettings,
+		}).OnClick(func() { s.catalog.ToggleSidebar(scope) })
+	})
+}
+
+func (s *Shell) sshTitleBar(c *ui.Context, shown float32) {
+	uikit.TitleBar(c).Children(func() {
+		s.titleBarSidebarToggle(c, svccatalog.ScopeSSH, shown, locales.T("messageCollapseSessionSidebar"), locales.T("messageExpandSessionSidebar"))
+		s.ssh.RenderTabs(c)
+		uikit.TitleBarActions(c).Children(func() {
+			s.mcp.RenderAgentPopover(c)
+			s.ssh.RenderTitleBarActions(c)
+		})
+	})
+}
+
+func (s *Shell) fileTitleBar(c *ui.Context, shown float32) {
+	sessions, _, _ := s.mcp.ActiveAgentCounts()
+	opts := filesview.TitleBarOptions{
+		Leading: func(c *ui.Context) {
+			s.titleBarSidebarToggle(c, svccatalog.ScopeFiles, shown, locales.T("messageCollapseSiteSidebar"), locales.T("messageExpandSiteSidebar"))
+		},
+	}
+	if sessions > 0 {
+		opts.Trailing = func(c *ui.Context) {
+			s.mcp.RenderAgentPopover(c)
+		}
+	}
+	s.files.RenderTitleBar(c, opts)
+}
+
+func (s *Shell) sshWorkspacePanel(c *ui.Context, shown float32) {
+	t := theme.Current()
+	panel := uikit.Workspace(c, desktophost.SectionSSH)
+	panel.Children(func() {
+		sidebar := s.catalog.RenderSidebar(c, svccatalog.ScopeSSH)
+		s.splash.pose(c, sidebar, splashSidebar)
+		width, height := c.Size()
+		sidebarWidth := (s.catalog.SidebarWidth(svccatalog.ScopeSSH) + 8) * shown
+		available := ui.Point{
+			X: max(0, width-t.Size.Rail-8-sidebarWidth),
+			Y: max(0, height-max(t.Size.Titlebar, c.TitleBar().Height)-8),
+		}
+		s.ssh.RenderWorkspace(c, available)
+		s.catalog.RenderSidebarResizeHandle(c, svccatalog.ScopeSSH)
+	})
+}
+
+func (s *Shell) filesWorkspacePanel(c *ui.Context) {
+	panel := uikit.Workspace(c, desktophost.SectionFiles)
+	panel.Children(func() {
+		sidebar := s.catalog.RenderSidebar(c, svccatalog.ScopeFiles)
+		s.splash.pose(c, sidebar, splashSidebar)
+		ws := s.files.Render(c)
+		s.splash.pose(c, ws, splashMainPane)
+		s.catalog.RenderSidebarResizeHandle(c, svccatalog.ScopeFiles)
+	})
+}
+
+func (s *Shell) enforcePaneMinimum(c *ui.Context) {
+	if s.window == nil {
+		return
+	}
+	t := theme.Current()
+	active := s.CurrentSection()
+	minimum := ui.Point{X: t.Size.PaneMinWidth, Y: t.Size.PaneMinHeight}
+	if active == desktophost.SectionFiles {
+		minimum.X = t.Size.PaneMinRemote
+		if s.files.FilePrefs().LocalPaneOpen {
+			minimum.X += t.Size.PaneMinLocal + 8
+		}
+	} else if active == desktophost.SectionSSH {
+		minimum = s.ssh.MinimumSize()
+	}
+	width := minimum.X + t.Size.Rail + 8
+	if active.HasCatalog() {
+		scope := scopeForSection(active)
+		if !s.catalog.SidebarCollapsed(scope) {
+			width += s.catalog.SidebarWidth(scope) + 8
+		}
+	}
+	size := [2]int{
+		max(int(t.Size.WindowMinWidth), int(math.Ceil(float64(width)))),
+		max(int(t.Size.WindowMinHeight), int(minimum.Y+t.Size.Titlebar+8)),
+	}
+	if size == s.minimumWindow {
+		return
+	}
+	s.minimumWindow = size
+	s.window.SetMinimumSize(size[0], size[1])
+	w, h := c.Size()
+	if w < float32(size[0]) || h < float32(size[1]) {
+		s.window.SetContentSize(max(int(w), size[0]), max(int(h), size[1]))
+	}
+}
+
+func sectionForScope(scope svccatalog.Scope) desktophost.Section {
+	if scope == svccatalog.ScopeFiles {
+		return desktophost.SectionFiles
+	}
+	return desktophost.SectionSSH
+}

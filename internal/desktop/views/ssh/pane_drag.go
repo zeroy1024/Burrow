@@ -108,6 +108,24 @@ func (v *View) ClearCatalogHostDrag() {
 	v.catalogPreview = nil
 }
 
+// FinishCatalogHostDrag completes a catalog sidebar host drag that had moved
+// over the SSH workspace. Unaccepted drops animate back to returnRect; accepted
+// drops let the landed preview complete cleanly.
+func (v *View) FinishCatalogHostDrag(returnRect ui.Rect, externalDrop bool) {
+	if v.catalogPreview == nil || v.drag != v.catalogPreview {
+		return
+	}
+	if !externalDrop {
+		now := v.framePreparedAt
+		if now.IsZero() {
+			now = time.Now()
+		}
+		v.drag.phase = dragReturning
+		v.drag.returnStarted = now
+		v.drag.returnRect = returnRect
+	}
+}
+
 // RenderDragOverlay commits any queued dock drop, advances drag cancellation or
 // return flights, and paints the active drag ghost at window coordinates.
 func (v *View) RenderDragOverlay(c *ui.Context) {

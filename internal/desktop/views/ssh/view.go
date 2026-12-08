@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
@@ -36,6 +37,18 @@ type HostDrag struct {
 type CatalogHostDrag struct {
 	HostID string
 	Origin ui.Rect
+}
+
+// ActiveSessionSummary is a lightweight immutable summary of a live SSH
+// connection shown in the desktop tray flyout.
+type ActiveSessionSummary struct {
+	SessionID  int
+	Name       string
+	User       string
+	Host       string
+	OSLogo     string
+	Connecting bool
+	LatencyMS  int
 }
 
 // Deps supplies all external services, shell callbacks, and platform hooks
@@ -73,6 +86,7 @@ type View struct {
 
 	ctx     context.Context
 	cancel  context.CancelFunc
+	closed  atomic.Bool
 	workers sync.WaitGroup
 
 	// Fallback headless catalog used only when Deps.App is nil (e.g. unit tests).
@@ -184,12 +198,13 @@ func (v *View) ActiveModal() string {
 // Close releases all live SSH sessions, terminal renderers, previews, and
 // background worker goroutines owned by this view.
 func (v *View) Close() {
-	if v == nil {
+	if v == nil || v.closed.Swap(true) {
 		return
 	}
 	if v.cancel != nil {
 		v.cancel()
 	}
+	v.workers.Wait()
 	v.clearTerminalPreviews()
 	for _, tab := range v.tabs.Items {
 		if tab == nil || tab.Root == nil {
@@ -199,7 +214,6 @@ func (v *View) Close() {
 			releaseSSH(session)
 		}
 	}
-	v.workers.Wait()
 }
 
 // BeginFrame advances per-frame workspace animations, pane closures, drag
@@ -625,6 +639,183 @@ func (v *View) HasActiveGatewayReference(profileID string) bool {
 	return false
 }
 
+// HasGatewayRef reports whether any live or recoverable SSH connection group
+// pins gatewayID in its captured gateway route.
+func (v *View) HasGatewayRef(gatewayID string) bool {
+	if v == nil || gatewayID == "" {
+		return false
+	}
+	for _, group := range v.runtimeSSHGroups() {
+		if route := group.endpoint.GatewayRoute; route != nil {
+			for _, hop := range *route {
+				if hop.ID == gatewayID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// KeyUseCount returns the number of unique profile/hop references to managed
+// SSH key keyID across open tabs, recoverable closed tabs, and runtime
+// connection groups.
+func (v *View) KeyUseCount(keyID string) int {
+	if v == nil || keyID == "" {
+		return 0
+	}
+	refs := map[string]bool{}
+	add := func(cfg profile.Config) {
+		if cfg.KeyID == keyID {
+			refs["ssh/"+cfg.ID] = true
+		}
+		if cfg.GatewayRoute != nil {
+			for _, hop := range *cfg.GatewayRoute {
+				if hop.SSH != nil && hop.SSH.KeyID == keyID {
+					refs["ssh-hop/"+hop.SSH.ID] = true
+				}
+			}
+		}
+	}
+	for _, tab := range v.tabs.Items {
+		if tab == nil || tab.Root == nil {
+			continue
+		}
+		for _, session := range tab.Root.Sessions() {
+			add(session.endpoint.Config)
+		}
+	}
+	for _, closed := range v.closedTabs {
+		add(closed.endpoint.Config)
+	}
+	for _, group := range v.runtimeSSHGroups() {
+		add(group.endpoint.Config)
+	}
+	return len(refs)
+}
+
+// ClearSavedPasswordFlags clears cached PasswordSaved/PasswordRevision flags on
+// open tabs, closed tabs, and runtime connection groups whose profile ID is in
+// profileIDs.
+func (v *View) ClearSavedPasswordFlags(profileIDs map[string]bool) {
+	if v == nil || len(profileIDs) == 0 {
+		return
+	}
+	clearEP := func(ep *profile.Endpoint) {
+		if ep == nil || !profileIDs[ep.ID] {
+			return
+		}
+		ep.PasswordSaved = false
+		ep.PasswordRevision = ""
+	}
+	for _, tab := range v.tabs.Items {
+		if tab == nil || tab.Root == nil {
+			continue
+		}
+		for _, session := range tab.Root.Sessions() {
+			clearEP(&session.endpoint)
+		}
+	}
+	for i := range v.closedTabs {
+		clearEP(&v.closedTabs[i].endpoint)
+	}
+	for _, group := range v.runtimeSSHGroups() {
+		clearEP(&group.endpoint)
+	}
+}
+
+// ActiveSessions returns deduplicated summaries of open connecting/connected
+// SSH connections across all tabs for display in the tray flyout.
+func (v *View) ActiveSessions() []ActiveSessionSummary {
+	if v == nil {
+		return nil
+	}
+	var list []ActiveSessionSummary
+	seen := map[any]bool{}
+	for _, tab := range v.tabs.Items {
+		if tab == nil || tab.Root == nil {
+			continue
+		}
+		for _, session := range tab.Root.Sessions() {
+			if session.closing || session.state == disconnected || session.state == connectionFailed {
+				continue
+			}
+			key := any(session)
+			if session.connection != nil {
+				key = session.connection
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			osLogo, _ := v.hostSystem(session.endpoint)
+			list = append(list, ActiveSessionSummary{
+				SessionID:  session.id,
+				Name:       session.endpoint.Name,
+				User:       session.endpoint.User,
+				Host:       session.endpoint.Host,
+				OSLogo:     osLogo,
+				Connecting: session.state == connecting,
+				LatencyMS:  v.sshLatencyMS(session),
+			})
+		}
+	}
+	return list
+}
+
+// SampleActiveSessionsLatency refreshes SSH RTT probes for all open live
+// sessions (used while the tray flyout is open).
+func (v *View) SampleActiveSessionsLatency(c *ui.Context) {
+	if v == nil || c == nil {
+		return
+	}
+	var live []*remoteSession
+	seen := map[any]bool{}
+	for _, tab := range v.tabs.Items {
+		if tab == nil || tab.Root == nil {
+			continue
+		}
+		for _, session := range tab.Root.Sessions() {
+			if session.closing || session.state == disconnected || session.state == connectionFailed {
+				continue
+			}
+			key := any(session)
+			if session.connection != nil {
+				key = session.connection
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			live = append(live, session)
+		}
+	}
+	if len(live) > 0 {
+		v.sampleSSHLatency(c, live)
+	}
+}
+
+// FocusSessionByID activates the tab containing sessionID and focuses that pane.
+// Returns false if the session no longer exists or is closing.
+func (v *View) FocusSessionByID(sessionID int) bool {
+	if v == nil || sessionID <= 0 {
+		return false
+	}
+	for i, tab := range v.tabs.Items {
+		if tab == nil || tab.Root == nil {
+			continue
+		}
+		for _, session := range tab.Root.Sessions() {
+			if session.id == sessionID && !session.closing {
+				v.selectTab(i)
+				v.focusSession(tab, session)
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // OpenTabCountForHost returns the number of open non-temporary SSH panes for
 // hostID across all tabs.
 func (v *View) OpenTabCountForHost(hostID string) int {
@@ -724,11 +915,16 @@ func (v *View) windowVisible() bool {
 }
 
 func (v *View) runOnUI(fn func()) {
-	if fn == nil {
+	if fn == nil || v.closed.Load() {
 		return
 	}
 	if v.deps.Host != nil {
-		v.deps.Host.RunOnUI(fn)
+		v.deps.Host.RunOnUI(func() {
+			if v.closed.Load() {
+				return
+			}
+			fn()
+		})
 		return
 	}
 	fn()

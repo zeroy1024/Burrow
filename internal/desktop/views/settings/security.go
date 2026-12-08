@@ -86,6 +86,12 @@ func (v *View) OpenProtectionDialog(kind svccatalog.ProtectionChangeKind) {
 	v.invalidate()
 }
 
+// ProtectionChanging reports whether a vault password protection rekey
+// operation is currently in flight.
+func (v *View) ProtectionChanging() bool {
+	return v != nil && v.security.changing
+}
+
 // OpenUnlock opens the unlock / legacy vault migration modal.
 func (v *View) OpenUnlock() {
 	if v == nil {
