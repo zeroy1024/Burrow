@@ -45,10 +45,6 @@ func (p *preferenceSaveState) ready(c *ui.Context) bool {
 }
 
 func (s *Shell) workspaceSnapshot() *workspace.Snapshot {
-	return s.workspaceSnapshotExcluding("")
-}
-
-func (s *Shell) workspaceSnapshotExcluding(excludeProfileID string) *workspace.Snapshot {
 	result := workspace.Snapshot{
 		Version:  2,
 		Tabs:     []workspace.SavedTab{},
@@ -56,13 +52,13 @@ func (s *Shell) workspaceSnapshotExcluding(excludeProfileID string) *workspace.S
 		Section:  s.section,
 	}
 	if s.ssh != nil {
-		sshSnap := s.ssh.WorkspaceSnapshotExcluding(excludeProfileID)
+		sshSnap := s.ssh.WorkspaceSnapshotExcluding("")
 		result.Tabs = sshSnap.Tabs
 		result.ActiveSSH = sshSnap.ActiveSSH
 		result.Connections = sshSnap.Connections
 	}
 	if s.files != nil {
-		s.files.AppendWorkspaceSnapshot(&result, excludeProfileID)
+		s.files.AppendWorkspaceSnapshot(&result, "")
 	}
 	return &result
 }

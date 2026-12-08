@@ -20,7 +20,6 @@ type shellSecurityState struct {
 	ready           bool
 	initialized     bool
 	busy            bool
-	changing        bool
 	migration       bool
 	requirePassword bool
 	status          string
@@ -41,7 +40,8 @@ func (s *Shell) lifecyclePhase() coreapp.Phase {
 		}
 		return coreapp.PhaseBooting
 	}
-	if s.security.changing || (s.settings != nil && s.settings.ProtectionChanging()) {
+	if (s.settings != nil && s.settings.ProtectionChanging()) ||
+		(s.core != nil && s.core.Catalog().VaultStatus().Changing) {
 		return coreapp.PhaseLocked
 	}
 	if s.stagedMigrationDir() != "" {
@@ -85,15 +85,14 @@ func (s *Shell) stagedMigrationDir() string {
 }
 
 func (s *Shell) takeStagedMigrationDir() string {
-	if s.migrationStage != "" {
-		stage := s.migrationStage
-		s.migrationStage = ""
-		return stage
-	}
+	stage := s.migrationStage
+	s.migrationStage = ""
 	if s.settings != nil {
-		return s.settings.TakeStagedMigration()
+		if fromSettings := s.settings.TakeStagedMigration(); stage == "" {
+			stage = fromSettings
+		}
 	}
-	return ""
+	return stage
 }
 
 func (s *Shell) discardRequestedMigration() {
@@ -184,6 +183,7 @@ func (s *Shell) completeStartup(err error) {
 		err = s.initializeBusiness()
 	}
 	if err != nil {
+		s.security.ready = false
 		s.security.status = "blocked"
 		if s.settings != nil {
 			s.settings.SetStartupError(err)
@@ -193,32 +193,76 @@ func (s *Shell) completeStartup(err error) {
 	s.Invalidate()
 }
 
+// syncBootState aligns Shell's startup security state with the result of
+// s.core.Boot so syncLifecycle preserves core.Phase monotonically without
+// regressing an already-ready core back to PhaseBooting.
+func (s *Shell) syncBootState(bootErr error) {
+	if s.core == nil {
+		s.syncLifecycle()
+		return
+	}
+	if s.core.Vault() == nil || bootErr != nil {
+		s.security.ready = false
+		s.security.status = "blocked"
+		if bootErr != nil && s.settings != nil {
+			s.settings.SetStartupError(bootErr)
+		}
+		s.syncLifecycle()
+		return
+	}
+	status := s.core.Catalog().VaultStatus()
+	s.security.migration = status.State == "pending_migration"
+	s.security.requirePassword = status.RequirePassword
+	switch {
+	case s.security.status == "blocked":
+		s.security.ready = false
+	case status.State == "pending_migration":
+		s.security.ready = false
+		s.security.status = "migration"
+	case status.State == "ready" && status.RequirePassword && !status.Unlocked:
+		s.security.ready = false
+		s.security.status = "locked"
+	case s.core.Phase() == coreapp.PhaseReady || (status.State == "ready" && status.Unlocked):
+		s.security.ready = true
+		s.security.status = "ready"
+	}
+	s.syncLifecycle()
+}
+
 func (s *Shell) beginStartup() {
-	if s.core == nil || s.core.Vault() == nil || s.security.busy || s.security.ready {
+	if s.core == nil || s.core.Vault() == nil || s.security.busy || s.security.initialized {
+		return
+	}
+	if s.security.status == "blocked" {
+		s.syncLifecycle()
 		return
 	}
 	status := s.core.Catalog().VaultStatus()
 	if status.State == "pending_migration" {
+		s.security.ready = false
 		s.security.status = "migration"
 		s.security.migration = true
 		s.syncLifecycle()
 		return
 	}
 	if status.State == "ready" && status.RequirePassword && !status.Unlocked {
+		s.security.ready = false
 		s.security.status = "locked"
 		s.security.requirePassword = true
 		s.syncLifecycle()
 		return
 	}
-	if s.security.status != "blocked" && s.core.Catalog().LoadErrors().Preferences == nil {
+	if s.core.Catalog().LoadErrors().Preferences == nil {
 		s.splash.arm()
 	}
+	if s.core.Phase() == coreapp.PhaseReady && status.State == "ready" && status.Unlocked {
+		s.completeStartup(nil)
+		return
+	}
 	s.security.busy = true
-	bootErr := s.coreBootErr
-	s.coreBootErr = nil
 	s.workers.Go(func() {
-		err := bootErr
-		if err == nil && status.State == "pending_init" {
+		var err error
+		if status.State == "pending_init" {
 			err = s.core.Catalog().InitVault(s.appCtx(), nil, nil)
 		}
 		s.RunOnUI(func() { s.completeStartup(err) })
@@ -241,6 +285,9 @@ func (s *Shell) initMCPBackend() error {
 	if err != nil {
 		return err
 	}
+	// mcpctrl.New installs ctrl.Stop directly on s.core; restore the desktop
+	// wrapper so shutdown and lock errors retain their localized errcode wrap.
+	s.core.SetStopMCP(s.stopMCPForCore)
 	initialized := false
 	defer func() {
 		if !initialized {

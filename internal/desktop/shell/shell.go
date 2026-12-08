@@ -83,7 +83,6 @@ type Shell struct {
 	workers sync.WaitGroup
 
 	dataDirectory string
-	coreBootErr   error
 
 	window         *mygo.Window
 	windowAtomic   atomic.Pointer[mygo.Window]
@@ -568,12 +567,6 @@ func Run(cfg Config) (runErr error) {
 	if toast := startupNoticeToast(s.core.StartupNotice()); toast != nil {
 		s.ShowToast(*toast)
 	}
-	var vaultErr error
-	if s.core.Vault() == nil {
-		vaultErr = bootErr
-	} else if bootErr != nil {
-		s.coreBootErr = bootErr
-	}
 
 	finish := sync.OnceFunc(func() {
 		s.cancel()
@@ -617,14 +610,7 @@ func Run(cfg Config) (runErr error) {
 	}
 	s.settings.ApplyUpdatePreferences()
 	desktophost.EnableUpdaterWindow()
-	if vaultErr != nil {
-		s.settings.SetStartupError(vaultErr)
-		s.security.status = "blocked"
-	} else if status := s.core.Catalog().VaultStatus(); s.core.Vault() != nil {
-		s.security.migration = status.State == "pending_migration"
-		s.security.requirePassword = status.RequirePassword
-	}
-	s.syncLifecycle()
+	s.syncBootState(bootErr)
 
 	mygo.Theme.SetSource([]mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark, mygo.ThemeSystem}[s.settings.Appearance()])
 	stopTokens := theme.OnChange(func(*theme.Theme) {

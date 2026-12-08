@@ -161,7 +161,7 @@ func TestPackageLayerBoundaries(t *testing.T) {
 				return unquoteErr
 			}
 			first, _, _ := strings.Cut(imp, "/")
-			if !strings.Contains(first, ".") {
+			if !(imp == "C" || strings.Contains(first, ".")) {
 				continue // Go standard library.
 			}
 
@@ -186,9 +186,13 @@ func TestPackageLayerBoundaries(t *testing.T) {
 				continue
 			}
 
-			// External third-party import.
+			// External third-party or cgo import.
 			if srcLayer == layerL0Domain || srcLayer == layerDesign {
-				t.Errorf("%s imports third-party package %q; %s must remain stdlib-only", path, imp, srcLayer)
+				if imp == "C" {
+					t.Errorf("%s imports cgo pseudo-package %q; %s must remain stdlib-only", path, imp, srcLayer)
+				} else {
+					t.Errorf("%s imports third-party package %q; %s must remain stdlib-only", path, imp, srcLayer)
+				}
 				continue
 			}
 			if srcLayer != layerL4Desktop && isMygoImport(imp) {
