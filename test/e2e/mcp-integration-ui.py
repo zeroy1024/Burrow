@@ -91,7 +91,7 @@ def prepare(repo, task_dir, native):
     overlay, config_root = native.prepare(repo, task_dir, address)
     seed_files(repo, task_dir, config_root)
     mapping = json.loads(overlay.read_text())["Replace"]
-    probe = Path(mapping[str(repo / "internal/desktop/zz_docker_integration_probe.go")])
+    probe = Path(mapping[str(repo / "internal/desktop/shell/zz_docker_integration_probe.go")])
     source = probe.read_text()
     before = 'Label:"Integration", Submenu:[]*mygo.MenuItem{'
     if source.count(before) != 1:
@@ -99,14 +99,52 @@ def prepare(repo, task_dir, native):
     probe.write_text(source.replace(before, before + '\n mcpIntegrationMenu(),', 1))
     extra = overlay.parent / "mcp-integration-probe.go"
     extra.write_text((repo / "test/e2e/mcp-integration/probe.go.tmpl").read_text())
-    mapping[str(repo / "internal/desktop/zz_mcp_integration_probe.go")] = str(extra)
-    original = repo / "internal/desktop/file_connections.go"
+    mapping[str(repo / "internal/desktop/shell/zz_mcp_integration_probe.go")] = str(extra)
+    mcp_view_probe = overlay.parent / "mcp-view-probe.go"
+    mcp_view_probe.write_text('''package mcpview
+
+func (v *View) E2EShowAuditOperation(operationID string) {
+    v.state.activeTab = int(TabAudit)
+    v.state.selectedAuditID = operationID
+    v.state.auditDrawerOpen = true
+    v.Refresh()
+}
+''')
+    mapping[str(repo / "internal/desktop/views/mcp/zz_e2e_probe.go")] = str(mcp_view_probe)
+    conn_tls_probe = overlay.parent / "conn-mcp-tls.go"
+    conn_tls_probe.write_text('''package conn
+
+import (
+    "crypto/tls"
+    "crypto/x509"
+    "encoding/json"
+    "os"
+    "path/filepath"
+)
+
+func mcpIntegrationTLSConfig(name string) *tls.Config {
+    if name == "MCP FTPS Untrusted" { return nil }
+    filename := "ftps-server.json"
+    if name == "MCP FTPS Implicit" { filename = "ftps-implicit-server.json" }
+    data, err := os.ReadFile(filepath.Join(os.Getenv("BURROW_TEST_DIR"), filename))
+    if err != nil { panic(err) }
+    var metadata struct { CA string `json:"ca"` }
+    if err := json.Unmarshal(data, &metadata); err != nil { panic(err) }
+    ca, err := os.ReadFile(metadata.CA)
+    if err != nil { panic(err) }
+    pool := x509.NewCertPool()
+    if !pool.AppendCertsFromPEM(ca) { panic("integration CA is invalid") }
+    return &tls.Config{RootCAs: pool}
+}
+''')
+    mapping[str(repo / "internal/service/conn/zz_mcp_tls.go")] = str(conn_tls_probe)
+    original = repo / "internal/service/conn/files.go"
     source = original.read_text()
-    before = "TLSMode: options.FTPTLS, Mode: options.FTPMode, Encoding: options.Encoding,"
+    before = "TLSMode:     options.FTPTLS,\n\t\tMode:        options.FTPMode,\n\t\tEncoding:    options.Encoding,"
     if source.count(before) != 1:
         raise RuntimeError("FTPS CA injection seam changed")
-    replacement = overlay.parent / "file_connections.go"
-    replacement.write_text(source.replace(before, before + "\n TLSConfig: mcpIntegrationTLSConfig(h.name),", 1))
+    replacement = overlay.parent / "conn_files.go"
+    replacement.write_text(source.replace(before, before + "\n\t\tTLSConfig:   mcpIntegrationTLSConfig(spec.Endpoint.Name),", 1))
     mapping[str(original)] = str(replacement)
     # Diagnostic overlay logs only verbs/reply codes, never paths, credentials,
     # command arguments or data bodies. It does not change FTP behavior.

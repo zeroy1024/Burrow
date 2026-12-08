@@ -392,6 +392,9 @@ def _file_operations(driver, site, container, home):
     _node(driver, "传输失败", ("text",))
     subprocess.run(["docker", "exec", container, "chmod", "755", remote + "/locked"], check=True)
     _press(driver, "重试传输")
+    driver.wait("retried transfer leaves failed state", lambda: next(
+        (task for task in driver.snapshot().get("TransferTasks") or [] if task["ID"] == failed["ID"]),
+        {}).get("State") != FAILED)
     _finished(driver, 4)
     _check(cat("locked/up.txt") == "upload after retry", "retry did not deliver the file")
 
@@ -574,9 +577,11 @@ def catalog_management(driver):
 
     # Drag a host onto the new group's header, then back.
     def move(host, group):
-        start = _drag_start(driver, _node(driver, host, ("listItem",)) if _nodes(driver, host, ("listItem",)) else
-                            next(node for node in driver.nodes() if node.get("role") == "listItem"
-                                 and node.get("label", "").startswith(host + "，")))
+        driver.call("idle", dict(timeout=5000))
+        item = driver.wait("host item " + host, lambda: next(
+            (node for node in driver.nodes() if node.get("role") == "listItem"
+             and (node.get("label") == host or node.get("label", "").startswith(host + "，"))), None))
+        start = _drag_start(driver, item)
         end = _center(_node(driver, group))
         for step in range(1, 9):
             driver.input(dict(type="pointerMove", x=start[0] + (end[0] - start[0]) * step / 8,

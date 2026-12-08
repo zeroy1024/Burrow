@@ -33,319 +33,917 @@ for _path in (str(_E2E_DIR), str(_CHECK_DIR)):
 from gate import macos_template_path
 
 
-PROBE_SOURCE = r'''package desktop
+HOST_PROBE_SOURCE = r'''package host
 
 import (
-    "encoding/json"
-    "errors"
-    "os"
-    "path/filepath"
-    "sort"
-    "strconv"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 
-    "github.com/egoist/mygo"
-    "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo"
 )
 
-var dockerIntegrationApp *app
-var dockerIntegrationContext *ui.Context
+var dockerIntegrationMenuHook func([]*mygo.MenuItem) []*mygo.MenuItem
 
-type dockerProfileInfo struct {
-    ID, Port int
-    Name, User, Address, Auth, Protocol, UUID string
+func SetDockerIntegrationMenuHook(fn func([]*mygo.MenuItem) []*mygo.MenuItem) {
+	dockerIntegrationMenuHook = fn
 }
 
-type dockerGroupInfo struct {
-    ID int
-    Name string
-    Hosts []hostID
-    Collapsed bool
+func dockerIntegrationApplyMenu(items []*mygo.MenuItem) []*mygo.MenuItem {
+	if dockerIntegrationMenuHook != nil {
+		return dockerIntegrationMenuHook(items)
+	}
+	return items
 }
 
-func dockerIntegrationGroups(a *app, scope section) []dockerGroupInfo {
-    groups := []dockerGroupInfo{}
-    for _, g := range a.groups {
-        if g.scope == scope {
-            groups = append(groups, dockerGroupInfo{ID:g.id, Name:g.name, Hosts:g.hosts, Collapsed:g.collapsed})
-        }
-    }
-    return groups
-}
-
-func dockerIntegrationProfiles(a *app, scope section) []dockerProfileInfo {
-    profiles := []dockerProfileInfo{}
-    for id, h := range a.hosts {
-        files := h.protocol == "sftp" || h.protocol == "ftp"
-        if files != (scope == sectionFiles) { continue }
-        profiles = append(profiles, dockerProfileInfo{ID:int(id), Port:h.port,
-            Name:h.name, User:h.user, Address:h.address, Auth:h.session.Auth, Protocol:h.protocol, UUID:h.session.ID})
-    }
-    return profiles
-}
-
-func dockerIntegrationConfigDir() (string, error) {
-    path := os.Getenv("BURROW_INTEGRATION_CONFIG")
-    if !filepath.IsAbs(path) { return "", errors.New("isolated integration configuration is required") }
-    return path, nil
+func DockerIntegrationConfigDir() (string, error) {
+	path := os.Getenv("BURROW_INTEGRATION_CONFIG")
+	if !filepath.IsAbs(path) {
+		return "", errors.New("isolated integration configuration is required")
+	}
+	return path, nil
 }
 
 // Native file pickers are outside MyGo's automation tree. Only the selected
 // path is injected; the migration form, encryption, and restore are unchanged.
 func dockerIntegrationMigrationPath() (string, error) {
-    root, err := dockerIntegrationConfigDir()
-    if err != nil { return "", err }
-    path, err := os.ReadFile(filepath.Join(root, "migration-selection"))
-    if err != nil { return "", err }
-    relative, err := filepath.Rel(os.Getenv("BURROW_TEST_DIR"), string(path))
-    if err != nil || !filepath.IsAbs(string(path)) || !filepath.IsLocal(relative) {
-        return "", errors.New("migration picker must use a fixture path")
-    }
-    return string(path), nil
+	root, err := DockerIntegrationConfigDir()
+	if err != nil {
+		return "", err
+	}
+	path, err := os.ReadFile(filepath.Join(root, "migration-selection"))
+	if err != nil {
+		return "", err
+	}
+	relative, err := filepath.Rel(os.Getenv("BURROW_TEST_DIR"), string(path))
+	if err != nil || !filepath.IsAbs(string(path)) || !filepath.IsLocal(relative) {
+		return "", errors.New("migration picker must use a fixture path")
+	}
+	return string(path), nil
 }
 
-func dockerIntegrationMigrationSave(mygo.SaveDialogOptions) (string, error) {
-    return dockerIntegrationMigrationPath()
+func DockerIntegrationMigrationSave(mygo.SaveDialogOptions) (string, error) {
+	return dockerIntegrationMigrationPath()
 }
 
-func dockerIntegrationMigrationOpen(mygo.OpenDialogOptions) ([]string, error) {
-    path, err := dockerIntegrationMigrationPath()
-    return []string{path}, err
+func DockerIntegrationMigrationOpen(mygo.OpenDialogOptions) ([]string, error) {
+	path, err := dockerIntegrationMigrationPath()
+	return []string{path}, err
 }
 
-type dockerBounds struct {
-    X float32 `json:"x"`
-    Y float32 `json:"y"`
-    Width float32 `json:"width"`
-    Height float32 `json:"height"`
+func init() {
+	root, err := DockerIntegrationConfigDir()
+	if err != nil {
+		panic(err)
+	}
+	mygo.App.SetPath(mygo.PathUserData, filepath.Join(root, "Burrow"))
+	mygo.App.SetPath(mygo.PathCache, filepath.Join(root, "cache"))
+	mygo.App.SetPath(mygo.PathLogs, filepath.Join(root, "logs"))
+	if err := os.Setenv("MYGO_LOCALE", "zh-Hans"); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "app.pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		panic(err)
+	}
+}
+'''
+
+CONN_PROBE_SOURCE = r'''package conn
+
+import "context"
+
+type E2EGroupState struct {
+	Generation   int
+	QueueLength  int
+	OwnerPresent bool
+	OwnerDone    bool
+	OpeningCtx   context.Context
 }
 
-type dockerFileEntry struct {
-    Name, Path, Permissions, Owner string
-    Directory, Symlink bool
-    Size int64
+func (s *Service) E2EGroupState(scope Scope, groupID string) E2EGroupState {
+	if s == nil || groupID == "" {
+		return E2EGroupState{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	scoped := s.groups[normalizeScope(scope)]
+	if scoped == nil {
+		return E2EGroupState{}
+	}
+	g := scoped[groupID]
+	if g == nil {
+		return E2EGroupState{}
+	}
+	info := E2EGroupState{
+		Generation:  g.transport.Generation(),
+		QueueLength: g.transport.QueueLength(),
+	}
+	if owner := g.transport.Connection(); owner != nil {
+		info.OwnerPresent = true
+		select {
+		case <-owner.Done():
+			info.OwnerDone = true
+		default:
+		}
+	}
+	if opening := g.transport.Opening(); opening != nil {
+		info.OpeningCtx = opening.Context
+	}
+	return info
+}
+'''
+
+TRANSFER_PROBE_SOURCE = r'''package transfer
+
+type E2ETaskInfo struct {
+	ID              int
+	ViewRestoreID   string
+	RestoreID       string
+	Name            string
+	State           int
+	SourcePath      string
+	TargetPath      string
+	Error           string
+	SourceRemote    bool
+	RunPresent      bool
+	CleanupPending  bool
+	RemoveRequested bool
+	Transferred     int64
+	Total           int64
+	Speed           float64
+	BatchID         int
+	TemporaryCount  int
+	RunTransferred  int64
+	RunTotal        int64
 }
 
-type dockerFilePane struct {
-    Path, Error string
-    Loading, Remote bool
-    HistoryIndex int
-    History, Selection []string
-    Entries []dockerFileEntry
-    Bounds dockerBounds
+func (s *Service) E2ETasks() []E2ETaskInfo {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]E2ETaskInfo, 0, len(s.queue.Tasks))
+	for _, task := range s.queue.Tasks {
+		item := E2ETaskInfo{
+			ID:              task.ID,
+			Name:            task.Entry.Name,
+			State:           int(task.State),
+			SourcePath:      task.SourcePath,
+			TargetPath:      task.TargetPath,
+			Error:           task.ErrorText.String(),
+			SourceRemote:    task.SourceRemote,
+			RunPresent:      task.Run != nil,
+			CleanupPending:  task.CleanupPending,
+			RemoveRequested: task.RemoveRequested,
+			Transferred:     task.Transferred,
+			Total:           task.Total,
+			Speed:           task.Speed,
+			TemporaryCount:  -1,
+		}
+		if task.Session != nil {
+			item.RestoreID = task.Session.RestoreID
+		}
+		if task.View != nil {
+			item.ViewRestoreID = task.View.ViewID
+		}
+		if task.Job != nil {
+			if task.Job.Batch != nil {
+				item.BatchID = task.Job.Batch.ID
+			}
+			// A running worker exclusively owns the manifest and staging map.
+			if task.Run == nil {
+				item.TemporaryCount = len(task.Job.Temporary)
+			}
+		}
+		if task.Run != nil {
+			item.RunTransferred = task.Run.Bytes.Load()
+			item.RunTotal = task.Run.Total.Load()
+		}
+		out = append(out, item)
+	}
+	return out
+}
+'''
+
+SSH_VIEW_PROBE_SOURCE = r'''package sshview
+
+import (
+	"context"
+
+	"github.com/egoist/mygo/ui"
+)
+
+type E2ESessionSnapshot struct {
+	ID, State, Columns, Rows, TerminalColumns, TerminalRows int
+	Host, GroupID, Name, Address, Text                      string
+	Focused, Closing, ShellReturned, RunCanceled            bool
+	RunCtx                                                  context.Context
 }
 
-func dockerIntegrationPane(p *filePaneState) dockerFilePane {
-    result := dockerFilePane{Path:p.path, Error:p.errorText.String(), Loading:p.loading, Remote:p.remote,
-        HistoryIndex:p.historyIndex, History:append([]string{}, p.history...),
-        Selection:[]string{}, Entries:[]dockerFileEntry{}}
-    for selected := range p.table.Selection.All() { result.Selection = append(result.Selection, selected) }
-    sort.Strings(result.Selection)
-    for _, e := range p.directories[p.path] {
-        result.Entries = append(result.Entries, dockerFileEntry{Name:e.name, Path:e.path, Directory:e.dir,
-            Symlink:e.symlink, Size:e.size, Permissions:e.permissions, Owner:e.owner})
-    }
-    if c := dockerIntegrationContext; c != nil {
-        bounds := p.focus.Bounds(c)
-        result.Bounds = dockerBounds{bounds.X, bounds.Y, bounds.W, bounds.H}
-    }
-    return result
+type E2EPaneDragSnapshot struct {
+	Active bool
+	Kind   int
+	Phase  int
+}
+
+func (v *View) E2ESessions() []E2ESessionSnapshot {
+	if v == nil {
+		return nil
+	}
+	out := []E2ESessionSnapshot{}
+	cur := v.currentTab()
+	for _, tab := range v.tabs.Items {
+		if tab == nil || tab.Root == nil {
+			continue
+		}
+		for _, s := range tab.Root.Sessions() {
+			item := E2ESessionSnapshot{
+				ID:      s.id,
+				Host:    s.host,
+				State:   int(s.state),
+				Columns: s.columns,
+				Rows:    s.rows,
+				Focused: tab == cur && tab.Focused == s,
+				Closing: s.closing,
+				Name:    s.endpoint.Name,
+				Address: s.endpoint.Host,
+			}
+			if s.connection != nil {
+				item.GroupID = s.connection.id
+			}
+			if s.ssh != nil {
+				item.ShellReturned = s.ssh.Stream() != nil
+				if ctx := s.ssh.Context(); ctx != nil {
+					item.RunCtx = ctx
+					item.RunCanceled = ctx.Err() != nil
+				}
+			}
+			if s.terminal != nil {
+				item.Text = s.terminal.view.Text()
+				item.TerminalColumns, item.TerminalRows = s.terminal.view.Size()
+			} else {
+				for _, line := range s.output {
+					for _, span := range line {
+						item.Text += span.Text
+					}
+					item.Text += "\n"
+				}
+			}
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func (v *View) E2EClosedTabCount() int {
+	if v == nil {
+		return 0
+	}
+	return len(v.closedTabs)
+}
+
+func (v *View) E2EDragState() E2EPaneDragSnapshot {
+	if v == nil || v.drag == nil {
+		return E2EPaneDragSnapshot{}
+	}
+	return E2EPaneDragSnapshot{
+		Active: true,
+		Kind:   int(v.drag.kind),
+		Phase:  int(v.drag.phase),
+	}
+}
+
+func (v *View) E2EFocusedBounds(c *ui.Context) ui.Rect {
+	if v == nil || c == nil || v.currentTab() == nil || v.currentTab().Focused == nil {
+		return ui.Rect{}
+	}
+	return v.currentTab().Focused.focus.Bounds(c)
+}
+
+func (v *View) E2EFocusedContentSize() (float32, float32, bool) {
+	if v == nil || v.currentTab() == nil || v.currentTab().Focused == nil {
+		return 0, 0, false
+	}
+	s := v.currentTab().Focused
+	return s.contentWidth, s.contentHeight, true
+}
+
+func (v *View) E2EDisconnectFocused() {
+	if v != nil && v.currentTab() != nil && v.currentTab().Focused != nil {
+		disconnectSession(v.currentTab().Focused)
+	}
+}
+
+func (v *View) E2EReconnectFocused() {
+	if v != nil && v.currentTab() != nil && v.currentTab().Focused != nil {
+		v.connectSession(v.currentTab().Focused)
+	}
+}
+
+func (v *View) E2ESplitFocusedTwice() {
+	if v != nil && v.currentTab() != nil && v.currentTab().Focused != nil {
+		source := v.currentTab().Focused
+		v.splitSession(source, false)
+		v.splitSession(source, true)
+	}
+}
+
+func (v *View) E2EStartPaneTrace() {
+	if v != nil && v.currentTab() != nil && v.currentTab().Focused != nil && v.currentTab().Focused.terminal != nil {
+		v.currentTab().Focused.terminal.view.StartInkTrace()
+	}
+}
+
+func (v *View) E2EEndPaneTrace() any {
+	if v != nil && v.currentTab() != nil && v.currentTab().Focused != nil && v.currentTab().Focused.terminal != nil {
+		return v.currentTab().Focused.terminal.view.EndInkTrace()
+	}
+	return nil
+}
+'''
+
+FILES_VIEW_PROBE_SOURCE = r'''package filesview
+
+import (
+	"sort"
+
+	"github.com/egoist/mygo/ui"
+)
+
+type E2EBounds struct {
+	X      float32 `json:"x"`
+	Y      float32 `json:"y"`
+	Width  float32 `json:"width"`
+	Height float32 `json:"height"`
+}
+
+type E2EFileEntry struct {
+	Name, Path, Permissions, Owner string
+	Directory, Symlink             bool
+	Size                           int64
+}
+
+type E2EFilePane struct {
+	Path, Error        string
+	Loading, Remote    bool
+	HistoryIndex       int
+	History, Selection []string
+	Entries            []E2EFileEntry
+	Bounds             E2EBounds
+}
+
+type E2EFileSession struct {
+	ID                                         int
+	Host, GroupID                              string
+	State                                      int
+	Selected, Temporary, Loading, LocalLoading bool
+	Name, Protocol, Path, Error, RestoreID     string
+	LocalPath, LocalError                      string
+	Entries, LocalEntries                      []E2EFileEntry
+	RemoteSelection, LocalSelection            []string
+	RemoteBounds, LocalBounds                  E2EBounds
+	Local, Remote                              E2EFilePane
+}
+
+type E2EFileDrag struct {
+	Active            bool
+	SessionID         int
+	PendingDirectory  bool
+	PendingDisconnect bool
+	CancelRequested   bool
+	EntryPaths        []string
+}
+
+func e2ePaneSnapshot(p *filePaneState, c *ui.Context) E2EFilePane {
+	result := E2EFilePane{
+		Path:         p.path,
+		Error:        p.errorText.String(),
+		Loading:      p.loading,
+		Remote:       p.remote,
+		HistoryIndex: p.historyIndex,
+		History:      append([]string{}, p.history...),
+		Selection:    []string{},
+		Entries:      []E2EFileEntry{},
+	}
+	for selected := range p.table.Selection.All() {
+		result.Selection = append(result.Selection, selected)
+	}
+	sort.Strings(result.Selection)
+	for _, e := range p.directories[p.path] {
+		result.Entries = append(result.Entries, E2EFileEntry{
+			Name:        e.name,
+			Path:        e.path,
+			Directory:   e.dir,
+			Symlink:     e.symlink,
+			Size:        e.size,
+			Permissions: e.permissions,
+			Owner:       e.owner,
+		})
+	}
+	if c != nil {
+		bounds := p.focus.Bounds(c)
+		result.Bounds = E2EBounds{bounds.X, bounds.Y, bounds.W, bounds.H}
+	}
+	return result
+}
+
+func (v *View) E2ESessions(c *ui.Context) []E2EFileSession {
+	if v == nil {
+		return nil
+	}
+	out := make([]E2EFileSession, 0, len(v.sessions))
+	for i, s := range v.sessions {
+		local, remote := e2ePaneSnapshot(s.local, c), e2ePaneSnapshot(s.remote, c)
+		item := E2EFileSession{
+			ID:              s.id,
+			Host:            s.hostID,
+			State:           int(s.state),
+			Selected:        i == v.active,
+			Temporary:       s.temporary,
+			Loading:         s.remote.loading,
+			Name:            s.endpoint.Name,
+			Protocol:        s.endpoint.Protocol,
+			Path:            s.remote.path,
+			Error:           s.remote.errorText.String(),
+			RestoreID:       s.restoreID,
+			Local:           local,
+			Remote:          remote,
+			LocalPath:       local.Path,
+			LocalLoading:    local.Loading,
+			LocalError:      local.Error,
+			LocalEntries:    local.Entries,
+			Entries:         remote.Entries,
+			RemoteSelection: remote.Selection,
+			LocalSelection:  local.Selection,
+			RemoteBounds:    remote.Bounds,
+			LocalBounds:     local.Bounds,
+		}
+		if !s.errorText.Empty() {
+			item.Error = s.errorText.String()
+		}
+		if s.connection != nil {
+			item.GroupID = s.connection.id
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (v *View) E2EClosedTabCount() int {
+	if v == nil {
+		return 0
+	}
+	return len(v.closedTabs)
+}
+
+func (v *View) E2ELocalOpen() bool {
+	return v != nil && v.localOpen
+}
+
+func (v *View) E2EActiveRemote() bool {
+	return v != nil && v.activeRemote
+}
+
+func (v *View) E2EDragState() E2EFileDrag {
+	if v == nil || v.drag == nil {
+		return E2EFileDrag{EntryPaths: []string{}}
+	}
+	d := v.drag
+	out := E2EFileDrag{
+		Active:            true,
+		PendingDirectory:  d.publishDirectory != nil,
+		PendingDisconnect: d.publishDisconnect != nil,
+		CancelRequested:   d.cancelRequested(),
+		EntryPaths:        []string{},
+	}
+	if d.session != nil {
+		out.SessionID = d.session.id
+	}
+	for _, entry := range d.entries {
+		out.EntryPaths = append(out.EntryPaths, entry.path)
+	}
+	return out
+}
+
+func (v *View) E2ESessionIDByRestoreID(restoreID string) int {
+	if v == nil || restoreID == "" {
+		return 0
+	}
+	for _, s := range v.sessions {
+		if s != nil && s.restoreID == restoreID {
+			return s.id
+		}
+	}
+	return 0
+}
+'''
+
+PROBE_SOURCE = r'''package shell
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
+	filesview "github.com/zeroy1024/Burrow/internal/desktop/views/files"
+	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
+)
+
+var dockerIntegrationShell *Shell
+var dockerIntegrationContext *ui.Context
+
+type dockerProfileInfo struct {
+	ID                                        string
+	Port                                      int
+	Name, User, Address, Auth, Protocol, UUID string
+}
+
+type dockerGroupInfo struct {
+	ID        string
+	Name      string
+	Hosts     []string
+	Collapsed bool
+}
+
+func dockerIntegrationConnID(groupID string) int {
+	if groupID == "" {
+		return 0
+	}
+	if rest, ok := strings.CutPrefix(groupID, "term:"); ok {
+		if n, err := strconv.Atoi(rest); err == nil {
+			return n
+		}
+	}
+	if rest, ok := strings.CutPrefix(groupID, "files:"); ok {
+		if n, err := strconv.Atoi(rest); err == nil {
+			return 100000 + n
+		}
+	}
+	return 0
+}
+
+func dockerIntegrationGroups(snap svccatalog.Snapshot, scope svccatalog.Scope) []dockerGroupInfo {
+	groups := []dockerGroupInfo{}
+	for _, g := range snap.Groups {
+		if g.Scope == scope {
+			groups = append(groups, dockerGroupInfo{
+				ID:        g.ID,
+				Name:      g.Name,
+				Hosts:     append([]string{}, g.HostIDs...),
+				Collapsed: g.Collapsed,
+			})
+		}
+	}
+	return groups
+}
+
+func dockerIntegrationProfiles(snap svccatalog.Snapshot, scope svccatalog.Scope) []dockerProfileInfo {
+	profiles := []dockerProfileInfo{}
+	for _, h := range snap.Hosts {
+		if h.Scope() != scope {
+			continue
+		}
+		uid := h.Endpoint.ID
+		if uid == "" {
+			uid = h.ID
+		}
+		profiles = append(profiles, dockerProfileInfo{
+			ID:       h.ID,
+			Port:     h.Endpoint.Port,
+			Name:     h.Endpoint.Name,
+			User:     h.Endpoint.User,
+			Address:  h.Endpoint.Host,
+			Auth:     h.Endpoint.Auth,
+			Protocol: h.Endpoint.Protocol,
+			UUID:     uid,
+		})
+	}
+	return profiles
+}
+
+func dockerIntegrationAutoMigrate(s *Shell) {
+	if s == nil || s.core == nil || s.core.Store() == nil {
+		return
+	}
+	catalog, err := s.core.Store().ReadCatalog(s.appCtx())
+	if err != nil {
+		s.completeStartup(err)
+		return
+	}
+	phrase, err := os.ReadFile(filepath.Join(os.Getenv("BURROW_TEST_DIR"), "key_passphrase"))
+	if err != nil {
+		s.completeStartup(err)
+		return
+	}
+	phrases := map[string]string{}
+	for _, key := range catalog.Keys {
+		if key.Name == "key_encrypted" {
+			phrases[key.ID] = strings.TrimSpace(string(phrase))
+		}
+	}
+	clear(phrase)
+	s.security.busy = true
+	s.workers.Go(func() {
+		err := s.core.MigrateLegacyVault(s.appCtx(), phrases)
+		clear(phrases)
+		s.RunOnUI(func() { s.completeStartup(err) })
+	})
 }
 
 func dockerIntegrationSnapshot() {
-    a := dockerIntegrationApp
-    if a == nil { return }
-    type sessionInfo struct {
-        ID, Host, State, Connection, Generation, Columns, Rows, TerminalColumns, TerminalRows int
-        QueueLength, OpeningSession int
-        Focused, Closing, ShellReturned, RunCanceled, OwnerPresent, OwnerDone bool
-        Name, Address, Text string
-    }
-    type fileSessionInfo struct {
-        ID, Host, State, Connection, Generation int
-        Selected, Temporary, Loading, LocalLoading bool
-        Name, Protocol, Path, Error, RestoreID, LocalPath, LocalError string
-        Entries, LocalEntries []dockerFileEntry
-        RemoteSelection, LocalSelection []string
-        RemoteBounds, LocalBounds dockerBounds
-        Local, Remote dockerFilePane
-    }
-    type transferInfo struct {
-        ID, ViewID, SessionID, State, BatchID, TemporaryCount int
-        RestoreID, ViewRestoreID, Name, SourcePath, TargetPath, Error, ErrorText string
-        SourceRemote, RunPresent, CleanupPending, RemoveRequested bool
-        Transferred, Total, RunTransferred, RunTotal int64
-        Speed float64
-    }
-    out := struct {
-        Sessions []sessionInfo
-        FileSessions []fileSessionInfo
-        TransferTasks []transferInfo
-        SSHProfiles, FileProfiles []dockerProfileInfo
-        SSHGroups, FileGroups []dockerGroupInfo
-        Prompts, Tabs, FileTabs, Section, ActiveSection, CatalogVersion, Transfers, ClosedTabs int
-        DraggedFileSession, PaneDragKind, PaneDragPhase int
-        LocalOpen, ActiveRemote, DragActive, FileDragActive, PaneDragActive, SettingsOpen, Busy bool
-        FileDragPendingDirectory, FileDragPendingDisconnect, FileDragCancelRequested bool
-        FileDragEntryPaths []string
-        SettingsRecording, CatalogError, Locale, AppName string
-    }{Prompts: len(a.sshPrompts), Tabs: len(a.tabs.Items), FileTabs:len(a.fileSessions), Section:int(a.section),
-      ActiveSection:int(a.activeSection()), Transfers:len(a.transfers.Tasks), LocalOpen:a.files.localOpen,
-      ActiveRemote:a.files.activeRemote, ClosedTabs:len(a.closedTabs), SettingsOpen:a.settingsUI.open,
-      Locale:mygo.App.Locale(), AppName:mygo.App.Name(),
-      SettingsRecording:a.settingsUI.recording, Sessions:[]sessionInfo{}, FileSessions:[]fileSessionInfo{},
-      TransferTasks:[]transferInfo{}, FileDragEntryPaths:[]string{},
-      SSHProfiles:dockerIntegrationProfiles(a, sectionSSH), FileProfiles:dockerIntegrationProfiles(a, sectionFiles),
-      SSHGroups:dockerIntegrationGroups(a, sectionSSH), FileGroups:dockerIntegrationGroups(a, sectionFiles)}
-    if err := a.catalogConfig.loadErr; err != nil { out.CatalogError = err.Error() }
-    out.CatalogVersion = 1 // Store.Open has validated the schema version.
-    out.Busy = a.interactionBlocked() || a.savingSession() || a.siteDeletion != nil
-    for _, tab := range a.tabs.Items {
-        for _, s := range tab.Root.Sessions() {
-            item := sessionInfo{ID:s.id, Host:int(s.host), State:int(s.state),
-                Columns:s.columns, Rows:s.rows,
-                Focused:tab == a.currentTab() && tab.Focused == s, Closing:s.closing,
-                Name:s.endpoint.name, Address:s.endpoint.address}
-            item.OpeningSession = -1
-            if s.connection != nil {
-                item.Connection, item.Generation = s.connection.id, s.connection.transport.Generation()
-                item.QueueLength = s.connection.transport.QueueLength()
-            }
-            if s.ssh != nil {
-                item.ShellReturned = s.ssh.Stream() != nil
-                item.RunCanceled = s.ssh.Context().Err() != nil
-            }
-            if s.connection != nil {
-                if owner := s.connection.transport.Connection(); owner != nil {
-                    item.OwnerPresent = true
-                    select { case <-owner.Done(): item.OwnerDone = true; default: }
-                }
-                if opening := s.connection.transport.Opening(); opening != nil {
-                    for _, otherTab := range a.tabs.Items {
-                        for _, other := range otherTab.Root.Sessions() {
-                            if other.ssh != nil && &other.ssh.Request == opening { item.OpeningSession = other.id }
-                        }
-                    }
-                }
-            }
-            if s.terminal != nil {
-                item.Text = s.terminal.view.Text()
-                item.TerminalColumns, item.TerminalRows = s.terminal.view.Size()
-            } else {
-                for _, line := range s.output { for _, span := range line { item.Text += span.Text }; item.Text += "\n" }
-            }
-            out.Sessions = append(out.Sessions, item)
-        }
-    }
-    for i, s := range a.fileSessions {
-        local, remote := dockerIntegrationPane(s.local), dockerIntegrationPane(s.remote)
-        item := fileSessionInfo{ID:s.id, Host:int(s.host), State:int(s.state), Selected:i==a.activeFile,
-            Temporary:s.temporary, Loading:s.remote.loading, Name:s.endpoint.name, Protocol:s.endpoint.protocol,
-            Path:s.remote.path, Error:s.remote.errorText.String(), RestoreID:s.restoreID,
-            Local:local, Remote:remote, LocalPath:local.Path, LocalLoading:local.Loading, LocalError:local.Error,
-            LocalEntries:local.Entries, Entries:remote.Entries,
-            RemoteSelection:remote.Selection, LocalSelection:local.Selection,
-            RemoteBounds:remote.Bounds, LocalBounds:local.Bounds}
-        if !s.errorText.Empty() { item.Error = s.errorText.String() }
-        if s.connection != nil { item.Connection, item.Generation = s.connection.id, s.connection.transport.Generation() }
-        out.FileSessions = append(out.FileSessions, item)
-    }
-    for _, task := range a.transfers.Tasks {
-        item := transferInfo{ID:task.ID, SessionID:task.Session.id, RestoreID:task.Session.restoreID,
-            Name:task.Entry.Name, State:int(task.State), SourcePath:task.SourcePath,
-            TargetPath:task.TargetPath, Error:task.ErrorText.String(), ErrorText:task.ErrorText.String(), SourceRemote:task.SourceRemote,
-            RunPresent:task.Run != nil, CleanupPending:task.CleanupPending, RemoveRequested:task.RemoveRequested,
-            Transferred:task.Transferred, Total:task.Total, Speed:task.Speed, TemporaryCount:-1}
-        if task.View != nil { item.ViewID, item.ViewRestoreID = task.View.id, task.View.restoreID }
-        if task.Job != nil {
-            item.BatchID = task.Job.Batch.ID
-            // A running worker exclusively owns the manifest and staging map.
-            if task.Run == nil { item.TemporaryCount = len(task.Job.Temporary) }
-        }
-        if task.Run != nil { item.RunTransferred, item.RunTotal = task.Run.Bytes.Load(), task.Run.Total.Load() }
-        out.TransferTasks = append(out.TransferTasks, item)
-    }
-    if drag := a.files.drag; drag != nil {
-        out.DragActive, out.FileDragActive, out.DraggedFileSession = true, true, drag.session.id
-        out.FileDragPendingDirectory = drag.publishDirectory != nil
-        out.FileDragPendingDisconnect = drag.publishDisconnect != nil
-        out.FileDragCancelRequested = drag.cancelRequested()
-        for _, entry := range drag.entries { out.FileDragEntryPaths = append(out.FileDragEntryPaths, entry.path) }
-    }
-    if drag := a.drag; drag != nil {
-        out.DragActive, out.PaneDragActive = true, true
-        out.PaneDragKind, out.PaneDragPhase = int(drag.kind), int(drag.phase)
-    }
-    data, err := json.Marshal(out)
-    if err != nil { panic(err) }
-    if err := os.WriteFile(filepath.Join(os.Getenv("BURROW_TEST_DIR"), "native-observation.json"), data, 0600); err != nil { panic(err) }
+	s := dockerIntegrationShell
+	if s == nil || s.core == nil {
+		return
+	}
+	type sessionInfo struct {
+		ID, State, Connection, Generation, Columns, Rows, TerminalColumns, TerminalRows int
+		QueueLength, OpeningSession                                                     int
+		Host, Name, Address, Text                                                       string
+		Focused, Closing, ShellReturned, RunCanceled, OwnerPresent, OwnerDone           bool
+	}
+	type fileSessionInfo struct {
+		ID, State, Connection, Generation                            int
+		Host                                                         string
+		Selected, Temporary, Loading, LocalLoading                   bool
+		Name, Protocol, Path, Error, RestoreID, LocalPath, LocalError string
+		Entries, LocalEntries                                        []filesview.E2EFileEntry
+		RemoteSelection, LocalSelection                              []string
+		RemoteBounds, LocalBounds                                    filesview.E2EBounds
+		Local, Remote                                                filesview.E2EFilePane
+	}
+	type transferInfo struct {
+		ID, ViewID, SessionID, State, BatchID, TemporaryCount             int
+		RestoreID, ViewRestoreID, Name, SourcePath, TargetPath, Error, ErrorText string
+		SourceRemote, RunPresent, CleanupPending, RemoveRequested         bool
+		Transferred, Total, RunTransferred, RunTotal                      int64
+		Speed                                                             float64
+	}
+	catSnap := s.core.Catalog().Snapshot()
+	transferTasks := s.core.Transfer().E2ETasks()
+	out := struct {
+		Sessions                   []sessionInfo
+		FileSessions               []fileSessionInfo
+		TransferTasks              []transferInfo
+		SSHProfiles, FileProfiles  []dockerProfileInfo
+		SSHGroups, FileGroups      []dockerGroupInfo
+		Prompts, Tabs, FileTabs, Section, ActiveSection, CatalogVersion, Transfers, ClosedTabs int
+		DraggedFileSession, PaneDragKind, PaneDragPhase                                        int
+		LocalOpen, ActiveRemote, DragActive, FileDragActive, PaneDragActive, SettingsOpen, Busy bool
+		FileDragPendingDirectory, FileDragPendingDisconnect, FileDragCancelRequested           bool
+		FileDragEntryPaths                                                                     []string
+		SettingsRecording, CatalogError, Locale, AppName                                       string
+	}{
+		Prompts:           s.promptQueue.Len(),
+		Tabs:              s.ssh.TabCount(),
+		FileTabs:          s.files.TabCount(),
+		Section:           int(s.section),
+		ActiveSection:     int(s.CurrentSection()),
+		Transfers:         len(transferTasks),
+		LocalOpen:         s.files.E2ELocalOpen(),
+		ActiveRemote:      s.files.E2EActiveRemote(),
+		ClosedTabs:        s.ssh.E2EClosedTabCount() + s.files.E2EClosedTabCount(),
+		SettingsOpen:      s.settingsOpen,
+		Locale:            mygo.App.Locale(),
+		AppName:           mygo.App.Name(),
+		SettingsRecording: s.settings.RecordingShortcut(),
+		Sessions:          []sessionInfo{},
+		FileSessions:      []fileSessionInfo{},
+		TransferTasks:     []transferInfo{},
+		FileDragEntryPaths: []string{},
+		SSHProfiles:       dockerIntegrationProfiles(catSnap, svccatalog.ScopeSSH),
+		FileProfiles:      dockerIntegrationProfiles(catSnap, svccatalog.ScopeFiles),
+		SSHGroups:         dockerIntegrationGroups(catSnap, svccatalog.ScopeSSH),
+		FileGroups:        dockerIntegrationGroups(catSnap, svccatalog.ScopeFiles),
+	}
+	if err := s.core.Catalog().LoadErrors().Catalog; err != nil {
+		out.CatalogError = err.Error()
+	}
+	out.CatalogVersion = 1 // Store.Open has validated the schema version.
+	out.Busy = s.interactionBlocked() || s.catalog.SavingSession() || s.catalog.SiteDeletionPending()
+
+	rawSessions := s.ssh.E2ESessions()
+	for _, rs := range rawSessions {
+		item := sessionInfo{
+			ID:              rs.ID,
+			Host:            rs.Host,
+			State:           rs.State,
+			Columns:         rs.Columns,
+			Rows:            rs.Rows,
+			TerminalColumns: rs.TerminalColumns,
+			TerminalRows:    rs.TerminalRows,
+			Focused:         rs.Focused,
+			Closing:         rs.Closing,
+			ShellReturned:   rs.ShellReturned,
+			RunCanceled:     rs.RunCanceled,
+			Name:            rs.Name,
+			Address:         rs.Address,
+			Text:            rs.Text,
+			OpeningSession:  -1,
+		}
+		if rs.GroupID != "" {
+			item.Connection = dockerIntegrationConnID(rs.GroupID)
+			g := s.core.Conn().E2EGroupState(svcconn.ScopeTerminal, rs.GroupID)
+			item.Generation = g.Generation
+			item.QueueLength = g.QueueLength
+			item.OwnerPresent = g.OwnerPresent
+			item.OwnerDone = g.OwnerDone
+			if g.OpeningCtx != nil {
+				for _, other := range rawSessions {
+					if other.RunCtx == g.OpeningCtx {
+						item.OpeningSession = other.ID
+						break
+					}
+				}
+			}
+		}
+		out.Sessions = append(out.Sessions, item)
+	}
+
+	for _, fs := range s.files.E2ESessions(dockerIntegrationContext) {
+		item := fileSessionInfo{
+			ID:              fs.ID,
+			Host:            fs.Host,
+			State:           fs.State,
+			Selected:        fs.Selected,
+			Temporary:       fs.Temporary,
+			Loading:         fs.Loading,
+			LocalLoading:    fs.LocalLoading,
+			Name:            fs.Name,
+			Protocol:        fs.Protocol,
+			Path:            fs.Path,
+			Error:           fs.Error,
+			RestoreID:       fs.RestoreID,
+			LocalPath:       fs.LocalPath,
+			LocalError:      fs.LocalError,
+			Entries:         fs.Entries,
+			LocalEntries:    fs.LocalEntries,
+			RemoteSelection: fs.RemoteSelection,
+			LocalSelection:  fs.LocalSelection,
+			RemoteBounds:    fs.RemoteBounds,
+			LocalBounds:     fs.LocalBounds,
+			Local:           fs.Local,
+			Remote:          fs.Remote,
+		}
+		if fs.GroupID != "" {
+			item.Connection = dockerIntegrationConnID(fs.GroupID)
+			g := s.core.Conn().E2EGroupState(svcconn.ScopeTerminal, fs.GroupID)
+			item.Generation = g.Generation
+		}
+		out.FileSessions = append(out.FileSessions, item)
+	}
+
+	for _, task := range transferTasks {
+		item := transferInfo{
+			ID:              task.ID,
+			SessionID:       s.files.E2ESessionIDByRestoreID(task.RestoreID),
+			ViewID:          s.files.E2ESessionIDByRestoreID(task.ViewRestoreID),
+			RestoreID:       task.RestoreID,
+			ViewRestoreID:   task.ViewRestoreID,
+			Name:            task.Name,
+			State:           task.State,
+			SourcePath:      task.SourcePath,
+			TargetPath:      task.TargetPath,
+			Error:           task.Error,
+			ErrorText:       task.Error,
+			SourceRemote:    task.SourceRemote,
+			RunPresent:      task.RunPresent,
+			CleanupPending:  task.CleanupPending,
+			RemoveRequested: task.RemoveRequested,
+			Transferred:     task.Transferred,
+			Total:           task.Total,
+			Speed:           task.Speed,
+			BatchID:         task.BatchID,
+			TemporaryCount:  task.TemporaryCount,
+			RunTransferred:  task.RunTransferred,
+			RunTotal:        task.RunTotal,
+		}
+		out.TransferTasks = append(out.TransferTasks, item)
+	}
+
+	if drag := s.files.E2EDragState(); drag.Active {
+		out.DragActive, out.FileDragActive, out.DraggedFileSession = true, true, drag.SessionID
+		out.FileDragPendingDirectory = drag.PendingDirectory
+		out.FileDragPendingDisconnect = drag.PendingDisconnect
+		out.FileDragCancelRequested = drag.CancelRequested
+		out.FileDragEntryPaths = drag.EntryPaths
+	}
+	if drag := s.ssh.E2EDragState(); drag.Active {
+		out.DragActive, out.PaneDragActive = true, true
+		out.PaneDragKind, out.PaneDragPhase = drag.Kind, drag.Phase
+	}
+
+	data, err := json.Marshal(out)
+	if err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(filepath.Join(os.Getenv("BURROW_TEST_DIR"), "native-observation.json"), data, 0600); err != nil {
+		panic(err)
+	}
 }
 
 // These existing model actions exercise controller integration only. Snapshot
 // is read-only; native end-to-end cases drive the actual UI instead.
 func dockerIntegrationMenu(items []*mygo.MenuItem) []*mygo.MenuItem {
-    return append(items, &mygo.MenuItem{Label:"Integration", Submenu:[]*mygo.MenuItem{
-            {Label:"Snapshot", Click:func(*mygo.MenuItem,*mygo.Window){ dockerIntegrationSnapshot() }},
-            {Label:"Focus window", Click:func(*mygo.MenuItem,*mygo.Window){
-                if a:=dockerIntegrationApp; a!=nil { a.window.Show(); mygo.App.Focus(); a.window.Focus() }
-            }},
-            {Label:"Disconnect", Click:func(*mygo.MenuItem,*mygo.Window){
-                a:=dockerIntegrationApp; if a!=nil && a.currentTab()!=nil { disconnectSession(a.currentTab().Focused); a.window.Invalidate() }
-            }},
-            {Label:"Reconnect", Click:func(*mygo.MenuItem,*mygo.Window){
-                a:=dockerIntegrationApp; if a!=nil && a.currentTab()!=nil { a.connectSession(a.currentTab().Focused); a.window.Invalidate() }
-            }},
-            {Label:"52 by 34 pane", Click:func(*mygo.MenuItem,*mygo.Window){
-                a:=dockerIntegrationApp;s:=a.currentTab().Focused;w:=a.window.ContentBounds()
-                a.window.SetContentSize(w.Width+2*(432-int(s.contentWidth)),w.Height+723-int(s.contentHeight))
-            }},
-            {Label:"Measure pane ink", Click:func(*mygo.MenuItem,*mygo.Window){capturePaneInk(dockerIntegrationApp)}},
-            {Label:"Start pane trace", Click:func(*mygo.MenuItem,*mygo.Window){dockerIntegrationApp.currentTab().Focused.terminal.view.StartInkTrace();dockerIntegrationApp.window.Invalidate()}},
-            {Label:"End pane trace", Click:func(*mygo.MenuItem,*mygo.Window){
-                paneProbeResult("pane-trace.json",dockerIntegrationApp.currentTab().Focused.terminal.view.EndInkTrace())
-            }},
-            {Label:"Large window", Click:func(*mygo.MenuItem,*mygo.Window){
-                if a:=dockerIntegrationApp; a!=nil { a.window.SetContentSize(1560,900) }
-            }},
-            {Label:"Split source twice", Click:func(*mygo.MenuItem,*mygo.Window){
-                if a:=dockerIntegrationApp; a!=nil && a.currentTab()!=nil {
-                    source:=a.currentTab().Focused
-                    a.splitSession(source,false)
-                    a.splitSession(source,true)
-                    a.window.Invalidate()
-                }
-            }},
-            {Label:"Create catalog record", Click:func(*mygo.MenuItem,*mygo.Window){
-                if a:=dockerIntegrationApp; a!=nil { a.startHostDraft(); a.window.Invalidate() }
-            }},
-            {Label:"Edit catalog fixture", Click:func(*mygo.MenuItem,*mygo.Window){
-                if a:=dockerIntegrationApp; a!=nil {
-                    for _, group := range a.catalogGroups() { if len(group.hosts)>0 { a.startEditHostDraft(group.hosts[0]); break } }
-                    a.window.Invalidate()
-                }
-            }},
-            {Label:"Delete catalog fixture", Click:func(*mygo.MenuItem,*mygo.Window){
-                if a:=dockerIntegrationApp; a!=nil {
-                    for _, group := range a.catalogGroups() { if len(group.hosts)>0 {
-                        h := a.hosts[group.hosts[0]]
-                        a.page().draft = hostDraft{id:group.hosts[0], name:h.name, deleting:true, deleteProfileID:h.session.ID, files:a.section==sectionFiles}
-                        a.page().addHostOpen = true
-                        break
-                    } }
-                    a.window.Invalidate()
-                }
-            }},
-            {Label:"Quit", Click:func(*mygo.MenuItem,*mygo.Window){ mygo.App.Quit() }},
-    }})
+	return append(items, &mygo.MenuItem{Label:"Integration", Submenu:[]*mygo.MenuItem{
+		{Label: "Snapshot", Click: func(*mygo.MenuItem, *mygo.Window) { dockerIntegrationSnapshot() }},
+		{Label: "Focus window", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil && s.window != nil {
+				s.window.Show()
+				mygo.App.Focus()
+				s.window.Focus()
+			}
+		}},
+		{Label: "Disconnect", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil {
+				s.ssh.E2EDisconnectFocused()
+				s.Invalidate()
+			}
+		}},
+		{Label: "Reconnect", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil {
+				s.ssh.E2EReconnectFocused()
+				s.Invalidate()
+			}
+		}},
+		{Label: "52 by 34 pane", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil && s.window != nil {
+				if cw, ch, ok := s.ssh.E2EFocusedContentSize(); ok {
+					w := s.window.ContentBounds()
+					s.window.SetContentSize(w.Width+2*(432-int(cw)), w.Height+723-int(ch))
+				}
+			}
+		}},
+		{Label: "Measure pane ink", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil {
+				capturePaneInk(s)
+			}
+		}},
+		{Label: "Start pane trace", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil {
+				s.ssh.E2EStartPaneTrace()
+				s.Invalidate()
+			}
+		}},
+		{Label: "End pane trace", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil {
+				paneProbeResult("pane-trace.json", s.ssh.E2EEndPaneTrace())
+			}
+		}},
+		{Label: "Large window", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil && s.window != nil {
+				s.window.SetContentSize(1560, 900)
+			}
+		}},
+		{Label: "Split source twice", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil {
+				s.ssh.E2ESplitFocusedTwice()
+				s.Invalidate()
+			}
+		}},
+		{Label: "Create catalog record", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil {
+				s.catalog.OpenAddHost(scopeForSection(s.CurrentSection()))
+				s.Invalidate()
+			}
+		}},
+		{Label: "Edit catalog fixture", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil {
+				scope := scopeForSection(s.CurrentSection())
+				for _, group := range s.catalog.VisibleGroups(scope) {
+					if len(group.HostIDs) > 0 {
+						s.catalog.OpenEditHost(group.HostIDs[0])
+						break
+					}
+				}
+				s.Invalidate()
+			}
+		}},
+		{Label: "Delete catalog fixture", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil {
+				scope := scopeForSection(s.CurrentSection())
+				for _, group := range s.catalog.VisibleGroups(scope) {
+					if len(group.HostIDs) > 0 {
+						s.catalog.OpenDeleteHost(group.HostIDs[0])
+						break
+					}
+				}
+				s.Invalidate()
+			}
+		}},
+		{Label: "Quit", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+	}})
 }
 
 func init() {
-    root, err := dockerIntegrationConfigDir()
-    if err != nil { panic(err) }
-    mygo.App.SetPath(mygo.PathUserData, filepath.Join(root, "Burrow"))
-    mygo.App.SetPath(mygo.PathCache, filepath.Join(root, "cache"))
-    mygo.App.SetPath(mygo.PathLogs, filepath.Join(root, "logs"))
-    if err := os.Setenv("MYGO_LOCALE", "zh-Hans"); err != nil { panic(err) }
-    if err := os.WriteFile(filepath.Join(root, "app.pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil { panic(err) }
+	desktophost.SetDockerIntegrationMenuHook(dockerIntegrationMenu)
 }
 '''
 
@@ -421,68 +1019,63 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
                    ("preferences", json.dumps(dict(version=1, defaultLocalDir=str(local_dir)))))
     os.chmod(config_dir / "burrow.db", 0o600)
     mapping = {}
-    original = repo / "internal/desktop/app.go"
-    replacement = overlay_dir / "app.go"
+    original = repo / "internal/desktop/shell/shell.go"
+    replacement = overlay_dir / "shell.go"
     replacement.write_text(replace_once(original.read_text(),
-        "func (a *app) view(c *ui.Context) {",
-        "func (a *app) view(c *ui.Context) {\n dockerIntegrationApp = a\n dockerIntegrationContext = c"))
+        "func (s *Shell) view(c *ui.Context) {",
+        "func (s *Shell) view(c *ui.Context) {\n\tdockerIntegrationShell = s\n\tdockerIntegrationContext = c"))
     mapping[str(original)] = str(replacement)
     if migration:
-        original = repo / "internal/desktop/migration.go"
-        replacement = overlay_dir / "migration.go"
-        content = replace_once(original.read_text(), "mygo.Dialog.Open(", "dockerIntegrationMigrationOpen(")
-        replacement.write_text(replace_once(content, "mygo.Dialog.Save(", "dockerIntegrationMigrationSave("))
+        original = repo / "internal/desktop/host/dialogs.go"
+        replacement = overlay_dir / "host_dialogs.go"
+        content = original.read_text()
+        if content.count("mygo.Dialog.Open") != 2 or content.count("mygo.Dialog.Save") != 2:
+            raise RuntimeError("migration dialog isolation seam changed")
+        content = content.replace("mygo.Dialog.Open", "DockerIntegrationMigrationOpen")
+        content = content.replace("mygo.Dialog.Save", "DockerIntegrationMigrationSave")
+        replacement.write_text(content)
         mapping[str(original)] = str(replacement)
-    original = repo / "internal/desktop/data_paths.go"
-    replacement = overlay_dir / "data_paths.go"
-    replacement.write_text('''package desktop
-import (
- "path/filepath"
- "github.com/egoist/mygo"
-)
-func configureDataDirectory() (string,error) {
- root,err:=dockerIntegrationConfigDir();if err!=nil{return "",err}
- directory:=filepath.Join(root,"Burrow")
- mygo.App.SetName("Burrow Integration")
- mygo.App.SetPath(mygo.PathUserData,directory)
- return directory,nil
-}
-func legacyCredentialStore() mygo.SecretsModule {return mygo.Secrets.Service("dev.burrow.app.integration")}
-''')
-    mapping[str(original)] = str(replacement)
-    original = repo / "internal/desktop/application_security.go"
-    replacement = overlay_dir / "application_security.go"
+    original = repo / "internal/desktop/host/paths.go"
+    replacement = overlay_dir / "host_paths.go"
     content = original.read_text()
-    content = replace_once(content, "import (", 'import (\n "os"\n "path/filepath"')
-    content = replace_once(content, 'a.security.status = "migration"\n\t\treturn', '''a.security.status = "migration"
-        catalog,err:=a.store.ReadCatalog(a.ctx)
-        if err!=nil {a.security.errorText=locales.ErrorText(err);return}
-        phrase,err:=os.ReadFile(filepath.Join(os.Getenv("BURROW_TEST_DIR"),"key_passphrase"))
-        if err!=nil {a.security.errorText=locales.ErrorText(err);return}
-        a.security.migrationPhrases=map[string]string{}
-        for _,key:=range catalog.Keys {
-            if key.Name=="key_encrypted" {a.security.migrationPhrases[key.ID]=strings.TrimSpace(string(phrase))}
-        }
-        clear(phrase)
-        a.submitStartup()
-        return''')
-    content = replace_once(content, '"path/filepath"', '"path/filepath"\n "strings"')
+    content = replace_once(content, "func ConfigureDataDirectory() (string, error) {", '''func ConfigureDataDirectory() (string, error) {
+	if root, err := DockerIntegrationConfigDir(); true {
+		if err != nil {
+			return "", err
+		}
+		directory := filepath.Join(root, "Burrow")
+		mygo.App.SetName("Burrow Integration")
+		mygo.App.SetPath(mygo.PathUserData, directory)
+		return directory, nil
+	}''')
+    content = replace_once(content, "func LegacyCredentialStore() svccatalog.LegacyCredentialStore {", '''func LegacyCredentialStore() svccatalog.LegacyCredentialStore {
+	if _, err := DockerIntegrationConfigDir(); err == nil {
+		return legacyCredentialStoreAdapter{module: mygo.Secrets.Service("dev.burrow.app.integration")}
+	}''')
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
-    original = repo / "internal/desktop/ssh_terminal.go"
+    original = repo / "internal/desktop/shell/lifecycle.go"
+    replacement = overlay_dir / "shell_lifecycle.go"
+    content = replace_once(original.read_text(),
+        'if status.State == "pending_migration" {\n\t\ts.security.ready = false\n\t\ts.security.status = "migration"\n\t\ts.security.migration = true\n\t\ts.syncLifecycle()\n\t\treturn',
+        'if status.State == "pending_migration" {\n\t\ts.security.ready = false\n\t\ts.security.status = "migration"\n\t\ts.security.migration = true\n\t\ts.syncLifecycle()\n\t\tdockerIntegrationAutoMigrate(s)\n\t\treturn')
+    replacement.write_text(content)
+    mapping[str(original)] = str(replacement)
+    original = repo / "internal/desktop/views/ssh/ssh_terminal.go"
     replacement = overlay_dir / "ssh_terminal.go"
     content = replace_once(original.read_text(),
-        'Label(session.endpoint.name + locales.T("messageSshTerminal"))',
-        'Label(fmt.Sprintf("%s%s #%d", session.endpoint.name, locales.T("messageSshTerminal"), session.id))')
+        'Label(session.endpoint.Name + locales.T("messageSshTerminal"))',
+        'Label(fmt.Sprintf("%s%s #%d", session.endpoint.Name, locales.T("messageSshTerminal"), session.id))')
     if '"fmt"' not in content:
-        content = replace_once(content, "import (", 'import (\n "fmt"')
+        content = replace_once(content, "import (", 'import (\n\t"fmt"')
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
-    original = repo / "internal/desktop/app_actions.go"
-    content = replace_once(original.read_text(), "menu := mygo.NewMenu([]*mygo.MenuItem{",
-                           "menu := mygo.NewMenu(dockerIntegrationMenu([]*mygo.MenuItem{")
+    original = repo / "internal/desktop/host/tray.go"
+    content = replace_once(original.read_text(),
+        'menu := mygo.NewMenu([]*mygo.MenuItem{\n\t\t{Label: "Burrow", Submenu:',
+        'menu := mygo.NewMenu(dockerIntegrationApplyMenu([]*mygo.MenuItem{\n\t\t{Label: "Burrow", Submenu:')
     content = replace_once(content, "\n\t})\n\tmygo.App.SetMenu(menu)", "\n\t}))\n\tmygo.App.SetMenu(menu)")
-    replacement = overlay_dir / "app_actions.go"
+    replacement = overlay_dir / "host_tray.go"
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
 
@@ -637,10 +1230,18 @@ func (secrets) DeleteSecret(service, account string) error {
     pane_probe.write_text(instrumented)
     mapping[str(pane_view)] = str(pane_probe)
     mapping[str(repo / "internal/desktop/vt/zz_pane_observation.go")] = str(repo / "test/e2e/ssh-integration/pane-observation.go.in")
-    mapping[str(repo / "internal/desktop/zz_pane_capture.go")] = str(repo / "test/e2e/ssh-integration/pane-capture.go.in")
-    extra = overlay_dir / "integration_probe.go"
-    extra.write_text(PROBE_SOURCE)
-    mapping[str(repo / "internal/desktop/zz_docker_integration_probe.go")] = str(extra)
+    mapping[str(repo / "internal/desktop/shell/zz_pane_capture.go")] = str(repo / "test/e2e/ssh-integration/pane-capture.go.in")
+    for rel_path, filename, source in (
+        ("internal/desktop/host/zz_integration_host.go", "integration_host.go", HOST_PROBE_SOURCE),
+        ("internal/service/conn/zz_e2e_probe.go", "conn_e2e_probe.go", CONN_PROBE_SOURCE),
+        ("internal/service/transfer/zz_e2e_probe.go", "transfer_e2e_probe.go", TRANSFER_PROBE_SOURCE),
+        ("internal/desktop/views/ssh/zz_e2e_probe.go", "ssh_view_e2e_probe.go", SSH_VIEW_PROBE_SOURCE),
+        ("internal/desktop/views/files/zz_e2e_probe.go", "files_view_e2e_probe.go", FILES_VIEW_PROBE_SOURCE),
+        ("internal/desktop/shell/zz_docker_integration_probe.go", "integration_probe.go", PROBE_SOURCE),
+    ):
+        extra = overlay_dir / filename
+        extra.write_text(source)
+        mapping[str(repo / rel_path)] = str(extra)
     if extra_overlays is not None:
         extra_overlays(mygo_dir, overlay_dir, mapping)
     overlay = overlay_dir / "overlay.json"

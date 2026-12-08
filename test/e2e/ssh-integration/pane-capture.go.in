@@ -1,4 +1,4 @@
-package desktop
+package shell
 
 import (
 	"bytes"
@@ -20,12 +20,12 @@ func paneProbeResult(name string, value any) {
 		panic(err)
 	}
 }
-func capturePaneInk(a *app) {
+func capturePaneInk(s *Shell) {
 	c := dockerIntegrationContext
-	bounds := a.currentTab().Focused.focus.Bounds(c)
-	window := a.window.ContentBounds()
+	bounds := s.ssh.E2EFocusedBounds(c)
+	window := s.window.ContentBounds()
 	width, height := window.Width, window.Height
-	data, err := a.window.CapturePage()
+	data, err := s.window.CapturePage()
 	if err != nil {
 		panic(err)
 	}
