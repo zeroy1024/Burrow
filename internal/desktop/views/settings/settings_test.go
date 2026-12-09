@@ -833,10 +833,13 @@ func TestCredentialsImportEncryptedKeyPromptsPassphrase(t *testing.T) {
 }
 
 func TestVaultProtectionEnableChangeDisableAndUnlock(t *testing.T) {
+	v, core, _ := bootedSettingsView(t, t.TempDir())
 	unlockedCalls := 0
-	v, core, _ := bootedSettingsView(t, t.TempDir(), func(d *Deps) {
-		d.OnVaultUnlocked = func() { unlockedCalls++ }
-	})
+	defer core.SubscribeDirty(func(topic coreapp.Topic) {
+		if topic.Has(coreapp.TopicLifecycle) && core.BusinessReady() {
+			unlockedCalls++
+		}
+	})()
 
 	// Enable password protection: verify validation rejects mismatch first.
 	v.OpenProtectionDialog(svccatalog.ProtectionEnable)
@@ -879,6 +882,7 @@ func TestVaultProtectionEnableChangeDisableAndUnlock(t *testing.T) {
 	if got := v.ActiveModal(); got != "unlock-modal" {
 		t.Fatalf("ActiveModal() = %q, want unlock-modal", got)
 	}
+	unlockedCalls = 0
 	v.security.password = "strong-pass-123"
 	v.SubmitUnlock()
 	v.Wait()
@@ -900,10 +904,8 @@ func TestVaultProtectionEnableChangeDisableAndUnlock(t *testing.T) {
 }
 
 func TestMigrationValidationAndStagingLifecycle(t *testing.T) {
-	var staged []string
-	v, core, shell := bootedSettingsView(t, t.TempDir(), func(d *Deps) {
-		d.OnMigrationStaged = func(dir string) { staged = append(staged, dir) }
-	})
+	dir := t.TempDir()
+	v, core, shell := bootedSettingsView(t, dir)
 
 	v.OpenMigrationExport()
 	if got := v.ActiveModal(); got != "migration-dialog" {
@@ -918,22 +920,25 @@ func TestMigrationValidationAndStagingLifecycle(t *testing.T) {
 	}
 
 	// Stage replacement sets core phase to PhaseMigrating and requests quit.
-	stageDir := filepath.Join(t.TempDir(), "stage")
+	stageDir := filepath.Join(dir, ".migration-staging-fixture")
 	if err := os.MkdirAll(stageDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	v.migrationDraft = &migrationDraft{step: migrationReplace, stage: stageDir}
 	v.submitMigration(v.migrationDraft)
-	if v.StagedMigration() != stageDir || core.Phase() != coreapp.PhaseMigrating {
-		t.Fatalf("staged=%q phase=%s, want (%q, migrating)", v.StagedMigration(), core.Phase(), stageDir)
+	v.Wait()
+	if core.MigrationStage() != stageDir || core.Phase() != coreapp.PhaseMigrating {
+		t.Fatalf("staged=%q phase=%s, want (%q, migrating)", core.MigrationStage(), core.Phase(), stageDir)
 	}
-	if len(staged) != 1 || staged[0] != stageDir || shell.quitRequests != 1 {
-		t.Fatalf("OnMigrationStaged=%v quitRequests=%d", staged, shell.quitRequests)
+	if shell.quitRequests != 1 || v.migrationDraft.stage != "" {
+		t.Fatalf("draft still owns staging or did not request quit: quitRequests=%d", shell.quitRequests)
 	}
 
-	v.DiscardStagedMigration()
-	if v.StagedMigration() != "" || core.Phase() != coreapp.PhaseReady {
-		t.Fatalf("after discard: staged=%q phase=%s", v.StagedMigration(), core.Phase())
+	if err := core.CancelMigration(); err != nil {
+		t.Fatal(err)
+	}
+	if core.MigrationStage() != "" || core.Phase() != coreapp.PhaseReady {
+		t.Fatalf("after discard: staged=%q phase=%s", core.MigrationStage(), core.Phase())
 	}
 
 	// Migration error formatting covers every sentinel.

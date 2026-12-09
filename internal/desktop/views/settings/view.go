@@ -118,10 +118,6 @@ type Deps struct {
 	OnPrefsApplied          func(svccatalog.Preferences)
 	OnTerminalConfigChanged func()
 	OnPasswordsCleared      func(profileIDs []string)
-	OnMigrationStaged       func(stageDir string)
-	OnVaultLocked           func()
-	OnVaultUnlocked         func()
-	OnVaultStatusChanged    func()
 	OnDirty                 func()
 }
 
@@ -172,7 +168,6 @@ type View struct {
 	credentials    credentialState
 	security       securityState
 	migrationDraft *migrationDraft
-	migrationStage string
 }
 
 var _ desktophost.ModalSource = (*View)(nil)
@@ -491,7 +486,7 @@ func (v *View) appCtx() context.Context {
 
 func (v *View) businessReady() bool {
 	if v.deps.App == nil {
-		return !v.security.changing && v.migrationStage == ""
+		return !v.security.changing
 	}
 	return v.deps.App.BusinessReady() && !v.security.changing
 }

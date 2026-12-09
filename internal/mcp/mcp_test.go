@@ -624,7 +624,12 @@ func TestHeadlessLifecyclePhaseGatingGroupingAndControlAPI(t *testing.T) {
 		t.Fatal("expected TopicMCP dirty notifications")
 	}
 
-	// PhaseLocked via app.LockVault: stops MCP via app.SetStopMCP and immediately rejects Available & Connections.
+	// PhaseLocked via app.LockVault: stops MCP through the lifecycle binding and immediately rejects Available & Connections.
+	if err := a.ChangeVaultProtection(ctx, catalog.ProtectionChangeRequest{
+		Kind: catalog.ProtectionEnable, New: "mcp-test-passphrase", Confirm: "mcp-test-passphrase",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.LockVault(ctx); err != nil {
 		t.Fatalf("LockVault: %v", err)
 	}
@@ -642,14 +647,25 @@ func TestHeadlessLifecyclePhaseGatingGroupingAndControlAPI(t *testing.T) {
 	}
 
 	// PhaseMigrating immediately rejects Available & Connections.
-	a.SetMigrationStage(filepath.Join(t.TempDir(), "stage"))
+	if err := a.UnlockVault(ctx, []byte("mcp-test-passphrase")); err != nil {
+		t.Fatal(err)
+	}
+	stage, err := os.MkdirTemp(a.Capabilities().DataDir, ".migration-staging-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StageMigration(ctx, stage); err != nil {
+		t.Fatal(err)
+	}
 	if a.Phase() != app.PhaseMigrating {
 		t.Fatalf("Phase = %v, want PhaseMigrating", a.Phase())
 	}
 	if err := ctrl.Backend().Available(ctx); !errors.Is(err, ErrAppUnavailable) {
 		t.Fatalf("Available while PhaseMigrating = %v, want ErrAppUnavailable", err)
 	}
-	a.SetMigrationStage("")
+	if err := a.CancelMigration(); err != nil {
+		t.Fatal(err)
+	}
 
 	// PhaseQuitting via app.PrepareQuit immediately rejects Available & Connections.
 	if err := a.PrepareQuit(ctx); err != nil {

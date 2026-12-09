@@ -285,6 +285,9 @@ type Snapshot struct {
 
 // Options configures a Service instance.
 type Options struct {
+	// CheckAdmission gates new connection work using the application phase.
+	CheckAdmission func() error
+
 	ParentContext context.Context
 	Secrets       SecretProvider
 	HostKeys      sshclient.HostKeyStore

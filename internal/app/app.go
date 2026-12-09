@@ -61,14 +61,14 @@ type App struct {
 	savedWorkspace   *workspace.Snapshot
 	workspaceLoadErr error
 	startupNotice    *StartupNotice
+	startupErr       error
 	migrationStage   string
-	stopMCP          func(context.Context) error
+	lifecycleHooks   *LifecycleHooks
 	workspaceFn      func() workspace.Snapshot
 
 	phase               atomic.Int32
 	backgrounded        atomic.Bool
 	businessInitialized atomic.Bool
-	initMu              sync.Mutex
 
 	readyCh   chan struct{}
 	readyOnce sync.Once
@@ -85,9 +85,10 @@ type App struct {
 	siteDeletionProfile string
 	protectionChanging  bool
 
-	quitMu   sync.Mutex
-	quitDone bool
-	quitErr  error
+	lifecycleMu  sync.Mutex
+	quitDone     bool
+	quitRelaunch bool
+	quitErr      error
 }
 
 // New constructs an unbooted App, wiring all four L2 services together through
@@ -107,7 +108,6 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 		ctx:         ctx,
 		cancel:      cancel,
 		writer:      NewPersistWriter(),
-		stopMCP:     caps.StopMCP,
 		workspaceFn: caps.WorkspaceSnapshot,
 		readyCh:     make(chan struct{}),
 	}
@@ -129,6 +129,7 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 	if connOpts.ParentContext == nil {
 		connOpts.ParentContext = a.ctx
 	}
+	connOpts.CheckAdmission = a.checkBusinessReady
 	if connOpts.Secrets == nil {
 		connOpts.Secrets = catalogSecretProvider{catalog: a.catalog}
 	}
@@ -177,6 +178,7 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 	if caps.TransferOptions != nil {
 		trOpts = *caps.TransferOptions
 	}
+	trOpts.CheckAdmission = a.checkBusinessReady
 	if trOpts.MaxConcurrent <= 0 {
 		trOpts.MaxConcurrent = prof.MaxTransferConcurrency
 	}
@@ -283,11 +285,36 @@ func (a *App) StartupNotice() *StartupNotice {
 	return &cp
 }
 
-// SetStopMCP installs or replaces the MCP shutdown hook invoked on LockVault,
-// failed/locked ChangeVaultProtection, and PrepareQuit.
-func (a *App) SetStopMCP(fn func(context.Context) error) {
+// AttachLifecycle binds a service and delivers the current Ready state if it
+// attached after Boot. Only one binding can own service lifecycle callbacks.
+func (a *App) AttachLifecycle(hooks *LifecycleHooks) error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.Phase() == PhaseQuitting {
+		return ErrAppQuitting
+	}
 	a.stateMu.Lock()
-	a.stopMCP = fn
+	if a.lifecycleHooks != nil {
+		a.stateMu.Unlock()
+		return errors.New("application already has a lifecycle service")
+	}
+	a.lifecycleHooks = hooks
+	a.stateMu.Unlock()
+	if hooks.Attach != nil {
+		hooks.Attach()
+	}
+	if a.BusinessReady() && hooks.Ready != nil {
+		hooks.Ready()
+	}
+	return nil
+}
+
+// DetachLifecycle removes the binding after the attached service has closed.
+func (a *App) DetachLifecycle(hooks *LifecycleHooks) {
+	a.stateMu.Lock()
+	if a.lifecycleHooks == hooks {
+		a.lifecycleHooks = nil
+	}
 	a.stateMu.Unlock()
 }
 
@@ -299,11 +326,13 @@ func (a *App) SetWorkspaceSnapshot(fn func() workspace.Snapshot) {
 	a.stateMu.Unlock()
 }
 
-func (a *App) currentStopMCP() func(context.Context) error {
+func (a *App) serviceLifecycle() LifecycleHooks {
 	a.stateMu.RLock()
-	fn := a.stopMCP
-	a.stateMu.RUnlock()
-	return fn
+	defer a.stateMu.RUnlock()
+	if a.lifecycleHooks == nil {
+		return LifecycleHooks{}
+	}
+	return *a.lifecycleHooks
 }
 
 func (a *App) captureWorkspaceSnapshot() *workspace.Snapshot {

@@ -121,10 +121,7 @@ func bootedShellForCatalogTest(t *testing.T, dir string) *Shell {
 	if err := s.core.Boot(t.Context()); err != nil {
 		t.Fatalf("core.Boot: %v", err)
 	}
-	s.security.status = "ready"
-	s.security.ready = true
-	s.security.initialized = true
-	s.syncLifecycle()
+	s.workspaceInitialized = true
 
 	svc := s.core.Catalog()
 	if len(svc.Snapshot().Hosts) == 0 {
@@ -491,15 +488,20 @@ func TestShellGlobalToastQueueAndSectionsRenderSmoke(t *testing.T) {
 	}
 
 	// Render startup unlock screen cleanly too.
-	s.security.ready = false
-	s.security.status = "locked"
-	s.security.requirePassword = true
+	if err := s.core.ChangeVaultProtection(t.Context(), svccatalog.ProtectionChangeRequest{
+		Kind: svccatalog.ProtectionEnable, New: "shell-test-passphrase", Confirm: "shell-test-passphrase",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.core.LockVault(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 
 	// Exercise background/foreground lifecycle forwarding.
-	s.security.ready = true
-	s.security.status = "ready"
-	s.syncLifecycle()
+	if err := s.core.UnlockVault(t.Context(), []byte("shell-test-passphrase")); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.OnEnterBackground(context.Background()); err != nil {
 		t.Fatalf("OnEnterBackground: %v", err)
 	}

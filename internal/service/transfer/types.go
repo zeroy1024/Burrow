@@ -263,6 +263,9 @@ type Snapshot struct {
 // (NeedsPassword, KeepCompletedForView, EnrichMCPContext, ClassifyMCPOutcome)
 // may run under the mutex and must not re-enter Service.
 type Options struct {
+	// CheckAdmission gates user-requested queue additions and resumes.
+	CheckAdmission func() error
+
 	// MaxConcurrent limits simultaneous active transfer and cleanup workers.
 	// Respects RuntimeProfile concurrency budgets; defaults to DefaultMaxConcurrent.
 	MaxConcurrent int

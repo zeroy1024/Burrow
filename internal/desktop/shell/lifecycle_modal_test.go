@@ -81,137 +81,80 @@ func newTestShell(t *testing.T, dir string) *Shell {
 	return s
 }
 
-func TestAppLifecyclePhaseAndUpdaterSync(t *testing.T) {
-	s := newTestShell(t, t.TempDir())
-
-	assertPhase := func(label string, want coreapp.Phase, wantReady bool) {
+func TestShellObservesAppLifecycleAndUpdaterReadiness(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s := newTestShell(t, dir)
+	assertPhase := func(want coreapp.Phase) {
 		t.Helper()
-		s.syncLifecycle()
-		if got := s.lifecyclePhase(); got != want {
-			t.Fatalf("%s: lifecyclePhase() = %s, want %s", label, got, want)
-		}
-		if got := s.businessReady(); got != wantReady {
-			t.Fatalf("%s: businessReady() = %v, want %v", label, got, wantReady)
-		}
-		if got := s.updatesAllowed(); got != wantReady {
-			t.Fatalf("%s: updatesAllowed() = %v, want %v", label, got, wantReady)
+		s.observeLifecycle()
+		if s.core.Phase() != want || s.businessReady() != (want == coreapp.PhaseReady) {
+			t.Fatalf("phase=%s ready=%v, want phase=%s", s.core.Phase(), s.businessReady(), want)
 		}
 	}
 
-	assertPhase("initial booting", coreapp.PhaseBooting, false)
-
-	s.security.status = "migration"
-	assertPhase("startup vault migration", coreapp.PhaseMigrating, false)
-
-	s.security.status = "locked"
-	s.security.requirePassword = true
-	assertPhase("startup locked", coreapp.PhaseLocked, false)
-
-	s.security.status = "blocked"
-	assertPhase("startup blocked", coreapp.PhaseLocked, false)
-
-	// Entering PhaseReady must close updateReadyCh once and allow updates.
-	s.security.status = "ready"
-	s.security.ready = true
-	s.security.initialized = true
-	assertPhase("ready", coreapp.PhaseReady, true)
+	if err := s.core.CancelMigration(); err != nil {
+		t.Fatal(err)
+	}
+	assertPhase(coreapp.PhaseBooting)
+	if err := s.core.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertPhase(coreapp.PhaseReady)
 	select {
-	case <-s.updateReadyCh:
+	case <-s.core.ReadyChan():
 	default:
-		t.Fatal("updateReadyCh was not closed upon entering PhaseReady")
+		t.Fatal("updater readiness was not published")
 	}
-
-	// Rekeying protection suspends business operations cleanly.
-	if err := s.core.Boot(t.Context()); err != nil {
-		t.Fatalf("core.Boot: %v", err)
+	sawChanging := false
+	defer s.core.SubscribeDirty(func(topic coreapp.Topic) {
+		if topic.Has(coreapp.TopicLifecycle) && s.core.Phase() == coreapp.PhaseLocked {
+			sawChanging = true
+		}
+	})()
+	if err := s.core.ChangeVaultProtection(ctx, svccatalog.ProtectionChangeRequest{
+		Kind: svccatalog.ProtectionEnable, New: "strong-pass-123", Confirm: "strong-pass-123",
+	}); err != nil || !sawChanging {
+		t.Fatalf("protection change did not publish a locked phase: %v", err)
 	}
-	prepared, err := s.core.Catalog().PrepareProtectionChange(svccatalog.ProtectionChangeRequest{
-		Kind:    svccatalog.ProtectionEnable,
-		New:     "strong-pass-123",
-		Confirm: "strong-pass-123",
-	})
-	if err != nil {
-		t.Fatalf("PrepareProtectionChange: %v", err)
+	assertPhase(coreapp.PhaseReady)
+	if err := s.core.LockVault(ctx); err != nil {
+		t.Fatal(err)
 	}
-	assertPhase("protection changing", coreapp.PhaseLocked, false)
-	s.core.Catalog().CancelProtectionChange(prepared)
-	assertPhase("restored ready after protection change", coreapp.PhaseReady, true)
-
-	// Device migration dialog open keeps businessReady() true; only staged restart enters PhaseMigrating.
+	assertPhase(coreapp.PhaseLocked)
+	if !s.startupModalActive() {
+		t.Fatal("lock did not select the unlock UI")
+	}
+	if err := s.core.UnlockVault(ctx, []byte("strong-pass-123")); err != nil {
+		t.Fatal(err)
+	}
+	assertPhase(coreapp.PhaseReady)
 	s.settings.OpenMigrationExport()
-	assertPhase("migration dialog open", coreapp.PhaseReady, true)
+	assertPhase(coreapp.PhaseReady)
 	s.settings.ClearTransientState()
-	s.migrationStage = "/tmp/staged"
-	assertPhase("migration staged for restart", coreapp.PhaseMigrating, false)
+	stage, err := os.MkdirTemp(dir, ".migration-staging-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.core.StageMigration(ctx, stage); err != nil {
+		t.Fatal(err)
+	}
+	assertPhase(coreapp.PhaseMigrating)
 	s.discardRequestedMigration()
-	if got := s.lifecyclePhase(); got != coreapp.PhaseReady {
-		t.Fatalf("after discardRequestedMigration: lifecyclePhase() = %s, want %s", got, coreapp.PhaseReady)
-	}
-	assertPhase("ready after discarding migration", coreapp.PhaseReady, true)
-
-	// Quitting flags and context cancellation take highest precedence.
-	s.quitPending = true
-	assertPhase("quitPending", coreapp.PhaseQuitting, false)
-	s.quitPending = false
-	s.quitReady = true
-	assertPhase("quitReady", coreapp.PhaseQuitting, false)
-	s.quitReady = false
-	s.closeConnections()
-	if got := s.lifecyclePhase(); got != coreapp.PhaseQuitting {
-		t.Fatalf("after closeConnections: lifecyclePhase() = %s, want %s", got, coreapp.PhaseQuitting)
-	}
-	if s.updatesAllowed() {
-		t.Fatal("updatesAllowed() remained true after closeConnections")
-	}
-}
-
-func TestAppLifecycleSyncsCorePhase(t *testing.T) {
-	s := newTestShell(t, t.TempDir())
-
-	s.syncLifecycle()
-	if got := s.core.Phase(); got != coreapp.PhaseBooting || s.core.BusinessReady() {
-		t.Fatalf("booting: core.Phase()=%s ready=%v", got, s.core.BusinessReady())
-	}
-
-	s.security.status = "locked"
-	s.security.requirePassword = true
-	s.syncLifecycle()
-	if got := s.core.Phase(); got != coreapp.PhaseLocked || s.core.BusinessReady() || s.updatesAllowed() {
-		t.Fatalf("locked: core.Phase()=%s ready=%v updates=%v", got, s.core.BusinessReady(), s.updatesAllowed())
-	}
-
-	s.security.status = "ready"
-	s.security.ready = true
-	s.security.initialized = true
-	s.syncLifecycle()
-	if got := s.core.Phase(); got != coreapp.PhaseReady || !s.core.BusinessReady() || !s.updatesAllowed() {
-		t.Fatalf("ready: core.Phase()=%s ready=%v updates=%v", got, s.core.BusinessReady(), s.updatesAllowed())
-	}
-
-	s.migrationStage = "/tmp/staged"
-	s.syncLifecycle()
-	if got := s.core.Phase(); got != coreapp.PhaseMigrating || s.core.BusinessReady() {
-		t.Fatalf("migrating: core.Phase()=%s ready=%v", got, s.core.BusinessReady())
-	}
-	s.discardRequestedMigration()
-	if got := s.core.Phase(); got != coreapp.PhaseReady || !s.core.BusinessReady() {
-		t.Fatalf("discard migration: core.Phase()=%s ready=%v", got, s.core.BusinessReady())
+	assertPhase(coreapp.PhaseReady)
+	if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging still exists after cancellation: %v", err)
 	}
 
 	s.quitPending = true
-	s.syncLifecycle()
-	if got := s.core.Phase(); got != coreapp.PhaseQuitting || s.core.BusinessReady() {
-		t.Fatalf("quitting: core.Phase()=%s ready=%v", got, s.core.BusinessReady())
+	if !s.interactionBlocked() {
+		t.Fatal("quit attempt did not block window interactions")
 	}
-	s.quitPending = false
-	s.syncLifecycle()
-	if err := s.core.Transfer().PrepareQuit(t.Context()); err != nil {
-		t.Fatalf("Transfer().PrepareQuit: %v", err)
+	assertPhase(coreapp.PhaseReady)
+	if err := s.core.PrepareQuit(ctx); err != nil {
+		t.Fatal(err)
 	}
-	s.syncLifecycle()
-	if got := s.core.Phase(); got != coreapp.PhaseQuitting || s.core.BusinessReady() {
-		t.Fatalf("transfer quitting: core.Phase()=%s ready=%v", got, s.core.BusinessReady())
-	}
+	assertPhase(coreapp.PhaseQuitting)
 }
 
 func TestSetHostWithEmptyIDPreservesLazyHostIndex(t *testing.T) {
@@ -245,10 +188,17 @@ func TestSetHostWithEmptyIDPreservesLazyHostIndex(t *testing.T) {
 
 func TestCentralModalGuardCoversEveryModalFlag(t *testing.T) {
 	s := newTestShell(t, t.TempDir())
-	s.security.ready = true
-	s.security.status = "ready"
+	if err := s.core.Boot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.observeLifecycle()
 	if s.AnyModalOpen() || s.ActiveModal() != "" {
 		t.Fatalf("clean shell reported open modal: %q", s.ActiveModal())
+	}
+	if err := s.core.ChangeVaultProtection(t.Context(), svccatalog.ProtectionChangeRequest{
+		Kind: svccatalog.ProtectionEnable, New: "modal-test-passphrase", Confirm: "modal-test-passphrase",
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	// Seed saved hosts & groups so catalog/files/gateway/settings modals can open cleanly.
@@ -320,7 +270,15 @@ func TestCentralModalGuardCoversEveryModalFlag(t *testing.T) {
 		}},
 		{"quit-confirm", func() { s.quitConfirmOpen = true }, func() { s.quitConfirmOpen = false }},
 		{"terminal-error", func() { s.terminalErrorAlert = errors.New("terminal broken") }, func() { s.terminalErrorAlert = nil }},
-		{"startup-unlock", func() { s.security.ready = false; s.security.status = "locked" }, func() { s.security.ready = true; s.security.status = "ready" }},
+		{"startup-unlock", func() {
+			if err := s.core.LockVault(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}, func() {
+			if err := s.core.UnlockVault(t.Context(), []byte("modal-test-passphrase")); err != nil {
+				t.Fatal(err)
+			}
+		}},
 
 		// Catalog view modals
 		{"host-dialog", func() { s.catalog.OpenAddHost(svccatalog.ScopeSSH) }, func() { s.catalog.CleanupDeletedHost(""); s.catalog = newCleanCatalogForModalTest(s) }},
@@ -466,13 +424,12 @@ func (d stubOpenFileDialogs) SaveFileAsync(_ context.Context, _ desktophost.Save
 	done("", nil)
 }
 
-func TestTakeStagedMigrationDirDrainsBothShellAndSettings(t *testing.T) {
+func TestConfirmedMigrationIsHandedOffToCoreExactlyOnce(t *testing.T) {
 	dir := t.TempDir()
 	s := newTestShell(t, dir)
 	if err := s.core.Boot(t.Context()); err != nil {
 		t.Fatalf("core.Boot: %v", err)
 	}
-	s.syncBootState(nil)
 	s.beginStartup()
 
 	const (
@@ -499,12 +456,7 @@ func TestTakeStagedMigrationDirDrainsBothShellAndSettings(t *testing.T) {
 		Surfaces:      s.surfaces,
 		AppVersion:    func() string { return appVersion },
 		DataDirectory: func() string { return dir },
-		OnMigrationStaged: func(stageDir string) {
-			s.migrationStage = stageDir
-			s.syncLifecycle()
-			s.refreshTray()
-		},
-		OnDirty: s.Invalidate,
+		OnDirty:       s.Invalidate,
 	})
 
 	uiQueue := make(chan func(), 16)
@@ -542,32 +494,24 @@ func TestTakeStagedMigrationDirDrainsBothShellAndSettings(t *testing.T) {
 	}
 	tt.Frame()
 
-	wantStage := s.settings.StagedMigration()
+	s.settings.Wait()
+	drainUI()
+	wantStage := s.core.MigrationStage()
 	if wantStage == "" {
-		t.Fatal("settings.StagedMigration() was empty after confirming replacement")
+		t.Fatal("core did not take ownership after confirming replacement")
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(wantStage) })
-
-	if s.migrationStage != wantStage {
-		t.Fatalf("Shell.migrationStage = %q, want %q", s.migrationStage, wantStage)
+	if host.quitRequests != 1 || s.core.Phase() != coreapp.PhaseMigrating {
+		t.Fatalf("quitRequests=%d phase=%s, want one quit while migrating", host.quitRequests, s.core.Phase())
 	}
-	if host.quitRequests != 1 {
-		t.Fatalf("quitRequests = %d, want 1", host.quitRequests)
+	relaunch, err := s.core.PrepareQuitResult(t.Context())
+	if err != nil || !relaunch || s.core.MigrationStage() != "" {
+		t.Fatalf("migration handoff: relaunch=%v stage=%q err=%v", relaunch, s.core.MigrationStage(), err)
 	}
-	if s.lifecyclePhase() != coreapp.PhaseMigrating || s.core.Phase() != coreapp.PhaseMigrating {
-		t.Fatalf("phase = (%s, %s), want migrating", s.lifecyclePhase(), s.core.Phase())
+	if _, err := os.Stat(filepath.Join(dir, ".migration-pending", "incoming", "burrow.db")); err != nil {
+		t.Fatalf("migration did not publish the staged data: %v", err)
 	}
-
-	first := s.takeStagedMigrationDir()
-	if first != wantStage {
-		t.Fatalf("first takeStagedMigrationDir() = %q, want %q", first, wantStage)
-	}
-	if s.migrationStage != "" || s.settings.StagedMigration() != "" || s.stagedMigrationDir() != "" {
-		t.Fatalf("staged state not fully cleared: shell=%q settings=%q combined=%q",
-			s.migrationStage, s.settings.StagedMigration(), s.stagedMigrationDir())
-	}
-	if second := s.takeStagedMigrationDir(); second != "" {
-		t.Fatalf("second takeStagedMigrationDir() (finish path) = %q, want empty", second)
+	if _, err := os.Stat(wantStage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stage remains at the old path: %v", err)
 	}
 }
 
@@ -600,29 +544,23 @@ func TestStartupBootPhaseIsMonotonicWithoutFlipFlop(t *testing.T) {
 		if bootErr != nil {
 			t.Fatalf("core.Boot: %v", bootErr)
 		}
-		s.syncBootState(bootErr)
 
 		if got := s.core.Phase(); got != coreapp.PhaseReady {
-			t.Fatalf("after syncBootState: core.Phase() = %s, want ready", got)
-		}
-		if !s.security.ready || s.lifecyclePhase() != coreapp.PhaseReady {
-			t.Fatalf("after syncBootState: security.ready=%v lifecyclePhase=%s", s.security.ready, s.lifecyclePhase())
+			t.Fatalf("after Boot: core.Phase() = %s, want ready", got)
 		}
 		select {
 		case <-s.core.ReadyChan():
 		default:
 			t.Fatal("core.ReadyChan() still open after auto-unlocked Boot")
 		}
-		select {
-		case <-s.updateReadyCh:
-		default:
-			t.Fatal("updateReadyCh still open after syncBootState on ready core")
-		}
 
+		if err := s.attachMCP(); err != nil {
+			t.Fatal(err)
+		}
 		s.beginStartup()
-		if !s.security.initialized || !s.security.ready || !s.splash.visible || s.mcpCtrl == nil {
-			t.Fatalf("after beginStartup: initialized=%v ready=%v splash=%v mcpCtrl=%v",
-				s.security.initialized, s.security.ready, s.splash.visible, s.mcpCtrl != nil)
+		if !s.workspaceInitialized || !s.workspaceVisible() || !s.splash.visible || s.mcpCtrl == nil {
+			t.Fatalf("after beginStartup: initialized=%v visible=%v splash=%v mcpCtrl=%v",
+				s.workspaceInitialized, s.workspaceVisible(), s.splash.visible, s.mcpCtrl != nil)
 		}
 
 		mu.Lock()
@@ -679,42 +617,31 @@ func TestStartupBootPhaseIsMonotonicWithoutFlipFlop(t *testing.T) {
 		if bootErr != nil {
 			t.Fatalf("core.Boot(locked): %v", bootErr)
 		}
-		s.syncBootState(bootErr)
 		s.beginStartup()
 
-		if s.core.Phase() != coreapp.PhaseLocked || s.security.ready || s.security.status != "locked" || s.splash.visible {
-			t.Fatalf("locked state mismatch: phase=%s ready=%v status=%q splash=%v",
-				s.core.Phase(), s.security.ready, s.security.status, s.splash.visible)
+		if s.core.Phase() != coreapp.PhaseLocked || s.workspaceVisible() || !s.startupModalActive() || s.splash.visible {
+			t.Fatalf("locked state mismatch: phase=%s workspace=%v unlock=%v splash=%v",
+				s.core.Phase(), s.workspaceVisible(), s.startupModalActive(), s.splash.visible)
 		}
 		select {
 		case <-s.core.ReadyChan():
 			t.Fatal("core.ReadyChan() closed while vault is locked")
 		default:
 		}
-		select {
-		case <-s.updateReadyCh:
-			t.Fatal("updateReadyCh closed while vault is locked")
-		default:
-		}
 
 		if err := s.core.UnlockVault(ctx, []byte("lock-passphrase")); err != nil {
 			t.Fatalf("UnlockVault: %v", err)
 		}
-		s.completeStartup(nil)
+		s.observeLifecycle()
 
-		if s.core.Phase() != coreapp.PhaseReady || !s.security.ready || !s.security.initialized {
+		if s.core.Phase() != coreapp.PhaseReady || !s.workspaceVisible() || !s.workspaceInitialized {
 			t.Fatalf("unlocked state mismatch: phase=%s ready=%v initialized=%v",
-				s.core.Phase(), s.security.ready, s.security.initialized)
+				s.core.Phase(), s.workspaceVisible(), s.workspaceInitialized)
 		}
 		select {
 		case <-s.core.ReadyChan():
 		default:
 			t.Fatal("core.ReadyChan() not closed after unlock")
-		}
-		select {
-		case <-s.updateReadyCh:
-		default:
-			t.Fatal("updateReadyCh not closed after unlock")
 		}
 
 		mu.Lock()
@@ -727,7 +654,19 @@ func TestStartupBootPhaseIsMonotonicWithoutFlipFlop(t *testing.T) {
 	})
 
 	t.Run("boot_error_blocks_monotonically", func(t *testing.T) {
-		s := newTestShell(t, t.TempDir())
+		ctx := t.Context()
+		dir := t.TempDir()
+		db, err := store.Open(ctx, filepath.Join(dir, coreapp.DatabaseFilename))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SaveSetting(ctx, "preferences", []byte(`{"transferParallel":"invalid"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s := newTestShell(t, dir)
 		var (
 			mu     sync.Mutex
 			phases []coreapp.Phase
@@ -741,12 +680,14 @@ func TestStartupBootPhaseIsMonotonicWithoutFlipFlop(t *testing.T) {
 		})
 		defer unsub()
 
-		s.syncBootState(errors.New("vault open failed"))
+		if err := s.core.Boot(ctx); err != nil {
+			t.Fatal(err)
+		}
 		s.beginStartup()
 
-		if s.core.Phase() != coreapp.PhaseLocked || s.security.ready || s.security.status != "blocked" || s.splash.visible {
-			t.Fatalf("blocked state mismatch: phase=%s ready=%v status=%q splash=%v",
-				s.core.Phase(), s.security.ready, s.security.status, s.splash.visible)
+		if s.core.Phase() != coreapp.PhaseLocked || s.workspaceVisible() || s.core.StartupError() == nil || s.splash.visible {
+			t.Fatalf("blocked state mismatch: phase=%s workspace=%v startupErr=%v splash=%v",
+				s.core.Phase(), s.workspaceVisible(), s.core.StartupError(), s.splash.visible)
 		}
 		mu.Lock()
 		gotPhases := slices.Clone(phases)
@@ -758,16 +699,18 @@ func TestStartupBootPhaseIsMonotonicWithoutFlipFlop(t *testing.T) {
 	})
 }
 
-func TestInitMCPBackendPreservesStopMCPWrapper(t *testing.T) {
+func TestDesktopMCPPresentsLocalizedStopError(t *testing.T) {
 	ctx := t.Context()
 	s := newTestShell(t, t.TempDir())
 	if err := s.core.Boot(ctx); err != nil {
 		t.Fatalf("core.Boot: %v", err)
 	}
-	s.syncBootState(nil)
+	if err := s.attachMCP(); err != nil {
+		t.Fatal(err)
+	}
 	s.beginStartup()
 	if s.mcpCtrl == nil {
-		t.Fatal("expected initMCPBackend to initialize mcpCtrl")
+		t.Fatal("expected desktop to present an attached MCP controller")
 	}
 	if s.mcpCtrl.Approvals().InteractiveApproverAttached() {
 		t.Fatal("desktop shell must not enable interactive command approval by default")

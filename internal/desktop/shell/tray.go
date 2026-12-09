@@ -53,7 +53,7 @@ func (s *Shell) refreshTray() {
 	status := locales.T("messageMcpUnavailable")
 	running := false
 	available := s.mcpCtrl != nil
-	if !s.security.ready {
+	if !s.workspaceVisible() {
 		status = locales.T("messageWaitingForAppUnlock")
 	} else if available {
 		snap := s.mcpCtrl.StatusSnapshot()
@@ -128,7 +128,7 @@ func (s *Shell) showMainWindow() {
 }
 
 func (s *Shell) hideMainWindow() {
-	if s.lifecyclePhase() == coreapp.PhaseQuitting {
+	if s.core.Phase() == coreapp.PhaseQuitting {
 		return
 	}
 	if !s.tray.Active() {
@@ -143,7 +143,7 @@ func (s *Shell) hideMainWindow() {
 	if s.prefs().HideDockInBackground {
 		desktophost.HideDock()
 	}
-	if !s.security.initialized {
+	if !s.workspaceInitialized {
 		return
 	}
 	// Hidden windows need no frames. Flush the same snapshot as quitting,
@@ -203,13 +203,13 @@ func (s *Shell) trayPanelView(c *ui.Context) {
 		bg = uikit.Color(t.Color.Glass.PopupBg)
 	}
 	var sessions []sshview.ActiveSessionSummary
-	if s.security.ready {
+	if s.workspaceVisible() {
 		sessions = s.ssh.ActiveSessions()
 	}
 	content := ui.Column(c).Width(t.Size.TrayPanel).Shrink(0).Radius(t.Radius.Window).
 		Background(bg).Label("Burrow").Children(func() {
 		s.trayPanelMCP(c)
-		if s.security.ready {
+		if s.workspaceVisible() {
 			s.trayPanelAgents(c)
 			s.trayPanelSessionList(c, sessions)
 			s.trayPanelTransfers(c)
@@ -236,7 +236,7 @@ func (s *Shell) trayPanelMCP(c *ui.Context) {
 	status, tone := locales.T("messageMcpUnavailable"), uikit.ToneNeutral
 	available := s.mcpCtrl != nil
 	running, address := false, ""
-	if !s.security.ready {
+	if !s.workspaceVisible() {
 		status = locales.T("messageWaitingForAppUnlock")
 	} else if available {
 		snap := s.mcpCtrl.StatusSnapshot()

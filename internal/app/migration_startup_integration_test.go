@@ -68,7 +68,7 @@ func TestMigrationIntegrationStartupRollsBackUnopenableDatabase(t *testing.T) {
 	// Corrupt only the validated staging file, as if it were damaged between
 	// confirmation and restart. Startup must still open the receiving data.
 	requireOK(os.WriteFile(filepath.Join(stage, "incoming", "burrow.db"), []byte("corrupt"), 0600))
-	receiver.SetMigrationStage(stage)
+	requireOK(receiver.StageMigration(ctx, stage))
 	requireOK(receiver.PrepareQuit(ctx))
 
 	core := New(caps, DesktopProfile())

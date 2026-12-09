@@ -635,12 +635,12 @@ func dockerIntegrationAutoMigrate(s *Shell) {
 	}
 	catalog, err := s.core.Store().ReadCatalog(s.appCtx())
 	if err != nil {
-		s.completeStartup(err)
+		s.settings.SetStartupError(err)
 		return
 	}
 	phrase, err := os.ReadFile(filepath.Join(os.Getenv("BURROW_TEST_DIR"), "key_passphrase"))
 	if err != nil {
-		s.completeStartup(err)
+		s.settings.SetStartupError(err)
 		return
 	}
 	phrases := map[string]string{}
@@ -650,11 +650,12 @@ func dockerIntegrationAutoMigrate(s *Shell) {
 		}
 	}
 	clear(phrase)
-	s.security.busy = true
 	s.workers.Go(func() {
 		err := s.core.MigrateLegacyVault(s.appCtx(), phrases)
 		clear(phrases)
-		s.RunOnUI(func() { s.completeStartup(err) })
+		if err != nil {
+			s.RunOnUI(func() { s.settings.SetStartupError(err) })
+		}
 	})
 }
 
@@ -854,6 +855,11 @@ func dockerIntegrationSnapshot() {
 func dockerIntegrationMenu(items []*mygo.MenuItem) []*mygo.MenuItem {
 	return append(items, &mygo.MenuItem{Label:"Integration", Submenu:[]*mygo.MenuItem{
 		{Label: "Snapshot", Click: func(*mygo.MenuItem, *mygo.Window) { dockerIntegrationSnapshot() }},
+		{Label: "Close window", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if s := dockerIntegrationShell; s != nil && s.window != nil {
+				s.window.Close()
+			}
+		}},
 		{Label: "Focus window", Click: func(*mygo.MenuItem, *mygo.Window) {
 			if s := dockerIntegrationShell; s != nil && s.window != nil {
 				s.window.Show()
@@ -1056,9 +1062,11 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
     mapping[str(original)] = str(replacement)
     original = repo / "internal/desktop/shell/lifecycle.go"
     replacement = overlay_dir / "shell_lifecycle.go"
-    content = replace_once(original.read_text(),
-        'if status.State == "pending_migration" {\n\t\ts.security.ready = false\n\t\ts.security.status = "migration"\n\t\ts.security.migration = true\n\t\ts.syncLifecycle()\n\t\treturn',
-        'if status.State == "pending_migration" {\n\t\ts.security.ready = false\n\t\ts.security.status = "migration"\n\t\ts.security.migration = true\n\t\ts.syncLifecycle()\n\t\tdockerIntegrationAutoMigrate(s)\n\t\treturn')
+    content = replace_once(original.read_text(), "func (s *Shell) beginStartup() {", """func (s *Shell) beginStartup() {
+	if s.core.Catalog().VaultStatus().State == "pending_migration" {
+		dockerIntegrationAutoMigrate(s)
+		return
+	}""")
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
     original = repo / "internal/desktop/views/ssh/ssh_terminal.go"

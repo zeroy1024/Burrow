@@ -75,6 +75,12 @@ type OperationDetail struct {
 
 // Start begins serving MCP HTTP requests when the application is PhaseReady.
 func (c *Controller) Start(ctx context.Context) error {
+	c.controlMu.Lock()
+	defer c.controlMu.Unlock()
+	return c.start(ctx)
+}
+
+func (c *Controller) start(ctx context.Context) error {
 	if ctx == nil {
 		ctx = c.app.Context()
 	}
@@ -165,6 +171,12 @@ func (c *Controller) startAutoPrune() bool {
 // scheduled audit pruning if AutoPrune is enabled, when the application is
 // PhaseReady.
 func (c *Controller) StartIfEnabled(ctx context.Context) error {
+	c.controlMu.Lock()
+	defer c.controlMu.Unlock()
+	return c.startIfEnabled(ctx)
+}
+
+func (c *Controller) startIfEnabled(ctx context.Context) error {
 	if c.isClosing() || !c.app.BusinessReady() {
 		return nil
 	}
@@ -175,14 +187,61 @@ func (c *Controller) StartIfEnabled(ctx context.Context) error {
 	if !cfg.Enabled {
 		return nil
 	}
-	return c.Start(ctx)
+	return c.start(ctx)
+}
+
+// Automatic transitions are serialized with explicit start and configuration.
+func (c *Controller) startOnReady() {
+	ctx, cancel := context.WithTimeout(c.app.Context(), 5*time.Second)
+	defer cancel()
+	if err := c.StartIfEnabled(ctx); err != nil && c.onStartFault != nil {
+		c.onStartFault(err)
+	}
+}
+
+func (c *Controller) suspend(ctx context.Context) error {
+	if err := c.Stop(ctx); err != nil {
+		return errcode.Wrap("messageUnableToStopTheMcpService", err)
+	}
+	return nil
+}
+
+func (c *Controller) prepareQuit(ctx context.Context) error {
+	c.controlMu.Lock()
+	defer c.controlMu.Unlock()
+	_, c.quitWasRunning, _, _ = c.service.Status()
+	if err := c.stop(ctx); err != nil {
+		return errcode.Wrap("messageUnableToStopTheMcpService", err)
+	}
+	return nil
+}
+
+func (c *Controller) quitAborted() error {
+	c.controlMu.Lock()
+	defer c.controlMu.Unlock()
+	wasRunning := c.quitWasRunning
+	c.quitWasRunning = false
+	if !wasRunning || c.isClosing() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(c.app.Context(), 5*time.Second)
+	defer cancel()
+	if err := c.start(ctx); err != nil {
+		return errcode.Wrap("messageUnableToStartTheMcpService", err)
+	}
+	return nil
 }
 
 // Stop stops the MCP HTTP server, cancels all pending command approvals,
 // quiesces in-flight MCP tasks, and closes every transport in conn.ScopeMCP
-// while leaving conn.ScopeTerminal completely untouched. Stop is idempotent and
-// wired directly into app.SetStopMCP.
+// while leaving conn.ScopeTerminal completely untouched. Stop is idempotent.
 func (c *Controller) Stop(ctx context.Context) error {
+	c.controlMu.Lock()
+	defer c.controlMu.Unlock()
+	return c.stop(ctx)
+}
+
+func (c *Controller) stop(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -208,6 +267,8 @@ func (c *Controller) Stop(ctx context.Context) error {
 // while application-side persistence continues recording their audit updates.
 // Close is idempotent.
 func (c *Controller) Close() error {
+	c.controlMu.Lock()
+	defer c.controlMu.Unlock()
 	c.closeOnce.Do(func() {
 		// Reject new incoming work immediately while keeping handleTransferStateChange
 		// active until MCP transfers finish quiescing so paused/final audit states
@@ -274,6 +335,9 @@ func (c *Controller) Close() error {
 			c.activity.Close()
 		}
 		c.asyncWG.Wait()
+		if appRef != nil {
+			appRef.DetachLifecycle(c.lifecycle)
+		}
 	})
 	return c.closeErr
 }
@@ -282,6 +346,8 @@ func (c *Controller) Close() error {
 // When disabling the service, pending approvals are canceled and ScopeMCP
 // transports are closed.
 func (c *Controller) Configure(ctx context.Context, cfg Config) error {
+	c.controlMu.Lock()
+	defer c.controlMu.Unlock()
 	if ctx == nil {
 		ctx = c.app.Context()
 	}
@@ -297,6 +363,7 @@ func (c *Controller) Configure(ctx context.Context, cfg Config) error {
 	err := c.service.Configure(ctx, cfg)
 	if err == nil {
 		if !cfg.Enabled {
+			c.quitWasRunning = false
 			c.approvals.CancelAll()
 			c.closeMCPTransports()
 		}

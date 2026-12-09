@@ -10,6 +10,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/migration"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
+	"github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 // SiteDeletionPending reports whether DeleteSite is currently draining or
@@ -129,8 +130,10 @@ func (a *App) checkSiteDeletable(hostID string) error {
 // ChangeVaultProtection serializes a vault protection transition against
 // PersistWriter, keeps Phase in PhaseLocked while rekeying, and if the vault
 // ends up locked or blocked (!vault.Unlocked()), keeps PhaseLocked and triggers
-// the StopMCP hook.
+// the attached service suspension hook.
 func (a *App) ChangeVaultProtection(ctx context.Context, req catalog.ProtectionChangeRequest) error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -162,7 +165,7 @@ func (a *App) ChangeVaultProtection(ctx context.Context, req catalog.ProtectionC
 		return err
 	}
 
-	a.SetPhase(PhaseLocked)
+	a.setPhase(PhaseLocked)
 
 	var applied atomic.Bool
 	applyErr := a.writer.Submit(ctx, func(wctx context.Context) error {
@@ -177,15 +180,9 @@ func (a *App) ChangeVaultProtection(ctx context.Context, req catalog.ProtectionC
 	status := a.catalog.VaultStatus()
 	unlocked := vm != nil && vm.Unlocked() && status.Unlocked && !status.Blocked && !status.Changing
 	if !unlocked {
-		if a.Phase() != PhaseQuitting {
-			a.SetPhase(PhaseLocked)
-		}
-		if stopMCP := a.currentStopMCP(); stopMCP != nil {
-			if stopErr := stopMCP(ctx); stopErr != nil {
-				applyErr = errors.Join(applyErr, stopErr)
-			}
-		}
-		return applyErr
+		a.conn.CloseScope(conn.ScopeTerminal)
+		a.NotifyDirty(TopicLifecycle)
+		return errors.Join(applyErr, a.suspendService(ctx))
 	}
 
 	a.recomputePhase()
@@ -196,28 +193,38 @@ func (a *App) ChangeVaultProtection(ctx context.Context, req catalog.ProtectionC
 // leave the app open. A confirmed migration is scheduled before the SQLite
 // store releases the data-directory lock.
 func (a *App) PrepareQuit(ctx context.Context) error {
+	_, err := a.PrepareQuitResult(ctx)
+	return err
+}
+
+// PrepareQuitResult also reports whether the host should relaunch to apply a
+// migration. An import whose publication succeeded still requires relaunch
+// if the final directory sync returned an error.
+func (a *App) PrepareQuitResult(ctx context.Context) (relaunch bool, err error) {
 	return a.shutdown(ctx, false)
 }
 
 // Shutdown releases resources even if saving fails. Use it only once the host
 // is already exiting and cannot keep the app open for a retry.
 func (a *App) Shutdown(ctx context.Context) error {
-	return a.shutdown(ctx, true)
+	_, err := a.shutdown(ctx, true)
+	return err
 }
 
-func (a *App) shutdown(ctx context.Context, force bool) error {
+func (a *App) shutdown(ctx context.Context, force bool) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	a.quitMu.Lock()
-	defer a.quitMu.Unlock()
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	if a.quitDone {
-		return a.quitErr
+		return a.quitRelaunch, a.quitErr
 	}
+	hooks := a.serviceLifecycle()
 	previousPhase := a.Phase()
-	a.SetPhase(PhaseQuitting)
-	err := a.flushQuitState(ctx, force)
+	a.setPhase(PhaseQuitting)
+	err := a.flushQuitState(ctx, force, hooks.PrepareQuit)
 	published := false
 	if !force && err == nil {
 		published, err = a.scheduleQuitMigration(ctx)
@@ -225,10 +232,22 @@ func (a *App) shutdown(ctx context.Context, force bool) error {
 	if !force && !published && err != nil {
 		a.transfer.CancelPrepareQuit()
 		a.restorePhaseAfterQuitAbort(previousPhase)
-		return err
+		if a.BusinessReady() && hooks.QuitAborted != nil {
+			err = errors.Join(err, hooks.QuitAborted())
+		}
+		return false, err
 	}
 
+	if hooks.Close != nil {
+		err = errors.Join(err, hooks.Close())
+	}
+	if force {
+		if discardErr := a.discardMigration(); discardErr != nil {
+			err = errors.Join(err, errcode.Wrap("migrationCleanupFailed", discardErr))
+		}
+	}
 	a.quitDone = true
+	a.quitRelaunch = published
 	a.cancel()
 	a.transfer.Close()
 	a.conn.CloseAll()
@@ -248,10 +267,10 @@ func (a *App) shutdown(ctx context.Context, force bool) error {
 	}
 
 	a.quitErr = err
-	return a.quitErr
+	return a.quitRelaunch, a.quitErr
 }
 
-func (a *App) flushQuitState(ctx context.Context, force bool) error {
+func (a *App) flushQuitState(ctx context.Context, force bool, stop func(context.Context) error) error {
 	steps := []func(context.Context) error{
 		func(ctx context.Context) error {
 			if a.Store() == nil || !a.businessInitialized.Load() {
@@ -260,7 +279,7 @@ func (a *App) flushQuitState(ctx context.Context, force bool) error {
 			capture := a.WorkspaceLoadErr() == nil && a.catalog.LoadErrors().Catalog == nil
 			return waitPersistResult(ctx, a.saveDesktopStateAsync(ctx, nil, capture))
 		},
-		a.currentStopMCP(),
+		stop,
 		a.transfer.PrepareQuit,
 		a.writer.Flush,
 	}
@@ -292,7 +311,7 @@ func (a *App) scheduleQuitMigration(ctx context.Context) (bool, error) {
 	}
 	published, err := migration.Schedule(a.caps.DataDir, stage)
 	if published {
-		a.SetMigrationStage("")
+		a.setMigrationStage("")
 	}
 	if err != nil {
 		err = errcode.Wrap("migrationScheduleFailed", err)

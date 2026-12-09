@@ -199,6 +199,8 @@ func (g *connGroup) referencesKeyLocked(keyID string) bool {
 // Service is the single synchronized owner of Burrow's live SSH, SFTP, FTP,
 // gateway pool, and port-forwarding state.
 type Service struct {
+	checkAdmission func() error
+
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -281,6 +283,7 @@ func New(opts Options) *Service {
 	}
 
 	s := &Service{
+		checkAdmission:   opts.CheckAdmission,
 		ctx:              ctx,
 		cancel:           cancel,
 		secrets:          opts.Secrets,
@@ -333,6 +336,9 @@ func (s *Service) checkOpen() error {
 	s.mu.Unlock()
 	if closed || s.ctx.Err() != nil {
 		return ErrServiceClosed
+	}
+	if s.checkAdmission != nil {
+		return s.checkAdmission()
 	}
 	return nil
 }

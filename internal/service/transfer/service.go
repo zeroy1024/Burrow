@@ -448,6 +448,11 @@ func (s *Service) ActiveCount() int {
 // Enqueue validates and adds a single desktop or MCP transfer task to the
 // unified queue.
 func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
+	if check := s.opts.CheckAdmission; check != nil {
+		if err := check(); err != nil {
+			return TaskSnapshot{}, err
+		}
+	}
 	owner := req.Owner
 	if owner == "" {
 		owner = OwnerDesktop
@@ -542,6 +547,11 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 // EnqueueBatch validates and enqueues multiple entries sharing one SessionSpec
 // snapshot and one conflict-policy Batch.
 func (s *Service) EnqueueBatch(req EnqueueBatchRequest) ([]TaskSnapshot, error) {
+	if check := s.opts.CheckAdmission; check != nil {
+		if err := check(); err != nil {
+			return nil, err
+		}
+	}
 	if len(req.Entries) == 0 {
 		return nil, nil
 	}
@@ -724,6 +734,11 @@ func (s *Service) EnqueueCleanup(req CleanupRequest) (TaskSnapshot, error) {
 // ExecuteDirect executes a standalone transfer.Job (such as MCP WriteText)
 // while participating in the service's shared destination path Locks.
 func (s *Service) ExecuteDirect(ctx context.Context, job *Job, source, target fileclient.Client) error {
+	if check := s.opts.CheckAdmission; check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	if job == nil {
 		return errcode.New("messageInvalidTransferTaskRecord")
 	}
@@ -773,6 +788,11 @@ func (s *Service) Retry(id int) error {
 }
 
 func (s *Service) resumeByID(id int, retryOnly bool) error {
+	if check := s.opts.CheckAdmission; check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	s.mu.Lock()
 	task := s.findTaskLocked(id)
 	if task == nil {

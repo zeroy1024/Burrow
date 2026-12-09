@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/localfs"
 	"github.com/zeroy1024/Burrow/internal/infra/migration"
@@ -26,16 +27,46 @@ func (a *App) BusinessReady() bool {
 	return a.Phase() == PhaseReady
 }
 
-// SetPhase updates the global lifecycle phase atomically, closes ReadyChan on
-// the first transition into PhaseReady, and emits TopicLifecycle outside locks
+// setPhase updates the global lifecycle phase atomically, closes ReadyChan on
+// the first transition into PhaseReady, and emits TopicLifecycle outside the state lock
 // whenever the phase changes.
-func (a *App) SetPhase(next Phase) {
+func (a *App) setPhase(next Phase) {
 	prev := Phase(a.phase.Swap(int32(next)))
 	if next == PhaseReady {
 		a.readyOnce.Do(func() { close(a.readyCh) })
 	}
 	if prev != next {
 		a.NotifyDirty(TopicLifecycle)
+	}
+}
+
+// StartupError reports the error that blocked business initialization.
+func (a *App) StartupError() error {
+	a.stateMu.RLock()
+	defer a.stateMu.RUnlock()
+	return a.startupErr
+}
+
+func (a *App) failStartup(err error) error {
+	a.stateMu.Lock()
+	a.startupErr = err
+	a.stateMu.Unlock()
+	if a.Phase() == PhaseLocked {
+		a.NotifyDirty(TopicLifecycle)
+	} else {
+		a.setPhase(PhaseLocked)
+	}
+	return err
+}
+
+func (a *App) checkBusinessReady() error {
+	switch a.Phase() {
+	case PhaseReady:
+		return nil
+	case PhaseQuitting:
+		return ErrAppQuitting
+	default:
+		return errcode.New("messageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain")
 	}
 }
 
@@ -49,8 +80,9 @@ func (a *App) Backgrounded() bool {
 	return a.backgrounded.Load()
 }
 
-// SubscribeDirty registers fn on the Ch1 coalesced dirty bus and returns an
-// idempotent unsubscribe function. Callbacks are always invoked outside locks.
+// SubscribeDirty registers an observer and returns an idempotent unsubscribe
+// function. Observers run synchronously and can read snapshots or dispatch
+// work to another worker.
 func (a *App) SubscribeDirty(fn func(Topic)) (unsubscribe func()) {
 	if fn == nil {
 		return func() {}
@@ -73,7 +105,7 @@ func (a *App) SubscribeDirty(fn func(Topic)) (unsubscribe func()) {
 	}
 }
 
-// NotifyDirty delivers topic to all active subscribers strictly outside locks.
+// NotifyDirty delivers topic without holding the subscriber registry lock.
 func (a *App) NotifyDirty(topic Topic) {
 	if topic == 0 {
 		return
@@ -212,28 +244,62 @@ func (a *App) MigrationStage() string {
 	return a.migrationStage
 }
 
-// SetMigrationStage records or clears a staged migration directory and
-// reconciles Phase between PhaseMigrating and PhaseReady.
-func (a *App) SetMigrationStage(stageDir string) {
+// StageMigration accepts ownership of a validated import pending restart.
+func (a *App) StageMigration(ctx context.Context, stageDir string) error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if err := a.checkBusinessReady(); err != nil {
+		return err
+	}
+	stageDir = filepath.Clean(stageDir)
+	if err := migration.ValidateStaging(a.caps.DataDir, stageDir); err != nil {
+		return err
+	}
+	a.setMigrationStage(stageDir)
+	a.setPhase(PhaseMigrating)
+	if err := a.suspendService(ctx); err != nil {
+		a.setMigrationStage("")
+		a.recomputePhase()
+		return err
+	}
+	return nil
+}
+
+// CancelMigration discards a confirmed import and restores the applicable phase.
+func (a *App) CancelMigration() error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.Phase() == PhaseQuitting {
+		return ErrAppQuitting
+	}
+	if a.MigrationStage() == "" {
+		return nil
+	}
+	err := a.discardMigration()
+	a.recomputePhase()
+	return err
+}
+
+func (a *App) setMigrationStage(stageDir string) {
 	a.stateMu.Lock()
 	a.migrationStage = stageDir
 	a.stateMu.Unlock()
+}
 
-	if a.Phase() == PhaseQuitting {
-		return
+func (a *App) discardMigration() error {
+	stage := a.MigrationStage()
+	if stage == "" {
+		return nil
 	}
-	if stageDir != "" {
-		a.SetPhase(PhaseMigrating)
-		return
+	a.setMigrationStage("")
+	return migration.DiscardStaging(a.caps.DataDir, stage)
+}
+
+func (a *App) suspendService(ctx context.Context) error {
+	if suspend := a.serviceLifecycle().Suspend; suspend != nil {
+		return suspend(ctx)
 	}
-	if a.businessInitialized.Load() {
-		st := a.catalog.VaultStatus()
-		if st.Unlocked && !st.Blocked && !st.Changing {
-			a.SetPhase(PhaseReady)
-			return
-		}
-	}
-	a.SetPhase(PhaseLocked)
+	return nil
 }
 
 // Boot opens SQLite and the credential vault inside Capabilities.DataDir,
@@ -241,6 +307,8 @@ func (a *App) SetMigrationStage(stageDir string) {
 // PhaseReady (when automatically unlocked), PhaseLocked (when password-locked
 // or blocked), or PhaseMigrating (when legacy credential migration is pending).
 func (a *App) Boot(ctx context.Context) error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -287,39 +355,38 @@ func (a *App) Boot(ctx context.Context) error {
 	}
 
 	if opened.vaultErr != nil || opened.vault == nil {
-		a.SetPhase(PhaseLocked)
-		return opened.vaultErr
+		return a.failStartup(opened.vaultErr)
 	}
 
+	if err := a.catalog.LoadErrors().Preferences; err != nil {
+		a.failStartup(err)
+		return nil
+	}
 	switch opened.vault.State() {
 	case "pending_migration":
-		a.SetPhase(PhaseMigrating)
+		a.setPhase(PhaseMigrating)
 		return nil
 	case "pending_init":
 		if err := a.catalog.InitVault(ctx, nil, nil); err != nil {
-			a.SetPhase(PhaseLocked)
-			return err
+			return a.failStartup(err)
 		}
 		if err := a.initializeBusiness(ctx); err != nil {
-			a.SetPhase(PhaseLocked)
-			return err
+			return a.failStartup(err)
 		}
-		a.SetPhase(PhaseReady)
+		a.recomputePhase()
 		return nil
 	case "ready":
 		if opened.vault.RequiresPassword() && !opened.vault.Unlocked() {
-			a.SetPhase(PhaseLocked)
+			a.setPhase(PhaseLocked)
 			return nil
 		}
 		if err := a.initializeBusiness(ctx); err != nil {
-			a.SetPhase(PhaseLocked)
-			return err
+			return a.failStartup(err)
 		}
-		a.SetPhase(PhaseReady)
+		a.recomputePhase()
 		return nil
 	default:
-		a.SetPhase(PhaseLocked)
-		return errors.New("unsupported vault state")
+		return a.failStartup(errors.New("unsupported vault state"))
 	}
 }
 
@@ -333,10 +400,20 @@ func (a *App) recomputePhase() {
 	if a.Phase() == PhaseQuitting {
 		return
 	}
-	a.SetPhase(a.desiredNonQuittingPhase())
+	previous := a.Phase()
+	next := a.desiredNonQuittingPhase()
+	a.setPhase(next)
+	if next == PhaseReady && previous != PhaseReady {
+		if ready := a.serviceLifecycle().Ready; ready != nil {
+			ready()
+		}
+	}
 }
 
 func (a *App) desiredNonQuittingPhase() Phase {
+	if a.StartupError() != nil {
+		return PhaseLocked
+	}
 	vm := a.Vault()
 	status := a.catalog.VaultStatus()
 	if status.MigrationNeeded {
@@ -356,15 +433,17 @@ func (a *App) desiredNonQuittingPhase() Phase {
 
 func (a *App) restorePhaseAfterQuitAbort(previousPhase Phase) {
 	if previousPhase == PhaseBooting && a.Store() == nil {
-		a.SetPhase(PhaseBooting)
+		a.setPhase(PhaseBooting)
 		return
 	}
-	a.SetPhase(a.desiredNonQuittingPhase())
+	a.setPhase(a.desiredNonQuittingPhase())
 }
 
 // UnlockVault unlocks a password-protected vault, loads initial business data
 // on first unlock, and transitions Phase to PhaseReady.
 func (a *App) UnlockVault(ctx context.Context, password []byte) error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -374,48 +453,45 @@ func (a *App) UnlockVault(ctx context.Context, password []byte) error {
 	if a.Store() == nil {
 		return ErrNotBooted
 	}
+	if err := a.StartupError(); err != nil {
+		return err
+	}
 	if err := a.catalog.UnlockVault(ctx, password); err != nil {
 		if a.catalog.VaultStatus().Blocked {
-			a.SetPhase(PhaseLocked)
+			return a.failStartup(err)
 		}
 		return err
 	}
-	if !a.businessInitialized.Load() {
-		if err := a.initializeBusiness(ctx); err != nil {
-			a.SetPhase(PhaseLocked)
-			return err
-		}
+	if err := a.initializeBusiness(ctx); err != nil {
+		return a.failStartup(err)
 	}
-	if a.Phase() != PhaseQuitting {
-		if a.MigrationStage() != "" {
-			a.SetPhase(PhaseMigrating)
-		} else {
-			a.SetPhase(PhaseReady)
-		}
-	}
-	return nil
+	a.recomputePhase()
+	return a.StartupError()
 }
 
 // LockVault zeroes the vault's in-memory DEK, clears cached FTP passwords,
-// transitions Phase to PhaseLocked, and stops MCP if a StopMCP hook is wired.
+// blocks new work and suspends the attached service.
 func (a *App) LockVault(ctx context.Context) error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if a.Phase() == PhaseQuitting {
+		return ErrAppQuitting
+	}
+	a.setPhase(PhaseLocked)
 	a.catalog.LockVault()
 	a.conn.ClearCachedPassword("")
-	if a.Phase() != PhaseQuitting {
-		a.SetPhase(PhaseLocked)
-	}
-	if stopMCP := a.currentStopMCP(); stopMCP != nil {
-		return stopMCP(ctx)
-	}
-	return nil
+	a.NotifyDirty(TopicLifecycle)
+	return a.suspendService(ctx)
 }
 
 // MigrateLegacyVault completes one-time legacy credential migration into the
 // vault, hydrates business state, and transitions Phase to PhaseReady.
 func (a *App) MigrateLegacyVault(ctx context.Context, temporary map[string]string) error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -426,27 +502,23 @@ func (a *App) MigrateLegacyVault(ctx context.Context, temporary map[string]strin
 	if db == nil {
 		return ErrNotBooted
 	}
+	if err := a.StartupError(); err != nil {
+		return err
+	}
 	if err := a.catalog.MigrateLegacyVault(ctx, db, temporary); err != nil {
 		if a.catalog.VaultStatus().Blocked {
-			a.SetPhase(PhaseLocked)
+			return a.failStartup(err)
 		}
 		return err
 	}
-	if !a.businessInitialized.Load() {
-		if err := a.initializeBusiness(ctx); err != nil {
-			a.SetPhase(PhaseLocked)
-			return err
-		}
+	if err := a.initializeBusiness(ctx); err != nil {
+		return a.failStartup(err)
 	}
-	if a.Phase() != PhaseQuitting {
-		a.SetPhase(PhaseReady)
-	}
-	return nil
+	a.recomputePhase()
+	return a.StartupError()
 }
 
 func (a *App) initializeBusiness(ctx context.Context) error {
-	a.initMu.Lock()
-	defer a.initMu.Unlock()
 	if a.businessInitialized.Load() {
 		return nil
 	}
@@ -510,9 +582,18 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 		}
 	}
 
+	loadErrs := a.catalog.LoadErrors()
+	var startupErr error
+	for _, err := range []error{loadErrs.Preferences, loadErrs.Catalog, wsLoadErr, loadErrs.FilePrefs, a.transfer.Snapshot().StoreErr} {
+		if err != nil {
+			startupErr = err
+			break
+		}
+	}
 	a.stateMu.Lock()
 	a.savedWorkspace = decodedWS
 	a.workspaceLoadErr = wsLoadErr
+	a.startupErr = startupErr
 	a.stateMu.Unlock()
 	a.businessInitialized.Store(true)
 	return nil

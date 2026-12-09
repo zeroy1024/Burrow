@@ -55,45 +55,6 @@ func (v *View) StartMigrationImport() {
 	v.chooseMigration()
 }
 
-// StagedMigration returns the staged import directory awaiting application
-// restart, or "" when none is staged.
-func (v *View) StagedMigration() string {
-	if v == nil {
-		return ""
-	}
-	return v.migrationStage
-}
-
-// TakeStagedMigration returns and clears the staged import directory so the
-// desktop shell can schedule it during quit/relaunch.
-func (v *View) TakeStagedMigration() string {
-	if v == nil {
-		return ""
-	}
-	stage := v.migrationStage
-	v.migrationStage = ""
-	return stage
-}
-
-// DiscardStagedMigration removes any staged migration directory and restores
-// App's phase out of PhaseMigrating.
-func (v *View) DiscardStagedMigration() {
-	if v == nil || v.migrationStage == "" {
-		return
-	}
-	if err := os.RemoveAll(v.migrationStage); err != nil {
-		v.persistenceNotice(locales.Fn("migrationCleanupFailed"), err)
-	}
-	v.migrationStage = ""
-	if v.deps.App != nil {
-		v.deps.App.SetMigrationStage("")
-	}
-	if v.deps.OnMigrationStaged != nil {
-		v.deps.OnMigrationStaged("")
-	}
-	v.invalidate()
-}
-
 // ValidateMigrationRecords validates a staged incoming SQLite database in
 // memory without mutating any live catalog or global theme registry.
 func (v *View) ValidateMigrationRecords(ctx context.Context, db *store.Store) error {
@@ -333,16 +294,22 @@ func (v *View) submitMigration(d *migrationDraft) {
 		v.validateMigration(d)
 	case migrationReplace:
 		stage := d.stage
-		d.stage = ""
-		v.migrationStage = stage
-		if v.deps.App != nil {
-			v.deps.App.SetMigrationStage(stage)
-		}
-		if v.deps.OnMigrationStaged != nil {
-			v.deps.OnMigrationStaged(stage)
-		}
-		d.modal.Close()
-		v.requestQuit()
+		d.busy = true
+		ctx := v.appCtx()
+		v.workers.Go(func() {
+			err := v.deps.App.StageMigration(ctx, stage)
+			v.runOnUI(func() {
+				d.busy = false
+				if err != nil {
+					d.err = MigrationErrorText(err)
+					v.invalidate()
+					return
+				}
+				d.stage = ""
+				d.modal.Close()
+				v.requestQuit()
+			})
+		})
 	}
 }
 

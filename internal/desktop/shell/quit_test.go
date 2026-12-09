@@ -11,7 +11,7 @@ func TestQuitAttemptKeepsWindowUsableOnSaveFailure(t *testing.T) {
 	if err := s.core.Boot(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.security.initialized, s.security.ready = true, true
+	s.observeLifecycle()
 	s.core.SetWorkspaceSnapshot(func() workspace.Snapshot {
 		return workspace.Snapshot{Version: -1}
 	})

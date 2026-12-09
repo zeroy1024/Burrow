@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -99,8 +98,9 @@ type Shell struct {
 	settingsPrevFocus     ui.Handle
 	settingsButton        ui.Handle
 
-	security shellSecurityState
-	splash   startupSplash
+	workspaceInitialized bool
+	startupViewErr       error
+	splash               startupSplash
 
 	promptQueue *svcconn.PromptQueue
 	promptUI    sshPromptUIState
@@ -117,8 +117,6 @@ type Shell struct {
 	terminalError      error
 	terminalErrorAlert error
 	terminalErrorModal uikit.ModalController
-
-	migrationStage string
 
 	catalogSaving bool
 	catalogReady  []func()
@@ -146,10 +144,6 @@ type Shell struct {
 	reduceTransparency bool
 	highContrast       bool
 	pointer            ui.Point
-
-	updateReadyCh   chan struct{}
-	updateReadyOnce sync.Once
-	publishedPhase  atomic.Uint32
 }
 
 var _ desktophost.ShellActions = (*Shell)(nil)
@@ -167,7 +161,6 @@ func New(cfg Config) *Shell {
 		uiDispatch:    cfg.UIDispatch,
 		section:       desktophost.SectionSSH,
 		surfaces:      vt.NewSurfaceCache(),
-		updateReadyCh: make(chan struct{}),
 		activeViews:   map[string]bool{},
 	}
 	s.promptQueue = svcconn.NewPromptQueue(s.onConnPromptChange)
@@ -185,7 +178,6 @@ func New(cfg Config) *Shell {
 		Prompter:              s.promptQueue,
 		ConflictResolver:      coreapp.ConflictResolverFunc(s.resolveTransferConflict),
 		WorkspaceSnapshot:     s.cachedWorkspaceSnapshot,
-		StopMCP:               s.stopMCPForCore,
 		AppVersion:            version,
 		SupportedLocales:      []string{"zh-Hans", "en"},
 		SyncGlobalTermTheme:   true,
@@ -277,7 +269,7 @@ func (s *Shell) initViews(cfg Config, version string) {
 			return s.settings.ShortcutBinding(actionID)
 		},
 		IsQuitting: func() bool {
-			return s.lifecyclePhase() == coreapp.PhaseQuitting
+			return s.core.Phase() == coreapp.PhaseQuitting
 		},
 		OnHostDragPreview: func(scope svccatalog.Scope, drag catalogview.HostDragTransfer) bool {
 			if scope != svccatalog.ScopeSSH {
@@ -466,9 +458,9 @@ func (s *Shell) initViews(cfg Config, version string) {
 				Prereleases:    prefs.UpdateChannel == "preview",
 				SystemProxy:    prefs.UpdateSystemProxy,
 				Mirror:         prefs.UpdateMirror,
-				Ready:          s.updateReadyCh,
+				Ready:          s.core.ReadyChan(),
 				AppCtx:         s.ctx,
-				IsReady:        s.updatesAllowed,
+				IsReady:        s.core.BusinessReady,
 				UnavailableErr: errAppUnavailable,
 			})
 		},
@@ -499,31 +491,6 @@ func (s *Shell) initViews(cfg Config, version string) {
 			}
 			s.files.ClearSavedPasswordFlags(ids)
 			s.ssh.ClearSavedPasswordFlags(ids)
-		},
-		OnMigrationStaged: func(stageDir string) {
-			s.migrationStage = stageDir
-			s.syncLifecycle()
-			s.refreshTray()
-		},
-		OnVaultLocked: func() {
-			s.security.ready = false
-			s.security.status = "blocked"
-			s.closeConnections()
-			if s.gateway != nil {
-				s.gateway.ClearSecrets()
-			}
-			if s.settings != nil {
-				s.settings.CancelCredentialWork()
-			}
-			s.syncLifecycle()
-			s.refreshTray()
-		},
-		OnVaultUnlocked: func() {
-			s.completeStartup(nil)
-		},
-		OnVaultStatusChanged: func() {
-			s.syncLifecycle()
-			s.refreshTray()
 		},
 		OnDirty: s.Invalidate,
 	})
@@ -591,7 +558,6 @@ func Run(cfg Config) (runErr error) {
 	finish := sync.OnceFunc(func() {
 		s.closing.Store(true)
 		s.cancel()
-		s.syncLifecycle()
 		s.syncMCPApproverAttached(false)
 		s.windowAtomic.Store(nil)
 		if s.promptQueue != nil {
@@ -607,9 +573,6 @@ func Run(cfg Config) (runErr error) {
 			runErr = errors.Join(runErr, s.core.Shutdown(quitCtx))
 			quitCancel()
 		}
-		if s.mcpCtrl != nil {
-			runErr = errors.Join(runErr, s.mcpCtrl.Close())
-		}
 		s.catalog.Close()
 		s.ssh.Close()
 		s.files.Close()
@@ -618,20 +581,19 @@ func Run(cfg Config) (runErr error) {
 		s.mcp.Wait()
 		s.settings.Close()
 		s.workers.Wait()
-		if stage := s.takeStagedMigrationDir(); stage != "" {
-			runErr = errors.Join(runErr, os.RemoveAll(stage))
-		}
 	})
 	defer finish()
 
 	s.terminalError = s.core.Catalog().LoadErrors().Terminal
 	if err := s.settings.ApplyLoadedPreferences(); err != nil {
 		s.settings.SetStartupError(err)
-		s.security.status = "blocked"
+		s.startupViewErr = err
 	}
 	s.settings.ApplyUpdatePreferences()
 	desktophost.EnableUpdaterWindow()
-	s.syncBootState(bootErr)
+	if err := s.attachMCP(); err != nil {
+		s.persistenceNotice(locales.Fn("messageUnableToInitializeMcp"), err)
+	}
 
 	mygo.Theme.SetSource([]mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark, mygo.ThemeSystem}[s.settings.Appearance()])
 	stopTokens := theme.OnChange(func(*theme.Theme) {
@@ -732,19 +694,17 @@ func Run(cfg Config) (runErr error) {
 			// without spawning async quit attempts onto the shutting-down loop.
 			s.quitReady = true
 			s.cancel()
-			s.syncLifecycle()
 			s.settings.CancelCredentialWork()
 			s.catalog.ClearTransientState()
 			return
 		}
-		if !s.security.initialized {
-			if s.security.busy || s.settings.IsBusy() {
+		if !s.workspaceInitialized {
+			if s.settings.IsBusy() {
 				e.PreventDefault()
 				return
 			}
 			s.quitReady = true
 			s.cancel()
-			s.syncLifecycle()
 			return
 		}
 		if s.settings.ProtectionChanging() || s.settings.ActiveModal() == "migration-dialog" && s.settings.IsBusy() {
@@ -801,13 +761,13 @@ func (s *Shell) beginQuitAttempt() {
 	loadErrs := s.core.Catalog().LoadErrors()
 	if loadErrs.Preferences == nil {
 		if _, err := s.settings.PreferencesData(); err != nil {
-			s.abortQuitAttempt(err, false)
+			s.abortQuitAttempt(err)
 			return
 		}
 	}
 	if loadErrs.FilePrefs == nil {
 		if _, err := s.filePreferencesData(); err != nil {
-			s.abortQuitAttempt(err, false)
+			s.abortQuitAttempt(err)
 			return
 		}
 	}
@@ -815,22 +775,19 @@ func (s *Shell) beginQuitAttempt() {
 		s.publishWorkspaceSnapshot()
 	}
 
-	mcpWasRunning := s.mcpCtrl != nil && s.mcpCtrl.StatusSnapshot().Running
 	s.quitPending = true
-	s.syncLifecycle()
 	s.refreshTray()
 	if s.promptQueue != nil {
 		s.promptQueue.CancelAll()
 	}
 	s.files.CancelAllConflicts()
-	migrating := s.core.MigrationStage() != ""
 	s.workers.Go(func() {
 		quitCtx, quitCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer quitCancel()
-		err := s.core.PrepareQuit(quitCtx)
+		relaunch, err := s.core.PrepareQuitResult(quitCtx)
 		s.RunOnUI(func() {
 			if err != nil && s.core.Context().Err() == nil {
-				s.abortQuitAttempt(err, mcpWasRunning)
+				s.abortQuitAttempt(err)
 				return
 			}
 			if err != nil {
@@ -838,9 +795,7 @@ func (s *Shell) beginQuitAttempt() {
 			}
 			s.quitPending = false
 			s.quitReady = true
-			s.syncLifecycle()
-			if migrating {
-				_ = s.takeStagedMigrationDir()
+			if relaunch {
 				desktophost.Relaunch()
 			} else {
 				desktophost.Quit()
@@ -849,12 +804,9 @@ func (s *Shell) beginQuitAttempt() {
 	})
 }
 
-func (s *Shell) abortQuitAttempt(err error, restartMCP bool) {
+func (s *Shell) abortQuitAttempt(err error) {
 	s.resetQuitAttempt()
 	s.discardRequestedMigration()
-	if restartMCP && !s.mcpCtrl.StatusSnapshot().Running {
-		s.startMCPBackend()
-	}
 	if errcode.IsCode(err, "migrationScheduleFailed") {
 		s.persistenceNotice(locales.Fn("migrationScheduleFailed"), errors.Unwrap(err))
 	} else {
@@ -1122,7 +1074,7 @@ func (s *Shell) deferWorkspaceDragAction(action func()) bool {
 }
 
 func (s *Shell) interactionBlocked() bool {
-	return s.lifecyclePhase() == coreapp.PhaseQuitting ||
+	return s.quitPending || s.quitReady || s.core.Phase() == coreapp.PhaseQuitting ||
 		s.isCatalogSaving() ||
 		(s.catalog != nil && s.catalog.SiteDeletionPending()) ||
 		(s.settings != nil && s.settings.InteractionBlocked())
@@ -1131,7 +1083,7 @@ func (s *Shell) interactionBlocked() bool {
 func (s *Shell) view(c *ui.Context) {
 	s.highContrast = c.Preferences().HighContrast
 	s.advanceStartupSplash(c)
-	if !s.security.ready {
+	if !s.workspaceVisible() {
 		if s.splash.visible {
 			s.startupSplashOverlay(c)
 		} else {

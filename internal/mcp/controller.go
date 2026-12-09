@@ -72,6 +72,9 @@ type Options struct {
 	// OnStorageFault optionally observes asynchronous MCP audit or transfer
 	// state persistence errors. Always invoked outside internal locks.
 	OnStorageFault func(error)
+
+	// OnStartFault observes an automatic start failure.
+	OnStartFault func(error)
 }
 
 // Controller is the headless L4 coordinator for Burrow's MCP subsystem.
@@ -85,6 +88,10 @@ type Controller struct {
 	approvals      *ApprovalQueue
 	activity       *ActivityStore
 	onStorageFault func(error)
+	onStartFault   func(error)
+	lifecycle      *app.LifecycleHooks
+	controlMu      sync.Mutex
+	quitWasRunning bool
 	unregisterTrim func()
 
 	mu          sync.RWMutex
@@ -104,8 +111,7 @@ type Controller struct {
 }
 
 // New constructs a headless MCP Controller bound to an already-booted *app.App.
-// It wires app.SetStopMCP, app.RegisterTrimHook, app.Transfer().SetMCPHooks,
-// and app.Conn().SetPromptStateHook cleanly without any UI dependencies.
+// It attaches lifecycle, transfer, and prompt handlers to the headless core.
 func New(a *app.App, opts Options) (*Controller, error) {
 	if a == nil {
 		return nil, errors.New("app is required")
@@ -118,6 +124,7 @@ func New(a *app.App, opts Options) (*Controller, error) {
 	c := &Controller{
 		app:            a,
 		onStorageFault: opts.OnStorageFault,
+		onStartFault:   opts.OnStartFault,
 		pruneStop:      make(chan struct{}),
 	}
 
@@ -182,10 +189,21 @@ func New(a *app.App, opts Options) (*Controller, error) {
 		}
 	}
 
-	a.SetStopMCP(c.Stop)
-	c.unregisterTrim = a.RegisterTrimHook(c.activity.TrimMemory)
-	a.Transfer().SetMCPHooks(c.transferHooks())
-	a.Conn().SetPromptStateHook(c.handlePromptState)
+	c.lifecycle = &app.LifecycleHooks{
+		Attach: func() {
+			c.unregisterTrim = a.RegisterTrimHook(c.activity.TrimMemory)
+			a.Transfer().SetMCPHooks(c.transferHooks())
+			a.Conn().SetPromptStateHook(c.handlePromptState)
+		},
+		Ready:       c.startOnReady,
+		Suspend:     c.suspend,
+		PrepareQuit: c.prepareQuit,
+		QuitAborted: c.quitAborted,
+		Close:       c.Close,
+	}
+	if err := a.AttachLifecycle(c.lifecycle); err != nil {
+		return nil, err
+	}
 
 	initialized = true
 	return c, nil

@@ -75,6 +75,9 @@ func (s *Service) cleanupGroupServicesLocked(g *connGroup) {
 // StartForward starts (or returns if already running) a local TCP or dynamic
 // SOCKS5 port forward bound to the live ShellServices of (scope, groupID).
 func (s *Service) StartForward(scope Scope, groupID string, rule profile.ForwardRule, saved bool) (ForwardSnapshot, error) {
+	if err := s.checkOpen(); err != nil {
+		return ForwardSnapshot{}, err
+	}
 	scope = normalizeScope(scope)
 	if rule.ID == "" {
 		return ForwardSnapshot{}, errcode.New("forwardInvalidTarget")
@@ -300,6 +303,9 @@ func (s *Service) SyncForwards(scope Scope, groupID string, rules []profile.Forw
 // connection for an active forward rule. For SOCKS5 forwards, pass targetHostPort
 // in overrideTarget.
 func (s *Service) TestForward(ctx context.Context, scope Scope, groupID, ruleID, overrideTarget string) error {
+	if err := s.checkOpen(); err != nil {
+		return err
+	}
 	scope = normalizeScope(scope)
 	s.mu.Lock()
 	g := s.findGroupLocked(scope, groupID)

@@ -84,7 +84,7 @@ func (s *Shell) advanceStartupSplash(c *ui.Context) {
 	if !s.splash.visible {
 		return
 	}
-	switch s.lifecyclePhase() {
+	switch s.core.Phase() {
 	case coreapp.PhaseLocked, coreapp.PhaseMigrating, coreapp.PhaseQuitting:
 		s.splash.dismiss()
 	default:

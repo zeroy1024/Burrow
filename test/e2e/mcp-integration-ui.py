@@ -55,7 +55,8 @@ def seed_files(repo, task_dir, config_root):
     credentials = {}
     with sqlite3.connect(database) as db:
         preferences = json.loads(db.execute("SELECT value FROM settings WHERE key='preferences'").fetchone()[0])
-        preferences.update(locale="zh-Hans", transferParallel=1, restoreSessions=True)
+        preferences.update(locale="zh-Hans", transferParallel=1, restoreSessions=True,
+                           windowClose="background", showTray=True)
         db.execute("UPDATE settings SET value=? WHERE key='preferences'", (json.dumps(preferences),))
         group = db.execute("SELECT id FROM catalog_groups WHERE scope='files'").fetchone()[0]
         for index, (name, metadata_file, tls_mode) in enumerate([
@@ -584,6 +585,31 @@ class Suite:
         if remote_hash != hashlib.sha256(source.read_bytes()).hexdigest():
             raise RuntimeError("resumed FTP transfer hash mismatch")
 
+    def close_to_tray(self):
+        source = self.large_source("close-to-tray", 12 * 1024 * 1024)
+        task = self.upload(source)
+        self.wait_progress(task)
+        self.driver.menu("Close window")
+
+        def window_hidden():
+            windows = self.driver.call("windows").get("windows", [])
+            return not any(window.get("visible") for window in windows)
+
+        self.driver.wait("window hidden after close", window_hidden)
+        before = self.wait_progress(task)["Done"]
+        self.driver.wait(
+            "MCP transfer advances while the window is hidden",
+            lambda: self.full.call("tasks_get", dict(task_id=task))["task"]["Done"] > before,
+            timeout=30,
+        )
+        self.wait_task(task, timeout=45)
+        self.verify_uploaded(source)
+        if not window_hidden():
+            raise RuntimeError("main window became visible during the background transfer")
+        self.driver.menu("Focus window")
+        self.driver.wait("main window visible again", lambda: not window_hidden())
+        self.case("closing to tray keeps the real MCP listener and FTP transfer active")
+
     def lifecycle(self):
         source = self.large_source("pause-resume")
         task_id = self.upload(source)
@@ -818,6 +844,7 @@ def main():
                         suite.transfers()
                         suite.disconnected_transfer()
                     if args.scenario != "recovery":
+                        suite.close_to_tray()
                         suite.lifecycle()
                         suite.audit_failure()
                     recovery = suite.recovery_prepare()

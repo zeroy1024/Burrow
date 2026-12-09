@@ -537,6 +537,34 @@ func VerifyPassword(ctx context.Context, stage string, password []byte) (result 
 	return manager.VerifyItems(ctx)
 }
 
+// ValidateStaging checks that the import belongs to this data directory.
+func ValidateStaging(directory, stage string) error {
+	stage = filepath.Clean(stage)
+	if filepath.Dir(stage) != filepath.Clean(directory) || !strings.HasPrefix(filepath.Base(stage), stagePrefix) {
+		return ErrInvalid
+	}
+	info, err := os.Lstat(stage)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// DiscardStaging removes only an import staged under the given data directory.
+func DiscardStaging(directory, stage string) error {
+	stage = filepath.Clean(stage)
+	if err := ValidateStaging(directory, stage); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return os.RemoveAll(stage)
+}
+
 // Schedule publishes the verified stage under the data-directory lock. The
 // result still reports publication if syncing fails and the rename cannot be
 // rolled back, so the caller treats the migration as pending before releasing

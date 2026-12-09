@@ -52,6 +52,13 @@ func (v *View) syncVaultStatus() {
 	if v.deps.App == nil || v.security.changing || v.security.busy {
 		return
 	}
+	if err := v.deps.App.StartupError(); err != nil {
+		v.security.status = "blocked"
+		if v.security.errorText.Empty() {
+			v.security.errorText = locales.ErrorText(err)
+		}
+		return
+	}
 	if v.deps.App.Vault() == nil {
 		if st := v.deps.App.Catalog().VaultStatus(); st.Blocked {
 			v.security.status = "blocked"
@@ -175,9 +182,6 @@ func (v *View) submitStartup() {
 				v.security.errorText = locales.ErrorText(err)
 				if v.deps.App.Catalog().VaultStatus().Blocked {
 					v.security.status = "blocked"
-					if v.deps.OnVaultLocked != nil {
-						v.deps.OnVaultLocked()
-					}
 				}
 				v.invalidate()
 				return
@@ -195,12 +199,6 @@ func (v *View) submitStartup() {
 				v.security.unlockModalCtrl.Close()
 			}
 			v.syncFromCatalog()
-			if v.deps.OnVaultUnlocked != nil {
-				v.deps.OnVaultUnlocked()
-			}
-			if v.deps.OnVaultStatusChanged != nil {
-				v.deps.OnVaultStatusChanged()
-			}
 			v.invalidate()
 		})
 	})
@@ -550,12 +548,6 @@ func (v *View) changeApplicationProtection(d *protectionDraft) {
 				if !status.Unlocked {
 					v.security.status = "blocked"
 					v.security.errorText = locales.ErrorText(err)
-					if v.deps.OnVaultLocked != nil {
-						v.deps.OnVaultLocked()
-					}
-				}
-				if v.deps.OnVaultStatusChanged != nil {
-					v.deps.OnVaultStatusChanged()
 				}
 				v.invalidate()
 				return
@@ -568,9 +560,6 @@ func (v *View) changeApplicationProtection(d *protectionDraft) {
 					locales.Key("messageUnlockSettingsSavedButPreviousUnlockMaterialCouldNotBeCleanedUp"),
 					locales.ErrorText(cleanup.Cause),
 				)
-			}
-			if v.deps.OnVaultStatusChanged != nil {
-				v.deps.OnVaultStatusChanged()
 			}
 			v.invalidate()
 		})

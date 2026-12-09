@@ -106,7 +106,9 @@ func TestPrepareQuitCanRetryMigrationScheduling(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stage, "fixture"), []byte("incoming"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	a.SetMigrationStage(stage)
+	if err := a.StageMigration(ctx, stage); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.PrepareQuit(ctx); !errcode.IsCode(err, "migrationScheduleFailed") {
 		t.Fatalf("expected scheduling failure, got %v", err)
 	}

@@ -40,11 +40,7 @@ func bootAppAndMCPController(t *testing.T) (*coreapp.App, *mcpctrl.Controller) {
 		t.Fatalf("core.Boot: %v", err)
 	}
 	if !core.BusinessReady() {
-		if err := core.Catalog().InitVault(ctx, nil, nil); err != nil {
-			_ = core.Close()
-			t.Fatalf("InitVault: %v", err)
-		}
-		core.SetPhase(coreapp.PhaseReady)
+		t.Fatalf("core is not ready after Boot: %s", core.Phase())
 	}
 	ctrl, err := mcpctrl.New(core, mcpctrl.Options{
 		InteractiveApproverAttached: true,

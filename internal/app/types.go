@@ -161,6 +161,17 @@ type StartupNotice struct {
 	Err        error
 }
 
+// LifecycleHooks binds an optional service to the application lifetime.
+// Callbacks may read app state but must not call back into lifecycle operations.
+type LifecycleHooks struct {
+	Attach      func()
+	Ready       func()
+	Suspend     func(context.Context) error
+	PrepareQuit func(context.Context) error
+	QuitAborted func() error
+	Close       func() error
+}
+
 // Capabilities injects host-platform paths, legacy credential stores,
 // interactive prompters, and optional subsystem hooks into App. All fields
 // except DataDir (required by Boot) are optional and nil-safe for headless and
@@ -174,7 +185,6 @@ type Capabilities struct {
 	Prompter              conn.Prompter
 	ConflictResolver      ConflictResolver
 	WorkspaceSnapshot     func() workspace.Snapshot
-	StopMCP               func(context.Context) error
 
 	// Optional configuration and service overrides (all zero/nil-safe).
 	AppVersion          string

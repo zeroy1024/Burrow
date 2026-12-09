@@ -34,10 +34,7 @@ func bootCoreForIntegrationTest(t *testing.T) (*coreapp.App, *Controller) {
 		t.Fatalf("core.Boot: %v", err)
 	}
 	if !core.BusinessReady() {
-		if err := core.Catalog().InitVault(ctx, nil, nil); err != nil {
-			t.Fatalf("InitVault: %v", err)
-		}
-		core.SetPhase(coreapp.PhaseReady)
+		t.Fatalf("core is not ready after Boot: %s", core.Phase())
 	}
 
 	ctrl, err := New(core, Options{

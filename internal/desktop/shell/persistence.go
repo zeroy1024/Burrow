@@ -122,7 +122,7 @@ func (s *Shell) restoreWorkspace() {
 func (s *Shell) tickWorkspace(c *ui.Context) {
 	state := &s.workspaceSave
 	if state.writing || s.core == nil || s.core.Store() == nil || s.core.Catalog().LoadErrors().Catalog != nil ||
-		s.isCatalogSaving() || s.lifecyclePhase() == coreapp.PhaseQuitting {
+		s.isCatalogSaving() || s.core.Phase() == coreapp.PhaseQuitting {
 		return
 	}
 	now := c.Now()

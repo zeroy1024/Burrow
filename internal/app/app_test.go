@@ -288,11 +288,13 @@ func TestHeadlessLifecycleBootUnlockLockAndProtectionChange(t *testing.T) {
 	var stopMCPCalls atomic.Int32
 	a := New(Capabilities{
 		DataDir: dataDir,
-		StopMCP: func(context.Context) error {
-			stopMCPCalls.Add(1)
-			return nil
-		},
 	}, DesktopProfile())
+	if err := a.AttachLifecycle(&LifecycleHooks{PrepareQuit: func(context.Context) error {
+		stopMCPCalls.Add(1)
+		return nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
 
 	if a.Phase() != PhaseBooting || a.BusinessReady() {
 		t.Fatalf("expected PhaseBooting before Boot, got %v (ready=%v)", a.Phase(), a.BusinessReady())
@@ -369,11 +371,14 @@ func TestHeadlessLifecycleBootUnlockLockAndProtectionChange(t *testing.T) {
 	stopMCPCalls.Store(0)
 	b := New(Capabilities{
 		DataDir: dataDir,
-		StopMCP: func(context.Context) error {
-			stopMCPCalls.Add(1)
-			return nil
-		},
 	}, DesktopProfile())
+	if err := b.AttachLifecycle(&LifecycleHooks{Suspend: func(context.Context) error {
+		stopMCPCalls.Add(1)
+		return nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
 	defer func() { _ = b.PrepareQuit(context.Background()) }()
 
 	if err := b.Boot(ctx); err != nil {
@@ -457,11 +462,14 @@ func TestChangeVaultProtectionLocksAndStopsMCPWhenVaultLocks(t *testing.T) {
 	var stopMCPCalls atomic.Int32
 	a := New(Capabilities{
 		DataDir: dataDir,
-		StopMCP: func(context.Context) error {
-			stopMCPCalls.Add(1)
-			return nil
-		},
 	}, DesktopProfile())
+	if err := a.AttachLifecycle(&LifecycleHooks{Suspend: func(context.Context) error {
+		stopMCPCalls.Add(1)
+		return nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
 	defer func() { _ = a.PrepareQuit(context.Background()) }()
 
 	if err := a.Boot(ctx); err != nil {
