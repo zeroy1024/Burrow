@@ -231,6 +231,7 @@ func (t *Tray) OpenPanel(cfg FlyoutConfig) *mygo.Window {
 	if t == nil || t.icon == nil {
 		return nil
 	}
+	t.ClosePanel()
 	height := t.panelHeight
 	if height == 0 {
 		height = cfg.Height

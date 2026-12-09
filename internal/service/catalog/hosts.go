@@ -2,9 +2,7 @@ package catalog
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -194,31 +192,11 @@ func ValidateSessionCatalog(hosts []HostRecord, keys []store.Key) error {
 	return nil
 }
 
-// HostFactsKey computes the stable SHA-256 cache key for a host reached through
-// route, excluding credentials and credential revisions so refreshing facts
-// never invalidates connection plans.
+// HostFactsKey computes the canonical SHA-256 cache key for a host reached
+// through route, excluding credentials and credential revisions so refreshing
+// facts never invalidates connection plans.
 func HostFactsKey(route []profile.GatewayHop, target profile.Endpoint) string {
-	var b strings.Builder
-	for _, hop := range route {
-		if hop.WG != nil {
-			cfg := *hop.WG
-			cfg.CredentialRevision = ""
-			data, _ := json.Marshal(cfg)
-			fmt.Fprintf(&b, "wireguard %s\n", data)
-		}
-		if hop.SOCKS != nil {
-			fmt.Fprintf(&b, "socks5 %q %d\n", hop.SOCKS.Address, hop.SOCKS.Port)
-		}
-	}
-	for _, hop := range route {
-		if hop.Kind == "ssh" && hop.SSH != nil {
-			h := *hop.SSH
-			fmt.Fprintf(&b, "%q %q %d %q\n", h.ID, h.Host, h.Port, h.User)
-		}
-	}
-	fmt.Fprintf(&b, "%q %q %d %q\n", target.ID, target.Host, target.Port, target.User)
-	sum := sha256.Sum256([]byte(b.String()))
-	return hex.EncodeToString(sum[:])
+	return profile.HostFactsKey(route, target)
 }
 
 func (s *Service) rebuildHostIndexLocked() {

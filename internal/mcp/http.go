@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -127,9 +128,20 @@ func (s *Service) listenAddress(ctx context.Context, cfg Config) (string, error)
 	if err := s.ctx.Err(); err != nil {
 		return "", err
 	}
+	host := strings.Trim(cfg.Host, "[]")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		if !ip.IsLoopback() {
+			return "", errcode.New("messageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress")
+		}
+		return net.JoinHostPort(ip.String(), strconv.Itoa(cfg.Port)), nil
+	}
+	if !strings.EqualFold(host, "localhost") {
+		return "", errcode.New("messageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", strings.Trim(cfg.Host, "[]"))
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err == nil && len(ips) == 0 {
 		err = errors.New("MCP host has no address")
 	}
@@ -329,6 +341,13 @@ func (s *Service) Handler(cfg Config) http.Handler {
 			return
 		}
 		releaseAuth()
+		releaseHTTP, ok := s.acquireHTTPSlot()
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "Too many concurrent MCP requests", http.StatusTooManyRequests)
+			return
+		}
+		defer releaseHTTP()
 		r.Body = http.MaxBytesReader(w, r.Body, 2*MaxText)
 		s.auditHTTP(w, r.WithContext(context.WithValue(r.Context(), principal{}, key)), key, transport)
 	})

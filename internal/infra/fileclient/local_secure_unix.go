@@ -24,6 +24,17 @@ func openLocalLeaf(parent *os.Root, name string, flags int, mode fs.FileMode) (*
 	if err != nil {
 		return nil, &fs.PathError{Op: "openat", Path: name, Err: err}
 	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return nil, &fs.PathError{Op: "fstat", Path: name, Err: err}
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFREG {
+		if err := unix.SetNonblock(fd, false); err != nil {
+			_ = unix.Close(fd)
+			return nil, &fs.PathError{Op: "openat", Path: name, Err: err}
+		}
+	}
 	return os.NewFile(uintptr(fd), name), nil
 }
 

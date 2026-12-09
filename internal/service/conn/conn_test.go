@@ -1993,3 +1993,63 @@ func TestGroupSnapshotHasCachedFTPPasswordAndSetForwardRule(t *testing.T) {
 		t.Fatal("CloseGroup did not evict tab-a cached FTP password")
 	}
 }
+
+func TestHostFactsKeyConsistencyAndHasGatewayRefForProfile(t *testing.T) {
+	// 1. Mixed SSH -> SOCKS5 route produces identical canonical key in profile and conn.
+	jumpEP := profile.Endpoint{
+		Config: profile.Config{ID: "jump-1", Auth: "password"},
+		Name:   "jump", Host: "10.0.0.1", Port: 22, User: "ops",
+	}
+	targetEP := profile.Endpoint{
+		Config: profile.Config{ID: "target-1", Auth: "password"},
+		Name:   "target", Host: "10.0.0.2", Port: 22, User: "app",
+	}
+	route := []profile.GatewayHop{
+		{ID: "gw-ssh", Name: "ssh-hop", Kind: "ssh", SSH: &jumpEP},
+		{ID: "gw-socks", Name: "socks-hop", Kind: "socks5", SOCKS: &profile.SOCKSGateway{Address: "127.0.0.1", Port: 1080}},
+	}
+	connKey, err := HostFactsKey(EndpointSpec{ProfileID: targetEP.ID, Endpoint: targetEP, Route: route})
+	if err != nil {
+		t.Fatalf("conn.HostFactsKey: %v", err)
+	}
+	if want := profile.HostFactsKey(route, targetEP); connKey != want {
+		t.Fatalf("conn.HostFactsKey = %q, want profile.HostFactsKey = %q", connKey, want)
+	}
+
+	// 2. HasGatewayRefForProfile distinguishes direct target connections from jump-hop consumers.
+	srv := startTestSSHServer(t, sshServerOpts{password: "pw"})
+	svc := New(Options{
+		HostKeys: newMemHostKeyStore(srv.hostPubKey),
+		Prompter: staticAuthPrompter("pw"),
+	})
+	defer svc.CloseAll()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	directSpec := makeSSHSpec("bastion-1", srv, "pw")
+	sh, err := svc.OpenShell(ctx, ScopeTerminal, directSpec, PTYOptions{Columns: 80, Rows: 24})
+	if err != nil {
+		t.Fatalf("direct OpenShell: %v", err)
+	}
+	defer sh.Close()
+
+	if svc.HasGatewayRefForProfile("bastion-1") {
+		t.Fatal("HasGatewayRefForProfile returned true for direct target shell")
+	}
+
+	hopEP := directSpec.Endpoint
+	hopRoute := []profile.GatewayHop{{ID: "gw-bastion", Name: "bastion", Kind: "ssh", SSH: &hopEP}}
+	_, release, err := svc.AcquireGatewayDialer(ctx, ScopeTerminal, hopRoute, "")
+	if err != nil {
+		t.Fatalf("AcquireGatewayDialer: %v", err)
+	}
+	if !svc.HasGatewayRefForProfile("bastion-1") {
+		release()
+		t.Fatal("HasGatewayRefForProfile returned false while standalone route used bastion-1 as jump hop")
+	}
+	release()
+	if svc.HasGatewayRefForProfile("bastion-1") {
+		t.Fatal("HasGatewayRefForProfile stayed true after releasing standalone route")
+	}
+}

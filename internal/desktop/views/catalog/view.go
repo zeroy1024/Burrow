@@ -727,6 +727,7 @@ func (v *View) OpenCloneHost(hostID string) {
 	}
 	d.keyID = ep.KeyID
 	d.gateway = ep.Gateway
+	d.legacyAlgorithms = ep.LegacyAlgorithms
 	if gid := v.hostGroupID(hostID); gid != "" {
 		if grp, ok := v.groupByID(gid); ok {
 			d.group = grp.Name

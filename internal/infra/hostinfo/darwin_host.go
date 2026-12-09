@@ -38,8 +38,8 @@ func (darwinCollector) Facts(ctx context.Context, r Runner, _ Detection) (Facts,
 	if err != nil {
 		return Facts{}, err
 	}
-	facts := Facts{Platform: Darwin, OSID: "macos", OSName: sections["name"], OSVersion: sections["version"],
-		Hostname: sections["hostname"], Kernel: sections["kernel"], Arch: sections["arch"], CollectedAt: collectedAt}
+	facts := sanitizeFacts(Facts{Platform: Darwin, OSID: "macos", OSName: sections["name"], OSVersion: sections["version"],
+		Hostname: sections["hostname"], Kernel: sections["kernel"], Arch: sections["arch"], CollectedAt: collectedAt})
 	if facts.OSName == "" {
 		facts.OSName = Darwin.DisplayName()
 	}

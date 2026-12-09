@@ -80,9 +80,11 @@ func (s *Store) SaveTransfers(ctx context.Context, q Transfers) error {
 	return s.SaveTransfersWithMCP(ctx, q, nil)
 }
 
-// SaveTransfersWithMCP commits the recoverable queue and MCP ownership together.
-// The first checkpoint links ownership without replacing later lifecycle state.
-// Terminal MCP audit updates are saved in the same transaction as queue removal.
+// SaveTransfersWithMCP commits the recoverable queue and MCP task/operation
+// audit state together in one transaction. In-queue status changes (such as
+// pause or temporary-file cleanup failure) sync alongside transfer_tasks while
+// never overwriting already-committed terminal states; terminal finalizations
+// commit atomically with queue removal.
 func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []MCPTask, finalized ...MCPTaskFinalization) error {
 	return s.tx(ctx, false, func(tx *sql.Tx) error {
 		var old []int
@@ -157,7 +159,7 @@ func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []M
 			if !keep[task.ID] {
 				return errors.New("MCP task has no recoverable transfer row")
 			}
-			if err := mcpEnsureTaskOwner(ctx, tx, task); err != nil {
+			if err := mcpSyncQueuedTask(ctx, tx, task); err != nil {
 				return err
 			}
 		}
@@ -198,6 +200,9 @@ func (s *Store) SaveManifest(ctx context.Context, id int, m Manifest) error {
 
 // The row with an empty source stores the header shared by the node patches.
 func (s *Store) SaveTransferCheckpoint(ctx context.Context, id int, source string, node, header []byte) error {
+	if source == "" {
+		return errors.New("transfer checkpoint source is required")
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO transfer_checkpoints VALUES(?,?,?), (?, '', ?)
 ON CONFLICT(task_id,source) DO UPDATE SET value=excluded.value`, id, source, string(node), id, string(header))
 	return err

@@ -508,6 +508,9 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 				if err != nil {
 					return err
 				}
+				if current.ID != connection.ID || current.Identity != connection.Identity {
+					return failErr("permission_denied", errcode.New("messageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged"))
+				}
 				return s.CheckFileForConnection(checkCtx, key.ID, current, "remote", target, action, client, connection.DisplayID())
 			})
 		out["requested_bytes"] = len(in.Text)

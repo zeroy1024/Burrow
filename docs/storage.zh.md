@@ -21,7 +21,7 @@
 | 位置 | 内容 |
 |---|---|
 | SQLite `catalog_groups` / `profiles` | 分组、稳定 ID、排序、连接配置及凭据版本引用 |
-| SQLite `gateways` / `gateway_settings` | SSH / SOCKS5 网关、SSH 源主机与 SOCKS5 上游引用及应用默认出口 |
+| SQLite `gateways` / `gateway_settings` | SSH / SOCKS5 / WireGuard 网关、SSH 源主机与 SOCKS5 上游引用及应用默认出口 |
 | SQLite `managed_keys` | 公钥原文、密钥名称、类型、指纹及私钥凭据引用等元数据 |
 | SQLite `settings` | 唯一一份应用及终端设置、快捷键、文件面板偏好 |
 | SQLite `workspace` / `endpoints` | 布局、焦点、文件标签路径及独立的连接快照 |
@@ -46,7 +46,7 @@ MCP 授权密钥完整值只在创建时交给界面，数据库仅保存 SHA-25
 
 文件正文省略针对 `files_read` / `files_write` 的文本参数与结果；通过 SSH 命令读取文件产生的内容仍属于 stdout，不能自动识别成文件正文后剔除。
 
-列表仅读取操作摘要，大段请求/响应放在 `mcp_payloads`，仅展开详情时加载并在后台整理。旧记录仍可查看原摘要，未记录的历史响应正文无法补回。单次响应采集上限为 32 MiB，超过时记录大小及截断标记，不将截断 JSON 当作完整正文保存。
+列表仅读取操作摘要，大段请求/响应放在 `mcp_payloads`，仅展开详情时加载并在后台整理。旧记录仍可查看原摘要，未记录的历史响应正文无法补回。单次响应采集上限为 4 MiB，超过时记录大小及截断标记，不将截断 JSON 当作完整正文保存。
 
 缓存与日志保留独立边界。macOS 使用系统 Cache/Logs 目录；Windows 分别使用数据根下的 `cache/`、`logs/`；Linux 缓存使用系统 XDG 缓存目录。MyGo 仍管理系统语言偏好，在 Windows/Linux 可能生成 SDK 的 `locale` 文件；应用设置以数据库为准。
 

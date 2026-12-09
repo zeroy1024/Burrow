@@ -78,6 +78,8 @@
   "sshHealthCheckHelp": "Off by default. Sends SSH requests after inactivity; enable only for servers known to support them. Disconnects after three idle check intervals without incoming SSH data.",
   "sshHealthCheckDisabled": "seconds · 0 disables health checks",
   "sshHealthCheckInvalid": "The SSH health-check interval must be between 0 and 3600 seconds.",
+  "sshLegacyAlgorithms": "Legacy SSH algorithms",
+  "sshLegacyAlgorithmsHelp": "Off by default; only modern algorithms are negotiated. Enable only for older SSH/SFTP servers requiring SHA-1 or legacy key exchange/signing.",
   "agentSessionDropped": "%d earlier lines omitted",
   "agentSessionExpandAll": "{count, plural, one {Expand all (# line)} other {Expand all (# lines)}}",
   "agentSessionCollapse": "Collapse",
@@ -1659,5 +1661,9 @@
   "mcpBlockAction": "Block {action}",
   "siderSearchLabel": "Search {title}",
   "uikitLabelWithDetail": "{label}, {detail}",
-  "dragGroupHostCount": "{count, plural, one {# host} other {# hosts}}"
+  "dragGroupHostCount": "{count, plural, one {# host} other {# hosts}}",
+  "messageTooManyConcurrentMcpRequests": "Too many concurrent MCP approval requests; try again later",
+  "mcpAutoPrune": "Automatically prune expired records",
+  "messageTerminalInputDropped": "Terminal input was not sent",
+  "messageTerminalInputDroppedDetail": "The outbound queue reached its limit. Wait for the connection to catch up or paste smaller chunks."
 }

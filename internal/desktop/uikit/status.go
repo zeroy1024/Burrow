@@ -104,33 +104,45 @@ func StatusPill(c *ui.Context, status Status, options ...StatusPillProps) ui.Ele
 	if len(options) != 0 {
 		props = options[0]
 	}
-	type spec struct {
-		label string
-		tone  Tone
+	var label string
+	var tone Tone
+	switch status {
+	case StatusConnecting:
+		label, tone = locales.T("messageConnecting2"), ToneWarning
+	case StatusDisconnected:
+		label, tone = locales.T("messageDisconnected"), ToneNeutral
+	case StatusError:
+		label, tone = locales.T("messageFailed"), ToneDanger
+	case StatusRunning:
+		label, tone = locales.T("messageInProgress"), ToneAccent
+	case StatusDone:
+		label, tone = locales.T("messageCompleted"), ToneSuccess
+	case StatusPaused:
+		label, tone = locales.T("messagePaused"), ToneMuted
+	case StatusIntercepted:
+		label, tone = locales.T("messageBlockedByPolicy"), ToneWarning
+	case StatusPartialIntercepted:
+		label, tone = locales.T("messagePartiallyBlocked"), ToneWarning
+	case StatusPermissionDenied:
+		label, tone = locales.T("messagePermissionDenied"), ToneDanger
+	case StatusAuthFailed:
+		label, tone = locales.T("messageAuthenticationFailed"), ToneDanger
+	case StatusPartialFailed:
+		label, tone = locales.T("messagePartiallyFailed"), ToneWarning
+	case StatusRevoked:
+		label, tone = locales.T("messageRevoked"), ToneMuted
+	case StatusDisabled:
+		label, tone = locales.T("messageDisabled"), ToneWarning
+	case StatusEnabled:
+		label, tone = locales.T("messageEnabled"), ToneSuccess
+	case StatusStopping:
+		label, tone = locales.T("messageStopping"), ToneWarning
+	case StatusInterrupted:
+		label, tone = locales.T("messageInterruptedUnknown"), ToneMuted
+	default:
+		label, tone = locales.T("messageConnected"), ToneSuccess
 	}
-	specs := map[Status]spec{
-		StatusConnecting:         {locales.T("messageConnecting2"), ToneWarning},
-		StatusDisconnected:       {locales.T("messageDisconnected"), ToneNeutral},
-		StatusError:              {locales.T("messageFailed"), ToneDanger},
-		StatusRunning:            {locales.T("messageInProgress"), ToneAccent},
-		StatusDone:               {locales.T("messageCompleted"), ToneSuccess},
-		StatusPaused:             {locales.T("messagePaused"), ToneMuted},
-		StatusIntercepted:        {locales.T("messageBlockedByPolicy"), ToneWarning},
-		StatusPartialIntercepted: {locales.T("messagePartiallyBlocked"), ToneWarning},
-		StatusPermissionDenied:   {locales.T("messagePermissionDenied"), ToneDanger},
-		StatusAuthFailed:         {locales.T("messageAuthenticationFailed"), ToneDanger},
-		StatusPartialFailed:      {locales.T("messagePartiallyFailed"), ToneWarning},
-		StatusRevoked:            {locales.T("messageRevoked"), ToneMuted},
-		StatusDisabled:           {locales.T("messageDisabled"), ToneWarning},
-		StatusEnabled:            {locales.T("messageEnabled"), ToneSuccess},
-		StatusStopping:           {locales.T("messageStopping"), ToneWarning},
-		StatusInterrupted:        {locales.T("messageInterruptedUnknown"), ToneMuted},
-	}
-	s, ok := specs[status]
-	if !ok {
-		s = spec{locales.T("messageConnected"), ToneSuccess}
-	}
-	return Badge(c, s.label, BadgeProps{Tone: s.tone, Dot: true, Surface: props.Surface}).Role(ui.RoleStatus).Label(s.label)
+	return Badge(c, label, BadgeProps{Tone: tone, Dot: true, Surface: props.Surface}).Role(ui.RoleStatus).Label(label)
 }
 
 type ActivityBadgeKind uint8

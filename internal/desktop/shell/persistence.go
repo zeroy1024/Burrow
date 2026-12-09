@@ -21,6 +21,8 @@ import (
 type workspaceSaveState struct {
 	committed, pending []byte
 	dirtyAt            time.Time
+	checkedAt          time.Time
+	dirty              bool
 	writing            bool
 }
 
@@ -75,6 +77,7 @@ func (s *Shell) workspaceSnapshot() *workspace.Snapshot {
 }
 
 func (s *Shell) publishWorkspaceSnapshot() {
+	s.workspaceSave.dirty = true
 	ws := s.workspaceSnapshot()
 	if ws != nil {
 		s.publishWorkspaceSnapshotValue(*ws)
@@ -122,6 +125,11 @@ func (s *Shell) tickWorkspace(c *ui.Context) {
 		s.isCatalogSaving() || s.lifecyclePhase() == coreapp.PhaseQuitting {
 		return
 	}
+	now := c.Now()
+	if state.pending == nil && !state.dirty && len(state.committed) > 0 &&
+		!state.checkedAt.IsZero() && now.Sub(state.checkedAt) < 250*time.Millisecond {
+		return
+	}
 	saved := s.workspaceSnapshot()
 	data, err := json.Marshal(saved)
 	if err != nil {
@@ -130,13 +138,15 @@ func (s *Shell) tickWorkspace(c *ui.Context) {
 	}
 	if bytes.Equal(data, state.committed) {
 		state.pending = nil
+		state.dirty = false
+		state.checkedAt = now
 		return
 	}
 	if !bytes.Equal(data, state.pending) {
 		state.pending = data
-		state.dirtyAt = c.Now()
+		state.dirtyAt = now
 	}
-	remaining := 300*time.Millisecond - c.Now().Sub(state.dirtyAt)
+	remaining := 300*time.Millisecond - now.Sub(state.dirtyAt)
 	if remaining > 0 {
 		c.After(remaining)
 		return
@@ -147,8 +157,10 @@ func (s *Shell) tickWorkspace(c *ui.Context) {
 	s.awaitPersist(s.core.SaveWorkspaceAsync(saveCtx, saved), cancel, func(err error) {
 		state.writing = false
 		state.pending = nil
+		state.checkedAt = time.Time{}
 		if err == nil {
 			state.committed = data
+			state.dirty = false
 			s.savedWorkspace = saved
 		} else {
 			s.persistenceNotice(locales.Fn("messageUnableToSaveWorkspace"), err)

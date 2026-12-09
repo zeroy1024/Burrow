@@ -128,6 +128,7 @@ func (b *AppBackend) Connections(ctx context.Context) ([]Connection, error) {
 type endpointIdentity struct {
 	Protocol, Host, User, Auth, KeyID, Revision, KeyFingerprint string
 	Port                                                        int
+	LegacyAlgorithms                                            bool `json:",omitempty"`
 	Files                                                       *profile.FileOptions
 	SOCKS                                                       *profile.SOCKSGateway    `json:",omitempty"`
 	WireGuard                                                   *profile.WireGuardConfig `json:",omitempty"`
@@ -152,15 +153,16 @@ func (b *AppBackend) captureConnections(ctx context.Context) ([]Connection, erro
 			options = &cp
 		}
 		return endpointIdentity{
-			Protocol:       ep.Protocol,
-			Host:           ep.Host,
-			User:           ep.User,
-			Auth:           ep.Auth,
-			KeyID:          ep.KeyID,
-			Revision:       ep.PasswordRevision,
-			Port:           ep.Port,
-			Files:          options,
-			KeyFingerprint: keyFingerprints[ep.KeyID],
+			Protocol:         ep.Protocol,
+			Host:             ep.Host,
+			User:             ep.User,
+			Auth:             ep.Auth,
+			KeyID:            ep.KeyID,
+			Revision:         ep.PasswordRevision,
+			Port:             ep.Port,
+			LegacyAlgorithms: ep.LegacyAlgorithms,
+			Files:            options,
+			KeyFingerprint:   keyFingerprints[ep.KeyID],
 		}
 	}
 
@@ -274,18 +276,7 @@ func lookupHostFacts(all map[string]hostinfo.Facts, ep profile.Endpoint, route [
 	if len(all) == 0 {
 		return nil
 	}
-	if key, err := conn.HostFactsKey(conn.EndpointSpec{
-		ProfileID: ep.ID,
-		Endpoint:  ep,
-		Route:     route,
-	}); err == nil {
-		if facts, ok := all[key]; ok {
-			cp := facts
-			return &cp
-		}
-	}
-	catKey := catalog.HostFactsKey(route, ep)
-	if facts, ok := all[catKey]; ok {
+	if facts, ok := all[profile.HostFactsKey(route, ep)]; ok {
 		cp := facts
 		return &cp
 	}
@@ -882,27 +873,10 @@ func (b *AppBackend) checkTransferNode(
 }
 
 func (b *AppBackend) finishTransferNode(ctx context.Context, task svctransfer.TaskSnapshot, node *svctransfer.Node, result error) error {
-	if node.Skipped {
-		db := b.app.Store()
-		if db == nil {
-			return b.service.FailStorage(app.ErrNotBooted)
-		}
-		auditCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		sourceSide := "local"
-		if task.SourceRemote {
-			sourceSide = "remote"
-		}
-		now := time.Now().UTC()
-		if err := db.MCPAddFiles(auditCtx, []store.MCPFileEvent{
-			{OperationID: task.MCPOperationID, Path: node.MCPPath, Side: node.MCPSide, Action: node.MCPAction, Status: "skipped", At: now},
-			{OperationID: task.MCPOperationID, Path: node.Source, Side: sourceSide, Action: "read", Status: "skipped", At: now},
-		}); err != nil {
-			return b.service.FailStorage(err)
-		}
-		return nil
+	if err := b.app.RecordMCPTransferNode(ctx, task, node, result); err != nil {
+		return b.service.FailStorage(err)
 	}
-	return b.service.FileEvent(ctx, task.MCPOperationID, node.MCPPath, node.MCPSide, node.MCPAction, result, max(node.Entry.Size, 0))
+	return nil
 }
 
 type mcpSourceClient struct {

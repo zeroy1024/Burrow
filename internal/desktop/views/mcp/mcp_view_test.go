@@ -397,6 +397,24 @@ func TestEditingMCPSettingsPreservesEnabledWhileStopped(t *testing.T) {
 			}
 		})
 	}
+
+	// Failed Configure while the retention modal is open must revert UI toggle/chip
+	// state back to the persisted controller config.
+	v.SyncFromController()
+	v.state.retentionOpen = true
+	v.state.autoPrune = true
+	v.state.retentionDays = "7"
+	v.configureBackend(func(c *mcpctrl.Config) {
+		c.AutoPrune = true
+		c.RetentionDays = 0 // invalid; forces Configure to fail
+	})
+	v.Wait()
+	if v.state.autoPrune {
+		t.Fatal("v.state.autoPrune remained true after failed Configure")
+	}
+	if v.state.retentionDays != "90" {
+		t.Fatalf("v.state.retentionDays = %q after failed Configure, want %q", v.state.retentionDays, "90")
+	}
 }
 
 func TestKeyModalDirectoryPickerHonorsDraftIDAndDedup(t *testing.T) {

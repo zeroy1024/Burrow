@@ -1,3 +1,5 @@
+Go standard library, golang.org/x/sys
+
 Copyright 2009 The Go Authors.
 
 Redistribution and use in source and binary forms, with or without

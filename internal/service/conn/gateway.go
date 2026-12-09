@@ -146,6 +146,9 @@ func (p *gatewayPool) acquireSSH(
 				guard, err = connection.Retain()
 			}
 			p.mu.Lock()
+			if err == nil && p.closed {
+				err = ErrServiceClosed
+			}
 			current.conn, current.err, current.guard = connection, err, guard
 			unused := current.refs == 0 || p.closed
 			if (err != nil || unused) && p.entries[key] == current {
@@ -275,6 +278,9 @@ func (p *gatewayPool) acquireWG(
 				defer p.workers.Done()
 				tunnel, err := open(lifetime, config)
 				p.mu.Lock()
+				if err == nil && p.closed {
+					err = ErrServiceClosed
+				}
 				current.tunnel, current.err = tunnel, err
 				unused := current.refs == 0 || p.closed
 				if err != nil || unused {
@@ -527,15 +533,24 @@ func (s *Service) AcquireGatewayDialer(
 	if err := profile.ValidateRoute(route); err != nil {
 		return nil, nil, err
 	}
-	plan, err := s.captureRoutePlan(ctx, route, gatewayScope)
+	dialCtx, cancelDial := context.WithCancel(ctx)
+	stopLink := context.AfterFunc(s.ctx, cancelDial)
+	defer stopLink()
+	defer cancelDial()
+
+	plan, err := s.captureRoutePlan(dialCtx, route, gatewayScope)
 	if err != nil {
 		return nil, nil, err
 	}
-	dial, releaseChain, err := s.dialGatewayChain(ctx, scope, plan)
+	dial, releaseChain, err := s.dialGatewayChain(dialCtx, scope, plan)
 	if err != nil {
 		return nil, nil, err
 	}
-	untrack := s.trackStandaloneRoute(scope, plan.route, plan.steps)
+	untrack, ok := s.trackStandaloneRoute(scope, plan.route, plan.steps)
+	if !ok {
+		releaseChain()
+		return nil, nil, ErrServiceClosed
+	}
 	release := sync.OnceFunc(func() {
 		releaseChain()
 		untrack()

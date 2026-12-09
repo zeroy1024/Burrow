@@ -335,7 +335,11 @@ func (s *Service) TestGatewayChain(
 	stopService := context.AfterFunc(s.ctx, cancel)
 	defer stopService()
 
-	defer s.trackStandaloneRoute(ScopeTerminal, route, plan.steps)()
+	untrack, ok := s.trackStandaloneRoute(ScopeTerminal, route, plan.steps)
+	if !ok {
+		return finishGatewayTestResult(result, startedAt, ErrServiceClosed)
+	}
+	defer untrack()
 	defer s.gatewayPool.retainRoute(route[len(route)-1:])()
 
 	dial, releaseUpstream, err := s.dialGatewayChain(testCtx, ScopeTerminal, upstreamPlan)

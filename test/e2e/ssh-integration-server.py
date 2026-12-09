@@ -9,8 +9,17 @@ import secrets
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
+
+
+def default_scratch_dir():
+    # macOS Unix domain sockets (sockaddr_un.sun_path) cap at 103 bytes, which
+    # tempfile.gettempdir() (/var/folders/...) easily exceeds for nested E2E sockets.
+    if sys.platform == "darwin" and Path("/private/tmp").is_dir():
+        return "/private/tmp"
+    return tempfile.gettempdir()
 
 
 def integration_labels():
@@ -222,7 +231,7 @@ def main():
     parser.add_argument("--ftp", action="store_true", help="start FTP using BURROW_TEST_DIR credentials")
     parser.add_argument("--ftps", action="store_true", help="start FTPS with a disposable trusted CA")
     parser.add_argument("--implicit", action="store_true", help="use implicit FTPS instead of explicit AUTH TLS")
-    parser.add_argument("--scratch", default="/private/tmp", help="parent directory for isolated SSH fixture data")
+    parser.add_argument("--scratch", default=default_scratch_dir(), help="parent directory for isolated SSH fixture data")
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[2]
     if args.ftp and args.ftps or args.implicit and not args.ftps:

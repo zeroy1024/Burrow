@@ -17,6 +17,11 @@ import sys
 
 UPDATER_PUBLIC_FINGERPRINT = "82b5e0feff83ec33ab7edd1166c5e7ea5650b814a2ca810eafa74397c7cc01d3"
 PRIVATE_KEY = "MYGO_UPDATER_PRIVATE_KEY"
+SENSITIVE_SECRETS = (
+    PRIVATE_KEY,
+    "MACOS_CERTIFICATE_BASE64",
+    "MACOS_CERTIFICATE_PASSWORD",
+)
 SIGNING_CERT = "assets/signing/burrow-local.pem"
 REQUIRED_RESOURCES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 STANDALONE_DOCS = {"AGENTS.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/design/termtheme/LICENSES.md"}
@@ -24,9 +29,21 @@ SKIP_LINK_CHECK_DOCS = {"CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/desi
 MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
 NATIVE_PATHS = (
     "internal/desktop/", "internal/app/", "internal/service/transfer/",
-    "internal/infra/session/", "internal/domain/profile/", "internal/domain/workspace/",
+    "internal/infra/session/", "internal/infra/migration/",
+    "internal/domain/profile/", "internal/domain/workspace/",
     "internal/design/theme/", "internal/design/termtheme/",
 )
+SHARED_ALL_LAYER_PATHS = (
+    "internal/app/",
+    "internal/domain/errcode/",
+    "internal/infra/vault/",
+    "internal/infra/store/",
+    "internal/service/catalog/",
+    "internal/service/conn/",
+    "internal/service/monitor/",
+    "internal/service/transfer/",
+)
+SHARED_ALL_LAYER_FILES = {"go.mod", "go.sum", "mygo.json", "main.go"}
 SHARED_NATIVE_TEST_PATHS = {
     "tools/check/gate.py", "test/e2e/ssh-integration-server.py", "test/e2e/ssh-integration-ui.py",
 }
@@ -39,14 +56,20 @@ PLACEHOLDER = re.compile(
     re.IGNORECASE,
 )
 PACKER = re.compile(r"(?<![\w])(?:upx|mpress|aspack)(?![\w])", re.IGNORECASE)
-KEY_ASSIGNMENT = re.compile(rf"(?<![\w{{]){PRIVATE_KEY}['\"]?\s*[:=]\s*(.*?)\s*$")
-KEY_REFERENCE = re.compile(
-    rf"\$(?:{PRIVATE_KEY}\b|\{{{PRIVATE_KEY}(?:\}}|[:?+\-]))|(?:secrets|process\.env)\.{PRIVATE_KEY}\b"
-    rf"|(?:Getenv|LookupEnv|getenv|\.get)\(\s*['\"]{PRIVATE_KEY}['\"]|environ\[\s*['\"]{PRIVATE_KEY}['\"]"
-)
-VALUE_REFERENCE = re.compile(
-    rf"(?:\$\{{\{{\s*secrets\.{PRIVATE_KEY}\s*\}}\}}|\${PRIVATE_KEY}|\$\{{{PRIVATE_KEY}\}})\s*$"
-)
+SECRET_PATTERNS = [
+    (
+        secret,
+        re.compile(rf"(?<![\w{{]){secret}['\"]?\s*[:=]\s*(.*?)\s*$"),
+        re.compile(
+            rf"\$(?:{secret}\b|\{{{secret}(?:\}}|[:?+\-]))|(?:secrets|process\.env)\.{secret}\b"
+            rf"|(?:Getenv|LookupEnv|getenv|\.get)\(\s*['\"]{secret}['\"]|environ\[\s*['\"]{secret}['\"]"
+        ),
+        re.compile(
+            rf"(?:\$\{{\{{\s*secrets\.{secret}\s*\}}\}}|\${secret}|\$\{{{secret}\}})\s*$"
+        ),
+    )
+    for secret in SENSITIVE_SECRETS
+]
 
 
 class RuleError(RuntimeError):
@@ -95,15 +118,18 @@ def required_layers(paths, tag=""):
     if all(doc_only(path) for path in paths):
         return []
     layers = ["protocol"]
-    shared_native = any(
-        path in SHARED_NATIVE_TEST_PATHS or matches_file(path, "test/e2e/ssh-integration", "pane-*.go.in")
+    shared_all = any(
+        path in SHARED_NATIVE_TEST_PATHS
+        or path in SHARED_ALL_LAYER_FILES
+        or path.startswith(SHARED_ALL_LAYER_PATHS)
+        or matches_file(path, "test/e2e/ssh-integration", "pane-*.go.in")
         for path in paths
     )
-    if shared_native or any(
+    if shared_all or any(
         path.startswith(NATIVE_PATHS) or matches_file(path, "test/e2e", "ssh_e2e_*.py") for path in paths
     ):
         layers.append("native")
-    if shared_native or any(
+    if shared_all or any(
         path.startswith("internal/mcp/")
         or path.startswith("internal/desktop/views/mcp/")
         or matches_file(path, "internal/infra/store", "mcp*.go")
@@ -215,15 +241,18 @@ def check_added_lines(path, lines):
             continue
         if automation and PACKER.search(stripped):
             raise RuleError(f"{path} adds an executable packer to build or release automation")
-        if PRIVATE_KEY not in stripped or doc_only(path):
+        if doc_only(path):
             continue
-        assignment = KEY_ASSIGNMENT.search(stripped)
-        if assignment:
-            value = assignment.group(1).split(" #", 1)[0].rstrip("; ").strip("\"'")
-            if value and not VALUE_REFERENCE.fullmatch(value):
-                raise RuleError(f"{path} assigns a possible updater private key outside the secret reference")
-        if KEY_REFERENCE.search(stripped) and re.search(r"\b(?:echo|print(?:f|ln)?|logger|log)\b", stripped, re.IGNORECASE):
-            raise RuleError(f"{path} may print the updater private key")
+        for secret, assignment_re, reference_re, value_ref_re in SECRET_PATTERNS:
+            if secret not in stripped:
+                continue
+            assignment = assignment_re.search(stripped)
+            if assignment:
+                value = assignment.group(1).split(" #", 1)[0].rstrip("; ").strip("\"'")
+                if value and not value_ref_re.fullmatch(value):
+                    raise RuleError(f"{path} assigns a possible {secret} literal outside the secret reference")
+            if reference_re.search(stripped) and re.search(r"\b(?:echo|print(?:f|ln)?|logger|log)\b", stripped, re.IGNORECASE):
+                raise RuleError(f"{path} may print {secret}")
 
 
 def doc_counterpart(path):
@@ -236,13 +265,10 @@ def doc_counterpart(path):
 
 def check_signing_and_resources(commit, config):
     resources = config.get("resources")
-    if resources is not None:
-        if not isinstance(resources, list) or any(item not in resources for item in REQUIRED_RESOURCES):
-            raise RuleError("mygo.json resources must include LICENSE and THIRD_PARTY_NOTICES.md")
+    if not isinstance(resources, list) or any(item not in resources for item in REQUIRED_RESOURCES):
+        raise RuleError("mygo.json resources must include LICENSE and THIRD_PARTY_NOTICES.md")
     signing_id = (config.get("macos") or {}).get("signingIdentity")
     cert_bytes = blob(commit, SIGNING_CERT)
-    if signing_id is None and cert_bytes is None:
-        return
     if cert_bytes is None:
         raise RuleError(f"{SIGNING_CERT} is missing for pinned macOS signingIdentity")
     cert_text = cert_bytes.decode("utf-8", errors="replace")

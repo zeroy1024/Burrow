@@ -116,6 +116,38 @@ func (s *Store) RevokeHostKey(ctx context.Context, key ssh.PublicKey) error {
 	return err
 }
 
+// HostKeyAlgorithms returns trusted, non-revoked SSH host key algorithms for
+// (host, port) in stable registration order.
+func (s *Store) HostKeyAlgorithms(ctx context.Context, host string, port int) ([]string, error) {
+	normHost, normPort, err := hostIdentity(net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port)), nil)
+	if err != nil {
+		return nil, err
+	}
+	var algos []string
+	err = s.tx(ctx, true, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx,
+			"SELECT algorithm FROM host_keys WHERE host=? AND port=? AND revoked=0 ORDER BY created_at ASC, algorithm ASC",
+			normHost, normPort)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		seen := make(map[string]bool)
+		for rows.Next() {
+			var algo string
+			if err := rows.Scan(&algo); err != nil {
+				return err
+			}
+			if algo != "" && !seen[algo] {
+				seen[algo] = true
+				algos = append(algos, algo)
+			}
+		}
+		return rows.Err()
+	})
+	return algos, err
+}
+
 type Theme struct {
 	Name, Filename string
 	Source         []byte

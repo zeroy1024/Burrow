@@ -467,3 +467,104 @@ func TestFTPM15TimeMLSDAndSymlinkReconciliation(t *testing.T) {
 		t.Fatalf("reconcileFTPNames symlink arrow = %+v, %v", reconciled, err)
 	}
 }
+
+func TestFTPListingByteLimitRejectsCRLFOverflow(t *testing.T) {
+	line := "type=file;size=5; item.txt\r\n"
+	prev := maxFTPListingBytes
+	// Fit exactly 3 CRLF lines; a 4th line exceeds the raw byte limit even though
+	// stripping \r\n leaves fewer text bytes than maxFTPListingBytes.
+	maxFTPListingBytes = int64(len(line) * 3)
+	t.Cleanup(func() { maxFTPListingBytes = prev })
+
+	runList := func(lines int) ([]Entry, error) {
+		payload := strings.Repeat(line, lines)
+		client := startPipeFTP(t, func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool {
+			switch cmd {
+			case "CWD":
+				writeCtrl("250 OK")
+				return true
+			case "MLSD":
+				writeCtrl("150 Opening data connection")
+				d := acceptData()
+				_, _ = io.WriteString(d, payload)
+				_ = d.Close()
+				writeCtrl("226 Transfer complete")
+				return true
+			}
+			return false
+		})
+		return client.ReadDir(t.Context(), "/home/user")
+	}
+
+	entries, err := runList(3)
+	if err != nil {
+		t.Fatalf("listing at exact byte limit failed: %v", err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("got %d entries at exact byte limit, want 3", len(entries))
+	}
+
+	if _, err := runList(4); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("CRLF listing exceeding raw byte limit got err=%v, want size limit error", err)
+	}
+}
+
+func TestFTPNLSTByteLimitRejectsCRLFOverflow(t *testing.T) {
+	prev := maxFTPListingBytes
+	// Three 7-byte CRLF entries = 21 bytes; a 4th entry "d.txt\r\n" would be
+	// truncated by LimitReader to "d" if bytes were counted without '\r'.
+	maxFTPListingBytes = 21
+	t.Cleanup(func() { maxFTPListingBytes = prev })
+
+	runNLST := func(payload string) ([]string, error) {
+		client := startPipeFTP(t, func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool {
+			if cmd == "NLST" {
+				writeCtrl("150 Opening data connection")
+				d := acceptData()
+				_, _ = io.WriteString(d, payload)
+				_ = d.Close()
+				writeCtrl("226 Transfer complete")
+				return true
+			}
+			return false
+		}).(*ftpClient)
+		return client.listNames(t.Context(), "/home/user")
+	}
+
+	names, err := runNLST("a.txt\r\nb.txt\r\nc.txt\r\n")
+	if err != nil {
+		t.Fatalf("NLST at exact raw byte limit failed: %v", err)
+	}
+	if len(names) != 3 || names[2] != "c.txt" {
+		t.Fatalf("NLST names = %v, want [a.txt b.txt c.txt]", names)
+	}
+
+	if got, err := runNLST("a.txt\r\nb.txt\r\nc.txt\r\nd.txt\r\n"); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("NLST exceeding raw byte limit got names=%v err=%v, want size limit error", got, err)
+	}
+}
+
+func TestFTPControlReplyOverflowClosesConnection(t *testing.T) {
+	client := startPipeFTP(t, func(cmd, arg string, acceptData func() net.Conn, writeCtrl func(string)) bool {
+		if cmd == "CWD" {
+			// Exceed maxFTPControlReplyBytes (64 KiB) with a multi-line reply.
+			writeCtrl("250-start")
+			chunk := " " + strings.Repeat("x", 1024)
+			for range 80 {
+				writeCtrl(chunk)
+			}
+			writeCtrl("250 end")
+			return true
+		}
+		return false
+	})
+
+	if _, err := client.ReadDir(t.Context(), "/home/user"); !errors.Is(err, errFTPControlReplyTooLarge) {
+		t.Fatalf("oversized control reply got err=%v, want errFTPControlReplyTooLarge", err)
+	}
+	// The desynchronized control connection must be permanently closed so later
+	// calls cannot reuse leftover bytes from the oversized reply.
+	if _, err := client.InitialPath(t.Context()); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("subsequent call after control reply overflow got err=%v, want fs.ErrClosed", err)
+	}
+}

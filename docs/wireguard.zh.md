@@ -26,7 +26,7 @@ WireGuard 为 Burrow 的终端、SFTP、被动模式 FTP/FTPS、连接测试及 
 
 隧道地址需要 CIDR 前缀长度。Address、DNS 和 Allowed IPs 列表可用逗号分隔，导入时也支持重复填写列表字段。支持 IPv4 和 IPv6。密钥必须是规范编码、非零的 32 字节 Base64 值；Peer 公钥不能与客户端公钥相同。
 
-MTU 默认为 1420，支持 1280 至 65535。保活间隔默认为 0（关闭），最大为 65535 秒。本地 UDP 端口为 0 时使用临时端口；指定端口仍遵循系统正常的绑定规则。
+MTU 默认为 1420，macOS/Linux 支持 1280 至 65503（Windows 为 1280 至 1984）。保活间隔默认为 0（关闭），最大为 65535 秒。本地 UDP 端口为 0 时使用临时端口；指定端口仍遵循系统正常的绑定规则。
 
 导入限制为 1 MiB，且恰好包含一个 Interface 和一个 Peer。不支持的设置，包括 `PreUp`、`PostUp`、`PreDown`、`PostDown`、`Table`、`SaveConfig` 和 `FwMark`，会按行号明确拒绝，错误不包含对应值。Burrow 不执行导入文本，不修改源文件，也不将原始配置全文复制进数据库。
 

@@ -28,6 +28,14 @@ var (
 
 	// ErrControllerClosed reports operations invoked after Controller.Close.
 	ErrControllerClosed = errors.New("MCP controller is closed")
+
+	// ErrMCPTransfersDraining reports that Controller.Close rejected new MCP
+	// work and signaled active MCP transfers to pause, but one or more workers
+	// were still draining when the close wait expired. Application-owned
+	// transfer persistence continues recording their audit state as they finish.
+	ErrMCPTransfersDraining = errors.New("MCP transfers are still draining")
+
+	mcpCloseQuiesceTimeout = 5 * time.Second
 )
 
 // Options configures a headless MCP Controller.
@@ -83,11 +91,16 @@ type Controller struct {
 	rev         uint64
 	connections []Connection
 
-	closed    atomic.Bool
-	dataRev   atomic.Uint64
-	asyncWG   sync.WaitGroup
-	closeOnce sync.Once
-	closeErr  error
+	closing     atomic.Bool
+	closed      atomic.Bool
+	dataRev     atomic.Uint64
+	asyncMu     sync.Mutex
+	asyncClosed bool
+	asyncWG     sync.WaitGroup
+	pruneOnce   sync.Once
+	pruneStop   chan struct{}
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 // New constructs a headless MCP Controller bound to an already-booted *app.App.
@@ -105,6 +118,7 @@ func New(a *app.App, opts Options) (*Controller, error) {
 	c := &Controller{
 		app:            a,
 		onStorageFault: opts.OnStorageFault,
+		pruneStop:      make(chan struct{}),
 	}
 
 	fallback := FallbackAllow
@@ -243,8 +257,12 @@ func (c *Controller) transferHooks() svctransfer.MCPHooks {
 	}
 }
 
+func (c *Controller) isClosing() bool {
+	return c.closing.Load() || c.closed.Load()
+}
+
 func (c *Controller) accepting() bool {
-	if c.closed.Load() || c.app == nil || c.service == nil {
+	if c.isClosing() || c.app == nil || c.service == nil {
 		return false
 	}
 	return c.app.BusinessReady() && c.service.Accepting()
@@ -282,11 +300,9 @@ func (c *Controller) handlePromptState(ctx context.Context, waiting bool, detail
 		}
 		return err
 	})
-	c.asyncWG.Add(1)
-	go func() {
-		defer c.asyncWG.Done()
+	c.startAsync(func() {
 		c.observeAsyncPersist(done)
-	}()
+	})
 }
 
 func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, result error) {
@@ -341,14 +357,29 @@ func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, re
 			snapshot.State == "intercepted" || snapshot.State == "partial_intercepted" {
 			op.FinishedAt = time.Now().UTC()
 		}
-		op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: op.Error, At: time.Now().UTC()})
+		if n := len(op.Timeline); n == 0 || op.Timeline[n-1].Stage != op.Status || op.Timeline[n-1].Detail != op.Error {
+			op.Timeline = append(op.Timeline, store.MCPEvent{Stage: op.Status, Detail: op.Error, At: time.Now().UTC()})
+		}
 		return db.MCPFinish(saveCtx, op)
 	})
+	c.startAsync(func() {
+		c.observeAsyncPersist(done)
+	})
+}
+
+func (c *Controller) startAsync(fn func()) bool {
+	c.asyncMu.Lock()
+	if c.asyncClosed {
+		c.asyncMu.Unlock()
+		return false
+	}
 	c.asyncWG.Add(1)
+	c.asyncMu.Unlock()
 	go func() {
 		defer c.asyncWG.Done()
-		c.observeAsyncPersist(done)
+		fn()
 	}()
+	return true
 }
 
 func (c *Controller) observeAsyncPersist(done <-chan error) {

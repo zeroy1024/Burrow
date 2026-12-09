@@ -248,3 +248,24 @@ func TestBundledSchemesHaveLicenses(t *testing.T) {
 		t.Fatal("Register overwrote bundled scheme")
 	}
 }
+
+func TestPaletteKeyEqualAcrossClones(t *testing.T) {
+	a, ok := Lookup(DefaultDark)
+	if !ok {
+		t.Fatalf("Lookup(%q) missing", DefaultDark)
+	}
+	b, ok := Lookup(DefaultDark)
+	if !ok {
+		t.Fatalf("Lookup(%q) missing", DefaultDark)
+	}
+	if a == b {
+		t.Fatal("expected distinct cloned pointers from Lookup")
+	}
+	if a.PaletteKey() != b.PaletteKey() {
+		t.Fatal("cloned schemes produced different PaletteKey values")
+	}
+	b.ANSI[1].R ^= 0x11
+	if a.PaletteKey() == b.PaletteKey() {
+		t.Fatal("mutated ANSI color produced identical PaletteKey")
+	}
+}

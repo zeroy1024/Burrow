@@ -443,10 +443,23 @@ func (v *View) configureBackend(update func(*mcpctrl.Config)) {
 	if ctrl == nil {
 		return
 	}
+	syncRetention := func() {
+		actual, _, _, _ := ctrl.Service().Status()
+		v.state.retentionDays = strconv.Itoa(actual.RetentionDays)
+		v.state.autoPrune = actual.AutoPrune
+	}
+	if v.state.busy {
+		syncRetention()
+		v.showErrorToast(locales.Fn("messageMcpOperationNotPerformed"), locales.Err("messageAnotherMcpManagementOperationIsInProgressTryAgainShortly"))
+		v.Refresh()
+		return
+	}
 	cfg, _, _, _ := ctrl.Service().Status()
 	update(&cfg)
 	ctx := v.ctx()
-	v.runWork(func() error { return ctrl.Configure(ctx, cfg) }, nil)
+	v.runWork(func() error { return ctrl.Configure(ctx, cfg) }, func(error) {
+		syncRetention()
+	})
 }
 
 func (v *View) pruneBackend(onDone func()) {

@@ -149,6 +149,15 @@ func (g *connGroup) matchesFilterLocked(filter RefFilter) bool {
 	return true
 }
 
+func (g *connGroup) referencesProfileAsHopLocked(profileID string) bool {
+	for _, hop := range g.plan.route {
+		if hop.SSH != nil && hop.SSH.ID == profileID {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *connGroup) referencesProfileLocked(profileID string) bool {
 	if g.profileID == profileID || g.endpoint.ID == profileID {
 		return true
@@ -158,12 +167,7 @@ func (g *connGroup) referencesProfileLocked(profileID string) bool {
 			return true
 		}
 	}
-	for _, hop := range g.plan.route {
-		if hop.SSH != nil && hop.SSH.ID == profileID {
-			return true
-		}
-	}
-	return false
+	return g.referencesProfileAsHopLocked(profileID)
 }
 
 func (g *connGroup) referencesGatewayLocked(gatewayID string) bool {
@@ -427,7 +431,7 @@ func (s *Service) closeGroupLocked(g *connGroup) *sshclient.Connection {
 	return g.transport.Connection()
 }
 
-func (s *Service) trackStandaloneRoute(scope Scope, route []profile.GatewayHop, steps []sshDialStep) func() {
+func (s *Service) trackStandaloneRoute(scope Scope, route []profile.GatewayHop, steps []sshDialStep) (func(), bool) {
 	ref := &standaloneRouteRef{scope: normalizeScope(scope)}
 	for _, hop := range route {
 		ref.gatewayIDs = append(ref.gatewayIDs, hop.ID)
@@ -450,6 +454,10 @@ func (s *Service) trackStandaloneRoute(scope Scope, route []profile.GatewayHop, 
 	}
 
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil, false
+	}
 	s.standaloneRoutes[ref] = struct{}{}
 	s.rev++
 	s.mu.Unlock()
@@ -461,7 +469,80 @@ func (s *Service) trackStandaloneRoute(scope Scope, route []profile.GatewayHop, 
 		s.rev++
 		s.mu.Unlock()
 		s.notifyDirty()
-	})
+	}), true
+}
+
+// HasGatewayRefForProfile atomically reports whether any active connection
+// group, non-shared file client, or standalone gateway route across all scopes
+// currently uses profileID as an SSH jump hop.
+func (s *Service) HasGatewayRefForProfile(profileID string) bool {
+	if profileID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, groups := range s.groups {
+		for _, g := range groups {
+			if g.isActiveLocked() && g.referencesProfileAsHopLocked(profileID) {
+				return true
+			}
+		}
+	}
+	for f := range s.activeFiles {
+		if f.sharesSSHGroup {
+			continue
+		}
+		if slices.Contains(f.profileRef, profileID) {
+			return true
+		}
+	}
+	for r := range s.standaloneRoutes {
+		if slices.Contains(r.profileIDs, profileID) {
+			return true
+		}
+	}
+	return false
+}
+
+// ActiveGatewayIDs returns the set of gateway IDs currently referenced by any
+// active connection group, non-shared file client, or standalone gateway route
+// across all scopes under a single lock acquisition.
+func (s *Service) ActiveGatewayIDs() map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	live := map[string]bool{}
+	for _, groups := range s.groups {
+		for _, g := range groups {
+			if !g.isActiveLocked() {
+				continue
+			}
+			for _, hop := range g.plan.route {
+				if hop.ID != "" {
+					live[hop.ID] = true
+				}
+			}
+		}
+	}
+	for f := range s.activeFiles {
+		if f.sharesSSHGroup {
+			continue
+		}
+		for _, id := range f.gatewayIDs {
+			if id != "" {
+				live[id] = true
+			}
+		}
+	}
+	for r := range s.standaloneRoutes {
+		for _, id := range r.gatewayIDs {
+			if id != "" {
+				live[id] = true
+			}
+		}
+	}
+	return live
 }
 
 // RefCount returns the total number of active connection references matching

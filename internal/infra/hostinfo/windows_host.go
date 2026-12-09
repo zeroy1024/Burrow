@@ -92,10 +92,10 @@ func parseWindowsFacts(output string, collectedAt time.Time) (Facts, error) {
 		raw[name] = string(data)
 	}
 	if raw["error"] != "" {
-		return Facts{}, errcode.Wrapf("messageUnableToReadWindowsInformation", "%s", raw["error"])
+		return Facts{}, errcode.Wrapf("messageUnableToReadWindowsInformation", "%s", sanitizeRemoteText(raw["error"], maxRemoteErrorBytes))
 	}
-	facts := Facts{Platform: Windows, OSID: "windows", OSName: strings.TrimSpace(raw["caption"]), Hostname: raw["hostname"],
-		OSVersion: raw["display"], Kernel: raw["version"], Arch: raw["arch"], Shell: windowsShell(raw["shell"]), CollectedAt: collectedAt}
+	facts := sanitizeFacts(Facts{Platform: Windows, OSID: "windows", OSName: strings.TrimSpace(raw["caption"]), Hostname: raw["hostname"],
+		OSVersion: raw["display"], Kernel: raw["version"], Arch: raw["arch"], Shell: windowsShell(raw["shell"]), CollectedAt: collectedAt})
 	if facts.OSName == "" {
 		facts.OSName = Windows.DisplayName()
 	}

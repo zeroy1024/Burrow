@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,14 +37,16 @@ def fixtures(kinds, *, scratch=None):
     run_id = secrets.token_hex(16)
     env = dict(os.environ, BURROW_INTEGRATION_RUN_ID=run_id)
     env.pop(repo_rules.PRIVATE_KEY, None)
+    fixture_dir = None
     try:
         ssh = start_fixture(["--scratch", str(scratch)] if scratch else [], env)
-        env.update(BURROW_TEST_ADDRESS=ssh["address"], BURROW_TEST_DIR=ssh["directory"])
+        fixture_dir = ssh["directory"]
+        env.update(BURROW_TEST_ADDRESS=ssh["address"], BURROW_TEST_DIR=fixture_dir)
         for kind in kinds:
             state = start_fixture(FIXTURES[kind], env)
             if kind == "ftp":
                 env["BURROW_FTP_ADDRESS"] = state["address"]
-        print("Fixture directory: " + ssh["directory"], flush=True)
+        print("Fixture directory: " + fixture_dir, flush=True)
         yield env
     finally:
         failed = sys.exc_info()[0] is not None
@@ -57,6 +60,8 @@ def fixtures(kinds, *, scratch=None):
             if not failed:
                 raise
             print("Could not clean up Docker fixtures: " + str(error), file=sys.stderr)
+        if fixture_dir and scratch is None and not os.environ.get("BURROW_KEEP_FIXTURES"):
+            shutil.rmtree(fixture_dir, ignore_errors=True)
 
 
 def protocol():

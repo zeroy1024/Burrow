@@ -40,6 +40,9 @@ type Arg struct {
 	// tail is the literal basename after the last '/' of a dynamic word, as in
 	// "$HOME/bin/tool", which still names the program.
 	tail string
+	// assign marks a dynamic word whose leading literal prefix is a valid
+	// NAME=... environment assignment (e.g. PATH="$HOME/bin").
+	assign bool
 }
 
 // Call is one program invocation.
@@ -115,18 +118,37 @@ func (a *analyzer) uncertain(text string, reason errcode.Text, via []errcode.Tex
 }
 
 func (a *analyzer) script(src string, via []errcode.Text, depth int) {
-	if strings.TrimSpace(src) == "" || a.parsed[src] {
+	a.scriptWithContext(src, "", via, depth)
+}
+
+func (a *analyzer) scriptWithContext(src, enclosing string, via []errcode.Text, depth int) {
+	if strings.TrimSpace(src) == "" {
+		return
+	}
+	fallbackScript := src
+	if enclosing != "" {
+		if strings.Contains(enclosing, src) {
+			fallbackScript = enclosing
+		} else {
+			fallbackScript = enclosing + "\n" + src
+		}
+	}
+	parsedKey := src
+	if enclosing != "" {
+		parsedKey = src + "\x00" + enclosing
+	}
+	if a.parsed[parsedKey] {
 		return
 	}
 	if depth > maxDepth || a.scripts >= maxScripts {
-		a.uncertain(src, errcode.Key("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
+		a.uncertain(fallbackScript, errcode.Key("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
 		return
 	}
-	a.parsed[src] = true
+	a.parsed[parsedKey] = true
 	a.scripts++
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
 	if err != nil {
-		a.uncertain(src, errcode.FromError(errcode.Wrap("messageUnableToFullyParseTheCommand", err)), via)
+		a.uncertain(fallbackScript, errcode.FromError(errcode.Wrap("messageUnableToFullyParseTheCommand", err)), via)
 		return
 	}
 	// Collect before expanding: expansion may rewrite brace words into nodes
@@ -196,10 +218,10 @@ func (a *analyzer) script(src string, via []errcode.Text, depth int) {
 		hasStdin := piped[stmt] || hasInputRedirect(stmt) || len(stdin) > 0
 		args, ok := a.words(src, call.Args)
 		if !ok {
-			a.uncertain(src, errcode.Key("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
+			a.uncertain(fallbackScript, errcode.Key("messageNestingDepthOrParsingVolumeExceedsTheLimit"), via)
 			continue
 		}
-		a.invoke(args, frame{text: span(src, call), script: src, stdin: stdin, hasStdin: hasStdin, via: via, depth: depth})
+		a.invoke(args, frame{text: span(src, call), script: fallbackScript, stdin: stdin, hasStdin: hasStdin, via: via, depth: depth})
 	}
 }
 
@@ -244,11 +266,15 @@ func (a *analyzer) invoke(args []Arg, f frame) {
 // string is unknown when it carries expansions, so the whole enclosing script
 // becomes keyword-fallback text.
 func (a *analyzer) nested(arg Arg, reason errcode.Text, f frame) {
+	a.nestedWithContext(arg, reason, f, "")
+}
+
+func (a *analyzer) nestedWithContext(arg Arg, reason errcode.Text, f frame, enclosing string) {
 	if arg.Dynamic {
 		a.uncertain(f.script, reason, f.via)
 		return
 	}
-	a.script(arg.Value, f.via, f.depth+1)
+	a.scriptWithContext(arg.Value, enclosing, f.via, f.depth+1)
 }
 
 func (a *analyzer) stdinScripts(f frame) {
@@ -797,11 +823,15 @@ func (a *analyzer) words(src string, list []*syntax.Word) ([]Arg, bool) {
 				return nil, false
 			}
 			a.args++
-			tail, glob := a.literalTail(w)
+			assign := wordIsAssignment(w)
+			var tail, glob string
+			if !assign {
+				tail, glob = a.literalTail(w)
+			}
 			if !a.chargeArgBytes(len(raw) + len(tail) + len(glob)) {
 				return nil, false
 			}
-			args = append(args, Arg{Dynamic: true, raw: raw, tail: tail, glob: glob})
+			args = append(args, Arg{Dynamic: true, raw: raw, tail: tail, glob: glob, assign: assign})
 			continue
 		}
 		// Expand braces before removing quotes so each resulting argument keeps
@@ -885,6 +915,43 @@ func dynamic(w *syntax.Word) bool {
 		return !found
 	})
 	return found
+}
+
+// wordIsAssignment reports whether a dynamic word has a static leading
+// NAME=... environment assignment prefix (e.g. PATH="$HOME/bin").
+func wordIsAssignment(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) == 0 {
+		return false
+	}
+	var prefix strings.Builder
+	var collect func(parts []syntax.WordPart) bool
+	collect = func(parts []syntax.WordPart) bool {
+		for _, part := range parts {
+			switch p := part.(type) {
+			case *syntax.Lit:
+				prefix.WriteString(p.Value)
+				if strings.ContainsRune(p.Value, '=') {
+					return true
+				}
+			case *syntax.SglQuoted:
+				prefix.WriteString(p.Value)
+				if strings.ContainsRune(p.Value, '=') {
+					return true
+				}
+			case *syntax.DblQuoted:
+				if collect(p.Parts) {
+					return true
+				}
+			default:
+				return false
+			}
+		}
+		return false
+	}
+	if !collect(w.Parts) {
+		return false
+	}
+	return isAssignment(prefix.String())
 }
 
 func (a *analyzer) literalTail(w *syntax.Word) (string, string) {

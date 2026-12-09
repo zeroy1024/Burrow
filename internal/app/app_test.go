@@ -1324,3 +1324,266 @@ func TestLockedBootHydratesSettingsAndSaveWorkspaceAsync(t *testing.T) {
 		t.Fatalf("SavedWorkspace = %+v, want section Files", saved)
 	}
 }
+
+func TestPersistWriterCancelsQueuedAndWaitsInFlight(t *testing.T) {
+	w := NewPersistWriter()
+	defer w.Close()
+
+	// Block the worker with job 1.
+	j1Started := make(chan struct{})
+	j1Release := make(chan struct{})
+	j1Done := w.SubmitAsync(context.Background(), func(context.Context) error {
+		close(j1Started)
+		<-j1Release
+		return nil
+	})
+	<-j1Started
+
+	// Job 2 is queued behind job 1; cancelling its ctx must return immediately
+	// without executing job 2.
+	j2Ctx, j2Cancel := context.WithCancel(context.Background())
+	var j2Ran atomic.Bool
+	j2ErrCh := make(chan error, 1)
+	go func() {
+		j2ErrCh <- w.Submit(j2Ctx, func(context.Context) error {
+			j2Ran.Store(true)
+			return nil
+		})
+	}()
+	// Give job 2 a brief moment to enqueue, then cancel.
+	time.Sleep(15 * time.Millisecond)
+	j2Cancel()
+	select {
+	case err := <-j2ErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued canceled job err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued canceled Submit did not return promptly while worker was busy")
+	}
+
+	// Release job 1 and verify job 2 never ran.
+	close(j1Release)
+	if err := <-j1Done; err != nil {
+		t.Fatalf("job 1 err = %v", err)
+	}
+	if j2Ran.Load() {
+		t.Fatal("canceled queued job unexpectedly ran")
+	}
+
+	// Job 3 starts executing; cancelling its ctx mid-flight must NOT cause
+	// Submit to return before job 3 completes its own commit outcome.
+	j3Ctx, j3Cancel := context.WithCancel(context.Background())
+	j3Started := make(chan struct{})
+	j3AllowFinish := make(chan struct{})
+	var j3Finished atomic.Bool
+	j3ErrCh := make(chan error, 1)
+	go func() {
+		j3ErrCh <- w.Submit(j3Ctx, func(context.Context) error {
+			close(j3Started)
+			<-j3AllowFinish
+			j3Finished.Store(true)
+			return nil
+		})
+	}()
+	<-j3Started
+	j3Cancel()
+	select {
+	case err := <-j3ErrCh:
+		t.Fatalf("in-flight Submit returned early (%v) before work finished", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+	close(j3AllowFinish)
+	if err := <-j3ErrCh; err != nil {
+		t.Fatalf("in-flight committed job err = %v, want nil", err)
+	}
+	if !j3Finished.Load() {
+		t.Fatal("Submit returned before job 3 finished")
+	}
+}
+
+func TestChangeVaultProtectionCancelNoRaceOrPrematureReady(t *testing.T) {
+	ctx := t.Context()
+	a := New(Capabilities{DataDir: t.TempDir()}, DesktopProfile())
+	defer func() { _ = a.PrepareQuit(context.Background()) }()
+	if err := a.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold the PersistWriter so ChangeVaultProtection queues behind it, then
+	// cancel before apply runs to verify CancelProtectionChange runs race-free.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	a.PersistWriter().SubmitAsync(ctx, func(context.Context) error {
+		close(started)
+		<-release
+		return nil
+	})
+	<-started
+
+	changeCtx, cancel := context.WithCancel(ctx)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- a.ChangeVaultProtection(changeCtx, catalog.ProtectionChangeRequest{
+			Kind:    catalog.ProtectionEnable,
+			New:     "secret-pass",
+			Confirm: "secret-pass",
+		})
+	}()
+	waitForCondition(t, 2*time.Second, func() bool {
+		return a.Catalog().VaultStatus().Changing
+	})
+	cancel()
+	err := <-errCh
+	close(release)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ChangeVaultProtection(canceled) = %v, want context.Canceled", err)
+	}
+	if a.Catalog().VaultStatus().Changing {
+		t.Fatal("VaultStatus.Changing remained true after canceled ChangeVaultProtection")
+	}
+	if a.Phase() != PhaseReady {
+		t.Fatalf("Phase() = %s, want PhaseReady after queued cancel", a.Phase())
+	}
+}
+
+func TestEnterBackgroundReservesSaveBudgetFromDeadline(t *testing.T) {
+	// Tight deadline (< 2s): splits 50/50 so desktop save retains half the budget.
+	shortCtx, shortCancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
+	defer shortCancel()
+	shortDeadline, _ := shortCtx.Deadline()
+	trCtx, trCancel := backgroundTransferContext(shortCtx, true)
+	defer trCancel()
+	trDeadline, ok := trCtx.Deadline()
+	if !ok {
+		t.Fatal("expected bounded transfer deadline")
+	}
+	if reserved := shortDeadline.Sub(trDeadline); reserved < 150*time.Millisecond || reserved > 250*time.Millisecond {
+		t.Fatalf("short deadline reserve = %v, want ~200ms", reserved)
+	}
+
+	// Generous deadline (> 2s): caps reserve at 1s so transfer pause gets the rest.
+	longCtx, longCancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer longCancel()
+	longDeadline, _ := longCtx.Deadline()
+	longTrCtx, longTrCancel := backgroundTransferContext(longCtx, true)
+	defer longTrCancel()
+	longTrDeadline, ok := longTrCtx.Deadline()
+	if !ok {
+		t.Fatal("expected bounded transfer deadline for long context")
+	}
+	if reserved := longDeadline.Sub(longTrDeadline); reserved != time.Second {
+		t.Fatalf("long deadline reserve = %v, want 1s", reserved)
+	}
+
+	// End-to-end: EnterBackground queues desktop workspace + preferences BEFORE
+	// pausing an active transfer, so even when the transfer pauses and persists
+	// into the shared PersistWriter, desktop state commits first and reads back
+	// intact from SQLite.
+	workerRunning := make(chan struct{})
+	desktopSavedBeforeTransferPause := atomic.Bool{}
+	transferPausePersistRan := atomic.Bool{}
+	var a *App
+	a = New(Capabilities{
+		DataDir: t.TempDir(),
+		WorkspaceSnapshot: func() workspace.Snapshot {
+			return workspace.Snapshot{
+				Version: 2,
+				Section: workspace.Files,
+			}
+		},
+		TransferOptions: &transfer.Options{
+			MaxConcurrent: 1,
+			OpenClient: func(ctx context.Context, _ transfer.SessionSpec) (fileclient.Client, error) {
+				select {
+				case <-workerRunning:
+				default:
+					close(workerRunning)
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+			OnPersist: func(ctx context.Context, payload transfer.PersistPayload) error {
+				for _, task := range payload.Snapshot.Tasks {
+					if task.State == transfer.Paused {
+						// Verify desktop preferences + workspace were already flushed ahead of
+						// the transfer pause write on the shared PersistWriter.
+						var raw []byte
+						if found, err := a.Store().ReadSetting(context.Background(), "preferences", &raw); err == nil && found && bytes.Contains(raw, []byte(`"confirmCloseActive":false`)) {
+							desktopSavedBeforeTransferPause.Store(true)
+						}
+						transferPausePersistRan.Store(true)
+					}
+				}
+				return a.SaveTransfersWithMCP(ctx, payload)
+			},
+		},
+	}, DesktopProfile())
+	defer func() { _ = a.PrepareQuit(context.Background()) }()
+	if err := a.Boot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	srcDir := t.TempDir()
+	srcFile := filepath.Join(srcDir, "payload.bin")
+	if err := os.WriteFile(srcFile, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Transfer().Enqueue(transfer.EnqueueRequest{
+		Context: t.Context(),
+		Owner:   transfer.OwnerDesktop,
+		Session: transfer.SessionSpec{
+			ViewID: "tab-1",
+			Endpoint: profile.Endpoint{
+				Config:   profile.Config{ID: "host-bg", Auth: "password"},
+				Name:     "bg",
+				Host:     "127.0.0.1",
+				Port:     22,
+				User:     "u",
+				Protocol: "sftp",
+			},
+			LocalDir:  srcDir,
+			RemoteDir: "/tmp",
+		},
+		SourcePath:     srcFile,
+		TargetPath:     "/tmp/payload.bin",
+		Entry:          fileclient.Entry{Name: "payload.bin", Size: 7},
+		ConflictPolicy: "overwrite",
+	}); err != nil {
+		t.Fatalf("Enqueue active transfer: %v", err)
+	}
+	select {
+	case <-workerRunning:
+	case <-time.After(3 * time.Second):
+		t.Fatal("active transfer worker did not start")
+	}
+
+	prefs := a.Catalog().Snapshot().Preferences
+	prefs.ConfirmCloseActive = false
+	if err := a.Catalog().UpdatePreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
+	bgCtx, bgCancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer bgCancel()
+	if err := a.EnterBackground(bgCtx); err != nil {
+		t.Fatalf("EnterBackground with active transfer: %v", err)
+	}
+	if !transferPausePersistRan.Load() {
+		t.Fatal("expected active transfer pause to persist during EnterBackground")
+	}
+	if !desktopSavedBeforeTransferPause.Load() {
+		t.Fatal("desktop state was not committed ahead of transfer pause persistence")
+	}
+	var rawPrefs []byte
+	found, err := a.Store().ReadSetting(t.Context(), "preferences", &rawPrefs)
+	if err != nil || !found || !bytes.Contains(rawPrefs, []byte(`"confirmCloseActive":false`)) {
+		t.Fatalf("desktop preferences not durably saved on EnterBackground: found=%v err=%v raw=%s", found, err, rawPrefs)
+	}
+	initial, err := catalog.ReadInitialData(t.Context(), a.Store())
+	if err != nil || initial.Catalog.Workspace == nil {
+		t.Fatalf("workspace not durably saved on EnterBackground: ws=%v err=%v", initial.Catalog.Workspace, err)
+	}
+	ws, err := DecodeWorkspace(*initial.Catalog.Workspace)
+	if err != nil || ws.Section != workspace.Files {
+		t.Fatalf("decoded workspace on EnterBackground = %+v, err=%v; want Section=Files", ws, err)
+	}
+}

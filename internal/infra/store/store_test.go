@@ -835,3 +835,111 @@ func TestWriteTxUsesBeginImmediateAndAvoidsBusySnapshot(t *testing.T) {
 		t.Fatalf("concurrent write contention failed: %v", err)
 	}
 }
+
+func TestHostKeyAlgorithmsReturnsActiveOnly(t *testing.T) {
+	ctx := t.Context()
+	db, _ := openTestStore(t)
+
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edPub, err := ssh.NewPublicKey(edPriv.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TrustHostKey(ctx, "example.test:22", nil, edPub); err != nil {
+		t.Fatalf("TrustHostKey: %v", err)
+	}
+	algos, err := db.HostKeyAlgorithms(ctx, "example.test", 22)
+	if err != nil {
+		t.Fatalf("HostKeyAlgorithms: %v", err)
+	}
+	if !slices.Equal(algos, []string{ssh.KeyAlgoED25519}) {
+		t.Fatalf("HostKeyAlgorithms = %v, want [%s]", algos, ssh.KeyAlgoED25519)
+	}
+	// Revoking the key must exclude it from HostKeyAlgorithms.
+	if err := db.RevokeHostKey(ctx, edPub); err != nil {
+		t.Fatalf("RevokeHostKey: %v", err)
+	}
+	algos, err = db.HostKeyAlgorithms(ctx, "example.test", 22)
+	if err != nil {
+		t.Fatalf("HostKeyAlgorithms after revoke: %v", err)
+	}
+	if len(algos) != 0 {
+		t.Fatalf("HostKeyAlgorithms after revoke = %v, want empty", algos)
+	}
+}
+
+func TestSaveTransfersWithMCPSyncsQueuedStatesWithoutOverwritingTerminal(t *testing.T) {
+	ctx := t.Context()
+	db, _ := openTestStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	op := MCPOperation{
+		ID: "op-sync", KeyID: "key", ConnectionID: "conn",
+		Action: "files_upload", Status: "queued", StartedAt: now,
+	}
+	if err := db.MCPBegin(ctx, op, nil); err != nil {
+		t.Fatal(err)
+	}
+	queue := Transfers{
+		NextID: 2, NextBatchID: 2,
+		Batches:  []TransferBatch{{ID: 1}},
+		Sessions: []TransferValue{{ID: 1, Value: []byte(`{}`)}},
+		Tasks:    []TransferTask{{ID: 1, BatchID: 1, SessionID: 1, Value: []byte(`{}`)}},
+	}
+	task := MCPTask{
+		ID: 1, OperationID: op.ID, KeyID: op.KeyID, ConnectionID: op.ConnectionID,
+		State: "queued", Total: 10, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pausing an in-queue task syncs both mcp_tasks and mcp_operations atomically.
+	task.State, task.UpdatedAt = "paused", now.Add(time.Second)
+	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
+		t.Fatal(err)
+	}
+	gotOp, err := db.MCPOperation(ctx, op.ID)
+	if err != nil || gotOp.Status != "paused" || !gotOp.FinishedAt.IsZero() {
+		t.Fatalf("paused sync op = %+v, err=%v", gotOp, err)
+	}
+
+	// Temporary-file cleanup failure after cancel_requested syncs failure state and reason.
+	task.State, task.UpdatedAt = "cancel_requested", now.Add(2*time.Second)
+	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
+		t.Fatal(err)
+	}
+	task.State, task.Error, task.UpdatedAt = "failed", "cleanup failed: permission denied", now.Add(3*time.Second)
+	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
+		t.Fatal(err)
+	}
+	gotTask, err := db.MCPTask(ctx, task.ID)
+	if err != nil || gotTask.State != "failed" || gotTask.Error != task.Error {
+		t.Fatalf("failed cleanup sync task = %+v, err=%v", gotTask, err)
+	}
+	gotOp, err = db.MCPOperation(ctx, op.ID)
+	if err != nil || gotOp.Status != "failed" || gotOp.Error != task.Error || gotOp.FinishedAt.IsZero() {
+		t.Fatalf("failed cleanup sync op = %+v, err=%v", gotOp, err)
+	}
+
+	// Committed terminal cancellation cannot be overwritten by a stale in-queue snapshot.
+	cancelled := task
+	cancelled.State, cancelled.Error, cancelled.UpdatedAt = "cancelled", "", now.Add(4*time.Second)
+	empty := Transfers{NextID: 2, NextBatchID: 2}
+	if err := db.SaveTransfersWithMCP(ctx, empty, nil, MCPTaskFinalization{Task: cancelled}); err != nil {
+		t.Fatal(err)
+	}
+	stale := task
+	stale.State, stale.UpdatedAt = "running", now.Add(5*time.Second)
+	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{stale}); err != nil {
+		t.Fatal(err)
+	}
+	gotTask, _ = db.MCPTask(ctx, task.ID)
+	gotOp, _ = db.MCPOperation(ctx, op.ID)
+	if gotTask.State != "cancelled" || gotOp.Status != "cancelled" {
+		t.Fatalf("stale snapshot overwrote terminal state: task=%q op=%q", gotTask.State, gotOp.Status)
+	}
+}

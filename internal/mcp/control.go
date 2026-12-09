@@ -15,6 +15,7 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
@@ -84,17 +85,93 @@ func (c *Controller) Start(ctx context.Context) error {
 		return err
 	}
 	err := c.service.Start(ctx)
+	if err == nil {
+		c.startAutoPrune()
+	}
 	c.markDirty()
 	return err
 }
 
-// StartIfEnabled starts the MCP HTTP server only if the saved MCP config has
-// Enabled set and the application is PhaseReady.
+func (c *Controller) runAutoPruneOnce() {
+	if c.isClosing() || c.app == nil || !c.app.BusinessReady() || c.service == nil {
+		return
+	}
+	cfg, _, _, _ := c.service.Status()
+	if !cfg.AutoPrune || cfg.RetentionDays < 1 || cfg.RetentionDays > 3650 {
+		return
+	}
+	db := c.app.Store()
+	if db == nil {
+		return
+	}
+	done := c.app.PersistWriter().SubmitAsync(c.app.Context(), func(wctx context.Context) error {
+		if c.isClosing() || c.app == nil || !c.app.BusinessReady() || c.service == nil {
+			return nil
+		}
+		latest, _, _, _ := c.service.Status()
+		if !latest.AutoPrune || latest.RetentionDays < 1 || latest.RetentionDays > 3650 {
+			return nil
+		}
+		pruneCtx, cancel := context.WithTimeout(wctx, 10*time.Second)
+		defer cancel()
+		cutoff := time.Now().AddDate(0, 0, -latest.RetentionDays)
+		if err := db.MCPPrune(pruneCtx, cutoff); err != nil {
+			return err
+		}
+		c.markDataDirty()
+		return nil
+	})
+	c.startAsync(func() {
+		c.observeAutoPrune(done)
+	})
+}
+
+func (c *Controller) observeAutoPrune(done <-chan error) {
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, app.ErrPersistWriterClosed) && c.app.Phase() != app.PhaseQuitting {
+			if c.onStorageFault != nil {
+				c.onStorageFault(fmt.Errorf("prune MCP audit records: %w", err))
+			}
+		}
+	case <-c.pruneStop:
+	}
+}
+
+func (c *Controller) startAutoPrune() bool {
+	started := false
+	c.pruneOnce.Do(func() {
+		started = true
+		c.startAsync(func() {
+			c.runAutoPruneOnce()
+			ticker := time.NewTicker(24 * time.Hour)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-c.pruneStop:
+					return
+				case <-c.app.Context().Done():
+					return
+				case <-ticker.C:
+					c.runAutoPruneOnce()
+				}
+			}
+		})
+	})
+	return started
+}
+
+// StartIfEnabled starts the MCP HTTP server if Enabled is set, and resumes
+// scheduled audit pruning if AutoPrune is enabled, when the application is
+// PhaseReady.
 func (c *Controller) StartIfEnabled(ctx context.Context) error {
-	if c.closed.Load() || !c.app.BusinessReady() {
+	if c.isClosing() || !c.app.BusinessReady() {
 		return nil
 	}
 	cfg, _, _, _ := c.service.Status()
+	if cfg.AutoPrune {
+		c.startAutoPrune()
+	}
 	if !cfg.Enabled {
 		return nil
 	}
@@ -123,25 +200,79 @@ func (c *Controller) Stop(ctx context.Context) error {
 	return err
 }
 
-// Close permanently shuts down the MCP controller, unregistering its trim hook,
-// closing the approval queue, activity batcher, HTTP service, and ScopeMCP
-// transports. Close is idempotent.
+// Close permanently shuts down the MCP controller, stopping HTTP requests,
+// quiescing running MCP transfers while preserving audit state transitions and
+// file finalization hooks, closing ScopeMCP transports, and waiting for
+// background audit observers. If MCP transfers are still draining when the
+// close wait expires, Close returns an error wrapping ErrMCPTransfersDraining
+// while application-side persistence continues recording their audit updates.
+// Close is idempotent.
 func (c *Controller) Close() error {
 	c.closeOnce.Do(func() {
-		c.closed.Store(true)
-		if c.unregisterTrim != nil {
-			c.unregisterTrim()
+		// Reject new incoming work immediately while keeping handleTransferStateChange
+		// active until MCP transfers finish quiescing so paused/final audit states
+		// are recorded.
+		c.closing.Store(true)
+		if c.pruneStop != nil {
+			close(c.pruneStop)
 		}
 		if c.approvals != nil {
 			c.approvals.Close()
 		}
-		if c.activity != nil {
-			c.activity.Close()
-		}
 		if c.service != nil {
 			c.closeErr = c.service.Close()
 		}
+		var tr *svctransfer.Service
+		appRef := c.app
+		if appRef != nil {
+			tr = appRef.Transfer()
+		}
+		if tr != nil {
+			_ = tr.QuiesceByMCPKey("", true)
+		}
 		c.closeMCPTransports()
+		if tr != nil {
+			quiesceCtx, cancel := context.WithTimeout(context.Background(), mcpCloseQuiesceTimeout)
+			quiesceErr := tr.WaitMCPQuiesced(quiesceCtx)
+			cancel()
+			if quiesceErr != nil {
+				c.closeErr = errors.Join(c.closeErr, fmt.Errorf("%w: %v", ErrMCPTransfersDraining, quiesceErr))
+			}
+		}
+		c.closed.Store(true)
+		c.asyncMu.Lock()
+		c.asyncClosed = true
+		c.asyncMu.Unlock()
+		if tr != nil {
+			// Install stateless fail-closed hooks so this closed Controller can be
+			// released without allowing paused or straggling MCP transfers to resume
+			// or bypass authorization checks, while per-file audit writes continue
+			// through App.RecordMCPTransferNode and task/operation states commit
+			// atomically via App.SaveTransfersWithMCP.
+			tr.SetMCPHooks(svctransfer.MCPHooks{
+				MCPAccepting: func() bool { return false },
+				MCPCheck: func(context.Context, svctransfer.TaskSnapshot, fileclient.Client, fileclient.Client, *svctransfer.Node, string) error {
+					return ErrControllerClosed
+				},
+				MCPFinish: func(ctx context.Context, task svctransfer.TaskSnapshot, node *svctransfer.Node, result error) error {
+					if appRef == nil {
+						return nil
+					}
+					return appRef.RecordMCPTransferNode(ctx, task, node, result)
+				},
+			})
+		}
+		if appRef != nil {
+			if cn := appRef.Conn(); cn != nil {
+				cn.SetPromptStateHook(nil)
+			}
+		}
+		if c.unregisterTrim != nil {
+			c.unregisterTrim()
+		}
+		if c.activity != nil {
+			c.activity.Close()
+		}
 		c.asyncWG.Wait()
 	})
 	return c.closeErr
@@ -162,10 +293,19 @@ func (c *Controller) Configure(ctx context.Context, cfg Config) error {
 			return err
 		}
 	}
+	prevCfg, _, _, _ := c.service.Status()
 	err := c.service.Configure(ctx, cfg)
-	if err == nil && !cfg.Enabled {
-		c.approvals.CancelAll()
-		c.closeMCPTransports()
+	if err == nil {
+		if !cfg.Enabled {
+			c.approvals.CancelAll()
+			c.closeMCPTransports()
+		}
+		if cfg.Enabled || cfg.AutoPrune {
+			started := c.startAutoPrune()
+			if !started && cfg.AutoPrune && !prevCfg.AutoPrune {
+				c.startAsync(c.runAutoPruneOnce)
+			}
+		}
 	}
 	c.markDirty()
 	return err
@@ -554,7 +694,7 @@ func (c *Controller) ControlTask(ctx context.Context, taskID int, action string)
 	if ctx == nil {
 		ctx = c.app.Context()
 	}
-	if c.closed.Load() {
+	if c.isClosing() {
 		return ErrControllerClosed
 	}
 	err := c.backend.ControlTask(ctx, taskID, action)
@@ -629,7 +769,7 @@ func ValidateMigration(ctx context.Context, db *store.Store) error {
 }
 
 func (c *Controller) checkReady(ctx context.Context) error {
-	if c.closed.Load() {
+	if c.isClosing() {
 		return ErrControllerClosed
 	}
 	return c.backend.Available(ctx)

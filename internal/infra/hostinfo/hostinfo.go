@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
@@ -250,8 +252,47 @@ func (unsupported) Facts(_ context.Context, _ Runner, d Detection) (Facts, error
 	if d.Platform == Other && d.System != "" {
 		name = d.System
 	}
-	return Facts{Platform: d.Platform, Hostname: d.Hostname, Kernel: d.Release, OSID: strings.ToLower(name),
-		OSName: name, CollectedAt: time.Now().UTC()}, nil
+	return sanitizeFacts(Facts{Platform: d.Platform, Hostname: d.Hostname, Kernel: d.Release, OSID: strings.ToLower(name),
+		OSName: name, CollectedAt: time.Now().UTC()}), nil
+}
+
+const (
+	maxRemoteFactFieldBytes = 256
+	maxRemoteErrorBytes     = 1024
+)
+
+func sanitizeRemoteText(s string, maxBytes int) string {
+	if s == "" {
+		return ""
+	}
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	var b strings.Builder
+	b.Grow(min(len(s), maxBytes))
+	for _, r := range s {
+		if unicode.IsControl(r) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
+			if r == '\t' || r == '\n' || r == '\r' {
+				r = ' '
+			} else {
+				continue
+			}
+		}
+		if maxBytes > 0 && b.Len()+utf8.RuneLen(r) > maxBytes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func sanitizeFacts(f Facts) Facts {
+	f.Hostname = sanitizeRemoteText(f.Hostname, maxRemoteFactFieldBytes)
+	f.Kernel = sanitizeRemoteText(f.Kernel, maxRemoteFactFieldBytes)
+	f.OSID = sanitizeRemoteText(f.OSID, maxRemoteFactFieldBytes)
+	f.OSName = sanitizeRemoteText(f.OSName, maxRemoteFactFieldBytes)
+	f.OSVersion = sanitizeRemoteText(f.OSVersion, maxRemoteFactFieldBytes)
+	f.Arch = sanitizeRemoteText(f.Arch, maxRemoteFactFieldBytes)
+	f.Shell = sanitizeRemoteText(f.Shell, maxRemoteFactFieldBytes)
+	return f
 }
 
 func (unsupported) NewSampler(Runner) Sampler { return unsupportedSampler{} }

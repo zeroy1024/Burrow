@@ -25,6 +25,7 @@ type streamSize struct{ cols, rows int }
 type outbound struct {
 	data   []byte
 	resize streamSize
+	user   bool
 }
 
 // Terminal owns exactly one VT and one SSH stream. The render state is a
@@ -72,6 +73,9 @@ type Terminal struct {
 	writeMu                  sync.Mutex
 	writeReady               *sync.Cond
 	out                      []outbound
+	outBytes                 int
+	onWriteDrop              func()
+	dropNotified             bool
 	stopped                  bool
 }
 
@@ -310,29 +314,65 @@ func (t *Terminal) stopWrites() {
 	t.writeMu.Lock()
 	t.stopped = true
 	t.out = nil
+	t.outBytes = 0
+	t.dropNotified = false
 	t.writeReady.Broadcast()
 	t.writeMu.Unlock()
 }
+
+// SetOnWriteDrop registers a callback invoked when explicit user input is
+// dropped because the outbound SSH write queue reached maxTerminalOutboundBytes.
+func (t *Terminal) SetOnWriteDrop(fn func()) {
+	t.writeMu.Lock()
+	t.onWriteDrop = fn
+	t.writeMu.Unlock()
+}
+
+const maxTerminalOutboundBytes = 4 << 20
+
 func (t *Terminal) queueWrite(b []byte) {
 	if len(b) != 0 {
 		t.enqueue(outbound{data: bytes.Clone(b)})
 	}
 }
+func (t *Terminal) queueUserWrite(b []byte) {
+	if len(b) != 0 {
+		t.enqueue(outbound{data: bytes.Clone(b), user: true})
+	}
+}
 func (t *Terminal) enqueue(m outbound) {
+	var notifyDrop func()
 	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-	if t.stopped {
-		return
+	if !t.stopped {
+		// Consecutive resizes without intervening input can share the latest size.
+		if n := len(t.out); m.resize.cols > 0 && n > 0 && t.out[n-1].resize.cols > 0 {
+			t.out[n-1] = m
+			t.writeReady.Signal()
+		} else if len(m.data) > 0 && t.outBytes+len(m.data) > maxTerminalOutboundBytes {
+			// Drop overflowed outbound bursts (e.g. remote VT query amplification
+			// under SSH receive-window backpressure) rather than exhausting memory.
+			// Surface feedback when explicit user input cannot be queued.
+			if m.user && t.onWriteDrop != nil {
+				if len(t.out) == 0 || !t.dropNotified {
+					if len(t.out) > 0 {
+						t.dropNotified = true
+					}
+					notifyDrop = t.onWriteDrop
+				}
+			}
+		} else {
+			t.outBytes += len(m.data)
+			t.out = append(t.out, m)
+			t.writeReady.Signal()
+		}
 	}
-	// Consecutive resizes without intervening input can share the latest size.
-	if n := len(t.out); m.resize.cols > 0 && n > 0 && t.out[n-1].resize.cols > 0 {
-		t.out[n-1] = m
-	} else {
-		t.out = append(t.out, m)
+	t.writeMu.Unlock()
+	if notifyDrop != nil {
+		notifyDrop()
 	}
-	t.writeReady.Signal()
 }
 func (t *Terminal) writeLoop() {
+	defer t.stopWrites()
 	for {
 		t.writeMu.Lock()
 		for !t.stopped && len(t.out) == 0 {
@@ -344,6 +384,8 @@ func (t *Terminal) writeLoop() {
 		}
 		q := t.out
 		t.out = nil
+		t.outBytes = 0
+		t.dropNotified = false
 		t.writeMu.Unlock()
 		for _, m := range q {
 			var err error

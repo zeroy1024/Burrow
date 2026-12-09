@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/localfs"
@@ -133,14 +134,43 @@ func (a *App) EnterBackground(ctx context.Context) error {
 		return nil
 	}
 
-	var flushErr error
-	if a.Store() != nil && a.businessInitialized.Load() {
-		flushErr = errors.Join(a.SaveDesktopState(ctx, nil), a.writer.Flush(ctx))
+	needSave := a.Store() != nil && a.businessInitialized.Load()
+	var desktopSaveDone <-chan error
+	if needSave {
+		// Submit desktop state persistence before pausing transfers so slow
+		// transfer checkpoint writes cannot occupy PersistWriter ahead of
+		// workspace and preference durability before a tight deadline expires.
+		desktopSaveDone = a.SaveDesktopStateAsync(ctx, nil)
 	}
-	a.transfer.OnBackground(ctx)
+	transferCtx, cancelTransfer := backgroundTransferContext(ctx, needSave)
+	a.transfer.OnBackground(transferCtx)
+	cancelTransfer()
+	var flushErr error
+	if needSave {
+		flushErr = errors.Join(waitPersistResult(ctx, desktopSaveDone), a.writer.Flush(ctx))
+	}
 	a.conn.OnBackground()
 	a.NotifyDirty(TopicLifecycle)
 	return flushErr
+}
+
+// backgroundTransferContext caps how much of a deadline-bounded backgrounding
+// context transfer.OnBackground may consume so SaveDesktopState and writer.Flush
+// still have guaranteed time to persist desktop state before ctx expires.
+func backgroundTransferContext(ctx context.Context, reserveForSave bool) (context.Context, context.CancelFunc) {
+	if !reserveForSave {
+		return ctx, func() {}
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return ctx, func() {}
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return ctx, func() {}
+	}
+	reserve := min(time.Second, remaining/2)
+	return context.WithDeadline(ctx, deadline.Add(-reserve))
 }
 
 // EnterForeground resumes foreground operation after EnterBackground: calls
@@ -299,6 +329,39 @@ func (a *App) resetBootFlag() {
 	a.stateMu.Unlock()
 }
 
+func (a *App) recomputePhase() {
+	if a.Phase() == PhaseQuitting {
+		return
+	}
+	a.SetPhase(a.desiredNonQuittingPhase())
+}
+
+func (a *App) desiredNonQuittingPhase() Phase {
+	vm := a.Vault()
+	status := a.catalog.VaultStatus()
+	if status.MigrationNeeded {
+		return PhaseMigrating
+	}
+	if vm == nil || !vm.Unlocked() || !status.Unlocked || status.Blocked || status.Changing {
+		return PhaseLocked
+	}
+	if !a.businessInitialized.Load() {
+		return PhaseLocked
+	}
+	if a.MigrationStage() != "" {
+		return PhaseMigrating
+	}
+	return PhaseReady
+}
+
+func (a *App) restorePhaseAfterQuitAbort(previousPhase Phase) {
+	if previousPhase == PhaseBooting && a.Store() == nil {
+		a.SetPhase(PhaseBooting)
+		return
+	}
+	a.SetPhase(a.desiredNonQuittingPhase())
+}
+
 // UnlockVault unlocks a password-protected vault, loads initial business data
 // on first unlock, and transitions Phase to PhaseReady.
 func (a *App) UnlockVault(ctx context.Context, password []byte) error {
@@ -382,6 +445,11 @@ func (a *App) MigrateLegacyVault(ctx context.Context, temporary map[string]strin
 }
 
 func (a *App) initializeBusiness(ctx context.Context) error {
+	a.initMu.Lock()
+	defer a.initMu.Unlock()
+	if a.businessInitialized.Load() {
+		return nil
+	}
 	db := a.Store()
 	if db == nil {
 		return ErrNotBooted

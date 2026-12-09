@@ -59,7 +59,8 @@ jobs:
           BURROW_WORKFLOW_REVISION: ${{ github.workflow_sha }}
         run: |
           git show "$BURROW_WORKFLOW_REVISION:tools/check/check-secrets.sh" > "$RUNNER_TEMP/burrow-check-secrets.sh"
-          bash "$RUNNER_TEMP/burrow-check-secrets.sh"
+          git show "$BURROW_WORKFLOW_REVISION:.gitleaks.toml" > "$RUNNER_TEMP/burrow-gitleaks.toml"
+          bash "$RUNNER_TEMP/burrow-check-secrets.sh" --config "$RUNNER_TEMP/burrow-gitleaks.toml"
 
       - name: 安装系统依赖
         run: |
@@ -276,7 +277,7 @@ jobs:
           trap 'rm -f "$burrow_certificate"' EXIT
           burrow_keychain_password="$(openssl rand -base64 32)"
           echo "::add-mask::$burrow_keychain_password"
-          printf '%s' "$MACOS_CERTIFICATE_BASE64" | base64 --decode > "$burrow_certificate"
+          python3 -c 'import base64, os, pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(os.environ["MACOS_CERTIFICATE_BASE64"]))' "$burrow_certificate"
           security create-keychain -p "$burrow_keychain_password" "$burrow_keychain"
           security set-keychain-settings -lut 21600 "$burrow_keychain"
           security unlock-keychain -p "$burrow_keychain_password" "$burrow_keychain"
@@ -300,7 +301,7 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
           : "${MYGO_UPDATER_PRIVATE_KEY:?Configure the MYGO_UPDATER_PRIVATE_KEY repository secret}"
-          uv run --script tools/build/build-macos.py --arch arm64 --build-only
+          python3 -B tools/build/build-macos.py --arch arm64 --build-only
 
       - name: 打包 macOS DMG 与 ZIP
         run: uv run --script tools/build/build-macos.py --arch arm64 --dmg-only
@@ -451,7 +452,7 @@ jobs:
 
   release:
     name: 汇总产物并上传 Release 草稿
-    needs: [windows, macos]
+    needs: [verify, windows, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -462,7 +463,23 @@ jobs:
         shell: bash
     env:
       GH_TOKEN: ${{ github.token }}
+      BURROW_VERIFIED_REVISION: ${{ needs.verify.outputs.revision }}
     steps:
+      - name: 复核标签指向已验证提交
+        run: |
+          ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$BURROW_RELEASE_TAG")"
+          obj_type="$(printf '%s' "$ref_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["type"])')"
+          obj_sha="$(printf '%s' "$ref_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')"
+          while [ "$obj_type" = "tag" ]; do
+            tag_json="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$obj_sha")"
+            obj_type="$(printf '%s' "$tag_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["type"])')"
+            obj_sha="$(printf '%s' "$tag_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')"
+          done
+          if [ "$obj_sha" != "$BURROW_VERIFIED_REVISION" ]; then
+            echo "Tag $BURROW_RELEASE_TAG now points to $obj_sha, expected verified commit $BURROW_VERIFIED_REVISION" >&2
+            exit 1
+          fi
+
       - name: 下载本次运行的产物
         run: |
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/artifacts"
@@ -480,12 +497,26 @@ jobs:
 
           version = os.environ["BURROW_RELEASE_TAG"].removeprefix("v")
           expected = [f"burrow-{version}-arm64.dmg", f"burrow-setup-{version}-amd64.exe", f"burrow-setup-{version}-arm64.exe"]
+          shared_notes = None
           for target in ("darwin-arm64", "windows-amd64", "windows-arm64"):
               manifest = json.loads(Path(f"update-{target}.json").read_text(encoding="utf-8"))
               if manifest["version"] != version:
                   raise SystemExit(f"Update manifest version differs from the tag: {target}")
-              expected.append(manifest["url"].rsplit("/", 1)[1])
-              expected.extend(delta["url"].rsplit("/", 1)[1] for delta in manifest.get("deltas", []))
+              notes = manifest.get("notes", "")
+              if not isinstance(notes, str) or not notes.strip():
+                  raise SystemExit(f"Update manifest missing release notes: {target}")
+              if shared_notes is None:
+                  shared_notes = notes
+              elif notes != shared_notes:
+                  raise SystemExit(f"Update manifest notes differ across targets: {target}")
+              for item in (manifest, *manifest.get("deltas", [])):
+                  name = item["url"].rsplit("/", 1)[1]
+                  expected.append(name)
+                  artifact = Path(name)
+                  if not artifact.is_file() or artifact.stat().st_size != item["size"]:
+                      raise SystemExit(f"Release artifact size differs from manifest: {name}")
+                  if not str(item.get("signature", "")).strip():
+                      raise SystemExit(f"Release manifest missing signature for {name}")
           published = sorted(path.name for path in Path(".").iterdir() if not path.name.startswith("update-"))
           if published != sorted(expected):
               raise SystemExit(f"Release files differ from the manifests: {published}")
@@ -493,7 +524,7 @@ jobs:
               "".join(f"{hashlib.sha256(Path(name).read_bytes()).hexdigest()}  {name}\n" for name in published),
               encoding="utf-8",
           )
-          Path(os.environ["RUNNER_TEMP"], "notes.md").write_text(manifest["notes"] + "\n", encoding="utf-8")
+          Path(os.environ["RUNNER_TEMP"], "notes.md").write_text(shared_notes + "\n", encoding="utf-8")
           PY
 
       - name: 上传到 Release 草稿

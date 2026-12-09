@@ -110,7 +110,7 @@ func (v *View) agentCardListVirtual(c *ui.Context, items []agentCardItem, conten
 	monoFamily := strings.Join(prefs.FontFamily, ", ")
 	key := agentRecordPaletteKey{
 		theme:       t,
-		scheme:      scheme,
+		scheme:      scheme.PaletteKey(),
 		translucent: translucent,
 		monoFamily:  monoFamily,
 		monoSize:    prefs.FontSize,
@@ -411,10 +411,14 @@ func (v *View) agentSessionsTab(c *ui.Context) {
 	selected, allMode := v.selectedAgentView(views)
 	if !c.WindowHidden() {
 		if allMode {
+			hadUnread := false
 			for _, view := range views {
-				view.unread = false
+				if view.unread {
+					hadUnread = true
+					view.unread = false
+				}
 			}
-			if v.deps.MCP != nil {
+			if hadUnread && v.deps.MCP != nil {
 				v.deps.MCP.Activity().MarkAllRead()
 			}
 		} else if selected.unread {
@@ -1009,7 +1013,7 @@ type agentStatusColors struct {
 
 type agentRecordPaletteKey struct {
 	theme       *theme.Theme
-	scheme      *termtheme.Scheme
+	scheme      termtheme.PaletteKey
 	translucent bool
 	monoFamily  string
 	monoSize    float32

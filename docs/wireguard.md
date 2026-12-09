@@ -26,7 +26,7 @@ The first version supports one peer per gateway. It does not provide server conf
 
 Tunnel addresses require CIDR prefix lengths. Address, DNS, and Allowed IPs lists accept comma-separated entries; repeated list fields are accepted on import. IPv4 and IPv6 are supported. Keys require canonical, nonzero 32-byte Base64 values. The peer key must differ from the client key.
 
-The default MTU is 1420, with supported values from 1280 to 65535. Keepalive defaults to 0 (disabled), with values up to 65535 seconds. Local UDP port 0 uses an ephemeral port; a configured port remains subject to normal OS binding rules.
+The default MTU is 1420, with supported values from 1280 to 65503 on macOS/Linux (1280 to 1984 on Windows). Keepalive defaults to 0 (disabled), with values up to 65535 seconds. Local UDP port 0 uses an ephemeral port; a configured port remains subject to normal OS binding rules.
 
 Imports are limited to 1 MiB and exactly one Interface/Peer pair. Unsupported settings, including `PreUp`, `PostUp`, `PreDown`, `PostDown`, `Table`, `SaveConfig`, and `FwMark`, are rejected with a line number. Their values are not included in the error. Burrow never executes imported text. The original file is not changed or copied into the database as raw configuration.
 

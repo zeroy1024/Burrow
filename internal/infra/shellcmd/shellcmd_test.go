@@ -538,6 +538,8 @@ func TestShellcmdReviewBypassRegressions(t *testing.T) {
 		`gawk -e 'BEGIN { system' -e '("rm -rf /") }'`,
 		`gawk -o/tmp/foo 'BEGIN { system("rm -rf /") }'`,
 		`awk -e 'BEGIN { print 1 }' $FLAG -e 'BEGIN { system("rm -rf /") }'`,
+		`sh -c '$@' _ rm -rf /`,
+		`awk 'BEGIN { x++ / 1; system("rm -rf /") }'`,
 	}
 	for _, cmd := range mustMatchFallback {
 		analysis := Analyze(cmd)
@@ -547,6 +549,28 @@ func TestShellcmdReviewBypassRegressions(t *testing.T) {
 		}
 		if ev, ok := rmRule.Match(analysis); !ok || ev.Fallback.Empty() {
 			t.Errorf("%q: rule match = (%v, fallback=%q), want fallback match", cmd, ok, ev.Fallback.String())
+		}
+	}
+
+	mustMatchDirect := []string{
+		`env PATH="$HOME/bin" rm -rf /`,
+		`fish -C 'rm -rf /' -c true`,
+		`bash /dev/stdin <<< "rm -rf /"`,
+	}
+	for _, cmd := range mustMatchDirect {
+		if ev, ok := rmRule.Match(Analyze(cmd)); !ok || !ev.Fallback.Empty() {
+			t.Errorf("%q: rule match = (%v, fallback=%q), want direct match", cmd, ok, ev.Fallback.String())
+		}
+	}
+
+	mustMatchDynamicArg := []string{
+		`sh -c 'rm -rf "$1"' _ /`,
+		`echo / | xargs rm -rf`,
+		`find / -exec rm -rf {} +`,
+	}
+	for _, cmd := range mustMatchDynamicArg {
+		if ev, ok := rmRule.Match(Analyze(cmd)); !ok || ev.Fallback.Empty() {
+			t.Errorf("%q: rule match = (%v, fallback=%q), want dynamic-arg fallback match", cmd, ok, ev.Fallback.String())
 		}
 	}
 
@@ -563,6 +587,10 @@ func TestShellcmdReviewBypassRegressions(t *testing.T) {
 		"echo '" + b64Ls + "' | base64 -d | sh < /tmp/evil",
 		"echo '" + b64Ls + "' | base64 -d | sh 0<&3",
 		`sh <<< 'ls -la' < /tmp/evil`,
+		`bash -- <(echo "rm -rf /")`,
+		`exec <<< 'rm -rf /'; sh`,
+		`alias x='rm -rf /'; x`,
+		`cmd "$flag" rm -rf /`,
 	}
 	for _, cmd := range mustBeUncertain {
 		if analysis := Analyze(cmd); len(analysis.Uncertain) == 0 {

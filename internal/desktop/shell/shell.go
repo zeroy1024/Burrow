@@ -108,6 +108,7 @@ type Shell struct {
 	toastsMu      sync.Mutex
 	pendingToasts []desktophost.Toast
 	fallbackUIMu  sync.Mutex
+	closing       atomic.Bool
 
 	quitReady          bool
 	quitPending        bool
@@ -199,9 +200,11 @@ func New(cfg Config) *Shell {
 	if cfg.Dialogs != nil {
 		s.dialogs = cfg.Dialogs
 	} else {
+		// Native file pickers block non-cancellably on the main event loop, so
+		// keep them detached from s.workers (waited during OnQuit/finish).
 		s.dialogs = desktophost.NewDialogHost(func() *mygo.Window {
 			return s.windowAtomic.Load()
-		}, s.RunOnUI, &s.workers)
+		}, s.RunOnUI, nil)
 	}
 
 	s.initViews(cfg, version)
@@ -495,6 +498,13 @@ func (s *Shell) initViews(cfg Config, version string) {
 		OnVaultLocked: func() {
 			s.security.ready = false
 			s.security.status = "blocked"
+			s.closeConnections()
+			if s.gateway != nil {
+				s.gateway.ClearSecrets()
+			}
+			if s.settings != nil {
+				s.settings.CancelCredentialWork()
+			}
 			s.syncLifecycle()
 			s.refreshTray()
 		},
@@ -569,6 +579,7 @@ func Run(cfg Config) (runErr error) {
 	}
 
 	finish := sync.OnceFunc(func() {
+		s.closing.Store(true)
 		s.cancel()
 		s.syncLifecycle()
 		s.syncMCPApproverAttached(false)
@@ -706,6 +717,16 @@ func Run(cfg Config) (runErr error) {
 	defer stopActivate()
 
 	stopQuit := mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if e != nil && e.SessionEnding {
+			// OS logout/shutdown ignores PreventDefault; terminate synchronously
+			// without spawning async quit attempts onto the shutting-down loop.
+			s.quitReady = true
+			s.cancel()
+			s.syncLifecycle()
+			s.settings.CancelCredentialWork()
+			s.catalog.ClearTransientState()
+			return
+		}
 		if !s.security.initialized {
 			if s.security.busy || s.settings.IsBusy() {
 				e.PreventDefault()
@@ -843,7 +864,7 @@ func (s *Shell) Invalidate() {
 
 // RunOnUI marshals fn onto the main UI thread (or invokes the test dispatcher).
 func (s *Shell) RunOnUI(fn func()) {
-	if fn == nil {
+	if fn == nil || s.closing.Load() {
 		return
 	}
 	if s.uiDispatch != nil {
@@ -854,8 +875,14 @@ func (s *Shell) RunOnUI(fn func()) {
 		w.Update(fn)
 		return
 	}
+	if s.closing.Load() {
+		return
+	}
 	s.fallbackUIMu.Lock()
 	defer s.fallbackUIMu.Unlock()
+	if s.closing.Load() {
+		return
+	}
 	fn()
 }
 

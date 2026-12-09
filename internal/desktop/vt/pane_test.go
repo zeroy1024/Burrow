@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -439,4 +440,47 @@ func cellsFromString(s string) []glyphCell {
 		out = append(out, glyphCell{column: i, text: string(r)})
 	}
 	return out
+}
+
+func TestOutboundQueueOverflowNotifiesOnUserInputOnly(t *testing.T) {
+	term := &Terminal{}
+	term.writeReady = sync.NewCond(&term.writeMu)
+
+	var drops int
+	term.SetOnWriteDrop(func() { drops++ })
+
+	// Oversized single user write on an empty queue always notifies.
+	oversized := make([]byte, maxTerminalOutboundBytes+1)
+	term.queueUserWrite(oversized)
+	term.queueUserWrite(oversized)
+	if drops != 2 {
+		t.Fatalf("oversized user writes notified %d times, want 2", drops)
+	}
+
+	// Fill the queue with a non-user burst; subsequent non-user overflow stays silent.
+	term.queueWrite(make([]byte, maxTerminalOutboundBytes))
+	term.queueWrite([]byte("vt-reply"))
+	if drops != 2 {
+		t.Fatalf("non-user overflow unexpectedly notified (drops=%d)", drops)
+	}
+
+	// User writes dropped while backed up notify once until the queue drains.
+	term.queueUserWrite([]byte("a"))
+	term.queueUserWrite([]byte("b"))
+	if drops != 3 {
+		t.Fatalf("backed-up user writes notified %d times total, want 3", drops)
+	}
+
+	// Simulate writeLoop draining the queue; next overflow notifies again.
+	term.writeMu.Lock()
+	term.out = nil
+	term.outBytes = 0
+	term.dropNotified = false
+	term.writeMu.Unlock()
+
+	term.queueWrite(make([]byte, maxTerminalOutboundBytes))
+	term.queueUserWrite([]byte("c"))
+	if drops != 4 {
+		t.Fatalf("user write drop after drain notified %d times total, want 4", drops)
+	}
 }

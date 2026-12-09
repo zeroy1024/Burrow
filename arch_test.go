@@ -273,14 +273,28 @@ func checkPackageSpecificImport(t *testing.T, path, pkgDir, rel string, dstLayer
 				strings.HasPrefix(rel, "internal/desktop/views/") {
 				t.Errorf("%s imports forbidden package %q (views must stay isolated from desktop root, shell, and sibling views)", path, rel)
 			}
+			if dstLayer == layerL1Infra && !slices.Contains(allowedViewInfra[pkgDir], rel) {
+				t.Errorf("%s imports disallowed L1Infra package %q; route new infra operations through L2Service/L3App instead of expanding view->infra coupling", path, rel)
+			}
 		}
 	}
+}
+
+// allowedViewInfra ratchets existing view->L1Infra imports so desktop views
+// cannot accumulate new direct infrastructure dependencies.
+var allowedViewInfra = map[string][]string{
+	"internal/desktop/views/catalog":  {"internal/infra/hostinfo", "internal/infra/store"},
+	"internal/desktop/views/files":    {"internal/infra/fileclient", "internal/infra/localfs"},
+	"internal/desktop/views/gateway":  {"internal/infra/store", "internal/infra/wggateway"},
+	"internal/desktop/views/mcp":      {"internal/infra/shellcmd", "internal/infra/store"},
+	"internal/desktop/views/settings": {"internal/infra/migration", "internal/infra/store", "internal/infra/vault"},
+	"internal/desktop/views/ssh":      {"internal/infra/hostinfo", "internal/infra/session"},
 }
 
 func TestHeadlessCoreZeroMygo(t *testing.T) {
 	goBin := goBinaryPath()
 	cmd := exec.Command(
-		goBin, "list", "-deps",
+		goBin, "list", "-test", "-deps",
 		"./internal/domain/...",
 		"./internal/design/...",
 		"./internal/infra/...",

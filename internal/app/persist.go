@@ -15,9 +15,11 @@ import (
 )
 
 type persistJob struct {
-	ctx  context.Context
-	work func(context.Context) error
-	done chan error
+	ctx        context.Context
+	work       func(context.Context) error
+	done       chan error
+	stopCancel func() bool
+	queued     bool
 }
 
 // PersistWriter serializes database writes in strict FIFO order on one
@@ -25,7 +27,7 @@ type persistJob struct {
 type PersistWriter struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
-	queue   []persistJob
+	queue   []*persistJob
 	closed  bool
 	stopped chan struct{}
 }
@@ -40,6 +42,29 @@ func NewPersistWriter() *PersistWriter {
 	return w
 }
 
+func (w *PersistWriter) cancelQueued(target *persistJob) {
+	w.mu.Lock()
+	if !target.queued {
+		w.mu.Unlock()
+		return
+	}
+	target.queued = false
+	target.stopCancel = nil
+	if idx := slices.Index(w.queue, target); idx >= 0 {
+		copy(w.queue[idx:], w.queue[idx+1:])
+		w.queue[len(w.queue)-1] = nil
+		w.queue = w.queue[:len(w.queue)-1]
+		if len(w.queue) == 0 {
+			w.queue = nil
+		}
+	}
+	w.mu.Unlock()
+
+	if target.done != nil {
+		target.done <- target.ctx.Err()
+	}
+}
+
 func (w *PersistWriter) loop() {
 	defer close(w.stopped)
 	for {
@@ -52,12 +77,19 @@ func (w *PersistWriter) loop() {
 			return
 		}
 		job := w.queue[0]
-		w.queue[0] = persistJob{}
+		w.queue[0] = nil
 		w.queue = w.queue[1:]
 		if len(w.queue) == 0 {
 			w.queue = nil
 		}
+		job.queued = false
+		stopCancel := job.stopCancel
+		job.stopCancel = nil
 		w.mu.Unlock()
+
+		if stopCancel != nil {
+			stopCancel()
+		}
 
 		var err error
 		if job.work != nil {
@@ -78,7 +110,8 @@ func (w *PersistWriter) loop() {
 }
 
 // SubmitAsync enqueues fn in strict FIFO order and returns a buffered channel
-// receiving its error once executed.
+// receiving its error once executed (or ctx.Err() immediately if ctx cancels
+// while the job is still queued).
 func (w *PersistWriter) SubmitAsync(ctx context.Context, fn func(context.Context) error) <-chan error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -95,25 +128,27 @@ func (w *PersistWriter) SubmitAsync(ctx context.Context, fn func(context.Context
 		done <- ErrPersistWriterClosed
 		return done
 	}
-	w.queue = append(w.queue, persistJob{ctx: ctx, work: fn, done: done})
+	job := &persistJob{ctx: ctx, work: fn, done: done, queued: true}
+	w.queue = append(w.queue, job)
+	if ctx.Done() != nil {
+		job.stopCancel = context.AfterFunc(ctx, func() {
+			w.cancelQueued(job)
+		})
+	}
 	w.cond.Signal()
 	w.mu.Unlock()
 	return done
 }
 
-// Submit enqueues fn on the FIFO persistence worker and waits for its result
-// or ctx cancellation.
+// Submit enqueues fn on the FIFO persistence worker and waits for its actual
+// completion outcome. If ctx cancels before fn starts, fn is removed from the
+// queue and ctx.Err() is returned immediately; once fn starts, Submit waits for
+// fn to finish so callers never observe split-brain rollback or race with cleanup.
 func (w *PersistWriter) Submit(ctx context.Context, fn func(context.Context) error) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	done := w.SubmitAsync(ctx, fn)
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return <-w.SubmitAsync(ctx, fn)
 }
 
 // Flush inserts a FIFO barrier and returns once every previously submitted
@@ -121,6 +156,9 @@ func (w *PersistWriter) Submit(ctx context.Context, fn func(context.Context) err
 func (w *PersistWriter) Flush(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	done := make(chan error, 1)
 
@@ -134,16 +172,17 @@ func (w *PersistWriter) Flush(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	w.queue = append(w.queue, persistJob{done: done})
+	job := &persistJob{ctx: ctx, done: done, queued: true}
+	w.queue = append(w.queue, job)
+	if ctx.Done() != nil {
+		job.stopCancel = context.AfterFunc(ctx, func() {
+			w.cancelQueued(job)
+		})
+	}
 	w.cond.Signal()
 	w.mu.Unlock()
 
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return <-done
 }
 
 // Close stops accepting new writes, drains all already-queued writes in FIFO
@@ -164,16 +203,8 @@ func errChan(err error) <-chan error {
 	return ch
 }
 
-func waitPersistResult(ctx context.Context, ch <-chan error) error {
-	if ctx == nil {
-		return <-ch
-	}
-	select {
-	case err := <-ch:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+func waitPersistResult(_ context.Context, ch <-chan error) error {
+	return <-ch
 }
 
 // SaveCatalogWithWorkspaceAsync validates and encodes the current catalog,
@@ -193,7 +224,9 @@ func (a *App) SaveCatalogWithWorkspaceAsync(ctx context.Context, ws *workspace.S
 	}
 	cat.VaultChanges = vaultChanges
 
-	if ws == nil {
+	if a.WorkspaceLoadErr() != nil {
+		ws = nil
+	} else if ws == nil {
 		ws = a.captureWorkspaceSnapshot()
 	}
 	var savedWS *workspace.Snapshot
@@ -313,6 +346,57 @@ func (a *App) saveMCPTransferProgress(ctx context.Context, taskID int, transferr
 	return db.MCPProgress(ctx, taskID, max(transferred, 0), max(total, 0))
 }
 
+// RecordMCPTransferNode records per-file MCP transfer audit events through
+// PersistWriter so active MCP operations and post-close draining transfers
+// share one durable persistence path ordered before database close on shutdown.
+func (a *App) RecordMCPTransferNode(ctx context.Context, task transfer.TaskSnapshot, node *transfer.Node, result error) error {
+	if node == nil {
+		return nil
+	}
+	db := a.Store()
+	if db == nil {
+		return ErrNotBooted
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	now := time.Now().UTC()
+	if node.Skipped {
+		sourceSide := "local"
+		if task.SourceRemote {
+			sourceSide = "remote"
+		}
+		events := []store.MCPFileEvent{
+			{OperationID: task.MCPOperationID, Path: node.MCPPath, Side: node.MCPSide, Action: node.MCPAction, Status: "skipped", At: now},
+			{OperationID: task.MCPOperationID, Path: node.Source, Side: sourceSide, Action: "read", Status: "skipped", At: now},
+		}
+		return a.writer.Submit(auditCtx, func(wctx context.Context) error {
+			return db.MCPAddFiles(wctx, events)
+		})
+	}
+	event := store.MCPFileEvent{
+		OperationID: task.MCPOperationID,
+		Path:        node.MCPPath,
+		Side:        node.MCPSide,
+		Action:      node.MCPAction,
+		Bytes:       max(node.Entry.Size, 0),
+		At:          now,
+		Status:      "completed",
+	}
+	if result != nil {
+		event.Status, event.Error = "failed", result.Error()
+		var coded interface{ MCPFailureCode() string }
+		if errors.As(result, &coded) && coded.MCPFailureCode() == "intercepted" {
+			event.Status = "intercepted"
+		}
+	}
+	return a.writer.Submit(auditCtx, func(wctx context.Context) error {
+		return db.MCPAddFile(wctx, event)
+	})
+}
+
 func encodeMCPTaskRow(task transfer.TaskSnapshot, now time.Time) store.MCPTask {
 	state := map[transfer.State]string{
 		transfer.Queued:  "queued",
@@ -368,6 +452,9 @@ func (a *App) SaveWorkspaceAsync(ctx context.Context, ws *workspace.Snapshot) <-
 	if db == nil {
 		return errChan(ErrNotBooted)
 	}
+	if a.WorkspaceLoadErr() != nil {
+		return errChan(a.WorkspaceLoadErr())
+	}
 	if ws == nil {
 		ws = a.captureWorkspaceSnapshot()
 	}
@@ -420,7 +507,9 @@ func (a *App) saveDesktopStateAsync(ctx context.Context, ws *workspace.Snapshot,
 	if db == nil {
 		return errChan(ErrNotBooted)
 	}
-	if ws == nil && captureWorkspace {
+	if a.WorkspaceLoadErr() != nil {
+		ws = nil
+	} else if ws == nil && captureWorkspace {
 		ws = a.captureWorkspaceSnapshot()
 	}
 
@@ -443,23 +532,21 @@ func (a *App) saveDesktopStateAsync(ctx context.Context, ws *workspace.Snapshot,
 		savedWS = cloneWorkspaceSnapshot(ws)
 	}
 
-	settings := map[string][]byte{}
-	if prefsData, err := a.catalog.EncodePreferences(); err == nil {
-		settings["preferences"] = prefsData
-	} else if !errcode.IsCode(err, "messageTheOriginalSettingsCouldNotBeReadOverwritingBlocked") {
-		return errChan(err)
-	}
-	if filePrefsData, err := a.catalog.EncodeFilePrefs(); err == nil {
-		settings["files"] = filePrefsData
-	} else if !errcode.IsCode(err, "messageTheOriginalConfigurationCouldNotBeReadOverwritingBlocked") {
-		return errChan(err)
-	}
-
-	if encodedWS == nil && len(settings) == 0 {
-		return errChan(nil)
-	}
-
 	return a.writer.SubmitAsync(ctx, func(wctx context.Context) error {
+		settings := map[string][]byte{}
+		if prefsData, err := a.catalog.EncodePreferences(); err == nil {
+			settings["preferences"] = prefsData
+		} else if !errcode.IsCode(err, "messageTheOriginalSettingsCouldNotBeReadOverwritingBlocked") {
+			return err
+		}
+		if filePrefsData, err := a.catalog.EncodeFilePrefs(); err == nil {
+			settings["files"] = filePrefsData
+		} else if !errcode.IsCode(err, "messageTheOriginalConfigurationCouldNotBeReadOverwritingBlocked") {
+			return err
+		}
+		if encodedWS == nil && len(settings) == 0 {
+			return nil
+		}
 		if err := db.SaveDesktopState(wctx, encodedWS, settings); err != nil {
 			return err
 		}

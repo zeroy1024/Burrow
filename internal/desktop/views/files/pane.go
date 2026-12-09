@@ -975,33 +975,50 @@ func (v *View) chooseUpload(session *fileSession) {
 }
 
 func (v *View) uploadLocalPaths(session *fileSession, paths []string, target string) {
-	if len(paths) == 0 {
+	if len(paths) == 0 || session == nil {
 		return
 	}
-	entries := make([]fileEntry, 0, len(paths))
-	for _, source := range paths {
-		info, err := os.Lstat(source)
-		if err != nil {
-			v.showToast(host.Toast{
-				ID:         locales.T("messageUnableToReadFileInformation") + err.Error(),
-				Tone:       uikit.ToneDanger,
-				TitleText:  locales.Key("messageUnableToReadFileInformation2"),
-				DetailText: locales.ErrorText(err),
+	sources := slices.Clone(paths)
+	ownerLabel := locales.T("messageThisComputer")
+	ctx := v.lifetimeCtx()
+	v.goWorker(func() {
+		entries := make([]fileEntry, 0, len(sources))
+		for _, source := range sources {
+			if ctx != nil && ctx.Err() != nil {
+				return
+			}
+			info, err := os.Lstat(source)
+			if err != nil {
+				v.runOnUI(func() {
+					v.showToast(host.Toast{
+						ID:         locales.T("messageUnableToReadFileInformation") + err.Error(),
+						Tone:       uikit.ToneDanger,
+						TitleText:  locales.Key("messageUnableToReadFileInformation2"),
+						DetailText: locales.ErrorText(err),
+					})
+					v.markDirty()
+				})
+				return
+			}
+			entries = append(entries, fileEntry{
+				name:        filepath.Base(source),
+				path:        source,
+				size:        info.Size(),
+				dir:         info.IsDir(),
+				symlink:     info.Mode()&os.ModeSymlink != 0,
+				modified:    info.ModTime(),
+				permissions: info.Mode().Perm().String(),
+				owner:       ownerLabel,
 			})
-			return
 		}
-		entries = append(entries, fileEntry{
-			name:        filepath.Base(source),
-			path:        source,
-			size:        info.Size(),
-			dir:         info.IsDir(),
-			symlink:     info.Mode()&os.ModeSymlink != 0,
-			modified:    info.ModTime(),
-			permissions: info.Mode().Perm().String(),
-			owner:       locales.T("messageThisComputer"),
+		v.runOnUI(func() {
+			if !slices.Contains(v.sessions, session) {
+				return
+			}
+			v.requestFileTransfer(fileDrag{session: session, entries: entries}, session.remote, target)
+			v.markDirty()
 		})
-	}
-	v.requestFileTransfer(fileDrag{session: session, entries: entries}, session.remote, target)
+	})
 }
 
 func (v *View) renderScrollEdge(c *ui.Context, height float32, bottom bool) {

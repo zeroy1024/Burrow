@@ -12,9 +12,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -405,24 +403,7 @@ func HostFactsKey(spec EndpointSpec) (string, error) {
 }
 
 func hostFactsKeyParts(route []profile.GatewayHop, target profile.Endpoint) string {
-	var b []byte
-	for _, hop := range route {
-		if hop.WG != nil {
-			cfg := *hop.WG
-			cfg.CredentialRevision = ""
-			data, _ := json.Marshal(cfg)
-			b = fmt.Appendf(b, "wireguard %s\n", data)
-		}
-		if hop.SOCKS != nil {
-			b = fmt.Appendf(b, "socks5 %q %d\n", hop.SOCKS.Address, hop.SOCKS.Port)
-		}
-		if hop.Kind == "ssh" && hop.SSH != nil {
-			ep := *hop.SSH
-			b = fmt.Appendf(b, "%q %q %d %q\n", ep.ID, ep.Host, ep.Port, ep.User)
-		}
-	}
-	b = fmt.Appendf(b, "%q %q %d %q\n", target.ID, target.Host, target.Port, target.User)
-	return sha256Hex(b)
+	return profile.HostFactsKey(route, target)
 }
 
 func cloneFacts(f *hostinfo.Facts) *hostinfo.Facts {

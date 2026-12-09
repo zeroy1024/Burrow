@@ -32,13 +32,66 @@ const (
 
 var errUpdateUnavailable = locales.Err("messageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain")
 
-// directTransport ignores both the system proxy and the proxy environment.
+// directTransport ignores both the system proxy and the proxy environment, and
+// validates resolved peer IPs before dialing to block DNS-rebinding SSRF.
 var directTransport = func() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.ResponseHeaderTimeout = 30 * time.Second
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return dialPublicUpdateAddr(ctx, dialer, network, addr)
+	}
 	return transport
 }()
+
+func dialPublicUpdateAddr(ctx context.Context, dialer *net.Dialer, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateUpdateRemoteHost(host); err != nil {
+		return nil, err
+	}
+	if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	var allowed []netip.Addr
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if !isPublicUpdateIP(ip) {
+			return nil, fmt.Errorf("refusing non-public update IP %s", ip)
+		}
+		allowed = append(allowed, ip)
+	}
+	if len(allowed) == 0 {
+		return nil, fmt.Errorf("update host %q resolved to no addresses", host)
+	}
+	var lastErr error
+	for _, ip := range allowed {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func isPublicUpdateIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsValid() &&
+		!ip.IsLoopback() &&
+		!ip.IsLinkLocalUnicast() &&
+		!ip.IsLinkLocalMulticast() &&
+		!ip.IsPrivate() &&
+		!ip.IsUnspecified() &&
+		!ip.IsMulticast()
+}
 
 var proxyTransport = sync.OnceValue(func() *http.Transport {
 	transport := netproxy.Transport().Clone()
@@ -152,6 +205,9 @@ func (s UpdateSource) Manifest(ctx context.Context, prereleases bool) (io.ReadCl
 
 // Open validates and opens a release manifest or archive download stream.
 func (s UpdateSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	if err := s.waitReady(ctx); err != nil {
+		return nil, err
+	}
 	if err := allowedUpdateAssetURL(rawURL); err != nil {
 		return nil, err
 	}
@@ -247,9 +303,8 @@ func validateUpdateRemoteHost(host string) error {
 		return fmt.Errorf("refusing local update host %q", hostname)
 	}
 	if ip, err := netip.ParseAddr(hostname); err == nil {
-		ip = ip.Unmap()
-		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsMulticast() {
-			return fmt.Errorf("refusing non-public update IP %s", ip)
+		if !isPublicUpdateIP(ip) {
+			return fmt.Errorf("refusing non-public update IP %s", ip.Unmap())
 		}
 	}
 	return nil

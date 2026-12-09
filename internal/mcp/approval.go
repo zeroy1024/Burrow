@@ -56,6 +56,10 @@ func (p FallbackPolicy) String() string {
 	}
 }
 
+// DefaultMaxPendingApprovals caps concurrent queued interactive approvals to
+// prevent a single client from exhausting memory or freezing the UI.
+const DefaultMaxPendingApprovals = 32
+
 // ApprovalOptions configures an ApprovalQueue.
 type ApprovalOptions struct {
 	// Timeout optionally bounds how long Request waits before returning
@@ -66,6 +70,9 @@ type ApprovalOptions struct {
 	Fallback FallbackPolicy
 	// InteractiveAttached marks whether an interactive approver UI is attached.
 	InteractiveAttached bool
+	// MaxPending caps simultaneously queued approval requests. Zero uses
+	// DefaultMaxPendingApprovals.
+	MaxPending int
 	// OnDirty is invoked outside internal locks whenever pending approvals change.
 	OnDirty func()
 }
@@ -103,6 +110,7 @@ type ApprovalQueue struct {
 	interactiveAttached bool
 	fallback            FallbackPolicy
 	timeout             time.Duration
+	maxPending          int
 	rev                 uint64
 	nextID              atomic.Uint64
 	entries             []*approvalEntry
@@ -110,11 +118,16 @@ type ApprovalQueue struct {
 
 // NewApprovalQueue constructs a thread-safe Ch3 command ApprovalQueue.
 func NewApprovalQueue(opts ApprovalOptions) *ApprovalQueue {
+	maxPending := opts.MaxPending
+	if maxPending <= 0 {
+		maxPending = DefaultMaxPendingApprovals
+	}
 	return &ApprovalQueue{
 		onDirty:             opts.OnDirty,
 		interactiveAttached: opts.InteractiveAttached,
 		fallback:            opts.Fallback,
 		timeout:             opts.Timeout,
+		maxPending:          maxPending,
 	}
 }
 
@@ -125,15 +138,38 @@ func (q *ApprovalQueue) notifyDirty() {
 }
 
 // SetInteractiveApproverAttached updates whether an interactive approver UI is
-// currently attached to consume PendingApprovals.
+// currently attached to consume PendingApprovals. Attaching an interactive
+// approver upgrades FallbackAllow to FallbackDeny so detaching (e.g. hiding to
+// tray) fails closed; detaching under FallbackDeny immediately denies any
+// already-queued entries.
 func (q *ApprovalQueue) SetInteractiveApproverAttached(attached bool) {
 	q.mu.Lock()
 	changed := q.interactiveAttached != attached
 	q.interactiveAttached = attached
+	if attached && q.fallback == FallbackAllow {
+		q.fallback = FallbackDeny
+		changed = true
+	}
+	var toDeny []*approvalEntry
+	if !attached && q.fallback == FallbackDeny && len(q.entries) > 0 {
+		toDeny = q.entries
+		q.entries = nil
+		changed = true
+	}
 	if changed {
 		q.rev++
 	}
 	q.mu.Unlock()
+	if len(toDeny) > 0 {
+		denyErr := &Failure{
+			Code:    "approval_denied",
+			Message: ErrNoInteractiveApprover.Error(),
+			Text:    errcode.FromError(ErrNoInteractiveApprover),
+		}
+		for _, entry := range toDeny {
+			entry.resolve(denyErr)
+		}
+	}
 	if changed {
 		q.notifyDirty()
 	}
@@ -300,6 +336,25 @@ func (q *ApprovalQueue) Request(ctx context.Context, req CommandApprovalRequest)
 	if err := waitCtx.Err(); err != nil {
 		q.mu.Unlock()
 		return err
+	}
+	if !q.interactiveAttached {
+		switch q.fallback {
+		case FallbackAllow:
+			q.mu.Unlock()
+			return nil
+		case FallbackDeny:
+			q.mu.Unlock()
+			return &Failure{
+				Code:    "approval_denied",
+				Message: ErrNoInteractiveApprover.Error(),
+				Text:    errcode.FromError(ErrNoInteractiveApprover),
+			}
+		case FallbackQueue:
+		}
+	}
+	if q.maxPending > 0 && len(q.entries) >= q.maxPending {
+		q.mu.Unlock()
+		return failErr("busy", errcode.New("messageTooManyConcurrentMcpRequests"))
 	}
 	q.entries = append(q.entries, entry)
 	q.rev++

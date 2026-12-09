@@ -21,3 +21,16 @@ func TestQuitAttemptKeepsWindowUsableOnSaveFailure(t *testing.T) {
 		t.Fatal("failed save did not cancel the desktop quit attempt")
 	}
 }
+
+func TestRunOnUIDropsCallbacksWhenClosing(t *testing.T) {
+	s := newTestShell(t, t.TempDir())
+	s.uiDispatch = nil
+	s.windowAtomic.Store(nil)
+	s.closing.Store(true)
+
+	called := false
+	s.RunOnUI(func() { called = true })
+	if called {
+		t.Fatal("RunOnUI invoked callback after Shell entered closing state")
+	}
+}

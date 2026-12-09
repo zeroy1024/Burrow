@@ -1793,3 +1793,77 @@ func TestTaskSnapshotSessionIsolationAndReconcileViews(t *testing.T) {
 		t.Fatalf("TasksForView(view-b) after re-reconcile = %+v", got)
 	}
 }
+
+func TestDesktopEnqueueRejectsStoreErrAndRetriesTransientPersist(t *testing.T) {
+	// 1. Desktop Enqueue / EnqueueBatch must fail and leave zero zombie tasks when StoreErr != nil.
+	svcErr := New(Options{
+		OnPersist: func(context.Context, PersistPayload) error { return nil },
+	})
+	defer svcErr.Close()
+	svcErr.SetStoreErr(errors.New("corrupt transfer history"))
+
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+	srcFile := filepath.Join(srcDir, "a.txt")
+	if err := os.WriteFile(srcFile, []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entry := fileclient.Entry{Name: "a.txt", Size: 5}
+	spec := testSessionSpec("p1", "v1", "sftp", srcDir)
+
+	if _, err := svcErr.Enqueue(EnqueueRequest{
+		Owner: OwnerDesktop, Session: spec, SourcePath: srcFile, TargetPath: dstDir, Entry: entry, WaitDurable: false,
+	}); err == nil {
+		t.Fatal("Enqueue succeeded with StoreErr != nil")
+	}
+	if _, err := svcErr.EnqueueBatch(EnqueueBatchRequest{
+		Owner: OwnerDesktop, Session: spec, TargetPath: dstDir,
+		Entries: []EnqueueEntry{{SourcePath: srcFile, Entry: entry}}, WaitDurable: false,
+	}); err == nil {
+		t.Fatal("EnqueueBatch succeeded with StoreErr != nil")
+	}
+	if got := len(svcErr.Snapshot().Tasks); got != 0 {
+		t.Fatalf("zombie tasks left after rejected enqueue: %d", got)
+	}
+	if err := svcErr.PrepareQuit(t.Context()); err != nil {
+		t.Fatalf("PrepareQuit blocked with empty queue: %v", err)
+	}
+
+	// 2. Transient OnPersist failure must automatically retry and clear WriteErr.
+	var persistCalls atomic.Int32
+	remote := newMemRemoteFS()
+	svcRetry := New(Options{
+		OnPersist: func(context.Context, PersistPayload) error {
+			if persistCalls.Add(1) == 1 {
+				return errors.New("transient sqlite busy")
+			}
+			return nil
+		},
+		OpenClient: func(context.Context, SessionSpec) (fileclient.Client, error) {
+			return remote.client(), nil
+		},
+	})
+	defer svcRetry.Close()
+	svcRetry.mu.Lock()
+	svcRetry.persistRetryBase = 15 * time.Millisecond
+	svcRetry.mu.Unlock()
+
+	task, err := svcRetry.Enqueue(EnqueueRequest{
+		Owner: OwnerDesktop, Session: spec, SourcePath: srcFile, TargetPath: "/remote", Entry: entry, ConflictPolicy: "overwrite", WaitDurable: false,
+	})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := svcRetry.Snapshot()
+		if snap.WriteErr == nil && persistCalls.Load() >= 2 {
+			if got, ok := svcRetry.Task(task.ID); ok && got.State == Done {
+				return
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("transient persist failure did not recover: calls=%d writeErr=%v tasks=%+v",
+		persistCalls.Load(), svcRetry.Snapshot().WriteErr, svcRetry.Snapshot().Tasks)
+}

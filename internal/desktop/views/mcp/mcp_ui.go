@@ -1565,6 +1565,14 @@ func (v *View) retentionModal(c *ui.Context) {
 				}
 			}
 		})
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			autoPrune := v.state.autoPrune
+			if uikit.Switch(c, &autoPrune, uikit.ToggleProps{Label: locales.T("mcpAutoPrune"), Disabled: busy, Motion: v.motion(c)}).Changed() {
+				v.state.autoPrune = autoPrune
+				v.configureBackend(func(cfg *mcpctrl.Config) { cfg.AutoPrune = autoPrune })
+			}
+			uikit.Text(c, locales.T("mcpAutoPrune"), uikit.TextProps{Style: uikit.TextSmall})
+		})
 		modalActionRow(c, parts, locales.T("commonClose"), locales.T("messageCleanUpRecords"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: busy}, func() {
 			if v.Busy() {
 				return

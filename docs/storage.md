@@ -21,7 +21,7 @@ Only one Burrow process may hold a database at a time, preventing stale in-memor
 | Location | Contents |
 |---|---|
 | SQLite `catalog_groups` / `profiles` | Groups, stable IDs, ordering, connection settings, and credential-version references |
-| SQLite `gateways` / `gateway_settings` | SSH / SOCKS5 gateways, source host/upstream references, and the app default exit |
+| SQLite `gateways` / `gateway_settings` | SSH / SOCKS5 / WireGuard gateways, source host/upstream references, and the app default exit |
 | SQLite `managed_keys` | Public key text, name, type, fingerprint, and private credential references |
 | SQLite `settings` | One set of app/terminal settings, shortcuts, and file-pane preferences |
 | SQLite `workspace` / `endpoints` | Layout, focus, file-tab paths, and independent connection snapshots |
@@ -46,7 +46,7 @@ A complete MCP access key is handed to the UI only at creation. The database sto
 
 File-body omission applies to text parameters/results of `files_read` and `files_write`. File contents read through an SSH command remain stdout and cannot automatically be identified and removed as file bodies.
 
-Lists load operation summaries only. Large request/response data lives in `mcp_payloads`, is loaded when details expand, and is processed in the background. Old records retain their available summaries; missing historical response bodies cannot be reconstructed. Response capture is limited to 32 MiB per response. Larger responses retain size/truncation metadata rather than saving truncated JSON as a complete body.
+Lists load operation summaries only. Large request/response data lives in `mcp_payloads`, is loaded when details expand, and is processed in the background. Old records retain their available summaries; missing historical response bodies cannot be reconstructed. Response capture is limited to 4 MiB per response. Larger responses retain size/truncation metadata rather than saving truncated JSON as a complete body.
 
 Caches and logs have separate locations. macOS uses system Cache/Logs directories; Windows uses `cache/` and `logs/` under the data root; Linux caches follow XDG. MyGo still manages system language preferences and may create its `locale` file on Windows/Linux. App preferences in the database remain authoritative.
 

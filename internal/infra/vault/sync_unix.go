@@ -5,7 +5,8 @@ package vault
 import (
 	"errors"
 	"os"
-	"syscall"
+
+	"github.com/zeroy1024/Burrow/internal/infra/localfs"
 )
 
 func syncDirectory(path string) error {
@@ -17,5 +18,5 @@ func syncDirectory(path string) error {
 }
 
 func openRegularKeyFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	return localfs.OpenFile(path, os.O_RDONLY, 0)
 }

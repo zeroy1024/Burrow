@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   check:
     name: 格式、测试与跨平台编译
@@ -91,6 +95,7 @@ jobs:
         run: |
           for arch in amd64 arm64; do
             GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go vet ./...
+            GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go test -exec true -run=^$ ./...
             GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build ./...
           done
 
@@ -99,10 +104,10 @@ jobs:
           git diff --exit-code -- go.mod go.sum
 
   macos:
-    name: macOS 编译与静态检查
+    name: macOS 编译与测试
     if: github.event.deleted != true
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -121,8 +126,39 @@ jobs:
           version: 2026.10.25
           cache: false
 
-      - name: 检查 macOS 编译与静态检查
+      - name: 检查 macOS 编译与测试
         run: |
           go vet ./...
           go test -tags=integration -run=^$ ./...
+          go test -race -timeout=10m ./...
+          go build ./...
+
+  windows:
+    name: Windows 编译与测试
+    if: github.event.deleted != true
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 检查 Windows 编译与测试
+        run: |
+          go vet ./...
+          go test -timeout=10m ./...
           go build ./...

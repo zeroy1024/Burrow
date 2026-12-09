@@ -2,6 +2,7 @@ package shellcmd
 
 import (
 	"encoding/base64"
+	"path"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -179,6 +180,12 @@ func (a *analyzer) launch(name string, args []Arg, f frame) {
 		a.nested(Arg{Value: joined, Dynamic: !ok}, errcode.Key("messageEvalArgumentsContainDynamicContent"), f.through("eval"))
 	case name == "source" || name == ".":
 		a.source(name, args, f)
+	case name == "alias":
+		a.alias(args, f)
+	case name == "exec":
+		a.execBuiltin(args, f)
+	case name == "xargs":
+		a.xargs(args, f)
 	case name == "trap":
 		a.trap(args, f)
 	case name == "su":
@@ -253,8 +260,102 @@ func (a *analyzer) source(name string, args []Arg, f frame) {
 		a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), f.via)
 		return
 	}
-	if rest[0].Value == "/dev/stdin" || rest[0].Value == "/dev/fd/0" || rest[0].Value == "/proc/self/fd/0" {
+	if isStdinProgramPath(rest[0].Value) {
 		a.stdinScripts(f.through(name))
+	}
+}
+
+func (a *analyzer) alias(args []Arg, f frame) {
+	for _, arg := range args[1:] {
+		if arg.Dynamic || strings.ContainsRune(arg.Value, '=') {
+			a.uncertain(f.script, errcode.Concat("", errcode.RawText("alias"), errcode.Key("messageCommandStringContainsDynamicContent")), f.through("alias").via)
+			return
+		}
+	}
+}
+
+func (a *analyzer) execBuiltin(args []Arg, f frame) {
+	l := launchers["exec"]
+	var starts []int
+	var scripts []Arg
+	if !l.resolve(args, 1, &starts, &scripts) {
+		return
+	}
+	if len(starts) == 0 && len(scripts) == 0 {
+		if f.hasStdin {
+			a.uncertain(f.script, errcode.Key("messageStandardInputContainsDynamicContent"), f.through("exec").via)
+		}
+		return
+	}
+	a.wrap(l, "exec", args, 1, f)
+}
+
+func (a *analyzer) xargs(args []Arg, f frame) {
+	l := launchers["xargs"]
+	var starts []int
+	var scripts []Arg
+	if !l.resolve(args, 1, &starts, &scripts) {
+		return
+	}
+	// Detect -I/-i/--replace placeholder token so replaced args are marked dynamic.
+	placeholder := ""
+	hasPlaceholder := false
+	for i := 1; i < len(args); i++ {
+		if len(starts) > 0 && i >= starts[0] {
+			break
+		}
+		arg := args[i]
+		if arg.Dynamic {
+			continue
+		}
+		v := arg.Value
+		if v == "--" {
+			break
+		}
+		switch {
+		case v == "-I" && i+1 < len(args):
+			i++
+			hasPlaceholder = true
+			if !args[i].Dynamic {
+				placeholder = args[i].Value
+			}
+		case strings.HasPrefix(v, "-I") && len(v) > 2:
+			hasPlaceholder = true
+			placeholder = v[2:]
+		case v == "-i" || v == "--replace":
+			hasPlaceholder = true
+			placeholder = "{}"
+		case strings.HasPrefix(v, "-i") && len(v) > 2:
+			hasPlaceholder = true
+			placeholder = v[2:]
+		case strings.HasPrefix(v, "--replace="):
+			hasPlaceholder = true
+			placeholder = v[len("--replace="):]
+			if placeholder == "" {
+				placeholder = "{}"
+			}
+		}
+	}
+
+	subFrame := f.through("xargs")
+	for _, s := range scripts {
+		a.nested(s, errcode.Concat("", errcode.RawText("xargs"), errcode.Key("messageCommandStringContainsDynamicContent")), subFrame)
+	}
+	for _, start := range starts {
+		cmdArgs := slices.Clone(args[start:])
+		marked := false
+		if hasPlaceholder && placeholder != "" {
+			for k := range cmdArgs {
+				if !cmdArgs[k].Dynamic && strings.Contains(cmdArgs[k].Value, placeholder) {
+					cmdArgs[k].Dynamic = true
+					marked = true
+				}
+			}
+		}
+		if !marked {
+			cmdArgs = append(cmdArgs, Arg{Dynamic: true})
+		}
+		a.invoke(cmdArgs, subFrame)
 	}
 }
 
@@ -371,7 +472,7 @@ func (l *launcher) resolve(args []Arg, from int, starts *[]int, scripts *[]Arg) 
 				}
 				continue
 			}
-			if !arg.Dynamic && l.assigns && isAssignment(v) {
+			if l.assigns && (arg.assign || (!arg.Dynamic && isAssignment(v))) {
 				continue
 			}
 			if s.operands > 0 {
@@ -468,6 +569,7 @@ func joinArgs(args []Arg) (string, bool) {
 func (a *analyzer) shell(name string, args []Arg, f frame) {
 	command, readsStdin, optionsDone := false, false, false
 	var operands []Arg
+	var initCommands []Arg
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
 		v := arg.Value
@@ -489,17 +591,45 @@ func (a *analyzer) shell(name string, args []Arg, f frame) {
 		}
 		switch {
 		case v == "--rcfile" || v == "--init-file":
-			i++
+			if i+1 < len(args) {
+				i++
+				rc := args[i]
+				if rc.Dynamic {
+					a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), f.through(name).via)
+				} else if isStdinProgramPath(rc.Value) {
+					a.stdinScripts(f.through(name))
+				}
+			}
+		case strings.HasPrefix(v, "--rcfile=") || strings.HasPrefix(v, "--init-file="):
+			_, val, _ := strings.Cut(v, "=")
+			if isStdinProgramPath(val) {
+				a.stdinScripts(f.through(name))
+			}
+		case name == "fish" && (v == "-C" || v == "--init-command"):
+			if i+1 < len(args) {
+				i++
+				initCommands = append(initCommands, args[i])
+			}
+		case name == "fish" && strings.HasPrefix(v, "--init-command="):
+			initCommands = append(initCommands, Arg{Value: v[len("--init-command="):]})
 		case v == "--command":
 			command = true
 		case strings.HasPrefix(v, "--command="):
-			a.nested(Arg{Value: v[len("--command="):]}, errcode.Concat("", errcode.RawText(name), errcode.Key("messageCCommandStringContainsDynamicContent")), f.through(name+" -c"))
+			enclosing := ""
+			if i+1 < len(args) {
+				enclosing = f.script
+			}
+			a.nestedWithContext(Arg{Value: v[len("--command="):]}, errcode.Concat("", errcode.RawText(name), errcode.Key("messageCCommandStringContainsDynamicContent")), f.through(name+" -c"), enclosing)
 			return
 		case strings.HasPrefix(v, "--"):
 		case v[0] == '-' || v[0] == '+':
 			if v[0] == '-' {
 				command = command || strings.ContainsRune(v[1:], 'c')
 				readsStdin = readsStdin || strings.ContainsRune(v[1:], 's')
+				if name == "fish" && strings.ContainsRune(v[1:], 'C') && i+1 < len(args) {
+					i++
+					initCommands = append(initCommands, args[i])
+				}
 			}
 			for _, r := range v[1:] {
 				if r == 'o' || r == 'O' {
@@ -508,11 +638,20 @@ func (a *analyzer) shell(name string, args []Arg, f frame) {
 			}
 		}
 	}
+	for _, initCmd := range initCommands {
+		a.nestedWithContext(initCmd, errcode.Concat("", errcode.RawText(name), errcode.Key("messageCCommandStringContainsDynamicContent")), f.through(name+" -C"), f.script)
+	}
 	switch {
 	case command && len(operands) > 0:
-		a.nested(operands[0], errcode.Concat("", errcode.RawText(name), errcode.Key("messageCCommandStringContainsDynamicContent")), f.through(name+" -c"))
-	case len(operands) == 0 || readsStdin:
+		enclosing := ""
+		if len(operands) > 1 {
+			enclosing = f.script
+		}
+		a.nestedWithContext(operands[0], errcode.Concat("", errcode.RawText(name), errcode.Key("messageCCommandStringContainsDynamicContent")), f.through(name+" -c"), enclosing)
+	case len(operands) == 0 || readsStdin || (!operands[0].Dynamic && isStdinProgramPath(operands[0].Value)):
 		a.stdinScripts(f.through(name))
+	case operands[0].Dynamic:
+		a.uncertain(f.script, errcode.Concat("", errcode.RawText(name), errcode.Key("messageArgumentsContainDynamicContent")), f.through(name).via)
 	}
 }
 
@@ -567,7 +706,13 @@ func (a *analyzer) find(args []Arg, f frame) {
 		for end < len(args) && (args[end].Dynamic || args[end].Value != ";" && args[end].Value != "+") {
 			end++
 		}
-		a.invoke(args[i+1:end], f.through("find "+v))
+		cmdArgs := slices.Clone(args[i+1 : end])
+		for k := range cmdArgs {
+			if !cmdArgs[k].Dynamic && strings.Contains(cmdArgs[k].Value, "{}") {
+				cmdArgs[k].Dynamic = true
+			}
+		}
+		a.invoke(cmdArgs, f.through("find "+v))
 		i = end
 	}
 }
@@ -615,8 +760,12 @@ func (a *analyzer) kubectl(name string, args []Arg, f frame) {
 // cmd handles cmd.exe /c and /k, whose remaining words form one command line.
 func (a *analyzer) cmd(args []Arg, f frame) {
 	for i := 1; i < len(args); i++ {
+		if args[i].Dynamic {
+			a.uncertain(f.script, errcode.Concat("", errcode.RawText("cmd"), errcode.Key("messageArgumentsContainDynamicContent")), f.through("cmd").via)
+			return
+		}
 		v := strings.ToLower(args[i].Value)
-		if args[i].Dynamic || !strings.HasPrefix(v, "/c") && !strings.HasPrefix(v, "/k") {
+		if !strings.HasPrefix(v, "/c") && !strings.HasPrefix(v, "/k") {
 			continue
 		}
 		rest := args[i+1:]
@@ -995,7 +1144,7 @@ func (a *analyzer) inlineScript(name string, r *inlineRunner, args []Arg, f fram
 		if optionsDone || len(v) < 2 || v[0] != '-' {
 			if printEval && len(codes) == 0 {
 				codes = append(codes, arg)
-			} else if v != "-" {
+			} else if !isStdinProgramPath(v) {
 				hasTarget = true
 			}
 			break
@@ -1153,7 +1302,11 @@ func (a *analyzer) markStdinUncertain(f frame) {
 }
 
 func isStdinProgramPath(v string) bool {
-	return v == "-" || v == "/dev/stdin" || v == "/dev/fd/0"
+	if v == "-" {
+		return true
+	}
+	cleaned := path.Clean(v)
+	return cleaned == "/dev/stdin" || cleaned == "/dev/fd/0" || cleaned == "/proc/self/fd/0" || cleaned == "/proc/thread-self/fd/0"
 }
 
 func (a *analyzer) awk(name string, args []Arg, f frame) {
@@ -1436,6 +1589,8 @@ func hasAwkDangerousOp(program string) bool {
 		case ch == ']':
 			i++
 			regexAllowed = false
+		case (ch == '+' && i+1 < n && program[i+1] == '+') || (ch == '-' && i+1 < n && program[i+1] == '-'):
+			i += 2
 		default:
 			i++
 			regexAllowed = true

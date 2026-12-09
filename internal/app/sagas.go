@@ -10,7 +10,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/migration"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
-	"github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 // SiteDeletionPending reports whether DeleteSite is currently draining or
@@ -82,11 +81,14 @@ func (a *App) DeleteSite(ctx context.Context, hostID string) error {
 		return err
 	}
 
-	ws := a.captureWorkspaceSnapshot()
-	if ws == nil {
-		ws = a.SavedWorkspace()
+	var filteredWS *workspace.Snapshot
+	if a.WorkspaceLoadErr() == nil {
+		ws := a.captureWorkspaceSnapshot()
+		if ws == nil {
+			ws = a.SavedWorkspace()
+		}
+		filteredWS = filterWorkspaceExcludingProfile(ws, hostID)
 	}
-	filteredWS := filterWorkspaceExcludingProfile(ws, hostID)
 
 	cp := a.catalog.Checkpoint()
 	if _, err := a.catalog.DeleteHost(hostID); err != nil {
@@ -114,39 +116,14 @@ func (a *App) checkSiteDeletable(hostID string) error {
 		}
 	}
 
-	// Check runtime gateway references across BOTH ScopeTerminal and ScopeMCP.
-	// Only SSH hosts (Protocol == "") can serve as SSH jump hops; direct active
-	// groups targeting hostID itself are evicted post-commit by CloseByProfile,
-	// whereas any additional reference counted by conn.RefCount represents a
-	// live gateway/jump-hop consumer that must block deletion.
-	if rec.Endpoint.Protocol == "" {
-		totalRefs := a.conn.RefCount(conn.RefFilter{ProfileID: rec.ID})
-		if totalRefs > 0 {
-			connSnap := a.conn.Snapshot()
-			directGroups := 0
-			for _, g := range connSnap.Groups {
-				if g.ProfileID == rec.ID && groupSnapshotActive(g) {
-					directGroups++
-				}
-			}
-			if totalRefs > directGroups {
-				return errcode.New("messageThisHostIsUsedByAGatewayConnectionCloseRelatedSessionsAndTransfers")
-			}
-		}
+	// Check runtime gateway references atomically across BOTH ScopeTerminal and
+	// ScopeMCP. Only SSH hosts (Protocol == "") can serve as SSH jump hops;
+	// direct active groups targeting hostID itself are evicted post-commit by
+	// CloseByProfile.
+	if rec.Endpoint.Protocol == "" && a.conn.HasGatewayRefForProfile(rec.ID) {
+		return errcode.New("messageThisHostIsUsedByAGatewayConnectionCloseRelatedSessionsAndTransfers")
 	}
 	return nil
-}
-
-func groupSnapshotActive(g conn.GroupSnapshot) bool {
-	if g.Connected || g.Connecting || g.ActiveShells > 0 || g.ActiveFiles > 0 || g.ActiveExecs > 0 {
-		return true
-	}
-	for _, f := range g.Forwards {
-		if f.Status == conn.ForwardListening {
-			return true
-		}
-	}
-	return false
 }
 
 // ChangeVaultProtection serializes a vault protection transition against
@@ -198,7 +175,7 @@ func (a *App) ChangeVaultProtection(ctx context.Context, req catalog.ProtectionC
 
 	vm := a.Vault()
 	status := a.catalog.VaultStatus()
-	unlocked := vm != nil && vm.Unlocked() && status.Unlocked && !status.Blocked
+	unlocked := vm != nil && vm.Unlocked() && status.Unlocked && !status.Blocked && !status.Changing
 	if !unlocked {
 		if a.Phase() != PhaseQuitting {
 			a.SetPhase(PhaseLocked)
@@ -211,13 +188,7 @@ func (a *App) ChangeVaultProtection(ctx context.Context, req catalog.ProtectionC
 		return applyErr
 	}
 
-	if a.Phase() != PhaseQuitting {
-		if a.MigrationStage() != "" {
-			a.SetPhase(PhaseMigrating)
-		} else {
-			a.SetPhase(PhaseReady)
-		}
-	}
+	a.recomputePhase()
 	return applyErr
 }
 
@@ -253,7 +224,7 @@ func (a *App) shutdown(ctx context.Context, force bool) error {
 	}
 	if !force && !published && err != nil {
 		a.transfer.CancelPrepareQuit()
-		a.SetPhase(previousPhase)
+		a.restorePhaseAfterQuitAbort(previousPhase)
 		return err
 	}
 

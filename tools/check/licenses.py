@@ -2,21 +2,114 @@
 
 import argparse
 from pathlib import Path
+import re
 
 
 project_root = Path(__file__).resolve().parents[2]
 output = project_root / "THIRD_PARTY_NOTICES.md"
+licenses_dir = project_root / "internal/desktop/licenses"
 sources = [
-    *sorted((project_root / "internal/desktop/licenses").glob("*.txt")),
+    *sorted(licenses_dir.glob("*.txt")),
     project_root / "internal/design/termtheme/LICENSES.md",
     project_root / "internal/desktop/uikit/icons/lucide/LICENSE",
 ]
+
+# Every runtime Go module in go.mod must map to a pinned license text file.
+MODULE_LICENSES = {
+    "filippo.io/age": "age.txt",
+    "filippo.io/hpke": "x-crypto.txt",
+    "github.com/Microsoft/go-winio": "go-winio.txt",
+    "github.com/dustin/go-humanize": "sqlite.txt",
+    "github.com/ebitengine/purego": "purego.txt",
+    "github.com/egoist/mygo": "mygo.txt",
+    "github.com/go-text/typesetting": "go-text.txt",
+    "github.com/google/btree": "wireguard.txt",
+    "github.com/google/jsonschema-go": "mcp.txt",
+    "github.com/google/uuid": "sqlite.txt",
+    "github.com/kr/fs": "sftp.txt",
+    "github.com/mattn/go-isatty": "sqlite.txt",
+    "github.com/modelcontextprotocol/go-sdk": "mcp.txt",
+    "github.com/ncruces/go-strftime": "sqlite.txt",
+    "github.com/pkg/sftp": "sftp.txt",
+    "github.com/remyoudompheng/bigfft": "sqlite.txt",
+    "github.com/segmentio/asm": "mcp.txt",
+    "github.com/segmentio/encoding": "mcp.txt",
+    "github.com/yosida95/uritemplate/v3": "mcp.txt",
+    "golang.org/x/crypto": "x-crypto.txt",
+    "golang.org/x/image": "x-image.txt",
+    "golang.org/x/mod": "x-crypto.txt",
+    "golang.org/x/net": "x-net.txt",
+    "golang.org/x/oauth2": "mcp.txt",
+    "golang.org/x/sync": "mcp.txt",
+    "golang.org/x/sys": "go.txt",
+    "golang.org/x/text": "x-text.txt",
+    "golang.org/x/time": "mcp.txt",
+    "golang.zx2c4.com/wintun": "wireguard.txt",
+    "golang.zx2c4.com/wireguard": "wireguard.txt",
+    "gvisor.dev/gvisor": "wireguard.txt",
+    "modernc.org/libc": "sqlite.txt",
+    "modernc.org/mathutil": "sqlite.txt",
+    "modernc.org/memory": "sqlite.txt",
+    "modernc.org/sqlite": "sqlite.txt",
+    "mvdan.cc/sh/v3": "mvdan-sh.txt",
+}
+
+# Build-time dependencies pulled only by `tool github.com/egoist/mygo/cmd/mygo`
+# and never linked into the shipped Burrow binary.
+TOOL_ONLY_MODULES = {
+    "github.com/ProtonMail/go-crypto",
+    "github.com/cloudflare/circl",
+    "github.com/klauspost/compress",
+    "github.com/ulikunitz/xz",
+    "go.digitalxero.dev/rpm",
+}
+
+REQUIRE_LINE = re.compile(r"^\s*(?:require\s+)?([^\s/]+(?:/[^\s]+)+)\s+v\S+")
+
+
+def parse_go_mod_modules(go_mod_path):
+    modules = set()
+    in_require = False
+    for raw in go_mod_path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if not line:
+            continue
+        if line == "require (":
+            in_require = True
+            continue
+        if in_require and line == ")":
+            in_require = False
+            continue
+        if in_require or line.startswith("require "):
+            match = REQUIRE_LINE.match(line)
+            if match:
+                modules.add(match.group(1))
+    return modules
+
+
+def verify_go_mod_coverage():
+    modules = parse_go_mod_modules(project_root / "go.mod")
+    missing = sorted(m for m in modules if m not in MODULE_LICENSES and m not in TOOL_ONLY_MODULES)
+    if missing:
+        raise SystemExit(
+            "go.mod modules missing from tools/check/licenses.py MODULE_LICENSES: " + ", ".join(missing)
+        )
+    missing_files = sorted({
+        filename
+        for filename in MODULE_LICENSES.values()
+        if not (licenses_dir / filename).is_file()
+    })
+    if missing_files:
+        raise SystemExit(
+            "MODULE_LICENSES references missing license files: " + ", ".join(missing_files)
+        )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="check the committed notice without rewriting it")
     args = parser.parse_args()
+    verify_go_mod_coverage()
     sections = [
         "# Third-party notices\n\n"
         "Burrow's own code is licensed under the [MIT License](LICENSE). "

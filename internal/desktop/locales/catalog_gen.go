@@ -818,6 +818,26 @@ func (msgs Messages) SshHealthCheckInvalid() string {
 	return Catalog.Format(msgs.locale, "sshHealthCheckInvalid", nil)
 }
 
+// SshLegacyAlgorithms says "兼容旧算法"
+// in the language the app shows.
+func SshLegacyAlgorithms() string { return In(i18n.Locale()).SshLegacyAlgorithms() }
+
+// SshLegacyAlgorithms says "兼容旧算法"
+// in the language of msgs.
+func (msgs Messages) SshLegacyAlgorithms() string {
+	return Catalog.Format(msgs.locale, "sshLegacyAlgorithms", nil)
+}
+
+// SshLegacyAlgorithmsHelp says "默认仅启用现代加密算法。仅在连接需要 SHA-1 或旧版密钥交换/签名的老旧 SSH/SFTP …"
+// in the language the app shows.
+func SshLegacyAlgorithmsHelp() string { return In(i18n.Locale()).SshLegacyAlgorithmsHelp() }
+
+// SshLegacyAlgorithmsHelp says "默认仅启用现代加密算法。仅在连接需要 SHA-1 或旧版密钥交换/签名的老旧 SSH/SFTP …"
+// in the language of msgs.
+func (msgs Messages) SshLegacyAlgorithmsHelp() string {
+	return Catalog.Format(msgs.locale, "sshLegacyAlgorithmsHelp", nil)
+}
+
 // AgentSessionDropped says "已省略较早的 %d 行"
 // in the language the app shows.
 func AgentSessionDropped() string { return In(i18n.Locale()).AgentSessionDropped() }
@@ -17702,4 +17722,48 @@ func DragGroupHostCount(count int) string { return In(i18n.Locale()).DragGroupHo
 // in the language of msgs.
 func (msgs Messages) DragGroupHostCount(count int) string {
 	return Catalog.Format(msgs.locale, "dragGroupHostCount", map[string]any{"count": count})
+}
+
+// MessageTooManyConcurrentMcpRequests says "待审批的 MCP 请求过多，请稍后重试"
+// in the language the app shows.
+func MessageTooManyConcurrentMcpRequests() string {
+	return In(i18n.Locale()).MessageTooManyConcurrentMcpRequests()
+}
+
+// MessageTooManyConcurrentMcpRequests says "待审批的 MCP 请求过多，请稍后重试"
+// in the language of msgs.
+func (msgs Messages) MessageTooManyConcurrentMcpRequests() string {
+	return Catalog.Format(msgs.locale, "messageTooManyConcurrentMcpRequests", nil)
+}
+
+// McpAutoPrune says "自动定期清理过期记录"
+// in the language the app shows.
+func McpAutoPrune() string { return In(i18n.Locale()).McpAutoPrune() }
+
+// McpAutoPrune says "自动定期清理过期记录"
+// in the language of msgs.
+func (msgs Messages) McpAutoPrune() string {
+	return Catalog.Format(msgs.locale, "mcpAutoPrune", nil)
+}
+
+// MessageTerminalInputDropped says "部分终端输入未发送"
+// in the language the app shows.
+func MessageTerminalInputDropped() string { return In(i18n.Locale()).MessageTerminalInputDropped() }
+
+// MessageTerminalInputDropped says "部分终端输入未发送"
+// in the language of msgs.
+func (msgs Messages) MessageTerminalInputDropped() string {
+	return Catalog.Format(msgs.locale, "messageTerminalInputDropped", nil)
+}
+
+// MessageTerminalInputDroppedDetail says "发送队列已满，请等待连接恢复或分批粘贴后再试。"
+// in the language the app shows.
+func MessageTerminalInputDroppedDetail() string {
+	return In(i18n.Locale()).MessageTerminalInputDroppedDetail()
+}
+
+// MessageTerminalInputDroppedDetail says "发送队列已满，请等待连接恢复或分批粘贴后再试。"
+// in the language of msgs.
+func (msgs Messages) MessageTerminalInputDroppedDetail() string {
+	return Catalog.Format(msgs.locale, "messageTerminalInputDroppedDetail", nil)
 }

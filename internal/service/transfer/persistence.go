@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
@@ -398,8 +399,16 @@ func (s *Service) persistLoop() {
 		s.persistInFlight--
 		if err != nil {
 			s.queue.WriteErr = err
+			if !req.isQuit {
+				s.schedulePersistRetryLocked()
+			}
 		} else {
 			s.queue.WriteErr = nil
+			s.persistRetryAttempts = 0
+			if s.persistRetryTimer != nil {
+				s.persistRetryTimer.Stop()
+				s.persistRetryTimer = nil
+			}
 			for _, task := range req.payload.MCPFinalized {
 				delete(s.mcpFinalized, task.ID)
 			}
@@ -429,6 +438,39 @@ func (s *Service) persistLoop() {
 		s.emitMCPNotifications()
 		s.notifyDirty()
 	}
+}
+
+const (
+	defaultPersistRetryBase = 500 * time.Millisecond
+	maxPersistRetryDelay    = 5 * time.Second
+	maxPersistRetryAttempts = 5
+)
+
+func (s *Service) schedulePersistRetryLocked() {
+	if s.closed || s.queue.Quitting || s.queue.StoreErr != nil || s.persistInFlight > 0 || s.persistRetryTimer != nil {
+		return
+	}
+	if s.persistRetryAttempts >= maxPersistRetryAttempts {
+		return
+	}
+	base := s.persistRetryBase
+	if base <= 0 {
+		base = defaultPersistRetryBase
+	}
+	delay := min(base<<s.persistRetryAttempts, maxPersistRetryDelay)
+	s.persistRetryAttempts++
+	s.persistRetryTimer = time.AfterFunc(delay, s.retryPersist)
+}
+
+func (s *Service) retryPersist() {
+	s.mu.Lock()
+	s.persistRetryTimer = nil
+	if s.closed || s.queue.Quitting || s.queue.StoreErr != nil || s.queue.WriteErr == nil || s.persistInFlight > 0 {
+		s.mu.Unlock()
+		return
+	}
+	_, _ = s.enqueuePersistLocked(s.rootCtx, false, false)
+	s.mu.Unlock()
 }
 
 func (s *Service) persistCallContext(caller context.Context) (context.Context, context.CancelFunc) {

@@ -106,13 +106,20 @@ func (job *Job) Execute(ctx context.Context, run *Run,
 	return committer.CleanupDirectories(ctx, job.Root)
 }
 
+const maxTransferNodes = 200_000
+
 func buildTransferManifest(ctx context.Context, client fileclient.Client, remote bool, source string) (*Node, error) {
-	return buildTransferManifestAt(ctx, client, remote, source, 0)
+	count := 0
+	return buildTransferManifestAt(ctx, client, remote, source, 0, &count)
 }
 
-func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remote bool, source string, depth int) (*Node, error) {
+func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remote bool, source string, depth int, count *int) (*Node, error) {
 	if depth > 256 {
 		return nil, errcode.New("messageDirectoryNestingIsTooDeepTransferStopped")
+	}
+	*count++
+	if *count > maxTransferNodes {
+		return nil, errcode.New("messageTheTotalTransferSizeExceedsTheSupportedRange")
 	}
 	entry, err := client.Stat(ctx, source)
 	if err != nil {
@@ -142,7 +149,7 @@ func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remo
 			return nil, errcode.New("messageTheDirectoryResponseContainsInvalidOrDuplicateFilenames")
 		}
 		seen[child.Name] = true
-		nested, err := buildTransferManifestAt(ctx, client, remote, Join(remote, source, child.Name), depth+1)
+		nested, err := buildTransferManifestAt(ctx, client, remote, Join(remote, source, child.Name), depth+1, count)
 		if err != nil {
 			return nil, err
 		}
@@ -455,6 +462,10 @@ func (job *Job) chooseDestination(ctx context.Context, run *Run,
 			return "", nil, nil, false, fs.ErrExist
 		}
 		if choice == 0 {
+			if run.ResolveConflict == nil {
+				release()
+				return "", nil, nil, false, fs.ErrExist
+			}
 			answer, err := run.ResolveConflict(ctx, Dir(remote, candidate),
 				fileclient.Entry{Name: Base(remote, candidate), Size: source.Size, Directory: source.Directory})
 			if err != nil {

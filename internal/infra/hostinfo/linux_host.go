@@ -249,7 +249,7 @@ func parseRecords(output, marker string) (map[string]string, error) {
 		case "linux_proc_unavailable":
 			return nil, errcode.New("hostLinuxProcUnavailable")
 		default:
-			return nil, errors.New(message)
+			return nil, errors.New(sanitizeRemoteText(message, maxRemoteErrorBytes))
 		}
 	}
 	return sections, nil
@@ -329,17 +329,25 @@ func parseMonitorCPU(sample *linuxSample, text string) {
 	for _, line := range strings.Split(text, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 5 && fields[0] == "cpu" {
+			var total, idle uint64
 			valid := true
 			for index, field := range fields[1:min(len(fields), 9)] {
 				value, err := strconv.ParseUint(field, 10, 64)
-				if err != nil || value > ^uint64(0)-sample.cpuTotal {
+				if err != nil || value > ^uint64(0)-total {
 					valid = false
 					break
 				}
-				sample.cpuTotal += value
+				total += value
 				if index == 3 || index == 4 {
-					sample.cpuIdle += value
+					idle += value
 				}
+			}
+			if valid {
+				sample.cpuTotal = total
+				sample.cpuIdle = idle
+			} else {
+				sample.cpuTotal = 0
+				sample.cpuIdle = 0
 			}
 			sample.hasCPU = valid
 		}
@@ -384,7 +392,7 @@ func parseMonitorProcess(pidText, text string) (monitorProcessID, monitorProcess
 	if userErr != nil || systemErr != nil || birthErr != nil || system > ^uint64(0)-user {
 		return monitorProcessID{}, monitorProcess{}, false
 	}
-	name := strings.Join(strings.Fields(text[start+1:end]), " ")
+	name := sanitizeRemoteText(strings.Join(strings.Fields(text[start+1:end]), " "), maxRemoteFactFieldBytes)
 	return monitorProcessID{pid: pid, start: birth}, monitorProcess{name: name, ticks: user + system}, name != ""
 }
 
@@ -604,12 +612,12 @@ func collectLinuxFacts(ctx context.Context, r Runner) (Facts, error) {
 	if err != nil {
 		return Facts{}, err
 	}
-	facts := Facts{Platform: Linux,
+	facts := sanitizeFacts(Facts{Platform: Linux,
 		Hostname: strings.TrimSpace(sections["hostname"]), Kernel: strings.TrimSpace(sections["kernel"]),
 		OSID: osReleaseValue(sections["system"], "ID"), OSVersion: osReleaseValue(sections["system"], "VERSION_ID"),
 		OSName: osReleaseValue(sections["system"], "PRETTY_NAME"), Arch: strings.TrimSpace(sections["arch"]),
 		CollectedAt: collectedAt,
-	}
+	})
 	if facts.OSName == "" {
 		facts.OSName = "Linux"
 	}

@@ -577,6 +577,8 @@ SOFTWARE.
 ## internal/desktop/licenses/go.txt
 
 ~~~~text
+Go standard library, golang.org/x/sys
+
 Copyright 2009 The Go Authors.
 
 Redistribution and use in source and binary forms, with or without
@@ -2251,6 +2253,8 @@ SOFTWARE.
 ## internal/desktop/licenses/x-crypto.txt
 
 ~~~~text
+golang.org/x/crypto, golang.org/x/mod, filippo.io/hpke
+
 Copyright 2009 The Go Authors.
 
 Redistribution and use in source and binary forms, with or without

@@ -60,7 +60,7 @@ func (t *Terminal) typeBytes(b []byte) {
 	t.typingUntil = t.startBlink.Add(120 * time.Millisecond)
 	t.g.setTerm(t.g.term, termOptSelection, nil)
 	t.revision++
-	t.queueWrite(b)
+	t.queueUserWrite(b)
 }
 func (t *Terminal) command(s ui.Services, name string) bool {
 	switch name {
@@ -145,7 +145,7 @@ func (t *Terminal) event(e ui.InputEvent, s ui.Services) bool {
 		if k.code == keyUnidentified || t.preedit != "" || e.Mods&ui.Super != 0 {
 			return false
 		}
-		t.queueWrite(t.g.keyBytes(t.input, keyActionRelease, k.code, uint16(e.Mods), 0, k.base, ""))
+		t.queueUserWrite(t.g.keyBytes(t.input, keyActionRelease, k.code, uint16(e.Mods), 0, k.base, ""))
 	case ui.InputText:
 		k := t.pending
 		t.pending = pendingKey{}
@@ -230,10 +230,10 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 			count := max(1, int(math.Round(math.Abs(float64(e.DY/l.LineHeight)))))
 			for range count {
 				if track {
-					t.queueWrite(t.g.mouseBytes(t.input, l, t.scale, mouseActionPress, button, uint16(e.Mods), e.X, e.Y, false))
+					t.queueUserWrite(t.g.mouseBytes(t.input, l, t.scale, mouseActionPress, button, uint16(e.Mods), e.X, e.Y, false))
 				} else {
 					k := keyFor(key)
-					t.queueWrite(t.g.keyBytes(t.input, keyActionPress, k.code, 0, 0, 0, ""))
+					t.queueUserWrite(t.g.keyBytes(t.input, keyActionPress, k.code, 0, 0, 0, ""))
 				}
 			}
 		} else {
@@ -268,7 +268,7 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 				btn = mouseButtonUnknown
 			}
 		}
-		t.queueWrite(t.g.mouseBytes(t.input, l, t.scale, act, btn, uint16(e.Mods), e.X, e.Y, t.remotePressed))
+		t.queueUserWrite(t.g.mouseBytes(t.input, l, t.scale, act, btn, uint16(e.Mods), e.X, e.Y, t.remotePressed))
 		return true
 	}
 	if e.Button != 0 && e.Kind != ui.InputPointerMove {

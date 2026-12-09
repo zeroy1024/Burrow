@@ -339,7 +339,7 @@ func (v *View) choosePrivateKey() {
 
 func (v *View) importPrivateKeyPath(path string) {
 	v.credentialWork(func(ctx context.Context) credentialResult {
-		data, err := os.ReadFile(path)
+		data, err := svccatalog.ReadPrivateKeyFile(path)
 		if err != nil {
 			return credentialResult{err: locales.Errf("messageReadPrivateKey", err)}
 		}

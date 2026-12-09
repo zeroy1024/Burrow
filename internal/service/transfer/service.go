@@ -55,23 +55,26 @@ type Service struct {
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
 
-	mu               sync.Mutex
-	queue            Queue[SessionSpec]
-	rev              uint64
-	maxConcurrent    int
-	maxQueueSize     int
-	background       bool
-	backgroundPaused map[int]bool
-	closed           bool
-	activeWorkers    int
-	persistRev       uint64
-	persistInFlight  int
-	mcpFinalized     map[int]TaskSnapshot
-	drainingProfiles map[string]bool
-	activeConflicts  map[int]*conflictWaiter
-	notifyCh         chan struct{}
-	mcpNotifications []mcpNotification
-	mcpNotifying     bool
+	mu                   sync.Mutex
+	queue                Queue[SessionSpec]
+	rev                  uint64
+	maxConcurrent        int
+	maxQueueSize         int
+	background           bool
+	backgroundPaused     map[int]bool
+	closed               bool
+	activeWorkers        int
+	persistRev           uint64
+	persistInFlight      int
+	persistRetryTimer    *time.Timer
+	persistRetryAttempts int
+	persistRetryBase     time.Duration
+	mcpFinalized         map[int]TaskSnapshot
+	drainingProfiles     map[string]bool
+	activeConflicts      map[int]*conflictWaiter
+	notifyCh             chan struct{}
+	mcpNotifications     []mcpNotification
+	mcpNotifying         bool
 
 	workers sync.WaitGroup
 
@@ -136,6 +139,10 @@ func (s *Service) Close() {
 	}
 	s.closed = true
 	s.queue.Quitting = true
+	if s.persistRetryTimer != nil {
+		s.persistRetryTimer.Stop()
+		s.persistRetryTimer = nil
+	}
 	for _, task := range s.queue.Tasks {
 		if task.Run != nil {
 			task.Run.Cancel()
@@ -495,13 +502,11 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 
 	persistDone, persistErr := s.enqueuePersistLocked(req.Context, false, waitDurable)
 	if persistErr != nil {
-		if waitDurable {
-			s.removeTaskPointerLocked(task)
-			s.bumpLocked()
-			s.mu.Unlock()
-			s.notifyDirty()
-			return TaskSnapshot{}, persistErr
-		}
+		s.removeTaskPointerLocked(task)
+		s.bumpLocked()
+		s.mu.Unlock()
+		s.notifyDirty()
+		return TaskSnapshot{}, persistErr
 	}
 	var callbacks []mcpNotification
 	if s.opts.OnPersist == nil {
@@ -582,7 +587,7 @@ func (s *Service) EnqueueBatch(req EnqueueBatchRequest) ([]TaskSnapshot, error) 
 	s.bumpLocked()
 
 	persistDone, persistErr := s.enqueuePersistLocked(req.Context, false, waitDurable)
-	if persistErr != nil && waitDurable {
+	if persistErr != nil {
 		for _, task := range tasks {
 			s.removeTaskPointerLocked(task)
 		}
@@ -1043,6 +1048,41 @@ func (s *Service) QuiesceByMCPKeyFilter(keyID string, pause bool, keep func(Task
 		s.notifyDirty()
 	}
 	return nil
+}
+
+// WaitMCPQuiesced waits until every active MCP transfer worker has exited and
+// all queued MCP state notifications have finished dispatching, or until ctx or
+// the service root context is canceled.
+func (s *Service) WaitMCPQuiesced(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		s.mu.Lock()
+		stillActive := s.mcpNotifying || len(s.mcpNotifications) > 0
+		if !stillActive {
+			for _, task := range s.queue.Tasks {
+				if task.MCP != nil && task.Run != nil {
+					stillActive = true
+					break
+				}
+			}
+		}
+		if !stillActive {
+			s.mu.Unlock()
+			return nil
+		}
+		ch := s.notifyCh
+		s.mu.Unlock()
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.rootCtx.Done():
+			return s.rootCtx.Err()
+		}
+	}
 }
 
 // CancelByProfile cancels every task referencing profileID, blocks new enqueue
@@ -1922,7 +1962,7 @@ func (s *Service) attachMCPHooksLocked(task *Task[SessionSpec]) {
 		task.Job.MCPCheck = func(ctx context.Context, source, target fileclient.Client, node *Node, destination string) error {
 			checkFn := s.currentMCPHooks().MCPCheck
 			if checkFn == nil {
-				return nil
+				return errcode.New("messageTheMcpServiceIsOffThisTaskCannotBeResumed")
 			}
 			s.mu.Lock()
 			snap := snapshotTask(task)
@@ -1961,6 +2001,9 @@ func (s *Service) checkEnqueueLocked(owner Owner, spec SessionSpec, count int) e
 		if len(s.queue.Tasks)+count > s.maxQueueSize || s.queue.StoreErr != nil || s.queue.WriteErr != nil {
 			return errcode.New("messageTheTransferQueueIsUnavailableOrAtCapacity")
 		}
+	}
+	if s.opts.OnPersist != nil && s.queue.StoreErr != nil {
+		return errcode.Wrap("messageTransferStorageIsUnavailable", s.queue.StoreErr)
 	}
 	return nil
 }
@@ -2145,6 +2188,8 @@ func (s *Service) emitMCPNotifications() {
 		s.mu.Lock()
 	}
 	s.mcpNotifying = false
+	close(s.notifyCh)
+	s.notifyCh = make(chan struct{})
 	s.mu.Unlock()
 }
 

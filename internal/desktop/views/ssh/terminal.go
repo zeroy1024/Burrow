@@ -462,7 +462,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 }
 
 type shellBackgroundKey struct {
-	scheme          *termtheme.Scheme
+	ansi            [16]color.NRGBA
 	background, ink color.NRGBA
 	darken          float32
 }
@@ -477,7 +477,11 @@ func shellPaneColors(surface ui.Element, scheme *termtheme.Scheme, colors uikit.
 		// Preserve the contrast of custom text against the original backdrop.
 		return colors
 	}
-	key := shellBackgroundKey{scheme: scheme, background: colors.Background, ink: colors.Foreground, darken: shade}
+	var ansi [16]color.NRGBA
+	if scheme != nil {
+		ansi = scheme.ANSI
+	}
+	key := shellBackgroundKey{ansi: ansi, background: colors.Background, ink: colors.Foreground, darken: shade}
 	cached := ui.Local(surface, "inactive-shell-background", func() shellBackgroundCache { return shellBackgroundCache{} })
 	if cached.key != key {
 		cached.key = key
@@ -495,7 +499,7 @@ func inactiveShellBackground(key shellBackgroundKey) color.NRGBA {
 	foregroundMinimum := min(minimum, theme.Contrast(key.ink, key.background))
 	var readable [16]color.NRGBA
 	count := 0
-	for _, ink := range key.scheme.ANSI {
+	for _, ink := range key.ansi {
 		if theme.Contrast(ink, key.background) >= minimum {
 			readable[count] = ink
 			count++

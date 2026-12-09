@@ -4,10 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/netip"
 	"strconv"
@@ -18,6 +21,7 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"golang.org/x/net/dns/dnsmessage"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/netstack"
@@ -148,13 +152,23 @@ func Parse(data []byte) (Config, Credential, error) {
 	return c, credential, nil
 }
 
-// closeGrace bounds how long a closed stream waits for its peer to close.
-const closeGrace = 2 * time.Second
+const (
+	// closeGrace bounds how long a closed stream waits for its peer to close.
+	closeGrace = 2 * time.Second
+
+	dnsAttemptTimeout   = 2500 * time.Millisecond
+	dnsMaxAttempts      = 2
+	dnsDualStackGrace   = 250 * time.Millisecond
+	dnsMaxUDPPacketSize = 1500
+)
 
 type Tunnel struct {
 	device *device.Device
 	net    *netstack.Net
 	config Config
+	dns    []netip.Addr
+	hasV4  bool
+	hasV6  bool
 	peer   *device.Peer
 	stop   func() bool
 
@@ -359,9 +373,16 @@ func openTunnelEndpoints(setup context.Context, config Config, endpoints []strin
 
 func openTunnel(config Config, private, peer, preshared []byte, endpoint string) (*Tunnel, error) {
 	addresses := make([]netip.Addr, 0, len(config.Addresses))
+	hasV4, hasV6 := false, false
 	for _, value := range config.Addresses {
 		prefix, _ := netip.ParsePrefix(value)
-		addresses = append(addresses, prefix.Addr().Unmap())
+		addr := prefix.Addr().Unmap()
+		if addr.Is4() {
+			hasV4 = true
+		} else if addr.Is6() {
+			hasV6 = true
+		}
+		addresses = append(addresses, addr)
 	}
 	dns := make([]netip.Addr, 0, len(config.DNS))
 	for _, value := range config.DNS {
@@ -403,7 +424,15 @@ func openTunnel(config Config, private, peer, preshared []byte, endpoint string)
 	}
 	var publicKey device.NoisePublicKey
 	copy(publicKey[:], peer)
-	t := &Tunnel{device: wg, net: network, config: config, peer: wg.LookupPeer(publicKey)}
+	t := &Tunnel{
+		device: wg,
+		net:    network,
+		config: config,
+		dns:    dns,
+		hasV4:  hasV4,
+		hasV6:  hasV6,
+		peer:   wg.LookupPeer(publicKey),
+	}
 	t.settled = sync.NewCond(&t.mu)
 	return t, nil
 }
@@ -433,6 +462,11 @@ func (t *Tunnel) shutdown() {
 	})
 }
 
+type dnsFamilyResult struct {
+	addrs []netip.Addr
+	err   error
+}
+
 func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, errcode.Errorf("wgUnsupportedNetwork", network)
@@ -441,44 +475,466 @@ func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.
 	if err != nil {
 		return nil, err
 	}
-	if _, err := netip.ParseAddr(host); err != nil && len(t.config.DNS) == 0 {
-		return nil, errcode.New("wgNoDNS")
-	}
-	// netstack appends the DNS root label itself.
-	resolved, err := t.net.LookupContextHost(ctx, strings.TrimSuffix(host, "."))
+	resolved, pending, cancelPending, err := t.resolveHostDual(ctx, network, host)
 	if err != nil {
-		return nil, errcode.Wrap("wgDial", err)
+		return nil, err
 	}
-	targets := make([]netip.Addr, 0, len(resolved))
-	for _, value := range resolved {
-		ip, err := netip.ParseAddr(value)
-		if err != nil {
-			continue
+	defer cancelPending()
+
+	filterTargets := func(addrs []netip.Addr) []netip.Addr {
+		out := make([]netip.Addr, 0, len(addrs))
+		for _, ip := range addrs {
+			ip = ip.Unmap()
+			if !t.config.Allows(ip) || network == "tcp4" && !ip.Is4() || network == "tcp6" && !ip.Is6() {
+				continue
+			}
+			out = append(out, ip)
 		}
-		ip = ip.Unmap()
-		if !t.config.Allows(ip) || network == "tcp4" && !ip.Is4() || network == "tcp6" && !ip.Is6() {
-			continue
-		}
-		targets = append(targets, ip)
+		return out
 	}
-	if len(targets) == 0 {
+
+	dialTargets := func(targets []netip.Addr, reserveFallback bool) (net.Conn, []error) {
+		var errs []error
+		for index, ip := range targets {
+			if err := ctx.Err(); err != nil {
+				errs = append(errs, err)
+				break
+			}
+			attempt, cancel := context.WithCancel(ctx)
+			if deadline, ok := ctx.Deadline(); ok {
+				cancel()
+				slots := len(targets) - index
+				if reserveFallback {
+					slots++
+				}
+				budget := max(time.Until(deadline)/time.Duration(slots), time.Millisecond)
+				attempt, cancel = context.WithTimeout(ctx, budget)
+			}
+			connection, err := t.net.DialContext(attempt, network, net.JoinHostPort(ip.String(), port))
+			cancel()
+			if err == nil {
+				return &stream{Conn: connection, tunnel: t}, nil
+			}
+			errs = append(errs, err)
+		}
+		return nil, errs
+	}
+
+	targets := filterTargets(resolved)
+	if len(targets) == 0 && pending == nil {
 		return nil, errcode.New("wgTargetOutsideAllowedIPs")
 	}
+
 	var failures []error
-	for index, ip := range targets {
-		attempt, cancel := context.WithCancel(ctx)
-		if deadline, ok := ctx.Deadline(); ok {
-			cancel()
-			attempt, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(targets)-index))
+	if len(targets) > 0 {
+		conn, errs := dialTargets(targets, pending != nil)
+		if conn != nil {
+			return conn, nil
 		}
-		connection, err := t.net.DialContext(attempt, network, net.JoinHostPort(ip.String(), port))
-		cancel()
-		if err == nil {
-			return &stream{Conn: connection, tunnel: t}, nil
+		failures = append(failures, errs...)
+	}
+
+	if pending != nil && ctx.Err() == nil {
+		select {
+		case second := <-pending:
+			cancelPending()
+			fallback := filterTargets(second.addrs)
+			if len(fallback) > 0 {
+				conn, errs := dialTargets(fallback, false)
+				if conn != nil {
+					return conn, nil
+				}
+				failures = append(failures, errs...)
+			} else if second.err != nil && !errors.Is(second.err, context.Canceled) {
+				failures = append(failures, second.err)
+			}
+		case <-ctx.Done():
+			failures = append(failures, ctx.Err())
 		}
-		failures = append(failures, err)
+	}
+
+	if len(failures) == 0 {
+		return nil, errcode.New("wgTargetOutsideAllowedIPs")
 	}
 	return nil, errcode.Wrap("wgDial", errors.Join(failures...))
+}
+
+// resolveHost resolves host over the tunnel's configured DNS servers with
+// immediate context cancellation.
+func (t *Tunnel) resolveHost(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	addrs, _, cancel, err := t.resolveHostDual(ctx, network, host)
+	if cancel != nil {
+		cancel()
+	}
+	return addrs, err
+}
+
+// resolveHostDual resolves host over the tunnel's configured DNS servers with
+// immediate context cancellation. When dual-stack resolution returns an allowed
+// address from one family before the other responds, the slower query stays
+// alive in pending so DialContext can fall back to it if the fast family fails
+// to connect, while cancelling it immediately once a connection succeeds.
+func (t *Tunnel) resolveHostDual(ctx context.Context, network, host string) ([]netip.Addr, <-chan dnsFamilyResult, func(), error) {
+	noop := func() {}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return []netip.Addr{ip.Unmap()}, nil, noop, nil
+	}
+	if len(t.dns) == 0 {
+		return nil, nil, noop, errcode.New("wgNoDNS")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, noop, errcode.Wrap("wgDial", err)
+	}
+	trimmed := strings.TrimSuffix(host, ".")
+	if trimmed == "" {
+		return nil, nil, noop, errcode.Wrap("wgDial", errors.New("empty hostname"))
+	}
+	qname, err := dnsmessage.NewName(trimmed + ".")
+	if err != nil {
+		return nil, nil, noop, errcode.Wrap("wgDial", err)
+	}
+
+	wantV4 := network == "tcp4" || (network == "tcp" && t.hasV4)
+	wantV6 := network == "tcp6" || (network == "tcp" && t.hasV6)
+	if !wantV4 && !wantV6 {
+		return nil, nil, noop, errcode.New("wgTargetOutsideAllowedIPs")
+	}
+
+	if wantV4 && !wantV6 {
+		addrs, err := t.lookupDNSFamily(ctx, qname, dnsmessage.TypeA)
+		if err != nil {
+			return nil, nil, noop, errcode.Wrap("wgDial", err)
+		}
+		if len(addrs) == 0 {
+			return nil, nil, noop, errcode.Wrap("wgDial", fmt.Errorf("no such host %q", host))
+		}
+		return addrs, nil, noop, nil
+	}
+	if wantV6 && !wantV4 {
+		addrs, err := t.lookupDNSFamily(ctx, qname, dnsmessage.TypeAAAA)
+		if err != nil {
+			return nil, nil, noop, errcode.Wrap("wgDial", err)
+		}
+		if len(addrs) == 0 {
+			return nil, nil, noop, errcode.Wrap("wgDial", fmt.Errorf("no such host %q", host))
+		}
+		return addrs, nil, noop, nil
+	}
+
+	qctx, qcancel := context.WithCancel(ctx)
+	v4Ch := make(chan dnsFamilyResult, 1)
+	v6Ch := make(chan dnsFamilyResult, 1)
+	go func() {
+		addrs, err := t.lookupDNSFamily(qctx, qname, dnsmessage.TypeA)
+		v4Ch <- dnsFamilyResult{addrs: addrs, err: err}
+	}()
+	go func() {
+		addrs, err := t.lookupDNSFamily(qctx, qname, dnsmessage.TypeAAAA)
+		v6Ch <- dnsFamilyResult{addrs: addrs, err: err}
+	}()
+
+	hasAllowedAddr := func(addrs []netip.Addr) bool {
+		for _, ip := range addrs {
+			if t.config.Allows(ip.Unmap()) {
+				return true
+			}
+		}
+		return false
+	}
+
+	var first, second dnsFamilyResult
+	var otherCh <-chan dnsFamilyResult
+	select {
+	case first = <-v4Ch:
+		otherCh = v6Ch
+	case first = <-v6Ch:
+		otherCh = v4Ch
+	}
+	if hasAllowedAddr(first.addrs) {
+		timer := time.NewTimer(dnsDualStackGrace)
+		select {
+		case second = <-otherCh:
+			timer.Stop()
+			qcancel()
+		case <-timer.C:
+			// Return the fast family now while keeping the slower family query
+			// alive as a fallback if dialing first.addrs fails.
+			return first.addrs, otherCh, qcancel, nil
+		case <-ctx.Done():
+			timer.Stop()
+			qcancel()
+			return nil, nil, noop, errcode.Wrap("wgDial", ctx.Err())
+		}
+	} else {
+		second = <-otherCh
+		qcancel()
+	}
+
+	combined := make([]netip.Addr, 0, len(first.addrs)+len(second.addrs))
+	combined = append(combined, first.addrs...)
+	combined = append(combined, second.addrs...)
+	if len(combined) > 0 {
+		return combined, nil, noop, nil
+	}
+	if err := errors.Join(first.err, second.err); err != nil {
+		return nil, nil, noop, errcode.Wrap("wgDial", err)
+	}
+	return nil, nil, noop, errcode.Wrap("wgDial", fmt.Errorf("no such host %q", host))
+}
+
+func (t *Tunnel) lookupDNSFamily(ctx context.Context, qname dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, error) {
+	var lastErr error
+	for range dnsMaxAttempts {
+		for _, server := range t.dns {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			select {
+			case <-t.Done():
+				return nil, errcode.New("wgRuntimeClosed")
+			default:
+			}
+			addrs, authoritativeEmpty, err := t.queryDNSServer(ctx, server, qname, qtype)
+			if err == nil {
+				if len(addrs) > 0 || authoritativeEmpty {
+					return addrs, nil
+				}
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if errors.Is(err, errDNSNotFound) {
+				return nil, err
+			}
+			lastErr = err
+		}
+	}
+	return nil, lastErr
+}
+
+var errDNSNotFound = errors.New("no such host")
+
+func (t *Tunnel) queryDNSServer(ctx context.Context, server netip.Addr, qname dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, bool, error) {
+	var idBytes [2]byte
+	if _, err := rand.Read(idBytes[:]); err != nil {
+		return nil, false, err
+	}
+	txID := binary.BigEndian.Uint16(idBytes[:])
+
+	builder := dnsmessage.NewBuilder(make([]byte, 0, 128), dnsmessage.Header{
+		ID:               txID,
+		RecursionDesired: true,
+	})
+	if err := builder.StartQuestions(); err != nil {
+		return nil, false, err
+	}
+	if err := builder.Question(dnsmessage.Question{
+		Name:  qname,
+		Type:  qtype,
+		Class: dnsmessage.ClassINET,
+	}); err != nil {
+		return nil, false, err
+	}
+	packet, err := builder.Finish()
+	if err != nil {
+		return nil, false, err
+	}
+
+	udpConn, err := t.net.DialUDPAddrPort(netip.AddrPort{}, netip.AddrPortFrom(server, 53))
+	if err != nil {
+		return nil, false, err
+	}
+	defer udpConn.Close()
+
+	// Use one timer so the context reports the deadline before I/O is unblocked.
+	attemptCtx, cancel := context.WithTimeout(ctx, dnsAttemptTimeout)
+	defer cancel()
+	stopCancel := context.AfterFunc(attemptCtx, func() { _ = udpConn.Close() })
+	defer stopCancel()
+
+	if _, err := udpConn.Write(packet); err != nil {
+		if attemptErr := attemptCtx.Err(); attemptErr != nil {
+			return nil, false, attemptErr
+		}
+		return nil, false, err
+	}
+
+	buf := make([]byte, dnsMaxUDPPacketSize)
+	for {
+		n, err := udpConn.Read(buf)
+		if err != nil {
+			if attemptErr := attemptCtx.Err(); attemptErr != nil {
+				return nil, false, attemptErr
+			}
+			return nil, false, err
+		}
+		addrs, authoritativeEmpty, truncated, matched, err := parseDNSResponse(buf[:n], server, txID, qname, qtype)
+		if !matched {
+			continue
+		}
+		if truncated {
+			_ = udpConn.Close()
+			return t.queryDNSServerTCP(ctx, server, packet, txID, qname, qtype)
+		}
+		return addrs, authoritativeEmpty, err
+	}
+}
+
+func (t *Tunnel) queryDNSServerTCP(ctx context.Context, server netip.Addr, packet []byte, txID uint16, qname dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, bool, error) {
+	if len(packet) > math.MaxUint16 {
+		return nil, false, errors.New("dns query exceeds TCP frame limit")
+	}
+	attemptCtx, cancel := context.WithTimeout(ctx, dnsAttemptTimeout)
+	defer cancel()
+
+	tcpConn, err := t.net.DialContextTCPAddrPort(attemptCtx, netip.AddrPortFrom(server, 53))
+	if err != nil {
+		if attemptErr := attemptCtx.Err(); attemptErr != nil {
+			return nil, false, attemptErr
+		}
+		return nil, false, err
+	}
+	defer tcpConn.Close()
+
+	stopCancel := context.AfterFunc(attemptCtx, func() { _ = tcpConn.Close() })
+	defer stopCancel()
+
+	frame := make([]byte, 2+len(packet))
+	binary.BigEndian.PutUint16(frame[:2], uint16(len(packet)))
+	copy(frame[2:], packet)
+	if _, err := tcpConn.Write(frame); err != nil {
+		if attemptErr := attemptCtx.Err(); attemptErr != nil {
+			return nil, false, attemptErr
+		}
+		return nil, false, err
+	}
+
+	var lenBuf [2]byte
+	if _, err := io.ReadFull(tcpConn, lenBuf[:]); err != nil {
+		if attemptErr := attemptCtx.Err(); attemptErr != nil {
+			return nil, false, attemptErr
+		}
+		return nil, false, err
+	}
+	respLen := int(binary.BigEndian.Uint16(lenBuf[:]))
+	if respLen == 0 {
+		return nil, false, fmt.Errorf("dns server %s returned empty TCP response", server)
+	}
+	resp := make([]byte, respLen)
+	if _, err := io.ReadFull(tcpConn, resp); err != nil {
+		if attemptErr := attemptCtx.Err(); attemptErr != nil {
+			return nil, false, attemptErr
+		}
+		return nil, false, err
+	}
+
+	addrs, authoritativeEmpty, truncated, matched, err := parseDNSResponse(resp, server, txID, qname, qtype)
+	if err != nil {
+		return nil, false, err
+	}
+	if !matched || truncated {
+		return nil, false, fmt.Errorf("dns server %s returned invalid TCP response", server)
+	}
+	return addrs, authoritativeEmpty, nil
+}
+
+func parseDNSResponse(packet []byte, server netip.Addr, txID uint16, qname dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, bool, bool, bool, error) {
+	var parser dnsmessage.Parser
+	hdr, err := parser.Start(packet)
+	if err != nil || !hdr.Response || hdr.ID != txID {
+		return nil, false, false, false, nil
+	}
+	matchedQuestion := false
+	for {
+		q, err := parser.Question()
+		if errors.Is(err, dnsmessage.ErrSectionDone) {
+			break
+		}
+		if err != nil {
+			matchedQuestion = false
+			break
+		}
+		if strings.EqualFold(q.Name.String(), qname.String()) && q.Type == qtype && q.Class == dnsmessage.ClassINET {
+			matchedQuestion = true
+		}
+	}
+	if !matchedQuestion {
+		return nil, false, false, false, nil
+	}
+	if hdr.Truncated {
+		return nil, false, true, true, nil
+	}
+	switch hdr.RCode {
+	case dnsmessage.RCodeNameError:
+		return nil, false, false, true, errDNSNotFound
+	case dnsmessage.RCodeSuccess:
+		cnames := make(map[string]string)
+		records := make(map[string][]netip.Addr)
+		for {
+			ah, err := parser.AnswerHeader()
+			if errors.Is(err, dnsmessage.ErrSectionDone) {
+				break
+			}
+			if err != nil {
+				return nil, false, false, true, err
+			}
+			owner := strings.ToLower(ah.Name.String())
+			switch ah.Type {
+			case dnsmessage.TypeCNAME:
+				r, err := parser.CNAMEResource()
+				if err != nil {
+					return nil, false, false, true, err
+				}
+				cnames[owner] = strings.ToLower(r.CNAME.String())
+			case dnsmessage.TypeA:
+				if qtype != dnsmessage.TypeA {
+					if err := parser.SkipAnswer(); err != nil {
+						return nil, false, false, true, err
+					}
+					continue
+				}
+				r, err := parser.AResource()
+				if err != nil {
+					return nil, false, false, true, err
+				}
+				records[owner] = append(records[owner], netip.AddrFrom4(r.A))
+			case dnsmessage.TypeAAAA:
+				if qtype != dnsmessage.TypeAAAA {
+					if err := parser.SkipAnswer(); err != nil {
+						return nil, false, false, true, err
+					}
+					continue
+				}
+				r, err := parser.AAAAResource()
+				if err != nil {
+					return nil, false, false, true, err
+				}
+				records[owner] = append(records[owner], netip.AddrFrom16(r.AAAA).Unmap())
+			default:
+				if err := parser.SkipAnswer(); err != nil {
+					return nil, false, false, true, err
+				}
+			}
+		}
+		// Walk CNAME chain (bounded to avoid loops) to collect matching addresses.
+		cur := strings.ToLower(qname.String())
+		visited := map[string]bool{cur: true}
+		for range 16 {
+			if addrs := records[cur]; len(addrs) > 0 {
+				return addrs, false, false, true, nil
+			}
+			next, ok := cnames[cur]
+			if !ok || visited[next] {
+				break
+			}
+			visited[next] = true
+			cur = next
+		}
+		return nil, true, false, true, nil
+	default:
+		return nil, false, false, true, fmt.Errorf("dns server %s returned %s", server, hdr.RCode)
+	}
 }
 
 // Probe verifies an authenticated handshake, independently of any target

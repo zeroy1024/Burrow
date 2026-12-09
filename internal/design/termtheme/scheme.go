@@ -48,6 +48,68 @@ type Scheme struct {
 	Comments []string
 }
 
+// PaletteKey is a comparable value identity for a Scheme's rendering colors,
+// allowing render caches to hit across cloned *Scheme pointers.
+type PaletteKey struct {
+	Name         string
+	Background   color.NRGBA
+	Foreground   color.NRGBA
+	Cursor       color.NRGBA
+	CursorText   color.NRGBA
+	SelectionBg  color.NRGBA
+	SelectionFg  color.NRGBA
+	HasBold      bool
+	Bold         color.NRGBA
+	HasLink      bool
+	Link         color.NRGBA
+	ANSI         [16]color.NRGBA
+	ExtendedHash uint64
+}
+
+// PaletteKey returns a comparable value key covering every color used to render
+// terminal or ANSI text with s.
+func (s *Scheme) PaletteKey() PaletteKey {
+	if s == nil {
+		return PaletteKey{}
+	}
+	key := PaletteKey{
+		Name:        s.Name,
+		Background:  s.Background,
+		Foreground:  s.Foreground,
+		Cursor:      s.Cursor,
+		CursorText:  s.CursorText,
+		SelectionBg: s.SelectionBg,
+		SelectionFg: s.SelectionFg,
+		ANSI:        s.ANSI,
+	}
+	if s.Bold != nil {
+		key.HasBold = true
+		key.Bold = *s.Bold
+	}
+	if s.Link != nil {
+		key.HasLink = true
+		key.Link = *s.Link
+	}
+	if len(s.Extended) > 0 {
+		keys := make([]int, 0, len(s.Extended))
+		for idx := range s.Extended {
+			keys = append(keys, idx)
+		}
+		sort.Ints(keys)
+		var h uint64 = 14695981039346656037
+		const prime uint64 = 1099511628211
+		for _, idx := range keys {
+			c := s.Extended[idx]
+			for _, b := range [5]byte{byte(idx), c.R, c.G, c.B, c.A} {
+				h ^= uint64(b)
+				h *= prime
+			}
+		}
+		key.ExtendedHash = h
+	}
+	return key
+}
+
 // Default colors used when a file leaves a key out. They match Ghostty's
 // built-in defaults; ANSI falls back to the xterm palette.
 var (
@@ -69,6 +131,7 @@ const (
 	// fits within maxScanLineBytes on re-Parse.
 	maxCommentBodyBytes = 64 * 1024
 	maxScanLineBytes    = maxCommentBodyBytes + 64
+	maxThemeInputBytes  = 1 << 20
 )
 
 // Parse reads a Ghostty-format theme. Missing keys get fallbacks:
@@ -81,7 +144,8 @@ func Parse(r io.Reader) (*Scheme, error) {
 	var have = map[string]bool{}
 	var ansiSet [16]bool
 	recognized := false
-	sc := bufio.NewScanner(r)
+	lr := &io.LimitedReader{R: r, N: maxThemeInputBytes + 1}
+	sc := bufio.NewScanner(lr)
 	sc.Buffer(make([]byte, 0, 4096), maxScanLineBytes)
 	ln := 0
 	leading := true
@@ -184,6 +248,9 @@ func Parse(r io.Reader) (*Scheme, error) {
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
+	}
+	if lr.N == 0 {
+		return nil, fmt.Errorf("termtheme: input exceeds %d bytes", maxThemeInputBytes)
 	}
 	if !recognized {
 		return nil, errors.New("termtheme: no color scheme entries found")
@@ -535,6 +602,9 @@ func Import(path string) (*Scheme, error) {
 	s, err := Load(path)
 	if err != nil {
 		return nil, err
+	}
+	if IsBundled(s.Name) {
+		return nil, fmt.Errorf("termtheme: cannot overwrite bundled scheme %q", s.Name)
 	}
 	Register(s)
 	return s, nil

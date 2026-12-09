@@ -2,12 +2,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import ssl
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import repo_rules
+
+REPO_SIGNING_CERT = (Path(__file__).resolve().parents[2] / repo_rules.SIGNING_CERT).read_text(encoding="utf-8")
+REPO_SIGNING_FP = hashlib.sha1(ssl.PEM_cert_to_DER_cert(REPO_SIGNING_CERT)).hexdigest().upper()
 
 
 CURRENT = """## Unreleased
@@ -44,7 +48,12 @@ class RepositoryRuleTests(unittest.TestCase):
     def test_gate_layers_from_repository_paths(self):
         for paths, tag, expected in (
             (["CONTRIBUTING.md", "docs/image.png"], "", []),
-            (["main.go"], "", ["protocol"]),
+            (["main.go"], "", ["protocol", "native", "mcp"]),
+            (["go.mod"], "", ["protocol", "native", "mcp"]),
+            (["internal/app/app.go"], "", ["protocol", "native", "mcp"]),
+            (["internal/service/conn/ssh.go"], "", ["protocol", "native", "mcp"]),
+            (["internal/infra/migration/archive.go"], "", ["protocol", "native"]),
+            (["internal/infra/sshclient/client.go"], "", ["protocol"]),
             (["internal/desktop/uikit/widget.go"], "", ["protocol", "native"]),
             (["internal/design/theme/theme.go"], "", ["protocol", "native"]),
             (["internal/desktop/locales/text.go"], "", ["protocol", "native"]),
@@ -60,8 +69,8 @@ class RepositoryRuleTests(unittest.TestCase):
             (["test/e2e/mcp-integration/probe.go.tmpl"], "", ["protocol", "mcp"]),
             (["internal/desktop/views/mcp/mcp_ui.go"], "", ["protocol", "native", "mcp"]),
             (["internal/desktop/views/mcp/agent_view.go"], "", ["protocol", "native", "mcp"]),
-            (["internal/infra/store/mcp.go"], "", ["protocol", "mcp"]),
-            (["internal/infra/store/mcp_schema.sql"], "", ["protocol", "mcp"]),
+            (["internal/infra/store/mcp.go"], "", ["protocol", "native", "mcp"]),
+            (["internal/infra/store/mcp_schema.sql"], "", ["protocol", "native", "mcp"]),
             (["internal/desktop/shell/shell.go", "internal/mcp/tools.go"], "", ["protocol", "native", "mcp"]),
             (["CHANGELOG.md"], "v1.0.1", ["protocol", "native", "mcp"]),
         ):
@@ -83,16 +92,29 @@ class RepositoryRuleTests(unittest.TestCase):
                     repo_rules.release_section(notes, "1.0.1")
 
     def test_build_policy_distinguishes_secret_references_from_literals_and_logs(self):
-        key = repo_rules.PRIVATE_KEY
-        allowed = [f"{key}: ${{{{ secrets.{key} }}}}", f': "${{{key}:?configure this secret}}"',
-                   f'    env.pop("{key}", None)', f"export {key}=${key}", "python3 -m zipfile --create bundle.zip app/"]
-        repo_rules.check_added_lines(".github/workflows/package.yml", allowed)
-        for line in (f"{key}=local-disposable-value", f'printf "%s" "${key}"',
-                     f'log.Printf("%s", os.Getenv("{key}"))', "apt-get install upx-ucl", 'tool = ["./upx.exe"]'):
-            with self.subTest(kind=line.split()[0]):
-                with self.assertRaises(repo_rules.RuleError) as caught:
-                    repo_rules.check_added_lines(".github/workflows/package.yml", [line])
-                self.assertNotIn("local-disposable-value", str(caught.exception))
+        workflow = ".github/workflows/package.yml"
+        for secret in repo_rules.SENSITIVE_SECRETS:
+            allowed = [
+                f"{secret}: ${{{{ secrets.{secret} }}}}",
+                f': "${{{secret}:?configure this secret}}"',
+                f'    env.pop("{secret}", None)',
+                f"export {secret}=${secret}",
+            ]
+            repo_rules.check_added_lines(workflow, allowed)
+            rejected = (
+                f"{secret}=local-disposable-value",
+                f'printf "%s" "${secret}"',
+                f'log.Printf("%s", os.Getenv("{secret}"))',
+            )
+            for line in rejected:
+                with self.subTest(secret=secret, kind=line.split()[0]):
+                    with self.assertRaises(repo_rules.RuleError) as caught:
+                        repo_rules.check_added_lines(workflow, [line])
+                    self.assertNotIn("local-disposable-value", str(caught.exception))
+        repo_rules.check_added_lines(workflow, ["python3 -m zipfile --create bundle.zip app/"])
+        for line in ("apt-get install upx-ucl", 'tool = ["./upx.exe"]'):
+            with self.assertRaisesRegex(repo_rules.RuleError, "executable packer"):
+                repo_rules.check_added_lines(workflow, [line])
         repo_rules.check_added_lines("tools/build/build.py", ["# UPX is prohibited"])
         with self.assertRaises(repo_rules.RuleError):
             repo_rules.check_added_lines("tools/build/build.py", ["apt-get install upx-ucl"])
@@ -121,13 +143,19 @@ class RepositoryHistoryTests(unittest.TestCase):
         patcher = patch.object(repo_rules, "UPDATER_PUBLIC_FINGERPRINT", digest)
         patcher.start()
         self.addCleanup(patcher.stop)
+        Path("assets/signing").mkdir(parents=True)
+        Path(repo_rules.SIGNING_CERT).write_text(REPO_SIGNING_CERT, encoding="utf-8")
         self.write_version("1.0.0")
         Path("CHANGELOG.md").write_text(CURRENT, encoding="utf-8")
         self.base = self.commit()
 
     def write_version(self, version, public=None):
-        Path("mygo.json").write_text(json.dumps({"version": version, "updates": {"publicKey": public or self.public}}),
-                                     encoding="utf-8")
+        Path("mygo.json").write_text(json.dumps({
+            "version": version,
+            "resources": ["LICENSE", "THIRD_PARTY_NOTICES.md"],
+            "macos": {"signingIdentity": REPO_SIGNING_FP},
+            "updates": {"publicKey": public or self.public},
+        }), encoding="utf-8")
 
     def commit(self):
         subprocess.run(["git", "add", "."], check=True)
@@ -202,7 +230,7 @@ class RepositoryHistoryTests(unittest.TestCase):
         repo_rules.check_range(before, after)
 
     def test_signing_cert_and_resources_are_checked(self):
-        Path("assets/signing").mkdir(parents=True)
+        Path("assets/signing").mkdir(parents=True, exist_ok=True)
         Path(repo_rules.SIGNING_CERT).write_text("-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n", encoding="utf-8")
         Path("mygo.json").write_text(json.dumps({
             "version": "1.0.0",
@@ -222,6 +250,25 @@ class RepositoryHistoryTests(unittest.TestCase):
         missing_res = self.commit()
         with self.assertRaisesRegex(repo_rules.RuleError, "THIRD_PARTY_NOTICES.md"):
             repo_rules.check_signing_and_resources(missing_res, repo_rules.mygo_config(missing_res))
+
+        # Omitting resources or deleting signing cert + signingIdentity must fail closed.
+        Path(repo_rules.SIGNING_CERT).unlink()
+        Path("mygo.json").write_text(json.dumps({
+            "version": "1.0.0",
+            "updates": {"publicKey": self.public},
+        }), encoding="utf-8")
+        stripped_res = self.commit()
+        with self.assertRaisesRegex(repo_rules.RuleError, "THIRD_PARTY_NOTICES.md"):
+            repo_rules.check_signing_and_resources(stripped_res, repo_rules.mygo_config(stripped_res))
+
+        Path("mygo.json").write_text(json.dumps({
+            "version": "1.0.0",
+            "resources": ["LICENSE", "THIRD_PARTY_NOTICES.md"],
+            "updates": {"publicKey": self.public},
+        }), encoding="utf-8")
+        stripped_cert = self.commit()
+        with self.assertRaisesRegex(repo_rules.RuleError, "missing for pinned macOS signingIdentity"):
+            repo_rules.check_signing_and_resources(stripped_cert, repo_rules.mygo_config(stripped_cert))
 
 
 if __name__ == "__main__":

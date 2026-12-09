@@ -9,11 +9,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
@@ -22,8 +24,9 @@ import (
 )
 
 const (
-	dialChannelConcurrency = 32
-	execChannelConcurrency = 8
+	dialChannelConcurrency    = 32
+	forwardChannelConcurrency = 24
+	execChannelConcurrency    = 8
 
 	maxKeyboardInteractiveChallenges   = 32
 	maxKeyboardInteractivePerPacket    = 16
@@ -49,6 +52,9 @@ type Config struct {
 	HostKey           ssh.HostKeyCallback
 	HostKeySetup      func(context.Context) ssh.HostKeyCallback
 	HostKeyAlgorithms []string
+	// LegacyAlgorithms opts into legacy SSH algorithms (including SHA-1/DSA)
+	// for older servers. False negotiates only ssh.SupportedAlgorithms().
+	LegacyAlgorithms bool
 	// SetupTimeout bounds authentication and underlying TCP/tunnel creation.
 	// Zero uses two minutes; it does not limit an established connection.
 	SetupTimeout        time.Duration
@@ -68,27 +74,28 @@ type Config struct {
 // Connection owns a transport. Each channel or temporary Retain holds a lease;
 // once ownership has begun, releasing the final lease closes the transport.
 type Connection struct {
-	client      *ssh.Client
-	raw         net.Conn
-	ctx         context.Context
-	stopCancel  func() bool
-	mu          sync.Mutex
-	leases      map[*lease]struct{}
-	started     bool
-	opening     bool
-	openingDone chan struct{}
-	dialSlots   chan struct{}
-	execSlots   chan struct{}
-	closed      bool
-	localClose  bool
-	workers     sync.WaitGroup
-	done        chan struct{}
-	waitErr     error
-	failureErr  error
-	closeOnce   sync.Once
-	closeErr    error
-	tcp         *net.TCPConn // only a direct connection to the SSH endpoint
-	activity    *activityConn
+	client       *ssh.Client
+	raw          net.Conn
+	ctx          context.Context
+	stopCancel   func() bool
+	mu           sync.Mutex
+	leases       map[*lease]struct{}
+	started      bool
+	opening      bool
+	openingDone  chan struct{}
+	dialSlots    chan struct{}
+	forwardSlots chan struct{}
+	execSlots    chan struct{}
+	closed       bool
+	localClose   bool
+	workers      sync.WaitGroup
+	done         chan struct{}
+	waitErr      error
+	failureErr   error
+	closeOnce    sync.Once
+	closeErr     error
+	tcp          *net.TCPConn // only a direct connection to the SSH endpoint
+	activity     *activityConn
 }
 
 // User returns the username authenticated on this SSH transport.
@@ -200,9 +207,14 @@ func Dial(ctx context.Context, cfg Config) (*Connection, error) {
 		}
 		return setupCtx.Err()
 	}
-	transport, channels, requests, err := ssh.NewClientConn(handshakeConn, address, &ssh.ClientConfig{
-		User: cfg.User, Auth: methods, HostKeyCallback: verifyHostKey, HostKeyAlgorithms: cfg.HostKeyAlgorithms,
-	})
+	clientCfg := &ssh.ClientConfig{
+		User:              cfg.User,
+		Auth:              methods,
+		HostKeyCallback:   verifyHostKey,
+		HostKeyAlgorithms: hostKeyAlgorithmsForDial(cfg.HostKeyAlgorithms, cfg.LegacyAlgorithms),
+	}
+	applyTransportAlgorithms(&clientCfg.Config, cfg.LegacyAlgorithms)
+	transport, channels, requests, err := ssh.NewClientConn(handshakeConn, address, clientCfg)
 	if err != nil {
 		if setupCtx.Err() != nil {
 			return nil, fmt.Errorf("authenticate SSH: %w", setupCtx.Err())
@@ -215,9 +227,10 @@ func Dial(ctx context.Context, cfg Config) (*Connection, error) {
 	c := &Connection{
 		client: ssh.NewClient(transport, channels, requests), raw: raw, ctx: ctx,
 		stopCancel: stopCancel, leases: make(map[*lease]struct{}), done: make(chan struct{}),
-		dialSlots: make(chan struct{}, dialChannelConcurrency),
-		execSlots: make(chan struct{}, execChannelConcurrency),
-		tcp:       tcp, activity: activity,
+		dialSlots:    make(chan struct{}, dialChannelConcurrency),
+		forwardSlots: make(chan struct{}, forwardChannelConcurrency),
+		execSlots:    make(chan struct{}, execChannelConcurrency),
+		tcp:          tcp, activity: activity,
 	}
 	if cfg.HealthCheck > 0 {
 		c.workers.Go(func() { c.healthCheck(cfg.HealthCheck) })
@@ -374,6 +387,7 @@ func wrapKeyboardInteractive(challenge ssh.KeyboardInteractiveChallenge) ssh.Key
 }
 
 func truncateUTF8(s string, maxBytes int) string {
+	s = sanitizePromptText(s)
 	if len(s) <= maxBytes {
 		return s
 	}
@@ -382,6 +396,26 @@ func truncateUTF8(s string, maxBytes int) string {
 		n--
 	}
 	return s[:n]
+}
+
+func sanitizePromptText(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == '\n' || r == '\t' {
+			b.WriteRune(r)
+			continue
+		}
+		if unicode.IsControl(r) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // WaitChannelReady waits for the current channel creation to finish. It does
@@ -540,7 +574,11 @@ func authentication(ctx context.Context, cfg Config) (ssh.AuthMethod, net.Conn, 
 		return ssh.Password(cfg.Password), nil, nil
 	case "key":
 		if cfg.Signer != nil {
-			return ssh.PublicKeys(cfg.Signer), nil, nil
+			signer, err := restrictUserAuthSigner(cfg.Signer, cfg.LegacyAlgorithms)
+			if err != nil {
+				return nil, nil, err
+			}
+			return ssh.PublicKeys(signer), nil, nil
 		}
 		keyPath := cfg.KeyPath
 		if strings.HasPrefix(keyPath, "~/") {
@@ -582,6 +620,10 @@ func authentication(ctx context.Context, cfg Config) (ssh.AuthMethod, net.Conn, 
 		if err != nil {
 			return nil, nil, fmt.Errorf("parse SSH private key: %w", err)
 		}
+		signer, err = restrictUserAuthSigner(signer, cfg.LegacyAlgorithms)
+		if err != nil {
+			return nil, nil, err
+		}
 		return ssh.PublicKeys(signer), nil, nil
 	case "agent":
 		conn, err := DialAgent(ctx)
@@ -592,10 +634,85 @@ func authentication(ctx context.Context, cfg Config) (ssh.AuthMethod, net.Conn, 
 			conn.Close()
 			return nil, nil, fmt.Errorf("set SSH agent deadline: %w", err)
 		}
-		return ssh.PublicKeysCallback(agent.NewClient(conn).Signers), conn, nil
+		agentClient := agent.NewClient(conn)
+		return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			signers, err := agentClient.Signers()
+			if err != nil || cfg.LegacyAlgorithms {
+				return signers, err
+			}
+			filtered := make([]ssh.Signer, 0, len(signers))
+			var firstErr error
+			for _, s := range signers {
+				restricted, rerr := restrictUserAuthSigner(s, false)
+				if rerr != nil {
+					if firstErr == nil {
+						firstErr = rerr
+					}
+					continue
+				}
+				filtered = append(filtered, restricted)
+			}
+			if len(filtered) == 0 && firstErr != nil {
+				return nil, firstErr
+			}
+			return filtered, nil
+		}), conn, nil
 	default:
 		return nil, nil, fmt.Errorf("unsupported SSH authentication method %q", cfg.Auth)
 	}
+}
+
+func underlyingPublicKeyAlgorithm(pub ssh.PublicKey) string {
+	if cert, ok := pub.(*ssh.Certificate); ok && cert.Key != nil {
+		return cert.Key.Type()
+	}
+	// agent.NewClient(conn).Signers() returns *agent.Key rather than
+	// *ssh.Certificate; parse the wire blob so modern certificates in ssh-agent
+	// resolve to their underlying key algorithm (e.g. ssh-ed25519, ssh-rsa).
+	if parsed, err := ssh.ParsePublicKey(pub.Marshal()); err == nil {
+		if cert, ok := parsed.(*ssh.Certificate); ok && cert.Key != nil {
+			return cert.Key.Type()
+		}
+	}
+	return pub.Type()
+}
+
+func restrictUserAuthSigner(signer ssh.Signer, allowLegacy bool) (ssh.Signer, error) {
+	if signer == nil || allowLegacy {
+		return signer, nil
+	}
+	pub := signer.PublicKey()
+	keyType := pub.Type()
+	underlying := underlyingPublicKeyAlgorithm(pub)
+	supported := ssh.SupportedAlgorithms().PublicKeyAuths
+	var candidates []string
+	if underlying == ssh.KeyAlgoRSA {
+		for _, algo := range []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512} {
+			if slices.Contains(supported, algo) {
+				candidates = append(candidates, algo)
+			}
+		}
+	} else if slices.Contains(supported, underlying) {
+		candidates = []string{underlying}
+	}
+	if mas, ok := signer.(ssh.MultiAlgorithmSigner); ok {
+		signerAlgos := mas.Algorithms()
+		candidates = slices.DeleteFunc(candidates, func(algo string) bool {
+			return !slices.Contains(signerAlgos, algo)
+		})
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("SSH public key algorithm %q requires legacy SSH algorithms", keyType)
+	}
+	if as, ok := signer.(ssh.AlgorithmSigner); ok {
+		return ssh.NewSignerWithAlgorithms(as, candidates)
+	}
+	// A signer without AlgorithmSigner signs only with its key format; reject
+	// formats outside SupportedAlgorithms().PublicKeyAuths (including SHA-1 RSA).
+	if !slices.Contains(supported, underlying) {
+		return nil, fmt.Errorf("SSH public key algorithm %q requires legacy SSH algorithms", keyType)
+	}
+	return signer, nil
 }
 
 // HostKeyStore separates SSH verification from the app's persistence backend.
@@ -612,9 +729,16 @@ type HostKeyAlgorithmProvider interface {
 }
 
 // PreferredHostKeyAlgorithms returns trusted algorithms for (host, port) first,
-// followed by the remaining supported host key algorithms so key changes are
-// still detected during handshake verification.
+// followed by the remaining modern supported host key algorithms so key changes
+// are still detected during handshake verification.
 func PreferredHostKeyAlgorithms(ctx context.Context, store HostKeyStore, host string, port int) []string {
+	return PreferredHostKeyAlgorithmsWithLegacy(ctx, store, host, port, false)
+}
+
+// PreferredHostKeyAlgorithmsWithLegacy prioritizes trusted host key algorithms
+// for (host, port). Legacy SHA-1/DSA algorithms are appended only when
+// allowLegacy is true.
+func PreferredHostKeyAlgorithmsWithLegacy(ctx context.Context, store HostKeyStore, host string, port int, allowLegacy bool) []string {
 	provider, ok := store.(HostKeyAlgorithmProvider)
 	if !ok || provider == nil {
 		return nil
@@ -623,10 +747,18 @@ func PreferredHostKeyAlgorithms(ctx context.Context, store HostKeyStore, host st
 	if err != nil || len(trusted) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(trusted)+len(ssh.SupportedAlgorithms().HostKeys))
-	algos := make([]string, 0, len(trusted)+len(ssh.SupportedAlgorithms().HostKeys))
+	supported := ssh.SupportedAlgorithms().HostKeys
+	var insecure []string
+	if allowLegacy {
+		insecure = ssh.InsecureAlgorithms().HostKeys
+	}
+	seen := make(map[string]bool, len(trusted)+len(supported)+len(insecure))
+	algos := make([]string, 0, len(trusted)+len(supported)+len(insecure))
 	add := func(algo string) {
 		if algo == "" || seen[algo] {
+			return
+		}
+		if !slices.Contains(supported, algo) && !(allowLegacy && slices.Contains(insecure, algo)) {
 			return
 		}
 		seen[algo] = true
@@ -636,13 +768,64 @@ func PreferredHostKeyAlgorithms(ctx context.Context, store HostKeyStore, host st
 		if algo == ssh.KeyAlgoRSA {
 			add(ssh.KeyAlgoRSASHA512)
 			add(ssh.KeyAlgoRSASHA256)
+			if allowLegacy {
+				add(ssh.KeyAlgoRSA)
+			}
+			continue
 		}
 		add(algo)
 	}
-	for _, algo := range ssh.SupportedAlgorithms().HostKeys {
+	for _, algo := range supported {
+		add(algo)
+	}
+	for _, algo := range insecure {
 		add(algo)
 	}
 	return algos
+}
+
+func appendUniqueStrings(base, extra []string) []string {
+	out := make([]string, 0, len(base)+len(extra))
+	for _, item := range base {
+		if !slices.Contains(out, item) {
+			out = append(out, item)
+		}
+	}
+	for _, item := range extra {
+		if !slices.Contains(out, item) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func applyTransportAlgorithms(cfg *ssh.Config, allowLegacy bool) {
+	supported := ssh.SupportedAlgorithms()
+	if !allowLegacy {
+		cfg.KeyExchanges = slices.Clone(supported.KeyExchanges)
+		cfg.Ciphers = slices.Clone(supported.Ciphers)
+		cfg.MACs = slices.Clone(supported.MACs)
+		return
+	}
+	insecure := ssh.InsecureAlgorithms()
+	cfg.KeyExchanges = appendUniqueStrings(supported.KeyExchanges, insecure.KeyExchanges)
+	cfg.Ciphers = appendUniqueStrings(supported.Ciphers, insecure.Ciphers)
+	cfg.MACs = appendUniqueStrings(supported.MACs, insecure.MACs)
+}
+
+func hostKeyAlgorithmsForDial(configured []string, allowLegacy bool) []string {
+	supported := ssh.SupportedAlgorithms().HostKeys
+	if !allowLegacy {
+		if len(configured) > 0 {
+			return slices.Clone(configured)
+		}
+		return slices.Clone(supported)
+	}
+	insecure := ssh.InsecureAlgorithms().HostKeys
+	if len(configured) > 0 {
+		return appendUniqueStrings(configured, insecure)
+	}
+	return appendUniqueStrings(supported, insecure)
 }
 
 // KnownHosts confirms only unknown hosts. Changed and revoked keys always fail;

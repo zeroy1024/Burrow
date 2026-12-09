@@ -102,6 +102,7 @@ type Config struct {
 	Host          string `json:"host"`
 	Port          int    `json:"port"`
 	RetentionDays int    `json:"retention_days"`
+	AutoPrune     bool   `json:"auto_prune,omitempty"`
 }
 
 type activeOperation struct {
@@ -176,6 +177,7 @@ type Service struct {
 	slots       chan struct{}
 	authInit    sync.Once
 	authSlots   chan struct{}
+	httpSlots   chan struct{}
 	authLimit   *authRateLimiter
 	authKeyMu   sync.RWMutex
 	activeKeys  map[string][32]byte
@@ -242,8 +244,19 @@ func (l *authRateLimiter) penalize() {
 func (s *Service) initAuthGuard() {
 	s.authInit.Do(func() {
 		s.authSlots = make(chan struct{}, 16)
+		s.httpSlots = make(chan struct{}, 32)
 		s.authLimit = newAuthRateLimiter(20, 10)
 	})
+}
+
+func (s *Service) acquireHTTPSlot() (func(), bool) {
+	s.initAuthGuard()
+	select {
+	case s.httpSlots <- struct{}{}:
+		return func() { <-s.httpSlots }, true
+	default:
+		return nil, false
+	}
 }
 
 func (s *Service) acquireAuthSlot() (func(), bool) {
@@ -306,6 +319,15 @@ type Failure struct {
 	// back to the calling agent and is retained in the captured response;
 	// audit hits stay deduplicated per rule.
 	Matches []Match
+}
+
+// MCPFailureCode exposes the structured failure code across layers without
+// requiring L3 packages to import internal/mcp.
+func (f *Failure) MCPFailureCode() string {
+	if f == nil {
+		return ""
+	}
+	return f.Code
 }
 
 // Match is the matched command text, or the canonical path for a file rule.
@@ -995,8 +1017,11 @@ func (s *Service) auditHTTP(w http.ResponseWriter, r *http.Request, key store.MC
 	if method == "tools/call" && tool != "" && len(tool) <= 128 {
 		action = tool
 	}
+	const maxNonToolAuditRequest = 64 << 10
 	if !valid {
 		request = map[string]any{"http_method": r.Method, "body_bytes": len(raw), "body_omitted": errcode.Key("messageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit").String()}
+	} else if method != "tools/call" && len(raw) > maxNonToolAuditRequest {
+		request = map[string]any{"method": method, "body_bytes": len(raw), "body_omitted": errcode.Key("messageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit").String()}
 	}
 	requestJSON, err := json.Marshal(auditRequestValue(request))
 	if err != nil {

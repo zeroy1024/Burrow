@@ -16,6 +16,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
 	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
@@ -67,6 +68,7 @@ type App struct {
 	phase               atomic.Int32
 	backgrounded        atomic.Bool
 	businessInitialized atomic.Bool
+	initMu              sync.Mutex
 
 	readyCh   chan struct{}
 	readyOnce sync.Once
@@ -324,11 +326,13 @@ func (a *App) handleCollectedHostFacts(key string, facts hostinfo.Facts) {
 	if db == nil {
 		return
 	}
-	data, err := a.catalog.EncodeHostFacts()
-	if err != nil {
-		return
-	}
 	a.writer.SubmitAsync(a.ctx, func(wctx context.Context) error {
+		// Encode inside the FIFO writer so concurrent collectors always persist
+		// the latest merged host facts rather than overwriting with stale snapshots.
+		data, err := a.catalog.EncodeHostFacts()
+		if err != nil {
+			return err
+		}
 		return db.SaveSetting(wctx, "hostFacts", data)
 	})
 }
@@ -425,10 +429,16 @@ func (p catalogSecretProvider) SSHKeyPassphrase(ctx context.Context, keyID strin
 	return secret, mapSecretNotFound(err)
 }
 
-// appHostKeyStore adapts App's opened *store.Store to sshclient.HostKeyStore.
+// appHostKeyStore adapts App's opened *store.Store to sshclient.HostKeyStore
+// and sshclient.HostKeyAlgorithmProvider.
 type appHostKeyStore struct {
 	app *App
 }
+
+var (
+	_ sshclient.HostKeyAlgorithmProvider = (*store.Store)(nil)
+	_ sshclient.HostKeyAlgorithmProvider = appHostKeyStore{}
+)
 
 func (h appHostKeyStore) CheckHostKey(ctx context.Context, address string, remote net.Addr, key ssh.PublicKey) error {
 	db := h.app.Store()
@@ -444,6 +454,14 @@ func (h appHostKeyStore) TrustHostKey(ctx context.Context, address string, remot
 		return conn.ErrHostKeyStoreRequired
 	}
 	return db.TrustHostKey(ctx, address, remote, key)
+}
+
+func (h appHostKeyStore) HostKeyAlgorithms(ctx context.Context, host string, port int) ([]string, error) {
+	db := h.app.Store()
+	if db == nil {
+		return nil, conn.ErrHostKeyStoreRequired
+	}
+	return db.HostKeyAlgorithms(ctx, host, port)
 }
 
 // connClientOpener adapts *conn.Service (with *catalog.Service route capture)

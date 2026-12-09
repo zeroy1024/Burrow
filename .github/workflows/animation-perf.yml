@@ -17,6 +17,9 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && vars.BURROW_ANIMATION_RUNNER == 'true' }}
     runs-on: [self-hosted, macOS, ARM64, burrow-animation]
     timeout-minutes: 30
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

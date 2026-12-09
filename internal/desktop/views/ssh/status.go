@@ -671,7 +671,11 @@ func statusResources(
 		memory, free := "—", ""
 		if metrics.Memory != nil {
 			memory = fmt.Sprintf("%.1f / %.1f GB", float64(metrics.MemoryUsed)/1e9, float64(metrics.MemoryTotal)/1e9)
-			free = fmt.Sprintf(locales.T("messageGbAvailable"), float64(metrics.MemoryTotal-metrics.MemoryUsed)/1e9)
+			var avail uint64
+			if metrics.MemoryTotal > metrics.MemoryUsed {
+				avail = metrics.MemoryTotal - metrics.MemoryUsed
+			}
+			free = fmt.Sprintf(locales.T("messageGbAvailable"), float64(avail)/1e9)
 		}
 		statusResource(c, t, locales.T("messageMemory"), "", metrics.Memory, memory, free, memoryShimmer, reduced)
 		usage := "—"

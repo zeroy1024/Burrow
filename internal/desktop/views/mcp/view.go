@@ -184,7 +184,7 @@ type mcpUIState struct {
 	loadedDataRev                                                                        uint64
 	detail                                                                               *mcpAuditItem
 	refreshed, started                                                                   time.Time
-	running, busy, refreshing, refreshDue, refreshFailed                                 bool
+	running, busy, refreshing, refreshDue, refreshFailed, autoPrune                      bool
 	policyModalOpen, auditDrawerOpen, auditFilesOpen                                     bool
 	listenModalOpen, retentionOpen, configModalOpen                                      bool
 	auditPolicyID, query, host, port, retentionDays, hostDraft, portDraft                string
@@ -494,6 +494,7 @@ func (v *View) SyncFromController() {
 	v.state.host, v.state.port = cfg.Host, strconv.Itoa(cfg.Port)
 	if !v.state.retentionOpen {
 		v.state.retentionDays = strconv.Itoa(cfg.RetentionDays)
+		v.state.autoPrune = cfg.AutoPrune
 	}
 }
 

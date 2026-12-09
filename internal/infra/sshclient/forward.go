@@ -110,6 +110,10 @@ func (t *tunnelConn) relay() {
 // an established tunnel without closing siblings. Concurrent channel opens use
 // a bounded semaphore independent of interactive shells and Exec channels.
 func (c *Connection) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return c.dialContextWithSlots(ctx, network, address, c.dialSlots)
+}
+
+func (c *Connection) dialContextWithSlots(ctx context.Context, network, address string, slots chan struct{}) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("unsupported SSH tunnel network %q", network)
 	}
@@ -122,7 +126,7 @@ func (c *Connection) DialContext(ctx context.Context, network, address string) (
 			cancel()
 		}
 	}()
-	l, releaseSlot, err := c.acquireSlot(lifetime, c.dialSlots)
+	l, releaseSlot, err := c.acquireSlot(lifetime, slots)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +330,7 @@ func (c *Connection) serveForwardClient(ctx context.Context, client *net.TCPConn
 		}
 	}
 	setup, cancel := context.WithTimeout(ctx, forwardSetupTimeout)
-	remote, err := c.DialContext(setup, "tcp", target)
+	remote, err := c.dialContextWithSlots(setup, "tcp", target, c.forwardSlots)
 	cancel()
 	if err != nil {
 		if socks {

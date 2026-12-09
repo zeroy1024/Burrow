@@ -53,6 +53,7 @@ type hostDraft struct {
 	deleteError                                           locales.Text
 	viewDeleteTransfers                                   bool
 	editing, deleting, quickConnect, files, portEdited    bool
+	legacyAlgorithms                                      bool
 	passwordChanged, passphraseChanged, passwordSaved     bool
 	advanced, closing, selectedName, creatingGroup        bool
 	modal                                                 uikit.ModalController
@@ -78,6 +79,7 @@ type hostDraft struct {
 	initialValues                                         [22]string
 	initialEnv                                            []string
 	initialPortEdited                                     bool
+	initialLegacyAlgorithms                               bool
 }
 
 // RenderModals builds any currently open host/site, quick-connect, delete, or
@@ -765,6 +767,7 @@ func (v *View) startOtherProtocolDraft(id string) {
 	d.name, d.address, d.user = source.Name, source.Host, source.User
 	d.port, d.system = strconv.Itoa(source.Port), systemDisplayNameByIndex(source.OS)
 	d.auth, d.keyID, d.gateway = source.Auth, source.KeyID, source.Gateway
+	d.legacyAlgorithms = source.LegacyAlgorithms
 	if d.auth == "" {
 		d.auth = "password"
 	}
@@ -795,24 +798,25 @@ func (v *View) startEditHostDraft(id string) {
 		}
 	}
 	d := hostDraft{
-		id:            rec.ID,
-		editing:       true,
-		files:         scope == svccatalog.ScopeFiles,
-		protocol:      protocol,
-		name:          ep.Name,
-		address:       ep.Host,
-		user:          ep.User,
-		port:          strconv.Itoa(ep.Port),
-		system:        systemDisplayNameByIndex(ep.OS),
-		auth:          ep.Auth,
-		keyID:         ep.KeyID,
-		gateway:       ep.Gateway,
-		passwordSaved: ep.PasswordSaved,
-		keepalive:     "30",
-		healthCheck:   "0",
-		encoding:      "UTF-8",
-		ftpMode:       "passive",
-		ftpTLS:        "explicit",
+		id:               rec.ID,
+		editing:          true,
+		files:            scope == svccatalog.ScopeFiles,
+		protocol:         protocol,
+		name:             ep.Name,
+		address:          ep.Host,
+		user:             ep.User,
+		port:             strconv.Itoa(ep.Port),
+		system:           systemDisplayNameByIndex(ep.OS),
+		auth:             ep.Auth,
+		keyID:            ep.KeyID,
+		gateway:          ep.Gateway,
+		legacyAlgorithms: ep.LegacyAlgorithms,
+		passwordSaved:    ep.PasswordSaved,
+		keepalive:        "30",
+		healthCheck:      "0",
+		encoding:         "UTF-8",
+		ftpMode:          "passive",
+		ftpTLS:           "explicit",
 	}
 	if d.auth == "" {
 		d.auth = "password"
@@ -850,6 +854,7 @@ func (d *hostDraft) initState() {
 	d.errors, d.focused, d.handles = map[string]locales.Text{}, map[string]bool{}, map[string]*ui.Handle{}
 	d.generation = svccatalog.NewID()
 	d.initialValues, d.initialEnv, d.initialPortEdited = d.inputValues(), slices.Clone(d.env), d.portEdited
+	d.initialLegacyAlgorithms = d.legacyAlgorithms
 }
 
 func (d *hostDraft) inputValues() [22]string {
@@ -862,7 +867,8 @@ func (d *hostDraft) inputValues() [22]string {
 
 func (d *hostDraft) dirty() bool {
 	return d.inputValues() != d.initialValues || !slices.Equal(d.env, d.initialEnv) ||
-		d.portEdited != d.initialPortEdited || d.passwordChanged || d.passphraseChanged
+		d.portEdited != d.initialPortEdited || d.legacyAlgorithms != d.initialLegacyAlgorithms ||
+		d.passwordChanged || d.passphraseChanged
 }
 
 func (d *hostDraft) defaultPort() int {
@@ -915,9 +921,11 @@ func (d *hostDraft) changeProtocol(protocol string) {
 
 func (d *hostDraft) hasAdvanced() bool {
 	if d.files {
-		return d.remoteDir != "" || d.localDir != "" || d.encoding != "UTF-8" || d.protocol == "FTP" && (d.ftpMode != "passive" || d.ftpTLS != "explicit")
+		return d.remoteDir != "" || d.localDir != "" || d.encoding != "UTF-8" ||
+			(d.protocol == "SFTP" && d.legacyAlgorithms) ||
+			d.protocol == "FTP" && (d.ftpMode != "passive" || d.ftpTLS != "explicit")
 	}
-	return d.keepalive != "30" || d.healthCheck != "0" || d.initCommand != "" || d.termScheme != "" || len(d.env) > 0 || d.platform != ""
+	return d.keepalive != "30" || d.healthCheck != "0" || d.legacyAlgorithms || d.initCommand != "" || d.termScheme != "" || len(d.env) > 0 || d.platform != ""
 }
 
 func (d *hostDraft) advancedSummary() string {
@@ -935,6 +943,9 @@ func (d *hostDraft) advancedSummary() string {
 		if d.encoding != "UTF-8" {
 			parts = append(parts, d.encoding)
 		}
+		if d.protocol == "SFTP" && d.legacyAlgorithms {
+			parts = append(parts, locales.T("sshLegacyAlgorithms"))
+		}
 		if d.protocol == "FTP" {
 			parts = append(parts, map[string]string{
 				"none":     locales.T("messageUnencrypted"),
@@ -948,6 +959,9 @@ func (d *hostDraft) advancedSummary() string {
 		}
 		if d.healthCheck != "0" {
 			parts = append(parts, locales.T("sshHealthCheck")+" "+d.healthCheck+locales.T("messageS"))
+		}
+		if d.legacyAlgorithms {
+			parts = append(parts, locales.T("sshLegacyAlgorithms"))
 		}
 		if d.initCommand != "" {
 			parts = append(parts, locales.T("messageInitialCommand"))
@@ -1095,6 +1109,7 @@ func (v *View) draftEndpoint(d *hostDraft) profile.Endpoint {
 	ep.PortEdited = d.portEdited
 	ep.Gateway = d.gateway
 	ep.GatewayRoute = nil
+	ep.LegacyAlgorithms = d.legacyAlgorithms && (!d.files || d.protocol == "SFTP")
 	if d.auth != "key" {
 		ep.KeyID = ""
 	}
@@ -1453,6 +1468,16 @@ func (v *View) sessionSSHAdvanced(c *ui.Context, scope svccatalog.Scope, d *host
 		})
 		return input
 	})
+	v.sessionField(c, d, "legacyAlgorithms", locales.T("sshLegacyAlgorithms"), locales.T("sshLegacyAlgorithmsHelp"), func() ui.Element {
+		input := uikit.Switch(c, &d.legacyAlgorithms, uikit.ToggleProps{
+			Label:  locales.T("sshLegacyAlgorithms"),
+			Motion: v.motion(c),
+		})
+		if input.Changed() {
+			d.changed("legacyAlgorithms")
+		}
+		return input
+	})
 	v.sessionField(c, d, "command", locales.T("messageInitialCommand"), "", func() ui.Element {
 		return v.sessionInput(c, scope, d, "command", locales.T("messageInitialCommand"), &d.initCommand, true)
 	})
@@ -1572,6 +1597,18 @@ func (v *View) sessionFileAdvanced(c *ui.Context, scope svccatalog.Scope, d *hos
 		}
 		return input
 	})
+	if d.protocol == "SFTP" {
+		v.sessionField(c, d, "legacyAlgorithms", locales.T("sshLegacyAlgorithms"), locales.T("sshLegacyAlgorithmsHelp"), func() ui.Element {
+			input := uikit.Switch(c, &d.legacyAlgorithms, uikit.ToggleProps{
+				Label:  locales.T("sshLegacyAlgorithms"),
+				Motion: v.motion(c),
+			})
+			if input.Changed() {
+				d.changed("legacyAlgorithms")
+			}
+			return input
+		})
+	}
 	if d.protocol == "FTP" {
 		ui.Column(c).Key("ftp-options").FillWidth().Gap(12).Transition(v.sessionCollapseTransition(c)).Children(func() {
 			v.sessionField(c, d, "ftpMode", locales.T("messageTransferMode"), "", func() ui.Element {

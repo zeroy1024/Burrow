@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
@@ -169,6 +170,21 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 		v.notifyDirty()
 		return
 	}
+	view.SetOnWriteDrop(func() {
+		v.runOnUI(func() {
+			if session.terminal == nil || session.terminal.view != view {
+				return
+			}
+			if v.deps.Host != nil {
+				v.deps.Host.ShowToast(host.Toast{
+					ID:         "terminal-input-dropped",
+					TitleText:  locales.Key("messageTerminalInputDropped"),
+					DetailText: locales.Key("messageTerminalInputDroppedDetail"),
+					Tone:       uikit.ToneWarning,
+				})
+			}
+		})
+	})
 	session.columns, session.rows = columns, rows
 	session.terminal = &sshTerminal{
 		view:   view,

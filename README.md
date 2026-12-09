@@ -71,7 +71,7 @@ Burrow is a **0.x developer preview**. Packages and release notes are available 
 | Windows x64 / ARM64 | Cross-compilation and installer builds are integrated; native startup, installation, upgrades, and uninstallation await acceptance |
 | macOS Intel / Linux | Build targets are retained; runtime and desktop integration are not fully verified |
 
-See [platform support](docs/platform-support.md) for the validation scope. Current macOS releases use self-signing and are not notarized by Apple.
+See [platform support](docs/platform-support.md) for the validation scope. Current macOS releases use self-signing and are not notarized by Apple; Windows binaries and installers are unsigned.
 
 ### Run from source
 
@@ -90,7 +90,7 @@ Run `mise run build` to package for the current platform, `mise run i18n` after 
 
 ## Data and connections
 
-- Passwords, managed private keys, and saved passphrases are encrypted in SQLite. The macOS release build keeps its automatic unlock key in the system Keychain; other builds use a local key file. Optional app password unlock is available. Connection addresses, paths, audit records, and other database metadata are not encrypted as a whole.
+- Passwords, managed private keys, and saved passphrases are encrypted in SQLite. Automatic unlock uses a private local key file on every platform; optional app password unlock is available. Connection addresses, paths, audit records, and other database metadata are not encrypted as a whole.
 - Deleting a saved host or site closes its associated saved sessions. Remote file operations are performed separately on the file page.
 - Workspace and transfer restoration stays offline. It does not log in or resume transfers automatically. Forced termination or power loss may lose the latest progress.
 - MCP can execute remote commands and read or write files within its grants. Give keys only to trusted clients. Commands and output may contain sensitive data; redact diagnostic material before sharing it.

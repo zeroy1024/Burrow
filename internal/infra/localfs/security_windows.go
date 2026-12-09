@@ -66,14 +66,20 @@ func stripInheritedACEs(acl *windows.ACL) (*windows.ACL, error) {
 	return dst, nil
 }
 
-func privateDescriptor() (*windows.SECURITY_DESCRIPTOR, error) {
+func privateDescriptor(isDir bool) (*windows.SECURITY_DESCRIPTOR, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil, err
 	}
-	// Protect the DACL from parent inheritance. Directory children inherit the
-	// same account and SYSTEM rules; Unix permission bits cannot express this.
-	return windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+	// Protect the DACL from parent inheritance. Directory ACEs carry OICI so
+	// children inherit the same owner/SYSTEM rules; regular files omit OICI
+	// because NTFS strips inheritance flags from non-container objects.
+	flags := ""
+	if isDir {
+		flags = "OICI"
+	}
+	sid := user.User.Sid.String()
+	return windows.SecurityDescriptorFromString("D:P(A;" + flags + ";FA;;;SY)(A;" + flags + ";FA;;;" + sid + ")")
 }
 
 func aclText(acl *windows.ACL) (string, error) {
@@ -154,7 +160,11 @@ func applyACL(file *os.File, descriptor *windows.SECURITY_DESCRIPTOR, protected 
 }
 
 func Protect(file *os.File) error {
-	descriptor, err := privateDescriptor()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	descriptor, err := privateDescriptor(info.IsDir())
 	if err != nil {
 		return err
 	}
@@ -210,7 +220,7 @@ func CheckPrivate(name string, info fs.FileInfo) error {
 	if control&windows.SE_DACL_PROTECTED == 0 {
 		return fs.ErrPermission
 	}
-	expected, err := privateDescriptor()
+	expected, err := privateDescriptor(false)
 	if err != nil {
 		return err
 	}

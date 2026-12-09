@@ -96,7 +96,7 @@ func openAt(parent *os.Root, name string, flags int, mode fs.FileMode) (*os.File
 			options.disposition = windows.FILE_CREATE
 		}
 		if mode.Perm()&0077 == 0 {
-			options.security, err = privateDescriptor()
+			options.security, err = privateDescriptor(false)
 			if err != nil {
 				return nil, false, err
 			}
@@ -183,13 +183,52 @@ func OpenFile(name string, flags int, mode fs.FileMode) (*os.File, error) {
 }
 
 func MkdirAll(name string, mode fs.FileMode) error {
-	if err := os.MkdirAll(name, mode); err != nil {
-		return err
-	}
 	if mode.Perm()&0077 != 0 {
+		return os.MkdirAll(name, mode)
+	}
+	cleaned := filepath.Clean(name)
+	if cleaned == "" || cleaned == "." {
 		return nil
 	}
-	root, err := os.OpenRoot(name)
+	sd, err := privateDescriptor(true)
+	if err != nil {
+		return err
+	}
+	sa := &windows.SecurityAttributes{
+		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
+		SecurityDescriptor: sd,
+	}
+	var missing []string
+	cur := cleaned
+	for {
+		info, statErr := os.Stat(cur)
+		if statErr == nil {
+			if !info.IsDir() {
+				return &fs.PathError{Op: "mkdir", Path: cur, Err: fs.ErrExist}
+			}
+			break
+		}
+		if !errors.Is(statErr, fs.ErrNotExist) {
+			return statErr
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		missing = append(missing, cur)
+		cur = parent
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		dirPath := missing[i]
+		p16, err := windows.UTF16PtrFromString(dirPath)
+		if err != nil {
+			return err
+		}
+		if err := windows.CreateDirectory(p16, sa); err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+			return &fs.PathError{Op: "mkdir", Path: dirPath, Err: err}
+		}
+	}
+	root, err := os.OpenRoot(cleaned)
 	if err != nil {
 		return err
 	}

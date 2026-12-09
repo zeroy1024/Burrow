@@ -1,6 +1,8 @@
 package profile
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,7 @@ type Config struct {
 	Files            *FileOptions  `json:"files,omitempty"`
 	PasswordSaved    bool          `json:"passwordSaved,omitempty"`
 	PasswordRevision string        `json:"passwordRevision,omitempty"`
+	LegacyAlgorithms bool          `json:"legacyAlgorithms,omitempty"`
 	CreatedAt        time.Time     `json:"createdAt"`
 	UpdatedAt        time.Time     `json:"updatedAt"`
 }
@@ -219,9 +222,9 @@ func RouteIdentity(route []GatewayHop, scope string, sshStep func(int) (Endpoint
 				keepalive = h.SSH.KeepAlive
 				healthCheck = h.SSH.HealthCheck
 			}
-			fmt.Fprintf(&identity, "%q %q %d %q %q %q %t %q %d %d %q %q\n",
+			fmt.Fprintf(&identity, "%q %q %d %q %q %q %t %q %t %d %d %q %q\n",
 				h.ID, h.Host, h.Port, h.User, h.Auth, h.KeyID,
-				h.PasswordSaved, h.PasswordRevision, keepalive, healthCheck, secretID, fingerprint)
+				h.PasswordSaved, h.PasswordRevision, h.LegacyAlgorithms, keepalive, healthCheck, secretID, fingerprint)
 		}
 	}
 	return identity.String()
@@ -249,6 +252,31 @@ func SameRoute(left, right *[]GatewayHop) bool {
 		})
 	}
 	return identity(*left) == identity(*right)
+}
+
+// HostFactsKey computes the canonical SHA-256 cache key for a host reached
+// through route in exact hop order, excluding credentials and credential
+// revisions so refreshing facts never invalidates connection plans.
+func HostFactsKey(route []GatewayHop, target Endpoint) string {
+	var b strings.Builder
+	for _, hop := range route {
+		if hop.WG != nil {
+			cfg := *hop.WG
+			cfg.CredentialRevision = ""
+			data, _ := json.Marshal(cfg)
+			fmt.Fprintf(&b, "wireguard %s\n", data)
+		}
+		if hop.SOCKS != nil {
+			fmt.Fprintf(&b, "socks5 %q %d\n", hop.SOCKS.Address, hop.SOCKS.Port)
+		}
+		if hop.Kind == "ssh" && hop.SSH != nil {
+			h := *hop.SSH
+			fmt.Fprintf(&b, "%q %q %d %q\n", h.ID, h.Host, h.Port, h.User)
+		}
+	}
+	fmt.Fprintf(&b, "%q %q %d %q\n", target.ID, target.Host, target.Port, target.User)
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
 }
 
 // System IDs are stored in endpoint snapshots. Append new values before SystemCount.

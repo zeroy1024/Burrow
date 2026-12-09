@@ -9,8 +9,6 @@ from pathlib import Path
 import subprocess
 import sys
 
-import dmgbuild
-
 project_root = Path(__file__).resolve().parents[2]
 _check_dir = str(project_root / "tools/check")
 if _check_dir not in sys.path:
@@ -45,6 +43,8 @@ if not args.dmg_only:
     check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
 
 if not args.build_only:
+    import dmgbuild
+
     if not app_path.is_dir():
         raise FileNotFoundError(f"macOS app bundle missing: {app_path}")
     check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])

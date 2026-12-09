@@ -295,7 +295,8 @@ func (s *Shell) startMCPBackend() {
 		return
 	}
 	ctrl := s.mcpCtrl
-	if !ctrl.StatusSnapshot().Config.Enabled {
+	cfg := ctrl.StatusSnapshot().Config
+	if !cfg.Enabled && !cfg.AutoPrune {
 		return
 	}
 	s.workers.Go(func() {

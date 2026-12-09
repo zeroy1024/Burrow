@@ -116,6 +116,43 @@ func (v *View) gatewayLive(id string) bool {
 	return len(v.gatewayRuntimeReferences(id)) > 0
 }
 
+// liveGatewaySet computes which gateways have active runtime references once per
+// frame so rendering N rows avoids O(N) Transfer/Conn lock acquisitions.
+func (v *View) liveGatewaySet(snap svccatalog.Snapshot) map[string]bool {
+	if len(snap.Gateways) == 0 {
+		return nil
+	}
+	var live map[string]bool
+	if v.deps.App != nil {
+		live = v.deps.App.Conn().ActiveGatewayIDs()
+		for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
+			route := task.Session.Endpoint.GatewayRoute
+			if route == nil {
+				continue
+			}
+			for _, h := range *route {
+				if h.ID != "" {
+					live[h.ID] = true
+				}
+			}
+		}
+	} else {
+		live = make(map[string]bool, len(snap.Gateways))
+	}
+	if v.deps.ExtraRuntimeRefs != nil {
+		for _, g := range snap.Gateways {
+			if live[g.ID] {
+				continue
+			}
+			extra := v.deps.ExtraRuntimeRefs(g.ID)
+			if extra.Terminal || extra.Files {
+				live[g.ID] = true
+			}
+		}
+	}
+	return live
+}
+
 func (v *View) openGatewayReference(snap svccatalog.Snapshot, ref gatewayRef) {
 	switch ref.kind {
 	case gatewayRefGateway:
@@ -163,15 +200,16 @@ func (v *View) Render(c *ui.Context) {
 	if _, ok := gatewayByID(snap, v.selected); !ok && len(snap.Gateways) > 0 {
 		v.selectGateway(snap.Gateways[0].ID)
 	}
+	live := v.liveGatewaySet(snap)
 	ui.Column(c).Key("gateway-page").Fill().Gap(8).Children(func() {
-		v.gatewayDefaultBar(c, env, t, snap)
+		v.gatewayDefaultBar(c, env, t, snap, live)
 		if len(snap.Gateways) == 0 {
 			v.gatewayEmptyState(c, env, t)
 			return
 		}
 		ui.Row(c).Key("gateway-workspace").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Gap(8).Children(func() {
 			uikit.Card(c, env.CardProps(c, uikit.CardSidebar)).Key("gateway-list").Width(v.listWidth(t)).Shrink(0).Children(func() {
-				v.gatewayList(c, env, t, snap)
+				v.gatewayList(c, env, t, snap, live)
 			})
 			uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-detail").Grow(1).MinWidth(0).Children(func() {
 				v.gatewayDetail(c, env, t, snap)
@@ -180,7 +218,7 @@ func (v *View) Render(c *ui.Context) {
 	})
 }
 
-func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot) {
+func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, liveGateways map[string]bool) {
 	uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-default-bar").FillWidth().Shrink(0).Padding(10, 16).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 			uikit.Icon(c, routeIcon, uikit.IconProps{Tone: uikit.ToneSecondary})
@@ -218,7 +256,7 @@ func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Them
 			ui.Spacer(c)
 			live := 0
 			for _, g := range snap.Gateways {
-				if v.gatewayLive(g.ID) {
+				if liveGateways[g.ID] {
 					live++
 				}
 			}
@@ -283,7 +321,7 @@ func (v *View) gatewayEmptyState(c *ui.Context, env host.ThemeEnv, t *theme.Them
 	})
 }
 
-func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot) {
+func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, liveGateways map[string]bool) {
 	result := uikit.Sider(c, locales.T("gatewaysTitle"), uikit.SiderProps{
 		Motion: env.Motion(c), Label: locales.T("messageGatewayList"), AddLabel: locales.T("messageAddGateway"), AddIcon: plusIcon,
 		Query: &v.query,
@@ -295,7 +333,7 @@ func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, sna
 			Kbd:         uikit.ShortcutDisplay(v.searchShortcut(snap)),
 		},
 	}, func() {
-		v.gatewayListBody(c, env, t, snap)
+		v.gatewayListBody(c, env, t, snap, liveGateways)
 	})
 	result.Root.Width(v.listWidth(t))
 	if result.Add {
@@ -303,7 +341,7 @@ func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, sna
 	}
 }
 
-func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot) {
+func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, liveGateways map[string]bool) {
 	arrowAnimation := displaceAnimation(env, t)
 	transition := listTransition(env, t)
 	query := strings.ToLower(strings.TrimSpace(v.query))
@@ -344,7 +382,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 					}
 					if open {
 						for _, g := range items {
-							v.gatewayRow(c, env, t, snap, g, transition)
+							v.gatewayRow(c, env, t, snap, g, liveGateways[g.ID], transition)
 						}
 					}
 					shown += len(items)
@@ -357,7 +395,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 	})
 }
 
-func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, g svccatalog.GatewayRecord, transition ui.ElementTransition) {
+func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, g svccatalog.GatewayRecord, live bool, transition ui.ElementTransition) {
 	selected, address := v.selected == g.ID, gatewayAddress(snap, g)
 	row := ui.ButtonBase(c).Key(g.ID).Height(t.Size.CatalogRowHeight).Shrink(0).FillWidth().
 		Padding(0, 6, 0, 8).Gap(9).Radius(t.Radius.Control).Role(ui.RoleListItem).
@@ -387,7 +425,7 @@ func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap
 	row.Children(func() {
 		ui.Box(c).Shrink(0).PassThrough().Children(func() {
 			gatewayKindTile(c, t, g.Kind, t.Size.Control, t.Size.IconSm, t.Radius.Control)
-			if v.gatewayLive(g.ID) {
+			if live {
 				if translucent {
 					dot := ui.Box(c).Absolute().Right(-2).Bottom(-2).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Pill).
 						Background(uikit.Color(t.Color.Success.Default)).PassThrough()

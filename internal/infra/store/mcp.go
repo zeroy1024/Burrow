@@ -660,7 +660,14 @@ func (s *Store) MCPTask(ctx context.Context, id int) (MCPTask, error) {
 }
 
 func (s *Store) MCPProgress(ctx context.Context, id int, done, total int64) error {
-	result, err := s.db.ExecContext(ctx, "UPDATE mcp_tasks SET done=?,total=?,updated_at=? WHERE id=?", done, max(total, done), mcpDate(time.Now()), id)
+	const terminal = "state IN ('completed','failed','cancelled','intercepted','partial_intercepted')"
+	result, err := s.db.ExecContext(ctx,
+		"UPDATE mcp_tasks SET "+
+			"done=CASE WHEN "+terminal+" THEN done ELSE ? END,"+
+			"total=CASE WHEN "+terminal+" THEN total ELSE ? END,"+
+			"updated_at=CASE WHEN "+terminal+" THEN updated_at ELSE ? END "+
+			"WHERE id=?",
+		done, max(total, done), mcpDate(time.Now()), id)
 	return mcpChanged(result, err)
 }
 
@@ -727,9 +734,104 @@ func mcpSaveTask(ctx context.Context, tx *sql.Tx, task MCPTask) error {
 		"state=excluded.state,error=excluded.error,done=excluded.done,total=excluded.total,updated_at=excluded.updated_at")
 }
 
-func mcpEnsureTaskOwner(ctx context.Context, tx *sql.Tx, task MCPTask) error {
-	// An already-linked task's lifecycle is owned by its state notifications.
-	return mcpUpsertTask(ctx, tx, task, "id=excluded.id")
+func mcpSyncQueuedTask(ctx context.Context, tx *sql.Tx, task MCPTask) error {
+	result, err := tx.ExecContext(ctx,
+		`UPDATE mcp_operations SET task_id=? WHERE id=? AND key_id=? AND connection_id=? AND task_id IN (0,?)`,
+		task.ID, task.OperationID, task.KeyID, task.ConnectionID, task.ID)
+	if err := mcpChanged(result, err); err != nil {
+		return err
+	}
+	current, err := scanMCPTask(tx.QueryRowContext(ctx,
+		"SELECT "+mcpTaskColumns+" FROM mcp_tasks WHERE id=?", task.ID))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		result, err = tx.ExecContext(ctx,
+			`INSERT INTO mcp_tasks(`+mcpTaskColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			task.ID, task.OperationID, task.KeyID, task.ConnectionID, task.State, task.Error,
+			task.Done, task.Total, mcpDate(task.CreatedAt), mcpDate(task.UpdatedAt))
+		if err := mcpChanged(result, err); err != nil {
+			return err
+		}
+		return mcpSyncQueuedOperation(ctx, tx, task, true)
+	}
+	if current.OperationID != task.OperationID || current.KeyID != task.KeyID || current.ConnectionID != task.ConnectionID {
+		return sql.ErrNoRows
+	}
+	// Never let a late queue snapshot overwrite a committed terminal task outcome.
+	if current.State == "completed" || current.State == "cancelled" {
+		return nil
+	}
+	stateChanged := current.State != task.State || current.Error != task.Error
+	if !stateChanged && current.Done == task.Done && current.Total == task.Total {
+		return nil
+	}
+	if err := mcpSaveTask(ctx, tx, task); err != nil {
+		return err
+	}
+	if !stateChanged {
+		return nil
+	}
+	return mcpSyncQueuedOperation(ctx, tx, task, false)
+}
+
+func mcpSyncQueuedOperation(ctx context.Context, tx *sql.Tx, task MCPTask, initialInsert bool) error {
+	if task.State == "cleanup_pending" || task.State == "cleaning" {
+		if initialInsert && task.Error == "" {
+			return nil
+		}
+		event, err := json.Marshal(MCPEvent{Stage: task.State, Detail: task.Error, At: task.UpdatedAt})
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx,
+			`UPDATE mcp_operations SET timeline=json_insert(coalesce(nullif(timeline,'null'),'[]'),'$[#]',json(?)) WHERE id=?`,
+			string(event), task.OperationID)
+		return mcpChanged(result, err)
+	}
+
+	var currentStatus, currentError, currentFinished, rawTimeline string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status,error,finished_at,timeline FROM mcp_operations WHERE id=? AND task_id=?`,
+		task.OperationID, task.ID).Scan(&currentStatus, &currentError, &currentFinished, &rawTimeline); err != nil {
+		return err
+	}
+	if currentStatus == "completed" || currentStatus == "cancelled" {
+		return nil
+	}
+	if currentStatus == task.State && currentError == task.Error {
+		return nil
+	}
+
+	var timeline []MCPEvent
+	if rawTimeline != "" && rawTimeline != "null" {
+		_ = json.Unmarshal([]byte(rawTimeline), &timeline)
+	}
+	if n := len(timeline); n == 0 || timeline[n-1].Stage != task.State || timeline[n-1].Detail != task.Error {
+		timeline = append(timeline, MCPEvent{Stage: task.State, Detail: task.Error, At: task.UpdatedAt})
+	}
+	timelineJSON, err := json.Marshal(timeline)
+	if err != nil {
+		return err
+	}
+
+	switch task.State {
+	case "queued", "running", "paused", "cancel_requested":
+		result, err := tx.ExecContext(ctx,
+			`UPDATE mcp_operations SET status=?,error=?,error_code='',finished_at='',timeline=? WHERE id=? AND task_id=?`,
+			task.State, task.Error, string(timelineJSON), task.OperationID, task.ID)
+		return mcpChanged(result, err)
+	default:
+		finishedAt := currentFinished
+		if finishedAt == "" {
+			finishedAt = mcpDate(task.UpdatedAt)
+		}
+		result, err := tx.ExecContext(ctx,
+			`UPDATE mcp_operations SET status=?,error=?,finished_at=?,timeline=? WHERE id=? AND task_id=?`,
+			task.State, task.Error, finishedAt, string(timelineJSON), task.OperationID, task.ID)
+		return mcpChanged(result, err)
+	}
 }
 
 func mcpUpsertTask(ctx context.Context, tx *sql.Tx, task MCPTask, conflictUpdate string) error {

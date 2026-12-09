@@ -636,8 +636,14 @@ func (v *View) openExternal(url string, onErr func(error)) {
 		return
 	}
 	openFn := v.deps.OpenExternal
-	v.workers.Go(func() {
+	ctx := v.appCtx()
+	// OpenExternal dispatches synchronously to the native main loop, so keep it
+	// detached from v.workers to avoid deadlocking Close() during OnQuit.
+	go func() {
 		if err := openFn(url); err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return
+			}
 			v.runOnUI(func() {
 				if onErr != nil {
 					onErr(err)
@@ -645,7 +651,7 @@ func (v *View) openExternal(url string, onErr func(error)) {
 				v.invalidate()
 			})
 		}
-	})
+	}()
 }
 
 func (v *View) requestQuit() {

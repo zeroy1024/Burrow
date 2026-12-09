@@ -512,7 +512,7 @@ func (s *Service) ApplyProtectionChange(ctx context.Context, prepared PreparedPr
 			errText = err.Error()
 		}
 		st := computeVaultStatus(vm, false, false, errText)
-		if err != nil && !vm.Unlocked() {
+		if err != nil && vm.State() == "blocked" {
 			st.Ready = false
 			st.Blocked = true
 			st.State = "blocked"

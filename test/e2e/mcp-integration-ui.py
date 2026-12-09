@@ -166,7 +166,8 @@ func mcpIntegrationTLSConfig(name string) *tls.Config {
 def build(repo, task_dir, overlay, template):
     run_dir = Path(tempfile.mkdtemp(prefix="mcp-native-run-", dir=task_dir))
     binary = run_dir / "burrow-mcp-integration"
-    env = dict(os.environ, GOCACHE="/private/tmp/burrow-go-build")
+    env = dict(os.environ)
+    env.setdefault("GOCACHE", str(Path(tempfile.gettempdir()) / f"burrow-go-build-{os.getuid()}"))
     subprocess.run(["go", "build", "-race", "-modfile", str(overlay.parent / "integration.mod"),
                     "-overlay", str(overlay), "-o", str(binary), "."], cwd=repo, env=env, check=True)
     bundle = run_dir / "Burrow MCP Integration.app"

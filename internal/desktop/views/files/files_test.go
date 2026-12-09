@@ -705,10 +705,10 @@ func TestErrorsRouteToHostShowToastAndPrefsPersist(t *testing.T) {
 
 	// 3. Invalid local file path stat error routes to Host.ShowToast.
 	v.uploadLocalPaths(s, []string{filepath.Join(t.TempDir(), "does-not-exist")}, "/remote")
-	toasts = shell.snapshotToasts()
-	if len(toasts) < 2 || toasts[1].Tone != uikit.ToneDanger {
-		t.Fatalf("expected second danger toast for missing local file, got %+v", toasts)
-	}
+	waitCondition(t, func() bool {
+		toasts = shell.snapshotToasts()
+		return len(toasts) >= 2 && toasts[1].Tone == uikit.ToneDanger
+	})
 }
 
 func TestLocalFilePaneReadDirectoryAndFileActions(t *testing.T) {

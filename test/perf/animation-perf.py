@@ -363,7 +363,8 @@ def main():
                         commit=command("git", "rev-parse", "HEAD"),
                         worktree_dirty=bool(command("git", "status", "--porcelain")), toolchain=command("go", "version"))
         clock = host_clock()
-        with exclusive_session(), tempfile.TemporaryDirectory(prefix="banim-", dir="/private/tmp") as scratch:
+        scratch_parent = "/private/tmp" if Path("/private/tmp").is_dir() else tempfile.gettempdir()
+        with exclusive_session(), tempfile.TemporaryDirectory(prefix="banim-", dir=scratch_parent) as scratch:
             work = Path(scratch)
             template = nullcontext(args.template.resolve()) if args.template else build_template()
             with template as template_app, fixtures(("ftp",), scratch=work) as env:
@@ -371,7 +372,7 @@ def main():
                 task_dir = Path(env["BURROW_TEST_DIR"])
                 overlay, seed = native.prepare(REPO, task_dir, env["BURROW_TEST_ADDRESS"],
                                                extra_overlays=lambda *parts: add_animation_overlays(native, *parts))
-                env.setdefault("GOCACHE", "/private/tmp/burrow-go-cache")
+                env.setdefault("GOCACHE", str(Path(tempfile.gettempdir()) / f"burrow-go-cache-{os.getuid()}"))
                 bundle = native.build_native_bundle(REPO, template_app, overlay, work, env, race=False)
                 with native.isolated_agent(task_dir) as agent_socket:
                     env["SSH_AUTH_SOCK"] = agent_socket

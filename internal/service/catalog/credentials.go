@@ -226,12 +226,21 @@ func (s *Service) ImportPrivateKey(ctx context.Context, req ImportKeyRequest) (K
 	return s.storeManagedKey(ctx, data, raw, name, req.Comment, req.Passphrase, req.RememberPassphrase)
 }
 
+// MaxPrivateKeyFileBytes caps private key file reads to prevent OOM on huge
+// or special files.
+const MaxPrivateKeyFileBytes = 1 << 20
+
+// ReadPrivateKeyFile reads a regular private key file up to MaxPrivateKeyFileBytes.
+func ReadPrivateKeyFile(path string) ([]byte, error) {
+	return localfs.ReadRegularLimited(path, MaxPrivateKeyFileBytes)
+}
+
 // ImportPrivateKeyFile reads a private key file from path and imports it.
 func (s *Service) ImportPrivateKeyFile(ctx context.Context, path, passphrase, comment string, remember bool) (KeyOperationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return KeyOperationResult{}, err
 	}
-	data, err := os.ReadFile(path)
+	data, err := ReadPrivateKeyFile(path)
 	if err != nil {
 		return KeyOperationResult{}, errcode.Wrap("messageReadPrivateKey", err)
 	}
@@ -300,8 +309,9 @@ func (s *Service) storeManagedKey(ctx context.Context, data []byte, raw any, nam
 	}
 	id := NewID()
 	public := ssh.MarshalAuthorizedKey(signer.PublicKey())
-	if comment != "" {
-		public = []byte(strings.TrimSpace(string(public)) + " " + comment + "\n")
+	cleanComment := sanitizeKeyComment(comment)
+	if cleanComment != "" {
+		public = []byte(strings.TrimSpace(string(public)) + " " + cleanComment + "\n")
 	}
 	items := []vault.PlainItem{
 		{ID: PrivateCredentialKey(id), Kind: "private_key", Revision: id, Data: data},
@@ -553,4 +563,16 @@ func ProbeSSHAgent(ctx context.Context) (int, error) {
 	}
 	keys, err := agent.NewClient(conn).List()
 	return len(keys), err
+}
+
+func sanitizeKeyComment(comment string) string {
+	if comment == "" {
+		return ""
+	}
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 {
+			return ' '
+		}
+		return r
+	}, comment))
 }

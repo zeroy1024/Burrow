@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"errors"
 	"io"
 	"net"
@@ -24,6 +25,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 )
 
 func channelServer(t *testing.T, handle func(context.Context, ssh.NewChannel, int)) sshclient.Config {
@@ -818,4 +820,295 @@ func TestConnResizeUsesInputFailedAndAuthCapsPrivateKeySize(t *testing.T) {
 	if onErrCount.Load() != 0 {
 		t.Fatalf("Resize after Close must not trigger OnError, got %d", onErrCount.Load())
 	}
+}
+
+func TestDialRejectsLegacyAlgorithmsByDefaultAndAllowsOptIn(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insecure := ssh.InsecureAlgorithms()
+	if len(insecure.Ciphers) == 0 {
+		t.Skip("ssh.InsecureAlgorithms() has no legacy ciphers")
+	}
+	legacyCipher := insecure.Ciphers[0]
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(raw net.Conn) {
+				defer raw.Close()
+				sc := &ssh.ServerConfig{
+					Config:       ssh.Config{Ciphers: []string{legacyCipher}},
+					NoClientAuth: true,
+				}
+				sc.AddHostKey(signer)
+				server, chans, reqs, err := ssh.NewServerConn(raw, sc)
+				if err != nil {
+					return
+				}
+				defer server.Close()
+				go ssh.DiscardRequests(reqs)
+				for ch := range chans {
+					ch.Reject(ssh.Prohibited, "unused")
+				}
+			}(raw)
+		}
+	}()
+
+	host, portText, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portText)
+	baseCfg := sshclient.Config{
+		Host: host, Port: port, User: "u", Auth: "password",
+		HostKey: func(string, net.Addr, ssh.PublicKey) error { return nil },
+	}
+	if conn, err := sshclient.Dial(t.Context(), baseCfg); err == nil {
+		conn.Close()
+		waitConnection(t, conn)
+		t.Fatalf("Dial unexpectedly negotiated legacy cipher %q without LegacyAlgorithms=true", legacyCipher)
+	}
+
+	optIn := baseCfg
+	optIn.LegacyAlgorithms = true
+	conn, err := sshclient.Dial(t.Context(), optIn)
+	if err != nil {
+		t.Fatalf("Dial with LegacyAlgorithms=true failed: %v", err)
+	}
+	conn.Close()
+	waitConnection(t, conn)
+
+	// PreferredHostKeyAlgorithmsWithLegacy omits SHA-1 ssh-rsa unless explicitly allowed.
+	modern := sshclient.PreferredHostKeyAlgorithmsWithLegacy(t.Context(), algoProviderStore{algos: []string{ssh.KeyAlgoRSA}}, host, port, false)
+	if slices.Contains(modern, ssh.KeyAlgoRSA) {
+		t.Fatalf("modern host key algorithms unexpectedly included legacy ssh-rsa: %v", modern)
+	}
+	legacy := sshclient.PreferredHostKeyAlgorithmsWithLegacy(t.Context(), algoProviderStore{algos: []string{ssh.KeyAlgoRSA}}, host, port, true)
+	if !slices.Contains(legacy, ssh.KeyAlgoRSA) || legacy[0] != ssh.KeyAlgoRSASHA512 {
+		t.Fatalf("legacy host key algorithms should prefer rsa-sha2 then ssh-rsa, got: %v", legacy)
+	}
+}
+
+func TestDialRestrictsUserPublicKeyAuthSigningUnlessLegacyEnabled(t *testing.T) {
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientRSA, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientSigner, err := ssh.NewSignerFromKey(clientRSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	startAuthServer := func(pubKeyAuthAlgos []string) (string, int) {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		go func() {
+			for {
+				raw, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(raw net.Conn) {
+					defer raw.Close()
+					sc := &ssh.ServerConfig{
+						PublicKeyAuthAlgorithms: pubKeyAuthAlgos,
+						PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+							if bytes.Equal(key.Marshal(), clientSigner.PublicKey().Marshal()) {
+								return nil, nil
+							}
+							return nil, errors.New("unknown key")
+						},
+					}
+					sc.AddHostKey(hostSigner)
+					server, chans, reqs, err := ssh.NewServerConn(raw, sc)
+					if err != nil {
+						return
+					}
+					defer server.Close()
+					go ssh.DiscardRequests(reqs)
+					for ch := range chans {
+						ch.Reject(ssh.Prohibited, "unused")
+					}
+				}(raw)
+			}
+		}()
+		host, portText, _ := net.SplitHostPort(ln.Addr().String())
+		port, _ := strconv.Atoi(portText)
+		return host, port
+	}
+
+	// Server accepting only legacy SHA-1 ssh-rsa user signatures.
+	legacyHost, legacyPort := startAuthServer([]string{ssh.KeyAlgoRSA})
+	legacyCfg := sshclient.Config{
+		Host: legacyHost, Port: legacyPort, User: "u", Auth: "key", Signer: clientSigner,
+		HostKey: func(string, net.Addr, ssh.PublicKey) error { return nil },
+	}
+	if conn, err := sshclient.Dial(t.Context(), legacyCfg); err == nil {
+		conn.Close()
+		waitConnection(t, conn)
+		t.Fatal("Dial unexpectedly signed user auth with SHA-1 ssh-rsa when LegacyAlgorithms=false")
+	}
+	legacyOptIn := legacyCfg
+	legacyOptIn.LegacyAlgorithms = true
+	if conn, err := sshclient.Dial(t.Context(), legacyOptIn); err != nil {
+		t.Fatalf("Dial with LegacyAlgorithms=true failed against SHA-1 RSA server: %v", err)
+	} else {
+		conn.Close()
+		waitConnection(t, conn)
+	}
+
+	// Server accepting modern rsa-sha2-256 user signatures succeeds with LegacyAlgorithms=false.
+	modernHost, modernPort := startAuthServer([]string{ssh.KeyAlgoRSASHA256})
+	modernCfg := sshclient.Config{
+		Host: modernHost, Port: modernPort, User: "u", Auth: "key", Signer: clientSigner,
+		HostKey: func(string, net.Addr, ssh.PublicKey) error { return nil },
+	}
+	if conn, err := sshclient.Dial(t.Context(), modernCfg); err != nil {
+		t.Fatalf("Dial with LegacyAlgorithms=false failed against rsa-sha2-256 server: %v", err)
+	} else {
+		conn.Close()
+		waitConnection(t, conn)
+	}
+}
+
+func TestDialPreservesModernUserCertificatesInSSHAgent(t *testing.T) {
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, caKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caSigner, err := ssh.NewSignerFromKey(caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, userEdKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userEdSigner, err := ssh.NewSignerFromKey(userEdKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &ssh.Certificate{
+		Key:             userEdSigner.PublicKey(),
+		Serial:          1,
+		CertType:        ssh.UserCert,
+		KeyId:           "agent-ed25519-cert",
+		ValidPrincipals: []string{"u"},
+		ValidAfter:      uint64(time.Now().Add(-time.Minute).Unix()),
+		ValidBefore:     uint64(time.Now().Add(time.Hour).Unix()),
+	}
+	if err := cert.SignCert(rand.Reader, caSigner); err != nil {
+		t.Fatal(err)
+	}
+
+	keyring := agent.NewKeyring()
+	if err := keyring.Add(agent.AddedKey{
+		PrivateKey:  userEdKey,
+		Certificate: cert,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sockDir, err := os.MkdirTemp("/tmp", "burrow-ag-")
+	if err != nil {
+		sockDir = t.TempDir()
+	} else {
+		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	}
+	sockPath := filepath.Join(sockDir, "a.sock")
+	agentLn, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Skipf("unix socket listen unavailable: %v", err)
+	}
+	t.Cleanup(func() { agentLn.Close() })
+	go func() {
+		for {
+			c, err := agentLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_ = agent.ServeAgent(keyring, conn)
+			}(c)
+		}
+	}()
+	t.Setenv("SSH_AUTH_SOCK", sockPath)
+
+	checker := &ssh.CertChecker{
+		IsUserAuthority: func(auth ssh.PublicKey) bool {
+			return bytes.Equal(auth.Marshal(), caSigner.PublicKey().Marshal())
+		},
+	}
+	sshLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sshLn.Close() })
+	go func() {
+		for {
+			raw, err := sshLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(raw net.Conn) {
+				defer raw.Close()
+				sc := &ssh.ServerConfig{
+					PublicKeyCallback: checker.Authenticate,
+				}
+				sc.AddHostKey(hostSigner)
+				server, chans, reqs, err := ssh.NewServerConn(raw, sc)
+				if err != nil {
+					return
+				}
+				defer server.Close()
+				go ssh.DiscardRequests(reqs)
+				for ch := range chans {
+					ch.Reject(ssh.Prohibited, "unused")
+				}
+			}(raw)
+		}
+	}()
+
+	host, portText, _ := net.SplitHostPort(sshLn.Addr().String())
+	port, _ := strconv.Atoi(portText)
+	conn, err := sshclient.Dial(t.Context(), sshclient.Config{
+		Host: host, Port: port, User: "u", Auth: "agent",
+		HostKey: func(string, net.Addr, ssh.PublicKey) error { return nil },
+	})
+	if err != nil {
+		t.Fatalf("Dial with modern Ed25519 user certificate in ssh-agent failed: %v", err)
+	}
+	conn.Close()
+	waitConnection(t, conn)
 }

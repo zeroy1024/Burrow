@@ -604,7 +604,8 @@ func checkPlainStageDirectory(ctx context.Context, target fileclient.Client, nod
 		}
 		return err
 	}
-	if !entry.Directory || entry.Symlink || !entry.ModeKnown || entry.Mode.Perm() != 0700 {
+	if !entry.Directory || entry.Symlink || !entry.ModeKnown ||
+		entry.Mode.Perm() != 0700 || entry.Mode&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
 		return errcode.New("messagePrivateStagingDirectoryPermissionsChangedUploadWillNotContinue")
 	}
 	return nil

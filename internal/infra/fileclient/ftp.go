@@ -39,6 +39,42 @@ type FTPConfig struct {
 // open. Callers must Close every OpenRead/OpenWrite result before another command.
 // Canceling an active command closes this client; queued cancellation does not.
 // Transfer tasks use independent clients so this cannot affect other consumers.
+const (
+	maxFTPControlReplyBytes = 64 << 10
+	maxFTPListingEntries    = 200_000
+)
+
+var (
+	maxFTPListingBytes         int64 = 64 << 20
+	errFTPControlReplyTooLarge       = errors.New("FTP control response exceeds size limit")
+)
+
+type boundedFTPConn struct {
+	net.Conn
+	remaining int64
+}
+
+func newBoundedFTPConn(conn net.Conn) *boundedFTPConn {
+	return &boundedFTPConn{Conn: conn, remaining: maxFTPControlReplyBytes}
+}
+
+func (b *boundedFTPConn) resetLimit() {
+	b.remaining = maxFTPControlReplyBytes
+}
+
+func (b *boundedFTPConn) Read(p []byte) (int, error) {
+	if b.remaining <= 0 {
+		_ = b.Conn.Close()
+		return 0, errFTPControlReplyTooLarge
+	}
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
+	}
+	n, err := b.Conn.Read(p)
+	b.remaining -= int64(n)
+	return n, err
+}
+
 type ftpClient struct {
 	dialContext func(context.Context, string, string) (net.Conn, error)
 	targetHost  string
@@ -55,6 +91,7 @@ type ftpClient struct {
 	sockets     map[net.Conn]struct{}
 	listeners   map[net.Listener]struct{}
 	control     *textproto.Conn
+	controlPipe *boundedFTPConn
 	connection  net.Conn
 	peer        net.IP
 	local       net.IP
@@ -140,7 +177,8 @@ func DialFTP(ctx context.Context, cfg FTPConfig) (Client, error) {
 				return fmt.Errorf("initialize FTP TLS: %w", err)
 			}
 		}
-		c.control = textproto.NewConn(c.connection)
+		c.controlPipe = newBoundedFTPConn(c.connection)
+		c.control = textproto.NewConn(c.controlPipe)
 		if _, _, err := c.control.ReadResponse(220); err != nil {
 			return fmt.Errorf("read FTP greeting: %w", err)
 		}
@@ -152,7 +190,8 @@ func DialFTP(ctx context.Context, cfg FTPConfig) (Client, error) {
 			if err != nil {
 				return fmt.Errorf("initialize FTP TLS: %w", err)
 			}
-			c.control = textproto.NewConn(c.connection)
+			c.controlPipe = newBoundedFTPConn(c.connection)
+			c.control = textproto.NewConn(c.controlPipe)
 		}
 		code, _, err := c.command(0, "USER %s", cfg.User)
 		if err == nil && code == 331 {
@@ -236,9 +275,16 @@ func DialFTP(ctx context.Context, cfg FTPConfig) (Client, error) {
 		message := err.Error()
 		redacted := strings.ReplaceAll(message, cfg.Password, "[redacted]")
 		if redacted != message {
-			// Preserve protocol classification without publishing an echoed
-			// password to callers that display or persist the error message.
-			err = &ftpRedactedError{cause: err, message: redacted}
+			// Scrub any echoed password even from unwrapped *textproto.Error copies.
+			var cause error
+			var reply *textproto.Error
+			if errors.As(err, &reply) {
+				cause = &textproto.Error{
+					Code: reply.Code,
+					Msg:  strings.ReplaceAll(reply.Msg, cfg.Password, "[redacted]"),
+				}
+			}
+			err = &ftpRedactedError{cause: cause, message: redacted}
 		}
 	}
 	cfg.Password = ""
@@ -357,6 +403,7 @@ func (c *ftpClient) begin(ctx context.Context, timed bool) (context.Context, fun
 		var reply *textproto.Error
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 			errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+			errors.Is(err, errFTPControlReplyTooLarge) ||
 			errors.As(err, &networkError) || errors.As(err, &protocolError) ||
 			errors.As(err, &reply) && reply.Code == 421 {
 			c.Close()
@@ -382,6 +429,9 @@ func (c *ftpClient) run(ctx context.Context, operation func(context.Context) err
 }
 
 func (c *ftpClient) command(expected int, format string, args ...any) (int, string, error) {
+	if c.controlPipe != nil {
+		c.controlPipe.resetLimit()
+	}
 	if err := c.control.PrintfLine(format, args...); err != nil {
 		return 0, "", err
 	}
@@ -600,13 +650,19 @@ func (c *ftpClient) readListingRaw(ctx context.Context, verb, argument string, m
 	if err != nil {
 		return nil, nil, err
 	}
-	scanner := bufio.NewScanner(data)
+	limited := &io.LimitedReader{R: data, N: maxFTPListingBytes + 1}
+	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	entries := []Entry{}
 	rawLinks := []string{}
 	var parseErr error
 	for scanner.Scan() {
-		line, err := c.codec.decode(scanner.Text())
+		if limited.N == 0 {
+			parseErr = errors.New("FTP directory listing exceeds size limit")
+			break
+		}
+		rawLine := scanner.Text()
+		line, err := c.codec.decode(rawLine)
 		if err != nil {
 			parseErr = err
 			break
@@ -619,10 +675,17 @@ func (c *ftpClient) readListingRaw(ctx context.Context, verb, argument string, m
 		if skip {
 			continue
 		}
+		if len(entries) >= maxFTPListingEntries {
+			parseErr = errors.New("FTP directory listing exceeds entry limit")
+			break
+		}
 		entries = append(entries, entry)
 		rawLinks = append(rawLinks, rawLink)
 	}
-	if err := scanner.Err(); err != nil {
+	if parseErr == nil && limited.N == 0 {
+		parseErr = errors.New("FTP directory listing exceeds size limit")
+	}
+	if err := scanner.Err(); err != nil && parseErr == nil {
 		parseErr = err
 	}
 	if parseErr != nil {
@@ -1075,6 +1138,9 @@ func (c *ftpClient) finishData(data, raw net.Conn) error {
 	if err := c.connection.SetDeadline(deadline); err != nil {
 		c.Close()
 		return errors.Join(closeErr, err)
+	}
+	if c.controlPipe != nil {
+		c.controlPipe.resetLimit()
 	}
 	code, message, replyErr := c.control.ReadResponse(0)
 	if replyErr == nil && code != 226 && code != 250 {
@@ -1616,11 +1682,16 @@ func (c *ftpClient) listNames(ctx context.Context, directory string) ([]string, 
 	if err != nil {
 		return nil, fmt.Errorf("read exact FTP filenames: %w", err)
 	}
-	scanner := bufio.NewScanner(data)
+	limited := &io.LimitedReader{R: data, N: maxFTPListingBytes + 1}
+	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	names := []string{}
 	var parseErr error
 	for scanner.Scan() {
+		if limited.N == 0 {
+			parseErr = errors.New("FTP NLST listing exceeds size limit")
+			break
+		}
 		name := scanner.Text()
 		prefix := strings.TrimSuffix(directory, "/") + "/"
 		if strings.HasPrefix(name, prefix) {
@@ -1640,7 +1711,14 @@ func (c *ftpClient) listNames(ctx context.Context, directory string) ([]string, 
 			parseErr = errors.New("FTP NLST returned an invalid filename")
 			break
 		}
+		if len(names) >= maxFTPListingEntries {
+			parseErr = errors.New("FTP NLST listing exceeds entry limit")
+			break
+		}
 		names = append(names, name)
+	}
+	if parseErr == nil && limited.N == 0 {
+		parseErr = errors.New("FTP NLST listing exceeds size limit")
 	}
 	if parseErr == nil {
 		parseErr = scanner.Err()
@@ -1779,10 +1857,13 @@ func (c *ftpClient) Chmod(ctx context.Context, name string, mode fs.FileMode) er
 	if mode&fs.ModeSticky != 0 {
 		bits |= 01000
 	}
-	return c.run(ctx, func(context.Context) error {
+	return c.run(ctx, func(opCtx context.Context) error {
 		wire, err := c.absolutePath(wire)
 		if err != nil {
 			return err
+		}
+		if entry, statErr := c.statAbsolute(opCtx, wire); statErr == nil && entry.Symlink {
+			return errors.New("FTP chmod refuses symbolic links")
 		}
 		_, _, err = c.command(200, "SITE CHMOD %04o %s", bits, wire)
 		return err

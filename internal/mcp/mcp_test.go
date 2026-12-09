@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
@@ -1503,5 +1504,653 @@ func TestEndToEndSSHExecWithApprovalQueueAndActivityFeed(t *testing.T) {
 	}
 	if ctrl.Approvals().Len() != 0 {
 		t.Fatalf("pending approvals after Stop = %d, want 0", ctrl.Approvals().Len())
+	}
+}
+
+func TestControllerCloseConcurrentCallbacksNoRace(t *testing.T) {
+	a := bootHeadlessApp(t, app.Capabilities{EnableMCP: true}, app.DesktopProfile())
+	ctrl, err := New(a, Options{})
+	if err != nil {
+		t.Fatalf("mcp.New: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					ctrl.handlePromptState(context.Background(), true, errcode.RawText("wait"))
+					ctrl.handleTransferStateChange(svctransfer.TaskSnapshot{
+						ID:             1,
+						Owner:          svctransfer.OwnerMCP,
+						MCPOperationID: "op-race",
+						State:          svctransfer.Running,
+					}, nil)
+				}
+			}
+		})
+	}
+	time.Sleep(15 * time.Millisecond)
+	if err := ctrl.Close(); err != nil {
+		t.Fatalf("ctrl.Close: %v", err)
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestApprovalQueueHardeningAndLoopbackListen(t *testing.T) {
+	// 1. Attaching an interactive approver upgrades FallbackAllow to FallbackDeny,
+	//    and detaching immediately denies pending entries.
+	q := NewApprovalQueue(ApprovalOptions{
+		Fallback:            FallbackAllow,
+		InteractiveAttached: false,
+		MaxPending:          2,
+	})
+	q.SetInteractiveApproverAttached(true)
+
+	req := CommandApprovalRequest{
+		OperationID: "op-1",
+		KeyID:       "key-1",
+		Connection:  Connection{ID: "conn-1"},
+		Command:     "echo 1",
+	}
+	err1 := make(chan error, 1)
+	err2 := make(chan error, 1)
+	go func() { err1 <- q.Request(t.Context(), req) }()
+	go func() { err2 <- q.Request(t.Context(), req) }()
+	waitUntil(t, 2*time.Second, func() bool { return q.Len() == 2 }, "two approvals did not enqueue")
+
+	// Queue cap rejects the 3rd concurrent pending approval.
+	if err := q.Request(t.Context(), req); err == nil {
+		t.Fatal("3rd approval unexpectedly bypassed MaxPending=2")
+	}
+
+	// Detaching interactive approver under upgraded FallbackDeny rejects queued entries.
+	q.SetInteractiveApproverAttached(false)
+	for i, ch := range []chan error{err1, err2} {
+		select {
+		case err := <-ch:
+			if !errors.Is(err, ErrNoInteractiveApprover) {
+				t.Fatalf("pending approval %d err = %v, want ErrNoInteractiveApprover", i, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("pending approval %d did not unblock on detach", i)
+		}
+	}
+	if err := q.Request(t.Context(), req); !errors.Is(err, ErrNoInteractiveApprover) {
+		t.Fatalf("detached Request err = %v, want ErrNoInteractiveApprover", err)
+	}
+
+	// 2. listenAddress allows only explicit loopback literals or "localhost".
+	svc := &Service{ctx: t.Context()}
+	for _, allowed := range []string{"127.0.0.1", "::1", "localhost"} {
+		if _, err := svc.listenAddress(t.Context(), Config{Host: allowed, Port: 7331}); err != nil {
+			t.Fatalf("listenAddress(%q) unexpectedly rejected: %v", allowed, err)
+		}
+	}
+	for _, blocked := range []string{"0.0.0.0", "192.168.1.10", "example.com", "localtest.me"} {
+		if addr, err := svc.listenAddress(t.Context(), Config{Host: blocked, Port: 7331}); err == nil {
+			t.Fatalf("listenAddress(%q) unexpectedly succeeded with %q", blocked, addr)
+		}
+	}
+}
+
+func TestControllerAutoPruneOptInPreservesExistingAuditRecords(t *testing.T) {
+	ctx := t.Context()
+	a := bootHeadlessApp(t, app.Capabilities{EnableMCP: true}, app.DesktopProfile())
+	oldTime := time.Now().UTC().AddDate(0, 0, -60)
+	if err := a.Store().MCPBegin(ctx, store.MCPOperation{
+		ID:         "op-legacy-60d",
+		KeyID:      "key-1",
+		KeyName:    "legacy-key",
+		Action:     "ssh_exec",
+		Status:     "completed",
+		StartedAt:  oldTime.Add(-time.Second),
+		FinishedAt: oldTime,
+	}, nil); err != nil {
+		t.Fatalf("seed old audit op: %v", err)
+	}
+
+	ctrl, err := New(a, Options{})
+	if err != nil {
+		t.Fatalf("mcp.New: %v", err)
+	}
+	t.Cleanup(func() { _ = ctrl.Close() })
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	// Default / upgraded config (AutoPrune=false) must NOT delete existing audit records on Start.
+	cfg := Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}
+	if err := ctrl.Configure(ctx, cfg); err != nil {
+		t.Fatalf("Configure(AutoPrune=false): %v", err)
+	}
+	if err := a.PersistWriter().Flush(ctx); err != nil {
+		t.Fatalf("Flush after AutoPrune=false: %v", err)
+	}
+	if _, err := a.Store().MCPOperation(ctx, "op-legacy-60d"); err != nil {
+		t.Fatalf("existing audit record was pruned when AutoPrune=false: %v", err)
+	}
+
+	// Explicitly opting into AutoPrune removes expired finished records.
+	cfg.AutoPrune = true
+	if err := ctrl.Configure(ctx, cfg); err != nil {
+		t.Fatalf("Configure(AutoPrune=true): %v", err)
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		_, err := a.Store().MCPOperation(ctx, "op-legacy-60d")
+		return err != nil
+	}, "expired audit record was not pruned after opting into AutoPrune")
+
+	// Turning AutoPrune off while a prune job is already queued must prevent
+	// that queued job from deleting records using the stale config.
+	if err := a.Store().MCPBegin(ctx, store.MCPOperation{
+		ID:         "op-queued-60d",
+		KeyID:      "key-1",
+		KeyName:    "legacy-key",
+		Action:     "ssh_exec",
+		Status:     "completed",
+		StartedAt:  oldTime.Add(-time.Second),
+		FinishedAt: oldTime,
+	}, nil); err != nil {
+		t.Fatalf("seed second old audit op: %v", err)
+	}
+	blockerStarted := make(chan struct{})
+	releaseBlocker := make(chan struct{})
+	_ = a.PersistWriter().SubmitAsync(ctx, func(context.Context) error {
+		close(blockerStarted)
+		<-releaseBlocker
+		return nil
+	})
+	<-blockerStarted
+
+	// Queue an auto-prune job while AutoPrune is still true, then disable it before execution.
+	ctrl.runAutoPruneOnce()
+	cfg.AutoPrune = false
+	if err := ctrl.Configure(ctx, cfg); err != nil {
+		close(releaseBlocker)
+		t.Fatalf("Configure(AutoPrune=false while queued): %v", err)
+	}
+	close(releaseBlocker)
+	if err := a.PersistWriter().Flush(ctx); err != nil {
+		t.Fatalf("Flush after releasing queued prune: %v", err)
+	}
+	if _, err := a.Store().MCPOperation(ctx, "op-queued-60d"); err != nil {
+		t.Fatalf("queued prune unexpectedly deleted audit record after AutoPrune was disabled: %v", err)
+	}
+
+	// Saving AutoPrune=true with Enabled=false must resume auto-prune on restart via StartIfEnabled.
+	cfg.Enabled = false
+	cfg.AutoPrune = true
+	if err := ctrl.Configure(ctx, cfg); err != nil {
+		t.Fatalf("Configure(Enabled=false, AutoPrune=true): %v", err)
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		_, err := a.Store().MCPOperation(ctx, "op-queued-60d")
+		return err != nil
+	}, "expired audit record was not pruned when enabling AutoPrune with service disabled")
+	if err := ctrl.Close(); err != nil {
+		t.Fatalf("ctrl.Close before restart: %v", err)
+	}
+
+	// Simulate app restart with saved config {Enabled:false, AutoPrune:true}.
+	if err := a.Store().MCPBegin(ctx, store.MCPOperation{
+		ID:         "op-restart-60d",
+		KeyID:      "key-1",
+		KeyName:    "legacy-key",
+		Action:     "ssh_exec",
+		Status:     "completed",
+		StartedAt:  oldTime.Add(-time.Second),
+		FinishedAt: oldTime,
+	}, nil); err != nil {
+		t.Fatalf("seed restart old audit op: %v", err)
+	}
+	faultCh := make(chan error, 1)
+	restarted, err := New(a, Options{
+		OnStorageFault: func(err error) {
+			select {
+			case faultCh <- err:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("restarted mcp.New: %v", err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	if err := restarted.StartIfEnabled(ctx); err != nil {
+		t.Fatalf("restarted.StartIfEnabled: %v", err)
+	}
+	if st := restarted.StatusSnapshot(); st.Running {
+		t.Fatal("MCP HTTP service unexpectedly started when Enabled=false")
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		_, err := a.Store().MCPOperation(ctx, "op-restart-60d")
+		return err != nil
+	}, "StartIfEnabled did not resume AutoPrune after restart when Enabled=false")
+
+	// Prune failures must surface via OnStorageFault instead of being silently dropped.
+	errCh := make(chan error, 1)
+	errCh <- errors.New("sqlite busy")
+	restarted.observeAutoPrune(errCh)
+	select {
+	case gotErr := <-faultCh:
+		if gotErr == nil || !strings.Contains(gotErr.Error(), "prune MCP audit records") {
+			t.Fatalf("OnStorageFault got %v, want wrapped prune error", gotErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("auto-prune error was not reported to OnStorageFault")
+	}
+}
+
+func TestControllerCloseInstallsFailClosedMCPTransferHooks(t *testing.T) {
+	ctx := t.Context()
+	a := bootHeadlessApp(t, app.Capabilities{EnableMCP: true}, app.DesktopProfile())
+	ctrl, err := New(a, Options{})
+	if err != nil {
+		t.Fatalf("mcp.New: %v", err)
+	}
+
+	// Mark service accepting directly without binding a local TCP port so this
+	// test also works inside sandboxes without loopback port-bind permission.
+	ctrl.Service().accepting.Store(true)
+	// Pause scheduling via OnBackground so the queued task deterministically
+	// stays in queued state until ctrl.Close() calls QuiesceByMCPKey.
+	a.Transfer().OnBackground(ctx)
+
+	now := time.Now().UTC()
+	if err := a.Store().MCPBegin(ctx, store.MCPOperation{
+		ID:           "op-close-pause",
+		KeyID:        "key-1",
+		KeyName:      "k1",
+		ConnectionID: "conn-1",
+		Action:       "files_upload",
+		Status:       "queued",
+		StartedAt:    now,
+	}, nil); err != nil {
+		t.Fatalf("seed op-close-pause: %v", err)
+	}
+	localDir := t.TempDir()
+	localSrc := filepath.Join(localDir, "file.bin")
+	if err := os.WriteFile(localSrc, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	taskSnap, err := a.Transfer().Enqueue(svctransfer.EnqueueRequest{
+		Context: ctx,
+		Owner:   svctransfer.OwnerMCP,
+		Session: svctransfer.SessionSpec{
+			Endpoint: profile.Endpoint{
+				Config:   profile.Config{ID: "conn-1", Auth: "password"},
+				Name:     "close-test",
+				Host:     "127.0.0.1",
+				Port:     22,
+				User:     "u",
+				Protocol: "sftp",
+			},
+			LocalDir:  localDir,
+			RemoteDir: "/tmp",
+		},
+		SourceRemote:   false,
+		SourcePath:     localSrc,
+		TargetPath:     "/tmp/file.bin",
+		Entry:          fileclient.Entry{Name: "file.bin", Size: 5},
+		ConflictPolicy: "overwrite",
+		MCP: &svctransfer.MCPMeta{
+			OperationID:  "op-close-pause",
+			KeyID:        "key-1",
+			ConnectionID: "conn-1",
+			Identity:     "id-1",
+			LocalRoot:    localDir,
+			Conflict:     "overwrite",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Enqueue MCP task: %v", err)
+	}
+
+	if err := ctrl.Close(); err != nil {
+		t.Fatalf("ctrl.Close: %v", err)
+	}
+	if err := a.PersistWriter().Flush(ctx); err != nil {
+		t.Fatalf("Flush after Close: %v", err)
+	}
+	// Audit operation & task must reflect the paused transition recorded during Close().
+	op, err := a.Store().MCPOperation(ctx, "op-close-pause")
+	if err != nil {
+		t.Fatalf("MCPOperation(op-close-pause): %v", err)
+	}
+	if op.Status != "paused" {
+		t.Fatalf("op.Status after Controller.Close = %q, want paused", op.Status)
+	}
+	mt, err := a.Store().MCPTask(ctx, taskSnap.ID)
+	if err != nil {
+		t.Fatalf("MCPTask(%d): %v", taskSnap.ID, err)
+	}
+	if mt.State != "paused" {
+		t.Fatalf("MCPTask.State after Controller.Close = %q, want paused", mt.State)
+	}
+
+	hooks := a.Transfer().MCPHooks()
+	if hooks.MCPAccepting == nil || hooks.MCPAccepting() {
+		t.Fatal("MCPAccepting after Controller.Close must be non-nil and fail closed (false)")
+	}
+	if hooks.MCPCheck == nil {
+		t.Fatal("MCPCheck after Controller.Close must be non-nil and fail closed")
+	}
+	if err := hooks.MCPCheck(ctx, svctransfer.TaskSnapshot{}, nil, nil, nil, ""); !errors.Is(err, ErrControllerClosed) {
+		t.Fatalf("MCPCheck after Controller.Close returned %v, want ErrControllerClosed", err)
+	}
+	// Stateless MCPFinish must still record file completion events after Close().
+	if hooks.MCPFinish == nil {
+		t.Fatal("MCPFinish after Controller.Close must remain installed for straggling file audit")
+	}
+	if err := hooks.MCPFinish(ctx, svctransfer.TaskSnapshot{MCPOperationID: "op-close-pause"}, &svctransfer.Node{
+		MCPPath:   "/tmp/file.bin",
+		MCPSide:   "remote",
+		MCPAction: "write",
+		Entry:     fileclient.Entry{Size: 5},
+	}, nil); err != nil {
+		t.Fatalf("stateless MCPFinish after Close failed: %v", err)
+	}
+	files, total, _, err := a.Store().MCPFileSummary(ctx, "op-close-pause", 10, 0)
+	if err != nil || total != 1 || len(files) != 1 || files[0].Status != "completed" {
+		t.Fatalf("MCPFileSummary after stateless MCPFinish = total=%d files=%+v err=%v", total, files, err)
+	}
+}
+
+type blockedCleanupRemoteClient struct {
+	*memRemoteClient
+	writeStarted   chan struct{}
+	writeStartOnce sync.Once
+	cleanupEntered chan struct{}
+	cleanupOnce    sync.Once
+	releaseCleanup chan struct{}
+	cleanupErr     error
+}
+
+type blockingWriteCloser struct {
+	io.WriteCloser
+	ctx context.Context
+}
+
+func (w *blockingWriteCloser) Write(p []byte) (int, error) {
+	n, err := w.WriteCloser.Write(p)
+	if err != nil {
+		return n, err
+	}
+	<-w.ctx.Done()
+	return n, w.ctx.Err()
+}
+
+func (c *blockedCleanupRemoteClient) OpenWrite(ctx context.Context, name string, offset int64, exclusive bool) (io.WriteCloser, error) {
+	wc, err := c.memRemoteClient.OpenWrite(ctx, name, offset, exclusive)
+	if err != nil {
+		return nil, err
+	}
+	c.writeStartOnce.Do(func() { close(c.writeStarted) })
+	return &blockingWriteCloser{WriteCloser: wc, ctx: ctx}, nil
+}
+
+func (c *blockedCleanupRemoteClient) Remove(ctx context.Context, name string, recursive bool) error {
+	c.cleanupOnce.Do(func() { close(c.cleanupEntered) })
+	<-c.releaseCleanup
+	return c.cleanupErr
+}
+
+func startCloseTimeoutUpload(t *testing.T, ctx context.Context, remoteClient fileclient.Client) (*Controller, svctransfer.EnqueueRequest, int) {
+	t.Helper()
+	prevTimeout := mcpCloseQuiesceTimeout
+	mcpCloseQuiesceTimeout = 60 * time.Millisecond
+	t.Cleanup(func() { mcpCloseQuiesceTimeout = prevTimeout })
+
+	a := bootHeadlessApp(t, app.Capabilities{
+		EnableMCP: true,
+		TransferOptions: &svctransfer.Options{
+			MaxConcurrent: 1,
+			OpenClient: func(context.Context, svctransfer.SessionSpec) (fileclient.Client, error) {
+				return remoteClient, nil
+			},
+		},
+	}, app.DesktopProfile())
+	ctrl, err := New(a, Options{})
+	if err != nil {
+		t.Fatalf("mcp.New: %v", err)
+	}
+	t.Cleanup(func() { _ = ctrl.Close() })
+	ctrl.Service().accepting.Store(true)
+
+	localDir := t.TempDir()
+	localSrc := filepath.Join(localDir, "payload.bin")
+	if err := os.WriteFile(localSrc, []byte("hello world"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ep := profile.Endpoint{
+		Config: profile.Config{
+			ID:   "conn-timeout",
+			Auth: "anonymous",
+			Files: &profile.FileOptions{
+				Encoding: "UTF-8",
+				FTPMode:  "passive",
+				FTPTLS:   "none",
+			},
+		},
+		Protocol: "ftp",
+		Name:     "timeout-host",
+		Host:     "127.0.0.1",
+		Port:     2121,
+		User:     "ftp",
+	}
+	addTestHost(t, a, ep, "")
+	conns, err := ctrl.Backend().Connections(ctx)
+	if err != nil || len(conns) == 0 {
+		t.Fatalf("Connections: %+v, err=%v", conns, err)
+	}
+	connIdentity := conns[0].Identity
+	key, _, err := ctrl.CreateKey(ctx, store.MCPKey{
+		Name:       "timeout-key",
+		UploadDirs: []string{localDir},
+		Grants:     []store.MCPGrant{{ConnectionID: "conn-timeout", EndpointDigest: connIdentity, Write: true}},
+	})
+	if err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+
+	args, _ := json.Marshal(map[string]any{
+		"connection_id": "conn-timeout",
+		"path":          "/srv",
+		"local_path":    localSrc,
+		"conflict":      "overwrite",
+	})
+	out, err := ctrl.Service().Call(ctx, key.ID, "files_upload", args)
+	if err != nil {
+		t.Fatalf("files_upload Call: %v", err)
+	}
+	opID, _ := out["operation_id"].(string)
+	taskID := 0
+	switch v := out["task_id"].(type) {
+	case int:
+		taskID = v
+	case float64:
+		taskID = int(v)
+	}
+	if opID == "" || taskID == 0 {
+		t.Fatalf("unexpected files_upload output: %+v", out)
+	}
+	return ctrl, svctransfer.EnqueueRequest{
+		Context:        ctx,
+		Owner:          svctransfer.OwnerMCP,
+		Session:        svctransfer.SessionSpec{Endpoint: ep, LocalDir: localDir, RemoteDir: "/srv"},
+		SourcePath:     localSrc,
+		TargetPath:     "/srv",
+		Entry:          fileclient.Entry{Name: "payload.bin", Size: 11},
+		ConflictPolicy: "overwrite",
+		MCP: &svctransfer.MCPMeta{
+			OperationID:  opID,
+			KeyID:        key.ID,
+			ConnectionID: ep.ID,
+			Identity:     connIdentity,
+			LocalRoot:    localDir,
+			Conflict:     "overwrite",
+		},
+	}, taskID
+}
+
+func TestControllerCloseTimeoutStillAuditsStrandedCleanupFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	cleanupErr := errors.New("permission denied removing staging file")
+	remoteClient := &blockedCleanupRemoteClient{
+		memRemoteClient: newMemRemoteFS().client(),
+		writeStarted:    make(chan struct{}),
+		cleanupEntered:  make(chan struct{}),
+		releaseCleanup:  make(chan struct{}),
+		cleanupErr:      cleanupErr,
+	}
+	releaseCleanup := sync.OnceFunc(func() { close(remoteClient.releaseCleanup) })
+	defer releaseCleanup()
+
+	ctrl, request, taskID := startCloseTimeoutUpload(t, ctx, remoteClient)
+	a := ctrl.App()
+	opID := request.MCP.OperationID
+
+	// Wait until staging file has been created, then cancel so cleanup starts and blocks.
+	select {
+	case <-remoteClient.writeStarted:
+	case <-ctx.Done():
+		t.Fatal("upload worker did not create staging file")
+	}
+	if err := a.Transfer().Remove(taskID); err != nil {
+		t.Fatalf("Transfer.Remove: %v", err)
+	}
+	select {
+	case <-remoteClient.cleanupEntered:
+	case <-ctx.Done():
+		t.Fatal("cleanup worker did not enter blocked Remove")
+	}
+
+	// Close must hit the 60ms quiesce cap and report ErrMCPTransfersDraining.
+	closeErr := ctrl.Close()
+	if !errors.Is(closeErr, ErrMCPTransfersDraining) {
+		t.Fatalf("ctrl.Close() err = %v, want ErrMCPTransfersDraining", closeErr)
+	}
+
+	// New MCP enqueues and resumes must be rejected while draining and after Close().
+	if _, err := a.Transfer().Enqueue(request); err == nil {
+		t.Fatal("Enqueue(OwnerMCP) unexpectedly succeeded after Controller.Close")
+	}
+	if err := a.Transfer().Resume(taskID); err == nil {
+		t.Fatal("Resume(MCP task) unexpectedly succeeded after Controller.Close")
+	}
+
+	// Release the stuck cleanup worker so it fails after Controller.Close returned.
+	releaseCleanup()
+	if err := a.Transfer().WaitMCPQuiesced(ctx); err != nil {
+		t.Fatalf("WaitMCPQuiesced after release: %v", err)
+	}
+	waitUntil(t, 3*time.Second, func() bool {
+		mt, err := a.Store().MCPTask(ctx, taskID)
+		return err == nil && mt.State == "failed" && strings.Contains(mt.Error, cleanupErr.Error())
+	}, "MCPTask audit did not record cleanup failure after Controller.Close timeout")
+
+	op, err := a.Store().MCPOperation(ctx, opID)
+	if err != nil {
+		t.Fatalf("MCPOperation: %v", err)
+	}
+	if op.Status != "failed" || !strings.Contains(op.Error, cleanupErr.Error()) || op.FinishedAt.IsZero() {
+		t.Fatalf("MCPOperation after stranded cleanup failure = %+v, want failed with %q", op, cleanupErr.Error())
+	}
+}
+
+type blockedCommitRemoteClient struct {
+	*memRemoteClient
+	commitEntered chan struct{}
+	releaseCommit chan struct{}
+	commitErr     error
+}
+
+func (c *blockedCommitRemoteClient) Rename(ctx context.Context, from, to string, opts ...fileclient.RenameOptions) error {
+	if to == "/srv/payload.bin" {
+		close(c.commitEntered)
+		<-c.releaseCommit
+		if c.commitErr != nil {
+			return c.commitErr
+		}
+	}
+	return c.memRemoteClient.Rename(ctx, from, to, opts...)
+}
+
+func TestControllerCloseTimeoutStillAuditsInFlightFile(t *testing.T) {
+	for _, tc := range []struct {
+		status    string
+		commitErr error
+	}{
+		{status: "completed"},
+		{status: "failed", commitErr: errors.New("remote file commit failed")},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+
+			remoteClient := &blockedCommitRemoteClient{
+				memRemoteClient: newMemRemoteFS().client(),
+				commitEntered:   make(chan struct{}),
+				releaseCommit:   make(chan struct{}),
+				commitErr:       tc.commitErr,
+			}
+			releaseCommit := sync.OnceFunc(func() { close(remoteClient.releaseCommit) })
+			defer releaseCommit()
+
+			ctrl, request, _ := startCloseTimeoutUpload(t, ctx, remoteClient)
+			a := ctrl.App()
+			opID := request.MCP.OperationID
+			select {
+			case <-remoteClient.commitEntered:
+			case <-ctx.Done():
+				t.Fatal("upload worker did not enter the file commit")
+			}
+			if err := ctrl.Close(); !errors.Is(err, ErrMCPTransfersDraining) {
+				t.Fatalf("ctrl.Close() err = %v, want ErrMCPTransfersDraining", err)
+			}
+
+			readFileAudit := func() store.MCPFileEvent {
+				t.Helper()
+				files, _, _, err := a.Store().MCPFileSummary(ctx, opID, 10, 0)
+				if err != nil {
+					t.Fatalf("MCPFileSummary: %v", err)
+				}
+				for _, file := range files {
+					if file.Side == "remote" && file.Path == "/srv/payload.bin" {
+						return file
+					}
+				}
+				t.Fatalf("missing audit for /srv/payload.bin in %+v", files)
+				return store.MCPFileEvent{}
+			}
+			before := readFileAudit()
+			if before.Status != "running" {
+				t.Fatalf("file audit before letting the commit return = %+v, want running", before)
+			}
+
+			releaseCommit()
+			if err := a.Transfer().WaitMCPQuiesced(ctx); err != nil {
+				t.Fatalf("WaitMCPQuiesced after file commit: %v", err)
+			}
+			after := readFileAudit()
+			if after.ID <= before.ID || after.Status != tc.status {
+				t.Fatalf("file audit after the commit = %+v, want a new %q event after %+v", after, tc.status, before)
+			}
+			if tc.commitErr != nil && !strings.Contains(after.Error, tc.commitErr.Error()) {
+				t.Fatalf("file audit error = %q, want %q", after.Error, tc.commitErr)
+			}
+		})
 	}
 }

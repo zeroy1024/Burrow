@@ -127,9 +127,9 @@ func dialPlanKey(scope Scope, profileID string, plan sshDialPlan) string {
 			keepalive = ep.SSH.KeepAlive
 			healthCheck = ep.SSH.HealthCheck
 		}
-		b = fmt.Appendf(b, "%q %q %d %q %q %q %t %q %d %d %q %q %q\n",
+		b = fmt.Appendf(b, "%q %q %d %q %q %q %t %q %t %d %d %q %q %q\n",
 			ep.ID, ep.Host, ep.Port, ep.User, ep.Auth, ep.KeyID,
-			ep.PasswordSaved, ep.PasswordRevision,
+			ep.PasswordSaved, ep.PasswordRevision, ep.LegacyAlgorithms,
 			keepalive, healthCheck, step.key.ID, step.key.SecretID, step.key.Fingerprint)
 	}
 	return sha256Hex(b)
@@ -153,6 +153,7 @@ func sameDialPlan(left, right sshDialPlan) bool {
 		a, b := one.endpoint, two.endpoint
 		if a.Host != b.Host || a.Port != b.Port || a.User != b.User || a.ID != b.ID ||
 			a.Auth != b.Auth || a.KeyID != b.KeyID || a.PasswordSaved != b.PasswordSaved || a.PasswordRevision != b.PasswordRevision ||
+			a.LegacyAlgorithms != b.LegacyAlgorithms ||
 			liveness(a) != liveness(b) ||
 			one.key.ID != two.key.ID || one.key.SecretID != two.key.SecretID || one.key.Fingerprint != two.key.Fingerprint {
 			return false
@@ -221,12 +222,13 @@ func (s *Service) ReconnectGroup(ctx context.Context, scope Scope, prevGroupID s
 		return "", err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return "", ErrServiceClosed
 	}
 	if prevGroupID != "" {
 		if existing := s.findGroupLocked(scope, prevGroupID); existing != nil && !existing.closed && sameDialPlan(existing.plan, plan) {
+			s.mu.Unlock()
 			return prevGroupID, nil
 		}
 	}
@@ -234,6 +236,8 @@ func (s *Service) ReconnectGroup(ctx context.Context, scope Scope, prevGroupID s
 	spec.GroupID = newID
 	_ = s.resolveOrCreateGroupLocked(scope, spec, plan, planKey)
 	s.rev++
+	s.mu.Unlock()
+	s.notifyDirty()
 	return newID, nil
 }
 
@@ -807,7 +811,7 @@ func (s *Service) openSSHStep(
 	cfg.HostKeySetup = func(dialSetup context.Context) ssh.HostKeyCallback {
 		return s.sshHostKeyCallback(dialSetup, scope, step.endpoint.ID, testOut)
 	}
-	cfg.HostKeyAlgorithms = sshclient.PreferredHostKeyAlgorithms(setupCtx, s.hostKeys, cfg.Host, cfg.Port)
+	cfg.HostKeyAlgorithms = sshclient.PreferredHostKeyAlgorithmsWithLegacy(setupCtx, s.hostKeys, cfg.Host, cfg.Port, cfg.LegacyAlgorithms)
 	if dial != nil {
 		cfg.DialContext = dial
 	} else if s.customBaseDial {
@@ -835,11 +839,12 @@ func (s *Service) sshRuntimeConfig(
 ) (sshclient.Config, error) {
 	ep := step.endpoint
 	cfg := sshclient.Config{
-		Host:      strings.Trim(ep.Host, "[]"),
-		Port:      ep.Port,
-		User:      ep.User,
-		Auth:      ep.Auth,
-		KeepAlive: 30 * time.Second,
+		Host:             strings.Trim(ep.Host, "[]"),
+		Port:             ep.Port,
+		User:             ep.User,
+		Auth:             ep.Auth,
+		LegacyAlgorithms: ep.LegacyAlgorithms,
+		KeepAlive:        30 * time.Second,
 	}
 	if cfg.User == "" {
 		current, err := user.Current()
