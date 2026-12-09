@@ -3,6 +3,7 @@ package transfer
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 func TestValidateTransferNodePrivateDirectory(t *testing.T) {
 	// Retain the old prefix to cover journals saved before the rename.
 	stage := "/target/.sshdesk-" + strings.Repeat("a", 32) + ".part"
+	source := filepath.Join(t.TempDir(), "data.txt")
 	for _, tt := range []struct {
 		name               string
 		directory, content string
@@ -27,7 +29,7 @@ func TestValidateTransferNodePrivateDirectory(t *testing.T) {
 		{"unowned directory name", "/target/saved-files", "/target/saved-files/content", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			node := &SavedNode{Source: "/source/data.txt", Destination: "/target/data.txt",
+			node := &SavedNode{Source: source, Destination: "/target/data.txt",
 				StageDirectory: tt.directory, Temporary: tt.content, Entry: fileclient.Entry{Name: "data.txt", Size: 4}, Total: 4}
 			owned := make(map[string]bool)
 			_, _, err := validateTransferNode(node, false, node.Source, "/target", owned, 0)

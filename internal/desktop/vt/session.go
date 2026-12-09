@@ -489,6 +489,12 @@ func (t *Terminal) report(err error) {
 	// path. A transport close must not hold the renderer's mutex.
 	go t.opts.Conn.Close()
 }
+
+const (
+	maxGridDimension = 4096
+	maxGridCells     = 1 << 20
+)
+
 func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) bool {
 	l := t.layout
 	if l.Width == w && l.Height == h && l.Header == header && l.Footer == footer && l.Side == side && t.scale == scale {
@@ -499,8 +505,9 @@ func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) bool 
 		cw, ch, baseline = fontGrid(t.font, t.requestedHeight, scale)
 	}
 	l = NewLayout(w, h, header, footer, side, cw, ch)
-	cols := min(max(l.Columns, 1), 65535)
-	rows := min(max(l.Rows, 1), 65535)
+	// The native grid allocates for both dimensions, so bound their product too.
+	cols := min(max(l.Columns, 1), maxGridDimension)
+	rows := min(max(l.Rows, 1), maxGridDimension, maxGridCells/cols)
 	l.Columns, l.Rows = cols, rows
 	resized := t.g.cols != cols || t.g.rows != rows
 	x := max(1, int(math.Round(float64(cw*scale))))
@@ -689,7 +696,7 @@ type grid struct {
 }
 
 func newGrid(cols, rows int) (*grid, error) {
-	if cols <= 0 || cols > 65535 || rows <= 0 || rows > 65535 {
+	if cols <= 0 || cols > maxGridDimension || rows <= 0 || rows > maxGridDimension || rows > maxGridCells/cols {
 		return nil, errors.New("invalid terminal dimensions")
 	}
 	a, err := loadABI()

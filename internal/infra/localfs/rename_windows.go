@@ -16,11 +16,7 @@ type renameInformation struct {
 	FileName        [1]uint16
 }
 
-const (
-	fileRenameFlagReplaceIfExists         = 0x00000001
-	fileRenameFlagPOSIXSemantics          = 0x00000002
-	fileRenameFlagIgnoreReadonlyAttribute = 0x00000040
-)
+const fileRenameInformationEx = 65
 
 func RenameAt(fromRoot *os.Root, from string, toRoot *os.Root, to string, noReplace bool) error {
 	if !ValidName(from) || !ValidName(to) {
@@ -61,33 +57,25 @@ func RenameAt(fromRoot *os.Root, from string, toRoot *os.Root, to string, noRepl
 	var renameErr error
 	err = raw.Control(func(fd uintptr) {
 		info.RootDirectory = windows.Handle(fd)
+		var status windows.IO_STATUS_BLOCK
+		// Use the NT API to interpret the destination relative to its open directory.
+		buffer := (*byte)(unsafe.Pointer(info))
+		bufferSize := uint32(len(storage) * int(unsafe.Sizeof(uintptr(0))))
 		if noReplace {
-			info.ReplaceIfExists = fileRenameFlagPOSIXSemantics
-		} else {
-			info.ReplaceIfExists = fileRenameFlagReplaceIfExists | fileRenameFlagPOSIXSemantics | fileRenameFlagIgnoreReadonlyAttribute
+			renameErr = windows.NtSetInformationFile(handle, &status, buffer, bufferSize, windows.FileRenameInformation)
+			return
 		}
-		renameErr = windows.SetFileInformationByHandle(
-			handle,
-			windows.FileRenameInfoEx,
-			(*byte)(unsafe.Pointer(info)),
-			uint32(length),
-		)
-		if errors.Is(renameErr, windows.ERROR_INVALID_PARAMETER) ||
-			errors.Is(renameErr, windows.ERROR_NOT_SUPPORTED) ||
-			errors.Is(renameErr, windows.ERROR_INVALID_FUNCTION) {
-			if noReplace {
-				info.ReplaceIfExists = 0
-			} else {
-				info.ReplaceIfExists = 1
-			}
-			renameErr = windows.SetFileInformationByHandle(
-				handle,
-				windows.FileRenameInfo,
-				(*byte)(unsafe.Pointer(info)),
-				uint32(length),
-			)
+		info.ReplaceIfExists = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS | windows.FILE_RENAME_IGNORE_READONLY_ATTRIBUTE
+		renameErr = windows.NtSetInformationFile(handle, &status, buffer, bufferSize, fileRenameInformationEx)
+		switch renameErr {
+		case windows.STATUS_INVALID_INFO_CLASS, windows.STATUS_INVALID_PARAMETER, windows.STATUS_NOT_SUPPORTED, windows.STATUS_INVALID_DEVICE_REQUEST:
+			info.ReplaceIfExists = 1
+			renameErr = windows.NtSetInformationFile(handle, &status, buffer, bufferSize, windows.FileRenameInformation)
 		}
 	})
+	if status, ok := renameErr.(windows.NTStatus); ok {
+		renameErr = status.Errno()
+	}
 	if err != nil || renameErr != nil {
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: errors.Join(err, renameErr)}
 	}

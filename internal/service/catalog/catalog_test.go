@@ -21,6 +21,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/infra/localfs"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
 	"golang.org/x/crypto/ssh"
@@ -994,7 +995,12 @@ func TestLegacyVaultMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	encPEM, pub := generateTestEd25519PEM(t, "legacy-phrase")
-	if err := os.WriteFile(keyPath, encPEM, 0o600); err != nil {
+	keyFile, err := localfs.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := keyFile.Write(encPEM)
+	if err := errors.Join(writeErr, keyFile.Close()); err != nil {
 		t.Fatal(err)
 	}
 

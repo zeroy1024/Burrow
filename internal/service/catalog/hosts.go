@@ -365,6 +365,9 @@ func (s *Service) UpsertHost(rec HostRecord, groupID string) (HostRecord, error)
 	existingIdx, existed := s.hostIndexByIDLocked(candidate.ID)
 	if candidate.Endpoint.UpdatedAt.IsZero() || (existed && candidate.Endpoint.UpdatedAt.Equal(s.hosts[existingIdx].Endpoint.UpdatedAt)) {
 		candidate.Endpoint.UpdatedAt = time.Now().UTC()
+		if existed && !candidate.Endpoint.UpdatedAt.After(s.hosts[existingIdx].Endpoint.UpdatedAt) {
+			candidate.Endpoint.UpdatedAt = s.hosts[existingIdx].Endpoint.UpdatedAt.Add(time.Nanosecond)
+		}
 	}
 
 	if err := validateEndpointFields(candidate.Endpoint); err != nil {

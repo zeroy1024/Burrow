@@ -130,17 +130,14 @@ func TestCopyDirectoryHonorsPolicyWhenDestinationAppears(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
-			sourceDir, targetDir := t.TempDir(), t.TempDir()
-			sourceName := filepath.Join(sourceDir, "folder")
-			if err := os.Mkdir(sourceName, 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(sourceName, "entry.txt"), []byte("source"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			source := fileclient.NewLocal()
+			targetDir := t.TempDir()
+			const sourceName = "/folder"
+			fsys := newVFS(false)
+			fsys.mkdirAll(sourceName)
+			fsys.writeFile(sourceName+"/entry.txt", []byte("source"), 0600)
+			source := newMockSFTPClient(fsys, nil)
 			t.Cleanup(func() { source.Close() })
-			root, err := buildTransferManifest(ctx, source, false, sourceName)
+			root, err := buildTransferManifest(ctx, source, true, sourceName)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -151,8 +148,7 @@ func TestCopyDirectoryHonorsPolicyWhenDestinationAppears(t *testing.T) {
 			t.Cleanup(func() { target.Close() })
 			batch := &Batch{}
 			batch.Policy.Store(int32(ParsePolicy(tt.policy)))
-			// Both ends use ordinary local clients so the collision is reproducible
-			// without network timing or a real remote connection.
+			// A memory source keeps the local destination collision deterministic.
 			job := &Job{
 				SourceRemote: true, SourcePath: sourceName, TargetPath: targetDir, Root: root, Total: root.Total,
 				Name: "folder", DestinationKey: "local", Batch: batch, Temporary: make(map[string]struct{}),

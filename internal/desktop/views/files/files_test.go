@@ -245,12 +245,16 @@ func TestFileBreadcrumbSegments(t *testing.T) {
 		t.Fatalf("remote segments = %+v, want %+v", remote, wantRemote)
 	}
 
-	localRoot := string(filepath.Separator)
+	volume := filepath.VolumeName(t.TempDir())
+	localRoot := volume + string(filepath.Separator)
 	localPath := filepath.Join(localRoot, "tmp", "demo")
 	local := fileBreadcrumbSegments(false, "local", localPath)
 	wantLocal := []uikit.PathSegment{
 		{Label: "tmp", Target: filepath.Join(localRoot, "tmp")},
 		{Label: "demo", Target: localPath},
+	}
+	if volume != "" {
+		wantLocal = append([]uikit.PathSegment{{Label: localRoot, Target: localRoot}}, wantLocal...)
 	}
 	if !slices.Equal(local, wantLocal) {
 		t.Fatalf("local segments = %+v, want %+v", local, wantLocal)

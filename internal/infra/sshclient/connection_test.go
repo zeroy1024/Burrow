@@ -1039,17 +1039,7 @@ func TestDialPreservesModernUserCertificatesInSSHAgent(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sockDir, err := os.MkdirTemp("/tmp", "burrow-ag-")
-	if err != nil {
-		sockDir = t.TempDir()
-	} else {
-		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	}
-	sockPath := filepath.Join(sockDir, "a.sock")
-	agentLn, err := net.Listen("unix", sockPath)
-	if err != nil {
-		t.Skipf("unix socket listen unavailable: %v", err)
-	}
+	agentLn, sockPath := listenTestAgent(t)
 	t.Cleanup(func() { agentLn.Close() })
 	go func() {
 		for {

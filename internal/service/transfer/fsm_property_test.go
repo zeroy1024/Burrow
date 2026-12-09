@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -669,6 +670,28 @@ func (c *mockFTPClient) Remove(ctx context.Context, name string, directory bool)
 func (c *mockFTPClient) Done() <-chan struct{} { return c.done }
 func (c *mockFTPClient) Close() error          { return nil }
 
+// Mount the mock source under an OS-local path while its backing tree uses protocol paths.
+type mountedLocalTestSource struct {
+	*mockSFTPClient
+	root string
+}
+
+func (s mountedLocalTestSource) sourcePath(name string) string {
+	return path.Join("/src", filepath.ToSlash(strings.TrimPrefix(name, s.root)))
+}
+
+func (s mountedLocalTestSource) Stat(ctx context.Context, name string) (fileclient.Entry, error) {
+	return s.mockSFTPClient.Stat(ctx, s.sourcePath(name))
+}
+
+func (s mountedLocalTestSource) ReadDir(ctx context.Context, name string) ([]fileclient.Entry, error) {
+	return s.mockSFTPClient.ReadDir(ctx, s.sourcePath(name))
+}
+
+func (s mountedLocalTestSource) OpenRead(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {
+	return s.mockSFTPClient.OpenRead(ctx, s.sourcePath(name), offset)
+}
+
 // --- Fault-injecting wrapper around real localClient preserving FileIdentity, PermissionSetter, ExclusiveWriter ---
 
 type faultLocalClient struct {
@@ -689,6 +712,17 @@ func (c *faultLocalClient) SameFile(ctx context.Context, a, b string) (bool, err
 
 func (c *faultLocalClient) Chmod(ctx context.Context, name string, mode fs.FileMode) error {
 	return c.Client.(fileclient.PermissionSetter).Chmod(ctx, name, mode)
+}
+
+func withLocalFault(client fileclient.Client, fault *faultSpec) fileclient.Client {
+	wrapped := &faultLocalClient{Client: client, fault: fault}
+	if preserver, ok := client.(fileclient.PermissionPreserver); ok {
+		return struct {
+			*faultLocalClient
+			fileclient.PermissionPreserver
+		}{wrapped, preserver}
+	}
+	return wrapped
 }
 
 func (c *faultLocalClient) OpenCreateExclusive(ctx context.Context, name string) (io.WriteCloser, error) {
@@ -1030,6 +1064,7 @@ func runPropertyTrial(t *testing.T, rng *rand.Rand, backend string, trial int) {
 	)
 
 	fileName := "item.bin"
+	checkMode := backend != "local" || runtime.GOOS != "windows"
 
 	switch backend {
 	case "local":
@@ -1037,18 +1072,14 @@ func runPropertyTrial(t *testing.T, rng *rand.Rand, backend string, trial int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		srcDir := filepath.Join(base, "src")
 		dstDir := filepath.Join(base, "dst")
-		if err := os.MkdirAll(srcDir, 0700); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.MkdirAll(dstDir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		sourcePath = filepath.Join(srcDir, fileName)
-		if err := os.WriteFile(sourcePath, payload, 0600); err != nil {
-			t.Fatal(err)
-		}
+		sourcePath = "/src/" + fileName
+		srcFS := newVFS(false)
+		srcFS.mkdirAll("/src")
+		srcFS.writeFile(sourcePath, payload, 0600)
 		if preExist {
 			if err := os.WriteFile(filepath.Join(dstDir, fileName), preData, preMode); err != nil {
 				t.Fatal(err)
@@ -1058,12 +1089,12 @@ func runPropertyTrial(t *testing.T, rng *rand.Rand, backend string, trial int) {
 		destKey = "local"
 		srcRemote = true
 		newClients = func(f *faultSpec) (fileclient.Client, fileclient.Client, func()) {
-			src := fileclient.NewLocal()
+			src := newMockSFTPClient(srcFS, nil)
 			rawDst, err := fileclient.OpenLocalRoot(ctx, dstDir)
 			if err != nil {
 				t.Fatal(err)
 			}
-			dst := &faultLocalClient{Client: rawDst, fault: f}
+			dst := withLocalFault(rawDst, f)
 			return src, dst, func() {
 				_ = src.Close()
 				_ = rawDst.Close()
@@ -1088,12 +1119,13 @@ func runPropertyTrial(t *testing.T, rng *rand.Rand, backend string, trial int) {
 		listParts = func() []string { return leftoverLocalParts(t, dstDir) }
 
 	case "sftp", "ftp":
+		localRoot := t.TempDir()
 		srcFS := newVFS(false)
 		dstFS := newVFS(false)
 		srcFS.mkdirAll("/src")
 		dstFS.mkdirAll("/dst")
-		sourcePath = "/src/" + fileName
-		srcFS.writeFile(sourcePath, payload, 0600)
+		sourcePath = filepath.Join(localRoot, fileName)
+		srcFS.writeFile("/src/"+fileName, payload, 0600)
 		if preExist {
 			dstFS.writeFile("/dst/"+fileName, preData, preMode)
 		}
@@ -1101,7 +1133,7 @@ func runPropertyTrial(t *testing.T, rng *rand.Rand, backend string, trial int) {
 		destKey = "remote"
 		srcRemote = false
 		newClients = func(f *faultSpec) (fileclient.Client, fileclient.Client, func()) {
-			src := newMockSFTPClient(srcFS, nil)
+			src := mountedLocalTestSource{newMockSFTPClient(srcFS, nil), localRoot}
 			var dst fileclient.Client
 			if backend == "sftp" {
 				dst = newMockSFTPClient(dstFS, f)
@@ -1251,7 +1283,7 @@ func runPropertyTrial(t *testing.T, rng *rand.Rand, backend string, trial int) {
 		}
 		if preExist && (job.Root == nil || job.Root.Phase() != PhaseDone) {
 			got, mode, ok := readTarget(expectedOriginalPath)
-			if !ok || !bytes.Equal(got, preData) || mode != preMode {
+			if !ok || !bytes.Equal(got, preData) || checkMode && mode != preMode {
 				t.Fatalf("trial %d (%s): pre-existing file damaged on cancel: ok=%v mode=%o len=%d", trial, backend, ok, mode, len(got))
 			}
 		}
@@ -1298,7 +1330,7 @@ func runPropertyTrial(t *testing.T, rng *rand.Rand, backend string, trial int) {
 			t.Fatalf("trial %d (%s): destination %q content mismatch (ok=%v got=%d want=%d)",
 				trial, backend, job.Root.Destination, ok, len(got), len(payload))
 		}
-		if preExist && policy == 1 && job.Root.Destination == expectedOriginalPath && mode != preMode {
+		if checkMode && preExist && policy == 1 && job.Root.Destination == expectedOriginalPath && mode != preMode {
 			t.Fatalf("trial %d (%s): overwrite failed to preserve mode %o, got %o", trial, backend, preMode, mode)
 		}
 		if preExist && policy == 3 {
@@ -1307,7 +1339,7 @@ func runPropertyTrial(t *testing.T, rng *rand.Rand, backend string, trial int) {
 				t.Fatalf("trial %d (%s): keep-both overwrote original path", trial, backend)
 			}
 			orig, origMode, origOK := readTarget(expectedOriginalPath)
-			if !origOK || !bytes.Equal(orig, preData) || origMode != preMode {
+			if !origOK || !bytes.Equal(orig, preData) || checkMode && origMode != preMode {
 				t.Fatalf("trial %d (%s): keep-both damaged original file", trial, backend)
 			}
 		}
@@ -1320,7 +1352,7 @@ func runPropertyTrial(t *testing.T, rng *rand.Rand, backend string, trial int) {
 	case PhaseSkipped:
 		if preExist {
 			orig, origMode, origOK := readTarget(expectedOriginalPath)
-			if !origOK || !bytes.Equal(orig, preData) || origMode != preMode {
+			if !origOK || !bytes.Equal(orig, preData) || checkMode && origMode != preMode {
 				t.Fatalf("trial %d (%s): skip damaged pre-existing file", trial, backend)
 			}
 		}
@@ -1363,60 +1395,44 @@ func TestTransferFSMWriteOnlyCommitRecoveryAcrossBackends(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					srcDir := filepath.Join(base, "src")
 					dstDir := filepath.Join(base, "dst")
-					if err := os.MkdirAll(srcDir, 0700); err != nil {
-						t.Fatal(err)
-					}
 					if err := os.MkdirAll(dstDir, 0700); err != nil {
 						t.Fatal(err)
 					}
-					srcFile := filepath.Join(srcDir, "secret.txt")
-					if err := os.WriteFile(srcFile, payload, 0600); err != nil {
-						t.Fatal(err)
-					}
+					const srcFile = "/secret.txt"
+					srcFS := newVFS(false)
+					srcFS.writeFile(srcFile, payload, 0600)
 					dstFile := filepath.Join(dstDir, "secret.txt")
-					if err := os.WriteFile(dstFile, original, 0200); err != nil {
-						t.Fatal(err)
-					}
+					writeRestrictedLocalTestFile(t, dstFile, original)
 					job = &Job{
 						SourceRemote: true, SourcePath: srcFile, TargetPath: dstDir,
 						Name: "secret.txt", DestinationKey: "local", Batch: batch,
 						Temporary: make(map[string]struct{}),
 					}
 					newClients = func(f *faultSpec) (fileclient.Client, fileclient.Client, func()) {
-						s := fileclient.NewLocal()
+						s := newMockSFTPClient(srcFS, nil)
 						d, err := fileclient.OpenLocalRoot(ctx, dstDir)
 						if err != nil {
 							t.Fatal(err)
 						}
-						return s, &faultLocalClient{Client: d, fault: f}, func() { _ = s.Close(); _ = d.Close() }
+						return s, withLocalFault(d, f), func() { _ = s.Close(); _ = d.Close() }
 					}
-					verify = func(p string) {
-						info, err := os.Lstat(p)
-						if err != nil || info.Mode().Perm() != 0200 {
-							t.Fatalf("mode = %o err = %v, want 0200", info.Mode().Perm(), err)
-						}
-						_ = os.Chmod(p, 0600)
-						got, err := os.ReadFile(p)
-						if err != nil || !bytes.Equal(got, payload) {
-							t.Fatalf("content = %q err = %v", got, err)
-						}
-					}
+					verify = func(p string) { checkRestrictedLocalTestFile(t, p, payload) }
 					listParts = func() []string { return leftoverLocalParts(t, dstDir) }
 				} else {
+					localRoot := t.TempDir()
 					srcFS, dstFS := newVFS(false), newVFS(false)
 					srcFS.mkdirAll("/src")
 					dstFS.mkdirAll("/dst")
 					srcFS.writeFile("/src/secret.txt", payload, 0600)
 					dstFS.writeFile("/dst/secret.txt", original, 0200)
 					job = &Job{
-						SourceRemote: false, SourcePath: "/src/secret.txt", TargetPath: "/dst",
+						SourceRemote: false, SourcePath: filepath.Join(localRoot, "secret.txt"), TargetPath: "/dst",
 						Name: "secret.txt", DestinationKey: "remote", Batch: batch,
 						Temporary: make(map[string]struct{}),
 					}
 					newClients = func(f *faultSpec) (fileclient.Client, fileclient.Client, func()) {
-						s := newMockSFTPClient(srcFS, nil)
+						s := mountedLocalTestSource{newMockSFTPClient(srcFS, nil), localRoot}
 						d := newMockSFTPClient(dstFS, f)
 						return s, d, func() { _ = s.Close(); _ = d.Close() }
 					}
@@ -1492,52 +1508,32 @@ func TestTransferFSMWriteOnlyCommitRecoveryAcrossBackends(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				srcDir := filepath.Join(base, "src")
 				dstDir := filepath.Join(base, "dst")
-				if err := os.MkdirAll(srcDir, 0700); err != nil {
-					t.Fatal(err)
-				}
 				if err := os.MkdirAll(dstDir, 0700); err != nil {
 					t.Fatal(err)
 				}
-				srcFile := filepath.Join(srcDir, "secret.txt")
+				const srcFile = "/secret.txt"
+				srcFS := newVFS(false)
+				srcFS.writeFile(srcFile, payload, 0600)
 				dstFile := filepath.Join(dstDir, "secret.txt")
-				if err := os.WriteFile(srcFile, payload, 0600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(dstFile, original, 0200); err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = os.Chmod(dstFile, 0600) })
+				writeRestrictedLocalTestFile(t, dstFile, original)
 				job = &Job{
 					SourceRemote: true, SourcePath: srcFile, TargetPath: dstDir,
 					Name: "secret.txt", DestinationKey: "local", Batch: batch,
 					Temporary: make(map[string]struct{}),
 				}
 				newClients = func() (fileclient.Client, fileclient.Client, func()) {
-					s := fileclient.NewLocal()
+					s := newMockSFTPClient(srcFS, nil)
 					d, err := fileclient.OpenLocalRoot(ctx, dstDir)
 					if err != nil {
 						t.Fatal(err)
 					}
 					return s, d, func() { _ = s.Close(); _ = d.Close() }
 				}
-				verify = func(p string) {
-					info, err := os.Lstat(p)
-					if err != nil {
-						t.Fatalf("stat %s: %v", p, err)
-					}
-					if info.Mode().Perm() != 0200 {
-						t.Fatalf("local mode = %o, want 0200", info.Mode().Perm())
-					}
-					_ = os.Chmod(p, 0600)
-					got, err := os.ReadFile(p)
-					if err != nil || !bytes.Equal(got, payload) {
-						t.Fatalf("local payload = %q err=%v", got, err)
-					}
-				}
+				verify = func(p string) { checkRestrictedLocalTestFile(t, p, payload) }
 				listParts = func() []string { return leftoverLocalParts(t, dstDir) }
 			case "sftp":
+				localRoot := t.TempDir()
 				srcFS := newVFS(false)
 				dstFS := newVFS(false)
 				srcFS.mkdirAll("/src")
@@ -1545,12 +1541,12 @@ func TestTransferFSMWriteOnlyCommitRecoveryAcrossBackends(t *testing.T) {
 				srcFS.writeFile("/src/secret.txt", payload, 0600)
 				dstFS.writeFile("/dst/secret.txt", original, 0200)
 				job = &Job{
-					SourceRemote: false, SourcePath: "/src/secret.txt", TargetPath: "/dst",
+					SourceRemote: false, SourcePath: filepath.Join(localRoot, "secret.txt"), TargetPath: "/dst",
 					Name: "secret.txt", DestinationKey: "remote", Batch: batch,
 					Temporary: make(map[string]struct{}),
 				}
 				newClients = func() (fileclient.Client, fileclient.Client, func()) {
-					s := newMockSFTPClient(srcFS, nil)
+					s := mountedLocalTestSource{newMockSFTPClient(srcFS, nil), localRoot}
 					d := newMockSFTPClient(dstFS, nil)
 					return s, d, func() { _ = s.Close(); _ = d.Close() }
 				}
@@ -1562,6 +1558,7 @@ func TestTransferFSMWriteOnlyCommitRecoveryAcrossBackends(t *testing.T) {
 				}
 				listParts = func() []string { return dstFS.leftoverPartFiles("/dst") }
 			case "ftp":
+				localRoot := t.TempDir()
 				srcFS := newVFS(false)
 				dstFS := newVFS(false)
 				srcFS.mkdirAll("/src")
@@ -1569,12 +1566,12 @@ func TestTransferFSMWriteOnlyCommitRecoveryAcrossBackends(t *testing.T) {
 				srcFS.writeFile("/src/secret.txt", payload, 0600)
 				dstFS.writeFile("/dst/secret.txt", original, 0200)
 				job = &Job{
-					SourceRemote: false, SourcePath: "/src/secret.txt", TargetPath: "/dst",
+					SourceRemote: false, SourcePath: filepath.Join(localRoot, "secret.txt"), TargetPath: "/dst",
 					Name: "secret.txt", DestinationKey: "remote", Batch: batch,
 					Temporary: make(map[string]struct{}),
 				}
 				newClients = func() (fileclient.Client, fileclient.Client, func()) {
-					s := newMockSFTPClient(srcFS, nil)
+					s := mountedLocalTestSource{newMockSFTPClient(srcFS, nil), localRoot}
 					d := newMockFTPClient(dstFS, nil)
 					return s, d, func() { _ = s.Close(); _ = d.Close() }
 				}
@@ -1696,6 +1693,7 @@ func TestTransferFSMCaseInsensitiveDirectoryCollisionPreventsSilentOverwrite(t *
 
 	for _, backend := range []string{"sftp", "ftp"} {
 		t.Run(backend, func(t *testing.T) {
+			localRoot := t.TempDir()
 			srcFS := newVFS(false) // case-sensitive source with both README.md and readme.md
 			dstFS := newVFS(true)  // case-insensitive target server
 			srcFS.mkdirAll("/src/docs")
@@ -1703,7 +1701,7 @@ func TestTransferFSMCaseInsensitiveDirectoryCollisionPreventsSilentOverwrite(t *
 			srcFS.writeFile("/src/docs/README.md", []byte("UPPERCASE-DOC"), 0644)
 			srcFS.writeFile("/src/docs/readme.md", []byte("lowercase-doc"), 0644)
 
-			src := newMockSFTPClient(srcFS, nil)
+			src := mountedLocalTestSource{newMockSFTPClient(srcFS, nil), localRoot}
 			var dst fileclient.Client
 			if backend == "sftp" {
 				dst = newMockSFTPClient(dstFS, nil)
@@ -1713,7 +1711,7 @@ func TestTransferFSMCaseInsensitiveDirectoryCollisionPreventsSilentOverwrite(t *
 			batch := &Batch{ID: 1}
 			batch.Policy.Store(1) // Overwrite policy must NOT silently overwrite sibling from same transfer!
 			job := &Job{
-				SourceRemote: false, SourcePath: "/src/docs", TargetPath: "/dst",
+				SourceRemote: false, SourcePath: filepath.Join(localRoot, "docs"), TargetPath: "/dst",
 				Name: "docs", DestinationKey: "remote", Batch: batch,
 				Temporary: make(map[string]struct{}),
 			}
@@ -1767,18 +1765,15 @@ func TestTransferFSMDirectoryTreeCrashRecovery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				srcRoot := filepath.Join(base, "src", "tree")
+				const srcRoot = "/src/tree"
+				srcFS := newVFS(false)
+				srcFS.mkdirAll(srcRoot + "/sub")
 				dstDir := filepath.Join(base, "dst")
-				if err := os.MkdirAll(filepath.Join(srcRoot, "sub"), 0700); err != nil {
-					t.Fatal(err)
-				}
 				if err := os.MkdirAll(dstDir, 0700); err != nil {
 					t.Fatal(err)
 				}
 				for rel, data := range files {
-					if err := os.WriteFile(filepath.Join(srcRoot, filepath.FromSlash(rel)), data, 0600); err != nil {
-						t.Fatal(err)
-					}
+					srcFS.writeFile(path.Join(srcRoot, rel), data, 0600)
 				}
 				job = &Job{
 					SourceRemote: true, SourcePath: srcRoot, TargetPath: dstDir,
@@ -1786,12 +1781,12 @@ func TestTransferFSMDirectoryTreeCrashRecovery(t *testing.T) {
 					Temporary: make(map[string]struct{}),
 				}
 				newClients = func(f *faultSpec) (fileclient.Client, fileclient.Client, func()) {
-					s := fileclient.NewLocal()
+					s := newMockSFTPClient(srcFS, nil)
 					d, err := fileclient.OpenLocalRoot(ctx, dstDir)
 					if err != nil {
 						t.Fatal(err)
 					}
-					return s, &faultLocalClient{Client: d, fault: f}, func() { _ = s.Close(); _ = d.Close() }
+					return s, withLocalFault(d, f), func() { _ = s.Close(); _ = d.Close() }
 				}
 				verifyFile = func(rel string, want []byte) {
 					got, err := os.ReadFile(filepath.Join(dstDir, "tree", filepath.FromSlash(rel)))
@@ -1801,6 +1796,7 @@ func TestTransferFSMDirectoryTreeCrashRecovery(t *testing.T) {
 				}
 				listParts = func() []string { return leftoverLocalParts(t, dstDir) }
 			} else {
+				localRoot := t.TempDir()
 				srcFS, dstFS := newVFS(false), newVFS(false)
 				srcFS.mkdirAll("/src/tree/sub")
 				dstFS.mkdirAll("/dst")
@@ -1811,12 +1807,12 @@ func TestTransferFSMDirectoryTreeCrashRecovery(t *testing.T) {
 				dstFS.mkdirAll("/dst/tree/sub")
 				dstFS.writeFile("/dst/tree/sub/b.bin", []byte("old-restricted"), 0600)
 				job = &Job{
-					SourceRemote: false, SourcePath: "/src/tree", TargetPath: "/dst",
+					SourceRemote: false, SourcePath: filepath.Join(localRoot, "tree"), TargetPath: "/dst",
 					Name: "tree", DestinationKey: "remote", Batch: batch,
 					Temporary: make(map[string]struct{}),
 				}
 				newClients = func(f *faultSpec) (fileclient.Client, fileclient.Client, func()) {
-					s := newMockSFTPClient(srcFS, nil)
+					s := mountedLocalTestSource{newMockSFTPClient(srcFS, nil), localRoot}
 					var d fileclient.Client
 					if backend == "sftp" {
 						d = newMockSFTPClient(dstFS, f)

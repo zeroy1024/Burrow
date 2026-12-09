@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,11 +10,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
+	"github.com/zeroy1024/Burrow/internal/infra/localfs"
 )
 
 func TestLocksAncestorSymlinksAndImmediateReleaseOnSkipAndKeepBoth(t *testing.T) {
@@ -46,9 +49,11 @@ func TestLocksAncestorSymlinksAndImmediateReleaseOnSkipAndKeepBoth(t *testing.T)
 	rel1()
 
 	// chooseDestination must release abandoned locks immediately on Skip and Keep-Both iterations.
+	duplicate := filepath.Join(base, "dup.txt")
+	second := filepath.Join(base, "dup (2).txt")
 	target := &copyTestClient{files: map[string][]byte{
-		"/target/dup.txt":     []byte("existing"),
-		"/target/dup (2).txt": []byte("existing-2"),
+		duplicate: []byte("existing"),
+		second:    []byte("existing-2"),
 	}}
 	for _, tc := range []struct {
 		name         string
@@ -56,8 +61,8 @@ func TestLocksAncestorSymlinksAndImmediateReleaseOnSkipAndKeepBoth(t *testing.T)
 		wantReleased []string
 		wantKept     string
 	}{
-		{name: "skip", policy: 2, wantReleased: []string{"/target/dup.txt"}},
-		{name: "keep-both", policy: 3, wantReleased: []string{"/target/dup.txt", "/target/dup (2).txt"}, wantKept: "/target/dup (3).txt"},
+		{name: "skip", policy: 2, wantReleased: []string{duplicate}},
+		{name: "keep-both", policy: 3, wantReleased: []string{duplicate, second}, wantKept: filepath.Join(base, "dup (3).txt")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var qLocks Locks
@@ -73,7 +78,7 @@ func TestLocksAncestorSymlinksAndImmediateReleaseOnSkipAndKeepBoth(t *testing.T)
 				}
 				return rel, err
 			}
-			dest, _, chosenRel, skip, err := owner.chooseDestination(t.Context(), &Run{}, target, "/target/dup.txt", fileclient.Entry{Name: "dup.txt"}, reserve)
+			dest, _, chosenRel, skip, err := owner.chooseDestination(t.Context(), &Run{}, target, duplicate, fileclient.Entry{Name: "dup.txt"}, reserve)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -247,23 +252,17 @@ func TestLocalWriteOnlyCommitRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srcDir, dstDir := filepath.Join(base, "src"), filepath.Join(base, "dst")
-	if err := os.MkdirAll(srcDir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	dstDir := filepath.Join(base, "dst")
 	if err := os.MkdirAll(dstDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	srcFile := filepath.Join(srcDir, "secret.txt")
+	const srcFile = "/secret.txt"
 	dstFile := filepath.Join(dstDir, "secret.txt")
-	if err := os.WriteFile(srcFile, []byte("new-secret"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dstFile, []byte("old"), 0200); err != nil {
-		t.Fatal(err)
-	}
+	writeRestrictedLocalTestFile(t, dstFile, []byte("old"))
 
-	source := fileclient.NewLocal()
+	fsys := newVFS(false)
+	fsys.writeFile(srcFile, []byte("new-secret"), 0600)
+	source := newMockSFTPClient(fsys, nil)
 	t.Cleanup(func() { source.Close() })
 	target, err := fileclient.OpenLocalRoot(t.Context(), dstDir)
 	if err != nil {
@@ -294,12 +293,42 @@ func TestLocalWriteOnlyCommitRecovery(t *testing.T) {
 	if err := job.Execute(t.Context(), &Run{}, source, target, &Locks{}); err != nil {
 		t.Fatalf("write-only local commit recovery failed: %v", err)
 	}
-	if err := target.(fileclient.PermissionSetter).Chmod(t.Context(), dstFile, 0600); err != nil {
+	checkRestrictedLocalTestFile(t, dstFile, []byte("new-secret"))
+}
+
+func writeRestrictedLocalTestFile(t *testing.T, name string, data []byte) {
+	t.Helper()
+	file, err := localfs.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0200)
+	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(dstFile)
-	if err != nil || string(data) != "new-secret" {
-		t.Fatalf("recovered write-only file = %q, err=%v", data, err)
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkRestrictedLocalTestFile(t *testing.T, name string, want []byte) {
+	t.Helper()
+	info, err := os.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		if err := localfs.CheckPrivate(name, info); err != nil {
+			t.Fatalf("private ACL was not preserved for %s: %v", name, err)
+		}
+	} else {
+		if mode := info.Mode().Perm(); mode != 0200 {
+			t.Fatalf("mode for %s = %o, want 0200", name, mode)
+		}
+		if err := os.Chmod(name, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(name)
+	if err != nil || !bytes.Equal(data, want) {
+		t.Fatalf("recovered restricted file = %q, err=%v", data, err)
 	}
 }
 

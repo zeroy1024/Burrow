@@ -378,7 +378,7 @@ func TestNewValidationSetCursorSetThemeNilAndExtremeResize(t *testing.T) {
 	px, py := term.cellPixelsX, term.cellPixelsY
 	tCols, tRows := term.g.cols, term.g.rows
 	term.mu.Unlock()
-	if !ok || cols > 65535 || rows > 65535 || cols < 1 || rows < 1 {
+	if !ok || cols > maxGridDimension || rows > maxGridDimension || cols < 1 || rows < 1 || cols*rows > maxGridCells {
 		t.Fatalf("huge resize gave ok=%v cols=%d rows=%d", ok, cols, rows)
 	}
 	if !okTiny || px < 1 || py < 1 || tCols < 1 || tRows < 1 {

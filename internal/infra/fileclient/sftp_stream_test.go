@@ -17,6 +17,14 @@ import (
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 )
 
+// The loopback server encodes Windows volumes as slash-prefixed SFTP paths.
+func loopbackSFTPPath(name string) string {
+	if filepath.VolumeName(name) != "" {
+		return "/" + filepath.ToSlash(name)
+	}
+	return filepath.ToSlash(name)
+}
+
 func TestSFTPFileStreamReusesWorkerAndBufferAndRenameMetadata(t *testing.T) {
 	root := t.TempDir()
 	c1, c2 := net.Pipe()
@@ -43,7 +51,7 @@ func TestSFTPFileStreamReusesWorkerAndBufferAndRenameMetadata(t *testing.T) {
 		client:   sc,
 		stream:   c1,
 		cancel:   func() {},
-		home:     root,
+		home:     loopbackSFTPPath(root),
 		done:     make(chan struct{}),
 		readGate: make(chan struct{}, 1),
 		codec:    filenameCodec{name: "UTF-8"},
@@ -51,7 +59,7 @@ func TestSFTPFileStreamReusesWorkerAndBufferAndRenameMetadata(t *testing.T) {
 
 	// Test sftpFileStream sequential Write + Read reusing single worker and buffer.
 	filePath := filepath.Join(root, "data.bin")
-	w, err := client.OpenWrite(t.Context(), filePath, 0, true)
+	w, err := client.OpenWrite(t.Context(), loopbackSFTPPath(filePath), 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +75,7 @@ func TestSFTPFileStreamReusesWorkerAndBufferAndRenameMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r, err := client.OpenRead(t.Context(), filePath, 0)
+	r, err := client.OpenRead(t.Context(), loopbackSFTPPath(filePath), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,14 +97,14 @@ func TestSFTPFileStreamReusesWorkerAndBufferAndRenameMetadata(t *testing.T) {
 	info1, err1 := os.Lstat(filePath)
 	info2, err2 := os.Lstat(upperPath)
 	if err1 == nil && err2 == nil && os.SameFile(info1, info2) {
-		if err := client.Rename(t.Context(), filePath, upperPath, RenameOptions{NoReplace: true}); err != nil {
+		if err := client.Rename(t.Context(), loopbackSFTPPath(filePath), loopbackSFTPPath(upperPath), RenameOptions{NoReplace: true}); err != nil {
 			t.Fatalf("case-only Rename(NoReplace) failed: %v", err)
 		}
 	} else {
 		if err := os.WriteFile(upperPath, []byte("different"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := client.Rename(t.Context(), filePath, upperPath, RenameOptions{NoReplace: true}); !errors.Is(err, fs.ErrExist) {
+		if err := client.Rename(t.Context(), loopbackSFTPPath(filePath), loopbackSFTPPath(upperPath), RenameOptions{NoReplace: true}); !errors.Is(err, fs.ErrExist) {
 			t.Fatalf("Rename(NoReplace) onto distinct differing-case file = %v, want fs.ErrExist", err)
 		}
 	}
@@ -130,7 +138,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 		client:   sc,
 		stream:   c1,
 		cancel:   func() {},
-		home:     root,
+		home:     loopbackSFTPPath(root),
 		done:     make(chan struct{}),
 		readGate: make(chan struct{}, 1),
 		codec:    filenameCodec{name: "UTF-8"},
@@ -141,7 +149,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 	if err := os.WriteFile(regular, []byte("old-longer-payload"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	w, err := client.OpenWrite(t.Context(), regular, 0, true)
+	w, err := client.OpenWrite(t.Context(), loopbackSFTPPath(regular), 0, true)
 	if err != nil {
 		t.Fatalf("OpenWrite truncate existing regular = %v", err)
 	}
@@ -158,7 +166,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 	}
 
 	// 2. Resume write at non-zero offset preserves existing prefix.
-	w, err = client.OpenWrite(t.Context(), regular, 5, false)
+	w, err = client.OpenWrite(t.Context(), loopbackSFTPPath(regular), 5, false)
 	if err != nil {
 		t.Fatalf("OpenWrite resume existing regular = %v", err)
 	}
@@ -183,7 +191,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 	if err := os.Symlink(victim, sym); err != nil {
 		t.Fatal(err)
 	}
-	if w, err := client.OpenWrite(t.Context(), sym, 0, true); !errors.Is(err, fs.ErrInvalid) {
+	if w, err := client.OpenWrite(t.Context(), loopbackSFTPPath(sym), 0, true); !errors.Is(err, fs.ErrInvalid) {
 		if w != nil {
 			_ = w.Close()
 		}
@@ -199,7 +207,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 	if err := os.Symlink(danglingTarget, dangling); err != nil {
 		t.Fatal(err)
 	}
-	if w, err := client.OpenWrite(t.Context(), dangling, 0, true); !errors.Is(err, fs.ErrInvalid) {
+	if w, err := client.OpenWrite(t.Context(), loopbackSFTPPath(dangling), 0, true); !errors.Is(err, fs.ErrInvalid) {
 		if w != nil {
 			_ = w.Close()
 		}
@@ -214,7 +222,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 	if err := os.Mkdir(subdir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if w, err := client.OpenWrite(t.Context(), subdir, 0, true); !errors.Is(err, fs.ErrInvalid) {
+	if w, err := client.OpenWrite(t.Context(), loopbackSFTPPath(subdir), 0, true); !errors.Is(err, fs.ErrInvalid) {
 		if w != nil {
 			_ = w.Close()
 		}
@@ -223,7 +231,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 
 	// 6. OpenCreateExclusive creates new files atomically and rejects existing files and symlinks.
 	excl := filepath.Join(root, ".burrow-excl.part")
-	w, err = client.OpenCreateExclusive(t.Context(), excl)
+	w, err = client.OpenCreateExclusive(t.Context(), loopbackSFTPPath(excl))
 	if err != nil {
 		t.Fatalf("OpenCreateExclusive new file = %v", err)
 	}
@@ -234,7 +242,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if w, err := client.OpenCreateExclusive(t.Context(), excl); !errors.Is(err, fs.ErrExist) {
+	if w, err := client.OpenCreateExclusive(t.Context(), loopbackSFTPPath(excl)); !errors.Is(err, fs.ErrExist) {
 		if w != nil {
 			_ = w.Close()
 		}
@@ -243,7 +251,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 	if data, err := os.ReadFile(excl); err != nil || string(data) != "fresh" {
 		t.Fatalf("existing file modified by failed OpenCreateExclusive: %q, err = %v", data, err)
 	}
-	if w, err := client.OpenCreateExclusive(t.Context(), sym); !errors.Is(err, fs.ErrExist) {
+	if w, err := client.OpenCreateExclusive(t.Context(), loopbackSFTPPath(sym)); !errors.Is(err, fs.ErrExist) {
 		if w != nil {
 			_ = w.Close()
 		}
@@ -353,7 +361,7 @@ func TestSFTPOpenWriteCleansUpOnFstatErrorAndTruncatesWithoutAttrSize(t *testing
 			client:   sc,
 			stream:   cliConn,
 			cancel:   func() {},
-			home:     root,
+			home:     loopbackSFTPPath(root),
 			done:     make(chan struct{}),
 			readGate: make(chan struct{}, 1),
 			codec:    filenameCodec{name: "UTF-8"},
@@ -364,7 +372,7 @@ func TestSFTPOpenWriteCleansUpOnFstatErrorAndTruncatesWithoutAttrSize(t *testing
 		root := t.TempDir()
 		client := newProxyClient(t, root, true, false)
 		target := filepath.Join(root, "orphan.part")
-		if w, err := client.OpenCreateExclusive(t.Context(), target); err == nil {
+		if w, err := client.OpenCreateExclusive(t.Context(), loopbackSFTPPath(target)); err == nil {
 			_ = w.Close()
 			t.Fatal("expected error when FSTAT fails")
 		}
@@ -380,7 +388,7 @@ func TestSFTPOpenWriteCleansUpOnFstatErrorAndTruncatesWithoutAttrSize(t *testing
 		if err := os.WriteFile(target, []byte("long-old-content"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		w, err := client.OpenWrite(t.Context(), target, 0, true)
+		w, err := client.OpenWrite(t.Context(), loopbackSFTPPath(target), 0, true)
 		if err != nil {
 			t.Fatalf("OpenWrite = %v", err)
 		}

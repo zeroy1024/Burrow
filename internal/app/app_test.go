@@ -9,9 +9,11 @@ import (
 	"io"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -56,14 +58,11 @@ func newBlockingFileClient(root string, blockReads bool) *blockingFileClient {
 }
 
 func (c *blockingFileClient) resolve(name string) string {
-	if filepath.IsAbs(name) {
-		return name
-	}
-	return filepath.Join(c.root, name)
+	return filepath.Join(c.root, filepath.FromSlash(strings.TrimPrefix(path.Clean("/"+name), "/")))
 }
 
 func (c *blockingFileClient) InitialPath(context.Context) (string, error) {
-	return c.root, nil
+	return "/", nil
 }
 
 func (c *blockingFileClient) ReadDir(ctx context.Context, name string) ([]fileclient.Entry, error) {
@@ -600,13 +599,13 @@ func TestDeleteSiteSagaDrainsTransferDeletesSecretWorkspaceAndEvictsConn(t *test
 				ID:         "tab-delete",
 				Session:    workspace.Session{ProfileID: targetHost.ID, Endpoint: targetHost.Endpoint},
 				LocalPath:  localDir,
-				RemotePath: remoteDir,
+				RemotePath: "/",
 			},
 			{
 				ID:         "tab-keep",
 				Session:    workspace.Session{ProfileID: keepHost.ID, Endpoint: keepHost.Endpoint},
 				LocalPath:  localDir,
-				RemotePath: remoteDir,
+				RemotePath: "/",
 			},
 		},
 		ActiveFile: 0,
@@ -638,10 +637,10 @@ func TestDeleteSiteSagaDrainsTransferDeletesSecretWorkspaceAndEvictsConn(t *test
 			ViewID:    "tab-delete",
 			Endpoint:  targetHost.Endpoint,
 			LocalDir:  localDir,
-			RemoteDir: remoteDir,
+			RemoteDir: "/",
 		},
 		SourceRemote:   true,
-		SourcePath:     remoteFile,
+		SourcePath:     "/payload.bin",
 		TargetPath:     localDir,
 		Entry:          fileclient.Entry{Name: "payload.bin", Size: 4096},
 		ConflictPolicy: "overwrite",
@@ -1223,7 +1222,7 @@ func TestRuntimeProfileTransferConcurrencyAndSecretAdapters(t *testing.T) {
 		ProfileID: ep.ID,
 		Endpoint:  ep,
 		LocalDir:  localDir,
-		RemoteDir: remoteDir,
+		RemoteDir: "/",
 		Temporary: true,
 	}
 	for _, name := range []string{"a.bin", "b.bin"} {
@@ -1232,7 +1231,7 @@ func TestRuntimeProfileTransferConcurrencyAndSecretAdapters(t *testing.T) {
 			Owner:          transfer.OwnerDesktop,
 			Session:        spec,
 			SourceRemote:   true,
-			SourcePath:     filepath.Join(remoteDir, name),
+			SourcePath:     path.Join("/", name),
 			TargetPath:     localDir,
 			Entry:          fileclient.Entry{Name: name, Size: 7},
 			ConflictPolicy: "overwrite",
