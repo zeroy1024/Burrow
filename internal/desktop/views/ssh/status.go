@@ -240,6 +240,9 @@ func (v *View) renderStatusCard(c *ui.Context, statusShown, statusOpacity float3
 		// expanded workspace without animating its width.
 		status.Absolute().Top(0).Right(0).Bottom(0).Width(t.Size.StatsPanel)
 	}
+	if animate := v.deps.AnimateStartupStatus; animate != nil {
+		animate(c, status)
+	}
 	status.Opacity(statusOpacity).Children(func() {
 		if v.statusVisible {
 			uikit.SidePanelBody(c).Key("status-content").Transition(ui.ElementTransition{

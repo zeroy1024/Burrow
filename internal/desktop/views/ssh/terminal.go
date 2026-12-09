@@ -22,6 +22,9 @@ func (v *View) terminals(c *ui.Context, size ui.Point) {
 	area.DrawOver(func(p *ui.Painter, _ ui.Rect) { v.sshAreaScale = p.Scale() })
 	tab := v.currentTab()
 	if tab == nil {
+		if animate := v.deps.AnimateStartupPane; animate != nil {
+			animate(c, area, true)
+		}
 		_, over := ui.DragOver[HostDrag](area)
 		source, dropped := ui.Drop[HostDrag](area)
 		catalogSource, catalogOver, catalogDropped := v.catalogHostDropTarget(area)
@@ -222,8 +225,11 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	}
 	topPadding, bottomPadding := headerHeight+8, surface.Size.PaneStatusBar+8
 	v.paneMotion(c, pane, tab, placement)
-	_, catalogActive, _ := v.catalogHostTransfer()
 	focused := tab.Focused == session
+	if animate := v.deps.AnimateStartupPane; animate != nil {
+		animate(c, pane, focused)
+	}
+	_, catalogActive, _ := v.catalogHostTransfer()
 	transitioning := pane.Transitioning() || c.Now().Before(tab.layoutUntil)
 	animatingBounds := placement.resizing || session == tab.zoomPane ||
 		(tab.workspaceResizedAt.Equal(c.Now()) || pane.Transitioning() || focused && tab.layoutDuration == t.Motion.Duration.Zoom && (tab.layoutPending || transitioning)) && !v.reduceMotion(c)

@@ -318,6 +318,16 @@ func (s *Shell) initViews(cfg Config, version string) {
 		},
 		OnLastTabClosed: s.afterLastTabClosed,
 		OnDirty:         s.Invalidate,
+		AnimateStartupPane: func(c *ui.Context, pane ui.Element, primary bool) {
+			part := splashSplitPane
+			if primary {
+				part = splashMainPane
+			}
+			s.splash.pose(c, pane, part)
+		},
+		AnimateStartupStatus: func(c *ui.Context, status ui.Element) {
+			s.splash.pose(c, status, splashStatus)
+		},
 		CapturePage: func() ([]byte, error) {
 			if s.window == nil {
 				return nil, errors.New("window unavailable")

@@ -70,6 +70,9 @@ type Deps struct {
 	OnLastTabClosed    func()
 	OnDirty            func()
 
+	AnimateStartupPane   func(c *ui.Context, pane ui.Element, primary bool)
+	AnimateStartupStatus func(c *ui.Context, status ui.Element)
+
 	CapturePage     func() ([]byte, error)
 	CopyText        func(text string) error
 	ShortcutBinding func(actionID string) string
