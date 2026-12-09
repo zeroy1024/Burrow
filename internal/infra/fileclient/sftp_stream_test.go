@@ -257,7 +257,7 @@ func TestSFTPOpenWriteHardeningAndExclusiveCreate(t *testing.T) {
 		}
 		t.Fatalf("OpenCreateExclusive symlink = %v, want fs.ErrExist", err)
 	}
-	if w, err := client.OpenCreateExclusive(t.Context(), dangling); !errors.Is(err, fs.ErrExist) {
+	if w, err := client.OpenCreateExclusive(t.Context(), loopbackSFTPPath(dangling)); !errors.Is(err, fs.ErrExist) {
 		if w != nil {
 			_ = w.Close()
 		}

@@ -93,10 +93,10 @@ func (c *stageCommitter) CommitStaged(
 			return false, destRelease, err
 		}
 	}
-	if exists && current.ModeKnown && current.Mode.Perm()&0600 != 0600 {
-		// Persist the completed stage baseline before Chmod strips owner
-		// read/write bits so a crash before Commit cannot retry OpenWrite on
-		// an unwritable staging file.
+	_, preserveACL := c.target.(fileclient.PermissionPreserver)
+	if exists && (preserveACL || current.ModeKnown && current.Mode.Perm()&0600 != 0600) {
+		// Persist the staged checkpoint before copying permissions can remove
+		// read or write access, including on clients that report ACLs instead of modes.
 		if err := run.journalNode(node); err != nil {
 			return false, destRelease, err
 		}
