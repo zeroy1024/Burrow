@@ -87,6 +87,7 @@ type Connection struct {
 	monitor      *monitorChannel
 	dialSlots    chan struct{}
 	forwardSlots chan struct{}
+	forwardConns chan struct{} // charged until the SSH channel closes
 	execSlots    chan struct{}
 	closed       bool
 	localClose   bool
@@ -231,6 +232,7 @@ func Dial(ctx context.Context, cfg Config) (*Connection, error) {
 		stopCancel: stopCancel, leases: make(map[*lease]struct{}), done: make(chan struct{}),
 		dialSlots:    make(chan struct{}, dialChannelConcurrency),
 		forwardSlots: make(chan struct{}, forwardChannelConcurrency),
+		forwardConns: make(chan struct{}, maxTransportForwardChannels),
 		execSlots:    make(chan struct{}, execChannelConcurrency),
 		tcp:          tcp, activity: activity,
 	}

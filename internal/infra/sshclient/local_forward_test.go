@@ -194,6 +194,150 @@ func TestListenForwardRejectsNonLoopbackSOCKSAndStopsOnConnectionClose(t *testin
 	}
 }
 
+func TestForwardListenerRemoteHalfCloseKeepsSending(t *testing.T) {
+	received := make(chan string, 1)
+	cfg := channelServer(t, func(_ context.Context, request ssh.NewChannel, _ int) {
+		if request.ChannelType() != "direct-tcpip" {
+			request.Reject(ssh.UnknownChannelType, "unexpected channel")
+			return
+		}
+		channel, requests, err := request.Accept()
+		if err != nil {
+			return
+		}
+		defer channel.Close()
+		go ssh.DiscardRequests(requests)
+		if _, err := io.WriteString(channel, "from remote"); err != nil || channel.CloseWrite() != nil {
+			return
+		}
+		data, err := io.ReadAll(channel)
+		if err == nil {
+			received <- string(data)
+		}
+	})
+	connection, err := sshclient.Dial(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close(); waitConnection(t, connection) })
+	reservation, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := reservation.Addr().(*net.TCPAddr)
+	reservation.Close()
+	forward, err := connection.ListenForward(t.Context(), local.AddrPort(), "service.test:8080", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { forward.Close(); forward.Wait() }()
+	client, err := net.DialTCP("tcp4", nil, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if payload, err := io.ReadAll(client); err != nil || string(payload) != "from remote" {
+		t.Fatalf("remote response = %q, %v", payload, err)
+	}
+	if _, err := io.WriteString(client, "from local after EOF"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case payload := <-received:
+		if payload != "from local after EOF" {
+			t.Fatalf("late local payload = %q", payload)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("remote half-close prevented the local client from sending")
+	}
+}
+
+func TestForwardListenerStopWhileOpeningChannel(t *testing.T) {
+	opening, accept, released := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	cfg := channelServer(t, func(ctx context.Context, request ssh.NewChannel, _ int) {
+		if request.ChannelType() == "session" {
+			echoChannel(ctx, request, 0)
+			return
+		}
+		close(opening)
+		select {
+		case <-accept:
+		case <-ctx.Done():
+			return
+		}
+		channel, requests, err := request.Accept()
+		if err != nil {
+			return
+		}
+		defer channel.Close()
+		ssh.DiscardRequests(requests)
+		close(released)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	connection, err := sshclient.Dial(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close(); waitConnection(t, connection) })
+	shell, err := connection.OpenShell(t.Context(), sshclient.ShellOptions{Columns: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shell.Close()
+	reservation, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := reservation.Addr().(*net.TCPAddr)
+	reservation.Close()
+	forward, err := connection.ListenForward(t.Context(), local.AddrPort(), "service.test:8080", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer forward.Close()
+	client, err := net.DialTCP("tcp4", nil, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	select {
+	case <-opening:
+	case <-time.After(2 * time.Second):
+		t.Fatal("forward never requested its SSH channel")
+	}
+	forward.Close()
+	stopped := make(chan error, 1)
+	go func() { stopped <- forward.Wait() }()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stopping the listener waited for the remote open response")
+	}
+	close(accept)
+	select {
+	case <-released:
+	case <-time.After(2 * time.Second):
+		t.Fatal("late SSH channel was not closed")
+	}
+	if _, err := io.WriteString(shell, "sibling still present"); err != nil {
+		t.Fatal(err)
+	}
+	var echo [len("sibling still present")]byte
+	if _, err := io.ReadFull(shell, echo[:]); err != nil || string(echo[:]) != "sibling still present" {
+		t.Fatalf("sibling shell echo = %q, %v", echo, err)
+	}
+}
+
 func TestForwardTargetRejectsZoneAndInvalidDNSLength(t *testing.T) {
 	for _, bad := range []struct {
 		host string

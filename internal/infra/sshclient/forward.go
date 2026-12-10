@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/idna"
 )
 
@@ -110,10 +111,6 @@ func (t *tunnelConn) relay() {
 // an established tunnel without closing siblings. Concurrent channel opens use
 // a bounded semaphore independent of interactive shells and Exec channels.
 func (c *Connection) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	return c.dialContextWithSlots(ctx, network, address, c.dialSlots)
-}
-
-func (c *Connection) dialContextWithSlots(ctx context.Context, network, address string, slots chan struct{}) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("unsupported SSH tunnel network %q", network)
 	}
@@ -126,7 +123,7 @@ func (c *Connection) dialContextWithSlots(ctx context.Context, network, address 
 			cancel()
 		}
 	}()
-	l, releaseSlot, err := c.acquireSlot(lifetime, slots)
+	l, releaseSlot, err := c.acquireSlot(lifetime, c.dialSlots)
 	if err != nil {
 		return nil, err
 	}
@@ -188,10 +185,14 @@ func (c *Connection) dialContextWithSlots(ctx context.Context, network, address 
 	}
 }
 
-const forwardSetupTimeout = 5 * time.Second
-const maxForwardClients = 64
+const (
+	forwardSetupTimeout         = 5 * time.Second
+	maxForwardClients           = 64
+	maxTransportForwardChannels = 4 * maxForwardClients
+)
 
 var ErrInvalidForwardTarget = errors.New("invalid forwarding target")
+var errForwardChannelLimit = errors.New("SSH connection reached its forwarding channel limit")
 
 var forwardIDNA = idna.New(idna.MapForLookup(), idna.VerifyDNSLength(true))
 
@@ -328,6 +329,8 @@ func (f *ForwardListener) serve(ctx context.Context, c *Connection, target strin
 }
 
 func (c *Connection) serveForwardClient(ctx context.Context, client *net.TCPConn, target string, destinationError func(error), traffic *ForwardTraffic) {
+	ctx, cancelClient := context.WithCancel(ctx)
+	defer cancelClient()
 	defer client.Close()
 	stopLocal := context.AfterFunc(ctx, func() { client.Close() })
 	defer stopLocal()
@@ -343,7 +346,7 @@ func (c *Connection) serveForwardClient(ctx context.Context, client *net.TCPConn
 		}
 	}
 	setup, cancel := context.WithTimeout(ctx, forwardSetupTimeout)
-	remote, err := c.dialContextWithSlots(setup, "tcp", target, c.forwardSlots)
+	stream, err := c.openForwardStream(ctx, setup, client, target, traffic)
 	cancel()
 	if err != nil {
 		if socks {
@@ -356,9 +359,6 @@ func (c *Connection) serveForwardClient(ctx context.Context, client *net.TCPConn
 		}
 		return
 	}
-	defer remote.Close()
-	stopRemote := context.AfterFunc(ctx, func() { remote.Close() })
-	defer stopRemote()
 	if socks {
 		if err := client.SetDeadline(time.Now().Add(forwardSetupTimeout)); err != nil {
 			return
@@ -370,11 +370,105 @@ func (c *Connection) serveForwardClient(ctx context.Context, client *net.TCPConn
 			return
 		}
 	}
-	relayForward(client, remote.(*tunnelConn), traffic)
+	close(stream.start)
+	select {
+	case <-stream.localDone:
+	case <-ctx.Done():
+	}
 }
 
-type halfCloseConn interface {
-	net.Conn
+type forwardStream struct {
+	start     chan struct{}
+	localDone chan struct{}
+}
+
+func (c *Connection) openForwardStream(ctx, setup context.Context, local *net.TCPConn, target string, traffic *ForwardTraffic) (*forwardStream, error) {
+	host, portText, err := net.SplitHostPort(target)
+	if err != nil {
+		return nil, fmt.Errorf("open SSH tunnel: %w", err)
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil {
+		return nil, fmt.Errorf("open SSH tunnel: %w", err)
+	}
+	select {
+	case c.forwardConns <- struct{}{}:
+	default:
+		return nil, errForwardChannelLimit
+	}
+	l, releaseSlot, err := c.acquireSlot(setup, c.forwardSlots)
+	if err != nil {
+		<-c.forwardConns
+		return nil, err
+	}
+	// The request stream reports full channel closure. A channel remains charged
+	// to this transport even after the listener stops waiting for its local socket.
+	request := ssh.Marshal(struct {
+		Host       string
+		Port       uint32
+		Origin     string
+		OriginPort uint32
+	}{Host: host, Port: uint32(port), Origin: "0.0.0.0"})
+	stream := &forwardStream{start: make(chan struct{}), localDone: make(chan struct{})}
+	ready := make(chan error, 1)
+	go func() {
+		defer c.workers.Done()
+		defer func() { <-c.forwardConns }()
+		remote, requests, err := c.client.OpenChannel("direct-tcpip", request)
+		releaseSlot()
+		l.release(false)
+		if err != nil {
+			ready <- fmt.Errorf("open SSH tunnel: %w", err)
+			return
+		}
+		ready <- nil
+		stream.relay(ctx, local, remote, requests, traffic)
+	}()
+	select {
+	case err := <-ready:
+		if setup.Err() != nil {
+			return nil, setup.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+		return stream, nil
+	case <-setup.Done():
+		return nil, setup.Err()
+	case <-c.done:
+		return nil, ErrClosed
+	}
+}
+
+func (s *forwardStream) relay(ctx context.Context, local *net.TCPConn, remote ssh.Channel, requests <-chan *ssh.Request, traffic *ForwardTraffic) {
+	var drains sync.WaitGroup
+	drains.Go(func() { ssh.DiscardRequests(requests) })
+	drains.Go(func() { _, _ = io.Copy(io.Discard, remote.Stderr()) })
+	closeFinished := make(chan struct{})
+	abort := sync.OnceFunc(func() {
+		local.Close()
+		close(s.localDone)
+		go func() {
+			defer close(closeFinished)
+			_ = remote.Close()
+		}()
+	})
+	stop := context.AfterFunc(ctx, abort)
+	defer stop()
+	select {
+	case <-s.start:
+		if ctx.Err() == nil {
+			relayForward(local, remote, traffic, abort)
+		}
+	case <-ctx.Done():
+	}
+	abort()
+	<-closeFinished
+	drains.Wait()
+}
+
+type halfCloseStream interface {
+	io.ReadWriter
 	CloseWrite() error
 }
 
@@ -389,15 +483,14 @@ func (w forwardWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func relayForward(left, right halfCloseConn, traffic *ForwardTraffic) {
-	copyTo := func(dst, src halfCloseConn, total *atomic.Int64) {
+func relayForward(left, right halfCloseStream, traffic *ForwardTraffic, abort func()) {
+	copyTo := func(dst, src halfCloseStream, total *atomic.Int64) {
 		if _, err := io.Copy(forwardWriter{Writer: dst, total: total}, src); err == nil {
 			if err := dst.CloseWrite(); err == nil {
 				return
 			}
 		}
-		left.Close()
-		right.Close()
+		abort()
 	}
 	var sender sync.WaitGroup
 	sender.Go(func() { copyTo(right, left, &traffic.out) })
