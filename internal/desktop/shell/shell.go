@@ -53,11 +53,14 @@ var (
 // Config supplies injected static resources and optional test hooks when
 // building or running the desktop shell.
 type Config struct {
-	LicenseTexts map[string]string
-	DataDir      string
-	Dialogs      desktophost.Dialogs
-	UIDispatch   func(func())
-	AppVersion   string
+	LicenseTexts   map[string]string
+	DataDir        string
+	Dialogs        desktophost.Dialogs
+	UIDispatch     func(func())
+	AppVersion     string
+	UpdaterBackend desktophost.UpdaterBackend
+	QuitHost       func()
+	RelaunchHost   func()
 }
 
 // Shell coordinates Burrow's native desktop window, all six feature-sliced
@@ -65,6 +68,7 @@ type Config struct {
 type Shell struct {
 	core    *coreapp.App
 	mcpCtrl *mcpctrl.Controller
+	updater *desktophost.UpdateManager
 
 	catalog  *catalogview.View
 	ssh      *sshview.View
@@ -82,12 +86,15 @@ type Shell struct {
 	workers sync.WaitGroup
 
 	dataDirectory string
+	appVersion    string
 
 	window         *mygo.Window
 	windowAtomic   atomic.Pointer[mygo.Window]
 	windowMaterial mygo.Vibrancy
 	minimumWindow  [2]int
 	uiDispatch     func(func())
+	quitHost       func()
+	relaunchHost   func()
 
 	tray    desktophost.Tray
 	appMenu *desktophost.AppMenu
@@ -112,8 +119,12 @@ type Shell struct {
 
 	quitReady          bool
 	quitPending        bool
+	quitRelaunch       bool
 	quitConfirmOpen    bool
 	quitConfirmModal   uikit.ModalController
+	updateModalOpen    bool
+	updateModal        uikit.ModalController
+	updateNotesScroll  ui.ScrollState
 	terminalError      error
 	terminalErrorAlert error
 	terminalErrorModal uikit.ModalController
@@ -169,6 +180,15 @@ func New(cfg Config) *Shell {
 	if version == "" {
 		version = desktophost.AppVersion()
 	}
+	s.appVersion = version
+	s.quitHost = cfg.QuitHost
+	if s.quitHost == nil {
+		s.quitHost = desktophost.Quit
+	}
+	s.relaunchHost = cfg.RelaunchHost
+	if s.relaunchHost == nil {
+		s.relaunchHost = desktophost.Relaunch
+	}
 
 	s.core = coreapp.New(coreapp.Capabilities{
 		DataDir:               cfg.DataDir,
@@ -188,6 +208,13 @@ func New(cfg Config) *Shell {
 		},
 	}, coreapp.DesktopProfile())
 	s.coreDirtyUnsub = s.core.SubscribeDirty(s.handleCoreDirty)
+	s.updater = desktophost.NewUpdateManager(desktophost.UpdateManagerOptions{
+		Backend:   cfg.UpdaterBackend,
+		DataDir:   cfg.DataDir,
+		IsReady:   s.core.BusinessReady,
+		OnChange:  s.onUpdaterChange,
+		OnPresent: s.onUpdaterPresent,
+	})
 
 	if cfg.Dialogs != nil {
 		s.dialogs = cfg.Dialogs
@@ -450,9 +477,12 @@ func (s *Shell) initViews(cfg Config, version string) {
 			return mygo.Clipboard.Write(mygotransfer.TextData(text))
 		},
 		OpenExternal:          func(url string) error { return mygo.Shell.OpenExternal(url) },
-		CheckForUpdates:       desktophost.CheckForUpdates,
-		AutomaticUpdateChecks: desktophost.AutomaticUpdateChecks,
-		SetAutomaticUpdate:    desktophost.SetAutomaticUpdateChecks,
+		CheckForUpdates:       s.checkForUpdates,
+		OpenUpdateModal:       s.openUpdateModal,
+		RequestRelaunch:       s.RequestRelaunch,
+		UpdateSnapshot:        s.updater.Snapshot,
+		AutomaticUpdateChecks: s.updater.AutomaticChecks,
+		SetAutomaticUpdate:    s.updater.SetAutomaticChecks,
 		ConfigureUpdater: func(prefs svccatalog.Preferences) {
 			desktophost.ConfigureUpdater(desktophost.UpdateConfig{
 				Prereleases:    prefs.UpdateChannel == "preview",
@@ -463,6 +493,9 @@ func (s *Shell) initViews(cfg Config, version string) {
 				IsReady:        s.core.BusinessReady,
 				UnavailableErr: errAppUnavailable,
 			})
+			if s.updater != nil {
+				s.updater.ConfigChanged()
+			}
 		},
 		ApplyBackgroundPrefs: s.applyBackgroundPreferences,
 		SaveCatalog:          s.saveCatalogForView,
@@ -504,6 +537,9 @@ func (s *Shell) registerModalSources() {
 		}
 		if s.quitConfirmOpen {
 			return "quit-confirm"
+		}
+		if s.updateModalOpen {
+			return "update-modal"
 		}
 		if s.terminalErrorAlert != nil {
 			return "terminal-error"
@@ -558,6 +594,9 @@ func Run(cfg Config) (runErr error) {
 	finish := sync.OnceFunc(func() {
 		s.closing.Store(true)
 		s.cancel()
+		if s.updater != nil {
+			s.updater.Close()
+		}
 		s.syncMCPApproverAttached(false)
 		s.windowAtomic.Store(nil)
 		if s.promptQueue != nil {
@@ -590,7 +629,6 @@ func Run(cfg Config) (runErr error) {
 		s.startupViewErr = err
 	}
 	s.settings.ApplyUpdatePreferences()
-	desktophost.EnableUpdaterWindow()
 	if err := s.attachMCP(); err != nil {
 		s.persistenceNotice(locales.Fn("messageUnableToInitializeMcp"), err)
 	}
@@ -618,6 +656,13 @@ func Run(cfg Config) (runErr error) {
 	defer func() {
 		if stopMenuLocale != nil {
 			stopMenuLocale()
+		}
+	}()
+
+	var stopPowerResume func()
+	defer func() {
+		if stopPowerResume != nil {
+			stopPowerResume()
 		}
 	}()
 
@@ -658,7 +703,7 @@ func Run(cfg Config) (runErr error) {
 				}
 				s.reportTrayError(s.tray.Err())
 			}
-			desktophost.Quit()
+			s.invokeQuit()
 		})
 		if stopMenuLocale != nil {
 			stopMenuLocale()
@@ -671,6 +716,13 @@ func Run(cfg Config) (runErr error) {
 		// startup surface before that frame, while initialization runs in parallel.
 		s.beginStartup()
 		s.showMainWindow()
+		if s.updater != nil {
+			if stopPowerResume != nil {
+				stopPowerResume()
+			}
+			stopPowerResume = desktophost.OnPowerResume(s.updater.Reschedule)
+			s.updater.Start()
+		}
 	}
 	mygo.App.WhenReady(openWindow)
 
@@ -688,56 +740,7 @@ func Run(cfg Config) (runErr error) {
 	})
 	defer stopActivate()
 
-	stopQuit := mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		if e != nil && e.SessionEnding {
-			// OS logout/shutdown ignores PreventDefault; terminate synchronously
-			// without spawning async quit attempts onto the shutting-down loop.
-			s.quitReady = true
-			s.cancel()
-			s.settings.CancelCredentialWork()
-			s.catalog.ClearTransientState()
-			return
-		}
-		if !s.workspaceInitialized {
-			if s.settings.IsBusy() {
-				e.PreventDefault()
-				return
-			}
-			s.quitReady = true
-			s.cancel()
-			return
-		}
-		if s.settings.ProtectionChanging() || s.settings.ActiveModal() == "migration-dialog" && s.settings.IsBusy() {
-			e.PreventDefault()
-			return
-		}
-		if s.quitPending {
-			e.PreventDefault()
-			return
-		}
-		if s.mcp.Busy() || s.settings.IsBusy() || s.catalog.Busy() || s.ssh.Busy() || s.gateway.Busy() || s.files.Busy() || s.catalogSaving {
-			s.resetQuitAttempt()
-			s.discardRequestedMigration()
-			e.PreventDefault()
-			s.ShowToast(desktophost.Toast{
-				ID:        "work-before-quit",
-				Tone:      uikit.ToneWarning,
-				TitleText: locales.Key("messageAFileOrCredentialOperationIsInProgressWaitForItToFinish"),
-			})
-			if s.window != nil {
-				s.showMainWindow()
-				s.window.Invalidate()
-			}
-			return
-		}
-		if !s.quitReady {
-			e.PreventDefault()
-			s.beginQuitAttempt()
-			return
-		}
-		s.settings.CancelCredentialWork()
-		s.catalog.ClearTransientState()
-	})
+	stopQuit := mygo.App.OnBeforeQuit(s.handleBeforeQuit)
 	defer stopQuit()
 
 	stopShutdown := mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
@@ -755,6 +758,75 @@ func Run(cfg Config) (runErr error) {
 
 	appErr := mygo.App.Run()
 	return errors.Join(runErr, appErr)
+}
+
+func (s *Shell) handleBeforeQuit(e *mygo.QuitEvent) {
+	prevent := func() {
+		if e != nil {
+			e.PreventDefault()
+		}
+	}
+	if e != nil && e.SessionEnding {
+		// OS logout/shutdown ignores PreventDefault; terminate synchronously
+		// without spawning async quit attempts onto the shutting-down loop.
+		s.quitReady = true
+		s.cancel()
+		s.settings.CancelCredentialWork()
+		s.catalog.ClearTransientState()
+		return
+	}
+	if !s.workspaceInitialized {
+		if s.settings.IsBusy() {
+			prevent()
+			return
+		}
+		s.quitReady = true
+		s.cancel()
+		return
+	}
+	if s.settings.ProtectionChanging() || s.settings.ActiveModal() == "migration-dialog" && s.settings.IsBusy() {
+		s.quitRelaunch = false
+		prevent()
+		return
+	}
+	if s.quitPending {
+		prevent()
+		return
+	}
+	if s.updater != nil && s.updater.IsInstalling() {
+		s.resetQuitAttempt()
+		s.discardRequestedMigration()
+		prevent()
+		s.ShowToast(desktophost.Toast{
+			ID:        "update-installing-before-quit",
+			Tone:      uikit.ToneWarning,
+			TitleText: locales.Key("updateInstallingBeforeQuit"),
+		})
+		s.openUpdateModal()
+		return
+	}
+	if s.mcp.Busy() || s.settings.IsBusy() || s.catalog.Busy() || s.ssh.Busy() || s.gateway.Busy() || s.files.Busy() || s.catalogSaving {
+		s.resetQuitAttempt()
+		s.discardRequestedMigration()
+		prevent()
+		s.ShowToast(desktophost.Toast{
+			ID:        "work-before-quit",
+			Tone:      uikit.ToneWarning,
+			TitleText: locales.Key("messageAFileOrCredentialOperationIsInProgressWaitForItToFinish"),
+		})
+		if s.window != nil {
+			s.showMainWindow()
+			s.window.Invalidate()
+		}
+		return
+	}
+	if !s.quitReady {
+		prevent()
+		s.beginQuitAttempt()
+		return
+	}
+	s.settings.CancelCredentialWork()
+	s.catalog.ClearTransientState()
 }
 
 func (s *Shell) beginQuitAttempt() {
@@ -775,8 +847,12 @@ func (s *Shell) beginQuitAttempt() {
 		s.publishWorkspaceSnapshot()
 	}
 
+	wantRelaunch := s.quitRelaunch
 	s.quitPending = true
 	s.refreshTray()
+	if s.updater != nil {
+		s.updater.CancelForQuit()
+	}
 	if s.promptQueue != nil {
 		s.promptQueue.CancelAll()
 	}
@@ -795,10 +871,11 @@ func (s *Shell) beginQuitAttempt() {
 			}
 			s.quitPending = false
 			s.quitReady = true
-			if relaunch {
-				desktophost.Relaunch()
+			s.quitRelaunch = false
+			if relaunch || wantRelaunch {
+				s.invokeRelaunch()
 			} else {
-				desktophost.Quit()
+				s.invokeQuit()
 			}
 		})
 	})
@@ -936,7 +1013,34 @@ func (s *Shell) SwitchSection(target desktophost.Section) {
 
 // RequestQuit triggers the native application quit flow.
 func (s *Shell) RequestQuit() {
+	s.invokeQuit()
+}
+
+// RequestRelaunch triggers an application quit followed by relaunch once
+// quit preparation succeeds (for example after installing a software update).
+func (s *Shell) RequestRelaunch() {
+	s.quitRelaunch = true
+	if !s.workspaceInitialized {
+		s.invokeRelaunch()
+		return
+	}
+	s.invokeQuit()
+}
+
+func (s *Shell) invokeQuit() {
+	if s.quitHost != nil {
+		s.quitHost()
+		return
+	}
 	desktophost.Quit()
+}
+
+func (s *Shell) invokeRelaunch() {
+	if s.relaunchHost != nil {
+		s.relaunchHost()
+		return
+	}
+	desktophost.Relaunch()
 }
 
 // AnyModalOpen reports whether any registered view or shell modal is open.
@@ -1227,6 +1331,7 @@ func (s *Shell) view(c *ui.Context) {
 	s.renderSSHPromptModal(c)
 	s.ssh.RenderModals(c)
 	s.settings.RenderModals(c)
+	s.renderUpdateModal(c)
 	s.renderQuitConfirmModal(c)
 	s.renderTerminalErrorModal(c)
 
@@ -1282,6 +1387,19 @@ func (s *Shell) navigationButton(c *ui.Context, target desktophost.Section, labe
 			dotTarget = 1
 		}
 		uikit.DrawFadeOver(c, button, "mcp-agent-dot", dotTarget, t.Motion.Duration.Focus, func(p *ui.Painter, r ui.Rect, opacity float32) {
+			size := t.Size.DotSm
+			p.Fill(ui.Rect{X: r.X + r.W - size - 4, Y: r.Y + 4, W: size, H: size},
+				uikit.Color(t.Color.Accent.Default).Alpha(opacity), size/2)
+		})
+	}
+	if target == desktophost.SectionSettings && s.updater != nil {
+		t := theme.Current()
+		dotTarget := float32(0)
+		onAbout := s.CurrentSection() == desktophost.SectionSettings && s.settings.Category() == settingsview.CategoryAbout
+		if s.updater.Snapshot().HasAttention && !onAbout && !s.updateModalOpen {
+			dotTarget = 1
+		}
+		uikit.DrawFadeOver(c, button, "settings-update-dot", dotTarget, t.Motion.Duration.Focus, func(p *ui.Painter, r ui.Rect, opacity float32) {
 			size := t.Size.DotSm
 			p.Fill(ui.Rect{X: r.X + r.W - size - 4, Y: r.Y + 4, W: size, H: size},
 				uikit.Color(t.Color.Accent.Default).Alpha(opacity), size/2)

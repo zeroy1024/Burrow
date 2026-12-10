@@ -105,6 +105,9 @@ type Deps struct {
 	CopyText                func(text string) error
 	OpenExternal            func(url string) error
 	CheckForUpdates         func()
+	OpenUpdateModal         func()
+	RequestRelaunch         func()
+	UpdateSnapshot          func() desktophost.UpdateSnapshot
 	AutomaticUpdateChecks   func() bool
 	SetAutomaticUpdate      func(on bool)
 	ConfigureUpdater        func(prefs svccatalog.Preferences)

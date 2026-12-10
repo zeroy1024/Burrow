@@ -11,6 +11,9 @@ func init() {
 	})
 }
 
+// Locale returns the active application locale tag.
+func Locale() string { return i18n.Locale() }
+
 // T returns the localized message for key in the active app language.
 func T(key string) string { return Catalog.Format(i18n.Locale(), key, nil) }
 

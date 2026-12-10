@@ -17660,6 +17660,296 @@ func (msgs Messages) UpdateMirrorDetail() string {
 	return Catalog.Format(msgs.locale, "updateMirrorDetail", nil)
 }
 
+// UpdateChecking says "正在检查更新…"
+// in the language the app shows.
+func UpdateChecking() string { return In(i18n.Locale()).UpdateChecking() }
+
+// UpdateChecking says "正在检查更新…"
+// in the language of msgs.
+func (msgs Messages) UpdateChecking() string {
+	return Catalog.Format(msgs.locale, "updateChecking", nil)
+}
+
+// UpdateUpToDateTitle says "已是最新版本"
+// in the language the app shows.
+func UpdateUpToDateTitle() string { return In(i18n.Locale()).UpdateUpToDateTitle() }
+
+// UpdateUpToDateTitle says "已是最新版本"
+// in the language of msgs.
+func (msgs Messages) UpdateUpToDateTitle() string {
+	return Catalog.Format(msgs.locale, "updateUpToDateTitle", nil)
+}
+
+// UpdateUpToDateMessage says "Burrow %s 已是最新版本。"
+// in the language the app shows.
+func UpdateUpToDateMessage() string { return In(i18n.Locale()).UpdateUpToDateMessage() }
+
+// UpdateUpToDateMessage says "Burrow %s 已是最新版本。"
+// in the language of msgs.
+func (msgs Messages) UpdateUpToDateMessage() string {
+	return Catalog.Format(msgs.locale, "updateUpToDateMessage", nil)
+}
+
+// UpdateUnavailableTitle says "无法自动更新"
+// in the language the app shows.
+func UpdateUnavailableTitle() string { return In(i18n.Locale()).UpdateUnavailableTitle() }
+
+// UpdateUnavailableTitle says "无法自动更新"
+// in the language of msgs.
+func (msgs Messages) UpdateUnavailableTitle() string {
+	return Catalog.Format(msgs.locale, "updateUnavailableTitle", nil)
+}
+
+// UpdateUnavailableDev says "开发版本不支持应用内自动更新。"
+// in the language the app shows.
+func UpdateUnavailableDev() string { return In(i18n.Locale()).UpdateUnavailableDev() }
+
+// UpdateUnavailableDev says "开发版本不支持应用内自动更新。"
+// in the language of msgs.
+func (msgs Messages) UpdateUnavailableDev() string {
+	return Catalog.Format(msgs.locale, "updateUnavailableDev", nil)
+}
+
+// UpdateUnavailableInstall says "当前安装方式不支持应用内自动更新。"
+// in the language the app shows.
+func UpdateUnavailableInstall() string { return In(i18n.Locale()).UpdateUnavailableInstall() }
+
+// UpdateUnavailableInstall says "当前安装方式不支持应用内自动更新。"
+// in the language of msgs.
+func (msgs Messages) UpdateUnavailableInstall() string {
+	return Catalog.Format(msgs.locale, "updateUnavailableInstall", nil)
+}
+
+// UpdateAvailableTitle says "发现新版本 Burrow %s"
+// in the language the app shows.
+func UpdateAvailableTitle() string { return In(i18n.Locale()).UpdateAvailableTitle() }
+
+// UpdateAvailableTitle says "发现新版本 Burrow %s"
+// in the language of msgs.
+func (msgs Messages) UpdateAvailableTitle() string {
+	return Catalog.Format(msgs.locale, "updateAvailableTitle", nil)
+}
+
+// UpdateAvailableSummary says "发现新版本 %s"
+// in the language the app shows.
+func UpdateAvailableSummary() string { return In(i18n.Locale()).UpdateAvailableSummary() }
+
+// UpdateAvailableSummary says "发现新版本 %s"
+// in the language of msgs.
+func (msgs Messages) UpdateAvailableSummary() string {
+	return Catalog.Format(msgs.locale, "updateAvailableSummary", nil)
+}
+
+// UpdateReleaseNotes says "更新日志"
+// in the language the app shows.
+func UpdateReleaseNotes() string { return In(i18n.Locale()).UpdateReleaseNotes() }
+
+// UpdateReleaseNotes says "更新日志"
+// in the language of msgs.
+func (msgs Messages) UpdateReleaseNotes() string {
+	return Catalog.Format(msgs.locale, "updateReleaseNotes", nil)
+}
+
+// UpdateReleaseNotesScrollbar says "更新日志滚动条"
+// in the language the app shows.
+func UpdateReleaseNotesScrollbar() string { return In(i18n.Locale()).UpdateReleaseNotesScrollbar() }
+
+// UpdateReleaseNotesScrollbar says "更新日志滚动条"
+// in the language of msgs.
+func (msgs Messages) UpdateReleaseNotesScrollbar() string {
+	return Catalog.Format(msgs.locale, "updateReleaseNotesScrollbar", nil)
+}
+
+// UpdateAutomaticDownloads says "自动下载并安装后续更新"
+// in the language the app shows.
+func UpdateAutomaticDownloads() string { return In(i18n.Locale()).UpdateAutomaticDownloads() }
+
+// UpdateAutomaticDownloads says "自动下载并安装后续更新"
+// in the language of msgs.
+func (msgs Messages) UpdateAutomaticDownloads() string {
+	return Catalog.Format(msgs.locale, "updateAutomaticDownloads", nil)
+}
+
+// UpdateInstallAction says "安装更新"
+// in the language the app shows.
+func UpdateInstallAction() string { return In(i18n.Locale()).UpdateInstallAction() }
+
+// UpdateInstallAction says "安装更新"
+// in the language of msgs.
+func (msgs Messages) UpdateInstallAction() string {
+	return Catalog.Format(msgs.locale, "updateInstallAction", nil)
+}
+
+// UpdateSkipVersion says "跳过此版本"
+// in the language the app shows.
+func UpdateSkipVersion() string { return In(i18n.Locale()).UpdateSkipVersion() }
+
+// UpdateSkipVersion says "跳过此版本"
+// in the language of msgs.
+func (msgs Messages) UpdateSkipVersion() string {
+	return Catalog.Format(msgs.locale, "updateSkipVersion", nil)
+}
+
+// UpdateRemindLater says "稍后提醒"
+// in the language the app shows.
+func UpdateRemindLater() string { return In(i18n.Locale()).UpdateRemindLater() }
+
+// UpdateRemindLater says "稍后提醒"
+// in the language of msgs.
+func (msgs Messages) UpdateRemindLater() string {
+	return Catalog.Format(msgs.locale, "updateRemindLater", nil)
+}
+
+// UpdateViewAction says "查看更新"
+// in the language the app shows.
+func UpdateViewAction() string { return In(i18n.Locale()).UpdateViewAction() }
+
+// UpdateViewAction says "查看更新"
+// in the language of msgs.
+func (msgs Messages) UpdateViewAction() string {
+	return Catalog.Format(msgs.locale, "updateViewAction", nil)
+}
+
+// UpdateViewProgressAction says "查看进度"
+// in the language the app shows.
+func UpdateViewProgressAction() string { return In(i18n.Locale()).UpdateViewProgressAction() }
+
+// UpdateViewProgressAction says "查看进度"
+// in the language of msgs.
+func (msgs Messages) UpdateViewProgressAction() string {
+	return Catalog.Format(msgs.locale, "updateViewProgressAction", nil)
+}
+
+// UpdateDownloadingTitle says "正在下载更新…"
+// in the language the app shows.
+func UpdateDownloadingTitle() string { return In(i18n.Locale()).UpdateDownloadingTitle() }
+
+// UpdateDownloadingTitle says "正在下载更新…"
+// in the language of msgs.
+func (msgs Messages) UpdateDownloadingTitle() string {
+	return Catalog.Format(msgs.locale, "updateDownloadingTitle", nil)
+}
+
+// UpdateDownloadingProgress says "正在下载 Burrow %s（%s / %s）"
+// in the language the app shows.
+func UpdateDownloadingProgress() string { return In(i18n.Locale()).UpdateDownloadingProgress() }
+
+// UpdateDownloadingProgress says "正在下载 Burrow %s（%s / %s）"
+// in the language of msgs.
+func (msgs Messages) UpdateDownloadingProgress() string {
+	return Catalog.Format(msgs.locale, "updateDownloadingProgress", nil)
+}
+
+// UpdateDownloadingVersion says "正在下载 Burrow %s…"
+// in the language the app shows.
+func UpdateDownloadingVersion() string { return In(i18n.Locale()).UpdateDownloadingVersion() }
+
+// UpdateDownloadingVersion says "正在下载 Burrow %s…"
+// in the language of msgs.
+func (msgs Messages) UpdateDownloadingVersion() string {
+	return Catalog.Format(msgs.locale, "updateDownloadingVersion", nil)
+}
+
+// UpdateInstallingTitle says "正在安装更新…"
+// in the language the app shows.
+func UpdateInstallingTitle() string { return In(i18n.Locale()).UpdateInstallingTitle() }
+
+// UpdateInstallingTitle says "正在安装更新…"
+// in the language of msgs.
+func (msgs Messages) UpdateInstallingTitle() string {
+	return Catalog.Format(msgs.locale, "updateInstallingTitle", nil)
+}
+
+// UpdateInstallingMessage says "正在校验签名并安装 Burrow %s，请勿关闭应用。"
+// in the language the app shows.
+func UpdateInstallingMessage() string { return In(i18n.Locale()).UpdateInstallingMessage() }
+
+// UpdateInstallingMessage says "正在校验签名并安装 Burrow %s，请勿关闭应用。"
+// in the language of msgs.
+func (msgs Messages) UpdateInstallingMessage() string {
+	return Catalog.Format(msgs.locale, "updateInstallingMessage", nil)
+}
+
+// UpdateInstallingBeforeQuit says "正在安装软件更新，请等待完成"
+// in the language the app shows.
+func UpdateInstallingBeforeQuit() string { return In(i18n.Locale()).UpdateInstallingBeforeQuit() }
+
+// UpdateInstallingBeforeQuit says "正在安装软件更新，请等待完成"
+// in the language of msgs.
+func (msgs Messages) UpdateInstallingBeforeQuit() string {
+	return Catalog.Format(msgs.locale, "updateInstallingBeforeQuit", nil)
+}
+
+// UpdateReadyTitle says "更新已准备就绪"
+// in the language the app shows.
+func UpdateReadyTitle() string { return In(i18n.Locale()).UpdateReadyTitle() }
+
+// UpdateReadyTitle says "更新已准备就绪"
+// in the language of msgs.
+func (msgs Messages) UpdateReadyTitle() string {
+	return Catalog.Format(msgs.locale, "updateReadyTitle", nil)
+}
+
+// UpdateReadyMessage says "Burrow %s 已安装完成，重新启动即可开始使用。"
+// in the language the app shows.
+func UpdateReadyMessage() string { return In(i18n.Locale()).UpdateReadyMessage() }
+
+// UpdateReadyMessage says "Burrow %s 已安装完成，重新启动即可开始使用。"
+// in the language of msgs.
+func (msgs Messages) UpdateReadyMessage() string {
+	return Catalog.Format(msgs.locale, "updateReadyMessage", nil)
+}
+
+// UpdateReadySummary says "版本 %s 已安装，重新启动后生效"
+// in the language the app shows.
+func UpdateReadySummary() string { return In(i18n.Locale()).UpdateReadySummary() }
+
+// UpdateReadySummary says "版本 %s 已安装，重新启动后生效"
+// in the language of msgs.
+func (msgs Messages) UpdateReadySummary() string {
+	return Catalog.Format(msgs.locale, "updateReadySummary", nil)
+}
+
+// UpdateRelaunchNow says "立即重新启动"
+// in the language the app shows.
+func UpdateRelaunchNow() string { return In(i18n.Locale()).UpdateRelaunchNow() }
+
+// UpdateRelaunchNow says "立即重新启动"
+// in the language of msgs.
+func (msgs Messages) UpdateRelaunchNow() string {
+	return Catalog.Format(msgs.locale, "updateRelaunchNow", nil)
+}
+
+// UpdateLater says "稍后"
+// in the language the app shows.
+func UpdateLater() string { return In(i18n.Locale()).UpdateLater() }
+
+// UpdateLater says "稍后"
+// in the language of msgs.
+func (msgs Messages) UpdateLater() string {
+	return Catalog.Format(msgs.locale, "updateLater", nil)
+}
+
+// UpdateCheckFailedTitle says "检查更新失败"
+// in the language the app shows.
+func UpdateCheckFailedTitle() string { return In(i18n.Locale()).UpdateCheckFailedTitle() }
+
+// UpdateCheckFailedTitle says "检查更新失败"
+// in the language of msgs.
+func (msgs Messages) UpdateCheckFailedTitle() string {
+	return Catalog.Format(msgs.locale, "updateCheckFailedTitle", nil)
+}
+
+// UpdateInstallFailedTitle says "安装更新失败"
+// in the language the app shows.
+func UpdateInstallFailedTitle() string { return In(i18n.Locale()).UpdateInstallFailedTitle() }
+
+// UpdateInstallFailedTitle says "安装更新失败"
+// in the language of msgs.
+func (msgs Messages) UpdateInstallFailedTitle() string {
+	return Catalog.Format(msgs.locale, "updateInstallFailedTitle", nil)
+}
+
 // MessageInvalidUpdateChannel says "更新渠道设置无效"
 // in the language the app shows.
 func MessageInvalidUpdateChannel() string { return In(i18n.Locale()).MessageInvalidUpdateChannel() }

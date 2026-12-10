@@ -204,23 +204,84 @@ func (v *View) updateSettings(c *ui.Context) {
 	t := v.palette()
 	checkUpdates := v.deps.CheckForUpdates
 	if checkUpdates == nil {
-		checkUpdates = desktophost.CheckForUpdates
+		checkUpdates = func() {}
+	}
+	openUpdateModal := v.deps.OpenUpdateModal
+	if openUpdateModal == nil {
+		openUpdateModal = checkUpdates
+	}
+	requestRelaunch := v.deps.RequestRelaunch
+	if requestRelaunch == nil {
+		requestRelaunch = openUpdateModal
 	}
 	autoChecks := v.deps.AutomaticUpdateChecks
 	if autoChecks == nil {
-		autoChecks = desktophost.AutomaticUpdateChecks
+		autoChecks = func() bool { return true }
 	}
 	setAutoChecks := v.deps.SetAutomaticUpdate
 	if setAutoChecks == nil {
-		setAutoChecks = desktophost.SetAutomaticUpdateChecks
+		setAutoChecks = func(bool) {}
+	}
+	var snap desktophost.UpdateSnapshot
+	if v.deps.UpdateSnapshot != nil {
+		snap = v.deps.UpdateSnapshot()
+	}
+
+	checkDesc := fmt.Sprintf(locales.T("updateCurrentVersion"), v.appVersion())
+	checkLabel := locales.T("updateCheck")
+	var checkVariant uikit.ButtonVariant
+	checkDisabled := false
+	checkAction := checkUpdates
+	switch snap.Phase {
+	case desktophost.UpdateChecking:
+		checkDesc = locales.T("updateChecking")
+		checkDisabled = true
+	case desktophost.UpdateAvailable:
+		checkDesc = fmt.Sprintf(locales.T("updateAvailableSummary"), snap.Version)
+		checkLabel = locales.T("updateViewAction")
+		checkVariant = uikit.ButtonPrimary
+		checkAction = openUpdateModal
+	case desktophost.UpdateDownloading:
+		if snap.Total > 0 {
+			checkDesc = fmt.Sprintf(
+				locales.T("updateDownloadingProgress"),
+				snap.Version,
+				desktophost.FormatUpdateBytes(snap.Downloaded),
+				desktophost.FormatUpdateBytes(snap.Total),
+			)
+		} else {
+			checkDesc = fmt.Sprintf(locales.T("updateDownloadingVersion"), snap.Version)
+		}
+		checkLabel = locales.T("updateViewProgressAction")
+		checkAction = openUpdateModal
+	case desktophost.UpdateInstalling:
+		checkDesc = locales.T("updateInstallingTitle")
+		checkLabel = locales.T("updateViewProgressAction")
+		checkAction = openUpdateModal
+	case desktophost.UpdateReadyToRelaunch:
+		checkDesc = fmt.Sprintf(locales.T("updateReadySummary"), snap.Version)
+		checkLabel = locales.T("updateRelaunchNow")
+		checkVariant = uikit.ButtonPrimary
+		checkAction = requestRelaunch
+	case desktophost.UpdateError:
+		if snap.ErrorStage == desktophost.UpdateErrorInstall {
+			checkDesc = locales.T("updateInstallFailedTitle")
+			checkAction = openUpdateModal
+		} else {
+			checkDesc = locales.T("updateCheckFailedTitle")
+		}
+		checkLabel = locales.T("messageRetry")
 	}
 
 	v.settingsGroup(c, "UpdateTitle", locales.T("updateTitle"), "", []settingField{
 		{
 			id: "UpdateCheck", label: locales.T("updateCheck"),
-			description: fmt.Sprintf(locales.T("updateCurrentVersion"), v.appVersion()),
+			description: checkDesc,
 			control: func() {
-				uikit.Button(c, locales.T("updateCheck"), uikit.ButtonProps{}).OnClick(checkUpdates)
+				uikit.Button(c, checkLabel, uikit.ButtonProps{
+					Variant:  checkVariant,
+					Disabled: checkDisabled,
+				}).OnClick(checkAction)
 			},
 		},
 		{

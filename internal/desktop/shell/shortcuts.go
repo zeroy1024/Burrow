@@ -205,10 +205,7 @@ func (s *Shell) installAppMenu() func() {
 	s.appMenu = desktophost.InstallAppMenu(appMenuLabels(), desktophost.AppMenuHandlers{
 		OnSettings: s.openSettingsFromMenu,
 		OnCheckUpdates: func() {
-			if !s.businessReady() || s.settings.ActiveModal() == "migration-dialog" {
-				return
-			}
-			desktophost.CheckForUpdates()
+			s.checkForUpdates()
 		},
 		OnPreviousTab: cycle(-1),
 		OnNextTab:     cycle(1),

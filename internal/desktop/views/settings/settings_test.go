@@ -1050,3 +1050,32 @@ func TestRenderAllCategoriesAndModalsSmoke(t *testing.T) {
 	renderFrame(v.RenderUnlockScreen)
 	v.ClearTransientState()
 }
+
+func TestAboutSettingsRendersUpdateStates(t *testing.T) {
+	var snap desktophost.UpdateSnapshot
+	v, _, _ := bootedSettingsView(t, t.TempDir(), func(d *Deps) {
+		d.UpdateSnapshot = func() desktophost.UpdateSnapshot { return snap }
+		d.OpenUpdateModal = func() {}
+		d.RequestRelaunch = func() {}
+	})
+	v.SetCategory(CategoryAbout)
+
+	phases := []desktophost.UpdateSnapshot{
+		{Phase: desktophost.UpdateIdle},
+		{Phase: desktophost.UpdateChecking},
+		{Phase: desktophost.UpdateAvailable, Version: "0.2.0"},
+		{Phase: desktophost.UpdateDownloading, Version: "0.2.0", Downloaded: 512 * 1024, Total: 2 * 1024 * 1024},
+		{Phase: desktophost.UpdateDownloading, Version: "0.2.0"},
+		{Phase: desktophost.UpdateInstalling, Version: "0.2.0"},
+		{Phase: desktophost.UpdateReadyToRelaunch, Version: "0.2.0"},
+		{Phase: desktophost.UpdateError, ErrorStage: desktophost.UpdateErrorCheck, Err: errors.New("offline")},
+		{Phase: desktophost.UpdateError, ErrorStage: desktophost.UpdateErrorInstall, Version: "0.2.0", Err: errors.New("disk full")},
+	}
+	for _, tc := range phases {
+		snap = tc
+		_ = ui.Render(func(c *ui.Context) {
+			uikit.Install(c)
+			v.Render(c)
+		}, 1024, 720, 1)
+	}
+}

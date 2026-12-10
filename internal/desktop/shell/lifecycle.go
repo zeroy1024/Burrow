@@ -61,6 +61,13 @@ func (s *Shell) observeLifecycle() {
 			s.settings.SetStartupError(err)
 		}
 	}
+	if s.updater != nil {
+		ready := s.businessReady()
+		s.updater.NotifyReadyChanged(ready)
+		if !ready && s.updateModalOpen && !s.updater.IsInstalling() {
+			s.updateModalOpen = false
+		}
+	}
 	s.refreshTray()
 }
 
@@ -201,7 +208,7 @@ func (s *Shell) closeConnections() {
 }
 
 func (s *Shell) resetQuitAttempt() {
-	s.quitReady, s.quitPending = false, false
+	s.quitReady, s.quitPending, s.quitRelaunch = false, false, false
 	s.refreshTray()
 }
 

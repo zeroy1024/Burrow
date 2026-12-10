@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
-	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
@@ -178,7 +177,7 @@ func (s *Shell) renderQuitConfirmModal(c *ui.Context) {
 	if confirmed || result.Submit {
 		s.quitConfirmOpen = false
 		s.quitConfirmModal.Close()
-		desktophost.Quit()
+		s.invokeQuit()
 		return
 	}
 	if result.Dismissed || !open {

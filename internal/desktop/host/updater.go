@@ -17,8 +17,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
-	"github.com/egoist/mygo/plugins/updater"
-	updatewindow "github.com/egoist/mygo/plugins/updater/native"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
@@ -347,22 +345,52 @@ func ConfigureUpdater(cfg UpdateConfig) {
 	})
 }
 
-// EnableUpdaterWindow installs MyGo's native updater window plugin.
-func EnableUpdaterWindow() {
-	mygo.Use(updatewindow.Plugin)
+// ErrUpdatesDisabled reports that this build cannot self-update.
+var ErrUpdatesDisabled = mygo.ErrUpdatesDisabled
+
+// ReleaseUpdate describes a newer signed release discovered by UpdaterBackend.
+type ReleaseUpdate struct {
+	Version string
+	Notes   string
+	Date    time.Time
+	Install func(ctx context.Context, progress func(downloaded, total int64)) error
 }
 
-// CheckForUpdates triggers an interactive update check via the updater plugin.
-func CheckForUpdates() {
-	updater.CheckForUpdates()
+// UpdaterBackend abstracts mygo.Updater so UpdateManager can be tested without
+// packaged builds or network access.
+type UpdaterBackend interface {
+	Enabled() bool
+	Check(ctx context.Context) (*ReleaseUpdate, error)
 }
 
-// AutomaticUpdateChecks reports whether background update checks are enabled.
-func AutomaticUpdateChecks() bool {
-	return updater.AutomaticChecks()
+// MyGoUpdaterBackend implements UpdaterBackend using mygo.Updater.
+type MyGoUpdaterBackend struct{}
+
+// Enabled reports whether this build can update itself in place.
+func (MyGoUpdaterBackend) Enabled() bool {
+	return mygo.Updater.Enabled()
 }
 
-// SetAutomaticUpdateChecks toggles background update checks.
-func SetAutomaticUpdateChecks(on bool) {
-	updater.SetAutomaticChecks(on)
+// Check queries the configured update source for a newer signed release.
+func (MyGoUpdaterBackend) Check(ctx context.Context) (*ReleaseUpdate, error) {
+	up, err := mygo.Updater.Check(ctx)
+	if err != nil || up == nil {
+		return nil, err
+	}
+	return &ReleaseUpdate{
+		Version: up.Version,
+		Notes:   up.Notes,
+		Date:    up.Date,
+		Install: up.Install,
+	}, nil
+}
+
+// IsDev reports whether the application is running as a development build.
+func IsDev() bool {
+	return mygo.IsDev()
+}
+
+// OnPowerResume registers fn to run when the system wakes from sleep.
+func OnPowerResume(fn func()) (off func()) {
+	return mygo.Power.OnResume(fn)
 }
