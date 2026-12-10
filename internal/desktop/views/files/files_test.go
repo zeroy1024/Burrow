@@ -787,6 +787,51 @@ func TestLocalFilePaneReadDirectoryAndFileActions(t *testing.T) {
 	})
 }
 
+func TestLocalFilePaneFollowsTransferDockResizeWithoutLag(t *testing.T) {
+	v := New(Deps{
+		ThemeEnv:     func() host.ThemeEnv { return host.ThemeEnv{ReduceMotion: "off"} },
+		FormatLocale: func() string { return "en-US" },
+	})
+	defer v.Close()
+	v.localOpen = true
+	v.transfers.collapsed = false
+	v.transfers.dockHeight = 140
+
+	s := v.newFileSession("", profile.Endpoint{Protocol: "sftp", Name: "srv", Host: "10.0.0.1", Port: 22, User: "u"}, true, nil, "")
+	s.state = connConnected
+	v.sessions = []*fileSession{s}
+
+	var localBounds, remoteBounds ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		root := ui.Column(c).Fill()
+		root.Children(func() { v.Render(c) })
+		root.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			localBounds = s.local.focus.Bounds(c)
+			remoteBounds = s.remote.focus.Bounds(c)
+		})
+	}, 1000, 680)
+	// Settle initial local-open spring.
+	for range 40 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if localBounds.H <= 0 || localBounds.H != remoteBounds.H {
+		t.Fatalf("initial heights mismatch: local=%v remote=%v", localBounds, remoteBounds)
+	}
+	beforeH := remoteBounds.H
+
+	// Resize transfer dock upward: both panes must track immediately without a size transition.
+	v.transfers.dockHeight = 260
+	tt.Frame()
+	tt.Advance(16 * time.Millisecond)
+	if remoteBounds.H >= beforeH {
+		t.Fatalf("remote pane did not shrink after transfer dock resize: before=%.1f after=%.1f", beforeH, remoteBounds.H)
+	}
+	if localBounds.H != remoteBounds.H {
+		t.Fatalf("local pane lagged behind transfer dock resize: local=%.1f remote=%.1f", localBounds.H, remoteBounds.H)
+	}
+}
+
 func waitCondition(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

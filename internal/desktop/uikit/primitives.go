@@ -529,7 +529,7 @@ func Section(c *ui.Context, open *bool, props SectionProps, body func()) ui.Elem
 		if *open {
 			motion := &ui.Motion{Collapse: !props.Reduced}
 			ui.Column(c).Key("section-content").FillWidth().Shrink(0).Padding(0, 24, 20, 24).Gap(12).
-				Transition(ui.ElementTransition{Duration: t.Motion.Duration.Collapse, Enter: motion, Exit: motion}).Children(body)
+				Transition(ui.ElementTransition{Colors: props.Reduced, Height: !props.Reduced, Duration: t.Motion.Duration.Collapse, Enter: motion, Exit: motion}).Children(body)
 		}
 	})
 	return trigger

@@ -579,7 +579,7 @@ func displaceAnimation(env host.ThemeEnv, t *theme.Theme) ui.Animation {
 func listTransition(env host.ThemeEnv, t *theme.Theme) ui.ElementTransition {
 	animation := displaceAnimation(env, t)
 	return ui.ElementTransition{
-		Position: true, Size: true, Animation: &animation,
+		Position: true, Height: true, Animation: &animation,
 		Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true},
 	}
 }

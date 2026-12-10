@@ -286,7 +286,7 @@ func (v *View) renderPanels(c *ui.Context, session *fileSession) {
 			local.Children(func() {
 				if target == 1 {
 					ui.Box(c).Key("local-content").Fill().Transition(ui.ElementTransition{
-						Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{},
+						Colors: true, Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{},
 					}).Children(func() { v.renderPane(c, session, session.local, localWidth) })
 				}
 			})
@@ -535,7 +535,7 @@ func (v *View) renderSearchSlot(c *ui.Context, session *fileSession, pane *fileP
 		Ease:     uikit.Easing(t.Motion.Easing.Search),
 	}))
 	reduced := v.reduceMotion(c)
-	transition := ui.ElementTransition{Duration: t.Motion.Duration.Focus, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
+	transition := ui.ElementTransition{Colors: true, Duration: t.Motion.Duration.Focus, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
 	slot.Children(func() {
 		location := ui.Box(c).Key("file-location").WidthPercent((1 - progress) * 100).Shrink(0).
 			Height(t.Size.ControlMd).MinWidth(0).ClipX().PassThrough()

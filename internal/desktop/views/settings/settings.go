@@ -126,6 +126,7 @@ func (v *View) settingsContent(c *ui.Context) {
 		enter := ui.Motion{Opacity: 1, Y: 4}
 		anim := ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)}
 		switchTransition = ui.ElementTransition{
+			Colors:    true,
 			Animation: &anim,
 			Enter:     &enter,
 		}

@@ -262,7 +262,7 @@ func (v *View) catalogTransition(scope svccatalog.Scope, kind catalogDragKind) u
 		animation = v.positionAnimation(uikit.Tween(duration))
 	}
 	return ui.ElementTransition{
-		Position: true, Size: true, Animation: &animation,
+		Position: true, Height: true, Animation: &animation,
 		Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true},
 	}
 }
@@ -349,7 +349,7 @@ func (v *View) catalogPlaceholder(c *ui.Context, scope svccatalog.Scope, slot ca
 	page := v.state(scope)
 	animation := v.catalogDisplaceAnimation()
 	row := uikit.CatalogPlaceholder(c, "catalog-placeholder", slot.rect.H, ui.ElementTransition{
-		Position: true, Size: true, Animation: &animation, Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true},
+		Position: true, Height: true, Animation: &animation, Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true},
 	})
 	background := uikit.Color(t.Color.Fill.Placeholder)
 	shadow := t.Shadow.Placeholder

@@ -572,7 +572,7 @@ func (v *View) renderTransferDock(c *ui.Context, maxHeight float32) {
 				// Only the inert exit copy remains while the dock closes.
 				list := ui.Local(dock, "transfer-list-state", func() ui.ListState { return ui.ListState{KeepOffset: true} })
 				scroller := ui.List(c.Key("transfer-rows"), list, max(1, len(rows))).Grow(1).MinHeight(0).TrackScroll(scroll).
-					Transition(ui.ElementTransition{Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{}}).
+					Transition(ui.ElementTransition{Colors: true, Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{}}).
 					ItemKey(func(index int) any {
 						if len(rows) == 0 {
 							return "empty"
