@@ -54,22 +54,20 @@ func Pane(c *ui.Context, props PaneProps, slots ...PaneSlots) ui.Element {
 		if translucent {
 			bg = bg.Alpha(t.Opacity.CardFrosted)
 			Shadow(root, t.Shadow.CardTranslucent)
+		} else {
+			Shadow(root, t.Shadow.CardInset)
 		}
-		borderCard, focusRing := Color(t.Color.Border.Card), Color(t.Color.Focus.Ring)
+		focusRing := Color(t.Color.Focus.Ring)
 		root.Background(bg).Radius(t.Radius.Card).Clip()
 		root.DrawOver(func(p *ui.Painter, rect ui.Rect) {
 			focus, moving := focusMotion.Sample(p.Now())
 			if moving {
 				p.AnimationFrame()
 			}
-			width := t.Size.Divider + (t.Size.FocusRing-t.Size.Divider)*focus
-			if translucent {
-				if focus > 0 {
-					p.Stroke(rect, focusRing.Alpha(focus), t.Radius.Card, width)
-				}
-				return
+			if focus > 0 {
+				width := t.Size.Divider + (t.Size.FocusRing-t.Size.Divider)*focus
+				p.Stroke(rect, focusRing.Alpha(focus), t.Radius.Card, width)
 			}
-			p.Stroke(rect, borderCard.Mix(focusRing, focus), t.Radius.Card, width)
 		})
 	}
 	if len(slots) != 0 {

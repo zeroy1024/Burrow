@@ -455,9 +455,6 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 				ui.Text(c, paneSizeLabel(session)).FontSize(surface.Font.Size.Footnote).SingleLine()
 			})
 		})
-		if appearance.Inactive > 0 {
-			uikit.PaneHairline(c, surface).Opacity(appearance.Inactive)
-		}
 	})
 	v.paneReveal(c, card, session, background)
 	if v.lifted(session) {

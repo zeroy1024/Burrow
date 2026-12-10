@@ -19,7 +19,7 @@ func TransferDockCard(c *ui.Context) ui.Element {
 	if BackdropTranslucent(c) {
 		Shadow(card.Background(Color(t.Color.Surface.Card).Alpha(t.Opacity.CardFrosted)), t.Shadow.CardTranslucent)
 	} else {
-		card.Background(Color(t.Color.Surface.Card))
+		Shadow(card.Background(Color(t.Color.Surface.Card)), t.Shadow.CardInset)
 	}
 	return card.Clip()
 }

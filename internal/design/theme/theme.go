@@ -421,7 +421,7 @@ func buildSemantic(dark bool) Semantic {
 		},
 		Shadow: Shadows{
 			Window:            Shadow{sh(0, 0, 0.5, blk(0x2e)), sh(24, 60, 0, blk(0x2e)), sh(4, 14, 0, blk(0x14))},
-			Card:              Shadow{sh(0, 0, 0.5, blk(0x0f))},
+			Card:              nil,
 			PaneOutline:       Shadow{shi(0, 0, 0.5, blk(0x14))},
 			TitleTab:          Shadow{sh(0, 0, 0.5, blk(0x12)), sh(1, 2, 0, blk(0x0d))},
 			Segment:           Shadow{sh(1, 2, 0, blk(0x14))},
@@ -444,8 +444,8 @@ func buildSemantic(dark bool) Semantic {
 			SwitchKnob:        Shadow{sh(1, 2, 0, blk(0x33))},
 			ThemeSelected:     Shadow{sh(0, 0, 3, blu(0x29))},
 			ControlFocus:      Shadow{sh(0, 0, 1.5, r.Blue[9]), sh(0, 0, 5.5, blu(0x29))},
-			CardInset:         Shadow{shi(0, 0, 0.5, blk(0x0f))},
-			CardTranslucent:   Shadow{shi(0, 0, 0.5, wht(0xbf)), sh(1, 3, 0, blk(0x0f)), sh(0, 0, 0.5, blk(0x12))},
+			CardInset:         nil,
+			CardTranslucent:   nil,
 			PopupGlass:        Shadow{shi(0, 0, 0.5, wht(0xd9)), sh(0, 0, 0.5, blk(0x1a)), sh(10, 28, 0, blk(0x24)), sh(2, 6, 0, blk(0x12))},
 		},
 		Glass: Glass{
@@ -458,7 +458,7 @@ func buildSemantic(dark bool) Semantic {
 			WindowTint: 0.18, TitlebarTint: 0.92, InactivePaneTint: 0.04, DragSource: 0.4, LiftStackBack: 0.8, Hidden: 0,
 			LiveBeatScale: 1.35, PaneCloseScale: 0.97, DropEdgeRatio: 0.3, PaneActionTint: 0.9, RevealFrom: 0.6, PopoverEnterScale: 0.96,
 			SplitDefaultRatio: 0.5, Disabled: 0.4, ModalEnterScale: 0.96, ModalExitScale: 0.98, SparklineFill: 0.2, SparklineHalo: 0.18,
-			CardFrosted: 0.88, SidebarFrosted: 0.76,
+			CardFrosted: 1, SidebarFrosted: 1,
 		},
 		Motion: Motion{
 			Duration: MotionDuration{
@@ -503,9 +503,9 @@ func buildSemantic(dark bool) Semantic {
 	}
 	c.Danger.OnTitleTab, c.Protocol.FtpBg = r.Red[11], r.Gray[3]
 	c.Scrim, c.Keycap.InkText, c.Toast.Action = blk(0x73), wht(0xd9), RadixDark.Blue[11]
-	s.Opacity.InactivePaneTint, s.Opacity.CardFrosted, s.Opacity.SidebarFrosted = 0.14, 0.8, 0.68
+	s.Opacity.InactivePaneTint, s.Opacity.CardFrosted, s.Opacity.SidebarFrosted = 0.14, 1, 1
 	s.Shadow.Window = Shadow{sh(0, 0, 0.5, wht(0x24)), sh(24, 60, 0, blk(0x80)), sh(4, 14, 0, blk(0x4c))}
-	s.Shadow.Card = Shadow{sh(0, 0, 0.5, wht(0x14))}
+	s.Shadow.Card = nil
 	s.Shadow.PaneOutline = Shadow{shi(0, 0, 0.5, wht(0x1a))}
 	s.Shadow.TitleTab = Shadow{sh(0, 0, 0.5, wht(0x1a)), sh(1, 2, 0, blk(0x4c))}
 	s.Shadow.Float = Shadow{sh(0, 0, 0.5, wht(0x24)), sh(4, 12, 0, blk(0x4c))}
@@ -521,8 +521,8 @@ func buildSemantic(dark bool) Semantic {
 	s.Shadow.InputFocus = Shadow{shi(0, 0, 1, r.Blue[8]), sh(0, 0, 2, blu(0x29))}
 	s.Shadow.ThemeSelected = Shadow{sh(0, 0, 3, blu(0x3d))}
 	s.Shadow.ControlFocus = Shadow{sh(0, 0, 1.5, r.Blue[8]), sh(0, 0, 5.5, blu(0x3d))}
-	s.Shadow.CardInset = Shadow{shi(0, 0, 0.5, wht(0x14))}
-	s.Shadow.CardTranslucent = Shadow{shi(0, 0, 0.5, wht(0x1f)), sh(1, 4, 0, blk(0x40)), sh(0, 0, 0.5, blk(0x40))}
+	s.Shadow.CardInset = nil
+	s.Shadow.CardTranslucent = nil
 	s.Shadow.PopupGlass = Shadow{shi(0, 0, 0.5, wht(0x29)), sh(0, 0, 0.5, blk(0x66)), sh(10, 28, 0, blk(0x73)), sh(2, 6, 0, blk(0x40))}
 	return s
 }

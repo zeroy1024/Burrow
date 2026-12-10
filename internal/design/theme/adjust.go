@@ -241,7 +241,7 @@ func increaseContrast(s *Semantic) {
 		*outline = layers
 	}
 	rim := Shadow{{Spread: s.Size.Divider, Color: c.Border.Raised}}
-	for _, shadow := range []*Shadow{&s.Shadow.Lift, &s.Shadow.Dialog, &s.Shadow.Modal, &s.Shadow.Tooltip} {
+	for _, shadow := range []*Shadow{&s.Shadow.Lift, &s.Shadow.Dialog, &s.Shadow.Modal, &s.Shadow.Tooltip, &s.Shadow.CardInset} {
 		*shadow = slices.Concat(rim, *shadow)
 	}
 }
