@@ -697,17 +697,18 @@ func (v *View) terminalLines(c *ui.Context, session *remoteSession, focused bool
 }
 
 type terminalDragViewport struct {
-	Width, BodyHeight, ScrollY float32
+	Width, BodyHeight, TopInset, ScrollY float32
 }
 
 func terminalDragViewportFor(tab *workspaceTab, session *remoteSession, surface *theme.Theme) terminalDragViewport {
-	bodyHeight := session.contentHeight - surface.Size.PaneStatusBar
+	var headerHeight float32
 	if tab != nil && tab.Root != nil && tab.Root.Count() > 1 {
-		bodyHeight -= surface.Size.PaneHeader
+		headerHeight = surface.Size.PaneHeader
 	}
 	return terminalDragViewport{
 		Width:      session.contentWidth,
-		BodyHeight: bodyHeight,
+		BodyHeight: session.contentHeight - headerHeight - surface.Size.PaneStatusBar,
+		TopInset:   vt.TopInset(headerHeight, 8),
 		ScrollY:    min(session.scroll.Offset.Y, session.scroll.Offset.MaxY),
 	}
 }
@@ -726,7 +727,7 @@ func (v *View) terminalDragContents(c *ui.Context, session *remoteSession, viewp
 			Scale(scale, scale).TransformOrigin(0, 0).Clip().PassThrough().
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
 			TextColor(uikit.Color(colors.Foreground)).Children(func() {
-			ui.Column(c).Absolute().Left(8).Top(8 - viewport.ScrollY).
+			ui.Column(c).Absolute().Left(8).Top(viewport.TopInset - viewport.ScrollY).
 				Width(sourceWidth - 2*8).MinWidth(0).Shrink(0).PassThrough().Children(func() {
 				lineView := func(line vt.TextLine) {
 					paragraph := ui.RichText(c).FillWidth().MinWidth(0).

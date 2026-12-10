@@ -49,24 +49,27 @@ func Pane(c *ui.Context, props PaneProps, slots ...PaneSlots) ui.Element {
 		}
 		focusMotion := ui.Local(root, "file-pane-focus", func() paintScalar { return paintScalar{} })
 		focusMotion.Set(c.Now(), focusTarget, Tween(t.Motion.Duration.Focus), c.Instant())
-		translucent := BackdropTranslucent(c)
 		bg := Color(t.Color.Surface.Card)
-		if translucent {
+		if BackdropTranslucent(c) {
 			bg = bg.Alpha(t.Opacity.CardFrosted)
 			Shadow(root, t.Shadow.CardTranslucent)
-		} else {
-			Shadow(root, t.Shadow.CardInset)
 		}
 		focusRing := Color(t.Color.Focus.Ring)
+		restingRing := focusRing.Alpha(0)
+		if c.Preferences().HighContrast {
+			// Paint inside the pane so the file panels' clip keeps all four edges.
+			restingRing = Color(t.Color.Border.Raised)
+		}
 		root.Background(bg).Radius(t.Radius.Card).Clip()
 		root.DrawOver(func(p *ui.Painter, rect ui.Rect) {
 			focus, moving := focusMotion.Sample(p.Now())
 			if moving {
 				p.AnimationFrame()
 			}
-			if focus > 0 {
+			ink := restingRing.Mix(focusRing, focus)
+			if ink.A > 0 {
 				width := t.Size.Divider + (t.Size.FocusRing-t.Size.Divider)*focus
-				p.Stroke(rect, focusRing.Alpha(focus), t.Radius.Card, width)
+				p.Stroke(rect, ink, t.Radius.Card, width)
 			}
 		})
 	}
