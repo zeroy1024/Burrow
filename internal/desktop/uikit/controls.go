@@ -32,10 +32,14 @@ type ButtonProps struct {
 	Loading  bool
 	Disabled bool
 	Motion   MotionMode
+	Surface  *theme.Theme
 }
 
 func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
-	t := theme.Current()
+	t := props.Surface
+	if t == nil {
+		t = theme.Current()
+	}
 
 	height, padding := t.Size.Control, float32(9)
 	switch props.Size {

@@ -234,6 +234,9 @@ var _ host.ModalSource = (*View)(nil)
 
 // New constructs a standalone MCP View configured with deps.
 func New(deps Deps) *View {
+	if deps.Surfaces == nil {
+		deps.Surfaces = &vt.SurfaceCache{}
+	}
 	v := &View{
 		deps: deps,
 	}
@@ -643,13 +646,20 @@ func (v *View) termPrefs() termtheme.Prefs {
 	return v.termPrefsCached
 }
 
-func (v *View) feedScheme(t *theme.Theme) *termtheme.Scheme {
+func (v *View) feedScheme(t *theme.Theme, session *agentView) *termtheme.Scheme {
+	if session != nil && v.deps.App != nil {
+		if cat := v.deps.App.Catalog(); cat != nil {
+			if host, ok := cat.HostByID(session.connectionID); ok && host.Endpoint.SSH != nil && host.Endpoint.SSH.TermScheme != "" {
+				return termtheme.Resolve(termtheme.ParseMode(host.Endpoint.SSH.TermScheme), t.IsDark)
+			}
+		}
+	}
 	if v.deps.TermScheme != nil {
 		if scheme := v.deps.TermScheme(t.IsDark); scheme != nil {
 			return scheme
 		}
 	}
-	return agentFeedScheme(t)
+	return termtheme.Current()
 }
 
 func (v *View) ctx() context.Context {

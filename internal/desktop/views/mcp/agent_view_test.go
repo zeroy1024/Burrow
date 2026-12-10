@@ -39,21 +39,24 @@ func (s *stubShellActions) AnyModalOpen() bool             { return false }
 
 func TestAgentRecordStatusColorsFollowActualCardBackground(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		dark        bool
-		translucent bool
+		name   string
+		dark   bool
+		scheme string
 	}{
-		{name: "native light", dark: false, translucent: false},
-		{name: "native dark", dark: true, translucent: false},
-		{name: "native translucent light", dark: false, translucent: true},
-		{name: "native translucent dark", dark: true, translucent: true},
+		{name: "light app with a dark terminal", scheme: "Dracula"},
+		{name: "dark app with a light terminal", dark: true, scheme: termtheme.DefaultLight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := theme.ForAppearance(tc.dark)
-			palette := newNativeAgentRecordPalette(s, agentFeedScheme(s), tc.translucent)
-			cardBg := theme.Composite(palette.cardTint, s.Color.Surface.Card)
-			if contrast := theme.Contrast(palette.caption, cardBg); contrast < 4.5 {
-				t.Errorf("native caption contrast = %.2f, want at least 4.5", contrast)
+			scheme := termtheme.Resolve(termtheme.Fixed(tc.scheme), s.IsDark)
+			colors := uikit.ResolveTerminalColors(scheme, termtheme.BackgroundScheme, false)
+			var surfaces vt.SurfaceCache
+			palette := newAgentRecordPalette(s, surfaces.Surface(colors.Background), scheme, colors)
+			if contrast := theme.Contrast(palette.caption, s.Color.Surface.Card); contrast < 4.5 {
+				t.Errorf("timeline caption contrast = %.2f, want at least 4.5", contrast)
+			}
+			if contrast := theme.Contrast(palette.panelCaption, palette.tagBg); contrast < 4.5 {
+				t.Errorf("record section label contrast = %.2f, want at least 4.5", contrast)
 			}
 			for _, status := range []struct {
 				value string
@@ -83,6 +86,40 @@ func TestAgentRecordStatusColorsFollowActualCardBackground(t *testing.T) {
 	}
 }
 
+func TestAgentRecordTracksTerminalSchemeAndBackground(t *testing.T) {
+	previous := termtheme.Current()
+	t.Cleanup(func() { termtheme.Set(previous) })
+	prefs := termtheme.DefaultPrefs()
+	v := New(Deps{TermPrefs: func() termtheme.Prefs { return prefs }})
+	items := []agentCardItem{{block: &agentBlock{
+		request: mcp.Activity{OperationID: "themed-record", Tool: "ssh_exec", Command: "echo sample"},
+		lines:   []vt.TextLine{{{Text: "themed sample output"}}},
+	}}}
+	view := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.agentCardList(c, items, 600, v.feedScheme(v.theme(), nil))
+	}, 600, 360)
+
+	checkBackground := func(want color.NRGBA) {
+		t.Helper()
+		view.Frame()
+		line, ok := view.Find("themed sample output")
+		if !ok {
+			t.Fatal("sample output not rendered")
+		}
+		got := color.NRGBAModel.Convert(view.Image().At(int(line.X+line.W-3), int(line.Y+line.H/2)))
+		if got != want {
+			t.Fatalf("output background = %v, want %v", got, want)
+		}
+	}
+	for _, name := range []string{"Dracula", "Nord"} {
+		scheme := termtheme.Apply(termtheme.Fixed(name), false)
+		checkBackground(scheme.Background)
+	}
+	prefs.Background = termtheme.BackgroundCard
+	checkBackground(uikit.ResolveTerminalColors(termtheme.Current(), prefs.Background, false).Background)
+}
+
 func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T) {
 	const first, second = "MMMM 色", "Mundo 世界"
 	const scale = 2
@@ -90,7 +127,9 @@ func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T
 	if !ok {
 		t.Fatal("missing Nord scheme")
 	}
-	palette := newNativeAgentRecordPalette(theme.Current(), scheme, false)
+	colors := uikit.ResolveTerminalColors(scheme, termtheme.BackgroundScheme, false)
+	var surfaces vt.SurfaceCache
+	palette := newAgentRecordPalette(theme.Current(), surfaces.Surface(colors.Background), scheme, colors)
 	v := New(Deps{
 		TermPrefs: func() termtheme.Prefs { return termtheme.DefaultPrefs() },
 	})

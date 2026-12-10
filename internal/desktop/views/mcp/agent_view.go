@@ -106,20 +106,22 @@ func (v *View) agentCardListVirtual(c *ui.Context, items []agentCardItem, conten
 		colWidth = max(1, contentWidth-2*20)
 		column.Width(colWidth).Shrink(0)
 	}
-	translucent := v.surfaceTranslucent(c)
+	colors := uikit.ResolveTerminalColors(scheme, prefs.Background, false)
+	surface := v.deps.Surfaces.Surface(colors.Background)
 	monoFamily := strings.Join(prefs.FontFamily, ", ")
 	key := agentRecordPaletteKey{
-		theme:       t,
-		scheme:      scheme.PaletteKey(),
-		translucent: translucent,
-		monoFamily:  monoFamily,
-		monoSize:    prefs.FontSize,
+		theme:      t,
+		surface:    surface,
+		scheme:     scheme.PaletteKey(),
+		background: colors.Background,
+		monoFamily: monoFamily,
+		monoSize:   prefs.FontSize,
 	}
 	cache := ui.Local(column, "agent-record-palette", func() agentRecordPaletteCache {
 		return agentRecordPaletteCache{}
 	})
 	if cache.key != key {
-		palette := newNativeAgentRecordPalette(t, scheme, translucent)
+		palette := newAgentRecordPalette(t, surface, scheme, colors)
 		palette.monoAdvance = measureMonoAdvance(monoFamily, prefs.FontSize)
 		cache.key, cache.palette = key, palette
 	}
@@ -627,17 +629,6 @@ func agentRowRunningIndicator(c *ui.Context, t *theme.Theme, selected, onGlass b
 	})
 }
 
-func agentFeedScheme(t *theme.Theme) *termtheme.Scheme {
-	name := termtheme.DefaultLight
-	if t.IsDark {
-		name = termtheme.DefaultDark
-	}
-	if scheme, ok := termtheme.Lookup(name); ok {
-		return scheme
-	}
-	return termtheme.Current()
-}
-
 func (v *View) agentSessionPane(c *ui.Context, view *agentView) {
 	h := view.endpoint
 	if v.agentRev == 0 || view.itemsRev != v.agentRev || len(view.cachedItems) != len(view.blocks) {
@@ -747,7 +738,7 @@ type agentDetailProps struct {
 func (v *View) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 	t := v.theme()
 	prefs := v.termPrefs()
-	scheme := v.feedScheme(t)
+	scheme := v.feedScheme(t, props.sessionView)
 
 	ui.Row(c).Key("agent-detail-header").FillWidth().Shrink(0).
 		Padding(14, 20).Gap(12).AlignItems(ui.Center).
@@ -1012,11 +1003,11 @@ type agentStatusColors struct {
 }
 
 type agentRecordPaletteKey struct {
-	theme       *theme.Theme
-	scheme      termtheme.PaletteKey
-	translucent bool
-	monoFamily  string
-	monoSize    float32
+	theme, surface *theme.Theme
+	scheme         termtheme.PaletteKey
+	background     color.NRGBA
+	monoFamily     string
+	monoSize       float32
 }
 
 type agentRecordPaletteCache struct {
@@ -1025,19 +1016,12 @@ type agentRecordPaletteCache struct {
 }
 
 type agentRecordPalette struct {
-	scheme               termtheme.Scheme
-	background           color.NRGBA
-	title, caption, icon color.NRGBA
-	cardTint, headerTint color.NRGBA
-	panelTint            color.NRGBA
-	cardBorder           color.NRGBA
-	divider              color.NRGBA
-	panelBorder          color.NRGBA
-	sourceBg             color.NRGBA
-	promptInk            color.NRGBA
-	railColor            color.NRGBA
-	monoAdvance          float32
-	badges               [uikit.ToneMuted + 1]agentStatusColors
+	scheme                              termtheme.Scheme
+	title, caption, panelCaption, tagBg color.NRGBA
+	cardBorder, divider                 color.NRGBA
+	sourceBg, promptInk, railColor      color.NRGBA
+	monoAdvance                         float32
+	badges                              [uikit.ToneMuted + 1]agentStatusColors
 }
 
 type agentRecordStyle struct {
@@ -1061,35 +1045,26 @@ func measureMonoAdvance(family string, size float32) float32 {
 	return size * 0.62
 }
 
-func newNativeAgentRecordPalette(t *theme.Theme, scheme *termtheme.Scheme, translucent bool) agentRecordPalette {
+func newAgentRecordPalette(t, surface *theme.Theme, scheme *termtheme.Scheme, colors uikit.TerminalColors) agentRecordPalette {
 	cardBg := t.Color.Surface.Card
-	boxBg := t.Color.Surface.Sunken
-	paintBg := boxBg
-	if translucent {
-		paintBg = t.Color.Glass.Inset
-		boxBg = theme.Composite(paintBg, cardBg)
-	}
+	boxBg := colors.Background
+	tagBg := theme.Composite(theme.WithAlpha(surface.Color.Text.Primary, .06), boxBg)
 	palette := agentRecordPalette{
-		scheme:      *scheme,
-		background:  boxBg,
-		cardTint:    paintBg,
-		headerTint:  paintBg,
-		panelTint:   paintBg,
-		cardBorder:  t.Color.Border.Control,
-		divider:     t.Color.Border.Control,
-		panelBorder: t.Color.Border.Control,
-		sourceBg:    t.Color.Surface.Control,
-		promptInk:   theme.EnsureContrast(t.Color.Accent.Default, boxBg, 4.5),
-		railColor:   t.Color.Border.Control,
-		title:       t.Color.Text.Primary,
-		caption:     theme.EnsureContrast(t.Color.Text.Secondary, boxBg, 4.5),
-		icon:        t.Color.Icon.Default,
-		monoAdvance: 8,
+		scheme:       *scheme,
+		tagBg:        tagBg,
+		cardBorder:   surface.Shadow.PaneOutline[0].Color,
+		divider:      surface.Color.Border.Control,
+		sourceBg:     t.Color.Surface.Control,
+		promptInk:    theme.EnsureContrast(surface.Color.Accent.Default, boxBg, 4.5),
+		railColor:    t.Color.Border.Control,
+		title:        t.Color.Text.Primary,
+		caption:      theme.EnsureContrast(t.Color.Text.Secondary, cardBg, 4.5),
+		panelCaption: theme.EnsureContrast(surface.Color.Text.Secondary, tagBg, 4.5),
 	}
 	palette.scheme.Background = boxBg
-	palette.scheme.Foreground = t.Color.Text.Primary
-	palette.scheme.SelectionBg = theme.Composite(scheme.SelectionBg, boxBg)
-	palette.scheme.SelectionFg = theme.EnsureContrast(scheme.SelectionFg, palette.scheme.SelectionBg, 4.5)
+	palette.scheme.Foreground = theme.EnsureContrast(colors.Foreground, boxBg, 4.5)
+	palette.scheme.SelectionBg = theme.Composite(colors.Selection, boxBg)
+	palette.scheme.SelectionFg = theme.EnsureContrast(colors.SelectionForeground, palette.scheme.SelectionBg, 4.5)
 	for _, tone := range []uikit.Tone{uikit.ToneMuted, uikit.ToneAccent, uikit.ToneSuccess, uikit.ToneWarning, uikit.ToneDanger} {
 		_, text, dot := uikit.BadgeColors(t, tone)
 		badgeBg := theme.Composite(theme.WithAlpha(dot, .14), cardBg)
@@ -1182,16 +1157,17 @@ func agentStepIcon(block *agentBlock, running bool) uikit.IconName {
 // aligned with the node, and a crisp bordered execution card underneath.
 func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, source string, last bool, style *agentRecordStyle, lineVP agentLineViewport) (ui.Element, float32, int) {
 	t := style.paletteKey.theme
+	surface := style.paletteKey.surface
 	prefs := v.termPrefs()
 	request := block.request
 	family := t.Font.Family.Ui
 	cardTone := agentCardTone(block, running)
 	accent := style.badges[cardTone]
-	lineStyle := vt.TextStyle{Background: uikit.Color(style.background), BoldIsBright: prefs.BoldIsBright}
+	lineStyle := vt.TextStyle{Background: uikit.Color(style.scheme.Background), BoldIsBright: prefs.BoldIsBright}
 	linesDrawn := 0
 
-	caption := func(text string) ui.Element {
-		return style.label(c, text).Font(family).FontSize(t.Font.Size.Caption).TextColor(uikit.Color(style.caption)).SingleLine().Shrink(0)
+	caption := func(text string, ink color.NRGBA) ui.Element {
+		return style.label(c, text).Font(family).FontSize(t.Font.Size.Caption).TextColor(uikit.Color(ink)).SingleLine().Shrink(0)
 	}
 	renderParagraphLine := func(key any, line vt.TextLine, cachedSpans []ui.Span) {
 		linesDrawn++
@@ -1262,16 +1238,16 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 				if source != "" {
 					ui.Row(c).Height(t.Size.BadgeSmall).Padding(0, 6).Radius(t.Radius.ControlSm).
 						Background(uikit.Color(style.sourceBg)).AlignItems(ui.Center).Shrink(0).Children(func() {
-						caption(source)
+						caption(source, style.caption)
 					})
 				}
-				caption(request.At.Local().Format(time.TimeOnly)).FontFeatures("tnum")
+				caption(request.At.Local().Format(time.TimeOnly), style.caption).FontFeatures("tnum")
 				ui.Spacer(c)
 				if running {
 					style.pill(c, locales.T("messageRunning"), uikit.ToneAccent, true)
 				}
 				for index, result := range block.results {
-					caption(result.elapsed.Round(10 * time.Millisecond).String()).FontFeatures("tnum")
+					caption(result.elapsed.Round(10*time.Millisecond).String(), style.caption).FontFeatures("tnum")
 					style.pill(c.Key(index), agentResultLabel(result), agentResultTone(result), false)
 				}
 			})
@@ -1280,15 +1256,14 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 			if running {
 				borderColor = accent.border
 			}
-			box := ui.Column(c).FillWidth().MinWidth(0).Radius(t.Radius.Control).
-				Background(uikit.Color(style.panelTint)).
+			box := ui.Column(c).FillWidth().MinWidth(0).Radius(surface.Radius.Pane).
+				Background(uikit.Color(style.scheme.Background)).
 				Border(t.Size.Hairline, uikit.Color(borderColor)).Clip()
 			box.Children(func() {
-				tagBg := theme.Composite(theme.WithAlpha(t.Color.Text.Primary, .06), style.panelTint)
 				sectionTag := func(label string) {
 					ui.Row(c).Height(20).Padding(0, 6).Radius(t.Radius.ControlSm).
-						Background(uikit.Color(tagBg)).AlignItems(ui.Center).Shrink(0).Children(func() {
-						caption(label)
+						Background(uikit.Color(style.tagBg)).AlignItems(ui.Center).Shrink(0).Children(func() {
+						caption(label, style.panelCaption)
 					})
 				}
 
@@ -1300,6 +1275,7 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 						if requestText != "" {
 							if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{
 								Key: "copy-input", Label: locales.T("commonCopy") + locales.T("agentSessionInput"), Size: uikit.SizeXs,
+								Surface: surface,
 							}).Clicked() {
 								v.copyText(requestText)
 							}
@@ -1356,19 +1332,19 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 						sectionTag(locales.T("agentSessionOutput"))
 						if block.dropped > 0 {
-							caption(fmt.Sprintf(locales.T("agentSessionDropped"), block.dropped))
+							caption(fmt.Sprintf(locales.T("agentSessionDropped"), block.dropped), style.panelCaption)
 						}
 						ui.Spacer(c)
 						if collapsible {
 							if block.expanded {
 								if uikit.Button(c.Key("collapse-output"), locales.T("agentSessionCollapse"), uikit.ButtonProps{
-									Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
+									Variant: uikit.ButtonPlain, Size: uikit.SizeSm, Surface: surface,
 								}).Clicked() {
 									block.expanded = false
 								}
 							} else {
 								if uikit.Button(c.Key("expand-output"), locales.Named("agentSessionExpandAll", "count", totalLines), uikit.ButtonProps{
-									Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
+									Variant: uikit.ButtonPlain, Size: uikit.SizeSm, Surface: surface,
 								}).Clicked() {
 									block.expanded = true
 								}
@@ -1376,6 +1352,7 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 						}
 						if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{
 							Key: "copy-output", Label: locales.T("commonCopy") + locales.T("agentSessionOutput"), Size: uikit.SizeXs,
+							Surface: surface,
 						}).Clicked() {
 							v.copyText(agentBlockPlainText(block.lines, tail))
 						}
@@ -1393,9 +1370,9 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 								start := max(0, totalLines-agentRunningPreview)
 								if start > 0 {
 									ui.Row(c).Key("collapsed-running-banner").FillWidth().Padding(4, 0, 6, 0).AlignItems(ui.Center).Gap(8).Children(func() {
-										caption(locales.Named("agentSessionCollapsedLines", "count", start))
+										caption(locales.Named("agentSessionCollapsedLines", "count", start), style.panelCaption)
 										if uikit.Button(c.Key("expand-inline"), locales.Named("agentSessionExpandAll", "count", totalLines), uikit.ButtonProps{
-											Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
+											Variant: uikit.ButtonPlain, Size: uikit.SizeSm, Surface: surface,
 										}).Clicked() {
 											block.expanded = true
 										}
@@ -1412,12 +1389,12 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 								}
 								if hidden := tailStart - headEnd; hidden > 0 {
 									ui.Row(c).Key("collapsed-divider").FillWidth().Margin(4, 0).Padding(4, 8).
-										Radius(t.Radius.ControlSm).Background(uikit.Color(tagBg)).
+										Radius(t.Radius.ControlSm).Background(uikit.Color(style.tagBg)).
 										AlignItems(ui.Center).Gap(8).Children(func() {
-										caption(locales.Named("agentSessionCollapsedLines", "count", hidden))
+										caption(locales.Named("agentSessionCollapsedLines", "count", hidden), style.panelCaption)
 										ui.Spacer(c)
 										if uikit.Button(c.Key("expand-middle"), locales.Named("agentSessionExpandAll", "count", totalLines), uikit.ButtonProps{
-											Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
+											Variant: uikit.ButtonPlain, Size: uikit.SizeSm, Surface: surface,
 										}).Clicked() {
 											block.expanded = true
 										}
