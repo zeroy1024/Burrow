@@ -6,6 +6,18 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+## 0.1.17 - 2026-12-11
+
+- Replace the external updater popup with Burrow's built-in update modal and Settings status controls, showing localized release notes and preserving relaunch intent across asynchronous quit saving while keeping normal quits unaffected after choosing Later or background downloads.
+- Harden in-app update state transitions across channel switching, delta-to-full-archive fallback cancellation, concurrent background installs, and quit protection while local installation is in progress.
+- Prevent occasional MCP service stop timeouts during quit and updates by canceling server-scoped request contexts, disabling stateless tool list-change subscriptions, closing MCP transports before draining, and bounding in-flight request drain when stopping or reconfiguring MCP.
+
+**简体中文**
+
+- 用 Burrow 内置更新弹窗与设置页状态联动替代外置更新窗口，按当前界面语言展示更新日志，并在退出前异步保存期间完整保留“立即重新启动”意图，同时确保点击“稍后”或后台下载后的普通退出不会误重启。
+- 加固应用内更新在切换更新渠道、差分更新回退完整包下载取消、并发后台安装接管以及本地安装期间退出保护等边界场景下的状态一致性。
+- 修复退出或更新重启时偶发“停止 MCP 服务失败: context deadline exceeded”的问题：为 MCP HTTP 服务绑定可取消请求上下文、关闭无状态服务的工具变更订阅、在排空前提前关闭 MCP 传输连接，并给停机与配置变更时的在途请求排空加上超时上限。
+
 ## 0.1.16 - 2026-12-10
 
 - Simplify workspace card styling and smooth pane resize, zoom, and startup animations. Align terminal rows before and after connecting and while dragging disconnected splits. Keep inactive file pane outlines visible with Increase Contrast.
