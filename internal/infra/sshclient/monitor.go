@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -19,9 +20,10 @@ const (
 )
 
 type monitorChannel struct {
-	cancel context.CancelCauseFunc
-	yield  func()
-	done   chan struct{}
+	cancel        context.CancelCauseFunc
+	yield         func()
+	done          chan struct{}
+	closeTimedOut atomic.Bool
 }
 
 func (c *Connection) beginMonitor(ctx context.Context, onYield func()) (context.Context, *monitorChannel, error) {
@@ -68,7 +70,7 @@ func (c *Connection) prioritizeChannelOpen(ctx context.Context) (func(), error) 
 		c.userOpens--
 		c.mu.Unlock()
 	}
-	if op == nil {
+	if op == nil || op.closeTimedOut.Load() {
 		return release, nil
 	}
 	timer := time.NewTimer(monitorFinishGrace)
@@ -92,6 +94,7 @@ func (c *Connection) prioritizeChannelOpen(ctx context.Context) (func(), error) 
 	case <-op.done:
 		return release, nil
 	case <-timer.C:
+		op.closeTimedOut.Store(true)
 		return release, nil
 	case <-ctx.Done():
 		release()
@@ -110,6 +113,14 @@ func (c *Connection) ExecMonitor(ctx context.Context, command string) (ExecResul
 	}
 	defer op.cancel(nil)
 	result, err := c.execObserved(ctx, command, nil, nil, func() { c.finishMonitor(op) })
+	if err == nil {
+		// The next disk probe can start as soon as the sample is returned.
+		select {
+		case <-op.done:
+		case <-ctx.Done():
+			return ExecResult{}, context.Cause(ctx)
+		}
+	}
 	if errors.Is(context.Cause(ctx), ErrMonitorYield) {
 		return ExecResult{}, ErrMonitorYield
 	}

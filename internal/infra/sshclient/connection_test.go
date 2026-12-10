@@ -417,6 +417,51 @@ func TestConnectionDialAndExecIndependentOfShellAndBounded(t *testing.T) {
 	}
 }
 
+func TestExecMonitorReturnsAfterReleasingMonitorReservation(t *testing.T) {
+	cfg := channelServer(t, func(_ context.Context, incoming ssh.NewChannel, _ int) {
+		channel, requests, err := incoming.Accept()
+		if err != nil {
+			return
+		}
+		defer channel.Close()
+		for request := range requests {
+			switch request.Type {
+			case "exec":
+				request.Reply(true, nil)
+				channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+				return
+			case "subsystem":
+				request.Reply(true, nil)
+			default:
+				request.Reply(false, nil)
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	connection, err := sshclient.Dial(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close(); waitConnection(t, connection) })
+	release, err := connection.Retain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	for range 100 {
+		if _, err := connection.ExecMonitor(ctx, "true"); err != nil {
+			t.Fatalf("monitor command after previous successful sample: %v", err)
+		}
+	}
+	stream, err := connection.OpenMonitorSFTP(ctx, nil)
+	if err != nil {
+		t.Fatalf("open disk probe after successful sample: %v", err)
+	}
+	defer stream.Close()
+}
+
 func TestConnectionExecAbortSendsSIGTERMAndTrimsStderr(t *testing.T) {
 	sigCh := make(chan string, 1)
 	started := make(chan struct{})

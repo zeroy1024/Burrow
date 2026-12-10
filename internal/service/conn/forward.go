@@ -128,6 +128,7 @@ func (s *Service) StartForward(scope Scope, groupID string, rule profile.Forward
 		entry = &forwardEntry{rule: rule, saved: saved}
 		g.forwards = append(g.forwards, entry)
 	}
+	entry.traffic = nil
 
 	var run *sshsession.Forward
 	run, err = services.Listen(bind, target, func(destErr error) {
@@ -242,9 +243,13 @@ func (s *Service) SetForwardRule(scope Scope, groupID string, rule profile.Forwa
 	}
 	idx := slices.IndexFunc(g.forwards, func(item *forwardEntry) bool { return item.rule.ID == rule.ID })
 	if idx >= 0 {
-		g.forwards[idx].stopLocked()
-		g.forwards[idx].rule = rule
-		g.forwards[idx].saved = saved
+		entry := g.forwards[idx]
+		entry.stopLocked()
+		if entry.rule != rule {
+			entry.traffic = nil
+		}
+		entry.rule = rule
+		entry.saved = saved
 	} else {
 		g.forwards = append(g.forwards, &forwardEntry{rule: rule, saved: saved})
 	}
@@ -287,6 +292,7 @@ func (s *Service) SyncForwards(scope Scope, groupID string, rules []profile.Forw
 			if prev.rule != rule {
 				prev.stopLocked()
 				prev.rule = rule
+				prev.traffic = nil
 			}
 			next = append(next, prev)
 			continue

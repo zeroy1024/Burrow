@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
@@ -138,6 +139,8 @@ func (f cadenceSampler) SampleBase(ctx context.Context) (hostinfo.Metrics, error
 	return f.fakeSampler.Sample(ctx)
 }
 
+func (cadenceSampler) ResetDetailRates() {}
+
 func TestLinuxDetailSamplesRunLessOftenThanBaseSamples(t *testing.T) {
 	clock := newFakeClock(time.Unix(100, 0))
 	sampler := cadenceSampler{fakeSampler: &fakeSampler{}, clock: clock, calls: make(chan bool, 32)}
@@ -150,7 +153,7 @@ func TestLinuxDetailSamplesRunLessOftenThanBaseSamples(t *testing.T) {
 	defer svc.Close()
 	svc.Attach("linux", nil, hostinfo.Linux)
 	deadline := time.After(time.Second)
-	for index, want := range []bool{true, false, false, false, false, true} {
+	for index, want := range []bool{true, true, false, false, false, false, true} {
 		select {
 		case full := <-sampler.calls:
 			if full != want {
@@ -815,6 +818,36 @@ func TestRefreshNowSerializesWithPollingAndWorksWhileHidden(t *testing.T) {
 	if sampler.sampleCalls.Load() <= before {
 		t.Fatal("RefreshNow while hidden did not invoke sampler")
 	}
+}
+
+func TestFirstDiskProbeDeferredRetriesOnNextPoll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sampler := &fakeSampler{
+			sampleFn: func(context.Context, int) (hostinfo.Metrics, error) {
+				return hostinfo.Metrics{DiskKey: "root"}, nil
+			},
+			diskFn: func(_ context.Context, _ string, call int) (hostinfo.Usage, error) {
+				if call == 1 {
+					return hostinfo.Usage{}, hostinfo.ErrSamplingDeferred
+				}
+				return hostinfo.Usage{Total: 1000, Free: 400}, nil
+			},
+		}
+		svc := monitor.New(monitor.Options{
+			NewSampler: func(hostinfo.Platform, hostinfo.Runner) hostinfo.Sampler { return sampler },
+		})
+		defer svc.Close()
+		svc.Attach("linux", nil, hostinfo.Linux)
+		synctest.Wait()
+		if snap, _ := svc.Snapshot("linux"); snap.Disk != nil || sampler.diskCalls.Load() != 1 {
+			t.Fatalf("expected a deferred first probe, got %+v", snap)
+		}
+		time.Sleep(monitor.DefaultPollInterval)
+		synctest.Wait()
+		if snap, _ := svc.Snapshot("linux"); snap.DiskTotal != 1000 || sampler.diskCalls.Load() != 2 {
+			t.Fatalf("next poll did not recover disk stats: %+v", snap)
+		}
+	})
 }
 
 func TestDiskRefreshConcurrencyDedupCooldownAndInvalidStats(t *testing.T) {

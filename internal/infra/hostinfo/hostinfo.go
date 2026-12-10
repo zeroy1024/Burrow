@@ -118,6 +118,9 @@ type Sampler interface {
 // BaseSampler can refresh the fast metrics while retaining the last details.
 type BaseSampler interface {
 	SampleBase(context.Context) (Metrics, error)
+	// ResetDetailRates invalidates process rates after a gap. The latest sample
+	// can still provide new baselines for any counters it actually collected.
+	ResetDetailRates()
 }
 
 // Metrics is one normalized reading. Nil values were not measured; their

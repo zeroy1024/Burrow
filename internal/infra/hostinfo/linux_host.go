@@ -37,6 +37,14 @@ func (s *linuxSampler) Reset() {
 	s.previousDetail = nil
 }
 
+func (s *linuxSampler) ResetDetailRates() {
+	if s.previousDetail != nil && s.previousDetail == s.previous {
+		s.previousDetail.metrics.top = nil
+		return
+	}
+	s.previousDetail = nil
+}
+
 func (s *linuxSampler) Sample(ctx context.Context) (Metrics, error) {
 	return s.sample(ctx, monitorCommand, true)
 }
