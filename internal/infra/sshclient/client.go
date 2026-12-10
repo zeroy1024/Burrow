@@ -83,6 +83,8 @@ type Connection struct {
 	started      bool
 	opening      bool
 	openingDone  chan struct{}
+	userOpens    int
+	monitor      *monitorChannel
 	dialSlots    chan struct{}
 	forwardSlots chan struct{}
 	execSlots    chan struct{}
@@ -1019,6 +1021,11 @@ func (c *Connection) OpenSubsystem(ctx context.Context, name string) (*Stream, e
 }
 
 func (c *Connection) open(ctx context.Context, subsystem string, opts ShellOptions) (*Stream, error) {
+	release, err := c.prioritizeChannelOpen(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	l, err := c.beginOpen(ctx)
 	if err != nil {
 		return nil, err
@@ -1376,11 +1383,20 @@ func (c *Connection) ExecObserved(ctx context.Context, command string, observe f
 // ExecObservedWithSetup calls started once the command's channel owns its
 // transport lease, so the caller can release its channel setup reservation.
 func (c *Connection) ExecObservedWithSetup(ctx context.Context, command string, observe func(stderr bool, data []byte), started func()) (ExecResult, error) {
+	return c.execObserved(ctx, command, observe, started, nil)
+}
+
+func (c *Connection) execObserved(ctx context.Context, command string, observe func(stderr bool, data []byte), started func(), finish func()) (ExecResult, error) {
+	if finish == nil {
+		finish = func() {}
+	}
 	if strings.TrimSpace(command) == "" {
+		finish()
 		return ExecResult{}, errors.New("SSH command must not be empty")
 	}
 	l, releaseSlot, err := c.acquireSlot(ctx, c.execSlots)
 	if err != nil {
+		finish()
 		return ExecResult{}, err
 	}
 	type result struct {
@@ -1390,6 +1406,7 @@ func (c *Connection) ExecObservedWithSetup(ctx context.Context, command string, 
 	ready := make(chan result, 1)
 	go func() {
 		defer c.workers.Done()
+		defer finish()
 		defer releaseSlot()
 		session, err := c.client.NewSession()
 		if err != nil {

@@ -27,24 +27,50 @@ func (linuxCollector) NewSampler(r Runner) Sampler { return &linuxSampler{r: r} 
 // linuxSampler turns cumulative /proc counters into rates against the previous
 // successful reading of the same transport.
 type linuxSampler struct {
-	r        Runner
-	previous *linuxSample
+	r              Runner
+	previous       *linuxSample
+	previousDetail *linuxSample
 }
 
-func (s *linuxSampler) Reset() { s.previous = nil }
+func (s *linuxSampler) Reset() {
+	s.previous = nil
+	s.previousDetail = nil
+}
 
 func (s *linuxSampler) Sample(ctx context.Context) (Metrics, error) {
+	return s.sample(ctx, monitorCommand, true)
+}
+
+func (s *linuxSampler) SampleBase(ctx context.Context) (Metrics, error) {
+	return s.sample(ctx, monitorBaseCommand, false)
+}
+
+func (s *linuxSampler) sample(ctx context.Context, command string, detail bool) (Metrics, error) {
 	var sample linuxSample
-	err := execFramed(ctx, s.r, monitorCommand, func(output string) error {
+	err := execFramed(ctx, s.r, command, func(output string) error {
 		var parseErr error
 		sample, parseErr = parseMonitorSample(output)
 		return parseErr
 	})
 	if err != nil {
-		s.Reset()
+		if !errors.Is(err, ErrSamplingDeferred) {
+			s.Reset()
+		}
 		return Metrics{}, err
 	}
-	completeMonitorRates(&sample, s.previous)
+	if detail {
+		completeMonitorRates(&sample, s.previous, s.previousDetail)
+		s.previousDetail = &sample
+	} else {
+		completeMonitorRates(&sample, s.previous, nil)
+		if previous := s.previousDetail; previous != nil {
+			m, old := &sample.metrics, previous.metrics
+			m.root, m.diskDevice, m.filesystem = old.root, old.diskDevice, old.filesystem
+			m.processes, m.hasProcesses, m.top = old.processes, old.hasProcesses, old.top
+			sample.processes = previous.processes
+			sample.refreshAvailability()
+		}
+	}
 	s.previous = &sample
 	return sample.metrics.export(), nil
 }
@@ -124,6 +150,7 @@ func monitorNumber(text string) (float64, bool) {
 // exclusively, emits NUL-delimited records, and never evaluates file contents.
 // Per-file and process budgets keep an oversized optional section below Exec's
 // output limit without discarding the other metrics.
+// Chunking limits how often the shell recopies the accumulated file.
 const linuxCollectorPrelude = `LC_ALL=C
 export LC_ALL
 monitor_nl=$(printf '\n.')
@@ -134,14 +161,25 @@ if ! { IFS= read -r monitor_os < /proc/sys/kernel/ostype; } 2>/dev/null || [ "$m
 fi
 read_file() {
   monitor_body=
+  monitor_chunk=
+  monitor_file_size=0
   monitor_ok=1
   if ! {
     while IFS= read -r monitor_line || [ -n "$monitor_line" ]; do
-      monitor_body="$monitor_body$monitor_line$monitor_nl"
-      if [ "${#monitor_body}" -gt "$2" ]; then monitor_ok=0; break; fi
+      monitor_file_size=$((monitor_file_size + ${#monitor_line} + 1))
+      if [ "$monitor_file_size" -gt "$2" ]; then monitor_ok=0; break; fi
+      monitor_chunk="$monitor_chunk$monitor_line$monitor_nl"
+      if [ "${#monitor_chunk}" -ge 4096 ]; then
+        monitor_body="$monitor_body$monitor_chunk"
+        monitor_chunk=
+      fi
     done < "$1"
   } 2>/dev/null; then monitor_ok=0; fi
-  if [ "$monitor_ok" -eq 0 ]; then monitor_body=; fi
+  if [ "$monitor_ok" -eq 1 ]; then
+    monitor_body="$monitor_body$monitor_chunk"
+  else
+    monitor_body=
+  fi
 }
 emit_file() {
   read_file "$2" "$3"
@@ -149,7 +187,7 @@ emit_file() {
 }
 `
 
-const monitorScript = "printf '__SSH_DESK_MONITOR_V2__\\000'\n" + linuxCollectorPrelude + `
+const monitorBaseScript = "printf '__SSH_DESK_MONITOR_V2__\\000'\n" + linuxCollectorPrelude + `
 emit_file cpu /proc/stat 65536
 emit_file memory /proc/meminfo 16384
 emit_file network /proc/net/dev 65536
@@ -157,6 +195,9 @@ emit_file route /proc/net/route 65536
 emit_file route6 /proc/net/ipv6_route 65536
 emit_file uptime /proc/uptime 1024
 emit_file load /proc/loadavg 1024
+`
+
+const monitorScript = monitorBaseScript + `
 emit_file mounts /proc/self/mountinfo 131072
 monitor_count=0
 monitor_bytes=0
@@ -206,7 +247,10 @@ func shellCommand(script string) string {
 	return "exec /bin/sh -c '" + strings.ReplaceAll(b.String(), "'", "'\\''") + "'"
 }
 
-var monitorCommand = shellCommand(monitorScript)
+var (
+	monitorCommand     = shellCommand(monitorScript)
+	monitorBaseCommand = shellCommand(monitorBaseScript)
+)
 
 type monitorRoot struct {
 	identity, device, filesystem string
@@ -308,6 +352,13 @@ func parseMonitorSections(sections map[string]string) linuxSample {
 			}
 		}
 	}
+	sample.refreshAvailability()
+	return sample
+}
+
+func (sample *linuxSample) refreshAvailability() {
+	metrics := &sample.metrics
+	metrics.unavailable = metrics.unavailable[:0]
 	for _, item := range []struct {
 		id string
 		ok bool
@@ -322,7 +373,6 @@ func parseMonitorSections(sections map[string]string) linuxSample {
 			metrics.unavailable = append(metrics.unavailable, item.id)
 		}
 	}
-	return sample
 }
 
 func parseMonitorCPU(sample *linuxSample, text string) {
@@ -396,7 +446,8 @@ func parseMonitorProcess(pidText, text string) (monitorProcessID, monitorProcess
 	return monitorProcessID{pid: pid, start: birth}, monitorProcess{name: name, ticks: user + system}, name != ""
 }
 
-func completeMonitorRates(sample, previous *linuxSample) {
+func completeMonitorRates(sample, previous, previousDetail *linuxSample) {
+	completeMonitorTop(sample, previousDetail)
 	if previous == nil {
 		return
 	}
@@ -413,35 +464,7 @@ func completeMonitorRates(sample, previous *linuxSample) {
 				}
 			}
 		}
-		if sample.metrics.cores > 0 {
-			type ranked struct {
-				processMetric
-				pid int
-			}
-			maxCPU := float64(sample.metrics.cores) * 100
-			var top []ranked
-			for id, process := range sample.processes {
-				before, exists := previous.processes[id]
-				if !exists || process.ticks < before.ticks {
-					continue
-				}
-				percent := float64(process.ticks-before.ticks) / float64(total) * maxCPU
-				if math.IsNaN(percent) || math.IsInf(percent, 0) {
-					continue
-				}
-				percent = max(0, min(maxCPU, percent))
-				top = append(top, ranked{processMetric{process.name, percent}, id.pid})
-			}
-			sort.Slice(top, func(i, j int) bool {
-				if top[i].cpu != top[j].cpu {
-					return top[i].cpu > top[j].cpu
-				}
-				return top[i].pid < top[j].pid
-			})
-			for _, process := range top[:min(4, len(top))] {
-				sample.metrics.top = append(sample.metrics.top, process.processMetric)
-			}
-		}
+
 	}
 	if sample.hasNetwork && previous.hasNetwork && sample.metrics.networkInterface == previous.metrics.networkInterface &&
 		sample.metrics.uptime != nil && previous.metrics.uptime != nil &&
@@ -456,6 +479,41 @@ func completeMonitorRates(sample, previous *linuxSample) {
 				sample.metrics.up = &up
 			}
 		}
+	}
+}
+
+func completeMonitorTop(sample, previous *linuxSample) {
+	if previous == nil || !sample.hasCPU || !previous.hasCPU || sample.metrics.cores <= 0 ||
+		sample.metrics.cores != previous.metrics.cores || sample.cpuTotal <= previous.cpuTotal {
+		return
+	}
+	total := sample.cpuTotal - previous.cpuTotal
+	type ranked struct {
+		processMetric
+		pid int
+	}
+	maxCPU := float64(sample.metrics.cores) * 100
+	var top []ranked
+	for id, process := range sample.processes {
+		before, exists := previous.processes[id]
+		if !exists || process.ticks < before.ticks {
+			continue
+		}
+		percent := float64(process.ticks-before.ticks) / float64(total) * maxCPU
+		if math.IsNaN(percent) || math.IsInf(percent, 0) {
+			continue
+		}
+		percent = max(0, min(maxCPU, percent))
+		top = append(top, ranked{processMetric{process.name, percent}, id.pid})
+	}
+	sort.Slice(top, func(i, j int) bool {
+		if top[i].cpu != top[j].cpu {
+			return top[i].cpu > top[j].cpu
+		}
+		return top[i].pid < top[j].pid
+	})
+	for _, process := range top[:min(4, len(top))] {
+		sample.metrics.top = append(sample.metrics.top, process.processMetric)
 	}
 }
 

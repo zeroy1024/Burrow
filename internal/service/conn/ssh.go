@@ -436,7 +436,7 @@ func (s *Service) OpenShell(ctx context.Context, scope Scope, spec EndpointSpec,
 		shell:         sh,
 		stream:        out.stream,
 		services:      out.services,
-		runner:        NewHostRunner(out.conn),
+		runner:        sshHostRunner{connection: out.conn, monitoring: true},
 		serverVersion: out.conn.ServerVersion(),
 		ctx:           sh.Context(),
 		closeOnce: sync.OnceFunc(func() {
@@ -1022,43 +1022,75 @@ func NewHostRunner(connection *sshclient.Connection) hostinfo.Runner {
 	return sshHostRunner{connection: connection}
 }
 
-type sshHostRunner struct{ connection *sshclient.Connection }
+type sshHostRunner struct {
+	connection *sshclient.Connection
+	monitoring bool
+}
 
 func (r sshHostRunner) Exec(ctx context.Context, command string) ([]byte, error) {
 	return r.connection.Exec(ctx, command)
 }
 
 func (r sshHostRunner) ExecCommand(ctx context.Context, command string) (sshclient.ExecResult, error) {
+	if r.monitoring {
+		result, err := r.connection.ExecMonitor(ctx, command)
+		if errors.Is(err, sshclient.ErrMonitorYield) {
+			err = hostinfo.ErrSamplingDeferred
+		}
+		return result, err
+	}
 	return r.connection.ExecCommand(ctx, command)
 }
 
 func (r sshHostRunner) Files(ctx context.Context) (hostinfo.Files, error) {
+	if r.monitoring {
+		clientCtx, cancel := context.WithCancelCause(ctx)
+		client, err := fileclient.NewMonitorSFTP(clientCtx, r.connection, func() {
+			cancel(hostinfo.ErrSamplingDeferred)
+		})
+		if err != nil {
+			if errors.Is(err, sshclient.ErrMonitorYield) || errors.Is(context.Cause(clientCtx), hostinfo.ErrSamplingDeferred) {
+				err = hostinfo.ErrSamplingDeferred
+			}
+			cancel(nil)
+			return nil, err
+		}
+		return sftpHostFiles{client: client, cancel: func() { cancel(nil) }, ctx: clientCtx}, nil
+	}
 	clientCtx, cancel := context.WithCancel(ctx)
 	client, err := openSFTPManaged(clientCtx, cancel, r.connection, fileclient.SFTPOptions{})
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	return sftpHostFiles{client: client, cancel: cancel}, nil
+	return sftpHostFiles{client: client, cancel: cancel, ctx: clientCtx}, nil
 }
 
 type sftpHostFiles struct {
 	client fileclient.Client
 	cancel context.CancelFunc
+	ctx    context.Context
+}
+
+func (f sftpHostFiles) probeError(err error) error {
+	if errors.Is(context.Cause(f.ctx), hostinfo.ErrSamplingDeferred) {
+		return hostinfo.ErrSamplingDeferred
+	}
+	return err
 }
 
 func (f sftpHostFiles) StatFilesystem(ctx context.Context, name string) (hostinfo.Usage, error) {
 	stats, err := f.client.(fileclient.FilesystemStatter).StatFilesystem(ctx, name)
-	return hostinfo.Usage{Total: stats.Total, Free: stats.Free}, err
+	return hostinfo.Usage{Total: stats.Total, Free: stats.Free}, f.probeError(err)
 }
 
 func (f sftpHostFiles) ReadFile(ctx context.Context, name string, limit int64) ([]byte, error) {
 	stream, err := f.client.OpenRead(ctx, name, 0)
 	if err != nil {
-		return nil, err
+		return nil, f.probeError(err)
 	}
 	data, readErr := io.ReadAll(io.LimitReader(stream, limit+1))
-	if err := errors.Join(readErr, stream.Close()); err != nil {
+	if err := f.probeError(errors.Join(readErr, stream.Close())); err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {

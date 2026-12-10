@@ -110,10 +110,13 @@ const maxTransferNodes = 200_000
 
 func buildTransferManifest(ctx context.Context, client fileclient.Client, remote bool, source string) (*Node, error) {
 	count := 0
-	return buildTransferManifestAt(ctx, client, remote, source, 0, &count)
+	return buildTransferManifestAt(ctx, client, remote, source, 0, &count, nil)
 }
 
-func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remote bool, source string, depth int, count *int) (*Node, error) {
+func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remote bool, source string, depth int, count *int, listed *fileclient.Entry) (*Node, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if depth > 256 {
 		return nil, errcode.New("messageDirectoryNestingIsTooDeepTransferStopped")
 	}
@@ -121,9 +124,15 @@ func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remo
 	if *count > maxTransferNodes {
 		return nil, errcode.New("messageTheTotalTransferSizeExceedsTheSupportedRange")
 	}
-	entry, err := client.Stat(ctx, source)
-	if err != nil {
-		return nil, err
+	var entry fileclient.Entry
+	if listed != nil && listed.ListStatKnown {
+		entry = *listed
+	} else {
+		var err error
+		entry, err = client.Stat(ctx, source)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if entry.Symlink {
 		return nil, errcode.Errorf("messageSymbolicLinksAreNotFollowedRecursively", source)
@@ -149,7 +158,7 @@ func buildTransferManifestAt(ctx context.Context, client fileclient.Client, remo
 			return nil, errcode.New("messageTheDirectoryResponseContainsInvalidOrDuplicateFilenames")
 		}
 		seen[child.Name] = true
-		nested, err := buildTransferManifestAt(ctx, client, remote, Join(remote, source, child.Name), depth+1, count)
+		nested, err := buildTransferManifestAt(ctx, client, remote, Join(remote, source, child.Name), depth+1, count, &child)
 		if err != nil {
 			return nil, err
 		}

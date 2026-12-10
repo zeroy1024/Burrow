@@ -7,6 +7,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
+	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 )
 
 type forwardEntry struct {
@@ -18,8 +19,7 @@ type forwardEntry struct {
 	targetError errcode.Text
 	tested      bool
 	testing     bool
-	bytesIn     int64
-	bytesOut    int64
+	traffic     *sshclient.ForwardTraffic
 }
 
 func (e *forwardEntry) stopLocked() {
@@ -42,6 +42,10 @@ func (e *forwardEntry) snapshotLocked(scope Scope, groupID string) ForwardSnapsh
 		status = ForwardListening
 	}
 	targetAddr, _ := e.rule.Target()
+	var bytesIn, bytesOut int64
+	if e.traffic != nil {
+		bytesIn, bytesOut = e.traffic.Bytes()
+	}
 	return ForwardSnapshot{
 		ID:          e.rule.ID,
 		GroupID:     groupID,
@@ -55,8 +59,8 @@ func (e *forwardEntry) snapshotLocked(scope Scope, groupID string) ForwardSnapsh
 		Testing:     e.testing,
 		StartError:  e.startError,
 		TargetError: e.targetError,
-		BytesIn:     e.bytesIn,
-		BytesOut:    e.bytesOut,
+		BytesIn:     bytesIn,
+		BytesOut:    bytesOut,
 	}
 }
 
@@ -146,6 +150,7 @@ func (s *Service) StartForward(scope Scope, groupID string, rule profile.Forward
 
 	entry.run = run
 	entry.services = services
+	entry.traffic = run.Traffic()
 	entry.startError = errcode.Text{}
 	entry.targetError = errcode.Text{}
 	s.rev++

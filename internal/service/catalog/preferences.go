@@ -307,27 +307,48 @@ func ValidateUpdateMirror(raw string) (string, error) {
 	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", fmt.Errorf("invalid update mirror URL %q: updates need HTTPS without credentials, query, or fragment", mirror)
 	}
-	if err := validateUpdateRemoteHost(u.Host); err != nil {
+	if err := ValidateUpdateRemoteHost(u.Host); err != nil {
 		return "", err
 	}
 	return strings.TrimSuffix(mirror, "/"), nil
 }
 
-func validateUpdateRemoteHost(host string) error {
-	if host == "" {
-		return errors.New("update URL is missing a host")
-	}
+// ValidateUpdateRemoteHost validates a hostname or literal before update
+// settings are saved or an HTTP request is sent.
+func ValidateUpdateRemoteHost(host string) error {
 	hostname := host
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		hostname = h
 	}
 	hostname = strings.Trim(hostname, "[]")
-	if strings.EqualFold(hostname, "localhost") || strings.HasSuffix(strings.ToLower(hostname), ".localhost") {
+	if hostname == "" {
+		return errors.New("update URL is missing a host")
+	}
+	dnsName := strings.TrimSuffix(strings.ToLower(hostname), ".")
+	if dnsName == "localhost" || strings.HasSuffix(dnsName, ".localhost") {
 		return fmt.Errorf("refusing local update host %q", hostname)
 	}
 	if ip, err := netip.ParseAddr(hostname); err == nil {
-		ip = ip.Unmap()
-		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsMulticast() {
+		return ValidateUpdateIP(ip)
+	}
+	return nil
+}
+
+// These non-public IANA ranges also satisfy Go's IsGlobalUnicast predicate.
+var nonPublicUpdateRanges = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+}
+
+// ValidateUpdateIP applies the same address policy to literals and DNS results.
+func ValidateUpdateIP(ip netip.Addr) error {
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" {
+		return fmt.Errorf("refusing non-public update IP %s", ip)
+	}
+	for _, prefix := range nonPublicUpdateRanges {
+		if prefix.Contains(ip) {
 			return fmt.Errorf("refusing non-public update IP %s", ip)
 		}
 	}

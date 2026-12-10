@@ -146,6 +146,41 @@ func newTestService(t *testing.T, backend Backend) (*Service, *store.Store, stri
 	return s, db, dbPath
 }
 
+func TestHTTPLoopbackHostAndOriginNormalization(t *testing.T) {
+	s, _, _ := newTestService(t, &testMCPBackend{})
+	_, secret, err := s.CreateKey(t.Context(), store.MCPKey{Name: "local agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const initRequest = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+	for _, tc := range []struct {
+		name, listen, host, origin string
+		status                     int
+	}{
+		{"uppercase request host", "localhost", "LOCALHOST:7801", "http://LOCALHOST:7801", http.StatusOK},
+		{"localhost casing", "LOCALHOST", "localhost:7801", "http://LocalHost:7801", http.StatusOK},
+		{"IPv6 spelling", "[::1]", "[0:0:0:0:0:0:0:1]:7801", "http://[0:0:0:0:0:0:0:1]:7801", http.StatusOK},
+		{"configured IPv4 mapping", "[::ffff:127.0.0.2]", "127.0.0.2:7801", "http://127.0.0.2:7801", http.StatusOK},
+		{"unconfigured loopback", "localhost", "127.0.0.2:7801", "http://127.0.0.2:7801", http.StatusForbidden},
+		{"different origin host", "localhost", "localhost:7801", "http://127.0.0.1:7801", http.StatusForbidden},
+		{"different origin port", "localhost", "LOCALHOST:7801", "http://localhost:7802", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(initRequest))
+			req.Host = tc.host
+			req.Header.Set("Origin", tc.origin)
+			req.Header.Set("Authorization", "Bearer "+secret)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			rec := httptest.NewRecorder()
+			s.Handler(Config{Host: tc.listen, Port: 7801}).ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.status, rec.Body)
+			}
+		})
+	}
+}
+
 func TestHTTPAuthOriginAndBatchRejection(t *testing.T) {
 	ctx := t.Context()
 	backend := &testMCPBackend{

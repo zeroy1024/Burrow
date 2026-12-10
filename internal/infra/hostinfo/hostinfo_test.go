@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -49,6 +51,7 @@ func (m mockDiagnosticsRunner) Files(context.Context) (Files, error) {
 func TestShellCommandHasNoNewlinesAndPassesShellSyntax(t *testing.T) {
 	for name, cmd := range map[string]string{
 		"monitorCommand":     monitorCommand,
+		"monitorBaseCommand": monitorBaseCommand,
 		"hostFactsCommand":   hostFactsCommand,
 		"darwinFactsCommand": darwinFactsCommand,
 	} {
@@ -60,6 +63,7 @@ func TestShellCommandHasNoNewlinesAndPassesShellSyntax(t *testing.T) {
 		// Verify /bin/sh parses the inner command without syntax errors.
 		for name, script := range map[string]string{
 			"monitorScript":     monitorScript,
+			"monitorBaseScript": monitorBaseScript,
 			"hostFactsScript":   hostFactsScript,
 			"darwinFactsScript": darwinFactsScript,
 		} {
@@ -77,6 +81,73 @@ func TestShellCommandHasNoNewlinesAndPassesShellSyntax(t *testing.T) {
 				t.Fatalf("tcsh failed running darwinFactsCommand: %v\n%s", err, out)
 			}
 		}
+	}
+}
+
+func TestLinuxCollectorPreservesFileBudgetAndFraming(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("collector requires Linux /proc")
+	}
+	payload := strings.Repeat("line with whitespace \t and %s\n", 500) + "final line"
+	path := filepath.Join(t.TempDir(), "mountinfo")
+	if err := os.WriteFile(path, []byte(payload), 0600); err != nil {
+		t.Fatal(err)
+	}
+	script := linuxCollectorPrelude + `
+emit_file at_limit "$1" "$2"
+emit_file over_limit "$1" "$3"
+emit_file missing "$1.missing" "$2"
+`
+	out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", script, "collector",
+		path, fmt.Sprint(len(payload)+1), fmt.Sprint(len(payload))).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Split(string(out), "\x00")
+	if len(fields) != 7 || fields[0] != "at_limit" || fields[1] != payload+"\n" ||
+		fields[2] != "over_limit" || fields[3] != "" || fields[4] != "missing" || fields[5] != "" || fields[6] != "" {
+		t.Fatalf("unexpected collector output of %d bytes in %d fields", len(out), len(fields))
+	}
+}
+
+func TestLinuxBaseSampleKeepsDetailAndSeparateRateBaselines(t *testing.T) {
+	runner := &mockExecCommandRunner{}
+	sampler := &linuxSampler{r: runner}
+	read := func(full bool, used, idle, ticks int) Metrics {
+		t.Helper()
+		payload := fmt.Sprintf("__SSH_DESK_MONITOR_V2__\x00cpu\x00cpu %d 0 0 %d\ncpu0 %d 0 0 %d\n\x00",
+			used, idle, used, idle)
+		sample := sampler.SampleBase
+		if full {
+			fields := strings.Fields("S " + strings.Repeat("0 ", 19))
+			fields[11], fields[19] = fmt.Sprint(ticks), "1"
+			payload += "mounts\x001 0 8:1 / / rw - ext4 /dev/root rw\n\x00processes\x001\x00top\x00ok\x00" +
+				"p/7\x007 (fixture) " + strings.Join(fields, " ") + "\n\x00"
+			sample = sampler.Sample
+		}
+		runner.result.Stdout = []byte(payload)
+		metrics, err := sample(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return metrics
+	}
+
+	first := read(true, 100, 900, 10)
+	if first.DiskKey == "" || first.Processes == nil || len(first.Top) != 0 {
+		t.Fatalf("unexpected first detail sample: %+v", first)
+	}
+	base := read(false, 200, 1100, 0)
+	if base.CPU == nil || base.DiskKey != first.DiskKey || base.Processes == nil || *base.Processes != 1 {
+		t.Fatalf("base sample lost detail or CPU rate: %+v", base)
+	}
+	second := read(true, 300, 1200, 110)
+	if second.CPU == nil || *second.CPU != 50 || len(second.Top) != 1 || second.Top[0].CPU != 20 {
+		t.Fatalf("CPU and process rates did not use their own baselines: %+v", second)
+	}
+	base = read(false, 400, 1300, 0)
+	if len(base.Top) != 1 || base.Top[0] != second.Top[0] || slices.Contains(base.Unavailable, MetricMount) {
+		t.Fatalf("base sample lost the last detailed reading: %+v", base)
 	}
 }
 
@@ -119,7 +190,7 @@ func TestMonitorRateClampingAndFiniteGuards(t *testing.T) {
 	prevTiny := *prev
 	prevTiny.metrics.uptime = ptrFloat(0)
 
-	completeMonitorRates(&curr, &prevTiny)
+	completeMonitorRates(&curr, &prevTiny, &prevTiny)
 	if curr.metrics.cpu == nil || math.IsNaN(*curr.metrics.cpu) || math.IsInf(*curr.metrics.cpu, 0) {
 		t.Fatalf("unexpected CPU metric: %v", curr.metrics.cpu)
 	}
@@ -140,7 +211,7 @@ func TestMonitorRateClampingAndFiniteGuards(t *testing.T) {
 			{pid: 1, start: 10}: {name: "burst", ticks: 120},
 		},
 	}
-	completeMonitorRates(&idleBack, prev)
+	completeMonitorRates(&idleBack, prev, prev)
 	if idleBack.metrics.cpu != nil {
 		t.Fatalf("expected nil overall CPU when idle decreased, got %v", *idleBack.metrics.cpu)
 	}

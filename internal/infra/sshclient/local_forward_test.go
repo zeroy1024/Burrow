@@ -116,6 +116,9 @@ func TestForwardListener(t *testing.T) {
 			if err := forward.Wait(); err != nil {
 				t.Fatal(err)
 			}
+			if in, out := forward.Traffic().Bytes(); in != int64(len(response)) || out != int64(len("hello")) {
+				t.Fatalf("payload bytes in/out = %d/%d, want %d/%d", in, out, len(response), len("hello"))
+			}
 			if unexpected, err := net.DialTCP("tcp4", nil, local); err == nil {
 				unexpected.Close()
 				t.Fatal("closed rule still accepts connections")

@@ -48,6 +48,9 @@ const (
 // ErrUnsupported reports a platform without monitoring support.
 var ErrUnsupported = errcode.New("messageMonitoringIsNotSupportedOnThisSystemYet")
 
+// ErrSamplingDeferred means a user operation took precedence over monitoring.
+var ErrSamplingDeferred = errors.New("monitor sample deferred")
+
 // Runner is the access a collector needs to one remote host.
 type Runner interface {
 	Exec(ctx context.Context, command string) ([]byte, error)
@@ -110,6 +113,11 @@ type Sampler interface {
 	// Disk reads root file-system usage for the root a sample identified by
 	// Metrics.DiskKey. It keeps no sampler state and may run alongside Sample.
 	Disk(ctx context.Context, key string) (Usage, error)
+}
+
+// BaseSampler can refresh the fast metrics while retaining the last details.
+type BaseSampler interface {
+	SampleBase(context.Context) (Metrics, error)
 }
 
 // Metrics is one normalized reading. Nil values were not measured; their

@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"net/url"
 	"runtime"
 	"strings"
 	"testing"
@@ -102,6 +104,7 @@ func TestUpdateSourceBlocksUnsafeRedirects(t *testing.T) {
 		{name: "localhost", location: "https://localhost:8443/asset.zip"},
 		{name: "link-local", location: "https://169.254.169.254/latest/meta-data"},
 		{name: "private ipv4", location: "https://10.0.0.1/asset.zip"},
+		{name: "shared address", location: "https://100.64.0.1/asset.zip"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -132,8 +135,13 @@ func TestUpdateMirrorAndOriginValidation(t *testing.T) {
 		"https://127.0.0.1:8443",
 		"https://[::1]:8443",
 		"https://localhost",
+		"https://localhost.",
 		"https://169.254.169.254",
 		"https://192.168.1.10",
+		"https://0.0.0.8",
+		"https://100.64.0.1",
+		"https://198.19.0.1",
+		"https://[::ffff:100.64.0.1]",
 		"https://user:pass@mirror.example",
 		"https://mirror.example?token=1",
 		"https://mirror.example#frag",
@@ -172,6 +180,73 @@ func TestUpdateMirrorAndOriginValidation(t *testing.T) {
 	if err := svccatalog.ValidatePreferences(prefs, nil, []string{"zh-Hans", "en"}); err != nil {
 		t.Fatalf("ValidatePreferences rejected valid mirror: %v", err)
 	}
+}
+
+func TestUpdateIPPolicy(t *testing.T) {
+	for _, raw := range []string{"0.255.255.255", "100.127.255.255", "198.18.0.1", "::ffff:198.19.255.255"} {
+		ip := netip.MustParseAddr(raw)
+		if err := svccatalog.ValidateUpdateIP(ip); err == nil {
+			t.Errorf("accepted non-public address %s", ip)
+		}
+	}
+	for _, raw := range []string{"1.1.1.1", "2606:4700:4700::1111"} {
+		ip := netip.MustParseAddr(raw)
+		if err := svccatalog.ValidateUpdateIP(ip); err != nil {
+			t.Errorf("public address %s rejected: %v", ip, err)
+		}
+	}
+}
+
+func TestSystemUpdateTransportUsesCheckedDirectRouteAndPreservesProxy(t *testing.T) {
+	open := func(ctx context.Context, transport *updateProxyTransport) (io.ReadCloser, error) {
+		previous := proxyTransport
+		proxyTransport = func() *updateProxyTransport { return transport }
+		defer func() { proxyTransport = previous }()
+		source := UpdateSource{Mirror: "https://mirror.example", SystemProxy: true}
+		return source.Open(ctx, UpdateGitHub+UpdateRepository+"/releases/latest/download/asset.zip")
+	}
+
+	t.Run("direct route", func(t *testing.T) {
+		errChecked := errors.New("checked dialer reached")
+		direct := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errChecked
+		}}
+		rt := newUpdateProxyTransport(direct, func(*http.Request) (*url.URL, error) { return nil, nil })
+		if body, err := open(t.Context(), rt); !errors.Is(err, errChecked) {
+			if body != nil {
+				body.Close()
+			}
+			t.Fatalf("direct route did not use the checked transport: %v", err)
+		}
+	})
+
+	t.Run("selected local proxy", func(t *testing.T) {
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodConnect || r.Host != "mirror.example:443" {
+				t.Errorf("unexpected proxy request: %s %s", r.Method, r.Host)
+			}
+			http.Error(w, "test proxy response", http.StatusProxyAuthRequired)
+		}))
+		t.Cleanup(proxy.Close)
+		proxyURL, err := url.Parse(proxy.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lookups := 0
+		rt := newUpdateProxyTransport(&http.Transport{}, func(*http.Request) (*url.URL, error) {
+			lookups++
+			return proxyURL, nil
+		})
+		if body, err := open(t.Context(), rt); err == nil || !strings.Contains(err.Error(), "Proxy Authentication Required") {
+			if body != nil {
+				body.Close()
+			}
+			t.Fatalf("expected a response from the selected proxy: %v", err)
+		}
+		if lookups != 1 {
+			t.Fatalf("proxy selection invoked %d times, want 1", lookups)
+		}
+	})
 }
 
 func TestUpdateSourceWaitsForReadyAndTimesOutStalledBody(t *testing.T) {

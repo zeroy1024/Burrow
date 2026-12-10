@@ -128,16 +128,12 @@ func (s *Service) listenAddress(ctx context.Context, cfg Config) (string, error)
 	if err := s.ctx.Err(); err != nil {
 		return "", err
 	}
-	host := strings.Trim(cfg.Host, "[]")
-	if ip, err := netip.ParseAddr(host); err == nil {
-		ip = ip.Unmap()
-		if !ip.IsLoopback() {
-			return "", errcode.New("messageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress")
-		}
-		return net.JoinHostPort(ip.String(), strconv.Itoa(cfg.Port)), nil
-	}
-	if !strings.EqualFold(host, "localhost") {
+	host := canonicalLoopbackHost(cfg.Host)
+	if host == "" {
 		return "", errcode.New("messageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress")
+	}
+	if host != "localhost" {
+		return net.JoinHostPort(host, strconv.Itoa(cfg.Port)), nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -155,6 +151,23 @@ func (s *Service) listenAddress(ctx context.Context, cfg Config) (string, error)
 		return "", err
 	}
 	return net.JoinHostPort(ips[0].Unmap().String(), strconv.Itoa(cfg.Port)), nil
+}
+
+func canonicalLoopbackHost(host string) string {
+	if unbracketed, ok := strings.CutPrefix(host, "["); ok {
+		var closed bool
+		host, closed = strings.CutSuffix(unbracketed, "]")
+		if !closed {
+			return ""
+		}
+	}
+	if strings.EqualFold(host, "localhost") {
+		return "localhost"
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsLoopback() {
+		return ip.Unmap().String()
+	}
+	return ""
 }
 
 func (s *Service) serve(cfg Config, listener net.Listener) {
@@ -237,6 +250,7 @@ func (s *Service) stop(ctx context.Context) error {
 // are never credentials; each request gets a server with its current tool view.
 func (s *Service) Handler(cfg Config) http.Handler {
 	type principal struct{}
+	allowedHosts := []string{canonicalLoopbackHost(cfg.Host), "127.0.0.1", "::1", "localhost"}
 	transport := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		key := r.Context().Value(principal{}).(store.MCPKey)
 		return s.protocolServer(key, r.Context())
@@ -265,7 +279,8 @@ func (s *Service) Handler(cfg Config) http.Handler {
 			return
 		}
 		host, port, err := net.SplitHostPort(r.Host)
-		if err != nil || port != strconv.Itoa(cfg.Port) || !slices.Contains([]string{cfg.Host, "127.0.0.1", "::1", "localhost"}, host) || r.URL.RawQuery != "" {
+		host = canonicalLoopbackHost(host)
+		if err != nil || host == "" || port != strconv.Itoa(cfg.Port) || !slices.Contains(allowedHosts, host) || r.URL.RawQuery != "" {
 			http.Error(w, "Invalid MCP request target", http.StatusForbidden)
 			return
 		}
@@ -276,7 +291,7 @@ func (s *Service) Handler(cfg Config) http.Handler {
 		}
 		if len(origins) == 1 && origins[0] != "" {
 			u, err := url.Parse(origins[0])
-			if err != nil || u.Scheme != "http" || u.Host != r.Host || u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
+			if err != nil || u.Scheme != "http" || !strings.EqualFold(u.Host, r.Host) || u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
 				http.Error(w, "Invalid MCP origin", http.StatusForbidden)
 				return
 			}

@@ -32,6 +32,8 @@ const (
 	DefaultLowMemoryHistoryPoints = 20
 	// DefaultDiskInterval is the minimum delay between automatic root-disk probes.
 	DefaultDiskInterval = 10 * time.Second
+	// DefaultDetailInterval is the delay between automatic Linux process and mount samples.
+	DefaultDetailInterval = 10 * time.Second
 	// DefaultDiskTimeout is the default deadline for a single root-disk probe.
 	DefaultDiskTimeout = 3 * time.Second
 

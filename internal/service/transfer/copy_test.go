@@ -10,8 +10,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 )
@@ -80,6 +82,57 @@ func (w copyTestWriter) Write(data []byte) (int, error) {
 }
 
 func (copyTestWriter) Close() error { return nil }
+
+type manifestListingClient struct {
+	fileclient.Client
+	listing map[string][]fileclient.Entry
+	stats   map[string]fileclient.Entry
+	queries []string
+}
+
+func (c *manifestListingClient) ReadDir(_ context.Context, name string) ([]fileclient.Entry, error) {
+	return c.listing[name], nil
+}
+
+func (c *manifestListingClient) Stat(_ context.Context, name string) (fileclient.Entry, error) {
+	c.queries = append(c.queries, name)
+	entry, ok := c.stats[name]
+	if !ok {
+		return fileclient.Entry{}, fs.ErrNotExist
+	}
+	return entry, nil
+}
+
+func TestBuildTransferManifestReusesCompleteListing(t *testing.T) {
+	full := fileclient.Entry{Name: "full", Size: 8, Modified: time.Unix(1, 0), Mode: 0600, ModeKnown: true, ListStatKnown: true}
+	client := &manifestListingClient{
+		listing: map[string][]fileclient.Entry{
+			"/root":     {full, {Name: "incomplete", Size: 1}, {Name: "sub", Directory: true}},
+			"/root/sub": {full},
+		},
+		stats: map[string]fileclient.Entry{
+			"/root":            {Directory: true},
+			"/root/incomplete": {Name: "server-name", Size: 4},
+			"/root/sub":        {Directory: true},
+		},
+	}
+	root, err := buildTransferManifest(t.Context(), client, true, "/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/root", "/root/incomplete", "/root/sub"}; !slices.Equal(client.queries, want) {
+		t.Fatalf("Stat queried %v, want %v", client.queries, want)
+	}
+	if root.Total != 20 || root.Children[1].Entry.Name != "incomplete" || root.Children[2].Children[0].Source != "/root/sub/full" {
+		t.Fatalf("unexpected manifest: %+v", root)
+	}
+
+	full.Size++
+	client.stats["/root/full"] = full
+	if err := verifySourceUnchanged(t.Context(), client, root.Children[0]); err == nil {
+		t.Fatal("source verification accepted a file that changed after listing")
+	}
+}
 
 type directoryCollisionClient struct {
 	fileclient.Client

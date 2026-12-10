@@ -50,7 +50,7 @@ func dialPublicUpdateAddr(ctx context.Context, dialer *net.Dialer, network, addr
 	if err != nil {
 		return nil, err
 	}
-	if err := validateUpdateRemoteHost(host); err != nil {
+	if err := svccatalog.ValidateUpdateRemoteHost(host); err != nil {
 		return nil, err
 	}
 	if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
@@ -63,8 +63,8 @@ func dialPublicUpdateAddr(ctx context.Context, dialer *net.Dialer, network, addr
 	var allowed []netip.Addr
 	for _, ip := range ips {
 		ip = ip.Unmap()
-		if !isPublicUpdateIP(ip) {
-			return nil, fmt.Errorf("refusing non-public update IP %s", ip)
+		if err := svccatalog.ValidateUpdateIP(ip); err != nil {
+			return nil, err
 		}
 		allowed = append(allowed, ip)
 	}
@@ -82,21 +82,42 @@ func dialPublicUpdateAddr(ctx context.Context, dialer *net.Dialer, network, addr
 	return nil, lastErr
 }
 
-func isPublicUpdateIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return ip.IsValid() &&
-		!ip.IsLoopback() &&
-		!ip.IsLinkLocalUnicast() &&
-		!ip.IsLinkLocalMulticast() &&
-		!ip.IsPrivate() &&
-		!ip.IsUnspecified() &&
-		!ip.IsMulticast()
+type updateProxyKey struct{}
+
+type updateProxyTransport struct {
+	direct  http.RoundTripper
+	proxied *http.Transport
+	lookup  func(*http.Request) (*url.URL, error)
 }
 
-var proxyTransport = sync.OnceValue(func() *http.Transport {
-	transport := netproxy.Transport().Clone()
-	transport.ResponseHeaderTimeout = 30 * time.Second
-	return transport
+func newUpdateProxyTransport(direct http.RoundTripper, lookup func(*http.Request) (*url.URL, error)) *updateProxyTransport {
+	proxied := http.DefaultTransport.(*http.Transport).Clone()
+	proxied.ResponseHeaderTimeout = 30 * time.Second
+	proxied.Proxy = func(req *http.Request) (*url.URL, error) {
+		proxy, _ := req.Context().Value(updateProxyKey{}).(*url.URL)
+		if proxy == nil {
+			return nil, errors.New("update proxy transport requires a selected proxy")
+		}
+		return proxy, nil
+	}
+	return &updateProxyTransport{direct: direct, proxied: proxied, lookup: lookup}
+}
+
+func (t *updateProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	proxy, err := t.lookup(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxy == nil {
+		return t.direct.RoundTrip(req)
+	}
+	// Use the selected proxy for this request. A second lookup could return
+	// DIRECT, where the transport must use the checked dialer instead.
+	return t.proxied.RoundTrip(req.WithContext(context.WithValue(req.Context(), updateProxyKey{}, proxy)))
+}
+
+var proxyTransport = sync.OnceValue(func() *updateProxyTransport {
+	return newUpdateProxyTransport(directTransport, netproxy.Proxy)
 })
 
 // stalledReadCloser aborts an update response body if no bytes arrive within
@@ -229,7 +250,7 @@ func (s UpdateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 	if target.Scheme != "https" || target.Host == "" || target.User != nil {
 		return nil, fmt.Errorf("refusing to download %s: updates need HTTPS", rawURL)
 	}
-	if err := validateUpdateRemoteHost(target.Host); err != nil {
+	if err := svccatalog.ValidateUpdateRemoteHost(target.Host); err != nil {
 		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -238,7 +259,7 @@ func (s UpdateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 	}
 	// GitHub's API rejects requests without a User-Agent.
 	request.Header.Set("User-Agent", "burrow-updater")
-	transport := directTransport
+	var transport http.RoundTripper = directTransport
 	if s.SystemProxy {
 		transport = proxyTransport()
 	}
@@ -290,26 +311,6 @@ func allowedUpdateAssetURL(rawURL string) error {
 	return fmt.Errorf("refusing update download URL from untrusted origin %q", rawURL)
 }
 
-func validateUpdateRemoteHost(host string) error {
-	if host == "" {
-		return errors.New("update URL is missing a host")
-	}
-	hostname := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		hostname = h
-	}
-	hostname = strings.Trim(hostname, "[]")
-	if strings.EqualFold(hostname, "localhost") || strings.HasSuffix(strings.ToLower(hostname), ".localhost") {
-		return fmt.Errorf("refusing local update host %q", hostname)
-	}
-	if ip, err := netip.ParseAddr(hostname); err == nil {
-		if !isPublicUpdateIP(ip) {
-			return fmt.Errorf("refusing non-public update IP %s", ip.Unmap())
-		}
-	}
-	return nil
-}
-
 func checkUpdateRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) > 5 {
 		return errors.New("stopped after 5 update redirects")
@@ -317,7 +318,7 @@ func checkUpdateRedirect(req *http.Request, via []*http.Request) error {
 	if req.URL == nil || req.URL.Scheme != "https" || req.URL.Host == "" || req.URL.User != nil {
 		return fmt.Errorf("refusing update redirect to %v: updates need HTTPS", req.URL)
 	}
-	return validateUpdateRemoteHost(req.URL.Host)
+	return svccatalog.ValidateUpdateRemoteHost(req.URL.Host)
 }
 
 // UpdateConfig configures MyGo's updater channel, network settings, and

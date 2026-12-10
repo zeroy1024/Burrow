@@ -25,6 +25,58 @@ func loopbackSFTPPath(name string) string {
 	return filepath.ToSlash(name)
 }
 
+func TestSFTPReadDirMarksOnlyCompleteRegularFileStats(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{"full": "data", "empty": "", "epoch": "old"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	epoch := time.Unix(0, 0)
+	if err := os.Chtimes(filepath.Join(root, "epoch"), epoch, epoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	local, remote := net.Pipe()
+	server, err := sftp.NewServer(remote, sftp.WithServerWorkingDirectory(root))
+	if err != nil {
+		local.Close()
+		remote.Close()
+		t.Fatal(err)
+	}
+	defer server.Close()
+	defer local.Close()
+	go server.Serve()
+	wire, err := sftp.NewClientPipe(local, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &sftpClient{
+		client:   wire,
+		stream:   local,
+		cancel:   func() {},
+		done:     make(chan struct{}),
+		readGate: make(chan struct{}, 1),
+	}
+	defer client.Close()
+
+	entries, err := client.ReadDir(t.Context(), loopbackSFTPPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 4 {
+		t.Fatalf("ReadDir returned %d entries, want 4", len(entries))
+	}
+	for _, entry := range entries {
+		if entry.ListStatKnown != (entry.Name == "full") {
+			t.Errorf("%q ListStatKnown = %v", entry.Name, entry.ListStatKnown)
+		}
+	}
+}
+
 func TestSFTPFileStreamReusesWorkerAndBufferAndRenameMetadata(t *testing.T) {
 	root := t.TempDir()
 	c1, c2 := net.Pipe()

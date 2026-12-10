@@ -222,10 +222,23 @@ func ForwardTarget(host string, port int) (string, error) {
 // ForwardListener owns a local listener and its active forwarding streams.
 type ForwardListener struct {
 	listener *net.TCPListener
+	traffic  *ForwardTraffic
 	cancel   context.CancelFunc
 	done     chan struct{}
 	err      error
 }
+
+// ForwardTraffic counts payload written to the local client and to the remote
+// tunnel. It can still be sampled after the listener has stopped.
+type ForwardTraffic struct {
+	in, out atomic.Int64
+}
+
+func (t *ForwardTraffic) Bytes() (in, out int64) {
+	return t.in.Load(), t.out.Load()
+}
+
+func (f *ForwardListener) Traffic() *ForwardTraffic { return f.traffic }
 
 // ListenForward listens on the supplied local IP and opens destinations through this SSH transport.
 // An empty target serves SOCKS5 CONNECT. Otherwise target must come from ForwardTarget.
@@ -254,7 +267,7 @@ func (c *Connection) ListenForward(ctx context.Context, bind netip.AddrPort, tar
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	forward := &ForwardListener{listener: listener, cancel: cancel, done: make(chan struct{})}
+	forward := &ForwardListener{listener: listener, traffic: new(ForwardTraffic), cancel: cancel, done: make(chan struct{})}
 	if !l.bindWorker(func() {
 		cancel()
 		listener.Close()
@@ -306,7 +319,7 @@ func (f *ForwardListener) serve(ctx context.Context, c *Connection, target strin
 		case slots <- struct{}{}:
 			clients.Go(func() {
 				defer func() { <-slots }()
-				c.serveForwardClient(ctx, client, target, destinationError)
+				c.serveForwardClient(ctx, client, target, destinationError, f.traffic)
 			})
 		default:
 			client.Close()
@@ -314,7 +327,7 @@ func (f *ForwardListener) serve(ctx context.Context, c *Connection, target strin
 	}
 }
 
-func (c *Connection) serveForwardClient(ctx context.Context, client *net.TCPConn, target string, destinationError func(error)) {
+func (c *Connection) serveForwardClient(ctx context.Context, client *net.TCPConn, target string, destinationError func(error), traffic *ForwardTraffic) {
 	defer client.Close()
 	stopLocal := context.AfterFunc(ctx, func() { client.Close() })
 	defer stopLocal()
@@ -357,7 +370,7 @@ func (c *Connection) serveForwardClient(ctx context.Context, client *net.TCPConn
 			return
 		}
 	}
-	relayForward(client, remote.(*tunnelConn))
+	relayForward(client, remote.(*tunnelConn), traffic)
 }
 
 type halfCloseConn interface {
@@ -365,9 +378,20 @@ type halfCloseConn interface {
 	CloseWrite() error
 }
 
-func relayForward(left, right halfCloseConn) {
-	copyTo := func(dst, src halfCloseConn) {
-		if _, err := io.Copy(dst, src); err == nil {
+type forwardWriter struct {
+	io.Writer
+	total *atomic.Int64
+}
+
+func (w forwardWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	w.total.Add(int64(n))
+	return n, err
+}
+
+func relayForward(left, right halfCloseConn, traffic *ForwardTraffic) {
+	copyTo := func(dst, src halfCloseConn, total *atomic.Int64) {
+		if _, err := io.Copy(forwardWriter{Writer: dst, total: total}, src); err == nil {
 			if err := dst.CloseWrite(); err == nil {
 				return
 			}
@@ -376,8 +400,8 @@ func relayForward(left, right halfCloseConn) {
 		right.Close()
 	}
 	var sender sync.WaitGroup
-	sender.Go(func() { copyTo(right, left) })
-	copyTo(left, right)
+	sender.Go(func() { copyTo(right, left, &traffic.out) })
+	copyTo(left, right, &traffic.in)
 	sender.Wait()
 }
 

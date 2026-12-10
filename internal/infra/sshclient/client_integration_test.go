@@ -391,6 +391,42 @@ func TestSSHIntegrationConcurrentSessions(t *testing.T) {
 	}
 }
 
+func TestSSHIntegrationUserOpenPreemptsDiskProbeAtCapacity(t *testing.T) {
+	fixture := sshFixture(t)
+	connection, err := sshclient.Dial(t.Context(), fixture.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close(); waitConnection(t, connection) })
+	for range 9 {
+		shell, err := connection.OpenShell(t.Context(), sshclient.ShellOptions{Columns: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { shell.Close() })
+		go io.Copy(io.Discard, shell)
+	}
+	probeCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	probe, err := fileclient.NewMonitorSFTP(probeCtx, connection, cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+
+	client, err := fileclient.NewSFTP(t.Context(), connection)
+	if err != nil {
+		t.Fatalf("SFTP failed to open after the monitor yielded: %v", err)
+	}
+	defer client.Close()
+	if probeCtx.Err() == nil {
+		t.Fatal("disk probe remained active after yielding")
+	}
+	if _, err := client.InitialPath(t.Context()); err != nil {
+		t.Fatalf("user SFTP subsystem failed to initialize: %v", err)
+	}
+}
+
 func TestSSHIntegrationSharedConnection(t *testing.T) {
 	fixture := sshFixture(t)
 	var authentications atomic.Int32

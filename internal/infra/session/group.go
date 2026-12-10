@@ -341,6 +341,10 @@ func (s *ShellServices) Listen(bind netip.AddrPort, target string, onError func(
 
 func (f *Forward) Context() context.Context { return f.ctx }
 func (f *Forward) Wait() error              { return f.listener.Wait() }
+func (f *Forward) Traffic() *sshclient.ForwardTraffic {
+	return f.listener.Traffic()
+}
+
 func (f *Forward) Close() {
 	delete(f.owner.forwards, f)
 	f.cancel()

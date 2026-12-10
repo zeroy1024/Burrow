@@ -40,6 +40,8 @@ type Entry struct {
 	Owner       string
 	Mode        fs.FileMode
 	ModeKnown   bool
+	// ListStatKnown marks a listed regular file with a known size and mtime.
+	ListStatKnown bool `json:"-"`
 }
 
 // These optional capabilities keep transport clients and existing adapters

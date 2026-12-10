@@ -87,7 +87,20 @@ func NewSFTP(ctx context.Context, owner *sshclient.Connection, options ...SFTPOp
 	}, options...)
 }
 
+// NewMonitorSFTP opens the short-lived subsystem used for root-disk sampling.
+func NewMonitorSFTP(ctx context.Context, owner *sshclient.Connection, onYield func()) (Client, error) {
+	// The connection already admits one monitor channel. Taking the normal
+	// initializer reservation here would make a user wait before it can yield.
+	return initSFTP(ctx, owner, false, func(channelCtx context.Context) (io.ReadWriteCloser, error) {
+		return owner.OpenMonitorSFTP(channelCtx, onYield)
+	})
+}
+
 func newSFTP(ctx context.Context, owner *sshclient.Connection, open func(context.Context) (io.ReadWriteCloser, error), options ...SFTPOptions) (Client, error) {
+	return initSFTP(ctx, owner, true, open, options...)
+}
+
+func initSFTP(ctx context.Context, owner *sshclient.Connection, reserve bool, open func(context.Context) (io.ReadWriteCloser, error), options ...SFTPOptions) (Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -99,20 +112,23 @@ func newSFTP(ctx context.Context, owner *sshclient.Connection, open func(context
 	if err != nil {
 		return nil, err
 	}
-	sftpInitializers.Lock()
-	if _, pending := sftpInitializers.owners[owner]; pending {
-		sftpInitializers.Unlock()
-		return nil, ErrSFTPInitPending
-	}
-	initializerDone := make(chan struct{})
-	sftpInitializers.owners[owner] = initializerDone
-	sftpInitializers.Unlock()
-	releaseInitializer := sync.OnceFunc(func() {
+	releaseInitializer := func() {}
+	if reserve {
 		sftpInitializers.Lock()
-		delete(sftpInitializers.owners, owner)
-		close(initializerDone)
+		if _, pending := sftpInitializers.owners[owner]; pending {
+			sftpInitializers.Unlock()
+			return nil, ErrSFTPInitPending
+		}
+		initializerDone := make(chan struct{})
+		sftpInitializers.owners[owner] = initializerDone
 		sftpInitializers.Unlock()
-	})
+		releaseInitializer = sync.OnceFunc(func() {
+			sftpInitializers.Lock()
+			delete(sftpInitializers.owners, owner)
+			close(initializerDone)
+			sftpInitializers.Unlock()
+		})
+	}
 
 	channelCtx, cancelChannel := context.WithCancel(ctx)
 	setupCtx, cancelSetup := context.WithTimeout(ctx, 20*time.Second)
@@ -291,7 +307,7 @@ func (c *sftpClient) wirePath(name string) (string, error) {
 	return c.codec.encode(name)
 }
 
-func (c *sftpClient) entry(info os.FileInfo) (Entry, error) {
+func (c *sftpClient) entry(info os.FileInfo, fromListing bool) (Entry, error) {
 	if info.Size() < 0 {
 		return Entry{}, fmt.Errorf("SFTP entry size exceeds the supported range: %w", fs.ErrInvalid)
 	}
@@ -304,6 +320,9 @@ func (c *sftpClient) entry(info os.FileInfo) (Entry, error) {
 	if stat, ok := info.Sys().(*sftp.FileStat); ok {
 		entry.Owner = strconv.FormatUint(uint64(stat.UID), 10) + ":" + strconv.FormatUint(uint64(stat.GID), 10)
 		entry.Mode, entry.ModeKnown = info.Mode(), stat.Mode != 0
+		// FileStat omits the wire's attribute-presence flags, so zero sizes
+		// and epoch timestamps still need an Lstat before planning.
+		entry.ListStatKnown = fromListing && stat.Mode&0o170000 == 0o100000 && stat.Size != 0 && stat.Mtime != 0
 	}
 	return entry, nil
 }
@@ -319,7 +338,7 @@ func (c *sftpClient) ReadDir(ctx context.Context, directory string) ([]Entry, er
 	}
 	entries := make([]Entry, 0, len(infos))
 	for _, info := range infos {
-		entry, err := c.entry(info)
+		entry, err := c.entry(info, true)
 		if err != nil {
 			return nil, err
 		}
@@ -340,7 +359,7 @@ func (c *sftpClient) Stat(ctx context.Context, name string) (Entry, error) {
 	if err != nil {
 		return Entry{}, fmt.Errorf("stat SFTP entry: %w", err)
 	}
-	return c.entry(info)
+	return c.entry(info, false)
 }
 
 func (c *sftpClient) StatFilesystem(ctx context.Context, name string) (FilesystemStats, error) {

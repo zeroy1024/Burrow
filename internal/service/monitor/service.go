@@ -88,8 +88,9 @@ type target struct {
 	sampleSem chan struct{}
 	// pokeCh notifies an active poll loop that RefreshNow just completed a sample.
 	pokeCh chan struct{}
-	// lastSampleAt is owned exclusively by the holder of sampleSem.
+	// Sample timestamps are owned exclusively by the holder of sampleSem.
 	lastSampleAt time.Time
+	lastDetailAt time.Time
 
 	// All fields below are protected by Service.mu.
 	rev             uint64
@@ -796,6 +797,9 @@ func (s *Service) executeSample(callerCtx context.Context, t *target, fromPoll b
 		return false, ErrTargetDetached
 	}
 	defer func() { <-t.sampleSem }()
+	if err := callerCtx.Err(); err != nil {
+		return false, err
+	}
 
 	s.mu.Lock()
 	if s.closed || s.targets[t.key] != t || t.ctx.Err() != nil || transportClosed(t.transportDone) {
@@ -819,6 +823,7 @@ func (s *Service) executeSample(callerCtx context.Context, t *target, fromPoll b
 	if needsReset {
 		sampler.Reset()
 		t.lastSampleAt = time.Time{}
+		t.lastDetailAt = time.Time{}
 	}
 
 	var release func()
@@ -836,18 +841,31 @@ func (s *Service) executeSample(callerCtx context.Context, t *target, fromPoll b
 	}
 
 	started := s.now()
+	sample := sampler.Sample
+	detail := true
+	if base, ok := sampler.(hostinfo.BaseSampler); ok {
+		if !t.lastSampleAt.IsZero() && (started.Before(t.lastSampleAt) || started.Sub(t.lastSampleAt) > s.freshWindow) {
+			sampler.Reset()
+			t.lastDetailAt = time.Time{}
+		}
+		detail = !fromPoll || t.lastDetailAt.IsZero() || started.Sub(t.lastDetailAt) >= DefaultDetailInterval
+		if !detail {
+			sample = base.SampleBase
+		}
+	}
 	sampleCtx, cancel := context.WithTimeout(callerCtx, s.sampleTimeout)
 	defer cancel()
 	stopTargetCancel := context.AfterFunc(t.ctx, cancel)
 	defer stopTargetCancel()
 
-	metrics, sampleErr := sampler.Sample(sampleCtx)
+	metrics, sampleErr := sample(sampleCtx)
 	if t.ctx.Err() != nil || transportClosed(t.transportDone) {
 		return false, ErrTargetDetached
 	}
 	if callerCtx.Err() != nil {
 		sampler.Reset()
 		t.lastSampleAt = time.Time{}
+		t.lastDetailAt = time.Time{}
 		return false, callerCtx.Err()
 	}
 
@@ -856,12 +874,18 @@ func (s *Service) executeSample(callerCtx context.Context, t *target, fromPoll b
 		if at.Before(started) || at.Sub(started) > s.sampleTimeout {
 			sampler.Reset()
 			t.lastSampleAt = time.Time{}
+			t.lastDetailAt = time.Time{}
 			return true, nil
 		}
 		if !t.lastSampleAt.IsZero() && (at.Before(t.lastSampleAt) || at.Sub(t.lastSampleAt) > s.freshWindow) {
 			metrics.CPU, metrics.Down, metrics.Up, metrics.Top = nil, nil, nil, nil
 		}
 		t.lastSampleAt = at
+		if detail {
+			t.lastDetailAt = started
+		}
+	} else if !errors.Is(sampleErr, hostinfo.ErrSamplingDeferred) {
+		t.lastDetailAt = time.Time{}
 	}
 
 	s.publishSample(t, samplerGen, at, metrics, sampleErr, fromPoll)
@@ -891,6 +915,12 @@ func (s *Service) publishSample(t *target, samplerGen uint64, at time.Time, metr
 	}
 
 	t.history.add(at, metrics, s.historyWindow, s.maxHistoryPoints)
+	if errors.Is(err, hostinfo.ErrSamplingDeferred) {
+		t.rev = s.nextRevLocked()
+		s.mu.Unlock()
+		s.notifyDirty(t.key)
+		return
+	}
 	if err != nil {
 		s.stopFreshTimerLocked(t)
 		t.fresh = false
@@ -1004,7 +1034,9 @@ func (s *Service) runDiskProbe(
 		if t.diskIdentity == flight.key {
 			now := s.now()
 			t.diskNext = now.Add(s.diskInterval)
-			if err != nil {
+			if errors.Is(err, hostinfo.ErrSamplingDeferred) {
+				// A user channel took precedence; retain the last disk reading.
+			} else if err != nil {
 				t.diskStats = nil
 				t.diskErr = err
 				t.diskErrorText = errcode.FromError(err)

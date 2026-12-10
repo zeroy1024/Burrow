@@ -112,6 +112,86 @@ func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, desc strin
 	t.Fatalf("timed out waiting for %s", desc)
 }
 
+type cadenceSampler struct {
+	*fakeSampler
+	clock *fakeClock
+	calls chan bool
+}
+
+func (f cadenceSampler) Sample(ctx context.Context) (hostinfo.Metrics, error) {
+	f.clock.Advance(monitor.DefaultPollInterval)
+	select {
+	case f.calls <- true:
+	case <-ctx.Done():
+		return hostinfo.Metrics{}, ctx.Err()
+	}
+	return f.fakeSampler.Sample(ctx)
+}
+
+func (f cadenceSampler) SampleBase(ctx context.Context) (hostinfo.Metrics, error) {
+	f.clock.Advance(monitor.DefaultPollInterval)
+	select {
+	case f.calls <- false:
+	case <-ctx.Done():
+		return hostinfo.Metrics{}, ctx.Err()
+	}
+	return f.fakeSampler.Sample(ctx)
+}
+
+func TestLinuxDetailSamplesRunLessOftenThanBaseSamples(t *testing.T) {
+	clock := newFakeClock(time.Unix(100, 0))
+	sampler := cadenceSampler{fakeSampler: &fakeSampler{}, clock: clock, calls: make(chan bool, 32)}
+	svc := monitor.New(monitor.Options{
+		PollInterval: 5 * time.Millisecond,
+		FreshWindow:  monitor.DefaultPollInterval + monitor.DefaultSampleTimeout,
+		Now:          clock.Now,
+		NewSampler:   func(hostinfo.Platform, hostinfo.Runner) hostinfo.Sampler { return sampler },
+	})
+	defer svc.Close()
+	svc.Attach("linux", nil, hostinfo.Linux)
+	deadline := time.After(time.Second)
+	for index, want := range []bool{true, false, false, false, false, true} {
+		select {
+		case full := <-sampler.calls:
+			if full != want {
+				t.Fatalf("sample %d full = %v, want %v", index, full, want)
+			}
+		case <-deadline:
+			t.Fatalf("missing sample %d", index)
+		}
+	}
+}
+
+func TestDeferredSampleKeepsLastReadingAndRecordsGap(t *testing.T) {
+	clock := newFakeClock(time.Unix(100, 0))
+	var deferred atomic.Bool
+	sampler := &fakeSampler{sampleFn: func(context.Context, int) (hostinfo.Metrics, error) {
+		if deferred.Load() {
+			return hostinfo.Metrics{}, hostinfo.ErrSamplingDeferred
+		}
+		return hostinfo.Metrics{CPU: f64(25)}, nil
+	}}
+	svc := monitor.New(monitor.Options{
+		Now: clock.Now, NewSampler: func(hostinfo.Platform, hostinfo.Runner) hostinfo.Sampler { return sampler },
+	})
+	defer svc.Close()
+	svc.Attach("linux", nil, hostinfo.Linux)
+	svc.SetVisible("linux", false)
+	if err := svc.RefreshNow(t.Context(), "linux"); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Second)
+	deferred.Store(true)
+	if err := svc.RefreshNow(t.Context(), "linux"); !errors.Is(err, hostinfo.ErrSamplingDeferred) {
+		t.Fatalf("refresh returned %v", err)
+	}
+	snap, ok := svc.Snapshot("linux")
+	if !ok || snap.LastError != nil || snap.Metrics == nil || snap.Metrics.CPU == nil || *snap.Metrics.CPU != 25 ||
+		len(snap.History.CPU) != 2 || snap.History.CPU[1].Value != nil {
+		t.Fatalf("deferred sample did not preserve the reading and record a gap: %+v", snap)
+	}
+}
+
 func TestSplitUptimeBounds(t *testing.T) {
 	for _, bad := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1), 1e15 + 1, 2e19} {
 		v := bad

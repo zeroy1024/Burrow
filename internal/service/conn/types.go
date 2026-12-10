@@ -232,8 +232,9 @@ type ForwardSnapshot struct {
 	Testing     bool
 	StartError  errcode.Text
 	TargetError errcode.Text
-	BytesIn     int64
-	BytesOut    int64
+	// Payload bytes received from and sent to the remote side in the most recent listener run.
+	BytesIn  int64
+	BytesOut int64
 }
 
 // GroupSnapshot is an immutable pure-value view of one connection group.

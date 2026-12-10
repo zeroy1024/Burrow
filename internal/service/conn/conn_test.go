@@ -1279,13 +1279,18 @@ func TestPortForwardingLifecycleSyncAndTargetTest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial local forward %s: %v", started.ListenAddr, err)
 	}
-	if _, err := io.WriteString(conn, "ping-forward"); err != nil {
+	const payload = "ping-forward"
+	if _, err := io.WriteString(conn, payload); err != nil {
 		t.Fatal(err)
 	}
-	reply := make([]byte, len("ping-forward"))
-	if _, err := io.ReadFull(conn, reply); err != nil || string(reply) != "ping-forward" {
+	reply := make([]byte, len(payload))
+	if _, err := io.ReadFull(conn, reply); err != nil || string(reply) != payload {
 		t.Fatalf("forward echo = %q, err=%v", reply, err)
 	}
+	waitUntil(t, time.Second, func() bool {
+		snapshot := svc.ForwardSnapshots(ScopeTerminal, "tab-fwd")[0]
+		return snapshot.BytesIn == int64(len(payload)) && snapshot.BytesOut == int64(len(payload))
+	}, "running forward did not count both directions")
 	conn.Close()
 
 	// TestForward verifies target reachability through SSH connection.
@@ -1309,8 +1314,19 @@ func TestPortForwardingLifecycleSyncAndTargetTest(t *testing.T) {
 	if err := svc.StopForward(ScopeTerminal, "tab-fwd", "rule-1"); err != nil {
 		t.Fatalf("StopForward: %v", err)
 	}
-	if got := svc.ForwardSnapshots(ScopeTerminal, "tab-fwd")[0].Status; got != ForwardStopped {
-		t.Fatalf("StopForward status=%q, want stopped", got)
+	stopped := svc.ForwardSnapshots(ScopeTerminal, "tab-fwd")[0]
+	if stopped.Status != ForwardStopped || stopped.BytesIn != int64(len(payload)) || stopped.BytesOut != int64(len(payload)) {
+		t.Fatalf("StopForward did not retain traffic totals: %+v", stopped)
+	}
+	restarted, err := svc.StartForward(ScopeTerminal, "tab-fwd", rule, true)
+	if err != nil {
+		t.Fatalf("restart forward: %v", err)
+	}
+	if restarted.BytesIn != 0 || restarted.BytesOut != 0 {
+		t.Fatalf("restarted forward inherited previous traffic: %+v", restarted)
+	}
+	if err := svc.StopForward(ScopeTerminal, "tab-fwd", "rule-1"); err != nil {
+		t.Fatal(err)
 	}
 	if err := svc.RemoveForward(ScopeTerminal, "tab-fwd", "rule-1"); err != nil {
 		t.Fatalf("RemoveForward: %v", err)
