@@ -85,15 +85,15 @@ func TestShellCommandHasNoNewlinesAndPassesShellSyntax(t *testing.T) {
 }
 
 func TestLinuxCollectorPreservesFileBudgetAndFraming(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("collector requires Linux /proc")
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a POSIX shell")
 	}
 	payload := strings.Repeat("line with whitespace \t and %s\n", 500) + "final line"
 	path := filepath.Join(t.TempDir(), "mountinfo")
 	if err := os.WriteFile(path, []byte(payload), 0600); err != nil {
 		t.Fatal(err)
 	}
-	script := linuxCollectorPrelude + `
+	script := linuxCollectorShell + `
 emit_file at_limit "$1" "$2"
 emit_file over_limit "$1" "$3"
 emit_file missing "$1.missing" "$2"

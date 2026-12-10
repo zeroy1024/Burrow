@@ -151,14 +151,10 @@ func monitorNumber(text string) (float64, bool) {
 // Per-file and process budgets keep an oversized optional section below Exec's
 // output limit without discarding the other metrics.
 // Chunking limits how often the shell recopies the accumulated file.
-const linuxCollectorPrelude = `LC_ALL=C
+const linuxCollectorShell = `LC_ALL=C
 export LC_ALL
 monitor_nl=$(printf '\n.')
 monitor_nl=${monitor_nl%.}
-if ! { IFS= read -r monitor_os < /proc/sys/kernel/ostype; } 2>/dev/null || [ "$monitor_os" != Linux ]; then
-  printf 'error\000linux_proc_unavailable\000'
-  exit 0
-fi
 read_file() {
   monitor_body=
   monitor_chunk=
@@ -185,6 +181,13 @@ emit_file() {
   read_file "$2" "$3"
   printf '%s\000%s\000' "$1" "$monitor_body"
 }
+`
+
+const linuxCollectorPrelude = linuxCollectorShell + `
+if ! { IFS= read -r monitor_os < /proc/sys/kernel/ostype; } 2>/dev/null || [ "$monitor_os" != Linux ]; then
+  printf 'error\000linux_proc_unavailable\000'
+  exit 0
+fi
 `
 
 const monitorBaseScript = "printf '__SSH_DESK_MONITOR_V2__\\000'\n" + linuxCollectorPrelude + `
