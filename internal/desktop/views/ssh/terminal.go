@@ -223,7 +223,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	if multiple {
 		headerHeight = surface.Size.PaneHeader
 	}
-	topPadding, bottomPadding := headerHeight+8, surface.Size.PaneStatusBar+8
+	topPadding, bottomPadding := headerHeight+vt.TopInset(headerHeight, 8), surface.Size.PaneStatusBar+8
 	v.paneMotion(c, pane, tab, placement)
 	focused := tab.Focused == session
 	if animate := v.deps.AnimateStartupPane; animate != nil {

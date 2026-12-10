@@ -461,7 +461,7 @@ func (t *Terminal) Snapshot() (Snapshot, error) {
 	font.Size = t.font.Size
 	return Snapshot{
 		Data: t.g.formatScreen(true, true), Font: font, Columns: t.g.cols, Rows: t.g.rows,
-		TopInset: topInset + t.layout.visibleHistoryHeight(bar.Total-bar.Len, page.Y),
+		TopInset: TopInset(t.layout.Header, t.layout.Side) + t.layout.visibleHistoryHeight(bar.Total-bar.Len, page.Y),
 	}, nil
 }
 func (t *Terminal) History() []byte {

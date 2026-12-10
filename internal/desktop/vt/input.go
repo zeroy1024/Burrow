@@ -616,15 +616,25 @@ type Layout struct {
 
 const topInset = 2
 
+// TopInset returns the vertical gap between the pane header (or top edge when
+// header is zero) and the first terminal row.
+func TopInset(header, side float32) float32 {
+	if header > 0 {
+		return topInset
+	}
+	return max(topInset, side)
+}
+
 func NewLayout(width, height, header, footer, side, cellWidth, lineHeight float32) Layout {
 	cols, rows := 1, 1
+	inset := TopInset(header, side)
 	if cellWidth > 0 {
 		cols = min(max(1, int((width-2*side)/cellWidth)), 65535)
 	}
 	if lineHeight > 0 {
-		rows = min(max(1, int((height-header-footer-topInset)/lineHeight)), 65535)
+		rows = min(max(1, int((height-header-footer-inset)/lineHeight)), 65535)
 	}
-	return Layout{Columns: cols, Rows: rows, Width: width, Height: height, Header: header, Footer: footer, Side: side, CellWidth: cellWidth, LineHeight: lineHeight, GridTop: header + topInset}
+	return Layout{Columns: cols, Rows: rows, Width: width, Height: height, Header: header, Footer: footer, Side: side, CellWidth: cellWidth, LineHeight: lineHeight, GridTop: header + inset}
 }
 
 func (l Layout) RowTop(viewportY int) float32 {

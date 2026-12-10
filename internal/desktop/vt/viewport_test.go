@@ -357,6 +357,10 @@ func TestFixedGridInsets(t *testing.T) {
 			t.Errorf("height %v: first row at %v, %d rows, bottom gap %v; want 38, %d, %v", tc.height, l.GridTop, l.Rows, gap, tc.rows, tc.bottom)
 		}
 	}
+	single := NewLayout(432, 700, 0, 32, 8, 8, 19)
+	if single.GridTop != 8 {
+		t.Errorf("headerless pane first row at %v, want 8 to match side inset", single.GridTop)
+	}
 }
 
 func TestFixedPageOrigin(t *testing.T) {
