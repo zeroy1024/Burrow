@@ -6,6 +6,24 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+## 0.1.16 - 2026-12-10
+
+- Simplify workspace card styling and smooth pane resize, zoom, and startup animations. Align terminal rows before and after connecting and while dragging disconnected splits. Keep inactive file pane outlines visible with Increase Contrast.
+- Match MCP AI session cards and terminal output to the Shell theme.
+- Send local port forwarding directly through SSH channels and correct its traffic totals. Improve SSH and WireGuard connection handling and preserve resumable overwrite progress on Windows.
+- Reuse SFTP directory metadata when available. Reduce Linux monitoring overhead, refresh detailed samples less often, and prioritize terminals and SFTP when they share an SSH connection.
+- Keep MCP transfer audit records when stopping the service and limit captured audit response bodies to 4 MiB. Improve recovery after interruptions during startup, shutdown, and transfer persistence.
+- Use a private local key file for automatic Vault unlock on all platforms. Existing macOS Keychain-backed Vaults migrate on upgrade and may prompt once for access to the old key.
+
+**简体中文**
+
+- 简化工作区卡片样式，改善调整分屏、缩放和启动时的动画。终端连接前后与拖动未连接分屏时，正文位置保持对齐。开启增强对比度后，失焦文件窗格的描边仍完整可见。
+- MCP 的 AI 会话卡片和终端输出跟随 Shell 主题。
+- 本地端口转发直接使用 SSH 通道，并修正流量统计。改善 SSH 和 WireGuard 连接处理，Windows 覆盖传输中断后可保留续传进度。
+- 复用可用的 SFTP 目录信息，降低 Linux 监控开销并减少详细采样频率。共用 SSH 连接时，优先保障终端和 SFTP。
+- 停止 MCP 服务后仍保留传输审计记录，审计响应正文的采集上限调整为 4 MiB。改善启动、退出和传输保存中断后的恢复。
+- 各平台的凭据库自动解锁均使用私有本地密钥文件。旧版 macOS 钥匙串凭据库会在升级时迁移，可能需要一次性授权读取旧密钥。
+
 ## 0.1.15 - 2026-12-08
 
 - Fix high idle CPU usage caused by repeated MCP refreshes. Keep live AI activity responsive, load audit data when the MCP page is visible, and load per-file records when you open an audit detail.
