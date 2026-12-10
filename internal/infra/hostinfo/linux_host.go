@@ -1,8 +1,11 @@
 package hostinfo
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"math"
 	"sort"
 	"strconv"
@@ -14,7 +17,10 @@ import (
 
 // Linux reads /proc through POSIX shell builtins, so it needs no procps.
 
-const linuxMountLimit = 131072
+const (
+	linuxMountInfoPath  = "/proc/self/mountinfo"
+	linuxRootMountLimit = 128 * 1024
+)
 
 type linuxCollector struct{}
 
@@ -96,11 +102,19 @@ func (s *linuxSampler) Disk(ctx context.Context, key string) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	mounts, err := files.ReadFile(ctx, "/proc/self/mountinfo", linuxMountLimit)
+	var actual monitorRoot
+	err = files.ReadFile(ctx, linuxMountInfoPath, func(source io.Reader) error {
+		mounts, err := readRootMounts(source)
+		if err != nil {
+			return err
+		}
+		actual = parseMonitorRoot(mounts)
+		return nil
+	})
 	if err != nil {
 		return Usage{}, err
 	}
-	if actual := parseMonitorRoot(string(mounts)); actual.identity == "" || actual.identity != key {
+	if actual.identity == "" || actual.identity != key {
 		return Usage{}, errcode.New("messageTheSftpRootMountDoesNotMatchTheCurrentSshSession")
 	}
 	return usage, nil
@@ -208,8 +222,23 @@ emit_file uptime /proc/uptime 1024
 emit_file load /proc/loadavg 1024
 `
 
-const monitorScript = monitorBaseScript + `
-emit_file mounts /proc/self/mountinfo 131072
+const linuxRootMountShell = `
+emit_root_mounts() {
+  monitor_mounts=
+  if ! {
+    while IFS=' ' read -r monitor_mount_id monitor_parent_id monitor_dev monitor_root monitor_point monitor_rest || [ -n "$monitor_rest" ]; do
+      [ "$monitor_point" = / ] || continue
+      monitor_mount_line="$monitor_mount_id $monitor_parent_id $monitor_dev $monitor_root $monitor_point $monitor_rest$monitor_nl"
+      if [ "$((${#monitor_mounts} + ${#monitor_mount_line}))" -gt "$2" ]; then monitor_mounts=; break; fi
+      monitor_mounts="$monitor_mounts$monitor_mount_line"
+    done < "$1"
+  } 2>/dev/null; then monitor_mounts=; fi
+  printf 'mounts\000%s\000' "$monitor_mounts"
+}
+`
+
+var monitorScript = monitorBaseScript + linuxRootMountShell + `
+emit_root_mounts ` + linuxMountInfoPath + ` ` + strconv.Itoa(linuxRootMountLimit) + `
 monitor_count=0
 monitor_bytes=0
 monitor_top=ok
@@ -567,6 +596,58 @@ func osReleaseValue(text, key string) string {
 	return ""
 }
 
+type mountInfoLimitError struct{}
+
+func (mountInfoLimitError) Error() string {
+	return errcode.Concat("", errcode.Key("messageSftpReadOf"), errcode.RawText(linuxMountInfoPath),
+		errcode.Key("messageExceededTheCollectionLimit")).String()
+}
+
+func mountInfoSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\r' || r == '\n' }
+
+func mountInfoPoint(line []byte) []byte {
+	column := 1
+	for field := range bytes.FieldsFuncSeq(line, mountInfoSpace) {
+		if column == 5 {
+			return field
+		}
+		column++
+	}
+	return nil
+}
+
+func readRootMounts(source io.Reader) (string, error) {
+	reader := bufio.NewReaderSize(source, 32*1024)
+	var roots strings.Builder
+	for {
+		line, err := reader.ReadSlice('\n')
+		point := mountInfoPoint(line)
+		isRoot := bytes.Equal(point, []byte("/"))
+		if err == bufio.ErrBufferFull && point == nil {
+			return "", mountInfoLimitError{}
+		}
+		for {
+			if err != nil && err != io.EOF && err != bufio.ErrBufferFull {
+				return "", err
+			}
+			if isRoot {
+				if roots.Len()+len(line) > linuxRootMountLimit {
+					return "", mountInfoLimitError{}
+				}
+				roots.Write(line)
+			}
+			if err == io.EOF {
+				return roots.String(), nil
+			}
+			if err == nil {
+				break
+			}
+			// Discard subsequent fragments of unrelated mounts.
+			line, err = reader.ReadSlice('\n')
+		}
+	}
+}
+
 func parseMonitorRoot(text string) monitorRoot {
 	type mount struct {
 		id   string
@@ -575,8 +656,8 @@ func parseMonitorRoot(text string) monitorRoot {
 	var mounts []mount
 	parents := map[string]bool{}
 	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
-	for _, line := range strings.Split(text, "\n") {
-		fields := strings.Fields(line)
+	for line := range strings.SplitSeq(text, "\n") {
+		fields := strings.FieldsFunc(line, mountInfoSpace)
 		if len(fields) < 10 || fields[4] != "/" {
 			continue
 		}

@@ -1084,31 +1084,15 @@ func (f sftpHostFiles) StatFilesystem(ctx context.Context, name string) (hostinf
 	return hostinfo.Usage{Total: stats.Total, Free: stats.Free}, f.probeError(err)
 }
 
-func (f sftpHostFiles) ReadFile(ctx context.Context, name string, limit int64) ([]byte, error) {
+func (f sftpHostFiles) ReadFile(ctx context.Context, name string, read func(io.Reader) error) error {
 	stream, err := f.client.OpenRead(ctx, name, 0)
 	if err != nil {
-		return nil, f.probeError(err)
+		return f.probeError(err)
 	}
-	data, readErr := io.ReadAll(io.LimitReader(stream, limit+1))
-	if err := f.probeError(errors.Join(readErr, stream.Close())); err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, textError(errcode.Concat(
-			"",
-			errcode.Key("messageSftpReadOf"),
-			errcode.RawText(name),
-			errcode.Key("messageExceededTheCollectionLimit"),
-		))
-	}
-	return data, nil
+	return f.probeError(errors.Join(read(stream), stream.Close()))
 }
 
 func (f sftpHostFiles) Close() error {
 	f.cancel()
 	return f.client.Close()
 }
-
-type textError errcode.Text
-
-func (e textError) Error() string { return errcode.Text(e).String() }

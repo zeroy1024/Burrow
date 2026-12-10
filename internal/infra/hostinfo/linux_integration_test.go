@@ -59,13 +59,12 @@ func (f fixtureFiles) StatFilesystem(ctx context.Context, name string) (hostinfo
 	return hostinfo.Usage{Total: stats.Total, Free: stats.Free}, err
 }
 
-func (f fixtureFiles) ReadFile(ctx context.Context, name string, limit int64) ([]byte, error) {
+func (f fixtureFiles) ReadFile(ctx context.Context, name string, read func(io.Reader) error) error {
 	stream, err := f.client.OpenRead(ctx, name, 0)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(stream, limit))
-	return data, errors.Join(readErr, stream.Close())
+	return errors.Join(read(stream), stream.Close())
 }
 
 func (f fixtureFiles) Close() error { return f.client.Close() }

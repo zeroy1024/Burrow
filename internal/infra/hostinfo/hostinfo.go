@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode"
@@ -60,7 +61,8 @@ type Runner interface {
 
 type Files interface {
 	StatFilesystem(ctx context.Context, name string) (Usage, error)
-	ReadFile(ctx context.Context, name string, limit int64) ([]byte, error)
+	// ReadFile closes the file after the callback consumes its stream.
+	ReadFile(ctx context.Context, name string, read func(io.Reader) error) error
 	Close() error
 }
 
