@@ -251,12 +251,12 @@ func (t *fakeWGTunnel) isClosed() bool {
 // testSSHServer is a multi-connection in-process SSH server supporting shells,
 // exec, direct-tcpip forwarding, password/key/keyboard-interactive auth.
 type testSSHServer struct {
-	host       string
-	port       int
-	hostPubKey ssh.PublicKey
-	listener   net.Listener
-	connCount  atomic.Int32
-	execCount  atomic.Int32
+	host          string
+	port          int
+	hostPubKey    ssh.PublicKey
+	listener      net.Listener
+	acceptedCount atomic.Int32
+	execCount     atomic.Int32
 
 	mu       sync.Mutex
 	rawConns map[net.Conn]struct{}
@@ -348,6 +348,8 @@ func startTestSSHServer(t *testing.T, opts sshServerOpts) *testSSHServer {
 			if err != nil {
 				return
 			}
+			// The client can return from authentication before NewServerConn does.
+			srv.acceptedCount.Add(1)
 			srv.mu.Lock()
 			srv.rawConns[raw] = struct{}{}
 			srv.mu.Unlock()
@@ -364,7 +366,6 @@ func startTestSSHServer(t *testing.T, opts sshServerOpts) *testSSHServer {
 				if err != nil {
 					return
 				}
-				srv.connCount.Add(1)
 				defer sc.Close()
 
 				var cwg sync.WaitGroup
@@ -737,7 +738,7 @@ func TestScopeIsolationTerminalVsMCP(t *testing.T) {
 	}
 
 	// Both scopes must use separate underlying SSH transports.
-	if got := srv.connCount.Load(); got != 2 {
+	if got := srv.acceptedCount.Load(); got != 2 {
 		t.Fatalf("server saw %d SSH connections, want 2 (isolated pools)", got)
 	}
 	if got := svc.RefCount(RefFilter{ProfileID: "host-1"}); got != 2 {
@@ -767,7 +768,7 @@ func TestScopeIsolationTerminalVsMCP(t *testing.T) {
 	if string(execRes.Stdout) != "out:echo alive" {
 		t.Fatalf("Exec stdout = %q, want %q", execRes.Stdout, "out:echo alive")
 	}
-	if got := srv.connCount.Load(); got != 2 {
+	if got := srv.acceptedCount.Load(); got != 2 {
 		t.Fatalf("ScopeMCP Exec unexpectedly dialed new transport: conns=%d, want 2", got)
 	}
 

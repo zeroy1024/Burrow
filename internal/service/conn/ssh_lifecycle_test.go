@@ -91,7 +91,7 @@ func TestRenamedHostKeepsConnectionVisibleToProfileClose(t *testing.T) {
 	if err != nil || string(result.Stdout) != "quick-fixture" {
 		t.Fatalf("replacement group returned %q, %v", result.Stdout, err)
 	}
-	if count := srv.connCount.Load(); count != 1 {
+	if count := srv.acceptedCount.Load(); count != 1 {
 		t.Errorf("display-only edit opened %d SSH transports", count)
 	}
 	svc.CloseByProfile(spec.ProfileID)
