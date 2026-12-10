@@ -1,18 +1,37 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
 
 type listenerTestBackend struct {
 	Backend
-	stops int
+	stops     int
+	available func(context.Context) error
+}
+
+func (b *listenerTestBackend) Available(ctx context.Context) error {
+	if b.available != nil {
+		return b.available(ctx)
+	}
+	if ctx != nil {
+		return ctx.Err()
+	}
+	return nil
 }
 
 func (b *listenerTestBackend) Quiesce(context.Context, string, bool) error {
@@ -80,5 +99,299 @@ func TestConfigureUnavailableAddressKeepsExistingListener(t *testing.T) {
 	}
 	if !s.Accepting() {
 		t.Fatal("recovered listener is not accepting requests")
+	}
+}
+
+func startTestHTTPService(t *testing.T, backend Backend) (*Service, *store.Store, string, string) {
+	t.Helper()
+	ctx := t.Context()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "burrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s, err := NewService(ctx, db, backend, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	cfg := Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}
+	s.config = cfg
+	s.serve(cfg, listener)
+	_, secret, err := s.CreateKey(ctx, store.MCPKey{Name: "http-stop-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, db, listener.Addr().String(), secret
+}
+
+func TestStopDrainsPreconnectedAndStalledHTTPClients(t *testing.T) {
+	origGrace := mcpGracefulShutdownTimeout
+	mcpGracefulShutdownTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { mcpGracefulShutdownTimeout = origGrace })
+
+	backend := &listenerTestBackend{Backend: &testMCPBackend{}}
+	s, db, addr, secret := startTestHTTPService(t, backend)
+
+	// Hold one StateNew pre-connected socket (no headers sent).
+	preConn, err := net.DialTimeout("tcp4", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial pre-connected socket: %v", err)
+	}
+	t.Cleanup(func() { _ = preConn.Close() })
+
+	// Hold one active POST waiting for its body after 100 Continue.
+	stalledConn, err := net.DialTimeout("tcp4", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial stalled request socket: %v", err)
+	}
+	t.Cleanup(func() { _ = stalledConn.Close() })
+	_ = stalledConn.SetDeadline(time.Now().Add(5 * time.Second))
+	req := fmt.Sprintf(
+		"POST /mcp HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: 32\r\n\r\n",
+		addr, secret,
+	)
+	if _, err := stalledConn.Write([]byte(req)); err != nil {
+		t.Fatalf("write partial request: %v", err)
+	}
+	line, err := bufio.NewReader(stalledConn).ReadString('\n')
+	if err != nil || !strings.Contains(line, "100 Continue") {
+		t.Fatalf("expected 100 Continue, got %q (%v)", line, err)
+	}
+
+	stopCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := s.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop failed despite healthy outer context: %v", err)
+	}
+	if _, running, _, _ := s.Status(); running {
+		t.Fatal("MCP service still reported running after Stop")
+	}
+	s.mu.Lock()
+	inFlight := s.inFlight
+	s.mu.Unlock()
+	if inFlight != 0 {
+		t.Fatalf("inFlight = %d after Stop, want 0", inFlight)
+	}
+	if conn, err := net.DialTimeout("tcp4", addr, 200*time.Millisecond); err == nil {
+		_ = conn.Close()
+		t.Fatal("MCP listener remained bound after Stop")
+	}
+	ops, _, err := db.MCPOperations(t.Context(), store.MCPOperationFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range ops {
+		if op.Action == "mcp.invalid_request" {
+			t.Fatalf("unexpected spurious invalid_request audit record on server shutdown: %+v", op)
+		}
+	}
+}
+
+func TestStopCancelsActiveRequestBaseContext(t *testing.T) {
+	entered := make(chan struct{})
+	ctxCanceled := make(chan error, 1)
+	backend := &listenerTestBackend{
+		Backend: &testMCPBackend{},
+		available: func(ctx context.Context) error {
+			select {
+			case <-entered:
+			default:
+				close(entered)
+			}
+			<-ctx.Done()
+			select {
+			case ctxCanceled <- ctx.Err():
+			default:
+			}
+			return ctx.Err()
+		},
+	}
+	s, _, addr, secret := startTestHTTPService(t, backend)
+
+	reqDone := make(chan struct{})
+	go func() {
+		defer close(reqDone)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{}`))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		if resp, err := client.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("request did not reach Backend.Available")
+	}
+
+	start := time.Now()
+	stopCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := s.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= mcpGracefulShutdownTimeout {
+		t.Fatalf("Stop took %v, expected immediate cancellation via BaseContext (< %v)", elapsed, mcpGracefulShutdownTimeout)
+	}
+	select {
+	case err := <-ctxCanceled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("request context error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("request context was not canceled by Stop")
+	}
+	<-reqDone
+}
+
+func TestStopReturnsCallerDeadlineWhenInFlightRefusesToDrain(t *testing.T) {
+	origGrace := mcpGracefulShutdownTimeout
+	mcpGracefulShutdownTimeout = 30 * time.Millisecond
+	t.Cleanup(func() { mcpGracefulShutdownTimeout = origGrace })
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+
+	backend := &listenerTestBackend{
+		Backend: &testMCPBackend{},
+		available: func(context.Context) error {
+			select {
+			case <-entered:
+			default:
+				close(entered)
+			}
+			<-release
+			return nil
+		},
+	}
+	s, _, addr, secret := startTestHTTPService(t, backend)
+	t.Cleanup(unblock)
+
+	reqDone := make(chan struct{})
+	go func() {
+		defer close(reqDone)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{}`))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		if resp, err := client.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("request did not reach Backend.Available")
+	}
+
+	stopCtx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
+	defer cancel()
+	if err := s.Stop(stopCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Stop with wedged handler = %v, want context.DeadlineExceeded", err)
+	}
+	unblock()
+	<-reqDone
+}
+
+func TestStatelessInitializeDisablesListChangedAndListenReturnsImmediately(t *testing.T) {
+	backend := &listenerTestBackend{Backend: &testMCPBackend{}}
+	s, _, addr, secret := startTestHTTPService(t, backend)
+
+	client := &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: &http.Transport{DisableKeepAlives: true},
+	}
+	post := func(protocolVersion, method, body string) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if protocolVersion != "" {
+			req.Header.Set("MCP-Protocol-Version", protocolVersion)
+		}
+		if method != "" {
+			req.Header.Set("Mcp-Method", method)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("POST /mcp: %v", err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read response: %v", err)
+		}
+		return resp, data
+	}
+
+	checkNoListChanged := func(label string, resp *http.Response, data []byte) {
+		t.Helper()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status = %d, body = %s", label, resp.StatusCode, data)
+		}
+		var capResp struct {
+			Result struct {
+				Capabilities struct {
+					Tools *struct {
+						ListChanged bool `json:"listChanged"`
+					} `json:"tools"`
+				} `json:"capabilities"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(data, &capResp); err != nil {
+			t.Fatalf("decode %s response %s: %v", label, data, err)
+		}
+		if capResp.Result.Capabilities.Tools == nil {
+			t.Fatalf("%s response missing tools capability: %s", label, data)
+		}
+		if capResp.Result.Capabilities.Tools.ListChanged {
+			t.Fatalf("%s must not advertise tools.listChanged=true: %s", label, data)
+		}
+	}
+
+	initResp, initData := post("2025-03-26", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
+	checkNoListChanged("initialize", initResp, initData)
+
+	const sep2575Meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"}}`
+	discoverResp, discoverData := post("2026-07-28", "server/discover", `{"jsonrpc":"2.0","id":2,"method":"server/discover","params":{`+sep2575Meta+`}}`)
+	checkNoListChanged("server/discover", discoverResp, discoverData)
+
+	listenResp, listenData := post("2026-07-28", "subscriptions/listen", `{"jsonrpc":"2.0","id":3,"method":"subscriptions/listen","params":{"notifications":{"toolsListChanged":true},`+sep2575Meta+`}}`)
+	if listenResp.StatusCode != http.StatusOK {
+		t.Fatalf("subscriptions/listen status = %d, body = %s", listenResp.StatusCode, listenData)
+	}
+	if err := s.Stop(t.Context()); err != nil {
+		t.Fatalf("Stop after subscriptions/listen: %v", err)
 	}
 }

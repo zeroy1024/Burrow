@@ -134,14 +134,10 @@ func capability(name string) string {
 func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawMessage) (out map[string]any, callErr error) {
 	out = make(map[string]any)
 	inbound, _ := parent.Value(inboundAuditKey{}).(*inboundAudit)
-	s.mu.Lock()
-	if s.closing {
-		s.mu.Unlock()
+	if !s.beginOperation() {
 		return out, failErr("service_stopped", errcode.New("messageMcpServiceStopped"))
 	}
-	s.operations.Add(1)
-	s.mu.Unlock()
-	defer s.operations.Done()
+	defer s.endOperation()
 	slotHeld := false
 	select {
 	case s.slots <- struct{}{}:

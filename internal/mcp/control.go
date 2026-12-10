@@ -250,7 +250,7 @@ func (c *Controller) stop(ctx context.Context) error {
 	}
 	var err error
 	if c.service != nil {
-		err = c.service.Stop(ctx)
+		err = c.service.stopWith(ctx, c.closeMCPTransports)
 	}
 	c.closeMCPTransports()
 	if !c.closed.Load() {

@@ -1,13 +1,16 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -192,4 +195,80 @@ func TestHeadlessMCPFollowsAppLifecycle(t *testing.T) {
 		t.Fatalf("retry quit: %v", err)
 	}
 	requireStopped()
+}
+
+func TestPrepareQuitSucceedsWithStalledAndPreconnectedMCPClients(t *testing.T) {
+	origGrace := mcpGracefulShutdownTimeout
+	mcpGracefulShutdownTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { mcpGracefulShutdownTimeout = origGrace })
+
+	ctx := t.Context()
+	dir := t.TempDir()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	a := bootHeadlessApp(t, app.Capabilities{DataDir: dir}, app.DesktopProfile())
+	ctrl, err := New(a, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ctrl.Close() })
+
+	if err := ctrl.Configure(ctx, Config{
+		Enabled:       true,
+		Host:          "127.0.0.1",
+		Port:          port,
+		RetentionDays: 30,
+	}); err != nil {
+		t.Fatalf("Configure: %v", err)
+	}
+	_, secret, err := ctrl.CreateKey(ctx, store.MCPKey{Name: "quit-stalled-client"})
+	if err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+
+	preConn, err := net.DialTimeout("tcp4", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial pre-connected socket: %v", err)
+	}
+	t.Cleanup(func() { _ = preConn.Close() })
+
+	stalledConn, err := net.DialTimeout("tcp4", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial stalled request socket: %v", err)
+	}
+	t.Cleanup(func() { _ = stalledConn.Close() })
+	_ = stalledConn.SetDeadline(time.Now().Add(5 * time.Second))
+	req := fmt.Sprintf(
+		"POST /mcp HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: 32\r\n\r\n",
+		addr, secret,
+	)
+	if _, err := stalledConn.Write([]byte(req)); err != nil {
+		t.Fatalf("write partial request: %v", err)
+	}
+	line, err := bufio.NewReader(stalledConn).ReadString('\n')
+	if err != nil || !strings.Contains(line, "100 Continue") {
+		t.Fatalf("expected 100 Continue, got %q (%v)", line, err)
+	}
+
+	quitCtx, quitCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer quitCancel()
+	if err := a.PrepareQuit(quitCtx); err != nil {
+		t.Fatalf("PrepareQuit failed with stalled/pre-connected MCP clients: %v", err)
+	}
+	if st := ctrl.StatusSnapshot(); st.Running || st.Accepting {
+		t.Fatalf("MCP still active after PrepareQuit: %+v", st)
+	}
+	if db, err := store.Open(ctx, filepath.Join(dir, app.DatabaseFilename)); err != nil {
+		t.Fatalf("database lock not released after PrepareQuit: %v", err)
+	} else {
+		_ = db.Close()
+	}
 }

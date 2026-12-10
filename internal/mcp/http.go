@@ -59,7 +59,7 @@ func (s *Service) Configure(ctx context.Context, cfg Config) (result error) {
 		return s.start(context.WithoutCancel(ctx))
 	}
 	if restart {
-		if err := s.stop(ctx); err != nil {
+		if err := s.stop(ctx, nil); err != nil {
 			return errors.Join(err, restore())
 		}
 	}
@@ -170,16 +170,23 @@ func canonicalLoopbackHost(host string) string {
 	return ""
 }
 
+// mcpGracefulShutdownTimeout bounds how long Service.stop waits for active HTTP
+// connections to return to idle before escalating to http.Server.Close.
+var mcpGracefulShutdownTimeout = 2 * time.Second
+
 func (s *Service) serve(cfg Config, listener net.Listener) {
+	serverCtx, serverCancel := context.WithCancel(s.ctx)
 	srv := &http.Server{Addr: listener.Addr().String(), Handler: s.Handler(cfg), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 130 * time.Second, WriteTimeout: maxExecTimeout + 15*time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024,
-		BaseContext: func(net.Listener) context.Context { return s.ctx }}
+		BaseContext: func(net.Listener) context.Context { return serverCtx }}
+	srv.RegisterOnShutdown(serverCancel)
 	s.mu.Lock()
-	s.server, s.started, s.lastErr = srv, time.Now(), nil
+	s.server, s.serverCancel, s.started, s.lastErr = srv, serverCancel, time.Now(), nil
 	s.fault.Store(false)
 	s.accepting.Store(true)
 	s.mu.Unlock()
 	s.serveWG.Go(func() {
+		defer serverCancel()
 		err := srv.Serve(listener)
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			s.mu.Lock()
@@ -187,6 +194,7 @@ func (s *Service) serve(cfg Config, listener net.Listener) {
 			s.accepting.Store(false)
 			if s.server == srv {
 				s.server = nil
+				s.serverCancel = nil
 			}
 			s.mu.Unlock()
 			s.cancelKey("")
@@ -197,9 +205,13 @@ func (s *Service) serve(cfg Config, listener net.Listener) {
 }
 
 func (s *Service) Stop(ctx context.Context) error {
+	return s.stopWith(ctx, nil)
+}
+
+func (s *Service) stopWith(ctx context.Context, beforeDrain func()) error {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
-	return s.stop(ctx)
+	return s.stop(ctx, beforeDrain)
 }
 
 // Close is the final application shutdown path; it does not dispatch work to
@@ -211,8 +223,13 @@ func (s *Service) Close() error {
 	s.mu.Lock()
 	s.closing = true
 	srv := s.server
+	serverCancel := s.serverCancel
 	s.server = nil
+	s.serverCancel = nil
 	s.mu.Unlock()
+	if serverCancel != nil {
+		serverCancel()
+	}
 	s.cancelKey("")
 	var err error
 	if srv != nil {
@@ -224,24 +241,55 @@ func (s *Service) Close() error {
 	return err
 }
 
-func (s *Service) stop(ctx context.Context) error {
+func (s *Service) stop(ctx context.Context, beforeDrain func()) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.accepting.Store(false)
 	s.mu.Lock()
 	srv := s.server
+	serverCancel := s.serverCancel
 	s.server = nil
+	s.serverCancel = nil
 	s.mu.Unlock()
+	if serverCancel != nil {
+		serverCancel()
+	}
 	s.cancelKey("")
 	if srv == nil {
+		if beforeDrain != nil {
+			beforeDrain()
+		}
 		s.serveWG.Wait()
 		return nil
 	}
 	err := s.Backend.Quiesce(ctx, "", true)
-	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if shutdownErr := srv.Shutdown(shutdownCtx); shutdownErr != nil {
-		err = errors.Join(err, shutdownErr, srv.Close())
+	if beforeDrain != nil {
+		beforeDrain()
+	}
+	grace := mcpGracefulShutdownTimeout
+	if grace <= 0 {
+		grace = 2 * time.Second
+	}
+	shutdownCtx, cancel := context.WithTimeout(ctx, grace)
+	shutdownErr := srv.Shutdown(shutdownCtx)
+	cancel()
+	if shutdownErr != nil {
+		closeErr := srv.Close()
+		if ctx.Err() != nil {
+			err = errors.Join(err, shutdownErr, closeErr)
+		} else if closeErr != nil {
+			err = errors.Join(err, closeErr)
+		} else if !errors.Is(shutdownErr, context.DeadlineExceeded) {
+			err = errors.Join(err, shutdownErr)
+		}
 	}
 	s.serveWG.Wait()
+	if ctx.Err() == nil {
+		if waitErr := s.waitInFlight(ctx); waitErr != nil {
+			err = errors.Join(err, waitErr)
+		}
+	}
 	s.Changed()
 	return err
 }
@@ -261,15 +309,11 @@ func (s *Service) Handler(cfg Config) http.Handler {
 		PropagateRequestCancellation: true,
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		if s.closing {
-			s.mu.Unlock()
+		if !s.beginRequest() {
 			http.Error(w, "MCP stopped", http.StatusServiceUnavailable)
 			return
 		}
-		s.requests.Add(1)
-		s.mu.Unlock()
-		defer s.requests.Done()
+		defer s.endRequest()
 		if err := s.Backend.Available(r.Context()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
@@ -369,7 +413,14 @@ func (s *Service) Handler(cfg Config) http.Handler {
 }
 
 func (s *Service) protocolServer(key store.MCPKey, requestContext context.Context) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "Burrow", Version: s.version}, nil)
+	// Stateless requests create an ephemeral per-request server and never push
+	// tool list changes; disable listChanged so SEP-2575 clients do not open
+	// long-lived subscriptions/listen SSE streams.
+	server := mcp.NewServer(&mcp.Implementation{Name: "Burrow", Version: s.version}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{
+			Tools: &mcp.ToolCapabilities{ListChanged: false},
+		},
+	})
 	read, write, exec := false, false, false
 	for _, g := range key.Grants {
 		read, write, exec = read || g.Read, write || g.Write, exec || g.Exec

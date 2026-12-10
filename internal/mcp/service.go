@@ -162,31 +162,108 @@ type Service struct {
 	// immediately, preserving default behavior.
 	CommandApprover func(ctx context.Context, req CommandApprovalRequest) error
 
-	ctx         context.Context
-	version     string
-	notify      func()
-	mu          sync.Mutex
-	lifecycle   sync.Mutex
-	config      Config
-	server      *http.Server
-	started     time.Time
-	lastErr     error
-	active      map[string]activeOperation
-	fault       atomic.Bool
-	accepting   atomic.Bool
-	slots       chan struct{}
-	authInit    sync.Once
-	authSlots   chan struct{}
-	httpSlots   chan struct{}
-	authLimit   *authRateLimiter
-	authKeyMu   sync.RWMutex
-	activeKeys  map[string][32]byte
-	policyMu    sync.Mutex
-	policyCache map[string]compiledPolicyEntry
-	serveWG     sync.WaitGroup
-	requests    sync.WaitGroup
-	operations  sync.WaitGroup
-	closing     bool
+	ctx          context.Context
+	version      string
+	notify       func()
+	mu           sync.Mutex
+	lifecycle    sync.Mutex
+	config       Config
+	server       *http.Server
+	serverCancel context.CancelFunc
+	started      time.Time
+	lastErr      error
+	active       map[string]activeOperation
+	fault        atomic.Bool
+	accepting    atomic.Bool
+	slots        chan struct{}
+	authInit     sync.Once
+	authSlots    chan struct{}
+	httpSlots    chan struct{}
+	authLimit    *authRateLimiter
+	authKeyMu    sync.RWMutex
+	activeKeys   map[string][32]byte
+	policyMu     sync.Mutex
+	policyCache  map[string]compiledPolicyEntry
+	serveWG      sync.WaitGroup
+	requests     sync.WaitGroup
+	operations   sync.WaitGroup
+	inFlight     int
+	inFlightCh   chan struct{}
+	closing      bool
+}
+
+func (s *Service) beginRequest() bool {
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return false
+	}
+	s.requests.Add(1)
+	s.inFlight++
+	s.mu.Unlock()
+	return true
+}
+
+func (s *Service) endRequest() {
+	s.mu.Lock()
+	s.inFlight--
+	var ch chan struct{}
+	if s.inFlight == 0 && s.inFlightCh != nil {
+		ch = s.inFlightCh
+		s.inFlightCh = nil
+	}
+	s.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+	s.requests.Done()
+}
+
+func (s *Service) beginOperation() bool {
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return false
+	}
+	s.operations.Add(1)
+	s.inFlight++
+	s.mu.Unlock()
+	return true
+}
+
+func (s *Service) endOperation() {
+	s.mu.Lock()
+	s.inFlight--
+	var ch chan struct{}
+	if s.inFlight == 0 && s.inFlightCh != nil {
+		ch = s.inFlightCh
+		s.inFlightCh = nil
+	}
+	s.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+	s.operations.Done()
+}
+
+func (s *Service) waitInFlight(ctx context.Context) error {
+	for {
+		s.mu.Lock()
+		if s.inFlight == 0 {
+			s.mu.Unlock()
+			return nil
+		}
+		if s.inFlightCh == nil {
+			s.inFlightCh = make(chan struct{})
+		}
+		ch := s.inFlightCh
+		s.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 type compiledPolicyEntry struct {
@@ -1000,6 +1077,10 @@ func auditRequestValue(value any) any {
 func (s *Service) auditHTTP(w http.ResponseWriter, r *http.Request, key store.MCPKey, next http.Handler) {
 	raw, readErr := io.ReadAll(r.Body)
 	readErr = errors.Join(readErr, r.Body.Close())
+	var maxBytesErr *http.MaxBytesError
+	if r.Context().Err() != nil && !errors.As(readErr, &maxBytesErr) {
+		return
+	}
 	var request any
 	valid := readErr == nil && decodeAuditJSON(raw, &request) == nil
 	_, isBatch := request.([]any)
