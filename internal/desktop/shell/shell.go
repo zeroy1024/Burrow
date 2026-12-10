@@ -775,6 +775,13 @@ func (s *Shell) handleBeforeQuit(e *mygo.QuitEvent) {
 		s.catalog.ClearTransientState()
 		return
 	}
+	if s.quitReady {
+		// PrepareQuitResult already closed the store, vault, and core services;
+		// never block or roll back the final quit handoff.
+		s.settings.CancelCredentialWork()
+		s.catalog.ClearTransientState()
+		return
+	}
 	if !s.workspaceInitialized {
 		if s.settings.IsBusy() {
 			prevent()
@@ -794,15 +801,8 @@ func (s *Shell) handleBeforeQuit(e *mygo.QuitEvent) {
 		return
 	}
 	if s.updater != nil && s.updater.IsInstalling() {
-		s.resetQuitAttempt()
-		s.discardRequestedMigration()
 		prevent()
-		s.ShowToast(desktophost.Toast{
-			ID:        "update-installing-before-quit",
-			Tone:      uikit.ToneWarning,
-			TitleText: locales.Key("updateInstallingBeforeQuit"),
-		})
-		s.openUpdateModal()
+		s.blockQuitForUpdateInstall()
 		return
 	}
 	if s.mcp.Busy() || s.settings.IsBusy() || s.catalog.Busy() || s.ssh.Busy() || s.gateway.Busy() || s.files.Busy() || s.catalogSaving {
@@ -820,16 +820,26 @@ func (s *Shell) handleBeforeQuit(e *mygo.QuitEvent) {
 		}
 		return
 	}
-	if !s.quitReady {
-		prevent()
-		s.beginQuitAttempt()
-		return
-	}
-	s.settings.CancelCredentialWork()
-	s.catalog.ClearTransientState()
+	prevent()
+	s.beginQuitAttempt()
+}
+
+func (s *Shell) blockQuitForUpdateInstall() {
+	s.resetQuitAttempt()
+	s.discardRequestedMigration()
+	s.ShowToast(desktophost.Toast{
+		ID:        "update-installing-before-quit",
+		Tone:      uikit.ToneWarning,
+		TitleText: locales.Key("updateInstallingBeforeQuit"),
+	})
+	s.openUpdateModal()
 }
 
 func (s *Shell) beginQuitAttempt() {
+	if s.updater != nil && !s.updater.PrepareQuit() {
+		s.blockQuitForUpdateInstall()
+		return
+	}
 	loadErrs := s.core.Catalog().LoadErrors()
 	if loadErrs.Preferences == nil {
 		if _, err := s.settings.PreferencesData(); err != nil {
@@ -850,9 +860,6 @@ func (s *Shell) beginQuitAttempt() {
 	wantRelaunch := s.quitRelaunch
 	s.quitPending = true
 	s.refreshTray()
-	if s.updater != nil {
-		s.updater.CancelForQuit()
-	}
 	if s.promptQueue != nil {
 		s.promptQueue.CancelAll()
 	}

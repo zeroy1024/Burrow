@@ -360,7 +360,14 @@ func (c *Controller) Configure(ctx context.Context, cfg Config) error {
 		}
 	}
 	prevCfg, _, _, _ := c.service.Status()
-	err := c.service.Configure(ctx, cfg)
+	var beforeDrain func()
+	if !cfg.Enabled {
+		beforeDrain = func() {
+			c.approvals.CancelAll()
+			c.closeMCPTransports()
+		}
+	}
+	err := c.service.configureWith(ctx, cfg, beforeDrain)
 	if err == nil {
 		if !cfg.Enabled {
 			c.quitWasRunning = false

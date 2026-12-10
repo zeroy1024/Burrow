@@ -355,6 +355,31 @@ func TestBeforeQuitBlockedWhileUpdateInstalling(t *testing.T) {
 		t.Fatalf("unexpected quit/modal state while installing: quitPending=%v quitReady=%v updateModalOpen=%v",
 			s.quitPending, s.quitReady, s.updateModalOpen)
 	}
+
+	// Simulate the race where update transitions into UpdateInstalling right before
+	// beginQuitAttempt runs: PrepareQuit must reject BEFORE closing core/SQLite.
+	s.updateModalOpen = false
+	s.beginQuitAttempt()
+	s.workers.Wait()
+	drain()
+	if s.core.Store() == nil || s.core.Context().Err() != nil || !s.businessReady() {
+		t.Fatal("beginQuitAttempt closed core services while UpdateInstalling was active")
+	}
+	if s.quitPending || s.quitReady || !s.updateModalOpen {
+		t.Fatalf("beginQuitAttempt left inconsistent state while installing: quitPending=%v quitReady=%v updateModalOpen=%v",
+			s.quitPending, s.quitReady, s.updateModalOpen)
+	}
+
+	// Once quitReady is already true (core services already closed), handleBeforeQuit
+	// must never block the final exit even if an installing flag is set.
+	s.quitReady = true
+	finalEv := &mygo.QuitEvent{}
+	s.handleBeforeQuit(finalEv)
+	if finalEv.DefaultPrevented() {
+		t.Fatal("handleBeforeQuit blocked exit after quitReady was already true")
+	}
+	s.quitReady = false
+
 	close(release)
 	waitShellUpdatePhase(t, s, drain, desktophost.UpdateReadyToRelaunch)
 }

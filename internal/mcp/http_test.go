@@ -316,6 +316,75 @@ func TestStopReturnsCallerDeadlineWhenInFlightRefusesToDrain(t *testing.T) {
 	if err := s.Stop(stopCtx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Stop with wedged handler = %v, want context.DeadlineExceeded", err)
 	}
+	// Release the wedged handler before Cleanup closes the service.
+	unblock()
+	<-reqDone
+}
+
+func TestConfigureStopBoundsInFlightWaitWithoutCallerDeadline(t *testing.T) {
+	origGrace := mcpGracefulShutdownTimeout
+	origDrain := mcpInFlightDrainTimeout
+	mcpGracefulShutdownTimeout = 30 * time.Millisecond
+	mcpInFlightDrainTimeout = 80 * time.Millisecond
+	t.Cleanup(func() {
+		mcpGracefulShutdownTimeout = origGrace
+		mcpInFlightDrainTimeout = origDrain
+	})
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+
+	backend := &listenerTestBackend{
+		Backend: &testMCPBackend{},
+		available: func(context.Context) error {
+			select {
+			case <-entered:
+			default:
+				close(entered)
+			}
+			<-release
+			return nil
+		},
+	}
+	s, _, addr, secret := startTestHTTPService(t, backend)
+	t.Cleanup(unblock)
+
+	reqDone := make(chan struct{})
+	go func() {
+		defer close(reqDone)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{}`))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		if resp, err := client.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("request did not reach Backend.Available")
+	}
+
+	cfg, _, _, _ := s.Status()
+	cfg.Enabled = false
+	// Pass a context with NO deadline (matching UI's app.Context()) to prove
+	// Configure/stop bounds in-flight drain instead of hanging forever.
+	start := time.Now()
+	err := s.Configure(context.Background(), cfg)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Configure with deadline-less ctx and wedged handler = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Configure took %v, expected bounded drain timeout", elapsed)
+	}
 	unblock()
 	<-reqDone
 }

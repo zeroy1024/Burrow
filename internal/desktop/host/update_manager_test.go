@@ -36,6 +36,12 @@ func (f *fakeUpdaterBackend) Check(ctx context.Context) (*ReleaseUpdate, error) 
 	return fn(ctx)
 }
 
+func newTestGate() (<-chan struct{}, func()) {
+	ch := make(chan struct{})
+	var once sync.Once
+	return ch, func() { once.Do(func() { close(ch) }) }
+}
+
 func waitUpdatePhase(t *testing.T, m *UpdateManager, want UpdatePhase) UpdateSnapshot {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -54,7 +60,8 @@ func TestUpdateManagerManualCheckInstallAndRelaunchState(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 
-	installGate := make(chan struct{})
+	installGate, releaseInstall := newTestGate()
+	defer releaseInstall()
 	var installCalls atomic.Int32
 	release := &ReleaseUpdate{
 		Version: "0.2.0",
@@ -101,7 +108,7 @@ func TestUpdateManagerManualCheckInstallAndRelaunchState(t *testing.T) {
 	if snap.Version != "0.2.0" {
 		t.Fatalf("downloading version = %q, want 0.2.0", snap.Version)
 	}
-	close(installGate)
+	releaseInstall()
 
 	snap = waitUpdatePhase(t, m, UpdateReadyToRelaunch)
 	if snap.Version != "0.2.0" || !snap.HasAttention || installCalls.Load() != 1 {
@@ -171,7 +178,8 @@ func TestUpdateManagerInstallRechecksAndSwitchesToNewerRelease(t *testing.T) {
 func TestUpdateManagerCancelDownloadAndBlockCancelWhileInstalling(t *testing.T) {
 	startedDownload := make(chan struct{})
 	enterInstall := make(chan struct{})
-	finishInstall := make(chan struct{})
+	finishInstall, releaseInstall := newTestGate()
+	defer releaseInstall()
 	var attempt atomic.Int32
 
 	release := &ReleaseUpdate{
@@ -221,11 +229,13 @@ func TestUpdateManagerCancelDownloadAndBlockCancelWhileInstalling(t *testing.T) 
 		t.Fatalf("expected IsInstalling=true, got phase=%v", m.Snapshot().Phase)
 	}
 	m.Cancel()
-	m.CancelForQuit()
-	if !m.IsInstalling() {
-		t.Fatal("Cancel aborted UpdateInstalling")
+	if m.PrepareQuit() {
+		t.Fatal("PrepareQuit allowed quitting while UpdateInstalling")
 	}
-	close(finishInstall)
+	if !m.IsInstalling() {
+		t.Fatal("Cancel or PrepareQuit aborted UpdateInstalling")
+	}
+	releaseInstall()
 	waitUpdatePhase(t, m, UpdateReadyToRelaunch)
 }
 
@@ -418,7 +428,8 @@ func TestExtractLocalizedNotesAndParseReleaseNotes(t *testing.T) {
 
 func TestUpdateManagerConfigChangedInvalidatesInFlightPreviewCheck(t *testing.T) {
 	entered := make(chan struct{})
-	release := make(chan struct{})
+	release, releaseCheck := newTestGate()
+	defer releaseCheck()
 	var installCalls atomic.Int32
 	var presented atomic.Int32
 
@@ -457,7 +468,7 @@ func TestUpdateManagerConfigChangedInvalidatesInFlightPreviewCheck(t *testing.T)
 
 	// Switch channel from preview -> stable while the old background check is in flight.
 	m.ConfigChanged()
-	close(release)
+	releaseCheck()
 	m.wg.Wait()
 
 	snap := m.Snapshot()
@@ -566,7 +577,8 @@ func TestUpdateManagerRemindLaterContinuesBackgroundChecks(t *testing.T) {
 
 func TestUpdateManagerDeltaFallbackToFullArchiveRestoresCancelability(t *testing.T) {
 	deltaComplete := make(chan struct{})
-	startFallback := make(chan struct{})
+	startFallback, releaseFallback := newTestGate()
+	defer releaseFallback()
 	fallbackProgress := make(chan struct{})
 	canceled := make(chan struct{})
 
@@ -611,7 +623,7 @@ func TestUpdateManagerDeltaFallbackToFullArchiveRestoresCancelability(t *testing
 	m.Cancel()
 
 	// Fallback to full archive download must transition back to UpdateDownloading and allow Cancel.
-	close(startFallback)
+	releaseFallback()
 	<-fallbackProgress
 
 	snap := m.Snapshot()
@@ -734,7 +746,8 @@ func TestUpdateManagerConfigChangedCancelsDownloadAfterViewingProgress(t *testin
 
 func TestUpdateManagerConfigChangedDuringDeltaApplyAbortsFullArchiveFallback(t *testing.T) {
 	deltaApplying := make(chan struct{})
-	releaseDelta := make(chan struct{})
+	releaseDelta, unblockDelta := newTestGate()
+	defer unblockDelta()
 	var fullArchiveDownloaded atomic.Bool
 
 	previewRelease := &ReleaseUpdate{
@@ -779,7 +792,7 @@ func TestUpdateManagerConfigChangedDuringDeltaApplyAbortsFullArchiveFallback(t *
 
 	// User switches channel from preview -> stable while delta verification/apply is in flight.
 	m.ConfigChanged()
-	close(releaseDelta)
+	unblockDelta()
 	m.wg.Wait()
 
 	if fullArchiveDownloaded.Load() {
@@ -792,7 +805,8 @@ func TestUpdateManagerConfigChangedDuringDeltaApplyAbortsFullArchiveFallback(t *
 
 func TestUpdateManagerConfigChangedAfterSwapCommittedStillReportsReady(t *testing.T) {
 	swapping := make(chan struct{})
-	finishSwap := make(chan struct{})
+	finishSwap, releaseSwap := newTestGate()
+	defer releaseSwap()
 
 	release := &ReleaseUpdate{
 		Version: "0.2.0-rc.1",
@@ -824,10 +838,120 @@ func TestUpdateManagerConfigChangedAfterSwapCommittedStillReportsReady(t *testin
 	m.startCheck(false)
 	<-swapping
 	m.ConfigChanged()
-	close(finishSwap)
+	releaseSwap()
 	m.wg.Wait()
 
 	if snap := m.Snapshot(); snap.Phase != UpdateReadyToRelaunch || snap.Version != "0.2.0-rc.1" {
 		t.Fatalf("committed swap lost ReadyToRelaunch state: %+v", snap)
+	}
+}
+
+type gatedEnabledBackend struct {
+	enabled func() bool
+	check   func(context.Context) (*ReleaseUpdate, error)
+}
+
+func (b *gatedEnabledBackend) Enabled() bool { return b.enabled() }
+func (b *gatedEnabledBackend) Check(ctx context.Context) (*ReleaseUpdate, error) {
+	return b.check(ctx)
+}
+
+func TestUpdateManagerManualCheckAdoptsConcurrentBackgroundInstall(t *testing.T) {
+	manualInEnabled := make(chan struct{})
+	resumeManual, releaseManual := newTestGate()
+	defer releaseManual()
+	installStarted := make(chan struct{})
+	finishInstall, releaseInstall := newTestGate()
+	defer releaseInstall()
+
+	var enabledCalls atomic.Int32
+	var checkCalls atomic.Int32
+	release := &ReleaseUpdate{
+		Version: "0.2.5",
+		Install: func(_ context.Context, progress func(downloaded, total int64)) error {
+			progress(40, 100)
+			close(installStarted)
+			<-finishInstall
+			progress(100, 100)
+			return nil
+		},
+	}
+
+	backend := &gatedEnabledBackend{
+		enabled: func() bool {
+			// Call 1 comes from manual CheckForUpdates -> startCheck(true).
+			// Pause right before startCheck(true) acquires m.mu so a background
+			// check+auto-install starts concurrently.
+			if enabledCalls.Add(1) == 1 {
+				close(manualInEnabled)
+				<-resumeManual
+			}
+			return true
+		},
+		check: func(context.Context) (*ReleaseUpdate, error) {
+			checkCalls.Add(1)
+			return release, nil
+		},
+	}
+
+	presentedPhases := make(chan UpdatePhase, 8)
+	m := NewUpdateManager(UpdateManagerOptions{
+		Backend:   backend,
+		DataDir:   t.TempDir(),
+		IsDev:     func() bool { return false },
+		IsReady:   func() bool { return true },
+		FirstWait: time.Hour,
+		OnPresent: func(snap UpdateSnapshot) {
+			select {
+			case presentedPhases <- snap.Phase:
+			default:
+			}
+		},
+	})
+	t.Cleanup(m.Close)
+	m.SetAutomaticDownloads(true)
+
+	// Start manual check in a goroutine; it pauses inside Backend.Enabled().
+	manualDone := make(chan struct{})
+	go func() {
+		defer close(manualDone)
+		m.CheckForUpdates()
+	}()
+	<-manualInEnabled
+
+	// Concurrently, background check discovers 0.2.5 and starts auto-installing it.
+	m.startCheck(false)
+	<-installStarted
+
+	// Let manual CheckForUpdates finish acquiring m.mu. It must adopt the running
+	// background install rather than clobbering m.opGen/m.phase.
+	releaseManual()
+	<-manualDone
+
+	snap := m.Snapshot()
+	if snap.Phase != UpdateDownloading || !snap.UserInitiated || snap.Version != "0.2.5" {
+		t.Fatalf("manual check clobbered background install: %+v", snap)
+	}
+	if checkCalls.Load() != 1 {
+		t.Fatalf("manual check started a duplicate backend check: %d", checkCalls.Load())
+	}
+
+	// Completing the background install must now reach UpdateReadyToRelaunch and present it.
+	releaseInstall()
+	snap = waitUpdatePhase(t, m, UpdateReadyToRelaunch)
+	if snap.Version != "0.2.5" {
+		t.Fatalf("ready version = %q, want 0.2.5", snap.Version)
+	}
+	sawReady := false
+	deadline := time.After(2 * time.Second)
+	for !sawReady {
+		select {
+		case p := <-presentedPhases:
+			if p == UpdateReadyToRelaunch {
+				sawReady = true
+			}
+		case <-deadline:
+			t.Fatal("adopted background install did not present UpdateReadyToRelaunch")
+		}
 	}
 }

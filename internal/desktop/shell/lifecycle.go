@@ -209,6 +209,9 @@ func (s *Shell) closeConnections() {
 
 func (s *Shell) resetQuitAttempt() {
 	s.quitReady, s.quitPending, s.quitRelaunch = false, false, false
+	if s.updater != nil {
+		s.updater.CancelPrepareQuit()
+	}
 	s.refreshTray()
 }
 

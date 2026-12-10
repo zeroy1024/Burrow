@@ -20,7 +20,11 @@ import (
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
 
-func (s *Service) Configure(ctx context.Context, cfg Config) (result error) {
+func (s *Service) Configure(ctx context.Context, cfg Config) error {
+	return s.configureWith(ctx, cfg, nil)
+}
+
+func (s *Service) configureWith(ctx context.Context, cfg Config, beforeDrain func()) (result error) {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
 	if cfg.Host == "" || cfg.Port < 1 || cfg.Port > 65535 || cfg.RetentionDays < 1 || cfg.RetentionDays > 3650 {
@@ -59,7 +63,7 @@ func (s *Service) Configure(ctx context.Context, cfg Config) (result error) {
 		return s.start(context.WithoutCancel(ctx))
 	}
 	if restart {
-		if err := s.stop(ctx, nil); err != nil {
+		if err := s.stop(ctx, beforeDrain); err != nil {
 			return errors.Join(err, restore())
 		}
 	}
@@ -172,7 +176,12 @@ func canonicalLoopbackHost(host string) string {
 
 // mcpGracefulShutdownTimeout bounds how long Service.stop waits for active HTTP
 // connections to return to idle before escalating to http.Server.Close.
-var mcpGracefulShutdownTimeout = 2 * time.Second
+// mcpInFlightDrainTimeout bounds waiting for already-entered handlers to unwind
+// after srv.Close even when the caller context has no deadline (e.g. UI toggle).
+var (
+	mcpGracefulShutdownTimeout = 2 * time.Second
+	mcpInFlightDrainTimeout    = 5 * time.Second
+)
 
 func (s *Service) serve(cfg Config, listener net.Listener) {
 	serverCtx, serverCancel := context.WithCancel(s.ctx)
@@ -286,7 +295,14 @@ func (s *Service) stop(ctx context.Context, beforeDrain func()) error {
 	}
 	s.serveWG.Wait()
 	if ctx.Err() == nil {
-		if waitErr := s.waitInFlight(ctx); waitErr != nil {
+		drainTimeout := mcpInFlightDrainTimeout
+		if drainTimeout <= 0 {
+			drainTimeout = 5 * time.Second
+		}
+		drainCtx, drainCancel := context.WithTimeout(ctx, drainTimeout)
+		waitErr := s.waitInFlight(drainCtx)
+		drainCancel()
+		if waitErr != nil {
 			err = errors.Join(err, waitErr)
 		}
 	}

@@ -103,6 +103,7 @@ type UpdateManager struct {
 	disk               updaterDiskState
 	running            bool
 	closed             bool
+	quitting           bool
 	launchChecked      bool
 	failedAt           time.Time
 	timer              *time.Timer
@@ -303,18 +304,60 @@ func (m *UpdateManager) IsInstalling() bool {
 	return m.phase == UpdateInstalling
 }
 
-// CancelForQuit cancels any cancellable check or download while leaving an
-// in-progress local installation untouched.
-func (m *UpdateManager) CancelForQuit() {
+// PrepareQuit atomically checks whether an irreversible local installation is
+// in progress and, if not, blocks new update work while canceling any active
+// check or download. Returns false when UpdateInstalling is active and quitting
+// must wait until installation finishes.
+func (m *UpdateManager) PrepareQuit() bool {
 	m.mu.Lock()
-	var cancel context.CancelFunc
-	if m.checkInFlight || m.phase == UpdateChecking || m.phase == UpdateDownloading {
-		cancel = m.opCancel
+	if m.phase == UpdateInstalling {
+		m.mu.Unlock()
+		return false
 	}
+	m.quitting = true
+	if m.timer != nil {
+		m.timer.Stop()
+		m.timer = nil
+	}
+	var cancel context.CancelFunc
+	changed := false
+	if m.checkInFlight || m.phase == UpdateChecking || m.phase == UpdateDownloading {
+		m.opGen++
+		cancel = m.opCancel
+		m.opCancel = nil
+		m.checkInFlight = false
+		m.downloaded = 0
+		m.total = 0
+		if m.available != nil {
+			m.phase = UpdateAvailable
+		} else {
+			m.phase = UpdateIdle
+		}
+		m.userInitiated = false
+		changed = true
+	}
+	snap := m.snapshotLocked()
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+	if changed {
+		m.notifyChange(snap)
+	}
+	return true
+}
+
+// CancelPrepareQuit resumes normal background update scheduling after a quit
+// attempt is aborted.
+func (m *UpdateManager) CancelPrepareQuit() {
+	m.mu.Lock()
+	if !m.quitting {
+		m.mu.Unlock()
+		return
+	}
+	m.quitting = false
+	m.mu.Unlock()
+	m.schedule()
 }
 
 // NotifyReadyChanged aligns background checks and active network work with the
@@ -406,7 +449,7 @@ func (m *UpdateManager) ConfigChanged() {
 func (m *UpdateManager) CheckForUpdates() {
 	m.load()
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || m.quitting {
 		m.mu.Unlock()
 		return
 	}
@@ -420,14 +463,7 @@ func (m *UpdateManager) CheckForUpdates() {
 		return
 	}
 	switch m.phase {
-	case UpdateReadyToRelaunch:
-		m.userInitiated = true
-		snap := m.snapshotLocked()
-		m.mu.Unlock()
-		m.notifyChange(snap)
-		m.notifyPresent(snap)
-		return
-	case UpdateChecking, UpdateDownloading, UpdateInstalling:
+	case UpdateReadyToRelaunch, UpdateChecking, UpdateDownloading, UpdateInstalling:
 		m.userInitiated = true
 		snap := m.snapshotLocked()
 		m.mu.Unlock()
@@ -444,7 +480,7 @@ func (m *UpdateManager) CheckForUpdates() {
 func (m *UpdateManager) InstallUpdate() {
 	m.load()
 	m.mu.Lock()
-	if m.closed || m.available == nil || m.available.Install == nil {
+	if m.closed || m.quitting || m.available == nil || m.available.Install == nil {
 		m.mu.Unlock()
 		return
 	}
@@ -550,8 +586,17 @@ func (m *UpdateManager) startCheck(user bool) {
 			return
 		}
 		m.mu.Lock()
-		if m.closed {
+		if m.closed || m.quitting {
 			m.mu.Unlock()
+			return
+		}
+		if m.installed != nil || m.phase == UpdateReadyToRelaunch ||
+			m.phase == UpdateDownloading || m.phase == UpdateInstalling {
+			m.userInitiated = true
+			snap := m.snapshotLocked()
+			m.mu.Unlock()
+			m.notifyChange(snap)
+			m.notifyPresent(snap)
 			return
 		}
 		m.phase = UpdateUnavailable
@@ -567,14 +612,39 @@ func (m *UpdateManager) startCheck(user bool) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || m.quitting {
 		m.mu.Unlock()
 		cancel()
 		return
 	}
-	if !user && (m.installed != nil || m.checkInFlight || m.phase == UpdateChecking || m.phase == UpdateDownloading || m.phase == UpdateInstalling) {
+	if m.installed != nil || m.phase == UpdateReadyToRelaunch ||
+		m.phase == UpdateDownloading || m.phase == UpdateInstalling {
+		if !user {
+			m.mu.Unlock()
+			cancel()
+			return
+		}
+		m.userInitiated = true
+		snap := m.snapshotLocked()
 		m.mu.Unlock()
 		cancel()
+		m.notifyChange(snap)
+		m.notifyPresent(snap)
+		return
+	}
+	if m.checkInFlight || m.phase == UpdateChecking {
+		if !user {
+			m.mu.Unlock()
+			cancel()
+			return
+		}
+		m.userInitiated = true
+		m.phase = UpdateChecking
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		cancel()
+		m.notifyChange(snap)
+		m.notifyPresent(snap)
 		return
 	}
 	if m.timer != nil {
@@ -939,7 +1009,7 @@ func (m *UpdateManager) schedule() {
 		m.timer.Stop()
 		m.timer = nil
 	}
-	if m.closed || !m.running || !m.automaticChecksLocked() || m.installed != nil {
+	if m.closed || m.quitting || !m.running || !m.automaticChecksLocked() || m.installed != nil {
 		return
 	}
 	if m.checkInFlight || m.phase == UpdateChecking || m.phase == UpdateDownloading || m.phase == UpdateInstalling {
