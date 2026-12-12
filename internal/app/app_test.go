@@ -519,6 +519,29 @@ func TestChangeVaultProtectionLocksAndStopsMCPWhenVaultLocks(t *testing.T) {
 	}
 }
 
+func TestWorkspaceSelectionAfterDeletingMultipleTabs(t *testing.T) {
+	for _, tc := range []struct {
+		tabs         []string
+		active, want int
+	}{
+		{[]string{"x", "x", "y", "z"}, 2, 0},
+		{[]string{"y", "x", "x", "z"}, 2, 1},
+		{[]string{"y", "x", "x"}, 2, 0},
+		{[]string{"x", "x"}, 1, 0},
+	} {
+		ws := &workspace.Snapshot{Version: 2, ActiveSSH: tc.active, ActiveFile: tc.active}
+		for i, id := range tc.tabs {
+			session := workspace.Session{ProfileID: id}
+			ws.Tabs = append(ws.Tabs, workspace.SavedTab{Root: &workspace.Layout[workspace.Session]{Session: &session}})
+			ws.FileTabs = append(ws.FileTabs, workspace.FileTab{ID: strconv.Itoa(i), Session: session})
+		}
+		got := filterWorkspaceExcludingProfile(ws, "x")
+		if got.ActiveSSH != tc.want || got.ActiveFile != tc.want {
+			t.Errorf("deleting x from %v at %d selected SSH %d, files %d, want %d", tc.tabs, tc.active, got.ActiveSSH, got.ActiveFile, tc.want)
+		}
+	}
+}
+
 func TestDeleteSiteSagaDrainsTransferDeletesSecretWorkspaceAndEvictsConn(t *testing.T) {
 	ctx := t.Context()
 	dataDir := t.TempDir()
@@ -1451,6 +1474,38 @@ func TestChangeVaultProtectionCancelNoRaceOrPrematureReady(t *testing.T) {
 	}
 	if a.Phase() != PhaseReady {
 		t.Fatalf("Phase() = %s, want PhaseReady after queued cancel", a.Phase())
+	}
+}
+
+func TestForegroundWinsWhileBackgroundSaveIsPending(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	a := New(Capabilities{DataDir: t.TempDir()}, PhoneProfile())
+	defer a.Close()
+	defer cancel()
+	if err := a.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	a.PersistWriter().SubmitAsync(ctx, func(c context.Context) error {
+		select {
+		case <-release:
+			return nil
+		case <-c.Done():
+			return c.Err()
+		}
+	})
+	done := make(chan error, 1)
+	go func() { done <- a.EnterBackground(ctx) }()
+	waitForCondition(t, time.Second, func() bool { return a.Transfer().Snapshot().Background })
+	if err := a.EnterForeground(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if a.Backgrounded() || a.Conn().Snapshot().Backgrounded || a.Transfer().Snapshot().Background {
+		t.Fatal("an older background save suspended foreground services")
 	}
 }
 

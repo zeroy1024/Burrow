@@ -897,6 +897,23 @@ func TestSaveTransfersWithMCPSyncsQueuedStatesWithoutOverwritingTerminal(t *test
 		t.Fatal(err)
 	}
 
+	// A checkpoint for another transfer also contains this active worker.
+	if err := db.MCPRecordPrompt(ctx, op.ID, task.ID, MCPEvent{Stage: "waiting_user", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	task.State, task.Done = "running", 2
+	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := db.MCPTask(ctx, task.ID)
+	if err != nil || waiting.State != "waiting_user" || waiting.Done != task.Done {
+		t.Fatalf("checkpoint during approval: task=%+v, err=%v", waiting, err)
+	}
+	pending, err := db.MCPOperation(ctx, op.ID)
+	if err != nil || pending.Status != "waiting_user" || len(pending.Timeline) == 0 || pending.Timeline[len(pending.Timeline)-1].Stage != "waiting_user" {
+		t.Fatalf("checkpoint during approval: op=%+v, err=%v", pending, err)
+	}
+
 	// Pausing an in-queue task syncs both mcp_tasks and mcp_operations atomically.
 	task.State, task.UpdatedAt = "paused", now.Add(time.Second)
 	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {

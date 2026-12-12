@@ -98,6 +98,7 @@ type mcpCommandRule struct {
 }
 
 type mcpPolicy struct {
+	Effect                                                string
 	KeyIDs, Connections, KeyNames                         []string
 	ID, Name, Description, Category, ConnSummary, ConnSub string
 	RulePrimary, RuleSub, HitsSummary                     string
@@ -118,10 +119,10 @@ type mcpAuditTask struct {
 }
 
 type mcpPolicyHitSnapshot struct {
-	PolicyID, PolicyName, Category, RuleSummary, Action, ForbiddenText, HitCountText string
-	Version                                                                          int
-	MatchSaved                                                                       bool
-	MatchText, MatchContext, MatchVia, MatchFallback                                 string
+	PolicyID, PolicyName, Category, RuleSummary, Action, Effect, HitCountText string
+	Version                                                                   int
+	MatchSaved                                                                bool
+	MatchText, MatchContext, MatchVia, MatchFallback                          string
 }
 
 type mcpAuditItem struct {
@@ -167,6 +168,7 @@ type mcpPolicyDeleteDialog struct {
 }
 
 type mcpPolicyDraft struct {
+	Effect                       string
 	modal                        uikit.ModalController
 	EditingID, Name, Description string
 	Version, CategorySeg         int
@@ -202,7 +204,8 @@ type mcpUIState struct {
 	policies                                                                             []mcpPolicy
 	audits                                                                               []mcpAuditItem
 	pendingApprovals                                                                     []mcpctrl.PendingApproval
-	approvalModal                                                                        uikit.ModalController
+	approvalScroll                                                                       ui.ScrollState
+	approvalID                                                                           string
 	keyModal                                                                             mcpKeyModalDraft
 	keyConfirm                                                                           mcpKeyConfirmDialog
 	policyDelete                                                                         mcpPolicyDeleteDialog
@@ -326,11 +329,11 @@ func (v *View) Busy() bool {
 	return v.state.busy
 }
 
-// HasPendingApproval reports whether at least one interactive command approval
+// HasPendingApproval reports whether at least one interactive approval
 // request is awaiting user decision.
 func (v *View) HasPendingApproval() bool {
-	if v.deps.MCP != nil && v.deps.MCP.Approvals().Len() > 0 {
-		return true
+	if v.deps.MCP != nil {
+		return v.deps.MCP.Approvals().Len() > 0
 	}
 	return len(v.state.pendingApprovals) > 0
 }
@@ -770,18 +773,16 @@ func (v *View) syncPendingApprovals() {
 		return
 	}
 	pending := v.deps.MCP.Approvals().PendingApprovals()
-	had := len(v.state.pendingApprovals)
+	previous := v.state.pendingApprovals
 	v.state.pendingApprovals = pending
-	if len(pending) > 0 && had == 0 && v.deps.ShowMainWindow != nil {
+	if len(pending) > 0 && (len(previous) == 0 || previous[0].ID != pending[0].ID) && v.deps.ShowMainWindow != nil {
 		v.deps.ShowMainWindow()
 	}
 }
 
 func (v *View) pendingApprovals() []mcpctrl.PendingApproval {
 	if v.deps.MCP != nil {
-		pending := v.deps.MCP.Approvals().PendingApprovals()
-		v.state.pendingApprovals = pending
-		return pending
+		return v.deps.MCP.Approvals().PendingApprovals()
 	}
 	return v.state.pendingApprovals
 }

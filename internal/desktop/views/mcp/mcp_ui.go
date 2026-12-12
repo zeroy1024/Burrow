@@ -432,7 +432,7 @@ func (v *View) policiesTab(c *ui.Context) {
 						}},
 						{ID: "toggle", Label: toggleLabel, Icon: uikit.IconPause, OnChoose: func() { v.togglePolicy(pol.ID) }},
 						{ID: "audit", Label: locales.T("messageViewMatchingAuditRecords"), Icon: uikit.IconDocument, OnChoose: func() {
-							v.state.activeTab, v.state.auditResultFilter, v.state.auditPolicyID, v.state.auditPage = int(TabAudit), "intercepted", pol.ID, 1
+							v.state.activeTab, v.state.auditResultFilter, v.state.auditPolicyID, v.state.auditPage = int(TabAudit), "policy", pol.ID, 1
 							v.state.auditKeyFilter, v.state.auditConnFilter, v.state.auditTypeFilter = "all", "all", "all"
 						}},
 						{ID: "sep", Separator: true},
@@ -442,7 +442,11 @@ func (v *View) policiesTab(c *ui.Context) {
 					}
 					row.Children(func() {
 						uikit.TableCell(c, columns[0]).Children(func() {
-							uikit.Text(c, pol.Name, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
+							ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+								label, tone := policyEffect(pol.Effect)
+								uikit.Badge(c, label, uikit.BadgeProps{Tone: tone})
+								uikit.Text(c, pol.Name, uikit.TextProps{Style: uikit.TextBodyStrong}).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+							})
 							rowText(c, fmt.Sprintf("%s · v%d", pol.Description, pol.Version), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[1]).AlignItems(ui.Start).Children(func() {
@@ -512,10 +516,14 @@ func (v *View) auditTab(c *ui.Context) {
 						uikit.FilterChip(c, locales.T("messageTime"), &v.state.auditTimeFilter, []uikit.Option[string]{
 							{Value: "today", Label: locales.T("messageToday2")}, {Value: "7d", Label: locales.T("messageLastDays")}, {Value: "30d", Label: locales.T("messageLastDays2")},
 						}, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-time-filter"})
-						uikit.FilterChip(c, locales.T("messageResult"), &v.state.auditResultFilter, []uikit.Option[string]{
+						results := []uikit.Option[string]{
 							{Value: "all", Label: locales.T("messageAll")}, {Value: "intercepted", Label: locales.T("messageBlockedByPolicy")},
 							{Value: "denied", Label: locales.T("messagePermissionDeniedAuthenticationFailed")}, {Value: "done", Label: locales.T("messageCompleted")},
-						}, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-res-filter"})
+						}
+						if v.state.auditPolicyID != "" {
+							results = append(results, uikit.Option[string]{Value: "policy", Label: locales.T("messageMatchedInterceptionPolicies")})
+						}
+						uikit.FilterChip(c, locales.T("messageResult"), &v.state.auditResultFilter, results, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-res-filter"})
 					})
 				})
 				uikit.TableHeaderRow(c, columns)
@@ -584,6 +592,17 @@ func (v *View) auditTab(c *ui.Context) {
 
 // ---------- Policy, Key & Audit Dialogs ----------
 
+func policyEffect(effect string) (string, uikit.Tone) {
+	switch effect {
+	case "allow":
+		return locales.T("mcpPolicyAllow"), uikit.ToneSuccess
+	case "ask":
+		return locales.T("mcpPolicyAsk"), uikit.ToneWarning
+	default:
+		return locales.T("mcpPolicyDeny"), uikit.ToneDanger
+	}
+}
+
 func (v *View) loadPolicyIntoDraft(pol *mcpPolicy) {
 	if pol == nil {
 		return
@@ -618,15 +637,16 @@ func (v *View) loadPolicyIntoDraft(pol *mcpPolicy) {
 	}
 	v.state.policyDraft = mcpPolicyDraft{
 		EditingID: pol.ID, Version: pol.Version, Name: pol.Name, Description: pol.Description, Enabled: pol.Enabled,
+		Effect:      pol.Effect,
 		CategorySeg: catSeg, Connections: connections, SelectedKeys: keys, FileRules: fileRules, CmdRules: cmdRules,
 	}
 }
 
-// OpenNewPolicyModal opens the interception policy creation dialog with defaults.
+// OpenNewPolicyModal defaults to the existing blocking behavior.
 func (v *View) OpenNewPolicyModal() {
 	v.state.selectedPolicyID, v.state.policyModalOpen = "", true
 	v.state.policyDraft = mcpPolicyDraft{
-		Version: 1, Enabled: true, Connections: []string{}, SelectedKeys: []string{},
+		Version: 1, Enabled: true, Effect: "deny", Connections: []string{}, SelectedKeys: []string{},
 		FileRules: []mcpFileRule{{Side: "remote", Kind: "dir", Path: "/etc/nginx/ssl", IncludeSubdir: true, DeniedActions: map[string]bool{"read": true, "write": true, "delete": true}}},
 		CmdRules:  []mcpCommandRule{{Mode: "command", Pattern: "rm -rf /"}},
 	}
@@ -720,6 +740,16 @@ func (v *View) policyFields(c *ui.Context) {
 			})
 			return category
 		})
+		uikit.FormRow(c, locales.T("mcpPolicyEffect"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
+			return uikit.Select(c.Key("policy-effect"), &draft.Effect, []uikit.Option[string]{
+				{Value: "allow", Label: locales.T("mcpPolicyAllow")},
+				{Value: "ask", Label: locales.T("mcpPolicyAsk")},
+				{Value: "deny", Label: locales.T("mcpPolicyDeny")},
+			}, uikit.SelectProps{Motion: v.motion(c), Label: locales.T("mcpPolicyEffect")})
+		})
+		if draft.Effect == "ask" {
+			uikit.Text(c, locales.T("mcpApprovalHint"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
+		}
 		uikit.FormRow(c, locales.T("messageApplicableConnections"), uikit.FormRowProps{}, func() ui.Element {
 			candidates := v.connectionOptions(draft.CategorySeg, false)
 			for _, conn := range v.connections() {
@@ -781,7 +811,8 @@ func (v *View) policyFields(c *ui.Context) {
 							uikit.Checkbox(c.Key(fmt.Sprintf("sub-%d", idx)), &rule.IncludeSubdir, locales.T("messageIncludeSubdirectories"), uikit.CheckProps{Motion: v.motion(c)})
 						}
 					})
-					uikit.PolicyActionMatrix(c.Key(fmt.Sprintf("act-%d", idx)), rule.DeniedActions, actions, func(id string, checked bool) {
+					_, tone := policyEffect(draft.Effect)
+					uikit.PolicyActionMatrix(c.Key(fmt.Sprintf("act-%d", idx)), rule.DeniedActions, actions, tone, func(id string, checked bool) {
 						if rule.DeniedActions == nil {
 							rule.DeniedActions = map[string]bool{}
 						}
@@ -816,7 +847,8 @@ func (v *View) policyFields(c *ui.Context) {
 						{Value: "regex", Label: locales.T("messageRegularExpression")}, {Value: "contains", Label: locales.T("messageSubstringMatch")},
 					}, uikit.SelectProps{Motion: v.motion(c), Label: locales.T("messageMatchMode")}).Width(t.Size.McpRuleModeWidth).Shrink(0)
 					uikit.Input(c.Key(fmt.Sprintf("cpat-%d", idx)), &cmdRule.Pattern, uikit.InputProps{Mono: true, Label: locales.T("messageMatchPattern"), Placeholder: "rm -rf /", Error: ruleErr}).Grow(1)
-					uikit.Badge(c, locales.T("messageBlockMatches"), uikit.BadgeProps{Tone: uikit.ToneDanger})
+					label, tone := policyEffect(draft.Effect)
+					uikit.Badge(c, label, uikit.BadgeProps{Tone: tone})
 					if len(draft.CmdRules) > 1 && uikit.Button(c.Key("del-c"), locales.T("commonDelete"), uikit.ButtonProps{Variant: uikit.ButtonDangerPlain, Size: uikit.SizeSm}).Clicked() {
 						remove = idx
 					}
@@ -986,7 +1018,8 @@ func (v *View) auditDrawer(c *ui.Context) {
 						})
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 							uikit.Text(c, locales.T("messageMatchedRule")+hit.RuleSummary, uikit.TextProps{Style: uikit.TextMono}).Grow(1).MinWidth(0)
-							uikit.Text(c, hit.ForbiddenText, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneDanger})
+							label, tone := policyEffect(hit.Effect)
+							uikit.Text(c, label+" · "+mcpFileActionName(hit.Action), uikit.TextProps{Style: uikit.TextFootnote, Tone: tone})
 						})
 						if hit.MatchSaved {
 							basis := locales.T("messageTextMatch")
@@ -1182,7 +1215,7 @@ func (v *View) pickDirectory(forUpload bool) {
 
 // RenderModals renders all active MCP modals. Section-scoped management modals
 // render while the MCP section is active (or when Host is nil in isolated tests);
-// the interactive command approval modal always renders regardless of section.
+// the interactive approval modal always renders regardless of section.
 func (v *View) RenderModals(c *ui.Context) {
 	if v.inMCPSection() {
 		v.policyModal(c)
@@ -1193,12 +1226,10 @@ func (v *View) RenderModals(c *ui.Context) {
 		v.retentionModal(c)
 		v.clientConfigModal(c)
 	}
-	v.RenderApprovalModal(c)
+	v.renderApprovalModal(c)
 }
 
-// RenderApprovalModal renders the global interactive MCP command approval dialog
-// whenever a command approval request is pending.
-func (v *View) RenderApprovalModal(c *ui.Context) {
+func (v *View) renderApprovalModal(c *ui.Context) {
 	pending := v.pendingApprovals()
 	if len(pending) == 0 {
 		return
@@ -1223,29 +1254,71 @@ func (v *View) RenderApprovalModal(c *ui.Context) {
 			endpoint = hostPort
 		}
 	}
+	if v.state.approvalID != req.ID {
+		v.state.approvalID = req.ID
+		v.state.approvalScroll = ui.ScrollState{}
+	}
+	title := locales.T("messageCommandExecution")
+	if req.Tool != "" {
+		title = mcpActionName(req.Tool)
+	}
 	approved, denied := false, false
-	props := v.compactModalProps(c, locales.T("messageCommandExecution"))
-	props.Controller = &v.state.approvalModal
-	props.Subtitle = subtitle
-	props.Icon = uikit.IconSVG(uikit.IconShield)
+	props := uikit.ModalProps{
+		Title: title, Subtitle: subtitle, Icon: uikit.IconSVG(uikit.IconShield),
+		Width: v.theme().Size.McpKeyModal, Motion: v.motion(c),
+		Footer: func(parts uikit.ModalParts) {
+			uikit.ModalFooter(c).Children(func() {
+				if !req.ExpiresAt.IsZero() {
+					uikit.Text(c, fmt.Sprintf(locales.T("mcpApprovalExpires"), req.ExpiresAt.Local().Format("15:04:05")), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
+				}
+				ui.Spacer(c)
+				denied = uikit.Button(c, locales.T("mcpPolicyDeny"), uikit.ButtonProps{}).Clicked()
+				approved = uikit.Button(c, locales.T("mcpApproveOnce"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).Clicked()
+			})
+		},
+	}
 	result := uikit.Modal(c.Key("mcp-approval-modal").Key(req.ID), &open, props, func(parts uikit.ModalParts) {
-		if endpoint != "" {
-			uikit.Text(c, endpoint, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary, Mono: true}).SingleLine().Ellipsis("…")
-		}
-		v.copyableCode(c.Key("mcp-approval-command"), locales.T("messageOriginalCommand"), req.Command)
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			if uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).Clicked() {
-				denied = true
-				parts.Close()
-			}
-			if uikit.Button(c, locales.T("messageExecute"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).Clicked() {
-				approved = true
-				parts.Close()
-			}
+		modalScrollBody(c, v.theme(), parts, "mcp-approval-details", &v.state.approvalScroll, title, func() {
+			ui.Column(c).FillWidth().Padding(12, 24).Gap(10).Children(func() {
+				if endpoint != "" {
+					uikit.Text(c, endpoint, uikit.TextProps{Style: uikit.TextFootnote, Mono: true})
+				}
+				if req.Policies != "" {
+					uikit.Banner(c, req.Policies, uikit.BannerProps{Tone: uikit.ToneWarning, Icon: uikit.IconSVG(uikit.IconShield)})
+				}
+				if req.Command != "" {
+					v.copyableCode(c.Key("mcp-approval-command"), locales.T("messageOriginalCommand"), req.Command)
+					return
+				}
+				label := locales.T("messageRemotePath")
+				if req.Side == "local" {
+					label = locales.T("messageLocalPath")
+				}
+				v.copyableCode(c.Key("approval-path"), mcpFileActionName(req.Action)+" · "+label, req.Path)
+				if req.ActualPath != "" && req.ActualPath != req.Path {
+					v.copyableCode(c.Key("approval-actual"), locales.T("mcpActualPath"), req.ActualPath)
+				}
+				if req.LocalPath != "" && req.Side != "local" {
+					v.copyableCode(c.Key("approval-local"), locales.T("messageLocalPath"), req.LocalPath)
+				}
+				if req.RemotePath != "" && req.Side != "remote" {
+					v.copyableCode(c.Key("approval-remote"), locales.T("messageRemotePath"), req.RemotePath)
+				}
+				if req.Conflict != "" {
+					action := map[string]string{
+						"overwrite": locales.T("messageOverwrite"), "skip": locales.T("messageSkip"),
+						"rename": locales.T("messageRename"), "error": locales.T("messageFailed"),
+					}[req.Conflict]
+					uikit.Text(c, locales.T("messageNameConflicts")+" · "+action, uikit.TextProps{Style: uikit.TextFootnote})
+				}
+				if req.Tool == "files_write" {
+					v.copyableCode(c.Key("approval-text"), fmt.Sprintf(locales.T("mcpWritePreview"), len(req.Text)), req.Text)
+				}
+			})
 		})
 	})
 	switch {
-	case approved || result.Submit:
+	case approved:
 		v.approveApproval(req.ID)
 	case denied || result.Dismissed || !open:
 		v.denyApproval(req.ID)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/app"
@@ -35,6 +36,9 @@ type AppBackend struct {
 	app     *app.App
 	ctrl    *Controller
 	service *Service
+	// Preflight checks the source before the transfer worker exists. Hand
+	// that decision to the first attempt only, never a retry or restored task.
+	sourceApprovals sync.Map
 }
 
 var _ Backend = (*AppBackend)(nil)
@@ -640,6 +644,12 @@ func (b *AppBackend) Enqueue(ctx context.Context, request TransferRequest) (stor
 		Conflict:           request.Conflict,
 		CreatedAt:          now,
 	}
+	if err := ctx.Err(); err != nil {
+		return store.MCPTask{}, err
+	}
+	if scope, _ := ctx.Value(fileApprovalKey{}).(*fileApprovalScope); scope != nil && len(scope.approved) != 0 {
+		b.sourceApprovals.Store(meta.OperationID, scope.approved)
+	}
 	taskSnap, err := b.app.Transfer().Enqueue(svctransfer.EnqueueRequest{
 		Context:        acceptCtx,
 		Owner:          svctransfer.OwnerMCP,
@@ -661,6 +671,7 @@ func (b *AppBackend) Enqueue(ctx context.Context, request TransferRequest) (stor
 		},
 	})
 	if err != nil {
+		b.sourceApprovals.Delete(meta.OperationID)
 		return store.MCPTask{}, err
 	}
 
@@ -1015,8 +1026,18 @@ func (b *AppBackend) resolveRuntime(c Connection) (*connectionRuntime, error) {
 	return buildConnectionRuntime(ep, route, protocol, digest), nil
 }
 
-func enrichTransferContext(ctx context.Context, task svctransfer.TaskSnapshot) context.Context {
-	return WithOperation(ctx, task.MCPOperationID, task.ID)
+func (b *AppBackend) enrichTransferContext(ctx context.Context, task svctransfer.TaskSnapshot) context.Context {
+	details := ApprovalDetails{Tool: "files_upload", LocalPath: task.SourcePath, RemotePath: task.TargetPath}
+	if task.SourceRemote {
+		details = ApprovalDetails{Tool: "files_download", LocalPath: task.TargetPath, RemotePath: task.SourcePath}
+	}
+	details.Conflict = task.MCPConflict
+	ctx = WithOperation(ctx, task.MCPOperationID, task.ID)
+	scope := &fileApprovalScope{identity: task.MCPIdentity, details: details}
+	if approved, ok := b.sourceApprovals.LoadAndDelete(task.MCPOperationID); ok {
+		scope.approved = approved.(map[fileAccess]policyDecision)
+	}
+	return context.WithValue(ctx, fileApprovalKey{}, scope)
 }
 
 func classifyTransferOutcome(_ svctransfer.TaskSnapshot, doneBytes int64, err error) string {

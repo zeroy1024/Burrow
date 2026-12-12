@@ -24,6 +24,9 @@ import (
 )
 
 func ValidatePolicy(p store.MCPPolicy) error {
+	if !validEffect(p.Decision()) {
+		return failErr("invalid_argument", errcode.New("messageTheSavedPolicyIsInvalidExecutionDenied"))
+	}
 	if strings.TrimSpace(p.Name) == "" || len(p.Name) > 200 {
 		return failErr("invalid_argument", errcode.New("messageEnterAValidPolicyNameUpToBytes"))
 	}
@@ -103,22 +106,61 @@ func (s *Service) loadPolicies(ctx context.Context) ([]store.MCPPolicy, error) {
 		}
 		return nil, s.storageFault(err)
 	}
+	for _, policy := range policies {
+		if policy.Enabled && !validEffect(policy.Decision()) {
+			return nil, failErr("invalid_policy", errcode.New("messageTheSavedPolicyIsInvalidExecutionDenied"))
+		}
+	}
 	return policies, nil
 }
 
+func validEffect(effect string) bool {
+	return effect == "allow" || effect == "ask" || effect == "deny"
+}
+
+// A grant is always required. Among matching policies deny wins over ask,
+// and an explicit allow can never weaken either restriction.
+type policyDecision struct {
+	effect  string
+	hits    []store.MCPHit
+	matches []Match
+	reasons []errcode.Text
+}
+
+func (d *policyDecision) add(effect string, hit store.MCPHit, match Match, reason errcode.Text) {
+	if effect != d.effect {
+		if d.effect == "deny" || d.effect == "ask" && effect == "allow" {
+			return
+		}
+		*d = policyDecision{effect: effect}
+	}
+	hit.Effect = effect
+	d.hits = append(d.hits, hit)
+	d.matches = append(d.matches, match)
+	d.reasons = append(d.reasons, reason)
+}
+
+func (d policyDecision) check(prefix errcode.Text) error {
+	if d.effect == "deny" {
+		reason := errcode.Concat("", prefix, errcode.Concat("; ", d.reasons...))
+		return &Failure{Code: "intercepted", Message: reason.String(), Text: reason, Hits: d.hits, Matches: d.matches}
+	}
+	if d.effect == "ask" {
+		return &Failure{Code: "approval_required", Text: errcode.Key("mcpApprovalRequired"), Hits: d.hits, Matches: d.matches}
+	}
+	return nil
+}
+
 func (s *Service) CheckCommand(ctx context.Context, keyID, connectionID, command string) error {
-	_, err := s.checkCommand(ctx, keyID, connectionID, command, false)
+	_, err := s.checkCommand(ctx, keyID, connectionID, command, false, &policyDecision{})
 	return err
 }
 
-func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command string, needAnalysis bool) (*shellcmd.Analysis, error) {
+func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command string, needAnalysis bool, decision *policyDecision) (*shellcmd.Analysis, error) {
 	policies, err := s.loadPolicies(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var hits []store.MCPHit
-	var matches []Match
-	var reasons []errcode.Text
 	var analysis *shellcmd.Analysis
 	for _, p := range policies {
 		if !applies(p, keyID, connectionID, "ssh") {
@@ -158,7 +200,7 @@ func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command
 						reasonParts = append(reasonParts, errcode.NamedText("policyMatchCount", "count", ev.Count))
 					}
 				}
-				hits, matches, reasons = append(hits, hit), append(matches, match), append(reasons, errcode.Concat("", reasonParts...))
+				decision.add(p.Decision(), hit, match, errcode.Concat("", reasonParts...))
 				continue
 			}
 			start, end := -1, -1
@@ -194,18 +236,14 @@ func (s *Service) checkCommand(ctx context.Context, keyID, connectionID, command
 			default:
 				reasonParts = append(reasonParts, errcode.FromError(errcode.Errorf("messageMatched", clip(match.Text))))
 			}
-			hits, matches, reasons = append(hits, hit), append(matches, match), append(reasons, errcode.Concat("", reasonParts...))
+			decision.add(p.Decision(), hit, match, errcode.Concat("", reasonParts...))
 		}
-	}
-	if len(hits) > 0 {
-		reasonText := errcode.Concat("", errcode.Key("messageCommandDeniedByInterceptionPolicy"), errcode.Concat("; ", reasons...))
-		return analysis, &Failure{Code: "intercepted", Message: reasonText.String(), Text: reasonText, Hits: hits, Matches: matches}
 	}
 	if needAnalysis && analysis == nil {
 		result := shellcmd.Analyze(command)
 		analysis = &result
 	}
-	return analysis, nil
+	return analysis, decision.check(errcode.Key("messageCommandDeniedByInterceptionPolicy"))
 }
 
 func (s *Service) cachedRule(policy store.MCPPolicy, idx int, r store.MCPCommandRule, load func() (compiledCommandRule, error), ready func(compiledCommandRule) bool) (compiledCommandRule, error) {
@@ -359,69 +397,80 @@ func clip(text string) string {
 	return text[:cut] + "…"
 }
 
-type remoteFileCaps struct {
-	os             string
-	caseSensitive  *bool
-	canonicalPaths *bool
-}
-
-func remoteCaps(c Connection) remoteFileCaps {
-	return remoteFileCaps{os: c.OS, caseSensitive: c.CaseSensitive, canonicalPaths: c.CanonicalPaths}
-}
-
 func (s *Service) CheckFile(ctx context.Context, keyID, connectionID, side, name, action string, client fileclient.Client, aliases ...string) error {
 	return s.CheckFileForOS(ctx, keyID, connectionID, side, "", name, action, client, aliases...)
 }
 
 func (s *Service) CheckFileForOS(ctx context.Context, keyID, connectionID, side, remoteOS, name, action string, client fileclient.Client, aliases ...string) error {
-	return s.checkFileWithClient(ctx, keyID, connectionID, side, remoteFileCaps{os: remoteOS}, name, action, client, false, aliases...)
+	return s.CheckFileForConnection(ctx, keyID, Connection{ID: connectionID, OS: remoteOS}, side, name, action, client, aliases...)
 }
 
 func (s *Service) CheckFileForConnection(ctx context.Context, keyID string, c Connection, side, name, action string, client fileclient.Client, aliases ...string) error {
-	if displayID := c.DisplayID(); displayID != "" && displayID != c.ID && !slices.Contains(aliases, displayID) {
-		aliases = append(slices.Clone(aliases), displayID)
-	}
-	return s.checkFileWithClient(ctx, keyID, c.ID, side, remoteCaps(c), name, action, client, false, aliases...)
+	return s.checkFileWithClient(ctx, keyID, c, side, name, action, client, false, aliases...)
 }
 
-func (s *Service) checkFileWithClient(ctx context.Context, keyID, connectionID, side string, caps remoteFileCaps, name, action string, client fileclient.Client, allowLeafSymlink bool, aliases ...string) error {
+func (s *Service) checkFileWithClient(ctx context.Context, keyID string, c Connection, side, name, action string, client fileclient.Client, allowLeafSymlink bool, aliases ...string) error {
 	targetCanonical := canonicalLocal
 	ruleCanonical := canonicalLocal
 	if side == "remote" {
 		targetCanonical = func(p string) (string, error) { return canonicalRemotePath(ctx, client, p, allowLeafSymlink) }
 		ruleCanonical = func(p string) (string, error) { return canonicalRemotePath(ctx, client, p, false) }
 	}
-	return s.checkFile(ctx, keyID, connectionID, side, caps, name, action, targetCanonical, ruleCanonical, aliases...)
+	return s.checkFile(ctx, keyID, c, side, name, action, targetCanonical, ruleCanonical, aliases...)
 }
 
-func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side string, caps remoteFileCaps, name, action string, targetCanonical, ruleCanonical func(string) (string, error), aliases ...string) error {
+func (s *Service) checkFile(ctx context.Context, keyID string, c Connection, side, name, action string, targetCanonical, ruleCanonical func(string) (string, error), aliases ...string) error {
+	evaluate := func(current Connection) (policyDecision, error) {
+		var decision policyDecision
+		err := s.matchFile(ctx, &decision, keyID, current, side, name, action, targetCanonical, ruleCanonical, aliases...)
+		return decision, err
+	}
+	decision, err := evaluate(c)
+	scope, _ := ctx.Value(fileApprovalKey{}).(*fileApprovalScope)
+	if scope == nil || len(decision.hits) == 0 || err != nil && !requiresApproval(err) {
+		return err
+	}
+	if err := scope.recordHits(ctx, s, decision.hits); err != nil {
+		return err
+	}
+	if decision.effect == "ask" && s.FileApprover != nil {
+		return s.reviewFile(ctx, scope, keyID, c.ID, side, name, action, decision, evaluate)
+	}
+	return err
+}
+
+func (s *Service) matchFile(ctx context.Context, decision *policyDecision, keyID string, c Connection, side, name, action string, targetCanonical, ruleCanonical func(string) (string, error), aliases ...string) error {
 	policies, err := s.loadPolicies(ctx)
 	if err != nil {
 		return err
 	}
-	var hits []store.MCPHit
-	var matches []Match
-	var reasons []errcode.Text
+	if displayID := c.DisplayID(); displayID != "" && displayID != c.ID && !slices.Contains(aliases, displayID) {
+		aliases = append(slices.Clone(aliases), displayID)
+	}
 	foldRemote := false
 	nfcRemote := false
 	if side == "remote" {
-		if caps.caseSensitive != nil {
-			foldRemote = !*caps.caseSensitive
+		if c.CaseSensitive != nil {
+			foldRemote = !*c.CaseSensitive
 		} else {
-			foldRemote = !strings.EqualFold(caps.os, "linux")
+			foldRemote = !strings.EqualFold(c.OS, "linux")
 		}
 		// Case-sensitive APFS/HFS+ on macOS still treats NFC and NFD paths identically.
-		nfcRemote = foldRemote || strings.EqualFold(caps.os, "darwin")
+		nfcRemote = foldRemote || strings.EqualFold(c.OS, "darwin")
 	}
 	for _, p := range policies {
-		if !applies(p, keyID, connectionID, "files", aliases...) {
+		if !applies(p, keyID, c.ID, "files", aliases...) {
 			continue
 		}
 		for _, r := range p.FileRules {
 			if r.Side != side || !r.DeniedActions[action] {
 				continue
 			}
-			if side == "remote" && caps.canonicalPaths != nil && !*caps.canonicalPaths {
+			if side == "remote" && c.CanonicalPaths != nil && !*c.CanonicalPaths {
+				// Allow rules only record matches. An unverifiable match grants nothing.
+				if p.Decision() == "allow" {
+					continue
+				}
 				return failErr("path_unverifiable", errcode.New("messageUnableToVerifyTheActualLocationOfTheProtectedPath"))
 			}
 			target, err := targetCanonical(name)
@@ -434,8 +483,8 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side strin
 			}
 			actual := target
 			// Match conservatively on platforms where case and Unicode aliases
-			// are common (including unprobed remote hosts). This only broadens
-			// a denial, never a grant.
+			// are common (including unprobed remote hosts). An allow match
+			// cannot override a restriction or grant additional access.
 			if side == "local" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
 				target, protected = canonicalCaseless(target), canonicalCaseless(protected)
 			} else if side == "remote" {
@@ -467,16 +516,11 @@ func (s *Service) checkFile(ctx context.Context, keyID, connectionID, side strin
 					Category: p.Category, Rule: side + ": " + r.Path, Action: action}
 				// Report the canonical path: it may differ from the requested
 				// name when a symlink or alias led into the protected location.
-				hits, matches = append(hits, hit), append(matches, Match{Text: actual})
-				reasons = append(reasons, errcode.FromError(errcode.Errorf("messagePolicyRuleBlocksActualPathIsProtected", p.Name, hit.Rule, action, actual)))
+				decision.add(p.Decision(), hit, Match{Text: actual}, errcode.FromError(errcode.Errorf("messagePolicyRuleBlocksActualPathIsProtected", p.Name, hit.Rule, action, actual)))
 			}
 		}
 	}
-	if len(hits) > 0 {
-		reasonText := errcode.Concat("", errcode.Key("messageFileOperationDeniedByInterceptionPolicy"), errcode.Concat("; ", reasons...))
-		return &Failure{Code: "intercepted", Message: reasonText.String(), Text: reasonText, Hits: hits, Matches: matches}
-	}
-	return nil
+	return decision.check(errcode.Key("messageFileOperationDeniedByInterceptionPolicy"))
 }
 
 // canonicalCaseless implements Unicode UAX #15 / D145 canonical caseless

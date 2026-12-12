@@ -380,7 +380,7 @@ func filterWorkspaceExcludingProfile(ws *workspace.Snapshot, excludeProfileID st
 		}
 		root, kept := filterLayout(tab.Root)
 		if root == nil {
-			if i < activeSSH {
+			if i < src.ActiveSSH {
 				activeSSH--
 			}
 			continue
@@ -428,7 +428,7 @@ func filterWorkspaceExcludingProfile(ws *workspace.Snapshot, excludeProfileID st
 	activeFile := src.ActiveFile
 	for i, ft := range src.FileTabs {
 		if matchesExcluded(ft.Session) {
-			if i < activeFile {
+			if i < src.ActiveFile {
 				activeFile--
 			}
 			continue

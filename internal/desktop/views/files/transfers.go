@@ -1,10 +1,12 @@
 package filesview
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/i18n"
@@ -246,6 +248,11 @@ func sameTransferViewSpec(view *fileSession, spec svctransfer.SessionSpec) bool 
 		return false
 	}
 	if isFTPProtocol(one.Protocol) {
+		return true
+	}
+	// Workspace and transfer journals number their connections independently.
+	// Only the original tab identity survives both restorations.
+	if strings.HasPrefix(spec.ConnectionID, "restored:") && spec.RestoreID != "" && view.restoreID == spec.RestoreID {
 		return true
 	}
 	return spec.ConnectionID == "" || (view.connection != nil && view.connection.id == spec.ConnectionID)
@@ -833,7 +840,7 @@ func (v *View) ResolveConflict(ctx context.Context, req svctransfer.ConflictRequ
 		return svctransfer.ConflictDecision{}, err
 	}
 	if v == nil || v.closed.Load() {
-		return svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel}, nil
+		return svctransfer.ConflictDecision{Action: svctransfer.ConflictPause}, nil
 	}
 	conflict := &fileConflict{
 		req:   req,
@@ -844,11 +851,12 @@ func (v *View) ResolveConflict(ctx context.Context, req svctransfer.ConflictRequ
 		if ctx.Err() != nil {
 			return
 		}
+		v.conflictMu.Lock()
 		if v.closed.Load() {
-			conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel})
+			v.conflictMu.Unlock()
+			conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictPause})
 			return
 		}
-		v.conflictMu.Lock()
 		v.conflicts = append(v.conflicts, conflict)
 		v.advanceConflictsLocked()
 		v.conflictMu.Unlock()
@@ -864,8 +872,7 @@ func (v *View) ResolveConflict(ctx context.Context, req svctransfer.ConflictRequ
 		})
 		return svctransfer.ConflictDecision{}, ctx.Err()
 	case <-v.lifetimeCtx().Done():
-		conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel})
-		return svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel}, nil
+		return svctransfer.ConflictDecision{Action: svctransfer.ConflictPause}, nil
 	}
 }
 
@@ -897,6 +904,13 @@ func (v *View) advanceConflictsLocked() {
 	})
 	if v.activeConflictViewID != "" && !v.dialogOpen && v.activeConflict == nil {
 		for _, conflict := range v.conflicts {
+			// A background transfer may have reached the prompt between closing
+			// its tab and reattaching it through Recover Transfers.
+			if conflict.req.ViewID == "" && v.deps.App != nil {
+				if task, ok := v.deps.App.Transfer().Task(conflict.req.TaskID); ok {
+					conflict.req.ViewID = cmp.Or(task.ViewID, task.RestoreID)
+				}
+			}
 			if conflict.req.ViewID == v.activeConflictViewID {
 				v.activeConflict = conflict
 				break
@@ -951,23 +965,18 @@ func (v *View) cancelActiveConflict() {
 	v.markDirty()
 }
 
-// CancelAllConflicts resolves every queued conflict with ConflictCancel so
-// shutdown or teardown never leaves transfer worker goroutines blocked.
+// CancelAllConflicts dismisses pending prompts without a user cancellation.
 func (v *View) CancelAllConflicts() {
 	if v == nil {
 		return
 	}
 	v.conflictMu.Lock()
 	pending := v.conflicts
-	active := v.activeConflict
 	v.conflicts = nil
 	v.activeConflict = nil
 	v.conflictMu.Unlock()
 
-	if active != nil {
-		active.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel})
-	}
 	for _, conflict := range pending {
-		conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel})
+		conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictPause})
 	}
 }

@@ -456,7 +456,7 @@ func (v *View) WorkspaceSnapshotExcluding(excludeProfileID string) workspace.Sna
 		}
 		root, kept := filterLayout(tab.Root)
 		if root == nil {
-			if i < activeSSH {
+			if i < v.tabs.Active {
 				activeSSH--
 			}
 			continue

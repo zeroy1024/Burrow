@@ -106,6 +106,7 @@ type Config struct {
 }
 
 type activeOperation struct {
+	approvals                                   []store.MCPHit
 	keyID                                       string
 	connectionID, capability, identity, command string
 	cancel                                      context.CancelFunc
@@ -142,7 +143,21 @@ type Activity struct {
 	Error    string
 }
 
-type CommandApprovalRequest struct {
+type ApprovalDetails struct {
+	Tool       string `json:"tool,omitempty"`
+	Side       string `json:"side,omitempty"`
+	Action     string `json:"action,omitempty"`
+	Path       string `json:"path,omitempty"`
+	ActualPath string `json:"actualPath,omitempty"`
+	LocalPath  string `json:"localPath,omitempty"`
+	RemotePath string `json:"remotePath,omitempty"`
+	Conflict   string `json:"conflict,omitempty"`
+	Policies   string `json:"policies,omitempty"`
+	Text       string `json:"-"` // Only the local reviewer sees the proposed file contents.
+}
+
+type ApprovalRequest struct {
+	ApprovalDetails
 	OperationID string
 	KeyID       string
 	KeyName     string
@@ -151,20 +166,23 @@ type CommandApprovalRequest struct {
 	Uncertain   []shellcmd.Uncertain
 }
 
+type CommandApprovalRequest = ApprovalRequest
+
 type Service struct {
 	Store   *store.Store
 	Backend Backend
 	// Observe receives every Activity on the calling goroutine; set it before
 	// the service starts. Nil observes nothing.
 	Observe func(Activity)
-	// CommandApprover decides whether an ssh_exec command that passed static
-	// deny policies may proceed; set it before the service starts. Nil allows
-	// immediately, preserving default behavior.
+	// CommandApprover may require additional approval even without a policy.
 	CommandApprover func(ctx context.Context, req CommandApprovalRequest) error
+	// FileApprover runs only for a matching approval policy.
+	FileApprover func(ctx context.Context, req ApprovalRequest) error
 
 	ctx          context.Context
 	version      string
 	notify       func()
+	submitAudit  func(context.Context, func(context.Context) error) error
 	mu           sync.Mutex
 	lifecycle    sync.Mutex
 	config       Config
@@ -824,7 +842,9 @@ func (s *Service) recheckActiveCommands(ctx context.Context) {
 	s.mu.Unlock()
 	for _, op := range active {
 		if op.capability == "exec" && op.command != "" {
-			if err := s.CheckCommand(ctx, op.keyID, op.connectionID, op.command); err != nil {
+			var decision policyDecision
+			_, err := s.checkCommand(ctx, op.keyID, op.connectionID, op.command, false, &decision)
+			if err != nil && !(requiresApproval(err) && slices.Equal(decision.hits, op.approvals)) {
 				op.cancel()
 			}
 		}

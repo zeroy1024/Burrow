@@ -950,6 +950,23 @@ func TestCancelByProfileReportsCleanupBlocked(t *testing.T) {
 	}
 }
 
+func TestResumedConflictSurvivesPreviousRunFinishing(t *testing.T) {
+	s := New(Options{})
+	defer s.Close()
+	s.OnBackground(t.Context()) // Keep the requeued task from starting a new worker.
+	task := &Task[SessionSpec]{Session: &SessionSpec{}}
+	s.queue.Enqueue(task, s.queue.NewBatch(0))
+	run := task.Begin(t.Context(), false)
+	s.activeWorkers++
+	if !task.Pause() || !task.Resume() {
+		t.Fatal("could not requeue the interrupted task")
+	}
+	s.finishTask(task, run, false, ErrConflictCanceled)
+	if got, ok := s.Task(task.ID); !ok || got.State != Queued {
+		t.Fatalf("previous run removed the resumed task: %+v", got)
+	}
+}
+
 func TestConflictResolutionCtxCancelTimeoutAndPrepareQuit(t *testing.T) {
 	t.Run("TimeoutCancelsPromptAndTask", func(t *testing.T) {
 		remote := newMemRemoteFS()
@@ -1792,6 +1809,126 @@ func TestTaskSnapshotSessionIsolationAndReconcileViews(t *testing.T) {
 	if got := svc.TasksForView("view-b"); len(got) != 1 || got[0].ID != t2.ID {
 		t.Fatalf("TasksForView(view-b) after re-reconcile = %+v", got)
 	}
+}
+
+func TestRejectedMCPAdmissionIsRemovedFromPendingWrites(t *testing.T) {
+	dir := t.TempDir()
+	firstWrite, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	saved := make(chan PersistPayload, 1)
+	diskErr := errors.New("write failed")
+	svc := New(Options{OnPersist: func(ctx context.Context, p PersistPayload) error {
+		switch p.Revision {
+		case 1:
+			close(firstWrite)
+			<-release
+			return diskErr
+		case 2:
+			saved <- p
+		}
+		return nil
+	}})
+	defer svc.Close()
+	defer unblock()
+	svc.OnBackground(t.Context())
+	req := EnqueueRequest{
+		Owner: OwnerMCP, Session: testSessionSpec("profile", "", "sftp", dir),
+		SourceRemote: true, SourcePath: "/remote/a", TargetPath: dir,
+		Entry: fileclient.Entry{Name: "a", Size: 3}, ConflictPolicy: "overwrite",
+		MCP: &MCPMeta{KeyID: "key", OperationID: "op", ConnectionID: "profile", Identity: "fixture", LocalRoot: dir},
+	}
+	done := make(chan error, 1)
+	go func() { _, err := svc.Enqueue(req); done <- err }()
+	select {
+	case <-firstWrite:
+	case err := <-done:
+		t.Fatalf("enqueue returned before first write: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("first write did not start")
+	}
+	b, err := svc.Enqueue(EnqueueRequest{
+		Session:      testSessionSpec("other", "view", "sftp", dir),
+		SourceRemote: true, SourcePath: "/remote/b", TargetPath: dir, Entry: fileclient.Entry{Name: "b", Size: 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	if err := <-done; !errors.Is(err, diskErr) {
+		t.Fatalf("enqueue did not return write failure: %v", err)
+	}
+	select {
+	case p := <-saved:
+		q := p.Snapshot
+		if err := q.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if len(q.Tasks) != 1 || q.Tasks[0].ID != b.ID || len(q.Sessions) != 1 || len(q.Connections) != 1 ||
+			len(q.Batches) != 1 || len(p.MCPTasks) != 0 || len(p.MCPFinalized) != 0 || len(p.PreserveManifest) != 1 {
+			t.Fatalf("later write retained a rejected task: %+v, %+v", p, q)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("second write did not complete")
+	}
+}
+
+func TestAdmissionCancellationDistinguishesQueuedAndCommittingWrites(t *testing.T) {
+	dir := t.TempDir()
+	started, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	svc := New(Options{OnPersist: func(_ context.Context, p PersistPayload) error {
+		if p.Revision == 1 {
+			close(started)
+			<-release
+		}
+		if len(p.Snapshot.Tasks) != 1 || p.Snapshot.Tasks[0].Entry.Name != "first" {
+			t.Errorf("unexpected durable tasks: %+v", p.Snapshot.Tasks)
+		}
+		return nil
+	}})
+	defer svc.Close()
+	defer unblock()
+	svc.OnBackground(t.Context())
+	enqueue := func(ctx context.Context, name string) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := svc.Enqueue(EnqueueRequest{
+				Context: ctx, WaitDurable: true, Session: testSessionSpec("p", "v", "sftp", dir),
+				SourceRemote: true, SourcePath: "/remote/" + name, TargetPath: dir, Entry: fileclient.Entry{Name: name},
+			})
+			done <- err
+		}()
+		return done
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := enqueue(ctx, "first")
+	select {
+	case <-started:
+	case err := <-first:
+		t.Fatalf("first write did not start: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timeout starting first write")
+	}
+	second := enqueue(ctx, "second")
+	waitForCondition(t, time.Second, "both requests queued", func() bool { return len(svc.Snapshot().Tasks) == 2 })
+	cancel()
+	select {
+	case err := <-second:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued write was not cancelled: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queued cancellation waited for the in-flight writer")
+	}
+	unblock()
+	if err := <-first; err != nil {
+		t.Fatalf("already committed task was rejected: %v", err)
+	}
+	waitForCondition(t, time.Second, "only committed task persisted", func() bool {
+		snap := svc.Snapshot()
+		return len(snap.Tasks) == 1 && snap.Tasks[0].Persisted && snap.WriteErr == nil
+	})
 }
 
 func TestDesktopEnqueueRejectsStoreErrAndRetriesTransientPersist(t *testing.T) {

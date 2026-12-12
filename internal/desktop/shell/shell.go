@@ -138,7 +138,6 @@ type Shell struct {
 
 	wsSnapMu            sync.Mutex
 	wsSnapCached        workspace.Snapshot
-	wsSnapValid         bool
 	activeViewsMu       sync.RWMutex
 	activeViews         map[string]bool
 	restoreSessionsFlag atomic.Bool
@@ -197,7 +196,6 @@ func New(cfg Config) *Shell {
 		LegacyCredentialStore: desktophost.LegacyCredentialStore(),
 		Prompter:              s.promptQueue,
 		ConflictResolver:      coreapp.ConflictResolverFunc(s.resolveTransferConflict),
-		WorkspaceSnapshot:     s.cachedWorkspaceSnapshot,
 		AppVersion:            version,
 		SupportedLocales:      []string{"zh-Hans", "en"},
 		SyncGlobalTermTheme:   true,
@@ -214,6 +212,9 @@ func New(cfg Config) *Shell {
 		IsReady:   s.core.BusinessReady,
 		OnChange:  s.onUpdaterChange,
 		OnPresent: s.onUpdaterPresent,
+		OnStateError: func(err error) {
+			s.persistenceNotice(locales.Fn("updateSettingsError"), err)
+		},
 	})
 
 	if cfg.Dialogs != nil {
@@ -482,7 +483,9 @@ func (s *Shell) initViews(cfg Config, version string) {
 		RequestRelaunch:       s.RequestRelaunch,
 		UpdateSnapshot:        s.updater.Snapshot,
 		AutomaticUpdateChecks: s.updater.AutomaticChecks,
-		SetAutomaticUpdate:    s.updater.SetAutomaticChecks,
+		SetAutomaticUpdate: func(on bool) {
+			s.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), s.updater.SetAutomaticChecks(on))
+		},
 		ConfigureUpdater: func(prefs svccatalog.Preferences) {
 			desktophost.ConfigureUpdater(desktophost.UpdateConfig{
 				Prereleases:    prefs.UpdateChannel == "preview",
@@ -602,7 +605,6 @@ func Run(cfg Config) (runErr error) {
 		if s.promptQueue != nil {
 			s.promptQueue.CancelAll()
 		}
-		s.files.CancelAllConflicts()
 		if s.coreDirtyUnsub != nil {
 			s.coreDirtyUnsub()
 			s.coreDirtyUnsub = nil
@@ -840,6 +842,18 @@ func (s *Shell) beginQuitAttempt() {
 		s.blockQuitForUpdateInstall()
 		return
 	}
+	// An installation may have finished while the import was being staged.
+	if s.core.MigrationStage() != "" && s.updater != nil && s.updater.Snapshot().Phase == desktophost.UpdateReadyToRelaunch {
+		s.resetQuitAttempt()
+		s.discardRequestedMigration()
+		s.ShowToast(desktophost.Toast{
+			ID:        "migration-update-pending",
+			Tone:      uikit.ToneWarning,
+			TitleText: locales.Key("migrationUpdatePending"),
+		})
+		s.openUpdateModal()
+		return
+	}
 	loadErrs := s.core.Catalog().LoadErrors()
 	if loadErrs.Preferences == nil {
 		if _, err := s.settings.PreferencesData(); err != nil {
@@ -861,9 +875,8 @@ func (s *Shell) beginQuitAttempt() {
 	s.quitPending = true
 	s.refreshTray()
 	if s.promptQueue != nil {
-		s.promptQueue.CancelAll()
+		s.promptQueue.CancelPending()
 	}
-	s.files.CancelAllConflicts()
 	s.workers.Go(func() {
 		quitCtx, quitCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer quitCancel()
@@ -1330,10 +1343,7 @@ func (s *Shell) view(c *ui.Context) {
 	if active == desktophost.SectionFiles || s.files.ActiveModal() == "file-conflict" {
 		s.files.RenderModals(c)
 	}
-	if active == desktophost.SectionMCP {
-		s.mcp.RenderModals(c)
-	}
-	s.mcp.RenderApprovalModal(c)
+	s.mcp.RenderModals(c)
 	s.gateway.RenderModals(c)
 	s.renderSSHPromptModal(c)
 	s.ssh.RenderModals(c)

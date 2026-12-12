@@ -325,6 +325,10 @@ func (s *Service) SetPlatform(targetKey string, platform hostinfo.Platform) {
 	t.platform = platform
 	t.sampler = s.buildSampler(platform, t.runner)
 	t.samplerGen++
+	t.metrics = nil
+	t.history = History{}
+	t.updatedAt = time.Time{}
+	t.resetDisk("")
 	t.supported = t.sampler != nil
 	t.unsupported = false
 	t.lastErr = nil
@@ -963,15 +967,20 @@ func (s *Service) publishSample(t *target, samplerGen uint64, at time.Time, metr
 	s.notifyDirty(t.key)
 }
 
+func (t *target) resetDisk(key string) {
+	t.diskIdentity = key
+	t.diskFlight = nil
+	t.diskStats = nil
+	t.diskErr = nil
+	t.diskErrorText = errcode.Text{}
+	t.diskNext = time.Time{}
+	t.diskUpdatedAt = time.Time{}
+	t.diskUnsupported = false
+}
+
 func (s *Service) maybeStartAutoDiskLocked(t *target, key string, now time.Time) {
 	if t.diskIdentity != key {
-		t.diskIdentity = key
-		t.diskStats = nil
-		t.diskErr = nil
-		t.diskErrorText = errcode.Text{}
-		t.diskNext = time.Time{}
-		t.diskUpdatedAt = time.Time{}
-		t.diskUnsupported = false
+		t.resetDisk(key)
 	}
 	if key == "" || t.diskUnsupported || (!t.diskNext.IsZero() && now.Before(t.diskNext)) {
 		return
@@ -1040,8 +1049,6 @@ func (s *Service) runDiskProbe(
 	if !s.closed && s.targets[t.key] == t && tCtx.Err() == nil && !transportClosed(t.transportDone) && t.samplerGen == samplerGen {
 		if t.diskFlight == flight {
 			t.diskFlight = nil
-		}
-		if t.diskIdentity == flight.key {
 			now := s.now()
 			deferred := errors.Is(err, hostinfo.ErrSamplingDeferred)
 			if deferred && t.diskStats == nil {

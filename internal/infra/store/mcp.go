@@ -42,6 +42,7 @@ type MCPFileRule struct {
 
 type MCPPolicy struct {
 	ID, Name, Description, Category  string
+	Effect                           string `json:",omitempty"`
 	Enabled, AllConnections, AllKeys bool
 	Version                          int
 	ConnectionIDs, KeyIDs            []string
@@ -49,9 +50,18 @@ type MCPPolicy struct {
 	FileRules                        []MCPFileRule
 }
 
+// Older policies were exclusively blocking rules.
+func (p MCPPolicy) Decision() string {
+	if p.Effect == "" {
+		return "deny"
+	}
+	return p.Effect
+}
+
 type MCPHit struct {
 	PolicyID, Name, Category, Rule, Action string
 	Version                                int
+	Effect                                 string `json:",omitempty"`
 }
 
 type MCPEvent struct {
@@ -80,6 +90,12 @@ type MCPTask struct {
 	OperationID, KeyID, ConnectionID, State, Error string
 	Done, Total                                    int64
 	CreatedAt, UpdatedAt                           time.Time
+}
+
+// A transfer worker stays active while MCP waits for a decision. Neither a
+// queue checkpoint nor a delayed worker start can answer that prompt.
+func (task MCPTask) WouldOverwritePrompt(status string) bool {
+	return status == "waiting_user" && (task.State == "running" || task.State == "queued")
 }
 
 type MCPOperationFilter struct {
@@ -426,6 +442,23 @@ func (s *Store) MCPFinish(ctx context.Context, op MCPOperation) error {
 	return mcpChanged(result, err)
 }
 
+// MCPAddPolicyHits keeps one snapshot per rule even when a transfer is resumed.
+func (s *Store) MCPAddPolicyHits(ctx context.Context, id string, hits []MCPHit) error {
+	data, err := json.Marshal(hits)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE mcp_operations SET hits=(
+		SELECT json_group_array(json(value)) FROM (
+			SELECT DISTINCT value FROM (
+				SELECT value FROM json_each(mcp_operations.hits) WHERE type='object'
+				UNION ALL SELECT value FROM json_each(?)
+			)
+		)
+	) WHERE id=?`, string(data), id)
+	return mcpChanged(result, err)
+}
+
 // MCPRecordPrompt updates only the status and timeline of a live operation.
 func (s *Store) MCPRecordPrompt(ctx context.Context, id string, taskID int, event MCPEvent) error {
 	data, err := json.Marshal(event)
@@ -762,6 +795,9 @@ func mcpSyncQueuedTask(ctx context.Context, tx *sql.Tx, task MCPTask) error {
 	// Never let a late queue snapshot overwrite a committed terminal task outcome.
 	if current.State == "completed" || current.State == "cancelled" {
 		return nil
+	}
+	if task.WouldOverwritePrompt(current.State) {
+		task.State, task.Error = current.State, current.Error
 	}
 	stateChanged := current.State != task.State || current.Error != task.Error
 	if !stateChanged && current.Done == task.Done && current.Total == task.Total {

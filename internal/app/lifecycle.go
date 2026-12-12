@@ -175,13 +175,12 @@ func (a *App) EnterBackground(ctx context.Context) error {
 		desktopSaveDone = a.SaveDesktopStateAsync(ctx, nil)
 	}
 	transferCtx, cancelTransfer := backgroundTransferContext(ctx, needSave)
-	a.transfer.OnBackground(transferCtx)
+	a.syncBackground(transferCtx)
 	cancelTransfer()
 	var flushErr error
 	if needSave {
 		flushErr = errors.Join(waitPersistResult(ctx, desktopSaveDone), a.writer.Flush(ctx))
 	}
-	a.conn.OnBackground()
 	a.NotifyDirty(TopicLifecycle)
 	return flushErr
 }
@@ -207,15 +206,32 @@ func backgroundTransferContext(ctx context.Context, reserveForSave bool) (contex
 
 // EnterForeground resumes foreground operation after EnterBackground: calls
 // conn.OnForeground and transfer.OnForeground and emits TopicLifecycle.
-func (a *App) EnterForeground(_ context.Context) error {
+func (a *App) EnterForeground(ctx context.Context) error {
 	if a.Phase() == PhaseQuitting {
 		return ErrAppQuitting
 	}
 	a.backgrounded.Store(false)
-	a.conn.OnForeground()
-	a.transfer.OnForeground()
+	a.syncBackground(ctx)
 	a.NotifyDirty(TopicLifecycle)
 	return nil
+}
+
+// A newer lifecycle callback can arrive while an older one is saving paused
+// transfers. Reconcile without holding a lock across I/O or dirty callbacks.
+func (a *App) syncBackground(ctx context.Context) {
+	for {
+		background := a.backgrounded.Load()
+		if background {
+			a.conn.OnBackground()
+			a.transfer.OnBackground(ctx)
+		} else {
+			a.conn.OnForeground()
+			a.transfer.OnForeground()
+		}
+		if a.backgrounded.Load() == background {
+			return
+		}
+	}
 }
 
 // TrimMemory responds to OS memory pressure by trimming monitor sparkline

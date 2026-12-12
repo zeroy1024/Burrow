@@ -82,6 +82,7 @@ func normalizeActivityLimits(l ActivityLimits) ActivityLimits {
 	if l.MaxLineBytes <= 0 {
 		l.MaxLineBytes = DefaultMaxLineBytes
 	}
+	l.MaxLineBytes = min(l.MaxLineBytes, l.MaxBytesPerOp)
 	if l.MaxEscapeStringBytes <= 0 {
 		l.MaxEscapeStringBytes = DefaultMaxEscapeStringBytes
 	}
@@ -805,18 +806,27 @@ func (s *ActivityStore) clearOpOutputLocked(op *activityOp) bool {
 
 func (s *ActivityStore) trimOpLinesLocked(op *activityOp, maxLines, maxBytes int) bool {
 	drop := 0
-	for len(op.lines)-drop > maxLines || (len(op.lines)-drop > 1 && op.bytes > maxBytes) {
+	for drop < len(op.lines) && (len(op.lines)-drop > maxLines || op.bytes > maxBytes) {
 		n := len(op.lines[drop].Text)
 		op.bytes -= n
 		s.totalOutputBytes -= n
 		drop++
 	}
-	if drop == 0 {
-		return false
+	if drop > 0 {
+		op.lines = slices.Clone(op.lines[drop:])
+		op.dropped += drop
 	}
-	op.lines = slices.Clone(op.lines[drop:])
-	op.dropped += drop
-	return true
+	for i := range op.streams {
+		st := &op.streams[i]
+		if op.bytes > maxBytes && len(st.pending) > 0 {
+			op.bytes -= len(st.pending)
+			s.totalOutputBytes -= len(st.pending)
+			st.pending = nil
+			op.dropped++
+			drop++
+		}
+	}
+	return drop != 0
 }
 
 func (s *ActivityStore) enforceGlobalOutputBudgetLocked(budget int) bool {
@@ -877,23 +887,14 @@ func (s *ActivityStore) enforceGlobalOutputBudgetLocked(budget int) bool {
 		}
 	}
 
-	// Pass 3: trim oldest lines from running operations while keeping at least
-	// the newest line when possible.
+	// Pass 3: trim running operations, including unfinished lines.
 	for _, sess := range ordered {
 		if s.totalOutputBytes <= budget {
 			return changed
 		}
 		for _, op := range sess.ops {
-			drop := 0
-			for len(op.lines)-drop > 1 && s.totalOutputBytes > budget {
-				n := len(op.lines[drop].Text)
-				op.bytes -= n
-				s.totalOutputBytes -= n
-				drop++
-			}
-			if drop > 0 {
-				op.lines = slices.Clone(op.lines[drop:])
-				op.dropped += drop
+			keep := max(0, op.bytes-(s.totalOutputBytes-budget))
+			if s.trimOpLinesLocked(op, s.limits.MaxLinesPerOp, keep) {
 				changed = true
 			}
 			if s.totalOutputBytes <= budget {
@@ -906,9 +907,10 @@ func (s *ActivityStore) enforceGlobalOutputBudgetLocked(budget int) bool {
 
 func (s *ActivityStore) writeOpOutputLocked(op *activityOp, streamIdx int, data []byte) {
 	st := &op.streams[streamIdx]
+	previous := len(st.pending)
 	st.pending = append(st.pending, st.filter.filter(data, s.limits.MaxEscapeStringBytes)...)
 	end := bytes.LastIndexByte(st.pending, '\n') + 1
-	if end == 0 && len(st.pending) > s.limits.MaxLineBytes {
+	if len(st.pending)-end > s.limits.MaxLineBytes {
 		end = len(st.pending)
 		// Avoid splitting a multi-byte UTF-8 rune across chunk boundaries.
 		for at := end - 1; at > end-utf8.UTFMax && at >= 0; at-- {
@@ -920,24 +922,31 @@ func (s *ActivityStore) writeOpOutputLocked(op *activityOp, streamIdx int, data 
 			}
 		}
 	}
-	if end == 0 {
-		return
+	// Charge only the new tail here. Complete lines are counted after decoding.
+	delta := len(st.pending) - end - previous
+	op.bytes += delta
+	s.totalOutputBytes += delta
+	if end > 0 {
+		s.addOpTextLocked(op, streamIdx == 1, st.pending[:end])
+		st.pending = append(st.pending[:0], st.pending[end:]...)
+		if cap(st.pending) > 4*s.limits.MaxLineBytes {
+			st.pending = slices.Clone(st.pending)
+		}
 	}
-	s.addOpTextLocked(op, streamIdx == 1, st.pending[:end])
-	st.pending = append(st.pending[:0], st.pending[end:]...)
-	if cap(st.pending) > 4*s.limits.MaxLineBytes && len(st.pending) <= s.limits.MaxLineBytes {
-		st.pending = slices.Clone(st.pending)
-	}
+	s.trimOpLinesLocked(op, s.limits.MaxLinesPerOp, s.limits.MaxBytesPerOp)
 }
 
 func (s *ActivityStore) flushOpStreamsLocked(op *activityOp) {
 	for streamIdx := range op.streams {
 		st := &op.streams[streamIdx]
 		if len(st.pending) > 0 {
+			op.bytes -= len(st.pending)
+			s.totalOutputBytes -= len(st.pending)
 			s.addOpTextLocked(op, streamIdx == 1, st.pending)
 			st.pending = nil
 		}
 	}
+	s.trimOpLinesLocked(op, s.limits.MaxLinesPerOp, s.limits.MaxBytesPerOp)
 }
 
 func (s *ActivityStore) addOpTextLocked(op *activityOp, stderr bool, raw []byte) {
@@ -957,7 +966,6 @@ func (s *ActivityStore) addOpTextLocked(op *activityOp, stderr bool, raw []byte)
 			s.totalOutputBytes += n
 		}
 	}
-	s.trimOpLinesLocked(op, s.limits.MaxLinesPerOp, s.limits.MaxBytesPerOp)
 }
 
 func splitUTF8Bytes(s string, limit int) []string {

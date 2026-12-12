@@ -1172,6 +1172,43 @@ func TestApprovalQueueBidirectionalCancelTimeoutAndRace(t *testing.T) {
 
 // ---------- 5. Bounded ActivityStore, TrimMemory & ValidateMigration ----------
 
+func TestActivityBudgetsIncludeUnterminatedOutput(t *testing.T) {
+	s := NewActivityStore(ActivityLimits{MaxLineBytes: 16, MaxTotalOutputBytes: 32}, nil)
+	defer s.Close()
+	event := Activity{Phase: ActivityStarted, OperationID: "1", Tool: "ssh_exec", KeyID: "k", Connection: Connection{ID: "c"}}
+	s.Record(event)
+	check := func() ActivityOperationSnapshot {
+		t.Helper()
+		snap := s.ActivitySnapshot()
+		op := snap.Sessions[0].Operations[0]
+		size := len(op.PendingStdout) + len(op.PendingStderr)
+		for _, line := range op.Lines {
+			size += len(line.Text)
+		}
+		if size > 32 || op.OutputBytes != size || snap.TotalOutputBytes != size || len(op.PendingStdout) > 16 {
+			t.Fatalf("inconsistent output budget: %+v", snap)
+		}
+		return op
+	}
+	event.Phase = ActivityOutput
+	event.Data = []byte("ok\n" + strings.Repeat("x", 128))
+	s.Record(event)
+	check()
+	event.Data = []byte("tail")
+	s.Record(event)
+	event.Stderr = true
+	event.Data = []byte("err")
+	s.Record(event)
+	if op := check(); op.PendingStdout != "tail" || op.PendingStderr != "err" {
+		t.Fatalf("pending output lost: %+v", op)
+	}
+	event.Phase, event.Data = ActivityFinished, nil
+	s.Record(event)
+	if op := check(); op.PendingStdout != "" || op.PendingStderr != "" {
+		t.Fatal("pending output was not flushed")
+	}
+}
+
 func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	ctx := t.Context()
 

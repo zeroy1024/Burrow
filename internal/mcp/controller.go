@@ -47,11 +47,15 @@ type Options struct {
 	// Approvals().SetInteractiveApproverAttached(true) is called.
 	RequireCommandApproval bool
 
+	// QueuePolicyApprovals lets a desktop host wake its window for an explicit
+	// approval policy without opting into approval for every SSH command.
+	QueuePolicyApprovals bool
+
 	// ApprovalFallback explicitly overrides the fallback policy used when no
 	// interactive approver UI is attached.
 	ApprovalFallback *FallbackPolicy
 
-	// ApprovalTimeout optionally bounds how long a pending command approval
+	// ApprovalTimeout optionally bounds how long a pending approval
 	// waits before timing out with context.DeadlineExceeded. Zero waits until
 	// explicitly approved/denied, caller ctx expires, or CancelAll is called.
 	ApprovalTimeout time.Duration
@@ -136,10 +140,11 @@ func New(a *app.App, opts Options) (*Controller, error) {
 		fallback = *opts.ApprovalFallback
 	}
 	c.approvals = NewApprovalQueue(ApprovalOptions{
-		Timeout:             opts.ApprovalTimeout,
-		Fallback:            fallback,
-		InteractiveAttached: opts.InteractiveApproverAttached,
-		OnDirty:             c.markDirty,
+		Timeout:              opts.ApprovalTimeout,
+		Fallback:             fallback,
+		InteractiveAttached:  opts.InteractiveApproverAttached,
+		QueuePolicyApprovals: opts.QueuePolicyApprovals,
+		OnDirty:              c.markDirty,
 	})
 
 	limits := ActivityLimitsFromProfile(a.Profile())
@@ -168,6 +173,8 @@ func New(a *app.App, opts Options) (*Controller, error) {
 	c.service = svc
 	c.backend.service = svc
 	svc.Observe = c.activity.Push
+	svc.submitAudit = a.PersistWriter().Submit
+	svc.FileApprover = c.approvals.Request
 	if opts.CommandApprover != nil {
 		svc.CommandApprover = opts.CommandApprover
 	} else {
@@ -218,7 +225,7 @@ func (c *Controller) Service() *Service { return c.service }
 // Backend returns the headless Backend implementation.
 func (c *Controller) Backend() *AppBackend { return c.backend }
 
-// Approvals returns the Ch3 command approval queue.
+// Approvals returns the command and file approval queue.
 func (c *Controller) Approvals() *ApprovalQueue { return c.approvals }
 
 // Activity returns the bounded live AI session activity store.
@@ -270,7 +277,7 @@ func (c *Controller) transferHooks() svctransfer.MCPHooks {
 		MCPWrapSource:      c.backend.sourceClient,
 		MCPCheck:           c.backend.checkTransferNode,
 		MCPFinish:          c.backend.finishTransferNode,
-		EnrichMCPContext:   enrichTransferContext,
+		EnrichMCPContext:   c.backend.enrichTransferContext,
 		ClassifyMCPOutcome: classifyTransferOutcome,
 	}
 }
@@ -328,6 +335,9 @@ func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, re
 		return
 	}
 	snapshot := mcpTaskSnapshot(task, result)
+	if task.State != svctransfer.Queued || task.RemoveRequested {
+		c.backend.sourceApprovals.Delete(task.MCPOperationID)
+	}
 	cleanupOnly := task.MCPCleanupOnly
 	if !cleanupOnly {
 		c.activity.RecordTransferState(snapshot.OperationID, snapshot.State, snapshot.Error)
@@ -350,7 +360,7 @@ func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, re
 		if err != nil {
 			return err
 		}
-		if op.TaskID == snapshot.ID && (op.Status == "completed" || op.Status == "cancelled") {
+		if op.TaskID == snapshot.ID && (op.Status == "completed" || op.Status == "cancelled" || snapshot.WouldOverwritePrompt(op.Status)) {
 			return nil
 		}
 		if err := db.MCPSaveTask(saveCtx, snapshot); err != nil {

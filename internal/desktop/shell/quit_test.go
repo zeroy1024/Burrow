@@ -3,6 +3,8 @@ package shell
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,8 +12,11 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
+	"github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 type shellTestUpdaterBackend struct {
@@ -74,6 +79,54 @@ func waitShellUpdatePhase(t *testing.T, s *Shell, drain func(), want desktophost
 	return desktophost.UpdateSnapshot{}
 }
 
+func TestQuitBeforeWorkspaceInitializationPreservesSavedLayout(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	path := filepath.Join(dir, coreapp.DatabaseFilename)
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	saved, err := coreapp.EncodeWorkspace(&workspace.Snapshot{Version: 2, Section: workspace.Files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveWorkspace(ctx, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveSetting(ctx, "files", []byte("[]")); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestShell(t, dir)
+	if err := s.core.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.beginStartup()
+	if s.workspaceInitialized || s.core.StartupError() == nil || s.core.SavedWorkspace() == nil {
+		t.Fatal("expected a loaded layout blocked by invalid file preferences")
+	}
+	s.handleBeforeQuit(nil)
+	if err := s.core.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	catalog, err := reopened.ReadCatalog(ctx)
+	if err != nil || catalog.Workspace == nil {
+		t.Fatalf("workspace not saved: %v", err)
+	}
+	got, err := coreapp.DecodeWorkspace(*catalog.Workspace)
+	if err != nil || got.Section != workspace.Files {
+		t.Fatalf("blocked startup overwrote the workspace: %+v, %v", got, err)
+	}
+}
+
 func TestQuitAttemptKeepsWindowUsableOnSaveFailure(t *testing.T) {
 	s := newTestShell(t, t.TempDir())
 	if err := s.core.Boot(t.Context()); err != nil {
@@ -87,6 +140,34 @@ func TestQuitAttemptKeepsWindowUsableOnSaveFailure(t *testing.T) {
 	s.workers.Wait()
 	if s.quitPending || s.quitReady || !s.businessReady() || s.core.Store() == nil {
 		t.Fatal("failed save did not cancel the desktop quit attempt")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	done := make(chan error, 2)
+	go func() {
+		_, err := s.promptQueue.PromptAuth(ctx, conn.AuthPromptRequest{})
+		done <- err
+		_, err = s.promptQueue.PromptHostKey(ctx, conn.HostKeyPromptRequest{})
+		done <- err
+	}()
+	for range 2 {
+		pending := s.promptQueue.Pending()
+		for len(pending) == 0 {
+			select {
+			case err := <-done:
+				t.Fatalf("new prompt rejected after aborting quit: %v", err)
+			case <-time.After(time.Millisecond):
+				pending = s.promptQueue.Pending()
+			}
+		}
+		if pending[0].Auth != nil {
+			pending[0].RespondAuth(conn.AuthPromptReply{Accepted: true, Secret: "answer"})
+		} else {
+			pending[0].RespondHostKey(conn.HostKeyDecision{Trusted: true})
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -207,6 +288,20 @@ func TestNormalQuitAfterInstalledUpdateDoesNotRelaunch(t *testing.T) {
 	s.updater.Dismiss()
 	s.updateModalOpen = false
 
+	stage, err := os.MkdirTemp(s.dataDirectory, ".migration-staging-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.core.StageMigration(t.Context(), stage); err != nil {
+		t.Fatal(err)
+	}
+	s.RequestQuit()
+	s.workers.Wait()
+	drain()
+	if !s.businessReady() || !s.updateModalOpen || s.core.MigrationStage() != "" || quitAllowed.Load()+relaunchAllowed.Load() != 0 {
+		t.Fatal("pending update did not block an incompatible staged import")
+	}
+	s.updateModalOpen = false
 	s.RequestQuit()
 	s.workers.Wait()
 	drain()

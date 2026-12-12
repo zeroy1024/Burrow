@@ -134,7 +134,7 @@ func (g *mcpKeyGrant) loadPermissions(grants []store.MCPGrant) {
 }
 
 func (v *View) auditFilter() store.MCPOperationFilter {
-	if v.state.auditResultFilter != "intercepted" {
+	if v.state.auditResultFilter != "policy" {
 		v.state.auditPolicyID = ""
 	}
 	f := store.MCPOperationFilter{Limit: 20, Offset: max(v.state.auditPage-1, 0) * 20}
@@ -152,9 +152,10 @@ func (v *View) auditFilter() store.MCPOperationFilter {
 		}
 	}
 	switch v.state.auditResultFilter {
+	case "policy":
+		f.PolicyID = v.state.auditPolicyID
 	case "intercepted":
 		f.Statuses = []string{"intercepted", "partial_intercepted"}
-		f.PolicyID = v.state.auditPolicyID
 	case "denied":
 		f.Statuses = []string{"permission_denied", "authentication_failed"}
 	case "done":
@@ -277,7 +278,8 @@ func (v *View) applyData(data mcpData, locale string) error {
 	v.state.policies = nil
 	for _, p := range data.policies {
 		view := mcpPolicy{
-			ID: p.ID, Version: p.Version, Name: p.Name, Description: p.Description, Enabled: p.Enabled,
+			Effect: p.Decision(),
+			ID:     p.ID, Version: p.Version, Name: p.Name, Description: p.Description, Enabled: p.Enabled,
 			Category: p.Category, AllConnections: p.AllConnections, Connections: slices.Clone(p.ConnectionIDs),
 			AllKeys: p.AllKeys, KeyIDs: slices.Clone(p.KeyIDs), HitsSummary: "—",
 		}
@@ -532,7 +534,8 @@ func (v *View) savePolicy() {
 	}
 	draft := v.state.policyDraft
 	p := store.MCPPolicy{
-		ID: draft.EditingID, Version: draft.Version + 1, Name: draft.Name, Description: draft.Description,
+		Effect: draft.Effect,
+		ID:     draft.EditingID, Version: draft.Version + 1, Name: draft.Name, Description: draft.Description,
 		Enabled: draft.Enabled, AllConnections: len(draft.Connections) == 0, AllKeys: len(draft.SelectedKeys) == 0,
 		Category: "files", ConnectionIDs: slices.Clone(draft.Connections), KeyIDs: slices.Clone(draft.SelectedKeys),
 	}
@@ -789,7 +792,7 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 		}
 		view.PolicyHits = append(view.PolicyHits, mcpPolicyHitSnapshot{
 			PolicyID: h.PolicyID, PolicyName: h.Name, Category: category, Version: h.Version,
-			RuleSummary: h.Rule, Action: h.Action, ForbiddenText: mcpFileActionName(h.Action),
+			RuleSummary: h.Rule, Action: h.Action, Effect: h.Effect,
 			HitCountText: fmt.Sprintf(locales.T("messageMatchOf"), i+1, len(op.Hits)),
 		})
 	}

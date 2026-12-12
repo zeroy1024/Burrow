@@ -505,7 +505,7 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 	snap := snapshotTask(task)
 	s.bumpLocked()
 
-	persistDone, persistErr := s.enqueuePersistLocked(req.Context, false, waitDurable)
+	persistDone, persistErr := s.enqueuePersistLocked(req.Context, false, waitDurable, task)
 	if persistErr != nil {
 		s.removeTaskPointerLocked(task)
 		s.bumpLocked()
@@ -524,7 +524,7 @@ func (s *Service) Enqueue(req EnqueueRequest) (TaskSnapshot, error) {
 	s.mu.Unlock()
 
 	if waitDurable && persistDone != nil {
-		err := s.waitPersistOrRollback(req.Context, persistDone, []*Task[SessionSpec]{task})
+		err := s.waitAdmission(req.Context, persistDone)
 		if err != nil {
 			s.notifyDirty()
 			return TaskSnapshot{}, err
@@ -596,7 +596,7 @@ func (s *Service) EnqueueBatch(req EnqueueBatchRequest) ([]TaskSnapshot, error) 
 	}
 	s.bumpLocked()
 
-	persistDone, persistErr := s.enqueuePersistLocked(req.Context, false, waitDurable)
+	persistDone, persistErr := s.enqueuePersistLocked(req.Context, false, waitDurable, tasks...)
 	if persistErr != nil {
 		for _, task := range tasks {
 			s.removeTaskPointerLocked(task)
@@ -614,7 +614,7 @@ func (s *Service) EnqueueBatch(req EnqueueBatchRequest) ([]TaskSnapshot, error) 
 	s.mu.Unlock()
 
 	if waitDurable && persistDone != nil {
-		if err := s.waitPersistOrRollback(req.Context, persistDone, tasks); err != nil {
+		if err := s.waitAdmission(req.Context, persistDone); err != nil {
 			s.notifyDirty()
 			return nil, err
 		}
@@ -705,7 +705,7 @@ func (s *Service) EnqueueCleanup(req CleanupRequest) (TaskSnapshot, error) {
 	s.bumpLocked()
 
 	waitDurable := s.opts.OnPersist != nil
-	persistDone, persistErr := s.enqueuePersistLocked(req.Context, false, waitDurable)
+	persistDone, persistErr := s.enqueuePersistLocked(req.Context, false, waitDurable, task)
 	if persistErr != nil && waitDurable {
 		s.removeTaskPointerLocked(task)
 		s.bumpLocked()
@@ -716,7 +716,7 @@ func (s *Service) EnqueueCleanup(req CleanupRequest) (TaskSnapshot, error) {
 	s.mu.Unlock()
 
 	if waitDurable && persistDone != nil {
-		if err := s.waitPersistOrRollback(req.Context, persistDone, []*Task[SessionSpec]{task}); err != nil {
+		if err := s.waitAdmission(req.Context, persistDone); err != nil {
 			s.notifyDirty()
 			return TaskSnapshot{}, err
 		}
@@ -1718,12 +1718,10 @@ func (s *Service) finishTask(task *Task[SessionSpec], run *Run, cleanup bool, er
 
 	s.cancelConflictLocked(task.ID)
 
-	// Preserve Paused state when a run-level Pause/OnBackground/PrepareQuit
-	// interrupted an in-flight ResolveConflict instead of treating it as a user
-	// conflict cancellation that would delete the task.
+	// Resume may already have requeued the task while the old run was saving.
 	finishErr := err
 	if !cleanup && errors.Is(err, ErrConflictCanceled) && !task.RemoveRequested &&
-		(task.State == Paused || s.queue.Quitting) && run.Context.Err() != nil {
+		(task.State == Paused || task.State == Queued || s.queue.Quitting) && run.Context.Err() != nil {
 		finishErr = run.Context.Err()
 	}
 
@@ -1884,7 +1882,11 @@ func (s *Service) resolveConflict(
 			waiter.deliver(conflictResult{err: err})
 			return
 		}
-		if decision.Action == ConflictCancel || decision.Action < ConflictOverwrite || decision.Action > ConflictRename {
+		if decision.Action == ConflictPause {
+			waiter.deliver(conflictResult{action: ConflictPause})
+			return
+		}
+		if decision.Action < ConflictOverwrite || decision.Action > ConflictRename {
 			waiter.deliver(conflictResult{err: ErrConflictCanceled, userCancel: true})
 			return
 		}
@@ -1906,6 +1908,12 @@ func (s *Service) resolveConflict(
 		return 0, res.err
 	}
 
+	if res.action == ConflictPause {
+		if err := s.Pause(task.ID); err != nil {
+			return 0, err
+		}
+		return 0, context.Canceled
+	}
 	if res.applyAll {
 		s.applyBatchConflictPolicy(job.Batch, res.action)
 	}
@@ -2081,40 +2089,6 @@ func (s *Service) buildTaskLocked(
 		TargetPath:   targetPath,
 		Entry:        entry,
 	}
-}
-
-func (s *Service) waitPersistOrRollback(ctx context.Context, done <-chan error, tasks []*Task[SessionSpec]) error {
-	if ctx == nil {
-		ctx = s.rootCtx
-	}
-	var err error
-	select {
-	case err = <-done:
-	case <-ctx.Done():
-		err = ctx.Err()
-	case <-s.rootCtx.Done():
-		err = s.rootCtx.Err()
-	}
-	if err == nil {
-		return nil
-	}
-	s.mu.Lock()
-	removed := false
-	for _, task := range tasks {
-		if !task.Persisted && task.Run == nil {
-			if s.removeTaskPointerLocked(task) {
-				removed = true
-			}
-		}
-	}
-	if removed {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			_, _ = s.enqueuePersistLocked(nil, false, false)
-		}
-		s.bumpLocked()
-	}
-	s.mu.Unlock()
-	return err
 }
 
 func (s *Service) findTaskLocked(id int) *Task[SessionSpec] {

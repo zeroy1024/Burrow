@@ -332,29 +332,11 @@ func checkRestrictedLocalTestFile(t *testing.T, name string, want []byte) {
 	}
 }
 
-type countingReadClient struct {
-	copyTestClient
-	entry fileclient.Entry
-	reads int
-}
-
-func (c *countingReadClient) Stat(context.Context, string) (fileclient.Entry, error) {
-	return c.entry, nil
-}
-
-func (c *countingReadClient) OpenRead(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {
-	c.reads++
-	return c.copyTestClient.OpenRead(ctx, name, offset)
-}
-
-func TestVerifyCompletedTransfersSkipsRedundantHashWhenStatMatches(t *testing.T) {
+func TestVerifyCompletedTransfersChecksContentsWhenStatMatches(t *testing.T) {
 	const name = "/target/done.txt"
 	now := time.Now().UTC().Truncate(time.Second)
 	staged := fileclient.Entry{Name: "done.txt", Size: 4, Mode: 0600, ModeKnown: true, Owner: "1000:1000", Modified: now}
-	target := &countingReadClient{
-		copyTestClient: copyTestClient{files: map[string][]byte{name: []byte("data")}},
-		entry:          staged,
-	}
+	target := &copyTestClient{files: map[string][]byte{name: []byte("data")}, fixed: &staged}
 	sum := sha256.Sum256([]byte("data"))
 	node := &Node{
 		Destination: name, Done: true, Entry: staged, Staged: &staged, Digest: hex.EncodeToString(sum[:]),
@@ -362,7 +344,8 @@ func TestVerifyCompletedTransfersSkipsRedundantHashWhenStatMatches(t *testing.T)
 	if err := verifyCompletedTransfers(t.Context(), target, node, &Run{}); err != nil {
 		t.Fatal(err)
 	}
-	if target.reads != 0 {
-		t.Fatalf("expected 0 network reads when Stat matched committed Staged baseline, got %d", target.reads)
+	target.files[name] = []byte("edit")
+	if err := verifyCompletedTransfers(t.Context(), target, node, &Run{}); err == nil {
+		t.Fatal("accepted changed contents with the same committed metadata")
 	}
 }

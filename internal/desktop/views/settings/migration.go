@@ -102,7 +102,16 @@ func MigrationRollbackToast(err error) desktophost.Toast {
 	}
 }
 
+func (v *View) migrationUpdatePending() bool {
+	return v.deps.UpdateSnapshot != nil && v.deps.UpdateSnapshot().Phase == desktophost.UpdateReadyToRelaunch
+}
+
 func (v *View) migrationSettings(c *ui.Context) {
+	pending := v.migrationUpdatePending()
+	description := locales.T("migrationImportDescription")
+	if pending {
+		description = locales.T("migrationUpdatePending")
+	}
 	v.settingsGroup(c, "migration", locales.T("migrationTitle"), "", []settingField{
 		{
 			id: "migration-export", label: locales.T("migrationExport"), description: locales.T("migrationExportDescription"),
@@ -113,9 +122,9 @@ func (v *View) migrationSettings(c *ui.Context) {
 			},
 		},
 		{
-			id: "migration-import", label: locales.T("migrationImport"), description: locales.T("migrationImportDescription"),
+			id: "migration-import", label: locales.T("migrationImport"), description: description,
 			control: func() {
-				uikit.Button(c, locales.T("migrationImport"), uikit.ButtonProps{}).OnClick(v.chooseMigration)
+				uikit.Button(c, locales.T("migrationImport"), uikit.ButtonProps{Disabled: pending}).OnClick(v.chooseMigration)
 			},
 		},
 	})
@@ -293,6 +302,10 @@ func (v *View) submitMigration(d *migrationDraft) {
 		}
 		v.validateMigration(d)
 	case migrationReplace:
+		if v.migrationUpdatePending() {
+			d.err = locales.Key("migrationUpdatePending")
+			return
+		}
 		stage := d.stage
 		d.busy = true
 		ctx := v.appCtx()

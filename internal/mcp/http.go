@@ -106,6 +106,10 @@ func (s *Service) Start(ctx context.Context) error {
 func (s *Service) start(ctx context.Context) error {
 	s.mu.Lock()
 	if s.server != nil {
+		if s.fault.Load() {
+			s.mu.Unlock()
+			return errcode.New("messageMcpStorageIsUnavailableNewOperationsAreBlocked")
+		}
 		s.mu.Unlock()
 		return nil
 	}
@@ -270,7 +274,7 @@ func (s *Service) stop(ctx context.Context, beforeDrain func()) error {
 			beforeDrain()
 		}
 		s.serveWG.Wait()
-		return nil
+		return s.drainInFlight(ctx)
 	}
 	err := s.Backend.Quiesce(ctx, "", true)
 	if beforeDrain != nil {
@@ -294,20 +298,19 @@ func (s *Service) stop(ctx context.Context, beforeDrain func()) error {
 		}
 	}
 	s.serveWG.Wait()
-	if ctx.Err() == nil {
-		drainTimeout := mcpInFlightDrainTimeout
-		if drainTimeout <= 0 {
-			drainTimeout = 5 * time.Second
-		}
-		drainCtx, drainCancel := context.WithTimeout(ctx, drainTimeout)
-		waitErr := s.waitInFlight(drainCtx)
-		drainCancel()
-		if waitErr != nil {
-			err = errors.Join(err, waitErr)
-		}
-	}
+	err = errors.Join(err, s.drainInFlight(ctx))
 	s.Changed()
 	return err
+}
+
+func (s *Service) drainInFlight(ctx context.Context) error {
+	timeout := mcpInFlightDrainTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	drainCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return s.waitInFlight(drainCtx)
 }
 
 // Handler authenticates every HTTP request. Sessions and client-supplied names

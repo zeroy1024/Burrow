@@ -14,10 +14,11 @@ import (
 )
 
 type persistRequest struct {
-	ctx     context.Context
-	payload PersistPayload
-	isQuit  bool
-	done    chan error
+	ctx        context.Context
+	payload    PersistPayload
+	isQuit     bool
+	done       chan error
+	admissions []*Task[SessionSpec]
 }
 
 type checkpointHeader struct {
@@ -336,7 +337,7 @@ func (s *Service) buildPersistPayloadLocked(markUnpersisted bool) (PersistPayloa
 	}, nil
 }
 
-func (s *Service) enqueuePersistLocked(ctx context.Context, isQuit bool, wantDone bool) (chan error, error) {
+func (s *Service) enqueuePersistLocked(ctx context.Context, isQuit bool, wantDone bool, admissions ...*Task[SessionSpec]) (chan error, error) {
 	if s.opts.OnPersist == nil {
 		return nil, nil
 	}
@@ -352,6 +353,8 @@ func (s *Service) enqueuePersistLocked(ctx context.Context, isQuit bool, wantDon
 	var done chan error
 	if wantDone {
 		done = make(chan error, 1)
+	} else {
+		admissions = nil
 	}
 	s.persistInFlight++
 	s.persistMu.Lock()
@@ -361,14 +364,83 @@ func (s *Service) enqueuePersistLocked(ctx context.Context, isQuit bool, wantDon
 		return nil, errcode.New("messageTransferStorageIsUnavailable")
 	}
 	s.persistQueue = append(s.persistQueue, persistRequest{
-		ctx:     ctx,
-		payload: payload,
-		isQuit:  isQuit,
-		done:    done,
+		ctx:        ctx,
+		payload:    payload,
+		isQuit:     isQuit,
+		done:       done,
+		admissions: admissions,
 	})
 	s.persistCond.Signal()
 	s.persistMu.Unlock()
 	return done, nil
+}
+
+func (s *Service) waitAdmission(ctx context.Context, done <-chan error) error {
+	if ctx == nil {
+		ctx = s.rootCtx
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	case <-s.rootCtx.Done():
+		ctx = s.rootCtx
+	}
+
+	// Only a queued write can be withdrawn. Once started, its actual commit
+	// result determines whether the caller owns a durable task.
+	s.mu.Lock()
+	s.persistMu.Lock()
+	for i := range s.persistQueue {
+		req := &s.persistQueue[i]
+		if req.done == done {
+			s.rollbackAdmissionsLocked(req.admissions)
+			// The revision still checkpoints unrelated tasks marked unpersisted.
+			req.ctx, req.done, req.admissions = nil, nil, nil
+			s.bumpLocked()
+			s.persistMu.Unlock()
+			s.mu.Unlock()
+			return ctx.Err()
+		}
+	}
+	s.persistMu.Unlock()
+	s.mu.Unlock()
+	return <-done
+}
+
+// Both locks are held. Later FIFO writes already contain a copy of the rejected
+// tasks, including their MCP records, even before the first write finishes.
+func (s *Service) rollbackAdmissionsLocked(tasks []*Task[SessionSpec]) {
+	rejected := make(map[int]bool, len(tasks))
+	for _, task := range tasks {
+		rejected[task.ID] = true
+		delete(s.mcpFinalized, task.ID)
+		delete(s.backgroundPaused, task.ID)
+	}
+	s.queue.Tasks = slices.DeleteFunc(s.queue.Tasks, func(t *Task[SessionSpec]) bool { return rejected[t.ID] })
+	for i := range s.persistQueue {
+		p := &s.persistQueue[i].payload
+		p.Snapshot.removeRejected(rejected)
+		p.MCPTasks = slices.DeleteFunc(p.MCPTasks, func(t TaskSnapshot) bool { return rejected[t.ID] })
+		p.MCPFinalized = slices.DeleteFunc(p.MCPFinalized, func(t TaskSnapshot) bool { return rejected[t.ID] })
+		for id := range rejected {
+			delete(p.PreserveManifest, id)
+		}
+	}
+}
+
+func (saved *SavedSnapshot) removeRejected(rejected map[int]bool) {
+	saved.Tasks = slices.DeleteFunc(saved.Tasks, func(t SavedTask) bool { return rejected[t.ID] })
+	batches, sessions, connections := map[int]bool{}, map[int]bool{}, map[int]bool{}
+	for _, task := range saved.Tasks {
+		batches[task.Batch], sessions[task.Session] = true, true
+	}
+	saved.Batches = slices.DeleteFunc(saved.Batches, func(b SavedBatch) bool { return !batches[b.ID] })
+	saved.Sessions = slices.DeleteFunc(saved.Sessions, func(s SavedSession) bool { return !sessions[s.ID] })
+	for _, session := range saved.Sessions {
+		connections[session.Session.Connection] = true
+	}
+	saved.Connections = slices.DeleteFunc(saved.Connections, func(c SavedConnection) bool { return !connections[c.ID] })
 }
 
 func (s *Service) persistLoop() {
@@ -391,13 +463,21 @@ func (s *Service) persistLoop() {
 		s.persistMu.Unlock()
 
 		callCtx, cancel := s.persistCallContext(req.ctx)
-		err := s.opts.OnPersist(callCtx, req.payload)
+		err := callCtx.Err()
+		if err == nil {
+			err = s.opts.OnPersist(callCtx, req.payload)
+		}
 		cancel()
 
 		var pendingCallbacks []mcpNotification
 		s.mu.Lock()
 		s.persistInFlight--
 		if err != nil {
+			if len(req.admissions) > 0 {
+				s.persistMu.Lock()
+				s.rollbackAdmissionsLocked(req.admissions)
+				s.persistMu.Unlock()
+			}
 			s.queue.WriteErr = err
 			if !req.isQuit {
 				s.schedulePersistRetryLocked()

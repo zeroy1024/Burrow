@@ -80,6 +80,7 @@ type UpdateManagerOptions struct {
 	FirstWait     time.Duration
 	OnChange      func(UpdateSnapshot)
 	OnPresent     func(UpdateSnapshot)
+	OnStateError  func(error)
 }
 
 type updaterDiskState struct {
@@ -100,6 +101,7 @@ type UpdateManager struct {
 
 	mu                 sync.Mutex
 	statePath          string
+	stateErr           error
 	disk               updaterDiskState
 	running            bool
 	closed             bool
@@ -258,19 +260,23 @@ func (m *UpdateManager) AutomaticChecks() bool {
 }
 
 // SetAutomaticChecks toggles background update checks and persists the choice.
-func (m *UpdateManager) SetAutomaticChecks(on bool) {
+func (m *UpdateManager) SetAutomaticChecks(on bool) error {
 	m.load()
 	m.mu.Lock()
 	changed := m.automaticChecksLocked() != on
-	v := on
-	m.disk.AutomaticChecks = &v
-	m.saveLocked()
+	next := m.disk
+	next.AutomaticChecks = &on
+	if err := m.saveLocked(next); err != nil {
+		m.mu.Unlock()
+		return err
+	}
 	snap := m.snapshotLocked()
 	m.mu.Unlock()
 	m.schedule()
 	if changed {
 		m.notifyChange(snap)
 	}
+	return nil
 }
 
 // AutomaticDownloads reports whether background checks install updates without
@@ -283,17 +289,22 @@ func (m *UpdateManager) AutomaticDownloads() bool {
 }
 
 // SetAutomaticDownloads toggles silent background downloads and persists it.
-func (m *UpdateManager) SetAutomaticDownloads(on bool) {
+func (m *UpdateManager) SetAutomaticDownloads(on bool) error {
 	m.load()
 	m.mu.Lock()
 	changed := m.disk.AutomaticDownloads != on
-	m.disk.AutomaticDownloads = on
-	m.saveLocked()
+	next := m.disk
+	next.AutomaticDownloads = on
+	if err := m.saveLocked(next); err != nil {
+		m.mu.Unlock()
+		return err
+	}
 	snap := m.snapshotLocked()
 	m.mu.Unlock()
 	if changed {
 		m.notifyChange(snap)
 	}
+	return nil
 }
 
 // IsInstalling reports whether an update is in the non-cancellable local
@@ -519,12 +530,18 @@ func (m *UpdateManager) Cancel() {
 
 // SkipAvailableVersion persists the currently available version as skipped and
 // clears the active update prompt.
-func (m *UpdateManager) SkipAvailableVersion() {
+func (m *UpdateManager) SkipAvailableVersion() error {
 	m.load()
 	m.mu.Lock()
 	if m.available == nil || m.phase == UpdateDownloading || m.phase == UpdateInstalling || m.phase == UpdateReadyToRelaunch {
 		m.mu.Unlock()
-		return
+		return nil
+	}
+	next := m.disk
+	next.SkippedVersion = m.available.Version
+	if err := m.saveLocked(next); err != nil {
+		m.mu.Unlock()
+		return err
 	}
 	var cancel context.CancelFunc
 	if m.checkInFlight {
@@ -533,8 +550,6 @@ func (m *UpdateManager) SkipAvailableVersion() {
 		m.opCancel = nil
 		m.checkInFlight = false
 	}
-	m.disk.SkippedVersion = m.available.Version
-	m.saveLocked()
 	m.available = nil
 	m.phase = UpdateIdle
 	m.userInitiated = false
@@ -547,6 +562,7 @@ func (m *UpdateManager) SkipAvailableVersion() {
 	}
 	m.notifyChange(snap)
 	m.schedule()
+	return nil
 }
 
 // Dismiss acknowledges a modal closure while preserving Available and
@@ -686,6 +702,7 @@ func (m *UpdateManager) finishCheck(gen uint64, user bool, ctxErr error, up *Rel
 		changed    bool
 		present    bool
 		runInstall func()
+		saveErr    error
 	)
 
 	m.mu.Lock()
@@ -714,6 +731,12 @@ func (m *UpdateManager) finishCheck(gen uint64, user bool, ctxErr error, up *Rel
 		return
 	}
 
+	if err == nil {
+		// Keep the timer interval even when the timestamp cannot be saved.
+		m.failedAt = time.Time{}
+		m.disk.LastCheck = now
+		saveErr = m.saveLocked(m.disk)
+	}
 	switch {
 	case errors.Is(err, ErrUpdatesDisabled):
 		if effectiveUser {
@@ -737,9 +760,6 @@ func (m *UpdateManager) finishCheck(gen uint64, user bool, ctxErr error, up *Rel
 			m.phase = UpdateIdle
 		}
 	case up == nil:
-		m.failedAt = time.Time{}
-		m.disk.LastCheck = now
-		m.saveLocked()
 		hadAvailable := m.available != nil
 		m.available = nil
 		if effectiveUser {
@@ -750,9 +770,6 @@ func (m *UpdateManager) finishCheck(gen uint64, user bool, ctxErr error, up *Rel
 			changed = hadAvailable
 		}
 	default:
-		m.failedAt = time.Time{}
-		m.disk.LastCheck = now
-		m.saveLocked()
 		if !effectiveUser && m.disk.SkippedVersion == up.Version {
 			hadAvailable := m.available != nil
 			m.available = nil
@@ -778,6 +795,7 @@ func (m *UpdateManager) finishCheck(gen uint64, user bool, ctxErr error, up *Rel
 	}
 	m.mu.Unlock()
 
+	m.notifyStateError(saveErr)
 	if changed {
 		m.notifyChange(snap)
 	}
@@ -827,9 +845,10 @@ func (m *UpdateManager) beginInstallLocked(target *ReleaseUpdate, user bool) (fu
 				if !m.closed && m.opGen == gen && m.configGen == startCfgGen {
 					m.available = newer
 					m.disk.LastCheck = m.opts.Now()
-					m.saveLocked()
+					saveErr := m.saveLocked(m.disk)
 					updatedSnap := m.snapshotLocked()
 					m.mu.Unlock()
+					m.notifyStateError(saveErr)
 					m.notifyChange(updatedSnap)
 				} else {
 					m.mu.Unlock()
@@ -954,6 +973,7 @@ func (m *UpdateManager) finishInstall(gen, startCfgGen uint64, target *ReleaseUp
 }
 
 func (m *UpdateManager) load() {
+	var loadErr error
 	m.loadOnce.Do(func() {
 		if strings.TrimSpace(m.opts.DataDir) == "" {
 			return
@@ -962,32 +982,70 @@ func (m *UpdateManager) load() {
 		data, err := os.ReadFile(path)
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		switch {
-		case err == nil:
-			_ = json.Unmarshal(data, &m.disk)
-		case !errors.Is(err, fs.ErrNotExist):
-			// Preserve an unreadable state file rather than overwriting it.
+		m.statePath = path
+		if errors.Is(err, fs.ErrNotExist) {
 			return
 		}
-		m.statePath = path
+		var state *updaterDiskState
+		if err == nil {
+			err = json.Unmarshal(data, &state)
+			if err == nil && state == nil {
+				err = fmt.Errorf("%s: expected a JSON object", path)
+			}
+		}
+		if err != nil {
+			loadErr, m.stateErr = err, err
+			return
+		}
+		m.disk = *state
 	})
+	m.notifyStateError(loadErr)
 }
 
-func (m *UpdateManager) saveLocked() {
-	if m.statePath == "" {
-		return
+func (m *UpdateManager) notifyStateError(err error) {
+	if err != nil && m.opts.OnStateError != nil {
+		m.opts.OnStateError(err)
 	}
-	data, err := json.Marshal(m.disk)
+}
+
+func (m *UpdateManager) saveLocked(next updaterDiskState) error {
+	if m.stateErr != nil {
+		return m.stateErr
+	}
+	if m.statePath != "" {
+		if err := writeUpdaterState(m.statePath, next); err != nil {
+			return err
+		}
+	}
+	m.disk = next
+	return nil
+}
+
+func writeUpdaterState(path string, state updaterDiskState) error {
+	data, err := json.Marshal(state)
 	if err != nil {
-		return
+		return err
 	}
-	tmp := m.statePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err == nil {
-		_ = os.Rename(tmp, m.statePath)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".updater-*.tmp")
+	if err != nil {
+		return err
 	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func (m *UpdateManager) automaticChecksLocked() bool {
+	if m.stateErr != nil {
+		return false
+	}
 	if m.disk.AutomaticChecks != nil {
 		return *m.disk.AutomaticChecks
 	}

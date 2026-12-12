@@ -375,6 +375,90 @@ func TestActiveModalCoversAllFileModals(t *testing.T) {
 	}
 }
 
+func TestRestoredUploadMatchesOnlyOriginalTabAndEndpoint(t *testing.T) {
+	view := &fileSession{
+		restoreID: "tab", connection: &fileConnectionGroup{id: "files:1"},
+		endpoint: profile.Endpoint{Protocol: "sftp", Host: "example.invalid", User: "test"},
+	}
+	spec := svctransfer.SessionSpec{ConnectionID: "restored:2", RestoreID: "tab", Endpoint: view.endpoint}
+	if !sameTransferViewSpec(view, spec) {
+		t.Fatal("restored transfer did not match its original tab")
+	}
+	spec.RestoreID = "other"
+	if sameTransferViewSpec(view, spec) {
+		t.Fatal("matched another tab on the same endpoint")
+	}
+	spec.RestoreID = "tab"
+	spec.Endpoint.PasswordRevision = "new"
+	if sameTransferViewSpec(view, spec) {
+		t.Fatal("matched a changed credential")
+	}
+}
+
+func TestRecoverPendingConflictAndPauseOnViewClose(t *testing.T) {
+	dir := t.TempDir()
+	client := newFakeFileClient("/remote")
+	client.stats["/remote/a"] = fileclient.Entry{Name: "a", Size: 3}
+	ready := make(chan struct{})
+	var v *View
+	a := newBootedTestApp(t, coreapp.Capabilities{TransferOptions: &svctransfer.Options{
+		OpenClient: func(ctx context.Context, _ svctransfer.SessionSpec) (fileclient.Client, error) {
+			select {
+			case <-ready:
+				return client, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+		ResolveConflict: func(ctx context.Context, req svctransfer.ConflictRequest) (svctransfer.ConflictDecision, error) {
+			return v.ResolveConflict(ctx, req)
+		},
+	}})
+	v = New(Deps{App: a, Host: &stubShell{section: host.SectionFiles}})
+	defer v.Close()
+	ep := profile.Endpoint{
+		Config:   profile.Config{ID: "demo", Auth: "password", Files: &profile.FileOptions{Encoding: "UTF-8"}},
+		Protocol: "sftp", Name: "demo", Host: "example.invalid", Port: 22, User: "test",
+	}
+	tab := v.newFileSession("demo", ep, false, nil, "")
+	v.sessions = []*fileSession{tab}
+	v.syncConflictViewState()
+	source := filepath.Join(dir, "a")
+	if err := os.WriteFile(source, []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc := a.Transfer()
+	task, err := svc.Enqueue(svctransfer.EnqueueRequest{
+		Session: v.transferSessionSpec(tab), SourcePath: source, TargetPath: "/remote",
+		Entry: fileclient.Entry{Name: "a", Size: 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First close before the conflict arrives, then again with the prompt open.
+	for i := range 2 {
+		v.pushClosedTab(tab)
+		v.closeSessionAt(0)
+		if i == 0 {
+			close(ready)
+			waitCondition(t, func() bool {
+				v.conflictMu.Lock()
+				defer v.conflictMu.Unlock()
+				return len(v.conflicts) == 1
+			})
+		}
+		v.RecoverTransferTabs(svc.Snapshot().Tasks)
+		if c := v.currentConflict(); c == nil || c.req.TaskID != task.ID {
+			t.Fatalf("missing conflict on recovery #%d", i+1)
+		}
+	}
+	v.Close()
+	waitCondition(t, func() bool { return svc.ActiveCount() == 0 })
+	if got, ok := svc.Task(task.ID); !ok || got.State != svctransfer.Paused {
+		t.Fatalf("closing the view did not preserve the transfer: %+v", got)
+	}
+}
+
 func TestResolveConflictDecisionBidirectionalCancelAndBatch(t *testing.T) {
 	shell := &stubShell{section: host.SectionFiles}
 	v := New(Deps{Host: shell})
@@ -481,8 +565,8 @@ func TestResolveConflictDecisionBidirectionalCancelAndBatch(t *testing.T) {
 	}
 	v.Close()
 	got4 := <-ch4
-	if got4.err != nil || got4.dec.Action != svctransfer.ConflictCancel {
-		t.Fatalf("Close conflict result = (%+v, %v), want ConflictCancel", got4.dec, got4.err)
+	if got4.err != nil || got4.dec.Action != svctransfer.ConflictPause {
+		t.Fatalf("Close conflict result = (%+v, %v), want ConflictPause", got4.dec, got4.err)
 	}
 }
 

@@ -418,7 +418,7 @@ func DefaultFilePolicyActions() []PolicyActionItem {
 }
 
 // PolicyActionMatrix renders the 7-action multi-select grid for a file policy path rule.
-func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyActionItem, onToggle func(id string, checked bool)) ui.Element {
+func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyActionItem, tone Tone, onToggle func(id string, checked bool)) ui.Element {
 	t := theme.Current()
 	return ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
 		for _, action := range items {
@@ -429,11 +429,14 @@ func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyA
 			fg := t.Color.Text.Primary
 			hintFg := t.Color.Text.Tertiary
 			if checked {
-				if item.Deferred {
+				if item.Deferred || tone == ToneWarning {
 					bg = t.Color.Warning.Subtle
 					border = t.Color.Warning.Text
 					fg = t.Color.Warning.TextStrong
 					hintFg = t.Color.Warning.Text
+				} else if tone == ToneSuccess {
+					bg = t.Color.Success.Subtle
+					border, fg, hintFg = t.Color.Success.Text, t.Color.Success.Text, t.Color.Success.Text
 				} else {
 					bg = t.Color.Danger.Subtle
 					border = t.Color.Danger.Text

@@ -187,10 +187,7 @@ func (q *PromptQueue) Len() int {
 	return n
 }
 
-// CancelAll cancels all currently pending prompts (for example on app lock or
-// shutdown). Subsequent PromptAuth/PromptHostKey calls fail with ErrCanceled
-// until Reset is called, or CancelAll can be called while keeping queue open
-// via CancelPending.
+// CancelAll permanently closes the queue. Use CancelPending for a reversible quit.
 func (q *PromptQueue) CancelAll() {
 	q.mu.Lock()
 	q.closed = true

@@ -138,6 +138,14 @@ func startTestHTTPService(t *testing.T, backend Backend) (*Service, *store.Store
 	return s, db, listener.Addr().String(), secret
 }
 
+func TestStartReportsStorageFaultOnExistingListener(t *testing.T) {
+	s, _, _, _ := startTestHTTPService(t, &listenerTestBackend{Backend: &testMCPBackend{}})
+	s.FailStorage(errors.New("disk full"))
+	if err := s.Start(t.Context()); err == nil || s.Accepting() {
+		t.Fatalf("faulted listener reported ready: %v", err)
+	}
+}
+
 func TestStopDrainsPreconnectedAndStalledHTTPClients(t *testing.T) {
 	origGrace := mcpGracefulShutdownTimeout
 	mcpGracefulShutdownTimeout = 50 * time.Millisecond
@@ -311,14 +319,20 @@ func TestStopReturnsCallerDeadlineWhenInFlightRefusesToDrain(t *testing.T) {
 		t.Fatal("request did not reach Backend.Available")
 	}
 
-	stopCtx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
-	defer cancel()
-	if err := s.Stop(stopCtx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Stop with wedged handler = %v, want context.DeadlineExceeded", err)
+	for attempt := 1; attempt <= 2; attempt++ {
+		stopCtx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
+		err := s.Stop(stopCtx)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Stop #%d with wedged handler = %v, want context.DeadlineExceeded", attempt, err)
+		}
 	}
 	// Release the wedged handler before Cleanup closes the service.
 	unblock()
 	<-reqDone
+	if err := s.Stop(t.Context()); err != nil {
+		t.Fatalf("Stop after drain: %v", err)
+	}
 }
 
 func TestConfigureStopBoundsInFlightWaitWithoutCallerDeadline(t *testing.T) {

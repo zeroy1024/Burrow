@@ -335,9 +335,7 @@ func verifyCompletedTransfers(ctx context.Context, target fileclient.Client, nod
 			!entry.Directory && (entry.Size != node.Entry.Size || entry.ModeKnown && !entry.Mode.IsRegular()) {
 			return errcode.Errorf("messageTheCompletedDestinationTypeOrSizeHasChangedQueueItAgain", node.Destination)
 		}
-		// Skip redundant full-file network re-hashing for already-committed files
-		// whose remote/local stat metadata still matches the staged baseline.
-		if !entry.Directory && node.Digest != "" && !matchesCommittedStat(node, entry) {
+		if !entry.Directory && node.Digest != "" {
 			digest, err := hashTransferFile(ctx, target, node.Destination, node.Entry.Size)
 			if err != nil && !matchesUnreadableDestination(node, entry, err) {
 				return errcode.Errorf("messageTheCompletedDestinationHasChangedQueueItAgain", node.Destination, err)

@@ -16,19 +16,19 @@ import (
 )
 
 var (
-	// ErrApprovalDenied reports that an interactive approver denied a command.
-	ErrApprovalDenied = errors.New("command execution denied")
+	// ErrApprovalDenied reports that an interactive approver denied an operation.
+	ErrApprovalDenied = errors.New("operation denied")
 
 	// ErrApprovalCanceled reports that pending approvals were canceled (for
 	// example on Stop, vault lock, or PrepareQuit).
-	ErrApprovalCanceled = errors.New("command approval canceled")
+	ErrApprovalCanceled = errors.New("operation approval canceled")
 
-	// ErrNoInteractiveApprover reports that FallbackDeny rejected a command
+	// ErrNoInteractiveApprover reports that FallbackDeny rejected an operation
 	// because no interactive approver UI is currently attached.
-	ErrNoInteractiveApprover = errors.New("no interactive command approver is attached")
+	ErrNoInteractiveApprover = errors.New("no interactive approver is attached")
 )
 
-// FallbackPolicy selects how ApprovalQueue handles a command approval request
+// FallbackPolicy selects how ApprovalQueue handles an approval request
 // when no interactive approver UI is attached.
 type FallbackPolicy int
 
@@ -70,6 +70,9 @@ type ApprovalOptions struct {
 	Fallback FallbackPolicy
 	// InteractiveAttached marks whether an interactive approver UI is attached.
 	InteractiveAttached bool
+	// QueuePolicyApprovals lets a desktop host wake a hidden window without
+	// turning on blanket SSH approval.
+	QueuePolicyApprovals bool
 	// MaxPending caps simultaneously queued approval requests. Zero uses
 	// DefaultMaxPendingApprovals.
 	MaxPending int
@@ -78,8 +81,9 @@ type ApprovalOptions struct {
 }
 
 // PendingApproval is an immutable, pure-value snapshot DTO representing one
-// queued SSH command approval request, safe for UI rendering and FFI layers.
+// queued operation, safe for UI rendering and FFI layers.
 type PendingApproval struct {
+	ApprovalDetails
 	ID           string               `json:"id"`
 	OperationID  string               `json:"operationId"`
 	KeyID        string               `json:"keyId"`
@@ -97,37 +101,38 @@ type approvalEntry struct {
 	resolve  func(error) bool
 }
 
-// ApprovalQueue implements Ch3 pluggable command approval for
-// Service.CommandApprover with strict bidirectional ctx + sync.Once
+// ApprovalQueue implements command and file approvals with strict bidirectional ctx + sync.Once
 // lifecycle guarantees: whichever of Approve, Deny, ctx.Done, Timeout, or
 // CancelAll fires first cleans up the pending entry once, notifies OnDirty
 // outside the mutex, and unblocks the caller with zero leaked goroutines.
 type ApprovalQueue struct {
 	onDirty func()
 
-	mu                  sync.Mutex
-	closed              bool
-	interactiveAttached bool
-	fallback            FallbackPolicy
-	timeout             time.Duration
-	maxPending          int
-	rev                 uint64
-	nextID              atomic.Uint64
-	entries             []*approvalEntry
+	mu                   sync.Mutex
+	closed               bool
+	interactiveAttached  bool
+	queuePolicyApprovals bool
+	fallback             FallbackPolicy
+	timeout              time.Duration
+	maxPending           int
+	rev                  uint64
+	nextID               atomic.Uint64
+	entries              []*approvalEntry
 }
 
-// NewApprovalQueue constructs a thread-safe Ch3 command ApprovalQueue.
+// NewApprovalQueue constructs a thread-safe approval queue.
 func NewApprovalQueue(opts ApprovalOptions) *ApprovalQueue {
 	maxPending := opts.MaxPending
 	if maxPending <= 0 {
 		maxPending = DefaultMaxPendingApprovals
 	}
 	return &ApprovalQueue{
-		onDirty:             opts.OnDirty,
-		interactiveAttached: opts.InteractiveAttached,
-		fallback:            opts.Fallback,
-		timeout:             opts.Timeout,
-		maxPending:          maxPending,
+		onDirty:              opts.OnDirty,
+		interactiveAttached:  opts.InteractiveAttached,
+		queuePolicyApprovals: opts.QueuePolicyApprovals,
+		fallback:             opts.Fallback,
+		timeout:              opts.Timeout,
+		maxPending:           maxPending,
 	}
 }
 
@@ -235,7 +240,7 @@ func (q *ApprovalQueue) Len() int {
 }
 
 // PendingApprovals returns a deep-copied FIFO snapshot of all currently queued
-// command approval requests.
+// approval requests.
 func (q *ApprovalQueue) PendingApprovals() []PendingApproval {
 	q.mu.Lock()
 	out := make([]PendingApproval, len(q.entries))
@@ -246,10 +251,22 @@ func (q *ApprovalQueue) PendingApprovals() []PendingApproval {
 	return out
 }
 
-// Request implements Service.CommandApprover. It blocks until
+// A headless default that allows ordinary commands must never grant an
+// explicit request for human consent.
+func (q *ApprovalQueue) fallbackLocked(req ApprovalRequest) FallbackPolicy {
+	if req.Policies != "" && q.fallback == FallbackAllow {
+		if q.queuePolicyApprovals {
+			return FallbackQueue
+		}
+		return FallbackDeny
+	}
+	return q.fallback
+}
+
+// Request implements Service.CommandApprover and Service.FileApprover. It blocks until
 // Approve(id), Deny(id, reason), ctx.Done(), configured Timeout, or
 // CancelAll()/Close() fires.
-func (q *ApprovalQueue) Request(ctx context.Context, req CommandApprovalRequest) error {
+func (q *ApprovalQueue) Request(ctx context.Context, req ApprovalRequest) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -263,7 +280,7 @@ func (q *ApprovalQueue) Request(ctx context.Context, req CommandApprovalRequest)
 		return ErrApprovalCanceled
 	}
 	attached := q.interactiveAttached
-	fallback := q.fallback
+	fallback := q.fallbackLocked(req)
 	timeout := q.timeout
 	q.mu.Unlock()
 
@@ -284,12 +301,11 @@ func (q *ApprovalQueue) Request(ctx context.Context, req CommandApprovalRequest)
 	waitCtx := ctx
 	var cancelWait context.CancelFunc
 	now := time.Now().UTC()
-	var expiresAt time.Time
 	if timeout > 0 {
 		waitCtx, cancelWait = context.WithTimeout(ctx, timeout)
 		defer cancelWait()
-		expiresAt = now.Add(timeout)
 	}
+	expiresAt, _ := waitCtx.Deadline()
 
 	doneCh := make(chan error, 1)
 	var once sync.Once
@@ -299,6 +315,9 @@ func (q *ApprovalQueue) Request(ctx context.Context, req CommandApprovalRequest)
 		won := false
 		removed := false
 		once.Do(func() {
+			if err == nil {
+				err = waitCtx.Err()
+			}
 			won = true
 			if entry != nil {
 				removed = q.removeEntry(entry)
@@ -314,16 +333,17 @@ func (q *ApprovalQueue) Request(ctx context.Context, req CommandApprovalRequest)
 	id := "approval-" + strconv.FormatUint(q.nextID.Add(1), 10)
 	entry = &approvalEntry{
 		snapshot: PendingApproval{
-			ID:           id,
-			OperationID:  req.OperationID,
-			KeyID:        req.KeyID,
-			KeyName:      req.KeyName,
-			ConnectionID: req.Connection.ID,
-			Connection:   sanitizeConnection(req.Connection),
-			Command:      req.Command,
-			Uncertain:    cloneUncertain(req.Uncertain),
-			RequestedAt:  now,
-			ExpiresAt:    expiresAt,
+			ApprovalDetails: req.ApprovalDetails,
+			ID:              id,
+			OperationID:     req.OperationID,
+			KeyID:           req.KeyID,
+			KeyName:         req.KeyName,
+			ConnectionID:    req.Connection.ID,
+			Connection:      sanitizeConnection(req.Connection),
+			Command:         req.Command,
+			Uncertain:       cloneUncertain(req.Uncertain),
+			RequestedAt:     now,
+			ExpiresAt:       expiresAt,
 		},
 		resolve: finish,
 	}
@@ -338,7 +358,7 @@ func (q *ApprovalQueue) Request(ctx context.Context, req CommandApprovalRequest)
 		return err
 	}
 	if !q.interactiveAttached {
-		switch q.fallback {
+		switch q.fallbackLocked(req) {
 		case FallbackAllow:
 			q.mu.Unlock()
 			return nil

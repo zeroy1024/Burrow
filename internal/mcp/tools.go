@@ -255,7 +255,10 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			op.Status, op.ErrorCode, op.Error = "failed", errorCode(callErr), callErr.Error()
 			var failure *Failure
 			if errors.As(callErr, &failure) {
-				op.ErrorCode, op.Hits = failure.Code, failure.Hits
+				op.ErrorCode = failure.Code
+				if len(failure.Hits) > 0 {
+					op.Hits = failure.Hits
+				}
 				if failure.Code == "intercepted" || failure.Code == "permission_denied" {
 					op.Status = failure.Code
 				}
@@ -274,6 +277,11 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		if readErr != nil {
 			callErr = errors.Join(callErr, s.storageFault(readErr))
 			return
+		}
+		for _, hit := range saved.Hits {
+			if !slices.Contains(op.Hits, hit) {
+				op.Hits = append(op.Hits, hit)
+			}
 		}
 		op.Timeline = append(saved.Timeline, store.MCPEvent{Stage: op.Status, At: op.FinishedAt, Detail: op.Error})
 		if inbound != nil {
@@ -387,50 +395,43 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			return out, failErr("invalid_argument", errcode.New("messageThisConnectionDoesNotSupportSshCommands"))
 		}
 		approver := s.CommandApprover
-		analysis, err := s.checkCommand(ctx, key.ID, connection.ID, in.Command, approver != nil)
-		if err != nil {
+		var decision policyDecision
+		analysis, err := s.checkCommand(ctx, key.ID, connection.ID, in.Command, approver != nil, &decision)
+		if err != nil && (!requiresApproval(err) || approver == nil) {
 			return out, err
+		}
+		if decision.effect == "ask" {
+			if err := s.writePolicyAudit(ctx, func(ctx context.Context) error {
+				return s.Store.MCPAddPolicyHits(ctx, op.ID, decision.hits)
+			}); err != nil {
+				return out, err
+			}
+		} else {
+			op.Hits = decision.hits
 		}
 		execCtx, execCancel := context.WithTimeout(ctx, time.Duration(in.Timeout)*time.Second)
 		defer execCancel()
 		if approver != nil {
-			req := CommandApprovalRequest{
-				OperationID: op.ID,
-				KeyID:       key.ID,
-				KeyName:     key.Name,
-				Connection:  connection,
-				Command:     in.Command,
-				Uncertain:   analysis.Uncertain,
+			if decision.effect == "ask" {
+				s.mu.Lock()
+				active.approvals = decision.hits
+				s.active[op.ID] = active
+				s.mu.Unlock()
 			}
-			// Release the execution slot while awaiting approval so stalled
-			// interactive prompts cannot starve other MCP tool calls.
-			<-s.slots
-			slotHeld = false
-			err := approver(execCtx, req)
-			if err != nil {
+			req := CommandApprovalRequest{
+				ApprovalDetails: ApprovalDetails{Tool: name},
+				OperationID:     op.ID,
+				KeyID:           key.ID,
+				KeyName:         key.Name,
+				Connection:      connection,
+				Command:         in.Command,
+				Uncertain:       analysis.Uncertain,
+			}
+			if err := s.awaitApproval(execCtx, req, decision, approver, &slotHeld); err != nil {
 				if errors.Is(err, context.DeadlineExceeded) || errors.Is(execCtx.Err(), context.DeadlineExceeded) {
 					out["timed_out"] = true
 				}
-				var failure *Failure
-				if !errors.As(err, &failure) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-					err = failErr("approval_denied", err)
-				}
 				return out, err
-			}
-			if err := execCtx.Err(); err != nil {
-				if errors.Is(err, context.DeadlineExceeded) {
-					out["timed_out"] = true
-				}
-				return out, err
-			}
-			select {
-			case s.slots <- struct{}{}:
-				slotHeld = true
-			case <-execCtx.Done():
-				if errors.Is(execCtx.Err(), context.DeadlineExceeded) {
-					out["timed_out"] = true
-				}
-				return out, execCtx.Err()
 			}
 			// Re-verify authorization, endpoint identity, and command policy after
 			// potentially long approval waits.
@@ -442,7 +443,9 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 				return out, failErr("permission_denied", errcode.New("messageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged"))
 			}
 			connection = current
-			if _, err := s.checkCommand(execCtx, key.ID, connection.ID, in.Command, false); err != nil {
+			var currentDecision policyDecision
+			_, err = s.checkCommand(execCtx, key.ID, connection.ID, in.Command, false, &currentDecision)
+			if err := decision.revalidate(currentDecision, err); err != nil {
 				return out, err
 			}
 		}
@@ -478,12 +481,19 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		return out, err
 	}
 	cleanPath := path.Clean(in.Path)
+	scope := &fileApprovalScope{
+		details:  ApprovalDetails{Tool: name, RemotePath: cleanPath, Text: in.Text},
+		identity: connection.Identity, slotHeld: &slotHeld,
+	}
+	ctx = context.WithValue(ctx, fileApprovalKey{}, scope)
 	if name == "files_upload" || name == "files_download" {
 		download := name == "files_download"
 		localPath, err := AuthorizeLocal(key, in.LocalPath, download)
 		if err != nil {
 			return out, err
 		}
+		scope.details.LocalPath = localPath
+		scope.details.Conflict = in.Conflict
 		task, err := s.Backend.Enqueue(ctx, TransferRequest{Operation: op, Connection: connection, Key: key,
 			RemotePath: cleanPath, LocalPath: localPath, Download: download, Conflict: in.Conflict})
 		if err != nil {
@@ -535,7 +545,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		action = "read"
 	}
 	// files_stat inspects link metadata without following the leaf symlink.
-	if err := s.checkFileWithClient(ctx, key.ID, connection.ID, "remote", remoteCaps(connection), cleanPath, action, client, name == "files_stat", connection.DisplayID()); err != nil {
+	if err := s.checkFileWithClient(ctx, key.ID, connection, "remote", cleanPath, action, client, name == "files_stat", connection.DisplayID()); err != nil {
 		return out, err
 	}
 	entry, err := client.Stat(ctx, cleanPath)
@@ -608,7 +618,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			}
 			return canonicalRemote(ctx, client, name)
 		}
-		if err := s.checkFile(ctx, key.ID, connection.ID, "remote", remoteCaps(current), cleanPath, "read", canonical, canonical, connection.DisplayID()); err != nil {
+		if err := s.checkFile(ctx, key.ID, current, "remote", cleanPath, "read", canonical, canonical, connection.DisplayID()); err != nil {
 			return out, err
 		}
 		more := in.Offset < entry.Size && int64(len(data)) < entry.Size-in.Offset

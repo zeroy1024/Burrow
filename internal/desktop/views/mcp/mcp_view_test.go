@@ -3,6 +3,7 @@ package mcpview
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"net"
@@ -222,7 +223,20 @@ func TestMCPApprovalModalFlow(t *testing.T) {
 		t.Fatal("approval dialog did not display target endpoint")
 	}
 
-	v.approveApproval(v.state.pendingApprovals[0].ID)
+	click := func(label string) {
+		t.Helper()
+		tt.Advance(500 * time.Millisecond)
+		rect, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing approval button %q", label)
+		}
+		tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+		tt.Frame()
+		if ctrl.Approvals().Len() != 0 {
+			t.Fatalf("clicking %q did not resolve request", label)
+		}
+	}
+	click(locales.T("mcpApproveOnce"))
 	if err := <-errCh; err != nil {
 		t.Fatalf("approved request returned error: %v", err)
 	}
@@ -230,8 +244,9 @@ func TestMCPApprovalModalFlow(t *testing.T) {
 		t.Fatal("approval modal remained open after approve")
 	}
 
-	// Verify deny flow as well.
 	req.OperationID = "op-deny"
+	req.Command = ""
+	req.ApprovalDetails = mcpctrl.ApprovalDetails{Tool: "files_write", Side: "remote", Path: "/srv/a", Action: "write", Text: "new text", Policies: "docs · v1"}
 	go func() {
 		errCh <- ctrl.Approvals().Request(ctx, req)
 	}()
@@ -240,7 +255,11 @@ func TestMCPApprovalModalFlow(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	v.syncPendingApprovals()
-	v.denyApproval(v.state.pendingApprovals[0].ID)
+	tt.Frame()
+	if _, ok := tt.Find(fmt.Sprintf(locales.T("mcpWritePreview"), len(req.Text))); !ok {
+		t.Fatal("file approval dialog did not display the write preview")
+	}
+	click(locales.T("mcpPolicyDeny"))
 	if err := <-errCh; !errors.Is(err, mcpctrl.ErrApprovalDenied) {
 		t.Fatalf("denied request returned %v, want ErrApprovalDenied", err)
 	}
@@ -548,9 +567,13 @@ func TestSaveKeyAndPolicyAsyncWorkflowUnderRace(t *testing.T) {
 	}
 	v.state.keyModal.Open = false
 
-	// Create a command interception policy and verify persistence + refresh.
 	v.OpenNewPolicyModal()
-	v.state.policyDraft.Name = "block-rm"
+	if v.state.policyDraft.Effect != "deny" {
+		mu.Unlock()
+		t.Fatal("new policy should default to deny")
+	}
+	v.state.policyDraft.Name = "review-rm"
+	v.state.policyDraft.Effect = "ask"
 	v.state.policyDraft.CategorySeg = 0
 	v.state.policyDraft.CmdRules = []mcpCommandRule{{Mode: "command", Pattern: "rm -rf /"}}
 	v.savePolicy()
@@ -562,10 +585,15 @@ func TestSaveKeyAndPolicyAsyncWorkflowUnderRace(t *testing.T) {
 	mu.Unlock()
 	v.Wait()
 	mu.Lock()
-	if len(v.state.policies) != 1 || v.state.policies[0].Name != "block-rm" {
+	if len(v.state.policies) != 1 || v.state.policies[0].Name != "review-rm" {
 		pols := slices.Clone(v.state.policies)
 		mu.Unlock()
-		t.Fatalf("expected 1 refreshed policy named block-rm, got %+v", pols)
+		t.Fatalf("expected 1 refreshed policy named review-rm, got %+v", pols)
+	}
+	v.loadPolicyIntoDraft(&v.state.policies[0])
+	if v.state.policyDraft.Effect != "ask" {
+		mu.Unlock()
+		t.Fatal("saved approval policy lost its effect on edit")
 	}
 	v.SyncFromController()
 	mu.Unlock()

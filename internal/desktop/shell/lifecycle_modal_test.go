@@ -699,6 +699,67 @@ func TestStartupBootPhaseIsMonotonicWithoutFlipFlop(t *testing.T) {
 	})
 }
 
+func TestDesktopMCPApprovalOnMCPPage(t *testing.T) {
+	s := newTestShell(t, t.TempDir())
+	dispatch, drain := newTestUIQueue()
+	s.uiDispatch = dispatch
+	if err := s.core.Boot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.attachMCP(); err != nil {
+		t.Fatal(err)
+	}
+	s.observeLifecycle()
+	s.splash.dismiss()
+	s.SwitchSection(desktophost.SectionMCP)
+
+	queue := s.mcpCtrl.Approvals()
+	pending := make(chan struct{}, 1)
+	unsubscribe := s.core.SubscribeDirty(func(topic coreapp.Topic) {
+		if topic.Has(coreapp.TopicMCP) && queue.Len() > 0 {
+			select {
+			case pending <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer unsubscribe()
+	result := make(chan error, 1)
+	go func() {
+		result <- queue.Request(t.Context(), mcpctrl.ApprovalRequest{
+			ApprovalDetails: mcpctrl.ApprovalDetails{Tool: "ssh_exec", Policies: "manual"},
+			Command:         "echo tray-wake-ok",
+		})
+	}()
+	select {
+	case <-pending:
+		s.mcp.SyncFromController()
+	case err := <-result:
+		t.Fatalf("request completed before approval: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("no pending approval notification")
+	}
+
+	// Render the entire window so page and global dialogs share a single frame.
+	tt := ui.NewTester(s.view, 1110, 734)
+	s.workers.Wait()
+	drain()
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	if err := tt.Click(locales.T("mcpApproveOnce")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("approval did not resolve the request")
+	}
+}
+
 func TestDesktopMCPPresentsLocalizedStopError(t *testing.T) {
 	ctx := t.Context()
 	s := newTestShell(t, t.TempDir())

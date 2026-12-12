@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"time"
 
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
@@ -81,6 +82,8 @@ func (s *Shell) initializeWorkspace() error {
 	}
 	s.savedWorkspace = s.core.SavedWorkspace()
 	s.restoreWorkspace()
+	// Until restoration succeeds the shell has no workspace to save on exit.
+	s.core.SetWorkspaceSnapshot(s.cachedWorkspaceSnapshot)
 	prefs := s.prefs()
 	s.restoreSessionsFlag.Store(prefs.RestoreSessions)
 	if prefs.RestoreSessions {
@@ -109,6 +112,8 @@ func (s *Shell) beginStartup() {
 // attachMCP presents the same controller used by a headless host.
 func (s *Shell) attachMCP() error {
 	ctrl, err := mcpctrl.New(s.core, mcpctrl.Options{
+		QueuePolicyApprovals: true,
+		ApprovalTimeout:      2 * time.Minute,
 		OnStorageFault: func(err error) {
 			s.persistenceNotice(locales.Fn("messageUnableToSaveMcpTask"), err)
 		},
@@ -125,8 +130,7 @@ func (s *Shell) attachMCP() error {
 }
 
 func (s *Shell) syncMCPApproverAttached(attached bool) {
-	// Per-command interactive approval is opt-in; never auto-attach on window show,
-	// while still detaching cleanly when hiding to tray or quitting.
+	// Opening a window must not opt ordinary SSH calls into blanket approval.
 	if !attached && s.mcpCtrl != nil {
 		s.mcpCtrl.Approvals().SetInteractiveApproverAttached(false)
 	}

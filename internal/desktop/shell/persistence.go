@@ -87,20 +87,12 @@ func (s *Shell) publishWorkspaceSnapshot() {
 func (s *Shell) publishWorkspaceSnapshotValue(ws workspace.Snapshot) {
 	s.wsSnapMu.Lock()
 	s.wsSnapCached = ws
-	s.wsSnapValid = true
 	s.wsSnapMu.Unlock()
 }
 
 func (s *Shell) cachedWorkspaceSnapshot() workspace.Snapshot {
 	s.wsSnapMu.Lock()
 	defer s.wsSnapMu.Unlock()
-	if !s.wsSnapValid {
-		return workspace.Snapshot{
-			Version:  2,
-			Tabs:     []workspace.SavedTab{},
-			FileTabs: []workspace.FileTab{},
-		}
-	}
 	return s.wsSnapCached
 }
 
@@ -407,7 +399,7 @@ func (s *Shell) onCoreTransferComplete(task svctransfer.TaskSnapshot) {
 
 func (s *Shell) resolveTransferConflict(ctx context.Context, req svctransfer.ConflictRequest) (svctransfer.ConflictDecision, error) {
 	if s.files == nil {
-		return svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel}, svctransfer.ErrConflictCanceled
+		return svctransfer.ConflictDecision{Action: svctransfer.ConflictPause}, nil
 	}
 	return s.files.ResolveConflict(ctx, req)
 }

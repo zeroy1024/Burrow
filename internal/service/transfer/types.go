@@ -46,6 +46,8 @@ const (
 	ConflictOverwrite ConflictAction = 1
 	ConflictSkip      ConflictAction = 2
 	ConflictRename    ConflictAction = 3
+	// ConflictPause closes a prompt during teardown without cancelling its batch.
+	ConflictPause ConflictAction = 4
 )
 
 // SessionSpec is the pure-value headless session snapshot stored as the type

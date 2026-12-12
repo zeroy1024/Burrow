@@ -925,6 +925,15 @@ func TestMigrationValidationAndStagingLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.migrationDraft = &migrationDraft{step: migrationReplace, stage: stageDir}
+	v.deps.UpdateSnapshot = func() desktophost.UpdateSnapshot {
+		return desktophost.UpdateSnapshot{Phase: desktophost.UpdateReadyToRelaunch}
+	}
+	v.submitMigration(v.migrationDraft)
+	v.Wait()
+	if v.migrationDraft.err.Empty() || v.migrationDraft.stage != stageDir || core.MigrationStage() != "" || shell.quitRequests != 0 {
+		t.Fatal("accepted a backup that would fail after the pending update")
+	}
+	v.deps.UpdateSnapshot = nil
 	v.submitMigration(v.migrationDraft)
 	v.Wait()
 	if core.MigrationStage() != stageDir || core.Phase() != coreapp.PhaseMigrating {

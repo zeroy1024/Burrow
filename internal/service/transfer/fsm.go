@@ -173,12 +173,6 @@ func matchesStageBaseline(node *Node, entry fileclient.Entry) bool {
 	return true
 }
 
-func matchesCommittedStat(node *Node, entry fileclient.Entry) bool {
-	return node.Staged != nil && !node.Staged.Modified.IsZero() &&
-		entry.ModeKnown == node.Staged.ModeKnown && entry.Owner == node.Staged.Owner &&
-		sameTransferEntry(entry, *node.Staged)
-}
-
 func matchesUnreadableDestination(node *Node, entry fileclient.Entry, err error) bool {
 	// An overwrite can deliberately preserve a write-only target. In that case
 	// only the committed metadata is available to the same user on retry.

@@ -187,7 +187,7 @@ func (s *Shell) renderUpdateModalBody(c *ui.Context, parts uikit.ModalParts, sna
 		if uikit.Checkbox(c, &autoDownloads, locales.T("updateAutomaticDownloads"), uikit.CheckProps{
 			Motion: motion,
 		}).Changed() {
-			s.updater.SetAutomaticDownloads(autoDownloads)
+			s.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), s.updater.SetAutomaticDownloads(autoDownloads))
 		}
 
 	case desktophost.UpdateDownloading:
@@ -269,7 +269,10 @@ func (s *Shell) renderUpdateModalFooter(c *ui.Context, parts uikit.ModalParts, s
 	case desktophost.UpdateAvailable:
 		uikit.ModalFooter(c).Children(func() {
 			uikit.Button(c, locales.T("updateSkipVersion"), uikit.ButtonProps{}).OnClick(func() {
-				s.updater.SkipAvailableVersion()
+				if err := s.updater.SkipAvailableVersion(); err != nil {
+					s.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
+					return
+				}
 				parts.Close()
 			})
 			ui.Spacer(c)

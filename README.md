@@ -39,7 +39,7 @@
 - **Two-pane file management**: browse and transfer between local and remote directories over SFTP, FTP, and explicit or implicit FTPS. Search, create, rename, delete, and resolve name conflicts.
 - **Transfer queue**: upload and download files or directories with concurrency, pause, resume, cancellation, and retry. Tasks are isolated by file tab and can be restored offline after quitting.
 - **Server monitoring**: inspect Linux CPU, memory, network, processes, and host information. Root disk capacity is available when the server provides the required SFTP capabilities. Sampling continues in the background while the SSH connection is active, and trend charts mark sampling gaps.
-- **Local MCP service**: expose authorized SSH and file operations to trusted clients over Streamable HTTP, with access keys, connection and capability grants, interception policies, operation auditing, and a live read-only view of each agent's commands and output.
+- **Local MCP service**: expose authorized SSH and file operations to trusted clients over Streamable HTTP, with access keys, connection and capability grants, access policies, manual approval, operation auditing, and a live read-only view of each agent's commands and output.
 - **English and Chinese UI**: choose English, Simplified Chinese, or the system language. App-owned menus, dialogs, queued notifications, and accessibility labels follow language changes; dates and times use the app language and system regional formats. User content and remote output retain their original text.
 - **Personal settings**: light and dark appearance, terminal colors, fonts, cursor, and shortcuts. Vault encrypts passwords, managed private keys, and saved key passphrases.
 
@@ -57,9 +57,11 @@ Browse local and remote directories side by side, with transfer progress and sta
 
 ### MCP authorization and auditing
 
-Let trusted clients use saved connections and review operations, results, and policy interceptions in the app.
+Under **MCP → Access policies**, choose whether to allow, require approval for, or deny SSH commands and file operations by key and connection. Key grants and local directory limits always apply. Deny takes priority over approval, and approval over allow. Unmatched requests follow the key's grants. Existing blocking policies still deny matches.
 
-![Burrow MCP view showing local service status, access keys, interception policies, and audit records](docs/screenshots/readme/mcp.png)
+The desktop app shows the command or file operation for one-time approval. Uploads and downloads check both ends, so a directory transfer can prompt for multiple paths and actions. Closing the dialog, denying the request, or timing out stops the operation. Each prompt waits up to two minutes or until the call expires, whichever comes first. Use **View matching audit records** to review outcomes. File policies cover MCP file tools only. Review SSH commands separately for file access.
+
+![Burrow MCP view showing local service status, access keys, access policies, and audit records](docs/screenshots/readme/mcp.png)
 
 ## Get started
 

@@ -820,6 +820,47 @@ func TestRefreshNowSerializesWithPollingAndWorksWhileHidden(t *testing.T) {
 	}
 }
 
+func TestPlatformChangeDiscardsOldMetricsAndDiskProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		linux := &fakeSampler{
+			sampleFn: func(context.Context, int) (hostinfo.Metrics, error) {
+				return hostinfo.Metrics{DiskKey: "root", CPU: f64(80)}, nil
+			},
+			diskFn: func(ctx context.Context, _ string, call int) (hostinfo.Usage, error) {
+				if call == 1 {
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+				}
+				return hostinfo.Usage{Total: uint64(call) * 1000, Free: 400}, nil
+			},
+		}
+		svc := monitor.New(monitor.Options{NewSampler: func(p hostinfo.Platform, _ hostinfo.Runner) hostinfo.Sampler {
+			if p == hostinfo.Linux {
+				return linux
+			}
+			return nil
+		}})
+		defer svc.Close()
+		svc.Attach("host", nil, hostinfo.Linux)
+		synctest.Wait()
+		svc.SetPlatform("host", hostinfo.Darwin)
+		synctest.Wait()
+		if snap, _ := svc.Snapshot("host"); snap.CollectingDisk || snap.Metrics != nil || !snap.UpdatedAt.IsZero() {
+			t.Fatalf("old platform metrics retained: %+v", snap)
+		}
+		svc.SetPlatform("host", hostinfo.Linux)
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if snap, _ := svc.Snapshot("host"); snap.DiskTotal != 2000 || snap.CollectingDisk {
+			t.Fatalf("old probe blocked or replaced the new reading: %+v", snap)
+		}
+	})
+}
+
 func TestFirstDiskProbeDeferredRetriesOnNextPoll(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sampler := &fakeSampler{

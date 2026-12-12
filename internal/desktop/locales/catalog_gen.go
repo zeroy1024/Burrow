@@ -484,6 +484,16 @@ func (msgs Messages) MigrationImportDescription() string {
 	return Catalog.Format(msgs.locale, "migrationImportDescription", nil)
 }
 
+// MigrationUpdatePending says "已安装更新。请先重启 Burrow，再导入与新版本相同的迁移包。"
+// in the language the app shows.
+func MigrationUpdatePending() string { return In(i18n.Locale()).MigrationUpdatePending() }
+
+// MigrationUpdatePending says "已安装更新。请先重启 Burrow，再导入与新版本相同的迁移包。"
+// in the language of msgs.
+func (msgs Messages) MigrationUpdatePending() string {
+	return Catalog.Format(msgs.locale, "migrationUpdatePending", nil)
+}
+
 // MigrationFileType says "Burrow 迁移包"
 // in the language the app shows.
 func MigrationFileType() string { return In(i18n.Locale()).MigrationFileType() }
@@ -7480,13 +7490,13 @@ func (msgs Messages) MessageNeverUsed() string {
 	return Catalog.Format(msgs.locale, "messageNeverUsed", nil)
 }
 
-// MessageSubjectToEnabledInterceptionPolicies says "受当前启用的拦截策略约束"
+// MessageSubjectToEnabledInterceptionPolicies says "受已启用的访问策略约束"
 // in the language the app shows.
 func MessageSubjectToEnabledInterceptionPolicies() string {
 	return In(i18n.Locale()).MessageSubjectToEnabledInterceptionPolicies()
 }
 
-// MessageSubjectToEnabledInterceptionPolicies says "受当前启用的拦截策略约束"
+// MessageSubjectToEnabledInterceptionPolicies says "受已启用的访问策略约束"
 // in the language of msgs.
 func (msgs Messages) MessageSubjectToEnabledInterceptionPolicies() string {
 	return Catalog.Format(msgs.locale, "messageSubjectToEnabledInterceptionPolicies", nil)
@@ -7850,21 +7860,21 @@ func (msgs Messages) MessageWaitingForUser() string {
 	return Catalog.Format(msgs.locale, "messageWaitingForUser", nil)
 }
 
-// MessageEditInterceptionPolicy says "编辑拦截策略"
+// MessageEditInterceptionPolicy says "编辑访问策略"
 // in the language the app shows.
 func MessageEditInterceptionPolicy() string { return In(i18n.Locale()).MessageEditInterceptionPolicy() }
 
-// MessageEditInterceptionPolicy says "编辑拦截策略"
+// MessageEditInterceptionPolicy says "编辑访问策略"
 // in the language of msgs.
 func (msgs Messages) MessageEditInterceptionPolicy() string {
 	return Catalog.Format(msgs.locale, "messageEditInterceptionPolicy", nil)
 }
 
-// MessageNewInterceptionPolicy says "新增拦截策略"
+// MessageNewInterceptionPolicy says "新增访问策略"
 // in the language the app shows.
 func MessageNewInterceptionPolicy() string { return In(i18n.Locale()).MessageNewInterceptionPolicy() }
 
-// MessageNewInterceptionPolicy says "新增拦截策略"
+// MessageNewInterceptionPolicy says "新增访问策略"
 // in the language of msgs.
 func (msgs Messages) MessageNewInterceptionPolicy() string {
 	return Catalog.Format(msgs.locale, "messageNewInterceptionPolicy", nil)
@@ -7890,13 +7900,13 @@ func (msgs Messages) MessageClosePolicyWindow() string {
 	return Catalog.Format(msgs.locale, "messageClosePolicyWindow", nil)
 }
 
-// MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet says "勾选即禁止；改名、移动、删除工具暂未提供。"
+// MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet says "策略适用于勾选的操作。暂不支持改名、移动和删除。"
 // in the language the app shows.
 func MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet() string {
 	return In(i18n.Locale()).MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet()
 }
 
-// MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet says "勾选即禁止；改名、移动、删除工具暂未提供。"
+// MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet says "策略适用于勾选的操作。暂不支持改名、移动和删除。"
 // in the language of msgs.
 func (msgs Messages) MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet() string {
 	return Catalog.Format(msgs.locale, "messageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet", nil)
@@ -7932,13 +7942,13 @@ func (msgs Messages) MessageDetailsAndScope() string {
 	return Catalog.Format(msgs.locale, "messageDetailsAndScope", nil)
 }
 
-// MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled says "保存后更新至 v%d，启用后参与拦截"
+// MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled says "保存后更新至 v%d，启用后生效"
 // in the language the app shows.
 func MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled() string {
 	return In(i18n.Locale()).MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled()
 }
 
-// MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled says "保存后更新至 v%d，启用后参与拦截"
+// MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled says "保存后更新至 v%d，启用后生效"
 // in the language of msgs.
 func (msgs Messages) MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled() string {
 	return Catalog.Format(msgs.locale, "messageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled", nil)
@@ -7996,13 +8006,13 @@ func (msgs Messages) MessageDescription() string {
 	return Catalog.Format(msgs.locale, "messageDescription", nil)
 }
 
-// MessageDescribeWhatThisPolicyBlocksAndProtects says "请输入拦截目的与保护范围"
+// MessageDescribeWhatThisPolicyBlocksAndProtects says "请输入策略目的与适用范围"
 // in the language the app shows.
 func MessageDescribeWhatThisPolicyBlocksAndProtects() string {
 	return In(i18n.Locale()).MessageDescribeWhatThisPolicyBlocksAndProtects()
 }
 
-// MessageDescribeWhatThisPolicyBlocksAndProtects says "请输入拦截目的与保护范围"
+// MessageDescribeWhatThisPolicyBlocksAndProtects says "请输入策略目的与适用范围"
 // in the language of msgs.
 func (msgs Messages) MessageDescribeWhatThisPolicyBlocksAndProtects() string {
 	return Catalog.Format(msgs.locale, "messageDescribeWhatThisPolicyBlocksAndProtects", nil)
@@ -8084,11 +8094,11 @@ func (msgs Messages) MessageAllKeysLeaveEmptyForAll() string {
 	return Catalog.Format(msgs.locale, "messageAllKeysLeaveEmptyForAll", nil)
 }
 
-// MessageFileInterceptionRules says "文件拦截规则"
+// MessageFileInterceptionRules says "文件匹配规则"
 // in the language the app shows.
 func MessageFileInterceptionRules() string { return In(i18n.Locale()).MessageFileInterceptionRules() }
 
-// MessageFileInterceptionRules says "文件拦截规则"
+// MessageFileInterceptionRules says "文件匹配规则"
 // in the language of msgs.
 func (msgs Messages) MessageFileInterceptionRules() string {
 	return Catalog.Format(msgs.locale, "messageFileInterceptionRules", nil)
@@ -8164,13 +8174,13 @@ func (msgs Messages) MessageIncludeSubdirectories() string {
 	return Catalog.Format(msgs.locale, "messageIncludeSubdirectories", nil)
 }
 
-// MessageCommandInterceptionRules says "命令拦截规则"
+// MessageCommandInterceptionRules says "命令匹配规则"
 // in the language the app shows.
 func MessageCommandInterceptionRules() string {
 	return In(i18n.Locale()).MessageCommandInterceptionRules()
 }
 
-// MessageCommandInterceptionRules says "命令拦截规则"
+// MessageCommandInterceptionRules says "命令匹配规则"
 // in the language of msgs.
 func (msgs Messages) MessageCommandInterceptionRules() string {
 	return Catalog.Format(msgs.locale, "messageCommandInterceptionRules", nil)
@@ -8246,14 +8256,134 @@ func (msgs Messages) MessageMatchPattern() string {
 	return Catalog.Format(msgs.locale, "messageMatchPattern", nil)
 }
 
-// MessageBlockMatches says "命中拦截"
+// McpPolicyAllow says "允许"
 // in the language the app shows.
-func MessageBlockMatches() string { return In(i18n.Locale()).MessageBlockMatches() }
+func McpPolicyAllow() string { return In(i18n.Locale()).McpPolicyAllow() }
 
-// MessageBlockMatches says "命中拦截"
+// McpPolicyAllow says "允许"
 // in the language of msgs.
-func (msgs Messages) MessageBlockMatches() string {
-	return Catalog.Format(msgs.locale, "messageBlockMatches", nil)
+func (msgs Messages) McpPolicyAllow() string {
+	return Catalog.Format(msgs.locale, "mcpPolicyAllow", nil)
+}
+
+// McpPolicyAsk says "人工审批"
+// in the language the app shows.
+func McpPolicyAsk() string { return In(i18n.Locale()).McpPolicyAsk() }
+
+// McpPolicyAsk says "人工审批"
+// in the language of msgs.
+func (msgs Messages) McpPolicyAsk() string {
+	return Catalog.Format(msgs.locale, "mcpPolicyAsk", nil)
+}
+
+// McpPolicyDeny says "拒绝"
+// in the language the app shows.
+func McpPolicyDeny() string { return In(i18n.Locale()).McpPolicyDeny() }
+
+// McpPolicyDeny says "拒绝"
+// in the language of msgs.
+func (msgs Messages) McpPolicyDeny() string {
+	return Catalog.Format(msgs.locale, "mcpPolicyDeny", nil)
+}
+
+// McpPolicyEffect says "命中时"
+// in the language the app shows.
+func McpPolicyEffect() string { return In(i18n.Locale()).McpPolicyEffect() }
+
+// McpPolicyEffect says "命中时"
+// in the language of msgs.
+func (msgs Messages) McpPolicyEffect() string {
+	return Catalog.Format(msgs.locale, "mcpPolicyEffect", nil)
+}
+
+// McpApprovalHint says "每次操作需单独确认。传输按路径和动作审批，超时或关闭弹窗将拒绝本次操作。"
+// in the language the app shows.
+func McpApprovalHint() string { return In(i18n.Locale()).McpApprovalHint() }
+
+// McpApprovalHint says "每次操作需单独确认。传输按路径和动作审批，超时或关闭弹窗将拒绝本次操作。"
+// in the language of msgs.
+func (msgs Messages) McpApprovalHint() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalHint", nil)
+}
+
+// McpApprovalRequired says "等待人工审批"
+// in the language the app shows.
+func McpApprovalRequired() string { return In(i18n.Locale()).McpApprovalRequired() }
+
+// McpApprovalRequired says "等待人工审批"
+// in the language of msgs.
+func (msgs Messages) McpApprovalRequired() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalRequired", nil)
+}
+
+// McpApprovalGranted says "已批准本次操作"
+// in the language the app shows.
+func McpApprovalGranted() string { return In(i18n.Locale()).McpApprovalGranted() }
+
+// McpApprovalGranted says "已批准本次操作"
+// in the language of msgs.
+func (msgs Messages) McpApprovalGranted() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalGranted", nil)
+}
+
+// McpApprovalNotGranted says "本次操作未获批准"
+// in the language the app shows.
+func McpApprovalNotGranted() string { return In(i18n.Locale()).McpApprovalNotGranted() }
+
+// McpApprovalNotGranted says "本次操作未获批准"
+// in the language of msgs.
+func (msgs Messages) McpApprovalNotGranted() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalNotGranted", nil)
+}
+
+// McpApprovalChanged says "审批期间策略或路径已变化，请重新发起请求。"
+// in the language the app shows.
+func McpApprovalChanged() string { return In(i18n.Locale()).McpApprovalChanged() }
+
+// McpApprovalChanged says "审批期间策略或路径已变化，请重新发起请求。"
+// in the language of msgs.
+func (msgs Messages) McpApprovalChanged() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalChanged", nil)
+}
+
+// McpApproveOnce says "仅允许本次"
+// in the language the app shows.
+func McpApproveOnce() string { return In(i18n.Locale()).McpApproveOnce() }
+
+// McpApproveOnce says "仅允许本次"
+// in the language of msgs.
+func (msgs Messages) McpApproveOnce() string {
+	return Catalog.Format(msgs.locale, "mcpApproveOnce", nil)
+}
+
+// McpApprovalExpires says "请在 %s 前确认"
+// in the language the app shows.
+func McpApprovalExpires() string { return In(i18n.Locale()).McpApprovalExpires() }
+
+// McpApprovalExpires says "请在 %s 前确认"
+// in the language of msgs.
+func (msgs Messages) McpApprovalExpires() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalExpires", nil)
+}
+
+// McpActualPath says "实际路径"
+// in the language the app shows.
+func McpActualPath() string { return In(i18n.Locale()).McpActualPath() }
+
+// McpActualPath says "实际路径"
+// in the language of msgs.
+func (msgs Messages) McpActualPath() string {
+	return Catalog.Format(msgs.locale, "mcpActualPath", nil)
+}
+
+// McpWritePreview says "拟写入内容（%d 字节）"
+// in the language the app shows.
+func McpWritePreview() string { return In(i18n.Locale()).McpWritePreview() }
+
+// McpWritePreview says "拟写入内容（%d 字节）"
+// in the language of msgs.
+func (msgs Messages) McpWritePreview() string {
+	return Catalog.Format(msgs.locale, "mcpWritePreview", nil)
 }
 
 // MessageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs says "模糊匹配按子串判定，rm 也会命中 format 等词，建议改用命令匹配。"
@@ -8648,13 +8778,13 @@ func (msgs Messages) MessageResponseData() string {
 	return Catalog.Format(msgs.locale, "messageResponseData", nil)
 }
 
-// MessageMatchedInterceptionPolicies says "命中拦截策略"
+// MessageMatchedInterceptionPolicies says "命中策略"
 // in the language the app shows.
 func MessageMatchedInterceptionPolicies() string {
 	return In(i18n.Locale()).MessageMatchedInterceptionPolicies()
 }
 
-// MessageMatchedInterceptionPolicies says "命中拦截策略"
+// MessageMatchedInterceptionPolicies says "命中策略"
 // in the language of msgs.
 func (msgs Messages) MessageMatchedInterceptionPolicies() string {
 	return Catalog.Format(msgs.locale, "messageMatchedInterceptionPolicies", nil)
@@ -9092,13 +9222,13 @@ func (msgs Messages) MessageConnectionPermissions() string {
 	return Catalog.Format(msgs.locale, "messageConnectionPermissions", nil)
 }
 
-// MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies says "默认不授予任何权限；已授予的操作仍受拦截策略限制。"
+// MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies says "默认不授予任何权限。已授权操作仍受访问策略约束。"
 // in the language the app shows.
 func MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies() string {
 	return In(i18n.Locale()).MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies()
 }
 
-// MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies says "默认不授予任何权限；已授予的操作仍受拦截策略限制。"
+// MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies says "默认不授予任何权限。已授权操作仍受访问策略约束。"
 // in the language of msgs.
 func (msgs Messages) MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies() string {
 	return Catalog.Format(msgs.locale, "messageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies", nil)
@@ -9318,13 +9448,13 @@ func (msgs Messages) MessageDeletePolicy() string {
 	return Catalog.Format(msgs.locale, "messageDeletePolicy", nil)
 }
 
-// MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe says "…"
+// MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe says "删除后该策略立即失效，无法恢复。历史审计与规则快照将保留。"
 // in the language the app shows.
 func MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe() string {
 	return In(i18n.Locale()).MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe()
 }
 
-// MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe says "…"
+// MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe says "删除后该策略立即失效，无法恢复。历史审计与规则快照将保留。"
 // in the language of msgs.
 func (msgs Messages) MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe() string {
 	return Catalog.Format(msgs.locale, "messageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe", nil)
@@ -9764,11 +9894,11 @@ func (msgs Messages) MessageAccessKeys() string {
 	return Catalog.Format(msgs.locale, "messageAccessKeys", nil)
 }
 
-// MessageInterceptionPolicies says "拦截策略"
+// MessageInterceptionPolicies says "访问策略"
 // in the language the app shows.
 func MessageInterceptionPolicies() string { return In(i18n.Locale()).MessageInterceptionPolicies() }
 
-// MessageInterceptionPolicies says "拦截策略"
+// MessageInterceptionPolicies says "访问策略"
 // in the language of msgs.
 func (msgs Messages) MessageInterceptionPolicies() string {
 	return Catalog.Format(msgs.locale, "messageInterceptionPolicies", nil)
@@ -10066,37 +10196,37 @@ func (msgs Messages) MessageDisabled() string {
 	return Catalog.Format(msgs.locale, "messageDisabled", nil)
 }
 
-// MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled says "执行条件：密钥已授权，且未命中已启用的拦截策略；任一规则命中即拦截。"
+// MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled says "…"
 // in the language the app shows.
 func MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled() string {
 	return In(i18n.Locale()).MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled()
 }
 
-// MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled says "执行条件：密钥已授权，且未命中已启用的拦截策略；任一规则命中即拦截。"
+// MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled says "…"
 // in the language of msgs.
 func (msgs Messages) MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled() string {
 	return Catalog.Format(msgs.locale, "messageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled", nil)
 }
 
-// MessageNoInterceptionPoliciesYet says "还没有拦截策略"
+// MessageNoInterceptionPoliciesYet says "还没有访问策略"
 // in the language the app shows.
 func MessageNoInterceptionPoliciesYet() string {
 	return In(i18n.Locale()).MessageNoInterceptionPoliciesYet()
 }
 
-// MessageNoInterceptionPoliciesYet says "还没有拦截策略"
+// MessageNoInterceptionPoliciesYet says "还没有访问策略"
 // in the language of msgs.
 func (msgs Messages) MessageNoInterceptionPoliciesYet() string {
 	return Catalog.Format(msgs.locale, "messageNoInterceptionPoliciesYet", nil)
 }
 
-// MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts says "新增策略后，命中规则的 MCP 命令或文件操作会被拦截。"
+// MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts says "为 SSH 命令和文件操作设置允许、人工审批或拒绝规则。"
 // in the language the app shows.
 func MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts() string {
 	return In(i18n.Locale()).MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts()
 }
 
-// MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts says "新增策略后，命中规则的 MCP 命令或文件操作会被拦截。"
+// MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts says "为 SSH 命令和文件操作设置允许、人工审批或拒绝规则。"
 // in the language of msgs.
 func (msgs Messages) MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts() string {
 	return Catalog.Format(msgs.locale, "messageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts", nil)
@@ -10112,13 +10242,13 @@ func (msgs Messages) MessageNoMatchingResults() string {
 	return Catalog.Format(msgs.locale, "messageNoMatchingResults", nil)
 }
 
-// MessageNoInterceptionPoliciesMatchTheCurrentFilters says "当前筛选条件下没有匹配的拦截策略。"
+// MessageNoInterceptionPoliciesMatchTheCurrentFilters says "当前筛选条件下没有匹配的访问策略。"
 // in the language the app shows.
 func MessageNoInterceptionPoliciesMatchTheCurrentFilters() string {
 	return In(i18n.Locale()).MessageNoInterceptionPoliciesMatchTheCurrentFilters()
 }
 
-// MessageNoInterceptionPoliciesMatchTheCurrentFilters says "当前筛选条件下没有匹配的拦截策略。"
+// MessageNoInterceptionPoliciesMatchTheCurrentFilters says "当前筛选条件下没有匹配的访问策略。"
 // in the language of msgs.
 func (msgs Messages) MessageNoInterceptionPoliciesMatchTheCurrentFilters() string {
 	return Catalog.Format(msgs.locale, "messageNoInterceptionPoliciesMatchTheCurrentFilters", nil)
@@ -16070,11 +16200,11 @@ func (msgs Messages) McpKeysCount(count int) string {
 	return Catalog.Format(msgs.locale, "mcpKeysCount", map[string]any{"count": count})
 }
 
-// McpPoliciesCount says "共 {count} 条拦截策略"
+// McpPoliciesCount says "共 {count} 条访问策略"
 // in the language the app shows.
 func McpPoliciesCount(count int) string { return In(i18n.Locale()).McpPoliciesCount(count) }
 
-// McpPoliciesCount says "共 {count} 条拦截策略"
+// McpPoliciesCount says "共 {count} 条访问策略"
 // in the language of msgs.
 func (msgs Messages) McpPoliciesCount(count int) string {
 	return Catalog.Format(msgs.locale, "mcpPoliciesCount", map[string]any{"count": count})
@@ -17790,6 +17920,16 @@ func (msgs Messages) UpdateSkipVersion() string {
 	return Catalog.Format(msgs.locale, "updateSkipVersion", nil)
 }
 
+// UpdateSettingsError says "无法读取或保存更新设置"
+// in the language the app shows.
+func UpdateSettingsError() string { return In(i18n.Locale()).UpdateSettingsError() }
+
+// UpdateSettingsError says "无法读取或保存更新设置"
+// in the language of msgs.
+func (msgs Messages) UpdateSettingsError() string {
+	return Catalog.Format(msgs.locale, "updateSettingsError", nil)
+}
+
 // UpdateRemindLater says "稍后提醒"
 // in the language the app shows.
 func UpdateRemindLater() string { return In(i18n.Locale()).UpdateRemindLater() }
@@ -17972,11 +18112,11 @@ func (msgs Messages) McpCapabilityUnsupported(protocol string, capability string
 	return Catalog.Format(msgs.locale, "mcpCapabilityUnsupported", map[string]any{"protocol": protocol, "capability": capability})
 }
 
-// McpBlockAction says "禁止{action}"
+// McpBlockAction says "匹配{action}"
 // in the language the app shows.
 func McpBlockAction(action string) string { return In(i18n.Locale()).McpBlockAction(action) }
 
-// McpBlockAction says "禁止{action}"
+// McpBlockAction says "匹配{action}"
 // in the language of msgs.
 func (msgs Messages) McpBlockAction(action string) string {
 	return Catalog.Format(msgs.locale, "mcpBlockAction", map[string]any{"action": action})

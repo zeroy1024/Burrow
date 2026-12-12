@@ -239,6 +239,51 @@ func TestUpdateManagerCancelDownloadAndBlockCancelWhileInstalling(t *testing.T) 
 	waitUpdatePhase(t, m, UpdateReadyToRelaunch)
 }
 
+func TestUpdaterRejectsUnwritableSettingsAndPreservesInvalidState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, updaterStateFilename)
+	m := NewUpdateManager(UpdateManagerOptions{DataDir: dir, Backend: &fakeUpdaterBackend{}})
+	defer m.Close()
+	m.load()
+	// A directory in place of the final file forces the atomic rename to fail.
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetAutomaticChecks(false); err == nil || !m.AutomaticChecks() {
+		t.Fatal("failed write changed automatic checks")
+	}
+	if err := m.SetAutomaticDownloads(true); err == nil || m.AutomaticDownloads() {
+		t.Fatal("failed write changed automatic downloads")
+	}
+	m.available = &ReleaseUpdate{Version: "1.2.3"}
+	m.phase = UpdateAvailable
+	if err := m.SkipAvailableVersion(); err == nil || m.Snapshot().Phase != UpdateAvailable || m.Snapshot().SkippedVersion != "" {
+		t.Fatal("failed write dismissed the available version")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("temporary files after failed save: %v, %v", entries, err)
+	}
+
+	dir = t.TempDir()
+	path = filepath.Join(dir, updaterStateFilename)
+	const invalid = `{"automaticDownloads":true,"lastCheck":"invalid"}`
+	if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var reported error
+	broken := NewUpdateManager(UpdateManagerOptions{DataDir: dir, OnStateError: func(err error) { reported = err }})
+	defer broken.Close()
+	if broken.AutomaticChecks() || broken.AutomaticDownloads() || reported == nil {
+		t.Fatal("loaded partial preferences from invalid state")
+	}
+	if err := broken.SetAutomaticChecks(true); err == nil {
+		t.Fatal("accepted a preference change over invalid state")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != invalid {
+		t.Fatalf("invalid state was overwritten: %q, %v", data, err)
+	}
+}
+
 func TestUpdateManagerBackgroundSkipAutoDownloadAndDiskCompatibility(t *testing.T) {
 	dir := t.TempDir()
 	// Seed an existing updater.json matching mygo/plugins/updater schema.

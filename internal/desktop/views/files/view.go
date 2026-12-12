@@ -960,7 +960,7 @@ func (v *View) AppendWorkspaceSnapshot(dst *workspace.Snapshot, excludeProfileID
 	activeFile := v.active
 	for i, session := range v.sessions {
 		if excludeProfileID != "" && !session.temporary && session.endpoint.ID == excludeProfileID {
-			if i < activeFile {
+			if i < v.active {
 				activeFile--
 			}
 			continue
