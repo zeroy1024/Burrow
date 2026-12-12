@@ -74,6 +74,10 @@ type ModalResult struct {
 	Close                              func()
 }
 
+func modalBackground(c *ui.Context) *ui.Color {
+	return ui.Local(c.Root(), "uikit.modal.background", func() ui.Color { return ui.Transparent })
+}
+
 // Modal owns confirmation, animation and removal for every dismissal path.
 func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) ModalResult {
 	result := ModalResult{}
@@ -132,19 +136,26 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			dismissDisabled := props.Disabled || props.DismissDisabled || state.Closing
 			result.Panel, result.Backdrop = panel, backdrop
 			backdrop.Column().Justify(ui.Start).AlignItems(ui.Center).Padding(top, 0, 0, 0)
+			// Scope the focus fill to this panel, including when dialogs nest.
+			background := modalBackground(c)
+			outer := *background
+			defer func() { *background = outer }()
 			panel.Column().Width(panelWidth).MaxWidth(bounds.MaxWidth).MaxHeight(bounds.MaxHeight).
-				Padding(0).Gap(0).Radius(t.Radius.Window).Background(Color(t.Color.Surface.Card)).Label(label)
+				Padding(0).Gap(0).Radius(t.Radius.Window).Label(label)
 			if props.Compact {
+				*background = Color(t.Color.Surface.Raised)
 				backdrop.Justify(ui.Center).Padding(20)
 				gap := props.ContentGap
 				if gap == 0 {
 					gap = 14
 				}
-				panel.Padding(20).Gap(gap).Radius(t.Radius.Card).Background(Color(t.Color.Surface.Raised))
+				panel.Padding(20).Gap(gap).Radius(t.Radius.Card)
 				Shadow(panel, t.Shadow.Dialog)
 			} else {
+				*background = Color(t.Color.Surface.Card)
 				Shadow(panel, t.Shadow.Modal)
 			}
+			panel.Background(*background)
 			if panel.Dismissed() && !dismissDisabled {
 				state.Requested = true
 			}

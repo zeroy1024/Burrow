@@ -34,14 +34,16 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 	}
 	root := ui.ButtonBase(c).Height(t.Size.ControlSm).Gap(6).
 		Radius(t.Radius.ControlSm).AlignItems(ui.Center).FocusRing(false).Label(label)
-	if props.Plain {
-		root.Padding(0, 6).Background(ui.Transparent).Justify(ui.Start)
-	} else {
-		root.Padding(0, 8).Border(t.Size.Hairline, Color(t.Color.Border.Control)).
-			Background(Color(t.Color.Surface.Sunken))
-	}
 	if props.Key != nil {
 		root.Key(props.Key)
+	}
+	if props.Plain {
+		hover, pressed := t.PopupActionFills(BackdropTranslucent(c))
+		root.Padding(0, 6).Justify(ui.Start).
+			Background(animatedControlFill(root, Color(hover).Alpha(0), Color(hover), Color(pressed), t.Motion.Duration.Focus))
+	} else {
+		root.Padding(0, 8).Border(t.Size.Hairline, Color(t.Color.Border.Outline)).
+			Background(ControlFill(t, root, Color(t.Color.Surface.Control)))
 	}
 	if props.Fill {
 		root.FillWidth()
@@ -56,9 +58,6 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 	copied := !copiedAt.IsZero() && c.Now().Sub(*copiedAt) < copiedDuration
 	if copied {
 		c.After(copiedDuration - c.Now().Sub(*copiedAt))
-	}
-	if root.Hovered() {
-		root.Background(Color(t.Color.State.Hover))
 	}
 	if root.FocusVisible() {
 		Shadow(root, t.Shadow.ControlFocus)
@@ -80,6 +79,8 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 		if copied {
 			icon = IconCheck
 			ink = t.Color.Success.Text
+		} else if props.Plain && (root.Hovered() || root.FocusVisible()) {
+			ink = t.Color.Text.Primary
 		}
 		if props.ButtonLabel != "" {
 			btnText := props.ButtonLabel
@@ -140,7 +141,7 @@ func FilterChip[T comparable](c *ui.Context, prefix string, selected *T, options
 		})
 	}
 	MenuOn(c, trigger, entries, props.Motion)
-	styleFormControl(trigger, "", trigger.FocusVisible() || localMenuState(trigger).Open)
+	styleFormControl(c, trigger, "", trigger.FocusVisible() || localMenuState(trigger).Open)
 	trigger.Children(func() {
 		ui.Text(c, prefix).FontSize(t.Font.Size.Small).TextColor(Color(t.Color.Text.Secondary)).SingleLine().Shrink(0).PassThrough()
 		ui.Text(c, currentLabel).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Semibold).
@@ -340,7 +341,7 @@ type PermissionMatrixRow struct {
 }
 
 // PermissionMatrix renders the read/write/exec checkbox table of the Secret
-// Key authorization modal as one bordered panel with row dividers. empty is
+// Key authorization modal as one panel with row dividers. empty is
 // shown in place of rows when there are none.
 func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, motion MotionMode, onToggle func(id, capability string, enabled bool)) ui.Element {
 	t := theme.Current()
@@ -355,7 +356,7 @@ func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, m
 					FontWeight(t.Font.Weight.Medium).Width(colW).Shrink(0).TextAlign(ui.Center)
 			}
 		})
-		Divider(c)
+		Divider(c).Background(Color(t.Color.Border.SettingsRow))
 		if len(rows) == 0 {
 			ui.Box(c).FillWidth().Padding(18, 12).Center().Children(func() {
 				Text(c, empty, TextProps{Style: TextSmall, Tone: ToneSecondary})
@@ -365,7 +366,7 @@ func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, m
 		for index, row := range rows {
 			item := row
 			if index > 0 {
-				Divider(c)
+				Divider(c).Background(Color(t.Color.Border.SettingsRow))
 			}
 			ui.Column(c).Key(item.ID).FillWidth().Padding(8, 12).Gap(6).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
@@ -383,7 +384,7 @@ func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, m
 								Text(c, item.Name, TextProps{Style: TextBody}).FontWeight(t.Font.Weight.Semibold).
 									SingleLine().Ellipsis("…").MinWidth(0)
 								if item.Merged > 1 {
-									Badge(c, locales.Named("mcpMergedConfigurations", "count", item.Merged), BadgeProps{Tone: ToneMuted})
+									Badge(c, locales.Named("mcpMergedConfigurations", "count", item.Merged), BadgeProps{})
 								}
 							})
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
@@ -445,33 +446,27 @@ func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyA
 		for _, action := range items {
 			item := action
 			checked := selected[item.ID]
-			bg := t.Color.Surface.Card
-			border := t.Color.Border.Control
-			fg := t.Color.Text.Primary
-			hintFg := t.Color.Text.Tertiary
-			if checked {
-				if item.Deferred || tone == ToneWarning {
-					bg = t.Color.Warning.Subtle
-					border = t.Color.Warning.Text
-					fg = t.Color.Warning.TextStrong
-					hintFg = t.Color.Warning.Text
-				} else if tone == ToneSuccess {
-					bg = t.Color.Success.Subtle
-					border, fg, hintFg = t.Color.Success.Text, t.Color.Success.Text, t.Color.Success.Text
-				} else {
-					bg = t.Color.Danger.Subtle
-					border = t.Color.Danger.Text
-					fg = t.Color.Danger.Text
-					hintFg = t.Color.Danger.Text
-				}
-			}
 			tile := ui.ButtonBase(c.Key(item.ID)).Grow(1).Basis(0).MinWidth(0).Padding(6, 6).
-				Radius(t.Radius.ControlSm).Background(Color(bg)).Border(t.Size.Hairline, Color(border)).
+				Radius(t.Radius.ControlSm).Border(t.Size.Hairline, Color(t.Color.Border.Outline)).
 				Column().AlignItems(ui.Start).Gap(2).FocusRing(false).
 				Role(ui.RoleCheckBox).Checked(checked).Label(locales.Named("mcpBlockAction", "action", item.Label))
-			if tile.Hovered() && !checked {
-				tile.Background(Color(t.Color.State.Hover))
+			bg := Color(t.Color.Surface.Control)
+			fg := t.Color.Text.Primary
+			hintFg := t.Color.Text.Tertiary
+			switch {
+			case !checked:
+				bg = ControlFill(t, tile, bg)
+			case item.Deferred || tone == ToneWarning:
+				bg = Color(t.Color.Warning.Subtle)
+				fg, hintFg = t.Color.Warning.TextStrong, t.Color.Warning.Text
+			case tone == ToneSuccess:
+				bg = Color(t.Color.Success.Subtle)
+				fg, hintFg = t.Color.Success.Text, t.Color.Success.Text
+			default:
+				bg = Color(t.Color.Danger.Subtle)
+				fg, hintFg = t.Color.Danger.Text, t.Color.Danger.Text
 			}
+			tile.Background(bg)
 			if tile.FocusVisible() {
 				Shadow(tile, t.Shadow.ControlFocus)
 			}
@@ -517,7 +512,7 @@ func DirectoryListEditor(c *ui.Context, paths []string, props DirectoryListEdito
 					if len(paths) > 0 {
 						count = fmt.Sprintf(locales.T("message2"), len(paths))
 					}
-					Badge(c, count, BadgeProps{Tone: ToneMuted})
+					Badge(c, count, BadgeProps{})
 				})
 				Text(c, props.Description, TextProps{Style: TextCaption, Tone: ToneSecondary})
 			})

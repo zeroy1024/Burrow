@@ -610,6 +610,7 @@ func (v *View) fileSettings(c *ui.Context) {
 			}
 			uikit.IconButton(c, uikit.IconSVG(uikit.IconFiles), uikit.IconButtonProps{
 				Key:      "default-local-folder",
+				Variant:  uikit.IconOnGroup,
 				Label:    locales.T("messageChooseLocalDirectory"),
 				Disabled: v.choosingDefaultLocalDir,
 			}).OnClick(v.chooseDefaultLocalDirectory)

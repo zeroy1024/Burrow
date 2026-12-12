@@ -80,7 +80,7 @@ func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 			message = locales.T("messageThisGroupNameAlreadyExists")
 			uikit.FieldMessage(c, message, uikit.FieldMessageProps{Tone: uikit.ToneDanger})
 		}
-		uikit.StyleFormControl(input, message)
+		uikit.StyleFormControl(c, input, message)
 		dirty := name != ""
 		if renameID != "" && hasTarget {
 			dirty = page.groupDraft != target.Name

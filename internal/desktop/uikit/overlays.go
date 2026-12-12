@@ -85,11 +85,21 @@ func isGlassPopup(c *ui.Context) bool {
 	return BackdropTranslucent(c) && !c.Preferences().ReduceTransparency
 }
 
-func popupHoverBg(c *ui.Context, t *theme.Theme) color.NRGBA {
+// PopupHoverBg highlights rows on a raised or frosted popup.
+func PopupHoverBg(c *ui.Context, t *theme.Theme) color.NRGBA {
 	if isGlassPopup(c) {
 		return t.Color.Glass.RowHover
 	}
-	return t.Color.State.Hover
+	return t.Color.State.PopupHover
+}
+
+func PopupDivider(c *ui.Context) ui.Element {
+	t := theme.Current()
+	ink := t.Color.Border.PopupDivider
+	if isGlassPopup(c) {
+		ink = t.Color.Border.OnGlass
+	}
+	return Divider(c).Background(Color(ink))
 }
 
 func popupTransition(c *ui.Context, t *theme.Theme, motion MotionMode) ui.ElementTransition {
@@ -306,10 +316,7 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 			first := true
 			for _, entry := range entries {
 				if entry.Separator {
-					sep := Divider(c.Key(entry.ID), DividerProps{Inset: 4}).Margin(4, 4)
-					if translucent {
-						sep.Background(Color(t.Color.Border.OnGlass))
-					}
+					PopupDivider(c.Key(entry.ID)).Margin(4, 4)
 					continue
 				}
 				item := ui.ButtonBase(c.Key(entry.ID)).Role(ui.RoleMenuItem).Label(entry.Label).
@@ -340,7 +347,7 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 					ink = Color(dangerInk)
 				}
 				if !entry.Disabled && (item.Focused() || *child == entry.ID) {
-					background, ink = Color(popupHoverBg(c, t)), Color(t.Color.Text.Primary)
+					background, ink = Color(PopupHoverBg(c, t)), Color(t.Color.Text.Primary)
 					if entry.Danger {
 						dangerBg := t.Color.Danger.Subtle
 						if translucent {
@@ -454,7 +461,7 @@ func styleOptionRow[T comparable](c *ui.Context, item ui.Element, option Option[
 	item.FillWidth().MinWidth(0).MinHeight(t.Size.Control).Padding(6, 8).Gap(8).Radius(t.Radius.ControlSm).AlignItems(ui.Center)
 	bg, fg := ui.Transparent, Color(t.Color.Text.Primary)
 	if highlighted {
-		bg = Color(popupHoverBg(c, t))
+		bg = Color(PopupHoverBg(c, t))
 	}
 	anim := Tween(t.Motion.Duration.Fast)
 	item.Background(item.AnimateColor("bg", bg, anim)).TextColor(item.AnimateColor("fg", fg, anim))
@@ -529,7 +536,7 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 		}
 	})
 	StyleDisabled(trigger, props.Disabled)
-	styleFormControl(trigger, props.Error, trigger.FocusVisible() || parts.Open())
+	styleFormControl(c, trigger, props.Error, trigger.FocusVisible() || parts.Open())
 	if !trigger.IsDisabled() {
 		parts.Popup(func(panel ui.Element) {
 			selectPopupPanel(c, trigger, panel, "uikit.select", props.Motion)
@@ -638,7 +645,7 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 	}
 	root.Expanded(*open)
 	StyleDisabled(root, props.Disabled)
-	styleFormControl(root, props.Error, root.FocusVisible() || *open)
+	styleFormControl(c, root, props.Error, root.FocusVisible() || *open)
 	if props.Disabled {
 		return root
 	}

@@ -1459,7 +1459,7 @@ func (v *View) keyDirsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 				Icon: uikit.IconUpload, OnAdd: func() { v.pickDirectory(true) },
 				OnRemove: func(idx int) { draft.UploadDirs = slices.Delete(draft.UploadDirs, idx, idx+1) },
 			})
-			uikit.Divider(c)
+			uikit.Divider(c).Background(uikit.Color(v.theme().Color.Border.SettingsRow))
 			uikit.DirectoryListEditor(c.Key("down-dirs"), draft.DownloadDirs, uikit.DirectoryListEditorProps{
 				Title: locales.T("messageDownloadDestinations"), Description: locales.T("messageRemoteFilesCanBeDownloadedToTheseDirectories"),
 				Icon: uikit.IconDownload, OnAdd: func() { v.pickDirectory(false) },
@@ -1544,7 +1544,7 @@ func (v *View) listenModal(c *ui.Context) {
 			if code != "" {
 				hostError = locales.T(string(code))
 			}
-			uikit.StyleFormControl(input, hostError)
+			uikit.StyleFormControl(c, input, hostError)
 			if hostError != "" {
 				uikit.FieldMessage(c, hostError, uikit.FieldMessageProps{Tone: uikit.ToneDanger})
 			}

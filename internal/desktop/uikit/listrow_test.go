@@ -121,6 +121,10 @@ func TestListRowOddUsesZebraOnGlassWhenTranslucent(t *testing.T) {
 			}
 			wantGlass := theme.Composite(th.Color.Glass.Zebra, th.Color.Surface.Card)
 			wantOpaque := theme.Composite(th.Color.Surface.Zebra, th.Color.Surface.Card)
+			hover := th.Color.State.RowHover
+			if hover == wantGlass || hover == wantOpaque || hover == th.Color.State.RowSelected {
+				t.Error("table hover must differ from striped and selected rows")
+			}
 			for _, onGlass := range []bool{false, true} {
 				if got := render(true, onGlass); got != wantGlass {
 					t.Errorf("translucent odd row (onGlass=%t) = %v, want %v", onGlass, got, wantGlass)

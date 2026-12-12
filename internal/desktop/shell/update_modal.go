@@ -166,8 +166,8 @@ func (s *Shell) renderUpdateModalBody(c *ui.Context, parts uikit.ModalParts, sna
 			reserve := (18 + t.Size.ModalIconTile + 14) + (14 + t.Size.Control + 16) + 96
 			maxH := min(float32(280), max(float32(120), parts.Bounds.MaxHeight-reserve))
 			ui.Box(c).FillWidth().Radius(t.Radius.Card).
-				Background(uikit.Color(t.Color.Surface.Card)).
-				Border(t.Size.Divider, uikit.Color(t.Color.Border.Subtle)).
+				Background(uikit.Color(t.Color.Surface.SettingsGroup)).
+				Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline)).
 				Padding(10, 12).
 				Children(func() {
 					viewer := ui.Scroll(c).Key("update-notes-scroll").FillWidth().MaxHeight(maxH).

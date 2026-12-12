@@ -8,6 +8,33 @@ import (
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 )
 
+func TestOpaquePopupHighlightAndDivider(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	for _, th := range []*theme.Theme{theme.Light(), theme.Dark()} {
+		t.Run(th.Name, func(t *testing.T) {
+			theme.Set(th)
+			img := ui.Render(func(c *ui.Context) {
+				Install(c)
+				SetBackdropTranslucent(c, false)
+				ui.Column(c).Fill().Background(Color(th.Color.Surface.Raised)).Children(func() {
+					styleOptionRow(c, ui.Row(c).Height(36), Option[string]{Label: "A"}, true, false)
+					PopupDivider(c)
+				})
+			}, 120, 60, 1)
+			highlight := color.NRGBA(img.RGBAAt(60, 18))
+			divider := color.NRGBA(img.RGBAAt(60, 36))
+			background := color.NRGBA(img.RGBAAt(60, 48))
+			if highlight != th.Color.State.PopupHover || highlight == background {
+				t.Errorf("highlight = %v, want %v distinct from %v", highlight, th.Color.State.PopupHover, background)
+			}
+			if divider != th.Color.Border.PopupDivider || divider == background {
+				t.Errorf("divider = %v, want %v distinct from %v", divider, th.Color.Border.PopupDivider, background)
+			}
+		})
+	}
+}
+
 func TestPopupGlassBlursAndTintsBackdrop(t *testing.T) {
 	previous := theme.Current()
 	t.Cleanup(func() { theme.Set(previous) })

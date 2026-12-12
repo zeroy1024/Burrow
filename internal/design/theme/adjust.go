@@ -223,6 +223,7 @@ func increaseContrast(s *Semantic) {
 	ensure(group, 7, &c.Text.Secondary, &c.Text.Tertiary, &c.Text.Muted, &c.Text.Quaternary, &c.Text.Placeholder, &c.Border.FieldHover, &c.Focus.Ring)
 	ensure(group, 4.5, &c.Text.Accent, &c.Icon.Default, &c.Icon.Subtle, &c.Border.Field)
 	ensure(group, 3, &c.Icon.Faint, &c.Border.SettingsRow)
+	ensure(c.Surface.Raised, 3, &c.Border.PopupDivider)
 	ensure(c.Surface.InputHover, 7, &c.Text.InputPlaceholder)
 	c.Border.Input = EnsureContrast(c.Border.Field, c.Surface.InputRest, 4.5)
 	c.Border.InputHover = EnsureContrast(c.Border.FieldHover, c.Surface.InputHover, 7)
@@ -235,6 +236,7 @@ func increaseContrast(s *Semantic) {
 	c.Danger.Solid, c.Danger.Hover, c.Danger.Pressed = strengthenSolidStates(c.Danger.Solid, c.Danger.Hover, c.Danger.Pressed, c.Danger.OnSolid)
 	c.Border.Control = EnsureContrast(c.Border.Control, c.Surface.Control, 3)
 	c.Border.Raised = EnsureContrast(Composite(c.Border.Raised, c.Surface.Raised), c.Surface.Raised, 3.1)
+	c.Border.Outline = EnsureContrast(c.Border.Raised, c.Surface.ControlPressed, 3)
 	c.Switch.KnobOff = EnsureContrast(c.Switch.KnobOff, c.Border.ControlHover, 3)
 	c.Status.Scrollbar = WithAlpha(c.Status.Scrollbar, .75)
 	for _, outline := range []*Shadow{&s.Shadow.ControlFocus, &s.Shadow.InputFocus, &s.Shadow.InputError, &s.Shadow.FocusRing} {
@@ -243,8 +245,11 @@ func increaseContrast(s *Semantic) {
 		layers[0].Spread = max(2, layers[0].Spread)
 		*outline = layers
 	}
-	rim := Shadow{{Spread: s.Size.Divider, Color: c.Border.Raised}}
-	for _, shadow := range []*Shadow{&s.Shadow.Lift, &s.Shadow.Dialog, &s.Shadow.Modal, &s.Shadow.Tooltip, &s.Shadow.CardInset} {
+	rim := Shadow{{Spread: s.Size.Divider, Color: c.Border.Outline}}
+	for _, shadow := range []*Shadow{
+		&s.Shadow.Lift, &s.Shadow.Dialog, &s.Shadow.Modal, &s.Shadow.Tooltip, &s.Shadow.CardInset,
+		&s.Shadow.TitleTab, &s.Shadow.Ghost, &s.Shadow.LiftStack,
+	} {
 		*shadow = slices.Concat(rim, *shadow)
 	}
 }

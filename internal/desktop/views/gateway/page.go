@@ -271,12 +271,8 @@ func (v *View) gatewayEmptyState(c *ui.Context, env host.ThemeEnv, t *theme.Them
 			ui.Row(c).Gap(10).Margin(14, 0, 0, 0).Children(func() {
 				choice := func(kind, title, detail string) {
 					button := ui.ButtonBase(c).Key(kind).Width(t.Size.Sider).Padding(14).Gap(10).AlignItems(ui.Start).
-						Radius(t.Radius.Card).Label(title).FocusRing(false)
-					border, background := t.Color.Border.Control, ui.Transparent
-					if button.Hovered() {
-						border, background = t.Color.Border.ControlHover, uikit.Color(t.Color.State.Hover)
-					}
-					button.Border(t.Size.Divider, uikit.Color(border)).Background(background)
+						Radius(t.Radius.Card).Label(title).FocusRing(false).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline))
+					button.Background(uikit.ControlFill(t, button, uikit.Color(t.Color.Surface.Control)))
 					if button.FocusVisible() {
 						uikit.Shadow(button, t.Shadow.ControlFocus)
 					}
@@ -519,7 +515,7 @@ const (
 func (v *View) gatewayRoute(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord) {
 	chain, test, reduced := v.gatewayChain(g.ID), v.gatewayTestHops(g.ID), env.ReducedMotion(c)
 	ui.Row(c).Key("gateway-route").FillWidth().Padding(24, 18, 22, 18).
-		Radius(t.Radius.Card).Background(uikit.Color(t.Color.Surface.Field)).AlignItems(ui.Center).Children(func() {
+		Radius(t.Radius.Card).Background(uikit.Color(t.Color.Surface.Sunken)).AlignItems(ui.Center).Children(func() {
 		gatewayRouteEnd(c, t, uikit.IconSVG(uikit.IconLaptop), locales.T("messageOrigin"), locales.T("messageThisComputer"), locales.T("messageLocalNetwork"), false)
 		for index, hop := range chain {
 			label := locales.T("messageDirect")
@@ -536,10 +532,12 @@ func (v *View) gatewayRoute(c *ui.Context, env host.ThemeEnv, t *theme.Theme, sn
 }
 
 func gatewayRouteEnd(c *ui.Context, t *theme.Theme, icon *ui.SVG, kind, title, detail string, target bool) {
-	node := ui.Column(c).Key(kind).Basis(t.Size.Sider/2).Shrink(1).MinWidth(72).
-		Padding(10).Gap(2).Radius(t.Radius.Lift).Border(t.Size.Divider, uikit.Color(t.Color.Border.Control))
+	node := ui.Column(c).Key(kind).Basis(t.Size.Sider / 2).Shrink(1).MinWidth(72).
+		Padding(10).Gap(2).Radius(t.Radius.Lift)
 	if target {
 		node.Basis(t.Size.Sider*2/3).Border(t.Size.Divider, uikit.Color(t.Color.Border.ControlHover)).BorderStyle(ui.BorderDashed)
+	} else {
+		node.Background(uikit.Color(t.Color.Surface.Raised)).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline))
 	}
 	node.Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(0, 0, 6, 0).Children(func() {
@@ -553,22 +551,20 @@ func gatewayRouteEnd(c *ui.Context, t *theme.Theme, icon *ui.SVG, kind, title, d
 
 func (v *View) gatewayRouteNode(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, hop app.GatewayRecord, current bool, mark gatewayLinkState) {
 	var node ui.Element
+	fill := uikit.Color(t.Color.Surface.Raised)
 	if current {
 		node = uikit.Shadow(ui.Column(c).Key(hop.ID), t.Shadow.ControlFocus)
 	} else {
-		node = ui.ButtonBase(c).Key(hop.ID).Column().AlignItems(ui.Stretch).Label(locales.T("messageViewGateway") + hop.Name).FocusRing(false)
-		border := t.Color.Border.Raised
-		if node.Hovered() {
-			border = t.Color.Border.ControlHover
-		}
-		node.Border(t.Size.Divider, node.AnimateColor("border", uikit.Color(border), uikit.Tween(t.Motion.Duration.Focus)))
+		node = ui.ButtonBase(c).Key(hop.ID).Column().AlignItems(ui.Stretch).Label(locales.T("messageViewGateway")+hop.Name).
+			FocusRing(false).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline))
+		fill = uikit.ControlFill(t, node, fill)
 		if node.FocusVisible() {
 			uikit.Shadow(node, t.Shadow.ControlFocus)
 		}
 		node.OnClick(func() { v.selectGateway(hop.ID) })
 	}
 	node.Basis(t.Size.Sider * 3 / 4).Shrink(1).MinWidth(96).Padding(10).Gap(2).
-		Radius(t.Radius.Lift).Background(uikit.Color(t.Color.Surface.Raised)).Children(func() {
+		Radius(t.Radius.Lift).Background(fill).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(0, 0, 6, 0).PassThrough().Children(func() {
 			gatewayKindTile(c, t, hop.Kind, 20, t.Size.IconXs, t.Radius.Chip)
 			uikit.Text(c, gatewayKindLabel(hop.Kind), uikit.TextProps{Style: uikit.TextCaption2, Tone: uikit.ToneTertiary}).PassThrough()
@@ -739,11 +735,7 @@ func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnaps
 		return func() {
 			button := ui.ButtonBase(c).Key(key).Height(t.Size.ControlSm).Padding(0, 6, 0, 3).Gap(6).
 				Radius(t.Radius.ControlSm).AlignItems(ui.Center).Label(label).FocusRing(false)
-			bg := t.Color.Surface.Control
-			if button.Hovered() {
-				bg = t.Color.Surface.ControlStrong
-			}
-			button.Background(button.AnimateColor("chip-bg", uikit.Color(bg), uikit.Tween(t.Motion.Duration.Focus)))
+			button.Background(uikit.ControlFill(t, button, uikit.Color(t.Color.Surface.Control)))
 			if button.FocusVisible() {
 				uikit.Shadow(button, t.Shadow.ControlFocus)
 			}
@@ -860,7 +852,7 @@ func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnaps
 func (v *View) gatewayReferenceGroups(c *ui.Context, t *theme.Theme, snap app.CatalogSnapshot, refs []gatewayRef) {
 	if len(refs) == 0 {
 		ui.Row(c).FillWidth().Padding(12, 14).Gap(8).AlignItems(ui.Center).Radius(t.Radius.Lift).
-			Border(t.Size.Divider, uikit.Color(t.Color.Border.Subtle)).Children(func() {
+			Background(uikit.Color(t.Color.Surface.SettingsGroup)).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline)).Children(func() {
 			uikit.Icon(c, sessionCheckIcon, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneSuccess})
 			uikit.Text(c, locales.T("messageNoSessionsGatewaysOrActiveConnectionsReferenceThisGatewayItCanBeDeleted"),
 				uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
@@ -886,7 +878,7 @@ func (v *View) gatewayReferenceGroups(c *ui.Context, t *theme.Theme, snap app.Ca
 				for index := column; index < len(groups); index += 2 {
 					group := groups[index]
 					ui.Column(c).Key(group[0].kind).FillWidth().Padding(6).Radius(t.Radius.Lift).
-						Border(t.Size.Divider, uikit.Color(t.Color.Border.Subtle)).Children(func() {
+						Background(uikit.Color(t.Color.Surface.SettingsGroup)).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline)).Children(func() {
 						ui.Row(c).Padding(4, 6, 6, 6).Gap(6).AlignItems(ui.Center).Children(func() {
 							uikit.Text(c, groupTitles[group[0].kind], uikit.TextProps{Style: uikit.TextLabel, Tone: uikit.ToneSecondary})
 							uikit.Count(c, len(group), uikit.CountProps{})
@@ -910,11 +902,7 @@ func (v *View) gatewayReferenceRow(c *ui.Context, t *theme.Theme, snap app.Catal
 			label = locales.T("messageViewGateway") + ref.label
 		}
 		row = ui.ButtonBase(c).Label(label).FocusRing(false)
-		bg := ui.Transparent
-		if row.Hovered() {
-			bg = uikit.Color(t.Color.State.Hover)
-		}
-		row.Background(row.AnimateColor("ref-bg", bg, uikit.Tween(t.Motion.Duration.Focus)))
+		row.Background(uikit.ControlFill(t, row, uikit.Color(t.Color.Surface.SettingsGroup)))
 		if row.FocusVisible() {
 			uikit.Shadow(row, t.Shadow.ControlFocus)
 		}

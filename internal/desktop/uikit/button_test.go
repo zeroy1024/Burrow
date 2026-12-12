@@ -9,6 +9,49 @@ import (
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 )
 
+func TestSecondaryButtonFilledStates(t *testing.T) {
+	original := theme.Current()
+	t.Cleanup(func() { theme.Set(original) })
+	for _, base := range []*theme.Theme{theme.Light(), theme.Dark()} {
+		t.Run(base.Name, func(t *testing.T) {
+			theme.Set(base)
+			s := base.Color.Surface
+			if s.Control == s.SettingsGroup || s.Control == s.ControlStrong || s.ControlStrong == s.ControlPressed {
+				t.Fatal("button must stand out from its group and change on hover and press")
+			}
+			tt := ui.NewTester(func(c *ui.Context) {
+				Install(c)
+				c.Root().Background(Color(theme.Current().Color.Surface.SettingsGroup))
+				Button(c, "Cancel", ButtonProps{}).Absolute().Left(12).Top(12).Width(96)
+			}, 120, 52)
+			tt.SetScale(2)
+			check := func(edge, fill color.NRGBA) {
+				t.Helper()
+				tt.Advance(2 * base.Motion.Duration.Focus)
+				frame := tt.Image()
+				if got := color.NRGBA(frame.RGBAAt(120, 25)); got != edge {
+					t.Errorf("button edge %v, want %v", got, edge)
+				}
+				if got := color.NRGBA(frame.RGBAAt(120, 32)); got != fill {
+					t.Errorf("button fill %v, want %v", got, fill)
+				}
+			}
+			tt.Move(0, 0)
+			check(s.Control, s.Control)
+			tt.Move(60, 26)
+			check(s.ControlStrong, s.ControlStrong)
+			tt.Press(60, 26)
+			check(s.ControlPressed, s.ControlPressed)
+			tt.Release(60, 26)
+			tt.Move(0, 0)
+			high := theme.WithSurfacePreferences(base, true, false)
+			theme.Set(high)
+			tt.SetPreferences(ui.Preferences{HighContrast: true})
+			check(high.Color.Border.Outline, s.Control)
+		})
+	}
+}
+
 func TestSolidButtonForegroundMatchesFilledBackground(t *testing.T) {
 	original := theme.Current()
 	t.Cleanup(func() { theme.Set(original) })

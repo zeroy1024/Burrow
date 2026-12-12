@@ -89,12 +89,6 @@ func SiderHeader(c *ui.Context, props SiderHeaderProps) SiderHeaderParts {
 	header := PaneHeader(c, HeaderProps{Density: DensityTitle, Title: props.Title, Center: func() {
 		if !props.HideAdd {
 			btnProps := IconButtonProps{Label: props.AddLabel, Variant: IconFilled, Size: SizeMd}
-			if BackdropTranslucent(c) {
-				surface := *t
-				surface.Color.Surface.Control = t.Color.Glass.SearchBg
-				surface.Color.State.Hover = t.Color.Glass.RowHover
-				btnProps.Surface = &surface
-			}
 			parts.Add = IconButton(c, props.AddIcon, btnProps).
 				Size(t.Size.ControlMd, t.Size.ControlMd).Radius(t.Radius.ControlSm)
 		}

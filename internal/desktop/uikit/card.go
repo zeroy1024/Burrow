@@ -61,16 +61,30 @@ func Card(c *ui.Context, options ...CardProps) ui.Element {
 	return card
 }
 
+// Shift controls one gray step inside a group. The native stepper reads the
+// same scoped theme as the custom fields. High contrast has its own palette.
+func groupTheme(c *ui.Context, t *theme.Theme) *ui.Theme {
+	if c.Preferences().HighContrast {
+		return nil
+	}
+	s := t.Color.Surface
+	local := *c.Theme()
+	local.Surface = Color(s.ControlStrong)
+	local.SurfaceHover = Color(s.ControlPressed)
+	local.SurfacePressed = Color(s.GroupControlPressed)
+	return &local
+}
+
 type InsetProps struct {
 	// Tone tints the panel for a warning or a failure; other tones are neutral.
 	Tone Tone
-	// Raised uses the card surface, for items placed on a neutral inset.
+	// Raised groups related controls on a shared surface.
 	Raised bool
 	// Compact sets row padding and radius.
 	Compact bool
 }
 
-// Inset is a bordered panel set into a dialog or card body, such as a rule,
+// Inset is a panel set into a dialog or card body, such as a rule,
 // a task or a per-file result. Callers add its width and gap.
 func Inset(c *ui.Context, options ...InsetProps) ui.Element {
 	p := theme.Current()
@@ -78,21 +92,26 @@ func Inset(c *ui.Context, options ...InsetProps) ui.Element {
 	if len(options) != 0 {
 		props = options[0]
 	}
-	bg, border := p.Color.Surface.Sunken, p.Color.Border.Subtle
-	if props.Raised {
-		bg = p.Color.Surface.Card
+	var controls *ui.Theme
+	bg := p.Color.Surface.Field
+	switch {
+	case props.Tone == ToneWarning:
+		bg = p.Color.Warning.Subtle
+	case props.Tone == ToneDanger:
+		bg = p.Color.Danger.Subtle
+	case props.Compact && !props.Raised:
+		bg = p.Color.Surface.Control
+	default:
+		controls = groupTheme(c, p)
+		if props.Raised {
+			bg = p.Color.Surface.SettingsGroup
+		}
 	}
-	switch props.Tone {
-	case ToneWarning:
-		bg, border = p.Color.Warning.Subtle, p.Color.Warning.Default
-	case ToneDanger:
-		bg, border = p.Color.Danger.Subtle, p.Color.Danger.Default
-	}
-	inset := ui.Column(c).Padding(10).Radius(p.Radius.Control)
+	inset := ui.Themed(c, controls).Padding(10).Radius(p.Radius.Control)
 	if props.Compact {
 		inset.Padding(6, 8).Radius(p.Radius.ControlSm)
 	}
-	return inset.Background(Color(bg)).Border(p.Size.Hairline, Color(border))
+	return inset.Background(Color(bg)).Border(p.Size.Hairline, Color(p.Color.Border.Outline))
 }
 
 func Workspace(c *ui.Context, key any) ui.Element {

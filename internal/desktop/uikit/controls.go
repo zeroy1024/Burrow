@@ -35,6 +35,75 @@ type ButtonProps struct {
 	Surface  *theme.Theme
 }
 
+// ControlFill animates interaction while keeping the fill in the current palette.
+func ControlFill(t *theme.Theme, e ui.Element, rest ui.Color) ui.Color {
+	s := t.Color.Surface
+	return animatedControlFill(e, rest, Color(s.ControlStrong), Color(s.ControlPressed), t.Motion.Duration.Focus)
+}
+
+func animatedControlFill(e ui.Element, rest, hovered, pressed ui.Color, duration time.Duration) ui.Color {
+	var hover, press float32
+	if !e.IsDisabled() {
+		if e.Hovered() {
+			hover = 1
+		}
+		if e.Pressed() {
+			press = 1
+		}
+	}
+	fill := rest.Mix(hovered, Visual(e, "control-hover", hover, duration))
+	return fill.Mix(pressed, Visual(e, "control-press", press, duration))
+}
+
+func styleFilledButton(c *ui.Context, t *theme.Theme, e ui.Element) {
+	p := c.Theme()
+	e.Border(t.Size.Divider, Color(t.Color.Border.Outline)).
+		Background(animatedControlFill(e, p.Surface, p.SurfaceHover, p.SurfacePressed, t.Motion.Duration.Focus))
+}
+
+func styleButton(c *ui.Context, e ui.Element, t *theme.Theme, variant ButtonVariant) ui.Color {
+	if variant == ButtonSecondary {
+		styleFilledButton(c, t, e)
+		return Color(t.Color.Text.Strong)
+	}
+	bg, hover, pressed, fg := t.Color.Fill.Quiet, t.Color.Surface.Control, t.Color.Surface.ControlStrong, t.Color.Text.Strong
+	switch variant {
+	case ButtonPrimary:
+		bg, hover, pressed, fg = t.Color.Accent.Solid, t.Color.Accent.Hover, t.Color.Accent.Pressed, t.Color.Text.OnAccent
+	case ButtonPlain:
+		bg.A = 0
+	case ButtonDanger:
+		bg, hover, pressed, fg = t.Color.Danger.Solid, t.Color.Danger.Hover, t.Color.Danger.Pressed, t.Color.Danger.OnSolid
+	case ButtonDangerPlain:
+		bg, hover, pressed, fg = t.Color.Danger.Subtle, t.Color.Danger.Subtle, t.Color.Danger.Subtle, t.Color.Danger.Text
+		bg.A = 0
+	}
+	state := 0
+	if !e.IsDisabled() {
+		if e.Pressed() {
+			state = 2
+		} else if e.Hovered() {
+			state = 1
+		}
+	}
+	shades := [3]ui.Color{Color(bg), Color(hover), Color(pressed)}
+	animation := Tween(t.Motion.Duration.Focus)
+	switch variant {
+	case ButtonPrimary, ButtonDanger:
+		// Animate the interaction, so a theme change replaces fill and text together.
+		DrawScalar(c, e, "solid-button-state", float32(state), animation, false, func(p *ui.Painter, r ui.Rect, position float32) {
+			fill := shades[0].Mix(shades[1], position)
+			if position > 1 {
+				fill = shades[1].Mix(shades[2], position-1)
+			}
+			p.Fill(r, fill, t.Radius.Control)
+		})
+	default:
+		paintBackground(e, localPaintColor(c, e, "background", shades[state], animation), t.Radius.Control)
+	}
+	return Color(fg)
+}
+
 func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 	t := props.Surface
 	if t == nil {
@@ -51,46 +120,8 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 	disabled := props.Disabled || props.Loading
 	e := ui.ButtonBase(c).Height(height).Padding(0, padding).Gap(6).
 		Radius(t.Radius.Control).FontSize(t.Font.Size.Body).Label(label).Disabled(disabled).FocusRing(false)
-	bg, hover, pressed, fg := t.Color.Surface.Control, t.Color.Surface.ControlStrong, t.Color.State.Pressed, t.Color.Text.Strong
-	switch props.Variant {
-	case ButtonPrimary:
-		bg, hover, pressed, fg = t.Color.Accent.Solid, t.Color.Accent.Hover, t.Color.Accent.Pressed, t.Color.Text.OnAccent
-	case ButtonPlain:
-		bg, hover, pressed = t.Color.Fill.Quiet, t.Color.State.Hover, t.Color.State.Pressed
-		bg.A = 0
-	case ButtonDanger:
-		bg, hover, pressed, fg = t.Color.Danger.Solid, t.Color.Danger.Hover, t.Color.Danger.Pressed, t.Color.Danger.OnSolid
-	case ButtonDangerPlain:
-		bg, hover, pressed, fg = t.Color.Danger.Subtle, t.Color.Danger.Subtle, t.Color.Danger.Subtle, t.Color.Danger.Text
-		bg.A = 0
-	}
-	state := 0
-	if !disabled {
-		if e.Pressed() {
-			state = 2
-		} else if e.Hovered() {
-			state = 1
-		}
-	}
-	shades := [3]ui.Color{Color(bg), Color(hover), Color(pressed)}
-	animation := Tween(t.Motion.Duration.Focus)
-	switch props.Variant {
-	case ButtonPrimary, ButtonDanger:
-		// Animate the interaction, so a theme change replaces fill and text together.
-		DrawScalar(c, e, "solid-button-state", float32(state), animation, false, func(p *ui.Painter, r ui.Rect, position float32) {
-			fill := shades[0].Mix(shades[1], position)
-			if position > 1 {
-				fill = shades[1].Mix(shades[2], position-1)
-			}
-			p.Fill(r, fill, t.Radius.Control)
-		})
-	case ButtonSecondary:
-		e.Border(t.Size.Divider, Color(t.Color.Border.Control)).
-			Background(e.AnimateColor("background", shades[state], animation))
-	default:
-		paintBackground(e, localPaintColor(c, e, "background", shades[state], animation), t.Radius.Control)
-	}
-	e.TextColor(Color(fg))
+	fg := styleButton(c, e, t, props.Variant)
+	e.TextColor(fg)
 	if e.FocusVisible() && !disabled {
 		Shadow(e, t.Shadow.ControlFocus)
 	}
@@ -99,7 +130,7 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 	}
 	e.Children(func() {
 		if props.Loading {
-			spinner(c, SpinnerProps{Size: SizeSm, Label: locales.T("messageProcessing2"), Motion: props.Motion}, Color(fg)).PassThrough()
+			spinner(c, SpinnerProps{Size: SizeSm, Label: locales.T("messageProcessing2"), Motion: props.Motion}, fg).PassThrough()
 		} else if props.Icon != "" {
 			ui.Icon(c, IconSVG(props.Icon)).Size(t.Size.Icon, t.Size.Icon).PassThrough()
 		} else if props.Leading != nil {
@@ -134,16 +165,25 @@ func StyleDisabled(e ui.Element, disabled bool) ui.Element {
 }
 
 func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, variant IconVariant, on bool) ui.Color {
-
-	bg, ink := ui.Transparent, Color(t.Color.Icon.Default)
-	if variant == IconFilled {
-		bg = Color(t.Color.Surface.Control)
+	e.Radius(t.Radius.ControlSm).FocusRing(false)
+	if e.FocusVisible() && !e.IsDisabled() {
+		Shadow(e, t.Shadow.ControlFocus)
 	}
+	if variant == IconFilled && !on {
+		styleFilledButton(c, t, e)
+		if e.Hovered() && !e.IsDisabled() {
+			return Color(t.Color.Text.Primary)
+		}
+		return Color(t.Color.Icon.Default)
+	}
+	bg, ink := ui.Transparent, Color(t.Color.Icon.Default)
 	if on {
 		bg, ink = Color(t.Color.State.Pressed), Color(t.Color.Text.Primary)
 	}
 	hover, pressed := Color(t.Color.State.Hover), Color(t.Color.State.Pressed)
-	if variant == IconOnWindow {
+	if variant == IconOnGroup {
+		hover, pressed = c.Theme().Surface, c.Theme().SurfaceHover
+	} else if variant == IconOnWindow {
 		hover = Color(t.Color.State.OnWindow)
 		if runtime.GOOS == "windows" || (c.Vibrancy() && !c.Preferences().HighContrast) {
 			hover, pressed = Color(t.Color.State.RailHover), Color(t.Color.State.RailPressed)
@@ -166,17 +206,8 @@ func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, variant IconVa
 			}
 		}
 	}
-	e.Radius(t.Radius.ControlSm).FocusRing(false)
 	fade := Tween(t.Motion.Duration.Focus)
-	if variant == IconFilled {
-		// The native fill shares a single rounded edge with a caller's border.
-		e.Background(e.AnimateColor("background", bg, fade))
-	} else {
-		paintBackground(e, localPaintColor(c, e, "background", bg, fade), t.Radius.ControlSm)
-	}
-	if e.FocusVisible() && !e.IsDisabled() {
-		Shadow(e, t.Shadow.ControlFocus)
-	}
+	paintBackground(e, localPaintColor(c, e, "background", bg, fade), t.Radius.ControlSm)
 	return ink
 }
 
@@ -431,17 +462,17 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 	}
 	StyleDisabled(input, p.Disabled)
 	if !p.DeferStyle {
-		StyleFormControl(input, p.Error)
+		StyleFormControl(c, input, p.Error)
 	}
 	return input
 }
 
 // StyleFormControl is applied once, after this frame's edit and blur validation.
-func StyleFormControl(e ui.Element, message string) ui.Element {
-	return styleFormControl(e, message, e.Focused())
+func StyleFormControl(c *ui.Context, e ui.Element, message string) ui.Element {
+	return styleFormControl(c, e, message, e.Focused())
 }
 
-func styleFormControl(e ui.Element, message string, focused bool) ui.Element {
+func styleFormControl(c *ui.Context, e ui.Element, message string, focused bool) ui.Element {
 	p := theme.Current()
 	border := p.Color.Border.Input
 	if message != "" {
@@ -464,9 +495,13 @@ func styleFormControl(e ui.Element, message string, focused bool) ui.Element {
 	}
 	// Animate interaction only. The fill must switch themes with the text.
 	duration := p.Motion.Duration.Focus
-	s := p.Color.Surface
-	fill := Color(s.InputRest).Mix(Color(s.InputHover), Visual(e, "input-hover", hover, duration))
-	fill = fill.Mix(Color(s.Input), Visual(e, "input-focus", focus, duration))
+	local := c.Theme()
+	fill := local.Surface.Mix(local.SurfaceHover, Visual(e, "input-hover", hover, duration))
+	focusFill := *modalBackground(c)
+	if focusFill == ui.Transparent {
+		focusFill = Color(p.Color.Surface.Input)
+	}
+	fill = fill.Mix(focusFill, Visual(e, "input-focus", focus, duration))
 	// Keep the border's space even when transparent so focus never moves the text.
 	edge := e.AnimateColor("border", Color(border), Tween(duration))
 	e.Background(fill).Border(p.Size.Divider, edge)
@@ -563,7 +598,8 @@ func NumberInput(c *ui.Context, value *float64, props NumberInputProps) bool {
 		if !input.Focused() {
 			*text = format(*value)
 		}
-		if ui.Stepper(c, value, props.Min, props.Max, props.Step).Width(20).Height(t.Size.Control).Label(props.Label).Changed() {
+		if ui.Stepper(c, value, props.Min, props.Max, props.Step).Width(20).Height(t.Size.Control).
+			BorderColor(Color(t.Color.Border.Outline)).Label(props.Label).Changed() {
 			*text = format(*value)
 		}
 	})
@@ -658,7 +694,7 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 		}
 	})
 	StyleDisabled(parts.Root, props.Disabled)
-	styleFormControl(parts.Root, "", parts.Input.Focused())
+	styleFormControl(c, parts.Root, "", parts.Input.Focused())
 	parts.Changed = parts.Input.Changed() || *value != previous
 	return parts
 }
@@ -828,7 +864,7 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 	result.Changed = changedBeforeBuild || *pendingChange || result.Input.Changed() || previousEntry != *entry || !slices.Equal(previous, *values)
 	*pendingChange = false
 	StyleDisabled(result.Root, props.Disabled)
-	styleFormControl(result.Root, result.Error, result.Input.Focused())
+	styleFormControl(c, result.Root, result.Error, result.Input.Focused())
 	return result
 }
 

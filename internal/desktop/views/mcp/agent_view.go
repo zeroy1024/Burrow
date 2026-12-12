@@ -896,10 +896,7 @@ func (v *View) RenderAgentPopover(c *ui.Context) {
 			}
 		})
 		translucent := v.surfaceTranslucent(c)
-		sep := uikit.Divider(c)
-		if translucent {
-			sep.Background(uikit.Color(t.Color.Border.OnGlass))
-		}
+		uikit.PopupDivider(c)
 		listViewport = ui.Scroll(c.Key("agent-popover-scroll")).FillWidth().MinHeight(0).
 			MaxHeight(t.Size.TraySessionListMaxHeight).Padding(4, 0, 0, 0)
 		listScroll = ui.Local(listViewport, "agent-popover-scroll-state", func() ui.ScrollState { return ui.ScrollState{} })
@@ -909,7 +906,7 @@ func (v *View) RenderAgentPopover(c *ui.Context) {
 					h := view.endpoint
 					isRunning := len(view.running) > 0
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
-						Key: view.id, Label: h.name, OnGlass: translucent, PaddingY: 6,
+						Key: view.id, Label: h.name, OnPopup: true, PaddingY: 6,
 					})
 					row.AlignItems(ui.Center).Children(func() {
 						tileProps := uikit.IconTileProps{}
@@ -1017,8 +1014,8 @@ type agentRecordPaletteCache struct {
 type agentRecordPalette struct {
 	scheme                              termtheme.Scheme
 	title, caption, panelCaption, tagBg color.NRGBA
-	cardBorder, divider                 color.NRGBA
-	sourceBg, promptInk, railColor      color.NRGBA
+	divider, railColor                  color.NRGBA
+	sourceBg, promptInk                 color.NRGBA
 	monoAdvance                         float32
 	badges                              [uikit.ToneMuted + 1]agentStatusColors
 }
@@ -1051,7 +1048,6 @@ func newAgentRecordPalette(t, surface *theme.Theme, scheme *termtheme.Scheme, co
 	palette := agentRecordPalette{
 		scheme:       *scheme,
 		tagBg:        tagBg,
-		cardBorder:   surface.Shadow.PaneOutline[0].Color,
 		divider:      surface.Color.Border.Control,
 		sourceBg:     t.Color.Surface.Control,
 		promptInk:    theme.EnsureContrast(surface.Color.Accent.Default, boxBg, 4.5),
@@ -1153,7 +1149,7 @@ func agentStepIcon(block *agentBlock, running bool) uikit.IconName {
 
 // agentTimelineStep renders one MCP operation in the native timeline layout:
 // a left semantic status rail connected between steps, a step title header
-// aligned with the node, and a crisp bordered execution card underneath.
+// aligned with the node, and an execution card underneath.
 func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool, source string, last bool, style *agentRecordStyle, lineVP agentLineViewport) (ui.Element, float32, int) {
 	t := style.paletteKey.theme
 	surface := style.paletteKey.surface
@@ -1251,7 +1247,7 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 				}
 			})
 
-			borderColor := style.cardBorder
+			borderColor := t.Color.Border.Outline
 			if running {
 				borderColor = accent.border
 			}

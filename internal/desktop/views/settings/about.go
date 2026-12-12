@@ -338,7 +338,7 @@ func (v *View) updateSettings(c *ui.Context) {
 					if err != nil {
 						errText = locales.ErrorText(err).String()
 					}
-					uikit.StyleFormControl(input, errText)
+					uikit.StyleFormControl(c, input, errText)
 					if errText != "" {
 						uikit.FieldMessage(c, errText, uikit.FieldMessageProps{Tone: uikit.ToneDanger})
 					} else if input.Changed() {

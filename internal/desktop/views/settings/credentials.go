@@ -451,7 +451,7 @@ func (v *View) keySettings(c *ui.Context) {
 				uikit.MenuOn(
 					c,
 					uikit.IconButton(c, uikit.IconSVG(uikit.IconMore), uikit.IconButtonProps{
-						Label: locales.T("messageKeyActions"), Disabled: v.credentials.busy,
+						Label: locales.T("messageKeyActions"), Disabled: v.credentials.busy, Variant: uikit.IconOnGroup,
 					}),
 					v.managedKeyMenu(key),
 					v.motion(c),

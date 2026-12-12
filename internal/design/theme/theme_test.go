@@ -258,11 +258,16 @@ func TestHighContrastFloatingOutlines(t *testing.T) {
 			fill              color.NRGBA
 			regular, enhanced Shadow
 		}{
-			{high.Color.Surface.Raised, base.Shadow.Lift, high.Shadow.Lift},
+			{Composite(high.Color.Glass.TitleTab, high.Color.Bg.Window), base.Shadow.TitleTab, high.Shadow.TitleTab},
 			{high.Color.Surface.Raised, base.Shadow.Lift, high.Shadow.Lift},
 			{high.Color.Surface.Card, base.Shadow.Modal, high.Shadow.Modal},
 			{high.Color.Surface.Raised, base.Shadow.Dialog, high.Shadow.Dialog},
 		} {
+			for _, layer := range panel.regular {
+				if layer.Blur == 0 && layer.Spread > 0 {
+					t.Errorf("%s: default floating panel has a hard outline", base.Name)
+				}
+			}
 			rim := panel.enhanced[0]
 			if rim.Blur != 0 || rim.Spread < 1 || len(panel.enhanced) != len(panel.regular)+1 {
 				t.Fatalf("%s: floating panel is missing its high-contrast outline", base.Name)
@@ -290,6 +295,18 @@ func TestFrostedGlassWorstCaseContrast(t *testing.T) {
 			}
 			for _, bd := range backdrops {
 				popupSurface := Composite(th.Color.Glass.PopupBg, bd.color)
+				badge, ink := th.PopupBadge(true)
+				hover, pressed := th.PopupActionFills(true)
+				last := popupSurface
+				for _, fill := range []color.NRGBA{badge, hover, pressed} {
+					next := Composite(fill, popupSurface)
+					if next.R == last.R || (next.R > last.R) != th.IsDark {
+						t.Errorf("popup controls over %s lost a shade between %v and %v", bd.name, last, next)
+					}
+					last = next
+				}
+				checkContrast(t, "tray count over "+bd.name, ink, Composite(badge, popupSurface), 4.5)
+				checkContrast(t, "pressed tray action over "+bd.name, th.Color.Text.Primary, Composite(pressed, popupSurface), 4.5)
 				checkContrast(t, "popup primary text over "+bd.name, th.Color.Text.Primary, popupSurface, 4.5)
 				checkContrast(t, "popup secondary text over "+bd.name, th.Color.Text.Secondary, popupSurface, 4.5)
 				checkContrast(t, "popup muted text over "+bd.name, th.Color.Text.Muted, popupSurface, 4.5)

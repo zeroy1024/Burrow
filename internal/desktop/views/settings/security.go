@@ -463,7 +463,7 @@ func (d *protectionDraft) passwordField(c *ui.Context, field int, label string, 
 			state.errorText = d.fieldError(field, d.request().FieldErrors()[field])
 		}
 		state.focused = input.Focused()
-		uikit.StyleFormControl(input, state.errorText.String())
+		uikit.StyleFormControl(c, input, state.errorText.String())
 		if input.Submitted() {
 			d.submitted = true
 		}

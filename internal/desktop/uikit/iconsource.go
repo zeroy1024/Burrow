@@ -147,6 +147,7 @@ const (
 	IconPlain IconVariant = iota
 	IconFilled
 	IconOnWindow
+	IconOnGroup
 )
 
 type IconProps struct {

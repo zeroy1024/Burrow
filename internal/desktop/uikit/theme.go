@@ -92,7 +92,7 @@ func UITheme(t *theme.Theme) *ui.Theme {
 		Background:     Color(t.Color.Bg.Window),
 		Surface:        Color(t.Color.Surface.Control),
 		SurfaceHover:   Color(t.Color.Surface.ControlStrong),
-		SurfacePressed: Color(t.Color.State.Pressed),
+		SurfacePressed: Color(t.Color.Surface.ControlPressed),
 		Border:         Color(t.Color.Border.Control),
 		Text:           Color(t.Color.Text.Primary),
 		TextMuted:      Color(t.Color.Text.Secondary),

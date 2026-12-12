@@ -272,7 +272,7 @@ func (v *View) shortcutRow(c *ui.Context, action ShortcutAction, divider bool) {
 						return
 					}
 					uikit.IconButton(c, uikit.IconRetry, uikit.IconButtonProps{
-						Key: "reset", Label: locales.T("messageReset"), Size: uikit.SizeSm,
+						Key: "reset", Label: locales.T("messageReset"), Size: uikit.SizeSm, Variant: uikit.IconOnGroup,
 					}).Label(locales.T("messageReset2") + action.Label).OnClick(func() {
 						v.StoreShortcut(action.ID, action.DefaultBinding)
 					})

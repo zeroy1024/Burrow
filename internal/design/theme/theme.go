@@ -110,9 +110,9 @@ var RadixDarkAlpha = RadixScales{
 type (
 	ColorsPane          struct{ KbdText, CursorRing, BellText color.NRGBA }
 	ColorsBg            struct{ Window color.NRGBA }
-	ColorsSurface       struct{ Card, Terminal, Raised, Sunken, Input, InputRest, InputHover, InputChip, Field, Zebra, SettingsGroup, Control, ControlStrong, SegmentTrack, SegmentSelected, Keycap, LiftStack color.NRGBA }
-	ColorsState         struct{ Hover, Selected, RowHover, RowSelected, Pressed, OnWindow, RailSelected, SelectedAccent, TabHover, RailHover, RailPressed color.NRGBA }
-	ColorsBorder        struct{ Card, Terminal, Subtle, Divider, Tab, Control, Field, FieldHover, Input, InputHover, SettingsRow, Check, Keycap, OnGlass, Raised, ControlHover color.NRGBA }
+	ColorsSurface       struct{ Card, Terminal, Raised, Sunken, Input, InputRest, InputHover, InputChip, Field, Zebra, SettingsGroup, Control, ControlStrong, ControlPressed, GroupControlPressed, SegmentTrack, SegmentSelected, Keycap, LiftStack color.NRGBA }
+	ColorsState         struct{ Hover, Selected, RowHover, RowSelected, PopupHover, Pressed, OnWindow, RailSelected, SelectedAccent, TabHover, RailHover, RailPressed color.NRGBA }
+	ColorsBorder        struct{ Card, Terminal, Subtle, Divider, PopupDivider, Tab, Control, Field, FieldHover, Input, InputHover, SettingsRow, Check, Outline, OnGlass, Raised, ControlHover color.NRGBA }
 	ColorsText          struct{ Primary, Secondary, Tertiary, Quaternary, Muted, Strong, Action, NeutralBadge, Disabled, Placeholder, InputPlaceholder, OnAccent, Accent, AccentStrong, SelectedAccent color.NRGBA }
 	ColorsIcon          struct{ Default, Subtle, Faint, Folder color.NRGBA }
 	ColorsFocus         struct{ Ring color.NRGBA }
@@ -123,7 +123,7 @@ type (
 	ColorsFill          struct{ Quiet, Quieter, Placeholder, Strong, Shimmer, Skeleton color.NRGBA }
 	ColorsTraffic       struct{ Close, Zoom color.NRGBA }
 	ColorsTooltip       struct{ Bg, Text, Kbd color.NRGBA }
-	ColorsGlass         struct{ TitleTab, Float, Bar, SearchBg, RowHover, RowActive, Inset, Zebra, SelectedTile, SidebarBackdrop, PopupBg, DangerHover, DangerText color.NRGBA }
+	ColorsGlass         struct{ TitleTab, Float, Bar, RowHover, RowActive, Inset, Zebra, SelectedTile, SidebarBackdrop, PopupBg, DangerHover, DangerText color.NRGBA }
 	ColorsDanger        struct{ Default, Text, OnTitleTab, Subtle, Solid, Hover, Pressed, OnSolid, Tint14 color.NRGBA }
 	ColorsProtocol      struct{ SftpBg, SftpGlyph, FtpBg, FtpGlyph color.NRGBA }
 	ColorsOverlay       struct{ Backdrop color.NRGBA }
@@ -322,27 +322,30 @@ func radixAccent(preset AccentPreset, dark bool) (radixAccentStyle, bool) {
 
 func buildSemantic(dark bool) Semantic {
 	r, ra := &RadixLight, &RadixLightAlpha
+	card := white
 	if dark {
 		r, ra = &RadixDark, &RadixDarkAlpha
+		card = r.Gray[2]
 	}
 	s := Semantic{
 		Color: Colors{
 			Bg: ColorsBg{Window: r.Gray[3]},
 			Surface: ColorsSurface{
-				Card: white, Terminal: r.Gray[0], Raised: white, Sunken: r.Gray[2], Input: white,
+				Card: card, Input: card, Terminal: r.Gray[0], Raised: white, Sunken: r.Gray[2],
 				InputRest: r.Gray[2], InputHover: r.Gray[3], InputChip: blk(0x10),
-				Field: r.Gray[1], Zebra: r.Gray[1], SettingsGroup: r.Gray[1], Control: r.Gray[2], ControlStrong: r.Gray[3],
+				Field: r.Gray[1], Zebra: r.Gray[1], SettingsGroup: r.Gray[1],
+				Control: r.Gray[2], ControlStrong: r.Gray[3], ControlPressed: r.Gray[4], GroupControlPressed: r.Gray[5],
 				SegmentTrack: r.Gray[2], SegmentSelected: white, Keycap: white, LiftStack: r.Gray[1],
 			},
 			State: ColorsState{
-				Hover: r.Gray[1], Selected: r.Gray[2], RowHover: r.Gray[2], RowSelected: r.Gray[3], Pressed: r.Gray[3],
+				Hover: r.Gray[1], Selected: r.Gray[2], RowHover: r.Gray[2], RowSelected: r.Gray[3], PopupHover: r.Gray[3], Pressed: r.Gray[3],
 				OnWindow: r.Gray[5], RailSelected: ra.Gray[4], SelectedAccent: r.Blue[3], TabHover: wht(0x6b),
 				RailHover: ra.Gray[2], RailPressed: ra.Gray[4],
 			},
 			Border: ColorsBorder{
-				Card: ra.Gray[2], Terminal: ra.Gray[3], Subtle: r.Gray[2], Divider: r.Gray[2], Tab: r.Gray[3],
+				Card: ra.Gray[2], Terminal: ra.Gray[3], Subtle: r.Gray[2], Divider: r.Gray[2], PopupDivider: r.Gray[2], Tab: r.Gray[3],
 				Control: r.Gray[4], Field: r.Gray[5], FieldHover: r.Gray[6], SettingsRow: r.Gray[2], Check: r.Gray[8],
-				Keycap: r.Gray[4], OnGlass: ra.Gray[3], Raised: ra.Gray[3], ControlHover: r.Gray[6],
+				OnGlass: ra.Gray[3], Raised: ra.Gray[3], ControlHover: r.Gray[6],
 			},
 			Text: ColorsText{
 				Primary: r.Gray[11], Secondary: r.Gray[10], Tertiary: r.Gray[10], Quaternary: r.Gray[9], Muted: r.Gray[10],
@@ -365,7 +368,7 @@ func buildSemantic(dark bool) Semantic {
 			Traffic: ColorsTraffic{Close: rgb(0xff, 0x5f, 0x57), Zoom: rgb(0x28, 0xc8, 0x40)},
 			Tooltip: ColorsTooltip{Bg: rgba(0x20, 0x20, 0x20, 0xeb), Text: white, Kbd: wht(0xb2)},
 			Glass: ColorsGlass{
-				TitleTab: wht(0xd9), Float: wht(0xb2), Bar: wht(0x6b), SearchBg: ra.Gray[2], RowHover: ra.Gray[2], RowActive: ra.Gray[3],
+				TitleTab: wht(0xd9), Float: wht(0xb2), Bar: wht(0x6b), RowHover: ra.Gray[2], RowActive: ra.Gray[3],
 				Inset: blk(0x09), Zebra: ra.Gray[1], SelectedTile: wht(0xbf), SidebarBackdrop: r.Gray[3], PopupBg: wht(0xe8),
 				DangerHover: ra.Red[3], DangerText: r.Red[11],
 			},
@@ -425,13 +428,13 @@ func buildSemantic(dark bool) Semantic {
 			Window:            Shadow{sh(0, 0, 0.5, blk(0x2e)), sh(24, 60, 0, blk(0x2e)), sh(4, 14, 0, blk(0x14))},
 			Card:              nil,
 			PaneOutline:       Shadow{shi(0, 0, 0.5, blk(0x14))},
-			TitleTab:          Shadow{sh(0, 0, 0.5, blk(0x12)), sh(1, 2, 0, blk(0x0d))},
+			TitleTab:          Shadow{sh(1, 2, 0, blk(0x0d))},
 			Segment:           Shadow{sh(1, 2, 0, blk(0x14))},
 			Float:             Shadow{sh(0, 0, 0.5, blk(0x1a)), sh(4, 12, 0, blk(0x14))},
 			Tooltip:           Shadow{sh(4, 12, 0, blk(0x2e))},
-			Ghost:             Shadow{sh(8, 24, 0, blk(0x1f)), sh(0, 0, 0.5, blk(0x14))},
-			Lift:              Shadow{sh(0, 0, 0.5, blk(0x1a)), sh(10, 28, 0, blk(0x29)), sh(2, 6, 0, blk(0x14))},
-			LiftStack:         Shadow{sh(0, 0, 0.5, blk(0x14)), sh(4, 10, 0, blk(0x0f))},
+			Ghost:             Shadow{sh(8, 24, 0, blk(0x1f))},
+			Lift:              Shadow{sh(10, 28, 0, blk(0x29)), sh(2, 6, 0, blk(0x14))},
+			LiftStack:         Shadow{sh(4, 10, 0, blk(0x0f))},
 			FocusRing:         Shadow{sh(0, 0, 1.5, r.Blue[9])},
 			HoverRing:         Shadow{sh(0, 0, 1, blk(0x24))},
 			Flash:             Shadow{shi(0, 0, 1, blu(0x2e))},
@@ -440,7 +443,7 @@ func buildSemantic(dark bool) Semantic {
 			DotOnline:         Shadow{sh(0, 0, 3, ra.Green[3])},
 			Popover:           Shadow{sh(0, 0, 0.5, blk(0x1a)), sh(10, 28, 0, blk(0x1f)), sh(2, 6, 0, blk(0x0f)), shi(0.5, 0, 0, wht(0xe6))},
 			Dialog:            Shadow{sh(10, 30, 0, blk(0x4c))},
-			Modal:             Shadow{sh(0, 0, 0.5, blk(0x1f)), sh(24, 64, 0, blk(0x38)), sh(4, 16, 0, blk(0x14))},
+			Modal:             Shadow{sh(24, 64, 0, blk(0x38)), sh(4, 16, 0, blk(0x14))},
 			InputFocus:        Shadow{shi(0, 0, 1, r.Blue[9])},
 			InputError:        Shadow{shi(0, 0, 1.5, r.Red[8])},
 			SwitchKnob:        Shadow{sh(1, 2, 0, blk(0x33))},
@@ -448,7 +451,7 @@ func buildSemantic(dark bool) Semantic {
 			ControlFocus:      Shadow{sh(0, 0, 1.5, r.Blue[9]), sh(0, 0, 5.5, blu(0x29))},
 			CardInset:         nil,
 			CardTranslucent:   nil,
-			PopupGlass:        Shadow{shi(0, 0, 0.5, wht(0xd9)), sh(0, 0, 0.5, blk(0x1a)), sh(10, 28, 0, blk(0x24)), sh(2, 6, 0, blk(0x12))},
+			PopupGlass:        Shadow{sh(10, 28, 0, blk(0x24)), sh(2, 6, 0, blk(0x12))},
 		},
 		Glass: Glass{
 			Fade:           GlassFade{Blur1: 1, Blur2: 3, Blur3: 5, Mask1Solid: 0.45, Mask1End: 1, Mask2Solid: 0.4, Mask2End: 0.78, Mask3Solid: 0.3, Mask3End: 0.6, TintStart: 0.92, TintMid: 0.78, TintMidStop: 0.45, TintEnd: 0, TextBandOpacity: 0.95, TextBandExtent: 0.83},
@@ -484,15 +487,18 @@ func buildSemantic(dark bool) Semantic {
 	c := &s.Color
 	c.Bg.Window = r.Gray[0]
 	c.Surface = ColorsSurface{
-		Card: r.Gray[2], Terminal: r.Gray[1], Raised: r.Gray[3], Sunken: r.Gray[1], Input: r.Gray[1],
+		Card: card, Input: card, Terminal: r.Gray[1], Raised: r.Gray[3], Sunken: r.Gray[1],
 		InputRest: r.Gray[4], InputHover: r.Gray[5], InputChip: wht(0x19),
-		Field: r.Gray[3], Zebra: r.Gray[3], SettingsGroup: r.Gray[3], Control: r.Gray[3], ControlStrong: r.Gray[4],
-		SegmentTrack: r.Gray[1], SegmentSelected: r.Gray[5], Keycap: r.Gray[3], LiftStack: r.Gray[4],
+		Field: r.Gray[3], Zebra: r.Gray[3], SettingsGroup: r.Gray[3],
+		Control: r.Gray[4], ControlStrong: r.Gray[5], ControlPressed: r.Gray[6], GroupControlPressed: r.Gray[7],
+		SegmentTrack: r.Gray[1], SegmentSelected: r.Gray[5], Keycap: r.Gray[6], LiftStack: r.Gray[4],
 	}
-	c.State.Hover, c.State.Selected, c.State.RowHover, c.State.RowSelected, c.State.Pressed, c.State.OnWindow, c.State.TabHover =
-		r.Gray[3], r.Gray[4], r.Gray[3], r.Gray[4], r.Gray[5], r.Gray[3], wht(0x1a)
-	c.Border.Subtle, c.Border.Divider, c.Border.Tab, c.Border.Control, c.Border.SettingsRow, c.Border.Check, c.Border.Keycap =
-		r.Gray[4], r.Gray[3], r.Gray[4], r.Gray[5], r.Gray[4], r.Gray[7], r.Gray[5]
+	c.State.Hover, c.State.Selected, c.State.Pressed, c.State.OnWindow, c.State.TabHover =
+		r.Gray[3], r.Gray[4], r.Gray[5], r.Gray[3], wht(0x1a)
+	c.State.RowHover, c.State.RowSelected = r.Gray[4], r.Gray[5]
+	c.State.PopupHover, c.Border.PopupDivider = r.Gray[5], r.Gray[4]
+	c.Border.Subtle, c.Border.Divider, c.Border.Tab, c.Border.Control, c.Border.SettingsRow, c.Border.Check =
+		r.Gray[4], r.Gray[3], r.Gray[4], r.Gray[5], r.Gray[4], r.Gray[7]
 	c.Text.InputPlaceholder = rgb(0xa4, 0xa4, 0xa4)
 	c.Icon.Folder, c.Focus.Ring = r.Blue[10], r.Blue[8]
 	c.Accent.Tint10, c.Accent.Tint16 = blu(0x2e), blu(0x3d)
@@ -501,7 +507,7 @@ func buildSemantic(dark bool) Semantic {
 	c.Fill.Shimmer, c.Fill.Skeleton = r.Gray[3], r.Gray[6]
 	c.Tooltip.Bg = rgba(0x31, 0x31, 0x31, 0xf2)
 	c.Glass = ColorsGlass{
-		TitleTab: wht(0x1f), Float: wht(0x1a), Bar: wht(0x14), SearchBg: ra.Gray[2], RowHover: ra.Gray[2], RowActive: ra.Gray[4],
+		TitleTab: wht(0x1f), Float: wht(0x1a), Bar: wht(0x14), RowHover: ra.Gray[2], RowActive: ra.Gray[4],
 		Inset: ra.Gray[1], Zebra: ra.Gray[1], SelectedTile: wht(0x1f), SidebarBackdrop: r.Gray[1], PopupBg: rgba(0x2a, 0x2a, 0x2a, 0xe6),
 		DangerHover: ra.Red[2], DangerText: r.Red[10],
 	}
@@ -511,23 +517,23 @@ func buildSemantic(dark bool) Semantic {
 	s.Shadow.Window = Shadow{sh(0, 0, 0.5, wht(0x24)), sh(24, 60, 0, blk(0x80)), sh(4, 14, 0, blk(0x4c))}
 	s.Shadow.Card = nil
 	s.Shadow.PaneOutline = Shadow{shi(0, 0, 0.5, wht(0x1a))}
-	s.Shadow.TitleTab = Shadow{sh(0, 0, 0.5, wht(0x1a)), sh(1, 2, 0, blk(0x4c))}
+	s.Shadow.TitleTab = Shadow{sh(1, 2, 0, blk(0x4c))}
 	s.Shadow.Float = Shadow{sh(0, 0, 0.5, wht(0x24)), sh(4, 12, 0, blk(0x4c))}
 	s.Shadow.Tooltip = Shadow{sh(4, 12, 0, blk(0x66))}
-	s.Shadow.Ghost = Shadow{sh(8, 24, 0, blk(0x73)), sh(0, 0, 0.5, wht(0x1f))}
-	s.Shadow.Lift = Shadow{sh(0, 0, 0.5, wht(0x24)), sh(10, 28, 0, blk(0x73)), sh(2, 6, 0, blk(0x40))}
+	s.Shadow.Ghost = Shadow{sh(8, 24, 0, blk(0x73))}
+	s.Shadow.Lift = Shadow{sh(10, 28, 0, blk(0x73)), sh(2, 6, 0, blk(0x40))}
 	s.Shadow.FocusRing = Shadow{sh(0, 0, 1.5, r.Blue[8])}
 	s.Shadow.HoverRing = Shadow{sh(0, 0, 1, wht(0x33))}
 	s.Shadow.Placeholder = Shadow{shi(0, 0, 1, wht(0x14))}
 	s.Shadow.Popover = Shadow{sh(0, 0, 0.5, wht(0x24)), sh(10, 28, 0, blk(0x73)), sh(2, 6, 0, blk(0x40))}
 	s.Shadow.Dialog = Shadow{sh(10, 30, 0, blk(0x80))}
-	s.Shadow.Modal = Shadow{sh(0, 0, 0.5, wht(0x1f)), sh(24, 64, 0, blk(0x8c)), sh(4, 16, 0, blk(0x4c))}
+	s.Shadow.Modal = Shadow{sh(24, 64, 0, blk(0x8c)), sh(4, 16, 0, blk(0x4c))}
 	s.Shadow.InputFocus = Shadow{shi(0, 0, 1, r.Blue[8])}
 	s.Shadow.ThemeSelected = Shadow{sh(0, 0, 3, blu(0x3d))}
 	s.Shadow.ControlFocus = Shadow{sh(0, 0, 1.5, r.Blue[8]), sh(0, 0, 5.5, blu(0x3d))}
 	s.Shadow.CardInset = nil
 	s.Shadow.CardTranslucent = nil
-	s.Shadow.PopupGlass = Shadow{shi(0, 0, 0.5, wht(0x29)), sh(0, 0, 0.5, blk(0x66)), sh(10, 28, 0, blk(0x73)), sh(2, 6, 0, blk(0x40))}
+	s.Shadow.PopupGlass = s.Shadow.Lift
 	return s
 }
 
@@ -607,6 +613,29 @@ func Mix(a, b color.NRGBA, t float64) color.NRGBA {
 	t = clamp01(t)
 	l := func(x, y uint8) uint8 { return uint8(math.Round(float64(x)*(1-t) + float64(y)*t)) }
 	return color.NRGBA{R: l(a.R, b.R), G: l(a.G, b.G), B: l(a.B, b.B), A: l(a.A, b.A)}
+}
+
+// PopupBadge uses translucent ink and fill to keep the count readable as
+// the desktop behind the panel changes.
+func (t *Theme) PopupBadge(translucent bool) (fill, ink color.NRGBA) {
+	if !translucent {
+		return t.Color.Surface.Control, t.Color.Text.Tertiary
+	}
+	if t.IsDark {
+		return RadixDarkAlpha.Gray[1], RadixDarkAlpha.Gray[10]
+	}
+	return RadixLightAlpha.Gray[2], RadixLightAlpha.Gray[10]
+}
+
+// PopupActionFills keeps highlights distinct from the panel even on bright backdrops.
+func (t *Theme) PopupActionFills(translucent bool) (hover, pressed color.NRGBA) {
+	if !translucent {
+		return t.Color.State.PopupHover, t.Color.Surface.ControlPressed
+	}
+	if t.IsDark {
+		return RadixDarkAlpha.Gray[3], RadixDarkAlpha.Gray[5]
+	}
+	return RadixLightAlpha.Gray[3], RadixLightAlpha.Gray[4]
 }
 
 func (t *Theme) OSLogoBg(brand color.NRGBA) color.NRGBA {

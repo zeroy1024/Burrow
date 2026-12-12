@@ -129,7 +129,7 @@ func (v *View) renderActionModal(c *ui.Context) {
 				dialog.errorText = locales.Text{}
 			}
 			nameError = fileActionNameError(dialog)
-			uikit.StyleFormControl(input, nameError)
+			uikit.StyleFormControl(c, input, nameError)
 			parts.SetDirty(dialog.name != *initial)
 			submitted = input.Submitted()
 			if nameError != "" {

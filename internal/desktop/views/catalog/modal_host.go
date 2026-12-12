@@ -318,10 +318,10 @@ func (v *View) sessionInput(c *ui.Context, scope app.Scope, d *hostDraft, key, l
 		e = uikit.Input(c.Key(key), value, props)
 	}
 	e.FillWidth().MinWidth(0)
-	return v.sessionInputState(scope, d, key, value, e)
+	return v.sessionInputState(c, scope, d, key, value, e)
 }
 
-func (v *View) sessionInputState(scope app.Scope, d *hostDraft, key string, value *string, e ui.Element) ui.Element {
+func (v *View) sessionInputState(c *ui.Context, scope app.Scope, d *hostDraft, key string, value *string, e ui.Element) ui.Element {
 	autoFocusKey := "name"
 	if d.quickConnect {
 		autoFocusKey = "host"
@@ -356,7 +356,7 @@ func (v *View) sessionInputState(scope app.Scope, d *hostDraft, key string, valu
 		d.errors[key] = v.draftError(scope, d, key)
 	}
 	d.focused[key] = e.Focused()
-	uikit.StyleFormControl(e, d.errors[key].String())
+	uikit.StyleFormControl(c, e, d.errors[key].String())
 	if e.Submitted() {
 		d.submitted = true
 	}
@@ -539,7 +539,7 @@ func (v *View) sessionPasswordField(c *ui.Context, scope app.Scope, d *hostDraft
 		parts := uikit.PasswordInput(c, value, uikit.InputProps{
 			Label: label, Handle: d.handles[key], Mono: true, DeferStyle: true,
 		})
-		input := v.sessionInputState(scope, d, key, value, parts.Input)
+		input := v.sessionInputState(c, scope, d, key, value, parts.Input)
 		savedPassword := key == "password" && d.passwordSaved && !d.passwordChanged
 		if savedPassword && !input.Composing() {
 			p := v.tokens()
@@ -1186,16 +1186,12 @@ func (v *View) sessionFileAdvanced(c *ui.Context, scope app.Scope, d *hostDraft)
 		var input ui.Element
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			input = v.sessionInput(c, scope, d, "localDir", locales.T("messageLocalDirectories"), &d.localDir, true).Basis(0).Grow(1)
-			surface := *t
-			surface.Size.ControlMd = t.Size.Control
-			surface.Color.Surface.Control = t.Color.Surface.Control
 			uikit.IconButton(c, folderIcon, uikit.IconButtonProps{
 				Key:      "choose-directory",
 				Label:    locales.T("messageChooseLocalDirectory"),
 				Variant:  uikit.IconFilled,
 				Disabled: d.choosingDirectory || v.deps.Dialogs == nil,
-				Surface:  &surface,
-			}).Border(surface.Size.Divider, uikit.Color(surface.Color.Border.Control)).OnClick(func() {
+			}).Size(t.Size.Control, t.Size.Control).OnClick(func() {
 				v.chooseSessionDirectory(scope, d)
 			})
 		})

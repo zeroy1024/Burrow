@@ -211,7 +211,7 @@ func (s *Shell) trayPanelView(c *ui.Context) {
 		if s.workspaceVisible() {
 			if s.mcpCtrl != nil {
 				if count := s.mcpCtrl.ApprovalCount(); count > 0 {
-					trayPanelDivider(c)
+					uikit.PopupDivider(c)
 					ui.Row(c).FillWidth().Padding(8, 14).AlignItems(ui.Center).Children(func() {
 						uikit.Badge(c, fmt.Sprintf(locales.T("mcpQueueCount"), count), uikit.BadgeProps{Tone: uikit.ToneWarning, Dot: true})
 						ui.Spacer(c)
@@ -227,7 +227,7 @@ func (s *Shell) trayPanelView(c *ui.Context) {
 			s.trayPanelSessionList(c, sessions)
 			s.trayPanelTransfers(c)
 		}
-		trayPanelDivider(c)
+		uikit.PopupDivider(c)
 		s.trayPanelActions(c)
 	})
 	if c.Preferences().HighContrast {
@@ -291,7 +291,9 @@ func (s *Shell) trayPanelMCP(c *ui.Context) {
 				}
 			})
 			calls := locales.T("messageCallsToday") + " " + s.trayMCPCallsToday(c)
+			fill, ink := t.PopupBadge(uikit.BackdropTranslucent(c))
 			uikit.Badge(c, calls, uikit.BadgeProps{Tone: uikit.ToneMuted}).
+				Background(uikit.Color(fill)).TextColor(uikit.Color(ink)).
 				Radius(t.Radius.ControlSm).FontFeatures("tnum").Margin(0, 0, 2, 0)
 		})
 	})
@@ -341,7 +343,7 @@ func (s *Shell) trayPanelAgents(c *ui.Context) {
 		for _, view := range views {
 			item := view
 			row := uikit.ListRow(c, uikit.ListRowProps{
-				Key: item.ID, Label: item.Name, OnGlass: s.surfaceTranslucent(c), PaddingY: 6,
+				Key: item.ID, Label: item.Name, OnPopup: true, PaddingY: 6,
 			}).AlignItems(ui.Center)
 			row.Children(func() {
 				uikit.IconTile(c, uikit.IconTileProps{}, func() { uikit.Icon(c, uikit.IconBot, uikit.IconProps{}) })
@@ -378,7 +380,7 @@ func (s *Shell) trayPanelSessionList(c *ui.Context, sessions []sshview.ActiveSes
 		for _, item := range sessions {
 			entry := item
 			row := uikit.ListRow(c, uikit.ListRowProps{
-				Key: entry.SessionID, Label: entry.Name, OnGlass: s.surfaceTranslucent(c), PaddingY: 6,
+				Key: entry.SessionID, Label: entry.Name, OnPopup: true, PaddingY: 6,
 			}).AlignItems(ui.Center)
 			row.Children(func() {
 				uikit.OsLogo(c, entry.OSLogo, uikit.SizeDefault)
@@ -402,7 +404,7 @@ func trayPanelList(c *ui.Context, title string, count int) ui.Element {
 	var viewport ui.Element
 	var scroll *ui.ScrollState
 	section.Children(func() {
-		trayPanelDivider(c)
+		uikit.PopupDivider(c)
 		header := ui.Row(c).FillWidth().Padding(8, 14, 4, 14).AlignItems(ui.Center)
 		header.Children(func() {
 			uikit.Text(c, title, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).Grow(1)
@@ -490,7 +492,7 @@ func (s *Shell) trayPanelTransfers(c *ui.Context) {
 	if sum.Running == 0 {
 		tone = uikit.ProgressPaused
 	}
-	trayPanelDivider(c)
+	uikit.PopupDivider(c)
 	ui.Column(c).FillWidth().Padding(10, 14).Gap(6).Children(func() {
 		label := locales.Named("trayTransfersInProgress", "count", len(active))
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -510,18 +512,21 @@ func (s *Shell) trayPanelTransfers(c *ui.Context) {
 
 func (s *Shell) trayPanelActions(c *ui.Context) {
 	t := theme.Current()
+	surface := *t
+	surface.Color.State.Hover, surface.Color.State.Pressed = t.PopupActionFills(uikit.BackdropTranslucent(c))
 
 	ui.Row(c).FillWidth().Padding(6).Gap(2).AlignItems(ui.Center).Children(func() {
 		label := locales.T("messageOpenBurrow")
 		open := ui.ButtonBase(c.Key("tray-open")).Label(label).Height(t.Size.Control).Grow(1).MinWidth(0).
 			Padding(0, 8).Radius(t.Radius.ControlSm).FocusRing(false).Justify(ui.Start)
+		if open.FocusVisible() {
+			uikit.Shadow(open, t.Shadow.ControlFocus)
+		}
 		background := ui.Transparent
-		if open.Hovered() || open.FocusVisible() {
-			hoverBg := t.Color.State.Hover
-			if s.surfaceTranslucent(c) {
-				hoverBg = t.Color.Glass.RowHover
-			}
-			background = uikit.Color(hoverBg)
+		if open.Pressed() {
+			background = uikit.Color(surface.Color.State.Pressed)
+		} else if open.Hovered() || open.FocusVisible() {
+			background = uikit.Color(surface.Color.State.Hover)
 		}
 		open.Background(background).TextColor(uikit.Color(t.Color.Text.Primary)).Children(func() {
 			ui.Text(c, label).FontSize(t.Font.Size.Body).SingleLine().PassThrough()
@@ -531,25 +536,17 @@ func (s *Shell) trayPanelActions(c *ui.Context) {
 			s.showMainWindow()
 		}
 		if uikit.IconButton(c, uikit.IconSettings, uikit.IconButtonProps{
-			Key: "tray-settings", Label: locales.T("settingsTitle"), Disabled: !s.businessReady(),
+			Key: "tray-settings", Label: locales.T("settingsTitle"), Disabled: !s.businessReady(), Surface: &surface,
 		}).Clicked() {
 			s.closeTrayPanel()
 			s.openSettingsFromMenu()
 		}
 		// Quit runs the same quit sequence as the native menu's Quit role.
 		if uikit.IconButton(c, uikit.IconPower, uikit.IconButtonProps{
-			Key: "tray-quit", Label: locales.T("messageQuitApp"),
+			Key: "tray-quit", Label: locales.T("messageQuitApp"), Surface: &surface,
 		}).Clicked() {
 			s.closeTrayPanel()
 			desktophost.Quit()
 		}
 	})
-}
-
-func trayPanelDivider(c *ui.Context) ui.Element {
-	divider := uikit.Divider(c)
-	if uikit.BackdropTranslucent(c) {
-		divider.Background(uikit.Color(theme.Current().Color.Border.OnGlass))
-	}
-	return divider
 }

@@ -831,6 +831,7 @@ type ListRowProps struct {
 	Leading                func()
 	Table                  bool
 	OnGlass                bool
+	OnPopup                bool
 	FocusVisible           bool
 	Odd, Selected, Focused bool
 	// PaddingY lets a row of stacked lines grow to its content; zero keeps
@@ -849,7 +850,9 @@ func ListRowWithText(c *ui.Context, props ListRowProps) (ui.Element, func(*ui.Co
 	row, background := listRow(c, props)
 	t := theme.Current()
 	base := t.Color.Surface.Card
-	if props.OnGlass && BackdropTranslucent(c) {
+	if props.OnPopup {
+		base = t.Color.Surface.Raised
+	} else if props.OnGlass && BackdropTranslucent(c) {
 		base = t.Color.Glass.SidebarBackdrop
 	}
 	surface := theme.Composite(background, base)
@@ -883,7 +886,7 @@ func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 	}
 	background, text := ui.Transparent, Color(t.Color.Text.Primary)
 	translucent := BackdropTranslucent(c)
-	vibrantList := props.OnGlass && translucent
+	vibrantList := (props.OnGlass || props.OnPopup) && translucent
 	if props.Odd {
 		if translucent {
 			background = Color(t.Color.Glass.Zebra)
@@ -891,7 +894,14 @@ func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 			background = Color(t.Color.Surface.Zebra)
 		}
 	}
-	if row.Hovered() {
+	if props.OnPopup {
+		hover, pressed := t.PopupActionFills(translucent)
+		if row.Pressed() {
+			background = Color(pressed)
+		} else if row.Hovered() {
+			background = Color(hover)
+		}
+	} else if row.Hovered() {
 		if vibrantList {
 			background = Color(t.Color.Glass.RowHover)
 		} else {

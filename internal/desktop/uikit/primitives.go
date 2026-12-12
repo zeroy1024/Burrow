@@ -260,7 +260,7 @@ func Kbd(c *ui.Context, keys string, props KbdProps) ui.Element {
 	e.Height(t.Size.Keycap).MinWidth(t.Size.Keycap).Padding(0, 5).Radius(t.Radius.Keycap).Background(Color(background)).
 		FixedLineHeight(t.Size.Keycap).TextAlign(ui.Center)
 	if props.Tone == KbdKeycap {
-		e.Border(t.Size.Divider, Color(t.Color.Border.Keycap)).FixedLineHeight(t.Size.Keycap - 2*t.Size.Divider)
+		e.Border(t.Size.Divider, Color(t.Color.Border.Outline)).FixedLineHeight(t.Size.Keycap - 2*t.Size.Divider)
 	}
 	return e
 }
@@ -352,7 +352,7 @@ func CodeBlock(c *ui.Context, label, value string) CodeBlockResult {
 			Label(label).Padding(8).Radius(t.Radius.ControlSm).
 			Font(t.Font.Family.Mono).FontSize(t.Font.Size.Footnote).
 			FixedLineHeight(t.Font.LineHeight.Input).TextColor(Color(t.Color.Text.Primary)).
-			Background(Color(t.Color.Surface.Sunken)).Border(t.Size.Hairline, Color(t.Color.Border.Subtle))
+			Background(Color(t.Color.Surface.Sunken)).Border(t.Size.Hairline, Color(t.Color.Border.Outline))
 		if *shown != value {
 			content.SetTextSelection(0, 0)
 			*shown = value

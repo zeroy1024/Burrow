@@ -130,7 +130,8 @@ func (v *View) gatewayDeleteDialog(c *ui.Context, env host.ThemeEnv, t *theme.Th
 		if len(refs) > 0 {
 			uikit.Banner(c, locales.Named("gatewayReferencesRemain", "count", len(refs)), uikit.BannerProps{Tone: uikit.ToneWarning, Icon: sessionAlertIcon})
 			groupTitles := gatewayRefGroups()
-			ui.Column(c).FillWidth().Padding(4).Radius(t.Radius.Lift).Border(t.Size.Divider, uikit.Color(t.Color.Border.Subtle)).Children(func() {
+			ui.Column(c).FillWidth().Padding(4).Radius(t.Radius.Lift).
+				Background(uikit.Color(t.Color.Surface.Sunken)).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline)).Children(func() {
 				for index, ref := range refs {
 					ref.detail = groupTitles[ref.kind]
 					v.gatewayReferenceRow(c.Key(index), t, snap, ref, false)
@@ -458,7 +459,7 @@ func (v *View) gatewayRoutePreview(c *ui.Context, t *theme.Theme, d *gatewayDraf
 	chip := func(key string, leading func(), label string, current, target bool) {
 		e := ui.Row(c).Key(key).Height(t.Size.ControlSm).Padding(0, 8, 0, 3).Gap(6).
 			Radius(t.Radius.ControlSm).AlignItems(ui.Center).Background(uikit.Color(t.Color.Surface.Raised)).
-			Border(t.Size.Divider, uikit.Color(t.Color.Border.Raised))
+			Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline))
 		if current {
 			e.Border(t.Size.FocusRing, uikit.Color(t.Color.Accent.Indicator))
 		}
@@ -480,7 +481,7 @@ func (v *View) gatewayRoutePreview(c *ui.Context, t *theme.Theme, d *gatewayDraf
 		uikit.Icon(c, uikit.IconArrowRight, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary})
 	}
 	return ui.Row(c).FillWidth().Wrap().Gap(6).Padding(8, 10).AlignItems(ui.Center).
-		Radius(t.Radius.Control).Background(uikit.Color(t.Color.Surface.Field)).Children(func() {
+		Radius(t.Radius.Control).Background(uikit.Color(t.Color.Surface.Sunken)).Children(func() {
 		chip("local", func() { gatewayTile(c, t, uikit.IconSVG(uikit.IconLaptop), color.NRGBA{}, box, glyph, t.Radius.Chip) }, locales.T("messageThisComputer"), false, false)
 		for _, hop := range chain {
 			arrow()

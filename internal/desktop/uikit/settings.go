@@ -24,7 +24,8 @@ func ShortcutField(c *ui.Context, props ShortcutFieldProps) ui.Element {
 
 	e := ui.ButtonBase(c).Width(t.Size.SettingsShortcut).Height(t.Size.Control).Padding(0, 9).Gap(4).
 		Radius(t.Radius.Control).FontSize(t.Font.Size.Body).Label(props.Label).FocusRing(false)
-	styleFormControl(e, props.Error, props.Recording || e.FocusVisible())
+	focused := props.Recording || e.FocusVisible()
+	styleFormControl(c, e, props.Error, focused)
 	value := props.Text
 	if len(props.Keys) > 0 {
 		value = strings.Join(props.Keys, " ")
@@ -39,9 +40,17 @@ func ShortcutField(c *ui.Context, props ShortcutFieldProps) ui.Element {
 			ui.Text(c, props.Text).TextColor(Color(ink)).SingleLine().PassThrough()
 			return
 		}
-		ink := t.Color.Text.Secondary
+		ink, background := t.Color.Text.Secondary, t.Color.Surface.Keycap
+		if t.IsDark {
+			ink = t.Color.Text.Primary
+			if !c.Preferences().HighContrast {
+				background = t.Color.Surface.InputChip
+			}
+		} else if focused {
+			background = t.Color.Surface.Control
+		}
 		for index, key := range props.Keys {
-			Kbd(c.Key(index), key, KbdProps{Text: &ink})
+			Kbd(c.Key(index), key, KbdProps{Text: &ink}).Background(Color(background))
 		}
 	})
 	return e
@@ -91,7 +100,7 @@ func SettingsGroupBody(c *ui.Context) ui.Element {
 	if BackdropTranslucent(c) {
 		bg = p.Color.Glass.Inset
 	}
-	return ui.Column(c).FillWidth().Radius(p.Radius.Card).Background(Color(bg)).Border(p.Size.Hairline, Color(p.Color.Border.Raised))
+	return ui.Themed(c, groupTheme(c, p)).FillWidth().Radius(p.Radius.Card).Background(Color(bg)).Border(p.Size.Hairline, Color(p.Color.Border.Outline))
 }
 
 func SettingsDivider(c *ui.Context) ui.Element {
@@ -215,11 +224,9 @@ type ThemeCardProps struct {
 }
 
 func styleSelectableCard(item ui.Element, selected bool, t *theme.Theme) float32 {
-	target, borderColor := float32(0), Color(t.Color.Surface.ControlStrong)
+	target, borderColor := float32(0), Color(t.Color.Border.Outline)
 	if selected {
 		target, borderColor = 1, Color(t.Color.Accent.Indicator)
-	} else if item.Hovered() {
-		borderColor = Color(t.Color.Border.ControlHover)
 	}
 	progress := Visual(item, "selected", target, t.Motion.Duration.Focus)
 	item.Border(t.Size.Divider+(t.Size.ProgressThin-t.Size.Divider)*progress, item.AnimateColor("border", borderColor, Tween(t.Motion.Duration.Focus)))
@@ -235,7 +242,15 @@ func ThemeCard(c *ui.Context, props ThemeCardProps) ui.Element {
 	ui.Column(c).Grow(1).Gap(8).Children(func() {
 		item = ui.ButtonBase(c).Key(props.Key).FillWidth().AspectRatio(t.Size.ThemeAspect).Radius(t.Radius.Lift).Clip().Label(props.Label).Selected(props.Selected).FocusRing(false)
 		ShadowOpacity(item, t.Shadow.ThemeSelected, styleSelectableCard(item, props.Selected, t))
-		item.Draw(func(painter *ui.Painter, rect ui.Rect) { drawThemeThumbnail(painter, rect, props.Appearance, t) })
+		item.Children(func() {
+			preview := ui.Box(c).Fill().PassThrough()
+			preview.Draw(func(painter *ui.Painter, rect ui.Rect) { drawThemeThumbnail(painter, rect, props.Appearance, t) })
+			if item.Hovered() && !props.Selected {
+				preview.DrawOver(func(p *ui.Painter, rect ui.Rect) {
+					p.Fill(rect, Color(t.Color.Accent.Tint08), t.Radius.Lift)
+				})
+			}
+		})
 		ui.Row(c).Justify(ui.Center).Gap(6).AlignItems(ui.Center).Children(func() {
 			Radio(c, props.Choice, props.Appearance, props.Label, CheckProps{Motion: props.Motion})
 		})
@@ -318,7 +333,8 @@ type SchemeCardProps struct {
 func SchemeCard(c *ui.Context, props SchemeCardProps, preview func()) ui.Element {
 	t := theme.Current()
 	item := ui.ButtonBase(c).Key(props.Name).Grow(1).Basis(0).MinWidth(0).Padding(5).Radius(t.Radius.Lift).
-		Label(props.Name).Selected(props.Selected).Background(Color(t.Color.Surface.Card)).TextColor(Color(t.Color.Text.Primary)).FocusRing(false)
+		Label(props.Name).Selected(props.Selected).TextColor(Color(t.Color.Text.Primary)).FocusRing(false)
+	item.Background(ControlFill(t, item, Color(t.Color.Surface.Control)))
 	styleSelectableCard(item, props.Selected, t)
 	item.Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {

@@ -8,6 +8,110 @@ import (
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 )
 
+func TestGroupedControlsUseLocalFills(t *testing.T) {
+	original := theme.Current()
+	t.Cleanup(func() { theme.Set(original) })
+	for _, base := range []*theme.Theme{theme.Light(), theme.Dark()} {
+		t.Run(base.Name, func(t *testing.T) {
+			theme.Set(base)
+			font, size, value := "Mono", 13.0, ""
+			tt := ui.NewTester(func(c *ui.Context) {
+				Install(c)
+				SetBackdropTranslucent(c, true)
+				ui.Column(c).Fill().Padding(8).Gap(8).Children(func() {
+					SettingsGroupBody(c).Padding(8).Gap(6).Children(func() {
+						Select(c, &font, StringOptions([]string{"Mono"}), SelectProps{Label: "Font"})
+						NumberInput(c, &size, NumberInputProps{Label: "Size", Width: 64, Min: 9, Max: 24, Step: 0.5})
+						ui.Row(c).Gap(6).Children(func() {
+							ShortcutField(c, ShortcutFieldProps{Label: "Binding", Keys: []string{"Ctrl", "K"}})
+							IconButton(c, IconRetry, IconButtonProps{Label: "Reset", Variant: IconOnGroup})
+						})
+					})
+					Inset(c).Children(func() { Button(c, "Pause", ButtonProps{}) })
+					Input(c, &value, InputProps{Label: "Outside"})
+				})
+			}, 240, 244)
+			tt.SetScale(2)
+			tt.Move(0, 0)
+			check := func(label string, want color.NRGBA) ui.Rect {
+				t.Helper()
+				tt.Advance(2 * base.Motion.Duration.Focus)
+				r, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("missing control %q", label)
+				}
+				if got := color.NRGBA(tt.Image().RGBAAt(int((r.X+r.W/2)*2), int((r.Y+4)*2))); got != want {
+					t.Errorf("%s fill %v, want %v", label, got, want)
+				}
+				return r
+			}
+			s := base.Color.Surface
+			check("Font", s.ControlStrong)
+			number := check("Size", s.ControlStrong)
+			// The stepper sits 6 points after the field. Sample left of the upper arrow.
+			if got := color.NRGBA(tt.Image().RGBAAt(int((number.X+number.W+9)*2), int((number.Y+4)*2))); got != s.ControlStrong {
+				t.Errorf("stepper fill %v, want %v", got, s.ControlStrong)
+			}
+			button := check("Pause", s.ControlStrong)
+			check("Outside", s.InputRest)
+			binding := check("Binding", s.ControlStrong)
+			tt.Move(binding.X+8, binding.Y+8)
+			check("Binding", s.ControlPressed)
+			key, ok := tt.Find("Ctrl")
+			if !ok || color.NRGBA(tt.Image().RGBAAt(int((key.X+3)*2), int((key.Y+5)*2))) == s.ControlPressed {
+				t.Error("shortcut keycap disappeared on hover")
+			}
+			reset, ok := tt.Find("Reset")
+			if !ok {
+				t.Fatal("missing reset button")
+			}
+			tt.Move(reset.X+8, reset.Y+8)
+			check("Reset", s.ControlStrong)
+			tt.Move(button.X+button.W/2, button.Y+button.H/2)
+			check("Pause", s.ControlPressed)
+			tt.Press(button.X+button.W/2, button.Y+button.H/2)
+			check("Pause", s.GroupControlPressed)
+			tt.Release(button.X+button.W/2, button.Y+button.H/2)
+			tt.Move(number.X+8, number.Y+8)
+			check("Size", s.ControlPressed)
+			tt.ClickAt(number.X+8, number.Y+8)
+			check("Size", s.Card)
+			theme.Set(theme.WithSurfacePreferences(base, true, false))
+			tt.SetPreferences(ui.Preferences{HighContrast: true})
+			check("Font", s.InputRest)
+		})
+	}
+}
+
+func TestFocusedFieldMatchesModalPanel(t *testing.T) {
+	original := theme.Current()
+	t.Cleanup(func() { theme.Set(original) })
+	th := theme.Dark()
+	theme.Set(th)
+	for _, compact := range []bool{true, false} {
+		open, value := true, ""
+		tt := ui.NewTester(func(c *ui.Context) {
+			Install(c)
+			Modal(c, &open, ModalProps{Title: "Panel", Compact: compact, Motion: MotionReduce}, func(ModalParts) {
+				Input(c, &value, InputProps{Label: "Name"}).AutoFocus()
+			})
+		}, 640, 480)
+		tt.Advance(2 * th.Motion.Duration.Focus)
+		field, ok := tt.Find("Name")
+		if !ok || !tt.Focused("Name") {
+			t.Fatal("expected focused modal input")
+		}
+		want := th.Color.Surface.Card
+		if compact {
+			want = th.Color.Surface.Raised
+		}
+		got := color.NRGBA(tt.Image().RGBAAt(int(field.X+field.W/2), int(field.Y+4)))
+		if got != want {
+			t.Errorf("compact=%v: focused input fill %v, want panel fill %v", compact, got, want)
+		}
+	}
+}
+
 func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 	original := theme.Current()
 	t.Cleanup(func() { theme.Set(original) })
@@ -64,7 +168,7 @@ func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 					t.Errorf("%s edge %v, fill %v, want edge %v, fill %v", label, edge, fill, wantEdge, wantFill)
 				}
 			}
-			rest, hover, active := surface.Color.Surface.InputRest, surface.Color.Surface.InputHover, surface.Color.Surface.Input
+			rest, hover, active := surface.Color.Surface.InputRest, surface.Color.Surface.InputHover, surface.Color.Surface.Card
 			tt.Move(0, 0)
 			settle()
 			expectControl(name, nameBounds, rest, rest)
