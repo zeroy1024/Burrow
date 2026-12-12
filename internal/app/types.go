@@ -1,8 +1,11 @@
-// Package app provides Burrow's thin, headless L3 application coordinator.
-// It composes the L2 domain services (catalog, conn, transfer, monitor) with
-// SQLite persistence, vault lifecycle, global phase gating, mobile/Pad hooks,
-// coalesced dirty notifications, and cross-module sagas without any UI or
-// localization runtime dependencies.
+// Package app exposes Burrow's headless client operations. A host supplies
+// platform capabilities and a runtime profile, boots one App, and subscribes
+// to changes with SubscribeDirty. Read snapshots from those notifications
+// and run commands that can block off the UI thread.
+//
+// App owns persistence, secrets, connection lifetimes and transfers. Hosts own
+// presentation, navigation and UI dispatch. Service and storage accessors are
+// for backend adapters and tests.
 package app
 
 import (
@@ -11,8 +14,7 @@ import (
 	"strings"
 
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	"github.com/zeroy1024/Burrow/internal/service/catalog"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/service/monitor"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
@@ -128,17 +130,16 @@ func (m MemoryPressure) String() string {
 	}
 }
 
-// ConflictResolver resolves interactive file transfer destination conflicts
-// under Ch3 bidirectional ctx cancellation.
+// ConflictResolver handles interactive file conflicts until the worker cancels the request.
 type ConflictResolver interface {
-	ResolveConflict(ctx context.Context, req transfer.ConflictRequest) (transfer.ConflictDecision, error)
+	ResolveConflict(ctx context.Context, req ConflictRequest) (ConflictDecision, error)
 }
 
 // ConflictResolverFunc adapts a function to ConflictResolver.
-type ConflictResolverFunc func(ctx context.Context, req transfer.ConflictRequest) (transfer.ConflictDecision, error)
+type ConflictResolverFunc func(ctx context.Context, req ConflictRequest) (ConflictDecision, error)
 
 // ResolveConflict invokes f(ctx, req).
-func (f ConflictResolverFunc) ResolveConflict(ctx context.Context, req transfer.ConflictRequest) (transfer.ConflictDecision, error) {
+func (f ConflictResolverFunc) ResolveConflict(ctx context.Context, req ConflictRequest) (ConflictDecision, error) {
 	return f(ctx, req)
 }
 
@@ -180,19 +181,22 @@ type Capabilities struct {
 	DataDir               string
 	LocalFSRoot           string
 	EnableMCP             bool
-	LegacyKeyStore        vault.KeyStore
-	LegacyCredentialStore catalog.LegacyCredentialStore
+	LegacyKeyStore        LegacyKeyStore
+	LegacyCredentialStore LegacyCredentialStore
 	Prompter              conn.Prompter
 	ConflictResolver      ConflictResolver
+	OnTransferComplete    func(TransferTask)
+	KeepCompletedForView  func(string) bool
 	WorkspaceSnapshot     func() workspace.Snapshot
 
 	// Optional configuration and service overrides (all zero/nil-safe).
-	AppVersion          string
-	SupportedLocales    []string
-	SyncGlobalTermTheme bool
-	ConnOptions         *conn.Options
-	MonitorOptions      *monitor.Options
-	TransferOptions     *transfer.Options
+	ValidateMigrationMCP func(context.Context, *store.Store) error
+	AppVersion           string
+	SupportedLocales     []string
+	SyncGlobalTermTheme  bool
+	ConnOptions          *conn.Options
+	MonitorOptions       *monitor.Options
+	TransferOptions      *transfer.Options
 }
 
 // RuntimeProfile defines platform-appropriate concurrency and memory budgets.

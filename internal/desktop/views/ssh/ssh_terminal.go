@@ -10,13 +10,13 @@ import (
 
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 type sshFontCache struct {
@@ -47,7 +47,7 @@ type sshTerminal struct {
 
 // The emulator consumes saved history before reading any new remote output.
 type sshTerminalConn struct {
-	svcconn.ShellStream
+	app.ShellStream
 	reader   io.Reader
 	activity func()
 	resized  func(int, int)
@@ -130,7 +130,7 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 		OnExit: func(int) {
 			err := stream.Wait()
 			v.runOnUI(func() {
-				run.detachServices()
+				defer run.Close()
 				if session.terminal == nil || session.terminal.view != view {
 					return
 				}
@@ -162,7 +162,7 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 		},
 	}, columns, rows, v.invalidate)
 	if err != nil {
-		run.detachServices()
+
 		run.Close()
 		session.state = connectionFailed
 		showSSHMessage(session, locales.T("messageUnableToStartTerminal")+err.Error())
@@ -198,9 +198,6 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 	}
 	session.focusPending = v.sshSessionFocused(session)
 	session.output, session.state = nil, connected
-	v.startSSHHostFacts(session.connection)
-	run.monitor = v.attachMonitor(session.connection, run.Services(), run.Runner())
-	v.attachForwards(session, run.Services())
 	if v.sshSessionFocused(session) {
 		session.focus.Focus()
 	}

@@ -365,47 +365,47 @@ func (s *Service) LockVault() {
 	}
 }
 
-// ValidateProtectionChange validates user inputs for a vault protection change
-// without mutating service state.
+const (
+	ProtectionCurrentField = iota
+	ProtectionNewField
+	ProtectionConfirmField
+	ProtectionFieldCount
+)
+
+// FieldErrors reports each applicable error without changing the vault.
+func (req ProtectionChangeRequest) FieldErrors() [ProtectionFieldCount]error {
+	var issues [ProtectionFieldCount]error
+	if req.Kind != ProtectionEnable && req.Current == "" {
+		issues[ProtectionCurrentField] = errcode.New("messageEnterTheCurrentPassword")
+	}
+	if req.Kind == ProtectionDisable {
+		return issues
+	}
+	if req.New == "" {
+		issues[ProtectionNewField] = errcode.New("messageEnterANewPassword")
+	} else {
+		issues[ProtectionNewField] = vault.ValidatePassword(req.New)
+	}
+	if req.Confirm == "" {
+		issues[ProtectionConfirmField] = errcode.New("messageEnterTheNewPasswordAgain")
+	} else if req.Confirm != req.New {
+		issues[ProtectionConfirmField] = errcode.New("messageThePasswordsDoNotMatch")
+	}
+	return issues
+}
+
 func ValidateProtectionChange(req ProtectionChangeRequest) error {
 	switch req.Kind {
-	case ProtectionEnable:
-		if req.New == "" {
-			return errcode.New("messageEnterANewPassword")
+	case ProtectionEnable, ProtectionChange, ProtectionDisable:
+		for _, err := range req.FieldErrors() {
+			if err != nil {
+				return err
+			}
 		}
-		if err := vault.ValidatePassword(req.New); err != nil {
-			return err
-		}
-		if req.Confirm == "" {
-			return errcode.New("messageEnterTheNewPasswordAgain")
-		}
-		if req.Confirm != req.New {
-			return errcode.New("messageThePasswordsDoNotMatch")
-		}
-	case ProtectionChange:
-		if req.Current == "" {
-			return errcode.New("messageEnterTheCurrentPassword")
-		}
-		if req.New == "" {
-			return errcode.New("messageEnterANewPassword")
-		}
-		if err := vault.ValidatePassword(req.New); err != nil {
-			return err
-		}
-		if req.Confirm == "" {
-			return errcode.New("messageEnterTheNewPasswordAgain")
-		}
-		if req.Confirm != req.New {
-			return errcode.New("messageThePasswordsDoNotMatch")
-		}
-	case ProtectionDisable:
-		if req.Current == "" {
-			return errcode.New("messageEnterTheCurrentPassword")
-		}
+		return nil
 	default:
 		return errors.New("unsupported protection change kind")
 	}
-	return nil
 }
 
 // PrepareProtectionChange validates req, ensures the vault is unlocked and idle,

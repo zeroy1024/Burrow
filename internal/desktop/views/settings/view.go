@@ -9,17 +9,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo/ui"
-	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 // Category identifies a top-level Settings navigation category.
@@ -75,7 +72,7 @@ type SystemThemePreferences struct {
 // Deps supplies external services, host capabilities, and shell callbacks to
 // View without importing internal/desktop, desktop/shell, or sibling views.
 type Deps struct {
-	App     *coreapp.App
+	App     *app.App
 	Host    desktophost.ShellActions
 	Dialogs desktophost.Dialogs
 
@@ -87,8 +84,6 @@ type Deps struct {
 	// Surfaces caches derived terminal chrome palettes updated on appearance changes.
 	Surfaces *vt.SurfaceCache
 
-	// ValidateMigrationMCP optionally validates MCP tables during migration preflight.
-	ValidateMigrationMCP func(context.Context, *store.Store) error
 	// LicenseTexts maps license file stems (e.g. "mygo", "radix-colors") to their
 	// full notice text for the About/Licenses modal.
 	LicenseTexts map[string]string
@@ -96,29 +91,29 @@ type Deps struct {
 	AppIcon *ui.Bitmap
 
 	// Host/OS integration hooks (all optional with safe defaults).
-	AppVersion              func() string
-	DataDirectory           func() string
-	Languages               func() []string
-	SetLocale               func(locale string)
-	SetAppTheme             func(mode string)
-	SystemTheme             func() (isDark bool, prefs SystemThemePreferences)
-	CopyText                func(text string) error
-	OpenExternal            func(url string) error
-	CheckForUpdates         func()
-	OpenUpdateModal         func()
-	RequestRelaunch         func()
-	UpdateSnapshot          func() desktophost.UpdateSnapshot
-	AutomaticUpdateChecks   func() bool
-	SetAutomaticUpdate      func(on bool)
-	ConfigureUpdater        func(prefs svccatalog.Preferences)
-	ApplyBackgroundPrefs    func(prefs svccatalog.Preferences) error
-	SaveCatalog             func(ctx context.Context, changes *store.VaultChanges) error
-	PersistBeforeExport     func(done func(error))
+	AppVersion func() string
+
+	Languages             func() []string
+	SetLocale             func(locale string)
+	SetAppTheme           func(mode string)
+	SystemTheme           func() (isDark bool, prefs SystemThemePreferences)
+	CopyText              func(text string) error
+	OpenExternal          func(url string) error
+	CheckForUpdates       func()
+	OpenUpdateModal       func()
+	RequestRelaunch       func()
+	UpdateSnapshot        func() desktophost.UpdateSnapshot
+	AutomaticUpdateChecks func() bool
+	SetAutomaticUpdate    func(on bool)
+	ConfigureUpdater      func(prefs app.Preferences)
+	ApplyBackgroundPrefs  func(prefs app.Preferences) error
+
+	PrepareExport           func() error
 	CheckThemeInUse         func(name string) string
 	ExtraKeyUseRefs         func(keyID string) []string
 	ExtraKeyUseCount        func(keyID string) int
 	IsBusy                  func() bool
-	OnPrefsApplied          func(svccatalog.Preferences)
+	OnPrefsApplied          func(app.Preferences)
 	OnTerminalConfigChanged func()
 	OnPasswordsCleared      func(profileIDs []string)
 	OnDirty                 func()
@@ -134,16 +129,15 @@ type View struct {
 	workers sync.WaitGroup
 	uiMu    sync.Mutex
 
-	fallbackCatalog *svccatalog.Service
-	surfaces        *vt.SurfaceCache
+	surfaces *vt.SurfaceCache
 
 	catalogRev    uint64
 	catalogSynced bool
-	prefs         svccatalog.Preferences
+	prefs         app.Preferences
 	prefsLoadErr  error
 	prefsSave     preferenceSaveState
-	hosts         []svccatalog.HostRecord
-	keys          []store.Key
+	hosts         []app.HostRecord
+	keys          []app.ManagedKey
 
 	appearance         int
 	reduceTransparency bool
@@ -194,6 +188,7 @@ func New(deps Deps) *View {
 		appearance: 2,
 		category:   CategoryTerminal,
 		terminal:   defaultTerminalState(),
+		prefs:      app.DefaultPreferences(),
 	}
 	v.syncFromCatalog()
 	v.syncVaultStatus()
@@ -301,17 +296,11 @@ func (v *View) Tick(c *ui.Context) {
 	if !v.prefsSave.ready(c) {
 		return
 	}
-	data, err := v.PreferencesData()
-	if err != nil {
-		v.prefsSave.complete(nil)
-		v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
-		return
-	}
-	if v.deps.App == nil || v.deps.App.Store() == nil || len(data) == 0 {
+	if v.deps.App == nil {
 		v.prefsSave.complete(nil)
 		return
 	}
-	ch := v.deps.App.SaveSettingAsync(v.appCtx(), "preferences", data)
+	ch := v.deps.App.SavePreferencesAsync(v.appCtx())
 	v.awaitPersist(ch, nil, func(err error) {
 		v.prefsSave.complete(err)
 		if err != nil {
@@ -390,7 +379,7 @@ func (v *View) ClearTransientState() {
 	}
 	v.clearSecurityInputs()
 	if !v.credentials.busy && v.credentials.draft != nil {
-		clear(v.credentials.draft.data)
+		v.credentials.draft.pending.Clear()
 		v.credentials.draft.passphrase = ""
 		v.credentials.draft = nil
 	}
@@ -438,9 +427,9 @@ func (v *View) Surfaces() *vt.SurfaceCache {
 }
 
 // Preferences returns a copy of the current committed application preferences.
-func (v *View) Preferences() svccatalog.Preferences {
+func (v *View) Preferences() app.Preferences {
 	if v == nil {
-		return svccatalog.Preferences{}
+		return app.Preferences{}
 	}
 	v.syncFromCatalog()
 	return v.prefs.Clone()
@@ -468,16 +457,6 @@ func (v *View) ClearNotice() {
 		return
 	}
 	v.notice = locales.Text{}
-}
-
-func (v *View) catalogSvc() *svccatalog.Service {
-	if v.deps.App != nil {
-		return v.deps.App.Catalog()
-	}
-	if v.fallbackCatalog == nil {
-		v.fallbackCatalog = svccatalog.New(svccatalog.Options{SyncGlobalTermTheme: true})
-	}
-	return v.fallbackCatalog
 }
 
 func (v *View) appCtx() context.Context {
@@ -588,23 +567,11 @@ func (v *View) appVersion() string {
 		}
 	}
 	if v.deps.App != nil {
-		if ver := v.deps.App.Capabilities().AppVersion; ver != "" {
+		if ver := v.deps.App.Version(); ver != "" {
 			return ver
 		}
 	}
 	return desktophost.AppVersion()
-}
-
-func (v *View) dataDirectory() string {
-	if v.deps.DataDirectory != nil {
-		if dir := v.deps.DataDirectory(); dir != "" {
-			return dir
-		}
-	}
-	if v.deps.App != nil {
-		return v.deps.App.Capabilities().DataDir
-	}
-	return ""
 }
 
 func (v *View) supportedLocales() []string {
@@ -614,7 +581,7 @@ func (v *View) supportedLocales() []string {
 		}
 	}
 	if v.deps.App != nil {
-		if langs := v.deps.App.Capabilities().SupportedLocales; len(langs) > 0 {
+		if langs := v.deps.App.SupportedLocales(); len(langs) > 0 {
 			return slices.Clone(langs)
 		}
 	}
@@ -688,43 +655,6 @@ func (v *View) awaitPersist(ch <-chan error, cancel context.CancelFunc, done fun
 			}
 			done(err)
 		})
-	})
-}
-
-func (v *View) saveCatalogAsync(changes *store.VaultChanges, done func(error)) {
-	if v.deps.SaveCatalog != nil {
-		saveFn := v.deps.SaveCatalog
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(v.appCtx()), 10*time.Second)
-		v.workers.Go(func() {
-			err := saveFn(ctx, changes)
-			cancel()
-			if v.appCtx().Err() != nil {
-				return
-			}
-			v.runOnUI(func() {
-				if v.appCtx().Err() != nil {
-					return
-				}
-				v.syncFromCatalog()
-				if done != nil {
-					done(err)
-				}
-			})
-		})
-		return
-	}
-	if v.deps.App == nil || v.deps.App.Store() == nil {
-		if done != nil {
-			done(nil)
-		}
-		return
-	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(v.appCtx()), 10*time.Second)
-	v.awaitPersist(v.deps.App.SaveCatalogWithWorkspaceAsync(saveCtx, nil, changes), cancel, func(err error) {
-		v.syncFromCatalog()
-		if done != nil {
-			done(err)
-		}
 	})
 }
 

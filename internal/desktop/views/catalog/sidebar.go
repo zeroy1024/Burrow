@@ -1,16 +1,17 @@
 package catalogview
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 var (
@@ -23,7 +24,7 @@ var (
 	folderLockIcon = uikit.IconSVG(uikit.IconFolderLock)
 )
 
-type sidebarMotionKey svccatalog.Scope
+type sidebarMotionKey app.Scope
 
 type catalogDragKind uint8
 
@@ -110,7 +111,7 @@ type catalogDragState struct {
 // BeginFrame prepares per-frame pointer tracking, landing flash expiration,
 // and Escape-key cancellation for active catalog drags. Call once per frame
 // before rendering the sidebar and workspace for scope.
-func (v *View) BeginFrame(c *ui.Context, scope svccatalog.Scope) {
+func (v *View) BeginFrame(c *ui.Context, scope app.Scope) {
 	scope = normalizeScope(scope)
 	v.showCatalogLoadErrorIfNeeded()
 	if root := c.Root(); root.Valid() {
@@ -136,7 +137,7 @@ func (v *View) BeginFrame(c *ui.Context, scope svccatalog.Scope) {
 // collapse/expand transition on owner (typically the shell root element) and
 // stores the current frame's visibility progress [0..1] for RenderSidebar and
 // RenderSidebarResizeHandle.
-func (v *View) AnimateSidebarShown(owner ui.Element, scope svccatalog.Scope) float32 {
+func (v *View) AnimateSidebarShown(owner ui.Element, scope app.Scope) float32 {
 	scope = normalizeScope(scope)
 	t := v.tokens()
 	page := v.state(scope)
@@ -152,7 +153,7 @@ func (v *View) AnimateSidebarShown(owner ui.Element, scope svccatalog.Scope) flo
 	return shown
 }
 
-func (v *View) currentShown(scope svccatalog.Scope) float32 {
+func (v *View) currentShown(scope app.Scope) float32 {
 	page := v.state(scope)
 	if page.shownAnimated {
 		return page.shown
@@ -165,7 +166,7 @@ func (v *View) currentShown(scope svccatalog.Scope) float32 {
 
 // RenderSidebar builds the catalog sidebar card, header, search bar, add menu,
 // and scrollable group/host list for scope.
-func (v *View) RenderSidebar(c *ui.Context, scope svccatalog.Scope) ui.Element {
+func (v *View) RenderSidebar(c *ui.Context, scope app.Scope) ui.Element {
 	scope = normalizeScope(scope)
 	width := v.SidebarWidth(scope)
 	shown := v.currentShown(scope)
@@ -182,13 +183,13 @@ func (v *View) RenderSidebar(c *ui.Context, scope svccatalog.Scope) ui.Element {
 // RenderSidebarResizeHandle builds the interactive resize gutter overlaid on
 // the gap beside scope's sidebar. Call inside the workspace row after sibling
 // content cards so the handle sits above both adjacent cards.
-func (v *View) RenderSidebarResizeHandle(c *ui.Context, scope svccatalog.Scope) ui.Element {
+func (v *View) RenderSidebarResizeHandle(c *ui.Context, scope app.Scope) ui.Element {
 	scope = normalizeScope(scope)
 	t := v.tokens()
 	page := v.state(scope)
 	shown := v.currentShown(scope)
 	label := locales.T("messageResizeSessionSidebar")
-	if scope == svccatalog.ScopeFiles {
+	if scope == app.ScopeFiles {
 		label = locales.T("messageResizeSiteSidebar")
 	}
 	width := v.SidebarWidth(scope)
@@ -200,20 +201,20 @@ func (v *View) RenderSidebarResizeHandle(c *ui.Context, scope svccatalog.Scope) 
 // RenderDragOverlay finalizes active sidebar drag tracking and paints the
 // lifted drag preview card above clipped containers. Call at the root column
 // level after rendering the workspace row.
-func (v *View) RenderDragOverlay(c *ui.Context, scope svccatalog.Scope) {
+func (v *View) RenderDragOverlay(c *ui.Context, scope app.Scope) {
 	scope = normalizeScope(scope)
 	v.finishCatalogDrag(c, scope)
 	v.catalogDragPreview(c, scope)
 }
 
-func (v *View) sidebarContents(c *ui.Context, scope svccatalog.Scope, shown float32) {
+func (v *View) sidebarContents(c *ui.Context, scope app.Scope, shown float32) {
 	page := v.state(scope)
 	directoryLabel := locales.T("messageRemoteHostCatalog")
 	searchLabel := locales.T("messageSearchHostsAddressesOrOperatingSystems")
 	placeholder := locales.T("messageSearchHostsOrTags")
 	title := locales.T("messageRemoteSessions")
 	addLabel := locales.T("messageAddHost")
-	if scope == svccatalog.ScopeFiles {
+	if scope == app.ScopeFiles {
 		directoryLabel = locales.T("messageFileSiteCatalog")
 		searchLabel = locales.T("messageSearchSitesAddressesOrOperatingSystems")
 		placeholder = locales.T("messageSearchSitesOrTags")
@@ -251,7 +252,7 @@ func (v *View) sidebarContents(c *ui.Context, scope svccatalog.Scope, shown floa
 	}
 }
 
-func (v *View) catalogTransition(scope svccatalog.Scope, kind catalogDragKind) ui.ElementTransition {
+func (v *View) catalogTransition(scope app.Scope, kind catalogDragKind) ui.ElementTransition {
 	t := v.tokens()
 	animation := v.catalogDisplaceAnimation()
 	if d := v.state(scope).catalogDrag; d != nil && d.kind == catalogGroupDrag && kind == catalogHostDrag {
@@ -267,7 +268,7 @@ func (v *View) catalogTransition(scope svccatalog.Scope, kind catalogDragKind) u
 	}
 }
 
-func (v *View) catalogList(c *ui.Context, scope svccatalog.Scope) {
+func (v *View) catalogList(c *ui.Context, scope app.Scope) {
 	page := v.state(scope)
 	viewport := ui.Box(c).Key("catalog-viewport").Grow(1).MinHeight(0).Clip()
 	viewport.Children(func() {
@@ -323,12 +324,12 @@ func (v *View) catalogList(c *ui.Context, scope svccatalog.Scope) {
 			Label: locales.T("messageSessionSidebarScrollbar"), State: &page.catalogScrollbar,
 		})
 	})
-	if scope == svccatalog.ScopeSSH {
+	if scope == app.ScopeSSH {
 		v.syncCatalogWorkspacePreview(c, scope)
 	}
 }
 
-func (v *View) catalogItem(c *ui.Context, scope svccatalog.Scope, slot catalogSlot) ui.Element {
+func (v *View) catalogItem(c *ui.Context, scope app.Scope, slot catalogSlot) ui.Element {
 	var row ui.Element
 	if slot.key.kind == catalogGroupDrag {
 		row = v.catalogHeader(c, scope, slot)
@@ -344,7 +345,7 @@ func (v *View) catalogItem(c *ui.Context, scope svccatalog.Scope, slot catalogSl
 	return row
 }
 
-func (v *View) catalogPlaceholder(c *ui.Context, scope svccatalog.Scope, slot catalogSlot) ui.Element {
+func (v *View) catalogPlaceholder(c *ui.Context, scope app.Scope, slot catalogSlot) ui.Element {
 	t := v.tokens()
 	page := v.state(scope)
 	animation := v.catalogDisplaceAnimation()
@@ -365,7 +366,7 @@ func (v *View) catalogPlaceholder(c *ui.Context, scope svccatalog.Scope, slot ca
 	return row
 }
 
-func (v *View) catalogHeader(c *ui.Context, scope svccatalog.Scope, slot catalogSlot) ui.Element {
+func (v *View) catalogHeader(c *ui.Context, scope app.Scope, slot catalogSlot) ui.Element {
 	page := v.state(scope)
 	group, ok := v.groupByID(slot.groupID)
 	if !ok {
@@ -395,8 +396,8 @@ func (v *View) catalogHeader(c *ui.Context, scope svccatalog.Scope, slot catalog
 		page.lastGroupID = group.ID
 		groupID := group.ID
 		nextCollapsed := !group.Collapsed
-		v.commitCatalogMoveAsync(
-			func() error { return v.catalogSvc().SetGroupCollapsed(groupID, nextCollapsed) },
+		v.runCatalogEdit(
+			func(ctx context.Context) error { return v.deps.App.SetGroupCollapsed(ctx, groupID, nextCollapsed) },
 			func(err error) { v.persistenceNotice(locales.Fn("messageUnableToSaveGroupState"), err) },
 		)
 	}
@@ -413,10 +414,10 @@ func (v *View) catalogHeader(c *ui.Context, scope svccatalog.Scope, slot catalog
 	return header
 }
 
-func (v *View) catalogGroupMenu(scope svccatalog.Scope, group svccatalog.GroupRecord) []uikit.MenuEntry {
+func (v *View) catalogGroupMenu(scope app.Scope, group app.GroupRecord) []uikit.MenuEntry {
 	page := v.state(scope)
 	addLabel := locales.T("messageAddHost")
-	if group.Scope == svccatalog.ScopeFiles {
+	if group.Scope == app.ScopeFiles {
 		addLabel = locales.T("messageAddSite")
 	}
 	_, canDelete := v.groupDeleteDestination(group.ID)
@@ -446,7 +447,7 @@ func (v *View) catalogGroupMenu(scope svccatalog.Scope, group svccatalog.GroupRe
 	}
 }
 
-func (v *View) catalogHostMenu(scope svccatalog.Scope, id string) []uikit.MenuEntry {
+func (v *View) catalogHostMenu(scope app.Scope, id string) []uikit.MenuEntry {
 	rec, ok := v.hostByID(id)
 	if !ok {
 		return nil
@@ -454,7 +455,7 @@ func (v *View) catalogHostMenu(scope svccatalog.Scope, id string) []uikit.MenuEn
 	ep := rec.Endpoint
 	page := v.state(scope)
 	connectLabel, editLabel, deleteLabel := locales.T("messageConnectHost"), locales.T("messageEditHost"), locales.T("messageDeleteHost")
-	if scope == svccatalog.ScopeFiles {
+	if scope == app.ScopeFiles {
 		connectLabel, editLabel, deleteLabel = locales.T("messageConnectSite"), locales.T("messageEditSite"), locales.T("messageDeleteSite")
 	}
 	menu := []uikit.MenuEntry{
@@ -470,7 +471,7 @@ func (v *View) catalogHostMenu(scope svccatalog.Scope, id string) []uikit.MenuEn
 		}},
 		{ID: "copy", Label: locales.T("messageCopyAddress"), Icon: uikit.IconCopy, OnChoose: func() {
 			address := fmt.Sprintf("%s@%s:%d", ep.User, ep.Host, ep.Port)
-			if scope == svccatalog.ScopeFiles {
+			if scope == app.ScopeFiles {
 				protocol := "sftp"
 				if ep.Protocol == "ftp" {
 					protocol = "ftp"
@@ -502,13 +503,13 @@ func (v *View) catalogHostMenu(scope svccatalog.Scope, id string) []uikit.MenuEn
 	return menu
 }
 
-func (v *View) catalogHostIcon(c *ui.Context, scope svccatalog.Scope, id string) {
+func (v *View) catalogHostIcon(c *ui.Context, scope app.Scope, id string) {
 	rec, ok := v.hostByID(id)
 	if !ok {
 		return
 	}
 	ep := rec.Endpoint
-	if scope == svccatalog.ScopeFiles {
+	if scope == app.ScopeFiles {
 		protocol := uikit.ProtocolSFTP
 		if ep.Protocol == "ftp" {
 			protocol = uikit.ProtocolFTP
@@ -520,7 +521,7 @@ func (v *View) catalogHostIcon(c *ui.Context, scope svccatalog.Scope, id string)
 	uikit.OsLogo(c, logoName, uikit.SizeDefault)
 }
 
-func (v *View) catalogHostRow(c *ui.Context, scope svccatalog.Scope, slot catalogSlot) ui.Element {
+func (v *View) catalogHostRow(c *ui.Context, scope app.Scope, slot catalogSlot) ui.Element {
 	t := v.tokens()
 	page := v.state(scope)
 	id := slot.key.hostID
@@ -574,7 +575,7 @@ func (v *View) catalogHostRow(c *ui.Context, scope svccatalog.Scope, slot catalo
 	return row
 }
 
-func (v *View) catalogHostContents(c *ui.Context, scope svccatalog.Scope, id string) {
+func (v *View) catalogHostContents(c *ui.Context, scope app.Scope, id string) {
 	rec, ok := v.hostByID(id)
 	if !ok {
 		return
@@ -583,7 +584,7 @@ func (v *View) catalogHostContents(c *ui.Context, scope svccatalog.Scope, id str
 	uikit.SiderRowLabel(c, rec.Endpoint.Name, rec.Endpoint.User+"@"+rec.Endpoint.Host)
 }
 
-func (v *View) catalogDragPreview(c *ui.Context, scope svccatalog.Scope) {
+func (v *View) catalogDragPreview(c *ui.Context, scope app.Scope) {
 	t := v.tokens()
 	page := v.state(scope)
 	d := page.catalogDrag
@@ -684,7 +685,7 @@ func (v *View) catalogColorAnimation() ui.Animation {
 	return uikit.Tween(v.tokens().Motion.Duration.Focus)
 }
 
-func (v *View) catalogMotion(scope svccatalog.Scope, key catalogKey) *catalogItemMotion {
+func (v *View) catalogMotion(scope app.Scope, key catalogKey) *catalogItemMotion {
 	page := v.state(scope)
 	if page.catalogItems == nil {
 		page.catalogItems = map[catalogKey]*catalogItemMotion{}
@@ -695,7 +696,7 @@ func (v *View) catalogMotion(scope svccatalog.Scope, key catalogKey) *catalogIte
 	return page.catalogItems[key]
 }
 
-func (v *View) syncCatalogWorkspacePreview(c *ui.Context, scope svccatalog.Scope) {
+func (v *View) syncCatalogWorkspacePreview(c *ui.Context, scope app.Scope) {
 	page := v.state(scope)
 	d := page.catalogDrag
 	if d == nil || d.kind != catalogHostDrag || d.phase != catalogDragging {
@@ -708,7 +709,7 @@ func (v *View) syncCatalogWorkspacePreview(c *ui.Context, scope svccatalog.Scope
 	}
 	var ep profile.Endpoint
 	if rec, ok := v.hostByID(d.host.hostID); ok {
-		ep = svccatalog.CloneEndpoint(rec.Endpoint)
+		ep = profile.CloneEndpoint(rec.Endpoint)
 	}
 	d.workspacePreviewActive = v.deps.OnHostDragPreview(scope, HostDragTransfer{
 		HostID:        d.host.hostID,
@@ -721,7 +722,7 @@ func (v *View) syncCatalogWorkspacePreview(c *ui.Context, scope svccatalog.Scope
 	})
 }
 
-func (v *View) trackCatalogDrag(c *ui.Context, scope svccatalog.Scope, row ui.Element, slot catalogSlot) {
+func (v *View) trackCatalogDrag(c *ui.Context, scope app.Scope, row ui.Element, slot catalogSlot) {
 	t := v.tokens()
 	page := v.state(scope)
 	motion := v.catalogMotion(scope, slot.key)
@@ -785,7 +786,7 @@ func (v *View) trackCatalogDrag(c *ui.Context, scope svccatalog.Scope, row ui.El
 			}
 		} else {
 			groups := v.groupsForScope(scope)
-			d.targetIndex = max(0, slices.IndexFunc(groups, func(g svccatalog.GroupRecord) bool { return g.ID == slot.groupID }))
+			d.targetIndex = max(0, slices.IndexFunc(groups, func(g app.GroupRecord) bool { return g.ID == slot.groupID }))
 			if v.reduceMotion(c) {
 				d.collapseFrames = 2
 			}
@@ -805,7 +806,7 @@ func (v *View) trackCatalogDrag(c *ui.Context, scope svccatalog.Scope, row ui.El
 	}
 }
 
-func (v *View) catalogExpanded(scope svccatalog.Scope, group svccatalog.GroupRecord) bool {
+func (v *View) catalogExpanded(scope app.Scope, group app.GroupRecord) bool {
 	page := v.state(scope)
 	d := page.catalogDrag
 	if d != nil && d.phase == catalogDragging {
@@ -819,14 +820,14 @@ func (v *View) catalogExpanded(scope svccatalog.Scope, group svccatalog.GroupRec
 	return !group.Collapsed || strings.TrimSpace(page.query) != ""
 }
 
-func catalogModeMatches(scope svccatalog.Scope, ep profile.Endpoint) bool {
-	if scope == svccatalog.ScopeFiles {
+func catalogModeMatches(scope app.Scope, ep profile.Endpoint) bool {
+	if scope == app.ScopeFiles {
 		return ep.Protocol == "sftp" || ep.Protocol == "ftp"
 	}
 	return ep.Protocol == ""
 }
 
-func (v *View) catalogModeCount(scope svccatalog.Scope, ids []string) int {
+func (v *View) catalogModeCount(scope app.Scope, ids []string) int {
 	count := 0
 	for _, id := range ids {
 		if rec, ok := v.hostByID(id); ok && catalogModeMatches(scope, rec.Endpoint) {
@@ -836,7 +837,7 @@ func (v *View) catalogModeCount(scope svccatalog.Scope, ids []string) int {
 	return count
 }
 
-func (v *View) catalogMatches(scope svccatalog.Scope, group svccatalog.GroupRecord, hostID string) bool {
+func (v *View) catalogMatches(scope app.Scope, group app.GroupRecord, hostID string) bool {
 	rec, ok := v.hostByID(hostID)
 	if !ok {
 		return false
@@ -856,7 +857,7 @@ func (v *View) catalogMatches(scope svccatalog.Scope, group svccatalog.GroupReco
 
 // VisibleGroups returns the ordered groups in scope that are visible under the
 // current search filter.
-func (v *View) VisibleGroups(scope svccatalog.Scope) []svccatalog.GroupRecord {
+func (v *View) VisibleGroups(scope app.Scope) []app.GroupRecord {
 	scope = normalizeScope(scope)
 	page := v.state(scope)
 	query := strings.TrimSpace(page.query)
@@ -864,7 +865,7 @@ func (v *View) VisibleGroups(scope svccatalog.Scope) []svccatalog.GroupRecord {
 	if query == "" {
 		return groups
 	}
-	var visible []svccatalog.GroupRecord
+	var visible []app.GroupRecord
 	for _, group := range groups {
 		if slices.ContainsFunc(group.HostIDs, func(id string) bool { return v.catalogMatches(scope, group, id) }) {
 			visible = append(visible, group)
@@ -875,13 +876,13 @@ func (v *View) VisibleGroups(scope svccatalog.Scope) []svccatalog.GroupRecord {
 
 // MatchingHosts returns the ordered hosts in groupID that match scope and the
 // current search filter.
-func (v *View) MatchingHosts(scope svccatalog.Scope, groupID string) []svccatalog.HostRecord {
+func (v *View) MatchingHosts(scope app.Scope, groupID string) []app.HostRecord {
 	scope = normalizeScope(scope)
 	group, ok := v.groupByID(groupID)
 	if !ok || group.Scope != scope {
 		return nil
 	}
-	var out []svccatalog.HostRecord
+	var out []app.HostRecord
 	for _, id := range group.HostIDs {
 		if !v.catalogMatches(scope, group, id) {
 			continue
@@ -893,7 +894,7 @@ func (v *View) MatchingHosts(scope svccatalog.Scope, groupID string) []svccatalo
 	return out
 }
 
-func (v *View) catalogPreviewHosts(scope svccatalog.Scope, group svccatalog.GroupRecord) []string {
+func (v *View) catalogPreviewHosts(scope app.Scope, group app.GroupRecord) []string {
 	ids := slices.Clone(group.HostIDs)
 	d := v.state(scope).catalogDrag
 	if d != nil && d.kind == catalogHostDrag && d.phase == catalogDragging && group.ID == d.host.groupID {
@@ -906,7 +907,7 @@ func (v *View) catalogPreviewHosts(scope svccatalog.Scope, group svccatalog.Grou
 
 // Every header and host is a sibling of the same Column. MyGo keys include
 // their parent; nesting hosts in group columns would lose identity across groups.
-func (v *View) catalogPlan(c *ui.Context, scope svccatalog.Scope) []catalogSlot {
+func (v *View) catalogPlan(c *ui.Context, scope app.Scope) []catalogSlot {
 	t := v.tokens()
 	page := v.state(scope)
 	viewport := page.catalogScroll.Bounds(c)
@@ -917,7 +918,7 @@ func (v *View) catalogPlan(c *ui.Context, scope svccatalog.Scope) []catalogSlot 
 	draggingGroup := d != nil && d.phase == catalogDragging && d.kind == catalogGroupDrag
 	groups := v.groupsForScope(scope)
 	if draggingGroup {
-		if index := slices.IndexFunc(groups, func(g svccatalog.GroupRecord) bool { return g.ID == d.groupID }); index >= 0 {
+		if index := slices.IndexFunc(groups, func(g app.GroupRecord) bool { return g.ID == d.groupID }); index >= 0 {
 			dragged := groups[index]
 			groups = slices.Delete(groups, index, index+1)
 			pos := min(max(d.targetIndex, 0), len(groups))
@@ -976,7 +977,7 @@ func containsCatalogPoint(r ui.Rect, p ui.Point) bool {
 	return p.X >= r.X && p.X <= r.X+r.W && p.Y >= r.Y && p.Y <= r.Y+r.H
 }
 
-func (v *View) updateCatalogDestination(c *ui.Context, scope svccatalog.Scope) {
+func (v *View) updateCatalogDestination(c *ui.Context, scope app.Scope) {
 	page := v.state(scope)
 	d := page.catalogDrag
 	if d == nil {
@@ -988,7 +989,7 @@ func (v *View) updateCatalogDestination(c *ui.Context, scope svccatalog.Scope) {
 	}
 	if d.kind == catalogGroupDrag {
 		groups := v.groupsForScope(scope)
-		if from := slices.IndexFunc(groups, func(g svccatalog.GroupRecord) bool { return g.ID == d.groupID }); from >= 0 {
+		if from := slices.IndexFunc(groups, func(g app.GroupRecord) bool { return g.ID == d.groupID }); from >= 0 {
 			groups = slices.Delete(groups, from, from+1)
 		}
 		index := min(max(d.targetIndex, 0), len(groups))
@@ -996,7 +997,7 @@ func (v *View) updateCatalogDestination(c *ui.Context, scope svccatalog.Scope) {
 			if slot.placeholder || slot.key == d.key || slot.key.kind != catalogGroupDrag {
 				continue
 			}
-			candidate := slices.IndexFunc(groups, func(g svccatalog.GroupRecord) bool { return g.ID == slot.groupID })
+			candidate := slices.IndexFunc(groups, func(g app.GroupRecord) bool { return g.ID == slot.groupID })
 			if candidate < 0 {
 				continue
 			}
@@ -1082,7 +1083,7 @@ func (v *View) updateCatalogDestination(c *ui.Context, scope svccatalog.Scope) {
 	d.targetGroupID, d.targetIndex = groupID, position
 }
 
-func (v *View) scrollCatalogDrag(c *ui.Context, scope svccatalog.Scope) {
+func (v *View) scrollCatalogDrag(c *ui.Context, scope app.Scope) {
 	t := v.tokens()
 	page := v.state(scope)
 	d := page.catalogDrag
@@ -1122,7 +1123,7 @@ func (v *View) scrollCatalogDrag(c *ui.Context, scope svccatalog.Scope) {
 	c.AnimationFrame()
 }
 
-func (v *View) finishCatalogDrag(c *ui.Context, scope svccatalog.Scope) {
+func (v *View) finishCatalogDrag(c *ui.Context, scope app.Scope) {
 	page := v.state(scope)
 	d := page.catalogDrag
 	if d == nil {
@@ -1157,7 +1158,7 @@ func (v *View) finishCatalogDrag(c *ui.Context, scope svccatalog.Scope) {
 	v.settleCatalogDrag(c, scope, inside && !d.externalDrop)
 }
 
-func (v *View) settleCatalogDrag(c *ui.Context, scope svccatalog.Scope, commit bool) {
+func (v *View) settleCatalogDrag(c *ui.Context, scope app.Scope, commit bool) {
 	t := v.tokens()
 	page := v.state(scope)
 	d := page.catalogDrag
@@ -1180,7 +1181,6 @@ func (v *View) settleCatalogDrag(c *ui.Context, scope svccatalog.Scope, commit b
 	}
 	d.phase = catalogCanceling
 	d.awaitingRelease = !d.released
-	applied := false
 	if commit {
 		d.phase = catalogSettling
 		kind := d.kind
@@ -1192,25 +1192,12 @@ func (v *View) settleCatalogDrag(c *ui.Context, scope svccatalog.Scope, commit b
 		for gid := range d.autoExpanded {
 			autoExpanded = append(autoExpanded, gid)
 		}
-		v.queueCatalogMoveAsync(func() error {
-			if kind == catalogHostDrag {
-				if targetGroupID != "" {
-					if err := v.catalogSvc().MoveHost(hostID, targetGroupID, targetIndex); err != nil {
-						return err
-					}
-				}
-			} else if groupID != "" {
-				if err := v.catalogSvc().MoveGroup(groupID, targetIndex); err != nil {
-					return err
-				}
-			}
-			for _, gid := range autoExpanded {
-				if err := v.catalogSvc().SetGroupCollapsed(gid, false); err != nil {
-					return err
-				}
-			}
-			applied = true
-			return nil
+		move := app.CatalogMove{GroupID: groupID, Position: targetIndex, Expand: autoExpanded}
+		if kind == catalogHostDrag {
+			move.HostID, move.GroupID = hostID, targetGroupID
+		}
+		v.runCatalogEdit(func(ctx context.Context) error {
+			return v.deps.App.MoveCatalogItem(ctx, move)
 		}, func(err error) {
 			if err != nil {
 				v.persistenceNotice(locales.Fn("messageUnableToSaveOrderPreviousPositionsRestored"), err)
@@ -1231,7 +1218,7 @@ func (v *View) settleCatalogDrag(c *ui.Context, scope svccatalog.Scope, commit b
 	d.hoverGroupID, d.hoverStarted = "", time.Time{}
 	d.offset, d.settleSeed, d.settleStarted = ui.Point{}, true, c.Now()
 	d.settleBase = d.origin
-	if commit && !applied && hasPreviewBase {
+	if commit && hasPreviewBase {
 		d.settleBase = previewBase
 	} else {
 		for _, slot := range v.catalogPlan(c, scope) {

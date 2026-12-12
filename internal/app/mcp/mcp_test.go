@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
@@ -37,6 +38,24 @@ import (
 )
 
 // ---------- Test Helpers & In-Process Doubles ----------
+
+// Application tests exercise the real listener lifecycle and call the
+// operations directly. The HTTP adapter has its own end-to-end tests.
+func testRequest(s *Service, keyID string) *Request {
+	return &Request{caller: &Caller{service: s, key: store.MCPKey{ID: keyID}}}
+}
+
+type testServer struct{ ctx context.Context }
+
+func newTestServer(ctx context.Context, _ Config, _ Protocol) Server { return testServer{ctx} }
+
+func (server testServer) Serve(l net.Listener) error {
+	<-server.ctx.Done()
+	return l.Close()
+}
+
+func (testServer) Shutdown(context.Context) error { return nil }
+func (testServer) Close() error                   { return nil }
 
 func bootHeadlessApp(t *testing.T, caps app.Capabilities, prof app.RuntimeProfile) *app.App {
 	t.Helper()
@@ -511,7 +530,7 @@ func TestHeadlessLifecyclePhaseGatingGroupingAndControlAPI(t *testing.T) {
 		t.Fatalf("UpdateHostFacts: %v", err)
 	}
 
-	ctrl, err := New(a, Options{})
+	ctrl, err := New(a, newTestServer, Options{})
 	if err != nil {
 		t.Fatalf("mcp.New: %v", err)
 	}
@@ -550,7 +569,7 @@ func TestHeadlessLifecyclePhaseGatingGroupingAndControlAPI(t *testing.T) {
 	if byID["ssh-1"].OS != "linux" || byID["ssh-1"].OSName != "Debian 12" || byID["ssh-1"].Arch != "amd64" {
 		t.Fatalf("ssh-1 facts = os:%q osName:%q arch:%q", byID["ssh-1"].OS, byID["ssh-1"].OSName, byID["ssh-1"].Arch)
 	}
-	filterIDs := ctrl.ConnectionFilterIDs("ssh-1")
+	filterIDs := mcpadmin.ConnectionFilterIDs(ctrl.ConnectionsSnapshot(), "ssh-1")
 	if len(filterIDs) != 2 || filterIDs[0] != "ssh-1" || filterIDs[1] != "sftp-same" {
 		t.Fatalf("ConnectionFilterIDs(ssh-1) = %v, want [ssh-1 sftp-same]", filterIDs)
 	}
@@ -719,7 +738,7 @@ func TestScopeMCPIsolatedFromScopeTerminalOnStop(t *testing.T) {
 	}
 	savedHost := addTestHost(t, a, ep, "secret-pw")
 
-	ctrl, err := New(a, Options{})
+	ctrl, err := New(a, newTestServer, Options{})
 	if err != nil {
 		t.Fatalf("mcp.New: %v", err)
 	}
@@ -820,7 +839,7 @@ func TestTransferEnqueueControlQuiesceAndPolicy(t *testing.T) {
 	}
 	addTestHost(t, a, ftpEP, "")
 
-	ctrl, err := New(a, Options{})
+	ctrl, err := New(a, newTestServer, Options{})
 	if err != nil {
 		t.Fatalf("mcp.New: %v", err)
 	}
@@ -911,16 +930,16 @@ func TestTransferEnqueueControlQuiesceAndPolicy(t *testing.T) {
 		t.Fatalf("desktopTask.Owner = %q, want desktop", desktopTask.Owner)
 	}
 
-	// Enqueue an MCP upload via Service.Call("files_upload") so operation & task rows are linked.
+	// Enqueue an MCP upload via Request.Call("files_upload") so operation & task rows are linked.
 	rawArgs, _ := json.Marshal(map[string]any{
 		"connection_id": "ftp-tr",
 		"local_path":    allowedFile,
 		"path":          "/srv",
 		"conflict":      "overwrite",
 	})
-	out, err := ctrl.Service().Call(ctx, key.ID, "files_upload", rawArgs)
+	out, err := testRequest(ctrl.Service(), key.ID).Call(ctx, "files_upload", rawArgs)
 	if err != nil {
-		t.Fatalf("Service.Call(files_upload): %v", err)
+		t.Fatalf("Request.Call(files_upload): %v", err)
 	}
 	taskID, ok := out["task_id"].(int)
 	if !ok || taskID <= 0 {
@@ -1014,7 +1033,7 @@ func TestApprovalQueueBidirectionalCancelTimeoutAndRace(t *testing.T) {
 		OperationID: "op-1",
 		KeyID:       "key-1",
 		KeyName:     "agent",
-		Connection:  Connection{ID: "srv-1", Name: "prod", Protocol: "ssh"},
+		Connection:  ConnectionInfo{ID: "srv-1", Name: "prod", Protocol: "ssh"},
 		Command:     "systemctl restart app",
 	}
 
@@ -1175,7 +1194,7 @@ func TestApprovalQueueBidirectionalCancelTimeoutAndRace(t *testing.T) {
 func TestActivityBudgetsIncludeUnterminatedOutput(t *testing.T) {
 	s := NewActivityStore(ActivityLimits{MaxLineBytes: 16, MaxTotalOutputBytes: 32}, nil)
 	defer s.Close()
-	event := Activity{Phase: ActivityStarted, OperationID: "1", Tool: "ssh_exec", KeyID: "k", Connection: Connection{ID: "c"}}
+	event := Activity{Phase: ActivityStarted, OperationID: "1", Tool: "ssh_exec", KeyID: "k", Connection: ConnectionInfo{ID: "c"}}
 	s.Record(event)
 	check := func() ActivityOperationSnapshot {
 		t.Helper()
@@ -1228,7 +1247,7 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	})
 	defer unsub()
 
-	ctrl, err := New(a, Options{ActivityMinOutputInterval: 40 * time.Millisecond})
+	ctrl, err := New(a, newTestServer, Options{ActivityMinOutputInterval: 40 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("mcp.New: %v", err)
 	}
@@ -1245,7 +1264,7 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 		KeyName:     "ci",
 		Tool:        "ssh_exec",
 		Command:     "echo hi",
-		Connection:  Connection{ID: "srv-a", Name: "srv-a", Protocol: "ssh"},
+		Connection:  ConnectionInfo{ID: "srv-a", Name: "srv-a", Protocol: "ssh"},
 		At:          base,
 	})
 	rev1 := act.Rev()
@@ -1254,19 +1273,19 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	}
 	act.Push(Activity{
 		Phase: ActivityOutput, OperationID: "op-burst", KeyID: "k1",
-		Connection: Connection{ID: "srv-a"}, Data: []byte("hel"), At: base.Add(time.Millisecond),
+		Connection: ConnectionInfo{ID: "srv-a"}, Data: []byte("hel"), At: base.Add(time.Millisecond),
 	})
 	act.Push(Activity{
 		Phase: ActivityOutput, OperationID: "op-burst", KeyID: "k1",
-		Connection: Connection{ID: "srv-a"}, Data: []byte("lo\n"), At: base.Add(2 * time.Millisecond),
+		Connection: ConnectionInfo{ID: "srv-a"}, Data: []byte("lo\n"), At: base.Add(2 * time.Millisecond),
 	})
 	act.Push(Activity{
 		Phase: ActivityOutput, OperationID: "op-burst", KeyID: "k1", Stderr: true,
-		Connection: Connection{ID: "srv-a"}, Data: []byte("warn\n"), At: base.Add(3 * time.Millisecond),
+		Connection: ConnectionInfo{ID: "srv-a"}, Data: []byte("warn\n"), At: base.Add(3 * time.Millisecond),
 	})
 	act.Push(Activity{
 		Phase: ActivityFinished, OperationID: "op-burst", KeyID: "k1", Status: "completed",
-		Connection: Connection{ID: "srv-a"}, At: base.Add(4 * time.Millisecond),
+		Connection: ConnectionInfo{ID: "srv-a"}, At: base.Add(4 * time.Millisecond),
 	})
 
 	snap := act.ActivitySnapshot()
@@ -1282,7 +1301,7 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	// Keep srv-0 running; finish srv-1..srv-5 so total sessions cap at 4 and srv-0 survives.
 	for i := range 6 {
 		opID := "sess-op-" + strconv.Itoa(i)
-		c := Connection{ID: "srv-" + strconv.Itoa(i), Name: "srv-" + strconv.Itoa(i), Protocol: "ssh"}
+		c := ConnectionInfo{ID: "srv-" + strconv.Itoa(i), Name: "srv-" + strconv.Itoa(i), Protocol: "ssh"}
 		act.Record(Activity{
 			Phase: ActivityStarted, OperationID: opID, KeyID: "k1", Tool: "ssh_exec",
 			Command: "cmd", Connection: c, At: base.Add(time.Duration(10+i) * time.Second),
@@ -1313,7 +1332,7 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	}
 
 	// Part C: MaxAgentOpsPerSession (5) trims oldest finished ops while keeping running ops.
-	cRun := Connection{ID: "srv-0", Name: "srv-0", Protocol: "ssh"}
+	cRun := ConnectionInfo{ID: "srv-0", Name: "srv-0", Protocol: "ssh"}
 	for i := range 8 {
 		opID := "extra-" + strconv.Itoa(i)
 		act.Record(Activity{
@@ -1378,7 +1397,7 @@ func TestActivityStoreBoundsBatchingTrimMemoryAndMigration(t *testing.T) {
 	input := prefix + tail + "\n"
 	for cut := 1; cut < len("𠮷"); cut++ {
 		storeUTF8 := NewActivityStore(ActivityLimits{MinOutputInterval: 0}, nil)
-		c := Connection{ID: "u"}
+		c := ConnectionInfo{ID: "u"}
 		storeUTF8.Record(Activity{Phase: ActivityStarted, OperationID: "op", KeyID: "k", Connection: c, At: base})
 		split := len(prefix) + cut
 		storeUTF8.Record(Activity{Phase: ActivityOutput, OperationID: "op", KeyID: "k", Connection: c, Data: []byte(input[:split]), At: base})
@@ -1454,7 +1473,7 @@ func TestEndToEndSSHExecWithApprovalQueueAndActivityFeed(t *testing.T) {
 		Name:   "exec-box", Host: srv.host, Port: srv.port, User: "ops",
 	}, "pw-exec")
 
-	ctrl, err := New(a, Options{
+	ctrl, err := New(a, newTestServer, Options{
 		RequireCommandApproval:      true,
 		InteractiveApproverAttached: true,
 		ActivityMinOutputInterval:   -1,
@@ -1500,7 +1519,7 @@ func TestEndToEndSSHExecWithApprovalQueueAndActivityFeed(t *testing.T) {
 	}
 	resCh := make(chan callResult, 1)
 	go func() {
-		out, err := ctrl.Service().Call(ctx, key.ID, "ssh_exec", rawArgs)
+		out, err := testRequest(ctrl.Service(), key.ID).Call(ctx, "ssh_exec", rawArgs)
 		resCh <- callResult{out, err}
 	}()
 	waitUntil(t, 2*time.Second, func() bool { return ctrl.Approvals().Len() == 1 }, "ssh_exec approval did not enqueue")
@@ -1526,7 +1545,7 @@ func TestEndToEndSSHExecWithApprovalQueueAndActivityFeed(t *testing.T) {
 	// 2. Deny -> returns approval_denied without executing on SSH server.
 	execsBefore := srv.execCount.Load()
 	go func() {
-		out, err := ctrl.Service().Call(ctx, key.ID, "ssh_exec", rawArgs)
+		out, err := testRequest(ctrl.Service(), key.ID).Call(ctx, "ssh_exec", rawArgs)
 		resCh <- callResult{out, err}
 	}()
 	waitUntil(t, 2*time.Second, func() bool { return ctrl.Approvals().Len() == 1 }, "second approval did not enqueue")
@@ -1544,7 +1563,7 @@ func TestEndToEndSSHExecWithApprovalQueueAndActivityFeed(t *testing.T) {
 
 	// 3. Stop() while approval is pending cancels it immediately via CancelAll().
 	go func() {
-		out, err := ctrl.Service().Call(ctx, key.ID, "ssh_exec", rawArgs)
+		out, err := testRequest(ctrl.Service(), key.ID).Call(ctx, "ssh_exec", rawArgs)
 		resCh <- callResult{out, err}
 	}()
 	waitUntil(t, 2*time.Second, func() bool { return ctrl.Approvals().Len() == 1 }, "third approval did not enqueue")
@@ -1562,7 +1581,7 @@ func TestEndToEndSSHExecWithApprovalQueueAndActivityFeed(t *testing.T) {
 
 func TestControllerCloseConcurrentCallbacksNoRace(t *testing.T) {
 	a := bootHeadlessApp(t, app.Capabilities{EnableMCP: true}, app.DesktopProfile())
-	ctrl, err := New(a, Options{})
+	ctrl, err := New(a, newTestServer, Options{})
 	if err != nil {
 		t.Fatalf("mcp.New: %v", err)
 	}
@@ -1608,7 +1627,7 @@ func TestApprovalQueueHardeningAndLoopbackListen(t *testing.T) {
 	req := CommandApprovalRequest{
 		OperationID: "op-1",
 		KeyID:       "key-1",
-		Connection:  Connection{ID: "conn-1"},
+		Connection:  ConnectionInfo{ID: "conn-1"},
 		Command:     "echo 1",
 	}
 	err1 := make(chan error, 1)
@@ -1668,7 +1687,7 @@ func TestControllerAutoPruneOptInPreservesExistingAuditRecords(t *testing.T) {
 		t.Fatalf("seed old audit op: %v", err)
 	}
 
-	ctrl, err := New(a, Options{})
+	ctrl, err := New(a, newTestServer, Options{})
 	if err != nil {
 		t.Fatalf("mcp.New: %v", err)
 	}
@@ -1767,7 +1786,7 @@ func TestControllerAutoPruneOptInPreservesExistingAuditRecords(t *testing.T) {
 		t.Fatalf("seed restart old audit op: %v", err)
 	}
 	faultCh := make(chan error, 1)
-	restarted, err := New(a, Options{
+	restarted, err := New(a, newTestServer, Options{
 		OnStorageFault: func(err error) {
 			select {
 			case faultCh <- err:
@@ -1807,7 +1826,7 @@ func TestControllerAutoPruneOptInPreservesExistingAuditRecords(t *testing.T) {
 func TestControllerCloseInstallsFailClosedMCPTransferHooks(t *testing.T) {
 	ctx := t.Context()
 	a := bootHeadlessApp(t, app.Capabilities{EnableMCP: true}, app.DesktopProfile())
-	ctrl, err := New(a, Options{})
+	ctrl, err := New(a, newTestServer, Options{})
 	if err != nil {
 		t.Fatalf("mcp.New: %v", err)
 	}
@@ -1973,7 +1992,7 @@ func startCloseTimeoutUpload(t *testing.T, ctx context.Context, remoteClient fil
 			},
 		},
 	}, app.DesktopProfile())
-	ctrl, err := New(a, Options{})
+	ctrl, err := New(a, newTestServer, Options{})
 	if err != nil {
 		t.Fatalf("mcp.New: %v", err)
 	}
@@ -2022,7 +2041,7 @@ func startCloseTimeoutUpload(t *testing.T, ctx context.Context, remoteClient fil
 		"local_path":    localSrc,
 		"conflict":      "overwrite",
 	})
-	out, err := ctrl.Service().Call(ctx, key.ID, "files_upload", args)
+	out, err := testRequest(ctrl.Service(), key.ID).Call(ctx, "files_upload", args)
 	if err != nil {
 		t.Fatalf("files_upload Call: %v", err)
 	}
@@ -2081,7 +2100,7 @@ func TestControllerCloseTimeoutStillAuditsStrandedCleanupFailure(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("upload worker did not create staging file")
 	}
-	if err := a.Transfer().Remove(taskID); err != nil {
+	if err := a.Transfer().Remove(taskID, svctransfer.OwnerMCP); err != nil {
 		t.Fatalf("Transfer.Remove: %v", err)
 	}
 	select {
@@ -2100,7 +2119,7 @@ func TestControllerCloseTimeoutStillAuditsStrandedCleanupFailure(t *testing.T) {
 	if _, err := a.Transfer().Enqueue(request); err == nil {
 		t.Fatal("Enqueue(OwnerMCP) unexpectedly succeeded after Controller.Close")
 	}
-	if err := a.Transfer().Resume(taskID); err == nil {
+	if err := a.Transfer().Resume(taskID, svctransfer.OwnerMCP); err == nil {
 		t.Fatal("Resume(MCP task) unexpectedly succeeded after Controller.Close")
 	}
 

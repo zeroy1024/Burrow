@@ -15,11 +15,12 @@ import (
 	"testing"
 	"time"
 
+	mcpapp "github.com/zeroy1024/Burrow/internal/app/mcp"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
 
 type listenerTestBackend struct {
-	Backend
+	mcpapp.Backend
 	stops     int
 	available func(context.Context) error
 }
@@ -39,6 +40,16 @@ func (b *listenerTestBackend) Quiesce(context.Context, string, bool) error {
 	return nil
 }
 
+func startReserved(t *testing.T, s *mcpapp.Service, cfg mcpapp.Config, listener net.Listener) {
+	t.Helper()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Configure(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestConfigureUnavailableAddressKeepsExistingListener(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "burrow.db"))
@@ -51,7 +62,7 @@ func TestConfigureUnavailableAddressKeepsExistingListener(t *testing.T) {
 		}
 	})
 	backend := &listenerTestBackend{}
-	s, err := NewService(ctx, db, backend, "test", nil)
+	s, err := mcpapp.NewService(ctx, db, backend, "test", nil, NewServer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,9 +75,8 @@ func TestConfigureUnavailableAddressKeepsExistingListener(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	old := Config{Enabled: true, Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, RetentionDays: 30}
-	s.config = old
-	s.serve(old, listener)
+	old := mcpapp.Config{Enabled: true, Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, RetentionDays: 30}
+	startReserved(t, s, old, listener)
 	if err := s.Configure(ctx, old); err != nil {
 		t.Fatal(err)
 	}
@@ -88,12 +98,12 @@ func TestConfigureUnavailableAddressKeepsExistingListener(t *testing.T) {
 	if found, err := db.ReadSetting(ctx, "mcp", &raw); err != nil || !found {
 		t.Fatalf("read saved listener: found=%v, err=%v", found, err)
 	}
-	var saved Config
+	var saved mcpapp.Config
 	if err := json.Unmarshal(raw, &saved); err != nil || saved != old {
 		t.Fatalf("saved listener changed after failed edit: %v, err=%v", saved, err)
 	}
 
-	s.storageFault(context.DeadlineExceeded)
+	s.FailStorage(context.DeadlineExceeded)
 	if err := s.Configure(ctx, old); err != nil {
 		t.Fatalf("could not recover the faulted listener on its current address: %v", err)
 	}
@@ -102,7 +112,7 @@ func TestConfigureUnavailableAddressKeepsExistingListener(t *testing.T) {
 	}
 }
 
-func startTestHTTPService(t *testing.T, backend Backend) (*Service, *store.Store, string, string) {
+func startTestHTTPService(t *testing.T, backend mcpapp.Backend) (*mcpapp.Service, *store.Store, string, string) {
 	t.Helper()
 	ctx := t.Context()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "burrow.db"))
@@ -114,7 +124,7 @@ func startTestHTTPService(t *testing.T, backend Backend) (*Service, *store.Store
 			t.Error(err)
 		}
 	})
-	s, err := NewService(ctx, db, backend, "test", nil)
+	s, err := mcpapp.NewService(ctx, db, backend, "test", nil, NewServer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,9 +138,8 @@ func startTestHTTPService(t *testing.T, backend Backend) (*Service, *store.Store
 		t.Fatal(err)
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
-	cfg := Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}
-	s.config = cfg
-	s.serve(cfg, listener)
+	cfg := mcpapp.Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30}
+	startReserved(t, s, cfg, listener)
 	_, secret, err := s.CreateKey(ctx, store.MCPKey{Name: "http-stop-test"})
 	if err != nil {
 		t.Fatal(err)
@@ -187,12 +196,6 @@ func TestStopDrainsPreconnectedAndStalledHTTPClients(t *testing.T) {
 	}
 	if _, running, _, _ := s.Status(); running {
 		t.Fatal("MCP service still reported running after Stop")
-	}
-	s.mu.Lock()
-	inFlight := s.inFlight
-	s.mu.Unlock()
-	if inFlight != 0 {
-		t.Fatalf("inFlight = %d after Stop, want 0", inFlight)
 	}
 	if conn, err := net.DialTimeout("tcp4", addr, 200*time.Millisecond); err == nil {
 		_ = conn.Close()
@@ -337,13 +340,8 @@ func TestStopReturnsCallerDeadlineWhenInFlightRefusesToDrain(t *testing.T) {
 
 func TestConfigureStopBoundsInFlightWaitWithoutCallerDeadline(t *testing.T) {
 	origGrace := mcpGracefulShutdownTimeout
-	origDrain := mcpInFlightDrainTimeout
 	mcpGracefulShutdownTimeout = 30 * time.Millisecond
-	mcpInFlightDrainTimeout = 80 * time.Millisecond
-	t.Cleanup(func() {
-		mcpGracefulShutdownTimeout = origGrace
-		mcpInFlightDrainTimeout = origDrain
-	})
+	t.Cleanup(func() { mcpGracefulShutdownTimeout = origGrace })
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -396,7 +394,8 @@ func TestConfigureStopBoundsInFlightWaitWithoutCallerDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Configure with deadline-less ctx and wedged handler = %v, want context.DeadlineExceeded", err)
 	}
-	if elapsed := time.Since(start); elapsed > time.Second {
+	// Use the application’s production five-second drain budget.
+	if elapsed := time.Since(start); elapsed > 6*time.Second {
 		t.Fatalf("Configure took %v, expected bounded drain timeout", elapsed)
 	}
 	unblock()

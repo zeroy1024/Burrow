@@ -5,10 +5,10 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 type sshPromptUIState struct {
@@ -94,7 +94,7 @@ func (s *Shell) renderSSHPromptModal(c *ui.Context) {
 	answer := func(accepted bool) {
 		if isHostKey {
 			if accepted {
-				p.RespondHostKey(svcconn.HostKeyDecision{Trusted: true})
+				p.RespondHostKey(coreapp.HostKeyDecision{Trusted: true})
 			} else {
 				p.Cancel()
 			}
@@ -102,7 +102,7 @@ func (s *Shell) renderSSHPromptModal(c *ui.Context) {
 			secret := s.promptUI.secret
 			s.promptUI.secret = ""
 			if accepted {
-				p.RespondAuth(svcconn.AuthPromptReply{Accepted: true, Secret: secret})
+				p.RespondAuth(coreapp.AuthPromptReply{Accepted: true, Secret: secret})
 			} else {
 				p.Cancel()
 			}

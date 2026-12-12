@@ -404,7 +404,7 @@ func (s *Service) CheckFile(ctx context.Context, keyID, connectionID, side, name
 }
 
 func (s *Service) CheckFileForOS(ctx context.Context, keyID, connectionID, side, remoteOS, name, action string, client fileclient.Client, aliases ...string) error {
-	return s.CheckFileForConnection(ctx, keyID, Connection{ID: connectionID, OS: remoteOS}, side, name, action, client, aliases...)
+	return s.CheckFileForConnection(ctx, keyID, Connection{ConnectionInfo: ConnectionInfo{ID: connectionID, OS: remoteOS}}, side, name, action, client, aliases...)
 }
 
 func (s *Service) CheckFileForConnection(ctx context.Context, keyID string, c Connection, side, name, action string, client fileclient.Client, aliases ...string) error {

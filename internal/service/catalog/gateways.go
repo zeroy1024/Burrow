@@ -35,7 +35,7 @@ func (g GatewayRecord) Clone() GatewayRecord {
 		g.SOCKS = &cp
 	}
 	if g.WG != nil {
-		cp := cloneWGConfig(*g.WG)
+		cp := g.WG.Clone()
 		g.WG = &cp
 	}
 	return g
@@ -95,13 +95,6 @@ func GatewayReference(selection string) string {
 		return ""
 	}
 	return selection
-}
-
-func cloneWGConfig(cfg profile.WireGuardConfig) profile.WireGuardConfig {
-	cfg.Addresses = slices.Clone(cfg.Addresses)
-	cfg.AllowedIPs = slices.Clone(cfg.AllowedIPs)
-	cfg.DNS = slices.Clone(cfg.DNS)
-	return cfg
 }
 
 func splitWGList(value string) []string {
@@ -220,7 +213,7 @@ func (r gatewayResolver) gatewayRoute(id string, visiting []string) ([]string, e
 
 func (r gatewayResolver) captureEndpointRoute(ep profile.Endpoint) ([]profile.GatewayHop, error) {
 	if ep.GatewayRoute != nil {
-		hops := cloneGatewayHops(*ep.GatewayRoute)
+		hops := profile.CloneGatewayHops(*ep.GatewayRoute)
 		return hops, profile.ValidateRoute(hops)
 	}
 	ids, err := r.hostRoute(ep.ID, ep.Gateway, nil)
@@ -247,7 +240,7 @@ func (r gatewayResolver) captureEndpointRoute(ep profile.Endpoint) ([]profile.Ga
 			opts := *g.SOCKS
 			hop.SOCKS = &opts
 		default:
-			opts := cloneWGConfig(*g.WG)
+			opts := g.WG.Clone()
 			hop.WG = &opts
 		}
 		route = append(route, hop)

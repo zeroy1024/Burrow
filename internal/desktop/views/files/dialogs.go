@@ -1,20 +1,15 @@
 package filesview
 
 import (
-	"context"
 	"fmt"
-	"path"
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	"github.com/zeroy1024/Burrow/internal/infra/localfs"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 type fileActionDialog struct {
@@ -37,9 +32,7 @@ func (v *View) renderDialogs(c *ui.Context) {
 			v.renderActionModal(c)
 		}
 	}
-	if v.currentConflict() != nil {
-		v.renderConflictModal(c)
-	}
+	v.renderConflictModal(c)
 }
 
 func (v *View) renderPreviewModal(c *ui.Context, dialog *fileActionDialog) {
@@ -91,7 +84,6 @@ func (v *View) renderPreviewModal(c *ui.Context, dialog *fileActionDialog) {
 	})
 	if !open {
 		v.setDialog(nil)
-		v.advanceConflicts()
 	}
 }
 
@@ -166,7 +158,6 @@ func (v *View) renderActionModal(c *ui.Context) {
 	}
 	if !open {
 		v.setDialog(nil)
-		v.advanceConflicts()
 	}
 }
 
@@ -175,12 +166,8 @@ func fileActionNameError(dialog *fileActionDialog) string {
 		return ""
 	}
 	name := dialog.name
-	invalid := strings.TrimSpace(name) == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00")
-	if !dialog.pane.remote {
-		invalid = invalid || !localfs.ValidName(name)
-	}
-	if invalid {
-		return locales.T("messageEnterAValidNameWithoutAndDoNotUseOr")
+	if err := app.CheckFileName(dialog.pane.remote, name); err != nil {
+		return locales.ErrorText(err).String()
 	}
 	for _, entry := range dialog.pane.directories[dialog.pane.path] {
 		if dialog.kind == "rename" && entry.name == dialog.original {
@@ -227,34 +214,9 @@ func (v *View) applyFileAction(dialog *fileActionDialog) bool {
 	}
 	dialog.busy, dialog.errorText = true, locales.Text{}
 	client, ctx := run.client, run.ctx
-	remote := pane.remote
+	action := app.FileAction{Kind: kind, Directory: directory, Name: name, Selected: fileItems(selected)}
 	v.goWorker(func() {
-		var err error
-		var reveal string
-		switch kind {
-		case "mkdir":
-			reveal = svctransfer.Join(remote, directory, name)
-			err = client.Mkdir(ctx, reveal)
-		case "rename":
-			reveal = svctransfer.Join(remote, directory, name)
-			if selected[0].path != reveal {
-				err = client.Rename(ctx, selected[0].path, reveal, fileclient.RenameOptions{NoReplace: true})
-			}
-		case "delete":
-			if len(selected) == 0 {
-				err = locales.Err("messageNoItemsSelectedForDeletion")
-			}
-			for index, entry := range selected {
-				if err != nil {
-					break
-				}
-				if err = removeFileTree(ctx, client, entry.path, 0); err != nil {
-					err = locales.Errf("messageDeletedItems", index, len(selected), entry.name, err)
-				}
-			}
-		default:
-			err = locales.Errf("messageUnsupportedFileOperation", kind)
-		}
+		reveal, err := client.Apply(ctx, action)
 		v.runOnUI(func() {
 			dialog.busy = false
 			if err != nil {
@@ -283,45 +245,15 @@ func (v *View) applyFileAction(dialog *fileActionDialog) bool {
 	return false
 }
 
-// Lstat is repeated at every level: links are unlinked, never traversed.
-// A malicious server cannot turn a recursive deletion into a parent traversal.
-func removeFileTree(ctx context.Context, client fileclient.Client, location string, depth int) error {
-	if remover, ok := client.(fileclient.TreeRemover); ok {
-		return remover.RemoveTree(ctx, location)
-	}
-	if depth > 256 {
-		return locales.Err("messageDirectoryNestingIsTooDeepDeletionStopped")
-	}
-	entry, err := client.Stat(ctx, location)
-	if err != nil {
-		return err
-	}
-	if entry.Directory && !entry.Symlink {
-		entries, err := client.ReadDir(ctx, location)
-		if err != nil {
-			return err
-		}
-		for _, child := range entries {
-			if child.Name == "" || child.Name == "." || child.Name == ".." || strings.ContainsAny(child.Name, "/\x00") {
-				return locales.Err("messageTheServerReturnedAnInvalidDirectoryEntry")
-			}
-			if err := removeFileTree(ctx, client, path.Join(location, child.Name), depth+1); err != nil {
-				return err
-			}
-		}
-	}
-	return client.Remove(ctx, location, entry.Directory && !entry.Symlink)
-}
-
 func (v *View) renderConflictModal(c *ui.Context) {
 	t := v.theme()
 	conflict := v.currentConflict()
 	if conflict == nil {
 		return
 	}
-	entry := conflict.req.Entry
+	entry := conflict.Request.Entry
 	open := true
-	var choice int
+	var choice app.ConflictAction
 	result := uikit.Modal(c.Key(conflict), &open, uikit.ModalProps{
 		Compact: true,
 		Width:   t.Size.HostDialogWidth,
@@ -331,36 +263,32 @@ func (v *View) renderConflictModal(c *ui.Context) {
 		uikit.Text(c, entry.Name, uikit.TextProps{Style: uikit.TextHeadline})
 		uikit.Text(
 			c,
-			locales.T("messageDestination")+svctransfer.Join(!conflict.req.SourceRemote, conflict.req.TargetDir, entry.Name),
+			locales.T("messageDestination")+app.JoinFilePath(!conflict.Request.SourceRemote, conflict.Request.TargetDir, entry.Name),
 			uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
 		)
 		uikit.Checkbox(c, &conflict.applyAll, locales.T("messageApplyThisChoiceToAllConflicts"), uikit.CheckProps{Motion: v.motion(c)})
 		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
 			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
 			if uikit.Button(c, locales.T("messageSkip"), uikit.ButtonProps{}).Clicked() {
-				choice = int(svctransfer.ConflictSkip)
+				choice = app.ConflictSkip
 			}
 			if uikit.Button(c, locales.T("messageKeepBoth"), uikit.ButtonProps{}).Clicked() {
-				choice = int(svctransfer.ConflictRename)
+				choice = app.ConflictRename
 			}
 			if uikit.Button(c, locales.T("messageOverwrite"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).Clicked() {
-				choice = int(svctransfer.ConflictOverwrite)
+				choice = app.ConflictOverwrite
 			}
 		})
 	})
 	if choice == 0 && result.Submit {
-		choice = int(svctransfer.ConflictOverwrite)
+		choice = app.ConflictOverwrite
 	}
 	if choice != 0 {
 		conflict.choice = choice
 		result.Close()
 	}
 	if !open {
-		if conflict.choice != 0 {
-			v.resolveActiveConflict()
-		} else {
-			v.cancelActiveConflict()
-		}
+		v.answerConflict(conflict)
 	}
 }
 

@@ -22,9 +22,9 @@ import (
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
@@ -536,16 +536,7 @@ func TestGroupModalsAndPersistenceRollback(t *testing.T) {
 	sshProd, sshStaging, fileProd, webHost, _, _ := seedTestCatalog(t, core.Catalog())
 	host := &stubShellActions{}
 
-	var saveErr error
-	var saveCalls atomic.Int32
-	v := New(Deps{
-		App:  core,
-		Host: host,
-		SaveCatalog: func(ctx context.Context, vaultChanges *store.VaultChanges) error {
-			saveCalls.Add(1)
-			return saveErr
-		},
-	})
+	v := New(Deps{App: core, Host: host})
 	t.Cleanup(v.Close)
 
 	// Group creation validation.
@@ -561,7 +552,7 @@ func TestGroupModalsAndPersistenceRollback(t *testing.T) {
 	}
 
 	// Failed save rolls back optimistic group creation and surfaces danger toast.
-	saveErr = errors.New("disk full")
+	core.SetWorkspaceSnapshot(func() workspace.Snapshot { return workspace.Snapshot{Version: -1} })
 	v.submitGroupDraft(svccatalog.ScopeSSH, "", "Lab")
 	v.Wait()
 	if _, exists := v.findGroupByName(svccatalog.ScopeSSH, "Lab"); exists {
@@ -572,7 +563,7 @@ func TestGroupModalsAndPersistenceRollback(t *testing.T) {
 	}
 
 	// Successful group creation clears query and persists.
-	saveErr = nil
+	core.SetWorkspaceSnapshot(nil)
 	v.SetQuery(svccatalog.ScopeSSH, "filter")
 	v.submitGroupDraft(svccatalog.ScopeSSH, "", "Lab")
 	v.Wait()
@@ -794,18 +785,9 @@ func TestDeleteSiteFlowAndTransfers(t *testing.T) {
 	}
 
 	var deletedIDs []string
-	var failDelete atomic.Bool
-	failDelete.Store(true)
-
 	v := New(Deps{
 		App:  core,
 		Host: &stubShellActions{},
-		DeleteSite: func(ctx context.Context, hostID string) error {
-			if failDelete.Load() {
-				return errors.New("busy gateway")
-			}
-			return core.DeleteSite(ctx, hostID)
-		},
 		OnSiteDeleted: func(hostID string) {
 			deletedIDs = append(deletedIDs, hostID)
 		},
@@ -818,18 +800,19 @@ func TestDeleteSiteFlowAndTransfers(t *testing.T) {
 	}
 
 	// First attempt fails -> modal stays open with error banner.
+	core.Transfer().SetStoreErr(errors.New("transfer storage error"))
 	v.OpenDeleteHost(sftpHost.ID)
 	v.confirmDeleteSite(svccatalog.ScopeFiles)
 	v.Wait()
-	if got := v.state(svccatalog.ScopeFiles).draft.deleteError.String(); !strings.Contains(got, "busy gateway") {
-		t.Fatalf("deleteError = %q, want error mentioning busy gateway", got)
+	if got := v.state(svccatalog.ScopeFiles).draft.deleteError.String(); !strings.Contains(got, "transfer storage error") {
+		t.Fatalf("deleteError = %q, want error mentioning transfer storage error", got)
 	}
 	if len(deletedIDs) != 0 {
 		t.Fatalf("OnSiteDeleted called on failed delete: %v", deletedIDs)
 	}
 
 	// Second attempt succeeds via real App.DeleteSite saga.
-	failDelete.Store(false)
+	core.Transfer().SetStoreErr(nil)
 	v.confirmDeleteSite(svccatalog.ScopeFiles)
 	v.Wait()
 	if core.Catalog().HasHost(sftpHost.ID) {

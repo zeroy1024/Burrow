@@ -271,7 +271,7 @@ func (v *View) E2ESessions() []E2ESessionSnapshot {
 				Address: s.endpoint.Host,
 			}
 			if s.connection != nil {
-				item.GroupID = s.connection.id
+				item.GroupID = s.connection.ID()
 			}
 			if s.ssh != nil {
 				item.ShellReturned = s.ssh.Stream() != nil
@@ -484,7 +484,7 @@ func (v *View) E2ESessions(c *ui.Context) []E2EFileSession {
 			item.Error = s.errorText.String()
 		}
 		if s.connection != nil {
-			item.GroupID = s.connection.id
+			item.GroupID = s.connection.ID
 		}
 		out = append(out, item)
 	}
@@ -687,7 +687,7 @@ func dockerIntegrationSnapshot() {
 		Transferred, Total, RunTransferred, RunTotal                      int64
 		Speed                                                             float64
 	}
-	catSnap := s.core.Catalog().Snapshot()
+	catSnap := s.core.CatalogSnapshot()
 	transferTasks := s.core.Transfer().E2ETasks()
 	out := struct {
 		Sessions                   []sessionInfo
@@ -724,7 +724,7 @@ func dockerIntegrationSnapshot() {
 		SSHGroups:         dockerIntegrationGroups(catSnap, svccatalog.ScopeSSH),
 		FileGroups:        dockerIntegrationGroups(catSnap, svccatalog.ScopeFiles),
 	}
-	if err := s.core.Catalog().LoadErrors().Catalog; err != nil {
+	if err := s.core.LoadErrors().Catalog; err != nil {
 		out.CatalogError = err.Error()
 	}
 	out.CatalogVersion = 1 // Store.Open has validated the schema version.
@@ -1054,7 +1054,7 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
 		mygo.App.SetPath(mygo.PathUserData, directory)
 		return directory, nil
 	}''')
-    content = replace_once(content, "func LegacyCredentialStore() svccatalog.LegacyCredentialStore {", '''func LegacyCredentialStore() svccatalog.LegacyCredentialStore {
+    content = replace_once(content, "func LegacyCredentialStore() app.LegacyCredentialStore {", '''func LegacyCredentialStore() app.LegacyCredentialStore {
 	if _, err := DockerIntegrationConfigDir(); err == nil {
 		return legacyCredentialStoreAdapter{module: mygo.Secrets.Service("dev.burrow.app.integration")}
 	}''')
@@ -1063,7 +1063,7 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
     original = repo / "internal/desktop/shell/lifecycle.go"
     replacement = overlay_dir / "shell_lifecycle.go"
     content = replace_once(original.read_text(), "func (s *Shell) beginStartup() {", """func (s *Shell) beginStartup() {
-	if s.core.Catalog().VaultStatus().State == "pending_migration" {
+	if s.core.VaultStatus().State == "pending_migration" {
 		dockerIntegrationAutoMigrate(s)
 		return
 	}""")
@@ -1224,7 +1224,7 @@ func (secrets) DeleteSecret(service, account string) error {
     original = repo / "main.go"
     replacement = overlay_dir / "main.go"
     content = replace_once(original.read_text(), "import (", 'import (\n "os"\n "path/filepath"\n _ "github.com/egoist/mygo/plugins/automation"')
-    content = replace_once(content, "if err := desktop.Run(); err != nil {", '''err := desktop.Run()
+    content = replace_once(content, "if err := desktop.Run(mcp.NewServer); err != nil {", '''err := desktop.Run(mcp.NewServer)
     status := "ok"
     if err != nil { status = "error" }
     if writeErr := os.WriteFile(filepath.Join(os.Getenv("BURROW_INTEGRATION_CONFIG"), "app-exit-status"), []byte(status), 0600); writeErr != nil { log.Fatal(writeErr) }

@@ -3,12 +3,10 @@ package mcpview
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,46 +14,25 @@ import (
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	"github.com/zeroy1024/Burrow/internal/infra/shellcmd"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 type mcpData struct {
-	connections                         []mcpctrl.Connection
-	payload                             *store.MCPAuditPayload
-	detailView                          *mcpAuditItem
-	detail                              *store.MCPOperation
-	detailMissing                       bool
-	keys                                []store.MCPKey
-	policies                            []store.MCPPolicy
-	operations                          []store.MCPOperation
-	tasks                               map[int]store.MCPTask
-	total, filtered, calls, intercepted int
+	mcpadmin.Data
+	detailView *mcpAuditItem
 }
 
 func isBenignMCPError(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, mcpctrl.ErrAppUnavailable)
+	return errors.Is(err, context.Canceled) || errors.Is(err, mcpadmin.ErrAppUnavailable)
 }
 
-func (v *View) connections() []mcpctrl.Connection {
+func (v *View) connections() []mcpadmin.Connection {
 	if v.deps.MCP == nil {
 		return nil
 	}
 	return v.deps.MCP.ConnectionsSnapshot()
-}
-
-func (v *View) connectionFilterIDs(id string) []string {
-	if v.deps.MCP == nil {
-		if id == "" || id == "all" {
-			return nil
-		}
-		return []string{id}
-	}
-	return v.deps.MCP.ConnectionFilterIDs(id)
 }
 
 func (v *View) grantTemplates() []mcpKeyGrant {
@@ -87,169 +64,62 @@ func cloneMCPGrants(grants []mcpKeyGrant) []mcpKeyGrant {
 	return cloned
 }
 
-func (g *mcpKeyGrant) updatePermissions() {
-	g.AllowRead, g.AllowWrite, g.AllowExec = false, false, false
-	for _, s := range g.Sources {
-		g.AllowRead, g.AllowWrite, g.AllowExec = g.AllowRead || s.Read, g.AllowWrite || s.Write, g.AllowExec || s.Exec
-	}
-}
-
-func (g *mcpKeyGrant) setPermission(capability string, enabled bool) {
-	for i := range g.Sources {
-		if enabled && i != 0 {
-			continue
-		}
-		switch capability {
-		case "read":
-			g.Sources[i].Read = enabled
-		case "write":
-			g.Sources[i].Write = enabled
-		case "exec":
-			g.Sources[i].Exec = enabled
-		}
-	}
-	g.updatePermissions()
-}
-
-func (g *mcpKeyGrant) loadPermissions(grants []store.MCPGrant) {
-	legacyFiles := false
-	for i := range g.Sources {
-		source := &g.Sources[i]
-		for _, grant := range grants {
-			if grant.ConnectionID != source.ConnectionID {
-				continue
-			}
-			if grant.EndpointDigest != source.EndpointDigest {
-				g.Warning = locales.Key("messageConnectionDetailsChangedAndThePreviousGrantIsInvalidSelectPermissionsAgainAnd")
-				continue
-			}
-			source.Read, source.Write, source.Exec = grant.Read, grant.Write, grant.Exec
-			legacyFiles = legacyFiles || i > 0 && (grant.Read || grant.Write)
-		}
-	}
-	if legacyFiles && g.Warning.Empty() {
-		g.Warning = locales.Key("messageShownAsOneConnectionExistingFileGrantsRetainTheOriginalSftpSettingsNew")
-	}
-	g.updatePermissions()
-}
-
-func (v *View) auditFilter() store.MCPOperationFilter {
+func (v *View) auditQuery() mcpadmin.AuditQuery {
 	if v.state.auditResultFilter != "policy" {
 		v.state.auditPolicyID = ""
 	}
-	f := store.MCPOperationFilter{Limit: 20, Offset: max(v.state.auditPage-1, 0) * 20}
-	if v.state.auditApprovalFilter != "all" {
-		f.Approval = v.state.auditApprovalFilter
+	q := mcpadmin.AuditQuery{
+		Page: v.state.auditPage, ConnectionID: v.state.auditConnFilter, KeyID: v.state.auditKeyFilter,
+		PolicyID: v.state.auditPolicyID, Action: v.state.auditTypeFilter, Result: v.state.auditResultFilter,
+		Approval: v.state.auditApprovalFilter, Period: v.state.auditTimeFilter,
 	}
-	if v.state.auditKeyFilter != "all" {
-		f.KeyID = v.state.auditKeyFilter
+	if v.state.auditDrawerOpen {
+		q.DetailID = v.state.selectedAuditID
 	}
-	f.ConnectionIDs = v.connectionFilterIDs(v.state.auditConnFilter)
-	if v.state.auditTypeFilter != "all" {
-		if v.state.auditTypeFilter == "policy." {
-			f.ActionPrefix = "policy."
-		} else if v.state.auditTypeFilter == "mcp." {
-			f.ActionPrefix = "mcp."
-		} else {
-			f.Action = v.state.auditTypeFilter
-		}
-	}
-	switch v.state.auditResultFilter {
-	case "policy":
-		f.PolicyID = v.state.auditPolicyID
-	case "intercepted":
-		f.Statuses = []string{"intercepted", "partial_intercepted"}
-	case "denied":
-		f.Statuses = []string{"permission_denied", "authentication_failed"}
-	case "done":
-		f.Status = "completed"
-	case "failed":
-		f.Status = "failed"
-	}
-	if v.state.auditTimeFilter == "today" {
-		now := time.Now()
-		f.Since = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	} else if v.state.auditTimeFilter == "7d" {
-		f.Since = time.Now().AddDate(0, 0, -7)
-	} else if v.state.auditTimeFilter == "30d" {
-		f.Since = time.Now().AddDate(0, 0, -30)
-	}
-	return f
+	return q
 }
 
-func (v *View) auditQuerySignature(f store.MCPOperationFilter, detailID string) string {
-	return fmt.Sprintf("%d/%d/%s/%v/%s/%s/%s/%v/%s/%s/%s/%s",
-		f.Limit, f.Offset, f.KeyID, f.ConnectionIDs, f.Action, f.ActionPrefix,
-		f.Status, f.Statuses, f.PolicyID, v.state.auditTimeFilter, detailID, f.Approval)
-}
-
-func readData(ctx context.Context, ctrl *mcpctrl.Controller, filter store.MCPOperationFilter, detailID, locale string) (mcpData, error) {
-	data := mcpData{connections: ctrl.ConnectionsSnapshot()}
-	var err error
-	data.keys, err = ctrl.ListKeys(ctx)
+func readData(ctx context.Context, ctrl mcpadmin.Controller, query mcpadmin.AuditQuery, locale string) (mcpData, error) {
+	records, err := ctrl.ReadAdminData(ctx, query)
+	data := mcpData{Data: records}
+	if err != nil || records.Detail == nil {
+		return data, err
+	}
+	detail := records.Detail
+	var task mcpadmin.Task
+	if detail.Task != nil {
+		task = *detail.Task
+	}
+	view, err := mcpAuditView(detail.Operation, detail.Files, task, locale)
 	if err != nil {
 		return data, err
 	}
-	data.policies, err = ctrl.ListPolicies(ctx)
-	if err != nil {
+	view.FileTotal, view.FileCounts = detail.FileTotal, detail.FileStates
+	if err := mcpAuditPayloadView(&view, detail.Operation, detail.Payload); err != nil {
 		return data, err
 	}
-	page, err := ctrl.ListOperations(ctx, filter)
-	if err != nil {
-		return data, err
-	}
-	data.operations = page.Operations
-	data.filtered = page.Filtered
-	data.total = page.Total
-	data.calls = page.TodayCalls
-	data.intercepted = page.TodayIntercepted
-	data.tasks = page.Tasks
-	if detailID != "" {
-		detail, err := ctrl.OperationDetail(ctx, detailID)
-		if errors.Is(err, sql.ErrNoRows) {
-			data.detailMissing = true
-		} else if err != nil {
-			return data, err
-		} else {
-			op := detail.Operation
-			data.detail = &op
-			data.payload = detail.Payload
-			var task store.MCPTask
-			if detail.Task != nil {
-				task = *detail.Task
-			}
-			view, err := mcpAuditView(op, detail.Files, task, locale)
-			if err != nil {
-				return data, err
-			}
-			view.FileTotal, view.FileCounts = detail.FileTotal, detail.FileStates
-			if err := mcpAuditPayloadView(&view, op, detail.Payload); err != nil {
-				return data, err
-			}
-			data.detailView = &view
-		}
-	}
+	data.detailView = &view
 	return data, nil
 }
 
 func (v *View) applyData(data mcpData, locale string) error {
-	audits := make([]mcpAuditItem, 0, len(data.operations))
-	for _, op := range data.operations {
-		view, err := mcpAuditView(op, nil, data.tasks[op.TaskID], locale)
+	audits := make([]mcpAuditItem, 0, len(data.Page.Operations))
+	for _, op := range data.Page.Operations {
+		view, err := mcpAuditView(op, nil, data.Page.Tasks[op.TaskID], locale)
 		if err != nil {
 			return err
 		}
 		audits = append(audits, view)
 	}
-	v.state.rawKeys, v.state.rawPolicies = data.keys, data.policies
-	v.state.todayCalls, v.state.todayIntercepts = data.calls, data.intercepted
-	v.state.auditTotal, v.state.auditFiltered = data.total, data.filtered
+
+	v.state.todayCalls, v.state.todayIntercepts = data.Page.TodayCalls, data.Page.TodayIntercepted
+	v.state.auditTotal, v.state.auditFiltered = data.Page.Total, data.Page.Filtered
 	v.state.keys = nil
-	for _, key := range data.keys {
+	for _, key := range data.Keys {
 		grants := v.grantTemplates()
 		var summary []string
 		for i := range grants {
-			grants[i].loadPermissions(key.Grants)
+			grants[i].LoadPermissions(key.Grants)
 			var capabilities []string
 			if grants[i].AllowRead {
 				capabilities = append(capabilities, locales.T("messageRead"))
@@ -281,21 +151,21 @@ func (v *View) applyData(data mcpData, locale string) error {
 		})
 	}
 	v.state.policies = nil
-	for _, p := range data.policies {
+	for _, p := range data.Policies {
 		view := mcpPolicy{
 			Effect: p.Decision(),
 			ID:     p.ID, Version: p.Version, Name: p.Name, Description: p.Description, Enabled: p.Enabled,
 			Category: p.Category, AllConnections: p.AllConnections, Connections: slices.Clone(p.ConnectionIDs),
 			AllKeys: p.AllKeys, KeyIDs: slices.Clone(p.KeyIDs), HitsSummary: "—",
 		}
-		for _, key := range data.keys {
+		for _, key := range data.Keys {
 			if slices.Contains(p.KeyIDs, key.ID) {
 				view.KeyNames = append(view.KeyNames, key.Name)
 			}
 		}
 		var names []string
 		seen := map[string]bool{}
-		for _, c := range data.connections {
+		for _, c := range data.Connections {
 			matches := slices.Contains(p.ConnectionIDs, c.ID)
 			if p.AllConnections {
 				matches = p.Category == "files" && c.Supports("read") || p.Category == "ssh" && c.Supports("exec")
@@ -335,7 +205,7 @@ func (v *View) applyData(data mcpData, locale string) error {
 		v.state.policies = append(v.state.policies, view)
 	}
 	v.state.audits = audits
-	if data.detailMissing {
+	if data.DetailMissing {
 		v.state.selectedAuditID = ""
 		v.state.auditDrawerOpen = false
 	}
@@ -405,53 +275,33 @@ func (v *View) runWork(work func() error, done func(error)) {
 }
 
 func (v *View) queuedTasks(keyID string) int {
-	if v.deps.App == nil || v.deps.App.Transfer() == nil {
+	if v.deps.MCP == nil {
 		return 0
 	}
-	count := 0
-	for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
-		if task.Owner == svctransfer.OwnerMCP && task.MCPKeyID == keyID && task.State == svctransfer.Queued {
-			count++
-		}
-	}
-	return count
+	return v.deps.MCP.QueuedTasksForKey(keyID)
 }
 
 func (v *View) pausedTasks() int {
-	if v.deps.MCP != nil {
-		return v.deps.MCP.StatusSnapshot().PausedTasks
-	}
-	if v.deps.App == nil || v.deps.App.Transfer() == nil {
+	if v.deps.MCP == nil {
 		return 0
 	}
-	count := 0
-	for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
-		if task.Owner == svctransfer.OwnerMCP && task.State == svctransfer.Paused {
-			count++
-		}
-	}
-	return count
+	return v.deps.MCP.StatusSnapshot().PausedTasks
 }
 
 func (v *View) firstPausedOperationID() string {
-	if v.deps.App == nil || v.deps.App.Transfer() == nil {
+	if v.deps.MCP == nil {
 		return ""
 	}
-	for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
-		if task.Owner == svctransfer.OwnerMCP && task.State == svctransfer.Paused {
-			return task.MCPOperationID
-		}
-	}
-	return ""
+	return v.deps.MCP.FirstPausedOperation()
 }
 
-func (v *View) configureBackend(update func(*mcpctrl.Config)) {
+func (v *View) configureBackend(update func(*mcpadmin.Config)) {
 	ctrl := v.deps.MCP
 	if ctrl == nil {
 		return
 	}
 	syncRetention := func() {
-		actual, _, _, _ := ctrl.Service().Status()
+		actual, _, _ := ctrl.RuntimeStatus()
 		v.state.retentionDays = strconv.Itoa(actual.RetentionDays)
 		v.state.autoPrune = actual.AutoPrune
 	}
@@ -461,7 +311,7 @@ func (v *View) configureBackend(update func(*mcpctrl.Config)) {
 		v.Refresh()
 		return
 	}
-	cfg, _, _, _ := ctrl.Service().Status()
+	cfg, _, _ := ctrl.RuntimeStatus()
 	update(&cfg)
 	ctx := v.ctx()
 	v.runWork(func() error { return ctrl.Configure(ctx, cfg) }, func(error) {
@@ -486,37 +336,19 @@ func (v *View) pruneBackend(onDone func()) {
 
 func (v *View) saveKey() {
 	draft := &v.state.keyModal
-	key := store.MCPKey{ID: draft.EditingID, Name: draft.Name, State: "active", UploadDirs: slices.Clone(draft.UploadDirs), DownloadDirs: slices.Clone(draft.DownloadDirs)}
-	if key.ID != "" {
-		for _, old := range v.state.rawKeys {
-			if old.ID == key.ID {
-				key.State = old.State
-			}
-		}
-	}
-	for _, g := range draft.Grants {
-		for _, source := range g.Sources {
-			if source.Read || source.Write || source.Exec {
-				key.Grants = append(key.Grants, source)
-			}
-		}
-	}
-	var secret string
-	ctrl := v.deps.MCP
-	ctx := v.ctx()
+	input := mcpadmin.KeyEdit{ID: draft.EditingID, Name: draft.Name, UploadDirs: slices.Clone(draft.UploadDirs), DownloadDirs: slices.Clone(draft.DownloadDirs), Grants: cloneMCPGrants(draft.Grants)}
+	var keyID, secret string
+	ctrl, ctx := v.deps.MCP, v.ctx()
 	v.runWork(func() error {
-		if key.ID != "" {
-			return ctrl.UpdateKey(ctx, key)
-		}
 		var err error
-		key, secret, err = ctrl.CreateKey(ctx, key)
+		keyID, secret, err = ctrl.SaveKeyEdit(ctx, input)
 		return err
 	}, func(err error) {
 		if err != nil {
 			draft.NameError = locales.ErrorText(err)
 			return
 		}
-		v.state.selectedKeyID = key.ID
+		v.state.selectedKeyID = keyID
 		if draft.EditingID != "" {
 			draft.modal.Close()
 		} else {
@@ -528,40 +360,31 @@ func (v *View) saveKey() {
 func (v *View) savePolicy() {
 	form := &v.state.policyDraft
 	form.NameError, form.SaveError = locales.Text{}, locales.Text{}
-	if strings.TrimSpace(form.Name) == "" {
-		form.NameError = locales.Key("messageEnterAPolicyName")
-	} else if len(form.Name) > 200 {
-		form.NameError = locales.Key("messageThePolicyNameIsTooLongUseNoMoreThanBytes")
-	}
-	if !form.NameError.Empty() {
+	if err := mcpadmin.CheckPolicyName(form.Name); err != nil {
+		form.NameError = locales.ErrorText(err)
 		form.Scroll.ScrollTo(0, 0, v.positionAnimation(ui.Animation{}))
 		return
 	}
 	draft := v.state.policyDraft
-	p := store.MCPPolicy{
+	p := mcpadmin.Policy{
 		Effect: draft.Effect,
-		ID:     draft.EditingID, Version: draft.Version + 1, Name: draft.Name, Description: draft.Description,
-		Enabled: draft.Enabled, AllConnections: len(draft.Connections) == 0, AllKeys: len(draft.SelectedKeys) == 0,
+		ID:     draft.EditingID, Version: draft.Version, Name: draft.Name, Description: draft.Description,
+		Enabled:  draft.Enabled,
 		Category: "files", ConnectionIDs: slices.Clone(draft.Connections), KeyIDs: slices.Clone(draft.SelectedKeys),
 	}
 	if draft.CategorySeg == 0 {
 		p.Category = "ssh"
 		for _, r := range draft.CmdRules {
-			p.CommandRules = append(p.CommandRules, store.MCPCommandRule{Mode: r.Mode, Pattern: r.Pattern, IgnoreCase: r.Mode == "command" && r.IgnoreCase})
+			p.CommandRules = append(p.CommandRules, mcpadmin.CommandRule{Mode: r.Mode, Pattern: r.Pattern, IgnoreCase: r.IgnoreCase})
 		}
 	} else {
 		for _, r := range draft.FileRules {
-			p.FileRules = append(p.FileRules, store.MCPFileRule{Side: r.Side, Kind: r.Kind, Path: r.Path, IncludeSubdirs: r.IncludeSubdir, DeniedActions: maps.Clone(r.DeniedActions)})
+			p.FileRules = append(p.FileRules, mcpadmin.FileRule{Side: r.Side, Kind: r.Kind, Path: r.Path, IncludeSubdirs: r.IncludeSubdir, DeniedActions: maps.Clone(r.DeniedActions)})
 		}
-	}
-	if err := mcpctrl.ValidatePolicy(p); err != nil {
-		form.SaveError = locales.ErrorText(err)
-		form.Scroll.ScrollTo(0, 0, v.positionAnimation(ui.Animation{}))
-		return
 	}
 	ctrl := v.deps.MCP
 	ctx := v.ctx()
-	v.runWork(func() error { return ctrl.SavePolicy(ctx, p) }, func(err error) {
+	v.runWork(func() error { return ctrl.SavePolicyEdit(ctx, p) }, func(err error) {
 		if err == nil {
 			form.modal.Close()
 		} else {
@@ -580,7 +403,7 @@ func (v *View) setKeyState(id, state string, done func(error)) {
 func (v *View) togglePolicy(id string) {
 	ctrl := v.deps.MCP
 	ctx := v.ctx()
-	for _, p := range v.state.rawPolicies {
+	for _, p := range v.state.policies {
 		if p.ID == id {
 			enabled := !p.Enabled
 			v.runWork(func() error {
@@ -684,7 +507,7 @@ func mcpUIStatus(value string) uikit.Status {
 
 // AuditKeyName maps the sentinel local-user audit key name to its localized label.
 func AuditKeyName(name string) string {
-	if name == store.LocalUserKeyName {
+	if name == mcpadmin.LocalUserKeyName {
 		return locales.T("messageBurrowLocalUser")
 	}
 	return name
@@ -715,23 +538,13 @@ func localizedDateOptions(locale string, value time.Time, options i18n.DateOptio
 }
 
 func commandRuleError(r mcpCommandRule) string {
-	if strings.TrimSpace(r.Pattern) == "" {
-		return ""
-	}
-	switch r.Mode {
-	case "regex":
-		if _, err := regexp.Compile(r.Pattern); err != nil {
-			return locales.T("messageInvalidRegularExpression") + err.Error()
-		}
-	case "command":
-		if _, err := shellcmd.ParseRule(r.Pattern, r.IgnoreCase); err != nil {
-			return err.Error()
-		}
+	if err := mcpadmin.CheckCommandRule(r.Mode, r.Pattern, r.IgnoreCase); err != nil {
+		return locales.ErrorText(err).String()
 	}
 	return ""
 }
 
-func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.MCPTask, locale string) (mcpAuditItem, error) {
+func mcpAuditView(op mcpadmin.Operation, files []mcpadmin.FileEvent, task mcpadmin.Task, locale string) (mcpAuditItem, error) {
 	var request struct {
 		Command string `json:"command"`
 		Path    string `json:"path"`
@@ -740,7 +553,7 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 	if err := json.Unmarshal(op.Request, &request); err != nil {
 		return mcpAuditItem{}, err
 	}
-	var target mcpctrl.Connection
+	var target mcpadmin.Connection
 	if err := json.Unmarshal(op.Target, &target); err != nil {
 		return mcpAuditItem{}, err
 	}
@@ -831,7 +644,7 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 		})
 	}
 	latest := make(map[string]int)
-	var summaries []store.MCPFileEvent
+	var summaries []mcpadmin.FileEvent
 	for _, f := range files {
 		key := f.Side + "\x00" + f.Path
 		if i, ok := latest[key]; ok {
@@ -871,7 +684,7 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 	return view, nil
 }
 
-func mcpAuditPayloadView(view *mcpAuditItem, op store.MCPOperation, payload *store.MCPAuditPayload) error {
+func mcpAuditPayloadView(view *mcpAuditItem, op mcpadmin.Operation, payload *mcpadmin.AuditPayload) error {
 	view.DetailLoaded = true
 	pretty := func(value []byte) (string, error) {
 		if len(value) == 0 {

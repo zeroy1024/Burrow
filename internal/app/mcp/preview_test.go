@@ -18,7 +18,7 @@ import (
 func TestPolicyPreviewNoExecution(t *testing.T) {
 	ctx := t.Context()
 	b := &testMCPBackend{
-		connections: []Connection{{ID: "c", Identity: "host", Protocol: "ssh", OS: "linux"}},
+		connections: []Connection{{ConnectionInfo: ConnectionInfo{ID: "c", Identity: "host", Protocol: "ssh", OS: "linux"}}},
 		execFn: func(context.Context, Connection, string, func(bool, []byte)) (sshclient.ExecResult, error) {
 			t.Fatal("preview executed a command")
 			return sshclient.ExecResult{}, nil
@@ -54,7 +54,7 @@ func TestPolicyPreviewNoExecution(t *testing.T) {
 		{"local", "read", filepath.Join(dir, "sample"), "ask", 1},
 	} {
 		got, err := s.PreviewPolicy(ctx, PolicyProbe{KeyID: key.ID, ConnectionID: "c", Side: tc.side, Action: tc.action, Value: tc.value})
-		if err != nil && errorCode(err) != tc.want || err == nil && got.Effect != tc.want || len(got.Hits) != tc.hits {
+		if err != nil && ErrorCode(err) != tc.want || err == nil && got.Effect != tc.want || len(got.Hits) != tc.hits {
 			t.Errorf("%+v got %+v, %v", tc, got, err)
 		}
 	}
@@ -71,7 +71,7 @@ func TestApprovalOriginalRequiresIndependentRead(t *testing.T) {
 	ctx := t.Context()
 	fs := newMemRemoteFS()
 	b := &testMCPBackend{
-		connections: []Connection{{ID: "c", Protocol: "sftp", Identity: "host", OS: "linux"}},
+		connections: []Connection{{ConnectionInfo: ConnectionInfo{ID: "c", Protocol: "sftp", Identity: "host", OS: "linux"}}},
 		openFilesFn: func(context.Context, Connection) (fileclient.Client, error) { return fs.client(), nil },
 		writeTextFn: func(ctx context.Context, c Connection, p, text, mode string, check func(context.Context, fileclient.Client, string) error) error {
 			return check(ctx, fs.client(), p)
@@ -113,7 +113,7 @@ func TestApprovalOriginalRequiresIndependentRead(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := s.Call(ctx, key.ID, "files_write", json.RawMessage(`{"connection_id":"c","path":"/srv/a","text":"new","mode":"replace"}`))
+			_, err := testRequest(s, key.ID).Call(ctx, "files_write", json.RawMessage(`{"connection_id":"c","path":"/srv/a","text":"new","mode":"replace"}`))
 			done <- err
 		}()
 		waitUntil(t, time.Second, func() bool { return q.Len() == 1 }, "write approval")
@@ -129,7 +129,7 @@ func TestApprovalOriginalRequiresIndependentRead(t *testing.T) {
 		if q.Len() != 1 || !q.Deny(req.ID, "") {
 			t.Fatal("comparison changed pending approval")
 		}
-		if err := <-done; errorCode(err) != "approval_denied" {
+		if err := <-done; ErrorCode(err) != "approval_denied" {
 			t.Fatal(err)
 		}
 		if _, err := ctrl.ReadApprovalOriginal(ctx, req.ID); !errors.Is(err, ErrApprovalCanceled) {

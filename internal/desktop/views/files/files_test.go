@@ -266,23 +266,6 @@ func TestFileBreadcrumbSegments(t *testing.T) {
 	}
 }
 
-func TestRemoteFileLocation(t *testing.T) {
-	cases := []struct {
-		initial, loc, want string
-	}{
-		{"/home/deploy", "", "/home/deploy"},
-		{"/home/deploy", "~", "/home/deploy"},
-		{"/home/deploy", "~/releases", "/home/deploy/releases"},
-		{"/home/deploy", "logs", "/home/deploy/logs"},
-		{"/home/deploy", "/etc/nginx/", "/etc/nginx"},
-	}
-	for _, tc := range cases {
-		if got := remoteFileLocation(tc.initial, tc.loc); got != tc.want {
-			t.Errorf("remoteFileLocation(%q, %q) = %q, want %q", tc.initial, tc.loc, got, tc.want)
-		}
-	}
-}
-
 func TestFileActionNameError(t *testing.T) {
 	pane := newFilePane(true)
 	pane.path = "/srv"
@@ -309,40 +292,10 @@ func TestFileActionNameError(t *testing.T) {
 	}
 }
 
-func TestRemoveFileTreeDoesNotTraverseSymlinks(t *testing.T) {
-	client := newFakeFileClient("/")
-	client.stats["/dir"] = fileclient.Entry{Name: "dir", Directory: true}
-	client.dirs["/dir"] = []fileclient.Entry{
-		{Name: "link-to-root", Directory: true, Symlink: true},
-		{Name: "child.txt", Directory: false},
-	}
-	client.stats["/dir/link-to-root"] = fileclient.Entry{Name: "link-to-root", Directory: true, Symlink: true}
-	client.stats["/dir/child.txt"] = fileclient.Entry{Name: "child.txt", Directory: false}
-	client.dirs["/dir/link-to-root"] = []fileclient.Entry{{Name: "should-never-touch"}}
-
-	if err := removeFileTree(context.Background(), client, "/dir", 0); err != nil {
-		t.Fatalf("removeFileTree failed: %v", err)
-	}
-	if slices.Contains(client.readDir, "/dir/link-to-root") {
-		t.Fatalf("removeFileTree traversed symlink directory: readDir=%v", client.readDir)
-	}
-	wantRemoved := []string{"/dir/link-to-root", "/dir/child.txt", "/dir"}
-	if !slices.Equal(client.removed, wantRemoved) {
-		t.Fatalf("removed = %v, want %v", client.removed, wantRemoved)
-	}
-
-	// Invalid server entry must abort deletion.
-	bad := newFakeFileClient("/")
-	bad.stats["/bad"] = fileclient.Entry{Name: "bad", Directory: true}
-	bad.dirs["/bad"] = []fileclient.Entry{{Name: ".."}}
-	if err := removeFileTree(context.Background(), bad, "/bad", 0); err == nil {
-		t.Fatalf("expected error on invalid '..' entry from server")
-	}
-}
-
 func TestActiveModalCoversAllFileModals(t *testing.T) {
 	shell := &stubShell{section: host.SectionFiles}
-	v := New(Deps{Host: shell})
+	queue := coreapp.NewConflictQueue(nil)
+	v := New(Deps{Host: shell, Conflicts: queue})
 	defer v.Close()
 
 	if got := v.ActiveModal(); got != "" {
@@ -355,15 +308,16 @@ func TestActiveModalCoversAllFileModals(t *testing.T) {
 	}
 	v.setDialog(nil)
 
-	v.conflictMu.Lock()
-	v.activeConflict = &fileConflict{}
-	v.conflictMu.Unlock()
-	if got := v.ActiveModal(); got != "file-conflict" {
-		t.Fatalf("conflict ActiveModal = %q, want file-conflict", got)
-	}
-	v.conflictMu.Lock()
-	v.activeConflict = nil
-	v.conflictMu.Unlock()
+	session := v.newFileSession("", profile.Endpoint{Protocol: "sftp"}, true, nil, "")
+	v.sessions = []*fileSession{session}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = queue.ResolveConflict(t.Context(), coreapp.ConflictRequest{ViewID: session.restoreID})
+	}()
+	waitCondition(t, func() bool { return v.ActiveModal() == "file-conflict" })
+	v.answerConflict(v.currentConflict())
+	<-done
 
 	v.closeRequest = &fileSession{}
 	if got := v.ActiveModal(); got != "close-file-tab" {
@@ -377,7 +331,7 @@ func TestActiveModalCoversAllFileModals(t *testing.T) {
 
 func TestRestoredUploadMatchesOnlyOriginalTabAndEndpoint(t *testing.T) {
 	view := &fileSession{
-		restoreID: "tab", connection: &fileConnectionGroup{id: "files:1"},
+		restoreID: "tab", connection: &fileConnectionGroup{ID: "files:1"},
 		endpoint: profile.Endpoint{Protocol: "sftp", Host: "example.invalid", User: "test"},
 	}
 	spec := svctransfer.SessionSpec{ConnectionID: "restored:2", RestoreID: "tab", Endpoint: view.endpoint}
@@ -400,8 +354,8 @@ func TestRecoverPendingConflictAndPauseOnViewClose(t *testing.T) {
 	client := newFakeFileClient("/remote")
 	client.stats["/remote/a"] = fileclient.Entry{Name: "a", Size: 3}
 	ready := make(chan struct{})
-	var v *View
-	a := newBootedTestApp(t, coreapp.Capabilities{TransferOptions: &svctransfer.Options{
+	queue := coreapp.NewConflictQueue(nil)
+	a := newBootedTestApp(t, coreapp.Capabilities{ConflictResolver: queue, TransferOptions: &svctransfer.Options{
 		OpenClient: func(ctx context.Context, _ svctransfer.SessionSpec) (fileclient.Client, error) {
 			select {
 			case <-ready:
@@ -410,11 +364,8 @@ func TestRecoverPendingConflictAndPauseOnViewClose(t *testing.T) {
 				return nil, ctx.Err()
 			}
 		},
-		ResolveConflict: func(ctx context.Context, req svctransfer.ConflictRequest) (svctransfer.ConflictDecision, error) {
-			return v.ResolveConflict(ctx, req)
-		},
 	}})
-	v = New(Deps{App: a, Host: &stubShell{section: host.SectionFiles}})
+	v := New(Deps{App: a, Conflicts: queue, Host: &stubShell{section: host.SectionFiles}})
 	defer v.Close()
 	ep := profile.Endpoint{
 		Config:   profile.Config{ID: "demo", Auth: "password", Files: &profile.FileOptions{Encoding: "UTF-8"}},
@@ -422,7 +373,6 @@ func TestRecoverPendingConflictAndPauseOnViewClose(t *testing.T) {
 	}
 	tab := v.newFileSession("demo", ep, false, nil, "")
 	v.sessions = []*fileSession{tab}
-	v.syncConflictViewState()
 	source := filepath.Join(dir, "a")
 	if err := os.WriteFile(source, []byte("new"), 0600); err != nil {
 		t.Fatal(err)
@@ -441,14 +391,10 @@ func TestRecoverPendingConflictAndPauseOnViewClose(t *testing.T) {
 		v.closeSessionAt(0)
 		if i == 0 {
 			close(ready)
-			waitCondition(t, func() bool {
-				v.conflictMu.Lock()
-				defer v.conflictMu.Unlock()
-				return len(v.conflicts) == 1
-			})
+			waitCondition(t, func() bool { return queue.Len() == 1 })
 		}
 		v.RecoverTransferTabs(svc.Snapshot().Tasks)
-		if c := v.currentConflict(); c == nil || c.req.TaskID != task.ID {
+		if c := v.currentConflict(); c == nil || c.Request.TaskID != task.ID {
 			t.Fatalf("missing conflict on recovery #%d", i+1)
 		}
 	}
@@ -459,35 +405,35 @@ func TestRecoverPendingConflictAndPauseOnViewClose(t *testing.T) {
 	}
 }
 
-func TestResolveConflictDecisionBidirectionalCancelAndBatch(t *testing.T) {
+func TestConflictDialogAnswerAndCancellation(t *testing.T) {
 	shell := &stubShell{section: host.SectionFiles}
-	v := New(Deps{Host: shell})
+	queue := coreapp.NewConflictQueue(nil)
+	v := New(Deps{Host: shell, Conflicts: queue})
 	defer v.Close()
 
 	s := v.newFileSession("", profile.Endpoint{Protocol: "sftp", Name: "srv", Host: "10.0.0.1", Port: 22, User: "root"}, true, nil, "")
 	v.sessions = []*fileSession{s}
 	v.active = 0
-	v.syncConflictViewState()
 
 	// 1. Resolve with Overwrite + ApplyAll.
 	type res struct {
-		dec svctransfer.ConflictDecision
+		dec coreapp.ConflictDecision
 		err error
 	}
 	ch1 := make(chan res, 1)
 	go func() {
-		dec, err := v.ResolveConflict(context.Background(), svctransfer.ConflictRequest{
+		dec, err := queue.ResolveConflict(context.Background(), coreapp.ConflictRequest{
 			TaskID: 1, BatchID: 10, ViewID: s.restoreID, TargetDir: "/srv", Entry: fileclient.Entry{Name: "a.txt"},
 		})
 		ch1 <- res{dec, err}
 	}()
 	waitCondition(t, func() bool { return v.ActiveModal() == "file-conflict" })
 	active := v.currentConflict()
-	active.choice = int(svctransfer.ConflictOverwrite)
+	active.choice = coreapp.ConflictOverwrite
 	active.applyAll = true
-	v.resolveActiveConflict()
+	v.answerConflict(active)
 	got1 := <-ch1
-	if got1.err != nil || got1.dec.Action != svctransfer.ConflictOverwrite || !got1.dec.ApplyAll {
+	if got1.err != nil || got1.dec.Action != coreapp.ConflictOverwrite || !got1.dec.ApplyAll {
 		t.Fatalf("ResolveConflict overwrite = (%+v, %v), want Overwrite+ApplyAll", got1.dec, got1.err)
 	}
 	if v.ActiveModal() != "" {
@@ -498,7 +444,7 @@ func TestResolveConflictDecisionBidirectionalCancelAndBatch(t *testing.T) {
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	ch2 := make(chan res, 1)
 	go func() {
-		dec, err := v.ResolveConflict(ctx2, svctransfer.ConflictRequest{
+		dec, err := queue.ResolveConflict(ctx2, coreapp.ConflictRequest{
 			TaskID: 2, BatchID: 20, ViewID: s.restoreID, TargetDir: "/srv", Entry: fileclient.Entry{Name: "b.txt"},
 		})
 		ch2 <- res{dec, err}
@@ -511,61 +457,26 @@ func TestResolveConflictDecisionBidirectionalCancelAndBatch(t *testing.T) {
 	}
 	waitCondition(t, func() bool { return v.ActiveModal() == "" })
 
-	// 3. Batch cancellation unblocks sibling conflicts in the same batch.
-	ch3a := make(chan res, 1)
-	ch3b := make(chan res, 1)
-	go func() {
-		dec, err := v.ResolveConflict(context.Background(), svctransfer.ConflictRequest{
-			TaskID: 3, BatchID: 30, ViewID: s.restoreID, Entry: fileclient.Entry{Name: "c1.txt"},
-		})
-		ch3a <- res{dec, err}
-	}()
-	waitCondition(t, func() bool { return v.ActiveModal() == "file-conflict" })
-	go func() {
-		dec, err := v.ResolveConflict(context.Background(), svctransfer.ConflictRequest{
-			TaskID: 4, BatchID: 30, ViewID: s.restoreID, Entry: fileclient.Entry{Name: "c2.txt"},
-		})
-		ch3b <- res{dec, err}
-	}()
-	waitCondition(t, func() bool {
-		v.conflictMu.Lock()
-		defer v.conflictMu.Unlock()
-		return len(v.conflicts) == 2
-	})
-	v.cancelActiveConflict()
-	got3a, got3b := <-ch3a, <-ch3b
-	if got3a.err != nil || got3a.dec.Action != svctransfer.ConflictCancel {
-		t.Fatalf("batch conflict 1 = (%+v, %v), want ConflictCancel", got3a.dec, got3a.err)
-	}
-	if got3b.err != nil || got3b.dec.Action != svctransfer.ConflictCancel {
-		t.Fatalf("batch conflict 2 = (%+v, %v), want ConflictCancel", got3b.dec, got3b.err)
-	}
-
-	// 4. Queued behind dialog promotes automatically once dialog closes.
+	// Queued behind a dialog until the dialog closes.
 	v.setDialog(&fileActionDialog{kind: "mkdir"})
 	ch4 := make(chan res, 1)
 	go func() {
-		dec, err := v.ResolveConflict(context.Background(), svctransfer.ConflictRequest{
+		dec, err := queue.ResolveConflict(context.Background(), coreapp.ConflictRequest{
 			TaskID: 5, BatchID: 40, ViewID: s.restoreID, Entry: fileclient.Entry{Name: "d.txt"},
 		})
 		ch4 <- res{dec, err}
 	}()
-	waitCondition(t, func() bool {
-		v.conflictMu.Lock()
-		defer v.conflictMu.Unlock()
-		return len(v.conflicts) == 1
-	})
+	waitCondition(t, func() bool { return queue.Len() == 1 })
 	if v.ActiveModal() != "file-dialog" {
 		t.Fatalf("expected file-dialog precedence, got %q", v.ActiveModal())
 	}
 	v.setDialog(nil)
-	v.advanceConflicts()
 	if v.ActiveModal() != "file-conflict" {
 		t.Fatalf("expected conflict promoted after dialog closed, got %q", v.ActiveModal())
 	}
 	v.Close()
 	got4 := <-ch4
-	if got4.err != nil || got4.dec.Action != svctransfer.ConflictPause {
+	if got4.err != nil || got4.dec.Action != coreapp.ConflictPause {
 		t.Fatalf("Close conflict result = (%+v, %v), want ConflictPause", got4.dec, got4.err)
 	}
 }
@@ -734,7 +645,7 @@ func TestTransferDockFilterSummaryAndFormatting(t *testing.T) {
 		{ID: 4, State: svctransfer.Done, Transferred: 500, Total: 500},
 		{ID: 5, State: svctransfer.Failed, Transferred: 10, Total: 100},
 	}
-	sum := summarizeTaskSnapshots(tasks)
+	sum := coreapp.SummarizeTransfers(tasks)
 	if sum.Queued != 1 || sum.Running != 1 || sum.Paused != 1 || sum.Done != 1 || sum.Speed != 25 || sum.Bytes != 80 || sum.Total != 400 {
 		t.Fatalf("summarizeTaskSnapshots = %+v", sum)
 	}

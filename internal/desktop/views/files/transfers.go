@@ -1,23 +1,17 @@
 package filesview
 
 import (
-	"cmp"
-	"context"
+	"errors"
 	"fmt"
-	"os"
 	"slices"
-	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 type transferDockState struct {
@@ -29,50 +23,13 @@ type transferDockState struct {
 }
 
 type fileConflict struct {
-	req       svctransfer.ConflictRequest
-	ctx       context.Context
-	applyAll  bool
-	choice    int
-	replyOnce sync.Once
-	reply     chan svctransfer.ConflictDecision
+	app.ConflictPrompt
+	applyAll bool
+	choice   app.ConflictAction
 }
 
-func (c *fileConflict) respond(decision svctransfer.ConflictDecision) {
-	if c == nil {
-		return
-	}
-	c.replyOnce.Do(func() {
-		select {
-		case c.reply <- decision:
-		default:
-		}
-	})
-}
-
-func summarizeTaskSnapshots(tasks []svctransfer.TaskSnapshot) svctransfer.Summary {
-	var s svctransfer.Summary
-	for _, task := range tasks {
-		switch task.State {
-		case svctransfer.Queued:
-			s.Queued++
-		case svctransfer.Running:
-			s.Running++
-			s.Speed += task.Speed
-		case svctransfer.Paused:
-			s.Paused++
-		case svctransfer.Done:
-			s.Done++
-		}
-		if task.State != svctransfer.Done && task.State != svctransfer.Failed {
-			s.Bytes += task.Transferred
-			s.Total += max(task.Total, task.Transferred)
-		}
-	}
-	return s
-}
-
-func transferFraction(task svctransfer.TaskSnapshot) float32 {
-	if task.State == svctransfer.Done {
+func transferFraction(task app.TransferTask) float32 {
+	if task.State == app.TransferDone {
 		return 1
 	}
 	if task.Total == 0 {
@@ -116,18 +73,18 @@ func (v *View) activeTransferSession() *fileSession {
 	return v.currentSession()
 }
 
-func (v *View) sessionTransferTasks(session *fileSession) []svctransfer.TaskSnapshot {
+func (v *View) sessionTransferTasks(session *fileSession) []app.TransferTask {
 	if session == nil || v.deps.App == nil || session.restoreID == "" {
 		return nil
 	}
-	return v.deps.App.Transfer().TasksForView(session.restoreID)
+	return v.deps.App.ViewTransfers(session.restoreID)
 }
 
 func (v *View) detachedTransferCount() int {
 	if v.deps.App == nil {
 		return 0
 	}
-	return v.deps.App.Transfer().DetachedCount(v.ActiveViewIDs())
+	return v.deps.App.DetachedTransfers(v.ActiveViewIDs())
 }
 
 // HasDetachedTransfers reports whether persisted desktop transfers exist whose
@@ -148,23 +105,19 @@ func (v *View) sessionByRestoreID(restoreID string) *fileSession {
 	return nil
 }
 
-func (v *View) sessionFromSpec(spec svctransfer.SessionSpec) *fileSession {
-	ep := svccatalog.CloneEndpoint(spec.Endpoint)
-	svccatalog.InitializeEndpoint(&ep)
+func (v *View) sessionFromSpec(spec app.TransferSession) *fileSession {
+	ep := profile.CloneEndpoint(spec.Endpoint)
+	profile.InitializeEndpoint(&ep)
 	profileID := ""
-	if !spec.Temporary && v.deps.App != nil {
-		if saved, ok := v.deps.App.Catalog().HostByID(spec.ProfileID); ok && saved.Endpoint.Protocol == ep.Protocol {
-			profileID = saved.ID
-		} else if saved, ok := v.deps.App.Catalog().HostByID(ep.ID); ok && saved.Endpoint.Protocol == ep.Protocol {
-			profileID = saved.ID
-		}
+	if v.deps.App != nil {
+		profileID = v.deps.App.TransferHost(spec)
 	}
 	temporary := spec.Temporary || profileID == ""
 	var group *fileConnectionGroup
 	if !isFTPProtocol(ep.Protocol) {
 		if spec.ConnectionID != "" {
 			for _, existing := range v.allConnectionGroups() {
-				if existing.id == spec.ConnectionID {
+				if existing.ID == spec.ConnectionID {
 					group = existing
 					break
 				}
@@ -173,7 +126,7 @@ func (v *View) sessionFromSpec(spec svctransfer.SessionSpec) *fileSession {
 		if group == nil {
 			group = v.newConnectionGroup(ep)
 			if spec.ConnectionID != "" {
-				group.id = spec.ConnectionID
+				group.ID = spec.ConnectionID
 			}
 		}
 	}
@@ -212,17 +165,17 @@ func (v *View) allConnectionGroups() []*fileConnectionGroup {
 	return out
 }
 
-func (v *View) transferSessionSpec(session *fileSession) svctransfer.SessionSpec {
+func (v *View) transferSessionSpec(session *fileSession) app.TransferSession {
 	groupID := ""
 	if session.connection != nil {
-		groupID = session.connection.id
+		groupID = session.connection.ID
 	}
-	return svctransfer.SessionSpec{
+	return app.TransferSession{
 		ProfileID:    session.endpoint.ID,
 		ViewID:       session.restoreID,
 		RestoreID:    session.restoreID,
 		GatewayScope: session.gatewayScope,
-		Endpoint:     svccatalog.CloneEndpoint(session.endpoint),
+		Endpoint:     profile.CloneEndpoint(session.endpoint),
 		LocalDir:     session.local.path,
 		RemoteDir:    session.remote.path,
 		Temporary:    session.temporary,
@@ -230,53 +183,27 @@ func (v *View) transferSessionSpec(session *fileSession) svctransfer.SessionSpec
 	}
 }
 
-func sameTransferViewSpec(view *fileSession, spec svctransfer.SessionSpec) bool {
+func sameTransferViewSpec(view *fileSession, spec app.TransferSession) bool {
 	if view == nil {
 		return false
 	}
-	one := view.endpoint
-	two := spec.Endpoint
-	if one.Host != two.Host || one.Port != two.Port || one.User != two.User || one.Protocol != two.Protocol ||
-		one.ID != two.ID || one.Auth != two.Auth || one.KeyID != two.KeyID ||
-		one.PasswordSaved != two.PasswordSaved || one.PasswordRevision != two.PasswordRevision || !one.UpdatedAt.Equal(two.UpdatedAt) {
-		return false
+	groupID := ""
+	if view.connection != nil {
+		groupID = view.connection.ID
 	}
-	if (one.Files == nil) != (two.Files == nil) || (one.Files != nil && *one.Files != *two.Files) {
-		return false
-	}
-	if !profile.SameRoute(one.GatewayRoute, two.GatewayRoute) {
-		return false
-	}
-	if isFTPProtocol(one.Protocol) {
-		return true
-	}
-	// Workspace and transfer journals number their connections independently.
-	// Only the original tab identity survives both restorations.
-	if strings.HasPrefix(spec.ConnectionID, "restored:") && spec.RestoreID != "" && view.restoreID == spec.RestoreID {
-		return true
-	}
-	return spec.ConnectionID == "" || (view.connection != nil && view.connection.id == spec.ConnectionID)
+	return app.SameTransferSession(app.TransferSession{Endpoint: view.endpoint, ConnectionID: groupID, RestoreID: view.restoreID}, spec)
 }
 
 func (v *View) reattachSessionTransfers(session *fileSession) {
 	if v.deps.App == nil || session == nil || session.restoreID == "" {
 		return
 	}
-	snap := v.deps.App.Transfer().Snapshot()
-	var ids []int
-	for _, task := range snap.Tasks {
-		if task.Owner == svctransfer.OwnerDesktop && task.RestoreID == session.restoreID && task.ViewID != session.restoreID {
-			ids = append(ids, task.ID)
-		}
-	}
-	if len(ids) > 0 {
-		v.deps.App.Transfer().AttachView(ids, session.restoreID)
-	}
+	v.deps.App.ReattachTransfers(session.restoreID)
 }
 
 // RecoverTransferTabs reopens file tabs for detached desktop transfers in tasks
 // without automatically connecting or resuming paused transfers.
-func (v *View) RecoverTransferTabs(tasks []svctransfer.TaskSnapshot) {
+func (v *View) RecoverTransferTabs(tasks []app.TransferTask) {
 	if v == nil || v.deps.App == nil {
 		return
 	}
@@ -285,7 +212,7 @@ func (v *View) RecoverTransferTabs(tasks []svctransfer.TaskSnapshot) {
 	attachIDs := map[string][]int{}
 	var first *fileSession
 	for _, task := range tasks {
-		if task.Owner != svctransfer.OwnerDesktop {
+		if task.Owner != app.OwnerDesktop {
 			continue
 		}
 		if task.ViewID != "" && activeViews[task.ViewID] {
@@ -310,7 +237,7 @@ func (v *View) RecoverTransferTabs(tasks []svctransfer.TaskSnapshot) {
 		if session == nil {
 			session = v.sessionFromSpec(task.Session)
 			if session.restoreID == "" {
-				session.restoreID = svccatalog.NewID()
+				session.restoreID = profile.NewID()
 			}
 		}
 		if !slices.Contains(v.sessions, session) {
@@ -323,7 +250,7 @@ func (v *View) RecoverTransferTabs(tasks []svctransfer.TaskSnapshot) {
 		}
 	}
 	for viewID, ids := range attachIDs {
-		v.deps.App.Transfer().AttachView(ids, viewID)
+		v.deps.App.AttachTransfers(ids, viewID)
 	}
 	v.notifyActiveViewsChanged()
 	if first == nil {
@@ -337,7 +264,6 @@ func (v *View) RecoverTransferTabs(tasks []svctransfer.TaskSnapshot) {
 		v.deps.Host.SwitchSection(host.SectionFiles)
 	}
 	v.ActivateTab(slices.Index(v.sessions, first))
-	v.advanceConflicts()
 	v.saveFilePreferences()
 	v.notifyWorkspaceChanged()
 }
@@ -350,68 +276,19 @@ func (v *View) requestFileTransfer(drag fileDrag, target *filePaneState, directo
 }
 
 func (v *View) enqueueFiles(session *fileSession, sourceRemote bool, entries []fileEntry, targetPath string) {
-	if v.deps.App == nil || v.deps.App.Store() == nil {
+	if v.deps.App == nil {
 		v.showPersistenceToast(locales.Key("messageUnableToSaveTransferHistory"), locales.Err("messageTheTransferHistoryDirectoryIsUnavailable"))
 		return
 	}
-	if v.siteDeletionPending(session.endpoint.ID) {
-		v.showToast(host.Toast{
-			ID:        "site-deleting",
-			Tone:      uikit.ToneNeutral,
-			TitleText: locales.Key("sessionDeleting"),
-		})
+	skipped, err := v.deps.App.EnqueueFiles(v.lifetimeCtx(), v.transferSessionSpec(session), sourceRemote, fileItems(entries), targetPath)
+	for _, file := range skipped {
+		v.showToast(host.Toast{ID: "transfer-invalid-name", Tone: uikit.ToneDanger, TitleText: locales.Key(string(file.Reason)), DetailText: locales.Raw(file.Name)})
+	}
+	if errors.Is(err, app.ErrSiteDeletionInProgress) {
+		v.showToast(host.Toast{ID: "site-deleting", Tone: uikit.ToneNeutral, TitleText: locales.Key("sessionDeleting")})
 		return
 	}
-	var batchEntries []svctransfer.EnqueueEntry
-	for _, entry := range entries {
-		sourcePath := entry.path
-		if sourcePath == "" {
-			pane := session.local
-			if sourceRemote {
-				pane = session.remote
-			}
-			sourcePath = svctransfer.Join(sourceRemote, pane.path, entry.name)
-		}
-		if !svctransfer.SafeName(entry.name) || !svctransfer.ValidPaths(sourcePath, targetPath) {
-			title := locales.Key("messageTheFilenameCannotBeSafelyUsedInTheDestinationPath")
-			if !svctransfer.ValidPaths(sourcePath, targetPath) {
-				title = locales.Key("messageTransferPathEncodingInvalid")
-			}
-			v.showToast(host.Toast{
-				ID:         "transfer-invalid-name",
-				Tone:       uikit.ToneDanger,
-				TitleText:  title,
-				DetailText: locales.Raw(entry.name),
-			})
-			continue
-		}
-		batchEntries = append(batchEntries, svctransfer.EnqueueEntry{
-			SourcePath: sourcePath,
-			Entry: fileclient.Entry{
-				Name:        entry.name,
-				Size:        entry.size,
-				Directory:   entry.dir,
-				Symlink:     entry.symlink,
-				Modified:    entry.modified,
-				Owner:       entry.owner,
-				Permissions: entry.permissions,
-			},
-		})
-	}
-	if len(batchEntries) == 0 {
-		return
-	}
-	if _, err := v.deps.App.Transfer().EnqueueBatch(svctransfer.EnqueueBatchRequest{
-		Context:        v.lifetimeCtx(),
-		Owner:          svctransfer.OwnerDesktop,
-		Session:        v.transferSessionSpec(session),
-		SourceRemote:   sourceRemote,
-		TargetPath:     targetPath,
-		Entries:        batchEntries,
-		ConflictPolicy: v.preferences().ConflictPolicy,
-	}); err != nil {
-		v.showPersistenceToast(locales.Key("messageUnableToSaveTransferHistory"), err)
-	}
+	v.showPersistenceToast(locales.Key("messageUnableToSaveTransferHistory"), err)
 }
 
 func (v *View) showPersistenceToast(title locales.Text, err error) {
@@ -427,11 +304,10 @@ func (v *View) showPersistenceToast(title locales.Text, err error) {
 }
 
 func (v *View) tickTransfers() {
-	v.advanceConflicts()
 	if v.deps.App == nil {
 		return
 	}
-	snap := v.deps.App.Transfer().Snapshot()
+	snap := v.deps.App.Transfers()
 	if snap.WriteErr != nil {
 		msg := snap.WriteErr.Error()
 		if msg != v.lastTransferWriteErr {
@@ -446,14 +322,14 @@ func (v *View) tickTransfers() {
 		return
 	}
 	for _, task := range snap.Tasks {
-		if task.FailureNotice && task.Owner == svctransfer.OwnerDesktop && task.ViewID == session.restoreID {
-			v.deps.App.Transfer().AckFailureNotice(task.ID)
+		if task.FailureNotice && task.Owner == app.OwnerDesktop && task.ViewID == session.restoreID {
+			v.deps.App.AcknowledgeTransferFailure(task.ID)
 			v.transferFailureNotice(task)
 		}
 	}
 }
 
-func (v *View) completeTransfer(task svctransfer.TaskSnapshot) {
+func (v *View) completeTransfer(task app.TransferTask) {
 	session := v.sessionByRestoreID(task.ViewID)
 	if session == nil || (!task.SourceRemote && !sameTransferViewSpec(session, task.Session)) {
 		return
@@ -479,21 +355,11 @@ func (v *View) completeTransfer(task svctransfer.TaskSnapshot) {
 	}
 }
 
-func (v *View) revealTransferredFile(task svctransfer.TaskSnapshot) {
+func (v *View) revealTransferredFile(task app.TransferTask) {
 	if task.SourceRemote {
-		location, err := localFileLocation(svctransfer.Join(false, task.TargetPath, task.Entry.Name))
-		if err != nil {
-			v.showToast(host.Toast{
-				ID:         "transfer-reveal-error",
-				Tone:       uikit.ToneDanger,
-				TitleText:  locales.Key("messageUnableToLocateFile"),
-				DetailText: locales.ErrorText(err),
-			})
-			return
-		}
 		ctx := v.lifetimeCtx()
 		v.goWorker(func() {
-			_, statErr := os.Lstat(location)
+			location, statErr := app.LocalTransferLocation(task)
 			if ctx.Err() != nil {
 				return
 			}
@@ -520,7 +386,7 @@ func (v *View) revealTransferredFile(task svctransfer.TaskSnapshot) {
 	index := slices.Index(v.sessions, session)
 	if session == nil {
 		session = v.sessionFromSpec(task.Session)
-		session.restoreID = svccatalog.NewID()
+		session.restoreID = profile.NewID()
 		v.sessions = append(v.sessions, session)
 		v.notifyActiveViewsChanged()
 		index = len(v.sessions) - 1
@@ -530,12 +396,11 @@ func (v *View) revealTransferredFile(task svctransfer.TaskSnapshot) {
 		v.deps.Host.SwitchSection(host.SectionFiles)
 	}
 	v.active = index
-	v.syncConflictViewState()
 	if session.state != connConnected && session.state != connConnecting {
 		v.startSession(session, false)
 	}
 	pane := session.remote
-	pane.reveal = svctransfer.Join(pane.remote, task.TargetPath, task.Entry.Name)
+	pane.reveal = app.JoinFilePath(pane.remote, task.TargetPath, task.Entry.Name)
 	pane.query = ""
 	v.activeRemote = pane.remote
 	v.queueDirectory(session, pane, fileNavigation{path: task.TargetPath, historyIndex: -1})
@@ -638,13 +503,13 @@ func (v *View) renderTransferDock(c *ui.Context, maxHeight float32) {
 	})
 }
 
-func filteredTransfers(tasks []svctransfer.TaskSnapshot, filter int) []svctransfer.TaskSnapshot {
-	rows := make([]svctransfer.TaskSnapshot, 0, len(tasks))
+func filteredTransfers(tasks []app.TransferTask, filter int) []app.TransferTask {
+	rows := make([]app.TransferTask, 0, len(tasks))
 	for _, task := range tasks {
-		if filter == 1 && (task.State == svctransfer.Done || task.State == svctransfer.Failed) {
+		if filter == 1 && (task.State == app.TransferDone || task.State == app.TransferFailed) {
 			continue
 		}
-		if filter == 2 && task.State != svctransfer.Done {
+		if filter == 2 && task.State != app.TransferDone {
 			continue
 		}
 		rows = append(rows, task)
@@ -652,9 +517,9 @@ func filteredTransfers(tasks []svctransfer.TaskSnapshot, filter int) []svctransf
 	return rows
 }
 
-func (v *View) renderTransferHeader(c *ui.Context, session *fileSession, tasks []svctransfer.TaskSnapshot) {
+func (v *View) renderTransferHeader(c *ui.Context, session *fileSession, tasks []app.TransferTask) {
 	t, q := v.theme(), &v.transfers
-	s := summarizeTaskSnapshots(tasks)
+	s := app.SummarizeTransfers(tasks)
 	header := uikit.TransferHeader(c)
 	compact := header.Bounds().W < t.Size.FileCompactWidth
 	header.Children(func() {
@@ -668,7 +533,7 @@ func (v *View) renderTransferHeader(c *ui.Context, session *fileSession, tasks [
 			uikit.Tip(c, button, locales.T("messageReopenTheTransferSTabWithoutConnectingOrResumingTheTransfer"))
 			button.OnClick(func() {
 				if v.deps.App != nil {
-					v.RecoverTransferTabs(v.deps.App.Transfer().Snapshot().Tasks)
+					v.RecoverTransferTabs(v.deps.App.Transfers().Tasks)
 				}
 			})
 		} else if !compact {
@@ -685,7 +550,7 @@ func (v *View) renderTransferHeader(c *ui.Context, session *fileSession, tasks [
 			OnClick(func() { v.pauseAllTransfers(session) })
 		uikit.TransferAction(c, "clear-done", locales.T("messageClearCompleted"), uikit.IconSVG(uikit.IconTrash), s.Done == 0).OnClick(func() {
 			if v.deps.App != nil && session != nil {
-				v.deps.App.Transfer().ClearFinished(session.restoreID)
+				v.deps.App.ClearFinishedTransfers(session.restoreID)
 			}
 		})
 		label := locales.T("messageCollapseTransferList")
@@ -705,7 +570,7 @@ func (v *View) renderTransferHeader(c *ui.Context, session *fileSession, tasks [
 	})
 }
 
-func (v *View) renderTransferFilters(c *ui.Context, summary svctransfer.Summary, total int) {
+func (v *View) renderTransferFilters(c *ui.Context, summary app.TransferSummary, total int) {
 	q := &v.transfers
 	active, done := summary.Running+summary.Queued+summary.Paused, summary.Done
 	items := []uikit.SegItem{
@@ -718,19 +583,19 @@ func (v *View) renderTransferFilters(c *ui.Context, summary svctransfer.Summary,
 	}
 }
 
-func (v *View) renderTransferRow(c *ui.Context, task svctransfer.TaskSnapshot) {
+func (v *View) renderTransferRow(c *ui.Context, task app.TransferTask) {
 	states := [...]uikit.TransferState{
-		svctransfer.Queued:  uikit.TransferQueued,
-		svctransfer.Running: uikit.TransferRunning,
-		svctransfer.Paused:  uikit.TransferPaused,
-		svctransfer.Done:    uikit.TransferDone,
-		svctransfer.Failed:  uikit.TransferFailed,
+		app.TransferQueued:  uikit.TransferQueued,
+		app.TransferRunning: uikit.TransferRunning,
+		app.TransferPaused:  uikit.TransferPaused,
+		app.TransferDone:    uikit.TransferDone,
+		app.TransferFailed:  uikit.TransferFailed,
 	}
 	rowView := uikit.Transfer{
 		Key:        task.ID,
 		Name:       task.Entry.Name,
 		SourcePath: task.SourcePath,
-		TargetPath: svctransfer.Join(!task.SourceRemote, task.TargetPath, task.Entry.Name),
+		TargetPath: app.JoinFilePath(!task.SourceRemote, task.TargetPath, task.Entry.Name),
 		Amount:     transferBytes(task.Transferred) + " / " + transferBytes(task.Total),
 		Percent:    fmt.Sprintf("%d%%", int(transferFraction(task)*100)),
 		Value:      transferFraction(task),
@@ -742,11 +607,11 @@ func (v *View) renderTransferRow(c *ui.Context, task svctransfer.TaskSnapshot) {
 		Error:      locales.FromText(task.ErrorText).String(),
 		Motion:     v.motion(c),
 	}
-	if task.State == svctransfer.Running {
+	if task.State == app.TransferRunning {
 		rowView.Speed = transferBytes(int64(task.Speed)) + "/s"
 		rowView.Remaining = transferRemaining(task.Total-task.Transferred, task.Speed)
 	}
-	if task.State == svctransfer.Done {
+	if task.State == app.TransferDone {
 		rowView.Elapsed = fmt.Sprintf(locales.T("messageCompletedInS"), task.Completed.Sub(task.Started).Seconds())
 		rowView.Completed = v.localizedDate(task.Completed, i18n.NoStyle, i18n.MediumStyle) + locales.T("messageCompleted2")
 	}
@@ -769,7 +634,7 @@ func (v *View) renderTransferRow(c *ui.Context, task svctransfer.TaskSnapshot) {
 	}
 }
 
-func (v *View) transferFailureNotice(task svctransfer.TaskSnapshot) {
+func (v *View) transferFailureNotice(task app.TransferTask) {
 	taskID := task.ID
 	v.showToast(host.Toast{
 		ID:         fmt.Sprintf("transfer-failed-%d", taskID),
@@ -788,195 +653,57 @@ func (v *View) pauseAllTransfers(session *fileSession) {
 		return
 	}
 	tasks := v.sessionTransferTasks(session)
-	s := summarizeTaskSnapshots(tasks)
+	s := app.SummarizeTransfers(tasks)
 	if s.Running+s.Queued == 0 && s.Paused > 0 {
-		v.deps.App.Transfer().ResumeAll(session.restoreID)
+		v.deps.App.ResumeTransfers(session.restoreID)
 	} else {
-		v.deps.App.Transfer().PauseAll(session.restoreID)
+		v.deps.App.PauseTransfers(session.restoreID)
 	}
-	v.advanceConflicts()
 }
 
 func (v *View) pauseTransfer(taskID int) {
 	if v.deps.App == nil {
 		return
 	}
-	_ = v.deps.App.Transfer().Pause(taskID)
-	v.advanceConflicts()
+	_ = v.deps.App.PauseTransfer(taskID)
 }
 
 func (v *View) resumeTransfer(taskID int) {
 	if v.deps.App == nil {
 		return
 	}
-	if task, ok := v.deps.App.Transfer().Task(taskID); ok {
-		if v.siteDeletionPending(task.ProfileID) {
-			return
-		}
-		if task.CleanupPending {
-			_ = v.deps.App.Transfer().Remove(taskID)
-		} else {
-			_ = v.deps.App.Transfer().Resume(taskID)
-		}
-	}
-	v.advanceConflicts()
+	_ = v.deps.App.ResumeTransfer(taskID)
 }
 
 func (v *View) cancelTransfer(taskID int) {
 	if v.deps.App == nil {
 		return
 	}
-	_ = v.deps.App.Transfer().Remove(taskID)
-	v.advanceConflicts()
-}
-
-// ResolveConflict implements app.ConflictResolver with Ch3 bidirectional ctx
-// cancellation and sync.Once decision delivery.
-func (v *View) ResolveConflict(ctx context.Context, req svctransfer.ConflictRequest) (svctransfer.ConflictDecision, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return svctransfer.ConflictDecision{}, err
-	}
-	if v == nil || v.closed.Load() {
-		return svctransfer.ConflictDecision{Action: svctransfer.ConflictPause}, nil
-	}
-	conflict := &fileConflict{
-		req:   req,
-		ctx:   ctx,
-		reply: make(chan svctransfer.ConflictDecision, 1),
-	}
-	v.runOnUI(func() {
-		if ctx.Err() != nil {
-			return
-		}
-		v.conflictMu.Lock()
-		if v.closed.Load() {
-			v.conflictMu.Unlock()
-			conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictPause})
-			return
-		}
-		v.conflicts = append(v.conflicts, conflict)
-		v.advanceConflictsLocked()
-		v.conflictMu.Unlock()
-		v.markDirty()
-	})
-	select {
-	case decision := <-conflict.reply:
-		return decision, nil
-	case <-ctx.Done():
-		v.runOnUI(func() {
-			v.advanceConflicts()
-			v.markDirty()
-		})
-		return svctransfer.ConflictDecision{}, ctx.Err()
-	case <-v.lifetimeCtx().Done():
-		return svctransfer.ConflictDecision{Action: svctransfer.ConflictPause}, nil
-	}
+	_ = v.deps.App.RemoveTransfer(taskID)
 }
 
 func (v *View) currentConflict() *fileConflict {
-	v.conflictMu.Lock()
-	defer v.conflictMu.Unlock()
+	if v.deps.Conflicts == nil || v.dialog != nil {
+		return nil
+	}
+	session := v.activeTransferSession()
+	if session == nil || session.restoreID == "" {
+		return nil
+	}
+	prompt, ok := v.deps.Conflicts.Next(v.deps.App, session.restoreID)
+	if !ok {
+		v.activeConflict = nil
+		return nil
+	}
+	if v.activeConflict == nil || v.activeConflict.ID != prompt.ID {
+		v.activeConflict = &fileConflict{ConflictPrompt: prompt}
+	}
 	return v.activeConflict
 }
 
-func (v *View) advanceConflicts() {
-	v.syncConflictViewState()
-	v.conflictMu.Lock()
-	v.advanceConflictsLocked()
-	v.conflictMu.Unlock()
-}
-
-func (v *View) advanceConflictsLocked() {
-	if v.activeConflict != nil && (v.activeConflictViewID == "" || v.activeConflict.req.ViewID != v.activeConflictViewID) {
-		v.activeConflict = nil
-	}
-	v.conflicts = slices.DeleteFunc(v.conflicts, func(conflict *fileConflict) bool {
-		if conflict.ctx == nil || conflict.ctx.Err() != nil {
-			if v.activeConflict == conflict {
-				v.activeConflict = nil
-			}
-			return true
-		}
-		return false
+func (v *View) answerConflict(conflict *fileConflict) {
+	v.deps.Conflicts.Answer(conflict.ID, app.ConflictDecision{
+		Action: conflict.choice, ApplyAll: conflict.applyAll,
 	})
-	if v.activeConflictViewID != "" && !v.dialogOpen && v.activeConflict == nil {
-		for _, conflict := range v.conflicts {
-			// A background transfer may have reached the prompt between closing
-			// its tab and reattaching it through Recover Transfers.
-			if conflict.req.ViewID == "" && v.deps.App != nil {
-				if task, ok := v.deps.App.Transfer().Task(conflict.req.TaskID); ok {
-					conflict.req.ViewID = cmp.Or(task.ViewID, task.RestoreID)
-				}
-			}
-			if conflict.req.ViewID == v.activeConflictViewID {
-				v.activeConflict = conflict
-				break
-			}
-		}
-	}
-}
-
-func (v *View) resolveActiveConflict() {
-	v.conflictMu.Lock()
-	conflict := v.activeConflict
-	if conflict == nil {
-		v.conflictMu.Unlock()
-		return
-	}
-	decision := svctransfer.ConflictDecision{
-		Action:   svctransfer.ConflictAction(conflict.choice),
-		ApplyAll: conflict.applyAll,
-	}
-	v.conflicts = slices.DeleteFunc(v.conflicts, func(candidate *fileConflict) bool { return candidate == conflict })
-	v.activeConflict = nil
-	v.advanceConflictsLocked()
-	v.conflictMu.Unlock()
-
-	conflict.respond(decision)
 	v.markDirty()
-}
-
-func (v *View) cancelActiveConflict() {
-	v.conflictMu.Lock()
-	conflict := v.activeConflict
-	if conflict == nil {
-		v.conflictMu.Unlock()
-		return
-	}
-	var canceled []*fileConflict
-	v.conflicts = slices.DeleteFunc(v.conflicts, func(candidate *fileConflict) bool {
-		if candidate == conflict || candidate.req.BatchID == conflict.req.BatchID {
-			canceled = append(canceled, candidate)
-			return true
-		}
-		return false
-	})
-	v.activeConflict = nil
-	v.advanceConflictsLocked()
-	v.conflictMu.Unlock()
-
-	conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel})
-	for _, sibling := range canceled {
-		sibling.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictCancel})
-	}
-	v.markDirty()
-}
-
-// CancelAllConflicts dismisses pending prompts without a user cancellation.
-func (v *View) CancelAllConflicts() {
-	if v == nil {
-		return
-	}
-	v.conflictMu.Lock()
-	pending := v.conflicts
-	v.conflicts = nil
-	v.activeConflict = nil
-	v.conflictMu.Unlock()
-
-	for _, conflict := range pending {
-		conflict.respond(svctransfer.ConflictDecision{Action: svctransfer.ConflictPause})
-	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
 )
@@ -31,12 +32,11 @@ type blockedLinkListing struct {
 	once             sync.Once
 }
 
-func (f *blockedLinkListing) ResolveDirectory(context.Context, string) (string, error) {
-	return "/home/actual", nil
-}
-
-func (f *blockedLinkListing) ReadDir(ctx context.Context, loc string) ([]fileclient.Entry, error) {
-	entries, err := f.fakeFileClient.ReadDir(ctx, loc)
+func (f *blockedLinkListing) List(ctx context.Context, location string, follow bool) (string, []app.FileItem, error) {
+	if follow && location == "/home/alias" {
+		location = "/home/actual"
+	}
+	entries, err := f.fakeFileClient.ReadDir(ctx, location)
 	f.once.Do(func() {
 		close(f.reading)
 		select {
@@ -44,7 +44,14 @@ func (f *blockedLinkListing) ReadDir(ctx context.Context, loc string) ([]filecli
 		case <-ctx.Done():
 		}
 	})
-	return entries, err
+	items := make([]app.FileItem, len(entries))
+	for i, entry := range entries {
+		items[i] = app.FileItem{Path: app.JoinFilePath(true, location, entry.Name), Entry: entry}
+	}
+	return location, items, err
+}
+func (f *blockedLinkListing) Apply(context.Context, app.FileAction) (string, error) {
+	panic("unexpected file operation")
 }
 
 func TestTransferCompletionRefreshesResolvedLinkDirectory(t *testing.T) {
@@ -55,7 +62,7 @@ func TestTransferCompletionRefreshesResolvedLinkDirectory(t *testing.T) {
 	client := &blockedLinkListing{fakeFileClient: newFakeFileClient("/home"), reading: make(chan struct{}), release: make(chan struct{})}
 	pane := newFilePane(true)
 	pane.path = "/home/old"
-	run := &fileRuntime{ctx: ctx, cancel: cancel, client: client, initial: "/home"}
+	run := &fileRuntime{ctx: ctx, cancel: cancel, client: client}
 	session := &fileSession{restoreID: "view", local: newFilePane(false), remote: pane, runtime: run, state: connConnected}
 	v.sessions = []*fileSession{session}
 	v.queueDirectory(session, pane, fileNavigation{

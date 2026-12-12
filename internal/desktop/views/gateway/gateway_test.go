@@ -20,7 +20,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
+	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
 	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
@@ -447,7 +447,7 @@ PersistentKeepalive = 25
 		},
 	}
 	shell := &fakeShellActions{}
-	v := New(Deps{Host: shell, Dialogs: dialogs})
+	v := New(Deps{App: bootTestApp(t, nil), Host: shell, Dialogs: dialogs})
 
 	// 1. Valid import fills blank name from filename stem and populates fields.
 	chosenPath = confPath
@@ -516,19 +516,7 @@ func TestSOCKS5AndSSHValidationSaveAndRollback(t *testing.T) {
 	core := bootTestApp(t, nil)
 	addTestSSHHost(t, core, "ssh-src", "Jump Box", "10.0.0.5")
 
-	var saveErr error
-	var saveCalls atomic.Int32
-	v := New(Deps{
-		App: core,
-		SaveCatalog: func(ctx context.Context, vc *store.VaultChanges) error {
-			saveCalls.Add(1)
-			if saveErr != nil {
-				return saveErr
-			}
-			return core.SaveCatalogWithWorkspace(ctx, nil, vc)
-		},
-	})
-
+	v := New(Deps{App: core})
 	// 1. SOCKS5 password > 255 bytes fails validation.
 	v.OpenAddDialogWithKind("socks5")
 	d := v.draft
@@ -544,10 +532,10 @@ func TestSOCKS5AndSSHValidationSaveAndRollback(t *testing.T) {
 		t.Fatal("expected error for SOCKS5 password > 255 bytes")
 	}
 
-	// 2. SaveCatalog failure rolls back catalog checkpoint and surfaces error.
+	// 2. A storage failure leaves the live catalog intact and surfaces error.
 	d.errorText = locales.Text{}
 	d.password = "s3cr3t"
-	saveErr = errors.New("disk full")
+	core.SetWorkspaceSnapshot(func() workspace.Snapshot { return workspace.Snapshot{Version: -1} })
 	v.saveGateway(d)
 	v.Wait()
 	if d.errorText.Empty() {
@@ -559,7 +547,7 @@ func TestSOCKS5AndSSHValidationSaveAndRollback(t *testing.T) {
 
 	// 3. Valid SOCKS5 save persists encrypted password in vault and clears draft password.
 	d.errorText = locales.Text{}
-	saveErr = nil
+	core.SetWorkspaceSnapshot(nil)
 	v.saveGateway(d)
 	v.Wait()
 	if !d.errorText.Empty() {
@@ -605,18 +593,7 @@ func TestDefaultGatewayToggleAndRollbackToast(t *testing.T) {
 	}
 
 	shell := &fakeShellActions{}
-	var failSave bool
-	v := New(Deps{
-		App:  core,
-		Host: shell,
-		SaveCatalog: func(ctx context.Context, vc *store.VaultChanges) error {
-			if failSave {
-				return errors.New("sqlite busy")
-			}
-			return core.SaveCatalogWithWorkspace(ctx, nil, vc)
-		},
-	})
-
+	v := New(Deps{App: core, Host: shell})
 	v.setDefaultGateway(gw.ID)
 	v.Wait()
 	if got := core.Catalog().Snapshot().DefaultGatewayID; got != gw.ID {
@@ -624,7 +601,7 @@ func TestDefaultGatewayToggleAndRollbackToast(t *testing.T) {
 	}
 
 	// Failure rolls back to previous default and emits a danger toast.
-	failSave = true
+	core.SetWorkspaceSnapshot(func() workspace.Snapshot { return workspace.Snapshot{Version: -1} })
 	v.setDefaultGateway("")
 	v.Wait()
 	if got := core.Catalog().Snapshot().DefaultGatewayID; got != gw.ID {
@@ -635,7 +612,7 @@ func TestDefaultGatewayToggleAndRollbackToast(t *testing.T) {
 	}
 
 	// Clearing default succeeds once storage recovers.
-	failSave = false
+	core.SetWorkspaceSnapshot(nil)
 	v.setDefaultGateway("")
 	v.Wait()
 	if got := core.Catalog().Snapshot().DefaultGatewayID; got != "" {

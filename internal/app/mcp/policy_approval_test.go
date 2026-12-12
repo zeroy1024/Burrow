@@ -27,7 +27,7 @@ func TestPolicyApprovalPrecedenceAndAudit(t *testing.T) {
 	ctx := t.Context()
 	var calls atomic.Int32
 	s, db, _ := newTestService(t, &testMCPBackend{
-		connections: []Connection{{ID: "c", Protocol: "ssh", Identity: "host"}},
+		connections: []Connection{{ConnectionInfo: ConnectionInfo{ID: "c", Protocol: "ssh", Identity: "host"}}},
 		execFn: func(context.Context, Connection, string, func(bool, []byte)) (sshclient.ExecResult, error) {
 			calls.Add(1)
 			return sshclient.ExecResult{}, nil
@@ -55,7 +55,7 @@ func TestPolicyApprovalPrecedenceAndAudit(t *testing.T) {
 	s.CommandApprover = q.Request
 	call := func(cmd string) (map[string]any, error) {
 		args, _ := json.Marshal(map[string]string{"connection_id": "c", "command": cmd})
-		return s.Call(ctx, key.ID, "ssh_exec", args)
+		return testRequest(s, key.ID).Call(ctx, "ssh_exec", args)
 	}
 	allow, err := call("echo ok")
 	if err != nil {
@@ -65,7 +65,7 @@ func TestPolicyApprovalPrecedenceAndAudit(t *testing.T) {
 	if err != nil || len(op.Hits) != 2 || op.Hits[0].Effect != "allow" {
 		t.Fatalf("allow audit missing: %+v, %v", op.Hits, err)
 	}
-	if _, err := call("echo review"); errorCode(err) != "approval_denied" {
+	if _, err := call("echo review"); ErrorCode(err) != "approval_denied" {
 		t.Fatalf("unattended approval: %v", err)
 	}
 	q = NewApprovalQueue(ApprovalOptions{Fallback: FallbackAllow, Timeout: time.Second, QueuePolicyApprovals: true})
@@ -105,7 +105,7 @@ func TestPolicyApprovalPrecedenceAndAudit(t *testing.T) {
 			q.Deny(req.ID, "")
 		}
 		r := <-done
-		if approve && r.err != nil || !approve && errorCode(r.err) != "approval_denied" {
+		if approve && r.err != nil || !approve && ErrorCode(r.err) != "approval_denied" {
 			t.Fatalf("approve=%v, result=%+v", approve, r)
 		}
 		op, err := db.MCPOperation(ctx, req.OperationID)
@@ -137,7 +137,7 @@ func TestPolicyApprovalFileToolsAndRevalidation(t *testing.T) {
 	fs.files["/srv/a"] = []byte("read me")
 	var writes int
 	b := &testMCPBackend{
-		connections: []Connection{{ID: "c", Protocol: "sftp", Identity: "host", OS: "linux"}},
+		connections: []Connection{{ConnectionInfo: ConnectionInfo{ID: "c", Protocol: "sftp", Identity: "host", OS: "linux"}}},
 		openFilesFn: func(context.Context, Connection) (fileclient.Client, error) { return fs.client(), nil },
 		writeTextFn: func(ctx context.Context, _ Connection, p, text, mode string, check func(context.Context, fileclient.Client, string) error) error {
 			for range 2 {
@@ -179,7 +179,7 @@ func TestPolicyApprovalFileToolsAndRevalidation(t *testing.T) {
 			}
 			return nil
 		}
-		out, err := s.Call(ctx, key.ID, tc.tool, raw)
+		out, err := testRequest(s, key.ID).Call(ctx, tc.tool, raw)
 		if err != nil || count != 1 {
 			t.Fatalf("%s (%s): approvals=%d, %v", tc.tool, tc.action, count, err)
 		}
@@ -190,14 +190,14 @@ func TestPolicyApprovalFileToolsAndRevalidation(t *testing.T) {
 	}
 	raw := json.RawMessage(`{"connection_id":"c","path":"/srv/a","mode":"replace","text":"new"}`)
 	s.FileApprover = func(context.Context, ApprovalRequest) error { return ErrApprovalDenied }
-	if _, err := s.Call(ctx, key.ID, "files_write", raw); errorCode(err) != "approval_denied" {
+	if _, err := testRequest(s, key.ID).Call(ctx, "files_write", raw); ErrorCode(err) != "approval_denied" {
 		t.Fatalf("denial: %v", err)
 	}
 	s.FileApprover = func(context.Context, ApprovalRequest) error {
 		b.connections[0].Identity = "another-host"
 		return nil
 	}
-	if _, err := s.Call(ctx, key.ID, "files_write", raw); errorCode(err) != "permission_denied" || writes != 2 {
+	if _, err := testRequest(s, key.ID).Call(ctx, "files_write", raw); ErrorCode(err) != "permission_denied" || writes != 2 {
 		t.Fatalf("host changed during approval: %v, writes=%d", err, writes)
 	}
 	b.connections[0].Identity = "host"
@@ -206,7 +206,7 @@ func TestPolicyApprovalFileToolsAndRevalidation(t *testing.T) {
 		p.Effect = "deny"
 		return s.SavePolicy(ctx, p)
 	}
-	if _, err := s.Call(ctx, key.ID, "files_write", raw); errorCode(err) != "intercepted" || writes != 2 {
+	if _, err := testRequest(s, key.ID).Call(ctx, "files_write", raw); ErrorCode(err) != "intercepted" || writes != 2 {
 		t.Fatalf("rule changed during approval: %v, writes=%d", err, writes)
 	}
 }
@@ -217,8 +217,8 @@ func TestFileApprovalRechecksConnection(t *testing.T) {
 	fs.files["/srv/a"] = []byte("data")
 	b := &testMCPBackend{
 		connections: []Connection{
-			{ID: "c", Protocol: "sftp", Identity: "host", OS: "linux"},
-			{ID: "merged", Protocol: "ssh", Identity: "ssh-host"},
+			{ConnectionInfo: ConnectionInfo{ID: "c", Protocol: "sftp", Identity: "host", OS: "linux"}},
+			{ConnectionInfo: ConnectionInfo{ID: "merged", Protocol: "ssh", Identity: "ssh-host"}},
 		},
 		openFilesFn: func(context.Context, Connection) (fileclient.Client, error) { return fs.client(), nil },
 	}
@@ -254,8 +254,8 @@ func TestFileApprovalRechecksConnection(t *testing.T) {
 				}
 				return nil
 			}
-			out, err := s.Call(ctx, key.ID, "files_stat", json.RawMessage(`{"connection_id":"c","path":"/srv/a"}`))
-			if !asked || errorCode(err) != "intercepted" || out["entry"] != nil {
+			out, err := testRequest(s, key.ID).Call(ctx, "files_stat", json.RawMessage(`{"connection_id":"c","path":"/srv/a"}`))
+			if !asked || ErrorCode(err) != "intercepted" || out["entry"] != nil {
 				t.Fatalf("asked=%v, entry=%v, err=%v", asked, out["entry"], err)
 			}
 		})
@@ -269,8 +269,8 @@ func TestFileAllowWithoutCanonicalPaths(t *testing.T) {
 	canonical := false
 	s, _, _ := newTestService(t, &testMCPBackend{
 		connections: []Connection{
-			{ID: "ftp", Protocol: "ftp", Identity: "one", CanonicalPaths: &canonical},
-			{ID: "ftps", Protocol: "ftps", Identity: "two", CanonicalPaths: &canonical},
+			{ConnectionInfo: ConnectionInfo{ID: "ftp", Protocol: "ftp", Identity: "one", CanonicalPaths: &canonical}},
+			{ConnectionInfo: ConnectionInfo{ID: "ftps", Protocol: "ftps", Identity: "two", CanonicalPaths: &canonical}},
 		},
 		openFilesFn: func(context.Context, Connection) (fileclient.Client, error) { return fs.client(), nil },
 	})
@@ -291,11 +291,11 @@ func TestFileAllowWithoutCanonicalPaths(t *testing.T) {
 		}
 		for _, id := range []string{"ftp", "ftps"} {
 			raw, _ := json.Marshal(map[string]string{"connection_id": id, "path": "/srv/b"})
-			out, err := s.Call(ctx, key.ID, "files_read", raw)
+			out, err := testRequest(s, key.ID).Call(ctx, "files_read", raw)
 			if effect == "allow" && (err != nil || out["text"] != "public") {
 				t.Errorf("%s: allow blocked authorized read: %v, %v", id, out, err)
 			}
-			if effect == "ask" && (errorCode(err) != "path_unverifiable" || out["text"] != nil) {
+			if effect == "ask" && (ErrorCode(err) != "path_unverifiable" || out["text"] != nil) {
 				t.Errorf("%s: approval rule not enforced: %v, %v", id, out, err)
 			}
 		}
@@ -324,7 +324,7 @@ func newApprovalTransfer(t *testing.T, fs *memRemoteFS) (*app.App, *Controller, 
 	}
 	addTestHost(t, a, profile.Endpoint{Config: profile.Config{ID: "sftp", Auth: "password"},
 		Protocol: "sftp", Name: "test", Host: srv.host, Port: srv.port, User: "tester"}, "secret")
-	ctrl, err := New(a, Options{QueuePolicyApprovals: true, ApprovalTimeout: 3 * time.Second})
+	ctrl, err := New(a, newTestServer, Options{QueuePolicyApprovals: true, ApprovalTimeout: 3 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestTransferPolicyApprovalBothDirections(t *testing.T) {
 		}
 		args, _ := json.Marshal(map[string]string{"connection_id": "sftp", "path": remote, "local_path": local, "conflict": "error"})
 		done := make(chan error, 1)
-		go func() { _, err := ctrl.Service().Call(ctx, key.ID, tool, args); done <- err }()
+		go func() { _, err := testRequest(ctrl.Service(), key.ID).Call(ctx, tool, args); done <- err }()
 		var opID string
 		for step, pair := range [][2]string{{sourceSide, "read"}, {targetSide, "create"}} {
 			waitUntil(t, 2*time.Second, func() bool {
@@ -472,7 +472,7 @@ func TestUnresolvableFileRule(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := s.CheckFile(ctx, "key", "conn", "remote", "/srv/a", "read", client)
-		if tc.want == "" && err != nil || tc.want != "" && errorCode(err) != tc.want {
+		if tc.want == "" && err != nil || tc.want != "" && ErrorCode(err) != tc.want {
 			t.Errorf("after adding %s: got %v, want %q", tc.effect, err, tc.want)
 		}
 	}
@@ -501,7 +501,7 @@ func TestTransferApprovalResolvesConflicts(t *testing.T) {
 		{"overwrite", "completed", "write", "/srv/a.txt"},
 	} {
 		args, _ := json.Marshal(map[string]string{"connection_id": "sftp", "path": "/srv", "local_path": src, "conflict": tc.conflict})
-		out, err := ctrl.Service().Call(ctx, key.ID, "files_upload", args)
+		out, err := testRequest(ctrl.Service(), key.ID).Call(ctx, "files_upload", args)
 		if err != nil {
 			t.Fatal(err)
 		}

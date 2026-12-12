@@ -9,13 +9,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 type gatewayRefKind uint8
@@ -43,7 +42,7 @@ type gatewayRef struct {
 	gateway       string
 }
 
-func (v *View) gatewayReferences(snap svccatalog.Snapshot, id string) []gatewayRef {
+func (v *View) gatewayReferences(snap app.CatalogSnapshot, id string) []gatewayRef {
 	var refs []gatewayRef
 	if snap.DefaultGatewayID == id {
 		refs = append(refs, gatewayRef{
@@ -84,32 +83,24 @@ func (v *View) gatewayRuntimeReferences(id string) []gatewayRef {
 			detail: locales.T("messageReleasedWhenClosed"),
 		})
 	}
-	if v.deps.App != nil && v.deps.App.Conn().RefCount(svcconn.RefFilter{GatewayID: id}) > 0 {
+	usage := v.deps.App.GatewayUsage(id, v.workspaceRefs(id))
+	if usage.Connected {
 		addRuntime(locales.T("messageActiveGatewayConnection"))
 	}
-
-	var extra RuntimeRefPresence
-	if v.deps.ExtraRuntimeRefs != nil {
-		extra = v.deps.ExtraRuntimeRefs(id)
-	}
-	if extra.Terminal {
+	if usage.Terminal {
 		addRuntime(locales.T("messageTerminalTransferOrRecoverableTab"))
 	}
-
-	hasFileRef := extra.Files
-	if !hasFileRef && v.deps.App != nil {
-		for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
-			route := task.Session.Endpoint.GatewayRoute
-			if route != nil && slices.ContainsFunc(*route, func(h profile.GatewayHop) bool { return h.ID == id }) {
-				hasFileRef = true
-				break
-			}
-		}
-	}
-	if hasFileRef {
+	if usage.Files {
 		addRuntime(locales.T("messageFileSessionOrTransfer"))
 	}
 	return refs
+}
+
+func (v *View) workspaceRefs(id string) RuntimeRefPresence {
+	if v.deps.ExtraRuntimeRefs != nil {
+		return v.deps.ExtraRuntimeRefs(id)
+	}
+	return RuntimeRefPresence{}
 }
 
 func (v *View) gatewayLive(id string) bool {
@@ -118,27 +109,11 @@ func (v *View) gatewayLive(id string) bool {
 
 // liveGatewaySet computes which gateways have active runtime references once per
 // frame so rendering N rows avoids O(N) Transfer/Conn lock acquisitions.
-func (v *View) liveGatewaySet(snap svccatalog.Snapshot) map[string]bool {
+func (v *View) liveGatewaySet(snap app.CatalogSnapshot) map[string]bool {
 	if len(snap.Gateways) == 0 {
 		return nil
 	}
-	var live map[string]bool
-	if v.deps.App != nil {
-		live = v.deps.App.Conn().ActiveGatewayIDs()
-		for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
-			route := task.Session.Endpoint.GatewayRoute
-			if route == nil {
-				continue
-			}
-			for _, h := range *route {
-				if h.ID != "" {
-					live[h.ID] = true
-				}
-			}
-		}
-	} else {
-		live = make(map[string]bool, len(snap.Gateways))
-	}
+	live := v.deps.App.ActiveGatewayIDs()
 	if v.deps.ExtraRuntimeRefs != nil {
 		for _, g := range snap.Gateways {
 			if live[g.ID] {
@@ -153,7 +128,7 @@ func (v *View) liveGatewaySet(snap svccatalog.Snapshot) map[string]bool {
 	return live
 }
 
-func (v *View) openGatewayReference(snap svccatalog.Snapshot, ref gatewayRef) {
+func (v *View) openGatewayReference(snap app.CatalogSnapshot, ref gatewayRef) {
 	switch ref.kind {
 	case gatewayRefGateway:
 		v.selectGateway(ref.gateway)
@@ -163,10 +138,10 @@ func (v *View) openGatewayReference(snap svccatalog.Snapshot, ref gatewayRef) {
 			return
 		}
 		target := host.SectionSSH
-		scope := svccatalog.ScopeSSH
+		scope := app.ScopeSSH
 		if h.Endpoint.Protocol != "" {
 			target = host.SectionFiles
-			scope = svccatalog.ScopeFiles
+			scope = app.ScopeFiles
 		}
 		if v.deps.Host != nil {
 			v.deps.Host.SwitchSection(target)
@@ -177,7 +152,7 @@ func (v *View) openGatewayReference(snap svccatalog.Snapshot, ref gatewayRef) {
 	}
 }
 
-func (v *View) gatewayMenu(snap svccatalog.Snapshot, g svccatalog.GatewayRecord) []uikit.MenuEntry {
+func (v *View) gatewayMenu(snap app.CatalogSnapshot, g app.GatewayRecord) []uikit.MenuEntry {
 	return []uikit.MenuEntry{
 		{ID: "test", Label: locales.T("messageTestConnection"), Icon: uikit.IconPlay, Disabled: v.gatewayTestRunning(g.ID), OnChoose: func() { v.startGatewayTest(g.ID) }},
 		{ID: "edit", Label: locales.T("messageEditGateway"), Icon: uikit.IconEdit, OnChoose: func() { v.startGatewayDraft(g, false) }},
@@ -218,7 +193,7 @@ func (v *View) Render(c *ui.Context) {
 	})
 }
 
-func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, liveGateways map[string]bool) {
+func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, liveGateways map[string]bool) {
 	uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-default-bar").FillWidth().Shrink(0).Padding(10, 16).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 			uikit.Icon(c, routeIcon, uikit.IconProps{Tone: uikit.ToneSecondary})
@@ -305,7 +280,7 @@ func (v *View) gatewayEmptyState(c *ui.Context, env host.ThemeEnv, t *theme.Them
 					if button.FocusVisible() {
 						uikit.Shadow(button, t.Shadow.ControlFocus)
 					}
-					button.OnClick(func() { v.startGatewayDraft(svccatalog.GatewayRecord{Kind: kind}, false) }).Children(func() {
+					button.OnClick(func() { v.startGatewayDraft(app.GatewayRecord{Kind: kind}, false) }).Children(func() {
 						gatewayKindTile(c, t, kind, t.Size.Control, t.Size.IconSm, t.Radius.Control)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
 							uikit.Text(c, title, uikit.TextProps{Style: uikit.TextHeadline}).PassThrough()
@@ -321,7 +296,7 @@ func (v *View) gatewayEmptyState(c *ui.Context, env host.ThemeEnv, t *theme.Them
 	})
 }
 
-func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, liveGateways map[string]bool) {
+func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, liveGateways map[string]bool) {
 	result := uikit.Sider(c, locales.T("gatewaysTitle"), uikit.SiderProps{
 		Motion: env.Motion(c), Label: locales.T("messageGatewayList"), AddLabel: locales.T("messageAddGateway"), AddIcon: plusIcon,
 		Query: &v.query,
@@ -337,11 +312,11 @@ func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, sna
 	})
 	result.Root.Width(v.listWidth(t))
 	if result.Add {
-		v.startGatewayDraft(svccatalog.GatewayRecord{}, false)
+		v.startGatewayDraft(app.GatewayRecord{}, false)
 	}
 }
 
-func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, liveGateways map[string]bool) {
+func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, liveGateways map[string]bool) {
 	arrowAnimation := displaceAnimation(env, t)
 	transition := listTransition(env, t)
 	query := strings.ToLower(strings.TrimSpace(v.query))
@@ -355,7 +330,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				shown := 0
 				for _, kind := range gatewayKinds {
-					var items []svccatalog.GatewayRecord
+					var items []app.GatewayRecord
 					for _, g := range snap.Gateways {
 						if g.Kind == kind && (query == "" || strings.Contains(strings.ToLower(g.Name+" "+gatewayAddress(snap, g)), query)) {
 							items = append(items, g)
@@ -395,7 +370,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 	})
 }
 
-func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, g svccatalog.GatewayRecord, live bool, transition ui.ElementTransition) {
+func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord, live bool, transition ui.ElementTransition) {
 	selected, address := v.selected == g.ID, gatewayAddress(snap, g)
 	row := ui.ButtonBase(c).Key(g.ID).Height(t.Size.CatalogRowHeight).Shrink(0).FillWidth().
 		Padding(0, 6, 0, 8).Gap(9).Radius(t.Radius.Control).Role(ui.RoleListItem).
@@ -460,7 +435,7 @@ func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap
 	})
 }
 
-func (v *View) gatewayDetail(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot) {
+func (v *View) gatewayDetail(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot) {
 	g, ok := gatewayByID(snap, v.selected)
 	if !ok {
 		return
@@ -541,7 +516,7 @@ const (
 	gatewayLinkFail
 )
 
-func (v *View) gatewayRoute(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, g svccatalog.GatewayRecord) {
+func (v *View) gatewayRoute(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord) {
 	chain, test, reduced := v.gatewayChain(g.ID), v.gatewayTestHops(g.ID), env.ReducedMotion(c)
 	ui.Row(c).Key("gateway-route").FillWidth().Padding(24, 18, 22, 18).
 		Radius(t.Radius.Card).Background(uikit.Color(t.Color.Surface.Field)).AlignItems(ui.Center).Children(func() {
@@ -576,7 +551,7 @@ func gatewayRouteEnd(c *ui.Context, t *theme.Theme, icon *ui.SVG, kind, title, d
 	})
 }
 
-func (v *View) gatewayRouteNode(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, hop svccatalog.GatewayRecord, current bool, mark gatewayLinkState) {
+func (v *View) gatewayRouteNode(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, hop app.GatewayRecord, current bool, mark gatewayLinkState) {
 	var node ui.Element
 	if current {
 		node = uikit.Shadow(ui.Column(c).Key(hop.ID), t.Shadow.ControlFocus)
@@ -687,7 +662,7 @@ func gatewayRouteLink(c *ui.Context, t *theme.Theme, label string, state gateway
 	})
 }
 
-func (v *View) gatewayTestStrip(c *ui.Context, env host.ThemeEnv, t *theme.Theme, g svccatalog.GatewayRecord) {
+func (v *View) gatewayTestStrip(c *ui.Context, env host.ThemeEnv, t *theme.Theme, g app.GatewayRecord) {
 	strip := func(background color.NRGBA, label string) ui.Element {
 		return ui.Row(c).Key("gateway-test-strip").FillWidth().Margin(10, 0, 0, 0).Padding(9, 12).
 			Gap(8).Radius(t.Radius.RailButton).Background(uikit.Color(background)).AlignItems(ui.Center).Role(ui.RoleStatus).Label(label)
@@ -753,7 +728,7 @@ func (v *View) gatewayTestStrip(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 	})
 }
 
-func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap svccatalog.Snapshot, g svccatalog.GatewayRecord) {
+func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord) {
 	type fact struct {
 		label, value string
 		mono         bool
@@ -882,7 +857,7 @@ func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap svccatalog.Snaps
 	})
 }
 
-func (v *View) gatewayReferenceGroups(c *ui.Context, t *theme.Theme, snap svccatalog.Snapshot, refs []gatewayRef) {
+func (v *View) gatewayReferenceGroups(c *ui.Context, t *theme.Theme, snap app.CatalogSnapshot, refs []gatewayRef) {
 	if len(refs) == 0 {
 		ui.Row(c).FillWidth().Padding(12, 14).Gap(8).AlignItems(ui.Center).Radius(t.Radius.Lift).
 			Border(t.Size.Divider, uikit.Color(t.Color.Border.Subtle)).Children(func() {
@@ -926,7 +901,7 @@ func (v *View) gatewayReferenceGroups(c *ui.Context, t *theme.Theme, snap svccat
 	})
 }
 
-func (v *View) gatewayReferenceRow(c *ui.Context, t *theme.Theme, snap svccatalog.Snapshot, ref gatewayRef, interactive bool) {
+func (v *View) gatewayReferenceRow(c *ui.Context, t *theme.Theme, snap app.CatalogSnapshot, ref gatewayRef, interactive bool) {
 	navigable := interactive && (ref.kind == gatewayRefHost || ref.kind == gatewayRefGateway)
 	var row ui.Element
 	if navigable {

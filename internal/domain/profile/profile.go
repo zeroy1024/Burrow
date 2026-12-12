@@ -348,9 +348,13 @@ func NormalizeHost(value string) string {
 	return value
 }
 
+func ValidEnvironmentEntry(entry string) bool {
+	return environmentPattern.MatchString(entry)
+}
+
 func validateEnvVars(env []string) error {
 	for _, entry := range env {
-		if !environmentPattern.MatchString(entry) {
+		if !ValidEnvironmentEntry(entry) {
 			return errors.New("invalid SSH environment variable")
 		}
 	}

@@ -2,9 +2,7 @@ package catalogview
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,29 +10,23 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 var (
 	sessionKeyIcon   = uikit.IconSVG(uikit.IconKey)
 	sessionAlertIcon = uikit.IconSVG(uikit.IconAlertCircle)
 	sessionCheckIcon = uikit.IconSVG(uikit.IconCheckCircle)
-
-	environmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=.*$`)
-	errAppUnavailable  = errors.New("application service unavailable")
 )
 
 type pageDialogKey struct {
-	scope svccatalog.Scope
+	scope app.Scope
 	kind  string
 }
 
@@ -64,7 +56,7 @@ type hostDraft struct {
 	testing                                               bool
 	testSeq                                               uint64
 	testCancel                                            context.CancelFunc
-	testResult                                            *connectionTestResult
+	testResult                                            *app.ConnectionTestResult
 	testVisible                                           bool
 	choosingDirectory                                     bool
 	listedAgent                                           bool
@@ -87,7 +79,7 @@ type hostDraft struct {
 // panel elements.
 func (v *View) RenderModals(c *ui.Context) []ui.Element {
 	var panels []ui.Element
-	for _, scope := range []svccatalog.Scope{svccatalog.ScopeSSH, svccatalog.ScopeFiles} {
+	for _, scope := range []app.Scope{app.ScopeSSH, app.ScopeFiles} {
 		page := v.state(scope)
 		if page.addHostOpen {
 			if panel := v.hostDialog(c.Key(pageDialogKey{scope: scope, kind: "host"}), scope); panel.Valid() {
@@ -103,7 +95,7 @@ func (v *View) RenderModals(c *ui.Context) []ui.Element {
 	return panels
 }
 
-func (v *View) hostDialog(c *ui.Context, scope svccatalog.Scope) ui.Element {
+func (v *View) hostDialog(c *ui.Context, scope app.Scope) ui.Element {
 	t := v.tokens()
 	page := v.state(scope)
 	d := &page.draft
@@ -314,7 +306,7 @@ func (v *View) sessionField(c *ui.Context, d *hostDraft, key, label, description
 	})
 }
 
-func (v *View) sessionInput(c *ui.Context, scope svccatalog.Scope, d *hostDraft, key, label string, value *string, mono bool) ui.Element {
+func (v *View) sessionInput(c *ui.Context, scope app.Scope, d *hostDraft, key, label string, value *string, mono bool) ui.Element {
 	if d.handles[key] == nil {
 		d.handles[key] = &ui.Handle{}
 	}
@@ -329,7 +321,7 @@ func (v *View) sessionInput(c *ui.Context, scope svccatalog.Scope, d *hostDraft,
 	return v.sessionInputState(scope, d, key, value, e)
 }
 
-func (v *View) sessionInputState(scope svccatalog.Scope, d *hostDraft, key string, value *string, e ui.Element) ui.Element {
+func (v *View) sessionInputState(scope app.Scope, d *hostDraft, key string, value *string, e ui.Element) ui.Element {
 	autoFocusKey := "name"
 	if d.quickConnect {
 		autoFocusKey = "host"
@@ -371,7 +363,7 @@ func (v *View) sessionInputState(scope svccatalog.Scope, d *hostDraft, key strin
 	return e
 }
 
-func (v *View) sessionDraftFields(c *ui.Context, scope svccatalog.Scope, d *hostDraft, dismiss func()) {
+func (v *View) sessionDraftFields(c *ui.Context, scope app.Scope, d *hostDraft, dismiss func()) {
 	t := v.tokens()
 	if !d.quickConnect {
 		v.sessionField(c, d, "name", locales.T("commonName"), "", func() ui.Element {
@@ -488,7 +480,7 @@ func (v *View) sessionDraftFields(c *ui.Context, scope svccatalog.Scope, d *host
 	}
 }
 
-func (v *View) startAgentProbe(scope svccatalog.Scope, d *hostDraft) {
+func (v *View) startAgentProbe(scope app.Scope, d *hostDraft) {
 	d.cancelAgent()
 	d.listedAgent = true
 	d.agentChecking = true
@@ -500,7 +492,7 @@ func (v *View) startAgentProbe(scope svccatalog.Scope, d *hostDraft) {
 	d.agentCancel = cancel
 	probeFn := v.probeAgent
 	if probeFn == nil {
-		probeFn = svccatalog.ProbeSSHAgent
+		probeFn = app.ProbeSSHAgent
 	}
 	v.workers.Go(func() {
 		defer cancel()
@@ -519,7 +511,7 @@ func (v *View) startAgentProbe(scope svccatalog.Scope, d *hostDraft) {
 	})
 }
 
-func (v *View) sessionPortInput(c *ui.Context, scope svccatalog.Scope, d *hostDraft) {
+func (v *View) sessionPortInput(c *ui.Context, scope app.Scope, d *hostDraft) {
 	t := v.tokens()
 
 	ui.Box(c).Key("port-field").Width(t.Size.FormLabel).Height(t.Size.Control).Shrink(0).Children(func() {
@@ -539,7 +531,7 @@ func (v *View) sessionPortInput(c *ui.Context, scope svccatalog.Scope, d *hostDr
 	})
 }
 
-func (v *View) sessionPasswordField(c *ui.Context, scope svccatalog.Scope, d *hostDraft, key, label, description string, value *string) {
+func (v *View) sessionPasswordField(c *ui.Context, scope app.Scope, d *hostDraft, key, label, description string, value *string) {
 	v.sessionField(c, d, key, label, description, func() ui.Element {
 		if d.handles[key] == nil {
 			d.handles[key] = &ui.Handle{}
@@ -615,7 +607,7 @@ func (v *View) sessionCollapseTransition(c *ui.Context) ui.ElementTransition {
 	return ui.ElementTransition{Duration: t.Motion.Duration.Collapse, Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}}
 }
 
-func (v *View) sessionDraftFooter(c *ui.Context, scope svccatalog.Scope, d *hostDraft, dismiss func()) {
+func (v *View) sessionDraftFooter(c *ui.Context, scope app.Scope, d *hostDraft, dismiss func()) {
 	uikit.ModalFooter(c).Children(func() {
 		disabled := strings.TrimSpace(d.address) == ""
 		uikit.Button(c, locales.T("messageTestConnection"), uikit.ButtonProps{Disabled: disabled || d.testing}).Padding(0, 12).Shrink(0).OnClick(func() {
@@ -661,7 +653,7 @@ func (v *View) sessionTestResult(c *ui.Context, d *hostDraft) {
 	})
 }
 
-func (v *View) chooseSessionDirectory(scope svccatalog.Scope, d *hostDraft) {
+func (v *View) chooseSessionDirectory(scope app.Scope, d *hostDraft) {
 	if d.choosingDirectory || v.deps.Dialogs == nil {
 		return
 	}
@@ -690,65 +682,14 @@ func (v *View) chooseSessionDirectory(scope svccatalog.Scope, d *hostDraft) {
 	})
 }
 
-func (v *View) startHostDraft(scope svccatalog.Scope) {
-	scope = normalizeScope(scope)
-	page := v.state(scope)
-	page.draft.cancelTest()
-	page.draft.cancelAgent()
-	protocol := "SSH"
-	if scope == svccatalog.ScopeFiles {
-		protocol = "SFTP"
-	}
-	groups := v.groupsForScope(scope)
-	page.draft = hostDraft{
-		port:          "22",
-		protocol:      protocol,
-		files:         scope == svccatalog.ScopeFiles,
-		auth:          "password",
-		keepalive:     "30",
-		healthCheck:   "0",
-		encoding:      "UTF-8",
-		ftpMode:       "passive",
-		ftpTLS:        "explicit",
-		creatingGroup: len(groups) == 0,
-		advanced:      v.modalAdvancedOpen(strings.ToLower(protocol)),
-	}
-	if len(groups) > 0 {
-		page.draft.group = groups[0].Name
-	}
-	if page.lastGroupID != "" {
-		if grp, ok := v.groupByID(page.lastGroupID); ok && grp.Scope == scope {
-			page.draft.group = grp.Name
-		}
-	}
-	page.draft.initState()
-	page.addHostOpen = true
+func (v *View) startHostDraft(scope app.Scope) {
+	v.openSiteDraft(app.NewSiteInput(normalizeScope(scope)), nil)
 }
 
-func (v *View) startQuickConnectDraft(scope svccatalog.Scope) {
-	scope = normalizeScope(scope)
-	page := v.state(scope)
-	page.draft.cancelTest()
-	page.draft.cancelAgent()
-	protocol := "SSH"
-	if scope == svccatalog.ScopeFiles {
-		protocol = "SFTP"
-	}
-	page.draft = hostDraft{
-		port:         "22",
-		protocol:     protocol,
-		files:        scope == svccatalog.ScopeFiles,
-		quickConnect: true,
-		auth:         "password",
-		keepalive:    "30",
-		healthCheck:  "0",
-		encoding:     "UTF-8",
-		ftpMode:      "passive",
-		ftpTLS:       "explicit",
-		advanced:     v.modalAdvancedOpen(strings.ToLower(protocol)),
-	}
-	page.draft.initState()
-	page.addHostOpen = true
+func (v *View) startQuickConnectDraft(scope app.Scope) {
+	in := app.NewSiteInput(normalizeScope(scope))
+	in.Temporary = true
+	v.openSiteDraft(in, nil)
 }
 
 func (v *View) startOtherProtocolDraft(id string) {
@@ -756,28 +697,12 @@ func (v *View) startOtherProtocolDraft(id string) {
 	if !ok {
 		return
 	}
-	source := svccatalog.CloneEndpoint(rec.Endpoint)
-	target := svccatalog.ScopeFiles
-	if source.Protocol == "sftp" {
-		target = svccatalog.ScopeSSH
+	target := app.ScopeFiles
+	if rec.Endpoint.Protocol == "sftp" {
+		target = app.ScopeSSH
 	}
 	v.switchToScope(target)
-	v.startHostDraft(target)
-	d := &v.state(target).draft
-	d.name, d.address, d.user = source.Name, source.Host, source.User
-	d.port, d.system = strconv.Itoa(source.Port), systemDisplayNameByIndex(source.OS)
-	d.auth, d.keyID, d.gateway = source.Auth, source.KeyID, source.Gateway
-	d.legacyAlgorithms = source.LegacyAlgorithms
-	if d.auth == "" {
-		d.auth = "password"
-	}
-	d.portEdited = source.PortEdited || source.Port != d.defaultPort()
-	d.passwordSaved = d.auth == "password" && source.PasswordSaved
-	if d.passwordSaved {
-		// Read the captured credential only when the user tests or saves the new profile.
-		d.credentialSource = &source
-	}
-	d.initState()
+	v.openSiteDraft(app.CopySiteInput(rec, target, nil), &rec)
 }
 
 func (v *View) startEditHostDraft(id string) {
@@ -785,74 +710,49 @@ func (v *View) startEditHostDraft(id string) {
 	if !ok {
 		return
 	}
-	ep := svccatalog.CloneEndpoint(rec.Endpoint)
-	scope := rec.Scope()
+	v.openSiteDraft(app.EditSiteInput(rec, v.syncSnapshot().Groups), &rec)
+}
+
+func (v *View) openSiteDraft(in app.SiteInput, source *app.HostRecord) {
+	scope := in.Scope()
 	page := v.state(scope)
 	page.draft.cancelTest()
 	page.draft.cancelAgent()
-	protocol := "SSH"
-	if ep.Protocol != "" && ep.Protocol != "ssh" {
-		protocol = "SFTP"
-		if ep.Protocol == "ftp" {
-			protocol = "FTP"
-		}
-	}
 	d := hostDraft{
-		id:               rec.ID,
-		editing:          true,
-		files:            scope == svccatalog.ScopeFiles,
-		protocol:         protocol,
-		name:             ep.Name,
-		address:          ep.Host,
-		user:             ep.User,
-		port:             strconv.Itoa(ep.Port),
-		system:           systemDisplayNameByIndex(ep.OS),
-		auth:             ep.Auth,
-		keyID:            ep.KeyID,
-		gateway:          ep.Gateway,
-		legacyAlgorithms: ep.LegacyAlgorithms,
-		passwordSaved:    ep.PasswordSaved,
-		keepalive:        "30",
-		healthCheck:      "0",
-		encoding:         "UTF-8",
-		ftpMode:          "passive",
-		ftpTLS:           "explicit",
+		id: in.ID, editing: in.ID != "", files: scope == app.ScopeFiles, quickConnect: in.Temporary,
+		protocol: strings.ToUpper(in.Protocol), auth: in.Auth, keyID: in.KeyID, gateway: in.Gateway,
+		name: in.Name, address: in.Host, user: in.User, port: in.Port, portEdited: in.PortEdited,
+		group: in.Group, legacyAlgorithms: in.LegacyAlgorithms, credentialSource: in.CredentialSource,
+		keepalive: in.KeepAlive, healthCheck: in.HealthCheck, initCommand: in.InitCommand,
+		termScheme: in.TermScheme, platform: in.Platform, env: in.Env,
+		remoteDir: in.Files.RemoteDir, localDir: in.Files.LocalDir, encoding: in.Files.Encoding,
+		ftpMode: in.Files.FTPMode, ftpTLS: in.Files.FTPTLS,
 	}
-	if d.auth == "" {
-		d.auth = "password"
+	if d.protocol == "" {
+		d.protocol = "SSH"
 	}
-	if gid := v.hostGroupID(rec.ID); gid != "" {
-		if grp, ok := v.groupByID(gid); ok {
-			d.group = grp.Name
+	if source != nil {
+		d.system = systemDisplayNameByIndex(source.Endpoint.OS)
+		d.passwordSaved = in.CredentialSource != nil || d.editing && source.Endpoint.PasswordSaved
+	}
+	if d.group == "" && !d.editing && !d.quickConnect {
+		groups := v.groupsForScope(scope)
+		d.creatingGroup = len(groups) == 0
+		if len(groups) > 0 {
+			d.group = groups[0].Name
+		}
+		if last, ok := v.groupByID(page.lastGroupID); ok && last.Scope == scope {
+			d.group = last.Name
 		}
 	}
-	if p := ep.SSH; p != nil && !d.files {
-		d.keepalive, d.initCommand, d.termScheme = strconv.Itoa(p.KeepAlive), p.InitCommand, p.TermScheme
-		d.healthCheck = strconv.Itoa(p.HealthCheck)
-		d.platform = p.Platform
-		d.env = slices.Clone(p.Env)
-	}
-	if p := ep.Files; p != nil && d.files {
-		d.remoteDir, d.localDir, d.encoding = p.RemoteDir, p.LocalDir, p.Encoding
-		if d.encoding == "" {
-			d.encoding = "UTF-8"
-		}
-		if p.FTPMode != "" {
-			d.ftpMode = p.FTPMode
-		}
-		if p.FTPTLS != "" {
-			d.ftpTLS = p.FTPTLS
-		}
-	}
-	d.portEdited = ep.PortEdited || ep.Port != d.defaultPort()
-	d.advanced = v.modalAdvancedOpen(strings.ToLower(protocol)) || d.hasAdvanced()
+	d.advanced = v.modalAdvancedOpen(strings.ToLower(d.protocol)) || d.hasAdvanced()
 	d.initState()
 	page.draft, page.addHostOpen = d, true
 }
 
 func (d *hostDraft) initState() {
 	d.errors, d.focused, d.handles = map[string]locales.Text{}, map[string]bool{}, map[string]*ui.Handle{}
-	d.generation = svccatalog.NewID()
+	d.generation = profile.NewID()
 	d.initialValues, d.initialEnv, d.initialPortEdited = d.inputValues(), slices.Clone(d.env), d.portEdited
 	d.initialLegacyAlgorithms = d.legacyAlgorithms
 }
@@ -872,13 +772,7 @@ func (d *hostDraft) dirty() bool {
 }
 
 func (d *hostDraft) defaultPort() int {
-	if d.protocol == "FTP" {
-		if d.ftpTLS == "implicit" {
-			return 990
-		}
-		return 21
-	}
-	return 22
+	return d.input().DefaultPort()
 }
 
 func (d *hostDraft) cancelTest() {
@@ -909,13 +803,9 @@ func (d *hostDraft) changed(field string) {
 }
 
 func (d *hostDraft) changeProtocol(protocol string) {
-	d.protocol = protocol
-	if !d.portEdited {
-		d.port = strconv.Itoa(d.defaultPort())
-	}
-	if protocol == "FTP" && (d.auth == "key" || d.auth == "agent") || protocol != "FTP" && d.auth == "anonymous" {
-		d.auth = "password"
-	}
+	in := d.input()
+	in.ChangeProtocol(protocol)
+	d.protocol, d.port, d.auth = strings.ToUpper(in.Protocol), in.Port, in.Auth
 	d.changed("protocol")
 }
 
@@ -973,205 +863,66 @@ func (d *hostDraft) advancedSummary() string {
 			parts = append(parts, locales.Named("sessionEnvironmentCount", "count", len(d.env)))
 		}
 		if d.platform != "" {
-			parts = append(parts, platformDisplayName(hostinfo.Platform(d.platform)))
+			parts = append(parts, platformDisplayName(profile.Platform(d.platform)))
 		}
 	}
 	return strings.Join(parts, " · ")
 }
 
-func (v *View) draftError(scope svccatalog.Scope, d *hostDraft, field string) locales.Text {
-	switch field {
-	case "host":
-		h := strings.TrimSpace(d.address)
-		if h == "" {
-			return locales.Key("messageEnterAHost")
-		}
-		if !profile.ValidHost(h) {
-			return locales.Key("messageInvalidHostFormat")
-		}
-	case "port":
-		p, err := strconv.Atoi(d.port)
-		if err != nil || p < 1 || p > 65535 {
-			return locales.Key("messagePortMustBeBetweenAnd")
-		}
-	case "user":
-		if strings.ContainsAny(d.user, "\r\n\x00") {
-			return locales.Key("messageEnterAUsername")
-		}
-		if d.files && d.protocol == "FTP" && d.auth != "anonymous" && strings.TrimSpace(d.user) == "" {
-			return locales.Key("messageEnterAUsername")
-		}
-	case "key":
-		snap := v.syncSnapshot()
-		if d.auth == "key" && !slices.ContainsFunc(snap.Keys, func(k store.Key) bool { return k.ID == d.keyID }) {
-			return locales.Key("messageSelectAPrivateKey")
-		}
-	case "keepalive":
-		if !d.files {
-			p, err := strconv.Atoi(d.keepalive)
-			if err != nil || p < 0 || p > 3600 {
-				return locales.Key("messageSeconds")
-			}
-		}
-	case "healthCheck":
-		if !d.files {
-			interval, err := strconv.Atoi(d.healthCheck)
-			if err != nil || interval < 0 || interval > 3600 {
-				return locales.Key("sshHealthCheckInvalid")
-			}
-		}
-	case "env":
-		if !d.files {
-			for _, entry := range d.env {
-				if !environmentPattern.MatchString(entry) {
-					return locales.Key("messageUseTheFormatKeyValue")
-				}
-			}
-			if d.envInput != "" && !environmentPattern.MatchString(d.envInput) {
-				return locales.Key("messageUseTheFormatKeyValue")
-			}
-		}
-	case "name":
-		if d.quickConnect || d.creatingGroup {
-			return locales.Text{}
-		}
-		name := strings.TrimSpace(d.name)
-		if name == "" {
-			name = strings.TrimSpace(d.address)
-		}
-		for _, group := range v.groupsForScope(scope) {
-			if group.Name == d.group {
-				for _, id := range group.HostIDs {
-					if rec, ok := v.hostByID(id); ok && (!d.editing || id != d.id) && strings.EqualFold(name, rec.Endpoint.Name) {
-						return locales.Key("messageASessionWithThisNameAlreadyExistsInThisGroup")
-					}
-				}
-			}
-		}
-	case "group":
-		if d.quickConnect {
-			return locales.Text{}
-		}
-		if d.creatingGroup {
-			if strings.TrimSpace(d.newGroup) == "" {
-				return locales.Key("messageEnterAGroupName")
-			}
-			for _, group := range v.groupsForScope(scope) {
-				if strings.EqualFold(strings.TrimSpace(d.newGroup), group.Name) {
-					return locales.Key("messageThisGroupNameAlreadyExists")
-				}
-			}
-		}
+func (d *hostDraft) input() app.SiteInput {
+	in := app.SiteInput{
+		ID: d.id, Name: d.name, Host: d.address, Port: d.port, User: d.user,
+		Auth: d.auth, KeyID: d.keyID, Gateway: d.gateway, PortEdited: d.portEdited,
+		LegacyAlgorithms: d.legacyAlgorithms, KeepAlive: d.keepalive, HealthCheck: d.healthCheck,
+		InitCommand: d.initCommand, TermScheme: d.termScheme, Platform: d.platform, Env: slices.Clone(d.env),
+		Group: d.group, CreateGroup: d.creatingGroup, Temporary: d.quickConnect,
+		Password: d.password, PasswordChanged: d.passwordChanged,
+		Passphrase: d.passphrase, PassphraseChanged: d.passphraseChanged,
 	}
-	return locales.Text{}
+	if d.passwordSaved {
+		in.CredentialSource = d.credentialSource
+	}
+	if d.creatingGroup {
+		in.Group = d.newGroup
+	}
+	if d.envInput != "" {
+		in.Env = append(in.Env, d.envInput)
+	}
+	if d.files {
+		in.Protocol = strings.ToLower(d.protocol)
+		in.Files = profile.FileOptions{RemoteDir: d.remoteDir, LocalDir: d.localDir, Encoding: d.encoding, FTPMode: d.ftpMode, FTPTLS: d.ftpTLS}
+	}
+	return in
 }
 
-func (v *View) validateDraft(scope svccatalog.Scope, d *hostDraft) bool {
+func (v *View) draftError(_ app.Scope, d *hostDraft, field string) locales.Text {
+	return locales.FromText(errcode.Key(d.input().FieldError(v.syncSnapshot(), field)))
+}
+
+func (v *View) validateDraft(_ app.Scope, d *hostDraft) bool {
+	issues := d.input().Issues(v.syncSnapshot())
 	d.errors = map[string]locales.Text{}
-	first := ""
-	for _, field := range []string{"name", "host", "port", "user", "key", "group", "keepalive", "healthCheck", "env"} {
-		if message := v.draftError(scope, d, field); !message.Empty() {
-			d.errors[field] = message
-			if first == "" {
-				first = field
-			}
-		}
+	for _, issue := range issues {
+		d.errors[issue.Field] = locales.FromText(errcode.Key(issue.Code))
 	}
-	if first != "" {
-		if h := d.handles[first]; h != nil {
-			h.Focus()
-		}
-		return false
+	if len(issues) == 0 {
+		return true
 	}
-	return true
+	if h := d.handles[issues[0].Field]; h != nil {
+		h.Focus()
+	}
+	return false
 }
 
 func (v *View) draftEndpoint(d *hostDraft) profile.Endpoint {
-	ep := profile.Endpoint{OS: profile.SystemLinux}
-	if d.editing {
-		if existing, ok := v.hostByID(d.id); ok {
-			ep = svccatalog.CloneEndpoint(existing.Endpoint)
-		}
-	}
-	ep.Name = strings.TrimSpace(d.name)
-	ep.Host = profile.NormalizeHost(d.address)
-	ep.User = strings.TrimSpace(d.user)
-	if ep.Name == "" {
-		ep.Name = ep.Host
-	}
-	ep.Port, _ = strconv.Atoi(d.port)
-	ep.Protocol = ""
-	if d.files {
-		ep.Protocol = strings.ToLower(d.protocol)
-	}
-	ep.Auth = d.auth
-	ep.KeyID = d.keyID
-	ep.PortEdited = d.portEdited
-	ep.Gateway = d.gateway
-	ep.GatewayRoute = nil
-	ep.LegacyAlgorithms = d.legacyAlgorithms && (!d.files || d.protocol == "SFTP")
-	if d.auth != "key" {
-		ep.KeyID = ""
-	}
-	if d.auth == "anonymous" {
-		ep.User = "anonymous"
-	}
-	previousSSH := ep.SSH
-	ep.SSH, ep.Files = nil, nil
-	if d.files {
-		ep.Files = &profile.FileOptions{RemoteDir: d.remoteDir, LocalDir: d.localDir, Encoding: d.encoding}
-		if d.protocol == "FTP" {
-			ep.Files.FTPMode, ep.Files.FTPTLS = d.ftpMode, d.ftpTLS
-		}
-	} else {
-		keepalive, _ := strconv.Atoi(d.keepalive)
-		healthCheck, _ := strconv.Atoi(d.healthCheck)
-		env := slices.Clone(d.env)
-		if d.envInput != "" {
-			env = append(env, d.envInput)
-		}
-		ep.SSH = &profile.SSHOptions{
-			KeepAlive:   keepalive,
-			HealthCheck: healthCheck,
-			InitCommand: d.initCommand,
-			TermScheme:  d.termScheme,
-			Env:         env,
-			Platform:    d.platform,
-		}
-		if previousSSH != nil {
-			ep.SSH.Forwards = slices.Clone(previousSSH.Forwards)
-		}
-	}
-	return ep
+	return v.deps.App.SiteEndpoint(d.input())
 }
 
-func (v *View) startDraftTest(c *ui.Context, scope svccatalog.Scope, d *hostDraft) {
+func (v *View) startDraftTest(c *ui.Context, scope app.Scope, d *hostDraft) {
 	if d.saving || d.closing || strings.TrimSpace(d.address) == "" || d.testing || !v.validateDraft(scope, d) {
 		return
 	}
-	ep := v.draftEndpoint(d)
-	route, err := v.catalogSvc().CaptureGatewayRoute(ep)
-	if err != nil {
-		d.testResult = &connectionTestResult{
-			Summary: locales.Key("messageUnableToTestGateway"),
-			Detail:  locales.ErrorText(err),
-			Err:     err,
-		}
-		d.testVisible = true
-		v.notifyDirty()
-		return
-	}
-	var credSource *profile.Endpoint
-	if d.auth == "password" && d.passwordSaved && !d.passwordChanged && d.credentialSource != nil {
-		src := svccatalog.CloneEndpoint(*d.credentialSource)
-		credSource = &src
-	}
-	password := d.password
-	passwordChanged := d.passwordChanged || !d.passwordSaved
-	passphrase := d.passphrase
-	passphraseEdited := d.passphraseChanged
-	auth := d.auth
-	temporary := d.quickConnect
+	in := d.input()
 	generation := d.generation
 
 	ctx, cancel := context.WithCancel(v.baseContext())
@@ -1189,43 +940,7 @@ func (v *View) startDraftTest(c *ui.Context, scope svccatalog.Scope, d *hostDraf
 
 	v.workers.Go(func() {
 		defer cancel()
-		var res connectionTestResult
-		if v.deps.App == nil || v.deps.App.Conn() == nil {
-			res = connectionTestResult{Summary: locales.Key("messageUnableToReadSavedPassword"), Err: errAppUnavailable}
-		} else {
-			spec := svcconn.EndpointSpec{
-				ProfileID: ep.ID,
-				Endpoint:  ep,
-				Route:     route,
-				Temporary: temporary,
-			}
-			var secretErr error
-			if auth == "password" {
-				if credSource != nil {
-					pw, err := v.catalogSvc().EndpointPassword(ctx, *credSource)
-					if err != nil {
-						secretErr = err
-						res = connectionTestResult{
-							Summary: locales.Key("messageUnableToReadSavedPassword"),
-							Detail:  locales.ErrorText(err),
-							Err:     err,
-						}
-					} else {
-						spec.TempPassword = &pw
-					}
-				} else if passwordChanged {
-					pw := password
-					spec.TempPassword = &pw
-				}
-			}
-			if auth == "key" && passphraseEdited {
-				pp := passphrase
-				spec.TempPassphrase = &pp
-			}
-			if secretErr == nil {
-				res = connectionTestFromConn(v.deps.App.Conn().TestConnection(ctx, spec))
-			}
-		}
+		res := v.deps.App.TestSite(ctx, in)
 		v.runOnUI(func() {
 			cur := &v.state(scope).draft
 			if cur.generation != generation || cur.testSeq != seq || !cur.testing {
@@ -1233,23 +948,21 @@ func (v *View) startDraftTest(c *ui.Context, scope svccatalog.Scope, d *hostDraf
 			}
 			cur.testing = false
 			cur.testCancel = nil
-			resultCopy := res
-			cur.testResult = &resultCopy
+			cur.testResult = &res
 			cur.testVisible = true
 			v.notifyDirty()
 		})
 	})
 }
 
-func (v *View) submitQuickConnect(scope svccatalog.Scope, d *hostDraft) {
+func (v *View) submitQuickConnect(scope app.Scope, d *hostDraft) {
 	if d.saving || d.closing || strings.TrimSpace(d.address) == "" || !v.validateDraft(scope, d) {
 		return
 	}
-	ep := v.draftEndpoint(d)
-	svccatalog.InitializeEndpoint(&ep)
-	tempPassword := ""
-	if d.auth == "password" {
-		tempPassword = d.password
+	ep, tempPassword, err := v.deps.App.QuickSite(d.input())
+	if err != nil {
+		v.persistenceNotice(locales.Fn("messageConnectionFailed2"), err)
+		return
 	}
 	v.closeSessionDraft(d)
 	if v.deps.OnQuickConnect != nil {
@@ -1258,108 +971,37 @@ func (v *View) submitQuickConnect(scope svccatalog.Scope, d *hostDraft) {
 	v.notifyDirty()
 }
 
-func (v *View) saveSessionDraft(scope svccatalog.Scope, d *hostDraft, connect bool) {
+func (v *View) saveSessionDraft(scope app.Scope, d *hostDraft, connect bool) {
 	if d.saving || d.closing || strings.TrimSpace(d.address) == "" || !v.validateDraft(scope, d) {
 		return
 	}
 	d.saving = true
-	v.whenCatalogIdle(func() {
-		if d.editing && !v.catalogSvc().HasHost(d.id) {
-			d.saving = false
-			v.notifyDirty()
-			return
-		}
-		facts := v.draftHostFacts(d)
-		ep := v.draftEndpoint(d)
-		svccatalog.InitializeEndpoint(&ep)
-		factsKey := ""
-		if facts != nil {
-			route, err := v.catalogSvc().CaptureGatewayRoute(ep)
-			if err != nil {
-				v.persistenceNotice(locales.Fn("messageUnableToSaveHostInformation"), err)
-				d.saving = false
-				v.notifyDirty()
-				return
-			}
-			factsKey = svccatalog.HostFactsKey(route, ep)
-		}
-		if d.credentialSource != nil && d.auth == "password" && d.passwordSaved && !d.passwordChanged {
-			sourceEP := svccatalog.CloneEndpoint(*d.credentialSource)
-			ctx := v.baseContext()
-			generation := d.generation
-			v.workers.Go(func() {
-				password, err := v.catalogSvc().EndpointPassword(ctx, sourceEP)
-				v.runOnUI(func() {
-					cur := &v.state(scope).draft
-					if cur.generation != generation {
-						return
-					}
-					if err != nil {
-						v.persistenceNotice(locales.Fn("messageUnableToReadTheSourceSessionPassword"), err)
-						cur.saving = false
-						v.notifyDirty()
-						return
-					}
-					v.commitSessionDraft(scope, cur, ep, facts, factsKey, password, true, connect)
-				})
-			})
-			return
-		}
-		v.commitSessionDraft(scope, d, ep, facts, factsKey, d.password, d.passwordChanged, connect)
-	})
-}
-
-func (v *View) commitSessionDraft(scope svccatalog.Scope, d *hostDraft, ep profile.Endpoint, facts *hostinfo.Facts, factsKey, password string, passwordChanged, connect bool) {
-	changes, err := v.catalogSvc().PrepareSessionSecrets(&ep, password, passwordChanged, d.passphrase, d.passphraseChanged)
-	if err != nil {
-		v.persistenceNotice(locales.Fn("messageUnableToSaveCredentials"), err)
-		d.saving = false
-		v.notifyDirty()
-		return
-	}
-	id := ep.ID
-	targetScope := svccatalog.ScopeSSH
-	if d.files {
-		targetScope = svccatalog.ScopeFiles
-	}
-	groupName := d.group
-	if d.creatingGroup {
-		groupName = strings.TrimSpace(d.newGroup)
-	}
-	creatingGroup := d.creatingGroup
-	v.commitCatalogSecretsAsync(changes, func() error {
-		var groupID string
-		if creatingGroup {
-			grp, err := v.catalogSvc().UpsertGroup(targetScope, "", groupName)
-			if err != nil {
-				return err
-			}
-			groupID = grp.ID
-		} else if existing, ok := v.findGroupByName(targetScope, groupName); ok {
-			groupID = existing.ID
-		}
-		if _, err := v.catalogSvc().UpsertHost(svccatalog.HostRecord{ID: ep.ID, Endpoint: ep}, groupID); err != nil {
-			return err
-		}
-		if groupID != "" {
-			_ = v.catalogSvc().SetGroupCollapsed(groupID, false)
-		}
-		return nil
+	in, generation := d.input(), d.generation
+	facts := v.draftHostFacts(d)
+	var result app.SavedSite
+	v.runCatalogEdit(func(ctx context.Context) error {
+		var err error
+		result, err = v.deps.App.SaveSite(ctx, in, facts)
+		return err
 	}, func(err error) {
+		if d.generation != generation {
+			return
+		}
 		d.saving = false
 		if err != nil {
 			v.persistenceNotice(locales.Fn("messageUnableToSaveSession"), err)
 			return
 		}
-		if facts != nil && factsKey != "" {
-			v.rememberHostFacts(factsKey, *facts)
+		if result.FactsError != nil {
+			v.persistenceNotice(locales.Fn("messageUnableToSaveHostInformation"), result.FactsError)
 		}
 		v.state(scope).query = ""
 		v.closeSessionDraft(d)
 		if connect {
+			targetScope := result.Scope()
 			open := func() {
 				v.switchToScope(targetScope)
-				v.openHost(targetScope, id)
+				v.openHost(targetScope, result.ID)
 			}
 			if v.deps.Host != nil && v.currentHostSection() != sectionForScope(targetScope) {
 				d.afterClose = open
@@ -1367,32 +1009,6 @@ func (v *View) commitSessionDraft(scope svccatalog.Scope, d *hostDraft, ep profi
 				open()
 			}
 		}
-	})
-}
-
-func (v *View) rememberHostFacts(key string, facts hostinfo.Facts) {
-	updated, err := v.catalogSvc().UpdateHostFacts(key, facts)
-	if err != nil {
-		v.persistenceNotice(locales.Fn("messageUnableToSaveHostInformation"), err)
-		return
-	}
-	if !updated || v.deps.App == nil || v.deps.App.Store() == nil {
-		return
-	}
-	data, err := v.catalogSvc().EncodeHostFacts()
-	if err != nil {
-		v.persistenceNotice(locales.Fn("messageUnableToSaveHostInformation"), err)
-		return
-	}
-	ch := v.deps.App.SaveSettingAsync(v.baseContext(), "hostFacts", data)
-	v.workers.Go(func() {
-		saveErr := <-ch
-		if saveErr == nil {
-			return
-		}
-		v.runOnUI(func() {
-			v.persistenceNotice(locales.Fn("messageUnableToSaveHostInformation"), saveErr)
-		})
 	})
 }
 
@@ -1418,7 +1034,7 @@ func (d *hostDraft) schemeName() string {
 	return strings.TrimPrefix(d.termScheme, "fixed:")
 }
 
-func (v *View) sessionAdvanced(c *ui.Context, scope svccatalog.Scope, d *hostDraft) {
+func (v *View) sessionAdvanced(c *ui.Context, scope app.Scope, d *hostDraft) {
 	trigger := uikit.Section(c, &d.advanced, uikit.SectionProps{
 		Key:     "advanced",
 		Title:   locales.T("messageAdvanced"),
@@ -1437,12 +1053,12 @@ func (v *View) sessionAdvanced(c *ui.Context, scope svccatalog.Scope, d *hostDra
 	}
 }
 
-func (v *View) sessionSSHAdvanced(c *ui.Context, scope svccatalog.Scope, d *hostDraft) {
+func (v *View) sessionSSHAdvanced(c *ui.Context, scope app.Scope, d *hostDraft) {
 	t := v.tokens()
 
 	v.sessionField(c, d, "platform", locales.T("messageRemoteSystem"), "", func() ui.Element {
 		options := []uikit.Option[string]{{Value: "", Label: locales.T("messageDetectAutomatically")}}
-		for _, platform := range hostinfo.Overrides {
+		for _, platform := range profile.PlatformOverrides {
 			options = append(options, uikit.Option[string]{Value: string(platform), Label: platformDisplayName(platform)})
 		}
 		input := uikit.Select(c, &d.platform, options, uikit.SelectProps{Motion: v.motion(c), Label: locales.T("messageRemoteSystem")}).Width(t.Size.TransferProgressWidth)
@@ -1546,7 +1162,7 @@ func (v *View) sessionEnvironment(c *ui.Context, d *hostDraft) ui.Element {
 		Handle:         d.handles["env"],
 		Draft:          &d.envInput,
 		Validate: func(value string) error {
-			if !environmentPattern.MatchString(value) {
+			if !profile.ValidEnvironmentEntry(value) {
 				return locales.Err("messageUseTheFormatKeyValue")
 			}
 			return nil
@@ -1561,7 +1177,7 @@ func (v *View) sessionEnvironment(c *ui.Context, d *hostDraft) ui.Element {
 	return result.Input
 }
 
-func (v *View) sessionFileAdvanced(c *ui.Context, scope svccatalog.Scope, d *hostDraft) {
+func (v *View) sessionFileAdvanced(c *ui.Context, scope app.Scope, d *hostDraft) {
 	t := v.tokens()
 	v.sessionField(c, d, "remoteDir", locales.T("messageRemoteDirectory"), locales.T("messageDirectoryOpenedAfterConnectingLeaveBlankForTheLoginDirectory"), func() ui.Element {
 		return v.sessionInput(c, scope, d, "remoteDir", locales.T("messageRemoteDirectory"), &d.remoteDir, true)
@@ -1658,25 +1274,15 @@ func (v *View) sessionFileAdvanced(c *ui.Context, scope svccatalog.Scope, d *hos
 	}
 }
 
-func (v *View) siteTransfers(profileID string) []svctransfer.TaskSnapshot {
-	if v.deps.App == nil || v.deps.App.Transfer() == nil || profileID == "" {
-		return nil
-	}
-	snap := v.deps.App.Transfer().Snapshot()
-	var tasks []svctransfer.TaskSnapshot
-	for _, task := range snap.Tasks {
-		if task.ProfileID == profileID || task.Session.Endpoint.ID == profileID {
-			tasks = append(tasks, task)
-		}
-	}
-	return tasks
+func (v *View) siteTransfers(profileID string) []app.TransferTask {
+	return v.deps.App.SiteTransfers(profileID)
 }
 
-func transferNeedsCancellation(task svctransfer.TaskSnapshot) bool {
-	return task.State != svctransfer.Done || task.Active || task.CleanupPending || task.RemoveRequested
+func transferNeedsCancellation(task app.TransferTask) bool {
+	return task.State != app.TransferDone || task.Active || task.CleanupPending || task.RemoveRequested
 }
 
-func transferStateLabel(task svctransfer.TaskSnapshot) string {
+func transferStateLabel(task app.TransferTask) string {
 	if task.RemoveRequested {
 		return locales.T("messageCancellationRequested")
 	}
@@ -1684,20 +1290,20 @@ func transferStateLabel(task svctransfer.TaskSnapshot) string {
 		return locales.T("sessionTransferCleanupPending")
 	}
 	switch task.State {
-	case svctransfer.Queued:
+	case app.TransferQueued:
 		return locales.T("messageQueued")
-	case svctransfer.Running:
+	case app.TransferRunning:
 		return locales.T("messageRunning")
-	case svctransfer.Paused:
+	case app.TransferPaused:
 		return locales.T("messagePaused")
-	case svctransfer.Done:
+	case app.TransferDone:
 		return locales.T("messageCompleted")
 	default:
 		return locales.T("messageTransferFailed2")
 	}
 }
 
-func (v *View) deleteSiteDialogContents(c *ui.Context, scope svccatalog.Scope, parts uikit.ModalParts) bool {
+func (v *View) deleteSiteDialogContents(c *ui.Context, scope app.Scope, parts uikit.ModalParts) bool {
 	d := &v.state(scope).draft
 	tasks := v.siteTransfers(d.deleteProfileID)
 	needsCancellation := slices.ContainsFunc(tasks, transferNeedsCancellation)
@@ -1723,7 +1329,7 @@ func (v *View) deleteSiteDialogContents(c *ui.Context, scope svccatalog.Scope, p
 				ui.Column(c).Key(task.ID).FillWidth().Gap(4).Padding(8, 0).Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						source := locales.T("sessionManualTransfer")
-						if task.Owner == svctransfer.OwnerMCP {
+						if task.Owner == app.OwnerMCP {
 							source = "MCP"
 						}
 						uikit.Badge(c, source, uikit.BadgeProps{})
@@ -1764,7 +1370,7 @@ func (v *View) deleteSiteDialogContents(c *ui.Context, scope svccatalog.Scope, p
 	return confirm
 }
 
-func (v *View) confirmDeleteSite(scope svccatalog.Scope) {
+func (v *View) confirmDeleteSite(scope app.Scope) {
 	page := v.state(scope)
 	d := &page.draft
 	if d.saving {
@@ -1789,31 +1395,12 @@ func (v *View) beginSiteDeletion(profileID string, done func(error)) {
 		done(locales.Err("messageProcessing2"))
 		return
 	}
-	if !v.catalogSvc().HasHost(profileID) {
-		done(locales.Err("sessionUnavailableForTransfer"))
-		return
-	}
-	if v.deps.App != nil && v.deps.App.Transfer() != nil {
-		if err := v.deps.App.Transfer().Snapshot().StoreErr; err != nil {
-			done(err)
-			return
-		}
-	}
-	deleteFn := v.deps.DeleteSite
-	if deleteFn == nil {
-		if v.deps.App == nil {
-			done(locales.Err("sessionUnavailableForTransfer"))
-			return
-		}
-		appRef := v.deps.App
-		deleteFn = appRef.DeleteSite
-	}
 	v.siteDeleting = profileID
 	v.notifyDirty()
 	v.workers.Go(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(v.baseContext()), 20*time.Second)
 		defer cancel()
-		err := deleteFn(ctx, profileID)
+		err := v.deps.App.DeleteSite(ctx, profileID)
 		v.runOnUI(func() {
 			v.siteDeleting = ""
 			if err == nil {

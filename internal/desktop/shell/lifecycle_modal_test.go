@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/app/mcp"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
@@ -27,18 +28,21 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	"github.com/zeroy1024/Burrow/internal/infra/migration"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
+	mcphttp "github.com/zeroy1024/Burrow/internal/mcp"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 func newTestShell(t *testing.T, dir string) *Shell {
 	t.Helper()
-	s := New(Config{DataDir: dir, AppVersion: "dev"})
+	return newTestShellWithVersion(t, dir, "dev")
+}
+
+func newTestShellWithVersion(t *testing.T, dir, version string) *Shell {
+	t.Helper()
+	s := New(Config{DataDir: dir, AppVersion: version})
 	// Avoid mygo.App.Region() main-thread dispatch when go test runs without mygo.App.Run().
 	s.mcp = mcpview.New(mcpview.Deps{
 		App:            s.core,
@@ -72,7 +76,7 @@ func newTestShell(t *testing.T, dir string) *Shell {
 			s.coreDirtyUnsub = nil
 		}
 		if s.mcpCtrl != nil {
-			_ = s.mcpCtrl.Close()
+			_ = s.mcpCtrl.(*mcpctrl.Controller).Close()
 		}
 		if s.core != nil {
 			_ = s.core.Close()
@@ -304,7 +308,7 @@ func TestCentralModalGuardCoversEveryModalFlag(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_, _ = s.files.ResolveConflict(ctx, svctransfer.ConflictRequest{
+				_, _ = s.conflicts.ResolveConflict(ctx, coreapp.ConflictRequest{
 					TaskID: 1, ViewID: "file-view-1", TargetDir: "/", Entry: fileclient.Entry{Name: "a.txt"},
 				})
 			}()
@@ -426,37 +430,29 @@ func (d stubOpenFileDialogs) SaveFileAsync(_ context.Context, _ desktophost.Save
 
 func TestConfirmedMigrationIsHandedOffToCoreExactlyOnce(t *testing.T) {
 	dir := t.TempDir()
-	s := newTestShell(t, dir)
+	const appVersion = "1.0.0"
+	s := newTestShellWithVersion(t, dir, appVersion)
 	if err := s.core.Boot(t.Context()); err != nil {
 		t.Fatalf("core.Boot: %v", err)
 	}
 	s.beginStartup()
 
-	const (
-		appVersion = "1.0.0"
-		password   = "strong-migration-pass"
-	)
-	archivePath := filepath.Join(t.TempDir(), "backup."+migration.Extension)
-	if err := migration.Export(t.Context(), s.core.Vault(), migration.ExportOptions{
-		Directory:   dir,
-		Destination: archivePath,
-		Version:     appVersion,
-		Password:    password,
-	}); err != nil {
-		t.Fatalf("migration.Export: %v", err)
+	const password = "strong-migration-pass"
+	archivePath := filepath.Join(t.TempDir(), "backup."+coreapp.MigrationExtension)
+	if err := s.core.ExportMigration(t.Context(), archivePath, password); err != nil {
+		t.Fatalf("ExportMigration: %v", err)
 	}
 
 	host := &noopQuitHost{Shell: s}
 	s.settings.Close()
 	s.settings = settingsview.New(settingsview.Deps{
-		App:           s.core,
-		Host:          host,
-		Dialogs:       stubOpenFileDialogs{openPath: archivePath},
-		ThemeEnv:      s.themeEnv,
-		Surfaces:      s.surfaces,
-		AppVersion:    func() string { return appVersion },
-		DataDirectory: func() string { return dir },
-		OnDirty:       s.Invalidate,
+		App:        s.core,
+		Host:       host,
+		Dialogs:    stubOpenFileDialogs{openPath: archivePath},
+		ThemeEnv:   s.themeEnv,
+		Surfaces:   s.surfaces,
+		AppVersion: func() string { return appVersion },
+		OnDirty:    s.Invalidate,
 	})
 
 	uiQueue := make(chan func(), 16)
@@ -554,7 +550,7 @@ func TestStartupBootPhaseIsMonotonicWithoutFlipFlop(t *testing.T) {
 			t.Fatal("core.ReadyChan() still open after auto-unlocked Boot")
 		}
 
-		if err := s.attachMCP(); err != nil {
+		if err := s.attachMCP(mcphttp.NewServer); err != nil {
 			t.Fatal(err)
 		}
 		s.beginStartup()
@@ -706,14 +702,14 @@ func TestDesktopMCPApprovalOnMCPPage(t *testing.T) {
 	if err := s.core.Boot(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.attachMCP(); err != nil {
+	if err := s.attachMCP(mcphttp.NewServer); err != nil {
 		t.Fatal(err)
 	}
 	s.observeLifecycle()
 	s.splash.dismiss()
 	s.SwitchSection(desktophost.SectionMCP)
 
-	queue := s.mcpCtrl.Approvals()
+	queue := s.mcpCtrl.(*mcpctrl.Controller).Approvals()
 	pending := make(chan struct{}, 1)
 	unsubscribe := s.core.SubscribeDirty(func(topic coreapp.Topic) {
 		if topic.Has(coreapp.TopicMCP) && queue.Len() > 0 {
@@ -766,18 +762,18 @@ func TestDesktopMCPPresentsLocalizedStopError(t *testing.T) {
 	if err := s.core.Boot(ctx); err != nil {
 		t.Fatalf("core.Boot: %v", err)
 	}
-	if err := s.attachMCP(); err != nil {
+	if err := s.attachMCP(mcphttp.NewServer); err != nil {
 		t.Fatal(err)
 	}
 	s.beginStartup()
 	if s.mcpCtrl == nil {
 		t.Fatal("expected desktop to present an attached MCP controller")
 	}
-	if s.mcpCtrl.Approvals().InteractiveApproverAttached() {
+	if s.mcpCtrl.(*mcpctrl.Controller).Approvals().InteractiveApproverAttached() {
 		t.Fatal("desktop shell must not enable interactive command approval by default")
 	}
 	s.syncMCPApproverAttached(true)
-	if s.mcpCtrl.Approvals().InteractiveApproverAttached() {
+	if s.mcpCtrl.(*mcpctrl.Controller).Approvals().InteractiveApproverAttached() {
 		t.Fatal("syncMCPApproverAttached(true) must not auto-attach interactive command approval")
 	}
 
@@ -796,7 +792,7 @@ func TestDesktopMCPPresentsLocalizedStopError(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("mcpCtrl.Configure: %v", err)
 	}
-	_, secret, err := s.mcpCtrl.CreateKey(ctx, store.MCPKey{Name: "stop-wrap-test"})
+	_, secret, err := s.mcpCtrl.(*mcpctrl.Controller).CreateKey(ctx, store.MCPKey{Name: "stop-wrap-test"})
 	if err != nil {
 		t.Fatalf("mcpCtrl.CreateKey: %v", err)
 	}

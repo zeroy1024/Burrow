@@ -1,7 +1,6 @@
 package mcpview
 
 import (
-	"bytes"
 	"fmt"
 	"image/color"
 	"math"
@@ -11,12 +10,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 type agentEndpointInfo struct {
@@ -371,7 +370,7 @@ func estimateAgentCardHeight(item agentCardItem, totalLines int, textWidth, mono
 				h += float32(agentCollapsedHead+agentCollapsedTail)*lineH + 34
 			}
 		default:
-			tail := item.block.cachedTail()
+			tail := item.block.tailLines
 			rows := item.block.ensureWrapPrefix(totalLines, tail, textWidth, monoAdvance)
 			h += float32(rows)*lineH + 28
 		}
@@ -421,12 +420,12 @@ func (v *View) agentSessionsTab(c *ui.Context) {
 				}
 			}
 			if hadUnread && v.deps.MCP != nil {
-				v.deps.MCP.Activity().MarkAllRead()
+				v.deps.MCP.MarkAllRead()
 			}
 		} else if selected.unread {
 			selected.unread = false
 			if v.deps.MCP != nil {
-				v.deps.MCP.Activity().MarkRead(selected.id)
+				v.deps.MCP.MarkRead(selected.id)
 			}
 		}
 	}
@@ -507,7 +506,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 								view.unread = false
 							}
 							if v.deps.MCP != nil {
-								v.deps.MCP.Activity().MarkAllRead()
+								v.deps.MCP.MarkAllRead()
 							}
 						}
 					}
@@ -572,7 +571,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 							v.state.selectedAgentID = view.id
 							view.unread = false
 							if v.deps.MCP != nil {
-								v.deps.MCP.Activity().MarkRead(view.id)
+								v.deps.MCP.MarkRead(view.id)
 							}
 						}
 						menu := []uikit.MenuEntry{
@@ -1311,7 +1310,7 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 					})
 				}
 
-				tail := block.cachedTail()
+				tail := block.tailLines
 				totalLines := len(block.lines) + len(tail)
 				if totalLines == 0 {
 					return
@@ -1533,16 +1532,8 @@ func (style *agentRecordStyle) pill(c *ui.Context, label string, tone uikit.Tone
 	})
 }
 
-// The record keeps the latest sessions and blocks, and each block its latest output lines.
-const (
-	agentSessionLimit   = 50
-	agentBlockLimit     = 200
-	agentLineLimit      = 2000
-	agentBlockByteLimit = 512 * 1024
-	// agentPendingLimit ends an output line that has no line feed.
-	agentPendingLimit = 16 * 1024
-	agentStringLimit  = 4 * 1024
-)
+// The combined feed renders the most recent operations across all sessions.
+const agentBlockLimit = 200
 
 // agentView is the read-only record of what one access key does on one
 // connection through MCP: one block for each operation.
@@ -1571,12 +1562,10 @@ type agentSpanCacheKey struct {
 
 // agentBlock is one operation: its request, its output and how it ended.
 type agentBlock struct {
-	request mcpctrl.Activity
+	request mcpadmin.Activity
 	// lines are the finished output lines of both streams, as they arrived.
 	lines   []vt.TextLine
-	bytes   int
-	streams [2]agentStream
-	// dropped counts earlier lines given up to agentLineLimit / agentBlockByteLimit.
+	streams [2]vt.TextState
 	dropped int
 	// results has one entry, or for an accepted transfer its queueing and
 	// latest task state, replaced when the task is resumed or changes state.
@@ -1585,7 +1574,7 @@ type agentBlock struct {
 	expanded bool
 
 	// Render-side caches populated lazily and invalidated only on mutation.
-	syncedFromCore      bool
+
 	syncedDropped       int
 	syncedLines         int
 	syncedPendingStdout string
@@ -1595,23 +1584,15 @@ type agentBlock struct {
 	inputText           string
 	inputLines          []vt.TextLine
 	tailLines           []vt.TextLine
-	tailDirty           bool
-	spanKey             agentSpanCacheKey
-	lineSpans           map[int][]ui.Span
-	wrapWidth           float32
-	wrapAdvance         float32
-	wrapDropped         int
-	wrapCount           int
-	wrapFinalCount      int
-	wrapPrefix          []int
-}
 
-// agentStream is stdout or stderr: what of an escape sequence and of a line
-// is still to come, and the colors in force.
-type agentStream struct {
-	filter  agentFilter
-	text    vt.TextState
-	pending []byte
+	spanKey        agentSpanCacheKey
+	lineSpans      map[int][]ui.Span
+	wrapWidth      float32
+	wrapAdvance    float32
+	wrapDropped    int
+	wrapCount      int
+	wrapFinalCount int
+	wrapPrefix     []int
 }
 
 type agentResult struct {
@@ -1639,26 +1620,8 @@ func (b *agentBlock) preparedInput() (string, []vt.TextLine) {
 	return b.inputText, b.inputLines
 }
 
-func (b *agentBlock) cachedTail() []vt.TextLine {
-	if b.syncedFromCore {
-		return b.tailLines
-	}
-	hasPending := len(b.streams[0].pending) > 0 || len(b.streams[1].pending) > 0
-	if !hasPending {
-		b.tailLines = nil
-		b.tailDirty = false
-		return nil
-	}
-	if b.tailDirty || len(b.tailLines) == 0 {
-		b.tailLines = b.tail()
-		b.tailDirty = false
-		b.wrapCount = -1
-	}
-	return b.tailLines
-}
-
 func (b *agentBlock) totalLineCount() int {
-	return len(b.lines) + len(b.cachedTail())
+	return len(b.lines) + len(b.tailLines)
 }
 
 func (b *agentBlock) lineAt(idx int, tail []vt.TextLine) vt.TextLine {
@@ -1707,22 +1670,21 @@ func (v *View) bumpAgentRev() {
 }
 
 // syncActivity incrementally reconciles desktop's virtualized agent views with
-// headless mcp.Controller.Activity(), parsing only newly appended output lines
+// the app activity snapshot, parsing only newly appended output lines
 // while preserving per-session scroll, virtual height, span, and wrap caches.
 func (v *View) syncActivity() {
 	if v.deps.MCP == nil {
 		return
 	}
-	activityStore := v.deps.MCP.Activity()
-	rev := activityStore.Rev()
+	rev := v.deps.MCP.ActivityRevision()
 	if rev == v.activityRev {
 		return
 	}
-	snap := activityStore.ActivitySnapshot()
+	snap := v.deps.MCP.ActivitySnapshot()
 	v.syncActivitySnapshot(snap)
 }
 
-func (v *View) syncActivitySnapshot(snap mcpctrl.ActivitySnapshot) {
+func (v *View) syncActivitySnapshot(snap mcpadmin.ActivitySnapshot) {
 	if v.agents == nil {
 		v.agents = map[string]*agentView{}
 	}
@@ -1761,7 +1723,7 @@ func (v *View) syncActivitySnapshot(snap mcpctrl.ActivitySnapshot) {
 			blk := existingBlocks[op.OperationID]
 			if blk == nil {
 				blk = &agentBlock{
-					request: mcpctrl.Activity{
+					request: mcpadmin.Activity{
 						OperationID: op.OperationID,
 						KeyID:       s.KeyID,
 						KeyName:     s.KeyName,
@@ -1772,7 +1734,6 @@ func (v *View) syncActivitySnapshot(snap mcpctrl.ActivitySnapshot) {
 						Connection:  s.Connection,
 						At:          op.StartedAt,
 					},
-					syncedFromCore: true,
 				}
 				blk.preparedInput()
 				viewMutated = true
@@ -1811,10 +1772,9 @@ func (v *View) syncActivitySnapshot(snap mcpctrl.ActivitySnapshot) {
 	v.bumpAgentRev()
 }
 
-func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnapshot) bool {
+func syncAgentBlockFromSnapshot(b *agentBlock, op mcpadmin.ActivityOperationSnapshot) bool {
 	changedResults := resultsDiffer(b.results, op.Results)
-	if b.syncedFromCore &&
-		b.syncedDropped == op.DroppedLines &&
+	if b.syncedDropped == op.DroppedLines &&
 		b.syncedLines == len(op.Lines) &&
 		b.syncedPendingStdout == op.PendingStdout &&
 		b.syncedPendingStderr == op.PendingStderr &&
@@ -1823,15 +1783,14 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 		return false
 	}
 
-	b.syncedFromCore = true
 	b.queued = op.Queued
-	b.bytes = op.OutputBytes
+
 	b.dropped = op.DroppedLines
 
 	rebuild := b.syncedDropped != op.DroppedLines || len(op.Lines) < b.syncedLines
 	if rebuild {
-		b.streams[0].text = vt.TextState{}
-		b.streams[1].text = vt.TextState{}
+		b.streams[0] = vt.TextState{}
+		b.streams[1] = vt.TextState{}
 		b.lines = nil
 		b.lineSpans = nil
 		b.wrapPrefix = nil
@@ -1845,7 +1804,7 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 			if line.Stderr {
 				streamIdx = 1
 			}
-			parsed, _ := b.streams[streamIdx].text.Parse(line.Text + "\n")
+			parsed, _ := b.streams[streamIdx].Parse(line.Text + "\n")
 			if streamIdx == 1 {
 				agentMarkErrors(parsed)
 			}
@@ -1864,7 +1823,7 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 			if raw == "" {
 				continue
 			}
-			copyState := b.streams[streamIdx].text
+			copyState := b.streams[streamIdx]
 			parsed, _ := copyState.Parse(raw)
 			if streamIdx == 1 {
 				agentMarkErrors(parsed)
@@ -1872,7 +1831,7 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 			tail = append(tail, parsed...)
 		}
 		b.tailLines = tail
-		b.tailDirty = false
+
 		b.wrapCount = -1
 		b.syncedPendingStdout = op.PendingStdout
 		b.syncedPendingStderr = op.PendingStderr
@@ -1895,7 +1854,7 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpctrl.ActivityOperationSnaps
 	return true
 }
 
-func resultsDiffer(local []agentResult, remote []mcpctrl.ActivityResult) bool {
+func resultsDiffer(local []agentResult, remote []mcpadmin.ActivityResult) bool {
 	if len(local) != len(remote) {
 		return true
 	}
@@ -1911,78 +1870,7 @@ func resultsDiffer(local []agentResult, remote []mcpctrl.ActivityResult) bool {
 	return false
 }
 
-// RecordActivity ingests a single MCP activity event directly on the UI thread,
-// preserving ordering, memory caps, and unread/scroll-follow tracking.
-func (v *View) RecordActivity(event mcpctrl.Activity) {
-	if v.ctx().Err() != nil {
-		return
-	}
-	displayID := event.Connection.DisplayID()
-	id := event.KeyID + "\x00" + displayID
-	view := v.agents[id]
-	if event.Phase == mcpctrl.ActivityStarted {
-		if view == nil {
-			v.nextAgentSeq++
-			view = &agentView{
-				id:           id,
-				seq:          v.nextAgentSeq,
-				keyID:        event.KeyID,
-				connectionID: displayID,
-				running:      map[string]*agentBlock{},
-				scroll:       vt.NewBottomScrollState(),
-			}
-			if v.agents == nil {
-				v.agents = map[string]*agentView{}
-			}
-			v.agents[id] = view
-		}
-		view.last, view.keyID, view.keyName, view.connectionID = event.At, event.KeyID, event.KeyName, displayID
-		view.endpoint = agentEndpoint(event.Connection)
-		block := &agentBlock{request: event}
-		block.preparedInput()
-		view.running[event.OperationID] = block
-		view.blocks = append(view.blocks, block)
-		view.trimBlocks()
-		v.trimAgentViews()
-		v.bumpAgentRev()
-		v.agentChanged(view)
-		return
-	}
-	if view == nil {
-		return
-	}
-	block := view.running[event.OperationID]
-	if block == nil {
-		return
-	}
-	view.last = event.At
-	if event.Phase == mcpctrl.ActivityOutput {
-		stream := 0
-		if event.Stderr {
-			stream = 1
-		}
-		block.write(stream, event.Data)
-		v.bumpAgentRev()
-		v.agentChanged(view)
-		return
-	}
-	block.flush()
-	res := agentResult{
-		status: event.Status, detail: event.Error, exitCode: event.ExitCode, elapsed: event.At.Sub(block.request.At),
-	}
-	res.cleanedDetail()
-	block.results = append(block.results, res)
-	if event.Status == "queued" {
-		block.queued = true
-	} else {
-		delete(view.running, event.OperationID)
-		view.trimBlocks()
-	}
-	v.bumpAgentRev()
-	v.agentChanged(view)
-}
-
-func agentEndpoint(connection mcpctrl.Connection) agentEndpointInfo {
+func agentEndpoint(connection mcpadmin.Connection) agentEndpointInfo {
 	return agentEndpointInfo{
 		protocol: connection.Protocol,
 		name:     connection.Name,
@@ -1990,125 +1878,6 @@ func agentEndpoint(connection mcpctrl.Connection) agentEndpointInfo {
 		address:  connection.Host,
 		port:     connection.Port,
 	}
-}
-
-func (v *View) trimAgentViews() {
-	for len(v.agents) > agentSessionLimit {
-		var oldest *agentView
-		for _, view := range v.agents {
-			if len(view.running) > 0 {
-				continue
-			}
-			if oldest == nil || view.last.Before(oldest.last) || (view.last.Equal(oldest.last) && view.seq < oldest.seq) {
-				oldest = view
-			}
-		}
-		if oldest == nil {
-			return
-		}
-		delete(v.agents, oldest.id)
-		if v.state.selectedAgentID == oldest.id {
-			v.state.selectedAgentID = ""
-		}
-	}
-}
-
-// A burst can exceed the limit while its operations are still running.
-func (v *agentView) trimBlocks() {
-	excess := len(v.blocks) - agentBlockLimit
-	if excess <= 0 {
-		return
-	}
-	v.blocks = slices.DeleteFunc(v.blocks, func(block *agentBlock) bool {
-		if excess == 0 || v.running[block.request.OperationID] == block {
-			return false
-		}
-		excess--
-		return true
-	})
-}
-
-// write adds a chunk of one stream: its finished lines join the block, and
-// the rest waits for its line feed.
-func (b *agentBlock) write(stream int, data []byte) {
-	s := &b.streams[stream]
-	s.pending = append(s.pending, s.filter.filter(data)...)
-	b.tailDirty = true
-	end := bytes.LastIndexByte(s.pending, '\n') + 1
-	if end == 0 && len(s.pending) > agentPendingLimit {
-		end = len(s.pending)
-		// The writer may split a UTF-8 rune across chunks.
-		for at := end - 1; at > end-utf8.UTFMax; at-- {
-			if utf8.RuneStart(s.pending[at]) {
-				if !utf8.FullRune(s.pending[at:]) {
-					end = at
-				}
-				break
-			}
-		}
-	}
-	if end == 0 {
-		return
-	}
-	b.add(stream, s.pending[:end])
-	s.pending = append(s.pending[:0], s.pending[end:]...)
-	if cap(s.pending) > 4*agentPendingLimit && len(s.pending) <= agentPendingLimit {
-		s.pending = slices.Clone(s.pending)
-	}
-}
-
-// flush ends the lines left unfinished when the operation ends.
-func (b *agentBlock) flush() {
-	for stream := range b.streams {
-		if s := &b.streams[stream]; len(s.pending) > 0 {
-			b.add(stream, s.pending)
-			s.pending = nil
-		}
-	}
-	b.tailLines = nil
-	b.tailDirty = false
-}
-
-func (b *agentBlock) add(stream int, text []byte) {
-	lines, _ := b.streams[stream].text.Parse(strings.ToValidUTF8(string(text), "\uFFFD"))
-	if stream == 1 {
-		agentMarkErrors(lines)
-	}
-	for _, line := range lines {
-		for _, chunk := range line.SplitBytes(agentPendingLimit) {
-			b.lines = append(b.lines, chunk)
-			b.bytes += chunk.Bytes()
-		}
-	}
-	drop := 0
-	for len(b.lines)-drop > agentLineLimit || (len(b.lines)-drop > 1 && b.bytes > agentBlockByteLimit) {
-		b.bytes -= b.lines[drop].Bytes()
-		drop++
-	}
-	if drop > 0 {
-		// Copy to release the text of the lines given up.
-		b.lines, b.dropped = slices.Clone(b.lines[drop:]), b.dropped+drop
-	}
-}
-
-// tail is the unfinished line of each stream, shown while its rest is awaited.
-func (b *agentBlock) tail() []vt.TextLine {
-	var lines []vt.TextLine
-	for stream := range b.streams {
-		s := b.streams[stream]
-		if len(s.pending) == 0 {
-			continue
-		}
-		// s is a copy: parsing ahead must not move the stream's own colors.
-		parsed, _ := s.text.Parse(strings.ToValidUTF8(string(s.pending), "\uFFFD"))
-		if stream == 1 {
-			agentMarkErrors(parsed)
-		}
-		for _, line := range parsed {
-			lines = append(lines, line.SplitBytes(agentPendingLimit)...)
-		}
-	}
-	return lines
 }
 
 // agentMarkErrors gives stderr text that has no color of its own the palette's red.
@@ -2120,32 +1889,6 @@ func agentMarkErrors(lines []vt.TextLine) {
 			}
 		}
 	}
-}
-
-// agentChanged follows new content when the record was scrolled to its end.
-func (v *View) agentChanged(view *agentView) {
-	view.scroll.FollowEnd()
-	v.state.agentAllScroll.FollowEnd()
-	if !v.agentSessionVisible(view) {
-		view.unread = true
-	}
-}
-
-func (v *View) agentSessionVisible(view *agentView) bool {
-	if !v.inMCPSection() || Tab(v.state.activeTab) != TabSessions {
-		return false
-	}
-	if v.state.selectedAgentID == AllSessionsID {
-		return true
-	}
-	if v.state.selectedAgentID == view.id {
-		return true
-	}
-	if v.state.selectedAgentID == "" {
-		views := v.sortedAgentViews()
-		return len(views) > 0 && views[0] == view
-	}
-	return false
 }
 
 func (v *View) sortedAgentViews() []*agentView {
@@ -2220,45 +1963,20 @@ func (v *View) agentViewFor(keyID, connectionID string) *agentView {
 }
 
 func (v *View) clearAgentSession(view *agentView) bool {
-	if view == nil || len(view.running) > 0 {
+	if view == nil || v.deps.MCP == nil {
 		return false
 	}
-	if v.deps.MCP != nil {
-		removed := v.deps.MCP.Activity().ClearSession(view.id)
-		v.syncActivity()
-		return removed
-	}
-	delete(v.agents, view.id)
-	if v.state.selectedAgentID == view.id {
-		v.state.selectedAgentID = ""
-	}
-	v.bumpAgentRev()
-	return true
+	removed := v.deps.MCP.ClearSession(view.id)
+	v.syncActivity()
+	return removed
 }
 
 func (v *View) clearIdleAgentSessions() int {
-	if v.deps.MCP != nil {
-		removed := v.deps.MCP.Activity().PruneIdleSessions()
-		v.syncActivity()
-		return removed
+	if v.deps.MCP == nil {
+		return 0
 	}
-	removed := 0
-	for id, view := range v.agents {
-		if len(view.running) > 0 {
-			continue
-		}
-		delete(v.agents, id)
-		if v.state.selectedAgentID == id {
-			v.state.selectedAgentID = ""
-		}
-		removed++
-	}
-	if len(v.agents) <= 1 && v.state.selectedAgentID == AllSessionsID {
-		v.state.selectedAgentID = ""
-	}
-	if removed > 0 {
-		v.bumpAgentRev()
-	}
+	removed := v.deps.MCP.PruneIdleSessions()
+	v.syncActivity()
 	return removed
 }
 
@@ -2276,7 +1994,7 @@ func agentText(value string) string {
 }
 
 // agentRequestText is what the operation was asked to run, read or write.
-func agentRequestText(event mcpctrl.Activity) string {
+func agentRequestText(event mcpadmin.Activity) string {
 	if event.Tool == "ssh_exec" {
 		return agentText(event.Command)
 	}
@@ -2285,89 +2003,4 @@ func agentRequestText(event mcpctrl.Activity) string {
 		target += "  ⇄  " + agentText(event.LocalPath)
 	}
 	return target
-}
-
-// agentFilter passes command output on with its colors but nothing else that
-// is not text: of the escape sequences only SGR survives, and of the control
-// characters only tab, line feed and carriage return. A sequence may be split
-// between chunks.
-type agentFilter struct {
-	state       int
-	pending     []byte
-	stringBytes int
-}
-
-const (
-	agentGround = iota
-	agentEscape
-	agentCSI
-	agentString // OSC, DCS, APC, PM and SOS run to BEL or ST
-	agentStringEscape
-)
-
-func (f *agentFilter) filter(data []byte) []byte {
-	out := make([]byte, 0, len(data))
-	for _, b := range data {
-		switch f.state {
-		case agentGround:
-			switch {
-			case b == 0x1b:
-				f.state, f.pending = agentEscape, append(f.pending[:0], b)
-			case b == '\n' || b == '\r' || b == '\t' || b >= 0x20 && b != 0x7f:
-				out = append(out, b)
-			}
-		case agentEscape:
-			switch b {
-			case '[':
-				f.state, f.pending = agentCSI, append(f.pending, b)
-			case ']', 'P', '_', '^', 'X':
-				f.state, f.stringBytes = agentString, 0
-			default:
-				f.state = agentGround
-			}
-		case agentCSI:
-			switch {
-			case b >= 0x40 && b <= 0x7e:
-				if b == 'm' {
-					out = append(append(out, f.pending...), b)
-				}
-				f.state = agentGround
-			case b == 0x1b:
-				f.state, f.pending = agentEscape, append(f.pending[:0], b)
-			case len(f.pending) < 64:
-				f.pending = append(f.pending, b)
-			default:
-				f.state = agentGround
-			}
-		case agentString:
-			switch b {
-			case 0x07:
-				f.state, f.stringBytes = agentGround, 0
-			case 0x1b:
-				f.stringBytes++
-				if f.stringBytes >= agentStringLimit {
-					f.state, f.stringBytes = agentGround, 0
-				} else {
-					f.state = agentStringEscape
-				}
-			default:
-				f.stringBytes++
-				if f.stringBytes >= agentStringLimit {
-					f.state, f.stringBytes = agentGround, 0
-				}
-			}
-		case agentStringEscape:
-			if b == '\\' {
-				f.state, f.stringBytes = agentGround, 0
-			} else {
-				f.stringBytes++
-				if f.stringBytes >= agentStringLimit {
-					f.state, f.stringBytes = agentGround, 0
-				} else if b != 0x1b {
-					f.state = agentString
-				}
-			}
-		}
-	}
-	return out
 }

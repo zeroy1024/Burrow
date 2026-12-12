@@ -3,12 +3,14 @@ package host
 import (
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
+	"github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 )
 
 // ConfigureDataDirectory configures MyGo's user data, cache, and log paths and
@@ -57,14 +59,14 @@ type legacyCredentialStoreAdapter struct {
 func (s legacyCredentialStoreAdapter) Get(account string) ([]byte, error) {
 	value, err := s.module.Get(account)
 	if errors.Is(err, mygo.ErrSecretNotFound) {
-		return nil, svccatalog.ErrLegacySecretNotFound
+		return nil, app.ErrLegacySecretNotFound
 	}
 	return value, err
 }
 
 // LegacyCredentialStore returns the OS secret store holding pre-vault session
 // passwords and key passphrases for the active Burrow namespace.
-func LegacyCredentialStore() svccatalog.LegacyCredentialStore {
+func LegacyCredentialStore() app.LegacyCredentialStore {
 	service := "dev.burrow.app"
 	if mygo.App.Name() == "Burrow Dev" {
 		service += ".dev"
@@ -111,4 +113,20 @@ func Relaunch() {
 // WriteClipboardText copies plain text to the system clipboard.
 func WriteClipboardText(text string) {
 	mygo.Clipboard.WriteText(text)
+}
+
+func LocaleOverridden() bool { return os.Getenv("MYGO_LOCALE") != "" }
+func AgentSocket() string    { return os.Getenv("SSH_AUTH_SOCK") }
+
+// DefaultKeyComment suggests the desktop account and machine name for the key dialog.
+func DefaultKeyComment() (string, locales.Text) {
+	current, err := user.Current()
+	if err != nil {
+		return "", locales.Concat(locales.Key("messageReadCurrentUsername"), locales.ErrorText(err))
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		return "", locales.Concat(locales.Key("messageReadLocalHostname"), locales.ErrorText(err))
+	}
+	return current.Username + "@" + hostname, locales.Text{}
 }

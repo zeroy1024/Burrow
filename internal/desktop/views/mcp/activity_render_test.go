@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/mcp"
+	"github.com/zeroy1024/Burrow/internal/app/mcp"
 )
 
 func TestAgentTransferStatusChangesWithoutChangingResultLength(t *testing.T) {
@@ -14,7 +14,7 @@ func TestAgentTransferStatusChangesWithoutChangingResultLength(t *testing.T) {
 	activity := ctrl.Activity()
 	event := mcp.Activity{
 		Phase: mcp.ActivityStarted, OperationID: "batch", KeyID: "key", Tool: "files_download",
-		Connection: mcp.Connection{ID: "host", Name: "host", Protocol: "sftp"}, At: time.Now(),
+		Connection: mcp.ConnectionInfo{ID: "host", Name: "host", Protocol: "sftp"}, At: time.Now(),
 	}
 	activity.Record(event)
 	event.Phase, event.Status = mcp.ActivityFinished, "queued"
@@ -40,14 +40,14 @@ func TestWrapCacheTracksPartialLineGrowth(t *testing.T) {
 	var block agentBlock
 	op := mcp.ActivityOperationSnapshot{OperationID: "output", Running: true, PendingStdout: "hello"}
 	syncAgentBlockFromSnapshot(&block, op)
-	tail := block.cachedTail()
+	tail := block.tailLines
 	first := block.ensureWrapPrefix(block.totalLineCount(), tail, 80, 8)
 	if first != 1 {
 		t.Fatalf("bad fixture: initial row count = %d", first)
 	}
 	op.PendingStdout = strings.Repeat("hello", 12)
 	syncAgentBlockFromSnapshot(&block, op)
-	tail = block.cachedTail()
+	tail = block.tailLines
 	expected := estimateAgentLineRows(tail[0], 80, 8)
 	if got := block.ensureWrapPrefix(block.totalLineCount(), tail, 80, 8); got != expected {
 		t.Errorf("wrapped rows = %d, latest partial line needs %d", got, expected)
@@ -59,7 +59,7 @@ func TestDuplicateQueuedEventDoesNotMutatePublishedState(t *testing.T) {
 	activity := ctrl.Activity()
 	event := mcp.Activity{
 		Phase: mcp.ActivityStarted, OperationID: "batch", KeyID: "key", Tool: "files_download", At: time.Now(),
-		Connection: mcp.Connection{ID: "host", Name: "host", Protocol: "sftp"},
+		Connection: mcp.ConnectionInfo{ID: "host", Name: "host", Protocol: "sftp"},
 	}
 	activity.Record(event)
 	activity.RecordTransferState(event.OperationID, "running", "")

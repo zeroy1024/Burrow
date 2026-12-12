@@ -12,10 +12,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 type workspaceSaveState struct {
@@ -113,7 +109,7 @@ func (s *Shell) restoreWorkspace() {
 
 func (s *Shell) tickWorkspace(c *ui.Context) {
 	state := &s.workspaceSave
-	if state.writing || s.core == nil || s.core.Store() == nil || s.core.Catalog().LoadErrors().Catalog != nil ||
+	if state.writing || s.core == nil || !s.core.StorageReady() || s.core.LoadErrors().Catalog != nil ||
 		s.isCatalogSaving() || s.core.Phase() == coreapp.PhaseQuitting {
 		return
 	}
@@ -165,18 +161,12 @@ func (s *Shell) tickFilePreferences(c *ui.Context) {
 	if !s.filePrefsSave.ready(c) {
 		return
 	}
-	data, err := s.filePreferencesData()
-	if err != nil {
-		s.filePrefsSave.complete(nil)
-		s.persistenceNotice(locales.Fn("messageUnableToSaveFileTransferPreferences2"), err)
-		return
-	}
-	if s.core == nil || s.core.Store() == nil || len(data) == 0 {
+	if s.core == nil || !s.core.StorageReady() {
 		s.filePrefsSave.complete(nil)
 		return
 	}
 	s.awaitPersist(
-		s.core.SaveSettingAsync(s.appCtx(), "files", data),
+		s.core.SaveFilePrefsAsync(s.appCtx()),
 		nil,
 		func(err error) {
 			s.filePrefsSave.complete(err)
@@ -186,43 +176,37 @@ func (s *Shell) tickFilePreferences(c *ui.Context) {
 	)
 }
 
-func (s *Shell) filePreferencesData() ([]byte, error) {
-	if s.core == nil || s.core.Store() == nil {
-		return nil, nil
+func (s *Shell) syncFilePreferences() error {
+	if s.files == nil {
+		return nil
 	}
-	if s.files != nil {
-		if err := s.core.Catalog().UpdateFilePrefs(s.files.FilePrefs()); err != nil {
-			return nil, err
-		}
+	return s.core.UpdateFilePrefs(s.files.FilePrefs())
+}
+
+func (s *Shell) prepareDesktopState() error {
+	errs := s.core.LoadErrors()
+	if errs.Catalog == nil {
+		s.publishWorkspaceSnapshot()
 	}
-	return s.core.Catalog().EncodeFilePrefs()
+	// Settings commands have already updated App. Only the live file pane
+	// can have an uncommitted layout change during a drag.
+	if errs.FilePrefs == nil {
+		return s.syncFilePreferences()
+	}
+	return nil
 }
 
 func (s *Shell) persistBeforeClose(done func(error)) {
-	if s.core == nil || s.core.Store() == nil {
+	if s.core == nil || !s.core.StorageReady() {
 		done(nil)
 		return
 	}
-	errs := s.core.Catalog().LoadErrors()
-	var ws *workspace.Snapshot
-	if errs.Catalog == nil {
-		ws = s.workspaceSnapshot()
-		s.publishWorkspaceSnapshotValue(*ws)
-	}
-	if errs.Preferences == nil && s.settings != nil {
-		if _, err := s.settings.PreferencesData(); err != nil {
-			done(err)
-			return
-		}
-	}
-	if errs.FilePrefs == nil {
-		if _, err := s.filePreferencesData(); err != nil {
-			done(err)
-			return
-		}
+	if err := s.prepareDesktopState(); err != nil {
+		done(err)
+		return
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(s.appCtx()), 10*time.Second)
-	s.awaitPersist(s.core.SaveDesktopStateAsync(saveCtx, ws), cancel, done)
+	s.awaitPersist(s.core.SaveDesktopStateAsync(saveCtx, nil), cancel, done)
 }
 
 func (s *Shell) awaitPersist(ch <-chan error, cancel context.CancelFunc, done func(error)) {
@@ -256,101 +240,9 @@ func (s *Shell) awaitPersist(ch <-chan error, cancel context.CancelFunc, done fu
 }
 
 func (s *Shell) isCatalogSaving() bool {
-	return s.catalogSaving ||
-		(s.catalog != nil && s.catalog.CatalogSaving()) ||
+	return (s.catalog != nil && s.catalog.CatalogSaving()) ||
 		(s.gateway != nil && s.gateway.Busy()) ||
 		(s.ssh != nil && s.ssh.Busy())
-}
-
-// saveCatalogForView commits catalog state + latest cached workspace snapshot +
-// optional vault changes synchronously through core.App's serial PersistWriter.
-func (s *Shell) saveCatalogForView(ctx context.Context, vaultChanges *store.VaultChanges) error {
-	if s.core == nil || s.core.Store() == nil {
-		return nil
-	}
-	return s.core.SaveCatalogWithWorkspace(ctx, nil, vaultChanges)
-}
-
-func (s *Shell) saveCatalogForSSH(ctx context.Context) error {
-	return s.saveCatalogForView(ctx, nil)
-}
-
-func (s *Shell) savePreferencesForView(ctx context.Context) error {
-	if s.core == nil || s.core.Store() == nil {
-		return nil
-	}
-	data, err := s.core.Catalog().EncodePreferences()
-	if err != nil {
-		return err
-	}
-	return s.core.SaveSetting(ctx, "preferences", data)
-}
-
-func (s *Shell) deleteSite(ctx context.Context, hostID string) error {
-	if s.core == nil {
-		return nil
-	}
-	return s.core.DeleteSite(ctx, hostID)
-}
-
-// whenCatalogIdle serializes UI-thread catalog mutations so concurrent moves
-// never interleave checkpoints.
-func (s *Shell) whenCatalogIdle(fn func()) {
-	if !s.catalogSaving {
-		fn()
-		return
-	}
-	s.catalogReady = append(s.catalogReady, func() {
-		s.whenCatalogIdle(fn)
-	})
-}
-
-func (s *Shell) queueCatalogMoveAsync(change func() error, done func(error)) {
-	s.whenCatalogIdle(func() {
-		s.commitCatalogMoveAsync(change, done)
-	})
-}
-
-func (s *Shell) commitCatalogMoveAsync(change func() error, done func(error)) {
-	if s.core == nil {
-		if done != nil {
-			done(nil)
-		}
-		return
-	}
-	svc := s.core.Catalog()
-	cp := svc.Checkpoint()
-	if err := change(); err != nil {
-		svc.Restore(cp)
-		if done != nil {
-			done(err)
-		}
-		return
-	}
-	if s.core.Store() == nil {
-		if done != nil {
-			done(nil)
-		}
-		return
-	}
-	ws := s.workspaceSnapshot()
-	s.publishWorkspaceSnapshotValue(*ws)
-	s.catalogSaving = true
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(s.appCtx()), 10*time.Second)
-	s.awaitPersist(s.core.SaveCatalogWithWorkspaceAsync(saveCtx, ws, nil), cancel, func(err error) {
-		s.catalogSaving = false
-		if err != nil {
-			svc.Restore(cp)
-		}
-		if done != nil {
-			done(err)
-		}
-		ready := s.catalogReady
-		s.catalogReady = nil
-		for _, next := range ready {
-			next()
-		}
-	})
 }
 
 func (s *Shell) syncActiveTransferViews(views map[string]bool) {
@@ -369,39 +261,10 @@ func (s *Shell) shouldKeepCompletedForView(viewID string) bool {
 	return open
 }
 
-func (s *Shell) transferNeedsPassword(spec svctransfer.SessionSpec) bool {
-	ep := spec.Endpoint
-	if ep.Protocol != "ftp" && ep.Protocol != "ftps" {
-		return false
-	}
-	if ep.Auth == "anonymous" || ep.PasswordSaved {
-		return false
-	}
-	if s.core == nil {
-		return true
-	}
-	groupID := spec.ConnectionID
-	if groupID == "" {
-		groupID = spec.RestoreID
-	}
-	return !s.core.Conn().HasCachedFTPPassword(svcconn.ScopeTerminal, svcconn.EndpointSpec{
-		ProfileID: spec.ProfileID,
-		GroupID:   groupID,
-		Endpoint:  ep,
-	})
-}
-
-func (s *Shell) onCoreTransferComplete(task svctransfer.TaskSnapshot) {
+func (s *Shell) onCoreTransferComplete(task coreapp.TransferTask) {
 	if s.files != nil {
 		s.files.OnTransferComplete(task)
 	}
-}
-
-func (s *Shell) resolveTransferConflict(ctx context.Context, req svctransfer.ConflictRequest) (svctransfer.ConflictDecision, error) {
-	if s.files == nil {
-		return svctransfer.ConflictDecision{Action: svctransfer.ConflictPause}, nil
-	}
-	return s.files.ResolveConflict(ctx, req)
 }
 
 func (s *Shell) persistenceNotice(title func() string, err error) {
@@ -416,9 +279,9 @@ func (s *Shell) persistenceNotice(title func() string, err error) {
 	})
 }
 
-func scopeForSection(sec desktophost.Section) svccatalog.Scope {
+func scopeForSection(sec desktophost.Section) coreapp.Scope {
 	if sec == desktophost.SectionFiles {
-		return svccatalog.ScopeFiles
+		return coreapp.ScopeFiles
 	}
-	return svccatalog.ScopeSSH
+	return coreapp.ScopeSSH
 }

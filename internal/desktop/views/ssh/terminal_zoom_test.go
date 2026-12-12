@@ -89,9 +89,10 @@ func TestSSHLifecycleEdgeCases(t *testing.T) {
 		t.Fatalf("tabs after updatePaneClosures = %v, want only tab2", v.tabs.Items)
 	}
 
-	// 2. startSSHHostFacts must not panic when App / Conn is absent.
-	group := v.newSSHGroup(profile.Endpoint{Name: "H", Host: "10.0.0.1", Port: 22})
-	v.startSSHHostFacts(group)
+	// 2. Disconnected panes can render without a terminal backend.
+	if facts, message := v.statusHostFacts(s2); facts != nil || message != "" {
+		t.Fatal("unexpected host facts on a detached pane")
+	}
 
 	// 3. ActiveModal reports forward-dialog, close-tab, and close-pane accurately.
 	if got := v.ActiveModal(); got != "" {

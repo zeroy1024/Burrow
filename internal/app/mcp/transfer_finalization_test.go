@@ -24,7 +24,7 @@ func TestCancelCommitsAuditWithQueueRemoval(t *testing.T) {
 			return nil, ctx.Err()
 		},
 	}}, app.DesktopProfile())
-	c, err := New(a, Options{})
+	c, err := New(a, newTestServer, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestCancelCommitsAuditWithQueueRemoval(t *testing.T) {
 		publish(task, err)
 	}
 	a.Transfer().SetMCPHooks(hooks)
-	go func() { removed <- a.Transfer().Remove(task.ID) }()
+	go func() { removed <- a.Transfer().Remove(task.ID, transfer.OwnerMCP) }()
 	defer func() { close(release); <-removed }()
 	select {
 	case <-entered:

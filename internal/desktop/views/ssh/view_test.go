@@ -1,7 +1,6 @@
 package sshview
 
 import (
-	"context"
 	"go/parser"
 	"go/token"
 	"os"
@@ -12,16 +11,18 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 func TestViewPublicLifecycleWorkspaceSnapshotAndCloseByProfile(t *testing.T) {
 	var saveCount, dirtyCount int
-	v := New(Deps{
+	core := app.New(app.Capabilities{}, app.DesktopProfile())
+	t.Cleanup(func() { _ = core.Close() })
+	v := New(Deps{App: core,
 		ThemeEnv:      func() host.ThemeEnv { return host.ThemeEnv{ReduceMotion: "on"} },
 		SaveWorkspace: func() { saveCount++ },
 		OnDirty:       func() { dirtyCount++ },
@@ -29,7 +30,7 @@ func TestViewPublicLifecycleWorkspaceSnapshotAndCloseByProfile(t *testing.T) {
 	t.Cleanup(v.Close)
 
 	// Seed a saved SSH host in the view's catalog.
-	grp, err := v.catalogSvc().UpsertGroup(svccatalog.ScopeSSH, "", "Prod")
+	grp, err := core.Catalog().UpsertGroup(svccatalog.ScopeSSH, "", "Prod")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestViewPublicLifecycleWorkspaceSnapshotAndCloseByProfile(t *testing.T) {
 		Port:   22,
 		User:   "ops",
 	}
-	if _, err := v.catalogSvc().UpsertHost(svccatalog.HostRecord{ID: ep1.ID, Endpoint: ep1}, grp.ID); err != nil {
+	if _, err := core.Catalog().UpsertHost(svccatalog.HostRecord{ID: ep1.ID, Endpoint: ep1}, grp.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,10 +100,8 @@ func TestViewPublicLifecycleWorkspaceSnapshotAndCloseByProfile(t *testing.T) {
 		t.Fatalf("unexpected workspace snapshot: tabs=%d active=%d conns=%d", len(snap.Tabs), snap.ActiveSSH, len(snap.Connections))
 	}
 
-	v2 := New(Deps{})
+	v2 := New(Deps{App: core})
 	t.Cleanup(v2.Close)
-	grp2, _ := v2.catalogSvc().UpsertGroup(svccatalog.ScopeSSH, "", "Prod")
-	_, _ = v2.catalogSvc().UpsertHost(svccatalog.HostRecord{ID: ep1.ID, Endpoint: ep1}, grp2.ID)
 	v2.RestoreWorkspace(snap)
 	if v2.TabCount() != 2 || v2.ActiveTabIndex() != 1 || v2.currentTab().Root.Count() != 2 || !v2.currentTab().Maximized {
 		t.Fatalf("restored workspace mismatch: tabs=%d active=%d panes=%d max=%v",
@@ -120,59 +119,6 @@ func TestViewPublicLifecycleWorkspaceSnapshotAndCloseByProfile(t *testing.T) {
 	v2.SyncTerminalConfig()
 	if saveCount == 0 || dirtyCount == 0 {
 		t.Fatalf("expected save and dirty callbacks to fire: save=%d dirty=%d", saveCount, dirtyCount)
-	}
-}
-
-func TestForwardPersistAddsAndRollsBackOnSaveError(t *testing.T) {
-	saveErr := error(nil)
-	v := New(Deps{
-		SaveCatalog: func(context.Context) error { return saveErr },
-	})
-	t.Cleanup(v.Close)
-
-	grp, err := v.catalogSvc().UpsertGroup(svccatalog.ScopeSSH, "", "Prod")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ep := profile.Endpoint{
-		Config: profile.Config{ID: "fwd-host", Auth: "agent"},
-		Name:   "fwd-box",
-		Host:   "192.0.2.20",
-		Port:   22,
-		User:   "ops",
-	}
-	if _, err := v.catalogSvc().UpsertHost(svccatalog.HostRecord{ID: ep.ID, Endpoint: ep}, grp.ID); err != nil {
-		t.Fatal(err)
-	}
-	rule := profile.ForwardRule{
-		ID:         "r-1",
-		Name:       "DB",
-		ListenHost: "127.0.0.1",
-		LocalPort:  15432,
-		TargetHost: "127.0.0.1",
-		TargetPort: 5432,
-	}
-
-	done := make(chan error, 1)
-	v.persistForward(ep, nil, &rule, func(err error) { done <- err })
-	if err := <-done; err != nil {
-		t.Fatalf("persistForward save failed: %v", err)
-	}
-	if got := v.savedForwardRules(ep); len(got) != 1 || got[0].ID != "r-1" {
-		t.Fatalf("savedForwardRules = %+v, want [r-1]", got)
-	}
-
-	// Failed save rolls back catalog state cleanly.
-	saveErr = os.ErrPermission
-	rule2 := rule
-	rule2.ID = "r-2"
-	rule2.LocalPort = 15433
-	v.persistForward(ep, nil, &rule2, func(err error) { done <- err })
-	if err := <-done; err != os.ErrPermission {
-		t.Fatalf("persistForward error = %v, want ErrPermission", err)
-	}
-	if got := v.savedForwardRules(ep); len(got) != 1 || got[0].ID != "r-1" {
-		t.Fatalf("savedForwardRules after rollback = %+v, want [r-1]", got)
 	}
 }
 
@@ -238,24 +184,6 @@ func TestRenderWorkspaceFillsHeightBesideSidebar(t *testing.T) {
 	if wantW := float32(winW-sidebarW-8-padEnd) - (v.tokens().Size.StatsPanel + 8); areaBounds.W != wantW {
 		t.Fatalf("terminal+status workspace width = %.1f, want %.1f (area=%+v)", areaBounds.W, wantW, areaBounds)
 	}
-}
-
-func TestSSHRuntimeCloseDoesNotRaceStream(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	run := &sshRuntime{
-		ctx:    ctx,
-		cancel: cancel,
-		handle: &svcconn.ShellHandle{},
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for range 100 {
-			_ = run.Stream()
-		}
-	}()
-	run.Close()
-	<-done
 }
 
 func TestStrictImportBoundaries(t *testing.T) {

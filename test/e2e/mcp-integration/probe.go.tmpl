@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/mcp"
+	"github.com/zeroy1024/Burrow/internal/app/mcp"
 )
 
 type mcpIntegrationRequest struct {
@@ -59,8 +59,9 @@ func mcpIntegrationSetup(s *Shell) error {
 	}
 	ctx := s.appCtx()
 	db := s.core.Store()
-	backend := s.mcpCtrl.Backend()
-	svc := s.mcpCtrl.Service()
+	controller := s.mcpCtrl.(*mcp.Controller)
+	backend := controller.Backend()
+	svc := controller.Service()
 	var previous mcpIntegrationState
 	if data, err := os.ReadFile(mcpIntegrationPath("mcp-state.json")); err == nil {
 		if err := json.Unmarshal(data, &previous); err != nil {
@@ -147,8 +148,9 @@ func mcpIntegrationCommand() {
 				return errors.New("mcp controller unavailable")
 			}
 			db := s.core.Store()
-			backend := s.mcpCtrl.Backend()
-			svc := s.mcpCtrl.Service()
+			controller := s.mcpCtrl.(*mcp.Controller)
+			backend := controller.Backend()
+			svc := controller.Service()
 			if request.Action == "configure" {
 				cfg, _, _, _ := svc.Status()
 				cfg.Enabled = request.Enabled

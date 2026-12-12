@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/app"
+	mcpapp "github.com/zeroy1024/Burrow/internal/app/mcp"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
@@ -25,12 +26,22 @@ import (
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
+func bootHeadlessApp(t *testing.T, caps app.Capabilities, profile app.RuntimeProfile) *app.App {
+	t.Helper()
+	a := app.New(caps, profile)
+	if err := a.Boot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	return a
+}
+
 func TestHeadlessMCPFollowsAppLifecycle(t *testing.T) {
 	ctx := t.Context()
 	const password = "lifecycle-passphrase"
 	var failTransferSave, stoppedAtSave atomic.Bool
 	transferSaveErr := errors.New("test transfer save failure")
-	var ctrl *Controller
+	var ctrl *mcpapp.Controller
 	dir := t.TempDir()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -41,7 +52,7 @@ func TestHeadlessMCPFollowsAppLifecycle(t *testing.T) {
 	if err := ln.Close(); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := json.Marshal(Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30})
+	cfg, err := json.Marshal(mcpapp.Config{Enabled: true, Host: "127.0.0.1", Port: port, RetentionDays: 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +75,7 @@ func TestHeadlessMCPFollowsAppLifecycle(t *testing.T) {
 			return nil
 		}},
 	}, app.DesktopProfile())
-	ctrl, err = New(a, Options{})
+	ctrl, err = mcpapp.New(a, NewServer, mcpapp.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +144,7 @@ func TestHeadlessMCPFollowsAppLifecycle(t *testing.T) {
 	if _, err := a.Transfer().Enqueue(transfer.EnqueueRequest{}); !errcode.IsCode(err, unavailable) {
 		t.Fatalf("Enqueue while locked: %v", err)
 	}
-	if err := a.Transfer().Resume(1); !errcode.IsCode(err, unavailable) {
+	if err := a.Transfer().Resume(1, transfer.OwnerDesktop); !errcode.IsCode(err, unavailable) {
 		t.Fatalf("Resume while locked: %v", err)
 	}
 	if err := a.UnlockVault(ctx, []byte(password)); err != nil {
@@ -215,13 +226,13 @@ func TestPrepareQuitSucceedsWithStalledAndPreconnectedMCPClients(t *testing.T) {
 	}
 
 	a := bootHeadlessApp(t, app.Capabilities{DataDir: dir}, app.DesktopProfile())
-	ctrl, err := New(a, Options{})
+	ctrl, err := mcpapp.New(a, NewServer, mcpapp.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ctrl.Close() })
 
-	if err := ctrl.Configure(ctx, Config{
+	if err := ctrl.Configure(ctx, mcpapp.Config{
 		Enabled:       true,
 		Host:          "127.0.0.1",
 		Port:          port,

@@ -8,11 +8,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
@@ -37,7 +39,7 @@ func bootCoreForIntegrationTest(t *testing.T) (*coreapp.App, *Controller) {
 		t.Fatalf("core is not ready after Boot: %s", core.Phase())
 	}
 
-	ctrl, err := New(core, Options{
+	ctrl, err := New(core, newTestServer, Options{
 		InteractiveApproverAttached: false,
 	})
 	if err != nil {
@@ -61,7 +63,7 @@ func TestAgentActivityQueueCoalescesOutputAndPreservesOrder(t *testing.T) {
 	defer activity.Close()
 
 	now := time.Now()
-	conn := Connection{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
+	conn := ConnectionInfo{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
 	activity.Push(Activity{Phase: ActivityStarted, OperationID: "op1", KeyID: "k1", KeyName: "agent", Connection: conn, Tool: "ssh_exec", Command: "echo hi", At: now})
 	activity.Push(Activity{Phase: ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: false, Data: []byte("hel"), At: now})
 	activity.Push(Activity{Phase: ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: false, Data: []byte("lo\n"), At: now})
@@ -104,7 +106,7 @@ func TestAgentActivityQueueThrottlesOutputBurstsAndFlushesLifecycleImmediately(t
 	}
 
 	now := time.Now()
-	conn := Connection{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
+	conn := ConnectionInfo{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
 	activity.Push(Activity{Phase: ActivityStarted, OperationID: "op1", KeyID: "k1", Connection: conn, Tool: "ssh_exec", Command: "stream", At: now})
 	drainDirty()
 
@@ -147,7 +149,7 @@ func TestAgentActivityQueueThrottlesOutputBurstsAndFlushesLifecycleImmediately(t
 func TestAgentActivityStoppedTimerCannotFlushNewerBatch(t *testing.T) {
 	activity := NewActivityStore(ActivityLimits{MinOutputInterval: time.Hour}, nil)
 	defer activity.Close()
-	connection := Connection{ID: "host", Protocol: "ssh"}
+	connection := ConnectionInfo{ID: "host", Protocol: "ssh"}
 	now := time.Now()
 	event := func(operation string, phase ActivityPhase, data string) Activity {
 		return Activity{
@@ -256,7 +258,7 @@ func TestMCPEnqueueChecksSourcePolicyBeforeLstat(t *testing.T) {
 	}
 
 	key := store.MCPKey{ID: "k1", UploadDirs: []string{uploadRoot}}
-	conn := Connection{ID: "c1", Protocol: "sftp"}
+	conn := Connection{ConnectionInfo: ConnectionInfo{ID: "c1", Protocol: "sftp"}}
 
 	if _, err := ctrl.Backend().Enqueue(ctx, TransferRequest{
 		Connection: conn, Key: key, LocalPath: secretFile, RemotePath: "/dst.txt", Conflict: "error",
@@ -492,7 +494,19 @@ func TestUnifiedTransferQueuePreservesDesktopAndMCPRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Enqueue(Desktop): %v", err)
 	}
-	if err := core.Transfer().Pause(desktopSnap.ID); err != nil {
+	for _, op := range []struct {
+		name string
+		run  func(int) error
+	}{
+		{"pause", core.PauseTransfer},
+		{"resume", core.ResumeTransfer},
+		{"remove", core.RemoveTransfer},
+	} {
+		if err := op.run(mcpSnap.ID); !errors.Is(err, svctransfer.ErrTaskNotFound) {
+			t.Errorf("desktop %s accepted an MCP task: %v", op.name, err)
+		}
+	}
+	if err := core.PauseTransfer(desktopSnap.ID); err != nil {
 		t.Fatalf("Pause(Desktop): %v", err)
 	}
 
@@ -526,5 +540,76 @@ func TestUnifiedTransferQueuePreservesDesktopAndMCPRows(t *testing.T) {
 	}
 	if !sawMCP || !sawDesktop {
 		t.Fatalf("persisted unified queue lost owner rows: sawMCP=%v sawDesktop=%v", sawMCP, sawDesktop)
+	}
+}
+
+func TestAuditQueryUsesGroupedConnectionsAndLocalTime(t *testing.T) {
+	now := time.Date(2026, 5, 1, 12, 30, 0, 0, time.FixedZone("client", 8*3600))
+	connections := []ConnectionInfo{{ID: "ssh"}, {ID: "sftp", CanonicalID: "ssh"}, {ID: "other"}}
+	q := mcpadmin.AuditQuery{Page: 2, ConnectionID: "ssh", KeyID: "all", Approval: "all",
+		Result: "denied", Action: "mcp.", Period: "today"}
+	want := store.MCPOperationFilter{
+		Offset: mcpadmin.AuditPageSize, Limit: mcpadmin.AuditPageSize, ActionPrefix: "mcp.",
+		ConnectionIDs: []string{"ssh", "sftp"}, Statuses: []string{"permission_denied", "authentication_failed"},
+		Since: time.Date(2026, 5, 1, 0, 0, 0, 0, now.Location()),
+	}
+	if got := auditFilter(q, connections, now); !reflect.DeepEqual(got, want) {
+		t.Fatalf("audit filter = %+v, want %+v", got, want)
+	}
+}
+
+func TestAdminSnapshotsExcludeInternalState(t *testing.T) {
+	for _, field := range []struct {
+		model reflect.Type
+		name  string
+	}{
+		{reflect.TypeFor[mcpadmin.Key](), "Digest"},
+		{reflect.TypeFor[mcpadmin.Connection](), "Runtime"},
+	} {
+		if _, ok := field.model.FieldByName(field.name); ok {
+			t.Errorf("admin API exposes %s.%s", field.model, field.name)
+		}
+	}
+}
+
+func TestAdminKeyEditPreservesDisabledState(t *testing.T) {
+	_, ctrl := bootCoreForIntegrationTest(t)
+	ctx := t.Context()
+	id, secret, err := ctrl.SaveKeyEdit(ctx, mcpadmin.KeyEdit{Name: "initial"})
+	if err != nil || id == "" || secret == "" {
+		t.Fatalf("create key: %v", err)
+	}
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	go func() {
+		<-start
+		done <- ctrl.SetKeyState(ctx, id, "disabled")
+	}()
+	go func() {
+		<-start
+		edited, secret, err := ctrl.SaveKeyEdit(ctx, mcpadmin.KeyEdit{ID: id, Name: "updated"})
+		if edited != id || secret != "" {
+			t.Error("editing changed the key ID or returned a secret")
+		}
+		done <- err
+	}()
+	close(start)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := ctrl.ReadAdminData(ctx, mcpadmin.AuditQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Keys) != 1 || data.Keys[0].ID != id || data.Keys[0].State != "disabled" || data.Keys[0].Name != "updated" {
+		t.Fatal("admin snapshot lost an edit, re-enabled a disabled key, or exposed a digest")
+	}
+	if err := ctrl.SetKeyState(ctx, id, "revoked"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ctrl.SaveKeyEdit(ctx, mcpadmin.KeyEdit{ID: id, Name: "rejected"}); err == nil {
+		t.Fatal("edited a revoked key")
 	}
 }

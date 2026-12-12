@@ -602,9 +602,13 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 		t.Fatalf("desktop t2 state = %v, want Queued", gotT2.State)
 	}
 
+	if err := svc.Remove(t2.ID, OwnerMCP); !errors.Is(err, ErrTaskNotFound) {
+		t.Fatalf("MCP removal accepted a desktop task: %v", err)
+	}
+
 	// 5. While MCP is disabled, resuming mcpA fails with structured errcode.
 	mcpAccepting.Store(false)
-	if err := svc.Resume(mcpA.ID); !errcode.IsCode(err, "messageTheMcpServiceIsOffThisTaskCannotBeResumed") {
+	if err := svc.Resume(mcpA.ID, OwnerMCP); !errcode.IsCode(err, "messageTheMcpServiceIsOffThisTaskCannotBeResumed") {
 		t.Fatalf("Resume while MCP off = %v, want messageTheMcpServiceIsOffThisTaskCannotBeResumed", err)
 	}
 	mcpAccepting.Store(true)
@@ -621,7 +625,7 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 	}
 
 	// 7. Pause t1 while running, verify it pauses cleanly, then resume it.
-	if err := svc.Pause(t1.ID); err != nil {
+	if err := svc.Pause(t1.ID, OwnerDesktop); err != nil {
 		t.Fatalf("pause t1: %v", err)
 	}
 	waitForCondition(t, 3*time.Second, "t1 paused and idle", func() bool {
@@ -630,13 +634,13 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 	})
 
 	// Remove t2 while queued/running.
-	if err := svc.Remove(t2.ID); err != nil {
+	if err := svc.Remove(t2.ID, OwnerDesktop); err != nil {
 		t.Fatalf("remove t2: %v", err)
 	}
 
 	// Release gate and let t1 + mcpB + retry task finish.
 	close(gate)
-	if err := svc.Resume(t1.ID); err != nil {
+	if err := svc.Resume(t1.ID, OwnerDesktop); err != nil {
 		t.Fatalf("resume t1: %v", err)
 	}
 
@@ -661,7 +665,7 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 	if snap, _ := svc.Task(tRetry.ID); snap.FailureNotice {
 		t.Fatalf("FailureNotice should be cleared after AckFailureNotice")
 	}
-	if err := svc.Retry(tRetry.ID); err != nil {
+	if err := svc.Retry(tRetry.ID, OwnerDesktop); err != nil {
 		t.Fatalf("retry tRetry: %v", err)
 	}
 
@@ -1222,7 +1226,7 @@ func TestOnBackgroundAndOnForeground(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enqueue tUserPaused: %v", err)
 	}
-	if err := svc.Pause(tUserPaused.ID); err != nil {
+	if err := svc.Pause(tUserPaused.ID, OwnerDesktop); err != nil {
 		t.Fatalf("pause tUserPaused: %v", err)
 	}
 

@@ -9,6 +9,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/migration"
+	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 )
@@ -32,7 +33,7 @@ func (a *App) SiteDeletionPending(profileID string) bool {
 //  3. Re-verifies gateway references, prepares catalog and vault secret
 //     deletions, and strips hostID from the workspace snapshot.
 //  4. Commits catalog + workspace + vault deletions atomically via
-//     PersistWriter -> store.SaveCatalog, rolling back catalog on failure.
+//     PersistWriter -> store.SaveCatalog before publishing the edit.
 //  5. Evicts all matching live connections via conn.CloseByProfile(hostID).
 func (a *App) DeleteSite(ctx context.Context, hostID string) error {
 	if ctx == nil {
@@ -65,6 +66,9 @@ func (a *App) DeleteSite(ctx context.Context, hostID string) error {
 		return err
 	}
 
+	if err := a.transfer.Snapshot().StoreErr; err != nil {
+		return err
+	}
 	if err := a.transfer.CancelByProfile(ctx, hostID); err != nil {
 		return err
 	}
@@ -72,13 +76,10 @@ func (a *App) DeleteSite(ctx context.Context, hostID string) error {
 		return errcode.New("messageCancelOrRemoveThisSessionSTransfersFirst")
 	}
 
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	// Re-check after transfer drain in case a gateway connection started concurrently.
 	if err := a.checkSiteDeletable(hostID); err != nil {
-		return err
-	}
-
-	vaultChanges, err := a.catalog.PrepareDeleteHostSecrets(hostID)
-	if err != nil {
 		return err
 	}
 
@@ -91,16 +92,17 @@ func (a *App) DeleteSite(ctx context.Context, hostID string) error {
 		filteredWS = filterWorkspaceExcludingProfile(ws, hostID)
 	}
 
-	cp := a.catalog.Checkpoint()
-	if _, err := a.catalog.DeleteHost(hostID); err != nil {
+	err := a.commitCatalog(ctx, filteredWS, func(draft *catalog.Service) (*store.VaultChanges, error) {
+		changes, err := draft.PrepareDeleteHostSecrets(hostID)
+		if err != nil {
+			return nil, err
+		}
+		_, err = draft.DeleteHost(hostID)
+		return changes, err
+	})
+	if err != nil {
 		return err
 	}
-
-	if err := a.SaveCatalogWithWorkspace(ctx, filteredWS, vaultChanges); err != nil {
-		a.catalog.Restore(cp)
-		return err
-	}
-
 	a.conn.CloseByProfile(hostID)
 	return nil
 }

@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 type terminalState struct {
@@ -31,7 +31,7 @@ type terminalState struct {
 }
 
 func defaultTerminalState() terminalState {
-	cfg := svccatalog.DefaultTerminalConfig()
+	cfg := app.DefaultTerminalConfig()
 	return terminalState{
 		mode:        cfg.Mode,
 		prefs:       cfg.Prefs,
@@ -101,7 +101,7 @@ func (v *View) ApplyTerminalSettings() {
 }
 
 // ChangeTerminalSettings applies change to a cloned TerminalDraft, validates
-// and commits through catalog.Service, and rolls back completely on error.
+// and commits through the app, and rolls back completely on error.
 func (v *View) ChangeTerminalSettings(change func(*TerminalDraft)) error {
 	if change == nil {
 		return nil
@@ -139,10 +139,10 @@ func (v *View) ChangeTerminalSettings(change func(*TerminalDraft)) error {
 }
 
 // SaveTerminalSettings validates and commits the current terminal settings into
-// catalog.Service and marks preferences dirty for debounced persistence.
+// the app and marks preferences dirty for debounced persistence.
 func (v *View) SaveTerminalSettings() error {
 	edited := v.prefs.LineHeightEdited
-	if err := v.catalogSvc().UpdateTerminalPrefs(svccatalog.TerminalPrefsInput{
+	if err := v.deps.App.UpdateTerminalPrefs(app.TerminalPrefsInput{
 		Mode:             v.terminal.mode,
 		FollowLight:      v.terminal.followLight,
 		FollowDark:       v.terminal.followDark,
@@ -152,7 +152,7 @@ func (v *View) SaveTerminalSettings() error {
 		return err
 	}
 	v.syncFromCatalog()
-	v.preferencesChanged()
+	v.markPreferencesChanged()
 	return nil
 }
 
@@ -177,49 +177,23 @@ func (v *View) ImportTerminalThemeFile(ctx context.Context, path string) error {
 	if ctx == nil {
 		ctx = v.appCtx()
 	}
-	if err := v.catalogSvc().LoadErrors().Terminal; err != nil {
-		v.reportTerminalError(err)
-		return err
-	}
-	filename, data, err := v.persistImportedTheme(ctx, path)
-	if err != nil {
-		v.reportTerminalError(err)
-		return err
-	}
-	return v.activateImportedTheme(filename, data)
+	return v.finishThemeImport(v.deps.App.ImportTerminalTheme(ctx, path))
 }
 
-func (v *View) persistImportedTheme(ctx context.Context, path string) (string, []byte, error) {
-	filename, data, _, err := svccatalog.ReadImportedThemeFile(path)
+func (v *View) finishThemeImport(err error) error {
 	if err != nil {
-		return "", nil, err
-	}
-	record, err := v.catalogSvc().CheckImportTerminalTheme(filename, data)
-	if err != nil {
-		return "", nil, err
-	}
-	if v.deps.App != nil && v.deps.App.Store() != nil {
-		if err := v.deps.App.SaveTheme(ctx, record); err != nil {
-			return "", nil, err
-		}
-	}
-	return filename, data, nil
-}
-
-func (v *View) activateImportedTheme(filename string, data []byte) error {
-	if _, _, err := v.catalogSvc().ImportTerminalTheme(filename, data, true); err != nil {
 		v.reportTerminalError(err)
 		return err
 	}
 	v.lastTerminalErr = nil
 	v.syncFromCatalog()
-	v.preferencesChanged()
+	v.markPreferencesChanged()
 	v.ApplyTerminalSettings()
 	return nil
 }
 
 func (v *View) chooseTerminalTheme() {
-	if err := v.catalogSvc().LoadErrors().Terminal; err != nil {
+	if err := v.deps.App.LoadErrors().Terminal; err != nil {
 		v.reportTerminalError(err)
 		return
 	}
@@ -243,16 +217,10 @@ func (v *View) chooseTerminalTheme() {
 		}
 		ctx := v.appCtx()
 		v.workers.Go(func() {
-			filename, data, persistErr := v.persistImportedTheme(ctx, path)
+			importErr := v.deps.App.ImportTerminalTheme(ctx, path)
 			v.runOnUI(func() {
 				v.terminal.importing = false
-				if persistErr != nil {
-					v.reportTerminalError(persistErr)
-					return
-				}
-				if filename != "" {
-					_ = v.activateImportedTheme(filename, data)
-				}
+				_ = v.finishThemeImport(importErr)
 				v.invalidate()
 			})
 		})
@@ -262,7 +230,7 @@ func (v *View) chooseTerminalTheme() {
 // ImportedThemeUse returns a localized reason why imported theme name cannot be
 // deleted, or "" when it is unused.
 func (v *View) ImportedThemeUse(name string) string {
-	if err := v.catalogSvc().ImportedThemeCatalogUse(name); err != nil {
+	if err := v.deps.App.CheckThemeDeletion(name); err != nil {
 		return locales.ErrorText(err).String()
 	}
 	if v.deps.CheckThemeInUse != nil {
@@ -274,39 +242,30 @@ func (v *View) ImportedThemeUse(name string) string {
 }
 
 // DeleteImportedTheme deletes an unused custom terminal color scheme from SQLite
-// and catalog.Service.
+// and the app.
 func (v *View) DeleteImportedTheme(name string) error {
 	if v.terminal.importing {
 		return locales.Err("messageProcessingColorScheme")
 	}
-	if termtheme.IsBundled(name) {
-		return locales.Err("messageBuiltInSchemesCannotBeDeleted")
-	}
 	if reason := v.ImportedThemeUse(name); reason != "" {
 		return errors.New(reason)
 	}
-	if _, ok := v.terminal.imported[name]; !ok {
-		return locales.Errf("messageColorSchemeFileNotFound", name)
-	}
 	v.terminal.importing = true
-	var ch <-chan error
-	if v.deps.App != nil && v.deps.App.Store() != nil {
-		ch = v.deps.App.DeleteThemeAsync(v.appCtx(), name)
-	}
-	v.awaitPersist(ch, nil, func(err error) {
-		v.terminal.importing = false
-		if err == nil {
-			err = v.catalogSvc().DeleteTerminalTheme(name)
-		}
-		if err != nil {
-			v.persistenceNotice(locales.Fn("messageUnableToDeleteColorScheme"), err)
-			return
-		}
-		v.syncFromCatalog()
-		if v.deps.OnTerminalConfigChanged != nil {
-			v.deps.OnTerminalConfigChanged()
-		}
-		v.invalidate()
+	ctx := v.appCtx()
+	v.workers.Go(func() {
+		err := v.deps.App.DeleteTerminalTheme(ctx, name)
+		v.runOnUI(func() {
+			v.terminal.importing = false
+			if err != nil {
+				v.persistenceNotice(locales.Fn("messageUnableToDeleteColorScheme"), err)
+				return
+			}
+			v.syncFromCatalog()
+			if v.deps.OnTerminalConfigChanged != nil {
+				v.deps.OnTerminalConfigChanged()
+			}
+			v.invalidate()
+		})
 	})
 	return nil
 }

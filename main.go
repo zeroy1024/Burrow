@@ -4,10 +4,11 @@ import (
 	"log"
 
 	"github.com/zeroy1024/Burrow/internal/desktop"
+	"github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 func main() {
-	if err := desktop.Run(); err != nil {
+	if err := desktop.Run(mcp.NewServer); err != nil {
 		log.Fatal(err)
 	}
 }

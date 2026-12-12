@@ -210,7 +210,7 @@ func (b *AppBackend) captureConnections(ctx context.Context) ([]Connection, erro
 
 		// Leave CaseSensitive nil: remote filesystem case sensitivity is not
 		// probed, so Service keeps its conservative OS-based matching default.
-		c := Connection{
+		c := Connection{runtime: rt, ConnectionInfo: ConnectionInfo{
 			ID:             ep.ID,
 			Name:           ep.Name,
 			Protocol:       advertisedProtocol,
@@ -218,9 +218,8 @@ func (b *AppBackend) captureConnections(ctx context.Context) ([]Connection, erro
 			Port:           ep.Port,
 			User:           ep.User,
 			Identity:       digest,
-			Runtime:        rt,
 			CanonicalPaths: mcpCanonicalPaths(advertisedProtocol),
-		}
+		}}
 		if advertisedProtocol == "ssh" {
 			facts := lookupHostFacts(snap.HostFacts, ep, route)
 			platform := knownPlatform(ep, facts)
@@ -311,17 +310,9 @@ func (b *AppBackend) groupConnections(ctx context.Context, connections []Connect
 		if c.Protocol != "sftp" {
 			continue
 		}
-		rightRT, ok := c.Runtime.(*connectionRuntime)
-		if !ok || rightRT == nil {
-			continue
-		}
 		for _, index := range sshIndices {
 			primary := connections[index]
-			leftRT, ok := primary.Runtime.(*connectionRuntime)
-			if !ok || leftRT == nil {
-				continue
-			}
-			if b.sameMCPSSH(ctx, leftRT.endpoint, rightRT.endpoint) {
+			if b.sameMCPSSH(ctx, primary.runtime.endpoint, c.runtime.endpoint) {
 				connections[i].CanonicalID = primary.ID
 				break
 			}
@@ -702,21 +693,14 @@ func (b *AppBackend) ControlTask(ctx context.Context, id int, action string) err
 			return err
 		}
 	}
-	task, ok := b.app.Transfer().Task(id)
-	if !ok || task.Owner != svctransfer.OwnerMCP {
-		if action != "cancel" && action != "pause" && action != "resume" {
-			return errors.New("unknown task action")
-		}
-		return nil
-	}
 	var err error
 	switch action {
 	case "cancel":
-		err = b.app.Transfer().Remove(id)
+		err = b.app.Transfer().Remove(id, svctransfer.OwnerMCP)
 	case "pause":
-		err = b.app.Transfer().Pause(id)
+		err = b.app.Transfer().Pause(id, svctransfer.OwnerMCP)
 	case "resume":
-		err = b.app.Transfer().Resume(id)
+		err = b.app.Transfer().Resume(id, svctransfer.OwnerMCP)
 	default:
 		return errors.New("unknown task action")
 	}
@@ -1005,8 +989,8 @@ func (r *mcpReadStream) Close() error {
 }
 
 func (b *AppBackend) resolveRuntime(c Connection) (*connectionRuntime, error) {
-	if rt, ok := c.Runtime.(*connectionRuntime); ok && rt != nil {
-		return rt, nil
+	if c.runtime != nil {
+		return c.runtime, nil
 	}
 	if b.app == nil || b.app.Catalog() == nil || c.ID == "" {
 		return nil, errcode.New("sessionUnavailableForTransfer")
@@ -1104,8 +1088,7 @@ func mcpTaskSnapshot(task svctransfer.TaskSnapshot, result error) store.MCPTask 
 	}
 }
 
-func sanitizeConnection(c Connection) Connection {
-	c.Runtime = nil
+func cloneConnectionInfo(c ConnectionInfo) ConnectionInfo {
 	if c.CaseSensitive != nil {
 		v := *c.CaseSensitive
 		c.CaseSensitive = &v

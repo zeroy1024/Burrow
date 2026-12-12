@@ -8,136 +8,23 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
-	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	svcmonitor "github.com/zeroy1024/Burrow/internal/service/monitor"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
 )
 
-// monitorHandle binds an SSH connection group's active ShellServices generation
-// to a target entry inside App.Monitor().
-type monitorHandle struct {
-	key      string
-	services *sshsession.ShellServices
-	service  *svcmonitor.Service
-}
-
-func (m *monitorHandle) detach() {
-	if m != nil && m.service != nil && m.key != "" {
-		m.service.Detach(m.key)
+func (v *View) sessionMonitorSnapshot(session *remoteSession) (app.MonitorSnapshot, bool) {
+	if session == nil || session.ssh == nil || session.ssh.handle == nil {
+		return app.MonitorSnapshot{}, false
 	}
-}
-
-func (v *View) monitorService() *svcmonitor.Service {
-	if v.deps.App != nil {
-		return v.deps.App.Monitor()
-	}
-	return nil
-}
-
-// sessionMonitorSnapshot returns the latest immutable monitor snapshot for the
-// session's active SSH transport.
-func (v *View) sessionMonitorSnapshot(session *remoteSession) (svcmonitor.TargetSnapshot, bool) {
-	if session == nil {
-		return svcmonitor.TargetSnapshot{}, false
-	}
-	run := session.ssh
-	if run == nil {
-		return svcmonitor.TargetSnapshot{}, false
-	}
-	m := run.monitor
-	if m == nil || m.service == nil || m.services == nil || m.services.Context().Err() != nil {
-		return svcmonitor.TargetSnapshot{}, false
-	}
-	conn := v.connSvc()
-	if session.connection == nil || conn == nil {
-		return svcmonitor.TargetSnapshot{}, false
-	}
-	services, ok := conn.ShellServices(svcconn.ScopeTerminal, session.connection.id)
-	if !ok || services != m.services {
-		return svcmonitor.TargetSnapshot{}, false
-	}
-	return m.service.Snapshot(m.key)
-}
-
-func (v *View) attachMonitor(group *sshConnectionGroup, services *sshsession.ShellServices, runner hostinfo.Runner) *monitorHandle {
-	if group == nil || services == nil {
-		return nil
-	}
-	m := group.monitor
-	if m == nil || m.services != services {
-		m.detach()
-		svc := v.monitorService()
-		key := "ssh-group:" + group.id
-		platform, known := v.groupPlatform(group)
-		if svc != nil {
-			svc.AttachShellServices(key, services, runner, platform)
-			if !known {
-				if conn := v.connSvc(); conn != nil {
-					if snap, ok := conn.GroupSnapshot(svcconn.ScopeTerminal, group.id); ok && !snap.FactsPending && !snap.FactsError.Empty() {
-						svc.SetError(key, fmt.Errorf("%s: %s", locales.T("messageUnableToRetrieveHostInformation2"), locales.FromText(snap.FactsError).String()))
-					}
-				}
-			}
-		}
-		m = &monitorHandle{
-			key:      key,
-			services: services,
-			service:  svc,
-		}
-		group.monitor = m
-		return m
-	}
-	v.startMonitor(group)
-	return m
-}
-
-func (v *View) startMonitor(group *sshConnectionGroup) {
-	conn := v.connSvc()
-	if group == nil || conn == nil {
-		return
-	}
-	m := group.monitor
-	if m == nil || m.service == nil || m.services == nil {
-		return
-	}
-	services, ok := conn.ShellServices(svcconn.ScopeTerminal, group.id)
-	if !ok || services != m.services || m.services.Context().Err() != nil {
-		return
-	}
-	platform, known := v.groupPlatform(group)
-	if !known {
-		if snap, ok := conn.GroupSnapshot(svcconn.ScopeTerminal, group.id); ok && !snap.FactsPending && !snap.FactsError.Empty() {
-			m.service.SetError(m.key, fmt.Errorf("%s: %s", locales.T("messageUnableToRetrieveHostInformation2"), locales.FromText(snap.FactsError).String()))
-		}
-		return
-	}
-	m.service.SetPlatform(m.key, platform)
-}
-
-// SyncConnectedMonitors reconciles monitor platform attachments after
-// connection state or host facts update (e.g. on app.TopicConn dirty events).
-func (v *View) SyncConnectedMonitors() {
-	seen := map[*sshConnectionGroup]bool{}
-	for _, tab := range v.tabs.Items {
-		if tab == nil || tab.Root == nil {
-			continue
-		}
-		for _, session := range tab.Root.Sessions() {
-			if group := session.connection; group != nil && !seen[group] {
-				seen[group] = true
-				v.startMonitor(group)
-			}
-		}
-	}
+	return session.ssh.handle.MonitorSnapshot()
 }
 
 // monitorNotice explains failed or missing metrics. Collection progress and
 // unsupported platforms show in the panel header instead.
-func monitorNotice(snap *svcmonitor.TargetSnapshot) string {
+func monitorNotice(snap *app.MonitorSnapshot) string {
 	if snap == nil {
 		return ""
 	}
@@ -161,9 +48,9 @@ func monitorNotice(snap *svcmonitor.TargetSnapshot) string {
 	return locales.T("messageUnavailable") + strings.Join(unavailable, locales.T("commonListSeparator"))
 }
 
-func platformDisplayName(p hostinfo.Platform) string {
+func platformDisplayName(p profile.Platform) string {
 	switch p {
-	case hostinfo.Linux, hostinfo.Darwin, hostinfo.Windows:
+	case profile.PlatformLinux, profile.PlatformDarwin, profile.PlatformWindows:
 		return p.DisplayName()
 	default:
 		return locales.T("messageOtherSystem")
@@ -172,23 +59,23 @@ func platformDisplayName(p hostinfo.Platform) string {
 
 func monitorUnavailableLabel(id string) string {
 	switch id {
-	case hostinfo.MetricCPU:
+	case app.MetricCPU:
 		return "CPU"
-	case hostinfo.MetricMemory:
+	case app.MetricMemory:
 		return locales.T("messageMemory")
-	case hostinfo.MetricNetwork:
+	case app.MetricNetwork:
 		return locales.T("messageNetwork")
-	case hostinfo.MetricLoad:
+	case app.MetricLoad:
 		return locales.T("messageLoad2")
-	case hostinfo.MetricUptime:
+	case app.MetricUptime:
 		return locales.T("messageUptime2")
-	case hostinfo.MetricProcesses:
+	case app.MetricProcesses:
 		return locales.T("messageProcessCount")
-	case hostinfo.MetricTopProcesses:
+	case app.MetricTopProcesses:
 		return locales.T("messageTopProcesses")
-	case hostinfo.MetricMount:
+	case app.MetricMount:
 		return locales.T("messageMountInformation")
-	case svcmonitor.MetricDisk:
+	case app.MetricDisk:
 		return locales.T("messageDiskCapacity")
 	default:
 		return id
@@ -204,7 +91,7 @@ func monitorText(value string) string {
 
 // monitorUptime drops the minutes when brief and the host has been up a day.
 func monitorUptime(value *float64, brief bool) string {
-	days, hours, minutes, ok := svcmonitor.SplitUptime(value)
+	days, hours, minutes, ok := app.SplitUptime(value)
 	if !ok {
 		return "—"
 	}
@@ -258,9 +145,9 @@ func (v *View) serverStatus(c *ui.Context) {
 	t := v.tokens()
 	title := locales.T("messageServerStatus")
 	var session *remoteSession
-	var facts *hostinfo.Facts
+	var facts *app.HostFacts
 	var osName, sessionName, systemName, factsMessage string
-	var monitorSnap *svcmonitor.TargetSnapshot
+	var monitorSnap *app.MonitorSnapshot
 	var live statusLive
 	var empty uikit.EmptyProps
 	var fresh bool
@@ -355,7 +242,7 @@ func (v *View) statusPanelHeader(c *ui.Context, t *theme.Theme, title, sessionNa
 	}
 }
 
-func samplingStatus(t *theme.Theme, snap *svcmonitor.TargetSnapshot, fresh, reduced bool) statusLive {
+func samplingStatus(t *theme.Theme, snap *app.MonitorSnapshot, fresh, reduced bool) statusLive {
 	switch {
 	case fresh && snap != nil:
 		live := statusLive{label: locales.T("messageLive"), ink: t.Color.Success.Default, halo: t.Color.Success.Halo}
@@ -372,25 +259,25 @@ func samplingStatus(t *theme.Theme, snap *svcmonitor.TargetSnapshot, fresh, redu
 	}
 }
 
-func statusMetrics(c *ui.Context, t *theme.Theme, snap *svcmonitor.TargetSnapshot, fresh, reduced bool) *float64 {
-	var metrics hostinfo.Metrics
-	var history svcmonitor.History
+func statusMetrics(c *ui.Context, t *theme.Theme, snap *app.MonitorSnapshot, fresh, reduced bool) *float64 {
+	var metrics app.Metrics
+	var history app.History
 	var disk *float64
 	var diskUsed, diskTotal uint64
 	// Shimmer while a sample is on the way. Failed or unavailable values stay still.
 	shimmer, diskShimmer := func(string) bool { return !reduced }, !reduced
 	if snap != nil {
-		history = snap.History.Window(c.Now().Round(0), svcmonitor.DefaultHistoryWindow)
+		history = snap.History.Window(c.Now().Round(0), app.DefaultHistoryWindow)
 		if snap.Metrics != nil {
 			metrics = *snap.Metrics
 			if snap.Disk != nil && snap.DiskKey == metrics.DiskKey {
-				if percent, used, total, ok := svcmonitor.DiskUsagePercent(snap.Disk); ok {
+				if percent, used, total, ok := app.DiskUsagePercent(snap.Disk); ok {
 					diskUsed, diskTotal = used, total
 					disk = &percent
 				}
 			}
 			shimmer = func(item string) bool { return fresh && !reduced && !slices.Contains(metrics.Unavailable, item) }
-			diskShimmer = shimmer(hostinfo.MetricMount) && snap.DiskError == nil && snap.DiskErrorText.Empty()
+			diskShimmer = shimmer(app.MetricMount) && snap.DiskError == nil && snap.DiskErrorText.Empty()
 		} else if snap.LastError != nil || !snap.ErrorText.Empty() {
 			shimmer, diskShimmer = func(string) bool { return false }, false
 		}
@@ -398,16 +285,16 @@ func statusMetrics(c *ui.Context, t *theme.Theme, snap *svcmonitor.TargetSnapsho
 			uikit.Text(c, notice, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
 		}
 	}
-	statusCPU(c, t, metrics, history.CPU, snap != nil && snap.Metrics != nil, shimmer(hostinfo.MetricCPU))
-	statusResources(c, t, metrics, disk, diskUsed, diskTotal, shimmer(hostinfo.MetricMemory), diskShimmer, reduced)
-	statusNetwork(c, t, metrics, history, shimmer(hostinfo.MetricNetwork))
-	statusProcesses(c, t, metrics, shimmer(hostinfo.MetricTopProcesses), reduced)
+	statusCPU(c, t, metrics, history.CPU, snap != nil && snap.Metrics != nil, shimmer(app.MetricCPU))
+	statusResources(c, t, metrics, disk, diskUsed, diskTotal, shimmer(app.MetricMemory), diskShimmer, reduced)
+	statusNetwork(c, t, metrics, history, shimmer(app.MetricNetwork))
+	statusProcesses(c, t, metrics, shimmer(app.MetricTopProcesses), reduced)
 	return metrics.Uptime
 }
 
 // sparklinePoints converts headless monitor samples to UI sparkline points at
 // the rendering boundary.
-func sparklinePoints(samples []svcmonitor.SamplePoint) []uikit.SparklinePoint {
+func sparklinePoints(samples []app.SamplePoint) []uikit.SparklinePoint {
 	if len(samples) == 0 {
 		return nil
 	}
@@ -432,7 +319,7 @@ func (v *View) paneReadings(c *ui.Context, session *remoteSession, surface *them
 		if hasSnap && snap.Unsupported || session.layoutRect.W < surface.Size.PaneMetricsMinWidth {
 			return
 		}
-		metrics := hostinfo.Metrics{}
+		metrics := app.Metrics{}
 		if hasSnap && snap.Fresh && snap.Metrics != nil {
 			metrics = *snap.Metrics
 		}
@@ -446,7 +333,7 @@ func (v *View) paneReadings(c *ui.Context, session *remoteSession, surface *them
 			if value == nil {
 				return "—"
 			}
-			number, unit := svcmonitor.FormatByteRate(*value)
+			number, unit := app.FormatByteRate(*value)
 			if unit == "" {
 				return number
 			}
@@ -480,35 +367,19 @@ func statusOffline(t *theme.Theme, session *remoteSession) (statusLive, uikit.Em
 		uikit.EmptyProps{IconName: uikit.IconTerminal, Title: locales.T("messageSessionDisconnected"), Detail: hint}
 }
 
-func (v *View) statusHostFacts(session *remoteSession) (*hostinfo.Facts, string) {
-	var facts *hostinfo.Facts
-	var pending bool
-	var errorText string
-	if group := session.connection; group != nil {
-		if key, ok := v.groupFactsKey(group); ok {
-			if value, found := v.catalogSvc().HostFactsByKey(key); found {
-				facts = &value
-			}
-		}
-		if conn := v.connSvc(); conn != nil {
-			if snap, ok := conn.GroupSnapshot(svcconn.ScopeTerminal, group.id); ok {
-				if snap.Facts != nil {
-					cp := *snap.Facts
-					facts = &cp
-				}
-				pending = snap.FactsPending && snap.Connected
-				errorText = locales.FromText(snap.FactsError).String()
-			}
-		}
+func (v *View) statusHostFacts(session *remoteSession) (*app.HostFacts, string) {
+	if session.connection == nil {
+		return nil, ""
 	}
+	status := session.connection.Facts()
 	message := ""
-	if pending {
+	if status.Pending {
 		message = locales.T("messageUpdatingHostInformation")
 	}
-	if errorText != "" {
+	if errorText := locales.FromText(status.Error).String(); errorText != "" {
 		message = locales.T("messageUnableToRetrieveHostInformation3") + errorText
 	}
-	return facts, message
+	return status.Facts, message
 }
 
 func statusLiveBadge(c *ui.Context, t *theme.Theme, live statusLive) {
@@ -607,7 +478,7 @@ func statusSkeleton(p *ui.Painter, t *theme.Theme, r ui.Rect, shimmer bool) {
 	p.AnimationFrameRate(30)
 }
 
-func statusCPU(c *ui.Context, t *theme.Theme, metrics hostinfo.Metrics, samples []svcmonitor.SamplePoint, sampled, shimmer bool) {
+func statusCPU(c *ui.Context, t *theme.Theme, metrics app.Metrics, samples []app.SamplePoint, sampled, shimmer bool) {
 	cores := "—"
 	if metrics.Cores > 0 {
 		cores = locales.Named("monitorCoreCount", "count", metrics.Cores)
@@ -632,7 +503,7 @@ func statusCPU(c *ui.Context, t *theme.Theme, metrics hostinfo.Metrics, samples 
 				uikit.Text(c, load, uikit.TextProps{Style: uikit.TextCaption, Tone: tone, Mono: true}).SingleLine()
 			})
 		})
-		peak, hasSamples := svcmonitor.Peak(samples)
+		peak, hasSamples := app.Peak(samples)
 		if !hasSamples {
 			statusPlaceholder(c, t, t.Size.StatsChartHeight, shimmer)
 			if sampled && metrics.CPU == nil {
@@ -640,11 +511,11 @@ func statusCPU(c *ui.Context, t *theme.Theme, metrics hostinfo.Metrics, samples 
 			}
 			return
 		}
-		scale := svcmonitor.CPUScale(peak)
+		scale := app.CPUScale(peak)
 		uikit.Sparkline(c, sparklinePoints(samples), uikit.SparklineProps{
 			Height: t.Size.StatsChartHeight,
 			Max:    scale,
-			Window: svcmonitor.DefaultHistoryWindow,
+			Window: app.DefaultHistoryWindow,
 			Grid:   true,
 			Label:  locales.T("messageCpuUsageTrend"),
 		})
@@ -658,8 +529,8 @@ func statusCPU(c *ui.Context, t *theme.Theme, metrics hostinfo.Metrics, samples 
 
 // statusLoad lists the 1, 5 and 15 minute loads; high reports a 1-minute
 // load above the core count.
-func statusLoad(metrics hostinfo.Metrics) (text string, high bool) {
-	fields, _, high := svcmonitor.ParseLoad(metrics.Load, metrics.Cores)
+func statusLoad(metrics app.Metrics) (text string, high bool) {
+	fields, _, high := app.ParseLoad(metrics.Load, metrics.Cores)
 	if len(fields) == 0 {
 		return "—", false
 	}
@@ -667,7 +538,7 @@ func statusLoad(metrics hostinfo.Metrics) (text string, high bool) {
 }
 
 func statusResources(
-	c *ui.Context, t *theme.Theme, metrics hostinfo.Metrics, disk *float64, diskUsed, diskTotal uint64,
+	c *ui.Context, t *theme.Theme, metrics app.Metrics, disk *float64, diskUsed, diskTotal uint64,
 	memoryShimmer, diskShimmer, reduced bool,
 ) {
 	ui.Column(c).Gap(14).Children(func() {
@@ -725,14 +596,14 @@ func statusResource(c *ui.Context, t *theme.Theme, label, mount string, percent 
 	})
 }
 
-func statusFilesystem(metrics hostinfo.Metrics) string {
-	return svcmonitor.FilesystemLabel(metrics.DiskDevice, metrics.Filesystem)
+func statusFilesystem(metrics app.Metrics) string {
+	return app.FilesystemLabel(metrics.DiskDevice, metrics.Filesystem)
 }
 
-func statusNetwork(c *ui.Context, t *theme.Theme, metrics hostinfo.Metrics, history svcmonitor.History, shimmer bool) {
+func statusNetwork(c *ui.Context, t *theme.Theme, metrics app.Metrics, history app.History, shimmer bool) {
 	// Both directions share one scale so their heights compare.
-	downPeak, _ := svcmonitor.Peak(history.NetIn)
-	upPeak, _ := svcmonitor.Peak(history.NetOut)
+	downPeak, _ := app.Peak(history.NetIn)
+	upPeak, _ := app.Peak(history.NetOut)
 	top := max(downPeak, upPeak)
 	ui.Column(c).Gap(8).Children(func() {
 		statusHeading(c, locales.T("messageNetwork"), locales.T("messageDefaultRouteInterface"))
@@ -743,32 +614,32 @@ func statusNetwork(c *ui.Context, t *theme.Theme, metrics hostinfo.Metrics, hist
 	})
 }
 
-func statusRate(c *ui.Context, t *theme.Theme, label string, value *float64, samples []svcmonitor.SamplePoint, top float64, shimmer bool) {
+func statusRate(c *ui.Context, t *theme.Theme, label string, value *float64, samples []app.SamplePoint, top float64, shimmer bool) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
 		uikit.Text(c, label, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine()
 		if value == nil {
 			statusFigure(c, t, "—", "", t.Font.Size.Title, 0, t.Font.Weight.Semibold, uikit.ToneTertiary)
 		} else {
-			number, unit := svcmonitor.FormatByteRate(*value)
+			number, unit := app.FormatByteRate(*value)
 			if unit != "" {
 				unit = " " + unit
 			}
 			statusFigure(c, t, number, unit, t.Font.Size.Title, t.Font.Size.Caption2, t.Font.Weight.Semibold, uikit.ToneNeutral)
 		}
-		if _, hasSamples := svcmonitor.Peak(samples); !hasSamples {
+		if _, hasSamples := app.Peak(samples); !hasSamples {
 			statusPlaceholder(c, t, t.Size.StatsNetChartHeight, shimmer)
 			return
 		}
 		uikit.Sparkline(c, sparklinePoints(samples), uikit.SparklineProps{
 			Height: t.Size.StatsNetChartHeight,
 			Max:    top,
-			Window: svcmonitor.DefaultHistoryWindow,
+			Window: app.DefaultHistoryWindow,
 			Label:  label + locales.T("messageTrend"),
 		})
 	})
 }
 
-func statusProcesses(c *ui.Context, t *theme.Theme, metrics hostinfo.Metrics, shimmer, reduced bool) {
+func statusProcesses(c *ui.Context, t *theme.Theme, metrics app.Metrics, shimmer, reduced bool) {
 	meta := "CPU"
 	if metrics.Processes != nil {
 		meta = locales.Named("monitorProcessesCount", "count", *metrics.Processes)
@@ -830,7 +701,7 @@ func statusProcess(c *ui.Context, t *theme.Theme, key int, name, value string, s
 // connection; uptime is live and only given while sampling.
 func statusFacts(
 	c *ui.Context,
-	facts *hostinfo.Facts,
+	facts *app.HostFacts,
 	systemName, message string,
 	uptime *float64,
 ) {
@@ -856,7 +727,7 @@ func statusFacts(
 					statusFact(c, locales.T("messageUptime2"), monitorUptime(uptime, false), false)
 				}
 			})
-			if facts != nil && facts.Platform == hostinfo.Windows {
+			if facts != nil && facts.Platform == profile.PlatformWindows {
 				statusFact(c, locales.T("messageDefaultShell"), monitorText(facts.Shell), true)
 			}
 			if message != "" {

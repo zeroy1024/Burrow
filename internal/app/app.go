@@ -85,6 +85,9 @@ type App struct {
 	siteDeletionProfile string
 	protectionChanging  bool
 
+	nextFiles    atomic.Uint64
+	nextTerminal atomic.Uint64
+	settingsMu   sync.Mutex
 	lifecycleMu  sync.Mutex
 	quitDone     bool
 	quitRelaunch bool
@@ -179,6 +182,15 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 		trOpts = *caps.TransferOptions
 	}
 	trOpts.CheckAdmission = a.checkBusinessReady
+	if caps.OnTransferComplete != nil {
+		trOpts.OnTaskComplete = caps.OnTransferComplete
+	}
+	if caps.KeepCompletedForView != nil {
+		trOpts.KeepCompletedForView = caps.KeepCompletedForView
+	}
+	if trOpts.NeedsPassword == nil {
+		trOpts.NeedsPassword = a.transferNeedsPassword
+	}
 	if trOpts.MaxConcurrent <= 0 {
 		trOpts.MaxConcurrent = prof.MaxTransferConcurrency
 	}
@@ -240,6 +252,9 @@ func (a *App) Monitor() *monitor.Service { return a.monitor }
 
 // PersistWriter returns the serial headless persistence writer.
 func (a *App) PersistWriter() *PersistWriter { return a.writer }
+
+// StorageReady distinguishes startup failures from a recoverable locked workspace.
+func (a *App) StorageReady() bool { return a.Store() != nil }
 
 // Store returns the opened SQLite store, or nil before Boot / after PrepareQuit.
 func (a *App) Store() *store.Store {
@@ -347,15 +362,19 @@ func (a *App) captureWorkspaceSnapshot() *workspace.Snapshot {
 }
 
 func (a *App) handleCollectedHostFacts(key string, facts hostinfo.Facts) {
+	a.saveHostFacts(a.ctx, key, facts)
+}
+
+func (a *App) saveHostFacts(ctx context.Context, key string, facts HostFacts) <-chan error {
 	updated, err := a.catalog.UpdateHostFacts(key, facts)
 	if err != nil || !updated || a.Phase() == PhaseQuitting {
-		return
+		return errChan(err)
 	}
 	db := a.Store()
 	if db == nil {
-		return
+		return errChan(ErrNotBooted)
 	}
-	a.writer.SubmitAsync(a.ctx, func(wctx context.Context) error {
+	return a.writer.SubmitAsync(ctx, func(wctx context.Context) error {
 		// Encode inside the FIFO writer so concurrent collectors always persist
 		// the latest merged host facts rather than overwriting with stale snapshots.
 		data, err := a.catalog.EncodeHostFacts()

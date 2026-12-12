@@ -3,177 +3,31 @@ package sshview
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/url"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 const defaultForwardListenHost = profile.DefaultForwardListenHost
 
-func (v *View) forwardingHost(endpoint profile.Endpoint) (svccatalog.HostRecord, bool) {
-	if endpoint.ID == "" {
-		return svccatalog.HostRecord{}, false
-	}
-	rec, ok := v.catalogSvc().HostByID(endpoint.ID)
-	if !ok {
-		return svccatalog.HostRecord{}, false
-	}
-	saved := rec.Endpoint
-	if saved.Protocol == "" && saved.Host == endpoint.Host && saved.Port == endpoint.Port && saved.User == endpoint.User {
-		return rec, true
-	}
-	return svccatalog.HostRecord{}, false
-}
-
-func (v *View) savedForwardRules(endpoint profile.Endpoint) []profile.ForwardRule {
-	rec, ok := v.forwardingHost(endpoint)
-	if !ok || rec.Endpoint.SSH == nil {
-		return nil
-	}
-	return slices.Clone(rec.Endpoint.SSH.Forwards)
-}
-
-func (v *View) savedForwardSnapshots(endpoint profile.Endpoint) []svcconn.ForwardSnapshot {
-	rules := v.savedForwardRules(endpoint)
-	rows := make([]svcconn.ForwardSnapshot, 0, len(rules))
-	for _, rule := range rules {
-		rows = append(rows, svcconn.ForwardSnapshot{
-			Rule:   rule,
-			Saved:  true,
-			Status: svcconn.ForwardStopped,
-		})
-	}
-	return rows
-}
-
-func (v *View) attachForwards(session *remoteSession, services *sshsession.ShellServices) {
-	conn := v.connSvc()
-	if conn == nil || session == nil || session.connection == nil || services == nil {
-		return
-	}
-	group := session.connection
-	if group.fwdSynced == services {
-		return
-	}
-	group.fwdSynced = services
-	if !session.temporary {
-		rules := v.savedForwardRules(session.endpoint)
-		_ = conn.SyncForwards(svcconn.ScopeTerminal, group.id, rules, true)
-	}
-}
-
 func (v *View) forwardGroupID(session *remoteSession) (string, bool) {
-	if v.connSvc() == nil || session == nil || session.connection == nil || session.ssh == nil || session.state != connected {
+	if session == nil || session.connection == nil || session.ssh == nil || session.state != connected || !session.ssh.handle.Active() {
 		return "", false
 	}
-	services := session.ssh.Services()
-	if services == nil || services.Context().Err() != nil {
-		return "", false
-	}
-	return session.connection.id, true
-}
-
-func (v *View) startForward(groupID string, rule profile.ForwardRule, saved bool) {
-	conn := v.connSvc()
-	if conn == nil || groupID == "" {
-		return
-	}
-	_, _ = conn.StartForward(svcconn.ScopeTerminal, groupID, rule, saved)
-}
-
-func (v *View) stopForward(groupID, ruleID string) {
-	conn := v.connSvc()
-	if conn == nil || groupID == "" {
-		return
-	}
-	_ = conn.StopForward(svcconn.ScopeTerminal, groupID, ruleID)
+	return session.connection.ID(), true
 }
 
 func (v *View) testForward(groupID, ruleID, overrideTarget string) {
-	conn := v.connSvc()
-	if conn == nil || groupID == "" {
-		return
-	}
 	v.workers.Go(func() {
-		ctx, cancel := context.WithTimeout(v.viewCtx(), 5*time.Second)
-		defer cancel()
-		_ = conn.TestForward(ctx, svcconn.ScopeTerminal, groupID, ruleID, overrideTarget)
-	})
-}
-
-func (v *View) persistForward(endpoint profile.Endpoint, before, after *profile.ForwardRule, done func(error)) {
-	rec, ok := v.forwardingHost(endpoint)
-	if !ok || v.catalogSaving() {
-		done(locales.Err("forwardSavedHostChanged"))
-		return
-	}
-	ep := svccatalog.CloneEndpoint(rec.Endpoint)
-	svccatalog.InitializeEndpoint(&ep)
-	options := *ep.SSH
-	options.Forwards = slices.Clone(options.Forwards)
-	if before != nil {
-		position := slices.IndexFunc(options.Forwards, func(rule profile.ForwardRule) bool { return rule.ID == before.ID })
-		if position < 0 || options.Forwards[position] != *before {
-			done(locales.Err("forwardSavedRuleChanged"))
-			return
-		}
-		options.Forwards = slices.Delete(options.Forwards, position, position+1)
-		if after != nil {
-			options.Forwards = slices.Insert(options.Forwards, position, *after)
-		}
-	} else if after != nil {
-		options.Forwards = append(options.Forwards, *after)
-	}
-	ep.SSH = &options
-
-	svc := v.catalogSvc()
-	cp := svc.Checkpoint()
-	if _, err := svc.UpsertHost(svccatalog.HostRecord{ID: ep.ID, Endpoint: ep}, ""); err != nil {
-		svc.Restore(cp)
-		done(err)
-		return
-	}
-
-	saveCatalog := v.deps.SaveCatalog
-	if saveCatalog == nil && v.deps.App != nil && v.deps.App.Store() != nil {
-		ws := v.WorkspaceSnapshot()
-		app := v.deps.App
-		saveCatalog = func(ctx context.Context) error {
-			return app.SaveCatalogWithWorkspace(ctx, &ws, nil)
-		}
-	}
-	if saveCatalog == nil {
-		done(nil)
-		return
-	}
-
-	v.forwardSaving = true
-	v.workers.Go(func() {
-		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(v.viewCtx()), 10*time.Second)
-		defer cancel()
-		err := saveCatalog(saveCtx)
-		v.runOnUI(func() {
-			v.forwardSaving = false
-			if err != nil {
-				svc.Restore(cp)
-			}
-			done(err)
-			v.notifyDirty()
-			v.invalidate()
-		})
+		_ = v.deps.App.TestForward(v.viewCtx(), groupID, ruleID, overrideTarget)
 	})
 }
 
@@ -192,14 +46,17 @@ func (v *View) forwardSession() *remoteSession {
 	return nil
 }
 
-func (v *View) forwardRows(session *remoteSession) []svcconn.ForwardSnapshot {
+func (v *View) forwardRows(session *remoteSession) []app.ForwardSnapshot {
 	if groupID, ok := v.forwardGroupID(session); ok {
-		return v.connSvc().ForwardSnapshots(svcconn.ScopeTerminal, groupID)
+		return v.deps.App.ForwardSnapshots(groupID)
 	}
 	if session == nil || session.temporary {
 		return nil
 	}
-	return v.savedForwardSnapshots(session.endpoint)
+	if v.deps.App == nil {
+		return nil
+	}
+	return v.deps.App.SavedForwardSnapshots(session.endpoint)
 }
 
 func (v *View) forwardToggle(c *ui.Context) {
@@ -210,8 +67,8 @@ func (v *View) forwardToggle(c *ui.Context) {
 	}
 	count := 0
 	if groupID, ok := v.forwardGroupID(session); ok {
-		for _, row := range v.connSvc().ForwardSnapshots(svcconn.ScopeTerminal, groupID) {
-			if row.Status == svcconn.ForwardListening {
+		for _, row := range v.deps.App.ForwardSnapshots(groupID) {
+			if row.Status == app.ForwardListening {
 				count++
 			}
 		}
@@ -263,7 +120,7 @@ func (v *View) sshWorkspace(c *ui.Context, size ui.Point) {
 	minHeight := forwardMinimumHeight(t)
 	maxHeight := max(minHeight, available-gutter)
 	lastHeight := ui.Local(work, "forward-dock-content-height", func() float32 { return 0 })
-	var rows []svcconn.ForwardSnapshot
+	var rows []app.ForwardSnapshot
 	var target, opacityTarget float32
 	if open {
 		rows = v.forwardRows(session)
@@ -338,14 +195,14 @@ func (f *forwardPanel) resizeHandle(c *ui.Context, height, minHeight, maxHeight 
 	return divider, resized
 }
 
-func (v *View) forwardDock(c *ui.Context, session *remoteSession, rows []svcconn.ForwardSnapshot, width, height float32) {
+func (v *View) forwardDock(c *ui.Context, session *remoteSession, rows []app.ForwardSnapshot, width, height float32) {
 	t := v.tokens()
 	groupID, isConnected := v.forwardGroupID(session)
 	dock := uikit.TransferDock(c).Key("ssh-forwarding").Height(height).Label(locales.T("forwardTitle")).
 		Transition(ui.ElementTransition{Colors: true, Duration: t.Motion.Duration.Sidebar, Exit: &ui.Motion{}})
 	count := 0
 	for _, row := range rows {
-		if row.Status == svcconn.ForwardListening {
+		if row.Status == app.ForwardListening {
 			count++
 		}
 	}
@@ -400,7 +257,7 @@ func forwardRuleTitle(rule profile.ForwardRule) string {
 	return forwardRuleKindLabel(rule)
 }
 
-func forwardSnapshotDetail(row svcconn.ForwardSnapshot) (string, uikit.Tone) {
+func forwardSnapshotDetail(row app.ForwardSnapshot) (string, uikit.Tone) {
 	switch {
 	case !row.StartError.Empty():
 		return locales.FromText(row.StartError).String(), uikit.ToneDanger
@@ -415,7 +272,7 @@ func forwardSnapshotDetail(row svcconn.ForwardSnapshot) (string, uikit.Tone) {
 	}
 }
 
-func (v *View) forwardDockRow(c *ui.Context, session *remoteSession, groupID string, isConnected bool, row svcconn.ForwardSnapshot, width float32, zebra bool) {
+func (v *View) forwardDockRow(c *ui.Context, session *remoteSession, groupID string, isConnected bool, row app.ForwardSnapshot, width float32, zebra bool) {
 	t := v.tokens()
 	motion := v.motion(c)
 	compact := width < t.Size.FileCompactWidth
@@ -464,7 +321,7 @@ func (v *View) forwardDockRow(c *ui.Context, session *remoteSession, groupID str
 		status, statusTone := locales.T("forwardStopped"), uikit.ToneMuted
 		if !row.StartError.Empty() {
 			status, statusTone = locales.T("forwardFailed"), uikit.ToneDanger
-		} else if row.Status == svcconn.ForwardListening {
+		} else if row.Status == app.ForwardListening {
 			status, statusTone = locales.T("forwardListening"), uikit.ToneSuccess
 		}
 		uikit.Badge(c, status, uikit.BadgeProps{Dot: true, Tone: statusTone})
@@ -472,8 +329,8 @@ func (v *View) forwardDockRow(c *ui.Context, session *remoteSession, groupID str
 	})
 }
 
-func (v *View) forwardRowActions(c *ui.Context, session *remoteSession, groupID string, isConnected bool, row svcconn.ForwardSnapshot, motion uikit.MotionMode) {
-	listening := row.Status == svcconn.ForwardListening
+func (v *View) forwardRowActions(c *ui.Context, session *remoteSession, groupID string, isConnected bool, row app.ForwardSnapshot, motion uikit.MotionMode) {
+	listening := row.Status == app.ForwardListening
 	uikit.TransferAction(c, "copy", locales.T("forwardCopyAddress"), uikit.IconSVG(uikit.IconCopy), !listening || v.deps.CopyText == nil).OnClick(func() {
 		if v.deps.CopyText == nil {
 			return
@@ -507,11 +364,11 @@ func (v *View) forwardRowActions(c *ui.Context, session *remoteSession, groupID 
 		})
 	if listening {
 		uikit.TransferAction(c, "stop", locales.T("forwardStop"), uikit.IconSVG(uikit.IconPause), false).OnClick(func() {
-			v.stopForward(groupID, row.Rule.ID)
+			_ = v.deps.App.StopForward(groupID, row.Rule.ID)
 		})
 	} else {
 		uikit.TransferAction(c, "start", locales.T("forwardStart"), uikit.IconSVG(uikit.IconPlay), !isConnected).
-			OnClick(func() { v.startForward(groupID, row.Rule, row.Saved) })
+			OnClick(func() { _ = v.deps.App.StartForward(groupID, row.Rule, row.Saved) })
 	}
 	menu := uikit.TransferAction(c, "options", locales.T("forwardRuleOptions"), uikit.IconSVG(uikit.IconMore), listening)
 	uikit.MenuOn(c, menu, []uikit.MenuEntry{
@@ -552,7 +409,7 @@ type forwardDialog struct {
 	scroll     ui.ScrollState
 	groupID    string
 	endpoint   profile.Endpoint
-	row        *svcconn.ForwardSnapshot
+	row        *app.ForwardSnapshot
 	kind       int
 	name       string
 	listen     string
@@ -565,12 +422,12 @@ type forwardDialog struct {
 	err        locales.Text
 }
 
-func (v *View) openForwardDialog(session *remoteSession, groupID string, row *svcconn.ForwardSnapshot, action forwardDialogAction) {
-	_, hasHost := v.forwardingHost(session.endpoint)
+func (v *View) openForwardDialog(session *remoteSession, groupID string, row *app.ForwardSnapshot, action forwardDialogAction) {
+	hasHost := v.deps.App.CanSaveForward(session.endpoint)
 	d := &forwardDialog{
 		action:   action,
 		groupID:  groupID,
-		endpoint: svccatalog.CloneEndpoint(session.endpoint),
+		endpoint: profile.CloneEndpoint(session.endpoint),
 		row:      row,
 		target:   "127.0.0.1",
 		listen:   defaultForwardListenHost,
@@ -721,112 +578,44 @@ func (v *View) forwardFields(c *ui.Context, d *forwardDialog) {
 	}
 }
 
-func (v *View) forwardGroupLive(groupID string) bool {
-	conn := v.connSvc()
-	if conn == nil || groupID == "" {
-		return false
-	}
-	services, ok := conn.ShellServices(svcconn.ScopeTerminal, groupID)
-	return ok && services != nil && services.Context().Err() == nil
-}
-
 func (v *View) submitForwardDialog(d *forwardDialog) {
 	d.err = locales.Text{}
-	if d.action == forwardDelete {
-		v.commitForwardDialog(d, nil)
-		return
-	}
-	if !v.forwardGroupLive(d.groupID) {
-		d.err = locales.Key("forwardNeedsSSH")
-		return
-	}
-	targetPort, _ := strconv.Atoi(strings.TrimSpace(d.targetPort))
+	input := app.ForwardInput{Name: d.name, Listen: d.listen, Port: d.port, Target: d.target, TargetPort: d.targetPort, SOCKS: d.kind == 1}
 	if d.action == forwardTest {
-		address, err := profile.ForwardTarget(d.target, targetPort)
+		if !v.deps.App.ForwardGroupLive(d.groupID) {
+			d.err = locales.Key("forwardNeedsSSH")
+			return
+		}
+		address, err := input.TestAddress()
 		if err != nil {
-			d.err = locales.Key("forwardInvalidTarget")
+			d.err = locales.ErrorText(err)
 			return
 		}
 		v.testForward(d.groupID, d.row.Rule.ID, address)
 		d.modal.Close()
 		return
 	}
-	port, _ := strconv.Atoi(strings.TrimSpace(d.port))
-	rule := &profile.ForwardRule{
-		Name:       strings.TrimSpace(d.name),
-		ListenHost: strings.TrimSpace(d.listen),
-		LocalPort:  port,
-		SOCKS:      d.kind == 1,
+	change := app.ForwardChange{GroupID: d.groupID, Endpoint: profile.CloneEndpoint(d.endpoint), Previous: d.row, Save: d.saved && d.canSave}
+	if d.action != forwardDelete {
+		change.Input = &input
 	}
-	if rule.ListenHost == "" {
-		d.err = locales.Key("forwardInvalidListenHost")
-		return
-	}
-	bind, err := rule.BindAddress()
-	if err != nil {
-		d.err = locales.ErrorText(err)
-		return
-	}
-	rule.ListenHost = bind.Addr().String()
-	if !rule.SOCKS {
-		address, err := profile.ForwardTarget(d.target, targetPort)
-		if err != nil {
-			d.err = locales.Key("forwardInvalidTarget")
-			return
-		}
-		targetHost, _, err := net.SplitHostPort(address)
-		if err != nil {
-			d.err = locales.Key("forwardInvalidTarget")
-			return
-		}
-		rule.TargetHost, rule.TargetPort = targetHost, targetPort
-	}
-	if _, err := rule.Target(); err != nil {
-		d.err = locales.ErrorText(err)
-		return
-	}
-	if d.row == nil {
-		rule.ID = svccatalog.NewID()
-	} else {
-		rule.ID = d.row.Rule.ID
-	}
-	v.commitForwardDialog(d, rule)
-}
-
-func (v *View) commitForwardDialog(d *forwardDialog, rule *profile.ForwardRule) {
-	var before, after *profile.ForwardRule
-	if d.row != nil && d.row.Saved {
-		r := d.row.Rule
-		before = &r
-	}
-	if rule != nil && d.saved && d.canSave {
-		after = rule
-	}
-	apply := func(err error) {
-		d.busy = false
-		if err != nil {
-			d.err = locales.ErrorText(err)
-			return
-		}
-		d.modal.Close()
-		if !v.forwardGroupLive(d.groupID) {
-			return
-		}
-		conn := v.connSvc()
-		if d.row != nil {
-			if rule == nil {
-				_ = conn.RemoveForward(svcconn.ScopeTerminal, d.groupID, d.row.Rule.ID)
+	d.busy, v.forwardSaving = true, true
+	v.workers.Go(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(v.viewCtx()), 10*time.Second)
+		defer cancel()
+		applied, err := v.deps.App.ApplyForward(ctx, change)
+		v.runOnUI(func() {
+			d.busy, v.forwardSaving = false, false
+			if !applied {
+				d.err = locales.ErrorText(err)
 			} else {
-				_ = conn.SetForwardRule(svcconn.ScopeTerminal, d.groupID, *rule, after != nil)
+				d.modal.Close()
+				if err != nil {
+					v.showToast(nil, host.Toast{ID: "forward-runtime-error", Tone: uikit.ToneDanger, TitleText: locales.Key("forwardTitle"), DetailText: locales.ErrorText(err)})
+				}
 			}
-			return
-		}
-		v.startForward(d.groupID, *rule, after != nil)
-	}
-	if before == nil && after == nil {
-		apply(nil)
-		return
-	}
-	d.busy = true
-	v.persistForward(d.endpoint, before, after, apply)
+			v.notifyDirty()
+			v.invalidate()
+		})
+	})
 }

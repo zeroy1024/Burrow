@@ -205,7 +205,7 @@ func (s *Service) reviewFile(ctx context.Context, scope *fileApprovalScope, keyI
 		return err
 	}
 	id, taskID := OperationID(ctx)
-	req := ApprovalRequest{OperationID: id, KeyID: keyID, KeyName: key.Name, Connection: connection, ApprovalDetails: scope.details}
+	req := ApprovalRequest{OperationID: id, KeyID: keyID, KeyName: key.Name, Connection: connection.ConnectionInfo, ApprovalDetails: scope.details}
 	req.Side, req.Path, req.Action, req.ActualPath = side, name, action, decision.matches[0].Text
 	req.TaskID = taskID
 	req.ApprovedSteps = len(scope.approved)

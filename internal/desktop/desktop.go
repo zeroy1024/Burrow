@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"strings"
 
+	mcpapp "github.com/zeroy1024/Burrow/internal/app/mcp"
 	"github.com/zeroy1024/Burrow/internal/desktop/shell"
 )
 
@@ -34,8 +35,9 @@ func loadLicenseTexts() map[string]string {
 }
 
 // Run starts the native desktop application and its main window.
-func Run() error {
+func Run(newMCPServer mcpapp.ServerFactory) error {
 	return shell.Run(shell.Config{
 		LicenseTexts: loadLicenseTexts(),
+		NewMCPServer: newMCPServer,
 	})
 }

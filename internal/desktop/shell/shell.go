@@ -1,6 +1,6 @@
 // Package shell composes Burrow's desktop views, native window, navigation
 // rail, titlebar, tray flyout, global shortcuts, central modal registry,
-// startup splash, and lifecycle coordination over internal/app and internal/mcp.
+// startup splash, and lifecycle coordination over internal/app.
 package shell
 
 import (
@@ -17,6 +17,8 @@ import (
 	mygotransfer "github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/app/mcp"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
@@ -32,11 +34,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	"github.com/zeroy1024/Burrow/internal/infra/localfs"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 type pageHeaderKey desktophost.Section
@@ -53,6 +50,7 @@ var (
 // Config supplies injected static resources and optional test hooks when
 // building or running the desktop shell.
 type Config struct {
+	NewMCPServer   mcpctrl.ServerFactory
 	LicenseTexts   map[string]string
 	DataDir        string
 	Dialogs        desktophost.Dialogs
@@ -67,7 +65,7 @@ type Config struct {
 // views, the central modal registry, global toasts, tray, and lifecycle.
 type Shell struct {
 	core    *coreapp.App
-	mcpCtrl *mcpctrl.Controller
+	mcpCtrl mcpadmin.Controller
 	updater *desktophost.UpdateManager
 
 	catalog  *catalogview.View
@@ -110,7 +108,8 @@ type Shell struct {
 	startupViewErr       error
 	splash               startupSplash
 
-	promptQueue *svcconn.PromptQueue
+	promptQueue *coreapp.PromptQueue
+	conflicts   *coreapp.ConflictQueue
 	promptUI    sshPromptUIState
 
 	toastsMu      sync.Mutex
@@ -130,9 +129,6 @@ type Shell struct {
 	terminalErrorAlert error
 	terminalErrorModal uikit.ModalController
 
-	catalogSaving bool
-	catalogReady  []func()
-
 	workspaceSave  workspaceSaveState
 	filePrefsSave  preferenceSaveState
 	savedWorkspace *workspace.Snapshot
@@ -146,7 +142,7 @@ type Shell struct {
 	coreDirtyUnsub func()
 	dirtyPending   atomic.Bool
 	catalogDirty   atomic.Bool
-	connDirty      atomic.Bool
+
 	transferDirty  atomic.Bool
 	mcpDirty       atomic.Bool
 	lifecycleDirty atomic.Bool
@@ -174,7 +170,8 @@ func New(cfg Config) *Shell {
 		surfaces:      vt.NewSurfaceCache(),
 		activeViews:   map[string]bool{},
 	}
-	s.promptQueue = svcconn.NewPromptQueue(s.onConnPromptChange)
+	s.promptQueue = coreapp.NewPromptQueue(s.onConnPromptChange)
+	s.conflicts = coreapp.NewConflictQueue(s.Invalidate)
 
 	version := cfg.AppVersion
 	if version == "" {
@@ -193,18 +190,16 @@ func New(cfg Config) *Shell {
 	s.core = coreapp.New(coreapp.Capabilities{
 		DataDir:               cfg.DataDir,
 		EnableMCP:             true,
+		ValidateMigrationMCP:  mcpctrl.ValidateMigration,
 		LegacyKeyStore:        desktophost.LegacyUnlockKeys(),
 		LegacyCredentialStore: desktophost.LegacyCredentialStore(),
 		Prompter:              s.promptQueue,
-		ConflictResolver:      coreapp.ConflictResolverFunc(s.resolveTransferConflict),
+		ConflictResolver:      s.conflicts,
 		AppVersion:            version,
 		SupportedLocales:      []string{"zh-Hans", "en"},
 		SyncGlobalTermTheme:   true,
-		TransferOptions: &svctransfer.Options{
-			OnTaskComplete:       s.onCoreTransferComplete,
-			KeepCompletedForView: s.shouldKeepCompletedForView,
-			NeedsPassword:        s.transferNeedsPassword,
-		},
+		OnTransferComplete:    s.onCoreTransferComplete,
+		KeepCompletedForView:  s.shouldKeepCompletedForView,
 	}, coreapp.DesktopProfile())
 	s.coreDirtyUnsub = s.core.SubscribeDirty(s.handleCoreDirty)
 	s.updater = desktophost.NewUpdateManager(desktophost.UpdateManagerOptions{
@@ -235,16 +230,13 @@ func New(cfg Config) *Shell {
 
 func (s *Shell) initViews(cfg Config, version string) {
 	s.catalog = catalogview.New(catalogview.Deps{
-		App:             s.core,
-		Host:            s,
-		Dialogs:         s.dialogs,
-		Theme:           theme.Current,
-		ThemeEnv:        s.themeEnv,
-		SaveCatalog:     s.saveCatalogForView,
-		SavePreferences: s.savePreferencesForView,
-		DeleteSite:      s.deleteSite,
-		OnOpenHost: func(scope svccatalog.Scope, hostID string) {
-			if scope == svccatalog.ScopeFiles {
+		App:      s.core,
+		Host:     s,
+		Dialogs:  s.dialogs,
+		Theme:    theme.Current,
+		ThemeEnv: s.themeEnv,
+		OnOpenHost: func(scope coreapp.Scope, hostID string) {
+			if scope == coreapp.ScopeFiles {
 				s.OpenFileSession(hostID)
 				return
 			}
@@ -271,12 +263,7 @@ func (s *Shell) initViews(cfg Config, version string) {
 			if s.core == nil || profileID == "" {
 				return
 			}
-			var matched []svctransfer.TaskSnapshot
-			for _, task := range s.core.Transfer().Snapshot().Tasks {
-				if task.Owner == svctransfer.OwnerDesktop && task.ProfileID == profileID && !task.Session.Temporary {
-					matched = append(matched, task)
-				}
-			}
+			matched := s.core.SiteViewTransfers(profileID)
 			if len(matched) > 0 {
 				s.files.RecoverTransferTabs(matched)
 			}
@@ -300,8 +287,8 @@ func (s *Shell) initViews(cfg Config, version string) {
 		IsQuitting: func() bool {
 			return s.core.Phase() == coreapp.PhaseQuitting
 		},
-		OnHostDragPreview: func(scope svccatalog.Scope, drag catalogview.HostDragTransfer) bool {
-			if scope != svccatalog.ScopeSSH {
+		OnHostDragPreview: func(scope coreapp.Scope, drag catalogview.HostDragTransfer) bool {
+			if scope != coreapp.ScopeSSH {
 				return false
 			}
 			if !drag.InsideSidebar {
@@ -311,8 +298,8 @@ func (s *Shell) initViews(cfg Config, version string) {
 			s.ssh.ClearCatalogHostDrag()
 			return false
 		},
-		OnHostDragSettle: func(scope svccatalog.Scope, settleRect ui.Rect, externalDrop bool) {
-			if scope != svccatalog.ScopeSSH {
+		OnHostDragSettle: func(scope coreapp.Scope, settleRect ui.Rect, externalDrop bool) {
+			if scope != coreapp.ScopeSSH {
 				return
 			}
 			s.ssh.FinishCatalogHostDrag(settleRect, externalDrop)
@@ -326,13 +313,11 @@ func (s *Shell) initViews(cfg Config, version string) {
 		ThemeEnv:      s.themeEnv,
 		Surfaces:      s.surfaces,
 		SaveWorkspace: s.publishWorkspaceSnapshot,
-		SaveCatalog:   s.saveCatalogForSSH,
-		CatalogSaving: s.isCatalogSaving,
 		OnOpenFilesForHost: func(hostID string) {
 			s.OpenFileSession(hostID)
 		},
 		OnAddHost: func() {
-			s.catalog.OpenAddHost(svccatalog.ScopeSSH)
+			s.catalog.OpenAddHost(coreapp.ScopeSSH)
 		},
 		OnEditHost: func(hostID string) {
 			s.catalog.OpenEditHost(hostID)
@@ -368,25 +353,26 @@ func (s *Shell) initViews(cfg Config, version string) {
 			return s.window != nil && s.window.IsVisible()
 		},
 		CatalogDrag: func() (sshview.CatalogHostDrag, bool, bool) {
-			drag, ok := s.catalog.ActiveHostDrag(svccatalog.ScopeSSH)
+			drag, ok := s.catalog.ActiveHostDrag(coreapp.ScopeSSH)
 			if !ok {
 				return sshview.CatalogHostDrag{}, false, false
 			}
 			return sshview.CatalogHostDrag{HostID: drag.HostID, Origin: drag.Origin}, true, drag.Released
 		},
 		OnCatalogDrop: func() {
-			s.catalog.MarkExternalDrop(svccatalog.ScopeSSH)
+			s.catalog.MarkExternalDrop(coreapp.ScopeSSH)
 		},
 		ResolveOSIcon: resolveOSIcon,
 	})
 
 	s.files = filesview.New(filesview.Deps{
-		App:      s.core,
-		Host:     s,
-		Dialogs:  s.dialogs,
-		Theme:    theme.Current,
-		ThemeEnv: s.themeEnv,
-		SaveFilePrefs: func(svccatalog.FilePrefs) {
+		Conflicts: s.conflicts,
+		App:       s.core,
+		Host:      s,
+		Dialogs:   s.dialogs,
+		Theme:     theme.Current,
+		ThemeEnv:  s.themeEnv,
+		SaveFilePrefs: func(coreapp.FilePrefs) {
 			s.filePrefsSave.dirty = true
 			s.filePrefsSave.dirtyAt = time.Time{}
 		},
@@ -407,19 +393,17 @@ func (s *Shell) initViews(cfg Config, version string) {
 	})
 
 	s.gateway = gatewayview.New(gatewayview.Deps{
-		App:             s.core,
-		Host:            s,
-		Dialogs:         s.dialogs,
-		ThemeEnv:        s.themeEnv,
-		SaveCatalog:     s.saveCatalogForView,
-		IsCatalogSaving: s.isCatalogSaving,
+		App:      s.core,
+		Host:     s,
+		Dialogs:  s.dialogs,
+		ThemeEnv: s.themeEnv,
 		ExtraRuntimeRefs: func(gatewayID string) gatewayview.RuntimeRefPresence {
 			return gatewayview.RuntimeRefPresence{
 				Terminal: s.ssh.HasGatewayRef(gatewayID),
 				Files:    s.files.HasGatewayRef(gatewayID),
 			}
 		},
-		OnEditHost: func(scope svccatalog.Scope, hostID string) {
+		OnEditHost: func(scope coreapp.Scope, hostID string) {
 			s.SwitchSection(sectionForScope(scope))
 			s.catalog.OpenEditHost(hostID)
 		},
@@ -428,7 +412,6 @@ func (s *Shell) initViews(cfg Config, version string) {
 
 	s.mcp = mcpview.New(mcpview.Deps{
 		App:            s.core,
-		MCP:            s.mcpCtrl,
 		Host:           s,
 		Dialogs:        s.dialogs,
 		Theme:          theme.Current,
@@ -446,17 +429,16 @@ func (s *Shell) initViews(cfg Config, version string) {
 	})
 
 	s.settings = settingsview.New(settingsview.Deps{
-		App:                  s.core,
-		Host:                 s,
-		Dialogs:              s.dialogs,
-		Palette:              theme.Current,
-		ThemeEnv:             s.themeEnv,
-		Surfaces:             s.surfaces,
-		ValidateMigrationMCP: mcpctrl.ValidateMigration,
-		LicenseTexts:         cfg.LicenseTexts,
-		AppVersion:           func() string { return version },
-		DataDirectory:        func() string { return s.dataDirectory },
-		SetLocale:            func(locale string) { mygo.App.SetLocale(locale) },
+		App:          s.core,
+		Host:         s,
+		Dialogs:      s.dialogs,
+		Palette:      theme.Current,
+		ThemeEnv:     s.themeEnv,
+		Surfaces:     s.surfaces,
+		LicenseTexts: cfg.LicenseTexts,
+		AppVersion:   func() string { return version },
+
+		SetLocale: func(locale string) { mygo.App.SetLocale(locale) },
 		SetAppTheme: func(mode string) {
 			source := mygo.ThemeSystem
 			switch mode {
@@ -487,7 +469,7 @@ func (s *Shell) initViews(cfg Config, version string) {
 		SetAutomaticUpdate: func(on bool) {
 			s.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), s.updater.SetAutomaticChecks(on))
 		},
-		ConfigureUpdater: func(prefs svccatalog.Preferences) {
+		ConfigureUpdater: func(prefs coreapp.Preferences) {
 			desktophost.ConfigureUpdater(desktophost.UpdateConfig{
 				Prereleases:    prefs.UpdateChannel == "preview",
 				SystemProxy:    prefs.UpdateSystemProxy,
@@ -502,16 +484,16 @@ func (s *Shell) initViews(cfg Config, version string) {
 			}
 		},
 		ApplyBackgroundPrefs: s.applyBackgroundPreferences,
-		SaveCatalog:          s.saveCatalogForView,
-		PersistBeforeExport:  s.persistBeforeClose,
-		CheckThemeInUse:      s.ssh.ImportedThemeUse,
+
+		PrepareExport:   s.prepareDesktopState,
+		CheckThemeInUse: s.ssh.ImportedThemeUse,
 		ExtraKeyUseRefs: func(keyID string) []string {
 			return append(s.ssh.KeyUseRefs(keyID), s.files.KeyUseRefs(keyID)...)
 		},
 		IsBusy: func() bool {
 			return s.isCatalogSaving() || s.catalog.Busy()
 		},
-		OnPrefsApplied: func(prefs svccatalog.Preferences) {
+		OnPrefsApplied: func(prefs coreapp.Preferences) {
 			s.restoreSessionsFlag.Store(prefs.RestoreSessions)
 			s.syncWindowMaterial()
 			s.ssh.SyncCatalog()
@@ -572,9 +554,6 @@ func Run(cfg Config) (runErr error) {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
-	if err := localfs.MkdirAll(directory, 0700); err != nil {
-		return locales.Errf("messageProtectAppDataDirectory", err)
-	}
 	if err := nativeterm.Load(); err != nil {
 		return locales.Errf("messageLoadNativeTerminal", err)
 	}
@@ -582,13 +561,16 @@ func Run(cfg Config) (runErr error) {
 	cfg.DataDir = directory
 	s := New(cfg)
 	bootErr := s.core.Boot(s.ctx)
-	if s.core.Store() == nil {
+	if !s.core.StorageReady() {
 		if s.coreDirtyUnsub != nil {
 			s.coreDirtyUnsub()
 			s.coreDirtyUnsub = nil
 		}
 		_ = s.core.Close()
 		s.cancel()
+		if errcode.IsCode(bootErr, "messageProtectAppDataDirectory") {
+			return bootErr
+		}
 		return locales.Errf("messageOpenAppDatabase", bootErr)
 	}
 	if toast := startupNoticeToast(s.core.StartupNotice()); toast != nil {
@@ -626,13 +608,13 @@ func Run(cfg Config) (runErr error) {
 	})
 	defer finish()
 
-	s.terminalError = s.core.Catalog().LoadErrors().Terminal
+	s.terminalError = s.core.LoadErrors().Terminal
 	if err := s.settings.ApplyLoadedPreferences(); err != nil {
 		s.settings.SetStartupError(err)
 		s.startupViewErr = err
 	}
 	s.settings.ApplyUpdatePreferences()
-	if err := s.attachMCP(); err != nil {
+	if err := s.attachMCP(cfg.NewMCPServer); err != nil {
 		s.persistenceNotice(locales.Fn("messageUnableToInitializeMcp"), err)
 	}
 
@@ -808,7 +790,7 @@ func (s *Shell) handleBeforeQuit(e *mygo.QuitEvent) {
 		s.blockQuitForUpdateInstall()
 		return
 	}
-	if s.mcp.Busy() || s.settings.IsBusy() || s.catalog.Busy() || s.ssh.Busy() || s.gateway.Busy() || s.files.Busy() || s.catalogSaving {
+	if s.mcp.Busy() || s.settings.IsBusy() || s.catalog.Busy() || s.ssh.Busy() || s.gateway.Busy() || s.files.Busy() {
 		s.resetQuitAttempt()
 		s.discardRequestedMigration()
 		prevent()
@@ -855,21 +837,9 @@ func (s *Shell) beginQuitAttempt() {
 		s.openUpdateModal()
 		return
 	}
-	loadErrs := s.core.Catalog().LoadErrors()
-	if loadErrs.Preferences == nil {
-		if _, err := s.settings.PreferencesData(); err != nil {
-			s.abortQuitAttempt(err)
-			return
-		}
-	}
-	if loadErrs.FilePrefs == nil {
-		if _, err := s.filePreferencesData(); err != nil {
-			s.abortQuitAttempt(err)
-			return
-		}
-	}
-	if loadErrs.Catalog == nil {
-		s.publishWorkspaceSnapshot()
+	if err := s.prepareDesktopState(); err != nil {
+		s.abortQuitAttempt(err)
+		return
 	}
 
 	wantRelaunch := s.quitRelaunch
@@ -1084,14 +1054,14 @@ func (s *Shell) appCtx() context.Context {
 	return context.Background()
 }
 
-func (s *Shell) prefs() svccatalog.Preferences {
+func (s *Shell) prefs() coreapp.Preferences {
 	if s.settings != nil {
 		return s.settings.Preferences()
 	}
 	if s.core != nil {
-		return s.core.Catalog().Snapshot().Preferences
+		return s.core.Preferences()
 	}
-	return svccatalog.DefaultPreferences(svccatalog.DefaultTerminalConfig())
+	return coreapp.DefaultPreferences()
 }
 
 func (s *Shell) themeEnv() desktophost.ThemeEnv {
@@ -1425,7 +1395,7 @@ func (s *Shell) navigationButton(c *ui.Context, target desktophost.Section, labe
 	}
 }
 
-func (s *Shell) titleBarSidebarToggle(c *ui.Context, scope svccatalog.Scope, shown float32, collapseLabel, expandLabel string) {
+func (s *Shell) titleBarSidebarToggle(c *ui.Context, scope coreapp.Scope, shown float32, collapseLabel, expandLabel string) {
 	t := theme.Current()
 	width := s.catalog.SidebarWidth(scope)
 	uikit.TitleBarLeading(c, t.Size.Rail+(width+8)*shown).Children(func() {
@@ -1442,7 +1412,7 @@ func (s *Shell) titleBarSidebarToggle(c *ui.Context, scope svccatalog.Scope, sho
 
 func (s *Shell) sshTitleBar(c *ui.Context, shown float32) {
 	uikit.TitleBar(c).Children(func() {
-		s.titleBarSidebarToggle(c, svccatalog.ScopeSSH, shown, locales.T("messageCollapseSessionSidebar"), locales.T("messageExpandSessionSidebar"))
+		s.titleBarSidebarToggle(c, coreapp.ScopeSSH, shown, locales.T("messageCollapseSessionSidebar"), locales.T("messageExpandSessionSidebar"))
 		s.ssh.RenderTabs(c)
 		uikit.TitleBarActions(c).Children(func() {
 			s.mcp.RenderAgentPopover(c)
@@ -1455,7 +1425,7 @@ func (s *Shell) fileTitleBar(c *ui.Context, shown float32) {
 	sessions, _, _ := s.mcp.ActiveAgentCounts()
 	opts := filesview.TitleBarOptions{
 		Leading: func(c *ui.Context) {
-			s.titleBarSidebarToggle(c, svccatalog.ScopeFiles, shown, locales.T("messageCollapseSiteSidebar"), locales.T("messageExpandSiteSidebar"))
+			s.titleBarSidebarToggle(c, coreapp.ScopeFiles, shown, locales.T("messageCollapseSiteSidebar"), locales.T("messageExpandSiteSidebar"))
 		},
 	}
 	if sessions > 0 {
@@ -1470,27 +1440,27 @@ func (s *Shell) sshWorkspacePanel(c *ui.Context, shown float32) {
 	t := theme.Current()
 	panel := uikit.Workspace(c, desktophost.SectionSSH)
 	panel.Children(func() {
-		sidebar := s.catalog.RenderSidebar(c, svccatalog.ScopeSSH)
+		sidebar := s.catalog.RenderSidebar(c, coreapp.ScopeSSH)
 		s.splash.pose(c, sidebar, splashSidebar)
 		width, height := c.Size()
-		sidebarWidth := (s.catalog.SidebarWidth(svccatalog.ScopeSSH) + 8) * shown
+		sidebarWidth := (s.catalog.SidebarWidth(coreapp.ScopeSSH) + 8) * shown
 		available := ui.Point{
 			X: max(0, width-t.Size.Rail-8-sidebarWidth),
 			Y: max(0, height-max(t.Size.Titlebar, c.TitleBar().Height)-8),
 		}
 		s.ssh.RenderWorkspace(c, available)
-		s.catalog.RenderSidebarResizeHandle(c, svccatalog.ScopeSSH)
+		s.catalog.RenderSidebarResizeHandle(c, coreapp.ScopeSSH)
 	})
 }
 
 func (s *Shell) filesWorkspacePanel(c *ui.Context) {
 	panel := uikit.Workspace(c, desktophost.SectionFiles)
 	panel.Children(func() {
-		sidebar := s.catalog.RenderSidebar(c, svccatalog.ScopeFiles)
+		sidebar := s.catalog.RenderSidebar(c, coreapp.ScopeFiles)
 		s.splash.pose(c, sidebar, splashSidebar)
 		ws := s.files.Render(c)
 		s.splash.pose(c, ws, splashMainPane)
-		s.catalog.RenderSidebarResizeHandle(c, svccatalog.ScopeFiles)
+		s.catalog.RenderSidebarResizeHandle(c, coreapp.ScopeFiles)
 	})
 }
 
@@ -1531,8 +1501,8 @@ func (s *Shell) enforcePaneMinimum(c *ui.Context) {
 	}
 }
 
-func sectionForScope(scope svccatalog.Scope) desktophost.Section {
-	if scope == svccatalog.ScopeFiles {
+func sectionForScope(scope coreapp.Scope) desktophost.Section {
+	if scope == coreapp.ScopeFiles {
 		return desktophost.SectionFiles
 	}
 	return desktophost.SectionSSH

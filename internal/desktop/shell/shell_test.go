@@ -8,7 +8,6 @@ import (
 	"net"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -214,49 +213,6 @@ func TestKeyToBindingModifierGuard(t *testing.T) {
 	}
 }
 
-func TestCatalogFailedSaveRollsBackOnlyTheEditedCatalog(t *testing.T) {
-	s := bootedShellForCatalogTest(t, t.TempDir())
-	svc := s.core.Catalog()
-	before := svc.Snapshot()
-
-	if err := s.core.Store().Close(); err != nil {
-		t.Fatal(err)
-	}
-	firstHost := before.Hosts[0]
-	secondHost := before.Hosts[1]
-	firstGroup := before.Groups[0]
-
-	doneCh := make(chan error, 1)
-	s.queueCatalogMoveAsync(func() error {
-		if _, err := svc.DeleteHost(firstHost.ID); err != nil {
-			return err
-		}
-		if _, err := svc.RenameGroup(firstGroup.ID, "changed"); err != nil {
-			return err
-		}
-		ep := secondHost.Endpoint
-		ep.Name = "mutated"
-		_, err := svc.UpsertHost(svccatalog.HostRecord{ID: secondHost.ID, Endpoint: ep}, firstGroup.ID)
-		return err
-	}, func(err error) {
-		doneCh <- err
-	})
-	if err := <-doneCh; err == nil {
-		t.Fatal("saving to a closed database succeeded")
-	}
-
-	after := svc.Snapshot()
-	if len(after.Hosts) != len(before.Hosts) || len(after.Groups) != len(before.Groups) {
-		t.Fatalf("rollback host/group count mismatch: got (%d,%d) want (%d,%d)", len(after.Hosts), len(after.Groups), len(before.Hosts), len(before.Groups))
-	}
-	if got, ok := svc.HostByID(firstHost.ID); !ok || got.Endpoint.Name != firstHost.Endpoint.Name {
-		t.Fatalf("failed save did not restore rolled-back host: %+v %v", got, ok)
-	}
-	if idx := slices.IndexFunc(after.Groups, func(g svccatalog.GroupRecord) bool { return g.ID == firstGroup.ID }); idx < 0 || after.Groups[idx].Name != firstGroup.Name {
-		t.Fatalf("failed save did not restore rolled-back group name: %+v", after.Groups)
-	}
-}
-
 func TestCatalogDeletingHighestIDDoesNotReuseItAfterRestart(t *testing.T) {
 	dir := t.TempDir()
 	s := bootedShellForCatalogTest(t, dir)
@@ -398,64 +354,6 @@ func TestStableHostIDAcrossMidSliceDeletionAndSubsystems(t *testing.T) {
 	s.catalog.OpenOtherProtocolHost(stale)
 	if err := s.core.DeleteSite(t.Context(), stale); err == nil {
 		t.Fatal("DeleteSite on missing hostID succeeded")
-	}
-}
-
-func TestCatalogSaveSerializationDoesNotOverlap(t *testing.T) {
-	s := bootedShellForCatalogTest(t, t.TempDir())
-	pending := make(chan func(), 8)
-	s.uiDispatch = func(fn func()) {
-		pending <- fn
-	}
-
-	groups := s.core.Catalog().Snapshot().Groups
-	var order []string
-	var active, maxActive int
-	record := func(name string, groupIdx int, newName string) {
-		groupID := groups[groupIdx].ID
-		s.queueCatalogMoveAsync(func() error {
-			active++
-			maxActive = max(maxActive, active)
-			if _, err := s.core.Catalog().RenameGroup(groupID, newName); err != nil {
-				return err
-			}
-			order = append(order, name+"-start")
-			return nil
-		}, func(err error) {
-			active--
-			if err != nil {
-				t.Errorf("%s failed: %v", name, err)
-			}
-			order = append(order, name+"-done")
-		})
-	}
-
-	record("op1", 0, "Group-1")
-	record("op2", 1, "Group-2")
-	record("op3", 2, "Group-3")
-
-	if !s.catalogSaving || len(s.catalogReady) != 2 || len(order) != 1 || order[0] != "op1-start" {
-		t.Fatalf("unexpected initial state: saving=%v ready=%d order=%v", s.catalogSaving, len(s.catalogReady), order)
-	}
-	snapAfter := s.core.Catalog().Snapshot()
-	if idx := slices.IndexFunc(snapAfter.Groups, func(g svccatalog.GroupRecord) bool { return g.ID == groups[1].ID }); idx >= 0 && snapAfter.Groups[idx].Name == "Group-2" {
-		t.Fatalf("queued mutation op2 ran prematurely")
-	}
-
-	for _, expectedLen := range []int{3, 5, 6} {
-		select {
-		case fn := <-pending:
-			fn()
-		case <-time.After(5 * time.Second):
-			t.Fatalf("timed out waiting for serialized catalog callback (order=%v)", order)
-		}
-		if len(order) != expectedLen {
-			t.Fatalf("order=%v len=%d, want %d", order, len(order), expectedLen)
-		}
-	}
-	want := []string{"op1-start", "op1-done", "op2-start", "op2-done", "op3-start", "op3-done"}
-	if s.catalogSaving || maxActive != 1 || strings.Join(order, ",") != strings.Join(want, ",") {
-		t.Fatalf("final state: saving=%v maxActive=%d order=%v, want=%v", s.catalogSaving, maxActive, order, want)
 	}
 }
 

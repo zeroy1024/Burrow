@@ -13,7 +13,7 @@ import (
 
 	nativeterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
-	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
@@ -22,8 +22,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 // HostDrag is the native drag payload dropped onto the SSH workspace to open
@@ -54,15 +52,13 @@ type ActiveSessionSummary struct {
 // Deps supplies all external services, shell callbacks, and platform hooks
 // required by View. Every field is optional and nil-safe for standalone testing.
 type Deps struct {
-	App      *coreapp.App
+	App      *app.App
 	Host     host.ShellActions
 	Theme    func() *theme.Theme
 	ThemeEnv func() host.ThemeEnv
 	Surfaces *vt.SurfaceCache
 
 	SaveWorkspace func()
-	SaveCatalog   func(ctx context.Context) error
-	CatalogSaving func() bool
 
 	OnOpenFilesForHost func(hostID string)
 	OnAddHost          func()
@@ -93,9 +89,9 @@ type View struct {
 	workers sync.WaitGroup
 
 	// Fallback headless catalog used only when Deps.App is nil (e.g. unit tests).
-	fallbackCatalog *svccatalog.Service
-	catalogRev      uint64
-	catalogSynced   bool
+
+	catalogRev    uint64
+	catalogSynced bool
 
 	// Instance-owned terminal settings and GPU/color/font/surface caches.
 	terminalMode        termtheme.Mode
@@ -108,16 +104,16 @@ type View struct {
 	surfaces            *vt.SurfaceCache
 	cellWidth           float32
 	cellFont            ui.Font
-	prefs               svccatalog.Preferences
+	prefs               app.Preferences
 
 	// Workspace tabs, split panes, and closed-tab history.
-	tabs           workspace.Tabs[workspaceTab]
-	nextTab        int
-	nextSession    int
-	nextConnection int
-	tabScroll      ui.ScrollState
-	tabPress       ui.Point
-	closedTabs     []closedWorkspaceTab
+	tabs        workspace.Tabs[workspaceTab]
+	nextTab     int
+	nextSession int
+
+	tabScroll  ui.ScrollState
+	tabPress   ui.Point
+	closedTabs []closedWorkspaceTab
 
 	// Close confirmation modal state.
 	closeRequest     *workspaceTab
@@ -162,7 +158,7 @@ func New(deps Deps) *View {
 	if surfaces == nil {
 		surfaces = vt.NewSurfaceCacheWithLimit(2 * maxTerminalPanes)
 	}
-	cfg := svccatalog.DefaultTerminalConfig()
+	cfg := app.DefaultTerminalConfig()
 	v := &View{
 		deps:                deps,
 		ctx:                 ctx,
@@ -171,7 +167,7 @@ func New(deps Deps) *View {
 		terminalPrefs:       cfg.Prefs,
 		terminalFollowLight: cfg.FollowLight,
 		terminalFollowDark:  cfg.FollowDark,
-		prefs:               svccatalog.DefaultPreferences(cfg),
+		prefs:               app.DefaultPreferences(),
 		colorCache:          make(map[sshColorsKey]nativeterm.Theme),
 		surfaces:            surfaces,
 		sectionActive:       true,
@@ -290,17 +286,17 @@ func (v *View) RenderModals(c *ui.Context) {
 }
 
 // SyncCatalog refreshes cached preferences and terminal configuration from
-// App.Catalog() when its revision advances.
+// the app when its revision advances.
 func (v *View) SyncCatalog() {
-	svc := v.catalogSvc()
+	svc := v.deps.App
 	if svc == nil {
 		return
 	}
-	rev := svc.Rev()
+	rev := svc.CatalogRevision()
 	if v.catalogSynced && rev == v.catalogRev {
 		return
 	}
-	snap := svc.Snapshot()
+	snap := svc.CatalogSnapshot()
 	v.catalogRev = snap.Rev
 	v.catalogSynced = true
 	v.prefs = snap.Preferences
@@ -416,7 +412,7 @@ func (v *View) WorkspaceSnapshotExcluding(excludeProfileID string) workspace.Sna
 		}
 		id := len(groups) + 1
 		groups[group] = id
-		stored := snapshotWorkspaceSession(group.endpoint, true, 0)
+		stored := snapshotWorkspaceSession(group.Endpoint(), true, 0)
 		result.Connections = append(result.Connections, workspace.Connection{ID: id, Endpoint: stored.Endpoint})
 		return id
 	}
@@ -481,7 +477,7 @@ func (v *View) WorkspaceSnapshotExcluding(excludeProfileID string) workspace.Sna
 }
 
 func snapshotWorkspaceSession(ep profile.Endpoint, temporary bool, connection int) workspace.Session {
-	stored := svccatalog.CloneEndpoint(ep)
+	stored := profile.CloneEndpoint(ep)
 	profileID := ""
 	if !temporary {
 		profileID = stored.ID
@@ -505,8 +501,8 @@ func (v *View) RestoreWorkspace(saved workspace.Snapshot) {
 		groups[connection.ID] = v.newSSHGroup(connection.Endpoint)
 	}
 	restore := func(stored workspace.Session) (string, profile.Endpoint, bool, *sshConnectionGroup) {
-		ep := svccatalog.CloneEndpoint(stored.Endpoint)
-		svccatalog.InitializeEndpoint(&ep)
+		ep := profile.CloneEndpoint(stored.Endpoint)
+		profile.InitializeEndpoint(&ep)
 		id := ""
 		if stored.ProfileID != "" && v.hasCatalogHost(stored.ProfileID) {
 			id = stored.ProfileID
@@ -610,10 +606,10 @@ func (v *View) ImportedThemeUse(name string) string {
 		}
 	}
 	for _, group := range v.runtimeSSHGroups() {
-		if options := group.endpoint.SSH; options != nil && termtheme.ParseMode(options.TermScheme) == fixed {
+		if options := group.Endpoint().SSH; options != nil && termtheme.ParseMode(options.TermScheme) == fixed {
 			return locales.T("messageUsedByAConnectionSnapshot")
 		}
-		if route := group.endpoint.GatewayRoute; route != nil {
+		if route := group.Endpoint().GatewayRoute; route != nil {
 			for _, hop := range *route {
 				if hop.SSH != nil && hop.SSH.SSH != nil && termtheme.ParseMode(hop.SSH.SSH.TermScheme) == fixed {
 					return locales.T("messageUsedByAConnectionSnapshot")
@@ -631,7 +627,7 @@ func (v *View) HasActiveGatewayReference(profileID string) bool {
 		return false
 	}
 	for _, group := range v.runtimeSSHGroups() {
-		if route := group.endpoint.GatewayRoute; route != nil {
+		if route := group.Endpoint().GatewayRoute; route != nil {
 			for _, hop := range *route {
 				if hop.SSH != nil && hop.SSH.ID == profileID {
 					return true
@@ -649,7 +645,7 @@ func (v *View) HasGatewayRef(gatewayID string) bool {
 		return false
 	}
 	for _, group := range v.runtimeSSHGroups() {
-		if route := group.endpoint.GatewayRoute; route != nil {
+		if route := group.Endpoint().GatewayRoute; route != nil {
 			for _, hop := range *route {
 				if hop.ID == gatewayID {
 					return true
@@ -691,7 +687,7 @@ func (v *View) KeyUseRefs(keyID string) []string {
 		add(closed.endpoint.Config)
 	}
 	for _, group := range v.runtimeSSHGroups() {
-		add(group.endpoint.Config)
+		add(group.Endpoint().Config)
 	}
 	out := make([]string, 0, len(refs))
 	for id := range refs {
@@ -733,7 +729,7 @@ func (v *View) ClearSavedPasswordFlags(profileIDs map[string]bool) {
 		clearEP(&v.closedTabs[i].endpoint)
 	}
 	for _, group := range v.runtimeSSHGroups() {
-		clearEP(&group.endpoint)
+		group.ClearPasswords(profileIDs)
 	}
 }
 
@@ -871,35 +867,21 @@ func (v *View) businessReady() bool {
 	return v.deps.App.BusinessReady()
 }
 
-func (v *View) connSvc() *svcconn.Service {
-	if v.deps.App == nil {
-		return nil
-	}
-	return v.deps.App.Conn()
-}
-
-func (v *View) catalogSvc() *svccatalog.Service {
-	if v.deps.App != nil {
-		return v.deps.App.Catalog()
-	}
-	if v.fallbackCatalog == nil {
-		v.fallbackCatalog = svccatalog.New(svccatalog.Options{SyncGlobalTermTheme: false})
-	}
-	return v.fallbackCatalog
-}
-
 func (v *View) hasCatalogHost(id string) bool {
 	if id == "" {
 		return false
 	}
-	return v.catalogSvc().HasHost(id)
+	return v.deps.App != nil && v.deps.App.HasHost(id)
 }
 
 func (v *View) catalogHostByID(id string) (profile.Endpoint, bool) {
 	if id == "" {
 		return profile.Endpoint{}, false
 	}
-	rec, ok := v.catalogSvc().HostByID(id)
+	if v.deps.App == nil {
+		return profile.Endpoint{}, false
+	}
+	rec, ok := v.deps.App.Host(id)
 	if !ok {
 		return profile.Endpoint{}, false
 	}
@@ -907,10 +889,7 @@ func (v *View) catalogHostByID(id string) (profile.Endpoint, bool) {
 }
 
 func (v *View) catalogSaving() bool {
-	if v.forwardSaving {
-		return true
-	}
-	return v.deps.CatalogSaving != nil && v.deps.CatalogSaving()
+	return v.forwardSaving
 }
 
 func (v *View) isActiveSection() bool {

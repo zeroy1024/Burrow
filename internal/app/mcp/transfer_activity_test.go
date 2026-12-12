@@ -41,7 +41,7 @@ func TestSmallTransferCompletesCardBeforeQueuedReceipt(t *testing.T) {
 		},
 	}}, app.DesktopProfile())
 	addTestHost(t, a, profile.Endpoint{Config: profile.Config{ID: "fixture", Auth: "anonymous", Files: &profile.FileOptions{Encoding: "UTF-8", FTPMode: "passive", FTPTLS: "none"}}, Protocol: "ftp", Name: "fixture", Host: "127.0.0.1", Port: 2121, User: "ftp"}, "")
-	c, err := New(a, Options{})
+	c, err := New(a, newTestServer, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestSmallTransferCompletesCardBeforeQueuedReceipt(t *testing.T) {
 		observe(e)
 	}
 	args, _ := json.Marshal(map[string]any{"connection_id": "fixture", "path": "/", "local_path": name, "conflict": "overwrite"})
-	out, err := svc.Call(ctx, key.ID, "files_upload", args)
+	out, err := testRequest(svc, key.ID).Call(ctx, "files_upload", args)
 	if err != nil {
 		t.Fatal(err)
 	}

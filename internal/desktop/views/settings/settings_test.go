@@ -28,7 +28,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/migration"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 	"golang.org/x/crypto/ssh"
@@ -400,8 +399,8 @@ func TestSettingsDraftCommittedIsolation(t *testing.T) {
 	if v.Preferences().UpdateMirror != "https://mirror.example" {
 		t.Fatalf("invalid draft mutated committed UpdateMirror to %q", v.Preferences().UpdateMirror)
 	}
-	if _, err := v.PreferencesData(); err != nil {
-		t.Fatalf("PreferencesData blocked by invalid mirror draft: %v", err)
+	if err := v.SyncPreferences(); err != nil {
+		t.Fatalf("SyncPreferences blocked by invalid mirror draft: %v", err)
 	}
 
 	// Invalid terminal mutations via ChangeTerminalSettings must roll back completely.
@@ -431,8 +430,8 @@ func TestSettingsDraftCommittedIsolation(t *testing.T) {
 				after.Prefs.Background != beforeTerm.Prefs.Background || v.Preferences().LineHeightEdited {
 				t.Fatalf("%s: failed mutation leaked into live terminal/prefs state", mutate.name)
 			}
-			if _, err := v.PreferencesData(); err != nil {
-				t.Fatalf("%s: PreferencesData failed after rejected change: %v", mutate.name, err)
+			if err := v.SyncPreferences(); err != nil {
+				t.Fatalf("%s: SyncPreferences failed after rejected change: %v", mutate.name, err)
 			}
 		})
 	}
@@ -444,8 +443,8 @@ func TestSettingsDraftCommittedIsolation(t *testing.T) {
 	if _, exists := v.Preferences().Keymap["session.new"]; exists {
 		t.Fatalf("invalid shortcut stored in Keymap: %q", v.Preferences().Keymap["session.new"])
 	}
-	if _, err := v.PreferencesData(); err != nil {
-		t.Fatalf("PreferencesData failed after invalid shortcut attempt: %v", err)
+	if err := v.SyncPreferences(); err != nil {
+		t.Fatalf("SyncPreferences failed after invalid shortcut attempt: %v", err)
 	}
 }
 
@@ -603,70 +602,6 @@ func TestImportTerminalThemeRejectsDuplicateSchemeName(t *testing.T) {
 		)) {
 			t.Fatalf("expected scheme name conflict, got %v", err)
 		}
-	}
-}
-
-func TestMigrationValidatesApplicationPreferences(t *testing.T) {
-	const sourceImport = "Migration Source Theme"
-	const receiverImport = "Migration Receiver Theme"
-
-	termtheme.Register(&termtheme.Scheme{Name: receiverImport})
-	t.Cleanup(func() {
-		if err := termtheme.Unregister(receiverImport); err != nil {
-			t.Error(err)
-		}
-	})
-
-	mcpCalled := 0
-	v := New(Deps{
-		ValidateMigrationMCP: func(_ context.Context, _ *store.Store) error {
-			mcpCalled++
-			return nil
-		},
-	})
-
-	for _, tt := range []struct {
-		name        string
-		preferences string
-		wantError   bool
-	}{
-		{"no preferences", "", false},
-		{"legacy defaults", `{"version":1}`, false},
-		{"imported theme available in source", `{"termMode":"fixed:Migration Source Theme","termFollowDark":"Migration Source Theme"}`, false},
-		{"receiver-only theme", `{"termMode":"fixed:Migration Receiver Theme"}`, true},
-		{"invalid preferences", `{"transferParallel":0}`, true},
-		{"invalid version", `{"version":2}`, true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := t.Context()
-			db, err := store.Open(ctx, filepath.Join(t.TempDir(), "burrow.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = db.Close() })
-			record := store.Theme{
-				Name: sourceImport, Filename: sourceImport + ".conf",
-				Source: []byte("background = #123456\nforeground = #abcdef\n"),
-			}
-			if err := db.SaveTheme(ctx, record); err != nil {
-				t.Fatal(err)
-			}
-			if tt.preferences != "" {
-				if err := db.SaveSetting(ctx, "preferences", []byte(tt.preferences)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			err = v.ValidateMigrationRecords(ctx, db)
-			if (err != nil) != tt.wantError {
-				t.Fatalf("ValidateMigrationRecords returned %v, want error: %v", err, tt.wantError)
-			}
-			if _, registered := termtheme.Lookup(sourceImport); registered {
-				t.Fatal("migration preflight registered the incoming theme in the running application")
-			}
-		})
-	}
-	if mcpCalled != 3 {
-		t.Fatalf("ValidateMigrationMCP called %d times, want 3 (once per valid DB)", mcpCalled)
 	}
 }
 
@@ -862,7 +797,7 @@ func TestVaultProtectionEnableChangeDisableAndUnlock(t *testing.T) {
 
 	// Wrong current password returns vault.ErrUnlock on current field.
 	v.security.dialog = &protectionDraft{
-		kind:     string(svccatalog.ProtectionChange),
+		kind:     svccatalog.ProtectionChange,
 		current:  "wrong-password",
 		password: "new-strong-pass-456",
 		confirm:  "new-strong-pass-456",
@@ -893,7 +828,7 @@ func TestVaultProtectionEnableChangeDisableAndUnlock(t *testing.T) {
 	// Disable password protection.
 	v.security.unlockModalOpen = false
 	v.security.dialog = &protectionDraft{
-		kind:    string(svccatalog.ProtectionDisable),
+		kind:    svccatalog.ProtectionDisable,
 		current: "strong-pass-123",
 	}
 	v.changeApplicationProtection(v.security.dialog)

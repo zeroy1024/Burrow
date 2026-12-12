@@ -10,7 +10,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 type connectionState int
@@ -140,7 +139,7 @@ func (v *View) HasClosedTabs() bool {
 }
 
 func (v *View) newDisconnectedSession(id string, ep profile.Endpoint, temporary bool, connection *sshConnectionGroup) *remoteSession {
-	ep = svccatalog.CloneEndpoint(ep)
+	ep = profile.CloneEndpoint(ep)
 	ep.Protocol = ""
 	ep.Files = nil
 	if ep.SSH == nil {
@@ -150,8 +149,8 @@ func (v *View) newDisconnectedSession(id string, ep profile.Endpoint, temporary 
 	if connection == nil {
 		connection = v.newSSHGroup(ep)
 	}
-	if connection.planErr == nil {
-		ep.GatewayRoute = connection.endpoint.GatewayRoute
+	if connection != nil && connection.PlanError() == nil {
+		ep.GatewayRoute = connection.Endpoint().GatewayRoute
 	}
 	return &remoteSession{
 		id:         v.nextSession,
@@ -318,8 +317,8 @@ func (v *View) OpenHost(hostID string) {
 // a quick-connect or temporary session), optionally providing a one-time
 // password for the initial dial.
 func (v *View) OpenEndpoint(ep profile.Endpoint, tempPassword string) {
-	ep = svccatalog.CloneEndpoint(ep)
-	svccatalog.InitializeEndpoint(&ep)
+	ep = profile.CloneEndpoint(ep)
+	profile.InitializeEndpoint(&ep)
 	hostID := ""
 	temporary := true
 	if tempPassword == "" && ep.ID != "" && v.hasCatalogHost(ep.ID) {
@@ -537,7 +536,7 @@ func (v *View) closeTab(index int) {
 		if session != nil {
 			v.pushClosedTab(closedWorkspaceTab{
 				host:       session.host,
-				endpoint:   svccatalog.CloneEndpoint(session.endpoint),
+				endpoint:   profile.CloneEndpoint(session.endpoint),
 				temporary:  session.temporary,
 				connection: session.connection,
 			})
@@ -746,19 +745,6 @@ func (v *View) afterLastTabClosed() {
 	if v.deps.OnLastTabClosed != nil {
 		v.deps.OnLastTabClosed()
 	}
-}
-
-// Explicit reconnect adopts saved changes. Existing channels and background jobs
-// keep their captured endpoint; the caller replaces only its own transport group.
-func (v *View) latestSessionEndpoint(current profile.Endpoint, temporary bool) (profile.Endpoint, string, bool) {
-	if temporary {
-		return svccatalog.CloneEndpoint(current), "", false
-	}
-	ep, id, changed := v.catalogSvc().LatestEndpoint(current, temporary)
-	if id == "" {
-		return svccatalog.CloneEndpoint(current), "", false
-	}
-	return ep, id, changed
 }
 
 func (v *View) runtimeSSHGroups() []*sshConnectionGroup {

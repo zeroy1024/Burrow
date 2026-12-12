@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/infra/shellcmd"
 )
@@ -80,21 +81,7 @@ type ApprovalOptions struct {
 	OnDirty func()
 }
 
-// PendingApproval is an immutable, pure-value snapshot DTO representing one
-// queued operation, safe for UI rendering and FFI layers.
-type PendingApproval struct {
-	ApprovalDetails
-	ID           string               `json:"id"`
-	OperationID  string               `json:"operationId"`
-	KeyID        string               `json:"keyId"`
-	KeyName      string               `json:"keyName"`
-	ConnectionID string               `json:"connectionId"`
-	Connection   Connection           `json:"connection"`
-	Command      string               `json:"command"`
-	Uncertain    []shellcmd.Uncertain `json:"uncertain,omitempty"`
-	RequestedAt  time.Time            `json:"requestedAt"`
-	ExpiresAt    time.Time            `json:"expiresAt,omitempty"`
-}
+type PendingApproval = mcpadmin.PendingApproval
 
 type approvalEntry struct {
 	snapshot PendingApproval
@@ -339,7 +326,7 @@ func (q *ApprovalQueue) Request(ctx context.Context, req ApprovalRequest) error 
 			KeyID:           req.KeyID,
 			KeyName:         req.KeyName,
 			ConnectionID:    req.Connection.ID,
-			Connection:      sanitizeConnection(req.Connection),
+			Connection:      cloneConnectionInfo(req.Connection),
 			Command:         req.Command,
 			Uncertain:       cloneUncertain(req.Uncertain),
 			RequestedAt:     now,
@@ -493,7 +480,7 @@ func (q *ApprovalQueue) removeEntry(target *approvalEntry) bool {
 }
 
 func clonePendingApproval(src PendingApproval) PendingApproval {
-	src.Connection = sanitizeConnection(src.Connection)
+	src.Connection = cloneConnectionInfo(src.Connection)
 	src.Uncertain = cloneUncertain(src.Uncertain)
 	return src
 }

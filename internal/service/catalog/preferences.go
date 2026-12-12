@@ -539,6 +539,13 @@ func decodeFilePrefs(data []byte, found bool) (FilePrefs, error) {
 	return prefs, nil
 }
 
+// Preferences returns the current settings without copying host and key records.
+func (s *Service) Preferences() Preferences {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.prefs.Clone()
+}
+
 // UpdatePreferences validates and replaces application Preferences, keeping
 // TerminalConfig synchronized.
 func (s *Service) UpdatePreferences(next Preferences) error {

@@ -14,14 +14,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 // Tab identifies one of the top-level tabs on the MCP page.
@@ -42,7 +41,7 @@ const AllSessionsID = "__all__"
 // All function fields are optional and fall back to safe defaults when nil.
 type Deps struct {
 	App            *app.App
-	MCP            *mcpctrl.Controller
+	MCP            mcpadmin.Controller
 	Host           host.ShellActions
 	Dialogs        host.Dialogs
 	Theme          func() *theme.Theme
@@ -72,13 +71,7 @@ type AgentSessionSummary struct {
 	LastAt       time.Time
 }
 
-type mcpKeyGrant struct {
-	EndpointDigest, ConnectionID, Name, Protocol, Endpoint string
-	Warning                                                locales.Text
-	SupportsFiles, SupportsSSH                             bool
-	AllowRead, AllowWrite, AllowExec                       bool
-	Sources                                                []store.MCPGrant
-}
+type mcpKeyGrant = mcpadmin.KeyGrant
 
 type mcpSecretKey struct {
 	ID, Name, Prefix, State, GrantsSummary, PolicyHint string
@@ -197,7 +190,8 @@ type mcpUIState struct {
 	running, busy, refreshing, refreshDue, refreshFailed, autoPrune                      bool
 	policyModalOpen, auditDrawerOpen, auditFilesOpen                                     bool
 	listenModalOpen, retentionOpen, configModalOpen                                      bool
-	auditPolicyID, query, host, port, retentionDays, hostDraft, portDraft                string
+	query                                                                                mcpadmin.AuditQuery
+	auditPolicyID, host, port, retentionDays, hostDraft, portDraft                       string
 	selectedKeyID, selectedPolicyID, selectedAuditID, selectedAgentID                    string
 	policyConnFilter, policyKeyFilter, policyStateFilter                                 string
 	auditKeyFilter, auditConnFilter, auditTypeFilter, auditTimeFilter, auditResultFilter string
@@ -206,12 +200,10 @@ type mcpUIState struct {
 	agentListBar                                                                         uikit.ScrollbarState
 	agentAllScroll                                                                       vt.ScrollState
 	agentAllVirtual                                                                      agentVirtualState
-	rawKeys                                                                              []store.MCPKey
-	rawPolicies                                                                          []store.MCPPolicy
 	keys                                                                                 []mcpSecretKey
 	policies                                                                             []mcpPolicy
 	audits                                                                               []mcpAuditItem
-	pendingApprovals                                                                     []mcpctrl.PendingApproval
+	pendingApprovals                                                                     []mcpadmin.PendingApproval
 	approvalScroll                                                                       ui.ScrollState
 	approvalID                                                                           string
 	keyModal                                                                             mcpKeyModalDraft
@@ -232,7 +224,6 @@ type View struct {
 	activityRev      uint64
 	approvalRev      uint64
 	agentCache       agentFeedCache
-	nextAgentSeq     int
 	agentPopoverOpen bool
 
 	termPrefsRev    uint64
@@ -257,9 +248,10 @@ func New(deps Deps) *View {
 }
 
 func (v *View) initState() {
+	defaults := mcpadmin.DefaultConfig()
 	v.state = mcpUIState{
-		host:                "127.0.0.1",
-		port:                "7801",
+		host:                defaults.Host,
+		port:                strconv.Itoa(defaults.Port),
 		activeTab:           int(TabAudit),
 		auditDrawerWidth:    v.theme().Size.McpDrawerWidth,
 		agentAllScroll:      vt.NewBottomScrollState(),
@@ -276,12 +268,12 @@ func (v *View) initState() {
 		auditPage:           1,
 		policyPage:          1,
 		keyPage:             1,
-		retentionDays:       "30",
+		retentionDays:       strconv.Itoa(defaults.RetentionDays),
 	}
 }
 
 // SetController attaches or replaces the headless MCP controller.
-func (v *View) SetController(ctrl *mcpctrl.Controller) {
+func (v *View) SetController(ctrl mcpadmin.Controller) {
 	v.clearComparison()
 	v.state.probe = nil
 	v.state.pendingApprovals = nil
@@ -354,7 +346,7 @@ func (v *View) Busy() bool {
 // request is awaiting user decision.
 func (v *View) HasPendingApproval() bool {
 	if v.deps.MCP != nil {
-		return v.deps.MCP.Approvals().Len() > 0
+		return v.deps.MCP.ApprovalCount() > 0
 	}
 	return len(v.state.pendingApprovals) > 0
 }
@@ -451,7 +443,7 @@ func (v *View) RevealSession(sessionID string) {
 				item.unread = false
 			}
 			if v.deps.MCP != nil {
-				v.deps.MCP.Activity().MarkAllRead()
+				v.deps.MCP.MarkAllRead()
 			}
 			v.notifyDirty()
 			return
@@ -460,7 +452,7 @@ func (v *View) RevealSession(sessionID string) {
 			v.state.selectedAgentID = target.id
 			target.unread = false
 			if v.deps.MCP != nil {
-				v.deps.MCP.Activity().MarkRead(target.id)
+				v.deps.MCP.MarkRead(target.id)
 			}
 			v.notifyDirty()
 			return
@@ -471,7 +463,7 @@ func (v *View) RevealSession(sessionID string) {
 			item.unread = false
 		}
 		if v.deps.MCP != nil {
-			v.deps.MCP.Activity().MarkAllRead()
+			v.deps.MCP.MarkAllRead()
 		}
 		v.notifyDirty()
 		return
@@ -479,7 +471,7 @@ func (v *View) RevealSession(sessionID string) {
 	if selected := v.agents[v.state.selectedAgentID]; selected != nil {
 		selected.unread = false
 		if v.deps.MCP != nil {
-			v.deps.MCP.Activity().MarkRead(selected.id)
+			v.deps.MCP.MarkRead(selected.id)
 		}
 		v.notifyDirty()
 		return
@@ -488,7 +480,7 @@ func (v *View) RevealSession(sessionID string) {
 		v.state.selectedAgentID = views[0].id
 		views[0].unread = false
 		if v.deps.MCP != nil {
-			v.deps.MCP.Activity().MarkRead(views[0].id)
+			v.deps.MCP.MarkRead(views[0].id)
 		}
 	}
 	v.notifyDirty()
@@ -519,7 +511,7 @@ func (v *View) SyncFromController() {
 	}
 	v.syncActivity()
 	v.syncPendingApprovals()
-	cfg, running, started, _ := v.deps.MCP.Service().Status()
+	cfg, running, started := v.deps.MCP.RuntimeStatus()
 	v.state.running, v.state.started = running, started
 	v.state.host, v.state.port = cfg.Host, strconv.Itoa(cfg.Port)
 	if !v.state.retentionOpen {
@@ -549,12 +541,7 @@ func (v *View) Tick(c *ui.Context) {
 	if v.state.refreshFailed && recent && !v.state.refreshDue {
 		return
 	}
-	filter := v.auditFilter()
-	var detailID string
-	if v.state.auditDrawerOpen {
-		detailID = v.state.selectedAuditID
-	}
-	query := v.auditQuerySignature(filter, detailID)
+	query := v.auditQuery()
 	dataRev := ctrl.DataRevision()
 	current := v.state.loadedDataRev == dataRev && v.state.query == query
 	if current && recent && !v.state.refreshDue {
@@ -571,7 +558,7 @@ func (v *View) Tick(c *ui.Context) {
 			dataErr error
 		)
 		if connErr == nil {
-			data, dataErr = readData(ctx, ctrl, filter, detailID, locale)
+			data, dataErr = readData(ctx, ctrl, query, locale)
 		}
 		v.runOnUI(func() {
 			v.state.refreshing = false
@@ -655,16 +642,14 @@ func (v *View) termPrefs() termtheme.Prefs {
 	if v.deps.TermPrefs != nil {
 		return v.deps.TermPrefs()
 	}
-	if v.deps.App != nil {
-		if cat := v.deps.App.Catalog(); cat != nil {
-			rev := cat.Rev()
-			if !v.termPrefsValid || v.termPrefsRev != rev {
-				v.termPrefsCached = cat.Snapshot().TerminalConfig.Prefs
-				v.termPrefsRev = rev
-				v.termPrefsValid = true
-			}
-			return v.termPrefsCached
+	if core := v.deps.App; core != nil {
+		rev := core.CatalogRevision()
+		if !v.termPrefsValid || v.termPrefsRev != rev {
+			v.termPrefsCached = core.CatalogSnapshot().TerminalConfig.Prefs
+			v.termPrefsRev = rev
+			v.termPrefsValid = true
 		}
+		return v.termPrefsCached
 	}
 	if !v.termPrefsValid {
 		v.termPrefsCached = termtheme.DefaultPrefs()
@@ -675,10 +660,8 @@ func (v *View) termPrefs() termtheme.Prefs {
 
 func (v *View) feedScheme(t *theme.Theme, session *agentView) *termtheme.Scheme {
 	if session != nil && v.deps.App != nil {
-		if cat := v.deps.App.Catalog(); cat != nil {
-			if host, ok := cat.HostByID(session.connectionID); ok && host.Endpoint.SSH != nil && host.Endpoint.SSH.TermScheme != "" {
-				return termtheme.Resolve(termtheme.ParseMode(host.Endpoint.SSH.TermScheme), t.IsDark)
-			}
+		if host, ok := v.deps.App.Host(session.connectionID); ok && host.Endpoint.SSH != nil && host.Endpoint.SSH.TermScheme != "" {
+			return termtheme.Resolve(termtheme.ParseMode(host.Endpoint.SSH.TermScheme), t.IsDark)
 		}
 	}
 	if v.deps.TermScheme != nil {
@@ -797,17 +780,16 @@ func (v *View) syncPendingApprovals() {
 	if v.deps.MCP == nil {
 		return
 	}
-	queue := v.deps.MCP.Approvals()
-	revision := queue.Rev()
+	revision := v.deps.MCP.ApprovalRevision()
 	if v.approvalRev == revision {
 		return
 	}
 	v.approvalRev = revision
-	pending := queue.PendingApprovals()
+	pending := v.deps.MCP.PendingApprovals()
 	previous := v.state.pendingApprovals
 	v.state.pendingApprovals = pending
 	for _, old := range previous {
-		if !slices.ContainsFunc(pending, func(p mcpctrl.PendingApproval) bool { return p.ID == old.ID }) {
+		if !slices.ContainsFunc(pending, func(p mcpadmin.PendingApproval) bool { return p.ID == old.ID }) {
 			if old.ID == v.state.approvalID {
 				v.state.approvalQueue = v.ActiveTab() == TabApprovals
 				v.clearComparison()
@@ -831,19 +813,12 @@ func (v *View) syncPendingApprovals() {
 }
 
 func (v *View) decideApproval(id string, allow bool) {
-	if v.deps.MCP != nil {
-		queue := v.deps.MCP.Approvals()
-		if allow {
-			if !queue.Approve(id) {
-				return
-			}
-		} else if !queue.Deny(id, "") {
-			return
-		}
+	if v.deps.MCP != nil && !v.deps.MCP.DecideApproval(id, allow) {
+		return
 	}
 	v.clearComparison()
 	v.state.approvalID = ""
-	v.state.pendingApprovals = slices.DeleteFunc(v.state.pendingApprovals, func(p mcpctrl.PendingApproval) bool { return p.ID == id })
+	v.state.pendingApprovals = slices.DeleteFunc(v.state.pendingApprovals, func(p mcpadmin.PendingApproval) bool { return p.ID == id })
 	v.state.approvalQueue = v.ActiveTab() == TabApprovals
 	v.notifyDirty()
 }

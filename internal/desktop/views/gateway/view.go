@@ -14,23 +14,18 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
-const directGateway = svccatalog.DirectGateway
+const directGateway = app.DirectGateway
 
 var (
 	gatewayKinds = []string{"ssh", "socks5", "wireguard"}
-
-	errAppUnavailable = locales.Err("messageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain")
 
 	terminalIcon     = uikit.IconSVG(uikit.IconTerminal)
 	plusIcon         = uikit.IconSVG(uikit.IconPlus)
@@ -46,18 +41,12 @@ var (
 	sessionCheckIcon = uikit.IconSVG(uikit.IconCheckCircle)
 )
 
-// RuntimeRefPresence reports whether UI-managed open or recoverable workspace
-// tabs (outside service/conn and service/transfer) currently pin a gateway in
-// their captured route snapshots.
-type RuntimeRefPresence struct {
-	Terminal bool
-	Files    bool
-}
+type RuntimeRefPresence = app.WorkspaceRefs
 
 // Deps supplies the headless app coordinator, host contracts, and narrow
 // cross-view callbacks required by the Gateways view.
 type Deps struct {
-	App *coreapp.App
+	App *app.App
 
 	Host    host.ShellActions
 	Dialogs host.Dialogs
@@ -66,23 +55,12 @@ type Deps struct {
 	// nil (or when Tokens is nil), theme.Current() is used.
 	ThemeEnv func() host.ThemeEnv
 
-	// SaveCatalog durably commits the current catalog state alongside optional
-	// encrypted vault changes. When nil and App.Store() != nil, View falls back
-	// to App.SaveCatalogWithWorkspace(ctx, nil, vaultChanges).
-	SaveCatalog func(ctx context.Context, vaultChanges *store.VaultChanges) error
-
-	// IsCatalogSaving optionally reports whether another view or shell workflow
-	// is currently persisting catalog state.
-	IsCatalogSaving func() bool
-
-	// ExtraRuntimeRefs optionally reports open or recoverable terminal/file tab
-	// references to gatewayID that are not tracked directly by App.Conn() or
-	// App.Transfer().
+	// ExtraRuntimeRefs reports recoverable tabs that are not connected.
 	ExtraRuntimeRefs func(gatewayID string) RuntimeRefPresence
 
 	// OnEditHost is invoked when the user clicks a host reference or SSH source
 	// host chip to inspect or edit that saved host.
-	OnEditHost func(scope svccatalog.Scope, hostID string)
+	OnEditHost func(scope app.Scope, hostID string)
 
 	// OnDirty is invoked outside internal locks when asynchronous view state
 	// (chain test progress/completion, WireGuard import, catalog saves) changes.
@@ -92,10 +70,9 @@ type Deps struct {
 // View owns the Gateways section UI state, modals, and event-driven chain test
 // diagnostics without depending on internal/desktop or sibling view packages.
 type View struct {
-	deps            Deps
-	fallbackCatalog *svccatalog.Service
+	deps Deps
 
-	snap       svccatalog.Snapshot
+	snap       app.CatalogSnapshot
 	snapRev    uint64
 	snapSynced bool
 
@@ -162,14 +139,14 @@ func (v *View) OpenAddDialogWithKind(kind string) {
 	if !slices.Contains(gatewayKinds, kind) {
 		kind = "ssh"
 	}
-	v.startGatewayDraft(svccatalog.GatewayRecord{Kind: kind}, false)
+	v.startGatewayDraft(app.GatewayRecord{Kind: kind}, false)
 	v.notifyDirty()
 }
 
 // OpenEditDialog opens the editor modal for gatewayID when it exists in the
 // catalog.
 func (v *View) OpenEditDialog(gatewayID string) {
-	g, ok := v.catalog().GatewayByID(gatewayID)
+	g, ok := v.deps.App.Gateway(gatewayID)
 	if !ok {
 		return
 	}
@@ -180,7 +157,7 @@ func (v *View) OpenEditDialog(gatewayID string) {
 // OpenDeleteDialog opens the delete confirmation modal for gatewayID when it
 // exists in the catalog.
 func (v *View) OpenDeleteDialog(gatewayID string) {
-	g, ok := v.catalog().GatewayByID(gatewayID)
+	g, ok := v.deps.App.Gateway(gatewayID)
 	if !ok {
 		return
 	}
@@ -252,23 +229,12 @@ func (v *View) Wait() {
 	v.workers.Wait()
 }
 
-func (v *View) catalog() *svccatalog.Service {
-	if v.deps.App != nil {
-		return v.deps.App.Catalog()
-	}
-	if v.fallbackCatalog == nil {
-		v.fallbackCatalog = svccatalog.New(svccatalog.Options{})
-	}
-	return v.fallbackCatalog
-}
-
-func (v *View) syncSnapshot() svccatalog.Snapshot {
-	cat := v.catalog()
-	rev := cat.Rev()
+func (v *View) syncSnapshot() app.CatalogSnapshot {
+	rev := v.deps.App.CatalogRevision()
 	if v.snapSynced && v.snapRev == rev {
 		return v.snap
 	}
-	v.snap = cat.Snapshot()
+	v.snap = v.deps.App.CatalogSnapshot()
 	v.snapRev = v.snap.Rev
 	v.snapSynced = true
 	return v.snap
@@ -313,13 +279,7 @@ func (v *View) notifyDirty() {
 }
 
 func (v *View) isCatalogSaving() bool {
-	if v.saving.Load() {
-		return true
-	}
-	if v.deps.IsCatalogSaving != nil {
-		return v.deps.IsCatalogSaving()
-	}
-	return false
+	return v.saving.Load()
 }
 
 func (v *View) listWidth(t *theme.Theme) float32 {
@@ -329,7 +289,7 @@ func (v *View) listWidth(t *theme.Theme) float32 {
 	return t.Size.Sider
 }
 
-func (v *View) searchShortcut(snap svccatalog.Snapshot) string {
+func (v *View) searchShortcut(snap app.CatalogSnapshot) string {
 	if binding, ok := snap.Preferences.Keymap["host.search"]; ok {
 		return binding
 	}
@@ -343,8 +303,8 @@ func (v *View) selectGateway(id string) {
 }
 
 func (v *View) setDefaultGateway(id string) {
-	v.commitCatalogMutation(nil, func() error {
-		return v.catalog().SetDefaultGateway(id)
+	v.commitCatalogMutation(func(ctx context.Context) error {
+		return v.deps.App.SetDefaultGateway(ctx, id)
 	}, func(err error) {
 		if err == nil {
 			return
@@ -360,45 +320,16 @@ func (v *View) setDefaultGateway(id string) {
 	})
 }
 
-func (v *View) commitCatalogMutation(changes *store.VaultChanges, mutate func() error, done func(error)) {
+func (v *View) commitCatalogMutation(saveFn func(context.Context) error, done func(error)) {
 	if v.isCatalogSaving() {
 		return
 	}
-	cat := v.catalog()
-	cp := cat.Checkpoint()
-	if err := mutate(); err != nil {
-		cat.Restore(cp)
-		v.snapSynced = false
-		if done != nil {
-			done(err)
-		}
-		v.notifyDirty()
-		return
-	}
-	v.snapSynced = false
-
-	saveFn := v.deps.SaveCatalog
-	if saveFn == nil {
-		if v.deps.App != nil && v.deps.App.Store() != nil {
-			app := v.deps.App
-			saveFn = func(ctx context.Context, vc *store.VaultChanges) error {
-				return app.SaveCatalogWithWorkspace(ctx, nil, vc)
-			}
-		} else {
-			if done != nil {
-				done(nil)
-			}
-			v.notifyDirty()
-			return
-		}
-	}
-
 	v.saving.Store(true)
 	v.notifyDirty()
 	baseCtx := v.baseContext()
 	v.workers.Go(func() {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), 10*time.Second)
-		err := saveFn(saveCtx, changes)
+		err := saveFn(saveCtx)
 		cancel()
 		if baseCtx.Err() != nil {
 			v.saving.Store(false)
@@ -409,9 +340,6 @@ func (v *View) commitCatalogMutation(changes *store.VaultChanges, mutate func() 
 			if baseCtx.Err() != nil {
 				return
 			}
-			if err != nil {
-				cat.Restore(cp)
-			}
 			if done != nil {
 				done(err)
 			}
@@ -420,31 +348,24 @@ func (v *View) commitCatalogMutation(changes *store.VaultChanges, mutate func() 
 	})
 }
 
-func cloneWGConfig(config wggateway.Config) wggateway.Config {
-	config.Addresses = slices.Clone(config.Addresses)
-	config.AllowedIPs = slices.Clone(config.AllowedIPs)
-	config.DNS = slices.Clone(config.DNS)
-	return config
-}
-
-func gatewayByID(snap svccatalog.Snapshot, id string) (svccatalog.GatewayRecord, bool) {
-	if i := slices.IndexFunc(snap.Gateways, func(g svccatalog.GatewayRecord) bool { return g.ID == id }); i >= 0 {
+func gatewayByID(snap app.CatalogSnapshot, id string) (app.GatewayRecord, bool) {
+	if i := slices.IndexFunc(snap.Gateways, func(g app.GatewayRecord) bool { return g.ID == id }); i >= 0 {
 		return snap.Gateways[i], true
 	}
-	return svccatalog.GatewayRecord{}, false
+	return app.GatewayRecord{}, false
 }
 
-func hostByID(snap svccatalog.Snapshot, id string) (svccatalog.HostRecord, bool) {
+func hostByID(snap app.CatalogSnapshot, id string) (app.HostRecord, bool) {
 	if id == "" {
-		return svccatalog.HostRecord{}, false
+		return app.HostRecord{}, false
 	}
-	if i := slices.IndexFunc(snap.Hosts, func(h svccatalog.HostRecord) bool { return h.ID == id }); i >= 0 {
+	if i := slices.IndexFunc(snap.Hosts, func(h app.HostRecord) bool { return h.ID == id }); i >= 0 {
 		return snap.Hosts[i], true
 	}
-	return svccatalog.HostRecord{}, false
+	return app.HostRecord{}, false
 }
 
-func gatewayName(snap svccatalog.Snapshot, id string) string {
+func gatewayName(snap app.CatalogSnapshot, id string) string {
 	if id == "" || id == directGateway {
 		return locales.T("messageDirect")
 	}
@@ -454,22 +375,22 @@ func gatewayName(snap svccatalog.Snapshot, id string) string {
 	return locales.T("messageTheGatewayNoLongerExists")
 }
 
-func (v *View) gatewayChain(id string) []svccatalog.GatewayRecord {
+func (v *View) gatewayChain(id string) []app.GatewayRecord {
 	if id == "" {
 		return nil
 	}
-	chain, _ := v.catalog().GatewayChain(id, nil)
+	chain, _ := v.deps.App.GatewayChain(id, nil)
 	return chain
 }
 
-func gatewayHost(snap svccatalog.Snapshot, g svccatalog.GatewayRecord) (svccatalog.HostRecord, string, bool) {
+func gatewayHost(snap app.CatalogSnapshot, g app.GatewayRecord) (app.HostRecord, string, bool) {
 	if h, ok := hostByID(snap, g.SSHProfileID); ok && h.Endpoint.Protocol == "" {
 		return h, h.ID, true
 	}
-	return svccatalog.HostRecord{}, "", false
+	return app.HostRecord{}, "", false
 }
 
-func gatewayEndpoint(snap svccatalog.Snapshot, g svccatalog.GatewayRecord) string {
+func gatewayEndpoint(snap app.CatalogSnapshot, g app.GatewayRecord) string {
 	switch g.Kind {
 	case "wireguard":
 		if g.WG == nil {
@@ -489,7 +410,7 @@ func gatewayEndpoint(snap svccatalog.Snapshot, g svccatalog.GatewayRecord) strin
 	}
 }
 
-func gatewayAddress(snap svccatalog.Snapshot, g svccatalog.GatewayRecord) string {
+func gatewayAddress(snap app.CatalogSnapshot, g app.GatewayRecord) string {
 	if g.Kind == "ssh" {
 		if h, _, ok := gatewayHost(snap, g); ok {
 			return h.Endpoint.User + "@" + h.Endpoint.Host + ":" + strconv.Itoa(h.Endpoint.Port)
@@ -562,7 +483,7 @@ func hostKindLabel(ep profile.Endpoint) string {
 	return strings.ToUpper(ep.Protocol) + locales.T("messageSite")
 }
 
-func gatewayFollowers(snap svccatalog.Snapshot) int {
+func gatewayFollowers(snap app.CatalogSnapshot) int {
 	count := 0
 	for _, h := range snap.Hosts {
 		if h.Endpoint.Gateway == "" {

@@ -1,25 +1,21 @@
 // Package catalogview implements the standalone desktop host/site catalog
 // sidebar, group management dialogs, and session add/edit/quick-connect/delete
-// modals backed by internal/app and internal/service/catalog.
+// modals backed by internal/app.
 package catalogview
 
 import (
 	"context"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 // Compile-time assertion that *View implements desktop/host.ModalSource.
@@ -28,25 +24,15 @@ var _ desktophost.ModalSource = (*View)(nil)
 // Deps supplies narrow host, dialog, persistence, and coordination hooks so
 // catalogview never imports internal/desktop, desktop/shell, or sibling views.
 type Deps struct {
-	App      *coreapp.App
+	App      *app.App
 	Host     desktophost.ShellActions
 	Dialogs  desktophost.Dialogs
 	Theme    func() *theme.Theme
 	ThemeEnv func() desktophost.ThemeEnv
 
-	// SaveCatalog persists optimistic catalog changes and optional encrypted
-	// vault updates. When nil, View defaults to App.SaveCatalogWithWorkspace.
-	SaveCatalog func(ctx context.Context, vaultChanges *store.VaultChanges) error
-	// SavePreferences persists preference updates (such as ModalAdvancedOpen).
-	// When nil, View encodes preferences via App.Catalog() and calls App.SaveSetting.
-	SavePreferences func(ctx context.Context) error
-	// DeleteSite executes the cross-module site deletion saga. When nil, View
-	// defaults to App.DeleteSite.
-	DeleteSite func(ctx context.Context, hostID string) error
-
 	// OnOpenHost opens/connects a saved host or file site. When nil, View falls
 	// back to Host.OpenHostSession / Host.OpenFileSession.
-	OnOpenHost func(scope svccatalog.Scope, hostID string)
+	OnOpenHost func(scope app.Scope, hostID string)
 	// OnQuickConnect opens a temporary session directly without persisting it
 	// to the catalog.
 	OnQuickConnect func(ep profile.Endpoint, tempPassword string)
@@ -65,8 +51,8 @@ type Deps struct {
 
 	// Optional SSH workspace pane-drag handoff hooks when dragging a catalog
 	// host outside the sidebar bounds.
-	OnHostDragPreview func(scope svccatalog.Scope, drag HostDragTransfer) bool
-	OnHostDragSettle  func(scope svccatalog.Scope, settleRect ui.Rect, externalDrop bool)
+	OnHostDragPreview func(scope app.Scope, drag HostDragTransfer) bool
+	OnHostDragSettle  func(scope app.Scope, settleRect ui.Rect, externalDrop bool)
 }
 
 // HostDragTransfer describes an active host drag initiated from the catalog
@@ -89,22 +75,22 @@ const (
 	scopeCount
 )
 
-func indexForScope(scope svccatalog.Scope) scopeIndex {
-	if scope == svccatalog.ScopeFiles {
+func indexForScope(scope app.Scope) scopeIndex {
+	if scope == app.ScopeFiles {
 		return scopeIdxFiles
 	}
 	return scopeIdxSSH
 }
 
-func normalizeScope(scope svccatalog.Scope) svccatalog.Scope {
-	if scope == svccatalog.ScopeFiles {
-		return svccatalog.ScopeFiles
+func normalizeScope(scope app.Scope) app.Scope {
+	if scope == app.ScopeFiles {
+		return app.ScopeFiles
 	}
-	return svccatalog.ScopeSSH
+	return app.ScopeSSH
 }
 
-func sectionForScope(scope svccatalog.Scope) desktophost.Section {
-	if scope == svccatalog.ScopeFiles {
+func sectionForScope(scope app.Scope) desktophost.Section {
+	if scope == app.ScopeFiles {
 		return desktophost.SectionFiles
 	}
 	return desktophost.SectionSSH
@@ -142,17 +128,16 @@ type scopeState struct {
 // View owns the catalog sidebar UI state, host/site editor & quick-connect
 // modal, and group CRUD dialogs across both SSH and Files scopes.
 type View struct {
-	deps            Deps
-	fallbackCatalog *svccatalog.Service
+	deps Deps
 
 	scopes [scopeCount]scopeState
 
 	snapMu       sync.Mutex
-	snap         svccatalog.Snapshot
+	snap         app.CatalogSnapshot
 	snapRev      uint64
 	snapValid    bool
-	hostByIDMap  map[string]svccatalog.HostRecord
-	groupByIDMap map[string]svccatalog.GroupRecord
+	hostByIDMap  map[string]app.HostRecord
+	groupByIDMap map[string]app.GroupRecord
 
 	pointer ui.Point
 
@@ -168,7 +153,7 @@ type View struct {
 	workers      sync.WaitGroup
 	fallbackUIMu sync.Mutex
 
-	// probeAgent overrides svccatalog.ProbeSSHAgent in unit tests.
+	// probeAgent overrides app.ProbeSSHAgent in unit tests.
 	probeAgent func(context.Context) (int, error)
 }
 
@@ -183,7 +168,7 @@ func New(deps Deps) *View {
 		deps:       deps,
 		ctx:        ctx,
 		cancel:     cancel,
-		probeAgent: svccatalog.ProbeSSHAgent,
+		probeAgent: app.ProbeSSHAgent,
 	}
 	defaultWidth := v.tokens().Size.Sider
 	for i := range v.scopes {
@@ -227,42 +212,31 @@ func (v *View) baseContext() context.Context {
 	return context.Background()
 }
 
-func (v *View) catalogSvc() *svccatalog.Service {
-	if v.deps.App != nil && v.deps.App.Catalog() != nil {
-		return v.deps.App.Catalog()
-	}
-	if v.fallbackCatalog == nil {
-		v.fallbackCatalog = svccatalog.New(svccatalog.Options{})
-	}
-	return v.fallbackCatalog
-}
-
-func (v *View) syncSnapshot() svccatalog.Snapshot {
-	svc := v.catalogSvc()
-	rev := svc.Rev()
+func (v *View) syncSnapshot() app.CatalogSnapshot {
+	rev := v.deps.App.CatalogRevision()
 	v.snapMu.Lock()
 	defer v.snapMu.Unlock()
 	if v.snapValid && v.snapRev == rev {
 		return v.snap
 	}
-	snap := svc.Snapshot()
+	snap := v.deps.App.CatalogSnapshot()
 	v.snap = snap
 	v.snapRev = snap.Rev
 	v.snapValid = true
-	v.hostByIDMap = make(map[string]svccatalog.HostRecord, len(snap.Hosts))
+	v.hostByIDMap = make(map[string]app.HostRecord, len(snap.Hosts))
 	for _, h := range snap.Hosts {
 		v.hostByIDMap[h.ID] = h
 	}
-	v.groupByIDMap = make(map[string]svccatalog.GroupRecord, len(snap.Groups))
+	v.groupByIDMap = make(map[string]app.GroupRecord, len(snap.Groups))
 	for _, g := range snap.Groups {
 		v.groupByIDMap[g.ID] = g
 	}
 	return snap
 }
 
-func (v *View) hostByID(id string) (svccatalog.HostRecord, bool) {
+func (v *View) hostByID(id string) (app.HostRecord, bool) {
 	if id == "" {
-		return svccatalog.HostRecord{}, false
+		return app.HostRecord{}, false
 	}
 	v.syncSnapshot()
 	v.snapMu.Lock()
@@ -271,9 +245,9 @@ func (v *View) hostByID(id string) (svccatalog.HostRecord, bool) {
 	return rec, ok
 }
 
-func (v *View) groupByID(id string) (svccatalog.GroupRecord, bool) {
+func (v *View) groupByID(id string) (app.GroupRecord, bool) {
 	if id == "" {
-		return svccatalog.GroupRecord{}, false
+		return app.GroupRecord{}, false
 	}
 	v.syncSnapshot()
 	v.snapMu.Lock()
@@ -282,10 +256,10 @@ func (v *View) groupByID(id string) (svccatalog.GroupRecord, bool) {
 	return rec, ok
 }
 
-func (v *View) groupsForScope(scope svccatalog.Scope) []svccatalog.GroupRecord {
+func (v *View) groupsForScope(scope app.Scope) []app.GroupRecord {
 	scope = normalizeScope(scope)
 	snap := v.syncSnapshot()
-	var groups []svccatalog.GroupRecord
+	var groups []app.GroupRecord
 	for _, g := range snap.Groups {
 		if g.Scope == scope {
 			groups = append(groups, g)
@@ -294,7 +268,7 @@ func (v *View) groupsForScope(scope svccatalog.Scope) []svccatalog.GroupRecord {
 	return groups
 }
 
-func (v *View) groupNames(scope svccatalog.Scope) []string {
+func (v *View) groupNames(scope app.Scope) []string {
 	groups := v.groupsForScope(scope)
 	names := make([]string, len(groups))
 	for i, g := range groups {
@@ -303,13 +277,13 @@ func (v *View) groupNames(scope svccatalog.Scope) []string {
 	return names
 }
 
-func (v *View) findGroupByName(scope svccatalog.Scope, name string) (svccatalog.GroupRecord, bool) {
+func (v *View) findGroupByName(scope app.Scope, name string) (app.GroupRecord, bool) {
 	for _, g := range v.groupsForScope(scope) {
 		if g.Name == name {
 			return g, true
 		}
 	}
-	return svccatalog.GroupRecord{}, false
+	return app.GroupRecord{}, false
 }
 
 func (v *View) hostGroupID(hostID string) string {
@@ -322,14 +296,14 @@ func (v *View) hostGroupID(hostID string) string {
 	return ""
 }
 
-func (v *View) groupDeleteDestination(groupID string) (svccatalog.GroupRecord, bool) {
+func (v *View) groupDeleteDestination(groupID string) (app.GroupRecord, bool) {
 	if groupID == "" {
-		return svccatalog.GroupRecord{}, false
+		return app.GroupRecord{}, false
 	}
-	return v.catalogSvc().GroupDeleteDestination(groupID)
+	return v.deps.App.GroupDeleteDestination(groupID)
 }
 
-func (v *View) state(scope svccatalog.Scope) *scopeState {
+func (v *View) state(scope app.Scope) *scopeState {
 	return &v.scopes[indexForScope(scope)]
 }
 
@@ -415,7 +389,7 @@ func (v *View) showCatalogLoadErrorIfNeeded() {
 	if v.loadErrShown {
 		return
 	}
-	err := v.catalogSvc().LoadErrors().Catalog
+	err := v.deps.App.LoadErrors().Catalog
 	if err == nil {
 		return
 	}
@@ -432,7 +406,7 @@ func (v *View) isQuitting() bool {
 	if v.deps.IsQuitting != nil && v.deps.IsQuitting() {
 		return true
 	}
-	return v.deps.App != nil && v.deps.App.Phase() == coreapp.PhaseQuitting
+	return v.deps.App != nil && v.deps.App.Phase() == app.PhaseQuitting
 }
 
 func (v *View) currentHostSection() desktophost.Section {
@@ -442,13 +416,13 @@ func (v *View) currentHostSection() desktophost.Section {
 	return desktophost.SectionSSH
 }
 
-func (v *View) switchToScope(scope svccatalog.Scope) {
+func (v *View) switchToScope(scope app.Scope) {
 	if v.deps.Host != nil {
 		v.deps.Host.SwitchSection(sectionForScope(scope))
 	}
 }
 
-func (v *View) openHost(scope svccatalog.Scope, hostID string) {
+func (v *View) openHost(scope app.Scope, hostID string) {
 	if hostID == "" {
 		return
 	}
@@ -460,7 +434,7 @@ func (v *View) openHost(scope svccatalog.Scope, hostID string) {
 	if v.deps.Host == nil {
 		return
 	}
-	if scope == svccatalog.ScopeFiles {
+	if scope == app.ScopeFiles {
 		v.deps.Host.OpenFileSession(hostID)
 		return
 	}
@@ -536,7 +510,7 @@ func (v *View) Busy() bool {
 }
 
 // ToggleSidebar flips the collapsed state of scope's sidebar.
-func (v *View) ToggleSidebar(scope svccatalog.Scope) {
+func (v *View) ToggleSidebar(scope app.Scope) {
 	page := v.state(scope)
 	page.sidebarCollapsed = !page.sidebarCollapsed
 	if !page.shownAnimated {
@@ -550,7 +524,7 @@ func (v *View) ToggleSidebar(scope svccatalog.Scope) {
 }
 
 // SetSidebarCollapsed explicitly sets the collapsed state of scope's sidebar.
-func (v *View) SetSidebarCollapsed(scope svccatalog.Scope, collapsed bool) {
+func (v *View) SetSidebarCollapsed(scope app.Scope, collapsed bool) {
 	page := v.state(scope)
 	if page.sidebarCollapsed == collapsed {
 		return
@@ -567,12 +541,12 @@ func (v *View) SetSidebarCollapsed(scope svccatalog.Scope, collapsed bool) {
 }
 
 // SidebarCollapsed reports whether scope's sidebar is collapsed.
-func (v *View) SidebarCollapsed(scope svccatalog.Scope) bool {
+func (v *View) SidebarCollapsed(scope app.Scope) bool {
 	return v.state(scope).sidebarCollapsed
 }
 
 // SidebarWidth returns scope's current sidebar width in logical pixels.
-func (v *View) SidebarWidth(scope svccatalog.Scope) float32 {
+func (v *View) SidebarWidth(scope app.Scope) float32 {
 	page := v.state(scope)
 	if page.sidebarWidth <= 0 {
 		page.sidebarWidth = v.tokens().Size.Sider
@@ -582,7 +556,7 @@ func (v *View) SidebarWidth(scope svccatalog.Scope) float32 {
 
 // SetSidebarWidth updates scope's sidebar width, clamping it to the theme's
 // configured [SiderMinWidth, SiderMaxWidth] range.
-func (v *View) SetSidebarWidth(scope svccatalog.Scope, width float32) {
+func (v *View) SetSidebarWidth(scope app.Scope, width float32) {
 	t := v.tokens()
 	clamped := min(max(width, t.Size.SiderMinWidth), t.Size.SiderMaxWidth)
 	page := v.state(scope)
@@ -594,7 +568,7 @@ func (v *View) SetSidebarWidth(scope svccatalog.Scope, width float32) {
 }
 
 // FocusSearch ensures scope's sidebar is expanded and focuses its search field.
-func (v *View) FocusSearch(scope svccatalog.Scope) {
+func (v *View) FocusSearch(scope app.Scope) {
 	page := v.state(scope)
 	page.sidebarCollapsed = false
 	page.search.Focus()
@@ -602,12 +576,12 @@ func (v *View) FocusSearch(scope svccatalog.Scope) {
 }
 
 // Query returns the current search filter text for scope.
-func (v *View) Query(scope svccatalog.Scope) string {
+func (v *View) Query(scope app.Scope) string {
 	return v.state(scope).query
 }
 
 // SetQuery sets the search filter text for scope.
-func (v *View) SetQuery(scope svccatalog.Scope, query string) {
+func (v *View) SetQuery(scope app.Scope, query string) {
 	page := v.state(scope)
 	if page.query == query {
 		return
@@ -670,7 +644,7 @@ func (v *View) CleanupDeletedHost(hostID string) {
 }
 
 // OpenAddHost opens the new host/site modal for scope.
-func (v *View) OpenAddHost(scope svccatalog.Scope) {
+func (v *View) OpenAddHost(scope app.Scope) {
 	v.startHostDraft(normalizeScope(scope))
 	v.notifyDirty()
 }
@@ -683,7 +657,7 @@ func (v *View) OpenEditHost(hostID string) {
 }
 
 // OpenQuickConnect opens the temporary quick-connect modal for scope.
-func (v *View) OpenQuickConnect(scope svccatalog.Scope) {
+func (v *View) OpenQuickConnect(scope app.Scope) {
 	v.startQuickConnectDraft(normalizeScope(scope))
 	v.notifyDirty()
 }
@@ -702,67 +676,7 @@ func (v *View) OpenCloneHost(hostID string) {
 	if !ok {
 		return
 	}
-	scope := rec.Scope()
-	v.startHostDraft(scope)
-	page := v.state(scope)
-	d := &page.draft
-	ep := svccatalog.CloneEndpoint(rec.Endpoint)
-	d.name = ep.Name
-	d.address = ep.Host
-	d.user = ep.User
-	d.port = strconv.Itoa(ep.Port)
-	d.system = systemDisplayNameByIndex(ep.OS)
-	if scope == svccatalog.ScopeFiles {
-		if ep.Protocol == "ftp" {
-			d.protocol = "FTP"
-		} else {
-			d.protocol = "SFTP"
-		}
-	} else {
-		d.protocol = "SSH"
-	}
-	d.auth = ep.Auth
-	if d.auth == "" {
-		d.auth = "password"
-	}
-	d.keyID = ep.KeyID
-	d.gateway = ep.Gateway
-	d.legacyAlgorithms = ep.LegacyAlgorithms
-	if gid := v.hostGroupID(hostID); gid != "" {
-		if grp, ok := v.groupByID(gid); ok {
-			d.group = grp.Name
-			d.creatingGroup = false
-		}
-	}
-	if p := ep.SSH; p != nil && !d.files {
-		d.keepalive = strconv.Itoa(p.KeepAlive)
-		d.healthCheck = strconv.Itoa(p.HealthCheck)
-		d.initCommand = p.InitCommand
-		d.termScheme = p.TermScheme
-		d.platform = p.Platform
-		d.env = slices.Clone(p.Env)
-	}
-	if p := ep.Files; p != nil && d.files {
-		d.remoteDir = p.RemoteDir
-		d.localDir = p.LocalDir
-		if p.Encoding != "" {
-			d.encoding = p.Encoding
-		}
-		if p.FTPMode != "" {
-			d.ftpMode = p.FTPMode
-		}
-		if p.FTPTLS != "" {
-			d.ftpTLS = p.FTPTLS
-		}
-	}
-	d.portEdited = ep.PortEdited || ep.Port != d.defaultPort()
-	d.passwordSaved = d.auth == "password" && ep.PasswordSaved
-	if d.passwordSaved {
-		src := ep
-		d.credentialSource = &src
-	}
-	d.advanced = v.modalAdvancedOpen(strings.ToLower(d.protocol)) || d.hasAdvanced()
-	d.initState()
+	v.openSiteDraft(app.CopySiteInput(rec, rec.Scope(), v.syncSnapshot().Groups), &rec)
 	v.notifyDirty()
 }
 
@@ -787,7 +701,7 @@ func (v *View) OpenDeleteHost(hostID string) {
 }
 
 // OpenAddGroup opens the create-group modal for scope.
-func (v *View) OpenAddGroup(scope svccatalog.Scope) {
+func (v *View) OpenAddGroup(scope app.Scope) {
 	v.startGroupDraft(normalizeScope(scope))
 	v.notifyDirty()
 }
@@ -821,7 +735,7 @@ func (v *View) OpenDeleteGroup(groupID string) {
 
 // ActiveHostDrag returns the active catalog host drag transfer for scope, if
 // any host drag is currently in the dragging phase.
-func (v *View) ActiveHostDrag(scope svccatalog.Scope) (HostDragTransfer, bool) {
+func (v *View) ActiveHostDrag(scope app.Scope) (HostDragTransfer, bool) {
 	page := v.state(scope)
 	d := page.catalogDrag
 	if d == nil || d.kind != catalogHostDrag || d.phase != catalogDragging {
@@ -829,7 +743,7 @@ func (v *View) ActiveHostDrag(scope svccatalog.Scope) (HostDragTransfer, bool) {
 	}
 	var ep profile.Endpoint
 	if rec, ok := v.hostByID(d.host.hostID); ok {
-		ep = svccatalog.CloneEndpoint(rec.Endpoint)
+		ep = profile.CloneEndpoint(rec.Endpoint)
 	}
 	return HostDragTransfer{
 		HostID:        d.host.hostID,
@@ -844,24 +758,10 @@ func (v *View) ActiveHostDrag(scope svccatalog.Scope) (HostDragTransfer, bool) {
 
 // MarkExternalDrop informs the catalog drag controller that an external drop
 // target (such as an SSH terminal pane) accepted the dragged host.
-func (v *View) MarkExternalDrop(scope svccatalog.Scope) {
+func (v *View) MarkExternalDrop(scope app.Scope) {
 	if d := v.state(scope).catalogDrag; d != nil {
 		d.externalDrop = true
 	}
-}
-
-func (v *View) beginCatalogMove(change func() error) (func(error), error) {
-	svc := v.catalogSvc()
-	cp := svc.Checkpoint()
-	if err := change(); err != nil {
-		svc.Restore(cp)
-		return nil, err
-	}
-	return func(err error) {
-		if err != nil {
-			svc.Restore(cp)
-		}
-	}, nil
 }
 
 func (v *View) whenCatalogIdle(fn func()) {
@@ -874,64 +774,24 @@ func (v *View) whenCatalogIdle(fn func()) {
 	})
 }
 
-func (v *View) queueCatalogMoveAsync(change func() error, done func(error)) {
+func (v *View) runCatalogEdit(change func(context.Context) error, done func(error)) {
 	v.whenCatalogIdle(func() {
-		v.commitCatalogMoveAsync(change, done)
-	})
-}
-
-func (v *View) commitCatalogMoveAsync(change func() error, done func(error)) {
-	v.commitCatalogSecretsAsync(nil, change, done)
-}
-
-func (v *View) commitCatalogSecretsAsync(changes *store.VaultChanges, change func() error, done func(error)) {
-	complete, err := v.beginCatalogMove(change)
-	if err != nil {
-		if done != nil {
-			done(err)
-		}
-		return
-	}
-	v.saveCatalogSecretsAsync(changes, func(saveErr error) {
-		complete(saveErr)
-		if done != nil {
-			done(saveErr)
-		}
-	})
-}
-
-func (v *View) saveCatalogSecretsAsync(changes *store.VaultChanges, done func(error)) {
-	saveFn := v.deps.SaveCatalog
-	if saveFn == nil {
-		if v.deps.App == nil || v.deps.App.Store() == nil {
-			if done != nil {
-				done(nil)
-			}
-			v.notifyDirty()
-			return
-		}
-		appRef := v.deps.App
-		saveFn = func(ctx context.Context, vc *store.VaultChanges) error {
-			return appRef.SaveCatalogWithWorkspace(ctx, nil, vc)
-		}
-	}
-	v.catalogSaving = true
-	v.notifyDirty()
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(v.baseContext()), 10*time.Second)
-	v.workers.Go(func() {
-		defer cancel()
-		err := saveFn(saveCtx, changes)
-		v.runOnUI(func() {
-			v.catalogSaving = false
-			if done != nil {
+		v.catalogSaving = true
+		v.notifyDirty()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(v.baseContext()), 10*time.Second)
+		v.workers.Go(func() {
+			defer cancel()
+			err := change(ctx)
+			v.runOnUI(func() {
+				v.catalogSaving = false
 				done(err)
-			}
-			ready := v.catalogReady
-			v.catalogReady = nil
-			for _, next := range ready {
-				next()
-			}
-			v.notifyDirty()
+				ready := v.catalogReady
+				v.catalogReady = nil
+				for _, next := range ready {
+					next()
+				}
+				v.notifyDirty()
+			})
 		})
 	})
 }
@@ -942,35 +802,10 @@ func (v *View) modalAdvancedOpen(protocol string) bool {
 }
 
 func (v *View) setModalAdvancedOpen(protocol string, open bool) {
-	svc := v.catalogSvc()
-	prefs := svc.Snapshot().Preferences
-	if prefs.ModalAdvancedOpen == nil {
-		prefs.ModalAdvancedOpen = map[string]bool{}
-	}
-	if prefs.ModalAdvancedOpen[protocol] == open {
-		return
-	}
-	prefs.ModalAdvancedOpen[protocol] = open
-	if err := svc.UpdatePreferences(prefs); err != nil {
-		return
-	}
-	saveFn := v.deps.SavePreferences
-	if saveFn == nil {
-		if v.deps.App == nil || v.deps.App.Store() == nil {
-			return
-		}
-		data, err := svc.EncodePreferences()
-		if err != nil {
-			return
-		}
-		appRef := v.deps.App
-		saveFn = func(ctx context.Context) error {
-			return appRef.SaveSetting(ctx, "preferences", data)
-		}
-	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(v.baseContext()), 10*time.Second)
+	ch := v.deps.App.SaveAdvancedPreference(v.baseContext(), protocol, open)
 	v.workers.Go(func() {
-		defer cancel()
-		_ = saveFn(saveCtx)
+		if err := <-ch; err != nil {
+			v.runOnUI(func() { v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err) })
+		}
 	})
 }

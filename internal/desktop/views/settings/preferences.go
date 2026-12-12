@@ -3,19 +3,19 @@ package settingsview
 import (
 	"context"
 	"image/color"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
-const systemAccent = svccatalog.SystemAccent
+const systemAccent = app.SystemAccent
 
 type appAccentOption struct {
 	preset theme.AccentPreset
@@ -76,12 +76,14 @@ func (s *preferenceSaveState) complete(err error) {
 }
 
 func (v *View) syncFromCatalog() {
-	svc := v.catalogSvc()
-	rev := svc.Rev()
+	if v.deps.App == nil {
+		return
+	}
+	rev := v.deps.App.CatalogRevision()
 	if v.catalogSynced && rev == v.catalogRev {
 		return
 	}
-	snap := svc.Snapshot()
+	snap := v.deps.App.CatalogSnapshot()
 	v.catalogRev = snap.Rev
 	v.catalogSynced = true
 
@@ -89,7 +91,7 @@ func (v *View) syncFromCatalog() {
 	v.hosts = snap.Hosts
 	v.keys = snap.Keys
 
-	errs := svc.LoadErrors()
+	errs := v.deps.App.LoadErrors()
 	v.prefsLoadErr = errs.Preferences
 	v.terminal.loadErr = errs.Terminal
 
@@ -109,12 +111,11 @@ func (v *View) syncFromCatalog() {
 }
 
 // ApplyLoadedPreferences applies the catalog's loaded preferences to View,
-// global terminal themes, locale, transfer concurrency, and font prewarming.
+// global terminal themes, locale, and font prewarming.
 func (v *View) ApplyLoadedPreferences() error {
 	v.syncFromCatalog()
 	v.appearance = 2
-	loadErr := v.catalogSvc().LoadErrors().Preferences
-	v.prefsLoadErr = loadErr
+	loadErr := v.prefsLoadErr
 	if loadErr != nil {
 		return locales.Errf("messageReadSettings", loadErr)
 	}
@@ -127,11 +128,8 @@ func (v *View) ApplyLoadedPreferences() error {
 	if idx := slices.Index([]string{"light", "dark", "system"}, v.prefs.AppTheme); idx >= 0 {
 		v.appearance = idx
 	}
-	if os.Getenv("MYGO_LOCALE") == "" && v.deps.SetLocale != nil {
+	if !desktophost.LocaleOverridden() && v.deps.SetLocale != nil {
 		v.deps.SetLocale(v.prefs.Locale)
-	}
-	if v.deps.App != nil {
-		v.deps.App.Transfer().SetMaxConcurrent(v.prefs.TransferParallel)
 	}
 	if v.deps.OnPrefsApplied != nil {
 		v.deps.OnPrefsApplied(v.prefs.Clone())
@@ -142,25 +140,20 @@ func (v *View) ApplyLoadedPreferences() error {
 }
 
 func (v *View) commitPreferences() error {
-	prefs := v.prefs.Clone()
-	prefs.TermMode = v.terminal.mode.String()
-	prefs.TermFollowLight, prefs.TermFollowDark = v.terminal.followLight, v.terminal.followDark
-	prefs.TermBackground = v.terminal.prefs.Background.String()
-	prefs.Term = v.terminal.prefs
-	if err := v.catalogSvc().UpdatePreferences(prefs); err != nil {
+	if err := v.SyncPreferences(); err != nil {
 		return err
 	}
-	v.syncFromCatalog()
-	if v.deps.App != nil {
-		v.deps.App.Transfer().SetMaxConcurrent(v.prefs.TransferParallel)
-	}
+	v.markPreferencesChanged()
+	return nil
+}
+
+func (v *View) markPreferencesChanged() {
 	v.prefsSave.dirty = true
 	v.prefsSave.dirtyAt = time.Time{}
 	if v.deps.OnPrefsApplied != nil {
 		v.deps.OnPrefsApplied(v.prefs.Clone())
 	}
 	v.invalidate()
-	return nil
 }
 
 func (v *View) preferencesChanged() {
@@ -170,52 +163,25 @@ func (v *View) preferencesChanged() {
 	}
 }
 
-// PreferencesData validates, synchronizes, and encodes the current preferences
-// JSON payload for SQLite persistence.
-func (v *View) PreferencesData() ([]byte, error) {
-	if v.deps.App != nil && v.deps.App.Store() == nil {
-		return nil, nil
+func (v *View) SyncPreferences() error {
+	if v.deps.App == nil {
+		return nil
 	}
-	prefs := v.prefs.Clone()
-	prefs.TermMode = v.terminal.mode.String()
-	prefs.TermFollowLight, prefs.TermFollowDark = v.terminal.followLight, v.terminal.followDark
-	prefs.TermBackground = v.terminal.prefs.Background.String()
-	prefs.Term = v.terminal.prefs
-	if err := v.catalogSvc().UpdatePreferences(prefs); err != nil {
-		return nil, err
+	if err := v.deps.App.UpdatePreferences(v.prefs); err != nil {
+		return err
 	}
 	v.syncFromCatalog()
-	if v.deps.App != nil {
-		v.deps.App.Transfer().SetMaxConcurrent(v.prefs.TransferParallel)
-	}
-	return v.catalogSvc().EncodePreferences()
+	return nil
 }
 
-// FlushPreferences validates, encodes, and synchronously writes preferences to
-// App's store when booted.
 func (v *View) FlushPreferences(ctx context.Context) error {
 	if ctx == nil {
 		ctx = v.appCtx()
 	}
-	edited := v.prefs.LineHeightEdited
-	if err := v.catalogSvc().UpdateTerminalPrefs(svccatalog.TerminalPrefsInput{
-		Mode:             v.terminal.mode,
-		FollowLight:      v.terminal.followLight,
-		FollowDark:       v.terminal.followDark,
-		Prefs:            v.terminal.prefs,
-		LineHeightEdited: &edited,
-	}); err != nil {
+	if err := v.SyncPreferences(); err != nil {
 		return err
 	}
-	v.syncFromCatalog()
-	data, err := v.PreferencesData()
-	if err != nil {
-		return err
-	}
-	if v.deps.App == nil || v.deps.App.Store() == nil || len(data) == 0 {
-		return nil
-	}
-	if err := v.deps.App.SaveSetting(ctx, "preferences", data); err != nil {
+	if err := <-v.deps.App.SavePreferencesAsync(ctx); err != nil {
 		return err
 	}
 	v.prefsSave.dirty = false

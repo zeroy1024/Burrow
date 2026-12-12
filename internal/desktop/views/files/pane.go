@@ -2,7 +2,6 @@ package filesview
 
 import (
 	"cmp"
-	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
@@ -25,6 +25,21 @@ type fileEntry struct {
 	symlink            bool
 	modified           time.Time
 	permissions, owner string
+}
+
+func fileRows(items []app.FileItem) []fileEntry {
+	rows := make([]fileEntry, len(items))
+	for i, item := range items {
+		rows[i] = fileEntry{name: item.Name, path: item.Path, size: item.Size, dir: item.Directory, symlink: item.Symlink, modified: item.Modified, permissions: item.Permissions, owner: item.Owner}
+	}
+	return rows
+}
+func fileItems(rows []fileEntry) []app.FileItem {
+	items := make([]app.FileItem, len(rows))
+	for i, row := range rows {
+		items[i] = app.FileItem{Path: row.path, Entry: app.FileEntry{Name: row.name, Size: row.size, Directory: row.dir, Symlink: row.symlink, Modified: row.modified, Permissions: row.permissions, Owner: row.owner}}
+	}
+	return items
 }
 
 type filePaneEntriesCache struct {
@@ -982,34 +997,20 @@ func (v *View) uploadLocalPaths(session *fileSession, paths []string, target str
 	ownerLabel := locales.T("messageThisComputer")
 	ctx := v.lifetimeCtx()
 	v.goWorker(func() {
-		entries := make([]fileEntry, 0, len(sources))
-		for _, source := range sources {
-			if ctx != nil && ctx.Err() != nil {
-				return
-			}
-			info, err := os.Lstat(source)
-			if err != nil {
-				v.runOnUI(func() {
-					v.showToast(host.Toast{
-						ID:         locales.T("messageUnableToReadFileInformation") + err.Error(),
-						Tone:       uikit.ToneDanger,
-						TitleText:  locales.Key("messageUnableToReadFileInformation2"),
-						DetailText: locales.ErrorText(err),
-					})
-					v.markDirty()
-				})
-				return
-			}
-			entries = append(entries, fileEntry{
-				name:        filepath.Base(source),
-				path:        source,
-				size:        info.Size(),
-				dir:         info.IsDir(),
-				symlink:     info.Mode()&os.ModeSymlink != 0,
-				modified:    info.ModTime(),
-				permissions: info.Mode().Perm().String(),
-				owner:       ownerLabel,
+		items, err := app.InspectLocalFiles(ctx, sources)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			v.runOnUI(func() {
+				v.showToast(host.Toast{ID: locales.T("messageUnableToReadFileInformation") + err.Error(), Tone: uikit.ToneDanger, TitleText: locales.Key("messageUnableToReadFileInformation2"), DetailText: locales.ErrorText(err)})
+				v.markDirty()
 			})
+			return
+		}
+		entries := fileRows(items)
+		for i := range entries {
+			entries[i].owner = ownerLabel
 		}
 		v.runOnUI(func() {
 			if !slices.Contains(v.sessions, session) {

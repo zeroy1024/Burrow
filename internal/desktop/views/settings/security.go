@@ -5,10 +5,9 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 var errAppUnavailable = locales.Err("messageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain")
@@ -21,17 +20,10 @@ type securityState struct {
 	dialog                     *protectionDraft
 	unlockModalOpen            bool
 	unlockModalCtrl            uikit.ModalController
-	migrationKey               *svccatalog.MigrationPassphraseError
-	migrationPassword          *svccatalog.MigrationCredentialError
+	migrationKey               *app.MigrationPassphraseError
+	migrationPassword          *app.MigrationCredentialError
 	migrationPhrases           map[string]string
 }
-
-const (
-	protectionCurrent = iota
-	protectionNew
-	protectionConfirm
-	protectionFieldCount
-)
 
 type protectionFieldState struct {
 	handle    ui.Handle
@@ -40,12 +32,13 @@ type protectionFieldState struct {
 }
 
 type protectionDraft struct {
-	modal                            uikit.ModalController
-	kind, current, password, confirm string
-	errorText                        locales.Text
-	verificationError                locales.Text
-	fields                           [protectionFieldCount]protectionFieldState
-	submitted                        bool
+	modal                      uikit.ModalController
+	kind                       app.ProtectionChangeKind
+	current, password, confirm string
+	errorText                  locales.Text
+	verificationError          locales.Text
+	fields                     [app.ProtectionFieldCount]protectionFieldState
+	submitted                  bool
 }
 
 func (v *View) syncVaultStatus() {
@@ -59,16 +52,10 @@ func (v *View) syncVaultStatus() {
 		}
 		return
 	}
-	if v.deps.App.Vault() == nil {
-		if st := v.deps.App.Catalog().VaultStatus(); st.Blocked {
-			v.security.status = "blocked"
-			if st.Error != "" && v.security.errorText.Empty() {
-				v.security.errorText = locales.Raw(st.Error)
-			}
-		}
-		return
+	st := v.deps.App.VaultStatus()
+	if st.Blocked && st.Error != "" && v.security.errorText.Empty() {
+		v.security.errorText = locales.Raw(st.Error)
 	}
-	st := v.deps.App.Catalog().VaultStatus()
 	v.security.requirePassword = st.RequirePassword
 	v.security.migration = st.State == "pending_migration"
 	switch {
@@ -85,11 +72,11 @@ func (v *View) syncVaultStatus() {
 
 // OpenProtectionDialog opens the vault password protection dialog for enabling,
 // changing, or disabling password protection.
-func (v *View) OpenProtectionDialog(kind svccatalog.ProtectionChangeKind) {
+func (v *View) OpenProtectionDialog(kind app.ProtectionChangeKind) {
 	if v.credentials.busy || v.security.changing || v.externalBusy() {
 		return
 	}
-	v.security.dialog = &protectionDraft{kind: string(kind)}
+	v.security.dialog = &protectionDraft{kind: kind}
 	v.invalidate()
 }
 
@@ -136,12 +123,12 @@ func (v *View) SubmitUnlock() {
 }
 
 func (v *View) submitStartup() {
-	if v.security.busy || v.deps.App == nil || v.deps.App.Vault() == nil || v.security.status == "blocked" {
+	if v.security.busy || v.deps.App == nil || v.deps.App.VaultStatus().State == "unattached" || v.security.status == "blocked" {
 		return
 	}
 	v.security.busy = true
 	v.security.errorText = locales.Text{}
-	state := v.deps.App.Catalog().VaultStatus().State
+	state := v.deps.App.VaultStatus().State
 	input := []byte(v.security.password)
 	v.security.password = ""
 	phrases := map[string]string{}
@@ -170,8 +157,8 @@ func (v *View) submitStartup() {
 			if ctx.Err() != nil {
 				return
 			}
-			var missing *svccatalog.MigrationPassphraseError
-			var missingPassword *svccatalog.MigrationCredentialError
+			var missing *app.MigrationPassphraseError
+			var missingPassword *app.MigrationCredentialError
 			if errors.As(err, &missing) || errors.As(err, &missingPassword) {
 				v.security.migrationKey = missing
 				v.security.migrationPassword = missingPassword
@@ -180,7 +167,7 @@ func (v *View) submitStartup() {
 			v.security.busy = false
 			if err != nil {
 				v.security.errorText = locales.ErrorText(err)
-				if v.deps.App.Catalog().VaultStatus().Blocked {
+				if v.deps.App.VaultStatus().Blocked {
 					v.security.status = "blocked"
 				}
 				v.invalidate()
@@ -305,7 +292,7 @@ func (v *View) renderUnlockForm(c *ui.Context, startupMode bool, onCancel func()
 			} else if onCancel != nil {
 				uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Disabled: v.security.busy}).OnClick(onCancel)
 			}
-			if v.coreVault() != nil && v.security.status != "blocked" && (migration || v.security.requirePassword) {
+			if v.deps.App != nil && v.deps.App.VaultStatus().State != "unattached" && v.security.status != "blocked" && (migration || v.security.requirePassword) {
 				label := locales.T("messageUnlock")
 				if migration {
 					label = locales.T("messageReadAndMigrateCredentials")
@@ -332,9 +319,9 @@ func (v *View) applicationSecuritySettings(c *ui.Context) {
 					Disabled: disabled,
 					Motion:   v.motion(c),
 				}).Changed() {
-					kind := svccatalog.ProtectionEnable
+					kind := app.ProtectionEnable
 					if on {
-						kind = svccatalog.ProtectionDisable
+						kind = app.ProtectionDisable
 					}
 					v.OpenProtectionDialog(kind)
 				}
@@ -346,7 +333,7 @@ func (v *View) applicationSecuritySettings(c *ui.Context) {
 			id: "change-password", label: locales.T("messageChangePassword"),
 			control: func() {
 				uikit.Button(c, locales.T("messageChangePassword2"), uikit.ButtonProps{Disabled: disabled}).
-					OnClick(func() { v.OpenProtectionDialog(svccatalog.ProtectionChange) })
+					OnClick(func() { v.OpenProtectionDialog(app.ProtectionChange) })
 			},
 		})
 	}
@@ -361,9 +348,9 @@ func (v *View) applicationSecurityDialog(c *ui.Context) {
 	t := v.palette()
 	title := locales.T("messageSetUnlockPassword")
 	switch d.kind {
-	case string(svccatalog.ProtectionChange):
+	case app.ProtectionChange:
 		title = locales.T("messageChangeUnlockPassword")
-	case string(svccatalog.ProtectionDisable):
+	case app.ProtectionDisable:
 		title = locales.T("messageDisableAppUnlock")
 	}
 	d.submitted = false
@@ -391,12 +378,12 @@ func (v *View) applicationSecurityDialog(c *ui.Context) {
 		props,
 		func(uikit.ModalParts) {
 			uikit.ModalBody(c).Children(func() {
-				if d.kind != string(svccatalog.ProtectionEnable) {
-					d.passwordField(c, protectionCurrent, locales.T("messageCurrentPassword"), &d.current)
+				if d.kind != app.ProtectionEnable {
+					d.passwordField(c, app.ProtectionCurrentField, locales.T("messageCurrentPassword"), &d.current)
 				}
-				if d.kind != string(svccatalog.ProtectionDisable) {
-					d.passwordField(c, protectionNew, locales.T("messageNewPassword"), &d.password)
-					d.passwordField(c, protectionConfirm, locales.T("messageConfirmPassword"), &d.confirm)
+				if d.kind != app.ProtectionDisable {
+					d.passwordField(c, app.ProtectionNewField, locales.T("messageNewPassword"), &d.password)
+					d.passwordField(c, app.ProtectionConfirmField, locales.T("messageConfirmPassword"), &d.confirm)
 					uikit.Text(c, locales.T("messageKeepYourUnlockPasswordSafeSavedPasswordsAndManagedPrivateKeysCannotBe"),
 						uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).FillWidth()
 				} else {
@@ -425,42 +412,21 @@ func (v *View) applicationSecurityDialog(c *ui.Context) {
 	}
 }
 
-func (d *protectionDraft) fieldError(field int) locales.Text {
-	switch field {
-	case protectionCurrent:
-		if d.current == "" {
-			return locales.Key("messageEnterTheCurrentPassword")
-		}
+func (d *protectionDraft) request() app.ProtectionChangeRequest {
+	return app.ProtectionChangeRequest{Kind: d.kind, Current: d.current, New: d.password, Confirm: d.confirm}
+}
+
+func (d *protectionDraft) fieldError(field int, err error) locales.Text {
+	if field == app.ProtectionCurrentField && err == nil {
 		return d.verificationError
-	case protectionNew:
-		if d.password == "" {
-			return locales.Key("messageEnterANewPassword")
-		}
-		if err := vault.ValidatePassword(d.password); err != nil {
-			return locales.ErrorText(err)
-		}
-	case protectionConfirm:
-		if d.confirm == "" {
-			return locales.Key("messageEnterTheNewPasswordAgain")
-		}
-		if d.confirm != d.password {
-			return locales.Key("messageThePasswordsDoNotMatch")
-		}
 	}
-	return locales.Text{}
+	return locales.ErrorText(err)
 }
 
 func (d *protectionDraft) validate() bool {
-	fields := []int{protectionCurrent, protectionNew, protectionConfirm}
-	if d.kind == string(svccatalog.ProtectionEnable) {
-		fields = fields[1:]
-	}
-	if d.kind == string(svccatalog.ProtectionDisable) {
-		fields = fields[:1]
-	}
 	first := -1
-	for _, field := range fields {
-		message := d.fieldError(field)
+	for field, err := range d.request().FieldErrors() {
+		message := d.fieldError(field, err)
 		d.fields[field].errorText = message
 		if !message.Empty() && first == -1 {
 			first = field
@@ -479,22 +445,22 @@ func (d *protectionDraft) passwordField(c *ui.Context, field int, label string, 
 		input := uikit.PasswordInput(c, value, uikit.InputProps{
 			Label: label, Handle: &state.handle, DeferStyle: true,
 		}).Input.FillWidth()
-		first := field == protectionCurrent || d.kind == string(svccatalog.ProtectionEnable) && field == protectionNew
+		first := field == app.ProtectionCurrentField || d.kind == app.ProtectionEnable && field == app.ProtectionNewField
 		if first {
 			input.AutoFocus()
 		}
 		if input.Changed() {
 			state.errorText = locales.Text{}
 			d.errorText = locales.Text{}
-			if field == protectionCurrent {
+			if field == app.ProtectionCurrentField {
 				d.verificationError = locales.Text{}
 			}
-			if field == protectionNew && d.confirm != "" {
-				d.fields[protectionConfirm].errorText = d.fieldError(protectionConfirm)
+			if field == app.ProtectionNewField && d.confirm != "" {
+				d.fields[app.ProtectionConfirmField].errorText = locales.ErrorText(d.request().FieldErrors()[app.ProtectionConfirmField])
 			}
 		}
 		if state.focused && !input.Focused() {
-			state.errorText = d.fieldError(field)
+			state.errorText = d.fieldError(field, d.request().FieldErrors()[field])
 		}
 		state.focused = input.Focused()
 		uikit.StyleFormControl(input, state.errorText.String())
@@ -518,13 +484,8 @@ func (v *View) changeApplicationProtection(d *protectionDraft) {
 		v.invalidate()
 		return
 	}
-	protected := d.kind != string(svccatalog.ProtectionDisable)
-	req := svccatalog.ProtectionChangeRequest{
-		Kind:    svccatalog.ProtectionChangeKind(d.kind),
-		Current: d.current,
-		New:     d.password,
-		Confirm: d.confirm,
-	}
+	protected := d.kind != app.ProtectionDisable
+	req := d.request()
 	v.security.changing = true
 	d.errorText = locales.Text{}
 	v.invalidate()
@@ -535,16 +496,16 @@ func (v *View) changeApplicationProtection(d *protectionDraft) {
 		req.Current, req.New, req.Confirm = "", "", ""
 		v.runOnUI(func() {
 			v.security.changing = false
-			var cleanup *svccatalog.ProtectionCleanupError
+			var cleanup *app.ProtectionCleanupError
 			if err != nil && !errors.As(err, &cleanup) {
-				if errors.Is(err, vault.ErrUnlock) {
+				if errors.Is(err, app.ErrUnlock) {
 					d.verificationError = locales.ErrorText(err)
-					d.fields[protectionCurrent].errorText = d.verificationError
-					d.fields[protectionCurrent].handle.Focus()
+					d.fields[app.ProtectionCurrentField].errorText = d.verificationError
+					d.fields[app.ProtectionCurrentField].handle.Focus()
 				} else {
 					d.errorText = locales.ErrorText(err)
 				}
-				status := v.deps.App.Catalog().VaultStatus()
+				status := v.deps.App.VaultStatus()
 				if !status.Unlocked {
 					v.security.status = "blocked"
 					v.security.errorText = locales.ErrorText(err)

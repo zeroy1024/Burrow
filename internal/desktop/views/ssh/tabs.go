@@ -5,9 +5,9 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 // RenderTabs builds the SSH session tab strip, new-session dropdown menu, and
@@ -61,14 +61,17 @@ func (v *View) RenderTitleBarActions(c *ui.Context) {
 }
 
 func (v *View) titleBarAddMenu(c *ui.Context) {
-	snap := v.catalogSvc().Snapshot()
-	hostByID := make(map[string]svccatalog.HostRecord, len(snap.Hosts))
+	var snap app.CatalogSnapshot
+	if v.deps.App != nil {
+		snap = v.deps.App.CatalogSnapshot()
+	}
+	hostByID := make(map[string]app.HostRecord, len(snap.Hosts))
 	for _, rec := range snap.Hosts {
 		hostByID[rec.ID] = rec
 	}
 	var menu []uikit.MenuEntry
 	for _, group := range snap.Groups {
-		if group.Scope != svccatalog.ScopeSSH {
+		if group.Scope != app.ScopeSSH {
 			continue
 		}
 		entry := uikit.MenuEntry{ID: "group-" + group.ID, Label: group.Name}

@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/app/mcp"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
@@ -31,7 +31,7 @@ func TestApprovalQueueReviewByID(t *testing.T) {
 		go func() {
 			done <- q.Request(ctx, mcpctrl.ApprovalRequest{
 				OperationID: name, KeyName: name, Command: "echo " + name,
-				Connection: mcpctrl.Connection{Name: "target", Host: "127.0.0.1", User: "root", Port: 22},
+				Connection: mcpctrl.ConnectionInfo{Name: "target", Host: "127.0.0.1", User: "root", Port: 22},
 			})
 		}()
 		deadline := time.Now().Add(2 * time.Second)

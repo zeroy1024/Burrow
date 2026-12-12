@@ -64,7 +64,7 @@ func FuzzDecodeInput(f *testing.F) {
 	f.Fuzz(func(t *testing.T, toolIdx uint8, raw []byte, remotePath string) {
 		tool := tools[int(toolIdx)%len(tools)]
 		if in, err := decodeInput(tool, json.RawMessage(raw)); err == nil {
-			if in.Timeout <= 0 || in.Timeout > int(maxExecTimeout/time.Second) {
+			if in.Timeout <= 0 || in.Timeout > int(MaxExecTimeout/time.Second) {
 				t.Fatalf("decodeInput(%q) out-of-range Timeout=%d", tool, in.Timeout)
 			}
 			if in.Limit <= 0 || in.Limit > 1000 {

@@ -1,22 +1,14 @@
 package settingsview
 
 import (
-	"context"
 	"errors"
-	"os"
 	"path/filepath"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	"github.com/zeroy1024/Burrow/internal/infra/migration"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 type migrationStep int
@@ -55,33 +47,22 @@ func (v *View) StartMigrationImport() {
 	v.chooseMigration()
 }
 
-// ValidateMigrationRecords validates a staged incoming SQLite database in
-// memory without mutating any live catalog or global theme registry.
-func (v *View) ValidateMigrationRecords(ctx context.Context, db *store.Store) error {
-	if ctx == nil {
-		ctx = v.appCtx()
-	}
-	return coreapp.ValidateDatabase(ctx, db, svccatalog.Options{
-		SupportedLocales: v.supportedLocales(),
-	}, v.deps.ValidateMigrationMCP)
-}
-
 // MigrationErrorText converts migration and vault errors into localized text.
 func MigrationErrorText(err error) locales.Text {
-	var mismatch *migration.VersionMismatch
+	var mismatch *app.MigrationVersionMismatch
 	switch {
 	case errors.As(err, &mismatch):
 		if mismatch.Upgrade {
 			return locales.Format(locales.Fn("migrationUpgradeRequired"), mismatch.Current, mismatch.Exported)
 		}
 		return locales.Format(locales.Fn("migrationVersionUnsupported"), mismatch.Current, mismatch.Exported)
-	case errors.Is(err, migration.ErrVersion):
+	case errors.Is(err, app.ErrMigrationVersion):
 		return locales.Key("migrationVersionUnknown")
-	case errors.Is(err, migration.ErrInvalid):
+	case errors.Is(err, app.ErrMigrationInvalid):
 		return locales.Key("migrationPackageInvalid")
-	case errors.Is(err, migration.ErrDecrypt):
+	case errors.Is(err, app.ErrMigrationDecrypt):
 		return locales.Key("migrationDecryptFailed")
-	case errors.Is(err, vault.ErrUnlock):
+	case errors.Is(err, app.ErrUnlock):
 		return locales.Key("migrationSourceUnlockFailed")
 	default:
 		return locales.ErrorText(err)
@@ -131,7 +112,7 @@ func (v *View) migrationSettings(c *ui.Context) {
 }
 
 func migrationFilters() []desktophost.FileFilter {
-	return []desktophost.FileFilter{{Name: locales.T("migrationFileType"), Extensions: []string{migration.Extension}}}
+	return []desktophost.FileFilter{{Name: locales.T("migrationFileType"), Extensions: []string{app.MigrationExtension}}}
 }
 
 func (v *View) chooseMigration() {
@@ -140,7 +121,6 @@ func (v *View) chooseMigration() {
 	}
 	d := &migrationDraft{step: migrationChoose, busy: true}
 	v.migrationDraft = d
-	version := v.appVersion()
 	v.invalidate()
 
 	v.deps.Dialogs.OpenFileAsync(v.appCtx(), desktophost.OpenFileOptions{
@@ -160,7 +140,7 @@ func (v *View) chooseMigration() {
 			return
 		}
 		v.workers.Go(func() {
-			checkErr := migration.CheckVersion(path, version)
+			checkErr := v.deps.App.CheckMigrationVersion(path)
 			v.runOnUI(func() {
 				d.busy = false
 				if checkErr != nil {
@@ -260,7 +240,7 @@ func (v *View) discardMigrationDraft(d *migrationDraft) {
 	}
 	d.secret, d.repeat = "", ""
 	if d.stage != "" {
-		if err := os.RemoveAll(d.stage); err != nil {
+		if err := v.deps.App.DiscardMigrationDraft(d.stage); err != nil {
 			v.persistenceNotice(locales.Fn("migrationCleanupFailed"), err)
 		}
 		d.stage = ""
@@ -284,17 +264,11 @@ func (v *View) submitMigration(d *migrationDraft) {
 	d.err = locales.Text{}
 	switch d.step {
 	case migrationExport:
-		length := utf8.RuneCountInString(d.secret)
-		switch {
-		case !migration.ValidVersion(v.appVersion()):
-			d.err = MigrationErrorText(migration.ErrVersion)
-		case length < 12 || length > 128:
-			d.err = locales.Key("migrationPasswordLength")
-		case d.secret != d.repeat:
-			d.err = locales.Key("migrationPasswordsDiffer")
-		default:
-			v.exportMigration(d)
+		if err := v.deps.App.ValidateMigrationPassword(d.secret, d.repeat); err != nil {
+			d.err = MigrationErrorText(err)
+			return
 		}
+		v.exportMigration(d)
 	case migrationDecrypt, migrationUnlock:
 		if d.secret == "" {
 			d.err = locales.Key("migrationPasswordRequired")
@@ -339,7 +313,7 @@ func (v *View) exportMigration(d *migrationDraft) {
 	v.deps.Dialogs.SaveFileAsync(v.appCtx(), desktophost.SaveFileOptions{
 		Title:       locales.T("migrationExport"),
 		Filters:     migrationFilters(),
-		DefaultPath: "Burrow-" + version + "." + migration.Extension,
+		DefaultPath: "Burrow-" + version + "." + app.MigrationExtension,
 	}, func(path string, err error) {
 		if err != nil || path == "" {
 			d.busy = false
@@ -349,75 +323,33 @@ func (v *View) exportMigration(d *migrationDraft) {
 			v.invalidate()
 			return
 		}
-		suffix := "." + migration.Extension
-		if !strings.HasSuffix(strings.ToLower(path), suffix) {
-			path += suffix
-			if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+		if v.deps.PrepareExport != nil {
+			if err := v.deps.PrepareExport(); err != nil {
 				d.busy = false
-				d.err = locales.Key("migrationChooseNewName")
+				d.err = MigrationErrorText(err)
 				v.invalidate()
 				return
 			}
 		}
-		persist := func(done func(error)) {
-			if v.deps.PersistBeforeExport != nil {
-				v.deps.PersistBeforeExport(done)
-				return
-			}
-			if v.deps.App == nil || v.deps.App.Store() == nil {
-				done(nil)
-				return
-			}
-			if v.prefsLoadErr == nil {
-				if _, prefErr := v.PreferencesData(); prefErr != nil {
-					done(prefErr)
+		ctx := v.appCtx()
+		v.workers.Go(func() {
+			err := v.deps.App.ExportMigration(ctx, path, password)
+			v.runOnUI(func() {
+				d.busy = false
+				if err != nil {
+					d.err = MigrationErrorText(err)
+					v.invalidate()
 					return
 				}
-			}
-			v.awaitPersist(v.deps.App.SaveDesktopStateAsync(v.appCtx(), nil), nil, done)
-		}
-		persist(func(persistErr error) {
-			if persistErr != nil {
-				d.busy = false
-				d.err = MigrationErrorText(persistErr)
+				v.showToast(nil, desktophost.Toast{
+					ID:        "migration-exported",
+					TitleText: locales.Key("migrationExported"),
+					Tone:      uikit.ToneSuccess,
+				})
+				d.modal.Close()
 				v.invalidate()
-				return
-			}
-			v.writeMigration(d, path, password)
+			})
 		})
-	})
-}
-
-func (v *View) writeMigration(d *migrationDraft, path, password string) {
-	if v.deps.App == nil {
-		d.busy = false
-		v.invalidate()
-		return
-	}
-	dir := v.dataDirectory()
-	version := v.appVersion()
-	ch := v.deps.App.PersistWriter().SubmitAsync(v.appCtx(), func(ctx context.Context) error {
-		return migration.Export(ctx, v.coreVault(), migration.ExportOptions{
-			Directory:   dir,
-			Destination: path,
-			Version:     version,
-			Password:    password,
-		})
-	})
-	v.awaitPersist(ch, nil, func(err error) {
-		d.busy = false
-		if err != nil {
-			d.err = MigrationErrorText(err)
-			v.invalidate()
-			return
-		}
-		v.showToast(nil, desktophost.Toast{
-			ID:        "migration-exported",
-			TitleText: locales.Key("migrationExported"),
-			Tone:      uikit.ToneSuccess,
-		})
-		d.modal.Close()
-		v.invalidate()
 	})
 }
 
@@ -426,42 +358,20 @@ func (v *View) validateMigration(d *migrationDraft) {
 	password := d.secret
 	d.secret = ""
 	stage, step, path := d.stage, d.step, d.path
-	dir := v.dataDirectory()
-	version := v.appVersion()
 	ctx := v.appCtx()
-	var liveStore *store.Store
-	if v.deps.App != nil {
-		liveStore = v.deps.App.Store()
-	}
 	v.invalidate()
 
 	v.workers.Go(func() {
 		var err error
 		var requiresPassword bool
 		if step == migrationUnlock {
-			unlock := []byte(password)
-			err = migration.VerifyPassword(ctx, stage, unlock)
-			clear(unlock)
+			err = v.deps.App.VerifyMigrationPassword(ctx, stage, password)
 		} else {
-			stage, err = migration.Extract(ctx, migration.ImportOptions{
-				Directory: dir,
-				Source:    path,
-				Version:   version,
-				Password:  password,
-			})
-			if err == nil {
-				requiresPassword, err = migration.Preflight(ctx, liveStore, stage, func(db *store.Store) error {
-					return v.ValidateMigrationRecords(ctx, db)
-				})
-				if err != nil {
-					err = errors.Join(err, os.RemoveAll(stage))
-					stage = ""
-				}
-			}
+			stage, requiresPassword, err = v.deps.App.InspectMigration(ctx, path, password)
 		}
 		if ctx.Err() != nil {
 			if stage != "" && step != migrationUnlock {
-				_ = os.RemoveAll(stage)
+				_ = v.deps.App.DiscardMigrationDraft(stage)
 			}
 			return
 		}

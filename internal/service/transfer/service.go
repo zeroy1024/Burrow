@@ -268,7 +268,7 @@ func (s *Service) Task(id int) (TaskSnapshot, bool) {
 	return snapshotTask(task), true
 }
 
-// TasksForView returns immutable snapshots for all tasks currently attached to
+// TasksForView returns immutable snapshots for desktop tasks attached to
 // viewID.
 func (s *Service) TasksForView(viewID string) []TaskSnapshot {
 	if viewID == "" {
@@ -278,7 +278,7 @@ func (s *Service) TasksForView(viewID string) []TaskSnapshot {
 	defer s.mu.Unlock()
 	var out []TaskSnapshot
 	for _, task := range s.queue.Tasks {
-		if task.Session != nil && task.Session.ViewID == viewID {
+		if task.MCP == nil && task.Session != nil && task.Session.ViewID == viewID {
 			out = append(out, snapshotTask(task))
 		}
 	}
@@ -407,7 +407,7 @@ func (s *Service) AckFailureNotice(id int) {
 	s.mu.Lock()
 	task := s.findTaskLocked(id)
 	changed := false
-	if task != nil && task.FailureNotice {
+	if task != nil && task.MCP == nil && task.FailureNotice {
 		task.FailureNotice = false
 		s.bumpLocked()
 		changed = true
@@ -746,12 +746,12 @@ func (s *Service) ExecuteDirect(ctx context.Context, job *Job, source, target fi
 	return job.Execute(ctx, run, source, target, &s.queue.Locks)
 }
 
-// Pause pauses a queued or running task by ID. Pausing an already paused, done,
+// Pause pauses an owned queued or running task. Pausing an already paused, done,
 // failed, or removal-pending task is a benign no-op.
-func (s *Service) Pause(id int) error {
+func (s *Service) Pause(id int, owner Owner) error {
 	s.mu.Lock()
 	task := s.findTaskLocked(id)
-	if task == nil {
+	if task == nil || ownerOf(task) != owner {
 		s.mu.Unlock()
 		return ErrTaskNotFound
 	}
@@ -778,16 +778,16 @@ func (s *Service) Pause(id int) error {
 
 // Resume returns a paused, failed, or cleanup-pending task back to the
 // scheduling queue.
-func (s *Service) Resume(id int) error {
-	return s.resumeByID(id, false)
+func (s *Service) Resume(id int, owner Owner) error {
+	return s.resumeByID(id, owner, false)
 }
 
 // Retry retries a failed or cleanup-pending task by ID.
-func (s *Service) Retry(id int) error {
-	return s.resumeByID(id, true)
+func (s *Service) Retry(id int, owner Owner) error {
+	return s.resumeByID(id, owner, true)
 }
 
-func (s *Service) resumeByID(id int, retryOnly bool) error {
+func (s *Service) resumeByID(id int, owner Owner, retryOnly bool) error {
 	if check := s.opts.CheckAdmission; check != nil {
 		if err := check(); err != nil {
 			return err
@@ -795,21 +795,20 @@ func (s *Service) resumeByID(id int, retryOnly bool) error {
 	}
 	s.mu.Lock()
 	task := s.findTaskLocked(id)
-	if task == nil {
+	if task == nil || ownerOf(task) != owner {
 		s.mu.Unlock()
 		return ErrTaskNotFound
 	}
-	isMCP := task.MCP != nil
 	s.mu.Unlock()
 
 	hooks := s.currentMCPHooks()
-	if isMCP && hooks.MCPAccepting != nil && !hooks.MCPAccepting() {
+	if owner == OwnerMCP && hooks.MCPAccepting != nil && !hooks.MCPAccepting() {
 		return errcode.New("messageTheMcpServiceIsOffThisTaskCannotBeResumed")
 	}
 
 	s.mu.Lock()
 	task = s.findTaskLocked(id)
-	if task == nil {
+	if task == nil || ownerOf(task) != owner {
 		s.mu.Unlock()
 		return ErrTaskNotFound
 	}
@@ -857,10 +856,10 @@ func (s *Service) resumeByID(id int, retryOnly bool) error {
 
 // Remove cancels and removes a task by ID. If temporary staging files remain on
 // the destination, the task enters cleanup and is deleted once cleanup succeeds.
-func (s *Service) Remove(id int) error {
+func (s *Service) Remove(id int, owner Owner) error {
 	s.mu.Lock()
 	task := s.findTaskLocked(id)
-	if task == nil {
+	if task == nil || ownerOf(task) != owner {
 		s.mu.Unlock()
 		return ErrTaskNotFound
 	}
@@ -967,13 +966,12 @@ func (s *Service) ResumeAll(viewID string) {
 	}
 }
 
-// ClearFinished removes completed (Done) tasks belonging to viewID, or all
-// completed non-active tasks when viewID is empty.
+// ClearFinished removes completed desktop tasks for viewID, or for all views when empty.
 func (s *Service) ClearFinished(viewID string) {
 	s.mu.Lock()
 	before := len(s.queue.Tasks)
 	s.queue.Tasks = slices.DeleteFunc(s.queue.Tasks, func(task *Task[SessionSpec]) bool {
-		if task.State != Done || task.Run != nil {
+		if task.MCP != nil || task.State != Done || task.Run != nil {
 			return false
 		}
 		if viewID == "" {
@@ -1831,6 +1829,7 @@ func (s *Service) resolveConflict(
 		return 0, ErrConflictCanceled
 	}
 
+	owner := ownerOf(task)
 	var conflictCtx context.Context
 	var cancelConflict context.CancelFunc
 	if s.opts.ConflictTimeout > 0 {
@@ -1909,7 +1908,7 @@ func (s *Service) resolveConflict(
 	}
 
 	if res.action == ConflictPause {
-		if err := s.Pause(task.ID); err != nil {
+		if err := s.Pause(task.ID, owner); err != nil {
 			return 0, err
 		}
 		return 0, context.Canceled

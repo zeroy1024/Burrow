@@ -76,7 +76,7 @@ func TestFailureDynamicFormattingAndUnwrap(t *testing.T) {
 	// Interception composite reasons avoid %!(EXTRA ...) in headless mode.
 	errcode.SetFormatter(nil)
 	s, _, _ := newTestService(t, &testMCPBackend{
-		connections: []Connection{{ID: "c1", Name: "ssh", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "u", Identity: "id1"}},
+		connections: []Connection{{ConnectionInfo: ConnectionInfo{ID: "c1", Name: "ssh", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "u", Identity: "id1"}}},
 	})
 	if err := s.SavePolicy(t.Context(), store.MCPPolicy{
 		Name: "block-rm", Category: "ssh", Enabled: true, AllConnections: true, AllKeys: true,
@@ -85,7 +85,7 @@ func TestFailureDynamicFormattingAndUnwrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	denyErr := s.CheckCommand(t.Context(), "k1", "c1", "sudo rm -rf /tmp/a; sudo rm -rf /tmp/b")
-	if errorCode(denyErr) != "intercepted" {
+	if ErrorCode(denyErr) != "intercepted" {
 		t.Fatalf("CheckCommand = %v, want intercepted", denyErr)
 	}
 	if msg := denyErr.Error(); strings.Contains(msg, "%!(") || !strings.Contains(msg, "block-rm") {

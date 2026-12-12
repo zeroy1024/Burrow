@@ -5,31 +5,23 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
-	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 const maxClosedTabs = 20
 
-var (
-	_ host.ModalSource         = (*View)(nil)
-	_ coreapp.ConflictResolver = (*View)(nil)
-)
+var _ host.ModalSource = (*View)(nil)
 
-// View owns the dual-pane file browser sessions, file operation modals,
-// transfer dock projection, and Ch3 transfer conflict queue.
+// View owns the dual-pane file browser sessions, transfer dock, and dialogs.
 type View struct {
 	deps Deps
 
@@ -42,7 +34,6 @@ type View struct {
 	closedTabs   []*fileSession
 	active       int
 	nextSession  int
-	nextGroup    int
 	tabScroll    ui.ScrollState
 	localOpen    bool
 	activeRemote bool
@@ -59,11 +50,7 @@ type View struct {
 	transfers            transferDockState
 	lastTransferWriteErr string
 
-	conflictMu           sync.Mutex
-	activeConflict       *fileConflict
-	conflicts            []*fileConflict
-	activeConflictViewID string
-	dialogOpen           bool
+	activeConflict *fileConflict
 }
 
 // New constructs a standalone file browser and transfer dock view.
@@ -84,7 +71,7 @@ func New(deps Deps) *View {
 		ctx:          ctx,
 		cancel:       cancel,
 		activeRemote: true,
-		ratio:        svccatalog.DefaultFileSplitRatio,
+		ratio:        app.DefaultFileSplitRatio,
 		localPaths:   map[string]string{},
 	}
 	v.SyncFilePrefs()
@@ -103,7 +90,9 @@ func (v *View) Close() {
 	if v.cancel != nil {
 		v.cancel()
 	}
-	v.CancelAllConflicts()
+	if v.deps.Conflicts != nil {
+		v.deps.Conflicts.Close()
+	}
 	v.ownedWG.Wait()
 	v.ClearTransientGestures()
 	for _, session := range v.sessions {
@@ -136,22 +125,22 @@ func (v *View) ActiveModal() string {
 	return ""
 }
 
-// SyncFilePrefs reloads file pane and transfer dock preferences from App.Catalog()
+// SyncFilePrefs reloads file pane and transfer dock preferences from the catalog snapshot
 // when no file-prefs load error is present.
 func (v *View) SyncFilePrefs() error {
 	if v == nil || v.deps.App == nil {
 		return nil
 	}
-	loadErr := v.deps.App.Catalog().LoadErrors().FilePrefs
+	loadErr := v.deps.App.LoadErrors().FilePrefs
 	if loadErr != nil {
 		return loadErr
 	}
-	v.ApplyFilePrefs(v.deps.App.Catalog().Snapshot().FilePrefs)
+	v.ApplyFilePrefs(v.deps.App.CatalogSnapshot().FilePrefs)
 	return nil
 }
 
 // ApplyFilePrefs updates the view's local pane and transfer dock preferences.
-func (v *View) ApplyFilePrefs(prefs svccatalog.FilePrefs) {
+func (v *View) ApplyFilePrefs(prefs app.FilePrefs) {
 	if v == nil {
 		return
 	}
@@ -159,7 +148,7 @@ func (v *View) ApplyFilePrefs(prefs svccatalog.FilePrefs) {
 	if prefs.LocalRatio > 0 && prefs.LocalRatio < 1 {
 		v.ratio = prefs.LocalRatio
 	} else {
-		v.ratio = svccatalog.DefaultFileSplitRatio
+		v.ratio = app.DefaultFileSplitRatio
 	}
 	v.localPaths = maps.Clone(prefs.LocalPaths)
 	if v.localPaths == nil {
@@ -179,11 +168,11 @@ func (v *View) ApplyFilePrefs(prefs svccatalog.FilePrefs) {
 }
 
 // FilePrefs returns a deep copy of the view's current persistable FilePrefs.
-func (v *View) FilePrefs() svccatalog.FilePrefs {
+func (v *View) FilePrefs() app.FilePrefs {
 	if v == nil {
-		return svccatalog.DefaultFilePrefs()
+		return app.DefaultFilePrefs()
 	}
-	return svccatalog.FilePrefs{
+	return app.FilePrefs{
 		LocalPaneOpen:         v.localOpen,
 		LocalRatio:            v.ratio,
 		LocalPaths:            maps.Clone(v.localPaths),
@@ -196,13 +185,10 @@ func (v *View) FilePrefs() svccatalog.FilePrefs {
 func (v *View) writeFilePreferences() error {
 	prefs := v.FilePrefs()
 	if v.deps.App != nil {
-		if loadErr := v.deps.App.Catalog().LoadErrors().FilePrefs; loadErr != nil {
-			return locales.Errf("messageTheOriginalConfigurationCouldNotBeReadOverwritingBlocked", loadErr)
-		}
-		if err := v.deps.App.Catalog().UpdateFilePrefs(prefs); err != nil {
+		if err := v.deps.App.UpdateFilePrefs(prefs); err != nil {
 			return err
 		}
-	} else if err := svccatalog.ValidateFilePrefs(prefs); err != nil {
+	} else if err := app.ValidateFilePrefs(prefs); err != nil {
 		return err
 	}
 	if v.deps.SaveFilePrefs != nil {
@@ -282,7 +268,7 @@ func (v *View) RenderTitleBar(c *ui.Context, opts TitleBarOptions) ui.Element {
 }
 
 // RenderTabs renders the file session tab strip and add-site button. When
-// buildAdd is nil, a default ScopeFiles catalog menu is rendered from App.Catalog().
+// buildAdd is nil, a default ScopeFiles catalog menu is rendered from the catalog snapshot.
 func (v *View) RenderTabs(c *ui.Context, buildAdd func()) {
 	if buildAdd == nil {
 		buildAdd = func() { v.renderDefaultAddMenu(c) }
@@ -313,13 +299,13 @@ func (v *View) renderDefaultAddMenu(c *ui.Context) {
 	label := locales.T("messageNewFileSession")
 	var menu []uikit.MenuEntry
 	if v.deps.App != nil {
-		snap := v.deps.App.Catalog().Snapshot()
-		hostsByID := make(map[string]svccatalog.HostRecord, len(snap.Hosts))
+		snap := v.deps.App.CatalogSnapshot()
+		hostsByID := make(map[string]app.HostRecord, len(snap.Hosts))
 		for _, rec := range snap.Hosts {
 			hostsByID[rec.ID] = rec
 		}
 		for _, group := range snap.Groups {
-			if group.Scope != svccatalog.ScopeFiles {
+			if group.Scope != app.ScopeFiles {
 				continue
 			}
 			entry := uikit.MenuEntry{ID: "group-" + group.ID, Label: group.Name}
@@ -432,16 +418,15 @@ func (v *View) RenderModals(c *ui.Context) {
 	v.renderCloseTabModal(c)
 }
 
-// Tick refreshes transfer write-error / failure-notice toasts and advances
-// queued conflicts even while another workspace section is visible.
+// Tick refreshes transfer persistence and failure notices.
 func (v *View) Tick() {
 	v.tickTransfers()
 }
 
 // OnTransferComplete handles core transfer completion callbacks by refreshing
 // the destination pane on the UI thread.
-func (v *View) OnTransferComplete(task svctransfer.TaskSnapshot) {
-	if task.Owner != svctransfer.OwnerDesktop {
+func (v *View) OnTransferComplete(task app.TransferTask) {
+	if task.Owner != app.OwnerDesktop {
 		return
 	}
 	v.runOnUI(func() {
@@ -457,23 +442,11 @@ func (v *View) OpenHost(hostID string) {
 	if v == nil || v.deps.App == nil || hostID == "" {
 		return
 	}
-	rec, ok := v.deps.App.Catalog().HostByID(hostID)
+	ep, profileID, ok := v.deps.App.FileHost(hostID)
 	if !ok {
 		return
 	}
-	ep := svccatalog.CloneEndpoint(rec.Endpoint)
-	temporary := false
-	profileID := rec.ID
-	if rec.Scope() != svccatalog.ScopeFiles {
-		ep.Protocol = "sftp"
-		ep.SSH = nil
-		if ep.Files == nil {
-			ep.Files = &profile.FileOptions{Encoding: "UTF-8"}
-		}
-		temporary = true
-		profileID = ""
-	}
-	session := v.newFileSession(profileID, ep, temporary, nil, "")
+	session := v.newFileSession(profileID, ep, profileID == "", nil, "")
 	v.sessions = append(v.sessions, session)
 	v.active = len(v.sessions) - 1
 	v.notifyActiveViewsChanged()
@@ -486,24 +459,11 @@ func (v *View) OpenHost(hostID string) {
 }
 
 // OpenEndpoint opens an ad-hoc temporary SFTP/FTP file session tab with an
-// optional temporary password forwarded to conn.Service.
+// optional password for this connection.
 func (v *View) OpenEndpoint(ep profile.Endpoint, tempPassword string) {
 	if v == nil {
 		return
 	}
-	ep = svccatalog.CloneEndpoint(ep)
-	switch strings.ToLower(ep.Protocol) {
-	case "", "ssh":
-		ep.Protocol = "sftp"
-	case "ftps":
-		ep.Protocol = "ftp"
-		if ep.Files == nil {
-			ep.Files = &profile.FileOptions{Encoding: "UTF-8", FTPMode: "passive", FTPTLS: "explicit"}
-		} else if ep.Files.FTPTLS == "" || ep.Files.FTPTLS == "none" {
-			ep.Files.FTPTLS = "explicit"
-		}
-	}
-	svccatalog.InitializeEndpoint(&ep)
 	session := v.newFileSession("", ep, true, nil, tempPassword)
 	v.sessions = append(v.sessions, session)
 	v.active = len(v.sessions) - 1
@@ -545,8 +505,6 @@ func (v *View) SelectTab(index int) {
 		v.deps.OnBeforeActivateTab()
 	}
 	v.active = index
-	v.syncConflictViewState()
-	v.advanceConflicts()
 	v.notifyWorkspaceChanged()
 	v.markDirty()
 }
@@ -771,8 +729,8 @@ func (v *View) HasGatewayRef(gatewayID string) bool {
 				return true
 			}
 		}
-		if s.connection != nil && s.connection.endpoint.GatewayRoute != nil {
-			if slices.ContainsFunc(*s.connection.endpoint.GatewayRoute, func(h profile.GatewayHop) bool { return h.ID == gatewayID }) {
+		if s.connection != nil && s.connection.Endpoint.GatewayRoute != nil {
+			if slices.ContainsFunc(*s.connection.Endpoint.GatewayRoute, func(h profile.GatewayHop) bool { return h.ID == gatewayID }) {
 				return true
 			}
 		}
@@ -805,7 +763,7 @@ func (v *View) HasSSHJumpRef(profileID string) bool {
 		if checkRoute(s.endpoint.GatewayRoute) {
 			return true
 		}
-		return s.connection != nil && checkRoute(s.connection.endpoint.GatewayRoute)
+		return s.connection != nil && checkRoute(s.connection.Endpoint.GatewayRoute)
 	}
 	return slices.ContainsFunc(v.sessions, has) || slices.ContainsFunc(v.closedTabs, has)
 }
@@ -835,7 +793,7 @@ func (v *View) KeyUseRefs(keyID string) []string {
 		}
 		add(s.endpoint.Config)
 		if s.connection != nil {
-			add(s.connection.endpoint.Config)
+			add(s.connection.Endpoint.Config)
 		}
 	}
 	for _, s := range v.sessions {
@@ -953,7 +911,7 @@ func (v *View) AppendWorkspaceSnapshot(dst *workspace.Snapshot, excludeProfileID
 		nextConnID++
 		id := nextConnID
 		groups[group] = id
-		stored := snapshotWorkspaceSession(group.endpoint, true, 0)
+		stored := snapshotWorkspaceSession(group.Endpoint, true, 0)
 		dst.Connections = append(dst.Connections, workspace.Connection{ID: id, Endpoint: stored.Endpoint})
 		return id
 	}
@@ -983,7 +941,7 @@ func (v *View) AppendWorkspaceSnapshot(dst *workspace.Snapshot, excludeProfileID
 }
 
 func snapshotWorkspaceSession(endpoint profile.Endpoint, temporary bool, connection int) workspace.Session {
-	stored := svccatalog.CloneEndpoint(endpoint)
+	stored := profile.CloneEndpoint(endpoint)
 	profileID := ""
 	if !temporary {
 		profileID = stored.ID
@@ -1007,12 +965,12 @@ func (v *View) RestoreWorkspace(saved *workspace.Snapshot) {
 		if isFTPProtocol(conn.Endpoint.Protocol) {
 			continue
 		}
-		ep := svccatalog.CloneEndpoint(conn.Endpoint)
+		ep := profile.CloneEndpoint(conn.Endpoint)
 		groups[conn.ID] = v.newConnectionGroup(ep)
 	}
 	for _, stored := range saved.FileTabs {
-		ep := svccatalog.CloneEndpoint(stored.Session.Endpoint)
-		svccatalog.InitializeEndpoint(&ep)
+		ep := profile.CloneEndpoint(stored.Session.Endpoint)
+		profile.InitializeEndpoint(&ep)
 		profileID := ""
 		if !stored.Session.Temporary && stored.Session.ProfileID != "" && v.hasCatalogHost(stored.Session.ProfileID) {
 			profileID = stored.Session.ProfileID
@@ -1054,7 +1012,7 @@ func (v *View) hasCatalogHost(id string) bool {
 	if v.deps.App == nil || id == "" {
 		return false
 	}
-	return v.deps.App.Catalog().HasHost(id)
+	return v.deps.App.HasHost(id)
 }
 
 func (v *View) currentSession() *fileSession {
@@ -1099,10 +1057,7 @@ func (v *View) closeSessionAt(index int) {
 	closedActive := index == v.active
 	v.sessions = slices.Delete(v.sessions, index, index+1)
 	if v.deps.App != nil && closed.restoreID != "" {
-		v.deps.App.Transfer().DetachView(closed.restoreID)
-		if isFTPProtocol(closed.endpoint.Protocol) && !v.hasTransfersForRestoreID(closed.restoreID) {
-			v.deps.App.Conn().CloseGroup(svcconn.ScopeTerminal, closed.restoreID)
-		}
+		v.deps.App.DetachFileView(closed.restoreID, closed.endpoint)
 	}
 	switch {
 	case len(v.sessions) == 0:
@@ -1113,7 +1068,6 @@ func (v *View) closeSessionAt(index int) {
 		v.active = len(v.sessions) - 1
 	}
 	v.notifyActiveViewsChanged()
-	v.advanceConflicts()
 	v.notifyWorkspaceChanged()
 	if closedActive && len(v.sessions) > 0 && v.isFilesSectionActive() {
 		v.FocusActivePane()
@@ -1121,33 +1075,6 @@ func (v *View) closeSessionAt(index int) {
 	v.markDirty()
 }
 
-func (v *View) hasTransfersForRestoreID(restoreID string) bool {
-	if v.deps.App == nil || restoreID == "" {
-		return false
-	}
-	for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
-		if task.Owner == svctransfer.OwnerDesktop && (task.RestoreID == restoreID || task.ViewID == restoreID) {
-			return true
-		}
-	}
-	return false
-}
-
 func (v *View) setDialog(dialog *fileActionDialog) {
 	v.dialog = dialog
-	v.syncConflictViewState()
-}
-
-func (v *View) syncConflictViewState() {
-	activeID := ""
-	if v.isFilesSectionActive() {
-		if session := v.currentSession(); session != nil {
-			activeID = session.restoreID
-		}
-	}
-	dialogOpen := v.dialog != nil
-	v.conflictMu.Lock()
-	v.activeConflictViewID = activeID
-	v.dialogOpen = dialogOpen
-	v.conflictMu.Unlock()
 }

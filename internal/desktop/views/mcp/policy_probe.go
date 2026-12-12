@@ -6,18 +6,18 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 type policyProbeForm struct {
-	input    mcpctrl.PolicyProbe
+	input    mcpadmin.PolicyProbe
 	category int
 	scroll   ui.ScrollState
 	busy     bool
 	err      error
-	result   *mcpctrl.PolicyPreview
+	result   *mcpadmin.PolicyPreview
 }
 
 func (v *View) openProbe() {
@@ -35,7 +35,7 @@ func (v *View) runProbe(form *policyProbeForm) {
 	form.err, form.result = nil, nil
 	ctx := v.ctx()
 	v.goWorker(func() {
-		result, err := ctrl.Service().PreviewPolicy(ctx, input)
+		result, err := ctrl.PreviewPolicy(ctx, input)
 		v.runOnUI(func() {
 			if v.state.probe != form {
 				return

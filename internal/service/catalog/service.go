@@ -86,18 +86,6 @@ type Snapshot struct {
 	VaultStatus      VaultStatus               `json:"vaultStatus"`
 }
 
-// Checkpoint captures a deep copy of the catalog entities (hosts, groups,
-// gateways, default gateway, keys) so callers can roll back optimistic edits
-// when durable persistence fails.
-type Checkpoint struct {
-	hosts            []HostRecord
-	groups           []GroupRecord
-	nextGroupID      int
-	gateways         []GatewayRecord
-	defaultGatewayID string
-	keys             []store.Key
-}
-
 // Service is the single mutex-protected serial owner of host catalog, groups,
 // gateways, managed key metadata, host facts, preferences, file preferences,
 // terminal theme configuration, and vault lifecycle/secrets.
@@ -462,63 +450,55 @@ func (s *Service) Snapshot() Snapshot {
 	}
 }
 
-// Checkpoint captures a deep copy of catalog entities for rollback on save error.
-func (s *Service) Checkpoint() Checkpoint {
+// Edit prepares a private catalog and publishes it only after commit succeeds.
+// The caller serializes edits. Preferences, host facts and vault state remain
+// live throughout the write and are never replaced by an older snapshot.
+func (s *Service) Edit(commit func(draft *Service) error) error {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	cp := Checkpoint{
+	if s.catalogLoadErr != nil {
+		err := fmt.Errorf("catalog was not loaded: %w", s.catalogLoadErr)
+		s.mu.RUnlock()
+		return err
+	}
+	draft := &Service{
 		hosts:            make([]HostRecord, len(s.hosts)),
 		groups:           make([]GroupRecord, len(s.groups)),
 		nextGroupID:      s.nextGroupID,
 		gateways:         make([]GatewayRecord, len(s.gateways)),
 		defaultGatewayID: s.defaultGatewayID,
 		keys:             make([]store.Key, len(s.keys)),
+		vault:            s.vault,
+		vaultStatus:      s.vaultStatus,
 	}
 	for i, h := range s.hosts {
-		cp.hosts[i] = h.Clone()
+		draft.hosts[i] = h.Clone()
 	}
 	for i, g := range s.groups {
-		cp.groups[i] = g.Clone()
+		draft.groups[i] = g.Clone()
 	}
 	for i, g := range s.gateways {
-		cp.gateways[i] = g.Clone()
+		draft.gateways[i] = g.Clone()
 	}
 	for i, k := range s.keys {
-		cp.keys[i] = cloneKey(k)
+		draft.keys[i] = cloneKey(k)
 	}
-	return cp
-}
-
-// Restore rolls back catalog entities to a previously captured Checkpoint.
-func (s *Service) Restore(cp Checkpoint) {
+	s.mu.RUnlock()
+	draft.rebuildHostIndexLocked()
+	if err := commit(draft); err != nil {
+		return err
+	}
 	s.mu.Lock()
-	s.hosts = make([]HostRecord, len(cp.hosts))
-	for i, h := range cp.hosts {
-		s.hosts[i] = h.Clone()
-	}
-	s.groups = make([]GroupRecord, len(cp.groups))
-	for i, g := range cp.groups {
-		s.groups[i] = g.Clone()
-	}
-	s.nextGroupID = cp.nextGroupID
-	s.gateways = make([]GatewayRecord, len(cp.gateways))
-	for i, g := range cp.gateways {
-		s.gateways[i] = g.Clone()
-	}
-	s.defaultGatewayID = cp.defaultGatewayID
-	s.keys = make([]store.Key, len(cp.keys))
-	for i, k := range cp.keys {
-		s.keys[i] = cloneKey(k)
-	}
-	s.rebuildHostIndexLocked()
+	s.hosts, s.hostIndex = draft.hosts, draft.hostIndex
+	s.groups, s.nextGroupID = draft.groups, draft.nextGroupID
+	s.gateways, s.defaultGatewayID = draft.gateways, draft.defaultGatewayID
+	s.keys = draft.keys
 	s.rev++
 	dirty := s.onDirty
 	s.mu.Unlock()
-
 	if dirty != nil {
 		dirty()
 	}
+	return nil
 }
 
 // EncodeStoreCatalog validates and serializes the catalog state into a

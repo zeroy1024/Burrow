@@ -5,30 +5,29 @@ package filesview
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
-	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 // Deps injects headless services, desktop host adapters, theme preferences, and
 // persistence/notification hooks into View. All fields are nil-safe for tests.
 type Deps struct {
-	App           *coreapp.App
+	App           *app.App
+	Conflicts     *app.ConflictQueue
 	Host          host.ShellActions
 	Dialogs       host.Dialogs
 	Theme         func() *theme.Theme
 	ThemeEnv      func() host.ThemeEnv
-	SaveFilePrefs func(svccatalog.FilePrefs)
+	SaveFilePrefs func(app.FilePrefs)
 	SaveWorkspace func()
 	OnDirty       func()
 
@@ -168,7 +167,6 @@ func (v *View) notifyWorkspaceChanged() {
 }
 
 func (v *View) notifyActiveViewsChanged() {
-	v.syncConflictViewState()
 	if v.deps.OnActiveViewsChanged != nil {
 		v.deps.OnActiveViewsChanged(v.ActiveViewIDs())
 	}
@@ -209,18 +207,15 @@ func (v *View) businessReady() bool {
 	return v.deps.App.BusinessReady()
 }
 
-func (v *View) preferences() svccatalog.Preferences {
+func (v *View) preferences() app.Preferences {
 	if v.deps.App != nil {
-		return v.deps.App.Catalog().Snapshot().Preferences
+		return v.deps.App.Preferences()
 	}
-	return svccatalog.DefaultPreferences(svccatalog.DefaultTerminalConfig())
+	return app.DefaultPreferences()
 }
 
 func (v *View) siteDeletionPending(profileID string) bool {
 	return v.deps.App != nil && profileID != "" && v.deps.App.SiteDeletionPending(profileID)
 }
 
-func isFTPProtocol(protocol string) bool {
-	p := strings.ToLower(protocol)
-	return p == "ftp" || p == "ftps"
-}
+func isFTPProtocol(protocol string) bool { return app.IsFTP(protocol) }

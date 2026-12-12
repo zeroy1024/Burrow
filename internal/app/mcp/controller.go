@@ -1,9 +1,6 @@
-// Package mcp provides Burrow's headless L4 MCP protocol entrypoint, control
-// surface, Ch3 command approval queue, and bounded live AI activity stream.
-//
-// It composes *app.App, service/catalog, service/conn (strictly under
-// conn.ScopeMCP), service/transfer, and store.Store without
-// any UI framework or localization runtime dependencies.
+// Package mcp implements Burrow's MCP application operations, independent of
+// the transport and UI. The controller owns authorization, approvals, audit
+// and tasks, with connections isolated under conn.ScopeMCP.
 package mcp
 
 import (
@@ -14,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
@@ -23,7 +21,7 @@ import (
 var (
 	// ErrAppUnavailable reports that the application is locked, migrating,
 	// booting, or quitting and cannot serve MCP requests.
-	ErrAppUnavailable = errcode.New("messageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain")
+	ErrAppUnavailable = mcpadmin.ErrAppUnavailable
 
 	// ErrControllerClosed reports operations invoked after Controller.Close.
 	ErrControllerClosed = errors.New("MCP controller is closed")
@@ -80,7 +78,7 @@ type Options struct {
 	OnStartFault func(error)
 }
 
-// Controller is the headless L4 coordinator for Burrow's MCP subsystem.
+// Controller coordinates MCP operations and lifecycle.
 // It owns the Service, headless Backend, Ch3 ApprovalQueue,
 // and bounded ActivityStore, wiring lifecycle shutdown, memory trimming,
 // transfer queue hooks, and ScopeMCP prompt observation onto *app.App.
@@ -99,7 +97,7 @@ type Controller struct {
 
 	mu          sync.RWMutex
 	rev         uint64
-	connections []Connection
+	connections []ConnectionInfo
 
 	closing     atomic.Bool
 	closed      atomic.Bool
@@ -115,7 +113,7 @@ type Controller struct {
 
 // New constructs a headless MCP Controller bound to an already-booted *app.App.
 // It attaches lifecycle, transfer, and prompt handlers to the headless core.
-func New(a *app.App, opts Options) (*Controller, error) {
+func New(a *app.App, newServer ServerFactory, opts Options) (*Controller, error) {
 	if a == nil {
 		return nil, errors.New("app is required")
 	}
@@ -163,7 +161,7 @@ func New(a *app.App, opts Options) (*Controller, error) {
 	if version == "" {
 		version = "dev"
 	}
-	svc, err := NewService(a.Context(), db, c.backend, version, c.markDataDirty)
+	svc, err := NewService(a.Context(), db, c.backend, version, c.markDataDirty, newServer)
 	if err != nil {
 		c.activity.Close()
 		c.approvals.Close()
@@ -248,20 +246,20 @@ func (c *Controller) markDirty() {
 }
 
 func (c *Controller) setCachedConnections(conns []Connection) {
-	sanitized := make([]Connection, len(conns))
+	sanitized := make([]ConnectionInfo, len(conns))
 	for i, item := range conns {
-		sanitized[i] = sanitizeConnection(item)
+		sanitized[i] = cloneConnectionInfo(item.ConnectionInfo)
 	}
 	c.mu.Lock()
 	c.connections = sanitized
 	c.mu.Unlock()
 }
 
-func (c *Controller) cachedConnections() []Connection {
+func (c *Controller) cachedConnections() []ConnectionInfo {
 	c.mu.RLock()
-	out := make([]Connection, len(c.connections))
+	out := make([]ConnectionInfo, len(c.connections))
 	for i, item := range c.connections {
-		out[i] = sanitizeConnection(item)
+		out[i] = cloneConnectionInfo(item)
 	}
 	c.mu.RUnlock()
 	return out

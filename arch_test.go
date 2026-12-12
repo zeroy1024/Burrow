@@ -98,10 +98,12 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/service/monitor":  layerL2Service,
 		"internal/service/transfer": layerL2Service,
 
-		// L3App: L0Domain + Design + L1Infra + L2Service.
-		"internal/app": layerL3App,
+		// L3App: the optional MCP module composes App and the admin contract.
+		"internal/app":          layerL3App,
+		"internal/app/mcp":      layerL3App,
+		"internal/app/mcpadmin": layerL3App,
 
-		// L4MCP: L0Domain + Design + L1Infra + L2Service + L3App.
+		// L4MCP: the HTTP and SDK adapter consumes the MCP application API.
 		"internal/mcp": layerL4MCP,
 
 		// L4Desktop: desktop entry, host adapter, locales, UI kit, VT, views, and shell.
@@ -124,9 +126,9 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		layerDesign:    {layerDesign},
 		layerL1Infra:   {layerL0Domain, layerL1Infra},
 		layerL2Service: {layerL0Domain, layerDesign, layerL1Infra},
-		layerL3App:     {layerL0Domain, layerDesign, layerL1Infra, layerL2Service},
-		layerL4MCP:     {layerL0Domain, layerDesign, layerL1Infra, layerL2Service, layerL3App},
-		layerL4Desktop: {layerL0Domain, layerDesign, layerL1Infra, layerL2Service, layerL3App, layerL4MCP, layerL4Desktop},
+		layerL3App:     {layerL0Domain, layerDesign, layerL1Infra, layerL2Service, layerL3App},
+		layerL4MCP:     {layerL0Domain, layerL3App},
+		layerL4Desktop: {layerL0Domain, layerDesign, layerL3App, layerL4Desktop},
 	}
 
 	seen := make(map[string]bool, len(pkgLayers))
@@ -151,6 +153,7 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		}
 		seen[pkgDir] = true
 
+		client := srcLayer == layerL4MCP || pkgDir == "internal/desktop/shell" || strings.HasPrefix(pkgDir, "internal/desktop/views/")
 		file, parseErr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
 		if parseErr != nil {
 			return parseErr
@@ -159,6 +162,15 @@ func TestPackageLayerBoundaries(t *testing.T) {
 			imp, unquoteErr := strconv.Unquote(spec.Path.Value)
 			if unquoteErr != nil {
 				return unquoteErr
+			}
+			if client {
+				if strings.HasPrefix(imp, "net/") && imp != "net/url" && !(srcLayer == layerL4MCP && imp == "net/http") {
+					t.Errorf("%s imports %q directly, keep network access in app or host adapters", path, imp)
+				}
+				switch imp {
+				case "database/sql", "os", "os/exec", "os/user", "io/ioutil", "syscall", "unsafe", "crypto/tls":
+					t.Errorf("%s imports %q directly, use app operations or a platform adapter", path, imp)
+				}
 			}
 			first, _, _ := strings.Cut(imp, "/")
 			if !(imp == "C" || strings.Contains(first, ".")) {
@@ -184,6 +196,18 @@ func TestPackageLayerBoundaries(t *testing.T) {
 				}
 				checkPackageSpecificImport(t, path, pkgDir, rel, dstLayer)
 				continue
+			}
+
+			const sdk = "github.com/modelcontextprotocol/go-sdk/"
+			if strings.HasPrefix(imp, sdk) && srcLayer != layerL4MCP {
+				t.Errorf("%s imports the MCP SDK outside the protocol adapter", path)
+			}
+			if srcLayer == layerL4MCP && !strings.HasPrefix(imp, sdk) {
+				t.Errorf("%s imports %q, the adapter may only use the MCP SDK and application API", path, imp)
+			}
+
+			if client && srcLayer == layerL4Desktop && !isMygoImport(imp) {
+				t.Errorf("%s imports %q in a desktop client, use an app operation or host adapter", path, imp)
 			}
 
 			// External third-party or cgo import.
@@ -214,6 +238,7 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		t.Fatalf("walk internal packages: %v", err)
 	}
 
+	t.Run("ClientOperations", checkClientOperations)
 	for pkg := range pkgLayers {
 		if !seen[pkg] {
 			t.Errorf("registered package %q has no non-test .go files; remove stale entry from arch_test.go", pkg)
@@ -223,18 +248,29 @@ func TestPackageLayerBoundaries(t *testing.T) {
 
 func checkPackageSpecificImport(t *testing.T, path, pkgDir, rel string, dstLayer archLayer) {
 	t.Helper()
+	if rel == "internal/app/mcp" && pkgDir != "internal/mcp" && pkgDir != "internal/desktop" && pkgDir != "internal/desktop/shell" {
+		t.Errorf("%s imports the MCP implementation, use internal/app/mcpadmin", path)
+	}
 	switch pkgDir {
 	case "internal/infra/store":
 		if rel == "internal/infra/vault" {
 			t.Errorf("%s imports forbidden package %q (store must not depend on vault)", path, rel)
 		}
 	case "internal/mcp":
+		if rel != "internal/app/mcp" && rel != "internal/domain/errcode" {
+			t.Errorf("%s imports %q outside the MCP application API", path, rel)
+		}
+	case "internal/app", "internal/app/mcpadmin":
+		if dstLayer == layerL3App {
+			t.Errorf("%s depends on optional application module %q", path, rel)
+		}
+	case "internal/app/mcp":
 		if rel == "internal/infra/vault" {
-			t.Errorf("%s imports forbidden package %q (mcp must not depend directly on vault)", path, rel)
+			t.Errorf("%s imports %q directly, use the catalog for credentials", path, rel)
 		}
 	case "internal/desktop":
-		if rel != "internal/desktop/shell" {
-			t.Errorf("%s imports %q; thin internal/desktop entry may only import internal/desktop/shell", path, rel)
+		if rel != "internal/desktop/shell" && rel != "internal/app/mcp" {
+			t.Errorf("%s imports %q outside shell startup and server injection", path, rel)
 		}
 	case "internal/desktop/locales":
 		if dstLayer != layerL0Domain {
@@ -248,21 +284,20 @@ func checkPackageSpecificImport(t *testing.T, path, pkgDir, rel string, dstLayer
 		if rel == "internal/desktop" ||
 			rel == "internal/desktop/shell" ||
 			rel == "internal/desktop/vt" ||
-			rel == "internal/mcp" ||
 			strings.HasPrefix(rel, "internal/desktop/views/") {
 			t.Errorf("%s imports forbidden package %q (layering violation for internal/desktop/host)", path, rel)
 		}
 	case "internal/desktop/vt":
 		if rel == "internal/desktop" ||
 			rel == "internal/desktop/shell" ||
-			strings.HasPrefix(rel, "internal/desktop/views/") ||
-			rel == "internal/infra/sshclient" ||
-			rel == "internal/infra/store" ||
-			rel == "internal/infra/vault" ||
-			rel == "internal/mcp" {
+			strings.HasPrefix(rel, "internal/desktop/views/") {
 			t.Errorf("%s imports forbidden package %q (layering violation for internal/desktop/vt)", path, rel)
 		}
 	case "internal/desktop/shell":
+		file := filepath.Base(path)
+		if rel == "internal/app/mcp" && file != "shell.go" && file != "lifecycle.go" {
+			t.Errorf("%s imports %q outside MCP initialization", path, rel)
+		}
 		if rel == "internal/desktop" {
 			t.Errorf("%s imports forbidden root entry package %q", path, rel)
 		}
@@ -273,22 +308,8 @@ func checkPackageSpecificImport(t *testing.T, path, pkgDir, rel string, dstLayer
 				strings.HasPrefix(rel, "internal/desktop/views/") {
 				t.Errorf("%s imports forbidden package %q (views must stay isolated from desktop root, shell, and sibling views)", path, rel)
 			}
-			if dstLayer == layerL1Infra && !slices.Contains(allowedViewInfra[pkgDir], rel) {
-				t.Errorf("%s imports disallowed L1Infra package %q; route new infra operations through L2Service/L3App instead of expanding view->infra coupling", path, rel)
-			}
 		}
 	}
-}
-
-// allowedViewInfra ratchets existing view->L1Infra imports so desktop views
-// cannot accumulate new direct infrastructure dependencies.
-var allowedViewInfra = map[string][]string{
-	"internal/desktop/views/catalog":  {"internal/infra/hostinfo", "internal/infra/store"},
-	"internal/desktop/views/files":    {"internal/infra/fileclient", "internal/infra/localfs"},
-	"internal/desktop/views/gateway":  {"internal/infra/store", "internal/infra/wggateway"},
-	"internal/desktop/views/mcp":      {"internal/infra/shellcmd", "internal/infra/store"},
-	"internal/desktop/views/settings": {"internal/infra/migration", "internal/infra/store", "internal/infra/vault"},
-	"internal/desktop/views/ssh":      {"internal/infra/hostinfo", "internal/infra/session"},
 }
 
 func TestHeadlessCoreZeroMygo(t *testing.T) {
@@ -299,7 +320,7 @@ func TestHeadlessCoreZeroMygo(t *testing.T) {
 		"./internal/design/...",
 		"./internal/infra/...",
 		"./internal/service/...",
-		"./internal/app",
+		"./internal/app/...",
 		"./internal/mcp",
 	)
 	out, err := cmd.CombinedOutput()
@@ -316,6 +337,19 @@ func TestHeadlessCoreZeroMygo(t *testing.T) {
 		}
 		if dep == modulePrefix+"internal/desktop" || strings.HasPrefix(dep, modulePrefix+"internal/desktop/") {
 			t.Errorf("headless core transitively depends on forbidden desktop package %q", dep)
+		}
+	}
+}
+
+func TestAppDoesNotDependOnMCPTransport(t *testing.T) {
+	out, err := exec.Command(goBinaryPath(), "list", "-deps", "-test", "./internal/app/...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list app dependencies: %v\n%s", err, out)
+	}
+	for dep := range strings.SplitSeq(string(out), "\n") {
+		dep = strings.TrimSpace(dep)
+		if dep == modulePrefix+"internal/mcp" || strings.HasPrefix(dep, "github.com/modelcontextprotocol/go-sdk/") {
+			t.Errorf("app depends on MCP transport %q", dep)
 		}
 	}
 }

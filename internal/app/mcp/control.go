@@ -14,64 +14,17 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
-// StatusSnapshot is a pure-value, immutable point-in-time summary of the MCP
-// subsystem suitable for Desktop UI, mobile/Pad clients, and FFI boundaries.
-type StatusSnapshot struct {
-	Rev              uint64    `json:"rev"`
-	Config           Config    `json:"config"`
-	Running          bool      `json:"running"`
-	Accepting        bool      `json:"accepting"`
-	StartedAt        time.Time `json:"startedAt,omitempty"`
-	LastError        string    `json:"lastError,omitempty"`
-	ConnectionCount  int       `json:"connectionCount"`
-	PendingApprovals int       `json:"pendingApprovals"`
-	RunningOps       int       `json:"runningOps"`
-	UnreadSessions   int       `json:"unreadSessions"`
-	IdleSessions     int       `json:"idleSessions"`
-	QueuedTasks      int       `json:"queuedTasks"`
-	PausedTasks      int       `json:"pausedTasks"`
-}
-
-// GrantTemplate describes one merged display connection entry available for
-// assigning key permissions, preserving underlying SSH/SFTP source grant IDs.
-type GrantTemplate struct {
-	ConnectionID   string           `json:"connectionId"`
-	EndpointDigest string           `json:"endpointDigest"`
-	Name           string           `json:"name"`
-	Protocol       string           `json:"protocol"`
-	Endpoint       string           `json:"endpoint"`
-	SupportsFiles  bool             `json:"supportsFiles"`
-	SupportsSSH    bool             `json:"supportsSsh"`
-	Sources        []store.MCPGrant `json:"sources"`
-}
-
-// OperationPage holds a filtered page of audit operations along with summary
-// counters and associated file-event and task rows.
-type OperationPage struct {
-	Operations       []store.MCPOperation  `json:"operations"`
-	Filtered         int                   `json:"filtered"`
-	Total            int                   `json:"total"`
-	TodayCalls       int                   `json:"todayCalls"`
-	TodayIntercepted int                   `json:"todayIntercepted"`
-	Tasks            map[int]store.MCPTask `json:"tasks,omitempty"`
-}
-
-// OperationDetail holds full audit details for one operation, including its
-// latest file summary, optional transfer task, and optional captured payload.
-type OperationDetail struct {
-	Operation  store.MCPOperation     `json:"operation"`
-	Files      []store.MCPFileEvent   `json:"files,omitempty"`
-	FileTotal  int                    `json:"fileTotal"`
-	FileStates map[string]int         `json:"fileStates,omitempty"`
-	Task       *store.MCPTask         `json:"task,omitempty"`
-	Payload    *store.MCPAuditPayload `json:"payload,omitempty"`
-}
+type StatusSnapshot = mcpadmin.StatusSnapshot
+type GrantTemplate = mcpadmin.GrantTemplate
+type OperationPage = mcpadmin.OperationPage
+type OperationDetail = mcpadmin.OperationDetail
 
 // Start begins serving MCP HTTP requests when the application is PhaseReady.
 func (c *Controller) Start(ctx context.Context) error {
@@ -103,7 +56,7 @@ func (c *Controller) runAutoPruneOnce() {
 		return
 	}
 	cfg, _, _, _ := c.service.Status()
-	if !cfg.AutoPrune || cfg.RetentionDays < 1 || cfg.RetentionDays > 3650 {
+	if !cfg.AutoPrune || !mcpadmin.ValidRetentionDays(cfg.RetentionDays) {
 		return
 	}
 	db := c.app.Store()
@@ -115,7 +68,7 @@ func (c *Controller) runAutoPruneOnce() {
 			return nil
 		}
 		latest, _, _, _ := c.service.Status()
-		if !latest.AutoPrune || latest.RetentionDays < 1 || latest.RetentionDays > 3650 {
+		if !latest.AutoPrune || !mcpadmin.ValidRetentionDays(latest.RetentionDays) {
 			return nil
 		}
 		pruneCtx, cancel := context.WithTimeout(wctx, 10*time.Second)
@@ -432,7 +385,7 @@ func (c *Controller) StatusSnapshot() StatusSnapshot {
 
 // RefreshConnections recaptures all catalog hosts into MCP connection entries,
 // updates the cached snapshot, and returns a pure-value copy.
-func (c *Controller) RefreshConnections(ctx context.Context) ([]Connection, error) {
+func (c *Controller) RefreshConnections(ctx context.Context) ([]ConnectionInfo, error) {
 	if ctx == nil {
 		ctx = c.app.Context()
 	}
@@ -443,38 +396,23 @@ func (c *Controller) RefreshConnections(ctx context.Context) ([]Connection, erro
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Connection, len(conns))
+	out := make([]ConnectionInfo, len(conns))
 	for i, item := range conns {
-		out[i] = sanitizeConnection(item)
+		out[i] = cloneConnectionInfo(item.ConnectionInfo)
 	}
 	return out, nil
 }
 
 // ConnectionsSnapshot returns the latest cached pure-value MCP connections list.
-func (c *Controller) ConnectionsSnapshot() []Connection {
+func (c *Controller) ConnectionsSnapshot() []ConnectionInfo {
 	return c.cachedConnections()
-}
-
-// ConnectionFilterIDs expands a display connection ID into all underlying
-// source IDs (including canonical SFTP members) for audit filtering.
-func (c *Controller) ConnectionFilterIDs(id string) []string {
-	if id == "" || id == "all" {
-		return nil
-	}
-	ids := []string{id}
-	for _, item := range c.cachedConnections() {
-		if item.CanonicalID == id {
-			ids = append(ids, item.ID)
-		}
-	}
-	return ids
 }
 
 // GrantTemplates builds merged connection grant candidates from the cached
 // connection snapshot for key-management UIs.
 func (c *Controller) GrantTemplates() []GrantTemplate {
 	connections := c.cachedConnections()
-	byID := make(map[string]Connection, len(connections))
+	byID := make(map[string]ConnectionInfo, len(connections))
 	for _, item := range connections {
 		byID[item.ID] = item
 	}
@@ -509,7 +447,7 @@ func (c *Controller) GrantTemplates() []GrantTemplate {
 }
 
 // ListKeys reads all persisted MCP access keys (without secrets).
-func (c *Controller) ListKeys(ctx context.Context) ([]store.MCPKey, error) {
+func (c *Controller) ListKeys(ctx context.Context) ([]mcpadmin.Key, error) {
 	if ctx == nil {
 		ctx = c.app.Context()
 	}
@@ -524,9 +462,13 @@ func (c *Controller) ListKeys(ctx context.Context) ([]store.MCPKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]store.MCPKey, len(keys))
+	out := make([]mcpadmin.Key, len(keys))
 	for i, k := range keys {
-		out[i] = cloneMCPKey(k)
+		out[i] = mcpadmin.Key{
+			ID: k.ID, Name: k.Name, Prefix: k.Prefix, State: k.State,
+			CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, Grants: k.Grants,
+			UploadDirs: k.UploadDirs, DownloadDirs: k.DownloadDirs,
+		}
 	}
 	return out, nil
 }
@@ -749,7 +691,7 @@ func (c *Controller) PruneAudit(ctx context.Context, retentionDays int) error {
 	if err := c.checkReady(ctx); err != nil {
 		return err
 	}
-	if retentionDays < 1 || retentionDays > 3650 {
+	if !mcpadmin.ValidRetentionDays(retentionDays) {
 		return errcode.New("messageInvalidMcpListenerOrRetentionConfiguration")
 	}
 	db := c.app.Store()
@@ -804,7 +746,7 @@ func ValidateMigration(ctx context.Context, db *store.Store) error {
 		if err := json.Unmarshal(mcpData, &cfg); err != nil {
 			return fmt.Errorf("read MCP settings: %w", err)
 		}
-		if cfg.Host == "" || cfg.Port < 1 || cfg.Port > 65535 || cfg.RetentionDays < 1 || cfg.RetentionDays > 3650 {
+		if !cfg.ValidSettings() {
 			return errcode.New("messageInvalidMcpListenerOrRetentionConfiguration")
 		}
 	}

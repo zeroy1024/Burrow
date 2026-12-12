@@ -5,12 +5,11 @@ import (
 	"time"
 
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/app/mcp"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	settingsview "github.com/zeroy1024/Burrow/internal/desktop/views/settings"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 var errAppUnavailable = locales.Err("messageTheAppIsLockedOrItsUnlockSettingsAreBeingUpdatedTryAgain")
@@ -33,7 +32,7 @@ func (s *Shell) startupModalActive() bool {
 	if s.startupViewErr != nil || s.core.StartupError() != nil {
 		return true
 	}
-	status := s.core.Catalog().VaultStatus()
+	status := s.core.VaultStatus()
 	switch s.core.Phase() {
 	case coreapp.PhaseLocked:
 		return status.Blocked || !status.Unlocked
@@ -52,7 +51,7 @@ func (s *Shell) observeLifecycle() {
 	if err := s.core.StartupError(); err != nil && s.startupViewErr == nil {
 		s.settings.SetStartupError(err)
 	}
-	if s.workspaceInitialized && s.core.Catalog().VaultStatus().Blocked {
+	if s.workspaceInitialized && s.core.VaultStatus().Blocked {
 		s.gateway.ClearSecrets()
 		s.settings.CancelCredentialWork()
 	}
@@ -76,7 +75,7 @@ func (s *Shell) initializeWorkspace() error {
 	if err := s.files.SyncFilePrefs(); err != nil {
 		return err
 	}
-	loadErrs := s.core.Catalog().LoadErrors()
+	loadErrs := s.core.LoadErrors()
 	if loadErrs.HostFacts != nil {
 		s.persistenceNotice(locales.Fn("messageUnableToReadHostInformation"), loadErrs.HostFacts)
 	}
@@ -87,11 +86,10 @@ func (s *Shell) initializeWorkspace() error {
 	prefs := s.prefs()
 	s.restoreSessionsFlag.Store(prefs.RestoreSessions)
 	if prefs.RestoreSessions {
-		s.core.Transfer().ReconcileViews(s.files.ActiveViewIDs())
+		s.core.ReconcileTransfers(s.files.ActiveViewIDs())
 	} else {
-		s.core.Transfer().ReconcileViews(nil)
+		s.core.ReconcileTransfers(nil)
 	}
-	s.core.Transfer().SetMaxConcurrent(prefs.TransferParallel)
 	s.ssh.SyncCatalog()
 	s.ssh.SyncTerminalConfig()
 	s.terminalError = loadErrs.Terminal
@@ -110,8 +108,8 @@ func (s *Shell) beginStartup() {
 }
 
 // attachMCP presents the same controller used by a headless host.
-func (s *Shell) attachMCP() error {
-	ctrl, err := mcpctrl.New(s.core, mcpctrl.Options{
+func (s *Shell) attachMCP(newServer mcpctrl.ServerFactory) error {
+	ctrl, err := mcpctrl.New(s.core, newServer, mcpctrl.Options{
 		QueuePolicyApprovals: true,
 		ApprovalTimeout:      2 * time.Minute,
 		OnStorageFault: func(err error) {
@@ -132,7 +130,7 @@ func (s *Shell) attachMCP() error {
 func (s *Shell) syncMCPApproverAttached(attached bool) {
 	// Opening a window must not opt ordinary SSH calls into blanket approval.
 	if !attached && s.mcpCtrl != nil {
-		s.mcpCtrl.Approvals().SetInteractiveApproverAttached(false)
+		s.mcpCtrl.DetachApprover()
 	}
 }
 
@@ -142,9 +140,6 @@ func (s *Shell) handleCoreDirty(topic coreapp.Topic) {
 	}
 	if topic.Has(coreapp.TopicCatalog) {
 		s.catalogDirty.Store(true)
-	}
-	if topic.Has(coreapp.TopicConn) {
-		s.connDirty.Store(true)
 	}
 	if topic.Has(coreapp.TopicTransfer) {
 		s.transferDirty.Store(true)
@@ -171,11 +166,8 @@ func (s *Shell) handleCoreDirty(topic coreapp.Topic) {
 		if s.catalogDirty.Swap(false) {
 			s.ssh.SyncCatalog()
 			if s.core != nil {
-				s.restoreSessionsFlag.Store(s.core.Catalog().Snapshot().Preferences.RestoreSessions)
+				s.restoreSessionsFlag.Store(s.core.Preferences().RestoreSessions)
 			}
-		}
-		if s.connDirty.Swap(false) {
-			s.ssh.SyncConnectedMonitors()
 		}
 		if s.transferDirty.Swap(false) {
 			s.files.Tick()
@@ -207,7 +199,7 @@ func (s *Shell) closeConnections() {
 		s.promptQueue.CancelAll()
 	}
 	if s.core != nil {
-		s.core.Conn().CloseScope(svcconn.ScopeTerminal)
+		s.core.CloseInteractiveSessions()
 	}
 }
 

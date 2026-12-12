@@ -3,22 +3,16 @@ package filesview
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 type connState int
@@ -39,13 +33,7 @@ func connectionIndicatorState(state connState) uikit.ConnState {
 	}[state]
 }
 
-// fileConnectionGroup references a ScopeTerminal SSH transport group shared by
-// an SFTP session and its transfers inside core.Conn().
-type fileConnectionGroup struct {
-	id       string
-	endpoint profile.Endpoint
-	planErr  error
-}
+type fileConnectionGroup = app.FileGroup
 
 type fileSession struct {
 	endpoint       profile.Endpoint
@@ -73,110 +61,43 @@ type fileNavigation struct {
 	link         *fileEntry // Only an explicit Open may resolve a directory link.
 }
 
+type fileBrowser interface {
+	List(context.Context, string, bool) (string, []app.FileItem, error)
+	Apply(context.Context, app.FileAction) (string, error)
+}
+
 type fileRuntime struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
-	client         fileclient.Client
+	client         fileBrowser
 	listing        bool
 	sequence       int
 	navigation     fileNavigation
-	initial        string
 	reveal         string
 	refreshTargets map[string]struct{}
 }
 
-func (v *View) nextGroupID() string {
-	v.nextGroup++
-	return fmt.Sprintf("files:%d", v.nextGroup)
-}
-
-func (v *View) connEndpointSpec(groupID string, ep profile.Endpoint, temporary bool, gatewayScope, tempPassword string) svcconn.EndpointSpec {
-	cloned := svccatalog.CloneEndpoint(ep)
-	var route []profile.GatewayHop
-	if cloned.GatewayRoute != nil {
-		route = *cloned.GatewayRoute
-	}
-	var tempPtr *string
-	if tempPassword != "" {
-		pw := tempPassword
-		tempPtr = &pw
-	}
-	return svcconn.EndpointSpec{
-		ProfileID:    cloned.ID,
-		GroupID:      groupID,
-		Endpoint:     cloned,
-		Route:        route,
-		GatewayScope: gatewayScope,
-		TempPassword: tempPtr,
-		Temporary:    temporary,
-	}
-}
-
 func (v *View) newConnectionGroup(ep profile.Endpoint) *fileConnectionGroup {
-	ep = svccatalog.CloneEndpoint(ep)
-	var planErr error
-	if v.deps.App != nil {
-		frozen, err := v.deps.App.Catalog().FreezeGatewayRoute(ep)
-		if err == nil {
-			ep = frozen
-		}
-		planErr = err
+	if v.deps.App == nil {
+		return &fileConnectionGroup{ID: profile.NewID(), Endpoint: profile.CloneEndpoint(ep)}
 	}
-	return &fileConnectionGroup{
-		id:       v.nextGroupID(),
-		endpoint: ep,
-		planErr:  planErr,
-	}
-}
-
-func (v *View) reconnectConnectionGroup(previous *fileConnectionGroup, ep profile.Endpoint) *fileConnectionGroup {
-	ep = svccatalog.CloneEndpoint(ep)
-	var planErr error
-	if v.deps.App != nil {
-		frozen, err := v.deps.App.Catalog().FreezeGatewayRoute(ep)
-		if err == nil {
-			ep = frozen
-		}
-		planErr = err
-	}
-	if planErr == nil && previous != nil && previous.planErr == nil && v.deps.App != nil {
-		spec := v.connEndpointSpec(previous.id, ep, false, "", "")
-		groupID, recErr := v.deps.App.Conn().ReconnectGroup(v.lifetimeCtx(), svcconn.ScopeTerminal, previous.id, spec)
-		if recErr == nil && groupID == previous.id {
-			return previous
-		}
-		if recErr == nil && groupID != "" {
-			return &fileConnectionGroup{id: groupID, endpoint: svccatalog.CloneEndpoint(ep)}
-		}
-		if recErr != nil {
-			return &fileConnectionGroup{id: v.nextGroupID(), endpoint: svccatalog.CloneEndpoint(ep), planErr: recErr}
-		}
-	}
-	return &fileConnectionGroup{id: v.nextGroupID(), endpoint: svccatalog.CloneEndpoint(ep), planErr: planErr}
+	return v.deps.App.NewFileGroup(ep)
 }
 
 func (v *View) newFileSession(hostID string, ep profile.Endpoint, temporary bool, connection *fileConnectionGroup, tempPassword string) *fileSession {
 	var gatewayErr error
-	ep = svccatalog.CloneEndpoint(ep)
-	if ep.Files == nil {
-		ep.Files = &profile.FileOptions{Encoding: "UTF-8"}
-	}
 	v.nextSession++
-	if connection == nil && !isFTPProtocol(ep.Protocol) {
-		connection = v.newConnectionGroup(ep)
-	}
-	if connection != nil && connection.planErr == nil {
-		ep.GatewayRoute = connection.endpoint.GatewayRoute
-	} else if isFTPProtocol(ep.Protocol) && ep.GatewayRoute == nil && v.deps.App != nil {
-		frozen, err := v.deps.App.Catalog().FreezeGatewayRoute(ep)
-		if err == nil {
-			ep = frozen
+	if v.deps.App != nil {
+		ep, connection, gatewayErr = v.deps.App.PrepareFiles(ep, connection)
+	} else {
+		ep = app.FileEndpoint(ep)
+		if connection == nil && !app.IsFTP(ep.Protocol) {
+			connection = v.newConnectionGroup(ep)
 		}
-		gatewayErr = err
 	}
 	session := &fileSession{
 		id:           v.nextSession,
-		restoreID:    svccatalog.NewID(),
+		restoreID:    profile.NewID(),
 		hostID:       hostID,
 		endpoint:     ep,
 		temporary:    temporary,
@@ -250,20 +171,7 @@ func (v *View) refreshSessionInitialDirs(session *fileSession, previous profile.
 	}
 }
 
-func (v *View) latestEndpoint(current profile.Endpoint, temporary bool) (profile.Endpoint, string) {
-	if temporary || v.deps.App == nil {
-		return svccatalog.CloneEndpoint(current), ""
-	}
-	ep, id, _ := v.deps.App.Catalog().LatestEndpoint(current, temporary)
-	if id == "" {
-		return svccatalog.CloneEndpoint(current), ""
-	}
-	return ep, id
-}
-
-// Each browser gets its own FTP control connection or SFTP subsystem via
-// App.Conn().OpenFiles (ScopeTerminal).
-func (v *View) openFileClient(ctx context.Context, session *fileSession, complete func(fileclient.Client, error)) {
+func (v *View) openFileClient(ctx context.Context, session *fileSession, complete func(*app.FileBrowser, error)) {
 	if !v.businessReady() || v.deps.App == nil {
 		complete(nil, errAppUnavailable)
 		return
@@ -272,44 +180,16 @@ func (v *View) openFileClient(ctx context.Context, session *fileSession, complet
 		complete(nil, session.gatewayErr)
 		return
 	}
-	ep := svccatalog.CloneEndpoint(session.endpoint)
-	groupID := ""
-	if session.connection != nil {
-		if session.connection.planErr != nil {
-			complete(nil, session.connection.planErr)
-			return
-		}
-		groupID = session.connection.id
-	}
-	var route []profile.GatewayHop
-	if ep.GatewayRoute != nil {
-		route = *ep.GatewayRoute
-	} else {
-		captured, err := v.deps.App.Catalog().CaptureGatewayRoute(ep)
-		if err != nil {
-			complete(nil, err)
-			return
-		}
-		route = captured
-	}
-	if groupID == "" && isFTPProtocol(ep.Protocol) {
-		groupID = session.restoreID
-	}
-	spec := v.connEndpointSpec(groupID, ep, session.temporary, session.gatewayScope, session.tempPassword)
-	spec.Route = route
+	spec, password := v.transferSessionSpec(session), session.tempPassword
 	v.goWorker(func() {
-		client, err := v.deps.App.Conn().OpenFiles(ctx, svcconn.ScopeTerminal, spec)
-		v.runOnUI(func() {
-			if ctx.Err() != nil {
-				if client != nil {
-					v.goWorker(func() { _ = client.Close() })
-				}
-				complete(nil, ctx.Err())
-				return
+		client, err := v.deps.App.OpenFiles(ctx, spec, password)
+		if ctx.Err() != nil {
+			if client != nil {
+				_ = client.Close()
 			}
-			complete(client, err)
-			v.markDirty()
-		})
+			return
+		}
+		v.runOnUI(func() { complete(client, err); v.markDirty() })
 	})
 }
 
@@ -319,40 +199,20 @@ func (v *View) reconnectSession(session *fileSession) {
 
 func (v *View) startSession(session *fileSession, refresh bool) {
 	v.disconnectSession(session)
-	if refresh {
-		session.gatewayErr = nil
-		var previousFiles profile.FileOptions
+	if refresh && v.deps.App != nil {
+		var previous profile.FileOptions
 		if session.endpoint.Files != nil {
-			previousFiles = *session.endpoint.Files
+			previous = *session.endpoint.Files
 		}
-		ep, id := v.latestEndpoint(session.endpoint, session.temporary)
-		if ep.Files == nil {
-			ep.Files = &profile.FileOptions{Encoding: "UTF-8"}
-		}
-		session.endpoint, session.hostID = ep, id
-		v.refreshSessionInitialDirs(session, previousFiles)
-		if isFTPProtocol(ep.Protocol) {
-			session.connection = nil
-			if v.deps.App != nil {
-				frozen, err := v.deps.App.Catalog().FreezeGatewayRoute(ep)
-				if err == nil {
-					session.endpoint = frozen
-				}
-				session.gatewayErr = err
-			}
-		} else {
-			session.connection = v.reconnectConnectionGroup(session.connection, ep)
-			if session.connection.planErr == nil {
-				session.endpoint.GatewayRoute = session.connection.endpoint.GatewayRoute
-			}
-		}
+		session.endpoint, session.hostID, session.connection, session.gatewayErr = v.deps.App.ReconnectFiles(v.lifetimeCtx(), session.endpoint, session.temporary, session.connection)
+		v.refreshSessionInitialDirs(session, previous)
 	}
 	v.ensureLocalFiles(session)
 	ctx, cancel := context.WithCancel(v.lifetimeCtx())
 	run := &fileRuntime{ctx: ctx, cancel: cancel, navigation: fileNavigation{historyIndex: -1}}
 	session.runtime, session.state, session.errorText = run, connConnecting, locales.Text{}
 	session.remote.loading, session.remote.errorText = true, locales.Text{}
-	v.openFileClient(ctx, session, func(client fileclient.Client, err error) {
+	v.openFileClient(ctx, session, func(client *app.FileBrowser, err error) {
 		if session.runtime != run || ctx.Err() != nil {
 			if client != nil {
 				v.goWorker(func() { _ = client.Close() })
@@ -362,39 +222,24 @@ func (v *View) startSession(session *fileSession, refresh bool) {
 		if err != nil {
 			cancel()
 			session.state, session.errorText = connFailed, locales.ErrorText(err)
-			if errors.Is(err, svcconn.ErrCanceled) || errors.Is(err, context.Canceled) {
+			if errors.Is(err, app.ErrCanceled) || errors.Is(err, context.Canceled) {
 				session.state, session.errorText = connDisconnected, locales.Text{}
 			}
 			session.remote.loading = false
 			return
 		}
 		run.client = client
-		v.goWorker(func() {
-			initial, err := client.InitialPath(ctx)
-			v.runOnUI(func() {
-				if session.runtime != run || ctx.Err() != nil {
-					return
-				}
-				if err != nil {
-					cancel()
-					session.state, session.errorText = connFailed, locales.ErrorText(err)
-					session.remote.loading = false
-					v.markDirty()
-					return
-				}
-				run.initial = initial
-				session.state, session.errorText, session.connectedAt = connConnected, locales.Text{}, time.Now()
-				navigation := run.navigation
-				if navigation.path == "" {
-					navigation = fileNavigation{path: session.remote.path, historyIndex: session.remote.historyIndex}
-				}
-				if navigation.path == "" {
-					navigation = fileNavigation{path: initial, historyIndex: -1}
-				}
-				v.queueDirectory(session, session.remote, navigation)
-				v.markDirty()
-			})
-		})
+		initial := client.InitialPath()
+		session.state, session.errorText, session.connectedAt = connConnected, locales.Text{}, time.Now()
+		navigation := run.navigation
+		if navigation.path == "" {
+			navigation = fileNavigation{path: session.remote.path, historyIndex: session.remote.historyIndex}
+		}
+		if navigation.path == "" {
+			navigation = fileNavigation{path: initial, historyIndex: -1}
+		}
+		v.queueDirectory(session, session.remote, navigation)
+		v.markDirty()
 		v.goWorker(func() {
 			select {
 			case <-ctx.Done():
@@ -435,7 +280,7 @@ func (v *View) ensureLocalFilesIfNeeded(session *fileSession) {
 		return
 	}
 	ctx, cancel := context.WithCancel(v.lifetimeCtx())
-	client := fileclient.NewLocal()
+	client := app.LocalFiles()
 	session.localRuntime = &fileRuntime{ctx: ctx, cancel: cancel, client: client}
 	v.goWorker(func() {
 		<-ctx.Done()
@@ -485,7 +330,7 @@ func (v *View) queueDirectory(session *fileSession, pane *filePaneState, navigat
 	if pane.remote {
 		cleanPath = path.Clean(navigation.path)
 	}
-	if reveal != "" && svctransfer.Dir(pane.remote, reveal) == cleanPath {
+	if reveal != "" && app.FileParent(pane.remote, reveal) == cleanPath {
 		run.reveal = reveal
 	} else {
 		run.reveal = ""
@@ -501,25 +346,7 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 	run.listing = true
 	sequence, navigation := run.sequence, run.navigation
 	v.goWorker(func() {
-		location := navigation.path
-		var err error
-		if pane.remote {
-			location = remoteFileLocation(run.initial, location)
-		} else {
-			location, err = localFileLocation(location)
-		}
-		var entries []fileclient.Entry
-		if err == nil && navigation.link != nil {
-			resolver, ok := run.client.(fileclient.DirectoryResolver)
-			if !ok {
-				err = locales.Err("messageThisFileConnectionCannotResolveDirectoryLinks")
-			} else {
-				location, err = resolver.ResolveDirectory(run.ctx, location)
-			}
-		}
-		if err == nil {
-			entries, err = run.client.ReadDir(run.ctx, location)
-		}
+		location, entries, err := run.client.List(run.ctx, navigation.path, navigation.link != nil)
 		publish := func() {
 			current := session.localRuntime
 			if pane.remote {
@@ -540,7 +367,7 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 				return
 			}
 			pane.loading = false
-			if navigation.link != nil && errors.Is(err, fileclient.ErrNotDirectory) {
+			if navigation.link != nil && errors.Is(err, app.ErrNotDirectory) {
 				v.setDialog(&fileActionDialog{session: session, pane: pane, kind: "preview", preview: *navigation.link})
 				v.markDirty()
 				return
@@ -556,23 +383,7 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 				v.markDirty()
 				return
 			}
-			files := make([]fileEntry, 0, len(entries))
-			for _, entry := range entries {
-				name := path.Join(location, entry.Name)
-				if !pane.remote {
-					name = filepath.Join(location, entry.Name)
-				}
-				files = append(files, fileEntry{
-					name:        entry.Name,
-					path:        name,
-					size:        entry.Size,
-					dir:         entry.Directory,
-					symlink:     entry.Symlink,
-					modified:    entry.Modified,
-					permissions: entry.Permissions,
-					owner:       entry.Owner,
-				})
-			}
+			files := fileRows(entries)
 			changed := pane.path != location
 			if len(pane.history) == 0 {
 				pane.history, pane.historyIndex = []string{location}, 0
@@ -591,7 +402,7 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 				pane.scroll.Y = 0
 				v.notifyWorkspaceChanged()
 			}
-			if run.reveal != "" && svctransfer.Dir(pane.remote, run.reveal) == location {
+			if run.reveal != "" && app.FileParent(pane.remote, run.reveal) == location {
 				pane.reveal = run.reveal
 				pane.table.Select(pane.reveal)
 				run.reveal = ""
@@ -623,34 +434,4 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 			publish()
 		})
 	})
-}
-
-func remoteFileLocation(initial, location string) string {
-	if location == "" || location == "~" {
-		return path.Clean(initial)
-	}
-	if strings.HasPrefix(location, "~/") {
-		return path.Join(initial, location[2:])
-	}
-	if !path.IsAbs(location) {
-		return path.Join(initial, location)
-	}
-	return path.Clean(location)
-}
-
-func localFileLocation(location string) (string, error) {
-	if location == "~" || strings.HasPrefix(location, "~/") || strings.HasPrefix(location, "~"+string(filepath.Separator)) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		rest := strings.TrimPrefix(location, "~")
-		rest = strings.TrimPrefix(rest, "/")
-		rest = strings.TrimPrefix(rest, string(filepath.Separator))
-		location = filepath.Join(home, rest)
-	}
-	if location == "" {
-		return "", locales.Errf("messageDirectoryCannotBeEmpty")
-	}
-	return filepath.Abs(location)
 }

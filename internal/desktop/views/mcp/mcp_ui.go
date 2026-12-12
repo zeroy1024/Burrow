@@ -3,19 +3,17 @@ package mcpview
 import (
 	"fmt"
 	"maps"
-	"net"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 var (
@@ -358,7 +356,7 @@ func (v *View) keysTab(c *ui.Context) {
 
 func (v *View) policiesTab(c *ui.Context) {
 	t := v.theme()
-	connectionIDs := v.connectionFilterIDs(v.state.policyConnFilter)
+	connectionIDs := mcpadmin.ConnectionFilterIDs(v.connections(), v.state.policyConnFilter)
 	totalAll, totalSSH, totalFiles := len(v.state.policies), 0, 0
 	var filtered []mcpPolicy
 	for _, p := range v.state.policies {
@@ -613,7 +611,7 @@ func (v *View) auditTab(c *ui.Context) {
 				}
 			})
 		})
-		uikit.Pagination(c, &v.state.auditPage, uikit.PaginationProps{Total: v.state.auditFiltered, PageSize: 20, Summary: locales.Named("mcpAuditsCount", "count", v.state.auditFiltered)})
+		uikit.Pagination(c, &v.state.auditPage, uikit.PaginationProps{Total: v.state.auditFiltered, PageSize: mcpadmin.AuditPageSize, Summary: locales.Named("mcpAuditsCount", "count", v.state.auditFiltered)})
 	})
 }
 
@@ -1422,7 +1420,7 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 				continue
 			}
 			rows = append(rows, uikit.PermissionMatrixRow{
-				ID: g.ConnectionID, Name: g.Name, Protocol: g.Protocol, Endpoint: g.Endpoint, Warning: g.Warning.String(), Merged: len(g.Sources),
+				ID: g.ConnectionID, Name: g.Name, Protocol: g.Protocol, Endpoint: g.Endpoint, Warning: locales.FromText(g.Warning).String(), Merged: len(g.Sources),
 				SupportsFiles: g.SupportsFiles, SupportsSSH: g.SupportsSSH, AllowRead: g.AllowRead, AllowWrite: g.AllowWrite, AllowExec: g.AllowExec,
 			})
 		}
@@ -1433,7 +1431,7 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 		uikit.PermissionMatrix(c, rows, empty, v.motion(c), func(id, capability string, enabled bool) {
 			for i := range draft.Grants {
 				if draft.Grants[i].ConnectionID == id {
-					draft.Grants[i].setPermission(capability, enabled)
+					draft.Grants[i].SetPermission(capability, enabled)
 					c.Invalidate()
 					return
 				}
@@ -1538,16 +1536,11 @@ func (v *View) listenModal(c *ui.Context) {
 	uikit.Modal(c.Key("mcp-listen-modal"), &v.state.listenModalOpen, v.compactModalProps(c, locales.T("messageEditListenerConfiguration")), func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.T("messageOnlyLocalListeningIsSupportedSavingAlsoUpdatesTheClientConfiguration"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		uikit.FormRow(c, locales.T("messageListeningHost"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
-			input := uikit.Input(c, &v.state.hostDraft, uikit.InputProps{Label: locales.T("messageListeningHost"), Placeholder: "127.0.0.1", Mono: true, DeferStyle: true})
-			listenHost = strings.TrimSpace(v.state.hostDraft)
-			address, err := url.Parse("http://" + net.JoinHostPort(listenHost, "1"))
-			switch {
-			case listenHost == "":
-				hostError = locales.T("messageEnterAListeningHost")
-			case err != nil || address.Hostname() != listenHost:
-				hostError = locales.T("messageEnterOnlyAnIpAddressOrHostnameWithoutASchemePathOrPort")
-			case strings.Contains(listenHost, ":") && net.ParseIP(listenHost) == nil:
-				hostError = locales.T("messageEnterAValidIpv6AddressOrAHostnameWithoutAPort")
+			input := uikit.Input(c, &v.state.hostDraft, uikit.InputProps{Label: locales.T("messageListeningHost"), Placeholder: mcpadmin.DefaultConfig().Host, Mono: true, DeferStyle: true})
+			host, code := mcpadmin.ListenerHost(v.state.hostDraft)
+			listenHost = host
+			if code != "" {
+				hostError = locales.T(string(code))
 			}
 			uikit.StyleFormControl(input, hostError)
 			if hostError != "" {
@@ -1556,12 +1549,12 @@ func (v *View) listenModal(c *ui.Context) {
 			return input
 		})
 		uikit.FormRow(c, locales.T("messageListeningPort"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
-			return uikit.PortInput(c, &v.state.portDraft, uikit.InputProps{Label: locales.T("messageListeningPort"), Placeholder: "7801"})
+			return uikit.PortInput(c, &v.state.portDraft, uikit.InputProps{Label: locales.T("messageListeningPort"), Placeholder: strconv.Itoa(mcpadmin.DefaultConfig().Port)})
 		})
 		portNum, err := strconv.Atoi(v.state.portDraft)
-		valid := hostError == "" && err == nil && portNum >= 1 && portNum <= 65535
+		valid := hostError == "" && err == nil && mcpadmin.ValidPort(portNum)
 		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageSaveConfiguration"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid}, func() {
-			v.configureBackend(func(cfg *mcpctrl.Config) { cfg.Host, cfg.Port = listenHost, portNum })
+			v.configureBackend(func(cfg *mcpadmin.Config) { cfg.Host, cfg.Port = listenHost, portNum })
 			parts.RequestDismiss()
 		})
 	})
@@ -1585,7 +1578,7 @@ func (v *View) retentionModal(c *ui.Context) {
 			if prev != v.state.retentionDays {
 				days, err := strconv.Atoi(v.state.retentionDays)
 				if err == nil {
-					v.configureBackend(func(cfg *mcpctrl.Config) { cfg.RetentionDays = days })
+					v.configureBackend(func(cfg *mcpadmin.Config) { cfg.RetentionDays = days })
 				}
 			}
 		})
@@ -1593,7 +1586,7 @@ func (v *View) retentionModal(c *ui.Context) {
 			autoPrune := v.state.autoPrune
 			if uikit.Switch(c, &autoPrune, uikit.ToggleProps{Label: locales.T("mcpAutoPrune"), Disabled: busy, Motion: v.motion(c)}).Changed() {
 				v.state.autoPrune = autoPrune
-				v.configureBackend(func(cfg *mcpctrl.Config) { cfg.AutoPrune = autoPrune })
+				v.configureBackend(func(cfg *mcpadmin.Config) { cfg.AutoPrune = autoPrune })
 			}
 			uikit.Text(c, locales.T("mcpAutoPrune"), uikit.TextProps{Style: uikit.TextSmall})
 		})

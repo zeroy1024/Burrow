@@ -16,8 +16,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	mcpview "github.com/zeroy1024/Burrow/internal/desktop/views/mcp"
 	sshview "github.com/zeroy1024/Burrow/internal/desktop/views/ssh"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svctransfer "github.com/zeroy1024/Burrow/internal/service/transfer"
 )
 
 func (s *Shell) syncTray() error {
@@ -49,7 +47,7 @@ func (s *Shell) destroyTray() {
 func (s *Shell) refreshTray() {
 	pending := 0
 	if s.mcpCtrl != nil && s.workspaceVisible() {
-		pending = s.mcpCtrl.Approvals().Len()
+		pending = s.mcpCtrl.ApprovalCount()
 	}
 	if s.window != nil && s.approvalBadge != pending {
 		s.approvalBadge = pending
@@ -96,7 +94,7 @@ func (s *Shell) toggleMCPFromTray() {
 	s.mcp.ToggleService()
 }
 
-func (s *Shell) applyBackgroundPreferences(prefs svccatalog.Preferences) error {
+func (s *Shell) applyBackgroundPreferences(prefs coreapp.Preferences) error {
 	if !prefs.ShowTray {
 		s.destroyTray()
 		s.syncQuitShortcutFor(prefs.CmdQBackground)
@@ -155,21 +153,13 @@ func (s *Shell) hideMainWindow() {
 	if !s.workspaceInitialized {
 		return
 	}
-	// Hidden windows need no frames. Flush the same snapshot as quitting,
-	// after an in-flight catalog write, without stopping any services.
-	save := func() {
-		s.persistBeforeClose(func(err error) {
-			if err != nil {
-				s.persistenceNotice(locales.Fn("messageUnableToSaveBeforeHiding"), err)
-				s.showMainWindow()
-			}
-		})
-	}
-	if s.catalogSaving {
-		s.catalogReady = append(s.catalogReady, save)
-		return
-	}
-	save()
+	// App serializes this snapshot with in-flight writes.
+	s.persistBeforeClose(func(err error) {
+		if err != nil {
+			s.persistenceNotice(locales.Fn("messageUnableToSaveBeforeHiding"), err)
+			s.showMainWindow()
+		}
+	})
 }
 
 // trayPanelRefresh redraws the open panel for values that change without an
@@ -220,7 +210,7 @@ func (s *Shell) trayPanelView(c *ui.Context) {
 		s.trayPanelMCP(c)
 		if s.workspaceVisible() {
 			if s.mcpCtrl != nil {
-				if count := s.mcpCtrl.Approvals().Len(); count > 0 {
+				if count := s.mcpCtrl.ApprovalCount(); count > 0 {
 					trayPanelDivider(c)
 					ui.Row(c).FillWidth().Padding(8, 14).AlignItems(ui.Center).Children(func() {
 						uikit.Badge(c, fmt.Sprintf(locales.T("mcpQueueCount"), count), uikit.BadgeProps{Tone: uikit.ToneWarning, Dot: true})
@@ -450,14 +440,14 @@ type trayTransferSummary struct {
 	Speed   float64
 }
 
-func summarizeTrayTransfers(tasks []svctransfer.TaskSnapshot) trayTransferSummary {
+func summarizeTrayTransfers(tasks []coreapp.TransferTask) trayTransferSummary {
 	var sum trayTransferSummary
 	for _, task := range tasks {
-		if task.State == svctransfer.Running {
+		if task.State == coreapp.TransferRunning {
 			sum.Running++
 			sum.Speed += task.Speed
 		}
-		if task.State != svctransfer.Done && task.State != svctransfer.Failed {
+		if task.State != coreapp.TransferDone && task.State != coreapp.TransferFailed {
 			sum.Bytes += task.Transferred
 			sum.Total += max(task.Total, task.Transferred)
 		}
@@ -485,8 +475,8 @@ func (s *Shell) trayPanelTransfers(c *ui.Context) {
 	if s.core == nil {
 		return
 	}
-	active := slices.DeleteFunc(slices.Clone(s.core.Transfer().Snapshot().Tasks), func(task svctransfer.TaskSnapshot) bool {
-		return task.State == svctransfer.Done || task.State == svctransfer.Failed
+	active := slices.DeleteFunc(slices.Clone(s.core.Transfers().Tasks), func(task coreapp.TransferTask) bool {
+		return task.State == coreapp.TransferDone || task.State == coreapp.TransferFailed
 	})
 	if len(active) == 0 {
 		return

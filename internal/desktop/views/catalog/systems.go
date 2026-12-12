@@ -4,15 +4,12 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 type systemMeta struct {
@@ -48,11 +45,11 @@ func systemDisplayNameByIndex(idx int) string {
 	return systemMetas[idx].name
 }
 
-func factsSystemName(f hostinfo.Facts) string {
+func factsSystemName(f app.HostFacts) string {
 	switch f.Platform {
-	case hostinfo.Darwin:
+	case profile.PlatformDarwin:
 		return systemMetas[profile.SystemMacOS].name
-	case hostinfo.Windows:
+	case profile.PlatformWindows:
 		return systemMetas[profile.SystemWindows].name
 	}
 	for _, meta := range systemMetas {
@@ -63,44 +60,29 @@ func factsSystemName(f hostinfo.Facts) string {
 	return systemMetas[profile.SystemLinux].name
 }
 
-func platformDisplayName(p hostinfo.Platform) string {
+func platformDisplayName(p profile.Platform) string {
 	switch p {
-	case hostinfo.Linux, hostinfo.Darwin, hostinfo.Windows:
+	case profile.PlatformLinux, profile.PlatformDarwin, profile.PlatformWindows:
 		return p.DisplayName()
 	default:
 		return locales.T("messageOtherSystem")
 	}
 }
 
-func sshEndpointPlatform(ep profile.Endpoint) hostinfo.Platform {
+func sshEndpointPlatform(ep profile.Endpoint) profile.Platform {
 	if ep.SSH == nil {
 		return ""
 	}
-	return hostinfo.Platform(ep.SSH.Platform)
-}
-
-func (v *View) savedHostFacts(ep profile.Endpoint) *hostinfo.Facts {
-	if ep.Protocol != "" && ep.Protocol != "ssh" {
-		return nil
-	}
-	route, err := v.catalogSvc().CaptureGatewayRoute(ep)
-	if err != nil {
-		return nil
-	}
-	facts, ok := v.catalogSvc().HostFactsByKey(svccatalog.HostFactsKey(route, ep))
-	if !ok {
-		return nil
-	}
-	return &facts
+	return profile.Platform(ep.SSH.Platform)
 }
 
 func (v *View) hostSystem(ep profile.Endpoint) (logoName string, description string) {
 	if ep.Protocol != "" && ep.Protocol != "ssh" {
 		return systemDisplayNameByIndex(ep.OS), ep.System
 	}
-	facts := v.savedHostFacts(ep)
+	facts := v.deps.App.SavedHostFacts(ep)
 	if platform := sshEndpointPlatform(ep); platform != "" && (facts == nil || facts.Platform != platform) {
-		return factsSystemName(hostinfo.Facts{Platform: platform}), platformDisplayName(platform)
+		return factsSystemName(app.HostFacts{Platform: platform}), platformDisplayName(platform)
 	}
 	if facts != nil {
 		return factsSystemName(*facts), facts.OSName
@@ -111,8 +93,8 @@ func (v *View) hostSystem(ep profile.Endpoint) (logoName string, description str
 // draftSystemName prefers detected facts that agree with a pinned platform.
 func (v *View) draftSystemName(d *hostDraft) (string, bool) {
 	facts := v.draftHostFacts(d)
-	if platform := hostinfo.Platform(d.platform); platform != "" && (facts == nil || facts.Platform != platform) {
-		return factsSystemName(hostinfo.Facts{Platform: platform}), true
+	if platform := profile.Platform(d.platform); platform != "" && (facts == nil || facts.Platform != platform) {
+		return factsSystemName(app.HostFacts{Platform: platform}), true
 	}
 	if facts == nil {
 		return "", false
@@ -120,24 +102,15 @@ func (v *View) draftSystemName(d *hostDraft) (string, bool) {
 	return factsSystemName(*facts), true
 }
 
-func (v *View) draftHostFacts(d *hostDraft) *hostinfo.Facts {
+func (v *View) draftHostFacts(d *hostDraft) *app.HostFacts {
 	if d.files {
 		return nil
 	}
-	ep := v.draftEndpoint(d)
-	route, err := v.catalogSvc().CaptureGatewayRoute(ep)
-	if err != nil {
-		return nil
-	}
-	key := svccatalog.HostFactsKey(route, ep)
 	if result := d.testResult; result != nil && result.Err == nil && result.HostFacts != nil {
 		facts := *result.HostFacts
 		return &facts
 	}
-	if facts, ok := v.catalogSvc().HostFactsByKey(key); ok {
-		return &facts
-	}
-	return nil
+	return v.deps.App.SavedHostFacts(v.draftEndpoint(d))
 }
 
 func gatewayKindLabel(kind string) string {
@@ -155,14 +128,14 @@ func (v *View) hostGatewayOptions(d *hostDraft) []uikit.Option[string] {
 	snap := v.syncSnapshot()
 	options := []uikit.Option[string]{
 		{Value: "", Label: locales.T("messageUseAppDefault")},
-		{Value: svccatalog.DirectGateway, Label: locales.T("messageDirect")},
+		{Value: app.DirectGateway, Label: locales.T("messageDirect")},
 	}
 	for _, g := range snap.Gateways {
 		option := uikit.Option[string]{Value: g.ID, Label: g.Name, Detail: gatewayKindLabel(g.Kind)}
 		if d.editing {
 			if rec, ok := v.hostByID(d.id); ok {
-				var loop *svccatalog.GatewayLoopError
-				if err := v.catalogSvc().CheckHostGatewaySelection(rec.ID, g.ID); errors.As(err, &loop) {
+				var loop *app.GatewayLoopError
+				if err := v.deps.App.CheckHostGatewaySelection(rec.ID, g.ID); errors.As(err, &loop) {
 					option.Detail = locales.T("messageRoutesThroughThisHost")
 					option.Disabled = true
 				}
@@ -178,28 +151,6 @@ func abbreviateFingerprint(value string) string {
 		return value
 	}
 	return value[:16] + "…" + value[len(value)-4:]
-}
-
-type connectionTestResult struct {
-	Summary     locales.Text
-	Detail      locales.Text
-	Fingerprint string
-	Elapsed     time.Duration
-	Err         error
-	NewHost     bool
-	HostFacts   *hostinfo.Facts
-}
-
-func connectionTestFromConn(res svcconn.ConnectionTestResult) connectionTestResult {
-	return connectionTestResult{
-		Summary:     locales.FromText(res.Summary),
-		Detail:      locales.FromText(res.Detail),
-		Fingerprint: res.Fingerprint,
-		Elapsed:     res.Elapsed,
-		Err:         res.Err,
-		NewHost:     res.NewHost,
-		HostFacts:   res.HostFacts,
-	}
 }
 
 var defaultCatalogShortcuts = map[string]string{

@@ -2,8 +2,8 @@
 
 package host
 
-import "github.com/zeroy1024/Burrow/internal/infra/vault"
+import "github.com/zeroy1024/Burrow/internal/app"
 
 // LegacyUnlockKeys returns nil on non-macOS platforms where macOS Keychain
 // vault unlock migration does not apply.
-func LegacyUnlockKeys() vault.KeyStore { return nil }
+func LegacyUnlockKeys() app.LegacyKeyStore { return nil }

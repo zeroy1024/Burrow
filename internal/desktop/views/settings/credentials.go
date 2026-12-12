@@ -2,27 +2,17 @@ package settingsview
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"os/user"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
-	"golang.org/x/crypto/ssh"
 )
 
 type credentialState struct {
@@ -41,17 +31,17 @@ type credentialState struct {
 type credentialDraft struct {
 	modal                                           uikit.ModalController
 	kind, name, keyType, comment, passphrase, keyID string
-	data                                            []byte
+	pending                                         app.PendingKeyImport
 	remember                                        bool
 	errorText                                       locales.Text
 }
 
 type credentialResult struct {
-	key        *store.Key
-	draft      *credentialDraft
-	deletedID  string
+	key   *app.ManagedKey
+	draft *credentialDraft
+
 	clearedIDs []string
-	changes    *store.VaultChanges
+	closeDraft bool
 	publicKey  string
 	notice     locales.Text
 	err        error
@@ -84,55 +74,18 @@ func (v *View) cancelCredentialWork() {
 	v.credentials.busy = false
 }
 
-func (v *View) coreVault() *vault.Manager {
-	if v.deps.App != nil {
-		return v.deps.App.Vault()
-	}
-	return nil
-}
-
-// KeyUseCount counts all static catalog hosts, gateway route hops, live
-// connections, active transfer tasks, and optional shell session references
-// using managed key id.
-func (v *View) KeyUseCount(id string) int {
-	v.syncFromCatalog()
-	references := map[string]bool{}
-	if v.deps.App != nil && v.deps.App.Conn().Snapshot().ActiveKeyUses[id] > 0 {
-		references["gateway/"+id] = true
-	}
-	addConfig := func(cfg profile.Config) {
-		if cfg.KeyID == id {
-			references[cfg.ID] = true
-		}
-		if cfg.GatewayRoute != nil {
-			for _, hop := range *cfg.GatewayRoute {
-				if hop.SSH != nil && hop.SSH.KeyID == id {
-					references[hop.SSH.ID] = true
-				}
-			}
-		}
-	}
-	for _, h := range v.hosts {
-		addConfig(h.Endpoint.Config)
-	}
-	if v.deps.App != nil {
-		for _, task := range v.deps.App.Transfer().Snapshot().Tasks {
-			addConfig(task.Session.Endpoint.Config)
-		}
-	}
+func (v *View) keyReferences(id string) app.KeyReferences {
+	var refs app.KeyReferences
 	if v.deps.ExtraKeyUseRefs != nil {
-		for _, ref := range v.deps.ExtraKeyUseRefs(id) {
-			references[ref] = true
-		}
+		refs.Profiles = v.deps.ExtraKeyUseRefs(id)
 	}
-	if len(references) == 0 && v.deps.App != nil && v.deps.App.Conn().RefCount(svcconn.RefFilter{KeyID: id}) > 0 {
-		references["conn/"+id] = true
-	}
-	count := len(references)
 	if v.deps.ExtraKeyUseCount != nil {
-		count += v.deps.ExtraKeyUseCount(id)
+		refs.Other = v.deps.ExtraKeyUseCount(id)
 	}
-	return count
+	return refs
+}
+func (v *View) KeyUseCount(id string) int {
+	return v.deps.App.KeyUseCount(id, v.keyReferences(id))
 }
 
 // BeginKeyImport opens the native file picker to import an SSH private key.
@@ -161,7 +114,7 @@ func (v *View) OpenRenameKeyDialog(id string) {
 	if v.credentials.busy {
 		return
 	}
-	key, ok := v.catalogSvc().KeyByID(id)
+	key, ok := v.deps.App.Key(id)
 	if !ok {
 		return
 	}
@@ -174,7 +127,7 @@ func (v *View) OpenDeleteKeyDialog(id string) {
 	if v.credentials.busy {
 		return
 	}
-	key, ok := v.catalogSvc().KeyByID(id)
+	key, ok := v.deps.App.Key(id)
 	if !ok {
 		return
 	}
@@ -187,9 +140,6 @@ func (v *View) RefreshSSHAgent() {
 	v.refreshCredentialAgent()
 }
 
-// Crypto and vault secret operations run off the UI thread; catalog mutations
-// and atomic SQLite persistence serialize through catalog.Service and
-// App.SaveCatalogWithWorkspace with checkpoint rollback on failure.
 func (v *View) credentialWork(work func(context.Context) credentialResult) {
 	if v.credentials.busy || !v.businessReady() {
 		return
@@ -207,106 +157,52 @@ func (v *View) credentialWork(work func(context.Context) credentialResult) {
 		v.runOnUI(func() {
 			if ctx.Err() != nil || v.credentials.serial != serial {
 				if result.draft != nil {
-					clear(result.draft.data)
+					result.draft.pending.Clear()
 				}
 				return
 			}
-			cp := v.catalogSvc().Checkpoint()
-			mutated := false
-			if result.err == nil {
-				if result.key != nil {
-					if _, err := v.catalogSvc().UpsertKey(*result.key); err != nil {
-						result.err = err
-					} else {
-						mutated = true
-					}
-				}
-				if result.err == nil && result.deletedID != "" {
-					if _, err := v.catalogSvc().DeleteKey(result.deletedID); err != nil {
-						result.err = err
-					} else {
-						mutated = true
-					}
-				}
-				if result.err == nil && len(result.clearedIDs) > 0 {
-					clearedIDs, changes, err := v.catalogSvc().ClearStoredPasswords(result.clearedIDs)
-					if err != nil {
-						result.err = err
-					} else {
-						result.clearedIDs = clearedIDs
-						result.changes = changes
-						mutated = true
-					}
-				}
+			v.syncFromCatalog()
+			if len(result.clearedIDs) > 0 && v.deps.OnPasswordsCleared != nil {
+				v.deps.OnPasswordsCleared(result.clearedIDs)
 			}
-			if mutated {
-				v.syncFromCatalog()
-			}
-			finish := func(err error) {
-				if err != nil {
-					if mutated {
-						v.catalogSvc().Restore(cp)
-						v.syncFromCatalog()
-					}
-					result.err = err
-				} else if len(result.clearedIDs) > 0 {
-					v.clearRuntimePasswordFlags(result.clearedIDs)
+			cancel()
+			v.credentials.cancel = nil
+			v.credentials.busy = false
+			if result.err != nil {
+				v.credentials.notice = locales.ErrorText(result.err)
+				if v.credentials.draft != nil {
+					v.credentials.draft.errorText = locales.ErrorText(result.err)
 				}
-				cancel()
-				v.credentials.cancel = nil
-				v.credentials.busy = false
-				if result.err != nil {
-					v.credentials.notice = locales.ErrorText(result.err)
-					if v.credentials.draft != nil {
-						v.credentials.draft.errorText = locales.ErrorText(result.err)
-					}
-				} else if result.draft != nil {
-					v.credentials.draft = result.draft
-				} else {
-					if result.key != nil {
-						v.credentials.flashID = result.key.ID
-						v.credentials.flashAt = time.Time{}
-						v.dismissCredentialDraft()
-					}
-					if result.deletedID != "" || len(result.clearedIDs) > 0 {
-						v.dismissCredentialDraft()
-					}
-					if result.publicKey != "" {
-						if copyErr := v.copyText(result.publicKey); copyErr != nil {
-							v.credentials.notice = locales.ErrorText(copyErr)
-						} else {
-							v.credentials.notice = locales.Key("messagePublicKeyCopied")
-						}
-					}
-					if !result.notice.Empty() {
-						v.credentials.notice = result.notice
-					}
-				}
-				v.invalidate()
-			}
-			if result.err == nil && result.changes != nil {
-				v.saveCatalogAsync(result.changes, finish)
+			} else if result.draft != nil {
+				v.credentials.draft = result.draft
 			} else {
-				finish(result.err)
+				if result.key != nil {
+					v.credentials.flashID = result.key.ID
+					v.credentials.flashAt = time.Time{}
+					v.dismissCredentialDraft()
+				}
+				if result.closeDraft {
+					v.dismissCredentialDraft()
+				}
+				if result.publicKey != "" {
+					if copyErr := v.copyText(result.publicKey); copyErr != nil {
+						v.credentials.notice = locales.ErrorText(copyErr)
+					} else {
+						v.credentials.notice = locales.Key("messagePublicKeyCopied")
+					}
+				}
+				if !result.notice.Empty() {
+					v.credentials.notice = result.notice
+				}
 			}
+			v.invalidate()
 		})
 	})
 }
 
-func (v *View) clearRuntimePasswordFlags(ids []string) {
-	if v.deps.App != nil {
-		for _, id := range ids {
-			v.deps.App.Conn().ClearCachedPassword(id)
-		}
-	}
-	if v.deps.OnPasswordsCleared != nil {
-		v.deps.OnPasswordsCleared(slices.Clone(ids))
-	}
-}
-
 func (v *View) dismissCredentialDraft() {
 	if v.credentials.draft != nil {
-		clear(v.credentials.draft.data)
+		v.credentials.draft.pending.Clear()
 		v.credentials.draft.passphrase = ""
 		v.credentials.draft.modal.Close()
 	}
@@ -339,68 +235,31 @@ func (v *View) choosePrivateKey() {
 
 func (v *View) importPrivateKeyPath(path string) {
 	v.credentialWork(func(ctx context.Context) credentialResult {
-		data, err := svccatalog.ReadPrivateKeyFile(path)
-		if err != nil {
-			return credentialResult{err: locales.Errf("messageReadPrivateKey", err)}
+		key, pending, err := v.deps.App.ImportKeyFile(ctx, path)
+		if pending != nil {
+			return credentialResult{draft: &credentialDraft{kind: "import", name: pending.Name, pending: *pending, remember: true}}
 		}
-		defer clear(data)
-		res, err := v.prepareImportedKey(ctx, filepath.Base(path), data, "", "", false)
-		var missing *ssh.PassphraseMissingError
-		if errors.As(err, &missing) {
-			return credentialResult{draft: &credentialDraft{
-				kind:     "import",
-				name:     filepath.Base(path),
-				data:     slices.Clone(data),
-				remember: true,
-			}}
-		}
-		if err != nil {
-			return credentialResult{err: err}
-		}
-		return res
+		return savedKeyResult(key, err)
 	})
 }
 
-func (v *View) prepareImportedKey(ctx context.Context, name string, data []byte, comment, passphrase string, remember bool) (credentialResult, error) {
-	// Use a scratch Service sharing the same vault so key crypto and vault
-	// encryption run off-thread without mutating live catalog until commit.
-	scratch := svccatalog.New(svccatalog.Options{Vault: v.coreVault()})
-	res, err := scratch.ImportPrivateKey(ctx, svccatalog.ImportKeyRequest{
-		Name:               name,
-		Data:               data,
-		Comment:            comment,
-		Passphrase:         passphrase,
-		RememberPassphrase: remember,
-	})
-	if err != nil {
-		return credentialResult{}, err
-	}
-	key := res.Key
-	return credentialResult{
-		key:     &key,
-		changes: res.VaultChanges,
-		notice:  locales.Key("messageKeySavedYouCanSelectItInTheSessionAuthenticationOptions"),
-	}, nil
+func savedKeyResult(key app.ManagedKey, err error) credentialResult {
+	return credentialResult{key: &key, err: err, notice: locales.Key("messageKeySavedYouCanSelectItInTheSessionAuthenticationOptions")}
 }
 
 func (v *View) beginKeyGeneration() {
 	if v.credentials.busy {
 		return
 	}
-	current, err := user.Current()
-	if err != nil {
-		v.credentials.notice = locales.Concat(locales.Key("messageReadCurrentUsername"), locales.ErrorText(err))
-		return
-	}
-	hostname, err := os.Hostname()
-	if err != nil {
-		v.credentials.notice = locales.Concat(locales.Key("messageReadLocalHostname"), locales.ErrorText(err))
+	comment, problem := desktophost.DefaultKeyComment()
+	if !problem.Empty() {
+		v.credentials.notice = problem
 		return
 	}
 	v.credentials.draft = &credentialDraft{
 		kind:     "generate",
 		keyType:  "Ed25519",
-		comment:  current.Username + "@" + hostname,
+		comment:  comment,
 		remember: true,
 	}
 	v.invalidate()
@@ -411,41 +270,15 @@ func (v *View) submitCredentialDraft() {
 	if d == nil || v.credentials.busy {
 		return
 	}
-	name := strings.TrimSpace(d.name)
-	if name == "" {
-		d.errorText = locales.Key("messageEnterAKeyName")
-		return
-	}
-	snapshot := *d
-	snapshot.name = name
-	snapshot.data = slices.Clone(d.data)
+	input := app.KeyInput{Name: d.name, KeyType: d.keyType, Comment: d.comment, Passphrase: d.passphrase, RememberPassphrase: d.remember}
+	pending, kind := d.pending.Clone(), d.kind
 	v.credentialWork(func(ctx context.Context) credentialResult {
-		defer clear(snapshot.data)
-		switch snapshot.kind {
+		defer pending.Clear()
+		switch kind {
 		case "import":
-			res, err := v.prepareImportedKey(ctx, snapshot.name, snapshot.data, snapshot.comment, snapshot.passphrase, snapshot.remember)
-			if err != nil {
-				return credentialResult{err: err}
-			}
-			return res
+			return savedKeyResult(v.deps.App.ImportKey(ctx, pending, input))
 		case "generate":
-			scratch := svccatalog.New(svccatalog.Options{Vault: v.coreVault()})
-			res, err := scratch.GenerateKey(ctx, svccatalog.GenerateKeyRequest{
-				Name:               snapshot.name,
-				KeyType:            snapshot.keyType,
-				Comment:            snapshot.comment,
-				Passphrase:         snapshot.passphrase,
-				RememberPassphrase: snapshot.remember,
-			})
-			if err != nil {
-				return credentialResult{err: err}
-			}
-			key := res.Key
-			return credentialResult{
-				key:     &key,
-				changes: res.VaultChanges,
-				notice:  locales.Key("messageKeySavedYouCanSelectItInTheSessionAuthenticationOptions"),
-			}
+			return savedKeyResult(v.deps.App.GenerateKey(ctx, input))
 		default:
 			return credentialResult{err: locales.Err("messageUnknownKeyOperation")}
 		}
@@ -453,88 +286,27 @@ func (v *View) submitCredentialDraft() {
 }
 
 func (v *View) renameManagedKey(d *credentialDraft) {
-	if v.credentials.busy || !v.businessReady() {
-		return
-	}
-	name := strings.TrimSpace(d.name)
-	if name == "" {
-		d.errorText = locales.Key("messageEnterAKeyName")
-		return
-	}
-	key, ok := v.catalogSvc().KeyByID(d.keyID)
-	if !ok {
-		d.errorText = locales.Key("messageTheKeyNoLongerExists")
-		return
-	}
-	cp := v.catalogSvc().Checkpoint()
-	key.Name = name
-	if _, err := v.catalogSvc().UpsertKey(key); err != nil {
-		d.errorText = locales.ErrorText(err)
-		return
-	}
-	v.syncFromCatalog()
-	v.credentials.busy = true
-	v.saveCatalogAsync(nil, func(err error) {
-		v.credentials.busy = false
-		if err != nil {
-			v.catalogSvc().Restore(cp)
-			v.syncFromCatalog()
-			d.errorText = locales.ErrorText(err)
-			v.invalidate()
-			return
-		}
-		v.dismissCredentialDraft()
-		v.invalidate()
+	id, name := d.keyID, d.name
+	v.credentialWork(func(ctx context.Context) credentialResult {
+		return credentialResult{closeDraft: true, err: v.deps.App.RenameKey(ctx, id, name)}
 	})
 }
 
 func (v *View) deleteManagedKey(d *credentialDraft) {
-	if v.KeyUseCount(d.keyID) > 0 {
-		d.errorText = locales.Key("messageThisKeyIsUsedByASessionAndCannotBeDeleted")
-		return
-	}
-	key, ok := v.catalogSvc().KeyByID(d.keyID)
-	if !ok {
-		d.errorText = locales.Key("messageTheKeyNoLongerExists")
-		return
-	}
+	id, refs := d.keyID, v.keyReferences(d.keyID)
 	v.credentialWork(func(ctx context.Context) credentialResult {
-		if err := ctx.Err(); err != nil {
-			return credentialResult{err: err}
-		}
-		changes, err := v.catalogSvc().PrepareDeleteKeySecrets(key.ID)
-		return credentialResult{
-			deletedID: key.ID,
-			changes:   changes,
-			notice:    locales.Key("messageManagedPrivateKeyDeleted"),
-			err:       err,
-		}
+		return credentialResult{closeDraft: true, notice: locales.Key("messageManagedPrivateKeyDeleted"), err: v.deps.App.DeleteKey(ctx, id, refs)}
 	})
 }
 
 func (v *View) clearCredentialPasswords() {
-	v.syncFromCatalog()
-	var ids []string
-	for _, h := range v.hosts {
-		if h.Endpoint.PasswordSaved {
-			ids = append(ids, h.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
 	v.credentialWork(func(ctx context.Context) credentialResult {
-		if err := ctx.Err(); err != nil {
-			return credentialResult{err: err}
-		}
-		return credentialResult{
-			clearedIDs: ids,
-			notice:     locales.Key("messageAllSavedSessionPasswordsCleared"),
-		}
+		ids, err := v.deps.App.ClearStoredPasswords(ctx)
+		return credentialResult{closeDraft: true, clearedIDs: ids, notice: locales.Key("messageAllSavedSessionPasswordsCleared"), err: err}
 	})
 }
 
-func (v *View) copyManagedPublicKey(key store.Key) {
+func (v *View) copyManagedPublicKey(key app.ManagedKey) {
 	v.credentialWork(func(ctx context.Context) credentialResult {
 		if ctx.Err() != nil {
 			return credentialResult{err: ctx.Err()}
@@ -543,7 +315,7 @@ func (v *View) copyManagedPublicKey(key store.Key) {
 	})
 }
 
-func (v *View) exportPrivateKey(key store.Key) {
+func (v *View) exportPrivateKey(key app.ManagedKey) {
 	if v.credentials.busy || !v.businessReady() || v.deps.Dialogs == nil {
 		return
 	}
@@ -566,7 +338,7 @@ func (v *View) exportPrivateKey(key store.Key) {
 			return
 		}
 		v.credentialWork(func(ctx context.Context) credentialResult {
-			if err := v.catalogSvc().ExportPrivateKey(ctx, key.ID, path); err != nil {
+			if err := v.deps.App.ExportPrivateKey(ctx, key.ID, path); err != nil {
 				return credentialResult{err: err}
 			}
 			return credentialResult{notice: locales.Key("messagePrivateKeyExported")}
@@ -577,7 +349,7 @@ func (v *View) exportPrivateKey(key store.Key) {
 func probeAgentState(parent context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
-	return svccatalog.ProbeSSHAgent(ctx)
+	return app.ProbeSSHAgent(ctx)
 }
 
 func (v *View) refreshCredentialAgent() {
@@ -702,7 +474,7 @@ func (v *View) keySettings(c *ui.Context) {
 					}
 				}
 				uikit.Text(c, label, uikit.TextProps{Style: uikit.TextBody, Tone: tone})
-				if socket := os.Getenv("SSH_AUTH_SOCK"); socket != "" {
+				if socket := desktophost.AgentSocket(); socket != "" {
 					uikit.MiddleLabel(c, socket, uikit.MiddleLabelProps{
 						Font:  ui.Font{Family: t.Font.Family.Mono, Size: t.Font.Size.Footnote, Weight: t.Font.Weight.Regular},
 						Color: uikit.Color(t.Color.Text.Secondary), Path: true, Prefix: "SSH_AUTH_SOCK=",
@@ -774,7 +546,7 @@ func (v *View) credentialRow(c *ui.Context, label, help string, control func()) 
 	})
 }
 
-func (v *View) managedKeyMenu(key store.Key) []uikit.MenuEntry {
+func (v *View) managedKeyMenu(key app.ManagedKey) []uikit.MenuEntry {
 	used := v.KeyUseCount(key.ID)
 	label := locales.T("messageDelete")
 	if used > 0 {
@@ -896,7 +668,7 @@ func (v *View) credentialDialogs(c *ui.Context) {
 		submit()
 	}
 	if result.Dismissed && !v.credentials.busy {
-		clear(d.data)
+		d.pending.Clear()
 		d.passphrase = ""
 		v.credentials.draft = nil
 	}

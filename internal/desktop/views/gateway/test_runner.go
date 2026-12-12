@@ -5,9 +5,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 type connectionTestResult struct {
@@ -19,7 +19,7 @@ type connectionTestResult struct {
 	NewHost     bool
 }
 
-func gatewayTestFromConn(res svcconn.GatewayTestResult) connectionTestResult {
+func gatewayTestFromConn(res app.GatewayTestResult) connectionTestResult {
 	return connectionTestResult{
 		Summary:     locales.FromText(res.Summary),
 		Detail:      locales.FromText(res.Detail),
@@ -160,7 +160,7 @@ func (v *View) startGatewayTest(id string) {
 	v.cancelGatewayTest()
 	v.deleteTestResult(id)
 
-	route, err := v.catalog().ResolveGatewayRoute(id)
+	test, err := v.deps.App.PrepareGatewayTest(id)
 	if err != nil {
 		res := connectionTestResult{
 			Summary: locales.Key("messageUnableToTestGateway"),
@@ -172,17 +172,7 @@ func (v *View) startGatewayTest(id string) {
 		return
 	}
 
-	if v.deps.App == nil || v.deps.App.Conn() == nil {
-		res := connectionTestResult{
-			Summary: locales.Key("messageUnableToTestGateway"),
-			Detail:  locales.ErrorText(errAppUnavailable),
-			Err:     errAppUnavailable,
-		}
-		v.recordGatewayTest(id, gatewayTestRecord{result: res, route: route, failed: -1}, res.Summary.String())
-		v.notifyDirty()
-		return
-	}
-
+	route := test.Route()
 	ctx, cancel := context.WithCancel(v.baseContext())
 	v.testMu.Lock()
 	v.testGen++
@@ -198,9 +188,8 @@ func (v *View) startGatewayTest(id string) {
 	v.testMu.Unlock()
 	v.notifyDirty()
 
-	connSvc := v.deps.App.Conn()
 	v.workers.Go(func() {
-		res := connSvc.TestGatewayChain(ctx, route, func(p svcconn.GatewayTestProgress) {
+		res := test.Run(ctx, func(p app.GatewayTestProgress) {
 			v.testMu.Lock()
 			active := v.activeTest != nil && v.activeTest.gen == gen
 			if active {
@@ -218,7 +207,7 @@ func (v *View) startGatewayTest(id string) {
 	})
 }
 
-func (v *View) completeGatewayTest(gen uint64, id string, route []profile.GatewayHop, res svcconn.GatewayTestResult) {
+func (v *View) completeGatewayTest(gen uint64, id string, route []profile.GatewayHop, res app.GatewayTestResult) {
 	v.testMu.Lock()
 	if v.activeTest == nil || v.activeTest.gen != gen {
 		v.testMu.Unlock()

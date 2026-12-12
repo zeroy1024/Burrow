@@ -17,8 +17,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 const (
@@ -48,7 +48,7 @@ func dialPublicUpdateAddr(ctx context.Context, dialer *net.Dialer, network, addr
 	if err != nil {
 		return nil, err
 	}
-	if err := svccatalog.ValidateUpdateRemoteHost(host); err != nil {
+	if err := app.ValidateUpdateRemoteHost(host); err != nil {
 		return nil, err
 	}
 	if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
@@ -61,7 +61,7 @@ func dialPublicUpdateAddr(ctx context.Context, dialer *net.Dialer, network, addr
 	var allowed []netip.Addr
 	for _, ip := range ips {
 		ip = ip.Unmap()
-		if err := svccatalog.ValidateUpdateIP(ip); err != nil {
+		if err := app.ValidateUpdateIP(ip); err != nil {
 			return nil, err
 		}
 		allowed = append(allowed, ip)
@@ -248,7 +248,7 @@ func (s UpdateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 	if target.Scheme != "https" || target.Host == "" || target.User != nil {
 		return nil, fmt.Errorf("refusing to download %s: updates need HTTPS", rawURL)
 	}
-	if err := svccatalog.ValidateUpdateRemoteHost(target.Host); err != nil {
+	if err := app.ValidateUpdateRemoteHost(target.Host); err != nil {
 		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -278,7 +278,7 @@ func (s UpdateSource) get(ctx context.Context, rawURL string) (io.ReadCloser, er
 
 // ValidateUpdateMirror validates and normalizes an optional GitHub mirror URL.
 func ValidateUpdateMirror(raw string) (string, error) {
-	return svccatalog.ValidateUpdateMirror(raw)
+	return app.ValidateUpdateMirror(raw)
 }
 
 func allowedUpdateAssetURL(rawURL string) error {
@@ -316,7 +316,7 @@ func checkUpdateRedirect(req *http.Request, via []*http.Request) error {
 	if req.URL == nil || req.URL.Scheme != "https" || req.URL.Host == "" || req.URL.User != nil {
 		return fmt.Errorf("refusing update redirect to %v: updates need HTTPS", req.URL)
 	}
-	return svccatalog.ValidateUpdateRemoteHost(req.URL.Host)
+	return app.ValidateUpdateRemoteHost(req.URL.Host)
 }
 
 // UpdateConfig configures MyGo's updater channel, network settings, and

@@ -317,7 +317,7 @@ func TestGroupOperationsRenameDeleteMoveAndHostReorder(t *testing.T) {
 	}
 }
 
-func TestCheckpointRestoreAndStoreCatalogRoundTrip(t *testing.T) {
+func TestFailedEditAndStoreCatalogRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "burrow.db")
 	db, err := store.Open(t.Context(), dbPath)
@@ -344,20 +344,27 @@ func TestCheckpointRestoreAndStoreCatalogRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cp := svc.Checkpoint()
-	if _, err := svc.DeleteHost(h1.ID); err != nil {
+	saveErr := errors.New("save failed")
+	err = svc.Edit(func(draft *Service) error {
+		if _, err := draft.DeleteHost(h1.ID); err != nil {
+			return err
+		}
+		if _, err := draft.RenameGroup(g1.ID, "Edited"); err != nil {
+			return err
+		}
+		if _, ok := svc.HostByID(h1.ID); !ok {
+			t.Fatal("draft leaked before commit")
+		}
+		return saveErr
+	})
+	if err != saveErr {
 		t.Fatal(err)
 	}
-	if _, err := svc.RenameGroup(g1.ID, "Edited"); err != nil {
-		t.Fatal(err)
-	}
-	// Roll back after simulated save error.
-	svc.Restore(cp)
 	if got, ok := svc.HostByID(h1.ID); !ok || got.Endpoint.Name != "app-01" {
-		t.Fatalf("Restore did not restore hostIndex/host: (%+v, %v)", got, ok)
+		t.Fatalf("failed edit changed hostIndex/host: (%+v, %v)", got, ok)
 	}
 	if svc.Snapshot().Groups[0].Name != "SSH" {
-		t.Fatalf("Restore did not restore group name: %+v", svc.Snapshot().Groups[0])
+		t.Fatalf("failed edit changed group name: %+v", svc.Snapshot().Groups[0])
 	}
 
 	// Persist to SQLite and rehydrate into a brand new Service.

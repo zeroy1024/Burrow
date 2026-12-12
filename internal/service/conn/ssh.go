@@ -698,6 +698,12 @@ func (s *Service) SampleLatency(scope Scope, groupID string) {
 // transport generation for (scope, groupID). Collected facts are published in
 // Snapshot and forwarded to Options.OnHostFacts outside the mutex.
 func (s *Service) CollectHostFacts(scope Scope, groupID string) {
+	s.CollectHostFactsWithResult(scope, groupID, nil)
+}
+
+// CollectHostFactsWithResult calls finished outside service locks when a newly
+// started probe publishes its result. Already available facts are in GroupSnapshot.
+func (s *Service) CollectHostFactsWithResult(scope Scope, groupID string, finished func()) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -752,6 +758,9 @@ func (s *Service) CollectHostFacts(scope Scope, groupID string) {
 		if !stale {
 			if published != nil && s.onHostFacts != nil {
 				s.onHostFacts(factsKey, *published)
+			}
+			if finished != nil {
+				finished()
 			}
 			s.notifyDirty()
 		}

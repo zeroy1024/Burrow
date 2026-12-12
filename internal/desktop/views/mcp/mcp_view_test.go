@@ -19,14 +19,15 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
+	mcpctrl "github.com/zeroy1024/Burrow/internal/app/mcp"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
+	mcphttp "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
-func bootAppAndMCPController(t *testing.T) (*coreapp.App, *mcpctrl.Controller) {
+func bootAppAndMCPController(t testing.TB) (*coreapp.App, *mcpctrl.Controller) {
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -43,7 +44,7 @@ func bootAppAndMCPController(t *testing.T) (*coreapp.App, *mcpctrl.Controller) {
 	if !core.BusinessReady() {
 		t.Fatalf("core is not ready after Boot: %s", core.Phase())
 	}
-	ctrl, err := mcpctrl.New(core, mcpctrl.Options{
+	ctrl, err := mcpctrl.New(core, mcphttp.NewServer, mcpctrl.Options{
 		InteractiveApproverAttached: true,
 	})
 	if err != nil {
@@ -193,7 +194,7 @@ func TestMCPApprovalModalFlow(t *testing.T) {
 		OperationID: "op-approve",
 		KeyID:       "k1",
 		KeyName:     "Claude",
-		Connection:  mcpctrl.Connection{ID: "c1", Name: "prod-1", Protocol: "ssh", Host: "10.0.0.9", Port: 22, User: "ops"},
+		Connection:  mcpctrl.ConnectionInfo{ID: "c1", Name: "prod-1", Protocol: "ssh", Host: "10.0.0.9", Port: 22, User: "ops"},
 		Command:     "systemctl restart nginx",
 	}
 
@@ -276,7 +277,7 @@ func TestSyncActivitySnapshotProjectsLinesAndResultsIncrementally(t *testing.T) 
 	defer activity.Close()
 
 	now := time.Now()
-	conn := mcpctrl.Connection{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
+	conn := mcpctrl.ConnectionInfo{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
 	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityStarted, OperationID: "op1", KeyID: "k1", KeyName: "agent", Connection: conn, Tool: "ssh_exec", Command: "echo hi", At: now})
 	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: false, Data: []byte("hel"), At: now})
 	activity.Push(mcpctrl.Activity{Phase: mcpctrl.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Stderr: false, Data: []byte("lo\n"), At: now})
@@ -312,7 +313,7 @@ func TestFirstAgentSessionReadsOnlyWhenVisible(t *testing.T) {
 	activity := ctrl.Activity()
 	event := mcpctrl.Activity{
 		Phase: mcpctrl.ActivityStarted, OperationID: "op1", KeyID: "k1", Tool: "ssh_exec",
-		Connection: mcpctrl.Connection{ID: "c1", Name: "web-1", Protocol: "ssh"}, At: time.Now(),
+		Connection: mcpctrl.ConnectionInfo{ID: "c1", Name: "web-1", Protocol: "ssh"}, At: time.Now(),
 	}
 	activity.Record(event)
 	v.SyncFromController()
@@ -350,7 +351,7 @@ func TestActivitySnapshotAcknowledgesOnlyProjectedRevision(t *testing.T) {
 	activity := ctrl.Activity()
 	event := mcpctrl.Activity{
 		Phase: mcpctrl.ActivityStarted, OperationID: "op1", KeyID: "k1", Tool: "ssh_exec",
-		Connection: mcpctrl.Connection{ID: "c1", Name: "web-1", Protocol: "ssh"}, At: time.Now(),
+		Connection: mcpctrl.ConnectionInfo{ID: "c1", Name: "web-1", Protocol: "ssh"}, At: time.Now(),
 	}
 	activity.Record(event)
 	first := activity.ActivitySnapshot()
@@ -662,7 +663,7 @@ func TestMCPRefreshDefersHiddenDataAndKeepsActivityLive(t *testing.T) {
 	}
 
 	dataRev := ctrl.DataRevision()
-	connection := mcpctrl.Connection{ID: "fixture-host", Name: "Fixture", Protocol: "ssh"}
+	connection := mcpctrl.ConnectionInfo{ID: "fixture-host", Name: "Fixture", Protocol: "ssh"}
 	ctrl.Activity().Record(mcpctrl.Activity{
 		Phase: mcpctrl.ActivityStarted, OperationID: op.ID, Connection: connection,
 		Tool: op.Action, KeyID: op.KeyID, At: op.StartedAt,

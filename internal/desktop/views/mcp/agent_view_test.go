@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app/mcp"
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
-	"github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 type stubShellActions struct {
@@ -217,9 +217,16 @@ func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T
 	}
 }
 
+func newActivityFeed(t testing.TB, deps Deps) (*View, *mcp.ActivityStore) {
+	t.Helper()
+	core, controller := bootAppAndMCPController(t)
+	deps.App, deps.MCP = core, controller
+	return New(deps), controller.Activity()
+}
+
 func TestMCPAgentSessionsTabRendersSessionsAndAllActivity(t *testing.T) {
 	shell := &stubShellActions{section: host.SectionMCP}
-	v := New(Deps{
+	v, activity := newActivityFeed(t, Deps{
 		Host:      shell,
 		TermPrefs: func() termtheme.Prefs { return termtheme.DefaultPrefs() },
 	})
@@ -234,24 +241,24 @@ func TestMCPAgentSessionsTabRendersSessionsAndAllActivity(t *testing.T) {
 	}
 
 	t0 := time.Unix(1700000200, 0)
-	v.RecordActivity(mcp.Activity{
+	activity.Record(mcp.Activity{
 		OperationID: "op-a",
 		Phase:       mcp.ActivityStarted,
 		KeyID:       "k1",
 		KeyName:     "ops-bot",
 		Tool:        "ssh_exec",
 		Command:     "uptime",
-		Connection:  mcp.Connection{ID: "c1", Name: "web-01", Host: "10.0.0.1", User: "root", Port: 22},
+		Connection:  mcp.ConnectionInfo{ID: "c1", Name: "web-01", Host: "10.0.0.1", User: "root", Port: 22},
 		At:          t0,
 	})
-	v.RecordActivity(mcp.Activity{
+	activity.Record(mcp.Activity{
 		OperationID: "op-b",
 		Phase:       mcp.ActivityStarted,
 		KeyID:       "k2",
 		KeyName:     "sync-bot",
 		Tool:        "files_list",
 		Path:        "/srv/app",
-		Connection:  mcp.Connection{ID: "c2", Name: "files-01", Protocol: "sftp", Host: "10.0.0.2", User: "deploy", Port: 22},
+		Connection:  mcp.ConnectionInfo{ID: "c2", Name: "files-01", Protocol: "sftp", Host: "10.0.0.2", User: "deploy", Port: 22},
 		At:          t0.Add(time.Second),
 	})
 
@@ -281,19 +288,19 @@ func TestMCPAgentSessionsTabRendersSessionsAndAllActivity(t *testing.T) {
 
 func TestAgentActivityTogglePopoverRevealsMCPSession(t *testing.T) {
 	shell := &stubShellActions{section: host.SectionSSH}
-	v := New(Deps{
+	v, activity := newActivityFeed(t, Deps{
 		Host:      shell,
 		TermPrefs: func() termtheme.Prefs { return termtheme.DefaultPrefs() },
 	})
 
-	v.RecordActivity(mcp.Activity{
+	activity.Record(mcp.Activity{
 		OperationID: "op-pop",
 		Phase:       mcp.ActivityStarted,
 		KeyID:       "k1",
 		KeyName:     "ops-bot",
 		Tool:        "ssh_exec",
 		Command:     "ls",
-		Connection:  mcp.Connection{ID: "c1", Name: "edge-01", Host: "10.0.0.5", User: "admin", Port: 22},
+		Connection:  mcp.ConnectionInfo{ID: "c1", Name: "edge-01", Host: "10.0.0.5", User: "admin", Port: 22},
 		At:          time.Unix(1700000300, 0),
 	})
 
@@ -317,9 +324,9 @@ func TestAgentActivityTogglePopoverRevealsMCPSession(t *testing.T) {
 	}
 }
 
-func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *View {
+func seedHeavyAgentSessions(t testing.TB, sessions, opsPerSession, linesPerOp int) (*View, *mcp.ActivityStore) {
 	shell := &stubShellActions{section: host.SectionMCP}
-	v := New(Deps{
+	v, activity := newActivityFeed(t, Deps{
 		Host:      shell,
 		TermPrefs: func() termtheme.Prefs { return termtheme.DefaultPrefs() },
 	})
@@ -337,7 +344,7 @@ func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *View {
 
 	opSeq := 0
 	for s := range sessions {
-		conn := mcp.Connection{
+		conn := mcp.ConnectionInfo{
 			ID:       fmt.Sprintf("conn-%02d", s),
 			Name:     fmt.Sprintf("Host %02d", s),
 			Protocol: "ssh",
@@ -349,7 +356,7 @@ func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *View {
 			opSeq++
 			opID := fmt.Sprintf("op-%04d", opSeq)
 			at := t0.Add(time.Duration(opSeq) * time.Second)
-			v.RecordActivity(mcp.Activity{
+			activity.Record(mcp.Activity{
 				OperationID: opID,
 				Phase:       mcp.ActivityStarted,
 				KeyID:       "k-codex",
@@ -359,7 +366,7 @@ func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *View {
 				Connection:  conn,
 				At:          at,
 			})
-			v.RecordActivity(mcp.Activity{
+			activity.Record(mcp.Activity{
 				OperationID: opID,
 				Phase:       mcp.ActivityOutput,
 				KeyID:       "k-codex",
@@ -368,7 +375,7 @@ func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *View {
 				Data:        outputBytes,
 				At:          at.Add(10 * time.Millisecond),
 			})
-			v.RecordActivity(mcp.Activity{
+			activity.Record(mcp.Activity{
 				OperationID: opID,
 				Phase:       mcp.ActivityFinished,
 				KeyID:       "k-codex",
@@ -380,13 +387,14 @@ func seedHeavyAgentSessions(sessions, opsPerSession, linesPerOp int) *View {
 			})
 		}
 	}
-	return v
+	v.syncActivity()
+	return v, activity
 }
 
 func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testing.T) {
 	// 21 sessions × 10 ops = 210 total ops (trimmed to 200 in All Live Activity),
 	// each with 2000 output lines = 400,000 lines in the feed.
-	v := seedHeavyAgentSessions(21, 10, 2000)
+	v, activity := seedHeavyAgentSessions(t, 21, 10, 2000)
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		uikit.Install(c)
@@ -418,7 +426,7 @@ func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testin
 	if lastBlock.expanded {
 		t.Fatal("2000-line block should start collapsed")
 	}
-	plain := agentBlockPlainText(lastBlock.lines, lastBlock.cachedTail())
+	plain := agentBlockPlainText(lastBlock.lines, lastBlock.tailLines)
 	if got := strings.Count(plain, "\n") + 1; got != 2000 {
 		t.Fatalf("plain text line count = %d, want 2000", got)
 	}
@@ -445,12 +453,12 @@ func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testin
 	if anchorBefore == "" {
 		t.Fatal("expected non-empty virtual scroll anchor")
 	}
-	conn0 := mcp.Connection{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
+	conn0 := mcp.ConnectionInfo{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
 	for i := range 5 {
 		opID := fmt.Sprintf("op-new-%d", i)
 		at := time.Unix(1700010000+int64(i), 0)
-		v.RecordActivity(mcp.Activity{OperationID: opID, Phase: mcp.ActivityStarted, KeyID: "k-codex", KeyName: "codex", Tool: "ssh_exec", Command: "date", Connection: conn0, At: at})
-		v.RecordActivity(mcp.Activity{OperationID: opID, Phase: mcp.ActivityFinished, KeyID: "k-codex", KeyName: "codex", Connection: conn0, Status: "completed", At: at})
+		activity.Record(mcp.Activity{OperationID: opID, Phase: mcp.ActivityStarted, KeyID: "k-codex", KeyName: "codex", Tool: "ssh_exec", Command: "date", Connection: conn0, At: at})
+		activity.Record(mcp.Activity{OperationID: opID, Phase: mcp.ActivityFinished, KeyID: "k-codex", KeyName: "codex", Connection: conn0, Status: "completed", At: at})
 	}
 	tt.Frame()
 	if vs.anchorID != anchorBefore {
@@ -462,10 +470,10 @@ func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testin
 }
 
 func BenchmarkMCPAgentAllSessions200x2000(b *testing.B) {
-	v := seedHeavyAgentSessions(21, 10, 2000)
+	v, activity := seedHeavyAgentSessions(b, 21, 10, 2000)
 	// Keep one operation running to include live Spinner animation overhead.
-	conn := mcp.Connection{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
-	v.RecordActivity(mcp.Activity{
+	conn := mcp.ConnectionInfo{ID: "conn-00", Name: "Host 00", Protocol: "ssh", Host: "10.0.0.1", User: "root", Port: 22}
+	activity.Record(mcp.Activity{
 		OperationID: "op-live",
 		Phase:       mcp.ActivityStarted,
 		KeyID:       "k-codex",
@@ -475,7 +483,7 @@ func BenchmarkMCPAgentAllSessions200x2000(b *testing.B) {
 		Connection:  conn,
 		At:          time.Unix(1700020000, 0),
 	})
-	v.RecordActivity(mcp.Activity{
+	activity.Record(mcp.Activity{
 		OperationID: "op-live",
 		Phase:       mcp.ActivityOutput,
 		KeyID:       "k-codex",

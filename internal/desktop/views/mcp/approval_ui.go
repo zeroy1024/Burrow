@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
 func (v *View) queueVisible() bool {
@@ -30,14 +30,14 @@ func (v *View) RevealApprovals() {
 	v.SetTab(TabApprovals)
 }
 
-func reviewTitle(req mcpctrl.PendingApproval) string {
+func reviewTitle(req mcpadmin.PendingApproval) string {
 	if req.Tool == "" {
 		return locales.T("messageCommandExecution")
 	}
 	return mcpActionName(req.Tool)
 }
 
-func reviewEndpoint(conn mcpctrl.Connection) string {
+func reviewEndpoint(conn mcpadmin.Connection) string {
 	if conn.Host == "" {
 		return conn.Name
 	}
@@ -103,7 +103,7 @@ func (v *View) approvalsTab(c *ui.Context) {
 	})
 }
 
-func approveText(req mcpctrl.PendingApproval) string {
+func approveText(req mcpadmin.PendingApproval) string {
 	switch req.Action {
 	case "read":
 		return locales.T("mcpReviewRead")
@@ -125,7 +125,7 @@ func (v *View) renderApprovalModal(c *ui.Context) {
 	if len(pending) == 0 {
 		return
 	}
-	index := slices.IndexFunc(pending, func(p mcpctrl.PendingApproval) bool { return p.ID == v.state.approvalID })
+	index := slices.IndexFunc(pending, func(p mcpadmin.PendingApproval) bool { return p.ID == v.state.approvalID })
 	if index < 0 {
 		// Never let a click on a disappearing request land on its successor.
 		v.clearComparison()
@@ -198,7 +198,7 @@ func (v *View) renderApprovalModal(c *ui.Context) {
 	}
 }
 
-func (v *View) approvalFiles(c *ui.Context, req mcpctrl.PendingApproval) {
+func (v *View) approvalFiles(c *ui.Context, req mcpadmin.PendingApproval) {
 	local, remote := locales.T("messageLocalPath"), locales.T("messageRemotePath")
 	side := remote
 	if req.Side == "local" {
@@ -266,13 +266,13 @@ func (v *View) clearComparison() {
 	}
 }
 
-func (v *View) comparisonView(c *ui.Context, req mcpctrl.PendingApproval) {
+func (v *View) comparisonView(c *ui.Context, req mcpadmin.PendingApproval) {
 	ctrl := v.deps.MCP
 	if ctrl == nil {
 		return
 	}
 	current := v.state.comparison
-	if len(req.Text) > mcpctrl.MaxComparisonBytes || current != nil && current.failed {
+	if len(req.Text) > mcpadmin.MaxComparisonBytes || current != nil && current.failed {
 		uikit.Text(c, locales.T("mcpCompareUnavailable"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		return
 	}

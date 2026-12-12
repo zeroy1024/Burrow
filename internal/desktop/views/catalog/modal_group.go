@@ -1,17 +1,18 @@
 package catalogview
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
-func (v *View) startGroupDraft(scope svccatalog.Scope) {
+func (v *View) startGroupDraft(scope app.Scope) {
 	page := v.state(scope)
 	page.groupDraft = ""
 	page.groupDeleteID = ""
@@ -19,7 +20,7 @@ func (v *View) startGroupDraft(scope svccatalog.Scope) {
 	page.groupDialogOpen = true
 }
 
-func (v *View) startGroupRename(group svccatalog.GroupRecord) {
+func (v *View) startGroupRename(group app.GroupRecord) {
 	page := v.state(group.Scope)
 	page.groupDraft = group.Name
 	page.groupRenameID = group.ID
@@ -27,10 +28,10 @@ func (v *View) startGroupRename(group svccatalog.GroupRecord) {
 	page.groupDialogOpen = true
 }
 
-func (v *View) groupDraftValidation(scope svccatalog.Scope, renameID, rawName string) (trimmed string, duplicate bool, valid bool) {
+func (v *View) groupDraftValidation(scope app.Scope, renameID, rawName string) (trimmed string, duplicate bool, valid bool) {
 	trimmed = strings.TrimSpace(rawName)
 	groups := v.groupsForScope(scope)
-	duplicate = slices.ContainsFunc(groups, func(g svccatalog.GroupRecord) bool {
+	duplicate = slices.ContainsFunc(groups, func(g app.GroupRecord) bool {
 		return g.ID != renameID && strings.EqualFold(g.Name, trimmed)
 	})
 	if renameID == "" {
@@ -41,7 +42,7 @@ func (v *View) groupDraftValidation(scope svccatalog.Scope, renameID, rawName st
 	return trimmed, duplicate, valid
 }
 
-func (v *View) groupDialog(c *ui.Context, scope svccatalog.Scope) ui.Element {
+func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 	t := v.tokens()
 	page := v.state(scope)
 	if page.groupDeleteID != "" {
@@ -99,14 +100,10 @@ func (v *View) groupDialog(c *ui.Context, scope svccatalog.Scope) ui.Element {
 	return result.Panel
 }
 
-func (v *View) submitGroupDraft(scope svccatalog.Scope, renameID, name string) {
+func (v *View) submitGroupDraft(scope app.Scope, renameID, name string) {
 	page := v.state(scope)
-	v.queueCatalogMoveAsync(func() error {
-		if renameID != "" {
-			_, err := v.catalogSvc().RenameGroup(renameID, name)
-			return err
-		}
-		_, err := v.catalogSvc().UpsertGroup(scope, "", name)
+	v.runCatalogEdit(func(ctx context.Context) error {
+		_, err := v.deps.App.SaveGroup(ctx, scope, renameID, name)
 		return err
 	}, func(err error) {
 		if err != nil {
@@ -120,7 +117,7 @@ func (v *View) submitGroupDraft(scope svccatalog.Scope, renameID, name string) {
 	})
 }
 
-func (v *View) deleteGroupDialog(c *ui.Context, scope svccatalog.Scope) ui.Element {
+func (v *View) deleteGroupDialog(c *ui.Context, scope app.Scope) ui.Element {
 	t := v.tokens()
 	page := v.state(scope)
 	groupID := page.groupDeleteID
@@ -154,11 +151,10 @@ func (v *View) deleteGroupDialog(c *ui.Context, scope svccatalog.Scope) ui.Eleme
 	return result.Panel
 }
 
-func (v *View) submitDeleteGroup(scope svccatalog.Scope, groupID, destinationID string) {
+func (v *View) submitDeleteGroup(scope app.Scope, groupID, destinationID string) {
 	page := v.state(scope)
-	v.queueCatalogMoveAsync(func() error {
-		_, err := v.catalogSvc().DeleteGroup(groupID, destinationID)
-		return err
+	v.runCatalogEdit(func(ctx context.Context) error {
+		return v.deps.App.DeleteGroup(ctx, groupID, destinationID)
 	}, func(err error) {
 		if err != nil {
 			v.persistenceNotice(locales.Fn("messageUnableToDeleteGroup"), err)

@@ -211,6 +211,10 @@ func waitPersistResult(_ context.Context, ch <-chan error) error {
 // optional workspace snapshot, and optional encrypted vault changes, then
 // enqueues the SQLite commit in strict FIFO order on PersistWriter.
 func (a *App) SaveCatalogWithWorkspaceAsync(ctx context.Context, ws *workspace.Snapshot, vaultChanges *store.VaultChanges) <-chan error {
+	return a.saveCatalogAsync(ctx, a.catalog, ws, vaultChanges)
+}
+
+func (a *App) saveCatalogAsync(ctx context.Context, source *catalog.Service, ws *workspace.Snapshot, vaultChanges *store.VaultChanges) <-chan error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -218,7 +222,7 @@ func (a *App) SaveCatalogWithWorkspaceAsync(ctx context.Context, ws *workspace.S
 	if db == nil {
 		return errChan(ErrNotBooted)
 	}
-	cat, err := a.catalog.EncodeStoreCatalog()
+	cat, err := source.EncodeStoreCatalog()
 	if err != nil {
 		return errChan(err)
 	}

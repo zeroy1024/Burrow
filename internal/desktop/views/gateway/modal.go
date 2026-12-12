@@ -1,24 +1,20 @@
 package gatewayview
 
 import (
+	"context"
 	"errors"
 	"image/color"
-	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
 type wireguardDraft struct {
@@ -28,7 +24,7 @@ type wireguardDraft struct {
 	removePSK, importing       bool
 }
 
-func newWireguardDraft(config wggateway.Config) wireguardDraft {
+func newWireguardDraft(config profile.WireGuardConfig) wireguardDraft {
 	return wireguardDraft{
 		addresses: strings.Join(config.Addresses, ", "), allowed: strings.Join(config.AllowedIPs, ", "),
 		dns: strings.Join(config.DNS, ", "), mtu: strconv.Itoa(config.MTU),
@@ -40,7 +36,7 @@ type gatewayDraft struct {
 	initial                        [19]string
 	wg                             wireguardDraft
 	editing                        bool
-	value                          svccatalog.GatewayRecord
+	value                          app.GatewayRecord
 	port, password                 string
 	errorText                      locales.Text
 	auth                           int // 0 no auth, 1 username/password (SOCKS5)
@@ -71,26 +67,16 @@ func (d *gatewayDraft) inputValues() [19]string {
 }
 
 func (d *gatewayDraft) wireguardClientPublicKey() string {
-	if d.wg.private == "" {
-		if d.value.WG != nil && d.value.WG.CredentialRevision != "" {
-			return d.value.WG.ClientPublicKey
-		}
-		return ""
-	}
-	public, err := wggateway.PublicKey(strings.TrimSpace(d.wg.private))
-	if err != nil {
-		return ""
-	}
-	return public
+	return app.WireGuardClientKey(d.wg.private, d.value.WG)
 }
 
-func (v *View) startGatewayDraft(g svccatalog.GatewayRecord, deleting bool) {
+func (v *View) startGatewayDraft(g app.GatewayRecord, deleting bool) {
 	if g.ID == "" {
 		kind := g.Kind
 		if !slices.Contains(gatewayKinds, kind) {
 			kind = "ssh"
 		}
-		g = svccatalog.GatewayRecord{ID: svccatalog.NewID(), Kind: kind}
+		g = app.GatewayRecord{ID: profile.NewID(), Kind: kind}
 	} else {
 		g = g.Clone()
 	}
@@ -103,14 +89,14 @@ func (v *View) startGatewayDraft(g svccatalog.GatewayRecord, deleting bool) {
 	}
 	draft := &gatewayDraft{value: g, port: port, auth: auth, deleting: deleting}
 	if g.WG != nil {
-		cfg := cloneWGConfig(*g.WG)
+		cfg := g.WG.Clone()
 		draft.value.WG, draft.wg = &cfg, newWireguardDraft(cfg)
 	} else if g.Kind == "wireguard" {
-		draft.value.WG = &wggateway.Config{MTU: 1420}
+		draft.value.WG = &profile.WireGuardConfig{MTU: 1420}
 		draft.wg = newWireguardDraft(*draft.value.WG)
 	}
 	draft.initial = draft.inputValues()
-	_, draft.editing = v.catalog().GatewayByID(g.ID)
+	_, draft.editing = v.deps.App.Gateway(g.ID)
 	v.draft, v.open = draft, true
 }
 
@@ -135,7 +121,7 @@ func (v *View) RenderModals(c *ui.Context) {
 	}
 }
 
-func (v *View) gatewayDeleteDialog(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, d *gatewayDraft) {
+func (v *View) gatewayDeleteDialog(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, d *gatewayDraft) {
 	refs := v.gatewayReferences(snap, d.value.ID)
 	uikit.Modal(c.Key(d.value.ID).Key("delete"), &v.open, uikit.ModalProps{
 		Controller: &d.modal, Title: locales.Named("gatewayDeleteTitle", "name", d.value.Name), Width: t.Size.HostDialogWidth,
@@ -168,7 +154,7 @@ func (v *View) gatewayDeleteDialog(c *ui.Context, env host.ThemeEnv, t *theme.Th
 	})
 }
 
-func (v *View) gatewayEditDialog(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, d *gatewayDraft) {
+func (v *View) gatewayEditDialog(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, d *gatewayDraft) {
 	title := locales.T("messageAddGateway")
 	if d.editing {
 		title = locales.T("messageEditGateway2")
@@ -226,15 +212,15 @@ func (v *View) gatewayEditDialog(c *ui.Context, env host.ThemeEnv, t *theme.Them
 	}
 }
 
-func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap svccatalog.Snapshot, d *gatewayDraft) {
+func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, d *gatewayDraft) {
 	uikit.FormRow(c, locales.T("commonName"), uikit.FormRowProps{Key: "name"}, func() ui.Element {
 		return uikit.Input(c, &d.value.Name, uikit.InputProps{Label: locales.T("messageGatewayName"), Placeholder: locales.T("messageForExampleBastionHk")})
 	})
-	loops := func(edit func(*svccatalog.GatewayRecord)) bool {
+	loops := func(edit func(*app.GatewayRecord)) bool {
 		candidate := d.value.Clone()
 		edit(&candidate)
-		var loop *svccatalog.GatewayLoopError
-		_, err := v.catalog().GatewayChain(candidate.ID, &candidate)
+		var loop *app.GatewayLoopError
+		_, err := v.deps.App.GatewayChain(candidate.ID, &candidate)
 		return errors.As(err, &loop)
 	}
 	switch d.value.Kind {
@@ -249,7 +235,7 @@ func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.The
 				Label:  h.Endpoint.Name,
 				Detail: h.Endpoint.User + "@" + h.Endpoint.Host + ":" + strconv.Itoa(h.Endpoint.Port),
 			}
-			if loops(func(g *svccatalog.GatewayRecord) { g.SSHProfileID = h.ID }) {
+			if loops(func(g *app.GatewayRecord) { g.SSHProfileID = h.ID }) {
 				opt.Detail, opt.Disabled = locales.T("messageWouldCreateARoutingLoop"), true
 			}
 			options = append(options, opt)
@@ -319,7 +305,7 @@ func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.The
 				continue
 			}
 			opt := uikit.Option[string]{Value: g.ID, Label: g.Name, Detail: gatewayKindLabel(g.Kind)}
-			if loops(func(candidate *svccatalog.GatewayRecord) { candidate.UpstreamID = g.ID }) {
+			if loops(func(candidate *app.GatewayRecord) { candidate.UpstreamID = g.ID }) {
 				opt.Detail, opt.Disabled = locales.T("messageWouldCreateARoutingLoop"), true
 			}
 			options = append(options, opt)
@@ -338,7 +324,7 @@ func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.The
 
 func (v *View) wireguardDraftFields(c *ui.Context, d *gatewayDraft) {
 	if d.value.WG == nil {
-		d.value.WG = &wggateway.Config{MTU: 1420}
+		d.value.WG = &profile.WireGuardConfig{MTU: 1420}
 		d.wg = newWireguardDraft(*d.value.WG)
 	}
 	uikit.FormRow(c, "WireGuard", uikit.FormRowProps{Key: "wg-import", Help: locales.T("wgUserSpace")}, func() ui.Element {
@@ -363,7 +349,7 @@ func (v *View) wireguardDraftFields(c *ui.Context, d *gatewayDraft) {
 		return ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			uikit.Text(c, d.wireguardClientPublicKey(), uikit.TextProps{Mono: true}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Selectable()
 			uikit.Button(c, locales.T("wgGenerate"), uikit.ButtonProps{Size: uikit.SizeSm}).OnClick(func() {
-				key, err := wggateway.GenerateKey()
+				key, err := app.GenerateWireGuardKey()
 				if err != nil {
 					d.errorText = locales.ErrorText(err)
 					return
@@ -417,35 +403,13 @@ func (v *View) importWireguard(d *gatewayDraft) {
 func (v *View) readWireGuardImportFile(d *gatewayDraft, path string) {
 	ctx := v.baseContext()
 	v.workers.Go(func() {
-		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-		var (
-			config     *wggateway.Config
-			credential wggateway.Credential
-			err        error
-		)
-		file, openErr := os.Open(path)
-		if openErr != nil {
-			err = openErr
-		} else {
-			var data []byte
-			data, err = io.ReadAll(io.LimitReader(file, wggateway.MaxConfigSize+1))
-			if closeErr := file.Close(); err == nil {
-				err = closeErr
-			}
-			if err == nil {
-				var imported wggateway.Config
-				if imported, credential, err = wggateway.Parse(data); err == nil {
-					config = &imported
-				}
-			}
-			clear(data)
-		}
+		imported, err := app.ReadWireGuardConfig(path)
 		if ctx.Err() != nil {
-			credential.PrivateKey, credential.PresharedKey = "", ""
+			imported.PrivateKey, imported.PresharedKey = "", ""
 			return
 		}
 		v.runOnUI(func() {
-			defer func() { credential.PrivateKey, credential.PresharedKey = "", "" }()
+			defer func() { imported.PrivateKey, imported.PresharedKey = "", "" }()
 			if v.draft != d || !v.open {
 				return
 			}
@@ -459,13 +423,11 @@ func (v *View) readWireGuardImportFile(d *gatewayDraft, path string) {
 				v.notifyDirty()
 				return
 			}
-			if config != nil {
-				d.value.WG, d.wg = config, newWireguardDraft(*config)
-				d.wg.private, d.wg.psk, d.wg.removePSK = credential.PrivateKey, credential.PresharedKey, credential.PresharedKey == ""
-				d.errorText = locales.Text{}
-				if strings.TrimSpace(d.value.Name) == "" {
-					d.value.Name = name
-				}
+			d.value.WG, d.wg = &imported.Config, newWireguardDraft(imported.Config)
+			d.wg.private, d.wg.psk, d.wg.removePSK = imported.PrivateKey, imported.PresharedKey, imported.PresharedKey == ""
+			d.errorText = locales.Text{}
+			if strings.TrimSpace(d.value.Name) == "" {
+				d.value.Name = imported.Name
 			}
 			v.notifyDirty()
 		})
@@ -473,10 +435,10 @@ func (v *View) readWireGuardImportFile(d *gatewayDraft, path string) {
 }
 
 func (v *View) gatewayRoutePreview(c *ui.Context, t *theme.Theme, d *gatewayDraft) ui.Element {
-	chain, err := []svccatalog.GatewayRecord{d.value}, error(nil)
+	chain, err := []app.GatewayRecord{d.value}, error(nil)
 	if d.value.Kind != "ssh" || d.value.SSHProfileID != "" {
 		preview := d.value.Clone()
-		chain, err = v.catalog().GatewayChain(preview.ID, &preview)
+		chain, err = v.deps.App.GatewayChain(preview.ID, &preview)
 	}
 	if err != nil {
 		return ui.Row(c).FillWidth().Gap(6).Padding(8, 10).AlignItems(ui.Center).
@@ -536,115 +498,16 @@ func (v *View) saveGateway(d *gatewayDraft) {
 	if d == nil || v.isCatalogSaving() || d.wg.importing {
 		return
 	}
-	g := d.value.Clone()
-	switch g.Kind {
-	case "ssh":
-		g.SOCKS, g.WG, g.UpstreamID = nil, nil, ""
-		g.Name = strings.TrimSpace(g.Name)
-		changes, err := v.catalog().PrepareDeleteGatewaySecrets(g.ID)
-		if err != nil {
-			d.errorText = locales.ErrorText(err)
-			v.notifyDirty()
-			return
-		}
-		v.commitGatewaySave(d, g, changes)
-	case "wireguard":
-		if g.WG == nil {
-			g.WG = &wggateway.Config{MTU: 1420}
-		}
-		input := svccatalog.WireGuardSaveInput{
-			ID:                 g.ID,
-			Name:               g.Name,
-			Endpoint:           g.WG.Endpoint,
-			PublicKey:          g.WG.PublicKey,
-			ClientPublicKey:    g.WG.ClientPublicKey,
-			Addresses:          d.wg.addresses,
-			AllowedIPs:         d.wg.allowed,
-			DNS:                d.wg.dns,
-			MTU:                d.wg.mtu,
-			Keepalive:          d.wg.keepalive,
-			ListenPort:         d.wg.listenPort,
-			CredentialRevision: g.WG.CredentialRevision,
-			PrivateKey:         d.wg.private,
-			PresharedKey:       d.wg.psk,
-			RemovePresharedKey: d.wg.removePSK,
-		}
-		d.wg.importing = true
-		v.notifyDirty()
-		ctx := v.baseContext()
-		cat := v.catalog()
-		v.workers.Go(func() {
-			prepared, items, err := cat.PrepareWireGuardGateway(ctx, input)
-			defer func() {
-				for _, item := range items {
-					clear(item.Data)
-				}
-			}()
-			var changes *store.VaultChanges
-			if err == nil {
-				changes, err = cat.PrepareCatalogVaultChanges(items, []string{svccatalog.GatewayCredentialKey(prepared.ID)})
-			}
-			if ctx.Err() != nil {
-				return
-			}
-			v.runOnUI(func() {
-				if v.draft != d || !v.open {
-					return
-				}
-				d.wg.importing = false
-				if err != nil {
-					d.errorText = locales.ErrorText(err)
-					v.notifyDirty()
-					return
-				}
-				v.commitGatewaySave(d, prepared, changes)
-			})
-		})
-	default:
-		if g.SOCKS == nil {
-			g.SOCKS = &profile.SOCKSGateway{Port: 1080}
-		}
-		port, _ := strconv.Atoi(d.port)
-		username := g.SOCKS.Username
-		if d.auth == 0 {
-			username = ""
-		}
-		prepared, items, deleted, err := svccatalog.PrepareSOCKSGateway(svccatalog.SOCKSSaveInput{
-			ID:              g.ID,
-			Name:            g.Name,
-			UpstreamID:      g.UpstreamID,
-			Address:         g.SOCKS.Address,
-			Port:            port,
-			Username:        username,
-			Password:        d.password,
-			PasswordSaved:   g.SOCKS.PasswordSaved,
-			PasswordRev:     g.SOCKS.PasswordRevision,
-			PasswordChanged: d.passwordChanged,
-			ClearPassword:   d.clearPassword,
-		})
-		defer func() {
-			for _, item := range items {
-				clear(item.Data)
-			}
-		}()
-		if err != nil {
-			d.errorText = locales.ErrorText(err)
-			v.notifyDirty()
-			return
-		}
-		changes, err := v.catalog().PrepareCatalogVaultChanges(items, deleted)
-		if err != nil {
-			d.errorText = locales.ErrorText(err)
-			v.notifyDirty()
-			return
-		}
-		v.commitGatewaySave(d, prepared, changes)
+	input := app.GatewayInput{
+		Gateway: d.value.Clone(), Port: d.port, Password: d.password, Authenticate: d.auth == 1,
+		PasswordChanged: d.passwordChanged, ClearPassword: d.clearPassword, Addresses: d.wg.addresses,
+		AllowedIPs: d.wg.allowed, DNS: d.wg.dns, MTU: d.wg.mtu, Keepalive: d.wg.keepalive, ListenPort: d.wg.listenPort,
+		PrivateKey: d.wg.private, PresharedKey: d.wg.psk, RemovePresharedKey: d.wg.removePSK,
 	}
-}
-
-func (v *View) commitGatewaySave(d *gatewayDraft, g svccatalog.GatewayRecord, changes *store.VaultChanges) {
-	v.commitCatalogMutation(changes, func() error {
-		_, err := v.catalog().UpsertGateway(g)
+	var saved app.GatewayRecord
+	v.commitCatalogMutation(func(ctx context.Context) error {
+		var err error
+		saved, err = v.deps.App.SaveGateway(ctx, input)
 		return err
 	}, func(err error) {
 		if err != nil {
@@ -653,7 +516,7 @@ func (v *View) commitGatewaySave(d *gatewayDraft, g svccatalog.GatewayRecord, ch
 		}
 		v.cancelGatewayTest()
 		v.clearTestResults()
-		v.selectGateway(g.ID)
+		v.selectGateway(saved.ID)
 		d.password, d.wg.private, d.wg.psk = "", "", ""
 		d.modal.Close()
 	})
@@ -663,22 +526,10 @@ func (v *View) deleteGateway(d *gatewayDraft) {
 	if d == nil || v.isCatalogSaving() {
 		return
 	}
-	snap := v.syncSnapshot()
-	if len(v.gatewayReferences(snap, d.value.ID)) > 0 {
-		d.errorText = locales.Key("messageTheGatewayIsStillReferenced")
-		v.notifyDirty()
-		return
-	}
-	changes, err := v.catalog().PrepareDeleteGatewaySecrets(d.value.ID)
-	if err != nil {
-		d.errorText = locales.ErrorText(err)
-		v.notifyDirty()
-		return
-	}
 	id := d.value.ID
-	v.commitCatalogMutation(changes, func() error {
-		_, err := v.catalog().DeleteGateway(id)
-		return err
+	refs := v.workspaceRefs(id)
+	v.commitCatalogMutation(func(ctx context.Context) error {
+		return v.deps.App.DeleteGateway(ctx, id, refs)
 	}, func(err error) {
 		if err != nil {
 			d.errorText = locales.ErrorText(err)

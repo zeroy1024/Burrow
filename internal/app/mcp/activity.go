@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zeroy1024/Burrow/internal/app"
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 )
 
 const (
@@ -92,69 +93,11 @@ func normalizeActivityLimits(l ActivityLimits) ActivityLimits {
 	return l
 }
 
-// ActivityLine is one sanitized UTF-8 output line preserving SGR styling escape
-// sequences while stripping unsafe control/OSC sequences.
-type ActivityLine struct {
-	Text   string `json:"text"`
-	Stderr bool   `json:"stderr,omitempty"`
-}
-
-// ActivityResult records how an operation finished (or queued/progressed for
-// background MCP transfers).
-type ActivityResult struct {
-	Status      string        `json:"status"`
-	Detail      string        `json:"detail,omitempty"`
-	CleanDetail string        `json:"cleanDetail,omitempty"`
-	ExitCode    *int          `json:"exitCode,omitempty"`
-	Elapsed     time.Duration `json:"elapsed"`
-	At          time.Time     `json:"at"`
-}
-
-// ActivityOperationSnapshot is an immutable pure-value view of one MCP tool
-// invocation inside a live AI session.
-type ActivityOperationSnapshot struct {
-	OperationID   string           `json:"operationId"`
-	Tool          string           `json:"tool"`
-	Command       string           `json:"command,omitempty"`
-	Path          string           `json:"path,omitempty"`
-	LocalPath     string           `json:"localPath,omitempty"`
-	RequestText   string           `json:"requestText"`
-	StartedAt     time.Time        `json:"startedAt"`
-	Running       bool             `json:"running"`
-	Queued        bool             `json:"queued,omitempty"`
-	Lines         []ActivityLine   `json:"lines,omitempty"`
-	PendingStdout string           `json:"pendingStdout,omitempty"`
-	PendingStderr string           `json:"pendingStderr,omitempty"`
-	OutputBytes   int              `json:"outputBytes"`
-	DroppedLines  int              `json:"droppedLines,omitempty"`
-	Results       []ActivityResult `json:"results,omitempty"`
-}
-
-// ActivitySessionSnapshot is an immutable pure-value view of one (key,
-// display-connection) live AI session.
-type ActivitySessionSnapshot struct {
-	ID           string                      `json:"id"`
-	Seq          uint64                      `json:"seq"`
-	KeyID        string                      `json:"keyId"`
-	KeyName      string                      `json:"keyName"`
-	ConnectionID string                      `json:"connectionId"`
-	Connection   Connection                  `json:"connection"`
-	LastAt       time.Time                   `json:"lastAt"`
-	Unread       bool                        `json:"unread"`
-	RunningCount int                         `json:"runningCount"`
-	Operations   []ActivityOperationSnapshot `json:"operations"`
-}
-
-// ActivitySnapshot is an immutable, deep-copied snapshot of the bounded live
-// AI activity feed, sorted latest-active session first.
-type ActivitySnapshot struct {
-	Rev              uint64                    `json:"rev"`
-	TotalOutputBytes int                       `json:"totalOutputBytes"`
-	RunningCount     int                       `json:"runningCount"`
-	UnreadCount      int                       `json:"unreadCount"`
-	IdleCount        int                       `json:"idleCount"`
-	Sessions         []ActivitySessionSnapshot `json:"sessions"`
-}
+type ActivityLine = mcpadmin.ActivityLine
+type ActivityResult = mcpadmin.ActivityResult
+type ActivityOperationSnapshot = mcpadmin.ActivityOperationSnapshot
+type ActivitySessionSnapshot = mcpadmin.ActivitySessionSnapshot
+type ActivitySnapshot = mcpadmin.ActivitySnapshot
 
 type activityStream struct {
 	filter  activityFilter
@@ -178,7 +121,7 @@ type activitySession struct {
 	keyID        string
 	keyName      string
 	connectionID string
-	connection   Connection
+	connection   ConnectionInfo
 	ops          []*activityOp
 	running      map[string]*activityOp
 	lastAt       time.Time
@@ -372,11 +315,11 @@ func (s *ActivityStore) applyEventLocked(event Activity) bool {
 		sess.keyID = event.KeyID
 		sess.keyName = event.KeyName
 		sess.connectionID = displayID
-		sess.connection = sanitizeConnection(event.Connection)
+		sess.connection = cloneConnectionInfo(event.Connection)
 		sess.unread = true
 
 		sanitized := event
-		sanitized.Connection = sanitizeConnection(event.Connection)
+		sanitized.Connection = cloneConnectionInfo(event.Connection)
 		sanitized.At = at
 		op := &activityOp{
 			request: sanitized,
@@ -745,7 +688,7 @@ func (s *ActivityStore) ActivitySnapshot() ActivitySnapshot {
 			KeyID:        sess.keyID,
 			KeyName:      sess.keyName,
 			ConnectionID: sess.connectionID,
-			Connection:   sanitizeConnection(sess.connection),
+			Connection:   cloneConnectionInfo(sess.connection),
 			LastAt:       sess.lastAt,
 			Unread:       sess.unread,
 			RunningCount: runningCount,

@@ -345,7 +345,7 @@ func (a *App) Boot(ctx context.Context) error {
 
 	if err := localfs.MkdirAll(a.caps.DataDir, 0700); err != nil {
 		a.resetBootFlag()
-		return err
+		return errcode.Wrap("messageProtectAppDataDirectory", err)
 	}
 
 	opened, err := a.openData(ctx, a.caps.DataDir)
@@ -552,6 +552,7 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 	_ = a.catalog.Load(initial)
 
 	snap := a.catalog.Snapshot()
+	a.applyTransferLimit(snap.Preferences.TransferParallel)
 	keyIDs := make(map[string]bool, len(snap.Keys))
 	for _, k := range snap.Keys {
 		keyIDs[k.ID] = true

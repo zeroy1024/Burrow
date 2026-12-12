@@ -9,20 +9,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/zeroy1024/Burrow/internal/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
 
-// PolicyProbe evaluates one action against saved grants and rules without
-// opening a transport, queuing an approval or writing an operation.
-type PolicyProbe struct {
-	KeyID, ConnectionID, Side, Action, Value string
-}
-
-type PolicyPreview struct {
-	Effect string
-	Hits   []store.MCPHit
-}
+type PolicyProbe = mcpadmin.PolicyProbe
+type PolicyPreview = mcpadmin.PolicyPreview
 
 func (s *Service) PreviewPolicy(ctx context.Context, p PolicyProbe) (PolicyPreview, error) {
 	var result PolicyPreview
@@ -85,7 +77,7 @@ func (s *Service) PreviewPolicy(ctx context.Context, p PolicyProbe) (PolicyPrevi
 		}
 		err = s.matchFile(ctx, &d, key.ID, c, p.Side, p.Value, p.Action, canonical, canonical)
 	}
-	if err != nil && !requiresApproval(err) && errorCode(err) != "intercepted" {
+	if err != nil && !requiresApproval(err) && ErrorCode(err) != "intercepted" {
 		return result, err
 	}
 	result.Hits = d.allHits
@@ -96,7 +88,7 @@ func (s *Service) PreviewPolicy(ctx context.Context, p PolicyProbe) (PolicyPrevi
 	return result, nil
 }
 
-const MaxComparisonBytes = 128 << 10
+const MaxComparisonBytes = mcpadmin.MaxComparisonBytes
 
 // ReadApprovalOriginal is available only to the local reviewer. A write
 // approval never implies a read grant or satisfies a separate read prompt.
