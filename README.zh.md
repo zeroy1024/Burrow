@@ -1,120 +1,151 @@
 <p align="center">
-  <img src="assets/icon.png" width="88" alt="Burrow 应用图标">
+  <img src="assets/icon.png" width="80" alt="Burrow 应用图标">
 </p>
 
 <h1 align="center">Burrow</h1>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh.md">简体中文</a></p>
-
-<p align="center"><strong>一个原生远程工作区，集成 SSH 终端、端口转发、文件传输和服务器监控。</strong></p>
-<p align="center">面向日常远程开发与运维的 SSH / SFTP / FTP / FTPS 桌面应用。</p>
+<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0A84FF" alt="MIT 许可证"></a>
-  <img src="https://img.shields.io/badge/status-developer_preview-64748B" alt="开发预览阶段">
-  <img src="https://img.shields.io/badge/macOS-13%2B-64748B" alt="macOS 13 及以上">
+  <strong>一款集成分屏终端、文件传输、端口转发和主机监控的原生 SSH 客户端。</strong><br>
+  开启本机 MCP 服务后，可以为 AI 客户端指定可用的连接，实时查看它执行的命令。
 </p>
 
 <p align="center">
-  <a href="#主要功能">主要功能</a> ·
-  <a href="#界面预览">界面预览</a> ·
-  <a href="#获取与运行">获取与运行</a> ·
+  <strong><a href="https://github.com/zeroy1024/Burrow/releases">下载 macOS 和 Windows 预览版</a></strong><br>
+  <a href="#快速上手">快速上手</a> ·
+  <a href="#项目架构">项目架构</a> ·
   <a href="#使用文档">使用文档</a> ·
-  <a href="SECURITY.zh.md">安全政策</a>
+  <a href="#从源码运行">从源码运行</a>
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/ssh-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/readme/ssh-light.png">
-  <img src="docs/screenshots/readme/ssh-light.png" alt="Burrow 的 SSH 分屏工作区：主机目录、两个终端窗格和服务器状态面板" width="1424">
+  <img src="docs/screenshots/readme/ssh-light.png" width="1440" alt="SSH 工作区并排显示 atlas-api 的服务日志和 atlas-db 的数据库会话，右侧是当前主机的实时状态">
 </picture>
 
-<p align="center"><sub>同一工作区内整理连接、并排操作终端，并查看当前主机的状态。</sub></p>
+<p align="center"><sub>左边查 API 日志，右边看数据库连接，侧栏显示当前主机的负载。<a href="docs/screenshots/readme/ssh-light.png">浅色</a> · <a href="docs/screenshots/readme/ssh-dark.png">深色</a></sub></p>
 
-## 主要功能
+## 下载安装
 
-- **SSH 工作区**：多标签、组合分屏、窗格移动与放大；同一会话分屏复用 SSH 连接，每个 Shell 独立运行。支持密码、普通与加密私钥和 SSH agent。
-- **[SSH 端口转发](docs/session-settings.zh.md#ssh-端口转发)**：从 SSH 标题栏管理本地 TCP 转发和 SOCKS5 代理，支持自定义监听地址。运行中的规则随对应的 SSH 连接保持活动。
-- **连接网关**：独立管理 SSH / SOCKS5 / [WireGuard](docs/wireguard.zh.md) 出口与多级路径，供终端、文件传输和 MCP 使用，支持应用默认及按连接指定网关。
-- **双面板文件管理**：在本地与远程目录之间浏览和传输，支持 SFTP、FTP、显式与隐式 FTPS，以及搜索、新建、重命名、删除和重名处理。
-- **可控的传输队列**：文件与目录上传下载、并发任务、暂停、继续、取消和重试；任务按文件标签隔离，并支持退出后的离线恢复。
-- **服务器监控**：查看 Linux 主机的 CPU、内存、网络、进程和基础信息。SSH 连接保持期间继续后台采样，并在趋势图上标出采样中断。服务器具备相应 SFTP 能力时显示根盘容量。
-- **本机 MCP 服务**：通过 Streamable HTTP 向可信客户端开放授权范围内的 SSH 和文件操作，提供密钥、连接与能力授权、访问策略、人工审批、操作审计，以及实时只读展示 agent 命令与输出的 AI 会话视图。
-- **中英文界面**：支持简体中文、English 和跟随系统，应用自身的菜单、弹窗、队列通知和辅助功能标签随语言切换；日期与时间按应用语言和系统区域格式显示，用户内容及远端输出保留原文。
-- **按习惯调整**：明暗外观、终端配色、字体、光标和快捷键；密码、托管私钥与已保存私钥口令由 Vault 加密保存。
+Burrow 目前处于 **0.x 开发预览阶段**。在 [GitHub Releases](https://github.com/zeroy1024/Burrow/releases) 的 **Assets** 中按系统和处理器选择安装包。文件名中的 `*` 代表版本号。
 
-界面使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建，终端由 [Ghostty VT](https://github.com/ghostty-org/ghostty) 内核驱动。
+| 平台 | 安装包文件名 |
+| --- | --- |
+| macOS 13+ · Apple Silicon | `burrow-*-arm64.dmg` |
+| Windows · x64 | `burrow-setup-*-amd64.exe` |
+| Windows · ARM64 | `burrow-setup-*-arm64.exe` |
 
-## 界面预览
+macOS 是主要开发平台，应用使用自签名，未经过 Apple 公证。Windows 安装包未签名，安装、运行和升级仍待实机验证。Intel Mac 和 Linux 保留了构建目标，暂未提供预编译安装包。详见[平台支持](docs/platform-support.zh.md)和[更新日志](CHANGELOG.md)。
 
-截图来自当前应用的原生 UI，使用虚构主机、文件、指标和任务数据，仅用于界面展示。现有展示图使用中文界面，不代表英文布局已验收。明暗 SSH 主图随 GitHub 页面主题切换。
+## 快速上手
 
-### 文件管理与传输
+1. 在 **SSH** 侧栏点 **＋**，填写主机地址、端口和用户名，选择密码、私钥或 SSH agent 认证。
+2. 选择 **保存并连接**。首次连接时，先通过可信渠道核对主机指纹，再确认信任。
+3. 在已连接的窗格上点分屏按钮，打开另一个独立的 Shell。两个窗格复用同一条 SSH 连接，也可以把其他主机的标签拖进来并排查看。
 
-本地与远程目录并排显示，传输队列集中呈现进度和状态。
+连接 Linux 主机后，Burrow 会通过已有的 SSH 连接采集 CPU、内存、网络和进程数据。收起面板后采样仍会继续，重新打开就能看到这段时间的趋势。连接断开后样本会清除。其他系统主要显示主机基本信息。详见[服务器监控](docs/monitoring.zh.md)。
 
-![Burrow 文件传输：本地与远程双面板，以及运行中、已暂停和已完成的示例任务](docs/screenshots/readme/files.png)
+## 日常使用
 
-### MCP 授权与审计
+以下截图来自当前源码构建的 macOS 原生界面。主机、命令输出、文件和指标均为演示数据。
 
-在 **MCP → 访问策略** 中，按密钥和连接为 SSH 命令或文件操作选择「允许」「人工审批」或「拒绝」。先检查密钥授权和本机目录范围。多条规则命中时，拒绝优先，其次是人工审批，最后是允许。未命中时沿用密钥权限，旧版拦截策略继续按拒绝处理。
+### 在本地和远程目录之间传文件
 
-桌面端会弹窗显示命令或文件操作，批准仅对本次请求生效。上传和下载会分别检查来源和目标，目录传输可能需要按路径及操作多次确认。关闭弹窗、拒绝或超时都会停止当前操作。每次审批最多等待两分钟，调用本身可能更早超时。可从策略的「命中审计」查看结果。文件策略只约束 MCP 文件工具，无法限制 SSH 命令内部的文件访问。
+右键点击 SSH 主机，选择 **快捷添加到 SFTP…**，即可沿用地址、认证方式和网关。保存后可以单独编辑文件站点。Burrow 也支持 FTP、显式 FTPS 和隐式 FTPS。
 
-![Burrow MCP 页面：本机服务状态、授权密钥、访问策略和操作审计](docs/screenshots/readme/mcp.png)
+在两个面板之间拖动文件或目录即可上传或下载。每个标签都有自己的任务列表，可以暂停、继续、取消或重试。切回终端后，传输仍在后台运行。
 
-## 获取与运行
+![文件传输界面左侧是本地目录，右侧是远程目录，底部队列中有正在上传、已暂停和已完成的任务](docs/screenshots/readme/files.png)
 
-Burrow 当前处于 **0.x 开发预览阶段**。安装包与版本说明见 [GitHub Releases](https://github.com/zeroy1024/Burrow/releases)，也可按下面的步骤从源码运行。
+### 查看 AI 在服务器上做了什么
 
-| 平台 | 当前状态 |
-|---|---|
-| macOS Apple Silicon | 主要开发平台，系统要求 macOS 13+；提供 APP / DMG / ZIP 构建入口 |
-| Windows x64 / ARM64 | 已接入跨平台编译与安装包构建；原生启动、安装、升级和卸载仍待验收 |
-| macOS Intel / Linux | 保留构建目标，运行与桌面集成尚未完整验证 |
+开启本机 [MCP 服务](docs/mcp.zh.md)后，给可信客户端分配独立密钥，按连接授予执行命令、读文件或写文件的权限。在 **AI 会话** 中实时查看命令和输出，在 **审计记录** 中回查每次调用的结果。
 
-完整验证范围见[平台支持](docs/platform-support.zh.md)。当前 macOS 发布签名为自签名，不提供 Apple 公证；Windows 可执行文件与安装包未做代码签名。
+**AI 会话视图是只读的，但获准执行 SSH 命令的客户端可以修改远程系统。** MCP 文件策略只约束文件工具，无法限制命令内部的文件访问。
 
-### 从源码运行
+![AI 会话中，发布检查助手正在 atlas-api 上查看容器状态、检查服务健康状况并跟踪日志](docs/screenshots/readme/mcp.png)
 
-先安装 [mise](https://mise.jdx.dev/)，再在仓库根目录运行：
+> v0.1.17 支持拦截策略、AI 会话和审计。当前源码在此基础上增加了[人工审批与策略试运行](docs/mcp.zh.md#访问策略与人工审批)，可以要求客户端在执行指定操作前先征得你的同意。
+
+### 通过网关连接内网，或把端口转到本机
+
+- **连接网关** 决定如何到达目标主机。可以组合 SSH 跳板和 SOCKS5 代理，也可以用 [WireGuard](docs/wireguard.zh.md) 作为第一跳。终端、文件传输和 MCP 共用路由设置，支持应用默认值和单独指定。WireGuard 只影响 Burrow 的流量。
+- **[SSH 端口转发](docs/session-settings.zh.md#ssh-端口转发)** 让本机应用通过已有的 SSH 连接访问远端服务。例如，让数据库客户端连接 `127.0.0.1:15432`，由 `atlas-api` 转到 `atlas-db:5432`。也可以启动本地 SOCKS5 代理。SSH 断开时，转发随之停止。
+
+<details>
+<summary>查看多跳网关和端口转发截图</summary>
+
+| 经 SSH 跳板和 SOCKS5 代理连接目标 | 在 SSH 工作区管理转发规则 |
+| --- | --- |
+| ![从本机依次经过 West bastion 和 Atlas LAN 到达目标主机](docs/screenshots/readme/gateway.png) | ![终端下方列出 API、PostgreSQL 和 SOCKS5 的监听地址及运行状态](docs/screenshots/readme/forward.png) |
+
+</details>
+
+### 在后台运行和调整外观
+
+默认关闭主窗口会退出应用。在 **设置 → 通用** 中启用后台运行后，已有连接、传输和已启用的 MCP 服务会保持活动，已解锁的凭据也会保持解锁。通过 macOS 菜单栏或 Windows 托盘可以跳转到 SSH 和 AI 会话、查看传输进度或停止 MCP。
+
+界面可切换简体中文、English 或跟随系统。终端支持单独设置配色、字体和光标，常用操作可以自定义快捷键。
+
+<details>
+<summary>查看终端配色和菜单栏面板</summary>
+
+<p align="center">
+  <img src="docs/screenshots/readme/themes.png" width="74%" alt="终端设置中的配色方案、字体和预览">
+  <img src="docs/screenshots/readme/tray.png" width="23%" alt="菜单栏面板中的 MCP 状态、AI 会话、SSH 延迟和传输进度">
+</p>
+
+</details>
+
+## 本地数据与恢复
+
+- **凭据**由 Vault 加密后存入 SQLite，包括密码、托管私钥和保存的私钥口令。默认使用本机私有密钥文件自动解锁，也可以设置应用密码。
+- **连接地址、文件路径和审计记录**等元数据没有整体加密。命令和输出可能含敏感内容，分享截图、日志或数据库前请先脱敏。
+- **重新启动后**，恢复的工作区和传输任务保持离线，需要手动连接或继续传输。强制结束或断电可能丢失最近的进度。删除保存的主机或站点会关闭关联会话，远端文件仍保留。
+
+## 项目架构
+
+Burrow 用 Go 编写。[启动入口](main.go)在同一个进程中组装[桌面界面](internal/desktop)和可选的[本机 MCP 服务](internal/mcp)。桌面界面基于 [MyGo](https://github.com/egoist/mygo) 构建，终端由 [Ghostty VT](https://github.com/ghostty-org/ghostty) 驱动。MCP 客户端通过 Streamable HTTP 提交请求。两个入口共用同一个[应用层](internal/app)。
+
+![Burrow 架构图。桌面与 MCP 两个入口通过应用层调用主机目录、连接、传输和监控四项服务，底层负责协议和存储](docs/architecture.zh.svg)
+
+以**上传一个文件**为例，拖放文件会创建[桌面任务](internal/app/transfers.go)。[MCP 上传请求](internal/app/mcp/backend.go)还需要检查密钥权限、目录范围和访问策略。两者共用[传输队列](internal/service/transfer)，每个任务都记录来源。MCP 客户端只能查询和取消自己密钥下的任务。
+
+- [MCP 应用模块](internal/app/mcp)负责授权、审批和审计。桌面界面通过[管理接口](internal/app/mcpadmin)配置密钥、处理审批请求。
+- [业务服务](internal/service)分别管理主机与网关、连接、传输和监控。四个服务之间互不导入，跨服务的工作由应用层协调。
+- [基础设施](internal/infra)实现网络协议、本地文件访问、SQLite 存储、Vault 和数据迁移。[领域模型](internal/domain)定义连接配置和工作区状态，[主题](internal/design)独立管理界面与终端配色。
+- [架构测试](arch_test.go)检查依赖方向，确保核心逻辑可脱离 MyGo 运行，应用层无需依赖 MCP 的 HTTP 实现或 SDK。
+
+## 使用文档
+
+| 我想了解 | 指南 |
+| --- | --- |
+| 安装和首次连接 | [首次使用](docs/getting-started.zh.md) · [平台支持](docs/platform-support.zh.md) · [已知限制](docs/limitations.zh.md) |
+| 连接服务器和内网 | [会话、网关与设置](docs/session-settings.zh.md) · [WireGuard](docs/wireguard.zh.md) |
+| 操作远程主机 | [文件管理与传输](docs/file-transfer.zh.md) · [终端与配色](docs/terminal-themes.zh.md) · [服务器监控](docs/monitoring.zh.md) |
+| 授权和本地数据 | [MCP 接入与审批](docs/mcp.zh.md) · [数据与凭据](docs/storage.zh.md) |
+
+## 从源码运行
+
+安装 [mise](https://mise.jdx.dev/) 后，在仓库根目录运行以下命令。
 
 ```sh
 mise install
 mise exec -- go run .
 ```
 
-首次运行可能下载终端所需的原生库。开发版使用独立的数据目录；新建 SSH 会话后选择「保存并连接」，首次连接时核对主机指纹。具体操作见[首次使用](docs/getting-started.zh.md)。
+首次运行可能下载终端所需的原生库。开发版使用独立的数据目录。
 
-### 开发与打包
+- `mise run build` 打包当前平台的应用。
+- `mise run i18n` 在修改语言资源后重新生成本地化代码并检查中英文完整性。
+- `mise run gate -- --base origin/main` 运行推送前检查。
 
-使用 `mise run build` 打包当前平台产物，修改语言资源后运行 `mise run i18n`，推送前运行 `mise run gate -- --base origin/main`（任务定义见 [mise.toml](mise.toml) 与 [.github/workflows/check.yml](.github/workflows/check.yml)）。推送版本标签会触发 [.github/workflows/package.yml](.github/workflows/package.yml) 准备 GitHub Release 草稿，由维护者审核发布。
+任务定义见 [mise.toml](mise.toml) 和 [CI 检查](.github/workflows/check.yml)。推送版本标签后，[打包工作流](.github/workflows/package.yml)会准备 GitHub Release 草稿，由维护者审核发布。
 
-## 数据与连接
+## 反馈与许可
 
-- 密码、托管私钥和已保存私钥口令加密存入 SQLite；各平台的自动解锁均使用本机私有密钥文件，也可开启应用密码解锁。数据库中的连接地址、路径和审计等元数据没有整体加密。
-- 删除保存的主机或站点会关闭该条目关联的已保存会话；远端文件操作在文件页面单独执行。
-- 恢复工作区和传输任务时保持离线，不会自动登录服务器或继续传输。强制结束或断电仍不保证恢复最后进度。
-- MCP 可在授权范围内执行远程命令和读写文件，仅向可信客户端提供密钥。命令与输出可能含敏感内容，分享诊断材料前需脱敏。
+问题和建议请提交到 [Issues](https://github.com/zeroy1024/Burrow/issues)。安全漏洞请按[安全政策](SECURITY.zh.md)私密报告。
 
-详细边界见[数据与凭据](docs/storage.zh.md)及[已知限制](docs/limitations.zh.md)。漏洞请按 [SECURITY.zh.md](SECURITY.zh.md) 私密报告。
-
-## 使用文档
-
-| 主题 | 文档 |
-|---|---|
-| 首次使用 | [docs/getting-started.zh.md](docs/getting-started.zh.md) |
-| 平台支持 | [docs/platform-support.zh.md](docs/platform-support.zh.md) |
-| 会话、网关与设置 | [docs/session-settings.zh.md](docs/session-settings.zh.md) |
-| WireGuard 网关 | [docs/wireguard.zh.md](docs/wireguard.zh.md) |
-| 文件管理与传输 | [docs/file-transfer.zh.md](docs/file-transfer.zh.md) |
-| 终端与配色 | [docs/terminal-themes.zh.md](docs/terminal-themes.zh.md) |
-| 服务器监控 | [docs/monitoring.zh.md](docs/monitoring.zh.md) |
-| 数据与凭据 | [docs/storage.zh.md](docs/storage.zh.md) |
-| 已知限制 | [docs/limitations.zh.md](docs/limitations.zh.md) |
-
-欢迎通过 [Issue](https://github.com/zeroy1024/Burrow/issues) 报告问题或提出建议。
-
-## 许可
-
-Burrow 自有代码采用 [MIT 许可证](LICENSE)。第三方代码、原生库、字体、图标和配色保留各自许可，完整文本见[第三方声明](THIRD_PARTY_NOTICES.md)，并随原生应用分发。
+Burrow 自有代码采用 [MIT 许可证](LICENSE)。第三方代码、原生库、字体、图标和配色保留各自许可，详见随应用分发的[第三方声明](THIRD_PARTY_NOTICES.md)。

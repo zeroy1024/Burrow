@@ -1,120 +1,151 @@
 <p align="center">
-  <img src="assets/icon.png" width="88" alt="Burrow app icon">
+  <img src="assets/icon.png" width="80" alt="Burrow app icon">
 </p>
 
 <h1 align="center">Burrow</h1>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh.md">简体中文</a></p>
-
-<p align="center"><strong>A native workspace for SSH terminals, port forwarding, file transfers, and server monitoring.</strong></p>
-<p align="center">An SSH / SFTP / FTP / FTPS desktop app for everyday remote development and operations.</p>
+<p align="center"><strong>English</strong> · <a href="README.zh.md">简体中文</a></p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0A84FF" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/status-developer_preview-64748B" alt="Developer preview">
-  <img src="https://img.shields.io/badge/macOS-13%2B-64748B" alt="macOS 13 and later">
+  <strong>A native SSH client with split terminals, file transfers, port forwarding, and live monitoring.</strong><br>
+  Share selected connections with AI clients over local MCP and watch their commands run.
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> ·
-  <a href="#screenshots">Screenshots</a> ·
-  <a href="#get-started">Get started</a> ·
-  <a href="#documentation">Documentation</a> ·
-  <a href="SECURITY.md">Security</a>
+  <strong><a href="https://github.com/zeroy1024/Burrow/releases">Download preview for macOS and Windows</a></strong><br>
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#guides">Guides</a> ·
+  <a href="#run-from-source">Build</a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/ssh-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/readme/ssh-light.png">
-  <img src="docs/screenshots/readme/ssh-light.png" alt="Burrow SSH workspace with a host catalog, two terminal panes, and server status" width="1424">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/en/ssh-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/readme/en/ssh-light.png">
+  <img src="docs/screenshots/readme/en/ssh-light.png" width="1440" alt="Split SSH workspace with service logs on atlas-api, a database shell on atlas-db, and live metrics for the active host">
 </picture>
 
-<p align="center"><sub>Organize connections, work in terminals side by side, and inspect the current host.</sub></p>
+<p align="center"><sub>Check API logs alongside database connections while tracking load on the active host. <a href="docs/screenshots/readme/en/ssh-light.png">Light</a> · <a href="docs/screenshots/readme/en/ssh-dark.png">Dark</a></sub></p>
 
-## Features
+## Download
 
-- **SSH workspace**: tabs, grouped splits, movable and maximizable panes. Splits in one session share an SSH connection while each Shell runs independently. Supports passwords, plain and encrypted private keys, and SSH agent.
-- **[SSH port forwarding](docs/session-settings.md#ssh-port-forwarding)**: set up local TCP forwards and SOCKS5 proxies with configurable listening addresses. Manage rules from the SSH title bar, with active rules tied to their SSH connection.
-- **Connection gateways**: manage SSH / SOCKS5 / [WireGuard](docs/wireguard.md) exits and multihop routes for terminals, file transfers, and MCP. Set an app default or choose a gateway per connection.
-- **Two-pane file management**: browse and transfer between local and remote directories over SFTP, FTP, and explicit or implicit FTPS. Search, create, rename, delete, and resolve name conflicts.
-- **Transfer queue**: upload and download files or directories with concurrency, pause, resume, cancellation, and retry. Tasks are isolated by file tab and can be restored offline after quitting.
-- **Server monitoring**: inspect Linux CPU, memory, network, processes, and host information. Root disk capacity is available when the server provides the required SFTP capabilities. Sampling continues in the background while the SSH connection is active, and trend charts mark sampling gaps.
-- **Local MCP service**: expose authorized SSH and file operations to trusted clients over Streamable HTTP, with access keys, connection and capability grants, access policies, manual approval, operation auditing, and a live read-only view of each agent's commands and output.
-- **English and Chinese UI**: choose English, Simplified Chinese, or the system language. App-owned menus, dialogs, queued notifications, and accessibility labels follow language changes; dates and times use the app language and system regional formats. User content and remote output retain their original text.
-- **Personal settings**: light and dark appearance, terminal colors, fonts, cursor, and shortcuts. Vault encrypts passwords, managed private keys, and saved key passphrases.
+Burrow is a **0.x developer preview**. Open **Assets** on [GitHub Releases](https://github.com/zeroy1024/Burrow/releases) and pick the installer for your processor. The `*` stands for the version number.
 
-Built in Go with [MyGo](https://github.com/egoist/mygo), with a terminal powered by [Ghostty VT](https://github.com/ghostty-org/ghostty).
+| Platform | Installer |
+| --- | --- |
+| macOS 13+ · Apple Silicon | `burrow-*-arm64.dmg` |
+| Windows · x64 | `burrow-setup-*-amd64.exe` |
+| Windows · ARM64 | `burrow-setup-*-arm64.exe` |
 
-## Screenshots
+macOS is the primary development platform. The app is self-signed without Apple notarization. Windows installers are unsigned, and native installation, launch, and upgrades still need verification. Intel Macs and Linux have build targets but no prebuilt installers. See [platform support](docs/platform-support.md) and the [changelog](CHANGELOG.md).
 
-These screenshots use the app's native UI with fictional hosts, files, metrics, and tasks. They demonstrate the interface only. The SSH image follows the GitHub page theme. Current images show the Chinese UI; they do not establish English layout acceptance.
+## Quick start
 
-### File management and transfers
+1. In the **SSH** sidebar, click **+**. Enter the host, port, and username. Choose a password, private key, or SSH agent for authentication.
+2. Select **Save and Connect**. On the first connection, verify the host fingerprint through a trusted channel before accepting it.
+3. Split a connected pane to open an independent shell over the same SSH connection. You can also drag a tab from another host into the workspace to view both side by side.
 
-Browse local and remote directories side by side, with transfer progress and status in one queue.
+On Linux hosts, Burrow collects CPU, memory, network, and process metrics over the existing SSH connection. Sampling continues with the panel closed, so the charts already have history when you open it. Disconnecting clears the samples. Other systems show basic host information. See [server monitoring](docs/monitoring.md).
 
-![Burrow file transfer view with local and remote panes and sample running, paused, and completed tasks](docs/screenshots/readme/files.png)
+## Working in Burrow
 
-### MCP authorization and auditing
+The screenshots show the native macOS app built from this source tree. Hosts, command output, files, and metrics are sample data.
 
-Under **MCP → Access policies**, choose whether to allow, require approval for, or deny SSH commands and file operations by key and connection. Key grants and local directory limits always apply. Deny takes priority over approval, and approval over allow. Unmatched requests follow the key's grants. Existing blocking policies still deny matches.
+### Transfer files between local and remote directories
 
-The desktop app shows the command or file operation for one-time approval. Uploads and downloads check both ends, so a directory transfer can prompt for multiple paths and actions. Closing the dialog, denying the request, or timing out stops the operation. Each prompt waits up to two minutes or until the call expires, whichever comes first. Use **View matching audit records** to review outcomes. File policies cover MCP file tools only. Review SSH commands separately for file access.
+Right-click an SSH host and choose **Quick add to SFTP…** to reuse its address, authentication settings, and gateway. You can edit the new site independently. Burrow also supports FTP and both explicit and implicit FTPS.
 
-![Burrow MCP view showing local service status, access keys, access policies, and audit records](docs/screenshots/readme/mcp.png)
+Drag files or directories between panes to upload or download them. Each tab has its own list of transfers. Pause, resume, cancel, or retry individual jobs. Transfers continue while you work in the terminal.
 
-## Get started
+![Local and remote file panes above a queue with an active upload, a paused transfer, and a completed download](docs/screenshots/readme/en/files.png)
 
-Burrow is a **0.x developer preview**. Packages and release notes are available on [GitHub Releases](https://github.com/zeroy1024/Burrow/releases). You can also run it from source.
+### Follow an AI client's work on a server
 
-| Platform | Current status |
-|---|---|
-| macOS Apple Silicon | Primary development platform; macOS 13+; APP / DMG / ZIP build entry points |
-| Windows x64 / ARM64 | Cross-compilation and installer builds are integrated; native startup, installation, upgrades, and uninstallation await acceptance |
-| macOS Intel / Linux | Build targets are retained; runtime and desktop integration are not fully verified |
+Enable the [local MCP server](docs/mcp.md) and issue a separate key to each trusted client. Choose which connections it can use and whether it can run commands, read files, or write files. Watch commands and output in **AI sessions** and review past calls in the **Audit log**.
 
-See [platform support](docs/platform-support.md) for the validation scope. Current macOS releases use self-signing and are not notarized by Apple; Windows binaries and installers are unsigned.
+**The session viewer is read-only.** A client with SSH command access can change the remote system. MCP file policies govern the file tools and cannot restrict file access inside a command.
 
-### Run from source
+![The Release checks AI session inspecting containers, checking service health, and streaming logs on atlas-api](docs/screenshots/readme/en/mcp.png)
 
-Install [mise](https://mise.jdx.dev/), then run from the repository root:
+> v0.1.17 includes blocking rules, live AI sessions, and an audit log. The source tree also supports [manual approvals and policy testing](docs/mcp.md#access-policies-and-approvals). You can require confirmation before a client performs selected actions.
+
+### Reach a private network or forward a port
+
+- **Gateways** control how Burrow reaches a host. Chain SSH jump hosts and SOCKS5 proxies, optionally starting with a [WireGuard gateway](docs/wireguard.md). Terminals, transfers, and MCP use the same routing settings. Set a default or override it per connection. WireGuard only affects Burrow traffic.
+- **[SSH port forwarding](docs/session-settings.md#ssh-port-forwarding)** lets a local app reach a service through an open SSH connection. For example, point a database client at `127.0.0.1:15432` to reach `atlas-db:5432` through `atlas-api`. You can also run a local SOCKS5 proxy. Forwarding stops when SSH disconnects.
+
+<details>
+<summary>View the gateway route and port forwarding screenshots</summary>
+
+| Reach a host through SSH and SOCKS5 | Manage forwards in the SSH workspace |
+| --- | --- |
+| ![Route from this computer through West bastion and Atlas LAN to the target host](docs/screenshots/readme/en/gateway.png) | ![API, PostgreSQL, and SOCKS5 listeners and their status below the terminals](docs/screenshots/readme/en/forward.png) |
+
+</details>
+
+### Work in the background and customize the terminal
+
+Closing the main window quits Burrow by default. Enable **Background running** in **Settings → General** to keep connections, transfers, and the enabled MCP server running. Unlocked credentials stay unlocked. From the macOS menu bar or Windows tray, you can jump to SSH and AI sessions, check transfers, or stop MCP.
+
+Choose English, Simplified Chinese, or the system language. Customize terminal colors, fonts, cursor style, and keyboard shortcuts.
+
+<details>
+<summary>View terminal themes and the menu bar panel</summary>
+
+<p align="center">
+  <img src="docs/screenshots/readme/en/themes.png" width="74%" alt="Terminal settings with color schemes, fonts, and a preview">
+  <img src="docs/screenshots/readme/en/tray.png" width="23%" alt="Menu bar panel showing MCP status, AI sessions, SSH latency, and transfer progress">
+</p>
+
+</details>
+
+## Local data and recovery
+
+- **Credentials** such as passwords, managed private keys, and saved passphrases are encrypted by the Vault before storage in SQLite. By default, a private key file on this computer unlocks the Vault. You can set an app password instead.
+- **Connection addresses, paths, and audit metadata** are outside the Vault's encryption. Commands and output may contain secrets. Redact sensitive data before sharing screenshots, logs, or databases.
+- **Restored workspaces and transfers** start offline. Reconnect or resume manually. A forced exit or power loss can lose recent progress. Deleting a saved host or site closes associated sessions and leaves remote files in place.
+
+## Architecture
+
+Burrow is written in Go. [The entry point](main.go) brings the [desktop UI](internal/desktop) and optional [local MCP server](internal/mcp) together in one process. [MyGo](https://github.com/egoist/mygo) powers the UI and [Ghostty VT](https://github.com/ghostty-org/ghostty) handles terminal emulation. MCP clients send requests over Streamable HTTP. Both paths meet in the [application layer](internal/app).
+
+![Burrow architecture. The desktop UI and MCP server share an application layer, four services for hosts, connections, transfers, and monitoring, and network and storage adapters](docs/architecture.svg)
+
+Consider a **file upload**. Dragging a file into a remote pane creates a [desktop job](internal/app/transfers.go). An [MCP upload](internal/app/mcp/backend.go) also checks the client's grants, directory scope, and policies. Both paths use the same [transfer queue](internal/service/transfer). Each job has an owner. An MCP client can only inspect or cancel jobs created with its key.
+
+- The [MCP application module](internal/app/mcp) handles authorization, approval, and auditing. The desktop uses its [management interface](internal/app/mcpadmin) to manage keys and review requests.
+- The four [services](internal/service) manage hosts and gateways, connections, transfers, and monitoring. They never import each other. The application layer coordinates work across services.
+- [Infrastructure](internal/infra) implements network protocols, local file access, SQLite storage, the Vault, and data migration. [Domain models](internal/domain) describe connection profiles and workspace state. [Design packages](internal/design) define UI and terminal themes.
+- [Architecture tests](arch_test.go) enforce these boundaries. The core runs without MyGo, and the application layer has no dependency on the MCP HTTP adapter or SDK.
+
+## Guides
+
+| Task | Documentation |
+| --- | --- |
+| Install and connect | [Getting started](docs/getting-started.md) · [Platform support](docs/platform-support.md) · [Known limitations](docs/limitations.md) |
+| Reach servers and private networks | [Sessions, gateways, and settings](docs/session-settings.md) · [WireGuard](docs/wireguard.md) |
+| Work on a remote host | [Files and transfers](docs/file-transfer.md) · [Terminal themes](docs/terminal-themes.md) · [Server monitoring](docs/monitoring.md) |
+| Manage access and local data | [MCP setup and approvals](docs/mcp.md) · [Data and credentials](docs/storage.md) |
+
+## Run from source
+
+Install [mise](https://mise.jdx.dev/) and run these commands from the repository root.
 
 ```sh
 mise install
 mise exec -- go run .
 ```
 
-The first run may download native terminal libraries. Development builds use a separate data directory. Create an SSH session, choose **Save and Connect**, and verify the host fingerprint on the first connection. See [first steps](docs/getting-started.md).
+The first run may download native terminal libraries. Development builds use a separate data directory.
 
-### Development and packaging
+- `mise run build` packages the app for the current platform.
+- `mise run i18n` regenerates and checks localization resources after edits.
+- `mise run gate -- --base origin/main` runs the pre-push checks.
 
-Run `mise run build` to package for the current platform, `mise run i18n` after locale updates, and `mise run gate -- --base origin/main` before pushing (tasks are defined in [mise.toml](mise.toml) and [.github/workflows/check.yml](.github/workflows/check.yml)). A version tag triggers [.github/workflows/package.yml](.github/workflows/package.yml) to prepare a draft GitHub Release for a maintainer to publish.
+See [mise.toml](mise.toml) and the [CI checks](.github/workflows/check.yml) for task definitions. Pushing a version tag triggers the [packaging workflow](.github/workflows/package.yml) to prepare a draft GitHub Release for maintainer review.
 
-## Data and connections
+## Feedback and license
 
-- Passwords, managed private keys, and saved passphrases are encrypted in SQLite. Automatic unlock uses a private local key file on every platform; optional app password unlock is available. Connection addresses, paths, audit records, and other database metadata are not encrypted as a whole.
-- Deleting a saved host or site closes its associated saved sessions. Remote file operations are performed separately on the file page.
-- Workspace and transfer restoration stays offline. It does not log in or resume transfers automatically. Forced termination or power loss may lose the latest progress.
-- MCP can execute remote commands and read or write files within its grants. Give keys only to trusted clients. Commands and output may contain sensitive data; redact diagnostic material before sharing it.
+Use [Issues](https://github.com/zeroy1024/Burrow/issues) for bugs and suggestions. Report vulnerabilities privately through the [security policy](SECURITY.md).
 
-See [data and credentials](docs/storage.md) and [known limitations](docs/limitations.md). Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
-
-## Documentation
-
-| Topic | Document |
-|---|---|
-| First steps | [docs/getting-started.md](docs/getting-started.md) |
-| Platform support | [docs/platform-support.md](docs/platform-support.md) |
-| Sessions, gateways, and settings | [docs/session-settings.md](docs/session-settings.md) |
-| WireGuard gateways | [docs/wireguard.md](docs/wireguard.md) |
-| File management and transfers | [docs/file-transfer.md](docs/file-transfer.md) |
-| Terminal and color schemes | [docs/terminal-themes.md](docs/terminal-themes.md) |
-| Server monitoring | [docs/monitoring.md](docs/monitoring.md) |
-| Data and credentials | [docs/storage.md](docs/storage.md) |
-| Known limitations | [docs/limitations.md](docs/limitations.md) |
-
-Use [Issues](https://github.com/zeroy1024/Burrow/issues) to report problems or discuss suggestions.
-
-## License
-
-Burrow's own code is licensed under [MIT](LICENSE). Third-party code, native libraries, fonts, icons, and color schemes retain their own licenses. Full texts are in [third-party notices](THIRD_PARTY_NOTICES.md) and ship with the native app.
+Burrow's own code is available under the [MIT license](LICENSE). Third-party code, native libraries, fonts, icons, and themes retain their respective licenses. See the [third-party notices](THIRD_PARTY_NOTICES.md) bundled with the app.
