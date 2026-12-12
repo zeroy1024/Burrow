@@ -200,7 +200,6 @@ func TestThemeSemanticContrast(t *testing.T) {
 			}{
 				{"success badge", th.Color.Success.Text, th.Color.Success.Subtle, 4.2}, {"warning badge", th.Color.Warning.TextStrong, th.Color.Warning.Subtle, 4.2},
 				{"error badge", th.Color.Danger.Text, th.Color.Danger.Subtle, 4.5}, {"warning field message", th.Color.Warning.Text, th.Color.Surface.Card, 4.5},
-				{"field hint", th.Color.Text.Placeholder, th.Color.Surface.Input, 3.0},
 			} {
 				checkContrast(t, pair.name, pair.ink, pair.bg, pair.min)
 			}
@@ -210,12 +209,21 @@ func TestThemeSemanticContrast(t *testing.T) {
 				gray = RadixDark.Gray
 			}
 			if th.Color.Border.Field != gray[5] || th.Color.Border.FieldHover != gray[6] {
-				t.Fatal("regular fields should use the Radix subtle and hovered border steps")
+				t.Fatal("field outline colors should use the Radix subtle and hovered border steps")
+			}
+			if th.Color.Border.Input.A != 0 || th.Color.Border.InputHover.A != 0 {
+				t.Fatal("regular inputs should have no visible outline before focus")
 			}
 			if th.Color.Switch.KnobOff != white {
 				t.Fatal("regular switch knob should remain pure white in off state")
 			}
 			high := WithSurfacePreferences(th, true, false)
+			for _, bg := range []color.NRGBA{th.Color.Surface.InputRest, th.Color.Surface.InputHover, th.Color.Surface.Input} {
+				checkContrast(t, "input hint", th.Color.Text.InputPlaceholder, bg, 3)
+				checkContrast(t, "high-contrast input hint", high.Color.Text.InputPlaceholder, bg, 7)
+			}
+			checkContrast(t, "high-contrast input outline", high.Color.Border.Input, high.Color.Surface.InputRest, 4.5)
+			checkContrast(t, "high-contrast hovered input outline", high.Color.Border.InputHover, high.Color.Surface.InputHover, 7)
 			for _, bg := range []color.NRGBA{th.Color.Surface.Card, th.Color.Surface.Input, group} {
 				checkContrast(t, "focus outline", th.Color.Focus.Ring, bg, 3)
 				checkContrast(t, "high-contrast field outline", high.Color.Border.Field, bg, 4.5)

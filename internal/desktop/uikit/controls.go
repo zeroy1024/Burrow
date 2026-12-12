@@ -385,20 +385,17 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 	build := func() {
 		input = ui.TextInputBase(c, value).Height(t.Size.Control).FillWidth().MinWidth(0).
 			Padding(0, 9).Radius(t.Radius.Control).FontSize(t.Font.Size.Body).FixedLineHeight(t.Font.LineHeight.Input).
-			TextColor(Color(t.Color.Text.Primary)).Background(Color(t.Color.Surface.Input)).Label(p.Label).
+			TextColor(Color(t.Color.Text.Primary)).Label(p.Label).
 			ReadOnly(p.ReadOnly).Disabled(p.Disabled).FocusRing(false)
 		if p.Handle != nil {
 			input.Bind(p.Handle)
 		}
-		input.Placeholder(p.Placeholder).PlaceholderColor(Color(t.Color.Text.Placeholder))
+		input.Placeholder(p.Placeholder).PlaceholderColor(Color(t.Color.Text.InputPlaceholder))
 		if p.Mono {
 			input.Font(t.Font.Family.Mono).FontSize(t.Size.InputMonoSize).LetterSpacing(t.Font.Tracking.InputMono)
 		}
 		if p.Width > 0 && p.Leading == "" && p.LeadingSVG == nil && p.Trailing == nil {
 			input.Width(p.Width)
-		}
-		if p.Disabled {
-			input.Background(Color(t.Color.Surface.Field)).TextColor(Color(t.Color.Text.Disabled))
 		}
 	}
 	if p.Leading != "" || p.LeadingSVG != nil || p.Trailing != nil {
@@ -446,33 +443,37 @@ func StyleFormControl(e ui.Element, message string) ui.Element {
 
 func styleFormControl(e ui.Element, message string, focused bool) ui.Element {
 	p := theme.Current()
-	border := p.Color.Border.Field
-	if e.Hovered() {
-		border = p.Color.Border.FieldHover
-	}
-	ring := p.Shadow.InputFocus
-	if focused {
-		border = p.Color.Focus.Ring
-	}
+	border := p.Color.Border.Input
 	if message != "" {
-		ring = p.Shadow.InputError
-		border = ring[0].Color
 		e.Error(message)
 	}
-	if e.IsDisabled() {
-		border = p.Color.Border.Subtle
-	}
-	shadow := slices.Clone(ring)
-	// The border paints the first point of the ring. Only draw the extra
-	// inset width requested by validation or increased contrast.
-	shadow[0].Spread = max(0, shadow[0].Spread-p.Size.Divider)
-	if !focused && message == "" {
-		for index := range shadow {
-			shadow[index].Color.A = 0
+	var hover, focus, extra float32
+	if !e.IsDisabled() {
+		if focused {
+			focus = 1
+			border = p.Color.Focus.Ring
+			extra = p.Shadow.InputFocus[0].Spread - p.Size.Divider
+		} else if e.Hovered() {
+			hover = 1
+			border = p.Color.Border.InputHover
+		}
+		if message != "" {
+			border = p.Shadow.InputError[0].Color
+			extra = p.Shadow.InputError[0].Spread - p.Size.Divider
 		}
 	}
-	e.Border(p.Size.Divider, e.AnimateColor("border", Color(border), Tween(p.Motion.Duration.Focus)))
-	return AnimatedShadow(e, "input-ring", shadow, Tween(p.Motion.Duration.Focus))
+	// Animate interaction only. The fill must switch themes with the text.
+	duration := p.Motion.Duration.Focus
+	s := p.Color.Surface
+	fill := Color(s.InputRest).Mix(Color(s.InputHover), Visual(e, "input-hover", hover, duration))
+	fill = fill.Mix(Color(s.Input), Visual(e, "input-focus", focus, duration))
+	// Keep the border's space even when transparent so focus never moves the text.
+	edge := e.AnimateColor("border", Color(border), Tween(duration))
+	e.Background(fill).Border(p.Size.Divider, edge)
+	if extra > 0 {
+		e.InsetShadow(0, 0, 0, extra, edge)
+	}
+	return e
 }
 
 type PasswordParts struct {
@@ -618,19 +619,14 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 	}
 	parts := SearchParts{Root: ui.Box(c).Height(height).Shrink(0).Radius(t.Radius.Control).Disabled(props.Disabled)}
 	if props.Variant == SearchSunken {
-		bg := Color(t.Color.Surface.Sunken)
-		if BackdropTranslucent(c) {
-			bg = Color(t.Color.Glass.SearchBg)
-		}
-		parts.Root.Margin(0, 12, 8, 12).Background(bg)
-	} else {
-		parts.Root.Background(Color(t.Color.Surface.Input))
+		parts.Root.Margin(0, 12, 8, 12)
 	}
 	parts.Root.Children(func() {
 		parts.Input = ui.TextInputBase(c.Key("input"), value).Fill().MinWidth(0).
 			Padding(0, rightPadding, 0, leftPadding).Radius(t.Radius.Control).
 			FontSize(t.Font.Size.Body).FixedLineHeight(t.Font.LineHeight.Input).TextColor(Color(t.Color.Text.Primary)).
-			Placeholder(props.Placeholder).Label(props.Label).ReadOnly(props.ReadOnly).FocusRing(false)
+			Placeholder(props.Placeholder).PlaceholderColor(Color(t.Color.Text.InputPlaceholder)).
+			Label(props.Label).ReadOnly(props.ReadOnly).FocusRing(false)
 		if props.Handle != nil {
 			parts.Input.Bind(props.Handle)
 		}
@@ -663,14 +659,19 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 	})
 	StyleDisabled(parts.Root, props.Disabled)
 	focused := parts.Input.Focused() && !parts.Input.IsDisabled()
-	if props.Variant == SearchFilter {
-		styleFormControl(parts.Root, "", focused)
-	} else {
-		focus := float32(0)
+	if props.Variant == SearchSunken && BackdropTranslucent(c) {
+		var hover, focus float32
 		if focused {
 			focus = 1
+		} else if parts.Root.Hovered() {
+			hover = 1
 		}
-		ShadowOpacity(parts.Root, t.Shadow.InputFocus, Visual(parts.Root, "input-focus", focus, t.Motion.Duration.Focus))
+		duration := t.Motion.Duration.Focus
+		bg := Color(t.Color.Glass.SearchBg).Mix(Color(t.Color.Glass.RowActive), Visual(parts.Root, "input-hover", hover, duration))
+		edge := Color(t.Color.Focus.Ring).Alpha(Visual(parts.Root, "input-focus", focus, duration))
+		parts.Root.Background(bg).Border(t.Size.Divider, edge)
+	} else {
+		styleFormControl(parts.Root, "", focused)
 	}
 	parts.Changed = parts.Input.Changed() || *value != previous
 	return parts
@@ -728,7 +729,7 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 
 	previous := slices.Clone(*values)
 	result := ChipInputResult{Root: ui.Row(c).FillWidth().MinHeight(t.Size.Control).Padding(3, 9).
-		Gap(4).Wrap().Radius(t.Radius.Control).Background(Color(t.Color.Surface.Input)).Role(ui.RoleGroup).
+		Gap(4).Wrap().Radius(t.Radius.Control).Role(ui.RoleGroup).
 		Label(props.Label).Disabled(props.Disabled)}
 	state := ui.Local(result.Root, "uikit.chips.identities", func() chipIdentities { return chipIdentities{} })
 	state.sync(*values)
@@ -759,7 +760,7 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 				}
 			}
 			chip := ui.Row(c).Key(item.ID).Height(t.Size.ControlXs).Padding(0, 6).Gap(4).
-				Radius(t.Radius.Chip).Background(Color(t.Color.Surface.ControlStrong)).AlignItems(ui.Center)
+				Radius(t.Radius.Chip).Background(Color(t.Color.Surface.InputChip)).AlignItems(ui.Center)
 			if invalid {
 				chip.Background(Color(t.Color.Danger.Subtle))
 			}
@@ -779,7 +780,7 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 		}
 		result.Input = ui.TextInputBase(c.Key("entry"), entry).Height(t.Size.ControlXs).MinWidth(t.Size.FormLabel).Grow(1).
 			FontSize(t.Size.InputMonoSize).FixedLineHeight(t.Font.LineHeight.Input).Placeholder(props.Placeholder).
-			Label(props.Label).ReadOnly(props.ReadOnly)
+			PlaceholderColor(Color(t.Color.Text.InputPlaceholder)).Label(props.Label).ReadOnly(props.ReadOnly).FocusRing(false)
 		if props.Mono {
 			result.Input.Font(t.Font.Family.Mono)
 		}

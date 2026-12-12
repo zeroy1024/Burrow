@@ -186,8 +186,12 @@ type menuState struct {
 	Point         ui.Point
 }
 
+func localMenuState(trigger ui.Element) *menuState {
+	return ui.Local(trigger, "uikit.menu.state", func() menuState { return menuState{} })
+}
+
 func menuOn(c *ui.Context, trigger, row ui.Element, entries []MenuEntry, contextOnly bool, motion MotionMode, targets ...ui.Element) bool {
-	state := ui.Local(trigger, "uikit.menu.state", func() menuState { return menuState{} })
+	state := localMenuState(trigger)
 	open, wasOpen, opening := &state.Open, state.Open, false
 	keyOpen := !contextOnly && trigger.Shortcut(0, ui.KeyDown)
 	if trigger.IsDisabled() || len(entries) == 0 {
@@ -477,8 +481,7 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 	reduced := MotionReduced(c, props.Motion)
 	parts := ui.SelectBase(c, selected)
 	trigger := parts.Trigger.Height(t.Size.Control).FillWidth().MinWidth(0).Padding(0, 9).Gap(7).Radius(t.Radius.Control).
-		Background(Color(t.Color.Surface.Input)).Border(t.Size.Divider, Color(t.Color.Border.Field)).FontSize(t.Font.Size.Body).
-		Label(props.Label).Disabled(props.Disabled).FocusRing(false)
+		FontSize(t.Font.Size.Body).Label(props.Label).Disabled(props.Disabled).FocusRing(false)
 	if props.Handle != nil {
 		trigger.Bind(props.Handle)
 	}
@@ -506,7 +509,7 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 		}
 		text := ui.Text(c, label).FontSize(t.Font.Size.Body).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1).PassThrough()
 		if placeholder {
-			text.TextColor(Color(t.Color.Text.Placeholder))
+			text.TextColor(Color(t.Color.Text.InputPlaceholder))
 		}
 		if detail != "" {
 			ui.Text(c, detail).Grow(1).MinWidth(0).Shrink(1).SingleLine().Ellipsis("…").FontSize(t.Font.Size.Footnote).
@@ -585,7 +588,7 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 	t := theme.Current()
 	root := ui.Row(c).FillWidth().MinWidth(0).MinHeight(t.Size.Control).
 		Padding(3, 9).Gap(6).AlignItems(ui.Center).
-		Radius(t.Radius.Control).Background(Color(t.Color.Surface.Input)).Disabled(props.Disabled).
+		Radius(t.Radius.Control).Disabled(props.Disabled).
 		Focusable().FocusRing(false).Role(ui.RoleComboBox).Label(props.Label)
 	open := ui.Local(root, "uikit.multiselect.open", func() bool { return false })
 	if props.Disabled {
@@ -605,7 +608,7 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 				}
 				ui.Row(c.Key(value)).Height(t.Size.ControlXs).MaxWidthPercent(100).
 					Padding(0, 6).Gap(4).AlignItems(ui.Center).
-					Radius(t.Radius.Chip).Background(Color(t.Color.Surface.ControlStrong)).Children(func() {
+					Radius(t.Radius.Chip).Background(Color(t.Color.Surface.InputChip)).Children(func() {
 					ui.Text(c, label).FontSize(t.Font.Size.Footnote).MinWidth(0).Shrink(1).SingleLine().Ellipsis("…").PassThrough()
 					if IconButton(c, IconClose, IconButtonProps{
 						Key: "remove", Label: locales.T("messageRemove") + label, Size: SizeXs, Disabled: props.Disabled,
@@ -615,7 +618,7 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 				})
 			}
 			if len(*selected) == 0 {
-				ui.Text(c, props.Placeholder).FontSize(t.Font.Size.Body).TextColor(Color(t.Color.Text.Placeholder)).SingleLine().PassThrough()
+				ui.Text(c, props.Placeholder).FontSize(t.Font.Size.Body).TextColor(Color(t.Color.Text.InputPlaceholder)).SingleLine().PassThrough()
 			}
 		})
 		toggle = IconButton(c, IconChevronDown, IconButtonProps{Key: "options", Label: props.Label, Size: SizeXs, Disabled: props.Disabled}).Shrink(0)

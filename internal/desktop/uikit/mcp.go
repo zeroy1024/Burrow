@@ -120,17 +120,10 @@ func FilterChip[T comparable](c *ui.Context, prefix string, selected *T, options
 	if aria == "" {
 		aria = prefix + " " + currentLabel
 	}
-	trigger := ui.ButtonBase(c).Height(t.Size.ControlSm).Padding(0, 10).Gap(6).
-		Radius(t.Radius.ControlSm).Border(t.Size.Hairline, Color(t.Color.Border.Control)).
-		Background(Color(t.Color.Surface.Card)).AlignItems(ui.Center).FocusRing(false).Label(aria)
+	trigger := ui.ButtonBase(c).Height(t.Size.ControlSm).Padding(0, 9.5).Gap(6).
+		Radius(t.Radius.ControlSm).AlignItems(ui.Center).FocusRing(false).Label(aria)
 	if props.Key != nil {
 		trigger.Key(props.Key)
-	}
-	if trigger.Hovered() {
-		trigger.Background(Color(t.Color.State.Hover))
-	}
-	if trigger.FocusVisible() {
-		Shadow(trigger, t.Shadow.ControlFocus)
 	}
 	var entries []MenuEntry
 	for _, opt := range options {
@@ -147,6 +140,7 @@ func FilterChip[T comparable](c *ui.Context, prefix string, selected *T, options
 		})
 	}
 	MenuOn(c, trigger, entries, props.Motion)
+	styleFormControl(trigger, "", trigger.FocusVisible() || localMenuState(trigger).Open)
 	trigger.Children(func() {
 		ui.Text(c, prefix).FontSize(t.Font.Size.Small).TextColor(Color(t.Color.Text.Secondary)).SingleLine().Shrink(0).PassThrough()
 		ui.Text(c, currentLabel).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Semibold).

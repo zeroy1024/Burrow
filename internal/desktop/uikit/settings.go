@@ -23,7 +23,7 @@ func ShortcutField(c *ui.Context, props ShortcutFieldProps) ui.Element {
 	t := theme.Current()
 
 	e := ui.ButtonBase(c).Width(t.Size.SettingsShortcut).Height(t.Size.Control).Padding(0, 9).Gap(4).
-		Radius(t.Radius.Control).Background(Color(t.Color.Surface.Input)).FontSize(t.Font.Size.Body).Label(props.Label).FocusRing(false)
+		Radius(t.Radius.Control).FontSize(t.Font.Size.Body).Label(props.Label).FocusRing(false)
 	styleFormControl(e, props.Error, props.Recording || e.FocusVisible())
 	value := props.Text
 	if len(props.Keys) > 0 {
@@ -32,7 +32,7 @@ func ShortcutField(c *ui.Context, props ShortcutFieldProps) ui.Element {
 	e.Description(value)
 	e.Children(func() {
 		if len(props.Keys) == 0 {
-			ink := t.Color.Text.Placeholder
+			ink := t.Color.Text.InputPlaceholder
 			if props.Recording {
 				ink = t.Color.Text.Accent
 			}

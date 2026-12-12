@@ -826,7 +826,7 @@ func (v *View) policyFields(c *ui.Context) {
 			actions, remove := uikit.DefaultFilePolicyActions(), -1
 			for idx := range draft.FileRules {
 				rule := &draft.FileRules[idx]
-				uikit.Inset(c).Key(idx).FillWidth().Gap(8).Children(func() {
+				uikit.Inset(c, uikit.InsetProps{Raised: true}).Key(idx).FillWidth().Gap(8).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 						uikit.Text(c, fmt.Sprintf(locales.T("messageRule"), idx+1), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 						ui.Spacer(c)
@@ -875,7 +875,7 @@ func (v *View) policyFields(c *ui.Context) {
 		for idx := range draft.CmdRules {
 			cmdRule := &draft.CmdRules[idx]
 			ruleErr := commandRuleError(*cmdRule)
-			uikit.Inset(c).Key(idx).FillWidth().Gap(4).Children(func() {
+			uikit.Inset(c, uikit.InsetProps{Raised: true}).Key(idx).FillWidth().Gap(4).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 					uikit.Select(c.Key(fmt.Sprintf("cmode-%d", idx)), &cmdRule.Mode, []uikit.Option[string]{
 						{Value: "command", Label: locales.T("messageCommandMatch")}, {Value: "exact", Label: locales.T("messageExactMatch")},
