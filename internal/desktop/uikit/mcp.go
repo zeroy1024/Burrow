@@ -162,6 +162,8 @@ type PaginationProps struct {
 	Summary         string
 }
 
+const maxPaginationSlots = 7
+
 // Pagination renders a table footer with total count summary and page buttons.
 func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 	t := theme.Current()
@@ -176,24 +178,49 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 	if summary == "" {
 		summary = locales.Named("mcpPaginationSummary", "count", props.Total, "pageSize", pageSize)
 	}
-	return ui.Row(c).FillWidth().Height(t.Size.StatusBar+8).Shrink(0).
-		Padding(0, 14).BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(t.Color.Border.Divider)).
-		AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, summary).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary)).FontFeatures("tnum")
-		ui.Spacer(c)
+	const inset, gap, pagePadding = 14, 8, 4
+	footer := ui.Row(c).FillWidth().Height(t.Size.StatusBar+8).Shrink(0).
+		Padding(0, inset).BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(t.Color.Border.Divider)).
+		AlignItems(ui.Center).Gap(gap)
+
+	// Reserve the widest row so turning a page cannot switch the layout.
+	summaryWidth, _ := c.MeasureText(0, ui.Span{Text: summary, Size: t.Font.Size.Footnote, Features: "tnum"})
+	numberWidth, _ := c.MeasureText(0, ui.Span{
+		Text: strconv.Itoa(totalPages), Size: t.Font.Size.Footnote, Weight: t.Font.Weight.Semibold, Features: "tnum",
+	})
+	buttonWidth := max(t.Size.ControlXs, numberWidth+2*pagePadding)
+	fullWidth := 2*inset + summaryWidth + 2*(t.Size.ControlXs+gap) +
+		float32(min(totalPages, maxPaginationSlots))*(buttonWidth+gap)
+	compact := footer.LayoutBounds().W < fullWidth
+	footer.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+		if (r.W < fullWidth) != compact {
+			c.Invalidate()
+		}
+	})
+	return footer.Children(func() {
+		ui.Text(c, summary).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary)).
+			FontFeatures("tnum").SingleLine().Grow(1).MinWidth(0)
 		prev := IconButton(c.Key("prev"), IconArrowLeft, IconButtonProps{Label: locales.T("messagePreviousPage"), Size: SizeXs, Disabled: *page <= 1})
 		if prev.Clicked() && *page > 1 {
 			*page--
 		}
-		for _, slot := range paginationSlots(*page, totalPages) {
+		var slots []int
+		if compact {
+			ui.Text(c, fmt.Sprintf("%d / %d", *page, totalPages)).FontSize(t.Font.Size.Footnote).
+				FontWeight(t.Font.Weight.Semibold).FontFeatures("tnum").SingleLine().Shrink(0)
+		} else {
+			slots = paginationSlots(*page, totalPages)
+		}
+		for _, slot := range slots {
 			if slot <= 0 {
-				ui.Text(c.Key(slot), "…").FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Tertiary)).Padding(0, 4)
+				ui.Text(c.Key(slot), "…").FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Tertiary)).Padding(0, pagePadding)
 				continue
 			}
 			pageNum := slot
 			active := *page == pageNum
-			btn := ui.ButtonBase(c.Key(pageNum)).Size(t.Size.ControlXs, t.Size.ControlXs).Radius(t.Radius.ControlSm).
-				Center().FocusRing(false).Label(locales.Named("mcpPageNumber", "page", pageNum))
+			btn := ui.ButtonBase(c.Key(pageNum)).Height(t.Size.ControlXs).MinWidth(t.Size.ControlXs).
+				Padding(0, pagePadding).Shrink(0).Radius(t.Radius.ControlSm).Center().FocusRing(false).
+				Label(locales.Named("mcpPageNumber", "page", pageNum))
 			bg, fg := ui.Transparent, Color(t.Color.Text.Secondary)
 			if active {
 				bg, fg = Color(t.Color.Accent.Solid), Color(t.Color.Text.OnAccent)
@@ -220,7 +247,7 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 }
 
 func paginationSlots(page, totalPages int) []int {
-	if totalPages <= 7 {
+	if totalPages <= maxPaginationSlots {
 		slots := make([]int, totalPages)
 		for i := range slots {
 			slots[i] = i + 1
@@ -241,7 +268,7 @@ func paginationSlots(page, totalPages int) []int {
 	if end == totalPages-2 {
 		end = totalPages - 1
 	}
-	slots := make([]int, 0, 9)
+	slots := make([]int, 0, maxPaginationSlots)
 	slots = append(slots, 1)
 	if start > 2 {
 		slots = append(slots, -1)

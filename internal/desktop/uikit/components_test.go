@@ -92,6 +92,38 @@ func TestPaginationSlotsAndInteraction(t *testing.T) {
 	}
 }
 
+func TestPaginationShowsFullPageNumbers(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	theme.Set(theme.Light())
+
+	page := 999
+	var truncated bool
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		truncated = Pagination(c, &page, PaginationProps{Total: 1024, PageSize: 1, Summary: "1024 items"}).Truncated()
+	}, 540, 60)
+	tt.Frame()
+	if truncated {
+		t.Fatal("pagination truncated a page number")
+	}
+	if err := tt.Click("1000"); err != nil || page != 1000 {
+		t.Fatalf("click page 1000: page = %d, err = %v", page, err)
+	}
+
+	tt.SetSize(360, 60)
+	if !tt.HasText("1000 / 1024") {
+		t.Fatalf("missing compact page count: %v", tt.Texts())
+	}
+	if err := tt.Click(locales.T("messagePreviousPage")); err != nil || page != 999 {
+		t.Fatalf("compact previous page: page = %d, err = %v", page, err)
+	}
+	tt.SetSize(540, 60)
+	if _, ok := tt.Find("999"); !ok {
+		t.Fatalf("missing page buttons after expanding: %v", tt.Texts())
+	}
+}
+
 func TestCopyFieldImmediateFeedback(t *testing.T) {
 	previous := theme.Current()
 	t.Cleanup(func() { theme.Set(previous) })
