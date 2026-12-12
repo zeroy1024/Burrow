@@ -21,8 +21,10 @@ type DependencyNotice struct {
 	Text    string
 }
 
+const aboutAppIconMaxSide = 256
+
 var defaultBurrowIcon = sync.OnceValue(func() *ui.Bitmap {
-	bitmap, err := ui.DecodeBitmap(assets.IconPNG)
+	bitmap, err := ui.DecodeBitmapScaled(assets.IconPNG, aboutAppIconMaxSide)
 	if err != nil {
 		panic(err)
 	}

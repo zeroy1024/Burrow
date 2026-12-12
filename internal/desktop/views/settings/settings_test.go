@@ -1023,3 +1023,10 @@ func TestAboutSettingsRendersUpdateStates(t *testing.T) {
 		}, 1024, 720, 1)
 	}
 }
+
+func TestDefaultBurrowIconIsDownscaled(t *testing.T) {
+	width, height := defaultBurrowIcon().Size()
+	if width != aboutAppIconMaxSide || height != aboutAppIconMaxSide {
+		t.Fatalf("defaultBurrowIcon().Size() = %dx%d, want %dx%d", width, height, aboutAppIconMaxSide, aboutAppIconMaxSide)
+	}
+}
