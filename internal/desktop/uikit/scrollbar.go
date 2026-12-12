@@ -165,14 +165,24 @@ func (state *ScrollbarState) drawAxis(c *ui.Context, area ui.Element, offset *ui
 	} else {
 		track.Top(start + 2).Bottom(end + 2).Right(cross).Width(12)
 	}
+	x, y, over := area.PointerPosition()
+	near := over && x >= width-cross-t.Size.ScrollbarRevealZone && y >= start && y <= height-end
+	if horizontal {
+		near = over && y >= height-cross-min(t.Size.ScrollbarRevealZone, 12) && x >= start && x <= width-end
+	}
 	dragging := false
+	animation, instant := Tween(t.Motion.Duration.ScrollbarFade), c.Instant()
 	track.Children(func() {
 		thumb := ui.Box(c).Key("thumb").Absolute().KeepFocus().Draw(func(p *ui.Painter, r ui.Rect) {
-			alpha, moving := fade.Sample(p.Now())
-			if moving {
-				p.AnimationFrame()
+			target := float32(0)
+			if near || dragging {
+				target = 1
+			} else if remaining := axis.visibleUntil.Sub(p.Now()); remaining > 0 {
+				target = 1
+				p.After(remaining)
 			}
-			if alpha > 0 {
+			fade.Set(p.Now(), target, animation, instant)
+			if alpha := fade.frame(p); alpha > 0 {
 				p.Fill(r, props.Color.Alpha(alpha), t.Radius.Pill)
 			}
 		})
@@ -200,19 +210,6 @@ func (state *ScrollbarState) drawAxis(c *ui.Context, area ui.Element, offset *ui
 			at = x
 		}
 		set((at - thumbSize/2) * limit / travel)
-	}
-	x, y, over := area.PointerPosition()
-	near := over && x >= width-cross-t.Size.ScrollbarRevealZone && y >= start && y <= height-end
-	if horizontal {
-		near = over && y >= height-cross-min(t.Size.ScrollbarRevealZone, 12) && x >= start && x <= width-end
-	}
-	target := float32(0)
-	if near || dragging || now.Before(axis.visibleUntil) {
-		target = 1
-	}
-	fade.Set(now, target, Tween(t.Motion.Duration.ScrollbarFade), c.Instant())
-	if now.Before(axis.visibleUntil) {
-		c.After(axis.visibleUntil.Sub(now))
 	}
 }
 

@@ -1232,8 +1232,8 @@ func (secrets) DeleteSecret(service, account string) error {
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
     pane_view = repo / "internal/desktop/vt/view.go"
-    instrumented = replace_once(pane_view.read_text(), "p.Glyphs(glyphs, rect.X, y+t.baseline, fg)",
-                                "p.Glyphs(glyphs, rect.X, y+t.baseline, fg)\n t.traceInk(cell,y-r.Y)")
+    instrumented = replace_once(pane_view.read_text(), 'if cell.text != "" {',
+                                'if cell.text != "" {\n t.traceInk(cell, y-r.Y)')
     pane_probe = overlay_dir / "pane-view.go"
     pane_probe.write_text(instrumented)
     mapping[str(pane_view)] = str(pane_probe)

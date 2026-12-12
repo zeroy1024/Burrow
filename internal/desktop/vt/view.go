@@ -13,17 +13,25 @@ import (
 // View paints the VT over the entire pane. Header and footer reserve PTY
 // space; their materials are composed by the caller after the grid is drawn.
 func View(c *ui.Context, t *Terminal, header, footer, side float32) ui.Element {
-	return view(c, t, header, footer, side, ui.Transparent, c.Preferences().ReduceMotion, false)
+	grid, overlay := view(c, t, header, footer, side, ui.Transparent, c.Preferences().ReduceMotion, false)
+	return grid.DrawOver(overlay)
 }
 
 // ViewOnBackground shares a background painted by the parent across the grid
 // and its chrome. Call PaneBackground before building the parent so it and the
 // terminal use the same snapshot.
 func ViewOnBackground(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color, reduceMotion bool) ui.Element {
+	grid, overlay := LayeredView(c, t, header, footer, side, background, reduceMotion)
+	return grid.DrawOver(overlay)
+}
+
+// LayeredView lets the pane keep the grid in its cached card and paint the
+// cursor and scrollbar in the same bounds outside that cache.
+func LayeredView(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color, reduceMotion bool) (ui.Element, func(*ui.Painter, ui.Rect)) {
 	return view(c, t, header, footer, side, background, reduceMotion, true)
 }
 
-func view(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color, reduceMotion, sharedBackground bool) ui.Element {
+func view(c *ui.Context, t *Terminal, header, footer, side float32, background ui.Color, reduceMotion, sharedBackground bool) (ui.Element, func(*ui.Painter, ui.Rect)) {
 	e := ui.Box(c).Direction(ui.LeftToRight).Focusable().FocusRing(false).Cursor(ui.CursorText).Clip()
 	x, y, over := e.PointerPosition()
 	hovered := over && e.Hovered()
@@ -52,7 +60,8 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 		}
 	}
 	t.mu.Unlock()
-	return e.ContextMenu(func(m *ui.Menu) { t.menu(m, services) }).TextCaret(caret).HandleInput(func(ev ui.InputEvent) bool { return t.event(ev, services) }).Draw(func(p *ui.Painter, r ui.Rect) {
+	e.ContextMenu(func(m *ui.Menu) { t.menu(m, services) }).TextCaret(caret).HandleInput(func(ev ui.InputEvent) bool { return t.event(ev, services) })
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		if t.closed {
@@ -63,7 +72,7 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 			// VT prepares new rows and caret geometry for the requested frame.
 			if t.layout.Rows != 0 {
 				t.advanceSlide(p.Now(), reduceMotion)
-				t.draw(p, r, hovered && t.overScrollbar(x, y), highContrast, background)
+				t.drawGrid(p, r, background)
 			}
 			if t.updateLayout(r.W, r.H, header, footer, side, p.Scale()) {
 				services.Invalidate()
@@ -78,8 +87,16 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 			return
 		}
 		t.refresh(p.Now(), reduceMotion)
-		t.draw(p, r, hovered && t.overScrollbar(x, y), highContrast, background)
+		t.drawGrid(p, r, background)
 	})
+	return e, func(p *ui.Painter, r ui.Rect) {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.closed || len(t.visible.rows) == 0 {
+			return
+		}
+		t.drawOverlay(p, r, hovered && t.overScrollbar(x, y), highContrast, background)
+	}
 }
 func (t *Terminal) cursorRect() ui.Rect {
 	l := t.viewLayout(t.visible.scroll)
@@ -131,7 +148,7 @@ func (t *Terminal) refresh(now time.Time, reduceMotion bool) {
 		t.slideDistance = t.lag
 	}
 }
-func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered, highContrast bool, background ui.Color) {
+func (t *Terminal) drawGrid(p *ui.Painter, r ui.Rect, background ui.Color) {
 	f := t.visible
 	l := t.viewLayout(f.scroll)
 	if background.A == 0 {
@@ -141,22 +158,7 @@ func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered, highContrast bool,
 		}
 		background = colorOf(f.colors.Background)
 	}
-	cur := f.cursor
-	cursorVisible := t.follow && cur.InView && cur.Visible
-	if cursorVisible && cur.Blinking && t.focused && !t.ended && t.preedit == "" {
-		const half = time.Millisecond * 600
-		if t.startBlink.IsZero() {
-			t.startBlink = p.Now()
-		}
-		elapsed := max(0, p.Now().Sub(t.startBlink))
-		cursorVisible = elapsed/half%2 == 0
-		p.After(half - elapsed%half)
-	}
 	lineY := func(y int) float32 { return r.Y + l.RowTop(y) }
-	cursorColor := t.opts.Theme.Cursor
-	if f.colors.HasCursor {
-		cursorColor = colorOf(f.colors.Cursor)
-	}
 	if t.lag > 0 {
 		p.AnimationFrameRate(60)
 	}
@@ -170,9 +172,37 @@ func (t *Terminal) draw(p *ui.Painter, r ui.Rect, barHovered, highContrast bool,
 		}
 		p.Clip(ui.Rect{X: r.X + mask.prefixWidth, Y: r.Y + mask.top, W: r.W - mask.prefixWidth, H: r.H - mask.top}, 0, paint)
 	}
+}
+
+func (t *Terminal) drawOverlay(p *ui.Painter, r ui.Rect, barHovered, highContrast bool, background ui.Color) {
+	f := t.visible
+	if background.A == 0 {
+		background = colorOf(f.colors.Background)
+	}
 	t.drawScrollbar(p, r, barHovered, highContrast, background)
-	if !cursorVisible || t.lag > 0 {
+	cur := f.cursor
+	if !t.follow || !cur.InView || !cur.Visible {
 		return
+	}
+	if t.lag > 0 {
+		// Paint the cursor again on the frame where the grid settles.
+		p.AnimationFrameRate(60)
+		return
+	}
+	if cur.Blinking && t.focused && !t.ended && t.preedit == "" {
+		const half = time.Millisecond * 600
+		if t.startBlink.IsZero() {
+			t.startBlink = p.Now()
+		}
+		elapsed := max(0, p.Now().Sub(t.startBlink))
+		p.After(half - elapsed%half)
+		if elapsed/half%2 != 0 {
+			return
+		}
+	}
+	cursorColor := t.opts.Theme.Cursor
+	if f.colors.HasCursor {
+		cursorColor = colorOf(f.colors.Cursor)
 	}
 	rect := t.cursorRect()
 	rect.X += r.X
@@ -234,6 +264,13 @@ func (t *Terminal) drawRows(p *ui.Painter, r ui.Rect, lineY func(int) float32, b
 			if backgrounds && line.selected {
 				p.Fill(ui.Rect{X: start + float32(line.selection.First)*l.CellWidth, Y: y, W: float32(line.selection.Last-line.selection.First+1) * l.CellWidth, H: l.LineHeight}, t.opts.Theme.Selection, 0)
 			}
+			var ink ui.Color
+			flush := func() {
+				if len(t.paint.run) != 0 {
+					p.Glyphs(t.paint.run, 0, y+t.baseline, ink)
+					t.paint.run = t.paint.run[:0]
+				}
+			}
 			for _, cell := range line.cells {
 				rect := ui.Rect{X: start + float32(cell.column)*l.CellWidth, Y: y, W: l.CellWidth, H: l.LineHeight}
 				fg, back := cell.fg, cell.bg
@@ -265,8 +302,19 @@ func (t *Terminal) drawRows(p *ui.Painter, r ui.Rect, lineY func(int) float32, b
 					fg = fg.Alpha(.6)
 				}
 				if cell.text != "" {
-					glyphs := t.paint.shape(cell.text, t.font, paintFont{cell.style.Bold, cell.style.Italic})
-					p.Glyphs(glyphs, rect.X, y+t.baseline, fg)
+					// Preserve grid positions and per-cell shaping while submitting
+					// adjacent glyphs of the same color as one paint operation.
+					if fg != ink {
+						flush()
+						ink = fg
+					}
+					for _, glyph := range t.paint.shape(cell.text, t.font, paintFont{cell.style.Bold, cell.style.Italic}) {
+						glyph.X += rect.X
+						t.paint.run = append(t.paint.run, glyph)
+					}
+				}
+				if cell.style.Underline != 0 || cell.style.Strike || cell.style.Overline {
+					flush()
 				}
 				rule := func(dy float32) { p.Fill(ui.Rect{X: rect.X, Y: y + dy, W: rect.W, H: 1 / t.scale}, fg, 0) }
 				if cell.style.Underline != 0 {
@@ -279,6 +327,7 @@ func (t *Terminal) drawRows(p *ui.Painter, r ui.Rect, lineY func(int) float32, b
 					rule(0)
 				}
 			}
+			flush()
 		}
 	}
 	t.paintPictures(p, r, lineY, 1)

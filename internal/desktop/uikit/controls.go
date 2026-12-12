@@ -72,25 +72,25 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 			state = 1
 		}
 	}
-	if props.Variant == ButtonSecondary {
-		e.Border(t.Size.Divider, Color(t.Color.Border.Control))
-	}
 	shades := [3]ui.Color{Color(bg), Color(hover), Color(pressed)}
 	animation := Tween(t.Motion.Duration.Focus)
-	var background ui.Color
-	if props.Variant == ButtonPrimary || props.Variant == ButtonDanger {
+	switch props.Variant {
+	case ButtonPrimary, ButtonDanger:
 		// Animate the interaction, so a theme change replaces fill and text together.
-		animation.NonMotion = true
-		position := e.AnimateTo("solid-button-state", float32(state), animation)
-		if position <= 1 {
-			background = shades[0].Mix(shades[1], position)
-		} else {
-			background = shades[1].Mix(shades[2], position-1)
-		}
-	} else {
-		background = e.AnimateColor("background", shades[state], animation)
+		DrawScalar(c, e, "solid-button-state", float32(state), animation, false, func(p *ui.Painter, r ui.Rect, position float32) {
+			fill := shades[0].Mix(shades[1], position)
+			if position > 1 {
+				fill = shades[1].Mix(shades[2], position-1)
+			}
+			p.Fill(r, fill, t.Radius.Control)
+		})
+	case ButtonSecondary:
+		e.Border(t.Size.Divider, Color(t.Color.Border.Control)).
+			Background(e.AnimateColor("background", shades[state], animation))
+	default:
+		paintBackground(e, localPaintColor(c, e, "background", shades[state], animation), t.Radius.Control)
 	}
-	e.Background(background).TextColor(Color(fg))
+	e.TextColor(Color(fg))
 	if e.FocusVisible() && !disabled {
 		Shadow(e, t.Shadow.ControlFocus)
 	}
@@ -133,7 +133,7 @@ func StyleDisabled(e ui.Element, disabled bool) ui.Element {
 	return e
 }
 
-func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, variant IconVariant, on bool) ui.Element {
+func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, variant IconVariant, on bool) ui.Color {
 
 	bg, ink := ui.Transparent, Color(t.Color.Icon.Default)
 	if variant == IconFilled {
@@ -166,13 +166,18 @@ func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, variant IconVa
 			}
 		}
 	}
-	e.Size(t.Size.ControlMd, t.Size.ControlMd).Radius(t.Radius.ControlSm).FocusRing(false).
-		TextColor(e.AnimateColor("icon", ink, Tween(t.Motion.Duration.Focus))).
-		Background(e.AnimateColor("background", bg, Tween(t.Motion.Duration.Focus)))
+	e.Radius(t.Radius.ControlSm).FocusRing(false)
+	fade := Tween(t.Motion.Duration.Focus)
+	if variant == IconFilled {
+		// The native fill shares a single rounded edge with a caller's border.
+		e.Background(e.AnimateColor("background", bg, fade))
+	} else {
+		paintBackground(e, localPaintColor(c, e, "background", bg, fade), t.Radius.ControlSm)
+	}
 	if e.FocusVisible() && !e.IsDisabled() {
 		Shadow(e, t.Shadow.ControlFocus)
 	}
-	return e
+	return ink
 }
 
 type ToggleProps struct {
@@ -256,50 +261,56 @@ func Checkbox(c *ui.Context, value *bool, label string, options ...CheckProps) u
 	}
 	row.Children(func() {
 		active := *value || props.Mixed
-		bgTarget, borderTarget, markTarget := ui.Transparent, Color(t.Color.Border.Check), float32(0)
+		bgTarget, borderTarget := ui.Transparent, Color(t.Color.Border.Check)
 		if active {
-			bgTarget, borderTarget, markTarget = Color(t.Color.Accent.Indicator), Color(t.Color.Accent.Indicator), 1
+			bgTarget, borderTarget = Color(t.Color.Accent.Indicator), Color(t.Color.Accent.Indicator)
 		} else if row.Hovered() && !row.IsDisabled() {
 			borderTarget = Color(t.Color.Accent.Indicator)
 		}
 		anim := Tween(t.Motion.Duration.Focus)
-		box := ui.Box(c).Size(t.Size.Check, t.Size.Check).Radius(t.Radius.Keycap).Shrink(0).
-			Background(row.AnimateColor("bg", bgTarget, anim)).
-			Border(t.Size.Divider, row.AnimateColor("border", borderTarget, anim)).PassThrough()
+		box := ui.Box(c).Size(t.Size.Check, t.Size.Check).Radius(t.Radius.Keycap).Shrink(0).PassThrough()
+		bg := localPaintColor(c, box, "bg", bgTarget, anim)
+		border := localPaintColor(c, box, "border", borderTarget, anim)
 		if row.FocusVisible() && !row.IsDisabled() {
 			Shadow(box, t.Shadow.ControlFocus)
 		}
-		alpha := Visual(row, "mark", markTarget, t.Motion.Duration.Focus)
-		if alpha > 0 {
+		reduced := MotionReduced(c, props.Motion)
+		box.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			fill := bg.frame(painter)
+			if fill.A > 0 {
+				painter.Fill(rect, fill, t.Radius.Keycap)
+			}
+			painter.Stroke(rect, border.frame(painter), t.Radius.Keycap, t.Size.Divider)
+			if fill.A == 0 {
+				return
+			}
+			alpha := float32(fill.A) / 255
 			markProgress := alpha
-			if MotionReduced(c, props.Motion) {
+			if reduced {
 				markProgress = 1
 			}
-			mixed := props.Mixed
-			box.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
-				ink := Color(t.Color.Accent.OnIndicator).Alpha(alpha)
-				if mixed {
-					w := (rect.W / 2) * markProgress
-					mark := ui.Rect{X: rect.X + (rect.W-w)/2, Y: rect.Y + rect.H/2 - t.Size.Divider/2,
-						W: w, H: t.Size.Divider}
-					painter.Fill(mark, ink, t.Size.Divider/2)
-					return
-				}
-				var mark ui.Path
-				x0, y0 := rect.X+rect.W/4, rect.Y+rect.H/2
-				x1, y1 := rect.X+rect.W*0.45, rect.Y+rect.H*0.7
-				x2, y2 := rect.X+rect.W*0.8, rect.Y+rect.H*0.3
-				mark.MoveTo(x0, y0)
-				if markProgress <= 0.45 {
-					k := markProgress / 0.45
-					mark.LineTo(x0+(x1-x0)*k, y0+(y1-y0)*k)
-				} else {
-					k := (markProgress - 0.45) / 0.55
-					mark.LineTo(x1, y1).LineTo(x1+(x2-x1)*k, y1+(y2-y1)*k)
-				}
-				painter.StrokePath(&mark, t.Size.Divider*2, ink)
-			})
-		}
+			ink := Color(t.Color.Accent.OnIndicator).Alpha(alpha)
+			if props.Mixed {
+				w := (rect.W / 2) * markProgress
+				mark := ui.Rect{X: rect.X + (rect.W-w)/2, Y: rect.Y + rect.H/2 - t.Size.Divider/2,
+					W: w, H: t.Size.Divider}
+				painter.Fill(mark, ink, t.Size.Divider/2)
+				return
+			}
+			var mark ui.Path
+			x0, y0 := rect.X+rect.W/4, rect.Y+rect.H/2
+			x1, y1 := rect.X+rect.W*0.45, rect.Y+rect.H*0.7
+			x2, y2 := rect.X+rect.W*0.8, rect.Y+rect.H*0.3
+			mark.MoveTo(x0, y0)
+			if markProgress <= 0.45 {
+				k := markProgress / 0.45
+				mark.LineTo(x0+(x1-x0)*k, y0+(y1-y0)*k)
+			} else {
+				k := (markProgress - 0.45) / 0.55
+				mark.LineTo(x1, y1).LineTo(x1+(x2-x1)*k, y1+(y2-y1)*k)
+			}
+			painter.StrokePath(&mark, t.Size.Divider*2, ink)
+		})
 		if !props.HideLabel {
 			ui.Text(c, label).FontSize(t.Font.Size.Body).PassThrough()
 		}
@@ -324,24 +335,28 @@ func Radio[T comparable](c *ui.Context, selected *T, value T, label string, opti
 		} else if row.Hovered() && !row.IsDisabled() {
 			borderTarget = Color(t.Color.Accent.Indicator)
 		}
-		circle := ui.Box(c).Size(t.Size.Check, t.Size.Check).Radius(t.Size.Check/2).Shrink(0).
-			Border(t.Size.Divider, row.AnimateColor("border", borderTarget, Tween(t.Motion.Duration.Focus))).Center().PassThrough()
+		circle := ui.Box(c).Size(t.Size.Check, t.Size.Check).Radius(t.Size.Check / 2).Shrink(0).PassThrough()
 		if row.FocusVisible() && !row.IsDisabled() {
 			Shadow(circle, t.Shadow.ControlFocus)
 		}
-		dotAlpha := Visual(row, "dot-alpha", dotTarget, t.Motion.Duration.Focus)
-		dotScale := float32(1)
-		if MotionReduced(c, props.Motion) {
-			row.Jump("dot-scale", dotTarget)
-		} else {
-			dotScale = row.AnimateTo("dot-scale", dotTarget, ui.Animation{Spring: Spring(t.Motion.Spring.Smooth)})
-		}
-		if dotAlpha > 0 && dotScale > 0 {
-			circle.Children(func() {
-				size := t.Size.RadioDot * dotScale
-				ui.Box(c).Size(size, size).Radius(size / 2).Background(Color(t.Color.Accent.Indicator).Alpha(dotAlpha)).PassThrough()
-			})
-		}
+		animation := Tween(t.Motion.Duration.Focus)
+		border := localPaintColor(c, circle, "border", borderTarget, animation)
+		alpha := ui.Local(circle, "dot-alpha", func() paintScalar { return paintScalar{} })
+		alpha.Set(c.Now(), dotTarget, animation, c.Instant())
+		reduced := MotionReduced(c, props.Motion)
+		scale := ui.Local(circle, "dot-scale", func() paintScalar { return paintScalar{} })
+		scale.Set(c.Now(), dotTarget, ui.Animation{Spring: Spring(t.Motion.Spring.Smooth)}, reduced || c.Instant())
+		circle.Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Stroke(r, border.frame(p), r.W/2, t.Size.Divider)
+			opacity, size := alpha.frame(p), t.Size.RadioDot*scale.frame(p)
+			if reduced {
+				size = t.Size.RadioDot
+			}
+			if opacity > 0 && size > 0 {
+				dot := ui.Rect{X: r.X + (r.W-size)/2, Y: r.Y + (r.H-size)/2, W: size, H: size}
+				p.Fill(dot, Color(t.Color.Accent.Indicator).Alpha(opacity), size/2)
+			}
+		})
 		ui.Text(c, label).FontSize(t.Font.Size.Body).PassThrough()
 	})
 	return StyleDisabled(row, props.Disabled)

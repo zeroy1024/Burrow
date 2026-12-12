@@ -50,6 +50,14 @@ func (s *paintScalar) Sample(now time.Time) (float32, bool) {
 	return float32(s.value), s.moving
 }
 
+func (s *paintScalar) frame(p *ui.Painter) float32 {
+	value, moving := s.Sample(p.Now())
+	if moving {
+		p.AnimationFrame()
+	}
+	return value
+}
+
 func (s *paintScalar) retarget(target float64, anim ui.Animation) {
 	s.target, s.moving = target, true
 	if anim.Duration > 0 {
@@ -186,20 +194,16 @@ type paintColor struct {
 }
 
 func (c *paintColor) Set(now time.Time, target ui.Color, anim ui.Animation, instant bool) {
-	if !c.init {
+	if !c.init || instant {
 		c.init, c.from, c.to, c.shown = true, target, target, target
-		c.k.Jump(now, 1)
-		return
-	}
-	c.sampleAt(now)
-	if instant {
-		c.from, c.to, c.shown = target, target, target
 		c.k.Jump(now, 1)
 		return
 	}
 	if target == c.to {
 		return
 	}
+	// A press can interrupt a hover between frames. Resume at the last
+	// displayed color, as the native color transition does.
 	c.to = target
 	c.from = c.shown
 	c.k.Jump(now, 0)
@@ -207,10 +211,6 @@ func (c *paintColor) Set(now time.Time, target ui.Color, anim ui.Animation, inst
 }
 
 func (c *paintColor) Sample(now time.Time) (ui.Color, bool) {
-	return c.sampleAt(now)
-}
-
-func (c *paintColor) sampleAt(now time.Time) (ui.Color, bool) {
 	t, moving := c.k.Sample(now)
 	if moving {
 		c.shown = mixPaintColor(c.from, c.to, min(max(t, 0), 1))
@@ -218,6 +218,28 @@ func (c *paintColor) sampleAt(now time.Time) (ui.Color, bool) {
 		c.shown = c.to
 	}
 	return c.shown, moving
+}
+
+func (c *paintColor) frame(p *ui.Painter) ui.Color {
+	color, moving := c.Sample(p.Now())
+	if moving {
+		p.AnimationFrame()
+	}
+	return color
+}
+
+func localPaintColor(c *ui.Context, e ui.Element, key any, target ui.Color, anim ui.Animation) *paintColor {
+	color := ui.Local(e, key, func() paintColor { return paintColor{} })
+	color.Set(c.Now(), target, anim, c.Instant())
+	return color
+}
+
+func paintBackground(e ui.Element, color *paintColor, radius float32) {
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		if fill := color.frame(p); fill.A > 0 {
+			p.Fill(r, fill, radius)
+		}
+	})
 }
 
 func mixPaintColor(a, b ui.Color, t float32) ui.Color {
@@ -260,10 +282,7 @@ func DrawFadeOver(c *ui.Context, e ui.Element, key any, target float32, duration
 		return
 	}
 	e.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		opacity, moving := fade.Sample(p.Now())
-		if moving {
-			p.AnimationFrame()
-		}
+		opacity := fade.frame(p)
 		if opacity > 0 {
 			draw(p, r, min(max(opacity, 0), 1))
 		}
@@ -276,10 +295,6 @@ func DrawScalar(c *ui.Context, e ui.Element, key any, target float32, anim ui.An
 	motion := ui.Local(e, key, func() paintScalar { return paintScalar{} })
 	motion.Set(c.Now(), target, anim, instant || c.Instant())
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
-		value, moving := motion.Sample(p.Now())
-		if moving {
-			p.AnimationFrame()
-		}
-		draw(p, r, value)
+		draw(p, r, motion.frame(p))
 	})
 }

@@ -59,6 +59,55 @@ func TestPaintMotionAnimatesWithoutRebuildingView(t *testing.T) {
 	}
 }
 
+func TestControlAnimationRepaintsOnlyTheControl(t *testing.T) {
+	for _, name := range []string{"checkbox", "mixed", "radio", "icon", "rail", "primary", "plain"} {
+		t.Run(name, func(t *testing.T) {
+			on, builds := false, 0
+			tt := ui.NewTester(func(c *ui.Context) {
+				builds++
+				Install(c)
+				c.Root().Background(Color(theme.Current().Color.Bg.Window))
+				switch name {
+				case "checkbox":
+					Checkbox(c, &on, "Read")
+				case "mixed":
+					var checked bool
+					Checkbox(c, &checked, "All", CheckProps{Mixed: on, Motion: MotionReduce})
+				case "radio":
+					Radio(c, &on, true, "Light")
+				case "icon":
+					IconButton(c, IconFolder, IconButtonProps{Label: "Files", On: &on})
+				case "rail":
+					RailButton(c, RailButtonProps{Key: "files", Label: "Files", Icon: IconSVG(IconFolder), Selected: on})
+				case "primary":
+					Button(c, "Save", ButtonProps{Variant: ButtonPrimary})
+				case "plain":
+					Button(c, "Cancel", ButtonProps{Variant: ButtonPlain})
+				}
+			}, 120, 48)
+			tt.Advance(time.Second)
+			initial := tt.Image()
+			if name == "primary" || name == "plain" {
+				tt.Move(10, 10)
+			} else {
+				on = true
+				tt.Frame()
+			}
+			builds = 0
+			tt.Advance(theme.Current().Motion.Duration.Focus / 2)
+			mid := tt.Image()
+			tt.Advance(time.Second)
+			end := tt.Image()
+			if builds != 0 || tt.FramePending() {
+				t.Fatalf("animation rebuilt the view %d times or did not settle", builds)
+			}
+			if bytes.Equal(initial.Pix, mid.Pix) || bytes.Equal(mid.Pix, end.Pix) || bytes.Equal(initial.Pix, end.Pix) {
+				t.Fatal("missing intermediate or final frame")
+			}
+		})
+	}
+}
+
 func TestPaintScalarCurveAndReducedMotion(t *testing.T) {
 	var s paintScalar
 	t0 := time.Unix(100, 0)
@@ -79,6 +128,19 @@ func TestPaintScalarCurveAndReducedMotion(t *testing.T) {
 	s.Set(t0.Add(120*time.Millisecond), 0, Tween(100*time.Millisecond), true)
 	if v, moving := s.Sample(t0.Add(120 * time.Millisecond)); v != 0 || moving {
 		t.Fatalf("instant snap = (%v, %t), want (0, false)", v, moving)
+	}
+}
+
+func TestPaintColorInterruptedBetweenFrames(t *testing.T) {
+	var pc paintColor
+	start, anim := time.Unix(100, 0), Tween(100*time.Millisecond)
+	pc.Set(start, ui.RGB(0, 0, 0), anim, false)
+	pc.Set(start, ui.RGB(255, 255, 255), anim, false)
+	shown, _ := pc.Sample(start.Add(30 * time.Millisecond))
+	press := start.Add(40 * time.Millisecond)
+	pc.Set(press, ui.RGB(0, 0, 0), anim, false)
+	if got, moving := pc.Sample(press); got != shown || !moving {
+		t.Fatalf("interrupted fade started at %v, want last displayed color %v", got, shown)
 	}
 }
 

@@ -299,9 +299,9 @@ func (v *View) syncSSHTerminal(session *remoteSession) {
 
 // sshTerminalView supplies the native text surface; its caller retains the pane
 // geometry, clipping, opacity and chrome.
-func (v *View) sshTerminalView(c *ui.Context, session *remoteSession, header, footer, side float32, background ui.Color) ui.Element {
-	output := vt.ViewOnBackground(c, session.terminal.view, header, footer, side, background, v.reduceMotion(c)).
-		Bind(&session.focus).Label(session.endpoint.Name + locales.T("messageSshTerminal"))
+func (v *View) sshTerminalView(c *ui.Context, session *remoteSession, header, footer, side float32, background ui.Color) (ui.Element, func(*ui.Painter, ui.Rect)) {
+	output, overlay := vt.LayeredView(c, session.terminal.view, header, footer, side, background, v.reduceMotion(c))
+	output.Bind(&session.focus).Label(session.endpoint.Name + locales.T("messageSshTerminal"))
 	if session.focusPending {
 		if v.sshSessionFocused(session) {
 			output.Focus()
@@ -315,7 +315,7 @@ func (v *View) sshTerminalView(c *ui.Context, session *remoteSession, header, fo
 			c.AnimationFrame()
 		}
 	}
-	return output
+	return output, overlay
 }
 
 func sanitizeSSHMessage(message string) string {

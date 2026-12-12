@@ -310,14 +310,16 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 		card = uikit.TerminalPaneCard(c, surface.Radius.Pane, colors, !animatingBounds)
 		uikit.StylePaneFocus(paneSurface, card, paneProps)
 		card.Children(func() {
+			var output ui.Element
+			var overlay func(*ui.Painter, ui.Rect)
 			body := ui.Box(c).Key("terminal-body").Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough()
 			if animatingBounds {
 				body.Bottom(surface.Size.PaneStatusBar).Clip()
 			}
 			body.Children(func() {
 				if session.terminal != nil {
-					output := v.sshTerminalView(c.Key("live-output"), session, headerHeight, surface.Size.PaneStatusBar, 8, background).
-						Absolute().Left(0).Top(0).Size(session.contentWidth, session.contentHeight)
+					output, overlay = v.sshTerminalView(c.Key("live-output"), session, headerHeight, surface.Size.PaneStatusBar, 8, background)
+					output.Absolute().Left(0).Top(0).Size(session.contentWidth, session.contentHeight)
 					if animatingBounds {
 						output.Cache()
 					}
@@ -444,6 +446,17 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 				target = 1
 			}
 			actionVisibility := uikit.StylePaneActions(actions, target, surface)
+			if overlay != nil {
+				// While the viewport moves or controls cover the grid, keep the
+				// original stacking order and the output's own geometry.
+				if frozen || session.revealing || paneProps.Lifted || !multiple && actionVisibility > 0 {
+					output.Children(func() { ui.Box(c).Absolute().Fill().PassThrough().Draw(overlay) })
+				} else {
+					paneSurface.DrawOver(func(p *ui.Painter, r ui.Rect) {
+						p.Clip(r, surface.Radius.Pane, func() { overlay(p, r) })
+					})
+				}
+			}
 			if multiple {
 				header.Right(8 + (actionsWidth+10)*actionVisibility)
 			}

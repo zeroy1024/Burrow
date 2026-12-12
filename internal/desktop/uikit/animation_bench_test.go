@@ -123,6 +123,42 @@ func BenchmarkSwitchAnimation(b *testing.B) {
 	b.ReportMetric(float64(totalBuilds)/float64(b.N), "builds/op")
 }
 
+func BenchmarkPermissionCheckboxAnimation(b *testing.B) {
+	for _, n := range []int{10, 50, 100} {
+		b.Run(fmt.Sprintf("%dRows", n), func(b *testing.B) {
+			rows := make([]PermissionMatrixRow, n)
+			for i := range rows {
+				name := fmt.Sprintf("prod-%03d", i)
+				rows[i] = PermissionMatrixRow{
+					ID: name, Name: name, Protocol: "ssh", Endpoint: "user@host:22",
+					SupportsSSH: true, SupportsFiles: true,
+				}
+			}
+			builds := 0
+			tt := ui.NewTester(func(c *ui.Context) {
+				builds++
+				Install(c)
+				ui.Scroll(c).Fill().Children(func() {
+					PermissionMatrix(c, rows, "", MotionAllow, nil)
+				})
+			}, 720, 520)
+			tt.Advance(time.Second)
+			b.ReportAllocs()
+			var totalBuilds int
+			for b.Loop() {
+				b.StopTimer()
+				rows[0].AllowRead = !rows[0].AllowRead
+				tt.Frame()
+				builds = 0
+				b.StartTimer()
+				tt.Advance(300 * time.Millisecond)
+				totalBuilds += builds
+			}
+			b.ReportMetric(float64(totalBuilds)/float64(b.N), "builds/op")
+		})
+	}
+}
+
 func BenchmarkSlidingSelectionAnimation(b *testing.B) {
 	selected := 0
 	items := []SegItem{{Label: "General"}, {Label: "Terminal"}, {Label: "Appearance"}, {Label: "Shortcuts"}}

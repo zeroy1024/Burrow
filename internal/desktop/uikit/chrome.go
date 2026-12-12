@@ -24,7 +24,7 @@ type RailButtonProps struct {
 func RailButton(c *ui.Context, props RailButtonProps) ui.Element {
 	t := theme.Current()
 	button := ui.ButtonBase(c).Key(props.Key).Size(t.Size.RailButton, t.Size.RailButton).Radius(t.Radius.RailButton).
-		Label(props.Label).Description(props.Label).Role(ui.RoleTab).Selected(props.Selected).TextColor(Color(t.Color.Text.Muted)).FocusRing(false)
+		Label(props.Label).Description(props.Label).Role(ui.RoleTab).Selected(props.Selected).FocusRing(false)
 	if props.Handle != nil {
 		button.Bind(props.Handle)
 	}
@@ -38,16 +38,20 @@ func RailButton(c *ui.Context, props RailButtonProps) ui.Element {
 		foreground, background = Color(t.Color.Text.Primary), Color(t.Color.State.RailHover)
 	}
 	fade := Tween(t.Motion.Duration.Focus)
+	// Selected supplies a native accent fill. The rail paints its own fade.
+	button.Background(ui.Transparent)
 	backgroundKey, iconKey := "background-light", "icon-light"
 	if t.IsDark {
 		backgroundKey, iconKey = "background-dark", "icon-dark"
 	}
-	button.Background(button.AnimateColor(backgroundKey, background, fade)).TextColor(button.AnimateColor(iconKey, foreground, fade))
+	paintBackground(button, localPaintColor(c, button, backgroundKey, background, fade), t.Radius.RailButton)
+	ink := localPaintColor(c, button, iconKey, foreground, fade)
 	if button.FocusVisible() {
 		Shadow(button, t.Shadow.ControlFocus)
 	}
 	button.Children(func() {
-		icon := ui.Icon(c, props.Icon).Size(t.Size.IconMd, t.Size.IconMd).PassThrough()
+		icon := ui.Box(c).Size(t.Size.IconMd, t.Size.IconMd).PassThrough()
+		icon.Draw(func(p *ui.Painter, r ui.Rect) { p.Icon(props.Icon, r, ink.frame(p)) })
 		if !MotionReduced(c, props.Motion) {
 			scale := float32(1)
 			if button.Pressed() {

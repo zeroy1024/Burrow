@@ -203,7 +203,7 @@ func IconButton[T IconSource](c *ui.Context, icon T, props IconButtonProps) ui.E
 	}
 	button.Label(props.Label).Disabled(props.Disabled)
 	on := props.On != nil && *props.On
-	styleIconButton(c, button, t, props.Variant, on)
+	ink := styleIconButton(c, button, t, props.Variant, on)
 	size, glyph := t.Size.ControlMd, t.Size.Icon
 	switch props.Size {
 	case SizeSm:
@@ -218,10 +218,16 @@ func IconButton[T IconSource](c *ui.Context, icon T, props IconButtonProps) ui.E
 		if props.On != nil && *props.On && props.IconOn != nil {
 			image = props.IconOn
 		}
-		imageElement := ui.Icon(c, image).Size(glyph, glyph).PassThrough()
+		fade := Tween(t.Motion.Duration.Focus)
 		if props.IconTransition != nil {
-			imageElement.ContentTransition(*props.IconTransition)
+			button.TextColor(button.AnimateColor("icon", ink, fade))
+			ui.Icon(c, image).Size(glyph, glyph).PassThrough().ContentTransition(*props.IconTransition)
+			return
 		}
+		color := localPaintColor(c, button, "icon", ink, fade)
+		ui.Box(c).Size(glyph, glyph).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Icon(image, r, color.frame(p))
+		})
 	})
 	return StyleDisabled(button, props.Disabled)
 }

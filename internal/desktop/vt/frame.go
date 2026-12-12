@@ -202,6 +202,7 @@ type glyphKey struct {
 type rowPainter struct {
 	font   ui.Font
 	shapes map[glyphKey][]ui.Glyph
+	run    []ui.Glyph
 }
 
 func (p *rowPainter) shape(text string, base ui.Font, style paintFont) []ui.Glyph {
