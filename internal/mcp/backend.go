@@ -834,9 +834,12 @@ func (b *AppBackend) checkTransferNode(
 	destination string,
 ) error {
 	sourceSide, targetSide := "local", "remote"
+	paths := transferPaths{local: node.Source, remote: destination}
 	if task.SourceRemote {
 		sourceSide, targetSide = "remote", "local"
+		paths.local, paths.remote = destination, node.Source
 	}
+	ctx = context.WithValue(ctx, transferPathsKey{}, paths)
 	sourceAction := "read"
 	if node.Entry.Directory {
 		sourceAction = "browse"
@@ -857,7 +860,9 @@ func (b *AppBackend) checkTransferNode(
 		return nil
 	}
 	action := "create"
-	if err == nil {
+	// Non-overwriting transfers commit exclusively. A competing file that
+	// appears after selection is resolved by the transfer engine at commit.
+	if err == nil && (node.Approved != nil || svctransfer.ConflictAction(task.BatchPolicy) == svctransfer.ConflictOverwrite) {
 		action = "write"
 	}
 	node.MCPPath, node.MCPSide, node.MCPAction = destination, targetSide, action

@@ -24,14 +24,15 @@ import (
 	mcpctrl "github.com/zeroy1024/Burrow/internal/mcp"
 )
 
-// Tab identifies one of the four top-level tabs on the MCP page.
+// Tab identifies one of the top-level tabs on the MCP page.
 type Tab int
 
 const (
-	TabKeys     Tab = 0
-	TabPolicies Tab = 1
-	TabAudit    Tab = 2
-	TabSessions Tab = 3
+	TabKeys      Tab = 0
+	TabPolicies  Tab = 1
+	TabAudit     Tab = 2
+	TabSessions  Tab = 3
+	TabApprovals Tab = 4
 )
 
 // AllSessionsID selects the merged live activity stream across all AI sessions.
@@ -126,6 +127,8 @@ type mcpPolicyHitSnapshot struct {
 }
 
 type mcpAuditItem struct {
+	Approval, ApprovalTime, ProcessingTime                       string
+	Waiting                                                      bool
 	Action, ConnectionID, ID, Time, Day, KeyID, KeyName          string
 	ConnName, ConnProtocol, ConnHost, ConnPort, ConnUser         string
 	ActionType, Summary, Duration, StartTime, EndTime            string
@@ -181,6 +184,11 @@ type mcpPolicyDraft struct {
 }
 
 type mcpUIState struct {
+	approvalQueue                                                                        bool
+	queueScroll                                                                          ui.ScrollState
+	comparison                                                                           *fileComparison
+	probe                                                                                *policyProbeForm
+	auditApprovalFilter                                                                  string
 	auditResponseTab, keyPage, auditTotal, auditFiltered, todayCalls, todayIntercepts    int
 	activeTab, policyCategorySeg, auditFileFilter, auditPage, policyPage                 int
 	loadedDataRev                                                                        uint64
@@ -222,6 +230,7 @@ type View struct {
 	agents           map[string]*agentView
 	agentRev         uint64
 	activityRev      uint64
+	approvalRev      uint64
 	agentCache       agentFeedCache
 	nextAgentSeq     int
 	agentPopoverOpen bool
@@ -249,31 +258,38 @@ func New(deps Deps) *View {
 
 func (v *View) initState() {
 	v.state = mcpUIState{
-		host:              "127.0.0.1",
-		port:              "7801",
-		activeTab:         int(TabAudit),
-		auditDrawerWidth:  v.theme().Size.McpDrawerWidth,
-		agentAllScroll:    vt.NewBottomScrollState(),
-		policyConnFilter:  "all",
-		policyKeyFilter:   "all",
-		policyStateFilter: "all",
-		auditKeyFilter:    "all",
-		auditConnFilter:   "all",
-		auditTypeFilter:   "all",
-		auditTimeFilter:   "today",
-		auditResultFilter: "all",
-		auditFilesOpen:    true,
-		auditPage:         1,
-		policyPage:        1,
-		keyPage:           1,
-		retentionDays:     "30",
+		host:                "127.0.0.1",
+		port:                "7801",
+		activeTab:           int(TabAudit),
+		auditDrawerWidth:    v.theme().Size.McpDrawerWidth,
+		agentAllScroll:      vt.NewBottomScrollState(),
+		policyConnFilter:    "all",
+		policyKeyFilter:     "all",
+		policyStateFilter:   "all",
+		auditKeyFilter:      "all",
+		auditConnFilter:     "all",
+		auditTypeFilter:     "all",
+		auditTimeFilter:     "today",
+		auditResultFilter:   "all",
+		auditApprovalFilter: "all",
+		auditFilesOpen:      true,
+		auditPage:           1,
+		policyPage:          1,
+		keyPage:             1,
+		retentionDays:       "30",
 	}
 }
 
 // SetController attaches or replaces the headless MCP controller.
 func (v *View) SetController(ctrl *mcpctrl.Controller) {
+	v.clearComparison()
+	v.state.probe = nil
+	v.state.pendingApprovals = nil
+	v.state.approvalID = ""
 	v.deps.MCP = ctrl
 	v.activityRev = 0
+	v.approvalRev = 0
+	v.state.approvalQueue = false
 	v.state.loadedDataRev = 0
 	v.state.refreshDue = true
 	v.SyncFromController()
@@ -289,6 +305,11 @@ func (v *View) Wait() {
 // currently open MCP modal dialog or "" when none is open.
 func (v *View) ActiveModal() string {
 	switch {
+	case v.HasPendingApproval():
+		if v.queueVisible() {
+			return ""
+		}
+		return "mcp-approval"
 	case v.state.policyModalOpen:
 		return "mcp-policy"
 	case v.state.policyDelete.Open:
@@ -303,8 +324,8 @@ func (v *View) ActiveModal() string {
 		return "mcp-retention"
 	case v.state.configModalOpen:
 		return "mcp-client-config"
-	case v.HasPendingApproval():
-		return "mcp-approval"
+	case v.state.probe != nil:
+		return "mcp-policy-probe"
 	default:
 		return ""
 	}
@@ -317,7 +338,7 @@ func (v *View) ActiveTab() Tab {
 
 // SetTab switches the active MCP tab.
 func (v *View) SetTab(tab Tab) {
-	if tab < TabKeys || tab > TabSessions {
+	if tab < TabKeys || tab > TabApprovals {
 		return
 	}
 	v.state.activeTab = int(tab)
@@ -367,6 +388,9 @@ func (v *View) HandleShortcut(actionID string) bool {
 		return true
 	case "tab.select.4":
 		v.SetTab(TabSessions)
+		return true
+	case "tab.select.5":
+		v.SetTab(TabApprovals)
 		return true
 	default:
 		return false
@@ -765,6 +789,7 @@ func (v *View) openAuditForAgent(view *agentView) {
 	v.state.activeTab = int(TabAudit)
 	v.state.auditPolicyID, v.state.auditPage = "", 1
 	v.state.auditKeyFilter, v.state.auditConnFilter = view.keyID, view.connectionID
+	v.state.auditApprovalFilter = "all"
 	v.state.auditTypeFilter, v.state.auditResultFilter = "all", "all"
 }
 
@@ -772,39 +797,53 @@ func (v *View) syncPendingApprovals() {
 	if v.deps.MCP == nil {
 		return
 	}
-	pending := v.deps.MCP.Approvals().PendingApprovals()
+	queue := v.deps.MCP.Approvals()
+	revision := queue.Rev()
+	if v.approvalRev == revision {
+		return
+	}
+	v.approvalRev = revision
+	pending := queue.PendingApprovals()
 	previous := v.state.pendingApprovals
 	v.state.pendingApprovals = pending
-	if len(pending) > 0 && (len(previous) == 0 || previous[0].ID != pending[0].ID) && v.deps.ShowMainWindow != nil {
-		v.deps.ShowMainWindow()
+	for _, old := range previous {
+		if !slices.ContainsFunc(pending, func(p mcpctrl.PendingApproval) bool { return p.ID == old.ID }) {
+			if old.ID == v.state.approvalID {
+				v.state.approvalQueue = v.ActiveTab() == TabApprovals
+				v.clearComparison()
+				v.state.approvalID = ""
+			}
+			if v.deps.Host != nil {
+				title := locales.Key("mcpReviewGone")
+				if !old.ExpiresAt.IsZero() && !time.Now().Before(old.ExpiresAt) {
+					title = locales.Key("mcpReviewTimeout")
+				}
+				v.deps.Host.ShowToast(host.Toast{ID: old.ID, TitleText: title, Detail: old.KeyName + " · " + old.Connection.Name, Tone: uikit.ToneWarning})
+			}
+		}
+	}
+	if len(pending) > 0 && len(previous) == 0 {
+		v.state.approvalQueue = false
+		if v.deps.ShowMainWindow != nil {
+			v.deps.ShowMainWindow()
+		}
 	}
 }
 
-func (v *View) pendingApprovals() []mcpctrl.PendingApproval {
+func (v *View) decideApproval(id string, allow bool) {
 	if v.deps.MCP != nil {
-		return v.deps.MCP.Approvals().PendingApprovals()
+		queue := v.deps.MCP.Approvals()
+		if allow {
+			if !queue.Approve(id) {
+				return
+			}
+		} else if !queue.Deny(id, "") {
+			return
+		}
 	}
-	return v.state.pendingApprovals
-}
-
-func (v *View) approveApproval(id string) {
-	if v.deps.MCP != nil {
-		v.deps.MCP.Approvals().Approve(id)
-		v.state.pendingApprovals = v.deps.MCP.Approvals().PendingApprovals()
-		return
-	}
-	v.state.pendingApprovals = slices.DeleteFunc(v.state.pendingApprovals, func(item mcpctrl.PendingApproval) bool {
-		return item.ID == id
-	})
-}
-
-func (v *View) denyApproval(id string) {
-	if v.deps.MCP != nil {
-		v.deps.MCP.Approvals().Deny(id, "")
-		v.state.pendingApprovals = v.deps.MCP.Approvals().PendingApprovals()
-		return
-	}
-	v.state.pendingApprovals = slices.DeleteFunc(v.state.pendingApprovals, func(item mcpctrl.PendingApproval) bool {
-		return item.ID == id
-	})
+	v.clearComparison()
+	v.state.approvalID = ""
+	v.state.pendingApprovals = slices.DeleteFunc(v.state.pendingApprovals, func(p mcpctrl.PendingApproval) bool { return p.ID == id })
+	v.state.approvalQueue = v.ActiveTab() == TabApprovals
+	v.notifyDirty()
 }

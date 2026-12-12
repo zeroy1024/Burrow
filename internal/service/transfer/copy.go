@@ -200,15 +200,26 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 	if job.MCPFinish != nil {
 		defer func() { result = errors.Join(result, job.MCPFinish(context.WithoutCancel(ctx), node, result)) }()
 	}
+	var checkedPath string
 	if job.MCPCheck != nil {
-		if err := job.MCPCheck(ctx, source, target, node, proposed); err != nil {
-			return err
+		if ConflictAction(job.Batch.Policy.Load()) == ConflictOverwrite {
+			// Fixed-path writes (including files_write) must be authorized before probing the target.
+			if err := job.MCPCheck(ctx, source, target, node, proposed); err != nil {
+				return err
+			}
+			checkedPath = proposed
+		} else {
+			// Skip and conflict errors finish before a destination is selected.
+			node.MCPPath, node.MCPSide, node.MCPAction = proposed, "remote", "write"
+			if job.SourceRemote {
+				node.MCPSide = "local"
+			}
 		}
 	}
 	if err := verifySourceUnchanged(ctx, source, node); err != nil {
 		return err
 	}
-	destRelease, err := job.prepareDestination(ctx, run, source, target, node, proposed, reserve)
+	destRelease, err := job.prepareDestination(ctx, run, source, target, node, proposed, checkedPath, reserve)
 	if err != nil || node.Phase() == PhaseSkipped {
 		return err
 	}
@@ -364,7 +375,7 @@ func (job *Job) stageFileNode(ctx context.Context, run *Run,
 }
 
 func (job *Job) prepareDestination(ctx context.Context, run *Run,
-	source, target fileclient.Client, node *Node, proposed string, reserve func(string, bool) (func(), error),
+	source, target fileclient.Client, node *Node, proposed, checkedPath string, reserve func(string, bool) (func(), error),
 ) (func(), error) {
 	var mkdirConflicts map[string]error
 	for {
@@ -389,7 +400,7 @@ func (job *Job) prepareDestination(ctx context.Context, run *Run,
 				return nil, err
 			}
 		}
-		if job.MCPCheck != nil && (destination != proposed || len(mkdirConflicts) != 0 && approved != nil) {
+		if job.MCPCheck != nil && (destination != checkedPath || len(mkdirConflicts) != 0 && approved != nil) {
 			if err := job.MCPCheck(ctx, source, target, node, destination); err != nil {
 				release()
 				return nil, err

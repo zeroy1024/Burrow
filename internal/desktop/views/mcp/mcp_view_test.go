@@ -124,6 +124,7 @@ func TestActiveModalCoversAllMCPGuards(t *testing.T) {
 		{"mcp-listen", func(v *View) { v.state.listenModalOpen = true }, func(v *View) { v.state.listenModalOpen = false }},
 		{"mcp-retention", func(v *View) { v.state.retentionOpen = true }, func(v *View) { v.state.retentionOpen = false }},
 		{"mcp-client-config", func(v *View) { v.state.configModalOpen = true }, func(v *View) { v.state.configModalOpen = false }},
+		{"mcp-policy-probe", func(v *View) { v.openProbe() }, func(v *View) { v.state.probe = nil }},
 		{"mcp-approval", func(v *View) { v.state.pendingApprovals = []mcpctrl.PendingApproval{{ID: "a-1"}} }, func(v *View) { v.state.pendingApprovals = nil }},
 	}
 
@@ -494,7 +495,7 @@ func TestRenderTabsAndModalsAfterFirstRefresh(t *testing.T) {
 	v.Tick(nil)
 	v.Wait()
 
-	for _, tab := range []Tab{TabKeys, TabPolicies, TabAudit, TabSessions} {
+	for _, tab := range []Tab{TabKeys, TabPolicies, TabAudit, TabSessions, TabApprovals} {
 		v.SetTab(tab)
 		tt := ui.NewTester(func(c *ui.Context) {
 			uikit.Install(c)

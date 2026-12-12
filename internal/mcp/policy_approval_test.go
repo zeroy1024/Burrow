@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -70,8 +71,15 @@ func TestPolicyApprovalPrecedenceAndAudit(t *testing.T) {
 	q = NewApprovalQueue(ApprovalOptions{Fallback: FallbackAllow, Timeout: time.Second, QueuePolicyApprovals: true})
 	defer q.Close()
 	s.CommandApprover = q.Request
-	if _, err := call("echo review blocked"); errorCode(err) != "intercepted" || q.Len() != 0 {
+	blocked, err := call("echo review blocked")
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Code != "intercepted" || q.Len() != 0 || len(failure.Hits) != 2 || len(failure.Matches) != 2 {
 		t.Fatalf("deny did not win: %v", err)
+	}
+	op, err = db.MCPOperation(ctx, blocked["operation_id"].(string))
+	preview, probeErr := s.PreviewPolicy(ctx, PolicyProbe{KeyID: key.ID, ConnectionID: "c", Action: "exec", Value: "echo review blocked"})
+	if err != nil || probeErr != nil || len(op.Hits) != 5 || !slices.Equal(op.Hits, preview.Hits) {
+		t.Errorf("denied audit = %+v, preview = %+v, errors: %v %v", op.Hits, preview.Hits, err, probeErr)
 	}
 	for _, approve := range []bool{true, false} {
 		type result struct {
@@ -82,9 +90,11 @@ func TestPolicyApprovalPrecedenceAndAudit(t *testing.T) {
 		go func() { out, err := call("echo review"); done <- result{out, err} }()
 		waitUntil(t, time.Second, func() bool { return q.Len() == 1 }, "SSH policy approval")
 		req := q.PendingApprovals()[0]
-		list, total, err := db.MCPOperations(ctx, store.MCPOperationFilter{Limit: 10, PolicyID: "b-ask", Status: "waiting_user"})
-		if err != nil || total != 1 || list[0].ID != req.OperationID {
-			t.Fatalf("missing pending request in policy filter: %v, %v", list, err)
+		for _, policyID := range []string{"a-allow", "b-ask"} {
+			list, total, err := db.MCPOperations(ctx, store.MCPOperationFilter{Limit: 10, PolicyID: policyID, Approval: "pending"})
+			if err != nil || total != 1 || list[0].ID != req.OperationID || len(list[0].Hits) != 3 {
+				t.Fatalf("missing pending request in policy filter %s: %v, %v", policyID, list, err)
+			}
 		}
 		if req.Command != "echo review" || req.Policies != "b-ask · v1" || len(s.slots) != 0 {
 			t.Fatalf("unexpected pending request: %+v", req)
@@ -99,7 +109,7 @@ func TestPolicyApprovalPrecedenceAndAudit(t *testing.T) {
 			t.Fatalf("approve=%v, result=%+v", approve, r)
 		}
 		op, err := db.MCPOperation(ctx, req.OperationID)
-		if err != nil || len(op.Timeline) < 4 || op.Timeline[len(op.Timeline)-3].Stage != "waiting_user" || !strings.Contains(op.Timeline[len(op.Timeline)-2].Detail, "b-ask") {
+		if err != nil || len(op.Hits) != 3 || len(op.Timeline) < 4 || op.Timeline[len(op.Timeline)-3].Stage != "waiting_user" || !strings.Contains(op.Timeline[len(op.Timeline)-2].Detail, "b-ask") {
 			t.Fatalf("approval history missing: %+v, %v", op.Timeline, err)
 		}
 	}
@@ -109,6 +119,12 @@ func TestPolicyApprovalPrecedenceAndAudit(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("executed %d commands", calls.Load())
+	}
+	for _, outcome := range []string{"approved", "denied", "timed_out", "cancelled"} {
+		_, total, err := db.MCPOperations(ctx, store.MCPOperationFilter{Limit: 10, Approval: outcome})
+		if err != nil || total != 1 {
+			t.Errorf("approval %s: got %d, %v", outcome, total, err)
+		}
 	}
 	if err := ValidatePolicy(store.MCPPolicy{Effect: "unknown", Name: "bad", AllKeys: true, AllConnections: true, Category: "ssh", CommandRules: []store.MCPCommandRule{{Mode: "exact", Pattern: "echo"}}}); err == nil {
 		t.Fatal("accepted unknown policy effect")
@@ -286,9 +302,9 @@ func TestFileAllowWithoutCanonicalPaths(t *testing.T) {
 	}
 }
 
-func TestTransferPolicyApprovalBothDirections(t *testing.T) {
+func newApprovalTransfer(t *testing.T, fs *memRemoteFS) (*app.App, *Controller, store.MCPKey, string, string) {
+	t.Helper()
 	ctx := t.Context()
-	fs := newMemRemoteFS()
 	srv := startTestSSHServer(t, "secret", func(string) (string, string, int) { return "", "", 0 })
 	a := bootHeadlessApp(t, app.Capabilities{EnableMCP: true,
 		TransferOptions: &transfer.Options{OpenClient: func(context.Context, transfer.SessionSpec) (fileclient.Client, error) { return fs.client(), nil }},
@@ -312,7 +328,7 @@ func TestTransferPolicyApprovalBothDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ctrl.Close()
+	t.Cleanup(func() { _ = ctrl.Close() })
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -327,12 +343,18 @@ func TestTransferPolicyApprovalBothDirections(t *testing.T) {
 		t.Fatalf("connections: %v, %v", conns, err)
 	}
 	dir, dest := t.TempDir(), t.TempDir()
-	src := filepath.Join(dir, "a")
-	if err := os.WriteFile(src, []byte("abc"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	key, _, err := ctrl.CreateKey(ctx, store.MCPKey{Name: "test", UploadDirs: []string{dir}, DownloadDirs: []string{dest}, Grants: []store.MCPGrant{{ConnectionID: "sftp", EndpointDigest: conns[0].Identity, Read: true, Write: true}}})
 	if err != nil {
+		t.Fatal(err)
+	}
+	return a, ctrl, key, dir, dest
+}
+
+func TestTransferPolicyApprovalBothDirections(t *testing.T) {
+	ctx := t.Context()
+	a, ctrl, key, dir, dest := newApprovalTransfer(t, newMemRemoteFS())
+	src := filepath.Join(dir, "a")
+	if err := os.WriteFile(src, []byte("abc"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := ctrl.SavePolicy(ctx, store.MCPPolicy{Name: "review", Category: "files", Effect: "ask", AllConnections: true, AllKeys: true, Enabled: true, FileRules: []store.MCPFileRule{
@@ -360,7 +382,7 @@ func TestTransferPolicyApprovalBothDirections(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { _, err := ctrl.Service().Call(ctx, key.ID, tool, args); done <- err }()
 		var opID string
-		for _, pair := range [][2]string{{sourceSide, "read"}, {targetSide, "create"}} {
+		for step, pair := range [][2]string{{sourceSide, "read"}, {targetSide, "create"}} {
 			waitUntil(t, 2*time.Second, func() bool {
 				if opID != "" {
 					op, err := a.Store().MCPOperation(ctx, opID)
@@ -371,8 +393,23 @@ func TestTransferPolicyApprovalBothDirections(t *testing.T) {
 				return q.Len() > 0
 			}, tool+" "+pair[0]+" "+pair[1])
 			req := q.PendingApprovals()[0]
-			if req.Tool != tool || req.Side != pair[0] || req.Action != pair[1] || req.LocalPath == "" || req.RemotePath == "" || req.Conflict != "error" {
+			wantLocal, err := filepath.EvalSymlinks(local)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRemote := remote
+			if step == 1 {
+				if tool == "files_download" {
+					wantLocal = filepath.Join(wantLocal, "a")
+				} else {
+					wantRemote = "/srv/a"
+				}
+			}
+			if req.Tool != tool || req.Side != pair[0] || req.Action != pair[1] || req.Conflict != "error" || req.ApprovedSteps != step || step > 0 && req.TaskID == 0 {
 				t.Fatalf("wrong approval: %+v", req)
+			}
+			if req.LocalPath != wantLocal || req.RemotePath != wantRemote {
+				t.Fatalf("approval paths %q and %q, want %q and %q", req.LocalPath, req.RemotePath, wantLocal, wantRemote)
 			}
 			opID = req.OperationID
 			if scenario == "upload" && req.Side == targetSide {
@@ -416,5 +453,97 @@ func TestTransferPolicyApprovalBothDirections(t *testing.T) {
 	}
 	if body, err := os.ReadFile(filepath.Join(dest, "a")); err != nil || string(body) != "abc" {
 		t.Fatalf("download: %s, %v", body, err)
+	}
+}
+
+func TestUnresolvableFileRule(t *testing.T) {
+	ctx := t.Context()
+	s, _, _ := newTestService(t, &testMCPBackend{})
+	client := &mockFileClient{statFn: func(_ context.Context, p string) (fileclient.Entry, error) {
+		return fileclient.Entry{Symlink: p == "/srv/current"}, nil
+	}}
+	for _, tc := range []struct{ effect, rule, want string }{
+		{"allow", "/srv/current", ""},
+		{"ask", "/srv/a", "approval_required"},
+		{"deny", "/srv/current", "path_unverifiable"},
+	} {
+		if err := s.SavePolicy(ctx, store.MCPPolicy{Name: tc.effect, Effect: tc.effect, Category: "files", Enabled: true, AllConnections: true, AllKeys: true,
+			FileRules: []store.MCPFileRule{{Side: "remote", Kind: "file", Path: tc.rule, DeniedActions: map[string]bool{"read": true}}}}); err != nil {
+			t.Fatal(err)
+		}
+		err := s.CheckFile(ctx, "key", "conn", "remote", "/srv/a", "read", client)
+		if tc.want == "" && err != nil || tc.want != "" && errorCode(err) != tc.want {
+			t.Errorf("after adding %s: got %v, want %q", tc.effect, err, tc.want)
+		}
+	}
+}
+
+func TestTransferApprovalResolvesConflicts(t *testing.T) {
+	ctx := t.Context()
+	fs := newMemRemoteFS()
+	fs.files["/srv/a.txt"] = []byte("original")
+	a, ctrl, key, dir, _ := newApprovalTransfer(t, fs)
+	src := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(src, []byte("incoming"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, effect := range []string{"allow", "ask"} {
+		if err := ctrl.SavePolicy(ctx, store.MCPPolicy{Name: effect, Effect: effect, Category: "files", Enabled: true, AllKeys: true, AllConnections: true,
+			FileRules: []store.MCPFileRule{{Side: "remote", Kind: "dir", Path: "/srv", IncludeSubdirs: true, DeniedActions: map[string]bool{"create": true, "write": true}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := ctrl.Approvals()
+	for _, tc := range []struct{ conflict, status, action, path string }{
+		{"skip", "completed", "", ""},
+		{"error", "failed", "", ""},
+		{"rename", "completed", "create", "/srv/a (2).txt"},
+		{"overwrite", "completed", "write", "/srv/a.txt"},
+	} {
+		args, _ := json.Marshal(map[string]string{"connection_id": "sftp", "path": "/srv", "local_path": src, "conflict": tc.conflict})
+		out, err := ctrl.Service().Call(ctx, key.ID, "files_upload", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := out["operation_id"].(string)
+		decisions := 0
+		waitUntil(t, 3*time.Second, func() bool {
+			for _, req := range q.PendingApprovals() {
+				decisions++
+				if req.Action != tc.action || req.Path != tc.path || req.RemotePath != tc.path || req.Policies != "ask · v1" {
+					q.Deny(req.ID, "")
+					t.Fatalf("%s: unexpected approval %s %q (%s)", tc.conflict, req.Action, req.Path, req.Policies)
+				}
+				q.Approve(req.ID)
+			}
+			op, err := a.Store().MCPOperation(ctx, id)
+			if err != nil || op.FinishedAt.IsZero() {
+				return false
+			}
+			wantDecisions := 0
+			if tc.action != "" {
+				wantDecisions = 1
+			}
+			if op.Status != tc.status || decisions != wantDecisions || len(op.Hits) != 2*wantDecisions {
+				t.Fatalf("%s: status=%s, error=%s, approvals=%d, hits=%+v", tc.conflict, op.Status, op.Error, decisions, op.Hits)
+			}
+			return true
+		}, tc.conflict)
+		if tc.conflict == "skip" {
+			files, _, counts, err := a.Store().MCPFileSummary(ctx, id, 10, 0)
+			if err != nil || counts["skipped"] != 2 || !slices.ContainsFunc(files, func(f store.MCPFileEvent) bool { return f.Side == "remote" && f.Path == "/srv/a.txt" }) {
+				t.Fatalf("skip lost its audit paths: %v, %v", files, err)
+			}
+		}
+		fs.mu.Lock()
+		original, renamed := string(fs.files["/srv/a.txt"]), string(fs.files["/srv/a (2).txt"])
+		fs.mu.Unlock()
+		wantOriginal := "original"
+		if tc.conflict == "overwrite" {
+			wantOriginal = "incoming"
+		}
+		if original != wantOriginal || tc.conflict == "rename" && renamed != "incoming" {
+			t.Fatalf("%s: original=%q, renamed=%q", tc.conflict, original, renamed)
+		}
 	}
 }

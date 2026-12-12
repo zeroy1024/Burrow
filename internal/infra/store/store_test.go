@@ -960,3 +960,52 @@ func TestSaveTransfersWithMCPSyncsQueuedStatesWithoutOverwritingTerminal(t *test
 		t.Fatalf("stale snapshot overwrote terminal state: task=%q op=%q", gotTask.State, gotOp.Status)
 	}
 }
+
+func TestMCPApprovalSettledAfterTaskStateChange(t *testing.T) {
+	ctx := t.Context()
+	db, _ := openTestStore(t)
+	now := time.Now().UTC()
+	for i, state := range []string{"paused", "cancel_requested", "cancelled"} {
+		op := MCPOperation{ID: state, KeyID: "k", ConnectionID: "c", Status: "running", StartedAt: now, Action: "files_upload"}
+		task := MCPTask{ID: i + 1, OperationID: op.ID, KeyID: op.KeyID, ConnectionID: op.ConnectionID, State: "running", CreatedAt: now, UpdatedAt: now}
+		if err := db.MCPBegin(ctx, op, &task); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.MCPRecordPrompt(ctx, op.ID, task.ID, MCPEvent{Stage: "waiting_user", Approval: "pending", At: now}); err != nil {
+			t.Fatal(err)
+		}
+		task.State = state
+		task.UpdatedAt = now.Add(time.Second)
+		queue := Transfers{NextID: task.ID + 1, NextBatchID: 2}
+		var err error
+		if state == "cancelled" {
+			err = db.SaveTransfersWithMCP(ctx, queue, nil, MCPTaskFinalization{Task: task})
+		} else {
+			queue.Batches = []TransferBatch{{ID: 1}}
+			queue.Sessions = []TransferValue{{ID: 1, Value: []byte("{}")}}
+			queue.Tasks = []TransferTask{{ID: task.ID, BatchID: 1, SessionID: 1, Value: []byte("{}")}}
+			err = db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := MCPEvent{Stage: "running", Approval: "cancelled", At: now.Add(2 * time.Second)}
+		if err := db.MCPRecordPrompt(ctx, op.ID, task.ID, result); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.MCPTask(ctx, task.ID)
+		if err != nil || got.State != state || !got.UpdatedAt.Equal(task.UpdatedAt) {
+			t.Fatalf("%s task overwritten: %+v, %v", state, got, err)
+		}
+		rows, total, err := db.MCPOperations(ctx, MCPOperationFilter{Approval: "cancelled", Limit: 10})
+		if err != nil || total != i+1 {
+			t.Fatalf("%s missing decision: %+v, %v", state, rows, err)
+		}
+		saved, err := db.MCPOperation(ctx, op.ID)
+		finished := !saved.FinishedAt.IsZero()
+		if err != nil || saved.Status != state || finished != (state == "cancelled") ||
+			len(saved.Timeline) != 3 || saved.Timeline[2].Approval != "cancelled" || saved.Timeline[2].Stage != state {
+			t.Fatalf("%s changed operation or missing decision: %+v %v", state, saved, err)
+		}
+	}
+}

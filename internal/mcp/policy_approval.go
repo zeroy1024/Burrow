@@ -12,6 +12,26 @@ import (
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
 
+func mergePolicyHits(saved, additional []store.MCPHit) []store.MCPHit {
+	if len(saved) == 0 {
+		return additional
+	}
+	if len(additional) == 0 || slices.Equal(saved, additional) {
+		return saved
+	}
+	seen := make(map[store.MCPHit]bool, len(saved))
+	for _, hit := range saved {
+		seen[hit] = true
+	}
+	for _, hit := range additional {
+		if !seen[hit] {
+			saved = append(saved, hit)
+			seen[hit] = true
+		}
+	}
+	return saved
+}
+
 func requiresApproval(err error) bool {
 	var failure *Failure
 	return errors.As(err, &failure) && failure.Code == "approval_required"
@@ -55,21 +75,21 @@ func (s *Service) writePolicyAudit(ctx context.Context, write func(context.Conte
 	return nil
 }
 
-func (s *Service) recordApproval(ctx context.Context, stage string, message errcode.Code, req ApprovalRequest) error {
+func (s *Service) recordApproval(ctx context.Context, stage, outcome string, message errcode.Code, req ApprovalRequest) error {
 	_, taskID := OperationID(ctx)
 	detail := errcode.Key(message).String() + " · " + req.Policies
 	if req.Path != "" {
 		detail += " · " + req.Side + " " + req.Action + " " + req.Path
 	}
 	return s.writePolicyAudit(ctx, func(ctx context.Context) error {
-		return s.Store.MCPRecordPrompt(ctx, req.OperationID, taskID, store.MCPEvent{Stage: stage, At: time.Now().UTC(), Detail: detail})
+		return s.Store.MCPRecordPrompt(ctx, req.OperationID, taskID, store.MCPEvent{Stage: stage, Approval: outcome, At: time.Now().UTC(), Detail: detail})
 	})
 }
 
 func (s *Service) awaitApproval(ctx context.Context, req ApprovalRequest, decision policyDecision, approve func(context.Context, ApprovalRequest) error, slotHeld *bool) error {
 	if decision.effect == "ask" {
 		req.Policies = decision.labels()
-		if err := s.recordApproval(ctx, "waiting_user", "mcpApprovalRequired", req); err != nil {
+		if err := s.recordApproval(ctx, "waiting_user", "pending", "mcpApprovalRequired", req); err != nil {
 			return err
 		}
 	}
@@ -85,10 +105,19 @@ func (s *Service) awaitApproval(ctx context.Context, req ApprovalRequest, decisi
 	}
 	if decision.effect == "ask" {
 		code := errcode.Code("mcpApprovalGranted")
+		outcome := "approved"
 		if err != nil {
 			code = errcode.Code("mcpApprovalNotGranted")
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				outcome = "timed_out"
+			case errors.Is(err, ErrApprovalDenied):
+				outcome = "denied"
+			default:
+				outcome = "cancelled"
+			}
 		}
-		if auditErr := s.recordApproval(ctx, "running", code, req); auditErr != nil {
+		if auditErr := s.recordApproval(ctx, "running", outcome, code, req); auditErr != nil {
 			return auditErr
 		}
 	}
@@ -111,6 +140,11 @@ func (s *Service) awaitApproval(ctx context.Context, req ApprovalRequest, decisi
 }
 
 type fileApprovalKey struct{}
+
+// Per-node paths are display-only. Keep the task roots in fileApprovalScope
+// for reauthorization, including directory scans before a destination exists.
+type transferPathsKey struct{}
+type transferPaths struct{ local, remote string }
 
 // One tool call or transfer attempt owns this scope. Rechecking a file at
 // commit must not prompt again or grant access to a sibling or a later retry.
@@ -170,9 +204,14 @@ func (s *Service) reviewFile(ctx context.Context, scope *fileApprovalScope, keyI
 	if err != nil {
 		return err
 	}
-	id, _ := OperationID(ctx)
+	id, taskID := OperationID(ctx)
 	req := ApprovalRequest{OperationID: id, KeyID: keyID, KeyName: key.Name, Connection: connection, ApprovalDetails: scope.details}
 	req.Side, req.Path, req.Action, req.ActualPath = side, name, action, decision.matches[0].Text
+	req.TaskID = taskID
+	req.ApprovedSteps = len(scope.approved)
+	if paths, ok := ctx.Value(transferPathsKey{}).(transferPaths); ok {
+		req.LocalPath, req.RemotePath = paths.local, paths.remote
+	}
 	if err := s.awaitApproval(ctx, req, decision, s.FileApprover, scope.slotHeld); err != nil {
 		return err
 	}

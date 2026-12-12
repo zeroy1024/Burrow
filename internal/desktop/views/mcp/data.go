@@ -138,6 +138,9 @@ func (v *View) auditFilter() store.MCPOperationFilter {
 		v.state.auditPolicyID = ""
 	}
 	f := store.MCPOperationFilter{Limit: 20, Offset: max(v.state.auditPage-1, 0) * 20}
+	if v.state.auditApprovalFilter != "all" {
+		f.Approval = v.state.auditApprovalFilter
+	}
 	if v.state.auditKeyFilter != "all" {
 		f.KeyID = v.state.auditKeyFilter
 	}
@@ -160,6 +163,8 @@ func (v *View) auditFilter() store.MCPOperationFilter {
 		f.Statuses = []string{"permission_denied", "authentication_failed"}
 	case "done":
 		f.Status = "completed"
+	case "failed":
+		f.Status = "failed"
 	}
 	if v.state.auditTimeFilter == "today" {
 		now := time.Now()
@@ -173,9 +178,9 @@ func (v *View) auditFilter() store.MCPOperationFilter {
 }
 
 func (v *View) auditQuerySignature(f store.MCPOperationFilter, detailID string) string {
-	return fmt.Sprintf("%d/%d/%s/%v/%s/%s/%s/%v/%s/%s/%s",
+	return fmt.Sprintf("%d/%d/%s/%v/%s/%s/%s/%v/%s/%s/%s/%s",
 		f.Limit, f.Offset, f.KeyID, f.ConnectionIDs, f.Action, f.ActionPrefix,
-		f.Status, f.Statuses, f.PolicyID, v.state.auditTimeFilter, detailID)
+		f.Status, f.Statuses, f.PolicyID, v.state.auditTimeFilter, detailID, f.Approval)
 }
 
 func readData(ctx context.Context, ctrl *mcpctrl.Controller, filter store.MCPOperationFilter, detailID, locale string) (mcpData, error) {
@@ -778,12 +783,41 @@ func mcpAuditView(op store.MCPOperation, files []store.MCPFileEvent, task store.
 	if view.IsCommand && op.Error == "" {
 		view.OutputStatus = locales.Named("mcpOutputSummary", "stdout", formatBytes(int64(result.Stdout)), "stderr", formatBytes(int64(result.Stderr)), "truncated", strconv.FormatBool(result.Truncated))
 	}
+	view.Waiting = op.Status == "waiting_user"
+	var started time.Time
+	var waited time.Duration
 	for _, event := range op.Timeline {
+		stage, tone := mcpStageName(event.Stage), uikit.ToneSecondary
+		if event.Approval != "" {
+			view.Approval = event.Approval
+			stage, tone = approvalLabel(event.Approval)
+			if event.Approval == "pending" {
+				started = event.At
+			} else if !started.IsZero() {
+				waited += max(0, event.At.Sub(started))
+				started = time.Time{}
+			}
+		}
 		view.Timeline = append(view.Timeline, uikit.TimelineItem{
-			Stage: mcpStageName(event.Stage), Detail: event.Detail,
+			Stage: stage, Detail: event.Detail,
 			Time: localizedDate(locale, event.At.Local(), i18n.NoStyle, i18n.MediumStyle),
-			Tone: uikit.ToneSecondary,
+			Tone: tone,
 		})
+	}
+	if view.Approval != "" {
+		end := op.FinishedAt
+		if end.IsZero() {
+			end = time.Now()
+		}
+		if !started.IsZero() {
+			if view.Waiting {
+				waited += max(0, end.Sub(started))
+			} else {
+				view.Approval = ""
+			}
+		}
+		view.ApprovalTime = waited.Round(time.Millisecond).String()
+		view.ProcessingTime = max(0, end.Sub(op.StartedAt)-waited).Round(time.Millisecond).String()
 	}
 	for i, h := range op.Hits {
 		category := locales.T("messageFilePolicy")

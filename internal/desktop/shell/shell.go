@@ -96,8 +96,9 @@ type Shell struct {
 	quitHost       func()
 	relaunchHost   func()
 
-	tray    desktophost.Tray
-	appMenu *desktophost.AppMenu
+	tray          desktophost.Tray
+	approvalBadge int
+	appMenu       *desktophost.AppMenu
 
 	section               desktophost.Section
 	settingsOpen          bool

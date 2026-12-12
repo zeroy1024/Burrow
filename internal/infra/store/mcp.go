@@ -67,6 +67,7 @@ type MCPHit struct {
 type MCPEvent struct {
 	Stage, Detail string
 	At            time.Time
+	Approval      string `json:",omitempty"`
 }
 
 type MCPOperation struct {
@@ -100,6 +101,7 @@ func (task MCPTask) WouldOverwritePrompt(status string) bool {
 
 type MCPOperationFilter struct {
 	KeyID, Status, Action, PolicyID, ActionPrefix string
+	Approval                                      string
 	ToolsOnly                                     bool
 	ConnectionIDs, Statuses                       []string
 	Since, Until                                  time.Time
@@ -459,7 +461,10 @@ func (s *Store) MCPAddPolicyHits(ctx context.Context, id string, hits []MCPHit) 
 	return mcpChanged(result, err)
 }
 
-// MCPRecordPrompt updates only the status and timeline of a live operation.
+const latestApprovalSQL = `(SELECT json_extract(e.value,'$.Approval') FROM json_each(mcp_operations.timeline) e
+	WHERE e.type='object' AND json_extract(e.value,'$.Approval') IS NOT NULL ORDER BY e.key DESC LIMIT 1)`
+
+// MCPRecordPrompt records a prompt without resuming a paused or finished transfer.
 func (s *Store) MCPRecordPrompt(ctx context.Context, id string, taskID int, event MCPEvent) error {
 	data, err := json.Marshal(event)
 	if err != nil {
@@ -476,7 +481,17 @@ func (s *Store) MCPRecordPrompt(ctx context.Context, id string, taskID int, even
 			return err
 		}
 		count, err := result.RowsAffected()
-		if err != nil || count == 0 {
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			// A pause or cancellation can reach storage before the approval
+			// worker exits. Only settle its open prompt, leaving both states intact.
+			if event.Approval != "" && event.Approval != "pending" {
+				_, err = tx.ExecContext(ctx, `UPDATE mcp_operations
+					SET timeline=json_insert(timeline,'$[#]',json_set(?, '$.Stage', status))
+					WHERE id=? AND task_id=? AND `+latestApprovalSQL+`='pending'`, string(data), id, taskID)
+			}
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE mcp_tasks SET state=?, updated_at=? WHERE id=? AND operation_id=?",
@@ -550,6 +565,15 @@ func (s *Store) MCPOperations(ctx context.Context, filter MCPOperationFilter) ([
 	if filter.PolicyID != "" {
 		where = append(where, "EXISTS (SELECT 1 FROM json_each(mcp_operations.hits) hit WHERE json_extract(hit.value,'$.PolicyID')=?)")
 		args = append(args, filter.PolicyID)
+	}
+	if filter.Approval != "" {
+		// A transfer may require multiple decisions. Filter by the latest one,
+		// independently of the final execution status.
+		where = append(where, latestApprovalSQL+"=?")
+		args = append(args, filter.Approval)
+		if filter.Approval == "pending" {
+			where = append(where, "status='waiting_user'")
+		}
 	}
 	if filter.ActionPrefix != "" {
 		where = append(where, "substr(action,1,length(?))=?")

@@ -8356,14 +8356,514 @@ func (msgs Messages) McpApproveOnce() string {
 	return Catalog.Format(msgs.locale, "mcpApproveOnce", nil)
 }
 
-// McpApprovalExpires says "请在 %s 前确认"
+// McpQueue says "待审批"
 // in the language the app shows.
-func McpApprovalExpires() string { return In(i18n.Locale()).McpApprovalExpires() }
+func McpQueue() string { return In(i18n.Locale()).McpQueue() }
 
-// McpApprovalExpires says "请在 %s 前确认"
+// McpQueue says "待审批"
 // in the language of msgs.
-func (msgs Messages) McpApprovalExpires() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalExpires", nil)
+func (msgs Messages) McpQueue() string {
+	return Catalog.Format(msgs.locale, "mcpQueue", nil)
+}
+
+// McpQueueOpen says "查看队列"
+// in the language the app shows.
+func McpQueueOpen() string { return In(i18n.Locale()).McpQueueOpen() }
+
+// McpQueueOpen says "查看队列"
+// in the language of msgs.
+func (msgs Messages) McpQueueOpen() string {
+	return Catalog.Format(msgs.locale, "mcpQueueOpen", nil)
+}
+
+// McpQueueNone says "暂无待审批请求"
+// in the language the app shows.
+func McpQueueNone() string { return In(i18n.Locale()).McpQueueNone() }
+
+// McpQueueNone says "暂无待审批请求"
+// in the language of msgs.
+func (msgs Messages) McpQueueNone() string {
+	return Catalog.Format(msgs.locale, "mcpQueueNone", nil)
+}
+
+// McpReview says "查看请求"
+// in the language the app shows.
+func McpReview() string { return In(i18n.Locale()).McpReview() }
+
+// McpReview says "查看请求"
+// in the language of msgs.
+func (msgs Messages) McpReview() string {
+	return Catalog.Format(msgs.locale, "mcpReview", nil)
+}
+
+// McpQueueCount says "待审批 %d"
+// in the language the app shows.
+func McpQueueCount() string { return In(i18n.Locale()).McpQueueCount() }
+
+// McpQueueCount says "待审批 %d"
+// in the language of msgs.
+func (msgs Messages) McpQueueCount() string {
+	return Catalog.Format(msgs.locale, "mcpQueueCount", nil)
+}
+
+// McpReviewEnds says "剩余 %s"
+// in the language the app shows.
+func McpReviewEnds() string { return In(i18n.Locale()).McpReviewEnds() }
+
+// McpReviewEnds says "剩余 %s"
+// in the language of msgs.
+func (msgs Messages) McpReviewEnds() string {
+	return Catalog.Format(msgs.locale, "mcpReviewEnds", nil)
+}
+
+// McpReviewClosed says "关闭或按 Esc 将拒绝本次请求"
+// in the language the app shows.
+func McpReviewClosed() string { return In(i18n.Locale()).McpReviewClosed() }
+
+// McpReviewClosed says "关闭或按 Esc 将拒绝本次请求"
+// in the language of msgs.
+func (msgs Messages) McpReviewClosed() string {
+	return Catalog.Format(msgs.locale, "mcpReviewClosed", nil)
+}
+
+// McpReviewTimeout says "审批已超时"
+// in the language the app shows.
+func McpReviewTimeout() string { return In(i18n.Locale()).McpReviewTimeout() }
+
+// McpReviewTimeout says "审批已超时"
+// in the language of msgs.
+func (msgs Messages) McpReviewTimeout() string {
+	return Catalog.Format(msgs.locale, "mcpReviewTimeout", nil)
+}
+
+// McpReviewGone says "审批请求已撤回或结束"
+// in the language the app shows.
+func McpReviewGone() string { return In(i18n.Locale()).McpReviewGone() }
+
+// McpReviewGone says "审批请求已撤回或结束"
+// in the language of msgs.
+func (msgs Messages) McpReviewGone() string {
+	return Catalog.Format(msgs.locale, "mcpReviewGone", nil)
+}
+
+// McpPathSide says "路径所在端"
+// in the language the app shows.
+func McpPathSide() string { return In(i18n.Locale()).McpPathSide() }
+
+// McpPathSide says "路径所在端"
+// in the language of msgs.
+func (msgs Messages) McpPathSide() string {
+	return Catalog.Format(msgs.locale, "mcpPathSide", nil)
+}
+
+// McpReviewReplace says "将覆盖已有文件"
+// in the language the app shows.
+func McpReviewReplace() string { return In(i18n.Locale()).McpReviewReplace() }
+
+// McpReviewReplace says "将覆盖已有文件"
+// in the language of msgs.
+func (msgs Messages) McpReviewReplace() string {
+	return Catalog.Format(msgs.locale, "mcpReviewReplace", nil)
+}
+
+// McpReviewConflict says "同名时停止传输"
+// in the language the app shows.
+func McpReviewConflict() string { return In(i18n.Locale()).McpReviewConflict() }
+
+// McpReviewConflict says "同名时停止传输"
+// in the language of msgs.
+func (msgs Messages) McpReviewConflict() string {
+	return Catalog.Format(msgs.locale, "mcpReviewConflict", nil)
+}
+
+// McpLocalMachine says "本机"
+// in the language the app shows.
+func McpLocalMachine() string { return In(i18n.Locale()).McpLocalMachine() }
+
+// McpLocalMachine says "本机"
+// in the language of msgs.
+func (msgs Messages) McpLocalMachine() string {
+	return Catalog.Format(msgs.locale, "mcpLocalMachine", nil)
+}
+
+// McpReviewStep says "已批准 %d 步"
+// in the language the app shows.
+func McpReviewStep() string { return In(i18n.Locale()).McpReviewStep() }
+
+// McpReviewStep says "已批准 %d 步"
+// in the language of msgs.
+func (msgs Messages) McpReviewStep() string {
+	return Catalog.Format(msgs.locale, "mcpReviewStep", nil)
+}
+
+// McpReviewTask says "传输任务 #%d"
+// in the language the app shows.
+func McpReviewTask() string { return In(i18n.Locale()).McpReviewTask() }
+
+// McpReviewTask says "传输任务 #%d"
+// in the language of msgs.
+func (msgs Messages) McpReviewTask() string {
+	return Catalog.Format(msgs.locale, "mcpReviewTask", nil)
+}
+
+// McpReviewRead says "允许本次读取"
+// in the language the app shows.
+func McpReviewRead() string { return In(i18n.Locale()).McpReviewRead() }
+
+// McpReviewRead says "允许本次读取"
+// in the language of msgs.
+func (msgs Messages) McpReviewRead() string {
+	return Catalog.Format(msgs.locale, "mcpReviewRead", nil)
+}
+
+// McpReviewWrite says "允许本次覆盖"
+// in the language the app shows.
+func McpReviewWrite() string { return In(i18n.Locale()).McpReviewWrite() }
+
+// McpReviewWrite says "允许本次覆盖"
+// in the language of msgs.
+func (msgs Messages) McpReviewWrite() string {
+	return Catalog.Format(msgs.locale, "mcpReviewWrite", nil)
+}
+
+// McpReviewCreate says "允许本次创建"
+// in the language the app shows.
+func McpReviewCreate() string { return In(i18n.Locale()).McpReviewCreate() }
+
+// McpReviewCreate says "允许本次创建"
+// in the language of msgs.
+func (msgs Messages) McpReviewCreate() string {
+	return Catalog.Format(msgs.locale, "mcpReviewCreate", nil)
+}
+
+// McpReviewBrowse says "允许本次浏览"
+// in the language the app shows.
+func McpReviewBrowse() string { return In(i18n.Locale()).McpReviewBrowse() }
+
+// McpReviewBrowse says "允许本次浏览"
+// in the language of msgs.
+func (msgs Messages) McpReviewBrowse() string {
+	return Catalog.Format(msgs.locale, "mcpReviewBrowse", nil)
+}
+
+// McpCompare says "对比现有内容"
+// in the language the app shows.
+func McpCompare() string { return In(i18n.Locale()).McpCompare() }
+
+// McpCompare says "对比现有内容"
+// in the language of msgs.
+func (msgs Messages) McpCompare() string {
+	return Catalog.Format(msgs.locale, "mcpCompare", nil)
+}
+
+// McpCompareUnavailable says "无法对比。需要独立的读取权限，且两版均须为 128 KiB 以内的文本。"
+// in the language the app shows.
+func McpCompareUnavailable() string { return In(i18n.Locale()).McpCompareUnavailable() }
+
+// McpCompareUnavailable says "无法对比。需要独立的读取权限，且两版均须为 128 KiB 以内的文本。"
+// in the language of msgs.
+func (msgs Messages) McpCompareUnavailable() string {
+	return Catalog.Format(msgs.locale, "mcpCompareUnavailable", nil)
+}
+
+// McpCompareEqual says "内容相同"
+// in the language the app shows.
+func McpCompareEqual() string { return In(i18n.Locale()).McpCompareEqual() }
+
+// McpCompareEqual says "内容相同"
+// in the language of msgs.
+func (msgs Messages) McpCompareEqual() string {
+	return Catalog.Format(msgs.locale, "mcpCompareEqual", nil)
+}
+
+// McpCompareNote says "− 原有内容    + 拟写入内容"
+// in the language the app shows.
+func McpCompareNote() string { return In(i18n.Locale()).McpCompareNote() }
+
+// McpCompareNote says "− 原有内容    + 拟写入内容"
+// in the language of msgs.
+func (msgs Messages) McpCompareNote() string {
+	return Catalog.Format(msgs.locale, "mcpCompareNote", nil)
+}
+
+// McpCompareLineEndings says "仅换行符不同"
+// in the language the app shows.
+func McpCompareLineEndings() string { return In(i18n.Locale()).McpCompareLineEndings() }
+
+// McpCompareLineEndings says "仅换行符不同"
+// in the language of msgs.
+func (msgs Messages) McpCompareLineEndings() string {
+	return Catalog.Format(msgs.locale, "mcpCompareLineEndings", nil)
+}
+
+// McpAllowHint says "只记录匹配，不会扩大密钥权限。其他命中的拒绝或审批规则仍然生效。"
+// in the language the app shows.
+func McpAllowHint() string { return In(i18n.Locale()).McpAllowHint() }
+
+// McpAllowHint says "只记录匹配，不会扩大密钥权限。其他命中的拒绝或审批规则仍然生效。"
+// in the language of msgs.
+func (msgs Messages) McpAllowHint() string {
+	return Catalog.Format(msgs.locale, "mcpAllowHint", nil)
+}
+
+// McpDenyHint says "直接拦截匹配的操作。拒绝优先于人工审批和允许。"
+// in the language the app shows.
+func McpDenyHint() string { return In(i18n.Locale()).McpDenyHint() }
+
+// McpDenyHint says "直接拦截匹配的操作。拒绝优先于人工审批和允许。"
+// in the language of msgs.
+func (msgs Messages) McpDenyHint() string {
+	return Catalog.Format(msgs.locale, "mcpDenyHint", nil)
+}
+
+// McpDryRun says "策略试运行"
+// in the language the app shows.
+func McpDryRun() string { return In(i18n.Locale()).McpDryRun() }
+
+// McpDryRun says "策略试运行"
+// in the language of msgs.
+func (msgs Messages) McpDryRun() string {
+	return Catalog.Format(msgs.locale, "mcpDryRun", nil)
+}
+
+// McpTry says "检查规则"
+// in the language the app shows.
+func McpTry() string { return In(i18n.Locale()).McpTry() }
+
+// McpTry says "检查规则"
+// in the language of msgs.
+func (msgs Messages) McpTry() string {
+	return Catalog.Format(msgs.locale, "mcpTry", nil)
+}
+
+// McpDryHint says "只检查已保存的规则和密钥权限，不执行命令或传输文件。"
+// in the language the app shows.
+func McpDryHint() string { return In(i18n.Locale()).McpDryHint() }
+
+// McpDryHint says "只检查已保存的规则和密钥权限，不执行命令或传输文件。"
+// in the language of msgs.
+func (msgs Messages) McpDryHint() string {
+	return Catalog.Format(msgs.locale, "mcpDryHint", nil)
+}
+
+// McpDryRemote says "按输入路径预判，不连接远端。实际路径或链接可能改变结果。"
+// in the language the app shows.
+func McpDryRemote() string { return In(i18n.Locale()).McpDryRemote() }
+
+// McpDryRemote says "按输入路径预判，不连接远端。实际路径或链接可能改变结果。"
+// in the language of msgs.
+func (msgs Messages) McpDryRemote() string {
+	return Catalog.Format(msgs.locale, "mcpDryRemote", nil)
+}
+
+// McpDryLocal says "检查本机这一步的目录授权和规则，另一端需单独检查。"
+// in the language the app shows.
+func McpDryLocal() string { return In(i18n.Locale()).McpDryLocal() }
+
+// McpDryLocal says "检查本机这一步的目录授权和规则，另一端需单独检查。"
+// in the language of msgs.
+func (msgs Messages) McpDryLocal() string {
+	return Catalog.Format(msgs.locale, "mcpDryLocal", nil)
+}
+
+// McpNoMatches says "未命中规则，沿用密钥权限"
+// in the language the app shows.
+func McpNoMatches() string { return In(i18n.Locale()).McpNoMatches() }
+
+// McpNoMatches says "未命中规则，沿用密钥权限"
+// in the language of msgs.
+func (msgs Messages) McpNoMatches() string {
+	return Catalog.Format(msgs.locale, "mcpNoMatches", nil)
+}
+
+// McpGrantOK says "密钥已授权"
+// in the language the app shows.
+func McpGrantOK() string { return In(i18n.Locale()).McpGrantOK() }
+
+// McpGrantOK says "密钥已授权"
+// in the language of msgs.
+func (msgs Messages) McpGrantOK() string {
+	return Catalog.Format(msgs.locale, "mcpGrantOK", nil)
+}
+
+// McpPreviewResult says "预判结果"
+// in the language the app shows.
+func McpPreviewResult() string { return In(i18n.Locale()).McpPreviewResult() }
+
+// McpPreviewResult says "预判结果"
+// in the language of msgs.
+func (msgs Messages) McpPreviewResult() string {
+	return Catalog.Format(msgs.locale, "mcpPreviewResult", nil)
+}
+
+// McpDryBlocked says "无法放行"
+// in the language the app shows.
+func McpDryBlocked() string { return In(i18n.Locale()).McpDryBlocked() }
+
+// McpDryBlocked says "无法放行"
+// in the language of msgs.
+func (msgs Messages) McpDryBlocked() string {
+	return Catalog.Format(msgs.locale, "mcpDryBlocked", nil)
+}
+
+// McpApprovalPass says "人工批准"
+// in the language the app shows.
+func McpApprovalPass() string { return In(i18n.Locale()).McpApprovalPass() }
+
+// McpApprovalPass says "人工批准"
+// in the language of msgs.
+func (msgs Messages) McpApprovalPass() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalPass", nil)
+}
+
+// McpApprovalReject says "人工拒绝"
+// in the language the app shows.
+func McpApprovalReject() string { return In(i18n.Locale()).McpApprovalReject() }
+
+// McpApprovalReject says "人工拒绝"
+// in the language of msgs.
+func (msgs Messages) McpApprovalReject() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalReject", nil)
+}
+
+// McpApprovalTimeout says "审批超时"
+// in the language the app shows.
+func McpApprovalTimeout() string { return In(i18n.Locale()).McpApprovalTimeout() }
+
+// McpApprovalTimeout says "审批超时"
+// in the language of msgs.
+func (msgs Messages) McpApprovalTimeout() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalTimeout", nil)
+}
+
+// McpApprovalWithdrawn says "审批取消"
+// in the language the app shows.
+func McpApprovalWithdrawn() string { return In(i18n.Locale()).McpApprovalWithdrawn() }
+
+// McpApprovalWithdrawn says "审批取消"
+// in the language of msgs.
+func (msgs Messages) McpApprovalWithdrawn() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalWithdrawn", nil)
+}
+
+// McpWaitingPeriod says "等待审批"
+// in the language the app shows.
+func McpWaitingPeriod() string { return In(i18n.Locale()).McpWaitingPeriod() }
+
+// McpWaitingPeriod says "等待审批"
+// in the language of msgs.
+func (msgs Messages) McpWaitingPeriod() string {
+	return Catalog.Format(msgs.locale, "mcpWaitingPeriod", nil)
+}
+
+// McpProcessingPeriod says "处理耗时（不含审批）"
+// in the language the app shows.
+func McpProcessingPeriod() string { return In(i18n.Locale()).McpProcessingPeriod() }
+
+// McpProcessingPeriod says "处理耗时（不含审批）"
+// in the language of msgs.
+func (msgs Messages) McpProcessingPeriod() string {
+	return Catalog.Format(msgs.locale, "mcpProcessingPeriod", nil)
+}
+
+// McpGoToPolicy says "查看当前策略"
+// in the language the app shows.
+func McpGoToPolicy() string { return In(i18n.Locale()).McpGoToPolicy() }
+
+// McpGoToPolicy says "查看当前策略"
+// in the language of msgs.
+func (msgs Messages) McpGoToPolicy() string {
+	return Catalog.Format(msgs.locale, "mcpGoToPolicy", nil)
+}
+
+// McpPolicyRemoved says "策略已删除"
+// in the language the app shows.
+func McpPolicyRemoved() string { return In(i18n.Locale()).McpPolicyRemoved() }
+
+// McpPolicyRemoved says "策略已删除"
+// in the language of msgs.
+func (msgs Messages) McpPolicyRemoved() string {
+	return Catalog.Format(msgs.locale, "mcpPolicyRemoved", nil)
+}
+
+// McpApprovalFilter says "审批"
+// in the language the app shows.
+func McpApprovalFilter() string { return In(i18n.Locale()).McpApprovalFilter() }
+
+// McpApprovalFilter says "审批"
+// in the language of msgs.
+func (msgs Messages) McpApprovalFilter() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalFilter", nil)
+}
+
+// McpShowRaw says "查看原文"
+// in the language the app shows.
+func McpShowRaw() string { return In(i18n.Locale()).McpShowRaw() }
+
+// McpShowRaw says "查看原文"
+// in the language of msgs.
+func (msgs Messages) McpShowRaw() string {
+	return Catalog.Format(msgs.locale, "mcpShowRaw", nil)
+}
+
+// McpShowSyntax says "语法高亮"
+// in the language the app shows.
+func McpShowSyntax() string { return In(i18n.Locale()).McpShowSyntax() }
+
+// McpShowSyntax says "语法高亮"
+// in the language of msgs.
+func (msgs Messages) McpShowSyntax() string {
+	return Catalog.Format(msgs.locale, "mcpShowSyntax", nil)
+}
+
+// McpReviewTarget says "目标主机"
+// in the language the app shows.
+func McpReviewTarget() string { return In(i18n.Locale()).McpReviewTarget() }
+
+// McpReviewTarget says "目标主机"
+// in the language of msgs.
+func (msgs Messages) McpReviewTarget() string {
+	return Catalog.Format(msgs.locale, "mcpReviewTarget", nil)
+}
+
+// McpRemoteTarget says "远端"
+// in the language the app shows.
+func McpRemoteTarget() string { return In(i18n.Locale()).McpRemoteTarget() }
+
+// McpRemoteTarget says "远端"
+// in the language of msgs.
+func (msgs Messages) McpRemoteTarget() string {
+	return Catalog.Format(msgs.locale, "mcpRemoteTarget", nil)
+}
+
+// McpReviewWait says "待确认"
+// in the language the app shows.
+func McpReviewWait() string { return In(i18n.Locale()).McpReviewWait() }
+
+// McpReviewWait says "待确认"
+// in the language of msgs.
+func (msgs Messages) McpReviewWait() string {
+	return Catalog.Format(msgs.locale, "mcpReviewWait", nil)
+}
+
+// McpApprovalScope says "仅批准当前路径和动作"
+// in the language the app shows.
+func McpApprovalScope() string { return In(i18n.Locale()).McpApprovalScope() }
+
+// McpApprovalScope says "仅批准当前路径和动作"
+// in the language of msgs.
+func (msgs Messages) McpApprovalScope() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalScope", nil)
+}
+
+// McpCompareLoading says "正在读取原文件…"
+// in the language the app shows.
+func McpCompareLoading() string { return In(i18n.Locale()).McpCompareLoading() }
+
+// McpCompareLoading says "正在读取原文件…"
+// in the language of msgs.
+func (msgs Messages) McpCompareLoading() string {
+	return Catalog.Format(msgs.locale, "mcpCompareLoading", nil)
 }
 
 // McpActualPath says "实际路径"
@@ -8512,11 +9012,11 @@ func (msgs Messages) MessageActionType() string {
 	return Catalog.Format(msgs.locale, "messageActionType", nil)
 }
 
-// MessageResult says "结果"
+// MessageResult says "执行结果"
 // in the language the app shows.
 func MessageResult() string { return In(i18n.Locale()).MessageResult() }
 
-// MessageResult says "结果"
+// MessageResult says "执行结果"
 // in the language of msgs.
 func (msgs Messages) MessageResult() string {
 	return Catalog.Format(msgs.locale, "messageResult", nil)

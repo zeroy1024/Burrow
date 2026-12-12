@@ -2,6 +2,7 @@ package host
 
 import (
 	"runtime"
+	"strconv"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -79,12 +80,13 @@ type TrayHandlers struct {
 // TrayLabels holds the current localized labels and enabled flags for the
 // native tray menu items.
 type TrayLabels struct {
-	Open            string
-	Settings        string
-	SettingsEnabled bool
-	Status          string
-	Toggle          string
-	ToggleEnabled   bool
+	PendingApprovals int
+	Open             string
+	Settings         string
+	SettingsEnabled  bool
+	Status           string
+	Toggle           string
+	ToggleEnabled    bool
 }
 
 // FlyoutConfig describes a tray flyout window's dimensions and content view.
@@ -100,6 +102,7 @@ type FlyoutConfig struct {
 // Tray owns the OS status-bar icon, its native menu, and the optional flyout
 // panel. All methods are nil-safe.
 type Tray struct {
+	pendingApprovals                     int
 	icon                                 *mygo.Tray
 	open, status, toggle, settings, quit *mygo.MenuItem
 	err                                  error
@@ -203,6 +206,17 @@ func (t *Tray) Destroy() {
 	*t = Tray{}
 }
 
+func SetApprovalBadge(count int) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	label := ""
+	if count > 0 {
+		label = strconv.Itoa(count)
+	}
+	mygo.App.Dock.SetBadge(label)
+}
+
 // UpdateMenu refreshes the native tray menu labels and enabled states and
 // invalidates an open flyout panel.
 func (t *Tray) UpdateMenu(labels TrayLabels) {
@@ -210,6 +224,14 @@ func (t *Tray) UpdateMenu(labels TrayLabels) {
 		return
 	}
 	t.InvalidatePanel()
+	if runtime.GOOS == "darwin" && t.pendingApprovals != labels.PendingApprovals {
+		t.pendingApprovals = labels.PendingApprovals
+		title := ""
+		if t.pendingApprovals > 0 {
+			title = "🟠 " + strconv.Itoa(t.pendingApprovals)
+		}
+		t.icon.SetTitle(title)
+	}
 	setMenuLabel(t.open, labels.Open)
 	setMenuLabel(t.settings, labels.Settings)
 	setMenuEnabled(t.settings, labels.SettingsEnabled)

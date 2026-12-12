@@ -47,6 +47,14 @@ func (s *Shell) destroyTray() {
 }
 
 func (s *Shell) refreshTray() {
+	pending := 0
+	if s.mcpCtrl != nil && s.workspaceVisible() {
+		pending = s.mcpCtrl.Approvals().Len()
+	}
+	if s.window != nil && s.approvalBadge != pending {
+		s.approvalBadge = pending
+		desktophost.SetApprovalBadge(pending)
+	}
 	if !s.tray.Active() {
 		return
 	}
@@ -71,12 +79,13 @@ func (s *Shell) refreshTray() {
 		label = locales.T("messageStopMcpService")
 	}
 	s.tray.UpdateMenu(desktophost.TrayLabels{
-		Open:            locales.T("messageOpenBurrow"),
-		Settings:        locales.T("messageSettings"),
-		SettingsEnabled: s.businessReady(),
-		Status:          fmt.Sprintf(locales.T("messageTrayMcpStatus"), status),
-		Toggle:          label,
-		ToggleEnabled:   available && s.businessReady() && !s.mcp.Busy(),
+		PendingApprovals: pending,
+		Open:             locales.T("messageOpenBurrow"),
+		Settings:         locales.T("messageSettings"),
+		SettingsEnabled:  s.businessReady(),
+		Status:           fmt.Sprintf(locales.T("messageTrayMcpStatus"), status),
+		Toggle:           label,
+		ToggleEnabled:    available && s.businessReady() && !s.mcp.Busy(),
 	})
 }
 
@@ -210,6 +219,20 @@ func (s *Shell) trayPanelView(c *ui.Context) {
 		Background(bg).Label("Burrow").Children(func() {
 		s.trayPanelMCP(c)
 		if s.workspaceVisible() {
+			if s.mcpCtrl != nil {
+				if count := s.mcpCtrl.Approvals().Len(); count > 0 {
+					trayPanelDivider(c)
+					ui.Row(c).FillWidth().Padding(8, 14).AlignItems(ui.Center).Children(func() {
+						uikit.Badge(c, fmt.Sprintf(locales.T("mcpQueueCount"), count), uikit.BadgeProps{Tone: uikit.ToneWarning, Dot: true})
+						ui.Spacer(c)
+						if uikit.Button(c, locales.T("mcpQueueOpen"), uikit.ButtonProps{Size: uikit.SizeSm}).Clicked() {
+							s.closeTrayPanel()
+							s.showMainWindow()
+							s.mcp.RevealApprovals()
+						}
+					})
+				}
+			}
 			s.trayPanelAgents(c)
 			s.trayPanelSessionList(c, sessions)
 			s.trayPanelTransfers(c)

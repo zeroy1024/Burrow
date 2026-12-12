@@ -9,7 +9,6 @@ package mcp
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -374,11 +373,7 @@ func (c *Controller) handleTransferStateChange(task svctransfer.TaskSnapshot, re
 			var failure *Failure
 			if errors.As(result, &failure) {
 				op.ErrorCode = failure.Code
-				for _, hit := range failure.Hits {
-					if !slices.Contains(op.Hits, hit) {
-						op.Hits = append(op.Hits, hit)
-					}
-				}
+				op.Hits = mergePolicyHits(op.Hits, failure.Hits)
 			}
 		}
 		if snapshot.State == "failed" || snapshot.State == "cancelled" ||

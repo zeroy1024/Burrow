@@ -121,6 +121,7 @@ func validEffect(effect string) bool {
 // A grant is always required. Among matching policies deny wins over ask,
 // and an explicit allow can never weaken either restriction.
 type policyDecision struct {
+	allHits []store.MCPHit // Preview and audit include lower-priority matches.
 	effect  string
 	hits    []store.MCPHit
 	matches []Match
@@ -128,13 +129,14 @@ type policyDecision struct {
 }
 
 func (d *policyDecision) add(effect string, hit store.MCPHit, match Match, reason errcode.Text) {
+	hit.Effect = effect
+	d.allHits = append(d.allHits, hit)
 	if effect != d.effect {
 		if d.effect == "deny" || d.effect == "ask" && effect == "allow" {
 			return
 		}
-		*d = policyDecision{effect: effect}
+		*d = policyDecision{effect: effect, allHits: d.allHits}
 	}
-	hit.Effect = effect
 	d.hits = append(d.hits, hit)
 	d.matches = append(d.matches, match)
 	d.reasons = append(d.reasons, reason)
@@ -420,20 +422,19 @@ func (s *Service) checkFileWithClient(ctx context.Context, keyID string, c Conne
 }
 
 func (s *Service) checkFile(ctx context.Context, keyID string, c Connection, side, name, action string, targetCanonical, ruleCanonical func(string) (string, error), aliases ...string) error {
+	scope, _ := ctx.Value(fileApprovalKey{}).(*fileApprovalScope)
 	evaluate := func(current Connection) (policyDecision, error) {
 		var decision policyDecision
 		err := s.matchFile(ctx, &decision, keyID, current, side, name, action, targetCanonical, ruleCanonical, aliases...)
+		if scope != nil && len(decision.allHits) > 0 {
+			if auditErr := scope.recordHits(ctx, s, decision.allHits); auditErr != nil {
+				return decision, auditErr
+			}
+		}
 		return decision, err
 	}
 	decision, err := evaluate(c)
-	scope, _ := ctx.Value(fileApprovalKey{}).(*fileApprovalScope)
-	if scope == nil || len(decision.hits) == 0 || err != nil && !requiresApproval(err) {
-		return err
-	}
-	if err := scope.recordHits(ctx, s, decision.hits); err != nil {
-		return err
-	}
-	if decision.effect == "ask" && s.FileApprover != nil {
+	if scope != nil && requiresApproval(err) && s.FileApprover != nil {
 		return s.reviewFile(ctx, scope, keyID, c.ID, side, name, action, decision, evaluate)
 	}
 	return err
@@ -479,6 +480,12 @@ func (s *Service) matchFile(ctx context.Context, decision *policyDecision, keyID
 			}
 			protected, err := ruleCanonical(r.Path)
 			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if p.Decision() == "allow" {
+					continue
+				}
 				return failErr("path_unverifiable", errcode.New("messageUnableToVerifyTheActualPathOfTheInterceptionRule"))
 			}
 			actual := target

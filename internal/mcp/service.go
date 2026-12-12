@@ -144,16 +144,18 @@ type Activity struct {
 }
 
 type ApprovalDetails struct {
-	Tool       string `json:"tool,omitempty"`
-	Side       string `json:"side,omitempty"`
-	Action     string `json:"action,omitempty"`
-	Path       string `json:"path,omitempty"`
-	ActualPath string `json:"actualPath,omitempty"`
-	LocalPath  string `json:"localPath,omitempty"`
-	RemotePath string `json:"remotePath,omitempty"`
-	Conflict   string `json:"conflict,omitempty"`
-	Policies   string `json:"policies,omitempty"`
-	Text       string `json:"-"` // Only the local reviewer sees the proposed file contents.
+	TaskID        int    `json:"taskId,omitempty"`
+	ApprovedSteps int    `json:"approvedSteps,omitempty"`
+	Tool          string `json:"tool,omitempty"`
+	Side          string `json:"side,omitempty"`
+	Action        string `json:"action,omitempty"`
+	Path          string `json:"path,omitempty"`
+	ActualPath    string `json:"actualPath,omitempty"`
+	LocalPath     string `json:"localPath,omitempty"`
+	RemotePath    string `json:"remotePath,omitempty"`
+	Conflict      string `json:"conflict,omitempty"`
+	Policies      string `json:"policies,omitempty"`
+	Text          string `json:"-"` // Only the local reviewer sees the proposed file contents.
 }
 
 type ApprovalRequest struct {
@@ -863,6 +865,10 @@ func (s *Service) Authorize(ctx context.Context, keyID, connectionID, capability
 	if err != nil {
 		return key, Connection{}, err
 	}
+	return authorizeConnection(key, connections, connectionID, capability)
+}
+
+func authorizeConnection(key store.MCPKey, connections []Connection, connectionID, capability string) (store.MCPKey, Connection, error) {
 	index := slices.IndexFunc(connections, func(c Connection) bool { return c.ID == connectionID })
 	if index >= 0 {
 		requested := connections[index]

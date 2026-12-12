@@ -256,9 +256,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			var failure *Failure
 			if errors.As(callErr, &failure) {
 				op.ErrorCode = failure.Code
-				if len(failure.Hits) > 0 {
-					op.Hits = failure.Hits
-				}
+				op.Hits = mergePolicyHits(op.Hits, failure.Hits)
 				if failure.Code == "intercepted" || failure.Code == "permission_denied" {
 					op.Status = failure.Code
 				}
@@ -278,11 +276,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			callErr = errors.Join(callErr, s.storageFault(readErr))
 			return
 		}
-		for _, hit := range saved.Hits {
-			if !slices.Contains(op.Hits, hit) {
-				op.Hits = append(op.Hits, hit)
-			}
-		}
+		op.Hits = mergePolicyHits(saved.Hits, op.Hits)
 		op.Timeline = append(saved.Timeline, store.MCPEvent{Stage: op.Status, At: op.FinishedAt, Detail: op.Error})
 		if inbound != nil {
 			op.Error = string(redactAuditKey([]byte(op.Error), inbound.secret))
@@ -397,17 +391,16 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 		approver := s.CommandApprover
 		var decision policyDecision
 		analysis, err := s.checkCommand(ctx, key.ID, connection.ID, in.Command, approver != nil, &decision)
+		op.Hits = decision.allHits
 		if err != nil && (!requiresApproval(err) || approver == nil) {
 			return out, err
 		}
 		if decision.effect == "ask" {
 			if err := s.writePolicyAudit(ctx, func(ctx context.Context) error {
-				return s.Store.MCPAddPolicyHits(ctx, op.ID, decision.hits)
+				return s.Store.MCPAddPolicyHits(ctx, op.ID, decision.allHits)
 			}); err != nil {
 				return out, err
 			}
-		} else {
-			op.Hits = decision.hits
 		}
 		execCtx, execCancel := context.WithTimeout(ctx, time.Duration(in.Timeout)*time.Second)
 		defer execCancel()
@@ -445,6 +438,7 @@ func (s *Service) Call(parent context.Context, keyID, name string, raw json.RawM
 			connection = current
 			var currentDecision policyDecision
 			_, err = s.checkCommand(execCtx, key.ID, connection.ID, in.Command, false, &currentDecision)
+			op.Hits = mergePolicyHits(op.Hits, currentDecision.allHits)
 			if err := decision.revalidate(currentDecision, err); err != nil {
 				return out, err
 			}
