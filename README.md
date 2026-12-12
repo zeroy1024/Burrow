@@ -68,7 +68,7 @@ Enable the [local MCP server](docs/mcp.md) and issue a separate key to each trus
 
 ![The Release checks AI session inspecting containers, checking service health, and streaming logs on atlas-api](docs/screenshots/readme/en/mcp.png)
 
-> v0.1.17 includes blocking rules, live AI sessions, and an audit log. The source tree also supports [manual approvals and policy testing](docs/mcp.md#access-policies-and-approvals). You can require confirmation before a client performs selected actions.
+> Starting with v0.1.18, you can require confirmation for selected commands and file operations. Use [policy testing](docs/mcp.md#access-policies-and-approvals) to see which rules apply before a client acts.
 
 ### Reach a private network or forward a port
 

@@ -6,6 +6,20 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+## 0.1.18 - 2026-12-12
+
+- Require one-time approval for selected MCP commands and file operations. Review pending requests, inspect the matching rules, and compare proposed text changes when the client also has permission to read the original file.
+- Test saved policies without running commands or transferring files. The audit log now shows all records by default and includes the rules that matched and the approval outcome.
+- Recheck file access after approval and keep transfers isolated by owner. Fix timing issues when pausing transfers, stopping MCP, or quitting during an update.
+- Reduce unnecessary redraws in SSH terminals by painting cursor and scrollbar animations separately from terminal text.
+
+**简体中文**
+
+- 可为指定的 MCP 命令和文件操作设置单次审批。在待审批队列中查看请求和命中的规则，客户端另有原文件读取权限时，还能对比文本修改前后的差异。
+- 支持策略试运行，无需实际执行命令或传输文件。审计页默认显示全部记录，并列出命中的规则和审批结果。
+- 文件操作获批后会重新核对权限，传输任务按归属隔离。修复暂停传输、停止 MCP 服务和更新期间退出时的时序问题。
+- SSH 终端将光标和滚动条动画与文字分开绘制，减少不必要的重绘。
+
 ## 0.1.17 - 2026-12-11
 
 - Replace the external updater popup with Burrow's built-in update modal and Settings status controls, showing localized release notes and preserving relaunch intent across asynchronous quit saving while keeping normal quits unaffected after choosing Later or background downloads.

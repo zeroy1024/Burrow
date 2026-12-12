@@ -4,7 +4,7 @@
 
 Burrow can share saved SSH hosts and file sites with MCP clients on the same computer. Give each client a separate access key. You choose which connections it can see, grant specific actions, and follow its work from the desktop.
 
-> v0.1.17 includes blocking rules, live AI sessions, and an audit log. Manual approvals, the pending queue, and policy testing were added after that release. The screenshot shows the current macOS UI with sample data.
+> Manual approvals, the pending queue, and policy testing require Burrow v0.1.18 or later. The screenshot shows the macOS UI with sample data.
 
 ## Connect your first client
 
