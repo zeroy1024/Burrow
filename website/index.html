@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-Hans" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Burrow，一款原生 SSH 工作区，集成分屏终端、文件传输、主机监控和可选的本机 MCP 服务。">
+  <title>Burrow — 原生 SSH 工作区</title>
+  <link rel="icon" href="../assets/icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="landscape.js"></script>
+  <script defer blocking="render" src="app.js"></script>
+</head>
+<body id="top">
+  <header class="bar">
+    <div class="bar-inner wrap">
+      <a class="brand" href="#top"><span class="bunny" aria-hidden="true"></span>Burrow</a>
+      <nav id="menu" aria-label="导航" data-label="Navigation">
+        <a href="#workspace" data-en="Workspace">工作区</a>
+        <a href="#mcp" data-en="AI &amp; MCP">AI 协作</a>
+        <a href="#network" data-en="Gateways">连接网关</a>
+        <a data-doc="readme" href="https://github.com/zeroy1024/Burrow/blob/main/README.zh.md#使用文档"><span data-en="Docs">使用文档</span><i data-icon="external"></i></a>
+      </nav>
+      <div class="bar-tools">
+        <button id="language" aria-label="切换为英文" data-label="Switch to Simplified Chinese"><i data-icon="globe"></i><span data-en="中文">EN</span></button>
+        <button id="theme" aria-label="切换明暗外观" data-label="Toggle theme"><i data-icon="sun"></i></button>
+        <span class="separator"></span>
+        <a class="small-download" href="#download"><i data-icon="download"></i><span data-en="Download">下载</span></a>
+        <button id="menu-button" aria-label="导航菜单" data-label="Navigation menu" aria-controls="menu" aria-expanded="false"><i data-icon="menu"></i></button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="mast">
+        <canvas id="landscape" aria-hidden="true"></canvas>
+        <canvas id="pulse" aria-hidden="true"></canvas>
+        <div class="intro wrap">
+          <div class="pitch">
+            <a class="release" href="https://github.com/zeroy1024/Burrow/releases/tag/v0.1.17">
+              <span class="release-dot"></span><span class="version">v0.1.17</span><span data-en="Preview">预览版</span><i data-icon="right"></i>
+            </a>
+            <h1>Burrow</h1>
+            <p class="tagline" data-en="Your native SSH workspace.">你的原生 SSH 工作区</p>
+            <p class="lede" data-en="Split terminals, transfer files and watch your servers live. All in one window on macOS and Windows.">分屏看日志，后台传文件，实时查看主机负载。<br>适用于 macOS 和 Windows。</p>
+            <div class="intro-actions">
+              <div class="picker">
+                <div class="split-button">
+                  <a id="primary" href="#download"><i data-icon="apple"></i><span>下载 macOS 版</span></a>
+                  <button id="more" aria-label="选择系统和安装包" data-label="Choose a platform" aria-expanded="false" aria-controls="packages"><i data-icon="down"></i></button>
+                </div>
+                <div id="packages" class="pop" hidden></div>
+              </div>
+              <a class="action github" href="https://github.com/zeroy1024/Burrow"><i data-icon="github"></i>GitHub<i data-icon="external"></i></a>
+            </div>
+          </div>
+          <button id="signal" aria-label="让 Burrow 发出连接信号" data-label="Send a connection pulse from Burrow"></button>
+        </div>
+        <button id="motion" aria-label="动画" data-label="Animation" aria-pressed="true">
+          <i data-icon="pause"></i><i data-icon="play"></i>
+        </button>
+      </div>
+      <div id="workspace" class="gallery wrap">
+        <div id="tabs" class="tabs" role="group" aria-label="工作区截图" data-label="Workspace screenshots"></div>
+        <button class="window" id="open-gallery" aria-label="放大查看应用截图" data-label="Enlarge screenshot">
+          <img id="shot" alt="" width="2880" height="1800" fetchpriority="high">
+          <span class="expand"><i data-icon="expand"></i></span>
+        </button>
+        <p class="shot-text" id="shot-desc" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="wrap flow" id="workflow" aria-labelledby="flow-title">
+      <div class="flow-copy">
+        <div class="kicker"><i data-icon="terminal"></i><span data-en="SSH workspace">SSH 工作区</span></div>
+        <h2 id="flow-title" data-en="Debug in one window.">在一个窗口里<br>排查问题</h2>
+        <div class="steps">
+          <article>
+            <h3><button data-step="0"><span data-en="Check both hosts side by side">并排查看两台主机</span></button></h3>
+            <p data-en="Follow the API logs next to a database shell. CPU, memory, and network charts update over the existing SSH connection.">一边跟踪 API 日志，一边查看数据库。复用已有的 SSH 连接，随时看到 Linux 主机的 CPU、内存和网络变化。</p>
+          </article>
+          <article>
+            <h3><button data-step="1"><span data-en="Keep uploads running">切回终端，传输继续</span></button></h3>
+            <p data-en="Drag a release into the remote pane. Pause, resume, and retry SFTP, FTP, or FTPS transfers from their own queues.">把发布包拖到远端目录，回到终端继续工作。SFTP、FTP 和 FTPS 任务都能在队列中暂停、继续和重试。</p>
+          </article>
+          <article>
+            <h3><button data-step="2"><span data-en="Connect your local tools">用本机工具访问内网</span></button></h3>
+            <p data-en="Forward a local port to PostgreSQL over SSH or start a local SOCKS5 proxy. Disconnect SSH to stop forwarding.">通过 SSH 将数据库端口转到本机，或启动 SOCKS5 代理。SSH 断开时，转发也会停止。</p>
+          </article>
+        </div>
+      </div>
+      <div class="focus-view">
+        <div class="focus-stage">
+          <button id="focus-shot" aria-label="展开当前场景的完整截图" data-label="View the full screenshot">
+            <img alt="" width="2880" height="1800" loading="lazy">
+          </button>
+        </div>
+        <div class="focus-meta"><span class="sample"><i></i><span data-en="Native macOS app · Sample data">macOS 原生界面 · 演示数据</span></span><span id="focus-count">01 / 03</span></div>
+      </div>
+    </section>
+
+    <section class="soft-section" id="mcp">
+      <div class="wrap panel-pair">
+        <div class="copy">
+          <div class="kicker"><i data-icon="bot"></i><span data-en="Local MCP server">本机 MCP 服务</span></div>
+          <h2 data-en="Choose what AI can run.">由你决定 AI<br>可以执行什么</h2>
+          <p data-en="Choose which hosts an AI client can access. Follow commands and output live, and ask for confirmation before a service restarts.">为 AI 客户端指定可用的连接，实时查看命令和输出。查日志可以直接放行，重启服务则需要你点头。</p>
+          <p class="minor" data-en="This demo runs locally. Manual approvals are a source preview, added after v0.1.17.">此演示仅在本地模拟。人工审批为源码预览功能，尚未包含在 v0.1.17 中。</p>
+          <a class="text-link" data-doc="mcp" href="https://github.com/zeroy1024/Burrow/blob/main/docs/mcp.zh.md"><span data-en="Read the MCP guide">查看 MCP 接入与权限说明</span><i data-icon="right"></i></a>
+        </div>
+        <div class="console">
+          <div class="console-head">
+            <span><i data-icon="bot"></i><b data-en="Release checks">发布检查</b><span class="code host">atlas-api</span></span>
+            <button id="reset" aria-label="重新播放演示" data-label="Replay demo"><i data-icon="reset"></i><span data-en="Replay">重演</span></button>
+          </div>
+          <div class="log">
+            <div><i data-icon="check"></i><code>docker compose ps</code></div>
+            <samp>api&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Up 12 days (healthy)<br>worker&nbsp;&nbsp; Up 12 days (healthy)</samp>
+            <div><i data-icon="check"></i><code>curl -fsS localhost:8080/health</code></div>
+            <samp>database: ok &nbsp; cache: ok</samp>
+          </div>
+          <div class="decision" id="decision" data-state="waiting">
+            <div class="verdict" aria-live="polite"><i data-icon="shield"></i><strong id="state"></strong></div>
+            <code>docker compose restart worker</code>
+            <div class="decision-bar">
+              <small data-en="Simulation only">模拟请求</small>
+              <button id="deny" data-en="Deny">拒绝</button>
+              <button id="allow" data-en="Allow once">仅允许本次</button>
+              <button id="again" data-en="Try again" hidden>再试一次</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap network panel-pair" id="network">
+      <div class="copy">
+        <div class="kicker"><i data-icon="route"></i><span data-en="Connection gateways">连接网关</span></div>
+        <h2 data-en="Trace every hop.">连接前，先看清<br>每一跳</h2>
+        <p data-en="Chain SSH and SOCKS5 gateways, or start with WireGuard. Set a default route for Burrow or choose an exit for each host.">串联 SSH 跳板和 SOCKS5 代理，也可以用 WireGuard 作为第一跳。为整个应用设置默认出口，或单独指定某台主机的连接路径。</p>
+        <div class="routes" id="routes" role="group" aria-label="选择网关路径" data-label="Choose a route"></div>
+        <a class="text-link" data-doc="gateway" href="https://github.com/zeroy1024/Burrow/blob/main/docs/session-settings.zh.md"><span data-en="Read the gateway guide">阅读网关配置指南</span><i data-icon="right"></i></a>
+      </div>
+      <figure class="topology">
+        <div class="map-label"><span><i data-icon="route"></i><span data-en="Route preview">路径演示</span></span><span id="hop-label"></span></div>
+        <div id="map" role="img"></div>
+        <figcaption>
+          <span aria-live="polite" id="route-text"></span>
+          <button id="trace" aria-label="重演连接路径" data-label="Replay connection path"><i data-icon="reset"></i></button>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="trust wrap" aria-label="本地数据和开源" data-label="Local data and open source">
+      <a data-doc="storage" href="https://github.com/zeroy1024/Burrow/blob/main/docs/storage.zh.md">
+        <i data-icon="lock"></i>
+        <div>
+          <h3><span data-en="Credentials stay on your device">凭据在本机加密保存</span><i data-icon="external"></i></h3>
+          <p data-en="Burrow encrypts saved passwords and managed private keys in a local vault. You can set an app password to unlock it.">Vault 在本机加密保存密码和托管私钥。你也可以设置应用密码，每次启动时手动解锁。</p>
+        </div>
+      </a>
+      <a data-doc="architecture" href="https://github.com/zeroy1024/Burrow/blob/main/README.zh.md#项目架构">
+        <i data-icon="source"></i>
+        <div>
+          <h3><span data-en="Open source under MIT">以 MIT 许可开源</span><i data-icon="external"></i></h3>
+          <p data-en="Explore the Go source and see how the desktop app and MCP server share connections and transfers.">从架构图读起，看看桌面界面和 MCP 服务怎样共用连接管理和文件传输。完整 Go 源码可在 GitHub 查看。</p>
+        </div>
+      </a>
+    </section>
+
+    <section id="download">
+      <div class="wrap">
+        <a class="final-bunny" href="#top" aria-label="回到顶部" data-label="Back to top"><span class="bunny" aria-hidden="true"></span></a>
+        <h2 data-en="Download Burrow">下载 Burrow</h2>
+        <p class="download-detail"><a class="version" href="https://github.com/zeroy1024/Burrow/releases/tag/v0.1.17">v0.1.17</a><span data-en="Developer preview">开发预览版</span><span data-en="MIT license">MIT 开源</span></p>
+        <div id="platforms"></div>
+        <p class="fine" data-en="The macOS build is self-signed and not notarized by Apple. Windows installers are unsigned and still awaiting native verification.">macOS 版本使用自签名，未经 Apple 公证。Windows 安装包未签名，仍待实机验证。</p>
+        <div class="more-links">
+          <a href="https://github.com/zeroy1024/Burrow/releases"><span data-en="All releases">全部版本</span><i data-icon="external"></i></a>
+          <a data-doc="platform" href="https://github.com/zeroy1024/Burrow/blob/main/docs/platform-support.zh.md"><span data-en="Platform support">平台支持</span><i data-icon="external"></i></a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <a class="brand" href="#top"><span class="bunny" aria-hidden="true"></span>Burrow</a>
+      <div class="foot-links">
+        <a data-doc="readme" href="https://github.com/zeroy1024/Burrow/blob/main/README.zh.md#使用文档" data-en="Docs">使用文档</a>
+        <a href="https://github.com/zeroy1024/Burrow/blob/main/CHANGELOG.md" data-en="Changelog">更新日志</a>
+        <a href="https://github.com/zeroy1024/Burrow/issues" data-en="Feedback">问题反馈</a>
+        <a href="https://github.com/zeroy1024/Burrow"><i data-icon="github"></i>GitHub</a>
+      </div>
+    </div>
+  </footer>
+  <dialog id="viewer" aria-label="截图预览" data-label="Screenshot viewer">
+    <div class="viewer-bar">
+      <span id="view-title"></span>
+      <div>
+        <button id="prev" aria-label="上一张" data-label="Previous"><i data-icon="left"></i></button>
+        <button id="next" aria-label="下一张" data-label="Next"><i data-icon="right"></i></button>
+        <button id="zoom" aria-label="缩放" data-label="Zoom"><i data-icon="expand"></i></button>
+        <button id="close" aria-label="关闭" data-label="Close" autofocus><i data-icon="x"></i></button>
+      </div>
+    </div>
+    <div class="viewer-scroller"><img alt="" id="large"></div>
+  </dialog>
+</body>
+</html>
