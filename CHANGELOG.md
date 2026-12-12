@@ -6,6 +6,18 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+## 0.1.19 - 2026-12-13
+
+- Form fields and sidebar search boxes now share a borderless design. The background changes on hover, and a colored outline shows which field has focus.
+- Buttons, popovers, and tray controls now show more distinct hover and pressed states in light and dark themes. The daily MCP call count is easier to read on translucent backgrounds.
+- MCP tables now show long page numbers in full. In narrow windows, the footer switches to a compact view showing the current page and total page count.
+
+**简体中文**
+
+- 表单输入框和侧栏搜索框统一采用无边框设计。鼠标悬停时底色变化，聚焦时用彩色描边标出当前输入框。
+- 浅色和深色主题下，按钮、弹出面板和托盘控件的悬停与按下反馈更清晰。托盘里的 MCP「今日调用」在半透明背景上也更易读。
+- 修复 MCP 表格中多位页码显示不全的问题。窗口较窄时，分页栏自动切换为「当前页 / 总页数」。
+
 ## 0.1.18 - 2026-12-12
 
 - Require one-time approval for selected MCP commands and file operations. Review pending requests, inspect the matching rules, and compare proposed text changes when the client also has permission to read the original file.
