@@ -13,6 +13,7 @@
 
 <p align="center">
   <strong><a href="https://github.com/zeroy1024/Burrow/releases">下载 macOS 和 Windows 预览版</a></strong><br>
+  <a href="https://zeroy1024.github.io/Burrow/?lang=zh">官网</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#项目架构">项目架构</a> ·
   <a href="#使用文档">使用文档</a> ·

@@ -13,6 +13,7 @@
 
 <p align="center">
   <strong><a href="https://github.com/zeroy1024/Burrow/releases">Download preview for macOS and Windows</a></strong><br>
+  <a href="https://zeroy1024.github.io/Burrow/?lang=en">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#guides">Guides</a> ·
