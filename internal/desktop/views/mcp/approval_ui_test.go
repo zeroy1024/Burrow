@@ -18,6 +18,19 @@ import (
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
+func TestEmptyApprovalQueueFillsCard(t *testing.T) {
+	v := New(Deps{})
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		uikit.Card(c).Fill().Children(func() { v.approvalsTab(c) })
+	}, 800, 480)
+	tt.Frame()
+	empty, ok := tt.AccessByRole(ui.RoleStatus, locales.T("mcpQueueNone"))
+	if !ok || empty.Bounds.H != 480 {
+		t.Fatalf("empty state does not fill the approval card: %+v", empty.Bounds)
+	}
+}
+
 func TestApprovalQueueReviewByID(t *testing.T) {
 	core, ctrl := bootAppAndMCPController(t)
 	shell := &stubShellActions{section: host.SectionSSH}

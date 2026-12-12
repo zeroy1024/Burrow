@@ -72,7 +72,7 @@ func reviewClock(c *ui.Context, expires time.Time) bool {
 func (v *View) approvalsTab(c *ui.Context) {
 	pending := v.state.pendingApprovals
 	if len(pending) == 0 {
-		uikit.EmptyState(c, uikit.EmptyProps{IconName: uikit.IconShield, Title: locales.T("mcpQueueNone")})
+		uikit.EmptyState(c, uikit.EmptyProps{IconName: uikit.IconShield, Title: locales.T("mcpQueueNone")}).Root.Grow(1)
 		return
 	}
 	uikit.TableViewport(c, &v.state.queueScroll, uikit.TableViewportProps{Label: locales.T("mcpQueue"), MinWidth: 610, PaddingY: 6}, func() {

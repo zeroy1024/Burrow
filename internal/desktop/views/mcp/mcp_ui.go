@@ -520,8 +520,10 @@ func (v *View) auditTab(c *ui.Context) {
 							{Value: "policy.", Label: locales.T("messagePolicyManagement")}, {Value: "mcp.", Label: locales.T("messageProtocolRequest")},
 							{Value: "authentication", Label: locales.T("messageAuthenticationFailed")},
 						}, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-type-filter"})
+						beforeTime := v.state.auditTimeFilter
 						uikit.FilterChip(c, locales.T("messageTime"), &v.state.auditTimeFilter, []uikit.Option[string]{
-							{Value: "today", Label: locales.T("messageToday2")}, {Value: "7d", Label: locales.T("messageLastDays")}, {Value: "30d", Label: locales.T("messageLastDays2")},
+							{Value: "all", Label: locales.T("messageAll")}, {Value: "today", Label: locales.T("messageToday2")},
+							{Value: "7d", Label: locales.T("messageLastDays")}, {Value: "30d", Label: locales.T("messageLastDays2")},
 						}, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-time-filter"})
 						results := []uikit.Option[string]{
 							{Value: "all", Label: locales.T("messageAll")}, {Value: "intercepted", Label: locales.T("messageBlockedByPolicy")},
@@ -537,9 +539,9 @@ func (v *View) auditTab(c *ui.Context) {
 							label, _ := approvalLabel(id)
 							options = append(options, uikit.Option[string]{Value: id, Label: label})
 						}
-						before := v.state.auditApprovalFilter
+						beforeApproval := v.state.auditApprovalFilter
 						uikit.FilterChip(c, locales.T("mcpApprovalFilter"), &v.state.auditApprovalFilter, options, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-approval-filter"})
-						if before != v.state.auditApprovalFilter {
+						if beforeTime != v.state.auditTimeFilter || beforeApproval != v.state.auditApprovalFilter {
 							v.state.auditPage = 1
 						}
 					})
@@ -554,7 +556,7 @@ func (v *View) auditTab(c *ui.Context) {
 					Detail: locales.T("messageNoAuditRecordsMatchTheCurrentFilters"), Action: locales.T("messageResetFilters"),
 				}).Action.OnClick(func() {
 					v.state.auditKeyFilter, v.state.auditConnFilter, v.state.auditTypeFilter, v.state.auditResultFilter = "all", "all", "all", "all"
-					v.state.auditApprovalFilter, v.state.auditPage = "all", 1
+					v.state.auditTimeFilter, v.state.auditApprovalFilter, v.state.auditPage = "all", "all", 1
 				})
 			}
 		}

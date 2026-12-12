@@ -628,6 +628,45 @@ func TestRefreshConnectionsDoesNotNotifyView(t *testing.T) {
 	}
 }
 
+func TestAuditTimeFilterDefaultsAndResetsToAll(t *testing.T) {
+	core, ctrl := bootAppAndMCPController(t)
+	yesterday := time.Now().AddDate(0, 0, -1)
+	op := store.MCPOperation{
+		ID: "yesterday", Action: "ssh_exec", Status: "completed",
+		StartedAt: yesterday, FinishedAt: yesterday,
+	}
+	if err := core.Store().MCPBegin(t.Context(), op, nil); err != nil {
+		t.Fatal(err)
+	}
+	v := New(Deps{App: core, MCP: ctrl, FormatLocale: func() string { return "en-US" }})
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Render(c)
+	}, 1120, 625)
+	check := func(period string, count int) {
+		t.Helper()
+		v.Tick(nil)
+		v.Wait()
+		tt.Frame()
+		if v.state.query.Period != period || v.state.auditTotal != 1 || v.state.auditFiltered != count || len(v.state.audits) != count {
+			t.Fatalf("period %q, total %d, filtered %d, rows %d; want %q, 1, %d, %d",
+				v.state.query.Period, v.state.auditTotal, v.state.auditFiltered, len(v.state.audits), period, count, count)
+		}
+	}
+	check("all", 1)
+	for _, label := range []string{locales.T("messageTime") + " " + locales.T("messageAll"), locales.T("messageToday2")} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(300 * time.Millisecond)
+	}
+	check("today", 0)
+	if err := tt.Click(locales.T("messageResetFilters")); err != nil {
+		t.Fatal(err)
+	}
+	check("all", 1)
+}
+
 func TestMCPRefreshDefersHiddenDataAndKeepsActivityLive(t *testing.T) {
 	core, ctrl := bootAppAndMCPController(t)
 	shell := &stubShellActions{section: host.SectionSSH}

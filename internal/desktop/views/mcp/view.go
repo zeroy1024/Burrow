@@ -261,7 +261,7 @@ func (v *View) initState() {
 		auditKeyFilter:      "all",
 		auditConnFilter:     "all",
 		auditTypeFilter:     "all",
-		auditTimeFilter:     "today",
+		auditTimeFilter:     "all",
 		auditResultFilter:   "all",
 		auditApprovalFilter: "all",
 		auditFilesOpen:      true,
