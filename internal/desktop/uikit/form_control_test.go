@@ -17,20 +17,23 @@ func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 		name     = "Gateway name"
 		host     = "SSH host"
 		hostHint = "Select a saved SSH host"
+		search   = "Sidebar search"
 	)
 	for _, surface := range []*theme.Theme{theme.Light(), theme.Dark()} {
 		t.Run(surface.Name, func(t *testing.T) {
 			theme.Set(surface)
 
-			var value, selection, message string
+			var value, selection, message, query string
 			var disabled bool
 			tt := ui.NewTester(func(c *ui.Context) {
 				Install(c)
+				SetBackdropTranslucent(c, true)
 				c.Root().Background(Color(surface.Color.Surface.Card))
 				ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
 					Input(c, &value, InputProps{Label: name, Placeholder: "For example, bastion-hk", Error: message, Disabled: disabled})
 					Select(c, &selection, []Option[string]{{Value: "bastion", Label: "Bastion"}},
 						SelectProps{Label: host, Placeholder: hostHint, Motion: MotionReduce})
+					SearchField(c, &query, SearchProps{Variant: SearchSunken, Label: "Search"}).Root.Label(search)
 				})
 			}, 320, 160)
 			tt.SetScale(scale)
@@ -44,6 +47,7 @@ func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 				return r
 			}
 			nameBounds, hostBounds := bounds(name), bounds(host)
+			searchBounds := bounds(search)
 			colors := func(r ui.Rect) (edge, fill color.NRGBA) {
 				centerX, topY := int((r.X+r.W/2)*scale), int(r.Y*scale)
 				frame := tt.Image()
@@ -65,6 +69,7 @@ func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 			settle()
 			expectControl(name, nameBounds, rest, rest)
 			expectControl(host, hostBounds, rest, rest)
+			expectControl(search, searchBounds, rest, rest)
 			hintBounds := bounds(hostHint)
 
 			tt.Move(nameBounds.X+nameBounds.W/2, nameBounds.Y+nameBounds.H/2)
@@ -108,6 +113,13 @@ func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 			if tt.HasText("Bastion") {
 				t.Fatal("Escape did not dismiss the host selector")
 			}
+
+			tt.Move(searchBounds.X+searchBounds.W/2, searchBounds.Y+searchBounds.H/2)
+			settle()
+			expectControl(search, searchBounds, hover, hover)
+			tt.ClickAt(searchBounds.X+searchBounds.W/2, searchBounds.Y+searchBounds.H/2)
+			settle()
+			expectControl(search, searchBounds, surface.Color.Focus.Ring, active)
 
 			disabled = true
 			tt.Frame()

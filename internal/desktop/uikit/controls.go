@@ -658,21 +658,7 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 		}
 	})
 	StyleDisabled(parts.Root, props.Disabled)
-	focused := parts.Input.Focused() && !parts.Input.IsDisabled()
-	if props.Variant == SearchSunken && BackdropTranslucent(c) {
-		var hover, focus float32
-		if focused {
-			focus = 1
-		} else if parts.Root.Hovered() {
-			hover = 1
-		}
-		duration := t.Motion.Duration.Focus
-		bg := Color(t.Color.Glass.SearchBg).Mix(Color(t.Color.Glass.RowActive), Visual(parts.Root, "input-hover", hover, duration))
-		edge := Color(t.Color.Focus.Ring).Alpha(Visual(parts.Root, "input-focus", focus, duration))
-		parts.Root.Background(bg).Border(t.Size.Divider, edge)
-	} else {
-		styleFormControl(parts.Root, "", focused)
-	}
+	styleFormControl(parts.Root, "", parts.Input.Focused())
 	parts.Changed = parts.Input.Changed() || *value != previous
 	return parts
 }
