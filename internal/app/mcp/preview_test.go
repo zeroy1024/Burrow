@@ -79,7 +79,16 @@ func TestApprovalOriginalRequiresIndependentRead(t *testing.T) {
 	}
 	s, db, _ := newTestService(t, b)
 	s.accepting.Store(true)
-	q := NewApprovalQueue(ApprovalOptions{InteractiveAttached: true, Timeout: 3 * time.Second})
+	changed := make(chan struct{}, 1)
+	q := NewApprovalQueue(ApprovalOptions{
+		InteractiveAttached: true,
+		OnDirty: func() {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		},
+	})
 	defer q.Close()
 	ctrl := &Controller{approvals: q, service: s}
 	s.FileApprover = q.Request
@@ -116,8 +125,20 @@ func TestApprovalOriginalRequiresIndependentRead(t *testing.T) {
 			_, err := testRequest(s, key.ID).Call(ctx, "files_write", json.RawMessage(`{"connection_id":"c","path":"/srv/a","text":"new","mode":"replace"}`))
 			done <- err
 		}()
-		waitUntil(t, time.Second, func() bool { return q.Len() == 1 }, "write approval")
-		req := q.PendingApprovals()[0]
+		// Denying the previous request also signals a change. Wait for a nonempty snapshot.
+		var pending []PendingApproval
+		timeout := time.After(10 * time.Second)
+		for len(pending) == 0 {
+			select {
+			case <-changed:
+				pending = q.PendingApprovals()
+			case err := <-done:
+				t.Fatalf("%s: files_write returned before approval: %v", mode, err)
+			case <-timeout:
+				t.Fatalf("%s: timed out waiting for files_write approval", mode)
+			}
+		}
+		req := pending[0]
 		original, err := ctrl.ReadApprovalOriginal(ctx, req.ID)
 		if mode == "read granted" {
 			if err != nil || original != "old private text" {
