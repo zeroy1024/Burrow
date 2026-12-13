@@ -1030,3 +1030,59 @@ func TestDefaultBurrowIconIsDownscaled(t *testing.T) {
 		t.Fatalf("defaultBurrowIcon().Size() = %dx%d, want %dx%d", width, height, aboutAppIconMaxSide, aboutAppIconMaxSide)
 	}
 }
+
+func TestShortcutConflictRendersSingleInlineMessage(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	theme.Set(theme.Light())
+
+	v, _, _ := bootedSettingsView(t, t.TempDir())
+	v.SetCategory(CategoryShortcuts)
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Render(c)
+	}, 960, 960)
+	tt.UseScreenReader()
+	tt.Frame()
+
+	defaults := DefaultShortcutActions()
+	var modeTermLabel, sessionNewLabel string
+	for _, action := range defaults {
+		switch action.ID {
+		case "mode.terminal":
+			modeTermLabel = action.Label
+		case "session.new":
+			sessionNewLabel = action.Label
+		}
+	}
+	// Focus the mode.terminal shortcut recorder first so shortcutRow keeps recording active.
+	if err := tt.Click(modeTermLabel + " " + locales.T("messageKeyboardShortcuts")); err != nil {
+		t.Fatalf("click shortcut recorder: %v", err)
+	}
+	if v.StoreShortcut("mode.terminal", "Cmd+N") {
+		t.Fatal("expected Cmd+N conflict")
+	}
+	tt.Frame()
+	tt.Advance(2 * theme.Current().Motion.Duration.Focus)
+
+	want := fmt.Sprintf(locales.T("messageConflictsWith"), sessionNewLabel)
+	statusCount := 0
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleStatus && info.Name == want {
+			statusCount++
+		}
+	}
+	if statusCount != 1 {
+		t.Fatalf("shortcut conflict status %q rendered %d times, want exactly 1 (no duplicate floating bubble)", want, statusCount)
+	}
+	annCount := 0
+	for _, msg := range tt.Announcements() {
+		if msg == want {
+			annCount++
+		}
+	}
+	if annCount > 1 {
+		t.Fatalf("shortcut conflict announced %d times (%v), want at most 1", annCount, tt.Announcements())
+	}
+}

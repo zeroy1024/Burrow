@@ -346,6 +346,7 @@ func (v *View) saveKey() {
 	}, func(err error) {
 		if err != nil {
 			draft.NameError = locales.ErrorText(err)
+			draft.Scroll.ScrollTo(0, 0, v.positionAnimation(ui.Animation{}))
 			draft.NameHandle.Focus()
 			return
 		}

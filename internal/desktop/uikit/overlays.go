@@ -540,7 +540,11 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 		}
 	})
 	StyleDisabled(trigger, props.Disabled)
-	styleFormControlWithOptions(c, trigger, props.Error, trigger.FocusVisible() || parts.Open(), !parts.Open() && (trigger.Focused() || trigger.Hovered()), false)
+	focused := trigger.Focused()
+	styleFormControlWithOptions(c, trigger, props.Error, trigger.FocusVisible() || parts.Open(), fieldErrorOptions{
+		showBubble: !parts.Open() && (focused || trigger.Hovered()),
+		announce:   focused,
+	})
 	if !trigger.IsDisabled() {
 		parts.Popup(func(panel ui.Element) {
 			selectPopupPanel(c, trigger, panel, "uikit.select", props.Motion)
@@ -591,6 +595,7 @@ func SelectPopupViewport(c *ui.Context, trigger, panel ui.Element) ui.Element {
 
 type MultiSelectProps struct {
 	Label, Placeholder, Error string
+	Handle                    *ui.Handle
 	Disabled                  bool
 	Motion                    MotionMode
 }
@@ -601,6 +606,9 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 		Padding(3, 9).Gap(6).AlignItems(ui.Center).
 		Radius(t.Radius.Control).Disabled(props.Disabled).
 		Focusable().FocusRing(false).Role(ui.RoleComboBox).Label(props.Label)
+	if props.Handle != nil {
+		root.Bind(props.Handle)
+	}
 	open := ui.Local(root, "uikit.multiselect.open", func() bool { return false })
 	if props.Disabled {
 		*open = false
@@ -653,7 +661,11 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 	}
 	root.Expanded(*open)
 	StyleDisabled(root, props.Disabled)
-	styleFormControlWithOptions(c, root, props.Error, root.FocusVisible() || *open, !*open && (root.Focused() || root.Hovered()), false)
+	within := root.FocusWithin()
+	styleFormControlWithOptions(c, root, props.Error, root.FocusVisible() || *open, fieldErrorOptions{
+		showBubble: !*open && (within || root.Hovered()),
+		announce:   within,
+	})
 	if props.Disabled {
 		return root
 	}

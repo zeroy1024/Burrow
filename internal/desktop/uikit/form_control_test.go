@@ -1,7 +1,9 @@
 package uikit
 
 import (
+	"errors"
 	"image/color"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -344,7 +346,7 @@ func TestFieldErrorBubbleAvoidsLayoutShiftAndFollowsFocusOrHover(t *testing.T) {
 		Install(c)
 		c.Root().Background(Color(theme.Current().Color.Surface.Card))
 		FormSection(c, "", func() {
-			FormRow(c, "Host", FormRowProps{Key: "host", Error: errMsg}, func() ui.Element {
+			FormRow(c, "Host", FormRowProps{Key: "host"}, func() ui.Element {
 				return Input(c, &host, InputProps{Label: "Host", Error: errMsg}).FillWidth()
 			})
 			FormRow(c, "User", FormRowProps{Key: "user"}, func() ui.Element {
@@ -388,11 +390,15 @@ func TestFieldErrorBubbleAvoidsLayoutShiftAndFollowsFocusOrHover(t *testing.T) {
 		t.Fatal("error bubble showed while errored fields were neither focused nor hovered")
 	}
 
-	// Focusing Host shows the floating bubble without shifting sibling rows.
+	// Focusing Host shows the floating bubble without shifting sibling rows,
+	// and does not duplicate the accessible error description.
 	tt.ClickAt(hostBounds.X+hostBounds.W/2, hostBounds.Y+hostBounds.H/2)
 	settle()
 	if !tt.HasText(errMsg) {
 		t.Fatal("error bubble did not appear on focused errored input")
+	}
+	if info, ok := tt.AccessByRole(ui.RoleTextField, "Host"); !ok || !info.Invalid || info.Description != errMsg {
+		t.Fatalf("Host Access = (%+v, ok=%v), want Invalid=true Description=%q", info, ok, errMsg)
 	}
 	if got, _ := tt.Find("User"); got != userBoundsBefore {
 		t.Fatalf("User shifted from %v to %v while error bubble was visible", userBoundsBefore, got)
@@ -423,5 +429,199 @@ func TestFieldErrorBubbleAvoidsLayoutShiftAndFollowsFocusOrHover(t *testing.T) {
 	}
 	if tt.HasText(errMsg) {
 		t.Fatal("Select error bubble remained visible over its open popup")
+	}
+}
+
+func TestFieldErrorBubbleScrollClippingAndPlacement(t *testing.T) {
+	original := theme.Current()
+	t.Cleanup(func() { theme.Set(original) })
+	theme.Set(theme.Light())
+
+	var scroll ui.ScrollState
+	var topVal, aboveVal string
+	topErr := "Top field invalid"
+	aboveErr := "Above field invalid"
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		c.Root().Background(Color(theme.Current().Color.Surface.Card))
+		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
+			// Reserve a header area above the scroll container so scrolling TopField
+			// slightly above the viewport keeps its raw coordinates inside the window.
+			ui.Box(c).FillWidth().Height(80).Shrink(0)
+			ui.Scroll(c).Key("form-scroll").FillWidth().Height(90).TrackScroll(&scroll).Children(func() {
+				ui.Column(c).FillWidth().Shrink(0).Gap(8).Children(func() {
+					Input(c, &topVal, InputProps{Label: "TopField", Error: topErr}).FillWidth().Shrink(0)
+					ui.Box(c).FillWidth().Height(260).Shrink(0)
+				})
+			})
+			Input(c, &aboveVal, InputProps{Label: "AboveField", Error: aboveErr, ErrorAbove: true}).FillWidth()
+		})
+	}, 360, 320)
+	settle := func() { tt.Advance(2 * theme.Current().Motion.Duration.Focus) }
+	tt.Move(0, 0)
+	settle()
+
+	// Focus TopField while visible in the scroll viewport -> bubble shows.
+	topBounds, ok := tt.Find("TopField")
+	if !ok {
+		t.Fatal("missing TopField")
+	}
+	tt.ClickAt(topBounds.X+topBounds.W/2, topBounds.Y+topBounds.H/2)
+	settle()
+	if !tt.HasText(topErr) {
+		t.Fatal("expected TopField error bubble while visible")
+	}
+
+	// Scroll TopField just above the scroll viewport (still inside window over header) -> bubble must hide.
+	if scroll.MaxY < 150 {
+		t.Fatalf("scroll container did not overflow: MaxY=%v", scroll.MaxY)
+	}
+	scroll.Y = 48
+	tt.Frame()
+	settle()
+	if tt.HasText(topErr) {
+		t.Fatal("error bubble floated over header after scrolling anchor above scroll viewport")
+	}
+
+	// Scroll TopField far above the entire window -> bubble must remain hidden.
+	scroll.Y = 200
+	tt.Frame()
+	settle()
+	if tt.HasText(topErr) {
+		t.Fatal("error bubble stayed visible after scrolling anchor far out of window")
+	}
+
+	// Scroll TopField back into view -> bubble reappears while still focused.
+	scroll.Y = 0
+	tt.Frame()
+	settle()
+	if !tt.HasText(topErr) {
+		t.Fatal("error bubble did not reappear after scrolling anchor back into viewport")
+	}
+
+	// ErrorAbove places the bubble above the input rather than below it.
+	aboveBounds, ok := tt.Find("AboveField")
+	if !ok {
+		t.Fatal("missing AboveField")
+	}
+	tt.ClickAt(aboveBounds.X+aboveBounds.W/2, aboveBounds.Y+aboveBounds.H/2)
+	settle()
+	bubbleBounds, ok := tt.Find(aboveErr)
+	if !ok {
+		t.Fatal("missing AboveField error bubble")
+	}
+	if bubbleBounds.Y+bubbleBounds.H > aboveBounds.Y {
+		t.Fatalf("ErrorAbove bubble %v was not placed above input %v", bubbleBounds, aboveBounds)
+	}
+}
+
+func TestFieldErrorNarrowPortChipMultiSelectAndShortcut(t *testing.T) {
+	original := theme.Current()
+	t.Cleanup(func() { theme.Set(original) })
+	theme.Set(theme.Light())
+
+	var port = "99999"
+	portErr := "Port out of range"
+	var chips = []string{"BAD"}
+	chipPropErr := "Use KEY=VALUE"
+	var selected = []string{"prod"}
+	multiErr := "Pick a target"
+	var multiHandle ui.Handle
+	shortcutErr := "Shortcut already used"
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		c.Root().Background(Color(theme.Current().Color.Surface.Card))
+		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
+			PortInput(c, &port, InputProps{Label: "Port", Width: theme.Current().Size.FormLabel, Error: portErr})
+			res := ChipInput(c, &chips, ChipInputProps{
+				Label: "Env", Error: chipPropErr,
+				Validate: func(v string) error {
+					if !strings.Contains(v, "=") {
+						return errors.New(chipPropErr)
+					}
+					return nil
+				},
+			})
+			if res.Changed && res.Error == "" {
+				chipPropErr = ""
+			}
+			MultiSelect(c, &selected, []Option[string]{{Value: "prod", Label: "Prod"}}, MultiSelectProps{
+				Label: "Targets", Handle: &multiHandle, Error: multiErr, Motion: MotionReduce,
+			})
+			ShortcutField(c, ShortcutFieldProps{
+				Label: "Binding", Keys: []string{"Cmd", "N"}, Recording: true, Error: shortcutErr,
+			})
+		})
+	}, 400, 280)
+	tt.UseScreenReader()
+	settle := func() { tt.Advance(2 * theme.Current().Motion.Duration.Focus) }
+	tt.Move(0, 0)
+	settle()
+
+	// ShortcutField must not emit a floating error bubble or announce duplicate errors.
+	if tt.HasText(shortcutErr) {
+		t.Fatal("ShortcutField unexpectedly rendered a floating error bubble")
+	}
+	// None of the errored fields are focused yet, so no announcement storm should fire.
+	if got := tt.Announcements(); len(got) != 0 {
+		t.Fatalf("unfocused errored fields triggered announcements %v, want none", got)
+	}
+
+	// Narrow 72px PortInput must draw the danger (!) indicator inside the right side even when unfocused.
+	portBounds, ok := tt.Find("Port")
+	if !ok {
+		t.Fatal("missing Port input")
+	}
+	img := tt.Image()
+	dangerText := theme.Current().Color.Danger.Text
+	foundDangerIcon := false
+	for y := int(portBounds.Y) + 4; y < int(portBounds.Y+portBounds.H)-4; y++ {
+		for x := int(portBounds.X+portBounds.W) - 24; x < int(portBounds.X+portBounds.W)-4; x++ {
+			px := img.RGBAAt(x, y)
+			if absDiffU8(px.R, dangerText.R) < 40 && absDiffU8(px.G, dangerText.G) < 40 && absDiffU8(px.B, dangerText.B) < 40 {
+				foundDangerIcon = true
+				break
+			}
+		}
+		if foundDangerIcon {
+			break
+		}
+	}
+	if !foundDangerIcon {
+		t.Fatal("narrow 72px PortInput did not render its trailing danger indicator icon")
+	}
+
+	// ChipInput exposes error on its text input and clears immediately when removing the last invalid chip.
+	if info, ok := tt.AccessByRole(ui.RoleTextField, "Env"); !ok || !info.Invalid || info.Description != chipPropErr {
+		t.Fatalf("ChipInput text field Access = (%+v, ok=%v), want Invalid=true Description=%q", info, ok, chipPropErr)
+	}
+	if err := tt.Click(locales.T("messageDelete3") + "BAD"); err != nil {
+		t.Fatalf("click remove invalid chip: %v", err)
+	}
+	settle()
+	if len(chips) != 0 {
+		t.Fatalf("chips after remove = %v, want empty", chips)
+	}
+	if info, ok := tt.AccessByRole(ui.RoleTextField, "Env"); !ok || info.Invalid {
+		t.Fatalf("ChipInput remained invalid after removing last invalid chip: %+v", info)
+	}
+
+	// MultiSelect supports Handle.Focus(), announces once on focus, and hides bubble when popup opens.
+	_ = tt.Announcements()
+	multiHandle.Focus()
+	tt.Frame()
+	settle()
+	if !tt.HasText(multiErr) {
+		t.Fatal("MultiSelect error bubble did not appear after Handle.Focus()")
+	}
+	if got := tt.Announcements(); len(got) != 1 || got[0] != multiErr {
+		t.Fatalf("Announcements after focusing MultiSelect = %v, want [%q]", got, multiErr)
+	}
+	multiBounds, _ := tt.Find("Targets")
+	tt.ClickAt(multiBounds.X+multiBounds.W/2, multiBounds.Y+multiBounds.H/2)
+	settle()
+	if tt.HasText(multiErr) {
+		t.Fatal("MultiSelect error bubble stayed visible while dropdown popup was open")
 	}
 }

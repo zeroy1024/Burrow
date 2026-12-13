@@ -71,7 +71,7 @@ func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 		Motion:     v.motion(c),
 	}, func(parts uikit.ModalParts) {
 		uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
-		input := uikit.Input(c, &page.groupDraft, uikit.InputProps{DeferStyle: true}).
+		input := uikit.Input(c, &page.groupDraft, uikit.InputProps{DeferStyle: true, ErrorAbove: true}).
 			AutoFocus().Label(locales.T("messageGroupName")).Placeholder(locales.T("messageGroupName")).FillWidth()
 		var duplicate bool
 		name, duplicate, valid = v.groupDraftValidation(scope, renameID, page.groupDraft)

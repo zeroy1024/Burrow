@@ -415,6 +415,7 @@ type InputProps struct {
 	LeadingSVG         *ui.SVG
 	Trailing           func()
 	Error              string
+	ErrorAbove         bool
 	ReadOnly, Disabled bool
 	Width              float32
 	DeferStyle         bool
@@ -454,7 +455,7 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 			build()
 			if p.Leading != "" || p.LeadingSVG != nil {
 				input.PaddingStart(9 + t.Size.IconSm + 7)
-				leading := ui.Row(c).Absolute().Top(0).Bottom(0).Left(9).Center().PassThrough()
+				leading := ui.Row(c).Absolute().Top(0).Bottom(0).Start(9).Center().PassThrough()
 				if p.Disabled {
 					leading.Opacity(t.Opacity.Disabled)
 				}
@@ -468,13 +469,18 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 			}
 			if p.Trailing != nil {
 				input.PaddingEnd(t.Size.Control)
-				*ui.Local(input, "uikit.input.trailing-inset", func() float32 { return 0 }) = t.Size.Control
-				StyleDisabled(ui.Row(c).Absolute().Top(0).Bottom(0).Right(0).Center(), p.Disabled).Children(p.Trailing)
+				StyleDisabled(ui.Row(c).Absolute().Top(0).Bottom(0).End(0).Center(), p.Disabled).Children(p.Trailing)
 			}
 		})
 	} else {
 		build()
 	}
+	trailingInset := float32(0)
+	if p.Trailing != nil {
+		trailingInset = t.Size.Control
+	}
+	*ui.Local(input, "uikit.input.trailing-inset", func() float32 { return 0 }) = trailingInset
+	*ui.Local(input, "uikit.input.error-above", func() bool { return false }) = p.ErrorAbove
 	StyleDisabled(input, p.Disabled)
 	if !p.DeferStyle {
 		StyleFormControl(c, input, p.Error)
@@ -482,23 +488,44 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 	return input
 }
 
-// StyleFormControl is applied once, after this frame's edit and blur validation.
-func StyleFormControl(c *ui.Context, e ui.Element, message string) ui.Element {
-	return styleFormControlWithOptions(c, e, message, e.Focused(), e.Focused() || e.Hovered(), true)
+type fieldErrorOptions struct {
+	showBubble   bool
+	drawIcon     bool
+	announce     bool
+	skipAriaBind bool
 }
 
+type fieldErrorState struct {
+	announced        string
+	anchorVisible    bool
+	paintedThisBuild bool
+}
+
+// StyleFormControl is applied once, after this frame's edit and blur validation.
+func StyleFormControl(c *ui.Context, e ui.Element, message string) ui.Element {
+	focused := e.Focused()
+	return styleFormControlWithOptions(c, e, message, focused, fieldErrorOptions{
+		showBubble: focused || e.Hovered(),
+		drawIcon:   true,
+		announce:   focused,
+	})
+}
+
+// styleFormControl applies border, fill, and ARIA error styling without a
+// floating bubble or announcement (used by controls that surface errors inline,
+// such as ShortcutField).
 func styleFormControl(c *ui.Context, e ui.Element, message string, focused bool) ui.Element {
-	return styleFormControlWithOptions(c, e, message, focused, focused || e.Hovered(), false)
+	return styleFormControlWithOptions(c, e, message, focused, fieldErrorOptions{})
 }
 
 type fieldErrorBubbleKey struct {
 	owner uint64
 }
 
-func styleFormControlWithOptions(c *ui.Context, e ui.Element, message string, focused, showBubble, drawIcon bool) ui.Element {
+func styleFormControlWithOptions(c *ui.Context, e ui.Element, message string, focused bool, opts fieldErrorOptions) ui.Element {
 	p := theme.Current()
 	border := p.Color.Border.Input
-	if message != "" {
+	if message != "" && !opts.skipAriaBind {
 		e.Error(message)
 	}
 	var hover, focus, extra float32
@@ -531,49 +558,97 @@ func styleFormControlWithOptions(c *ui.Context, e ui.Element, message string, fo
 	if extra > 0 {
 		e.InsetShadow(0, 0, 0, extra, edge)
 	}
-	attachFieldError(c, e, message, showBubble, drawIcon)
+	attachFieldError(c, e, message, opts)
 	return e
 }
 
-func attachFieldError(c *ui.Context, e ui.Element, message string, showBubble, drawIcon bool) {
-	announced := ui.Local(e, "uikit.field-error.announced", func() string { return "" })
+func fieldErrorIconInsets(width, trailing float32) (rightPad, gap float32) {
+	if trailing > 0 {
+		return trailing + 2, 6
+	}
+	if width < 108 {
+		return 7, 4
+	}
+	return 9, 6
+}
+
+func rectVisibleInClip(r, vis ui.Rect) bool {
+	if r.W <= 0 || r.H <= 0 || vis.W <= 0 || vis.H <= 0 {
+		return false
+	}
+	iw := min(r.X+r.W, vis.X+vis.W) - max(r.X, vis.X)
+	ih := min(r.Y+r.H, vis.Y+vis.H) - max(r.Y, vis.Y)
+	return iw >= min(r.W, vis.W)*0.5 && ih >= min(r.H, vis.H)*0.5
+}
+
+func attachFieldError(c *ui.Context, e ui.Element, message string, opts fieldErrorOptions) {
+	state := ui.Local(e, "uikit.field-error.state", func() fieldErrorState {
+		return fieldErrorState{anchorVisible: true}
+	})
 	if message == "" || e.IsDisabled() {
-		*announced = ""
+		*state = fieldErrorState{anchorVisible: true}
 		return
 	}
-	if *announced != message {
+	if opts.announce && state.announced != message {
 		c.Announce(message)
-		*announced = message
+		state.announced = message
+	}
+	if !opts.showBubble {
+		state.anchorVisible = true
 	}
 	t := theme.Current()
-	if drawIcon {
-		trailing := *ui.Local(e, "uikit.input.trailing-inset", func() float32 { return 0 })
-		size := t.Size.FormErrorIcon
-		rightPad := float32(9)
-		if trailing > 0 {
-			rightPad = trailing + 2
-		}
-		minWidth := 108 + trailing
+	trailing := *ui.Local(e, "uikit.input.trailing-inset", func() float32 { return 0 })
+	size := t.Size.FormErrorIcon
+	minWidth := 68 + trailing
+	padded := false
+	if opts.drawIcon {
 		if b := e.Bounds(); b.W >= minWidth {
-			e.PaddingEnd(rightPad + size + 6)
+			rightPad, gap := fieldErrorIconInsets(b.W, trailing)
+			e.PaddingEnd(rightPad + size + gap)
+			padded = true
 		}
+	}
+	// Only install DrawOver when rendering an icon or tracking scroll clipping
+	// for an active bubble; this avoids clobbering SelectPopupViewport's DrawOver
+	// while a dropdown popup is open.
+	if opts.drawIcon || opts.showBubble {
+		state.paintedThisBuild = false
 		rtl := c.Direction() == ui.RightToLeft
 		icon := IconSVG(IconAlertCircle)
 		ink := Color(t.Color.Danger.Text)
 		e.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if r.W < minWidth {
-				return
+			state.paintedThisBuild = true
+			if opts.drawIcon && r.W >= minWidth {
+				if !padded {
+					c.Invalidate()
+				}
+				rightPad, _ := fieldErrorIconInsets(r.W, trailing)
+				x := r.X + r.W - rightPad - size
+				if rtl {
+					x = r.X + rightPad
+				}
+				y := r.Y + (r.H-size)/2
+				p.Icon(icon, ui.Rect{X: x, Y: y, W: size, H: size}, ink)
 			}
-			x := r.X + r.W - rightPad - size
-			if rtl {
-				x = r.X + rightPad
+			if opts.showBubble {
+				if vis := rectVisibleInClip(r, p.Visible()); vis != state.anchorVisible {
+					state.anchorVisible = vis
+					c.Invalidate()
+				}
 			}
-			y := r.Y + (r.H-size)/2
-			p.Icon(icon, ui.Rect{X: x, Y: y, W: size, H: size}, ink)
 		})
 	}
-	if !showBubble {
+	if !opts.showBubble || !state.anchorVisible {
 		return
+	}
+	above := *ui.Local(e, "uikit.input.error-above", func() bool { return false })
+	at, self := ui.AnchorBottomStart, ui.AnchorTopStart
+	marginTop, marginBottom := float32(4), float32(0)
+	enterY := float32(-3)
+	if above {
+		at, self = ui.AnchorTopStart, ui.AnchorBottomStart
+		marginTop, marginBottom = 0, 4
+		enterY = 3
 	}
 	ui.Overlay(c.Key(fieldErrorBubbleKey{owner: e.ID()}), func() {
 		border := t.Color.Danger.Default
@@ -586,14 +661,14 @@ func attachFieldError(c *ui.Context, e ui.Element, message string, showBubble, d
 			border = t.Color.Danger.Text
 		}
 		reduced := c.Preferences().ReduceMotion
-		enter := ui.Motion{Y: -3}
+		enter := ui.Motion{Y: enterY}
 		if reduced {
 			enter = ui.Motion{}
 		}
 		bubble := Shadow(
 			ui.Row(c).
-				AttachTo(e, ui.AnchorBottomStart, ui.AnchorTopStart).
-				Margin(4, 0, 0, 0).
+				AttachTo(e, at, self).
+				Margin(marginTop, 0, marginBottom, 0).
 				MaxWidth(t.Size.TooltipMaxWidth).
 				Padding(5, 9).
 				Gap(5).
@@ -617,6 +692,15 @@ func attachFieldError(c *ui.Context, e ui.Element, message string, showBubble, d
 				Margin(1.5, 0, 0, 0).Shrink(0).TextColor(Color(t.Color.Danger.Text)).PassThrough()
 			ui.Text(c, message).MinWidth(0).FontSize(t.Font.Size.Footnote).
 				TextColor(Color(t.Color.Danger.Text)).PassThrough()
+		})
+		// A 1x1 viewport-anchored observer stays unculled even if AttachTo places
+		// the bubble outside the window, catching fully culled scroll anchors.
+		ui.Box(c.Key("visibility")).Absolute().Left(0).Top(0).Size(1, 1).
+			PassThrough().Role(ui.RoleNone).DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			if !state.paintedThisBuild && state.anchorVisible {
+				state.anchorVisible = false
+				c.Invalidate()
+			}
 		})
 	})
 }
@@ -647,7 +731,7 @@ func PasswordInput(c *ui.Context, value *string, p InputProps) PasswordParts {
 			icon = IconEyeOff
 		}
 		parts.Toggle = IconButton(c, icon, IconButtonProps{Label: label, Key: "reveal", Size: SizeXs, Disabled: p.Disabled}).
-			Absolute().Right(4.5).Top((t.Size.Control - t.Size.ControlXs) / 2)
+			Absolute().End(4.5).Top((t.Size.Control - t.Size.ControlXs) / 2)
 		if parts.Toggle.Clicked() {
 			*shown = !*shown
 		}
@@ -969,6 +1053,7 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 	})
 	if remove >= 0 {
 		*values = slices.Delete(*values, remove, remove+1)
+		c.Invalidate()
 	}
 	if props.Validate != nil {
 		for _, value := range *values {
@@ -982,10 +1067,25 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 	*pendingChange = false
 	errMsg := result.Error
 	if errMsg == "" {
-		errMsg = props.Error
+		if result.Changed {
+			if props.Error != "" {
+				c.Invalidate()
+			}
+		} else {
+			errMsg = props.Error
+		}
 	}
+	if errMsg != "" {
+		result.Input.Error(errMsg)
+	}
+	within := result.Root.FocusWithin()
 	StyleDisabled(result.Root, props.Disabled)
-	styleFormControlWithOptions(c, result.Root, errMsg, result.Input.Focused(), result.Input.Focused() || result.Root.Hovered(), false)
+	styleFormControlWithOptions(c, result.Root, errMsg, within, fieldErrorOptions{
+		showBubble:   within || result.Root.Hovered(),
+		drawIcon:     true,
+		announce:     within,
+		skipAriaBind: true,
+	})
 	return result
 }
 
@@ -1121,10 +1221,10 @@ const (
 )
 
 type FormRowProps struct {
-	Key         any
-	Inline      bool
-	Help, Error string
-	Align       RowAlign
+	Key    any
+	Inline bool
+	Help   string
+	Align  RowAlign
 }
 
 type FormRowParts struct {
@@ -1158,9 +1258,6 @@ func FormRow(c *ui.Context, label string, props FormRowProps, body ...func() ui.
 				parts.Control = body[0]().Label(label)
 				if props.Help != "" {
 					FieldMessage(c, props.Help, FieldMessageProps{})
-				}
-				if props.Error != "" {
-					parts.Control.Error(props.Error)
 				}
 			})
 			parts.Label.OnClick(func() { parts.Control.Focus() })

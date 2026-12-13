@@ -20,6 +20,7 @@ import (
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
@@ -307,7 +308,7 @@ func TestHostDraftValidationAndLifecycle(t *testing.T) {
 	if d.protocol != "SSH" || d.port != "22" || d.auth != "password" || d.group != sshProd.Name {
 		t.Fatalf("unexpected SSH draft defaults: %+v", d)
 	}
-	if v.validateDraft(svccatalog.ScopeSSH, d) {
+	if v.validateDraft(nil, svccatalog.ScopeSSH, d) {
 		t.Fatal("empty address should fail validation")
 	}
 	if d.errors["host"].Empty() {
@@ -323,7 +324,7 @@ func TestHostDraftValidationAndLifecycle(t *testing.T) {
 	d.auth = "key"
 	d.keyID = "missing-key-id"
 	d.name = "PROD-WEB-01" // case-insensitive duplicate in sshProd
-	if v.validateDraft(svccatalog.ScopeSSH, d) {
+	if v.validateDraft(nil, svccatalog.ScopeSSH, d) {
 		t.Fatal("invalid draft unexpectedly passed validation")
 	}
 	for _, field := range []string{"name", "host", "port", "key", "keepalive", "healthCheck", "env"} {
@@ -349,7 +350,7 @@ func TestHostDraftValidationAndLifecycle(t *testing.T) {
 	if !d.editing || d.id != webHost.ID || d.dirty() {
 		t.Fatalf("fresh edit draft invalid: editing=%v id=%q dirty=%v", d.editing, d.id, d.dirty())
 	}
-	if !v.validateDraft(svccatalog.ScopeSSH, d) {
+	if !v.validateDraft(nil, svccatalog.ScopeSSH, d) {
 		t.Fatalf("editing existing host with same name failed validation: %+v", d.errors)
 	}
 	d.initCommand = "tmux attach"
@@ -423,7 +424,7 @@ func TestHostDraftValidationAndLifecycle(t *testing.T) {
 	qd.user = "tempuser"
 	qd.password = "temp-secret"
 	qd.passwordChanged = true
-	v.submitQuickConnect(svccatalog.ScopeSSH, qd)
+	v.submitQuickConnect(nil, svccatalog.ScopeSSH, qd)
 	if quickCalls != 1 {
 		t.Fatalf("OnQuickConnect calls = %d, want 1", quickCalls)
 	}
@@ -929,5 +930,90 @@ func TestStrictImportBoundaries(t *testing.T) {
 				t.Errorf("%s imports forbidden package %q", name, rel)
 			}
 		}
+	}
+}
+
+func TestHostModalValidationExpandsAndFocusesCollapsedAdvancedField(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	theme.Set(theme.Light())
+
+	core := newBootedTestApp(t, nil)
+	seedTestCatalog(t, core.Catalog())
+	v := New(Deps{
+		App:  core,
+		Host: &stubShellActions{},
+		ThemeEnv: func() desktophost.ThemeEnv {
+			return desktophost.ThemeEnv{Tokens: theme.Current(), ReduceMotion: "reduce"}
+		},
+	})
+	t.Cleanup(v.Close)
+
+	v.OpenAddHost(svccatalog.ScopeSSH)
+	d := &v.state(svccatalog.ScopeSSH).draft
+	d.address = "10.0.0.5"
+	d.user = "root"
+	d.auth = "agent"
+	d.advanced = false
+	d.env = []string{"INVALID_ENV"}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.RenderModals(c)
+	}, 900, 560)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+
+	// Confirm the advanced field handle has never been lazily created while collapsed.
+	if d.handles["env"] != nil {
+		t.Fatal("expected env handle to be nil before advanced section is expanded")
+	}
+
+	// Submitting must expand Advanced, create & focus the env handle, scroll it into view, and show its bubble.
+	if err := tt.Click(locales.T("messageSaveOnly")); err != nil {
+		t.Fatalf("click Save Only: %v", err)
+	}
+	tt.Advance(300 * time.Millisecond)
+
+	if !d.advanced {
+		t.Fatalf("advanced section did not auto-expand when env validation failed (errors=%+v saving=%v closing=%v issues=%+v)", d.errors, d.saving, d.closing, d.input().Issues(v.syncSnapshot()))
+	}
+	if d.handles["env"] == nil {
+		t.Fatal("env handle was not created on validation failure")
+	}
+	envLabel := locales.T("messageEnvironmentVariables")
+	if !tt.Focused(envLabel) {
+		t.Fatalf("collapsed advanced field %q did not receive focus after submit", envLabel)
+	}
+	if info, ok := tt.AccessByRole(ui.RoleTextField, envLabel); !ok || info.Offscreen {
+		t.Fatalf("env field Access = (%+v, ok=%v), want visible on screen", info, ok)
+	}
+	if !tt.HasText(locales.T("messageUseTheFormatKeyValue")) {
+		t.Fatal("env validation error bubble did not appear after expanding advanced section")
+	}
+
+	// Already-focused field scrolled off-screen: submitting via Cmd+S must scroll it back into view.
+	d.env = nil
+	d.address = "bad host"
+	d.scroll.Y = 0
+	tt.Frame()
+	hostLabel := locales.T("messageHost")
+	if err := tt.Click(hostLabel); err != nil {
+		t.Fatalf("click host input: %v", err)
+	}
+	tt.Advance(100 * time.Millisecond)
+	d.scroll.Y = d.scroll.MaxY
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	if d.scroll.Y < 40 {
+		t.Fatalf("expected modal form to scroll down, got scroll.Y=%v MaxY=%v", d.scroll.Y, d.scroll.MaxY)
+	}
+	tt.Key(ui.Cmd, ui.KeyS)
+	tt.Advance(300 * time.Millisecond)
+	if info, ok := tt.AccessByRole(ui.RoleTextField, hostLabel); !ok || info.Offscreen {
+		t.Fatalf("already-focused host field was not scrolled back into view on Cmd+S: (%+v, ok=%v)", info, ok)
+	}
+	if !tt.HasText(locales.T("messageInvalidHostFormat")) {
+		t.Fatal("host error bubble did not appear after scrolling focused host back into view")
 	}
 }

@@ -48,6 +48,8 @@ type hostDraft struct {
 	legacyAlgorithms                                      bool
 	passwordChanged, passphraseChanged, passwordSaved     bool
 	advanced, closing, selectedName, creatingGroup        bool
+	advancedRevealInstant                                 bool
+	revealField                                           string
 	modal                                                 uikit.ModalController
 	errors                                                map[string]locales.Text
 	focused                                               map[string]bool
@@ -164,16 +166,16 @@ func (v *View) hostDialog(c *ui.Context, scope app.Scope) ui.Element {
 		uikit.Scrollbars(c, panel, formScroll, &d.scroll, uikit.ScrollbarProps{Label: locales.T("messageSessionFormScrollbar")})
 		if !d.closing && !d.saving {
 			if !d.quickConnect && panel.OverlayShortcut(ui.Cmd, ui.KeyS) {
-				v.saveSessionDraft(scope, d, false)
+				v.saveSessionDraft(c, scope, d, false)
 			}
 			if panel.OverlayShortcut(ui.Cmd, ui.KeyT) {
 				v.startDraftTest(c, scope, d)
 			}
 			if d.submitted || panel.OverlayShortcut(0, ui.KeyEnter) {
 				if d.quickConnect {
-					v.submitQuickConnect(scope, d)
+					v.submitQuickConnect(c, scope, d)
 				} else {
-					v.saveSessionDraft(scope, d, true)
+					v.saveSessionDraft(c, scope, d, true)
 				}
 			}
 		}
@@ -183,9 +185,9 @@ func (v *View) hostDialog(c *ui.Context, scope app.Scope) ui.Element {
 	}
 	if dialog.Submit && !d.saving && !d.closing {
 		if d.quickConnect {
-			v.submitQuickConnect(scope, d)
+			v.submitQuickConnect(c, scope, d)
 		} else {
-			v.saveSessionDraft(scope, d, true)
+			v.saveSessionDraft(c, scope, d, true)
 		}
 	}
 	if dialog.Closing && !d.closing {
@@ -349,6 +351,7 @@ func (v *View) sessionInputState(c *ui.Context, scope app.Scope, d *hostDraft, k
 		d.errors[key] = v.draftError(scope, d, key)
 	}
 	d.focused[key] = e.Focused()
+	d.applyReveal(key, e)
 	uikit.StyleFormControl(c, e, d.errors[key].String())
 	if e.Submitted() {
 		d.submitted = true
@@ -589,6 +592,7 @@ func (v *View) sessionKeySelect(c *ui.Context, d *hostDraft) ui.Element {
 		}
 		d.changed("key")
 	}
+	d.applyReveal("key", input)
 	return input
 }
 
@@ -611,7 +615,7 @@ func (v *View) sessionDraftFooter(c *ui.Context, scope app.Scope, d *hostDraft, 
 		uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Variant: uikit.ButtonPlain}).Padding(0, 12).OnClick(dismiss)
 		if d.quickConnect {
 			uikit.Button(c, locales.T("messageConnect"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Kbd: "↩", Disabled: disabled}).Padding(0, 12).Shrink(0).OnClick(func() {
-				v.submitQuickConnect(scope, d)
+				v.submitQuickConnect(c, scope, d)
 			})
 			return
 		}
@@ -620,10 +624,10 @@ func (v *View) sessionDraftFooter(c *ui.Context, scope app.Scope, d *hostDraft, 
 			label = locales.T("commonSave")
 		}
 		uikit.Button(c, label, uikit.ButtonProps{Disabled: disabled}).Padding(0, 12).Shrink(0).OnClick(func() {
-			v.saveSessionDraft(scope, d, false)
+			v.saveSessionDraft(c, scope, d, false)
 		})
 		uikit.Button(c, locales.T("messageSaveAndConnect"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Kbd: "↩", Disabled: disabled}).Padding(0, 12).Shrink(0).OnClick(func() {
-			v.saveSessionDraft(scope, d, true)
+			v.saveSessionDraft(c, scope, d, true)
 		})
 	})
 }
@@ -892,7 +896,14 @@ func (v *View) draftError(_ app.Scope, d *hostDraft, field string) locales.Text 
 	return locales.FromText(errcode.Key(d.input().FieldError(v.syncSnapshot(), field)))
 }
 
-func (v *View) validateDraft(_ app.Scope, d *hostDraft) bool {
+func (d *hostDraft) applyReveal(key string, e ui.Element) {
+	if d.revealField == key {
+		e.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+		d.revealField = ""
+	}
+}
+
+func (v *View) validateDraft(c *ui.Context, _ app.Scope, d *hostDraft) bool {
 	issues := d.input().Issues(v.syncSnapshot())
 	d.errors = map[string]locales.Text{}
 	for _, issue := range issues {
@@ -901,13 +912,23 @@ func (v *View) validateDraft(_ app.Scope, d *hostDraft) bool {
 	if len(issues) == 0 {
 		return true
 	}
-	switch issues[0].Field {
+	field := issues[0].Field
+	switch field {
 	case "keepalive", "healthCheck", "command", "env", "remoteDir", "localDir":
-		d.advanced = true
+		if !d.advanced {
+			d.advanced = true
+			d.advancedRevealInstant = true
+		}
 	}
-	if h := d.handles[issues[0].Field]; h != nil {
-		h.Focus()
+	if d.handles == nil {
+		d.handles = map[string]*ui.Handle{}
 	}
+	if d.handles[field] == nil {
+		d.handles[field] = &ui.Handle{}
+	}
+	d.handles[field].Focus()
+	d.revealField = field
+	c.Invalidate()
 	return false
 }
 
@@ -916,7 +937,7 @@ func (v *View) draftEndpoint(d *hostDraft) profile.Endpoint {
 }
 
 func (v *View) startDraftTest(c *ui.Context, scope app.Scope, d *hostDraft) {
-	if d.saving || d.closing || strings.TrimSpace(d.address) == "" || d.testing || !v.validateDraft(scope, d) {
+	if d.saving || d.closing || strings.TrimSpace(d.address) == "" || d.testing || !v.validateDraft(c, scope, d) {
 		return
 	}
 	in := d.input()
@@ -952,8 +973,8 @@ func (v *View) startDraftTest(c *ui.Context, scope app.Scope, d *hostDraft) {
 	})
 }
 
-func (v *View) submitQuickConnect(scope app.Scope, d *hostDraft) {
-	if d.saving || d.closing || strings.TrimSpace(d.address) == "" || !v.validateDraft(scope, d) {
+func (v *View) submitQuickConnect(c *ui.Context, scope app.Scope, d *hostDraft) {
+	if d.saving || d.closing || strings.TrimSpace(d.address) == "" || !v.validateDraft(c, scope, d) {
 		return
 	}
 	ep, tempPassword, err := v.deps.App.QuickSite(d.input())
@@ -968,8 +989,8 @@ func (v *View) submitQuickConnect(scope app.Scope, d *hostDraft) {
 	v.notifyDirty()
 }
 
-func (v *View) saveSessionDraft(scope app.Scope, d *hostDraft, connect bool) {
-	if d.saving || d.closing || strings.TrimSpace(d.address) == "" || !v.validateDraft(scope, d) {
+func (v *View) saveSessionDraft(c *ui.Context, scope app.Scope, d *hostDraft, connect bool) {
+	if d.saving || d.closing || strings.TrimSpace(d.address) == "" || !v.validateDraft(c, scope, d) {
 		return
 	}
 	d.saving = true
@@ -1032,12 +1053,16 @@ func (d *hostDraft) schemeName() string {
 }
 
 func (v *View) sessionAdvanced(c *ui.Context, scope app.Scope, d *hostDraft) {
+	reduced := v.reduceMotion(c) || d.advancedRevealInstant
+	if d.advanced {
+		d.advancedRevealInstant = false
+	}
 	trigger := uikit.Section(c, &d.advanced, uikit.SectionProps{
 		Key:     "advanced",
 		Title:   locales.T("messageAdvanced"),
 		Summary: d.advancedSummary(),
 		Chevron: chevronIcon,
-		Reduced: v.reduceMotion(c),
+		Reduced: reduced,
 	}, func() {
 		if d.files {
 			v.sessionFileAdvanced(c, scope, d)
@@ -1172,6 +1197,7 @@ func (v *View) sessionEnvironment(c *ui.Context, d *hostDraft) ui.Element {
 	if result.Error != "" {
 		d.errors["env"] = locales.Key("messageUseTheFormatKeyValue")
 	}
+	d.applyReveal("env", result.Root)
 	return result.Input
 }
 

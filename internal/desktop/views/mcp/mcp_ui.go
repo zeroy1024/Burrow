@@ -736,7 +736,7 @@ func (v *View) policyFields(c *ui.Context) {
 			uikit.Text(c, fmt.Sprintf(locales.T("messageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled"), draft.Version+1),
 				uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
 		})
-		uikit.FormRow(c, locales.T("messagePolicyName"), uikit.FormRowProps{Error: draft.NameError.String()}, func() ui.Element {
+		uikit.FormRow(c, locales.T("messagePolicyName"), uikit.FormRowProps{}, func() ui.Element {
 			var name ui.Element
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
 				name = uikit.Input(c, &draft.Name, uikit.InputProps{
@@ -881,7 +881,7 @@ func (v *View) policyFields(c *ui.Context) {
 						{Value: "command", Label: locales.T("messageCommandMatch")}, {Value: "exact", Label: locales.T("messageExactMatch")},
 						{Value: "regex", Label: locales.T("messageRegularExpression")}, {Value: "contains", Label: locales.T("messageSubstringMatch")},
 					}, uikit.SelectProps{Motion: v.motion(c), Label: locales.T("messageMatchMode")}).Width(t.Size.McpRuleModeWidth).Shrink(0)
-					uikit.Input(c.Key(fmt.Sprintf("cpat-%d", idx)), &cmdRule.Pattern, uikit.InputProps{Mono: true, Label: locales.T("messageMatchPattern"), Placeholder: "rm -rf /", Error: ruleErr}).Grow(1)
+					uikit.Input(c.Key(fmt.Sprintf("cpat-%d", idx)), &cmdRule.Pattern, uikit.InputProps{Mono: true, Label: locales.T("messageMatchPattern"), Placeholder: "rm -rf /", Error: ruleErr, ErrorAbove: true}).Grow(1)
 					label, tone := policyEffect(draft.Effect)
 					uikit.Badge(c, label, uikit.BadgeProps{Tone: tone})
 					if len(draft.CmdRules) > 1 && uikit.Button(c.Key("del-c"), locales.T("commonDelete"), uikit.ButtonProps{Variant: uikit.ButtonDangerPlain, Size: uikit.SizeSm}).Clicked() {

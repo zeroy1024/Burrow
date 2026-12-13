@@ -434,12 +434,16 @@ func TestModalBackdropBlurAndFallbacks(t *testing.T) {
 				t.Errorf("blurred white scrim = %v, want ~%v", rightFar, wantGlass)
 			}
 
-			// A thin icon stroke over transparent vibrancy chrome must blur cleanly
-			// with opaque output rather than ghosting its sharp pixels through SrcOver.
+			// A high-contrast thin stroke over transparent vibrancy chrome must blur
+			// cleanly with opaque output rather than ghosting sharp pixels through SrcOver.
+			stroke := black
+			if th.IsDark {
+				stroke = white
+			}
 			tt := ui.NewTester(func(c *ui.Context) {
 				Install(c)
 				c.Root().Background(ui.Transparent)
-				ui.Box(c).Absolute().Left(50).Top(20).Size(2, 40).Background(Color(black))
+				ui.Box(c).Absolute().Left(50).Top(20).Size(2, 40).Background(Color(stroke))
 				ui.Box(c).Absolute().Fill().Material(testBackdropMaterial{
 					modalBackdropMaterial: mat,
 					accelerated:           true,
@@ -447,13 +451,38 @@ func TestModalBackdropBlurAndFallbacks(t *testing.T) {
 			}, 100, 80)
 			tt.Frame()
 			img := tt.Image()
-			onStroke := color.NRGBA(img.RGBAAt(50, 40))
-			besideStroke := color.NRGBA(img.RGBAAt(52, 40))
-			if onStroke.A != 0xff {
-				t.Errorf("transparent chrome backdrop alpha = %d, want 255", onStroke.A)
+			onStrokeRaw := img.RGBAAt(50, 40)
+			besideStrokeRaw := img.RGBAAt(52, 40)
+			if onStrokeRaw.A != 0xff || besideStrokeRaw.A != 0xff {
+				t.Errorf("transparent chrome backdrop alpha = (%d, %d), want (255, 255)", onStrokeRaw.A, besideStrokeRaw.A)
 			}
+			onStroke, besideStroke := color.NRGBA(onStrokeRaw), color.NRGBA(besideStrokeRaw)
 			if jump := absDiffU8(besideStroke.R, onStroke.R); jump > 16 {
 				t.Errorf("sharp icon leaked through blurred transparent chrome: on=%v beside=%v (jump=%d)", onStroke, besideStroke, jump)
+			}
+
+			// Verify HiDPI (scale=2) keeps the blurred seam centered and opaque.
+			hi := ui.NewTester(func(c *ui.Context) {
+				Install(c)
+				ui.Row(c).Fill().Children(func() {
+					ui.Box(c).Width(100).FillHeight().Background(Color(black))
+					ui.Box(c).Width(100).FillHeight().Background(Color(white))
+				})
+				ui.Box(c).Absolute().Fill().Material(testBackdropMaterial{
+					modalBackdropMaterial: mat,
+					accelerated:           true,
+				})
+			}, 200, 120)
+			hi.SetScale(2)
+			hi.Frame()
+			hiImg := hi.Image()
+			hiLeft := hiImg.RGBAAt(196, 120)
+			hiRight := hiImg.RGBAAt(204, 120)
+			if hiLeft.A != 0xff || hiRight.A != 0xff {
+				t.Errorf("HiDPI backdrop alpha = (%d, %d), want (255, 255)", hiLeft.A, hiRight.A)
+			}
+			if jump := int(hiRight.R) - int(hiLeft.R); jump <= 0 || jump >= 140 {
+				t.Errorf("HiDPI blurred seam jump = %d (left=%v right=%v), want smooth partial blur", jump, hiLeft, hiRight)
 			}
 
 			wantFallback := theme.Composite(th.Color.Scrim, white)
@@ -480,7 +509,7 @@ func TestModalOverlayDismissRestoresFocusAndRespectsTranslucency(t *testing.T) {
 	th := theme.Light()
 	theme.Set(th)
 
-	var open, dismissed bool
+	var open, compact, childOpen, dismissed, childDismissed bool
 	translucent := false
 	tt := ui.NewTester(func(c *ui.Context) {
 		Install(c)
@@ -490,38 +519,93 @@ func TestModalOverlayDismissRestoresFocusAndRespectsTranslucency(t *testing.T) {
 			open = true
 		}
 		res := Modal(c, &open, ModalProps{
-			Title: "Session", Motion: MotionReduce,
+			Title: "Session", Compact: compact, Motion: MotionReduce,
 		}, func(ModalParts) {
 			Text(c, "Dialog body", TextProps{})
+			if Button(c, "Open Child", ButtonProps{}).Clicked() {
+				childOpen = true
+			}
 		})
 		if res.Dismissed {
 			dismissed = true
 		}
+		childRes := Modal(c.Key("child"), &childOpen, ModalProps{
+			Title: "Confirm", Compact: true, Motion: MotionReduce,
+		}, func(ModalParts) {
+			Text(c, "Child body", TextProps{})
+		})
+		if childRes.Dismissed {
+			childDismissed = true
+		}
 	}, 640, 480)
+	tt.Frame()
+
+	for _, tc := range []struct {
+		name        string
+		translucent bool
+		compact     bool
+		wantScrim   color.NRGBA
+	}{
+		{"opaque_regular", false, false, th.Color.Scrim},
+		{"translucent_regular_software_fallback", true, false, th.Color.Scrim},
+		{"opaque_compact", false, true, th.Color.Overlay.Backdrop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			translucent, compact = tc.translucent, tc.compact
+			open, childOpen, dismissed, childDismissed = false, false, false, false
+			tt.Frame()
+			if err := tt.Click("Open Dialog"); err != nil {
+				t.Fatalf("click opener: %v", err)
+			}
+			tt.Advance(300 * time.Millisecond)
+			if !tt.HasText("Dialog body") {
+				t.Fatal("modal body not visible after open")
+			}
+
+			gotRaw := tt.Image().RGBAAt(620, 460)
+			if gotRaw.A != 0xff {
+				t.Fatalf("modal scrim alpha = %d, want 255", gotRaw.A)
+			}
+			gotBg := color.NRGBA(gotRaw)
+			wantBg := theme.Composite(tc.wantScrim, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+			if absDiffU8(gotBg.R, wantBg.R) > 2 {
+				t.Errorf("modal scrim = %v, want ~%v", gotBg, wantBg)
+			}
+
+			// Clicking outside the panel on the backdrop must dismiss the modal cleanly.
+			tt.ClickAt(620, 460)
+			tt.Advance(300 * time.Millisecond)
+			if open || !dismissed {
+				t.Fatalf("after backdrop click: open=%v dismissed=%v, want false/true", open, dismissed)
+			}
+			if !tt.Focused("Open Dialog") {
+				t.Error("opener button did not regain focus after modal dismiss")
+			}
+		})
+	}
+
+	// Nested modals: clicking backdrop dismisses only the top child modal while keeping parent open.
+	translucent, compact = true, false
+	open, childOpen, dismissed, childDismissed = false, false, false, false
 	tt.Frame()
 	if err := tt.Click("Open Dialog"); err != nil {
 		t.Fatalf("click opener: %v", err)
 	}
 	tt.Advance(300 * time.Millisecond)
-	if !tt.HasText("Dialog body") {
-		t.Fatal("modal body not visible after open")
+	if err := tt.Click("Open Child"); err != nil {
+		t.Fatalf("click Open Child: %v", err)
 	}
-
-	// Verify solid scrim color outside the modal panel when translucency is disabled.
-	gotBg := color.NRGBA(tt.Image().RGBAAt(620, 460))
-	wantBg := theme.Composite(th.Color.Scrim, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
-	if absDiffU8(gotBg.R, wantBg.R) > 2 {
-		t.Errorf("opaque modal scrim = %v, want ~%v", gotBg, wantBg)
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText("Child body") {
+		t.Fatal("child modal body not visible")
 	}
-
-	// Clicking outside the panel on the backdrop must dismiss the modal cleanly.
 	tt.ClickAt(620, 460)
 	tt.Advance(300 * time.Millisecond)
-	if open || !dismissed {
-		t.Fatalf("after backdrop click: open=%v dismissed=%v, want false/true", open, dismissed)
+	if childOpen || !childDismissed {
+		t.Fatalf("child modal state after backdrop click: open=%v dismissed=%v, want false/true", childOpen, childDismissed)
 	}
-	if !tt.Focused("Open Dialog") {
-		t.Error("opener button did not regain focus after modal dismiss")
+	if !open || !tt.HasText("Dialog body") {
+		t.Fatal("parent modal unexpectedly closed when dismissing nested child modal")
 	}
 }
 

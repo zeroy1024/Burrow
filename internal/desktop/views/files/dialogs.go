@@ -124,7 +124,7 @@ func (v *View) renderActionModal(c *ui.Context) {
 			uikit.Text(c, message, uikit.TextProps{})
 		} else {
 			initial := ui.Local(parts.Panel, "uikit.file-action.initial-name", func() string { return dialog.name })
-			input := uikit.Input(c, &dialog.name, uikit.InputProps{Label: locales.T("commonName"), DeferStyle: true}).AutoFocus().FillWidth()
+			input := uikit.Input(c, &dialog.name, uikit.InputProps{Label: locales.T("commonName"), DeferStyle: true, ErrorAbove: true}).AutoFocus().FillWidth()
 			if input.Changed() {
 				dialog.errorText = locales.Text{}
 			}
