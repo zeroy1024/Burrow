@@ -31,25 +31,19 @@ html = (root / "website/index.html").read_text(encoding="utf-8")
 # Leave historical versions in the feature descriptions alone.
 html = re.sub(r'/releases/tag/v\d+\.\d+\.\d+"', f'/releases/tag/{tag}"', html)
 html = re.sub(r">v\d+\.\d+\.\d+<", f">{tag}<", html)
-if not release["prerelease"]:
-    html = html.replace('data-en="Preview">预览版', 'data-en="Stable">正式版')
-    html = html.replace('data-en="Developer preview">开发预览版', 'data-en="Stable release">正式版')
 (site / "index.html").write_text(html.replace("../assets/", "./assets/"), encoding="utf-8")
 app = (root / "website/app.js").read_text(encoding="utf-8")
-app = app.replace("../assets/", "./assets/").replace("../docs/screenshots/readme/", "./screenshots/")
+app = app.replace("../docs/screenshots/readme/", "./screenshots/")
 (site / "app.js").write_text(app, encoding="utf-8")
 for name in ("landscape.js", "style.css"):
     shutil.copyfile(root / "website" / name, site / name)
 
-(site / "assets/splash").mkdir(parents=True)
+(site / "assets").mkdir(parents=True)
 shutil.copyfile(root / "assets/icon.png", site / "assets/icon.png")
-for part in ("left-ear", "right-ear", "head", "prompt", "cursor"):
-    name = f"assets/splash/{part}.svg"
-    shutil.copyfile(root / name, site / name)
 
 screenshots = (
     "ssh-dark", "ssh-light", "files", "files-dark", "forward", "forward-light",
-    "gateway", "gateway-dark", "mcp", "mcp-light", "themes", "themes-dark",
+    "gateway", "gateway-dark", "mcp", "mcp-light", "approval", "themes", "themes-dark",
 )
 for locale in ("", "en"):
     folder = site / "screenshots" / locale

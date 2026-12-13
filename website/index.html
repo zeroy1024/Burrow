@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-Hans" data-theme="dark">
+<html lang="zh-Hans" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Burrow，一款原生 SSH 工作区，集成分屏终端、文件传输、主机监控和可选的本机 MCP 服务。">
+  <meta name="description" content="Burrow，一款原生 SSH 工作区，集成分屏终端、文件传输、端口转发、多跳网关和可选的本机 MCP 服务。">
   <title>Burrow — 原生 SSH 工作区</title>
   <link rel="icon" href="../assets/icon.png">
   <link rel="stylesheet" href="style.css">
@@ -11,200 +11,610 @@
   <script defer blocking="render" src="app.js"></script>
 </head>
 <body id="top">
-  <header class="bar">
+  <header class="bar" id="topbar">
     <div class="bar-inner wrap">
-      <a class="brand" href="#top"><span class="bunny" aria-hidden="true"></span>Burrow</a>
-      <nav id="menu" aria-label="导航" data-label="Navigation">
-        <a href="#workspace" data-en="Workspace">工作区</a>
-        <a href="#mcp" data-en="AI &amp; MCP">AI 协作</a>
-        <a href="#network" data-en="Gateways">连接网关</a>
-        <a data-doc="readme" href="https://github.com/zeroy1024/Burrow/blob/main/README.zh.md#使用文档"><span data-en="Docs">使用文档</span><i data-icon="external"></i></a>
-      </nav>
-      <div class="bar-tools">
-        <button id="language" aria-label="切换为英文" data-label="Switch to Simplified Chinese"><i data-icon="globe"></i><span data-en="中文">EN</span></button>
-        <button id="theme" aria-label="切换明暗外观" data-label="Toggle theme"><i data-icon="sun"></i></button>
-        <span class="separator"></span>
-        <a class="small-download" href="#download"><i data-icon="download"></i><span data-en="Download">下载</span></a>
-        <button id="menu-button" aria-label="导航菜单" data-label="Navigation menu" aria-controls="menu" aria-expanded="false"><i data-icon="menu"></i></button>
+      <div class="bar-left">
+        <a class="brand" href="#top" id="brand-top">
+          <img src="../assets/icon.png" alt="">
+          <span>Burrow</span>
+        </a>
+      </div>
+      <div class="bar-right">
+        <a class="bar-icon" href="https://github.com/zeroy1024/Burrow">GitHub</a>
+        <button class="bar-icon" id="lang-btn">EN</button>
+        <button class="bar-icon" id="theme-btn" data-en="Dark">深色</button>
+        <a class="bar-dl" href="#download" data-en="Download">下载</a>
       </div>
     </div>
   </header>
 
   <main>
-    <section class="hero">
-      <div class="mast">
-        <canvas id="landscape" aria-hidden="true"></canvas>
-        <canvas id="pulse" aria-hidden="true"></canvas>
-        <div class="intro wrap">
-          <div class="pitch">
-            <a class="release" href="https://github.com/zeroy1024/Burrow/releases/tag/v0.1.19">
-              <span class="release-dot"></span><span class="version">v0.1.19</span><span data-en="Preview">预览版</span><i data-icon="right"></i>
-            </a>
-            <h1>Burrow</h1>
-            <p class="tagline" data-en="Your native SSH workspace.">你的原生 SSH 工作区</p>
-            <p class="lede" data-en="Split terminals, transfer files and watch your servers live. All in one window on macOS and Windows.">分屏看日志，后台传文件，实时查看主机负载。<br>适用于 macOS 和 Windows。</p>
-            <div class="intro-actions">
-              <div class="picker">
-                <div class="split-button">
-                  <a id="primary" href="#download"><i data-icon="apple"></i><span>下载 macOS 版</span></a>
-                  <button id="more" aria-label="选择系统和安装包" data-label="Choose a platform" aria-expanded="false" aria-controls="packages"><i data-icon="down"></i></button>
-                </div>
-                <div id="packages" class="pop" hidden></div>
+    <!-- SCREEN 1: CLEAN GALLERY HERO + HALF-SCREEN PRINT DOT-MATRIX LOGO -->
+    <section class="hero-sec" id="hero-sec">
+      <div class="hero-canvas-layer" id="poster">
+        <canvas id="matrix" aria-hidden="true"></canvas>
+        <div class="crosshair" id="crosshair" aria-hidden="true"></div>
+      </div>
+
+      <div class="hero-grid wrap" id="hero-grid">
+        <div class="hero-copy" id="hero-copy">
+          <h1 class="hero-h1" data-en="Burrow<br>Native SSH workspace.">Burrow<br>原生 SSH 工作区。</h1>
+          <p class="hero-lead" data-en="Split terminals, file transfers, port forwarding, gateways, and local MCP. All in one native window.">
+            分屏终端、文件传输、端口转发、多跳网关与本机 MCP。一切都在同一个窗口里。
+          </p>
+          <div class="hero-cta-row">
+            <div class="picker">
+              <div class="cta-split">
+                <a id="primary-dl" href="#download">下载 macOS 版</a>
+                <button id="more-dl" aria-expanded="false" aria-label="选择系统和安装包" data-label="Choose a platform">▾</button>
               </div>
-              <a class="action github" href="https://github.com/zeroy1024/Burrow"><i data-icon="github"></i>GitHub<i data-icon="external"></i></a>
+              <div class="pop" id="dl-pop" hidden></div>
             </div>
+            <button class="cta-ghost" id="scroll-cue"><span data-en="Learn more ↓">了解详情 ↓</span></button>
           </div>
-          <button id="signal" aria-label="让 Burrow 发出连接信号" data-label="Send a connection pulse from Burrow"></button>
+          <p class="hero-meta"><a class="version" href="https://github.com/zeroy1024/Burrow/releases/tag/v0.1.19">v0.1.19</a> · <span data-en="macOS 13+ &amp; Windows · MIT License">macOS 13+ 与 Windows · MIT 开源</span></p>
         </div>
-        <button id="motion" aria-label="动画" data-label="Animation" aria-pressed="true">
-          <i data-icon="pause"></i><i data-icon="play"></i>
-        </button>
-      </div>
-      <div id="workspace" class="gallery wrap">
-        <div id="tabs" class="tabs" role="group" aria-label="工作区截图" data-label="Workspace screenshots"></div>
-        <button class="window" id="open-gallery" aria-label="放大查看应用截图" data-label="Enlarge screenshot">
-          <img id="shot" alt="" width="2880" height="1800" fetchpriority="high">
-          <span class="expand"><i data-icon="expand"></i></span>
-        </button>
-        <p class="shot-text" id="shot-desc" aria-live="polite"></p>
-      </div>
-    </section>
 
-    <section class="wrap flow" id="workflow" aria-labelledby="flow-title">
-      <div class="flow-copy">
-        <div class="kicker"><i data-icon="terminal"></i><span data-en="SSH workspace">SSH 工作区</span></div>
-        <h2 id="flow-title" data-en="Debug in one window.">在一个窗口里<br>排查问题</h2>
-        <div class="steps">
-          <article>
-            <h3><button data-step="0"><span data-en="Check both hosts side by side">并排查看两台主机</span></button></h3>
-            <p data-en="Follow the API logs next to a database shell. CPU, memory, and network charts update over the existing SSH connection.">一边跟踪 API 日志，一边查看数据库。复用已有的 SSH 连接，随时看到 Linux 主机的 CPU、内存和网络变化。</p>
-          </article>
-          <article>
-            <h3><button data-step="1"><span data-en="Keep uploads running">切回终端，传输继续</span></button></h3>
-            <p data-en="Drag a release into the remote pane. Pause, resume, and retry SFTP, FTP, or FTPS transfers from their own queues.">把发布包拖到远端目录，回到终端继续工作。SFTP、FTP 和 FTPS 任务都能在队列中暂停、继续和重试。</p>
-          </article>
-          <article>
-            <h3><button data-step="2"><span data-en="Connect your local tools">用本机工具访问内网</span></button></h3>
-            <p data-en="Forward a local port to PostgreSQL over SSH or start a local SOCKS5 proxy. Disconnect SSH to stop forwarding.">通过 SSH 将数据库端口转到本机，或启动 SOCKS5 代理。SSH 断开时，转发也会停止。</p>
-          </article>
-        </div>
+        <div class="hero-art-meta" aria-hidden="true"></div>
       </div>
-      <div class="focus-view">
-        <div class="focus-stage">
-          <button id="focus-shot" aria-label="展开当前场景的完整截图" data-label="View the full screenshot">
-            <img alt="" width="2880" height="1800" loading="lazy">
-          </button>
-        </div>
-        <div class="focus-meta"><span class="sample"><i></i><span data-en="Native macOS app · Sample data">macOS 原生界面 · 演示数据</span></span><span id="focus-count">01 / 03</span></div>
-      </div>
-    </section>
 
-    <section class="soft-section" id="mcp">
-      <div class="wrap panel-pair">
-        <div class="copy">
-          <div class="kicker"><i data-icon="bot"></i><span data-en="Local MCP server">本机 MCP 服务</span></div>
-          <h2 data-en="Choose what AI can run.">由你决定 AI<br>可以执行什么</h2>
-          <p data-en="Choose which hosts an AI client can access. Follow commands and output live, and ask for confirmation before a service restarts.">为 AI 客户端指定可用的连接，实时查看命令和输出。查日志可以直接放行，重启服务则需要你点头。</p>
-          <p class="minor" data-en="This demo runs locally. Manual approvals require Burrow v0.1.18 or later.">此演示仅在本地模拟。人工审批需要 Burrow v0.1.18 或更高版本。</p>
-          <a class="text-link" data-doc="mcp" href="https://github.com/zeroy1024/Burrow/blob/main/docs/mcp.zh.md"><span data-en="Read the MCP guide">查看 MCP 接入与权限说明</span><i data-icon="right"></i></a>
-        </div>
-        <div class="console">
-          <div class="console-head">
-            <span><i data-icon="bot"></i><b data-en="Release checks">发布检查</b><span class="code host">atlas-api</span></span>
-            <button id="reset" aria-label="重新播放演示" data-label="Replay demo"><i data-icon="reset"></i><span data-en="Replay">重演</span></button>
+      <!-- Quiet editorial chapter bar (tailored for Burrow's narrative order) -->
+      <div class="hero-index">
+        <div class="wrap hero-index-inner">
+          <div class="idx-links">
+            <a href="#workflow-sec"><em>01</em><span data-en="Workspace">工作区</span></a>
+            <a href="#gw-pillar"><em>02</em><span data-en="Gateways">连接网关</span></a>
+            <a href="#mcp-pillar"><em>03</em><span data-en="Local MCP">本机 MCP</span></a>
+            <a href="#sim-sec"><em>04</em><span data-en="Interactive">交互演示</span></a>
           </div>
-          <div class="log">
-            <div><i data-icon="check"></i><code>docker compose ps</code></div>
-            <samp>api&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Up 12 days (healthy)<br>worker&nbsp;&nbsp; Up 12 days (healthy)</samp>
-            <div><i data-icon="check"></i><code>curl -fsS localhost:8080/health</code></div>
-            <samp>database: ok &nbsp; cache: ok</samp>
-          </div>
-          <div class="decision" id="decision" data-state="waiting">
-            <div class="verdict" aria-live="polite"><i data-icon="shield"></i><strong id="state"></strong></div>
-            <code>docker compose restart worker</code>
-            <div class="decision-bar">
-              <small data-en="Simulation only">模拟请求</small>
-              <button id="deny" data-en="Deny">拒绝</button>
-              <button id="allow" data-en="Allow once">仅允许本次</button>
-              <button id="again" data-en="Try again" hidden>再试一次</button>
-            </div>
-          </div>
+          <button class="scroll-hint-btn" id="scroll-cue-bar" data-en="Scroll ↓">继续浏览 ↓</button>
         </div>
       </div>
     </section>
 
-    <section class="wrap network panel-pair" id="network">
-      <div class="copy">
-        <div class="kicker"><i data-icon="route"></i><span data-en="Connection gateways">连接网关</span></div>
-        <h2 data-en="Trace every hop.">连接前，先看清<br>每一跳</h2>
-        <p data-en="Chain SSH and SOCKS5 gateways, or start with WireGuard. Set a default route for Burrow or choose an exit for each host.">串联 SSH 跳板和 SOCKS5 代理，也可以用 WireGuard 作为第一跳。为整个应用设置默认出口，或单独指定某台主机的连接路径。</p>
-        <div class="routes" id="routes" role="group" aria-label="选择网关路径" data-label="Choose a route"></div>
-        <a class="text-link" data-doc="gateway" href="https://github.com/zeroy1024/Burrow/blob/main/docs/session-settings.zh.md"><span data-en="Read the gateway guide">阅读网关配置指南</span><i data-icon="right"></i></a>
-      </div>
-      <figure class="topology">
-        <div class="map-label"><span><i data-icon="route"></i><span data-en="Route preview">路径演示</span></span><span id="hop-label"></span></div>
-        <div id="map" role="img"></div>
-        <figcaption>
-          <span aria-live="polite" id="route-text"></span>
-          <button id="trace" aria-label="重演连接路径" data-label="Replay connection path"><i data-icon="reset"></i></button>
-        </figcaption>
-      </figure>
-    </section>
-
-    <section class="trust wrap" aria-label="本地数据和开源" data-label="Local data and open source">
-      <a data-doc="storage" href="https://github.com/zeroy1024/Burrow/blob/main/docs/storage.zh.md">
-        <i data-icon="lock"></i>
-        <div>
-          <h3><span data-en="Credentials stay on your device">凭据在本机加密保存</span><i data-icon="external"></i></h3>
-          <p data-en="Burrow encrypts saved passwords and managed private keys in a local vault. You can set an app password to unlock it.">Vault 在本机加密保存密码和托管私钥。你也可以设置应用密码，每次启动时手动解锁。</p>
-        </div>
-      </a>
-      <a data-doc="architecture" href="https://github.com/zeroy1024/Burrow/blob/main/README.zh.md#项目架构">
-        <i data-icon="source"></i>
-        <div>
-          <h3><span data-en="Open source under MIT">以 MIT 许可开源</span><i data-icon="external"></i></h3>
-          <p data-en="Explore the Go source and see how the desktop app and MCP server share connections and transfers.">从架构图读起，看看桌面界面和 MCP 服务怎样共用连接管理和文件传输。完整 Go 源码可在 GitHub 查看。</p>
-        </div>
-      </a>
-    </section>
-
-    <section id="download">
+    <!-- SCREEN 2: DAILY SSH WORKFLOW (FIRST EXPLAIN THE CORE PRODUCT) -->
+    <section id="workflow-sec">
       <div class="wrap">
-        <a class="final-bunny" href="#top" aria-label="回到顶部" data-label="Back to top"><span class="bunny" aria-hidden="true"></span></a>
-        <h2 data-en="Download Burrow">下载 Burrow</h2>
-        <p class="download-detail"><a class="version" href="https://github.com/zeroy1024/Burrow/releases/tag/v0.1.19">v0.1.19</a><span data-en="Developer preview">开发预览版</span><span data-en="MIT license">MIT 开源</span></p>
-        <div id="platforms"></div>
-        <p class="fine" data-en="The macOS build is self-signed and not notarized by Apple. Windows installers are unsigned and still awaiting native verification.">macOS 版本使用自签名，未经 Apple 公证。Windows 安装包未签名，仍待实机验证。</p>
-        <div class="more-links">
-          <a href="https://github.com/zeroy1024/Burrow/releases"><span data-en="All releases">全部版本</span><i data-icon="external"></i></a>
-          <a data-doc="platform" href="https://github.com/zeroy1024/Burrow/blob/main/docs/platform-support.zh.md"><span data-en="Platform support">平台支持</span><i data-icon="external"></i></a>
+        <div class="sec-kicker" data-en="01 · WORKSPACE">01 · 工作区</div>
+        <h2 class="sec-h2" data-en="One SSH session. Everything at hand.">一条 SSH 连接，搞定日常一切。</h2>
+        <p class="sec-sub" data-en="Terminals, files, port forwards, and live host metrics — united in one window, over the connection you already have.">
+          终端、文件、端口转发和主机状态，不再分散在四个应用里。连上就能直接工作。
+        </p>
+
+        <div class="wf-grid">
+          <div class="wf-steps" id="wf-steps">
+            <button class="wf-step" data-wf="0" aria-pressed="true">
+              <div class="wf-step-head"><span class="wf-num">01</span><h3 data-en="Split shells, live metrics">分屏看日志，顺带看负载</h3></div>
+              <div class="wf-body"><div class="wf-body-inner"><p data-en="Follow API logs next to a database shell. The sidebar streams CPU, memory, network, and processes over SSH — no remote agent.">左屏跟 API 日志，右屏查数据库。侧栏复用同一条 SSH 刷新 CPU、内存、网络与进程，不用在服务器装任何 Agent。</p></div></div>
+            </button>
+            <button class="wf-step" data-wf="1" aria-pressed="false">
+              <div class="wf-step-head"><span class="wf-num">02</span><h3 data-en="Dual-pane files, queued cleanly">双栏传文件，队列稳稳跑</h3></div>
+              <div class="wf-body"><div class="wf-body-inner"><p data-en="Browse local and remote folders over SFTP, FTP, or FTPS. Every upload and download stays in one queue you can pause or retry.">左侧本地目录，右侧远端目录，支持 SFTP、FTP 与 FTPS。上传下载统一进入底部队列，随时看速度、暂停或重试。</p></div></div>
+            </button>
+            <button class="wf-step" data-wf="2" aria-pressed="false">
+              <div class="wf-step-head"><span class="wf-num">03</span><h3 data-en="Port forwards, right below">端口转发，就在终端下面</h3></div>
+              <div class="wf-body"><div class="wf-body-inner"><p data-en="Skip memorizing tunnel flags. Start local forwards or a SOCKS5 proxy under your shell with live reachability — stops on disconnect.">不用背一长串隧道参数。在终端下方直接开启本地端口映射或 SOCKS5 代理，目标是否可达一眼看清，断连自动停止。</p></div></div>
+            </button>
+            <button class="wf-step" data-wf="3" aria-pressed="false">
+              <div class="wf-step-head"><span class="wf-num">04</span><h3 data-en="Light and dark, tuned separately">明暗两套配色，各自独立</h3></div>
+              <div class="wf-body"><div class="wf-body-inner"><p data-en="Includes Catppuccin, Dracula, Nord, and custom imports. Pair separate palettes, fonts, and cursors for light and dark mode live.">内置 Catppuccin、Dracula 与 Nord，也支持导入自定义主题。浅色和深色外观各自绑定配色、字体与光标，改完立刻生效。</p></div></div>
+            </button>
+          </div>
+
+          <div class="wf-stage" id="wf-stage">
+            <div class="wf-deck">
+              <span class="wf-ghost wf-ghost-2" aria-hidden="true"></span>
+              <span class="wf-ghost wf-ghost-1" aria-hidden="true"></span>
+              <button class="wf-viewport" id="wf-viewport" aria-label="点击查看 2880×1800 完整原图">
+                <span class="wf-slide" id="wf-active-slide"><img id="wf-img" width="2880" height="1800" alt="Burrow 工作区"></span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
+    </section>
+
+    <!-- SCREEN 3: BURROW'S TWO STANDOUT PILLARS (GATEWAYS & LOCAL MCP) -->
+    <section class="sec" id="deep-sec" style="padding-top:20px">
+      <div class="wrap pillar-stack">
+        <!-- PILLAR A: CONNECTION GATEWAYS -->
+        <article class="pillar-box reveal-section" id="gw-pillar">
+          <div class="gw-theater-top">
+            <div>
+              <div class="sec-kicker" data-en="02 · GATEWAYS">02 · 连接网关</div>
+              <h3 data-en="See every hop before you connect.">每一跳，连接前就看得清。</h3>
+              <p data-en="Chain SSH bastions and SOCKS5 proxies, or enter through WireGuard. Set one default exit for the app, or choose a route per host.">
+                串联 SSH 跳板机和 SOCKS5 代理，或者直接从 WireGuard 进入内网。你可以设一个全局默认出口，也可以为单台主机指定路径。
+              </p>
+            </div>
+            <div class="gw-route-bar">
+              <div class="route-pills" id="route-pills" role="group" aria-label="选择网关链路"><span class="pill-glide" id="route-glide" aria-hidden="true"></span></div>
+              <div class="route-readout" id="route-readout"></div>
+            </div>
+          </div>
+          <div class="gw-theater-shot">
+            <button class="shot-frame" data-zoom="gateway" aria-label="点击查看完整连接网关截图">
+              <img id="pillar-gw-img" width="2880" height="1800" alt="Burrow 连接网关界面">
+            </button>
+          </div>
+        </article>
+
+        <!-- PILLAR B: LOCAL MCP & MANUAL APPROVAL -->
+        <article class="pillar-box reveal-section" id="mcp-pillar">
+          <div class="mcp-theater">
+            <div>
+              <div class="sec-kicker" data-en="03 · LOCAL MCP">03 · 本机 MCP</div>
+              <h3 data-en="Decide what AI can run.">AI 能跑什么，由你点头。</h3>
+              <p data-en="Off by default, and bound only to 127.0.0.1. Choose which hosts AI can reach: read-only checks pass while restarts pause for your confirmation.">
+                默认关闭，开启后也只监听 127.0.0.1。你可以为 AI 客户端指定能访问的主机：查日志按规则直接放行，遇到重启或写操作则弹出原文等你确认。
+              </p>
+              <div class="policy-list">
+                <div class="policy-row" style="--rv-d:.06s">
+                  <code>docker compose ps</code>
+                  <span class="p-badge p-ok" data-en="Auto allow">策略放行</span>
+                </div>
+                <div class="policy-row" style="--rv-d:.14s">
+                  <code>curl -fsS localhost:8080/health</code>
+                  <span class="p-badge p-ok" data-en="Auto allow">策略放行</span>
+                </div>
+                <div class="policy-row" style="--rv-d:.22s">
+                  <code>docker compose restart worker</code>
+                  <span class="p-badge p-ask" data-en="Manual approval">人工审批</span>
+                </div>
+              </div>
+              <a class="doc-link" data-doc="mcp" href="https://github.com/zeroy1024/Burrow/blob/main/docs/mcp.zh.md" data-en="Read the MCP guide →">阅读 MCP 与权限文档 →</a>
+            </div>
+
+            <div class="mcp-visual">
+              <button class="mcp-back" data-zoom="mcp" aria-label="查看完整 MCP 会话界面">
+                <img id="pillar-mcp-img" width="2880" height="1800" alt="Burrow MCP 实时会话">
+              </button>
+              <button class="mcp-front" data-zoom="approval" aria-label="查看完整审批弹窗截图">
+                <img id="pillar-ap-img" alt="Burrow MCP 审批弹窗">
+              </button>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- SCREEN 4: CLIMAX — NOW TRY THE 1:1 PURE HTML INTERACTIVE BURROW APP -->
+    <section id="sim-sec">
+      <div class="wrap">
+        <div class="sim-top">
+          <div>
+            <div class="sec-kicker" data-en="04 · INTERACTIVE">04 · 交互演示</div>
+            <h2 class="sec-h2" data-en="Try it right here.">先上手试一试。</h2>
+            <p class="sec-sub" data-en="Click through a live preview of Burrow below. Switch views, filter hosts, run a command in the shell, or review an MCP approval prompt.">
+              下方是一个可操作的 Burrow 界面预览。切换左侧视图、筛选主机、在终端里敲两条命令，或者点开一次 MCP 审批弹窗试试。
+            </p>
+          </div>
+          <div class="sim-guides" id="sim-guides">
+            <span class="pill-glide" id="sim-glide" aria-hidden="true"></span>
+            <button class="sim-pill" data-simview="ssh" aria-pressed="true" data-en="Terminal">分屏终端</button>
+            <button class="sim-pill" data-simview="forward" aria-pressed="false" data-en="Forwarding">端口转发</button>
+            <button class="sim-pill" data-simview="files" aria-pressed="false" data-en="Transfers">文件队列</button>
+            <button class="sim-pill" data-simview="gateway" aria-pressed="false" data-en="Gateways">连接网关</button>
+            <button class="sim-pill" data-simview="mcp" aria-pressed="false" data-en="MCP Approval">MCP 审批</button>
+            <button class="sim-pill" data-simview="themes" aria-pressed="false" data-en="Themes">终端配色</button>
+          </div>
+        </div>
+
+        <div class="stage-cradle">
+          <div class="burrow-win" id="burrow-win" aria-label="Burrow 桌面端 1:1 交互复刻">
+            <div class="bw-titlebar">
+              <div class="bw-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+              <button class="bw-ibtn" id="bw-toggle-sider" aria-pressed="true" title="显示/隐藏侧栏" data-bico="panel-left"></button>
+              <div class="bw-tabs" id="bw-tabs">
+                <button class="bw-tab" data-btab="atlas-api" aria-selected="true"><span data-bico="layout-grid" data-bsz="sm"></span>atlas-api <span style="opacity:.6">+1</span><span style="opacity:.45;margin-left:2px">×</span></button>
+                <button class="bw-tab" data-btab="canary-api" aria-selected="false"><span class="bw-dot-on"></span>canary-api</button>
+                <button class="bw-tab" data-btab="metrics" aria-selected="false"><span class="bw-dot-on"></span>metrics</button>
+                <button class="bw-ibtn" title="新建标签" data-bico="plus" data-bsz="sm"></button>
+              </div>
+              <div class="bw-tabs" id="bw-file-tabs" hidden>
+                <button class="bw-tab" data-ftab="atlas-api" aria-selected="true"><span class="bw-dot-on"></span>atlas-api<span style="opacity:.45;margin-left:2px">×</span></button>
+                <button class="bw-tab" data-ftab="atlas-web" aria-selected="false"><span class="bw-dot-on"></span>atlas-web</button>
+                <button class="bw-tab" data-ftab="canary-api" aria-selected="false"><span class="bw-dot-on"></span>canary-api</button>
+                <button class="bw-ibtn" title="新建连接" data-bico="plus" data-bsz="sm"></button>
+              </div>
+              <div class="bw-tb-right" id="bw-tb-right">
+                <button class="bw-ibtn" id="bw-tb-mcp" title="AI / MCP 会话" data-bico="bot"></button>
+                <button class="bw-ibtn" id="bw-tb-fwd" aria-pressed="false" title="展开/收起端口转发" data-bico="route"></button>
+                <button class="bw-ibtn" id="bw-tb-stats" aria-pressed="true" title="显示/隐藏服务器状态" data-bico="activity"></button>
+              </div>
+            </div>
+
+            <div class="bw-body">
+              <div class="bw-rail" id="bw-rail">
+                <span class="bw-rail-pill" id="bw-rail-pill" aria-hidden="true"></span>
+                <button class="bw-rail-btn" data-brail="ssh" aria-pressed="true" title="远程会话" data-bico="square-terminal" data-bsz="lg"></button>
+                <button class="bw-rail-btn" data-brail="files" aria-pressed="false" title="文件传输" data-bico="folder-sync" data-bsz="lg"></button>
+                <button class="bw-rail-btn" data-brail="gateway" aria-pressed="false" title="连接网关" data-bico="route" data-bsz="lg"></button>
+                <button class="bw-rail-btn" data-brail="mcp" aria-pressed="false" title="本机 MCP 服务" data-bico="mcp" data-bsz="lg"></button>
+                <span class="bw-rail-spacer"></span>
+                <button class="bw-rail-btn" data-brail="themes" aria-pressed="false" title="终端配色" data-bico="settings" data-bsz="lg"></button>
+              </div>
+
+              <div class="bw-stage">
+                <!-- VIEW 1: SPLIT TERMINAL -->
+                <div class="bw-view" id="bview-ssh">
+                  <aside class="bw-card bw-sider" id="bw-ssh-sider">
+                    <div class="bw-sider-top">
+                      <span class="bw-sider-title" data-en="Remote Hosts">远程会话</span>
+                      <button class="bw-plus" title="新建主机" data-bico="plus" data-bsz="sm"></button>
+                    </div>
+                    <div class="bw-search">
+                      <span data-bico="search" data-bsz="sm"></span>
+                      <input id="bw-host-search" type="text" placeholder="搜索主机、标签" data-ph-en="Search hosts, tags" autocomplete="off">
+                      <kbd>⌘F</kbd>
+                    </div>
+                    <div class="bw-scroll" id="bw-host-tree"></div>
+                  </aside>
+
+                  <div class="bw-ssh-col">
+                    <div class="bw-panes" id="bw-panes">
+                      <div class="bw-pane focused" id="bw-pane-1">
+                        <div class="bw-pane-head">
+                          <div class="bw-pane-left">
+                            <span class="bw-kbd">⌘1</span>
+                            <strong id="bp1-name">atlas-api</strong>
+                            <span class="mono" style="font-size:10.5px;opacity:.6" id="bp1-addr">deploy@192.0.2.20:22</span>
+                          </div>
+                          <div class="bw-pane-acts">
+                            <button id="bw-toggle-split" title="切换单/双分屏" data-bico="columns-2" data-bsz="xs"></button>
+                            <button title="最大化" data-bico="maximize-2" data-bsz="xs"></button>
+                            <button title="关闭" data-bico="x" data-bsz="xs"></button>
+                          </div>
+                        </div>
+                        <div class="bw-term-body" id="bp1-scroll">
+                          <div id="bp1-out"></div>
+                          <form class="bw-cmd-form" id="bw-cmd-form">
+                            <span id="bp1-prompt" style="font-weight:600">deploy@atlas-api:/srv/app#</span>
+                            <input class="bw-cmd-in" id="bw-cmd-in" type="text" autocomplete="off" spellcheck="false" placeholder="help / ps / uptime">
+                          </form>
+                        </div>
+                        <div class="bw-pane-foot">
+                          <div class="bw-foot-stat">
+                            <span class="bw-foot-pill">● <span data-en="Connected">已连接</span></span>
+                            <span><i data-bico="zap" data-bsz="xs"></i>15 ms</span>
+                            <span><i data-bico="cpu" data-bsz="xs"></i><b id="bf-cpu" style="font-weight:400">26%</b></span>
+                            <span><i data-bico="memory-stick" data-bsz="xs"></i><b id="bf-mem" style="font-weight:400">42%</b></span>
+                          </div>
+                          <span>57 × 38</span>
+                        </div>
+                      </div>
+
+                      <div class="bw-pane" id="bw-pane-2">
+                        <div class="bw-pane-head">
+                          <div class="bw-pane-left">
+                            <span class="bw-kbd">⌘2</span>
+                            <strong>atlas-db</strong>
+                            <span class="mono" style="font-size:10.5px;opacity:.6">deploy@192.0.2.21:22</span>
+                          </div>
+                          <div class="bw-pane-acts">
+                            <button title="关闭分屏" id="bw-close-p2" data-bico="x" data-bsz="xs"></button>
+                          </div>
+                        </div>
+                        <div class="bw-term-body" id="bp2-out"></div>
+                        <div class="bw-pane-foot">
+                          <div class="bw-foot-stat">
+                            <span class="bw-foot-pill">● <span data-en="Connected">已连接</span></span>
+                            <span><i data-bico="zap" data-bsz="xs"></i>18 ms</span>
+                            <span><i data-bico="cpu" data-bsz="xs"></i>13%</span>
+                            <span><i data-bico="memory-stick" data-bsz="xs"></i>36%</span>
+                          </div>
+                          <span>55 × 38</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="bw-card bw-fwd-card collapsed" id="bw-fwd-card">
+                      <div class="bw-fwd-head">
+                        <div style="display:flex;align-items:center;gap:6px">
+                          <span style="color:var(--bw-blue-txt)" data-bico="route" data-bsz="sm"></span>
+                          <strong data-en="Port Forwarding">端口转发</strong>
+                          <span class="mono" style="font-size:11px;color:var(--bw-muted)" id="bw-fwd-host">atlas-api</span>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:8px;color:var(--bw-sec);font-size:11px">
+                          <span id="bw-fwd-cnt">2 条运行</span>
+                          <button class="bw-ibtn" id="bw-fwd-close" style="width:20px;height:20px" data-bico="x" data-bsz="xs"></button>
+                        </div>
+                      </div>
+                      <div id="bw-fwd-rows"></div>
+                    </div>
+                  </div>
+
+                  <aside class="bw-card bw-stats" id="bw-stats-card">
+                    <div class="bw-st-head">
+                      <div class="bw-os-tile" id="bs-os-tile"></div>
+                      <div style="min-width:0">
+                        <div style="font-weight:600;font-size:12px" data-en="Server Status">服务器状态</div>
+                        <div class="mono" style="font-size:10px;color:var(--bw-muted)" id="bs-host">atlas-api</div>
+                      </div>
+                      <span class="bw-st-live"><span class="bw-dot-on"></span><span data-en="Live">实时</span></span>
+                    </div>
+                    <div>
+                      <div class="bw-st-lbl"><span>CPU</span><span id="bs-cores">8 核</span></div>
+                      <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:4px">
+                        <span class="bw-st-val" id="bs-cpu">26%</span>
+                        <div style="text-align:right;font-size:9.5px;color:var(--bw-muted);line-height:1.3">
+                          <div data-en="Load 1·5·15">负载 1 · 5 · 15</div>
+                          <div class="mono" style="color:var(--bw-sec)" id="bs-load">0.83 0.62 0.51</div>
+                        </div>
+                      </div>
+                      <svg id="bs-cpu-wave" viewBox="0 0 172 34" style="width:100%;height:34px;margin-top:5px;fill:none;stroke:var(--bw-blue);stroke-width:1.5"></svg>
+                      <div class="bw-st-lbl" style="font-size:9.5px;color:var(--bw-muted)"><span data-en="Last 2m · 0–100%">约 2 分钟 · 0-100%</span><span id="bs-peak">峰值 45%</span></div>
+                    </div>
+                    <div>
+                      <div class="bw-st-lbl"><span data-en="Memory">内存</span><strong style="color:var(--bw-ink)" id="bs-mem">42%</strong></div>
+                      <div class="bw-meter"><i id="bs-mem-bar" style="width:42%"></i></div>
+                      <div class="bw-st-lbl" style="font-size:9.5px;margin-top:3px;color:var(--bw-muted)"><span id="bs-mem-used">6.7 / 16.0 GB</span><span id="bs-mem-free">可用 9.3 GB</span></div>
+                    </div>
+                    <div>
+                      <div class="bw-st-lbl"><span data-en="Disk /">磁盘 /</span><strong style="color:var(--bw-ink)" id="bs-disk">43%</strong></div>
+                      <div class="bw-meter"><i id="bs-disk-bar" style="width:43%"></i></div>
+                      <div class="bw-st-lbl" style="font-size:9.5px;margin-top:3px;color:var(--bw-muted)"><span>51.6 / 120.0 GB</span><span class="mono">/dev/vda1</span></div>
+                    </div>
+                    <div>
+                      <div class="bw-st-lbl"><span data-en="Network">网络</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="Default route">默认路由接口</span></div>
+                      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;font-size:10px">
+                        <div><span style="color:var(--bw-muted)" data-en="↓ Down">↓ 下行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-down">4.2 MB/s</div></div>
+                        <div><span style="color:var(--bw-muted)" data-en="↑ Up">↑ 上行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-up">894.0 KB/s</div></div>
+                      </div>
+                      <svg viewBox="0 0 172 18" style="width:100%;height:18px;margin-top:3px;fill:none;stroke-width:1.4">
+                        <path d="M0 12 L18 10 L36 13 L54 8 L72 11 L90 7 L108 10 L126 12 L144 9 L172 10" stroke="var(--bw-blue)"/>
+                        <path d="M0 15 L18 14 L36 16 L54 13 L72 15 L90 12 L108 14 L126 15 L144 13 L172 14" stroke="var(--bw-violet)" opacity=".85"/>
+                      </svg>
+                    </div>
+                    <div>
+                      <div class="bw-st-lbl" style="margin-bottom:4px"><span data-en="Top Processes">进程 Top</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="156 procs · CPU">156 个进程 · CPU</span></div>
+                      <div id="bs-procs"></div>
+                    </div>
+                    <div style="border-top:1px solid var(--bw-divider);padding-top:7px">
+                      <div class="bw-st-lbl" style="margin-bottom:3px"><span data-en="System">系统</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="Up 19d 0h">运行 19 天 0 小时</span></div>
+                      <div class="bw-sys-row"><span>OS</span><span id="bs-os-name">Ubuntu 24.04 LTS</span></div>
+                      <div class="bw-sys-row"><span data-en="Kernel">内核</span><span>6.8.0-87-generic</span></div>
+                      <div class="bw-sys-row"><span data-en="Arch">架构</span><span>x86_64</span></div>
+                    </div>
+                  </aside>
+                </div>
+
+                <!-- VIEW 2: FILES -->
+                <div class="bw-view" id="bview-files" hidden>
+                  <aside class="bw-card bw-sider" id="bw-files-sider">
+                    <div class="bw-sider-top"><span class="bw-sider-title" data-en="File Transfer">文件传输</span><button class="bw-plus" data-bico="plus" data-bsz="sm"></button></div>
+                    <div class="bw-search"><span data-bico="search" data-bsz="sm"></span><input type="text" placeholder="搜索站点、标签" readonly><kbd>⌘F</kbd></div>
+                    <div class="bw-scroll" id="bw-file-sites"></div>
+                  </aside>
+                  <div class="bw-files-col">
+                    <div class="bw-fp-grid">
+                      <div class="bw-card bw-fp-card">
+                        <div class="bw-fp-head"><strong data-en="Local">本地</strong><div class="bw-crumb"><span data-bico="laptop" data-bsz="xs"></span>Users › demo › Projects › atlas</div><span style="color:var(--bw-muted)" data-bico="refresh-cw" data-bsz="xs"></span></div>
+                        <div class="bw-ftbl-head"><span data-en="Name ⌃">名称 ⌃</span><span data-en="Size">大小</span><span style="text-align:right" data-en="Action">操作</span></div>
+                        <div class="bw-scroll" id="bw-local-list"></div>
+                      </div>
+                      <div class="bw-card bw-fp-card active">
+                        <div class="bw-fp-head"><span class="bw-remote-tag" data-en="Remote">远程</span><div class="bw-crumb"><span data-bico="server" data-bsz="xs"></span><span id="bw-remote-crumb">atlas-api › srv › app</span></div><span style="color:var(--bw-muted)" data-bico="folder-plus" data-bsz="xs"></span></div>
+                        <div class="bw-ftbl-head"><span data-en="Name ⌃">名称 ⌃</span><span data-en="Size">大小</span><span style="text-align:right" data-en="Modified">修改时间</span></div>
+                        <div class="bw-scroll" id="bw-remote-list"></div>
+                      </div>
+                    </div>
+                    <div class="bw-card bw-dock">
+                      <div class="bw-fwd-head">
+                        <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--bw-sec)" data-bico="folder-sync" data-bsz="sm"></span><strong data-en="Transfers">传输</strong><span class="bw-kbd" id="bq-total">全部 3</span><span style="font-size:11px;color:var(--bw-sec)" id="bq-running">进行中 2</span></div>
+                        <span class="mono" style="font-size:11px;color:var(--bw-blue-txt)" id="bq-speed">总速度 10.0 MB/s · 剩余约 00:23</span>
+                      </div>
+                      <div class="bw-scroll" id="bw-queue-list"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- VIEW 3: GATEWAYS -->
+                <div class="bw-view" id="bview-gateway" hidden>
+                  <div class="bw-gw-wrap">
+                    <div class="bw-card bw-gw-top">
+                      <span style="color:var(--bw-sec)" data-bico="route" data-bsz="sm"></span>
+                      <strong data-en="Default Exit">应用默认出口</strong>
+                      <span class="bw-gw-select"><span data-en="Direct · No gateway">直连 · 不经过网关</span><i data-bico="chevron-down" data-bsz="xs"></i></span>
+                      <span style="color:var(--bw-muted);font-size:11px" data-en="Connections go directly from this Mac">连接直接从本机发出</span>
+                      <span style="margin-left:auto;font-size:11px;color:var(--bw-sec)" data-en="Default 14 · Gateways 4 · <b style=&quot;color:var(--bw-green-txt)&quot;>Active 2</b>">跟随默认 14 · 网关 4 · <b style="color:var(--bw-green-txt)">使用中 2</b></span>
+                    </div>
+                    <div class="bw-gw-body">
+                      <aside class="bw-card bw-sider"><div class="bw-sider-top"><span class="bw-sider-title" data-en="Gateways">网关</span><button class="bw-plus" data-bico="plus" data-bsz="sm"></button></div><div class="bw-scroll" id="bw-gw-list"></div></aside>
+                      <div class="bw-card bw-gw-detail">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+                          <div style="display:flex;align-items:center;gap:10px">
+                            <div class="bw-os-tile" id="bgw-ico" style="width:30px;height:30px;background:var(--bw-violet-sub);color:var(--bw-violet)"></div>
+                            <div>
+                              <div style="display:flex;align-items:center;gap:8px"><strong style="font-size:14px" id="bgw-name">Atlas LAN</strong><span class="mono" style="font-size:11px;color:var(--bw-sec)" id="bgw-proto">SOCKS5</span><span style="font-size:11px;color:var(--bw-green-txt)">● 使用中</span></div>
+                              <div class="mono" style="font-size:11px;color:var(--bw-muted)" id="bgw-addr">192.0.2.61:1080</div>
+                            </div>
+                          </div>
+                          <div style="display:flex;gap:6px">
+                            <button class="bw-btn-ctrl" id="bgw-test"><span data-bico="play" data-bsz="xs"></span><span data-en="Test">测试连接</span></button>
+                            <button class="bw-btn-ctrl"><span data-bico="pencil" data-bsz="xs"></span><span data-en="Edit">编辑</span></button>
+                          </div>
+                        </div>
+                        <div id="bgw-test-out" class="mono" style="font-size:11px;color:var(--bw-green-txt)" hidden></div>
+                        <div>
+                          <div style="font-size:12px;font-weight:600;margin-bottom:8px"><span data-en="Outbound Path">连接路径</span> <span style="font-weight:400;color:var(--bw-muted);font-size:11px;margin-left:6px" data-en="Hop sequence for terminals, transfers, and MCP">终端、文件传输和 MCP 经此网关时的出站顺序</span></div>
+                          <div class="bw-gw-path-box"><div class="hop-row" id="bgw-hops"></div></div>
+                        </div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;font-size:11.5px;border-top:1px solid var(--bw-divider);padding-top:12px" id="bgw-cfg"></div>
+                        <div class="bw-ref-grid">
+                          <div class="bw-ref-box"><div style="font-size:11px;color:var(--bw-muted);margin-bottom:6px">主机与站点 · 6</div><div class="bw-sys-row"><span>atlas-web</span><span>SSH 主机</span></div><div class="bw-sys-row"><span>atlas-worker</span><span>SSH 主机</span></div><div class="bw-sys-row"><span>metrics</span><span>SSH 主机</span></div></div>
+                          <div class="bw-ref-box"><div style="font-size:11px;color:var(--bw-muted);margin-bottom:6px">运行中 · 2</div><div class="bw-sys-row"><span>终端与可恢复标签</span><span>关闭后解除</span></div><div class="bw-sys-row"><span>文件会话与传输队列</span><span>关闭后解除</span></div></div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- VIEW 4: MCP -->
+                <div class="bw-view" id="bview-mcp" hidden>
+                  <div class="bw-mcp-wrap">
+                    <div class="bw-card bw-mcp-head">
+                      <div class="bw-mcp-row1">
+                        <button class="bw-switch" id="bmcp-sw" aria-pressed="true" aria-label="启停 MCP 服务"></button>
+                        <strong data-en="MCP Server">MCP 服务</strong>
+                        <span id="bmcp-st" style="color:var(--bw-green-txt)">● 运行中</span>
+                        <span style="color:var(--bw-muted)" data-en="Listen">监听地址</span>
+                        <code style="padding:2px 6px;border-radius:5px;background:var(--bw-field);border:1px solid var(--bw-border)">127.0.0.1:7801</code>
+                        <span style="color:var(--bw-muted)" data-en="Uptime <b style=&quot;color:var(--bw-ink);font-weight:500&quot;>2h17m39s</b>">运行时长 <b style="color:var(--bw-ink);font-weight:500">2h17m39s</b></span>
+                        <span style="color:var(--bw-muted)" id="bmcp-cnt">今日调用 <b style="color:var(--bw-ink)">46</b> · 拦截 <b style="color:var(--bw-amber-txt)">2</b></span>
+                      </div>
+                      <div class="bw-mcp-tabs">
+                        <span class="bw-mcp-tab"><i data-bico="key-round" data-bsz="xs"></i><span data-en="API Keys 2">授权密钥 2</span></span>
+                        <span class="bw-mcp-tab"><i data-bico="shield" data-bsz="xs"></i><span data-en="Policies 3">访问策略 3</span></span>
+                        <span class="bw-mcp-tab"><i data-bico="file-text" data-bsz="xs"></i><span data-en="Audit 46">审计记录 46</span></span>
+                        <span class="bw-mcp-tab active"><i data-bico="bot" data-bsz="xs"></i><span data-en="AI Sessions 5">AI 会话 5</span></span>
+                        <button class="bw-mcp-tab pending" id="bmcp-open-ap"><i data-bico="shield" data-bsz="xs"></i><span data-en="Pending 1 · Click to review">待审批 1 · 点击体验弹窗</span></button>
+                      </div>
+                    </div>
+                    <div class="bw-mcp-body">
+                      <aside class="bw-card bw-sider">
+                        <div class="bw-sider-top"><span class="bw-sider-title" data-en="AI Sessions">AI 会话</span><span style="color:var(--bw-muted)">5</span></div>
+                        <button class="bw-host-row" aria-selected="true"><div class="bw-os-tile" style="background:var(--bw-blue-sub);color:var(--bw-blue-txt)" data-bico="square-terminal" data-bsz="sm"></div><div class="bw-host-meta"><span class="bw-host-name">atlas-api</span><span class="bw-host-sub">发布检查 · 运行中</span></div></button>
+                        <button class="bw-host-row" aria-selected="false"><div class="bw-os-tile" style="background:var(--bw-control);color:var(--bw-sec)" data-bico="square-terminal" data-bsz="sm"></div><div class="bw-host-meta"><span class="bw-host-name">atlas-db</span><span class="bw-host-sub">发布检查 · 09:40</span></div></button>
+                        <button class="bw-host-row" aria-selected="false"><div class="bw-os-tile" style="background:var(--bw-control);color:var(--bw-sec)" data-bico="square-terminal" data-bsz="sm"></div><div class="bw-host-meta"><span class="bw-host-name">canary-api</span><span class="bw-host-sub">运维助手 · 09:26</span></div></button>
+                      </aside>
+                      <div class="bw-card bw-mcp-stream" id="bmcp-stream"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- VIEW 5: THEMES -->
+                <div class="bw-view" id="bview-themes" hidden>
+                  <aside class="bw-card bw-set-nav">
+                    <div class="bw-sider-top"><span class="bw-sider-title" data-en="Settings">设置</span></div>
+                    <div class="bw-search"><span data-bico="search" data-bsz="sm"></span><input type="text" placeholder="搜索设置" readonly><kbd>⌘F</kbd></div>
+                    <div style="display:flex;flex-direction:column;gap:2px">
+                      <span class="bw-set-item"><i data-bico="settings" data-bsz="sm"></i><span data-en="General">通用</span></span>
+                      <span class="bw-set-item"><i data-bico="palette" data-bsz="sm"></i><span data-en="Appearance">外观</span></span>
+                      <span class="bw-set-item active"><i data-bico="square-terminal" data-bsz="sm"></i><span data-en="Terminal">终端</span></span>
+                      <span class="bw-set-item"><i data-bico="folder-sync" data-bsz="sm"></i><span data-en="Transfers">文件传输</span></span>
+                      <span class="bw-set-item"><i data-bico="lock" data-bsz="sm"></i><span data-en="Vault &amp; Keys">密钥与凭据</span></span>
+                      <span class="bw-set-item"><i data-bico="info" data-bsz="sm"></i><span data-en="About">关于</span></span>
+                    </div>
+                    <div id="bset-ver" style="margin-top:auto;font-size:10.5px;color:var(--bw-muted);padding:4px 8px">Burrow v0.1.19</div>
+                  </aside>
+                  <div class="bw-card bw-set-main">
+                    <div>
+                      <div style="font-size:15px;font-weight:620" data-en="Terminal">终端</div>
+                      <div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px" data-en="Palette, background, font and cursor · Applies live to Split Terminal">配色、背景、字体与光标 · 切换后立即同步到「分屏终端」</div>
+                    </div>
+                    <div style="border-radius:9px;border:1px solid var(--bw-border);background:var(--bw-sunken);padding:10px 12px">
+                      <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--bw-muted);margin-bottom:8px"><span data-en="Preview">预览</span><span class="mono" id="bset-meta">Catppuccin Latte · JetBrains Mono 13.0 / 20</span></div>
+                      <div id="bset-preview" style="border-radius:7px;padding:12px 14px;font-family:var(--mono);font-size:11.5px;line-height:1.65;white-space:pre-wrap;border:1px solid var(--bw-border)"></div>
+                    </div>
+                    <div>
+                      <div style="font-size:12px;font-weight:600;margin-bottom:8px" data-en="Color Schemes">配色方案</div>
+                      <div class="bw-scheme-grid" id="bset-cards"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- In-App Approval Modal -->
+            <div class="bw-modal-mask" id="bw-modal-mask">
+              <div class="bw-modal" role="dialog" aria-modal="true" aria-label="命令执行审批">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
+                  <div style="display:flex;gap:10px;align-items:center">
+                    <div class="bw-os-tile" style="width:32px;height:32px;background:var(--bw-control);color:var(--bw-ink)" data-bico="shield"></div>
+                    <div>
+                      <div style="font-size:14px;font-weight:620" data-en="Command Execution">命令执行</div>
+                      <div style="font-size:11.5px;color:var(--bw-sec)" data-en="Release checks → atlas-api">发布检查 → atlas-api</div>
+                    </div>
+                  </div>
+                  <button class="bw-ibtn" id="bap-x" data-bico="x" data-bsz="sm"></button>
+                </div>
+                <div style="font-size:11.5px;color:var(--bw-sec);margin-bottom:8px"><span data-en="Target host">目标主机</span> <code style="margin-left:6px;color:var(--bw-ink)">deploy@192.0.2.20:22</code></div>
+                <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--bw-muted)"><span data-en="Raw command">命令原文</span><span data-en="Inspect">查看原文</span></div>
+                <div class="bw-io-box" style="margin-top:5px;padding:10px 12px;font-size:12px">cd /srv/app &amp;&amp; docker compose restart worker</div>
+                <div class="bw-modal-warn"><span data-bico="shield" data-bsz="sm"></span><span data-en="Service change requires confirmation">服务变更需确认</span></div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+                  <div style="font-size:11px;color:var(--bw-muted)">
+                    <div style="color:var(--bw-ink);font-family:var(--mono)" data-en="Expires in 01:52">剩余 01:52</div>
+                    <div data-en="Closing or pressing Esc denies this request">关闭或按 Esc 将拒绝本次请求</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-size:11px;color:var(--bw-muted)" data-en="Queue 1 / 1">查看队列 1 / 1</span>
+                    <button class="bw-btn-ctrl" id="bap-deny" data-en="Deny">拒绝</button>
+                    <button class="bw-btn-primary" id="bap-allow" data-en="Allow once">仅允许本次</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCREEN 5: ENGINEERING TRANSPARENCY STRIP + CLEAN FINAL CTA -->
+    <section class="trust-band reveal-section">
+      <div class="wrap trust-cols">
+        <div class="trust-col rv-item" style="--rv-d:.02s">
+          <div class="trust-idx">01 / LOCAL VAULT</div>
+          <h3 data-en="Credentials stay local.">凭据只留在本机。</h3>
+          <p data-en="Passwords and managed keys live encrypted on your device, with an optional startup lock. No accounts, no telemetry.">密码和托管私钥加密保存在本地 Vault，可设应用启动密码解锁。没有云端账号，也没有遥测。</p>
+          <a data-doc="storage" href="https://github.com/zeroy1024/Burrow/blob/main/docs/storage.zh.md" data-en="Storage details →">存储说明 →</a>
+        </div>
+        <div class="trust-col rv-item" style="--rv-d:.11s">
+          <div class="trust-idx">02 / OPEN SOURCE</div>
+          <h3 data-en="One Go core, MIT open source.">同一套 Go 核心，MIT 开源。</h3>
+          <p data-en="The desktop app and local MCP server share one Go engine for sessions, gateways, and transfers. Full source on GitHub.">桌面端和本机 MCP 共用同一套连接池、网关路由与文件队列，全部源码公开在 GitHub。</p>
+          <a data-doc="architecture" href="https://github.com/zeroy1024/Burrow/blob/main/README.zh.md#项目架构" data-en="Architecture →">项目架构 →</a>
+        </div>
+        <div class="trust-col rv-item" style="--rv-d:.20s">
+          <div class="trust-idx">03 / PREVIEW BUILDS</div>
+          <h3 data-en="Clear about preview signing.">预览版现状，提前说清。</h3>
+          <p data-en="macOS builds are self-signed (not notarized) and Windows installers are unsigned previews. Source builds always work.">macOS 版本目前自签名且未经公证，Windows 安装包未签名仍在验证，随时支持源码构建。</p>
+          <a data-doc="platform" href="https://github.com/zeroy1024/Burrow/blob/main/docs/platform-support.zh.md" data-en="Platform support →">平台支持 →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="final-cta wrap reveal-section" id="download">
+      <img class="final-icon" src="../assets/icon.png" alt="Burrow">
+      <h2 class="rv-item" style="--rv-d:.08s" data-en="Download Burrow.">下载 Burrow。</h2>
+      <p class="final-sub rv-item" style="--rv-d:.14s" data-en="Free and open source under MIT. For macOS 13+ and Windows.">MIT 免费开源，支持 macOS 13+ 与 Windows。</p>
+      <div class="final-btn-wrap rv-item" style="--rv-d:.20s">
+        <a class="cta-split" id="final-primary-dl" style="padding:0 24px;align-items:center" href="#download">下载 macOS 版</a>
+      </div>
+      <div class="final-pkgs" id="final-pkgs"></div>
+      <p class="final-fine" data-en="macOS builds are self-signed (not notarized by Apple). Windows installers are unsigned preview builds.">
+        macOS 构建目前为自签名（未经 Apple 公证），Windows 安装包未签名仍在实机验证中。
+      </p>
     </section>
   </main>
 
   <footer>
-    <div class="wrap footer-inner">
-      <a class="brand" href="#top"><span class="bunny" aria-hidden="true"></span>Burrow</a>
-      <div class="foot-links">
+    <div class="wrap foot-inner">
+      <div class="foot-left">
+        <a class="brand" href="#top" id="foot-top">
+          <img src="../assets/icon.png" alt="">
+          <span>Burrow</span>
+        </a>
+        <span data-en="Your native SSH workspace">原生 SSH 工作区</span>
+      </div>
+      <div class="foot-right">
         <a data-doc="readme" href="https://github.com/zeroy1024/Burrow/blob/main/README.zh.md#使用文档" data-en="Docs">使用文档</a>
+        <a data-doc="storage" href="https://github.com/zeroy1024/Burrow/blob/main/docs/storage.zh.md" data-en="Storage">本地加密</a>
         <a href="https://github.com/zeroy1024/Burrow/blob/main/CHANGELOG.md" data-en="Changelog">更新日志</a>
         <a href="https://github.com/zeroy1024/Burrow/issues" data-en="Feedback">问题反馈</a>
-        <a href="https://github.com/zeroy1024/Burrow"><i data-icon="github"></i>GitHub</a>
+        <a href="https://github.com/zeroy1024/Burrow">GitHub</a>
       </div>
     </div>
   </footer>
-  <dialog id="viewer" aria-label="截图预览" data-label="Screenshot viewer">
-    <div class="viewer-bar">
-      <span id="view-title"></span>
-      <div>
-        <button id="prev" aria-label="上一张" data-label="Previous"><i data-icon="left"></i></button>
-        <button id="next" aria-label="下一张" data-label="Next"><i data-icon="right"></i></button>
-        <button id="zoom" aria-label="缩放" data-label="Zoom"><i data-icon="expand"></i></button>
-        <button id="close" aria-label="关闭" data-label="Close" autofocus><i data-icon="x"></i></button>
-      </div>
+
+  <dialog id="lightbox">
+    <div class="dlg-bar">
+      <span id="dlg-title"></span>
+      <button class="dlg-close" id="dlg-close" data-en="Close">关闭</button>
     </div>
-    <div class="viewer-scroller"><img alt="" id="large"></div>
+    <div class="dlg-body"><img id="dlg-img" alt=""></div>
   </dialog>
+
 </body>
 </html>

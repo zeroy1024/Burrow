@@ -6,7 +6,6 @@ on:
     paths:
       - 'website/**'
       - 'assets/icon.png'
-      - 'assets/splash/*.svg'
       - 'docs/screenshots/readme/**'
       - 'tools/build/pages.py'
       - '.github/workflows/pages.yml'
