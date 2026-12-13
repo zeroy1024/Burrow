@@ -296,13 +296,6 @@ func (v *View) sessionField(c *ui.Context, d *hostDraft, key, label, description
 		if description != "" {
 			uikit.FieldMessage(c, description, uikit.FieldMessageProps{})
 		}
-		message := d.errors[key]
-		if key == "host" && message.Empty() {
-			message = d.errors["port"]
-		}
-		if !message.Empty() {
-			uikit.FieldMessage(c, message.String(), uikit.FieldMessageProps{Tone: uikit.ToneDanger})
-		}
 	})
 }
 
@@ -908,6 +901,10 @@ func (v *View) validateDraft(_ app.Scope, d *hostDraft) bool {
 	if len(issues) == 0 {
 		return true
 	}
+	switch issues[0].Field {
+	case "keepalive", "healthCheck", "command", "env", "remoteDir", "localDir":
+		d.advanced = true
+	}
 	if h := d.handles[issues[0].Field]; h != nil {
 		h.Focus()
 	}
@@ -1156,6 +1153,7 @@ func (v *View) sessionEnvironment(c *ui.Context, d *hostDraft) ui.Element {
 	result := uikit.ChipInput(c, &d.env, uikit.ChipInputProps{
 		Label:          locales.T("messageEnvironmentVariableKeyValue"),
 		Placeholder:    "KEY=VALUE",
+		Error:          d.errors["env"].String(),
 		Mono:           true,
 		PreserveCommas: true,
 		CommitOnBlur:   true,

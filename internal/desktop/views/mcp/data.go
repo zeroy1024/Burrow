@@ -346,6 +346,7 @@ func (v *View) saveKey() {
 	}, func(err error) {
 		if err != nil {
 			draft.NameError = locales.ErrorText(err)
+			draft.NameHandle.Focus()
 			return
 		}
 		v.state.selectedKeyID = keyID
@@ -363,6 +364,7 @@ func (v *View) savePolicy() {
 	if err := mcpadmin.CheckPolicyName(form.Name); err != nil {
 		form.NameError = locales.ErrorText(err)
 		form.Scroll.ScrollTo(0, 0, v.positionAnimation(ui.Animation{}))
+		form.NameHandle.Focus()
 		return
 	}
 	draft := v.state.policyDraft

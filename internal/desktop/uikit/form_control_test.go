@@ -333,3 +333,95 @@ func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestFieldErrorBubbleAvoidsLayoutShiftAndFollowsFocusOrHover(t *testing.T) {
+	original := theme.Current()
+	t.Cleanup(func() { theme.Set(original) })
+	theme.Set(theme.Light())
+
+	var host, user, errMsg, key string
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		c.Root().Background(Color(theme.Current().Color.Surface.Card))
+		FormSection(c, "", func() {
+			FormRow(c, "Host", FormRowProps{Key: "host", Error: errMsg}, func() ui.Element {
+				return Input(c, &host, InputProps{Label: "Host", Error: errMsg}).FillWidth()
+			})
+			FormRow(c, "User", FormRowProps{Key: "user"}, func() ui.Element {
+				return Input(c, &user, InputProps{Label: "User"}).FillWidth()
+			})
+			FormRow(c, "Key", FormRowProps{Key: "key"}, func() ui.Element {
+				return Select(c, &key, []Option[string]{{Value: "id_ed25519", Label: "id_ed25519"}}, SelectProps{
+					Label: "Key", Error: errMsg, Motion: MotionReduce,
+				})
+			})
+		}).Padding(16)
+	}, 360, 220)
+	settle := func() { tt.Advance(2 * theme.Current().Motion.Duration.Focus) }
+	tt.Move(0, 0)
+	settle()
+
+	hostBounds, ok := tt.Find("Host")
+	if !ok {
+		t.Fatal("missing Host input")
+	}
+	userBoundsBefore, ok := tt.Find("User")
+	if !ok {
+		t.Fatal("missing User input")
+	}
+	keyBoundsBefore, ok := tt.Find("Key")
+	if !ok {
+		t.Fatal("missing Key selector")
+	}
+
+	// Trigger error while unfocused: layout must stay pixel-identical and bubble stays hidden.
+	errMsg = "Host is required"
+	tt.Frame()
+	settle()
+	if got, _ := tt.Find("User"); got != userBoundsBefore {
+		t.Fatalf("User shifted from %v to %v when Host error appeared", userBoundsBefore, got)
+	}
+	if got, _ := tt.Find("Key"); got != keyBoundsBefore {
+		t.Fatalf("Key shifted from %v to %v when Host error appeared", keyBoundsBefore, got)
+	}
+	if tt.HasText(errMsg) {
+		t.Fatal("error bubble showed while errored fields were neither focused nor hovered")
+	}
+
+	// Focusing Host shows the floating bubble without shifting sibling rows.
+	tt.ClickAt(hostBounds.X+hostBounds.W/2, hostBounds.Y+hostBounds.H/2)
+	settle()
+	if !tt.HasText(errMsg) {
+		t.Fatal("error bubble did not appear on focused errored input")
+	}
+	if got, _ := tt.Find("User"); got != userBoundsBefore {
+		t.Fatalf("User shifted from %v to %v while error bubble was visible", userBoundsBefore, got)
+	}
+
+	// Clicking User right beneath the pass-through bubble focuses User and hides Host's bubble.
+	tt.ClickAt(userBoundsBefore.X+userBoundsBefore.W/2, userBoundsBefore.Y+userBoundsBefore.H/2)
+	settle()
+	if !tt.Focused("User") {
+		t.Fatal("clicking User behind pass-through error bubble did not focus User")
+	}
+	if tt.HasText(errMsg) {
+		t.Fatal("error bubble stayed visible after moving focus to a valid field")
+	}
+
+	// Hovering Host reveals the error bubble without needing focus.
+	tt.Move(hostBounds.X+hostBounds.W/2, hostBounds.Y+hostBounds.H/2)
+	settle()
+	if !tt.HasText(errMsg) {
+		t.Fatal("hovering errored input did not reveal floating error bubble")
+	}
+
+	// Opening Select suppresses its error bubble so dropdown options stay unobstructed.
+	tt.ClickAt(keyBoundsBefore.X+keyBoundsBefore.W/2, keyBoundsBefore.Y+keyBoundsBefore.H/2)
+	settle()
+	if !tt.HasText("id_ed25519") {
+		t.Fatal("Select dropdown did not open")
+	}
+	if tt.HasText(errMsg) {
+		t.Fatal("Select error bubble remained visible over its open popup")
+	}
+}

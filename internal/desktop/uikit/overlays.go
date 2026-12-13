@@ -524,6 +524,10 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 		} else {
 			text.Grow(1)
 		}
+		if props.Error != "" && !props.Disabled {
+			ui.Icon(c, IconSVG(IconAlertCircle)).Size(t.Size.FormErrorIcon, t.Size.FormErrorIcon).
+				Shrink(0).TextColor(Color(t.Color.Danger.Text)).PassThrough()
+		}
 		chevronRot := float32(0)
 		if parts.Open() {
 			chevronRot = 180
@@ -536,7 +540,7 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 		}
 	})
 	StyleDisabled(trigger, props.Disabled)
-	styleFormControl(c, trigger, props.Error, trigger.FocusVisible() || parts.Open())
+	styleFormControlWithOptions(c, trigger, props.Error, trigger.FocusVisible() || parts.Open(), !parts.Open() && (trigger.Focused() || trigger.Hovered()), false)
 	if !trigger.IsDisabled() {
 		parts.Popup(func(panel ui.Element) {
 			selectPopupPanel(c, trigger, panel, "uikit.select", props.Motion)
@@ -628,6 +632,10 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 				ui.Text(c, props.Placeholder).FontSize(t.Font.Size.Body).TextColor(Color(t.Color.Text.InputPlaceholder)).SingleLine().PassThrough()
 			}
 		})
+		if props.Error != "" && !props.Disabled {
+			ui.Icon(c, IconSVG(IconAlertCircle)).Size(t.Size.FormErrorIcon, t.Size.FormErrorIcon).
+				Shrink(0).TextColor(Color(t.Color.Danger.Text)).PassThrough()
+		}
 		toggle = IconButton(c, IconChevronDown, IconButtonProps{Key: "options", Label: props.Label, Size: SizeXs, Disabled: props.Disabled}).Shrink(0)
 	})
 	if remove >= 0 {
@@ -645,7 +653,7 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 	}
 	root.Expanded(*open)
 	StyleDisabled(root, props.Disabled)
-	styleFormControl(c, root, props.Error, root.FocusVisible() || *open)
+	styleFormControlWithOptions(c, root, props.Error, root.FocusVisible() || *open, !*open && (root.Focused() || root.Hovered()), false)
 	if props.Disabled {
 		return root
 	}

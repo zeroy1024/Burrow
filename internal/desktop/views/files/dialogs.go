@@ -132,9 +132,6 @@ func (v *View) renderActionModal(c *ui.Context) {
 			uikit.StyleFormControl(c, input, nameError)
 			parts.SetDirty(dialog.name != *initial)
 			submitted = input.Submitted()
-			if nameError != "" {
-				uikit.FieldMessage(c, nameError, uikit.FieldMessageProps{Tone: uikit.ToneDanger})
-			}
 		}
 		if !dialog.errorText.Empty() {
 			uikit.Banner(c, dialog.errorText.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})

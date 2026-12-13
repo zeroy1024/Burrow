@@ -441,7 +441,7 @@ func (d *protectionDraft) validate() bool {
 
 func (d *protectionDraft) passwordField(c *ui.Context, field int, label string, value *string) {
 	state := &d.fields[field]
-	parts := uikit.FormRow(c, label, uikit.FormRowProps{Key: field}, func() ui.Element {
+	uikit.FormRow(c, label, uikit.FormRowProps{Key: field}, func() ui.Element {
 		input := uikit.PasswordInput(c, value, uikit.InputProps{
 			Label: label, Handle: &state.handle, DeferStyle: true,
 		}).Input.FillWidth()
@@ -468,11 +468,6 @@ func (d *protectionDraft) passwordField(c *ui.Context, field int, label string, 
 			d.submitted = true
 		}
 		return input
-	})
-	parts.Body.Children(func() {
-		if !state.errorText.Empty() {
-			uikit.FieldMessage(c, state.errorText.String(), uikit.FieldMessageProps{Tone: uikit.ToneDanger})
-		}
 	})
 }
 

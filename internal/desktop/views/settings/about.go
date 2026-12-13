@@ -341,9 +341,7 @@ func (v *View) updateSettings(c *ui.Context) {
 						errText = locales.ErrorText(err).String()
 					}
 					uikit.StyleFormControl(c, input, errText)
-					if errText != "" {
-						uikit.FieldMessage(c, errText, uikit.FieldMessageProps{Tone: uikit.ToneDanger})
-					} else if input.Changed() {
+					if errText == "" && input.Changed() {
 						_ = v.CommitUpdateMirrorDraft(v.updateMirrorDraft)
 					}
 				})

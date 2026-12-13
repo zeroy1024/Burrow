@@ -144,6 +144,7 @@ type mcpKeyModalDraft struct {
 	draftID                                        uint64
 	Open, OneTimeView, SavedConfirmed, OnlyGranted bool
 	EditingID, GeneratedKey, Name, Query           string
+	NameHandle                                     ui.Handle
 	EditingMeta, NameError                         locales.Text
 	Grants                                         []mcpKeyGrant
 	UploadDirs, DownloadDirs                       []string
@@ -169,6 +170,7 @@ type mcpPolicyDraft struct {
 	EditingID, Name, Description string
 	Version, CategorySeg         int
 	Enabled                      bool
+	NameHandle                   ui.Handle
 	NameError, SaveError         locales.Text
 	Connections, SelectedKeys    []string
 	FileRules                    []mcpFileRule

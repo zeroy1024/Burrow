@@ -740,7 +740,7 @@ func (v *View) policyFields(c *ui.Context) {
 			var name ui.Element
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
 				name = uikit.Input(c, &draft.Name, uikit.InputProps{
-					Label: locales.T("messagePolicyName"), Placeholder: locales.T("messageForExampleProductionConfigurationProtection"), Error: draft.NameError.String(),
+					Label: locales.T("messagePolicyName"), Placeholder: locales.T("messageForExampleProductionConfigurationProtection"), Error: draft.NameError.String(), Handle: &draft.NameHandle,
 				}).Grow(1)
 				uikit.Text(c, locales.T("messageEnable"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 				uikit.Switch(c, &draft.Enabled, uikit.ToggleProps{Label: locales.T("messageEnableThisPolicy"), Motion: v.motion(c)})
@@ -888,10 +888,7 @@ func (v *View) policyFields(c *ui.Context) {
 						remove = idx
 					}
 				})
-				switch {
-				case ruleErr != "":
-					uikit.FieldMessage(c, ruleErr, uikit.FieldMessageProps{Tone: uikit.ToneDanger})
-				case cmdRule.Mode == "contains":
+				if cmdRule.Mode == "contains" {
 					uikit.FieldMessage(c, locales.T("messageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs"), uikit.FieldMessageProps{Tone: uikit.ToneWarning})
 				}
 				if cmdRule.Mode == "command" {
@@ -1363,17 +1360,12 @@ func (v *View) keyNameField(c *ui.Context, draft *mcpKeyModalDraft) {
 	ui.Column(c).FillWidth().Gap(6).Role(ui.RoleGroup).Label(locales.T("messageKeyName")).Children(func() {
 		var name ui.Element
 		uikit.Text(c, locales.T("messageKeyName"), uikit.TextProps{Style: uikit.TextLabel}).OnClick(func() { name.Focus() })
-		name = uikit.Input(c, &draft.Name, uikit.InputProps{Label: locales.T("messageKeyName"), Placeholder: locales.T("messageForExampleClaudeDesktop"), Error: draft.NameError.String()})
+		name = uikit.Input(c, &draft.Name, uikit.InputProps{Label: locales.T("messageKeyName"), Placeholder: locales.T("messageForExampleClaudeDesktop"), Error: draft.NameError.String(), Handle: &draft.NameHandle})
 		if name.Changed() && !draft.NameError.Empty() {
 			draft.NameError = locales.Text{}
 			c.Invalidate()
 		}
-		if !draft.NameError.Empty() {
-			name.Error(draft.NameError.String())
-			uikit.FieldMessage(c, draft.NameError.String(), uikit.FieldMessageProps{Tone: uikit.ToneDanger})
-		} else {
-			uikit.FieldMessage(c, locales.T("messageUseASeparateKeyForEachClientSoYouCanDisableOrRevoke"), uikit.FieldMessageProps{})
-		}
+		uikit.FieldMessage(c, locales.T("messageUseASeparateKeyForEachClientSoYouCanDisableOrRevoke"), uikit.FieldMessageProps{})
 	})
 }
 
@@ -1545,9 +1537,6 @@ func (v *View) listenModal(c *ui.Context) {
 				hostError = locales.T(string(code))
 			}
 			uikit.StyleFormControl(c, input, hostError)
-			if hostError != "" {
-				uikit.FieldMessage(c, hostError, uikit.FieldMessageProps{Tone: uikit.ToneDanger})
-			}
 			return input
 		})
 		uikit.FormRow(c, locales.T("messageListeningPort"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {

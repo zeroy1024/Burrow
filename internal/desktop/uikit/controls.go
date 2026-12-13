@@ -468,6 +468,7 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 			}
 			if p.Trailing != nil {
 				input.PaddingEnd(t.Size.Control)
+				*ui.Local(input, "uikit.input.trailing-inset", func() float32 { return 0 }) = t.Size.Control
 				StyleDisabled(ui.Row(c).Absolute().Top(0).Bottom(0).Right(0).Center(), p.Disabled).Children(p.Trailing)
 			}
 		})
@@ -483,10 +484,18 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 
 // StyleFormControl is applied once, after this frame's edit and blur validation.
 func StyleFormControl(c *ui.Context, e ui.Element, message string) ui.Element {
-	return styleFormControl(c, e, message, e.Focused())
+	return styleFormControlWithOptions(c, e, message, e.Focused(), e.Focused() || e.Hovered(), true)
 }
 
 func styleFormControl(c *ui.Context, e ui.Element, message string, focused bool) ui.Element {
+	return styleFormControlWithOptions(c, e, message, focused, focused || e.Hovered(), false)
+}
+
+type fieldErrorBubbleKey struct {
+	owner uint64
+}
+
+func styleFormControlWithOptions(c *ui.Context, e ui.Element, message string, focused, showBubble, drawIcon bool) ui.Element {
 	p := theme.Current()
 	border := p.Color.Border.Input
 	if message != "" {
@@ -522,7 +531,94 @@ func styleFormControl(c *ui.Context, e ui.Element, message string, focused bool)
 	if extra > 0 {
 		e.InsetShadow(0, 0, 0, extra, edge)
 	}
+	attachFieldError(c, e, message, showBubble, drawIcon)
 	return e
+}
+
+func attachFieldError(c *ui.Context, e ui.Element, message string, showBubble, drawIcon bool) {
+	announced := ui.Local(e, "uikit.field-error.announced", func() string { return "" })
+	if message == "" || e.IsDisabled() {
+		*announced = ""
+		return
+	}
+	if *announced != message {
+		c.Announce(message)
+		*announced = message
+	}
+	t := theme.Current()
+	if drawIcon {
+		trailing := *ui.Local(e, "uikit.input.trailing-inset", func() float32 { return 0 })
+		size := t.Size.FormErrorIcon
+		rightPad := float32(9)
+		if trailing > 0 {
+			rightPad = trailing + 2
+		}
+		minWidth := 108 + trailing
+		if b := e.Bounds(); b.W >= minWidth {
+			e.PaddingEnd(rightPad + size + 6)
+		}
+		rtl := c.Direction() == ui.RightToLeft
+		icon := IconSVG(IconAlertCircle)
+		ink := Color(t.Color.Danger.Text)
+		e.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if r.W < minWidth {
+				return
+			}
+			x := r.X + r.W - rightPad - size
+			if rtl {
+				x = r.X + rightPad
+			}
+			y := r.Y + (r.H-size)/2
+			p.Icon(icon, ui.Rect{X: x, Y: y, W: size, H: size}, ink)
+		})
+	}
+	if !showBubble {
+		return
+	}
+	ui.Overlay(c.Key(fieldErrorBubbleKey{owner: e.ID()}), func() {
+		border := t.Color.Danger.Default
+		if t.IsDark {
+			border.A = 0x73
+		} else {
+			border.A = 0x59
+		}
+		if c.Preferences().HighContrast {
+			border = t.Color.Danger.Text
+		}
+		reduced := c.Preferences().ReduceMotion
+		enter := ui.Motion{Y: -3}
+		if reduced {
+			enter = ui.Motion{}
+		}
+		bubble := Shadow(
+			ui.Row(c).
+				AttachTo(e, ui.AnchorBottomStart, ui.AnchorTopStart).
+				Margin(4, 0, 0, 0).
+				MaxWidth(t.Size.TooltipMaxWidth).
+				Padding(5, 9).
+				Gap(5).
+				AlignItems(ui.Start).
+				Radius(t.Radius.Control).
+				Background(Color(t.Color.Danger.Subtle)).
+				Border(t.Size.Divider, Color(border)).
+				PassThrough().
+				Role(ui.RoleStatus).
+				Label(message).
+				Transition(ui.ElementTransition{
+					Duration: t.Motion.Duration.Fast,
+					Colors:   reduced,
+					Enter:    &enter,
+					Exit:     &ui.Motion{},
+				}),
+			t.Shadow.Float,
+		)
+		bubble.Children(func() {
+			ui.Icon(c, IconSVG(IconAlertCircle)).Size(t.Size.FormErrorIcon, t.Size.FormErrorIcon).
+				Margin(1.5, 0, 0, 0).Shrink(0).TextColor(Color(t.Color.Danger.Text)).PassThrough()
+			ui.Text(c, message).MinWidth(0).FontSize(t.Font.Size.Footnote).
+				TextColor(Color(t.Color.Danger.Text)).PassThrough()
+		})
+	})
 }
 
 type PasswordParts struct {
@@ -534,7 +630,14 @@ func PasswordInput(c *ui.Context, value *string, p InputProps) PasswordParts {
 	parts := PasswordParts{Root: ui.Row(c).FillWidth().MinWidth(0)}
 	shown := ui.Local(parts.Root, "uikit.password.reveal", func() bool { return false })
 	parts.Root.Children(func() {
-		parts.Input = Input(c.Key("input"), value, p).Grow(1).PaddingEnd(t.Size.Control)
+		deferStyle := p.DeferStyle
+		inner := p
+		inner.DeferStyle = true
+		parts.Input = Input(c.Key("input"), value, inner).Grow(1).PaddingEnd(t.Size.Control)
+		*ui.Local(parts.Input, "uikit.input.trailing-inset", func() float32 { return 0 }) = t.Size.Control
+		if !deferStyle {
+			StyleFormControl(c, parts.Input, p.Error)
+		}
 		label := locales.T("messageShowPassword")
 		if *shown {
 			label = locales.T("messageHidePassword")
@@ -714,14 +817,14 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 }
 
 type ChipInputProps struct {
-	Label, Placeholder string
-	Mono               bool
-	Validate           func(string) error
-	PreserveCommas     bool
-	CommitOnBlur       bool
-	Disabled, ReadOnly bool
-	Handle             *ui.Handle
-	Draft              *string
+	Label, Placeholder, Error string
+	Mono                      bool
+	Validate                  func(string) error
+	PreserveCommas            bool
+	CommitOnBlur              bool
+	Disabled, ReadOnly        bool
+	Handle                    *ui.Handle
+	Draft                     *string
 }
 
 type ChipInputResult struct {
@@ -877,8 +980,12 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 	}
 	result.Changed = changedBeforeBuild || *pendingChange || result.Input.Changed() || previousEntry != *entry || !slices.Equal(previous, *values)
 	*pendingChange = false
+	errMsg := result.Error
+	if errMsg == "" {
+		errMsg = props.Error
+	}
 	StyleDisabled(result.Root, props.Disabled)
-	styleFormControl(c, result.Root, result.Error, result.Input.Focused())
+	styleFormControlWithOptions(c, result.Root, errMsg, result.Input.Focused(), result.Input.Focused() || result.Root.Hovered(), false)
 	return result
 }
 
@@ -1054,7 +1161,6 @@ func FormRow(c *ui.Context, label string, props FormRowProps, body ...func() ui.
 				}
 				if props.Error != "" {
 					parts.Control.Error(props.Error)
-					FieldMessage(c, props.Error, FieldMessageProps{Tone: ToneDanger})
 				}
 			})
 			parts.Label.OnClick(func() { parts.Control.Focus() })
