@@ -7,7 +7,7 @@
 
   const repo = 'https://github.com/zeroy1024/Burrow';
   const verEl = $('.hero-meta .version');
-  const release = (verEl ? verEl.textContent.trim() : 'v0.1.19').replace(/^v/, '');
+  const release = (verEl ? verEl.textContent.trim() : 'v0.1.20').replace(/^v/, '');
   const systems = [
     ['macOS', 'Apple Silicon · macOS 13+', 'burrow-' + release + '-arm64.dmg', '.dmg', 'macOS arm64 (.dmg)'],
     ['Windows x64', 'Intel / AMD', 'burrow-setup-' + release + '-amd64.exe', '.exe', 'Windows x64 (.exe)'],
