@@ -292,7 +292,7 @@ func drawThemeThumbnail(p *ui.Painter, r ui.Rect, index int, t *theme.Theme) {
 		sample = dark
 	}
 	p.Fill(r, Color(sample.Color.Bg.Window), t.Radius.Lift)
-	body := ui.Rect{X: r.X + 6, Y: r.Y + 12, W: r.W - 2*6, H: r.H - 18}
+	body := ui.Rect{X: r.X + 4, Y: r.Y + 12, W: r.W - 2*4, H: r.H - 16}
 	p.Fill(body, Color(sample.Color.Surface.Card), t.Radius.Control)
 	sidebar := body
 	sidebar.W = body.W / 4
@@ -304,8 +304,8 @@ func drawThemeThumbnail(p *ui.Painter, r ui.Rect, index int, t *theme.Theme) {
 		p.Fill(right, Color(dark.Color.Bg.Window), 0)
 		right.X += 4
 		right.Y += 12
-		right.W -= 10
-		right.H -= 18
+		right.W -= 8
+		right.H -= 16
 		p.Fill(right, Color(dark.Color.Surface.Card), t.Radius.Control)
 	}
 	for i := range 3 {
@@ -324,13 +324,13 @@ type SchemeCardProps struct {
 
 func SchemeCard(c *ui.Context, props SchemeCardProps, preview func()) ui.Element {
 	t := theme.Current()
-	item := ui.ButtonBase(c).Key(props.Name).Grow(1).Basis(0).MinWidth(0).Padding(5).Radius(t.Radius.Lift).
+	item := ui.ButtonBase(c).Key(props.Name).Grow(1).Basis(0).MinWidth(0).Padding(4).Radius(t.Radius.Lift).
 		Label(props.Name).Selected(props.Selected).TextColor(Color(t.Color.Text.Primary)).FocusRing(false)
 	item.Background(scopedControlFill(c, t, item))
 	styleSelectableCard(item, props.Selected, t)
 	item.Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Column(c).FillWidth().Height(t.Size.SchemePreviewHeight).Radius(t.Radius.ControlSm).Padding(6).
+			ui.Column(c).FillWidth().Height(t.Size.SchemePreviewHeight).Radius(t.Radius.Control).Padding(6).
 				Background(Color(props.Background)).Font(t.Font.Family.Mono).FontSize(t.Size.SchemePreviewFont).Clip().Children(preview)
 			schemeCardPalette(c, props.Colors)
 			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {

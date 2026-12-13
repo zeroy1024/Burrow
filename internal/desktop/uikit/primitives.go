@@ -476,7 +476,7 @@ func EmptyState(c *ui.Context, props EmptyProps) EmptyParts {
 			icon = IconSVG(props.IconName)
 		}
 		if icon != nil {
-			ui.Box(c).Size(t.Size.Titlebar, t.Size.Titlebar).Radius(t.Radius.Window).Background(Color(t.Color.Surface.Control)).Center().Children(func() {
+			ui.Box(c).Size(t.Size.Titlebar, t.Size.Titlebar).Radius(t.Radius.Card).Background(Color(t.Color.Surface.Control)).Center().Children(func() {
 				ui.Icon(c, icon).Size(t.Size.Icon, t.Size.Icon).TextColor(Color(t.Color.Text.Secondary)).PassThrough()
 			})
 		}

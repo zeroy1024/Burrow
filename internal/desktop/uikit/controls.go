@@ -941,7 +941,7 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 	t := theme.Current()
 
 	previous := slices.Clone(*values)
-	result := ChipInputResult{Root: ui.Row(c).FillWidth().MinHeight(t.Size.Control).Padding(3, 9).
+	result := ChipInputResult{Root: ui.Row(c).FillWidth().MinHeight(t.Size.Control).Padding(4, 8).
 		Gap(4).Wrap().Radius(t.Radius.Control).Role(ui.RoleGroup).
 		Label(props.Label).Disabled(props.Disabled)}
 	state := ui.Local(result.Root, "uikit.chips.identities", func() chipIdentities { return chipIdentities{} })
@@ -1116,11 +1116,13 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 		height = t.Size.ControlSm
 	}
 	parts.Track.Padding(2).Radius(t.Radius.Control).Background(Color(t.Color.Surface.SegmentTrack)).Label(props.Label)
+	segmentRadius := t.Radius.ControlSm
 	if props.Fill {
 		parts.Track.FillWidth()
 	}
 	if props.Cards {
-		parts.Track.Padding(3).Radius(t.Radius.Lift)
+		parts.Track.Padding(4).Radius(t.Radius.Lift)
+		segmentRadius = t.Radius.Control
 	} else {
 		parts.Track.Height(height).AlignSelf(ui.Start)
 	}
@@ -1131,7 +1133,7 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 	parts.Track.Children(func() {
 		for index, item := range items {
 			c.Key(item.Label)
-			segment := parts.Segment(index).Radius(t.Radius.Chip).Label(item.Label).
+			segment := parts.Segment(index).Radius(segmentRadius).Label(item.Label).
 				Padding(0, 9).Gap(6)
 			segments[index] = segment
 			if forwardFocus && index == *selected {
@@ -1194,7 +1196,7 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 		slidingSelectionStyle{
 			background: Color(t.Color.Surface.SegmentSelected),
 			hover:      Color(t.Color.State.Hover),
-			radius:     t.Radius.Chip,
+			radius:     segmentRadius,
 			shadow:     t.Shadow.Segment,
 			feedback:   animation,
 			reduced:    reduced,

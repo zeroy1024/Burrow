@@ -236,7 +236,7 @@ func StyleFileDivider(c *ui.Context, divider ui.Element, dragging bool) {
 			ink = t.Color.Accent.Indicator
 		}
 		divider.Center().Children(func() {
-			ui.Box(c).Size(4, t.Size.SplitGripHeight).Radius(4).Background(Color(ink)).PassThrough()
+			ui.Box(c).Size(4, t.Size.SplitGripHeight).Radius(t.Radius.Pill).Background(Color(ink)).PassThrough()
 		})
 	}
 }

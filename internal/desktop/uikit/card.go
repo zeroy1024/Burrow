@@ -107,9 +107,9 @@ func Inset(c *ui.Context, options ...InsetProps) ui.Element {
 			bg = p.Color.Surface.SettingsGroup
 		}
 	}
-	inset := ui.Themed(c, controls).Padding(10).Radius(p.Radius.Control)
+	inset := ui.Themed(c, controls).Padding(12).Radius(p.Radius.Card)
 	if props.Compact {
-		inset.Padding(6, 8).Radius(p.Radius.ControlSm)
+		inset.Padding(6, 8).Radius(p.Radius.Control)
 	}
 	return inset.Background(Color(bg)).Border(p.Size.Hairline, Color(p.Color.Border.Outline))
 }
@@ -176,6 +176,6 @@ func SplitterHandle(c *ui.Context, owner ui.Element, visible float32, dragging, 
 	if horizontal {
 		width, height = height, width
 	}
-	return ui.Box(c).Size(width, height).Radius(t.Size.FocusRing).Background(ink).PassThrough().
+	return ui.Box(c).Size(width, height).Radius(t.Radius.Pill).Background(ink).PassThrough().
 		Opacity(Visual(owner, "handle", visible, t.Motion.Duration.DividerFade))
 }

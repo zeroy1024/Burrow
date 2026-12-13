@@ -864,7 +864,7 @@ func (v *View) gatewayReferenceGroups(c *ui.Context, t *theme.Theme, snap app.Ca
 			ui.Column(c).Key(column).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(func() {
 				for index := column; index < len(groups); index += 2 {
 					group := groups[index]
-					ui.Column(c).Key(group[0].kind).FillWidth().Padding(6).Radius(t.Radius.Lift).
+					ui.Column(c).Key(group[0].kind).FillWidth().Padding(4).Radius(t.Radius.Lift).
 						Background(uikit.Color(t.Color.Surface.SettingsGroup)).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline)).Children(func() {
 						ui.Row(c).Padding(4, 6, 6, 6).Gap(6).AlignItems(ui.Center).Children(func() {
 							uikit.Text(c, groupTitles[group[0].kind], uikit.TextProps{Style: uikit.TextLabel, Tone: uikit.ToneSecondary})
@@ -897,7 +897,7 @@ func (v *View) gatewayReferenceRow(c *ui.Context, t *theme.Theme, snap app.Catal
 	} else {
 		row = ui.Row(c).Label(ref.label)
 	}
-	row.FillWidth().Height(t.Size.ControlLg+2).Padding(0, 6).Gap(8).Radius(t.Radius.ControlSm).
+	row.FillWidth().Height(t.Size.ControlLg+2).Padding(0, 6).Gap(8).Radius(t.Radius.Control).
 		AlignItems(ui.Center).Description(ref.detail).Children(func() {
 		box, glyph, radius := t.Size.ControlSm, t.Size.IconXs, t.Radius.ControlSm
 		switch ref.kind {

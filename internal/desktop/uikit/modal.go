@@ -258,7 +258,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 				if gap == 0 {
 					gap = 14
 				}
-				panel.Padding(20).Gap(gap).Radius(t.Radius.Card)
+				panel.Padding(20).Gap(gap).Radius(t.Radius.Window)
 				Shadow(panel, t.Shadow.Dialog)
 			} else {
 				*background = Color(t.Color.Surface.Card)

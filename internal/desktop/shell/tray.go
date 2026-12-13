@@ -515,10 +515,10 @@ func (s *Shell) trayPanelActions(c *ui.Context) {
 	surface := *t
 	surface.Color.State.Hover, surface.Color.State.Pressed = t.PopupActionFills(uikit.BackdropTranslucent(c))
 
-	ui.Row(c).FillWidth().Padding(6).Gap(2).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Padding(8).Gap(2).AlignItems(ui.Center).Children(func() {
 		label := locales.T("messageOpenBurrow")
 		open := ui.ButtonBase(c.Key("tray-open")).Label(label).Height(t.Size.Control).Grow(1).MinWidth(0).
-			Padding(0, 8).Radius(t.Radius.ControlSm).FocusRing(false).Justify(ui.Start)
+			Padding(0, 8).Radius(t.Radius.Control).FocusRing(false).Justify(ui.Start)
 		if open.FocusVisible() {
 			uikit.Shadow(open, t.Shadow.ControlFocus)
 		}

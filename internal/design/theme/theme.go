@@ -384,8 +384,8 @@ func buildSemantic(dark bool) Semantic {
 			Toast:  ColorsToast{Action: RadixDark.Blue[10], Ok: RadixDark.Green[10], Error: RadixDark.Red[10], Warning: RadixDark.Amber[10]},
 		},
 		Radius: Radii{
-			Window: 12, Card: 10, Pane: 10, Lift: 9, RailButton: 8, DropZone: 8, Control: 7, ControlSm: 6,
-			Chip: 5, Keycap: 4, Bar: 3, Pill: 20, Badge: 9, Hair: 2, Popover: 12,
+			Window: 16, Card: 12, Pane: 12, Lift: 12, RailButton: 8, DropZone: 8, Control: 8, ControlSm: 6,
+			Chip: 4, Keycap: 4, Bar: 4, Pill: 20, Badge: 20, Hair: 2, Popover: 12,
 		},
 		Size: Sizes{
 			Hairline: 0.5, Divider: 1, FocusRing: 1.5, Dot: 7, DotSm: 6, DotHalo: 3, Icon: 16, IconMd: 15,

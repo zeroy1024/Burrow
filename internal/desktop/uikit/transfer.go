@@ -42,7 +42,7 @@ func TransferDockGrip(c *ui.Context, divider ui.Element, active bool) {
 		ink = p.Color.Accent.Indicator
 	}
 	divider.Center().Children(func() {
-		ui.Box(c).Size(p.Size.SplitGripHeight, 4).Radius(4).Background(Color(ink)).PassThrough()
+		ui.Box(c).Size(p.Size.SplitGripHeight, 4).Radius(p.Radius.Pill).Background(Color(ink)).PassThrough()
 	})
 }
 

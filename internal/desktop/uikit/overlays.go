@@ -142,8 +142,8 @@ func Popover(c *ui.Context, anchor ui.Element, open *bool, props PopoverProps, b
 	t := theme.Current()
 	width, height := c.Size()
 	return ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		stylePopupGlass(c, panel, t.Radius.Window, t.Color.Surface.Raised, t.Color.Glass.PopupBg, t.Glass.PopupBlur, t.Shadow.Lift, t.Shadow.PopupGlass).
-			Column().Padding(12).Label(props.Label).
+		stylePopupGlass(c, panel, t.Radius.Popover, t.Color.Surface.Raised, t.Color.Glass.PopupBg, t.Glass.PopupBlur, t.Shadow.Lift, t.Shadow.PopupGlass).
+			Column().Padding(6).Label(props.Label).
 			MaxWidth(max(0, width-24)).MaxHeight(max(0, height-24))
 		if props.Width > 0 {
 			panel.Width(props.Width)
@@ -321,7 +321,7 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 				}
 				item := ui.ButtonBase(c.Key(entry.ID)).Role(ui.RoleMenuItem).Label(entry.Label).
 					Height(t.Size.Control).FillWidth().Shrink(0).Padding(0, 8).Gap(8).
-					Radius(t.Radius.ControlSm).FocusRing(false).Justify(ui.Start).Disabled(entry.Disabled)
+					Radius(t.Radius.Control).FocusRing(false).Justify(ui.Start).Disabled(entry.Disabled)
 				if entry.Checked != nil {
 					role := ui.RoleMenuItemCheckBox
 					if entry.Radio {
@@ -458,7 +458,7 @@ func selectPopupPanel(c *ui.Context, trigger, panel ui.Element, kind string, mot
 func styleOptionRow[T comparable](c *ui.Context, item ui.Element, option Option[T], highlighted, checked bool) {
 	t := theme.Current()
 	StyleDisabled(item, option.Disabled)
-	item.FillWidth().MinWidth(0).MinHeight(t.Size.Control).Padding(6, 8).Gap(8).Radius(t.Radius.ControlSm).AlignItems(ui.Center)
+	item.FillWidth().MinWidth(0).MinHeight(t.Size.Control).Padding(6, 8).Gap(8).Radius(t.Radius.Control).AlignItems(ui.Center)
 	bg, fg := ui.Transparent, Color(t.Color.Text.Primary)
 	if highlighted {
 		bg = Color(PopupHoverBg(c, t))
@@ -603,7 +603,7 @@ type MultiSelectProps struct {
 func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T], props MultiSelectProps) ui.Element {
 	t := theme.Current()
 	root := ui.Row(c).FillWidth().MinWidth(0).MinHeight(t.Size.Control).
-		Padding(3, 9).Gap(6).AlignItems(ui.Center).
+		Padding(4, 8).Gap(6).AlignItems(ui.Center).
 		Radius(t.Radius.Control).Disabled(props.Disabled).
 		Focusable().FocusRing(false).Role(ui.RoleComboBox).Label(props.Label)
 	if props.Handle != nil {
