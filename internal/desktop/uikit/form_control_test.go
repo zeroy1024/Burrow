@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 )
 
 func TestGroupedControlsUseLocalFills(t *testing.T) {
@@ -46,6 +47,9 @@ func TestGroupedControlsUseLocalFills(t *testing.T) {
 				return r
 			}
 			s := base.Color.Surface
+				if got := color.NRGBA(tt.Image().RGBAAt(24, 24)); got != s.SettingsGroup {
+					t.Errorf("settings group fill %v, want %v", got, s.SettingsGroup)
+				}
 			check("Font", s.ControlStrong)
 			number := check("Size", s.ControlStrong)
 			// The stepper sits 6 points after the field. Sample left of the upper arrow.
@@ -53,7 +57,7 @@ func TestGroupedControlsUseLocalFills(t *testing.T) {
 				t.Errorf("stepper fill %v, want %v", got, s.ControlStrong)
 			}
 			button := check("Pause", s.ControlStrong)
-			check("Outside", s.InputRest)
+				check("Outside", s.Control)
 			binding := check("Binding", s.ControlStrong)
 			tt.Move(binding.X+8, binding.Y+8)
 			check("Binding", s.ControlPressed)
@@ -78,7 +82,86 @@ func TestGroupedControlsUseLocalFills(t *testing.T) {
 			check("Size", s.Card)
 			theme.Set(theme.WithSurfacePreferences(base, true, false))
 			tt.SetPreferences(ui.Preferences{HighContrast: true})
-			check("Font", s.InputRest)
+				check("Font", s.Control)
+		})
+	}
+}
+
+func TestGroupedAuxiliaryControlsAndRaisedFill(t *testing.T) {
+	original := theme.Current()
+	t.Cleanup(func() { theme.Set(original) })
+	for _, base := range []*theme.Theme{theme.Light(), theme.Dark()} {
+		t.Run(base.Name, func(t *testing.T) {
+			theme.Set(base)
+			selected := map[string]bool{}
+			actions := []PolicyActionItem{{ID: "read", Label: "Read"}}
+			tt := ui.NewTester(func(c *ui.Context) {
+				Install(c)
+				ui.Column(c).Fill().Padding(8).Gap(8).Background(Color(base.Color.Surface.Card)).Children(func() {
+					Inset(c, InsetProps{Raised: true}).FillWidth().Gap(6).Children(func() {
+						PolicyActionMatrix(c, selected, actions, ToneDanger, nil)
+						SchemeCard(c, SchemeCardProps{Name: "Nord", Background: base.Color.Surface.Terminal}, func() {})
+						DirectoryListEditor(c, []string{"/tmp/work"}, DirectoryListEditorProps{
+							Title: "Upload", Icon: IconUpload,
+						})
+					})
+					node := ui.ButtonBase(c).Label("Hop").Height(32).FillWidth().FocusRing(false)
+					node.Background(RaisedFill(base, node))
+				})
+			}, 260, 320)
+			tt.SetScale(2)
+			settle := func() { tt.Advance(2 * base.Motion.Duration.Focus) }
+			sample := func(rect ui.Rect) color.NRGBA {
+				return color.NRGBA(tt.Image().RGBAAt(int((rect.X+rect.W/2)*2), int((rect.Y+4)*2)))
+			}
+			mustFind := func(label string) ui.Rect {
+				t.Helper()
+				rect, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("missing control %q", label)
+				}
+				return rect
+			}
+
+			surface := base.Color.Surface
+			tt.Move(0, 0)
+			settle()
+			schemeRect := mustFind("Nord")
+			if got := color.NRGBA(tt.Image().RGBAAt(int((schemeRect.X+3)*2), int((schemeRect.Y+schemeRect.H/2)*2))); got != surface.ControlStrong {
+				t.Errorf("grouped scheme card fill = %v, want %v", got, surface.ControlStrong)
+			}
+			readRect := mustFind(locales.Named("mcpBlockAction", "action", "Read"))
+			if got := sample(readRect); got != surface.ControlStrong {
+				t.Errorf("grouped policy action fill = %v, want %v", got, surface.ControlStrong)
+			}
+			rmRect := mustFind(locales.T("messageRemoveDirectory") + "/tmp/work")
+			tt.Move(rmRect.X+rmRect.W/2, rmRect.Y+rmRect.H/2)
+			settle()
+			if got := sample(rmRect); got != surface.ControlStrong {
+				t.Errorf("directory remove hover fill = %v, want %v", got, surface.ControlStrong)
+			}
+
+			hopRect := mustFind("Hop")
+			tt.Move(0, 0)
+			settle()
+			if got := sample(hopRect); got != surface.Raised {
+				t.Errorf("raised rest fill = %v, want %v", got, surface.Raised)
+			}
+			wantHover, wantPressed := base.Color.State.Hover, surface.SettingsGroup
+			if base.IsDark {
+				wantHover, wantPressed = surface.Control, surface.ControlStrong
+			}
+			tt.Move(hopRect.X+hopRect.W/2, hopRect.Y+hopRect.H/2)
+			settle()
+			if got := sample(hopRect); got != wantHover || got == surface.Sunken {
+				t.Errorf("raised hover fill = %v, want %v distinct from sunken %v", got, wantHover, surface.Sunken)
+			}
+			tt.Press(hopRect.X+hopRect.W/2, hopRect.Y+hopRect.H/2)
+			settle()
+			if got := sample(hopRect); got != wantPressed || got == surface.Sunken {
+				t.Errorf("raised pressed fill = %v, want %v distinct from sunken %v", got, wantPressed, surface.Sunken)
+			}
+			tt.Release(hopRect.X+hopRect.W/2, hopRect.Y+hopRect.H/2)
 		})
 	}
 }
@@ -168,7 +251,7 @@ func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 					t.Errorf("%s edge %v, fill %v, want edge %v, fill %v", label, edge, fill, wantEdge, wantFill)
 				}
 			}
-			rest, hover, active := surface.Color.Surface.InputRest, surface.Color.Surface.InputHover, surface.Color.Surface.Card
+			rest, hover, active := surface.Color.Surface.Control, surface.Color.Surface.ControlStrong, surface.Color.Surface.Card
 			tt.Move(0, 0)
 			settle()
 			expectControl(name, nameBounds, rest, rest)
@@ -239,13 +322,13 @@ func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 			tt.SetPreferences(ui.Preferences{HighContrast: true})
 			tt.Move(0, 0)
 			settle()
-			expectControl(name, nameBounds, high.Color.Border.Input, high.Color.Surface.InputRest)
+			expectControl(name, nameBounds, high.Color.Border.Input, high.Color.Surface.Control)
 
 			next := theme.ForAppearance(!surface.IsDark)
 			theme.Set(next)
 			tt.Frame()
-			if _, fill := colors(nameBounds); fill != next.Color.Surface.InputRest {
-				t.Errorf("first frame after theme change has fill %v, want %v", fill, next.Color.Surface.InputRest)
+			if _, fill := colors(nameBounds); fill != next.Color.Surface.Control {
+				t.Errorf("first frame after theme change has fill %v, want %v", fill, next.Color.Surface.Control)
 			}
 		})
 	}

@@ -372,18 +372,11 @@ func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap
 		Padding(0, 6, 0, 8).Gap(9).Radius(t.Radius.Control).Role(ui.RoleListItem).
 		Label(locales.Named("uikitLabelWithDetail", "label", g.Name, "detail", address)).Selected(selected).FocusRing(false).TextColor(uikit.Color(t.Color.Text.Primary)).
 		Transition(transition)
-	translucent := env.SurfaceTranslucent(c)
 	background := ui.Transparent
 	if selected {
 		background = uikit.Color(t.Color.State.SelectedAccent)
-		if translucent {
-			background = uikit.Color(t.Color.Accent.Tint16)
-		}
 	} else if row.Hovered() {
 		background = uikit.Color(t.Color.State.RowHover)
-		if translucent {
-			background = uikit.Color(t.Color.Glass.RowHover)
-		}
 	}
 	row.Background(row.AnimateColor("row-bg", background, uikit.Tween(t.Motion.Duration.Focus)))
 	if row.FocusVisible() {
@@ -397,19 +390,13 @@ func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap
 		ui.Box(c).Shrink(0).PassThrough().Children(func() {
 			gatewayKindTile(c, t, g.Kind, t.Size.Control, t.Size.IconSm, t.Radius.Control)
 			if live {
-				if translucent {
-					dot := ui.Box(c).Absolute().Right(-2).Bottom(-2).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Pill).
-						Background(uikit.Color(t.Color.Success.Default)).PassThrough()
-					uikit.Shadow(dot, t.Shadow.DotOnline)
-				} else {
-					ring := uikit.Color(t.Color.Surface.Card)
-					if selected {
-						ring = uikit.Color(t.Color.State.SelectedAccent)
-					}
-					dot := t.Size.Dot + 4
-					ui.Box(c).Absolute().Right(-3).Bottom(-3).Size(dot, dot).Radius(t.Radius.Pill).
-						Background(uikit.Color(t.Color.Success.Default)).Border(2, ring).PassThrough()
+				ring := uikit.Color(t.Color.Surface.Card)
+				if selected {
+					ring = uikit.Color(t.Color.State.SelectedAccent)
 				}
+				dot := t.Size.Dot + 4
+				ui.Box(c).Absolute().Right(-3).Bottom(-3).Size(dot, dot).Radius(t.Radius.Pill).
+					Background(uikit.Color(t.Color.Success.Default)).Border(2, ring).PassThrough()
 			}
 		})
 		uikit.SiderRowLabel(c, g.Name, address)
@@ -557,7 +544,7 @@ func (v *View) gatewayRouteNode(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 	} else {
 		node = ui.ButtonBase(c).Key(hop.ID).Column().AlignItems(ui.Stretch).Label(locales.T("messageViewGateway")+hop.Name).
 			FocusRing(false).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline))
-		fill = uikit.ControlFill(t, node, fill)
+		fill = uikit.RaisedFill(t, node)
 		if node.FocusVisible() {
 			uikit.Shadow(node, t.Shadow.ControlFocus)
 		}

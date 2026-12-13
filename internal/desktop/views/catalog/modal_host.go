@@ -1330,7 +1330,7 @@ func (v *View) deleteSiteDialogContents(c *ui.Context, scope app.Scope, parts ui
 						}
 						uikit.Badge(c, source, uikit.BadgeProps{})
 						uikit.Text(c, task.Entry.Name, uikit.TextProps{}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						uikit.Badge(c, transferStateLabel(task), uikit.BadgeProps{Tone: uikit.ToneMuted})
+						uikit.Badge(c, transferStateLabel(task), uikit.BadgeProps{})
 					})
 					uikit.Text(c, task.SourcePath+" → "+task.TargetPath, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
 					if errText := locales.FromText(task.ErrorText).String(); errText != "" {

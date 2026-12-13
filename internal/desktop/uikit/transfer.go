@@ -85,11 +85,7 @@ func transferRowShell(c *ui.Context, props transferRowProps) ui.Element {
 	row := ui.Row(c).Key(props.Key).Height(t.Size.DockRow).Shrink(0).FillWidth().Padding(0, 12).
 		Gap(8).AlignItems(ui.Center).Radius(t.Radius.ControlSm)
 	if props.Zebra {
-		zebra := t.Color.Surface.Zebra
-		if BackdropTranslucent(c) {
-			zebra = t.Color.Glass.Zebra
-		}
-		row.Background(Color(zebra))
+		row.Background(Color(t.Color.Surface.Zebra))
 	}
 	return row
 }

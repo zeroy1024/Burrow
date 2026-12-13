@@ -455,7 +455,6 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 		}
 	}
 
-	translucent := v.surfaceTranslucent(c)
 	uikit.Card(c, v.cardProps(c, uikit.CardSidebar)).Key("mcp-agent-list-card").Width(listWidth).Shrink(0).FillHeight().Children(func() {
 		ui.Row(c).FillWidth().Shrink(0).Padding(14, 14, 10, 16).
 			AlignItems(ui.Center).Gap(8).Children(func() {
@@ -473,16 +472,12 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 						runningTotal := v.agentRunningCount()
 						allRow, allText := uikit.ListRowWithText(c, uikit.ListRowProps{
 							Key: AllSessionsID, Label: locales.T("agentSessionsAllActivity"),
-							OnGlass: translucent, Selected: allMode, Focused: true, PaddingY: 8,
+							Selected: allMode, Focused: true, PaddingY: 8,
 						})
 						allRow.AlignItems(ui.Center).Children(func() {
 							tileBg := theme.WithAlpha(t.Color.Accent.Default, .12)
 							if allMode {
-								if translucent {
-									tileBg = t.Color.Glass.SelectedTile
-								} else {
-									tileBg = t.Color.Surface.Card
-								}
+								tileBg = t.Color.Surface.Card
 							}
 							uikit.IconTile(c, uikit.IconTileProps{Background: tileBg}, func() {
 								uikit.Icon(c, uikit.IconActivity, uikit.IconProps{Tone: uikit.ToneAccent})
@@ -492,7 +487,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 									uikit.Text(c, locales.T("agentSessionsAllActivity"), uikit.TextProps{Style: uikit.TextBodyStrong}).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
 									if runningTotal > 0 {
-										agentRowRunningIndicator(c, t, allMode, translucent)
+										agentRowRunningIndicator(c, t, allMode, false)
 									}
 								})
 								allText(c, locales.Named("agentSessionsSummary", "sessions", len(views), "ops", totalOps), uikit.TextProps{
@@ -524,7 +519,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 						isSelected := !allMode && selected == view
 						row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 							Key: view.id, Label: h.name,
-							OnGlass: translucent, Selected: isSelected, Focused: true, PaddingY: 8,
+							Selected: isSelected, Focused: true, PaddingY: 8,
 						})
 						row.AlignItems(ui.Center).Children(func() {
 							tileProps := uikit.IconTileProps{}
@@ -534,11 +529,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 								iconTone = uikit.ToneAccent
 							}
 							if isSelected {
-								if translucent {
-									tileProps.Background = t.Color.Glass.SelectedTile
-								} else {
-									tileProps.Background = t.Color.Surface.Card
-								}
+								tileProps.Background = t.Color.Surface.Card
 							}
 							uikit.IconTile(c, tileProps, func() {
 								uikit.Icon(c, agentSessionIcon(h.protocol), uikit.IconProps{Tone: iconTone})
@@ -549,7 +540,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
 									switch {
 									case isRunning:
-										agentRowRunningIndicator(c, t, isSelected, translucent)
+										agentRowRunningIndicator(c, t, isSelected, false)
 									case view.unread:
 										ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Size.DotSm / 2).
 											Background(uikit.Color(t.Color.Accent.Default)).Shrink(0).PassThrough()
@@ -609,13 +600,10 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 	})
 }
 
-func agentRowRunningIndicator(c *ui.Context, t *theme.Theme, selected, onGlass bool) {
+func agentRowRunningIndicator(c *ui.Context, t *theme.Theme, selected, onPopup bool) {
 	bg := t.Color.Surface.Card
-	if onGlass {
-		bg = t.Color.Glass.SidebarBackdrop
-		if selected {
-			bg = theme.Composite(t.Color.Accent.Tint16, bg)
-		}
+	if onPopup {
+		bg = t.Color.Surface.Raised
 	} else if selected {
 		bg = theme.Composite(t.Color.State.SelectedAccent, t.Color.Surface.Card)
 	}
@@ -895,7 +883,6 @@ func (v *View) RenderAgentPopover(c *ui.Context) {
 				v.RevealSession("")
 			}
 		})
-		translucent := v.surfaceTranslucent(c)
 		uikit.PopupDivider(c)
 		listViewport = ui.Scroll(c.Key("agent-popover-scroll")).FillWidth().MinHeight(0).
 			MaxHeight(t.Size.TraySessionListMaxHeight).Padding(4, 0, 0, 0)
@@ -927,7 +914,7 @@ func (v *View) RenderAgentPopover(c *ui.Context) {
 						})
 						switch {
 						case isRunning:
-							agentRowRunningIndicator(c, t, false, translucent)
+							agentRowRunningIndicator(c, t, false, true)
 						case view.unread:
 							ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Size.DotSm / 2).
 								Background(uikit.Color(t.Color.Accent.Default)).Shrink(0)

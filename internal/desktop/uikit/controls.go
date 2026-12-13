@@ -41,6 +41,21 @@ func ControlFill(t *theme.Theme, e ui.Element, rest ui.Color) ui.Color {
 	return animatedControlFill(e, rest, Color(s.ControlStrong), Color(s.ControlPressed), t.Motion.Duration.Focus)
 }
 
+// RaisedFill animates an elevated surface sitting on Surface.Sunken without
+// crossing through the sunken backdrop during hover or press.
+func RaisedFill(t *theme.Theme, element ui.Element) ui.Color {
+	hover, pressed := t.Color.State.Hover, t.Color.Surface.SettingsGroup
+	if t.IsDark {
+		hover, pressed = t.Color.Surface.Control, t.Color.Surface.ControlStrong
+	}
+	return animatedControlFill(element, Color(t.Color.Surface.Raised), Color(hover), Color(pressed), t.Motion.Duration.Focus)
+}
+
+func scopedControlFill(c *ui.Context, t *theme.Theme, element ui.Element) ui.Color {
+	scoped := c.Theme()
+	return animatedControlFill(element, scoped.Surface, scoped.SurfaceHover, scoped.SurfacePressed, t.Motion.Duration.Focus)
+}
+
 func animatedControlFill(e ui.Element, rest, hovered, pressed ui.Color, duration time.Duration) ui.Color {
 	var hover, press float32
 	if !e.IsDisabled() {
@@ -56,9 +71,8 @@ func animatedControlFill(e ui.Element, rest, hovered, pressed ui.Color, duration
 }
 
 func styleFilledButton(c *ui.Context, t *theme.Theme, e ui.Element) {
-	p := c.Theme()
 	e.Border(t.Size.Divider, Color(t.Color.Border.Outline)).
-		Background(animatedControlFill(e, p.Surface, p.SurfaceHover, p.SurfacePressed, t.Motion.Duration.Focus))
+		Background(scopedControlFill(c, t, e))
 }
 
 func styleButton(c *ui.Context, e ui.Element, t *theme.Theme, variant ButtonVariant) ui.Color {

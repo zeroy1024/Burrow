@@ -96,11 +96,8 @@ func SettingsGroupTitle(c *ui.Context, title, help string, actions func()) ui.El
 
 func SettingsGroupBody(c *ui.Context) ui.Element {
 	p := theme.Current()
-	bg := p.Color.Surface.SettingsGroup
-	if BackdropTranslucent(c) {
-		bg = p.Color.Glass.Inset
-	}
-	return ui.Themed(c, groupTheme(c, p)).FillWidth().Radius(p.Radius.Card).Background(Color(bg)).Border(p.Size.Hairline, Color(p.Color.Border.Outline))
+	return ui.Themed(c, groupTheme(c, p)).FillWidth().Radius(p.Radius.Card).
+		Background(Color(p.Color.Surface.SettingsGroup)).Border(p.Size.Hairline, Color(p.Color.Border.Outline))
 }
 
 func SettingsDivider(c *ui.Context) ui.Element {
@@ -203,13 +200,8 @@ func SettingsNavItem(c *ui.Context, props SettingsNavItemProps) ui.Element {
 func AnimateSettingsNavPill(c *ui.Context, list ui.Element, items []ui.Element, selected int, reduceMotion bool) {
 	t := theme.Current()
 
-	bg, hover := Color(t.Color.Accent.Subtle), Color(t.Color.State.Hover)
-	if BackdropTranslucent(c) {
-		bg = Color(t.Color.Accent.Tint16)
-		hover = Color(t.Color.Glass.RowHover)
-	}
 	paintSlidingSelection(c, list, items, selected, slidingSelectionStyle{
-		background: bg, hover: hover, radius: t.Radius.Control,
+		background: Color(t.Color.Accent.Subtle), hover: Color(t.Color.State.RowHover), radius: t.Radius.Control,
 		feedback: Tween(t.Motion.Duration.Focus), reduced: reduceMotion || c.Preferences().ReduceMotion,
 	})
 }
@@ -334,7 +326,7 @@ func SchemeCard(c *ui.Context, props SchemeCardProps, preview func()) ui.Element
 	t := theme.Current()
 	item := ui.ButtonBase(c).Key(props.Name).Grow(1).Basis(0).MinWidth(0).Padding(5).Radius(t.Radius.Lift).
 		Label(props.Name).Selected(props.Selected).TextColor(Color(t.Color.Text.Primary)).FocusRing(false)
-	item.Background(ControlFill(t, item, Color(t.Color.Surface.Control)))
+	item.Background(scopedControlFill(c, t, item))
 	styleSelectableCard(item, props.Selected, t)
 	item.Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {

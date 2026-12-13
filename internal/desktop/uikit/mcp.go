@@ -43,7 +43,7 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 			Background(animatedControlFill(root, Color(hover).Alpha(0), Color(hover), Color(pressed), t.Motion.Duration.Focus))
 	} else {
 		root.Padding(0, 8).Border(t.Size.Hairline, Color(t.Color.Border.Outline)).
-			Background(ControlFill(t, root, Color(t.Color.Surface.Control)))
+			Background(scopedControlFill(c, t, root))
 	}
 	if props.Fill {
 		root.FillWidth()
@@ -450,12 +450,12 @@ func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyA
 				Radius(t.Radius.ControlSm).Border(t.Size.Hairline, Color(t.Color.Border.Outline)).
 				Column().AlignItems(ui.Start).Gap(2).FocusRing(false).
 				Role(ui.RoleCheckBox).Checked(checked).Label(locales.Named("mcpBlockAction", "action", item.Label))
-			bg := Color(t.Color.Surface.Control)
+			var bg ui.Color
 			fg := t.Color.Text.Primary
 			hintFg := t.Color.Text.Tertiary
 			switch {
 			case !checked:
-				bg = ControlFill(t, tile, bg)
+				bg = scopedControlFill(c, t, tile)
 			case item.Deferred || tone == ToneWarning:
 				bg = Color(t.Color.Warning.Subtle)
 				fg, hintFg = t.Color.Warning.TextStrong, t.Color.Warning.Text
@@ -533,7 +533,7 @@ func DirectoryListEditor(c *ui.Context, paths []string, props DirectoryListEdito
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 						Icon(c, IconFolder, IconProps{Size: SizeSm})
 						Text(c, dirPath, TextProps{Style: TextMono}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						if IconButton(c, IconClose, IconButtonProps{Key: "rm", Label: locales.T("messageRemoveDirectory") + dirPath, Size: SizeXs}).Clicked() && props.OnRemove != nil {
+						if IconButton(c, IconClose, IconButtonProps{Key: "rm", Label: locales.T("messageRemoveDirectory") + dirPath, Size: SizeXs, Variant: IconOnGroup}).Clicked() && props.OnRemove != nil {
 							props.OnRemove(removeIdx)
 						}
 					})

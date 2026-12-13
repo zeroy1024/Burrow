@@ -619,7 +619,6 @@ func tableCellContent(column Column, value string, width float32) (string, ui.Fo
 // body bounds stay intact, including virtual rows, reveal, hit tests and the
 // auto-scroll edge used by file drags. Only the two chrome bands are drawn.
 func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState, props TableProps) {
-	translucent := BackdropTranslucent(c)
 	ui.Box(c).Key("table-backdrop").Absolute().Fill().PassThrough().Role(ui.RoleNone).
 		Draw(func(p *ui.Painter, frame ui.Rect) {
 			t := theme.Current()
@@ -644,11 +643,7 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 						selected := parts.State.Selection.Has(props.Key(index))
 						background, ink := ui.Transparent, Color(t.Color.Text.Primary)
 						if props.Zebra && index%2 != 0 {
-							if translucent {
-								background = Color(t.Color.Glass.Zebra)
-							} else {
-								background = Color(t.Color.Surface.Zebra)
-							}
+							background = Color(t.Color.Surface.Zebra)
 						}
 						if selected {
 							background, ink = Color(t.Color.State.RowSelected), Color(t.Color.Text.Primary)
@@ -830,7 +825,6 @@ type ListRowProps struct {
 	Title, Meta            string
 	Leading                func()
 	Table                  bool
-	OnGlass                bool
 	OnPopup                bool
 	FocusVisible           bool
 	Odd, Selected, Focused bool
@@ -852,8 +846,6 @@ func ListRowWithText(c *ui.Context, props ListRowProps) (ui.Element, func(*ui.Co
 	base := t.Color.Surface.Card
 	if props.OnPopup {
 		base = t.Color.Surface.Raised
-	} else if props.OnGlass && BackdropTranslucent(c) {
-		base = t.Color.Glass.SidebarBackdrop
 	}
 	surface := theme.Composite(background, base)
 	secondary := Color(theme.EnsureContrast(t.Color.Text.Secondary, surface, 4.6))
@@ -886,13 +878,8 @@ func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 	}
 	background, text := ui.Transparent, Color(t.Color.Text.Primary)
 	translucent := BackdropTranslucent(c)
-	vibrantList := (props.OnGlass || props.OnPopup) && translucent
 	if props.Odd {
-		if translucent {
-			background = Color(t.Color.Glass.Zebra)
-		} else {
-			background = Color(t.Color.Surface.Zebra)
-		}
+		background = Color(t.Color.Surface.Zebra)
 	}
 	if props.OnPopup {
 		hover, pressed := t.PopupActionFills(translucent)
@@ -902,15 +889,11 @@ func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 			background = Color(hover)
 		}
 	} else if row.Hovered() {
-		if vibrantList {
-			background = Color(t.Color.Glass.RowHover)
-		} else {
-			background = Color(t.Color.State.RowHover)
-		}
+		background = Color(t.Color.State.RowHover)
 	}
 	if props.Selected {
 		if props.Focused {
-			if vibrantList {
+			if props.OnPopup && translucent {
 				background, text = Color(t.Color.Accent.Tint16), Color(t.Color.Text.SelectedAccent)
 			} else {
 				background, text = Color(t.Color.State.SelectedAccent), Color(t.Color.Text.SelectedAccent)
@@ -975,12 +958,8 @@ func PathBar(c *ui.Context, props PathBarProps) PathBarParts {
 	t := theme.Current()
 	family := t.Font.Family.Ui
 	font := ui.Font{Family: family, Size: t.Font.Size.Body, Weight: t.Font.Weight.Regular}
-	bg := t.Color.Surface.Field
-	if BackdropTranslucent(c) {
-		bg = t.Color.Fill.Quieter
-	}
 	bar := Tip(c, ui.Box(c).Key("file-breadcrumbs").Grow(1).MinWidth(0).Clip().Height(t.Size.ControlMd).
-		Radius(t.Radius.ControlSm).Background(Color(bg)).
+		Radius(t.Radius.ControlSm).Background(Color(t.Color.Surface.Field)).
 		Font(family).FontSize(font.Size).FontWeight(font.Weight).Label(locales.T("messageCurrentDirectory")+props.Path), props.Path)
 	type pathWidthCache struct {
 		valid         bool

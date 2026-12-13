@@ -70,67 +70,63 @@ func TestListRowMetadataStaysReadableThroughSelection(t *testing.T) {
 	}
 }
 
-func TestListRowOnGlassScopesTranslucentStyling(t *testing.T) {
+func TestListRowOnPopupScopesTranslucentStyling(t *testing.T) {
 	previous := theme.Current()
 	t.Cleanup(func() { theme.Set(previous) })
 	for _, th := range []*theme.Theme{theme.Light(), theme.Dark()} {
 		t.Run(th.Name, func(t *testing.T) {
 			theme.Set(th)
-			render := func(onGlass bool) color.NRGBA {
+			render := func(onPopup bool) color.NRGBA {
 				img := ui.Render(func(c *ui.Context) {
 					Install(c)
 					SetBackdropTranslucent(c, true)
-					c.Root().Background(Color(th.Color.Glass.SidebarBackdrop))
+					c.Root().Background(Color(th.Color.Surface.Card))
 					row := ListRow(c, ListRowProps{
-						OnGlass: onGlass, Selected: true, Focused: true,
+						OnPopup: onPopup, Selected: true, Focused: true,
 					})
 					row.Height(36)
 				}, 120, 40, 1)
 				return color.NRGBA(img.RGBAAt(60, 18))
 			}
-			glassFill := render(true)
-			opaqueFill := render(false)
-			wantGlass := theme.Composite(th.Color.Accent.Tint16, th.Color.Glass.SidebarBackdrop)
-			wantOpaque := theme.Composite(th.Color.State.SelectedAccent, th.Color.Glass.SidebarBackdrop)
-			if glassFill != wantGlass {
-				t.Errorf("onGlass selected fill = %v, want %v", glassFill, wantGlass)
+			popupFill := render(true)
+			cardFill := render(false)
+			wantPopup := theme.Composite(th.Color.Accent.Tint16, th.Color.Surface.Card)
+			wantCard := theme.Composite(th.Color.State.SelectedAccent, th.Color.Surface.Card)
+			if popupFill != wantPopup {
+				t.Errorf("onPopup selected fill = %v, want %v", popupFill, wantPopup)
 			}
-			if opaqueFill != wantOpaque {
-				t.Errorf("non-glass selected fill inside translucent window = %v, want %v", opaqueFill, wantOpaque)
+			if cardFill != wantCard {
+				t.Errorf("card selected fill inside translucent window = %v, want %v", cardFill, wantCard)
 			}
 		})
 	}
 }
 
-func TestListRowOddUsesZebraOnGlassWhenTranslucent(t *testing.T) {
+func TestListRowOddUsesZebraAcrossBackdropModes(t *testing.T) {
 	previous := theme.Current()
 	t.Cleanup(func() { theme.Set(previous) })
 	for _, th := range []*theme.Theme{theme.Light(), theme.Dark()} {
 		t.Run(th.Name, func(t *testing.T) {
 			theme.Set(th)
-			render := func(translucent, onGlass bool) color.NRGBA {
+			render := func(translucent bool) color.NRGBA {
 				img := ui.Render(func(c *ui.Context) {
 					Install(c)
 					SetBackdropTranslucent(c, translucent)
 					c.Root().Background(Color(th.Color.Surface.Card))
 					ListRow(c, ListRowProps{
-						Odd: true, OnGlass: onGlass,
+						Odd: true,
 					}).Height(36)
 				}, 120, 40, 1)
 				return color.NRGBA(img.RGBAAt(60, 18))
 			}
-			wantGlass := theme.Composite(th.Color.Glass.Zebra, th.Color.Surface.Card)
-			wantOpaque := theme.Composite(th.Color.Surface.Zebra, th.Color.Surface.Card)
+			wantZebra := theme.Composite(th.Color.Surface.Zebra, th.Color.Surface.Card)
 			hover := th.Color.State.RowHover
-			if hover == wantGlass || hover == wantOpaque || hover == th.Color.State.RowSelected {
+			if hover == wantZebra || hover == th.Color.State.RowSelected {
 				t.Error("table hover must differ from striped and selected rows")
 			}
-			for _, onGlass := range []bool{false, true} {
-				if got := render(true, onGlass); got != wantGlass {
-					t.Errorf("translucent odd row (onGlass=%t) = %v, want %v", onGlass, got, wantGlass)
-				}
-				if got := render(false, onGlass); got != wantOpaque {
-					t.Errorf("opaque odd row (onGlass=%t) = %v, want %v", onGlass, got, wantOpaque)
+			for _, translucent := range []bool{true, false} {
+				if got := render(translucent); got != wantZebra {
+					t.Errorf("odd row (translucent=%t) = %v, want %v", translucent, got, wantZebra)
 				}
 			}
 		})

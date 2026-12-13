@@ -101,12 +101,8 @@ func SiderHeader(c *ui.Context, props SiderHeaderProps) SiderHeaderParts {
 func SiderFooter(c *ui.Context, icon *ui.SVG, text string) ui.Element {
 	t := theme.Current()
 
-	border := Color(t.Color.Border.Subtle)
-	if BackdropTranslucent(c) {
-		border = Color(t.Color.Border.OnGlass)
-	}
 	return ui.Row(c).Shrink(0).Gap(8).Padding(10, 16).
-		BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(border).TextColor(Color(t.Color.Text.Secondary)).Children(func() {
+		BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(Color(t.Color.Border.Subtle)).TextColor(Color(t.Color.Text.Secondary)).Children(func() {
 		Icon(c, icon, IconProps{Size: SizeSm, Tone: ToneSecondary}).PassThrough()
 		Text(c, text, TextProps{Style: TextSmall, Tone: ToneSecondary}).PassThrough()
 	})
@@ -329,13 +325,7 @@ func (result *SiderRowResult) Present(c *ui.Context, view SiderRowPresentation) 
 	}
 	background := ui.Transparent
 	if !view.InteractionDisabled {
-		if BackdropTranslucent(c) {
-			if row.Focused() {
-				background = Color(t.Color.Glass.RowActive)
-			} else if row.Hovered() {
-				background = Color(t.Color.Glass.RowHover)
-			}
-		} else if row.Focused() {
+		if row.Focused() {
 			background = Color(t.Color.State.SelectedAccent)
 		} else if row.Hovered() {
 			background = Color(t.Color.State.RowHover)

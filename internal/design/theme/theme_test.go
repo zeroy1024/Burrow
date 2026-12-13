@@ -218,12 +218,18 @@ func TestThemeSemanticContrast(t *testing.T) {
 				t.Fatal("regular switch knob should remain pure white in off state")
 			}
 			high := WithSurfacePreferences(th, true, false)
-			for _, bg := range []color.NRGBA{th.Color.Surface.InputRest, th.Color.Surface.InputHover, th.Color.Surface.Input} {
-				checkContrast(t, "input hint", th.Color.Text.InputPlaceholder, bg, 3)
+			for _, bg := range []color.NRGBA{th.Color.Surface.Control, th.Color.Surface.ControlStrong, th.Color.Surface.Input, th.Color.Surface.Raised} {
+				checkContrast(t, "input hint", th.Color.Text.InputPlaceholder, bg, 4.5)
 				checkContrast(t, "high-contrast input hint", high.Color.Text.InputPlaceholder, bg, 7)
 			}
-			checkContrast(t, "high-contrast input outline", high.Color.Border.Input, high.Color.Surface.InputRest, 4.5)
-			checkContrast(t, "high-contrast hovered input outline", high.Color.Border.InputHover, high.Color.Surface.InputHover, 7)
+			checkContrast(t, "grouped hovered input hint", th.Color.Text.InputPlaceholder, th.Color.Surface.ControlPressed, 4.2)
+			checkContrast(t, "pressed group control label", th.Color.Text.Primary, th.Color.Surface.GroupControlPressed, 7)
+			checkContrast(t, "pressed group control secondary ink", th.Color.Text.Secondary, th.Color.Surface.GroupControlPressed, 4.1)
+			if th.Color.Surface.SettingsGroup == th.Color.Surface.Card || th.Color.Border.SettingsRow == th.Color.Surface.SettingsGroup {
+				t.Fatal("settings group surface must stay distinct from card and row divider")
+			}
+			checkContrast(t, "high-contrast input outline", high.Color.Border.Input, high.Color.Surface.Control, 4.5)
+			checkContrast(t, "high-contrast hovered input outline", high.Color.Border.InputHover, high.Color.Surface.ControlStrong, 7)
 			for _, bg := range []color.NRGBA{th.Color.Surface.Card, th.Color.Surface.Input, group} {
 				checkContrast(t, "focus outline", th.Color.Focus.Ring, bg, 3)
 				checkContrast(t, "high-contrast field outline", high.Color.Border.Field, bg, 4.5)
@@ -318,14 +324,6 @@ func TestFrostedGlassWorstCaseContrast(t *testing.T) {
 				dangerHoverSurface := Composite(th.Color.Glass.DangerHover, popupSurface)
 				checkContrast(t, "menu danger hover text over "+bd.name, th.Color.Glass.DangerText, dangerHoverSurface, 4.5)
 			}
-
-			sidebar := th.Color.Glass.SidebarBackdrop
-			checkContrast(t, "sidebar primary text", th.Color.Text.Primary, sidebar, 4.5)
-			checkContrast(t, "sidebar secondary text", th.Color.Text.Secondary, sidebar, 4.5)
-			checkContrast(t, "sidebar row hover primary text", th.Color.Text.Primary, Composite(th.Color.Glass.RowHover, sidebar), 4.5)
-			checkContrast(t, "sidebar row active primary text", th.Color.Text.Primary, Composite(th.Color.Glass.RowActive, sidebar), 4.5)
-			checkContrast(t, "list row zebra primary text on glass", th.Color.Text.Primary, Composite(th.Color.Glass.Zebra, sidebar), 4.5)
-			checkContrast(t, "list row selected text on glass", th.Color.Text.SelectedAccent, Composite(th.Color.Accent.Tint16, sidebar), 3.2)
 		})
 	}
 }
