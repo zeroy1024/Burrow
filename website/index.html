@@ -2,7 +2,7 @@
 <html lang="zh-Hans" data-theme="light">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="description" content="Burrow，一款原生 SSH 工作区，集成分屏终端、文件传输、端口转发、多跳网关和可选的本机 MCP 服务。">
   <title>Burrow — 原生 SSH 工作区</title>
   <link rel="icon" href="../assets/icon.png">
@@ -200,25 +200,40 @@
           </div>
         </div>
 
-        <div class="stage-cradle">
-          <div class="burrow-win" id="burrow-win" aria-label="Burrow 桌面端 1:1 交互复刻">
+        <div class="stage-cradle" id="stage-cradle">
+          <button class="sim-launch-card" id="sim-launch-btn" type="button" aria-label="横屏全屏体验 Burrow 桌面端" data-label="Launch landscape desktop demo">
+            <img id="sim-launch-img" width="2880" height="1800" alt="Burrow 桌面端交互预览">
+            <span class="sim-launch-scrim" aria-hidden="true"></span>
+            <span class="sim-launch-overlay">
+              <span class="sim-launch-pill">
+                <span data-bico="maximize-2" data-bsz="sm"></span>
+                <span data-en="Launch Landscape Demo">横屏全屏体验</span>
+              </span>
+              <span class="sim-launch-hint" data-en="Interactive 1:1 desktop workspace · Tap to open">1:1 PC 桌面交互工作区 · 点击进入</span>
+            </span>
+          </button>
+
+          <div class="sim-fs-host" id="sim-fs-host">
+            <div class="sim-fs-stage" id="sim-fs-stage">
+              <div class="sim-fs-topbar">
+                <div class="sim-fs-bar-left">
+                  <strong class="sim-fs-badge">Burrow</strong>
+                  <span class="sim-fs-tip" id="sim-fs-tip" data-en="1:1 desktop preview · Hold horizontally">1:1 桌面交互演示 · 横拿设备操作</span>
+                </div>
+                <button class="sim-fs-exit" id="sim-fs-exit" type="button" aria-label="退出全屏" data-label="Exit full screen">
+                  <span data-bico="x" data-bsz="sm"></span>
+                  <span data-en="Exit">退出全屏</span>
+                </button>
+              </div>
+              <div class="sim-fs-viewport" id="sim-fs-viewport">
+                <div class="burrow-win" id="burrow-win" aria-label="Burrow 桌面端 1:1 交互复刻">
             <div class="bw-titlebar">
               <div class="bw-lights" aria-hidden="true"><i></i><i></i><i></i></div>
               <button class="bw-ibtn" id="bw-toggle-sider" aria-pressed="true" title="显示/隐藏侧栏" data-bico="panel-left"></button>
-              <div class="bw-tabs" id="bw-tabs">
-                <button class="bw-tab" data-btab="atlas-api" aria-selected="true"><span data-bico="layout-grid" data-bsz="sm"></span>atlas-api <span style="opacity:.6">+1</span><span style="opacity:.45;margin-left:2px">×</span></button>
-                <button class="bw-tab" data-btab="canary-api" aria-selected="false"><span class="bw-dot-on"></span>canary-api</button>
-                <button class="bw-tab" data-btab="metrics" aria-selected="false"><span class="bw-dot-on"></span>metrics</button>
-                <button class="bw-ibtn" title="新建标签" data-bico="plus" data-bsz="sm"></button>
-              </div>
-              <div class="bw-tabs" id="bw-file-tabs" hidden>
-                <button class="bw-tab" data-ftab="atlas-api" aria-selected="true"><span class="bw-dot-on"></span>atlas-api<span style="opacity:.45;margin-left:2px">×</span></button>
-                <button class="bw-tab" data-ftab="atlas-web" aria-selected="false"><span class="bw-dot-on"></span>atlas-web</button>
-                <button class="bw-tab" data-ftab="canary-api" aria-selected="false"><span class="bw-dot-on"></span>canary-api</button>
-                <button class="bw-ibtn" title="新建连接" data-bico="plus" data-bsz="sm"></button>
-              </div>
+              <div class="bw-tabs" id="bw-tabs"></div>
+              <div class="bw-tabs" id="bw-file-tabs" hidden></div>
               <div class="bw-tb-right" id="bw-tb-right">
-                <button class="bw-ibtn" id="bw-tb-mcp" title="AI / MCP 会话" data-bico="bot"></button>
+                <button class="bw-ibtn bw-tb-mcp-btn" id="bw-tb-mcp" title="AI / MCP 会话"><span data-bico="bot"></span><i class="bw-mini-dot" id="bw-tb-mcp-dot"></i></button>
                 <button class="bw-ibtn" id="bw-tb-fwd" aria-pressed="false" title="展开/收起端口转发" data-bico="route"></button>
                 <button class="bw-ibtn" id="bw-tb-stats" aria-pressed="true" title="显示/隐藏服务器状态" data-bico="activity"></button>
               </div>
@@ -230,9 +245,9 @@
                 <button class="bw-rail-btn" data-brail="ssh" aria-pressed="true" title="远程会话" data-bico="square-terminal" data-bsz="lg"></button>
                 <button class="bw-rail-btn" data-brail="files" aria-pressed="false" title="文件传输" data-bico="folder-sync" data-bsz="lg"></button>
                 <button class="bw-rail-btn" data-brail="gateway" aria-pressed="false" title="连接网关" data-bico="route" data-bsz="lg"></button>
-                <button class="bw-rail-btn" data-brail="mcp" aria-pressed="false" title="本机 MCP 服务" data-bico="mcp" data-bsz="lg"></button>
+                <button class="bw-rail-btn" data-brail="mcp" aria-pressed="false" title="本机 MCP 服务"><span data-bico="mcp" data-bsz="lg"></span><i class="bw-rail-dot" id="bw-rail-mcp-dot"></i></button>
                 <span class="bw-rail-spacer"></span>
-                <button class="bw-rail-btn" data-brail="themes" aria-pressed="false" title="终端配色" data-bico="settings" data-bsz="lg"></button>
+                <button class="bw-rail-btn" data-brail="themes" aria-pressed="false" title="设置与终端配色" data-bico="settings" data-bsz="lg"></button>
               </div>
 
               <div class="bw-stage">
@@ -241,7 +256,7 @@
                   <aside class="bw-card bw-sider" id="bw-ssh-sider">
                     <div class="bw-sider-top">
                       <span class="bw-sider-title" data-en="Remote Hosts">远程会话</span>
-                      <button class="bw-plus" title="新建主机" data-bico="plus" data-bsz="sm"></button>
+                      <button class="bw-plus" id="bw-add-host" title="新建主机" data-bico="plus" data-bsz="sm"></button>
                     </div>
                     <div class="bw-search">
                       <span data-bico="search" data-bsz="sm"></span>
@@ -258,44 +273,74 @@
                           <div class="bw-pane-left">
                             <span class="bw-kbd">⌘1</span>
                             <strong id="bp1-name">atlas-api</strong>
-                            <span class="mono" style="font-size:10.5px;opacity:.6" id="bp1-addr">deploy@192.0.2.20:22</span>
+                            <span class="mono bw-pane-addr" id="bp1-addr">deploy@192.0.2.20:22</span>
                           </div>
                           <div class="bw-pane-acts">
                             <button id="bw-toggle-split" title="切换单/双分屏" data-bico="columns-2" data-bsz="xs"></button>
-                            <button title="最大化" data-bico="maximize-2" data-bsz="xs"></button>
-                            <button title="关闭" data-bico="x" data-bsz="xs"></button>
+                            <button id="bw-max-p1" title="最大化/还原" data-bico="maximize-2" data-bsz="xs"></button>
+                            <button id="bw-close-p1" title="清屏/关闭" data-bico="x" data-bsz="xs"></button>
                           </div>
                         </div>
                         <div class="bw-term-body" id="bp1-scroll">
                           <div id="bp1-out"></div>
-                          <form class="bw-cmd-form" id="bw-cmd-form">
-                            <span id="bp1-prompt" style="font-weight:600">deploy@atlas-api:/srv/app#</span>
-                            <input class="bw-cmd-in" id="bw-cmd-in" type="text" autocomplete="off" spellcheck="false" placeholder="help / ps / uptime">
+                          <form class="bw-cmd-form" id="bw-cmd-form-1" data-pane="1">
+                            <span class="bw-prompt" id="bp1-prompt">deploy@atlas-api:/srv/app#</span>
+                            <span class="bw-term-input-wrap">
+                              <span class="bw-term-mirror" id="bp1-mirror"></span><span class="bw-term-cur" id="bp1-cur" aria-hidden="true"></span>
+                              <input class="bw-cmd-in" id="bw-cmd-in-1" type="text" autocomplete="off" spellcheck="false" aria-label="左屏终端命令输入">
+                            </span>
                           </form>
+                        </div>
+                        <div class="bw-quick-cmds" data-qpane="1">
+                          <button type="button" data-qcmd="docker compose ps">docker ps</button>
+                          <button type="button" data-qcmd="curl -s localhost:8080/health">health</button>
+                          <button type="button" data-qcmd="ls">ls</button>
+                          <button type="button" data-qcmd="uptime">uptime</button>
+                          <button type="button" data-qcmd="top">top</button>
+                          <button type="button" data-qcmd="clear">clear</button>
                         </div>
                         <div class="bw-pane-foot">
                           <div class="bw-foot-stat">
                             <span class="bw-foot-pill">● <span data-en="Connected">已连接</span></span>
-                            <span><i data-bico="zap" data-bsz="xs"></i>15 ms</span>
+                            <span><i data-bico="zap" data-bsz="xs"></i><b id="bf-rtt" style="font-weight:400">15 ms</b></span>
                             <span><i data-bico="cpu" data-bsz="xs"></i><b id="bf-cpu" style="font-weight:400">26%</b></span>
                             <span><i data-bico="memory-stick" data-bsz="xs"></i><b id="bf-mem" style="font-weight:400">42%</b></span>
                           </div>
-                          <span>57 × 38</span>
+                          <span class="bw-pane-dim" id="bp1-dim">57 × 38</span>
                         </div>
                       </div>
+
+                      <div class="bw-split-handle" id="bw-split-handle" role="separator" aria-orientation="vertical" title="拖动调整分屏比例"></div>
 
                       <div class="bw-pane" id="bw-pane-2">
                         <div class="bw-pane-head">
                           <div class="bw-pane-left">
                             <span class="bw-kbd">⌘2</span>
-                            <strong>atlas-db</strong>
-                            <span class="mono" style="font-size:10.5px;opacity:.6">deploy@192.0.2.21:22</span>
+                            <strong id="bp2-name">atlas-db</strong>
+                            <span class="mono bw-pane-addr" id="bp2-addr">deploy@192.0.2.21:22</span>
                           </div>
                           <div class="bw-pane-acts">
+                            <button id="bw-max-p2" title="最大化/还原" data-bico="maximize-2" data-bsz="xs"></button>
                             <button title="关闭分屏" id="bw-close-p2" data-bico="x" data-bsz="xs"></button>
                           </div>
                         </div>
-                        <div class="bw-term-body" id="bp2-out"></div>
+                        <div class="bw-term-body" id="bp2-scroll">
+                          <div id="bp2-out"></div>
+                          <form class="bw-cmd-form" id="bw-cmd-form-2" data-pane="2">
+                            <span class="bw-prompt" id="bp2-prompt">deploy@atlas-db:/srv/app#</span>
+                            <span class="bw-term-input-wrap">
+                              <span class="bw-term-mirror" id="bp2-mirror"></span><span class="bw-term-cur" id="bp2-cur" aria-hidden="true"></span>
+                              <input class="bw-cmd-in" id="bw-cmd-in-2" type="text" autocomplete="off" spellcheck="false" aria-label="右屏终端命令输入">
+                            </span>
+                          </form>
+                        </div>
+                        <div class="bw-quick-cmds" data-qpane="2">
+                          <button type="button" data-qcmd="pg_isready">pg_isready</button>
+                          <button type="button" data-qcmd="df -h">df -h</button>
+                          <button type="button" data-qcmd="ls">ls</button>
+                          <button type="button" data-qcmd="uptime">uptime</button>
+                          <button type="button" data-qcmd="clear">clear</button>
+                        </div>
                         <div class="bw-pane-foot">
                           <div class="bw-foot-stat">
                             <span class="bw-foot-pill">● <span data-en="Connected">已连接</span></span>
@@ -303,24 +348,26 @@
                             <span><i data-bico="cpu" data-bsz="xs"></i>13%</span>
                             <span><i data-bico="memory-stick" data-bsz="xs"></i>36%</span>
                           </div>
-                          <span>55 × 38</span>
+                          <span class="bw-pane-dim" id="bp2-dim">55 × 38</span>
                         </div>
                       </div>
                     </div>
 
                     <div class="bw-card bw-fwd-card collapsed" id="bw-fwd-card">
+                      <div class="bw-fwd-handle" id="bw-fwd-handle" role="separator" aria-orientation="horizontal" title="拖动调整端口转发面板高度"><i></i></div>
                       <div class="bw-fwd-head">
                         <div style="display:flex;align-items:center;gap:6px">
                           <span style="color:var(--bw-blue-txt)" data-bico="route" data-bsz="sm"></span>
                           <strong data-en="Port Forwarding">端口转发</strong>
                           <span class="mono" style="font-size:11px;color:var(--bw-muted)" id="bw-fwd-host">atlas-api</span>
                         </div>
-                        <div style="display:flex;align-items:center;gap:8px;color:var(--bw-sec);font-size:11px">
+                        <div style="display:flex;align-items:center;gap:6px;color:var(--bw-sec);font-size:11px">
                           <span id="bw-fwd-cnt">2 条运行</span>
-                          <button class="bw-ibtn" id="bw-fwd-close" style="width:20px;height:20px" data-bico="x" data-bsz="xs"></button>
+                          <button class="bw-ibtn" id="bw-fwd-add" style="width:20px;height:20px" title="添加转发规则" data-bico="plus" data-bsz="xs"></button>
+                          <button class="bw-ibtn" id="bw-fwd-close" style="width:20px;height:20px" title="收起" data-bico="x" data-bsz="xs"></button>
                         </div>
                       </div>
-                      <div id="bw-fwd-rows"></div>
+                      <div class="bw-scroll" id="bw-fwd-rows"></div>
                     </div>
                   </div>
 
@@ -342,7 +389,7 @@
                           <div class="mono" style="color:var(--bw-sec)" id="bs-load">0.83 0.62 0.51</div>
                         </div>
                       </div>
-                      <svg id="bs-cpu-wave" viewBox="0 0 172 34" style="width:100%;height:34px;margin-top:5px;fill:none;stroke:var(--bw-blue);stroke-width:1.5"></svg>
+                      <svg id="bs-cpu-wave" viewBox="0 0 172 34" style="width:100%;height:34px;margin-top:5px"></svg>
                       <div class="bw-st-lbl" style="font-size:9.5px;color:var(--bw-muted)"><span data-en="Last 2m · 0–100%">约 2 分钟 · 0-100%</span><span id="bs-peak">峰值 45%</span></div>
                     </div>
                     <div>
@@ -361,20 +408,19 @@
                         <div><span style="color:var(--bw-muted)" data-en="↓ Down">↓ 下行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-down">4.2 MB/s</div></div>
                         <div><span style="color:var(--bw-muted)" data-en="↑ Up">↑ 上行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-up">894.0 KB/s</div></div>
                       </div>
-                      <svg viewBox="0 0 172 18" style="width:100%;height:18px;margin-top:3px;fill:none;stroke-width:1.4">
-                        <path d="M0 12 L18 10 L36 13 L54 8 L72 11 L90 7 L108 10 L126 12 L144 9 L172 10" stroke="var(--bw-blue)"/>
-                        <path d="M0 15 L18 14 L36 16 L54 13 L72 15 L90 12 L108 14 L126 15 L144 13 L172 14" stroke="var(--bw-violet)" opacity=".85"/>
-                      </svg>
+                      <svg id="bs-net-wave" viewBox="0 0 172 20" style="width:100%;height:20px;margin-top:3px"></svg>
                     </div>
                     <div>
                       <div class="bw-st-lbl" style="margin-bottom:4px"><span data-en="Top Processes">进程 Top</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="156 procs · CPU">156 个进程 · CPU</span></div>
                       <div id="bs-procs"></div>
                     </div>
                     <div style="border-top:1px solid var(--bw-divider);padding-top:7px">
-                      <div class="bw-st-lbl" style="margin-bottom:3px"><span data-en="System">系统</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="Up 19d 0h">运行 19 天 0 小时</span></div>
+                      <div class="bw-st-lbl" style="margin-bottom:3px"><span data-en="System">系统</span><span style="font-size:9.5px;color:var(--bw-muted)" id="bs-sys-up">运行 19 天 0 小时</span></div>
                       <div class="bw-sys-row"><span>OS</span><span id="bs-os-name">Ubuntu 24.04 LTS</span></div>
+                      <div class="bw-sys-row"><span data-en="Hostname">主机名</span><span id="bs-hostname">atlas-api</span></div>
                       <div class="bw-sys-row"><span data-en="Kernel">内核</span><span>6.8.0-87-generic</span></div>
                       <div class="bw-sys-row"><span data-en="Arch">架构</span><span>x86_64</span></div>
+                      <div class="bw-sys-row"><span data-en="Uptime">运行时间</span><span id="bs-uptime">19d 00:13:20</span></div>
                     </div>
                   </aside>
                 </div>
@@ -382,27 +428,69 @@
                 <!-- VIEW 2: FILES -->
                 <div class="bw-view" id="bview-files" hidden>
                   <aside class="bw-card bw-sider" id="bw-files-sider">
-                    <div class="bw-sider-top"><span class="bw-sider-title" data-en="File Transfer">文件传输</span><button class="bw-plus" data-bico="plus" data-bsz="sm"></button></div>
-                    <div class="bw-search"><span data-bico="search" data-bsz="sm"></span><input type="text" placeholder="搜索站点、标签" readonly><kbd>⌘F</kbd></div>
+                    <div class="bw-sider-top"><span class="bw-sider-title" data-en="File Transfer">文件传输</span><button class="bw-plus" id="bw-add-site" title="新建站点" data-bico="plus" data-bsz="sm"></button></div>
+                    <div class="bw-search"><span data-bico="search" data-bsz="sm"></span><input id="bw-file-search" type="text" placeholder="搜索站点、标签" data-ph-en="Search sites, tags" autocomplete="off"><kbd>⌘F</kbd></div>
                     <div class="bw-scroll" id="bw-file-sites"></div>
                   </aside>
                   <div class="bw-files-col">
                     <div class="bw-fp-grid">
-                      <div class="bw-card bw-fp-card">
-                        <div class="bw-fp-head"><strong data-en="Local">本地</strong><div class="bw-crumb"><span data-bico="laptop" data-bsz="xs"></span>Users › demo › Projects › atlas</div><span style="color:var(--bw-muted)" data-bico="refresh-cw" data-bsz="xs"></span></div>
-                        <div class="bw-ftbl-head"><span data-en="Name ⌃">名称 ⌃</span><span data-en="Size">大小</span><span style="text-align:right" data-en="Action">操作</span></div>
-                        <div class="bw-scroll" id="bw-local-list"></div>
+                      <div class="bw-card bw-fp-card" id="bf-card-local">
+                        <div class="bw-fp-head">
+                          <strong style="white-space:nowrap" data-en="Local">本地</strong>
+                          <div class="bw-fp-nav">
+                            <button class="bw-fp-ibtn" id="bf-local-back" title="返回上级" data-bico="chevron-left" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-local-fwd" title="前进" data-bico="chevron-right" data-bsz="xs" disabled></button>
+                          </div>
+                          <div class="bw-crumb" id="bw-local-crumb"></div>
+                          <div class="bw-fp-tools">
+                            <button class="bw-fp-ibtn" id="bf-local-mkdir" title="新建文件夹" data-bico="folder-plus" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-local-refresh" title="刷新" data-bico="refresh-cw" data-bsz="xs"></button>
+                          </div>
+                        </div>
+                        <div class="bw-ftbl-head" id="bf-local-head">
+                          <button type="button" class="bw-sort-btn" data-fsort="local:name">名称 ⌃</button>
+                          <button type="button" class="bw-sort-btn" data-fsort="local:size">大小</button>
+                          <button type="button" class="bw-sort-btn" style="justify-self:end" data-fsort="local:date">修改时间</button>
+                        </div>
+                        <div class="bw-scroll bw-zebra" id="bw-local-list"></div>
+                        <div class="bw-fp-foot" id="bf-local-foot"><span data-bico="laptop" data-bsz="xs"></span><span>本机 · 10 项</span></div>
                       </div>
-                      <div class="bw-card bw-fp-card active">
-                        <div class="bw-fp-head"><span class="bw-remote-tag" data-en="Remote">远程</span><div class="bw-crumb"><span data-bico="server" data-bsz="xs"></span><span id="bw-remote-crumb">atlas-api › srv › app</span></div><span style="color:var(--bw-muted)" data-bico="folder-plus" data-bsz="xs"></span></div>
-                        <div class="bw-ftbl-head"><span data-en="Name ⌃">名称 ⌃</span><span data-en="Size">大小</span><span style="text-align:right" data-en="Modified">修改时间</span></div>
-                        <div class="bw-scroll" id="bw-remote-list"></div>
+                      <div class="bw-card bw-fp-card active" id="bf-card-remote">
+                        <div class="bw-fp-head">
+                          <span class="bw-remote-tag" data-en="Remote">远程</span>
+                          <div class="bw-fp-nav">
+                            <button class="bw-fp-ibtn" id="bf-remote-back" title="返回上级" data-bico="chevron-left" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-remote-fwd" title="前进" data-bico="chevron-right" data-bsz="xs" disabled></button>
+                          </div>
+                          <div class="bw-crumb" id="bw-remote-crumb"></div>
+                          <div class="bw-fp-tools">
+                            <button class="bw-fp-ibtn" id="bf-remote-mkdir" title="新建远程文件夹" data-bico="folder-plus" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-remote-refresh" title="刷新" data-bico="refresh-cw" data-bsz="xs"></button>
+                          </div>
+                        </div>
+                        <div class="bw-ftbl-head" id="bf-remote-head">
+                          <button type="button" class="bw-sort-btn" data-fsort="remote:name">名称 ⌃</button>
+                          <button type="button" class="bw-sort-btn" data-fsort="remote:size">大小</button>
+                          <button type="button" class="bw-sort-btn" style="justify-self:end" data-fsort="remote:date">修改时间</button>
+                        </div>
+                        <div class="bw-scroll bw-zebra" id="bw-remote-list"></div>
+                        <div class="bw-fp-foot" id="bf-remote-foot"><span data-bico="lock" data-bsz="xs"></span><span>SFTP · 10 项</span></div>
                       </div>
                     </div>
                     <div class="bw-card bw-dock">
-                      <div class="bw-fwd-head">
-                        <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--bw-sec)" data-bico="folder-sync" data-bsz="sm"></span><strong data-en="Transfers">传输</strong><span class="bw-kbd" id="bq-total">全部 3</span><span style="font-size:11px;color:var(--bw-sec)" id="bq-running">进行中 2</span></div>
-                        <span class="mono" style="font-size:11px;color:var(--bw-blue-txt)" id="bq-speed">总速度 10.0 MB/s · 剩余约 00:23</span>
+                      <div class="bw-fwd-head bw-dock-head">
+                        <div class="bw-dock-meta">
+                          <span style="color:var(--bw-sec)" data-bico="folder-sync" data-bsz="sm"></span>
+                          <strong data-en="Transfers">传输</strong>
+                          <span class="bw-kbd" id="bq-total">全部 3</span>
+                          <span style="font-size:11px;color:var(--bw-sec)" id="bq-running">进行中 1</span>
+                          <span style="font-size:11px;color:var(--bw-muted)" id="bq-done">已完成 1</span>
+                        </div>
+                        <div class="bw-dock-ctrls">
+                          <span class="mono bw-dock-speed" id="bq-speed">总速度 10.0 MB/s · 剩余约 00:16</span>
+                          <button class="bw-fp-ibtn" id="bq-toggle-all" title="全部暂停/继续" data-bico="pause" data-bsz="xs"></button>
+                          <button class="bw-fp-ibtn" id="bq-clear-done" title="清空已完成" data-bico="trash" data-bsz="xs"></button>
+                        </div>
                       </div>
                       <div class="bw-scroll" id="bw-queue-list"></div>
                     </div>
@@ -413,37 +501,51 @@
                 <div class="bw-view" id="bview-gateway" hidden>
                   <div class="bw-gw-wrap">
                     <div class="bw-card bw-gw-top">
-                      <span style="color:var(--bw-sec)" data-bico="route" data-bsz="sm"></span>
-                      <strong data-en="Default Exit">应用默认出口</strong>
-                      <span class="bw-gw-select"><span data-en="Direct · No gateway">直连 · 不经过网关</span><i data-bico="chevron-down" data-bsz="xs"></i></span>
-                      <span style="color:var(--bw-muted);font-size:11px" data-en="Connections go directly from this Mac">连接直接从本机发出</span>
-                      <span style="margin-left:auto;font-size:11px;color:var(--bw-sec)" data-en="Default 14 · Gateways 4 · <b style=&quot;color:var(--bw-green-txt)&quot;>Active 2</b>">跟随默认 14 · 网关 4 · <b style="color:var(--bw-green-txt)">使用中 2</b></span>
+                      <div class="bw-gw-top-main">
+                        <span style="color:var(--bw-sec)" data-bico="route" data-bsz="sm"></span>
+                        <strong data-en="Default Exit">应用默认出口</strong>
+                        <div class="bw-gw-drop">
+                          <button type="button" class="bw-gw-select" id="bgw-exit-btn" aria-expanded="false"><span id="bgw-exit-label">直连 · 不经过网关</span><i data-bico="chevron-down" data-bsz="xs"></i></button>
+                          <div class="bw-gw-pop" id="bgw-exit-pop" hidden></div>
+                        </div>
+                      </div>
+                      <span class="bw-gw-top-hint" id="bgw-exit-hint">连接直接从本机发出</span>
+                      <span class="bw-gw-top-stat" id="bgw-top-stat"></span>
                     </div>
                     <div class="bw-gw-body">
-                      <aside class="bw-card bw-sider"><div class="bw-sider-top"><span class="bw-sider-title" data-en="Gateways">网关</span><button class="bw-plus" data-bico="plus" data-bsz="sm"></button></div><div class="bw-scroll" id="bw-gw-list"></div></aside>
+                      <aside class="bw-card bw-sider bw-gw-sider" id="bw-gw-sider">
+                        <div class="bw-sider-top"><span class="bw-sider-title" data-en="Gateways">网关</span><button class="bw-plus" id="bw-add-gw" title="新建网关" data-bico="plus" data-bsz="sm"></button></div>
+                        <div class="bw-search"><span data-bico="search" data-bsz="sm"></span><input id="bw-gw-search" type="text" placeholder="搜索网关、地址" data-ph-en="Search gateways, address" autocomplete="off"><kbd>⌘F</kbd></div>
+                        <div class="bw-scroll" id="bw-gw-list"></div>
+                      </aside>
                       <div class="bw-card bw-gw-detail">
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
-                          <div style="display:flex;align-items:center;gap:10px">
+                        <div class="bw-gw-detail-head">
+                          <div class="bw-gw-title-wrap">
                             <div class="bw-os-tile" id="bgw-ico" style="width:30px;height:30px;background:var(--bw-violet-sub);color:var(--bw-violet)"></div>
-                            <div>
-                              <div style="display:flex;align-items:center;gap:8px"><strong style="font-size:14px" id="bgw-name">Atlas LAN</strong><span class="mono" style="font-size:11px;color:var(--bw-sec)" id="bgw-proto">SOCKS5</span><span style="font-size:11px;color:var(--bw-green-txt)">● 使用中</span></div>
+                            <div style="min-width:0">
+                              <div class="bw-gw-title-row"><strong style="font-size:14px" id="bgw-name">Atlas LAN</strong><span class="mono bw-gw-proto-pill" id="bgw-proto">SOCKS5</span><span class="bw-gw-status" id="bgw-status">● 使用中</span></div>
                               <div class="mono" style="font-size:11px;color:var(--bw-muted)" id="bgw-addr">192.0.2.61:1080</div>
                             </div>
                           </div>
-                          <div style="display:flex;gap:6px">
+                          <div class="bw-gw-actions">
                             <button class="bw-btn-ctrl" id="bgw-test"><span data-bico="play" data-bsz="xs"></span><span data-en="Test">测试连接</span></button>
-                            <button class="bw-btn-ctrl"><span data-bico="pencil" data-bsz="xs"></span><span data-en="Edit">编辑</span></button>
+                            <button class="bw-btn-ctrl" id="bgw-edit"><span data-bico="pencil" data-bsz="xs"></span><span data-en="Edit">编辑</span></button>
                           </div>
                         </div>
-                        <div id="bgw-test-out" class="mono" style="font-size:11px;color:var(--bw-green-txt)" hidden></div>
+                        <div id="bgw-test-out" class="mono bw-gw-test-out" hidden></div>
                         <div>
-                          <div style="font-size:12px;font-weight:600;margin-bottom:8px"><span data-en="Outbound Path">连接路径</span> <span style="font-weight:400;color:var(--bw-muted);font-size:11px;margin-left:6px" data-en="Hop sequence for terminals, transfers, and MCP">终端、文件传输和 MCP 经此网关时的出站顺序</span></div>
+                          <div class="bw-gw-path-title"><span data-en="Outbound Path">连接路径</span> <span class="bw-gw-path-sub" data-en="Hop sequence for terminals, transfers, and MCP">终端、文件传输和 MCP 经此网关时的出站顺序</span></div>
                           <div class="bw-gw-path-box"><div class="hop-row" id="bgw-hops"></div></div>
+                          <div class="bw-gw-note" id="bgw-note-1"></div>
                         </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;font-size:11.5px;border-top:1px solid var(--bw-divider);padding-top:12px" id="bgw-cfg"></div>
-                        <div class="bw-ref-grid">
-                          <div class="bw-ref-box"><div style="font-size:11px;color:var(--bw-muted);margin-bottom:6px">主机与站点 · 6</div><div class="bw-sys-row"><span>atlas-web</span><span>SSH 主机</span></div><div class="bw-sys-row"><span>atlas-worker</span><span>SSH 主机</span></div><div class="bw-sys-row"><span>metrics</span><span>SSH 主机</span></div></div>
-                          <div class="bw-ref-box"><div style="font-size:11px;color:var(--bw-muted);margin-bottom:6px">运行中 · 2</div><div class="bw-sys-row"><span>终端与可恢复标签</span><span>关闭后解除</span></div><div class="bw-sys-row"><span>文件会话与传输队列</span><span>关闭后解除</span></div></div>
+                        <div>
+                          <div class="bw-gw-sec-title" data-en="Configuration">配置</div>
+                          <div class="bw-gw-cfg" id="bgw-cfg"></div>
+                          <div class="bw-gw-note" id="bgw-note-2"></div>
+                        </div>
+                        <div>
+                          <div class="bw-gw-ref-head"><span class="bw-gw-sec-title" id="bgw-ref-title">引用 · 8</span><span class="bw-gw-ref-sub" data-en="Remove all references before deleting">删除网关前需先解除全部引用</span></div>
+                          <div class="bw-ref-grid" id="bgw-refs"></div>
                         </div>
                       </div>
                     </div>
@@ -459,62 +561,52 @@
                         <strong data-en="MCP Server">MCP 服务</strong>
                         <span id="bmcp-st" style="color:var(--bw-green-txt)">● 运行中</span>
                         <span style="color:var(--bw-muted)" data-en="Listen">监听地址</span>
-                        <code style="padding:2px 6px;border-radius:5px;background:var(--bw-field);border:1px solid var(--bw-border)">127.0.0.1:7801</code>
-                        <span style="color:var(--bw-muted)" data-en="Uptime <b style=&quot;color:var(--bw-ink);font-weight:500&quot;>2h17m39s</b>">运行时长 <b style="color:var(--bw-ink);font-weight:500">2h17m39s</b></span>
+                        <span class="bw-code-copy"><code>127.0.0.1:7801</code><button type="button" id="bmcp-copy-addr" title="复制监听地址" data-bico="copy" data-bsz="xs"></button></span>
+                        <span style="color:var(--bw-muted)"><span data-en="Uptime">运行时长</span> <b class="mono" id="bmcp-uptime" style="color:var(--bw-ink);font-weight:500">2h17m39s</b></span>
                         <span style="color:var(--bw-muted)" id="bmcp-cnt">今日调用 <b style="color:var(--bw-ink)">46</b> · 拦截 <b style="color:var(--bw-amber-txt)">2</b></span>
                       </div>
-                      <div class="bw-mcp-tabs">
-                        <span class="bw-mcp-tab"><i data-bico="key-round" data-bsz="xs"></i><span data-en="API Keys 2">授权密钥 2</span></span>
-                        <span class="bw-mcp-tab"><i data-bico="shield" data-bsz="xs"></i><span data-en="Policies 3">访问策略 3</span></span>
-                        <span class="bw-mcp-tab"><i data-bico="file-text" data-bsz="xs"></i><span data-en="Audit 46">审计记录 46</span></span>
-                        <span class="bw-mcp-tab active"><i data-bico="bot" data-bsz="xs"></i><span data-en="AI Sessions 5">AI 会话 5</span></span>
-                        <button class="bw-mcp-tab pending" id="bmcp-open-ap"><i data-bico="shield" data-bsz="xs"></i><span data-en="Pending 1 · Click to review">待审批 1 · 点击体验弹窗</span></button>
+                      <div class="bw-mcp-tabs-row">
+                        <div class="bw-mcp-tabs" id="bmcp-tabs">
+                          <button type="button" class="bw-mcp-tab" data-mtab="keys"><i data-bico="key-round" data-bsz="xs"></i><span id="bmcp-tab-keys">授权密钥 2</span></button>
+                          <button type="button" class="bw-mcp-tab" data-mtab="policies"><i data-bico="shield" data-bsz="xs"></i><span id="bmcp-tab-pol">访问策略 3</span></button>
+                          <button type="button" class="bw-mcp-tab" data-mtab="audit"><i data-bico="file-text" data-bsz="xs"></i><span id="bmcp-tab-audit">审计记录 46</span></button>
+                          <button type="button" class="bw-mcp-tab active" data-mtab="sessions"><i data-bico="bot" data-bsz="xs"></i><span id="bmcp-tab-sess">AI 会话 5</span></button>
+                          <button type="button" class="bw-mcp-tab pending" id="bmcp-open-ap"><i data-bico="shield" data-bsz="xs"></i><span id="bmcp-tab-pend">待审批 1 · 点击体验弹窗</span></button>
+                        </div>
+                        <button type="button" class="bw-mcp-clear-btn" id="bmcp-clear-idle"><span data-bico="trash" data-bsz="xs"></span><span data-en="Clear idle">清除空闲会话</span></button>
                       </div>
                     </div>
-                    <div class="bw-mcp-body">
-                      <aside class="bw-card bw-sider">
-                        <div class="bw-sider-top"><span class="bw-sider-title" data-en="AI Sessions">AI 会话</span><span style="color:var(--bw-muted)">5</span></div>
-                        <button class="bw-host-row" aria-selected="true"><div class="bw-os-tile" style="background:var(--bw-blue-sub);color:var(--bw-blue-txt)" data-bico="square-terminal" data-bsz="sm"></div><div class="bw-host-meta"><span class="bw-host-name">atlas-api</span><span class="bw-host-sub">发布检查 · 运行中</span></div></button>
-                        <button class="bw-host-row" aria-selected="false"><div class="bw-os-tile" style="background:var(--bw-control);color:var(--bw-sec)" data-bico="square-terminal" data-bsz="sm"></div><div class="bw-host-meta"><span class="bw-host-name">atlas-db</span><span class="bw-host-sub">发布检查 · 09:40</span></div></button>
-                        <button class="bw-host-row" aria-selected="false"><div class="bw-os-tile" style="background:var(--bw-control);color:var(--bw-sec)" data-bico="square-terminal" data-bsz="sm"></div><div class="bw-host-meta"><span class="bw-host-name">canary-api</span><span class="bw-host-sub">运维助手 · 09:26</span></div></button>
+                    <div class="bw-mcp-body" id="bmcp-body">
+                      <aside class="bw-card bw-sider bw-mcp-sider" id="bw-mcp-sider">
+                        <div class="bw-sider-top"><span class="bw-sider-title" data-en="AI Sessions">AI 会话</span><span style="color:var(--bw-muted)" id="bmcp-sess-cnt">5</span></div>
+                        <div class="bw-scroll" id="bmcp-sessions-list"></div>
                       </aside>
                       <div class="bw-card bw-mcp-stream" id="bmcp-stream"></div>
                     </div>
                   </div>
                 </div>
 
-                <!-- VIEW 5: THEMES -->
+                <!-- VIEW 5: SETTINGS & THEMES -->
                 <div class="bw-view" id="bview-themes" hidden>
                   <aside class="bw-card bw-set-nav">
                     <div class="bw-sider-top"><span class="bw-sider-title" data-en="Settings">设置</span></div>
-                    <div class="bw-search"><span data-bico="search" data-bsz="sm"></span><input type="text" placeholder="搜索设置" readonly><kbd>⌘F</kbd></div>
-                    <div style="display:flex;flex-direction:column;gap:2px">
-                      <span class="bw-set-item"><i data-bico="settings" data-bsz="sm"></i><span data-en="General">通用</span></span>
-                      <span class="bw-set-item"><i data-bico="palette" data-bsz="sm"></i><span data-en="Appearance">外观</span></span>
-                      <span class="bw-set-item active"><i data-bico="square-terminal" data-bsz="sm"></i><span data-en="Terminal">终端</span></span>
-                      <span class="bw-set-item"><i data-bico="folder-sync" data-bsz="sm"></i><span data-en="Transfers">文件传输</span></span>
-                      <span class="bw-set-item"><i data-bico="lock" data-bsz="sm"></i><span data-en="Vault &amp; Keys">密钥与凭据</span></span>
-                      <span class="bw-set-item"><i data-bico="info" data-bsz="sm"></i><span data-en="About">关于</span></span>
+                    <div class="bw-search"><span data-bico="search" data-bsz="sm"></span><input id="bw-set-search" type="text" placeholder="搜索设置" data-ph-en="Search settings" autocomplete="off"><kbd>⌘F</kbd></div>
+                    <div class="bw-set-list" id="bw-set-list">
+                      <button type="button" class="bw-set-item" data-settab="general"><i data-bico="settings" data-bsz="sm"></i><span data-en="General">通用</span></button>
+                      <button type="button" class="bw-set-item" data-settab="appearance"><i data-bico="palette" data-bsz="sm"></i><span data-en="Appearance">外观</span></button>
+                      <button type="button" class="bw-set-item active" data-settab="terminal"><i data-bico="square-terminal" data-bsz="sm"></i><span data-en="Terminal">终端</span></button>
+                      <button type="button" class="bw-set-item" data-settab="transfers"><i data-bico="folder-sync" data-bsz="sm"></i><span data-en="Transfers">文件传输</span></button>
+                      <button type="button" class="bw-set-item" data-settab="vault"><i data-bico="lock" data-bsz="sm"></i><span data-en="Vault &amp; Keys">密钥与凭据</span></button>
+                      <button type="button" class="bw-set-item" data-settab="about"><i data-bico="info" data-bsz="sm"></i><span data-en="About">关于</span></button>
                     </div>
                     <div id="bset-ver" style="margin-top:auto;font-size:10.5px;color:var(--bw-muted);padding:4px 8px">Burrow v0.1.19</div>
                   </aside>
-                  <div class="bw-card bw-set-main">
-                    <div>
-                      <div style="font-size:15px;font-weight:620" data-en="Terminal">终端</div>
-                      <div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px" data-en="Palette, background, font and cursor · Applies live to Split Terminal">配色、背景、字体与光标 · 切换后立即同步到「分屏终端」</div>
-                    </div>
-                    <div style="border-radius:9px;border:1px solid var(--bw-border);background:var(--bw-sunken);padding:10px 12px">
-                      <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--bw-muted);margin-bottom:8px"><span data-en="Preview">预览</span><span class="mono" id="bset-meta">Catppuccin Latte · JetBrains Mono 13.0 / 20</span></div>
-                      <div id="bset-preview" style="border-radius:7px;padding:12px 14px;font-family:var(--mono);font-size:11.5px;line-height:1.65;white-space:pre-wrap;border:1px solid var(--bw-border)"></div>
-                    </div>
-                    <div>
-                      <div style="font-size:12px;font-weight:600;margin-bottom:8px" data-en="Color Schemes">配色方案</div>
-                      <div class="bw-scheme-grid" id="bset-cards"></div>
-                    </div>
-                  </div>
+                  <div class="bw-card bw-set-main" id="bset-main"></div>
                 </div>
               </div>
             </div>
+
+            <div class="bw-toast" id="bw-toast" aria-live="polite"></div>
 
             <!-- In-App Approval Modal -->
             <div class="bw-modal-mask" id="bw-modal-mask">
@@ -533,16 +625,19 @@
                 <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--bw-muted)"><span data-en="Raw command">命令原文</span><span data-en="Inspect">查看原文</span></div>
                 <div class="bw-io-box" style="margin-top:5px;padding:10px 12px;font-size:12px">cd /srv/app &amp;&amp; docker compose restart worker</div>
                 <div class="bw-modal-warn"><span data-bico="shield" data-bsz="sm"></span><span data-en="Service change requires confirmation">服务变更需确认</span></div>
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-                  <div style="font-size:11px;color:var(--bw-muted)">
-                    <div style="color:var(--bw-ink);font-family:var(--mono)" data-en="Expires in 01:52">剩余 01:52</div>
+                <div class="bw-modal-foot">
+                  <div class="bw-modal-meta">
+                    <div style="color:var(--bw-ink);font-family:var(--mono)" id="bap-timer">剩余 01:52</div>
                     <div data-en="Closing or pressing Esc denies this request">关闭或按 Esc 将拒绝本次请求</div>
                   </div>
-                  <div style="display:flex;align-items:center;gap:8px">
-                    <span style="font-size:11px;color:var(--bw-muted)" data-en="Queue 1 / 1">查看队列 1 / 1</span>
+                  <div class="bw-modal-btns">
+                    <span class="bw-modal-queue" data-en="Queue 1 / 1">查看队列 1 / 1</span>
                     <button class="bw-btn-ctrl" id="bap-deny" data-en="Deny">拒绝</button>
                     <button class="bw-btn-primary" id="bap-allow" data-en="Allow once">仅允许本次</button>
                   </div>
+                </div>
+              </div>
+            </div>
                 </div>
               </div>
             </div>

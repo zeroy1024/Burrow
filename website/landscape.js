@@ -2,6 +2,7 @@
   const poster = document.querySelector('#poster');
   const canvas = document.querySelector('#matrix');
   const crosshair = document.querySelector('#crosshair');
+  const artSlot = document.querySelector('.hero-art-meta');
   if (!poster || !canvas) return;
 
   const ctx = canvas.getContext('2d');
@@ -61,33 +62,73 @@
     const octx = off.getContext('2d', { willReadFrequently: true });
 
     const compact = cw < 960;
-    const rScale = compact ? Math.min(cols / 620, rows / 860) * 0.84 : Math.min(cols / 1120, rows / 660) * 0.92;
-    const rx = compact ? cols * 0.54 : cols * 0.705;
-    const ry = compact ? rows * 0.68 : rows * 0.52;
+    let rScale, rx, ry, clearAboveRows = 0;
+    if (compact && artSlot) {
+      const slot = artSlot.getBoundingClientRect();
+      const slotTop = Math.max(0, slot.top - rect.top);
+      const slotLeft = Math.max(0, slot.left - rect.left);
+      const slotW = Math.max(200, slot.width);
+      const slotH = Math.max(180, slot.height);
+      const slotCols = slotW / step;
+      const slotRows = slotH / step;
+      // Rabbit artwork bbox around center (512, 520): ~670w x 520h (ears up to y~260, rings down to y~780)
+      rScale = Math.min(slotCols / 660, slotRows / 540) * 0.92;
+      rx = (slotLeft + slotW * 0.5) / step;
+      ry = (slotTop + slotH * 0.5) / step;
+      clearAboveRows = Math.max(0, (slotTop - 8) / step);
+    } else {
+      rScale = Math.min(cols / 1120, rows / 660) * 0.92;
+      rx = cols * 0.705;
+      ry = rows * 0.52;
+    }
 
     octx.save();
     octx.globalCompositeOperation = 'lighter';
-    const g1 = octx.createLinearGradient(cols * 0.50, rows * 0.56, cols * 1.0, rows * 0.94);
-    g1.addColorStop(0, 'rgba(0,0,0,0)');
-    g1.addColorStop(0.35, 'rgba(0,140,0,0.48)');
-    g1.addColorStop(0.75, 'rgba(0,200,0,0.72)');
-    g1.addColorStop(1, 'rgba(0,150,0,0.55)');
-    octx.fillStyle = g1;
-    octx.beginPath();
-    octx.moveTo(cols * 0.42, rows * 0.94);
-    octx.bezierCurveTo(cols * 0.60, rows * 0.80, cols * 0.82, rows * 0.62, cols, rows * 0.46);
-    octx.lineTo(cols, rows * 0.94);
-    octx.closePath();
-    octx.fill();
+    if (compact) {
+      const flowTop = Math.max(rows * 0.52, clearAboveRows);
+      const g1 = octx.createLinearGradient(cols * 0.15, flowTop, cols * 1.0, rows * 0.96);
+      g1.addColorStop(0, 'rgba(0,0,0,0)');
+      g1.addColorStop(0.4, 'rgba(0,140,0,0.42)');
+      g1.addColorStop(0.8, 'rgba(0,200,0,0.62)');
+      g1.addColorStop(1, 'rgba(0,150,0,0.48)');
+      octx.fillStyle = g1;
+      octx.beginPath();
+      octx.moveTo(0, rows * 0.96);
+      octx.bezierCurveTo(cols * 0.35, rows * 0.88, cols * 0.7, flowTop + (rows - flowTop) * 0.35, cols, flowTop);
+      octx.lineTo(cols, rows * 0.96);
+      octx.closePath();
+      octx.fill();
 
-    octx.globalCompositeOperation = 'destination-out';
-    const clrL = octx.createLinearGradient(cols * 0.42, 0, cols * 0.58, 0);
-    clrL.addColorStop(0, 'rgba(0,0,0,1)');
-    clrL.addColorStop(1, 'rgba(0,0,0,0)');
-    octx.fillStyle = clrL;
-    octx.fillRect(0, 0, cols * 0.58, rows);
-    octx.fillStyle = 'rgba(0,0,0,1)';
-    octx.fillRect(0, rows * 0.92, cols, rows * 0.10);
+      octx.globalCompositeOperation = 'destination-out';
+      if (clearAboveRows > 0) {
+        octx.fillStyle = 'rgba(0,0,0,1)';
+        octx.fillRect(0, 0, cols, clearAboveRows);
+      }
+      octx.fillStyle = 'rgba(0,0,0,1)';
+      octx.fillRect(0, rows * 0.94, cols, rows * 0.08);
+    } else {
+      const g1 = octx.createLinearGradient(cols * 0.50, rows * 0.56, cols * 1.0, rows * 0.94);
+      g1.addColorStop(0, 'rgba(0,0,0,0)');
+      g1.addColorStop(0.35, 'rgba(0,140,0,0.48)');
+      g1.addColorStop(0.75, 'rgba(0,200,0,0.72)');
+      g1.addColorStop(1, 'rgba(0,150,0,0.55)');
+      octx.fillStyle = g1;
+      octx.beginPath();
+      octx.moveTo(cols * 0.42, rows * 0.94);
+      octx.bezierCurveTo(cols * 0.60, rows * 0.80, cols * 0.82, rows * 0.62, cols, rows * 0.46);
+      octx.lineTo(cols, rows * 0.94);
+      octx.closePath();
+      octx.fill();
+
+      octx.globalCompositeOperation = 'destination-out';
+      const clrL = octx.createLinearGradient(cols * 0.42, 0, cols * 0.58, 0);
+      clrL.addColorStop(0, 'rgba(0,0,0,1)');
+      clrL.addColorStop(1, 'rgba(0,0,0,0)');
+      octx.fillStyle = clrL;
+      octx.fillRect(0, 0, cols * 0.58, rows);
+      octx.fillStyle = 'rgba(0,0,0,1)';
+      octx.fillRect(0, rows * 0.92, cols, rows * 0.10);
+    }
     octx.restore();
 
     octx.save();
@@ -307,6 +348,7 @@
   }
 
   poster.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch') return;
     const r = poster.getBoundingClientRect();
     mx = e.clientX - r.left;
     my = e.clientY - r.top;
@@ -341,13 +383,19 @@
     visible = entry.isIntersecting;
     updateLoop();
   }).observe(poster);
-  new ResizeObserver(() => { build(); draw(); }).observe(poster);
+  const ro = new ResizeObserver(() => { build(); draw(); });
+  ro.observe(poster);
+  if (artSlot) ro.observe(artSlot);
   new MutationObserver(() => draw()).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
 
   window.BurrowMatrix = {
     setScroll(nextDisperse, nextScrollY) {
       disperse = nextDisperse;
       scrollY = nextScrollY;
+      draw();
+    },
+    rebuild() {
+      build();
       draw();
     }
   };
