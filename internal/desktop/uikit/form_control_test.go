@@ -47,9 +47,9 @@ func TestGroupedControlsUseLocalFills(t *testing.T) {
 				return r
 			}
 			s := base.Color.Surface
-				if got := color.NRGBA(tt.Image().RGBAAt(24, 24)); got != s.SettingsGroup {
-					t.Errorf("settings group fill %v, want %v", got, s.SettingsGroup)
-				}
+			if got := color.NRGBA(tt.Image().RGBAAt(24, 24)); got != s.SettingsGroup {
+				t.Errorf("settings group fill %v, want %v", got, s.SettingsGroup)
+			}
 			check("Font", s.ControlStrong)
 			number := check("Size", s.ControlStrong)
 			// The stepper sits 6 points after the field. Sample left of the upper arrow.
@@ -57,7 +57,7 @@ func TestGroupedControlsUseLocalFills(t *testing.T) {
 				t.Errorf("stepper fill %v, want %v", got, s.ControlStrong)
 			}
 			button := check("Pause", s.ControlStrong)
-				check("Outside", s.Control)
+			check("Outside", s.Control)
 			binding := check("Binding", s.ControlStrong)
 			tt.Move(binding.X+8, binding.Y+8)
 			check("Binding", s.ControlPressed)
@@ -82,7 +82,7 @@ func TestGroupedControlsUseLocalFills(t *testing.T) {
 			check("Size", s.Card)
 			theme.Set(theme.WithSurfacePreferences(base, true, false))
 			tt.SetPreferences(ui.Preferences{HighContrast: true})
-				check("Font", s.Control)
+			check("Font", s.Control)
 		})
 	}
 }

@@ -333,7 +333,7 @@ func buildSemantic(dark bool) Semantic {
 			Surface: ColorsSurface{
 				Card: card, Input: card, Terminal: r.Gray[0], Raised: white, Sunken: r.Gray[2],
 				InputChip: blk(0x10),
-				Field: rgb(0xf6, 0xf6, 0xf6), Zebra: r.Gray[1], SettingsGroup: rgb(0xf6, 0xf6, 0xf6),
+				Field:     rgb(0xf6, 0xf6, 0xf6), Zebra: r.Gray[1], SettingsGroup: rgb(0xf6, 0xf6, 0xf6),
 				Control: r.Gray[2], ControlStrong: r.Gray[3], ControlPressed: r.Gray[4], GroupControlPressed: r.Gray[5],
 				SegmentTrack: r.Gray[2], SegmentSelected: white, Keycap: white, LiftStack: r.Gray[1],
 			},
@@ -488,7 +488,7 @@ func buildSemantic(dark bool) Semantic {
 	c.Surface = ColorsSurface{
 		Card: card, Input: card, Terminal: r.Gray[1], Raised: r.Gray[3], Sunken: r.Gray[1],
 		InputChip: wht(0x19),
-		Field: r.Gray[3], Zebra: r.Gray[3], SettingsGroup: r.Gray[3],
+		Field:     r.Gray[3], Zebra: r.Gray[3], SettingsGroup: r.Gray[3],
 		Control: r.Gray[4], ControlStrong: r.Gray[5], ControlPressed: rgb(0x41, 0x41, 0x41), GroupControlPressed: r.Gray[6],
 		SegmentTrack: r.Gray[1], SegmentSelected: r.Gray[5], Keycap: r.Gray[6], LiftStack: r.Gray[4],
 	}
