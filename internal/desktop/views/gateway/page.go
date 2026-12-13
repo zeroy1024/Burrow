@@ -520,7 +520,7 @@ func (v *View) gatewayRoute(c *ui.Context, env host.ThemeEnv, t *theme.Theme, sn
 
 func gatewayRouteEnd(c *ui.Context, t *theme.Theme, icon *ui.SVG, kind, title, detail string, target bool) {
 	node := ui.Column(c).Key(kind).Basis(t.Size.Sider / 2).Shrink(1).MinWidth(72).
-		Padding(10).Gap(2).Radius(t.Radius.Lift)
+		Padding(10).Gap(2).Radius(t.Radius.Control)
 	if target {
 		node.Basis(t.Size.Sider*2/3).Border(t.Size.Divider, uikit.Color(t.Color.Border.ControlHover)).BorderStyle(ui.BorderDashed)
 	} else {
@@ -551,7 +551,7 @@ func (v *View) gatewayRouteNode(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 		node.OnClick(func() { v.selectGateway(hop.ID) })
 	}
 	node.Basis(t.Size.Sider * 3 / 4).Shrink(1).MinWidth(96).Padding(10).Gap(2).
-		Radius(t.Radius.Lift).Background(fill).Children(func() {
+		Radius(t.Radius.Control).Background(fill).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(0, 0, 6, 0).PassThrough().Children(func() {
 			gatewayKindTile(c, t, hop.Kind, 20, t.Size.IconXs, t.Radius.Chip)
 			uikit.Text(c, gatewayKindLabel(hop.Kind), uikit.TextProps{Style: uikit.TextCaption2, Tone: uikit.ToneTertiary}).PassThrough()

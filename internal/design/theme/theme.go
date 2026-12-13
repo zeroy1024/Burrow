@@ -515,7 +515,7 @@ func buildSemantic(dark bool) Semantic {
 	s.Shadow.Window = Shadow{sh(0, 0, 0.5, wht(0x24)), sh(24, 60, 0, blk(0x80)), sh(4, 14, 0, blk(0x4c))}
 	s.Shadow.Card = nil
 	s.Shadow.PaneOutline = Shadow{shi(0, 0, 0.5, wht(0x1a))}
-	s.Shadow.TitleTab = Shadow{sh(1, 2, 0, blk(0x4c))}
+	s.Shadow.TitleTab = nil
 	s.Shadow.Float = Shadow{sh(4, 12, 0, blk(0x4c))}
 	s.Shadow.Tooltip = Shadow{sh(4, 12, 0, blk(0x66))}
 	s.Shadow.Ghost = Shadow{sh(8, 24, 0, blk(0x73))}

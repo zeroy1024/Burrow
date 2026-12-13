@@ -75,7 +75,7 @@ func styleFilledButton(c *ui.Context, t *theme.Theme, e ui.Element) {
 		Background(scopedControlFill(c, t, e))
 }
 
-func styleButton(c *ui.Context, e ui.Element, t *theme.Theme, variant ButtonVariant) ui.Color {
+func styleButton(c *ui.Context, e ui.Element, t *theme.Theme, variant ButtonVariant, radius float32) ui.Color {
 	if variant == ButtonSecondary {
 		styleFilledButton(c, t, e)
 		return Color(t.Color.Text.Strong)
@@ -110,10 +110,10 @@ func styleButton(c *ui.Context, e ui.Element, t *theme.Theme, variant ButtonVari
 			if position > 1 {
 				fill = shades[1].Mix(shades[2], position-1)
 			}
-			p.Fill(r, fill, t.Radius.Control)
+			p.Fill(r, fill, radius)
 		})
 	default:
-		paintBackground(e, localPaintColor(c, e, "background", shades[state], animation), t.Radius.Control)
+		paintBackground(e, localPaintColor(c, e, "background", shades[state], animation), radius)
 	}
 	return Color(fg)
 }
@@ -124,17 +124,17 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 		t = theme.Current()
 	}
 
-	height, padding := t.Size.Control, float32(9)
+	height, padding, radius := t.Size.Control, float32(9), t.Radius.Control
 	switch props.Size {
 	case SizeSm, SizeXs:
-		height, padding = t.Size.ControlSm, 9
+		height, padding, radius = t.Size.ControlSm, 9, t.Radius.ControlSm
 	case SizeLg:
 		height, padding = t.Size.ButtonLarge, 14
 	}
 	disabled := props.Disabled || props.Loading
 	e := ui.ButtonBase(c).Height(height).Padding(0, padding).Gap(6).
-		Radius(t.Radius.Control).FontSize(t.Font.Size.Body).Label(label).Disabled(disabled).FocusRing(false)
-	fg := styleButton(c, e, t, props.Variant)
+		Radius(radius).FontSize(t.Font.Size.Body).Label(label).Disabled(disabled).FocusRing(false)
+	fg := styleButton(c, e, t, props.Variant, radius)
 	e.TextColor(fg)
 	if e.FocusVisible() && !disabled {
 		Shadow(e, t.Shadow.ControlFocus)
