@@ -6,6 +6,10 @@ uv = "0.13.6"
 description = "构建当前平台产物，可用 --platform 指定 macOS/Windows/Linux"
 run = "uv run --script tools/build/build.py"
 
+[tasks.check]
+description = "本地 CI 检查（快检：格式/规则/多语言/跨平台编译/改动包竞态测试；加 --full 跑全仓测试）"
+run = "python3 -B tools/check/check.py"
+
 [tasks.gate]
 description = "推送前门禁，使用 --base 按 Git 差异执行，也可直接选择 protocol/native/mcp/all"
 run = "python3 -B tools/check/gate.py"

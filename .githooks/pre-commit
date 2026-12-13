@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+for dir in "${HOME:-}/.local/share/mise/shims" "/opt/homebrew/bin"; do
+  if [ -d "$dir" ]; then
+    case ":${PATH:-}:" in
+      *":$dir:"*) ;;
+      *) PATH="$dir:${PATH:-}" ;;
+    esac
+  fi
+done
+export PATH
+
+root="$(git rev-parse --show-toplevel)"
+exec python3 -B "$root/tools/check/check.py" --staged

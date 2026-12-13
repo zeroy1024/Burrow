@@ -1,0 +1,110 @@
+from contextlib import redirect_stdout
+from io import StringIO
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import check
+
+
+class StagedChecksTests(unittest.TestCase):
+    def test_rejects_unformatted_staged_go_blob(self):
+        gofmt_result = subprocess.CompletedProcess(["gofmt"], 0, stdout=b"package p\n", stderr=b"")
+        with (
+            patch.object(check, "staged_paths", side_effect=[["a.go"], ["a.go"]]),
+            patch.object(check.subprocess, "run", side_effect=[
+                subprocess.CompletedProcess(["git"], 0),
+                gofmt_result,
+            ]),
+            patch.object(check, "staged_blob", return_value=b"package  p\n"),
+        ):
+            with self.assertRaisesRegex(check.CheckError, "staged Go files need gofmt"):
+                check.check_staged()
+
+    def test_rejects_staged_python_syntax_error(self):
+        with (
+            patch.object(check, "staged_paths", side_effect=[["tools/check/bad.py"], ["tools/check/bad.py"]]),
+            patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess(["git"], 0)),
+            patch.object(check, "staged_blob", return_value=b"def broken(:\n"),
+        ):
+            with self.assertRaisesRegex(check.CheckError, "Python syntax error in tools/check/bad.py"):
+                check.check_staged()
+
+    def test_rejects_missing_bilingual_doc_counterpart(self):
+        with (
+            patch.object(check, "staged_paths", side_effect=[["docs/mcp.md"], ["docs/mcp.md"]]),
+            patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess(["git"], 0)),
+            patch.object(check, "staged_renamed_standalone", return_value=set()),
+        ):
+            with self.assertRaisesRegex(check.CheckError, r"docs/mcp\.md.*docs/mcp\.zh\.md"):
+                check.check_staged()
+
+    def test_rejects_mygo_version_bump_without_changelog(self):
+        with (
+            patch.object(check, "staged_paths", side_effect=[["mygo.json"], ["mygo.json"]]),
+            patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess(["git"], 0)),
+            patch.object(check, "staged_blob", return_value=b'{"version":"0.1.20"}'),
+            patch.object(check.repo_rules, "blob", return_value=b'{"version":"0.1.19"}'),
+        ):
+            with self.assertRaisesRegex(check.CheckError, "CHANGELOG.md"):
+                check.check_staged()
+
+
+class PrePushAndPackageSelectionTests(unittest.TestCase):
+    def test_parse_pre_push_updates_skips_deletions(self):
+        lines = [
+            f"(delete) {check.ZERO_OID} refs/heads/old {'a' * 40}\n",
+            f"refs/heads/main {'b' * 40} refs/heads/main {'c' * 40}\n",
+            f"refs/tags/v0.1.20 {'d' * 40} refs/tags/v0.1.20 {check.ZERO_OID}\n",
+        ]
+        self.assertEqual(
+            check.parse_pre_push_updates(lines),
+            [
+                ("refs/heads/main", "b" * 40, "refs/heads/main", "c" * 40),
+                ("refs/tags/v0.1.20", "d" * 40, "refs/tags/v0.1.20", check.ZERO_OID),
+            ],
+        )
+
+    def test_pre_push_delete_only_returns_immediately(self):
+        with (
+            patch.object(check.sys, "stdin", StringIO(f"(delete) {check.ZERO_OID} refs/heads/old {'a' * 40}\n")),
+            patch.object(check.repo_rules, "check_range") as check_range,
+            patch.object(check, "check_gofmt_all") as gofmt_all,
+        ):
+            check.run_checks(full=False, base_ref=None, head_ref="HEAD", pre_push=True)
+        check_range.assert_not_called()
+        gofmt_all.assert_not_called()
+
+    def test_changed_go_packages_maps_dirs_and_adds_root(self):
+        paths = [
+            "internal/design/theme/theme.go",
+            "internal/desktop/uikit/form_control_test.go",
+            "docs/mcp.md",
+        ]
+        self.assertEqual(
+            check.changed_go_packages(paths),
+            [".", "./internal/design/theme", "./internal/desktop/uikit"],
+        )
+
+    def test_fast_mode_skips_go_when_only_docs_or_scripts_changed(self):
+        with patch.object(check, "run") as run_cmd, redirect_stdout(StringIO()):
+            check.check_go(full=False, paths=["README.md", "README.zh.md", "tools/check/check.py"])
+        run_cmd.assert_not_called()
+
+    def test_full_mode_runs_race_and_english_locale_suites(self):
+        seen = []
+
+        def fake_run(args, *, env=None, quiet=False):
+            seen.append((args, env.get("MYGO_LOCALE") if env else None))
+
+        with patch.object(check, "run", side_effect=fake_run), redirect_stdout(StringIO()):
+            check.check_go(full=True, paths=["README.md"])
+
+        commands = [args for args, _ in seen]
+        self.assertIn(["go", "mod", "verify"], commands)
+        self.assertIn(["go", "test", "-race", "-timeout=10m", "./..."], commands)
+        self.assertIn((["go", "test", "-timeout=10m", "./..."], "en"), seen)
+
+
+if __name__ == "__main__":
+    unittest.main()
