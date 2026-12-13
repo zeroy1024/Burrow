@@ -7,7 +7,57 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 )
+
+// modalBackdropShader composites a lightly blurred window backdrop with a
+// subtle scrim. In transparent chrome regions (macOS vibrancy / Windows Mica),
+// uncovered alpha (1 - b.a) is filled with WindowBg so SrcOver replaces sharp
+// unblurred icons and tabs underneath instead of ghosting them.
+var (
+	modalBackdropShader = shader.MustCompile(`package main
+
+var WindowBg vec4
+var Scrim vec4
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	b := backdropSample(pos)
+	rgb := clamp(b.rgb+WindowBg.rgb*(1.0-b.a), 0.0, 1.0)
+	outRGB := mix(rgb, Scrim.rgb, Scrim.a)
+	return vec4(outRGB, 1.0)
+}
+`)
+	modalBackdropWindowBg = modalBackdropShader.Uniform("WindowBg")
+	modalBackdropScrim    = modalBackdropShader.Uniform("Scrim")
+)
+
+type modalBackdropMaterial struct {
+	radius   float32
+	windowBg ui.Color
+	scrim    ui.Color
+	fallback ui.Color
+	values   *shader.Values
+}
+
+func (m modalBackdropMaterial) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
+	m.paint(p, box, radii, p.Accelerated())
+}
+
+func (m modalBackdropMaterial) paint(p *ui.Painter, box ui.Rect, radii [4]float32, accelerated bool) {
+	if box.W <= 0 || box.H <= 0 {
+		return
+	}
+	if m.radius > 0 && accelerated && !p.Preferences().ReduceTransparency {
+		values := m.values
+		if values == nil {
+			values = modalBackdropShader.NewValues()
+		}
+		values.Color(modalBackdropWindowBg, m.windowBg).Color(modalBackdropScrim, m.scrim)
+		modalBackdropShader.Draw(p, box, shader.Options{Radius: radii[0], BackdropBlur: m.radius, Values: values})
+		return
+	}
+	p.FillRadii(box, radii, m.fallback)
+}
 
 type ModalProps struct {
 	Label, Title, Subtitle string
@@ -130,8 +180,67 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 	if props.Label != "" {
 		label = props.Label
 	}
+	reduced := MotionReduced(c, props.Motion)
+	fade, scale, y := float32(0), float32(1), float32(0)
+	if state.EnterStarted.IsZero() {
+		state.EnterStarted = c.Now()
+		if !reduced {
+			cacheDuration := max(t.Motion.Duration.Focus, Spring(t.Motion.Spring.Smooth).SettleTime())
+			state.EnterCacheUntil = state.EnterStarted.Add(cacheDuration)
+		}
+	}
+	// A frame may rebuild the view before committing its first pose.
+	// Keep that pose for every pass of the opening frame.
+	if c.Now().Equal(state.EnterStarted) {
+		fade = 1
+		if !reduced {
+			scale, y = t.Opacity.ModalEnterScale, 6
+		}
+		c.AnimationFrame()
+	}
+	backdropAnimation := Tween(t.Motion.Duration.Focus)
+	panelAnimation := ui.Animation{Spring: Spring(t.Motion.Spring.Smooth)}
+	if reduced {
+		panelAnimation = ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
+	}
+	if state.Closing {
+		fade = 1
+		backdropAnimation = ui.Animation{Duration: t.Motion.Duration.Exit, Ease: Easing(t.Motion.Easing.In)}
+		if !reduced {
+			scale, y = t.Opacity.ModalExitScale, 4
+			panelAnimation = backdropAnimation
+		}
+	}
+	scrim := t.Color.Scrim
+	glassScrim := t.Color.Glass.ModalScrim
+	if props.Compact {
+		scrim = t.Color.Overlay.Backdrop
+		glassScrim = t.Color.Glass.DialogScrim
+	}
+	blurredBackdrop := BackdropTranslucent(c) && t.Glass.ModalBlur > 0
 	dialogOpen := true
 	anchor.Children(func() {
+		// Keep the backdrop in a childless overlay so backdrop blur does not
+		// disable group-opacity fading on the dialog panel.
+		ui.Overlay(c.Key(modalLayerKey{owner: anchor.ID(), part: "scrim"}), func() {
+			scrimLayer := ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).
+				PassThrough().Role(ui.RoleNone)
+			if blurredBackdrop {
+				values := ui.Local(scrimLayer, "uikit.modal.backdrop-values", func() *shader.Values {
+					return modalBackdropShader.NewValues()
+				})
+				scrimLayer.Material(modalBackdropMaterial{
+					radius:   t.Glass.ModalBlur,
+					windowBg: Color(t.Color.Bg.Window),
+					scrim:    Color(glassScrim),
+					fallback: Color(scrim),
+					values:   *values,
+				})
+			} else {
+				scrimLayer.Background(Color(scrim))
+			}
+			scrimLayer.AnimatePose(ui.Pose{Fade: fade}, backdropAnimation)
+		})
 		ui.DialogBase(c.Key(modalLayerKey{owner: anchor.ID(), part: "dialog"}), &dialogOpen, func(backdrop, panel ui.Element) {
 			dismissDisabled := props.Disabled || props.DismissDisabled || state.Closing
 			result.Panel, result.Backdrop = panel, backdrop
@@ -159,42 +268,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			if panel.Dismissed() && !dismissDisabled {
 				state.Requested = true
 			}
-			reduced := MotionReduced(c, props.Motion)
-			fade, scale, y := float32(0), float32(1), float32(0)
-			if state.EnterStarted.IsZero() {
-				state.EnterStarted = c.Now()
-				if !reduced {
-					cacheDuration := max(t.Motion.Duration.Focus, Spring(t.Motion.Spring.Smooth).SettleTime())
-					state.EnterCacheUntil = state.EnterStarted.Add(cacheDuration)
-				}
-			}
-			// A frame may rebuild the view before committing its first pose.
-			// Keep that pose for every pass of the opening frame.
-			if c.Now().Equal(state.EnterStarted) {
-				fade = 1
-				if !reduced {
-					scale, y = t.Opacity.ModalEnterScale, 6
-				}
-				c.AnimationFrame()
-			}
-			backdropAnimation := Tween(t.Motion.Duration.Focus)
-			panelAnimation := ui.Animation{Spring: Spring(t.Motion.Spring.Smooth)}
-			if reduced {
-				panelAnimation = ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
-			}
-			if state.Closing {
-				fade = 1
-				backdropAnimation = ui.Animation{Duration: t.Motion.Duration.Exit, Ease: Easing(t.Motion.Easing.In)}
-				if !reduced {
-					scale, y = t.Opacity.ModalExitScale, 4
-					panelAnimation = backdropAnimation
-				}
-			}
-			scrim := t.Color.Scrim
-			if props.Compact {
-				scrim = t.Color.Overlay.Backdrop
-			}
-			backdrop.Background(Color(scrim)).AnimatePose(ui.Pose{Fade: fade}, backdropAnimation)
+			backdrop.AnimatePose(ui.Pose{Fade: fade}, backdropAnimation)
 			panel.AnimatePose(ui.Pose{Y: y, Scale: scale}, panelAnimation)
 			if !reduced && !c.Instant() {
 				// Keep the form cached while the backdrop fades and the panel's

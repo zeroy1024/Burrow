@@ -381,3 +381,153 @@ func TestSearchFieldHidesKbdWhenClearVisible(t *testing.T) {
 		t.Fatal("shortcut badge should be hidden when clear button is visible")
 	}
 }
+
+type testBackdropMaterial struct {
+	modalBackdropMaterial
+	accelerated bool
+}
+
+func (m testBackdropMaterial) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
+	m.paint(p, box, radii, m.accelerated)
+}
+
+func TestModalBackdropBlurAndFallbacks(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+
+	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	black := color.NRGBA{A: 0xff}
+
+	for _, th := range []*theme.Theme{theme.Light(), theme.Dark()} {
+		t.Run(th.Name, func(t *testing.T) {
+			theme.Set(th)
+			mat := modalBackdropMaterial{
+				radius:   th.Glass.ModalBlur,
+				windowBg: Color(th.Color.Bg.Window),
+				scrim:    Color(th.Color.Glass.ModalScrim),
+				fallback: Color(th.Color.Scrim),
+			}
+			render := func(accelerated, reduceTransparency bool) (leftNear, rightNear, rightFar color.NRGBA) {
+				tt := ui.NewTester(func(c *ui.Context) {
+					Install(c)
+					ui.Row(c).Fill().Children(func() {
+						ui.Box(c).Width(100).FillHeight().Background(Color(black))
+						ui.Box(c).Width(100).FillHeight().Background(Color(white))
+					})
+					ui.Box(c).Absolute().Fill().Material(testBackdropMaterial{
+						modalBackdropMaterial: mat,
+						accelerated:           accelerated,
+					})
+				}, 200, 120)
+				tt.SetPreferences(ui.Preferences{ReduceTransparency: reduceTransparency})
+				tt.Frame()
+				img := tt.Image()
+				return color.NRGBA(img.RGBAAt(98, 60)), color.NRGBA(img.RGBAAt(102, 60)), color.NRGBA(img.RGBAAt(170, 60))
+			}
+
+			leftNear, rightNear, rightFar := render(true, false)
+			if jump := int(rightNear.R) - int(leftNear.R); jump <= 0 || jump >= 140 {
+				t.Errorf("blurred seam jump = %d (left=%v right=%v), want smooth partial blur", jump, leftNear, rightNear)
+			}
+			wantGlass := theme.Composite(th.Color.Glass.ModalScrim, white)
+			if diff := absDiffU8(rightFar.R, wantGlass.R); diff > 2 {
+				t.Errorf("blurred white scrim = %v, want ~%v", rightFar, wantGlass)
+			}
+
+			// A thin icon stroke over transparent vibrancy chrome must blur cleanly
+			// with opaque output rather than ghosting its sharp pixels through SrcOver.
+			tt := ui.NewTester(func(c *ui.Context) {
+				Install(c)
+				c.Root().Background(ui.Transparent)
+				ui.Box(c).Absolute().Left(50).Top(20).Size(2, 40).Background(Color(black))
+				ui.Box(c).Absolute().Fill().Material(testBackdropMaterial{
+					modalBackdropMaterial: mat,
+					accelerated:           true,
+				})
+			}, 100, 80)
+			tt.Frame()
+			img := tt.Image()
+			onStroke := color.NRGBA(img.RGBAAt(50, 40))
+			besideStroke := color.NRGBA(img.RGBAAt(52, 40))
+			if onStroke.A != 0xff {
+				t.Errorf("transparent chrome backdrop alpha = %d, want 255", onStroke.A)
+			}
+			if jump := absDiffU8(besideStroke.R, onStroke.R); jump > 16 {
+				t.Errorf("sharp icon leaked through blurred transparent chrome: on=%v beside=%v (jump=%d)", onStroke, besideStroke, jump)
+			}
+
+			wantFallback := theme.Composite(th.Color.Scrim, white)
+			for _, tc := range []struct {
+				name               string
+				accelerated        bool
+				reduceTransparency bool
+			}{
+				{"software_fallback", false, false},
+				{"reduce_transparency", true, true},
+			} {
+				l, r, far := render(tc.accelerated, tc.reduceTransparency)
+				if l.R != 0 || absDiffU8(r.R, wantFallback.R) > 2 || absDiffU8(far.R, wantFallback.R) > 2 {
+					t.Errorf("%s: got left=%v right=%v far=%v, want sharp fallback (0 / ~%v)", tc.name, l, r, far, wantFallback)
+				}
+			}
+		})
+	}
+}
+
+func TestModalOverlayDismissRestoresFocusAndRespectsTranslucency(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	th := theme.Light()
+	theme.Set(th)
+
+	var open, dismissed bool
+	translucent := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		SetBackdropTranslucent(c, translucent)
+		c.Root().Background(Color(color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}))
+		if Button(c, "Open Dialog", ButtonProps{}).Clicked() {
+			open = true
+		}
+		res := Modal(c, &open, ModalProps{
+			Title: "Session", Motion: MotionReduce,
+		}, func(ModalParts) {
+			Text(c, "Dialog body", TextProps{})
+		})
+		if res.Dismissed {
+			dismissed = true
+		}
+	}, 640, 480)
+	tt.Frame()
+	if err := tt.Click("Open Dialog"); err != nil {
+		t.Fatalf("click opener: %v", err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText("Dialog body") {
+		t.Fatal("modal body not visible after open")
+	}
+
+	// Verify solid scrim color outside the modal panel when translucency is disabled.
+	gotBg := color.NRGBA(tt.Image().RGBAAt(620, 460))
+	wantBg := theme.Composite(th.Color.Scrim, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	if absDiffU8(gotBg.R, wantBg.R) > 2 {
+		t.Errorf("opaque modal scrim = %v, want ~%v", gotBg, wantBg)
+	}
+
+	// Clicking outside the panel on the backdrop must dismiss the modal cleanly.
+	tt.ClickAt(620, 460)
+	tt.Advance(300 * time.Millisecond)
+	if open || !dismissed {
+		t.Fatalf("after backdrop click: open=%v dismissed=%v, want false/true", open, dismissed)
+	}
+	if !tt.Focused("Open Dialog") {
+		t.Error("opener button did not regain focus after modal dismiss")
+	}
+}
+
+func absDiffU8(a, b uint8) int {
+	if a > b {
+		return int(a - b)
+	}
+	return int(b - a)
+}
