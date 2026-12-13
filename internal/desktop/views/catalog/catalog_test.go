@@ -953,7 +953,6 @@ func TestHostModalValidationExpandsAndFocusesCollapsedAdvancedField(t *testing.T
 	d := &v.state(svccatalog.ScopeSSH).draft
 	d.address = "10.0.0.5"
 	d.user = "root"
-	d.auth = "agent"
 	d.advanced = false
 	d.env = []string{"INVALID_ENV"}
 
