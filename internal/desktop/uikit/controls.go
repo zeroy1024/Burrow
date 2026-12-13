@@ -651,15 +651,6 @@ func attachFieldError(c *ui.Context, e ui.Element, message string, opts fieldErr
 		enterY = 3
 	}
 	ui.Overlay(c.Key(fieldErrorBubbleKey{owner: e.ID()}), func() {
-		border := t.Color.Danger.Default
-		if t.IsDark {
-			border.A = 0x73
-		} else {
-			border.A = 0x59
-		}
-		if c.Preferences().HighContrast {
-			border = t.Color.Danger.Text
-		}
 		reduced := c.Preferences().ReduceMotion
 		enter := ui.Motion{Y: enterY}
 		if reduced {
@@ -675,7 +666,6 @@ func attachFieldError(c *ui.Context, e ui.Element, message string, opts fieldErr
 				AlignItems(ui.Start).
 				Radius(t.Radius.Control).
 				Background(Color(t.Color.Danger.Subtle)).
-				Border(t.Size.Divider, Color(border)).
 				PassThrough().
 				Role(ui.RoleStatus).
 				Label(message).
@@ -685,7 +675,7 @@ func attachFieldError(c *ui.Context, e ui.Element, message string, opts fieldErr
 					Enter:    &enter,
 					Exit:     &ui.Motion{},
 				}),
-			t.Shadow.Float,
+			t.Shadow.Tooltip,
 		)
 		bubble.Children(func() {
 			ui.Icon(c, IconSVG(IconAlertCircle)).Size(t.Size.FormErrorIcon, t.Size.FormErrorIcon).
