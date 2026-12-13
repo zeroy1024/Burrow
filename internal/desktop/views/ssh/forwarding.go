@@ -492,7 +492,7 @@ func (v *View) renderForwardDialog(c *ui.Context) {
 				v.forwardFields(c, d)
 			}
 			if !d.err.Empty() {
-				uikit.FieldMessage(c, d.err.String(), uikit.FieldMessageProps{Tone: uikit.ToneDanger})
+				uikit.Banner(c, d.err.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
 			}
 		}
 		if d.action == forwardEdit {
