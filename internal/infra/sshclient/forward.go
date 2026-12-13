@@ -222,11 +222,12 @@ func ForwardTarget(host string, port int) (string, error) {
 
 // ForwardListener owns a local listener and its active forwarding streams.
 type ForwardListener struct {
-	listener *net.TCPListener
-	traffic  *ForwardTraffic
-	cancel   context.CancelFunc
-	done     chan struct{}
-	err      error
+	listener      *net.TCPListener
+	closeListener func()
+	traffic       *ForwardTraffic
+	cancel        context.CancelFunc
+	done          chan struct{}
+	err           error
 }
 
 // ForwardTraffic counts payload written to the local client and to the remote
@@ -268,13 +269,22 @@ func (c *Connection) ListenForward(ctx context.Context, bind netip.AddrPort, tar
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	forward := &ForwardListener{listener: listener, traffic: new(ForwardTraffic), cancel: cancel, done: make(chan struct{})}
+	// Serialize listener closure so concurrent callers wait until poll.FD destroys
+	// the OS socket instead of returning early on ErrNetClosing.
+	closeListener := sync.OnceFunc(func() { _ = listener.Close() })
+	forward := &ForwardListener{
+		listener:      listener,
+		closeListener: closeListener,
+		traffic:       new(ForwardTraffic),
+		cancel:        cancel,
+		done:          make(chan struct{}),
+	}
 	if !l.bindWorker(func() {
 		cancel()
-		listener.Close()
+		closeListener()
 	}) {
 		cancel()
-		listener.Close()
+		closeListener()
 		l.release(false)
 		return nil, ErrClosed
 	}
@@ -291,7 +301,7 @@ func (c *Connection) ListenForward(ctx context.Context, bind netip.AddrPort, tar
 
 func (f *ForwardListener) Close() {
 	f.cancel()
-	f.listener.Close()
+	f.closeListener()
 }
 
 func (f *ForwardListener) Wait() error {
@@ -300,7 +310,7 @@ func (f *ForwardListener) Wait() error {
 }
 
 func (f *ForwardListener) serve(ctx context.Context, c *Connection, target string, destinationError func(error)) error {
-	stop := context.AfterFunc(ctx, func() { f.listener.Close() })
+	stop := context.AfterFunc(ctx, f.closeListener)
 	defer stop()
 	var clients sync.WaitGroup
 	defer func() {

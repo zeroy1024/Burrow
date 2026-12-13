@@ -368,3 +368,50 @@ func TestForwardTargetRejectsZoneAndInvalidDNSLength(t *testing.T) {
 		}
 	}
 }
+
+func TestForwardListenerCloseReleasesPortBeforeReturn(t *testing.T) {
+	config := channelServer(t, func(context.Context, ssh.NewChannel, int) {})
+	connection, err := sshclient.Dial(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close(); waitConnection(t, connection) })
+	release, err := connection.Retain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	reservation, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := reservation.Addr().(*net.TCPAddr)
+	reservation.Close()
+
+	for i := range 200 {
+		parent, cancel := context.WithCancel(t.Context())
+		forward, err := connection.ListenForward(parent, local.AddrPort(), "", nil)
+		if err != nil {
+			cancel()
+			t.Fatalf("iteration %d ListenForward: %v", i, err)
+		}
+		// Let serve register AfterFunc and enter AcceptTCP before stopping.
+		client, err := net.DialTCP("tcp4", nil, local)
+		if err != nil {
+			cancel()
+			forward.Close()
+			t.Fatalf("iteration %d dial: %v", i, err)
+		}
+		client.Close()
+		// Match session.Forward.Close, which cancels the parent context before calling Close.
+		cancel()
+		forward.Close()
+		rebound, err := net.ListenTCP("tcp4", local)
+		if err != nil {
+			t.Fatalf("iteration %d rebind after Close: %v", i, err)
+		}
+		rebound.Close()
+		_ = forward.Wait()
+	}
+}
