@@ -190,15 +190,9 @@ func DataTable(
 	if scroll == nil {
 		scroll = ui.Local(parts.Frame, "uikit.table.scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	}
-	width := parts.Frame.Bounds().W
-	if width == 0 {
-		width = props.Width
-	}
-	parts.Frame.DrawOver(func(_ *ui.Painter, rect ui.Rect) {
-		if rect.W != width {
-			c.Invalidate()
-		}
-	})
+	// The pane knows this frame's split width before layout. Bounds still
+	// describes the previous frame and would make the columns trail the grip.
+	width := props.Width
 	if !state.initialized {
 		if state.Selection.Len() == 0 {
 			state.Cursor = -1

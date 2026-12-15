@@ -124,7 +124,7 @@ func (v *View) renderStatusCard(c *ui.Context, statusShown, statusOpacity float3
 		animate(c, status)
 	}
 	status.Opacity(statusOpacity).Children(func() {
-		if v.statusVisible {
+		if v.statusVisible && statusOpacity > 0 {
 			uikit.SidePanelBody(c).Key("status-content").Transition(ui.ElementTransition{
 				Colors:   true,
 				Duration: t.Motion.Duration.Sidebar,

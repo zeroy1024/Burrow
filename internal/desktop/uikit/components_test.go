@@ -654,6 +654,25 @@ func TestFileTableKeyboardAndRangeAfterCommandDeselect(t *testing.T) {
 	}
 }
 
+func TestModalShowsAndAdvancesOnFirstTwoFrames(t *testing.T) {
+	open := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		c.Root().Background(ui.RGB(255, 255, 255))
+		Modal(c, &open, ModalProps{Title: "New session", Motion: MotionAllow}, func(parts ModalParts) { ui.Box(c).Height(60).FillWidth() })
+	}, 720, 500)
+	value := func() uint8 { return tt.Image().RGBAAt(12, 12).R }
+	before := value()
+	open = true
+	tt.Frame()
+	first := value()
+	tt.Advance(time.Second / 60)
+	next := value()
+	if first >= before || next >= first {
+		t.Fatalf("scrim brightness before and after opening: %d, %d, %d", before, first, next)
+	}
+}
+
 func TestModalReplacementSurvivesPreviousExit(t *testing.T) {
 	for _, motion := range []MotionMode{MotionAllow, MotionReduce} {
 		open := true

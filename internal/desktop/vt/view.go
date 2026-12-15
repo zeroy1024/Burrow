@@ -46,7 +46,12 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 			t.inputOwner = 0
 			t.setFocus(false)
 			t.visible = frame{}
-			t.paint = rowPainter{}
+			// Retain only a small font working set on a hidden pane. The
+			// contents and the scratch glyph run can be much larger.
+			t.paint.run = nil
+			if len(t.paint.shapes) > 256 {
+				t.paint = rowPainter{}
+			}
 			t.revision++
 			t.resetSlide()
 		}

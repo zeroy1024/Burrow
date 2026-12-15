@@ -72,8 +72,7 @@ func (v *View) initialSSHSize(session *remoteSession) (int, int) {
 		minimum := minimumLayoutSize(tab.Root, t)
 		bounds := ui.Rect{W: max(size.X, minimum.X), H: max(size.Y, minimum.Y)}
 		var panes []panePlacement
-		var splits []splitPlacement
-		placeLayout(tab.Root, bounds, t, &panes, &splits)
+		placeLayout(tab.Root, bounds, t, &panes, nil)
 		for _, pane := range panes {
 			if pane.session != session {
 				continue

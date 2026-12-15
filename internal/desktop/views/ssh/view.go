@@ -269,7 +269,13 @@ func (v *View) RenderWorkspace(c *ui.Context, available ui.Point) {
 	}
 	statusSpring := uikit.Spring(t.Motion.Spring.Smooth)
 	statusSpring.Precision = 0.002
-	statusShown := panel.AnimateTo("status", statusTarget, v.positionAnimation(ui.Animation{Spring: statusSpring}))
+	motion := v.positionAnimation(ui.Animation{Spring: statusSpring})
+	statusShown := panel.AnimateTo("status", statusTarget, motion)
+	if v.statusVisible && statusShown == 0 && motion.Duration == 0 {
+		// Start moving the pane boundary while the new status body is still transparent.
+		panel.Jump("status", float32(statusSpring.Progress(t.Motion.Duration.FrameInterval/2)))
+		statusShown = panel.AnimateTo("status", statusTarget, motion)
+	}
 	statusOpacity := uikit.Visual(panel, "status-opacity", statusTarget, t.Motion.Duration.Sidebar)
 	panel.Children(func() {
 		statusWidth := (t.Size.StatsPanel + 8) * statusShown

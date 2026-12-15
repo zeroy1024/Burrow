@@ -185,7 +185,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 		label = props.Label
 	}
 	reduced := MotionReduced(c, props.Motion)
-	fade, scale, y := float32(0), float32(1), float32(0)
+	scale, y := float32(1), float32(0)
 	if state.EnterStarted.IsZero() {
 		state.EnterStarted = c.Now()
 		if !reduced {
@@ -193,28 +193,31 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			state.EnterCacheUntil = state.EnterStarted.Add(cacheDuration)
 		}
 	}
-	// A frame may rebuild the view before committing its first pose.
-	// Keep that pose for every pass of the opening frame.
-	if c.Now().Equal(state.EnterStarted) {
-		fade = 1
+	backdropAnimation := Tween(t.Motion.Duration.Focus)
+	// Sample the middle of the first frame, so the form and its shadow
+	// are already visible when the cached panel is first composited.
+	if c.Now().Equal(state.EnterStarted) && !c.Instant() {
+		firstSample := float32(t.Motion.Duration.FrameInterval/2) / float32(backdropAnimation.Duration)
+		anchor.Jump("opacity", backdropAnimation.Ease(firstSample))
 		if !reduced {
 			scale, y = t.Opacity.ModalEnterScale, 6
 		}
-		c.AnimationFrame()
 	}
-	backdropAnimation := Tween(t.Motion.Duration.Focus)
+	opacityTarget := float32(1)
 	panelAnimation := ui.Animation{Spring: Spring(t.Motion.Spring.Smooth)}
 	if reduced {
 		panelAnimation = ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
 	}
 	if state.Closing {
-		fade = 1
+		opacityTarget = 0
 		backdropAnimation = ui.Animation{Duration: t.Motion.Duration.Exit, Ease: Easing(t.Motion.Easing.In)}
 		if !reduced {
 			scale, y = t.Opacity.ModalExitScale, 4
 			panelAnimation = backdropAnimation
 		}
 	}
+	backdropAnimation.NonMotion = true
+	opacity := anchor.AnimateTo("opacity", opacityTarget, backdropAnimation)
 	scrim := t.Color.Scrim
 	glassScrim := t.Color.Glass.ModalScrim
 	if props.Compact {
@@ -243,7 +246,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			} else {
 				scrimLayer.Background(Color(scrim))
 			}
-			scrimLayer.AnimatePose(ui.Pose{Fade: fade}, backdropAnimation)
+			scrimLayer.Opacity(opacity)
 		})
 		ui.DialogBase(c.Key(modalLayerKey{owner: anchor.ID(), part: "dialog"}), &dialogOpen, func(backdrop, panel ui.Element) {
 			dismissDisabled := props.Disabled || props.DismissDisabled || state.Closing
@@ -272,7 +275,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			if panel.Dismissed() && !dismissDisabled {
 				state.Requested = true
 			}
-			backdrop.AnimatePose(ui.Pose{Fade: fade}, backdropAnimation)
+			backdrop.Opacity(opacity)
 			panel.AnimatePose(ui.Pose{Y: y, Scale: scale}, panelAnimation)
 			if !reduced && !c.Instant() {
 				// Keep the form cached while the backdrop fades and the panel's

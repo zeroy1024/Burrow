@@ -176,6 +176,11 @@ func SplitterHandle(c *ui.Context, owner ui.Element, visible float32, dragging, 
 	if horizontal {
 		width, height = height, width
 	}
-	return ui.Box(c).Size(width, height).Radius(t.Radius.Pill).Background(ink).PassThrough().
-		Opacity(Visual(owner, "handle", visible, t.Motion.Duration.DividerFade))
+	fade := Tween(t.Motion.Duration.DividerFade)
+	fade.NonMotion = true
+	opacity := owner.AnimateTo("handle", visible, fade)
+	if dragging {
+		opacity = owner.Jump("handle", 1)
+	}
+	return ui.Box(c).Size(width, height).Radius(t.Radius.Pill).Background(ink).PassThrough().Opacity(opacity)
 }

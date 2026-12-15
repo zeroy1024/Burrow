@@ -87,10 +87,16 @@ func (v *View) terminals(c *ui.Context, size ui.Point) {
 		tab.workspaceSize = size
 	}
 	bounds := ui.Rect{W: size.X, H: size.Y}
-	panes, splits := []panePlacement{}, []splitPlacement{}
+	var panes []panePlacement
 	v.terminalCellWidth()
-	placeLayout(tab.Root, bounds, t, &panes, &splits)
 	zoomProgress := v.zoomProgress(c, area, tab)
+	area.Children(func() {
+		var divider layoutDivider
+		if !tab.Maximized && tab.zoomMix == 0 && len(tab.relayout.from) == 0 && !tab.relayout.pending {
+			divider = func(n *terminalLayout, parent ui.Rect) ui.Element { return v.terminalDivider(c, n, parent) }
+		}
+		placeLayout(tab.Root, bounds, t, &panes, divider)
+	})
 	relayoutProgress := v.paneRelayoutProgress(c, area, tab, panes)
 	if tab.Maximized || tab.zoomMix > 0 {
 		area.Clip()
@@ -129,11 +135,6 @@ func (v *View) terminals(c *ui.Context, size ui.Point) {
 			if placement.session.closeMaximized {
 				placement.rect = bounds
 				targets[i] = v.terminalPane(c, tab, placement, len(panes))
-			}
-		}
-		if !tab.Maximized && tab.zoomMix == 0 && len(tab.relayout.from) == 0 {
-			for _, split := range splits {
-				v.terminalDivider(c, split)
 			}
 		}
 		// Register after every source has been built, including a source rendered last for focus.

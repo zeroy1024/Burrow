@@ -289,6 +289,11 @@ func (v *View) renderPanels(c *ui.Context, session *fileSession) {
 		v.ToggleLocalPane()
 	}
 	width := area.Bounds().W
+	area.DrawOver(func(_ *ui.Painter, rect ui.Rect) {
+		if rect.W != width {
+			c.Invalidate()
+		}
+	})
 	if width <= 0 {
 		c.AnimationFrame()
 		return
@@ -307,11 +312,21 @@ func (v *View) renderPanels(c *ui.Context, session *fileSession) {
 	}
 	localSpring := uikit.Spring(t.Motion.Spring.Displace)
 	localSpring.Precision = 0.003
+	if target == 0 {
+		// Ease into the edge without a bounce. Stop once the remaining
+		// travel is under half a point, independent of the split width.
+		localSpring = ui.SpringOptions{Duration: t.Motion.Duration.Collapse, Precision: .5 / float64(localWidth+8)}
+	}
 	if target == 1 && area.Settled("local-open") && area.Velocity("local-open") < 0 {
 		// Clear any residual negative velocity left by the overshoot clamp below.
 		localSpring.Velocity = 1e-6
 	}
-	progress := area.AnimateTo("local-open", target, v.positionAnimation(ui.Animation{Spring: localSpring}))
+	motion := v.positionAnimation(ui.Animation{Spring: localSpring})
+	progress := area.AnimateTo("local-open", target, motion)
+	if target == 0 && progress == 1 && motion.Duration == 0 {
+		area.Jump("local-open", 1-float32(localSpring.Progress(t.Motion.Duration.FrameInterval/2)))
+		progress = area.AnimateTo("local-open", target, motion)
+	}
 	if target == 0 && progress < 0 {
 		progress = area.Jump("local-open", 0)
 	}
@@ -319,40 +334,9 @@ func (v *View) renderPanels(c *ui.Context, session *fileSession) {
 	if v.reduceMotion(c) {
 		opacity = uikit.Visual(area, "local-fade", target, t.Motion.Duration.Focus)
 	}
-	remoteLeft := max(progress, 0) * (localWidth + 8)
-	remoteTargetWidth := width
-	if target == 1 {
-		remoteTargetWidth -= localWidth + 8
-	}
 	area.Children(func() {
-		localVisible := target != 0 || !area.Settled("local-open") || v.reduceMotion(c) && opacity > 0
-		localOverlay := v.reduceMotion(c) && target == 0 && opacity > 0
-		localPane := func() {
-			x := -(1 - progress) * (localWidth + 8)
-			if v.reduceMotion(c) {
-				x = 0
-			}
-			local := ui.Box(c).Key("local-card").Absolute().Left(x).Top(0).Bottom(0).
-				Width(localWidth).Opacity(opacity)
-			local.Children(func() {
-				if target == 1 {
-					ui.Box(c).Key("local-content").Fill().Transition(ui.ElementTransition{
-						Colors: true, Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{},
-					}).Children(func() { v.renderPane(c, session, session.local, localWidth) })
-				}
-			})
-		}
-		if localVisible && !localOverlay {
-			localPane()
-		}
-		ui.Box(c).Key("remote-card").Absolute().Left(remoteLeft).Right(0).Top(0).Bottom(0).Children(func() {
-			v.renderPane(c, session, session.remote, remoteTargetWidth)
-		})
-		if localVisible && localOverlay {
-			localPane()
-		}
 		if target == 1 && area.Settled("local-open") {
-			divider := uikit.FileDivider(c, localWidth)
+			divider := uikit.FileDivider(c, localWidth).ZIndex(1)
 			dx, _, dragging := divider.Dragged()
 			if dragging {
 				v.ratio = min(max((localWidth+dx)/available, t.Size.PaneMinLocal/available), 1-t.Size.PaneMinRemote/available)
@@ -373,13 +357,45 @@ func (v *View) renderPanels(c *ui.Context, session *fileSession) {
 				v.ratio = min(1-t.Size.PaneMinRemote/available, v.ratio+10/available)
 				v.saveFilePreferences()
 			}
-			divider.Range(float64(t.Size.PaneMinLocal), float64(available-t.Size.PaneMinRemote), float64(localWidth))
+			localWidth = min(max(available*v.ratio, t.Size.PaneMinLocal), available-t.Size.PaneMinRemote)
+			divider.Left(localWidth).Range(float64(t.Size.PaneMinLocal), float64(available-t.Size.PaneMinRemote), float64(localWidth))
 			uikit.StyleFileDivider(c, divider, dragging)
+		}
+		remoteLeft := max(progress, 0) * (localWidth + 8)
+		remoteTargetWidth := width
+		if target == 1 {
+			remoteTargetWidth -= localWidth + 8
+		}
+		localVisible := target != 0 || !area.Settled("local-open") || v.reduceMotion(c) && opacity > 0
+		localOverlay := v.reduceMotion(c) && target == 0 && opacity > 0
+		localPane := func() {
+			x := -(1 - progress) * (localWidth + 8)
+			if v.reduceMotion(c) {
+				x = 0
+			}
+			local := ui.Box(c).Key("local-card").Absolute().Left(x).Top(0).Bottom(0).
+				Width(localWidth).Opacity(opacity)
+			local.Children(func() {
+				if target == 1 {
+					ui.Box(c).Key("local-content").Fill().Transition(ui.ElementTransition{
+						Colors: true, Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{},
+					}).Children(func() { v.renderPane(c, session, session.local, localWidth, localWidth) })
+				}
+			})
+		}
+		if localVisible && !localOverlay {
+			localPane()
+		}
+		ui.Box(c).Key("remote-card").Absolute().Left(remoteLeft).Right(0).Top(0).Bottom(0).Children(func() {
+			v.renderPane(c, session, session.remote, remoteTargetWidth, width-remoteLeft)
+		})
+		if localVisible && localOverlay {
+			localPane()
 		}
 	})
 }
 
-func (v *View) renderPane(c *ui.Context, session *fileSession, pane *filePaneState, targetWidth float32) {
+func (v *View) renderPane(c *ui.Context, session *fileSession, pane *filePaneState, targetWidth, displayedWidth float32) {
 	t := v.theme()
 	compact := targetWidth < t.Size.FileCompactWidth
 	columns := fileTableColumns(t, compact)
@@ -424,7 +440,7 @@ func (v *View) renderPane(c *ui.Context, session *fileSession, pane *filePaneSta
 			Count:        len(entries),
 			HeaderHeight: headHeight,
 			FooterHeight: footerHeight,
-			Width:        targetWidth,
+			Width:        displayedWidth,
 			Focused:      v.activeRemote == pane.remote,
 			Zebra:        true,
 			Label:        paneTitle,

@@ -803,6 +803,90 @@ func TestLocalFilePaneReadDirectoryAndFileActions(t *testing.T) {
 	})
 }
 
+func TestFileDividerMovesOnInputFrameAndCommitsRelease(t *testing.T) {
+	var saved []coreapp.FilePrefs
+	v := New(Deps{FormatLocale: func() string { return "en-US" }, SaveFilePrefs: func(p coreapp.FilePrefs) { saved = append(saved, p) }})
+	defer v.Close()
+	v.localOpen = true
+	sess := v.newFileSession("", profile.Endpoint{Protocol: "sftp", Name: "test", Host: "sample.invalid", Port: 22}, true, nil, "")
+	sess.state = connConnected
+	v.sessions = []*fileSession{sess}
+	var l, r ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		root := ui.Column(c).Fill()
+		root.Children(func() { v.renderPanels(c, sess) })
+		root.DrawOver(func(_ *ui.Painter, _ ui.Rect) { l = sess.local.focus.Bounds(c); r = sess.remote.focus.Bounds(c) })
+	}, 1152, 540)
+	tt.Frame()
+	start := r.X
+	x := start - 4
+	tt.Press(x, 260)
+	tt.Move(x+55, 260)
+	if !v.resizing || r.X != start+55 || l.X+l.W+8 != r.X || len(saved) != 0 {
+		t.Fatalf("first drag frame: %v %v, %d saves", l, r, len(saved))
+	}
+	tt.Release(x+70, 260)
+	if v.resizing || r.X != start+70 || len(saved) != 1 || saved[0].LocalRatio != v.ratio {
+		t.Fatalf("release: %v %v, %v", l, r, saved)
+	}
+	tt.Key(0, ui.KeyLeft)
+	if r.X != start+60 || len(saved) != 2 {
+		t.Fatalf("keyboard adjustment: %v %v", r, saved)
+	}
+	x = r.X - 4
+	tt.Advance(time.Second)
+	tt.Press(x, 260)
+	tt.Release(x, 260)
+	tt.Press(x, 260)
+	tt.Release(x, 260)
+	if v.ratio != v.theme().Opacity.SplitDefaultRatio || r.X != start {
+		t.Fatalf("double click: ratio=%v x=%v", v.ratio, r.X)
+	}
+}
+
+func TestDrawerCloseMovesImmediatelyAndReversesWithoutJumping(t *testing.T) {
+	v := New(Deps{FormatLocale: func() string { return "en-US" }, ThemeEnv: func() host.ThemeEnv { return host.ThemeEnv{ReduceMotion: "off"} }})
+	defer v.Close()
+	v.localOpen = true
+	session := v.newFileSession("", profile.Endpoint{Protocol: "sftp", Name: "test", Host: "sample.invalid", Port: 22}, true, nil, "")
+	session.state = connConnected
+	v.sessions = []*fileSession{session}
+	var x float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		root := ui.Column(c).Fill()
+		root.Children(func() { v.renderPanels(c, session) })
+		root.DrawOver(func(_ *ui.Painter, _ ui.Rect) { x = session.remote.focus.Bounds(c).X })
+	}, 1152, 540)
+	tt.Frame()
+	start := x
+	v.ToggleLocalPane()
+	tt.Frame()
+	if x <= 0 || x >= start {
+		t.Fatalf("first closing frame at %v, start %v", x, start)
+	}
+	tt.Advance(70 * time.Millisecond)
+	// Sample both directions at the same time between simulated refreshes.
+	tt.Frame()
+	turning := x
+	v.ToggleLocalPane()
+	tt.Frame()
+	if x != turning {
+		t.Fatalf("reversal jumped from %v to %v", turning, x)
+	}
+	tt.Advance(time.Second)
+	if x != start {
+		t.Fatalf("drawer did not reopen at %v: %v", start, x)
+	}
+	v.ToggleLocalPane()
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	if x != 0 {
+		t.Fatalf("closing still moving after 300 ms: %v", x)
+	}
+}
+
 func TestLocalFilePaneFollowsTransferDockResizeWithoutLag(t *testing.T) {
 	v := New(Deps{
 		ThemeEnv:     func() host.ThemeEnv { return host.ThemeEnv{ReduceMotion: "off"} },

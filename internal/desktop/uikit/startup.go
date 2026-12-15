@@ -176,15 +176,17 @@ func drawSplashRabbit(c *ui.Context, frame StartupSplashFrame, origin ui.Point, 
 	if top >= origin.Y {
 		return
 	}
+	// The ears share the head's bounds and never receive input. Draw them in
+	// the same pass, keeping just the blinking cursor on its own opacity layer.
 	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(origin.Y).Clip().PassThrough().Children(func() {
 		ui.Box(c).Absolute().Left(origin.X-w/2).Top(top).Size(w, h).PassThrough().
-			TransformOrigin(.5, 1).Rotate(-lean * .23).Children(func() {
-			ui.Image(c, splashLeftEar).Absolute().Fill().PassThrough().
-				TransformOrigin((410.0-256)/splashArtWidth, (560.0-260)/splashArtHeight).Rotate(left)
-			ui.Image(c, splashRightEar).Absolute().Fill().PassThrough().
-				TransformOrigin((597.0-256)/splashArtWidth, (560.0-260)/splashArtHeight).Rotate(right)
-			ui.Image(c, splashHead).Absolute().Fill().PassThrough()
-			ui.Image(c, splashPrompt).Absolute().Fill().PassThrough()
+			TransformOrigin(.5, 1).Rotate(-lean * .23).Draw(func(p *ui.Painter, rect ui.Rect) {
+			earY := rect.Y + (560-260)*scale
+			p.Transform(ui.Rotation(left), rect.X+(410-256)*scale, earY, func() { p.Image(splashLeftEar, rect, ui.FillBox) })
+			p.Transform(ui.Rotation(right), rect.X+(597-256)*scale, earY, func() { p.Image(splashRightEar, rect, ui.FillBox) })
+			p.Image(splashHead, rect, ui.FillBox)
+			p.Image(splashPrompt, rect, ui.FillBox)
+		}).Children(func() {
 			ui.Image(c, splashCursor).Absolute().Fill().PassThrough().Opacity(eye)
 		})
 	})

@@ -38,8 +38,7 @@ func TestDividerReleaseAndMonitorReversalRestoreBothPanes(t *testing.T) {
 	x := start + 4
 	tt.Press(x, height/2)
 	tt.Move(x+40, height/2)
-	tt.Frame()
-	if v.resizing != split || left.columns != cols || left.layoutRect.W <= start {
+	if v.resizing != split || left.columns != cols || math.Abs(float64(left.layoutRect.W-start-40)) > 0.5 {
 		t.Fatalf("divider did not move with a frozen grid: width=%f columns=%d", left.layoutRect.W, left.columns)
 	}
 	tt.Release(x+72, height/2)
@@ -52,6 +51,9 @@ func TestDividerReleaseAndMonitorReversalRestoreBothPanes(t *testing.T) {
 	lc, rc := left.columns, right.columns
 	v.statusVisible = true
 	tt.Frame()
+	if left.layoutRect.W >= lw || right.layoutRect.W >= rw || left.columns != lc || right.columns != rc {
+		t.Fatal("monitor did not start moving the divider with frozen grids on the opening frame")
+	}
 	tt.Advance(90 * time.Millisecond)
 	if left.layoutRect.W >= lw || left.columns != lc || right.columns != rc {
 		t.Fatal("monitor opening must shrink the workspace without resizing the grids")

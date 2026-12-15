@@ -805,8 +805,8 @@ func (v *View) planPaneDrop(c *ui.Context, target *remoteSession, value any, zon
 		area, minimum := v.workArea.Bounds(c), minimumLayoutSize(tab.Root, t)
 		canvas := ui.Rect{W: max(area.W, minimum.X), H: max(area.H, minimum.Y)}
 		remaining := copyLayoutAt(tab.Root, canvas, t).Remove(local)
-		panes, splits := []panePlacement{}, []splitPlacement{}
-		placeLayout(remaining, canvas, t, &panes, &splits)
+		var panes []panePlacement
+		placeLayout(remaining, canvas, t, &panes, nil)
 		for _, pane := range panes {
 			if pane.session == target {
 				plan.target = pane.rect
@@ -838,9 +838,9 @@ func sameLocalDropLayout(remaining *terminalLayout, target, local *remoteSession
 		return false
 	}
 	node.Insert(local, zone)
-	panes, splits := []panePlacement{}, []splitPlacement{}
+	var panes []panePlacement
 	minAfter := minimumLayoutSize(simulated, t)
-	placeLayout(simulated, ui.Rect{W: max(area.W, minAfter.X), H: max(area.H, minAfter.Y)}, t, &panes, &splits)
+	placeLayout(simulated, ui.Rect{W: max(area.W, minAfter.X), H: max(area.H, minAfter.Y)}, t, &panes, nil)
 	closeRect := func(a, b ui.Rect) bool {
 		diff := func(x, y float32) float32 {
 			if x > y {
@@ -958,8 +958,8 @@ func (v *View) dockSession(tab *workspaceTab, target *remoteSession, value any, 
 		if area.W > 0 && area.H > 0 {
 			minimum := minimumLayoutSize(tab.Root, t)
 			canvas := ui.Rect{W: max(area.W, minimum.X), H: max(area.H, minimum.Y)}
-			panes, splits := []panePlacement{}, []splitPlacement{}
-			placeLayout(tab.Root, canvas, t, &panes, &splits)
+			var panes []panePlacement
+			placeLayout(tab.Root, canvas, t, &panes, nil)
 			for _, pane := range panes {
 				if pane.session == session {
 					landed := pane.rect
@@ -990,10 +990,7 @@ type panePlacement struct {
 	resizing bool
 }
 
-type splitPlacement struct {
-	node         *terminalLayout
-	rect, parent ui.Rect
-}
+type layoutDivider func(node *terminalLayout, parent ui.Rect) ui.Element
 
 func minimumLayoutSize(n *terminalLayout, t *theme.Theme) ui.Point {
 	if n == nil {
@@ -1012,7 +1009,7 @@ func minimumLayoutSize(n *terminalLayout, t *theme.Theme) ui.Point {
 	return ui.Point{X: a.X + b.X + 8, Y: max(a.Y, b.Y)}
 }
 
-func placeLayout(n *terminalLayout, r ui.Rect, t *theme.Theme, panes *[]panePlacement, splits *[]splitPlacement) {
+func placeLayout(n *terminalLayout, r ui.Rect, t *theme.Theme, panes *[]panePlacement, divider layoutDivider) {
 	if n == nil {
 		return
 	}
@@ -1020,10 +1017,18 @@ func placeLayout(n *terminalLayout, r ui.Rect, t *theme.Theme, panes *[]panePlac
 		*panes = append(*panes, panePlacement{session: n.Session, rect: r})
 		return
 	}
+	// Consume this frame's input before placing either child. A nested
+	// divider then sees its parent's updated bounds in the same pass.
+	var edge ui.Element
+	if divider != nil {
+		edge = divider(n, r)
+	}
 	first, second, gap := divideLayout(n, r, t)
-	*splits = append(*splits, splitPlacement{node: n, rect: gap, parent: r})
-	placeLayout(n.First, first, t, panes, splits)
-	placeLayout(n.Second, second, t, panes, splits)
+	if divider != nil {
+		edge.Left(gap.X).Top(gap.Y).Size(gap.W, gap.H)
+	}
+	placeLayout(n.First, first, t, panes, divider)
+	placeLayout(n.Second, second, t, panes, divider)
 }
 
 func clampSplitRatio(ratio, axis, firstMin, secondMin float32) float32 {
@@ -1382,6 +1387,9 @@ func (v *View) paneMotion(c *ui.Context, pane ui.Element, tab *workspaceTab, pla
 	if reduced {
 		session.revealing = false
 	}
+	if v.resizing != nil {
+		return
+	}
 	animation := ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Displace)}
 	if tab.layoutDuration == t.Motion.Duration.Zoom {
 		spring := uikit.Spring(t.Motion.Spring.Smooth)
@@ -1391,10 +1399,6 @@ func (v *View) paneMotion(c *ui.Context, pane ui.Element, tab *workspaceTab, pla
 	}
 	animation = v.positionAnimation(animation)
 	transition := ui.ElementTransition{Position: true, Size: true, Animation: &animation}
-	instant := ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
-	if v.resizing != nil {
-		transition.Animation = &instant
-	}
 	// The workspace already animates its size; a second spring would lag behind it.
 	if !placement.resizing && session != tab.zoomPane && !session.revealing && !tab.workspaceResizedAt.Equal(c.Now()) {
 		pane.Transition(transition)
@@ -1436,40 +1440,39 @@ func (v *View) paneReveal(c *ui.Context, card ui.Element, session *remoteSession
 	})
 }
 
-func (v *View) terminalDivider(c *ui.Context, split splitPlacement) {
+func (v *View) terminalDivider(c *ui.Context, node *terminalLayout, parent ui.Rect) ui.Element {
 	t := v.tokens()
-	node, r := split.node, split.rect
-	edge := ui.Box(c).Key(node).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
+	edge := ui.Box(c).Key(node).Absolute().ZIndex(1).
 		Center().Focusable().FocusRing(false).Role(ui.RoleSplitter).Label(locales.T("messageResizeTerminalPanes"))
-	axis, delta := split.parent.W-8, float32(0)
-	firstMin, secondMin := minimumLayoutSize(node.First, t).X, minimumLayoutSize(node.Second, t).X
-	firstSize := r.X - split.parent.X
-	edge.Cursor(ui.CursorResizeEW)
 	dx, dy, held := edge.Dragged()
+	axis, delta := parent.W-8, dx
+	edge.Cursor(ui.CursorResizeEW)
 	if node.Stacked {
 		edge.Cursor(ui.CursorResizeNS)
-		axis, delta = split.parent.H-8, dy
-		firstSize = r.Y - split.parent.Y
-		firstMin, secondMin = minimumLayoutSize(node.First, t).Y, minimumLayoutSize(node.Second, t).Y
-	} else {
-		delta = dx
+		axis, delta = parent.H-8, dy
+	}
+	move := func(distance float32) {
+		if distance == 0 || axis <= 0 {
+			return
+		}
+		a, b := minimumLayoutSize(node.First, t), minimumLayoutSize(node.Second, t)
+		firstMin, secondMin := a.X, b.X
+		if node.Stacked {
+			firstMin, secondMin = a.Y, b.Y
+		}
+		current := clampSplitRatio(node.Ratio, axis, firstMin, secondMin)
+		node.Ratio = clampSplitRatio(current+distance/axis, axis, firstMin, secondMin)
 	}
 	if held {
 		v.resizing = node
-		if delta != 0 && axis > 0 {
-			node.Ratio = clampSplitRatio((firstSize+delta)/axis, axis, firstMin, secondMin)
-		}
+		move(delta)
 	} else if v.resizing == node {
 		v.resizing = nil
 		v.notifyWorkspaceChanged()
 		c.AnimationFrame()
 	}
-	animation := ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Displace)}
-	if held {
-		animation = ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
-	}
-	animation = v.positionAnimation(animation)
-	if tab := v.currentTab(); tab != nil && !tab.workspaceResizedAt.Equal(c.Now()) {
+	if tab := v.currentTab(); !held && tab != nil && !tab.workspaceResizedAt.Equal(c.Now()) {
+		animation := v.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Displace)})
 		edge.Transition(ui.ElementTransition{Position: true, Size: true, Animation: &animation})
 	}
 	if edge.DoubleClicked() {
@@ -1488,7 +1491,7 @@ func (v *View) terminalDivider(c *ui.Context, split splitPlacement) {
 			direction = 1
 		}
 		if direction != 0 && axis > 0 {
-			node.Ratio = clampSplitRatio(node.Ratio+direction*t.Size.DividerKeyboardStep/axis, axis, firstMin, secondMin)
+			move(direction * t.Size.DividerKeyboardStep)
 			if tab := v.currentTab(); tab != nil {
 				v.markPaneLayout(tab, t.Motion.Duration.PaneEnter)
 			}
@@ -1500,4 +1503,5 @@ func (v *View) terminalDivider(c *ui.Context, split splitPlacement) {
 		target = 1
 	}
 	edge.Children(func() { uikit.SplitterHandle(c, edge, target, held, node.Stacked) })
+	return edge
 }
