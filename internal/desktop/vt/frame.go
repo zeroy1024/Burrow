@@ -86,6 +86,7 @@ func (g *grid) frame(l Layout, scale float32, previous frame, viewportOnly bool)
 			}
 		}
 	}
+	f.rows = make([]screenRow, 0, l.Rows+int(above)+int(below))
 	for g.nextRow(g.iterator) {
 		var y int32
 		var r screenRow

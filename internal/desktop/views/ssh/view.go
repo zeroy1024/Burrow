@@ -140,6 +140,7 @@ type View struct {
 	forwardUI       forwardPanel
 	forwardSaving   bool
 	statusVisible   bool
+	statusCache     app.MonitorCache
 	statusScroll    ui.ScrollState
 	statusScrollbar uikit.ScrollbarState
 
@@ -221,6 +222,9 @@ func (v *View) Close() {
 func (v *View) BeginFrame(c *ui.Context, pointer ui.Point, active bool) {
 	v.pointer = pointer
 	v.sectionActive = active
+	if !active || !v.statusVisible || c.WindowHidden() {
+		v.statusCache = app.MonitorCache{}
+	}
 	v.framePrepared = true
 	v.framePreparedAt = c.Now()
 	if v.drag == nil && !v.terminalCapturePressed(c) {

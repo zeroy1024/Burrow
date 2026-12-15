@@ -43,14 +43,17 @@ func fileItems(rows []fileEntry) []app.FileItem {
 }
 
 type filePaneEntriesCache struct {
-	valid   bool
-	path    string
-	query   string
-	raw     []fileEntry
-	sort    ui.SortOrder
-	sortBy  []ui.SortOrder
-	entries []fileEntry
-	rows    *filePaneRowCache
+	valid        bool
+	hideDotfiles bool
+	shownPath    string
+	total        int
+	path         string
+	query        string
+	raw          []fileEntry
+	sort         ui.SortOrder
+	sortBy       []ui.SortOrder
+	entries      []fileEntry
+	rows         *filePaneRowCache
 }
 
 type filePaneRowCache struct {
@@ -86,6 +89,7 @@ type filePaneState struct {
 	searchOpen   bool
 	search       ui.Handle
 	reveal       string
+	shownPath    string
 	hoverFolder  string
 	hoverStarted time.Time
 }
@@ -116,17 +120,45 @@ func newFilePane(remote bool) *filePaneState {
 	return p
 }
 
-func (p *filePaneState) entries() []fileEntry {
+func (e fileEntry) hidden() bool {
+	return strings.HasPrefix(e.name, ".") && e.name != "." && e.name != ".."
+}
+
+func (p *filePaneState) revealEntry(target string, hideDotfiles bool) {
+	p.reveal, p.shownPath = "", ""
+	p.table.Clear()
+	for _, entry := range p.directories[p.path] {
+		if entry.path == target {
+			p.query, p.reveal = "", target
+			if hideDotfiles && entry.hidden() {
+				p.shownPath = target
+			}
+			p.table.Select(target)
+			return
+		}
+	}
+}
+
+func (p *filePaneState) entries(hideDotfiles bool) []fileEntry {
+	if p.shownPath != "" && (!hideDotfiles || !p.table.Selection.Has(p.shownPath)) {
+		p.shownPath = ""
+	}
 	raw := p.directories[p.path]
 	cache := &p.entriesCache
 	sameRaw := len(raw) == len(cache.raw) && (len(raw) == 0 || &raw[0] == &cache.raw[0])
 	if cache.valid && sameRaw && cache.path == p.path && cache.query == p.query &&
+		cache.hideDotfiles == hideDotfiles && cache.shownPath == p.shownPath &&
 		cache.sort == p.table.Sort && slices.Equal(cache.sortBy, p.table.SortBy) {
 		return cache.entries
 	}
 	entries := make([]fileEntry, 0, len(raw))
 	query := strings.ToLower(p.query)
+	total := 0
 	for _, entry := range raw {
+		if hideDotfiles && entry.hidden() && entry.path != p.shownPath {
+			continue
+		}
+		total++
 		if query == "" || strings.Contains(strings.ToLower(entry.name), query) {
 			entries = append(entries, entry)
 		}
@@ -143,12 +175,14 @@ func (p *filePaneState) entries() []fileEntry {
 			return 1
 		}
 		for _, order := range orders {
-			comparison := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name))
+			var comparison int
 			switch order.Column {
 			case "size":
 				comparison = cmp.Compare(a.size, b.size)
 			case "modified":
 				comparison = a.modified.Compare(b.modified)
+			default:
+				comparison = strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name))
 			}
 			if order.Descending {
 				comparison = -comparison
@@ -159,6 +193,8 @@ func (p *filePaneState) entries() []fileEntry {
 		}
 		return 0
 	})
+	p.table.RetainRows(len(entries), func(i int) string { return entries[i].path })
+	cache.hideDotfiles, cache.shownPath, cache.total = hideDotfiles, p.shownPath, total
 	cache.valid, cache.path, cache.query, cache.raw = true, p.path, p.query, raw
 	cache.sort, cache.sortBy = p.table.Sort, slices.Clone(p.table.SortBy)
 	cache.entries, cache.rows = entries, nil
@@ -183,11 +219,11 @@ func (p *filePaneState) rowCacheFor(entries []fileEntry, formatLocale string) *f
 	return rows
 }
 
-func (p *filePaneState) selection() []fileEntry {
+func (p *filePaneState) selection(hideDotfiles bool) []fileEntry {
 	if p.table.Selection.Len() == 0 {
 		return nil
 	}
-	return p.selectionFromEntries(p.entries())
+	return p.selectionFromEntries(p.entries(hideDotfiles))
 }
 
 func (p *filePaneState) selectionFromEntries(entries []fileEntry) []fileEntry {
@@ -364,7 +400,7 @@ func (v *View) renderPane(c *ui.Context, session *fileSession, pane *filePaneSta
 	footerHeight := t.Size.StatusBar
 	var folderTarget string
 	card.Children(func() {
-		entries := pane.entries()
+		entries := pane.entries(v.hideDotfiles)
 		rows := pane.rowCacheFor(entries, v.formatLocale())
 		selection := pane.selectionFromEntries(entries)
 		menu := v.paneMenu(session, pane, selection)
@@ -532,7 +568,7 @@ func (v *View) renderToolbar(c *ui.Context, session *fileSession, pane *filePane
 		uikit.MenuOn(
 			c,
 			uikit.IconButton(c, uikit.IconSVG(uikit.IconMore), uikit.IconButtonProps{Label: locales.T("messageMoreFileActions")}),
-			v.paneMenu(session, pane, pane.selection()),
+			v.paneMenu(session, pane, pane.selection(v.hideDotfiles)),
 			v.motion(c),
 		)
 	})
@@ -812,7 +848,9 @@ func (v *View) paneMenu(session *fileSession, pane *filePaneState, selection []f
 			},
 		)
 	}
+	showHidden := !v.hideDotfiles
 	entries = append(entries,
+		uikit.MenuEntry{ID: "toggle-hidden", Label: locales.T("messageShowHiddenFiles"), Icon: uikit.IconEye, Checked: &showHidden, OnChoose: v.toggleHiddenFiles},
 		uikit.MenuEntry{ID: "danger-divider", Separator: true},
 		uikit.MenuEntry{
 			ID:       "delete",
@@ -857,12 +895,12 @@ func (v *View) handlePaneKeys(card ui.Element, session *fileSession, pane *fileP
 
 func (v *View) renderStatus(c *ui.Context, session *fileSession, pane *filePaneState, compact bool) {
 	t := v.theme()
-	selection := pane.selection()
+	selection := pane.selection(v.hideDotfiles)
 	var total int64
 	for _, entry := range selection {
 		total += entry.size
 	}
-	count := uikit.FormatSelection(len(pane.directories[pane.path]), len(selection), total)
+	count := uikit.FormatSelection(pane.entriesCache.total, len(selection), total)
 	items := []string{}
 	source := ""
 	if !compact || !pane.remote {

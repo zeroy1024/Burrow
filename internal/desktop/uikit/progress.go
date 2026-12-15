@@ -71,7 +71,7 @@ func Progress(c *ui.Context, props ProgressProps) ui.Element {
 			segment.X += track.W * (phase*1.4 - .4)
 			segment.W *= .4
 			painter.Clip(track, t.Radius.Bar, func() { painter.Fill(segment, ink, t.Radius.Bar) })
-			painter.AnimationFrameRate(60)
+			painter.AnimationFrame()
 		})
 	}
 	bar.Range(0, 1, float64(props.Value))

@@ -4,6 +4,9 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+- Both file panes remember whether to show hidden items. Revealing a hidden file shows it until the selection changes. Resizing panes with long names takes less work.
+- Maximizing a terminal suspends drawing in covered panes. Switching away from a terminal releases held keys and mouse buttons while keeping its output. Confirming an input method candidate no longer triggers reconnect.
+- Reopening a form while the previous one closes keeps the new draft open. The connection indicator and indeterminate progress bar follow the display refresh rate.
 - Editing an SSH host now discards test results from a previous target. Switching private keys also clears pending passphrase edits, including requests to clear the old key's passphrase.
 - SOCKS5 gateways with authentication enabled now reject blank usernames without changing saved settings.
 - A delayed symbolic link preview can no longer open over another file tab, a rename dialog, or a close confirmation.
@@ -11,6 +14,9 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 文件面板会记住是否显示隐藏文件。定位隐藏文件时会临时显示目标，取消选择后重新隐藏。减少了长文件名在拖动分栏时的重复排版。
+- 最大化终端时暂停绘制被遮住的分屏。切走终端时释放按住的键和鼠标按钮，保留后台输出。输入法确认候选词时不再触发重连。
+- 弹窗关闭过程中重新打开表单，新草稿会保持打开。连接圆环和不定进度条跟随屏幕刷新率播放。
 - 编辑 SSH 主机时，修改连接目标会清除旧的测试结果。切换私钥时，上一把私钥尚未保存的口令修改或清空操作也会取消。
 - 启用身份认证的 SOCKS5 网关不再接受空白用户名，校验失败时保留原有设置。
 - 修复符号链接预览返回较晚时，弹窗可能出现在其他文件标签或覆盖重命名、关闭确认的问题。

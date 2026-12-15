@@ -108,22 +108,16 @@ func DrawStartupSplash(c *ui.Context, frame StartupSplashFrame) {
 	windowRadius := theme.Current().Radius.Window
 	radius := ui.Point{X: splashMix(size.X/2, windowRadius, morph), Y: splashMix(size.Y/2, windowRadius, morph)}
 	rim := (1 - morph) * min(1, hole)
-	if runtime.GOOS == "darwin" && !frame.Reduced {
-		accelerated := ui.Local(layer, "splash-accelerated", func() bool { return false })
-		layer.DrawOver(func(p *ui.Painter, _ ui.Rect) { *accelerated = p.Accelerated() })
-		// Use the direct shader pass as soon as the veil starts fading so Metal
-		// does not allocate a full-window offscreen opacity layer during reveal.
-		if *accelerated && opacity < 1 && morph < 1 && frame.Age >= splashDuckAt+splashDuckTime {
-			drawSplashHandoff(layer.Opacity(1), holeRect, radius, artScale, rim, morph, opacity, frame.Window)
-			return
-		}
+	// Reuse the same small gradient texture in the intro and the handoff.
+	backdrop := ui.Local(layer, "splash-backdrop", func() handoffBackdrop { return handoffBackdrop{} })
+	if runtime.GOOS == "darwin" && backdrop.accelerated && !frame.Reduced && opacity < 1 && morph < 1 && frame.Age >= splashDuckAt+splashDuckTime {
+		drawSplashHandoff(layer.Opacity(1), backdrop, holeRect, radius, artScale, rim, morph, opacity, frame.Window)
+		return
 	}
 	layer.Children(func() {
-		// MyGo caches SVGs at their layout size. Stretch the small, smooth gradient
-		// at paint time so a cold start doesn't rasterize a window-sized texture.
-		ui.Image(c, splashBackdrop).Absolute().Size(splashBackdropSize, splashBackdropSize).
-			Fit(ui.FillBox).TransformOrigin(0, 0).Scale(width/splashBackdropSize, height/splashBackdropSize).PassThrough()
 		ui.Box(c).Absolute().Fill().PassThrough().Draw(func(p *ui.Painter, bounds ui.Rect) {
+			backdrop.accelerated = p.Accelerated()
+			p.Image(backdrop.image(p.Scale()), bounds, ui.FillBox)
 			if morph > 0 {
 				p.Fill(bounds, frame.Window.Alpha(morph), 0)
 			}
@@ -343,24 +337,28 @@ var (
 )
 
 type handoffBackdrop struct {
-	pixels int
-	bitmap *ui.Bitmap
-	values *shader.Values
+	accelerated bool
+	pixels      int
+	bitmap      *ui.Bitmap
+	values      *shader.Values
 }
 
-// Composite the backdrop, hole and rim before applying the veil opacity.
-// Drawing the overlap directly avoids a window-sized intermediate texture.
-func drawSplashHandoff(layer ui.Element, hole ui.Rect, radius ui.Point, artScale, rim, morph, opacity float32, window ui.Color) {
-	backdrop := ui.Local(layer, "handoff-backdrop", func() handoffBackdrop {
-		return handoffBackdrop{values: splashHandoff.NewValues()}
-	})
+func (b *handoffBackdrop) image(scale float32) *ui.Bitmap {
+	pixels := max(1, int(math.Round(float64(scale*splashBackdropSize))))
+	if b.pixels != pixels {
+		b.pixels = pixels
+		b.bitmap = ui.NewBitmap(splashBackdrop.Image(pixels, pixels, nil))
+	}
+	return b.bitmap
+}
+
+// Composite the backdrop, hole and rim directly without a full-window intermediate.
+func drawSplashHandoff(layer ui.Element, backdrop *handoffBackdrop, hole ui.Rect, radius ui.Point, artScale, rim, morph, opacity float32, window ui.Color) {
+	if backdrop.values == nil {
+		backdrop.values = splashHandoff.NewValues()
+	}
 	layer.Draw(func(p *ui.Painter, bounds ui.Rect) {
 		ds := p.Scale()
-		pixels := max(1, int(math.Round(float64(ds*splashBackdropSize))))
-		if backdrop.pixels != pixels {
-			backdrop.pixels = pixels
-			backdrop.bitmap = ui.NewBitmap(splashBackdrop.Image(pixels, pixels, nil))
-		}
 		if hole.W <= 0 || hole.H <= 0 || radius.X <= 0 || radius.Y <= 0 {
 			return
 		}
@@ -389,7 +387,7 @@ func drawSplashHandoff(layer ui.Element, hole ui.Rect, radius ui.Point, artScale
 			Float(splashHandoffLipTint, alpha(.72)).
 			Float(splashHandoffFade, opacity)
 		splashHandoff.Draw(p, bounds, shader.Options{
-			Images: [4]*ui.Bitmap{backdrop.bitmap},
+			Images: [4]*ui.Bitmap{backdrop.image(ds)},
 			Values: backdrop.values,
 		})
 	})

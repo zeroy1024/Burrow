@@ -37,7 +37,6 @@ type TableState struct {
 	Sort        ui.SortOrder
 	SortBy      []ui.SortOrder
 	dragging    bool
-	choice      string
 	anchor      string
 	cursorKey   string
 	initialized bool
@@ -59,6 +58,7 @@ type TableProps struct {
 }
 
 type TableParts struct {
+	labels      tableLabels
 	Root, Frame ui.Element
 	Columns     []Column
 	Widths      []float32
@@ -186,6 +186,7 @@ func DataTable(
 	parts := TableParts{Columns: columns, State: state}
 	parts.Frame = ui.Box(c).Fill().MinWidth(0).MinHeight(0).Role(ui.RoleTable).Label(props.Label).
 		Description(locales.Named("tableSelectionDescription", "rows", props.Count, "columns", len(columns), "selected", state.Selection.Len()))
+	parts.labels = *ui.Local(parts.Frame, "uikit.table.labels", func() tableLabels { return make(tableLabels) })
 	if scroll == nil {
 		scroll = ui.Local(parts.Frame, "uikit.table.scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	}
@@ -221,15 +222,6 @@ func DataTable(
 				break
 			}
 		}
-	}
-	if state.choice != "" {
-		for index := range props.Count {
-			if props.Key(index) == state.choice {
-				state.Cursor = index
-				break
-			}
-		}
-		state.choice = ""
 	}
 	if props.Reveal != "" {
 		for index := range props.Count {
@@ -376,26 +368,8 @@ func sumColumnWidths(widths []float32) float32 {
 }
 
 func MiddleText(text string, width float32, font ui.Font) string {
-	if measured, _ := ui.ShapeText(text, font, 0).Size(); measured <= width {
-		return text
-	}
-	runes := []rune(text)
-	lo, hi := 0, len(runes)
-	for lo < hi {
-		keep := (lo + hi + 1) / 2
-		left := keep / 2
-		right := keep - left
-		candidate := string(runes[:left]) + "…" + string(runes[len(runes)-right:])
-		measured, _ := ui.ShapeText(candidate, font, 0).Size()
-		if measured <= width {
-			lo = keep
-		} else {
-			hi = keep - 1
-		}
-	}
-	left := lo / 2
-	right := lo - left
-	return string(runes[:left]) + "…" + string(runes[len(runes)-right:])
+	var label tableLabel
+	return label.fit(text, font, width)
 }
 
 // Cells shares column widths with SortHeader, retaining caller-provided order
@@ -412,11 +386,13 @@ func (parts TableParts) Cells(c *ui.Context, values []string) {
 		}
 		width := max(0, parts.Widths[index]-column.LeadingWidth)
 		font := tableCellFont(column)
-		cell := ui.Text(c, raw).Width(width).Shrink(0).Font(font.Family).FontSize(font.Size).FontFeatures(font.Features).SingleLine().Role(ui.RoleCell).
-			Label(column.Title + ": " + raw).Value(raw)
+		shown := raw
 		if column.MiddleEllipsis {
-			cell.Ellipsis("…").TruncateMiddle()
+			font.Lang = c.Locale()
+			shown = parts.labels.get(raw, font, column.MiddleEllipsis).fit(raw, font, width)
 		}
+		cell := ui.Text(c, shown).Width(width).Shrink(0).Font(font.Family).FontSize(font.Size).FontFeatures(font.Features).SingleLine().Role(ui.RoleCell).
+			Label(column.Title + ": " + raw).Value(raw)
 		if column.RowHeader {
 			cell.Description(locales.T("messageRowHeading") + column.Title)
 		}
@@ -443,7 +419,6 @@ func (state *TableState) Select(key string) {
 	state.Selection.Clear()
 	state.Selection.Add(key)
 	state.Cursor = -1
-	state.choice = key
 	state.anchor = key
 	state.cursorKey = key
 }
@@ -451,9 +426,35 @@ func (state *TableState) Select(key string) {
 func (state *TableState) Clear() {
 	state.Selection.Clear()
 	state.Cursor = -1
-	state.choice = ""
 	state.anchor = ""
 	state.cursorKey = ""
+}
+
+// RetainRows drops choices that disappeared on refresh or filtering. The
+// shift anchor can still be a visible row that was command-deselected.
+func (state *TableState) RetainRows(count int, key func(int) string) {
+	if state.Selection.Len() == 0 && state.cursorKey == "" && state.anchor == "" {
+		return
+	}
+	var kept ui.Selection[string]
+	anchor := ""
+	state.Cursor = -1
+	for i := range count {
+		k := key(i)
+		if state.Selection.Has(k) {
+			kept.Add(k)
+		}
+		if state.anchor == k {
+			anchor = k
+		}
+		if state.cursorKey == k {
+			state.Cursor = i
+		}
+	}
+	state.Selection, state.anchor = kept, anchor
+	if state.Cursor < 0 {
+		state.cursorKey = ""
+	}
 }
 
 func (state *TableState) choose(index int, modifiers ui.Modifiers, props TableProps) {
@@ -607,18 +608,11 @@ func tableCellFont(column Column) ui.Font {
 	return font
 }
 
-func tableCellContent(column Column, value string, width float32) (string, ui.Font) {
-	font := tableCellFont(column)
-	if column.MiddleEllipsis {
-		value = MiddleText(value, width, font)
-	}
-	return value, font
-}
-
 // Paint against the live scroll offsets at paint time. The native List and its
 // body bounds stay intact, including virtual rows, reveal, hit tests and the
 // auto-scroll edge used by file drags. Only the two chrome bands are drawn.
 func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState, props TableProps) {
+	locale := c.Locale()
 	ui.Box(c).Key("table-backdrop").Absolute().Fill().PassThrough().Role(ui.RoleNone).
 		Draw(func(p *ui.Painter, frame ui.Rect) {
 			t := theme.Current()
@@ -666,8 +660,20 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 								raw = data.Values[i]
 							}
 							cell := ui.Rect{X: x + column.LeadingWidth, Y: row.Y, W: max(0, parts.Widths[i]-column.LeadingWidth), H: height}
-							value, font := tableCellContent(column, raw, cell.W)
-							layout := ui.ShapeText(value, font, 0)
+							if cell.X >= band.X+band.W {
+								break
+							}
+							if raw == "" || cell.X+cell.W <= band.X {
+								x += parts.Widths[i] + 16
+								continue
+							}
+							font := tableCellFont(column)
+							font.Lang = locale
+							label := parts.labels.get(raw, font, column.MiddleEllipsis)
+							if column.MiddleEllipsis {
+								label.fit(raw, font, cell.W)
+							}
+							layout := label.layout(raw, font)
 							w, h := layout.Size()
 							tx := cell.X
 							if column.Align == AlignEnd {

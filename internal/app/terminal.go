@@ -174,6 +174,20 @@ func (s *TerminalSession) Active() bool {
 	return ok && services == s.handle.Services() && services.Context().Err() == nil
 }
 
+func (s *TerminalSession) MonitorReadings() MonitorReadings {
+	if !s.Active() {
+		return MonitorReadings{}
+	}
+	return s.group.app.monitor.Readings(s.group.monitorKey())
+}
+
+func (s *TerminalSession) CachedMonitorSnapshot(cache *MonitorCache) (MonitorSnapshot, bool) {
+	if !s.Active() {
+		return MonitorSnapshot{}, false
+	}
+	return s.group.app.monitor.CachedSnapshot(s.group.monitorKey(), cache)
+}
+
 func (s *TerminalSession) MonitorSnapshot() (MonitorSnapshot, bool) {
 	if !s.Active() {
 		return MonitorSnapshot{}, false

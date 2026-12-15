@@ -615,3 +615,72 @@ func absDiffU8(a, b uint8) int {
 	}
 	return int(b - a)
 }
+
+func TestFileTableKeyboardAndRangeAfterCommandDeselect(t *testing.T) {
+	rows := []string{"a", "b", "c", "d", "e"}
+	props := TableProps{Count: len(rows), Key: func(i int) string { return rows[i] }}
+	state := TableState{Cursor: -1}
+	tt := ui.NewTester(func(c *ui.Context) {
+		list := ui.Box(c).Fill().Focusable().AutoFocus()
+		state.tableKeys(list, props)
+	}, 400, 200)
+	tt.Frame()
+	tt.Key(0, ui.KeyUp)
+	if state.Cursor != 0 || !state.Selection.Has("a") {
+		t.Fatal("first up should select first visible row")
+	}
+	state.choose(2, ui.Cmd, props)
+	state.choose(0, ui.Cmd, props)
+	if state.Selection.Len() != 1 || !state.Selection.Has("c") {
+		t.Fatal("command-toggle lost another choice")
+	}
+	tt.Key(ui.Shift, ui.KeyEnd)
+	if state.Selection.Len() != 5 || state.Cursor != 4 {
+		t.Fatalf("range from deselected anchor: %+v", state)
+	}
+	tt.Key(ui.Shift, ui.KeyUp)
+	if state.Selection.Len() != 4 || state.Selection.Has("e") {
+		t.Fatal("range did not shrink")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	if state.Selection.Len() != 5 {
+		t.Fatal("select all missed rows")
+	}
+	props.Count = 0
+	state.RetainRows(props.Count, props.Key)
+	tt.Key(0, ui.KeyDown)
+	if state.Cursor != -1 || state.Selection.Len() != 0 {
+		t.Fatal("empty table kept a cursor")
+	}
+}
+
+func TestModalReplacementSurvivesPreviousExit(t *testing.T) {
+	for _, motion := range []MotionMode{MotionAllow, MotionReduce} {
+		open := true
+		controller := new(ModalController)
+		var result ModalResult
+		builds := 0
+		tt := ui.NewTester(func(c *ui.Context) {
+			Install(c)
+			result = Modal(c, &open, ModalProps{Title: "Draft", Controller: controller, Motion: motion}, func(ModalParts) { builds++ })
+		}, 640, 460)
+		tt.Frame()
+		controller.Close()
+		tt.Frame()
+		if !result.Closing {
+			t.Fatal("old form did not start closing")
+		}
+		controller = new(ModalController)
+		tt.Frame()
+		tt.Advance(time.Second)
+		if !open || result.Closing || result.Dismissed {
+			t.Fatal("old exit closed the replacement")
+		}
+		open = false
+		before := builds
+		tt.Frame()
+		if builds != before {
+			t.Fatal("closed modal built hidden form")
+		}
+	}
+}

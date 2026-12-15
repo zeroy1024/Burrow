@@ -187,6 +187,7 @@
   "messageStartupTabs": "Startup & Tabs",
   "messageRestoreSessionsOnStartup": "Restore sessions on startup",
   "messageFixedScheme": "Fixed scheme",
+  "messageShowHiddenFiles": "Show hidden files",
   "messageShowInFileManager": "Show in file manager",
   "messageBlockCursor": "Block cursor",
   "commonCopy": "Copy",

@@ -138,6 +138,10 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 	// Keep the controller outside DialogBase so a completed exit never mounts
 	// a final backdrop. The anchor has no layout or painted content.
 	anchor := ui.Box(c).Absolute().Size(0, 0).PassThrough().Role(ui.RoleNone)
+	// A replacement draft can occupy the same slot before the old exit ends.
+	if props.Controller != nil {
+		anchor.Key(props.Controller)
+	}
 	state := ui.Local(anchor, "uikit.modal.state", func() modalState { return modalState{} })
 	state.Dirty = props.Dirty
 	if props.Controller != nil && props.Controller.requested {

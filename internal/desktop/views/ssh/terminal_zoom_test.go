@@ -2,15 +2,19 @@ package sshview
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 )
@@ -113,6 +117,78 @@ func TestTerminalPaneZoomSurvivesWorkspaceResize(t *testing.T) {
 	}
 	if left.contentWidth != start.W || left.contentHeight != start.H {
 		t.Fatalf("terminal reflowed during zoom: %g×%g", left.contentWidth, left.contentHeight)
+	}
+}
+
+func TestMaximizedPaneSuspendsSiblingPaintUntilRestore(t *testing.T) {
+	v := newTestView(host.ThemeEnv{ReduceMotion: "off"})
+	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "Left", Port: 22}, false, nil)
+	right := v.newDisconnectedSession("right", profile.Endpoint{Name: "Right", Port: 22}, false, nil)
+	rd, wr := io.Pipe()
+	t.Cleanup(func() { v.Close(); wr.Close() })
+	var wakes atomic.Int32
+	live, err := vt.New(terminal.Options{Conn: terminalSurfaceTestStream{rd}, Theme: v.sshColors(right), Font: v.sshFont()}, 60, 20, func() { wakes.Add(1) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	right.terminal = &sshTerminal{view: live}
+	tab := &workspaceTab{paneTab: paneTab{Root: &terminalLayout{Ratio: .5, First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}}, Focused: left}}
+	v.tabs.Items = []*workspaceTab{tab}
+	toggle := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		if toggle {
+			toggle = false
+			v.togglePaneZoom(c, tab, left)
+		}
+		v.beginWorkspaceFrame(c)
+		ui.Column(c).Fill().Children(func() { v.terminals(c, ui.Point{X: 800, Y: 500}) })
+	}, 800, 500)
+	tt.Frame()
+	toggle = true
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	before := wakes.Load()
+	live.Feed([]byte("hidden output"))
+	if wakes.Load() != before {
+		t.Fatal("fully covered sibling still wakes the workspace")
+	}
+	toggle = true
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	live.Feed([]byte(" restored"))
+	if wakes.Load() != before+1 || !strings.Contains(live.Text(), "hidden output restored") {
+		t.Fatal("restore lost output or stopped painting")
+	}
+	if tab.Focused != left {
+		t.Fatal("hidden output moved focus")
+	}
+	v.focusSession(tab, right)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.TextCaret(); !ok || tab.Focused != right {
+		t.Fatal("restored pane cannot receive keyboard input")
+	}
+}
+
+func TestExitDuringReconnectDoesNotTouchReplacement(t *testing.T) {
+	run, view := new(sshRuntime), new(vt.Terminal)
+	session := remoteSession{terminal: &sshTerminal{view: view}, ssh: run}
+	if !session.acceptsExit(run, view) {
+		t.Fatal("missing live exit")
+	}
+	session.ssh = nil
+	if !session.acceptsExit(run, view) {
+		t.Fatal("explicit disconnect lost reconnect hint")
+	}
+	session.ssh = &sshRuntime{}
+	if session.acceptsExit(run, view) {
+		t.Fatal("old output reached a new attempt")
+	}
+	session.terminal = &sshTerminal{view: new(vt.Terminal)}
+	session.ssh = nil
+	if session.acceptsExit(run, view) {
+		t.Fatal("old exit reached a replaced terminal")
 	}
 }
 

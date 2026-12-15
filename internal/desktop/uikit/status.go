@@ -419,7 +419,7 @@ func TabSpinner(c *ui.Context, props SpinnerProps) ui.Element {
 		phase := float32(0)
 		if !reduced {
 			phase = float32(p.Now().UnixNano()%int64(t.Motion.Duration.Spin)) / float32(t.Motion.Duration.Spin)
-			p.AnimationFrameRate(60)
+			p.AnimationFrame()
 		}
 		const steps = 24
 		sn0, cs0 := math.Sincos(float64(phase) * 2 * math.Pi)

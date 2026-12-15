@@ -28,6 +28,12 @@ Without a commit range, commands test the working tree. Range checks verify the 
 | Editing | Selecting another private key clears pending edits for the previous one. | `TestSwitchingDraftKeyDiscardsPendingPassphraseEdit` |
 | Terminal layout | Grids stay stable during drags, reflect the release position and recover after reversing a monitor transition. | `TestDividerReleaseAndMonitorReversalRestoreBothPanes` |
 | Files | Late previews respect the active tab and editor. A second close preserves the tab awaiting confirmation. | `TestLateLinkPreviewRespectsCurrentTabAndDialog`, `TestCloseTabPreservesExistingConfirmationAndRename` |
+| File reveal and selection | Only the requested hidden file appears. A missing target clears the selection. Shift retains the last Command-click anchor. | `TestHiddenFilesPersistAndRevealOnlyTheSelectedTarget`, `TestFileTableKeyboardAndRangeAfterCommandDeselect` |
+| File names | Rows and backdrops preserve combining marks and joined emoji while resizing. | `TestTableNameKeepsGraphemesAndReusesBackdrop` |
+| Terminal input | Confirming marked text leaves reconnect alone. Hiding or minimizing releases held inputs and drawing state while output continues. | `TestUnmountReleasesInputAndRetainsHiddenOutput` |
+| Sessions and dialogs | An old exit leaves a new connection or replacement draft intact. | `TestExitDuringReconnectDoesNotTouchReplacement`, `TestModalReplacementSurvivesPreviousExit` |
+| Zoom and restore | Fully covered panes keep receiving output without requesting redraws. Restoring them recovers output and keyboard focus. | `TestMaximizedPaneSuspendsSiblingPaintUntilRestore` |
+| Monitoring | Footers skip history copies. The panel respects expiry, memory trims and detach. | `TestDisplaySnapshotTracksTimeRevisionAndDetach`, `BenchmarkMonitorDisplay` |
 | Updates and quit | Changing the update source invalidates the previous download. Failed saves leave a usable window. | `TestManagerConfigChangedCancelsDownloadAfterViewingProgress`, `TestQuitAttemptKeepsWindowUsableOnSaveFailure` |
 | MCP | Distinguish approval wait from processing time, recover stored details and summarize file events. | `TestAuditTimingsSeparateMultipleApprovals`, `TestAuditPayloadAndFileSummaries` |
 | Protocols and input | Disposable services exercise SSH, transfers, gateways and Chinese composition. | `protocol`, `TestSSHPaneComposition` |

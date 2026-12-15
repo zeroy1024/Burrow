@@ -402,13 +402,12 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 				pane.query = ""
 				pane.table.Clear()
 				pane.table.List.ScrollTo(0, 0)
-				pane.scroll.Y = 0
+				pane.scroll.X, pane.scroll.Y = 0, 0
 				v.notifyWorkspaceChanged()
 			}
-			if run.reveal != "" && app.FileParent(pane.remote, run.reveal) == location {
-				pane.reveal = run.reveal
-				pane.table.Select(pane.reveal)
+			if target := run.reveal; target != "" {
 				run.reveal = ""
+				pane.revealEntry(target, v.hideDotfiles)
 			}
 			if !pane.remote {
 				if key := v.fileSiteKey(session); key != "" {

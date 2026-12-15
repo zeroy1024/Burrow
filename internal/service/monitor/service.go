@@ -563,6 +563,64 @@ func (s *Service) RefreshDisk(ctx context.Context, targetKey string) error {
 	}
 }
 
+func (t *target) freshAt(now time.Time) bool {
+	return t.fresh && !t.freshUntil.IsZero() && !now.Before(t.updatedAt) && now.Before(t.freshUntil)
+}
+
+// Readings is the small set of current values used by a terminal footer.
+// Missing or stale values are nil. No history or process lists are copied.
+type Readings struct {
+	CPU, Memory, Down, Up *float64
+	Unsupported           bool
+}
+
+func (s *Service) Readings(key string) Readings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.targets[key]
+	if t == nil {
+		return Readings{}
+	}
+	if t.unsupported || t.metrics == nil || !t.freshAt(s.now()) {
+		return Readings{Unsupported: t.unsupported}
+	}
+	m := t.metrics
+	return Readings{CPU: cloneFloat64(m.CPU), Memory: cloneFloat64(m.Memory), Down: cloneFloat64(m.Down), Up: cloneFloat64(m.Up)}
+}
+
+// SnapshotCache belongs to one reader. Its borrowed snapshots are read-only.
+// Other consumers continue to get independent copies from Snapshot.
+type SnapshotCache struct {
+	service  *Service
+	at       time.Time
+	snapshot TargetSnapshot
+}
+
+func (s *Service) CachedSnapshot(key string, cache *SnapshotCache) (TargetSnapshot, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.targets[key]
+	if t == nil {
+		*cache = SnapshotCache{}
+		return TargetSnapshot{}, false
+	}
+	now := s.now()
+	snap := &cache.snapshot
+	if cache.service != s || snap.Key != key || snap.Rev != t.rev || now.Before(cache.at) {
+		cache.service = s
+		*snap = s.snapshotLocked(t, now)
+	} else {
+		// Freshness and the sliding history window can change between samples.
+		snap.Fresh = t.freshAt(now)
+		h := &snap.History
+		for _, series := range []*[]SamplePoint{&h.CPU, &h.Memory, &h.Load, &h.NetIn, &h.NetOut} {
+			*series = dropExpiredSamples(*series, now, s.historyWindow)
+		}
+	}
+	cache.at = now
+	return *snap, true
+}
+
 // Snapshot returns a deep-copied, immutable snapshot of targetKey.
 func (s *Service) Snapshot(targetKey string) (TargetSnapshot, bool) {
 	s.mu.Lock()
@@ -636,7 +694,6 @@ func (s *Service) Close() {
 }
 
 func (s *Service) snapshotLocked(t *target, now time.Time) TargetSnapshot {
-	fresh := t.fresh && !t.freshUntil.IsZero() && !now.Before(t.updatedAt) && now.Before(t.freshUntil)
 	snap := TargetSnapshot{
 		Key:             t.key,
 		Rev:             t.rev,
@@ -645,7 +702,7 @@ func (s *Service) snapshotLocked(t *target, now time.Time) TargetSnapshot {
 		Unsupported:     t.unsupported,
 		Visible:         t.visible,
 		Polling:         t.polling,
-		Fresh:           fresh,
+		Fresh:           t.freshAt(now),
 		FreshUntil:      t.freshUntil,
 		CollectingDisk:  t.diskFlight != nil && t.diskFlight.key == t.diskIdentity,
 		LastError:       t.lastErr,

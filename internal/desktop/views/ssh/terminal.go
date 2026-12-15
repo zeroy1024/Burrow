@@ -117,18 +117,18 @@ func (v *View) terminals(c *ui.Context, size ui.Point) {
 		// Stable siblings let layout transitions follow sessions across arbitrary tree edits.
 		for i, placement := range panes {
 			if placement.session != focusedSession && !placement.session.closeMaximized {
-				targets[i] = v.terminalPane(c, tab, placement)
+				targets[i] = v.terminalPane(c, tab, placement, len(panes))
 			}
 		}
 		for i, placement := range panes {
 			if placement.session == focusedSession && !placement.session.closeMaximized {
-				targets[i] = v.terminalPane(c, tab, placement)
+				targets[i] = v.terminalPane(c, tab, placement, len(panes))
 			}
 		}
 		for i, placement := range panes {
 			if placement.session.closeMaximized {
 				placement.rect = bounds
-				targets[i] = v.terminalPane(c, tab, placement)
+				targets[i] = v.terminalPane(c, tab, placement, len(panes))
 			}
 		}
 		if !tab.Maximized && tab.zoomMix == 0 && len(tab.relayout.from) == 0 {
@@ -196,7 +196,7 @@ func (v *View) terminalCellWidth() float32 {
 	return v.cellWidth
 }
 
-func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlacement) ui.Element {
+func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlacement, count int) ui.Element {
 	t := v.tokens()
 	session, rect := placement.session, placement.rect
 	// Keep the wrapper in the split layout while the SDK fades an inert copy.
@@ -205,7 +205,10 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	if session.closing {
 		return pane
 	}
-	if slices.Contains(tab.relayout.entering, session) {
+	// Keep siblings through the zoom transition, then unmount their grids
+	// so background output no longer invalidates a fully covered workspace.
+	covered := tab.Maximized && tab.zoomMix == 1 && tab.zoomPane == nil && tab.Focused != session
+	if covered || slices.Contains(tab.relayout.entering, session) {
 		return pane.Hidden(true)
 	}
 	s := v.sessionScheme(session)
@@ -213,7 +216,6 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	if session.terminal != nil {
 		v.syncSSHTerminal(session)
 	}
-	count := tab.Root.Count()
 	multiple := count > 1
 	colors := v.terminalViewColors(c, s, session, multiple)
 	surface := v.terminalSurface(colors.ChromeBackground)
@@ -605,7 +607,7 @@ func (v *View) sessionScheme(session *remoteSession) *termtheme.Scheme {
 func (v *View) terminalViewColors(c *ui.Context, scheme *termtheme.Scheme, session *remoteSession, protectText bool) uikit.TerminalColors {
 	translucent := v.translucencyEnabled()
 	colors := uikit.ResolveTerminalColors(scheme, v.terminalPrefs.Background, translucent)
-	if live := session.terminal; live != nil {
+	if live := session.terminal; live != nil && !c.WindowHidden() {
 		native, keepBackground := live.view.PaneBackground(c.Now(), protectText, v.reduceMotion(c))
 		colors = colors.WithBackground(color.NRGBA{R: native.R, G: native.G, B: native.B, A: native.A}, translucent)
 		colors.KeepBackground = keepBackground

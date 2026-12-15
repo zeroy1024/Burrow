@@ -236,7 +236,7 @@ func SiderGroupExpand(c *ui.Context, started time.Time, reduced bool) {
 		if !reduced {
 			progress := min(1, float32(painter.Now().Sub(started))/float32(p.Motion.Duration.AutoExpand))
 			if progress < 1 {
-				painter.AnimationFrameRate(60)
+				painter.AnimationFrame()
 			}
 			rect.W *= progress
 		}

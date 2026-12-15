@@ -221,7 +221,7 @@ func TestPreciseMomentumAtLiveEdge(t *testing.T) {
 		return 0
 	}
 	wheel := func(dy float32, momentum bool) {
-		term.event(ui.InputEvent{Kind: ui.InputScroll, X: 130, Y: 180, Precise: true, Momentum: momentum, DY: dy}, ui.Services{})
+		term.inputEvent(term.inputOwner, ui.InputEvent{Kind: ui.InputScroll, X: 130, Y: 180, Precise: true, Momentum: momentum, DY: dy}, ui.Services{})
 		view.Frame()
 	}
 	wheel(-45.6, false)
@@ -318,7 +318,7 @@ func TestHistoryViewportReusesOnlyUnchangedCells(t *testing.T) {
 	// Remote output reaches the live page while still browsing history.
 	// Returning before another paint must not reuse the old live row.
 	term.Feed([]byte("\r\x1b[38;2;4;5;6m後\x1b[0m"))
-	term.event(ui.InputEvent{Kind: ui.InputScroll, X: 100, Y: 150, Precise: true, DY: 1000}, ui.Services{})
+	term.inputEvent(term.inputOwner, ui.InputEvent{Kind: ui.InputScroll, X: 100, Y: 150, Precise: true, DY: 1000}, ui.Services{})
 	view.Frame()
 	if !term.follow || term.viewportRevision == term.revision {
 		t.Fatal("returning to live with unseen output was treated as viewport-only movement")
@@ -333,7 +333,7 @@ func TestOutputBetweenLandingAndPaint(t *testing.T) {
 	}
 	view.Frame()
 	view.Scroll(100, 150, 0, -4)
-	term.event(ui.InputEvent{Kind: ui.InputScroll, X: 100, Y: 150, Precise: true, Momentum: true, DY: 5}, ui.Services{})
+	term.inputEvent(term.inputOwner, ui.InputEvent{Kind: ui.InputScroll, X: 100, Y: 150, Precise: true, Momentum: true, DY: 5}, ui.Services{})
 	term.Feed([]byte("new\r\n"))
 	view.Frame()
 	if !term.follow || term.lag != 1 {

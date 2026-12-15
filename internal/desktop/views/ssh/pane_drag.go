@@ -1431,7 +1431,7 @@ func (v *View) paneReveal(c *ui.Context, card ui.Element, session *remoteSession
 			if veil > 0.004 {
 				p.Fill(rect, background.Alpha(veil), 0)
 			}
-			p.AnimationFrameRate(60)
+			p.AnimationFrame()
 		})
 	})
 }

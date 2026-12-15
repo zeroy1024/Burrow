@@ -59,7 +59,11 @@ type Terminal struct {
 	focused                  bool
 	preedit                  string
 	preeditCaret             int
-	pressed, remotePressed   bool
+	inputOwner               uint64
+	pressed                  bool
+	heldKeys                 map[ghosttyKey]pendingKey
+	remoteButtons            uint32
+	lastPointer              ui.Point
 	dragBar                  bool
 	barGrip                  float32
 	barSeen                  time.Time
@@ -277,13 +281,16 @@ func (t *Terminal) Feed(b []byte) {
 	}
 	t.report(t.erase.write(t, b))
 	t.revision++
+	visible := t.inputOwner != 0
 	bell := t.bell
 	t.bell = false
 	t.mu.Unlock()
 	if bell && t.opts.OnBell != nil {
 		t.opts.OnBell()
 	}
-	t.wake()
+	if visible {
+		t.wake()
+	}
 }
 func (t *Terminal) readLoop() {
 	buf := make([]byte, 64<<10)
@@ -418,6 +425,7 @@ func (t *Terminal) Close() error {
 		defer t.mu.Unlock()
 		t.closed = true
 		t.visible = frame{}
+		t.paint = rowPainter{}
 		callbackOwners.Delete(t.g.term)
 		t.g.freeInput(t.input)
 		t.g.close()
@@ -540,6 +548,7 @@ func (t *Terminal) updateLayout(w, h, header, footer, side, scale float32) bool 
 	}
 	t.layout, t.scale, t.baseline = l, scale, baseline
 	t.visible = frame{}
+	t.paint = rowPainter{}
 	t.g.releaseKittyBytes()
 	t.resetSlide()
 	t.revision++

@@ -8,6 +8,10 @@ The file page has local and remote panes. Remote connections support SFTP, FTP, 
 
 Navigate using the path bar, history, and directory entries. Filter, sort, preview metadata, create directories, rename, and delete entries. After editing a saved site's initial directory, an existing tab applies that change on explicit reconnect. If the initial directory is unchanged, it retains the current browsing location.
 
+Use **Show hidden files** under **More file actions** in either pane. Both panes share the setting, which starts on and persists across restarts. Turn it off to exclude dot-prefixed names from listings, searches and totals. Revealing a hidden item shows only that target until it is deselected. A missing target clears the selection.
+
+Use Shift to select a range and Command (Ctrl on Windows and Linux) to toggle individual items. Tab moves between open panes. Closing the local pane returns keyboard focus to the remote pane.
+
 FTP supports no TLS, explicit TLS, implicit TLS, and active/passive mode. TLS requires a trusted certificate; active mode requires the server to connect back to this computer. Filename encodings include UTF-8, GBK, GB18030, Big5, Shift_JIS, EUC-KR, and ISO-8859-1. This option does not convert file contents.
 
 ## Upload and download

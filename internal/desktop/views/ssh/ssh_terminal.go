@@ -69,6 +69,12 @@ func (c *sshTerminalConn) Resize(columns, rows int) error {
 	return nil
 }
 
+// Explicit disconnect clears ssh before the stream exits. The old view can
+// still show its reconnect hint until a replacement attempt takes ownership.
+func (session *remoteSession) acceptsExit(run *sshRuntime, view *vt.Terminal) bool {
+	return !session.closing && session.terminal != nil && session.terminal.view == view && (session.ssh == nil || session.ssh == run)
+}
+
 func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 	var history []byte
 	previous := session.terminal
@@ -131,7 +137,7 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 			err := stream.Wait()
 			v.runOnUI(func() {
 				defer run.Close()
-				if session.terminal == nil || session.terminal.view != view {
+				if !session.acceptsExit(run, view) {
 					return
 				}
 				if paneErr := view.Err(); paneErr != nil {
@@ -172,7 +178,7 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 	}
 	view.SetOnWriteDrop(func() {
 		v.runOnUI(func() {
-			if session.terminal == nil || session.terminal.view != view {
+			if session.ssh != run || session.terminal == nil || session.terminal.view != view {
 				return
 			}
 			if v.deps.Host != nil {

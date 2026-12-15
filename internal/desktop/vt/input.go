@@ -2,6 +2,7 @@ package vt
 
 import (
 	"math"
+	"math/bits"
 	"net/url"
 	"regexp"
 	"runtime"
@@ -81,6 +82,46 @@ func (t *Terminal) command(s ui.Services, name string) bool {
 	}
 	return true
 }
+func (t *Terminal) rememberPress(k pendingKey) {
+	if t.heldKeys == nil {
+		t.heldKeys = make(map[ghosttyKey]pendingKey)
+	}
+	t.heldKeys[k.code] = k
+}
+
+func (t *Terminal) releaseKey(code ghosttyKey, mods ui.Modifiers) {
+	if k, ok := t.heldKeys[code]; ok {
+		delete(t.heldKeys, code)
+		t.queueUserWrite(t.g.keyBytes(t.input, keyActionRelease, code, uint16(mods), 0, k.base, ""))
+	}
+}
+
+func (t *Terminal) setFocus(focused bool) {
+	if !focused {
+		t.pending, t.preedit, t.preeditCaret = pendingKey{}, "", 0
+		t.pressed, t.dragBar = false, false
+		for code, k := range t.heldKeys {
+			t.releaseKey(code, k.mods)
+		}
+		for mask := t.remoteButtons; mask != 0; mask &= mask - 1 {
+			button := bits.TrailingZeros32(mask)
+			t.remoteButtons &^= 1 << button
+			t.queueUserWrite(t.g.mouseBytes(t.input, t.layout, t.scale, mouseActionRelease, mouseButtonLeft+mouseButton(button), 0, t.lastPointer.X, t.lastPointer.Y, t.remoteButtons != 0))
+		}
+	}
+	if t.focused == focused {
+		return
+	}
+	t.focused = focused
+	if t.g.mode(modeFocusEvent) {
+		if focused {
+			t.queueWrite([]byte("\x1b[I"))
+		} else {
+			t.queueWrite([]byte("\x1b[O"))
+		}
+	}
+}
+
 func (t *Terminal) keyDown(e ui.InputEvent, s ui.Services) bool {
 	k := keyFor(e.Key)
 	t.pending = pendingKey{}
@@ -99,9 +140,6 @@ func (t *Terminal) keyDown(e ui.InputEvent, s ui.Services) bool {
 		t.pending = pendingKey{physicalKey: k, mods: e.Mods, action: action}
 		return true
 	}
-	if t.preedit != "" {
-		return false
-	}
 	typed := ""
 	if e.Mods&ui.Alt != 0 && e.Mods&ui.Ctrl == 0 && k.base >= ' ' {
 		typed = string(k.base)
@@ -117,19 +155,36 @@ func (t *Terminal) keyDown(e ui.InputEvent, s ui.Services) bool {
 			data = []byte{27}
 		}
 	}
+	if len(data) > 0 {
+		t.rememberPress(pendingKey{physicalKey: k, mods: e.Mods})
+	}
 	t.typeBytes(data)
 	t.pending.taken = true
 	return true
 }
-func (t *Terminal) event(e ui.InputEvent, s ui.Services) bool {
-	if e.Kind == ui.InputKeyDown && t.opts.OnKey != nil && t.opts.OnKey(e.Mods, e.Key) {
-		return true
-	}
+func (t *Terminal) inputEvent(owner uint64, e ui.InputEvent, s ui.Services) bool {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
+	if t.closed || owner == 0 || owner != t.inputOwner {
+		t.mu.Unlock()
 		return false
 	}
+	if e.Kind == ui.InputKeyDown {
+		if t.preedit != "" {
+			t.mu.Unlock()
+			return false
+		}
+		if fn := t.opts.OnKey; fn != nil {
+			// Reconnect can call Feed or replace the terminal.
+			t.mu.Unlock()
+			handled := fn(e.Mods, e.Key)
+			t.mu.Lock()
+			if handled || t.closed || owner != t.inputOwner {
+				t.mu.Unlock()
+				return handled
+			}
+		}
+	}
+	defer t.mu.Unlock()
 	switch e.Kind {
 	case ui.InputKeyDown:
 		return t.keyDown(e, s)
@@ -141,11 +196,7 @@ func (t *Terminal) event(e ui.InputEvent, s ui.Services) bool {
 				return true
 			}
 		}
-		k := keyFor(e.Key)
-		if k.code == keyUnidentified || t.preedit != "" || e.Mods&ui.Super != 0 {
-			return false
-		}
-		t.queueUserWrite(t.g.keyBytes(t.input, keyActionRelease, k.code, uint16(e.Mods), 0, k.base, ""))
+		t.releaseKey(keyFor(e.Key).code, e.Mods)
 	case ui.InputText:
 		k := t.pending
 		t.pending = pendingKey{}
@@ -153,6 +204,7 @@ func (t *Terminal) event(e ui.InputEvent, s ui.Services) bool {
 		if !k.taken && e.Text != "" {
 			data := []byte(e.Text)
 			if k.code != keyUnidentified {
+				t.rememberPress(k)
 				if b := t.g.keyBytes(t.input, k.action, k.code, uint16(k.mods), uint16(k.mods&(ui.Alt|ui.Shift)), k.base, e.Text); len(b) > 0 {
 					data = b
 				}
@@ -249,26 +301,30 @@ func (t *Terminal) pointer(e ui.InputEvent, services ui.Services) bool {
 	}
 	// Once pressed, keep the same recipient through release even when Shift
 	// changes. A hover without a press can still follow the current mode.
-	remote := t.remotePressed
-	if e.Kind == ui.InputPointerDown || (e.Kind == ui.InputPointerMove && e.Button < 0 && !t.pressed) {
+	mask := uint32(1) << uint(e.Button)
+	remote := t.remoteButtons&mask != 0
+	if e.Kind == ui.InputPointerDown {
 		remote = track
+	} else if e.Kind == ui.InputPointerMove && e.Button < 0 {
+		remote = t.remoteButtons != 0 || (!t.pressed && track)
 	}
 	if remote {
 		act := mouseActionMotion
 		btn := mouseButton(e.Button) + mouseButtonLeft
 		switch e.Kind {
 		case ui.InputPointerDown:
-			t.remotePressed = true
+			t.remoteButtons |= mask
 			act = mouseActionPress
 		case ui.InputPointerUp:
-			t.remotePressed = false
+			t.remoteButtons &^= mask
 			act = mouseActionRelease
 		default:
-			if !t.remotePressed {
+			if t.remoteButtons == 0 {
 				btn = mouseButtonUnknown
 			}
 		}
-		t.queueUserWrite(t.g.mouseBytes(t.input, l, t.scale, act, btn, uint16(e.Mods), e.X, e.Y, t.remotePressed))
+		t.lastPointer = ui.Point{X: e.X, Y: e.Y}
+		t.queueUserWrite(t.g.mouseBytes(t.input, l, t.scale, act, btn, uint16(e.Mods), e.X, e.Y, t.remoteButtons != 0))
 		return true
 	}
 	if e.Button != 0 && e.Kind != ui.InputPointerMove {

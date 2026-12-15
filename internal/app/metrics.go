@@ -7,6 +7,8 @@ import (
 
 type (
 	MonitorSnapshot = monitor.TargetSnapshot
+	MonitorCache    = monitor.SnapshotCache
+	MonitorReadings = monitor.Readings
 	Metrics         = hostinfo.Metrics
 	SamplePoint     = monitor.SamplePoint
 	History         = monitor.History

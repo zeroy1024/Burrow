@@ -232,6 +232,7 @@
   "messageStartupTabs": "启动与选项卡",
   "messageRestoreSessionsOnStartup": "启动时恢复会话",
   "messageFixedScheme": "固定一种",
+  "messageShowHiddenFiles": "显示隐藏文件",
   "messageShowInFileManager": "在文件管理器中显示",
   "messageBlockCursor": "块状光标",
   "commonCopy": "复制",

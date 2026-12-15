@@ -199,7 +199,7 @@ func TestFilePaneSelectionUsesDisplayedEntries(t *testing.T) {
 	for _, name := range []string{"alpha.txt", "hidden.log", "bravo.TXT"} {
 		pane.table.Selection.Add("/fixture/" + name)
 	}
-	selected := pane.selectionFromEntries(pane.entries())
+	selected := pane.selectionFromEntries(pane.entries(false))
 	want := []fileEntry{pane.directories[pane.path][2], pane.directories[pane.path][0]}
 	if !slices.Equal(selected, want) {
 		t.Fatalf("displayed selection = %v, want %v", selected, want)
@@ -215,15 +215,15 @@ func TestFilePaneRowCacheIsolatedFromEntriesMutation(t *testing.T) {
 		{name: "bravo.txt", path: "/fixture/bravo.txt", size: 20},
 		{name: "charlie.txt", path: "/fixture/charlie.txt", size: 30},
 	}
-	oldEntries := pane.entries()
+	oldEntries := pane.entries(false)
 	snapshot := pane.rowCacheFor(oldEntries, "en-US")
 
-	// Shrink the live directory and rebuild pane.entries(), as happens on refresh
+	// Shrink the live directory and rebuild pane.entries(false), as happens on refresh
 	// while a translucent Exit ghost copy still holds the previous snapshot.
 	pane.directories[pane.path] = []fileEntry{
 		{name: "only.txt", path: "/fixture/only.txt", size: 1},
 	}
-	newEntries := pane.entries()
+	newEntries := pane.entries(false)
 	if len(newEntries) != 1 {
 		t.Fatalf("new entries len = %d, want 1", len(newEntries))
 	}
@@ -858,4 +858,44 @@ func waitCondition(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("condition did not become true before deadline")
+}
+
+func TestHiddenFilesPersistAndRevealOnlyTheSelectedTarget(t *testing.T) {
+	var saved coreapp.FilePrefs
+	v := New(Deps{SaveFilePrefs: func(p coreapp.FilePrefs) { saved = p }})
+	defer v.Close()
+	p := newFilePane(true)
+	p.path = "/"
+	p.directories[p.path] = []fileEntry{{name: "visible", path: "/visible"}, {name: ".target", path: "/.target"}, {name: ".other", path: "/.other"}}
+	menu := v.paneMenu(&fileSession{}, p, nil)
+	item := slices.IndexFunc(menu, func(entry uikit.MenuEntry) bool { return entry.ID == "toggle-hidden" })
+	if item < 0 || !*menu[item].Checked || len(p.entries(v.hideDotfiles)) != 3 {
+		t.Fatal("old preferences must still show dotfiles")
+	}
+	p.table.Select("/.other")
+	p.table.Selection.Add("/visible")
+	menu[item].OnChoose()
+	v.ApplyFilePrefs(saved)
+	if !v.hideDotfiles || len(p.entries(v.hideDotfiles)) != 1 || p.table.Selection.Len() != 1 || !p.table.Selection.Has("/visible") {
+		t.Fatal("hiding must keep only visible choices")
+	}
+	p.query = "other"
+	p.revealEntry("/.target", v.hideDotfiles)
+	p.reveal = ""
+	if got := p.entries(true); len(got) != 2 || got[0].path != "/.target" || p.entriesCache.total != 2 || len(p.selection(true)) != 1 {
+		t.Fatalf("revealed: %v", got)
+	}
+	p.table.Select("/visible")
+	if got := p.entries(true); len(got) != 1 || got[0].path != "/visible" {
+		t.Fatalf("deselected: %v", got)
+	}
+	p.query = "missing"
+	if len(p.entries(true)) != 0 || p.entriesCache.total != 1 {
+		t.Fatal("search must not affect the folder total")
+	}
+	p.table.Select("/visible")
+	p.revealEntry("/moved", true)
+	if p.table.Selection.Len() != 0 || p.reveal != "" || p.table.Cursor != -1 {
+		t.Fatal("missing target left another file selected")
+	}
 }

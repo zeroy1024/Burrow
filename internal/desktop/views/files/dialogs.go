@@ -116,7 +116,7 @@ func (v *View) renderActionModal(c *ui.Context) {
 			uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
 		)
 		if dialog.kind == "delete" {
-			count := ui.Local(parts.Panel, "uikit.file-action.selection-count", func() int { return len(dialog.pane.selection()) })
+			count := ui.Local(parts.Panel, "uikit.file-action.selection-count", func() int { return len(dialog.pane.selection(v.hideDotfiles)) })
 			message := locales.Named("filesDeleteSelectedConfirm", "count", *count)
 			if dialog.original != "" {
 				message = fmt.Sprintf(locales.T("messageDelete2"), dialog.original)
@@ -195,7 +195,7 @@ func (v *View) applyFileAction(dialog *fileActionDialog) bool {
 		return false
 	}
 	name, directory, kind := dialog.name, pane.path, dialog.kind
-	selected := slices.Clone(pane.selection())
+	selected := slices.Clone(pane.selection(v.hideDotfiles))
 	if dialog.original != "" {
 		selected = nil
 		for _, entry := range pane.directories[directory] {

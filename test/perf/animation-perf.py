@@ -85,8 +85,7 @@ def add_workspace_animation_overlays(native, overlay_dir, mapping):
             ("s.opening = now", "s.opening = now\n\t\tanimationStartup.Opening = mygo.AnimationPerfClock()"),
         ),
         ssh / "status.go": (
-            ("if snap, ok := v.sessionMonitorSnapshot(session); ok {",
-             "if snap, ok := v.sessionMonitorSnapshot(session); ok && !AnimationHideMonitorSamples {"),
+            ("monitorSnap = &snap", "if !AnimationHideMonitorSamples { monitorSnap = &snap }"),
             ('"github.com/egoist/mygo/ui"', '"github.com/egoist/mygo"\n\t"github.com/egoist/mygo/ui"'),
             ("progress := uikit.Easing(t.Motion.Easing.Out)(float32(max(elapsed, 0)) / float32(t.Motion.Duration.LiveBeat))",
              'recordAnimationWindow("monitor-pulse", elapsed, live.beat, t.Motion.Duration.LiveBeat)\n'

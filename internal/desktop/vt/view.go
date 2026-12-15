@@ -37,16 +37,32 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 	hovered := over && e.Hovered()
 	services := c.Services()
 	highContrast := c.Preferences().HighContrast
+	owner := e.ID()
+	detach := func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		// A split can remount the same terminal before this callback runs.
+		if !t.closed && t.inputOwner == owner {
+			t.inputOwner = 0
+			t.setFocus(false)
+			t.visible = frame{}
+			t.paint = rowPainter{}
+			t.revision++
+			t.resetSlide()
+		}
+	}
+	e.OnUnmount(detach)
+	if c.WindowHidden() {
+		detach()
+		return e, func(*ui.Painter, ui.Rect) {}
+	}
+	focused := e.Focused() && c.WindowActive()
 	t.mu.Lock()
-	if !t.closed && e.Focused() != t.focused {
-		t.focused = e.Focused()
-		t.startBlink = c.Now()
-		if t.g.mode(modeFocusEvent) {
-			if t.focused {
-				t.queueWrite([]byte("\x1b[I"))
-			} else {
-				t.queueWrite([]byte("\x1b[O"))
-			}
+	if !t.closed {
+		t.inputOwner = owner
+		if focused != t.focused {
+			t.setFocus(focused)
+			t.startBlink = c.Now()
 		}
 	}
 	if !sharedBackground && !t.closed && t.layout.Rows > 0 {
@@ -60,7 +76,7 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 		}
 	}
 	t.mu.Unlock()
-	e.ContextMenu(func(m *ui.Menu) { t.menu(m, services) }).TextCaret(caret).HandleInput(func(ev ui.InputEvent) bool { return t.event(ev, services) })
+	e.ContextMenu(func(m *ui.Menu) { t.menu(m, services) }).TextCaret(caret).HandleInput(func(ev ui.InputEvent) bool { return t.inputEvent(owner, ev, services) })
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
 		t.mu.Lock()
 		defer t.mu.Unlock()
@@ -160,7 +176,7 @@ func (t *Terminal) drawGrid(p *ui.Painter, r ui.Rect, background ui.Color) {
 	}
 	lineY := func(y int) float32 { return r.Y + l.RowTop(y) }
 	if t.lag > 0 {
-		p.AnimationFrameRate(60)
+		p.AnimationFrame()
 	}
 	mask := t.pageClip()
 	paint := func() { t.drawRows(p, r, lineY, background) }
@@ -186,7 +202,7 @@ func (t *Terminal) drawOverlay(p *ui.Painter, r ui.Rect, barHovered, highContras
 	}
 	if t.lag > 0 {
 		// Paint the cursor again on the frame where the grid settles.
-		p.AnimationFrameRate(60)
+		p.AnimationFrame()
 		return
 	}
 	if cur.Blinking && t.focused && !t.ended && t.preedit == "" {

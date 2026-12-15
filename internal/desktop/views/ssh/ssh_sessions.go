@@ -184,7 +184,7 @@ func stopSSH(session *remoteSession) {
 const sshLatencyInterval = 5 * time.Second
 
 func (v *View) updateSSHLatency(c *ui.Context) {
-	if !v.isActiveSection() || !v.windowVisible() || v.viewCtx().Err() != nil {
+	if !v.isActiveSection() || !v.windowVisible() || c.WindowHidden() || v.viewCtx().Err() != nil {
 		return
 	}
 	tab := v.currentTab()

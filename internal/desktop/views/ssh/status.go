@@ -15,13 +15,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 )
 
-func (v *View) sessionMonitorSnapshot(session *remoteSession) (app.MonitorSnapshot, bool) {
-	if session == nil || session.ssh == nil || session.ssh.handle == nil {
-		return app.MonitorSnapshot{}, false
-	}
-	return session.ssh.handle.MonitorSnapshot()
-}
-
 // monitorNotice explains failed or missing metrics. Collection progress and
 // unsupported platforms show in the panel header instead.
 func monitorNotice(snap *app.MonitorSnapshot) string {
@@ -161,8 +154,10 @@ func (v *View) serverStatus(c *ui.Context) {
 		} else {
 			osName, systemName = v.hostSystem(session.endpoint)
 		}
-		if snap, ok := v.sessionMonitorSnapshot(session); ok {
-			monitorSnap = &snap
+		if session.state == connected && session.ssh != nil && session.ssh.handle != nil && !c.WindowHidden() {
+			if snap, ok := session.ssh.handle.CachedMonitorSnapshot(&v.statusCache); ok {
+				monitorSnap = &snap
+			}
 		}
 		switch {
 		case session.state != connected:
@@ -267,14 +262,11 @@ func statusMetrics(c *ui.Context, t *theme.Theme, snap *app.MonitorSnapshot, fre
 	// Shimmer while a sample is on the way. Failed or unavailable values stay still.
 	shimmer, diskShimmer := func(string) bool { return !reduced }, !reduced
 	if snap != nil {
-		history = snap.History.Window(c.Now().Round(0), app.DefaultHistoryWindow)
+		history = snap.History
 		if snap.Metrics != nil {
 			metrics = *snap.Metrics
-			if snap.Disk != nil && snap.DiskKey == metrics.DiskKey {
-				if percent, used, total, ok := app.DiskUsagePercent(snap.Disk); ok {
-					diskUsed, diskTotal = used, total
-					disk = &percent
-				}
+			if snap.DiskKey == metrics.DiskKey {
+				disk, diskUsed, diskTotal = snap.DiskPercent, snap.DiskUsed, snap.DiskTotal
 			}
 			shimmer = func(item string) bool { return fresh && !reduced && !slices.Contains(metrics.Unavailable, item) }
 			diskShimmer = shimmer(app.MetricMount) && snap.DiskError == nil && snap.DiskErrorText.Empty()
@@ -315,13 +307,15 @@ func (v *View) paneReadings(c *ui.Context, session *remoteSession, surface *them
 
 	ui.Row(c).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
 		uikit.Latency(c, v.sshLatencyMS(session), uikit.LatencyProps{Surface: surface, Label: locales.T("messageLatency")})
-		snap, hasSnap := v.sessionMonitorSnapshot(session)
-		if hasSnap && snap.Unsupported || session.layoutRect.W < surface.Size.PaneMetricsMinWidth {
+		if session.layoutRect.W < surface.Size.PaneMetricsMinWidth {
 			return
 		}
-		metrics := app.Metrics{}
-		if hasSnap && snap.Fresh && snap.Metrics != nil {
-			metrics = *snap.Metrics
+		var metrics app.MonitorReadings
+		if session.ssh != nil && session.ssh.handle != nil {
+			metrics = session.ssh.handle.MonitorReadings()
+			if metrics.Unsupported {
+				return
+			}
 		}
 		percent := func(value *float64) string {
 			if value == nil {

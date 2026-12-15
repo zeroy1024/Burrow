@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,7 +157,7 @@ func TestHistoryClickStaysLocalAndPressKeepsItsRecipient(t *testing.T) {
 	view.Frame()
 	send := func(kind ui.InputKind, mods ui.Modifiers, delta float32) {
 		t.Helper()
-		term.event(ui.InputEvent{Kind: kind, Mods: mods, X: 30, Y: 30, DY: delta}, ui.Services{})
+		term.inputEvent(term.inputOwner, ui.InputEvent{Kind: kind, Mods: mods, X: 30, Y: 30, DY: delta}, ui.Services{})
 	}
 	readWrites := func() []string {
 		t.Helper()
@@ -482,5 +483,106 @@ func TestOutboundQueueOverflowNotifiesOnUserInputOnly(t *testing.T) {
 	term.queueUserWrite([]byte("c"))
 	if drops != 4 {
 		t.Fatalf("user write drop after drain notified %d times total, want 4", drops)
+	}
+}
+
+func TestUnmountReleasesInputAndRetainsHiddenOutput(t *testing.T) {
+	reader, writer := io.Pipe()
+	writes := make(chan string, 32)
+	var wakes atomic.Int32
+	reconnect := 0
+	term, err := New(terminal.Options{
+		Conn: testStream{reader, writes}, Theme: terminal.DarkTheme(), Font: terminal.Font{Family: "monospace", Size: 13},
+		OnKey: func(_ ui.Modifiers, key ui.Key) bool {
+			if key == ui.KeyEnter {
+				reconnect++
+				return true
+			}
+			return false
+		},
+	}, 40, 12, func() { wakes.Add(1) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { term.Close(); writer.Close() })
+	show := true
+	owner := "first"
+	tt := ui.NewTester(func(c *ui.Context) {
+		if show {
+			View(c.Key(owner), term, 0, 0, 4).Fill().AutoFocus()
+		}
+	}, 360, 200)
+	term.Feed([]byte("\x1b[?1000h\x1b[?1006h\x1b[>3u"))
+	tt.Frame()
+	tt.Frame()
+	original := term.inputOwner
+	owner = "second"
+	tt.Frame()
+	tt.Frame()
+	if original == term.inputOwner || term.inputOwner == 0 || term.inputEvent(original, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter}, ui.Services{}) {
+		t.Fatal("old view still owns input")
+	}
+	send := func(ev ui.InputEvent) bool { return term.inputEvent(term.inputOwner, ev, ui.Services{}) }
+	send(ui.InputEvent{Kind: ui.InputCompose, Text: "zhong"})
+	send(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter})
+	if reconnect != 0 {
+		t.Fatal("composition triggered reconnect")
+	}
+	send(ui.InputEvent{Kind: ui.InputText, Text: "中"})
+	send(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter})
+	if reconnect != 1 {
+		t.Fatal("committed text blocked next enter")
+	}
+	send(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUp})
+	send(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, X: 30, Y: 30})
+	send(ui.InputEvent{Kind: ui.InputPointerDown, Button: 1, X: 30, Y: 30})
+	send(ui.InputEvent{Kind: ui.InputPointerUp, Button: 0, X: 30, Y: 30})
+	if term.remoteButtons != 2 || len(term.heldKeys) != 1 {
+		t.Fatal("losing a held input before hide")
+	}
+	send(ui.InputEvent{Kind: ui.InputCompose, Text: "ni"})
+	show = false
+	tt.Frame()
+	tt.Frame()
+	if term.focused || term.remoteButtons != 0 || len(term.heldKeys) != 0 || term.preedit != "" || len(term.visible.rows) != 0 || send(ui.InputEvent{Kind: ui.InputText, Text: "late"}) {
+		t.Fatal("hidden view retained input or paint state")
+	}
+	term.queueWrite([]byte("end"))
+	var output strings.Builder
+	for {
+		select {
+		case chunk := <-writes:
+			if chunk == "end" {
+				goto drained
+			}
+			output.WriteString(chunk)
+		case <-time.After(time.Second):
+			t.Fatal("input did not drain")
+		}
+	}
+drained:
+	got := output.String()
+	if strings.Count(got, "M") != 2 || strings.Count(got, "m") != 2 || strings.Count(got, ":3A") != 1 || !strings.Contains(got, "中") {
+		t.Fatalf("unbalanced releases: %q", got)
+	}
+	before := wakes.Load()
+	term.Feed([]byte("background"))
+	if wakes.Load() != before || !strings.Contains(term.Text(), "background") {
+		t.Fatal("hidden output lost or requested a repaint")
+	}
+	show = true
+	tt.Frame()
+	if len(term.visible.rows) == 0 || !strings.Contains(term.Text(), "background") {
+		t.Fatal("output not restored")
+	}
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	if term.inputOwner != 0 || term.focused || len(term.visible.rows) != 0 {
+		t.Fatal("minimized window retained terminal input or rows")
+	}
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if term.inputOwner == 0 || len(term.visible.rows) == 0 {
+		t.Fatal("restoring window failed to refresh rows")
 	}
 }

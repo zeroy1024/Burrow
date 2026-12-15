@@ -99,6 +99,7 @@ func (p Preferences) Clone() Preferences {
 
 // FilePrefs holds persisted file browser UI preferences (settings["files"]).
 type FilePrefs struct {
+	HideDotfiles          bool              `json:"hideDotfiles,omitempty"`
 	LocalPaneOpen         bool              `json:"localPaneOpen"`
 	LocalRatio            float32           `json:"localRatio"`
 	LocalPaths            map[string]string `json:"localPaths"`

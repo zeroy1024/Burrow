@@ -1944,6 +1944,16 @@ func (msgs Messages) MessageFixedScheme() string {
 	return Catalog.Format(msgs.locale, "messageFixedScheme", nil)
 }
 
+// MessageShowHiddenFiles says "显示隐藏文件"
+// in the language the app shows.
+func MessageShowHiddenFiles() string { return In(i18n.Locale()).MessageShowHiddenFiles() }
+
+// MessageShowHiddenFiles says "显示隐藏文件"
+// in the language of msgs.
+func (msgs Messages) MessageShowHiddenFiles() string {
+	return Catalog.Format(msgs.locale, "messageShowHiddenFiles", nil)
+}
+
 // MessageShowInFileManager says "在文件管理器中显示"
 // in the language the app shows.
 func MessageShowInFileManager() string { return In(i18n.Locale()).MessageShowInFileManager() }

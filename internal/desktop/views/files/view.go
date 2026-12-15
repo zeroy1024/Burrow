@@ -35,6 +35,7 @@ type View struct {
 	active       int
 	nextSession  int
 	tabScroll    ui.ScrollState
+	hideDotfiles bool
 	localOpen    bool
 	activeRemote bool
 	ratio        float32
@@ -148,6 +149,7 @@ func (v *View) ApplyFilePrefs(prefs app.FilePrefs) {
 	if v == nil {
 		return
 	}
+	v.hideDotfiles = prefs.HideDotfiles
 	v.localOpen = prefs.LocalPaneOpen
 	if prefs.LocalRatio > 0 && prefs.LocalRatio < 1 {
 		v.ratio = prefs.LocalRatio
@@ -177,6 +179,7 @@ func (v *View) FilePrefs() app.FilePrefs {
 		return app.DefaultFilePrefs()
 	}
 	return app.FilePrefs{
+		HideDotfiles:          v.hideDotfiles,
 		LocalPaneOpen:         v.localOpen,
 		LocalRatio:            v.ratio,
 		LocalPaths:            maps.Clone(v.localPaths),
@@ -621,6 +624,14 @@ func (v *View) ActiveFocusHandle() ui.Handle {
 		return session.local.focus
 	}
 	return session.remote.focus
+}
+
+func (v *View) toggleHiddenFiles() {
+	if v.deferDragAction(v.toggleHiddenFiles) {
+		return
+	}
+	v.hideDotfiles = !v.hideDotfiles
+	v.saveFilePreferences()
 }
 
 // ToggleLocalPane toggles the dual-pane local drawer and persists FilePrefs.

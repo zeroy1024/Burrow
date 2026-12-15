@@ -424,7 +424,7 @@ func (v *View) keySettings(c *ui.Context) {
 					alpha := 1 - float32(elapsed)/float32(t.Motion.Duration.Flash)
 					ink := theme.WithAlpha(t.Color.Accent.Default, float64(alpha)*float64(t.Color.Accent.Tint10.A)/255)
 					p.Fill(rect, uikit.Color(ink), 0)
-					p.AnimationFrameRate(60)
+					p.AnimationFrame()
 				})
 			}
 			row.Children(func() {
