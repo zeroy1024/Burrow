@@ -78,7 +78,9 @@ func TitleBarLeading(c *ui.Context, workspaceWidth float32) ui.Element {
 }
 
 func SessionTabsViewport(c *ui.Context) ui.Element {
-	return ui.Box(c).Grow(1).MinWidth(0).Height(theme.Current().Size.TabStripHeight).Clip()
+	size := theme.Current().Size
+	return ui.Box(c).Grow(1).MinWidth(0).Height(size.TabStripHeight).
+		Padding(0, (size.TabStripHeight-size.Control)/2).Clip()
 }
 
 func SessionTabsScroll(c *ui.Context, scroll *ui.ScrollState) ui.Element {
@@ -91,7 +93,7 @@ func SessionTabsScroll(c *ui.Context, scroll *ui.ScrollState) ui.Element {
 }
 
 func SessionTabsRow(c *ui.Context) ui.Element {
-	return ui.Row(c).Gap(2).FillHeight().Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
+	return ui.Row(c).Gap(sessionTabGap).FillHeight().Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
 }
 
 func TitleBarActions(c *ui.Context) ui.Element { return ui.Row(c).PaddingEnd(10).Gap(3).Shrink(0) }

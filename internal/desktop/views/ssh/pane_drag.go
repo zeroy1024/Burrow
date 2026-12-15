@@ -304,6 +304,10 @@ func (v *View) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 				startPaneReveal(source.session)
 				d.phase, d.landingTab = dragTabLanding, tab
 			}
+		} else {
+			strip.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
+				p.Stroke(bounds, uikit.Color(t.Color.Accent.Indicator), t.Radius.Control, t.Size.FocusRing)
+			})
 		}
 		return
 	}

@@ -11,6 +11,8 @@ import (
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
@@ -507,6 +509,82 @@ func TestDragSinglePaneTabIntoAnotherTabLandsWithoutPanic(t *testing.T) {
 	if destTab.Root.Count() != 2 || v.drag != nil {
 		t.Fatalf("cross-tab dock did not settle cleanly: count=%d drag=%+v", destTab.Root.Count(), v.drag)
 	}
+}
+
+func TestPaneDragHighlightsWholeTabStrip(t *testing.T) {
+	v := newTestView(host.ThemeEnv{ReduceMotion: "on"})
+	t.Cleanup(v.Close)
+	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "Left", Port: 22}, false, nil)
+	right := v.newDisconnectedSession("right", profile.Endpoint{Name: "Right", Port: 22}, false, nil)
+	v.nextTab = 1
+	v.tabs.Items = []*workspaceTab{{id: 1, paneTab: paneTab{Root: &terminalLayout{
+		First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5,
+	}, Focused: left}}}
+	const width = 760
+	height := v.tokens().Size.TabStripHeight
+	var firstTab ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		x, y, _ := c.Root().PointerPosition()
+		v.BeginFrame(c, ui.Point{X: x, Y: y}, true)
+		ui.Column(c).Fill().Children(func() {
+			ui.Row(c).FillWidth().Height(height).Children(func() { v.RenderTabs(c) })
+			v.terminals(c, ui.Point{X: width, Y: 320})
+		})
+		v.RenderDragOverlay(c)
+		c.Root().DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			firstTab = v.tabs.Items[0].frame.Bounds(c)
+		})
+	}, width, int(height)+320)
+	tt.Advance(time.Second)
+	check := func(want bool) {
+		t.Helper()
+		img := tt.Image()
+		ink := color.RGBAModel.Convert(v.tokens().Color.Accent.Indicator)
+		for _, p := range []image.Point{{20, 0}, {width - 1, int(height / 2)}, {width - 40, int(height) - 1}} {
+			if got := img.RGBAAt(p.X, p.Y); (got == ink) != want {
+				t.Fatalf("strip border at %v: got %v, want highlight=%t (%v)", p, got, want, ink)
+			}
+		}
+	}
+	dragToStrip := func(label string) {
+		t.Helper()
+		handle, ok := tt.Find(locales.T(label) + left.endpoint.Name)
+		if !ok {
+			t.Fatalf("missing drag handle %s", label)
+		}
+		tt.Press(handle.X+handle.W/2, handle.Y+handle.H/2)
+		tt.Move(width/2, height/2)
+	}
+	check(false)
+	restingX := firstTab.X
+	dragToStrip("messageDragPane")
+	check(true)
+	if firstTab.X != restingX || firstTab.X != firstTab.Y || firstTab.X != height-firstTab.Y-firstTab.H {
+		t.Fatalf("uneven tab clearance or shift on drag: tab=%v restingX=%v height=%v", firstTab, restingX, height)
+	}
+	tt.Key(0, ui.KeyEscape)
+	check(false)
+	tt.Release(width/2, height/2)
+	tt.Advance(time.Second)
+	dragToStrip("messageDragPane")
+	check(true)
+	tt.Move(width/2, height+80)
+	check(false)
+	tt.Move(width/2, height/2)
+	check(true)
+	tt.Release(width/2, height/2)
+	check(false)
+	if v.TabCount() != 2 || v.currentTab().Focused != left {
+		t.Fatal("dropping on the highlighted strip did not detach the pane")
+	}
+	tt.Advance(time.Second)
+	dragToStrip("messageDragTab")
+	if v.drag == nil || v.drag.kind != dragTab {
+		t.Fatal("expected tab reorder")
+	}
+	check(false)
+	tt.Release(width/2, height/2)
 }
 
 func TestGroupedTabCannotBeDraggedFromTabStrip(t *testing.T) {

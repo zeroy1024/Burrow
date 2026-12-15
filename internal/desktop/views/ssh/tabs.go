@@ -100,7 +100,6 @@ func (v *View) titleBarAddMenu(c *ui.Context) {
 }
 
 func (v *View) tabButton(c *ui.Context, list ui.Element, index int, tab *workspaceTab) func() {
-	t := v.tokens()
 	var pendingAction func()
 	session := tab.Focused
 	h := session.endpoint
@@ -116,18 +115,17 @@ func (v *View) tabButton(c *ui.Context, list ui.Element, index int, tab *workspa
 		dragLabel = ""
 	}
 	props := uikit.SessionTabProps{
-		Key:               tab.id,
-		Title:             h.Name,
-		Hint:              hint,
-		Selected:          v.tabs.Active == index,
-		State:             connectionIndicatorState(session.state),
-		Handle:            &tab.frame,
-		ReduceMotion:      v.reduceMotion(c),
-		PositionAnimation: v.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Displace)}),
-		Extra:             tab.Root.Count() - 1,
-		CloseLabel:        locales.T("messageCloseTab2") + h.Name,
-		DragLabel:         dragLabel,
-		CloseIcon:         uikit.IconSVG(uikit.IconClose),
+		Key:          tab.id,
+		Title:        h.Name,
+		Hint:         hint,
+		Selected:     v.tabs.Active == index,
+		State:        connectionIndicatorState(session.state),
+		Handle:       &tab.frame,
+		ReduceMotion: v.reduceMotion(c),
+		Extra:        tab.Root.Count() - 1,
+		CloseLabel:   locales.T("messageCloseTab2") + h.Name,
+		DragLabel:    dragLabel,
+		CloseIcon:    uikit.IconSVG(uikit.IconClose),
 	}
 	button := uikit.SessionTab(c, props)
 	input := uikit.SessionTabInput(c, list, button, index, len(v.tabs.Items))

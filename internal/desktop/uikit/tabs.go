@@ -50,6 +50,8 @@ func (state ConnState) Label() string {
 	return locales.T("messageDisconnected")
 }
 
+const sessionTabGap = 2
+
 type SessionTabVariant uint8
 
 const (
@@ -64,33 +66,44 @@ type SessionTabProps struct {
 	Variant               SessionTabVariant
 	State                 ConnState
 	ReduceMotion          bool
-	PositionAnimation     ui.Animation
 	Handle                *ui.Handle
 	Extra                 int
 	CloseLabel, DragLabel string
 	CloseIcon             *ui.SVG
 }
 
+func sessionTabMotion() ui.Animation {
+	return ui.Animation{Spring: Spring(theme.Current().Motion.Spring.Displace)}
+}
+
 func SessionTab(c *ui.Context, props SessionTabProps) ui.Element {
 	t := theme.Current()
 
-	button := ui.ButtonBase(c).Key(props.Key).Height(t.Size.Control).
+	button := ui.ButtonBase(c.Key(props.Key)).Height(t.Size.Control).
 		Padding(0, 8, 0, 10).Gap(7).Radius(t.Radius.Control).FocusRing(false)
 	if props.Handle != nil {
 		button.Bind(props.Handle)
 	}
-	if props.Variant == SessionTabTerminal {
-		button.Transition(ui.ElementTransition{Position: true, Animation: &props.PositionAnimation})
+	var revealOptions ui.ScrollIntoViewOptions
+	if !props.ReduceMotion {
+		motion := sessionTabMotion()
+		button.Transition(ui.ElementTransition{
+			Position: true, Animation: &motion,
+			Exit: &ui.Motion{Collapse: true}, ExitDuration: t.Motion.Duration.Collapse, ExitEase: Easing(t.Motion.Easing.Out),
+		})
+		if props.Selected && button.Bounds().W > 0 {
+			revealOptions.Animation = &motion
+		}
 	}
 	button.AlignItems(ui.Center).Role(ui.RoleTab).Label(props.Title).Selected(props.Selected)
 	selected := ui.Local(button, "uikit.tabs.selected", func() bool { return false })
 	button.Children(func() {
 		// Keep the selected tab clear of the scroller's edge fade.
-		reveal := ui.Box(c).Key("tab-reveal").Absolute().Left(0).Top(0).Bottom(0).
+		reveal := ui.Box(c.Key("tab-reveal")).Absolute().Left(0).Top(0).Bottom(0).
 			Right(-t.Size.FadeExtent).PassThrough().Role(ui.RoleNone)
 		if props.Selected && !*selected {
-			// Reveal once; subsequent frames must allow manual scrolling.
-			reveal.ScrollIntoView()
+			// Reveal once so later frames still allow manual scrolling.
+			reveal.ScrollIntoView(revealOptions)
 		}
 	})
 	*selected = props.Selected
@@ -162,7 +175,7 @@ func SessionTabPreview(c *ui.Context, props SessionTabProps) ui.Element {
 
 func sessionTabForeground(props SessionTabProps, hovered bool) ui.Color {
 	t := theme.Current()
-	if props.Variant == SessionTabFiles && props.State == ConnError && props.Selected {
+	if props.State == ConnError && props.Selected {
 		return Color(t.Color.Danger.OnTitleTab)
 	}
 	if props.Selected || hovered {
@@ -202,7 +215,11 @@ func SessionTabContents(c *ui.Context, root ui.Element, props SessionTabProps) S
 	t := theme.Current()
 
 	sessionTabLabel(c, props)
-	parts := SessionTabParts{Close: IconButton(c, props.CloseIcon, IconButtonProps{Key: "close-tab", Label: props.CloseLabel}).Size(t.Size.Icon, t.Size.TabContentHeight)}
+	closeButton := IconButton(c, props.CloseIcon, IconButtonProps{Key: "close-tab", Label: props.CloseLabel})
+	// Extend the hit area into both gaps, keeping the icon and drag preview aligned.
+	side := t.Size.TabContentHeight
+	closeButton.Size(side, side).Shrink(0).MarginX((t.Size.Icon - side) / 2)
+	parts := SessionTabParts{Close: closeButton}
 	visible := float32(0)
 	if props.Selected || root.Hovered() || parts.Close.FocusVisible() {
 		visible = 1
@@ -227,9 +244,9 @@ type tabMiddleInput struct {
 }
 
 type tabHit struct {
-	ID       uint64
-	Rect     ui.Rect
-	Selected bool
+	ID    uint64
+	Rect  ui.Rect
+	Width float32
 }
 
 // SessionTabInput keeps keyboard and middle-click events independent from
@@ -247,8 +264,7 @@ func SessionTabInput(c *ui.Context, list, tab ui.Element, index, count int) TabI
 	}
 	result := TabInputResult{Select: -1, Close: middle.Pending && middle.Target == tab.ID() && inside(middle.Up)}
 	slot := len(middle.Hits)
-	selected := ui.Local(tab, "uikit.tabs.selected", func() bool { return false })
-	middle.Hits = append(middle.Hits, tabHit{ID: tab.ID(), Selected: *selected})
+	middle.Hits = append(middle.Hits, tabHit{ID: tab.ID(), Width: bounds.W})
 	// Paint follows commit, so this records the current transformed hit box;
 	// clipped-out tabs keep an empty rectangle and cannot catch a middle press.
 	tab.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
@@ -300,7 +316,7 @@ type SessionTabsProps struct {
 
 // SessionTabs owns the shared viewport, scroller and keyboard group.
 func SessionTabs(c *ui.Context, props SessionTabsProps) TabsResult {
-	result := TabsResult{Root: SessionTabsViewport(c).Row().Gap(2), Select: -1}
+	result := TabsResult{Root: SessionTabsViewport(c).Row().Gap(sessionTabGap), Select: -1}
 	scroll := props.Scroll
 	if scroll == nil {
 		scroll = ui.Local(result.Root, "uikit.tabs.scroll", func() ui.ScrollState { return ui.ScrollState{} })
@@ -314,12 +330,14 @@ func SessionTabs(c *ui.Context, props SessionTabsProps) TabsResult {
 		result.Scroller.Children(func() {
 			result.Row = SessionTabsRow(c)
 			middle := ui.Local(result.Row, "uikit.tabs.middle", func() tabMiddleInput { return tabMiddleInput{} })
+			previousCount := len(middle.Hits)
 			middle.Hits = middle.Hits[:0]
 			result.Row.Children(func() {
 				if props.BuildTabs != nil {
 					props.BuildTabs(result.Row)
 				}
 			})
+			animateTabRowClose(result.Row, middle.Hits, previousCount, MotionReduced(c, props.Motion))
 		})
 		middle := ui.Local(result.Row, "uikit.tabs.middle", func() tabMiddleInput { return tabMiddleInput{} })
 		if count := len(middle.Hits); count != 0 {
@@ -340,7 +358,7 @@ func SessionTabs(c *ui.Context, props SessionTabsProps) TabsResult {
 		// Keep middle presses and the existing strip controller in this one handler.
 		stripInput := func(event ui.InputEvent) bool {
 			if event.Button == 2 && (event.Kind == ui.InputPointerDown || event.Kind == ui.InputPointerUp) {
-				bounds := result.Scroller.Bounds()
+				bounds := scroll.Bounds(c)
 				point := ui.Point{X: bounds.X + event.X, Y: bounds.Y + event.Y}
 				if event.Kind == ui.InputPointerDown {
 					middle.Target = 0
@@ -353,7 +371,7 @@ func SessionTabs(c *ui.Context, props SessionTabsProps) TabsResult {
 					}
 				} else {
 					middle.Up = point
-					middle.Pending = event.X >= 0 && event.Y >= 0 && event.X < bounds.W && event.Y < bounds.H
+					middle.Pending = !event.Canceled && event.X >= 0 && event.Y >= 0 && event.X < bounds.W && event.Y < bounds.H
 					c.Invalidate()
 				}
 				return true
@@ -379,6 +397,30 @@ func SessionTabs(c *ui.Context, props SessionTabsProps) TabsResult {
 	return result
 }
 
+// Shrink the scroll range with the tabs so the scroller neither clips the
+// moving tail nor jumps the adjacent add button to its final position.
+func animateTabRowClose(row ui.Element, tabs []tabHit, previousCount int, reduced bool) {
+	const key = "tab-close-width"
+	moving := !row.Settled(key)
+	if reduced || len(tabs) > previousCount {
+		if moving {
+			row.Jump(key, 0)
+		}
+		return
+	}
+	if !moving {
+		if len(tabs) == previousCount {
+			return
+		}
+		row.Jump(key, row.LayoutBounds().W)
+	}
+	width := float32(max(0, len(tabs)-1)) * sessionTabGap
+	for _, tab := range tabs {
+		width += tab.Width
+	}
+	row.Width(max(0, row.AnimateTo(key, width, sessionTabMotion()))).Shrink(0)
+}
+
 func sessionTabsActions(c *ui.Context, parts *TabsResult, scroll *ui.ScrollState, props SessionTabsProps) {
 	t := theme.Current()
 	maxX, scrollX := scroll.MaxX, scroll.X
@@ -389,7 +431,15 @@ func sessionTabsActions(c *ui.Context, parts *TabsResult, scroll *ui.ScrollState
 		}}))
 	}
 	if props.BuildAdd != nil {
-		ui.Row(c).Key("tab-add").Size(t.Size.ControlMd, t.Size.ControlMd).Shrink(0).Center().Children(props.BuildAdd)
+		add := ui.Row(c.Key("tab-add")).Size(t.Size.ControlMd, t.Size.ControlMd).Shrink(0).Center()
+		if !MotionReduced(c, props.Motion) {
+			// Layout moves + with the tabs. Only its exit needs a transition.
+			add.Transition(ui.ElementTransition{
+				Duration: -1, ExitDuration: t.Motion.Duration.Collapse, ExitEase: Easing(t.Motion.Easing.Out),
+				Exit: &ui.Motion{X: -parts.Scroller.Bounds().W},
+			})
+		}
+		add.Children(props.BuildAdd)
 	}
 	// Layout updates the scroll range after the view built the edge fades.
 	ui.Box(c).Key("tab-action-layout").Absolute().Fill().PassThrough().Role(ui.RoleNone).
