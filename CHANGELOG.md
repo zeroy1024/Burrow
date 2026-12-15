@@ -4,7 +4,17 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+- Editing an SSH host now discards test results from a previous target. Switching private keys also clears pending passphrase edits, including requests to clear the old key's passphrase.
+- SOCKS5 gateways with authentication enabled now reject blank usernames without changing saved settings.
+- A delayed symbolic link preview can no longer open over another file tab, a rename dialog, or a close confirmation.
+- Closing another file tab while a dialog is open now preserves the current draft and the tab awaiting confirmation.
+
 **简体中文**
+
+- 编辑 SSH 主机时，修改连接目标会清除旧的测试结果。切换私钥时，上一把私钥尚未保存的口令修改或清空操作也会取消。
+- 启用身份认证的 SOCKS5 网关不再接受空白用户名，校验失败时保留原有设置。
+- 修复符号链接预览返回较晚时，弹窗可能出现在其他文件标签或覆盖重命名、关闭确认的问题。
+- 文件弹窗打开期间，重复关闭标签不会再改变待确认的标签或打断当前编辑。
 
 ## 0.1.20 - 2026-12-13
 

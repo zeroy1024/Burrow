@@ -5,7 +5,6 @@ package mcpview
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"slices"
 	"strconv"
@@ -764,7 +763,7 @@ func (v *View) listenAddress() string {
 }
 
 func (v *View) clientConfigJSON() string {
-	return fmt.Sprintf("{\n  \"mcpServers\": {\n    \"burrow\": {\n      \"url\": %q,\n      \"headers\": {\n        \"Authorization\": \"Bearer <YOUR_SECRET_KEY>\"\n      }\n    }\n  }\n}", "http://"+v.listenAddress()+"/mcp")
+	return mcpadmin.ClientConfigJSON(v.listenAddress())
 }
 
 func (v *View) openAuditForAgent(view *agentView) {

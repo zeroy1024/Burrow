@@ -1,7 +1,6 @@
 package mcpview
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -599,20 +598,10 @@ func mcpAuditView(op mcpadmin.Operation, files []mcpadmin.FileEvent, task mcpadm
 	if view.IsCommand && op.Error == "" {
 		view.OutputStatus = locales.Named("mcpOutputSummary", "stdout", formatBytes(int64(result.Stdout)), "stderr", formatBytes(int64(result.Stderr)), "truncated", strconv.FormatBool(result.Truncated))
 	}
-	view.Waiting = op.Status == "waiting_user"
-	var started time.Time
-	var waited time.Duration
 	for _, event := range op.Timeline {
 		stage, tone := mcpStageName(event.Stage), uikit.ToneSecondary
 		if event.Approval != "" {
-			view.Approval = event.Approval
 			stage, tone = approvalLabel(event.Approval)
-			if event.Approval == "pending" {
-				started = event.At
-			} else if !started.IsZero() {
-				waited += max(0, event.At.Sub(started))
-				started = time.Time{}
-			}
 		}
 		view.Timeline = append(view.Timeline, uikit.TimelineItem{
 			Stage: stage, Detail: event.Detail,
@@ -620,20 +609,12 @@ func mcpAuditView(op mcpadmin.Operation, files []mcpadmin.FileEvent, task mcpadm
 			Tone: tone,
 		})
 	}
-	if view.Approval != "" {
-		end := op.FinishedAt
-		if end.IsZero() {
-			end = time.Now()
-		}
-		if !started.IsZero() {
-			if view.Waiting {
-				waited += max(0, end.Sub(started))
-			} else {
-				view.Approval = ""
-			}
-		}
-		view.ApprovalTime = waited.Round(time.Millisecond).String()
-		view.ProcessingTime = max(0, end.Sub(op.StartedAt)-waited).Round(time.Millisecond).String()
+	timings := mcpadmin.ComputeAuditTimings(op, time.Now())
+	view.Waiting = timings.Waiting
+	view.Approval = timings.Approval
+	if timings.Approval != "" {
+		view.ApprovalTime = timings.ApprovalWait.Round(time.Millisecond).String()
+		view.ProcessingTime = timings.ProcessingTime.Round(time.Millisecond).String()
 	}
 	for i, h := range op.Hits {
 		category := locales.T("messageFilePolicy")
@@ -646,18 +627,7 @@ func mcpAuditView(op mcpadmin.Operation, files []mcpadmin.FileEvent, task mcpadm
 			HitCountText: fmt.Sprintf(locales.T("messageMatchOf"), i+1, len(op.Hits)),
 		})
 	}
-	latest := make(map[string]int)
-	var summaries []mcpadmin.FileEvent
-	for _, f := range files {
-		key := f.Side + "\x00" + f.Path
-		if i, ok := latest[key]; ok {
-			summaries[i] = f
-		} else {
-			latest[key] = len(summaries)
-			summaries = append(summaries, f)
-		}
-	}
-	for _, f := range summaries {
+	for _, f := range mcpadmin.DeduplicateFileEvents(files) {
 		state := map[string]string{"completed": "ok", "intercepted": "intercepted", "failed": "failed", "skipped": "skipped", "running": "pending", "pending": "pending", "interrupted": "pending"}[f.Status]
 		view.Files = append(view.Files, mcpAuditFileItem{Path: f.Path, State: state, Size: formatBytes(f.Bytes), PolicyTag: mcpFileActionName(f.Action)})
 	}
@@ -689,104 +659,30 @@ func mcpAuditView(op mcpadmin.Operation, files []mcpadmin.FileEvent, task mcpadm
 
 func mcpAuditPayloadView(view *mcpAuditItem, op mcpadmin.Operation, payload *mcpadmin.AuditPayload) error {
 	view.DetailLoaded = true
-	pretty := func(value []byte) (string, error) {
-		if len(value) == 0 {
-			return "", nil
-		}
-		var formatted bytes.Buffer
-		if err := json.Indent(&formatted, value, "", "  "); err != nil {
-			return "", err
-		}
-		return formatted.String(), nil
-	}
-	request, response := op.Request, op.Result
-	if payload != nil {
-		view.PayloadSaved = true
-		request, response = payload.Request, payload.Response
-		view.ResponseSaved = payload.Response != nil
-	}
-	var err error
-	view.RequestJSON, err = pretty(request)
+	parsed, err := mcpadmin.ParseAuditPayload(op, payload)
 	if err != nil {
 		return err
 	}
-	view.ResponseJSON, err = pretty(response)
-	if err != nil {
-		return err
+	view.PayloadSaved = parsed.PayloadSaved
+	view.ResponseSaved = parsed.ResponseSaved
+	view.ResponseTruncated = parsed.ResponseTruncated
+	view.FileBodyOmitted = parsed.FileBodyOmitted
+	view.RequestJSON = parsed.RequestJSON
+	view.ResponseJSON = parsed.ResponseJSON
+	if view.IsCommand && view.CommandText == "" && parsed.CommandText != "" {
+		view.CommandText = parsed.CommandText
 	}
-	if view.ResponseSaved {
-		var metadata struct {
-			Truncated bool `json:"capture_truncated"`
-		}
-		if err := json.Unmarshal(response, &metadata); err != nil {
-			return err
-		}
-		view.ResponseTruncated = metadata.Truncated
-	}
-	view.FileBodyOmitted = view.PayloadSaved && (op.Action == "files_read" || op.Action == "files_write")
-	if view.IsCommand && view.CommandText == "" && payload != nil {
-		var envelope map[string]any
-		if err := json.Unmarshal(request, &envelope); err != nil {
-			return err
-		}
-		if params, ok := envelope["params"].(map[string]any); ok {
-			if arguments, ok := params["arguments"].(map[string]any); ok {
-				view.CommandText, _ = arguments["command"].(string)
+	view.Stdout, view.Stderr = parsed.Stdout, parsed.Stderr
+	for _, evidence := range parsed.HitEvidence {
+		for i := range view.PolicyHits {
+			hit := &view.PolicyHits[i]
+			if hit.PolicyID != evidence.PolicyID || hit.Version != evidence.Version ||
+				hit.RuleSummary != evidence.Rule || hit.Action != evidence.Action {
+				continue
 			}
-		}
-	}
-	if view.ResponseSaved && view.IsCommand {
-		type toolResult struct {
-			StructuredContent struct {
-				Stdout string `json:"stdout"`
-				Stderr string `json:"stderr"`
-				Error  struct {
-					Hits []struct {
-						PolicyID string `json:"policy_id"`
-						Version  int    `json:"policy_version"`
-						Rule     string `json:"rule"`
-						Action   string `json:"action"`
-						Matched  string `json:"matched"`
-						Context  string `json:"context"`
-						Via      string `json:"via"`
-						Fallback string `json:"fallback"`
-					} `json:"hits"`
-				} `json:"error"`
-			} `json:"structuredContent"`
-		}
-		var envelope struct {
-			Data struct {
-				Result    *toolResult `json:"result"`
-				SSEEvents []struct {
-					Result *toolResult `json:"result"`
-				} `json:"sse_events"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(response, &envelope); err != nil {
-			return err
-		}
-		applyResult := func(result *toolResult) {
-			if result == nil {
-				return
-			}
-			content := result.StructuredContent
-			view.Stdout, view.Stderr = content.Stdout, content.Stderr
-			for _, evidence := range content.Error.Hits {
-				for i := range view.PolicyHits {
-					hit := &view.PolicyHits[i]
-					if hit.PolicyID != evidence.PolicyID || hit.Version != evidence.Version ||
-						hit.RuleSummary != evidence.Rule || hit.Action != evidence.Action {
-						continue
-					}
-					hit.MatchSaved = true
-					hit.MatchText, hit.MatchContext = evidence.Matched, evidence.Context
-					hit.MatchVia, hit.MatchFallback = evidence.Via, evidence.Fallback
-				}
-			}
-		}
-		applyResult(envelope.Data.Result)
-		for _, event := range envelope.Data.SSEEvents {
-			applyResult(event.Result)
+			hit.MatchSaved = true
+			hit.MatchText, hit.MatchContext = evidence.Matched, evidence.Context
+			hit.MatchVia, hit.MatchFallback = evidence.Via, evidence.Fallback
 		}
 	}
 	return nil

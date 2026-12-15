@@ -141,7 +141,8 @@ mise exec -- go run .
 
 - `mise run build` 打包当前平台的应用。
 - `mise run i18n` 在修改语言资源后重新生成本地化代码并检查中英文完整性。
-- `mise run gate -- --base origin/main` 运行推送前检查。
+- `mise run gate core mygo` 运行核心和桌面测试，无需 Docker，也不会占用前台窗口。
+- `mise run gate -- --base origin/main` 按已提交的改动运行后台检查。集成测试和桌面操作见[测试指南](docs/testing.zh.md)。
 
 任务定义见 [mise.toml](mise.toml) 和 [CI 检查](.github/workflows/check.yml)。推送版本标签后，[打包工作流](.github/workflows/package.yml)会准备 GitHub Release 草稿，由维护者审核发布。
 

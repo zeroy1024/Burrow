@@ -54,6 +54,59 @@ func (f *blockedLinkListing) Apply(context.Context, app.FileAction) (string, err
 	panic("unexpected file operation")
 }
 
+type pendingFileLink struct {
+	fileBrowser
+	release chan struct{}
+}
+
+func (c *pendingFileLink) List(ctx context.Context, _ string, _ bool) (string, []app.FileItem, error) {
+	select {
+	case <-c.release:
+		return "", nil, app.ErrNotDirectory
+	case <-ctx.Done():
+		return "", nil, ctx.Err()
+	}
+}
+
+func TestLateLinkPreviewRespectsCurrentTabAndDialog(t *testing.T) {
+	for _, action := range []string{"switch", "rename", "close", "preview"} {
+		t.Run(action, func(t *testing.T) {
+			v := New(Deps{})
+			defer v.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			client := &pendingFileLink{release: make(chan struct{})}
+			run := &fileRuntime{ctx: ctx, cancel: cancel, client: client}
+			pane := newFilePane(true)
+			session := &fileSession{local: newFilePane(false), remote: pane, runtime: run, state: connConnected}
+			v.sessions = []*fileSession{session, {local: newFilePane(false), remote: newFilePane(true)}}
+			link := fileEntry{path: "/home/link", symlink: true}
+			v.queueDirectory(session, pane, fileNavigation{path: link.path, historyIndex: -1, link: &link})
+			switch action {
+			case "switch":
+				v.SelectTab(1)
+			case "rename":
+				v.setDialog(&fileActionDialog{session: session, pane: pane, kind: "rename", name: "draft"})
+			case "close":
+				v.closeRequest = session
+			}
+			before := v.dialog
+			close(client.release)
+			v.workers().Wait()
+			if pane.loading || run.listing {
+				t.Fatal("link request did not finish")
+			}
+			if action == "preview" {
+				if v.dialog == nil || v.dialog.kind != "preview" || v.dialog.preview.path != link.path {
+					t.Fatal("missing active link preview")
+				}
+			} else if v.dialog != before {
+				t.Fatal("a late preview took over the active workspace")
+			}
+		})
+	}
+}
+
 func TestTransferCompletionRefreshesResolvedLinkDirectory(t *testing.T) {
 	v := New(Deps{})
 	defer v.Close()

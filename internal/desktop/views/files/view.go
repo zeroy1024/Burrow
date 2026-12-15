@@ -125,6 +125,10 @@ func (v *View) ActiveModal() string {
 	return ""
 }
 
+func (v *View) modalOpen() bool {
+	return v.ActiveModal() != "" || (v.deps.Host != nil && v.deps.Host.AnyModalOpen())
+}
+
 // SyncFilePrefs reloads file pane and transfer dock preferences from the catalog snapshot
 // when no file-prefs load error is present.
 func (v *View) SyncFilePrefs() error {
@@ -534,7 +538,7 @@ func (v *View) CycleTab(direction int) {
 // RequestCloseTab closes tab index immediately or opens the confirmation modal
 // when ConfirmCloseActive is enabled and the session is connecting/connected.
 func (v *View) RequestCloseTab(index int) {
-	if v == nil || index < 0 || index >= len(v.sessions) {
+	if v == nil || index < 0 || index >= len(v.sessions) || v.modalOpen() {
 		return
 	}
 	session := v.sessions[index]

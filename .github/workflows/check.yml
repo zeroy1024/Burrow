@@ -70,6 +70,7 @@ jobs:
                       py_compile.compile(str(source), cfile=str(Path(tmp) / (source.stem + ".pyc")), doraise=True)
           PY
           python3 -B -m unittest discover -s tools/check -p 'test_*.py'
+          python3 -B -m unittest discover -s test/fixtures -p 'test_*.py'
           python3 -B -m unittest discover -s test/perf -p 'test_*.py'
 
       - name: 检查第三方许可汇总

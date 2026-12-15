@@ -1,108 +1,106 @@
 #!/usr/bin/env python3
-"""Run the pre-push E2E gate against disposable local Docker fixtures.
-
-Layers: protocol (Go integration tests), native (macOS UI driver) and mcp
-(native MCP scenarios). Each layer starts its own fixtures and removes the
-containers it started. A skipped integration test fails the gate.
-"""
+"""Run background gates by default. Use foreground or all for desktop interaction tests."""
 
 import argparse
 from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import secrets
-import shutil
+import re
 import subprocess
 import sys
 import tempfile
 import time
 
+import check
+import gate_metrics
 import repo_rules
 
 
 REPO = Path(__file__).resolve().parents[2]
-SERVER = REPO / "test/e2e/ssh-integration-server.py"
-FIXTURES = dict(ftp=["--ftp"], ftps=["--ftps"], ftps_implicit=["--ftps", "--implicit"], gateways=["--gateways"])
+sys.path.insert(0, str(REPO / "test/fixtures"))
+import docker_fixtures
 
 
-def start_fixture(args, env):
-    output = subprocess.run([sys.executable, "-B", str(SERVER), *args], env=env, check=True,
-                            stdout=subprocess.PIPE, text=True).stdout
-    return json.loads(output.strip().splitlines()[-1])
+CORE = ("./internal/domain/...", "./internal/design/...", "./internal/infra/...",
+        "./internal/service/...", "./internal/app/...", "./internal/mcp/...")
+DESKTOP = (".", "./assets", "./internal/desktop/...", "./test/e2e/terminal-pane")
+BACKGROUND = ("core", "mygo", "protocol", "mygo-integration")
+FOREGROUND = ("native", "mcp", "perf")
+ALL_LAYERS = BACKGROUND + FOREGROUND
 
 
-@contextmanager
-def fixtures(kinds, *, scratch=None):
-    run_id = secrets.token_hex(16)
-    env = dict(os.environ, BURROW_INTEGRATION_RUN_ID=run_id)
-    env.pop(repo_rules.PRIVATE_KEY, None)
-    fixture_dir = None
-    try:
-        ssh = start_fixture(["--scratch", str(scratch)] if scratch else [], env)
-        fixture_dir = ssh["directory"]
-        env.update(BURROW_TEST_ADDRESS=ssh["address"], BURROW_TEST_DIR=fixture_dir)
-        for kind in kinds:
-            state = start_fixture(FIXTURES[kind], env)
-            if kind == "ftp":
-                env["BURROW_FTP_ADDRESS"] = state["address"]
-        print("Fixture directory: " + fixture_dir, flush=True)
-        yield env
-    finally:
-        failed = sys.exc_info()[0] is not None
-        try:
-            containers = subprocess.run(
-                ["docker", "ps", "--all", "--quiet", "--filter", "label=dev.burrow.integration.run=" + run_id],
-                stdout=subprocess.PIPE, text=True, check=True).stdout.split()
-            if containers:
-                subprocess.run(["docker", "rm", "--force", *containers], stdout=subprocess.DEVNULL, check=True)
-        except (OSError, subprocess.CalledProcessError) as error:
-            if not failed:
-                raise
-            print("Could not clean up Docker fixtures: " + str(error), file=sys.stderr)
-        if fixture_dir and scratch is None and not os.environ.get("BURROW_KEEP_FIXTURES"):
-            shutil.rmtree(fixture_dir, ignore_errors=True)
+def fixtures(kinds=(), *, scratch=None):
+    return docker_fixtures.fixtures(kinds, scratch=scratch, env=check.clean_env())
 
 
-def protocol():
-    with fixtures(("ftp", "ftps", "ftps_implicit", "gateways")) as env:
-        # Reported paths are only valid in the fixture used for manual diagnosis.
-        env.pop("BURROW_FTP_RESUME_PART", None)
-        process = subprocess.Popen(
-            ["go", "test", "-race", "-tags=integration", "-json", "./...", "-count=1", "-timeout=180s"],
-            cwd=REPO, env=env, stdout=subprocess.PIPE, text=True)
-        output, skipped, finished = {}, [], set()
+def go_tests(packages, *, env=None, integration=False, profile=None):
+    command = ["go", "test", "-json", "-count=1", "-timeout=10m"]
+    if sys.platform != "win32" and os.environ.get("CGO_ENABLED") != "0":
+        command.append("-race")
+    if profile is not None:
+        command.append("-coverprofile=" + str(profile))
+    if integration:
+        command.append("-tags=integration")
+    passed, skipped, failed = set(), [], []
+    with subprocess.Popen([*command, *packages], env=env or check.clean_env(),
+                          stdout=subprocess.PIPE, text=True) as process:
         for line in process.stdout:
             if not line.startswith("{"):
-                print(line, end="", flush=True)
+                print(line, end="")
                 continue
             event = json.loads(line)
-            test, action = event.get("Test"), event["Action"]
-            if test is None:
-                # Package results and build errors.
-                if "Output" in event:
-                    print(event["Output"], end="", flush=True)
-                if action == "fail":
-                    # A panic or race report ends the process inside a test that never reports itself.
-                    for key in [key for key in output if key[0] == event.get("Package") and key not in finished]:
-                        print("".join(output[key]), end="", flush=True)
-                continue
-            key = (event["Package"], test)
+            action, test, package = event["Action"], event.get("Test"), event.get("Package", "")
             if action == "output":
-                output.setdefault(key, []).append(event["Output"])
-            elif action in ("pass", "skip", "fail"):
-                finished.add(key)
-            if action == "fail":
-                print("".join(output.get(key, [])), end="", flush=True)
-            elif action == "skip":
-                skipped.append(key)
-        if process.wait():
-            raise RuntimeError("protocol integration tests failed")
-        if skipped:
-            for key in skipped:
-                print("".join(output[key]), end="")
-            raise RuntimeError("skipped tests do not pass the gate: "
-                               + ", ".join(package + "." + test for package, test in skipped))
+                # Keep diagnostics, including panics that never emit a test failure event.
+                output = event.get("Output", "")
+                if not output.startswith(("=== ", "--- PASS:", "    --- PASS:")):
+                    print(output, end="")
+            elif test and action == "pass" and "/" not in test:
+                passed.add((package, test))
+            elif action == "fail":
+                failed.append(f"{package}.{test or ''}")
+            elif action == "skip" and test:
+                skipped.append(f"{package}.{test}")
+    if process.returncode or failed:
+        raise RuntimeError("Go tests failed: " + ", ".join(failed))
+    if not passed:
+        raise RuntimeError("no Go tests ran")
+    if skipped:
+        print("Skipped: " + ", ".join(skipped))
+        if integration:
+            raise RuntimeError("skipped tests do not pass the integration gate")
+    if profile is not None:
+        gate_metrics.go_coverage(profile)
+    return len(passed)
+
+
+def integration_files(packages, *flags):
+    # Ask Go to evaluate platform and build constraints, including external tests.
+    pattern = "".join('{{range .' + field + '}}{{$.Dir}}/{{.}}{{"\\n"}}{{end}}'
+                      for field in ("TestGoFiles", "XTestGoFiles"))
+    files = subprocess.check_output(["go", "list", *flags, "-f", pattern, *packages],
+                                    cwd=REPO, env=check.clean_env(), text=True)
+    return {Path(line) for line in files.splitlines() if line}
+
+
+def protocol(profile):
+    # Unrelated unit tests must not mask an empty integration suite.
+    shared = CORE
+    tagged = integration_files(shared, "-tags=integration") - integration_files(shared)
+    packages, cases = set(), []
+    for source in sorted(tagged):
+        packages.add("./" + source.parent.relative_to(REPO).as_posix())
+        cases.extend(re.findall(r"^func\s+(Test\w+)\s*\(", source.read_text(), re.MULTILINE))
+    if not cases:
+        raise RuntimeError("no integration cases found")
+    with fixtures(("ftp", "ftps", "ftps_implicit", "gateways")) as env:
+        env.pop("BURROW_FTP_RESUME_PART", None)
+        count = go_tests(["-run=^(" + "|".join(cases) + ")$", *sorted(packages)],
+                         env=env, integration=True, profile=profile)
+    if count != len(cases):
+        raise RuntimeError(f"ran {count} of {len(cases)} integration cases")
+    return count
 
 
 def require_macos(layer):
@@ -147,34 +145,54 @@ def mcp():
                        cwd=REPO, env=env, check=True)
 
 
-LAYERS = dict(protocol=protocol, native=native, mcp=mcp)
+def run_layer(layer, artifacts):
+    profile = artifacts / f"{layer}.cover"
+    if layer == "core":
+        return go_tests(CORE, profile=profile)
+    if layer == "mygo":
+        return go_tests(DESKTOP, profile=profile)
+    if layer == "protocol":
+        return protocol(profile)
+    if layer == "mygo-integration":
+        with fixtures() as env:
+            return go_tests(["./test/e2e/terminal-pane"], env=env, integration=True)
+    if layer == "perf":
+        check.run([sys.executable, "-B", "-u", "test/perf/animation-perf.py", "--output", str(artifacts / "perf")])
+    elif layer == "native":
+        native()
+    elif layer == "mcp":
+        mcp()
+    else:
+        raise ValueError(f"unregistered layer {layer}")
 
 
-def standard_checks(base, head, paths):
-    env = os.environ.copy()
-    env.pop(repo_rules.PRIVATE_KEY, None)
+def affected_layers(paths, tag):
+    required = repo_rules.required_layers(paths, tag)
+    if not required:
+        return []
+    # Keep the existing E2E path rules, including both desktop and MCP for shared changes.
+    layers = {*BACKGROUND, *required}
+    if tag or any(p.startswith(("internal/desktop/", "internal/design/", "test/perf/")) for p in paths):
+        layers.add("perf")
+    return [layer for layer in ALL_LAYERS if layer in layers]
 
-    def run(*args):
-        subprocess.run(args, cwd=REPO, env=env, check=True)
 
-    go_files = [path for path in paths if path.endswith(".go") and (REPO / path).is_file()]
-    if go_files:
-        formatted = subprocess.check_output(["gofmt", "-l", "--", *go_files], cwd=REPO, env=env)
-        if formatted:
-            raise RuntimeError("gofmt reports unformatted changed Go files")
-    if subprocess.run(["git", "diff", "--check", base, head], cwd=REPO, env=env,
-                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-        raise RuntimeError("git diff --check failed for the selected commits")
-    run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/check", "-p", "test_*.py")
-    run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "test/perf", "-p", "test_*.py")
-    run(sys.executable, "-B", "tools/check/licenses.py", "--check")
-    run(sys.executable, "-B", "tools/check/i18n.py")
-    run("go", "tool", "mygo", "i18n", "check")
-    run("go", "tool", "mygo", "generate")
-    for command in (("go", "mod", "verify"), ("go", "vet", "./..."), ("go", "test", "./..."),
-                    ("go", "test", "-race", "./..."), ("go", "build", "./...")):
-        run(*command)
-    subprocess.run(["go", "test", "./..."], cwd=REPO, env=dict(env, MYGO_LOCALE="en"), check=True)
+def selection(requested, affected, platform):
+    mode = requested[0] if requested and requested[0] in ("background", "foreground", "all") else "background"
+    modules = requested[1:] if requested and requested[0] == mode else requested
+    eligible = {"background": BACKGROUND, "foreground": FOREGROUND,
+                "all": ALL_LAYERS}[mode]
+    unknown = set(modules) - set(eligible)
+    if unknown:
+        raise ValueError(f"invalid {mode} selection: {', '.join(sorted(unknown))}. Use foreground before UI layers.")
+    if modules and affected is not None:
+        raise ValueError("select modules or a commit range, not both")
+    selected = [name for name in eligible if (not modules or name in modules)
+                and (affected is None or name in affected)]
+    unsupported = [name for name in selected if name in FOREGROUND]
+    if platform != "darwin" and unsupported:
+        raise ValueError("macOS required for " + ", ".join(unsupported))
+    return selected
 
 
 def require_clean_head(head):
@@ -182,14 +200,7 @@ def require_clean_head(head):
         raise RuntimeError("the selected commit requires a clean checkout at the tested HEAD")
 
 
-def gate_range(base_ref, tag, plan):
-    head = repo_rules.revision("HEAD")
-    base = repo_rules.revision(base_ref or "HEAD^")
-    paths = repo_rules.changed_paths(base, head)
-    layers = repo_rules.required_layers(paths, tag)
-    print(f"Gate range {base[:12]}..{head[:12]} requires: " + (", ".join(layers) if layers else "none"), flush=True)
-    if plan:
-        return [], None
+def check_range(base, head, paths, tag):
     require_clean_head(head)
     repo_rules.check_range(base, head)
     if tag:
@@ -197,58 +208,97 @@ def gate_range(base_ref, tag, plan):
         try:
             tagged = repo_rules.revision("refs/tags/" + tag)
         except subprocess.CalledProcessError:
-            tagged = head  # The intended tag may be created after verification.
+            tagged = head
         if tagged != head:
             raise RuntimeError("the specified tag points to a different commit")
-    if layers:
-        standard_checks(base, head, paths)
+    check.run(["git", "diff", "--check", base, head])
+    affected = repo_rules.required_layers(paths, tag)
+    if affected:
+        check.check_gofmt_all()
+        check.check_python_files()
+        check.check_i18n_and_licenses()
+        check.check_go(full=bool(tag), paths=paths, compile_only=True)
         require_clean_head(head)
-    return layers, head
+
+
+def execute(layers, deferred, commit, *, base=None, paths=None, tag=""):
+    root = REPO / ".cache/gate"
+    root.mkdir(parents=True, exist_ok=True)
+    artifacts = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=root))
+    report = {"commit": commit, "dirty": bool(repo_rules.git("status", "--porcelain", "-z")),
+              "status": "running", "deferred": deferred,
+              "layers": {name: {"status": "not-run"} for name in layers}}
+    print(f"Report: {artifacts / 'result.json'}", flush=True)
+
+    def save():
+        (artifacts / "result.json").write_text(json.dumps(report, indent=2) + "\n")
+
+    save()
+    try:
+        if base:
+            check_range(base, commit, paths, tag)
+        for layer in layers:
+            started = time.monotonic()
+            entry = report["layers"][layer]
+            print(f"== gate: {layer}", flush=True)
+            entry["status"] = "running"
+            save()
+            try:
+                count = run_layer(layer, artifacts)
+                if count is not None:
+                    entry["tests"] = count
+                entry["status"] = "passed"
+            finally:
+                entry["seconds"] = round(time.monotonic() - started, 2)
+                if entry["status"] == "running":
+                    entry["status"] = "failed"
+                save()
+            print(f"PASS gate {layer} in {entry['seconds']}s", flush=True)
+        if base:
+            require_clean_head(commit)
+        report["status"] = "passed" if layers else "not-applicable"
+    finally:
+        if report["status"] == "running":
+            report["status"] = "failed"
+        save()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("layers", nargs="*", metavar="layer",
-                        help="protocol, native, mcp or all, run in order; default: protocol")
-    parser.add_argument("--base", help="check a clean HEAD and run all layers required by changes after this Git ref")
-    parser.add_argument("--tag", help="also check a release tag and require all layers")
-    parser.add_argument("--plan", action="store_true", help="show the required layers without running the gate")
+                        help="[background|foreground|all] [modules...]. Use --plan for the list.")
+    parser.add_argument("--base", help="select all affected layers in a clean commit range")
+    parser.add_argument("--tag", default="", help="check a release at HEAD (requires all)")
+    parser.add_argument("--plan", action="store_true", help="show the plan without building or opening windows")
     args = parser.parse_args()
-    unknown = set(args.layers) - {*LAYERS, "all"}
-    if unknown:
-        parser.error("unknown layer: " + ", ".join(sorted(unknown)))
-    selected_range = args.base or args.tag
-    if (args.layers and selected_range) or (args.plan and not selected_range):
-        parser.error("use --base/--tag to select the range, or choose layers by name")
-    if args.tag and not args.tag.startswith("v"):
-        parser.error("a release tag must begin with 'v'")
+    # Preserve explicit legacy invocations such as "gate native".
+    if args.layers and all(layer in FOREGROUND for layer in args.layers):
+        args.layers.insert(0, "foreground")
+    if args.tag and args.plan and not args.layers:
+        args.layers = ["all"]
+    if args.tag and (not args.tag.startswith("v") or args.layers != ["all"]):
+        parser.error("release checks require 'all --tag v...' explicitly")
     os.chdir(REPO)
     try:
-        head = None
-        if selected_range:
-            layers, head = gate_range(args.base, args.tag or "", args.plan)
-        else:
-            layers = list(LAYERS) if "all" in args.layers else list(dict.fromkeys(args.layers or ["protocol"]))
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
-        print("FAIL gate: " + str(error), file=sys.stderr)
-        sys.exit(1)
-    if any(layer in ("native", "mcp") for layer in layers):
-        print("Native UI tests will take keyboard focus. Keep the macOS desktop unlocked.", flush=True)
-    for layer in layers:
-        started = time.monotonic()
-        print("== gate: " + layer, flush=True)
-        try:
-            LAYERS[layer]()
-        except (RuntimeError, subprocess.CalledProcessError) as error:
-            print("FAIL gate " + layer + ": " + str(error), file=sys.stderr)
-            sys.exit(1)
-        print("PASS gate " + layer + " in " + str(round(time.monotonic() - started)) + "s", flush=True)
-    if head is not None:
-        try:
-            require_clean_head(head)
-        except (RuntimeError, subprocess.CalledProcessError) as error:
-            print("FAIL gate: " + str(error), file=sys.stderr)
-            sys.exit(1)
+        head = repo_rules.revision("HEAD")
+        base = repo_rules.revision(args.base or "HEAD^") if args.base or args.tag else None
+        paths = repo_rules.changed_paths(base, head) if base else None
+        affected = affected_layers(paths, args.tag) if base else None
+        selected = selection(args.layers, affected, sys.platform)
+        scope = affected if affected is not None else ALL_LAYERS
+        deferred = [name for name in scope if name not in selected]
+        print("Selected: " + (", ".join(selected) or "none"))
+        print("Not run: " + (", ".join(deferred) or "none"))
+        if args.plan:
+            return
+        if affected and not selected:
+            raise RuntimeError("no applicable layers on this platform in the selected mode")
+        if set(selected).intersection(FOREGROUND):
+            print("Foreground tests will use the mouse and keyboard. Keep the desktop available.", flush=True)
+        execute(selected, deferred, head, base=base, paths=paths, tag=args.tag)
+    except (check.CheckError, repo_rules.RuleError, OSError, RuntimeError, ValueError,
+            subprocess.CalledProcessError) as error:
+        sys.exit("FAIL gate: " + str(error))
 
 
 if __name__ == "__main__":

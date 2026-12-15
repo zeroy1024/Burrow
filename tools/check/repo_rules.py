@@ -31,7 +31,7 @@ NATIVE_PATHS = (
     "internal/desktop/", "internal/app/", "internal/service/transfer/",
     "internal/infra/session/", "internal/infra/migration/",
     "internal/domain/profile/", "internal/domain/workspace/",
-    "internal/design/theme/", "internal/design/termtheme/",
+    "internal/design/theme/", "internal/design/termtheme/", "internal/design/ansi/",
 )
 SHARED_ALL_LAYER_PATHS = (
     "internal/app/",
@@ -120,6 +120,7 @@ def required_layers(paths, tag=""):
     layers = ["protocol"]
     shared_all = any(
         path in SHARED_NATIVE_TEST_PATHS
+        or path.startswith("test/fixtures/")
         or path in SHARED_ALL_LAYER_FILES
         or path.startswith(SHARED_ALL_LAYER_PATHS)
         or matches_file(path, "test/e2e/ssh-integration", "pane-*.go.in")

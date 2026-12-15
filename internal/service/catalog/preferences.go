@@ -836,8 +836,13 @@ func (s *Service) ResolveTerminalScheme(mode termtheme.Mode, appDark bool) *term
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	return s.terminal.ResolveScheme(mode, appDark)
+}
+
+// ResolveScheme uses the same fallback order for live sessions and previews.
+func (c TerminalConfig) ResolveScheme(mode termtheme.Mode, appDark bool) *termtheme.Scheme {
 	lookup := func(name string) (*termtheme.Scheme, bool) {
-		if imported, ok := s.terminal.Imported[name]; ok && imported.Scheme != nil {
+		if imported, ok := c.Imported[name]; ok && imported.Scheme != nil {
 			return imported.Scheme.Clone(), true
 		}
 		if termtheme.IsBundled(name) {
@@ -846,20 +851,7 @@ func (s *Service) ResolveTerminalScheme(mode termtheme.Mode, appDark bool) *term
 		return nil, false
 	}
 
-	if mode.Kind == termtheme.FixedScheme {
-		if sc, ok := lookup(mode.Name); ok {
-			return sc
-		}
-	}
-	followName, fallback := s.terminal.FollowLight, termtheme.DefaultLight
-	if appDark {
-		followName, fallback = s.terminal.FollowDark, termtheme.DefaultDark
-	}
-	if sc, ok := lookup(followName); ok {
-		return sc
-	}
-	sc, _ := termtheme.Lookup(fallback)
-	return sc
+	return termtheme.ResolveWith(mode, appDark, c.FollowLight, c.FollowDark, lookup)
 }
 
 // UpdateHostFacts stores newer collected facts for key, ignoring stale samples

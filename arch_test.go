@@ -77,6 +77,7 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/domain/workspace": layerL0Domain,
 
 		// Design: Go stdlib + Design only.
+		"internal/design/ansi":      layerDesign,
 		"internal/design/theme":     layerDesign,
 		"internal/design/termtheme": layerDesign,
 
@@ -102,6 +103,7 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/app":          layerL3App,
 		"internal/app/mcp":      layerL3App,
 		"internal/app/mcpadmin": layerL3App,
+		"internal/app/updater":  layerL3App,
 
 		// L4MCP: the HTTP and SDK adapter consumes the MCP application API.
 		"internal/mcp": layerL4MCP,
@@ -263,6 +265,10 @@ func checkPackageSpecificImport(t *testing.T, path, pkgDir, rel string, dstLayer
 	case "internal/app", "internal/app/mcpadmin":
 		if dstLayer == layerL3App {
 			t.Errorf("%s depends on optional application module %q", path, rel)
+		}
+	case "internal/app/updater":
+		if dstLayer == layerL3App && rel != "internal/app" {
+			t.Errorf("%s imports unrelated application module %q", path, rel)
 		}
 	case "internal/app/mcp":
 		if rel == "internal/infra/vault" {

@@ -226,6 +226,7 @@ def check_python_files():
             except SyntaxError as error:
                 raise CheckError(f"Python syntax error in {rel}:{error.lineno}: {error.msg}") from None
     run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/check", "-p", "test_*.py"])
+    run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "test/fixtures", "-p", "test_*.py"])
     run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "test/perf", "-p", "test_*.py"])
 
 
@@ -288,7 +289,7 @@ def changed_go_packages(paths):
     return sorted(packages)
 
 
-def check_go(*, full, paths):
+def check_go(*, full, paths, compile_only=False):
     if not full and not needs_go_checks(paths):
         print("== check: no Go or module changes detected; skipping Go build/test checks", flush=True)
         return
@@ -307,6 +308,8 @@ def check_go(*, full, paths):
         run(["go", "test", "-exec", "true", "-run=^$", "./..."], env=env, quiet=True)
         run(["go", "build", "./..."], env=env)
 
+    if compile_only:
+        return
     if full:
         print("== check: full Go race test suite", flush=True)
         run(["go", "test", "-race", "-timeout=10m", "./..."])

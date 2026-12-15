@@ -1,0 +1,41 @@
+# Testing Burrow
+
+[English](testing.md) · [简体中文](testing.zh.md)
+
+Run `mise run gate -- --plan` in the repository root to preview the test plan. The default runs background tests only. Foreground tests use the current Mac’s keyboard, pointer and windows.
+
+## Select tests
+
+| Purpose | Command | Requirements |
+| --- | --- | --- |
+| Core and offscreen desktop interactions | `mise run gate core mygo` | Go and MyGo native libraries |
+| Network protocols and terminal input | `mise run gate protocol mygo-integration` | Docker, Go and MyGo native libraries |
+| All background tests | `mise run gate` | Same as above |
+| Preview background checks for a commit range | `mise run gate -- --base origin/main --plan` | Git |
+| Check committed changes in the background | `mise run gate -- --base origin/main` | Clean HEAD and Docker |
+| Desktop interactions and MCP approvals | `mise run gate foreground native mcp` | macOS desktop, Accessibility permission and Docker |
+| Animation presentation | `mise run gate foreground perf` | macOS desktop and Docker |
+| Full release validation | `mise run gate -- all --tag vX.Y.Z` | Substitute the release version. Includes all background and foreground suites. |
+
+Without a commit range, commands test the working tree. Range checks verify the checkout and HEAD before and after execution. Documentation-only changes still go through repository checks. Previewing the plan requires neither containers nor a desktop session.
+
+## Acceptance checklist
+
+| Area | Expected behavior | Test entry points |
+| --- | --- | --- |
+| Core boundaries | Shared code and tests stay independent of MyGo. The application layer stays independent of the MCP transport. | `TestHeadlessCoreZeroMygo`, `TestAppDoesNotDependOnMCPTransport` |
+| Hosts and gateways | Renaming retains valid facts, changing targets discards stale facts, and blank usernames leave previous authentication settings intact. | `TestSiteFactsFollowTheTestedTargetOnly`, `TestAuthenticatedSOCKSRequiresUsernameBeforeChangingCredentials` |
+| Editing | Selecting another private key clears pending edits for the previous one. | `TestSwitchingDraftKeyDiscardsPendingPassphraseEdit` |
+| Terminal layout | Grids stay stable during drags, reflect the release position and recover after reversing a monitor transition. | `TestDividerReleaseAndMonitorReversalRestoreBothPanes` |
+| Files | Late previews respect the active tab and editor. A second close preserves the tab awaiting confirmation. | `TestLateLinkPreviewRespectsCurrentTabAndDialog`, `TestCloseTabPreservesExistingConfirmationAndRename` |
+| Updates and quit | Changing the update source invalidates the previous download. Failed saves leave a usable window. | `TestManagerConfigChangedCancelsDownloadAfterViewingProgress`, `TestQuitAttemptKeepsWindowUsableOnSaveFailure` |
+| MCP | Distinguish approval wait from processing time, recover stored details and summarize file events. | `TestAuditTimingsSeparateMultipleApprovals`, `TestAuditPayloadAndFileSummaries` |
+| Protocols and input | Disposable services exercise SSH, transfers, gateways and Chinese composition. | `protocol`, `TestSSHPaneComposition` |
+
+## Reports and comparisons
+
+Each run prints a report path under `.cache/gate/`. The `result.json` file records the revision, working tree state, test counts, durations, failures and deferred suites. Empty or skipped integration runs fail the gate. The `coverage.json` file reports Go statement coverage per suite, excluding test drivers and generated files. Each suite measures a different set of packages, so keep those percentages separate.
+
+Each integration run uses local Docker services and a temporary directory. Cleanup selects the run by ID. See `mise run fixtures -- --help` for running the fixtures independently. Keep temporary fixture data out of reports.
+
+Offscreen checks cover state and layout. Verify system input methods, pointer hit testing, display scaling and presentation timing in the foreground. Before comparing animations, repeat the same build under matching machine, refresh rate, window and load conditions. Alternate builds and compare first presentation delay, P95 and worst frame intervals, and final positions. Treat differences within normal variation as inconclusive.

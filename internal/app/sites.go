@@ -326,7 +326,7 @@ type SavedSite struct {
 
 // SaveSite commits the site, new group and encrypted credentials together.
 // Optional collected facts are a separate cache and never undo a saved site.
-func (a *App) SaveSite(ctx context.Context, in SiteInput, facts *HostFacts) (SavedSite, error) {
+func (a *App) SaveSite(ctx context.Context, in SiteInput, tested *ConnectionTestResult) (SavedSite, error) {
 	var result SavedSite
 	var factsKey string
 	in.Temporary = false
@@ -339,13 +339,17 @@ func (a *App) SaveSite(ctx context.Context, in SiteInput, facts *HostFacts) (Sav
 			return nil, errcode.New(issues[0].Code)
 		}
 		ep := in.endpoint(cat)
+		// A new site was tested before it received its permanent ID.
+		draft := ep
 		profile.InitializeEndpoint(&ep)
-		if facts != nil {
+		if tested != nil && tested.Err == nil && tested.HostFacts != nil && in.Scope() == ScopeSSH {
 			route, err := cat.CaptureGatewayRoute(ep)
 			if err != nil {
 				return nil, errcode.Wrap("messageUnableToSaveHostInformation", err)
 			}
-			factsKey = profile.HostFactsKey(route, ep)
+			if profile.HostFactsKey(route, draft) == tested.HostFactsKey {
+				factsKey = profile.HostFactsKey(route, ep)
+			}
 		}
 		password, changed, err := in.password(ctx, cat)
 		if err != nil {
@@ -382,8 +386,8 @@ func (a *App) SaveSite(ctx context.Context, in SiteInput, facts *HostFacts) (Sav
 	if err != nil {
 		return SavedSite{}, err
 	}
-	if facts != nil {
-		result.FactsError = <-a.saveHostFacts(ctx, factsKey, *facts)
+	if factsKey != "" {
+		result.FactsError = <-a.saveHostFacts(ctx, factsKey, *tested.HostFacts)
 	}
 	return result, nil
 }

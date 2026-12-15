@@ -15,6 +15,52 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 )
 
+func TestDividerReleaseAndMonitorReversalRestoreBothPanes(t *testing.T) {
+	v := newTestView(host.ThemeEnv{ReduceMotion: "off"})
+	t.Cleanup(v.Close)
+	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "Left", Port: 22}, false, nil)
+	right := v.newDisconnectedSession("right", profile.Endpoint{Name: "Right", Port: 22}, false, nil)
+	split := &terminalLayout{First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5}
+	v.tabs.Items = []*workspaceTab{{paneTab: paneTab{Root: split, Focused: left}}}
+	const width, height = 1100, 520
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Children(func() {
+			v.RenderWorkspace(c, ui.Point{X: width, Y: height})
+		})
+	}, width, height)
+	tt.Advance(time.Second)
+	start, cols := left.layoutRect.W, left.columns
+	x := start + 4
+	tt.Press(x, height/2)
+	tt.Move(x+40, height/2)
+	tt.Frame()
+	if v.resizing != split || left.columns != cols || left.layoutRect.W <= start {
+		t.Fatalf("divider did not move with a frozen grid: width=%f columns=%d", left.layoutRect.W, left.columns)
+	}
+	tt.Release(x+72, height/2)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if v.resizing != nil || math.Abs(float64(left.layoutRect.W-start-72)) > 1 || left.columns <= cols {
+		t.Fatalf("lost release position: width=%f start=%f columns=%d", left.layoutRect.W, start, left.columns)
+	}
+	lw, rw := left.layoutRect.W, right.layoutRect.W
+	lc, rc := left.columns, right.columns
+	v.statusVisible = true
+	tt.Frame()
+	tt.Advance(90 * time.Millisecond)
+	if left.layoutRect.W >= lw || left.columns != lc || right.columns != rc {
+		t.Fatal("monitor opening must shrink the workspace without resizing the grids")
+	}
+	v.statusVisible = false
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if left.contentWidth != lw || right.contentWidth != rw || left.columns != lc || right.columns != rc {
+		t.Fatalf("reversing monitor left stale grids: %g/%g, %d/%d", left.contentWidth, right.contentWidth, left.columns, right.columns)
+	}
+}
+
 func TestTerminalPaneZoomSurvivesWorkspaceResize(t *testing.T) {
 	v := newTestView(host.ThemeEnv{ReduceMotion: "off"})
 	t.Cleanup(v.Close)

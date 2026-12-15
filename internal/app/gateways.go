@@ -106,6 +106,9 @@ func (in GatewayInput) prepare(ctx context.Context, draft *catalog.Service) (Gat
 				proxy.Username = g.SOCKS.Username
 			}
 		}
+		if in.Authenticate && strings.TrimSpace(proxy.Username) == "" {
+			return GatewayRecord{}, nil, errcode.New("messageEnterAUsername")
+		}
 		if previous.SOCKS != nil {
 			proxy.PasswordSaved, proxy.PasswordRev = previous.SOCKS.PasswordSaved, previous.SOCKS.PasswordRevision
 		}

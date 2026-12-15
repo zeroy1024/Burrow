@@ -255,89 +255,9 @@ func (v *View) hostSystem(ep profile.Endpoint) (osName, systemName string) {
 }
 
 func factsOSName(f app.HostFacts) string {
-	switch f.Platform {
-	case profile.PlatformDarwin:
-		return "macOS"
-	case profile.PlatformWindows:
-		return "Windows"
-	}
-	switch f.OSID {
-	case "ubuntu":
-		return "Ubuntu"
-	case "debian":
-		return "Debian"
-	case "centos":
-		return "CentOS"
-	case "alpine":
-		return "Alpine"
-	case "fedora":
-		return "Fedora"
-	case "arch":
-		return "Arch"
-	case "macos":
-		return "macOS"
-	case "windows":
-		return "Windows"
-	case "rhel":
-		return "Red Hat"
-	case "rocky":
-		return "Rocky Linux"
-	case "almalinux":
-		return "AlmaLinux"
-	case "opensuse", "opensuse-leap", "opensuse-tumbleweed", "opensuse-slowroll", "opensuse-microos":
-		return "openSUSE"
-	case "kali":
-		return "Kali"
-	case "linuxmint":
-		return "Linux Mint"
-	case "raspbian":
-		return "Raspberry Pi OS"
-	case "deepin":
-		return "deepin"
-	case "freebsd":
-		return "FreeBSD"
-	default:
-		return "Linux"
-	}
+	return profile.ResolveSystemName(f.Platform, f.OSID)
 }
 
 func systemIndexOSName(index int) string {
-	switch index {
-	case profile.SystemUbuntu:
-		return "Ubuntu"
-	case profile.SystemDebian:
-		return "Debian"
-	case profile.SystemCentOS:
-		return "CentOS"
-	case profile.SystemAlpine:
-		return "Alpine"
-	case profile.SystemFedora:
-		return "Fedora"
-	case profile.SystemArch:
-		return "Arch"
-	case profile.SystemMacOS:
-		return "macOS"
-	case profile.SystemWindows:
-		return "Windows"
-	case profile.SystemRedHat:
-		return "Red Hat"
-	case profile.SystemRockyLinux:
-		return "Rocky Linux"
-	case profile.SystemAlmaLinux:
-		return "AlmaLinux"
-	case profile.SystemOpenSUSE:
-		return "openSUSE"
-	case profile.SystemKali:
-		return "Kali"
-	case profile.SystemLinuxMint:
-		return "Linux Mint"
-	case profile.SystemRaspberryPiOS:
-		return "Raspberry Pi OS"
-	case profile.SystemDeepin:
-		return "deepin"
-	case profile.SystemFreeBSD:
-		return "FreeBSD"
-	default:
-		return "Linux"
-	}
+	return profile.SystemNameByIndex(index)
 }

@@ -589,8 +589,9 @@ func (v *View) sessionKeySelect(c *ui.Context, d *hostDraft) ui.Element {
 			if v.deps.OnImportPrivateKey != nil {
 				v.deps.OnImportPrivateKey()
 			}
+		} else {
+			d.changed("key")
 		}
-		d.changed("key")
 	}
 	d.applyReveal("key", input)
 	return input
@@ -791,9 +792,17 @@ func (d *hostDraft) cancelAgent() {
 }
 
 func (d *hostDraft) changed(field string) {
+	delete(d.errors, field)
+	if field == "name" || field == "group" {
+		return
+	}
+	if field == "key" {
+		d.passphrase = ""
+		d.passphraseChanged = false
+	}
 	d.cancelTest()
 	d.testVisible = false
-	delete(d.errors, field)
+	d.testResult = nil
 	if field == "protocol" || field == "auth" {
 		delete(d.errors, "user")
 	}
@@ -995,11 +1004,11 @@ func (v *View) saveSessionDraft(c *ui.Context, scope app.Scope, d *hostDraft, co
 	}
 	d.saving = true
 	in, generation := d.input(), d.generation
-	facts := v.draftHostFacts(d)
+	tested := d.testResult
 	var result app.SavedSite
 	v.runCatalogEdit(func(ctx context.Context) error {
 		var err error
-		result, err = v.deps.App.SaveSite(ctx, in, facts)
+		result, err = v.deps.App.SaveSite(ctx, in, tested)
 		return err
 	}, func(err error) {
 		if d.generation != generation {

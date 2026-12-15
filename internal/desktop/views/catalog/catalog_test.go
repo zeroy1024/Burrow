@@ -282,6 +282,32 @@ func TestSearchFilterAndScopeIsolation(t *testing.T) {
 	}
 }
 
+func TestDraftTestResultBelongsToItsTarget(t *testing.T) {
+	for _, field := range []string{"host", "port", "user", "gateway", "key"} {
+		d := hostDraft{testResult: &coreapp.ConnectionTestResult{HostFacts: &coreapp.HostFacts{}}, testVisible: true}
+		d.changed("name")
+		d.changed("group")
+		if d.testResult == nil || !d.testVisible {
+			t.Fatal("renaming or regrouping invalidated an unchanged target")
+		}
+		d.changed(field)
+		if d.testResult != nil || d.testVisible {
+			t.Errorf("retained the previous connection test after editing %s", field)
+		}
+	}
+}
+
+func TestSwitchingDraftKeyDiscardsPendingPassphraseEdit(t *testing.T) {
+	for _, value := range []string{"unsaved", ""} {
+		d := hostDraft{auth: "key", keyID: "a", passphrase: value, passphraseChanged: true}
+		d.keyID = "b"
+		d.changed("key")
+		if got := d.input(); got.KeyID != "b" || got.Passphrase != "" || got.PassphraseChanged {
+			t.Fatal("a replacement or clearing request followed a different key")
+		}
+	}
+}
+
 func TestHostDraftValidationAndLifecycle(t *testing.T) {
 	core := newBootedTestApp(t, nil)
 	sshProd, _, _, webHost, _, sftpHost := seedTestCatalog(t, core.Catalog())

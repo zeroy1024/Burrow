@@ -11,8 +11,12 @@ description = "本地 CI 检查（快检：格式/规则/多语言/跨平台编�
 run = "python3 -B tools/check/check.py"
 
 [tasks.gate]
-description = "推送前门禁，使用 --base 按 Git 差异执行，也可直接选择 protocol/native/mcp/all"
+description = "默认后台验收，使用 --plan 查看范围，foreground 和 all 使用桌面"
 run = "python3 -B tools/check/gate.py"
+
+[tasks.fixtures]
+description = "管理协议与桌面测试共用的临时 Docker 环境"
+run = "python3 -B test/fixtures/docker_fixtures.py"
 
 [tasks.animation-perf]
 description = "在 macOS 原生窗口自动测量动画上屏帧并生成报告"

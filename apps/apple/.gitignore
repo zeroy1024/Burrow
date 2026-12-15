@@ -1,0 +1,8 @@
+.build/
+.module-cache/
+.swiftpm/
+out/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+Packages/Frameworks/

@@ -643,18 +643,24 @@ func SetFollowPair(light, dark string) {
 // Resolve picks the scheme for a mode and app appearance. A fixed scheme
 // that is not registered falls back to the follow pair.
 func Resolve(m Mode, appDark bool) *Scheme {
+	pairMu.RLock()
+	light, dark := lightDef, darkDef
+	pairMu.RUnlock()
+	return ResolveWith(m, appDark, light, dark, Lookup)
+}
+
+// ResolveWith applies the same fallback order to a catalog snapshot or the desktop registry.
+func ResolveWith(m Mode, appDark bool, light, dark string, lookup func(string) (*Scheme, bool)) *Scheme {
 	if m.Kind == FixedScheme {
-		if s, ok := Lookup(m.Name); ok {
+		if s, ok := lookup(m.Name); ok {
 			return s
 		}
 	}
-	pairMu.RLock()
-	name, fallback := lightDef, DefaultLight
+	name, fallback := light, DefaultLight
 	if appDark {
-		name, fallback = darkDef, DefaultDark
+		name, fallback = dark, DefaultDark
 	}
-	pairMu.RUnlock()
-	if s, ok := Lookup(name); ok {
+	if s, ok := lookup(name); ok {
 		return s
 	}
 	s, _ := Lookup(fallback)

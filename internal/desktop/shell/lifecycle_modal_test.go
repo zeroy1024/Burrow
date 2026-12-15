@@ -52,7 +52,7 @@ func newTestShellWithVersion(t *testing.T, dir, version string) *Shell {
 		Theme:          theme.Current,
 		ThemeEnv:       s.themeEnv,
 		Surfaces:       s.surfaces,
-		CopyText:       desktophost.WriteClipboardText,
+		CopyText:       func(string) { t.Error("unexpected system clipboard request in a background test") },
 		ShowMainWindow: s.showMainWindow,
 		FormatLocale:   func() string { return "en-US" },
 		OnDirty: func() {

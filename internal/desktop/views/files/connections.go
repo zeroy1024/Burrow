@@ -368,6 +368,9 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 			}
 			pane.loading = false
 			if navigation.link != nil && errors.Is(err, app.ErrNotDirectory) {
+				if v.currentSession() != session || !v.isFilesSectionActive() || v.modalOpen() {
+					return
+				}
 				v.setDialog(&fileActionDialog{session: session, pane: pane, kind: "preview", preview: *navigation.link})
 				v.markDirty()
 				return

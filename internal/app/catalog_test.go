@@ -12,6 +12,37 @@ import (
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
+func TestSiteFactsFollowTheTestedTargetOnly(t *testing.T) {
+	a := New(Capabilities{DataDir: t.TempDir()}, DesktopProfile())
+	defer a.Close()
+	if err := a.Boot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	in := SiteInput{Group: "Prod", CreateGroup: true, Host: "one.example", Port: "22", User: "ops", Auth: "agent", KeepAlive: "30", HealthCheck: "0"}
+	tested := &ConnectionTestResult{
+		HostFactsKey: catalog.HostFactsKey(nil, a.SiteEndpoint(in)),
+		HostFacts:    &HostFacts{Platform: "linux", Hostname: "one", OSName: "Linux", Kernel: "6.8", CollectedAt: time.Now().UTC()},
+	}
+	in.Name = "Renamed"
+	saved, err := a.SaveSite(t.Context(), in, tested)
+	if err != nil || saved.FactsError != nil {
+		t.Fatalf("save site: %v, facts: %v", err, saved.FactsError)
+	}
+	if facts := a.SavedHostFacts(saved.Endpoint); facts == nil || facts.Hostname != "one" {
+		t.Fatal("a new host lost its tested facts when assigned an ID")
+	}
+	in.CreateGroup, in.ID = false, saved.ID
+	tested.HostFactsKey = catalog.HostFactsKey(nil, saved.Endpoint)
+	in.Host = "two.example"
+	if a.SiteHostFacts(a.SiteEndpoint(in), tested) != nil {
+		t.Fatal("previous target appeared in the edited draft")
+	}
+	edited, err := a.SaveSite(t.Context(), in, tested)
+	if err != nil || edited.FactsError != nil || a.SavedHostFacts(edited.Endpoint) != nil {
+		t.Fatalf("previous facts followed an edited host: %v, %v", err, edited.FactsError)
+	}
+}
+
 func TestCatalogFailedSaveDoesNotPublishEditedHostsOrGroups(t *testing.T) {
 	a := New(Capabilities{DataDir: t.TempDir()}, PhoneProfile())
 	defer func() { _ = a.Close() }()

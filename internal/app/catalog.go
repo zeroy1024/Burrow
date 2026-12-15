@@ -133,6 +133,11 @@ func (a *App) CheckHostGatewaySelection(id, selection string) error {
 }
 
 func (a *App) SavedHostFacts(ep profile.Endpoint) *HostFacts {
+	return a.SiteHostFacts(ep, nil)
+}
+
+// SiteHostFacts prefers a draft's test only while it still describes the current route.
+func (a *App) SiteHostFacts(ep profile.Endpoint, tested *ConnectionTestResult) *HostFacts {
 	if ep.Protocol != "" && ep.Protocol != "ssh" {
 		return nil
 	}
@@ -140,7 +145,12 @@ func (a *App) SavedHostFacts(ep profile.Endpoint) *HostFacts {
 	if err != nil {
 		return nil
 	}
-	facts, ok := a.catalog.HostFactsByKey(profile.HostFactsKey(route, ep))
+	key := profile.HostFactsKey(route, ep)
+	if tested != nil && tested.Err == nil && tested.HostFacts != nil && tested.HostFactsKey == key {
+		facts := *tested.HostFacts
+		return &facts
+	}
+	facts, ok := a.catalog.HostFactsByKey(key)
 	if !ok {
 		return nil
 	}

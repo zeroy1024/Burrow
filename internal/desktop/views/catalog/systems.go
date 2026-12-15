@@ -2,7 +2,6 @@ package catalogview
 
 import (
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -12,52 +11,12 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 )
 
-type systemMeta struct {
-	name string
-	ids  []string
-}
-
-var systemMetas = [profile.SystemCount]systemMeta{
-	profile.SystemUbuntu:        {name: "Ubuntu", ids: []string{"ubuntu"}},
-	profile.SystemDebian:        {name: "Debian", ids: []string{"debian"}},
-	profile.SystemCentOS:        {name: "CentOS", ids: []string{"centos"}},
-	profile.SystemAlpine:        {name: "Alpine", ids: []string{"alpine"}},
-	profile.SystemFedora:        {name: "Fedora", ids: []string{"fedora"}},
-	profile.SystemLinux:         {name: "Linux"},
-	profile.SystemArch:          {name: "Arch", ids: []string{"arch"}},
-	profile.SystemMacOS:         {name: "macOS", ids: []string{"macos"}},
-	profile.SystemWindows:       {name: "Windows", ids: []string{"windows"}},
-	profile.SystemRedHat:        {name: "Red Hat", ids: []string{"rhel"}},
-	profile.SystemRockyLinux:    {name: "Rocky Linux", ids: []string{"rocky"}},
-	profile.SystemAlmaLinux:     {name: "AlmaLinux", ids: []string{"almalinux"}},
-	profile.SystemOpenSUSE:      {name: "openSUSE", ids: []string{"opensuse", "opensuse-leap", "opensuse-tumbleweed", "opensuse-slowroll", "opensuse-microos"}},
-	profile.SystemKali:          {name: "Kali", ids: []string{"kali"}},
-	profile.SystemLinuxMint:     {name: "Linux Mint", ids: []string{"linuxmint"}},
-	profile.SystemRaspberryPiOS: {name: "Raspberry Pi OS", ids: []string{"raspbian"}},
-	profile.SystemDeepin:        {name: "deepin", ids: []string{"deepin"}},
-	profile.SystemFreeBSD:       {name: "FreeBSD", ids: []string{"freebsd"}},
-}
-
 func systemDisplayNameByIndex(idx int) string {
-	if idx < 0 || idx >= len(systemMetas) {
-		return systemMetas[profile.SystemLinux].name
-	}
-	return systemMetas[idx].name
+	return profile.SystemNameByIndex(idx)
 }
 
 func factsSystemName(f app.HostFacts) string {
-	switch f.Platform {
-	case profile.PlatformDarwin:
-		return systemMetas[profile.SystemMacOS].name
-	case profile.PlatformWindows:
-		return systemMetas[profile.SystemWindows].name
-	}
-	for _, meta := range systemMetas {
-		if slices.Contains(meta.ids, f.OSID) {
-			return meta.name
-		}
-	}
-	return systemMetas[profile.SystemLinux].name
+	return profile.ResolveSystemName(f.Platform, f.OSID)
 }
 
 func platformDisplayName(p profile.Platform) string {
@@ -87,7 +46,7 @@ func (v *View) hostSystem(ep profile.Endpoint) (logoName string, description str
 	if facts != nil {
 		return factsSystemName(*facts), facts.OSName
 	}
-	return systemMetas[profile.SystemLinux].name, ""
+	return profile.SystemNameByIndex(profile.SystemLinux), ""
 }
 
 // draftSystemName prefers detected facts that agree with a pinned platform.
@@ -106,11 +65,7 @@ func (v *View) draftHostFacts(d *hostDraft) *app.HostFacts {
 	if d.files {
 		return nil
 	}
-	if result := d.testResult; result != nil && result.Err == nil && result.HostFacts != nil {
-		facts := *result.HostFacts
-		return &facts
-	}
-	return v.deps.App.SavedHostFacts(v.draftEndpoint(d))
+	return v.deps.App.SiteHostFacts(v.draftEndpoint(d), d.testResult)
 }
 
 func gatewayKindLabel(kind string) string {
@@ -153,11 +108,6 @@ func abbreviateFingerprint(value string) string {
 	return value[:16] + "…" + value[len(value)-4:]
 }
 
-var defaultCatalogShortcuts = map[string]string{
-	"session.new": "Cmd+N",
-	"host.search": "Cmd+F",
-}
-
 func (v *View) shortcutBinding(id string) string {
 	if v.deps.ShortcutBinding != nil {
 		return v.deps.ShortcutBinding(id)
@@ -166,7 +116,7 @@ func (v *View) shortcutBinding(id string) string {
 	if binding, ok := snap.Preferences.Keymap[id]; ok {
 		return binding
 	}
-	return defaultCatalogShortcuts[id]
+	return app.DefaultShortcutBinding(id)
 }
 
 var shortcutKeys = map[string]ui.Key{

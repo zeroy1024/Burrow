@@ -141,7 +141,8 @@ The first run may download native terminal libraries. Development builds use a s
 
 - `mise run build` packages the app for the current platform.
 - `mise run i18n` regenerates and checks localization resources after edits.
-- `mise run gate -- --base origin/main` runs the pre-push checks.
+- `mise run gate core mygo` runs the core and desktop tests without Docker or a foreground window.
+- `mise run gate -- --base origin/main` runs the background checks for the committed changes. See the [testing guide](docs/testing.md) for integration and desktop checks.
 
 See [mise.toml](mise.toml) and the [CI checks](.github/workflows/check.yml) for task definitions. Pushing a version tag triggers the [packaging workflow](.github/workflows/package.yml) to prepare a draft GitHub Release for maintainer review.
 

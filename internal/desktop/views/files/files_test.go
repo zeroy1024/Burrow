@@ -329,6 +329,27 @@ func TestActiveModalCoversAllFileModals(t *testing.T) {
 	}
 }
 
+func TestCloseTabPreservesExistingConfirmationAndRename(t *testing.T) {
+	v := New(Deps{})
+	defer v.Close()
+	first := v.newFileSession("", profile.Endpoint{Protocol: "sftp"}, true, nil, "")
+	second := v.newFileSession("", profile.Endpoint{Protocol: "sftp"}, true, nil, "")
+	first.state, second.state = connConnected, connConnected
+	v.sessions = []*fileSession{first, second}
+	v.RequestCloseTab(0)
+	v.RequestCloseTab(1)
+	if v.closeRequest != first || len(v.sessions) != 2 {
+		t.Error("second close changed the subject of the visible confirmation")
+	}
+	v.closeRequest = nil
+	draft := &fileActionDialog{session: first, pane: first.local, kind: "rename", name: "draft"}
+	v.setDialog(draft)
+	v.RequestCloseTab(0)
+	if v.dialog != draft || v.closeRequest != nil {
+		t.Error("a close request interrupted the rename")
+	}
+}
+
 func TestRestoredUploadMatchesOnlyOriginalTabAndEndpoint(t *testing.T) {
 	view := &fileSession{
 		restoreID: "tab", connection: &fileConnectionGroup{ID: "files:1"},

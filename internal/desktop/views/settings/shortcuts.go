@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 )
@@ -22,24 +23,17 @@ type ShortcutAction struct {
 // DefaultShortcutActions returns all built-in shortcut actions localized for
 // the active language.
 func DefaultShortcutActions() []ShortcutAction {
-	return []ShortcutAction{
-		{"session.new", locales.T("messageNewSession"), locales.T("messageSessions"), "Cmd+N"},
-		{"tab.close", locales.T("messageClosePaneOrTab"), locales.T("messageSessions"), "Cmd+W"},
-		{"tab.reopen", locales.T("messageReopenClosedTab"), locales.T("messageSessions"), "Cmd+Shift+T"},
-		{"session.reconnect", locales.T("messageReconnectCurrentSession"), locales.T("messageSessions"), "Cmd+Shift+R"},
-		{"tab.select.1", locales.T("messageSelectPaneOrTab"), locales.T("messageSessions"), "Cmd+1"},
-		{"tab.select.2", locales.T("messageSelectPaneOrTab2"), locales.T("messageSessions"), "Cmd+2"},
-		{"tab.select.3", locales.T("messageSelectPaneOrTab3"), locales.T("messageSessions"), "Cmd+3"},
-		{"tab.select.4", locales.T("messageSelectPaneOrTab4"), locales.T("messageSessions"), "Cmd+4"},
-		{"tab.prev", locales.T("messagePreviousPaneOrTab"), locales.T("messageSessions"), "Cmd+["},
-		{"tab.next", locales.T("messageNextPaneOrTab"), locales.T("messageSessions"), "Cmd+]"},
-		{"sidebar.toggle", locales.T("messageToggleSidebar"), locales.T("messageView2"), "Cmd+\\"},
-		{"mode.terminal", locales.T("messageTerminalMode"), locales.T("messageView2"), "Cmd+Alt+1"},
-		{"mode.files", locales.T("messageFileTransferMode"), locales.T("messageView2"), "Cmd+Alt+2"},
-		{"pane.split", locales.T("messageSplitPane"), locales.T("messageView2"), "Cmd+D"},
-		{"host.search", locales.T("messageSearchCurrentPage"), locales.T("messageSearch"), "Cmd+F"},
-		{"app.settings", locales.T("settingsTitle"), locales.T("messageApp"), "Cmd+,"},
+	specs := app.DefaultShortcutSpecs()
+	actions := make([]ShortcutAction, len(specs))
+	for i, spec := range specs {
+		actions[i] = ShortcutAction{
+			ID:             spec.ID,
+			Label:          locales.T(string(spec.LabelCode)),
+			Group:          locales.T(string(spec.GroupCode)),
+			DefaultBinding: spec.DefaultBinding,
+		}
 	}
+	return actions
 }
 
 // ShortcutBinding returns the effective shortcut binding for action id, falling
@@ -49,12 +43,7 @@ func (v *View) ShortcutBinding(id string) string {
 	if binding, ok := v.prefs.Keymap[id]; ok {
 		return binding
 	}
-	for _, action := range DefaultShortcutActions() {
-		if action.ID == id {
-			return action.DefaultBinding
-		}
-	}
-	return ""
+	return app.DefaultShortcutBinding(id)
 }
 
 // RecordingShortcut returns the action ID currently capturing a new shortcut,
