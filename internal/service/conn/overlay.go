@@ -1,0 +1,131 @@
+package conn
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
+)
+
+// Drivers prepare a non-secret sharing identity before the pool decides
+// whether a new tunnel needs to be opened.
+type overlayDriver func(profile.GatewayHop) (overlayPlan, error)
+
+type overlayKey struct {
+	kind, identity string
+}
+
+type overlayPlan struct {
+	identity, configKey string
+	conflict, probeOK   errcode.Code
+	// Open may report authorization waits before returning the tunnel and
+	// its initial status together. Later reports update the live entry.
+	open func(context.Context, func(TunnelStatus)) (OverlayTunnel, TunnelStatus, error)
+}
+
+type overlayLease struct {
+	dial    DialFunc
+	release func()
+	detail  errcode.Text
+}
+
+func (s *Service) acquireOverlay(ctx context.Context, hop profile.GatewayHop, probe bool) (overlayLease, error) {
+	driver := s.overlayDrivers[hop.Kind]
+	if driver == nil {
+		return overlayLease{}, errcode.New("messageUnknownGatewaySnapshotType")
+	}
+	plan, err := driver(hop)
+	if err != nil {
+		return overlayLease{}, err
+	}
+	key := overlayKey{kind: hop.Kind, identity: plan.identity}
+	tunnel, release, err := s.gatewayPool.acquireOverlay(ctx, key, hop.ID, plan)
+	if err != nil {
+		return overlayLease{}, err
+	}
+	lease := overlayLease{dial: tunnel.DialContext, release: release}
+	if probe {
+		if err := tunnel.Probe(ctx); err != nil {
+			release()
+			return overlayLease{}, err
+		}
+		lease.detail = errcode.Key(plan.probeOK)
+	}
+	return lease, nil
+}
+
+func (s TunnelStatus) clone() TunnelStatus {
+	s.VirtualIPs = slices.Clone(s.VirtualIPs)
+	s.Detail = cloneStatusDetail(s.Detail)
+	return s
+}
+
+func cloneStatusDetail(t errcode.Text) errcode.Text {
+	t.Args = maps.Clone(t.Args)
+	t.Parts = slices.Clone(t.Parts)
+	for i := range t.Parts {
+		t.Parts[i] = cloneStatusDetail(t.Parts[i])
+	}
+	return t
+}
+
+func wireGuardDriver(opts Options) overlayDriver {
+	secrets, open := opts.Secrets, opts.OpenWG
+	connect := func(ctx context.Context, id string, cfg wggateway.Config) (OverlayTunnel, error) {
+		if secrets == nil {
+			return nil, errcode.Errorf("wgReadCredential", ErrSecretNotFound)
+		}
+		cred, err := secrets.WireGuardCredential(ctx, id, cfg.CredentialRevision)
+		if err != nil {
+			return nil, errcode.Errorf("wgReadCredential", err)
+		}
+		defer func() {
+			cred.PrivateKey, cred.PresharedKey = "", ""
+		}()
+		if cred.Revision != cfg.CredentialRevision {
+			return nil, errcode.New("wgCredentialChanged")
+		}
+		if open != nil {
+			return open(ctx, cfg, cred)
+		}
+		tunnel, err := wggateway.Open(ctx, cfg, cred)
+		if err != nil {
+			return nil, err
+		}
+		return tunnel, nil
+	}
+	return func(hop profile.GatewayHop) (overlayPlan, error) {
+		if hop.WG == nil {
+			return overlayPlan{}, errcode.New("wgRouteFirst")
+		}
+		cfg := *hop.WG
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			return overlayPlan{}, err
+		}
+		// Devices with the same client and peer keys would compete for the
+		// peer's roaming endpoint, even under different gateway IDs.
+		return overlayPlan{
+			identity:  cfg.Identity(),
+			configKey: sha256Hex(data),
+			conflict:  "wgConflictingIdentity",
+			probeOK:   "wgHandshakeOK",
+			open: func(ctx context.Context, _ func(TunnelStatus)) (OverlayTunnel, TunnelStatus, error) {
+				tunnel, err := connect(ctx, hop.ID, cfg)
+				if err != nil {
+					return tunnel, TunnelStatus{}, err
+				}
+				ips := make([]string, len(cfg.Addresses))
+				for i, addr := range cfg.Addresses {
+					ips[i], _, _ = strings.Cut(addr, "/")
+				}
+				return tunnel, TunnelStatus{State: TunnelOnline, VirtualIPs: ips}, nil
+			},
+		}, nil
+	}
+}

@@ -3,7 +3,6 @@ package conn
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"io"
 	"net"
 	"slices"
@@ -14,7 +13,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
-	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
 	"golang.org/x/net/proxy"
 )
 
@@ -29,42 +27,43 @@ type sshGatewayEntry struct {
 	refs      int
 }
 
-type wgGatewayEntry struct {
-	identity    string
+type overlayEntry struct {
 	gatewayID   string
 	configKey   string
 	ready, done chan struct{}
 	cancel      context.CancelFunc
-	tunnel      WGTunnel
+	tunnel      OverlayTunnel
+	stopped     <-chan struct{}
+	status      TunnelStatus
 	err         error
 	refs        int
 	closing     bool
 }
 
-// gatewayPool owns shared SSH jump-host transports and userspace WireGuard
+// gatewayPool owns shared SSH jump-host transports and userspace overlay
 // tunnels across scopes. Its mutex protects only registry/lease state and is
 // never held during network I/O or external callbacks.
 type gatewayPool struct {
 	parent  context.Context
 	onDirty func()
 
-	mu        sync.Mutex
-	closed    bool
-	workers   sync.WaitGroup
-	entries   map[string]*sshGatewayEntry
-	wireguard map[string]*wgGatewayEntry
-	uses      map[string]int
-	keyUses   map[string]int
+	mu       sync.Mutex
+	closed   bool
+	workers  sync.WaitGroup
+	entries  map[string]*sshGatewayEntry
+	overlays map[overlayKey]*overlayEntry
+	uses     map[string]int
+	keyUses  map[string]int
 }
 
 func newGatewayPool(parent context.Context, onDirty func()) *gatewayPool {
 	return &gatewayPool{
-		parent:    parent,
-		onDirty:   onDirty,
-		entries:   make(map[string]*sshGatewayEntry),
-		wireguard: make(map[string]*wgGatewayEntry),
-		uses:      make(map[string]int),
-		keyUses:   make(map[string]int),
+		parent:   parent,
+		onDirty:  onDirty,
+		entries:  make(map[string]*sshGatewayEntry),
+		overlays: make(map[overlayKey]*overlayEntry),
+		uses:     make(map[string]int),
+		keyUses:  make(map[string]int),
 	}
 }
 
@@ -213,21 +212,7 @@ func (p *gatewayPool) acquireSSH(
 	}
 }
 
-// acquireWG shares WireGuard tunnels by client/peer identity across all scopes.
-// Two UDP devices with the same identity would compete for the peer's roaming
-// endpoint.
-func (p *gatewayPool) acquireWG(
-	ctx context.Context,
-	hop profile.GatewayHop,
-	open func(context.Context, wggateway.Config) (WGTunnel, error),
-) (WGTunnel, func(), error) {
-	if hop.WG == nil {
-		return nil, nil, errcode.New("wgRouteFirst")
-	}
-	config := *hop.WG
-	data, _ := json.Marshal(config)
-	configKey, identity := sha256Hex(data), config.Identity()
-
+func (p *gatewayPool) acquireOverlay(ctx context.Context, key overlayKey, gatewayID string, plan overlayPlan) (OverlayTunnel, func(), error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -237,10 +222,10 @@ func (p *gatewayPool) acquireWG(
 			p.mu.Unlock()
 			return nil, nil, ErrServiceClosed
 		}
-		entry := p.wireguard[identity]
+		entry := p.overlays[key]
 		if entry != nil && entry.tunnel != nil {
 			select {
-			case <-entry.tunnel.Done():
+			case <-entry.stopped:
 				entry.closing = true
 			default:
 			}
@@ -255,62 +240,24 @@ func (p *gatewayPool) acquireWG(
 				continue
 			}
 		}
-		if entry != nil && entry.configKey != configKey {
+		if entry != nil && entry.configKey != plan.configKey {
 			p.mu.Unlock()
-			return nil, nil, errcode.New("wgConflictingIdentity")
+			return nil, nil, errcode.New(plan.conflict)
 		}
-		spawned := false
-		if entry == nil {
+		spawned := entry == nil
+		if spawned {
 			lifetime, cancel := context.WithCancel(p.parent)
-			entry = &wgGatewayEntry{
-				identity:  identity,
-				gatewayID: hop.ID,
-				configKey: configKey,
+			entry = &overlayEntry{
+				gatewayID: gatewayID,
+				configKey: plan.configKey,
+				status:    TunnelStatus{State: TunnelConnecting},
 				ready:     make(chan struct{}),
 				done:      make(chan struct{}),
 				cancel:    cancel,
 			}
-			p.wireguard[identity] = entry
-			current := entry
+			p.overlays[key] = entry
 			p.workers.Add(1)
-			spawned = true
-			go func() {
-				defer p.workers.Done()
-				tunnel, err := open(lifetime, config)
-				p.mu.Lock()
-				if err == nil && p.closed {
-					err = ErrServiceClosed
-				}
-				current.tunnel, current.err = tunnel, err
-				unused := current.refs == 0 || p.closed
-				if err != nil || unused {
-					current.closing = true
-					if tunnel == nil && p.wireguard[identity] == current {
-						delete(p.wireguard, identity)
-					}
-				}
-				close(current.ready)
-				p.mu.Unlock()
-				p.notifyDirty()
-				if err != nil || unused {
-					cancel()
-					if tunnel != nil {
-						tunnel.Close()
-					}
-				}
-				if tunnel != nil {
-					<-tunnel.Done()
-				}
-				cancel()
-				p.mu.Lock()
-				current.closing = true
-				if p.wireguard[identity] == current {
-					delete(p.wireguard, identity)
-				}
-				close(current.done)
-				p.mu.Unlock()
-				p.notifyDirty()
-			}()
+			go p.runOverlay(lifetime, key, entry, plan)
 		}
 		entry.refs++
 		p.mu.Unlock()
@@ -321,7 +268,7 @@ func (p *gatewayPool) acquireWG(
 		release := sync.OnceFunc(func() {
 			p.mu.Lock()
 			entry.refs--
-			last, tunnel := entry.refs == 0, entry.tunnel
+			last, tunnel := entry.refs == 0 && !entry.closing, entry.tunnel
 			if last {
 				entry.closing = true
 			}
@@ -349,6 +296,60 @@ func (p *gatewayPool) acquireWG(
 	}
 }
 
+func (p *gatewayPool) runOverlay(ctx context.Context, key overlayKey, entry *overlayEntry, plan overlayPlan) {
+	defer p.workers.Done()
+	report := func(status TunnelStatus) {
+		p.mu.Lock()
+		if entry.closing || p.overlays[key] != entry {
+			p.mu.Unlock()
+			return
+		}
+		entry.status = status.clone()
+		p.mu.Unlock()
+		p.notifyDirty()
+	}
+	tunnel, status, err := plan.open(ctx, report)
+	var stopped <-chan struct{}
+	if tunnel != nil {
+		stopped = tunnel.Done()
+	}
+	p.mu.Lock()
+	if err == nil && p.closed {
+		err = ErrServiceClosed
+	}
+	entry.tunnel, entry.stopped, entry.err = tunnel, stopped, err
+	discard := err != nil || entry.refs == 0
+	if discard {
+		entry.closing = true
+		if tunnel == nil {
+			delete(p.overlays, key)
+		}
+	} else {
+		entry.status = status.clone()
+	}
+	close(entry.ready)
+	p.mu.Unlock()
+	p.notifyDirty()
+	if discard {
+		entry.cancel()
+		if tunnel != nil {
+			tunnel.Close()
+		}
+	}
+	if tunnel != nil {
+		<-stopped
+	}
+	entry.cancel()
+	p.mu.Lock()
+	entry.closing = true
+	if p.overlays[key] == entry {
+		delete(p.overlays, key)
+	}
+	close(entry.done)
+	p.mu.Unlock()
+	p.notifyDirty()
+}
+
 func (p *gatewayPool) pruneDead() bool {
 	p.mu.Lock()
 	changed := false
@@ -362,10 +363,10 @@ func (p *gatewayPool) pruneDead() bool {
 			}
 		}
 	}
-	for _, entry := range p.wireguard {
+	for _, entry := range p.overlays {
 		if entry.tunnel != nil {
 			select {
-			case <-entry.tunnel.Done():
+			case <-entry.stopped:
 				if !entry.closing {
 					entry.closing = true
 					changed = true
@@ -384,9 +385,9 @@ func (p *gatewayPool) closeAll() {
 		guard  func()
 		conn   *sshclient.Connection
 	}
-	type wgCloseTarget struct {
+	type overlayCloseTarget struct {
 		cancel context.CancelFunc
-		tunnel WGTunnel
+		tunnel OverlayTunnel
 	}
 
 	p.mu.Lock()
@@ -400,10 +401,13 @@ func (p *gatewayPool) closeAll() {
 		})
 		delete(p.entries, k)
 	}
-	wgTargets := make([]wgCloseTarget, 0, len(p.wireguard))
-	for _, e := range p.wireguard {
+	overlayTargets := make([]overlayCloseTarget, 0, len(p.overlays))
+	for _, e := range p.overlays {
+		if e.closing {
+			continue
+		}
 		e.closing = true
-		wgTargets = append(wgTargets, wgCloseTarget{
+		overlayTargets = append(overlayTargets, overlayCloseTarget{
 			cancel: e.cancel,
 			tunnel: e.tunnel,
 		})
@@ -421,7 +425,7 @@ func (p *gatewayPool) closeAll() {
 			t.conn.Close()
 		}
 	}
-	for _, t := range wgTargets {
+	for _, t := range overlayTargets {
 		t.cancel()
 		if t.tunnel != nil {
 			t.tunnel.Close()
@@ -434,7 +438,7 @@ func (p *gatewayPool) snapshot() ([]GatewayPoolEntrySnapshot, map[string]int, ma
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	entries := make([]GatewayPoolEntrySnapshot, 0, len(p.entries)+len(p.wireguard))
+	entries := make([]GatewayPoolEntrySnapshot, 0, len(p.entries)+len(p.overlays))
 	for k, e := range p.entries {
 		ready := false
 		select {
@@ -450,21 +454,20 @@ func (p *gatewayPool) snapshot() ([]GatewayPoolEntrySnapshot, map[string]int, ma
 			Ready:     ready,
 		})
 	}
-	for identity, e := range p.wireguard {
-		ready := false
-		select {
-		case <-e.ready:
-			ready = e.err == nil && e.tunnel != nil
-		default:
+	for key, e := range p.overlays {
+		status := e.status.clone()
+		if e.closing {
+			status = TunnelStatus{State: TunnelOffline}
 		}
 		entries = append(entries, GatewayPoolEntrySnapshot{
 			Key:       e.configKey,
-			Kind:      "wireguard",
+			Kind:      key.kind,
 			GatewayID: e.gatewayID,
-			Identity:  identity,
+			Identity:  key.identity,
 			Refs:      e.refs,
-			Ready:     ready,
+			Ready:     e.tunnel != nil && status.State == TunnelOnline,
 			Closing:   e.closing,
+			Status:    &status,
 		})
 	}
 	slices.SortFunc(entries, func(a, b GatewayPoolEntrySnapshot) int {
@@ -499,24 +502,7 @@ func gatewayRuntimeKey(route []profile.GatewayHop, steps []sshDialStep, scope st
 	return sha256Hex([]byte(identity))
 }
 
-func (s *Service) openWGHop(ctx context.Context, hop profile.GatewayHop, cfg wggateway.Config) (WGTunnel, error) {
-	if s.secrets == nil {
-		return nil, errcode.Errorf("wgReadCredential", ErrSecretNotFound)
-	}
-	cred, err := s.secrets.WireGuardCredential(ctx, hop.ID, cfg.CredentialRevision)
-	if err != nil {
-		return nil, errcode.Errorf("wgReadCredential", err)
-	}
-	defer func() {
-		cred.PrivateKey, cred.PresharedKey = "", ""
-	}()
-	if cred.Revision != cfg.CredentialRevision {
-		return nil, errcode.New("wgCredentialChanged")
-	}
-	return s.openWG(ctx, cfg, cred)
-}
-
-// AcquireGatewayDialer builds a chained DialFunc through route (WireGuard,
+// AcquireGatewayDialer builds a chained DialFunc through route (overlay,
 // SSH jump hops, SOCKS5 proxies) backed by the shared ref-counted gatewayPool.
 // Callers must invoke the returned release function when done.
 func (s *Service) AcquireGatewayDialer(
@@ -529,7 +515,7 @@ func (s *Service) AcquireGatewayDialer(
 	if err := s.checkOpen(); err != nil {
 		return nil, nil, err
 	}
-	route = cloneRoute(route)
+	route = profile.CloneGatewayHops(route)
 	if err := profile.ValidateRoute(route); err != nil {
 		return nil, nil, err
 	}
@@ -571,29 +557,6 @@ func (s *Service) dialGatewayChain(ctx context.Context, scope Scope, plan sshDia
 	for index, hop := range plan.route {
 		upstream := dial
 		switch hop.Kind {
-		case "wireguard":
-			if plan.hopProgress != nil {
-				plan.hopProgress(index, false)
-			}
-			tunnel, stop, err := s.gatewayPool.acquireWG(ctx, hop, func(lifetime context.Context, cfg wggateway.Config) (WGTunnel, error) {
-				return s.openWGHop(lifetime, hop, cfg)
-			})
-			if err == nil && plan.hopProgress != nil {
-				err = tunnel.Probe(ctx)
-			}
-			if err != nil {
-				if stop != nil {
-					stop()
-				}
-				release()
-				return nil, nil, errcode.Errorf("messageGateway", hop.Name, err)
-			}
-			releases = append(releases, stop)
-			dial = tunnel.DialContext
-			if plan.hopProgress != nil {
-				plan.hopProgress(index, true)
-			}
-
 		case "ssh":
 			step := plan.steps[sshIndex]
 			sshIndex++
@@ -617,11 +580,25 @@ func (s *Service) dialGatewayChain(ctx context.Context, scope Scope, plan sshDia
 			}
 			dial = connection.DialContext
 
-		default: // "socks5"
+		case "socks5":
 			if plan.hopProgress != nil {
 				dial = s.gatewayTestSOCKSDialer(scope, hop, upstream, index, plan.hopProgress)
 			} else {
 				dial = s.socksGatewayDialer(scope, hop, upstream)
+			}
+		default:
+			if plan.hopProgress != nil {
+				plan.hopProgress(index, false)
+			}
+			lease, err := s.acquireOverlay(ctx, hop, plan.hopProgress != nil)
+			if err != nil {
+				release()
+				return nil, nil, errcode.Errorf("messageGateway", hop.Name, err)
+			}
+			releases = append(releases, lease.release)
+			dial = lease.dial
+			if plan.hopProgress != nil {
+				plan.hopProgress(index, true)
 			}
 		}
 	}

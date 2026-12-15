@@ -16,7 +16,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
-	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
 	"golang.org/x/crypto/ssh/knownhosts"
 	"golang.org/x/net/proxy"
 )
@@ -287,7 +286,7 @@ func (s *Service) TestGatewayChain(
 	onProgress func(GatewayTestProgress),
 ) GatewayTestResult {
 	startedAt := time.Now()
-	route = cloneRoute(route)
+	route = profile.CloneGatewayHops(route)
 	result := GatewayTestResult{TotalHops: len(route)}
 
 	if err := s.checkOpen(); err != nil {
@@ -360,20 +359,7 @@ func (s *Service) TestGatewayChain(
 				err = errors.Join(connection.Close(), connection.Wait())
 			}
 
-		case "wireguard":
-			tunnel, stop, openErr := s.gatewayPool.acquireWG(testCtx, target, func(lifetime context.Context, cfg wggateway.Config) (WGTunnel, error) {
-				return s.openWGHop(lifetime, target, cfg)
-			})
-			err = openErr
-			if err == nil {
-				err = tunnel.Probe(testCtx)
-				result.Detail = errcode.Key("wgHandshakeOK")
-			}
-			if stop != nil {
-				stop()
-			}
-
-		default: // "socks5"
+		case "socks5":
 			var auth *proxy.Auth
 			auth, err = s.socksGatewayAuth(testCtx, ScopeTerminal, target)
 			if err == nil {
@@ -390,6 +376,13 @@ func (s *Service) TestGatewayChain(
 					stop()
 					err = errors.Join(err, rawConn.Close())
 				}
+			}
+		default:
+			var lease overlayLease
+			lease, err = s.acquireOverlay(testCtx, target, true)
+			if err == nil {
+				result.Detail = lease.detail
+				lease.release()
 			}
 		}
 	}

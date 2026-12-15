@@ -15,7 +15,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
 	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
-	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
 )
 
 type promptObserverKey struct{}
@@ -216,7 +215,7 @@ type Service struct {
 	latencyMaxAge time.Duration
 
 	dialSSH        func(ctx context.Context, cfg sshclient.Config) (*sshclient.Connection, error)
-	openWG         func(ctx context.Context, cfg wggateway.Config, cred wggateway.Credential) (WGTunnel, error)
+	overlayDrivers map[string]overlayDriver
 	dialFTP        func(ctx context.Context, cfg fileclient.FTPConfig) (fileclient.Client, error)
 	openSFTP       func(ctx context.Context, conn *sshclient.Connection, opts fileclient.SFTPOptions) (fileclient.Client, error)
 	customOpenSFTP bool
@@ -261,12 +260,6 @@ func New(opts Options) *Service {
 	if dialSSH == nil {
 		dialSSH = sshclient.Dial
 	}
-	openWG := opts.OpenWG
-	if openWG == nil {
-		openWG = func(ctx context.Context, cfg wggateway.Config, cred wggateway.Credential) (WGTunnel, error) {
-			return wggateway.Open(ctx, cfg, cred)
-		}
-	}
 	dialFTP := opts.DialFTP
 	if dialFTP == nil {
 		dialFTP = fileclient.DialFTP
@@ -295,7 +288,7 @@ func New(opts Options) *Service {
 		latencyGap:       latencyGap,
 		latencyMaxAge:    latencyMaxAge,
 		dialSSH:          dialSSH,
-		openWG:           openWG,
+		overlayDrivers:   map[string]overlayDriver{"wireguard": wireGuardDriver(opts)},
 		dialFTP:          dialFTP,
 		openSFTP:         openSFTP,
 		customOpenSFTP:   customOpenSFTP,

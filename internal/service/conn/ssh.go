@@ -45,7 +45,7 @@ type sshSecretsOverride struct {
 
 func (s *Service) captureRoutePlan(ctx context.Context, route []profile.GatewayHop, gatewayScope string) (sshDialPlan, error) {
 	plan := sshDialPlan{
-		route:        cloneRoute(route),
+		route:        profile.CloneGatewayHops(route),
 		gatewayScope: gatewayScope,
 	}
 	for _, hop := range plan.route {
@@ -55,7 +55,7 @@ func (s *Service) captureRoutePlan(ctx context.Context, route []profile.GatewayH
 		if hop.SSH == nil {
 			return sshDialPlan{}, errcode.New("messageInvalidSshGatewaySnapshot")
 		}
-		step := sshDialStep{endpoint: cloneEndpoint(*hop.SSH)}
+		step := sshDialStep{endpoint: profile.CloneEndpoint(*hop.SSH)}
 		if step.endpoint.Auth == "key" {
 			meta, err := s.resolveKeyMeta(ctx, step.endpoint.KeyID)
 			if err != nil {
@@ -184,7 +184,7 @@ func (s *Service) resolveOrCreateGroupLocked(scope Scope, spec EndpointSpec, pla
 		id:           groupID,
 		scope:        scope,
 		profileID:    spec.ProfileID,
-		endpoint:     cloneEndpoint(spec.Endpoint),
+		endpoint:     profile.CloneEndpoint(spec.Endpoint),
 		plan:         plan,
 		planKey:      planKey,
 		ctx:          gctx,

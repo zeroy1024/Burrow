@@ -17,6 +17,22 @@ import (
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
+type (
+	ConnSnapshot = conn.Snapshot
+	TunnelState  = conn.TunnelState
+	TunnelStatus = conn.TunnelStatus
+)
+
+const (
+	TunnelOffline    = conn.TunnelOffline
+	TunnelConnecting = conn.TunnelConnecting
+	TunnelNeedsAuth  = conn.TunnelNeedsAuth
+	TunnelOnline     = conn.TunnelOnline
+	TunnelError      = conn.TunnelError
+)
+
+func (a *App) ConnSnapshot() ConnSnapshot { return a.conn.Snapshot() }
+
 func (a *App) Gateway(id string) (GatewayRecord, bool) { return a.catalog.GatewayByID(id) }
 
 func (a *App) GatewayChain(id string, preview *GatewayRecord) ([]GatewayRecord, error) {

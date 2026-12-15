@@ -920,6 +920,10 @@ func TestChainTestStateTransitionsUnderRace(t *testing.T) {
 	if !v.gatewayTestRunning(wgRec.ID) {
 		t.Fatal("expected WG test to be running")
 	}
+	entries := core.ConnSnapshot().GatewayEntries
+	if len(entries) != 1 || entries[0].GatewayID != wgRec.ID || entries[0].Status == nil || entries[0].Status.State != coreapp.TunnelOnline {
+		t.Fatalf("expected a live tunnel during the gateway test, got %+v", entries)
+	}
 	// Verify in-flight hop link transitions while probe is active.
 	inFlight := v.gatewayTestHops(wgRec.ID)
 	if link, mark := inFlight.link(wgRec.ID); link != gatewayLinkFlow || mark != gatewayLinkFlow {

@@ -15,7 +15,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"slices"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
@@ -66,15 +65,38 @@ func (f DialFunc) Dial(network, address string) (net.Conn, error) {
 	return f(context.Background(), network, address)
 }
 
-// WGTunnel abstracts *wggateway.Tunnel for gateway pool lifecycle and testing.
-type WGTunnel interface {
+// OverlayTunnel is a userspace network shared by gateway routes. Done closes
+// once the underlying network has stopped and its identity can be reused.
+type OverlayTunnel interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 	Probe(ctx context.Context) error
 	Done() <-chan struct{}
 	Close()
 }
 
-var _ WGTunnel = (*wggateway.Tunnel)(nil)
+type WGTunnel = OverlayTunnel
+
+var _ OverlayTunnel = (*wggateway.Tunnel)(nil)
+
+type TunnelState string
+
+const (
+	TunnelOffline    TunnelState = "offline"
+	TunnelConnecting TunnelState = "connecting"
+	TunnelNeedsAuth  TunnelState = "needs_auth"
+	TunnelOnline     TunnelState = "online"
+	TunnelError      TunnelState = "error"
+)
+
+// TunnelStatus is transient. Online means the local tunnel can dial, not
+// that a particular destination has passed a connection test.
+type TunnelStatus struct {
+	State      TunnelState  `json:"state"`
+	AuthURL    string       `json:"authUrl,omitempty"`
+	NodeID     string       `json:"nodeId,omitempty"`
+	VirtualIPs []string     `json:"virtualIps,omitempty"`
+	Detail     errcode.Text `json:"detail,omitzero"`
+}
 
 // KeyMeta describes the non-secret identity of a managed SSH private key.
 type KeyMeta struct {
@@ -111,61 +133,17 @@ type EndpointSpec struct {
 	Temporary      bool
 }
 
-func cloneEndpoint(ep profile.Endpoint) profile.Endpoint {
-	if ep.SSH != nil {
-		cp := *ep.SSH
-		cp.Env = slices.Clone(cp.Env)
-		cp.Forwards = slices.Clone(cp.Forwards)
-		ep.SSH = &cp
-	}
-	if ep.Files != nil {
-		cp := *ep.Files
-		ep.Files = &cp
-	}
-	if ep.GatewayRoute != nil {
-		route := cloneRoute(*ep.GatewayRoute)
-		ep.GatewayRoute = &route
-	}
-	return ep
-}
-
-func cloneRoute(route []profile.GatewayHop) []profile.GatewayHop {
-	if route == nil {
-		return nil
-	}
-	out := make([]profile.GatewayHop, len(route))
-	for i, hop := range route {
-		out[i] = hop
-		if hop.SSH != nil {
-			ep := cloneEndpoint(*hop.SSH)
-			out[i].SSH = &ep
-		}
-		if hop.SOCKS != nil {
-			s := *hop.SOCKS
-			out[i].SOCKS = &s
-		}
-		if hop.WG != nil {
-			wg := *hop.WG
-			wg.Addresses = slices.Clone(wg.Addresses)
-			wg.AllowedIPs = slices.Clone(wg.AllowedIPs)
-			wg.DNS = slices.Clone(wg.DNS)
-			out[i].WG = &wg
-		}
-	}
-	return out
-}
-
 func cloneSpec(spec EndpointSpec) EndpointSpec {
-	spec.Endpoint = cloneEndpoint(spec.Endpoint)
+	spec.Endpoint = profile.CloneEndpoint(spec.Endpoint)
 	if spec.ProfileID == "" {
 		spec.ProfileID = spec.Endpoint.ID
 	} else if spec.Endpoint.ID == "" {
 		spec.Endpoint.ID = spec.ProfileID
 	}
 	if spec.Route != nil {
-		spec.Route = cloneRoute(spec.Route)
+		spec.Route = profile.CloneGatewayHops(spec.Route)
 	} else if spec.Endpoint.GatewayRoute != nil {
-		spec.Route = cloneRoute(*spec.Endpoint.GatewayRoute)
+		spec.Route = profile.CloneGatewayHops(*spec.Endpoint.GatewayRoute)
 	}
 	if spec.TempPassword != nil {
 		v := *spec.TempPassword
@@ -271,6 +249,7 @@ type GatewayPoolEntrySnapshot struct {
 	Refs      int
 	Ready     bool
 	Closing   bool
+	Status    *TunnelStatus `json:"status,omitempty"`
 }
 
 // Snapshot is an immutable point-in-time view of Service state suitable for
@@ -310,7 +289,7 @@ type Options struct {
 
 	// Optional transport hooks primarily for deterministic unit tests.
 	DialSSH         func(ctx context.Context, cfg sshclient.Config) (*sshclient.Connection, error)
-	OpenWG          func(ctx context.Context, cfg wggateway.Config, cred wggateway.Credential) (WGTunnel, error)
+	OpenWG          func(ctx context.Context, cfg wggateway.Config, cred wggateway.Credential) (OverlayTunnel, error)
 	DialFTP         func(ctx context.Context, cfg fileclient.FTPConfig) (fileclient.Client, error)
 	OpenSFTP        func(ctx context.Context, conn *sshclient.Connection, opts fileclient.SFTPOptions) (fileclient.Client, error)
 	BaseDialContext DialFunc

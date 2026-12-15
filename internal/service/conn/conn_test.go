@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1167,10 +1168,7 @@ func TestGatewayPoolRefCountCleanupAndFailureEviction(t *testing.T) {
 	if _, _, err := svcWG.AcquireGatewayDialer(ctx, ScopeTerminal, []profile.GatewayHop{wgHop}, ""); err == nil {
 		t.Fatal("expected WireGuard acquire to fail when secret read fails")
 	}
-	svcWG.gatewayPool.mu.Lock()
-	_, wgPresent := svcWG.gatewayPool.wireguard[wgHop.WG.Identity()]
-	svcWG.gatewayPool.mu.Unlock()
-	if wgPresent {
+	if len(svcWG.Snapshot().GatewayEntries) != 0 {
 		t.Fatal("failed WireGuard entry was not deleted before ready closed")
 	}
 
@@ -1191,8 +1189,24 @@ func TestGatewayPoolRefCountCleanupAndFailureEviction(t *testing.T) {
 	if wgOpens.Load() != 1 {
 		t.Fatalf("expected shared WG tunnel (1 open), got %d", wgOpens.Load())
 	}
+	entries := svcWG.Snapshot().GatewayEntries
+	if len(entries) != 1 || entries[0].Kind != "wireguard" || entries[0].Identity != wgHop.WG.Identity() ||
+		!entries[0].Ready || entries[0].Refs != 2 || entries[0].Status == nil || entries[0].Status.State != TunnelOnline ||
+		!slices.Equal(entries[0].Status.VirtualIPs, []string{"10.0.0.2"}) {
+		t.Fatalf("unexpected pooled WireGuard status: %+v", entries)
+	}
 	if got := svcWG.RefCount(RefFilter{GatewayID: "wg-1"}); got != 2 {
 		t.Fatalf("RefCount(wg-1) = %d, want 2", got)
+	}
+	if result := svcWG.TestGatewayChain(ctx, []profile.GatewayHop{wgHop}, nil); result.Err != nil || result.Detail.Code != "wgHandshakeOK" {
+		t.Fatalf("WireGuard diagnostics: %+v", result)
+	}
+	createdTunnel.probeErr = errors.New("probe failed")
+	if result := svcWG.TestGatewayChain(ctx, []profile.GatewayHop{wgHop}, nil); !errors.Is(result.Err, createdTunnel.probeErr) {
+		t.Fatalf("WireGuard probe error = %v", result.Err)
+	}
+	if wgOpens.Load() != 1 || svcWG.Snapshot().GatewayEntries[0].Refs != 2 {
+		t.Fatal("diagnostics must reuse the live tunnel and release only their own reference")
 	}
 
 	// Conflicting config for same WG identity must be rejected with wgConflictingIdentity.
