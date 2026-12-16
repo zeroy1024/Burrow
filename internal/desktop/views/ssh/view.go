@@ -141,6 +141,8 @@ type View struct {
 	forwardSaving   bool
 	statusVisible   bool
 	statusCache     app.MonitorCache
+	monitorView     monitorView
+	windowHidden    bool
 	statusScroll    ui.ScrollState
 	statusScrollbar uikit.ScrollbarState
 
@@ -174,6 +176,7 @@ func New(deps Deps) *View {
 		sectionActive:       true,
 	}
 	v.SyncCatalog()
+	v.syncMonitoring(nil, false, true)
 	return v
 }
 
@@ -233,8 +236,8 @@ func (v *View) BeginFrame(c *ui.Context, pointer ui.Point, active bool) {
 	v.updatePaneClosures(c)
 	if active {
 		v.beginWorkspaceFrame(c)
-		v.updateSSHLatency(c)
 	}
+	v.syncMonitoring(c, active, v.windowHidden || c.WindowHidden() || active && !v.windowVisible())
 }
 
 // Render builds the SSH workspace body (split-pane terminals, port forwarding

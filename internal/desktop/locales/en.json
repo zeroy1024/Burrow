@@ -1611,6 +1611,7 @@
   "mcpCancelQueuedTasks": "• Cancel {count, plural, one {# queued task} other {# queued tasks}} and request cancellation of related running tasks.",
   "mcpStoppedTransferNotice": "MCP service stopped. {count, plural, one {# background transfer was paused and saved.} other {# background transfers were paused and saved.}} Restarting the service will not resume them automatically.",
   "sessionOpenTabsNotice": "This session is open in {count, plural, one {# tab} other {# tabs}}. Changes apply the next time you connect.",
+  "monitorProcessRanking": "Top {limit}",
   "monitorProcessesCount": "{count, plural, one {# process} other {# processes}} · CPU",
   "policyMatchCount": ", {count, plural, one {# match} other {# matches}} in total",
   "groupDeleteAndMove": "Delete group “{group}” and move its {count, plural, one {# item} other {# items}} to “{destination}”. Connection profiles, open sessions, and transfers will be retained.",

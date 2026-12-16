@@ -18,6 +18,58 @@ import (
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
 )
 
+func TestMonitorViewTracksFocusZoomAndVisibility(t *testing.T) {
+	core := app.New(app.Capabilities{}, app.DesktopProfile())
+	t.Cleanup(func() { _ = core.Close() })
+	v := New(Deps{App: core})
+	t.Cleanup(v.Close)
+	first := &remoteSession{state: connected, connection: core.NewTerminalGroup(profile.Endpoint{Host: "192.0.2.1"})}
+	second := &remoteSession{state: connected, connection: core.NewTerminalGroup(profile.Endpoint{Host: "192.0.2.2"})}
+	root := &terminalLayout{First: &terminalLayout{Session: first}, Second: &terminalLayout{Session: second}, Ratio: 0.5}
+	tab := &workspaceTab{paneTab: paneTab{Root: root, Focused: first}}
+	v.tabs.Items = []*workspaceTab{tab}
+	active := true
+	tester := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.BeginFrame(c, ui.Point{}, active)
+	}, 920, 630)
+	tester.Frame()
+	if v.monitorView.panel != nil || v.monitorView.footers[1] != second.connection {
+		t.Fatalf("missing visible footers: %+v", v.monitorView)
+	}
+	v.ToggleStatus()
+	tester.Frame()
+	if v.monitorView.panel != first.connection {
+		t.Fatal("panel did not follow focus")
+	}
+	tab.Focused, tab.Maximized = second, true
+	tester.Frame()
+	if v.monitorView.panel != second.connection || v.monitorView.footers[1] != nil {
+		t.Fatal("covered pane retained foreground sampling")
+	}
+	active = false
+	tester.Frame()
+	if v.monitorView.active || v.monitorView.panel != nil || v.monitorView.hidden {
+		t.Fatal("incorrect demand after switching page")
+	}
+	v.SyncMonitorWindow(true)
+	if !v.monitorView.hidden {
+		t.Fatal("native hide requires a frame")
+	}
+	active = true
+	v.SyncMonitorWindow(false)
+	tester.SetWindowHidden(true)
+	tester.Frame()
+	if !v.monitorView.hidden || v.monitorView.panel != nil {
+		t.Fatal("hidden frame restarted details")
+	}
+	tester.SetWindowHidden(false)
+	tester.Frame()
+	if v.monitorView.panel != second.connection {
+		t.Fatal("restoring did not refresh focused panel")
+	}
+}
+
 func TestViewPublicLifecycleWorkspaceSnapshotAndCloseByProfile(t *testing.T) {
 	var saveCount, dirtyCount int
 	core := app.New(app.Capabilities{}, app.DesktopProfile())

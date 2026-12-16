@@ -21,10 +21,10 @@ Platform-specific collectors provide a shared host-information and metrics model
 | Load | System load over 1, 5, and 15 minutes |
 | Memory | `MemTotal - MemAvailable`; cache is not all counted as used |
 | Network | Receive/transmit rate on the selected default-route interface, not a sum across interfaces |
-| Top processes | Up to four readable processes with the highest interval CPU use; one full core is 100%, and multithreaded processes may exceed it |
+| Top 10 processes | Up to ten readable processes ranked by interval CPU usage. One full core is 100%, and multithreaded processes may exceed it. |
 | Process count | Processes visible to the SSH account, independent of the Top collection budget |
 | System information | Hostname, kernel, and distribution come from shared host facts; uptime is live |
-| Root disk | Root mount device/filesystem and, when SFTP statvfs is available, capacity and utilization |
+| Root disk | Root device, filesystem and capacity. Like `df`, the displayed percentage excludes reserved blocks from the denominator and rounds up. |
 
 CPU, network, and process rates need two valid samples. Interface changes, counters moving backward, or changed process identities rebuild the corresponding baseline. Processes use PID plus start time to avoid mixing samples after PID reuse.
 
@@ -53,7 +53,7 @@ A collection has a five-second timeout. Failure does not affect SSH or clear pre
 
 Network selection prefers a valid IPv4 default route, otherwise IPv6. Missing default interfaces or ambiguity among lowest-metric routes do not trigger a substitute sum of bridges, VLANs, or virtual interfaces.
 
-Process visibility depends on account permissions, hidepid, and kernel configuration. If raw Top data exceeds its budget, the whole Top view is temporarily unavailable rather than presenting a truncated subset as a complete ranking.
+Process visibility depends on account permissions, hidepid, and kernel configuration. If compact process records exceed their budget, the ranking becomes unavailable and the process count remains visible.
 
 Root capacity requires SFTP statvfs and confirmation that SFTP and Shell see the same root mount. Missing SFTP, missing extensions, chroot isolation, or permissions do not prevent other metrics.
 
@@ -67,7 +67,17 @@ SOCKS proxies, SSH jump hosts, and the built-in WireGuard network stack display 
 
 **SSH health check** is separately opt-in: zero (the default, including old profiles) sends no requests. A positive interval enables an OpenSSH-style global request only after receive inactivity. Incoming SSH traffic resets the failure count; three observed idle check intervals without data end the transport. At most one request remains pending, even if the server ignores it. Enable this only for compatible servers; an unsupported request can itself cause some servers to disconnect. There are no vendor-specific exceptions.
 
-Basic metrics such as CPU, memory, and network sample roughly every two seconds. Linux process rankings and root mount details refresh roughly every ten seconds, with the last details shown between refreshes. Each monitoring Exec has a five-second timeout, with at most one request in flight. Actual intervals include collection time. Root capacity is probed roughly every ten seconds with an independent three-second timeout. Monitoring yields the channel when a terminal or SFTP channel opens on the same SSH connection, and skipped samples appear as gaps in the charts. Hidden windows and non-SSH pages do not start new latency samples. Server metrics continue while the window is hidden, minimized, or showing another page, until the last terminal on the connection closes, the connection ends, or the app quits.
+Panes that share a connection use the highest demand among them. Returning to a visible terminal or opening the panel requests an immediate sample and keeps the history. Process rankings need two detail readings, usually about two seconds apart on first open.
+
+| View | CPU, memory, network and load | Processes and root mount | Root capacity |
+|---|---|---|---|
+| Terminal followed by the panel | 2 s | 10 s | 30 s |
+| Other visible terminals | 2 s | Paused | Paused |
+| Background tab or covered by a maximized pane | 10 s | Paused | Paused |
+| Another page | 15 s | Paused | Paused |
+| Hidden or minimized window | 30 s | Paused | Paused |
+
+Intervals are approximate and include scheduling delays. Base readings have a five-second deadline and appear first. A separate detail command has a two-second deadline. Consecutive failures delay retries by 10, 20, 40 and then 60 seconds. Disk probes have a three-second timeout. By default capacity disappears after 35 seconds without a successful probe. Monitoring yields to terminal and SFTP opens. Skipped base readings leave gaps in the charts. Sampling ends with the last terminal, the connection or the app.
 
 ## Panel presentation
 
@@ -85,9 +95,9 @@ A connected terminal's pane footer shows latency, then the latest CPU and memory
 
 ## Development notes
 
-Main metrics read `/proc/stat`, `loadavg`, `meminfo`, `net/dev`, routes, `uptime`, process stat, and mountinfo. Host facts separately read `/proc/sys/kernel/hostname`, `/proc/sys/kernel/osrelease`, and literal `/etc/os-release` values. Both use fixed `/bin/sh` collection and record parsing. Except for `uname -m` in basic facts, collection uses shell built-ins, not `ps`, `top`, or `df`, and does not execute text returned by the server.
+The base command reads the CPU total and core count from `/proc/stat`, total and available memory from `meminfo`, interface counters, routes, uptime and load. A separate command samples CPU counters, root mounts and processes. It batches processes with the server's existing `awk` when available and uses `/bin/sh` built-ins otherwise. Only the PID, user and system CPU times, start time and name cross the wire for each process. Fixed scripts treat file contents as data.
 
-Raw process records have a 512 KiB budget within the existing 1 MiB Exec output limit. Root capacity uses an independent short-lived SFTP subsystem rather than a browsing/transfer client.
+Compact process records have a 512 KiB budget within the 1 MiB stdout limit per command. A short-lived SFTP channel handles root capacity independently of file browsing and transfers.
 
 Platform implementations live in `internal/infra/hostinfo`. `Collector` provides facts and creates a `Sampler`; `Sampler` retains differential baselines and outputs `Metrics`. Files end in `_host.go` so Go does not interpret them as local-target build constraints.
 

@@ -119,7 +119,7 @@ type FileIdentity interface {
 }
 
 type FilesystemStats struct {
-	Total, Free uint64
+	Total, Free, Reserved uint64
 }
 
 // FilesystemStatter is optional; it does not run remote utility programs.

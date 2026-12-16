@@ -17256,6 +17256,16 @@ func (msgs Messages) SessionOpenTabsNotice(count int) string {
 	return Catalog.Format(msgs.locale, "sessionOpenTabsNotice", map[string]any{"count": count})
 }
 
+// MonitorProcessRanking says "进程 Top {limit}"
+// in the language the app shows.
+func MonitorProcessRanking(limit int) string { return In(i18n.Locale()).MonitorProcessRanking(limit) }
+
+// MonitorProcessRanking says "进程 Top {limit}"
+// in the language of msgs.
+func (msgs Messages) MonitorProcessRanking(limit int) string {
+	return Catalog.Format(msgs.locale, "monitorProcessRanking", map[string]any{"limit": limit})
+}
+
 // MonitorProcessesCount says "{count} 个进程 · CPU"
 // in the language the app shows.
 func MonitorProcessesCount(count int) string { return In(i18n.Locale()).MonitorProcessesCount(count) }

@@ -2,6 +2,7 @@ package sshview
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -35,6 +36,33 @@ func TestServerStatusIdentifiesDisconnectedPinnedSession(t *testing.T) {
 		if _, ok := view.Find(label); !ok {
 			t.Errorf("server status did not show %q", label)
 		}
+	}
+}
+
+func TestMonitorTopTenScrollsAndShrinksToAvailableProcesses(t *testing.T) {
+	var scroll ui.ScrollState
+	metrics := hostinfo.Metrics{}
+	for i := 1; i <= 10; i++ {
+		metrics.Top = append(metrics.Top, hostinfo.Process{Name: fmt.Sprintf("worker-%d", i), CPU: float64(11 - i)})
+	}
+	const height = 220
+	view := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		uikit.SidePanel(c, uikit.SidePanelProps{Scroll: &scroll, ContentPaddingX: 16}, func() {
+			statusProcesses(c, theme.Current(), metrics, false, true)
+		})
+	}, 204, height)
+	if _, ok := view.Find(locales.MonitorProcessRanking(10)); !ok {
+		t.Fatal("missing Top 10 heading")
+	}
+	view.Scroll(100, 150, 0, 300)
+	if row, ok := view.Find("worker-10"); !ok || scroll.Y <= 0 || row.H <= 0 || row.Y+row.H > height {
+		t.Fatalf("tenth process is unreachable: row=%+v, scroll=%+v", row, scroll)
+	}
+	metrics.Top = metrics.Top[:2]
+	view.Frame()
+	if _, ok := view.Find("worker-2"); !ok || scroll.MaxY != 0 {
+		t.Fatal("short process list retained empty rows")
 	}
 }
 

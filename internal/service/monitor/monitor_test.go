@@ -119,8 +119,7 @@ type cadenceSampler struct {
 	calls chan bool
 }
 
-func (f cadenceSampler) Sample(ctx context.Context) (hostinfo.Metrics, error) {
-	f.clock.Advance(monitor.DefaultPollInterval)
+func (f cadenceSampler) SampleDetail(ctx context.Context) (hostinfo.Metrics, error) {
 	select {
 	case f.calls <- true:
 	case <-ctx.Done():
@@ -141,6 +140,145 @@ func (f cadenceSampler) SampleBase(ctx context.Context) (hostinfo.Metrics, error
 
 func (cadenceSampler) ResetDetailRates() {}
 
+type demandSampler struct {
+	*fakeSampler
+	details  atomic.Int32
+	detailFn func(context.Context, int) (hostinfo.Metrics, error)
+}
+
+func (d *demandSampler) SampleBase(ctx context.Context) (hostinfo.Metrics, error) {
+	m, err := d.Sample(ctx)
+	if d.details.Load() != 0 && d.detailFn == nil {
+		m.DiskKey = "root"
+	}
+	return m, err
+}
+
+func (d *demandSampler) SampleDetail(ctx context.Context) (hostinfo.Metrics, error) {
+	call := d.details.Add(1)
+	if d.detailFn != nil {
+		return d.detailFn(ctx, int(call))
+	}
+	return hostinfo.Metrics{CPU: f64(25), Processes: iptr(5), DiskKey: "root"}, nil
+}
+
+func (*demandSampler) ResetDetailRates() {}
+
+func TestMonitorDemandSwitchesWithoutLosingHistory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sampler := &demandSampler{fakeSampler: &fakeSampler{}}
+		svc := monitor.New(monitor.Options{NewSampler: func(hostinfo.Platform, hostinfo.Runner) hostinfo.Sampler { return sampler }})
+		defer svc.Close()
+		svc.SetDemand(monitor.Hidden, nil)
+		svc.Attach("host", nil, hostinfo.Linux)
+		synctest.Wait()
+		for _, tc := range []struct {
+			mode     monitor.Demand
+			interval time.Duration
+		}{{monitor.Hidden, 30 * time.Second}, {monitor.OtherPage, 15 * time.Second}, {monitor.BackgroundTab, 10 * time.Second}, {monitor.Footer, 2 * time.Second}} {
+			svc.SetDemand(tc.mode, nil)
+			synctest.Wait()
+			count := sampler.sampleCalls.Load()
+			time.Sleep(tc.interval - time.Millisecond)
+			synctest.Wait()
+			if sampler.sampleCalls.Load() != count {
+				t.Fatalf("early poll in mode %v", tc.mode)
+			}
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+			snap, _ := svc.Snapshot("host")
+			if sampler.sampleCalls.Load() != count+1 || sampler.details.Load() != 0 || sampler.diskCalls.Load() != 0 || snap.Metrics.CPU == nil {
+				t.Fatalf("bad cadence or lost baseline in mode %v: %+v", tc.mode, snap)
+			}
+		}
+		before, _ := svc.Snapshot("host")
+		svc.SetDemand(monitor.BackgroundTab, map[string]monitor.Demand{"host": monitor.Panel})
+		synctest.Wait()
+		panel, _ := svc.Snapshot("host")
+		if sampler.details.Load() != 1 || panel.Disk == nil || len(panel.History.CPU) != len(before.History.CPU)+1 {
+			t.Fatalf("panel did not refresh immediately or duplicated history: %+v", panel)
+		}
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		if sampler.details.Load() != 4 || sampler.diskCalls.Load() != 2 {
+			t.Fatalf("30s panel details=%d disk=%d", sampler.details.Load(), sampler.diskCalls.Load())
+		}
+		svc.SetDemand(monitor.Footer, nil)
+		synctest.Wait()
+		time.Sleep(32 * time.Second)
+		synctest.Wait()
+		if sampler.details.Load() != 4 || sampler.diskCalls.Load() != 2 {
+			t.Fatal("closed panel continued collecting details")
+		}
+	})
+}
+
+func TestDetailTimeoutKeepsBaseLiveAndBacksOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sampler := &demandSampler{fakeSampler: &fakeSampler{}, detailFn: func(ctx context.Context, n int) (hostinfo.Metrics, error) {
+			if n == 1 {
+				<-ctx.Done()
+				return hostinfo.Metrics{}, ctx.Err()
+			}
+			return hostinfo.Metrics{Processes: iptr(7)}, nil
+		}}
+		svc := monitor.New(monitor.Options{NewSampler: func(hostinfo.Platform, hostinfo.Runner) hostinfo.Sampler { return sampler }})
+		defer svc.Close()
+		svc.Attach("host", nil, hostinfo.Linux)
+		synctest.Wait()
+		if r := svc.Readings("host"); r.CPU == nil {
+			t.Fatal("base blocked on details")
+		}
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		snap, _ := svc.Snapshot("host")
+		if !snap.Fresh || snap.LastError != nil || snap.Metrics.CPU == nil || len(snap.History.CPU) != 6 || sampler.details.Load() != 1 || !slices.Contains(snap.UnavailableMetrics(), hostinfo.MetricTopProcesses) {
+			t.Fatalf("timeout interrupted base or retried too soon: %+v", snap)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		snap, _ = svc.Snapshot("host")
+		if sampler.details.Load() != 2 || snap.Metrics.Processes == nil || *snap.Metrics.Processes != 7 || snap.Metrics.Memory == nil || len(snap.UnavailableMetrics()) != 0 {
+			t.Fatalf("details did not recover: %+v", snap)
+		}
+	})
+}
+
+func TestClosingPanelCancelsOnlyPendingDetail(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		canceled := make(chan struct{})
+		sampler := &demandSampler{fakeSampler: &fakeSampler{}, detailFn: func(ctx context.Context, n int) (hostinfo.Metrics, error) {
+			if n == 1 {
+				<-ctx.Done()
+				close(canceled)
+				return hostinfo.Metrics{}, ctx.Err()
+			}
+			return hostinfo.Metrics{Processes: iptr(7)}, nil
+		}}
+		svc := monitor.New(monitor.Options{NewSampler: func(hostinfo.Platform, hostinfo.Runner) hostinfo.Sampler { return sampler }})
+		defer svc.Close()
+		svc.Attach("host", nil, hostinfo.Linux)
+		synctest.Wait()
+		svc.SetDemand(monitor.Footer, nil)
+		synctest.Wait()
+		select {
+		case <-canceled:
+		default:
+			t.Fatal("closing the panel left the detail command running")
+		}
+		snap, _ := svc.Snapshot("host")
+		if !snap.Fresh || snap.LastError != nil || snap.Metrics.CPU == nil || len(snap.UnavailableMetrics()) != 0 {
+			t.Fatalf("detail cancellation invalidated base: %+v", snap)
+		}
+		svc.SetDemand(monitor.Panel, nil)
+		synctest.Wait()
+		snap, _ = svc.Snapshot("host")
+		if sampler.details.Load() != 2 || snap.Metrics.Processes == nil {
+			t.Fatal("reopening the panel did not refresh details")
+		}
+	})
+}
+
 func TestLinuxDetailSamplesRunLessOftenThanBaseSamples(t *testing.T) {
 	clock := newFakeClock(time.Unix(100, 0))
 	sampler := cadenceSampler{fakeSampler: &fakeSampler{}, clock: clock, calls: make(chan bool, 32)}
@@ -153,7 +291,7 @@ func TestLinuxDetailSamplesRunLessOftenThanBaseSamples(t *testing.T) {
 	defer svc.Close()
 	svc.Attach("linux", nil, hostinfo.Linux)
 	deadline := time.After(time.Second)
-	for index, want := range []bool{true, true, false, false, false, false, true} {
+	for index, want := range []bool{false, true, false, true, false, false, false, false, false, true} {
 		select {
 		case full := <-sampler.calls:
 			if full != want {
@@ -251,6 +389,8 @@ func TestDiskUsagePercentGuardsInvalidStats(t *testing.T) {
 		nil,
 		{Total: 0, Free: 0},
 		{Total: 100, Free: 200},
+		{Total: 100, Free: 25, Reserved: 26},
+		{Total: 100, Free: 100, Reserved: 100},
 	} {
 		pct, used, total, ok := monitor.DiskUsagePercent(invalid)
 		if ok || pct != 0 || used != 0 || total != 0 || math.IsNaN(pct) {
@@ -261,6 +401,10 @@ func TestDiskUsagePercentGuardsInvalidStats(t *testing.T) {
 	pct, used, total, ok := monitor.DiskUsagePercent(&hostinfo.Usage{Total: 1000, Free: 250})
 	if !ok || used != 750 || total != 1000 || math.Abs(pct-75.0) > 1e-9 {
 		t.Fatalf("DiskUsagePercent(1000,250) = (%v, %d, %d, %v), want (75, 750, 1000, true)", pct, used, total, ok)
+	}
+	pct, used, total, ok = monitor.DiskUsagePercent(&hostinfo.Usage{Total: 1000, Free: 280, Reserved: 100})
+	if !ok || used != 720 || total != 1000 || pct != 80 {
+		t.Fatalf("reserved blocks should only change the percentage: %v %d %d %v", pct, used, total, ok)
 	}
 }
 

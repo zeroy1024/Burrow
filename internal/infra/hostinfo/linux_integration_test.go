@@ -56,7 +56,7 @@ type fixtureFiles struct{ client fileclient.Client }
 
 func (f fixtureFiles) StatFilesystem(ctx context.Context, name string) (hostinfo.Usage, error) {
 	stats, err := f.client.(fileclient.FilesystemStatter).StatFilesystem(ctx, name)
-	return hostinfo.Usage{Total: stats.Total, Free: stats.Free}, err
+	return hostinfo.Usage{Total: stats.Total, Free: stats.Free, Reserved: stats.Reserved}, err
 }
 
 func (f fixtureFiles) ReadFile(ctx context.Context, name string, read func(io.Reader) error) error {

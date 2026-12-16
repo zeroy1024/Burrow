@@ -41,11 +41,9 @@ func TestLinuxProcessRatesRestartAfterGapDuringSample(t *testing.T) {
 				now = now.Add(elapsed)
 				reads++
 				used, idle := reads*100, reads*300
-				frame := fmt.Sprintf("__SSH_DESK_MONITOR_V2__\x00cpu\x00cpu %d 0 0 %d\ncpu0 %d 0 0 %d\n\x00", used, idle, used, idle)
+				frame := fmt.Sprintf("__SSH_DESK_MONITOR_V3__\x00cpu\x00cpu %d 0 0 %d\x00cores\x001\x00", used, idle)
 				if strings.Contains(command, "/proc/[0-9]*") {
-					fields := strings.Fields("S " + strings.Repeat("0 ", 19))
-					fields[11], fields[19] = fmt.Sprint(reads*reads*10), "1"
-					frame += "processes\x001\x00top\x00ok\x00p/7\x007 (fixture) " + strings.Join(fields, " ") + "\n\x00"
+					frame += "processes\x001\x00top\x00" + fmt.Sprintf("7 %d 0 1 fixture\nok\x00", reads*reads*10)
 				}
 				return []byte(frame)
 			}}

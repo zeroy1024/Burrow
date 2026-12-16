@@ -675,6 +675,13 @@ func Run(cfg Config) (runErr error) {
 			Content:              ui.View(s.view),
 		})
 		s.windowAtomic.Store(s.window)
+		s.window.OnHide(func() { s.ssh.SyncMonitorWindow(true) })
+		s.window.OnMinimize(func() { s.ssh.SyncMonitorWindow(true) })
+		resumeMonitor := func() {
+			s.ssh.SyncMonitorWindow(!s.window.IsVisible() || s.window.IsMinimized())
+		}
+		s.window.OnShow(resumeMonitor)
+		s.window.OnRestore(resumeMonitor)
 		s.windowMaterial = material
 		s.syncWindowMaterial()
 		s.window.OnClose(func(e *mygo.CloseEvent) {

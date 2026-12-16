@@ -375,12 +375,13 @@ func (c *sftpClient) StatFilesystem(ctx context.Context, name string) (Filesyste
 		if err != nil {
 			return FilesystemStats{}, err
 		}
-		if stat.Frsize == 0 || stat.Blocks == 0 || stat.Bfree > stat.Blocks ||
+		if stat.Frsize == 0 || stat.Blocks == 0 || stat.Bfree > stat.Blocks || stat.Bavail > stat.Bfree ||
 			stat.Blocks > ^uint64(0)/stat.Frsize {
 			return FilesystemStats{}, errors.New("SFTP server returned invalid filesystem statistics")
 		}
 		return FilesystemStats{
 			Total: stat.Blocks * stat.Frsize, Free: stat.Bfree * stat.Frsize,
+			Reserved: (stat.Bfree - stat.Bavail) * stat.Frsize,
 		}, nil
 	})
 }

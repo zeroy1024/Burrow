@@ -8,7 +8,7 @@ import (
 )
 
 func FuzzHostinfoParsers(f *testing.F) {
-	f.Add("__SSH_DESK_MONITOR_V2__\x00cpu\x00cpu  10 2 3 40 0 0 0\ncpu0 5 1 1 20\n\x00memory\x00MemTotal: 1024 kB\nMemAvailable: 512 kB\n\x00")
+	f.Add("__SSH_DESK_MONITOR_V3__\x00cpu\x00cpu  10 2 3 40 0 0 0\x00cores\x001\x00memory\x00MemTotal: 1024 kB\nMemAvailable: 512 kB\n\x00")
 	f.Add("__BURROW_WINDOWS_FACTS_V2__hostname=d2luLWJveA==;caption=V2luZG93cyAxMQ==;version=MTAuMC4yMjYyMQ==;arch=QU1ENjQ=")
 	f.Add("1 1 8:1 / / rw - ext4 /dev/sda1 rw\n")
 	f.Add("PRETTY_NAME=\"Ubuntu 24.04\"\nID=ubuntu\nVERSION_ID=\"24.04\"\n")

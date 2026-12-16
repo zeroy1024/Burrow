@@ -65,6 +65,27 @@ func TestDisplaySnapshotTracksTimeRevisionAndDetach(t *testing.T) {
 	}
 }
 
+func TestDiskExpiresIndependentlyOfLiveBaseAndSnapshotRevision(t *testing.T) {
+	now := time.Unix(200, 0)
+	s := displayFixture(&now, 1)
+	tgt := s.targets["sample"]
+	tgt.metrics.DiskKey, tgt.diskIdentity = "root", "root"
+	tgt.diskStats = &hostinfo.Usage{Total: 1000, Free: 280, Reserved: 100}
+	tgt.diskUpdatedAt = now.Add(-34 * time.Second)
+	var cache SnapshotCache
+	first, _ := s.CachedSnapshot("sample", &cache)
+	if first.DiskPercent == nil || *first.DiskPercent != 80 {
+		t.Fatalf("expected fresh disk: %+v", first)
+	}
+	tgt.freshUntil = now.Add(DefaultSampleTimeout)
+	now = now.Add(time.Second)
+	cached, _ := s.CachedSnapshot("sample", &cache)
+	direct, _ := s.Snapshot("sample")
+	if !cached.Fresh || cached.Disk != nil || cached.DiskPercent != nil || cached.DiskTotal != 0 || direct.Disk != nil {
+		t.Fatalf("stale disk displayed with live base: %+v", cached)
+	}
+}
+
 func BenchmarkMonitorDisplay(b *testing.B) {
 	now := time.Unix(200, 0)
 	s := displayFixture(&now, 120)

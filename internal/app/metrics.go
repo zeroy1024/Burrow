@@ -16,6 +16,7 @@ type (
 
 const (
 	DefaultHistoryWindow = monitor.DefaultHistoryWindow
+	TopProcessLimit      = hostinfo.TopProcessLimit
 	MetricDisk           = monitor.MetricDisk
 	MetricCPU            = hostinfo.MetricCPU
 	MetricLoad           = hostinfo.MetricLoad
@@ -48,4 +49,24 @@ func ParseLoad(load string, cores int) (fields []string, load1m *float64, high b
 
 func FilesystemLabel(device, filesystem string) string {
 	return monitor.FilesystemLabel(device, filesystem)
+}
+
+// SetTerminalMonitorView uses one demand per connection even when its panes
+// appear in several tabs. The focused panel wins over visible footers.
+func (a *App) SetTerminalMonitorView(hidden, active bool, footers []*TerminalGroup, panel *TerminalGroup) {
+	switch {
+	case hidden:
+		a.monitor.SetDemand(monitor.Hidden, nil)
+	case !active:
+		a.monitor.SetDemand(monitor.OtherPage, nil)
+	default:
+		visible := make(map[string]monitor.Demand, len(footers))
+		for _, group := range footers {
+			visible[group.monitorKey()] = monitor.Footer
+		}
+		if panel != nil {
+			visible[panel.monitorKey()] = monitor.Panel
+		}
+		a.monitor.SetDemand(monitor.BackgroundTab, visible)
+	}
 }

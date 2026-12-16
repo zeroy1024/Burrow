@@ -50,10 +50,10 @@ func (m mockDiagnosticsRunner) Files(context.Context) (Files, error) {
 
 func TestShellCommandHasNoNewlinesAndPassesShellSyntax(t *testing.T) {
 	for name, cmd := range map[string]string{
-		"monitorCommand":     monitorCommand,
-		"monitorBaseCommand": monitorBaseCommand,
-		"hostFactsCommand":   hostFactsCommand,
-		"darwinFactsCommand": darwinFactsCommand,
+		"monitorDetailCommand": monitorDetailCommand,
+		"monitorBaseCommand":   monitorBaseCommand,
+		"hostFactsCommand":     hostFactsCommand,
+		"darwinFactsCommand":   darwinFactsCommand,
 	} {
 		if strings.ContainsAny(cmd, "\r\n") {
 			t.Fatalf("%s contains raw newline: %q", name, cmd)
@@ -62,10 +62,10 @@ func TestShellCommandHasNoNewlinesAndPassesShellSyntax(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		// Verify /bin/sh parses the inner command without syntax errors.
 		for name, script := range map[string]string{
-			"monitorScript":     monitorScript,
-			"monitorBaseScript": monitorBaseScript,
-			"hostFactsScript":   hostFactsScript,
-			"darwinFactsScript": darwinFactsScript,
+			"monitorDetailScript": monitorDetailScript,
+			"monitorBaseScript":   monitorBaseScript,
+			"hostFactsScript":     hostFactsScript,
+			"darwinFactsScript":   darwinFactsScript,
 		} {
 			cmd := shellCommand(script)
 			inner := strings.TrimPrefix(cmd, "exec /bin/sh -c '")
@@ -110,19 +110,73 @@ emit_file missing "$1.missing" "$2"
 	}
 }
 
+func TestLinuxCompactCommands(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a POSIX shell")
+	}
+	dir := t.TempDir()
+	write := func(path, data string) {
+		t.Helper()
+		path = filepath.Join(dir, "proc", path)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("sys/kernel/ostype", "Linux\n")
+	write("stat", "cpu 20 0 10 70 5 0 0 0 9 2\ncpu0 20 0 10 70\nintr 0"+strings.Repeat(" 0", 40000)+"\n")
+	write("meminfo", "MemTotal: 1000 kB\nMemFree: 123 kB\nMemAvailable: 500 kB\n")
+	write("uptime", "321.0 1.0\n")
+	write("loadavg", "1 2 3 1/4 5\n")
+	write("net/route", "eth0\t00000000\t12345678\t0003\t0\t0\t10\t00000000\n")
+	write("net/dev", "eth0: 123 0 0 0 0 0 0 0 456 0 0 0 0 0 0 0\n")
+	write("self/mountinfo", "1 0 8:1 / / rw - ext4 /dev/root rw\n")
+	write("7/stat", "7 (job )\n* (x)) S "+strings.Repeat("0 ", 10)+"42 7 "+strings.Repeat("0 ", 6)+"123456789012345 0 0\n")
+	write("8/stat", "8 (vanished) X\n")
+	run := func(command string, builtins bool) linuxSample {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", strings.ReplaceAll(command, "/proc/", "./proc/"))
+		cmd.Dir = dir
+		if builtins {
+			cmd.Env = []string{"PATH=/nonexistent"}
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil || len(out) > 512 {
+			t.Fatalf("compact command: %v, %d bytes: %.250q", err, len(out), out)
+		}
+		sample, err := parseMonitorSample(string(out))
+		if err != nil {
+			t.Fatalf("invalid frame %q: %v", out, err)
+		}
+		return sample
+	}
+	base := run(monitorBaseCommand, true)
+	if !base.hasCPU || base.cpuTotal != 105 || base.cpuIdle != 75 || base.metrics.cores != 1 ||
+		!base.hasNetwork || base.bytesIn != 123 || base.bytesOut != 456 || base.metrics.memoryUsed != 500*1024 {
+		t.Fatalf("incorrect base counters: %+v", base)
+	}
+	for _, builtins := range []bool{false, true} {
+		detail := run(monitorDetailCommand, builtins)
+		p := detail.processes[monitorProcessID{pid: 7, start: 123456789012345}]
+		if p.name != "job ) * (x)" || p.ticks != 49 || len(detail.processes) != 1 || detail.metrics.processes != 2 || detail.metrics.root.identity == "" {
+			t.Fatalf("builtins=%v, unexpected detail: %+v", builtins, detail)
+		}
+	}
+}
+
 func TestLinuxBaseSampleKeepsDetailAndSeparateRateBaselines(t *testing.T) {
 	runner := &mockExecCommandRunner{}
 	sampler := &linuxSampler{r: runner}
 	read := func(full bool, used, idle, ticks int) Metrics {
 		t.Helper()
-		payload := fmt.Sprintf("__SSH_DESK_MONITOR_V2__\x00cpu\x00cpu %d 0 0 %d\ncpu0 %d 0 0 %d\n\x00",
-			used, idle, used, idle)
+		payload := fmt.Sprintf("__SSH_DESK_MONITOR_V3__\x00cpu\x00cpu %d 0 0 %d\x00cores\x001\x00",
+			used, idle)
 		sample := sampler.SampleBase
 		if full {
-			fields := strings.Fields("S " + strings.Repeat("0 ", 19))
-			fields[11], fields[19] = fmt.Sprint(ticks), "1"
-			payload += "mounts\x001 0 8:1 / / rw - ext4 /dev/root rw\n\x00processes\x001\x00top\x00ok\x00" +
-				"p/7\x007 (fixture) " + strings.Join(fields, " ") + "\n\x00"
+			payload += "mounts\x001 0 8:1 / / rw - ext4 /dev/root rw\n\x00processes\x001\x00top\x00" +
+				fmt.Sprintf("7 %d 0 1 fixture\nok\x00", ticks)
 			sample = sampler.Sample
 		}
 		runner.result.Stdout = []byte(payload)
@@ -148,6 +202,27 @@ func TestLinuxBaseSampleKeepsDetailAndSeparateRateBaselines(t *testing.T) {
 	base = read(false, 400, 1300, 0)
 	if len(base.Top) != 1 || base.Top[0] != second.Top[0] || slices.Contains(base.Unavailable, MetricMount) {
 		t.Fatalf("base sample lost the last detailed reading: %+v", base)
+	}
+}
+
+func TestMonitorTopTenRanksByIntervalAndBreaksTiesByPID(t *testing.T) {
+	previous := linuxSample{hasCPU: true, cpuTotal: 100, processes: make(map[monitorProcessID]monitorProcess)}
+	current := linuxSample{hasCPU: true, cpuTotal: 200, processes: make(map[monitorProcessID]monitorProcess)}
+	previous.metrics.cores, current.metrics.cores = 1, 1
+	for pid := 1; pid <= 12; pid++ {
+		id := monitorProcessID{pid: pid, start: 1}
+		before := uint64(1000 - 20*pid)
+		previous.processes[id] = monitorProcess{ticks: before}
+		current.processes[id] = monitorProcess{name: fmt.Sprint(pid), ticks: before + uint64(max(3, pid))}
+	}
+	completeMonitorTop(&current, &previous)
+	var got []string
+	for _, p := range current.metrics.top {
+		got = append(got, p.name)
+	}
+	want := []string{"12", "11", "10", "9", "8", "7", "6", "5", "4", "1"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ranked PIDs = %v, want %v", got, want)
 	}
 }
 
@@ -190,7 +265,8 @@ func TestMonitorRateClampingAndFiniteGuards(t *testing.T) {
 	prevTiny := *prev
 	prevTiny.metrics.uptime = ptrFloat(0)
 
-	completeMonitorRates(&curr, &prevTiny, &prevTiny)
+	completeMonitorRates(&curr, &prevTiny)
+	completeMonitorTop(&curr, &prevTiny)
 	if curr.metrics.cpu == nil || math.IsNaN(*curr.metrics.cpu) || math.IsInf(*curr.metrics.cpu, 0) {
 		t.Fatalf("unexpected CPU metric: %v", curr.metrics.cpu)
 	}
@@ -211,7 +287,8 @@ func TestMonitorRateClampingAndFiniteGuards(t *testing.T) {
 			{pid: 1, start: 10}: {name: "burst", ticks: 120},
 		},
 	}
-	completeMonitorRates(&idleBack, prev, prev)
+	completeMonitorRates(&idleBack, prev)
+	completeMonitorTop(&idleBack, prev)
 	if idleBack.metrics.cpu != nil {
 		t.Fatalf("expected nil overall CPU when idle decreased, got %v", *idleBack.metrics.cpu)
 	}
@@ -286,8 +363,8 @@ func TestHostinfoToleratesBenignLoginStderrWhenFramedOutputValid(t *testing.T) {
 	}
 
 	// Linux sampler also tolerates benign stderr when framed monitor output parses cleanly.
-	samplePayload := "__SSH_DESK_MONITOR_V2__\x00" +
-		"cpu\x00cpu  100 0 50 850 0 0 0 0\ncpu0 100 0 50 850 0 0 0 0\n\x00" +
+	samplePayload := "__SSH_DESK_MONITOR_V3__\x00" +
+		"cpu\x00cpu  100 0 50 850 0 0 0 0\x00cores\x001\x00" +
 		"memory\x00MemTotal: 1000 kB\nMemAvailable: 500 kB\n\x00" +
 		"network\x00\x00route\x00\x00route6\x00\x00" +
 		"uptime\x00123.45 0.00\n\x00" +

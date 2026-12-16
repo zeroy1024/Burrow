@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +15,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 )
 
-// Linux reads /proc through POSIX shell builtins, so it needs no procps.
+// Linux needs no procps. Use one awk for process batches when available.
 
 const (
 	linuxMountInfoPath  = "/proc/self/mountinfo"
@@ -44,49 +44,61 @@ func (s *linuxSampler) Reset() {
 }
 
 func (s *linuxSampler) ResetDetailRates() {
-	if s.previousDetail != nil && s.previousDetail == s.previous {
-		s.previousDetail.metrics.top = nil
-		return
-	}
 	s.previousDetail = nil
 }
 
 func (s *linuxSampler) Sample(ctx context.Context) (Metrics, error) {
-	return s.sample(ctx, monitorCommand, true)
+	if _, err := s.SampleBase(ctx); err != nil {
+		return Metrics{}, err
+	}
+	return s.SampleDetail(ctx)
 }
 
 func (s *linuxSampler) SampleBase(ctx context.Context) (Metrics, error) {
-	return s.sample(ctx, monitorBaseCommand, false)
-}
-
-func (s *linuxSampler) sample(ctx context.Context, command string, detail bool) (Metrics, error) {
-	var sample linuxSample
-	err := execFramed(ctx, s.r, command, func(output string) error {
-		var parseErr error
-		sample, parseErr = parseMonitorSample(output)
-		return parseErr
-	})
+	sample, err := s.read(ctx, monitorBaseCommand)
 	if err != nil {
 		if !errors.Is(err, ErrSamplingDeferred) {
 			s.Reset()
 		}
 		return Metrics{}, err
 	}
-	if detail {
-		completeMonitorRates(&sample, s.previous, s.previousDetail)
-		s.previousDetail = &sample
-	} else {
-		completeMonitorRates(&sample, s.previous, nil)
-		if previous := s.previousDetail; previous != nil {
-			m, old := &sample.metrics, previous.metrics
-			m.root, m.diskDevice, m.filesystem = old.root, old.diskDevice, old.filesystem
-			m.processes, m.hasProcesses, m.top = old.processes, old.hasProcesses, old.top
-			sample.processes = previous.processes
-			sample.refreshAvailability()
-		}
-	}
+	completeMonitorRates(&sample, s.previous)
 	s.previous = &sample
-	return sample.metrics.export(), nil
+	return s.current(), nil
+}
+
+func (s *linuxSampler) SampleDetail(ctx context.Context) (Metrics, error) {
+	sample, err := s.read(ctx, monitorDetailCommand)
+	if err != nil {
+		if !errors.Is(err, ErrSamplingDeferred) {
+			s.ResetDetailRates()
+		}
+		return Metrics{}, err
+	}
+	completeMonitorTop(&sample, s.previousDetail)
+	s.previousDetail = &sample
+	return s.current(), nil
+}
+
+func (s *linuxSampler) read(ctx context.Context, command string) (linuxSample, error) {
+	var sample linuxSample
+	err := execFramed(ctx, s.r, command, func(output string) error {
+		var parseErr error
+		sample, parseErr = parseMonitorSample(output)
+		return parseErr
+	})
+	return sample, err
+}
+
+func (s *linuxSampler) current() Metrics {
+	sample := *s.previous
+	if detail := s.previousDetail; detail != nil {
+		m, old := &sample.metrics, detail.metrics
+		m.root, m.diskDevice, m.filesystem = old.root, old.diskDevice, old.filesystem
+		m.processes, m.hasProcesses, m.top = old.processes, old.hasProcesses, old.top
+	}
+	sample.refreshAvailability(s.previousDetail)
+	return sample.metrics.export()
 }
 
 // Disk uses a separate short-lived SFTP channel. An SFTP server can be
@@ -169,7 +181,7 @@ func monitorNumber(text string) (float64, bool) {
 }
 
 // The login shell only launches /bin/sh. The collector uses POSIX shell builtins
-// exclusively, emits NUL-delimited records, and never evaluates file contents.
+// for file reads, emits NUL-delimited records, and never evaluates file contents.
 // Per-file and process budgets keep an oversized optional section below Exec's
 // output limit without discarding the other metrics.
 // Chunking limits how often the shell recopies the accumulated file.
@@ -205,21 +217,49 @@ emit_file() {
 }
 `
 
-const linuxCollectorPrelude = linuxCollectorShell + `
+const linuxProcCheck = `
 if ! { IFS= read -r monitor_os < /proc/sys/kernel/ostype; } 2>/dev/null || [ "$monitor_os" != Linux ]; then
   printf 'error\000linux_proc_unavailable\000'
   exit 0
 fi
 `
 
-const monitorBaseScript = "printf '__SSH_DESK_MONITOR_V2__\\000'\n" + linuxCollectorPrelude + `
-emit_file cpu /proc/stat 65536
-emit_file memory /proc/meminfo 16384
-emit_file network /proc/net/dev 65536
-emit_file route /proc/net/route 65536
-emit_file route6 /proc/net/ipv6_route 65536
-emit_file uptime /proc/uptime 1024
-emit_file load /proc/loadavg 1024
+const monitorPrelude = `LC_ALL=C
+export LC_ALL
+printf '__SSH_DESK_MONITOR_V3__\000'
+monitor_nl=$(printf '\n.')
+monitor_nl=${monitor_nl%.}
+` + linuxProcCheck + `
+cpu=
+cores=0
+{
+  while read -r key rest; do
+    case "$key" in cpu) cpu="cpu $rest" ;; cpu[0-9]*) cores=$((cores+1)) ;; *) break ;; esac
+  done < /proc/stat
+} 2>/dev/null
+printf 'cpu\000%s\000cores\000%s\000' "$cpu" "$cores"
+`
+
+const monitorBaseScript = monitorPrelude + `
+emit_rows() {
+  rows=
+  {
+    while IFS= read -r line; do
+      case "$line" in $3|$4) ;; *) continue ;; esac
+      if [ $((${#rows} + ${#line} + 1)) -gt 65536 ]; then rows=; break; fi
+      rows="$rows$line$monitor_nl"
+      if [ "$1" = memory ] && [ "${line%%:*}" = MemAvailable ]; then break; fi
+    done < "$2"
+  } 2>/dev/null
+  printf '%s\000%s\000' "$1" "$rows"
+}
+emit_rows memory /proc/meminfo 'MemTotal:*' 'MemAvailable:*'
+emit_rows network /proc/net/dev '*:*'
+emit_rows route /proc/net/route '*[[:space:]]00000000[[:space:]]*'
+emit_rows route6 /proc/net/ipv6_route '00000000000000000000000000000000 00 *'
+{ IFS= read -r uptime < /proc/uptime; } 2>/dev/null || uptime=
+{ IFS= read -r load < /proc/loadavg; } 2>/dev/null || load=
+printf 'uptime\000%.1024s\000load\000%.1024s\000' "$uptime" "$load"
 `
 
 const linuxRootMountShell = `
@@ -237,23 +277,67 @@ emit_root_mounts() {
 }
 `
 
-var monitorScript = monitorBaseScript + linuxRootMountShell + `
+// comm may contain spaces, newlines and closing parentheses. Strip through
+// the last ") " before splitting the numeric tail, with globbing disabled.
+var monitorDetailScript = monitorPrelude + linuxRootMountShell + `
 emit_root_mounts ` + linuxMountInfoPath + ` ` + strconv.Itoa(linuxRootMountLimit) + `
-monitor_count=0
-monitor_bytes=0
-monitor_top=ok
-for monitor_dir in /proc/[0-9]*; do
-  [ -d "$monitor_dir" ] || continue
-  monitor_count=$((monitor_count + 1))
-  [ "$monitor_top" = ok ] || continue
-  read_file "$monitor_dir/stat" 4096
-  [ -n "$monitor_body" ] || continue
-  monitor_id="p/${monitor_dir##*/}"
-  monitor_bytes=$((monitor_bytes + ${#monitor_id} + ${#monitor_body} + 2))
-  if [ "$monitor_bytes" -gt 524288 ]; then monitor_top=limit; continue; fi
-  printf '%s\000%s\000' "$monitor_id" "$monitor_body"
-done
-printf 'processes\000%s\000top\000%s\000' "$monitor_count" "$monitor_top"
+set -- /proc/[0-9]*
+if [ "$#" = 1 ] && [ ! -d "$1" ]; then set --; fi
+printf 'processes\000%s\000top\000' "$#"
+if command -v awk >/dev/null 2>&1; then
+  printf '%s\n' "$@" | awk '/\/[0-9]+$/ {
+    file=$0 "/stat"
+    body=""
+    while ((getline line < file) > 0) {
+      if (length(body)+length(line)>4096) {body=""; break}
+      body=body (body=="" ? "" : " ") line
+    }
+    close(file)
+    if (body !~ /^[0-9]+ \(.*\) /) next
+    pid=$0
+    sub(/^.*\//, "", pid)
+    if (index(body, pid " (")!=1) next
+    tail=body
+    sub(/^.*\) /, "", tail)
+    if (split(tail, f, " ")<20) next
+    sub(/^[0-9]+ \(/, "", body)
+    sub(/\)[^)]*$/, "", body)
+    record=pid " " f[12] " " f[13] " " f[20] " " body
+    bytes+=length(record)+1
+    if (bytes>524288) exit
+    records[++n]=record
+  } END {
+    if (bytes>524288) {printf "limit"; exit}
+    for (i=1; i<=n; i++) print records[i]
+    printf "ok"
+  }' || exit 1
+else
+  set -f
+  bytes=0
+  state=ok
+  for dir in "$@"; do
+    body=
+    {
+      while IFS= read -r line; do
+        if [ $((${#body} + ${#line})) -gt 4096 ]; then body=; break; fi
+        body="$body${body:+ }$line"
+      done < "$dir/stat"
+    } 2>/dev/null
+    pid=${dir##*/}
+    case "$body" in "$pid ("*") "*) ;; *) continue ;; esac
+    fields=${body##*\) }
+    name=${body%\)*}
+    name=${name#*\(}
+    set -- $fields
+    [ "$#" -ge 20 ] || continue
+    row="$pid ${12} ${13} ${20} $name"
+    bytes=$((bytes + ${#row} + 1))
+    if [ "$bytes" -gt 524288 ]; then state=limit; break; fi
+    printf '%s\n' "$row"
+  done
+  printf '%s' "$state"
+fi
+printf '\000'
 `
 
 func shellCommand(script string) string {
@@ -288,8 +372,8 @@ func shellCommand(script string) string {
 }
 
 var (
-	monitorCommand     = shellCommand(monitorScript)
-	monitorBaseCommand = shellCommand(monitorBaseScript)
+	monitorDetailCommand = shellCommand(monitorDetailScript)
+	monitorBaseCommand   = shellCommand(monitorBaseScript)
 )
 
 type monitorRoot struct {
@@ -307,7 +391,7 @@ type monitorProcess struct {
 }
 
 func parseMonitorSample(output string) (linuxSample, error) {
-	sections, err := parseRecords(output, "__SSH_DESK_MONITOR_V2__")
+	sections, err := parseRecords(output, "__SSH_DESK_MONITOR_V3__")
 	if err != nil {
 		return linuxSample{}, err
 	}
@@ -344,7 +428,7 @@ func parseMonitorSections(sections map[string]string) linuxSample {
 	metrics := &sample.metrics
 	metrics.root = parseMonitorRoot(sections["mounts"])
 	metrics.diskDevice, metrics.filesystem = metrics.root.device, metrics.root.filesystem
-	parseMonitorCPU(&sample, sections["cpu"])
+	parseMonitorCPU(&sample, sections["cpu"], sections["cores"])
 	parseMonitorMemory(metrics, sections["memory"])
 	metrics.networkInterface = monitorRouteInterface(sections["route"], sections["route6"])
 	for _, line := range strings.Split(sections["network"], "\n") {
@@ -380,23 +464,22 @@ func parseMonitorSections(sections map[string]string) linuxSample {
 	if count, err := strconv.Atoi(sections["processes"]); err == nil && count >= 0 {
 		metrics.processes, metrics.hasProcesses = count, true
 	}
-	if sections["top"] == "ok" {
-		sample.processes = make(map[monitorProcessID]monitorProcess)
-		for key, text := range sections {
-			pidText, ok := strings.CutPrefix(key, "p/")
+	if rows, ok := strings.CutSuffix(sections["top"], "ok"); ok {
+		sample.processes = make(map[monitorProcessID]monitorProcess, strings.Count(rows, "\n"))
+		for row := range strings.SplitSeq(rows, "\n") {
+			pid, text, ok := strings.Cut(row, " ")
 			if !ok {
 				continue
 			}
-			if id, process, ok := parseMonitorProcess(pidText, text); ok {
+			if id, process, ok := parseMonitorProcess(pid, text); ok {
 				sample.processes[id] = process
 			}
 		}
 	}
-	sample.refreshAvailability()
 	return sample
 }
 
-func (sample *linuxSample) refreshAvailability() {
+func (sample *linuxSample) refreshAvailability(detail *linuxSample) {
 	metrics := &sample.metrics
 	metrics.unavailable = metrics.unavailable[:0]
 	for _, item := range []struct {
@@ -406,8 +489,9 @@ func (sample *linuxSample) refreshAvailability() {
 		{MetricCPU, sample.hasCPU}, {MetricMemory, metrics.memory != nil},
 		{MetricNetwork, sample.hasNetwork && metrics.uptime != nil}, {MetricLoad, metrics.load != ""},
 		{MetricUptime, metrics.uptime != nil},
-		{MetricProcesses, metrics.hasProcesses}, {MetricTopProcesses, len(sample.processes) > 0 && sample.hasCPU && metrics.cores > 0},
-		{MetricMount, metrics.root.identity != ""},
+		{MetricProcesses, detail == nil || metrics.hasProcesses},
+		{MetricTopProcesses, detail == nil || len(detail.processes) > 0 && detail.hasCPU && detail.metrics.cores > 0},
+		{MetricMount, detail == nil || metrics.root.identity != ""},
 	} {
 		if !item.ok {
 			metrics.unavailable = append(metrics.unavailable, item.id)
@@ -415,38 +499,27 @@ func (sample *linuxSample) refreshAvailability() {
 	}
 }
 
-func parseMonitorCPU(sample *linuxSample, text string) {
-	for _, line := range strings.Split(text, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 5 && fields[0] == "cpu" {
-			var total, idle uint64
-			valid := true
-			for index, field := range fields[1:min(len(fields), 9)] {
-				value, err := strconv.ParseUint(field, 10, 64)
-				if err != nil || value > ^uint64(0)-total {
-					valid = false
-					break
-				}
-				total += value
-				if index == 3 || index == 4 {
-					idle += value
-				}
-			}
-			if valid {
-				sample.cpuTotal = total
-				sample.cpuIdle = idle
-			} else {
-				sample.cpuTotal = 0
-				sample.cpuIdle = 0
-			}
-			sample.hasCPU = valid
+func parseMonitorCPU(sample *linuxSample, text, cores string) {
+	if n, err := strconv.ParseUint(cores, 10, 31); err == nil {
+		sample.metrics.cores = int(n)
+	}
+	fields := strings.Fields(text)
+	if len(fields) < 5 || fields[0] != "cpu" {
+		return
+	}
+	var total, idle uint64
+	// guest and guest_nice already contribute to user and nice.
+	for index, field := range fields[1:min(len(fields), 9)] {
+		value, err := strconv.ParseUint(field, 10, 64)
+		if err != nil || value > ^uint64(0)-total {
+			return
 		}
-		if len(fields) >= 5 && strings.HasPrefix(fields[0], "cpu") && fields[0] != "cpu" {
-			if id, err := strconv.Atoi(strings.TrimPrefix(fields[0], "cpu")); err == nil && id >= 0 {
-				sample.metrics.cores++
-			}
+		total += value
+		if index == 3 || index == 4 {
+			idle += value
 		}
 	}
+	sample.cpuTotal, sample.cpuIdle, sample.hasCPU = total, idle, true
 }
 
 func parseMonitorMemory(metrics *linuxMetrics, text string) {
@@ -468,26 +541,23 @@ func parseMonitorMemory(metrics *linuxMetrics, text string) {
 
 func parseMonitorProcess(pidText, text string) (monitorProcessID, monitorProcess, bool) {
 	pid, err := strconv.Atoi(pidText)
-	start, end := strings.IndexByte(text, '('), strings.LastIndex(text, ") ")
-	if err != nil || pid <= 0 || start < 0 || end <= start || strings.TrimSpace(text[:start]) != pidText {
+	userText, rest, _ := strings.Cut(text, " ")
+	systemText, rest, _ := strings.Cut(rest, " ")
+	birthText, name, ok := strings.Cut(rest, " ")
+	if err != nil || pid <= 0 || !ok {
 		return monitorProcessID{}, monitorProcess{}, false
 	}
-	fields := strings.Fields(text[end+2:])
-	if len(fields) < 20 {
-		return monitorProcessID{}, monitorProcess{}, false
-	}
-	user, userErr := strconv.ParseUint(fields[11], 10, 64)
-	system, systemErr := strconv.ParseUint(fields[12], 10, 64)
-	birth, birthErr := strconv.ParseUint(fields[19], 10, 64)
+	user, userErr := strconv.ParseUint(userText, 10, 64)
+	system, systemErr := strconv.ParseUint(systemText, 10, 64)
+	birth, birthErr := strconv.ParseUint(birthText, 10, 64)
 	if userErr != nil || systemErr != nil || birthErr != nil || system > ^uint64(0)-user {
 		return monitorProcessID{}, monitorProcess{}, false
 	}
-	name := sanitizeRemoteText(strings.Join(strings.Fields(text[start+1:end]), " "), maxRemoteFactFieldBytes)
+	name = sanitizeRemoteText(name, maxRemoteFactFieldBytes)
 	return monitorProcessID{pid: pid, start: birth}, monitorProcess{name: name, ticks: user + system}, name != ""
 }
 
-func completeMonitorRates(sample, previous, previousDetail *linuxSample) {
-	completeMonitorTop(sample, previousDetail)
+func completeMonitorRates(sample, previous *linuxSample) {
 	if previous == nil {
 		return
 	}
@@ -533,7 +603,7 @@ func completeMonitorTop(sample, previous *linuxSample) {
 		pid int
 	}
 	maxCPU := float64(sample.metrics.cores) * 100
-	var top []ranked
+	top := make([]ranked, 0, TopProcessLimit+1)
 	for id, process := range sample.processes {
 		before, exists := previous.processes[id]
 		if !exists || process.ticks < before.ticks {
@@ -544,15 +614,16 @@ func completeMonitorTop(sample, previous *linuxSample) {
 			continue
 		}
 		percent = max(0, min(maxCPU, percent))
-		top = append(top, ranked{processMetric{process.name, percent}, id.pid})
-	}
-	sort.Slice(top, func(i, j int) bool {
-		if top[i].cpu != top[j].cpu {
-			return top[i].cpu > top[j].cpu
+		pos := 0
+		for pos < len(top) && (top[pos].cpu > percent || top[pos].cpu == percent && top[pos].pid < id.pid) {
+			pos++
 		}
-		return top[i].pid < top[j].pid
-	})
-	for _, process := range top[:min(4, len(top))] {
+		if pos < TopProcessLimit {
+			top = slices.Insert(top, pos, ranked{processMetric{process.name, percent}, id.pid})
+			top = top[:min(TopProcessLimit, len(top))]
+		}
+	}
+	for _, process := range top {
 		sample.metrics.top = append(sample.metrics.top, process.processMetric)
 	}
 }
@@ -740,7 +811,7 @@ func monitorRouteInterface(ipv4, ipv6 string) string {
 	return choose(routes)
 }
 
-const hostFactsScript = "printf '__BURROW_HOST_FACTS_V1__\\000'\n" + linuxCollectorPrelude + `
+const hostFactsScript = "printf '__BURROW_HOST_FACTS_V1__\\000'\n" + linuxCollectorShell + linuxProcCheck + `
 emit_file hostname /proc/sys/kernel/hostname 4096
 emit_file kernel /proc/sys/kernel/osrelease 4096
 emit_file system /etc/os-release 16384

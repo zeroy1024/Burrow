@@ -66,7 +66,8 @@ type Files interface {
 	Close() error
 }
 
-type Usage struct{ Total, Free uint64 }
+// Reserved is the part of Free unavailable to unprivileged users.
+type Usage struct{ Total, Free, Reserved uint64 }
 
 // Facts are the slowly changing host details shown with a connection. The JSON
 // names are persisted; records saved before Platform existed are Linux.
@@ -120,8 +121,9 @@ type Sampler interface {
 // BaseSampler can refresh the fast metrics while retaining the last details.
 type BaseSampler interface {
 	SampleBase(context.Context) (Metrics, error)
-	// ResetDetailRates invalidates process rates after a gap. The latest sample
-	// can still provide new baselines for any counters it actually collected.
+	// SampleDetail enriches the most recent successful base sample. A failed
+	// detail request must leave the base counters intact.
+	SampleDetail(context.Context) (Metrics, error)
 	ResetDetailRates()
 }
 
@@ -139,6 +141,8 @@ type Metrics struct {
 	DiskKey, DiskDevice, Filesystem string
 	Unavailable                     []string
 }
+
+const TopProcessLimit = 10
 
 type Process struct {
 	Name string

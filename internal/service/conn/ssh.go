@@ -1090,7 +1090,7 @@ func (f sftpHostFiles) probeError(err error) error {
 
 func (f sftpHostFiles) StatFilesystem(ctx context.Context, name string) (hostinfo.Usage, error) {
 	stats, err := f.client.(fileclient.FilesystemStatter).StatFilesystem(ctx, name)
-	return hostinfo.Usage{Total: stats.Total, Free: stats.Free}, f.probeError(err)
+	return hostinfo.Usage{Total: stats.Total, Free: stats.Free, Reserved: stats.Reserved}, f.probeError(err)
 }
 
 func (f sftpHostFiles) ReadFile(ctx context.Context, name string, read func(io.Reader) error) error {

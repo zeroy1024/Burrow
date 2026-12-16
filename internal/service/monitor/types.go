@@ -31,7 +31,7 @@ const (
 	// DefaultLowMemoryHistoryPoints is the default cap applied by TrimMemory.
 	DefaultLowMemoryHistoryPoints = 20
 	// DefaultDiskInterval is the minimum delay between automatic root-disk probes.
-	DefaultDiskInterval = 10 * time.Second
+	DefaultDiskInterval = 30 * time.Second
 	// DefaultDetailInterval is the delay between automatic Linux process and mount samples.
 	DefaultDetailInterval = 10 * time.Second
 	// DefaultDiskTimeout is the default deadline for a single root-disk probe.
@@ -177,12 +177,13 @@ func CPUScale(peak float64) float64 {
 // DiskUsagePercent validates filesystem usage counters and computes used bytes
 // and percentage without NaN or uint64 underflow.
 func DiskUsagePercent(usage *hostinfo.Usage) (percent float64, used, total uint64, ok bool) {
-	if usage == nil || usage.Total == 0 || usage.Free > usage.Total {
+	if usage == nil || usage.Free > usage.Total || usage.Reserved > usage.Free || usage.Reserved == usage.Total {
 		return 0, 0, 0, false
 	}
 	total = usage.Total
 	used = usage.Total - usage.Free
-	percent = float64(used) / float64(total) * 100
+	// Like df, exclude blocks reserved for privileged users from the denominator.
+	percent = float64(used) * 100 / float64(total-usage.Reserved)
 	return percent, used, total, true
 }
 

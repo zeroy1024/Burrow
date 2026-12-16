@@ -34,7 +34,7 @@ type Options struct {
 	// Defaults to min(DefaultLowMemoryHistoryPoints, max(1, MaxHistoryPoints/2)).
 	LowMemoryHistoryPoints int
 	// DiskInterval is the minimum interval between automatic root-disk probes.
-	// Defaults to DefaultDiskInterval (10s).
+	// Defaults to DefaultDiskInterval (30s).
 	DiskInterval time.Duration
 	// DiskTimeout is the per-disk-probe timeout.
 	// Defaults to DefaultDiskTimeout (3s).
@@ -62,23 +62,27 @@ type Service struct {
 	newSampler             func(platform hostinfo.Platform, runner hostinfo.Runner) hostinfo.Sampler
 	nowFn                  func() time.Time
 
-	mu      sync.Mutex
-	closed  bool
-	rev     uint64
-	targets map[string]*target
+	mu            sync.Mutex
+	closed        bool
+	rev           uint64
+	targets       map[string]*target
+	defaultDemand Demand
+	overrides     map[string]Demand
 
 	wg sync.WaitGroup
 }
 
 type diskFlight struct {
-	key  string
-	done chan struct{}
-	err  error
+	key    string
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error
 }
 
 type detailSchedule struct {
-	haveBaseline bool
-	next         time.Time
+	next    time.Time
+	last    time.Time
+	backoff time.Duration
 }
 
 type target struct {
@@ -91,10 +95,11 @@ type target struct {
 
 	// sampleSem serializes sampler.Sample and sampler.Reset calls (never overlap).
 	sampleSem chan struct{}
-	// pokeCh notifies an active poll loop that RefreshNow just completed a sample.
+	// pokeCh reschedules a poll after a manual refresh or demand change.
 	pokeCh chan struct{}
 	// Sampling cadence is owned exclusively by the holder of sampleSem.
 	lastSampleAt time.Time
+	lastInterval time.Duration
 	detail       detailSchedule
 
 	// All fields below are protected by Service.mu.
@@ -105,6 +110,10 @@ type target struct {
 	supported       bool
 	unsupported     bool
 	visible         bool
+	demand          Demand
+	immediate       bool
+	resetDetail     bool
+	detailCancel    context.CancelFunc
 	polling         bool
 	pollCancel      context.CancelFunc
 	pollGen         uint64
@@ -286,6 +295,7 @@ func (s *Service) attachInternal(
 		sampler:       sampler,
 		supported:     sampler != nil,
 		visible:       visible,
+		demand:        s.demandFor(targetKey),
 	}
 	s.targets[targetKey] = t
 
@@ -612,6 +622,10 @@ func (s *Service) CachedSnapshot(key string, cache *SnapshotCache) (TargetSnapsh
 	} else {
 		// Freshness and the sliding history window can change between samples.
 		snap.Fresh = t.freshAt(now)
+		if snap.Disk != nil && !s.diskFresh(t, now) {
+			snap.Disk, snap.DiskPercent = nil, nil
+			snap.DiskUsed, snap.DiskTotal = 0, 0
+		}
 		h := &snap.History
 		for _, series := range []*[]SamplePoint{&h.CPU, &h.Memory, &h.Load, &h.NetIn, &h.NetOut} {
 			*series = dropExpiredSamples(*series, now, s.historyWindow)
@@ -693,6 +707,11 @@ func (s *Service) Close() {
 	s.wg.Wait()
 }
 
+func (s *Service) diskFresh(t *target, now time.Time) bool {
+	age := now.Sub(t.diskUpdatedAt)
+	return age >= 0 && age < s.diskInterval+s.pollInterval+s.diskTimeout
+}
+
 func (s *Service) snapshotLocked(t *target, now time.Time) TargetSnapshot {
 	snap := TargetSnapshot{
 		Key:             t.key,
@@ -716,7 +735,7 @@ func (s *Service) snapshotLocked(t *target, now time.Time) TargetSnapshot {
 		DiskUnsupported: t.diskUnsupported,
 		DiskUpdatedAt:   t.diskUpdatedAt,
 	}
-	if t.diskStats != nil && (t.metrics == nil || t.diskIdentity == t.metrics.DiskKey) {
+	if t.diskStats != nil && s.diskFresh(t, now) && (t.metrics == nil || t.diskIdentity == t.metrics.DiskKey) {
 		snap.Disk = cloneUsage(t.diskStats)
 		if pct, used, total, ok := DiskUsagePercent(t.diskStats); ok {
 			snap.DiskPercent = cloneFloat64(&pct)
@@ -830,7 +849,7 @@ func (s *Service) pollLoop(t *target, pollCtx context.Context, gen uint64) {
 			t.cancel()
 			return
 		case <-t.pokeCh:
-			timer.Reset(s.pollInterval)
+			timer.Reset(s.pollDelay(t, true, false))
 			continue
 		case <-timer.C:
 		}
@@ -846,7 +865,7 @@ func (s *Service) pollLoop(t *target, pollCtx context.Context, gen uint64) {
 			timer.Reset(0)
 			continue
 		}
-		timer.Reset(s.pollInterval)
+		timer.Reset(s.pollDelay(t, false, err == nil))
 	}
 }
 
@@ -882,13 +901,14 @@ func (s *Service) executeSample(callerCtx context.Context, t *target, fromPoll b
 		s.mu.Unlock()
 		return false, ErrPlatformUnknown
 	}
-	needsReset := t.needsReset
-	t.needsReset = false
+	needsReset, resetDetail, demand := t.needsReset, t.resetDetail, t.demand
+	t.needsReset, t.resetDetail = false, false
 	s.mu.Unlock()
 
 	if needsReset {
 		sampler.Reset()
 		t.lastSampleAt = time.Time{}
+		t.lastInterval = 0
 		t.detail = detailSchedule{}
 	}
 
@@ -900,7 +920,7 @@ func (s *Service) executeSample(callerCtx context.Context, t *target, fromPoll b
 			if callerCtx.Err() != nil || t.ctx.Err() != nil || transportClosed(t.transportDone) {
 				return false, retainErr
 			}
-			s.publishSample(t, samplerGen, s.now(), hostinfo.Metrics{}, retainErr, fromPoll)
+			s.publishSample(t, samplerGen, s.now(), hostinfo.Metrics{}, retainErr, fromPoll, false)
 			return false, retainErr
 		}
 		defer release()
@@ -909,13 +929,20 @@ func (s *Service) executeSample(callerCtx context.Context, t *target, fromPoll b
 	started := s.now()
 	base, hasBase := sampler.(hostinfo.BaseSampler)
 	sample := sampler.Sample
-	if hasBase && !t.lastSampleAt.IsZero() && (started.Before(t.lastSampleAt) || started.Sub(t.lastSampleAt) > s.freshWindow) {
+	interval := s.interval(demand)
+	// An intentional slower cadence is not a sleep gap, including the first
+	// interval after switching back to a foreground tab.
+	gap := s.freshWindow + max(t.lastInterval, interval) - s.pollInterval
+	if hasBase && !t.lastSampleAt.IsZero() && (started.Before(t.lastSampleAt) || started.Sub(t.lastSampleAt) > gap) {
 		sampler.Reset()
 		t.detail = detailSchedule{}
 	}
-	detail := !hasBase || !fromPoll || !started.Before(t.detail.next)
-	if !detail {
+	if hasBase {
 		sample = base.SampleBase
+		if resetDetail || !t.detail.last.IsZero() && started.Sub(t.detail.last) > DefaultDetailInterval+s.freshWindow {
+			base.ResetDetailRates()
+			t.detail = detailSchedule{}
+		}
 	}
 	sampleCtx, cancel := context.WithTimeout(callerCtx, s.sampleTimeout)
 	defer cancel()
@@ -934,6 +961,7 @@ func (s *Service) executeSample(callerCtx context.Context, t *target, fromPoll b
 	}
 
 	at := s.now()
+	detail := hasBase && (!fromPoll || demand == Panel && !at.Before(t.detail.next))
 	if sampleErr == nil {
 		if at.Before(started) || at.Sub(started) > s.sampleTimeout {
 			sampler.Reset()
@@ -941,29 +969,34 @@ func (s *Service) executeSample(callerCtx context.Context, t *target, fromPoll b
 			t.detail = detailSchedule{}
 			return true, nil
 		}
-		if !t.lastSampleAt.IsZero() && (at.Before(t.lastSampleAt) || at.Sub(t.lastSampleAt) > s.freshWindow) {
+		if !t.lastSampleAt.IsZero() && (at.Before(t.lastSampleAt) || at.Sub(t.lastSampleAt) > gap) {
 			metrics.CPU, metrics.Down, metrics.Up, metrics.Top = nil, nil, nil, nil
 			if hasBase {
 				base.ResetDetailRates()
+				clearDetails(&metrics)
 				t.detail = detailSchedule{}
 			}
 		}
 		t.lastSampleAt = at
-		if hasBase && detail {
-			if t.detail.haveBaseline {
-				t.detail.next = started.Add(DefaultDetailInterval)
-			}
-			t.detail.haveBaseline = true
+		t.lastInterval = interval
+		if t.detail.backoff > 0 {
+			markDetailsUnavailable(&metrics)
 		}
 	} else if !errors.Is(sampleErr, hostinfo.ErrSamplingDeferred) {
 		t.detail = detailSchedule{}
 	}
 
-	s.publishSample(t, samplerGen, at, metrics, sampleErr, fromPoll)
+	s.publishSample(t, samplerGen, at, metrics, sampleErr, fromPoll, detail)
+	if sampleErr == nil && detail {
+		detailErr := s.collectDetail(callerCtx, t, base, samplerGen, fromPoll)
+		if !fromPoll {
+			return false, detailErr
+		}
+	}
 	return false, sampleErr
 }
 
-func (s *Service) publishSample(t *target, samplerGen uint64, at time.Time, metrics hostinfo.Metrics, err error, fromPoll bool) {
+func (s *Service) publishSample(t *target, samplerGen uint64, at time.Time, metrics hostinfo.Metrics, err error, fromPoll, detailPending bool) {
 	s.mu.Lock()
 	if s.closed || s.targets[t.key] != t || t.ctx.Err() != nil || t.samplerGen != samplerGen {
 		s.mu.Unlock()
@@ -1004,8 +1037,10 @@ func (s *Service) publishSample(t *target, samplerGen uint64, at time.Time, metr
 		return
 	}
 
-	m := cloneMetrics(&metrics)
-	t.metrics = m
+	t.metrics = cloneMetrics(&metrics)
+	if t.resetDetail {
+		clearDetails(t.metrics)
+	}
 	t.lastErr = nil
 	t.errorText = errcode.Text{}
 	t.updatedAt = at
@@ -1017,7 +1052,9 @@ func (s *Service) publishSample(t *target, samplerGen uint64, at time.Time, metr
 		s.stopFreshTimerLocked(t)
 	}
 
-	s.maybeStartAutoDiskLocked(t, metrics.DiskKey, at)
+	if !detailPending && t.demand == Panel && !t.resetDetail {
+		s.maybeStartAutoDiskLocked(t, metrics.DiskKey, at)
+	}
 	t.rev = s.nextRevLocked()
 	s.mu.Unlock()
 
@@ -1025,6 +1062,9 @@ func (s *Service) publishSample(t *target, samplerGen uint64, at time.Time, metr
 }
 
 func (t *target) resetDisk(key string) {
+	if t.diskFlight != nil {
+		t.diskFlight.cancel()
+	}
 	t.diskIdentity = key
 	t.diskFlight = nil
 	t.diskStats = nil
@@ -1055,19 +1095,21 @@ func (s *Service) startDiskProbeLocked(t *target, key string) (*diskFlight, bool
 	if t.diskFlight != nil && t.diskFlight.key == key {
 		return t.diskFlight, false
 	}
+	tCtx, cancel := context.WithCancel(t.ctx)
 	flight := &diskFlight{
-		key:  key,
-		done: make(chan struct{}),
+		key:    key,
+		cancel: cancel,
+		done:   make(chan struct{}),
 	}
 	t.diskFlight = flight
 	sampler := t.sampler
 	samplerGen := t.samplerGen
 	retain := t.retain
-	tCtx := t.ctx
 
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		defer cancel()
 		s.runDiskProbe(t, flight, sampler, samplerGen, retain, tCtx)
 	}()
 	return flight, true
@@ -1108,7 +1150,7 @@ func (s *Service) runDiskProbe(
 			t.diskFlight = nil
 			now := s.now()
 			deferred := errors.Is(err, hostinfo.ErrSamplingDeferred)
-			if deferred && t.diskStats == nil {
+			if deferred {
 				t.diskNext = time.Time{}
 			} else {
 				t.diskNext = now.Add(s.diskInterval)

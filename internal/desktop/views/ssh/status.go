@@ -3,6 +3,7 @@ package sshview
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -549,6 +550,9 @@ func statusResources(
 		usage := "—"
 		if disk != nil {
 			usage = fmt.Sprintf("%.1f / %.1f GB", float64(diskUsed)/1e9, float64(diskTotal)/1e9)
+			// Match df's integer display without rounding the sampled value.
+			rounded := math.Ceil(*disk)
+			disk = &rounded
 		}
 		statusResource(c, t, locales.T("messageDisk"), "/", disk, usage, statusFilesystem(metrics), diskShimmer, reduced)
 	})
@@ -639,13 +643,19 @@ func statusProcesses(c *ui.Context, t *theme.Theme, metrics app.Metrics, shimmer
 		meta = locales.Named("monitorProcessesCount", "count", *metrics.Processes)
 	}
 	ui.Column(c).Gap(6).Children(func() {
-		statusHeading(c, locales.T("messageTopProcesses"), meta)
+		statusHeading(c, locales.Named("monitorProcessRanking", "limit", app.TopProcessLimit), meta)
 		ui.Column(c).Gap(2).Children(func() {
 			if len(metrics.Top) == 0 && shimmer {
 				// Uneven name lengths, as fractions of the row, read as a list
 				// still loading; the value column is a fixed short bar.
 				const value = .17
-				for index, name := range []float32{.36, .28, .41, .23} {
+				widths := [...]float32{.36, .28, .41, .23}
+				rows := app.TopProcessLimit
+				if metrics.Processes != nil {
+					rows = min(rows, *metrics.Processes)
+				}
+				for index := range rows {
+					name := widths[index%len(widths)]
 					ui.Box(c).Key(index).FillWidth().Height(t.Size.KeyValueRow).Draw(func(p *ui.Painter, r ui.Rect) {
 						line := t.Size.StatsSkeletonLine
 						y := r.Y + (r.H-line)/2
@@ -655,16 +665,13 @@ func statusProcesses(c *ui.Context, t *theme.Theme, metrics app.Metrics, shimmer
 				}
 				return
 			}
-			for index := range 4 {
-				name, value, share, active := "—", "—", float32(0), false
-				if index < len(metrics.Top) {
-					process := metrics.Top[index]
-					name, value = process.Name, fmt.Sprintf("%.1f%%", process.CPU)
-					share = float32(min(process.CPU/100, 1))
-					// A process shown as 0.0% recedes with the empty rows.
-					active = process.CPU >= 0.05
-				}
-				statusProcess(c, t, index, name, value, share, active, reduced)
+			if len(metrics.Top) == 0 {
+				statusProcess(c, t, 0, "—", "—", 0, false, reduced)
+				return
+			}
+			for index, process := range metrics.Top {
+				share := float32(min(process.CPU/100, 1))
+				statusProcess(c, t, index, process.Name, fmt.Sprintf("%.1f%%", process.CPU), share, process.CPU >= 0.05, reduced)
 			}
 		})
 	})

@@ -182,21 +182,46 @@ func stopSSH(session *remoteSession) {
 
 const sshLatencyInterval = 5 * time.Second
 
-func (v *View) updateSSHLatency(c *ui.Context) {
-	if !v.isActiveSection() || !v.windowVisible() || c.WindowHidden() || v.viewCtx().Err() != nil {
+type monitorView struct {
+	hidden, active bool
+	footers        [maxTerminalPanes]*sshConnectionGroup
+	panel          *sshConnectionGroup
+}
+
+// Hiding or minimizing the native window can stop frames altogether.
+func (v *View) SyncMonitorWindow(hidden bool) {
+	v.windowHidden = hidden
+	v.syncMonitoring(nil, !hidden && v.isActiveSection(), hidden)
+}
+
+func (v *View) syncMonitoring(c *ui.Context, active, hidden bool) {
+	if v.deps.App == nil || v.viewCtx().Err() != nil {
 		return
 	}
-	tab := v.currentTab()
-	if tab == nil || tab.Root == nil {
-		return
-	}
-	var sessions []*remoteSession
-	for _, session := range tab.Root.Sessions() {
-		if !tab.Maximized || session == tab.Focused {
-			sessions = append(sessions, session)
+	view := monitorView{hidden: hidden, active: active && !hidden}
+	n := 0
+	if tab := v.currentTab(); view.active && tab != nil {
+		sessions := tab.Root.Sessions()
+		visible := sessions[:0]
+		for _, session := range sessions {
+			if session.closing || session.connection == nil || session.state == disconnected || session.state == connectionFailed || tab.Maximized && session != tab.Focused {
+				continue
+			}
+			visible = append(visible, session)
+			view.footers[n] = session.connection
+			n++
+			if v.statusVisible && session == tab.Focused {
+				view.panel = session.connection
+			}
+		}
+		if c != nil {
+			v.sampleSSHLatency(c, visible)
 		}
 	}
-	v.sampleSSHLatency(c, sessions)
+	if v.monitorView != view {
+		v.monitorView = view
+		v.deps.App.SetTerminalMonitorView(view.hidden, view.active, view.footers[:n], view.panel)
+	}
 }
 
 func (v *View) sampleSSHLatency(c *ui.Context, sessions []*remoteSession) {

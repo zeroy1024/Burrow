@@ -2073,6 +2073,14 @@
       }
     }
   },
+  "monitorProcessRanking": "进程 Top {limit}",
+  "@monitorProcessRanking": {
+    "placeholders": {
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
   "monitorProcessesCount": "{count} 个进程 · CPU",
   "@monitorProcessesCount": {
     "placeholders": {
