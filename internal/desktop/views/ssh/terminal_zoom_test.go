@@ -95,10 +95,16 @@ func TestDividerDragKeepsTerminalBehindBothBars(t *testing.T) {
 	check := func(phase string) {
 		t.Helper()
 		img := tt.Image()
-		for _, y := range []int{int(v.tokens().Size.PaneHeader) - 4, height - int(v.tokens().Size.PaneStatusBar) + 4} {
-			pixel := img.RGBAAt(65*scale, y*scale)
-			if int(pixel.R)-int(pixel.G) < 60 {
-				t.Errorf("%s: terminal stripe missing behind bar at y=%d: %v", phase, y, pixel)
+		stripe := img.RGBAAt(65*scale, height/2*scale)
+		size := v.tokens().Size
+		for _, bar := range []struct{ outer, inner int }{
+			{4, int(size.PaneHeader) - 4},
+			{height - 4, height - int(size.PaneStatusBar) + 4},
+		} {
+			outer := img.RGBAAt(65*scale, bar.outer*scale)
+			inner := img.RGBAAt(65*scale, bar.inner*scale)
+			if outer != inner || inner == stripe || int(inner.R)-int(inner.G) < 20 {
+				t.Errorf("%s: expected uniformly frosted stripe at y=%d and %d, got %v and %v", phase, bar.outer, bar.inner, outer, inner)
 			}
 		}
 	}

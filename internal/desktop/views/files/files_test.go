@@ -887,6 +887,31 @@ func TestDrawerCloseMovesImmediatelyAndReversesWithoutJumping(t *testing.T) {
 	}
 }
 
+func TestFilePaneBarsBlurUniformly(t *testing.T) {
+	v := New(Deps{ThemeEnv: func() host.ThemeEnv { return host.ThemeEnv{Translucency: true} }})
+	defer v.Close()
+	const width, height = 96, 180
+	size := v.theme().Size
+	header, footer := size.FileToolbar+size.ListRow, size.StatusBar
+	frame := ui.Render(func(c *ui.Context) {
+		// A sharp vertical edge should be softened equally across both bars.
+		c.Root().Background(ui.RGB(0, 0, 0))
+		ui.Box(c).Absolute().Right(0).Top(0).Bottom(0).Width(width / 2).Background(ui.RGB(255, 255, 255))
+		v.renderScrollEdge(c, header, false)
+		v.renderScrollEdge(c, footer, true)
+	}, width, height, 1)
+	mid := int(header) / 2
+	center := frame.RGBAAt(width/2, mid)
+	if center.R <= frame.RGBAAt(12, mid).R || center.R >= frame.RGBAAt(width-12, mid).R {
+		t.Fatalf("file header did not blur the black-to-white edge: %v", center)
+	}
+	for _, y := range []int{4, int(header) - 4, height - int(footer) + 4, height - 4} {
+		if pixel := frame.RGBAAt(width/2, y); pixel != center {
+			t.Errorf("blurred edge at y=%d = %v, want %v", y, pixel, center)
+		}
+	}
+}
+
 func TestLocalFilePaneFollowsTransferDockResizeWithoutLag(t *testing.T) {
 	v := New(Deps{
 		ThemeEnv:     func() host.ThemeEnv { return host.ThemeEnv{ReduceMotion: "off"} },

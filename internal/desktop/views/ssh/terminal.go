@@ -361,6 +361,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 			edge := uikit.ScrollFadeProps{
 				Background:  background,
 				Translucent: translucent && !suspendGlass,
+				Uniform:     true,
 			}
 			if multiple {
 				edge.Height = surface.Size.PaneHeader

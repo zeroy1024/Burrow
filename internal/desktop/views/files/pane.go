@@ -1086,5 +1086,6 @@ func (v *View) renderScrollEdge(c *ui.Context, height float32, bottom bool) {
 		Height:      height,
 		Background:  background,
 		Translucent: v.translucencyEnabled(),
+		Uniform:     true,
 	})
 }
