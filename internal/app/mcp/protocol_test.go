@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
@@ -62,4 +64,33 @@ func TestRequestRechecksDisabledKeyAfterAuthentication(t *testing.T) {
 	if out["operation_id"] != op.ID || op.KeyID != key.ID || op.Status != "permission_denied" {
 		t.Fatalf("wrong audit record: result=%v, id=%s key=%s status=%s", out, op.ID, op.KeyID, op.Status)
 	}
+}
+
+func TestPreAuthRateLimitRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _, _ := newTestService(t, &testMCPBackend{})
+		s.accepting.Store(true)
+		limiter := s.authLimiter()
+		for range int(limiter.burst) {
+			limiter.penalize()
+		}
+
+		check := func(want error) {
+			t.Helper()
+			_, err := s.Protocol().Authenticate(t.Context(), "")
+			if !errors.Is(err, want) {
+				t.Fatalf("missing key: got %v, want %v", err, want)
+			}
+			if !s.Accepting() {
+				t.Fatal("failed authentication stopped the service")
+			}
+		}
+		// At ten tokens per second, the first token is available at 100 ms.
+		check(ErrAuthLimited)
+		time.Sleep(99 * time.Millisecond)
+		check(ErrAuthLimited)
+		time.Sleep(time.Millisecond)
+		check(ErrUnauthorized)
+		check(ErrAuthLimited)
+	})
 }

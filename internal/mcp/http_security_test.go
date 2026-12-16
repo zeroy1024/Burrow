@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	mcpapp "github.com/zeroy1024/Burrow/internal/app/mcp"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
@@ -218,7 +219,7 @@ func TestHTTPAuthOriginAndBatchRejection(t *testing.T) {
 	}
 }
 
-func TestPreAuthRateLimitAndNoStorageFaultCascade(t *testing.T) {
+func TestFailedAuthAuditContentionKeepsActiveOperation(t *testing.T) {
 	ctx := t.Context()
 	started := make(chan struct{})
 	releaseExec := make(chan struct{})
@@ -313,55 +314,52 @@ func TestPreAuthRateLimitAndNoStorageFaultCascade(t *testing.T) {
 	if err := <-execErrCh; err != nil {
 		t.Fatalf("active authorized op failed due to failed-auth contention: %v", err)
 	}
+}
 
-	// Flood unauthenticated requests: pre-auth rate limiter must return 429.
-	saw429 := false
-	for range 30 {
-		req := httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader("{}"))
-		req.Host = host
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		if rec.Code == http.StatusTooManyRequests {
-			saw429 = true
-			break
+func TestPreAuthRateLimitAndValidKey(t *testing.T) {
+	// Create the service inside the fake clock so slow SQLite audit writes
+	// cannot refill the bucket between requests.
+	synctest.Test(t, func(t *testing.T) {
+		s, _, _ := newTestService(t, &testMCPBackend{})
+		cfg := mcpapp.Config{Enabled: true, Host: "127.0.0.1", Port: 7801, RetentionDays: 30}
+		_, secret, err := s.CreateKey(t.Context(), store.MCPKey{Name: "active"})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !saw429 {
-		t.Fatal("unauthenticated request flood never triggered 429 rate limit")
-	}
-	if !s.Accepting() {
-		t.Fatalf("rate-limited flood faulted service: accepting=%v", s.Accepting())
-	}
-}
 
-func TestValidKeyRemainsUsableAfterAuthenticationFlood(t *testing.T) {
-	s, _, _ := newTestService(t, &testMCPBackend{})
-	cfg := mcpapp.Config{Enabled: true, Host: "127.0.0.1", Port: 7801, RetentionDays: 30}
-	_, secret, err := s.CreateKey(t.Context(), store.MCPKey{Name: "active"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Unauthenticated flood must not lock out a valid authenticated key.
-	handler := handler(cfg, s.Protocol())
-	for range 25 {
-		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7801/mcp", strings.NewReader("{}"))
-		req.Host = "127.0.0.1:7801"
+		h := handler(cfg, s.Protocol())
+		checkMissingKey := func(want int) {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7801/mcp", strings.NewReader("{}"))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Fatalf("missing key: status=%d, want %d, body=%s", rec.Code, want, rec.Body)
+			}
+			if want == http.StatusTooManyRequests && rec.Header().Get("Retry-After") != "1" {
+				t.Fatalf("rate limit: Retry-After=%q, want 1", rec.Header().Get("Retry-After"))
+			}
+		}
+		for range 20 {
+			checkMissingKey(http.StatusUnauthorized)
+		}
+		checkMissingKey(http.StatusTooManyRequests)
+
+		validInit := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7801/mcp", strings.NewReader(validInit))
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-	}
-	validInit := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
-	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7801/mcp", strings.NewReader(validInit))
-	req.Host = "127.0.0.1:7801"
-	req.Header.Set("Authorization", "Bearer "+secret)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("valid key locked out during unauth flood: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("valid key locked out while rate-limited: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		// Serving the valid key must not clear the failed-auth limit.
+		checkMissingKey(http.StatusTooManyRequests)
+	})
 }
+
 func TestAgentHitsWithFewerMatches(t *testing.T) {
 	// agentHits does not panic when Failure.Hits exceeds Failure.Matches.
 	hits := agentHits(&mcpapp.Failure{
