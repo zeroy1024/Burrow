@@ -42,27 +42,44 @@ func TestPopupGlassBlursAndTintsBackdrop(t *testing.T) {
 	for _, th := range []*theme.Theme{theme.Light(), theme.Dark()} {
 		t.Run(th.Name, func(t *testing.T) {
 			theme.Set(th)
-			render := func(translucent bool) color.NRGBA {
+			render := func(backdrop color.NRGBA, translucent bool) color.NRGBA {
 				img := ui.Render(func(c *ui.Context) {
 					Install(c)
 					SetBackdropTranslucent(c, translucent)
-					c.Root().Background(Color(accent))
+					c.Root().Background(Color(backdrop))
 					panel := ui.Box(c).Absolute().Left(20).Top(20).Size(120, 80)
 					styleSelectPopupSurface(c, panel)
 				}, 160, 120, 1)
 				return color.NRGBA(img.RGBAAt(80, 60))
 			}
-			glassPx := render(true)
-			opaquePx := render(false)
+			glassPx := render(accent, true)
+			opaquePx := render(accent, false)
 			if opaquePx != th.Color.Surface.Raised {
 				t.Errorf("opaque popup fill = %v, want %v", opaquePx, th.Color.Surface.Raised)
 			}
-			// Backdrop saturation boost keeps a vivid accent close to composite while remaining fully opaque over content.
 			if glassPx.A != 0xff {
 				t.Errorf("frosted popup alpha over content = %d, want 255 (no sharp bleed)", glassPx.A)
 			}
-			if glassPx == th.Color.Surface.Raised {
-				t.Errorf("frosted popup pixel = %v, expected backdrop tint to show through", glassPx)
+			if glassPx.B <= glassPx.R {
+				t.Errorf("frosted popup pixel = %v, expected blue backdrop tint", glassPx)
+			}
+			for _, backdrop := range []string{
+				"#000000", "#ffffff", "#808080", "#c0c0c0", "#1e1e2e", "#4b75da",
+				"#ff0000", "#00ff00", "#0000ff", "#ff00ff", "#00ffff", "#ffff00",
+			} {
+				surface := render(theme.Hex(backdrop), true)
+				check := func(role string, ink, bg color.NRGBA) {
+					t.Helper()
+					if ratio := theme.Contrast(ink, bg); ratio < 4.5 {
+						t.Errorf("%s contrast over %s = %.3f, want at least 4.5", role, backdrop, ratio)
+					}
+				}
+				check("primary", th.Color.Text.Primary, surface)
+				check("secondary", th.Color.Text.Secondary, surface)
+				check("muted", th.Color.Text.Muted, surface)
+				check("danger", th.Color.Glass.DangerText, surface)
+				check("hover", th.Color.Text.Primary, theme.Composite(th.Color.Glass.RowHover, surface))
+				check("danger hover", th.Color.Glass.DangerText, theme.Composite(th.Color.Glass.DangerHover, surface))
 			}
 		})
 	}

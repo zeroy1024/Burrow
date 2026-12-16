@@ -123,7 +123,7 @@ type (
 	ColorsFill          struct{ Quiet, Quieter, Placeholder, Strong, Shimmer, Skeleton color.NRGBA }
 	ColorsTraffic       struct{ Close, Zoom color.NRGBA }
 	ColorsTooltip       struct{ Bg, Text, Kbd color.NRGBA }
-	ColorsGlass         struct{ TitleTab, Float, Bar, RowHover, PopupBg, DangerHover, DangerText, ModalScrim, DialogScrim color.NRGBA }
+	ColorsGlass         struct{ TitleTab, Float, Bar, RowHover, PopupBg, TrayBg, DangerHover, DangerText, ModalScrim, DialogScrim color.NRGBA }
 	ColorsDanger        struct{ Default, Text, OnTitleTab, Subtle, Solid, Hover, Pressed, OnSolid, Tint14 color.NRGBA }
 	ColorsProtocol      struct{ SftpBg, SftpGlyph, FtpBg, FtpGlyph color.NRGBA }
 	ColorsOverlay       struct{ Backdrop color.NRGBA }
@@ -368,7 +368,8 @@ func buildSemantic(dark bool) Semantic {
 			Traffic: ColorsTraffic{Close: rgb(0xff, 0x5f, 0x57), Zoom: rgb(0x28, 0xc8, 0x40)},
 			Tooltip: ColorsTooltip{Bg: rgba(0x20, 0x20, 0x20, 0xeb), Text: white, Kbd: wht(0xb2)},
 			Glass: ColorsGlass{
-				TitleTab: wht(0xd9), Float: wht(0xb2), Bar: wht(0x6b), RowHover: ra.Gray[2], PopupBg: wht(0xe8),
+				TitleTab: wht(0xd9), Float: wht(0xb2), Bar: wht(0x6b), RowHover: ra.Gray[2],
+				PopupBg: wht(0xb8), TrayBg: wht(0xe8),
 				DangerHover: ra.Red[3], DangerText: r.Red[11], ModalScrim: blk(0x1f), DialogScrim: blk(0x38),
 			},
 			Danger:   ColorsDanger{Default: r.Red[8], Text: r.Red[10], OnTitleTab: r.Red[10], Subtle: r.Red[2], Solid: r.Red[8], Hover: r.Red[9], Pressed: RadixLight.Red[10], OnSolid: white, Tint14: ra.Red[3]},
@@ -450,13 +451,13 @@ func buildSemantic(dark bool) Semantic {
 			ControlFocus:      Shadow{sh(0, 0, 1.5, r.Blue[9]), sh(0, 0, 5.5, blu(0x29))},
 			CardInset:         nil,
 			CardTranslucent:   nil,
-			PopupGlass:        Shadow{sh(10, 28, 0, blk(0x24)), sh(2, 6, 0, blk(0x12))},
+			PopupGlass:        Shadow{sh(6, 20, 0, blk(0x1a)), sh(1, 5, 0, blk(0x0e))},
 		},
 		Glass: Glass{
 			Fade:           GlassFade{Blur1: 1, Blur2: 3, Blur3: 5, Mask1Solid: 0.45, Mask1End: 1, Mask2Solid: 0.4, Mask2End: 0.78, Mask3Solid: 0.3, Mask3End: 0.6, TintStart: 0.92, TintMid: 0.78, TintMidStop: 0.45, TintEnd: 0, TextBandOpacity: 0.95, TextBandExtent: 0.83},
 			Float:          GlassFloat{Blur: 16},
 			Bar:            GlassBar{Blur: 3},
-			PaneActionBlur: 4, PaneRevealBlur: 8, PopupBlur: 24, ModalBlur: 4,
+			PaneActionBlur: 4, PaneRevealBlur: 8, PopupBlur: 12, ModalBlur: 4,
 		},
 		Opacity: Opacities{
 			WindowTint: 0.18, TitlebarTint: 0.92, InactivePaneTint: 0.04, DragSource: 0.4, LiftStackBack: 0.8, Hidden: 0,
@@ -506,7 +507,8 @@ func buildSemantic(dark bool) Semantic {
 	c.Fill.Shimmer, c.Fill.Skeleton = r.Gray[3], r.Gray[6]
 	c.Tooltip.Bg = rgba(0x31, 0x31, 0x31, 0xf2)
 	c.Glass = ColorsGlass{
-		TitleTab: wht(0x1f), Float: wht(0x1a), Bar: wht(0x14), RowHover: ra.Gray[2], PopupBg: rgba(0x2a, 0x2a, 0x2a, 0xe6),
+		TitleTab: wht(0x1f), Float: wht(0x1a), Bar: wht(0x14), RowHover: ra.Gray[2],
+		PopupBg: rgba(0x2a, 0x2a, 0x2a, 0xc2), TrayBg: rgba(0x2a, 0x2a, 0x2a, 0xe6),
 		DangerHover: ra.Red[2], DangerText: r.Red[10], ModalScrim: blk(0x52), DialogScrim: blk(0x66),
 	}
 	c.Danger.OnTitleTab, c.Protocol.FtpBg = r.Red[11], r.Gray[3]
@@ -531,7 +533,7 @@ func buildSemantic(dark bool) Semantic {
 	s.Shadow.ControlFocus = Shadow{sh(0, 0, 1.5, r.Blue[8]), sh(0, 0, 5.5, blu(0x3d))}
 	s.Shadow.CardInset = nil
 	s.Shadow.CardTranslucent = nil
-	s.Shadow.PopupGlass = s.Shadow.Lift
+	s.Shadow.PopupGlass = Shadow{sh(6, 20, 0, blk(0x52)), sh(1, 5, 0, blk(0x29))}
 	return s
 }
 

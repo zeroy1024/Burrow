@@ -293,14 +293,15 @@ func TestFrostedGlassWorstCaseContrast(t *testing.T) {
 	}
 	for _, th := range []*Theme{Light(), Dark()} {
 		t.Run(th.Name, func(t *testing.T) {
-			if th.Color.Glass.PopupBg.A == 255 {
-				t.Fatalf("PopupBg alpha = %d, want translucent (<255)", th.Color.Glass.PopupBg.A)
+			if th.Color.Glass.PopupBg.A == 255 || th.Color.Glass.TrayBg.A == 255 {
+				t.Fatal("expected translucent popup and tray backgrounds")
 			}
 			if th.Color.Glass.DangerHover.A == 0 || th.Color.Glass.DangerHover.A == 255 {
 				t.Fatalf("Menu.DangerHoverOnGlass alpha = %d, want translucent overlay", th.Color.Glass.DangerHover.A)
 			}
 			for _, bd := range backdrops {
-				popupSurface := Composite(th.Color.Glass.PopupBg, bd.color)
+				// Only the tray composites directly. In-window menus adjust contrast in the shader.
+				popupSurface := Composite(th.Color.Glass.TrayBg, bd.color)
 				badge, ink := th.PopupBadge(true)
 				hover, pressed := th.PopupActionFills(true)
 				last := popupSurface
@@ -313,16 +314,9 @@ func TestFrostedGlassWorstCaseContrast(t *testing.T) {
 				}
 				checkContrast(t, "tray count over "+bd.name, ink, Composite(badge, popupSurface), 4.5)
 				checkContrast(t, "pressed tray action over "+bd.name, th.Color.Text.Primary, Composite(pressed, popupSurface), 4.5)
-				checkContrast(t, "popup primary text over "+bd.name, th.Color.Text.Primary, popupSurface, 4.5)
-				checkContrast(t, "popup secondary text over "+bd.name, th.Color.Text.Secondary, popupSurface, 4.5)
-				checkContrast(t, "popup muted text over "+bd.name, th.Color.Text.Muted, popupSurface, 4.5)
-				checkContrast(t, "popup danger text over "+bd.name, th.Color.Glass.DangerText, popupSurface, 4.5)
-
-				hoverSurface := Composite(th.Color.Glass.RowHover, popupSurface)
-				checkContrast(t, "menu hover text over "+bd.name, th.Color.Text.Primary, hoverSurface, 4.5)
-
-				dangerHoverSurface := Composite(th.Color.Glass.DangerHover, popupSurface)
-				checkContrast(t, "menu danger hover text over "+bd.name, th.Color.Glass.DangerText, dangerHoverSurface, 4.5)
+				checkContrast(t, "tray primary text over "+bd.name, th.Color.Text.Primary, popupSurface, 4.5)
+				checkContrast(t, "tray secondary text over "+bd.name, th.Color.Text.Secondary, popupSurface, 4.5)
+				checkContrast(t, "tray muted text over "+bd.name, th.Color.Text.Muted, popupSurface, 4.5)
 			}
 		})
 	}

@@ -28,33 +28,44 @@ type PopoverProps struct {
 	Motion    MotionMode
 }
 
-// frostedPopupShader composites a Gaussian-blurred window backdrop with a
-// milky frosted tint and slight saturation lift. Where window content exists
-// (b.a > 0), output alpha ramps to 1 so sharp unblurred text on translucent
-// cards underneath never ghosts through via SrcOver.
+// Tint alpha controls the blend with the blurred window content. Cover that
+// content fully so sharp text underneath cannot bleed through a second time.
 var (
 	frostedPopupShader = shader.MustCompile(`package main
 
 var Tint vec4
-var Saturation float
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	b := backdropSample(pos)
+	weights := vec3(0.2126, 0.7152, 0.0722)
 	rgb := vec3(0)
 	if b.a > 0.001 {
 		rgb = clamp(b.rgb/b.a, 0.0, 1.0)
-		lum := dot(rgb, vec3(0.2126, 0.7152, 0.0722))
-		rgb = clamp(vec3(lum)+(rgb-vec3(lum))*Saturation, 0.0, 1.0)
+		lum := dot(rgb, weights)
+		rgb = clamp(vec3(lum)+(rgb-vec3(lum))*1.2, 0.0, 1.0)
 	}
 	mixed := mix(rgb, Tint.rgb, Tint.a)
+	if Tint.r > 0.5 {
+		// Keep secondary labels readable over dark terminals.
+		y := dot(mixed, weights)
+		if y < 0.89 {
+			mixed = mix(Tint.rgb, mixed, 0.11 / (1.0 - y))
+		}
+	} else {
+		// Weight red more heavily for destructive actions on their red hover fill.
+		y2 := dot(mixed*mixed, vec3(0.34, 0.7152, 0.0722))
+		if y2 > 0.060 {
+			mixed = mixed * sqrt(0.060 / y2)
+		}
+	}
 	cover := smoothstep(0.0, 0.35, b.a)
 	outRGB := mix(Tint.rgb, mixed, cover)
-	outA := mix(Tint.a, 1.0, cover)
+	// Transparent window chrome has no in-app backdrop to sample.
+	outA := mix(0.91, 1.0, cover)
 	return vec4(outRGB*outA, outA)
 }
 `)
-	frostedPopupTint       = frostedPopupShader.Uniform("Tint")
-	frostedPopupSaturation = frostedPopupShader.Uniform("Saturation")
+	frostedPopupTint = frostedPopupShader.Uniform("Tint")
 )
 
 type frostedGlassMaterial struct {
@@ -77,7 +88,7 @@ func (m frostedGlassMaterial) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4
 	if values == nil {
 		values = frostedPopupShader.NewValues()
 	}
-	values.Color(frostedPopupTint, m.tint).Float(frostedPopupSaturation, 1.4)
+	values.Color(frostedPopupTint, m.tint)
 	frostedPopupShader.Draw(p, box, shader.Options{Radius: radii[0], BackdropBlur: m.radius, Values: values})
 }
 

@@ -199,7 +199,7 @@ func (s *Shell) trayPanelView(c *ui.Context) {
 	c.Root().Background(ui.Transparent)
 	bg := uikit.Color(t.Color.Surface.Raised)
 	if translucent {
-		bg = uikit.Color(t.Color.Glass.PopupBg)
+		bg = uikit.Color(t.Color.Glass.TrayBg)
 	}
 	var sessions []sshview.ActiveSessionSummary
 	if s.workspaceVisible() {
