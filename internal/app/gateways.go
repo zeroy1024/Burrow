@@ -31,6 +31,8 @@ const (
 	TunnelError      = conn.TunnelError
 )
 
+func (a *App) GatewayTunnel(id string) (TunnelStatus, bool) { return a.conn.GatewayTunnel(id) }
+
 func (a *App) ConnSnapshot() ConnSnapshot { return a.conn.Snapshot() }
 
 func (a *App) Gateway(id string) (GatewayRecord, bool) { return a.catalog.GatewayByID(id) }
@@ -57,6 +59,8 @@ func WireGuardClientKey(private string, stored *profile.WireGuardConfig) string 
 }
 
 type GatewayInput struct {
+	MeshSecret                                             string
+	ResetMeshIdentity                                      bool
 	Gateway                                                GatewayRecord
 	Port, Password                                         string
 	Authenticate, PasswordChanged, ClearPassword           bool
@@ -90,7 +94,13 @@ func (in GatewayInput) prepare(ctx context.Context, draft *catalog.Service) (Gat
 	var items []vault.PlainItem
 	var deleted []string
 	var err error
+	if !profile.IsMesh(g.Kind) {
+		g.Mesh = nil
+	}
 	switch g.Kind {
+	case "easytier", "zerotier", "tailscale":
+		g, items, err = draft.PrepareMeshGateway(ctx, g, previous, in.MeshSecret, in.ResetMeshIdentity)
+		deleted = []string{catalog.GatewayCredentialKey(g.ID), catalog.WireGuardCredentialKey(g.ID)}
 	case "ssh":
 		g.SOCKS, g.WG, g.UpstreamID = nil, nil, ""
 		g.Name = strings.TrimSpace(g.Name)
@@ -139,6 +149,9 @@ func (in GatewayInput) prepare(ctx context.Context, draft *catalog.Service) (Gat
 	}()
 	if err != nil {
 		return GatewayRecord{}, nil, err
+	}
+	if previous.Mesh != nil && !profile.IsMesh(g.Kind) {
+		deleted = append(deleted, catalog.MeshCredentialKey(g.ID))
 	}
 	changes, err := draft.PrepareCatalogVaultChanges(items, deleted)
 	return g, changes, err

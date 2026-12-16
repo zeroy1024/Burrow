@@ -1,0 +1,46 @@
+# EasyTier, ZeroTier and Tailscale gateways
+
+[English](mesh-gateways.md) | [简体中文](mesh-gateways.zh.md)
+
+Burrow runs these nodes inside the app. No system VPN client is required. Only connections that select the gateway use it. System routes, DNS and other applications keep their existing network settings.
+
+## First connection
+
+1. Add a gateway on the Gateways page, choose its type and enter a name and the settings below.
+2. Save and test the gateway. Leave the test running during login or approval. The details show the assigned addresses once ready. Leaving the page or cancelling releases the test connection.
+3. Select the gateway for an SSH host or file site, or set it as the app default. Test the host or site separately to check its port and credentials. The gateway test checks node readiness only.
+
+| Type | Settings and authorization | Host or site address |
+|---|---|---|
+| EasyTier | Supply the network name, its secret and one or more comma-separated peers such as `tcp://node.example.com:11010` or `udp://node.example.com:11010`. Leave Virtual IPv4 blank for automatic assignment or enter an unused address such as `10.144.0.3/24`. | The remote virtual IPv4, for example `10.144.0.2`. The peer TCP or UDP port is used to join the network. |
+| ZeroTier | Enter the 16-digit hexadecimal network ID. The first test creates a device identity. On private networks, match the displayed node ID and approve it in the management console. | An assigned virtual IPv4 or IPv6 address. |
+| Tailscale | Choose a device name (default `burrow`). Leave the control server blank for the default service, or enter the HTTPS origin of your Headscale instance. Enter an auth key or leave it blank and click **Sign in with browser** during the test. Approve the device in the console if required. | A known peer IP, short or full MagicDNS name, or an address on an advertised primary subnet. Arbitrary public names and default exit routes are unsupported. |
+
+## Sharing and disconnecting
+
+As with [WireGuard](wireguard.md), the gateway must be the first hop. It can precede SSH and SOCKS5. Terminals, transfers, tests and MCP share a node until the last user disconnects. The saved identity is retained. FTP and FTPS require passive mode through a gateway.
+
+- libzt supports one active ZeroTier node per process. Close the sessions, transfers and tests using that gateway before switching to a different ZeroTier gateway.
+- Changing the protocol, replacing a key, changing the ZeroTier network ID or switching Tailscale control servers starts a fresh identity. Renaming a gateway preserves its credentials. Select **Reset node identity** to authorize again or **Remove saved secret** to clear an EasyTier secret.
+- Keys and login state are stored in the encrypted Vault. Resetting or deleting a local record leaves server-side approvals intact. Revoke access in the management console if needed. Tailscale uses a separate login. If Burrow detects Tailscale login parameters in the process environment, it asks you to clear them to avoid mixing identities.
+
+## Building from source
+
+Use the project's pinned Go and uv versions. Install Rust stable (1.95 or newer), a C/C++ toolchain, protoc, curl and tar. Use Xcode Command Line Tools on macOS or MSVC and the corresponding Rust target on Windows. uv provides CMake. Packaged applications need none of these build tools.
+
+```sh
+mise install
+mise run dev
+mise run build
+```
+
+The [build script](../tools/build/mesh.py) verifies the source archives, builds the EasyTier Rust shared library with the pinned [Cargo.lock](../native/mesh/Cargo.lock) and builds libzt separately. MyGo packages the results from `resources/<os>-<arch>`. Tailscale's tsnet is linked into the Go executable. When packaging for a different OS, prepare its libraries on the target platform first. Keep the runtime libraries and [third-party notices](../THIRD_PARTY_NOTICES.md) with the app.
+
+On macOS run these tests from the repository root. The first build downloads fixture dependencies. Test processes only communicate over loopback, with temporary credentials and empty databases. The independent EasyTier Go peer is a test fixture only.
+
+```sh
+mise exec -- python3 -B tools/build/mesh.py
+mise exec -- python3 -B test/e2e/mesh/run.py
+```
+
+Use `--resources /path/to/Burrow.app/Contents/Resources` to exercise packaged libraries. Tests cover EasyTier and Tailscale two-node connections, SSH terminals, SFTP writes and reads, simulated login, and identity recovery, sharing and shutdown across all three gateways. ZeroTier uses an ad hoc network. This does not verify private-network approval or cross-device connectivity. Optionally pass `--zt-loopback` with a separate libzt built with `LWIP_NETIF_LOOPBACK=1` to test TCP on one virtual interface.

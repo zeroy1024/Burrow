@@ -102,6 +102,16 @@ func PopupDivider(c *ui.Context) ui.Element {
 	return Divider(c).Background(Color(ink))
 }
 
+// Keep headings outside the selectable items so arrow keys skip them.
+func popupGroupHeading(c *ui.Context, label string, first bool) {
+	t := theme.Current()
+	if !first {
+		PopupDivider(c).Margin(4, 4, 0, 4)
+	}
+	ui.Text(c, label).Role(ui.RoleHeading).SingleLine().Shrink(0).Padding(6, 8, 4, 8).
+		FontSize(t.Font.Size.Footnote).FontWeight(t.Font.Weight.Semibold).TextColor(Color(t.Color.Text.Secondary))
+}
+
 func popupTransition(c *ui.Context, t *theme.Theme, motion MotionMode) ui.ElementTransition {
 	reduced := MotionReduced(c, motion)
 	enter := ui.Motion{}
@@ -167,8 +177,9 @@ func Popover(c *ui.Context, anchor ui.Element, open *bool, props PopoverProps, b
 // MenuEntry is one item of an in-window menu.
 type MenuEntry struct {
 	ID, Label, Shortcut     string
+	Group                   string
 	Icon                    IconName
-	Glyph                   *ui.SVG
+	Image                   ui.ImageSource
 	Modifiers               ui.Modifiers
 	ShortcutKey             ui.Key
 	Disabled, Radio, Danger bool
@@ -289,7 +300,7 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 		hasChecks, hasIcons := false, false
 		for _, entry := range entries {
 			hasChecks = hasChecks || entry.Checked != nil
-			hasIcons = hasIcons || entry.Icon != "" || entry.Glyph != nil
+			hasIcons = hasIcons || entry.Icon != "" || entry.Image != nil
 		}
 		child := ui.Local(panel, "uikit.menu.child", func() string { return "" })
 		if submenu && panel.OverlayShortcut(0, ui.KeyLeft) {
@@ -314,10 +325,13 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 		translucent := isGlassPopup(c)
 		viewport.FocusGroup(ui.Vertical).Children(func() {
 			first := true
-			for _, entry := range entries {
+			for i, entry := range entries {
 				if entry.Separator {
 					PopupDivider(c.Key(entry.ID)).Margin(4, 4)
 					continue
+				}
+				if entry.Group != "" && (i == 0 || entry.Group != entries[i-1].Group) {
+					popupGroupHeading(c, entry.Group, i == 0)
 				}
 				item := ui.ButtonBase(c.Key(entry.ID)).Role(ui.RoleMenuItem).Label(entry.Label).
 					Height(t.Size.Control).FillWidth().Shrink(0).Padding(0, 8).Gap(8).
@@ -365,8 +379,8 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 						ui.Box(c).Size(t.Size.Icon, t.Size.Icon).Center().PassThrough().Children(func() {
 							if entry.Icon != "" {
 								ui.Icon(c, IconSVG(entry.Icon)).Size(t.Size.Icon, t.Size.Icon).PassThrough()
-							} else if entry.Glyph != nil {
-								ui.Icon(c, entry.Glyph).Size(t.Size.Icon, t.Size.Icon).PassThrough()
+							} else if entry.Image != nil {
+								ui.Image(c, entry.Image).Size(t.Size.Icon, t.Size.Icon).PassThrough()
 							}
 						})
 					}
@@ -431,6 +445,7 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 type Option[T comparable] struct {
 	Value         T
 	Label, Detail string
+	Group         string
 	Disabled      bool
 	Leading       func()
 }
@@ -549,7 +564,10 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 		parts.Popup(func(panel ui.Element) {
 			selectPopupPanel(c, trigger, panel, "uikit.select", props.Motion)
 			SelectPopupViewport(c, trigger, panel).Children(func() {
-				for _, option := range options {
+				for i, option := range options {
+					if option.Group != "" && (i == 0 || option.Group != options[i-1].Group) {
+						popupGroupHeading(c, option.Group, i == 0)
+					}
 					// Item reads hover during construction, so its identity must already be assigned.
 					c.Key(option.Value)
 					var item ui.Element

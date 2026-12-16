@@ -23,6 +23,25 @@ type SiderResult struct {
 	Add                          bool
 }
 
+// SidebarShown returns the visible fraction of a collapsible workspace sidebar.
+func SidebarShown(owner ui.Element, key any, collapsed bool, reduceMotion string) float32 {
+	target := float32(1)
+	if collapsed {
+		target = 0
+	}
+	spring := Spring(theme.Current().Motion.Spring.Smooth)
+	spring.Precision = 0.002
+	return owner.AnimateTo(key, target, Position(ui.Animation{Spring: spring}, reduceMotion))
+}
+
+// Keep the list at its full width while the parent card slides closed.
+func (s SiderResult) Slide(width, shown float32) {
+	s.Root.Width(width).Left(width * (shown - 1))
+	if shown > 0 && shown < 1 {
+		s.Root.Cache()
+	}
+}
+
 func Sider(c *ui.Context, title string, props SiderProps, body func()) SiderResult {
 	label := props.Label
 	if label == "" {

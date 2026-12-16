@@ -22,9 +22,9 @@ Hiding the dock, changing pages, or moving Burrow to the tray keeps forwarding a
 
 ## Connection gateways
 
-**Gateways** is a separate page below File Transfer in the app rail, rather than a Settings category. It manages SSH / SOCKS5 / WireGuard gateways and the app default. The header shows the default exit and its resolved route; the sidebar groups gateways by type, and the detail pane shows the selected route, configuration, and references.
+Open **Gateways** below File Transfer in the app rail. Click **+** in the sidebar and choose a protocol under **Jump hosts and proxies** (SSH, SOCKS5) or **Tunnels and networks** (WireGuard, EasyTier, ZeroTier, Tailscale). When adding or editing a gateway, use the **Protocol** menu to switch types. Switching back restores the draft while the dialog stays open. The sidebar groups gateways by type and supports search, resizing and collapse. Select a gateway to see its route, settings and references on the right. After adding a gateway, use the top of the right pane to set the app default and view its resolved route.
 
-On this page, `⌘N` (`Ctrl+N` on Windows/Linux) adds a gateway and `⌘F` searches gateways. Session close and switch shortcuts do not operate on background terminal tabs.
+On this page, `⌘N` (`Ctrl+N` on Windows/Linux) opens the new gateway form with SSH selected. Press `⌘F` to search gateways. Session close and switch shortcuts do not operate on background terminal tabs.
 
 Hosts and file sites can follow the app default, connect directly, or use a specific gateway. The initial app default is direct. Edits affect later connections; running sessions and transfers retain their captured routes and credential versions. Terminals, file browsing, background transfers, connection tests, and MCP share the same routing rules. Gateway failure is reported; it does not silently switch to a direct connection.
 
@@ -35,6 +35,8 @@ A host following the app default connects directly if it is itself on that defau
 Several targets can share an SSH gateway connection. Closing one terminal or file session releases only its own channels. SOCKS5 establishes a separate connection for each target. The selected exit handles target hostnames; the first gateway address is reached over the local network.
 
 WireGuard uses an app-local user-space IP stack and ordinary UDP sockets. It does not create a system TUN or modify system routes, DNS, or firewall rules. A WireGuard gateway is the first hop and can precede SSH or SOCKS5. It supports one peer, manual entry, and strict `.conf` import; private keys and optional preshared keys are encrypted in Vault. See [WireGuard gateways](wireguard.md) for configuration, DNS, sharing, and test boundaries.
+
+Like WireGuard, EasyTier, ZeroTier and Tailscale can start a route. Save the gateway and run its test to authorize it. Sessions using the same gateway share a node until the last user disconnects. See [Mesh gateways](mesh-gateways.md) for destination formats and authorization.
 
 FTP / FTPS through a gateway requires passive mode. Its control and data connections follow the same route. Active mode remains available for direct connections.
 

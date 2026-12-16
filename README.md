@@ -72,7 +72,7 @@ Enable the [local MCP server](docs/mcp.md) and issue a separate key to each trus
 
 ### Reach a private network or forward a port
 
-- **Gateways** control how Burrow reaches a host. Chain SSH jump hosts and SOCKS5 proxies, optionally starting with a [WireGuard gateway](docs/wireguard.md). Terminals, transfers, and MCP use the same routing settings. Set a default or override it per connection. WireGuard only affects Burrow traffic.
+- **Gateways** control how Burrow reaches a host. Chain SSH jump hosts and SOCKS5 proxies. Start a route with [WireGuard](docs/wireguard.md) or [EasyTier, ZeroTier, or Tailscale](docs/mesh-gateways.md) without installing a system VPN client. Terminals, transfers, and MCP use the same routing settings. Set a default or override it per connection. These gateways route only Burrow traffic.
 - **[SSH port forwarding](docs/session-settings.md#ssh-port-forwarding)** lets a local app reach a service through an open SSH connection. For example, point a database client at `127.0.0.1:15432` to reach `atlas-db:5432` through `atlas-api`. You can also run a local SOCKS5 proxy. Forwarding stops when SSH disconnects.
 
 <details>
@@ -124,7 +124,7 @@ Consider a **file upload**. Dragging a file into a remote pane creates a [deskto
 | Task | Documentation |
 | --- | --- |
 | Install and connect | [Getting started](docs/getting-started.md) · [Platform support](docs/platform-support.md) · [Known limitations](docs/limitations.md) |
-| Reach servers and private networks | [Sessions, gateways, and settings](docs/session-settings.md) · [WireGuard](docs/wireguard.md) |
+| Reach servers and private networks | [Sessions, gateways, and settings](docs/session-settings.md) · [WireGuard](docs/wireguard.md) · [EasyTier / ZeroTier / Tailscale](docs/mesh-gateways.md) |
 | Work on a remote host | [Files and transfers](docs/file-transfer.md) · [Terminal themes](docs/terminal-themes.md) · [Server monitoring](docs/monitoring.md) |
 | Manage access and local data | [MCP setup and approvals](docs/mcp.md) · [Data and credentials](docs/storage.md) |
 
@@ -134,10 +134,10 @@ Install [mise](https://mise.jdx.dev/) and run these commands from the repository
 
 ```sh
 mise install
-mise exec -- go run .
+mise run dev
 ```
 
-The first run may download native terminal libraries. Development builds use a separate data directory.
+The first run downloads dependencies and builds the embedded gateways. Install Rust, a C/C++ toolchain and protoc as described in [Building from source](docs/mesh-gateways.md#building-from-source). Development builds use a separate data directory.
 
 - `mise run build` packages the app for the current platform.
 - `mise run i18n` regenerates and checks localization resources after edits.

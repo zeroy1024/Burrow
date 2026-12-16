@@ -1,5 +1,5 @@
 // Package gatewayview provides the standalone desktop Gateways view,
-// including SSH jump, SOCKS5 proxy, and WireGuard gateway management,
+// including SSH, SOCKS5, and embedded overlay gateway management,
 // WireGuard .conf import, and event-driven chain diagnostics.
 package gatewayview
 
@@ -25,7 +25,7 @@ import (
 const directGateway = app.DirectGateway
 
 var (
-	gatewayKinds = []string{"ssh", "socks5", "wireguard"}
+	gatewayKinds = []string{"ssh", "socks5", "wireguard", "easytier", "zerotier", "tailscale"}
 
 	terminalIcon     = uikit.IconSVG(uikit.IconTerminal)
 	plusIcon         = uikit.IconSVG(uikit.IconPlus)
@@ -36,7 +36,6 @@ var (
 	serverIcon       = uikit.IconSVG(uikit.IconServer)
 	activityIcon     = uikit.IconSVG(uikit.IconActivity)
 	routeIcon        = uikit.IconSVG(uikit.IconRoute)
-	globeIcon        = uikit.IconSVG(uikit.IconGlobe)
 	sessionAlertIcon = uikit.IconSVG(uikit.IconAlertCircle)
 	sessionCheckIcon = uikit.IconSVG(uikit.IconCheckCircle)
 )
@@ -46,7 +45,8 @@ type RuntimeRefPresence = app.WorkspaceRefs
 // Deps supplies the headless app coordinator, host contracts, and narrow
 // cross-view callbacks required by the Gateways view.
 type Deps struct {
-	App *app.App
+	OpenExternal func(string) error
+	App          *app.App
 
 	Host    host.ShellActions
 	Dialogs host.Dialogs
@@ -76,13 +76,14 @@ type View struct {
 	snapRev    uint64
 	snapSynced bool
 
-	selected     string
-	query        string
-	search       ui.Handle
-	sidebarWidth float32
-	collapsed    map[string]bool
-	listScroll   ui.ScrollState
-	scroll       ui.ScrollState
+	selected         string
+	query            string
+	focusSearch      bool
+	sidebarWidth     float32
+	sidebarCollapsed bool
+	collapsed        map[string]bool
+	listScroll       ui.ScrollState
+	scroll           ui.ScrollState
 
 	open   bool
 	draft  *gatewayDraft
@@ -134,11 +135,8 @@ func (v *View) OpenAddDialog() {
 }
 
 // OpenAddDialogWithKind opens the modal to create a new gateway of kind
-// ("ssh", "socks5", or "wireguard"). Unknown kinds default to "ssh".
+// by protocol. Unknown kinds default to "ssh".
 func (v *View) OpenAddDialogWithKind(kind string) {
-	if !slices.Contains(gatewayKinds, kind) {
-		kind = "ssh"
-	}
 	v.startGatewayDraft(app.GatewayRecord{Kind: kind}, false)
 	v.notifyDirty()
 }
@@ -175,15 +173,25 @@ func (v *View) SelectedGateway() string {
 	return v.selected
 }
 
-// SetSidebarWidth updates the gateway list sidebar width. Non-positive values
-// fall back to theme.Current().Size.Sider.
+// SetSidebarWidth clamps the list to the same range as the session sidebar.
 func (v *View) SetSidebarWidth(width float32) {
-	v.sidebarWidth = width
+	size := v.themeEnv().Tokens.Size
+	v.sidebarWidth = min(max(width, size.SiderMinWidth), size.SiderMaxWidth)
 }
 
-// FocusSearch moves keyboard focus to the gateway sidebar search input.
+func (v *View) SidebarCollapsed() bool { return v.sidebarCollapsed }
+
+func (v *View) ToggleSidebar() {
+	v.sidebarCollapsed = !v.sidebarCollapsed
+	v.focusSearch = false
+	v.notifyDirty()
+}
+
+// FocusSearch also reveals the search field when the sidebar is collapsed.
 func (v *View) FocusSearch() {
-	v.search.Focus()
+	v.sidebarCollapsed = false
+	v.focusSearch = true
+	v.notifyDirty()
 }
 
 // StartTest starts an event-driven connectivity test for gatewayID's full hop
@@ -203,7 +211,7 @@ func (v *View) ClearSecrets() {
 	if v == nil || v.draft == nil {
 		return
 	}
-	v.draft.password, v.draft.wg.private, v.draft.wg.psk = "", "", ""
+	v.draft.scrubSecrets()
 }
 
 // ClearTransientState cancels any active chain test, clears cached diagnostic
@@ -216,6 +224,7 @@ func (v *View) ClearTransientState() {
 	v.clearTestResults()
 	v.ClearSecrets()
 	v.open = false
+	v.focusSearch = false
 	v.draft = nil
 	v.notifyDirty()
 }
@@ -280,13 +289,6 @@ func (v *View) notifyDirty() {
 
 func (v *View) isCatalogSaving() bool {
 	return v.saving.Load()
-}
-
-func (v *View) listWidth(t *theme.Theme) float32 {
-	if v.sidebarWidth > 0 {
-		return v.sidebarWidth
-	}
-	return t.Size.Sider
 }
 
 func (v *View) searchShortcut(snap app.CatalogSnapshot) string {
@@ -392,6 +394,20 @@ func gatewayHost(snap app.CatalogSnapshot, g app.GatewayRecord) (app.HostRecord,
 
 func gatewayEndpoint(snap app.CatalogSnapshot, g app.GatewayRecord) string {
 	switch g.Kind {
+	case "easytier", "zerotier", "tailscale":
+		if g.Mesh == nil {
+			return ""
+		}
+		if g.Kind == "easytier" {
+			return g.Mesh.NetworkName
+		}
+		if g.Kind == "zerotier" {
+			return g.Mesh.NetworkID
+		}
+		if g.Mesh.Hostname != "" {
+			return g.Mesh.Hostname
+		}
+		return "burrow"
 	case "wireguard":
 		if g.WG == nil {
 			return ""
@@ -419,8 +435,21 @@ func gatewayAddress(snap app.CatalogSnapshot, g app.GatewayRecord) string {
 	return gatewayEndpoint(snap, g)
 }
 
+func gatewayKindGroup(kind string) string {
+	if kind == "ssh" || kind == "socks5" {
+		return locales.T("gatewayJumpsAndProxies")
+	}
+	return locales.T("gatewayTunnelsAndNetworks")
+}
+
 func gatewayKindLabel(kind string) string {
 	switch kind {
+	case "easytier":
+		return "EasyTier"
+	case "zerotier":
+		return "ZeroTier"
+	case "tailscale":
+		return "Tailscale"
 	case "wireguard":
 		return "WireGuard"
 	case "ssh":
@@ -434,22 +463,36 @@ func gatewayLegLabel(kind string) string {
 	switch kind {
 	case "ssh":
 		return locales.T("messageSshTunnel")
-	case "wireguard":
-		return "WireGuard"
+	case "wireguard", "easytier", "zerotier", "tailscale":
+		return gatewayKindLabel(kind)
 	default:
 		return locales.T("messageViaProxy")
 	}
 }
 
-func gatewayKindLook(t *theme.Theme, kind string) (*ui.SVG, color.NRGBA) {
-	choices := t.Color.AccentChoices
+type gatewayLook struct {
+	icon  uikit.IconName
+	brand color.NRGBA
+	logo  ui.ImageSource
+}
+
+func gatewayKindLook(t *theme.Theme, kind string) gatewayLook {
 	switch kind {
 	case "wireguard":
-		return routeIcon, choices.Purple
+		return gatewayLook{logo: wireGuardLogo()}
+	case "easytier":
+		return gatewayLook{logo: easyTierLogo()}
+	case "zerotier":
+		return gatewayLook{logo: zeroTierLogo()}
+	case "tailscale":
+		if t.IsDark {
+			return gatewayLook{logo: tailscaleDarkLogo()}
+		}
+		return gatewayLook{logo: tailscaleLogo()}
 	case "ssh":
-		return terminalIcon, choices.Blue
+		return gatewayLook{icon: uikit.IconTerminal, brand: t.Color.AccentChoices.Blue}
 	default:
-		return globeIcon, choices.Purple
+		return gatewayLook{icon: uikit.IconGlobe, brand: t.Color.AccentChoices.Purple}
 	}
 }
 
@@ -464,15 +507,13 @@ func gatewayTile(c *ui.Context, t *theme.Theme, icon *ui.SVG, brand color.NRGBA,
 }
 
 func gatewayKindTile(c *ui.Context, t *theme.Theme, kind string, box, glyph, radius float32) ui.Element {
-	icon, brand := gatewayKindLook(t, kind)
-	return gatewayTile(c, t, icon, brand, box, glyph, radius)
-}
-
-func gatewayDashes(c *ui.Context, t *theme.Theme, width float32) ui.Element {
-	return ui.Box(c).Width(width).Height(8).Shrink(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
-		var line ui.Path
-		line.MoveTo(r.X, r.Y+r.H/2).LineTo(r.X+r.W, r.Y+r.H/2).Dash(0, 4, 4)
-		p.StrokePath(&line, t.Size.FocusRing, uikit.Color(t.Color.Border.ControlHover))
+	look := gatewayKindLook(t, kind)
+	if look.logo == nil {
+		return gatewayTile(c, t, uikit.IconSVG(look.icon), look.brand, box, glyph, radius)
+	}
+	size := min(box-2, glyph*1.5)
+	return ui.Box(c).Size(box, box).Shrink(0).Center().PassThrough().Children(func() {
+		ui.Image(c, look.logo).Size(size, size).PassThrough()
 	})
 }
 

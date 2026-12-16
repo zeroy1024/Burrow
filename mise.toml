@@ -1,6 +1,11 @@
 [tools]
-go = "1.27.3"
+go = "1.27.4"
 uv = "0.13.6"
+
+[tasks.dev]
+description = "编译内置网关，启动 MyGo 开发应用"
+run = ["python3 -B tools/build/mesh.py", "go tool mygo dev"]
+env = { GOFLAGS = "-tags=ts_omit_logtail" }
 
 [tasks.build]
 description = "构建当前平台产物，可用 --platform 指定 macOS/Windows/Linux"

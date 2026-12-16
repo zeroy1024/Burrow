@@ -154,12 +154,12 @@ func (s *Service) PrepareDeleteHostSecrets(hostID string) (*store.VaultChanges, 
 	return s.PrepareCatalogVaultChanges(nil, []string{SessionCredentialKey(hostID)})
 }
 
-// PrepareDeleteGatewaySecrets builds vault deletions for a gateway's SOCKS5 and
-// WireGuard secrets.
+// PrepareDeleteGatewaySecrets removes the gateway's proxy credentials and tunnel identities.
 func (s *Service) PrepareDeleteGatewaySecrets(gatewayID string) (*store.VaultChanges, error) {
 	return s.PrepareCatalogVaultChanges(nil, []string{
 		GatewayCredentialKey(gatewayID),
 		WireGuardCredentialKey(gatewayID),
+		MeshCredentialKey(gatewayID),
 	})
 }
 

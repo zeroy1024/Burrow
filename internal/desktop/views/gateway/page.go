@@ -162,9 +162,7 @@ func (v *View) gatewayMenu(snap app.CatalogSnapshot, g app.GatewayRecord) []uiki
 	}
 }
 
-// Render builds the main Gateways section (default bar, empty state or split
-// gateway list and detail pane with route diagram, diagnostics, facts, and
-// references).
+// Render keeps the gateway sidebar available even before the first gateway is saved.
 func (v *View) Render(c *ui.Context) {
 	if announce := v.takeAnnouncement(); announce != "" {
 		c.Announce(announce)
@@ -172,143 +170,131 @@ func (v *View) Render(c *ui.Context) {
 	env := v.themeEnv()
 	t := env.Tokens
 	snap := v.syncSnapshot()
-	if _, ok := gatewayByID(snap, v.selected); !ok && len(snap.Gateways) > 0 {
-		v.selectGateway(snap.Gateways[0].ID)
+	if v.sidebarWidth == 0 {
+		v.sidebarWidth = t.Size.Sider
 	}
 	live := v.liveGatewaySet(snap)
-	ui.Column(c).Key("gateway-page").Fill().Gap(8).Children(func() {
-		v.gatewayDefaultBar(c, env, t, snap, live)
-		if len(snap.Gateways) == 0 {
-			v.gatewayEmptyState(c, env, t)
-			return
-		}
-		ui.Row(c).Key("gateway-workspace").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Gap(8).Children(func() {
-			uikit.Card(c, env.CardProps(c, uikit.CardSidebar)).Key("gateway-list").Width(v.listWidth(t)).Shrink(0).Children(func() {
-				v.gatewayList(c, env, t, snap, live)
-			})
-			uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-detail").Grow(1).MinWidth(0).Children(func() {
-				v.gatewayDetail(c, env, t, snap)
+	workspace := uikit.Workspace(c, host.SectionGateways)
+	shown := uikit.SidebarShown(workspace, "gateway-sidebar", v.sidebarCollapsed, env.ReduceMotion)
+	width := v.sidebarWidth * shown
+	workspace.Children(func() {
+		uikit.Card(c, env.CardProps(c, uikit.CardSidebar)).Key("gateway-list").
+			Width(width).Shrink(0).MarginEnd(8 * shown).Hidden(shown == 0).Children(func() {
+			v.gatewayList(c, env, t, snap, live, shown)
+		})
+		ui.Column(c).Key("gateway-workspace").Grow(1).MinWidth(0).MinHeight(0).Gap(8).Children(func() {
+			if len(snap.Gateways) > 0 {
+				v.gatewayDefaultBar(c, env, t, snap, live)
+			}
+			g, ok := gatewayByID(snap, v.selected)
+			if !ok {
+				v.selectGateway("")
+				title, detail := locales.T("gatewayChooseTitle"), locales.T("gatewayChooseHint")
+				if len(snap.Gateways) == 0 {
+					title, detail = locales.T("messageNoGatewaysYet"), locales.T("gatewayAddHint")
+				}
+				uikit.EmptyState(c, uikit.EmptyProps{Kind: uikit.EmptyConnection, Icon: routeIcon, Title: title, Detail: detail})
+				return
+			}
+			uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-detail").Grow(1).MinHeight(0).FillWidth().Children(func() {
+				v.gatewayDetail(c, env, t, snap, g)
 			})
 		})
+		edge := uikit.SidebarDivider(c, locales.T("messageResizeGatewaySidebar"), width, shown)
+		uikit.ResizeGutter(c, edge, &v.sidebarWidth, t.Size.SiderMinWidth, t.Size.SiderMaxWidth, false)
 	})
 }
 
 func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, liveGateways map[string]bool) {
 	uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-default-bar").FillWidth().Shrink(0).Padding(10, 16).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			uikit.Icon(c, routeIcon, uikit.IconProps{Tone: uikit.ToneSecondary})
-			uikit.Text(c, locales.T("messageDefaultAppGateway"), uikit.TextProps{Style: uikit.TextBodyStrong}).Shrink(0)
-			selected, glyph := snap.DefaultGatewayID, t.Size.IconXs
-			options := []uikit.Option[string]{{Value: "", Label: locales.T("messageDirect"), Detail: locales.T("messageNoGateway"), Leading: func() {
-				gatewayTile(c, t, uikit.IconSVG(uikit.IconLaptop), color.NRGBA{}, 18, glyph, t.Radius.Chip)
-			}}}
-			for _, g := range snap.Gateways {
-				kind := g.Kind
-				options = append(options, uikit.Option[string]{Value: g.ID, Label: g.Name, Detail: gatewayKindLabel(kind), Leading: func() {
-					gatewayKindTile(c, t, kind, 18, glyph, t.Radius.Chip)
-				}})
-			}
-			input := uikit.Select(c, &selected, options, uikit.SelectProps{
-				Motion:   env.Motion(c),
-				Label:    locales.T("messageDefaultAppGateway"),
-				Disabled: len(snap.Gateways) == 0 || v.isCatalogSaving(),
-			}).Width(t.Size.Sider).Shrink(0)
-			if input.Changed() {
-				v.setDefaultGateway(selected)
-			}
-			ui.Row(c).MinWidth(0).Shrink(1).Gap(4).AlignItems(ui.Center).Children(func() {
-				chain := v.gatewayChain(snap.DefaultGatewayID)
-				if len(chain) == 0 {
-					uikit.Text(c, locales.T("messageConnectDirectlyFromThisComputer"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).SingleLine()
-					return
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Shrink(0).Children(func() {
+				uikit.Icon(c, routeIcon, uikit.IconProps{Tone: uikit.ToneSecondary})
+				uikit.Text(c, locales.T("messageDefaultAppGateway"), uikit.TextProps{Style: uikit.TextBodyStrong}).Shrink(0)
+				selected, glyph := snap.DefaultGatewayID, t.Size.IconXs
+				options := []uikit.Option[string]{{Value: "", Label: locales.T("messageDirect"), Detail: locales.T("messageNoGateway"), Leading: func() {
+					gatewayTile(c, t, uikit.IconSVG(uikit.IconLaptop), color.NRGBA{}, 18, glyph, t.Radius.Chip)
+				}}}
+				for _, g := range snap.Gateways {
+					kind := g.Kind
+					options = append(options, uikit.Option[string]{Value: g.ID, Label: g.Name, Detail: gatewayKindLabel(kind), Leading: func() {
+						gatewayKindTile(c, t, kind, 18, glyph, t.Radius.Chip)
+					}})
 				}
-				uikit.Text(c, locales.T("messageThisComputer"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).Shrink(0)
-				for _, hop := range chain {
-					uikit.Icon(c, uikit.IconArrowRight, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary})
-					uikit.Text(c, hop.Name, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary, Mono: true}).SingleLine().Ellipsis("…").MinWidth(0)
+				input := uikit.Select(c, &selected, options, uikit.SelectProps{
+					Motion:   env.Motion(c),
+					Label:    locales.T("messageDefaultAppGateway"),
+					Disabled: v.isCatalogSaving(),
+				}).Width(t.Size.Sider).Shrink(0)
+				if input.Changed() {
+					v.setDefaultGateway(selected)
 				}
 			})
-			ui.Spacer(c)
-			live := 0
-			for _, g := range snap.Gateways {
-				if liveGateways[g.ID] {
-					live++
-				}
-			}
-			stat := func(label, value string, tone uikit.Tone) {
-				ui.Row(c).Key(label).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					uikit.Text(c, label, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
-					uikit.Text(c, value, uikit.TextProps{Style: uikit.TextBodyStrong, Tone: tone}).FontFeatures("tnum")
-				})
-			}
-			stat(locales.T("messageUseDefault"), strconv.Itoa(gatewayFollowers(snap)), uikit.ToneNeutral)
-			stat(locales.T("gatewaysTitle"), strconv.Itoa(len(snap.Gateways)), uikit.ToneNeutral)
-			liveTone := uikit.ToneNeutral
-			if live > 0 {
-				liveTone = uikit.ToneSuccess
-			}
-			stat(locales.T("messageInUse"), strconv.Itoa(live), liveTone)
-		})
-	})
-}
-
-func (v *View) gatewayEmptyState(c *ui.Context, env host.ThemeEnv, t *theme.Theme) {
-	uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-empty").Grow(1).FillWidth().Center().Role(ui.RoleStatus).Label(locales.T("messageNoGatewaysYet")).Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Margin(0, 0, 10, 0).Children(func() {
-				tile := t.Size.ModalIconTile
-				gatewayTile(c, t, uikit.IconSVG(uikit.IconLaptop), color.NRGBA{}, tile, t.Size.Icon, t.Radius.RailButton)
-				gatewayDashes(c, t, 48)
-				ui.Box(c).Size(tile+16, tile+16).Radius(t.Radius.Popover).Center().Background(uikit.Color(t.Color.Accent.Subtle)).Children(func() {
-					ui.Icon(c, routeIcon).Size(22, 22).TextColor(uikit.Color(t.Color.Accent.Indicator))
-				})
-				gatewayDashes(c, t, 48)
-				gatewayTile(c, t, serverIcon, color.NRGBA{}, tile, t.Size.Icon, t.Radius.RailButton)
-			})
-			uikit.Text(c, locales.T("messageNoGatewaysYet"), uikit.TextProps{Style: uikit.TextTitle})
-			uikit.Text(c, locales.T("messageGatewaysRouteYourConnectionsAddAnSshJumpHostOrSocks5ProxyThen"),
-				uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).MaxWidth(t.Size.EmptyMaxWidth).TextAlign(ui.Center)
-			ui.Row(c).Gap(10).Margin(14, 0, 0, 0).Children(func() {
-				choice := func(kind, title, detail string) {
-					button := ui.ButtonBase(c).Key(kind).Width(t.Size.Sider).Padding(14).Gap(10).AlignItems(ui.Start).
-						Radius(t.Radius.Card).Label(title).FocusRing(false).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline))
-					button.Background(uikit.ControlFill(t, button, uikit.Color(t.Color.Surface.Control)))
-					if button.FocusVisible() {
-						uikit.Shadow(button, t.Shadow.ControlFocus)
+			// Keep the route and counts together when the sidebar leaves less room.
+			ui.Row(c).Grow(1).Basis(384).MinWidth(0).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Row(c).Grow(1).Basis(0).MinWidth(0).Clip().Gap(4).AlignItems(ui.Center).Children(func() {
+					chain := v.gatewayChain(snap.DefaultGatewayID)
+					if len(chain) == 0 {
+						uikit.Text(c, locales.T("messageConnectDirectlyFromThisComputer"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).MinWidth(0).SingleLine().Ellipsis("…")
+						return
 					}
-					button.OnClick(func() { v.startGatewayDraft(app.GatewayRecord{Kind: kind}, false) }).Children(func() {
-						gatewayKindTile(c, t, kind, t.Size.Control, t.Size.IconSm, t.Radius.Control)
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
-							uikit.Text(c, title, uikit.TextProps{Style: uikit.TextHeadline}).PassThrough()
-							uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).PassThrough()
-						})
+					uikit.Text(c, locales.T("messageThisComputer"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).Shrink(0)
+					for _, hop := range chain {
+						uikit.Icon(c, uikit.IconArrowRight, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary})
+						uikit.Text(c, hop.Name, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary, Mono: true}).SingleLine().Ellipsis("…").MinWidth(0)
+					}
+				})
+				live := 0
+				for _, g := range snap.Gateways {
+					if liveGateways[g.ID] {
+						live++
+					}
+				}
+				stat := func(label, value string, tone uikit.Tone) {
+					ui.Row(c).Key(label).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+						uikit.Text(c, label, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
+						uikit.Text(c, value, uikit.TextProps{Style: uikit.TextBodyStrong, Tone: tone}).FontFeatures("tnum")
 					})
 				}
-				choice("ssh", locales.T("messageAddSshGateway"), locales.T("messageUseASavedSshHostAsAJumpHostWithOptionalUpstreamGateways"))
-				choice("socks5", locales.T("messageAddSocks5Proxy"), locales.T("messageEnterAProxyAddressWithOptionalUsernameAndPasswordAuthentication"))
-				choice("wireguard", locales.T("wgAdd"), locales.T("wgDescription"))
+				stat(locales.T("messageUseDefault"), strconv.Itoa(gatewayFollowers(snap)), uikit.ToneNeutral)
+				stat(locales.T("gatewaysTitle"), strconv.Itoa(len(snap.Gateways)), uikit.ToneNeutral)
+				liveTone := uikit.ToneNeutral
+				if live > 0 {
+					liveTone = uikit.ToneSuccess
+				}
+				stat(locales.T("messageInUse"), strconv.Itoa(live), liveTone)
 			})
 		})
 	})
 }
 
-func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, liveGateways map[string]bool) {
+func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, liveGateways map[string]bool, shown float32) {
+	menu := make([]uikit.MenuEntry, 0, len(gatewayKinds))
+	for _, kind := range gatewayKinds {
+		look := gatewayKindLook(t, kind)
+		menu = append(menu, uikit.MenuEntry{
+			ID: kind, Label: gatewayKindLabel(kind), Group: gatewayKindGroup(kind),
+			Icon: look.icon, Image: look.logo,
+			OnChoose: func() { v.OpenAddDialogWithKind(kind) },
+		})
+	}
 	result := uikit.Sider(c, locales.T("gatewaysTitle"), uikit.SiderProps{
-		Motion: env.Motion(c), Label: locales.T("messageGatewayList"), AddLabel: locales.T("messageAddGateway"), AddIcon: plusIcon,
+		Motion: env.Motion(c), Label: locales.T("messageGatewayList"),
+		AddLabel: locales.T("messageAddGateway"), AddIcon: plusIcon, AddMenu: menu,
 		Query: &v.query,
 		Search: uikit.SearchProps{
 			Label:       locales.T("messageSearchGateways"),
 			Placeholder: locales.T("messageSearchGatewaysAndAddresses"),
 			Icon:        searchIcon,
-			Handle:      &v.search,
 			Kbd:         uikit.ShortcutDisplay(v.searchShortcut(snap)),
 		},
 	}, func() {
 		v.gatewayListBody(c, env, t, snap, liveGateways)
 	})
-	result.Root.Width(v.listWidth(t))
-	if result.Add {
-		v.startGatewayDraft(app.GatewayRecord{}, false)
+	result.Slide(v.sidebarWidth, shown)
+	if v.focusSearch && shown > 0 {
+		result.SearchInput.Focus()
+		v.focusSearch = false
 	}
 }
 
@@ -320,6 +306,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 		"ssh":       locales.T("messageSshGateway"),
 		"socks5":    locales.T("messageSocks5Proxy"),
 		"wireguard": locales.T("wgGateway"),
+		"easytier":  locales.T("meshEasyTitle"), "zerotier": locales.T("meshZeroTitle"), "tailscale": locales.T("meshTailTitle"),
 	}
 	scrollViewport(c, "gateway-list-viewport", "gateway-list-scroll", &v.listScroll, locales.T("messageGatewayListScrollbar"), func(content ui.Element) {
 		content.Padding(2, 8).Children(func() {
@@ -328,7 +315,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 				for _, kind := range gatewayKinds {
 					var items []app.GatewayRecord
 					for _, g := range snap.Gateways {
-						if g.Kind == kind && (query == "" || strings.Contains(strings.ToLower(g.Name+" "+gatewayAddress(snap, g)), query)) {
+						if g.Kind == kind && (query == "" || strings.Contains(strings.ToLower(g.Name+" "+gatewayKindLabel(g.Kind)+" "+gatewayAddress(snap, g)), query)) {
 							items = append(items, g)
 						}
 					}
@@ -358,7 +345,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 					}
 					shown += len(items)
 				}
-				if shown == 0 {
+				if shown == 0 && query != "" {
 					uikit.EmptyMessage(c, locales.T("messageNoMatchingGateways"), uikit.EmptyCatalogSearch)
 				}
 			})
@@ -418,11 +405,7 @@ func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap
 	})
 }
 
-func (v *View) gatewayDetail(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot) {
-	g, ok := gatewayByID(snap, v.selected)
-	if !ok {
-		return
-	}
+func (v *View) gatewayDetail(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord) {
 	refs := v.gatewayReferences(snap, g.ID)
 	live := slices.ContainsFunc(refs, func(ref gatewayRef) bool { return ref.kind == gatewayRefRuntime })
 	ui.Row(c).Key("gateway-detail-header").FillWidth().Shrink(0).Padding(16, 16, 16, 20).
@@ -655,6 +638,9 @@ func (v *View) gatewayTestStrip(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 			Shrink(0).OnClick(func() { v.startGatewayTest(g.ID) })
 	}
 	chain := v.gatewayChain(g.ID)
+	if len(chain) > 0 {
+		v.liveTunnel(c, chain[0])
+	}
 	running, test, record, tested := v.gatewayTestDisplay(g.ID)
 	if running {
 		hopIdx := test.connecting
@@ -692,7 +678,7 @@ func (v *View) gatewayTestStrip(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 		strip(t.Color.Success.Subtle, result.Summary.String()).Children(func() {
 			uikit.Icon(c, sessionCheckIcon, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneSuccess})
 			uikit.Text(c, result.Summary.String(), uikit.TextProps{Style: uikit.TextBodyStrong, Tone: uikit.ToneSuccess}).Shrink(0)
-			uikit.Text(c, result.Detail.String(), uikit.TextProps{Style: uikit.TextSmall}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			uikit.Text(c, result.Detail.String(), uikit.TextProps{Style: uikit.TextSmall}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Selectable()
 			retry()
 		})
 		return
@@ -779,6 +765,15 @@ func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnaps
 			{label: locales.T("messageConnectionSharing"), value: locales.T("messageMultipleTargetsShareOneSshConnection")},
 		}
 		note = locales.Named("gatewaySourceSettings", "name", h.Endpoint.Name)
+	case "easytier", "zerotier", "tailscale":
+		for _, f := range meshFacts(g) {
+			facts = append(facts, fact{label: f.label, value: f.value, mono: f.mono})
+		}
+		facts = append(facts, fact{label: locales.T("messageConnectionSharing"), value: locales.T("wgShared")})
+		note = locales.T("meshFirstHop")
+		if g.Kind == "zerotier" {
+			note += " " + locales.T("meshZeroLimit")
+		}
 	case "wireguard":
 		var wg profile.WireGuardConfig
 		if g.WG != nil {

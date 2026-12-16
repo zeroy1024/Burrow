@@ -17,8 +17,9 @@ import (
 // DirectGateway explicitly bypasses any default application gateway.
 const DirectGateway = "direct"
 
-// GatewayRecord is a persisted SSH jump, SOCKS5, or WireGuard gateway definition.
+// GatewayRecord is a persisted gateway definition without its secrets.
 type GatewayRecord struct {
+	Mesh         *profile.MeshConfig      `json:"mesh,omitempty"`
 	ID           string                   `json:"id"`
 	Name         string                   `json:"name"`
 	Kind         string                   `json:"kind"`
@@ -33,6 +34,9 @@ func (g GatewayRecord) Clone() GatewayRecord {
 	if g.SOCKS != nil {
 		cp := *g.SOCKS
 		g.SOCKS = &cp
+	}
+	if g.Mesh != nil {
+		g.Mesh = g.Mesh.Clone()
 	}
 	if g.WG != nil {
 		cp := g.WG.Clone()
@@ -198,6 +202,10 @@ func (r gatewayResolver) gatewayRoute(id string, visiting []string) ([]string, e
 		if g.UpstreamID != "" {
 			upstream, err = r.gatewayRoute(g.UpstreamID, visiting)
 		}
+	case "easytier", "zerotier", "tailscale":
+		if g.Mesh == nil || g.UpstreamID != "" {
+			return nil, errcode.New("meshRouteFirst")
+		}
 	case "wireguard":
 		if g.WG == nil || g.UpstreamID != "" {
 			return nil, errcode.New("wgRouteFirst")
@@ -239,7 +247,9 @@ func (r gatewayResolver) captureEndpointRoute(ep profile.Endpoint) ([]profile.Ga
 		case "socks5":
 			opts := *g.SOCKS
 			hop.SOCKS = &opts
-		default:
+		case "easytier", "zerotier", "tailscale":
+			hop.Mesh = g.Mesh.Clone()
+		case "wireguard":
 			opts := g.WG.Clone()
 			hop.WG = &opts
 		}
@@ -255,7 +265,17 @@ func validateGateways(gateways []GatewayRecord, hosts []HostRecord, defaultGatew
 			return errcode.New("messageInvalidGatewayNameOrId")
 		}
 		ids[g.ID] = true
+		if profile.IsMesh(g.Kind) != (g.Mesh != nil) {
+			return errcode.New("meshInvalidConfig")
+		}
 		switch g.Kind {
+		case "easytier", "zerotier", "tailscale":
+			if g.WG != nil || g.SSHProfileID != "" || g.SOCKS != nil || g.UpstreamID != "" {
+				return errcode.New("meshRouteFirst")
+			}
+			if err := g.Mesh.Validate(g.Kind); err != nil {
+				return err
+			}
 		case "ssh":
 			if g.WG != nil || g.SOCKS != nil || !slices.ContainsFunc(hosts, func(h HostRecord) bool {
 				return h.ID == g.SSHProfileID && h.Endpoint.Protocol == ""

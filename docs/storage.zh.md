@@ -21,7 +21,7 @@
 | 位置 | 内容 |
 |---|---|
 | SQLite `catalog_groups` / `profiles` | 分组、稳定 ID、排序、连接配置及凭据版本引用 |
-| SQLite `gateways` / `gateway_settings` | SSH / SOCKS5 / WireGuard 网关、SSH 源主机与 SOCKS5 上游引用及应用默认出口 |
+| SQLite `gateways` / `gateway_settings` | SSH / SOCKS5 / WireGuard / EasyTier / ZeroTier / Tailscale 网关、SSH 源主机与 SOCKS5 上游引用及应用默认出口 |
 | SQLite `managed_keys` | 公钥原文、密钥名称、类型、指纹及私钥凭据引用等元数据 |
 | SQLite `settings` | 唯一一份应用及终端设置、快捷键、文件面板偏好 |
 | SQLite `workspace` / `endpoints` | 布局、焦点、文件标签路径及独立的连接快照 |
@@ -77,6 +77,8 @@ MCP 授权密钥完整值只在创建时交给界面，数据库仅保存 SHA-25
 托管私钥在认证时解密到内存，不生成连接用临时私钥文件；需要文件时通过「导出私钥…」明确选择目标。导入来源文件保持原样。
 
 WireGuard 私钥及可选预共享密钥使用独立的加密 Vault 记录，其 ID、类型及修订号均受认证保护。普通网关元数据和连接快照只包含公开配置与凭据修订号。见 [WireGuard 网关](wireguard.zh.md)。
+
+EasyTier 网络密钥、ZeroTier 节点身份、Tailscale 授权密钥及登录状态按网关分别存放在加密的 Vault 记录中。更换凭据、重置身份或删除网关后，旧节点不能再写回状态。重置或删除本地身份不会撤销管理端的设备授权。详见[组网网关](mesh-gateways.zh.md)。
 
 ## 主机信任
 

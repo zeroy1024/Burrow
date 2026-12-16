@@ -72,7 +72,7 @@ macOS 是主要开发平台，应用使用自签名，未经过 Apple 公证。W
 
 ### 通过网关连接内网，或把端口转到本机
 
-- **连接网关** 决定如何到达目标主机。可以组合 SSH 跳板和 SOCKS5 代理，也可以用 [WireGuard](docs/wireguard.zh.md) 作为第一跳。终端、文件传输和 MCP 共用路由设置，支持应用默认值和单独指定。WireGuard 只影响 Burrow 的流量。
+- **连接网关** 决定如何到达目标主机。可串联 SSH 跳板和 SOCKS5 代理，第一跳支持 [WireGuard](docs/wireguard.zh.md)、[EasyTier、ZeroTier 和 Tailscale](docs/mesh-gateways.zh.md)，无需安装系统 VPN 客户端。终端、文件传输和 MCP 共用路由设置，支持应用默认值和单独指定。组网仅影响 Burrow 的流量。
 - **[SSH 端口转发](docs/session-settings.zh.md#ssh-端口转发)** 让本机应用通过已有的 SSH 连接访问远端服务。例如，让数据库客户端连接 `127.0.0.1:15432`，由 `atlas-api` 转到 `atlas-db:5432`。也可以启动本地 SOCKS5 代理。SSH 断开时，转发随之停止。
 
 <details>
@@ -124,7 +124,7 @@ Burrow 用 Go 编写。[启动入口](main.go)在同一个进程中组装[桌面
 | 我想了解 | 指南 |
 | --- | --- |
 | 安装和首次连接 | [首次使用](docs/getting-started.zh.md) · [平台支持](docs/platform-support.zh.md) · [已知限制](docs/limitations.zh.md) |
-| 连接服务器和内网 | [会话、网关与设置](docs/session-settings.zh.md) · [WireGuard](docs/wireguard.zh.md) |
+| 连接服务器和内网 | [会话、网关与设置](docs/session-settings.zh.md) · [WireGuard](docs/wireguard.zh.md) · [EasyTier / ZeroTier / Tailscale](docs/mesh-gateways.zh.md) |
 | 操作远程主机 | [文件管理与传输](docs/file-transfer.zh.md) · [终端与配色](docs/terminal-themes.zh.md) · [服务器监控](docs/monitoring.zh.md) |
 | 授权和本地数据 | [MCP 接入与审批](docs/mcp.zh.md) · [数据与凭据](docs/storage.zh.md) |
 
@@ -134,10 +134,10 @@ Burrow 用 Go 编写。[启动入口](main.go)在同一个进程中组装[桌面
 
 ```sh
 mise install
-mise exec -- go run .
+mise run dev
 ```
 
-首次运行可能下载终端所需的原生库。开发版使用独立的数据目录。
+首次运行会下载依赖并编译组网库。请先准备 Rust、C/C++ 工具链和 protoc，详见[组网网关构建说明](docs/mesh-gateways.zh.md#从源码构建)。开发版使用独立的数据目录。
 
 - `mise run build` 打包当前平台的应用。
 - `mise run i18n` 在修改语言资源后重新生成本地化代码并检查中英文完整性。

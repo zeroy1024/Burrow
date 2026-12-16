@@ -1,5 +1,5 @@
 // Package conn provides Burrow's headless L2 connection service: scoped SSH,
-// SFTP, and FTP transport pools, ref-counted SSH/SOCKS5/WireGuard gateway
+// SFTP, and FTP transport pools, ref-counted proxy and tunnel gateway
 // chains, port forwarding, and connection diagnostics.
 //
 // Service is the single synchronized owner of every session.Group, gateway
@@ -21,6 +21,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/infra/mesh"
 	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
@@ -265,6 +266,7 @@ type Snapshot struct {
 
 // Options configures a Service instance.
 type Options struct {
+	MeshIdentity func(context.Context, string, string, string) (mesh.Identity, error)
 	// CheckAdmission gates new connection work using the application phase.
 	CheckAdmission func() error
 

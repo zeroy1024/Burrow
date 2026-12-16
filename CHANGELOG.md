@@ -4,6 +4,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+- Connect through EasyTier, ZeroTier or Tailscale without installing a system VPN client. Share the gateway across terminals and file transfers, and authorize new devices from the gateway details.
 - Both file panes remember whether to show hidden items. Revealing a hidden file shows it until the selection changes. Resizing panes with long names takes less work.
 - Maximizing a terminal suspends drawing in covered panes. Switching away from a terminal releases held keys and mouse buttons while keeping its output. Confirming an input method candidate no longer triggers reconnect.
 - Reopening a form while the previous one closes keeps the new draft open. The connection indicator and indeterminate progress bar follow the display refresh rate.
@@ -14,6 +15,7 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 新增 EasyTier、ZeroTier 和 Tailscale 网关，无需安装系统 VPN 客户端。终端和文件传输可共用同一网关，首次连接可在网关详情中查看授权提示。
 - 文件面板会记住是否显示隐藏文件。定位隐藏文件时会临时显示目标，取消选择后重新隐藏。减少了长文件名在拖动分栏时的重复排版。
 - 最大化终端时暂停绘制被遮住的分屏。切走终端时释放按住的键和鼠标按钮，保留后台输出。输入法确认候选词时不再触发重连。
 - 弹窗关闭过程中重新打开表单，新草稿会保持打开。连接圆环和不定进度条跟随屏幕刷新率播放。

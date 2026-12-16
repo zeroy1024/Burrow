@@ -393,10 +393,11 @@ func (s *Shell) initViews(cfg Config, version string) {
 	})
 
 	s.gateway = gatewayview.New(gatewayview.Deps{
-		App:      s.core,
-		Host:     s,
-		Dialogs:  s.dialogs,
-		ThemeEnv: s.themeEnv,
+		OpenExternal: mygo.Shell.OpenExternal,
+		App:          s.core,
+		Host:         s,
+		Dialogs:      s.dialogs,
+		ThemeEnv:     s.themeEnv,
 		ExtraRuntimeRefs: func(gatewayID string) gatewayview.RuntimeRefPresence {
 			return gatewayview.RuntimeRefPresence{
 				Terminal: s.ssh.HasGatewayRef(gatewayID),
@@ -1262,7 +1263,15 @@ func (s *Shell) view(c *ui.Context) {
 				s.sshTitleBar(c, shown)
 			case desktophost.SectionFiles:
 				s.fileTitleBar(c, shown)
-			case desktophost.SectionMCP, desktophost.SectionSettings, desktophost.SectionGateways:
+			case desktophost.SectionGateways:
+				uikit.TitleBar(c).FillWidth().Children(func() {
+					label := locales.T("messageCollapseGatewaySidebar")
+					if s.gateway.SidebarCollapsed() {
+						label = locales.T("messageExpandGatewaySidebar")
+					}
+					s.sidebarToggleButton(c, 0, label, s.gateway.ToggleSidebar)
+				})
+			case desktophost.SectionMCP, desktophost.SectionSettings:
 				uikit.TitleBar(c).FillWidth()
 			}
 		})
@@ -1281,7 +1290,7 @@ func (s *Shell) view(c *ui.Context) {
 				case desktophost.SectionMCP:
 					ui.Box(c).Fill().Padding(0, 8, 8, 0).Children(func() { s.mcp.Render(c) })
 				case desktophost.SectionGateways:
-					ui.Box(c).Fill().Padding(0, 8, 8, 0).Children(func() { s.gateway.Render(c) })
+					s.gateway.Render(c)
 				case desktophost.SectionSettings:
 					ui.Box(c).Fill().Padding(0, 8, 8, 0).Children(func() { s.settings.Render(c) })
 				}
@@ -1396,17 +1405,19 @@ func (s *Shell) navigationButton(c *ui.Context, target desktophost.Section, labe
 }
 
 func (s *Shell) titleBarSidebarToggle(c *ui.Context, scope coreapp.Scope, shown float32, collapseLabel, expandLabel string) {
-	t := theme.Current()
-	width := s.catalog.SidebarWidth(scope)
-	uikit.TitleBarLeading(c, t.Size.Rail+(width+8)*shown).Children(func() {
-		label := collapseLabel
-		if s.catalog.SidebarCollapsed(scope) {
-			label = expandLabel
-		}
+	label := collapseLabel
+	if s.catalog.SidebarCollapsed(scope) {
+		label = expandLabel
+	}
+	s.sidebarToggleButton(c, (s.catalog.SidebarWidth(scope)+8)*shown, label, func() { s.catalog.ToggleSidebar(scope) })
+}
+
+func (s *Shell) sidebarToggleButton(c *ui.Context, tabInset float32, label string, toggle func()) {
+	uikit.TitleBarLeading(c, theme.Current().Size.Rail+tabInset).Children(func() {
 		uikit.IconButton(c, sidebarIcon, uikit.IconButtonProps{
 			Key: "sidebar-toggle", Label: label, Variant: uikit.IconOnWindow,
 			Disabled: s.CurrentSection() == desktophost.SectionSettings,
-		}).OnClick(func() { s.catalog.ToggleSidebar(scope) })
+		}).OnClick(toggle)
 	})
 }
 

@@ -130,6 +130,8 @@ func (b *AppBackend) Connections(ctx context.Context) ([]Connection, error) {
 }
 
 type endpointIdentity struct {
+	Mesh                                                        *profile.MeshConfig `json:",omitempty"`
+	MeshKind                                                    string              `json:",omitempty"`
 	Protocol, Host, User, Auth, KeyID, Revision, KeyFingerprint string
 	Port                                                        int
 	LegacyAlgorithms                                            bool `json:",omitempty"`
@@ -184,6 +186,8 @@ func (b *AppBackend) captureConnections(ctx context.Context) ([]Connection, erro
 		chain := make([]endpointIdentity, 0, len(route)+1)
 		for _, hop := range route {
 			switch {
+			case hop.Mesh != nil:
+				chain = append(chain, endpointIdentity{Mesh: hop.Mesh, MeshKind: hop.Kind})
 			case hop.WG != nil:
 				chain = append(chain, endpointIdentity{WireGuard: hop.WG})
 			case hop.Kind == "socks5":
@@ -1114,6 +1118,9 @@ func cloneGatewayHops(hops []profile.GatewayHop) []profile.GatewayHop {
 		if hop.SOCKS != nil {
 			s := *hop.SOCKS
 			out[i].SOCKS = &s
+		}
+		if hop.Mesh != nil {
+			out[i].Mesh = hop.Mesh.Clone()
 		}
 		if hop.WG != nil {
 			wg := *hop.WG

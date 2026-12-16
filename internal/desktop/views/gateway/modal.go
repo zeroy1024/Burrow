@@ -33,10 +33,12 @@ func newWireguardDraft(config profile.WireGuardConfig) wireguardDraft {
 }
 
 type gatewayDraft struct {
-	initial                        [19]string
+	meshes                         map[string]*meshDraft
+	initial                        [27]string
 	wg                             wireguardDraft
 	editing                        bool
 	value                          app.GatewayRecord
+	socksUpstream                  string
 	port, password                 string
 	errorText                      locales.Text
 	auth                           int // 0 no auth, 1 username/password (SOCKS5)
@@ -46,22 +48,32 @@ type gatewayDraft struct {
 	modal                          uikit.ModalController
 }
 
-func (d *gatewayDraft) inputValues() [19]string {
-	values := [19]string{d.value.Name, d.value.Kind, "", d.value.SSHProfileID, "", "", d.port, strconv.Itoa(d.auth)}
-	if d.value.Kind == "socks5" {
-		values[2] = d.value.UpstreamID
-	}
-	if d.value.SOCKS != nil {
-		values[4] = d.value.SOCKS.Address
-		if d.auth == 1 {
-			values[5] = d.value.SOCKS.Username
+// Compare only the active form. Visiting another protocol may initialize its
+// defaults even when the user makes no edits.
+func (d *gatewayDraft) inputValues() [27]string {
+	values := [27]string{d.value.Name, d.value.Kind}
+	switch d.value.Kind {
+	case "ssh":
+		values[3] = d.value.SSHProfileID
+	case "socks5":
+		values[2], values[6], values[7] = d.value.UpstreamID, d.port, strconv.Itoa(d.auth)
+		if d.value.SOCKS != nil {
+			values[4] = d.value.SOCKS.Address
+			if d.auth == 1 {
+				values[5] = d.value.SOCKS.Username
+			}
 		}
-	}
-	if d.value.WG != nil {
+	case "wireguard":
 		values[8], values[9] = d.value.WG.Endpoint, d.value.WG.PublicKey
 		values[10], values[11], values[12] = d.wg.addresses, d.wg.allowed, d.wg.dns
 		values[13], values[14], values[15] = d.wg.mtu, d.wg.keepalive, d.wg.listenPort
 		values[16], values[17], values[18] = d.wg.private, d.wg.psk, strconv.FormatBool(d.wg.removePSK)
+	case "easytier", "zerotier", "tailscale":
+		fields := d.meshes[d.value.Kind]
+		m := fields.config
+		values[19], values[20], values[21] = m.NetworkName, m.IPv4, m.Peers
+		values[22], values[23], values[24] = m.NetworkID, m.Hostname, m.ControlURL
+		values[25], values[26] = fields.secret, strconv.FormatBool(fields.reset)
 	}
 	return values
 }
@@ -89,19 +101,15 @@ func (v *View) startGatewayDraft(g app.GatewayRecord, deleting bool) {
 	}
 	draft := &gatewayDraft{value: g, port: port, auth: auth, deleting: deleting}
 	if g.WG != nil {
-		cfg := g.WG.Clone()
-		draft.value.WG, draft.wg = &cfg, newWireguardDraft(cfg)
-	} else if g.Kind == "wireguard" {
-		draft.value.WG = &profile.WireGuardConfig{MTU: 1420}
-		draft.wg = newWireguardDraft(*draft.value.WG)
+		draft.wg = newWireguardDraft(*g.WG)
 	}
+	draft.initKind()
 	draft.initial = draft.inputValues()
 	_, draft.editing = v.deps.App.Gateway(g.ID)
 	v.draft, v.open = draft, true
 }
 
-// RenderModals builds the active gateway modal (add/edit SSH, SOCKS5, or
-// WireGuard gateway dialog, or delete confirmation dialog).
+// RenderModals builds the gateway editor or deletion confirmation.
 func (v *View) RenderModals(c *ui.Context) {
 	if !v.open || v.draft == nil {
 		return
@@ -116,7 +124,7 @@ func (v *View) RenderModals(c *ui.Context) {
 		v.gatewayEditDialog(c, env, t, snap, d)
 	}
 	if !v.open {
-		d.password, d.wg.private, d.wg.psk = "", "", ""
+		d.scrubSecrets()
 		v.draft = nil
 	}
 }
@@ -145,6 +153,9 @@ func (v *View) gatewayDeleteDialog(c *ui.Context, env host.ThemeEnv, t *theme.Th
 			if d.value.WG != nil {
 				message += " " + locales.T("wgDeleteKeys")
 			}
+			if d.value.Mesh != nil {
+				message += " " + locales.T("meshDeleteIdentity")
+			}
 			uikit.Text(c, message, uikit.TextProps{Tone: uikit.ToneSecondary})
 		}
 		if !d.errorText.Empty() {
@@ -160,7 +171,7 @@ func (v *View) gatewayEditDialog(c *ui.Context, env host.ThemeEnv, t *theme.Them
 	if d.editing {
 		title = locales.T("messageEditGateway2")
 	}
-	dirty := d.inputValues() != d.initial || d.passwordChanged || d.clearPassword
+	dirty := d.inputValues() != d.initial || d.value.Kind == "socks5" && (d.passwordChanged || d.clearPassword)
 	result := uikit.Modal(c.Key(d.value.ID), &v.open, uikit.ModalProps{
 		Controller: &d.modal, Title: title, Dirty: dirty, Disabled: v.isCatalogSaving(),
 		CloseKey: "gateway-close", CloseLabel: locales.T("messageCloseGatewaySettings"), Motion: env.Motion(c),
@@ -190,21 +201,6 @@ func (v *View) gatewayEditDialog(c *ui.Context, env host.ThemeEnv, t *theme.Them
 		},
 	}, func(parts uikit.ModalParts) {
 		modalScrollBody(c, t, parts, "gateway-form-scroll", &d.scroll, locales.T("messageGatewayFormScrollbar"), func() {
-			kind := slices.Index(gatewayKinds, d.value.Kind)
-			if kind < 0 {
-				kind = 0
-			}
-			ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 8, 24).Children(func() {
-				uikit.Segmented(c.Key("gateway-kind"), &kind, []uikit.SegItem{
-					{Label: "SSH", IconSVG: terminalIcon}, {Label: "Socks5", IconSVG: globeIcon}, {Label: "WireGuard", IconSVG: routeIcon},
-				}, uikit.SegmentedProps{Motion: env.Motion(c), Label: locales.T("messageGatewayType"), Fill: true, Cards: true, SelectedIconTone: uikit.ToneAccent})
-			})
-			if gatewayKinds[kind] != d.value.Kind {
-				d.value.Kind, d.errorText = gatewayKinds[kind], locales.Text{}
-				if d.value.Kind == "wireguard" {
-					d.value.UpstreamID = ""
-				}
-			}
 			uikit.FormSection(c, "", func() { v.gatewayDraftFields(c, env, t, snap, d) }).Padding(8, 24, 16, 24)
 		})
 	})
@@ -214,6 +210,36 @@ func (v *View) gatewayEditDialog(c *ui.Context, env host.ThemeEnv, t *theme.Them
 }
 
 func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, d *gatewayDraft) {
+	kindLabel := locales.T("messageGatewayType")
+	uikit.FormRow(c, kindLabel, uikit.FormRowProps{Key: "gateway-kind"}, func() ui.Element {
+		options := make([]uikit.Option[string], 0, len(gatewayKinds))
+		for _, kind := range gatewayKinds {
+			options = append(options, uikit.Option[string]{
+				Value: kind, Label: gatewayKindLabel(kind), Group: gatewayKindGroup(kind),
+				Leading: func() { gatewayKindTile(c, t, kind, 18, t.Size.IconXs, t.Radius.Chip) },
+			})
+		}
+		motion := env.Motion(c)
+		var input ui.Element
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			kind := d.value.Kind
+			input = uikit.Select(c, &kind, options, uikit.SelectProps{
+				Motion: motion, Label: kindLabel, Disabled: d.wg.importing,
+			}).Basis(0).Grow(1)
+			if kind != d.value.Kind {
+				d.chooseKind(kind)
+			}
+			if kind == "wireguard" {
+				uikit.Button(c.Key("wg-import"), locales.T("wgImport"), uikit.ButtonProps{
+					Icon: uikit.IconDocument, Loading: d.wg.importing, Motion: motion,
+				}).Shrink(0).OnClick(func() { v.importWireguard(d) })
+			}
+		})
+		if d.value.Kind == "wireguard" {
+			uikit.FieldMessage(c, locales.T("wgUserSpace"), uikit.FieldMessageProps{})
+		}
+		return input
+	})
 	uikit.FormRow(c, locales.T("commonName"), uikit.FormRowProps{Key: "name"}, func() ui.Element {
 		return uikit.Input(c, &d.value.Name, uikit.InputProps{Label: locales.T("messageGatewayName"), Placeholder: locales.T("messageForExampleBastionHk")})
 	})
@@ -265,6 +291,8 @@ func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.The
 		})
 	case "wireguard":
 		v.wireguardDraftFields(c, d)
+	case "easytier", "zerotier", "tailscale":
+		d.meshFields(c)
 	default:
 		if d.value.SOCKS == nil {
 			d.value.SOCKS = &profile.SOCKSGateway{Port: 1080}
@@ -324,13 +352,6 @@ func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.The
 }
 
 func (v *View) wireguardDraftFields(c *ui.Context, d *gatewayDraft) {
-	if d.value.WG == nil {
-		d.value.WG = &profile.WireGuardConfig{MTU: 1420}
-		d.wg = newWireguardDraft(*d.value.WG)
-	}
-	uikit.FormRow(c, "WireGuard", uikit.FormRowProps{Key: "wg-import", Help: locales.T("wgUserSpace")}, func() ui.Element {
-		return uikit.Button(c, locales.T("wgImport"), uikit.ButtonProps{Disabled: d.wg.importing}).OnClick(func() { v.importWireguard(d) })
-	})
 	field := func(key, label string, value *string, placeholder, help string) {
 		uikit.FormRow(c, label, uikit.FormRowProps{Key: key, Help: help}, func() ui.Element {
 			return uikit.Input(c, value, uikit.InputProps{Label: label, Placeholder: placeholder, Mono: true})
@@ -499,11 +520,18 @@ func (v *View) saveGateway(d *gatewayDraft) {
 	if d == nil || v.isCatalogSaving() || d.wg.importing {
 		return
 	}
-	input := app.GatewayInput{
-		Gateway: d.value.Clone(), Port: d.port, Password: d.password, Authenticate: d.auth == 1,
-		PasswordChanged: d.passwordChanged, ClearPassword: d.clearPassword, Addresses: d.wg.addresses,
-		AllowedIPs: d.wg.allowed, DNS: d.wg.dns, MTU: d.wg.mtu, Keepalive: d.wg.keepalive, ListenPort: d.wg.listenPort,
-		PrivateKey: d.wg.private, PresharedKey: d.wg.psk, RemovePresharedKey: d.wg.removePSK,
+	input := app.GatewayInput{Gateway: d.value.Clone()}
+	switch d.value.Kind {
+	case "socks5":
+		input.Port, input.Password, input.Authenticate = d.port, d.password, d.auth == 1
+		input.PasswordChanged, input.ClearPassword = d.passwordChanged, d.clearPassword
+	case "wireguard":
+		input.Addresses, input.AllowedIPs, input.DNS = d.wg.addresses, d.wg.allowed, d.wg.dns
+		input.MTU, input.Keepalive, input.ListenPort = d.wg.mtu, d.wg.keepalive, d.wg.listenPort
+		input.PrivateKey, input.PresharedKey, input.RemovePresharedKey = d.wg.private, d.wg.psk, d.wg.removePSK
+	case "easytier", "zerotier", "tailscale":
+		fields := d.meshes[d.value.Kind]
+		input.MeshSecret, input.ResetMeshIdentity = fields.secret, fields.reset
 	}
 	var saved app.GatewayRecord
 	v.commitCatalogMutation(func(ctx context.Context) error {
@@ -517,8 +545,12 @@ func (v *View) saveGateway(d *gatewayDraft) {
 		}
 		v.cancelGatewayTest()
 		v.clearTestResults()
+		if !d.editing {
+			v.query = ""
+		}
+		delete(v.collapsed, saved.Kind)
 		v.selectGateway(saved.ID)
-		d.password, d.wg.private, d.wg.psk = "", "", ""
+		d.scrubSecrets()
 		d.modal.Close()
 	})
 }

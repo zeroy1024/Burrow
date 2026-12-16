@@ -18,6 +18,7 @@ if _check_dir not in sys.path:
     sys.path.insert(0, _check_dir)
 
 from repo_rules import check_runtime_binaries
+from mesh import build_mesh, mygo_env
 
 
 def main():
@@ -49,19 +50,24 @@ def main():
             )
             continue
 
+        build_mesh(system, arch)
         subprocess.run(
             ["go", "tool", "mygo", "build", "-platform", target],
+            env=mygo_env(),
             cwd=project_root,
             check=True,
         )
         output = project_root / config["out"] / f"{system}-{arch}"
         if system != "windows":
+            for library in ("libeasytier_core.so", "libzt.so"):
+                if not (output / library).is_file():
+                    raise FileNotFoundError(f"Linux runtime artifact missing: {library}")
             check_runtime_binaries([output / config["slug"], *output.rglob("*.so"), *output.rglob("*.so.*")])
             continue
 
         executable = output / f"{config['name']}.exe"
         library = output / "ghostty-vt.dll"
-        for resource in (executable, library):
+        for resource in (executable, library, output / "libzt.dll", output / "libeasytier_core.dll"):
             if not resource.is_file():
                 raise FileNotFoundError(f"Windows runtime artifact missing: {resource}")
         check_runtime_binaries([executable, *output.rglob("*.dll")])

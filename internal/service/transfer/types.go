@@ -415,6 +415,9 @@ func cloneGatewayHop(hop profile.GatewayHop) profile.GatewayHop {
 		cp := *hop.SOCKS
 		hop.SOCKS = &cp
 	}
+	if hop.Mesh != nil {
+		hop.Mesh = hop.Mesh.Clone()
+	}
 	if hop.WG != nil {
 		cp := *hop.WG
 		cp.Addresses = slices.Clone(hop.WG.Addresses)

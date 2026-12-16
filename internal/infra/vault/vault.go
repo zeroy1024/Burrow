@@ -212,6 +212,20 @@ func (m *Manager) VerifyItems(ctx context.Context) error {
 	return nil
 }
 
+// UpdateExisting re-encrypts mutable node state under the current vault key.
+func (m *Manager) UpdateExisting(ctx context.Context, plain PlainItem) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.key) != 32 {
+		return ErrLocked
+	}
+	item, err := encrypt(m.snapshot.Header, m.key, plain)
+	if err != nil {
+		return err
+	}
+	return m.db.UpdateVaultItem(ctx, item)
+}
+
 func (m *Manager) Prepare(items []PlainItem, deleted []string) (*store.VaultChanges, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -541,9 +555,9 @@ func expectedKind(id string) string {
 		return "session_password"
 	case parts[0] == "gateway" && parts[2] == "credential":
 		return "gateway_password"
-	case parts[0] == "gateway" && parts[2] == "wireguard":
+	case parts[0] == "gateway" && (parts[2] == "wireguard" || parts[2] == "mesh"):
 		// Keep the existing gateway credential kind; the authenticated ID
-		// suffix separates WireGuard keys without changing the vault schema.
+		// suffix separates tunnel keys without changing the vault schema.
 		return "gateway_password"
 	case parts[0] == "key" && parts[2] == "private":
 		return "private_key"

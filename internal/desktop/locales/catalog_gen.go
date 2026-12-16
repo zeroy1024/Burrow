@@ -6118,70 +6118,74 @@ func (msgs Messages) MessageInUse() string {
 	return Catalog.Format(msgs.locale, "messageInUse", nil)
 }
 
-// MessageNoGatewaysYet says "还没有连接网关"
+// MessageNoGatewaysYet says "尚未添加网关"
 // in the language the app shows.
 func MessageNoGatewaysYet() string { return In(i18n.Locale()).MessageNoGatewaysYet() }
 
-// MessageNoGatewaysYet says "还没有连接网关"
+// MessageNoGatewaysYet says "尚未添加网关"
 // in the language of msgs.
 func (msgs Messages) MessageNoGatewaysYet() string {
 	return Catalog.Format(msgs.locale, "messageNoGatewaysYet", nil)
 }
 
-// MessageGatewaysRouteYourConnectionsAddAnSshJumpHostOrSocks5ProxyThen says "网关为连接选择出口。添加 SSH、SOCKS5 或 WireGuard 网关，再应用到主机或站点。"
+// GatewayAddHint says "点击左侧网关栏的「+」添加网关"
 // in the language the app shows.
-func MessageGatewaysRouteYourConnectionsAddAnSshJumpHostOrSocks5ProxyThen() string {
-	return In(i18n.Locale()).MessageGatewaysRouteYourConnectionsAddAnSshJumpHostOrSocks5ProxyThen()
-}
+func GatewayAddHint() string { return In(i18n.Locale()).GatewayAddHint() }
 
-// MessageGatewaysRouteYourConnectionsAddAnSshJumpHostOrSocks5ProxyThen says "网关为连接选择出口。添加 SSH、SOCKS5 或 WireGuard 网关，再应用到主机或站点。"
+// GatewayAddHint says "点击左侧网关栏的「+」添加网关"
 // in the language of msgs.
-func (msgs Messages) MessageGatewaysRouteYourConnectionsAddAnSshJumpHostOrSocks5ProxyThen() string {
-	return Catalog.Format(msgs.locale, "messageGatewaysRouteYourConnectionsAddAnSshJumpHostOrSocks5ProxyThen", nil)
+func (msgs Messages) GatewayAddHint() string {
+	return Catalog.Format(msgs.locale, "gatewayAddHint", nil)
 }
 
-// MessageAddSshGateway says "添加 SSH 网关"
+// GatewayChooseTitle says "选择网关，查看连接详情"
 // in the language the app shows.
-func MessageAddSshGateway() string { return In(i18n.Locale()).MessageAddSshGateway() }
+func GatewayChooseTitle() string { return In(i18n.Locale()).GatewayChooseTitle() }
 
-// MessageAddSshGateway says "添加 SSH 网关"
+// GatewayChooseTitle says "选择网关，查看连接详情"
 // in the language of msgs.
-func (msgs Messages) MessageAddSshGateway() string {
-	return Catalog.Format(msgs.locale, "messageAddSshGateway", nil)
+func (msgs Messages) GatewayChooseTitle() string {
+	return Catalog.Format(msgs.locale, "gatewayChooseTitle", nil)
 }
 
-// MessageUseASavedSshHostAsAJumpHostWithOptionalUpstreamGateways says "复用已保存的 SSH 主机作为跳板，可继续串联上游"
+// GatewayChooseHint says "从左侧列表打开网关，或点击「+」新增"
 // in the language the app shows.
-func MessageUseASavedSshHostAsAJumpHostWithOptionalUpstreamGateways() string {
-	return In(i18n.Locale()).MessageUseASavedSshHostAsAJumpHostWithOptionalUpstreamGateways()
-}
+func GatewayChooseHint() string { return In(i18n.Locale()).GatewayChooseHint() }
 
-// MessageUseASavedSshHostAsAJumpHostWithOptionalUpstreamGateways says "复用已保存的 SSH 主机作为跳板，可继续串联上游"
+// GatewayChooseHint says "从左侧列表打开网关，或点击「+」新增"
 // in the language of msgs.
-func (msgs Messages) MessageUseASavedSshHostAsAJumpHostWithOptionalUpstreamGateways() string {
-	return Catalog.Format(msgs.locale, "messageUseASavedSshHostAsAJumpHostWithOptionalUpstreamGateways", nil)
+func (msgs Messages) GatewayChooseHint() string {
+	return Catalog.Format(msgs.locale, "gatewayChooseHint", nil)
 }
 
-// MessageAddSocks5Proxy says "添加 SOCKS5 代理"
+// MessageResizeGatewaySidebar says "调整网关栏宽度"
 // in the language the app shows.
-func MessageAddSocks5Proxy() string { return In(i18n.Locale()).MessageAddSocks5Proxy() }
+func MessageResizeGatewaySidebar() string { return In(i18n.Locale()).MessageResizeGatewaySidebar() }
 
-// MessageAddSocks5Proxy says "添加 SOCKS5 代理"
+// MessageResizeGatewaySidebar says "调整网关栏宽度"
 // in the language of msgs.
-func (msgs Messages) MessageAddSocks5Proxy() string {
-	return Catalog.Format(msgs.locale, "messageAddSocks5Proxy", nil)
+func (msgs Messages) MessageResizeGatewaySidebar() string {
+	return Catalog.Format(msgs.locale, "messageResizeGatewaySidebar", nil)
 }
 
-// MessageEnterAProxyAddressWithOptionalUsernameAndPasswordAuthentication says "填写代理地址，支持无认证或用户名密码认证"
+// MessageCollapseGatewaySidebar says "收起网关栏"
 // in the language the app shows.
-func MessageEnterAProxyAddressWithOptionalUsernameAndPasswordAuthentication() string {
-	return In(i18n.Locale()).MessageEnterAProxyAddressWithOptionalUsernameAndPasswordAuthentication()
+func MessageCollapseGatewaySidebar() string { return In(i18n.Locale()).MessageCollapseGatewaySidebar() }
+
+// MessageCollapseGatewaySidebar says "收起网关栏"
+// in the language of msgs.
+func (msgs Messages) MessageCollapseGatewaySidebar() string {
+	return Catalog.Format(msgs.locale, "messageCollapseGatewaySidebar", nil)
 }
 
-// MessageEnterAProxyAddressWithOptionalUsernameAndPasswordAuthentication says "填写代理地址，支持无认证或用户名密码认证"
+// MessageExpandGatewaySidebar says "展开网关栏"
+// in the language the app shows.
+func MessageExpandGatewaySidebar() string { return In(i18n.Locale()).MessageExpandGatewaySidebar() }
+
+// MessageExpandGatewaySidebar says "展开网关栏"
 // in the language of msgs.
-func (msgs Messages) MessageEnterAProxyAddressWithOptionalUsernameAndPasswordAuthentication() string {
-	return Catalog.Format(msgs.locale, "messageEnterAProxyAddressWithOptionalUsernameAndPasswordAuthentication", nil)
+func (msgs Messages) MessageExpandGatewaySidebar() string {
+	return Catalog.Format(msgs.locale, "messageExpandGatewaySidebar", nil)
 }
 
 // MessageGatewayList says "网关列表"
@@ -6784,6 +6788,26 @@ func MessageGatewayType() string { return In(i18n.Locale()).MessageGatewayType()
 // in the language of msgs.
 func (msgs Messages) MessageGatewayType() string {
 	return Catalog.Format(msgs.locale, "messageGatewayType", nil)
+}
+
+// GatewayJumpsAndProxies says "跳板与代理"
+// in the language the app shows.
+func GatewayJumpsAndProxies() string { return In(i18n.Locale()).GatewayJumpsAndProxies() }
+
+// GatewayJumpsAndProxies says "跳板与代理"
+// in the language of msgs.
+func (msgs Messages) GatewayJumpsAndProxies() string {
+	return Catalog.Format(msgs.locale, "gatewayJumpsAndProxies", nil)
+}
+
+// GatewayTunnelsAndNetworks says "隧道与组网"
+// in the language the app shows.
+func GatewayTunnelsAndNetworks() string { return In(i18n.Locale()).GatewayTunnelsAndNetworks() }
+
+// GatewayTunnelsAndNetworks says "隧道与组网"
+// in the language of msgs.
+func (msgs Messages) GatewayTunnelsAndNetworks() string {
+	return Catalog.Format(msgs.locale, "gatewayTunnelsAndNetworks", nil)
 }
 
 // MessageGatewayFormScrollbar says "网关表单滚动条"
@@ -16860,13 +16884,13 @@ func (msgs Messages) GatewaySourceSettings(name string) string {
 	return Catalog.Format(msgs.locale, "gatewaySourceSettings", map[string]any{"name": name})
 }
 
-// GatewayTestHint says "测试会{via}连接本网关，{kind, select, ssh {检查 SSH 握手、主机信任与认证} other {检查 SOCKS5 …"
+// GatewayTestHint says "测试会{via}连接本网关，{kind, select, ssh {检查 SSH 握手、主机信任与认证} socks5 {检查 SOCKS5 …"
 // in the language the app shows.
 func GatewayTestHint(via string, kind string) string {
 	return In(i18n.Locale()).GatewayTestHint(via, kind)
 }
 
-// GatewayTestHint says "测试会{via}连接本网关，{kind, select, ssh {检查 SSH 握手、主机信任与认证} other {检查 SOCKS5 …"
+// GatewayTestHint says "测试会{via}连接本网关，{kind, select, ssh {检查 SSH 握手、主机信任与认证} socks5 {检查 SOCKS5 …"
 // in the language of msgs.
 func (msgs Messages) GatewayTestHint(via string, kind string) string {
 	return Catalog.Format(msgs.locale, "gatewayTestHint", map[string]any{"via": via, "kind": kind})
@@ -17274,6 +17298,636 @@ func (msgs Messages) MonitorCoreCount(count int) string {
 	return Catalog.Format(msgs.locale, "monitorCoreCount", map[string]any{"count": count})
 }
 
+// MeshEasyTitle says "EasyTier 网关"
+// in the language the app shows.
+func MeshEasyTitle() string { return In(i18n.Locale()).MeshEasyTitle() }
+
+// MeshEasyTitle says "EasyTier 网关"
+// in the language of msgs.
+func (msgs Messages) MeshEasyTitle() string {
+	return Catalog.Format(msgs.locale, "meshEasyTitle", nil)
+}
+
+// MeshZeroTitle says "ZeroTier 网关"
+// in the language the app shows.
+func MeshZeroTitle() string { return In(i18n.Locale()).MeshZeroTitle() }
+
+// MeshZeroTitle says "ZeroTier 网关"
+// in the language of msgs.
+func (msgs Messages) MeshZeroTitle() string {
+	return Catalog.Format(msgs.locale, "meshZeroTitle", nil)
+}
+
+// MeshTailTitle says "Tailscale 网关"
+// in the language the app shows.
+func MeshTailTitle() string { return In(i18n.Locale()).MeshTailTitle() }
+
+// MeshTailTitle says "Tailscale 网关"
+// in the language of msgs.
+func (msgs Messages) MeshTailTitle() string {
+	return Catalog.Format(msgs.locale, "meshTailTitle", nil)
+}
+
+// MeshNetworkName says "网络名称"
+// in the language the app shows.
+func MeshNetworkName() string { return In(i18n.Locale()).MeshNetworkName() }
+
+// MeshNetworkName says "网络名称"
+// in the language of msgs.
+func (msgs Messages) MeshNetworkName() string {
+	return Catalog.Format(msgs.locale, "meshNetworkName", nil)
+}
+
+// MeshNetworkSecret says "网络密钥"
+// in the language the app shows.
+func MeshNetworkSecret() string { return In(i18n.Locale()).MeshNetworkSecret() }
+
+// MeshNetworkSecret says "网络密钥"
+// in the language of msgs.
+func (msgs Messages) MeshNetworkSecret() string {
+	return Catalog.Format(msgs.locale, "meshNetworkSecret", nil)
+}
+
+// MeshNetworkID says "网络 ID"
+// in the language the app shows.
+func MeshNetworkID() string { return In(i18n.Locale()).MeshNetworkID() }
+
+// MeshNetworkID says "网络 ID"
+// in the language of msgs.
+func (msgs Messages) MeshNetworkID() string {
+	return Catalog.Format(msgs.locale, "meshNetworkID", nil)
+}
+
+// MeshPeers says "对等节点"
+// in the language the app shows.
+func MeshPeers() string { return In(i18n.Locale()).MeshPeers() }
+
+// MeshPeers says "对等节点"
+// in the language of msgs.
+func (msgs Messages) MeshPeers() string {
+	return Catalog.Format(msgs.locale, "meshPeers", nil)
+}
+
+// MeshVirtualIP says "虚拟 IPv4"
+// in the language the app shows.
+func MeshVirtualIP() string { return In(i18n.Locale()).MeshVirtualIP() }
+
+// MeshVirtualIP says "虚拟 IPv4"
+// in the language of msgs.
+func (msgs Messages) MeshVirtualIP() string {
+	return Catalog.Format(msgs.locale, "meshVirtualIP", nil)
+}
+
+// MeshControlServer says "控制服务器"
+// in the language the app shows.
+func MeshControlServer() string { return In(i18n.Locale()).MeshControlServer() }
+
+// MeshControlServer says "控制服务器"
+// in the language of msgs.
+func (msgs Messages) MeshControlServer() string {
+	return Catalog.Format(msgs.locale, "meshControlServer", nil)
+}
+
+// MeshDefaultControl says "Tailscale 官方服务"
+// in the language the app shows.
+func MeshDefaultControl() string { return In(i18n.Locale()).MeshDefaultControl() }
+
+// MeshDefaultControl says "Tailscale 官方服务"
+// in the language of msgs.
+func (msgs Messages) MeshDefaultControl() string {
+	return Catalog.Format(msgs.locale, "meshDefaultControl", nil)
+}
+
+// MeshAuthKey says "授权密钥"
+// in the language the app shows.
+func MeshAuthKey() string { return In(i18n.Locale()).MeshAuthKey() }
+
+// MeshAuthKey says "授权密钥"
+// in the language of msgs.
+func (msgs Messages) MeshAuthKey() string {
+	return Catalog.Format(msgs.locale, "meshAuthKey", nil)
+}
+
+// MeshHostname says "设备名称"
+// in the language the app shows.
+func MeshHostname() string { return In(i18n.Locale()).MeshHostname() }
+
+// MeshHostname says "设备名称"
+// in the language of msgs.
+func (msgs Messages) MeshHostname() string {
+	return Catalog.Format(msgs.locale, "meshHostname", nil)
+}
+
+// MeshNodeID says "节点 ID"
+// in the language the app shows.
+func MeshNodeID() string { return In(i18n.Locale()).MeshNodeID() }
+
+// MeshNodeID says "节点 ID"
+// in the language of msgs.
+func (msgs Messages) MeshNodeID() string {
+	return Catalog.Format(msgs.locale, "meshNodeID", nil)
+}
+
+// MeshAutomatic says "自动分配"
+// in the language the app shows.
+func MeshAutomatic() string { return In(i18n.Locale()).MeshAutomatic() }
+
+// MeshAutomatic says "自动分配"
+// in the language of msgs.
+func (msgs Messages) MeshAutomatic() string {
+	return Catalog.Format(msgs.locale, "meshAutomatic", nil)
+}
+
+// MeshWebLogin says "在浏览器中登录"
+// in the language the app shows.
+func MeshWebLogin() string { return In(i18n.Locale()).MeshWebLogin() }
+
+// MeshWebLogin says "在浏览器中登录"
+// in the language of msgs.
+func (msgs Messages) MeshWebLogin() string {
+	return Catalog.Format(msgs.locale, "meshWebLogin", nil)
+}
+
+// MeshOnline says "已连接"
+// in the language the app shows.
+func MeshOnline() string { return In(i18n.Locale()).MeshOnline() }
+
+// MeshOnline says "已连接"
+// in the language of msgs.
+func (msgs Messages) MeshOnline() string {
+	return Catalog.Format(msgs.locale, "meshOnline", nil)
+}
+
+// MeshConnecting says "正在加入网络…"
+// in the language the app shows.
+func MeshConnecting() string { return In(i18n.Locale()).MeshConnecting() }
+
+// MeshConnecting says "正在加入网络…"
+// in the language of msgs.
+func (msgs Messages) MeshConnecting() string {
+	return Catalog.Format(msgs.locale, "meshConnecting", nil)
+}
+
+// MeshAwaitLogin says "请在浏览器中登录，完成后将自动连接。"
+// in the language the app shows.
+func MeshAwaitLogin() string { return In(i18n.Locale()).MeshAwaitLogin() }
+
+// MeshAwaitLogin says "请在浏览器中登录，完成后将自动连接。"
+// in the language of msgs.
+func (msgs Messages) MeshAwaitLogin() string {
+	return Catalog.Format(msgs.locale, "meshAwaitLogin", nil)
+}
+
+// MeshAwaitApproval says "等待网络管理员批准此设备。"
+// in the language the app shows.
+func MeshAwaitApproval() string { return In(i18n.Locale()).MeshAwaitApproval() }
+
+// MeshAwaitApproval says "等待网络管理员批准此设备。"
+// in the language of msgs.
+func (msgs Messages) MeshAwaitApproval() string {
+	return Catalog.Format(msgs.locale, "meshAwaitApproval", nil)
+}
+
+// MeshStoredData says "已保存的数据"
+// in the language the app shows.
+func MeshStoredData() string { return In(i18n.Locale()).MeshStoredData() }
+
+// MeshStoredData says "已保存的数据"
+// in the language of msgs.
+func (msgs Messages) MeshStoredData() string {
+	return Catalog.Format(msgs.locale, "meshStoredData", nil)
+}
+
+// MeshResetIdentity says "重置节点身份"
+// in the language the app shows.
+func MeshResetIdentity() string { return In(i18n.Locale()).MeshResetIdentity() }
+
+// MeshResetIdentity says "重置节点身份"
+// in the language of msgs.
+func (msgs Messages) MeshResetIdentity() string {
+	return Catalog.Format(msgs.locale, "meshResetIdentity", nil)
+}
+
+// MeshClearSecret says "移除已保存的密钥"
+// in the language the app shows.
+func MeshClearSecret() string { return In(i18n.Locale()).MeshClearSecret() }
+
+// MeshClearSecret says "移除已保存的密钥"
+// in the language of msgs.
+func (msgs Messages) MeshClearSecret() string {
+	return Catalog.Format(msgs.locale, "meshClearSecret", nil)
+}
+
+// MeshClearHelp says "保存时清除旧密钥。"
+// in the language the app shows.
+func MeshClearHelp() string { return In(i18n.Locale()).MeshClearHelp() }
+
+// MeshClearHelp says "保存时清除旧密钥。"
+// in the language of msgs.
+func (msgs Messages) MeshClearHelp() string {
+	return Catalog.Format(msgs.locale, "meshClearHelp", nil)
+}
+
+// MeshKeepSecret says "留空保留现有密钥，填写新密钥可替换。"
+// in the language the app shows.
+func MeshKeepSecret() string { return In(i18n.Locale()).MeshKeepSecret() }
+
+// MeshKeepSecret says "留空保留现有密钥，填写新密钥可替换。"
+// in the language of msgs.
+func (msgs Messages) MeshKeepSecret() string {
+	return Catalog.Format(msgs.locale, "meshKeepSecret", nil)
+}
+
+// MeshResetHelp says "保存后移除旧身份及已保存的密钥。下次连接需要重新授权。"
+// in the language the app shows.
+func MeshResetHelp() string { return In(i18n.Locale()).MeshResetHelp() }
+
+// MeshResetHelp says "保存后移除旧身份及已保存的密钥。下次连接需要重新授权。"
+// in the language of msgs.
+func (msgs Messages) MeshResetHelp() string {
+	return Catalog.Format(msgs.locale, "meshResetHelp", nil)
+}
+
+// MeshDeleteIdentity says "该网关的节点身份和密钥也将从保险库中移除。"
+// in the language the app shows.
+func MeshDeleteIdentity() string { return In(i18n.Locale()).MeshDeleteIdentity() }
+
+// MeshDeleteIdentity says "该网关的节点身份和密钥也将从保险库中移除。"
+// in the language of msgs.
+func (msgs Messages) MeshDeleteIdentity() string {
+	return Catalog.Format(msgs.locale, "meshDeleteIdentity", nil)
+}
+
+// MeshFirstHop says "仅为使用此网关的连接转发流量。可作为 SSH 或 SOCKS5 的上游。"
+// in the language the app shows.
+func MeshFirstHop() string { return In(i18n.Locale()).MeshFirstHop() }
+
+// MeshFirstHop says "仅为使用此网关的连接转发流量。可作为 SSH 或 SOCKS5 的上游。"
+// in the language of msgs.
+func (msgs Messages) MeshFirstHop() string {
+	return Catalog.Format(msgs.locale, "meshFirstHop", nil)
+}
+
+// MeshEasySecretHelp says "与已有网络的密钥保持一致，保存时加密写入保险库。"
+// in the language the app shows.
+func MeshEasySecretHelp() string { return In(i18n.Locale()).MeshEasySecretHelp() }
+
+// MeshEasySecretHelp says "与已有网络的密钥保持一致，保存时加密写入保险库。"
+// in the language of msgs.
+func (msgs Messages) MeshEasySecretHelp() string {
+	return Catalog.Format(msgs.locale, "meshEasySecretHelp", nil)
+}
+
+// MeshPeersHelp says "填写 TCP 或 UDP 节点地址，多个地址用逗号分隔。"
+// in the language the app shows.
+func MeshPeersHelp() string { return In(i18n.Locale()).MeshPeersHelp() }
+
+// MeshPeersHelp says "填写 TCP 或 UDP 节点地址，多个地址用逗号分隔。"
+// in the language of msgs.
+func (msgs Messages) MeshPeersHelp() string {
+	return Catalog.Format(msgs.locale, "meshPeersHelp", nil)
+}
+
+// MeshIPv4Help says "留空自动分配，也可填写带前缀长度的虚拟 IPv4。连接目标请使用虚拟 IPv4。"
+// in the language the app shows.
+func MeshIPv4Help() string { return In(i18n.Locale()).MeshIPv4Help() }
+
+// MeshIPv4Help says "留空自动分配，也可填写带前缀长度的虚拟 IPv4。连接目标请使用虚拟 IPv4。"
+// in the language of msgs.
+func (msgs Messages) MeshIPv4Help() string {
+	return Catalog.Format(msgs.locale, "meshIPv4Help", nil)
+}
+
+// MeshZeroHelp says "填写 16 位十六进制网络 ID。首次测试时可查看节点 ID 并在控制台批准。"
+// in the language the app shows.
+func MeshZeroHelp() string { return In(i18n.Locale()).MeshZeroHelp() }
+
+// MeshZeroHelp says "填写 16 位十六进制网络 ID。首次测试时可查看节点 ID 并在控制台批准。"
+// in the language of msgs.
+func (msgs Messages) MeshZeroHelp() string {
+	return Catalog.Format(msgs.locale, "meshZeroHelp", nil)
+}
+
+// MeshZeroLimit says "同一 ZeroTier 网关可供多个会话共享，同时只能启用一个 ZeroTier 网关。目标请填写虚拟 IP。"
+// in the language the app shows.
+func MeshZeroLimit() string { return In(i18n.Locale()).MeshZeroLimit() }
+
+// MeshZeroLimit says "同一 ZeroTier 网关可供多个会话共享，同时只能启用一个 ZeroTier 网关。目标请填写虚拟 IP。"
+// in the language of msgs.
+func (msgs Messages) MeshZeroLimit() string {
+	return Catalog.Format(msgs.locale, "meshZeroLimit", nil)
+}
+
+// MeshZeroIdentity says "首次连接时创建并加密保存"
+// in the language the app shows.
+func MeshZeroIdentity() string { return In(i18n.Locale()).MeshZeroIdentity() }
+
+// MeshZeroIdentity says "首次连接时创建并加密保存"
+// in the language of msgs.
+func (msgs Messages) MeshZeroIdentity() string {
+	return Catalog.Format(msgs.locale, "meshZeroIdentity", nil)
+}
+
+// MeshTailHostnameHelp says "此名称将显示在组网设备列表中。"
+// in the language the app shows.
+func MeshTailHostnameHelp() string { return In(i18n.Locale()).MeshTailHostnameHelp() }
+
+// MeshTailHostnameHelp says "此名称将显示在组网设备列表中。"
+// in the language of msgs.
+func (msgs Messages) MeshTailHostnameHelp() string {
+	return Catalog.Format(msgs.locale, "meshTailHostnameHelp", nil)
+}
+
+// MeshControlHelp says "留空使用官方服务，或填写 Headscale 的 HTTPS 地址。更换服务器需重新授权。"
+// in the language the app shows.
+func MeshControlHelp() string { return In(i18n.Locale()).MeshControlHelp() }
+
+// MeshControlHelp says "留空使用官方服务，或填写 Headscale 的 HTTPS 地址。更换服务器需重新授权。"
+// in the language of msgs.
+func (msgs Messages) MeshControlHelp() string {
+	return Catalog.Format(msgs.locale, "meshControlHelp", nil)
+}
+
+// MeshAuthHelp says "留空可在测试连接时通过浏览器登录。也可以填写授权密钥，保存时将加密。"
+// in the language the app shows.
+func MeshAuthHelp() string { return In(i18n.Locale()).MeshAuthHelp() }
+
+// MeshAuthHelp says "留空可在测试连接时通过浏览器登录。也可以填写授权密钥，保存时将加密。"
+// in the language of msgs.
+func (msgs Messages) MeshAuthHelp() string {
+	return Catalog.Format(msgs.locale, "meshAuthHelp", nil)
+}
+
+// MeshCredentialChanged says "网关凭据已经变更，请重新连接。"
+// in the language the app shows.
+func MeshCredentialChanged() string { return In(i18n.Locale()).MeshCredentialChanged() }
+
+// MeshCredentialChanged says "网关凭据已经变更，请重新连接。"
+// in the language of msgs.
+func (msgs Messages) MeshCredentialChanged() string {
+	return Catalog.Format(msgs.locale, "meshCredentialChanged", nil)
+}
+
+// MeshInvalidConfig says "网关配置与所选协议不匹配。"
+// in the language the app shows.
+func MeshInvalidConfig() string { return In(i18n.Locale()).MeshInvalidConfig() }
+
+// MeshInvalidConfig says "网关配置与所选协议不匹配。"
+// in the language of msgs.
+func (msgs Messages) MeshInvalidConfig() string {
+	return Catalog.Format(msgs.locale, "meshInvalidConfig", nil)
+}
+
+// MeshNetworkNameRequired says "请填写有效的 EasyTier 网络名称。"
+// in the language the app shows.
+func MeshNetworkNameRequired() string { return In(i18n.Locale()).MeshNetworkNameRequired() }
+
+// MeshNetworkNameRequired says "请填写有效的 EasyTier 网络名称。"
+// in the language of msgs.
+func (msgs Messages) MeshNetworkNameRequired() string {
+	return Catalog.Format(msgs.locale, "meshNetworkNameRequired", nil)
+}
+
+// MeshInvalidIPv4 says "请填写有效的虚拟 IPv4 和前缀长度，或留空自动分配。"
+// in the language the app shows.
+func MeshInvalidIPv4() string { return In(i18n.Locale()).MeshInvalidIPv4() }
+
+// MeshInvalidIPv4 says "请填写有效的虚拟 IPv4 和前缀长度，或留空自动分配。"
+// in the language of msgs.
+func (msgs Messages) MeshInvalidIPv4() string {
+	return Catalog.Format(msgs.locale, "meshInvalidIPv4", nil)
+}
+
+// MeshInvalidPeers says "请填写至少一个节点地址，例如 tcp://node.example.com:11010。"
+// in the language the app shows.
+func MeshInvalidPeers() string { return In(i18n.Locale()).MeshInvalidPeers() }
+
+// MeshInvalidPeers says "请填写至少一个节点地址，例如 tcp://node.example.com:11010。"
+// in the language of msgs.
+func (msgs Messages) MeshInvalidPeers() string {
+	return Catalog.Format(msgs.locale, "meshInvalidPeers", nil)
+}
+
+// MeshInvalidNetworkID says "请输入 16 位十六进制 ZeroTier 网络 ID。"
+// in the language the app shows.
+func MeshInvalidNetworkID() string { return In(i18n.Locale()).MeshInvalidNetworkID() }
+
+// MeshInvalidNetworkID says "请输入 16 位十六进制 ZeroTier 网络 ID。"
+// in the language of msgs.
+func (msgs Messages) MeshInvalidNetworkID() string {
+	return Catalog.Format(msgs.locale, "meshInvalidNetworkID", nil)
+}
+
+// MeshInvalidHostname says "设备名只能包含字母、数字和连字符，且不能以连字符开头或结尾。"
+// in the language the app shows.
+func MeshInvalidHostname() string { return In(i18n.Locale()).MeshInvalidHostname() }
+
+// MeshInvalidHostname says "设备名只能包含字母、数字和连字符，且不能以连字符开头或结尾。"
+// in the language of msgs.
+func (msgs Messages) MeshInvalidHostname() string {
+	return Catalog.Format(msgs.locale, "meshInvalidHostname", nil)
+}
+
+// MeshInvalidControl says "请填写不含路径、凭据和查询参数的 HTTPS 服务器地址。"
+// in the language the app shows.
+func MeshInvalidControl() string { return In(i18n.Locale()).MeshInvalidControl() }
+
+// MeshInvalidControl says "请填写不含路径、凭据和查询参数的 HTTPS 服务器地址。"
+// in the language of msgs.
+func (msgs Messages) MeshInvalidControl() string {
+	return Catalog.Format(msgs.locale, "meshInvalidControl", nil)
+}
+
+// MeshInvalidSecret says "请检查网关密钥格式。"
+// in the language the app shows.
+func MeshInvalidSecret() string { return In(i18n.Locale()).MeshInvalidSecret() }
+
+// MeshInvalidSecret says "请检查网关密钥格式。"
+// in the language of msgs.
+func (msgs Messages) MeshInvalidSecret() string {
+	return Catalog.Format(msgs.locale, "meshInvalidSecret", nil)
+}
+
+// MeshInvalidIdentity says "无法读取网关身份。请在网关设置中重置节点身份。"
+// in the language the app shows.
+func MeshInvalidIdentity() string { return In(i18n.Locale()).MeshInvalidIdentity() }
+
+// MeshInvalidIdentity says "无法读取网关身份。请在网关设置中重置节点身份。"
+// in the language of msgs.
+func (msgs Messages) MeshInvalidIdentity() string {
+	return Catalog.Format(msgs.locale, "meshInvalidIdentity", nil)
+}
+
+// MeshRouteFirst says "组网网关必须位于路由第一跳，且只能使用一个。"
+// in the language the app shows.
+func MeshRouteFirst() string { return In(i18n.Locale()).MeshRouteFirst() }
+
+// MeshRouteFirst says "组网网关必须位于路由第一跳，且只能使用一个。"
+// in the language of msgs.
+func (msgs Messages) MeshRouteFirst() string {
+	return Catalog.Format(msgs.locale, "meshRouteFirst", nil)
+}
+
+// MeshBusy says "该网关正在使用另一份配置，请先关闭相关连接或停止测试。"
+// in the language the app shows.
+func MeshBusy() string { return In(i18n.Locale()).MeshBusy() }
+
+// MeshBusy says "该网关正在使用另一份配置，请先关闭相关连接或停止测试。"
+// in the language of msgs.
+func (msgs Messages) MeshBusy() string {
+	return Catalog.Format(msgs.locale, "meshBusy", nil)
+}
+
+// MeshConnected says "组网节点已就绪。请通过主机或站点测试确认目标服务是否可达。"
+// in the language the app shows.
+func MeshConnected() string { return In(i18n.Locale()).MeshConnected() }
+
+// MeshConnected says "组网节点已就绪。请通过主机或站点测试确认目标服务是否可达。"
+// in the language of msgs.
+func (msgs Messages) MeshConnected() string {
+	return Catalog.Format(msgs.locale, "meshConnected", nil)
+}
+
+// MeshNotReady says "网关尚未就绪，请检查网络和授权状态。"
+// in the language the app shows.
+func MeshNotReady() string { return In(i18n.Locale()).MeshNotReady() }
+
+// MeshNotReady says "网关尚未就绪，请检查网络和授权状态。"
+// in the language of msgs.
+func (msgs Messages) MeshNotReady() string {
+	return Catalog.Format(msgs.locale, "meshNotReady", nil)
+}
+
+// MeshTCPOnly says "此网关仅支持 TCP 连接。"
+// in the language the app shows.
+func MeshTCPOnly() string { return In(i18n.Locale()).MeshTCPOnly() }
+
+// MeshTCPOnly says "此网关仅支持 TCP 连接。"
+// in the language of msgs.
+func (msgs Messages) MeshTCPOnly() string {
+	return Catalog.Format(msgs.locale, "meshTCPOnly", nil)
+}
+
+// MeshIPRequired says "此网关需要目标虚拟 IP 地址和端口。"
+// in the language the app shows.
+func MeshIPRequired() string { return In(i18n.Locale()).MeshIPRequired() }
+
+// MeshIPRequired says "此网关需要目标虚拟 IP 地址和端口。"
+// in the language of msgs.
+func (msgs Messages) MeshIPRequired() string {
+	return Catalog.Format(msgs.locale, "meshIPRequired", nil)
+}
+
+// MeshNoRoute says "组网中没有通往该目标的可用路由。"
+// in the language the app shows.
+func MeshNoRoute() string { return In(i18n.Locale()).MeshNoRoute() }
+
+// MeshNoRoute says "组网中没有通往该目标的可用路由。"
+// in the language of msgs.
+func (msgs Messages) MeshNoRoute() string {
+	return Catalog.Format(msgs.locale, "meshNoRoute", nil)
+}
+
+// MeshEasyIPv4Only says "EasyTier 目标请使用虚拟 IPv4 地址。"
+// in the language the app shows.
+func MeshEasyIPv4Only() string { return In(i18n.Locale()).MeshEasyIPv4Only() }
+
+// MeshEasyIPv4Only says "EasyTier 目标请使用虚拟 IPv4 地址。"
+// in the language of msgs.
+func (msgs Messages) MeshEasyIPv4Only() string {
+	return Catalog.Format(msgs.locale, "meshEasyIPv4Only", nil)
+}
+
+// MeshEasyStart says "无法启动 EasyTier，请检查网关配置。"
+// in the language the app shows.
+func MeshEasyStart() string { return In(i18n.Locale()).MeshEasyStart() }
+
+// MeshEasyStart says "无法启动 EasyTier，请检查网关配置。"
+// in the language of msgs.
+func (msgs Messages) MeshEasyStart() string {
+	return Catalog.Format(msgs.locale, "meshEasyStart", nil)
+}
+
+// MeshZTStart says "无法启动 ZeroTier 或加入网络。"
+// in the language the app shows.
+func MeshZTStart() string { return In(i18n.Locale()).MeshZTStart() }
+
+// MeshZTStart says "无法启动 ZeroTier 或加入网络。"
+// in the language of msgs.
+func (msgs Messages) MeshZTStart() string {
+	return Catalog.Format(msgs.locale, "meshZTStart", nil)
+}
+
+// MeshZTBusy says "请先断开当前使用的 ZeroTier 网关。"
+// in the language the app shows.
+func MeshZTBusy() string { return In(i18n.Locale()).MeshZTBusy() }
+
+// MeshZTBusy says "请先断开当前使用的 ZeroTier 网关。"
+// in the language of msgs.
+func (msgs Messages) MeshZTBusy() string {
+	return Catalog.Format(msgs.locale, "meshZTBusy", nil)
+}
+
+// MeshZTNotFound says "找不到此 ZeroTier 网络，请检查网络 ID。"
+// in the language the app shows.
+func MeshZTNotFound() string { return In(i18n.Locale()).MeshZTNotFound() }
+
+// MeshZTNotFound says "找不到此 ZeroTier 网络，请检查网络 ID。"
+// in the language of msgs.
+func (msgs Messages) MeshZTNotFound() string {
+	return Catalog.Format(msgs.locale, "meshZTNotFound", nil)
+}
+
+// MeshTailStart says "无法启动 Tailscale，请检查授权密钥与控制服务器。"
+// in the language the app shows.
+func MeshTailStart() string { return In(i18n.Locale()).MeshTailStart() }
+
+// MeshTailStart says "无法启动 Tailscale，请检查授权密钥与控制服务器。"
+// in the language of msgs.
+func (msgs Messages) MeshTailStart() string {
+	return Catalog.Format(msgs.locale, "meshTailStart", nil)
+}
+
+// MeshTailEnvironment says "检测到外部 Tailscale 登录环境变量。请清除后使用网关独立身份登录。"
+// in the language the app shows.
+func MeshTailEnvironment() string { return In(i18n.Locale()).MeshTailEnvironment() }
+
+// MeshTailEnvironment says "检测到外部 Tailscale 登录环境变量。请清除后使用网关独立身份登录。"
+// in the language of msgs.
+func (msgs Messages) MeshTailEnvironment() string {
+	return Catalog.Format(msgs.locale, "meshTailEnvironment", nil)
+}
+
+// MeshLibraryUnavailable says "无法加载内置组网组件，请检查应用是否完整。"
+// in the language the app shows.
+func MeshLibraryUnavailable() string { return In(i18n.Locale()).MeshLibraryUnavailable() }
+
+// MeshLibraryUnavailable says "无法加载内置组网组件，请检查应用是否完整。"
+// in the language of msgs.
+func (msgs Messages) MeshLibraryUnavailable() string {
+	return Catalog.Format(msgs.locale, "meshLibraryUnavailable", nil)
+}
+
+// MeshConnectFailed says "无法通过网关连接目标，请检查地址和端口。"
+// in the language the app shows.
+func MeshConnectFailed() string { return In(i18n.Locale()).MeshConnectFailed() }
+
+// MeshConnectFailed says "无法通过网关连接目标，请检查地址和端口。"
+// in the language of msgs.
+func (msgs Messages) MeshConnectFailed() string {
+	return Catalog.Format(msgs.locale, "meshConnectFailed", nil)
+}
+
+// MeshLoginFailed says "无法打开登录页面，请重新测试。"
+// in the language the app shows.
+func MeshLoginFailed() string { return In(i18n.Locale()).MeshLoginFailed() }
+
+// MeshLoginFailed says "无法打开登录页面，请重新测试。"
+// in the language of msgs.
+func (msgs Messages) MeshLoginFailed() string {
+	return Catalog.Format(msgs.locale, "meshLoginFailed", nil)
+}
+
 // WgGateway says "WireGuard 网关"
 // in the language the app shows.
 func WgGateway() string { return In(i18n.Locale()).WgGateway() }
@@ -17282,26 +17936,6 @@ func WgGateway() string { return In(i18n.Locale()).WgGateway() }
 // in the language of msgs.
 func (msgs Messages) WgGateway() string {
 	return Catalog.Format(msgs.locale, "wgGateway", nil)
-}
-
-// WgAdd says "添加 WireGuard"
-// in the language the app shows.
-func WgAdd() string { return In(i18n.Locale()).WgAdd() }
-
-// WgAdd says "添加 WireGuard"
-// in the language of msgs.
-func (msgs Messages) WgAdd() string {
-	return Catalog.Format(msgs.locale, "wgAdd", nil)
-}
-
-// WgDescription says "通过应用内 WireGuard 隧道连接，不更改系统网络。"
-// in the language the app shows.
-func WgDescription() string { return In(i18n.Locale()).WgDescription() }
-
-// WgDescription says "通过应用内 WireGuard 隧道连接，不更改系统网络。"
-// in the language of msgs.
-func (msgs Messages) WgDescription() string {
-	return Catalog.Format(msgs.locale, "wgDescription", nil)
 }
 
 // WgUserSpace says "纯用户态；不创建系统网卡，不修改系统路由、DNS 或防火墙。"

@@ -139,15 +139,8 @@ func (v *View) BeginFrame(c *ui.Context, scope app.Scope) {
 // RenderSidebarResizeHandle.
 func (v *View) AnimateSidebarShown(owner ui.Element, scope app.Scope) float32 {
 	scope = normalizeScope(scope)
-	t := v.tokens()
 	page := v.state(scope)
-	target := float32(1)
-	if page.sidebarCollapsed {
-		target = 0
-	}
-	spring := uikit.Spring(t.Motion.Spring.Smooth)
-	spring.Precision = 0.002
-	shown := owner.AnimateTo(sidebarMotionKey(scope), target, v.positionAnimation(ui.Animation{Spring: spring}))
+	shown := uikit.SidebarShown(owner, sidebarMotionKey(scope), page.sidebarCollapsed, v.themeEnv().ReduceMotion)
 	page.shown = shown
 	page.shownAnimated = true
 	return shown
@@ -245,11 +238,7 @@ func (v *View) sidebarContents(c *ui.Context, scope app.Scope, shown float32) {
 			},
 		},
 	}, func() { v.catalogList(c, scope) })
-	width := v.SidebarWidth(scope)
-	result.Root.Width(width).Left(width * (shown - 1))
-	if shown > 0 && shown < 1 {
-		result.Root.Cache()
-	}
+	result.Slide(v.SidebarWidth(scope), shown)
 }
 
 func (v *View) catalogTransition(scope app.Scope, kind catalogDragKind) ui.ElementTransition {

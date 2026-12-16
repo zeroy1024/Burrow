@@ -288,7 +288,7 @@ func New(opts Options) *Service {
 		latencyGap:       latencyGap,
 		latencyMaxAge:    latencyMaxAge,
 		dialSSH:          dialSSH,
-		overlayDrivers:   map[string]overlayDriver{"wireguard": wireGuardDriver(opts)},
+		overlayDrivers:   map[string]overlayDriver{"wireguard": wireGuardDriver(opts), "easytier": meshDriver(opts), "zerotier": meshDriver(opts), "tailscale": meshDriver(opts)},
 		dialFTP:          dialFTP,
 		openSFTP:         openSFTP,
 		customOpenSFTP:   customOpenSFTP,

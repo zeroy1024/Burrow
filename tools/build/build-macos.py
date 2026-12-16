@@ -15,6 +15,7 @@ if _check_dir not in sys.path:
     sys.path.insert(0, _check_dir)
 
 from repo_rules import check_runtime_binaries
+from mesh import build_mesh, mygo_env
 config = json.loads((project_root / "mygo.json").read_text(encoding="utf-8"))
 parser = argparse.ArgumentParser(description="Build the macOS APP, DMG, and ZIP")
 parser.add_argument("--arch", choices=("amd64", "arm64"))
@@ -28,6 +29,7 @@ output_dir = project_root / config["out"] / f"darwin-{arch}"
 app_path = output_dir / f"{config['name']}.app"
 
 if not args.dmg_only:
+    build_mesh("darwin", arch)
     subprocess.run(
         [sys.executable, str(project_root / "tools/build/setup-macos-signing.py"), "--check"],
         cwd=project_root,
@@ -36,18 +38,21 @@ if not args.dmg_only:
 
     subprocess.run(
         ["go", "tool", "mygo", "build", "-skip-dmg", "-platform", f"darwin/{arch}"],
+        env=mygo_env(),
         cwd=project_root,
         check=True,
     )
 
-    check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
+if not app_path.is_dir():
+    raise FileNotFoundError(f"macOS app bundle missing: {app_path}")
+for library in ("libeasytier_core.dylib", "libzt.dylib"):
+    if not (app_path / "Contents/Resources" / library).is_file():
+        raise FileNotFoundError(f"macOS runtime artifact missing: {library}")
+check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
 
 if not args.build_only:
     import dmgbuild
 
-    if not app_path.is_dir():
-        raise FileNotFoundError(f"macOS app bundle missing: {app_path}")
-    check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
     artifact_name = f"{config['slug']}-{config['version']}-{arch}"
     dmg_path = output_dir / f"{artifact_name}.dmg"
     dmgbuild.build_dmg(

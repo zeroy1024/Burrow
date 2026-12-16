@@ -70,6 +70,12 @@ func (v *View) draftHostFacts(d *hostDraft) *app.HostFacts {
 
 func gatewayKindLabel(kind string) string {
 	switch kind {
+	case "easytier":
+		return "EasyTier"
+	case "zerotier":
+		return "ZeroTier"
+	case "tailscale":
+		return "Tailscale"
 	case "wireguard":
 		return "WireGuard"
 	case "ssh":

@@ -1,0 +1,175 @@
+package meshfixture
+
+import (
+	"bufio"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	easy "github.com/easytier/easytier/easytier-go"
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
+	"tailscale.com/net/netns"
+	"tailscale.com/tailcfg"
+	"tailscale.com/tsnet"
+	"tailscale.com/tstest/integration"
+	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/logger"
+)
+
+func checked(t *testing.T, e error) {
+	t.Helper()
+	if e != nil {
+		t.Fatal(e)
+	}
+}
+func echo(l net.Listener) {
+	for {
+		c, e := l.Accept()
+		if e != nil {
+			return
+		}
+		go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
+	}
+}
+
+// The server is reachable only through the two isolated virtual networks.
+// The session accepts a PTY and an in-memory SFTP subsystem, never commands.
+func serveSSH(raw net.Conn, cfg *ssh.ServerConfig) {
+	defer raw.Close()
+	conn, channels, reqs, err := ssh.NewServerConn(raw, cfg)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	go ssh.DiscardRequests(reqs)
+	for opening := range channels {
+		if opening.ChannelType() != "session" {
+			_ = opening.Reject(ssh.UnknownChannelType, "session only")
+			continue
+		}
+		ch, reqs, err := opening.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer ch.Close()
+			for req := range reqs {
+				switch req.Type {
+				case "subsystem":
+					var subsystem struct{ Name string }
+					if ssh.Unmarshal(req.Payload, &subsystem) != nil || subsystem.Name != "sftp" {
+						_ = req.Reply(false, nil)
+						continue
+					}
+					_ = req.Reply(true, nil)
+					srv := sftp.NewRequestServer(ch, sftp.InMemHandler())
+					defer srv.Close()
+					_ = srv.Serve()
+					return
+				case "shell", "pty-req", "env", "window-change":
+					if req.WantReply {
+						_ = req.Reply(true, nil)
+					}
+				default:
+					if req.WantReply {
+						_ = req.Reply(false, nil)
+					}
+				}
+			}
+		}()
+	}
+}
+
+func listenSSH(l net.Listener, cfg *ssh.ServerConfig) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go serveSSH(c, cfg)
+	}
+}
+
+func TestPeer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
+	defer cancel()
+	netns.SetEnabled(false)
+	dmap := integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1")
+	ctl := &testcontrol.Server{DERPMap: dmap, DNSConfig: &tailcfg.DNSConfig{Proxied: true}, MagicDNSDomain: "lab.invalid", Logf: logger.Discard}
+	ctl.HTTPTestServer = httptest.NewUnstartedServer(ctl)
+	ctl.HTTPTestServer.Start()
+	defer ctl.HTTPTestServer.Close()
+	srv := &tsnet.Server{Dir: t.TempDir(), Hostname: "test-peer", ControlURL: ctl.HTTPTestServer.URL, Logf: logger.Discard, UserLogf: logger.Discard}
+	defer srv.Close()
+	login := &testcontrol.Server{RequireAuth: true, ExplicitBaseURL: "https://login.mesh.invalid", DERPMap: dmap, Logf: logger.Discard}
+	prompt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/auth/") && login.CompleteAuth(r.URL.Path) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		login.ServeHTTP(w, r)
+	}))
+	defer prompt.Close()
+	st, e := srv.Up(ctx)
+	checked(t, e)
+	tl, e := srv.Listen("tcp", ":23145")
+	checked(t, e)
+	defer tl.Close()
+	go echo(tl)
+	var tip string
+	for _, ip := range st.TailscaleIPs {
+		if ip.Is4() {
+			tip = ip.String()
+		}
+	}
+	if tip == "" {
+		t.Fatal("no test peer v4")
+	}
+	h, e := easy.New(ctx, easy.Options{})
+	checked(t, e)
+	defer h.Close(context.Background())
+	cfg, e := easy.NewInstanceConfigBuilder("burrow-lab").NetworkSecret(os.Getenv("LAB_NET")).IPv4(netip.MustParsePrefix("10.144.0.2/24")).AddListeners("tcp://" + os.Getenv("LAB_EASY")).STUNServers().STUNServersV6().Build()
+	checked(t, e)
+	inst, e := h.CreateInstance(ctx, cfg)
+	checked(t, e)
+	defer inst.Close(context.Background())
+	checked(t, inst.Start(ctx))
+	el, e := inst.Listen("tcp4", ":23145")
+	checked(t, e)
+	defer el.Close()
+	go echo(el)
+	_, priv, e := ed25519.GenerateKey(rand.Reader)
+	checked(t, e)
+	key, e := ssh.NewSignerFromKey(priv)
+	checked(t, e)
+	server := &ssh.ServerConfig{PasswordCallback: func(c ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+		if c.User() == "demo" && string(p) == os.Getenv("LAB_NET") {
+			return nil, nil
+		}
+		return nil, errors.New("unexpected fixture login")
+	}}
+	server.AddHostKey(key)
+	ts, e := srv.Listen("tcp", ":23146")
+	checked(t, e)
+	defer ts.Close()
+	es, e := inst.Listen("tcp4", ":23146")
+	checked(t, e)
+	defer es.Close()
+	go listenSSH(ts, server)
+	go listenSSH(es, server)
+	fmt.Printf("LAB_READY %s %s %s %s\n", ctl.HTTPTestServer.URL, prompt.URL, tip, base64.StdEncoding.EncodeToString(key.PublicKey().Marshal()))
+	bufio.NewReader(os.Stdin).ReadString('\n')
+}

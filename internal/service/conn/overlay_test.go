@@ -67,7 +67,7 @@ func TestOverlayAuthorizationAndStatusSnapshots(t *testing.T) {
 	}
 	change := TunnelStatus{
 		State: TunnelError, VirtualIPs: []string{"10.0.0.2"},
-		Detail: errcode.Concat(" ", errcode.NamedText("messageGateway", "name", "test")),
+		Detail: errcode.Concat(" ", errcode.NamedText("gatewayConnecting", "name", "test")),
 	}
 	report(change)
 	change.VirtualIPs[0] = "mutated"

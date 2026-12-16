@@ -78,6 +78,9 @@ func (s *Shell) appShortcuts(c *ui.Context) {
 		if s.actionPressed(c, "host.search") {
 			s.gateway.FocusSearch()
 		}
+		if s.actionPressed(c, "sidebar.toggle") {
+			s.gateway.ToggleSidebar()
+		}
 		return
 	}
 	if s.section == desktophost.SectionMCP {

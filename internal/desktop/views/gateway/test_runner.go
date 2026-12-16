@@ -157,6 +157,7 @@ func (v *View) recordGatewayTest(id string, record gatewayTestRecord, announce s
 }
 
 func (v *View) startGatewayTest(id string) {
+	v.selectGateway(id)
 	v.cancelGatewayTest()
 	v.deleteTestResult(id)
 

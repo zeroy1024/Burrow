@@ -10,11 +10,11 @@
 |---|---|---|
 | macOS arm64 | APP、DMG、ZIP；系统基线为 macOS 13；发布标签 CI 上传 DMG | 已有测试/race、静态检查及标准打包；GitHub 托管构建需配置签名 Secret 并远端验证 |
 | macOS amd64 | 同一构建入口保留该目标 | 本次未在 Intel 机器运行 |
-| Windows amd64 / arm64 | 发布标签 CI 生成 NSIS 安装程序，包含对应 `ghostty-vt.dll`；本地入口保留便携 ZIP | 尚无 Windows 原生运行结果；最低系统版本、应用内更新及杀软情况待原生验证确认 |
+| Windows amd64 / arm64 | 发布标签 CI 生成 NSIS 安装程序，包含对应的 `ghostty-vt.dll`、`libeasytier_core.dll` 和 `libzt.dll`。本地入口保留便携 ZIP | 尚无 Windows 原生运行结果；最低系统版本、应用内更新及杀软情况待原生验证确认 |
 | Linux amd64 | 已有目标编译检查；构建入口复用 MyGo | 未验证发行版依赖、X11/Wayland、系统凭据及桌面交互 |
 | Linux arm64 | 构建入口可选择 | 本次未验证 |
 
-构建方式与产物位置见 [mise.toml](../mise.toml) 与 [tools/build/build.py](../tools/build/build.py)。本机构建由 MyGo 准备 NSIS，交叉构建安装程序需主机提供 `makensis`。GitHub 标签工作流使用托管 `ubuntu-24.04` 和 Apple Silicon `macos-15`，macOS 签名身份通过仓库 Secret 导入临时钥匙串。工作流配置存在不表示标签触发、附件上传或原生运行已经通过，远端结果需分别记录。
+构建方式与产物位置见 [mise.toml](../mise.toml) 与 [tools/build/build.py](../tools/build/build.py)。本机构建由 MyGo 准备 NSIS，交叉构建安装程序需主机提供 `makensis`。GitHub 标签工作流用 `windows-2022` 编译原生网关 DLL，`ubuntu-24.04` 打包 Windows 安装程序，Apple Silicon `macos-15` 构建 macOS 应用。macOS 签名身份通过仓库 Secret 导入临时钥匙串。工作流配置存在不表示标签触发、附件上传或原生运行已经通过，远端结果需分别记录。
 
 ## 已接入的平台差异
 
@@ -30,6 +30,10 @@ Windows 命名管道使用固定 `go-winio v0.6.4`，其许可证随应用「关
 ## 界面语言验证
 
 当前 i18n 改动已通过现有测试、race、英文环境测试、vet、本机构建及 Windows amd64/arm64 交叉编译与 vet，语言资源检查覆盖中英文键、参数和源代码遗漏文案。这些结果不代表原生语言切换、英文布局、系统弹窗或读屏已验收。
+
+## 内置组网网关验证
+
+在 macOS arm64 上使用独立标识和临时签名打包，检查内置库加载和签名，并在本机隔离网络中验证 EasyTier 与 Tailscale 的双节点 SSH 和 SFTP。ZeroTier 使用临时自组网验证节点身份恢复，额外的 TCP 回环验证使用单独的测试库。尚未验证外部账号、真实控制台审批、跨设备 ZeroTier 通信或其他平台的原生库。构建和测试方法见[组网网关](mesh-gateways.zh.md)。
 
 ## WireGuard 验证
 

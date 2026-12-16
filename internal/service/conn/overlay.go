@@ -55,8 +55,32 @@ func (s *Service) acquireOverlay(ctx context.Context, hop profile.GatewayHop, pr
 			return overlayLease{}, err
 		}
 		lease.detail = errcode.Key(plan.probeOK)
+		if hop.Mesh != nil {
+			if status, ok := s.GatewayTunnel(hop.ID); ok {
+				parts := append([]string{}, status.VirtualIPs...)
+				if status.NodeID != "" {
+					parts = append(parts, status.NodeID)
+				}
+				if len(parts) > 0 {
+					lease.detail = errcode.Concat(" · ", errcode.RawText(strings.Join(parts, ", ")), lease.detail)
+				}
+			}
+		}
 	}
 	return lease, nil
+}
+
+// GatewayTunnel returns live authorization data only for the selected gateway.
+func (s *Service) GatewayTunnel(id string) (TunnelStatus, bool) {
+	p := s.gatewayPool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, entry := range p.overlays {
+		if entry.gatewayID == id && !entry.closing {
+			return entry.status.clone(), true
+		}
+	}
+	return TunnelStatus{}, false
 }
 
 func (s TunnelStatus) clone() TunnelStatus {
@@ -113,8 +137,8 @@ func wireGuardDriver(opts Options) overlayDriver {
 		return overlayPlan{
 			identity:  cfg.Identity(),
 			configKey: sha256Hex(data),
-			conflict:  "wgConflictingIdentity",
-			probeOK:   "wgHandshakeOK",
+			conflict:  errcode.Code("wgConflictingIdentity"),
+			probeOK:   errcode.Code("wgHandshakeOK"),
 			open: func(ctx context.Context, _ func(TunnelStatus)) (OverlayTunnel, TunnelStatus, error) {
 				tunnel, err := connect(ctx, hop.ID, cfg)
 				if err != nil {

@@ -10,11 +10,11 @@ SSH, transfer queues, sessions, and persistence share implementations. Platform 
 |---|---|---|
 | macOS arm64 | APP, DMG, ZIP; macOS 13 baseline; tag CI uploads a DMG | Existing tests/race, static checks, and standard packaging; GitHub-hosted builds require signing Secrets and remote verification |
 | macOS amd64 | Retained by the same build entry point | Not run on an Intel machine in this validation |
-| Windows amd64 / arm64 | Tag CI generates NSIS installers with matching `ghostty-vt.dll`; local builds retain portable ZIPs | No native Windows runtime results; minimum OS version, in-app updates, and antivirus behavior need native acceptance |
+| Windows amd64 / arm64 | Tag CI generates NSIS installers with matching `ghostty-vt.dll`, `libeasytier_core.dll` and `libzt.dll`. Local builds retain portable ZIPs | No native Windows runtime results; minimum OS version, in-app updates, and antivirus behavior need native acceptance |
 | Linux amd64 | Target compilation checked; build entry point reuses MyGo | Distribution dependencies, X11/Wayland, system credentials, and desktop interactions unverified |
 | Linux arm64 | Selectable build target | Not validated in this run |
 
-See [mise.toml](../mise.toml) and [tools/build/build.py](../tools/build/build.py) for build commands and output paths. Native Windows builds have MyGo prepare NSIS; cross-building installers requires `makensis` on the host. GitHub tag workflows use hosted `ubuntu-24.04` and Apple Silicon `macos-15`, importing the macOS signing identity from repository Secrets into a temporary Keychain. Workflow configuration is not evidence of successful tag execution, artifact upload, or native runtime acceptance; record remote results separately.
+See [mise.toml](../mise.toml) and [tools/build/build.py](../tools/build/build.py) for build commands and output paths. Native Windows builds have MyGo prepare NSIS; cross-building installers requires `makensis` on the host. GitHub tag workflows use hosted `windows-2022` for native gateway DLLs, `ubuntu-24.04` for packaging Windows installers and Apple Silicon `macos-15` for macOS builds, importing the macOS signing identity from repository Secrets into a temporary Keychain. Workflow configuration is not evidence of successful tag execution, artifact upload, or native runtime acceptance; record remote results separately.
 
 ## Integrated platform differences
 
@@ -30,6 +30,10 @@ Windows named pipes use pinned `go-winio v0.6.4`; its license appears in About. 
 ## Interface language validation
 
 The current i18n change passed existing tests, race, English-environment tests, vet, local builds, and Windows amd64/arm64 cross-builds and vet. Catalog checks cover English/Chinese keys, arguments, and missed source text. This does not establish acceptance of native language switching, English layouts, system dialogs, or accessibility.
+
+## Embedded mesh gateway validation
+
+A macOS arm64 build with a separate identifier and ad hoc signature passed bundle and library loading checks. Loopback-only tests covered SSH and SFTP over separate EasyTier and Tailscale peers. ZeroTier identity recovery used an ad hoc network, with a separate test library for TCP loopback. External accounts, real controller approvals, cross-device ZeroTier traffic and native libraries on other platforms remain unverified. See [Mesh gateways](mesh-gateways.md) for build and test instructions.
 
 ## WireGuard validation
 

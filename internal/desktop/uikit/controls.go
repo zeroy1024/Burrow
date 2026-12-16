@@ -144,7 +144,11 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 	}
 	e.Children(func() {
 		if props.Loading {
-			spinner(c, SpinnerProps{Size: SizeSm, Label: locales.T("messageProcessing2"), Motion: props.Motion}, fg).PassThrough()
+			size := SizeSm
+			if props.Icon != "" || props.Leading != nil {
+				size = SizeMd
+			}
+			spinner(c, SpinnerProps{Size: size, Label: locales.T("messageProcessing2"), Motion: props.Motion}, fg).PassThrough()
 		} else if props.Icon != "" {
 			ui.Icon(c, IconSVG(props.Icon)).Size(t.Size.Icon, t.Size.Icon).PassThrough()
 		} else if props.Leading != nil {

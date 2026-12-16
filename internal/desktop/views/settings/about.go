@@ -48,6 +48,9 @@ func (v *View) dependencyNotices() []DependencyNotice {
 	return []DependencyNotice{
 		{Key: "mygo", Name: locales.Raw("MyGo"), License: "MIT", Text: lookup("mygo")},
 		{Key: "wireguard", Name: locales.Raw("WireGuard / gVisor netstack"), License: "MIT / Apache-2.0", Text: lookup("wireguard")},
+		{Key: "easytier", Name: locales.Raw("EasyTier"), License: "LGPL-3.0", Text: lookup("easytier")},
+		{Key: "zerotier", Name: locales.Raw("ZeroTier / libzt"), License: "BSL-1.1 / Apache-2.0 / BSD", Text: lookup("zerotier")},
+		{Key: "tailscale", Name: locales.Raw("Tailscale / tsnet"), License: "BSD / MIT / Apache-2.0", Text: lookup("tailscale")},
 		{Key: "ghostty", Name: locales.Key("messageGhosttyVtAndNativeDependencies"), License: "MIT / Apache-2.0 / BSD-3-Clause / Unicode-3.0", Text: lookup("ghostty")},
 		{Key: "sftp", Name: locales.Key("messagePkgSftpAndKrFs"), License: "BSD-2-Clause / BSD-3-Clause", Text: lookup("sftp")},
 		{Key: "go", Name: locales.Key("messageGoStandardLibraryGolangOrgXSys"), License: "BSD-3-Clause", Text: lookup("go")},

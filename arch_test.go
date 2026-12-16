@@ -85,6 +85,7 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/infra/fileclient": layerL1Infra,
 		"internal/infra/hostinfo":   layerL1Infra,
 		"internal/infra/localfs":    layerL1Infra,
+		"internal/infra/mesh":       layerL1Infra,
 		"internal/infra/migration":  layerL1Infra,
 		"internal/infra/session":    layerL1Infra,
 		"internal/infra/shellcmd":   layerL1Infra,

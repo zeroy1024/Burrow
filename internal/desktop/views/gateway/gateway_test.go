@@ -447,7 +447,10 @@ PersistentKeepalive = 25
 		},
 	}
 	shell := &fakeShellActions{}
-	v := New(Deps{App: bootTestApp(t, nil), Host: shell, Dialogs: dialogs})
+	v := New(Deps{
+		App: bootTestApp(t, nil), Host: shell, Dialogs: dialogs,
+		ThemeEnv: func() host.ThemeEnv { return host.ThemeEnv{ReduceMotion: "on"} },
+	})
 
 	// 1. Valid import fills blank name from filename stem and populates fields.
 	chosenPath = confPath
@@ -500,15 +503,76 @@ PersistentKeepalive = 25
 	dialogs.openFileFn = func(_ context.Context, _ host.OpenFileOptions, done func(string, error)) {
 		pendingDone = done
 	}
-	v.importWireguard(d)
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Render(c)
+		v.RenderModals(c)
+	}, 1000, 640)
+	protocol, hasProtocol := tt.Find("WireGuard")
+	button, hasButton := tt.Find(locales.T("wgImport"))
+	sameRow := button.Y < protocol.Y+protocol.H && button.Y+button.H > protocol.Y
+	if !hasProtocol || !hasButton || !sameRow || button.X < protocol.X+protocol.W {
+		t.Fatalf("expected import beside WireGuard, got protocol %v and button %v", protocol, button)
+	}
+	if err := tt.Click(locales.T("wgImport")); err != nil {
+		t.Fatal(err)
+	}
 	if !d.wg.importing || v.ActiveModal() != "gateway-wireguard-import" {
 		t.Fatalf("expected importing guard active, got modal=%q", v.ActiveModal())
+	}
+	tt.Frame()
+	if busy, ok := tt.Find(locales.T("wgImport")); !ok || busy.X != button.X || busy.W != button.W {
+		t.Fatalf("import button moved while loading: %v to %v", button, busy)
 	}
 	v.ClearTransientState()
 	pendingDone(confPath, nil)
 	v.Wait()
 	if v.ActiveModal() != "" || v.draft != nil {
 		t.Fatalf("stale dialog completion reopened modal: %q", v.ActiveModal())
+	}
+}
+
+func TestGatewayKindSwitchRestoresProxyDraft(t *testing.T) {
+	core := bootTestApp(t, nil)
+	upstream, err := core.SaveGateway(t.Context(), coreapp.GatewayInput{Gateway: coreapp.GatewayRecord{
+		Name: "Office", Kind: "zerotier", Mesh: &profile.MeshConfig{NetworkID: "8056c2e21c000001"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := core.SaveGateway(t.Context(), coreapp.GatewayInput{
+		Gateway: coreapp.GatewayRecord{
+			Name: "Proxy", Kind: "socks5", UpstreamID: upstream.ID,
+			SOCKS: &profile.SOCKSGateway{Address: "proxy.example.com", Username: "demo"},
+		},
+		Port: "1080", Authenticate: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := New(Deps{App: core})
+	v.OpenEditDialog(proxy.ID)
+	d := v.draft
+	d.password = "proxy-draft"
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Render(c)
+		v.RenderModals(c)
+	}, 1000, 640)
+	switchGatewayKind(t, tt, "SOCKS5", "WireGuard")
+	if d.value.Kind != "wireguard" || d.value.UpstreamID != "" || d.wg.private != "" || !tt.HasText(locales.T("wgImport")) {
+		t.Fatal("WireGuard inherited the proxy's settings")
+	}
+	switchGatewayKind(t, tt, "WireGuard", "SOCKS5")
+	if tt.HasText(locales.T("wgImport")) {
+		t.Fatal("WireGuard import action remained visible after switching to SOCKS5")
+	}
+	if d.value.Kind != "socks5" || d.value.UpstreamID != upstream.ID || d.value.SOCKS.Address != "proxy.example.com" || d.password != "proxy-draft" {
+		t.Fatal("switching back lost the proxy draft")
+	}
+	d.password = ""
+	if d.inputValues() != d.initial {
+		t.Fatal("visiting WireGuard marked an unchanged proxy as edited")
 	}
 }
 
@@ -546,6 +610,8 @@ func TestSOCKS5AndSSHValidationSaveAndRollback(t *testing.T) {
 	}
 
 	// 3. Valid SOCKS5 save persists encrypted password in vault and clears draft password.
+	v.query = "unrelated"
+	v.collapsed = map[string]bool{"socks5": true}
 	d.errorText = locales.Text{}
 	core.SetWorkspaceSnapshot(nil)
 	v.saveGateway(d)
@@ -555,6 +621,9 @@ func TestSOCKS5AndSSHValidationSaveAndRollback(t *testing.T) {
 	}
 	if d.password != "" {
 		t.Fatal("SOCKS5 draft password was not scrubbed after save")
+	}
+	if v.query != "" || v.collapsed["socks5"] || v.SelectedGateway() != d.value.ID {
+		t.Fatal("the new gateway is hidden by the previous search or collapsed group")
 	}
 	pw, err := core.Catalog().GatewayPassword(t.Context(), d.value.ID)
 	if err != nil || pw != "s3cr3t" {
@@ -751,6 +820,7 @@ func TestDeleteGatewayGuardsAndCleanup(t *testing.T) {
 	}
 
 	// Now deletion succeeds and removes the WireGuard secret from the vault.
+	v.SelectGateway(wgRec.ID)
 	v.draft.errorText = locales.Text{}
 	v.deleteGateway(v.draft)
 	v.Wait()
@@ -759,6 +829,13 @@ func TestDeleteGatewayGuardsAndCleanup(t *testing.T) {
 	}
 	if _, ok := core.Catalog().GatewayByID(wgRec.ID); ok {
 		t.Fatal("gateway still present after deletion")
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Render(c)
+	}, 1100, 720)
+	if v.SelectedGateway() != "" || !tt.HasText(locales.T("messageNoGatewaysYet")) || !tt.HasText(locales.T("messageAddGateway")) {
+		t.Fatal("deleting the last gateway should clear the detail and retain the sidebar")
 	}
 	if _, err := core.Catalog().ReadSecret(t.Context(), svccatalog.WireGuardCredentialKey(wgRec.ID)); !errors.Is(err, vault.ErrNotFound) {
 		t.Fatalf("expected WireGuard secret deleted from vault, got err=%v", err)
@@ -988,21 +1065,30 @@ func TestRenderEmptyPopulatedAndModals(t *testing.T) {
 		},
 	})
 
-	// 1. Empty state renders localized empty view & quick-add choices.
+	// The sidebar is the only add entry, even before the first gateway exists.
 	emptyView := ui.NewTester(func(c *ui.Context) {
 		uikit.Install(c)
 		v.Render(c)
 	}, 1100, 720)
-	for _, want := range []string{
-		locales.T("messageNoGatewaysYet"),
-		locales.T("messageAddSshGateway"),
-		locales.T("messageAddSocks5Proxy"),
-		locales.T("wgAdd"),
-	} {
-		if _, ok := emptyView.Find(want); !ok {
-			t.Errorf("empty gateway view missing %q", want)
-		}
+	add, hasAdd := emptyView.Find(locales.T("messageAddGateway"))
+	hint, hasHint := emptyView.Find(locales.T("gatewayAddHint"))
+	if !hasAdd || !hasHint || add.X+add.W > hint.X || emptyView.HasText(locales.T("messageNoMatchingGateways")) {
+		t.Fatalf("expected sidebar add and an empty detail pane, got %v", emptyView.Texts())
 	}
+	if err := emptyView.Click(locales.T("messageAddGateway")); err != nil {
+		t.Fatal(err)
+	}
+	if v.ActiveModal() != "" || !emptyView.HasText(locales.T("gatewayJumpsAndProxies")) || !emptyView.HasText(locales.T("gatewayTunnelsAndNetworks")) {
+		t.Fatalf("expected a grouped menu before opening a gateway: %v", emptyView.Texts())
+	}
+	// Move from SSH through SOCKS5 to WireGuard, skipping the group heading.
+	emptyView.Key(0, ui.KeyDown)
+	emptyView.Key(0, ui.KeyDown)
+	emptyView.Key(0, ui.KeyEnter)
+	if v.ActiveModal() != "gateway-dialog" || v.draft.value.Kind != "wireguard" || v.draft.value.WG == nil {
+		t.Fatalf("keyboard selection did not open the WireGuard editor: %v", emptyView.Texts())
+	}
+	v.ClearTransientState()
 
 	// 2. Populate SSH, SOCKS5, and WireGuard gateways + host reference.
 	addTestSSHHost(t, core, "ssh-jump", "Jump Host", "192.0.2.10")
@@ -1071,6 +1157,26 @@ func TestRenderEmptyPopulatedAndModals(t *testing.T) {
 	if err := core.SaveCatalogWithWorkspace(t.Context(), nil, changes); err != nil {
 		t.Fatal(err)
 	}
+
+	emptyView.Frame()
+	emptyView.Advance(500 * time.Millisecond)
+	if v.SelectedGateway() != "" || !emptyView.HasText(locales.T("gatewayChooseTitle")) {
+		t.Fatal("a gateway opened without selecting a sidebar row")
+	}
+	if err := emptyView.Click(locales.T("messageSearchGateways")); err != nil {
+		t.Fatal(err)
+	}
+	emptyView.Type("Corp")
+	if _, ok := emptyView.Find(wgRec.Name); ok {
+		t.Fatal("filter retained an unrelated gateway")
+	}
+	if err := emptyView.Click(socksGw.Name); err != nil {
+		t.Fatal(err)
+	}
+	if v.SelectedGateway() != socksGw.ID || !emptyView.HasText(locales.T("messageSavedInVault")) {
+		t.Fatal("sidebar selection did not open the gateway detail")
+	}
+	v.query = ""
 
 	// Render each gateway kind detail cleanly.
 	for _, tc := range []struct {

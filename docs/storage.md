@@ -21,7 +21,7 @@ Only one Burrow process may hold a database at a time, preventing stale in-memor
 | Location | Contents |
 |---|---|
 | SQLite `catalog_groups` / `profiles` | Groups, stable IDs, ordering, connection settings, and credential-version references |
-| SQLite `gateways` / `gateway_settings` | SSH / SOCKS5 / WireGuard gateways, source host/upstream references, and the app default exit |
+| SQLite `gateways` / `gateway_settings` | SSH / SOCKS5 / WireGuard / EasyTier / ZeroTier / Tailscale gateways, source host/upstream references, and the app default exit |
 | SQLite `managed_keys` | Public key text, name, type, fingerprint, and private credential references |
 | SQLite `settings` | One set of app/terminal settings, shortcuts, and file-pane preferences |
 | SQLite `workspace` / `endpoints` | Layout, focus, file-tab paths, and independent connection snapshots |
@@ -77,6 +77,8 @@ Legacy upgrades may require one-time authorization to read old system credential
 Managed private keys are decrypted into memory for authentication without connection-time temporary key files. Use **Export Private Key…** to choose a file explicitly. Import source files remain untouched.
 
 WireGuard private keys and optional preshared keys share a WireGuard-specific encrypted Vault record whose ID, kind, and revision are authenticated. Ordinary gateway metadata and connection snapshots contain public configuration and credential revisions only. See [WireGuard gateways](wireguard.md).
+
+EasyTier network secrets, ZeroTier identities, Tailscale auth keys and login state are stored in per-gateway encrypted Vault records. Replacing credentials, resetting the identity or deleting a gateway prevents stale writes by its previous node. Removing a local identity leaves any server-side device approval in place. See [Mesh gateways](mesh-gateways.md).
 
 ## Host trust
 

@@ -11,3 +11,6 @@ mygo_windows_*.syso
 /burrow.db.lock
 /keys/
 __pycache__/
+
+/resources/*/libeasytier_core.*
+/resources/*/libzt.*

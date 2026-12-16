@@ -357,6 +357,68 @@ func TestStableHostIDAcrossMidSliceDeletionAndSubsystems(t *testing.T) {
 	}
 }
 
+func TestGatewaySidebarControls(t *testing.T) {
+	s := bootedShellForCatalogTest(t, t.TempDir())
+	dispatch, drain := newTestUIQueue()
+	s.uiDispatch = dispatch
+	s.SwitchSection(desktophost.SectionGateways)
+	tt := ui.NewTester(func(c *ui.Context) {
+		drain()
+		s.view(c)
+	}, 1100, 720)
+	tt.Advance(500 * time.Millisecond)
+	edge, ok := tt.Find(locales.T("messageResizeGatewaySidebar"))
+	if !ok {
+		t.Fatalf("missing gateway sidebar splitter: %v", tt.Texts())
+	}
+	x := edge.X + edge.W/2
+	tt.Press(x, edge.Y+100)
+	tt.Move(x+40, edge.Y+100)
+	tt.Release(x+40, edge.Y+100)
+	tt.Frame()
+	wider, ok := tt.Find(locales.T("messageResizeGatewaySidebar"))
+	if !ok || wider.X <= edge.X {
+		t.Fatalf("sidebar did not resize: %v -> %v", edge, wider)
+	}
+	if err := tt.Click(locales.T("messageCollapseGatewaySidebar")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if !s.gateway.SidebarCollapsed() || !tt.HasText(locales.T("messageExpandGatewaySidebar")) {
+		t.Fatal("gateway sidebar did not collapse")
+	}
+	mods, key, ok := settingsview.BindingToKey(s.settings.ShortcutBinding("host.search"))
+	if !ok {
+		t.Fatal("missing search shortcut")
+	}
+	tt.Key(mods, key)
+	tt.Advance(time.Second)
+	tt.Type("test")
+	if s.gateway.SidebarCollapsed() || !tt.HasText(locales.T("messageNoMatchingGateways")) {
+		t.Fatal("search did not reveal and focus the gateway sidebar")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if tt.HasText(locales.T("messageNoMatchingGateways")) {
+		t.Fatal("clearing the query left an empty search message")
+	}
+	mods, key, ok = settingsview.BindingToKey(s.settings.ShortcutBinding("session.new"))
+	if !ok {
+		t.Fatal("missing new gateway shortcut")
+	}
+	tt.Key(mods, key)
+	tt.Advance(300 * time.Millisecond)
+	if s.gateway.ActiveModal() != "gateway-dialog" || !tt.HasText(locales.T("messageSelectASavedSshHost")) {
+		t.Fatal("new shortcut should open the SSH editor directly")
+	}
+	if err := tt.Click("SSH"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if s.gateway.ActiveModal() != "gateway-dialog" || tt.HasText(locales.T("gatewayTunnelsAndNetworks")) {
+		t.Fatal("Escape should dismiss only the type menu")
+	}
+}
+
 func TestShellGlobalToastQueueAndSectionsRenderSmoke(t *testing.T) {
 	s := bootedShellForCatalogTest(t, t.TempDir())
 	s.ShowToast(desktophost.Toast{ID: "dup", Title: "First"})

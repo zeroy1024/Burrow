@@ -83,6 +83,7 @@ type GatewayHop struct {
 	Kind  string           `json:"kind"`
 	SSH   *Endpoint        `json:"ssh,omitempty"`
 	SOCKS *SOCKSGateway    `json:"socks,omitempty"`
+	Mesh  *MeshConfig      `json:"mesh,omitempty"`
 	WG    *WireGuardConfig `json:"wireguard,omitempty"`
 }
 
@@ -198,6 +199,9 @@ func RouteIdentity(route []GatewayHop, scope string, sshStep func(int) (Endpoint
 	for _, hop := range route {
 		fmt.Fprintf(&identity, "%q %q\n", hop.ID, hop.Kind)
 		switch hop.Kind {
+		case "easytier", "zerotier", "tailscale":
+			data, _ := json.Marshal(hop.Mesh)
+			fmt.Fprintf(&identity, "%s\n", data)
 		case "wireguard":
 			if hop.WG != nil {
 				data, _ := json.Marshal(hop.WG)
@@ -260,6 +264,13 @@ func SameRoute(left, right *[]GatewayHop) bool {
 func HostFactsKey(route []GatewayHop, target Endpoint) string {
 	var b strings.Builder
 	for _, hop := range route {
+		if hop.Mesh != nil {
+			cfg := *hop.Mesh
+			cfg.CredentialRevision = ""
+			cfg.SecretSaved = false
+			data, _ := json.Marshal(cfg)
+			fmt.Fprintf(&b, "%s %s\n", hop.Kind, data)
+		}
 		if hop.WG != nil {
 			cfg := *hop.WG
 			cfg.CredentialRevision = ""
@@ -510,7 +521,17 @@ func ValidateRoute(route []GatewayHop) error {
 			return errcode.New("messageInvalidGatewaySnapshotIdOrRoutingLoop")
 		}
 		seen[hop.ID] = true
+		if IsMesh(hop.Kind) != (hop.Mesh != nil) {
+			return errcode.New("meshInvalidConfig")
+		}
 		switch hop.Kind {
+		case "easytier", "zerotier", "tailscale":
+			if index != 0 || hop.WG != nil || hop.SOCKS != nil || hop.SSH != nil {
+				return errcode.New("meshRouteFirst")
+			}
+			if err := hop.Mesh.Validate(hop.Kind); err != nil {
+				return err
+			}
 		case "ssh":
 			if hop.SSH == nil || hop.SOCKS != nil || hop.WG != nil || hop.SSH.Protocol != "" || hop.SSH.GatewayRoute != nil {
 				return errcode.New("messageInvalidSshGatewaySnapshot")

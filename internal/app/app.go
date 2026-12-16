@@ -16,6 +16,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
+	"github.com/zeroy1024/Burrow/internal/infra/mesh"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
@@ -135,6 +136,18 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 	connOpts.CheckAdmission = a.checkBusinessReady
 	if connOpts.Secrets == nil {
 		connOpts.Secrets = catalogSecretProvider{catalog: a.catalog}
+	}
+	if connOpts.MeshIdentity == nil {
+		connOpts.MeshIdentity = func(ctx context.Context, id, kind, revision string) (mesh.Identity, error) {
+			cred, err := a.catalog.MeshCredential(ctx, id, kind, revision)
+			if err != nil {
+				return mesh.Identity{}, mapSecretNotFound(err)
+			}
+			out := mesh.Identity{Secret: cred.Secret, State: cred.State}
+			cred.State = nil
+			out.Save = func(ctx context.Context, state []byte) error { return a.catalog.UpdateMeshState(ctx, id, cred, state) }
+			return out, nil
+		}
 	}
 	if connOpts.HostKeys == nil {
 		connOpts.HostKeys = appHostKeyStore{app: a}

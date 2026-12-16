@@ -82,9 +82,39 @@ jobs:
           go vet ./...
           go test -race -timeout=10m ./...
 
+  windows-mesh:
+    name: Windows 组网运行库
+    needs: verify
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.revision }}
+      - name: 准备原生依赖
+        run: |
+          choco install protoc -y --no-progress
+          python -m pip install uv==0.13.6
+          rustup target add aarch64-pc-windows-msvc
+      - name: 编译两种架构
+        run: |
+          python -B tools/build/mesh.py --platform windows --arch amd64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/build/mesh.py --platform windows --arch arm64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mesh-runtime
+          path: resources/windows-*/*.dll
+          if-no-files-found: error
+          retention-days: 1
+
   windows:
     name: Windows 双架构安装程序
-    needs: verify
+    needs: [verify, windows-mesh]
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -115,6 +145,11 @@ jobs:
           version: 2026.10.25
           cache: false
 
+      - name: 下载本次构建的组网运行库
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name mesh-runtime --dir resources
+
       - name: 构建 Windows 产物
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
@@ -138,7 +173,7 @@ jobs:
                   raise SystemExit(f"Missing or empty installer: {installer}")
               with tempfile.TemporaryDirectory(prefix=f"burrow-installer-{arch}-") as directory:
                   subprocess.run(["7z", "x", "-y", f"-o{directory}", str(installer)], check=True)
-                  for filename in (f"{config['name']}.exe", "ghostty-vt.dll", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+                  for filename in (f"{config['name']}.exe", "ghostty-vt.dll", "libzt.dll", "libeasytier_core.dll", "LICENSE", "THIRD_PARTY_NOTICES.md"):
                       if (Path(directory) / filename).read_bytes() != (output / filename).read_bytes():
                           raise SystemExit(f"Installed runtime differs: {filename}")
               manifest = json.loads((output / f"update-windows-{arch}.json").read_text(encoding="utf-8"))
@@ -295,6 +330,11 @@ jobs:
         with:
           version: 2026.10.25
           cache: false
+
+      - name: 准备组网运行库
+        run: |
+          command -v protoc || brew install protobuf
+          python3 -B tools/build/mesh.py --platform darwin --arch arm64
 
       - name: 构建 macOS 应用与更新归档
         env:
@@ -482,7 +522,7 @@ jobs:
 
       - name: 下载本次运行的产物
         run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/artifacts"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "burrow-*" --dir "$RUNNER_TEMP/artifacts"
           mkdir "$RUNNER_TEMP/release"
           find "$RUNNER_TEMP/artifacts" -type f -exec mv -t "$RUNNER_TEMP/release" {} +
 

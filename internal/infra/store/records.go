@@ -362,6 +362,27 @@ func (s *Store) ReadVaultItem(ctx context.Context, id string) (VaultItem, error)
 	return item, err
 }
 
+// UpdateVaultItem replaces the ciphertext only if the owner and vault generation still match.
+func (s *Store) UpdateVaultItem(ctx context.Context, item VaultItem) error {
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		if err := checkVaultEpoch(ctx, tx, item.Epoch); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, "UPDATE vault_items SET nonce=?,ciphertext=? WHERE secret_id=? AND kind=? AND revision=? AND crypto_epoch=?", item.Nonce, item.Ciphertext, item.ID, item.Kind, item.Revision, item.Epoch)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrVaultConflict
+		}
+		return nil
+	})
+}
+
 func checkVaultEpoch(ctx context.Context, tx *sql.Tx, epoch int64) error {
 	var state, data string
 	if err := tx.QueryRowContext(ctx, "SELECT state,value FROM vault_meta WHERE id=1").Scan(&state, &data); err != nil {

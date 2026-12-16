@@ -58,6 +58,9 @@ func cloneGatewayHop(hop GatewayHop) GatewayHop {
 		cp := *hop.SOCKS
 		hop.SOCKS = &cp
 	}
+	if hop.Mesh != nil {
+		hop.Mesh = hop.Mesh.Clone()
+	}
 	if hop.WG != nil {
 		cp := hop.WG.Clone()
 		hop.WG = &cp
