@@ -334,12 +334,6 @@ func (s *Shell) initViews(cfg Config, version string) {
 		AnimateStartupStatus: func(c *ui.Context, status ui.Element) {
 			s.splash.pose(c, status, splashStatus)
 		},
-		CapturePage: func() ([]byte, error) {
-			if s.window == nil {
-				return nil, errors.New("window unavailable")
-			}
-			return s.window.CapturePage()
-		},
 		CopyText: func(text string) error {
 			return mygo.Clipboard.Write(mygotransfer.TextData(text))
 		},

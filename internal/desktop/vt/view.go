@@ -46,9 +46,8 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 			t.inputOwner = 0
 			t.setFocus(false)
 			t.visible = frame{}
-			// Retain only a small font working set on a hidden pane. The
-			// contents and the scratch glyph run can be much larger.
-			t.paint.run = nil
+			// Retain only a small font working set on a hidden pane.
+			t.paint.rows = nil
 			if len(t.paint.shapes) > 256 {
 				t.paint = rowPainter{}
 			}
@@ -269,86 +268,135 @@ func (t *Terminal) drawOverlay(p *ui.Painter, r ui.Rect, barHovered, highContras
 	}
 }
 
+// Positions are relative to the start of the row. A pane can move, or
+// scroll a fraction of a line, without reshaping or regrouping its text.
+type rowOp struct {
+	rect     ui.Rect
+	ink      ui.Color
+	glyphEnd int
+}
+
+type paintedRow struct {
+	first                    *glyphCell
+	selected                 bool
+	selection                selectionRange
+	bg                       ui.Color
+	glyphs                   []ui.Glyph
+	backgrounds, foregrounds []rowOp
+}
+
+func (t *Terminal) prepareRow(row *paintedRow, line *screenRow, bg ui.Color) {
+	// frame reuses the immutable cells of a clean row. A new slice means
+	// new content even when the VT kept the row's ID.
+	var first *glyphCell
+	if len(line.cells) > 0 {
+		first = &line.cells[0]
+	}
+	if row.first == first && row.bg == bg && row.selected == line.selected && row.selection == line.selection {
+		return
+	}
+	row.first, row.bg, row.selected, row.selection = first, bg, line.selected, line.selection
+	row.glyphs = row.glyphs[:0]
+	row.backgrounds = row.backgrounds[:0]
+	row.foregrounds = row.foregrounds[:0]
+	l := t.layout
+	if line.selected {
+		band := ui.Rect{X: float32(line.selection.First) * l.CellWidth, W: float32(line.selection.Last-line.selection.First+1) * l.CellWidth, H: l.LineHeight}
+		row.backgrounds = append(row.backgrounds, rowOp{rect: band, ink: t.opts.Theme.Selection})
+	}
+	var ink ui.Color
+	rendered := 0
+	flush := func() {
+		if len(row.glyphs) > rendered {
+			rendered = len(row.glyphs)
+			row.foregrounds = append(row.foregrounds, rowOp{ink: ink, glyphEnd: rendered})
+		}
+	}
+	for _, cell := range line.cells {
+		x := float32(cell.column) * l.CellWidth
+		fg, back := cell.fg, cell.bg
+		if cell.style.Inverse {
+			if back.A == 0 {
+				back = bg
+			}
+			fg, back = back, fg
+		}
+		if line.selected && cell.column >= int(line.selection.First) && cell.column <= int(line.selection.Last) {
+			if t.opts.Theme.SelectionText.A != 0 {
+				fg = t.opts.Theme.SelectionText
+			}
+		} else if back.A != 0 {
+			row.backgrounds = append(row.backgrounds, rowOp{rect: ui.Rect{X: x, W: l.CellWidth, H: l.LineHeight}, ink: back})
+		}
+		runeAtCell, _ := utf8.DecodeRuneInString(cell.text)
+		if cell.style.Invisible || runeAtCell == kittyPlaceholder {
+			continue
+		}
+		if cell.style.Faint {
+			fg = fg.Alpha(.6)
+		}
+		if cell.text != "" {
+			if fg != ink {
+				flush()
+				ink = fg
+			}
+			for _, glyph := range t.paint.shape(cell.text, t.font, paintFont{cell.style.Bold, cell.style.Italic}) {
+				glyph.X += x
+				row.glyphs = append(row.glyphs, glyph)
+			}
+		}
+		rule := func(dy float32) {
+			flush()
+			row.foregrounds = append(row.foregrounds, rowOp{rect: ui.Rect{X: x, Y: dy, W: l.CellWidth, H: 1 / t.scale}, ink: fg})
+		}
+		if cell.style.Underline != 0 {
+			rule(t.baseline + 1)
+		}
+		if cell.style.Strike {
+			rule(l.LineHeight * .5)
+		}
+		if cell.style.Overline {
+			rule(0)
+		}
+	}
+	flush()
+}
+
 func (t *Terminal) drawRows(p *ui.Painter, r ui.Rect, lineY func(int) float32, bg ui.Color) {
 	l, f := t.layout, t.visible
+	if len(t.paint.rows) != len(f.rows) {
+		t.paint.rows = make([]paintedRow, len(f.rows))
+	}
+	start := r.X + l.Side
 	t.paintPictures(p, r, lineY, -1)
 	for _, backgrounds := range [...]bool{true, false} {
 		if !backgrounds {
 			t.paintPictures(p, r, lineY, 0)
 		}
-		for _, line := range f.rows {
+		for i := range f.rows {
+			line := &f.rows[i]
 			y := lineY(line.y)
 			if y+l.LineHeight <= r.Y || y >= r.Y+r.H {
 				continue
 			}
-			start := r.X + l.Side
-			if backgrounds && line.selected {
-				p.Fill(ui.Rect{X: start + float32(line.selection.First)*l.CellWidth, Y: y, W: float32(line.selection.Last-line.selection.First+1) * l.CellWidth, H: l.LineHeight}, t.opts.Theme.Selection, 0)
+			row := &t.paint.rows[i]
+			ops := row.foregrounds
+			if backgrounds {
+				t.prepareRow(row, line, bg)
+				ops = row.backgrounds
 			}
-			var ink ui.Color
-			flush := func() {
-				if len(t.paint.run) != 0 {
-					p.Glyphs(t.paint.run, 0, y+t.baseline, ink)
-					t.paint.run = t.paint.run[:0]
-				}
-			}
-			for _, cell := range line.cells {
-				rect := ui.Rect{X: start + float32(cell.column)*l.CellWidth, Y: y, W: l.CellWidth, H: l.LineHeight}
-				fg, back := cell.fg, cell.bg
-				if cell.style.Inverse {
-					if back.A == 0 {
-						back = bg
-					}
-					fg, back = back, fg
-				}
-				if line.selected && cell.column >= int(line.selection.First) && cell.column <= int(line.selection.Last) {
-					if backgrounds {
-						continue // The row's selection band already covers this cell.
-					}
-					if t.opts.Theme.SelectionText.A != 0 {
-						fg = t.opts.Theme.SelectionText
-					}
-				}
-				if backgrounds {
-					if back.A != 0 {
-						p.Fill(rect, back, 0)
-					}
-					continue
-				}
-				runeAtCell, _ := utf8.DecodeRuneInString(cell.text)
-				if cell.style.Invisible || runeAtCell == kittyPlaceholder {
-					continue
-				}
-				if cell.style.Faint {
-					fg = fg.Alpha(.6)
-				}
-				if cell.text != "" {
-					// Preserve grid positions and per-cell shaping while submitting
-					// adjacent glyphs of the same color as one paint operation.
-					if fg != ink {
-						flush()
-						ink = fg
-					}
-					for _, glyph := range t.paint.shape(cell.text, t.font, paintFont{cell.style.Bold, cell.style.Italic}) {
-						glyph.X += rect.X
-						t.paint.run = append(t.paint.run, glyph)
-					}
-				}
-				if cell.style.Underline != 0 || cell.style.Strike || cell.style.Overline {
-					flush()
-				}
-				rule := func(dy float32) { p.Fill(ui.Rect{X: rect.X, Y: y + dy, W: rect.W, H: 1 / t.scale}, fg, 0) }
-				if cell.style.Underline != 0 {
-					rule(t.baseline + 1)
-				}
-				if cell.style.Strike {
-					rule(l.LineHeight * .5)
-				}
-				if cell.style.Overline {
-					rule(0)
+			first := 0
+			for _, op := range ops {
+				if op.glyphEnd != 0 {
+					p.Glyphs(row.glyphs[first:op.glyphEnd], start, y+t.baseline, op.ink)
+					first = op.glyphEnd
+				} else {
+					rect := op.rect
+					rect.X += start
+					rect.Y += y
+					p.Fill(rect, op.ink, 0)
 				}
 			}
-			flush()
 		}
 	}
 	t.paintPictures(p, r, lineY, 1)

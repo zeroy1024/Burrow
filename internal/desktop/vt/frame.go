@@ -8,10 +8,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// Plain cells share an immutable style instead of copying the ABI's three
+// color unions into every character of a line.
+var plainCellStyle cellStyle
+
 type glyphCell struct {
 	column int
 	text   string
-	style  cellStyle
+	style  *cellStyle
 	fg, bg ui.Color
 }
 
@@ -138,9 +142,28 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 	if err := nativeError(g.getRow(g.iterator, renderRowCells, unsafe.Pointer(&g.cells))); err != nil {
 		return err
 	}
+	words := unsafe.Slice(raw.cells, int(raw.len))
+	used := 0
+	for _, word := range words {
+		if word != 0 {
+			used++
+		}
+	}
+	if used > 0 {
+		row.cells = make([]glyphCell, 0, used)
+	}
 	var scratch [8]rune
-	for x, value := range unsafe.Slice(raw.cells, int(raw.len)) {
+	for x, value := range words {
 		if value == 0 {
+			continue
+		}
+		// A plain ASCII codepoint is self-contained. Any style, wide cell,
+		// grapheme, or other tag still goes through the full VT accessors.
+		if value&^uint64(0x7f<<cellCodepointShift) == 0 {
+			row.cells = append(row.cells, glyphCell{
+				column: x, text: string(rune(value >> cellCodepointShift)),
+				style: &plainCellStyle, fg: colorOf(colors.Foreground),
+			})
 			continue
 		}
 		if err := nativeError(g.selectCell(g.cells, uint16(x))); err != nil {
@@ -163,7 +186,7 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 		if count == 0 && !hasBG && !hasDecoration {
 			continue
 		}
-		cell := glyphCell{column: x, style: style, fg: colorOf(colors.Foreground)}
+		cell := glyphCell{column: x, style: &style, fg: colorOf(colors.Foreground)}
 		if hasBG {
 			cell.bg = colorOf(bg)
 		}
@@ -203,7 +226,7 @@ type glyphKey struct {
 type rowPainter struct {
 	font   ui.Font
 	shapes map[glyphKey][]ui.Glyph
-	run    []ui.Glyph
+	rows   []paintedRow
 }
 
 func (p *rowPainter) shape(text string, base ui.Font, style paintFont) []ui.Glyph {

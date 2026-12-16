@@ -4,10 +4,14 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"io"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 )
@@ -66,12 +70,67 @@ func TestCapturedPreviewKeepsBodyEdges(t *testing.T) {
 	draw.Draw(src, image.Rect(32, 636, 112, bodyHeight), image.NewUniform(last), image.Point{}, draw.Src)
 	bitmap := ui.NewBitmap(src)
 	preview := ui.NewTester(func(c *ui.Context) {
-		capturedTerminalDragContents(c, bitmap, terminalDragViewport{Width: width, BodyHeight: bodyHeight}, width, bodyHeight)
+		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { drawTerminalCapture(p, r, bitmap, width) })
 	}, width, bodyHeight)
 	preview.SetScale(scale)
 	preview.Frame()
 	im := preview.Image()
 	if top, bottom := im.RGBAAt(55*scale, 4*scale), im.RGBAAt(55*scale, (bodyHeight-2)*scale); top != first || bottom != last {
 		t.Fatalf("preview row colors at 4 and 653 pt: got %v and %v, want %v and %v", top, bottom, first, last)
+	}
+}
+
+func TestLiveDragCapturesOnlySourceBodyOnLift(t *testing.T) {
+	v := newTestView(host.ThemeEnv{ReduceMotion: "on"})
+	left := v.newDisconnectedSession("l", profile.Endpoint{Name: "Left", Port: 22}, false, nil)
+	right := v.newDisconnectedSession("r", profile.Endpoint{Name: "Right", Port: 22}, false, nil)
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { v.Close(); writer.Close() })
+	live, err := vt.New(terminal.Options{Conn: terminalSurfaceTestStream{reader}, Theme: v.sshColors(left), Font: v.sshFont()}, 40, 8, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left.terminal = &sshTerminal{view: live}
+	v.tabs.Items = []*workspaceTab{{paneTab: paneTab{Root: &terminalLayout{First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5}, Focused: left}}}
+	const width, height = 808, 316
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		x, y, _ := c.Root().PointerPosition()
+		v.BeginFrame(c, ui.Point{X: x, Y: y}, true)
+		ui.Column(c).Fill().Children(func() { v.terminals(c, ui.Point{X: width, Y: height}) })
+		v.RenderDragOverlay(c)
+	}, width, height)
+	tt.SetScale(2)
+	tt.Frame()
+	live.Feed([]byte("\x1b[?25l\x1b[48;2;255;0;255m       \x1b[0m"))
+	tt.Advance(time.Second)
+	tt.Press(120, 18)
+	if v.drag != nil {
+		t.Fatal("press alone started a drag")
+	}
+	tt.Move(250, 105)
+	tt.Frame()
+	if v.drag == nil || v.drag.capture == nil || v.drag.capture.bitmap == nil || v.drag.capture.missed || len(v.terminalPreviews) > 0 {
+		t.Fatal("visible drag did not reuse the source layer")
+	}
+	bitmap := v.drag.capture.bitmap
+	w, h := bitmap.Size()
+	if w != (400-16)*2 || h != int(v.drag.viewport.BodyHeight*2) {
+		t.Fatalf("captured %dx%d pixels, viewport %+v", w, h, v.drag.viewport)
+	}
+	preview := ui.Render(func(c *ui.Context) { ui.Image(c, bitmap).Fill() }, w, h, 1)
+	if got := preview.RGBAAt(8, 20); got != (color.RGBA{R: 255, B: 255, A: 255}) {
+		t.Fatalf("missing first row in drag image: %v", got)
+	}
+	live.Feed([]byte("\x1b[2J"))
+	tt.Move(310, 140)
+	if v.drag.capture.bitmap != bitmap {
+		t.Fatal("output replaced the in-flight preview")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Release(310, 140)
+	tt.Advance(time.Second)
+	if v.drag != nil {
+		t.Fatal("canceled drag retained its capture")
 	}
 }

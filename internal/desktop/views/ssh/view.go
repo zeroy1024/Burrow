@@ -69,7 +69,6 @@ type Deps struct {
 	AnimateStartupPane   func(c *ui.Context, pane ui.Element, primary bool)
 	AnimateStartupStatus func(c *ui.Context, status ui.Element)
 
-	CapturePage     func() ([]byte, error)
 	CopyText        func(text string) error
 	ShortcutBinding func(actionID string) string
 	WindowVisible   func() bool
@@ -132,7 +131,6 @@ type View struct {
 	dockPreviewHeld  ui.Rect
 	dockPreviewLost  time.Time
 	resizing         *terminalLayout
-	terminalCapture  terminalCaptureState
 	terminalPreviews map[*remoteSession]*terminalPreview
 	catalogPreview   *paneDragState
 
@@ -230,7 +228,7 @@ func (v *View) BeginFrame(c *ui.Context, pointer ui.Point, active bool) {
 	}
 	v.framePrepared = true
 	v.framePreparedAt = c.Now()
-	if v.drag == nil && !v.terminalCapturePressed(c) {
+	if v.drag == nil {
 		v.clearTerminalPreviews()
 	}
 	v.updatePaneClosures(c)

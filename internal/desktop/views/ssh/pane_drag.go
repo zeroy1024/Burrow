@@ -59,6 +59,7 @@ type paneDragState struct {
 	landingTab         *workspaceTab
 	morphSeed          bool
 	viewport           terminalDragViewport
+	capture            *terminalCapture
 }
 
 const paneTabSlotMotion = "pane-tab-slot"
@@ -160,27 +161,6 @@ func (v *View) paneDragHandle(c *ui.Context, source ui.Element, transfer paneTra
 	}
 	// MyGo fixes its native threshold at 4 DIPs; it exposes no hold-delay option.
 	source.Drag(transfer).Cursor(ui.CursorDefault).FocusRing(false)
-	if transfer.fromTab {
-		source.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
-			if source.Valid() && transfer.tab == v.currentTab() {
-				v.terminalCapture.tabHandle, v.terminalCapture.tabSource = source.Bounds(), transfer.session
-			}
-		})
-	} else {
-		source.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-				v.captureTerminalPress(transfer.session, false)
-			}
-			if ev.Kind == ui.InputPointerUp && ev.Button == 0 && v.drag == nil {
-				v.clearTerminalPreviews()
-			}
-			return false
-		})
-	}
-	if capture := &v.terminalCapture; capture.pressed && capture.session == transfer.session && capture.fromTab == transfer.fromTab {
-		source.Bind(&capture.handle)
-		capture.bound = true
-	}
 	if !source.Dragging() {
 		return
 	}
@@ -215,7 +195,6 @@ func (v *View) paneDragHandle(c *ui.Context, source ui.Element, transfer paneTra
 		d.tabRect = r
 	}
 	v.drag = d
-	v.terminalCapture.pressed = false
 }
 
 func (v *View) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {

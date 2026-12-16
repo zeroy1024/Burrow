@@ -16,6 +16,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type packedField struct {
+	LSB   int `json:"lsb"`
+	Width int `json:"width"`
+	Arms  map[string]struct {
+		Bits map[string]packedField `json:"bits"`
+	} `json:"arms"`
+}
+
 type ghosttyTypeManifest struct {
 	ABI struct {
 		PointerSize int `json:"pointer_size"`
@@ -27,7 +35,8 @@ type ghosttyTypeManifest struct {
 		Fields map[string]struct {
 			Offset uintptr `json:"offset"`
 		} `json:"fields"`
-		Values map[string]int64 `json:"values"`
+		Values map[string]int64       `json:"values"`
+		Bits   map[string]packedField `json:"bits"`
 	} `json:"types"`
 }
 
@@ -67,6 +76,14 @@ func loadGhosttyManifest(t *testing.T) ghosttyTypeManifest {
 
 func TestGhosttyABIManifestContract(t *testing.T) {
 	m := loadGhosttyManifest(t)
+	cell := m.Types["GhosttyCell"]
+	tag, content := cell.Bits["content_tag"], cell.Bits["content"]
+	code := content.Arms["CODEPOINT"].Bits["codepoint"]
+	value, ok := m.Types["GhosttyCellContentTag"].Values["CODEPOINT"]
+	if cell.Size != 8 || !ok || value != 0 || tag.LSB != 0 || tag.Width != cellCodepointShift ||
+		content.LSB+code.LSB != cellCodepointShift || code.Width < 7 {
+		t.Fatal("packed ASCII fast path no longer matches GhosttyCell")
+	}
 	if got, want := m.ABI.PointerSize, int(unsafe.Sizeof(uintptr(0))); got != want {
 		t.Fatalf("pointer_size = %d, want %d", got, want)
 	}

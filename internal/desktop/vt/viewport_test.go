@@ -1,6 +1,7 @@
 package vt
 
 import (
+	"bytes"
 	"fmt"
 	"image/color"
 	"io"
@@ -14,6 +15,40 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 )
+
+func TestRowPaintMatchesFreshGrid(t *testing.T) {
+	term, view := regressionPane(t)
+	term.Feed([]byte("\x1b[?25lASCII 中e\u0301\x1b[1;4;31mred\x1b[0m\r\n\x1b[7msecond\x1b[0m"))
+	view.Frame()
+	before := view.Image()
+	check := func(name string) {
+		t.Helper()
+		view.Frame()
+		got := view.Image()
+		if bytes.Equal(before.Pix, got.Pix) {
+			t.Fatalf("%s left the previous image on screen", name)
+		}
+		term.paint.rows = nil
+		view.Frame()
+		if !bytes.Equal(got.Pix, view.Image().Pix) {
+			t.Fatalf("%s differs from a fresh grid", name)
+		}
+		before = got
+	}
+	term.Feed([]byte("\x1b[1;2HZ"))
+	check("in-place edit")
+	// Selection belongs to the row, independent of its reused cells.
+	for i := range term.visible.rows {
+		row := &term.visible.rows[i]
+		if row.y == 0 {
+			row.selected = true
+			row.selection.First, row.selection.Last = 1, 4
+		}
+	}
+	check("selection")
+	term.Feed([]byte("\x1b[2;1H\x1b[2K"))
+	check("erase")
+}
 
 func regressionPane(t *testing.T) (*Terminal, *ui.Tester) {
 	t.Helper()
@@ -182,6 +217,59 @@ func TestEraseBoundary(t *testing.T) {
 		t.Fatal("explicit erase of saved history was ignored")
 	}
 }
+
+func TestClearBreaksHistoryWrapBeforeResize(t *testing.T) {
+	const prompt = "root@OpenWrt:~# "
+	for _, tc := range []struct {
+		name  string
+		cols  int
+		clear string
+	}{
+		{"erase-from-home", 58, "\x1b[H\x1b[J"},
+		{"erase-display", 58, "\x1b[H\x1b[2J"},
+		{"erase-then-home", 119, "\x1b[2J\x1b[H"},
+		{"erase-from-bottom-right", 58, "\x1b[999;999H\x1b[1J\x1b[H"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term, view := regressionPane(t)
+			resize := func(cols int) {
+				t.Helper()
+				width := 2*term.layout.Side + float32(cols)*term.layout.CellWidth
+				view.SetSize(int(math.Ceil(float64(width))), 723)
+				view.Frame()
+				if term.g.cols != cols {
+					t.Fatalf("got %d columns, want %d", term.g.cols, cols)
+				}
+			}
+			resize(tc.cols)
+			// Each line spans two rows. The last saved row continues onto the
+			// first active row, which the remote erase is about to discard.
+			line := strings.Repeat("x", tc.cols+15)
+			term.Feed([]byte(strings.Repeat(line+"\r\n", 80)))
+			if term.g.rows%2 != 0 {
+				term.Feed([]byte("\r\n"))
+			}
+			term.Feed([]byte(tc.clear + prompt))
+			view.Frame()
+			history := term.Text()
+			if !strings.HasSuffix(history, line+"\n"+line[:tc.cols]+"\n"+strings.TrimSpace(prompt)) {
+				t.Fatal("clear did not preserve the last saved row separately from the prompt")
+			}
+			for _, cols := range []int{61, 119, 61, 51, 58} {
+				resize(cols)
+				f := term.visible
+				if !f.hasPageStart || f.pageStart.X != 0 || uint64(f.pageStart.Y) != f.scroll.Offset ||
+					f.cursor.X != uint16(len(prompt)) || f.cursor.Y != 0 {
+					t.Fatalf("%d columns: page=%+v offset=%d cursor=(%d,%d)", cols, f.pageStart, f.scroll.Offset, f.cursor.X, f.cursor.Y)
+				}
+				if term.Text() != history {
+					t.Fatalf("%d columns: resize changed the saved text", cols)
+				}
+			}
+		})
+	}
+}
+
 func TestLocalClearRetainsEditingLineAndScrollback(t *testing.T) {
 	term, view := regressionPane(t)
 	cmd := "prompt> " + strings.Repeat("文", term.layout.Columns)

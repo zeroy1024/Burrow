@@ -200,6 +200,7 @@ func (t *Terminal) theme(th *terminal.Theme) {
 	}
 	g.setTerm(g.term, termOptColorPalette, unsafe.Pointer(&pal[0]))
 	t.themePalette = pal
+	t.paint.rows = nil
 	t.revision++
 }
 
@@ -1449,13 +1450,21 @@ func (o *eraseObserver) write(t *Terminal, data []byte) error {
 			g.write(data[start : i+1])
 			start = i + 1
 			o.state = ground
-			if !g.alternate() && g.erasedWholeScreen(byte(o.params[0])) {
-				if err := t.startPage(); err != nil {
+			if g.alternate() || !g.erasedWholeScreen(byte(o.params[0])) {
+				continue
+			}
+			// Selective erases can leave protected text, and scrolling a custom
+			// region moves its contents without adding a row to history.
+			if !o.private && o.paramCount == 0 && !t.hasCustomScrollMargin() {
+				if err := g.separateClearedPage(o.params[0]); err != nil {
 					return err
 				}
-				if err := t.trackOutput(); err != nil {
-					return err
-				}
+			}
+			if err := t.startPage(); err != nil {
+				return err
+			}
+			if err := t.trackOutput(); err != nil {
+				return err
 			}
 		case (params || o.state == csiTrailing) && b == 'r' && !o.private && o.intermediate == 0:
 			o.marginTop, o.marginBottom = o.params[0], o.params[1]
@@ -1485,6 +1494,40 @@ func (g *grid) cursorPosition() (x, y uint16) {
 	g.getTerm(g.term, termQueryCursorX, unsafe.Pointer(&x))
 	g.getTerm(g.term, termQueryCursorY, unsafe.Pointer(&y))
 	return
+}
+
+func (g *grid) rowWraps(point gridPoint) (bool, error) {
+	ref := gridRef{Size: unsafe.Sizeof(gridRef{})}
+	if err := nativeError(g.point(g.term, point, &ref)); err != nil {
+		return false, err
+	}
+	var raw uint64
+	if err := nativeError(g.refRow(&ref, &raw)); err != nil {
+		return false, err
+	}
+	var wrapped bool
+	err := nativeError(g.rowData(raw, rowDataWrap, unsafe.Pointer(&wrapped)))
+	return wrapped, err
+}
+
+// A saved row can still soft-wrap into the erased screen. End that logical
+// line with a blank row before Ghostty sees the new prompt or reflows the grid.
+func (g *grid) separateClearedPage(mode int) error {
+	bar, err := g.scrollbar()
+	if err != nil || bar.Total == bar.Len {
+		return err
+	}
+	wrapped, err := g.rowWraps(gridPoint{Tag: pointTagScreen, Y: uint32(bar.Total - bar.Len - 1)})
+	if err != nil || !wrapped {
+		return err
+	}
+	// ED 0 at home can leave the first row marked as a continuation.
+	// Insert a fresh row in that case, then scroll it into history locally.
+	if mode == 0 {
+		g.write([]byte("\x1b[L"))
+	}
+	g.write([]byte("\x1b[S"))
+	return nil
 }
 
 // ACTIVE refers to the live screen even while the user reads history.
@@ -1609,10 +1652,8 @@ func (t *Terminal) clearLocal() {
 	scroll := int(y)
 	// Keep the whole editing line when the prompt or input wraps across rows.
 	for scroll > 0 {
-		ref := gridRef{Size: unsafe.Sizeof(gridRef{})}
-		var raw uint64
-		var wraps bool
-		if t.g.point(t.g.term, gridPoint{Tag: pointTagActive, Y: uint32(scroll - 1)}, &ref) != abiSuccess || t.g.refRow(&ref, &raw) != abiSuccess || t.g.rowData(raw, rowDataWrap, unsafe.Pointer(&wraps)) != abiSuccess || !wraps {
+		wraps, err := t.g.rowWraps(gridPoint{Tag: pointTagActive, Y: uint32(scroll - 1)})
+		if err != nil || !wraps {
 			break
 		}
 		scroll--

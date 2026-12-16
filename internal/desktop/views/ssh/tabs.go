@@ -20,7 +20,6 @@ func (v *View) RenderTabs(c *ui.Context) {
 		StripInput: func(ev ui.InputEvent) bool {
 			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 				v.tabPress = ui.Point{X: ev.X, Y: ev.Y}
-				v.captureTerminalTabPress(ev)
 			}
 			return false
 		},
@@ -36,11 +35,6 @@ func (v *View) RenderTabs(c *ui.Context) {
 			}
 		},
 		BuildAdd: func() { v.titleBarAddMenu(c) },
-	})
-	tabs.Scroller.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
-		if tabs.Scroller.Valid() {
-			v.terminalCapture.strip = tabs.Scroller.Bounds()
-		}
 	})
 	v.tabStripTarget(c, tabs)
 	if tabs.Select >= 0 {

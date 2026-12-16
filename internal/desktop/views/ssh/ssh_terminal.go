@@ -37,12 +37,11 @@ type sshColorsKey struct {
 }
 
 type sshTerminal struct {
-	view    *vt.Terminal
-	colors  nativeterm.Theme
-	font    nativeterm.Font
-	cursor  termtheme.CursorShape
-	blink   bool
-	capture terminalCaptureFrame
+	view   *vt.Terminal
+	colors nativeterm.Theme
+	font   nativeterm.Font
+	cursor termtheme.CursorShape
+	blink  bool
 }
 
 // The emulator consumes saved history before reading any new remote output.

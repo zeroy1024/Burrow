@@ -234,11 +234,14 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	}
 	_, catalogActive, _ := v.catalogHostTransfer()
 	transitioning := pane.Transitioning() || c.Now().Before(tab.layoutUntil)
-	animatingBounds := placement.resizing || session == tab.zoomPane ||
+	dividerMoving := v.resizing != nil && (session.contentWidth != rect.W || session.contentHeight != rect.H)
+	animatingBounds := dividerMoving || placement.resizing || session == tab.zoomPane ||
 		(tab.workspaceResizedAt.Equal(c.Now()) || pane.Transitioning() || focused && tab.layoutDuration == t.Motion.Duration.Zoom && (tab.layoutPending || transitioning)) && !v.reduceMotion(c)
+	// Divider drags reuse the frozen grid, including the rows sampled behind both bars.
+	suspendGlass := animatingBounds && !dividerMoving
 	layoutMoving := tab.workspaceResizedAt.Equal(c.Now()) || transitioning || animatingBounds
 	activeDrag := v.drag != nil && v.drag.phase != dragTabLanding && v.drag.phase != dragPaneLanding
-	frozen := !session.revealing && (activeDrag || catalogActive || v.resizing != nil || layoutMoving)
+	frozen := !session.revealing && (activeDrag || catalogActive || layoutMoving)
 	if session.contentWidth == 0 || !frozen {
 		if session.contentWidth != rect.W || session.contentHeight != rect.H {
 			session.scroll.FollowEnd()
@@ -249,7 +252,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 			session.columns, session.rows = grid.Columns, grid.Rows
 		}
 	}
-	if layoutMoving && !session.revealing {
+	if layoutMoving && v.resizing == nil && !session.revealing {
 		c.After(surface.Motion.Duration.FrameInterval)
 	}
 
@@ -308,15 +311,15 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	colors = shellPaneColors(pane, s, colors, surface.Opacity.InactivePaneTint, appearance.Inactive)
 	background := uikit.Color(colors.ChromeBackground)
 	translucent := v.translucencyEnabled() && !c.Preferences().HighContrast
-	var card ui.Element
+	var card, chrome ui.Element
 	paneSurface.Children(func() {
 		card = uikit.TerminalPaneCard(c, surface.Radius.Pane, colors, !animatingBounds)
 		uikit.StylePaneFocus(paneSurface, card, paneProps)
+		var output ui.Element
+		var overlay func(*ui.Painter, ui.Rect)
 		card.Children(func() {
-			var output ui.Element
-			var overlay func(*ui.Painter, ui.Rect)
 			body := ui.Box(c).Key("terminal-body").Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough()
-			if animatingBounds {
+			if suspendGlass {
 				body.Bottom(surface.Size.PaneStatusBar).Clip()
 			}
 			body.Children(func() {
@@ -326,7 +329,6 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 					if animatingBounds {
 						output.Cache()
 					}
-					v.recordTerminalCapture(c, session, output, card, headerHeight, surface.Size.PaneStatusBar)
 				} else {
 					// Scrollbars decorates this same scroll node without replacing its handle.
 					output := ui.Scroll(c.Key("output")).Fill().MinWidth(0).MinHeight(0).
@@ -358,7 +360,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 			})
 			edge := uikit.ScrollFadeProps{
 				Background:  background,
-				Translucent: translucent && !animatingBounds,
+				Translucent: translucent && !suspendGlass,
 			}
 			if multiple {
 				edge.Height = surface.Size.PaneHeader
@@ -366,6 +368,12 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 			}
 			edge.Height = surface.Size.PaneStatusBar
 			uikit.ScrollFade(c.Key("footer-glass"), uikit.EdgeBottom, edge)
+		})
+		// Keep the edge materials with the grid so the rounded corners are
+		// composited once. Changing a reading or button leaves that cache intact.
+		chrome = ui.Box(c).Key("pane-chrome").Absolute().Fill().PassThrough().
+			Radius(surface.Radius.Pane).Clip().TextColor(uikit.Color(colors.Foreground))
+		chrome.Children(func() {
 			var header ui.Element
 			if multiple {
 				// A shared drag ancestor lets the title and bell keep their own hover targets.
@@ -472,9 +480,15 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 			})
 		})
 	})
-	v.paneReveal(c, card, session, background)
+	v.paneReveal(c, chrome, session, background)
 	if v.lifted(session) {
-		card.Opacity(0)
+		chrome.Opacity(0)
+		if session.terminal != nil && v.drag.capture == nil && !animatingBounds {
+			v.drag.capture = &terminalCapture{terminal: session.terminal, top: headerHeight, bottom: surface.Size.PaneStatusBar}
+			card.Effect(v.drag.capture)
+		} else {
+			card.Opacity(0)
+		}
 		uikit.StylePanePlaceholder(paneSurface)
 	}
 	return pane

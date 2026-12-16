@@ -67,6 +67,55 @@ func TestDividerReleaseAndMonitorReversalRestoreBothPanes(t *testing.T) {
 	}
 }
 
+func TestDividerDragKeepsTerminalBehindBothBars(t *testing.T) {
+	v := newTestView(host.ThemeEnv{Translucency: true, ReduceMotion: "off"})
+	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "Left", Port: 22}, false, nil)
+	right := v.newDisconnectedSession("right", profile.Endpoint{Name: "Right", Port: 22}, false, nil)
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { v.Close(); writer.Close() })
+	live, err := vt.New(terminal.Options{Conn: terminalSurfaceTestStream{reader}, Theme: v.sshColors(left), Font: v.sshFont(), NoBlink: true, Transparent: true}, 60, 14, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left.terminal = &sshTerminal{view: live}
+	split := &terminalLayout{First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5}
+	v.tabs.Items = []*workspaceTab{{paneTab: paneTab{Root: split, Focused: left}}}
+	const width, height, scale = 1060, 342, 2
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Children(func() { v.terminals(c, ui.Point{X: width, Y: height}) })
+	}, width, height)
+	tt.SetScale(scale)
+	tt.Frame()
+	// Scroll into history so the colored stripe extends behind both bars.
+	live.Feed([]byte(strings.Repeat("\x1b[48;2;230;40;166m              \x1b[0m\r\n", 100)))
+	tt.Frame()
+	tt.Scroll(180, 135, 0, -120)
+	tt.Advance(time.Second)
+	check := func(phase string) {
+		t.Helper()
+		img := tt.Image()
+		for _, y := range []int{int(v.tokens().Size.PaneHeader) - 4, height - int(v.tokens().Size.PaneStatusBar) + 4} {
+			pixel := img.RGBAAt(65*scale, y*scale)
+			if int(pixel.R)-int(pixel.G) < 60 {
+				t.Errorf("%s: terminal stripe missing behind bar at y=%d: %v", phase, y, pixel)
+			}
+		}
+	}
+	check("before")
+	tt.Press(width/2, height/2)
+	tt.Move(width/2+52, height/2)
+	if v.resizing != split || left.layoutRect.W == left.contentWidth {
+		t.Fatal("expected a moving divider with the grid frozen")
+	}
+	check("moving")
+	tt.Advance(600 * time.Millisecond)
+	check("held")
+	tt.Release(width/2+52, height/2)
+	tt.Advance(time.Second)
+	check("released")
+}
+
 func TestTerminalPaneZoomSurvivesWorkspaceResize(t *testing.T) {
 	v := newTestView(host.ThemeEnv{ReduceMotion: "off"})
 	t.Cleanup(v.Close)

@@ -12882,66 +12882,6 @@ func (msgs Messages) MessageBuiltInColorSchemeCannotBeOverwrittenChangeItsNameBe
 	return Catalog.Format(msgs.locale, "messageBuiltInColorSchemeCannotBeOverwrittenChangeItsNameBeforeImporting", nil)
 }
 
-// MessageTheSourcePaneIsHiddenUsingAnIndependentTerminalStateSnapshot says "源窗格未显示，使用独立终端状态快照"
-// in the language the app shows.
-func MessageTheSourcePaneIsHiddenUsingAnIndependentTerminalStateSnapshot() string {
-	return In(i18n.Locale()).MessageTheSourcePaneIsHiddenUsingAnIndependentTerminalStateSnapshot()
-}
-
-// MessageTheSourcePaneIsHiddenUsingAnIndependentTerminalStateSnapshot says "源窗格未显示，使用独立终端状态快照"
-// in the language of msgs.
-func (msgs Messages) MessageTheSourcePaneIsHiddenUsingAnIndependentTerminalStateSnapshot() string {
-	return Catalog.Format(msgs.locale, "messageTheSourcePaneIsHiddenUsingAnIndependentTerminalStateSnapshot", nil)
-}
-
-// MessageTheSourceTerminalHasNoRenderedContentYetUsingAnIndependentTerminalState says "源终端尚无已绘制正文，使用独立终端状态快照"
-// in the language the app shows.
-func MessageTheSourceTerminalHasNoRenderedContentYetUsingAnIndependentTerminalState() string {
-	return In(i18n.Locale()).MessageTheSourceTerminalHasNoRenderedContentYetUsingAnIndependentTerminalState()
-}
-
-// MessageTheSourceTerminalHasNoRenderedContentYetUsingAnIndependentTerminalState says "源终端尚无已绘制正文，使用独立终端状态快照"
-// in the language of msgs.
-func (msgs Messages) MessageTheSourceTerminalHasNoRenderedContentYetUsingAnIndependentTerminalState() string {
-	return Catalog.Format(msgs.locale, "messageTheSourceTerminalHasNoRenderedContentYetUsingAnIndependentTerminalState", nil)
-}
-
-// MessageUnableToCaptureSourceTerminal says "捕获源终端失败："
-// in the language the app shows.
-func MessageUnableToCaptureSourceTerminal() string {
-	return In(i18n.Locale()).MessageUnableToCaptureSourceTerminal()
-}
-
-// MessageUnableToCaptureSourceTerminal says "捕获源终端失败："
-// in the language of msgs.
-func (msgs Messages) MessageUnableToCaptureSourceTerminal() string {
-	return Catalog.Format(msgs.locale, "messageUnableToCaptureSourceTerminal", nil)
-}
-
-// MessageUnableToCropSourceTerminal says "裁切源终端失败："
-// in the language the app shows.
-func MessageUnableToCropSourceTerminal() string {
-	return In(i18n.Locale()).MessageUnableToCropSourceTerminal()
-}
-
-// MessageUnableToCropSourceTerminal says "裁切源终端失败："
-// in the language of msgs.
-func (msgs Messages) MessageUnableToCropSourceTerminal() string {
-	return Catalog.Format(msgs.locale, "messageUnableToCropSourceTerminal", nil)
-}
-
-// MessageTerminalContentExtendsBeyondTheCapturedWindow says "终端正文超出所捕获窗口范围"
-// in the language the app shows.
-func MessageTerminalContentExtendsBeyondTheCapturedWindow() string {
-	return In(i18n.Locale()).MessageTerminalContentExtendsBeyondTheCapturedWindow()
-}
-
-// MessageTerminalContentExtendsBeyondTheCapturedWindow says "终端正文超出所捕获窗口范围"
-// in the language of msgs.
-func (msgs Messages) MessageTerminalContentExtendsBeyondTheCapturedWindow() string {
-	return Catalog.Format(msgs.locale, "messageTerminalContentExtendsBeyondTheCapturedWindow", nil)
-}
-
 // MessageUnableToDisplayTerminalSnapshot says "无法显示终端快照："
 // in the language the app shows.
 func MessageUnableToDisplayTerminalSnapshot() string {

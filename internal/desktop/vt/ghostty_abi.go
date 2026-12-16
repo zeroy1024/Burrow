@@ -352,6 +352,9 @@ type frameCursor struct {
 	Shape                                 cursorVisualStyle
 }
 
+// GhosttyCell's CODEPOINT tag is zero. Its content starts after the two tag bits.
+const cellCodepointShift = 2
+
 type cellsView struct {
 	cells *uint64
 	len   uintptr
