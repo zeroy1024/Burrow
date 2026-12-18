@@ -2,7 +2,11 @@
 
 [English](testing.md) · [简体中文](testing.zh.md)
 
+[插件验证](plugins.zh.md)覆盖独立签名包、安装和移除、界面操作、TLS 错误分类及进程回收。本机准备原生工具链后运行 `python3 -B test/e2e/plugins/run.py`，加 `--wireguard` 同时验证 Docker 网关和旧配置。 用 `--without-native-mesh` 可在仅准备了 RDP 原生工具链的环境验证五个插件。三平台提交检查使用此模式，macOS 发布构建再验证七个插件。
+
 在仓库根目录运行 `mise run gate -- --plan` 查看测试计划。默认只运行后台测试。前台测试会使用当前 Mac 的键盘、鼠标和窗口，请在桌面空闲时运行。
+
+[远程会话方案](remote-sessions.zh.md)的单元与离屏测试随后台门禁运行。[P0 原型](../test/remote_p0/README.zh.md)、[桌面和 JumpServer 联测](remote-sessions-validation.zh.md)另行启动。已构建测试版 libzt 的环境可以用 `mise run gate -- --zt-loopback .cache/mesh/zt-test/lib/libzt.dylib` 将两类互斥的组网测试分开执行。
 
 ## 选择测试
 

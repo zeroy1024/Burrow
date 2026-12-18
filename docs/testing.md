@@ -2,7 +2,11 @@
 
 [English](testing.md) · [简体中文](testing.zh.md)
 
+[Plugin validation](plugins.md) covers independent packages, UI actions, TLS failure classification and process cleanup. With the native toolchain installed, run `python3 -B test/e2e/plugins/run.py`. Add `--wireguard` for the Docker route and upgrade test. Use `--without-native-mesh` to exercise five plugins with only the native RDP toolchain. The three CI platforms use this mode. The macOS release build tests all seven.
+
 Run `mise run gate -- --plan` in the repository root to preview the test plan. The default runs background tests only. Foreground tests use the current Mac’s keyboard, pointer and windows.
+
+Unit and offscreen tests for [remote sessions](remote-sessions.md) run in the background gates. Run the [P0 probes](../test/remote_p0/README.md) and [desktop and JumpServer suites](remote-sessions-validation.md) separately. With a local libzt test build, use `mise run gate -- --zt-loopback .cache/mesh/zt-test/lib/libzt.dylib` to isolate the two mutually exclusive mesh test modes.
 
 ## Select tests
 

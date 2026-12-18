@@ -22,6 +22,8 @@ Hiding the dock, changing pages, or moving Burrow to the tray keeps forwarding a
 
 ## Connection gateways
 
+Creation menus show enabled providers. Install and enable providers in [Settings → Plugins](plugins.md).
+
 Open **Gateways** below File Transfer in the app rail. Click **+** in the sidebar and choose a protocol under **Jump hosts and proxies** (SSH, SOCKS5) or **Tunnels and networks** (WireGuard, EasyTier, ZeroTier, Tailscale). When adding or editing a gateway, use the **Protocol** menu to switch types. Switching back restores the draft while the dialog stays open. The sidebar groups gateways by type and supports search, resizing and collapse. Select a gateway to see its route, settings and references on the right. After adding a gateway, use the top of the right pane to set the app default and view its resolved route.
 
 On this page, `⌘N` (`Ctrl+N` on Windows/Linux) opens the new gateway form with SSH selected. Press `⌘F` to search gateways. Session close and switch shortcuts do not operate on background terminal tabs.

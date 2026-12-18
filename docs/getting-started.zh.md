@@ -2,6 +2,8 @@
 
 [English](getting-started.md) | [简体中文](getting-started.zh.md)
 
+SSH、文件传输和 SSH / SOCKS5 网关随主程序提供。要使用组网、JumpServer、直连 RDP 或直连 VNC，先打开「设置 → [插件](plugins.zh.md)」。
+
 ## 运行应用
 
 macOS 运行基线为 13 及以上系统；Windows 的构建入口和原生运行验收范围见[平台支持](platform-support.zh.md)，源码启动与打包任务见 [mise.toml](../mise.toml)。

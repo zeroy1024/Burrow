@@ -2,6 +2,8 @@
 
 [English](wireguard.md) | [简体中文](wireguard.zh.md)
 
+Install [WireGuard](plugins.md) under **Settings → Plugins**. Existing configurations remain editable when the plugin is missing. Connections never fall back to a direct route.
+
 ## Scope
 
 WireGuard is an application-local gateway for Burrow terminals, SFTP, passive FTP/FTPS, connection tests, and MCP remote operations. Each host or site can select it directly, or follow an app default that uses it.

@@ -4,6 +4,14 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+- Organize remote sessions and file sites in up to three group levels. Existing groups keep their order, collapsed state and sessions at the top level.
+- Fixed an intermittent stall at the Windows Server 2008 R2 welcome screen during single-screen RDP sign-in.
+- Direct RDP requests a repaint when the canvas stays black or no graphics arrive after sign-in. If the desktop is still missing, reconnect from the pane.
+- RDP and VNC footers show direct TCP latency and per-session transfer rates. Protocol and display mode sit beside the resolution.
+- Trust an RDP or X.509 VNC certificate once or save its fingerprint for that host.
+- Direct RDP now presents completed graphics frames and groups older bitmap strips to reduce visible top-to-bottom refreshes. Remote desktops update only changed tiles.
+- JumpServer supports username and password sign-in with optional encrypted password storage and OTP verification.
+- Open VNC desktops and JumpServer SSH, RDP and VNC sessions alongside local SSH in a shared workspace. Managed panes require fresh authorization on reconnect. Development builds and installers include IronRDP for direct connections. TLS compatibility dialogs link directly to the highlighted Legacy TLS switch for that host. It stays off by default. Direct RDP uses built-in OpenSSL. Legacy TLS also supports older handshake signatures.
 - Connect through EasyTier, ZeroTier or Tailscale without installing a system VPN client. Share the gateway across terminals and file transfers, and authorize new devices from the gateway details.
 - Both file panes remember whether to show hidden items. Revealing a hidden file shows it until the selection changes. Resizing panes with long names takes less work.
 - Maximizing a terminal suspends drawing in covered panes. Switching away from a terminal releases held keys and mouse buttons while keeping its output. Confirming an input method candidate no longer triggers reconnect.
@@ -15,6 +23,14 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 远程会话和文件站点支持最多三级分组，可拖动调整层级。已有分组保留在顶层，顺序、折叠状态和会话归属不变。
+- 修复单屏 RDP 登录 Windows Server 2008 R2 时偶发停在欢迎画面的问题。
+- 直连 RDP 激活后全黑或登录完成后迟迟未收到画面时，向支持重绘的服务器请求一次刷新。若登录后仍无画面更新，可在当前窗格重连。
+- RDP 和 VNC 底栏显示直连延迟与当前会话收发速率，协议和模式与分辨率一起显示在右侧。
+- RDP 和使用 X.509 的 VNC 可选择仅本次信任证书，或为该主机保存证书指纹。
+- 直连 RDP 按帧显示画面，合并旧系统分条发送的位图，减少从上到下逐行刷新的现象。远程桌面只更新有变化的分块。
+- JumpServer 使用账号密码登录，支持动态验证码，可按站点选择加密保存密码。
+- 远程会话支持直连 VNC，以及通过 JumpServer 打开 SSH、RDP 和 VNC。可与本地 SSH 混合分屏，受管会话重连时重新授权。开发版和安装包内置 IronRDP，可直接连接 RDP。测试或连接时遇到 TLS 版本不兼容，可从弹窗跳转并高亮该主机默认关闭的「旧版 TLS」开关。直连 RDP 使用内置 OpenSSL，旧版兼容模式也支持旧签名算法。
 - 新增 EasyTier、ZeroTier 和 Tailscale 网关，无需安装系统 VPN 客户端。终端和文件传输可共用同一网关，首次连接可在网关详情中查看授权提示。
 - 文件面板会记住是否显示隐藏文件。定位隐藏文件时会临时显示目标，取消选择后重新隐藏。减少了长文件名在拖动分栏时的重复排版。
 - 最大化终端时暂停绘制被遮住的分屏。切走终端时释放按住的键和鼠标按钮，保留后台输出。输入法确认候选词时不再触发重连。

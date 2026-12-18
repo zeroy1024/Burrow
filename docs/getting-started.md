@@ -2,6 +2,8 @@
 
 [English](getting-started.md) | [简体中文](getting-started.zh.md)
 
+SSH, file transfers and SSH / SOCKS5 gateways are built in. Open **Settings → [Plugins](plugins.md)** for overlay networks, JumpServer, direct RDP or direct VNC.
+
 ## Run the app
 
 macOS requires version 13 or later. See [platform support](platform-support.md) for Windows build entry points and native acceptance scope, and [mise.toml](../mise.toml) for source run and packaging tasks.

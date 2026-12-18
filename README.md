@@ -72,7 +72,7 @@ Enable the [local MCP server](docs/mcp.md) and issue a separate key to each trus
 
 ### Reach a private network or forward a port
 
-- **Gateways** control how Burrow reaches a host. Chain SSH jump hosts and SOCKS5 proxies. Start a route with [WireGuard](docs/wireguard.md) or [EasyTier, ZeroTier, or Tailscale](docs/mesh-gateways.md) without installing a system VPN client. Terminals, transfers, and MCP use the same routing settings. Set a default or override it per connection. These gateways route only Burrow traffic.
+- **Gateways** control how Burrow reaches a host. Chain SSH jump hosts and SOCKS5 proxies. After installing the corresponding [plugin](docs/plugins.md), start a route with [WireGuard](docs/wireguard.md) or [EasyTier, ZeroTier, or Tailscale](docs/mesh-gateways.md) without installing a system VPN client. Terminals, transfers, and MCP use the same routing settings. Set a default or override it per connection. These gateways route only Burrow traffic.
 - **[SSH port forwarding](docs/session-settings.md#ssh-port-forwarding)** lets a local app reach a service through an open SSH connection. For example, point a database client at `127.0.0.1:15432` to reach `atlas-db:5432` through `atlas-api`. You can also run a local SOCKS5 proxy. Forwarding stops when SSH disconnects.
 
 <details>
@@ -115,7 +115,7 @@ Burrow is written in Go. [The entry point](main.go) brings the [desktop UI](inte
 Consider a **file upload**. Dragging a file into a remote pane creates a [desktop job](internal/app/transfers.go). An [MCP upload](internal/app/mcp/backend.go) also checks the client's grants, directory scope, and policies. Both paths use the same [transfer queue](internal/service/transfer). Each job has an owner. An MCP client can only inspect or cancel jobs created with its key.
 
 - The [MCP application module](internal/app/mcp) handles authorization, approval, and auditing. The desktop uses its [management interface](internal/app/mcpadmin) to manage keys and review requests.
-- The four [services](internal/service) manage hosts and gateways, connections, transfers, and monitoring. They never import each other. The application layer coordinates work across services.
+- The [services](internal/service) manage the catalog, connections, transfers, monitoring, remote desktops and plugins. The application layer coordinates them without cross-service imports.
 - [Infrastructure](internal/infra) implements network protocols, local file access, SQLite storage, the Vault, and data migration. [Domain models](internal/domain) describe connection profiles and workspace state. [Design packages](internal/design) define UI and terminal themes.
 - [Architecture tests](arch_test.go) enforce these boundaries. The core runs without MyGo, and the application layer has no dependency on the MCP HTTP adapter or SDK.
 
@@ -128,6 +128,8 @@ Consider a **file upload**. Dragging a file into a remote pane creates a [deskto
 | Work on a remote host | [Files and transfers](docs/file-transfer.md) · [Terminal themes](docs/terminal-themes.md) · [Server monitoring](docs/monitoring.md) |
 | Manage access and local data | [MCP setup and approvals](docs/mcp.md) · [Data and credentials](docs/storage.md) |
 
+Install WireGuard, EasyTier, ZeroTier, Tailscale, JumpServer, RDP or VNC under **Settings → Plugins**. JumpServer handles managed RDP and VNC sessions without either direct desktop plugin. See [Plugins](docs/plugins.md) and [Remote session setup](docs/remote-sessions-validation.md).
+
 ## Run from source
 
 Install [mise](https://mise.jdx.dev/) and run these commands from the repository root.
@@ -137,9 +139,9 @@ mise install
 mise run dev
 ```
 
-The first run downloads dependencies and builds the embedded gateways. Install Rust, a C/C++ toolchain and protoc as described in [Building from source](docs/mesh-gateways.md#building-from-source). Development builds use a separate data directory.
+Development builds use a separate data directory. Run `mise run plugins:dev` once to build all seven packages, then `mise run dev` to start the app. Install local packages under Settings → Plugins. Subsequent launches reuse the packages. Use `mise run dev:plugins` to rebuild and launch in one step. See [native prerequisites](docs/mesh-gateways.md#building-from-source).
 
-- `mise run build` packages the app for the current platform.
+- `mise run build` packages the app for the current platform. Packaging on macOS requires Xcode 26 or later to compile [AppIcon.icon](assets/AppIcon.icon). The app still runs on macOS 13 and later, with a bundled static icon for older systems.
 - `mise run i18n` regenerates and checks localization resources after edits.
 - `mise run gate core mygo` runs the core and desktop tests without Docker or a foreground window.
 - `mise run gate -- --base origin/main` runs the background checks for the committed changes. See the [testing guide](docs/testing.md) for integration and desktop checks.

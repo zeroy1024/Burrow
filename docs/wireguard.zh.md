@@ -2,6 +2,8 @@
 
 [English](wireguard.md) | [简体中文](wireguard.zh.md)
 
+在「设置 → 插件」安装 [WireGuard 插件](plugins.zh.md)。未安装时原有配置仍可查看和编辑，连接不会改为直连。
+
 ## 功能范围
 
 WireGuard 为 Burrow 的终端、SFTP、被动模式 FTP/FTPS、连接测试及 MCP 远端操作提供应用内网关。主机或站点可直接选择它，也可跟随使用该网关的应用默认设置。

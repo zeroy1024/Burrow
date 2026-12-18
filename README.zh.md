@@ -72,7 +72,7 @@ macOS 是主要开发平台，应用使用自签名，未经过 Apple 公证。W
 
 ### 通过网关连接内网，或把端口转到本机
 
-- **连接网关** 决定如何到达目标主机。可串联 SSH 跳板和 SOCKS5 代理，第一跳支持 [WireGuard](docs/wireguard.zh.md)、[EasyTier、ZeroTier 和 Tailscale](docs/mesh-gateways.zh.md)，无需安装系统 VPN 客户端。终端、文件传输和 MCP 共用路由设置，支持应用默认值和单独指定。组网仅影响 Burrow 的流量。
+- **连接网关** 决定如何到达目标主机。可串联 SSH 跳板和 SOCKS5 代理，安装对应[插件](docs/plugins.zh.md)后，第一跳支持 [WireGuard](docs/wireguard.zh.md)、[EasyTier、ZeroTier 和 Tailscale](docs/mesh-gateways.zh.md)，无需安装系统 VPN 客户端。终端、文件传输和 MCP 共用路由设置，支持应用默认值和单独指定。组网仅影响 Burrow 的流量。
 - **[SSH 端口转发](docs/session-settings.zh.md#ssh-端口转发)** 让本机应用通过已有的 SSH 连接访问远端服务。例如，让数据库客户端连接 `127.0.0.1:15432`，由 `atlas-api` 转到 `atlas-db:5432`。也可以启动本地 SOCKS5 代理。SSH 断开时，转发随之停止。
 
 <details>
@@ -115,7 +115,7 @@ Burrow 用 Go 编写。[启动入口](main.go)在同一个进程中组装[桌面
 以**上传一个文件**为例，拖放文件会创建[桌面任务](internal/app/transfers.go)。[MCP 上传请求](internal/app/mcp/backend.go)还需要检查密钥权限、目录范围和访问策略。两者共用[传输队列](internal/service/transfer)，每个任务都记录来源。MCP 客户端只能查询和取消自己密钥下的任务。
 
 - [MCP 应用模块](internal/app/mcp)负责授权、审批和审计。桌面界面通过[管理接口](internal/app/mcpadmin)配置密钥、处理审批请求。
-- [业务服务](internal/service)分别管理主机与网关、连接、传输和监控。四个服务之间互不导入，跨服务的工作由应用层协调。
+- [业务服务](internal/service)分别管理目录、连接、传输、监控、远程桌面和插件。服务之间互不导入，应用层协调跨服务工作。
 - [基础设施](internal/infra)实现网络协议、本地文件访问、SQLite 存储、Vault 和数据迁移。[领域模型](internal/domain)定义连接配置和工作区状态，[主题](internal/design)独立管理界面与终端配色。
 - [架构测试](arch_test.go)检查依赖方向，确保核心逻辑可脱离 MyGo 运行，应用层无需依赖 MCP 的 HTTP 实现或 SDK。
 
@@ -128,6 +128,8 @@ Burrow 用 Go 编写。[启动入口](main.go)在同一个进程中组装[桌面
 | 操作远程主机 | [文件管理与传输](docs/file-transfer.zh.md) · [终端与配色](docs/terminal-themes.zh.md) · [服务器监控](docs/monitoring.zh.md) |
 | 授权和本地数据 | [MCP 接入与审批](docs/mcp.zh.md) · [数据与凭据](docs/storage.zh.md) |
 
+在 **设置 → 插件** 按需安装 WireGuard、EasyTier、ZeroTier、Tailscale、JumpServer、RDP 或 VNC。通过 JumpServer 访问 RDP 或 VNC 资产只需 JumpServer 插件。详见[插件架构与安装](docs/plugins.zh.md)和[远程会话配置与验收](docs/remote-sessions-validation.zh.md)。
+
 ## 从源码运行
 
 安装 [mise](https://mise.jdx.dev/) 后，在仓库根目录运行以下命令。
@@ -137,9 +139,9 @@ mise install
 mise run dev
 ```
 
-首次运行会下载依赖并编译组网库。请先准备 Rust、C/C++ 工具链和 protoc，详见[组网网关构建说明](docs/mesh-gateways.zh.md#从源码构建)。开发版使用独立的数据目录。
+开发版使用独立的数据目录。运行 `mise run plugins:dev` 预打包七个插件，再用 `mise run dev` 启动应用，在「设置 → 插件」按需安装本地包。以后启动无需重新打包。也可用 `mise run dev:plugins` 一次完成打包和启动。原生插件的工具链要求见[组网网关构建说明](docs/mesh-gateways.zh.md#从源码构建)。
 
-- `mise run build` 打包当前平台的应用。
+- `mise run build` 打包当前平台的应用。macOS 打包需要完整的 Xcode 26 或更新版本来编译 [AppIcon.icon](assets/AppIcon.icon)。应用仍支持 macOS 13 起的系统，旧系统使用随包生成的静态图标。
 - `mise run i18n` 在修改语言资源后重新生成本地化代码并检查中英文完整性。
 - `mise run gate core mygo` 运行核心和桌面测试，无需 Docker，也不会占用前台窗口。
 - `mise run gate -- --base origin/main` 按已提交的改动运行后台检查。集成测试和桌面操作见[测试指南](docs/testing.zh.md)。
