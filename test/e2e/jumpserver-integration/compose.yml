@@ -1,0 +1,85 @@
+# Standalone disposable site. No host data, production credentials, public
+# listeners, privileged containers or connections to external assets.
+services:
+  db:
+    image: postgres:18.7-trixie
+    environment:
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:?}
+      POSTGRES_DB: jumpserver
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  redis:
+    image: redis:8.10.3-trixie
+    command: ["redis-server", "--requirepass", "${TEST_REDIS_PASSWORD:?}"]
+  core:
+    image: jumpserver/core:v5.2.1-ce
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    command: ["start", "web"]
+    environment:
+      SECRET_KEY: ${TEST_SECRET:?}
+      BOOTSTRAP_TOKEN: ${TEST_BOOTSTRAP:?}
+      DB_ENGINE: postgresql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_NAME: jumpserver
+      DB_PASSWORD: ${TEST_DB_PASSWORD:?}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${TEST_REDIS_PASSWORD:?}
+      DOMAINS: 127.0.0.1,localhost,core
+      LOG_LEVEL: ERROR
+      PERIOD_TASK_ENABLED: "false"
+      TIME_ZONE: UTC
+      CORE_WORKER: "2"
+      BURROW_EPHEMERAL_SITE: ${TEST_SITE_NAME:?}
+      BURROW_EPHEMERAL_ASSET_PASSWORD: ${TEST_REMOTE_PASSWORD:?}
+    healthcheck:
+      test: ["CMD", "check", "http://localhost:8080/api/health/"]
+      interval: 5s
+      timeout: 4s
+      retries: 50
+  koko:
+    image: jumpserver/koko:v5.2.1-ce
+    depends_on:
+      core:
+        condition: service_healthy
+    environment:
+      CORE_HOST: http://core:8080
+      BOOTSTRAP_TOKEN: ${TEST_BOOTSTRAP:?}
+      NAME: burrow-fixture
+      LOG_LEVEL: ERROR
+      ENABLE_VIDEO_WORKER: "false"
+      WEB_PROXY_ALLOWED_HOSTS: 127.0.0.1,localhost,core
+    healthcheck:
+      test: ["CMD", "check", "http://localhost:5000/koko/health/"]
+      interval: 4s
+      timeout: 4s
+      retries: 40
+  ssh:
+    image: burrow/integration-sshd:local
+    environment:
+      DESKTOP_PASSWORD: ${TEST_REMOTE_PASSWORD:?}
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["printf 'burrow:%s\\n' \"$$DESKTOP_PASSWORD\" | chpasswd && unset DESKTOP_PASSWORD && exec /usr/sbin/sshd -D -e"]
+  vnc:
+    image: burrow/integration-desktop:local
+    environment:
+      BACKEND: tiger
+      DESKTOP_PASSWORD: ${TEST_REMOTE_PASSWORD:?}
+  rdp:
+    image: burrow/integration-desktop:local
+    environment:
+      BACKEND: xrdp
+      DESKTOP_PASSWORD: ${TEST_REMOTE_PASSWORD:?}
+
+networks:
+  default:
+    internal: true
