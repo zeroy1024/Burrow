@@ -18,7 +18,8 @@ if _check_dir not in sys.path:
     sys.path.insert(0, _check_dir)
 
 from repo_rules import check_runtime_binaries
-from mesh import build_mesh, mygo_env
+from mesh import mygo_env
+from plugins import check_core
 
 
 def main():
@@ -50,7 +51,6 @@ def main():
             )
             continue
 
-        build_mesh(system, arch)
         subprocess.run(
             ["go", "tool", "mygo", "build", "-platform", target],
             env=mygo_env(),
@@ -58,16 +58,17 @@ def main():
             check=True,
         )
         output = project_root / config["out"] / f"{system}-{arch}"
+        check_core(output)
+        update = output / f"{config['slug']}-{config['version']}-{system}-{arch}.tar.gz"
+        if system == "linux" or update.is_file():
+            check_core(update)
         if system != "windows":
-            for library in ("libeasytier_core.so", "libzt.so"):
-                if not (output / library).is_file():
-                    raise FileNotFoundError(f"Linux runtime artifact missing: {library}")
             check_runtime_binaries([output / config["slug"], *output.rglob("*.so"), *output.rglob("*.so.*")])
             continue
 
         executable = output / f"{config['name']}.exe"
         library = output / "ghostty-vt.dll"
-        for resource in (executable, library, output / "libzt.dll", output / "libeasytier_core.dll"):
+        for resource in (executable, library):
             if not resource.is_file():
                 raise FileNotFoundError(f"Windows runtime artifact missing: {resource}")
         check_runtime_binaries([executable, *output.rglob("*.dll")])
@@ -88,6 +89,7 @@ def main():
                 for file in files:
                     if file.is_file():
                         archive.write(file, Path(config["name"]) / file.relative_to(output))
+        check_core(portable)
         print(f"Created {portable.relative_to(project_root)}", flush=True)
         if installer.is_file():
             print(f"Created {installer.relative_to(project_root)}", flush=True)

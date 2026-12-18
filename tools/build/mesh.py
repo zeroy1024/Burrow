@@ -1,4 +1,4 @@
-"""Build the two embedded libraries into MyGo's architecture-specific resources."""
+"""Build only the requested native gateway libraries in the target staging directory."""
 import argparse
 import hashlib
 import json
@@ -100,28 +100,32 @@ def build_zero(system, arch, env):
     return out
 
 
-def build_mesh(system, arch):
+def build_mesh(system, arch, providers=("easytier", "zerotier")):
     host = json.loads(subprocess.check_output(["go", "env", "-json", "GOHOSTOS", "GOHOSTARCH"]))
     dest = ROOT / "resources" / f"{system}-{arch}"
     ext = {"darwin": "dylib", "linux": "so", "windows": "dll"}[system]
-    libs = ["libeasytier_core." + ext, "libzt." + ext]
-    fingerprint = hashlib.sha256(Path(__file__).read_bytes())
-    for f in sorted(SOURCE.iterdir()):
-        if f.is_file():
-            fingerprint.update(f.read_bytes())
-    stamp = CACHE / f"{system}-{arch}.stamp"
-    if host["GOHOSTOS"] != system or system == "linux" and arch != host["GOHOSTARCH"]:
-        if all((dest / lib).is_file() for lib in libs):
-            return
-        raise RuntimeError(f"Prepare native libraries in {dest} on the target platform first")
-    if stamp.exists() and stamp.read_text() == fingerprint.hexdigest() and all((dest / f).is_file() for f in libs):
-        return
+    libs = {"easytier": "libeasytier_core." + ext, "zerotier": "libzt." + ext}
+    inputs = {"easytier": ("Cargo.lock", "burrow.rs"), "zerotier": ("zerotier.inc", "zerotier_sockets.inc")}
     env = {k: v for k, v in os.environ.items() if k != "MYGO_UPDATER_PRIVATE_KEY"}
     if system == "darwin":
         env["MACOSX_DEPLOYMENT_TARGET"] = "13.0"
-    dirs = [build_easy(system, arch, host["GOHOSTARCH"], env), build_zero(system, arch, env)]
-    dest.mkdir(exist_ok=True, parents=True)
-    for folder, lib in zip(dirs, libs):
+    for provider in providers:
+        lib = libs[provider]
+        if host["GOHOSTOS"] != system or system == "linux" and arch != host["GOHOSTARCH"]:
+            if (dest / lib).is_file():
+                continue
+            raise RuntimeError(f"Prepare {lib} in {dest} on the target platform first")
+        fingerprint = hashlib.sha256(Path(__file__).read_bytes())
+        for source in inputs[provider]:
+            fingerprint.update((SOURCE / source).read_bytes())
+        stamp = CACHE / f"{provider}-{system}-{arch}.stamp"
+        if stamp.exists() and stamp.read_text() == fingerprint.hexdigest() and (dest / lib).is_file():
+            continue
+        if provider == "easytier":
+            folder = build_easy(system, arch, host["GOHOSTARCH"], env.copy())
+        else:
+            folder = build_zero(system, arch, env.copy())
+        dest.mkdir(exist_ok=True, parents=True)
         name = {"libzt.dll": "zt-shared.dll", "libeasytier_core.dll": "easytier_core.dll"}.get(lib, lib)
         source = next(folder.rglob(name), None)
         if not source:
@@ -133,7 +137,7 @@ def build_mesh(system, arch):
             run("strip", "-x", path)
             run("install_name_tool", "-id", "@rpath/" + lib, path)
             run("codesign", "-f", "-s", "-", "--timestamp=none", path)
-    stamp.write_text(fingerprint.hexdigest())
+        stamp.write_text(fingerprint.hexdigest())
 
 
 if __name__ == "__main__":

@@ -9,6 +9,13 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES.md"
   ],
+  "resourcesExclude": [
+    "**/libzt.*",
+    "**/libeasytier_core.*",
+    "**/burrow_rdp.*",
+    "**/rdp-dependencies.json",
+    "**/rdp-licenses.txt"
+  ],
   "macos": {
     "icon": "assets/AppIcon.icon",
     "minimumSystemVersion": "13.0",

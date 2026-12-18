@@ -14,3 +14,7 @@ __pycache__/
 
 /resources/*/libeasytier_core.*
 /resources/*/libzt.*
+/resources/*/burrow_rdp.*
+/resources/*/rdp-dependencies.json
+/resources/*/rdp-licenses.txt
+/native/rdp/target/

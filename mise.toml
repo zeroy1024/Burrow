@@ -3,9 +3,26 @@ go = "1.27.4"
 uv = "0.13.6"
 
 [tasks.dev]
-description = "编译内置网关，启动 MyGo 开发应用"
-run = ["python3 -B tools/build/mesh.py", "go tool mygo dev"]
-env = { GOFLAGS = "-tags=ts_omit_logtail" }
+description = "启动开发应用，按需安装本地已打包插件"
+run = "go tool mygo dev"
+env = { GOFLAGS = "-tags=ts_omit_logtail,burrow_dev_plugins", BURROW_DEV_PLUGIN_DIR = "{{config_root}}/.cache/plugins/dev", BURROW_DEV_PLUGIN_CATALOG_ONLY = "1" }
+
+[tasks."plugins:dev"]
+description = "构建开发签名插件，可用 --only 指定插件"
+run = "python3 -B tools/build/plugins.py --dev"
+
+[tasks."dev:plugins"]
+description = "构建全部开发签名插件并启动应用，按需安装"
+run = ["python3 -B tools/build/plugins.py --dev", "go tool mygo dev"]
+env = { GOFLAGS = "-tags=ts_omit_logtail,burrow_dev_plugins", BURROW_DEV_PLUGIN_DIR = "{{config_root}}/.cache/plugins/dev", BURROW_DEV_PLUGIN_CATALOG_ONLY = "1" }
+
+[tasks."plugins:preview"]
+description = "生成独立数据目录的插件预览版，按需试装各插件"
+run = "python3 -B test/remote_p0/preview.py --plugin-catalog"
+
+[tasks."plugins:release"]
+description = "构建官方签名插件、目录和离线合集"
+run = "python3 -B tools/build/plugins.py --offline"
 
 [tasks.build]
 description = "构建当前平台产物，可用 --platform 指定 macOS/Windows/Linux"
