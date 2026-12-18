@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
 	"runtime"
 	"sync"
@@ -31,6 +32,7 @@ import (
 	settingsview "github.com/zeroy1024/Burrow/internal/desktop/views/settings"
 	sshview "github.com/zeroy1024/Burrow/internal/desktop/views/ssh"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
+	"github.com/zeroy1024/Burrow/internal/domain/asset"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
@@ -188,6 +190,11 @@ func New(cfg Config) *Shell {
 	}
 
 	s.core = coreapp.New(coreapp.Capabilities{
+		PluginFetch: func(ctx context.Context, name string, preview bool) (io.ReadCloser, error) {
+			prefs := s.core.Preferences()
+			return desktophost.OpenPluginAsset(ctx, desktophost.UpdateConfig{Prereleases: preview,
+				SystemProxy: prefs.UpdateSystemProxy, Mirror: prefs.UpdateMirror, Ready: s.core.ReadyChan(), AppCtx: s.ctx, IsReady: s.core.BusinessReady}, name)
+		},
 		DataDir:               cfg.DataDir,
 		EnableMCP:             true,
 		ValidateMigrationMCP:  mcpctrl.ValidateMigration,
@@ -230,17 +237,23 @@ func New(cfg Config) *Shell {
 
 func (s *Shell) initViews(cfg Config, version string) {
 	s.catalog = catalogview.New(catalogview.Deps{
-		App:      s.core,
-		Host:     s,
-		Dialogs:  s.dialogs,
-		Theme:    theme.Current,
-		ThemeEnv: s.themeEnv,
+		OnPlugins: func() { s.openSettingsCategory(settingsview.CategoryPlugins) },
+		App:       s.core,
+		Host:      s,
+		Dialogs:   s.dialogs,
+		Theme:     theme.Current,
+		ThemeEnv:  s.themeEnv,
 		OnOpenHost: func(scope coreapp.Scope, hostID string) {
 			if scope == coreapp.ScopeFiles {
 				s.OpenFileSession(hostID)
 				return
 			}
 			s.OpenHostSession(hostID)
+		},
+		OnOpenManaged: func(item asset.Choice) {
+			s.SwitchSection(desktophost.SectionSSH)
+			s.ssh.OpenManaged(item)
+			s.Invalidate()
 		},
 		OnQuickConnect: func(ep profile.Endpoint, tempPassword string) {
 			if ep.Protocol == "sftp" || ep.Protocol == "ftp" || ep.Protocol == "ftps" {
@@ -307,12 +320,13 @@ func (s *Shell) initViews(cfg Config, version string) {
 	})
 
 	s.ssh = sshview.New(sshview.Deps{
-		App:           s.core,
-		Host:          s,
-		Theme:         theme.Current,
-		ThemeEnv:      s.themeEnv,
-		Surfaces:      s.surfaces,
-		SaveWorkspace: s.publishWorkspaceSnapshot,
+		App:                  s.core,
+		Host:                 s,
+		Theme:                theme.Current,
+		ThemeEnv:             s.themeEnv,
+		Surfaces:             s.surfaces,
+		SaveWorkspace:        s.publishWorkspaceSnapshot,
+		OnManagedUnavailable: s.catalog.ForgetManagedAsset,
 		OnOpenFilesForHost: func(hostID string) {
 			s.OpenFileSession(hostID)
 		},
@@ -322,6 +336,8 @@ func (s *Shell) initViews(cfg Config, version string) {
 		OnEditHost: func(hostID string) {
 			s.catalog.OpenEditHost(hostID)
 		},
+		OnRDPSettings:   s.catalog.OpenRDPSettings,
+		RDPSettingsBusy: func() bool { return s.catalog.ActiveModal() != "" || s.hasSSHPrompt() },
 		OnLastTabClosed: s.afterLastTabClosed,
 		OnDirty:         s.Invalidate,
 		AnimateStartupPane: func(c *ui.Context, pane ui.Element, primary bool) {
@@ -343,8 +359,15 @@ func (s *Shell) initViews(cfg Config, version string) {
 			}
 			return s.settings.ShortcutBinding(actionID)
 		},
+		ToggleFullScreen: func() {
+			if s.window != nil {
+				s.window.ToggleFullScreen()
+			}
+		},
 		WindowVisible: func() bool {
-			return s.window != nil && s.window.IsVisible()
+			// Offscreen hosts report visibility through Context.WindowHidden.
+			// A native window can additionally be hidden by the tray.
+			return !s.closing.Load() && (s.window == nil || s.window.IsVisible())
 		},
 		CatalogDrag: func() (sshview.CatalogHostDrag, bool, bool) {
 			drag, ok := s.catalog.ActiveHostDrag(coreapp.ScopeSSH)
@@ -424,6 +447,18 @@ func (s *Shell) initViews(cfg Config, version string) {
 	})
 
 	s.settings = settingsview.New(settingsview.Deps{
+		PluginIcon: func(c *ui.Context, id string) {
+			switch id {
+			case "jumpserver":
+				catalogview.JumpServerIcon(c)
+			case "rdp":
+				uikit.OsLogo(c, "windows", uikit.SizeLg)
+			case "vnc":
+				uikit.ProtocolIcon(c, uikit.ProtocolVNC, uikit.SizeLg)
+			default:
+				gatewayview.PluginIcon(c, id)
+			}
+		},
 		App:          s.core,
 		Host:         s,
 		Dialogs:      s.dialogs,
@@ -498,7 +533,9 @@ func (s *Shell) initViews(cfg Config, version string) {
 			s.ssh.SyncTerminalConfig()
 			s.Invalidate()
 		},
+		ManagedPasswordCount: func() int { return s.catalog.ManagedPasswordCount() },
 		OnPasswordsCleared: func(profileIDs []string) {
+			s.catalog.LoadSources()
 			ids := make(map[string]bool, len(profileIDs))
 			for _, id := range profileIDs {
 				ids[id] = true
@@ -1349,7 +1386,7 @@ func (s *Shell) navigation(c *ui.Context) {
 	rail := uikit.Rail(c)
 	s.splash.pose(c, rail, splashRail)
 	rail.Children(func() {
-		s.navigationButton(c, desktophost.SectionSSH, "SSH", terminalIcon)
+		s.navigationButton(c, desktophost.SectionSSH, locales.T("messageRemoteSessions"), terminalIcon)
 		s.navigationButton(c, desktophost.SectionFiles, "SFTP / FTP", filesIcon)
 		s.navigationButton(c, desktophost.SectionGateways, locales.T("gatewaysTitle"), routeIcon)
 		s.navigationButton(c, desktophost.SectionMCP, "MCP", mcpIcon)

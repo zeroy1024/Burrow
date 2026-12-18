@@ -91,10 +91,15 @@ func (s *Shell) renderSSHPromptModal(c *ui.Context) {
 	}
 
 	t := theme.Current()
-	answer := func(accepted bool) {
+	canSave := isHostKey && p.HostKey.Certificate && p.HostKey.CanSaveCertificate
+	width := t.Size.HostDialogWidth
+	if canSave {
+		width = max(width, 400)
+	}
+	answer := func(accepted, save bool) {
 		if isHostKey {
 			if accepted {
-				p.RespondHostKey(coreapp.HostKeyDecision{Trusted: true})
+				p.RespondHostKey(coreapp.HostKeyDecision{Trusted: true, SaveCertificate: save})
 			} else {
 				p.Cancel()
 			}
@@ -113,12 +118,22 @@ func (s *Shell) renderSSHPromptModal(c *ui.Context) {
 		Controller: &s.promptUI.modal,
 		Title:      title.String(),
 		Compact:    true,
-		Width:      t.Size.HostDialogWidth,
+		Width:      width,
 		Motion:     s.motion(c),
 	}, func(parts uikit.ModalParts) {
 		uikit.Text(c, address, uikit.TextProps{Style: uikit.TextSmall})
 		if isHostKey {
-			uikit.Text(c, locales.T("messageThisIsYourFirstConnectionToThisServerVerifyTheHostKeyFingerprint"), uikit.TextProps{Style: uikit.TextSmall})
+			help := locales.T("messageThisIsYourFirstConnectionToThisServerVerifyTheHostKeyFingerprint")
+			if p.HostKey.Certificate {
+				help = locales.T("desktopVerifyOnce")
+				if canSave {
+					help = locales.T("desktopVerifySave")
+					if p.HostKey.CertificateDraft {
+						help = locales.T("desktopVerifyDraft")
+					}
+				}
+			}
+			uikit.Text(c, help, uikit.TextProps{Style: uikit.TextSmall})
 			uikit.Text(c, fmt.Sprintf("%s\n%s", keyType, fingerprint), uikit.TextProps{Style: uikit.TextMono}).Selectable()
 		} else {
 			if echo {
@@ -135,14 +150,17 @@ func (s *Shell) renderSSHPromptModal(c *ui.Context) {
 		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
 			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
 			label := locales.T("messageConnect")
-			if isHostKey {
+			if canSave {
+				uikit.Button(c, locales.T("desktopTrustOnce"), uikit.ButtonProps{}).OnClick(func() { answer(true, false) })
+				label = locales.T("desktopTrustSave")
+			} else if isHostKey {
 				label = locales.T("messageTrustAndConnect")
 			}
-			uikit.Button(c, label, uikit.ButtonProps{Variant: uikit.ButtonPrimary}).OnClick(func() { answer(true) })
+			uikit.Button(c, label, uikit.ButtonProps{Variant: uikit.ButtonPrimary}).OnClick(func() { answer(true, canSave) })
 		})
 	})
-	if result.Submit {
-		answer(true)
+	if result.Submit && !(isHostKey && p.HostKey.Certificate) {
+		answer(true, false)
 	}
 	if !s.promptUI.open {
 		p.Cancel()

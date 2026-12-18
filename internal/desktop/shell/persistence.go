@@ -62,6 +62,7 @@ func (s *Shell) workspaceSnapshot() *workspace.Snapshot {
 	}
 	if s.ssh != nil {
 		sshSnap := s.ssh.WorkspaceSnapshotExcluding("")
+		result.Version = sshSnap.Version
 		result.Tabs = sshSnap.Tabs
 		result.ActiveSSH = sshSnap.ActiveSSH
 		result.Connections = sshSnap.Connections

@@ -57,7 +57,7 @@ func TestMainNavigationSelectionFadesInPlace(t *testing.T) {
 				}
 				return rect
 			}
-			ssh, files := bounds("SSH"), bounds("SFTP / FTP")
+			ssh, files := bounds(locales.T("messageRemoteSessions")), bounds("SFTP / FTP")
 			mcp, settings := bounds("MCP"), bounds(locales.T("settingsTitle"))
 			pixel := func(frame *image.RGBA, x, y float32) color.NRGBA {
 				return color.NRGBA(frame.RGBAAt(int(x*scale), int(y*scale)))
@@ -86,7 +86,7 @@ func TestMainNavigationSelectionFadesInPlace(t *testing.T) {
 				t.Fatal("the first frame should already show the active page")
 			}
 			tt.Key(0, ui.KeyTab)
-			if !tt.Focused("SSH") {
+			if !tt.Focused(locales.T("messageRemoteSessions")) {
 				t.Fatal("keyboard focus did not enter the current page's navigation item")
 			}
 			if err := tt.Click(locales.T("settingsTitle")); err != nil {
