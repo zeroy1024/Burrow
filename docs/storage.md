@@ -2,9 +2,11 @@
 
 [English](storage.md) | [简体中文](storage.zh.md)
 
+Official [plugins](plugins.md) use `plugins/` under the app data directory. Explicit development builds use `plugins-dev/`. Packages and version records are separate from Vault credentials. Uninstalling keeps hosts, gateways and sites. Reinstall matching packages after a device migration.
+
 ## Default data locations
 
-Structured business data lives in `burrow.db`, using SQLite schema v6. Existing v1/v2/v3 databases receive a consistent pre-upgrade backup, then schema upgrades and one-time credential migration. Before upgrading v4, a `.before-gateways-<timestamp>.bak` is created; one transaction converts legacy jump settings, workspace/transfer snapshots, and hash references while retaining business data. Schema v6 adds per-item transfer checkpoints and can import v5 backups. App data directories are:
+Structured business data lives in `burrow.db`, using SQLite schema v7. Existing v1/v2/v3 databases receive a consistent pre-upgrade backup, then schema upgrades and one-time credential migration. Before upgrading v4, a `.before-gateways-<timestamp>.bak` is created; one transaction converts legacy jump settings, workspace/transfer snapshots, and hash references while retaining business data. Schema v6 adds per-item transfer checkpoints and v7 adds parent IDs for up to three group levels. Existing groups remain at the top level with their IDs, order, collapsed state and host assignments intact. Both v5 and v6 backups can be imported. Before upgrading either version, Burrow saves a consistent database copy as `burrow.db.before-groups-<timestamp>.bak`. App data directories are:
 
 | System | Release | Development |
 |---|---|---|

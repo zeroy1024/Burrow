@@ -1009,3 +1009,71 @@ func TestMCPApprovalSettledAfterTaskStateChange(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeFlatGroupsWithProfiles(t *testing.T) {
+	ctx := t.Context()
+	current, _ := openTestStore(t)
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(schema, "CREATE TABLE catalog_groups (")
+	ddl, _, _ := strings.Cut(schema[start:], ";")
+	_, err = db.db.ExecContext(ctx, "DROP TABLE catalog_groups;"+ddl+`;
+ INSERT INTO catalog_groups VALUES('b','ssh','B',0,1),('a','ssh','A',1,0),('files','files','A',2,0);
+ INSERT INTO profiles VALUES('web','b',0,NULL,NULL,'{}');
+ PRAGMA user_version=6;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := OpenSnapshot(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = current.ValidateSnapshot(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	before, err := legacy.ReadCatalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	backups, err := filepath.Glob(path + ".before-groups-*.bak")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("pre-upgrade backup %v: %v", backups, err)
+	}
+	backup, err := OpenSnapshot(ctx, backups[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backup.Close()
+	if err = current.ValidateSnapshot(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	after, err := upgraded.ReadCatalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(before.Groups, after.Groups) || len(after.Groups) != 3 || after.Groups[0].ID != "b" || !after.Groups[0].Collapsed || len(after.Profiles) != 1 || after.Profiles[0].GroupID != "b" {
+		t.Fatalf("lost legacy data: %+v", after)
+	}
+	after.Groups[0].ParentID = "a"
+	if err = upgraded.SaveCatalog(ctx, after); err != nil {
+		t.Fatal(err)
+	}
+	got, err := upgraded.ReadCatalog(ctx)
+	if err != nil || !slices.Equal(got.Groups, after.Groups) {
+		t.Fatalf("nested round trip: %+v %v", got.Groups, err)
+	}
+}

@@ -68,7 +68,16 @@ func TestMigrationIntegrationImportsVersionFiveDatabase(t *testing.T) {
 	seedMigrationData(t, target, "target", false)
 	legacy, err := sql.Open("sqlite", filepath.Join(source, databaseFile))
 	requireMigrationOK(t, err)
-	_, err = legacy.ExecContext(t.Context(), "DROP TABLE transfer_checkpoints; PRAGMA user_version=5;")
+	_, err = legacy.ExecContext(t.Context(), `CREATE TEMP TABLE flat_groups AS SELECT id,scope,name,position,collapsed FROM catalog_groups;
+DROP TABLE catalog_groups;
+CREATE TABLE catalog_groups (
+ id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK(scope IN ('ssh','files')),
+ name TEXT NOT NULL, position INTEGER NOT NULL CHECK(position>=0), collapsed INTEGER NOT NULL CHECK(collapsed IN (0,1)),
+ UNIQUE(scope,name)
+) STRICT;
+INSERT INTO catalog_groups SELECT * FROM flat_groups;
+DROP TABLE transfer_checkpoints;
+PRAGMA user_version=5;`)
 	requireMigrationOK(t, err)
 	requireMigrationOK(t, legacy.Close())
 	bundle := filepath.Join(t.TempDir(), "legacy."+Extension)
@@ -90,8 +99,8 @@ func TestMigrationIntegrationImportsVersionFiveDatabase(t *testing.T) {
 	var version int
 	requireMigrationOK(t, upgraded.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
 	requireMigrationOK(t, upgraded.Close())
-	if version != 6 {
-		t.Fatalf("restored database version = %d, want 6", version)
+	if version != 7 {
+		t.Fatalf("restored database version = %d, want 7", version)
 	}
 	backup, err := restore.Commit()
 	requireMigrationOK(t, err)

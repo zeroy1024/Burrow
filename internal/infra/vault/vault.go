@@ -551,7 +551,12 @@ func expectedKind(id string) string {
 		return ""
 	}
 	switch {
-	case parts[0] == "session" && parts[2] == "credential":
+	// Recognize retired preview records so existing vaults can still unlock.
+	case parts[0] == "extension" && len(parts[1]) == 64 && parts[2] == "state":
+		return "session_password"
+	case parts[0] == "jumpserver-oauth" && parts[2] == "grant":
+		return "session_password"
+	case (parts[0] == "session" || parts[0] == "jumpserver") && parts[2] == "credential":
 		return "session_password"
 	case parts[0] == "gateway" && parts[2] == "credential":
 		return "gateway_password"

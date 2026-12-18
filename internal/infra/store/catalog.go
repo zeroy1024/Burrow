@@ -11,9 +11,9 @@ import (
 )
 
 type Group struct {
-	ID, Scope, Name string
-	Position        int
-	Collapsed       bool
+	ID, Scope, Name, ParentID string
+	Position                  int
+	Collapsed                 bool
 }
 
 type Key struct {
@@ -41,7 +41,35 @@ type Workspace struct {
 	Layout    []byte
 	Endpoints []Endpoint
 }
+
+const sourceOrderKey = "sidebar.ssh.sourceOrder"
+
+// Sites sharing an anchor appear in slice order. An empty anchor precedes all local groups.
+type SourcePlacement struct {
+	SourceID     string `json:"sourceID"`
+	AfterGroupID string `json:"afterGroupID,omitempty"`
+}
+
+func (s *Store) SaveSourceOrder(ctx context.Context, order []SourcePlacement) error {
+	data, err := json.Marshal(order)
+	if err != nil {
+		return err
+	}
+	return s.SaveSetting(ctx, sourceOrderKey, data)
+}
+
+func (s *Store) SourceOrder(ctx context.Context) ([]SourcePlacement, error) {
+	var raw []byte
+	if found, err := s.ReadSetting(ctx, sourceOrderKey, &raw); err != nil || !found {
+		return nil, err
+	}
+	var order []SourcePlacement
+	err := json.Unmarshal(raw, &order)
+	return order, err
+}
+
 type Catalog struct {
+	SourceOrder      []SourcePlacement // nil leaves the sidebar order unchanged
 	Gateways         []Gateway
 	DefaultGatewayID string
 	Groups           []Group
@@ -57,10 +85,14 @@ func EndpointID(value []byte) string { sum := sha256.Sum256(value); return hex.E
 func (s *Store) ReadCatalog(ctx context.Context) (Catalog, error) {
 	var c Catalog
 	err := s.tx(ctx, true, func(tx *sql.Tx) error {
-		if err := readRows(ctx, tx, &c.Groups, "SELECT id,scope,name,position,collapsed FROM catalog_groups ORDER BY position,id",
+		parent := "''"
+		if s.nestedGroups {
+			parent = "coalesce(parent_id,'')"
+		}
+		if err := readRows(ctx, tx, &c.Groups, "SELECT id,scope,name,position,collapsed,"+parent+" FROM catalog_groups ORDER BY position,id",
 			func(r rowScanner) (Group, error) {
 				var g Group
-				return g, r.Scan(&g.ID, &g.Scope, &g.Name, &g.Position, &g.Collapsed)
+				return g, r.Scan(&g.ID, &g.Scope, &g.Name, &g.Position, &g.Collapsed, &g.ParentID)
 			}); err != nil {
 			return err
 		}
@@ -127,6 +159,15 @@ func nullable(value string) any {
 
 func (s *Store) SaveCatalog(ctx context.Context, c Catalog) error {
 	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		if c.SourceOrder != nil {
+			data, err := json.Marshal(c.SourceOrder)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", sourceOrderKey, string(data)); err != nil {
+				return err
+			}
+		}
 		if err := saveVaultChanges(ctx, tx, c.VaultChanges); err != nil {
 			return err
 		}
@@ -141,7 +182,7 @@ func (s *Store) SaveCatalog(ctx context.Context, c Catalog) error {
 			}
 		}
 		for _, g := range c.Groups {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO catalog_groups VALUES(?,?,?,?,?)", g.ID, g.Scope, g.Name, g.Position, g.Collapsed); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO catalog_groups VALUES(?,?,?,?,?,?)", g.ID, g.Scope, g.Name, g.Position, g.Collapsed, nullable(g.ParentID)); err != nil {
 				return err
 			}
 		}
@@ -208,7 +249,39 @@ func saveEndpointKeys(ctx context.Context, tx *sql.Tx, id string, value []byte) 
 	return nil
 }
 
+// Keep the last pre-upgrade layout and all of its immutable endpoint values
+// together. Normal endpoint GC must not discard the only copy of a V2 route.
+// The backup has no live key references and cannot be opened automatically.
+const WorkspaceV2Backup = "workspace.preRemote.v2"
+
+func backupOlderWorkspace(ctx context.Context, tx *sql.Tx, next []byte) error {
+	var header struct{ Version int }
+	if json.Unmarshal(next, &header) != nil || header.Version != 3 {
+		return nil
+	}
+	var prior Workspace
+	err := tx.QueryRowContext(ctx, "SELECT layout FROM workspace WHERE id=1 AND json_valid(layout) AND json_extract(layout,'$.version')=2").Scan(&prior.Layout)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = readRows(ctx, tx, &prior.Endpoints, "SELECT e.id, coalesce(e.key_id,''), e.value FROM endpoints e JOIN workspace_endpoints w ON w.endpoint_id=e.id ORDER BY e.id", scanEndpoint); err != nil {
+		return err
+	}
+	value, err := json.Marshal(prior)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", WorkspaceV2Backup, string(value))
+	return err
+}
+
 func saveWorkspace(ctx context.Context, tx *sql.Tx, w *Workspace) error {
+	if err := backupOlderWorkspace(ctx, tx, w.Layout); err != nil {
+		return err
+	}
 	if err := saveEndpoints(ctx, tx, "workspace_endpoints", w.Endpoints); err != nil {
 		return err
 	}

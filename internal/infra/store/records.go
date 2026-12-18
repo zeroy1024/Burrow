@@ -216,10 +216,10 @@ func OpenSnapshot(ctx context.Context, name string) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	if (version != 5 && version != schemaVersion) || application != applicationID {
+	if (version < 5 || version > schemaVersion) || application != applicationID {
 		return nil, errors.Join(fmt.Errorf("invalid Burrow snapshot schema %d (application %x)", version, application), db.Close())
 	}
-	return &Store{db: db, readOnly: true, transferCheckpoints: version >= 6}, nil
+	return &Store{db: db, readOnly: true, transferCheckpoints: version >= 6, nestedGroups: version >= 7}, nil
 }
 
 func (s *Store) ValidateSnapshot(ctx context.Context, snapshot *Store) error {
@@ -231,6 +231,16 @@ func (s *Store) ValidateSnapshot(ctx context.Context, snapshot *Store) error {
 		want = slices.DeleteFunc(want, func(object [4]string) bool {
 			return object[0] == "table" && object[1] == "transfer_checkpoints"
 		})
+	}
+	if !snapshot.nestedGroups {
+		want = slices.DeleteFunc(want, func(o [4]string) bool { return o[0] == "index" && o[1] == "catalog_siblings" })
+		start := strings.Index(schema, "CREATE TABLE catalog_groups (")
+		legacy, _, _ := strings.Cut(schema[start:], ";")
+		for i, o := range want {
+			if o[0] == "table" && o[1] == "catalog_groups" {
+				want[i][3] = legacy
+			}
+		}
 	}
 	got, err := snapshot.schemaObjects(ctx)
 	if err != nil {
@@ -396,6 +406,11 @@ func checkVaultEpoch(ctx context.Context, tx *sql.Tx, epoch int64) error {
 		return ErrVaultConflict
 	}
 	return nil
+}
+
+// SaveVaultChanges updates standalone secrets without rewriting the catalog.
+func (s *Store) SaveVaultChanges(ctx context.Context, changes *VaultChanges) error {
+	return s.tx(ctx, false, func(tx *sql.Tx) error { return saveVaultChanges(ctx, tx, changes) })
 }
 
 func saveVaultChanges(ctx context.Context, tx *sql.Tx, changes *VaultChanges) error {

@@ -33,7 +33,7 @@ type HostRecord struct {
 	Endpoint profile.Endpoint `json:"endpoint"`
 }
 
-// Scope returns ScopeFiles for SFTP/FTP sites and ScopeSSH for SSH hosts.
+// Scope keeps all interactive sessions in the existing SSH group namespace.
 func (h HostRecord) Scope() Scope {
 	if h.Endpoint.Protocol == "sftp" || h.Endpoint.Protocol == "ftp" {
 		return ScopeFiles
@@ -49,6 +49,7 @@ func (h HostRecord) Clone() HostRecord {
 
 // GroupRecord is a named, ordered collection of host IDs within one Scope.
 type GroupRecord struct {
+	ParentID  string   `json:"parentId,omitempty"`
 	ID        string   `json:"id"`
 	OrderID   int      `json:"orderId"`
 	Scope     Scope    `json:"scope"`
@@ -230,7 +231,7 @@ func (s *Service) LatestEndpoint(current profile.Endpoint, temporary bool) (ep p
 		return CloneEndpoint(current), "", false
 	}
 	savedFiles := saved.Scope() == ScopeFiles
-	if savedFiles != currentFiles {
+	if savedFiles != currentFiles || (profile.IsDesktop(current.Protocol) || profile.IsDesktop(saved.Endpoint.Protocol)) && current.Protocol != saved.Endpoint.Protocol {
 		return CloneEndpoint(current), "", false
 	}
 	changed = saved.Endpoint.Protocol != current.Protocol || !saved.Endpoint.UpdatedAt.Equal(current.UpdatedAt)
@@ -473,6 +474,14 @@ func (s *Service) ReorderHosts(groupID string, hostIDs []string) error {
 // UpsertGroup creates a new group (when id is empty or not found) or renames an
 // existing group identified by id within scope.
 func (s *Service) UpsertGroup(scope Scope, id, name string) (GroupRecord, error) {
+	return s.saveGroup(scope, id, name, nil)
+}
+
+func (s *Service) SaveGroupIn(scope Scope, id, name, parent string) (GroupRecord, error) {
+	return s.saveGroup(scope, id, name, &parent)
+}
+
+func (s *Service) saveGroup(scope Scope, id, name string, parent *string) (GroupRecord, error) {
 	if scope != ScopeSSH && scope != ScopeFiles {
 		return GroupRecord{}, errors.New("invalid group scope")
 	}
@@ -491,42 +500,42 @@ func (s *Service) UpsertGroup(scope Scope, id, name string) (GroupRecord, error)
 	existingIdx := -1
 	if id != "" {
 		existingIdx = slices.IndexFunc(s.groups, func(g GroupRecord) bool { return g.ID == id })
+		if existingIdx < 0 && parent != nil {
+			s.mu.Unlock()
+			return GroupRecord{}, errors.New("group does not exist")
+		}
 		if existingIdx >= 0 && s.groups[existingIdx].Scope != scope {
 			s.mu.Unlock()
 			return GroupRecord{}, errors.New("group scope mismatch")
 		}
 	}
 
-	for i, g := range s.groups {
-		if i != existingIdx && g.Scope == scope && strings.EqualFold(g.Name, trimmed) {
-			s.mu.Unlock()
-			return GroupRecord{}, errcode.New("messageThisGroupNameAlreadyExists")
-		}
-	}
-
-	var result GroupRecord
-	if existingIdx >= 0 {
-		s.groups[existingIdx].Name = trimmed
-		result = s.groups[existingIdx].Clone()
-	} else {
-		orderID := s.nextGroupID
-		for _, g := range s.groups {
-			orderID = max(orderID, g.OrderID+1)
-		}
-		s.nextGroupID = orderID + 1
+	groups := slices.Clone(s.groups)
+	orderID := s.nextGroupID
+	if existingIdx < 0 {
 		if id == "" {
 			id = NewID()
 		}
-		created := GroupRecord{
-			ID:      id,
-			OrderID: orderID,
-			Scope:   scope,
-			Name:    trimmed,
-			HostIDs: []string{},
+		for _, g := range groups {
+			orderID = max(orderID, g.OrderID+1)
 		}
-		s.groups = append(s.groups, created)
-		result = created.Clone()
+		existingIdx = len(groups)
+		groups = append(groups, GroupRecord{ID: id, OrderID: orderID, Scope: scope, HostIDs: []string{}})
 	}
+	groups[existingIdx].Name = trimmed
+	if parent != nil {
+		groups[existingIdx].ParentID = *parent
+	}
+	if err := validateGroups(groups); err != nil {
+		s.mu.Unlock()
+		return GroupRecord{}, err
+	}
+	if existingIdx == len(s.groups) {
+		s.nextGroupID = orderID + 1
+	}
+	result := groups[existingIdx].Clone()
+	expandPath(groups, result.ParentID)
+	s.groups = groups
 	s.rev++
 	dirty := s.onDirty
 	s.mu.Unlock()
@@ -538,7 +547,7 @@ func (s *Service) UpsertGroup(scope Scope, id, name string) (GroupRecord, error)
 }
 
 // RenameGroup changes the name of groupID, rejecting empty names and
-// case-insensitive duplicates within the same scope.
+// case-insensitive duplicates among siblings.
 func (s *Service) RenameGroup(groupID, newName string) (GroupRecord, error) {
 	trimmed := strings.TrimSpace(newName)
 	if trimmed == "" {
@@ -553,7 +562,7 @@ func (s *Service) RenameGroup(groupID, newName string) (GroupRecord, error) {
 	}
 	scope := s.groups[idx].Scope
 	for i, g := range s.groups {
-		if i != idx && g.Scope == scope && strings.EqualFold(g.Name, trimmed) {
+		if i != idx && g.Scope == scope && g.ParentID == s.groups[idx].ParentID && strings.EqualFold(g.Name, trimmed) {
 			s.mu.Unlock()
 			return GroupRecord{}, errcode.New("messageThisGroupNameAlreadyExists")
 		}
@@ -571,8 +580,8 @@ func (s *Service) RenameGroup(groupID, newName string) (GroupRecord, error) {
 }
 
 // GroupDeleteDestination returns the default fallback group that would receive
-// hosts if groupID is deleted (preferring the legacy "个人" group in the same
-// scope, otherwise the first other group in that scope).
+// hosts if groupID is deleted. A subgroup falls back to its parent. Root
+// groups prefer the legacy personal group, another root or a promoted child.
 func (s *Service) GroupDeleteDestination(groupID string) (GroupRecord, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -588,10 +597,13 @@ func (s *Service) GroupDeleteDestination(groupID string) (GroupRecord, bool) {
 }
 
 func (s *Service) groupDeleteDestinationIdxLocked(srcIdx int) int {
-	scope := s.groups[srcIdx].Scope
+	src := s.groups[srcIdx]
+	if src.ParentID != "" {
+		return slices.IndexFunc(s.groups, func(g GroupRecord) bool { return g.ID == src.ParentID })
+	}
 	destIdx := -1
 	for i, g := range s.groups {
-		if i == srcIdx || g.Scope != scope {
+		if i == srcIdx || g.Scope != src.Scope || g.ParentID != "" {
 			continue
 		}
 		if g.Name == defaultPersonalGroupName {
@@ -600,6 +612,9 @@ func (s *Service) groupDeleteDestinationIdxLocked(srcIdx int) int {
 		if destIdx < 0 {
 			destIdx = i
 		}
+	}
+	if destIdx < 0 {
+		return slices.IndexFunc(s.groups, func(g GroupRecord) bool { return g.ParentID == src.ID })
 	}
 	return destIdx
 }
@@ -629,13 +644,37 @@ func (s *Service) DeleteGroup(groupID, destinationGroupID string) (movedToID str
 		}
 	}
 
+	// Place promoted siblings at the deleted header's position. Never
+	// publish a partial move if promotion would create duplicate names.
+	src := s.groups[srcIdx]
 	movedToID = s.groups[destIdx].ID
-	for _, id := range s.groups[srcIdx].HostIDs {
-		if !slices.Contains(s.groups[destIdx].HostIDs, id) {
-			s.groups[destIdx].HostIDs = append(s.groups[destIdx].HostIDs, id)
+	groups := make([]GroupRecord, 0, len(s.groups)-1)
+	for _, g := range s.groups {
+		switch g.ID {
+		case groupID:
+			for _, child := range s.groups {
+				if child.ParentID == groupID {
+					child.ParentID = src.ParentID
+					groups = append(groups, child)
+				}
+			}
+		default:
+			if g.ParentID != groupID {
+				groups = append(groups, g)
+			}
 		}
 	}
-	s.groups = slices.Delete(s.groups, srcIdx, srcIdx+1)
+	if err := validateGroups(groups); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	destIdx = slices.IndexFunc(groups, func(g GroupRecord) bool { return g.ID == movedToID })
+	for _, id := range src.HostIDs {
+		if !slices.Contains(groups[destIdx].HostIDs, id) {
+			groups[destIdx].HostIDs = append(groups[destIdx].HostIDs, id)
+		}
+	}
+	s.groups = groups
 	s.rev++
 	dirty := s.onDirty
 	s.mu.Unlock()
@@ -669,37 +708,29 @@ func (s *Service) SetGroupCollapsed(groupID string, collapsed bool) error {
 	return nil
 }
 
-// MoveGroup moves groupID to position among groups in its own scope, preserving
-// the slots of groups in the other scope.
+// MoveGroup changes the position within the current siblings.
 func (s *Service) MoveGroup(groupID string, position int) error {
+	return s.moveGroup(groupID, nil, position)
+}
+func (s *Service) MoveGroupTo(groupID, parent string, position int) error {
+	return s.moveGroup(groupID, &parent, position)
+}
+func (s *Service) moveGroup(groupID string, parent *string, position int) error {
 	s.mu.Lock()
-	idx := slices.IndexFunc(s.groups, func(g GroupRecord) bool { return g.ID == groupID })
-	if idx < 0 {
+	if parent == nil {
+		idx := slices.IndexFunc(s.groups, func(g GroupRecord) bool { return g.ID == groupID })
+		if idx < 0 {
+			s.mu.Unlock()
+			return errors.New("group does not exist")
+		}
+		parent = &s.groups[idx].ParentID
+	}
+	groups, err := ReorderGroups(s.groups, groupID, *parent, position)
+	if err != nil {
 		s.mu.Unlock()
-		return errors.New("group does not exist")
+		return err
 	}
-	scope := s.groups[idx].Scope
-	scoped := make([]GroupRecord, 0, len(s.groups))
-	from := -1
-	for _, g := range s.groups {
-		if g.Scope == scope {
-			if g.ID == groupID {
-				from = len(scoped)
-			}
-			scoped = append(scoped, g)
-		}
-	}
-	moved := scoped[from]
-	scoped = slices.Delete(scoped, from, from+1)
-	position = min(max(position, 0), len(scoped))
-	scoped = slices.Insert(scoped, position, moved)
-	visible := 0
-	for i := range s.groups {
-		if s.groups[i].Scope == scope && visible < len(scoped) {
-			s.groups[i] = scoped[visible]
-			visible++
-		}
-	}
+	s.groups = groups
 	s.rev++
 	dirty := s.onDirty
 	s.mu.Unlock()

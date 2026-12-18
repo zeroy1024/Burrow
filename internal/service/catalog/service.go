@@ -536,6 +536,9 @@ func (s *Service) EncodeStoreCatalog() (store.Catalog, error) {
 		c.Keys = append(c.Keys, cloneKey(k))
 	}
 
+	if err := validateGroups(s.groups); err != nil {
+		return store.Catalog{}, err
+	}
 	seenProfiles := make(map[string]bool, len(s.hosts))
 	for order, g := range s.groups {
 		groupID := g.ID
@@ -547,6 +550,7 @@ func (s *Service) EncodeStoreCatalog() (store.Catalog, error) {
 			scope = string(ScopeFiles)
 		}
 		c.Groups = append(c.Groups, store.Group{
+			ParentID:  g.ParentID,
 			ID:        groupID,
 			Scope:     scope,
 			Name:      g.Name,
@@ -635,6 +639,7 @@ func parseStoreCatalog(c store.Catalog) (parsedCatalogData, error) {
 		index := len(out.groups)
 		groupIndex[g.ID] = index
 		out.groups = append(out.groups, GroupRecord{
+			ParentID:  g.ParentID,
 			ID:        g.ID,
 			OrderID:   index,
 			Scope:     scope,
@@ -642,6 +647,9 @@ func parseStoreCatalog(c store.Catalog) (parsedCatalogData, error) {
 			HostIDs:   []string{},
 			Collapsed: g.Collapsed,
 		})
+	}
+	if err := validateGroups(out.groups); err != nil {
+		return out, err
 	}
 	out.nextGroupID = len(out.groups)
 
@@ -670,7 +678,7 @@ func parseStoreCatalog(c store.Catalog) (parsedCatalogData, error) {
 		scope := ScopeSSH
 		if ep.Protocol == "sftp" || ep.Protocol == "ftp" {
 			scope = ScopeFiles
-		} else if ep.Protocol != "" {
+		} else if !profile.IsRemote(ep.Protocol) {
 			return out, errors.New("invalid profile protocol")
 		}
 		g := &out.groups[groupIdx]
@@ -717,7 +725,10 @@ func validateEndpointFields(ep profile.Endpoint) error {
 		ep.OS < 0 || ep.OS >= profile.SystemCount {
 		return errors.New("invalid profile endpoint")
 	}
-	if ep.Protocol != "" && ep.Protocol != "sftp" && ep.Protocol != "ftp" {
+	if profile.IsDesktop(ep.Protocol) && !ep.ValidDesktopUser() {
+		return errors.New("invalid desktop user")
+	}
+	if !profile.IsRemote(ep.Protocol) && ep.Protocol != "sftp" && ep.Protocol != "ftp" {
 		return errors.New("invalid profile protocol")
 	}
 	return nil

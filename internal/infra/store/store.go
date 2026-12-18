@@ -35,6 +35,7 @@ type Store struct {
 	lock                *os.File
 	readOnly            bool
 	transferCheckpoints bool
+	nestedGroups        bool
 }
 
 // ReadOnly reports whether the store was opened as an immutable snapshot without
@@ -83,7 +84,7 @@ func readRows[T any](
 
 const (
 	applicationID = 0x42525731 // BRW1
-	schemaVersion = 6
+	schemaVersion = 7
 )
 
 func Open(ctx context.Context, name string) (*Store, error) {
@@ -156,6 +157,7 @@ func OpenPrepared(ctx context.Context, name string, prepare func() error) (*Stor
 	}{
 		{originalVersion >= 1 && originalVersion <= 3 && originalApplication == applicationID, "before-vault", "vault"},
 		{originalVersion == 4 && originalApplication == applicationID, "before-gateways", "gateway"},
+		{(originalVersion == 5 || originalVersion == 6) && originalApplication == applicationID, "before-groups", "group"},
 	} {
 		if upgrade.ok {
 			backup := name + "." + upgrade.tag + "-" + time.Now().UTC().Format("20060102T150405.000000000") + ".bak"
@@ -246,11 +248,30 @@ func (s *Store) initialize(ctx context.Context) error {
  PRAGMA user_version=6;`); err != nil {
 				return fmt.Errorf("upgrade database schema to version 6: %w", err)
 			}
+			version = 6
+		}
+		if version == 6 {
+			// Keep the referenced table name stable. Profiles defer FK checks
+			// until commit, after every original group ID has been restored.
+			if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE old_groups AS SELECT * FROM catalog_groups;
+DROP TABLE catalog_groups;
+CREATE TABLE catalog_groups (
+ id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK(scope IN ('ssh','files')),
+ name TEXT NOT NULL, position INTEGER NOT NULL CHECK(position>=0), collapsed INTEGER NOT NULL CHECK(collapsed IN (0,1)),
+ parent_id TEXT REFERENCES catalog_groups(id) DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+CREATE UNIQUE INDEX catalog_siblings ON catalog_groups(scope,ifnull(parent_id,''),name);
+INSERT INTO catalog_groups SELECT id,scope,name,position,collapsed,NULL FROM old_groups;
+DROP TABLE old_groups;
+PRAGMA user_version=7;`); err != nil {
+				return fmt.Errorf("upgrade database schema to version 7: %w", err)
+			}
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
+	s.nestedGroups = true
 	s.transferCheckpoints = true
 	return nil
 }
@@ -292,4 +313,33 @@ func (s *Store) ReadSetting(ctx context.Context, key string, value *[]byte) (boo
 func (s *Store) SaveSetting(ctx context.Context, key string, value []byte) error {
 	_, err := s.db.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, string(value))
 	return err
+}
+
+// SaveSettingWithVault commits metadata and its credential changes together.
+func (s *Store) SaveSettingWithVault(ctx context.Context, key string, value []byte, changes *VaultChanges) error {
+	return s.tx(ctx, false, func(tx *sql.Tx) error {
+		if err := saveVaultChanges(ctx, tx, changes); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, string(value))
+		return err
+	})
+}
+
+// VaultIDs returns only identifiers, without loading secret material.
+func (s *Store) VaultIDs(ctx context.Context, prefix string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT secret_id FROM vault_items WHERE instr(secret_id,?)=1", prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
 }
