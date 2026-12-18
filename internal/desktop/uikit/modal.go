@@ -62,10 +62,13 @@ func (m modalBackdropMaterial) paint(p *ui.Painter, box ui.Rect, radii [4]float3
 type ModalProps struct {
 	Label, Title, Subtitle string
 	Icon                   *ui.SVG
+	IconColor              ui.Color
 	Disabled, Dirty        bool
 	Width                  float32
 	// DismissDisabled blocks closing while keeping the content interactive.
 	DismissDisabled bool
+	// Centered starts a standard form in the center and lets it grow downward.
+	Centered bool
 	// Compact keeps a centered confirmation/input layout. Width is its content
 	// width, matching the Dialog.GroupWidth/HostWidth tokens.
 	Compact        bool
@@ -82,6 +85,7 @@ type ModalBounds struct {
 }
 
 type modalState struct {
+	initialHeight                                               float32
 	Requested, CloseRequested, Confirm, Discard, Closing, Dirty bool
 	EnterStarted, EnterCacheUntil, CloseStarted                 time.Time
 }
@@ -168,6 +172,9 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 	result.Close = requestClose
 	width, height := c.Size()
 	top := max(t.Size.ModalTopMin, height*t.Size.ModalTopRatio)
+	if props.Centered {
+		top = 24
+	}
 	bounds := ModalBounds{Top: top, MaxWidth: max(0, width-48), MaxHeight: max(0, height-top-24)}
 	panelWidth := props.Width
 	if panelWidth == 0 {
@@ -251,7 +258,22 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 		ui.DialogBase(c.Key(modalLayerKey{owner: anchor.ID(), part: "dialog"}), &dialogOpen, func(backdrop, panel ui.Element) {
 			dismissDisabled := props.Disabled || props.DismissDisabled || state.Closing
 			result.Panel, result.Backdrop = panel, backdrop
-			backdrop.Column().Justify(ui.Start).AlignItems(ui.Center).Padding(top, 0, 0, 0)
+			backdrop.Column().AlignItems(ui.Center)
+			if h := panel.LayoutBounds().H; props.Centered && !props.Compact && h > 0 {
+				// Follow the section's animated height only when the bottom edge
+				// runs out of room. Never constrain measurement to the old gap.
+				if state.initialHeight == 0 {
+					state.initialHeight = h
+				}
+				origin := (height - state.initialHeight) / 2
+				top = max(bounds.Top, min(origin, height-24-h))
+				backdrop.Justify(ui.Start).Padding(top, 0, 0, 0)
+				panel.Shrink(0)
+			} else if props.Centered || props.Compact {
+				backdrop.Justify(ui.Center).Padding(bounds.Top)
+			} else {
+				backdrop.Justify(ui.Start).Padding(top, 0, 0, 0)
+			}
 			// Scope the focus fill to this panel, including when dialogs nest.
 			background := modalBackground(c)
 			outer := *background
@@ -260,7 +282,6 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 				Padding(0).Gap(0).Radius(t.Radius.Window).Label(label)
 			if props.Compact {
 				*background = Color(t.Color.Surface.Raised)
-				backdrop.Justify(ui.Center).Padding(20)
 				gap := props.ContentGap
 				if gap == 0 {
 					gap = 14
@@ -374,10 +395,19 @@ func ModalHeader(c *ui.Context, props ModalProps) ui.Element {
 	return ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		if props.Icon != nil {
 			IconTile(c, IconTileProps{Size: SizeLg}, func() {
-				ui.Icon(c, props.Icon).Size(t.Size.Icon, t.Size.Icon).PassThrough()
+				icon := ui.Icon(c, props.Icon).Size(t.Size.Icon, t.Size.Icon).PassThrough()
+				if props.IconColor.A != 0 {
+					icon.TextColor(props.IconColor)
+				}
 			})
 		}
-		ui.Column(c).Basis(0).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		var labels ui.Element
+		if props.Icon != nil && props.Subtitle != "" {
+			labels = IconLabelColumn(c, SizeLg)
+		} else {
+			labels = ui.Column(c).Grow(1).MinWidth(0).Gap(4)
+		}
+		labels.Basis(0).Children(func() {
 			ui.Text(c, props.Title).FontSize(t.Font.Size.Title).FontWeight(t.Font.Weight.Semibold)
 			if props.Subtitle != "" {
 				ui.Text(c, props.Subtitle).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary))

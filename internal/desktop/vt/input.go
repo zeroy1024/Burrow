@@ -66,11 +66,15 @@ func (t *Terminal) typeBytes(b []byte) {
 func (t *Terminal) command(s ui.Services, name string) bool {
 	switch name {
 	case "copy":
-		if copied := t.g.selected(); copied != "" {
+		if copied := t.g.selected(); copied != "" && t.policy.AllowsClipboard(false, copied) {
 			s.WriteClipboard(copied)
 		}
 	case "paste":
-		t.typeBytes(t.g.pasteBytes(s.ReadClipboard()))
+		if t.policy.AllowsClipboard(true, "") {
+			if text := s.ReadClipboard(); t.policy.AllowsClipboard(true, text) {
+				t.typeBytes(t.g.pasteBytes(text))
+			}
+		}
 	case "selectAll":
 		sel := nativeSelection{Size: unsafe.Sizeof(nativeSelection{})}
 		if t.g.selectAll(t.g.term, &sel) == abiSuccess {
@@ -373,6 +377,9 @@ func (t *Terminal) perform(action terminal.Action, performable bool, s ui.Servic
 	switch action {
 	case terminal.ActionCopy:
 		text := t.g.selected()
+		if !t.policy.AllowsClipboard(false, text) {
+			return true
+		}
 		if text == "" {
 			return false
 		}
@@ -382,7 +389,13 @@ func (t *Terminal) perform(action terminal.Action, performable bool, s ui.Servic
 			t.revision++
 		}
 	case terminal.ActionPaste:
+		if !t.policy.AllowsClipboard(true, "") {
+			return true
+		}
 		text := s.ReadClipboard()
+		if !t.policy.AllowsClipboard(true, text) {
+			return true
+		}
 		if text == "" {
 			return false
 		}
@@ -457,8 +470,8 @@ func (t *Terminal) menu(m *ui.Menu, s ui.Services) {
 		action   terminal.Action
 		disabled bool
 	}{
-		{locales.T("commonCopy"), terminal.ActionCopy, t.g.selected() == ""},
-		{locales.T("commonPaste"), terminal.ActionPaste, false},
+		{locales.T("commonCopy"), terminal.ActionCopy, t.g.selected() == "" || !t.policy.AllowsClipboard(false, t.g.selected())},
+		{locales.T("commonPaste"), terminal.ActionPaste, !t.policy.AllowsClipboard(true, "")},
 		{locales.T("commonSelectAll"), terminal.ActionSelectAll, false},
 		{locales.T("terminalClearScreen"), terminal.ActionClearScreen, t.g.alternate()},
 	} {

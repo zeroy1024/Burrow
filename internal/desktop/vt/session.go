@@ -19,10 +19,12 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/internal/domain/remote"
 )
 
 type streamSize struct{ cols, rows int }
 type outbound struct {
+	epoch  uint64
 	data   []byte
 	resize streamSize
 	user   bool
@@ -31,6 +33,7 @@ type outbound struct {
 // Terminal owns exactly one VT and one SSH stream. The render state is a
 // frame of that VT; scrolling the view never resizes the remote PTY.
 type Terminal struct {
+	policy                   *remote.Policy
 	clearPending             bool
 	erase                    eraseObserver
 	outputPending            bool
@@ -117,6 +120,9 @@ func New(opts terminal.Options, cols, rows int, wake func()) (*Terminal, error) 
 		return nil, err
 	}
 	t := &Terminal{g: g, input: input, opts: opts, wake: wake, done: make(chan struct{}), follow: true, cellPixelsX: 8, cellPixelsY: 16, revision: 1}
+	if managed, ok := opts.Conn.(interface{ Policy() *remote.Policy }); ok {
+		t.policy = managed.Policy()
+	}
 	t.writeReady = sync.NewCond(&t.writeMu)
 	callbackOwners.Store(g.term, t)
 	for n, p := range nativeCallbacks() {
@@ -349,6 +355,13 @@ func (t *Terminal) queueUserWrite(b []byte) {
 	}
 }
 func (t *Terminal) enqueue(m outbound) {
+	if t.policy != nil && len(m.data) > 0 {
+		state := t.policy.State()
+		if !state.Active() {
+			return
+		}
+		m.epoch = state.Epoch
+	}
 	var notifyDrop func()
 	t.writeMu.Lock()
 	if !t.stopped {
@@ -402,6 +415,12 @@ func (t *Terminal) writeLoop() {
 					err = c.Resize(m.resize.cols, m.resize.rows)
 				}
 			} else {
+				if t.policy != nil {
+					state := t.policy.State()
+					if !state.Active() || state.Epoch != m.epoch {
+						continue
+					}
+				}
 				var n int
 				n, err = t.opts.Conn.Write(m.data)
 				if err == nil && n != len(m.data) {

@@ -1,11 +1,13 @@
 package uikit
 
 import (
+	"image/color"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/design/theme"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -128,6 +130,7 @@ func SiderFooter(c *ui.Context, icon *ui.SVG, text string) ui.Element {
 }
 
 type SiderGroupProps struct {
+	Trailing          func() // Optional replacement for the count.
 	Key               any
 	Title             string
 	Count             int
@@ -191,7 +194,7 @@ func (result *SiderGroupResult) Present(c *ui.Context, view SiderGroupPresentati
 		animation = *props.ArrowAnimation
 	}
 	result.Root.Children(func() {
-		SiderGroupContents(c, SiderGroupContentProps{Title: props.Title, Expanded: *props.Open,
+		SiderGroupContents(c, SiderGroupContentProps{Trailing: props.Trailing, Title: props.Title, Expanded: *props.Open,
 			Highlighted: view.Highlighted, Count: props.Count, CountDown: view.CountDown,
 			Chevron: arrow, ArrowAnimation: animation, Motion: props.Motion})
 	})
@@ -210,6 +213,7 @@ func StyleSiderGroup(header ui.Element, highlighted bool) {
 }
 
 type SiderGroupContentProps struct {
+	Trailing              func()
 	Title                 string
 	Expanded, Highlighted bool
 	Count                 int
@@ -233,8 +237,13 @@ func SiderGroupContents(c *ui.Context, props SiderGroupContentProps) {
 	animation := Tween(t.Motion.Duration.Focus)
 	arrow := ui.Icon(c, props.Chevron).Key("chevron").Size(t.Font.Size.Caption, t.Font.Size.Caption)
 	arrow.TextColor(arrow.AnimateColor("color", chevron, animation)).AnimatePose(ui.Pose{Rotate: rotation}, props.ArrowAnimation)
-	label := ui.Text(c, props.Title).FontSize(t.Font.Size.Footnote).FontWeight(t.Font.Weight.Medium)
+	label := ui.Text(c, props.Title).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Medium)
 	label.TextColor(label.AnimateColor("color", text, animation))
+	if props.Trailing != nil {
+		label.MinWidth(0).Grow(1).SingleLine().Ellipsis("…")
+		props.Trailing()
+		return
+	}
 	ui.Spacer(c)
 	countAnimation := ui.Animation{Spring: Spring(t.Motion.Spring.Content)}
 	if MotionReduced(c, props.Motion) {
@@ -270,6 +279,7 @@ type SiderRowProps struct {
 	DragValue              any
 	Menu                   []MenuEntry
 	MoreLabel, Description string
+	Compact                bool // Compact catalog label and action button.
 	DeferPresentation      bool
 	Motion                 MotionMode
 }
@@ -300,7 +310,7 @@ func SiderRow(c *ui.Context, props SiderRowProps) SiderRowResult {
 	}
 	result := SiderRowResult{props: props, Root: ui.ButtonBase(c).Key(props.Key).
 		Height(t.Size.CatalogRowHeight).Shrink(0).FillWidth().Padding(0, 6, 0, 8).
-		Gap(9).Radius(t.Radius.Control).Role(ui.RoleListItem).Label(rowLabel).
+		Gap(siderLogoGap).Radius(t.Radius.Control).Role(ui.RoleListItem).Label(rowLabel).
 		Description(props.Subtitle).TextColor(Color(t.Color.Text.Primary))}
 	if !props.DeferPresentation {
 		result.Present(c, SiderRowPresentation{})
@@ -380,13 +390,17 @@ func (result *SiderRowResult) Present(c *ui.Context, view SiderRowPresentation) 
 		if props.Logo != nil {
 			props.Logo()
 		}
-		SiderRowLabel(c, props.Title, props.Subtitle)
+		if props.Compact {
+			CompactSiderRowLabel(c, props.Title, props.Subtitle)
+		} else {
+			SiderRowLabel(c, props.Title, props.Subtitle)
+		}
 		label := props.MoreLabel
 		if label == "" {
 			label = locales.T("messageMoreActionsFor") + props.Title
 		}
 		result.More = SiderMore(c, row, SiderMoreProps{Label: label, Description: props.Description,
-			Icon: IconSVG(IconMore), Disabled: view.InteractionDisabled})
+			Icon: IconSVG(IconMore), Disabled: view.InteractionDisabled, Compact: props.Compact, RowBackground: shown})
 		// Even when dragging has removed the menu entries, the disabled trigger
 		// must pass through RowMenuOn once to clear a previously open popover.
 		if len(props.Menu) != 0 || view.InteractionDisabled {
@@ -399,7 +413,13 @@ func SiderRowLabel(c *ui.Context, title, subtitle string) {
 	HostLabel(c, title, subtitle, HostLabelProps{Stacked: true, Profile: HostLabelCatalog}).Basis(0).Grow(1).MinWidth(0)
 }
 
+func CompactSiderRowLabel(c *ui.Context, title, subtitle string) {
+	HostLabel(c, title, subtitle, HostLabelProps{Stacked: true, Profile: HostLabelCompactCatalog}).Basis(0).Grow(1).MinWidth(0)
+}
+
 type SiderMoreProps struct {
+	RowBackground      ui.Color
+	Compact            bool
 	Label, Description string
 	Icon               *ui.SVG
 	Disabled           bool
@@ -409,12 +429,65 @@ func SiderMore(c *ui.Context, row ui.Element, props SiderMoreProps) ui.Element {
 	t := theme.Current()
 
 	surface := *t
-	surface.Color.State.Hover = t.Color.Surface.ControlStrong
+	size := SizeSm
+	if props.Compact {
+		size = SizeXs
+		// The row mask already provides contrast behind the floating icon.
+		surface.Color.State.Hover = color.NRGBA{}
+		surface.Color.State.Pressed = color.NRGBA{}
+	} else {
+		surface.Color.State.Hover = t.Color.Surface.ControlStrong
+	}
 	action := IconButton(c, props.Icon, IconButtonProps{Key: "host-actions", Label: props.Label,
-		Size: SizeSm, Variant: IconPlain, Disabled: props.Disabled, Surface: &surface}).Description(props.Description)
+		Size: size, Variant: IconPlain, Disabled: props.Disabled, Surface: &surface}).Description(props.Description)
 	target := float32(0)
-	if !props.Disabled && (row.Hovered() || row.FocusVisible() || action.FocusVisible()) {
+	if !props.Disabled && (siderActionHovered(row, props.Compact) || action.Hovered() || action.FocusVisible() || MenuOpen(action)) {
 		target = 1
 	}
-	return action.Opacity(Visual(action, "more", target, t.Motion.Duration.Focus))
+	opacity := Visual(action, "more", target, t.Motion.Duration.Focus)
+	if props.Compact {
+		action.Absolute().Right(6).TopPercent(50).TranslatePercent(0, -50).ZIndex(1)
+		if props.Disabled {
+			opacity = 0
+		}
+		if opacity > 0 {
+			bg := props.RowBackground
+			tint := theme.Composite(color.NRGBA{R: bg.R, G: bg.G, B: bg.B, A: bg.A}, t.Color.Surface.Card)
+			siderActionMask(c, Color(tint), opacity)
+		}
+	}
+	return action.Opacity(opacity)
+}
+
+func siderActionWidth() float32 {
+	t := theme.Current()
+	return t.Size.ControlXs + 6 + t.Size.IconSm
+}
+
+func siderActionHovered(row ui.Element, compact bool) bool {
+	if !compact {
+		return row.Hovered() || row.FocusVisible()
+	}
+	// Reveal within the mask without extending the button's click or drag hit area.
+	x, _, over := row.PointerPosition()
+	return over && row.Hovered() && x >= row.Bounds().W-siderActionWidth()
+}
+
+// Fade the row into the action area without taking space from either label.
+// Pass pointer events through the mask so the row remains draggable.
+func siderActionMask(c *ui.Context, tint ui.Color, opacity float32) {
+	t := theme.Current()
+	width := siderActionWidth()
+	fade := t.Size.IconSm / width
+	band := func() ui.Element {
+		return ui.Box(c).Absolute().Right(0).Top(0).Bottom(0).Width(width).
+			Radius(0, t.Radius.Control, t.Radius.Control, 0).PassThrough()
+	}
+	if !c.Preferences().ReduceTransparency && !c.Preferences().HighContrast {
+		band().Material(glass.Blur{Radius: t.Glass.PaneActionBlur, Mask: &ui.LinearGradient{
+			Angle: 90, From: ui.Transparent, To: tint.Alpha(opacity), End: fade,
+		}})
+		opacity *= t.Glass.Fade.TintMid
+	}
+	band().LinearGradient(ui.LinearGradient{Angle: 90, From: tint.Alpha(0), To: tint.Alpha(opacity), End: fade})
 }

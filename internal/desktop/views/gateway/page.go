@@ -346,7 +346,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 					shown += len(items)
 				}
 				if shown == 0 && query != "" {
-					uikit.EmptyMessage(c, locales.T("messageNoMatchingGateways"), uikit.EmptyCatalogSearch)
+					uikit.EmptyMessage(c, locales.T("messageNoMatchingGateways"), uikit.EmptyCompact)
 				}
 			})
 		})

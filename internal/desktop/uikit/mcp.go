@@ -505,7 +505,7 @@ func DirectoryListEditor(c *ui.Context, paths []string, props DirectoryListEdito
 	return ui.Column(c).FillWidth().Padding(10, 8, 10, 12).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			IconTile(c, IconTileProps{Size: SizeSm}, func() { Icon(c, props.Icon, IconProps{Size: SizeSm}) })
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			IconLabelColumn(c, SizeSm).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					Text(c, props.Title, TextProps{Style: TextBody}).FontWeight(t.Font.Weight.Semibold).SingleLine()
 					count := locales.T("messageNoneAdded")

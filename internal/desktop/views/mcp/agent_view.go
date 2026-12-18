@@ -482,7 +482,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 							uikit.IconTile(c, uikit.IconTileProps{Background: tileBg}, func() {
 								uikit.Icon(c, uikit.IconActivity, uikit.IconProps{Tone: uikit.ToneAccent})
 							})
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
+							uikit.IconLabelColumn(c, uikit.SizeDefault).PassThrough().Children(func() {
 								ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
 									uikit.Text(c, locales.T("agentSessionsAllActivity"), uikit.TextProps{Style: uikit.TextBodyStrong}).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
@@ -534,7 +534,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 							uikit.IconTile(c, tileProps, func() {
 								uikit.Icon(c, agentSessionIcon(h.protocol), uikit.IconProps{Tone: iconTone})
 							})
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
+							uikit.IconLabelColumn(c, uikit.SizeDefault).PassThrough().Children(func() {
 								ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
 									uikit.Text(c, h.name, uikit.TextProps{Style: uikit.TextBodyStrong}).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
@@ -739,7 +739,7 @@ func (v *View) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 		uikit.IconTile(c, tileProps, func() {
 			uikit.Icon(c, props.icon, uikit.IconProps{Tone: iconTone})
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+		uikit.IconLabelColumn(c, uikit.SizeLg).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				uikit.Text(c, props.title, uikit.TextProps{Style: uikit.TextHeadline}).SingleLine().Ellipsis("…")
 				if props.protocol != "" {
@@ -905,7 +905,7 @@ func (v *View) RenderAgentPopover(c *ui.Context) {
 						uikit.IconTile(c, tileProps, func() {
 							uikit.Icon(c, agentSessionIcon(h.protocol), uikit.IconProps{Tone: iconTone})
 						})
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
+						uikit.IconLabelColumn(c, uikit.SizeDefault).PassThrough().Children(func() {
 							uikit.Text(c, h.name, uikit.TextProps{Style: uikit.TextBodyStrong}).
 								SingleLine().Ellipsis("…").PassThrough()
 							rowText(c, view.keyName, uikit.TextProps{

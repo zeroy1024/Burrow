@@ -199,7 +199,7 @@ func DragLiftSheet(c *ui.Context, offset, height float32) ui.Element {
 func DragLiftCard(c *ui.Context) ui.Element {
 	t := theme.Current()
 	return ui.Row(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).
-		Padding(0, 6, 0, 8).Gap(9).
+		Padding(0, 6, 0, 8).Gap(siderLogoGap).
 		Radius(t.Radius.Lift).Background(Color(t.Color.Surface.Raised)).PassThrough()
 }
 
@@ -221,7 +221,7 @@ func DragGroupLabel(c *ui.Context, title string, count int, chevron *ui.SVG, pro
 	// The return preview uses the live header's expansion and count instead
 	// of keeping a collapsed stack until its position animation ends.
 	ui.Icon(c, chevron).Size(t.Font.Size.Caption, t.Font.Size.Caption).TextColor(ink).Rotate(rotation).PassThrough()
-	ui.Text(c, title).FontSize(t.Font.Size.Footnote).FontWeight(weight).TextColor(ink).PassThrough()
+	ui.Text(c, title).FontSize(t.Font.Size.Small).FontWeight(weight).TextColor(ink).PassThrough()
 	ui.Spacer(c).PassThrough()
 	if props.Dragging {
 		ui.Text(c, locales.Named("dragGroupHostCount", "count", count)).FontSize(t.Font.Size.Caption).TextColor(Color(t.Color.Text.Quaternary)).PassThrough()

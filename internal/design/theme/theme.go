@@ -200,7 +200,7 @@ type Sizes struct {
 
 type (
 	TypographyFamily     struct{ Ui, Mono string }
-	TypographySize       struct{ Caption2, Caption, Footnote, Small, Body, BodyLg, Title float32 }
+	TypographySize       struct{ Caption3, Caption2, Caption, Footnote, Small, Body, BodyLg, Title float32 }
 	TypographyWeight     struct{ Regular, Medium, Semibold int }
 	TypographyLineHeight struct{ Sub, Body, Name, Keycap, Input float32 }
 	TypographyTracking   struct{ Mono, InputMono float32 }
@@ -419,7 +419,7 @@ func buildSemantic(dark bool) Semantic {
 		},
 		Font: Typography{
 			Family:     TypographyFamily{Ui: "-apple-system, SF Pro Text, PingFang SC, Inter, Noto Sans CJK SC, system-ui, sans-serif", Mono: "JetBrains Mono, Menlo, monospace"},
-			Size:       TypographySize{Caption2: 10.5, Caption: 11, Footnote: 11.5, Small: 12, Body: 12.5, BodyLg: 13, Title: 15},
+			Size:       TypographySize{Caption3: 10, Caption2: 10.5, Caption: 11, Footnote: 11.5, Small: 12, Body: 12.5, BodyLg: 13, Title: 15},
 			Weight:     TypographyWeight{Regular: 400, Medium: 500, Semibold: 600},
 			LineHeight: TypographyLineHeight{Sub: 15, Body: 16, Name: 17, Keycap: 12, Input: 18},
 			Tracking:   TypographyTracking{Mono: -0.2, InputMono: -0.1},

@@ -305,7 +305,7 @@ func (v *View) catalogList(c *ui.Context, scope app.Scope) {
 					}
 				}
 				if len(page.catalogSlots) == 0 && strings.TrimSpace(page.query) != "" {
-					uikit.EmptyMessage(c, locales.T("messageNoMatchingHosts"), uikit.EmptyCatalogSearch)
+					uikit.EmptyMessage(c, locales.T("messageNoMatchingHosts"), uikit.EmptyCompact)
 				}
 			})
 		})

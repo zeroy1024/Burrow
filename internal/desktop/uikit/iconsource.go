@@ -238,15 +238,33 @@ type IconTileProps struct {
 	Background color.NRGBA
 }
 
-func IconTile(c *ui.Context, props IconTileProps, glyph func()) ui.Element {
+func iconTileMetrics(kind Size) (float32, float32) {
 	t := theme.Current()
 	size, radius := t.Size.Control, t.Radius.Control
-	switch props.Size {
+	switch kind {
 	case SizeXs, SizeSm:
 		size, radius = t.Size.ControlSm, t.Radius.ControlSm
 	case SizeLg:
 		size, radius = t.Size.ModalIconTile, t.Radius.RailButton
 	}
+	return size, radius
+}
+
+// IconLabelColumn aligns the visible text with the tile, allowing for the
+// leading above the title and below the subtitle. Wrapped text can grow.
+func IconLabelColumn(c *ui.Context, size Size) ui.Element {
+	height, _ := iconTileMetrics(size)
+	above, below := float32(3), float32(2)
+	if size == SizeLg {
+		above, below = 4, 2.5
+	}
+	return ui.Column(c).Grow(1).MinWidth(0).MinHeight(height+above+below).
+		Margin(-above, 0, -below, 0).Justify(ui.SpaceBetween)
+}
+
+func IconTile(c *ui.Context, props IconTileProps, glyph func()) ui.Element {
+	t := theme.Current()
+	size, radius := iconTileMetrics(props.Size)
 	bg := t.Color.Surface.Control
 	if props.Background.A != 0 {
 		bg = props.Background

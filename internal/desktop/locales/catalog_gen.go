@@ -34,6 +34,968 @@ type Messages struct{ locale string }
 // source language.
 func In(locale string) Messages { return Messages{locale} }
 
+// PluginManifestDigest says "插件清单摘要"
+// in the language the app shows.
+func PluginManifestDigest() string { return In(i18n.Locale()).PluginManifestDigest() }
+
+// PluginManifestDigest says "插件清单摘要"
+// in the language of msgs.
+func (msgs Messages) PluginManifestDigest() string {
+	return Catalog.Format(msgs.locale, "pluginManifestDigest", nil)
+}
+
+// PluginNotListed says "当前目录没有适用的安装包，可检查更新或导入安装包。"
+// in the language the app shows.
+func PluginNotListed() string { return In(i18n.Locale()).PluginNotListed() }
+
+// PluginNotListed says "当前目录没有适用的安装包，可检查更新或导入安装包。"
+// in the language of msgs.
+func (msgs Messages) PluginNotListed() string {
+	return Catalog.Format(msgs.locale, "pluginNotListed", nil)
+}
+
+// PluginUnavailable says "暂不可用"
+// in the language the app shows.
+func PluginUnavailable() string { return In(i18n.Locale()).PluginUnavailable() }
+
+// PluginUnavailable says "暂不可用"
+// in the language of msgs.
+func (msgs Messages) PluginUnavailable() string {
+	return Catalog.Format(msgs.locale, "pluginUnavailable", nil)
+}
+
+// PluginWGDetail says "导入 WireGuard 配置，通过加密隧道访问内网"
+// in the language the app shows.
+func PluginWGDetail() string { return In(i18n.Locale()).PluginWGDetail() }
+
+// PluginWGDetail says "导入 WireGuard 配置，通过加密隧道访问内网"
+// in the language of msgs.
+func (msgs Messages) PluginWGDetail() string {
+	return Catalog.Format(msgs.locale, "pluginWGDetail", nil)
+}
+
+// PluginETDetail says "使用网络名称和密钥加入 EasyTier 网络"
+// in the language the app shows.
+func PluginETDetail() string { return In(i18n.Locale()).PluginETDetail() }
+
+// PluginETDetail says "使用网络名称和密钥加入 EasyTier 网络"
+// in the language of msgs.
+func (msgs Messages) PluginETDetail() string {
+	return Catalog.Format(msgs.locale, "pluginETDetail", nil)
+}
+
+// PluginZTDetail says "使用网络 ID 加入 ZeroTier，支持节点授权"
+// in the language the app shows.
+func PluginZTDetail() string { return In(i18n.Locale()).PluginZTDetail() }
+
+// PluginZTDetail says "使用网络 ID 加入 ZeroTier，支持节点授权"
+// in the language of msgs.
+func (msgs Messages) PluginZTDetail() string {
+	return Catalog.Format(msgs.locale, "pluginZTDetail", nil)
+}
+
+// PluginTSDetail says "通过浏览器登录或使用认证密钥加入 Tailscale 网络"
+// in the language the app shows.
+func PluginTSDetail() string { return In(i18n.Locale()).PluginTSDetail() }
+
+// PluginTSDetail says "通过浏览器登录或使用认证密钥加入 Tailscale 网络"
+// in the language of msgs.
+func (msgs Messages) PluginTSDetail() string {
+	return Catalog.Format(msgs.locale, "pluginTSDetail", nil)
+}
+
+// PluginManage says "管理插件"
+// in the language the app shows.
+func PluginManage() string { return In(i18n.Locale()).PluginManage() }
+
+// PluginManage says "管理插件"
+// in the language of msgs.
+func (msgs Messages) PluginManage() string {
+	return Catalog.Format(msgs.locale, "pluginManage", nil)
+}
+
+// PluginPreflight says "已有连接需要安装插件"
+// in the language the app shows.
+func PluginPreflight() string { return In(i18n.Locale()).PluginPreflight() }
+
+// PluginPreflight says "已有连接需要安装插件"
+// in the language of msgs.
+func (msgs Messages) PluginPreflight() string {
+	return Catalog.Format(msgs.locale, "pluginPreflight", nil)
+}
+
+// PluginsTitle says "插件"
+// in the language the app shows.
+func PluginsTitle() string { return In(i18n.Locale()).PluginsTitle() }
+
+// PluginsTitle says "插件"
+// in the language of msgs.
+func (msgs Messages) PluginsTitle() string {
+	return Catalog.Format(msgs.locale, "pluginsTitle", nil)
+}
+
+// PluginsSubtitle says "按需安装官方插件，使用时才启动。"
+// in the language the app shows.
+func PluginsSubtitle() string { return In(i18n.Locale()).PluginsSubtitle() }
+
+// PluginsSubtitle says "按需安装官方插件，使用时才启动。"
+// in the language of msgs.
+func (msgs Messages) PluginsSubtitle() string {
+	return Catalog.Format(msgs.locale, "pluginsSubtitle", nil)
+}
+
+// PluginMissing says "请前往「设置 → 插件」安装 {name}。"
+// in the language the app shows.
+func PluginMissing(name string) string { return In(i18n.Locale()).PluginMissing(name) }
+
+// PluginMissing says "请前往「设置 → 插件」安装 {name}。"
+// in the language of msgs.
+func (msgs Messages) PluginMissing(name string) string {
+	return Catalog.Format(msgs.locale, "pluginMissing", map[string]any{"name": name})
+}
+
+// PluginDisabled says "请前往「设置 → 插件」启用 {name}。"
+// in the language the app shows.
+func PluginDisabled(name string) string { return In(i18n.Locale()).PluginDisabled(name) }
+
+// PluginDisabled says "请前往「设置 → 插件」启用 {name}。"
+// in the language of msgs.
+func (msgs Messages) PluginDisabled(name string) string {
+	return Catalog.Format(msgs.locale, "pluginDisabled", map[string]any{"name": name})
+}
+
+// PluginDamaged says "{name} 校验失败，请在「设置 → 插件」重新安装或回滚。"
+// in the language the app shows.
+func PluginDamaged(name string) string { return In(i18n.Locale()).PluginDamaged(name) }
+
+// PluginDamaged says "{name} 校验失败，请在「设置 → 插件」重新安装或回滚。"
+// in the language of msgs.
+func (msgs Messages) PluginDamaged(name string) string {
+	return Catalog.Format(msgs.locale, "pluginDamaged", map[string]any{"name": name})
+}
+
+// PluginProtocol says "插件通信协议不兼容。"
+// in the language the app shows.
+func PluginProtocol() string { return In(i18n.Locale()).PluginProtocol() }
+
+// PluginProtocol says "插件通信协议不兼容。"
+// in the language of msgs.
+func (msgs Messages) PluginProtocol() string {
+	return Catalog.Format(msgs.locale, "pluginProtocol", nil)
+}
+
+// PluginStopped says "插件进程已退出，请重新连接。"
+// in the language the app shows.
+func PluginStopped() string { return In(i18n.Locale()).PluginStopped() }
+
+// PluginStopped says "插件进程已退出，请重新连接。"
+// in the language of msgs.
+func (msgs Messages) PluginStopped() string {
+	return Catalog.Format(msgs.locale, "pluginStopped", nil)
+}
+
+// PluginInvalid says "插件包或目录校验失败，请检查文件、版本和系统平台。"
+// in the language the app shows.
+func PluginInvalid() string { return In(i18n.Locale()).PluginInvalid() }
+
+// PluginInvalid says "插件包或目录校验失败，请检查文件、版本和系统平台。"
+// in the language of msgs.
+func (msgs Messages) PluginInvalid() string {
+	return Catalog.Format(msgs.locale, "pluginInvalid", nil)
+}
+
+// PluginBusy says "请先断开使用此插件的连接或退出站点。"
+// in the language the app shows.
+func PluginBusy() string { return In(i18n.Locale()).PluginBusy() }
+
+// PluginBusy says "请先断开使用此插件的连接或退出站点。"
+// in the language of msgs.
+func (msgs Messages) PluginBusy() string {
+	return Catalog.Format(msgs.locale, "pluginBusy", nil)
+}
+
+// PluginOperationFailed says "插件操作失败，请检查网络和本地文件权限。"
+// in the language the app shows.
+func PluginOperationFailed() string { return In(i18n.Locale()).PluginOperationFailed() }
+
+// PluginOperationFailed says "插件操作失败，请检查网络和本地文件权限。"
+// in the language of msgs.
+func (msgs Messages) PluginOperationFailed() string {
+	return Catalog.Format(msgs.locale, "pluginOperationFailed", nil)
+}
+
+// PluginNoSource says "无法获取插件目录，请导入本地安装包。"
+// in the language the app shows.
+func PluginNoSource() string { return In(i18n.Locale()).PluginNoSource() }
+
+// PluginNoSource says "无法获取插件目录，请导入本地安装包。"
+// in the language of msgs.
+func (msgs Messages) PluginNoSource() string {
+	return Catalog.Format(msgs.locale, "pluginNoSource", nil)
+}
+
+// PluginCleanupFailed says "插件已变更，旧文件未能全部清理。"
+// in the language the app shows.
+func PluginCleanupFailed() string { return In(i18n.Locale()).PluginCleanupFailed() }
+
+// PluginCleanupFailed says "插件已变更，旧文件未能全部清理。"
+// in the language of msgs.
+func (msgs Messages) PluginCleanupFailed() string {
+	return Catalog.Format(msgs.locale, "pluginCleanupFailed", nil)
+}
+
+// PluginCatalogFailed says "本地插件目录不可用。请重新打包后点击「检查更新」。已安装插件仍可管理。"
+// in the language the app shows.
+func PluginCatalogFailed() string { return In(i18n.Locale()).PluginCatalogFailed() }
+
+// PluginCatalogFailed says "本地插件目录不可用。请重新打包后点击「检查更新」。已安装插件仍可管理。"
+// in the language of msgs.
+func (msgs Messages) PluginCatalogFailed() string {
+	return Catalog.Format(msgs.locale, "pluginCatalogFailed", nil)
+}
+
+// PluginStoreFailed says "插件安装记录读取失败，请检查应用数据目录。"
+// in the language the app shows.
+func PluginStoreFailed() string { return In(i18n.Locale()).PluginStoreFailed() }
+
+// PluginStoreFailed says "插件安装记录读取失败，请检查应用数据目录。"
+// in the language of msgs.
+func (msgs Messages) PluginStoreFailed() string {
+	return Catalog.Format(msgs.locale, "pluginStoreFailed", nil)
+}
+
+// PluginImport says "导入安装包"
+// in the language the app shows.
+func PluginImport() string { return In(i18n.Locale()).PluginImport() }
+
+// PluginImport says "导入安装包"
+// in the language of msgs.
+func (msgs Messages) PluginImport() string {
+	return Catalog.Format(msgs.locale, "pluginImport", nil)
+}
+
+// PluginFile says "插件安装包"
+// in the language the app shows.
+func PluginFile() string { return In(i18n.Locale()).PluginFile() }
+
+// PluginFile says "插件安装包"
+// in the language of msgs.
+func (msgs Messages) PluginFile() string {
+	return Catalog.Format(msgs.locale, "pluginFile", nil)
+}
+
+// PluginAccessNetwork says "直接访问网络及监听端口"
+// in the language the app shows.
+func PluginAccessNetwork() string { return In(i18n.Locale()).PluginAccessNetwork() }
+
+// PluginAccessNetwork says "直接访问网络及监听端口"
+// in the language of msgs.
+func (msgs Messages) PluginAccessNetwork() string {
+	return Catalog.Format(msgs.locale, "pluginAccessNetwork", nil)
+}
+
+// PluginAccessCredentials says "使用当前连接的凭据"
+// in the language the app shows.
+func PluginAccessCredentials() string { return In(i18n.Locale()).PluginAccessCredentials() }
+
+// PluginAccessCredentials says "使用当前连接的凭据"
+// in the language of msgs.
+func (msgs Messages) PluginAccessCredentials() string {
+	return Catalog.Format(msgs.locale, "pluginAccessCredentials", nil)
+}
+
+// PluginAccessTunnel says "建立隧道并转发流量"
+// in the language the app shows.
+func PluginAccessTunnel() string { return In(i18n.Locale()).PluginAccessTunnel() }
+
+// PluginAccessTunnel says "建立隧道并转发流量"
+// in the language of msgs.
+func (msgs Messages) PluginAccessTunnel() string {
+	return Catalog.Format(msgs.locale, "pluginAccessTunnel", nil)
+}
+
+// PluginAccessTemporary says "读写插件临时目录"
+// in the language the app shows.
+func PluginAccessTemporary() string { return In(i18n.Locale()).PluginAccessTemporary() }
+
+// PluginAccessTemporary says "读写插件临时目录"
+// in the language of msgs.
+func (msgs Messages) PluginAccessTemporary() string {
+	return Catalog.Format(msgs.locale, "pluginAccessTemporary", nil)
+}
+
+// PluginAccessIdentity says "读取和保存节点身份"
+// in the language the app shows.
+func PluginAccessIdentity() string { return In(i18n.Locale()).PluginAccessIdentity() }
+
+// PluginAccessIdentity says "读取和保存节点身份"
+// in the language of msgs.
+func (msgs Messages) PluginAccessIdentity() string {
+	return Catalog.Format(msgs.locale, "pluginAccessIdentity", nil)
+}
+
+// PluginAccessRoute says "通过宿主连接所选目标"
+// in the language the app shows.
+func PluginAccessRoute() string { return In(i18n.Locale()).PluginAccessRoute() }
+
+// PluginAccessRoute says "通过宿主连接所选目标"
+// in the language of msgs.
+func (msgs Messages) PluginAccessRoute() string {
+	return Catalog.Format(msgs.locale, "pluginAccessRoute", nil)
+}
+
+// PluginAccessChallenge says "处理登录验证"
+// in the language the app shows.
+func PluginAccessChallenge() string { return In(i18n.Locale()).PluginAccessChallenge() }
+
+// PluginAccessChallenge says "处理登录验证"
+// in the language of msgs.
+func (msgs Messages) PluginAccessChallenge() string {
+	return Catalog.Format(msgs.locale, "pluginAccessChallenge", nil)
+}
+
+// PluginAccessAssets says "读取授权资产"
+// in the language the app shows.
+func PluginAccessAssets() string { return In(i18n.Locale()).PluginAccessAssets() }
+
+// PluginAccessAssets says "读取授权资产"
+// in the language of msgs.
+func (msgs Messages) PluginAccessAssets() string {
+	return Catalog.Format(msgs.locale, "pluginAccessAssets", nil)
+}
+
+// PluginAccessTerminal says "收发终端数据"
+// in the language the app shows.
+func PluginAccessTerminal() string { return In(i18n.Locale()).PluginAccessTerminal() }
+
+// PluginAccessTerminal says "收发终端数据"
+// in the language of msgs.
+func (msgs Messages) PluginAccessTerminal() string {
+	return Catalog.Format(msgs.locale, "pluginAccessTerminal", nil)
+}
+
+// PluginAccessDisplay says "传输桌面画面"
+// in the language the app shows.
+func PluginAccessDisplay() string { return In(i18n.Locale()).PluginAccessDisplay() }
+
+// PluginAccessDisplay says "传输桌面画面"
+// in the language of msgs.
+func (msgs Messages) PluginAccessDisplay() string {
+	return Catalog.Format(msgs.locale, "pluginAccessDisplay", nil)
+}
+
+// PluginAccessInput says "处理键盘和鼠标输入"
+// in the language the app shows.
+func PluginAccessInput() string { return In(i18n.Locale()).PluginAccessInput() }
+
+// PluginAccessInput says "处理键盘和鼠标输入"
+// in the language of msgs.
+func (msgs Messages) PluginAccessInput() string {
+	return Catalog.Format(msgs.locale, "pluginAccessInput", nil)
+}
+
+// PluginAccessClipboard says "交换会话剪贴板内容"
+// in the language the app shows.
+func PluginAccessClipboard() string { return In(i18n.Locale()).PluginAccessClipboard() }
+
+// PluginAccessClipboard says "交换会话剪贴板内容"
+// in the language of msgs.
+func (msgs Messages) PluginAccessClipboard() string {
+	return Catalog.Format(msgs.locale, "pluginAccessClipboard", nil)
+}
+
+// PluginAccessCertificate says "请求核验远端证书"
+// in the language the app shows.
+func PluginAccessCertificate() string { return In(i18n.Locale()).PluginAccessCertificate() }
+
+// PluginAccessCertificate says "请求核验远端证书"
+// in the language of msgs.
+func (msgs Messages) PluginAccessCertificate() string {
+	return Catalog.Format(msgs.locale, "pluginAccessCertificate", nil)
+}
+
+// PluginAccessFiles says "文件访问"
+// in the language the app shows.
+func PluginAccessFiles() string { return In(i18n.Locale()).PluginAccessFiles() }
+
+// PluginAccessFiles says "文件访问"
+// in the language of msgs.
+func (msgs Messages) PluginAccessFiles() string {
+	return Catalog.Format(msgs.locale, "pluginAccessFiles", nil)
+}
+
+// PluginAccessProcess says "创建进程"
+// in the language the app shows.
+func PluginAccessProcess() string { return In(i18n.Locale()).PluginAccessProcess() }
+
+// PluginAccessProcess says "创建进程"
+// in the language of msgs.
+func (msgs Messages) PluginAccessProcess() string {
+	return Catalog.Format(msgs.locale, "pluginAccessProcess", nil)
+}
+
+// PluginAccessUnknown says "无法识别导入符号"
+// in the language the app shows.
+func PluginAccessUnknown() string { return In(i18n.Locale()).PluginAccessUnknown() }
+
+// PluginAccessUnknown says "无法识别导入符号"
+// in the language of msgs.
+func (msgs Messages) PluginAccessUnknown() string {
+	return Catalog.Format(msgs.locale, "pluginAccessUnknown", nil)
+}
+
+// PluginAccessOther says "未知调用"
+// in the language the app shows.
+func PluginAccessOther() string { return In(i18n.Locale()).PluginAccessOther() }
+
+// PluginAccessOther says "未知调用"
+// in the language of msgs.
+func (msgs Messages) PluginAccessOther() string {
+	return Catalog.Format(msgs.locale, "pluginAccessOther", nil)
+}
+
+// PluginDetails says "插件权限"
+// in the language the app shows.
+func PluginDetails() string { return In(i18n.Locale()).PluginDetails() }
+
+// PluginDetails says "插件权限"
+// in the language of msgs.
+func (msgs Messages) PluginDetails() string {
+	return Catalog.Format(msgs.locale, "pluginDetails", nil)
+}
+
+// PluginAgree says "同意并安装"
+// in the language the app shows.
+func PluginAgree() string { return In(i18n.Locale()).PluginAgree() }
+
+// PluginAgree says "同意并安装"
+// in the language of msgs.
+func (msgs Messages) PluginAgree() string {
+	return Catalog.Format(msgs.locale, "pluginAgree", nil)
+}
+
+// PluginAllow says "同意并启用"
+// in the language the app shows.
+func PluginAllow() string { return In(i18n.Locale()).PluginAllow() }
+
+// PluginAllow says "同意并启用"
+// in the language of msgs.
+func (msgs Messages) PluginAllow() string {
+	return Catalog.Format(msgs.locale, "pluginAllow", nil)
+}
+
+// PluginReviewTitle says "确认插件权限"
+// in the language the app shows.
+func PluginReviewTitle() string { return In(i18n.Locale()).PluginReviewTitle() }
+
+// PluginReviewTitle says "确认插件权限"
+// in the language of msgs.
+func (msgs Messages) PluginReviewTitle() string {
+	return Catalog.Format(msgs.locale, "pluginReviewTitle", nil)
+}
+
+// PluginReviewNote says "请仅安装可信来源的插件。Burrow …"
+// in the language the app shows.
+func PluginReviewNote() string { return In(i18n.Locale()).PluginReviewNote() }
+
+// PluginReviewNote says "请仅安装可信来源的插件。Burrow …"
+// in the language of msgs.
+func (msgs Messages) PluginReviewNote() string {
+	return Catalog.Format(msgs.locale, "pluginReviewNote", nil)
+}
+
+// PluginAccessAuthGroup says "登录与验证"
+// in the language the app shows.
+func PluginAccessAuthGroup() string { return In(i18n.Locale()).PluginAccessAuthGroup() }
+
+// PluginAccessAuthGroup says "登录与验证"
+// in the language of msgs.
+func (msgs Messages) PluginAccessAuthGroup() string {
+	return Catalog.Format(msgs.locale, "pluginAccessAuthGroup", nil)
+}
+
+// PluginAccessNetworkGroup says "网络连接"
+// in the language the app shows.
+func PluginAccessNetworkGroup() string { return In(i18n.Locale()).PluginAccessNetworkGroup() }
+
+// PluginAccessNetworkGroup says "网络连接"
+// in the language of msgs.
+func (msgs Messages) PluginAccessNetworkGroup() string {
+	return Catalog.Format(msgs.locale, "pluginAccessNetworkGroup", nil)
+}
+
+// PluginAccessSessionGroup says "远程会话"
+// in the language the app shows.
+func PluginAccessSessionGroup() string { return In(i18n.Locale()).PluginAccessSessionGroup() }
+
+// PluginAccessSessionGroup says "远程会话"
+// in the language of msgs.
+func (msgs Messages) PluginAccessSessionGroup() string {
+	return Catalog.Format(msgs.locale, "pluginAccessSessionGroup", nil)
+}
+
+// PluginAccessClipboardGroup says "剪贴板"
+// in the language the app shows.
+func PluginAccessClipboardGroup() string { return In(i18n.Locale()).PluginAccessClipboardGroup() }
+
+// PluginAccessClipboardGroup says "剪贴板"
+// in the language of msgs.
+func (msgs Messages) PluginAccessClipboardGroup() string {
+	return Catalog.Format(msgs.locale, "pluginAccessClipboardGroup", nil)
+}
+
+// PluginAccessStorageGroup says "文件与存储"
+// in the language the app shows.
+func PluginAccessStorageGroup() string { return In(i18n.Locale()).PluginAccessStorageGroup() }
+
+// PluginAccessStorageGroup says "文件与存储"
+// in the language of msgs.
+func (msgs Messages) PluginAccessStorageGroup() string {
+	return Catalog.Format(msgs.locale, "pluginAccessStorageGroup", nil)
+}
+
+// PluginAccessOtherGroup says "其他权限"
+// in the language the app shows.
+func PluginAccessOtherGroup() string { return In(i18n.Locale()).PluginAccessOtherGroup() }
+
+// PluginAccessOtherGroup says "其他权限"
+// in the language of msgs.
+func (msgs Messages) PluginAccessOtherGroup() string {
+	return Catalog.Format(msgs.locale, "pluginAccessOtherGroup", nil)
+}
+
+// PluginScanNetwork says "网络接口"
+// in the language the app shows.
+func PluginScanNetwork() string { return In(i18n.Locale()).PluginScanNetwork() }
+
+// PluginScanNetwork says "网络接口"
+// in the language of msgs.
+func (msgs Messages) PluginScanNetwork() string {
+	return Catalog.Format(msgs.locale, "pluginScanNetwork", nil)
+}
+
+// PluginScanClipboard says "剪贴板接口"
+// in the language the app shows.
+func PluginScanClipboard() string { return In(i18n.Locale()).PluginScanClipboard() }
+
+// PluginScanClipboard says "剪贴板接口"
+// in the language of msgs.
+func (msgs Messages) PluginScanClipboard() string {
+	return Catalog.Format(msgs.locale, "pluginScanClipboard", nil)
+}
+
+// PluginIntegrity says "完整性信息"
+// in the language the app shows.
+func PluginIntegrity() string { return In(i18n.Locale()).PluginIntegrity() }
+
+// PluginIntegrity says "完整性信息"
+// in the language of msgs.
+func (msgs Messages) PluginIntegrity() string {
+	return Catalog.Format(msgs.locale, "pluginIntegrity", nil)
+}
+
+// PluginDeclared says "声明的权限"
+// in the language the app shows.
+func PluginDeclared() string { return In(i18n.Locale()).PluginDeclared() }
+
+// PluginDeclared says "声明的权限"
+// in the language of msgs.
+func (msgs Messages) PluginDeclared() string {
+	return Catalog.Format(msgs.locale, "pluginDeclared", nil)
+}
+
+// PluginLegacy says "旧版安装包，以下权限由 Burrow 根据插件类型确定"
+// in the language the app shows.
+func PluginLegacy() string { return In(i18n.Locale()).PluginLegacy() }
+
+// PluginLegacy says "旧版安装包，以下权限由 Burrow 根据插件类型确定"
+// in the language of msgs.
+func (msgs Messages) PluginLegacy() string {
+	return Catalog.Format(msgs.locale, "pluginLegacy", nil)
+}
+
+// PluginScan says "原生代码扫描"
+// in the language the app shows.
+func PluginScan() string { return In(i18n.Locale()).PluginScan() }
+
+// PluginScan says "原生代码扫描"
+// in the language of msgs.
+func (msgs Messages) PluginScan() string {
+	return Catalog.Format(msgs.locale, "pluginScan", nil)
+}
+
+// PluginScanNote says "仅表示代码中可能包含相关接口，不代表实际使用，也不会额外授权。"
+// in the language the app shows.
+func PluginScanNote() string { return In(i18n.Locale()).PluginScanNote() }
+
+// PluginScanNote says "仅表示代码中可能包含相关接口，不代表实际使用，也不会额外授权。"
+// in the language of msgs.
+func (msgs Messages) PluginScanNote() string {
+	return Catalog.Format(msgs.locale, "pluginScanNote", nil)
+}
+
+// PluginObserved says "实际使用记录"
+// in the language the app shows.
+func PluginObserved() string { return In(i18n.Locale()).PluginObserved() }
+
+// PluginObserved says "实际使用记录"
+// in the language of msgs.
+func (msgs Messages) PluginObserved() string {
+	return Catalog.Format(msgs.locale, "pluginObserved", nil)
+}
+
+// PluginObserveNote says "仅记录宿主可见的调用，不包含所有系统调用。"
+// in the language the app shows.
+func PluginObserveNote() string { return In(i18n.Locale()).PluginObserveNote() }
+
+// PluginObserveNote says "仅记录宿主可见的调用，不包含所有系统调用。"
+// in the language of msgs.
+func (msgs Messages) PluginObserveNote() string {
+	return Catalog.Format(msgs.locale, "pluginObserveNote", nil)
+}
+
+// PluginNoUse says "尚无调用记录"
+// in the language the app shows.
+func PluginNoUse() string { return In(i18n.Locale()).PluginNoUse() }
+
+// PluginNoUse says "尚无调用记录"
+// in the language of msgs.
+func (msgs Messages) PluginNoUse() string {
+	return Catalog.Format(msgs.locale, "pluginNoUse", nil)
+}
+
+// PluginLastUse says "最近使用"
+// in the language the app shows.
+func PluginLastUse() string { return In(i18n.Locale()).PluginLastUse() }
+
+// PluginLastUse says "最近使用"
+// in the language of msgs.
+func (msgs Messages) PluginLastUse() string {
+	return Catalog.Format(msgs.locale, "pluginLastUse", nil)
+}
+
+// PluginDenied says "最近拒绝"
+// in the language the app shows.
+func PluginDenied() string { return In(i18n.Locale()).PluginDenied() }
+
+// PluginDenied says "最近拒绝"
+// in the language of msgs.
+func (msgs Messages) PluginDenied() string {
+	return Catalog.Format(msgs.locale, "pluginDenied", nil)
+}
+
+// PluginAuditError says "调用记录未能保存，重启后可能不完整。"
+// in the language the app shows.
+func PluginAuditError() string { return In(i18n.Locale()).PluginAuditError() }
+
+// PluginAuditError says "调用记录未能保存，重启后可能不完整。"
+// in the language of msgs.
+func (msgs Messages) PluginAuditError() string {
+	return Catalog.Format(msgs.locale, "pluginAuditError", nil)
+}
+
+// PluginNoAccess says "无"
+// in the language the app shows.
+func PluginNoAccess() string { return In(i18n.Locale()).PluginNoAccess() }
+
+// PluginNoAccess says "无"
+// in the language of msgs.
+func (msgs Messages) PluginNoAccess() string {
+	return Catalog.Format(msgs.locale, "pluginNoAccess", nil)
+}
+
+// PluginConsentRequired says "请在插件设置中确认权限。"
+// in the language the app shows.
+func PluginConsentRequired() string { return In(i18n.Locale()).PluginConsentRequired() }
+
+// PluginConsentRequired says "请在插件设置中确认权限。"
+// in the language of msgs.
+func (msgs Messages) PluginConsentRequired() string {
+	return Catalog.Format(msgs.locale, "pluginConsentRequired", nil)
+}
+
+// PluginInstall says "安装"
+// in the language the app shows.
+func PluginInstall() string { return In(i18n.Locale()).PluginInstall() }
+
+// PluginInstall says "安装"
+// in the language of msgs.
+func (msgs Messages) PluginInstall() string {
+	return Catalog.Format(msgs.locale, "pluginInstall", nil)
+}
+
+// PluginUninstall says "卸载"
+// in the language the app shows.
+func PluginUninstall() string { return In(i18n.Locale()).PluginUninstall() }
+
+// PluginUninstall says "卸载"
+// in the language of msgs.
+func (msgs Messages) PluginUninstall() string {
+	return Catalog.Format(msgs.locale, "pluginUninstall", nil)
+}
+
+// PluginRollback says "回滚"
+// in the language the app shows.
+func PluginRollback() string { return In(i18n.Locale()).PluginRollback() }
+
+// PluginRollback says "回滚"
+// in the language of msgs.
+func (msgs Messages) PluginRollback() string {
+	return Catalog.Format(msgs.locale, "pluginRollback", nil)
+}
+
+// PluginEnable says "启用"
+// in the language the app shows.
+func PluginEnable() string { return In(i18n.Locale()).PluginEnable() }
+
+// PluginEnable says "启用"
+// in the language of msgs.
+func (msgs Messages) PluginEnable() string {
+	return Catalog.Format(msgs.locale, "pluginEnable", nil)
+}
+
+// PluginDisable says "禁用"
+// in the language the app shows.
+func PluginDisable() string { return In(i18n.Locale()).PluginDisable() }
+
+// PluginDisable says "禁用"
+// in the language of msgs.
+func (msgs Messages) PluginDisable() string {
+	return Catalog.Format(msgs.locale, "pluginDisable", nil)
+}
+
+// PluginRepair says "重新安装"
+// in the language the app shows.
+func PluginRepair() string { return In(i18n.Locale()).PluginRepair() }
+
+// PluginRepair says "重新安装"
+// in the language of msgs.
+func (msgs Messages) PluginRepair() string {
+	return Catalog.Format(msgs.locale, "pluginRepair", nil)
+}
+
+// PluginRefresh says "检查更新"
+// in the language the app shows.
+func PluginRefresh() string { return In(i18n.Locale()).PluginRefresh() }
+
+// PluginRefresh says "检查更新"
+// in the language of msgs.
+func (msgs Messages) PluginRefresh() string {
+	return Catalog.Format(msgs.locale, "pluginRefresh", nil)
+}
+
+// PluginUpdate says "更新"
+// in the language the app shows.
+func PluginUpdate() string { return In(i18n.Locale()).PluginUpdate() }
+
+// PluginUpdate says "更新"
+// in the language of msgs.
+func (msgs Messages) PluginUpdate() string {
+	return Catalog.Format(msgs.locale, "pluginUpdate", nil)
+}
+
+// PluginAll says "全部"
+// in the language the app shows.
+func PluginAll() string { return In(i18n.Locale()).PluginAll() }
+
+// PluginAll says "全部"
+// in the language of msgs.
+func (msgs Messages) PluginAll() string {
+	return Catalog.Format(msgs.locale, "pluginAll", nil)
+}
+
+// PluginInstalled says "已安装"
+// in the language the app shows.
+func PluginInstalled() string { return In(i18n.Locale()).PluginInstalled() }
+
+// PluginInstalled says "已安装"
+// in the language of msgs.
+func (msgs Messages) PluginInstalled() string {
+	return Catalog.Format(msgs.locale, "pluginInstalled", nil)
+}
+
+// PluginUpdates says "可更新"
+// in the language the app shows.
+func PluginUpdates() string { return In(i18n.Locale()).PluginUpdates() }
+
+// PluginUpdates says "可更新"
+// in the language of msgs.
+func (msgs Messages) PluginUpdates() string {
+	return Catalog.Format(msgs.locale, "pluginUpdates", nil)
+}
+
+// PluginRemote says "远程会话"
+// in the language the app shows.
+func PluginRemote() string { return In(i18n.Locale()).PluginRemote() }
+
+// PluginRemote says "远程会话"
+// in the language of msgs.
+func (msgs Messages) PluginRemote() string {
+	return Catalog.Format(msgs.locale, "pluginRemote", nil)
+}
+
+// PluginReady says "已启用"
+// in the language the app shows.
+func PluginReady() string { return In(i18n.Locale()).PluginReady() }
+
+// PluginReady says "已启用"
+// in the language of msgs.
+func (msgs Messages) PluginReady() string {
+	return Catalog.Format(msgs.locale, "pluginReady", nil)
+}
+
+// PluginBroken says "校验失败"
+// in the language the app shows.
+func PluginBroken() string { return In(i18n.Locale()).PluginBroken() }
+
+// PluginBroken says "校验失败"
+// in the language of msgs.
+func (msgs Messages) PluginBroken() string {
+	return Catalog.Format(msgs.locale, "pluginBroken", nil)
+}
+
+// PluginOff says "已禁用"
+// in the language the app shows.
+func PluginOff() string { return In(i18n.Locale()).PluginOff() }
+
+// PluginOff says "已禁用"
+// in the language of msgs.
+func (msgs Messages) PluginOff() string {
+	return Catalog.Format(msgs.locale, "pluginOff", nil)
+}
+
+// PluginsEmpty says "尚未安装插件"
+// in the language the app shows.
+func PluginsEmpty() string { return In(i18n.Locale()).PluginsEmpty() }
+
+// PluginsEmpty says "尚未安装插件"
+// in the language of msgs.
+func (msgs Messages) PluginsEmpty() string {
+	return Catalog.Format(msgs.locale, "pluginsEmpty", nil)
+}
+
+// PluginsNoUpdates says "暂无可用更新，可点击「检查更新」刷新目录。"
+// in the language the app shows.
+func PluginsNoUpdates() string { return In(i18n.Locale()).PluginsNoUpdates() }
+
+// PluginsNoUpdates says "暂无可用更新，可点击「检查更新」刷新目录。"
+// in the language of msgs.
+func (msgs Messages) PluginsNoUpdates() string {
+	return Catalog.Format(msgs.locale, "pluginsNoUpdates", nil)
+}
+
+// PluginRunning says "运行中 · {count} 个实例"
+// in the language the app shows.
+func PluginRunning(count int) string { return In(i18n.Locale()).PluginRunning(count) }
+
+// PluginRunning says "运行中 · {count} 个实例"
+// in the language of msgs.
+func (msgs Messages) PluginRunning(count int) string {
+	return Catalog.Format(msgs.locale, "pluginRunning", map[string]any{"count": count})
+}
+
+// PluginRequired says "请安装或启用 {names}，以使用已有连接。"
+// in the language the app shows.
+func PluginRequired(names string) string { return In(i18n.Locale()).PluginRequired(names) }
+
+// PluginRequired says "请安装或启用 {names}，以使用已有连接。"
+// in the language of msgs.
+func (msgs Messages) PluginRequired(names string) string {
+	return Catalog.Format(msgs.locale, "pluginRequired", map[string]any{"names": names})
+}
+
+// PluginJMSDetail says "登录 JumpServer 并访问授权的 SSH、RDP 和 VNC 资产"
+// in the language the app shows.
+func PluginJMSDetail() string { return In(i18n.Locale()).PluginJMSDetail() }
+
+// PluginJMSDetail says "登录 JumpServer 并访问授权的 SSH、RDP 和 VNC 资产"
+// in the language of msgs.
+func (msgs Messages) PluginJMSDetail() string {
+	return Catalog.Format(msgs.locale, "pluginJMSDetail", nil)
+}
+
+// PluginVNCDetail says "通过 RFB 或 VeNCrypt 直连 VNC 远程桌面"
+// in the language the app shows.
+func PluginVNCDetail() string { return In(i18n.Locale()).PluginVNCDetail() }
+
+// PluginVNCDetail says "通过 RFB 或 VeNCrypt 直连 VNC 远程桌面"
+// in the language of msgs.
+func (msgs Messages) PluginVNCDetail() string {
+	return Catalog.Format(msgs.locale, "pluginVNCDetail", nil)
+}
+
+// PluginRDPDetail says "使用 IronRDP 连接本地目录中的远程桌面"
+// in the language the app shows.
+func PluginRDPDetail() string { return In(i18n.Locale()).PluginRDPDetail() }
+
+// PluginRDPDetail says "使用 IronRDP 连接本地目录中的远程桌面"
+// in the language of msgs.
+func (msgs Messages) PluginRDPDetail() string {
+	return Catalog.Format(msgs.locale, "pluginRDPDetail", nil)
+}
+
+// PluginGateways says "{count} 个网关"
+// in the language the app shows.
+func PluginGateways(count int) string { return In(i18n.Locale()).PluginGateways(count) }
+
+// PluginGateways says "{count} 个网关"
+// in the language of msgs.
+func (msgs Messages) PluginGateways(count int) string {
+	return Catalog.Format(msgs.locale, "pluginGateways", map[string]any{"count": count})
+}
+
+// PluginHosts says "{count} 台主机"
+// in the language the app shows.
+func PluginHosts(count int) string { return In(i18n.Locale()).PluginHosts(count) }
+
+// PluginHosts says "{count} 台主机"
+// in the language of msgs.
+func (msgs Messages) PluginHosts(count int) string {
+	return Catalog.Format(msgs.locale, "pluginHosts", map[string]any{"count": count})
+}
+
+// PluginSites says "{count} 个站点"
+// in the language the app shows.
+func PluginSites(count int) string { return In(i18n.Locale()).PluginSites(count) }
+
+// PluginSites says "{count} 个站点"
+// in the language of msgs.
+func (msgs Messages) PluginSites(count int) string {
+	return Catalog.Format(msgs.locale, "pluginSites", map[string]any{"count": count})
+}
+
+// PluginReturnVersion says "回滚到 {version}"
+// in the language the app shows.
+func PluginReturnVersion(version string) string {
+	return In(i18n.Locale()).PluginReturnVersion(version)
+}
+
+// PluginReturnVersion says "回滚到 {version}"
+// in the language of msgs.
+func (msgs Messages) PluginReturnVersion(version string) string {
+	return Catalog.Format(msgs.locale, "pluginReturnVersion", map[string]any{"version": version})
+}
+
+// PluginActions says "管理 {name}"
+// in the language the app shows.
+func PluginActions(name string) string { return In(i18n.Locale()).PluginActions(name) }
+
+// PluginActions says "管理 {name}"
+// in the language of msgs.
+func (msgs Messages) PluginActions(name string) string {
+	return Catalog.Format(msgs.locale, "pluginActions", map[string]any{"name": name})
+}
+
+// PluginKeep says "关联的连接将暂时不可用。原有配置和凭据会保留。"
+// in the language the app shows.
+func PluginKeep() string { return In(i18n.Locale()).PluginKeep() }
+
+// PluginKeep says "关联的连接将暂时不可用。原有配置和凭据会保留。"
+// in the language of msgs.
+func (msgs Messages) PluginKeep() string {
+	return Catalog.Format(msgs.locale, "pluginKeep", nil)
+}
+
 // ForwardTitle says "端口转发"
 // in the language the app shows.
 func ForwardTitle() string { return In(i18n.Locale()).ForwardTitle() }
@@ -1416,11 +2378,11 @@ func (msgs Messages) MessageChangePassword2() string {
 	return Catalog.Format(msgs.locale, "messageChangePassword2", nil)
 }
 
-// MessageRenameGroup says "修改组名"
+// MessageRenameGroup says "编辑分组"
 // in the language the app shows.
 func MessageRenameGroup() string { return In(i18n.Locale()).MessageRenameGroup() }
 
-// MessageRenameGroup says "修改组名"
+// MessageRenameGroup says "编辑分组"
 // in the language of msgs.
 func (msgs Messages) MessageRenameGroup() string {
 	return Catalog.Format(msgs.locale, "messageRenameGroup", nil)
@@ -2642,6 +3604,66 @@ func (msgs Messages) MessageNewSession() string {
 	return Catalog.Format(msgs.locale, "messageNewSession", nil)
 }
 
+// GroupNewChild says "新建子分组"
+// in the language the app shows.
+func GroupNewChild() string { return In(i18n.Locale()).GroupNewChild() }
+
+// GroupNewChild says "新建子分组"
+// in the language of msgs.
+func (msgs Messages) GroupNewChild() string {
+	return Catalog.Format(msgs.locale, "groupNewChild", nil)
+}
+
+// GroupRoot says "顶层"
+// in the language the app shows.
+func GroupRoot() string { return In(i18n.Locale()).GroupRoot() }
+
+// GroupRoot says "顶层"
+// in the language of msgs.
+func (msgs Messages) GroupRoot() string {
+	return Catalog.Format(msgs.locale, "groupRoot", nil)
+}
+
+// GroupParent says "上级分组"
+// in the language the app shows.
+func GroupParent() string { return In(i18n.Locale()).GroupParent() }
+
+// GroupParent says "上级分组"
+// in the language of msgs.
+func (msgs Messages) GroupParent() string {
+	return Catalog.Format(msgs.locale, "groupParent", nil)
+}
+
+// GroupPromotionConflict says "子分组「%s」提升后会与同级分组重名，请先将它改名或移走。"
+// in the language the app shows.
+func GroupPromotionConflict() string { return In(i18n.Locale()).GroupPromotionConflict() }
+
+// GroupPromotionConflict says "子分组「%s」提升后会与同级分组重名，请先将它改名或移走。"
+// in the language of msgs.
+func (msgs Messages) GroupPromotionConflict() string {
+	return Catalog.Format(msgs.locale, "groupPromotionConflict", nil)
+}
+
+// GroupPromoteChildren says "子分组将提升一级，组内会话保持不变。"
+// in the language the app shows.
+func GroupPromoteChildren() string { return In(i18n.Locale()).GroupPromoteChildren() }
+
+// GroupPromoteChildren says "子分组将提升一级，组内会话保持不变。"
+// in the language of msgs.
+func (msgs Messages) GroupPromoteChildren() string {
+	return Catalog.Format(msgs.locale, "groupPromoteChildren", nil)
+}
+
+// GroupInvalidParent says "请选择同一目录下的有效上级分组，最多支持三级分组。"
+// in the language the app shows.
+func GroupInvalidParent() string { return In(i18n.Locale()).GroupInvalidParent() }
+
+// GroupInvalidParent says "请选择同一目录下的有效上级分组，最多支持三级分组。"
+// in the language of msgs.
+func (msgs Messages) GroupInvalidParent() string {
+	return Catalog.Format(msgs.locale, "groupInvalidParent", nil)
+}
+
 // MessageNewGroup says "新建分组"
 // in the language the app shows.
 func MessageNewGroup() string { return In(i18n.Locale()).MessageNewGroup() }
@@ -3484,11 +4506,11 @@ func (msgs Messages) MessageAccessibility() string {
 	return Catalog.Format(msgs.locale, "messageAccessibility", nil)
 }
 
-// MessageEnterANewGroupName says "输入新的分组名称。"
+// MessageEnterANewGroupName says "可修改分组名称或调整上级分组。"
 // in the language the app shows.
 func MessageEnterANewGroupName() string { return In(i18n.Locale()).MessageEnterANewGroupName() }
 
-// MessageEnterANewGroupName says "输入新的分组名称。"
+// MessageEnterANewGroupName says "可修改分组名称或调整上级分组。"
 // in the language of msgs.
 func (msgs Messages) MessageEnterANewGroupName() string {
 	return Catalog.Format(msgs.locale, "messageEnterANewGroupName", nil)
@@ -3672,11 +4694,11 @@ func (msgs Messages) MessageRename2() string {
 	return Catalog.Format(msgs.locale, "messageRename2", nil)
 }
 
-// MessageRenameGroup2 says "重命名分组"
+// MessageRenameGroup2 says "编辑分组"
 // in the language the app shows.
 func MessageRenameGroup2() string { return In(i18n.Locale()).MessageRenameGroup2() }
 
-// MessageRenameGroup2 says "重命名分组"
+// MessageRenameGroup2 says "编辑分组"
 // in the language of msgs.
 func (msgs Messages) MessageRenameGroup2() string {
 	return Catalog.Format(msgs.locale, "messageRenameGroup2", nil)
@@ -10976,16 +11998,6 @@ func (msgs Messages) MessageNewFtpSftpSession() string {
 	return Catalog.Format(msgs.locale, "messageNewFtpSftpSession", nil)
 }
 
-// MessageNewSshSession says "新建 SSH 会话"
-// in the language the app shows.
-func MessageNewSshSession() string { return In(i18n.Locale()).MessageNewSshSession() }
-
-// MessageNewSshSession says "新建 SSH 会话"
-// in the language of msgs.
-func (msgs Messages) MessageNewSshSession() string {
-	return Catalog.Format(msgs.locale, "messageNewSshSession", nil)
-}
-
 // MessageTerminalSessionAppearsUnderSessionsAfterSaving says "终端会话 · 保存后出现在左侧「会话」"
 // in the language the app shows.
 func MessageTerminalSessionAppearsUnderSessionsAfterSaving() string {
@@ -12774,16 +13786,6 @@ func MessageDragAHostFromTheSidebarIntoATerminalPane() string {
 // in the language of msgs.
 func (msgs Messages) MessageDragAHostFromTheSidebarIntoATerminalPane() string {
 	return Catalog.Format(msgs.locale, "messageDragAHostFromTheSidebarIntoATerminalPane", nil)
-}
-
-// MessageAddSshHost says "添加 SSH 主机"
-// in the language the app shows.
-func MessageAddSshHost() string { return In(i18n.Locale()).MessageAddSshHost() }
-
-// MessageAddSshHost says "添加 SSH 主机"
-// in the language of msgs.
-func (msgs Messages) MessageAddSshHost() string {
-	return Catalog.Format(msgs.locale, "messageAddSshHost", nil)
 }
 
 // MessageDragPane says "拖动窗格 "
@@ -19290,4 +20292,1544 @@ func MessageTerminalInputDroppedDetail() string {
 // in the language of msgs.
 func (msgs Messages) MessageTerminalInputDroppedDetail() string {
 	return Catalog.Format(msgs.locale, "messageTerminalInputDroppedDetail", nil)
+}
+
+// RemoteKokoProtocol says "JumpServer 终端消息格式不匹配，请核对服务端版本。"
+// in the language the app shows.
+func RemoteKokoProtocol() string { return In(i18n.Locale()).RemoteKokoProtocol() }
+
+// RemoteKokoProtocol says "JumpServer 终端消息格式不匹配，请核对服务端版本。"
+// in the language of msgs.
+func (msgs Messages) RemoteKokoProtocol() string {
+	return Catalog.Format(msgs.locale, "remoteKokoProtocol", nil)
+}
+
+// RemoteDisconnected says "远程会话已被服务端中断。"
+// in the language the app shows.
+func RemoteDisconnected() string { return In(i18n.Locale()).RemoteDisconnected() }
+
+// RemoteDisconnected says "远程会话已被服务端中断。"
+// in the language of msgs.
+func (msgs Messages) RemoteDisconnected() string {
+	return Catalog.Format(msgs.locale, "remoteDisconnected", nil)
+}
+
+// RemoteUnsupported says "此连接方式暂不支持。"
+// in the language the app shows.
+func RemoteUnsupported() string { return In(i18n.Locale()).RemoteUnsupported() }
+
+// RemoteUnsupported says "此连接方式暂不支持。"
+// in the language of msgs.
+func (msgs Messages) RemoteUnsupported() string {
+	return Catalog.Format(msgs.locale, "remoteUnsupported", nil)
+}
+
+// JmsInvalidSource says "请检查 HTTPS 站点地址、名称和用户名。"
+// in the language the app shows.
+func JmsInvalidSource() string { return In(i18n.Locale()).JmsInvalidSource() }
+
+// JmsInvalidSource says "请检查 HTTPS 站点地址、名称和用户名。"
+// in the language of msgs.
+func (msgs Messages) JmsInvalidSource() string {
+	return Catalog.Format(msgs.locale, "jmsInvalidSource", nil)
+}
+
+// JmsNetwork says "无法连接 JumpServer，请检查网关、网络和 TLS 证书。"
+// in the language the app shows.
+func JmsNetwork() string { return In(i18n.Locale()).JmsNetwork() }
+
+// JmsNetwork says "无法连接 JumpServer，请检查网关、网络和 TLS 证书。"
+// in the language of msgs.
+func (msgs Messages) JmsNetwork() string {
+	return Catalog.Format(msgs.locale, "jmsNetwork", nil)
+}
+
+// JmsDenied says "此身份未获准连接，或授权已过期。"
+// in the language the app shows.
+func JmsDenied() string { return In(i18n.Locale()).JmsDenied() }
+
+// JmsDenied says "此身份未获准连接，或授权已过期。"
+// in the language of msgs.
+func (msgs Messages) JmsDenied() string {
+	return Catalog.Format(msgs.locale, "jmsDenied", nil)
+}
+
+// JmsInvalidReply says "JumpServer 响应格式不兼容。"
+// in the language the app shows.
+func JmsInvalidReply() string { return In(i18n.Locale()).JmsInvalidReply() }
+
+// JmsInvalidReply says "JumpServer 响应格式不兼容。"
+// in the language of msgs.
+func (msgs Messages) JmsInvalidReply() string {
+	return Catalog.Format(msgs.locale, "jmsInvalidReply", nil)
+}
+
+// JmsHTTP says "JumpServer 请求失败（HTTP %d）。"
+// in the language the app shows.
+func JmsHTTP() string { return In(i18n.Locale()).JmsHTTP() }
+
+// JmsHTTP says "JumpServer 请求失败（HTTP %d）。"
+// in the language of msgs.
+func (msgs Messages) JmsHTTP() string {
+	return Catalog.Format(msgs.locale, "jmsHTTP", nil)
+}
+
+// JmsSignInRequired says "请在资产侧栏重新登录 JumpServer。"
+// in the language the app shows.
+func JmsSignInRequired() string { return In(i18n.Locale()).JmsSignInRequired() }
+
+// JmsSignInRequired says "请在资产侧栏重新登录 JumpServer。"
+// in the language of msgs.
+func (msgs Messages) JmsSignInRequired() string {
+	return Catalog.Format(msgs.locale, "jmsSignInRequired", nil)
+}
+
+// JmsNoOrganizations says "没有可访问的 JumpServer 工作台组织。"
+// in the language the app shows.
+func JmsNoOrganizations() string { return In(i18n.Locale()).JmsNoOrganizations() }
+
+// JmsNoOrganizations says "没有可访问的 JumpServer 工作台组织。"
+// in the language of msgs.
+func (msgs Messages) JmsNoOrganizations() string {
+	return Catalog.Format(msgs.locale, "jmsNoOrganizations", nil)
+}
+
+// JmsNoMethods says "没有可用的托管账号或 Web 连接方式。"
+// in the language the app shows.
+func JmsNoMethods() string { return In(i18n.Locale()).JmsNoMethods() }
+
+// JmsNoMethods says "没有可用的托管账号或 Web 连接方式。"
+// in the language of msgs.
+func (msgs Messages) JmsNoMethods() string {
+	return Catalog.Format(msgs.locale, "jmsNoMethods", nil)
+}
+
+// JmsUnsupportedCheck says "暂不支持此验证方式，请通过 JumpServer 访问。"
+// in the language the app shows.
+func JmsUnsupportedCheck() string { return In(i18n.Locale()).JmsUnsupportedCheck() }
+
+// JmsUnsupportedCheck says "暂不支持此验证方式，请通过 JumpServer 访问。"
+// in the language of msgs.
+func (msgs Messages) JmsUnsupportedCheck() string {
+	return Catalog.Format(msgs.locale, "jmsUnsupportedCheck", nil)
+}
+
+// JmsUntrustedEndpoint says "连接节点不在此站点的信任范围内。"
+// in the language the app shows.
+func JmsUntrustedEndpoint() string { return In(i18n.Locale()).JmsUntrustedEndpoint() }
+
+// JmsUntrustedEndpoint says "连接节点不在此站点的信任范围内。"
+// in the language of msgs.
+func (msgs Messages) JmsUntrustedEndpoint() string {
+	return Catalog.Format(msgs.locale, "jmsUntrustedEndpoint", nil)
+}
+
+// JmsWebSocket says "无法建立 JumpServer 会话，请检查连接节点和服务端版本。"
+// in the language the app shows.
+func JmsWebSocket() string { return In(i18n.Locale()).JmsWebSocket() }
+
+// JmsWebSocket says "无法建立 JumpServer 会话，请检查连接节点和服务端版本。"
+// in the language of msgs.
+func (msgs Messages) JmsWebSocket() string {
+	return Catalog.Format(msgs.locale, "jmsWebSocket", nil)
+}
+
+// JmsAdd says "添加 JumpServer"
+// in the language the app shows.
+func JmsAdd() string { return In(i18n.Locale()).JmsAdd() }
+
+// JmsAdd says "添加 JumpServer"
+// in the language of msgs.
+func (msgs Messages) JmsAdd() string {
+	return Catalog.Format(msgs.locale, "jmsAdd", nil)
+}
+
+// JmsEdit says "编辑 JumpServer"
+// in the language the app shows.
+func JmsEdit() string { return In(i18n.Locale()).JmsEdit() }
+
+// JmsEdit says "编辑 JumpServer"
+// in the language of msgs.
+func (msgs Messages) JmsEdit() string {
+	return Catalog.Format(msgs.locale, "jmsEdit", nil)
+}
+
+// JmsRemove says "移除 JumpServer"
+// in the language the app shows.
+func JmsRemove() string { return In(i18n.Locale()).JmsRemove() }
+
+// JmsRemove says "移除 JumpServer"
+// in the language of msgs.
+func (msgs Messages) JmsRemove() string {
+	return Catalog.Format(msgs.locale, "jmsRemove", nil)
+}
+
+// JmsRemoveHint says "此操作会断开本站会话并移除本地配置。堡垒机上的资产将保留。"
+// in the language the app shows.
+func JmsRemoveHint() string { return In(i18n.Locale()).JmsRemoveHint() }
+
+// JmsRemoveHint says "此操作会断开本站会话并移除本地配置。堡垒机上的资产将保留。"
+// in the language of msgs.
+func (msgs Messages) JmsRemoveHint() string {
+	return Catalog.Format(msgs.locale, "jmsRemoveHint", nil)
+}
+
+// JmsIssuerChanged says "变更站点地址需要添加新来源。"
+// in the language the app shows.
+func JmsIssuerChanged() string { return In(i18n.Locale()).JmsIssuerChanged() }
+
+// JmsIssuerChanged says "变更站点地址需要添加新来源。"
+// in the language of msgs.
+func (msgs Messages) JmsIssuerChanged() string {
+	return Catalog.Format(msgs.locale, "jmsIssuerChanged", nil)
+}
+
+// JmsSite says "站点地址"
+// in the language the app shows.
+func JmsSite() string { return In(i18n.Locale()).JmsSite() }
+
+// JmsSite says "站点地址"
+// in the language of msgs.
+func (msgs Messages) JmsSite() string {
+	return Catalog.Format(msgs.locale, "jmsSite", nil)
+}
+
+// JmsConnector says "连接节点"
+// in the language the app shows.
+func JmsConnector() string { return In(i18n.Locale()).JmsConnector() }
+
+// JmsConnector says "连接节点"
+// in the language of msgs.
+func (msgs Messages) JmsConnector() string {
+	return Catalog.Format(msgs.locale, "jmsConnector", nil)
+}
+
+// JmsConnectorHint says "连接节点会收到访问令牌，仅填写管理员指定的 HTTPS 地址。"
+// in the language the app shows.
+func JmsConnectorHint() string { return In(i18n.Locale()).JmsConnectorHint() }
+
+// JmsConnectorHint says "连接节点会收到访问令牌，仅填写管理员指定的 HTTPS 地址。"
+// in the language of msgs.
+func (msgs Messages) JmsConnectorHint() string {
+	return Catalog.Format(msgs.locale, "jmsConnectorHint", nil)
+}
+
+// JmsLogin says "登录"
+// in the language the app shows.
+func JmsLogin() string { return In(i18n.Locale()).JmsLogin() }
+
+// JmsLogin says "登录"
+// in the language of msgs.
+func (msgs Messages) JmsLogin() string {
+	return Catalog.Format(msgs.locale, "jmsLogin", nil)
+}
+
+// JmsLogout says "退出此站点"
+// in the language the app shows.
+func JmsLogout() string { return In(i18n.Locale()).JmsLogout() }
+
+// JmsLogout says "退出此站点"
+// in the language of msgs.
+func (msgs Messages) JmsLogout() string {
+	return Catalog.Format(msgs.locale, "jmsLogout", nil)
+}
+
+// JmsSigningIn says "正在登录…"
+// in the language the app shows.
+func JmsSigningIn() string { return In(i18n.Locale()).JmsSigningIn() }
+
+// JmsSigningIn says "正在登录…"
+// in the language of msgs.
+func (msgs Messages) JmsSigningIn() string {
+	return Catalog.Format(msgs.locale, "jmsSigningIn", nil)
+}
+
+// JmsOrg says "组织"
+// in the language the app shows.
+func JmsOrg() string { return In(i18n.Locale()).JmsOrg() }
+
+// JmsOrg says "组织"
+// in the language of msgs.
+func (msgs Messages) JmsOrg() string {
+	return Catalog.Format(msgs.locale, "jmsOrg", nil)
+}
+
+// JmsChoose says "选择连接方式和账号"
+// in the language the app shows.
+func JmsChoose() string { return In(i18n.Locale()).JmsChoose() }
+
+// JmsChoose says "选择连接方式和账号"
+// in the language of msgs.
+func (msgs Messages) JmsChoose() string {
+	return Catalog.Format(msgs.locale, "jmsChoose", nil)
+}
+
+// JmsLoad says "正在加载资产…"
+// in the language the app shows.
+func JmsLoad() string { return In(i18n.Locale()).JmsLoad() }
+
+// JmsLoad says "正在加载资产…"
+// in the language of msgs.
+func (msgs Messages) JmsLoad() string {
+	return Catalog.Format(msgs.locale, "jmsLoad", nil)
+}
+
+// JmsSearch says "搜索主机和已授权资产"
+// in the language the app shows.
+func JmsSearch() string { return In(i18n.Locale()).JmsSearch() }
+
+// JmsSearch says "搜索主机和已授权资产"
+// in the language of msgs.
+func (msgs Messages) JmsSearch() string {
+	return Catalog.Format(msgs.locale, "jmsSearch", nil)
+}
+
+// JmsEmpty says "未找到已授权的资产"
+// in the language the app shows.
+func JmsEmpty() string { return In(i18n.Locale()).JmsEmpty() }
+
+// JmsEmpty says "未找到已授权的资产"
+// in the language of msgs.
+func (msgs Messages) JmsEmpty() string {
+	return Catalog.Format(msgs.locale, "jmsEmpty", nil)
+}
+
+// JmsPrevious says "上一页"
+// in the language the app shows.
+func JmsPrevious() string { return In(i18n.Locale()).JmsPrevious() }
+
+// JmsPrevious says "上一页"
+// in the language of msgs.
+func (msgs Messages) JmsPrevious() string {
+	return Catalog.Format(msgs.locale, "jmsPrevious", nil)
+}
+
+// JmsNext says "下一页"
+// in the language the app shows.
+func JmsNext() string { return In(i18n.Locale()).JmsNext() }
+
+// JmsNext says "下一页"
+// in the language of msgs.
+func (msgs Messages) JmsNext() string {
+	return Catalog.Format(msgs.locale, "jmsNext", nil)
+}
+
+// JmsCount says "第 %d–%d 项，共 %d 项"
+// in the language the app shows.
+func JmsCount() string { return In(i18n.Locale()).JmsCount() }
+
+// JmsCount says "第 %d–%d 项，共 %d 项"
+// in the language of msgs.
+func (msgs Messages) JmsCount() string {
+	return Catalog.Format(msgs.locale, "jmsCount", nil)
+}
+
+// JmsClipboard says "允许使用剪贴板（受堡垒机策略限制）"
+// in the language the app shows.
+func JmsClipboard() string { return In(i18n.Locale()).JmsClipboard() }
+
+// JmsClipboard says "允许使用剪贴板（受堡垒机策略限制）"
+// in the language of msgs.
+func (msgs Messages) JmsClipboard() string {
+	return Catalog.Format(msgs.locale, "jmsClipboard", nil)
+}
+
+// JmsExpired says "访问权限已过期"
+// in the language the app shows.
+func JmsExpired() string { return In(i18n.Locale()).JmsExpired() }
+
+// JmsExpired says "访问权限已过期"
+// in the language of msgs.
+func (msgs Messages) JmsExpired() string {
+	return Catalog.Format(msgs.locale, "jmsExpired", nil)
+}
+
+// JmsPaused says "会话已暂停"
+// in the language the app shows.
+func JmsPaused() string { return In(i18n.Locale()).JmsPaused() }
+
+// JmsPaused says "会话已暂停"
+// in the language of msgs.
+func (msgs Messages) JmsPaused() string {
+	return Catalog.Format(msgs.locale, "jmsPaused", nil)
+}
+
+// JmsWaiting says "等待审批"
+// in the language the app shows.
+func JmsWaiting() string { return In(i18n.Locale()).JmsWaiting() }
+
+// JmsWaiting says "等待审批"
+// in the language of msgs.
+func (msgs Messages) JmsWaiting() string {
+	return Catalog.Format(msgs.locale, "jmsWaiting", nil)
+}
+
+// JmsReason says "请输入连接理由"
+// in the language the app shows.
+func JmsReason() string { return In(i18n.Locale()).JmsReason() }
+
+// JmsReason says "请输入连接理由"
+// in the language of msgs.
+func (msgs Messages) JmsReason() string {
+	return Catalog.Format(msgs.locale, "jmsReason", nil)
+}
+
+// JmsReview says "此连接需要审批，提交后请等待管理员确认。"
+// in the language the app shows.
+func JmsReview() string { return In(i18n.Locale()).JmsReview() }
+
+// JmsReview says "此连接需要审批，提交后请等待管理员确认。"
+// in the language of msgs.
+func (msgs Messages) JmsReview() string {
+	return Catalog.Format(msgs.locale, "jmsReview", nil)
+}
+
+// JmsCode says "验证码"
+// in the language the app shows.
+func JmsCode() string { return In(i18n.Locale()).JmsCode() }
+
+// JmsCode says "验证码"
+// in the language of msgs.
+func (msgs Messages) JmsCode() string {
+	return Catalog.Format(msgs.locale, "jmsCode", nil)
+}
+
+// JmsContinue says "继续"
+// in the language the app shows.
+func JmsContinue() string { return In(i18n.Locale()).JmsContinue() }
+
+// JmsContinue says "继续"
+// in the language of msgs.
+func (msgs Messages) JmsContinue() string {
+	return Catalog.Format(msgs.locale, "jmsContinue", nil)
+}
+
+// JmsLoadError says "无法读取 JumpServer 配置"
+// in the language the app shows.
+func JmsLoadError() string { return In(i18n.Locale()).JmsLoadError() }
+
+// JmsLoadError says "无法读取 JumpServer 配置"
+// in the language of msgs.
+func (msgs Messages) JmsLoadError() string {
+	return Catalog.Format(msgs.locale, "jmsLoadError", nil)
+}
+
+// RemoteInputOverflow says "输入队列已满，已断开连接以释放远端按键。"
+// in the language the app shows.
+func RemoteInputOverflow() string { return In(i18n.Locale()).RemoteInputOverflow() }
+
+// RemoteInputOverflow says "输入队列已满，已断开连接以释放远端按键。"
+// in the language of msgs.
+func (msgs Messages) RemoteInputOverflow() string {
+	return Catalog.Format(msgs.locale, "remoteInputOverflow", nil)
+}
+
+// RemoteInvalidSize says "远端画面超出支持的尺寸。"
+// in the language the app shows.
+func RemoteInvalidSize() string { return In(i18n.Locale()).RemoteInvalidSize() }
+
+// RemoteInvalidSize says "远端画面超出支持的尺寸。"
+// in the language of msgs.
+func (msgs Messages) RemoteInvalidSize() string {
+	return Catalog.Format(msgs.locale, "remoteInvalidSize", nil)
+}
+
+// RemoteInvalidOptions says "请检查远程桌面连接选项。"
+// in the language the app shows.
+func RemoteInvalidOptions() string { return In(i18n.Locale()).RemoteInvalidOptions() }
+
+// RemoteInvalidOptions says "请检查远程桌面连接选项。"
+// in the language of msgs.
+func (msgs Messages) RemoteInvalidOptions() string {
+	return Catalog.Format(msgs.locale, "remoteInvalidOptions", nil)
+}
+
+// RemoteProtocolLocked says "已有连接不能切换桌面协议，请新建会话。"
+// in the language the app shows.
+func RemoteProtocolLocked() string { return In(i18n.Locale()).RemoteProtocolLocked() }
+
+// RemoteProtocolLocked says "已有连接不能切换桌面协议，请新建会话。"
+// in the language of msgs.
+func (msgs Messages) RemoteProtocolLocked() string {
+	return Catalog.Format(msgs.locale, "remoteProtocolLocked", nil)
+}
+
+// RemoteEnterPassword says "输入远程桌面密码"
+// in the language the app shows.
+func RemoteEnterPassword() string { return In(i18n.Locale()).RemoteEnterPassword() }
+
+// RemoteEnterPassword says "输入远程桌面密码"
+// in the language of msgs.
+func (msgs Messages) RemoteEnterPassword() string {
+	return Catalog.Format(msgs.locale, "remoteEnterPassword", nil)
+}
+
+// RemoteSessionNew says "新建远程会话"
+// in the language the app shows.
+func RemoteSessionNew() string { return In(i18n.Locale()).RemoteSessionNew() }
+
+// RemoteSessionNew says "新建远程会话"
+// in the language of msgs.
+func (msgs Messages) RemoteSessionNew() string {
+	return Catalog.Format(msgs.locale, "remoteSessionNew", nil)
+}
+
+// RemoteDesktop says "远程桌面"
+// in the language the app shows.
+func RemoteDesktop() string { return In(i18n.Locale()).RemoteDesktop() }
+
+// RemoteDesktop says "远程桌面"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktop() string {
+	return Catalog.Format(msgs.locale, "remoteDesktop", nil)
+}
+
+// RemoteReadOnly says "仅查看"
+// in the language the app shows.
+func RemoteReadOnly() string { return In(i18n.Locale()).RemoteReadOnly() }
+
+// RemoteReadOnly says "仅查看"
+// in the language of msgs.
+func (msgs Messages) RemoteReadOnly() string {
+	return Catalog.Format(msgs.locale, "remoteReadOnly", nil)
+}
+
+// RemoteScale says "显示模式"
+// in the language the app shows.
+func RemoteScale() string { return In(i18n.Locale()).RemoteScale() }
+
+// RemoteScale says "显示模式"
+// in the language of msgs.
+func (msgs Messages) RemoteScale() string {
+	return Catalog.Format(msgs.locale, "remoteScale", nil)
+}
+
+// RemoteFit says "适应窗格"
+// in the language the app shows.
+func RemoteFit() string { return In(i18n.Locale()).RemoteFit() }
+
+// RemoteFit says "适应窗格"
+// in the language of msgs.
+func (msgs Messages) RemoteFit() string {
+	return Catalog.Format(msgs.locale, "remoteFit", nil)
+}
+
+// RemoteActual says "原始像素"
+// in the language the app shows.
+func RemoteActual() string { return In(i18n.Locale()).RemoteActual() }
+
+// RemoteActual says "原始像素"
+// in the language of msgs.
+func (msgs Messages) RemoteActual() string {
+	return Catalog.Format(msgs.locale, "remoteActual", nil)
+}
+
+// RemoteAuto says "随窗格调整分辨率"
+// in the language the app shows.
+func RemoteAuto() string { return In(i18n.Locale()).RemoteAuto() }
+
+// RemoteAuto says "随窗格调整分辨率"
+// in the language of msgs.
+func (msgs Messages) RemoteAuto() string {
+	return Catalog.Format(msgs.locale, "remoteAuto", nil)
+}
+
+// RemoteFixed says "固定分辨率"
+// in the language the app shows.
+func RemoteFixed() string { return In(i18n.Locale()).RemoteFixed() }
+
+// RemoteFixed says "固定分辨率"
+// in the language of msgs.
+func (msgs Messages) RemoteFixed() string {
+	return Catalog.Format(msgs.locale, "remoteFixed", nil)
+}
+
+// RemoteResolution says "分辨率"
+// in the language the app shows.
+func RemoteResolution() string { return In(i18n.Locale()).RemoteResolution() }
+
+// RemoteResolution says "分辨率"
+// in the language of msgs.
+func (msgs Messages) RemoteResolution() string {
+	return Catalog.Format(msgs.locale, "remoteResolution", nil)
+}
+
+// RemoteClipboard says "文本剪贴板"
+// in the language the app shows.
+func RemoteClipboard() string { return In(i18n.Locale()).RemoteClipboard() }
+
+// RemoteClipboard says "文本剪贴板"
+// in the language of msgs.
+func (msgs Messages) RemoteClipboard() string {
+	return Catalog.Format(msgs.locale, "remoteClipboard", nil)
+}
+
+// RemoteCopy says "远程 → 本地"
+// in the language the app shows.
+func RemoteCopy() string { return In(i18n.Locale()).RemoteCopy() }
+
+// RemoteCopy says "远程 → 本地"
+// in the language of msgs.
+func (msgs Messages) RemoteCopy() string {
+	return Catalog.Format(msgs.locale, "remoteCopy", nil)
+}
+
+// RemotePaste says "本地 → 远程"
+// in the language the app shows.
+func RemotePaste() string { return In(i18n.Locale()).RemotePaste() }
+
+// RemotePaste says "本地 → 远程"
+// in the language of msgs.
+func (msgs Messages) RemotePaste() string {
+	return Catalog.Format(msgs.locale, "remotePaste", nil)
+}
+
+// RemoteBoth says "双向"
+// in the language the app shows.
+func RemoteBoth() string { return In(i18n.Locale()).RemoteBoth() }
+
+// RemoteBoth says "双向"
+// in the language of msgs.
+func (msgs Messages) RemoteBoth() string {
+	return Catalog.Format(msgs.locale, "remoteBoth", nil)
+}
+
+// RemoteOff says "关闭"
+// in the language the app shows.
+func RemoteOff() string { return In(i18n.Locale()).RemoteOff() }
+
+// RemoteOff says "关闭"
+// in the language of msgs.
+func (msgs Messages) RemoteOff() string {
+	return Catalog.Format(msgs.locale, "remoteOff", nil)
+}
+
+// RemoteDomain says "域"
+// in the language the app shows.
+func RemoteDomain() string { return In(i18n.Locale()).RemoteDomain() }
+
+// RemoteDomain says "域"
+// in the language of msgs.
+func (msgs Messages) RemoteDomain() string {
+	return Catalog.Format(msgs.locale, "remoteDomain", nil)
+}
+
+// RemoteDPI says "远程缩放"
+// in the language the app shows.
+func RemoteDPI() string { return In(i18n.Locale()).RemoteDPI() }
+
+// RemoteDPI says "远程缩放"
+// in the language of msgs.
+func (msgs Messages) RemoteDPI() string {
+	return Catalog.Format(msgs.locale, "remoteDPI", nil)
+}
+
+// VncProtocol says "VNC 服务端发来了无法处理的画面或消息。"
+// in the language the app shows.
+func VncProtocol() string { return In(i18n.Locale()).VncProtocol() }
+
+// VncProtocol says "VNC 服务端发来了无法处理的画面或消息。"
+// in the language of msgs.
+func (msgs Messages) VncProtocol() string {
+	return Catalog.Format(msgs.locale, "vncProtocol", nil)
+}
+
+// VncAuthFailed says "VNC 服务端拒绝了登录。"
+// in the language the app shows.
+func VncAuthFailed() string { return In(i18n.Locale()).VncAuthFailed() }
+
+// VncAuthFailed says "VNC 服务端拒绝了登录。"
+// in the language of msgs.
+func (msgs Messages) VncAuthFailed() string {
+	return Catalog.Format(msgs.locale, "vncAuthFailed", nil)
+}
+
+// VncPasswordLength says "传统 VNC 密码最多支持 8 字节。"
+// in the language the app shows.
+func VncPasswordLength() string { return In(i18n.Locale()).VncPasswordLength() }
+
+// VncPasswordLength says "传统 VNC 密码最多支持 8 字节。"
+// in the language of msgs.
+func (msgs Messages) VncPasswordLength() string {
+	return Catalog.Format(msgs.locale, "vncPasswordLength", nil)
+}
+
+// VncSecurity says "服务端不支持所选 VNC 认证方式，未降级重试。"
+// in the language the app shows.
+func VncSecurity() string { return In(i18n.Locale()).VncSecurity() }
+
+// VncSecurity says "服务端不支持所选 VNC 认证方式，未降级重试。"
+// in the language of msgs.
+func (msgs Messages) VncSecurity() string {
+	return Catalog.Format(msgs.locale, "vncSecurity", nil)
+}
+
+// VncSecurityLabel says "安全方式"
+// in the language the app shows.
+func VncSecurityLabel() string { return In(i18n.Locale()).VncSecurityLabel() }
+
+// VncSecurityLabel says "安全方式"
+// in the language of msgs.
+func (msgs Messages) VncSecurityLabel() string {
+	return Catalog.Format(msgs.locale, "vncSecurityLabel", nil)
+}
+
+// VncSecurityPassword says "传统 VNC 密码"
+// in the language the app shows.
+func VncSecurityPassword() string { return In(i18n.Locale()).VncSecurityPassword() }
+
+// VncSecurityPassword says "传统 VNC 密码"
+// in the language of msgs.
+func (msgs Messages) VncSecurityPassword() string {
+	return Catalog.Format(msgs.locale, "vncSecurityPassword", nil)
+}
+
+// VncSecurityNone says "无认证"
+// in the language the app shows.
+func VncSecurityNone() string { return In(i18n.Locale()).VncSecurityNone() }
+
+// VncSecurityNone says "无认证"
+// in the language of msgs.
+func (msgs Messages) VncSecurityNone() string {
+	return Catalog.Format(msgs.locale, "vncSecurityNone", nil)
+}
+
+// VncRisk says "此模式不加密桌面内容，请使用可信隧道。"
+// in the language the app shows.
+func VncRisk() string { return In(i18n.Locale()).VncRisk() }
+
+// VncRisk says "此模式不加密桌面内容，请使用可信隧道。"
+// in the language of msgs.
+func (msgs Messages) VncRisk() string {
+	return Catalog.Format(msgs.locale, "vncRisk", nil)
+}
+
+// VncNoAuthRisk says "此模式不验证身份，也不加密桌面内容。"
+// in the language the app shows.
+func VncNoAuthRisk() string { return In(i18n.Locale()).VncNoAuthRisk() }
+
+// VncNoAuthRisk says "此模式不验证身份，也不加密桌面内容。"
+// in the language of msgs.
+func (msgs Messages) VncNoAuthRisk() string {
+	return Catalog.Format(msgs.locale, "vncNoAuthRisk", nil)
+}
+
+// VncEncoding says "画面编码"
+// in the language the app shows.
+func VncEncoding() string { return In(i18n.Locale()).VncEncoding() }
+
+// VncEncoding says "画面编码"
+// in the language of msgs.
+func (msgs Messages) VncEncoding() string {
+	return Catalog.Format(msgs.locale, "vncEncoding", nil)
+}
+
+// VncAuto says "自动协商"
+// in the language the app shows.
+func VncAuto() string { return In(i18n.Locale()).VncAuto() }
+
+// VncAuto says "自动协商"
+// in the language of msgs.
+func (msgs Messages) VncAuto() string {
+	return Catalog.Format(msgs.locale, "vncAuto", nil)
+}
+
+// VncLatin1 says "此 VNC 服务仅支持 Latin-1 剪贴板。"
+// in the language the app shows.
+func VncLatin1() string { return In(i18n.Locale()).VncLatin1() }
+
+// VncLatin1 says "此 VNC 服务仅支持 Latin-1 剪贴板。"
+// in the language of msgs.
+func (msgs Messages) VncLatin1() string {
+	return Catalog.Format(msgs.locale, "vncLatin1", nil)
+}
+
+// RemoteActualHint says "原始像素（按住 ⌘ / Win 拖动）"
+// in the language the app shows.
+func RemoteActualHint() string { return In(i18n.Locale()).RemoteActualHint() }
+
+// RemoteActualHint says "原始像素（按住 ⌘ / Win 拖动）"
+// in the language of msgs.
+func (msgs Messages) RemoteActualHint() string {
+	return Catalog.Format(msgs.locale, "remoteActualHint", nil)
+}
+
+// RemoteFullScreen says "切换全屏"
+// in the language the app shows.
+func RemoteFullScreen() string { return In(i18n.Locale()).RemoteFullScreen() }
+
+// RemoteFullScreen says "切换全屏"
+// in the language of msgs.
+func (msgs Messages) RemoteFullScreen() string {
+	return Catalog.Format(msgs.locale, "remoteFullScreen", nil)
+}
+
+// RemoteClipboardLimit says "文本超过剪贴板限制"
+// in the language the app shows.
+func RemoteClipboardLimit() string { return In(i18n.Locale()).RemoteClipboardLimit() }
+
+// RemoteClipboardLimit says "文本超过剪贴板限制"
+// in the language of msgs.
+func (msgs Messages) RemoteClipboardLimit() string {
+	return Catalog.Format(msgs.locale, "remoteClipboardLimit", nil)
+}
+
+// RdpTLSOnly says "仅 TLS（不使用 NLA）"
+// in the language the app shows.
+func RdpTLSOnly() string { return In(i18n.Locale()).RdpTLSOnly() }
+
+// RdpTLSOnly says "仅 TLS（不使用 NLA）"
+// in the language of msgs.
+func (msgs Messages) RdpTLSOnly() string {
+	return Catalog.Format(msgs.locale, "rdpTLSOnly", nil)
+}
+
+// RdpTLSWarning says "仅适用于明确不支持 NLA 的服务器。"
+// in the language the app shows.
+func RdpTLSWarning() string { return In(i18n.Locale()).RdpTLSWarning() }
+
+// RdpTLSWarning says "仅适用于明确不支持 NLA 的服务器。"
+// in the language of msgs.
+func (msgs Messages) RdpTLSWarning() string {
+	return Catalog.Format(msgs.locale, "rdpTLSWarning", nil)
+}
+
+// RdpLegacyTLS says "旧版 TLS"
+// in the language the app shows.
+func RdpLegacyTLS() string { return In(i18n.Locale()).RdpLegacyTLS() }
+
+// RdpLegacyTLS says "旧版 TLS"
+// in the language of msgs.
+func (msgs Messages) RdpLegacyTLS() string {
+	return Catalog.Format(msgs.locale, "rdpLegacyTLS", nil)
+}
+
+// RdpLegacyTLSHelp says "仅对这台主机允许 TLS 1.0、1.1 和旧签名算法，降低 TLS 1.0 记录保护。请优先升级服务器。"
+// in the language the app shows.
+func RdpLegacyTLSHelp() string { return In(i18n.Locale()).RdpLegacyTLSHelp() }
+
+// RdpLegacyTLSHelp says "仅对这台主机允许 TLS 1.0、1.1 和旧签名算法，降低 TLS 1.0 记录保护。请优先升级服务器。"
+// in the language of msgs.
+func (msgs Messages) RdpLegacyTLSHelp() string {
+	return Catalog.Format(msgs.locale, "rdpLegacyTLSHelp", nil)
+}
+
+// RdpLegacyTLSGuide says "如果已确认服务器依赖 TLS 1.0、1.1 或 SHA-1 签名，可开启后重试。兼容模式安全性较低。"
+// in the language the app shows.
+func RdpLegacyTLSGuide() string { return In(i18n.Locale()).RdpLegacyTLSGuide() }
+
+// RdpLegacyTLSGuide says "如果已确认服务器依赖 TLS 1.0、1.1 或 SHA-1 签名，可开启后重试。兼容模式安全性较低。"
+// in the language of msgs.
+func (msgs Messages) RdpLegacyTLSGuide() string {
+	return Catalog.Format(msgs.locale, "rdpLegacyTLSGuide", nil)
+}
+
+// RdpLegacyTLSRequired says "TLS 协商不兼容。若服务器依赖旧协议或签名，请开启「高级 → 旧版 TLS」。"
+// in the language the app shows.
+func RdpLegacyTLSRequired() string { return In(i18n.Locale()).RdpLegacyTLSRequired() }
+
+// RdpLegacyTLSRequired says "TLS 协商不兼容。若服务器依赖旧协议或签名，请开启「高级 → 旧版 TLS」。"
+// in the language of msgs.
+func (msgs Messages) RdpLegacyTLSRequired() string {
+	return Catalog.Format(msgs.locale, "rdpLegacyTLSRequired", nil)
+}
+
+// RdpTLSMismatch says "TLS 协商不兼容"
+// in the language the app shows.
+func RdpTLSMismatch() string { return In(i18n.Locale()).RdpTLSMismatch() }
+
+// RdpTLSMismatch says "TLS 协商不兼容"
+// in the language of msgs.
+func (msgs Messages) RdpTLSMismatch() string {
+	return Catalog.Format(msgs.locale, "rdpTLSMismatch", nil)
+}
+
+// RdpWaitingForDesktop says "Windows 已确认登录，尚未收到桌面画面。可以继续等待或重新连接。"
+// in the language the app shows.
+func RdpWaitingForDesktop() string { return In(i18n.Locale()).RdpWaitingForDesktop() }
+
+// RdpWaitingForDesktop says "Windows 已确认登录，尚未收到桌面画面。可以继续等待或重新连接。"
+// in the language of msgs.
+func (msgs Messages) RdpWaitingForDesktop() string {
+	return Catalog.Format(msgs.locale, "rdpWaitingForDesktop", nil)
+}
+
+// RdpRefreshDesktop says "刷新远程画面"
+// in the language the app shows.
+func RdpRefreshDesktop() string { return In(i18n.Locale()).RdpRefreshDesktop() }
+
+// RdpRefreshDesktop says "刷新远程画面"
+// in the language of msgs.
+func (msgs Messages) RdpRefreshDesktop() string {
+	return Catalog.Format(msgs.locale, "rdpRefreshDesktop", nil)
+}
+
+// RdpTLSSettings says "前往设置"
+// in the language the app shows.
+func RdpTLSSettings() string { return In(i18n.Locale()).RdpTLSSettings() }
+
+// RdpTLSSettings says "前往设置"
+// in the language of msgs.
+func (msgs Messages) RdpTLSSettings() string {
+	return Catalog.Format(msgs.locale, "rdpTLSSettings", nil)
+}
+
+// RdpTLSResetTitle says "TLS 握手被重置"
+// in the language the app shows.
+func RdpTLSResetTitle() string { return In(i18n.Locale()).RdpTLSResetTitle() }
+
+// RdpTLSResetTitle says "TLS 握手被重置"
+// in the language of msgs.
+func (msgs Messages) RdpTLSResetTitle() string {
+	return Catalog.Format(msgs.locale, "rdpTLSResetTitle", nil)
+}
+
+// RdpTLSGuideBody says "服务器使用的 TLS …"
+// in the language the app shows.
+func RdpTLSGuideBody() string { return In(i18n.Locale()).RdpTLSGuideBody() }
+
+// RdpTLSGuideBody says "服务器使用的 TLS …"
+// in the language of msgs.
+func (msgs Messages) RdpTLSGuideBody() string {
+	return Catalog.Format(msgs.locale, "rdpTLSGuideBody", nil)
+}
+
+// RdpTLSResetGuide says "服务器在 TLS …"
+// in the language the app shows.
+func RdpTLSResetGuide() string { return In(i18n.Locale()).RdpTLSResetGuide() }
+
+// RdpTLSResetGuide says "服务器在 TLS …"
+// in the language of msgs.
+func (msgs Messages) RdpTLSResetGuide() string {
+	return Catalog.Format(msgs.locale, "rdpTLSResetGuide", nil)
+}
+
+// RdpTLSHandshake says "服务器中止了 TLS 握手，尚未发送登录凭据。"
+// in the language the app shows.
+func RdpTLSHandshake() string { return In(i18n.Locale()).RdpTLSHandshake() }
+
+// RdpTLSHandshake says "服务器中止了 TLS 握手，尚未发送登录凭据。"
+// in the language of msgs.
+func (msgs Messages) RdpTLSHandshake() string {
+	return Catalog.Format(msgs.locale, "rdpTLSHandshake", nil)
+}
+
+// RdpNLAStart says "服务器在 NLA 协商开始时断开，尚未发送登录凭据。"
+// in the language the app shows.
+func RdpNLAStart() string { return In(i18n.Locale()).RdpNLAStart() }
+
+// RdpNLAStart says "服务器在 NLA 协商开始时断开，尚未发送登录凭据。"
+// in the language of msgs.
+func (msgs Messages) RdpNLAStart() string {
+	return Catalog.Format(msgs.locale, "rdpNLAStart", nil)
+}
+
+// RdpNLAInterrupted says "服务器在 NLA 认证期间断开。请检查服务器的登录日志。"
+// in the language the app shows.
+func RdpNLAInterrupted() string { return In(i18n.Locale()).RdpNLAInterrupted() }
+
+// RdpNLAInterrupted says "服务器在 NLA 认证期间断开。请检查服务器的登录日志。"
+// in the language of msgs.
+func (msgs Messages) RdpNLAInterrupted() string {
+	return Catalog.Format(msgs.locale, "rdpNLAInterrupted", nil)
+}
+
+// RdpTLSReset says "服务器在 TLS …"
+// in the language the app shows.
+func RdpTLSReset() string { return In(i18n.Locale()).RdpTLSReset() }
+
+// RdpTLSReset says "服务器在 TLS …"
+// in the language of msgs.
+func (msgs Messages) RdpTLSReset() string {
+	return Catalog.Format(msgs.locale, "rdpTLSReset", nil)
+}
+
+// DesktopFingerprint says "证书指纹"
+// in the language the app shows.
+func DesktopFingerprint() string { return In(i18n.Locale()).DesktopFingerprint() }
+
+// DesktopFingerprint says "证书指纹"
+// in the language of msgs.
+func (msgs Messages) DesktopFingerprint() string {
+	return Catalog.Format(msgs.locale, "desktopFingerprint", nil)
+}
+
+// DesktopCertificate says "无法验证远程桌面证书"
+// in the language the app shows.
+func DesktopCertificate() string { return In(i18n.Locale()).DesktopCertificate() }
+
+// DesktopCertificate says "无法验证远程桌面证书"
+// in the language of msgs.
+func (msgs Messages) DesktopCertificate() string {
+	return Catalog.Format(msgs.locale, "desktopCertificate", nil)
+}
+
+// DesktopTrustOnce says "仅本次信任"
+// in the language the app shows.
+func DesktopTrustOnce() string { return In(i18n.Locale()).DesktopTrustOnce() }
+
+// DesktopTrustOnce says "仅本次信任"
+// in the language of msgs.
+func (msgs Messages) DesktopTrustOnce() string {
+	return Catalog.Format(msgs.locale, "desktopTrustOnce", nil)
+}
+
+// DesktopTrustSave says "信任并保存"
+// in the language the app shows.
+func DesktopTrustSave() string { return In(i18n.Locale()).DesktopTrustSave() }
+
+// DesktopTrustSave says "信任并保存"
+// in the language of msgs.
+func (msgs Messages) DesktopTrustSave() string {
+	return Catalog.Format(msgs.locale, "desktopTrustSave", nil)
+}
+
+// DesktopVerifySave says "请通过可信渠道核对指纹。保存后，此主机下次连接时将自动核对证书。"
+// in the language the app shows.
+func DesktopVerifySave() string { return In(i18n.Locale()).DesktopVerifySave() }
+
+// DesktopVerifySave says "请通过可信渠道核对指纹。保存后，此主机下次连接时将自动核对证书。"
+// in the language of msgs.
+func (msgs Messages) DesktopVerifySave() string {
+	return Catalog.Format(msgs.locale, "desktopVerifySave", nil)
+}
+
+// DesktopVerifyDraft says "请通过可信渠道核对指纹。选择保存会将指纹填入当前表单，保存主机后生效。"
+// in the language the app shows.
+func DesktopVerifyDraft() string { return In(i18n.Locale()).DesktopVerifyDraft() }
+
+// DesktopVerifyDraft says "请通过可信渠道核对指纹。选择保存会将指纹填入当前表单，保存主机后生效。"
+// in the language of msgs.
+func (msgs Messages) DesktopVerifyDraft() string {
+	return Catalog.Format(msgs.locale, "desktopVerifyDraft", nil)
+}
+
+// DesktopPinTargetChanged says "主机已变更或删除，未保存指纹。请重新连接。"
+// in the language the app shows.
+func DesktopPinTargetChanged() string { return In(i18n.Locale()).DesktopPinTargetChanged() }
+
+// DesktopPinTargetChanged says "主机已变更或删除，未保存指纹。请重新连接。"
+// in the language of msgs.
+func (msgs Messages) DesktopPinTargetChanged() string {
+	return Catalog.Format(msgs.locale, "desktopPinTargetChanged", nil)
+}
+
+// DesktopVerifyOnce says "请通过可信渠道核对指纹。确认后仅本次连接信任该证书。"
+// in the language the app shows.
+func DesktopVerifyOnce() string { return In(i18n.Locale()).DesktopVerifyOnce() }
+
+// DesktopVerifyOnce says "请通过可信渠道核对指纹。确认后仅本次连接信任该证书。"
+// in the language of msgs.
+func (msgs Messages) DesktopVerifyOnce() string {
+	return Catalog.Format(msgs.locale, "desktopVerifyOnce", nil)
+}
+
+// DesktopCertificateDate says "远程桌面证书已过期或尚未生效"
+// in the language the app shows.
+func DesktopCertificateDate() string { return In(i18n.Locale()).DesktopCertificateDate() }
+
+// DesktopCertificateDate says "远程桌面证书已过期或尚未生效"
+// in the language of msgs.
+func (msgs Messages) DesktopCertificateDate() string {
+	return Catalog.Format(msgs.locale, "desktopCertificateDate", nil)
+}
+
+// DesktopCertificateChanged says "远程证书与已固定的指纹不符，连接已中止。"
+// in the language the app shows.
+func DesktopCertificateChanged() string { return In(i18n.Locale()).DesktopCertificateChanged() }
+
+// DesktopCertificateChanged says "远程证书与已固定的指纹不符，连接已中止。"
+// in the language of msgs.
+func (msgs Messages) DesktopCertificateChanged() string {
+	return Catalog.Format(msgs.locale, "desktopCertificateChanged", nil)
+}
+
+// RdpLibrary says "此版本未安装兼容的本机 RDP 组件。"
+// in the language the app shows.
+func RdpLibrary() string { return In(i18n.Locale()).RdpLibrary() }
+
+// RdpLibrary says "此版本未安装兼容的本机 RDP 组件。"
+// in the language of msgs.
+func (msgs Messages) RdpLibrary() string {
+	return Catalog.Format(msgs.locale, "rdpLibrary", nil)
+}
+
+// RdpSecurity says "服务器不支持所选 RDP 安全模式。"
+// in the language the app shows.
+func RdpSecurity() string { return In(i18n.Locale()).RdpSecurity() }
+
+// RdpSecurity says "服务器不支持所选 RDP 安全模式。"
+// in the language of msgs.
+func (msgs Messages) RdpSecurity() string {
+	return Catalog.Format(msgs.locale, "rdpSecurity", nil)
+}
+
+// RdpInput says "此服务器不支持所需的 RDP 输入方式。"
+// in the language the app shows.
+func RdpInput() string { return In(i18n.Locale()).RdpInput() }
+
+// RdpInput says "此服务器不支持所需的 RDP 输入方式。"
+// in the language of msgs.
+func (msgs Messages) RdpInput() string {
+	return Catalog.Format(msgs.locale, "rdpInput", nil)
+}
+
+// RdpRedirect says "已拒绝服务器请求的 RDP 重定向。"
+// in the language the app shows.
+func RdpRedirect() string { return In(i18n.Locale()).RdpRedirect() }
+
+// RdpRedirect says "已拒绝服务器请求的 RDP 重定向。"
+// in the language of msgs.
+func (msgs Messages) RdpRedirect() string {
+	return Catalog.Format(msgs.locale, "rdpRedirect", nil)
+}
+
+// RdpProtocol says "RDP 会话协商或画面解码失败。"
+// in the language the app shows.
+func RdpProtocol() string { return In(i18n.Locale()).RdpProtocol() }
+
+// RdpProtocol says "RDP 会话协商或画面解码失败。"
+// in the language of msgs.
+func (msgs Messages) RdpProtocol() string {
+	return Catalog.Format(msgs.locale, "rdpProtocol", nil)
+}
+
+// RdpLogin says "RDP 身份验证失败。请检查账户、密码和域。"
+// in the language the app shows.
+func RdpLogin() string { return In(i18n.Locale()).RdpLogin() }
+
+// RdpLogin says "RDP 身份验证失败。请检查账户、密码和域。"
+// in the language of msgs.
+func (msgs Messages) RdpLogin() string {
+	return Catalog.Format(msgs.locale, "rdpLogin", nil)
+}
+
+// GuacProtocol says "远程画面指令格式错误或暂不支持。"
+// in the language the app shows.
+func GuacProtocol() string { return In(i18n.Locale()).GuacProtocol() }
+
+// GuacProtocol says "远程画面指令格式错误或暂不支持。"
+// in the language of msgs.
+func (msgs Messages) GuacProtocol() string {
+	return Catalog.Format(msgs.locale, "guacProtocol", nil)
+}
+
+// GuacSession says "桌面代理拒绝了连接或需要其他验证。"
+// in the language the app shows.
+func GuacSession() string { return In(i18n.Locale()).GuacSession() }
+
+// GuacSession says "桌面代理拒绝了连接或需要其他验证。"
+// in the language of msgs.
+func (msgs Messages) GuacSession() string {
+	return Catalog.Format(msgs.locale, "guacSession", nil)
+}
+
+// GuacLimit says "桌面更新超出大小或资源限制。"
+// in the language the app shows.
+func GuacLimit() string { return In(i18n.Locale()).GuacLimit() }
+
+// GuacLimit says "桌面更新超出大小或资源限制。"
+// in the language of msgs.
+func (msgs Messages) GuacLimit() string {
+	return Catalog.Format(msgs.locale, "guacLimit", nil)
+}
+
+// JmsAssetUnavailable says "资产已移除、停用或不再授权。"
+// in the language the app shows.
+func JmsAssetUnavailable() string { return In(i18n.Locale()).JmsAssetUnavailable() }
+
+// JmsAssetUnavailable says "资产已移除、停用或不再授权。"
+// in the language of msgs.
+func (msgs Messages) JmsAssetUnavailable() string {
+	return Catalog.Format(msgs.locale, "jmsAssetUnavailable", nil)
+}
+
+// JmsNodeCount says "%d 台资产"
+// in the language the app shows.
+func JmsNodeCount() string { return In(i18n.Locale()).JmsNodeCount() }
+
+// JmsNodeCount says "%d 台资产"
+// in the language of msgs.
+func (msgs Messages) JmsNodeCount() string {
+	return Catalog.Format(msgs.locale, "jmsNodeCount", nil)
+}
+
+// JmsNodes says "资产节点"
+// in the language the app shows.
+func JmsNodes() string { return In(i18n.Locale()).JmsNodes() }
+
+// JmsNodes says "资产节点"
+// in the language of msgs.
+func (msgs Messages) JmsNodes() string {
+	return Catalog.Format(msgs.locale, "jmsNodes", nil)
+}
+
+// JmsFavorites says "JumpServer 收藏"
+// in the language the app shows.
+func JmsFavorites() string { return In(i18n.Locale()).JmsFavorites() }
+
+// JmsFavorites says "JumpServer 收藏"
+// in the language of msgs.
+func (msgs Messages) JmsFavorites() string {
+	return Catalog.Format(msgs.locale, "jmsFavorites", nil)
+}
+
+// JmsRecent says "本次登录最近访问"
+// in the language the app shows.
+func JmsRecent() string { return In(i18n.Locale()).JmsRecent() }
+
+// JmsRecent says "本次登录最近访问"
+// in the language of msgs.
+func (msgs Messages) JmsRecent() string {
+	return Catalog.Format(msgs.locale, "jmsRecent", nil)
+}
+
+// JmsAllAssets says "所有授权资产"
+// in the language the app shows.
+func JmsAllAssets() string { return In(i18n.Locale()).JmsAllAssets() }
+
+// JmsAllAssets says "所有授权资产"
+// in the language of msgs.
+func (msgs Messages) JmsAllAssets() string {
+	return Catalog.Format(msgs.locale, "jmsAllAssets", nil)
+}
+
+// JmsDirectory says "资产范围"
+// in the language the app shows.
+func JmsDirectory() string { return In(i18n.Locale()).JmsDirectory() }
+
+// JmsDirectory says "资产范围"
+// in the language of msgs.
+func (msgs Messages) JmsDirectory() string {
+	return Catalog.Format(msgs.locale, "jmsDirectory", nil)
+}
+
+// JmsChooseMFA says "选择验证方式"
+// in the language the app shows.
+func JmsChooseMFA() string { return In(i18n.Locale()).JmsChooseMFA() }
+
+// JmsChooseMFA says "选择验证方式"
+// in the language of msgs.
+func (msgs Messages) JmsChooseMFA() string {
+	return Catalog.Format(msgs.locale, "jmsChooseMFA", nil)
+}
+
+// JmsSendCode says "发送验证码"
+// in the language the app shows.
+func JmsSendCode() string { return In(i18n.Locale()).JmsSendCode() }
+
+// JmsSendCode says "发送验证码"
+// in the language of msgs.
+func (msgs Messages) JmsSendCode() string {
+	return Catalog.Format(msgs.locale, "jmsSendCode", nil)
+}
+
+// JmsReviewers says "审批人\u3000%s"
+// in the language the app shows.
+func JmsReviewers() string { return In(i18n.Locale()).JmsReviewers() }
+
+// JmsReviewers says "审批人\u3000%s"
+// in the language of msgs.
+func (msgs Messages) JmsReviewers() string {
+	return Catalog.Format(msgs.locale, "jmsReviewers", nil)
+}
+
+// DesktopInvalidFingerprint says "请输入 64 位十六进制的 SHA-256 指纹，字节间可用冒号分隔。"
+// in the language the app shows.
+func DesktopInvalidFingerprint() string { return In(i18n.Locale()).DesktopInvalidFingerprint() }
+
+// DesktopInvalidFingerprint says "请输入 64 位十六进制的 SHA-256 指纹，字节间可用冒号分隔。"
+// in the language of msgs.
+func (msgs Messages) DesktopInvalidFingerprint() string {
+	return Catalog.Format(msgs.locale, "desktopInvalidFingerprint", nil)
+}
+
+// DesktopVaultHint says "填写后保存在 Burrow 凭据库，留空则在连接时输入。"
+// in the language the app shows.
+func DesktopVaultHint() string { return In(i18n.Locale()).DesktopVaultHint() }
+
+// DesktopVaultHint says "填写后保存在 Burrow 凭据库，留空则在连接时输入。"
+// in the language of msgs.
+func (msgs Messages) DesktopVaultHint() string {
+	return Catalog.Format(msgs.locale, "desktopVaultHint", nil)
+}
+
+// RemoteOptional says "可选"
+// in the language the app shows.
+func RemoteOptional() string { return In(i18n.Locale()).RemoteOptional() }
+
+// RemoteOptional says "可选"
+// in the language of msgs.
+func (msgs Messages) RemoteOptional() string {
+	return Catalog.Format(msgs.locale, "remoteOptional", nil)
+}
+
+// DesktopFingerprintHint says "SHA-256（可选）"
+// in the language the app shows.
+func DesktopFingerprintHint() string { return In(i18n.Locale()).DesktopFingerprintHint() }
+
+// DesktopFingerprintHint says "SHA-256（可选）"
+// in the language of msgs.
+func (msgs Messages) DesktopFingerprintHint() string {
+	return Catalog.Format(msgs.locale, "desktopFingerprintHint", nil)
+}
+
+// JmsConnectorExample says "可选，默认使用站点地址"
+// in the language the app shows.
+func JmsConnectorExample() string { return In(i18n.Locale()).JmsConnectorExample() }
+
+// JmsConnectorExample says "可选，默认使用站点地址"
+// in the language of msgs.
+func (msgs Messages) JmsConnectorExample() string {
+	return Catalog.Format(msgs.locale, "jmsConnectorExample", nil)
+}
+
+// RdpPhysicalKeys says "物理键盘"
+// in the language the app shows.
+func RdpPhysicalKeys() string { return In(i18n.Locale()).RdpPhysicalKeys() }
+
+// RdpPhysicalKeys says "物理键盘"
+// in the language of msgs.
+func (msgs Messages) RdpPhysicalKeys() string {
+	return Catalog.Format(msgs.locale, "rdpPhysicalKeys", nil)
+}
+
+// RdpPhysicalKeysHint says "开启后使用远端键位和输入法，关闭时优先使用本地输入法。"
+// in the language the app shows.
+func RdpPhysicalKeysHint() string { return In(i18n.Locale()).RdpPhysicalKeysHint() }
+
+// RdpPhysicalKeysHint says "开启后使用远端键位和输入法，关闭时优先使用本地输入法。"
+// in the language of msgs.
+func (msgs Messages) RdpPhysicalKeysHint() string {
+	return Catalog.Format(msgs.locale, "rdpPhysicalKeysHint", nil)
+}
+
+// JmsPluginInactive says "JumpServer 插件未启用"
+// in the language the app shows.
+func JmsPluginInactive() string { return In(i18n.Locale()).JmsPluginInactive() }
+
+// JmsPluginInactive says "JumpServer 插件未启用"
+// in the language of msgs.
+func (msgs Messages) JmsPluginInactive() string {
+	return Catalog.Format(msgs.locale, "jmsPluginInactive", nil)
+}
+
+// JmsSignedOut says "未登录"
+// in the language the app shows.
+func JmsSignedOut() string { return In(i18n.Locale()).JmsSignedOut() }
+
+// JmsSignedOut says "未登录"
+// in the language of msgs.
+func (msgs Messages) JmsSignedOut() string {
+	return Catalog.Format(msgs.locale, "jmsSignedOut", nil)
+}
+
+// JmsSignedInAs says "已登录 · %s"
+// in the language the app shows.
+func JmsSignedInAs() string { return In(i18n.Locale()).JmsSignedInAs() }
+
+// JmsSignedInAs says "已登录 · %s"
+// in the language of msgs.
+func (msgs Messages) JmsSignedInAs() string {
+	return Catalog.Format(msgs.locale, "jmsSignedInAs", nil)
+}
+
+// JmsSaveLogin says "保存并登录"
+// in the language the app shows.
+func JmsSaveLogin() string { return In(i18n.Locale()).JmsSaveLogin() }
+
+// JmsSaveLogin says "保存并登录"
+// in the language of msgs.
+func (msgs Messages) JmsSaveLogin() string {
+	return Catalog.Format(msgs.locale, "jmsSaveLogin", nil)
+}
+
+// JmsPasswordHint says "使用 JumpServer 账号登录"
+// in the language the app shows.
+func JmsPasswordHint() string { return In(i18n.Locale()).JmsPasswordHint() }
+
+// JmsPasswordHint says "使用 JumpServer 账号登录"
+// in the language of msgs.
+func (msgs Messages) JmsPasswordHint() string {
+	return Catalog.Format(msgs.locale, "jmsPasswordHint", nil)
+}
+
+// JmsNameHint says "可选，默认使用站点主机名"
+// in the language the app shows.
+func JmsNameHint() string { return In(i18n.Locale()).JmsNameHint() }
+
+// JmsNameHint says "可选，默认使用站点主机名"
+// in the language of msgs.
+func (msgs Messages) JmsNameHint() string {
+	return Catalog.Format(msgs.locale, "jmsNameHint", nil)
+}
+
+// JmsLoginFailed says "登录失败，请检查账号密码、验证码或站点登录策略。"
+// in the language the app shows.
+func JmsLoginFailed() string { return In(i18n.Locale()).JmsLoginFailed() }
+
+// JmsLoginFailed says "登录失败，请检查账号密码、验证码或站点登录策略。"
+// in the language of msgs.
+func (msgs Messages) JmsLoginFailed() string {
+	return Catalog.Format(msgs.locale, "jmsLoginFailed", nil)
+}
+
+// JmsCredentialsRequired says "请输入 JumpServer 用户名和密码。"
+// in the language the app shows.
+func JmsCredentialsRequired() string { return In(i18n.Locale()).JmsCredentialsRequired() }
+
+// JmsCredentialsRequired says "请输入 JumpServer 用户名和密码。"
+// in the language of msgs.
+func (msgs Messages) JmsCredentialsRequired() string {
+	return Catalog.Format(msgs.locale, "jmsCredentialsRequired", nil)
+}
+
+// JmsCallbackUnavailable says "无法监听登录回调，请检查本地端口。"
+// in the language the app shows.
+func JmsCallbackUnavailable() string { return In(i18n.Locale()).JmsCallbackUnavailable() }
+
+// JmsCallbackUnavailable says "无法监听登录回调，请检查本地端口。"
+// in the language of msgs.
+func (msgs Messages) JmsCallbackUnavailable() string {
+	return Catalog.Format(msgs.locale, "jmsCallbackUnavailable", nil)
+}
+
+// JmsClientID says "客户端 ID"
+// in the language the app shows.
+func JmsClientID() string { return In(i18n.Locale()).JmsClientID() }
+
+// JmsClientID says "客户端 ID"
+// in the language of msgs.
+func (msgs Messages) JmsClientID() string {
+	return Catalog.Format(msgs.locale, "jmsClientID", nil)
+}
+
+// JmsPort says "本地回调端口"
+// in the language the app shows.
+func JmsPort() string { return In(i18n.Locale()).JmsPort() }
+
+// JmsPort says "本地回调端口"
+// in the language of msgs.
+func (msgs Messages) JmsPort() string {
+	return Catalog.Format(msgs.locale, "jmsPort", nil)
+}
+
+// JmsRedirect says "回调地址"
+// in the language the app shows.
+func JmsRedirect() string { return In(i18n.Locale()).JmsRedirect() }
+
+// JmsRedirect says "回调地址"
+// in the language of msgs.
+func (msgs Messages) JmsRedirect() string {
+	return Catalog.Format(msgs.locale, "jmsRedirect", nil)
+}
+
+// JmsHTTPSCallback says "通过本站 HTTPS 地址回调"
+// in the language the app shows.
+func JmsHTTPSCallback() string { return In(i18n.Locale()).JmsHTTPSCallback() }
+
+// JmsHTTPSCallback says "通过本站 HTTPS 地址回调"
+// in the language of msgs.
+func (msgs Messages) JmsHTTPSCallback() string {
+	return Catalog.Format(msgs.locale, "jmsHTTPSCallback", nil)
+}
+
+// JmsRelayHint says "站点需将此地址的请求重定向至 http://127.0.0.1:%s/auth/callback，并保留查询参数。"
+// in the language the app shows.
+func JmsRelayHint() string { return In(i18n.Locale()).JmsRelayHint() }
+
+// JmsRelayHint says "站点需将此地址的请求重定向至 http://127.0.0.1:%s/auth/callback，并保留查询参数。"
+// in the language of msgs.
+func (msgs Messages) JmsRelayHint() string {
+	return Catalog.Format(msgs.locale, "jmsRelayHint", nil)
+}
+
+// JmsPublicClient says "为 Burrow 注册独立的 OAuth 公开客户端。站点策略允许时，登录令牌将加密存入 Vault …"
+// in the language the app shows.
+func JmsPublicClient() string { return In(i18n.Locale()).JmsPublicClient() }
+
+// JmsPublicClient says "为 Burrow 注册独立的 OAuth 公开客户端。站点策略允许时，登录令牌将加密存入 Vault …"
+// in the language of msgs.
+func (msgs Messages) JmsPublicClient() string {
+	return Catalog.Format(msgs.locale, "jmsPublicClient", nil)
+}
+
+// JmsCopyRedirect says "复制回调地址"
+// in the language the app shows.
+func JmsCopyRedirect() string { return In(i18n.Locale()).JmsCopyRedirect() }
+
+// JmsCopyRedirect says "复制回调地址"
+// in the language of msgs.
+func (msgs Messages) JmsCopyRedirect() string {
+	return Catalog.Format(msgs.locale, "jmsCopyRedirect", nil)
+}
+
+// JmsRevokeFailed says "已断开会话，未能确认登录凭据已清除。"
+// in the language the app shows.
+func JmsRevokeFailed() string { return In(i18n.Locale()).JmsRevokeFailed() }
+
+// JmsRevokeFailed says "已断开会话，未能确认登录凭据已清除。"
+// in the language of msgs.
+func (msgs Messages) JmsRevokeFailed() string {
+	return Catalog.Format(msgs.locale, "jmsRevokeFailed", nil)
+}
+
+// JmsPasswordMode says "用户名和密码"
+// in the language the app shows.
+func JmsPasswordMode() string { return In(i18n.Locale()).JmsPasswordMode() }
+
+// JmsPasswordMode says "用户名和密码"
+// in the language of msgs.
+func (msgs Messages) JmsPasswordMode() string {
+	return Catalog.Format(msgs.locale, "jmsPasswordMode", nil)
+}
+
+// JmsOAuthMode says "OAuth（独立客户端）"
+// in the language the app shows.
+func JmsOAuthMode() string { return In(i18n.Locale()).JmsOAuthMode() }
+
+// JmsOAuthMode says "OAuth（独立客户端）"
+// in the language of msgs.
+func (msgs Messages) JmsOAuthMode() string {
+	return Catalog.Format(msgs.locale, "jmsOAuthMode", nil)
+}
+
+// JmsSavePassword says "保存密码"
+// in the language the app shows.
+func JmsSavePassword() string { return In(i18n.Locale()).JmsSavePassword() }
+
+// JmsSavePassword says "保存密码"
+// in the language of msgs.
+func (msgs Messages) JmsSavePassword() string {
+	return Catalog.Format(msgs.locale, "jmsSavePassword", nil)
+}
+
+// JmsInvalidOAuth says "请检查站点地址、独立客户端 ID 和回调端口。"
+// in the language the app shows.
+func JmsInvalidOAuth() string { return In(i18n.Locale()).JmsInvalidOAuth() }
+
+// JmsInvalidOAuth says "请检查站点地址、独立客户端 ID 和回调端口。"
+// in the language of msgs.
+func (msgs Messages) JmsInvalidOAuth() string {
+	return Catalog.Format(msgs.locale, "jmsInvalidOAuth", nil)
+}
+
+// JmsRestoring says "正在恢复 JumpServer 登录…"
+// in the language the app shows.
+func JmsRestoring() string { return In(i18n.Locale()).JmsRestoring() }
+
+// JmsRestoring says "正在恢复 JumpServer 登录…"
+// in the language of msgs.
+func (msgs Messages) JmsRestoring() string {
+	return Catalog.Format(msgs.locale, "jmsRestoring", nil)
+}
+
+// JmsPasswordSetup says "请先编辑此站点，设置用户名和密码。"
+// in the language the app shows.
+func JmsPasswordSetup() string { return In(i18n.Locale()).JmsPasswordSetup() }
+
+// JmsPasswordSetup says "请先编辑此站点，设置用户名和密码。"
+// in the language of msgs.
+func (msgs Messages) JmsPasswordSetup() string {
+	return Catalog.Format(msgs.locale, "jmsPasswordSetup", nil)
 }

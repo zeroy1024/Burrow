@@ -218,6 +218,8 @@ type menuState struct {
 	Point         ui.Point
 }
 
+func MenuOpen(trigger ui.Element) bool { return localMenuState(trigger).Open }
+
 func localMenuState(trigger ui.Element) *menuState {
 	return ui.Local(trigger, "uikit.menu.state", func() menuState { return menuState{} })
 }

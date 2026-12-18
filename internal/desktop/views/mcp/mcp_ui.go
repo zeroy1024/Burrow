@@ -1082,7 +1082,7 @@ func (v *View) auditDrawer(c *ui.Context) {
 						uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeSm, Background: t.Color.Accent.Subtle}, func() {
 							uikit.Icon(c, uikit.IconUpload, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneAccent})
 						})
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						uikit.IconLabelColumn(c, uikit.SizeSm).Children(func() {
 							uikit.Text(c, task.Title, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
 							uikit.Text(c, task.Subtitle, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
 						})

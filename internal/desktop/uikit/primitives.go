@@ -436,19 +436,28 @@ type EmptyMessageKind uint8
 const (
 	EmptyFolder EmptyMessageKind = iota
 	EmptySettingsSearch
-	EmptyCatalogSearch
+	EmptyCompact
 )
+
+// An empty tray with three short rays above its opening.
+var emptyTray = strokedIcon(`<path d="M12 2v2.5M5.5 3.5l1.75 2M18.5 3.5l-1.75 2"/>
+<path d="M2 14.5l3.6-5.4A2 2 0 0 1 7.26 8.2h9.48a2 2 0 0 1 1.66.9l3.6 5.4V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/>
+<path d="M2 14.5h5.5l1.5 3h6l1.5-3H22"/>`, 1.4)
 
 func EmptyMessage(c *ui.Context, text string, kind EmptyMessageKind) ui.Element {
 	t := theme.Current()
-	e := ui.Text(c, text)
 	switch kind {
+	case EmptyCompact:
+		root := ui.Column(c).FillWidth().Padding(12, 8).Gap(6).AlignItems(ui.Center).Role(ui.RoleStatus).Label(text)
+		root.Children(func() {
+			ui.Icon(c, emptyTray).Size(28, 28).TextColor(Color(t.Color.Text.Tertiary)).PassThrough()
+			ui.Text(c, text).FillWidth().FontSize(t.Font.Size.Small).TextColor(Color(t.Color.Text.Secondary)).TextAlign(ui.Center)
+		})
+		return root
 	case EmptyFolder:
-		return e.FillWidth().Padding(24).TextAlign(ui.Center).TextColor(Color(t.Color.Text.Secondary))
-	case EmptyCatalogSearch:
-		return e.FontSize(t.Font.Size.Small).TextColor(Color(t.Color.Text.Secondary)).Padding(12)
+		return ui.Text(c, text).FillWidth().Padding(24).TextAlign(ui.Center).TextColor(Color(t.Color.Text.Secondary))
 	default:
-		return e.FontSize(t.Font.Size.Body).TextColor(Color(t.Color.Text.Tertiary))
+		return ui.Text(c, text).FontSize(t.Font.Size.Body).TextColor(Color(t.Color.Text.Tertiary))
 	}
 }
 

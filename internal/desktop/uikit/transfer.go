@@ -98,7 +98,7 @@ func TransferIcon(c *ui.Context, icon *ui.SVG, background, foreground color.NRGB
 }
 
 func TransferNameColumn(c *ui.Context) ui.Element {
-	return ui.Column(c).Grow(1).MinWidth(0).Gap(2)
+	return IconLabelColumn(c, SizeDefault)
 }
 
 func TransferName(c *ui.Context, name string) ui.Element {

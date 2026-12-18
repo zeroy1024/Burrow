@@ -69,6 +69,7 @@ const (
 	ProtocolSFTP Protocol = iota
 	ProtocolFTP
 	ProtocolSSH
+	ProtocolVNC
 )
 
 func ProtocolIcon(c *ui.Context, protocol Protocol, size Size) {
@@ -77,11 +78,19 @@ func ProtocolIcon(c *ui.Context, protocol Protocol, size Size) {
 	if protocol == ProtocolFTP {
 		background, foreground, icon = p.Color.Protocol.FtpBg, p.Color.Protocol.FtpGlyph, IconSVG(IconFolder)
 	}
+	if protocol == ProtocolVNC {
+		background, foreground, icon = p.OSLogoBg(p.Color.Accent.Default), OSLogoInk(p.Color.Accent.Default), IconSVG(IconLaptop)
+	}
 	if protocol == ProtocolSSH {
 		background = theme.Current().Color.Surface.Control
 		foreground = theme.Current().Color.Icon.Default
 		icon = IconSVG(IconTerminal)
 	}
+	iconTile(c, icon, size, background, foreground)
+}
+
+func iconTile(c *ui.Context, icon *ui.SVG, size Size, background, foreground color.NRGBA) {
+	p := theme.Current()
 	tile := domainSize(size, p.Size.OsLogo)
 	glyph := tile * p.Size.OsGlyph / p.Size.OsLogo
 	ui.Box(c).Size(tile, tile).Shrink(0).Radius(p.Radius.Control).Background(Color(background)).
@@ -184,6 +193,7 @@ type HostLabelProfile uint8
 const (
 	HostLabelDefault HostLabelProfile = iota
 	HostLabelCatalog
+	HostLabelCompactCatalog
 )
 
 type HostLabelProps struct {
@@ -201,11 +211,13 @@ func HostLabel(c *ui.Context, name, userHost string, props HostLabelProps) ui.El
 	metaFont := ui.Font{Family: t.Font.Family.Mono, Size: t.Font.Size.Footnote}
 	nameLine, metaLine := float32(0), float32(0)
 	metaInk := Color(t.Color.Text.Secondary)
-	if props.Profile == HostLabelCatalog {
-
+	if props.Profile == HostLabelCatalog || props.Profile == HostLabelCompactCatalog {
 		root.Gap(1)
 		nameFont.Size, nameFont.Weight, nameLine = t.Font.Size.BodyLg, t.Font.Weight.Medium, t.Font.LineHeight.Name
 		metaFont.Family, metaFont.Size, metaLine = t.Font.Family.Mono, t.Font.Size.Footnote, t.Font.LineHeight.Sub
+		if props.Profile == HostLabelCompactCatalog {
+			metaFont.Size, metaFont.Weight = t.Font.Size.Caption, t.Font.Weight.Regular
+		}
 		metaInk = Color(t.Color.Text.Secondary)
 	}
 	return root.Children(func() {
