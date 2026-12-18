@@ -5,13 +5,13 @@ import (
 	"errors"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/migration"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
-	"github.com/zeroy1024/Burrow/internal/service/conn"
 )
 
 // SiteDeletionPending reports whether DeleteSite is currently draining or
@@ -92,7 +92,7 @@ func (a *App) DeleteSite(ctx context.Context, hostID string) error {
 		filteredWS = filterWorkspaceExcludingProfile(ws, hostID)
 	}
 
-	err := a.commitCatalog(ctx, filteredWS, func(draft *catalog.Service) (*store.VaultChanges, error) {
+	err := a.commitCatalog(ctx, filteredWS, nil, func(draft *catalog.Service) (*store.VaultChanges, error) {
 		changes, err := draft.PrepareDeleteHostSecrets(hostID)
 		if err != nil {
 			return nil, err
@@ -103,6 +103,7 @@ func (a *App) DeleteSite(ctx context.Context, hostID string) error {
 	if err != nil {
 		return err
 	}
+	a.closeDesktopsFor(hostID)
 	a.conn.CloseByProfile(hostID)
 	return nil
 }
@@ -182,7 +183,7 @@ func (a *App) ChangeVaultProtection(ctx context.Context, req catalog.ProtectionC
 	status := a.catalog.VaultStatus()
 	unlocked := vm != nil && vm.Unlocked() && status.Unlocked && !status.Blocked && !status.Changing
 	if !unlocked {
-		a.conn.CloseScope(conn.ScopeTerminal)
+		a.CloseInteractiveSessions()
 		a.NotifyDirty(TopicLifecycle)
 		return errors.Join(applyErr, a.suspendService(ctx))
 	}
@@ -250,9 +251,14 @@ func (a *App) shutdown(ctx context.Context, force bool) (bool, error) {
 	}
 	a.quitDone = true
 	a.quitRelaunch = published
+	// Cancel approvals and close non-persistent grants before releasing gateways.
+	// Offline sites must not prevent the rest of shutdown.
+	a.drainManaged(ctx)
 	a.cancel()
+	a.closeDesktops()
 	a.transfer.Close()
 	a.conn.CloseAll()
+	a.plugins.StopAll()
 	a.monitor.Close()
 	a.writer.Close()
 
@@ -459,4 +465,17 @@ func filterWorkspaceExcludingProfile(ws *workspace.Snapshot, excludeProfileID st
 	}
 	out.Connections = slices.Clone(out.Connections)
 	return out
+}
+
+func (a *App) drainManaged(ctx context.Context) {
+	if pending := a.closeManaged(); len(pending) != 0 {
+		drain, cancel := context.WithTimeout(ctx, 4*time.Second)
+		for _, done := range pending {
+			select {
+			case <-done:
+			case <-drain.Done():
+			}
+		}
+		cancel()
+	}
 }

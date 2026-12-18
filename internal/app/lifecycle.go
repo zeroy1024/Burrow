@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/zeroy1024/Burrow/internal/domain/asset"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/localfs"
@@ -362,6 +363,13 @@ func (a *App) Boot(ctx context.Context) error {
 
 	a.catalog.AttachVault(opened.vault, opened.vaultErr)
 
+	// A corrupt optional installation must not prevent SSH or vault recovery.
+	if err := a.plugins.Initialize(ctx); err != nil {
+		a.stateMu.Lock()
+		a.pluginLoadErr = err
+		a.stateMu.Unlock()
+	}
+
 	// Load non-secret themes and preferences early so appearance, locale, and
 	// updater settings apply immediately even when the vault starts locked.
 	if opened.db != nil {
@@ -420,6 +428,9 @@ func (a *App) recomputePhase() {
 	next := a.desiredNonQuittingPhase()
 	a.setPhase(next)
 	if next == PhaseReady && previous != PhaseReady {
+		if asset.JumpServerOAuth {
+			a.restoreOAuthSources()
+		}
 		if ready := a.serviceLifecycle().Ready; ready != nil {
 			ready()
 		}
@@ -498,6 +509,9 @@ func (a *App) LockVault(ctx context.Context) error {
 	}
 	a.setPhase(PhaseLocked)
 	a.catalog.LockVault()
+	a.closeDesktops()
+	a.drainManaged(ctx)
+	a.plugins.StopAll()
 	a.conn.ClearCachedPassword("")
 	a.NotifyDirty(TopicLifecycle)
 	return a.suspendService(ctx)

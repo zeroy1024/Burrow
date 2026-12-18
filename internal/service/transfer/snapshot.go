@@ -262,6 +262,9 @@ func (saved *SavedSnapshot) Validate() error {
 		if session.ID <= 0 || sessions[session.ID].ID != 0 {
 			return errcode.New("messageDuplicateOrInvalidTransferFileSessionId")
 		}
+		if session.Session.Managed != nil {
+			return errcode.New("messageInvalidTransferSessionProtocol")
+		}
 		if err := profile.ValidateTransferEndpoint(session.Session.Endpoint, true); err != nil {
 			return err
 		}

@@ -201,6 +201,15 @@ func (a *App) ActiveGatewayIDs() map[string]bool {
 
 func (a *App) DeleteGateway(ctx context.Context, id string, tabs WorkspaceRefs) error {
 	return a.editCatalog(ctx, func(draft *catalog.Service) (*store.VaultChanges, error) {
+		sources, err := a.Sources(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, source := range sources {
+			if source.Gateway == id {
+				return nil, errcode.New("messageTheGatewayIsStillReferenced")
+			}
+		}
 		usage := a.GatewayUsage(id, tabs)
 		if usage.Connected || usage.Terminal || usage.Files {
 			return nil, errcode.New("messageTheGatewayIsStillReferenced")

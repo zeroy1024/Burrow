@@ -175,6 +175,9 @@ func (b *AppBackend) captureConnections(ctx context.Context) ([]Connection, erro
 	connections := make([]Connection, 0, len(snap.Hosts))
 	for _, rec := range snap.Hosts {
 		ep := catalog.CloneEndpoint(rec.Endpoint)
+		if !profile.SupportsFiles(ep.Protocol) {
+			continue
+		}
 		protocol := ep.Protocol
 		if protocol == "" {
 			protocol = "ssh"
@@ -1004,6 +1007,9 @@ func (b *AppBackend) resolveRuntime(c Connection) (*connectionRuntime, error) {
 		return nil, errcode.New("sessionUnavailableForTransfer")
 	}
 	ep := catalog.CloneEndpoint(rec.Endpoint)
+	if !profile.SupportsFiles(ep.Protocol) {
+		return nil, errcode.New("sessionUnavailableForTransfer")
+	}
 	protocol := ep.Protocol
 	if protocol == "" {
 		protocol = "ssh"

@@ -74,6 +74,12 @@ func visitWorkspace(w *workspace.Snapshot, visit func(*profile.Endpoint, *string
 			return nil
 		}
 		if n.Session != nil {
+			if n.Session.Managed != nil {
+				if n.Session.Endpoint != (profile.Endpoint{}) || n.Session.EndpointRef != "" {
+					return errors.New("managed session contains endpoint")
+				}
+				return nil
+			}
 			return visit(&n.Session.Endpoint, &n.Session.EndpointRef)
 		}
 		if err := walk(n.First); err != nil {

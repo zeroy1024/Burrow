@@ -187,6 +187,16 @@ func (a *App) ClearStoredPasswords(ctx context.Context) ([]string, error) {
 	var ids []string
 	err := a.editCatalog(ctx, func(draft *catalog.Service) (*store.VaultChanges, error) {
 		cleared, changes, err := draft.ClearStoredPasswords(nil)
+		if err != nil {
+			return nil, err
+		}
+		secrets, err := a.Store().VaultIDs(ctx, "jumpserver/")
+		if err != nil {
+			return nil, err
+		}
+		for id := range secrets {
+			changes.Delete = append(changes.Delete, id)
+		}
 		ids = cleared
 		return changes, err
 	})

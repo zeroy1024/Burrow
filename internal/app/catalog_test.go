@@ -205,3 +205,61 @@ func TestSiteCopyUsesCapturedPasswordRevision(t *testing.T) {
 		t.Fatal("changing the source password affected the saved SFTP copy")
 	}
 }
+
+func TestNestedGroupSiteIdentityAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	caps := Capabilities{DataDir: t.TempDir()}
+	a := New(caps, DesktopProfile())
+	if err := a.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+	add := func(name, parent string) GroupRecord {
+		t.Helper()
+		g, err := a.SaveGroupIn(ctx, ScopeSSH, "", name, parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	root := add("Lab", "")
+	left := add("Left", root.ID)
+	right := add("Right", root.ID)
+	first := add("Prod", left.ID)
+	second := add("Prod", right.ID)
+	in := NewSiteInput(ScopeSSH)
+	in.Name, in.User, in.Host, in.GroupID = "Web", "ops", "web.example", first.ID
+	saved, err := a.SaveSite(ctx, in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := EditSiteInput(saved.HostRecord, a.CatalogSnapshot().Groups)
+	if edit.GroupID != first.ID {
+		t.Fatal("wrong initial group")
+	}
+	edit.GroupID = second.ID
+	if _, err = a.SaveSite(ctx, edit, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.SetGroupCollapsed(ctx, right.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a = New(caps, DesktopProfile())
+	if err = a.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snap := a.CatalogSnapshot()
+	tree := IndexGroups(snap.Groups)
+	if tree.Path[second.ID] != "Lab / Right / Prod" || !tree.Children[root.ID][1].Collapsed || EditSiteInput(saved.HostRecord, snap.Groups).GroupID != second.ID {
+		t.Fatalf("wrong restored tree: %+v", snap.Groups)
+	}
+	if err = a.DeleteGroup(ctx, second.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if EditSiteInput(saved.HostRecord, a.CatalogSnapshot().Groups).GroupID != right.ID {
+		t.Fatal("direct session did not move to parent")
+	}
+}

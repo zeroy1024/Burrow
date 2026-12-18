@@ -24,7 +24,11 @@ type (
 
 func NewPromptQueue(onChange func()) *PromptQueue { return conn.NewPromptQueue(onChange) }
 
-func (a *App) CloseInteractiveSessions() { a.conn.CloseScope(conn.ScopeTerminal) }
+func (a *App) CloseInteractiveSessions() {
+	a.closeManaged()
+	a.closeDesktops()
+	a.conn.CloseScope(conn.ScopeTerminal)
+}
 
 type ShellStream interface {
 	io.ReadWriteCloser
@@ -97,6 +101,9 @@ func (a *App) LatestEndpoint(current profile.Endpoint, temporary bool) (profile.
 
 func (a *App) NewTerminalGroup(ep profile.Endpoint) *TerminalGroup {
 	frozen, err := a.catalog.FreezeGatewayRoute(ep)
+	if !profile.IsSSH(ep.Protocol) {
+		err = errcode.New("remoteUnsupported")
+	}
 	return &TerminalGroup{app: a, id: fmt.Sprintf("term:%d", a.nextTerminal.Add(1)), endpoint: frozen, planErr: err}
 }
 

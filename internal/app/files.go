@@ -42,7 +42,7 @@ func FileEndpoint(ep profile.Endpoint) profile.Endpoint {
 
 func (a *App) FileHost(id string) (profile.Endpoint, string, bool) {
 	rec, ok := a.Host(id)
-	if !ok {
+	if !ok || !profile.SupportsFiles(rec.Endpoint.Protocol) {
 		return profile.Endpoint{}, "", false
 	}
 	if rec.Scope() != ScopeFiles {
@@ -65,6 +65,9 @@ func (a *App) NewFileGroup(ep profile.Endpoint) *FileGroup {
 // PrepareFiles captures the route for a browser and the transfers it creates.
 // FTP uses a separate control connection per browser instead of an SSH group.
 func (a *App) PrepareFiles(ep profile.Endpoint, group *FileGroup) (profile.Endpoint, *FileGroup, error) {
+	if !profile.SupportsFiles(strings.ToLower(ep.Protocol)) {
+		return profile.Endpoint{}, nil, errcode.New("messageInvalidTransferSessionProtocol")
+	}
 	ep = FileEndpoint(ep)
 	if IsFTP(ep.Protocol) {
 		frozen, err := a.catalog.FreezeGatewayRoute(ep)

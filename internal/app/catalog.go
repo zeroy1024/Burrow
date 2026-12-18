@@ -16,6 +16,7 @@ type (
 	CatalogSnapshot  = catalog.Snapshot
 	Scope            = catalog.Scope
 	HostRecord       = catalog.HostRecord
+	GroupTree        = catalog.GroupTree
 	GroupRecord      = catalog.GroupRecord
 	GatewayRecord    = catalog.GatewayRecord
 	GatewayLoopError = catalog.GatewayLoopError
@@ -23,7 +24,13 @@ type (
 	ManagedKey       = store.Key
 )
 
+func IndexGroups(groups []GroupRecord) GroupTree { return catalog.IndexGroups(groups) }
+func PreviewGroupMove(groups []GroupRecord, id, parent string, position int) ([]GroupRecord, error) {
+	return catalog.ReorderGroups(groups, id, parent, position)
+}
+
 const (
+	MaxGroupDepth = catalog.MaxGroupDepth
 	ScopeSSH      = catalog.ScopeSSH
 	ScopeFiles    = catalog.ScopeFiles
 	DirectGateway = catalog.DirectGateway
@@ -44,10 +51,10 @@ func (a *App) GroupDeleteDestination(id string) (GroupRecord, bool) {
 func (a *App) editCatalog(ctx context.Context, change func(*catalog.Service) (*store.VaultChanges, error)) error {
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
-	return a.commitCatalog(ctx, nil, change)
+	return a.commitCatalog(ctx, nil, nil, change)
 }
 
-func (a *App) commitCatalog(ctx context.Context, ws *workspace.Snapshot, change func(*catalog.Service) (*store.VaultChanges, error)) error {
+func (a *App) commitCatalog(ctx context.Context, ws *workspace.Snapshot, order []SourcePlacement, change func(*catalog.Service) (*store.VaultChanges, error)) error {
 	if err := a.checkBusinessReady(); err != nil {
 		return err
 	}
@@ -59,15 +66,23 @@ func (a *App) commitCatalog(ctx context.Context, ws *workspace.Snapshot, change 
 		if err != nil {
 			return err
 		}
-		return <-a.saveCatalogAsync(ctx, draft, ws, changes)
+		return <-a.saveCatalogAsync(ctx, draft, ws, changes, order)
 	})
 }
 
 func (a *App) SaveGroup(ctx context.Context, scope Scope, id, name string) (GroupRecord, error) {
+	return a.saveGroup(ctx, scope, id, name, nil)
+}
+func (a *App) SaveGroupIn(ctx context.Context, scope Scope, id, name, parent string) (GroupRecord, error) {
+	return a.saveGroup(ctx, scope, id, name, &parent)
+}
+func (a *App) saveGroup(ctx context.Context, scope Scope, id, name string, parent *string) (GroupRecord, error) {
 	var group GroupRecord
 	err := a.editCatalog(ctx, func(draft *catalog.Service) (*store.VaultChanges, error) {
 		var err error
-		if id == "" {
+		if parent != nil {
+			group, err = draft.SaveGroupIn(scope, id, name, *parent)
+		} else if id == "" {
 			group, err = draft.UpsertGroup(scope, "", name)
 		} else {
 			group, err = draft.RenameGroup(id, name)
@@ -93,14 +108,41 @@ func (a *App) SetGroupCollapsed(ctx context.Context, id string, collapsed bool) 
 	})
 }
 
+type SourcePlacement = store.SourcePlacement
+
+func (a *App) SourceOrder(ctx context.Context) ([]SourcePlacement, error) {
+	db := a.Store()
+	if db == nil {
+		return nil, ErrNotBooted
+	}
+	return db.SourceOrder(ctx)
+}
+
 type CatalogMove struct {
+	SourceOrder     []SourcePlacement
 	HostID, GroupID string
+	ParentID        *string // nil preserves the current parent, empty moves to root.
 	Position        int
 	Expand          []string
 }
 
 func (a *App) MoveCatalogItem(ctx context.Context, move CatalogMove) error {
-	return a.editCatalog(ctx, func(draft *catalog.Service) (*store.VaultChanges, error) {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	// A site-only drag updates one local setting. Mixed local group moves
+	// persist both orderings together in the catalog transaction.
+	if move.HostID == "" && move.GroupID == "" && len(move.Expand) == 0 {
+		if err := a.checkBusinessReady(); err != nil {
+			return err
+		}
+		if move.SourceOrder == nil {
+			return nil
+		}
+		db := a.Store()
+		order := slices.Clone(move.SourceOrder)
+		return a.writer.Submit(ctx, func(wctx context.Context) error { return db.SaveSourceOrder(wctx, order) })
+	}
+	return a.commitCatalog(ctx, nil, move.SourceOrder, func(draft *catalog.Service) (*store.VaultChanges, error) {
 		if move.HostID != "" {
 			if move.GroupID != "" {
 				if err := draft.MoveHost(move.HostID, move.GroupID, move.Position); err != nil {
@@ -108,7 +150,13 @@ func (a *App) MoveCatalogItem(ctx context.Context, move CatalogMove) error {
 				}
 			}
 		} else if move.GroupID != "" {
-			if err := draft.MoveGroup(move.GroupID, move.Position); err != nil {
+			var err error
+			if move.ParentID == nil {
+				err = draft.MoveGroup(move.GroupID, move.Position)
+			} else {
+				err = draft.MoveGroupTo(move.GroupID, *move.ParentID, move.Position)
+			}
+			if err != nil {
 				return nil, err
 			}
 		}

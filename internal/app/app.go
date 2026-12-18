@@ -12,18 +12,20 @@ import (
 	"sync/atomic"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/domain/plugin"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
-	"github.com/zeroy1024/Burrow/internal/infra/mesh"
+	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
+	"github.com/zeroy1024/Burrow/internal/infra/wgconfig"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/service/monitor"
+	"github.com/zeroy1024/Burrow/internal/service/plugins"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
 	"golang.org/x/crypto/ssh"
 )
@@ -49,6 +51,8 @@ type App struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	plugins  *plugins.Manager
+	launcher pluginrpc.Launcher
 	catalog  *catalog.Service
 	conn     *conn.Service
 	transfer *transfer.Service
@@ -63,6 +67,7 @@ type App struct {
 	workspaceLoadErr error
 	startupNotice    *StartupNotice
 	startupErr       error
+	pluginLoadErr    error
 	migrationStage   string
 	lifecycleHooks   *LifecycleHooks
 	workspaceFn      func() workspace.Snapshot
@@ -86,6 +91,8 @@ type App struct {
 	siteDeletionProfile string
 	protectionChanging  bool
 
+	desktops     desktopSessions
+	managed      managedSources
 	nextFiles    atomic.Uint64
 	nextTerminal atomic.Uint64
 	settingsMu   sync.Mutex
@@ -126,10 +133,15 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 		OnDirty:               func() { a.NotifyDirty(TopicCatalog) },
 	})
 
+	a.plugins = plugins.New(caps.DataDir, a.checkBusinessReady, func() { a.NotifyDirty(TopicConn) })
 	connOpts := conn.Options{}
 	if caps.ConnOptions != nil {
 		connOpts = *caps.ConnOptions
 	}
+	if connOpts.Plugins == nil {
+		connOpts.Plugins = a.plugins
+	}
+	a.launcher = connOpts.Plugins
 	if connOpts.ParentContext == nil {
 		connOpts.ParentContext = a.ctx
 	}
@@ -138,12 +150,12 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 		connOpts.Secrets = catalogSecretProvider{catalog: a.catalog}
 	}
 	if connOpts.MeshIdentity == nil {
-		connOpts.MeshIdentity = func(ctx context.Context, id, kind, revision string) (mesh.Identity, error) {
+		connOpts.MeshIdentity = func(ctx context.Context, id, kind, revision string) (plugin.Identity, error) {
 			cred, err := a.catalog.MeshCredential(ctx, id, kind, revision)
 			if err != nil {
-				return mesh.Identity{}, mapSecretNotFound(err)
+				return plugin.Identity{}, mapSecretNotFound(err)
 			}
-			out := mesh.Identity{Secret: cred.Secret, State: cred.State}
+			out := plugin.Identity{Secret: cred.Secret, State: cred.State}
 			cred.State = nil
 			out.Save = func(ctx context.Context, state []byte) error { return a.catalog.UpdateMeshState(ctx, id, cred, state) }
 			return out, nil
@@ -448,7 +460,7 @@ func (p catalogSecretProvider) GatewayPassword(ctx context.Context, gatewayID, e
 	return secret, mapSecretNotFound(err)
 }
 
-func (p catalogSecretProvider) WireGuardCredential(ctx context.Context, gatewayID, expectedRevision string) (wggateway.Credential, error) {
+func (p catalogSecretProvider) WireGuardCredential(ctx context.Context, gatewayID, expectedRevision string) (wgconfig.Credential, error) {
 	var (
 		cred catalog.WireGuardCredential
 		err  error
@@ -459,9 +471,9 @@ func (p catalogSecretProvider) WireGuardCredential(ctx context.Context, gatewayI
 		cred, err = p.catalog.WireGuardCredentialForHop(ctx, gatewayID, expectedRevision)
 	}
 	if err != nil {
-		return wggateway.Credential{}, mapSecretNotFound(err)
+		return wgconfig.Credential{}, mapSecretNotFound(err)
 	}
-	return wggateway.Credential{
+	return wgconfig.Credential{
 		Revision:     cred.Revision,
 		PrivateKey:   cred.PrivateKey,
 		PresharedKey: cred.PresharedKey,
