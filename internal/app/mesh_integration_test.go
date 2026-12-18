@@ -6,16 +6,48 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 	"golang.org/x/crypto/ssh"
 )
+
+// Only the integration fixture can launch a sibling test worker.
+type meshFixture struct{ pid atomic.Int64 }
+
+func (f *meshFixture) Start(ctx context.Context, id string, h pluginrpc.Handler) (*pluginrpc.Process, error) {
+	bin, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	p, err := pluginrpc.Launch(ctx, filepath.Join(filepath.Dir(bin), "plugin-"+id), id, h)
+	if err == nil {
+		f.pid.Store(int64(p.PID()))
+	}
+	return p, err
+}
+func meshMemory(t *testing.T, label string, pid int64) {
+	t.Helper()
+	if os.Getenv("BURROW_MESH_RSS") != "1" {
+		return
+	}
+	// The parent samples only the two named processes. Keep the network
+	// sandbox in force, including its prohibition on set-ID utilities.
+	fmt.Printf("MESH_RSS %d %d %s\n", os.Getpid(), pid, label)
+	var reply string
+	if _, err := fmt.Scanln(&reply); err != nil || reply != "sampled" {
+		t.Fatal("missing RSS sample", err)
+	}
+}
 
 func TestMeshAppIntegration(t *testing.T) {
 	if os.Getenv("BURROW_MESH_TEST") != "loopback" {
@@ -42,8 +74,9 @@ func TestMeshAppIntegration(t *testing.T) {
 			case "zerotier":
 				cfg.NetworkID = "ff5a695a6a000000"
 			}
+			fixture := &meshFixture{}
 			boot := func() *App {
-				a := New(Capabilities{DataDir: dir}, PhoneProfile())
+				a := New(Capabilities{DataDir: dir, ConnOptions: &conn.Options{Plugins: fixture}}, PhoneProfile())
 				if err := a.Boot(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -70,11 +103,13 @@ func TestMeshAppIntegration(t *testing.T) {
 				if err != nil || len(route) != 1 {
 					t.Fatalf("default route: %v", err)
 				}
+				meshMemory(t, "before "+kind, 0)
 				dial, release, err := a.Conn().AcquireGatewayDialer(ctx, conn.ScopeTerminal, route, "terminal")
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer release()
+				meshMemory(t, "active "+kind, fixture.pid.Load())
 				status, ok := a.GatewayTunnel(g.ID)
 				if !ok || status.State != TunnelOnline || len(status.VirtualIPs) == 0 {
 					t.Fatal("missing tunnel status")

@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/domain/plugin"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/mesh"
+	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
 )
 
-func meshStatus(s mesh.Status) TunnelStatus {
+func meshStatus(s plugin.Status) TunnelStatus {
 	status := TunnelStatus{State: TunnelConnecting, VirtualIPs: s.VirtualIPs, NodeID: s.NodeID, AuthURL: s.AuthURL}
 	switch {
 	case s.NeedsAuth:
@@ -29,6 +30,9 @@ func meshDriver(opts Options) overlayDriver {
 		if err := cfg.Validate(hop.Kind); err != nil {
 			return overlayPlan{}, err
 		}
+		if err := pluginrpc.Check(opts.Plugins, hop.Kind); err != nil {
+			return overlayPlan{}, err
+		}
 		data, err := json.Marshal(cfg)
 		if err != nil {
 			return overlayPlan{}, err
@@ -43,7 +47,7 @@ func meshDriver(opts Options) overlayDriver {
 				if e != nil {
 					return nil, TunnelStatus{}, e
 				}
-				node, status, e := mesh.Open(ctx, hop.Kind, cfg, id, func(s mesh.Status) { report(meshStatus(s)) })
+				node, status, e := pluginrpc.OpenGateway(ctx, opts.Plugins, hop.Kind, pluginrpc.GatewayConfig{Mesh: cfg, Identity: id}, func(s plugin.Status) { report(meshStatus(s)) })
 				if e != nil {
 					return nil, TunnelStatus{}, e
 				}

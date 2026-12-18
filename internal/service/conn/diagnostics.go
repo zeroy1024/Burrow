@@ -38,6 +38,11 @@ func (s *Service) TestConnection(ctx context.Context, spec EndpointSpec) Connect
 
 	spec = cloneSpec(spec)
 	protocol := strings.ToLower(spec.Endpoint.Protocol)
+	if !profile.SupportsFiles(protocol) {
+		result.Err = errcode.New("remoteUnsupported")
+		result.Summary = errcode.FromError(result.Err)
+		return result
+	}
 	var password, passphrase string
 	if spec.TempPassword != nil {
 		password = *spec.TempPassword

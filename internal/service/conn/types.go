@@ -18,13 +18,14 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/domain/plugin"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
-	"github.com/zeroy1024/Burrow/internal/infra/mesh"
+	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
 	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
-	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
+	"github.com/zeroy1024/Burrow/internal/infra/wgconfig"
 )
 
 // Scope isolates live SSH, SFTP, and FTP transport pools while sharing the
@@ -77,7 +78,7 @@ type OverlayTunnel interface {
 
 type WGTunnel = OverlayTunnel
 
-var _ OverlayTunnel = (*wggateway.Tunnel)(nil)
+var _ OverlayTunnel = pluginrpc.Tunnel(nil)
 
 type TunnelState string
 
@@ -113,7 +114,7 @@ type KeyMeta struct {
 type SecretProvider interface {
 	SessionPassword(ctx context.Context, profileID, expectedRevision string) (string, error)
 	GatewayPassword(ctx context.Context, gatewayID, expectedRevision string) (string, error)
-	WireGuardCredential(ctx context.Context, gatewayID, expectedRevision string) (wggateway.Credential, error)
+	WireGuardCredential(ctx context.Context, gatewayID, expectedRevision string) (wgconfig.Credential, error)
 	SSHKeyMeta(ctx context.Context, keyID string) (KeyMeta, error)
 	SSHPrivateKey(ctx context.Context, secretID string) ([]byte, error)
 	SSHKeyPassphrase(ctx context.Context, keyID string) (string, error)
@@ -266,7 +267,8 @@ type Snapshot struct {
 
 // Options configures a Service instance.
 type Options struct {
-	MeshIdentity func(context.Context, string, string, string) (mesh.Identity, error)
+	Plugins      pluginrpc.Launcher
+	MeshIdentity func(context.Context, string, string, string) (plugin.Identity, error)
 	// CheckAdmission gates new connection work using the application phase.
 	CheckAdmission func() error
 
@@ -291,7 +293,7 @@ type Options struct {
 
 	// Optional transport hooks primarily for deterministic unit tests.
 	DialSSH         func(ctx context.Context, cfg sshclient.Config) (*sshclient.Connection, error)
-	OpenWG          func(ctx context.Context, cfg wggateway.Config, cred wggateway.Credential) (OverlayTunnel, error)
+	OpenWG          func(ctx context.Context, cfg wgconfig.Config, cred wgconfig.Credential) (OverlayTunnel, error)
 	DialFTP         func(ctx context.Context, cfg fileclient.FTPConfig) (fileclient.Client, error)
 	OpenSFTP        func(ctx context.Context, conn *sshclient.Connection, opts fileclient.SFTPOptions) (fileclient.Client, error)
 	BaseDialContext DialFunc
@@ -342,6 +344,7 @@ func (h *ShellHandle) Close() error {
 
 // ConnectionTestResult reports the outcome of TestConnection.
 type ConnectionTestResult struct {
+	DesktopPin   string // Explicitly accepted for the current site draft.
 	Summary      errcode.Text
 	Detail       errcode.Text
 	Fingerprint  string

@@ -109,6 +109,9 @@ func (s *Service) OpenFiles(ctx context.Context, scope Scope, spec EndpointSpec)
 	if protocol == "ftp" || protocol == "ftps" {
 		return s.openFTP(ctx, scope, spec)
 	}
+	if !profile.SupportsFiles(protocol) {
+		return nil, errcode.New("messageInvalidTransferSessionProtocol")
+	}
 	return s.openSFTPFile(ctx, scope, spec)
 }
 

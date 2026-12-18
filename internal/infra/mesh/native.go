@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ebitengine/purego"
-	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/sdk/errcode"
 )
 
 func bindLibrary(name string, symbols map[string]any) error {
@@ -52,7 +52,7 @@ type nativeNode struct {
 	release   func()
 }
 
-func (n *nativeNode) status(ctx context.Context) (Status, error) {
+func (n *nativeNode) Status(ctx context.Context) (Status, error) {
 	n.lifetime.RLock()
 	defer n.lifetime.RUnlock()
 	select {
@@ -65,7 +65,7 @@ func (n *nativeNode) status(ctx context.Context) (Status, error) {
 	return n.inspect()
 }
 
-func (n *nativeNode) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+func (n *nativeNode) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	n.lifetime.RLock()
 	defer n.lifetime.RUnlock()
 	select {
@@ -82,7 +82,7 @@ func (n *nativeNode) dial(ctx context.Context, network, addr string) (net.Conn, 
 	return c, nil
 }
 
-func (n *nativeNode) stop() {
+func (n *nativeNode) Stop() {
 	close(n.closed)
 	if n.interrupt != nil {
 		n.interrupt()

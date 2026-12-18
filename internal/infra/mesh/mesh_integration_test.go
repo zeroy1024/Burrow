@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/internal/infra/overlaynode"
+	"github.com/zeroy1024/Burrow/internal/infra/tsnode"
 )
 
 // The fixture provides a private EasyTier peer and tsnet control plane.
@@ -197,4 +199,9 @@ func exerciseZeroCancellation(t *testing.T) {
 		t.Fatalf("node was not released after startup cancellation: %v", err)
 	}
 	zeroActive.Unlock()
+}
+
+func Open(ctx context.Context, kind string, cfg profile.MeshConfig, id Identity, report func(Status)) (*overlaynode.Tunnel, Status, error) {
+	factory := map[string]overlaynode.Factory{"tailscale": tsnode.Open, "easytier": OpenEasy, "zerotier": OpenZero}
+	return overlaynode.Start(ctx, kind, factory[kind], cfg, id, report)
 }

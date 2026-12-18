@@ -47,6 +47,7 @@ func (e *HostKeyChangedError) Error() string {
 type AuthPromptKind string
 
 const (
+	AuthPromptDesktopPassword     AuthPromptKind = "desktop_password"
 	AuthPromptSSHPassword         AuthPromptKind = "ssh_password"
 	AuthPromptSSHPassphrase       AuthPromptKind = "ssh_passphrase"
 	AuthPromptKeyboardInteractive AuthPromptKind = "keyboard_interactive"
@@ -77,17 +78,21 @@ type AuthPromptReply struct {
 // HostKeyPromptRequest is a pure-value Ch3 prompt payload for verifying a
 // first-seen SSH server host key fingerprint.
 type HostKeyPromptRequest struct {
-	Scope       Scope
-	ProfileID   string
-	Hostname    string
-	Fingerprint string
-	KeyType     string
-	Title       errcode.Text
+	Certificate        bool
+	CanSaveCertificate bool
+	CertificateDraft   bool
+	Scope              Scope
+	ProfileID          string
+	Hostname           string
+	Fingerprint        string
+	KeyType            string
+	Title              errcode.Text
 }
 
 // HostKeyDecision carries the user's trust decision for a host key prompt.
 type HostKeyDecision struct {
-	Trusted bool
+	Trusted         bool
+	SaveCertificate bool
 }
 
 // Prompter is the Ch3 bidirectional interactive contract used by Service when
@@ -380,4 +385,40 @@ func (q *PromptQueue) PromptHostKey(ctx context.Context, req HostKeyPromptReques
 		out := <-ch
 		return out.decision, out.err
 	}
+}
+
+// DesktopPassword uses the existing cancellable prompt queue without starting
+// an SSH transport or adding a desktop credential to a connection pool.
+func (s *Service) DesktopPassword(ctx context.Context, id, address string) (string, error) {
+	reply, err := s.promptAuth(ctx, AuthPromptRequest{
+		Kind: AuthPromptDesktopPassword, Scope: ScopeTerminal, ProfileID: id, Address: address,
+		Title: errcode.Key("remoteEnterPassword"),
+	})
+	if err != nil {
+		return "", err
+	}
+	if !reply.Accepted {
+		return "", ErrCanceled
+	}
+	return reply.Secret, nil
+}
+
+// VerifyDesktopCertificate requires an explicit choice before calling save.
+func (s *Service) VerifyDesktopCertificate(ctx context.Context, id, address, fingerprint string, draft bool, save func() error) error {
+	decision, err := s.promptHostKey(ctx, HostKeyPromptRequest{Scope: ScopeTerminal, ProfileID: id, Hostname: address,
+		KeyType: "X.509 · SHA-256", Fingerprint: fingerprint, Certificate: true, Title: errcode.Key("desktopCertificate"),
+		CanSaveCertificate: save != nil, CertificateDraft: draft})
+	if err != nil {
+		return err
+	}
+	if !decision.Trusted || ctx.Err() != nil {
+		return ErrCanceled
+	}
+	if decision.SaveCertificate {
+		if save == nil {
+			return ErrCanceled
+		}
+		return save()
+	}
+	return nil
 }

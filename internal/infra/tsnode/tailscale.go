@@ -1,4 +1,4 @@
-package mesh
+package tsnode
 
 import (
 	"bytes"
@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/sdk/contract"
+	"github.com/zeroy1024/Burrow/sdk/errcode"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
@@ -74,7 +74,7 @@ type tailNode struct {
 	dir    string
 }
 
-func openTail(ctx context.Context, cfg profile.MeshConfig, id Identity) (transport, error) {
+func Open(ctx context.Context, cfg contract.MeshConfig, id contract.Identity) (contract.Node, error) {
 	store := &tailStore{data: make(map[ipn.StateKey][]byte), save: id.Save}
 	if len(id.State) > 0 {
 		if err := json.Unmarshal(id.State, &store.data); err != nil || store.data == nil {
@@ -98,27 +98,27 @@ func openTail(ctx context.Context, cfg profile.MeshConfig, id Identity) (transpo
 	server := &tsnet.Server{Dir: dir, Hostname: host, AuthKey: id.Secret, ControlURL: cfg.ControlURL, Store: store, Logf: logger.Discard, UserLogf: logger.Discard}
 	n := &tailNode{server, dir}
 	if err := server.Start(); err != nil {
-		n.stop()
+		n.Stop()
 		return nil, errcode.New("meshTailStart")
 	}
 	return n, nil
 }
 
-func (n *tailNode) stop() {
+func (n *tailNode) Stop() {
 	_ = n.server.Close()
 	_ = os.RemoveAll(n.dir)
 }
 
-func (n *tailNode) status(ctx context.Context) (Status, error) {
+func (n *tailNode) Status(ctx context.Context) (contract.Status, error) {
 	client, e := n.server.LocalClient()
 	if e != nil {
-		return Status{}, e
+		return contract.Status{}, e
 	}
 	st, e := client.StatusWithoutPeers(ctx)
 	if e != nil {
-		return Status{}, e
+		return contract.Status{}, e
 	}
-	var s Status
+	var s contract.Status
 	switch st.BackendState {
 	case "Running":
 		for _, ip := range st.TailscaleIPs {
@@ -131,7 +131,7 @@ func (n *tailNode) status(ctx context.Context) (Status, error) {
 			s.AuthURL = u.String()
 		}
 	case "Stopped":
-		return Status{}, errcode.New("meshTailStart")
+		return contract.Status{}, errcode.New("meshTailStart")
 	}
 	return s, nil
 }
@@ -177,7 +177,7 @@ func tailTarget(st *ipnstate.Status, network, addr string) (string, error) {
 	return "", errcode.New("meshNoRoute")
 }
 
-func (n *tailNode) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+func (n *tailNode) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	client, err := n.server.LocalClient()
 	if err != nil {
 		return nil, err

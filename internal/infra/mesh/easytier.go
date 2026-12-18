@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/sdk/contract"
+	"github.com/zeroy1024/Burrow/sdk/errcode"
 )
 
 type easyAPI struct {
@@ -36,7 +36,7 @@ var easyLibrary = sync.OnceValues(func() (*easyAPI, error) {
 	return a, err
 })
 
-func easyConfig(m profile.MeshConfig, secret string) string {
+func easyConfig(m contract.MeshConfig, secret string) string {
 	quote := func(v string) string { b, _ := json.Marshal(v); return string(b) }
 	var b strings.Builder
 	if m.IPv4 == "" {
@@ -51,7 +51,7 @@ func easyConfig(m profile.MeshConfig, secret string) string {
 	return b.String()
 }
 
-func openEasy(ctx context.Context, cfg profile.MeshConfig, id Identity) (transport, error) {
+func OpenEasy(ctx context.Context, cfg contract.MeshConfig, id Identity) (contract.Node, error) {
 	a, err := easyLibrary()
 	if err != nil {
 		return nil, err

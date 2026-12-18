@@ -12,7 +12,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
-	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
+	"github.com/zeroy1024/Burrow/internal/infra/wgconfig"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 )
@@ -223,7 +223,7 @@ func ReadWireGuardConfig(path string) (WireGuardImport, error) {
 	if err != nil {
 		return WireGuardImport{}, err
 	}
-	data, err := io.ReadAll(io.LimitReader(file, wggateway.MaxConfigSize+1))
+	data, err := io.ReadAll(io.LimitReader(file, wgconfig.MaxConfigSize+1))
 	defer clear(data)
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
@@ -231,7 +231,7 @@ func ReadWireGuardConfig(path string) (WireGuardImport, error) {
 	if err != nil {
 		return WireGuardImport{}, err
 	}
-	config, creds, err := wggateway.Parse(data)
+	config, creds, err := wgconfig.Parse(data)
 	if err != nil {
 		return WireGuardImport{}, err
 	}

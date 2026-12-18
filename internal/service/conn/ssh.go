@@ -69,6 +69,9 @@ func (s *Service) captureRoutePlan(ctx context.Context, route []profile.GatewayH
 }
 
 func (s *Service) captureEndpointPlan(ctx context.Context, scope Scope, spec EndpointSpec) (sshDialPlan, string, error) {
+	if !profile.SupportsFiles(strings.ToLower(spec.Endpoint.Protocol)) {
+		return sshDialPlan{}, "", errcode.New("remoteUnsupported")
+	}
 	spec = cloneSpec(spec)
 	if err := profile.ValidateRoute(spec.Route); err != nil {
 		return sshDialPlan{}, "", err
@@ -252,6 +255,9 @@ func (s *Service) OpenShell(ctx context.Context, scope Scope, spec EndpointSpec,
 	}
 	if err := s.checkOpen(); err != nil {
 		return nil, err
+	}
+	if !profile.IsSSH(strings.ToLower(spec.Endpoint.Protocol)) {
+		return nil, errcode.New("remoteUnsupported")
 	}
 	spec = cloneSpec(spec)
 	cols, rows := opts.Columns, opts.Rows

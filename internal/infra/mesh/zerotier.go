@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/domain/profile"
+	"github.com/zeroy1024/Burrow/sdk/contract"
+	"github.com/zeroy1024/Burrow/sdk/errcode"
 )
 
 // The libzt C API owns one global node and socket namespace per process.
@@ -81,7 +81,7 @@ func (a *zeroAPI) loadIdentity(ctx context.Context, id Identity) error {
 	return nil
 }
 
-func openZero(ctx context.Context, cfg profile.MeshConfig, id Identity) (transport, error) {
+func OpenZero(ctx context.Context, cfg contract.MeshConfig, id Identity) (contract.Node, error) {
 	api, err := zeroLibrary()
 	if err != nil {
 		return nil, err
@@ -117,13 +117,13 @@ func openZero(ctx context.Context, cfg profile.MeshConfig, id Identity) (transpo
 	}
 	for nodeID == "" {
 		if api.stopped() != 0 {
-			n.stop()
+			n.Stop()
 			return nil, errcode.New("meshZTStart")
 		}
 		value := api.id()
 		if value > 0 && value < 1<<40 {
 			if api.join(network) != 0 {
-				n.stop()
+				n.Stop()
 				return nil, errcode.New("meshZTStart")
 			}
 			nodeID = fmt.Sprintf("%010x", value)
@@ -131,7 +131,7 @@ func openZero(ctx context.Context, cfg profile.MeshConfig, id Identity) (transpo
 		}
 		select {
 		case <-ctx.Done():
-			n.stop()
+			n.Stop()
 			return nil, ctx.Err()
 		case <-time.After(30 * time.Millisecond):
 		}
