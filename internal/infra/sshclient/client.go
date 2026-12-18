@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/zeroy1024/Burrow/internal/infra/netstats"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -934,7 +935,7 @@ func (c *Connection) TCPRTT() (time.Duration, error) {
 	if c.tcp == nil {
 		return 0, errors.ErrUnsupported
 	}
-	return tcpRTT(c.tcp)
+	return netstats.TCPRTT(c.tcp)
 }
 
 type ShellOptions struct {

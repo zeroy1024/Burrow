@@ -1,4 +1,4 @@
-package sshclient
+package netstats
 
 import (
 	"net"
@@ -7,7 +7,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func tcpRTT(connection *net.TCPConn) (time.Duration, error) {
+func TCPRTT(connection *net.TCPConn) (time.Duration, error) {
 	raw, err := connection.SyscallConn()
 	if err != nil {
 		return 0, err

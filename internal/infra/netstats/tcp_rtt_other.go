@@ -1,6 +1,6 @@
 //go:build !darwin && !linux && !windows
 
-package sshclient
+package netstats
 
 import (
 	"errors"
@@ -8,6 +8,6 @@ import (
 	"time"
 )
 
-func tcpRTT(*net.TCPConn) (time.Duration, error) {
+func TCPRTT(*net.TCPConn) (time.Duration, error) {
 	return 0, errors.ErrUnsupported
 }
