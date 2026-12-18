@@ -1,0 +1,30 @@
+[package]
+name = "burrow-rdp"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["desktop"]
+probe = []
+desktop = ["dep:ironrdp-egfx", "dep:ironrdp-egfx-native", "dep:ironrdp-displaycontrol", "dep:ironrdp-dvc", "dep:ironrdp-svc"]
+
+[target.'cfg(windows)'.dependencies]
+ironrdp-egfx-native = { version = "=0.2.0", optional = true }
+
+[dependencies]
+ironrdp-egfx = { version = "=0.5.1", optional = true }
+ironrdp-displaycontrol = { version = "=0.11.0", optional = true }
+ironrdp-dvc = { version = "=0.10.1", optional = true }
+ironrdp-svc = { version = "=0.10.1", optional = true }
+ironrdp-pdu = "=0.11.1"
+ironrdp-core = "=0.3.1"
+ironrdp-session = "=0.14.1"
+ironrdp-connector = "=0.13.0"
+ironrdp-graphics = "=0.11.2"
+
+[build-dependencies]
+cc = "=1.14.0"
