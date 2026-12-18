@@ -7,7 +7,7 @@ class ScanGoKeysTests(unittest.TestCase):
     def test_recognizes_all_errcode_and_locales_usages(self):
         keys = {
             "kNew", "kWrap", "kWrapf", "kErrorf", "kKey",
-            "kNamed", "kNamedText", "kCodeFn", "kCodeConst", "kLocale",
+            "kNamed", "kNamedText", "kCodeFn", "kCodeConst", "kLocale", "kDesktop", "kRemote",
         }
         placeholders = {
             "kNamed": {"via"},
@@ -28,6 +28,8 @@ func demo() {
     _ = errcode.NamedText("kNamedText", "count", 2)
     _ = errcode.Code("kCodeFn")
     _ = locales.T("kLocale")
+    _ = desktop.Error("kDesktop")
+    _ = remote.Error("kRemote")
     // errcode.New("ignoredInLineComment")
     /* errcode.Key("ignoredInBlockComment") */
 }

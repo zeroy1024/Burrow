@@ -102,6 +102,40 @@ class CommitGateTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     gate.go_tests(["./pkg"], integration=True)
 
+    def test_mesh_requires_every_separate_fixture_and_no_skips(self):
+        passed = [f"--- PASS: {name} (0.5s)\n" for name in sorted(gate.MESH_CASES)]
+        with (
+            patch.object(gate.sys, "platform", "darwin"),
+            patch.object(gate.subprocess, "run") as run,
+            redirect_stdout(StringIO()),
+        ):
+            run.return_value.stdout = "".join(passed)
+            self.assertEqual(gate.mesh_protocol(Path(__file__)), 3)
+            self.assertIn("--zt-loopback", run.call_args.args[0])
+            for malformed in (passed[1:], passed + [passed[0]], passed + ["    --- SKIP: TestEmbeddedMesh/login"]):
+                run.return_value.stdout = "".join(malformed)
+                with self.assertRaisesRegex(RuntimeError, "incomplete or skipped"):
+                    gate.mesh_protocol(Path(__file__))
+
+    def test_protocol_counts_both_docker_and_mesh(self):
+        cases = [*sorted(gate.MESH_CASES), "TestGatewayIntegration"]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(gate, "REPO", Path(tmp)),
+            patch.object(gate, "integration_files") as files,
+            patch.object(gate, "mesh_protocol", return_value=3),
+            patch.object(gate, "fixtures"),
+            patch.object(gate, "go_tests", return_value=1) as go_tests,
+        ):
+            source = Path(tmp) / "gateway_test.go"
+            source.write_text("".join(f"func {case}(t *testing.T) {{}}\n" for case in cases))
+            files.side_effect = [{source}, set(), {source}, set()]
+            self.assertEqual(gate.protocol(None, zt_loopback=source), 4)
+            self.assertEqual(go_tests.call_args.args[0][0], "-run=^(TestGatewayIntegration)$")
+            go_tests.return_value = 0
+            with self.assertRaisesRegex(RuntimeError, "ran 3 of 4"):
+                gate.protocol(None, zt_loopback=source)
+
     def test_go_counts_statements_and_excludes_generated_and_harness_code(self):
         with tempfile.TemporaryDirectory() as folder, redirect_stdout(StringIO()):
             profile = Path(folder) / "shared.cover"

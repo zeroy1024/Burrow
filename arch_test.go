@@ -71,7 +71,19 @@ func goBinaryPath() string {
 
 func TestPackageLayerBoundaries(t *testing.T) {
 	pkgLayers := map[string]archLayer{
+		"sdk/contract": layerL0Domain,
+		"sdk":          layerL0Domain,
+		"sdk/errcode":  layerL0Domain,
+		"sdk/asset":    layerL0Domain,
+		"sdk/wgconfig": layerL0Domain,
+		"sdk/site":     layerL1Infra,
+		"sdk/gateway":  layerL1Infra,
+		"sdk/rpc":      layerL1Infra,
+		"sdk/desktop":  layerL0Domain,
 		// L0Domain: Go stdlib + L0Domain only.
+		"internal/domain/plugin":    layerL0Domain,
+		"internal/domain/remote":    layerL0Domain,
+		"internal/domain/asset":     layerL0Domain,
 		"internal/domain/errcode":   layerL0Domain,
 		"internal/domain/profile":   layerL0Domain,
 		"internal/domain/workspace": layerL0Domain,
@@ -82,23 +94,38 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/design/termtheme": layerDesign,
 
 		// L1Infra: L0Domain + L1Infra only.
-		"internal/infra/fileclient": layerL1Infra,
-		"internal/infra/hostinfo":   layerL1Infra,
-		"internal/infra/localfs":    layerL1Infra,
-		"internal/infra/mesh":       layerL1Infra,
-		"internal/infra/migration":  layerL1Infra,
-		"internal/infra/session":    layerL1Infra,
-		"internal/infra/shellcmd":   layerL1Infra,
-		"internal/infra/sshclient":  layerL1Infra,
-		"internal/infra/store":      layerL1Infra,
-		"internal/infra/vault":      layerL1Infra,
-		"internal/infra/wggateway":  layerL1Infra,
+		"internal/infra/guacamole":   layerL1Infra,
+		"internal/infra/lion":        layerL1Infra,
+		"internal/infra/rdp":         layerL1Infra,
+		"internal/infra/desktoptls":  layerL1Infra,
+		"internal/infra/vnc":         layerL1Infra,
+		"internal/infra/jumpserver":  layerL1Infra,
+		"internal/infra/koko":        layerL1Infra,
+		"internal/infra/fileclient":  layerL1Infra,
+		"internal/infra/hostinfo":    layerL1Infra,
+		"internal/infra/localfs":     layerL1Infra,
+		"internal/infra/netstats":    layerL1Infra,
+		"internal/infra/pluginrpc":   layerL1Infra,
+		"internal/infra/tsnode":      layerL1Infra,
+		"internal/infra/wgconfig":    layerL1Infra,
+		"internal/infra/overlaynode": layerL1Infra,
+		"internal/infra/mesh":        layerL1Infra,
+		"internal/infra/migration":   layerL1Infra,
+		"internal/infra/session":     layerL1Infra,
+		"internal/infra/shellcmd":    layerL1Infra,
+		"internal/infra/sshclient":   layerL1Infra,
+		"internal/infra/store":       layerL1Infra,
+		"internal/infra/vault":       layerL1Infra,
+		"internal/infra/wggateway":   layerL1Infra,
 
 		// L2Service: L0Domain + Design + L1Infra only (no cross-L2 edges).
-		"internal/service/catalog":  layerL2Service,
-		"internal/service/conn":     layerL2Service,
-		"internal/service/monitor":  layerL2Service,
-		"internal/service/transfer": layerL2Service,
+		"internal/service/remotedesktop": layerL2Service,
+		"internal/service/jumpserver":    layerL2Service,
+		"internal/service/catalog":       layerL2Service,
+		"internal/service/plugins":       layerL2Service,
+		"internal/service/conn":          layerL2Service,
+		"internal/service/monitor":       layerL2Service,
+		"internal/service/transfer":      layerL2Service,
 
 		// L3App: the optional MCP module composes App and the admin contract.
 		"internal/app":          layerL3App,
@@ -138,7 +165,7 @@ func TestPackageLayerBoundaries(t *testing.T) {
 	unregistered := make(map[string]bool)
 	fset := token.NewFileSet()
 
-	err := filepath.WalkDir("internal", func(path string, d os.DirEntry, walkErr error) error {
+	visit := func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -182,6 +209,9 @@ func TestPackageLayerBoundaries(t *testing.T) {
 
 			if strings.HasPrefix(imp, modulePrefix) {
 				rel := strings.TrimPrefix(imp, modulePrefix)
+				if strings.HasPrefix(pkgDir, "sdk") && strings.HasPrefix(rel, "internal/") {
+					t.Errorf("%s imports a host-private package %s", path, rel)
+				}
 				if rel == "assets" {
 					if srcLayer != layerL4Desktop || pkgDir == "internal/desktop/locales" {
 						t.Errorf("%s imports %q; assets is only allowed in L4Desktop UI/host packages", path, rel)
@@ -236,9 +266,11 @@ func TestPackageLayerBoundaries(t *testing.T) {
 			}
 		}
 		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk internal packages: %v", err)
+	}
+	for _, root := range []string{"internal", "sdk"} {
+		if err := filepath.WalkDir(root, visit); err != nil {
+			t.Fatalf("walk %s packages: %v", root, err)
+		}
 	}
 
 	t.Run("ClientOperations", checkClientOperations)
@@ -382,6 +414,58 @@ func TestHostinfoAvoidsGOOSFilenameSuffixes(t *testing.T) {
 			if strings.HasSuffix(name, suffix) {
 				t.Errorf("internal/infra/hostinfo/%s uses GOOS build-constraint suffix %q; use *_host.go instead", name, suffix)
 			}
+		}
+	}
+}
+
+// The desktop can render saved metadata without linking protocol engines.
+// A provider may import host contracts, never a sibling implementation.
+func TestPluginDependencyBoundaries(t *testing.T) {
+	out, err := exec.Command(goBinaryPath(), "list", "-f", `{{.ImportPath}} {{join .Deps " "}}`, ".", "./cmd/...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("list plugin dependencies: %v\n%s", err, out)
+	}
+	allowed := map[string][]string{
+		"infra/guacamole":    {"jumpserver"},
+		"infra/mesh":         {"easytier", "zerotier"},
+		"infra/tsnode":       {"tailscale"},
+		"infra/wggateway":    {"wireguard"},
+		"infra/rdp":          {"rdp"},
+		"infra/vnc":          {"vnc"},
+		"infra/lion":         {"jumpserver"},
+		"infra/koko":         {"jumpserver"},
+		"infra/jumpserver":   {"jumpserver"},
+		"service/jumpserver": {"jumpserver"},
+	}
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		parts := strings.Fields(line)
+		if len(parts) < 2 {
+			t.Fatalf("invalid dependency list: %.80s", line)
+		}
+		id := strings.TrimPrefix(parts[0], modulePrefix+"cmd/plugin-")
+		seen[id] = true
+		for _, dep := range parts[1:] {
+			if strings.HasPrefix(parts[0], modulePrefix+"cmd/plugin-") && strings.HasPrefix(dep, modulePrefix+"internal/") && allowed[strings.TrimPrefix(dep, modulePrefix+"internal/")] == nil {
+				t.Errorf("%s must build with its own engine and the public SDK, found %s", id, dep)
+			}
+			if owners := allowed[strings.TrimPrefix(dep, modulePrefix+"internal/")]; owners != nil && !slices.Contains(owners, id) {
+				t.Errorf("%s links an external provider %s", parts[0], dep)
+			}
+			if id != "tailscale" && strings.HasPrefix(dep, "tailscale.com/") ||
+				id != "wireguard" && strings.HasPrefix(dep, "golang.zx2c4.com/wireguard/") ||
+				id != "wireguard" && id != "tailscale" && strings.HasPrefix(dep, "gvisor.dev/gvisor/") {
+				t.Errorf("%s links an unrelated network stack %s", parts[0], dep)
+			}
+			if strings.HasPrefix(parts[0], modulePrefix+"cmd/plugin-") &&
+				(isMygoImport(dep) || dep == modulePrefix+"internal/app" || dep == modulePrefix+"internal/infra/vault" || dep == modulePrefix+"internal/infra/store") {
+				t.Errorf("%s imports host-private package %s", parts[0], dep)
+			}
+		}
+	}
+	for _, id := range []string{"wireguard", "easytier", "zerotier", "tailscale", "jumpserver", "rdp", "vnc"} {
+		if !seen[id] {
+			t.Errorf("missing independent provider executable for %s", id)
 		}
 	}
 }

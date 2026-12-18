@@ -51,7 +51,7 @@ def go_tests(packages, *, env=None, integration=False, profile=None):
                 continue
             event = json.loads(line)
             action, test, package = event["Action"], event.get("Test"), event.get("Package", "")
-            if action == "output":
+            if action in ("output", "build-output"):
                 # Keep diagnostics, including panics that never emit a test failure event.
                 output = event.get("Output", "")
                 if not output.startswith(("=== ", "--- PASS:", "    --- PASS:")):
@@ -84,7 +84,28 @@ def integration_files(packages, *flags):
     return {Path(line) for line in files.splitlines() if line}
 
 
-def protocol(profile):
+MESH_CASES = {"TestEmbeddedMesh", "TestMeshAppIntegration", "TestZeroVirtualTCP"}
+
+
+def mesh_protocol(library):
+    # The two-node fixture and libzt loopback require mutually exclusive
+    # BURROW_MESH_TEST values and different native library directories.
+    if sys.platform != "darwin" or not library.is_file():
+        raise RuntimeError("--zt-loopback requires a local macOS loopback build of libzt")
+    command = [sys.executable, "-B", "-u", str(REPO / "test/e2e/mesh/run.py"),
+               "--zt-loopback", str(library.resolve())]
+    if os.environ.get("CGO_ENABLED") != "0":
+        command.append("--race")
+    result = subprocess.run(command, cwd=REPO, env=check.clean_env(), stdout=subprocess.PIPE, text=True)
+    print(result.stdout, end="")
+    result.check_returncode()
+    passed = re.findall(r"^--- PASS: (Test\w+) ", result.stdout, re.MULTILINE)
+    if sorted(passed) != sorted(MESH_CASES) or "--- SKIP:" in result.stdout:
+        raise RuntimeError("incomplete or skipped mesh gateway checks")
+    return len(passed)
+
+
+def protocol(profile, *, zt_loopback=None):
     # Unrelated unit tests must not mask an empty integration suite.
     shared = CORE
     tagged = integration_files(shared, "-tags=integration") - integration_files(shared)
@@ -94,12 +115,20 @@ def protocol(profile):
         cases.extend(re.findall(r"^func\s+(Test\w+)\s*\(", source.read_text(), re.MULTILINE))
     if not cases:
         raise RuntimeError("no integration cases found")
+    expected = len(cases)
+    completed = 0
+    if zt_loopback is not None:
+        if not MESH_CASES.issubset(cases):
+            raise RuntimeError("mesh cases not found in the integration test set")
+        completed = mesh_protocol(zt_loopback)
+        cases = [case for case in cases if case not in MESH_CASES]
     with fixtures(("ftp", "ftps", "ftps_implicit", "gateways")) as env:
         env.pop("BURROW_FTP_RESUME_PART", None)
         count = go_tests(["-run=^(" + "|".join(cases) + ")$", *sorted(packages)],
                          env=env, integration=True, profile=profile)
-    if count != len(cases):
-        raise RuntimeError(f"ran {count} of {len(cases)} integration cases")
+    count += completed
+    if count != expected:
+        raise RuntimeError(f"ran {count} of {expected} integration cases")
     return count
 
 
@@ -145,14 +174,14 @@ def mcp():
                        cwd=REPO, env=env, check=True)
 
 
-def run_layer(layer, artifacts):
+def run_layer(layer, artifacts, *, zt_loopback=None):
     profile = artifacts / f"{layer}.cover"
     if layer == "core":
         return go_tests(CORE, profile=profile)
     if layer == "mygo":
         return go_tests(DESKTOP, profile=profile)
     if layer == "protocol":
-        return protocol(profile)
+        return protocol(profile, zt_loopback=zt_loopback)
     if layer == "mygo-integration":
         with fixtures() as env:
             return go_tests(["./test/e2e/terminal-pane"], env=env, integration=True)
@@ -221,7 +250,7 @@ def check_range(base, head, paths, tag):
         require_clean_head(head)
 
 
-def execute(layers, deferred, commit, *, base=None, paths=None, tag=""):
+def execute(layers, deferred, commit, *, base=None, paths=None, tag="", zt_loopback=None):
     root = REPO / ".cache/gate"
     root.mkdir(parents=True, exist_ok=True)
     artifacts = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=root))
@@ -244,7 +273,7 @@ def execute(layers, deferred, commit, *, base=None, paths=None, tag=""):
             entry["status"] = "running"
             save()
             try:
-                count = run_layer(layer, artifacts)
+                count = run_layer(layer, artifacts, zt_loopback=zt_loopback)
                 if count is not None:
                     entry["tests"] = count
                 entry["status"] = "passed"
@@ -269,6 +298,7 @@ def main():
                         help="[background|foreground|all] [modules...]. Use --plan for the list.")
     parser.add_argument("--base", help="select all affected layers in a clean commit range")
     parser.add_argument("--tag", default="", help="check a release at HEAD (requires all)")
+    parser.add_argument("--zt-loopback", type=Path, help="run the three mesh protocol tests in their isolated macOS fixtures with this test libzt")
     parser.add_argument("--plan", action="store_true", help="show the plan without building or opening windows")
     args = parser.parse_args()
     # Preserve explicit legacy invocations such as "gate native".
@@ -295,7 +325,7 @@ def main():
             raise RuntimeError("no applicable layers on this platform in the selected mode")
         if set(selected).intersection(FOREGROUND):
             print("Foreground tests will use the mouse and keyboard. Keep the desktop available.", flush=True)
-        execute(selected, deferred, head, base=base, paths=paths, tag=args.tag)
+        execute(selected, deferred, head, base=base, paths=paths, tag=args.tag, zt_loopback=args.zt_loopback)
     except (check.CheckError, repo_rules.RuleError, OSError, RuntimeError, ValueError,
             subprocess.CalledProcessError) as error:
         sys.exit("FAIL gate: " + str(error))

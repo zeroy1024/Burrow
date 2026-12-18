@@ -28,13 +28,16 @@ STANDALONE_DOCS = {"AGENTS.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "inter
 SKIP_LINK_CHECK_DOCS = {"CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/design/termtheme/LICENSES.md"}
 MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
 NATIVE_PATHS = (
+    "native/rdp/", "internal/infra/rdp/", "internal/infra/desktoptls/", "test/e2e/desktop-integration/",
     "internal/desktop/", "internal/app/", "internal/service/transfer/",
     "internal/infra/session/", "internal/infra/migration/",
     "internal/domain/profile/", "internal/domain/workspace/",
     "internal/design/theme/", "internal/design/termtheme/", "internal/design/ansi/",
 )
 SHARED_ALL_LAYER_PATHS = (
-    "internal/app/",
+    "sdk/",
+    "internal/app/", "internal/domain/plugin/", "internal/service/plugins/",
+    "internal/infra/pluginrpc/", "cmd/plugin-", "cmd/pluginpack/", "test/e2e/plugins/",
     "internal/domain/errcode/",
     "internal/infra/vault/",
     "internal/infra/store/",
@@ -45,7 +48,7 @@ SHARED_ALL_LAYER_PATHS = (
 )
 SHARED_ALL_LAYER_FILES = {"go.mod", "go.sum", "mygo.json", "main.go"}
 SHARED_NATIVE_TEST_PATHS = {
-    "tools/check/gate.py", "test/e2e/ssh-integration-server.py", "test/e2e/ssh-integration-ui.py",
+    "tools/check/gate.py", "tools/build/plugins.py", "test/e2e/ssh-integration-server.py", "test/e2e/ssh-integration-ui.py",
 }
 SECTION = re.compile(r"^##[ \t]+(.+?)\s*$", re.MULTILINE)
 RELEASE_HEADING = re.compile(r"(\S+) - (\d{4}-\d{2}-\d{2})")
@@ -127,7 +130,8 @@ def required_layers(paths, tag=""):
         for path in paths
     )
     if shared_all or any(
-        path.startswith(NATIVE_PATHS) or matches_file(path, "test/e2e", "ssh_e2e_*.py") for path in paths
+        path.startswith(NATIVE_PATHS) or path in {"tools/build/native.py", "tools/build/rdp.py"}
+        or matches_file(path, "test/e2e", "ssh_e2e_*.py") for path in paths
     ):
         layers.append("native")
     if shared_all or any(

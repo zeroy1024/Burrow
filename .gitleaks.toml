@@ -26,3 +26,17 @@ paths = [
     '''^internal/(infra/)?vault/vault_test\.go$''',
     '''^internal/service/transfer/service_test\.go$''',
 ]
+
+[[rules.allowlists]]
+description = "Fixed marker for the JumpServer password persistence test against example.invalid."
+condition = "AND"
+regexTarget = "secret"
+regexes = ['''^test\-vault\-fixture\-0123$''']
+paths = ['''^internal/app/desktop_test\.go$''']
+
+[[rules.allowlists]]
+description = "Public Ed25519 verification key pinned by mygo.json and TestPinnedKey."
+condition = "AND"
+regexTarget = "secret"
+regexes = ['''^2lCM32NWWBMlf3uMUUz9x6tIrcCZeTxn1pQDjtg6F8Y=$''']
+paths = ['''^internal/domain/plugin/trust\.go$''']

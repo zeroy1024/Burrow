@@ -14,6 +14,7 @@ CJK_PUNCT = re.compile(r"[，。；：！？、“”‘’（）【】]")
 PRINTF = re.compile(r"%(?:\[\d+\])?[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:\[\d+\])?[a-zA-Z%]")
 LOCALE_CALL = re.compile(r'\b(locales)\.(T|Fn|Key|Err|Errf|Named)\(\s*"([^"]+)"')
 ERRCODE_CALL = re.compile(r'\b(errcode)\.(New|Wrap|Wrapf|Errorf|Named|Key|NamedText|Code)\(\s*"([^"]+)"')
+DESKTOP_CODE = re.compile(r'\b(remote|desktop)\.(Error)\(\s*"([^"]+)"')
 ERRCODE_CONST = re.compile(r'\berrcode\.Code\s*=\s*"([^"]+)"')
 STRING_LIT = re.compile(r'"((?:\\.|[^"\\])*)"')
 
@@ -35,7 +36,7 @@ def scan_go_keys(text, relative, keys, placeholders):
     used_keys = set()
     errors = []
 
-    for pattern in (LOCALE_CALL, ERRCODE_CALL):
+    for pattern in (LOCALE_CALL, ERRCODE_CALL, DESKTOP_CODE):
         for match in pattern.finditer(stripped):
             pkg, fn, key = match.group(1), match.group(2), match.group(3)
             line = stripped.count("\n", 0, match.start()) + 1
@@ -148,7 +149,7 @@ def main():
         for key, meta in source.items()
         if key.startswith("@") and key != "@@locale" and isinstance(meta, dict) and meta.get("placeholders")
     }
-    for path in sorted((ROOT / "internal").rglob("*.go")):
+    for path in sorted(p for root in ("internal", "sdk", "cmd") for p in (ROOT / root).rglob("*.go")):
         if path.parent == CATALOGS:
             continue
         text = path.read_text(encoding="utf-8")
