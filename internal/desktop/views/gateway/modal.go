@@ -181,7 +181,7 @@ func (v *View) gatewayEditDialog(c *ui.Context, env host.ThemeEnv, t *theme.Them
 					Transition(ui.ElementTransition{Duration: t.Motion.Duration.Focus, Enter: &ui.Motion{}, Exit: &ui.Motion{}}).Children(func() {
 					gatewayKindTile(c, t, d.value.Kind, t.Size.ModalIconTile, t.Size.Icon, t.Radius.RailButton)
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).PaddingEnd(t.Size.ControlMd).Children(func() {
+				uikit.IconLabelColumn(c, uikit.SizeLg).PaddingEnd(t.Size.ControlMd).Children(func() {
 					uikit.Text(c, title, uikit.TextProps{Style: uikit.TextTitle}).SingleLine()
 					subtitle := locales.T("messageAfterSavingSelectThisGatewayForHostsFileSitesOrTheAppDefault")
 					if d.editing {
@@ -214,6 +214,9 @@ func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.The
 	uikit.FormRow(c, kindLabel, uikit.FormRowProps{Key: "gateway-kind"}, func() ui.Element {
 		options := make([]uikit.Option[string], 0, len(gatewayKinds))
 		for _, kind := range gatewayKinds {
+			if kind != d.value.Kind && !v.kindAvailable(kind) {
+				continue
+			}
 			options = append(options, uikit.Option[string]{
 				Value: kind, Label: gatewayKindLabel(kind), Group: gatewayKindGroup(kind),
 				Leading: func() { gatewayKindTile(c, t, kind, 18, t.Size.IconXs, t.Radius.Chip) },

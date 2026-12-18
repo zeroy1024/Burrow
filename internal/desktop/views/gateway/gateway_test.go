@@ -550,7 +550,7 @@ func TestGatewayKindSwitchRestoresProxyDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := New(Deps{App: core})
+	v := New(Deps{PluginEnabled: func(string) bool { return true }, App: core})
 	v.OpenEditDialog(proxy.ID)
 	d := v.draft
 	d.password = "proxy-draft"
@@ -1056,7 +1056,7 @@ func TestRenderEmptyPopulatedAndModals(t *testing.T) {
 	var editedScope svccatalog.Scope
 	var editedHostID string
 
-	v := New(Deps{
+	v := New(Deps{PluginEnabled: func(string) bool { return true },
 		App:  core,
 		Host: shell,
 		OnEditHost: func(scope svccatalog.Scope, hostID string) {
@@ -1078,10 +1078,10 @@ func TestRenderEmptyPopulatedAndModals(t *testing.T) {
 	if err := emptyView.Click(locales.T("messageAddGateway")); err != nil {
 		t.Fatal(err)
 	}
-	if v.ActiveModal() != "" || !emptyView.HasText(locales.T("gatewayJumpsAndProxies")) || !emptyView.HasText(locales.T("gatewayTunnelsAndNetworks")) {
-		t.Fatalf("expected a grouped menu before opening a gateway: %v", emptyView.Texts())
+	if v.ActiveModal() != "" || emptyView.HasText(locales.T("gatewayJumpsAndProxies")) || emptyView.HasText(locales.T("gatewayTunnelsAndNetworks")) {
+		t.Fatalf("expected a menu without headings before opening a gateway: %v", emptyView.Texts())
 	}
-	// Move from SSH through SOCKS5 to WireGuard, skipping the group heading.
+	// Move from SSH through SOCKS5 to WireGuard, skipping the divider.
 	emptyView.Key(0, ui.KeyDown)
 	emptyView.Key(0, ui.KeyDown)
 	emptyView.Key(0, ui.KeyEnter)
@@ -1301,4 +1301,44 @@ func TestRenderEmptyPopulatedAndModals(t *testing.T) {
 	// Delete confirmation without references (unblocked).
 	v.OpenDeleteDialog(socksGw.ID)
 	renderModal(locales.T("commonDelete"))
+}
+
+func TestEmptyPluginStoreExposesOnlyBuiltins(t *testing.T) {
+	t.Setenv("BURROW_DEV_PLUGIN_DIR", "")
+	core := bootTestApp(t, nil)
+	v := New(Deps{App: core})
+	view := ui.NewTester(func(c *ui.Context) { uikit.Install(c); v.Render(c) }, 1100, 720)
+	if err := view.Click(locales.T("messageAddGateway")); err != nil {
+		t.Fatal(err)
+	}
+	view.Advance(300 * time.Millisecond)
+	for _, kind := range gatewayKinds {
+		want := kind == "ssh" || kind == "socks5"
+		if view.HasText(gatewayKindLabel(kind)) != want {
+			t.Fatal("unexpected gateway creation entry", kind, view.Texts())
+		}
+	}
+}
+
+func TestGatewayAddMenuSeparatesEnabledPlugins(t *testing.T) {
+	v := New(Deps{App: bootTestApp(t, nil), PluginEnabled: func(kind string) bool {
+		return kind == "zerotier" || kind == "tailscale"
+	}})
+	view := ui.NewTester(func(c *ui.Context) { uikit.Install(c); v.Render(c) }, 1100, 720)
+	if err := view.Click(locales.T("messageAddGateway")); err != nil {
+		t.Fatal(err)
+	}
+	view.Advance(300 * time.Millisecond)
+	var rows []float32
+	for _, label := range []string{"SSH", "SOCKS5", "ZeroTier", "Tailscale"} {
+		r, ok := view.Find(label)
+		if !ok {
+			t.Fatalf("missing %q: %v", label, view.Texts())
+		}
+		rows = append(rows, r.Y)
+	}
+	step := rows[1] - rows[0]
+	if step <= 0 || rows[2]-rows[1] <= step || rows[3]-rows[2] != step {
+		t.Fatalf("expected one divider before ZeroTier: %v", rows)
+	}
 }

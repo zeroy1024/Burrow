@@ -48,6 +48,10 @@ func settingsCategories() [categoryCount]settingsCategoryMeta {
 			label: locales.T("messageKeyboardShortcuts"), subtitle: locales.T("messageClickAShortcutToRecordEscCancelsDeleteClears"),
 			icon: uikit.IconSVG(uikit.IconTextCursor),
 		},
+		CategoryPlugins: {
+			cat: CategoryPlugins, id: CategoryPlugins.ID(),
+			label: locales.T("pluginsTitle"), subtitle: locales.T("pluginsSubtitle"), icon: uikit.IconSVG(uikit.IconGrid),
+		},
 		CategoryKeys: {
 			cat: CategoryKeys, id: CategoryKeys.ID(),
 			label: locales.T("messageKeysCredentials"), subtitle: locales.T("messagePrivateKeysSshAgentAndSavedPasswords"),
@@ -223,6 +227,8 @@ func (v *View) settingsCategoryContent(c *ui.Context, cat Category) {
 		v.fileSettings(c)
 	case CategoryShortcuts:
 		v.shortcutSettings(c)
+	case CategoryPlugins:
+		v.pluginSettings(c)
 	case CategoryKeys:
 		v.keySettings(c)
 	case CategoryAbout:
@@ -287,6 +293,7 @@ var categorySearchCorpus = sync.OnceValue(func() [categoryCount]string {
 			"messageToggleSidebar", "messageTerminalMode", "messageFileTransferMode",
 			"messageSplitPane", "messageSearchCurrentPage", "settingsTitle",
 		),
+		CategoryPlugins: bilingualKeywords("pluginsTitle", "pluginsSubtitle", "pluginImport", "pluginInstall", "pluginUninstall", "pluginRollback", "pluginDisable", "pluginEnable", "pluginUpdate") + "WireGuard EasyTier ZeroTier Tailscale JumpServer RDP IronRDP VNC",
 		CategoryKeys: bilingualKeywords(
 			"messageKeysCredentials", "messagePrivateKeys", "messageImport2", "messageGenerate2",
 			"messageSavedPasswords", "messageClearAll2", "messageAppUnlock",

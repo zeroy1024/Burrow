@@ -45,8 +45,9 @@ type RuntimeRefPresence = app.WorkspaceRefs
 // Deps supplies the headless app coordinator, host contracts, and narrow
 // cross-view callbacks required by the Gateways view.
 type Deps struct {
-	OpenExternal func(string) error
-	App          *app.App
+	PluginEnabled func(string) bool
+	OpenExternal  func(string) error
+	App           *app.App
 
 	Host    host.ShellActions
 	Dialogs host.Dialogs
@@ -102,6 +103,9 @@ var _ host.ModalSource = (*View)(nil)
 
 // New constructs a standalone Gateways View.
 func New(deps Deps) *View {
+	if deps.PluginEnabled == nil && deps.App != nil {
+		deps.PluginEnabled = deps.App.PluginEnabled
+	}
 	return &View{deps: deps}
 }
 
@@ -435,8 +439,21 @@ func gatewayAddress(snap app.CatalogSnapshot, g app.GatewayRecord) string {
 	return gatewayEndpoint(snap, g)
 }
 
+func builtinGatewayKind(kind string) bool {
+	return kind == "ssh" || kind == "socks5"
+}
+
+func (v *View) kindAvailable(kind string) bool {
+	return builtinGatewayKind(kind) || v.deps.App == nil || v.deps.PluginEnabled(kind)
+}
+
+func PluginIcon(c *ui.Context, kind string) {
+	t := theme.Current()
+	gatewayKindTile(c, t, kind, 32, 20, t.Radius.Control)
+}
+
 func gatewayKindGroup(kind string) string {
-	if kind == "ssh" || kind == "socks5" {
+	if builtinGatewayKind(kind) {
 		return locales.T("gatewayJumpsAndProxies")
 	}
 	return locales.T("gatewayTunnelsAndNetworks")

@@ -139,7 +139,7 @@ func (v *View) openGatewayReference(snap app.CatalogSnapshot, ref gatewayRef) {
 		}
 		target := host.SectionSSH
 		scope := app.ScopeSSH
-		if h.Endpoint.Protocol != "" {
+		if h.Scope() == app.ScopeFiles {
 			target = host.SectionFiles
 			scope = app.ScopeFiles
 		}
@@ -269,11 +269,19 @@ func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Them
 }
 
 func (v *View) gatewayList(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, liveGateways map[string]bool, shown float32) {
-	menu := make([]uikit.MenuEntry, 0, len(gatewayKinds))
+	menu := make([]uikit.MenuEntry, 0, len(gatewayKinds)+1)
+	var hasPlugins bool
 	for _, kind := range gatewayKinds {
+		if !v.kindAvailable(kind) {
+			continue
+		}
+		if !hasPlugins && !builtinGatewayKind(kind) {
+			menu = append(menu, uikit.MenuEntry{ID: "before-plugins", Separator: true})
+			hasPlugins = true
+		}
 		look := gatewayKindLook(t, kind)
 		menu = append(menu, uikit.MenuEntry{
-			ID: kind, Label: gatewayKindLabel(kind), Group: gatewayKindGroup(kind),
+			ID: kind, Label: gatewayKindLabel(kind),
 			Icon: look.icon, Image: look.logo,
 			OnChoose: func() { v.OpenAddDialogWithKind(kind) },
 		})
@@ -411,7 +419,7 @@ func (v *View) gatewayDetail(c *ui.Context, env host.ThemeEnv, t *theme.Theme, s
 	ui.Row(c).Key("gateway-detail-header").FillWidth().Shrink(0).Padding(16, 16, 16, 20).
 		Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).Children(func() {
 		gatewayKindTile(c, t, g.Kind, t.Size.ModalIconTile, t.Size.Icon, t.Radius.RailButton)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+		uikit.IconLabelColumn(c, uikit.SizeLg).Children(func() {
 			ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				uikit.Text(c, g.Name, uikit.TextProps{Style: uikit.TextTitle}).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 				uikit.Badge(c, gatewayKindLabel(g.Kind), uikit.BadgeProps{})

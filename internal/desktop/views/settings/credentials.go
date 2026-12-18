@@ -162,7 +162,7 @@ func (v *View) credentialWork(work func(context.Context) credentialResult) {
 				return
 			}
 			v.syncFromCatalog()
-			if len(result.clearedIDs) > 0 && v.deps.OnPasswordsCleared != nil {
+			if result.clearedIDs != nil && v.deps.OnPasswordsCleared != nil {
 				v.deps.OnPasswordsCleared(result.clearedIDs)
 			}
 			cancel()
@@ -302,6 +302,9 @@ func (v *View) deleteManagedKey(d *credentialDraft) {
 func (v *View) clearCredentialPasswords() {
 	v.credentialWork(func(ctx context.Context) credentialResult {
 		ids, err := v.deps.App.ClearStoredPasswords(ctx)
+		if err == nil && ids == nil {
+			ids = []string{}
+		}
 		return credentialResult{closeDraft: true, clearedIDs: ids, notice: locales.Key("messageAllSavedSessionPasswordsCleared"), err: err}
 	})
 }
@@ -498,6 +501,9 @@ func (v *View) keySettings(c *ui.Context) {
 		if h.Endpoint.PasswordSaved {
 			count++
 		}
+	}
+	if v.deps.ManagedPasswordCount != nil {
+		count += v.deps.ManagedPasswordCount()
 	}
 	v.credentialGroup(c, locales.T("messageSavedPasswords"), nil, func() {
 		v.credentialRow(c, locales.Named("keysSavedPasswordCount", "count", count), locales.T("messagePasswordsAndKeyPassphrasesAreEncryptedOnThisDevice"), func() {

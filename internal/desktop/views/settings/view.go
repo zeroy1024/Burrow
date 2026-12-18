@@ -1,5 +1,5 @@
 // Package settingsview implements the standalone desktop Settings view covering
-// General, Appearance, Terminal, Files, Shortcuts, Keys & Credentials, Vault
+// General, Appearance, Terminal, Files, Shortcuts, Plugins, Keys & Credentials, Vault
 // Security/Unlock, Device Migration, Software Updates, and About/Licenses.
 package settingsview
 
@@ -28,6 +28,7 @@ const (
 	CategoryTerminal
 	CategoryFiles
 	CategoryShortcuts
+	CategoryPlugins
 	CategoryKeys
 	CategoryAbout
 	categoryCount
@@ -39,6 +40,7 @@ var categoryIDs = [categoryCount]string{
 	CategoryTerminal:   "terminal",
 	CategoryFiles:      "files",
 	CategoryShortcuts:  "shortcuts",
+	CategoryPlugins:    "plugins",
 	CategoryKeys:       "keys",
 	CategoryAbout:      "about",
 }
@@ -88,7 +90,8 @@ type Deps struct {
 	// full notice text for the About/Licenses modal.
 	LicenseTexts map[string]string
 	// AppIcon optionally overrides the decoded Burrow icon bitmap on About.
-	AppIcon *ui.Bitmap
+	AppIcon    *ui.Bitmap
+	PluginIcon func(*ui.Context, string)
 
 	// Host/OS integration hooks (all optional with safe defaults).
 	AppVersion func() string
@@ -115,6 +118,7 @@ type Deps struct {
 	IsBusy                  func() bool
 	OnPrefsApplied          func(app.Preferences)
 	OnTerminalConfigChanged func()
+	ManagedPasswordCount    func() int
 	OnPasswordsCleared      func(profileIDs []string)
 	OnDirty                 func()
 }
@@ -122,7 +126,8 @@ type Deps struct {
 // View owns Settings, Credentials, Vault Security/Unlock, Device Migration,
 // Updates, and About UI state and rendering.
 type View struct {
-	deps Deps
+	deps    Deps
+	plugins pluginPage
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -236,6 +241,8 @@ func (v *View) ActiveModal() string {
 		return "migration-dialog"
 	case v.credentials.draft != nil:
 		return "credential-dialog"
+	case v.plugins.confirm != nil:
+		return "plugin-dialog"
 	case v.licenseIndex > 0:
 		return "licenses-modal"
 	case v.recording != "":
@@ -283,6 +290,10 @@ func (v *View) RenderModals(c *ui.Context) {
 	v.migrationDialog(c)
 	v.unlockModal(c)
 	v.licenseModal(c)
+	if !v.businessReady() {
+		v.plugins.dismissConfirmation()
+	}
+	v.pluginDialog(c)
 }
 
 // Tick flushes debounced preference saves and synchronizes catalog changes.
@@ -330,6 +341,7 @@ func (v *View) SetCategory(cat Category) {
 	}
 	v.CancelShortcutRecording()
 	v.category = cat
+	v.plugins.loaded = false
 	v.prefs.LastSettingsTab = cat.ID()
 	v.preferencesChanged()
 }
@@ -366,6 +378,15 @@ func (v *View) ClearTransientState() {
 		return
 	}
 	v.query = ""
+	if v.plugins.cancel != nil {
+		v.plugins.cancel()
+		v.plugins.cancel = nil
+		v.plugins.action = ""
+	}
+	v.plugins.operationGeneration++
+	v.plugins.dismissConfirmation()
+	v.plugins.loaded = false
+	v.plugins.filter = 0
 	v.notice = locales.Text{}
 	v.allSchemes = false
 	v.recording, v.pendingBinding, v.conflictAction = "", "", ""
@@ -402,7 +423,7 @@ func (v *View) IsBusy() bool {
 	if v == nil {
 		return false
 	}
-	return v.credentials.busy ||
+	return v.plugins.action != "" || v.credentials.busy ||
 		v.terminal.importing ||
 		v.security.busy ||
 		v.security.changing ||

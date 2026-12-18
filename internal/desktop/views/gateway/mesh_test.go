@@ -26,7 +26,7 @@ func switchGatewayKind(t *testing.T, tt *ui.Tester, from, to string) {
 
 func TestMeshGatewayEditorAndDetails(t *testing.T) {
 	core := bootTestApp(t, nil)
-	v := New(Deps{App: core, Host: &fakeShellActions{}})
+	v := New(Deps{PluginEnabled: func(string) bool { return true }, App: core, Host: &fakeShellActions{}})
 	for _, c := range []struct{ kind, label string }{
 		{"easytier", locales.T("meshNetworkName")}, {"zerotier", locales.T("meshNetworkID")}, {"tailscale", locales.T("meshHostname")},
 	} {
