@@ -2,5 +2,6 @@
 
 package profile
 
-// MaxWireGuardMTU matches wireguard-go's device.MaxContentSize on Windows.
-const MaxWireGuardMTU = 1984
+import "github.com/zeroy1024/Burrow/sdk/contract"
+
+const MaxWireGuardMTU = contract.MaxWireGuardMTU

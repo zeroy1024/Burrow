@@ -20,6 +20,8 @@ import (
 )
 
 type Config struct {
+	RDP              *RDPOptions   `json:"rdp,omitempty"`
+	VNC              *VNCOptions   `json:"vnc,omitempty"`
 	Gateway          string        `json:"gateway,omitempty"`
 	GatewayRoute     *[]GatewayHop `json:"gatewayRoute,omitempty"`
 	ID               string        `json:"id"`
@@ -373,6 +375,9 @@ func validateEnvVars(env []string) error {
 }
 
 func (config Config) Validate(protocol string, keyIDs map[string]bool) error {
+	if err := config.validateDesktop(protocol); err != nil {
+		return err
+	}
 	if config.ID == "" {
 		return errors.New("empty session id")
 	}

@@ -6,10 +6,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zeroy1024/Burrow/internal/domain/asset"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 )
 
 const MaxPanes = 4
+
+// Keep writing V2 until a pane needs a new representation.
+const RemoteVersion = 3
 
 // Layout is a split tree. A leaf owns one session and a branch owns two children.
 type Layout[T any] struct {
@@ -159,6 +163,7 @@ type SavedTab struct {
 }
 
 type Session struct {
+	Managed     *asset.Ref       `json:"managed,omitempty"`
 	EndpointRef string           `json:"endpointRef,omitempty"`
 	ProfileID   string           `json:"profileId,omitempty"`
 	Endpoint    profile.Endpoint `json:"endpoint,omitzero"`
@@ -201,7 +206,7 @@ func (saved *Snapshot) Validate(keyIDs map[string]bool) error {
 	if saved == nil {
 		return nil
 	}
-	if saved.Version != 2 {
+	if saved.Version != 2 && saved.Version != RemoteVersion {
 		return errors.New("unsupported workspace version")
 	}
 	switch saved.Section {
@@ -214,6 +219,12 @@ func (saved *Snapshot) Validate(keyIDs map[string]bool) error {
 		return errors.New("invalid active workspace tab")
 	}
 	validate := func(stored Session, files bool) error {
+		if stored.Managed != nil {
+			if files || saved.Version != RemoteVersion || stored.Temporary || stored.EndpointRef != "" || stored.ProfileID != "" || stored.Connection != 0 || stored.Endpoint != (profile.Endpoint{}) {
+				return errors.New("managed session has local fields or incompatible workspace")
+			}
+			return stored.Managed.Validate()
+		}
 		h := stored.Endpoint
 		if stored.Connection < 0 || strings.TrimSpace(h.Name) == "" || !profile.ValidHost(h.Host) ||
 			strings.ContainsAny(h.Host+h.User, "\r\n\x00") ||
@@ -224,11 +235,14 @@ func (saved *Snapshot) Validate(keyIDs map[string]bool) error {
 		if protocol == "ssh" {
 			protocol = ""
 		}
-		if files && protocol != "sftp" && protocol != "ftp" || !files && protocol != "" {
+		if files && protocol != "sftp" && protocol != "ftp" || !files && protocol != "" && !(saved.Version == RemoteVersion && profile.IsDesktop(protocol) && stored.Connection == 0) {
 			return errors.New("workspace endpoint protocol does not match its view")
 		}
 		if stored.ProfileID != "" && stored.ProfileID != h.ID {
 			return errors.New("workspace profile id differs from its endpoint")
+		}
+		if profile.IsDesktop(protocol) && !h.ValidDesktopUser() {
+			return errors.New("invalid desktop user")
 		}
 		if err := h.Config.Validate(protocol, keyIDs); err != nil {
 			return err
@@ -246,6 +260,9 @@ func (saved *Snapshot) Validate(keyIDs map[string]bool) error {
 		files := connection.Endpoint.Protocol == "sftp"
 		if connection.Endpoint.Protocol == "ftp" {
 			return errors.New("FTP cannot use a shared SSH connection")
+		}
+		if profile.IsDesktop(connection.Endpoint.Protocol) {
+			return errors.New("desktop cannot use a shared SSH connection")
 		}
 		if err := validate(Session{Endpoint: connection.Endpoint, Temporary: true}, files); err != nil {
 			return err

@@ -21,6 +21,14 @@ func NewID() string {
 // CloneEndpoint returns a deep copy of ep, including SSH options, file options,
 // and any captured gateway route hops.
 func CloneEndpoint(ep Endpoint) Endpoint {
+	if ep.RDP != nil {
+		copy := *ep.RDP
+		ep.RDP = &copy
+	}
+	if ep.VNC != nil {
+		copy := *ep.VNC
+		ep.VNC = &copy
+	}
 	if ep.SSH != nil {
 		cp := *ep.SSH
 		cp.Env = slices.Clone(ep.SSH.Env)
@@ -82,6 +90,26 @@ func InitializeEndpoint(ep *Endpoint) {
 	if ep.CreatedAt.IsZero() {
 		ep.CreatedAt = time.Now().UTC()
 	}
+	if ep.Protocol != "vnc" {
+		ep.VNC = nil
+	}
+	if ep.Protocol != "rdp" {
+		ep.RDP = nil
+	}
+	if IsDesktop(ep.Protocol) {
+		ep.SSH, ep.Files = nil, nil
+		if ep.Protocol == "rdp" {
+			if ep.RDP == nil {
+				ep.RDP = &RDPOptions{}
+			}
+			if ep.System == "" {
+				ep.OS = SystemWindows
+			}
+		} else if ep.VNC == nil {
+			ep.VNC = &VNCOptions{}
+		}
+		return
+	}
 	if ep.Protocol == "" || ep.Protocol == "ssh" {
 		ep.Protocol = ""
 		if ep.SSH == nil {
@@ -102,11 +130,4 @@ func InitializeEndpoint(ep *Endpoint) {
 			}
 		}
 	}
-}
-
-func (cfg WireGuardConfig) Clone() WireGuardConfig {
-	cfg.Addresses = slices.Clone(cfg.Addresses)
-	cfg.AllowedIPs = slices.Clone(cfg.AllowedIPs)
-	cfg.DNS = slices.Clone(cfg.DNS)
-	return cfg
 }
