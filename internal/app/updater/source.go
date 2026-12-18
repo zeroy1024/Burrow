@@ -204,10 +204,17 @@ func (s Source) waitReady(ctx context.Context) error {
 
 // Manifest fetches the platform update manifest from GitHub Releases.
 func (s Source) Manifest(ctx context.Context, prereleases bool) (io.ReadCloser, error) {
+	return s.ReleaseFile(ctx, prereleases, "update-"+runtime.GOOS+"-"+runtime.GOARCH+".json")
+}
+
+// ReleaseFile resolves a host-selected artifact under the configured release channel.
+func (s Source) ReleaseFile(ctx context.Context, prereleases bool, name string) (io.ReadCloser, error) {
+	if name == "" || strings.ContainsAny(name, "/\\?#%") || name == "." || name == ".." {
+		return nil, errors.New("invalid release file")
+	}
 	if err := s.waitReady(ctx); err != nil {
 		return nil, err
 	}
-	name := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
 	release := "latest/download"
 	if prereleases {
 		// The latest release never is a prerelease; the newest listed one may be.
