@@ -3,6 +3,7 @@ package catalogview
 import (
 	"context"
 	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,9 +32,13 @@ type pageDialogKey struct {
 }
 
 type hostDraft struct {
+	tlsGuide                                              *desktophost.RDPTLSGuide
+	guideLegacyTLS                                        bool
+	vnc, initialVNC                                       profile.VNCOptions
+	rdp, initialRDP                                       profile.RDPOptions
 	afterClose                                            func()
 	credentialSource                                      *profile.Endpoint
-	name, address, user, port, group, system              string
+	name, address, user, port, group, groupID, system     string
 	protocol, auth, keyID, password, passphrase           string
 	gateway, keepalive, initCommand, termScheme, platform string
 	healthCheck                                           string
@@ -70,7 +75,7 @@ type hostDraft struct {
 	submitted                                             bool
 	saving                                                bool
 	generation                                            string
-	initialValues                                         [22]string
+	initialValues                                         [23]string
 	initialEnv                                            []string
 	initialPortEdited                                     bool
 	initialLegacyAlgorithms                               bool
@@ -81,6 +86,9 @@ type hostDraft struct {
 // panel elements.
 func (v *View) RenderModals(c *ui.Context) []ui.Element {
 	var panels []ui.Element
+	if panel := v.managedModal(c); panel.Valid() {
+		panels = append(panels, panel)
+	}
 	for _, scope := range []app.Scope{app.ScopeSSH, app.ScopeFiles} {
 		page := v.state(scope)
 		if page.addHostOpen {
@@ -157,6 +165,8 @@ func (v *View) hostDialog(c *ui.Context, scope app.Scope) ui.Element {
 			MaxHeight(bounds.MaxHeight - headerHeight - footerHeight - noticeHeight).TrackScroll(&d.scroll).Children(func() {
 			if d.files {
 				v.sessionProtocolPicker(c, d)
+			} else if !d.editing {
+				v.remoteProtocolPicker(c, d)
 			}
 			uikit.FormSection(c, "", func() { v.sessionDraftFields(c, scope, d, parts.RequestDismiss) }).
 				Padding(8, 24, 16, 24)
@@ -164,7 +174,7 @@ func (v *View) hostDialog(c *ui.Context, scope app.Scope) ui.Element {
 		})
 		v.sessionDraftFooter(c, scope, d, parts.RequestDismiss)
 		uikit.Scrollbars(c, panel, formScroll, &d.scroll, uikit.ScrollbarProps{Label: locales.T("messageSessionFormScrollbar")})
-		if !d.closing && !d.saving {
+		if !d.closing && !d.saving && !d.tlsGuide.Open() {
 			if !d.quickConnect && panel.OverlayShortcut(ui.Cmd, ui.KeyS) {
 				v.saveSessionDraft(c, scope, d, false)
 			}
@@ -180,10 +190,14 @@ func (v *View) hostDialog(c *ui.Context, scope app.Scope) ui.Element {
 			}
 		}
 	})
+	if !dialog.Closing && d.tlsGuide.Render(c, v.motion(c)) {
+		d.revealLegacyTLS()
+		c.Invalidate()
+	}
 	if dialog.DismissCanceled {
 		d.afterClose = nil
 	}
-	if dialog.Submit && !d.saving && !d.closing {
+	if dialog.Submit && !d.saving && !d.closing && !d.tlsGuide.Open() {
 		if d.quickConnect {
 			v.submitQuickConnect(c, scope, d)
 		} else {
@@ -215,7 +229,7 @@ func (v *View) sessionDraftTitle(d *hostDraft) string {
 	if d.files {
 		return locales.T("messageNewFtpSftpSession")
 	}
-	return locales.T("messageNewSshSession")
+	return locales.T("remoteSessionNew")
 }
 
 func (v *View) sessionDraftHeader(c *ui.Context, d *hostDraft) {
@@ -223,7 +237,11 @@ func (v *View) sessionDraftHeader(c *ui.Context, d *hostDraft) {
 
 	ui.Row(c).FillWidth().Shrink(0).Padding(18, 16, 14, 24).
 		Gap(12).AlignItems(ui.Center).Children(func() {
-		if !d.files {
+		if d.desktop() {
+			uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeLg}, func() {
+				uikit.Icon(c, uikit.IconLaptop, uikit.IconProps{}).TextColor(uikit.Color(t.Color.Text.Strong))
+			})
+		} else if !d.files {
 			if osName, ok := v.draftSystemName(d); ok {
 				ui.Box(c).Size(t.Size.ModalIconTile, t.Size.ModalIconTile).Shrink(0).Center().Children(func() {
 					uikit.OsLogo(c, osName, uikit.SizeLg)
@@ -244,10 +262,12 @@ func (v *View) sessionDraftHeader(c *ui.Context, d *hostDraft) {
 					Children(func() { uikit.Icon(c, icon, uikit.IconProps{}).TextColor(uikit.Color(fg)) })
 			})
 		}
-		ui.Column(c).Basis(0).Grow(1).MinWidth(0).Gap(2).PaddingEnd(t.Size.ControlMd).Children(func() {
+		uikit.IconLabelColumn(c, uikit.SizeLg).Basis(0).PaddingEnd(t.Size.ControlMd).Children(func() {
 			uikit.Text(c, v.sessionDraftTitle(d), uikit.TextProps{Style: uikit.TextTitle}).SingleLine()
 			subtitle := locales.T("messageTerminalSessionAppearsUnderSessionsAfterSaving")
-			if d.quickConnect {
+			if d.desktop() {
+				subtitle = locales.T("remoteDesktop") + " · " + d.protocol
+			} else if d.quickConnect {
 				subtitle = locales.T("forwardTemporary")
 			} else if d.files {
 				subtitle = locales.T("messageFileTransferSessionAppearsUnderSitesAfterSaving")
@@ -375,40 +395,47 @@ func (v *View) sessionDraftFields(c *ui.Context, scope app.Scope, d *hostDraft, 
 		})
 		return input
 	})
-	v.sessionField(c, d, "user", locales.T("messageUsername"), "", func() ui.Element {
-		if d.auth == "anonymous" {
-			anonymous := "anonymous"
-			return v.sessionInput(c, scope, d, "anonymous", locales.T("messageUsername"), &anonymous, true)
-		}
-		return v.sessionInput(c, scope, d, "user", locales.T("messageUsername"), &d.user, true).Placeholder("root")
-	})
-	v.sessionField(c, d, "auth", locales.T("messageAuthenticationMethod"), "", func() ui.Element {
-		values, labels := []string{"password", "key", "agent"}, []string{locales.T("commonPassword"), locales.T("messagePrivateKeys"), "Agent"}
-		if d.protocol == "FTP" {
-			values, labels = []string{"password", "anonymous"}, []string{locales.T("commonPassword"), locales.T("messageAnonymous")}
-		}
-		index := slices.Index(values, d.auth)
-		if index < 0 {
-			index = 0
-		}
-		input := uikit.Segmented(
-			c.Key("auth"),
-			&index,
-			uikit.SegmentItems(labels),
-			uikit.SegmentedProps{Motion: v.motion(c), Label: locales.T("messageAuthenticationMethod")},
-		)
-		if input.Changed() {
-			d.auth = values[index]
-			d.changed("auth")
-		}
-		return input
-	})
+	if d.desktop() {
+		v.desktopCredentials(c, scope, d)
+	} else {
+		v.sessionField(c, d, "user", locales.T("messageUsername"), "", func() ui.Element {
+			if d.auth == "anonymous" {
+				anonymous := "anonymous"
+				return v.sessionInput(c, scope, d, "anonymous", locales.T("messageUsername"), &anonymous, true)
+			}
+			return v.sessionInput(c, scope, d, "user", locales.T("messageUsername"), &d.user, true).Placeholder("root")
+		})
+		v.sessionField(c, d, "auth", locales.T("messageAuthenticationMethod"), "", func() ui.Element {
+			values, labels := []string{"password", "key", "agent"}, []string{locales.T("commonPassword"), locales.T("messagePrivateKeys"), "Agent"}
+			if d.protocol == "FTP" {
+				values, labels = []string{"password", "anonymous"}, []string{locales.T("commonPassword"), locales.T("messageAnonymous")}
+			}
+			index := slices.Index(values, d.auth)
+			if index < 0 {
+				index = 0
+			}
+			input := uikit.Segmented(
+				c.Key("auth"),
+				&index,
+				uikit.SegmentItems(labels),
+				uikit.SegmentedProps{Motion: v.motion(c), Label: locales.T("messageAuthenticationMethod")},
+			)
+			if input.Changed() {
+				d.auth = values[index]
+				d.changed("auth")
+			}
+			return input
+		})
+	}
 	transition := v.sessionCollapseTransition(c)
-	if d.auth != "anonymous" {
+	if d.auth != "anonymous" && !(d.protocol == "VNC" && d.vnc.Security == "none") {
 		ui.Column(c).Key("auth-" + d.auth).FillWidth().Gap(12).Transition(transition).Children(func() {
 			switch d.auth {
 			case "password":
 				desc := locales.T("messageSaveInSystemCredentialStore")
+				if d.desktop() {
+					desc = locales.T("desktopVaultHint")
+				}
 				if d.quickConnect {
 					desc = locales.T("messageLeaveBlankToEnterWhenConnecting")
 				}
@@ -461,13 +488,20 @@ func (v *View) sessionDraftFields(c *ui.Context, scope app.Scope, d *hostDraft, 
 			if d.creatingGroup {
 				return v.sessionInput(c, scope, d, "group", locales.T("messageNewGroup"), &d.newGroup, false).Placeholder(locales.T("messageNewGroupName"))
 			}
-			options := append(v.groupNames(scope), locales.T("messageNewGroup2"))
-			previous := d.group
-			input := uikit.Select(c, &d.group, uikit.StringOptions(options), uikit.SelectProps{Motion: v.motion(c), Label: locales.T("messageGroup")})
+			tree := v.groupTree()
+			var options []uikit.Option[string]
+			for _, g := range tree.Ordered {
+				if g.Scope == scope {
+					options = append(options, uikit.Option[string]{Value: g.ID, Label: tree.Path[g.ID]})
+				}
+			}
+			options = append(options, uikit.Option[string]{Value: "", Label: locales.T("messageNewGroup2")})
+			input := uikit.Select(c, &d.groupID, options, uikit.SelectProps{Motion: v.motion(c), Label: locales.T("messageGroup")})
 			if input.Changed() {
-				if d.group == locales.T("messageNewGroup2") {
-					d.group = previous
+				if d.groupID == "" {
 					d.creatingGroup = true
+				} else if g, ok := v.groupByID(d.groupID); ok {
+					d.group = g.Name
 				}
 				d.changed("group")
 			}
@@ -717,10 +751,11 @@ func (v *View) openSiteDraft(in app.SiteInput, source *app.HostRecord) {
 	page.draft.cancelTest()
 	page.draft.cancelAgent()
 	d := hostDraft{
+		vnc: in.VNC, rdp: in.RDP,
 		id: in.ID, editing: in.ID != "", files: scope == app.ScopeFiles, quickConnect: in.Temporary,
 		protocol: strings.ToUpper(in.Protocol), auth: in.Auth, keyID: in.KeyID, gateway: in.Gateway,
 		name: in.Name, address: in.Host, user: in.User, port: in.Port, portEdited: in.PortEdited,
-		group: in.Group, legacyAlgorithms: in.LegacyAlgorithms, credentialSource: in.CredentialSource,
+		group: in.Group, groupID: in.GroupID, legacyAlgorithms: in.LegacyAlgorithms, credentialSource: in.CredentialSource,
 		keepalive: in.KeepAlive, healthCheck: in.HealthCheck, initCommand: in.InitCommand,
 		termScheme: in.TermScheme, platform: in.Platform, env: in.Env,
 		remoteDir: in.Files.RemoteDir, localDir: in.Files.LocalDir, encoding: in.Files.Encoding,
@@ -737,10 +772,10 @@ func (v *View) openSiteDraft(in app.SiteInput, source *app.HostRecord) {
 		groups := v.groupsForScope(scope)
 		d.creatingGroup = len(groups) == 0
 		if len(groups) > 0 {
-			d.group = groups[0].Name
+			d.group, d.groupID = groups[0].Name, groups[0].ID
 		}
 		if last, ok := v.groupByID(page.lastGroupID); ok && last.Scope == scope {
-			d.group = last.Name
+			d.group, d.groupID = last.Name, last.ID
 		}
 	}
 	d.advanced = v.modalAdvancedOpen(strings.ToLower(d.protocol)) || d.hasAdvanced()
@@ -753,18 +788,19 @@ func (d *hostDraft) initState() {
 	d.generation = profile.NewID()
 	d.initialValues, d.initialEnv, d.initialPortEdited = d.inputValues(), slices.Clone(d.env), d.portEdited
 	d.initialLegacyAlgorithms = d.legacyAlgorithms
+	d.initialRDP, d.initialVNC = d.rdp, d.vnc
 }
 
-func (d *hostDraft) inputValues() [22]string {
-	return [22]string{
-		d.name, d.address, d.user, d.port, d.group, d.system,
+func (d *hostDraft) inputValues() [23]string {
+	return [23]string{
+		d.name, d.address, d.user, d.port, d.group, d.groupID, d.system,
 		d.protocol, d.auth, d.keyID, d.gateway, d.keepalive, d.initCommand, d.termScheme, d.platform,
 		d.remoteDir, d.localDir, d.encoding, d.ftpMode, d.ftpTLS, d.envInput, d.newGroup, d.healthCheck,
 	}
 }
 
 func (d *hostDraft) dirty() bool {
-	return d.inputValues() != d.initialValues || !slices.Equal(d.env, d.initialEnv) ||
+	return d.rdp != d.initialRDP || d.vnc != d.initialVNC || d.inputValues() != d.initialValues || !slices.Equal(d.env, d.initialEnv) ||
 		d.portEdited != d.initialPortEdited || d.legacyAlgorithms != d.initialLegacyAlgorithms ||
 		d.passwordChanged || d.passphraseChanged
 }
@@ -801,6 +837,8 @@ func (d *hostDraft) changed(field string) {
 		d.passphraseChanged = false
 	}
 	d.cancelTest()
+	d.tlsGuide = nil
+	d.guideLegacyTLS = false
 	d.testVisible = false
 	d.testResult = nil
 	if field == "protocol" || field == "auth" {
@@ -811,11 +849,25 @@ func (d *hostDraft) changed(field string) {
 func (d *hostDraft) changeProtocol(protocol string) {
 	in := d.input()
 	in.ChangeProtocol(protocol)
+	if d.desktop() || profile.IsDesktop(in.Protocol) {
+		d.cancelAgent()
+		d.credentialSource, d.passwordSaved = nil, false
+		d.password, d.passphrase, d.keyID = "", "", ""
+		d.passwordChanged, d.passphraseChanged = false, false
+	}
 	d.protocol, d.port, d.auth = strings.ToUpper(in.Protocol), in.Port, in.Auth
+	if d.protocol == "" {
+		d.protocol = "SSH"
+	}
 	d.changed("protocol")
 }
 
 func (d *hostDraft) hasAdvanced() bool {
+	if d.desktop() {
+		return *d.displayOptions() != (profile.DisplayOptions{}) ||
+			d.protocol == "RDP" && (d.rdp.LegacyTLS || d.rdp.DPI != 0 || d.rdp.PhysicalKeyboard) ||
+			d.protocol == "VNC" && d.vnc.Encoding != ""
+	}
 	if d.files {
 		return d.remoteDir != "" || d.localDir != "" || d.encoding != "UTF-8" ||
 			(d.protocol == "SFTP" && d.legacyAlgorithms) ||
@@ -827,6 +879,12 @@ func (d *hostDraft) hasAdvanced() bool {
 func (d *hostDraft) advancedSummary() string {
 	if !d.hasAdvanced() {
 		return locales.T("messageAllDefaults")
+	}
+	if d.desktop() {
+		if d.protocol == "RDP" && d.rdp.LegacyTLS {
+			return locales.T("rdpLegacyTLS")
+		}
+		return locales.T("remoteDesktop")
 	}
 	parts := []string{}
 	if d.files {
@@ -881,7 +939,7 @@ func (d *hostDraft) input() app.SiteInput {
 		Auth: d.auth, KeyID: d.keyID, Gateway: d.gateway, PortEdited: d.portEdited,
 		LegacyAlgorithms: d.legacyAlgorithms, KeepAlive: d.keepalive, HealthCheck: d.healthCheck,
 		InitCommand: d.initCommand, TermScheme: d.termScheme, Platform: d.platform, Env: slices.Clone(d.env),
-		Group: d.group, CreateGroup: d.creatingGroup, Temporary: d.quickConnect,
+		Group: d.group, GroupID: d.groupID, CreateGroup: d.creatingGroup, Temporary: d.quickConnect,
 		Password: d.password, PasswordChanged: d.passwordChanged,
 		Passphrase: d.passphrase, PassphraseChanged: d.passphraseChanged,
 	}
@@ -889,12 +947,16 @@ func (d *hostDraft) input() app.SiteInput {
 		in.CredentialSource = d.credentialSource
 	}
 	if d.creatingGroup {
-		in.Group = d.newGroup
+		in.Group, in.GroupID = d.newGroup, ""
 	}
 	if d.envInput != "" {
 		in.Env = append(in.Env, d.envInput)
 	}
-	if d.files {
+	if d.desktop() {
+		in.Protocol = strings.ToLower(d.protocol)
+		in.RDP, in.VNC = d.rdp, d.vnc
+		in.LegacyAlgorithms = false
+	} else if d.files {
 		in.Protocol = strings.ToLower(d.protocol)
 		in.Files = profile.FileOptions{RemoteDir: d.remoteDir, LocalDir: d.localDir, Encoding: d.encoding, FTPMode: d.ftpMode, FTPTLS: d.ftpTLS}
 	}
@@ -923,7 +985,7 @@ func (v *View) validateDraft(c *ui.Context, _ app.Scope, d *hostDraft) bool {
 	}
 	field := issues[0].Field
 	switch field {
-	case "keepalive", "healthCheck", "command", "env", "remoteDir", "localDir":
+	case "keepalive", "healthCheck", "command", "env", "remoteDir", "localDir", "certificate", "resolution":
 		if !d.advanced {
 			d.advanced = true
 			d.advancedRevealInstant = true
@@ -955,6 +1017,7 @@ func (v *View) startDraftTest(c *ui.Context, scope app.Scope, d *hostDraft) {
 	ctx, cancel := context.WithCancel(v.baseContext())
 	v.testSeq++
 	seq := v.testSeq
+	d.tlsGuide = nil
 	d.testing = true
 	d.testSeq = seq
 	d.testCancel = cancel
@@ -975,8 +1038,14 @@ func (v *View) startDraftTest(c *ui.Context, scope app.Scope, d *hostDraft) {
 			}
 			cur.testing = false
 			cur.testCancel = nil
+			if res.DesktopPin != "" && cur.desktop() {
+				cur.displayOptions().CertificateSHA256 = res.DesktopPin
+			}
 			cur.testResult = &res
 			cur.testVisible = true
+			if cur.protocol == "RDP" && !cur.rdp.LegacyTLS {
+				cur.tlsGuide = desktophost.NewRDPTLSGuide(res.Err, net.JoinHostPort(profile.NormalizeHost(in.Host), in.Port))
+			}
 			v.notifyDirty()
 		})
 	})
@@ -1073,7 +1142,9 @@ func (v *View) sessionAdvanced(c *ui.Context, scope app.Scope, d *hostDraft) {
 		Chevron: chevronIcon,
 		Reduced: reduced,
 	}, func() {
-		if d.files {
+		if d.desktop() {
+			v.desktopAdvanced(c, d)
+		} else if d.files {
 			v.sessionFileAdvanced(c, scope, d)
 		} else {
 			v.sessionSSHAdvanced(c, scope, d)

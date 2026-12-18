@@ -311,11 +311,12 @@ func (v *View) renderDefaultAddMenu(c *ui.Context) {
 		for _, rec := range snap.Hosts {
 			hostsByID[rec.ID] = rec
 		}
-		for _, group := range snap.Groups {
+		tree := app.IndexGroups(snap.Groups)
+		for _, group := range tree.Ordered {
 			if group.Scope != app.ScopeFiles {
 				continue
 			}
-			entry := uikit.MenuEntry{ID: "group-" + group.ID, Label: group.Name}
+			entry := uikit.MenuEntry{ID: "group-" + group.ID, Label: tree.Path[group.ID]}
 			for _, id := range group.HostIDs {
 				rec, ok := hostsByID[id]
 				if !ok {

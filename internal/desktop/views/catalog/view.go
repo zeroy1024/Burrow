@@ -15,6 +15,7 @@ import (
 	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/domain/asset"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 )
 
@@ -24,15 +25,18 @@ var _ desktophost.ModalSource = (*View)(nil)
 // Deps supplies narrow host, dialog, persistence, and coordination hooks so
 // catalogview never imports internal/desktop, desktop/shell, or sibling views.
 type Deps struct {
-	App      *app.App
-	Host     desktophost.ShellActions
-	Dialogs  desktophost.Dialogs
-	Theme    func() *theme.Theme
-	ThemeEnv func() desktophost.ThemeEnv
+	PluginEnabled func(string) bool
+	OnPlugins     func()
+	App           *app.App
+	Host          desktophost.ShellActions
+	Dialogs       desktophost.Dialogs
+	Theme         func() *theme.Theme
+	ThemeEnv      func() desktophost.ThemeEnv
 
 	// OnOpenHost opens/connects a saved host or file site. When nil, View falls
 	// back to Host.OpenHostSession / Host.OpenFileSession.
-	OnOpenHost func(scope app.Scope, hostID string)
+	OnOpenHost    func(scope app.Scope, hostID string)
+	OnOpenManaged func(asset.Choice)
 	// OnQuickConnect opens a temporary session directly without persisting it
 	// to the catalog.
 	OnQuickConnect func(ep profile.Endpoint, tempPassword string)
@@ -109,12 +113,13 @@ type scopeState struct {
 	addHostOpen bool
 	draft       hostDraft
 
-	groupDialogOpen bool
-	groupModal      uikit.ModalController
-	groupDraft      string
-	groupDeleteID   string
-	groupRenameID   string
+	groupDialogOpen              bool
+	groupModal                   uikit.ModalController
+	groupDraft                   string
+	groupDeleteID                string
+	groupRenameID, groupParentID string
 
+	managedHeight     float32
 	catalogScroll     ui.ScrollState
 	catalogScrollbar  uikit.ScrollbarState
 	catalogItems      map[catalogKey]*catalogItemMotion
@@ -130,13 +135,17 @@ type scopeState struct {
 type View struct {
 	deps Deps
 
-	scopes [scopeCount]scopeState
+	scopes       [scopeCount]scopeState
+	sourceOrder  []app.SourcePlacement
+	managed      managedCatalog
+	managedTrees map[string]*managedTree
 
 	snapMu       sync.Mutex
 	snap         app.CatalogSnapshot
 	snapRev      uint64
 	snapValid    bool
 	hostByIDMap  map[string]app.HostRecord
+	tree         app.GroupTree
 	groupByIDMap map[string]app.GroupRecord
 
 	pointer ui.Point
@@ -159,6 +168,9 @@ type View struct {
 
 // New constructs a standalone catalog View with initialized per-scope sidebar widths.
 func New(deps Deps) *View {
+	if deps.PluginEnabled == nil && deps.App != nil {
+		deps.PluginEnabled = deps.App.PluginEnabled
+	}
 	parent := context.Background()
 	if deps.App != nil && deps.App.Context() != nil {
 		parent = deps.App.Context()
@@ -227,6 +239,7 @@ func (v *View) syncSnapshot() app.CatalogSnapshot {
 	for _, h := range snap.Hosts {
 		v.hostByIDMap[h.ID] = h
 	}
+	v.tree = app.IndexGroups(snap.Groups)
 	v.groupByIDMap = make(map[string]app.GroupRecord, len(snap.Groups))
 	for _, g := range snap.Groups {
 		v.groupByIDMap[g.ID] = g
@@ -256,25 +269,22 @@ func (v *View) groupByID(id string) (app.GroupRecord, bool) {
 	return rec, ok
 }
 
+func (v *View) groupTree() app.GroupTree {
+	v.syncSnapshot()
+	v.snapMu.Lock()
+	defer v.snapMu.Unlock()
+	return v.tree
+}
+
 func (v *View) groupsForScope(scope app.Scope) []app.GroupRecord {
 	scope = normalizeScope(scope)
-	snap := v.syncSnapshot()
 	var groups []app.GroupRecord
-	for _, g := range snap.Groups {
+	for _, g := range v.groupTree().Ordered {
 		if g.Scope == scope {
 			groups = append(groups, g)
 		}
 	}
 	return groups
-}
-
-func (v *View) groupNames(scope app.Scope) []string {
-	groups := v.groupsForScope(scope)
-	names := make([]string, len(groups))
-	for i, g := range groups {
-		names[i] = g.Name
-	}
-	return names
 }
 
 func (v *View) findGroupByName(scope app.Scope, name string) (app.GroupRecord, bool) {
@@ -444,6 +454,9 @@ func (v *View) openHost(scope app.Scope, hostID string) {
 // ActiveModal implements host.ModalSource, reporting the active catalog modal
 // identifier across both SSH and Files scopes, or "" when no modal is open.
 func (v *View) ActiveModal() string {
+	if v != nil && (v.managed.editor.open || v.managed.choose || v.managed.challenge != nil) {
+		return "jumpserver-dialog"
+	}
 	if v == nil {
 		return ""
 	}

@@ -1042,3 +1042,215 @@ func TestHostModalValidationExpandsAndFocusesCollapsedAdvancedField(t *testing.T
 		t.Fatal("host error bubble did not appear after scrolling focused host back into view")
 	}
 }
+
+func TestNestedGroupSidebar(t *testing.T) {
+	core := newBootedTestApp(t, nil)
+	root, other, files, web, _, _ := seedTestCatalog(t, core.Catalog())
+	scope := coreapp.ScopeSSH
+	v := New(Deps{App: core})
+	t.Cleanup(v.Close)
+	middle, err := core.SaveGroupIn(t.Context(), scope, "", "Lab", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := core.SaveGroupIn(t.Context(), scope, "", "Machines", middle.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = core.MoveCatalogItem(t.Context(), coreapp.CatalogMove{HostID: web.ID, GroupID: leaf.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err = core.SetGroupCollapsed(t.Context(), middle.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = core.SetGroupCollapsed(t.Context(), root.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.BeginFrame(c, scope)
+		uikit.Workspace(c, scope).Children(func() { v.RenderSidebar(c, scope) })
+	}, 280, 600)
+	tt.Frame()
+	page := v.state(scope)
+	if slices.ContainsFunc(page.catalogSlots, func(s catalogSlot) bool { return s.groupID == middle.ID || s.groupID == leaf.ID }) {
+		t.Fatal("collapsed root leaked children")
+	}
+	v.SetQuery(scope, web.Endpoint.Name)
+	tt.Frame()
+	slots := page.catalogSlots
+	if len(slots) != 4 || slots[0].groupID != root.ID || slots[1].indent != 14 || slots[2].indent != 28 || slots[3].indent != 42 || slots[3].key.hostID != web.ID {
+		t.Fatalf("search did not reveal path: %+v", slots)
+	}
+	if v.groupCount(scope, middle) != 1 || v.groupTree().Path[leaf.ID] != "Production / Lab / Machines" {
+		t.Fatal("missing nested count or path")
+	}
+	v.SetQuery(scope, "")
+	if err = core.SetGroupCollapsed(t.Context(), root.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if slices.ContainsFunc(page.catalogSlots, func(s catalogSlot) bool { return s.groupID == leaf.ID }) {
+		t.Fatal("search changed nested collapse state")
+	}
+	drag := &catalogDragState{kind: catalogGroupDrag, key: catalogGroupKey(other.ID), groupID: other.ID}
+	v.groupDrop(scope, drag, slots, slots[2].rect.Y+slots[2].rect.H/2)
+	if !drag.invalidTarget {
+		t.Fatal("accepted level four")
+	}
+	v.groupDrop(scope, drag, slots, slots[0].rect.Y+slots[0].rect.H/2)
+	if drag.invalidTarget || drag.targetGroupID != root.ID || drag.targetIndex != 1 {
+		t.Fatalf("wrong drop: %+v", drag)
+	}
+	v.groupDrop(scope, drag, slots, slots[1].rect.Y+1)
+	if drag.targetGroupID != root.ID || drag.targetIndex != 0 {
+		t.Fatal("edge must insert before sibling")
+	}
+	if err = core.MoveCatalogItem(t.Context(), coreapp.CatalogMove{GroupID: other.ID, ParentID: &drag.targetGroupID, Position: drag.targetIndex}); err != nil {
+		t.Fatal(err)
+	}
+	if v.groupTree().Children[root.ID][0].ID != other.ID {
+		t.Fatal("wrong persisted order")
+	}
+	if _, err = core.SaveGroupIn(t.Context(), coreapp.ScopeFiles, "", "Lab", files.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.VisibleGroups(coreapp.ScopeFiles)) != 2 {
+		t.Fatal("files tree missing")
+	}
+}
+
+func TestCatalogTreeDragAndReturn(t *testing.T) {
+	core := newBootedTestApp(t, nil)
+	root, other, _, web, db, _ := seedTestCatalog(t, core.Catalog())
+	scope := coreapp.ScopeSSH
+	child, err := core.SaveGroupIn(t.Context(), scope, "", "Child", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = core.MoveCatalogItem(t.Context(), coreapp.CatalogMove{HostID: db.ID, GroupID: child.ID}); err != nil {
+		t.Fatal(err)
+	}
+	host := &catalogFrameHost{pending: make(chan func(), 16)}
+	v := New(Deps{App: core, Host: host})
+	t.Cleanup(v.Close)
+	page := v.state(scope)
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.BeginFrame(c, scope)
+		ui.Column(c).Fill().Children(func() {
+			uikit.Workspace(c, scope).Children(func() { v.RenderSidebar(c, scope) })
+			v.RenderDragOverlay(c, scope)
+		})
+	}, 400, 640)
+	settle := func() {
+		for range 100 {
+			tt.Advance(16 * time.Millisecond)
+		}
+		tt.Frame()
+	}
+	tt.Frame()
+	settle()
+	slots := page.catalogSlots
+	if len(slots) != 5 || slots[1].groupID != child.ID || slots[2].key.hostID != db.ID || slots[3].key.hostID != web.ID || slots[4].groupID != other.ID {
+		t.Fatalf("wrong tree order: %+v", slots)
+	}
+	if slots[1].indent != slots[3].indent || slots[0].gap != 0 {
+		t.Fatalf("wrong tree alignment: %+v", slots)
+	}
+	for i, slot := range slots {
+		want := float32(38)
+		if slot.key.kind == catalogGroupDrag {
+			want = 26
+			if slot.headerRect.H != want {
+				t.Fatalf("header hit area %d: %+v", i, slot)
+			}
+		}
+		if slot.rect.H != want || i > 0 && (slot.gap != 2 || slot.rect.Y-slots[i-1].rect.Y != slots[i-1].rect.H+2) {
+			t.Fatalf("wrong row geometry %d: %+v", i, slot)
+		}
+	}
+	checkPreview := func(height float32) {
+		t.Helper()
+		d := page.catalogDrag
+		if d == nil || d.origin.H != height || !slices.ContainsFunc(page.catalogSlots, func(s catalogSlot) bool {
+			return s.placeholder && s.key == d.key && s.rect.H == height
+		}) {
+			t.Fatalf("expected %vpx drag and placeholder, got %+v", height, page.catalogSlots)
+		}
+	}
+	middle := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	src, dst := slots[2].rect, slots[3].rect
+	x := src.X + 50
+	if owner, _ := catalogHostTarget(slots, ui.Point{X: x, Y: middle(dst)}); owner != root.ID {
+		t.Fatal("parent host targeted nested group")
+	}
+	tt.Press(x, middle(src))
+	tt.Move(x, middle(dst))
+	tt.Advance(16 * time.Millisecond)
+	if d := page.catalogDrag; d == nil || d.targetGroupID != root.ID {
+		t.Fatalf("wrong host preview: %+v", d)
+	}
+	checkPreview(38)
+	tt.Key(0, ui.KeyEscape)
+	tt.Release(x, middle(dst))
+	settle()
+	if page.catalogDrag != nil || v.hostGroupID(db.ID) != child.ID {
+		t.Fatal("cancel failed")
+	}
+
+	tt.Move(x, middle(src))
+	tt.Press(x, middle(src))
+	tt.Move(x, middle(src)-10)
+	tt.Move(x, middle(slots[0].rect))
+	tt.Advance(16 * time.Millisecond)
+	tt.Release(x, middle(slots[0].rect))
+	v.Wait()
+	host.drain()
+	if d := page.catalogDrag; d == nil || d.settleBase != dst {
+		t.Fatalf("wrong cross-level landing: %+v", d)
+	}
+	settle()
+	if v.hostGroupID(db.ID) != root.ID || page.catalogDrag != nil {
+		t.Fatalf("drop failed: %+v", page.catalogDrag)
+	}
+	// Drop a group into another group after hosts have animated closed.
+	slots = page.catalogSlots
+	y := middle(slots[len(slots)-1].rect)
+	tt.Press(x, y)
+	tt.Move(x, middle(slots[1].rect))
+	settle()
+	if d := page.catalogDrag; d == nil || d.targetGroupID != child.ID {
+		t.Fatalf("group preview: %+v", d)
+	}
+	checkPreview(26)
+	tt.Release(x, middle(slots[1].rect))
+	v.Wait()
+	host.drain()
+	if d := page.catalogDrag; d == nil || d.settleBase.H != catalogGroupHeight || d.settleBase.Y != slots[1].rect.Y+catalogGroupHeight+catalogRowGap {
+		t.Fatalf("wrong group landing: %+v", d)
+	}
+	settle()
+	if g, _ := v.groupByID(other.ID); g.ParentID != child.ID || page.catalogDrag != nil {
+		t.Fatalf("group drop failed: %+v %+v", g, page.catalogDrag)
+	}
+}
+
+// The native host dispatches completions between frames. Keep the same
+// ordering when a test releases a drag and renders its last pointer event.
+type catalogFrameHost struct {
+	stubShellActions
+	pending chan func()
+}
+
+func (h *catalogFrameHost) RunOnUI(fn func()) { h.pending <- fn }
+func (h *catalogFrameHost) drain() {
+	for {
+		select {
+		case fn := <-h.pending:
+			fn()
+		default:
+			return
+		}
+	}
+}

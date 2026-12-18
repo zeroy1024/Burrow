@@ -62,7 +62,7 @@ func (v *View) draftSystemName(d *hostDraft) (string, bool) {
 }
 
 func (v *View) draftHostFacts(d *hostDraft) *app.HostFacts {
-	if d.files {
+	if d.files || d.desktop() {
 		return nil
 	}
 	return v.deps.App.SiteHostFacts(v.draftEndpoint(d), d.testResult)

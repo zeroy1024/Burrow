@@ -15,6 +15,7 @@ import (
 func (v *View) startGroupDraft(scope app.Scope) {
 	page := v.state(scope)
 	page.groupDraft = ""
+	page.groupParentID = ""
 	page.groupDeleteID = ""
 	page.groupRenameID = ""
 	page.groupDialogOpen = true
@@ -23,6 +24,7 @@ func (v *View) startGroupDraft(scope app.Scope) {
 func (v *View) startGroupRename(group app.GroupRecord) {
 	page := v.state(group.Scope)
 	page.groupDraft = group.Name
+	page.groupParentID = group.ParentID
 	page.groupRenameID = group.ID
 	page.groupDeleteID = ""
 	page.groupDialogOpen = true
@@ -32,13 +34,13 @@ func (v *View) groupDraftValidation(scope app.Scope, renameID, rawName string) (
 	trimmed = strings.TrimSpace(rawName)
 	groups := v.groupsForScope(scope)
 	duplicate = slices.ContainsFunc(groups, func(g app.GroupRecord) bool {
-		return g.ID != renameID && strings.EqualFold(g.Name, trimmed)
+		return g.ParentID == v.state(scope).groupParentID && g.ID != renameID && strings.EqualFold(g.Name, trimmed)
 	})
 	if renameID == "" {
 		return trimmed, duplicate, trimmed != "" && !duplicate
 	}
 	target, exists := v.groupByID(renameID)
-	valid = trimmed != "" && !duplicate && exists && target.Scope == scope && trimmed != target.Name
+	valid = trimmed != "" && !duplicate && exists && target.Scope == scope && (trimmed != target.Name || target.ParentID != v.state(scope).groupParentID)
 	return trimmed, duplicate, valid
 }
 
@@ -73,6 +75,15 @@ func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 		uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
 		input := uikit.Input(c, &page.groupDraft, uikit.InputProps{DeferStyle: true, ErrorAbove: true}).
 			AutoFocus().Label(locales.T("messageGroupName")).Placeholder(locales.T("messageGroupName")).FillWidth()
+		uikit.Text(c, locales.T("groupParent"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
+		tree := v.groupTree()
+		options := []uikit.Option[string]{{Value: "", Label: locales.T("groupRoot")}}
+		for _, g := range tree.Ordered {
+			if g.Scope == scope && tree.CanParent(renameID, g.ID) {
+				options = append(options, uikit.Option[string]{Value: g.ID, Label: tree.Path[g.ID]})
+			}
+		}
+		uikit.Select(c, &page.groupParentID, options, uikit.SelectProps{Motion: v.motion(c), Label: locales.T("groupParent")}).FillWidth()
 		var duplicate bool
 		name, duplicate, valid = v.groupDraftValidation(scope, renameID, page.groupDraft)
 		message := ""
@@ -80,9 +91,9 @@ func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 			message = locales.T("messageThisGroupNameAlreadyExists")
 		}
 		uikit.StyleFormControl(c, input, message)
-		dirty := name != ""
+		dirty := name != "" || page.groupParentID != ""
 		if renameID != "" && hasTarget {
-			dirty = page.groupDraft != target.Name
+			dirty = page.groupDraft != target.Name || page.groupParentID != target.ParentID
 		}
 		parts.SetDirty(dirty)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
@@ -101,8 +112,9 @@ func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 
 func (v *View) submitGroupDraft(scope app.Scope, renameID, name string) {
 	page := v.state(scope)
+	parent := page.groupParentID
 	v.runCatalogEdit(func(ctx context.Context) error {
-		_, err := v.deps.App.SaveGroup(ctx, scope, renameID, name)
+		_, err := v.deps.App.SaveGroupIn(ctx, scope, renameID, name, parent)
 		return err
 	}, func(err error) {
 		if err != nil {
@@ -131,11 +143,25 @@ func (v *View) deleteGroupDialog(c *ui.Context, scope app.Scope) ui.Element {
 		Width:      t.Size.GroupDialogWidth,
 		Motion:     v.motion(c),
 	}, func(parts uikit.ModalParts) {
-		detail := fmt.Sprintf(locales.T("messageDeleteGroupConnectionProfilesOpenSessionsAndTransfersWillBeRetained"), group.Name)
+		tree := v.groupTree()
+		detail := fmt.Sprintf(locales.T("messageDeleteGroupConnectionProfilesOpenSessionsAndTransfersWillBeRetained"), tree.Path[group.ID])
 		if valid && len(group.HostIDs) > 0 {
-			detail = locales.Named("groupDeleteAndMove", "group", group.Name, "count", len(group.HostIDs), "destination", destination.Name)
+			detail = locales.Named("groupDeleteAndMove", "group", tree.Path[group.ID], "count", len(group.HostIDs), "destination", tree.Path[destination.ID])
 		}
 		uikit.Text(c, detail, uikit.TextProps{})
+		if len(tree.Children[groupID]) > 0 {
+			message := locales.T("groupPromoteChildren")
+			for _, child := range tree.Children[groupID] {
+				if slices.ContainsFunc(tree.Children[group.ParentID], func(sibling app.GroupRecord) bool {
+					return sibling.Scope == scope && sibling.ID != groupID && strings.EqualFold(child.Name, sibling.Name)
+				}) {
+					message = fmt.Sprintf(locales.T("groupPromotionConflict"), child.Name)
+					valid = false
+					break
+				}
+			}
+			uikit.Text(c, message, uikit.TextProps{})
+		}
 		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
 			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
 			remove = uikit.Button(c, locales.T("commonDelete"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: !valid}).Clicked()

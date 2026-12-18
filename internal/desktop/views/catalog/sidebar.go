@@ -3,7 +3,9 @@ package catalogview
 import (
 	"context"
 	"fmt"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,9 +44,10 @@ const (
 )
 
 type catalogKey struct {
-	kind    catalogDragKind
-	hostID  string
-	groupID string
+	sourceID string
+	kind     catalogDragKind
+	hostID   string
+	groupID  string
 }
 
 func catalogHostKey(id string) catalogKey {
@@ -66,7 +69,17 @@ type catalogItemMotion struct {
 	down   bool
 }
 
+const (
+	catalogIndent      float32 = 14
+	catalogHostHeight  float32 = 38
+	catalogGroupHeight float32 = 26
+	catalogRowGap      float32 = 2
+)
+
 type catalogSlot struct {
+	gap         float32
+	hasChildren bool
+	indent      float32
 	key         catalogKey
 	groupID     string
 	rect        ui.Rect
@@ -75,6 +88,8 @@ type catalogSlot struct {
 }
 
 type catalogDragState struct {
+	sourceOrder            []app.SourcePlacement
+	pending                bool
 	kind                   catalogDragKind
 	phase                  catalogDragPhase
 	key                    catalogKey
@@ -85,6 +100,7 @@ type catalogDragState struct {
 	visualY                float32
 	velocityY              float32
 	targetGroupID          string
+	invalidTarget          bool
 	targetIndex            int // Index after removing the source, in the unfiltered group.
 	held                   bool
 	pressed                bool
@@ -216,6 +232,26 @@ func (v *View) sidebarContents(c *ui.Context, scope app.Scope, shown float32) {
 	}
 	newBinding := v.shortcutBinding("session.new")
 	newModifiers, newKey, _ := bindingToKey(newBinding)
+	menu := []uikit.MenuEntry{
+		{ID: "new-group", Label: locales.T("messageNewGroup"), Icon: uikit.IconFolder, OnChoose: func() { v.startGroupDraft(scope) }},
+		{
+			ID: "new-host", Label: addLabel, Icon: uikit.IconPlus,
+			Shortcut: uikit.ShortcutDisplay(newBinding), Modifiers: newModifiers, ShortcutKey: newKey,
+			OnChoose: func() { v.startHostDraft(scope) },
+		},
+	}
+	if scope == app.ScopeSSH && v.deps.App != nil {
+		if v.deps.PluginEnabled("jumpserver") {
+			menu = append(menu,
+				uikit.MenuEntry{ID: "before-plugins", Separator: true},
+				uikit.MenuEntry{ID: "add-jms", Label: locales.T("jmsAdd"), Image: jumpServerMark, OnChoose: func() { v.editSource(nil, false) }},
+			)
+		}
+		if v.managed.id != "" && v.managed.identity != "" {
+			placeholder = locales.T("jmsSearch")
+			searchLabel = placeholder
+		}
+	}
 	result := uikit.Sider(c, title, uikit.SiderProps{
 		Motion:   v.motion(c),
 		Label:    directoryLabel,
@@ -229,15 +265,10 @@ func (v *View) sidebarContents(c *ui.Context, scope app.Scope, shown float32) {
 			Handle:      &page.search,
 			Kbd:         uikit.ShortcutDisplay(v.shortcutBinding("host.search")),
 		},
-		AddMenu: []uikit.MenuEntry{
-			{ID: "new-group", Label: locales.T("messageNewGroup"), Icon: uikit.IconFolder, OnChoose: func() { v.startGroupDraft(scope) }},
-			{
-				ID: "new-host", Label: addLabel, Icon: uikit.IconPlus,
-				Shortcut: uikit.ShortcutDisplay(newBinding), Modifiers: newModifiers, ShortcutKey: newKey,
-				OnChoose: func() { v.startHostDraft(scope) },
-			},
-		},
-	}, func() { v.catalogList(c, scope) })
+		AddMenu: menu,
+	}, func() {
+		v.catalogList(c, scope)
+	})
 	result.Slide(v.SidebarWidth(scope), shown)
 }
 
@@ -262,24 +293,39 @@ func (v *View) catalogList(c *ui.Context, scope app.Scope) {
 	viewport := ui.Box(c).Key("catalog-viewport").Grow(1).MinHeight(0).Clip()
 	viewport.Children(func() {
 		content := ui.Scroll(c.Key("session-list")).TrackScroll(&page.catalogScroll).Fill().MinHeight(0).Padding(2, 8).Children(func() {
-			ui.Column(c).Key("catalog-items").FillWidth().Children(func() {
+			if scope == app.ScopeSSH {
+				v.pruneManagedTrees()
+			}
+			local := ui.Column(c).Key("catalog-items").FillWidth().Shrink(0)
+			local.Children(func() {
 				page.catalogSlots = v.catalogPlan(c, scope)
 				for i, slot := range page.catalogSlots {
-					gap := float32(2)
-					if slot.key.kind == catalogGroupDrag {
-						gap = 10
-						if i == 0 {
-							gap = 0
-						}
+					var item ui.Element
+					if slot.placeholder {
+						item = v.catalogPlaceholder(c, scope, slot)
+					} else {
+						item = v.catalogItem(c, scope, slot)
+					}
+					item.Height(slot.rect.H).Margin(slot.gap, 0, 0, slot.indent)
+					if slot.indent > 0 && slot.rect.W > 0 {
+						item.MaxWidth(slot.rect.W)
 					}
 					if slot.placeholder {
-						v.catalogPlaceholder(c, scope, slot).Margin(gap, 0, 0, 0)
 						continue
 					}
-					item := v.catalogItem(c, scope, slot).Margin(gap, 0, 0, 0)
 					if slot.key.kind == catalogGroupDrag {
 						if bounds := item.Bounds(); bounds.W > 0 && bounds.H > 0 {
 							page.catalogSlots[i].headerRect = bounds
+						}
+						if id := slot.key.sourceID; id != "" && id == v.managed.id && showSourceBody(page.catalogDrag) {
+							oldHeight := page.managedHeight
+							v.managedContents(c.Key(id), v.sourceByID(id), v.deps.App.SourceIdentity(id))
+							if delta := page.managedHeight - oldHeight; delta != 0 {
+								for j := i + 1; j < len(page.catalogSlots); j++ {
+									page.catalogSlots[j].rect.Y += delta
+									page.catalogSlots[j].headerRect.Y += delta
+								}
+							}
 						}
 					}
 				}
@@ -291,7 +337,7 @@ func (v *View) catalogList(c *ui.Context, scope app.Scope) {
 					})
 					if !built {
 						slot := catalogSlot{key: d.key, groupID: d.groupID, rect: d.origin}
-						v.catalogItem(c, scope, slot).Absolute().Left(0).Top(d.originContentY).FillWidth().Margin(0)
+						v.catalogItem(c, scope, slot).Height(d.origin.H).Absolute().Left(0).Top(d.originContentY).FillWidth().Margin(0)
 					}
 					if d.kind == catalogGroupDrag && d.collapseFrames < 2 {
 						// Prime every row's collapse Exit before removing it, including
@@ -304,7 +350,7 @@ func (v *View) catalogList(c *ui.Context, scope app.Scope) {
 						c.AnimationFrame()
 					}
 				}
-				if len(page.catalogSlots) == 0 && strings.TrimSpace(page.query) != "" {
+				if strings.TrimSpace(page.query) != "" && !slices.ContainsFunc(page.catalogSlots, func(s catalogSlot) bool { return s.key.sourceID == "" }) && !(scope == app.ScopeSSH && v.managed.identity != "") {
 					uikit.EmptyMessage(c, locales.T("messageNoMatchingHosts"), uikit.EmptyCompact)
 				}
 			})
@@ -320,14 +366,24 @@ func (v *View) catalogList(c *ui.Context, scope app.Scope) {
 
 func (v *View) catalogItem(c *ui.Context, scope app.Scope, slot catalogSlot) ui.Element {
 	var row ui.Element
-	if slot.key.kind == catalogGroupDrag {
+	if id := slot.key.sourceID; id != "" {
+		row = v.sourceGroup(c.Key(id), slot, v.sourceByID(id), v.deps.App.SourceIdentity(id))
+	} else if slot.key.kind == catalogGroupDrag {
 		row = v.catalogHeader(c, scope, slot)
 	} else {
 		row = v.catalogHostRow(c, scope, slot)
 	}
 	d := v.state(scope).catalogDrag
-	if d != nil && d.key == slot.key && !d.finished {
-		row.Opacity(0)
+	if d != nil && d.key == slot.key {
+		// The overlay already animates the return. A second collapse on
+		// handoff would briefly shrink the visible row and its hit area.
+		if !d.finished {
+			row.Opacity(0)
+		}
+		transition := v.catalogTransition(scope, slot.key.kind)
+		transition.Enter = nil
+		transition.Position = false
+		row.Transition(transition)
 	} else {
 		row.Transition(v.catalogTransition(scope, slot.key.kind))
 	}
@@ -339,11 +395,11 @@ func (v *View) catalogPlaceholder(c *ui.Context, scope app.Scope, slot catalogSl
 	page := v.state(scope)
 	animation := v.catalogDisplaceAnimation()
 	row := uikit.CatalogPlaceholder(c, "catalog-placeholder", slot.rect.H, ui.ElementTransition{
-		Position: true, Height: true, Animation: &animation, Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true},
+		Position: true, Size: true, Animation: &animation, Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true},
 	})
 	background := uikit.Color(t.Color.Fill.Placeholder)
 	shadow := t.Shadow.Placeholder
-	if page.catalogDrag != nil && page.catalogDrag.placeholderReady && containsCatalogPoint(page.catalogScroll.Bounds(c), v.pointer) {
+	if page.catalogDrag != nil && !page.catalogDrag.invalidTarget && page.catalogDrag.placeholderReady && v.insideLocalCatalog(c, page) {
 		background = uikit.Color(t.Color.Accent.Tint06)
 		shadow = t.Shadow.PlaceholderAccent
 	}
@@ -361,8 +417,8 @@ func (v *View) catalogHeader(c *ui.Context, scope app.Scope, slot catalogSlot) u
 	if !ok {
 		return ui.Box(c)
 	}
-	expanded := v.catalogExpanded(scope, group)
-	count := v.catalogModeCount(scope, group.HostIDs)
+	expanded := v.catalogExpanded(scope, group) || slot.hasChildren
+	count := v.groupCount(scope, group)
 	arrowAnimation := v.catalogDisplaceAnimation()
 	result := uikit.SiderGroup(c, uikit.SiderGroupProps{
 		Key: slot.key, Title: group.Name, Open: &expanded, Count: count,
@@ -373,7 +429,7 @@ func (v *View) catalogHeader(c *ui.Context, scope app.Scope, slot catalogSlot) u
 	// Track the source before any hover, count, or landing styling.
 	v.trackCatalogDrag(c, scope, header, slot)
 	highlight := page.catalogDrag != nil && page.catalogDrag.phase == catalogDragging &&
-		page.catalogDrag.kind == catalogHostDrag && page.catalogDrag.hoverGroupID == group.ID
+		page.catalogDrag.hoverGroupID == group.ID && !page.catalogDrag.invalidTarget
 	motion := v.catalogMotion(scope, slot.key)
 	if count != motion.count {
 		motion.down, motion.count = count < motion.count, count
@@ -381,7 +437,7 @@ func (v *View) catalogHeader(c *ui.Context, scope app.Scope, slot catalogSlot) u
 	result.Present(c, uikit.SiderGroupPresentation{
 		Highlighted: highlight, DisableToggle: page.catalogDrag != nil, CountDown: motion.down,
 	})
-	if result.Toggled {
+	if result.Toggled && strings.TrimSpace(page.query) == "" {
 		page.lastGroupID = group.ID
 		groupID := group.ID
 		nextCollapsed := !group.Collapsed
@@ -395,7 +451,7 @@ func (v *View) catalogHeader(c *ui.Context, scope app.Scope, slot catalogSlot) u
 		menu = v.catalogGroupMenu(scope, group)
 	}
 	uikit.ContextMenuOn(c, header, menu, v.motion(c))
-	if highlight && group.Collapsed && !page.catalogDrag.autoExpanded[group.ID] {
+	if highlight && page.catalogDrag.kind == catalogHostDrag && group.Collapsed && !page.catalogDrag.autoExpanded[group.ID] {
 		header.Children(func() {
 			uikit.SiderGroupExpand(c, page.catalogDrag.hoverStarted, v.reduceMotion(c))
 		})
@@ -418,6 +474,10 @@ func (v *View) catalogGroupMenu(scope app.Scope, group app.GroupRecord) []uikit.
 		}},
 		{ID: "new-group", Label: locales.T("messageNewGroup"), Icon: uikit.IconFolder, OnChoose: func() {
 			v.startGroupDraft(scope)
+		}},
+		{ID: "new-child", Label: locales.T("groupNewChild"), Icon: uikit.IconFolder, Disabled: v.groupTree().Depth[groupID] >= app.MaxGroupDepth, OnChoose: func() {
+			v.startGroupDraft(scope)
+			page.groupParentID = groupID
 		}},
 		{ID: "rename-group", Label: locales.T("messageRenameGroup"), Icon: uikit.IconEdit, OnChoose: func() {
 			if latest, ok := v.groupByID(groupID); ok {
@@ -460,6 +520,9 @@ func (v *View) catalogHostMenu(scope app.Scope, id string) []uikit.MenuEntry {
 		}},
 		{ID: "copy", Label: locales.T("messageCopyAddress"), Icon: uikit.IconCopy, OnChoose: func() {
 			address := fmt.Sprintf("%s@%s:%d", ep.User, ep.Host, ep.Port)
+			if profile.IsDesktop(ep.Protocol) {
+				address = ep.Protocol + "://" + net.JoinHostPort(ep.Host, strconv.Itoa(ep.Port))
+			}
 			if scope == app.ScopeFiles {
 				protocol := "sftp"
 				if ep.Protocol == "ftp" {
@@ -492,22 +555,20 @@ func (v *View) catalogHostMenu(scope app.Scope, id string) []uikit.MenuEntry {
 	return menu
 }
 
-func (v *View) catalogHostIcon(c *ui.Context, scope app.Scope, id string) {
-	rec, ok := v.hostByID(id)
-	if !ok {
-		return
-	}
-	ep := rec.Endpoint
+func catalogHostIcon(c *ui.Context, scope app.Scope, ep profile.Endpoint, logoName string) {
 	if scope == app.ScopeFiles {
-		protocol := uikit.ProtocolSFTP
+		protocol := uikit.SiderSFTP
 		if ep.Protocol == "ftp" {
-			protocol = uikit.ProtocolFTP
+			protocol = uikit.SiderFTP
 		}
-		uikit.ProtocolIcon(c, protocol, uikit.SizeDefault)
+		uikit.SiderLogo(c, "", protocol)
 		return
 	}
-	logoName, _ := v.hostSystem(ep)
-	uikit.OsLogo(c, logoName, uikit.SizeDefault)
+	if ep.Protocol == "vnc" {
+		uikit.SiderLogo(c, "", uikit.SiderVNC)
+		return
+	}
+	uikit.SiderLogo(c, logoName, uikit.SiderServer)
 }
 
 func (v *View) catalogHostRow(c *ui.Context, scope app.Scope, slot catalogSlot) ui.Element {
@@ -519,13 +580,14 @@ func (v *View) catalogHostRow(c *ui.Context, scope app.Scope, slot catalogSlot) 
 		return ui.Box(c)
 	}
 	ep := rec.Endpoint
-	_, system := v.hostSystem(ep)
+	logoName, system := v.hostSystem(ep)
 	result := uikit.SiderRow(c, uikit.SiderRowProps{
 		Key:               slot.key,
 		Title:             ep.Name,
-		Subtitle:          ep.User + "@" + ep.Host,
+		Compact:           true,
+		Subtitle:          hostSubtitle(ep),
 		Description:       system,
-		Logo:              func() { v.catalogHostIcon(c, scope, id) },
+		Logo:              func() { catalogHostIcon(c, scope, ep, logoName) },
 		DragValue:         hostDrag{hostID: id, groupID: slot.groupID},
 		DeferPresentation: true,
 		Motion:            v.motion(c),
@@ -569,8 +631,9 @@ func (v *View) catalogHostContents(c *ui.Context, scope app.Scope, id string) {
 	if !ok {
 		return
 	}
-	v.catalogHostIcon(c, scope, id)
-	uikit.SiderRowLabel(c, rec.Endpoint.Name, rec.Endpoint.User+"@"+rec.Endpoint.Host)
+	logoName, _ := v.hostSystem(rec.Endpoint)
+	catalogHostIcon(c, scope, rec.Endpoint, logoName)
+	uikit.CompactSiderRowLabel(c, rec.Endpoint.Name, hostSubtitle(rec.Endpoint))
 }
 
 func (v *View) catalogDragPreview(c *ui.Context, scope app.Scope) {
@@ -586,6 +649,14 @@ func (v *View) catalogDragPreview(c *ui.Context, scope app.Scope) {
 	// This root sibling sits above the clipped sidebar and never takes layout
 	// space or pointer input. The native source node only drives the gesture.
 	ghost := uikit.DragLift(c, d, ui.Point{X: d.origin.W, Y: d.origin.H})
+	width := d.origin.W
+	if d.phase != catalogDragging {
+		width = d.settleBase.W
+	}
+	if !v.reduceMotion(c) {
+		width = ghost.Animate("landing-width", width, t.Motion.Duration.Lift)
+	}
+	ghost.Width(width)
 	scale, shadow := float32(1), float32(0)
 	if d.phase == catalogDragging {
 		ghost.Left(d.origin.X).Top(d.visualY)
@@ -597,9 +668,11 @@ func (v *View) catalogDragPreview(c *ui.Context, scope app.Scope) {
 		if d.phase == catalogCanceling {
 			animation = v.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)})
 		}
-		animation.Spring.Velocity = d.velocityY
-		ghost.Left(d.settleBase.X).Top(d.settleBase.Y).Width(d.settleBase.W).
-			Draggable(&d.offset, ui.DraggableOptions{Axis: ui.Vertical, Animation: animation})
+		if d.origin.X == d.settleBase.X {
+			animation.Spring.Velocity = d.velocityY
+		}
+		ghost.Left(d.settleBase.X).Top(d.settleBase.Y).
+			Draggable(&d.offset, ui.DraggableOptions{Animation: animation})
 		if d.settleSeed {
 			d.settleSeed = false
 			d.offset = ui.Point{}
@@ -654,8 +727,10 @@ func (v *View) catalogDragPreview(c *ui.Context, scope app.Scope) {
 				v.catalogHostContents(c, scope, d.host.hostID)
 				return
 			}
-			if grp, ok := v.groupByID(d.groupID); ok {
-				uikit.DragGroupLabel(c, grp.Name, v.catalogModeCount(scope, grp.HostIDs), chevronIcon,
+			if d.key.sourceID != "" {
+				v.sourceGhost(c, d.key.sourceID, returningGroup)
+			} else if grp, ok := v.groupByID(d.groupID); ok {
+				uikit.DragGroupLabel(c, grp.Name, v.groupCount(scope, grp), chevronIcon,
 					uikit.DragGroupLabelProps{Dragging: !returningGroup, Expanded: v.catalogExpanded(scope, grp)})
 			}
 		})
@@ -774,8 +849,16 @@ func (v *View) trackCatalogDrag(c *ui.Context, scope app.Scope, row ui.Element, 
 				d.targetIndex = max(0, slices.Index(grp.HostIDs, d.host.hostID))
 			}
 		} else {
-			groups := v.groupsForScope(scope)
-			d.targetIndex = max(0, slices.IndexFunc(groups, func(g app.GroupRecord) bool { return g.ID == slot.groupID }))
+			grp, _ := v.groupByID(slot.groupID)
+			d.targetGroupID = grp.ParentID
+			for _, g := range v.groupTree().Children[grp.ParentID] {
+				if g.ID == grp.ID {
+					break
+				}
+				if g.Scope == scope {
+					d.targetIndex++
+				}
+			}
 			if v.reduceMotion(c) {
 				d.collapseFrames = 2
 			}
@@ -798,8 +881,8 @@ func (v *View) trackCatalogDrag(c *ui.Context, scope app.Scope, row ui.Element, 
 func (v *View) catalogExpanded(scope app.Scope, group app.GroupRecord) bool {
 	page := v.state(scope)
 	d := page.catalogDrag
-	if d != nil && d.phase == catalogDragging {
-		if d.kind == catalogGroupDrag && d.collapseFrames >= 2 {
+	if d != nil && (d.phase == catalogDragging || d.pending) {
+		if d.phase == catalogDragging && d.kind == catalogGroupDrag && d.collapseFrames >= 2 {
 			return false
 		}
 		if d.autoExpanded[group.ID] {
@@ -813,7 +896,15 @@ func catalogModeMatches(scope app.Scope, ep profile.Endpoint) bool {
 	if scope == app.ScopeFiles {
 		return ep.Protocol == "sftp" || ep.Protocol == "ftp"
 	}
-	return ep.Protocol == ""
+	return profile.IsRemote(ep.Protocol)
+}
+
+func (v *View) groupCount(scope app.Scope, g app.GroupRecord) int {
+	n := v.catalogModeCount(scope, g.HostIDs)
+	for _, child := range v.groupTree().Children[g.ID] {
+		n += v.groupCount(scope, child)
+	}
+	return n
 }
 
 func (v *View) catalogModeCount(scope app.Scope, ids []string) int {
@@ -840,7 +931,7 @@ func (v *View) catalogMatches(scope app.Scope, group app.GroupRecord, hostID str
 		return true
 	}
 	logoName, system := v.hostSystem(ep)
-	text := ep.Name + " " + ep.User + " " + ep.Host + " " + logoName + " " + system + " " + group.Name
+	text := ep.Name + " " + ep.User + " " + ep.Host + " " + logoName + " " + system + " " + v.groupTree().Path[group.ID] + " " + ep.Protocol
 	return strings.Contains(strings.ToLower(text), query)
 }
 
@@ -854,12 +945,15 @@ func (v *View) VisibleGroups(scope app.Scope) []app.GroupRecord {
 	if query == "" {
 		return groups
 	}
-	var visible []app.GroupRecord
-	for _, group := range groups {
-		if slices.ContainsFunc(group.HostIDs, func(id string) bool { return v.catalogMatches(scope, group, id) }) {
-			visible = append(visible, group)
+	tree := v.groupTree()
+	match := map[string]bool{}
+	for i := len(groups) - 1; i >= 0; i-- {
+		g := groups[i]
+		if match[g.ID] || strings.Contains(strings.ToLower(tree.Path[g.ID]), strings.ToLower(query)) || slices.ContainsFunc(g.HostIDs, func(id string) bool { return v.catalogMatches(scope, g, id) }) {
+			match[g.ID], match[g.ParentID] = true, true
 		}
 	}
+	visible := slices.DeleteFunc(groups, func(g app.GroupRecord) bool { return !match[g.ID] })
 	return visible
 }
 
@@ -886,7 +980,7 @@ func (v *View) MatchingHosts(scope app.Scope, groupID string) []app.HostRecord {
 func (v *View) catalogPreviewHosts(scope app.Scope, group app.GroupRecord) []string {
 	ids := slices.Clone(group.HostIDs)
 	d := v.state(scope).catalogDrag
-	if d != nil && d.kind == catalogHostDrag && d.phase == catalogDragging && group.ID == d.host.groupID {
+	if d != nil && d.kind == catalogHostDrag && (d.phase == catalogDragging || d.pending) && (group.ID == d.host.groupID || d.pending) {
 		if index := slices.Index(ids, d.host.hostID); index >= 0 {
 			ids = slices.Delete(ids, index, index+1)
 		}
@@ -897,66 +991,92 @@ func (v *View) catalogPreviewHosts(scope app.Scope, group app.GroupRecord) []str
 // Every header and host is a sibling of the same Column. MyGo keys include
 // their parent; nesting hosts in group columns would lose identity across groups.
 func (v *View) catalogPlan(c *ui.Context, scope app.Scope) []catalogSlot {
-	t := v.tokens()
 	page := v.state(scope)
 	viewport := page.catalogScroll.Bounds(c)
 	y := viewport.Y + 2 - page.catalogScroll.Y
 	width := max(0, viewport.W-2*8)
 	slots := []catalogSlot{}
 	d := page.catalogDrag
-	draggingGroup := d != nil && d.phase == catalogDragging && d.kind == catalogGroupDrag
-	groups := v.groupsForScope(scope)
-	if draggingGroup {
-		if index := slices.IndexFunc(groups, func(g app.GroupRecord) bool { return g.ID == d.groupID }); index >= 0 {
-			dragged := groups[index]
-			groups = slices.Delete(groups, index, index+1)
-			pos := min(max(d.targetIndex, 0), len(groups))
-			groups = slices.Insert(groups, pos, dragged)
+	preview := d != nil && (d.phase == catalogDragging || d.pending)
+	movingGroup := preview && d.kind == catalogGroupDrag
+	draggingGroup := movingGroup && d.phase == catalogDragging
+	groups := v.VisibleGroups(scope)
+	tree := v.groupTree()
+	if movingGroup && d.key.sourceID == "" {
+		if moved, err := app.PreviewGroupMove(v.groupsForScope(scope), d.groupID, d.targetGroupID, d.targetIndex); err == nil {
+			tree = app.IndexGroups(moved)
 		}
 	}
-	for _, group := range groups {
-		ids := v.catalogPreviewHosts(scope, group)
-		visible := slices.ContainsFunc(group.HostIDs, func(id string) bool { return v.catalogMatches(scope, group, id) })
-		if !visible && strings.TrimSpace(page.query) != "" && (d == nil || d.targetGroupID != group.ID) {
-			continue
+	visible := make(map[string]bool, len(groups))
+	for _, g := range groups {
+		visible[g.ID] = true
+	}
+
+	// Use one geometry for layout, drag previews and hit testing.
+	add := func(key catalogKey, id string, indent float32, placeholder bool) {
+		gap := catalogRowGap
+		if len(slots) == 0 {
+			gap = 0
 		}
-		if len(slots) > 0 {
-			y += 10
+		height := catalogHostHeight
+		if key.kind == catalogGroupDrag {
+			height = catalogGroupHeight
 		}
-		slot := catalogSlot{
-			key:         catalogGroupKey(group.ID),
-			groupID:     group.ID,
-			rect:        ui.Rect{X: viewport.X + 8, Y: y, W: width, H: t.Size.GroupRow},
-			placeholder: draggingGroup && group.ID == d.groupID,
-		}
-		slot.headerRect = slot.rect
-		slots = append(slots, slot)
-		y += t.Size.GroupRow
-		if !v.catalogExpanded(scope, group) {
-			continue
-		}
-		for position := 0; position <= len(ids); position++ {
-			if d != nil && d.phase == catalogDragging && d.kind == catalogHostDrag &&
-				d.targetGroupID == group.ID && d.targetIndex == position {
-				y += 2
-				slots = append(slots, catalogSlot{
-					key:         d.key,
-					groupID:     group.ID,
-					placeholder: true,
-					rect:        ui.Rect{X: viewport.X + 8, Y: y, W: width, H: t.Size.CatalogRowHeight},
-				})
-				y += t.Size.CatalogRowHeight
-			}
-			if position == len(ids) || !v.catalogMatches(scope, group, ids[position]) {
+		y += gap
+		r := ui.Rect{X: viewport.X + 8 + indent, Y: y, W: max(0, width-indent), H: height}
+		slots = append(slots, catalogSlot{key: key, groupID: id, rect: r, headerRect: r, indent: indent, gap: gap, placeholder: placeholder})
+		y += height
+	}
+	var visit func([]app.GroupRecord, float32)
+	visit = func(children []app.GroupRecord, indent float32) {
+		for _, group := range children {
+			if !visible[group.ID] {
 				continue
 			}
-			y += 2
-			slots = append(slots, catalogSlot{
-				key:     catalogHostKey(ids[position]),
-				groupID: group.ID,
-				rect:    ui.Rect{X: viewport.X + 8, Y: y, W: width, H: t.Size.CatalogRowHeight},
-			})
-			y += t.Size.CatalogRowHeight
+			header := len(slots)
+			placeholder := draggingGroup && group.ID == d.groupID
+			add(catalogGroupKey(group.ID), group.ID, indent, placeholder)
+			if placeholder {
+				continue
+			}
+			expanded := v.catalogExpanded(scope, group)
+			if !expanded && !draggingGroup {
+				continue
+			}
+			childIndent := indent + catalogIndent
+			visit(tree.Children[group.ID], childIndent)
+			slots[header].hasChildren = len(slots) > header+1
+			if expanded {
+				ids := v.catalogPreviewHosts(scope, group)
+				for position := 0; position <= len(ids); position++ {
+					if preview && d.kind == catalogHostDrag && d.targetGroupID == group.ID && d.targetIndex == position {
+						add(d.key, group.ID, childIndent, d.phase == catalogDragging)
+					}
+					if position < len(ids) && v.catalogMatches(scope, group, ids[position]) {
+						add(catalogHostKey(ids[position]), group.ID, childIndent, false)
+					}
+				}
+			}
+		}
+	}
+	if scope != app.ScopeSSH || len(v.managed.sources) == 0 {
+		visit(tree.Children[""], 0)
+	} else {
+		order := v.sourceOrder
+		if movingGroup && d.sourceOrder != nil {
+			order = d.sourceOrder
+		}
+		for _, key := range v.catalogRoots(tree, order) {
+			if key.sourceID == "" {
+				if group, ok := v.groupByID(key.groupID); ok {
+					visit([]app.GroupRecord{group}, 0)
+				}
+				continue
+			}
+			add(key, "", 0, draggingGroup && key == d.key)
+			if key.sourceID == v.managed.id && showSourceBody(d) {
+				y += page.managedHeight
+			}
 		}
 	}
 	return slots
@@ -966,62 +1086,131 @@ func containsCatalogPoint(r ui.Rect, p ui.Point) bool {
 	return p.X >= r.X && p.X <= r.X+r.W && p.Y >= r.Y && p.Y <= r.Y+r.H
 }
 
+// The middle of a header accepts children. Its edges place a sibling.
+// A pointer over the placeholder keeps the current destination stable.
+func (v *View) groupDrop(scope app.Scope, d *catalogDragState, slots []catalogSlot, y float32) {
+	tree := v.groupTree()
+	parent, anchor := "", ""
+	var rootAnchor catalogKey
+	after := false
+	d.hoverGroupID = ""
+	d.invalidTarget = false
+	for _, slot := range slots {
+		if slot.key.kind != catalogGroupDrag {
+			continue
+		}
+		r := slot.rect
+		if slot.placeholder || slot.key == d.key {
+			if y >= r.Y && y <= r.Y+r.H {
+				return
+			}
+			continue
+		}
+		if y > r.Y+r.H {
+			continue
+		}
+		if slot.key.sourceID != "" || d.key.sourceID != "" {
+			rootAnchor = slot.key
+			after = y > r.Y+r.H/2 || (y == r.Y+r.H/2 && d.origin.Y < r.Y)
+			for rootAnchor.groupID != "" {
+				g, ok := v.groupByID(rootAnchor.groupID)
+				if !ok || g.ParentID == "" {
+					break
+				}
+				rootAnchor = catalogGroupKey(g.ParentID)
+				after = true
+			}
+			break
+		}
+		g, ok := v.groupByID(slot.groupID)
+		if !ok {
+			return
+		}
+		if y >= r.Y+r.H*0.25 && y <= r.Y+r.H*0.75 {
+			parent = g.ID
+			d.hoverGroupID = g.ID
+		} else {
+			parent, anchor = g.ParentID, g.ID
+			rootAnchor = slot.key
+			after = y > r.Y+r.H/2
+		}
+		break
+	}
+	pos := 0
+	for _, g := range tree.Children[parent] {
+		if g.Scope != scope || g.ID == d.groupID {
+			continue
+		}
+		if g.ID == anchor {
+			if after {
+				pos++
+			}
+			break
+		}
+		pos++
+	}
+	moved, ok := v.groupByID(d.groupID)
+	if d.key.sourceID == "" {
+		d.invalidTarget = !ok || !tree.CanParent(d.groupID, parent) || slices.ContainsFunc(tree.Children[parent], func(g app.GroupRecord) bool {
+			return g.Scope == scope && g.ID != d.groupID && strings.EqualFold(g.Name, moved.Name)
+		})
+		if d.invalidTarget {
+			return
+		}
+	}
+	if scope == app.ScopeSSH && len(v.managed.sources) > 0 && (parent == "" || moved.ParentID == "") {
+		order, localIndex := v.moveRoot(tree, d.key, rootAnchor, after, parent == "")
+		d.sourceOrder = order
+		if parent == "" {
+			pos = localIndex
+		}
+	} else {
+		d.sourceOrder = nil
+	}
+	d.targetGroupID, d.targetIndex = parent, pos
+}
+
+// A parent's own hosts follow its entire subtree. The nearest preceding
+// header can belong to a child, so always use the row's owner.
+func catalogHostTarget(slots []catalogSlot, p ui.Point) (groupID, headerID string) {
+	for i, slot := range slots {
+		if slot.key.kind == catalogGroupDrag && containsCatalogPoint(slot.headerRect, p) {
+			return slot.groupID, slot.groupID
+		}
+		if i == 0 || p.Y >= slot.rect.Y-slot.gap/2 {
+			groupID = slot.groupID
+		}
+	}
+	return groupID, ""
+}
+
+func (v *View) insideLocalCatalog(c *ui.Context, page *scopeState) bool {
+	r := page.catalogScroll.Bounds(c)
+	if !containsCatalogPoint(r, v.pointer) {
+		return false
+	}
+	if d := page.catalogDrag; d != nil && d.kind == catalogHostDrag {
+		id, _ := catalogHostTarget(page.catalogSlots, v.pointer)
+		return id != ""
+	}
+	return true
+}
+
 func (v *View) updateCatalogDestination(c *ui.Context, scope app.Scope) {
 	page := v.state(scope)
 	d := page.catalogDrag
 	if d == nil {
 		return
 	}
-	if !containsCatalogPoint(page.catalogScroll.Bounds(c), v.pointer) {
+	if !v.insideLocalCatalog(c, page) {
 		d.hoverGroupID, d.hoverStarted = "", time.Time{}
 		return
 	}
 	if d.kind == catalogGroupDrag {
-		groups := v.groupsForScope(scope)
-		if from := slices.IndexFunc(groups, func(g app.GroupRecord) bool { return g.ID == d.groupID }); from >= 0 {
-			groups = slices.Delete(groups, from, from+1)
-		}
-		index := min(max(d.targetIndex, 0), len(groups))
-		for _, slot := range page.catalogSlots {
-			if slot.placeholder || slot.key == d.key || slot.key.kind != catalogGroupDrag {
-				continue
-			}
-			candidate := slices.IndexFunc(groups, func(g app.GroupRecord) bool { return g.ID == slot.groupID })
-			if candidate < 0 {
-				continue
-			}
-			if v.pointer.Y < slot.rect.Y+slot.rect.H/2 {
-				index = min(index, candidate)
-				break
-			}
-			index = max(index, candidate+1)
-		}
-		d.targetIndex = index
+		v.groupDrop(scope, d, page.catalogSlots, v.pointer.Y)
 		return
 	}
-	var groupID, headerID, firstID string
-	var firstY, groupY float32
-	for _, slot := range page.catalogSlots {
-		if slot.key.kind != catalogGroupDrag {
-			continue
-		}
-		if firstID == "" || slot.headerRect.Y < firstY {
-			firstID, firstY = slot.groupID, slot.headerRect.Y
-		}
-		above := slot.headerRect.Y <= v.pointer.Y
-		if above && (groupID == "" || slot.headerRect.Y >= groupY) {
-			groupID, groupY = slot.groupID, slot.headerRect.Y
-		}
-		if containsCatalogPoint(slot.headerRect, v.pointer) {
-			headerID = slot.groupID
-		}
-	}
-	if headerID != "" {
-		groupID = headerID
-	}
-	if groupID == "" {
-		groupID = firstID
-	}
+	groupID, headerID := catalogHostTarget(page.catalogSlots, v.pointer)
 	group, ok := v.groupByID(groupID)
 	if !ok {
 		return
@@ -1119,7 +1308,7 @@ func (v *View) finishCatalogDrag(c *ui.Context, scope app.Scope) {
 		return
 	}
 	if d.phase != catalogDragging {
-		if d.finished && !d.pressed {
+		if d.finished && !d.pressed && !d.pending {
 			page.catalogDrag = nil
 			c.AnimationFrame()
 		}
@@ -1127,9 +1316,10 @@ func (v *View) finishCatalogDrag(c *ui.Context, scope app.Scope) {
 	}
 	if d.held {
 		v.scrollCatalogDrag(c, scope)
+		order := d.sourceOrder
 		group, index, hover, expanded := d.targetGroupID, d.targetIndex, d.hoverGroupID, len(d.autoExpanded)
 		v.updateCatalogDestination(c, scope)
-		if group != d.targetGroupID || index != d.targetIndex || hover != d.hoverGroupID || expanded != len(d.autoExpanded) {
+		if !slices.Equal(order, d.sourceOrder) || group != d.targetGroupID || index != d.targetIndex || hover != d.hoverGroupID || expanded != len(d.autoExpanded) {
 			c.AnimationFrame()
 		}
 		return
@@ -1138,40 +1328,48 @@ func (v *View) finishCatalogDrag(c *ui.Context, scope app.Scope) {
 		v.settleCatalogDrag(c, scope, false)
 		return
 	}
-	inside := containsCatalogPoint(page.catalogScroll.Bounds(c), v.pointer)
+	inside := v.insideLocalCatalog(c, page)
 	if inside && !d.externalDrop {
 		// Recompute at the release point, including a final pointer move that
 		// arrived in the same frame as the release.
 		v.updateCatalogDestination(c, scope)
 	}
-	v.settleCatalogDrag(c, scope, inside && !d.externalDrop)
+	v.settleCatalogDrag(c, scope, inside && !d.externalDrop && !d.invalidTarget)
 }
 
 func (v *View) settleCatalogDrag(c *ui.Context, scope app.Scope, commit bool) {
-	t := v.tokens()
 	page := v.state(scope)
 	d := page.catalogDrag
 	if d == nil {
 		return
 	}
-	// Capture the preview landing slot while d.phase is still catalogDragging so
-	// a queued save still settles to the dropped slot instead of the pre-move order.
-	previewBase, hasPreviewBase := d.origin, false
-	if commit {
-		for _, slot := range v.catalogPlan(c, scope) {
-			if slot.key == d.key {
-				previewBase, hasPreviewBase = slot.rect, true
-				break
-			}
-			if d.kind == catalogHostDrag && slot.groupID == d.targetGroupID && slot.key.kind == catalogGroupDrag {
-				previewBase, hasPreviewBase = ui.Rect{X: slot.rect.X, Y: slot.rect.Y, W: slot.rect.W, H: t.Size.CatalogRowHeight}, true
-			}
-		}
-	}
+	// Restore expanded rows before computing the landing. Keep the new
+	// order visible until the asynchronous save publishes its snapshot.
 	d.phase = catalogCanceling
 	d.awaitingRelease = !d.released
 	if commit {
 		d.phase = catalogSettling
+		d.pending = true
+	}
+	d.hoverGroupID, d.hoverStarted = "", time.Time{}
+	d.settleSeed, d.settleStarted = true, c.Now()
+	d.settleBase = d.origin
+	for _, slot := range v.catalogPlan(c, scope) {
+		if slot.key == d.key {
+			d.settleBase = slot.rect
+			break
+		}
+		if d.kind == catalogHostDrag && slot.groupID == d.targetGroupID && slot.key.kind == catalogGroupDrag {
+			// When the target stays folded there is no host slot. Center
+			// the returning host on the header without shrinking the card.
+			d.settleBase = slot.rect
+			d.settleBase.Y += (slot.rect.H - d.origin.H) / 2
+			d.settleBase.H = d.origin.H
+		}
+	}
+	d.offset = ui.Point{X: d.origin.X - d.settleBase.X, Y: d.visualY - d.settleBase.Y}
+	v.catalogMotion(scope, d.key).offset = ui.Point{}
+	if commit {
 		kind := d.kind
 		hostID := d.host.hostID
 		groupID := d.groupID
@@ -1181,13 +1379,19 @@ func (v *View) settleCatalogDrag(c *ui.Context, scope app.Scope, commit bool) {
 		for gid := range d.autoExpanded {
 			autoExpanded = append(autoExpanded, gid)
 		}
-		move := app.CatalogMove{GroupID: groupID, Position: targetIndex, Expand: autoExpanded}
+		move := app.CatalogMove{GroupID: groupID, Position: targetIndex, Expand: autoExpanded, SourceOrder: d.sourceOrder}
 		if kind == catalogHostDrag {
 			move.HostID, move.GroupID = hostID, targetGroupID
+		} else {
+			move.ParentID = &targetGroupID
 		}
 		v.runCatalogEdit(func(ctx context.Context) error {
 			return v.deps.App.MoveCatalogItem(ctx, move)
 		}, func(err error) {
+			d.pending = false
+			if err == nil && move.SourceOrder != nil {
+				v.sourceOrder = move.SourceOrder
+			}
 			if err != nil {
 				v.persistenceNotice(locales.Fn("messageUnableToSaveOrderPreviousPositionsRestored"), err)
 				if page.catalogDrag == d {
@@ -1204,24 +1408,6 @@ func (v *View) settleCatalogDrag(c *ui.Context, scope app.Scope, commit bool) {
 			}
 		})
 	}
-	d.hoverGroupID, d.hoverStarted = "", time.Time{}
-	d.offset, d.settleSeed, d.settleStarted = ui.Point{}, true, c.Now()
-	d.settleBase = d.origin
-	if commit && hasPreviewBase {
-		d.settleBase = previewBase
-	} else {
-		for _, slot := range v.catalogPlan(c, scope) {
-			if slot.key == d.key {
-				d.settleBase = slot.rect
-				break
-			}
-			if d.kind == catalogHostDrag && slot.groupID == d.targetGroupID && slot.key.kind == catalogGroupDrag {
-				d.settleBase = ui.Rect{X: slot.rect.X, Y: slot.rect.Y, W: slot.rect.W, H: t.Size.CatalogRowHeight}
-			}
-		}
-	}
-	d.offset.Y = d.visualY - d.settleBase.Y
-	v.catalogMotion(scope, d.key).offset = ui.Point{}
 	if d.workspacePreviewActive {
 		if v.deps.OnHostDragSettle != nil {
 			v.deps.OnHostDragSettle(scope, d.settleBase, d.externalDrop)
