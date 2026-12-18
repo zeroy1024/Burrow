@@ -113,10 +113,10 @@ func (v *View) renderStatusCard(c *ui.Context, statusShown, statusOpacity float3
 	status := uikit.Card(c, v.cardProps(c, uikit.CardDefault)).Key("status").
 		Width(t.Size.StatsPanel * statusShown).Shrink(0).
 		MarginStart(8 * statusShown).Hidden(statusShown == 0 && statusOpacity == 0)
-	if !v.statusVisible {
+	if !v.StatusVisible() {
 		status.PassThrough()
 	}
-	if v.reduceMotion(c) && !v.statusVisible && statusOpacity > 0 {
+	if v.reduceMotion(c) && !v.StatusVisible() && statusOpacity > 0 {
 		// Geometry changes immediately; the old panel can still fade over the
 		// expanded workspace without animating its width.
 		status.Absolute().Top(0).Right(0).Bottom(0).Width(t.Size.StatsPanel)
@@ -125,7 +125,7 @@ func (v *View) renderStatusCard(c *ui.Context, statusShown, statusOpacity float3
 		animate(c, status)
 	}
 	status.Opacity(statusOpacity).Children(func() {
-		if v.statusVisible && statusOpacity > 0 {
+		if v.StatusVisible() && statusOpacity > 0 {
 			uikit.SidePanelBody(c).Key("status-content").Transition(ui.ElementTransition{
 				Colors:   true,
 				Duration: t.Motion.Duration.Sidebar,
@@ -155,8 +155,8 @@ func (v *View) serverStatus(c *ui.Context) {
 		} else {
 			osName, systemName = v.hostSystem(session.endpoint)
 		}
-		if session.state == connected && session.ssh != nil && session.ssh.handle != nil && !c.WindowHidden() {
-			if snap, ok := session.ssh.handle.CachedMonitorSnapshot(&v.statusCache); ok {
+		if h := session.sshHandle(); session.state == connected && h != nil && !c.WindowHidden() {
+			if snap, ok := h.CachedMonitorSnapshot(&v.statusCache); ok {
 				monitorSnap = &snap
 			}
 		}
@@ -298,22 +298,60 @@ func sparklinePoints(samples []app.SamplePoint) []uikit.SparklinePoint {
 	return points
 }
 
+// Keep network indicators next to the badge in every pane. The desktop
+// mode and resolution share the trailing edge and the terminal's palette.
+func (v *View) paneFooterContent(c *ui.Context, session *remoteSession, surface *theme.Theme) {
+	uikit.ConnectionBadge(c, connectionIndicatorState(session.state), surface)
+	v.paneReadings(c, session, surface)
+	ui.Spacer(c)
+	var status string
+	if session.managed != nil && session.isDesktop() {
+		status = session.managedStatus()
+	} else if session.isDesktop() {
+		status = session.desktopStatus()
+	}
+	if status != "" {
+		ui.Text(c, status).FontSize(surface.Font.Size.Footnote).TextColor(uikit.Color(surface.Color.Text.Secondary)).SingleLine().MinWidth(0).Shrink(1)
+	}
+	ui.Text(c, paneSizeLabel(session)).FontSize(surface.Font.Size.Footnote).SingleLine().Shrink(0)
+}
+
 // paneReadings shows a connected terminal's latency and latest samples in the
 // pane footer. They appear together, with a dash until each has a value; a
 // narrowing pane drops the wider network rates first, then the other samples.
 func (v *View) paneReadings(c *ui.Context, session *remoteSession, surface *theme.Theme) {
+	desktop := session.isDesktop()
+	if session.managed != nil && !desktop {
+		ui.Text(c, session.managedStatus()).FontSize(surface.Font.Size.Footnote).SingleLine()
+		return
+	}
+	if session.managed != nil && !session.policy().State().Active() {
+		return
+	}
 	if session.state != connected {
 		return
 	}
-
+	if desktop {
+		if session.desktop == nil || session.closing || !v.sectionActive || c.WindowHidden() {
+			return
+		}
+		session.desktop.sampleLatency(c)
+	}
 	ui.Row(c).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
-		uikit.Latency(c, v.sshLatencyMS(session), uikit.LatencyProps{Surface: surface, Label: locales.T("messageLatency")})
+		uikit.Latency(c, v.sessionLatencyMS(session), uikit.LatencyProps{Surface: surface, Label: locales.T("messageLatency")})
+		if desktop {
+			if session.layoutRect.W >= surface.Size.PaneMetricsNetMinWidth {
+				down, up := session.desktop.rates(c)
+				paneRates(c, surface, &down, &up)
+			}
+			return
+		}
 		if session.layoutRect.W < surface.Size.PaneMetricsMinWidth {
 			return
 		}
 		var metrics app.MonitorReadings
-		if session.ssh != nil && session.ssh.handle != nil {
-			metrics = session.ssh.handle.MonitorReadings()
+		if h := session.sshHandle(); h != nil {
+			metrics = h.MonitorReadings()
 			if metrics.Unsupported {
 				return
 			}
@@ -324,24 +362,28 @@ func (v *View) paneReadings(c *ui.Context, session *remoteSession, surface *them
 			}
 			return fmt.Sprintf("%.0f%%", *value)
 		}
-		rate := func(value *float64) string {
-			if value == nil {
-				return "—"
-			}
-			number, unit := app.FormatByteRate(*value)
-			if unit == "" {
-				return number
-			}
-			return number + " " + unit
-		}
 		uikit.PaneMetric(c.Key("cpu"), uikit.IconCPU, percent(metrics.CPU), "CPU", surface)
 		uikit.PaneMetric(c.Key("memory"), uikit.IconMemory, percent(metrics.Memory), locales.T("messageMemory"), surface)
 		if session.layoutRect.W < surface.Size.PaneMetricsNetMinWidth {
 			return
 		}
-		uikit.PaneMetric(c.Key("down"), uikit.IconArrowDown, rate(metrics.Down), locales.T("messageDownload3"), surface)
-		uikit.PaneMetric(c.Key("up"), uikit.IconArrowUp, rate(metrics.Up), locales.T("messageUpload3"), surface)
+		paneRates(c, surface, metrics.Down, metrics.Up)
 	})
+}
+
+func paneRates(c *ui.Context, surface *theme.Theme, down, up *float64) {
+	rate := func(value *float64) string {
+		if value == nil {
+			return "—"
+		}
+		number, unit := app.FormatByteRate(*value)
+		if unit == "" {
+			return number
+		}
+		return number + " " + unit
+	}
+	uikit.PaneMetric(c.Key("down"), uikit.IconArrowDown, rate(down), locales.T("messageDownload3"), surface)
+	uikit.PaneMetric(c.Key("up"), uikit.IconArrowUp, rate(up), locales.T("messageUpload3"), surface)
 }
 
 // statusOffline describes a session that has no live connection.

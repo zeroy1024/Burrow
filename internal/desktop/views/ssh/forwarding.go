@@ -19,7 +19,7 @@ import (
 const defaultForwardListenHost = profile.DefaultForwardListenHost
 
 func (v *View) forwardGroupID(session *remoteSession) (string, bool) {
-	if session == nil || session.connection == nil || session.ssh == nil || session.state != connected || !session.ssh.handle.Active() {
+	if session == nil || session.connection == nil || session.state != connected || !session.sshHandle().Active() {
 		return "", false
 	}
 	return session.connection.ID(), true
@@ -40,7 +40,7 @@ type forwardPanel struct {
 }
 
 func (v *View) forwardSession() *remoteSession {
-	if tab := v.currentTab(); tab != nil && tab.Focused != nil && !tab.Focused.closing {
+	if tab := v.currentTab(); tab != nil && tab.Focused != nil && !tab.Focused.closing && tab.Focused.localSSH() {
 		return tab.Focused
 	}
 	return nil
@@ -518,7 +518,7 @@ func forwardRuleHeader(c *ui.Context, t *theme.Theme, title, hostName string) {
 		uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeLg}, func() {
 			uikit.Icon(c, uikit.IconRoute, uikit.IconProps{}).TextColor(uikit.Color(t.Color.Text.Strong))
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).PaddingEnd(t.Size.ControlMd).Children(func() {
+		uikit.IconLabelColumn(c, uikit.SizeLg).PaddingEnd(t.Size.ControlMd).Children(func() {
 			uikit.Text(c, title, uikit.TextProps{Style: uikit.TextTitle}).SingleLine().Ellipsis("…")
 			uikit.Text(c, hostName, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 		})

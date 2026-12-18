@@ -229,21 +229,21 @@ func TestMaximizedPaneSuspendsSiblingPaintUntilRestore(t *testing.T) {
 }
 
 func TestExitDuringReconnectDoesNotTouchReplacement(t *testing.T) {
-	run, view := new(sshRuntime), new(vt.Terminal)
-	session := remoteSession{terminal: &sshTerminal{view: view}, ssh: run}
+	run, view := new(paneRuntime), new(vt.Terminal)
+	session := remoteSession{terminal: &sshTerminal{view: view}, runtime: run}
 	if !session.acceptsExit(run, view) {
 		t.Fatal("missing live exit")
 	}
-	session.ssh = nil
+	session.runtime = nil
 	if !session.acceptsExit(run, view) {
 		t.Fatal("explicit disconnect lost reconnect hint")
 	}
-	session.ssh = &sshRuntime{}
+	session.runtime = &paneRuntime{}
 	if session.acceptsExit(run, view) {
 		t.Fatal("old output reached a new attempt")
 	}
 	session.terminal = &sshTerminal{view: new(vt.Terminal)}
-	session.ssh = nil
+	session.runtime = nil
 	if session.acceptsExit(run, view) {
 		t.Fatal("old exit reached a replaced terminal")
 	}

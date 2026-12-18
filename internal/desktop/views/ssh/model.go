@@ -8,6 +8,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
+	"github.com/zeroy1024/Burrow/internal/domain/asset"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 )
@@ -76,12 +77,15 @@ func (tab *workspaceTab) canClosePane(session *remoteSession) bool {
 }
 
 type remoteSession struct {
+	managed                     *asset.Ref
+	managedDone                 <-chan struct{}
 	endpoint                    profile.Endpoint
 	temporary                   bool
 	tempPassword                string
 	connection                  *sshConnectionGroup
-	ssh                         *sshRuntime
+	runtime                     *paneRuntime
 	terminal                    *sshTerminal
+	desktop                     *desktopView
 	focusPending                bool
 	id                          int
 	host                        string
@@ -107,6 +111,7 @@ type remoteSession struct {
 }
 
 type closedWorkspaceTab struct {
+	managed    *asset.Ref
 	endpoint   profile.Endpoint
 	temporary  bool
 	connection *sshConnectionGroup
@@ -140,13 +145,21 @@ func (v *View) HasClosedTabs() bool {
 
 func (v *View) newDisconnectedSession(id string, ep profile.Endpoint, temporary bool, connection *sshConnectionGroup) *remoteSession {
 	ep = profile.CloneEndpoint(ep)
-	ep.Protocol = ""
-	ep.Files = nil
-	if ep.SSH == nil {
+	if ep.Protocol == "ssh" {
+		ep.Protocol = ""
+	}
+	if ep.Protocol == "" && ep.SSH == nil {
 		ep.SSH = &profile.SSHOptions{}
 	}
 	v.nextSession++
-	if connection == nil {
+	if ep.Protocol != "" {
+		if profile.IsDesktop(ep.Protocol) && v.deps.App != nil && ep.GatewayRoute == nil {
+			if frozen, err := v.deps.App.FreezeDesktop(ep); err == nil {
+				ep = frozen
+			}
+		}
+		connection = nil
+	} else if connection == nil {
 		connection = v.newSSHGroup(ep)
 	}
 	if connection != nil && connection.PlanError() == nil {
@@ -167,7 +180,7 @@ func disconnectSession(session *remoteSession) {
 		return
 	}
 	running := terminalRunning(session)
-	stopSSH(session)
+	stopSession(session)
 	session.state = disconnected
 	if running {
 		// The terminal reports its end with [Disconnected], and its OnExit adds the hint.
@@ -310,13 +323,16 @@ func (v *View) OpenHost(hostID string) {
 	session := v.newDisconnectedSession(hostID, ep, false, nil)
 	v.tabs.Items = append(v.tabs.Items, &workspaceTab{id: v.nextTab, paneTab: workspace.NewTab(session)})
 	v.activateTab(len(v.tabs.Items) - 1)
-	v.startSSHSession(session, false)
+	v.startSession(session, false)
 }
 
 // OpenEndpoint opens a new SSH tab for an explicit endpoint snapshot (such as
 // a quick-connect or temporary session), optionally providing a one-time
 // password for the initial dial.
 func (v *View) OpenEndpoint(ep profile.Endpoint, tempPassword string) {
+	if !profile.IsRemote(ep.Protocol) {
+		return
+	}
 	ep = profile.CloneEndpoint(ep)
 	profile.InitializeEndpoint(&ep)
 	hostID := ""
@@ -330,7 +346,7 @@ func (v *View) OpenEndpoint(ep profile.Endpoint, tempPassword string) {
 	session.tempPassword = tempPassword
 	v.tabs.Items = append(v.tabs.Items, &workspaceTab{id: v.nextTab, paneTab: workspace.NewTab(session)})
 	v.activateTab(len(v.tabs.Items) - 1)
-	v.startSSHSession(session, false)
+	v.startSession(session, false)
 }
 
 // SplitActivePane splits the active tab's focused pane. When stacked is
@@ -401,6 +417,9 @@ func (v *View) ToggleZoom() {
 
 // ToggleStatus toggles visibility of the server status/monitor sidebar.
 func (v *View) ToggleStatus() {
+	if !v.supportsSSHControls() {
+		return
+	}
 	v.statusVisible = !v.statusVisible
 	v.invalidate()
 }
@@ -437,11 +456,11 @@ func (v *View) ReopenLastClosedTab() bool {
 	}
 	closed := v.closedTabs[len(v.closedTabs)-1]
 	v.closedTabs = v.closedTabs[:len(v.closedTabs)-1]
-	session := v.newDisconnectedSession(closed.host, closed.endpoint, closed.temporary, closed.connection)
+	session := v.recreate(closed)
 	v.nextTab++
 	v.tabs.Items = append(v.tabs.Items, &workspaceTab{id: v.nextTab, paneTab: workspace.NewTab(session)})
 	v.activateTab(len(v.tabs.Items) - 1)
-	v.startSSHSession(session, false)
+	v.startSession(session, false)
 	return true
 }
 
@@ -514,6 +533,9 @@ func (v *View) detachPaneToTab(source *workspaceTab, session *remoteSession, ind
 const maxClosedTabs = 20
 
 func (v *View) pushClosedTab(entry closedWorkspaceTab) {
+	if entry.managed != nil {
+		entry = closedWorkspaceTab{managed: entry.managed}
+	}
 	v.closedTabs = append(v.closedTabs, entry)
 	if excess := len(v.closedTabs) - maxClosedTabs; excess > 0 {
 		clear(v.closedTabs[:excess])
@@ -527,19 +549,14 @@ func (v *View) closeTab(index int) {
 	}
 	if tab := v.tabs.Items[index]; tab != nil && tab.Root != nil {
 		for _, session := range tab.Root.Sessions() {
-			releaseSSH(session)
+			releaseSession(session)
 		}
 		session := tab.Focused
 		if session == nil {
 			session = tab.Root.FirstSession()
 		}
 		if session != nil {
-			v.pushClosedTab(closedWorkspaceTab{
-				host:       session.host,
-				endpoint:   profile.CloneEndpoint(session.endpoint),
-				temporary:  session.temporary,
-				connection: session.connection,
-			})
+			v.pushClosedTab(session.reopenTarget())
 		}
 	}
 	closedActive := index == v.tabs.Active
@@ -574,7 +591,7 @@ func (v *View) splitSession(session *remoteSession, stacked bool) {
 			return
 		}
 	}
-	child := v.newDisconnectedSession(session.host, session.endpoint, session.temporary, session.connection)
+	child := v.recreate(session.reopenTarget())
 	node.Insert(child, zone)
 	if tab.Focused != session {
 		v.focusSession(tab, session)
@@ -585,7 +602,7 @@ func (v *View) splitSession(session *remoteSession, stacked bool) {
 	}
 	v.markPaneLayout(tab, t.Motion.Duration.PaneReveal)
 	v.setPaneZoom(tab, false)
-	v.startSSHSession(child, false)
+	v.startSession(child, false)
 	v.notifyWorkspaceChanged()
 }
 
@@ -595,7 +612,7 @@ func (v *View) closePane(tab *workspaceTab, session *remoteSession) {
 	}
 	session.closing = true
 	// Close the channel now. The terminal renderer stays alive for the exit copy.
-	stopSSH(session)
+	stopSession(session)
 	if tab.Focused != session {
 		return
 	}
@@ -619,7 +636,7 @@ func (v *View) focusRemainingPane(tab *workspaceTab) {
 }
 
 func (v *View) removePane(tab *workspaceTab, session *remoteSession) {
-	releaseSSH(session)
+	releaseSession(session)
 	tab.Root = tab.Root.Remove(session)
 	if tab.Root == nil {
 		if index := slices.Index(v.tabs.Items, tab); index >= 0 {

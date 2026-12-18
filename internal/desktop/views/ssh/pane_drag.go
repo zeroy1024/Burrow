@@ -864,7 +864,7 @@ func (v *View) dockSession(tab *workspaceTab, target *remoteSession, value any, 
 		}
 		session = v.newDisconnectedSession(source.HostID, ep, false, nil)
 		targetNode.Insert(session, zone)
-		v.startSSHSession(session, false)
+		v.startSession(session, false)
 	case paneTransfer:
 		session = source.session
 		if session == nil || source.tab == nil {

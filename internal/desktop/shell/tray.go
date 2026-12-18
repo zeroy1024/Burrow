@@ -383,11 +383,18 @@ func (s *Shell) trayPanelSessionList(c *ui.Context, sessions []sshview.ActiveSes
 				Key: entry.SessionID, Label: entry.Name, OnPopup: true, PaddingY: 6,
 			}).AlignItems(ui.Center)
 			row.Children(func() {
-				uikit.OsLogo(c, entry.OSLogo, uikit.SizeDefault)
-				uikit.SiderRowLabel(c, entry.Name, entry.User+"@"+entry.Host)
+				switch {
+				case entry.Managed:
+					uikit.Icon(c, uikit.IconGlobe, uikit.IconProps{Size: uikit.SizeDefault})
+				case entry.Desktop && entry.OSLogo == "":
+					uikit.ProtocolIcon(c, uikit.ProtocolVNC, uikit.SizeDefault)
+				default:
+					uikit.OsLogo(c, entry.OSLogo, uikit.SizeDefault)
+				}
+				uikit.SiderRowLabel(c, entry.Name, entry.Subtitle)
 				if entry.Connecting {
 					uikit.StatusPill(c, uikit.StatusConnecting)
-				} else {
+				} else if !entry.Managed {
 					uikit.Latency(c, entry.LatencyMS, uikit.LatencyProps{})
 				}
 			})

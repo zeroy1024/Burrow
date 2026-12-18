@@ -17,6 +17,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
+	"github.com/zeroy1024/Burrow/internal/domain/remote"
 )
 
 type sshFontCache struct {
@@ -52,6 +53,13 @@ type sshTerminalConn struct {
 	resized  func(int, int)
 }
 
+func (c *sshTerminalConn) Policy() *remote.Policy {
+	if stream, ok := c.ShellStream.(interface{ Policy() *remote.Policy }); ok {
+		return stream.Policy()
+	}
+	return nil
+}
+
 func (c *sshTerminalConn) Read(p []byte) (int, error) {
 	n, err := c.reader.Read(p)
 	if n > 0 {
@@ -68,13 +76,13 @@ func (c *sshTerminalConn) Resize(columns, rows int) error {
 	return nil
 }
 
-// Explicit disconnect clears ssh before the stream exits. The old view can
+// Explicit disconnect clears the active attempt before the stream exits. The old view can
 // still show its reconnect hint until a replacement attempt takes ownership.
-func (session *remoteSession) acceptsExit(run *sshRuntime, view *vt.Terminal) bool {
-	return !session.closing && session.terminal != nil && session.terminal.view == view && (session.ssh == nil || session.ssh == run)
+func (session *remoteSession) acceptsExit(run *paneRuntime, view *vt.Terminal) bool {
+	return !session.closing && session.terminal != nil && session.terminal.view == view && (session.runtime == nil || session.runtime == run)
 }
 
-func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
+func (v *View) attachTerminal(session *remoteSession, run *paneRuntime) {
 	var history []byte
 	previous := session.terminal
 	if previous != nil {
@@ -99,14 +107,14 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 			}
 			v.runOnUI(func() {
 				outputPending.Store(false)
-				if session.ssh == run && run.Context().Err() == nil && !v.sshSessionFocused(session) {
+				if session.owns(run) && !v.sshSessionFocused(session) {
 					session.hasNewOutput = true
 				}
 			})
 		},
 		resized: func(columns, rows int) {
 			v.runOnUI(func() {
-				if session.ssh == run && run.Context().Err() == nil {
+				if session.owns(run) {
 					session.columns, session.rows = columns, rows
 				}
 			})
@@ -127,7 +135,7 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 		ClipboardRead:    nativeterm.ClipboardDeny,
 		OnBell: func() {
 			v.runOnUI(func() {
-				if session.ssh == run && run.Context().Err() == nil && !v.sshSessionFocused(session) {
+				if session.owns(run) && !v.sshSessionFocused(session) {
 					session.hasBell = true
 				}
 			})
@@ -144,7 +152,7 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 				}
 				// The terminal has just written [Disconnected]; a message, if any, follows it.
 				afterMessage := false
-				if session.ssh == run && run.Context().Err() == nil && session.state != connectionFailed {
+				if session.owns(run) && session.state != connectionFailed {
 					session.state = disconnected
 					if err != nil {
 						session.state, afterMessage = connectionFailed, true
@@ -177,7 +185,7 @@ func (v *View) attachSSH(session *remoteSession, run *sshRuntime) {
 	}
 	view.SetOnWriteDrop(func() {
 		v.runOnUI(func() {
-			if session.ssh != run || session.terminal == nil || session.terminal.view != view {
+			if !session.owns(run) || session.terminal == nil || session.terminal.view != view {
 				return
 			}
 			if v.deps.Host != nil {
@@ -388,11 +396,11 @@ func showReconnectHint(session *remoteSession, newLine bool) {
 	session.terminal.view.Feed([]byte(hint))
 }
 
-func releaseSSH(session *remoteSession) {
+func releaseSession(session *remoteSession) {
 	if session == nil {
 		return
 	}
-	stopSSH(session)
+	stopSession(session)
 	if session.terminal != nil {
 		session.terminal.view.Close()
 		session.terminal = nil

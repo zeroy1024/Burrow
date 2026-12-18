@@ -65,7 +65,7 @@ func (v *View) terminals(c *ui.Context, size ui.Point) {
 				Icon:   uikit.IconSVG(uikit.IconTerminal),
 				Title:  locales.T("messageSelectAHostToStartASession"),
 				Detail: locales.T("messageDragAHostFromTheSidebarIntoATerminalPane"),
-				Action: locales.T("messageAddSshHost"),
+				Action: locales.T("messageAddHost"),
 			})
 			parts.Action.OnClick(func() {
 				if v.deps.OnAddHost != nil {
@@ -247,7 +247,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 			session.scroll.FollowEnd()
 			session.contentWidth, session.contentHeight = rect.W, rect.H
 		}
-		if session.terminal == nil {
+		if session.terminal == nil && session.desktop == nil {
 			grid := vt.NewLayout(rect.W, rect.H, headerHeight, surface.Size.PaneStatusBar, 8, v.cellWidth, prefs.LineHeight)
 			session.columns, session.rows = grid.Columns, grid.Rows
 		}
@@ -285,7 +285,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	exitAnimation := uikit.Tween(t.Motion.Duration.PaneClose)
 	paneProps := uikit.PaneProps{
 		Key:      "surface",
-		Label:    h.Name + locales.T("messageSshTerminal"),
+		Label:    session.paneLabel(),
 		Surface:  surface,
 		Focused:  focused,
 		Multiple: multiple,
@@ -319,11 +319,13 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 		var overlay func(*ui.Painter, ui.Rect)
 		card.Children(func() {
 			body := ui.Box(c).Key("terminal-body").Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough()
-			if suspendGlass {
+			if suspendGlass && session.desktop == nil {
 				body.Bottom(surface.Size.PaneStatusBar).Clip()
 			}
 			body.Children(func() {
-				if session.terminal != nil {
+				if session.desktop != nil {
+					v.desktopSurface(c.Key("desktop"), tab, session, headerHeight, surface.Size.PaneStatusBar, rect, frozen)
+				} else if session.terminal != nil {
 					output, overlay = v.sshTerminalView(c.Key("live-output"), session, headerHeight, surface.Size.PaneStatusBar, 8, background)
 					output.Absolute().Left(0).Top(0).Size(session.contentWidth, session.contentHeight)
 					if animatingBounds {
@@ -394,8 +396,8 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 						number := slices.Index(tab.Root.Sessions(), session) + 1
 						binding := v.shortcutBinding(fmt.Sprintf("tab.select.%d", number))
 						uikit.PaneShortcut(c, uikit.ShortcutDisplay(binding), focused, surface).Hidden(binding == "")
-						uikit.Tip(c, uikit.PaneTitle(c, h.Name, appearance, surface), fmt.Sprintf("%s · %s@%s:%d", h.Name, h.User, h.Host, h.Port))
-						uikit.PaneLogin(c, fmt.Sprintf("%s@%s:%d", h.User, h.Host, h.Port), appearance, surface)
+						uikit.Tip(c, uikit.PaneTitle(c, h.Name, appearance, surface), h.Name+" · "+session.loginLabel())
+						uikit.PaneLogin(c, session.loginLabel(), appearance, surface)
 						if !focused {
 							terminalActivity(c, session, surface)
 						}
@@ -474,10 +476,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 			}
 			uikit.PaneFooter(c, uikit.FooterProps{Key: "status", Surface: surface}).Absolute().Bottom(0).Left(0).Right(0).
 				PassThrough().Children(func() {
-				uikit.ConnectionBadge(c, connectionIndicatorState(session.state), surface)
-				v.paneReadings(c, session, surface)
-				ui.Spacer(c)
-				ui.Text(c, paneSizeLabel(session)).FontSize(surface.Font.Size.Footnote).SingleLine()
+				v.paneFooterContent(c, session, surface)
 			})
 		})
 	})
@@ -652,10 +651,9 @@ func reconnectHint(session *remoteSession) []vt.TextLine {
 		return nil
 	}
 	if len(session.transcript) == 0 && len(session.output) == 0 {
-		h := session.endpoint
 		return []vt.TextLine{
 			{{Text: locales.T("messageSessionRestoredNotConnectedYet")}},
-			{{Text: fmt.Sprintf(locales.T("messagePressEnterToConnectTo"), fmt.Sprintf("%s@%s:%d", h.User, h.Host, h.Port)), Dim: true}},
+			{{Text: fmt.Sprintf(locales.T("messagePressEnterToConnectTo"), session.loginLabel()), Dim: true}},
 		}
 	}
 	return []vt.TextLine{{{Text: locales.T("messagePressEnterToReconnect"), Dim: true}}}
@@ -745,6 +743,15 @@ func terminalDragViewportFor(tab *workspaceTab, session *remoteSession, surface 
 }
 
 func (v *View) terminalDragContents(c *ui.Context, session *remoteSession, viewport terminalDragViewport, width, height float32, colors uikit.TerminalColors) {
+	if d := session.desktop; d != nil && len(d.tiles.parts) > 0 {
+		ui.Box(c).Size(width, height).Clip().PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+			dst := desktopRect(d.size, r.W, r.H, p.Scale(), false, ui.Point{})
+			dst.X += r.X
+			dst.Y += r.Y
+			d.tiles.paint(p, dst)
+		})
+		return
+	}
 	if v.nativeTerminalDragContents(c, session, viewport, width, height, uikit.Color(colors.ChromeBackground)) {
 		return
 	}

@@ -1,13 +1,13 @@
 package sshview
 
 import (
-	"fmt"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/domain/profile"
 )
 
 // RenderTabs builds the SSH session tab strip, new-session dropdown menu, and
@@ -45,6 +45,17 @@ func (v *View) RenderTabs(c *ui.Context) {
 // RenderTitleBarActions builds the SSH title-bar action buttons (port
 // forwarding dock toggle with active dot, and server monitoring sidebar toggle).
 func (v *View) RenderTitleBarActions(c *ui.Context) {
+	if !v.supportsSSHControls() {
+		if tab := v.currentTab(); tab != nil && tab.Focused != nil {
+			if tab.Focused.managed != nil {
+				v.managedActions(c, tab.Focused)
+			}
+			if tab.Focused.desktop != nil {
+				v.desktopActions(c, tab.Focused)
+			}
+		}
+		return
+	}
 	v.forwardToggle(c)
 	uikit.IconButton(c, uikit.IconSVG(uikit.IconActivity), uikit.IconButtonProps{
 		Key:     locales.T("messageServerMonitoring"),
@@ -64,14 +75,15 @@ func (v *View) titleBarAddMenu(c *ui.Context) {
 		hostByID[rec.ID] = rec
 	}
 	var menu []uikit.MenuEntry
-	for _, group := range snap.Groups {
+	tree := app.IndexGroups(snap.Groups)
+	for _, group := range tree.Ordered {
 		if group.Scope != app.ScopeSSH {
 			continue
 		}
-		entry := uikit.MenuEntry{ID: "group-" + group.ID, Label: group.Name}
+		entry := uikit.MenuEntry{ID: "group-" + group.ID, Label: tree.Path[group.ID]}
 		for _, id := range group.HostIDs {
 			rec, ok := hostByID[id]
-			if !ok || rec.Endpoint.Protocol != "" {
+			if !ok || !profile.IsRemote(rec.Endpoint.Protocol) {
 				continue
 			}
 			hostID := id
@@ -97,10 +109,10 @@ func (v *View) tabButton(c *ui.Context, list ui.Element, index int, tab *workspa
 	var pendingAction func()
 	session := tab.Focused
 	h := session.endpoint
-	hint := fmt.Sprintf("%s@%s:%d", h.User, h.Host, h.Port)
+	hint := session.loginLabel()
 	switch session.state {
 	case connecting:
-		hint = locales.T("messageConnectingTo") + h.Host + "…"
+		hint = locales.T("messageConnectingTo") + session.loginLabel() + "…"
 	case disconnected:
 		hint = locales.T("messageDisconnectedReconnectFromTheMenu")
 	}
@@ -152,7 +164,7 @@ func (v *View) tabButton(c *ui.Context, list ui.Element, index int, tab *workspa
 				}
 			},
 		})
-		if v.deps.OnOpenFilesForHost != nil && !session.temporary && hostID != "" {
+		if session.localSSH() && v.deps.OnOpenFilesForHost != nil && !session.temporary && hostID != "" {
 			menu = append(menu, uikit.MenuEntry{
 				ID:    "open-files",
 				Label: locales.T("filesTitle"),

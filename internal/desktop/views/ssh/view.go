@@ -1,12 +1,12 @@
-// Package sshview implements the standalone desktop SSH workspace view:
-// tabbed split-pane terminals, pane drag/relayout/zoom, Ghostty VT integration,
-// port forwarding dock and dialogs, and the server status/monitor sidebar.
+// Package sshview implements the remote workspace, split-pane terminals,
+// desktop surfaces, and the forwarding and monitor tools for local SSH.
 package sshview
 
 import (
 	"context"
 	"image/color"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +20,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/desktop/vt"
+	"github.com/zeroy1024/Burrow/internal/domain/asset"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 )
@@ -37,16 +38,15 @@ type CatalogHostDrag struct {
 	Origin ui.Rect
 }
 
-// ActiveSessionSummary is a lightweight immutable summary of a live SSH
-// connection shown in the desktop tray flyout.
+// ActiveSessionSummary is a lightweight immutable summary for the tray.
 type ActiveSessionSummary struct {
-	SessionID  int
-	Name       string
-	User       string
-	Host       string
-	OSLogo     string
-	Connecting bool
-	LatencyMS  int
+	SessionID        int
+	Name             string
+	Subtitle         string
+	Managed, Desktop bool
+	OSLogo           string
+	Connecting       bool
+	LatencyMS        int
 }
 
 // Deps supplies all external services, shell callbacks, and platform hooks
@@ -60,21 +60,25 @@ type Deps struct {
 
 	SaveWorkspace func()
 
-	OnOpenFilesForHost func(hostID string)
-	OnAddHost          func()
-	OnEditHost         func(hostID string)
-	OnLastTabClosed    func()
-	OnDirty            func()
+	OnOpenFilesForHost   func(hostID string)
+	OnManagedUnavailable func(asset.Ref)
+	OnAddHost            func()
+	OnEditHost           func(hostID string)
+	OnRDPSettings        func(profile.Endpoint, bool)
+	RDPSettingsBusy      func() bool
+	OnLastTabClosed      func()
+	OnDirty              func()
 
 	AnimateStartupPane   func(c *ui.Context, pane ui.Element, primary bool)
 	AnimateStartupStatus func(c *ui.Context, status ui.Element)
 
-	CopyText        func(text string) error
-	ShortcutBinding func(actionID string) string
-	WindowVisible   func() bool
-	CatalogDrag     func() (CatalogHostDrag, bool, bool)
-	OnCatalogDrop   func()
-	ResolveOSIcon   func(name string) (*ui.SVG, color.NRGBA, bool)
+	CopyText         func(text string) error
+	ShortcutBinding  func(actionID string) string
+	WindowVisible    func() bool
+	ToggleFullScreen func()
+	CatalogDrag      func() (CatalogHostDrag, bool, bool)
+	OnCatalogDrop    func()
+	ResolveOSIcon    func(name string) (*ui.SVG, color.NRGBA, bool)
 }
 
 // View owns the desktop SSH terminal workspace state, split-pane tabs,
@@ -113,6 +117,8 @@ type View struct {
 	tabScroll  ui.ScrollState
 	tabPress   ui.Point
 	closedTabs []closedWorkspaceTab
+
+	challenges []*challenge
 
 	// Close confirmation modal state.
 	closeRequest     *workspaceTab
@@ -184,6 +190,9 @@ func (v *View) ActiveModal() string {
 	if v == nil {
 		return ""
 	}
+	if len(v.challenges) > 0 {
+		return "managed-authorization"
+	}
 	if v.closeRequest != nil {
 		return "close-tab"
 	}
@@ -192,6 +201,9 @@ func (v *View) ActiveModal() string {
 	}
 	if v.forwardUI.dialog != nil {
 		return "forward-dialog"
+	}
+	if v.tlsGuideSession() != nil {
+		return "rdp-tls-guide"
 	}
 	return ""
 }
@@ -212,7 +224,7 @@ func (v *View) Close() {
 			continue
 		}
 		for _, session := range tab.Root.Sessions() {
-			releaseSSH(session)
+			releaseSession(session)
 		}
 	}
 }
@@ -223,7 +235,7 @@ func (v *View) Close() {
 func (v *View) BeginFrame(c *ui.Context, pointer ui.Point, active bool) {
 	v.pointer = pointer
 	v.sectionActive = active
-	if !active || !v.statusVisible || c.WindowHidden() {
+	if !active || !v.StatusVisible() || c.WindowHidden() {
 		v.statusCache = app.MonitorCache{}
 	}
 	v.framePrepared = true
@@ -235,7 +247,9 @@ func (v *View) BeginFrame(c *ui.Context, pointer ui.Point, active bool) {
 	if active {
 		v.beginWorkspaceFrame(c)
 	}
-	v.syncMonitoring(c, active, v.windowHidden || c.WindowHidden() || active && !v.windowVisible())
+	hidden := v.windowHidden || c.WindowHidden() || active && !v.windowVisible()
+	v.syncMonitoring(c, active, hidden)
+	v.syncDesktops(active && !hidden, c.WindowActive())
 }
 
 // Render builds the SSH workspace body (split-pane terminals, port forwarding
@@ -265,14 +279,14 @@ func (v *View) RenderWorkspace(c *ui.Context, available ui.Point) {
 	t := v.tokens()
 	panel := ui.Row(c).Key("ssh-view-panel").Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch)
 	statusTarget := float32(1)
-	if !v.statusVisible {
+	if !v.StatusVisible() {
 		statusTarget = 0
 	}
 	statusSpring := uikit.Spring(t.Motion.Spring.Smooth)
 	statusSpring.Precision = 0.002
 	motion := v.positionAnimation(ui.Animation{Spring: statusSpring})
 	statusShown := panel.AnimateTo("status", statusTarget, motion)
-	if v.statusVisible && statusShown == 0 && motion.Duration == 0 {
+	if v.StatusVisible() && statusShown == 0 && motion.Duration == 0 {
 		// Start moving the pane boundary while the new status body is still transparent.
 		panel.Jump("status", float32(statusSpring.Progress(t.Motion.Duration.FrameInterval/2)))
 		statusShown = panel.AnimateTo("status", statusTarget, motion)
@@ -294,6 +308,25 @@ func (v *View) RenderWorkspace(c *ui.Context, available ui.Point) {
 func (v *View) RenderModals(c *ui.Context) {
 	v.renderForwardDialog(c)
 	v.renderCloseConfirmModal(c)
+	v.renderChallenge(c)
+	if s := v.tlsGuideSession(); s != nil && v.ActiveModal() == "rdp-tls-guide" && s.runtime.tlsGuide.Render(c, v.motion(c)) {
+		v.deps.OnRDPSettings(s.endpoint, s.temporary)
+		c.Invalidate()
+	}
+}
+
+func (v *View) tlsGuideSession() *remoteSession {
+	if !v.sectionActive || v.deps.RDPSettingsBusy != nil && v.deps.RDPSettingsBusy() {
+		return nil
+	}
+	tab := v.currentTab()
+	if tab != nil && tab.Focused != nil {
+		s := tab.Focused
+		if s.state == connectionFailed && s.runtime != nil && s.runtime.tlsGuide.Open() {
+			return s
+		}
+	}
+	return nil
 }
 
 // SyncCatalog refreshes cached preferences and terminal configuration from
@@ -377,7 +410,7 @@ func (v *View) MinimumSize() ui.Point {
 	if tab := v.currentTab(); tab != nil {
 		minimum = minimumLayoutSize(tab.Root, t)
 	}
-	if v.statusVisible {
+	if v.StatusVisible() {
 		minimum.X += t.Size.StatsPanel + 8
 	}
 	if v.forwardUI.visible && v.forwardSession() != nil {
@@ -427,6 +460,18 @@ func (v *View) WorkspaceSnapshotExcluding(excludeProfileID string) workspace.Sna
 		result.Connections = append(result.Connections, workspace.Connection{ID: id, Endpoint: stored.Endpoint})
 		return id
 	}
+	savePane := func(s *remoteSession) *workspace.Session {
+		if s.managed != nil {
+			result.Version = workspace.RemoteVersion
+			ref := *s.managed
+			return &workspace.Session{Managed: &ref}
+		}
+		if profile.IsDesktop(s.endpoint.Protocol) {
+			result.Version = workspace.RemoteVersion
+		}
+		stored := snapshotWorkspaceSession(s.endpoint, s.temporary, connectionID(s.connection))
+		return &stored
+	}
 	var filterLayout func(n *workspace.Layout[remoteSession]) (*workspace.Layout[workspace.Session], []*remoteSession)
 	filterLayout = func(n *workspace.Layout[remoteSession]) (*workspace.Layout[workspace.Session], []*remoteSession) {
 		if n == nil {
@@ -436,8 +481,7 @@ func (v *View) WorkspaceSnapshotExcluding(excludeProfileID string) workspace.Sna
 			if excludeProfileID != "" && !n.Session.temporary && n.Session.endpoint.ID == excludeProfileID {
 				return nil, nil
 			}
-			stored := snapshotWorkspaceSession(n.Session.endpoint, n.Session.temporary, connectionID(n.Session.connection))
-			return &workspace.Layout[workspace.Session]{Session: &stored}, []*remoteSession{n.Session}
+			return &workspace.Layout[workspace.Session]{Session: savePane(n.Session)}, []*remoteSession{n.Session}
 		}
 		first, firstSessions := filterLayout(n.First)
 		second, secondSessions := filterLayout(n.Second)
@@ -455,10 +499,7 @@ func (v *View) WorkspaceSnapshotExcluding(excludeProfileID string) workspace.Sna
 			continue
 		}
 		if excludeProfileID == "" {
-			result.Tabs = append(result.Tabs, workspace.SaveTab(tab.paneTab, func(s *remoteSession) *workspace.Session {
-				stored := snapshotWorkspaceSession(s.endpoint, s.temporary, connectionID(s.connection))
-				return &stored
-			}))
+			result.Tabs = append(result.Tabs, workspace.SaveTab(tab.paneTab, savePane))
 			continue
 		}
 		root, kept := filterLayout(tab.Root)
@@ -501,12 +542,12 @@ func snapshotWorkspaceSession(ep profile.Endpoint, temporary bool, connection in
 	}
 }
 
-// RestoreWorkspace hydrates disconnected SSH tabs and shared connection groups
+// RestoreWorkspace hydrates disconnected remote tabs and shared SSH groups
 // from a previously validated workspace.Snapshot.
 func (v *View) RestoreWorkspace(saved workspace.Snapshot) {
 	groups := map[int]*sshConnectionGroup{}
 	for _, connection := range saved.Connections {
-		if connection.Endpoint.Protocol == "ftp" {
+		if connection.Endpoint.Protocol != "" && connection.Endpoint.Protocol != "ssh" && connection.Endpoint.Protocol != "sftp" {
 			continue
 		}
 		groups[connection.ID] = v.newSSHGroup(connection.Endpoint)
@@ -530,6 +571,9 @@ func (v *View) RestoreWorkspace(saved workspace.Snapshot) {
 			continue
 		}
 		tab := workspace.RestoreTab(stored, func(s *workspace.Session) *remoteSession {
+			if s.Managed != nil {
+				return v.newManagedSession(*s.Managed, profile.Endpoint{})
+			}
 			id, ep, temporary, group := restore(*s)
 			return v.newDisconnectedSession(id, ep, temporary, group)
 		})
@@ -565,7 +609,7 @@ func (v *View) CloseByProfile(profileID string) {
 		removedFocused := false
 		for _, session := range tab.Root.Sessions() {
 			if !session.temporary && session.endpoint.ID == profileID {
-				releaseSSH(session)
+				releaseSession(session)
 				tab.Root = tab.Root.Remove(session)
 				if tab.Focused == session && tab.Root != nil {
 					tab.Focused = tab.Root.FirstSession()
@@ -631,40 +675,42 @@ func (v *View) ImportedThemeUse(name string) string {
 	return ""
 }
 
-// HasActiveGatewayReference reports whether any live or recoverable SSH
-// connection group routes through profileID as an SSH jump hop.
-func (v *View) HasActiveGatewayReference(profileID string) bool {
-	if profileID == "" {
-		return false
-	}
-	for _, group := range v.runtimeSSHGroups() {
-		if route := group.Endpoint().GatewayRoute; route != nil {
-			for _, hop := range *route {
-				if hop.SSH != nil && hop.SSH.ID == profileID {
-					return true
-				}
-			}
+// A frozen route is retained until its open or recoverable pane is gone.
+// Include independent desktop panes as well as shared SSH connections.
+func (v *View) eachEndpointConfig(add func(profile.Config)) {
+	for _, tab := range v.tabs.Items {
+		if tab == nil || tab.Root == nil {
+			continue
+		}
+		for _, session := range tab.Root.Sessions() {
+			add(session.endpoint.Config)
 		}
 	}
-	return false
+	for _, closed := range v.closedTabs {
+		add(closed.endpoint.Config)
+	}
+	for _, group := range v.runtimeSSHGroups() {
+		add(group.Endpoint().Config)
+	}
+
 }
 
-// HasGatewayRef reports whether any live or recoverable SSH connection group
-// pins gatewayID in its captured gateway route.
-func (v *View) HasGatewayRef(gatewayID string) bool {
-	if v == nil || gatewayID == "" {
-		return false
-	}
-	for _, group := range v.runtimeSSHGroups() {
-		if route := group.Endpoint().GatewayRoute; route != nil {
-			for _, hop := range *route {
-				if hop.ID == gatewayID {
-					return true
-				}
-			}
+func (v *View) hasRouteHop(matches func(profile.GatewayHop) bool) bool {
+	found := false
+	v.eachEndpointConfig(func(cfg profile.Config) {
+		if !found && cfg.GatewayRoute != nil {
+			found = slices.ContainsFunc(*cfg.GatewayRoute, matches)
 		}
-	}
-	return false
+	})
+	return found
+}
+
+func (v *View) HasActiveGatewayReference(profileID string) bool {
+	return v != nil && profileID != "" && v.hasRouteHop(func(hop profile.GatewayHop) bool { return hop.SSH != nil && hop.SSH.ID == profileID })
+}
+
+func (v *View) HasGatewayRef(gatewayID string) bool {
+	return v != nil && gatewayID != "" && v.hasRouteHop(func(hop profile.GatewayHop) bool { return hop.ID == gatewayID })
 }
 
 // KeyUseRefs returns the unique profile/hop IDs referencing managed SSH key
@@ -686,20 +732,7 @@ func (v *View) KeyUseRefs(keyID string) []string {
 			}
 		}
 	}
-	for _, tab := range v.tabs.Items {
-		if tab == nil || tab.Root == nil {
-			continue
-		}
-		for _, session := range tab.Root.Sessions() {
-			add(session.endpoint.Config)
-		}
-	}
-	for _, closed := range v.closedTabs {
-		add(closed.endpoint.Config)
-	}
-	for _, group := range v.runtimeSSHGroups() {
-		add(group.Endpoint().Config)
-	}
+	v.eachEndpointConfig(add)
 	out := make([]string, 0, len(refs))
 	for id := range refs {
 		out = append(out, id)
@@ -744,8 +777,8 @@ func (v *View) ClearSavedPasswordFlags(profileIDs map[string]bool) {
 	}
 }
 
-// ActiveSessions returns deduplicated summaries of open connecting/connected
-// SSH connections across all tabs for display in the tray flyout.
+// ActiveSessions deduplicates only local SSH groups. A desktop or managed
+// pane owns its transport even when it shares a site or network route.
 func (v *View) ActiveSessions() []ActiveSessionSummary {
 	if v == nil {
 		return nil
@@ -768,22 +801,30 @@ func (v *View) ActiveSessions() []ActiveSessionSummary {
 				continue
 			}
 			seen[key] = true
-			osLogo, _ := v.hostSystem(session.endpoint)
+			var osLogo, subtitle string
+			switch {
+			case session.managed != nil:
+				subtitle = "JumpServer · " + strings.ToUpper(session.managed.Protocol)
+			case session.endpoint.Protocol == "vnc":
+				subtitle = "VNC · " + session.endpoint.Host
+			default:
+				osLogo, _ = v.hostSystem(session.endpoint)
+				subtitle = session.endpoint.User + "@" + session.endpoint.Host
+			}
 			list = append(list, ActiveSessionSummary{
-				SessionID:  session.id,
-				Name:       session.endpoint.Name,
-				User:       session.endpoint.User,
-				Host:       session.endpoint.Host,
+				SessionID: session.id,
+				Name:      session.endpoint.Name,
+				Subtitle:  subtitle, Managed: session.managed != nil, Desktop: session.isDesktop(),
 				OSLogo:     osLogo,
 				Connecting: session.state == connecting,
-				LatencyMS:  v.sshLatencyMS(session),
+				LatencyMS:  v.sessionLatencyMS(session),
 			})
 		}
 	}
 	return list
 }
 
-// SampleActiveSessionsLatency refreshes SSH RTT probes for all open live
+// SampleActiveSessionsLatency refreshes passive RTT readings for all open live
 // sessions (used while the tray flyout is open).
 func (v *View) SampleActiveSessionsLatency(c *ui.Context) {
 	if v == nil || c == nil {
@@ -807,6 +848,10 @@ func (v *View) SampleActiveSessionsLatency(c *ui.Context) {
 				continue
 			}
 			seen[key] = true
+			if session.desktop != nil {
+				session.desktop.sampleLatency(c)
+				continue
+			}
 			live = append(live, session)
 		}
 	}
@@ -857,10 +902,10 @@ func (v *View) OpenTabCountForHost(hostID string) int {
 }
 
 // StatusVisible reports whether the server status/monitor sidebar is open.
-func (v *View) StatusVisible() bool { return v.statusVisible }
+func (v *View) StatusVisible() bool { return v.statusVisible && v.supportsSSHControls() }
 
 // ForwardsVisible reports whether the port forwarding dock is open.
-func (v *View) ForwardsVisible() bool { return v.forwardUI.visible }
+func (v *View) ForwardsVisible() bool { return v.forwardUI.visible && v.forwardSession() != nil }
 
 // --- Internal dependency helpers ---
 
@@ -896,7 +941,7 @@ func (v *View) catalogHostByID(id string) (profile.Endpoint, bool) {
 	if !ok {
 		return profile.Endpoint{}, false
 	}
-	return rec.Endpoint, true
+	return rec.Endpoint, profile.IsRemote(rec.Endpoint.Protocol)
 }
 
 func (v *View) catalogSaving() bool {
