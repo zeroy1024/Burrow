@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="100 100 824 824">
+  <defs>
+    <linearGradient id="sky" x2=".35" y2="1">
+      <stop stop-color="#404f69"/>
+      <stop offset=".32" stop-color="#293247"/>
+      <stop offset=".72" stop-color="#141c2d"/>
+      <stop offset="1" stop-color="#10192b"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".72" y2=".96">
+      <stop stop-color="#efffff"/>
+      <stop offset=".26" stop-color="#abe3ff" stop-opacity=".16"/>
+      <stop offset=".62" stop-color="#2e70f2" stop-opacity=".07"/>
+      <stop offset=".88" stop-color="#53aeff" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#d9faff"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#45daff"/>
+      <stop offset=".44" stop-color="#168cff"/>
+      <stop offset=".72" stop-color="#006aff" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#005cff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="well">
+      <stop stop-color="#133964"/>
+      <stop offset=".66" stop-color="#051737"/>
+      <stop offset="1" stop-color="#001836"/>
+    </radialGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" fill="url(#sky)"/>
+  <ellipse cx="512" cy="708" rx="398" ry="202" opacity=".5" fill="url(#glow)"/>
+  <ellipse cx="512" cy="705" rx="283" ry="80" fill="url(#well)"/>
+  <path fill="none" stroke="url(#rim)" stroke-opacity=".54" stroke-width="7" d="M512 107C708 107 793 102 859 168S917 321 917 512S925 790 859 856S708 917 512 917S231 922 165 856S107 703 107 512S99 234 165 168S316 107 512 107Z"/>
+</svg>

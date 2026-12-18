@@ -1,0 +1,80 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.12200,0.14900,0.20390,1.00000"
+  },
+  "groups": [
+    {
+      "name": "Terminal",
+      "layers": [
+        {
+          "image-name": "Details.svg",
+          "name": "Ears and prompt",
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.08
+      },
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.08
+      }
+    },
+    {
+      "name": "Rabbit",
+      "layers": [
+        {
+          "name": "Rabbit",
+          "image-name": "Rabbit.svg",
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.2
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.14
+      }
+    },
+    {
+      "name": "Ring",
+      "layers": [
+        {
+          "name": "Glass rim",
+          "image-name": "Ring.svg",
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.16
+      }
+    },
+    {
+      "name": "Portal",
+      "layers": [
+        {
+          "name": "Glow",
+          "image-name": "Portal.svg",
+          "glass": false
+        }
+      ],
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

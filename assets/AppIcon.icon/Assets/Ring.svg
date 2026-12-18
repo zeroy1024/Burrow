@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="100 100 824 824">
+  <defs>
+    <linearGradient id="ice" x2=".14" y2="1">
+      <stop stop-color="#0875ff" stop-opacity=".25"/>
+      <stop offset=".47" stop-color="#087ffd"/>
+      <stop offset=".74" stop-color="#50b8ff"/>
+      <stop offset=".95" stop-color="#aedfff"/>
+      <stop offset="1" stop-color="#66baff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ice)" fill-rule="evenodd" d="M218 705a294 89 0 1 0 588 0 294 89 0 1 0-588 0M234 702a278 74 0 1 1 556 0 278 74 0 1 1-556 0"/>
+</svg>

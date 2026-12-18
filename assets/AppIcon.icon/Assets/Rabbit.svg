@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="100 100 824 824">
+  <defs>
+    <linearGradient id="pearl" x2="0" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".55" stop-color="#eff7ff"/>
+      <stop offset=".83" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#ccedff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#pearl)" stroke="#edfcff" stroke-width="6" stroke-linejoin="round" d="M306 706Q306 611 390 556L328 324c-8-29 9-54 36-60 28-7 55 10 62 39l43 221Q512 516 555 524L584 332c5-28 30-46 58-41 29 5 47 30 42 58L634 556Q718 611 718 706Z"/>
+</svg>
