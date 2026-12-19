@@ -273,7 +273,9 @@ func (s *Site) Terminal(ctx context.Context, ref asset.Ref, w, h int, ask Challe
 	}
 	linked, finish := s.link(ctx)
 	s.process.used("terminal")
-	return newTerminal(linked, c, info.Choice, w, h, info.Terminal, changed, finish), nil
+	t := newTerminal(linked, c, info.Choice, w, h, info.Terminal, changed, finish)
+	t.audit = s.process.used
+	return t, nil
 }
 func (s *Site) Desktop(ctx context.Context, ref asset.Ref, w, h int, ask Challenge, changed func()) (*SiteDesktop, error) {
 	c, info, err := s.open(ctx, "site.desktop", ref, w, h, ask)

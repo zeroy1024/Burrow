@@ -25,6 +25,7 @@ func StreamTerminal(ctx context.Context, c net.Conn, d TerminalDriver, wake Wake
 
 type Terminal struct {
 	Choice     asset.Choice
+	audit      func(string)
 	policy     *remote.Policy
 	c          net.Conn
 	reader     *io.PipeReader
@@ -112,6 +113,9 @@ func (t *Terminal) Write(b []byte) (int, error) {
 		size := min(len(b)-n, maxTerminalBlock)
 		if err := writePacket(t.c, terminalInput{Epoch: server, Size: size}, b[n:n+size]); err != nil {
 			return n, err
+		}
+		if n == 0 && t.audit != nil {
+			t.audit("input")
 		}
 		n += size
 	}

@@ -184,7 +184,10 @@ func TestJumpServerWorkspace(t *testing.T) {
 	if err := exec.CommandContext(ctx, "docker", "exec", site.Project+"-ssh-1", "sh", "-c", `for i in $(seq 1 40); do if grep -qx "$1" /tmp/burrow-ui-session 2>/dev/null;then exit 0;fi;sleep .1;done;exit 1`, "sh", marker).Run(); err != nil {
 		t.Fatal("managed SSH input", err)
 	}
-	t.Log("approved managed SSH and verified VT input")
+	if details, err := s.core.PluginDetails("jumpserver"); err != nil || details.Uses["input"].Last == 0 {
+		t.Fatal("missing SSH input audit before opening a desktop", err)
+	}
+	t.Log("approved managed SSH and verified VT input and SSH-only audit")
 	open("rdp")
 	wait("RDP", func() bool { return ready(2) })
 	open("vnc")

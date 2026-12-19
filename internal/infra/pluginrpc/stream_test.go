@@ -173,6 +173,8 @@ func TestTerminalBinaryIOResizeAndPause(t *testing.T) {
 	StreamTerminal(ctx, right, driver, wake)
 	term := newTerminal(ctx, left, asset.Choice{}, 80, 24, driver.policy.Authorization(), nil, func() {})
 	defer term.Close()
+	var uses []string
+	term.audit = func(key string) { uses = append(uses, key) }
 	raw := []byte{0, 0x1b, 0xff, 13}
 	go func() { _, _ = remotePeer.Write(raw) }()
 	got := make([]byte, len(raw))
@@ -195,6 +197,9 @@ func TestTerminalBinaryIOResizeAndPause(t *testing.T) {
 	if _, err := term.Write([]byte("forbidden")); err != nil {
 		t.Fatal(err)
 	}
+	if len(uses) != 0 {
+		t.Fatal("paused input or resize audited", uses)
+	}
 	driver.policy.Pause(false)
 	eventually(t, func() bool { return term.Policy().State().Active() })
 	if _, err := term.Write(raw); err != nil {
@@ -202,6 +207,9 @@ func TestTerminalBinaryIOResizeAndPause(t *testing.T) {
 	}
 	if _, err := io.ReadFull(remotePeer, got); err != nil || !bytes.Equal(raw, got) {
 		t.Fatal("unexpected terminal input", err)
+	}
+	if len(uses) != 1 || uses[0] != "input" {
+		t.Fatal("missing input audit", uses)
 	}
 	_ = term.Close()
 	if err := term.Wait(); err != nil {
