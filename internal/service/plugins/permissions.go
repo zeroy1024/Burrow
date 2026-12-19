@@ -74,11 +74,11 @@ func (r Review) authorize(ctx context.Context, previous string) error {
 }
 func hash(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-func (m *Manager) officialReview(meta plugin.Manifest, dir string) Review {
+func (m *Manager) officialReview(ctx context.Context, meta plugin.Manifest, dir string) Review {
 	r := Review{ID: meta.ID, Name: plugin.Name(meta.ID), Version: meta.Version, Revision: hash(meta), Declared: strings.Fields(contract.OfficialAccess(meta.ID)), Legacy: meta.SDK == nil || meta.SDK.Permissions.Native == ""}
 	for _, f := range meta.Files {
 		if f.Name == meta.Executable() || slices.Contains([]string{".dll", ".so", ".dylib"}, filepath.Ext(f.Name)) {
-			r.Detected = append(r.Detected, scanNative(filepath.Join(dir, f.Name))...)
+			r.Detected = append(r.Detected, scanNative(ctx, filepath.Join(dir, f.Name))...)
 		}
 	}
 	slices.Sort(r.Detected)

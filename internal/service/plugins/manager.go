@@ -335,7 +335,7 @@ func (m *Manager) download(ctx context.Context, a plugin.Artifact, fetch Fetch, 
 	return m.install(ctx, tmp, &a, preview)
 }
 
-// Import accepts only an authenticated official plugin for this target.
+// Import validates the package format and target before requesting consent.
 func (m *Manager) Import(ctx context.Context, path string) error {
 	f, err := localfs.OpenFile(path, os.O_RDONLY, 0)
 	if err != nil {
@@ -374,7 +374,7 @@ func (m *Manager) install(ctx context.Context, f *os.File, expected *plugin.Arti
 	if older(meta.Version, current.Highest) {
 		return plugin.ErrInvalid
 	}
-	review := m.officialReview(meta, stage)
+	review := m.officialReview(ctx, meta, stage)
 	if err = review.authorize(ctx, current.Current.Grant); err != nil {
 		var required *Review
 		if !errors.As(err, &required) {
@@ -501,7 +501,7 @@ func (m *Manager) Change(ctx context.Context, id, action string) error {
 		if err != nil || meta.Version != v.Version {
 			return plugin.ErrInvalid
 		}
-		review := m.officialReview(meta, filepath.Join(m.root, v.Slot))
+		review := m.officialReview(ctx, meta, filepath.Join(m.root, v.Slot))
 		if err = review.authorize(ctx, v.Grant); err != nil {
 			return err
 		}
