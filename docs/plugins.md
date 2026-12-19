@@ -63,7 +63,7 @@ P0 targets at least 7 MiB saved by removing tsnet, under 1 ms additional local p
 
 ## Installation, updates and migration
 
-- **Settings → Plugins** offers All, Installed and Updates. Check for updates requests the signed catalog using the app's selected channel, system proxy and mirror. Installation verifies it again. Viewing local state and starting Burrow require no catalog request.
+- **Settings → Plugins** offers All, Installed and Updates. Update checks and installs fetch the catalog directly from GitHub for the selected channel, respecting the system proxy setting. Only ZIP downloads use the configured mirror. Burrow checks each download against the size and SHA-256 in the GitHub catalog. Viewing local state and starting Burrow require no catalog request.
 - Upgrading preserves profiles, gateways, JumpServer sites, credentials and workspaces. The first launch flags missing providers. The updater and plugin page also show affected capabilities. A failed connection reports missing or disabled plugins. After installation, retry the saved route manually. Existing authorization checks still apply.
 - Disable keeps local files. Uninstall removes both installed versions and retains configuration, credentials and the downgrade guard. Use the relevant account or gateway controls to remove secrets or revoke a device. Active leases block updates, disabling, rollback and removal.
 - Migration excludes executables. Obtain a signed package for the target platform or extract `burrow-offline-plugins-<version>-<target>.zip`. In **Import package**, select a single plugin ZIP. Each package stands alone.

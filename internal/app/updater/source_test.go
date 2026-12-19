@@ -342,7 +342,8 @@ func TestPluginReleaseChannelAndMirror(t *testing.T) {
 	for _, tc := range []struct {
 		name, channel string
 		preview       bool
-	}{{index, "latest/download", false}, {archive, "download/v1.0.1-preview", true}} {
+	}{{index, "latest/download", false}, {index, "download/v1.0.1-preview", true},
+		{archive, "latest/download", false}, {archive, "download/v1.0.1-preview", true}} {
 		body, err := src.ReleaseFile(t.Context(), tc.preview, tc.name)
 		if err != nil {
 			t.Fatal(err)
@@ -357,7 +358,11 @@ func TestPluginReleaseChannelAndMirror(t *testing.T) {
 				t.Fatal(got)
 			}
 		}
-		if got := <-requests; got != "mirror.example/"+GitHubBase+Repository+"/releases/"+tc.channel+"/"+tc.name {
+		prefix := "github.com/"
+		if tc.name == archive {
+			prefix = "mirror.example/" + GitHubBase
+		}
+		if got := <-requests; got != prefix+Repository+"/releases/"+tc.channel+"/"+tc.name {
 			t.Fatal(got)
 		}
 	}

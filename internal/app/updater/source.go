@@ -235,6 +235,11 @@ func (s Source) ReleaseFile(ctx context.Context, prereleases bool, name string) 
 		}
 		release = "download/" + url.PathEscape(strings.TrimSpace(releases[0].TagName))
 	}
+	// The catalog is the trust anchor for archive digests. A mirror must
+	// never supply both the digest and the bytes it authenticates.
+	if strings.HasPrefix(name, "plugins-") && strings.HasSuffix(name, ".json") {
+		s.Mirror = ""
+	}
 	return s.Open(ctx, GitHubBase+Repository+"/releases/"+release+"/"+name)
 }
 
