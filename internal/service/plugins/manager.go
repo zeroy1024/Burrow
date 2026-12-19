@@ -58,6 +58,7 @@ type state struct {
 // Manager serializes installation changes independently of live transports.
 // The mutex never spans a network request, process launch or RPC.
 type Manager struct {
+	cleanupErr  error
 	auditErr    error
 	root        string
 	dirty       func()
@@ -105,12 +106,14 @@ func (m *Manager) Load(ctx context.Context) error {
 		return plugin.ErrInvalid
 	}
 	b, err := localfs.ReadRegularLimited(filepath.Join(m.root, "state.json"), plugin.MaxMetadata)
-	st := state{Entries: make(map[string]record)}
+	var st state
 	if err == nil {
 		if json.Unmarshal(b, &st) != nil || st.Entries == nil {
 			return plugin.ErrInvalid
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if errors.Is(err, os.ErrNotExist) {
+		st.Entries = make(map[string]record)
+	} else {
 		return err
 	}
 	broken := map[string]bool{}
@@ -136,7 +139,17 @@ func (m *Manager) Load(ctx context.Context) error {
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var cleanupErr error
+	if !m.ready {
+		cleanupErr = cleanupOrphans(m.root, st)
+	}
 	m.mu.Lock()
+	if cleanupErr != nil {
+		m.cleanupErr = errcode.Wrap("pluginCleanupFailed", cleanupErr)
+	}
 	m.state, m.broken, m.ready = st, broken, true
 	m.mu.Unlock()
 	return nil
@@ -232,7 +245,10 @@ func (m *Manager) List(preview bool) []Info {
 func (m *Manager) CatalogError() error {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.catalogErr
+	if m.catalogErr != nil {
+		return m.catalogErr
+	}
+	return m.cleanupErr
 }
 
 func (m *Manager) Refresh(ctx context.Context, source Source) error {

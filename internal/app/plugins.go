@@ -151,6 +151,9 @@ func (a *App) PluginUsage(ctx context.Context) (map[string]PluginImpact, error) 
 
 func (a *App) PluginCatalogError() error {
 	if err := a.plugins.CatalogError(); err != nil {
+		if errcode.IsCode(err, "pluginCleanupFailed") {
+			return err
+		}
 		return errcode.Wrap("pluginCatalogFailed", err)
 	}
 	return nil
