@@ -418,6 +418,24 @@ func TestHostinfoAvoidsGOOSFilenameSuffixes(t *testing.T) {
 	}
 }
 
+func allowsWireGuardPackage(id, dep string) bool {
+	// Tailscale's Windows network monitor and DNS code use this IP Helper
+	// API wrapper. The WireGuard engine remains exclusive to its worker.
+	return id == "wireguard" || id == "tailscale" && dep == "golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
+}
+
+func TestWireGuardPackageBoundary(t *testing.T) {
+	const prefix = "golang.zx2c4.com/wireguard/"
+	const helper = prefix + "windows/tunnel/winipcfg"
+	if !allowsWireGuardPackage("tailscale", helper) || !allowsWireGuardPackage("wireguard", prefix+"device") {
+		t.Fatal("required network dependency rejected")
+	}
+	if allowsWireGuardPackage("tailscale", prefix+"device") || allowsWireGuardPackage("tailscale", prefix+"windows/tunnel") ||
+		allowsWireGuardPackage("jumpserver", helper) || allowsWireGuardPackage(modulePrefix, helper) {
+		t.Fatal("Windows helper exception leaked across package or provider boundaries")
+	}
+}
+
 // The desktop can render saved metadata without linking protocol engines.
 // A provider may import host contracts, never a sibling implementation.
 func TestPluginDependencyBoundaries(t *testing.T) {
@@ -453,7 +471,7 @@ func TestPluginDependencyBoundaries(t *testing.T) {
 				t.Errorf("%s links an external provider %s", parts[0], dep)
 			}
 			if id != "tailscale" && strings.HasPrefix(dep, "tailscale.com/") ||
-				id != "wireguard" && strings.HasPrefix(dep, "golang.zx2c4.com/wireguard/") ||
+				strings.HasPrefix(dep, "golang.zx2c4.com/wireguard/") && !allowsWireGuardPackage(id, dep) ||
 				id != "wireguard" && id != "tailscale" && strings.HasPrefix(dep, "gvisor.dev/gvisor/") {
 				t.Errorf("%s links an unrelated network stack %s", parts[0], dep)
 			}
