@@ -608,34 +608,37 @@ func TestImportTerminalThemeRejectsDuplicateSchemeName(t *testing.T) {
 func TestShortcutCaptureConflictReplaceAndRollback(t *testing.T) {
 	v, _, _ := bootedSettingsView(t, t.TempDir())
 
+	sessionNewDefault := coreapp.DefaultShortcutBinding("session.new")
+	modeTerminalDefault := coreapp.DefaultShortcutBinding("mode.terminal")
+
 	v.StartShortcutRecording("mode.terminal")
 	if got := v.ActiveModal(); got != "shortcut-capture" {
 		t.Fatalf("ActiveModal() = %q, want shortcut-capture", got)
 	}
-	// Assigning an already-used binding ("Cmd+N" belongs to session.new) triggers conflict without mutating Keymap.
-	if v.StoreShortcut("mode.terminal", "Cmd+N") {
+	// Assigning an already-used binding (session.new's default) triggers conflict without mutating Keymap.
+	if v.StoreShortcut("mode.terminal", sessionNewDefault) {
 		t.Fatal("conflicting binding unexpectedly committed")
 	}
-	if v.ConflictShortcutAction() != "session.new" || v.PendingShortcutBinding() != "Cmd+N" {
-		t.Fatalf("conflict state = (%q, %q), want (session.new, Cmd+N)", v.ConflictShortcutAction(), v.PendingShortcutBinding())
+	if v.ConflictShortcutAction() != "session.new" || v.PendingShortcutBinding() != sessionNewDefault {
+		t.Fatalf("conflict state = (%q, %q), want (session.new, %s)", v.ConflictShortcutAction(), v.PendingShortcutBinding(), sessionNewDefault)
 	}
-	if v.ShortcutBinding("mode.terminal") != "Cmd+Alt+1" {
+	if v.ShortcutBinding("mode.terminal") != modeTerminalDefault {
 		t.Fatalf("conflict mutated committed binding to %q", v.ShortcutBinding("mode.terminal"))
 	}
 
 	// Cancel rolls back cleanly without changing committed bindings.
 	v.CancelShortcutRecording()
-	if v.ActiveModal() != "" || v.ConflictShortcutAction() != "" || v.ShortcutBinding("mode.terminal") != "Cmd+Alt+1" {
+	if v.ActiveModal() != "" || v.ConflictShortcutAction() != "" || v.ShortcutBinding("mode.terminal") != modeTerminalDefault {
 		t.Fatal("CancelShortcutRecording did not cleanly roll back capture state")
 	}
 
 	// Re-trigger conflict and replace atomically.
 	v.StartShortcutRecording("mode.terminal")
-	_ = v.StoreShortcut("mode.terminal", "Cmd+N")
+	_ = v.StoreShortcut("mode.terminal", sessionNewDefault)
 	if !v.ReplaceConflictShortcut() {
 		t.Fatal("ReplaceConflictShortcut failed")
 	}
-	if v.ShortcutBinding("mode.terminal") != "Cmd+N" || v.ShortcutBinding("session.new") != "" {
+	if v.ShortcutBinding("mode.terminal") != sessionNewDefault || v.ShortcutBinding("session.new") != "" {
 		t.Fatalf("after replace: mode.terminal=%q session.new=%q", v.ShortcutBinding("mode.terminal"), v.ShortcutBinding("session.new"))
 	}
 
@@ -643,7 +646,7 @@ func TestShortcutCaptureConflictReplaceAndRollback(t *testing.T) {
 	if !v.ResetShortcuts() {
 		t.Fatal("ResetShortcuts failed")
 	}
-	if v.ShortcutBinding("mode.terminal") != "Cmd+Alt+1" || v.ShortcutBinding("session.new") != "Cmd+N" {
+	if v.ShortcutBinding("mode.terminal") != modeTerminalDefault || v.ShortcutBinding("session.new") != sessionNewDefault {
 		t.Fatal("ResetShortcuts did not restore default bindings")
 	}
 }
@@ -1060,8 +1063,8 @@ func TestShortcutConflictRendersSingleInlineMessage(t *testing.T) {
 	if err := tt.Click(modeTermLabel + " " + locales.T("messageKeyboardShortcuts")); err != nil {
 		t.Fatalf("click shortcut recorder: %v", err)
 	}
-	if v.StoreShortcut("mode.terminal", "Cmd+N") {
-		t.Fatal("expected Cmd+N conflict")
+	if v.StoreShortcut("mode.terminal", coreapp.DefaultShortcutBinding("session.new")) {
+		t.Fatal("expected session.new default shortcut conflict")
 	}
 	tt.Frame()
 	tt.Advance(2 * theme.Current().Motion.Duration.Focus)
@@ -1173,5 +1176,23 @@ func TestSettingsNoticeIsolationAndCredentialToastRouting(t *testing.T) {
 	tt.Frame()
 	if v.extensions.confirm != nil {
 		t.Fatalf("expected extension confirm dialog to close after disable completed")
+	}
+}
+
+func TestResolveTerminalFontFallback(t *testing.T) {
+	winOpts := uikit.StringOptions([]string{"Courier New", "Consolas", "Cascadia Mono"})
+	if got := resolveTerminalFont([]string{"JetBrains Mono", "Menlo", "monospace"}, winOpts); got != "Cascadia Mono" {
+		t.Fatalf("windows fallback font = %q, want Cascadia Mono", got)
+	}
+	linuxOpts := uikit.StringOptions([]string{"Liberation Mono", "DejaVu Sans Mono"})
+	if got := resolveTerminalFont([]string{"JetBrains Mono", "Menlo", "monospace"}, linuxOpts); got != "DejaVu Sans Mono" {
+		t.Fatalf("linux fallback font = %q, want DejaVu Sans Mono", got)
+	}
+	macOpts := uikit.StringOptions([]string{"JetBrains Mono", "Menlo", "SF Mono"})
+	if got := resolveTerminalFont([]string{"JetBrains Mono", "Menlo", "monospace"}, macOpts); got != "JetBrains Mono" {
+		t.Fatalf("installed preferred font = %q, want JetBrains Mono", got)
+	}
+	if got := resolveTerminalFont([]string{"JetBrains Mono"}, nil); got != "JetBrains Mono" {
+		t.Fatalf("empty options fallback = %q, want JetBrains Mono", got)
 	}
 }

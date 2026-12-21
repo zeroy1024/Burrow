@@ -411,3 +411,29 @@ func TestDesktopTrayIdentity(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDesktopPanTriggerAcrossPlatforms(t *testing.T) {
+	middle := ui.InputEvent{Button: 2}
+	superLeft := ui.InputEvent{Button: 0, Mods: ui.Super}
+	ctrlAltLeft := ui.InputEvent{Button: 0, Mods: ui.Ctrl | ui.Alt}
+
+	for _, goos := range []string{"darwin", "windows", "linux"} {
+		if !desktopPanTrigger(middle, goos) {
+			t.Fatalf("middle-button drag should pan on %s", goos)
+		}
+	}
+	if !desktopPanTrigger(superLeft, "darwin") {
+		t.Fatal("Super+left drag should pan on darwin")
+	}
+	if desktopPanTrigger(ctrlAltLeft, "darwin") {
+		t.Fatal("Ctrl+Alt+left drag should not pan on darwin")
+	}
+	for _, goos := range []string{"windows", "linux"} {
+		if desktopPanTrigger(superLeft, goos) {
+			t.Fatalf("Super+left drag must not trigger pan on %s", goos)
+		}
+		if !desktopPanTrigger(ctrlAltLeft, goos) {
+			t.Fatalf("Ctrl+Alt+left drag should pan on %s", goos)
+		}
+	}
+}

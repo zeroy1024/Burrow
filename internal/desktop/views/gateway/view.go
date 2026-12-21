@@ -299,7 +299,7 @@ func (v *View) searchShortcut(snap app.CatalogSnapshot) string {
 	if binding, ok := snap.Preferences.Keymap["host.search"]; ok {
 		return binding
 	}
-	return "Cmd+F"
+	return app.DefaultShortcutBinding("host.search")
 }
 
 func (v *View) selectGateway(id string) {

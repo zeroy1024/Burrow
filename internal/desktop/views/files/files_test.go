@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
@@ -254,15 +255,85 @@ func TestFileBreadcrumbSegments(t *testing.T) {
 		{Label: "demo", Target: localPath},
 	}
 	if volume != "" {
-		wantLocal = append([]uikit.PathSegment{{Label: localRoot, Target: localRoot}}, wantLocal...)
+		wantLocal = append([]uikit.PathSegment{
+			{Label: locales.T("messageThisComputer"), Target: coreapp.LocalDrivesPath},
+			{Label: localRoot, Target: localRoot},
+		}, wantLocal...)
 	}
 	if !slices.Equal(local, wantLocal) {
 		t.Fatalf("local segments = %+v, want %+v", local, wantLocal)
 	}
 
 	emptyLocal := fileBreadcrumbSegments(false, "local", localRoot)
-	if len(emptyLocal) != 1 || emptyLocal[0].Target != localRoot {
-		t.Fatalf("root local segments = %+v, want single root segment", emptyLocal)
+	wantEmptyLen := 1
+	if volume != "" {
+		wantEmptyLen = 2
+	}
+	if len(emptyLocal) != wantEmptyLen || emptyLocal[len(emptyLocal)-1].Target != localRoot {
+		t.Fatalf("root local segments = %+v, want %d segments ending at %q", emptyLocal, wantEmptyLen, localRoot)
+	}
+}
+
+func TestWindowsDriveBreadcrumbsAndTitleBarRightClearance(t *testing.T) {
+	computer := "This Computer"
+	winPath := localBreadcrumbSegments(`C:\Users\alice`, `\`, `C:`, computer)
+	wantWin := []uikit.PathSegment{
+		{Label: computer, Target: coreapp.LocalDrivesPath},
+		{Label: `C:\`, Target: `C:\`},
+		{Label: "Users", Target: `C:\Users`},
+		{Label: "alice", Target: `C:\Users\alice`},
+	}
+	if !slices.Equal(winPath, wantWin) {
+		t.Fatalf("windows breadcrumbs = %+v, want %+v", winPath, wantWin)
+	}
+	drivesRoot := localBreadcrumbSegments(coreapp.LocalDrivesPath, `\`, "", computer)
+	wantDrives := []uikit.PathSegment{{Label: computer, Target: coreapp.LocalDrivesPath}}
+	if !slices.Equal(drivesRoot, wantDrives) {
+		t.Fatalf("drives root breadcrumbs = %+v, want %+v", drivesRoot, wantDrives)
+	}
+
+	localPane := newFilePane(false)
+	if fileWritable(localPane, coreapp.LocalDrivesPath) {
+		t.Fatal("LocalDrivesPath must not be writable")
+	}
+	if !fileWritable(localPane, `D:\`) {
+		t.Fatal(`D:\ should be writable`)
+	}
+	_, vals := fileTableRowData(fileEntry{name: `D:\`, path: `D:\`, dir: true}, "en-US")
+	if len(vals) < 3 || vals[2] != "—" {
+		t.Fatalf("drive row modified column = %v, want em-dash for zero time", vals)
+	}
+
+	v := New(Deps{})
+	defer v.Close()
+	for i := range 8 {
+		v.sessions = append(v.sessions, &fileSession{
+			id:       i + 1,
+			endpoint: profile.Endpoint{Name: "long-file-server-name", Host: "10.0.0.1", User: "root", Protocol: "sftp"},
+			remote:   newFilePane(true),
+			local:    newFilePane(false),
+		})
+	}
+	var addBtnBounds ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.RenderTitleBar(c, TitleBarOptions{
+			BuildAdd: func(c *ui.Context) {
+				btn := uikit.IconButton(c, uikit.IconSVG(uikit.IconPlus), uikit.IconButtonProps{
+					Key: "test-add", Label: "Add file session", Variant: uikit.IconOnWindow,
+				})
+				addBtnBounds = btn.Bounds()
+			},
+		})
+	}, 720, 120)
+	tt.SetTitleBar(ui.TitleBar{Right: 138, Height: 38})
+	tt.Frame()
+	tt.Frame()
+	if addBtnBounds.W == 0 {
+		t.Fatal("add button was not laid out")
+	}
+	if maxRight := float32(720 - 138); addBtnBounds.X+addBtnBounds.W > maxRight {
+		t.Fatalf("add button right edge = %.1f overlaps system window buttons starting at %.1f", addBtnBounds.X+addBtnBounds.W, maxRight)
 	}
 }
 

@@ -11360,13 +11360,13 @@ func (msgs Messages) MessageAnonymous() string {
 	return Catalog.Format(msgs.locale, "messageAnonymous", nil)
 }
 
-// MessageSaveInSystemCredentialStore says "保存在系统钥匙串"
+// MessageSaveInSystemCredentialStore says "保存在系统凭据库"
 // in the language the app shows.
 func MessageSaveInSystemCredentialStore() string {
 	return In(i18n.Locale()).MessageSaveInSystemCredentialStore()
 }
 
-// MessageSaveInSystemCredentialStore says "保存在系统钥匙串"
+// MessageSaveInSystemCredentialStore says "保存在系统凭据库"
 // in the language of msgs.
 func (msgs Messages) MessageSaveInSystemCredentialStore() string {
 	return Catalog.Format(msgs.locale, "messageSaveInSystemCredentialStore", nil)
@@ -20326,14 +20326,24 @@ func (msgs Messages) VncLatin1() string {
 	return Catalog.Format(msgs.locale, "vncLatin1", nil)
 }
 
-// RemoteActualHint says "原始像素（按住 ⌘ / Win 拖动）"
+// RemoteActualHint says "原始像素（按住 ⌘ 或中键拖动）"
 // in the language the app shows.
 func RemoteActualHint() string { return In(i18n.Locale()).RemoteActualHint() }
 
-// RemoteActualHint says "原始像素（按住 ⌘ / Win 拖动）"
+// RemoteActualHint says "原始像素（按住 ⌘ 或中键拖动）"
 // in the language of msgs.
 func (msgs Messages) RemoteActualHint() string {
 	return Catalog.Format(msgs.locale, "remoteActualHint", nil)
+}
+
+// RemoteActualHintDesktop says "原始像素（按住中键或 Ctrl+Alt 拖动）"
+// in the language the app shows.
+func RemoteActualHintDesktop() string { return In(i18n.Locale()).RemoteActualHintDesktop() }
+
+// RemoteActualHintDesktop says "原始像素（按住中键或 Ctrl+Alt 拖动）"
+// in the language of msgs.
+func (msgs Messages) RemoteActualHintDesktop() string {
+	return Catalog.Format(msgs.locale, "remoteActualHintDesktop", nil)
 }
 
 // RemoteFullScreen says "切换全屏"

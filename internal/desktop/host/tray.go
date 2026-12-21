@@ -24,7 +24,7 @@ func WindowVibrancy() mygo.Vibrancy {
 	case "windows":
 		return mygo.VibrancyMica
 	default:
-		return mygo.VibrancyTitlebar
+		return mygo.VibrancyNone
 	}
 }
 
@@ -354,8 +354,14 @@ type AppMenu struct {
 	quit         *mygo.MenuItem
 }
 
-// InstallAppMenu installs the native desktop application menu bar.
+// InstallAppMenu installs the native desktop application menu bar on macOS.
+// Windows and Linux use hidden custom titlebars without a menu bar; installing
+// an app menu there intercepts F10/Alt inside terminals and opens a macOS-shaped
+// menu bar, while tab cycling and text editing are already handled in-app.
 func InstallAppMenu(labels AppMenuLabels, handlers AppMenuHandlers) *AppMenu {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
 	m := &AppMenu{
 		settings: &mygo.MenuItem{
 			Label: labels.Settings,

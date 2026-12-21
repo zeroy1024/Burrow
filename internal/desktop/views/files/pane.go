@@ -241,6 +241,9 @@ func (p *filePaneState) selectionFromEntries(entries []fileEntry) []fileEntry {
 }
 
 func fileWritable(pane *filePaneState, target string) bool {
+	if !pane.remote && target == app.LocalDrivesPath {
+		return false
+	}
 	// ACLs and server permissions are authoritative at I/O time.
 	return !pane.loading && target != ""
 }
@@ -531,6 +534,10 @@ func (v *View) renderToolbar(c *ui.Context, session *fileSession, pane *filePane
 			}
 		}
 		v.renderPaneLabel(c, pane)
+		backBinding, forwardBinding := "Alt+Left", "Alt+Right"
+		if runtime.GOOS == "darwin" {
+			backBinding, forwardBinding = "Cmd+Left", "Cmd+Right"
+		}
 		history := uikit.HistoryButtons(
 			c,
 			pane.historyIndex > 0,
@@ -538,8 +545,8 @@ func (v *View) renderToolbar(c *ui.Context, session *fileSession, pane *filePane
 			uikit.IconSVG(uikit.IconArrowLeft),
 			uikit.IconSVG(uikit.IconArrowRight),
 			uikit.HistoryButtonProps{
-				BackShortcut:    uikit.ShortcutDisplay("Cmd+Left"),
-				ForwardShortcut: uikit.ShortcutDisplay("Cmd+Right"),
+				BackShortcut:    uikit.ShortcutDisplay(backBinding),
+				ForwardShortcut: uikit.ShortcutDisplay(forwardBinding),
 			},
 		)
 		history.Back.OnClick(func() { v.fileHistory(session, pane, -1) })
@@ -648,9 +655,8 @@ func (v *View) renderPaneLabel(c *ui.Context, pane *filePaneState) {
 }
 
 func fileBreadcrumbSegments(remote bool, endpointName, location string) []uikit.PathSegment {
-	segments := []uikit.PathSegment{}
 	if remote {
-		segments = append(segments, uikit.PathSegment{Label: endpointName, Target: "/"})
+		segments := []uikit.PathSegment{{Label: endpointName, Target: "/"}}
 		current := "/"
 		for _, part := range strings.Split(strings.Trim(location, "/"), "/") {
 			if part != "" {
@@ -660,8 +666,16 @@ func fileBreadcrumbSegments(remote bool, endpointName, location string) []uikit.
 		}
 		return segments
 	}
-	sep := string(filepath.Separator)
-	if vol := filepath.VolumeName(location); vol != "" {
+	return localBreadcrumbSegments(location, string(filepath.Separator), filepath.VolumeName(location), locales.T("messageThisComputer"))
+}
+
+func localBreadcrumbSegments(location, sep, vol, computerLabel string) []uikit.PathSegment {
+	if location == app.LocalDrivesPath {
+		return []uikit.PathSegment{{Label: computerLabel, Target: app.LocalDrivesPath}}
+	}
+	segments := []uikit.PathSegment{}
+	if vol != "" {
+		segments = append(segments, uikit.PathSegment{Label: computerLabel, Target: app.LocalDrivesPath})
 		rest := strings.TrimPrefix(location, vol)
 		rootTarget := vol
 		if strings.HasPrefix(rest, sep) || strings.HasPrefix(rest, "/") {
@@ -673,8 +687,12 @@ func fileBreadcrumbSegments(remote bool, endpointName, location string) []uikit.
 		}
 		segments = append(segments, uikit.PathSegment{Label: label, Target: rootTarget})
 		current := rootTarget
-		for _, part := range strings.FieldsFunc(rest, func(r rune) bool { return r == '/' || r == filepath.Separator }) {
-			current = filepath.Join(current, part)
+		for _, part := range strings.FieldsFunc(rest, func(r rune) bool { return r == '/' || (len(sep) == 1 && r == rune(sep[0])) }) {
+			if strings.HasSuffix(current, sep) || strings.HasSuffix(current, "/") {
+				current += part
+			} else {
+				current += sep + part
+			}
 			segments = append(segments, uikit.PathSegment{Label: part, Target: current})
 		}
 		return segments
@@ -682,14 +700,16 @@ func fileBreadcrumbSegments(remote bool, endpointName, location string) []uikit.
 	current := ""
 	// Preserve the local root: relative breadcrumb targets would otherwise
 	// resolve against the application's working directory instead of pane.path.
-	if filepath.IsAbs(location) {
+	if strings.HasPrefix(location, sep) || strings.HasPrefix(location, "/") {
 		current = sep
 	}
-	for _, part := range strings.FieldsFunc(location, func(r rune) bool { return r == '/' || r == filepath.Separator }) {
+	for _, part := range strings.FieldsFunc(location, func(r rune) bool { return r == '/' || (len(sep) == 1 && r == rune(sep[0])) }) {
 		if current == "" {
 			current = part
+		} else if strings.HasSuffix(current, sep) || strings.HasSuffix(current, "/") {
+			current += part
 		} else {
-			current = filepath.Join(current, part)
+			current += sep + part
 		}
 		segments = append(segments, uikit.PathSegment{Label: part, Target: current})
 	}
@@ -705,9 +725,13 @@ func (v *View) renderBreadcrumbs(c *ui.Context, session *fileSession, pane *file
 	if pane.remote {
 		icon = uikit.IconSVG(uikit.IconServer)
 	}
+	displayPath := pane.path
+	if !pane.remote && pane.path == app.LocalDrivesPath {
+		displayPath = locales.T("messageThisComputer")
+	}
 	bar := uikit.PathBar(c, uikit.PathBarProps{
 		Motion:    v.motion(c),
-		Path:      pane.path,
+		Path:      displayPath,
 		Segments:  segments,
 		Icon:      icon,
 		Separator: uikit.IconSVG(uikit.IconArrowRight),
@@ -745,32 +769,35 @@ func (v *View) renderRow(
 ) string {
 	t := v.theme()
 	row := tableRow.Element
-	drag := ui.Local(row, "file-drag-source", func() fileDrag { return fileDrag{} })
-	if v.drag != drag && !row.Dragging() {
-		v.flushFileDrag(drag)
-		dragEntries := selection
-		if !pane.table.Selection.Has(entry.path) {
-			dragEntries = []fileEntry{entry}
-		}
-		*drag = fileDrag{session: session, remote: pane.remote, entries: dragEntries}
-	}
-	row.Drag(*drag)
-	row.HandleInput(func(event ui.InputEvent) bool {
-		if event.Kind == ui.InputPointerDown && event.Button == 0 {
-			if v.drag != drag {
-				prev := v.drag
-				v.drag = drag
-				v.flushFileDrag(prev)
+	canDrag := pane.remote || pane.path != app.LocalDrivesPath
+	if canDrag {
+		drag := ui.Local(row, "file-drag-source", func() fileDrag { return fileDrag{} })
+		if v.drag != drag && !row.Dragging() {
+			v.flushFileDrag(drag)
+			dragEntries := selection
+			if !pane.table.Selection.Has(entry.path) {
+				dragEntries = []fileEntry{entry}
 			}
+			*drag = fileDrag{session: session, remote: pane.remote, entries: dragEntries}
 		}
-		return false
-	})
-	if row.Dragging() || v.drag == drag && row.Pressed() {
-		v.drag, v.dragSeen = drag, true
-	}
-	if drag := v.drag; drag != nil && drag.session == session && drag.remote == pane.remote &&
-		slices.ContainsFunc(drag.entries, func(source fileEntry) bool { return source.path == entry.path }) {
-		row.Opacity(t.Opacity.DragSource)
+		row.Drag(*drag)
+		row.HandleInput(func(event ui.InputEvent) bool {
+			if event.Kind == ui.InputPointerDown && event.Button == 0 {
+				if v.drag != drag {
+					prev := v.drag
+					v.drag = drag
+					v.flushFileDrag(prev)
+				}
+			}
+			return false
+		})
+		if row.Dragging() || v.drag == drag && row.Pressed() {
+			v.drag, v.dragSeen = drag, true
+		}
+		if drag := v.drag; drag != nil && drag.session == session && drag.remote == pane.remote &&
+			slices.ContainsFunc(drag.entries, func(source fileEntry) bool { return source.path == entry.path }) {
+			row.Opacity(t.Opacity.DragSource)
+		}
 	}
 	uikit.ContextMenuOn(
 		tableRow.Context,
@@ -795,10 +822,14 @@ func fileTableRowData(entry fileEntry, formatLocale string) (uikit.FileKind, []s
 	} else {
 		size = transferBytes(entry.size)
 	}
+	modified := "—"
+	if !entry.modified.IsZero() {
+		modified = i18n.FormatDate(formatLocale, entry.modified, i18n.DateOptions{Skeleton: "MMMdjm"})
+	}
 	return kind, []string{
 		entry.name,
 		size,
-		i18n.FormatDate(formatLocale, entry.modified, i18n.DateOptions{Skeleton: "MMMdjm"}),
+		modified,
 		entry.permissions,
 		entry.owner,
 	}
@@ -810,12 +841,13 @@ func (v *View) paneMenu(session *fileSession, pane *filePaneState, selection []f
 		label, icon = locales.T("messageDownloadSelectedItems"), uikit.IconDownload
 	}
 	writable := fileWritable(pane, pane.path)
+	canTransfer := len(selection) > 0 && (pane.remote || pane.path != app.LocalDrivesPath)
 	entries := []uikit.MenuEntry{
 		{
 			ID:       "transfer",
 			Label:    label,
 			Icon:     icon,
-			Disabled: len(selection) == 0,
+			Disabled: !canTransfer,
 			OnChoose: func() {
 				target := session.remote
 				if pane.remote {

@@ -3,6 +3,7 @@ package sshview
 import (
 	"image"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -165,6 +166,7 @@ type desktopView struct {
 	frame                      ui.Rect
 	pointer, pan, panStart     ui.Point
 	panning, touched           bool
+	panButton                  int
 	buttons                    byte
 	scroll                     ui.Point
 	held                       map[ui.KeyCode]remote.Input
@@ -373,7 +375,11 @@ func (v *View) desktopActions(c *ui.Context, s *remoteSession) {
 	button := uikit.IconButton(c, uikit.IconSVG(uikit.IconMore), uikit.IconButtonProps{Label: locales.T("remoteDesktop"), Variant: uikit.IconOnWindow})
 	var menu []uikit.MenuEntry
 	valid := func() bool { return s.desktop == d && v.sshSessionFocused(s) && !s.closing }
-	for _, option := range []struct{ mode, label string }{{"fit", locales.T("remoteFit")}, {"actual", locales.T("remoteActualHint")}, {"auto", locales.T("remoteAuto")}, {"fixed", locales.T("remoteFixed")}} {
+	actualHint := locales.T("remoteActualHintDesktop")
+	if runtime.GOOS == "darwin" {
+		actualHint = locales.T("remoteActualHint")
+	}
+	for _, option := range []struct{ mode, label string }{{"fit", locales.T("remoteFit")}, {"actual", actualHint}, {"auto", locales.T("remoteAuto")}, {"fixed", locales.T("remoteFixed")}} {
 		if option.mode == "fixed" && s.endpoint.Display().Mode != "fixed" {
 			continue
 		}

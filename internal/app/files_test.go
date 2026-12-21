@@ -141,3 +141,17 @@ func TestFileBrowserLocalOperationsWithoutDesktop(t *testing.T) {
 		t.Fatalf("after delete: %v, %v", left, err)
 	}
 }
+
+func TestDrivesFromBitmask(t *testing.T) {
+	mask := uint32(1<<2 | 1<<3 | 1<<25) // C, D, Z
+	got := drivesFromBitmask(mask)
+	want := []string{`C:\`, `D:\`, `Z:\`}
+	if len(got) != len(want) {
+		t.Fatalf("drivesFromBitmask len = %d, want %d (%+v)", len(got), len(want), got)
+	}
+	for i, w := range want {
+		if got[i].Path != w || got[i].Name != w || !got[i].Directory {
+			t.Fatalf("drive[%d] = %+v, want dir %q", i, got[i], w)
+		}
+	}
+}

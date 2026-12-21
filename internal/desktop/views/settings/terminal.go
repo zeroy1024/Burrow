@@ -301,10 +301,7 @@ func (v *View) terminalPreview(c *ui.Context) {
 	uikit.SettingsGroupBody(c).Clip().Children(func() {
 		ui.Row(c).FillWidth().Padding(10, 14).Children(func() {
 			uikit.SettingsGroupTitle(c, locales.T("messagePreview"), "", func() {
-				fontName := ""
-				if len(prefs.FontFamily) > 0 {
-					fontName = prefs.FontFamily[0]
-				}
+				fontName := resolveTerminalFont(prefs.FontFamily, terminalFontOptions())
 				cursorLabels := []string{
 					locales.T("messageBlockCursor"),
 					locales.T("messageBarCursor"),
@@ -580,17 +577,61 @@ var terminalFontOptions = sync.OnceValue(func() []uikit.Option[string] {
 	return uikit.StringOptions(fonts)
 })
 
+var preferredFallbackTerminalFonts = []string{
+	"JetBrains Mono",
+	"SF Mono",
+	"Menlo",
+	"Cascadia Mono",
+	"Consolas",
+	"DejaVu Sans Mono",
+	"Ubuntu Mono",
+	"Liberation Mono",
+	"Noto Sans Mono",
+	"Courier New",
+}
+
+func resolveTerminalFont(families []string, options []uikit.Option[string]) string {
+	if len(options) == 0 {
+		if len(families) > 0 {
+			return families[0]
+		}
+		return ""
+	}
+	match := func(name string) (string, bool) {
+		for _, opt := range options {
+			if opt.Value == name {
+				return opt.Value, true
+			}
+		}
+		for _, opt := range options {
+			if strings.EqualFold(opt.Value, name) {
+				return opt.Value, true
+			}
+		}
+		return "", false
+	}
+	for _, family := range families {
+		if resolved, ok := match(family); ok {
+			return resolved
+		}
+	}
+	for _, fallback := range preferredFallbackTerminalFonts {
+		if resolved, ok := match(fallback); ok {
+			return resolved
+		}
+	}
+	return options[0].Value
+}
+
 func (v *View) terminalTextSettings(c *ui.Context) {
 	t := v.palette()
 	v.settingsGroup(c, "MessageFont", locales.T("messageFont"), "", []settingField{
 		{
 			id: "MessageFont", label: locales.T("messageFont"),
 			control: func() {
-				selected := ""
-				if len(v.terminal.prefs.FontFamily) > 0 {
-					selected = v.terminal.prefs.FontFamily[0]
-				}
-				if uikit.Select(c, &selected, terminalFontOptions(), uikit.SelectProps{
+				options := terminalFontOptions()
+				selected := resolveTerminalFont(v.terminal.prefs.FontFamily, options)
+				if uikit.Select(c, &selected, options, uikit.SelectProps{
 					Motion: v.motion(c), Label: locales.T("messageFont"),
 				}).Width(t.Size.SettingsSelect).Label(locales.T("messageFont")).Changed() {
 					_ = v.ChangeTerminalSettings(func(d *TerminalDraft) {

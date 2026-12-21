@@ -1054,22 +1054,7 @@ func (v *View) shortcutBinding(id string) string {
 	if binding, ok := v.prefs.Keymap[id]; ok {
 		return binding
 	}
-	switch id {
-	case "tab.select.1":
-		return "Cmd+1"
-	case "tab.select.2":
-		return "Cmd+2"
-	case "tab.select.3":
-		return "Cmd+3"
-	case "tab.select.4":
-		return "Cmd+4"
-	case "pane.split":
-		return "Cmd+D"
-	case "tab.close":
-		return "Cmd+W"
-	default:
-		return ""
-	}
+	return app.DefaultShortcutBinding(id)
 }
 
 func (v *View) confirmCloseActive() bool {

@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"runtime"
 	"sync"
@@ -680,6 +681,12 @@ func Run(cfg Config) (runErr error) {
 		s.settings.SyncAppearance()
 		t := theme.Current()
 		material := desktophost.WindowVibrancy()
+		transparent := desktophost.WindowContentVibrancy()
+		backgroundColor := "#00000000"
+		if !transparent {
+			bg := t.Color.Bg.Window
+			backgroundColor = fmt.Sprintf("#%02x%02x%02x", bg.R, bg.G, bg.B)
+		}
 		s.window = mygo.NewWindow(mygo.WindowOptions{
 			Title:                "Burrow",
 			Hidden:               true,
@@ -690,8 +697,8 @@ func Run(cfg Config) (runErr error) {
 			TitleBarStyle:        mygo.TitleBarHidden,
 			TitleBarHeight:       int(t.Size.Titlebar),
 			TrafficLightPosition: &mygo.Point{X: 12, Y: int(t.Size.TrafficLightY)},
-			BackgroundColor:      "#00000000",
-			Transparent:          true,
+			BackgroundColor:      backgroundColor,
+			Transparent:          transparent,
 			Vibrancy:             material,
 			Content:              ui.View(s.view),
 		})

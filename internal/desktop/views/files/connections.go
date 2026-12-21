@@ -326,9 +326,11 @@ func (v *View) queueDirectory(session *fileSession, pane *filePaneState, navigat
 	if reveal == "" {
 		reveal = run.reveal
 	}
-	cleanPath := filepath.Clean(navigation.path)
+	cleanPath := navigation.path
 	if pane.remote {
 		cleanPath = path.Clean(navigation.path)
+	} else if navigation.path != app.LocalDrivesPath {
+		cleanPath = filepath.Clean(navigation.path)
 	}
 	if reveal != "" && app.FileParent(pane.remote, reveal) == cleanPath {
 		run.reveal = reveal
@@ -411,7 +413,7 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 				run.reveal = ""
 				pane.revealEntry(target, v.hideDotfiles)
 			}
-			if !pane.remote {
+			if !pane.remote && location != app.LocalDrivesPath {
 				if key := v.fileSiteKey(session); key != "" {
 					v.localPaths[key] = location
 				}

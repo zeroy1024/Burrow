@@ -147,7 +147,21 @@ type FileItem struct {
 	fileclient.Entry
 }
 
+// LocalDrivesPath is the virtual root location used on Windows to list
+// available local drive letters (e.g. C:\, D:\) in the local file pane.
+const LocalDrivesPath = "computer://"
+
 func (b *FileBrowser) List(ctx context.Context, location string, followLink bool) (string, []FileItem, error) {
+	if !b.remote && location == LocalDrivesPath {
+		if hasLocalDrives() {
+			drives, err := listLocalDrives(ctx)
+			if err != nil {
+				return LocalDrivesPath, nil, err
+			}
+			return LocalDrivesPath, drives, nil
+		}
+		location = string(filepath.Separator)
+	}
 	var err error
 	if b.remote {
 		location = remoteFileLocation(b.initial, location)
@@ -314,6 +328,21 @@ func InspectLocalFiles(ctx context.Context, paths []string) ([]FileItem, error) 
 		}})
 	}
 	return items, nil
+}
+
+func drivesFromBitmask(mask uint32) []FileItem {
+	drives := make([]FileItem, 0, 4)
+	for i := range 26 {
+		if mask&(1<<uint(i)) == 0 {
+			continue
+		}
+		root := fmt.Sprintf("%c:\\", 'A'+i)
+		drives = append(drives, FileItem{
+			Path:  root,
+			Entry: fileclient.Entry{Name: root, Directory: true},
+		})
+	}
+	return drives
 }
 
 func LocalTransferLocation(task TransferTask) (string, error) {

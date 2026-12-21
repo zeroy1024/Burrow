@@ -3,6 +3,7 @@ package sshview
 import (
 	"image"
 	"math"
+	"runtime"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/domain/remote"
@@ -27,14 +28,28 @@ func (d *desktopView) release() {
 	clear(d.held)
 }
 
+func desktopPanTrigger(e ui.InputEvent, goos string) bool {
+	if e.Button == 2 {
+		return true
+	}
+	if e.Button != 0 {
+		return false
+	}
+	if goos == "darwin" {
+		return e.Mods&ui.Super != 0
+	}
+	return e.Mods&(ui.Ctrl|ui.Alt) == ui.Ctrl|ui.Alt
+}
+
 func (d *desktopView) input(e ui.InputEvent, focused, readOnly bool) bool {
 	if e.Canceled {
 		d.release()
 		return true
 	}
-	if d.mode == "actual" && e.Kind == ui.InputPointerDown && e.Mods&ui.Super != 0 && e.Button == 0 {
+	if d.mode == "actual" && e.Kind == ui.InputPointerDown && desktopPanTrigger(e, runtime.GOOS) {
 		d.release()
 		d.panning = true
+		d.panButton = e.Button
 		d.panStart = ui.Point{X: e.X - d.frame.X, Y: e.Y - d.frame.Y}
 		return true
 	}
@@ -44,7 +59,9 @@ func (d *desktopView) input(e ui.InputEvent, focused, readOnly bool) bool {
 			d.pan = ui.Point{X: e.X - d.panStart.X, Y: e.Y - d.panStart.Y}
 			return true
 		case ui.InputPointerUp:
-			d.panning = false
+			if e.Button == d.panButton {
+				d.panning = false
+			}
 			return true
 		}
 	}

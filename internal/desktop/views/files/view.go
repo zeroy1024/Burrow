@@ -254,7 +254,7 @@ func (v *View) Render(c *ui.Context) ui.Element {
 func (v *View) RenderTitleBar(c *ui.Context, opts TitleBarOptions) ui.Element {
 	bar := uikit.TitleBar(c)
 	if opts.Trailing == nil {
-		bar.PaddingEnd(8)
+		bar.PaddingEnd(c.TitleBar().Right + 8)
 	}
 	bar.Children(func() {
 		if opts.Leading != nil {
