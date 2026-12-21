@@ -78,6 +78,7 @@ if not args.dmg_only:
                     major = 0
                 if major >= 26:
                     env["DEVELOPER_DIR"] = str(dev_dir)
+                    print(f"Using {first} ({dev_dir})", flush=True)
                     break
     if "DEVELOPER_DIR" not in env and subprocess.run(
         ["xcrun", "--find", "actool"], capture_output=True

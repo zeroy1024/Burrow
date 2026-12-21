@@ -139,9 +139,21 @@ def build_zero(system, arch, env):
         f.write("\n" + (SOURCE / "zerotier.inc").read_text(encoding="utf-8"))
     with (work / "src/Sockets.cpp").open("a", encoding="utf-8") as f:
         f.write("\n" + (SOURCE / "zerotier_sockets.inc").read_text(encoding="utf-8"))
-    cmake = ["uv", "run", "--no-project", "--with", "cmake>=3.28,<4", "--", "cmake"]
+    if system == "windows":
+        cmakelists = work / "CMakeLists.txt"
+        text = cmakelists.read_text(encoding="utf-8")
+        text = text.replace(
+            'set(ZT_FLAGS "${ZT_FLAGS} -DZT_SDK=1")',
+            'set(ZT_FLAGS "${ZT_FLAGS} -DZT_SDK=1 -DOMIT_JSON_SUPPORT=1")',
+            1,
+        )
+        text = text.replace('set(ws2_32_LIBRARY_PATH "${WINLIBDIR}/WS2_32.Lib")', 'set(ws2_32_LIBRARY_PATH "ws2_32")', 1)
+        text = text.replace('set(shlwapi_LIBRARY_PATH "${WINLIBDIR}/ShLwApi.Lib")', 'set(shlwapi_LIBRARY_PATH "shlwapi")', 1)
+        text = text.replace('set(iphlpapi_LIBRARY_PATH "${WINLIBDIR}/iphlpapi.Lib")', 'set(iphlpapi_LIBRARY_PATH "iphlpapi")', 1)
+        cmakelists.write_text(text, encoding="utf-8")
+    cmake = [shutil.which("cmake")] if shutil.which("cmake") else ["uv", "run", "--no-project", "--with", "cmake>=3.28", "--", "cmake"]
     out = CACHE / ("zt-" + system + "-" + arch)
-    flags = []
+    flags = ["-DCMAKE_POLICY_VERSION_MINIMUM=3.5"]
     if system == "darwin":
         flags += ["-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0", "-DCMAKE_OSX_ARCHITECTURES=" + ("arm64" if arch == "arm64" else "x86_64")]
     elif system == "windows":
