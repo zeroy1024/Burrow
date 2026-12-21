@@ -48,21 +48,21 @@ class RepositoryRuleTests(unittest.TestCase):
     def test_gate_layers_from_repository_paths(self):
         for paths, tag, expected in (
             (["CONTRIBUTING.md", "docs/image.png"], "", []),
-            (["main.go"], "", ["protocol", "native", "mcp"]),
-            (["go.mod"], "", ["protocol", "native", "mcp"]),
-            (["internal/app/app.go"], "", ["protocol", "native", "mcp"]),
-            (["internal/service/conn/ssh.go"], "", ["protocol", "native", "mcp"]),
-            (["internal/infra/migration/archive.go"], "", ["protocol", "native"]),
-            (["internal/infra/sshclient/client.go"], "", ["protocol"]),
+            (["desktop/main.go"], "", ["protocol", "native", "mcp"]),
+            (["core/go.mod"], "", ["protocol", "native", "mcp"]),
+            (["core/app/app.go"], "", ["protocol", "native", "mcp"]),
+            (["core/internal/service/conn/ssh.go"], "", ["protocol", "native", "mcp"]),
+            (["core/internal/infra/migration/archive.go"], "", ["protocol", "native"]),
+            (["core/internal/infra/sshclient/client.go"], "", ["protocol"]),
             (["native/rdp/src/desktop.rs"], "", ["protocol", "native"]),
             (["tools/build/rdp.py"], "", ["protocol", "native"]),
-            (["internal/domain/extension/extension.go"], "", ["protocol", "native", "mcp"]),
-            (["sdk/contract/mesh.go"], "", ["protocol", "native", "mcp"]),
-            (["internal/desktop/uikit/widget.go"], "", ["protocol", "native"]),
-            (["internal/design/theme/theme.go"], "", ["protocol", "native"]),
-            (["internal/desktop/locales/text.go"], "", ["protocol", "native"]),
-            (["internal/design/termtheme/scheme.go"], "", ["protocol", "native"]),
-            (["internal/desktop/uikit/mcp.go"], "", ["protocol", "native", "mcp"]),
+            (["core/domain/extension/extension.go"], "", ["protocol", "native", "mcp"]),
+            (["core/internal/contract/runtime.go"], "", ["protocol", "native", "mcp"]),
+            (["desktop/internal/uikit/widget.go"], "", ["protocol", "native"]),
+            (["core/design/theme/theme.go"], "", ["protocol", "native"]),
+            (["desktop/internal/locales/text.go"], "", ["protocol", "native"]),
+            (["core/design/termtheme/scheme.go"], "", ["protocol", "native"]),
+            (["desktop/internal/uikit/mcp.go"], "", ["protocol", "native", "mcp"]),
             (["test/e2e/ssh-integration/pane-capture.go.in"], "", ["protocol", "native", "mcp"]),
             (["test/e2e/ssh_e2e_terminal.py"], "", ["protocol", "native"]),
             (["other/test/e2e/ssh_e2e_terminal.py"], "", ["protocol"]),
@@ -71,11 +71,11 @@ class RepositoryRuleTests(unittest.TestCase):
             (["test/e2e/ssh-integration-ui.py"], "", ["protocol", "native", "mcp"]),
             (["test/e2e/mcp-integration-ui.py"], "", ["protocol", "mcp"]),
             (["test/e2e/mcp-integration/probe.go.tmpl"], "", ["protocol", "mcp"]),
-            (["internal/desktop/views/mcp/mcp_ui.go"], "", ["protocol", "native", "mcp"]),
-            (["internal/desktop/views/mcp/agent_view.go"], "", ["protocol", "native", "mcp"]),
-            (["internal/infra/store/mcp.go"], "", ["protocol", "native", "mcp"]),
-            (["internal/infra/store/mcp_schema.sql"], "", ["protocol", "native", "mcp"]),
-            (["internal/desktop/shell/shell.go", "internal/mcp/tools.go"], "", ["protocol", "native", "mcp"]),
+            (["desktop/internal/views/mcp/mcp_ui.go"], "", ["protocol", "native", "mcp"]),
+            (["desktop/internal/views/mcp/agent_view.go"], "", ["protocol", "native", "mcp"]),
+            (["core/internal/infra/store/mcp.go"], "", ["protocol", "native", "mcp"]),
+            (["core/internal/infra/store/mcp_schema.sql"], "", ["protocol", "native", "mcp"]),
+            (["desktop/internal/shell/shell.go", "core/mcp/tools.go"], "", ["protocol", "native", "mcp"]),
             (["CHANGELOG.md"], "v1.0.1", ["protocol", "native", "mcp"]),
         ):
             with self.subTest(paths=paths, tag=tag):
@@ -147,16 +147,17 @@ class RepositoryHistoryTests(unittest.TestCase):
         patcher = patch.object(repo_rules, "UPDATER_PUBLIC_FINGERPRINT", digest)
         patcher.start()
         self.addCleanup(patcher.stop)
-        Path("assets/signing").mkdir(parents=True)
+        Path(repo_rules.SIGNING_CERT).parent.mkdir(parents=True)
         Path(repo_rules.SIGNING_CERT).write_text(REPO_SIGNING_CERT, encoding="utf-8")
         self.write_version("1.0.0")
         Path("CHANGELOG.md").write_text(CURRENT, encoding="utf-8")
         self.base = self.commit()
 
     def write_version(self, version, public=None):
-        Path("mygo.json").write_text(json.dumps({
+        Path(repo_rules.MYGO_CONFIG).parent.mkdir(parents=True, exist_ok=True)
+        Path(repo_rules.MYGO_CONFIG).write_text(json.dumps({
             "version": version,
-            "resources": ["LICENSE", "THIRD_PARTY_NOTICES.md"],
+            "resources": ["../LICENSE", "../THIRD_PARTY_NOTICES.md"],
             "macos": {"signingIdentity": REPO_SIGNING_FP},
             "updates": {"publicKey": public or self.public},
         }), encoding="utf-8")
@@ -225,20 +226,20 @@ class RepositoryHistoryTests(unittest.TestCase):
         repo_rules.check_markdown_tree(ok)
 
     def test_renaming_standalone_doc_passes_range_check(self):
-        Path("internal/termtheme").mkdir(parents=True)
-        Path("internal/termtheme/LICENSES.md").write_text("# Licenses\n\nMIT\n", encoding="utf-8")
-        before = self.commit()
         Path("internal/design/termtheme").mkdir(parents=True)
-        Path("internal/termtheme/LICENSES.md").rename("internal/design/termtheme/LICENSES.md")
+        Path("internal/design/termtheme/LICENSES.md").write_text("# Licenses\n\nMIT\n", encoding="utf-8")
+        before = self.commit()
+        Path("core/design/termtheme").mkdir(parents=True)
+        Path("internal/design/termtheme/LICENSES.md").rename("core/design/termtheme/LICENSES.md")
         after = self.commit()
         repo_rules.check_range(before, after)
 
     def test_signing_cert_and_resources_are_checked(self):
-        Path("assets/signing").mkdir(parents=True, exist_ok=True)
+        Path(repo_rules.SIGNING_CERT).parent.mkdir(parents=True, exist_ok=True)
         Path(repo_rules.SIGNING_CERT).write_text("-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n", encoding="utf-8")
-        Path("mygo.json").write_text(json.dumps({
+        Path(repo_rules.MYGO_CONFIG).write_text(json.dumps({
             "version": "1.0.0",
-            "resources": ["LICENSE", "THIRD_PARTY_NOTICES.md"],
+            "resources": ["../LICENSE", "../THIRD_PARTY_NOTICES.md"],
             "macos": {"signingIdentity": "0" * 40},
             "updates": {"publicKey": self.public},
         }), encoding="utf-8")
@@ -246,9 +247,9 @@ class RepositoryHistoryTests(unittest.TestCase):
         with self.assertRaisesRegex(repo_rules.RuleError, "never a private key"):
             repo_rules.check_signing_and_resources(bad, repo_rules.mygo_config(bad))
 
-        Path("mygo.json").write_text(json.dumps({
+        Path(repo_rules.MYGO_CONFIG).write_text(json.dumps({
             "version": "1.0.0",
-            "resources": ["LICENSE"],
+            "resources": ["../LICENSE"],
             "updates": {"publicKey": self.public},
         }), encoding="utf-8")
         missing_res = self.commit()
@@ -257,7 +258,7 @@ class RepositoryHistoryTests(unittest.TestCase):
 
         # Omitting resources or deleting signing cert + signingIdentity must fail closed.
         Path(repo_rules.SIGNING_CERT).unlink()
-        Path("mygo.json").write_text(json.dumps({
+        Path(repo_rules.MYGO_CONFIG).write_text(json.dumps({
             "version": "1.0.0",
             "updates": {"publicKey": self.public},
         }), encoding="utf-8")
@@ -265,9 +266,9 @@ class RepositoryHistoryTests(unittest.TestCase):
         with self.assertRaisesRegex(repo_rules.RuleError, "THIRD_PARTY_NOTICES.md"):
             repo_rules.check_signing_and_resources(stripped_res, repo_rules.mygo_config(stripped_res))
 
-        Path("mygo.json").write_text(json.dumps({
+        Path(repo_rules.MYGO_CONFIG).write_text(json.dumps({
             "version": "1.0.0",
-            "resources": ["LICENSE", "THIRD_PARTY_NOTICES.md"],
+            "resources": ["../LICENSE", "../THIRD_PARTY_NOTICES.md"],
             "updates": {"publicKey": self.public},
         }), encoding="utf-8")
         stripped_cert = self.commit()

@@ -41,10 +41,10 @@ class StagedChecksTests(unittest.TestCase):
 
     def test_rejects_mygo_version_bump_without_changelog(self):
         with (
-            patch.object(check, "staged_paths", side_effect=[["mygo.json"], ["mygo.json"]]),
+            patch.object(check, "staged_paths", side_effect=[["desktop/mygo.json"], ["desktop/mygo.json"]]),
             patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess(["git"], 0)),
             patch.object(check, "staged_blob", return_value=b'{"version":"0.1.20"}'),
-            patch.object(check.repo_rules, "blob", return_value=b'{"version":"0.1.19"}'),
+            patch.object(check.repo_rules, "mygo_config_blob", return_value=("desktop/mygo.json", b'{"version":"0.1.19"}')),
         ):
             with self.assertRaisesRegex(check.CheckError, "CHANGELOG.md"):
                 check.check_staged()
@@ -77,13 +77,16 @@ class PrePushAndPackageSelectionTests(unittest.TestCase):
 
     def test_changed_go_packages_maps_dirs_and_adds_root(self):
         paths = [
-            "internal/design/theme/theme.go",
-            "internal/desktop/uikit/form_control_test.go",
+            "core/design/theme/theme.go",
+            "desktop/internal/uikit/form_control_test.go",
             "docs/mcp.md",
         ]
         self.assertEqual(
             check.changed_go_packages(paths),
-            [".", "./internal/design/theme", "./internal/desktop/uikit"],
+            {
+                "core": [".", "./design/theme"],
+                "desktop": [".", "./internal/uikit"],
+            },
         )
 
     def test_fast_mode_skips_go_when_only_docs_or_scripts_changed(self):
@@ -94,16 +97,17 @@ class PrePushAndPackageSelectionTests(unittest.TestCase):
     def test_full_mode_runs_race_and_english_locale_suites(self):
         seen = []
 
-        def fake_run(args, *, env=None, quiet=False):
-            seen.append((args, env.get("MYGO_LOCALE") if env else None))
+        def fake_run(args, *, env=None, quiet=False, cwd=None):
+            seen.append((args, env.get("MYGO_LOCALE") if env else None, cwd.name if cwd else None))
 
         with patch.object(check, "run", side_effect=fake_run), redirect_stdout(StringIO()):
             check.check_go(full=True, paths=["README.md"])
 
-        commands = [args for args, _ in seen]
-        self.assertIn(["go", "mod", "verify"], commands)
-        self.assertIn(["go", "test", "-race", "-timeout=10m", "./..."], commands)
-        self.assertIn((["go", "test", "-timeout=10m", "./..."], "en"), seen)
+        self.assertIn((["go", "mod", "verify"], None, "core"), seen)
+        self.assertIn((["go", "mod", "verify"], None, "desktop"), seen)
+        self.assertIn((["go", "test", "-race", "-timeout=10m", "./..."], None, "core"), seen)
+        self.assertIn((["go", "test", "-race", "-timeout=10m", "./..."], None, "desktop"), seen)
+        self.assertIn((["go", "test", "-timeout=10m", "./..."], "en", "desktop"), seen)
 
     def test_cross_targets_exclude_host_and_cover_all_other_platforms(self):
         with patch.object(check, "host_target", return_value=("darwin", "arm64")):

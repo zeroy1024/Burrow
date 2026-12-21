@@ -551,10 +551,10 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
-	filesview "github.com/zeroy1024/Burrow/internal/desktop/views/files"
-	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
-	svcconn "github.com/zeroy1024/Burrow/internal/service/conn"
+	coreapp "github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/testkit"
+	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
+	filesview "github.com/zeroy1024/Burrow/desktop/internal/views/files"
 )
 
 var dockerIntegrationShell *Shell
@@ -590,7 +590,7 @@ func dockerIntegrationConnID(groupID string) int {
 	return 0
 }
 
-func dockerIntegrationGroups(snap svccatalog.Snapshot, scope svccatalog.Scope) []dockerGroupInfo {
+func dockerIntegrationGroups(snap coreapp.CatalogSnapshot, scope coreapp.Scope) []dockerGroupInfo {
 	groups := []dockerGroupInfo{}
 	for _, g := range snap.Groups {
 		if g.Scope == scope {
@@ -605,7 +605,7 @@ func dockerIntegrationGroups(snap svccatalog.Snapshot, scope svccatalog.Scope) [
 	return groups
 }
 
-func dockerIntegrationProfiles(snap svccatalog.Snapshot, scope svccatalog.Scope) []dockerProfileInfo {
+func dockerIntegrationProfiles(snap coreapp.CatalogSnapshot, scope coreapp.Scope) []dockerProfileInfo {
 	profiles := []dockerProfileInfo{}
 	for _, h := range snap.Hosts {
 		if h.Scope() != scope {
@@ -719,10 +719,10 @@ func dockerIntegrationSnapshot() {
 		FileSessions:      []fileSessionInfo{},
 		TransferTasks:     []transferInfo{},
 		FileDragEntryPaths: []string{},
-		SSHProfiles:       dockerIntegrationProfiles(catSnap, svccatalog.ScopeSSH),
-		FileProfiles:      dockerIntegrationProfiles(catSnap, svccatalog.ScopeFiles),
-		SSHGroups:         dockerIntegrationGroups(catSnap, svccatalog.ScopeSSH),
-		FileGroups:        dockerIntegrationGroups(catSnap, svccatalog.ScopeFiles),
+		SSHProfiles:       dockerIntegrationProfiles(catSnap, coreapp.ScopeSSH),
+		FileProfiles:      dockerIntegrationProfiles(catSnap, coreapp.ScopeFiles),
+		SSHGroups:         dockerIntegrationGroups(catSnap, coreapp.ScopeSSH),
+		FileGroups:        dockerIntegrationGroups(catSnap, coreapp.ScopeFiles),
 	}
 	if err := s.core.LoadErrors().Catalog; err != nil {
 		out.CatalogError = err.Error()
@@ -751,7 +751,7 @@ func dockerIntegrationSnapshot() {
 		}
 		if rs.GroupID != "" {
 			item.Connection = dockerIntegrationConnID(rs.GroupID)
-			g := s.core.Conn().E2EGroupState(svcconn.ScopeTerminal, rs.GroupID)
+			g := s.core.Conn().E2EGroupState(testkit.ConnScopeTerminal, rs.GroupID)
 			item.Generation = g.Generation
 			item.QueueLength = g.QueueLength
 			item.OwnerPresent = g.OwnerPresent
@@ -795,7 +795,7 @@ func dockerIntegrationSnapshot() {
 		}
 		if fs.GroupID != "" {
 			item.Connection = dockerIntegrationConnID(fs.GroupID)
-			g := s.core.Conn().E2EGroupState(svcconn.ScopeTerminal, fs.GroupID)
+			g := s.core.Conn().E2EGroupState(testkit.ConnScopeTerminal, fs.GroupID)
 			item.Generation = g.Generation
 		}
 		out.FileSessions = append(out.FileSessions, item)
@@ -983,7 +983,7 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
     now = datetime.now(timezone.utc).isoformat()
     key_ids = {}
     with sqlite3.connect(config_dir / "burrow.db") as db:
-        db.executescript((repo / "internal/infra/store/schema.sql").read_text())
+        db.executescript((repo / "core/internal/infra/store/schema.sql").read_text())
         (config_dir / "keys").mkdir(mode=0o700)
         for filename in ("key_plain", "key_encrypted"):
             key_id = str(uuid.uuid4())
@@ -1025,14 +1025,14 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
                    ("preferences", json.dumps(dict(version=1, defaultLocalDir=str(local_dir)))))
     os.chmod(config_dir / "burrow.db", 0o600)
     mapping = {}
-    original = repo / "internal/desktop/shell/shell.go"
+    original = repo / "desktop/internal/shell/shell.go"
     replacement = overlay_dir / "shell.go"
     replacement.write_text(replace_once(original.read_text(),
         "func (s *Shell) view(c *ui.Context) {",
         "func (s *Shell) view(c *ui.Context) {\n\tdockerIntegrationShell = s\n\tdockerIntegrationContext = c"))
     mapping[str(original)] = str(replacement)
     if migration:
-        original = repo / "internal/desktop/host/dialogs.go"
+        original = repo / "desktop/internal/host/dialogs.go"
         replacement = overlay_dir / "host_dialogs.go"
         content = original.read_text()
         if content.count("mygo.Dialog.Open") != 2 or content.count("mygo.Dialog.Save") != 2:
@@ -1041,7 +1041,7 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
         content = content.replace("mygo.Dialog.Save", "DockerIntegrationMigrationSave")
         replacement.write_text(content)
         mapping[str(original)] = str(replacement)
-    original = repo / "internal/desktop/host/paths.go"
+    original = repo / "desktop/internal/host/paths.go"
     replacement = overlay_dir / "host_paths.go"
     content = original.read_text()
     content = replace_once(content, "func ConfigureDataDirectory() (string, error) {", '''func ConfigureDataDirectory() (string, error) {
@@ -1060,7 +1060,7 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
 	}''')
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
-    original = repo / "internal/desktop/shell/lifecycle.go"
+    original = repo / "desktop/internal/shell/lifecycle.go"
     replacement = overlay_dir / "shell_lifecycle.go"
     content = replace_once(original.read_text(), "func (s *Shell) beginStartup() {", """func (s *Shell) beginStartup() {
 	if s.core.VaultStatus().State == "pending_migration" {
@@ -1069,7 +1069,7 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
 	}""")
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
-    original = repo / "internal/desktop/views/ssh/ssh_terminal.go"
+    original = repo / "desktop/internal/views/ssh/ssh_terminal.go"
     replacement = overlay_dir / "ssh_terminal.go"
     content = replace_once(original.read_text(),
         'Label(session.endpoint.Name + locales.T("messageSshTerminal"))',
@@ -1078,7 +1078,7 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
         content = replace_once(content, "import (", 'import (\n\t"fmt"')
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
-    original = repo / "internal/desktop/host/tray.go"
+    original = repo / "desktop/internal/host/tray.go"
     content = replace_once(original.read_text(),
         'menu := mygo.NewMenu([]*mygo.MenuItem{\n\t\t{Label: "Burrow", Submenu:',
         'menu := mygo.NewMenu(dockerIntegrationApplyMenu([]*mygo.MenuItem{\n\t\t{Label: "Burrow", Submenu:')
@@ -1088,17 +1088,20 @@ def prepare(repo, task_dir, address, migration=False, extra_overlays=None):
     mapping[str(original)] = str(replacement)
 
     module = json.loads(subprocess.check_output(["go", "list", "-m", "-json", "github.com/egoist/mygo"],
-                                               cwd=repo, text=True))
+                                               cwd=repo / "desktop", env=dict(os.environ, GOWORK="off"), text=True))
     if module.get("Version") != "v0.11.1":
         raise RuntimeError("native integration isolation must be reviewed for the pinned MyGo version")
     # Go disallows overlays beneath GOMODCACHE. Copy the pinned SDK unchanged
     # into this run, then apply isolation overlays through a local modfile.
     mygo_dir = Path(tempfile.mkdtemp(prefix="mygo-sdk-", dir=overlay_dir))
     shutil.copytree(Path(module["Dir"]), mygo_dir, dirs_exist_ok=True)
-    modfile = (repo / "go.mod").read_text()
+    modfile = (repo / "desktop/go.mod").read_text()
+    modfile = replace_once(modfile,
+                           "replace github.com/zeroy1024/Burrow/core => ../core",
+                           "replace github.com/zeroy1024/Burrow/core => " + json.dumps(str(repo / "core")))
     modfile += "\nreplace github.com/egoist/mygo => " + json.dumps(str(mygo_dir)) + "\n"
     (overlay_dir / "integration.mod").write_text(modfile)
-    shutil.copyfile(repo / "go.sum", overlay_dir / "integration.sum")
+    shutil.copyfile(repo / "desktop/go.sum", overlay_dir / "integration.sum")
     if migration:
         # Launch Services does not have the isolated paths from the first
         # `open --env` invocation. Forward only this run's fixture variables.
@@ -1221,31 +1224,31 @@ func (secrets) DeleteSecret(service, account string) error {
 }
 ''')
     mapping[str(original)] = str(replacement)
-    original = repo / "main.go"
+    original = repo / "desktop/main.go"
     replacement = overlay_dir / "main.go"
     content = replace_once(original.read_text(), "import (", 'import (\n "os"\n "path/filepath"\n _ "github.com/egoist/mygo/plugins/automation"')
-    content = replace_once(content, "if err := desktop.Run(mcp.NewServer); err != nil {", '''err := desktop.Run(mcp.NewServer)
+    content = replace_once(content, "if err := runDesktop(mcp.NewServer); err != nil {", '''err := runDesktop(mcp.NewServer)
     status := "ok"
     if err != nil { status = "error" }
     if writeErr := os.WriteFile(filepath.Join(os.Getenv("BURROW_INTEGRATION_CONFIG"), "app-exit-status"), []byte(status), 0600); writeErr != nil { log.Fatal(writeErr) }
     if err != nil {''')
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
-    pane_view = repo / "internal/desktop/vt/view.go"
+    pane_view = repo / "desktop/internal/vt/view.go"
     instrumented = replace_once(pane_view.read_text(), 'if cell.text != "" {',
                                 'if cell.text != "" {\n t.traceInk(cell, y-r.Y)')
     pane_probe = overlay_dir / "pane-view.go"
     pane_probe.write_text(instrumented)
     mapping[str(pane_view)] = str(pane_probe)
-    mapping[str(repo / "internal/desktop/vt/zz_pane_observation.go")] = str(repo / "test/e2e/ssh-integration/pane-observation.go.in")
-    mapping[str(repo / "internal/desktop/shell/zz_pane_capture.go")] = str(repo / "test/e2e/ssh-integration/pane-capture.go.in")
+    mapping[str(repo / "desktop/internal/vt/zz_pane_observation.go")] = str(repo / "test/e2e/ssh-integration/pane-observation.go.in")
+    mapping[str(repo / "desktop/internal/shell/zz_pane_capture.go")] = str(repo / "test/e2e/ssh-integration/pane-capture.go.in")
     for rel_path, filename, source in (
-        ("internal/desktop/host/zz_integration_host.go", "integration_host.go", HOST_PROBE_SOURCE),
-        ("internal/service/conn/zz_e2e_probe.go", "conn_e2e_probe.go", CONN_PROBE_SOURCE),
-        ("internal/service/transfer/zz_e2e_probe.go", "transfer_e2e_probe.go", TRANSFER_PROBE_SOURCE),
-        ("internal/desktop/views/ssh/zz_e2e_probe.go", "ssh_view_e2e_probe.go", SSH_VIEW_PROBE_SOURCE),
-        ("internal/desktop/views/files/zz_e2e_probe.go", "files_view_e2e_probe.go", FILES_VIEW_PROBE_SOURCE),
-        ("internal/desktop/shell/zz_docker_integration_probe.go", "integration_probe.go", PROBE_SOURCE),
+        ("desktop/internal/host/zz_integration_host.go", "integration_host.go", HOST_PROBE_SOURCE),
+        ("core/internal/service/conn/zz_e2e_probe.go", "conn_e2e_probe.go", CONN_PROBE_SOURCE),
+        ("core/internal/service/transfer/zz_e2e_probe.go", "transfer_e2e_probe.go", TRANSFER_PROBE_SOURCE),
+        ("desktop/internal/views/ssh/zz_e2e_probe.go", "ssh_view_e2e_probe.go", SSH_VIEW_PROBE_SOURCE),
+        ("desktop/internal/views/files/zz_e2e_probe.go", "files_view_e2e_probe.go", FILES_VIEW_PROBE_SOURCE),
+        ("desktop/internal/shell/zz_docker_integration_probe.go", "integration_probe.go", PROBE_SOURCE),
     ):
         extra = overlay_dir / filename
         extra.write_text(source)
@@ -2029,8 +2032,9 @@ def integration_process(pid_path, bundle):
 def build_native_bundle(repo, template, overlay, run_dir, env, *, race=True):
     binary = run_dir / "burrow-native-integration"
     flags = ["-race"] if race else []
+    build_env = dict(env, GOWORK="off")
     subprocess.run(["go", "build", *flags, "-modfile", str(overlay.parent / "integration.mod"),
-                    "-overlay", str(overlay), "-o", str(binary), "."], cwd=repo, env=env, check=True)
+                    "-overlay", str(overlay), "-o", str(binary), "."], cwd=repo / "desktop", env=build_env, check=True)
     # AppKit needs a proper bundle to register/focus a native window reliably.
     bundle = run_dir / "Burrow Integration.app"
     shutil.copytree(template, bundle)

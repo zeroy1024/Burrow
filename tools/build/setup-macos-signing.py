@@ -15,7 +15,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CERTIFICATE = ROOT / "assets/signing/burrow-local.pem"
+CERTIFICATE = ROOT / "desktop/assets/signing/burrow-local.pem"
 IDENTITY_NAME = "Burrow Local Code Signing"
 
 
@@ -87,7 +87,7 @@ def main():
         parser.error("Code-signing identity setup requires macOS")
     keychain = json.loads(run(["security", "default-keychain", "-d", "user"]).decode().strip())
     available = identities(keychain)
-    config_file = ROOT / "mygo.json"
+    config_file = ROOT / "desktop/mygo.json"
     config = json.loads(config_file.read_text())
     if CERTIFICATE.exists():
         certificate = CERTIFICATE.read_bytes()

@@ -12,9 +12,10 @@ mygo_windows_*.syso
 /keys/
 __pycache__/
 
-/resources/*/libeasytier_core.*
-/resources/*/libzt.*
-/resources/*/burrow_rdp.*
-/resources/*/rdp-dependencies.json
-/resources/*/rdp-licenses.txt
+/desktop/resources/*/libeasytier_core.*
+/desktop/resources/*/libzt.*
+/desktop/resources/*/burrow_rdp.*
+/desktop/resources/*/rdp-dependencies.json
+/desktop/resources/*/rdp-licenses.txt
+/desktop/.mygo/
 /native/rdp/target/

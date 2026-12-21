@@ -17,10 +17,11 @@ if _check_dir not in sys.path:
 
 from repo_rules import check_runtime_binaries
 from mesh import mygo_env
-config = json.loads((project_root / "mygo.json").read_text(encoding="utf-8"))
+desktop_dir = project_root / "desktop"
+config = json.loads((desktop_dir / "mygo.json").read_text(encoding="utf-8"))
 parser = argparse.ArgumentParser(description="Build the macOS APP, DMG, and ZIP")
 parser.add_argument("--arch", choices=("amd64", "arm64", "universal"))
-parser.add_argument("--out", type=Path, default=Path(config["out"]), help="MyGo output root")
+parser.add_argument("--out", type=Path, default=(desktop_dir / config["out"]).resolve(), help="MyGo output root")
 parser.add_argument("--sign", help="Override macOS signing identity (e.g. '-' for ad-hoc local verification; defaults to pinned identity)")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--build-only", action="store_true", help="Only build and sign the .app and update archive")
@@ -28,7 +29,8 @@ mode.add_argument("--dmg-only", action="store_true", help="Only package the DMG 
 args = parser.parse_args()
 arch = args.arch or subprocess.check_output(["go", "env", "GOARCH"], text=True).strip()
 
-output_dir = project_root / args.out / f"darwin-{arch}"
+out_root = args.out if args.out.is_absolute() else (project_root / args.out).resolve()
+output_dir = out_root / f"darwin-{arch}"
 app_path = output_dir / f"{config['name']}.app"
 
 REQUIRED_NATIVE_LIBS = ("libeasytier_core.dylib", "libzt.dylib", "burrow_rdp.dylib")
@@ -41,7 +43,7 @@ EXPECTED_MACHO_ARCHS = {
 if not args.dmg_only:
     source_arches = ("arm64", "amd64") if arch == "universal" else (arch,)
     for src_arch in source_arches:
-        src_dir = project_root / "resources" / f"darwin-{src_arch}"
+        src_dir = desktop_dir / "resources" / f"darwin-{src_arch}"
         for library in REQUIRED_NATIVE_LIBS:
             if not (src_dir / library).is_file():
                 raise FileNotFoundError(
@@ -63,10 +65,10 @@ if not args.dmg_only:
     #     --minimum-deployment-target 13.0 --app-icon AppIcon --optimization space \
     #     --output-partial-info-plist <dir>/partial.plist
     env = mygo_env()
-    cmd = ["go", "tool", "mygo", "build", "-skip-dmg", "-platform", f"darwin/{arch}", "-o", str(args.out)]
+    cmd = ["go", "tool", "mygo", "build", "-skip-dmg", "-platform", f"darwin/{arch}", "-o", str(out_root)]
     if args.sign is not None:
         cmd.extend(["-sign", args.sign])
-    subprocess.run(cmd, env=env, cwd=project_root, check=True)
+    subprocess.run(cmd, env=env, cwd=desktop_dir, check=True)
 
 if not app_path.is_dir():
     raise FileNotFoundError(f"macOS app bundle missing: {app_path}")
@@ -108,9 +110,9 @@ if not args.build_only:
             "files": [str(app_path)],
             "symlinks": {"Applications": "/Applications"},
             # dmgbuild needs a standalone ICNS, not an Icon Composer document.
-            "icon": str(project_root / "assets/AppIcon.icns"),
+            "icon": str(desktop_dir / "assets/AppIcon.icns"),
             # The TIFF contains both 1x and 2x images; Finder coordinates use points.
-            "background": str(project_root / "assets/dmg/background.tiff"),
+            "background": str(desktop_dir / "assets/dmg/background.tiff"),
             "window_rect": ((200, 400), (660, 400)),
             "icon_size": 128,
             "text_size": 13,

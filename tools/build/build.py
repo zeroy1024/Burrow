@@ -40,7 +40,8 @@ def main():
         if target.startswith("darwin/") and host["GOHOSTOS"] != "darwin":
             parser.error("macOS APP/DMG/ZIP packaging requires a macOS host")
 
-    config = json.loads((project_root / "mygo.json").read_text(encoding="utf-8"))
+    desktop_dir = project_root / "desktop"
+    config = json.loads((desktop_dir / "mygo.json").read_text(encoding="utf-8"))
     for target in targets:
         system, arch = target.split("/")
         if system == "darwin":
@@ -55,10 +56,10 @@ def main():
         subprocess.run(
             ["go", "tool", "mygo", "build", "-platform", target],
             env=mygo_env(),
-            cwd=project_root,
+            cwd=desktop_dir,
             check=True,
         )
-        output = project_root / config["out"] / f"{system}-{arch}"
+        output = (desktop_dir / config["out"]).resolve() / f"{system}-{arch}"
         if system != "windows":
             for metadata in ("rdp-dependencies.json", "rdp-licenses.txt"):
                 if (output / metadata).exists():

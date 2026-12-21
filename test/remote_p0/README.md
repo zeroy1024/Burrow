@@ -19,10 +19,10 @@ The [runner](run.sh) uses the remote_p0 build tag, read-only Go module resolutio
 
 | Probe | Observed | Still open |
 | --- | --- | --- |
-| [IronRDP](iron_test.go) | purego loads the [Rust cdylib](../../native/rdp/src/probe.rs). Burrow's gateway pool and SOCKS5 client use a net.Pipe peer. IronRDP emits X.224, accepts HYBRID, and reaches CredSSP after Go verifies TLS. Wrong hostname, standard RDP and TLS-only fail. Route release checked | CredSSP exchange, Windows login and real jump hosts |
-| [Password login](login_test.go) | Production client against a loopback HTTPS site, identity and organization checks, redirect and denial handling | Live Core, MFA and approvals are covered by the Docker suite |
-| [Koko](koko_test.go) | JMS-KOKO over WSS, simulated CONNECT, terminal creation, input and Chinese output. Check [Luna envelope](https://github.com/jumpserver/luna/blob/26afc7c96535a826ee75ed4f21d3b4d75466236f/ui/koko/composables/terminal/envelope.ts) length, kind and terminal ID | Endpoint discovery, real tokens, VT, resize, heartbeat and audit |
-| [Lion](lion_test.go) | WSS instruction batch with Unicode lengths, JSON delimiters, legacy png, sync and paste policy transitions on pause, resume, expiry and renewal | Streaming, fragmentation, layers, actual input delivery and recordings |
+| [IronRDP](../../core/test/remote_p0/iron_test.go) | purego loads the [Rust cdylib](../../native/rdp/src/probe.rs). Burrow's gateway pool and SOCKS5 client use a net.Pipe peer. IronRDP emits X.224, accepts HYBRID, and reaches CredSSP after Go verifies TLS. Wrong hostname, standard RDP and TLS-only fail. Route release checked | CredSSP exchange, Windows login and real jump hosts |
+| [Password login](../../core/test/remote_p0/login_test.go) | Production client against a loopback HTTPS site, identity and organization checks, redirect and denial handling | Live Core, MFA and approvals are covered by the Docker suite |
+| [Koko](../../core/test/remote_p0/koko_test.go) | JMS-KOKO over WSS, simulated CONNECT, terminal creation, input and Chinese output. Check [Luna envelope](https://github.com/jumpserver/luna/blob/26afc7c96535a826ee75ed4f21d3b4d75466236f/ui/koko/composables/terminal/envelope.ts) length, kind and terminal ID | Endpoint discovery, real tokens, VT, resize, heartbeat and audit |
+| [Lion](../../core/test/remote_p0/lion_test.go) | WSS instruction batch with Unicode lengths, JSON delimiters, legacy png, sync and paste policy transitions on pause, resume, expiry and renewal | Streaming, fragmentation, layers, actual input delivery and recordings |
 
 Independent 2×1 red/green RDP and PNG samples passed MyGo Bitmap.Update and offscreen pixel assertions. No live first frame, GPU upload, throughput or latency measurements. Fixtures cover only a fixed subset of the protocols.
 

@@ -23,7 +23,7 @@ For a managed Windows connection, Burrow contacts authorized Core and Lion endpo
 
 ## Dependencies and ownership
 
-Keep [layer checks](../arch_test.go) intact. Add packages as needed and register each one. L2 services cannot import each other. L3 App obtains network leases and passes constrained dialers into services.
+Keep [core](../core/arch_test.go) and [desktop](../desktop/arch_test.go) layer checks intact. Add packages as needed and register each one. L2 services cannot import each other. L3 App obtains network leases and passes constrained dialers into services.
 
 | Layer | Responsibilities |
 | --- | --- |
@@ -33,19 +33,19 @@ Keep [layer checks](../arch_test.go) intact. Add packages as needed and register
 | L3 App | aggregate sources, resolve targets, coordinate approvals, network leases, cancellation, recovery and active handles |
 | L4 Desktop | extract panes and terminal rendering incrementally from views/ssh, add desktop and source-specific views |
 
-Local sessions keep the existing profile ID or temporary Endpoint. Preserve empty protocol as SSH. Make SSH, RDP, VNC and file settings mutually consistent in [defaults](../internal/domain/profile/endpoint.go), [forms](../internal/app/sites.go), [catalog](../internal/service/catalog/service.go), import/export and MCP filters. Managed references carry source, identity, organization and asset IDs plus protocol and the selected managed account ID. Names are display-only.
+Local sessions keep the existing profile ID or temporary Endpoint. Preserve empty protocol as SSH. Make SSH, RDP, VNC and file settings mutually consistent in [defaults](../core/domain/profile/endpoint.go), [forms](../core/app/sites.go), [catalog](../core/internal/service/catalog/service.go), import/export and MCP filters. Managed references carry source, identity, organization and asset IDs plus protocol and the selected managed account ID. Names are display-only.
 
 Expose paged node listing, search and asset resolution. Keep managed assets read-only and cache them in memory by identity and organization. Discard stale results on account switches. Read favorites from Core and scope recent assets to the current login. Revalidate before connecting.
 
 ## Opening and closing a pane
 
 1. Resolve the asset and freeze its route. Select an allowed account, complete login and approval where required, and build a single-attempt plan. The UI supplies initial size and preferences. It never receives ticket-bearing URLs or native pointers.
-2. Acquire a dialer and release function through [AcquireGatewayDialer](../internal/service/conn/gateway.go#L508). Handle direct routes explicitly. Isolate API pools by site, identity, route and trust configuration. Never silently fall back to direct dialing.
+2. Acquire a dialer and release function through [AcquireGatewayDialer](../core/internal/service/conn/gateway.go#L508). Handle direct routes explicitly. Isolate API pools by site, identity, route and trust configuration. Never silently fall back to direct dialing.
 3. Local SSH keeps TerminalGroup with one shell per split. Desktop connections and managed WebSockets are independent per pane. Each managed split and reconnect needs fresh authorization.
 4. Keep PaneID stable across reconnects. Issue a new SessionID per attempt and track remote identifiers separately. Report resolving, authentication, approval, connecting, active, paused, closing, disconnected and failed states as applicable. Ignore stale callbacks while still releasing their resources.
 5. Deny further input, cancel pending work, bound graceful shutdown, close transports to unblock I/O, join workers, reclaim frame leases, destroy native handles and release gateway references. Disconnecting RDP should preserve the Windows login. Extend CloseInteractiveSessions to cover independent runtimes.
 
-Terminal adapters implement [ShellStream](../internal/app/terminal.go) with byte I/O, columns, rows, wait and close. Keep SSH-only services optional. Desktop adapters expose input, display and clipboard operations. The decoder merges damage into RGBA staging storage. The UI swaps buffers in `Display.Present` and retains the front image until replacement. Keep reliable control events separate from coalesced display notifications.
+Terminal adapters implement [ShellStream](../core/app/terminal.go) with byte I/O, columns, rows, wait and close. Keep SSH-only services optional. Desktop adapters expose input, display and clipboard operations. The decoder merges damage into RGBA staging storage. The UI swaps buffers in `Display.Present` and retains the front image until replacement. Keep reliable control events separate from coalesced display notifications.
 
 ## JumpServer
 
@@ -72,7 +72,7 @@ Scale locally during drags. Request a remote resize after roughly 300 ms of stab
 
 ## Persistence and delivery
 
-Keep local data in Store and permitted long-lived secrets in Vault. Never persist tickets, transient credentials, approval context or frames. Upgrade [workspace V2](../internal/domain/workspace/workspace.go) to V3 by preserving section values, ordering, split ratios, focus, maximization and SSH groups. Keep writing V2 for SSH-only layouts. [Save the prior V2 layout and endpoints](../internal/infra/store/catalog.go) in the same transaction that writes V3. Older clients cannot open V3. Keep a full data backup for downgrade. Update both snapshot producers and [endpoint deduplication](../internal/app/persist_codec.go). Local leaves keep endpoint references. Managed leaves store only scoped references and cannot own SSH groups. Preserve SSH restore behavior. Restore desktop and managed layouts disconnected and show missing assets or revoked access explicitly.
+Keep local data in Store and permitted long-lived secrets in Vault. Never persist tickets, transient credentials, approval context or frames. Upgrade [workspace V2](../core/domain/workspace/workspace.go) to V3 by preserving section values, ordering, split ratios, focus, maximization and SSH groups. Keep writing V2 for SSH-only layouts. [Save the prior V2 layout and endpoints](../core/internal/infra/store/catalog.go) in the same transaction that writes V3. Older clients cannot open V3. Keep a full data backup for downgrade. Update both snapshot producers and [endpoint deduplication](../core/app/persist_codec.go). Local leaves keep endpoint references. Managed leaves store only scoped references and cannot own SSH groups. Preserve SSH restore behavior. Restore desktop and managed layouts disconnected and show missing assets or revoked access explicitly.
 
 | Phase | Exit criteria |
 | --- | --- |

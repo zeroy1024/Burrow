@@ -39,7 +39,7 @@ class NativeTemplateTests(unittest.TestCase):
 
 class CommitGateTests(unittest.TestCase):
     def test_affected_background_and_foreground_are_separate(self):
-        layers = gate.affected_layers(["internal/desktop/views/ssh/terminal.go"], "")
+        layers = gate.affected_layers(["desktop/internal/views/ssh/terminal.go"], "")
         self.assertEqual(gate.selection([], layers, "darwin"), list(gate.BACKGROUND))
         self.assertEqual(gate.selection(["foreground"], layers, "darwin"), ["native", "perf"])
         self.assertEqual(gate.selection(["core"], None, "linux"), ["core"])
@@ -70,7 +70,7 @@ class CommitGateTests(unittest.TestCase):
         with (
             patch.object(sys, "argv", ["gate.py", "--base", "base", "--plan"]),
             patch.object(gate.repo_rules, "revision", side_effect=["head", "base"]),
-            patch.object(gate.repo_rules, "changed_paths", return_value=["internal/mcp/tools.go"]),
+            patch.object(gate.repo_rules, "changed_paths", return_value=["core/mcp/tools.go"]),
             patch.object(gate, "execute") as execute,
             redirect_stdout(StringIO()) as output,
         ):
@@ -127,7 +127,8 @@ class CommitGateTests(unittest.TestCase):
             patch.object(gate, "fixtures"),
             patch.object(gate, "go_tests", return_value=1) as go_tests,
         ):
-            source = Path(tmp) / "gateway_test.go"
+            (Path(tmp) / "core").mkdir()
+            source = Path(tmp) / "core/gateway_test.go"
             source.write_text("".join(f"func {case}(t *testing.T) {{}}\n" for case in cases))
             files.side_effect = [{source}, set(), {source}, set()]
             self.assertEqual(gate.protocol(None, zt_loopback=source), 4)

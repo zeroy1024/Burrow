@@ -96,19 +96,21 @@ def build_pipeline_script(arch, *, native, test, race, package, smoke):
         steps.append(f"python3 -B tools/build/native.py --platform linux --arch {arch}")
     if test:
         steps.append(
-            f'BURROW_RDP_LIB="/work/resources/linux-{arch}/burrow_rdp.so" '
-            'go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp'
+            f'BURROW_RDP_LIB="/work/desktop/resources/linux-{arch}/burrow_rdp.so" '
+            '(cd core && GOWORK=off go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)'
         )
         race_flag = "-race " if race else ""
-        steps.append(f"go test {race_flag}-timeout=10m ./internal/app/updater ./internal/infra/rdp ./internal/desktop/vt ./internal/service/conn")
+        steps.append(f"(cd core && GOWORK=off go test {race_flag}-timeout=10m ./internal/infra/rdp ./internal/service/conn)")
+        steps.append(f"(cd desktop && GOWORK=off go test {race_flag}-timeout=10m ./internal/updater ./internal/vt)")
         if race:
-            steps.append("go test -race -timeout=10m ./...")
+            steps.append("(cd core && GOWORK=off go test -race -timeout=10m ./...)")
+            steps.append("(cd desktop && GOWORK=off go test -race -timeout=10m ./...)")
     if package:
         steps.append(f"uv run --script tools/build/build.py --platform linux/{arch}")
     if smoke:
         steps.append(
             f'python3 -B -c \'import json; from pathlib import Path; '
-            f'cfg = json.loads(Path("mygo.json").read_text()); '
+            f'cfg = json.loads(Path("desktop/mygo.json").read_text()); '
             f'v = cfg["version"]; slug = cfg["slug"]; '
             f'print(f"build/linux-{arch}/{{slug}}_{{v}}_{arch}.deb"); '
             f'print(f"build/linux-{arch}/{{slug}}-{{v}}-linux-{arch}.tar.gz")\' '
@@ -150,7 +152,7 @@ exec ./burrow
 
 
 def run_mesh_e2e(arch, tag):
-    resources = ROOT / "resources" / f"linux-{arch}"
+    resources = ROOT / "desktop/resources" / f"linux-{arch}"
     if not (resources / "libeasytier_core.so").is_file() or not (resources / "libzt.so").is_file():
         raise FileNotFoundError(f"Linux {arch} mesh libraries missing in {resources}; run native build first")
     subprocess.run(
@@ -165,7 +167,7 @@ def main():
     parser.add_argument("--arch", choices=("arm64", "amd64", "all"), default=default_arch(),
                         help="Target Linux architecture(s) (default: host arch)")
     parser.add_argument("--rebuild-image", action="store_true", help="Force rebuilding the cached Docker builder image")
-    parser.add_argument("--native-only", action="store_true", help="Only build resources/linux-<arch> native .so libraries")
+    parser.add_argument("--native-only", action="store_true", help="Only build desktop/resources/linux-<arch> native .so libraries")
     parser.add_argument("--test-only", action="store_true", help="Run native OpenSSL and Go tests without packaging")
     parser.add_argument("--package-only", action="store_true", help="Only package and run Xvfb smoke check (assumes .so exist)")
     parser.add_argument("--full-race", action="store_true", help="Run the full Go -race test suite inside the container")

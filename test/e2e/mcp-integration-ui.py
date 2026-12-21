@@ -92,7 +92,7 @@ def prepare(repo, task_dir, native):
     overlay, config_root = native.prepare(repo, task_dir, address)
     seed_files(repo, task_dir, config_root)
     mapping = json.loads(overlay.read_text())["Replace"]
-    probe = Path(mapping[str(repo / "internal/desktop/shell/zz_docker_integration_probe.go")])
+    probe = Path(mapping[str(repo / "desktop/internal/shell/zz_docker_integration_probe.go")])
     source = probe.read_text()
     before = 'Label:"Integration", Submenu:[]*mygo.MenuItem{'
     if source.count(before) != 1:
@@ -100,7 +100,7 @@ def prepare(repo, task_dir, native):
     probe.write_text(source.replace(before, before + '\n mcpIntegrationMenu(),', 1))
     extra = overlay.parent / "mcp-integration-probe.go"
     extra.write_text((repo / "test/e2e/mcp-integration/probe.go.tmpl").read_text())
-    mapping[str(repo / "internal/desktop/shell/zz_mcp_integration_probe.go")] = str(extra)
+    mapping[str(repo / "desktop/internal/shell/zz_mcp_integration_probe.go")] = str(extra)
     mcp_view_probe = overlay.parent / "mcp-view-probe.go"
     mcp_view_probe.write_text('''package mcpview
 
@@ -111,7 +111,7 @@ func (v *View) E2EShowAuditOperation(operationID string) {
     v.Refresh()
 }
 ''')
-    mapping[str(repo / "internal/desktop/views/mcp/zz_e2e_probe.go")] = str(mcp_view_probe)
+    mapping[str(repo / "desktop/internal/views/mcp/zz_e2e_probe.go")] = str(mcp_view_probe)
     conn_tls_probe = overlay.parent / "conn-mcp-tls.go"
     conn_tls_probe.write_text('''package conn
 
@@ -138,8 +138,8 @@ func mcpIntegrationTLSConfig(name string) *tls.Config {
     return &tls.Config{RootCAs: pool}
 }
 ''')
-    mapping[str(repo / "internal/service/conn/zz_mcp_tls.go")] = str(conn_tls_probe)
-    original = repo / "internal/service/conn/files.go"
+    mapping[str(repo / "core/internal/service/conn/zz_mcp_tls.go")] = str(conn_tls_probe)
+    original = repo / "core/internal/service/conn/files.go"
     source = original.read_text()
     before = "TLSMode:     options.FTPTLS,\n\t\tMode:        options.FTPMode,\n\t\tEncoding:    options.Encoding,"
     if source.count(before) != 1:
@@ -149,7 +149,7 @@ func mcpIntegrationTLSConfig(name string) *tls.Config {
     mapping[str(original)] = str(replacement)
     # Diagnostic overlay logs only verbs/reply codes, never paths, credentials,
     # command arguments or data bodies. It does not change FTP behavior.
-    original = repo / "internal/infra/fileclient/ftp.go"
+    original = repo / "core/internal/infra/fileclient/ftp.go"
     source = original.read_text().replace('"net/textproto"', '"net/textproto"\n "os"', 1)
     before = "return c.control.ReadResponse(expected)"
     if source.count(before) != 1:
@@ -167,10 +167,10 @@ func mcpIntegrationTLSConfig(name string) *tls.Config {
 def build(repo, task_dir, overlay, template):
     run_dir = Path(tempfile.mkdtemp(prefix="mcp-native-run-", dir=task_dir))
     binary = run_dir / "burrow-mcp-integration"
-    env = dict(os.environ)
+    env = dict(os.environ, GOWORK="off")
     env.setdefault("GOCACHE", str(Path(tempfile.gettempdir()) / f"burrow-go-build-{os.getuid()}"))
     subprocess.run(["go", "build", "-race", "-modfile", str(overlay.parent / "integration.mod"),
-                    "-overlay", str(overlay), "-o", str(binary), "."], cwd=repo, env=env, check=True)
+                    "-overlay", str(overlay), "-o", str(binary), "."], cwd=repo / "desktop", env=env, check=True)
     bundle = run_dir / "Burrow MCP Integration.app"
     shutil.copytree(template, bundle)
     info_path = bundle / "Contents/Info.plist"

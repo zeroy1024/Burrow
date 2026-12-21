@@ -21,9 +21,9 @@ def build(directory, *, race=False, target=None):
     src = directory / "peer"
     src.mkdir()
     for f in ("go.mod", "go.sum"):
-        shutil.copyfile(ROOT / f, src / f)
+        shutil.copyfile(ROOT / "core" / f, src / f)
     shutil.copyfile(HERE / "peer_test.go.in", src / "peer_test.go")
-    env = dict(os.environ, CGO_ENABLED="0")
+    env = dict(os.environ, CGO_ENABLED="0", GOWORK="off")
     if target:
         env.update(GOOS="linux", GOARCH=target)
     subprocess.run(["go", "mod", "edit", "-require=" + PEER], cwd=src, env=env, check=True)
@@ -37,9 +37,9 @@ def build(directory, *, race=False, target=None):
         env["CGO_ENABLED"] = "1"
         command.append("-race")
     (directory / "MacOS").mkdir(parents=True, exist_ok=True)
-    for package in ("internal/infra/mesh", "internal/app"):
+    for package in ("internal/infra/mesh", "app"):
         out = directory / "MacOS" / (Path(package).name + ".test")
-        subprocess.run([*command, "-o", out, "./" + package], cwd=ROOT, env=env, check=True)
+        subprocess.run([*command, "-o", out, "./" + package], cwd=ROOT / "core", env=env, check=True)
 
 
 def isolated(directory):
@@ -160,7 +160,7 @@ def main():
     resources = args.resources
     if not resources:
         arch = subprocess.check_output(["go", "env", "GOHOSTARCH"], text=True).strip()
-        resources = ROOT / "resources" / ("darwin-" + arch)
+        resources = ROOT / "desktop/resources" / ("darwin-" + arch)
     with tempfile.TemporaryDirectory(prefix="mesh-", dir=ROOT / ".cache") as temp:
         directory = Path(temp)
         (directory / "Resources").symlink_to(resources.resolve(), target_is_directory=True)

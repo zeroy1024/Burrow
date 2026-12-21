@@ -22,30 +22,43 @@ SENSITIVE_SECRETS = (
     "MACOS_CERTIFICATE_BASE64",
     "MACOS_CERTIFICATE_PASSWORD",
 )
-SIGNING_CERT = "assets/signing/burrow-local.pem"
+MYGO_CONFIG = "desktop/mygo.json"
+LEGACY_MYGO_CONFIG = "mygo.json"
+SIGNING_CERT = "desktop/assets/signing/burrow-local.pem"
+LEGACY_SIGNING_CERT = "assets/signing/burrow-local.pem"
 REQUIRED_RESOURCES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
-STANDALONE_DOCS = {"AGENTS.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/design/termtheme/LICENSES.md"}
-SKIP_LINK_CHECK_DOCS = {"CHANGELOG.md", "THIRD_PARTY_NOTICES.md", "internal/design/termtheme/LICENSES.md"}
+STANDALONE_DOCS = {
+    "AGENTS.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md",
+    "core/design/termtheme/LICENSES.md", "internal/design/termtheme/LICENSES.md",
+}
+SKIP_LINK_CHECK_DOCS = {
+    "CHANGELOG.md", "THIRD_PARTY_NOTICES.md",
+    "core/design/termtheme/LICENSES.md", "internal/design/termtheme/LICENSES.md",
+}
 MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
 NATIVE_PATHS = (
-    "native/rdp/", "internal/infra/rdp/", "internal/infra/desktoptls/", "test/e2e/desktop-integration/",
-    "internal/desktop/", "internal/app/", "internal/service/transfer/",
-    "internal/infra/session/", "internal/infra/migration/",
-    "internal/domain/profile/", "internal/domain/workspace/",
-    "internal/design/theme/", "internal/design/termtheme/", "internal/design/ansi/",
+    "native/rdp/", "core/internal/infra/rdp/", "core/internal/infra/desktoptls/", "test/e2e/desktop-integration/",
+    "desktop/", "core/app/", "core/internal/service/transfer/",
+    "core/internal/infra/session/", "core/internal/infra/migration/",
+    "core/domain/profile/", "core/domain/workspace/",
+    "core/design/theme/", "core/design/termtheme/", "core/design/ansi/",
 )
 SHARED_ALL_LAYER_PATHS = (
-    "sdk/",
-    "internal/app/", "internal/domain/extension/",
-    "internal/domain/errcode/",
-    "internal/infra/vault/",
-    "internal/infra/store/",
-    "internal/service/catalog/",
-    "internal/service/conn/",
-    "internal/service/monitor/",
-    "internal/service/transfer/",
+    "core/internal/contract/",
+    "core/app/", "core/domain/extension/",
+    "core/domain/errcode/",
+    "core/internal/infra/vault/",
+    "core/internal/infra/store/",
+    "core/internal/service/catalog/",
+    "core/internal/service/conn/",
+    "core/internal/service/monitor/",
+    "core/internal/service/transfer/",
+    "core/testkit/",
 )
-SHARED_ALL_LAYER_FILES = {"go.mod", "go.sum", "mygo.json", "main.go"}
+SHARED_ALL_LAYER_FILES = {
+    "go.work", "core/go.mod", "core/go.sum",
+    "desktop/go.mod", "desktop/go.sum", "desktop/mygo.json", "desktop/main.go",
+}
 SHARED_NATIVE_TEST_PATHS = {
     "tools/check/gate.py", "test/e2e/ssh-integration-server.py", "test/e2e/ssh-integration-ui.py",
 }
@@ -134,11 +147,11 @@ def required_layers(paths, tag=""):
     ):
         layers.append("native")
     if shared_all or any(
-        path.startswith("internal/mcp/")
-        or path.startswith("internal/desktop/views/mcp/")
-        or matches_file(path, "internal/infra/store", "mcp*.go")
-        or matches_file(path, "internal/infra/store", "mcp*.sql")
-        or path in ("internal/desktop/uikit/mcp.go", "test/e2e/mcp-integration-ui.py", "test/e2e/mcp-integration/probe.go.tmpl")
+        path.startswith("core/mcp/")
+        or path.startswith("desktop/internal/views/mcp/")
+        or matches_file(path, "core/internal/infra/store", "mcp*.go")
+        or matches_file(path, "core/internal/infra/store", "mcp*.sql")
+        or path in ("desktop/internal/uikit/mcp.go", "test/e2e/mcp-integration-ui.py", "test/e2e/mcp-integration/probe.go.tmpl")
         for path in paths
     ):
         layers.append("mcp")
@@ -155,10 +168,18 @@ def blob(commit, path):
     return result.stdout if result.returncode == 0 else None
 
 
+def mygo_config_blob(commit):
+    for candidate in (MYGO_CONFIG, LEGACY_MYGO_CONFIG):
+        data = blob(commit, candidate)
+        if data is not None:
+            return candidate, data
+    return None, None
+
+
 def mygo_config(commit):
-    data = blob(commit, "mygo.json")
+    _, data = mygo_config_blob(commit)
     if data is None:
-        raise RuleError("mygo.json is missing")
+        raise RuleError(f"{MYGO_CONFIG} is missing")
     try:
         config = json.loads(data)
         version = config["version"]
@@ -232,7 +253,7 @@ def changelog_at(commit):
 
 def build_automation(path):
     name = Path(path).name
-    return path.startswith(".github/workflows/") or path in {"mise.toml", "mygo.json", "Makefile"} or (
+    return path.startswith(".github/workflows/") or path in {"mise.toml", MYGO_CONFIG, LEGACY_MYGO_CONFIG, "Makefile"} or (
         path.startswith("tools/") and not name.startswith("test_") and name != "repo_rules.py"
     )
 
@@ -269,22 +290,25 @@ def doc_counterpart(path):
 
 def check_signing_and_resources(commit, config):
     resources = config.get("resources")
-    if not isinstance(resources, list) or any(item not in resources for item in REQUIRED_RESOURCES):
+    basenames = {posixpath.basename(item) for item in resources if isinstance(item, str)} if isinstance(resources, list) else set()
+    if not isinstance(resources, list) or any(item not in basenames for item in REQUIRED_RESOURCES):
         raise RuleError("mygo.json resources must include LICENSE and THIRD_PARTY_NOTICES.md")
     signing_id = (config.get("macos") or {}).get("signingIdentity")
-    cert_bytes = blob(commit, SIGNING_CERT)
+    cert_path, cert_bytes = SIGNING_CERT, blob(commit, SIGNING_CERT)
+    if cert_bytes is None:
+        cert_path, cert_bytes = LEGACY_SIGNING_CERT, blob(commit, LEGACY_SIGNING_CERT)
     if cert_bytes is None:
         raise RuleError(f"{SIGNING_CERT} is missing for pinned macOS signingIdentity")
     cert_text = cert_bytes.decode("utf-8", errors="replace")
     if "PRIVATE KEY" in cert_text:
-        raise RuleError(f"{SIGNING_CERT} must contain only the public certificate, never a private key")
+        raise RuleError(f"{cert_path} must contain only the public certificate, never a private key")
     try:
         der = ssl.PEM_cert_to_DER_cert(cert_text)
     except ValueError:
-        raise RuleError(f"{SIGNING_CERT} is not a valid PEM certificate") from None
+        raise RuleError(f"{cert_path} is not a valid PEM certificate") from None
     expected = hashlib.sha1(der).hexdigest().upper()
     if not isinstance(signing_id, str) or signing_id.upper() != expected:
-        raise RuleError(f"mygo.json macos.signingIdentity must match {SIGNING_CERT}")
+        raise RuleError(f"mygo.json macos.signingIdentity must match {cert_path}")
 
 
 def check_markdown_tree(commit):
@@ -349,12 +373,14 @@ def check_range(base, head):
         paths = changed_paths(parent, commit)
         path_set = set(paths)
         try:
-            if "mygo.json" in paths or SIGNING_CERT in paths:
+            config_changed = MYGO_CONFIG in path_set or LEGACY_MYGO_CONFIG in path_set
+            cert_changed = SIGNING_CERT in path_set or LEGACY_SIGNING_CERT in path_set
+            if config_changed or cert_changed:
                 config = mygo_config(commit)
                 check_signing_and_resources(commit, config)
-            if "mygo.json" in paths:
+            if config_changed:
                 version = config["version"]
-                previous = blob(parent, "mygo.json")
+                _, previous = mygo_config_blob(parent)
                 old = json.loads(previous) if previous is not None else {}
                 old_key = (old.get("updates") or {}).get("publicKey")
                 if old_key is not None and config["updates"]["publicKey"] != old_key:

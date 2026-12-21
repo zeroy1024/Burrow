@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - 'website/**'
-      - 'assets/icon.png'
+      - 'desktop/assets/icon.png'
       - 'docs/screenshots/readme/**'
       - 'tools/build/pages.py'
       - '.github/workflows/pages.yml'

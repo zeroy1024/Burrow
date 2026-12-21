@@ -38,7 +38,7 @@ def source_hash():
                  *sorted(p for p in (SOURCE / "src").rglob("*") if p.suffix in {".rs", ".c"})]:
         digest.update(path.relative_to(SOURCE).as_posix().encode())
         digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
-    digest.update((ROOT / "internal/desktop/licenses/openssl.txt").read_bytes().replace(b"\r\n", b"\n"))
+    digest.update((ROOT / "desktop/licenses/openssl.txt").read_bytes().replace(b"\r\n", b"\n"))
     return digest.hexdigest()
 
 
@@ -77,7 +77,7 @@ def metadata(target, env):
         if not ids or not pkg["license"]:
             raise RuntimeError(f"Missing RDP license information for {pkg['name']} {pkg['version']}")
         lines.append(f"{pkg['name']} {pkg['version']} ({pkg['license']}) {ids}")
-    license_path = ROOT / "internal/desktop/licenses/openssl.txt"
+    license_path = ROOT / "desktop/licenses/openssl.txt"
     body = license_path.read_text(encoding="utf-8").strip()
     version = body.splitlines()[0].split()[1]
     entries.append((dict(name="OpenSSL", version=version, license="Apache-2.0",
@@ -150,7 +150,7 @@ for symbol in ("burrow_rdp_create", "burrow_rdp_call", "burrow_rdp_free", "burro
 
 def build_rdp(system, arch, dest=None):
     target = triple(system, arch)
-    dest = dest or ROOT / "resources" / f"{system}-{arch}"
+    dest = dest or ROOT / "desktop/resources" / f"{system}-{arch}"
     files = artifacts(system)
     name = files[0]
     host = json.loads(subprocess.check_output(["go", "env", "-json", "GOHOSTOS", "GOHOSTARCH"]))

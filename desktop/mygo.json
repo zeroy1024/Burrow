@@ -1,0 +1,43 @@
+{
+  "name": "Burrow",
+  "slug": "burrow",
+  "identifier": "dev.burrow.app",
+  "version": "0.1.21",
+  "icon": "assets/icon.png",
+  "out": "../build",
+  "resources": [
+    "../LICENSE",
+    "../THIRD_PARTY_NOTICES.md"
+  ],
+  "resourcesExclude": [
+    "**/rdp-dependencies.json",
+    "**/rdp-licenses.txt"
+  ],
+  "macos": {
+    "icon": "assets/Assets.car",
+    "minimumSystemVersion": "13.0",
+    "signingIdentity": "ABFE3215F20C9AEBF0814D52BACD7762076D4AF0",
+    "entitlements": "assets/macos.entitlements.plist"
+  },
+  "linux": {
+    "webview": false,
+    "comment": "SSH、远程桌面、文件传输与组网网关工作台",
+    "categories": [
+      "Network",
+      "System"
+    ],
+    "command": "burrow",
+    "formats": [
+      "deb",
+      "rpm"
+    ]
+  },
+  "i18n": {
+    "dir": "internal/locales",
+    "source": "zh-Hans"
+  },
+  "updates": {
+    "publicKey": "2lCM32NWWBMlf3uMUUz9x6tIrcCZeTxn1pQDjtg6F8Y=",
+    "github": "zeroy1024/Burrow"
+  }
+}

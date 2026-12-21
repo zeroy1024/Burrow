@@ -7,11 +7,11 @@ import re
 
 project_root = Path(__file__).resolve().parents[2]
 output = project_root / "THIRD_PARTY_NOTICES.md"
-licenses_dir = project_root / "internal/desktop/licenses"
+licenses_dir = project_root / "desktop/licenses"
 sources = [
     *sorted(licenses_dir.glob("*.txt")),
-    project_root / "internal/design/termtheme/LICENSES.md",
-    project_root / "internal/desktop/uikit/icons/lucide/LICENSE",
+    project_root / "core/design/termtheme/LICENSES.md",
+    project_root / "desktop/internal/uikit/icons/lucide/LICENSE",
 ]
 
 # Every runtime Go module in go.mod must map to a pinned license text file.
@@ -88,13 +88,14 @@ MODULE_LICENSES = {
 }
 
 # Build-time dependencies pulled only by `tool github.com/egoist/mygo/cmd/mygo`
-# and never linked into the shipped Burrow binary.
+# and internal workspace modules never shipped as separate third-party libraries.
 TOOL_ONLY_MODULES = {
     "github.com/ProtonMail/go-crypto",
     "github.com/cloudflare/circl",
     "github.com/klauspost/compress",
     "github.com/ulikunitz/xz",
     "go.digitalxero.dev/rpm",
+    "github.com/zeroy1024/Burrow/core",
 }
 
 REQUIRE_LINE = re.compile(r"^\s*(?:require\s+)?([^\s/]+(?:/[^\s]+)+)\s+v\S+")
@@ -121,7 +122,7 @@ def parse_go_mod_modules(go_mod_path):
 
 
 def verify_go_mod_coverage():
-    modules = parse_go_mod_modules(project_root / "go.mod")
+    modules = parse_go_mod_modules(project_root / "core/go.mod") | parse_go_mod_modules(project_root / "desktop/go.mod")
     missing = sorted(m for m in modules if m not in MODULE_LICENSES and m not in TOOL_ONLY_MODULES)
     if missing:
         raise SystemExit(

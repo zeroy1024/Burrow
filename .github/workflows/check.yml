@@ -82,7 +82,7 @@ jobs:
               )
               rdp_changed = (not paths) or any(
                   p.startswith("native/rdp/")
-                  or p in ("tools/build/rdp.py", "tools/build/native.py", "internal/desktop/licenses/openssl.txt")
+                  or p in ("tools/build/rdp.py", "tools/build/native.py", "desktop/licenses/openssl.txt")
                   for p in paths
               )
 
@@ -104,6 +104,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -125,11 +126,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/linux-amd64/burrow_rdp.so
-            resources/linux-amd64/rdp-dependencies.json
-            resources/linux-amd64/rdp-licenses.txt
+            desktop/resources/linux-amd64/burrow_rdp.so
+            desktop/resources/linux-amd64/rdp-dependencies.json
+            desktop/resources/linux-amd64/rdp-licenses.txt
             .cache/rdp/linux-amd64.stamp
-          key: native-rdp-v1-linux-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-linux-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 Linux AMD64 OpenSSL 静态库
         if: steps.cache-rdp.outputs.cache-hit != 'true' || needs.changes.outputs.rdp_changed == 'true'
@@ -142,7 +143,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -150,7 +151,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
@@ -177,23 +178,28 @@ jobs:
             cargo clippy --locked --all-features --all-targets --manifest-path native/rdp/Cargo.toml -- -D warnings
           fi
           python3 -B tools/build/native.py --rdp-only
-          BURROW_RDP_LIB="$PWD/resources/linux-$(go env GOHOSTARCH)/burrow_rdp.so" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+          rdp_lib="$PWD/desktop/resources/linux-$(go env GOHOSTARCH)/burrow_rdp.so"
+          (cd core && BURROW_RDP_LIB="$rdp_lib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)
 
       - name: 检查语言资源
         run: |
           python3 tools/check/i18n.py
-          go tool mygo i18n check
-          go tool mygo generate
-          git diff --exit-code -- internal/desktop/locales/catalog_gen.go
+          (cd desktop && go tool mygo i18n check && go tool mygo generate)
+          git diff --exit-code -- desktop/internal/locales/catalog_gen.go
 
-      - name: 检查主模块
+      - name: 检查核心与桌面模块
         run: |
-          go mod verify
-          go vet ./...
-          go test -tags=integration -run=^$ ./...
-          go test -race -timeout=10m ./...
-          MYGO_LOCALE=en go test -timeout=10m ./internal/desktop/...
-          go build ./...
+          for mod in core desktop; do
+            (
+              cd "$mod"
+              go mod verify
+              go vet ./...
+              go test -tags=integration -run=^$ ./...
+              go test -race -timeout=10m ./...
+              go build ./...
+            )
+          done
+          (cd desktop && MYGO_LOCALE=en go test -timeout=10m ./...)
 
       - name: 检查非 PR 实机目标交叉编译
         if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')
@@ -201,13 +207,18 @@ jobs:
           for target in darwin/amd64 windows/arm64 linux/arm64; do
             os="${target%/*}"
             arch="${target#*/}"
-            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go vet ./...
-            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go test -exec true -run=^$ ./...
+            for mod in core desktop; do
+              (
+                cd "$mod"
+                GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go vet ./...
+                GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go test -exec true -run=^$ ./...
+              )
+            done
           done
 
       - name: 确认依赖文件未被改写
         run: |
-          git diff --exit-code -- go.mod go.sum
+          git diff --exit-code -- go.work core/go.mod core/go.sum desktop/go.mod desktop/go.sum
 
   linux-arm64:
     name: Linux ARM64 编译与测试
@@ -221,6 +232,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -242,11 +254,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/linux-arm64/burrow_rdp.so
-            resources/linux-arm64/rdp-dependencies.json
-            resources/linux-arm64/rdp-licenses.txt
+            desktop/resources/linux-arm64/burrow_rdp.so
+            desktop/resources/linux-arm64/rdp-dependencies.json
+            desktop/resources/linux-arm64/rdp-licenses.txt
             .cache/rdp/linux-arm64.stamp
-          key: native-rdp-v1-linux-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-linux-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 Linux ARM64 OpenSSL 静态库
         if: steps.cache-rdp.outputs.cache-hit != 'true' || needs.changes.outputs.rdp_changed == 'true'
@@ -259,7 +271,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -267,7 +279,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
@@ -284,14 +296,20 @@ jobs:
             export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
             cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
           fi
-          BURROW_RDP_LIB="$PWD/resources/linux-$(go env GOHOSTARCH)/burrow_rdp.so" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+          rdp_lib="$PWD/desktop/resources/linux-$(go env GOHOSTARCH)/burrow_rdp.so"
+          (cd core && BURROW_RDP_LIB="$rdp_lib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)
 
       - name: 检查 Linux ARM64 编译与测试
         run: |
-          go vet ./...
-          go test -tags=integration -run=^$ ./...
-          go test -race -timeout=10m ./...
-          go build ./...
+          for mod in core desktop; do
+            (
+              cd "$mod"
+              go vet ./...
+              go test -tags=integration -run=^$ ./...
+              go test -race -timeout=10m ./...
+              go build ./...
+            )
+          done
 
   macos:
     name: macOS ARM64 编译与测试
@@ -305,6 +323,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -326,11 +345,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/darwin-arm64/burrow_rdp.dylib
-            resources/darwin-arm64/rdp-dependencies.json
-            resources/darwin-arm64/rdp-licenses.txt
+            desktop/resources/darwin-arm64/burrow_rdp.dylib
+            desktop/resources/darwin-arm64/rdp-dependencies.json
+            desktop/resources/darwin-arm64/rdp-licenses.txt
             .cache/rdp/darwin-arm64.stamp
-          key: native-rdp-v1-darwin-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-darwin-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 macOS ARM64 OpenSSL 静态库
         if: steps.cache-rdp.outputs.cache-hit != 'true' || needs.changes.outputs.rdp_changed == 'true'
@@ -343,7 +362,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -351,7 +370,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
@@ -362,14 +381,20 @@ jobs:
             export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
             cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
           fi
-          BURROW_RDP_LIB="$PWD/resources/darwin-$(go env GOHOSTARCH)/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+          rdp_lib="$PWD/desktop/resources/darwin-$(go env GOHOSTARCH)/burrow_rdp.dylib"
+          (cd core && BURROW_RDP_LIB="$rdp_lib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)
 
       - name: 检查 macOS ARM64 编译与测试
         run: |
-          go vet ./...
-          go test -tags=integration -run=^$ ./...
-          go test -race -timeout=10m ./...
-          go build ./...
+          for mod in core desktop; do
+            (
+              cd "$mod"
+              go vet ./...
+              go test -tags=integration -run=^$ ./...
+              go test -race -timeout=10m ./...
+              go build ./...
+            )
+          done
 
   macos-amd64:
     name: macOS Intel 编译与测试
@@ -383,6 +408,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -404,11 +430,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/darwin-amd64/burrow_rdp.dylib
-            resources/darwin-amd64/rdp-dependencies.json
-            resources/darwin-amd64/rdp-licenses.txt
+            desktop/resources/darwin-amd64/burrow_rdp.dylib
+            desktop/resources/darwin-amd64/rdp-dependencies.json
+            desktop/resources/darwin-amd64/rdp-licenses.txt
             .cache/rdp/darwin-amd64.stamp
-          key: native-rdp-v1-darwin-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-darwin-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 macOS Intel OpenSSL 静态库
         if: steps.cache-rdp.outputs.cache-hit != 'true' || needs.changes.outputs.rdp_changed == 'true'
@@ -421,7 +447,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -429,7 +455,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
@@ -440,14 +466,20 @@ jobs:
             export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
             cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
           fi
-          BURROW_RDP_LIB="$PWD/resources/darwin-$(go env GOHOSTARCH)/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+          rdp_lib="$PWD/desktop/resources/darwin-$(go env GOHOSTARCH)/burrow_rdp.dylib"
+          (cd core && BURROW_RDP_LIB="$rdp_lib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)
 
       - name: 检查 macOS Intel 编译与测试
         run: |
-          go vet ./...
-          go test -tags=integration -run=^$ ./...
-          go test -race -timeout=10m ./...
-          go build ./...
+          for mod in core desktop; do
+            (
+              cd "$mod"
+              go vet ./...
+              go test -tags=integration -run=^$ ./...
+              go test -race -timeout=10m ./...
+              go build ./...
+            )
+          done
 
   windows:
     name: Windows AMD64 编译与测试
@@ -461,6 +493,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
       CGO_ENABLED: '0'
     steps:
       - name: 检出代码
@@ -483,11 +516,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/windows-amd64/burrow_rdp.dll
-            resources/windows-amd64/rdp-dependencies.json
-            resources/windows-amd64/rdp-licenses.txt
+            desktop/resources/windows-amd64/burrow_rdp.dll
+            desktop/resources/windows-amd64/rdp-dependencies.json
+            desktop/resources/windows-amd64/rdp-licenses.txt
             .cache/rdp/windows-amd64.stamp
-          key: native-rdp-v1-windows-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-windows-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 Windows AMD64 OpenSSL 静态库
         if: steps.cache-rdp.outputs.cache-hit != 'true' || needs.changes.outputs.rdp_changed == 'true'
@@ -500,7 +533,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -508,7 +541,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
@@ -524,13 +557,19 @@ jobs:
             export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
             cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
           fi
-          BURROW_RDP_LIB="$(pwd -W)/resources/windows-$(go env GOHOSTARCH)/burrow_rdp.dll" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+          rdp_lib="$(pwd -W)/desktop/resources/windows-$(go env GOHOSTARCH)/burrow_rdp.dll"
+          (cd core && BURROW_RDP_LIB="$rdp_lib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)
 
       - name: 检查 Windows AMD64 编译与测试
         run: |
-          go vet ./...
-          go test -timeout=10m ./...
-          go build ./...
+          for mod in core desktop; do
+            (
+              cd "$mod"
+              go vet ./...
+              go test -timeout=10m ./...
+              go build ./...
+            )
+          done
 
   windows-arm64:
     name: Windows ARM64 编译与测试
@@ -544,6 +583,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
       CGO_ENABLED: '0'
     steps:
       - name: 检出代码
@@ -566,11 +606,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/windows-arm64/burrow_rdp.dll
-            resources/windows-arm64/rdp-dependencies.json
-            resources/windows-arm64/rdp-licenses.txt
+            desktop/resources/windows-arm64/burrow_rdp.dll
+            desktop/resources/windows-arm64/rdp-dependencies.json
+            desktop/resources/windows-arm64/rdp-licenses.txt
             .cache/rdp/windows-arm64.stamp
-          key: native-rdp-v1-windows-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-windows-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 Windows ARM64 OpenSSL 静态库
         if: steps.cache-rdp.outputs.cache-hit != 'true' || needs.changes.outputs.rdp_changed == 'true'
@@ -583,7 +623,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -591,7 +631,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
@@ -611,10 +651,16 @@ jobs:
             export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
             cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
           fi
-          BURROW_RDP_LIB="$(pwd -W)/resources/windows-$(go env GOHOSTARCH)/burrow_rdp.dll" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+          rdp_lib="$(pwd -W)/desktop/resources/windows-$(go env GOHOSTARCH)/burrow_rdp.dll"
+          (cd core && BURROW_RDP_LIB="$rdp_lib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)
 
       - name: 检查 Windows ARM64 编译与测试
         run: |
-          go vet ./...
-          go test -timeout=10m ./...
-          go build ./...
+          for mod in core desktop; do
+            (
+              cd "$mod"
+              go vet ./...
+              go test -timeout=10m ./...
+              go build ./...
+            )
+          done

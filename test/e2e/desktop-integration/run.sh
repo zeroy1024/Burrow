@@ -44,20 +44,20 @@ case "${BURROW_DESKTOP_RELEASE:-0}" in
     0) cargo build --locked --manifest-path "$manifest"
        library="$CARGO_TARGET_DIR/debug/libburrow_rdp.$ext" ;;
     1) python3 -B tools/build/native.py --rdp-only
-       library="$PWD/resources/$(go env GOHOSTOS)-$(go env GOHOSTARCH)/burrow_rdp.$ext" ;;
+       library="$PWD/desktop/resources/$(go env GOHOSTOS)-$(go env GOHOSTARCH)/burrow_rdp.$ext" ;;
     *) echo "BURROW_DESKTOP_RELEASE must be 0 or 1" >&2; exit 1 ;;
 esac
 export BURROW_RDP_LIB="$target/burrow_rdp.$ext"
 docker build -t burrow/integration-desktop:local test/e2e/desktop-integration
 docker build -t burrow/integration-sshd:local test/e2e/ssh-integration
 tags=desktopintegration,ts_omit_logtail
-go test -mod=readonly -tags "$tags" -race -c -o "$target/gateway.test" ./internal/app
+(cd core && GOWORK=off go test -mod=readonly -tags "$tags" -race -c -o "$target/gateway.test" ./app)
 run_cases absent TestDesktopMissingComponent "$target/gateway.test" -test.v -test.timeout 1m -test.run '^TestDesktopMissingComponent$'
 cp "$library" "$BURROW_RDP_LIB"
 run_cases protocols "TestDockerVNC TestDockerVNCVeNCrypt TestDockerVNCClipboard TestOpenSSLTransport TestDockerXRDP TestGuacdProxy" \
-    go test -mod=readonly -tags "$tags" -race -count=1 -timeout 5m -v -run 'DockerVNC|DockerXRDP|OpenSSLTransport|GuacdProxy' ./internal/infra/vnc ./internal/infra/rdp ./internal/infra/lion
+    env GOWORK=off go test -C core -mod=readonly -tags "$tags" -race -count=1 -timeout 5m -v -run 'DockerVNC|DockerXRDP|OpenSSLTransport|GuacdProxy' ./internal/infra/vnc ./internal/infra/rdp ./internal/infra/lion
 run_cases direct "TestVNCDirect TestVNCPersistentTLS TestDeleteSiteCancelsVNCNegotiation" "$target/gateway.test" -test.v -test.timeout 2m -test.run '^Test(VNCDirect|VNCPersistentTLS|DeleteSiteCancelsVNCNegotiation)$'
 run_cases gateway TestDesktopSSHGateway "$target/gateway.test" -test.v -test.timeout 2m -test.run '^TestDesktopSSHGateway$'
-go test -mod=readonly -tags "$tags" -race -c -o "$target/panes.test" ./internal/desktop/views/ssh
+(cd desktop && GOWORK=off go test -mod=readonly -tags "$tags" -race -c -o "$target/panes.test" ./internal/views/ssh)
 run_cases panes "TestMixedRemoteWorkspace TestFourDesktopPanes TestDesktopReconnects TestDesktopRemoteLogout" \
     "$target/panes.test" -test.v -test.timeout 10h -test.run '^Test(MixedRemoteWorkspace|FourDesktopPanes|DesktopReconnects|DesktopRemoteLogout)$'

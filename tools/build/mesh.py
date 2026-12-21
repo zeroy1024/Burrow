@@ -169,7 +169,7 @@ def build_zero(system, arch, env):
 
 def build_mesh(system, arch, providers=("easytier", "zerotier")):
     host = json.loads(subprocess.check_output(["go", "env", "-json", "GOHOSTOS", "GOHOSTARCH"]))
-    dest = ROOT / "resources" / f"{system}-{arch}"
+    dest = ROOT / "desktop/resources" / f"{system}-{arch}"
     ext = {"darwin": "dylib", "linux": "so", "windows": "dll"}[system]
     libs = {"easytier": "libeasytier_core." + ext, "zerotier": "libzt." + ext}
     inputs = {"easytier": ("Cargo.lock", "burrow.rs"), "zerotier": ("zerotier.inc", "zerotier_sockets.inc")}

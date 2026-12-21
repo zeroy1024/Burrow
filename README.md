@@ -112,16 +112,16 @@ Choose English, Simplified Chinese, or the system language. Customize terminal c
 
 ## Architecture
 
-Burrow is written in Go. [The entry point](main.go) brings the [desktop UI](internal/desktop) and optional [local MCP server](internal/mcp) together in one process. [MyGo](https://github.com/egoist/mygo) powers the UI and [Ghostty VT](https://github.com/ghostty-org/ghostty) handles terminal emulation. MCP clients send requests over Streamable HTTP. Both paths meet in the [application layer](internal/app).
+Burrow is written in Go as a multi-module workspace (`core/` + `desktop/`, with reserved `ios/` and `android/` shells). [The desktop entry point](desktop/main.go) brings the [desktop UI](desktop/internal) and optional [local MCP server](core/mcp) together in one process. [MyGo](https://github.com/egoist/mygo) powers the desktop UI and [Ghostty VT](https://github.com/ghostty-org/ghostty) handles terminal emulation. MCP clients send requests over Streamable HTTP. Both paths meet in the [application layer](core/app).
 
 ![Burrow architecture. The desktop UI and MCP server share an application layer, four services for hosts, connections, transfers, and monitoring, and network and storage adapters](docs/architecture.svg)
 
-Consider a **file upload**. Dragging a file into a remote pane creates a [desktop job](internal/app/transfers.go). An [MCP upload](internal/app/mcp/backend.go) also checks the client's grants, directory scope, and policies. Both paths use the same [transfer queue](internal/service/transfer). Each job has an owner. An MCP client can only inspect or cancel jobs created with its key.
+Consider a **file upload**. Dragging a file into a remote pane creates a [desktop job](core/app/transfers.go). An [MCP upload](core/app/mcp/backend.go) also checks the client's grants, directory scope, and policies. Both paths use the same [transfer queue](core/internal/service/transfer). Each job has an owner. An MCP client can only inspect or cancel jobs created with its key.
 
-- The [MCP application module](internal/app/mcp) handles authorization, approval, and auditing. The desktop uses its [management interface](internal/app/mcpadmin) to manage keys and review requests.
-- The [services](internal/service) manage the catalog, connections, transfers, monitoring, remote desktops and plugins. The application layer coordinates them without cross-service imports.
-- [Infrastructure](internal/infra) implements network protocols, local file access, SQLite storage, the Vault, and data migration. [Domain models](internal/domain) describe connection profiles and workspace state. [Design packages](internal/design) define UI and terminal themes.
-- [Architecture tests](arch_test.go) enforce these boundaries. The core runs without MyGo, and the application layer has no dependency on the MCP HTTP adapter or SDK.
+- The [MCP application module](core/app/mcp) handles authorization, approval, and auditing. The desktop uses its [management interface](core/app/mcpadmin) to manage keys and review requests.
+- The [services](core/internal/service) manage the catalog, connections, transfers, monitoring, and remote desktops. The application layer coordinates them without cross-service imports.
+- [Infrastructure](core/internal/infra) implements network protocols, local file access, SQLite storage, the Vault, and data migration. [Domain models](core/domain) describe connection profiles and workspace state. [Design packages](core/design) define UI and terminal themes.
+- [Core](core/arch_test.go) and [desktop](desktop/arch_test.go) architecture tests enforce these boundaries. `core/` compiles with zero MyGo dependency, and the application layer has no dependency on the MCP HTTP adapter or SDK.
 
 ## Guides
 
@@ -145,7 +145,7 @@ mise run dev
 
 Development builds use a separate data directory. Run `mise run plugins:dev` once to build all seven packages, then `mise run dev` to start the app. Install local packages under Settings → Plugins. Subsequent launches reuse the packages. Use `mise run dev:plugins` to rebuild and launch in one step. See [native prerequisites](docs/mesh-gateways.md#building-from-source).
 
-- `mise run build` packages the app for the current platform. macOS builds bundle the precompiled layered icon [Assets.car](assets/Assets.car) (regenerate it from [AppIcon.icon](assets/AppIcon.icon) with Xcode 26+ `actool` when editing the layered icon) alongside a legacy `.icns` fallback for macOS 13+.
+- `mise run build` packages the app for the current platform. macOS builds bundle the precompiled layered icon [Assets.car](desktop/assets/Assets.car) (regenerate it from [AppIcon.icon](desktop/assets/AppIcon.icon) with Xcode 26+ `actool` when editing the layered icon) alongside a legacy `.icns` fallback for macOS 13+.
 - `mise run i18n` regenerates and checks localization resources after edits.
 - `mise run gate core mygo` runs the core and desktop tests without Docker or a foreground window.
 - `mise run gate -- --base origin/main` runs the background checks for the committed changes. See the [testing guide](docs/testing.md) for integration and desktop checks.

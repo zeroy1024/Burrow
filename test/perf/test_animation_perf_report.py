@@ -26,7 +26,7 @@ class AnimationPerfReportTests(unittest.TestCase):
     def test_workspace_probe_matches_desktop_sources(self):
         perf = runpy.run_path(Path(__file__).with_name("animation-perf.py"))
         native = perf["native_driver"]()
-        desktop = perf["REPO"] / "internal/desktop"
+        desktop = perf["REPO"] / "desktop/internal"
         menu = desktop / "shell/zz_docker_integration_probe.go"
         probe = self.directory / "shell-menu.go"
         probe.write_text(native.PROBE_SOURCE)

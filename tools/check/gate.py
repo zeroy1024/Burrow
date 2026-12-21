@@ -22,9 +22,10 @@ sys.path.insert(0, str(REPO / "test/fixtures"))
 import docker_fixtures
 
 
-CORE = ("./internal/domain/...", "./internal/design/...", "./internal/infra/...",
-        "./internal/service/...", "./internal/app/...", "./internal/mcp/...")
-DESKTOP = (".", "./assets", "./internal/desktop/...", "./test/e2e/terminal-pane")
+CORE_DIR = REPO / "core"
+DESKTOP_DIR = REPO / "desktop"
+CORE = ("./...",)
+DESKTOP = ("./...",)
 BACKGROUND = ("core", "mygo", "protocol", "mygo-integration")
 FOREGROUND = ("native", "mcp", "perf")
 ALL_LAYERS = BACKGROUND + FOREGROUND
@@ -34,7 +35,7 @@ def fixtures(kinds=(), *, scratch=None):
     return docker_fixtures.fixtures(kinds, scratch=scratch, env=check.clean_env())
 
 
-def go_tests(packages, *, env=None, integration=False, profile=None):
+def go_tests(packages, *, env=None, integration=False, profile=None, cwd=None):
     command = ["go", "test", "-json", "-count=1", "-timeout=10m"]
     if sys.platform != "win32" and os.environ.get("CGO_ENABLED") != "0":
         command.append("-race")
@@ -43,7 +44,7 @@ def go_tests(packages, *, env=None, integration=False, profile=None):
     if integration:
         command.append("-tags=integration")
     passed, skipped, failed = set(), [], []
-    with subprocess.Popen([*command, *packages], env=env or check.clean_env(),
+    with subprocess.Popen([*command, *packages], cwd=cwd or REPO, env=env or check.clean_env(),
                           stdout=subprocess.PIPE, text=True) as process:
         for line in process.stdout:
             if not line.startswith("{"):
@@ -75,12 +76,12 @@ def go_tests(packages, *, env=None, integration=False, profile=None):
     return len(passed)
 
 
-def integration_files(packages, *flags):
+def integration_files(packages, *flags, cwd=None):
     # Ask Go to evaluate platform and build constraints, including external tests.
     pattern = "".join('{{range .' + field + '}}{{$.Dir}}/{{.}}{{"\\n"}}{{end}}'
                       for field in ("TestGoFiles", "XTestGoFiles"))
     files = subprocess.check_output(["go", "list", *flags, "-f", pattern, *packages],
-                                    cwd=REPO, env=check.clean_env(), text=True)
+                                    cwd=cwd or REPO, env=check.clean_env(), text=True)
     return {Path(line) for line in files.splitlines() if line}
 
 
@@ -108,10 +109,12 @@ def mesh_protocol(library):
 def protocol(profile, *, zt_loopback=None):
     # Unrelated unit tests must not mask an empty integration suite.
     shared = CORE
-    tagged = integration_files(shared, "-tags=integration") - integration_files(shared)
+    core_dir = REPO / "core"
+    tagged = integration_files(shared, "-tags=integration", cwd=core_dir) - integration_files(shared, cwd=core_dir)
     packages, cases = set(), []
     for source in sorted(tagged):
-        packages.add("./" + source.parent.relative_to(REPO).as_posix())
+        rel = source.parent.relative_to(core_dir).as_posix()
+        packages.add("." if rel == "." else "./" + rel)
         cases.extend(re.findall(r"^func\s+(Test\w+)\s*\(", source.read_text(), re.MULTILINE))
     if not cases:
         raise RuntimeError("no integration cases found")
@@ -125,7 +128,7 @@ def protocol(profile, *, zt_loopback=None):
     with fixtures(("ftp", "ftps", "ftps_implicit", "gateways")) as env:
         env.pop("BURROW_FTP_RESUME_PART", None)
         count = go_tests(["-run=^(" + "|".join(cases) + ")$", *sorted(packages)],
-                         env=env, integration=True, profile=profile)
+                         env=env, integration=True, profile=profile, cwd=core_dir)
     count += completed
     if count != expected:
         raise RuntimeError(f"ran {count} of {expected} integration cases")
@@ -139,8 +142,9 @@ def require_macos(layer):
 
 def macos_template_path(output=None, *, env=None):
     arch = subprocess.check_output(["go", "env", "GOHOSTARCH"], cwd=REPO, env=env, text=True).strip()
-    config = json.loads((REPO / "mygo.json").read_text(encoding="utf-8"))
-    directory = Path(output) if output is not None else REPO / config["out"]
+    desktop_dir = REPO / "desktop"
+    config = json.loads((desktop_dir / "mygo.json").read_text(encoding="utf-8"))
+    directory = Path(output) if output is not None else (desktop_dir / config["out"]).resolve()
     return directory / f"darwin-{arch}" / f"{config['name']}.app"
 
 
@@ -150,7 +154,7 @@ def build_template():
     env.pop(repo_rules.PRIVATE_KEY, None)
     with tempfile.TemporaryDirectory(prefix="burrow-gate-template-") as directory:
         subprocess.run(["go", "tool", "mygo", "build", "-skip-dmg", "-sign", "-", "-o", directory],
-                       cwd=REPO, env=env, check=True)
+                       cwd=REPO / "desktop", env=env, check=True)
         template = macos_template_path(directory, env=env)
         if not template.is_dir():
             raise RuntimeError("native integration template was not built: " + str(template))
@@ -177,14 +181,14 @@ def mcp():
 def run_layer(layer, artifacts, *, zt_loopback=None):
     profile = artifacts / f"{layer}.cover"
     if layer == "core":
-        return go_tests(CORE, profile=profile)
+        return go_tests(CORE, profile=profile, cwd=REPO / "core")
     if layer == "mygo":
-        return go_tests(DESKTOP, profile=profile)
+        return go_tests(DESKTOP, profile=profile, cwd=REPO / "desktop")
     if layer == "protocol":
         return protocol(profile, zt_loopback=zt_loopback)
     if layer == "mygo-integration":
         with fixtures() as env:
-            return go_tests(["./test/e2e/terminal-pane"], env=env, integration=True)
+            return go_tests(["./test/terminal-pane"], env=env, integration=True, cwd=REPO / "desktop")
     if layer == "perf":
         check.run([sys.executable, "-B", "-u", "test/perf/animation-perf.py", "--output", str(artifacts / "perf")])
     elif layer == "native":
@@ -201,7 +205,7 @@ def affected_layers(paths, tag):
         return []
     # Keep the existing E2E path rules, including both desktop and MCP for shared changes.
     layers = {*BACKGROUND, *required}
-    if tag or any(p.startswith(("internal/desktop/", "internal/design/", "test/perf/")) for p in paths):
+    if tag or any(p.startswith(("desktop/", "core/design/", "test/perf/")) for p in paths):
         layers.add("perf")
     return [layer for layer in ALL_LAYERS if layer in layers]
 

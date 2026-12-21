@@ -28,22 +28,18 @@ def stage(folder, targets):
     # any signing material, app state or developer configuration.
     src = folder / "source"
     src.mkdir()
-    for file in ("main.go", "go.mod", "go.sum", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+    for file in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(ROOT / file, src / file)
-    for name in ("internal", "assets", "sdk"):
-        if (ROOT / name).is_dir():
-            shutil.copytree(ROOT / name, src / name,
-                            ignore=shutil.ignore_patterns("*_test.go", "signing", ".DS_Store"))
-    if (ROOT / "resources").is_dir():
-        shutil.copytree(ROOT / "resources", src / "resources",
-                        ignore=shutil.ignore_patterns(".DS_Store"))
+    for name in ("core", "desktop"):
+        shutil.copytree(ROOT / name, src / name,
+                        ignore=shutil.ignore_patterns("*_test.go", "signing", ".DS_Store"))
     windows = targets[0].startswith("windows/")
-    config = json.loads((ROOT / "mygo.json").read_text(encoding="utf-8"))
+    config = json.loads((ROOT / "desktop/mygo.json").read_text(encoding="utf-8"))
     config.update(name=NAME, identifier=IDENTIFIER, slug=NAME.lower().replace(" ", "-"), version="0.0.0")
     config.pop("updates", None)
     config["macos"]["signingIdentity"] = "-"
-    (src / "mygo.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-    paths = src / "internal/desktop/host/paths.go"
+    (src / "desktop/mygo.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    paths = src / "desktop/internal/host/paths.go"
     content = paths.read_text(encoding="utf-8")
     content = replace_once(content, "mygo.App.SetName(name)", 'name = "' + NAME + '"\n\tmygo.App.SetName(name)')
     if windows:
@@ -108,7 +104,7 @@ def main():
     src = stage(folder, targets)
     subprocess.run(["go", "tool", "mygo", "build", "-platform", ",".join(targets),
                     "-sign", "-", "-skip-dmg", "-skip-notarize", "-skip-installer",
-                    "-o", str(folder / "app")], cwd=src, env=env, check=True)
+                    "-o", str(folder / "app")], cwd=src / "desktop", env=env, check=True)
     if windows:
         for target in targets:
             verify_windows(folder, target.split("/")[1])

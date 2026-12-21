@@ -15,7 +15,7 @@ mise run plugins:dev -- --only rdp vnc jumpserver
 
 [原生运行库构建脚本](../tools/build/native.py)将原生库暂存到 `resources/<系统>-<架构>/`。[IronRDP 构建脚本](../tools/build/rdp.py)按 [Cargo.lock](../native/rdp/Cargo.lock) 编译当前目标，在 `.cache/rdp/` 缓存依赖和编译产物，向 `resources/<系统>-<架构>/` 写入动态库、`rdp-dependencies.json` 和 `rdp-licenses.txt`。源码、锁文件、构建脚本和三项输出的摘要均匹配时，直接复用已校验的组件。修改 Rust 后可运行 `python3 -B tools/build/native.py --rdp-only` 刷新资源。
 
-[OpenSSL 构建脚本](../native/rdp/openssl.py)校验 OpenSSL 4.1.1 源码包 SHA-256，在 `.cache/rdp/openssl` 下为目标平台编译静态库。需要 Perl 和 make（Windows 使用原生 Perl 和 MSVC nmake）。安装包无需额外的 OpenSSL 动态库。升级时同步更新版本、源码摘要和 [许可文件](../internal/desktop/licenses/openssl.txt)。
+[OpenSSL 构建脚本](../native/rdp/openssl.py)校验 OpenSSL 4.1.1 源码包 SHA-256，在 `.cache/rdp/openssl` 下为目标平台编译静态库。需要 Perl 和 make（Windows 使用原生 Perl 和 MSVC nmake）。安装包无需额外的 OpenSSL 动态库。升级时同步更新版本、源码摘要和 [许可文件](../desktop/licenses/openssl.txt)。
 
 打包其他操作系统时，先在目标系统用相同源码构建对应架构的原生组件。Windows 发布流程把两个目标目录交给 Linux 打包，检查 DLL 架构、源码和文件摘要。安装包用户无需安装 Rust。直接执行 `go run .` 不会准备或复制原生库，请用 `mise run dev:plugins` 测试直连 RDP。两种启动方式共用 Burrow Dev 数据。
 
@@ -41,8 +41,8 @@ python3 -B test/remote_p0/preview.py
 - 新建时切换协议会清除不兼容的凭据。手填端口保留，默认端口随协议改变。已有桌面配置要更换协议时新建连接。连接测试会发起真实登录，然后断开。
 - 直连 RDP 使用内置 OpenSSL，默认仅允许 TLS 1.2 和 1.3。测试连接和正式连接遇到不支持的 TLS 版本或签名时均弹窗提示。点击「前往设置」定位到「高级 → 旧版 TLS」，包围标签、开关和说明文字的主题色圆角边框闪烁两次，不自动开启。减少动态效果时短暂显示静态描边。若服务器收到 ClientHello 后立即重置连接，先检查网络和服务器策略，不能仅凭重置判定版本不兼容。
 - 「旧版 TLS」按主机配置，新建和复制时默认关闭。开启后仍优先协商较新版本，允许 TLS 1.0、1.1 和旧握手签名（包括 TLS 1.2 的 RSA-SHA1），降低 TLS 1.0 CBC 记录保护。保留 NLA 和证书校验，不自动重试密码。[旧协议已弃用](https://www.rfc-editor.org/rfc/rfc8996.html)，建议优先升级服务器。
-- RDP 和加密 VNC 在提交密码前验证 TLS。默认用系统证书链和主机名。对于未受信任的证书，先通过独立渠道核对指纹。已保存的主机可选择「仅本次信任」或「信任并保存」。后者立即固定该主机的指纹。测试连接时，指纹只填入当前表单，保存主机后才生效。快速连接只能单次信任。可在高级选项查看、清除或修改叶证书 SHA-256，格式为 64 位十六进制或按字节用冒号分隔。过期、尚未生效或与固定指纹不符会终止连接。见[校验实现](../internal/infra/desktoptls/)和 [Go TLS](https://pkg.go.dev/crypto/tls)。
-- 直连 RDP 的 [Go 适配层](../internal/infra/rdp/)在拨号前校验组件及 ABI 3。只从已校验的插件版本目录加载 `burrow_rdp.dylib`、`burrow_rdp.dll` 或 `burrow_rdp.so`。组件缺失时其余会话仍可用。[Rust 适配层](../native/rdp/)默认导出五个正式接口（ABI 3），只有独立探针启用 `probe` 特性。
+- RDP 和加密 VNC 在提交密码前验证 TLS。默认用系统证书链和主机名。对于未受信任的证书，先通过独立渠道核对指纹。已保存的主机可选择「仅本次信任」或「信任并保存」。后者立即固定该主机的指纹。测试连接时，指纹只填入当前表单，保存主机后才生效。快速连接只能单次信任。可在高级选项查看、清除或修改叶证书 SHA-256，格式为 64 位十六进制或按字节用冒号分隔。过期、尚未生效或与固定指纹不符会终止连接。见[校验实现](../core/internal/infra/desktoptls/)和 [Go TLS](https://pkg.go.dev/crypto/tls)。
+- 直连 RDP 的 [Go 适配层](../core/internal/infra/rdp/)在拨号前校验组件及 ABI 3。只从已校验的插件版本目录加载 `burrow_rdp.dylib`、`burrow_rdp.dll` 或 `burrow_rdp.so`。组件缺失时其余会话仍可用。[Rust 适配层](../native/rdp/)默认导出五个正式接口（ABI 3），只有独立探针启用 `probe` 特性。
 
 ## 显示和输入
 
@@ -66,7 +66,7 @@ RDP 默认优先发送本地输入法提交的文字。勾选「物理键盘」�
 
 ## 数据和回退
 
-[本地来源配置](../internal/app/jumpserver.go)写入 `jumpserver.sources`。普通 SSH 工作区继续写 V2。包含桌面或受管窗格时写 V3。从 V2 切换的事务把先前的布局与端点副本保存在 `workspace.preRemote.v2`。新布局校验或写入失败时，旧数据保持不变。该设置仅保留旧布局信息，无法代替整个数据库和保险库的降级备份。旧版客户端不识别 V3。
+[本地来源配置](../core/app/jumpserver.go)写入 `jumpserver.sources`。普通 SSH 工作区继续写 V2。包含桌面或受管窗格时写 V3。从 V2 切换的事务把先前的布局与端点副本保存在 `workspace.preRemote.v2`。新布局校验或写入失败时，旧数据保持不变。该设置仅保留旧布局信息，无法代替整个数据库和保险库的降级备份。旧版客户端不识别 V3。
 
 受管叶子只包含来源、身份、组织、资产、协议和托管账户引用。重启后新窗格离线显示，用户发起连接时重新授权。令牌、一次性验证码、审批内容和画面不进工作区。受管窗格和本地桌面都不能通过现有 MCP 的 SSH 或文件工具访问。
 
@@ -101,11 +101,11 @@ sh test/e2e/desktop-integration/measure.sh
 | --- | --- |
 | P0、P1 | 四项[早期探针](../test/remote_p0/README.zh.md)连续 30 轮。离屏覆盖分屏、缩放、焦点、协议切换、只读、取消、失焦释放和迟到事件。真实 SSH 终端输入和 RDP/VNC 同屏，另有一个未登录的受管占位。重启后恢复 V3，另测写入失败回滚 |
 | P2、P5 | [Core 与 Koko 5.2.1 CE](../test/e2e/jumpserver-integration/compose.yml)验证了密码登录、登录 OTP、组织与授权目录、节点、收藏、资产审批拒绝/取消/通过和资产 OTP。实际 Koko SSH 收发，Lion RDP/VNC 变色、指针、按键、双向文本剪贴板。三条路径均验证管理员锁定、恢复、强制终止和撤权后阻止重连。[服务端校验](../test/e2e/jumpserver-integration/audit.py)读取 SSH 命令与压缩录像标记，并检查图形录像分片中的 `size` 和 `sync` |
-| P3 | [TigerVNC 和 x11vnc](../internal/infra/vnc/integration_test.go)覆盖 Raw、Hextile、ZRLE、Tight 和自动选择，校验首帧、增量、颜色、鼠标和键盘。TigerVNC 另测 VeNCrypt 两种 X509 方式与 UTF-8 剪贴板，x11vnc 使用传统剪贴板。另有 [guacd 代理联测](../internal/infra/lion/) |
-| P4 | [独立的 CredSSP 测试](../native/rdp/src/desktop.rs)与内存服务端完成 HYBRID 和 HYBRID_EX 交互，拒绝错误公钥或密码。[xrdp 联测](../internal/infra/rdp/integration_test.go)在 TLS 1.3 和仅支持 TLS 1.0 的环境验证证书、首帧、键鼠、动态尺寸和中文剪贴板。默认拒绝 TLS 1.0，开启兼容后仍拒绝错误指纹和 NLA 自动降级。xrdp 的能力声明参见[上游实现](https://github.com/neutrinolabs/xrdp/blob/v0.9.24/libxrdp/libxrdp.c#L1145) |
-| P6 | [SSH 网关联测](../internal/app/desktop_integration_test.go)验证私网 RDP 和加密 VNC 共享一条 SSH 传输，租约从 2 退到 0。[桌面压力测试](../internal/desktop/views/ssh/desktop_integration_test.go)对 TigerVNC 和 xrdp 各重连 100 次。四窗格含两路 xrdp、TigerVNC 和 x11vnc，循环切换焦点及显隐，检查四块画面的实际像素，并到当前焦点窗格的 X 服务器核对指针坐标 |
+| P3 | [TigerVNC 和 x11vnc](../core/internal/infra/vnc/integration_test.go)覆盖 Raw、Hextile、ZRLE、Tight 和自动选择，校验首帧、增量、颜色、鼠标和键盘。TigerVNC 另测 VeNCrypt 两种 X509 方式与 UTF-8 剪贴板，x11vnc 使用传统剪贴板。另有 [guacd 代理联测](../core/internal/infra/lion/) |
+| P4 | [独立的 CredSSP 测试](../native/rdp/src/desktop.rs)与内存服务端完成 HYBRID 和 HYBRID_EX 交互，拒绝错误公钥或密码。[xrdp 联测](../core/internal/infra/rdp/integration_test.go)在 TLS 1.3 和仅支持 TLS 1.0 的环境验证证书、首帧、键鼠、动态尺寸和中文剪贴板。默认拒绝 TLS 1.0，开启兼容后仍拒绝错误指纹和 NLA 自动降级。xrdp 的能力声明参见[上游实现](https://github.com/neutrinolabs/xrdp/blob/v0.9.24/libxrdp/libxrdp.c#L1145) |
+| P6 | [SSH 网关联测](../core/app/desktop_integration_test.go)验证私网 RDP 和加密 VNC 共享一条 SSH 传输，租约从 2 退到 0。[桌面压力测试](../desktop/internal/views/ssh/desktop_integration_test.go)对 TigerVNC 和 xrdp 各重连 100 次。四窗格含两路 xrdp、TigerVNC 和 x11vnc，循环切换焦点及显隐，检查四块画面的实际像素，并到当前焦点窗格的 X 服务器核对指针坐标 |
 
-[完整窗口联测](../internal/desktop/shell/jumpserver_integration_test.go)用 MyGo 离屏驱动操作实际表单和侧栏。通过密码登录、选择托管账户、填写审批理由，检查终端输入在 SSH 资产上产生的随机标记。将两个图形标签拖入终端分屏，在缩放后的桌面上点击 X11 窗口，确认两边都从绿色变为蓝色。切换 RDP 为动态分辨率，校验服务端报告尺寸与窗格像素尺寸一致。保留一张额外的待审批工单再退出。确认三路连接断开，身份和资产标签消失，布局仍保留可重新解析的引用。检查 Core 数据库确认[工单已关闭](../test/e2e/jumpserver-integration/review.py)。退出后再次打开已保存的站点，勾选保存密码并使用动态验证码重新登录。再次退出后验证从 Vault 读取密码，仍需输入新的动态验证码才能加载授权列表。另在独立测试进程中检查 Core 记录和撤权结果。
+[完整窗口联测](../desktop/internal/shell/jumpserver_integration_test.go)用 MyGo 离屏驱动操作实际表单和侧栏。通过密码登录、选择托管账户、填写审批理由，检查终端输入在 SSH 资产上产生的随机标记。将两个图形标签拖入终端分屏，在缩放后的桌面上点击 X11 窗口，确认两边都从绿色变为蓝色。切换 RDP 为动态分辨率，校验服务端报告尺寸与窗格像素尺寸一致。保留一张额外的待审批工单再退出。确认三路连接断开，身份和资产标签消失，布局仍保留可重新解析的引用。检查 Core 数据库确认[工单已关闭](../test/e2e/jumpserver-integration/review.py)。退出后再次打开已保存的站点，勾选保存密码并使用动态验证码重新登录。再次退出后验证从 Vault 读取密码，仍需输入新的动态验证码才能加载授权列表。另在独立测试进程中检查 Core 记录和撤权结果。
 
 2026-12-17，macOS arm64 通过正式 ABI 2 动态库直连 Windows 测试机，逐台验证固定证书、NLA、会话激活和 1280×720 桌面首帧。Windows 11 使用默认设置，Windows 7、Server 2008 和 Server 2012 仅对对应连接开启旧版兼容。测试未操作远端桌面。macOS 和 Linux arm64 客户端均用实际动态库通过了 TLS 1.0–1.3 协商、SNI、取消、指纹拒绝和握手重置测试。四台实机使用错误指纹时均在读取凭据前被拒绝。Windows 客户端仍需原生验收。以下打包记录来自切换 OpenSSL 前的版本。
 
@@ -145,7 +145,7 @@ macOS arm64 客户端以 1280 × 720 测试一台 Windows Server 2008 R2。关�
 
 ### 性能样本
 
-[测量程序](../internal/desktop/views/ssh/desktop_measure_test.go)使用 P0 release 组件，每组预热 4 次后计 40 次。点击位于容器中的 X11 窗口，以 Go 收到正确变色像素为终点，未包含 GPU 提交、垂直同步或公网延迟。输入测试的内存为同一协议进程依次运行三档分辨率时的累计峰值，未计入 Docker 容器。
+[测量程序](../desktop/internal/views/ssh/desktop_measure_test.go)使用 P0 release 组件，每组预热 4 次后计 40 次。点击位于容器中的 X11 窗口，以 Go 收到正确变色像素为终点，未包含 GPU 提交、垂直同步或公网延迟。输入测试的内存为同一协议进程依次运行三档分辨率时的累计峰值，未计入 Docker 容器。
 
 | 分辨率 | TigerVNC P50 / P95（毫秒） | xrdp P50 / P95（毫秒） | TigerVNC / xrdp 峰值 RSS（MiB） |
 | --- | --- | --- | --- |

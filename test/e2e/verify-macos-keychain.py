@@ -137,7 +137,7 @@ def signature(bundle):
 def main():
     if sys.platform != "darwin":
         raise RuntimeError("This verification requires macOS")
-    config = json.loads((ROOT / "mygo.json").read_text())
+    config = json.loads((ROOT / "desktop/mygo.json").read_text())
     identity = config["macos"].get("signingIdentity")
     if not identity or identity == "-":
         raise RuntimeError("Set up the fixed signing identity first")
@@ -168,7 +168,7 @@ def main():
         signing = ["codesign", "--force", "--options", "runtime", "--timestamp=none",
                    "--keychain", signing_keychain, "--sign", identity]
         if config["macos"].get("entitlements"):
-            signing += ["--entitlements", str(ROOT / config["macos"]["entitlements"])]
+            signing += ["--entitlements", str(ROOT / "desktop" / config["macos"]["entitlements"])]
         run([*signing, str(bundle)])
         run(["codesign", "--verify", "--strict", str(bundle)])
         signatures.append(signature(bundle))

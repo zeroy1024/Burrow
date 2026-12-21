@@ -12,4 +12,4 @@ case "$(uname -s)" in
 esac
 cargo build --locked --no-default-features --features probe --manifest-path native/rdp/Cargo.toml
 export BURROW_P0_LIB="$CARGO_TARGET_DIR/debug/libburrow_rdp.$ext"
-go test -tags remote_p0 -mod=readonly -race -timeout 120s -count="${P0_COUNT:-1}" "$@" ./test/remote_p0
+(cd core && GOWORK=off go test -tags remote_p0 -mod=readonly -race -timeout 120s -count="${P0_COUNT:-1}" "$@" ./test/remote_p0)

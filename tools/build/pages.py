@@ -42,7 +42,7 @@ def stage_site(root, site, release):
     # Leave historical versions in the feature descriptions alone.
     html = re.sub(r'/releases/tag/v\d+\.\d+\.\d+"', f'/releases/tag/{tag}"', html)
     html = re.sub(r">v\d+\.\d+\.\d+<", f">{tag}<", html)
-    (site / "index.html").write_text(html.replace("../assets/", "./assets/"), encoding="utf-8")
+    (site / "index.html").write_text(html.replace("../desktop/assets/", "./assets/"), encoding="utf-8")
     app = (root / "website/app.js").read_text(encoding="utf-8")
     app = app.replace("../docs/screenshots/readme/", "./screenshots/")
     marker = "const releasedAssets = null;"
@@ -54,7 +54,7 @@ def stage_site(root, site, release):
         shutil.copyfile(root / "website" / name, site / name)
 
     (site / "assets").mkdir(parents=True)
-    shutil.copyfile(root / "assets/icon.png", site / "assets/icon.png")
+    shutil.copyfile(root / "desktop/assets/icon.png", site / "assets/icon.png")
 
     screenshots = (
         "ssh-dark", "ssh-light", "files", "files-dark", "forward", "forward-light",

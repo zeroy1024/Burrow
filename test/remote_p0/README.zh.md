@@ -19,10 +19,10 @@ P0_COUNT=30 sh test/remote_p0/run.sh
 
 | 验证 | 实际运行 | 尚未证明 |
 | --- | --- | --- |
-| [IronRDP](iron_test.go) | purego 加载 [Rust cdylib](../../native/rdp/src/probe.rs)。真实 Burrow 网关池和 SOCKS5 客户端通过 net.Pipe 连接模拟对端。IronRDP 生成 X.224 请求、处理 HYBRID 响应，Go 校验 TLS，状态机到达 CredSSP 入口。拒绝错误主机名、传统 RDP 和仅 TLS，释放路由引用 | 没有执行 CredSSP 凭据交换、Windows 登录或真实跳板连接 |
-| [密码登录](login_test.go) | 使用正式客户端向本地 HTTPS 站点认证并读取身份和组织。拒绝重定向与无权访问 | 实际 Core、MFA 和审批由 Docker 联测覆盖 |
-| [Koko](koko_test.go) | 本地 WSS 协商 JMS-KOKO，模拟 CONNECT、创建终端、按键输入和中文输出。验证 [Luna 二进制封装](https://github.com/jumpserver/luna/blob/26afc7c96535a826ee75ed4f21d3b4d75466236f/ui/koko/composables/terminal/envelope.ts) 的长度、消息类型和终端 ID | 未验证真实入口、令牌、VT 接入、尺寸变化、心跳和审计 |
-| [Lion](lion_test.go) | 本地 WSS 发送完整指令批次，验证 Unicode 长度、带分隔符的 JSON、旧式 png 指令、sync 回应，以及暂停、恢复、过期、恢复授权对粘贴判定的影响 | 未实现完整指令流、跨帧重组、图层、输入发送或真实 Lion 录像验证 |
+| [IronRDP](../../core/test/remote_p0/iron_test.go) | purego 加载 [Rust cdylib](../../native/rdp/src/probe.rs)。真实 Burrow 网关池和 SOCKS5 客户端通过 net.Pipe 连接模拟对端。IronRDP 生成 X.224 请求、处理 HYBRID 响应，Go 校验 TLS，状态机到达 CredSSP 入口。拒绝错误主机名、传统 RDP 和仅 TLS，释放路由引用 | 没有执行 CredSSP 凭据交换、Windows 登录或真实跳板连接 |
+| [密码登录](../../core/test/remote_p0/login_test.go) | 使用正式客户端向本地 HTTPS 站点认证并读取身份和组织。拒绝重定向与无权访问 | 实际 Core、MFA 和审批由 Docker 联测覆盖 |
+| [Koko](../../core/test/remote_p0/koko_test.go) | 本地 WSS 协商 JMS-KOKO，模拟 CONNECT、创建终端、按键输入和中文输出。验证 [Luna 二进制封装](https://github.com/jumpserver/luna/blob/26afc7c96535a826ee75ed4f21d3b4d75466236f/ui/koko/composables/terminal/envelope.ts) 的长度、消息类型和终端 ID | 未验证真实入口、令牌、VT 接入、尺寸变化、心跳和审计 |
+| [Lion](../../core/test/remote_p0/lion_test.go) | 本地 WSS 发送完整指令批次，验证 Unicode 长度、带分隔符的 JSON、旧式 png 指令、sync 回应，以及暂停、恢复、过期、恢复授权对粘贴判定的影响 | 未实现完整指令流、跨帧重组、图层、输入发送或真实 Lion 录像验证 |
 
 IronRDP 位图和 Lion PNG 是独立构造的 2×1 红绿样本，均经 MyGo Bitmap.Update 和离屏渲染校验像素。该结果只验证像素格式和显示接口。未测真实首帧、GPU 上传、吞吐或延迟。模拟服务使用固定协议子集，不能推导部署兼容性。
 

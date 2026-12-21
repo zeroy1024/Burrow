@@ -73,6 +73,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
     steps:
       - name: 检出待打包版本
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -94,7 +95,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -102,18 +103,22 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
       - name: 检查语言资源、静态检查与测试
         run: |
           python3 tools/check/i18n.py
-          go tool mygo i18n check
-          go tool mygo generate
-          git diff --exit-code -- internal/desktop/locales/catalog_gen.go
-          go vet ./...
-          go test -race -timeout=10m ./...
+          (cd desktop && go tool mygo i18n check && go tool mygo generate)
+          git diff --exit-code -- desktop/internal/locales/catalog_gen.go
+          for mod in core desktop; do
+            (
+              cd "$mod"
+              go vet ./...
+              go test -race -timeout=10m ./...
+            )
+          done
 
   windows-native-amd64:
     name: Windows AMD64 原生运行库与实库校验
@@ -123,6 +128,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
       CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -146,22 +152,22 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/windows-amd64/libeasytier_core.dll
-            resources/windows-amd64/libzt.dll
+            desktop/resources/windows-amd64/libeasytier_core.dll
+            desktop/resources/windows-amd64/libzt.dll
             .cache/mesh/easytier-windows-amd64.stamp
             .cache/mesh/zerotier-windows-amd64.stamp
-          key: native-mesh-v1-windows-amd64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+          key: native-mesh-v2-windows-amd64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
 
       - name: 缓存 Windows AMD64 RDP 原生库
         id: cache-rdp
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/windows-amd64/burrow_rdp.dll
-            resources/windows-amd64/rdp-dependencies.json
-            resources/windows-amd64/rdp-licenses.txt
+            desktop/resources/windows-amd64/burrow_rdp.dll
+            desktop/resources/windows-amd64/rdp-dependencies.json
+            desktop/resources/windows-amd64/rdp-licenses.txt
             .cache/rdp/windows-amd64.stamp
-          key: native-rdp-v1-windows-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-windows-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 Windows AMD64 OpenSSL 静态库
         if: steps.cache-rdp.outputs.cache-hit != 'true'
@@ -174,7 +180,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -182,7 +188,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
@@ -209,17 +215,22 @@ jobs:
           }
           python -B tools/build/native.py --platform windows --arch amd64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:BURROW_RDP_LIB = (Resolve-Path 'resources\windows-amd64\burrow_rdp.dll').Path
-          go test -tags rdptls -count=1 -run '^TestOpenSSL' ./internal/infra/rdp
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:BURROW_RDP_LIB = (Resolve-Path 'desktop\resources\windows-amd64\burrow_rdp.dll').Path
+          Push-Location core
+          try {
+            go test -tags rdptls -count=1 -run '^TestOpenSSL' ./internal/infra/rdp
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-native-amd64
           path: |
-            resources/windows-amd64/*.dll
-            resources/windows-amd64/rdp-dependencies.json
-            resources/windows-amd64/rdp-licenses.txt
+            desktop/resources/windows-amd64/*.dll
+            desktop/resources/windows-amd64/rdp-dependencies.json
+            desktop/resources/windows-amd64/rdp-licenses.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -231,6 +242,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
       CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -254,22 +266,22 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/windows-arm64/libeasytier_core.dll
-            resources/windows-arm64/libzt.dll
+            desktop/resources/windows-arm64/libeasytier_core.dll
+            desktop/resources/windows-arm64/libzt.dll
             .cache/mesh/easytier-windows-arm64.stamp
             .cache/mesh/zerotier-windows-arm64.stamp
-          key: native-mesh-v1-windows-arm64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+          key: native-mesh-v2-windows-arm64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
 
       - name: 缓存 Windows ARM64 RDP 原生库
         id: cache-rdp
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/windows-arm64/burrow_rdp.dll
-            resources/windows-arm64/rdp-dependencies.json
-            resources/windows-arm64/rdp-licenses.txt
+            desktop/resources/windows-arm64/burrow_rdp.dll
+            desktop/resources/windows-arm64/rdp-dependencies.json
+            desktop/resources/windows-arm64/rdp-licenses.txt
             .cache/rdp/windows-arm64.stamp
-          key: native-rdp-v1-windows-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-windows-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 Windows ARM64 OpenSSL 静态库
         if: steps.cache-rdp.outputs.cache-hit != 'true'
@@ -282,7 +294,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -290,7 +302,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
@@ -325,17 +337,22 @@ jobs:
           }
           python -B tools/build/native.py --platform windows --arch arm64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:BURROW_RDP_LIB = (Resolve-Path 'resources\windows-arm64\burrow_rdp.dll').Path
-          go test -tags rdptls -count=1 -run '^TestOpenSSL' ./internal/infra/rdp
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:BURROW_RDP_LIB = (Resolve-Path 'desktop\resources\windows-arm64\burrow_rdp.dll').Path
+          Push-Location core
+          try {
+            go test -tags rdptls -count=1 -run '^TestOpenSSL' ./internal/infra/rdp
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-native-arm64
           path: |
-            resources/windows-arm64/*.dll
-            resources/windows-arm64/rdp-dependencies.json
-            resources/windows-arm64/rdp-licenses.txt
+            desktop/resources/windows-arm64/*.dll
+            desktop/resources/windows-arm64/rdp-dependencies.json
+            desktop/resources/windows-arm64/rdp-licenses.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -353,6 +370,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
       CGO_ENABLED: '0'
     steps:
       - name: 检出代码
@@ -380,7 +398,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -388,7 +406,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-pkg-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-pkg-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-pkg-windows-${{ runner.os }}-${{ runner.arch }}-
 
@@ -396,9 +414,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p resources/windows-amd64 resources/windows-arm64
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-native-amd64 --dir resources/windows-amd64
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-native-arm64 --dir resources/windows-arm64
+          mkdir -p desktop/resources/windows-amd64 desktop/resources/windows-arm64
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-native-amd64 --dir desktop/resources/windows-amd64
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-native-arm64 --dir desktop/resources/windows-arm64
 
       - name: 构建 Windows 产物
         env:
@@ -415,9 +433,10 @@ jobs:
           import subprocess
           import tempfile
 
-          config = json.loads(Path("mygo.json").read_text(encoding="utf-8"))
+          config = json.loads(Path("desktop/mygo.json").read_text(encoding="utf-8"))
+          out_root = (Path("desktop") / config["out"]).resolve()
           for arch in ("amd64", "arm64"):
-              output = Path(config["out"]) / f"windows-{arch}"
+              output = out_root / f"windows-{arch}"
               installer = output / f"{config['slug']}-setup-{config['version']}-{arch}.exe"
               if not installer.is_file() or installer.stat().st_size == 0:
                   raise SystemExit(f"Missing or empty installer: {installer}")
@@ -434,7 +453,7 @@ jobs:
               if manifest["version"] != config["version"] or archive.stat().st_size != manifest["size"]:
                   raise SystemExit(f"Update manifest differs from the build: windows-{arch}")
           PY
-          go run ./tools/check/verify_update_sig mygo.json build/windows-amd64/update-windows-amd64.json build/windows-arm64/update-windows-arm64.json
+          go run tools/check/verify_update_sig/main.go desktop/mygo.json build/windows-amd64/update-windows-amd64.json build/windows-arm64/update-windows-arm64.json
 
       - name: 保存 Windows 产物
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -459,6 +478,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -481,44 +501,44 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/darwin-arm64/libeasytier_core.dylib
-            resources/darwin-arm64/libzt.dylib
+            desktop/resources/darwin-arm64/libeasytier_core.dylib
+            desktop/resources/darwin-arm64/libzt.dylib
             .cache/mesh/easytier-darwin-arm64.stamp
             .cache/mesh/zerotier-darwin-arm64.stamp
-          key: native-mesh-v1-darwin-arm64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+          key: native-mesh-v2-darwin-arm64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
 
       - name: 缓存 macOS ARM64 RDP 原生库
         id: cache-rdp-arm64
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/darwin-arm64/burrow_rdp.dylib
-            resources/darwin-arm64/rdp-dependencies.json
-            resources/darwin-arm64/rdp-licenses.txt
+            desktop/resources/darwin-arm64/burrow_rdp.dylib
+            desktop/resources/darwin-arm64/rdp-dependencies.json
+            desktop/resources/darwin-arm64/rdp-licenses.txt
             .cache/rdp/darwin-arm64.stamp
-          key: native-rdp-v1-darwin-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-darwin-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 macOS Intel 组网原生库
         id: cache-mesh-amd64
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/darwin-amd64/libeasytier_core.dylib
-            resources/darwin-amd64/libzt.dylib
+            desktop/resources/darwin-amd64/libeasytier_core.dylib
+            desktop/resources/darwin-amd64/libzt.dylib
             .cache/mesh/easytier-darwin-amd64.stamp
             .cache/mesh/zerotier-darwin-amd64.stamp
-          key: native-mesh-v1-darwin-amd64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+          key: native-mesh-v2-darwin-amd64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
 
       - name: 缓存 macOS Intel RDP 原生库
         id: cache-rdp-amd64
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/darwin-amd64/burrow_rdp.dylib
-            resources/darwin-amd64/rdp-dependencies.json
-            resources/darwin-amd64/rdp-licenses.txt
+            desktop/resources/darwin-amd64/burrow_rdp.dylib
+            desktop/resources/darwin-amd64/rdp-dependencies.json
+            desktop/resources/darwin-amd64/rdp-licenses.txt
             .cache/rdp/darwin-amd64.stamp
-          key: native-rdp-v1-darwin-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-darwin-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 macOS OpenSSL 静态库
         if: steps.cache-rdp-arm64.outputs.cache-hit != 'true' || steps.cache-rdp-amd64.outputs.cache-hit != 'true'
@@ -531,7 +551,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -539,7 +559,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-pkg-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-pkg-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-pkg-macos-${{ runner.os }}-${{ runner.arch }}-
 
@@ -564,11 +584,12 @@ jobs:
       - name: 编译并校验 macOS 双架构原生运行库
         run: |
           python3 -B tools/build/native.py --platform darwin --arch arm64
-          BURROW_RDP_LIB="$PWD/resources/darwin-arm64/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+          rdp_arm64="$PWD/desktop/resources/darwin-arm64/burrow_rdp.dylib"
+          (cd core && BURROW_RDP_LIB="$rdp_arm64" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)
           python3 -B tools/build/native.py --platform darwin --arch amd64
           if arch -x86_64 /usr/bin/true 2>/dev/null; then
-            GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go test -tags rdptls -c -o "$RUNNER_TEMP/rdp-amd64.test" ./internal/infra/rdp
-            BURROW_RDP_LIB="$PWD/resources/darwin-amd64/burrow_rdp.dylib" arch -x86_64 "$RUNNER_TEMP/rdp-amd64.test" -test.run "^TestOpenSSL" -test.count=1
+            (cd core && GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go test -tags rdptls -c -o "$RUNNER_TEMP/rdp-amd64.test" ./internal/infra/rdp)
+            BURROW_RDP_LIB="$PWD/desktop/resources/darwin-amd64/burrow_rdp.dylib" arch -x86_64 "$RUNNER_TEMP/rdp-amd64.test" -test.run "^TestOpenSSL" -test.count=1
           else
             echo "Rosetta 2 unavailable on macos-15; Intel TestOpenSSL is covered by check.yml macos-amd64"
           fi
@@ -623,14 +644,15 @@ jobs:
           import subprocess
           import tempfile
 
-          config = json.loads(Path("mygo.json").read_text(encoding="utf-8"))
+          config = json.loads(Path("desktop/mygo.json").read_text(encoding="utf-8"))
+          out_root = (Path("desktop") / config["out"]).resolve()
           expected_slices = {
               "arm64": {"arm64"},
               "amd64": {"x86_64"},
               "universal": {"arm64", "x86_64"},
           }
           for arch in ("arm64", "amd64", "universal"):
-              output = Path(config["out"]) / f"darwin-{arch}"
+              output = out_root / f"darwin-{arch}"
               app_path = output / f"{config['name']}.app"
               subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app_path)], check=True)
               with tempfile.TemporaryDirectory(prefix=f"burrow-codesign-{arch}-") as cert_dir:
@@ -671,7 +693,7 @@ jobs:
               if manifest["version"] != config["version"] or archive.stat().st_size != manifest["size"]:
                   raise SystemExit(f"Update manifest differs from the build: darwin-{arch}")
           PY
-          go run ./tools/check/verify_update_sig mygo.json \
+          go run tools/check/verify_update_sig/main.go desktop/mygo.json \
             build/darwin-arm64/update-darwin-arm64.json \
             build/darwin-amd64/update-darwin-amd64.json \
             build/darwin-universal/update-darwin-universal.json
@@ -719,6 +741,7 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOWORK: off
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -741,22 +764,22 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/linux-${{ matrix.arch }}/libeasytier_core.so
-            resources/linux-${{ matrix.arch }}/libzt.so
+            desktop/resources/linux-${{ matrix.arch }}/libeasytier_core.so
+            desktop/resources/linux-${{ matrix.arch }}/libzt.so
             .cache/mesh/easytier-linux-${{ matrix.arch }}.stamp
             .cache/mesh/zerotier-linux-${{ matrix.arch }}.stamp
-          key: native-mesh-v1-linux-${{ matrix.arch }}-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+          key: native-mesh-v2-linux-${{ matrix.arch }}-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
 
       - name: 缓存 Linux ${{ matrix.arch }} RDP 原生库
         id: cache-rdp
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            resources/linux-${{ matrix.arch }}/burrow_rdp.so
-            resources/linux-${{ matrix.arch }}/rdp-dependencies.json
-            resources/linux-${{ matrix.arch }}/rdp-licenses.txt
+            desktop/resources/linux-${{ matrix.arch }}/burrow_rdp.so
+            desktop/resources/linux-${{ matrix.arch }}/rdp-dependencies.json
+            desktop/resources/linux-${{ matrix.arch }}/rdp-licenses.txt
             .cache/rdp/linux-${{ matrix.arch }}.stamp
-          key: native-rdp-v1-linux-${{ matrix.arch }}-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+          key: native-rdp-v2-linux-${{ matrix.arch }}-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'desktop/licenses/openssl.txt') }}
 
       - name: 缓存 Linux ${{ matrix.arch }} OpenSSL 静态库
         if: steps.cache-rdp.outputs.cache-hit != 'true'
@@ -769,7 +792,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
-          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum') }}
           restore-keys: |
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
@@ -777,7 +800,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
-          key: gobuild-v1-pkg-linux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: gobuild-v1-pkg-linux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/go.sum', 'desktop/go.sum', 'mise.toml') }}
           restore-keys: |
             gobuild-v1-pkg-linux-${{ runner.os }}-${{ runner.arch }}-
 
@@ -793,7 +816,8 @@ jobs:
       - name: 编译并校验 Linux ${{ matrix.arch }} 原生运行库
         run: |
           python3 -B tools/build/native.py --platform linux --arch ${{ matrix.arch }}
-          BURROW_RDP_LIB="$PWD/resources/linux-${{ matrix.arch }}/burrow_rdp.so" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+          rdp_lib="$PWD/desktop/resources/linux-${{ matrix.arch }}/burrow_rdp.so"
+          (cd core && BURROW_RDP_LIB="$rdp_lib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)
 
       - name: 构建 Linux ${{ matrix.arch }} 安装包与更新归档
         env:
@@ -812,9 +836,9 @@ jobs:
 
           arch = "${{ matrix.arch }}"
           rpm_arch = "${{ matrix.rpm_arch }}"
-          config = json.loads(Path("mygo.json").read_text(encoding="utf-8"))
+          config = json.loads(Path("desktop/mygo.json").read_text(encoding="utf-8"))
           version, slug = config["version"], config["slug"]
-          output = Path(config["out"]) / f"linux-{arch}"
+          output = (Path("desktop") / config["out"]).resolve() / f"linux-{arch}"
           deb = output / f"{slug}_{version}_{arch}.deb"
           rpm = output / f"{slug}-{version}-1.{rpm_arch}.rpm"
           tar = output / f"{slug}-{version}-linux-{arch}.tar.gz"
@@ -829,7 +853,7 @@ jobs:
           subprocess.run([sys.executable, "-B", "tools/check/linux_smoke.py", "--arch", arch, "--deb", str(deb)], check=True)
           subprocess.run([sys.executable, "-B", "tools/check/linux_smoke.py", "--arch", arch, "--tar", str(tar), "--no-gui"], check=True)
           PY
-          go run ./tools/check/verify_update_sig mygo.json "build/linux-${{ matrix.arch }}/update-linux-${{ matrix.arch }}.json"
+          go run tools/check/verify_update_sig/main.go desktop/mygo.json "build/linux-${{ matrix.arch }}/update-linux-${{ matrix.arch }}.json"
 
       - name: 保存 Linux ${{ matrix.arch }} 产物
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

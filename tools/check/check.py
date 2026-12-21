@@ -15,7 +15,9 @@ import repo_rules
 
 REPO = Path(__file__).resolve().parents[2]
 ZERO_OID = "0" * 40
-CATALOG_GEN = Path("internal/desktop/locales/catalog_gen.go")
+GO_MODULES = ("core", "desktop")
+MYGO_JSON = "desktop/mygo.json"
+CATALOG_GEN = Path("desktop/internal/locales/catalog_gen.go")
 CROSS_TARGETS = (
     ("darwin", "arm64"),
     ("darwin", "amd64"),
@@ -24,8 +26,11 @@ CROSS_TARGETS = (
     ("linux", "amd64"),
     ("linux", "arm64"),
 )
-GO_TRIGGER_FILES = {"go.mod", "go.sum", "mygo.json"}
-GO_TRIGGER_PREFIXES = ("assets/", "internal/desktop/locales/")
+GO_TRIGGER_FILES = {
+    "go.work", "core/go.mod", "core/go.sum",
+    "desktop/go.mod", "desktop/go.sum", "desktop/mygo.json",
+}
+GO_TRIGGER_PREFIXES = ("desktop/assets/", "desktop/internal/locales/")
 
 
 class CheckError(RuntimeError):
@@ -40,10 +45,11 @@ def clean_env(**overrides):
     return env
 
 
-def run(args, *, env=None, quiet=False):
+def run(args, *, env=None, quiet=False, cwd=None):
+    workdir = REPO if cwd is None else cwd
     if quiet:
         result = subprocess.run(
-            args, cwd=REPO, env=env if env is not None else clean_env(),
+            args, cwd=workdir, env=env if env is not None else clean_env(),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
         if result.returncode != 0:
@@ -51,7 +57,7 @@ def run(args, *, env=None, quiet=False):
                 sys.stderr.write(result.stdout)
             raise CheckError(f"command failed ({result.returncode}): {' '.join(args)}")
         return
-    result = subprocess.run(args, cwd=REPO, env=env if env is not None else clean_env())
+    result = subprocess.run(args, cwd=workdir, env=env if env is not None else clean_env())
     if result.returncode != 0:
         raise CheckError(f"command failed ({result.returncode}): {' '.join(args)}")
 
@@ -156,18 +162,18 @@ def check_staged():
             if path not in renamed_standalone:
                 raise CheckError(f"{path} and its bilingual counterpart {pair} must be updated in the same commit")
 
-    # 5. Enforce CHANGELOG.md update in the same commit when bumping mygo.json version.
-    if "mygo.json" in staged_set and "CHANGELOG.md" not in staged_set:
-        staged_cfg = staged_blob("mygo.json")
-        head_cfg = repo_rules.blob("HEAD", "mygo.json")
+    # 5. Enforce CHANGELOG.md update in the same commit when bumping desktop/mygo.json version.
+    if MYGO_JSON in staged_set and "CHANGELOG.md" not in staged_set:
+        staged_cfg = staged_blob(MYGO_JSON)
+        _, head_cfg = repo_rules.mygo_config_blob("HEAD")
         if staged_cfg is not None and head_cfg is not None:
             try:
                 new_version = json.loads(staged_cfg).get("version")
                 old_version = json.loads(head_cfg).get("version")
             except ValueError as error:
-                raise CheckError(f"invalid mygo.json: {error}") from None
+                raise CheckError(f"invalid {MYGO_JSON}: {error}") from None
             if new_version != old_version:
-                raise CheckError("mygo.json version changed without staging CHANGELOG.md in the same commit")
+                raise CheckError(f"{MYGO_JSON} version changed without staging CHANGELOG.md in the same commit")
 
 
 def resolve_default_base(head):
@@ -235,9 +241,10 @@ def check_python_files():
 
 
 def check_i18n_and_licenses():
+    desktop_dir = REPO / "desktop"
     run([sys.executable, "-B", "tools/check/licenses.py", "--check"])
     run([sys.executable, "-B", "tools/check/i18n.py"])
-    run(["go", "tool", "mygo", "i18n", "check"])
+    run(["go", "tool", "mygo", "i18n", "check"], cwd=desktop_dir)
     catalog_path = REPO / CATALOG_GEN
     is_clean = subprocess.run(
         ["git", "diff", "--quiet", "--", str(CATALOG_GEN)], cwd=REPO
@@ -245,7 +252,7 @@ def check_i18n_and_licenses():
     if not is_clean or not catalog_path.is_file():
         return
     original = catalog_path.read_bytes()
-    run(["go", "tool", "mygo", "generate"])
+    run(["go", "tool", "mygo", "generate"], cwd=desktop_dir)
     if catalog_path.read_bytes() != original:
         catalog_path.write_bytes(original)
         raise CheckError(f"{CATALOG_GEN} is out of date; run: mise run i18n")
@@ -278,19 +285,19 @@ def needs_go_checks(paths):
 
 
 def changed_go_packages(paths):
-    packages = set()
-    any_go = False
+    by_mod = {mod: set() for mod in GO_MODULES}
     for path in paths:
         if not path.endswith(".go"):
             continue
-        any_go = True
-        parent = Path(path).parent
-        pkg_dir = REPO / parent
+        mod, sep, rest = path.partition("/")
+        if not sep or mod not in by_mod:
+            continue
+        parent = Path(rest).parent
+        pkg_dir = REPO / mod / parent
         if pkg_dir.is_dir() and any(pkg_dir.glob("*.go")):
-            packages.add("." if parent == Path(".") else "./" + parent.as_posix())
-    if any_go:
-        packages.add(".")
-    return sorted(packages)
+            by_mod[mod].add("." if parent == Path(".") else "./" + parent.as_posix())
+        by_mod[mod].add(".")
+    return {mod: sorted(pkgs) for mod, pkgs in by_mod.items() if pkgs}
 
 
 def host_target():
@@ -311,33 +318,39 @@ def check_go(*, full, paths, compile_only=False):
         return
 
     print("== check: Go vet, integration compile, and build", flush=True)
-    if full:
-        run(["go", "mod", "verify"])
-    run(["go", "vet", "./..."])
-    run(["go", "test", "-tags=integration", "-run=^$", "./..."], quiet=True)
-    run(["go", "build", "./..."])
+    for mod in GO_MODULES:
+        mod_dir = REPO / mod
+        mod_env = clean_env(GOWORK="off")
+        if full:
+            run(["go", "mod", "verify"], env=mod_env, cwd=mod_dir)
+        run(["go", "vet", "./..."], env=mod_env, cwd=mod_dir)
+        run(["go", "test", "-tags=integration", "-run=^$", "./..."], env=mod_env, quiet=True, cwd=mod_dir)
+        run(["go", "build", "./..."], env=mod_env, cwd=mod_dir)
 
     targets = cross_targets()
     print("== check: cross-platform compile (" + ", ".join(f"{os_}/{arch_}" for os_, arch_ in targets) + ")", flush=True)
     for goos, goarch in targets:
-        env = clean_env(GOOS=goos, GOARCH=goarch, CGO_ENABLED="0")
-        run(["go", "vet", "./..."], env=env)
-        run(["go", "test", "-exec", "true", "-run=^$", "./..."], env=env, quiet=True)
-        run(["go", "build", "./..."], env=env)
+        env = clean_env(GOOS=goos, GOARCH=goarch, CGO_ENABLED="0", GOWORK="off")
+        for mod in GO_MODULES:
+            mod_dir = REPO / mod
+            run(["go", "vet", "./..."], env=env, cwd=mod_dir)
+            run(["go", "test", "-exec", "true", "-run=^$", "./..."], env=env, quiet=True, cwd=mod_dir)
+            run(["go", "build", "./..."], env=env, cwd=mod_dir)
 
     if compile_only:
         return
     if full:
         print("== check: full Go race test suite", flush=True)
-        run(["go", "test", "-race", "-timeout=10m", "./..."])
+        for mod in GO_MODULES:
+            run(["go", "test", "-race", "-timeout=10m", "./..."], env=clean_env(GOWORK="off"), cwd=REPO / mod)
         print("== check: full Go English locale test suite", flush=True)
-        run(["go", "test", "-timeout=10m", "./..."], env=clean_env(MYGO_LOCALE="en"))
+        run(["go", "test", "-timeout=10m", "./..."], env=clean_env(MYGO_LOCALE="en", GOWORK="off"), cwd=REPO / "desktop")
         return
 
-    packages = changed_go_packages(paths)
-    if packages:
-        print("== check: Go race tests for changed packages: " + " ".join(packages), flush=True)
-        run(["go", "test", "-race", "-timeout=5m", *packages])
+    by_mod = changed_go_packages(paths)
+    for mod, packages in by_mod.items():
+        print(f"== check: Go race tests for changed {mod} packages: " + " ".join(packages), flush=True)
+        run(["go", "test", "-race", "-timeout=5m", *packages], env=clean_env(GOWORK="off"), cwd=REPO / mod)
 
 
 def check_secrets(*, full):

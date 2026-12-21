@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
-	"github.com/zeroy1024/Burrow/internal/infra/store"
-	"github.com/zeroy1024/Burrow/internal/app/mcp"
+	"github.com/zeroy1024/Burrow/core/app/mcp"
+	"github.com/zeroy1024/Burrow/core/testkit"
+	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 )
 
 type mcpIntegrationRequest struct {
@@ -24,7 +24,7 @@ type mcpIntegrationRequest struct {
 	TaskID       int             `json:"task_id"`
 	OperationID  string          `json:"operation_id"`
 	Enabled      bool            `json:"enabled"`
-	Policy       store.MCPPolicy `json:"policy"`
+	Policy       testkit.MCPPolicy `json:"policy"`
 	PolicyID     string          `json:"policy_id"`
 	ConnectionID string          `json:"connection_id"`
 }
@@ -86,9 +86,9 @@ func mcpIntegrationSetup(s *Shell) error {
 	}
 	state := mcpIntegrationState{Keys: make(map[string]mcpIntegrationKey), Connections: connections}
 	for _, role := range []string{"full", "readonly", "other", "lifecycle", "scope"} {
-		key := store.MCPKey{Name: "integration-" + role, UploadDirs: []string{local}, DownloadDirs: []string{local}}
+		key := testkit.MCPKey{Name: "integration-" + role, UploadDirs: []string{local}, DownloadDirs: []string{local}}
 		for _, c := range connections {
-			grant := store.MCPGrant{ConnectionID: c.ID}
+			grant := testkit.MCPGrant{ConnectionID: c.ID}
 			if c.Protocol == "ssh" {
 				grant.Exec = role != "readonly"
 			} else {

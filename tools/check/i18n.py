@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CATALOGS = ROOT / "internal" / "desktop" / "locales"
+CATALOGS = ROOT / "desktop" / "internal" / "locales"
 GO_TOKENS = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|`[^`]*`')
 GO_FUNCTION = re.compile(r"^func\s+(?:\([^\n]*?\)\s+)?(\w+)\s*\(", re.MULTILINE)
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
@@ -149,7 +149,7 @@ def main():
         for key, meta in source.items()
         if key.startswith("@") and key != "@@locale" and isinstance(meta, dict) and meta.get("placeholders")
     }
-    for path in sorted(p for root in ("internal", "sdk", "cmd") for p in (ROOT / root).rglob("*.go")):
+    for path in sorted(p for root in ("core", "desktop") for p in (ROOT / root).rglob("*.go")):
         if path.parent == CATALOGS:
             continue
         text = path.read_text(encoding="utf-8")

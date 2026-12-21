@@ -45,7 +45,7 @@ flowchart TD
     Frame --> UI
 ```
 
-图中箭头表示调用或数据流。网关拨号能力由 App 注入。Go 包依赖继续遵循 [架构测试](../arch_test.go)，L2 服务之间没有直接导入。
+图中箭头表示调用或数据流。网关拨号能力由 App 注入。Go 包依赖继续遵循[核心](../core/arch_test.go)与[桌面](../desktop/arch_test.go)架构测试，L2 服务之间没有直接导入。
 
 ## 模块和契约
 
@@ -61,7 +61,7 @@ flowchart TD
 
 ### 资产及打开请求
 
-- 本地沿用 profile ID、临时 Endpoint 和已有凭据引用。保留空协议值表示 SSH。RDP/VNC 各自有显示、认证、按键及剪贴板配置，校验互斥。同步检查 [默认值](../internal/domain/profile/endpoint.go)、[表单](../internal/app/sites.go)、[目录校验](../internal/service/catalog/service.go)、导入导出和 MCP 白名单。
+- 本地沿用 profile ID、临时 Endpoint 和已有凭据引用。保留空协议值表示 SSH。RDP/VNC 各自有显示、认证、按键及剪贴板配置，校验互斥。同步检查 [默认值](../core/domain/profile/endpoint.go)、[表单](../core/app/sites.go)、[目录校验](../core/internal/service/catalog/service.go)、导入导出和 MCP 白名单。
 - 受管引用为来源 ID、身份 ID、组织 ID、资产 ID、目标协议和选定的托管账户 ID。名称仅用于展示。来源保存站点、用户名、连接节点和网关。可选密码单独加密存入 Vault。密码登录的令牌仅留在内存。
 - 统一读操作为分页列节点、按组织搜索资产、解析资产详情。写操作仍属于本地 Catalog。缓存按来源、身份和组织隔离，登出清空。切换身份时取消旧查询，拒绝迟到结果。收藏从 Core 读取，最近访问仅限本次登录，打开前重新解析。
 - Open 请求只描述目标、账户选择、初始终端或桌面尺寸和用户偏好。App 验证组合，生成一次性连接计划。UI 不接触网关密码、临时票据、原生指针或带凭据的地址。
@@ -72,14 +72,14 @@ flowchart TD
 | --- | --- |
 | Pane | 跨重连保持 PaneID，绑定一个当前 SessionID。移动或最大化窗格不重连 |
 | Session | 每次尝试生成本地 ID，另存可选服务端 ID。拥有 Context、状态、权限快照、终端或桌面句柄、幂等 Close |
-| Terminal | 沿用 [app.ShellStream](../internal/app/terminal.go) 的 Read、Write、Resize、Size、Wait、Close。终端尺寸为列和行，Koko 控制消息不写入 VT |
+| Terminal | 沿用 [app.ShellStream](../core/app/terminal.go) 的 Read、Write、Resize、Size、Wait、Close。终端尺寸为列和行，Koko 控制消息不写入 VT |
 | Desktop | 输入事件、显示请求、剪贴板、获取最新帧及释放帧。坐标为远端像素，解码端合并变化区域，UI 通过 `Display.Present` 替换 RGBA 前缓冲。下次替换前，像素内容保持不变 |
 | Control | 可靠传递状态、暂停、终止、权限和错误，和可合并的画面通知分开。新策略先在会话内生效，再通知 UI |
 
 ### 生命周期与复用
 
 1. 解析目标并冻结本次路由。需要时先登录、选择账户、完成 MFA 和审批。直连协议在建立传输后完成目标认证。
-2. 由 App 使用 [AcquireGatewayDialer](../internal/service/conn/gateway.go#L508) 获取拨号函数与 release。网关不可达时停止，禁止回退直连。HTTP、WebSocket 和独立 TCP 都要能取消。API 池按站点、身份、路由及信任配置隔离。
+2. 由 App 使用 [AcquireGatewayDialer](../core/internal/service/conn/gateway.go#L508) 获取拨号函数与 release。网关不可达时停止，禁止回退直连。HTTP、WebSocket 和独立 TCP 都要能取消。API 池按站点、身份、路由及信任配置隔离。
 3. 直连 SSH 保留 TerminalGroup。分屏各开 Shell，重连继续按原规则选择是否复用。RDP、VNC 每窗格独立。每个受管窗格独立申请授权和 WebSocket。仅共享符合条件的底层网关和 API 连接。
 4. 等待连接时可取消。活动会话允许暂停和恢复。断开、拒绝、过期和失败保留可读原因。迟到回调按 PaneID 与 SessionID 双重校验。旧尝试即使无法再投递也须自行释放资源。
 5. 关闭时禁止输入，取消审批和网络操作，限时正常断开，再关闭底层连接解除阻塞，等待任务退出和帧归还，释放原生对象、授权及网关。关闭 RDP 默认断开，不注销 Windows 用户。扩展 CloseInteractiveSessions 覆盖独立句柄，避免只清理 SSH 池。
@@ -108,7 +108,7 @@ flowchart TD
 
 沿用 Store 和 Vault。密码保存由用户选择。受管目录默认内存缓存，令牌、审批上下文、远端密码及画面不进入快照或日志。
 
-[工作区 V2](../internal/domain/workspace/workspace.go) 升至 V3，读取旧版时保留原 Section 数值、标签顺序、焦点、分屏比例、最大化和 SSH 连接组。写入前先完整校验并原子提交，失败保留 V2。普通 SSH 工作区继续写 V2。写入 V3 替换 V2 时，在同一事务中保留旧布局和端点，详见[存储实现](../internal/infra/store/catalog.go)。旧程序无法读取 V3，降级前需保留完整数据备份。同步调整 [端点去重](../internal/app/persist_codec.go) 和两处快照生产者，禁止混用引用。
+[工作区 V2](../core/domain/workspace/workspace.go) 升至 V3，读取旧版时保留原 Section 数值、标签顺序、焦点、分屏比例、最大化和 SSH 连接组。写入前先完整校验并原子提交，失败保留 V2。普通 SSH 工作区继续写 V2。写入 V3 替换 V2 时，在同一事务中保留旧布局和端点，详见[存储实现](../core/internal/infra/store/catalog.go)。旧程序无法读取 V3，降级前需保留完整数据备份。同步调整 [端点去重](../core/app/persist_codec.go) 和两处快照生产者，禁止混用引用。
 
 - 本地叶子继续使用 profileId、endpointRef，只有原有 SSH 语义允许连接组。已有文件页和传输快照保持独立。
 - 受管叶子仅保存来源、身份、组织、资产、协议和已选账户引用，不编码空 Endpoint，不允许 SSH 连接组。

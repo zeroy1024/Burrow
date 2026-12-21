@@ -112,16 +112,16 @@ Linux 包仅依赖 GTK 3（不需要 WebKitGTK）。macOS 是主要开发平台�
 
 ## 项目架构
 
-Burrow 用 Go 编写。[启动入口](main.go)在同一个进程中组装[桌面界面](internal/desktop)和可选的[本机 MCP 服务](internal/mcp)。桌面界面基于 [MyGo](https://github.com/egoist/mygo) 构建，终端由 [Ghostty VT](https://github.com/ghostty-org/ghostty) 驱动。MCP 客户端通过 Streamable HTTP 提交请求。两个入口共用同一个[应用层](internal/app)。
+Burrow 用 Go 编写，采用多模块工作区结构（`core/` + `desktop/`，并预留 `ios/` 与 `android/` 壳层目录）。[桌面启动入口](desktop/main.go)在同一个进程中组装[桌面界面](desktop/internal)和可选的[本机 MCP 服务](core/mcp)。桌面界面基于 [MyGo](https://github.com/egoist/mygo) 构建，终端由 [Ghostty VT](https://github.com/ghostty-org/ghostty) 驱动。MCP 客户端通过 Streamable HTTP 提交请求。两个入口共用同一个[应用层](core/app)。
 
 ![Burrow 架构图。桌面与 MCP 两个入口通过应用层调用主机目录、连接、传输和监控四项服务，底层负责协议和存储](docs/architecture.zh.svg)
 
-以**上传一个文件**为例，拖放文件会创建[桌面任务](internal/app/transfers.go)。[MCP 上传请求](internal/app/mcp/backend.go)还需要检查密钥权限、目录范围和访问策略。两者共用[传输队列](internal/service/transfer)，每个任务都记录来源。MCP 客户端只能查询和取消自己密钥下的任务。
+以**上传一个文件**为例，拖放文件会创建[桌面任务](core/app/transfers.go)。[MCP 上传请求](core/app/mcp/backend.go)还需要检查密钥权限、目录范围和访问策略。两者共用[传输队列](core/internal/service/transfer)，每个任务都记录来源。MCP 客户端只能查询和取消自己密钥下的任务。
 
-- [MCP 应用模块](internal/app/mcp)负责授权、审批和审计。桌面界面通过[管理接口](internal/app/mcpadmin)配置密钥、处理审批请求。
-- [业务服务](internal/service)分别管理目录、连接、传输、监控、远程桌面和插件。服务之间互不导入，应用层协调跨服务工作。
-- [基础设施](internal/infra)实现网络协议、本地文件访问、SQLite 存储、Vault 和数据迁移。[领域模型](internal/domain)定义连接配置和工作区状态，[主题](internal/design)独立管理界面与终端配色。
-- [架构测试](arch_test.go)检查依赖方向，确保核心逻辑可脱离 MyGo 运行，应用层无需依赖 MCP 的 HTTP 实现或 SDK。
+- [MCP 应用模块](core/app/mcp)负责授权、审批和审计。桌面界面通过[管理接口](core/app/mcpadmin)配置密钥、处理审批请求。
+- [业务服务](core/internal/service)分别管理目录、连接、传输、监控和远程桌面。服务之间互不导入，应用层协调跨服务工作。
+- [基础设施](core/internal/infra)实现网络协议、本地文件访问、SQLite 存储、Vault 和数据迁移。[领域模型](core/domain)定义连接配置和工作区状态，[主题](core/design)独立管理界面与终端配色。
+- [核心](core/arch_test.go)与[桌面](desktop/arch_test.go)架构测试检查依赖方向，确保 `core/` 零 MyGo 依赖独立编译运行，应用层无需依赖 MCP 的 HTTP 实现或 SDK。
 
 ## 使用文档
 
@@ -145,7 +145,7 @@ mise run dev
 
 开发版使用独立的数据目录。运行 `mise run plugins:dev` 预打包七个插件，再用 `mise run dev` 启动应用，在「设置 → 插件」按需安装本地包。以后启动无需重新打包。也可用 `mise run dev:plugins` 一次完成打包和启动。原生插件的工具链要求见[组网网关构建说明](docs/mesh-gateways.zh.md#从源码构建)。
 
-- `mise run build` 打包当前平台的应用。macOS 打包直接使用预编译的分层图标 [Assets.car](assets/Assets.car)（修改 [AppIcon.icon](assets/AppIcon.icon) 后再使用 Xcode 26+ `actool` 重新生成），同时附带旧版 `.icns` 兼容 macOS 13 及以上系统。
+- `mise run build` 打包当前平台的应用。macOS 打包直接使用预编译的分层图标 [Assets.car](desktop/assets/Assets.car)（修改 [AppIcon.icon](desktop/assets/AppIcon.icon) 后再使用 Xcode 26+ `actool` 重新生成），同时附带旧版 `.icns` 兼容 macOS 13 及以上系统。
 - `mise run i18n` 在修改语言资源后重新生成本地化代码并检查中英文完整性。
 - `mise run gate core mygo` 运行核心和桌面测试，无需 Docker，也不会占用前台窗口。
 - `mise run gate -- --base origin/main` 按已提交的改动运行后台检查。集成测试和桌面操作见[测试指南](docs/testing.zh.md)。

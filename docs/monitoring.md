@@ -99,6 +99,6 @@ The base command reads the CPU total and core count from `/proc/stat`, total and
 
 Compact process records have a 512 KiB budget within the 1 MiB stdout limit per command. A short-lived SFTP channel handles root capacity independently of file browsing and transfers.
 
-Platform implementations live in `internal/infra/hostinfo`. `Collector` provides facts and creates a `Sampler`; `Sampler` retains differential baselines and outputs `Metrics`. Files end in `_host.go` so Go does not interpret them as local-target build constraints.
+Platform implementations live in `core/internal/infra/hostinfo`. `Collector` provides facts and creates a `Sampler`; `Sampler` retains differential baselines and outputs `Metrics`. Files end in `_host.go` so Go does not interpret them as local-target build constraints.
 
-Entry points: [hostinfo.go](../internal/infra/hostinfo/hostinfo.go), [linux_host.go](../internal/infra/hostinfo/linux_host.go), [darwin_host.go](../internal/infra/hostinfo/darwin_host.go), [windows_host.go](../internal/infra/hostinfo/windows_host.go), [ssh_sessions.go](../internal/desktop/views/ssh/ssh_sessions.go), and [status.go](../internal/desktop/views/ssh/status.go). See [known limitations](limitations.md) for validation boundaries.
+Entry points: [hostinfo.go](../core/internal/infra/hostinfo/hostinfo.go), [linux_host.go](../core/internal/infra/hostinfo/linux_host.go), [darwin_host.go](../core/internal/infra/hostinfo/darwin_host.go), [windows_host.go](../core/internal/infra/hostinfo/windows_host.go), [ssh_sessions.go](../desktop/internal/views/ssh/ssh_sessions.go), and [status.go](../desktop/internal/views/ssh/status.go). See [known limitations](limitations.md) for validation boundaries.

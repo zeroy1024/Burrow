@@ -14,9 +14,9 @@ mkdir -p "$TMPDIR" "$BUILDX_CONFIG"
 target=$(mktemp -d "$root/measure.XXXXXX")
 echo "Measurement directory: $target"
 python3 -B tools/build/native.py --rdp-only
-cp "$PWD/resources/$(go env GOHOSTOS)-$(go env GOHOSTARCH)/burrow_rdp.$ext" "$target/burrow_rdp.$ext"
+cp "$PWD/desktop/resources/$(go env GOHOSTOS)-$(go env GOHOSTARCH)/burrow_rdp.$ext" "$target/burrow_rdp.$ext"
 docker build -t burrow/integration-desktop:local test/e2e/desktop-integration
-go test -mod=readonly -tags desktopintegration,ts_omit_logtail -c -o "$target/measure.test" ./internal/desktop/views/ssh
+(cd desktop && GOWORK=off go test -mod=readonly -tags desktopintegration,ts_omit_logtail -c -o "$target/measure.test" ./internal/views/ssh)
 for test in 'RemoteFrameCost/ssh' 'RemoteFrameCost/\(1920' 'RemoteFrameCost/\(2560' 'RemoteFrameCost/\(3840' 'RemoteInputLatency/tiger' 'RemoteInputLatency/xrdp'; do
     log="$target/${test##*/}.log"
     if ! "$target/measure.test" -test.v -test.run "^Test$test" -test.timeout 3m >"$log" 2>&1; then

@@ -99,6 +99,6 @@ CPU 和网络趋势按采样时间展示同一连接最近 2 分钟的数据。�
 
 进程记录上限为 512 KiB，每条命令的标准输出上限为 1 MiB。根盘容量使用独立的短生命周期 SFTP 通道，与文件浏览及传输隔离。
 
-平台实现位于 `internal/infra/hostinfo`：`Collector` 负责基础信息并创建 `Sampler`，`Sampler` 保存计算差分所需的上次样本，统一输出 `Metrics`；平台文件以 `_host.go` 结尾，避免被 Go 当作本机编译目标的构建约束。
+平台实现位于 `core/internal/infra/hostinfo`：`Collector` 负责基础信息并创建 `Sampler`，`Sampler` 保存计算差分所需的上次样本，统一输出 `Metrics`；平台文件以 `_host.go` 结尾，避免被 Go 当作本机编译目标的构建约束。
 
-源码入口：[hostinfo.go](../internal/infra/hostinfo/hostinfo.go)、[linux_host.go](../internal/infra/hostinfo/linux_host.go)、[darwin_host.go](../internal/infra/hostinfo/darwin_host.go)、[windows_host.go](../internal/infra/hostinfo/windows_host.go)、[ssh_sessions.go](../internal/desktop/views/ssh/ssh_sessions.go) 和 [status.go](../internal/desktop/views/ssh/status.go)。验证边界统一见[已知限制](limitations.zh.md)。
+源码入口：[hostinfo.go](../core/internal/infra/hostinfo/hostinfo.go)、[linux_host.go](../core/internal/infra/hostinfo/linux_host.go)、[darwin_host.go](../core/internal/infra/hostinfo/darwin_host.go)、[windows_host.go](../core/internal/infra/hostinfo/windows_host.go)、[ssh_sessions.go](../desktop/internal/views/ssh/ssh_sessions.go) 和 [status.go](../desktop/internal/views/ssh/status.go)。验证边界统一见[已知限制](limitations.zh.md)。
