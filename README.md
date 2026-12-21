@@ -145,7 +145,7 @@ mise run dev
 
 Development builds use a separate data directory. Run `mise run plugins:dev` once to build all seven packages, then `mise run dev` to start the app. Install local packages under Settings → Plugins. Subsequent launches reuse the packages. Use `mise run dev:plugins` to rebuild and launch in one step. See [native prerequisites](docs/mesh-gateways.md#building-from-source).
 
-- `mise run build` packages the app for the current platform. Packaging on macOS requires Xcode 26 or later to compile [AppIcon.icon](assets/AppIcon.icon). The app still runs on macOS 13 and later, with a bundled static icon for older systems.
+- `mise run build` packages the app for the current platform. macOS builds bundle the precompiled layered icon [Assets.car](assets/Assets.car) (regenerate it from [AppIcon.icon](assets/AppIcon.icon) with Xcode 26+ `actool` when editing the layered icon) alongside a legacy `.icns` fallback for macOS 13+.
 - `mise run i18n` regenerates and checks localization resources after edits.
 - `mise run gate core mygo` runs the core and desktop tests without Docker or a foreground window.
 - `mise run gate -- --base origin/main` runs the background checks for the committed changes. See the [testing guide](docs/testing.md) for integration and desktop checks.

@@ -56,36 +56,13 @@ if not args.dmg_only:
             check=True,
         )
 
-    # actool requires full Xcode 26+ to compile AppIcon.icon. Prefer an installed
-    # Xcode 26+ bundle when DEVELOPER_DIR is unset without altering global defaults.
+    # assets/Assets.car is precompiled from assets/AppIcon.icon with Xcode 26+ actool so
+    # macOS 15 CI runners do not depend on live actool/AssetRuntime execution.
+    # Regenerate after editing assets/AppIcon.icon with:
+    #   xcrun actool assets/AppIcon.icon --compile <dir> --platform macosx --target-device mac \
+    #     --minimum-deployment-target 13.0 --app-icon AppIcon --optimization space \
+    #     --output-partial-info-plist <dir>/partial.plist
     env = mygo_env()
-    if "DEVELOPER_DIR" not in env:
-        for candidate in sorted(Path("/Applications").glob("Xcode*.app"), reverse=True):
-            dev_dir = candidate / "Contents/Developer"
-            if not (dev_dir / "usr/bin/actool").is_file():
-                continue
-            ver = subprocess.run(
-                ["xcodebuild", "-version"],
-                env={**env, "DEVELOPER_DIR": str(dev_dir)},
-                capture_output=True,
-                text=True,
-            )
-            first = ver.stdout.splitlines()[0] if ver.stdout else ""
-            if first.startswith("Xcode "):
-                try:
-                    major = int(first.split()[1].split(".")[0])
-                except ValueError:
-                    major = 0
-                if major >= 26:
-                    env["DEVELOPER_DIR"] = str(dev_dir)
-                    print(f"Using {first} ({dev_dir})", flush=True)
-                    break
-    if "DEVELOPER_DIR" not in env and subprocess.run(
-        ["xcrun", "--find", "actool"], capture_output=True
-    ).returncode:
-        env["DEVELOPER_DIR"] = "/Applications/Xcode.app/Contents/Developer"
-    if subprocess.run(["xcrun", "--find", "actool"], env=env, capture_output=True).returncode:
-        raise RuntimeError("AppIcon.icon requires Xcode 26 or later. Set DEVELOPER_DIR to its Contents/Developer.")
     cmd = ["go", "tool", "mygo", "build", "-skip-dmg", "-platform", f"darwin/{arch}", "-o", str(args.out)]
     if args.sign is not None:
         cmd.extend(["-sign", args.sign])
@@ -94,10 +71,10 @@ if not args.dmg_only:
 if not app_path.is_dir():
     raise FileNotFoundError(f"macOS app bundle missing: {app_path}")
 resources = app_path / "Contents/Resources"
-# MyGo only warns if actool fails. Never ship a silent fallback to a flat icon.
+# Never ship a bundle missing the layered asset catalog or legacy .icns fallback.
 info = plistlib.loads((app_path / "Contents/Info.plist").read_bytes())
 if info.get("CFBundleIconName") != "AppIcon" or info.get("CFBundleIconFile") != "AppIcon.icns":
-    raise RuntimeError("Missing layered or legacy macOS app icon. Check the Xcode 26+ actool output.")
+    raise RuntimeError("Missing layered or legacy macOS app icon. Check assets/Assets.car and mygo.json.")
 for filename, magic in (("Assets.car", b"BOMStore"), ("AppIcon.icns", b"icns")):
     with (resources / filename).open("rb") as icon:
         if icon.read(len(magic)) != magic:

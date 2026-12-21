@@ -145,7 +145,7 @@ mise run dev
 
 开发版使用独立的数据目录。运行 `mise run plugins:dev` 预打包七个插件，再用 `mise run dev` 启动应用，在「设置 → 插件」按需安装本地包。以后启动无需重新打包。也可用 `mise run dev:plugins` 一次完成打包和启动。原生插件的工具链要求见[组网网关构建说明](docs/mesh-gateways.zh.md#从源码构建)。
 
-- `mise run build` 打包当前平台的应用。macOS 打包需要完整的 Xcode 26 或更新版本来编译 [AppIcon.icon](assets/AppIcon.icon)。应用仍支持 macOS 13 起的系统，旧系统使用随包生成的静态图标。
+- `mise run build` 打包当前平台的应用。macOS 打包直接使用预编译的分层图标 [Assets.car](assets/Assets.car)（修改 [AppIcon.icon](assets/AppIcon.icon) 后再使用 Xcode 26+ `actool` 重新生成），同时附带旧版 `.icns` 兼容 macOS 13 及以上系统。
 - `mise run i18n` 在修改语言资源后重新生成本地化代码并检查中英文完整性。
 - `mise run gate core mygo` 运行核心和桌面测试，无需 Docker，也不会占用前台窗口。
 - `mise run gate -- --base origin/main` 按已提交的改动运行后台检查。集成测试和桌面操作见[测试指南](docs/testing.zh.md)。
