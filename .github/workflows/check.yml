@@ -18,7 +18,7 @@ jobs:
     name: Linux AMD64 全检与跨平台编译
     if: github.event.deleted != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash

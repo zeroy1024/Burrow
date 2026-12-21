@@ -4,6 +4,14 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 ## Unreleased
 
+**简体中文**
+
+## 0.1.21 - 2026-12-21
+
+- Built all core protocols into the app and replaced external plugin subprocesses with lazy-loaded **Extensions** (`Settings → Extensions`, off by default for WireGuard, EasyTier, ZeroTier, Tailscale, and JumpServer; RDP and VNC stay built in). Disabling an extension immediately closes its active sessions without silently falling back to direct connections.
+- Added Intel macOS (`amd64`), Universal macOS (`universal`, with automatic `update-darwin-universal.json` self-update detection), and Linux (`amd64` / `arm64`, GTK 3 only without WebKitGTK) release targets.
+- Shrunk the bundled IronRDP runtime while keeping full TLS 1.0–1.3 compatibility, and reduced remote desktop memory usage by dropping duplicate frame caches and releasing hidden-tab tile textures.
+- Unified error and async loading feedback across JumpServer sign-in and asset browsing, Settings, MCP modals, group management, file panes, and port forwarding.
 - Organize remote sessions and file sites in up to three group levels. Existing groups keep their order, collapsed state and sessions at the top level.
 - Fixed an intermittent stall at the Windows Server 2008 R2 welcome screen during single-screen RDP sign-in.
 - Direct RDP requests a repaint when the canvas stays black or no graphics arrive after sign-in. If the desktop is still missing, reconnect from the pane.
@@ -23,6 +31,10 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+- 彻底去除外置插件子进程体系，所有协议收口为内置能力：RDP 与 VNC 默认内置，WireGuard、EasyTier、ZeroTier、Tailscale 与 JumpServer 改为「设置 → 拓展功能」按需启用（默认关闭）；关闭拓展时立即断开活跃会话且不静默回退直连。
+- 新增 Intel macOS（`amd64`）、Universal macOS（`universal`，在线更新自动识别 `update-darwin-universal.json`）及 Linux（`amd64` / `arm64`，仅依赖 GTK 3，不需要 WebKitGTK）发布目标。
+- 在完整保留 TLS 1.0–1.3 兼容性的前提下大幅缩减内置 IronRDP 运行库体积，并移除远程桌面重复帧缓存、释放隐藏标签分块纹理以降低内存占用。
+- 统一 JumpServer 登录与资产列表、设置页、MCP 弹窗、分组管理、文件面板与端口转发的异步加载和错误提示交互。
 - 远程会话和文件站点支持最多三级分组，可拖动调整层级。已有分组保留在顶层，顺序、折叠状态和会话归属不变。
 - 修复单屏 RDP 登录 Windows Server 2008 R2 时偶发停在欢迎画面的问题。
 - 直连 RDP 激活后全黑或登录完成后迟迟未收到画面时，向支持重绘的服务器请求一次刷新。若登录后仍无画面更新，可在当前窗格重连。
