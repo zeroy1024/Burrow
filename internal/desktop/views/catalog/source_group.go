@@ -59,6 +59,19 @@ func (v *View) sourceGhost(c *ui.Context, id string, returning bool) {
 	})
 }
 
+func (v *View) openSourceSignIn(src asset.Source) {
+	if v.managed.id != src.ID {
+		v.selectSource(src.ID)
+	}
+	if src.OAuth() && !asset.JumpServerOAuth {
+		v.editSource(&src, false)
+		return
+	}
+	v.editSource(&src, false)
+	v.managed.editor.signIn = true
+	v.managed.editor.loginAfterSave = true
+}
+
 func (v *View) signInSource(src asset.Source) {
 	if v.managed.id != src.ID {
 		v.selectSource(src.ID)
@@ -68,11 +81,10 @@ func (v *View) signInSource(src asset.Source) {
 		return
 	}
 	if src.OAuth() || src.PasswordSaved {
-		v.loginSource("")
+		v.loginSource("", false)
 		return
 	}
-	v.editSource(&src, false)
-	v.managed.editor.signIn = true
+	v.openSourceSignIn(src)
 }
 
 func (v *View) sourceGroup(c *ui.Context, slot catalogSlot, src asset.Source, person asset.Identity) ui.Element {
@@ -175,8 +187,8 @@ func (v *View) sourceMenu(src asset.Source, person asset.Identity, active bool) 
 	auth := uikit.MenuEntry{ID: "login", Label: locales.T("jmsLogin"), Icon: uikit.IconKey,
 		Disabled: active && m.login || v.deps.App.SourceLoginPending(src.ID),
 		OnChoose: func() { v.signInSource(src) }}
-	if !v.deps.PluginEnabled("jumpserver") && v.deps.OnPlugins != nil {
-		auth = uikit.MenuEntry{ID: "plugins", Label: locales.T("pluginManage"), Icon: uikit.IconGrid, OnChoose: v.deps.OnPlugins}
+	if !v.deps.ExtensionEnabled("jumpserver") && v.deps.OnExtensions != nil {
+		auth = uikit.MenuEntry{ID: "extensions", Label: locales.T("extensionManage"), Icon: uikit.IconGrid, OnChoose: v.deps.OnExtensions}
 	}
 	if person.ID != "" {
 		auth = uikit.MenuEntry{ID: "logout", Label: locales.T("jmsLogout"), Icon: uikit.IconPower, OnChoose: func() { v.logoutSource(src.ID) }}

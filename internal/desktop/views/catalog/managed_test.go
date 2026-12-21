@@ -2,6 +2,7 @@ package catalogview
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,7 +89,7 @@ func TestOpenRDPSettingsRevealsSwitch(t *testing.T) {
 
 func TestRemoteProtocolPickerIsolatesSecretsAndKeepsCustomPort(t *testing.T) {
 	core := newBootedTestApp(t, nil)
-	v := New(Deps{PluginEnabled: func(string) bool { return true }, App: core, Host: &stubShellActions{}})
+	v := New(Deps{ExtensionEnabled: func(string) bool { return true }, App: core, Host: &stubShellActions{}})
 	t.Cleanup(v.Close)
 	v.startHostDraft(app.ScopeSSH)
 	d := &v.state(app.ScopeSSH).draft
@@ -154,7 +155,7 @@ func TestSourceEditorAndStaleResults(t *testing.T) {
 	v.managedTask(false, func(context.Context) (func(), error) {
 		<-finish
 		return func() { v.managed.identity = "stale" }, nil
-	})
+	}, nil)
 	v.selectSource("")
 	close(finish)
 	v.Wait()
@@ -308,12 +309,14 @@ func TestJumpServerModalPosition(t *testing.T) {
 
 func TestJumpServerLoginInputs(t *testing.T) {
 	core := newBootedTestApp(t, nil)
-	v := New(Deps{App: core})
+	host := &catalogFrameHost{pending: make(chan func(), 16)}
+	v := New(Deps{App: core, Host: host})
 	t.Cleanup(v.Close)
 	src := asset.Source{ID: "test", Name: "Test", Site: "https://example.invalid", Username: "sample"}
 	v.selectSource(src.ID)
 	v.editSource(&src, false)
 	v.managed.editor.signIn = true
+	v.managed.editor.loginAfterSave = true
 	view := ui.NewTester(func(c *ui.Context) {
 		uikit.Install(c)
 		v.RenderModals(c)
@@ -330,8 +333,20 @@ func TestJumpServerLoginInputs(t *testing.T) {
 	if v.managed.editor.password != "" {
 		t.Fatal("password retained after submit")
 	}
-	view.Advance(time.Second)
 	v.Wait()
+	host.drain()
+	view.Frame()
+	if !v.managed.editor.open || v.managed.editor.signingIn || v.managed.editor.err == nil {
+		t.Fatalf("expected modal to stay open with login error, got open=%v signingIn=%v err=%v",
+			v.managed.editor.open, v.managed.editor.signingIn, v.managed.editor.err)
+	}
+	if host.toastCount() != 0 {
+		t.Fatalf("modal-initiated login failure should stay in modal, got toast %+v", host.lastToast())
+	}
+	v.managed.editor.modal.Close()
+	view.Frame()
+	view.Advance(time.Second)
+	view.Frame()
 	q := &loginChallenge{Challenge: asset.Challenge{Step: "mfa", Method: "otp"}, open: true, reply: make(chan string, 1)}
 	v.managed.challenge = q
 	view.Frame()
@@ -347,6 +362,264 @@ func TestJumpServerLoginInputs(t *testing.T) {
 		}
 	default:
 		t.Fatal("OTP not submitted")
+	}
+}
+
+func TestJumpServerModalLoginFailureKeepsModalAndAvoidsDuplicateSave(t *testing.T) {
+	core := newBootedTestApp(t, nil)
+	host := &catalogFrameHost{pending: make(chan func(), 16)}
+	v := New(Deps{App: core, Host: host, ExtensionEnabled: func(string) bool { return true }})
+	t.Cleanup(v.Close)
+	v.editSource(nil, false)
+	v.managed.editor.draft.Name = "Self"
+	v.managed.editor.draft.Site = "https://example.invalid"
+	v.managed.editor.draft.Username = "operator"
+	v.managed.editor.password = "wrong-pass"
+
+	sidebar := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.BeginFrame(c, app.ScopeSSH)
+		uikit.Workspace(c, app.ScopeSSH).Children(func() { v.RenderSidebar(c, app.ScopeSSH) })
+	}, 320, 600)
+	modal := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.RenderModals(c)
+	}, 1024, 720)
+	modal.Advance(time.Second)
+	modal.Frame()
+
+	// Submit "Save and sign in". Extension is disabled in core, so save succeeds and login fails immediately.
+	if err := modal.Click(locales.T("jmsSaveLogin")); err != nil {
+		t.Fatal(err, modal.Texts())
+	}
+	v.Wait()
+	host.drain()
+	v.Wait()
+	host.drain()
+	modal.Frame()
+	sidebar.Advance(time.Second)
+	sidebar.Frame()
+
+	e := &v.managed.editor
+	if !e.open || e.signingIn || e.err == nil || e.draft.ID == "" {
+		t.Fatalf("expected saved source modal to remain open with error: open=%v signingIn=%v err=%v id=%q",
+			e.open, e.signingIn, e.err, e.draft.ID)
+	}
+	errMsg := locales.ErrorText(e.err).String()
+	if !modal.HasText(errMsg) {
+		t.Fatalf("expected modal footer to display %q, got %v", errMsg, modal.Texts())
+	}
+	if _, ok := modal.AccessByRole(ui.RoleTextField, locales.T("commonPassword")); !ok {
+		t.Fatalf("expected password input to remain visible for retry after failed Add & Sign in")
+	}
+	if sidebar.HasText(errMsg) {
+		t.Fatalf("login error leaked into sidebar: %v", sidebar.Texts())
+	}
+	if !sidebar.HasText(locales.T("jmsSignedOut")) {
+		t.Fatalf("expected sidebar to keep clean signed-out status, got %v", sidebar.Texts())
+	}
+	if host.toastCount() != 0 {
+		t.Fatalf("expected no toast when login modal stayed open, got %+v", host.lastToast())
+	}
+
+	// Retry with a different password (without SavePassword) shows "Sign in" and reuses the saved source.
+	e.password = "second-pass"
+	modal.Frame()
+	if err := modal.Click(locales.T("jmsLogin")); err != nil {
+		t.Fatal(err, modal.Texts())
+	}
+	v.Wait()
+	host.drain()
+	modal.Frame()
+	sources, err := core.Sources(t.Context())
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("expected single source after retry, got %d (err=%v)", len(sources), err)
+	}
+
+	// Canceling while a modal login is in flight aborts the request and closes cleanly.
+	canceled := make(chan struct{})
+	v.startManagedTask(true, true, func(ctx context.Context) (func(), error) {
+		<-ctx.Done()
+		close(canceled)
+		return nil, ctx.Err()
+	}, func(err error) {
+		t.Errorf("canceled modal login should not report error: %v", err)
+	})
+	modal.Frame()
+	if err := modal.Click(locales.T("commonCancel")); err != nil {
+		t.Fatal(err, modal.Texts())
+	}
+	modal.Advance(time.Second)
+	modal.Frame()
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("closing modal did not cancel in-flight login")
+	}
+	v.Wait()
+	host.drain()
+	if v.managed.editor.open || v.managed.editor.signingIn || v.managed.loginModal {
+		t.Fatalf("modal state not cleared after cancel: open=%v signingIn=%v loginModal=%v",
+			v.managed.editor.open, v.managed.editor.signingIn, v.managed.loginModal)
+	}
+
+	// Transitioning to an MFA prompt detaches and closes the credentials modal,
+	// so a subsequent login failure routes to a Danger Toast instead of sidebar.
+	v.openSourceSignIn(sources[0])
+	modal.Frame()
+	modal.Advance(time.Second)
+	modal.Frame()
+	v.managed.loginModal = true
+	v.managed.editor.signingIn = true
+	challengeCtx, cancelChallenge := context.WithCancel(t.Context())
+	donePrompt := make(chan struct{})
+	go func() {
+		defer close(donePrompt)
+		_, _ = v.loginPrompt(challengeCtx, asset.Challenge{Step: "mfa", Method: "otp"})
+	}()
+	// Wait until loginPrompt queues its UI closure.
+	fn := <-host.pending
+	fn()
+	cancelChallenge()
+	<-donePrompt
+	if v.managed.loginModal || v.managed.editor.signingIn {
+		t.Fatal("MFA transition did not detach modal login")
+	}
+	modal.Frame()
+	modal.Advance(time.Second)
+	modal.Frame()
+	if v.managed.editor.open {
+		t.Fatal("credentials modal did not close on MFA transition")
+	}
+}
+
+func TestJumpServerQuickLoginFailureShowsToastWithSignInAction(t *testing.T) {
+	core := newBootedTestApp(t, nil)
+	src, err := core.SaveSourceWithPassword(t.Context(), asset.Source{
+		Name: "Self", Site: "https://example.invalid", Username: "operator", PasswordSaved: true, Gateway: app.DirectGateway,
+	}, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catalogFrameHost{pending: make(chan func(), 16)}
+	v := New(Deps{App: core, Host: host, ExtensionEnabled: func(string) bool { return true }})
+	t.Cleanup(v.Close)
+	v.LoadSources()
+
+	sidebar := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.BeginFrame(c, app.ScopeSSH)
+		uikit.Workspace(c, app.ScopeSSH).Children(func() { v.RenderSidebar(c, app.ScopeSSH) })
+	}, 320, 600)
+
+	// One-click sign-in with saved password fails (jumpserver extension disabled in core).
+	v.signInSource(src)
+	v.Wait()
+	host.drain()
+	sidebar.Advance(time.Second)
+	sidebar.Frame()
+
+	if host.toastCount() != 1 {
+		t.Fatalf("expected 1 danger toast, got %d", host.toastCount())
+	}
+	toast := host.lastToast()
+	if toast.Tone != uikit.ToneDanger {
+		t.Fatalf("expected danger toast, got %+v", toast)
+	}
+	if !strings.Contains(toast.TitleText.String(), "Self") {
+		t.Fatalf("expected toast title to name source, got %q", toast.TitleText.String())
+	}
+	if toast.DetailText.Empty() {
+		t.Fatalf("expected non-empty error detail in toast: %+v", toast)
+	}
+	if toast.ActionText.String() != locales.T("jmsLogin") || toast.OnAction == nil {
+		t.Fatalf("expected sign-in action on toast, got action=%q fn=%v", toast.ActionText.String(), toast.OnAction != nil)
+	}
+	if sidebar.HasText(toast.DetailText.String()) {
+		t.Fatalf("quick login error leaked into sidebar: %v", sidebar.Texts())
+	}
+	if !sidebar.HasText(locales.T("jmsSignedOut")) {
+		t.Fatalf("expected clean signed-out sidebar message, got %v", sidebar.Texts())
+	}
+
+	// Clicking the Toast action opens the sign-in modal for that source.
+	toast.OnAction()
+	if !v.managed.editor.open || !v.managed.editor.signIn || v.managed.editor.draft.ID != src.ID {
+		t.Fatalf("toast action did not open sign-in modal: %+v", v.managed.editor)
+	}
+}
+
+func TestJumpServerAssetErrorsRouteToToastWithoutInlineDanger(t *testing.T) {
+	core := newBootedTestApp(t, nil)
+	src, err := core.SaveSource(t.Context(), asset.Source{
+		Name: "Self", Site: "https://example.invalid", Username: "operator", Gateway: app.DirectGateway,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catalogFrameHost{pending: make(chan func(), 16)}
+	v := New(Deps{App: core, Host: host, ExtensionEnabled: func(string) bool { return true }})
+	t.Cleanup(v.Close)
+	v.LoadSources()
+	v.selectSource(src.ID)
+	v.managed.identity = "user-1"
+	v.managed.org = "org-1"
+	v.managed.directory = asset.All
+
+	// Root list fetch fails -> Danger Toast with Retry + compact sidebar retry state (no raw error text).
+	v.fetchAssets(0)
+	v.Wait()
+	host.drain()
+	if !v.managed.loadFailed {
+		t.Fatal("expected loadFailed after fetchAssets error")
+	}
+	if host.toastCount() != 1 {
+		t.Fatalf("expected asset load error toast, got %d", host.toastCount())
+	}
+	toast := host.lastToast()
+	if toast.Tone != uikit.ToneDanger || toast.TitleText.String() != locales.T("jmsLoadAssetsFailed") || toast.ActionText.String() != locales.T("messageRetry") {
+		t.Fatalf("unexpected asset error toast: %+v", toast)
+	}
+
+	// Leaf branch load failure collapses the leaf and sends a Danger Toast;
+	// parent branch with children stays open with loadFailed=true.
+	session := make(chan struct{})
+	tree, err := buildManagedTree([]asset.Node{
+		{ID: "parent", OrgID: "org-1", Key: "1", Name: "Prod"},
+		{ID: "leaf", OrgID: "org-1", Key: "1:0", Name: "Web"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree.identity, tree.org, tree.session, tree.expires = "user-1", "org-1", session, time.Now().Add(time.Minute)
+	v.managed.tree = tree
+	v.managed.session = session
+	leaf := tree.branches["leaf"]
+	leaf.open = true
+	v.loadBranch(leaf, 0)
+	v.Wait()
+	host.drain()
+	if leaf.open {
+		t.Fatal("expected failed leaf branch to collapse")
+	}
+	if host.toastCount() != 2 || host.lastToast().Tone != uikit.ToneDanger {
+		t.Fatalf("expected danger toast for leaf branch load failure, got %+v", host.lastToast())
+	}
+	parent := tree.branches["parent"]
+	parent.open = true
+	v.loadBranch(parent, 0)
+	v.Wait()
+	host.drain()
+	if !parent.open || !parent.loadFailed {
+		t.Fatalf("expected parent branch with subfolders to stay open with loadFailed=true, got open=%v loadFailed=%v", parent.open, parent.loadFailed)
+	}
+
+	// chooseManaged failure sends a Danger Toast with connection-failed title.
+	v.chooseManaged(asset.Item{ID: "asset-1", OrgID: "org-1", Name: "db-01"})
+	v.Wait()
+	host.drain()
+	if host.toastCount() != 4 || host.lastToast().TitleText.String() != locales.T("messageConnectionFailed") {
+		t.Fatalf("expected connection failed toast for chooseManaged error, got %+v", host.lastToast())
 	}
 }
 
@@ -452,15 +725,16 @@ func TestDesktopSidebarMatchesSSH(t *testing.T) {
 	}
 }
 
-func TestDesktopDiscoveryDoesNotHideExistingProfiles(t *testing.T) {
-	t.Setenv("BURROW_DEV_PLUGIN_DIR", "")
+func TestDesktopProtocolsBuiltIn(t *testing.T) {
 	core := newBootedTestApp(t, nil)
 	v := New(Deps{App: core})
 	t.Cleanup(v.Close)
 	d := hostDraft{protocol: "SSH"}
 	view := ui.NewTester(func(c *ui.Context) { uikit.Install(c); v.remoteProtocolPicker(c, &d) }, 680, 220)
-	if view.HasText("VNC") || view.HasText("RDP") {
-		t.Fatal("unexpected options", view.Texts())
+	for _, name := range []string{"SSH", "RDP", "VNC"} {
+		if !view.HasText(name) {
+			t.Fatal("missing built-in desktop protocol option", name, view.Texts())
+		}
 	}
 	for _, name := range []string{"RDP", "VNC"} {
 		d.protocol = name

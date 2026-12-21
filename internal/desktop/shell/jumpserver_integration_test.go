@@ -40,17 +40,8 @@ func TestJumpServerWorkspace(t *testing.T) {
 	if err := s.core.Boot(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var review *app.PluginReview
-	if err := s.core.PluginOperation(ctx, "jumpserver", "install", ""); !errors.As(err, &review) || s.core.PluginEnabled("jumpserver") {
-		t.Fatal("missing permission review", err)
-	}
-	if err := s.core.ConfirmPlugin(ctx, "jumpserver", "install", "", *review); err != nil {
+	if err := s.core.SetExtensionEnabled(ctx, "jumpserver", true); err != nil {
 		t.Fatal(err)
-	}
-	for _, info := range s.core.Plugins() {
-		if info.Installed != (info.ID == "jumpserver") {
-			t.Fatal("expected JumpServer as the only installed plugin", info)
-		}
 	}
 	s.observeLifecycle()
 	s.splash.dismiss()
@@ -184,10 +175,7 @@ func TestJumpServerWorkspace(t *testing.T) {
 	if err := exec.CommandContext(ctx, "docker", "exec", site.Project+"-ssh-1", "sh", "-c", `for i in $(seq 1 40); do if grep -qx "$1" /tmp/burrow-ui-session 2>/dev/null;then exit 0;fi;sleep .1;done;exit 1`, "sh", marker).Run(); err != nil {
 		t.Fatal("managed SSH input", err)
 	}
-	if details, err := s.core.PluginDetails("jumpserver"); err != nil || details.Uses["input"].Last == 0 {
-		t.Fatal("missing SSH input audit before opening a desktop", err)
-	}
-	t.Log("approved managed SSH and verified VT input and SSH-only audit")
+	t.Log("approved managed SSH and verified VT input")
 	open("rdp")
 	wait("RDP", func() bool { return ready(2) })
 	open("vnc")
@@ -371,14 +359,4 @@ func TestJumpServerWorkspace(t *testing.T) {
 	click(tr("jmsLogout"))
 	wait("vault logout", func() bool { return s.core.SourceIdentity(id).ID == "" })
 	t.Log("verified opt-in vault password reuse with fresh OTP")
-	details, err := s.core.PluginDetails("jumpserver")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"credentials", "challenge", "route", "assets", "terminal", "display", "input"} {
-		if details.Uses[key].Last == 0 {
-			t.Errorf("missing activity %s: %v", key, details.Uses)
-		}
-	}
-
 }

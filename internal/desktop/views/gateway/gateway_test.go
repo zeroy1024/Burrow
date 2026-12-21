@@ -19,6 +19,7 @@ import (
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
+	"github.com/zeroy1024/Burrow/internal/domain/extension"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
@@ -550,7 +551,7 @@ func TestGatewayKindSwitchRestoresProxyDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := New(Deps{PluginEnabled: func(string) bool { return true }, App: core})
+	v := New(Deps{ExtensionEnabled: func(string) bool { return true }, App: core})
 	v.OpenEditDialog(proxy.ID)
 	d := v.draft
 	d.password = "proxy-draft"
@@ -759,6 +760,9 @@ func TestDeleteGatewayGuardsAndCleanup(t *testing.T) {
 		t.Fatalf("UpsertGateway(child): %v", err)
 	}
 
+	if err := core.SetExtensionEnabled(t.Context(), extension.WireGuard, true); err != nil {
+		t.Fatalf("SetExtensionEnabled(wireguard): %v", err)
+	}
 	route, err := core.Catalog().ResolveGatewayRoute(wgRec.ID)
 	if err != nil {
 		t.Fatalf("ResolveGatewayRoute: %v", err)
@@ -926,6 +930,9 @@ func TestChainTestStateTransitionsUnderRace(t *testing.T) {
 	if err := core.SaveCatalogWithWorkspace(t.Context(), nil, changes); err != nil {
 		t.Fatal(err)
 	}
+	if err := core.SetExtensionEnabled(t.Context(), extension.WireGuard, true); err != nil {
+		t.Fatal(err)
+	}
 
 	var dirtyCount atomic.Int32
 	shell := &fakeShellActions{}
@@ -1056,7 +1063,7 @@ func TestRenderEmptyPopulatedAndModals(t *testing.T) {
 	var editedScope svccatalog.Scope
 	var editedHostID string
 
-	v := New(Deps{PluginEnabled: func(string) bool { return true },
+	v := New(Deps{ExtensionEnabled: func(string) bool { return true },
 		App:  core,
 		Host: shell,
 		OnEditHost: func(scope svccatalog.Scope, hostID string) {
@@ -1155,6 +1162,9 @@ func TestRenderEmptyPopulatedAndModals(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := core.SaveCatalogWithWorkspace(t.Context(), nil, changes); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.SetExtensionEnabled(t.Context(), extension.WireGuard, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1321,7 +1331,7 @@ func TestEmptyPluginStoreExposesOnlyBuiltins(t *testing.T) {
 }
 
 func TestGatewayAddMenuSeparatesEnabledPlugins(t *testing.T) {
-	v := New(Deps{App: bootTestApp(t, nil), PluginEnabled: func(kind string) bool {
+	v := New(Deps{App: bootTestApp(t, nil), ExtensionEnabled: func(kind string) bool {
 		return kind == "zerotier" || kind == "tailscale"
 	}})
 	view := ui.NewTester(func(c *ui.Context) { uikit.Install(c); v.Render(c) }, 1100, 720)

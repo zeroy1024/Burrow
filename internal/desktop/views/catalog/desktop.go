@@ -56,15 +56,7 @@ func (d *hostDraft) displayOptions() *profile.DisplayOptions {
 }
 
 func (v *View) remoteProtocolPicker(c *ui.Context, d *hostDraft) {
-	protocols := []string{"SSH"}
-	for _, name := range []string{"RDP", "VNC"} {
-		if d.protocol == name || v.deps.App == nil || v.deps.PluginEnabled(strings.ToLower(name)) {
-			protocols = append(protocols, name)
-		}
-	}
-	if len(protocols) == 1 {
-		return
-	}
+	protocols := []string{"SSH", "RDP", "VNC"}
 	selected := max(0, slices.Index(protocols, d.protocol))
 	before := selected
 	ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 8, 24).Children(func() {

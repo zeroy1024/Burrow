@@ -26,6 +26,8 @@ type sourceEditor struct {
 	oauth            bool
 	scroll           ui.ScrollState
 	advanced, signIn bool
+	loginAfterSave   bool
+	signingIn        bool
 	modal            uikit.ModalController
 	err              error
 }
@@ -36,6 +38,15 @@ func (e *sourceEditor) dirty() bool {
 		return false
 	}
 	return e.initial != e.draft || e.password != "" || e.usesOAuth() && e.port != strconv.Itoa(e.initial.CallbackPort)
+}
+func (e *sourceEditor) needsSave() bool {
+	if e.remove || e.draft.ID == "" || e.draft != e.initial {
+		return true
+	}
+	if e.usesOAuth() && e.port != strconv.Itoa(e.initial.CallbackPort) {
+		return true
+	}
+	return e.draft.PasswordSaved && e.password != ""
 }
 
 type managedCatalog struct {
@@ -51,8 +62,8 @@ type managedCatalog struct {
 	reviewing                bool
 	generation               uint64
 	cancel                   context.CancelFunc
-	busy, login              bool
-	err                      error
+	busy, login, loginModal  bool
+	loadFailed               bool
 	searchAt                 time.Time
 	choose                   bool
 	choices                  []asset.Choice
@@ -92,7 +103,8 @@ func (m *managedCatalog) stop() {
 		m.cancel = nil
 	}
 	m.generation++
-	m.login, m.busy = false, false
+	m.login, m.loginModal, m.busy = false, false, false
+	m.editor.signingIn = false
 	m.challenge = nil
 	m.reviewing = false
 	m.searchAt = time.Time{}
@@ -106,7 +118,10 @@ func (v *View) selectSource(id string) {
 	v.notifyDirty()
 }
 func (v *View) editSource(src *asset.Source, remove bool) {
-	e := sourceEditor{open: true, remove: remove}
+	if v.managed.loginModal {
+		v.managed.stop()
+	}
+	e := sourceEditor{open: true, remove: remove, loginAfterSave: src == nil && !remove}
 	if asset.JumpServerOAuth {
 		e.port = "14876"
 	}
@@ -166,8 +181,12 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 	title, action := locales.T("jmsAdd"), locales.T("commonSave")
 	if e.draft.ID != "" {
 		title = locales.T("jmsEdit")
-	} else {
+	}
+	if e.loginAfterSave {
 		action = locales.T("jmsSaveLogin")
+		if !e.needsSave() {
+			action = locales.T("jmsLogin")
+		}
 	}
 	if e.signIn {
 		title = "JumpServer"
@@ -176,16 +195,17 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 	if e.remove {
 		title, action = locales.T("jmsRemove"), locales.T("commonDelete")
 	}
+	busy := v.catalogSaving || e.signingIn
 	var submit bool
 	props := uikit.ModalProps{
 		Title: title, Controller: &e.modal, Disabled: v.catalogSaving, DismissDisabled: v.catalogSaving,
-		Motion: v.motion(c), Centered: !e.remove, Compact: e.remove, Dirty: e.dirty(),
+		Motion: v.motion(c), Centered: !e.remove, Compact: e.remove, Dirty: !e.signingIn && e.dirty(),
 	}
 	if !e.remove {
 		props.Icon, props.IconColor = jumpServerMark, jumpServerColor
 		if e.usesOAuth() {
 			props.Subtitle = locales.T("jmsPublicClient")
-		} else if e.signIn || e.draft.ID == "" {
+		} else if e.signIn || e.loginAfterSave {
 			props.Subtitle = locales.T("jmsPasswordHint")
 		}
 	}
@@ -200,6 +220,7 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 			form := ui.Scroll(c.Key("source-fields")).FillWidth().MinHeight(0).Shrink(1).
 				MaxHeight(max(0, parts.Bounds.MaxHeight-t.Size.ModalIconTile-t.Size.Control-72)).TrackScroll(&e.scroll).
 				Children(func() { submit = v.sourceFields(c, e) })
+			uikit.StyleDisabled(form, e.signingIn)
 			uikit.Scrollbars(c, parts.Panel, form, &e.scroll, uikit.ScrollbarProps{Label: locales.T("messageSessionFormScrollbar")})
 		}
 		footer := uikit.ModalFooter(c)
@@ -212,11 +233,12 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 			} else {
 				ui.Spacer(c)
 			}
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			submit = uikit.Button(c, action, uikit.ButtonProps{Variant: variant, Loading: v.catalogSaving}).Clicked() || submit
+			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).Shrink(0).OnClick(parts.RequestDismiss)
+			submit = uikit.Button(c, action, uikit.ButtonProps{Variant: variant, Loading: busy, Motion: v.motion(c)}).Shrink(0).Clicked() || submit
 		})
 	})
-	if !v.catalogSaving && !result.Closing && (submit || result.Submit) {
+	if !busy && !result.Closing && (submit || result.Submit) {
+		e.err = nil
 		draft := e.draft
 		draft.Name = strings.TrimSpace(draft.Name)
 		draft.Site = strings.TrimSuffix(strings.TrimSpace(draft.Site), "/")
@@ -228,7 +250,7 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 		}
 		draft.Connector = strings.TrimSuffix(strings.TrimSpace(draft.Connector), "/")
 		password := e.password
-		login := draft.ID == "" || e.signIn
+		login := draft.ID == "" || e.signIn || e.loginAfterSave
 		if !e.remove {
 			if e.usesOAuth() {
 				draft.ClientID = strings.TrimSpace(draft.ClientID)
@@ -245,13 +267,23 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 				}
 			}
 		}
-		if e.signIn && draft == e.initial && !draft.PasswordSaved {
+		if !e.remove && login && draft.ID != "" && draft == e.initial && (!draft.PasswordSaved || password == "") {
 			e.password = ""
-			e.modal.Close()
-			v.loginSource(password)
+			if m.id != draft.ID {
+				editor := m.editor
+				v.selectSource(draft.ID)
+				m.editor = editor
+			}
+			if e.usesOAuth() {
+				e.modal.Close()
+				v.loginSource("", false)
+			} else {
+				v.loginSource(password, true)
+			}
 			return result.Panel
 		}
 		remove := e.remove
+		oauth := e.usesOAuth()
 		var saved asset.Source
 		v.runCatalogEdit(func(ctx context.Context) error {
 			if remove {
@@ -266,17 +298,31 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 				return
 			}
 			e.password = ""
-			e.modal.Close()
 			v.LoadSources()
-			// Retain only the closing dialog. A selected node, account or
-			// pending filter belongs to the previous login.
-			closing := m.editor
-			v.selectSource(saved.ID)
-			m.editor = closing
-			if !remove && login {
-				v.loginSource(password)
+			if remove || !login || oauth {
+				e.modal.Close()
+				// Retain only the closing dialog. A selected node, account or
+				// pending filter belongs to the previous login.
+				closing := m.editor
+				v.selectSource(saved.ID)
+				m.editor = closing
+				if !remove && login {
+					v.loginSource(password, false)
+				}
+				return
 			}
+			e.draft = saved
+			e.initial = saved
+			e.err = nil
+			editor := m.editor
+			v.selectSource(saved.ID)
+			m.editor = editor
+			v.loginSource(password, true)
 		})
+	}
+	if (result.Closing || result.Dismissed) && e.signingIn {
+		e.signingIn = false
+		m.stop()
 	}
 	if result.Dismissed {
 		e.password = ""
@@ -367,7 +413,7 @@ func (v *View) sourceFields(c *ui.Context, e *sourceEditor) (submit bool) {
 				return input
 			})
 			var password uikit.FormRowParts
-			if !editing || e.signIn || e.draft.PasswordSaved {
+			if !editing || e.signIn || e.loginAfterSave || e.draft.PasswordSaved {
 				password = field(locales.T("commonPassword"), func(label string) ui.Element {
 					hint := ""
 					if e.draft.PasswordSaved && e.initial.PasswordSaved && e.initial.Username == e.draft.Username {
@@ -391,7 +437,7 @@ func (v *View) sourceFields(c *ui.Context, e *sourceEditor) (submit bool) {
 					uikit.Text(c, locales.T("messageSavedPasswordsAreEncryptedInVault"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).MinWidth(0).Shrink(1)
 				})
 			})
-			if editing && !e.signIn && !e.draft.PasswordSaved {
+			if editing && !e.signIn && !e.loginAfterSave && !e.draft.PasswordSaved {
 				e.password = ""
 			}
 		}
@@ -430,12 +476,20 @@ func (v *View) sourceFields(c *ui.Context, e *sourceEditor) (submit bool) {
 }
 
 // Only apply results for the current source/identity/organization/query.
-func (v *View) managedTask(login bool, load func(context.Context) (func(), error)) {
+func (v *View) managedTask(login bool, load func(context.Context) (func(), error), onError func(error)) {
+	v.startManagedTask(login, false, load, onError)
+}
+
+func (v *View) startManagedTask(login, loginModal bool, load func(context.Context) (func(), error), onError func(error)) {
 	m := &v.managed
 	m.stop()
 	generation := m.generation
 	ctx, cancel := context.WithCancel(v.baseContext())
-	m.busy, m.login, m.cancel, m.err = true, login, cancel, nil
+	m.busy, m.login, m.loginModal, m.cancel = true, login, loginModal, cancel
+	if loginModal {
+		m.editor.signingIn = true
+		m.editor.err = nil
+	}
 	v.workers.Go(func() {
 		apply, err := load(ctx)
 		v.runOnUI(func() {
@@ -447,23 +501,89 @@ func (v *View) managedTask(login bool, load func(context.Context) (func(), error
 			m.challenge = nil
 			m.reviewing = false
 			if err != nil {
-				if !errors.Is(err, context.Canceled) {
-					m.err = err
+				if !errors.Is(err, context.Canceled) && onError != nil {
+					onError(err)
 				}
-			} else {
+			} else if apply != nil {
 				apply()
 			}
 			v.notifyDirty()
 		})
 	})
 }
-func (v *View) loginSource(password string) {
+
+func (v *View) loginSource(password string, fromModal bool) {
 	m := &v.managed
 	id := m.id
-	v.managedTask(true, func(ctx context.Context) (func(), error) {
+	attached := fromModal && m.editor.open
+	v.startManagedTask(true, attached, func(ctx context.Context) (func(), error) {
 		identity, err := v.deps.App.LoginSource(ctx, id, password, v.loginPrompt)
-		return func() { v.showIdentity(identity) }, err
+		return func() {
+			if m.loginModal {
+				m.loginModal = false
+				m.editor.signingIn = false
+				m.editor.err = nil
+				m.editor.modal.Close()
+			}
+			v.showIdentity(identity)
+		}, err
+	}, func(err error) {
+		if m.loginModal && m.editor.open {
+			m.loginModal = false
+			m.editor.signingIn = false
+			m.editor.err = err
+			return
+		}
+		m.loginModal = false
+		m.editor.signingIn = false
+		v.showManagedLoginError(id, err)
 	})
+}
+
+func (v *View) showManagedLoginError(id string, err error) {
+	src := v.sourceByID(id)
+	name := src.Name
+	if name == "" {
+		name = "JumpServer"
+	}
+	toast := host.Toast{
+		ID:         "jms-login-error-" + id,
+		Tone:       uikit.ToneDanger,
+		TitleText:  locales.Deferred(func() string { return locales.Named("jmsSignInFailed", "name", name) }),
+		DetailText: locales.ErrorText(err),
+	}
+	if src.ID != "" {
+		if asset.JumpServerOAuth && src.OAuth() {
+			toast.ActionText = locales.Key("messageRetry")
+			toast.OnAction = func() {
+				if current := v.sourceByID(id); current.ID != "" && v.deps.App.SourceIdentity(id).ID == "" && !v.managed.login {
+					v.signInSource(current)
+				}
+			}
+		} else {
+			toast.ActionText = locales.Key("jmsLogin")
+			toast.OnAction = func() {
+				if current := v.sourceByID(id); current.ID != "" && v.deps.App.SourceIdentity(id).ID == "" && !v.managed.login {
+					v.openSourceSignIn(current)
+				}
+			}
+		}
+	}
+	v.showToast(toast)
+}
+
+func (v *View) showManagedAssetError(id string, err error, retry func()) {
+	toast := host.Toast{
+		ID:         "jms-assets-error-" + id,
+		Tone:       uikit.ToneDanger,
+		TitleText:  locales.Key("jmsLoadAssetsFailed"),
+		DetailText: locales.ErrorText(err),
+	}
+	if retry != nil {
+		toast.ActionText = locales.Key("messageRetry")
+		toast.OnAction = retry
+	}
+	v.showToast(toast)
 }
 
 func (v *View) logoutSource(id string) {
@@ -497,8 +617,8 @@ func (v *View) showIdentity(i asset.Identity) {
 func (v *View) fetchAssets(offset int) {
 	m := &v.managed
 	m.searchAt = time.Time{}
-	m.err = nil
-	id, org, query := m.id, m.org, v.state(app.ScopeSSH).query
+	m.loadFailed = false
+	id, org, identity, session, query := m.id, m.org, m.identity, m.session, v.state(app.ScopeSSH).query
 	directory := m.directory
 	if directory == asset.Nodes {
 		if query == "" {
@@ -516,7 +636,17 @@ func (v *View) fetchAssets(offset int) {
 	m.page = asset.Page{}
 	v.managedTask(false, func(ctx context.Context) (func(), error) {
 		page, err := v.deps.App.ManagedAssets(ctx, id, org, browse)
-		return func() { m.page = page }, err
+		return func() {
+			m.loadFailed = false
+			m.page = page
+		}, err
+	}, func(err error) {
+		m.loadFailed = true
+		v.showManagedAssetError(id, err, func() {
+			if m.id == id && m.identity == identity && m.session == session && !m.busy {
+				v.fetchAssets(offset)
+			}
+		})
 	})
 }
 
@@ -542,21 +672,48 @@ func (v *View) ForgetManagedAsset(ref asset.Ref) {
 
 func (v *View) chooseManaged(item asset.Item) {
 	m := &v.managed
-	id, identity := m.id, m.identity
+	id, identity, session := m.id, m.identity, m.session
 	v.managedTask(false, func(ctx context.Context) (func(), error) {
 		choices, err := v.deps.App.ManagedChoices(ctx, id, item.OrgID, item.ID)
-		if errors.Is(err, app.ErrManagedAssetUnavailable) {
-			return func() {
-				m.err = err
-				v.ForgetManagedAsset(asset.Ref{SourceID: id, IdentityID: identity, OrgID: item.OrgID, AssetID: item.ID})
-			}, nil
+		if err != nil {
+			return nil, err
 		}
 		return func() {
 			m.choices = choices
 			m.choice = 0
 			m.choose = true
 			m.modal = uikit.ModalController{}
-		}, err
+		}, nil
+	}, func(err error) {
+		if errors.Is(err, app.ErrManagedAssetUnavailable) {
+			v.ForgetManagedAsset(asset.Ref{SourceID: id, IdentityID: identity, OrgID: item.OrgID, AssetID: item.ID})
+			v.showToast(host.Toast{
+				ID:         "jms-asset-connect-error-" + item.ID,
+				Tone:       uikit.ToneDanger,
+				TitleText:  locales.Key("messageConnectionFailed"),
+				DetailText: locales.ErrorText(err),
+			})
+			return
+		}
+		v.showToast(host.Toast{
+			ID:         "jms-asset-connect-error-" + item.ID,
+			Tone:       uikit.ToneDanger,
+			TitleText:  locales.Key("messageConnectionFailed"),
+			DetailText: locales.ErrorText(err),
+			ActionText: locales.Key("messageRetry"),
+			OnAction: func() {
+				if m.id == id && m.identity == identity && m.session == session && !m.busy {
+					v.chooseManaged(item)
+				}
+			},
+		})
+	})
+}
+
+func (v *View) managedLoadRetry(c *ui.Context, retry func()) {
+	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 0, 8, 0).Children(func() {
+		uikit.EmptyMessage(c, locales.T("jmsLoadAssetsFailed"), uikit.EmptyCompact)
+		uikit.Button(c, locales.T("messageRetry"), uikit.ButtonProps{Size: uikit.SizeSm, Icon: uikit.IconRetry}).OnClick(retry)
 	})
 }
 
@@ -569,16 +726,13 @@ func (v *View) managedContents(c *ui.Context, src asset.Source, person asset.Ide
 		v.showIdentity(person)
 	}
 	indent := catalogIndent
-	if person.ID == "" && !m.login {
+	if person.ID == "" && (!m.login || m.loginModal) {
 		indent = 0
 	}
 	body := ui.Column(c).Key("assets-"+src.ID).Transition(v.managedBranchTransition()).FillWidth().Shrink(0).Padding(catalogRowGap, 0, 0, indent).Gap(catalogRowGap)
 	v.state(app.ScopeSSH).managedHeight = body.LayoutBounds().H
 	body.Children(func() {
-		if m.err != nil {
-			uikit.Text(c, locales.ErrorText(m.err).String(), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneDanger})
-		}
-		if m.login {
+		if m.login && !m.loginModal {
 			status := locales.T("jmsSigningIn")
 			if m.reviewing {
 				status = locales.T("jmsWaiting")
@@ -589,8 +743,8 @@ func (v *View) managedContents(c *ui.Context, src asset.Source, person asset.Ide
 		}
 		if person.ID == "" {
 			message := locales.T("jmsSignedOut")
-			if !v.deps.PluginEnabled("jumpserver") {
-				message = locales.T("jmsPluginInactive")
+			if !v.deps.ExtensionEnabled("jumpserver") {
+				message = locales.T("jmsExtensionInactive")
 			} else if !asset.JumpServerOAuth && src.OAuth() {
 				message = locales.T("jmsPasswordSetup")
 			} else if v.deps.App.SourceLoginPending(src.ID) {
@@ -603,6 +757,7 @@ func (v *View) managedContents(c *ui.Context, src asset.Source, person asset.Ide
 			m.stop()
 			m.query = query
 			m.page = asset.Page{}
+			m.loadFailed = false
 			m.searchAt = c.Now().Add(300 * time.Millisecond)
 		}
 		if !m.searchAt.IsZero() {
@@ -620,14 +775,20 @@ func (v *View) managedContents(c *ui.Context, src asset.Source, person asset.Ide
 				v.renderManagedTree(c, m.tree)
 			} else if m.busy {
 				v.managedSpinner(c)
+			} else if m.loadFailed {
+				v.managedLoadRetry(c, func() { v.loadManagedTree() })
 			}
 			return
 		}
 		if m.busy && len(m.page.Items) == 0 {
 			v.managedSpinner(c)
 		}
-		if !m.busy && m.err == nil && len(m.page.Items) == 0 {
-			uikit.EmptyMessage(c, locales.T("jmsEmpty"), uikit.EmptyCompact)
+		if !m.busy && len(m.page.Items) == 0 {
+			if m.loadFailed {
+				v.managedLoadRetry(c, func() { v.fetchAssets(m.offset) })
+			} else {
+				uikit.EmptyMessage(c, locales.T("jmsEmpty"), uikit.EmptyCompact)
+			}
 		}
 		v.managedRows(c, m.page.Items)
 		if m.offset > 0 || m.page.Total > app.ManagedPageSize {

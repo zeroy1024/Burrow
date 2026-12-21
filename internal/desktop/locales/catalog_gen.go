@@ -34,34 +34,168 @@ type Messages struct{ locale string }
 // source language.
 func In(locale string) Messages { return Messages{locale} }
 
-// PluginManifestDigest says "插件清单摘要"
+// ExtensionsTitle says "拓展功能"
 // in the language the app shows.
-func PluginManifestDigest() string { return In(i18n.Locale()).PluginManifestDigest() }
+func ExtensionsTitle() string { return In(i18n.Locale()).ExtensionsTitle() }
 
-// PluginManifestDigest says "插件清单摘要"
+// ExtensionsTitle says "拓展功能"
 // in the language of msgs.
-func (msgs Messages) PluginManifestDigest() string {
-	return Catalog.Format(msgs.locale, "pluginManifestDigest", nil)
+func (msgs Messages) ExtensionsTitle() string {
+	return Catalog.Format(msgs.locale, "extensionsTitle", nil)
 }
 
-// PluginNotListed says "当前目录没有适用的安装包，可检查更新或导入安装包。"
+// ExtensionsSubtitle says "按需启用内置拓展能力，关闭后释放连接并保留配置。"
 // in the language the app shows.
-func PluginNotListed() string { return In(i18n.Locale()).PluginNotListed() }
+func ExtensionsSubtitle() string { return In(i18n.Locale()).ExtensionsSubtitle() }
 
-// PluginNotListed says "当前目录没有适用的安装包，可检查更新或导入安装包。"
+// ExtensionsSubtitle says "按需启用内置拓展能力，关闭后释放连接并保留配置。"
 // in the language of msgs.
-func (msgs Messages) PluginNotListed() string {
-	return Catalog.Format(msgs.locale, "pluginNotListed", nil)
+func (msgs Messages) ExtensionsSubtitle() string {
+	return Catalog.Format(msgs.locale, "extensionsSubtitle", nil)
 }
 
-// PluginUnavailable says "暂不可用"
+// ExtensionsCategoryBastion says "堡垒机与托管资产"
 // in the language the app shows.
-func PluginUnavailable() string { return In(i18n.Locale()).PluginUnavailable() }
+func ExtensionsCategoryBastion() string { return In(i18n.Locale()).ExtensionsCategoryBastion() }
 
-// PluginUnavailable says "暂不可用"
+// ExtensionsCategoryBastion says "堡垒机与托管资产"
 // in the language of msgs.
-func (msgs Messages) PluginUnavailable() string {
-	return Catalog.Format(msgs.locale, "pluginUnavailable", nil)
+func (msgs Messages) ExtensionsCategoryBastion() string {
+	return Catalog.Format(msgs.locale, "extensionsCategoryBastion", nil)
+}
+
+// ExtensionManage says "管理拓展功能"
+// in the language the app shows.
+func ExtensionManage() string { return In(i18n.Locale()).ExtensionManage() }
+
+// ExtensionManage says "管理拓展功能"
+// in the language of msgs.
+func (msgs Messages) ExtensionManage() string {
+	return Catalog.Format(msgs.locale, "extensionManage", nil)
+}
+
+// ExtensionDefaultGatewayBadge says "全局默认出口"
+// in the language the app shows.
+func ExtensionDefaultGatewayBadge() string { return In(i18n.Locale()).ExtensionDefaultGatewayBadge() }
+
+// ExtensionDefaultGatewayBadge says "全局默认出口"
+// in the language of msgs.
+func (msgs Messages) ExtensionDefaultGatewayBadge() string {
+	return Catalog.Format(msgs.locale, "extensionDefaultGatewayBadge", nil)
+}
+
+// ExtensionActiveCount says "运行中 · {count}"
+// in the language the app shows.
+func ExtensionActiveCount(count int) string { return In(i18n.Locale()).ExtensionActiveCount(count) }
+
+// ExtensionActiveCount says "运行中 · {count}"
+// in the language of msgs.
+func (msgs Messages) ExtensionActiveCount(count int) string {
+	return Catalog.Format(msgs.locale, "extensionActiveCount", map[string]any{"count": count})
+}
+
+// ExtensionDisableTitle says "关闭 {name}"
+// in the language the app shows.
+func ExtensionDisableTitle(name string) string { return In(i18n.Locale()).ExtensionDisableTitle(name) }
+
+// ExtensionDisableTitle says "关闭 {name}"
+// in the language of msgs.
+func (msgs Messages) ExtensionDisableTitle(name string) string {
+	return Catalog.Format(msgs.locale, "extensionDisableTitle", map[string]any{"name": name})
+}
+
+// ExtensionDisableAction says "关闭"
+// in the language the app shows.
+func ExtensionDisableAction() string { return In(i18n.Locale()).ExtensionDisableAction() }
+
+// ExtensionDisableAction says "关闭"
+// in the language of msgs.
+func (msgs Messages) ExtensionDisableAction() string {
+	return Catalog.Format(msgs.locale, "extensionDisableAction", nil)
+}
+
+// ExtensionDisableKeep says "已保存的配置和凭据会保留，后续可随时重新启用。"
+// in the language the app shows.
+func ExtensionDisableKeep() string { return In(i18n.Locale()).ExtensionDisableKeep() }
+
+// ExtensionDisableKeep says "已保存的配置和凭据会保留，后续可随时重新启用。"
+// in the language of msgs.
+func (msgs Messages) ExtensionDisableKeep() string {
+	return Catalog.Format(msgs.locale, "extensionDisableKeep", nil)
+}
+
+// ExtensionDisableDisconnect says "关闭后将立即断开当前 {count} 个活跃连接。"
+// in the language the app shows.
+func ExtensionDisableDisconnect(count int) string {
+	return In(i18n.Locale()).ExtensionDisableDisconnect(count)
+}
+
+// ExtensionDisableDisconnect says "关闭后将立即断开当前 {count} 个活跃连接。"
+// in the language of msgs.
+func (msgs Messages) ExtensionDisableDisconnect(count int) string {
+	return Catalog.Format(msgs.locale, "extensionDisableDisconnect", map[string]any{"count": count})
+}
+
+// JmsExtensionInactive says "请前往「设置 → 拓展功能」启用 JumpServer。"
+// in the language the app shows.
+func JmsExtensionInactive() string { return In(i18n.Locale()).JmsExtensionInactive() }
+
+// JmsExtensionInactive says "请前往「设置 → 拓展功能」启用 JumpServer。"
+// in the language of msgs.
+func (msgs Messages) JmsExtensionInactive() string {
+	return Catalog.Format(msgs.locale, "jmsExtensionInactive", nil)
+}
+
+// ExtensionDisabled says "请前往「设置 → 拓展功能」启用 {name}。"
+// in the language the app shows.
+func ExtensionDisabled(name string) string { return In(i18n.Locale()).ExtensionDisabled(name) }
+
+// ExtensionDisabled says "请前往「设置 → 拓展功能」启用 {name}。"
+// in the language of msgs.
+func (msgs Messages) ExtensionDisabled(name string) string {
+	return Catalog.Format(msgs.locale, "extensionDisabled", map[string]any{"name": name})
+}
+
+// ExtensionDefaultGatewayDisabled says "当前默认网关依赖已关闭的 {name} 拓展，为避免流量意外直连，请先在「设置 → …"
+// in the language the app shows.
+func ExtensionDefaultGatewayDisabled(name string) string {
+	return In(i18n.Locale()).ExtensionDefaultGatewayDisabled(name)
+}
+
+// ExtensionDefaultGatewayDisabled says "当前默认网关依赖已关闭的 {name} 拓展，为避免流量意外直连，请先在「设置 → …"
+// in the language of msgs.
+func (msgs Messages) ExtensionDefaultGatewayDisabled(name string) string {
+	return Catalog.Format(msgs.locale, "extensionDefaultGatewayDisabled", map[string]any{"name": name})
+}
+
+// ExtensionRequired says "请前往「设置 → 拓展功能」启用 {names} 后再使用此连接。"
+// in the language the app shows.
+func ExtensionRequired(names string) string { return In(i18n.Locale()).ExtensionRequired(names) }
+
+// ExtensionRequired says "请前往「设置 → 拓展功能」启用 {names} 后再使用此连接。"
+// in the language of msgs.
+func (msgs Messages) ExtensionRequired(names string) string {
+	return Catalog.Format(msgs.locale, "extensionRequired", map[string]any{"names": names})
+}
+
+// ExtensionInvalid says "未知或不支持的拓展功能。"
+// in the language the app shows.
+func ExtensionInvalid() string { return In(i18n.Locale()).ExtensionInvalid() }
+
+// ExtensionInvalid says "未知或不支持的拓展功能。"
+// in the language of msgs.
+func (msgs Messages) ExtensionInvalid() string {
+	return Catalog.Format(msgs.locale, "extensionInvalid", nil)
+}
+
+// MeshZTRestartRequired says "ZeroTier 停止超时，为避免内存状态损坏请重启 Burrow 后重试。"
+// in the language the app shows.
+func MeshZTRestartRequired() string { return In(i18n.Locale()).MeshZTRestartRequired() }
+
+// MeshZTRestartRequired says "ZeroTier 停止超时，为避免内存状态损坏请重启 Burrow 后重试。"
+// in the language of msgs.
+func (msgs Messages) MeshZTRestartRequired() string {
+	return Catalog.Format(msgs.locale, "meshZTRestartRequired", nil)
 }
 
 // PluginWGDetail says "导入 WireGuard 配置，通过加密隧道访问内网"
@@ -104,806 +238,6 @@ func (msgs Messages) PluginTSDetail() string {
 	return Catalog.Format(msgs.locale, "pluginTSDetail", nil)
 }
 
-// PluginManage says "管理插件"
-// in the language the app shows.
-func PluginManage() string { return In(i18n.Locale()).PluginManage() }
-
-// PluginManage says "管理插件"
-// in the language of msgs.
-func (msgs Messages) PluginManage() string {
-	return Catalog.Format(msgs.locale, "pluginManage", nil)
-}
-
-// PluginPreflight says "已有连接需要安装插件"
-// in the language the app shows.
-func PluginPreflight() string { return In(i18n.Locale()).PluginPreflight() }
-
-// PluginPreflight says "已有连接需要安装插件"
-// in the language of msgs.
-func (msgs Messages) PluginPreflight() string {
-	return Catalog.Format(msgs.locale, "pluginPreflight", nil)
-}
-
-// PluginsTitle says "插件"
-// in the language the app shows.
-func PluginsTitle() string { return In(i18n.Locale()).PluginsTitle() }
-
-// PluginsTitle says "插件"
-// in the language of msgs.
-func (msgs Messages) PluginsTitle() string {
-	return Catalog.Format(msgs.locale, "pluginsTitle", nil)
-}
-
-// PluginsSubtitle says "按需安装官方插件，使用时才启动。"
-// in the language the app shows.
-func PluginsSubtitle() string { return In(i18n.Locale()).PluginsSubtitle() }
-
-// PluginsSubtitle says "按需安装官方插件，使用时才启动。"
-// in the language of msgs.
-func (msgs Messages) PluginsSubtitle() string {
-	return Catalog.Format(msgs.locale, "pluginsSubtitle", nil)
-}
-
-// PluginMissing says "请前往「设置 → 插件」安装 {name}。"
-// in the language the app shows.
-func PluginMissing(name string) string { return In(i18n.Locale()).PluginMissing(name) }
-
-// PluginMissing says "请前往「设置 → 插件」安装 {name}。"
-// in the language of msgs.
-func (msgs Messages) PluginMissing(name string) string {
-	return Catalog.Format(msgs.locale, "pluginMissing", map[string]any{"name": name})
-}
-
-// PluginDisabled says "请前往「设置 → 插件」启用 {name}。"
-// in the language the app shows.
-func PluginDisabled(name string) string { return In(i18n.Locale()).PluginDisabled(name) }
-
-// PluginDisabled says "请前往「设置 → 插件」启用 {name}。"
-// in the language of msgs.
-func (msgs Messages) PluginDisabled(name string) string {
-	return Catalog.Format(msgs.locale, "pluginDisabled", map[string]any{"name": name})
-}
-
-// PluginDamaged says "{name} 校验失败，请在「设置 → 插件」重新安装或回滚。"
-// in the language the app shows.
-func PluginDamaged(name string) string { return In(i18n.Locale()).PluginDamaged(name) }
-
-// PluginDamaged says "{name} 校验失败，请在「设置 → 插件」重新安装或回滚。"
-// in the language of msgs.
-func (msgs Messages) PluginDamaged(name string) string {
-	return Catalog.Format(msgs.locale, "pluginDamaged", map[string]any{"name": name})
-}
-
-// PluginProtocol says "插件通信协议不兼容。"
-// in the language the app shows.
-func PluginProtocol() string { return In(i18n.Locale()).PluginProtocol() }
-
-// PluginProtocol says "插件通信协议不兼容。"
-// in the language of msgs.
-func (msgs Messages) PluginProtocol() string {
-	return Catalog.Format(msgs.locale, "pluginProtocol", nil)
-}
-
-// PluginStopped says "插件进程已退出，请重新连接。"
-// in the language the app shows.
-func PluginStopped() string { return In(i18n.Locale()).PluginStopped() }
-
-// PluginStopped says "插件进程已退出，请重新连接。"
-// in the language of msgs.
-func (msgs Messages) PluginStopped() string {
-	return Catalog.Format(msgs.locale, "pluginStopped", nil)
-}
-
-// PluginInvalid says "插件包或目录校验失败，请检查文件、版本和系统平台。"
-// in the language the app shows.
-func PluginInvalid() string { return In(i18n.Locale()).PluginInvalid() }
-
-// PluginInvalid says "插件包或目录校验失败，请检查文件、版本和系统平台。"
-// in the language of msgs.
-func (msgs Messages) PluginInvalid() string {
-	return Catalog.Format(msgs.locale, "pluginInvalid", nil)
-}
-
-// PluginBusy says "请先断开使用此插件的连接或退出站点。"
-// in the language the app shows.
-func PluginBusy() string { return In(i18n.Locale()).PluginBusy() }
-
-// PluginBusy says "请先断开使用此插件的连接或退出站点。"
-// in the language of msgs.
-func (msgs Messages) PluginBusy() string {
-	return Catalog.Format(msgs.locale, "pluginBusy", nil)
-}
-
-// PluginOperationFailed says "插件操作失败，请检查网络和本地文件权限。"
-// in the language the app shows.
-func PluginOperationFailed() string { return In(i18n.Locale()).PluginOperationFailed() }
-
-// PluginOperationFailed says "插件操作失败，请检查网络和本地文件权限。"
-// in the language of msgs.
-func (msgs Messages) PluginOperationFailed() string {
-	return Catalog.Format(msgs.locale, "pluginOperationFailed", nil)
-}
-
-// PluginNoSource says "无法获取插件目录，请导入本地安装包。"
-// in the language the app shows.
-func PluginNoSource() string { return In(i18n.Locale()).PluginNoSource() }
-
-// PluginNoSource says "无法获取插件目录，请导入本地安装包。"
-// in the language of msgs.
-func (msgs Messages) PluginNoSource() string {
-	return Catalog.Format(msgs.locale, "pluginNoSource", nil)
-}
-
-// PluginCleanupFailed says "插件已变更，旧文件未能全部清理。"
-// in the language the app shows.
-func PluginCleanupFailed() string { return In(i18n.Locale()).PluginCleanupFailed() }
-
-// PluginCleanupFailed says "插件已变更，旧文件未能全部清理。"
-// in the language of msgs.
-func (msgs Messages) PluginCleanupFailed() string {
-	return Catalog.Format(msgs.locale, "pluginCleanupFailed", nil)
-}
-
-// PluginCatalogFailed says "本地插件目录不可用。请重新打包后点击「检查更新」。已安装插件仍可管理。"
-// in the language the app shows.
-func PluginCatalogFailed() string { return In(i18n.Locale()).PluginCatalogFailed() }
-
-// PluginCatalogFailed says "本地插件目录不可用。请重新打包后点击「检查更新」。已安装插件仍可管理。"
-// in the language of msgs.
-func (msgs Messages) PluginCatalogFailed() string {
-	return Catalog.Format(msgs.locale, "pluginCatalogFailed", nil)
-}
-
-// PluginStoreFailed says "插件安装记录读取失败，请检查应用数据目录。"
-// in the language the app shows.
-func PluginStoreFailed() string { return In(i18n.Locale()).PluginStoreFailed() }
-
-// PluginStoreFailed says "插件安装记录读取失败，请检查应用数据目录。"
-// in the language of msgs.
-func (msgs Messages) PluginStoreFailed() string {
-	return Catalog.Format(msgs.locale, "pluginStoreFailed", nil)
-}
-
-// PluginImport says "导入安装包"
-// in the language the app shows.
-func PluginImport() string { return In(i18n.Locale()).PluginImport() }
-
-// PluginImport says "导入安装包"
-// in the language of msgs.
-func (msgs Messages) PluginImport() string {
-	return Catalog.Format(msgs.locale, "pluginImport", nil)
-}
-
-// PluginFile says "插件安装包"
-// in the language the app shows.
-func PluginFile() string { return In(i18n.Locale()).PluginFile() }
-
-// PluginFile says "插件安装包"
-// in the language of msgs.
-func (msgs Messages) PluginFile() string {
-	return Catalog.Format(msgs.locale, "pluginFile", nil)
-}
-
-// PluginAccessNetwork says "直接访问网络及监听端口"
-// in the language the app shows.
-func PluginAccessNetwork() string { return In(i18n.Locale()).PluginAccessNetwork() }
-
-// PluginAccessNetwork says "直接访问网络及监听端口"
-// in the language of msgs.
-func (msgs Messages) PluginAccessNetwork() string {
-	return Catalog.Format(msgs.locale, "pluginAccessNetwork", nil)
-}
-
-// PluginAccessCredentials says "使用当前连接的凭据"
-// in the language the app shows.
-func PluginAccessCredentials() string { return In(i18n.Locale()).PluginAccessCredentials() }
-
-// PluginAccessCredentials says "使用当前连接的凭据"
-// in the language of msgs.
-func (msgs Messages) PluginAccessCredentials() string {
-	return Catalog.Format(msgs.locale, "pluginAccessCredentials", nil)
-}
-
-// PluginAccessTunnel says "建立隧道并转发流量"
-// in the language the app shows.
-func PluginAccessTunnel() string { return In(i18n.Locale()).PluginAccessTunnel() }
-
-// PluginAccessTunnel says "建立隧道并转发流量"
-// in the language of msgs.
-func (msgs Messages) PluginAccessTunnel() string {
-	return Catalog.Format(msgs.locale, "pluginAccessTunnel", nil)
-}
-
-// PluginAccessTemporary says "读写插件临时目录"
-// in the language the app shows.
-func PluginAccessTemporary() string { return In(i18n.Locale()).PluginAccessTemporary() }
-
-// PluginAccessTemporary says "读写插件临时目录"
-// in the language of msgs.
-func (msgs Messages) PluginAccessTemporary() string {
-	return Catalog.Format(msgs.locale, "pluginAccessTemporary", nil)
-}
-
-// PluginAccessIdentity says "读取和保存节点身份"
-// in the language the app shows.
-func PluginAccessIdentity() string { return In(i18n.Locale()).PluginAccessIdentity() }
-
-// PluginAccessIdentity says "读取和保存节点身份"
-// in the language of msgs.
-func (msgs Messages) PluginAccessIdentity() string {
-	return Catalog.Format(msgs.locale, "pluginAccessIdentity", nil)
-}
-
-// PluginAccessRoute says "通过宿主连接所选目标"
-// in the language the app shows.
-func PluginAccessRoute() string { return In(i18n.Locale()).PluginAccessRoute() }
-
-// PluginAccessRoute says "通过宿主连接所选目标"
-// in the language of msgs.
-func (msgs Messages) PluginAccessRoute() string {
-	return Catalog.Format(msgs.locale, "pluginAccessRoute", nil)
-}
-
-// PluginAccessChallenge says "处理登录验证"
-// in the language the app shows.
-func PluginAccessChallenge() string { return In(i18n.Locale()).PluginAccessChallenge() }
-
-// PluginAccessChallenge says "处理登录验证"
-// in the language of msgs.
-func (msgs Messages) PluginAccessChallenge() string {
-	return Catalog.Format(msgs.locale, "pluginAccessChallenge", nil)
-}
-
-// PluginAccessAssets says "读取授权资产"
-// in the language the app shows.
-func PluginAccessAssets() string { return In(i18n.Locale()).PluginAccessAssets() }
-
-// PluginAccessAssets says "读取授权资产"
-// in the language of msgs.
-func (msgs Messages) PluginAccessAssets() string {
-	return Catalog.Format(msgs.locale, "pluginAccessAssets", nil)
-}
-
-// PluginAccessTerminal says "收发终端数据"
-// in the language the app shows.
-func PluginAccessTerminal() string { return In(i18n.Locale()).PluginAccessTerminal() }
-
-// PluginAccessTerminal says "收发终端数据"
-// in the language of msgs.
-func (msgs Messages) PluginAccessTerminal() string {
-	return Catalog.Format(msgs.locale, "pluginAccessTerminal", nil)
-}
-
-// PluginAccessDisplay says "传输桌面画面"
-// in the language the app shows.
-func PluginAccessDisplay() string { return In(i18n.Locale()).PluginAccessDisplay() }
-
-// PluginAccessDisplay says "传输桌面画面"
-// in the language of msgs.
-func (msgs Messages) PluginAccessDisplay() string {
-	return Catalog.Format(msgs.locale, "pluginAccessDisplay", nil)
-}
-
-// PluginAccessInput says "处理键盘和鼠标输入"
-// in the language the app shows.
-func PluginAccessInput() string { return In(i18n.Locale()).PluginAccessInput() }
-
-// PluginAccessInput says "处理键盘和鼠标输入"
-// in the language of msgs.
-func (msgs Messages) PluginAccessInput() string {
-	return Catalog.Format(msgs.locale, "pluginAccessInput", nil)
-}
-
-// PluginAccessClipboard says "交换会话剪贴板内容"
-// in the language the app shows.
-func PluginAccessClipboard() string { return In(i18n.Locale()).PluginAccessClipboard() }
-
-// PluginAccessClipboard says "交换会话剪贴板内容"
-// in the language of msgs.
-func (msgs Messages) PluginAccessClipboard() string {
-	return Catalog.Format(msgs.locale, "pluginAccessClipboard", nil)
-}
-
-// PluginAccessCertificate says "请求核验远端证书"
-// in the language the app shows.
-func PluginAccessCertificate() string { return In(i18n.Locale()).PluginAccessCertificate() }
-
-// PluginAccessCertificate says "请求核验远端证书"
-// in the language of msgs.
-func (msgs Messages) PluginAccessCertificate() string {
-	return Catalog.Format(msgs.locale, "pluginAccessCertificate", nil)
-}
-
-// PluginAccessFiles says "文件访问"
-// in the language the app shows.
-func PluginAccessFiles() string { return In(i18n.Locale()).PluginAccessFiles() }
-
-// PluginAccessFiles says "文件访问"
-// in the language of msgs.
-func (msgs Messages) PluginAccessFiles() string {
-	return Catalog.Format(msgs.locale, "pluginAccessFiles", nil)
-}
-
-// PluginAccessProcess says "创建进程"
-// in the language the app shows.
-func PluginAccessProcess() string { return In(i18n.Locale()).PluginAccessProcess() }
-
-// PluginAccessProcess says "创建进程"
-// in the language of msgs.
-func (msgs Messages) PluginAccessProcess() string {
-	return Catalog.Format(msgs.locale, "pluginAccessProcess", nil)
-}
-
-// PluginAccessUnknown says "无法识别导入符号"
-// in the language the app shows.
-func PluginAccessUnknown() string { return In(i18n.Locale()).PluginAccessUnknown() }
-
-// PluginAccessUnknown says "无法识别导入符号"
-// in the language of msgs.
-func (msgs Messages) PluginAccessUnknown() string {
-	return Catalog.Format(msgs.locale, "pluginAccessUnknown", nil)
-}
-
-// PluginAccessOther says "未知调用"
-// in the language the app shows.
-func PluginAccessOther() string { return In(i18n.Locale()).PluginAccessOther() }
-
-// PluginAccessOther says "未知调用"
-// in the language of msgs.
-func (msgs Messages) PluginAccessOther() string {
-	return Catalog.Format(msgs.locale, "pluginAccessOther", nil)
-}
-
-// PluginDetails says "插件权限"
-// in the language the app shows.
-func PluginDetails() string { return In(i18n.Locale()).PluginDetails() }
-
-// PluginDetails says "插件权限"
-// in the language of msgs.
-func (msgs Messages) PluginDetails() string {
-	return Catalog.Format(msgs.locale, "pluginDetails", nil)
-}
-
-// PluginAgree says "同意并安装"
-// in the language the app shows.
-func PluginAgree() string { return In(i18n.Locale()).PluginAgree() }
-
-// PluginAgree says "同意并安装"
-// in the language of msgs.
-func (msgs Messages) PluginAgree() string {
-	return Catalog.Format(msgs.locale, "pluginAgree", nil)
-}
-
-// PluginAllow says "同意并启用"
-// in the language the app shows.
-func PluginAllow() string { return In(i18n.Locale()).PluginAllow() }
-
-// PluginAllow says "同意并启用"
-// in the language of msgs.
-func (msgs Messages) PluginAllow() string {
-	return Catalog.Format(msgs.locale, "pluginAllow", nil)
-}
-
-// PluginReviewTitle says "确认插件权限"
-// in the language the app shows.
-func PluginReviewTitle() string { return In(i18n.Locale()).PluginReviewTitle() }
-
-// PluginReviewTitle says "确认插件权限"
-// in the language of msgs.
-func (msgs Messages) PluginReviewTitle() string {
-	return Catalog.Format(msgs.locale, "pluginReviewTitle", nil)
-}
-
-// PluginReviewNote says "请仅安装可信来源的插件。Burrow …"
-// in the language the app shows.
-func PluginReviewNote() string { return In(i18n.Locale()).PluginReviewNote() }
-
-// PluginReviewNote says "请仅安装可信来源的插件。Burrow …"
-// in the language of msgs.
-func (msgs Messages) PluginReviewNote() string {
-	return Catalog.Format(msgs.locale, "pluginReviewNote", nil)
-}
-
-// PluginAccessAuthGroup says "登录与验证"
-// in the language the app shows.
-func PluginAccessAuthGroup() string { return In(i18n.Locale()).PluginAccessAuthGroup() }
-
-// PluginAccessAuthGroup says "登录与验证"
-// in the language of msgs.
-func (msgs Messages) PluginAccessAuthGroup() string {
-	return Catalog.Format(msgs.locale, "pluginAccessAuthGroup", nil)
-}
-
-// PluginAccessNetworkGroup says "网络连接"
-// in the language the app shows.
-func PluginAccessNetworkGroup() string { return In(i18n.Locale()).PluginAccessNetworkGroup() }
-
-// PluginAccessNetworkGroup says "网络连接"
-// in the language of msgs.
-func (msgs Messages) PluginAccessNetworkGroup() string {
-	return Catalog.Format(msgs.locale, "pluginAccessNetworkGroup", nil)
-}
-
-// PluginAccessSessionGroup says "远程会话"
-// in the language the app shows.
-func PluginAccessSessionGroup() string { return In(i18n.Locale()).PluginAccessSessionGroup() }
-
-// PluginAccessSessionGroup says "远程会话"
-// in the language of msgs.
-func (msgs Messages) PluginAccessSessionGroup() string {
-	return Catalog.Format(msgs.locale, "pluginAccessSessionGroup", nil)
-}
-
-// PluginAccessClipboardGroup says "剪贴板"
-// in the language the app shows.
-func PluginAccessClipboardGroup() string { return In(i18n.Locale()).PluginAccessClipboardGroup() }
-
-// PluginAccessClipboardGroup says "剪贴板"
-// in the language of msgs.
-func (msgs Messages) PluginAccessClipboardGroup() string {
-	return Catalog.Format(msgs.locale, "pluginAccessClipboardGroup", nil)
-}
-
-// PluginAccessStorageGroup says "文件与存储"
-// in the language the app shows.
-func PluginAccessStorageGroup() string { return In(i18n.Locale()).PluginAccessStorageGroup() }
-
-// PluginAccessStorageGroup says "文件与存储"
-// in the language of msgs.
-func (msgs Messages) PluginAccessStorageGroup() string {
-	return Catalog.Format(msgs.locale, "pluginAccessStorageGroup", nil)
-}
-
-// PluginAccessOtherGroup says "其他权限"
-// in the language the app shows.
-func PluginAccessOtherGroup() string { return In(i18n.Locale()).PluginAccessOtherGroup() }
-
-// PluginAccessOtherGroup says "其他权限"
-// in the language of msgs.
-func (msgs Messages) PluginAccessOtherGroup() string {
-	return Catalog.Format(msgs.locale, "pluginAccessOtherGroup", nil)
-}
-
-// PluginScanNetwork says "网络接口"
-// in the language the app shows.
-func PluginScanNetwork() string { return In(i18n.Locale()).PluginScanNetwork() }
-
-// PluginScanNetwork says "网络接口"
-// in the language of msgs.
-func (msgs Messages) PluginScanNetwork() string {
-	return Catalog.Format(msgs.locale, "pluginScanNetwork", nil)
-}
-
-// PluginScanClipboard says "剪贴板接口"
-// in the language the app shows.
-func PluginScanClipboard() string { return In(i18n.Locale()).PluginScanClipboard() }
-
-// PluginScanClipboard says "剪贴板接口"
-// in the language of msgs.
-func (msgs Messages) PluginScanClipboard() string {
-	return Catalog.Format(msgs.locale, "pluginScanClipboard", nil)
-}
-
-// PluginIntegrity says "完整性信息"
-// in the language the app shows.
-func PluginIntegrity() string { return In(i18n.Locale()).PluginIntegrity() }
-
-// PluginIntegrity says "完整性信息"
-// in the language of msgs.
-func (msgs Messages) PluginIntegrity() string {
-	return Catalog.Format(msgs.locale, "pluginIntegrity", nil)
-}
-
-// PluginDeclared says "声明的权限"
-// in the language the app shows.
-func PluginDeclared() string { return In(i18n.Locale()).PluginDeclared() }
-
-// PluginDeclared says "声明的权限"
-// in the language of msgs.
-func (msgs Messages) PluginDeclared() string {
-	return Catalog.Format(msgs.locale, "pluginDeclared", nil)
-}
-
-// PluginLegacy says "旧版安装包，以下权限由 Burrow 根据插件类型确定"
-// in the language the app shows.
-func PluginLegacy() string { return In(i18n.Locale()).PluginLegacy() }
-
-// PluginLegacy says "旧版安装包，以下权限由 Burrow 根据插件类型确定"
-// in the language of msgs.
-func (msgs Messages) PluginLegacy() string {
-	return Catalog.Format(msgs.locale, "pluginLegacy", nil)
-}
-
-// PluginScan says "原生代码扫描"
-// in the language the app shows.
-func PluginScan() string { return In(i18n.Locale()).PluginScan() }
-
-// PluginScan says "原生代码扫描"
-// in the language of msgs.
-func (msgs Messages) PluginScan() string {
-	return Catalog.Format(msgs.locale, "pluginScan", nil)
-}
-
-// PluginScanNote says "仅表示代码中可能包含相关接口，不代表实际使用，也不会额外授权。"
-// in the language the app shows.
-func PluginScanNote() string { return In(i18n.Locale()).PluginScanNote() }
-
-// PluginScanNote says "仅表示代码中可能包含相关接口，不代表实际使用，也不会额外授权。"
-// in the language of msgs.
-func (msgs Messages) PluginScanNote() string {
-	return Catalog.Format(msgs.locale, "pluginScanNote", nil)
-}
-
-// PluginObserved says "实际使用记录"
-// in the language the app shows.
-func PluginObserved() string { return In(i18n.Locale()).PluginObserved() }
-
-// PluginObserved says "实际使用记录"
-// in the language of msgs.
-func (msgs Messages) PluginObserved() string {
-	return Catalog.Format(msgs.locale, "pluginObserved", nil)
-}
-
-// PluginObserveNote says "仅记录宿主可见的调用，不包含所有系统调用。"
-// in the language the app shows.
-func PluginObserveNote() string { return In(i18n.Locale()).PluginObserveNote() }
-
-// PluginObserveNote says "仅记录宿主可见的调用，不包含所有系统调用。"
-// in the language of msgs.
-func (msgs Messages) PluginObserveNote() string {
-	return Catalog.Format(msgs.locale, "pluginObserveNote", nil)
-}
-
-// PluginNoUse says "尚无调用记录"
-// in the language the app shows.
-func PluginNoUse() string { return In(i18n.Locale()).PluginNoUse() }
-
-// PluginNoUse says "尚无调用记录"
-// in the language of msgs.
-func (msgs Messages) PluginNoUse() string {
-	return Catalog.Format(msgs.locale, "pluginNoUse", nil)
-}
-
-// PluginLastUse says "最近使用"
-// in the language the app shows.
-func PluginLastUse() string { return In(i18n.Locale()).PluginLastUse() }
-
-// PluginLastUse says "最近使用"
-// in the language of msgs.
-func (msgs Messages) PluginLastUse() string {
-	return Catalog.Format(msgs.locale, "pluginLastUse", nil)
-}
-
-// PluginDenied says "最近拒绝"
-// in the language the app shows.
-func PluginDenied() string { return In(i18n.Locale()).PluginDenied() }
-
-// PluginDenied says "最近拒绝"
-// in the language of msgs.
-func (msgs Messages) PluginDenied() string {
-	return Catalog.Format(msgs.locale, "pluginDenied", nil)
-}
-
-// PluginAuditError says "调用记录未能保存，重启后可能不完整。"
-// in the language the app shows.
-func PluginAuditError() string { return In(i18n.Locale()).PluginAuditError() }
-
-// PluginAuditError says "调用记录未能保存，重启后可能不完整。"
-// in the language of msgs.
-func (msgs Messages) PluginAuditError() string {
-	return Catalog.Format(msgs.locale, "pluginAuditError", nil)
-}
-
-// PluginNoAccess says "无"
-// in the language the app shows.
-func PluginNoAccess() string { return In(i18n.Locale()).PluginNoAccess() }
-
-// PluginNoAccess says "无"
-// in the language of msgs.
-func (msgs Messages) PluginNoAccess() string {
-	return Catalog.Format(msgs.locale, "pluginNoAccess", nil)
-}
-
-// PluginConsentRequired says "请在插件设置中确认权限。"
-// in the language the app shows.
-func PluginConsentRequired() string { return In(i18n.Locale()).PluginConsentRequired() }
-
-// PluginConsentRequired says "请在插件设置中确认权限。"
-// in the language of msgs.
-func (msgs Messages) PluginConsentRequired() string {
-	return Catalog.Format(msgs.locale, "pluginConsentRequired", nil)
-}
-
-// PluginInstall says "安装"
-// in the language the app shows.
-func PluginInstall() string { return In(i18n.Locale()).PluginInstall() }
-
-// PluginInstall says "安装"
-// in the language of msgs.
-func (msgs Messages) PluginInstall() string {
-	return Catalog.Format(msgs.locale, "pluginInstall", nil)
-}
-
-// PluginUninstall says "卸载"
-// in the language the app shows.
-func PluginUninstall() string { return In(i18n.Locale()).PluginUninstall() }
-
-// PluginUninstall says "卸载"
-// in the language of msgs.
-func (msgs Messages) PluginUninstall() string {
-	return Catalog.Format(msgs.locale, "pluginUninstall", nil)
-}
-
-// PluginRollback says "回滚"
-// in the language the app shows.
-func PluginRollback() string { return In(i18n.Locale()).PluginRollback() }
-
-// PluginRollback says "回滚"
-// in the language of msgs.
-func (msgs Messages) PluginRollback() string {
-	return Catalog.Format(msgs.locale, "pluginRollback", nil)
-}
-
-// PluginEnable says "启用"
-// in the language the app shows.
-func PluginEnable() string { return In(i18n.Locale()).PluginEnable() }
-
-// PluginEnable says "启用"
-// in the language of msgs.
-func (msgs Messages) PluginEnable() string {
-	return Catalog.Format(msgs.locale, "pluginEnable", nil)
-}
-
-// PluginDisable says "禁用"
-// in the language the app shows.
-func PluginDisable() string { return In(i18n.Locale()).PluginDisable() }
-
-// PluginDisable says "禁用"
-// in the language of msgs.
-func (msgs Messages) PluginDisable() string {
-	return Catalog.Format(msgs.locale, "pluginDisable", nil)
-}
-
-// PluginRepair says "重新安装"
-// in the language the app shows.
-func PluginRepair() string { return In(i18n.Locale()).PluginRepair() }
-
-// PluginRepair says "重新安装"
-// in the language of msgs.
-func (msgs Messages) PluginRepair() string {
-	return Catalog.Format(msgs.locale, "pluginRepair", nil)
-}
-
-// PluginRefresh says "检查更新"
-// in the language the app shows.
-func PluginRefresh() string { return In(i18n.Locale()).PluginRefresh() }
-
-// PluginRefresh says "检查更新"
-// in the language of msgs.
-func (msgs Messages) PluginRefresh() string {
-	return Catalog.Format(msgs.locale, "pluginRefresh", nil)
-}
-
-// PluginUpdate says "更新"
-// in the language the app shows.
-func PluginUpdate() string { return In(i18n.Locale()).PluginUpdate() }
-
-// PluginUpdate says "更新"
-// in the language of msgs.
-func (msgs Messages) PluginUpdate() string {
-	return Catalog.Format(msgs.locale, "pluginUpdate", nil)
-}
-
-// PluginAll says "全部"
-// in the language the app shows.
-func PluginAll() string { return In(i18n.Locale()).PluginAll() }
-
-// PluginAll says "全部"
-// in the language of msgs.
-func (msgs Messages) PluginAll() string {
-	return Catalog.Format(msgs.locale, "pluginAll", nil)
-}
-
-// PluginInstalled says "已安装"
-// in the language the app shows.
-func PluginInstalled() string { return In(i18n.Locale()).PluginInstalled() }
-
-// PluginInstalled says "已安装"
-// in the language of msgs.
-func (msgs Messages) PluginInstalled() string {
-	return Catalog.Format(msgs.locale, "pluginInstalled", nil)
-}
-
-// PluginUpdates says "可更新"
-// in the language the app shows.
-func PluginUpdates() string { return In(i18n.Locale()).PluginUpdates() }
-
-// PluginUpdates says "可更新"
-// in the language of msgs.
-func (msgs Messages) PluginUpdates() string {
-	return Catalog.Format(msgs.locale, "pluginUpdates", nil)
-}
-
-// PluginRemote says "远程会话"
-// in the language the app shows.
-func PluginRemote() string { return In(i18n.Locale()).PluginRemote() }
-
-// PluginRemote says "远程会话"
-// in the language of msgs.
-func (msgs Messages) PluginRemote() string {
-	return Catalog.Format(msgs.locale, "pluginRemote", nil)
-}
-
-// PluginReady says "已启用"
-// in the language the app shows.
-func PluginReady() string { return In(i18n.Locale()).PluginReady() }
-
-// PluginReady says "已启用"
-// in the language of msgs.
-func (msgs Messages) PluginReady() string {
-	return Catalog.Format(msgs.locale, "pluginReady", nil)
-}
-
-// PluginBroken says "校验失败"
-// in the language the app shows.
-func PluginBroken() string { return In(i18n.Locale()).PluginBroken() }
-
-// PluginBroken says "校验失败"
-// in the language of msgs.
-func (msgs Messages) PluginBroken() string {
-	return Catalog.Format(msgs.locale, "pluginBroken", nil)
-}
-
-// PluginOff says "已禁用"
-// in the language the app shows.
-func PluginOff() string { return In(i18n.Locale()).PluginOff() }
-
-// PluginOff says "已禁用"
-// in the language of msgs.
-func (msgs Messages) PluginOff() string {
-	return Catalog.Format(msgs.locale, "pluginOff", nil)
-}
-
-// PluginsEmpty says "尚未安装插件"
-// in the language the app shows.
-func PluginsEmpty() string { return In(i18n.Locale()).PluginsEmpty() }
-
-// PluginsEmpty says "尚未安装插件"
-// in the language of msgs.
-func (msgs Messages) PluginsEmpty() string {
-	return Catalog.Format(msgs.locale, "pluginsEmpty", nil)
-}
-
-// PluginsNoUpdates says "暂无可用更新，可点击「检查更新」刷新目录。"
-// in the language the app shows.
-func PluginsNoUpdates() string { return In(i18n.Locale()).PluginsNoUpdates() }
-
-// PluginsNoUpdates says "暂无可用更新，可点击「检查更新」刷新目录。"
-// in the language of msgs.
-func (msgs Messages) PluginsNoUpdates() string {
-	return Catalog.Format(msgs.locale, "pluginsNoUpdates", nil)
-}
-
-// PluginRunning says "运行中 · {count} 个实例"
-// in the language the app shows.
-func PluginRunning(count int) string { return In(i18n.Locale()).PluginRunning(count) }
-
-// PluginRunning says "运行中 · {count} 个实例"
-// in the language of msgs.
-func (msgs Messages) PluginRunning(count int) string {
-	return Catalog.Format(msgs.locale, "pluginRunning", map[string]any{"count": count})
-}
-
-// PluginRequired says "请安装或启用 {names}，以使用已有连接。"
-// in the language the app shows.
-func PluginRequired(names string) string { return In(i18n.Locale()).PluginRequired(names) }
-
-// PluginRequired says "请安装或启用 {names}，以使用已有连接。"
-// in the language of msgs.
-func (msgs Messages) PluginRequired(names string) string {
-	return Catalog.Format(msgs.locale, "pluginRequired", map[string]any{"names": names})
-}
-
 // PluginJMSDetail says "登录 JumpServer 并访问授权的 SSH、RDP 和 VNC 资产"
 // in the language the app shows.
 func PluginJMSDetail() string { return In(i18n.Locale()).PluginJMSDetail() }
@@ -912,26 +246,6 @@ func PluginJMSDetail() string { return In(i18n.Locale()).PluginJMSDetail() }
 // in the language of msgs.
 func (msgs Messages) PluginJMSDetail() string {
 	return Catalog.Format(msgs.locale, "pluginJMSDetail", nil)
-}
-
-// PluginVNCDetail says "通过 RFB 或 VeNCrypt 直连 VNC 远程桌面"
-// in the language the app shows.
-func PluginVNCDetail() string { return In(i18n.Locale()).PluginVNCDetail() }
-
-// PluginVNCDetail says "通过 RFB 或 VeNCrypt 直连 VNC 远程桌面"
-// in the language of msgs.
-func (msgs Messages) PluginVNCDetail() string {
-	return Catalog.Format(msgs.locale, "pluginVNCDetail", nil)
-}
-
-// PluginRDPDetail says "使用 IronRDP 连接本地目录中的远程桌面"
-// in the language the app shows.
-func PluginRDPDetail() string { return In(i18n.Locale()).PluginRDPDetail() }
-
-// PluginRDPDetail says "使用 IronRDP 连接本地目录中的远程桌面"
-// in the language of msgs.
-func (msgs Messages) PluginRDPDetail() string {
-	return Catalog.Format(msgs.locale, "pluginRDPDetail", nil)
 }
 
 // PluginGateways says "{count} 个网关"
@@ -962,38 +276,6 @@ func PluginSites(count int) string { return In(i18n.Locale()).PluginSites(count)
 // in the language of msgs.
 func (msgs Messages) PluginSites(count int) string {
 	return Catalog.Format(msgs.locale, "pluginSites", map[string]any{"count": count})
-}
-
-// PluginReturnVersion says "回滚到 {version}"
-// in the language the app shows.
-func PluginReturnVersion(version string) string {
-	return In(i18n.Locale()).PluginReturnVersion(version)
-}
-
-// PluginReturnVersion says "回滚到 {version}"
-// in the language of msgs.
-func (msgs Messages) PluginReturnVersion(version string) string {
-	return Catalog.Format(msgs.locale, "pluginReturnVersion", map[string]any{"version": version})
-}
-
-// PluginActions says "管理 {name}"
-// in the language the app shows.
-func PluginActions(name string) string { return In(i18n.Locale()).PluginActions(name) }
-
-// PluginActions says "管理 {name}"
-// in the language of msgs.
-func (msgs Messages) PluginActions(name string) string {
-	return Catalog.Format(msgs.locale, "pluginActions", map[string]any{"name": name})
-}
-
-// PluginKeep says "关联的连接将暂时不可用。原有配置和凭据会保留。"
-// in the language the app shows.
-func PluginKeep() string { return In(i18n.Locale()).PluginKeep() }
-
-// PluginKeep says "关联的连接将暂时不可用。原有配置和凭据会保留。"
-// in the language of msgs.
-func (msgs Messages) PluginKeep() string {
-	return Catalog.Format(msgs.locale, "pluginKeep", nil)
 }
 
 // ForwardTitle says "端口转发"
@@ -21604,16 +20886,6 @@ func (msgs Messages) RdpPhysicalKeysHint() string {
 	return Catalog.Format(msgs.locale, "rdpPhysicalKeysHint", nil)
 }
 
-// JmsPluginInactive says "JumpServer 插件未启用"
-// in the language the app shows.
-func JmsPluginInactive() string { return In(i18n.Locale()).JmsPluginInactive() }
-
-// JmsPluginInactive says "JumpServer 插件未启用"
-// in the language of msgs.
-func (msgs Messages) JmsPluginInactive() string {
-	return Catalog.Format(msgs.locale, "jmsPluginInactive", nil)
-}
-
 // JmsSignedOut says "未登录"
 // in the language the app shows.
 func JmsSignedOut() string { return In(i18n.Locale()).JmsSignedOut() }
@@ -21832,4 +21104,24 @@ func JmsPasswordSetup() string { return In(i18n.Locale()).JmsPasswordSetup() }
 // in the language of msgs.
 func (msgs Messages) JmsPasswordSetup() string {
 	return Catalog.Format(msgs.locale, "jmsPasswordSetup", nil)
+}
+
+// JmsSignInFailed says "{name} · 登录失败"
+// in the language the app shows.
+func JmsSignInFailed(name string) string { return In(i18n.Locale()).JmsSignInFailed(name) }
+
+// JmsSignInFailed says "{name} · 登录失败"
+// in the language of msgs.
+func (msgs Messages) JmsSignInFailed(name string) string {
+	return Catalog.Format(msgs.locale, "jmsSignInFailed", map[string]any{"name": name})
+}
+
+// JmsLoadAssetsFailed says "无法加载 JumpServer 资产"
+// in the language the app shows.
+func JmsLoadAssetsFailed() string { return In(i18n.Locale()).JmsLoadAssetsFailed() }
+
+// JmsLoadAssetsFailed says "无法加载 JumpServer 资产"
+// in the language of msgs.
+func (msgs Messages) JmsLoadAssetsFailed() string {
+	return Catalog.Format(msgs.locale, "jmsLoadAssetsFailed", nil)
 }

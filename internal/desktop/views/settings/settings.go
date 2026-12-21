@@ -48,9 +48,9 @@ func settingsCategories() [categoryCount]settingsCategoryMeta {
 			label: locales.T("messageKeyboardShortcuts"), subtitle: locales.T("messageClickAShortcutToRecordEscCancelsDeleteClears"),
 			icon: uikit.IconSVG(uikit.IconTextCursor),
 		},
-		CategoryPlugins: {
-			cat: CategoryPlugins, id: CategoryPlugins.ID(),
-			label: locales.T("pluginsTitle"), subtitle: locales.T("pluginsSubtitle"), icon: uikit.IconSVG(uikit.IconGrid),
+		CategoryExtensions: {
+			cat: CategoryExtensions, id: CategoryExtensions.ID(),
+			label: locales.T("extensionsTitle"), subtitle: locales.T("extensionsSubtitle"), icon: uikit.IconSVG(uikit.IconGrid),
 		},
 		CategoryKeys: {
 			cat: CategoryKeys, id: CategoryKeys.ID(),
@@ -179,7 +179,18 @@ func (v *View) settingsContent(c *ui.Context) {
 						}
 						content.Children(func() {
 							if !v.notice.Empty() {
-								uikit.Banner(c, v.notice.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
+								uikit.Banner(c, v.notice.String(), uikit.BannerProps{
+									Tone: uikit.ToneDanger,
+									Icon: uikit.IconSVG(uikit.IconAlertCircle),
+									Trailing: func() {
+										if uikit.IconButton(c, uikit.IconClose, uikit.IconButtonProps{
+											Label: locales.T("commonClose"),
+											Size:  uikit.SizeSm,
+										}).Clicked() {
+											v.ClearNotice()
+										}
+									},
+								})
 							}
 							if searching {
 								count := 0
@@ -227,8 +238,8 @@ func (v *View) settingsCategoryContent(c *ui.Context, cat Category) {
 		v.fileSettings(c)
 	case CategoryShortcuts:
 		v.shortcutSettings(c)
-	case CategoryPlugins:
-		v.pluginSettings(c)
+	case CategoryExtensions:
+		v.extensionSettings(c)
 	case CategoryKeys:
 		v.keySettings(c)
 	case CategoryAbout:
@@ -293,7 +304,7 @@ var categorySearchCorpus = sync.OnceValue(func() [categoryCount]string {
 			"messageToggleSidebar", "messageTerminalMode", "messageFileTransferMode",
 			"messageSplitPane", "messageSearchCurrentPage", "settingsTitle",
 		),
-		CategoryPlugins: bilingualKeywords("pluginsTitle", "pluginsSubtitle", "pluginImport", "pluginInstall", "pluginUninstall", "pluginRollback", "pluginDisable", "pluginEnable", "pluginUpdate") + "WireGuard EasyTier ZeroTier Tailscale JumpServer RDP IronRDP VNC",
+		CategoryExtensions: bilingualKeywords("extensionsTitle", "extensionsSubtitle", "gatewayTunnelsAndNetworks", "extensionsCategoryBastion", "extensionDisableAction") + "WireGuard EasyTier ZeroTier Tailscale JumpServer",
 		CategoryKeys: bilingualKeywords(
 			"messageKeysCredentials", "messagePrivateKeys", "messageImport2", "messageGenerate2",
 			"messageSavedPasswords", "messageClearAll2", "messageAppUnlock",
@@ -660,7 +671,6 @@ func (v *View) chooseDefaultLocalDirectory() {
 	}, func(dir string, err error) {
 		v.choosingDefaultLocalDir = false
 		if err != nil {
-			v.notice = locales.ErrorText(err)
 			v.showToast(nil, desktophost.Toast{
 				ID:         locales.T("messageUnableToChooseLocalDirectory") + err.Error(),
 				Tone:       uikit.ToneDanger,

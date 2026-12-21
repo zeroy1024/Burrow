@@ -25,13 +25,13 @@ var _ desktophost.ModalSource = (*View)(nil)
 // Deps supplies narrow host, dialog, persistence, and coordination hooks so
 // catalogview never imports internal/desktop, desktop/shell, or sibling views.
 type Deps struct {
-	PluginEnabled func(string) bool
-	OnPlugins     func()
-	App           *app.App
-	Host          desktophost.ShellActions
-	Dialogs       desktophost.Dialogs
-	Theme         func() *theme.Theme
-	ThemeEnv      func() desktophost.ThemeEnv
+	ExtensionEnabled func(string) bool
+	OnExtensions     func()
+	App              *app.App
+	Host             desktophost.ShellActions
+	Dialogs          desktophost.Dialogs
+	Theme            func() *theme.Theme
+	ThemeEnv         func() desktophost.ThemeEnv
 
 	// OnOpenHost opens/connects a saved host or file site. When nil, View falls
 	// back to Host.OpenHostSession / Host.OpenFileSession.
@@ -118,6 +118,8 @@ type scopeState struct {
 	groupDraft                   string
 	groupDeleteID                string
 	groupRenameID, groupParentID string
+	groupSaving                  bool
+	groupError                   locales.Text
 
 	managedHeight     float32
 	catalogScroll     ui.ScrollState
@@ -168,8 +170,8 @@ type View struct {
 
 // New constructs a standalone catalog View with initialized per-scope sidebar widths.
 func New(deps Deps) *View {
-	if deps.PluginEnabled == nil && deps.App != nil {
-		deps.PluginEnabled = deps.App.PluginEnabled
+	if deps.ExtensionEnabled == nil && deps.App != nil {
+		deps.ExtensionEnabled = deps.App.ExtensionEnabled
 	}
 	parent := context.Background()
 	if deps.App != nil && deps.App.Context() != nil {
@@ -742,6 +744,7 @@ func (v *View) OpenDeleteGroup(groupID string) {
 	page := v.state(grp.Scope)
 	page.groupDeleteID = grp.ID
 	page.groupRenameID = ""
+	page.groupError = locales.Text{}
 	page.groupDialogOpen = true
 	v.notifyDirty()
 }

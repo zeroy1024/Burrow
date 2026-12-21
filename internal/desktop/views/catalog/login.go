@@ -26,6 +26,12 @@ func (v *View) loginPrompt(ctx context.Context, request asset.Challenge) (string
 		if ctx.Err() != nil {
 			return
 		}
+		if v.managed.loginModal {
+			v.managed.loginModal = false
+			v.managed.editor.signingIn = false
+			v.managed.editor.err = nil
+			v.managed.editor.modal.Close()
+		}
 		if request.Step == "review" {
 			v.managed.reviewing = true
 		} else {

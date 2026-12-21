@@ -241,9 +241,9 @@ func (v *View) sidebarContents(c *ui.Context, scope app.Scope, shown float32) {
 		},
 	}
 	if scope == app.ScopeSSH && v.deps.App != nil {
-		if v.deps.PluginEnabled("jumpserver") {
+		if v.deps.ExtensionEnabled("jumpserver") {
 			menu = append(menu,
-				uikit.MenuEntry{ID: "before-plugins", Separator: true},
+				uikit.MenuEntry{ID: "before-extensions", Separator: true},
 				uikit.MenuEntry{ID: "add-jms", Label: locales.T("jmsAdd"), Image: jumpServerMark, OnChoose: func() { v.editSource(nil, false) }},
 			)
 		}
@@ -490,6 +490,7 @@ func (v *View) catalogGroupMenu(scope app.Scope, group app.GroupRecord) []uikit.
 			Disabled: !canDelete, OnChoose: func() {
 				page.groupDeleteID = groupID
 				page.groupRenameID = ""
+				page.groupError = locales.Text{}
 				page.groupDialogOpen = true
 			},
 		},

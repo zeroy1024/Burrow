@@ -13,7 +13,7 @@ import (
 
 func TestSourceGroupActionAndFold(t *testing.T) {
 	core := newBootedTestApp(t, nil)
-	v := New(Deps{App: core, PluginEnabled: func(string) bool { return true }})
+	v := New(Deps{App: core, ExtensionEnabled: func(string) bool { return true }})
 	t.Cleanup(v.Close)
 	if _, err := core.SaveGroup(t.Context(), app.ScopeSSH, "", "Local"); err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestSourceRootDrag(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := &catalogFrameHost{pending: make(chan func(), 16)}
-	v := New(Deps{App: core, Host: host, PluginEnabled: func(string) bool { return false }, OnPlugins: func() {}})
+	v := New(Deps{App: core, Host: host, ExtensionEnabled: func(string) bool { return false }, OnExtensions: func() {}})
 	t.Cleanup(v.Close)
 	v.LoadSources()
 	page := v.state(scope)
@@ -249,8 +249,8 @@ func TestSourceRootDrag(t *testing.T) {
 	}
 	drag(1, 0, false)
 	check(siteKey, localKey)
-	if _, ok := tt.AccessByRole(ui.RoleStatus, locales.T("jmsPluginInactive")); !ok || tt.HasText(locales.T("pluginManage")) {
-		t.Fatal("expected a passive plugin status in the site body", tt.Texts())
+	if _, ok := tt.AccessByRole(ui.RoleStatus, locales.T("jmsExtensionInactive")); !ok || tt.HasText(locales.T("extensionManage")) {
+		t.Fatal("expected a passive extension status in the site body", tt.Texts())
 	}
 	slots := page.catalogSlots
 	if id, _ := catalogHostTarget(slots, ui.Point{X: 50, Y: slots[0].rect.Y + catalogGroupHeight + 6}); id != "" {
@@ -265,7 +265,7 @@ func TestSourceRootDrag(t *testing.T) {
 func TestSidebarAddMenuSeparatesJumpServer(t *testing.T) {
 	core := newBootedTestApp(t, nil)
 	for _, enabled := range []bool{false, true} {
-		v := New(Deps{App: core, PluginEnabled: func(id string) bool {
+		v := New(Deps{App: core, ExtensionEnabled: func(id string) bool {
 			return enabled && id == "jumpserver"
 		}})
 		t.Cleanup(v.Close)

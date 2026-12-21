@@ -1,130 +1,68 @@
 {
   "@@locale": "zh-Hans",
-  "pluginManifestDigest": "插件清单摘要",
-  "pluginNotListed": "当前目录没有适用的安装包，可检查更新或导入安装包。",
-  "pluginUnavailable": "暂不可用",
-  "pluginWGDetail": "导入 WireGuard 配置，通过加密隧道访问内网",
-  "pluginETDetail": "使用网络名称和密钥加入 EasyTier 网络",
-  "pluginZTDetail": "使用网络 ID 加入 ZeroTier，支持节点授权",
-  "pluginTSDetail": "通过浏览器登录或使用认证密钥加入 Tailscale 网络",
-  "pluginManage": "管理插件",
-  "pluginPreflight": "已有连接需要安装插件",
-  "pluginsTitle": "插件",
-  "pluginsSubtitle": "按需安装官方插件，使用时才启动。",
-  "pluginMissing": "请前往「设置 → 插件」安装 {name}。",
-  "@pluginMissing": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "pluginDisabled": "请前往「设置 → 插件」启用 {name}。",
-  "@pluginDisabled": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "pluginDamaged": "{name} 校验失败，请在「设置 → 插件」重新安装或回滚。",
-  "@pluginDamaged": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "pluginProtocol": "插件通信协议不兼容。",
-  "pluginStopped": "插件进程已退出，请重新连接。",
-  "pluginInvalid": "插件包或目录校验失败，请检查文件、版本和系统平台。",
-  "pluginBusy": "请先断开使用此插件的连接或退出站点。",
-  "pluginOperationFailed": "插件操作失败，请检查网络和本地文件权限。",
-  "pluginNoSource": "无法获取插件目录，请导入本地安装包。",
-  "pluginCleanupFailed": "插件已变更，旧文件未能全部清理。",
-  "pluginCatalogFailed": "本地插件目录不可用。请重新打包后点击「检查更新」。已安装插件仍可管理。",
-  "pluginStoreFailed": "插件安装记录读取失败，请检查应用数据目录。",
-  "pluginImport": "导入安装包",
-  "pluginFile": "插件安装包",
-  "pluginAccessNetwork": "直接访问网络及监听端口",
-  "pluginAccessCredentials": "使用当前连接的凭据",
-  "pluginAccessTunnel": "建立隧道并转发流量",
-  "pluginAccessTemporary": "读写插件临时目录",
-  "pluginAccessIdentity": "读取和保存节点身份",
-  "pluginAccessRoute": "通过宿主连接所选目标",
-  "pluginAccessChallenge": "处理登录验证",
-  "pluginAccessAssets": "读取授权资产",
-  "pluginAccessTerminal": "收发终端数据",
-  "pluginAccessDisplay": "传输桌面画面",
-  "pluginAccessInput": "处理键盘和鼠标输入",
-  "pluginAccessClipboard": "交换会话剪贴板内容",
-  "pluginAccessCertificate": "请求核验远端证书",
-  "pluginAccessFiles": "文件访问",
-  "pluginAccessProcess": "创建进程",
-  "pluginAccessUnknown": "无法识别导入符号",
-  "pluginAccessOther": "未知调用",
-  "pluginDetails": "插件权限",
-  "pluginAgree": "同意并安装",
-  "pluginAllow": "同意并启用",
-  "pluginReviewTitle": "确认插件权限",
-  "pluginReviewNote": "请仅安装可信来源的插件。Burrow 不验证发布者，插件不受系统沙箱限制。以下权限仅约束宿主接口。",
-  "pluginAccessAuthGroup": "登录与验证",
-  "pluginAccessNetworkGroup": "网络连接",
-  "pluginAccessSessionGroup": "远程会话",
-  "pluginAccessClipboardGroup": "剪贴板",
-  "pluginAccessStorageGroup": "文件与存储",
-  "pluginAccessOtherGroup": "其他权限",
-  "pluginScanNetwork": "网络接口",
-  "pluginScanClipboard": "剪贴板接口",
-  "pluginIntegrity": "完整性信息",
-  "pluginDeclared": "声明的权限",
-  "pluginLegacy": "旧版安装包，以下权限由 Burrow 根据插件类型确定",
-  "pluginScan": "原生代码扫描",
-  "pluginScanNote": "仅表示代码中可能包含相关接口，不代表实际使用，也不会额外授权。",
-  "pluginObserved": "实际使用记录",
-  "pluginObserveNote": "仅记录宿主可见的调用，不包含所有系统调用。",
-  "pluginNoUse": "尚无调用记录",
-  "pluginLastUse": "最近使用",
-  "pluginDenied": "最近拒绝",
-  "pluginAuditError": "调用记录未能保存，重启后可能不完整。",
-  "pluginNoAccess": "无",
-  "pluginConsentRequired": "请在插件设置中确认权限。",
-  "pluginInstall": "安装",
-  "pluginUninstall": "卸载",
-  "pluginRollback": "回滚",
-  "pluginEnable": "启用",
-  "pluginDisable": "禁用",
-  "pluginRepair": "重新安装",
-  "pluginRefresh": "检查更新",
-  "pluginUpdate": "更新",
-  "pluginAll": "全部",
-  "pluginInstalled": "已安装",
-  "pluginUpdates": "可更新",
-  "pluginRemote": "远程会话",
-  "pluginReady": "已启用",
-  "pluginBroken": "校验失败",
-  "pluginOff": "已禁用",
-  "pluginsEmpty": "尚未安装插件",
-  "pluginsNoUpdates": "暂无可用更新，可点击「检查更新」刷新目录。",
-  "pluginRunning": "运行中 · {count} 个实例",
-  "@pluginRunning": {
+  "extensionsTitle": "拓展功能",
+  "extensionsSubtitle": "按需启用内置拓展能力，关闭后释放连接并保留配置。",
+  "extensionsCategoryBastion": "堡垒机与托管资产",
+  "extensionManage": "管理拓展功能",
+  "extensionDefaultGatewayBadge": "全局默认出口",
+  "extensionActiveCount": "运行中 · {count}",
+  "@extensionActiveCount": {
     "placeholders": {
       "count": {
         "type": "int"
       }
     }
   },
-  "pluginRequired": "请安装或启用 {names}，以使用已有连接。",
-  "@pluginRequired": {
+  "extensionDisableTitle": "关闭 {name}",
+  "@extensionDisableTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extensionDisableAction": "关闭",
+  "extensionDisableKeep": "已保存的配置和凭据会保留，后续可随时重新启用。",
+  "extensionDisableDisconnect": "关闭后将立即断开当前 {count} 个活跃连接。",
+  "@extensionDisableDisconnect": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "jmsExtensionInactive": "请前往「设置 → 拓展功能」启用 JumpServer。",
+  "extensionDisabled": "请前往「设置 → 拓展功能」启用 {name}。",
+  "@extensionDisabled": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extensionDefaultGatewayDisabled": "当前默认网关依赖已关闭的 {name} 拓展，为避免流量意外直连，请先在「设置 → 拓展功能」启用或切换默认网关。",
+  "@extensionDefaultGatewayDisabled": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extensionRequired": "请前往「设置 → 拓展功能」启用 {names} 后再使用此连接。",
+  "@extensionRequired": {
     "placeholders": {
       "names": {
         "type": "String"
       }
     }
   },
+  "extensionInvalid": "未知或不支持的拓展功能。",
+  "meshZTRestartRequired": "ZeroTier 停止超时，为避免内存状态损坏请重启 Burrow 后重试。",
+  "pluginWGDetail": "导入 WireGuard 配置，通过加密隧道访问内网",
+  "pluginETDetail": "使用网络名称和密钥加入 EasyTier 网络",
+  "pluginZTDetail": "使用网络 ID 加入 ZeroTier，支持节点授权",
+  "pluginTSDetail": "通过浏览器登录或使用认证密钥加入 Tailscale 网络",
   "pluginJMSDetail": "登录 JumpServer 并访问授权的 SSH、RDP 和 VNC 资产",
-  "pluginVNCDetail": "通过 RFB 或 VeNCrypt 直连 VNC 远程桌面",
-  "pluginRDPDetail": "使用 IronRDP 连接本地目录中的远程桌面",
   "pluginGateways": "{count} 个网关",
   "@pluginGateways": {
     "placeholders": {
@@ -149,23 +87,6 @@
       }
     }
   },
-  "pluginReturnVersion": "回滚到 {version}",
-  "@pluginReturnVersion": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "pluginActions": "管理 {name}",
-  "@pluginActions": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "pluginKeep": "关联的连接将暂时不可用。原有配置和凭据会保留。",
   "forwardTitle": "端口转发",
   "forwardActiveCount": "%d 条运行",
   "forwardLocal": "本地转发",
@@ -2672,7 +2593,6 @@
   "jmsConnectorExample": "可选，默认使用站点地址",
   "rdpPhysicalKeys": "物理键盘",
   "rdpPhysicalKeysHint": "开启后使用远端键位和输入法，关闭时优先使用本地输入法。",
-  "jmsPluginInactive": "JumpServer 插件未启用",
   "jmsSignedOut": "未登录",
   "jmsSignedInAs": "已登录 · %s",
   "jmsSaveLogin": "保存并登录",
@@ -2694,5 +2614,14 @@
   "jmsSavePassword": "保存密码",
   "jmsInvalidOAuth": "请检查站点地址、独立客户端 ID 和回调端口。",
   "jmsRestoring": "正在恢复 JumpServer 登录…",
-  "jmsPasswordSetup": "请先编辑此站点，设置用户名和密码。"
+  "jmsPasswordSetup": "请先编辑此站点，设置用户名和密码。",
+  "jmsSignInFailed": "{name} · 登录失败",
+  "@jmsSignInFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "jmsLoadAssetsFailed": "无法加载 JumpServer 资产"
 }

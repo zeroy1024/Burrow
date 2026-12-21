@@ -157,9 +157,6 @@ func (s *Shell) renderUpdateModalBody(c *ui.Context, parts uikit.ModalParts, sna
 		uikit.Text(c, msg, uikit.TextProps{})
 
 	case desktophost.UpdateAvailable:
-		if missing := s.core.PluginPreflight(s.catalog.HasSources(), false); len(missing) > 0 {
-			uikit.Banner(c, locales.Named("pluginRequired", "names", strings.Join(missing, ", ")), uikit.BannerProps{Tone: uikit.ToneWarning, Icon: updateAlertIcon})
-		}
 		localized := desktophost.ExtractLocalizedNotes(snap.Notes, locales.Locale())
 		if blocks := desktophost.ParseReleaseNotes(localized); len(blocks) > 0 {
 			uikit.Text(c, locales.T("updateReleaseNotes"), uikit.TextProps{

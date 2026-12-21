@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	coreapp "github.com/zeroy1024/Burrow/internal/app"
@@ -81,13 +80,6 @@ func (s *Shell) initializeWorkspace() error {
 		s.persistenceNotice(locales.Fn("messageUnableToReadHostInformation"), loadErrs.HostFacts)
 	}
 	s.catalog.LoadSources()
-	if missing := s.core.PluginPreflight(s.catalog.HasSources(), true); len(missing) > 0 {
-		s.ShowToast(desktophost.Toast{
-			ID: "required-plugins", TitleText: locales.Key("pluginPreflight"), Detail: strings.Join(missing, ", "),
-			Tone: uikit.ToneWarning, ActionText: locales.Key("pluginManage"), Timeout: 12 * time.Second,
-			OnAction: func() { s.openSettingsCategory(settingsview.CategoryPlugins) },
-		})
-	}
 	s.savedWorkspace = s.core.SavedWorkspace()
 	s.restoreWorkspace()
 	// Until restoration succeeds the shell has no workspace to save on exit.

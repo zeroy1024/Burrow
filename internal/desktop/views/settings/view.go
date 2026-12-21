@@ -1,5 +1,5 @@
 // Package settingsview implements the standalone desktop Settings view covering
-// General, Appearance, Terminal, Files, Shortcuts, Plugins, Keys & Credentials, Vault
+// General, Appearance, Terminal, Files, Shortcuts, Extensions, Keys & Credentials, Vault
 // Security/Unlock, Device Migration, Software Updates, and About/Licenses.
 package settingsview
 
@@ -28,7 +28,7 @@ const (
 	CategoryTerminal
 	CategoryFiles
 	CategoryShortcuts
-	CategoryPlugins
+	CategoryExtensions
 	CategoryKeys
 	CategoryAbout
 	categoryCount
@@ -40,7 +40,7 @@ var categoryIDs = [categoryCount]string{
 	CategoryTerminal:   "terminal",
 	CategoryFiles:      "files",
 	CategoryShortcuts:  "shortcuts",
-	CategoryPlugins:    "plugins",
+	CategoryExtensions: "extensions",
 	CategoryKeys:       "keys",
 	CategoryAbout:      "about",
 }
@@ -55,6 +55,9 @@ func (c Category) ID() string {
 
 // CategoryByID maps a persisted settings category identifier to its Category.
 func CategoryByID(id string) (Category, bool) {
+	if id == "plugins" {
+		return CategoryExtensions, true
+	}
 	for i, candidate := range categoryIDs {
 		if candidate == id {
 			return Category(i), true
@@ -90,8 +93,8 @@ type Deps struct {
 	// full notice text for the About/Licenses modal.
 	LicenseTexts map[string]string
 	// AppIcon optionally overrides the decoded Burrow icon bitmap on About.
-	AppIcon    *ui.Bitmap
-	PluginIcon func(*ui.Context, string)
+	AppIcon       *ui.Bitmap
+	ExtensionIcon func(*ui.Context, string)
 
 	// Host/OS integration hooks (all optional with safe defaults).
 	AppVersion func() string
@@ -126,8 +129,8 @@ type Deps struct {
 // View owns Settings, Credentials, Vault Security/Unlock, Device Migration,
 // Updates, and About UI state and rendering.
 type View struct {
-	deps    Deps
-	plugins pluginPage
+	deps       Deps
+	extensions extensionPage
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -241,8 +244,8 @@ func (v *View) ActiveModal() string {
 		return "migration-dialog"
 	case v.credentials.draft != nil:
 		return "credential-dialog"
-	case v.plugins.confirm != nil:
-		return "plugin-dialog"
+	case v.extensions.confirm != nil:
+		return "extension-dialog"
 	case v.licenseIndex > 0:
 		return "licenses-modal"
 	case v.recording != "":
@@ -291,9 +294,9 @@ func (v *View) RenderModals(c *ui.Context) {
 	v.unlockModal(c)
 	v.licenseModal(c)
 	if !v.businessReady() {
-		v.plugins.dismissConfirmation()
+		v.extensions.dismissConfirmation()
 	}
-	v.pluginDialog(c)
+	v.extensionDialog(c)
 }
 
 // Tick flushes debounced preference saves and synchronizes catalog changes.
@@ -315,7 +318,6 @@ func (v *View) Tick(c *ui.Context) {
 	v.awaitPersist(ch, nil, func(err error) {
 		v.prefsSave.complete(err)
 		if err != nil {
-			v.notice = locales.ErrorText(err)
 			v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		}
 		v.invalidate()
@@ -341,7 +343,8 @@ func (v *View) SetCategory(cat Category) {
 	}
 	v.CancelShortcutRecording()
 	v.category = cat
-	v.plugins.loaded = false
+	v.notice = locales.Text{}
+	v.extensions.loaded = false
 	v.prefs.LastSettingsTab = cat.ID()
 	v.preferencesChanged()
 }
@@ -378,15 +381,14 @@ func (v *View) ClearTransientState() {
 		return
 	}
 	v.query = ""
-	if v.plugins.cancel != nil {
-		v.plugins.cancel()
-		v.plugins.cancel = nil
-		v.plugins.action = ""
+	if v.extensions.cancel != nil {
+		v.extensions.cancel()
+		v.extensions.cancel = nil
+		v.extensions.togglingID = ""
 	}
-	v.plugins.operationGeneration++
-	v.plugins.dismissConfirmation()
-	v.plugins.loaded = false
-	v.plugins.filter = 0
+	v.extensions.operationGeneration++
+	v.extensions.dismissConfirmation()
+	v.extensions.loaded = false
 	v.notice = locales.Text{}
 	v.allSchemes = false
 	v.recording, v.pendingBinding, v.conflictAction = "", "", ""
@@ -423,7 +425,7 @@ func (v *View) IsBusy() bool {
 	if v == nil {
 		return false
 	}
-	return v.plugins.action != "" || v.credentials.busy ||
+	return v.extensions.togglingID != "" || v.credentials.busy ||
 		v.terminal.importing ||
 		v.security.busy ||
 		v.security.changing ||

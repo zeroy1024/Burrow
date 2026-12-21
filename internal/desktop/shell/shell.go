@@ -6,7 +6,6 @@ package shell
 import (
 	"context"
 	"errors"
-	"io"
 	"math"
 	"runtime"
 	"sync"
@@ -190,11 +189,6 @@ func New(cfg Config) *Shell {
 	}
 
 	s.core = coreapp.New(coreapp.Capabilities{
-		PluginFetch: func(ctx context.Context, name string, preview bool) (io.ReadCloser, error) {
-			prefs := s.core.Preferences()
-			return desktophost.OpenPluginAsset(ctx, desktophost.UpdateConfig{Prereleases: preview,
-				SystemProxy: prefs.UpdateSystemProxy, Mirror: prefs.UpdateMirror, Ready: s.core.ReadyChan(), AppCtx: s.ctx, IsReady: s.core.BusinessReady}, name)
-		},
 		DataDir:               cfg.DataDir,
 		EnableMCP:             true,
 		ValidateMigrationMCP:  mcpctrl.ValidateMigration,
@@ -237,12 +231,12 @@ func New(cfg Config) *Shell {
 
 func (s *Shell) initViews(cfg Config, version string) {
 	s.catalog = catalogview.New(catalogview.Deps{
-		OnPlugins: func() { s.openSettingsCategory(settingsview.CategoryPlugins) },
-		App:       s.core,
-		Host:      s,
-		Dialogs:   s.dialogs,
-		Theme:     theme.Current,
-		ThemeEnv:  s.themeEnv,
+		OnExtensions: func() { s.openSettingsCategory(settingsview.CategoryExtensions) },
+		App:          s.core,
+		Host:         s,
+		Dialogs:      s.dialogs,
+		Theme:        theme.Current,
+		ThemeEnv:     s.themeEnv,
 		OnOpenHost: func(scope coreapp.Scope, hostID string) {
 			if scope == coreapp.ScopeFiles {
 				s.OpenFileSession(hostID)
@@ -447,16 +441,12 @@ func (s *Shell) initViews(cfg Config, version string) {
 	})
 
 	s.settings = settingsview.New(settingsview.Deps{
-		PluginIcon: func(c *ui.Context, id string) {
+		ExtensionIcon: func(c *ui.Context, id string) {
 			switch id {
 			case "jumpserver":
 				catalogview.JumpServerIcon(c)
-			case "rdp":
-				uikit.OsLogo(c, "windows", uikit.SizeLg)
-			case "vnc":
-				uikit.ProtocolIcon(c, uikit.ProtocolVNC, uikit.SizeLg)
 			default:
-				gatewayview.PluginIcon(c, id)
+				gatewayview.ExtensionIcon(c, id)
 			}
 		},
 		App:          s.core,

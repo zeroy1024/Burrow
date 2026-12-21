@@ -30,9 +30,9 @@ type managedBranch struct {
 	node         asset.Node
 	children     []*managedBranch
 	open, loaded bool
+	loadFailed   bool
 	page         asset.Page
 	offset       int
-	err          error
 }
 
 func (t *managedTree) live() bool {
@@ -109,6 +109,7 @@ func (v *View) loadManagedTree() {
 	id, org, identity, session := m.id, m.org, m.identity, m.session
 	old := m.tree
 	m.tree = nil
+	m.loadFailed = false
 	delete(v.managedTrees, id)
 	v.managedTask(false, func(ctx context.Context) (func(), error) {
 		var nodes []asset.Node
@@ -146,15 +147,23 @@ func (v *View) loadManagedTree() {
 				v.managedTrees = map[string]*managedTree{}
 			}
 			v.managedTrees[id] = tree
+			m.loadFailed = false
 			m.tree = tree
 		}, nil
+	}, func(err error) {
+		m.loadFailed = true
+		v.showManagedAssetError(id, err, func() {
+			if m.id == id && m.identity == identity && m.session == session && !m.busy {
+				v.refreshManaged()
+			}
+		})
 	})
 }
 
 func (v *View) loadBranch(b *managedBranch, offset int) {
 	m := &v.managed
 	id, tree := m.id, m.tree
-	b.err = nil
+	b.loadFailed = false
 	n := b.node
 	q := asset.Query{Directory: asset.Nodes, NodeID: n.ID, Offset: offset}
 	// Virtual folders use their dedicated endpoints. Only parents need
@@ -165,14 +174,28 @@ func (v *View) loadBranch(b *managedBranch, offset int) {
 	v.managedTask(false, func(ctx context.Context) (func(), error) {
 		page, err := v.deps.App.ManagedAssets(ctx, id, n.OrgID, q)
 		if err != nil {
-			return func() { b.err = err }, nil
+			return nil, err
 		}
 		return func() {
 			if tree != m.tree || !tree.live() {
 				return
 			}
-			b.loaded, b.page, b.offset = true, page, offset
+			b.loaded, b.loadFailed, b.page, b.offset = true, false, page, offset
 		}, nil
+	}, func(err error) {
+		if tree == m.tree && tree.live() && !b.loaded {
+			if len(b.children) == 0 {
+				b.open = false
+			} else {
+				b.loadFailed = true
+			}
+		}
+		v.showManagedAssetError(id, err, func() {
+			if m.id == id && m.tree == tree && tree.live() && !m.busy {
+				b.open = true
+				v.loadBranch(b, offset)
+			}
+		})
 	})
 }
 
@@ -240,7 +263,7 @@ func (v *View) managedBranch(c *ui.Context, b *managedBranch, depth int) {
 		return
 	}
 	if header.Toggled {
-		b.err = nil
+		b.loadFailed = false
 	}
 	indent := catalogIndent
 	if depth >= 4 {
@@ -251,13 +274,10 @@ func (v *View) managedBranch(c *ui.Context, b *managedBranch, depth int) {
 		for _, child := range b.children {
 			v.managedBranch(c, child, depth+1)
 		}
-		if b.err != nil {
-			uikit.Text(c, locales.ErrorText(b.err).String(), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneDanger})
-			if !b.loaded {
+		if !b.loaded {
+			if b.loadFailed {
 				return
 			}
-		}
-		if !b.loaded {
 			if !m.busy {
 				v.loadBranch(b, 0)
 			}
