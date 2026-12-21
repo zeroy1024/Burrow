@@ -167,6 +167,7 @@ func (v *View) serviceBarRow(c *ui.Context) {
 			}
 			if uikit.IconButton(c, uikit.IconEdit, uikit.IconButtonProps{Key: "mcp-edit-listen", Label: locales.T("messageEditListenerConfiguration")}).Clicked() {
 				v.state.hostDraft, v.state.portDraft, v.state.listenModalOpen = v.state.host, v.state.port, true
+				v.state.listenError = locales.Text{}
 			}
 		})
 	})
@@ -1482,7 +1483,8 @@ func (v *View) keyConfirmModal(c *ui.Context) {
 		title, btnLabel, variant = fmt.Sprintf(locales.T("messageRevokeKey"), dlg.Name), locales.T("messageRevokeKey2"), uikit.ButtonDanger
 	}
 	props := v.compactModalProps(c, title)
-	props.Controller, props.Disabled = &dlg.modal, v.Busy()
+	busy := v.Busy()
+	props.Controller, props.Disabled, props.DismissDisabled = &dlg.modal, busy, busy
 	uikit.Modal(c.Key("mcp-key-confirm"), &dlg.Open, props, func(parts uikit.ModalParts) {
 		p := uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}
 		uikit.Text(c, locales.T("messageImmediatelyRejectSubsequentMcpRequestsUsingThisKey"), p)
@@ -1491,16 +1493,15 @@ func (v *View) keyConfirmModal(c *ui.Context) {
 		if isRevoke {
 			uikit.Banner(c, locales.T("messageToSuspendAccessTemporarilyChooseDisableKeyPermanentRevocationCannotBeUndone"), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
 		}
-		modalActionRow(c, parts, locales.T("commonCancel"), btnLabel, uikit.ButtonProps{Variant: variant}, func() {
+		if !dlg.Error.Empty() {
+			uikit.Banner(c, dlg.Error.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
+		}
+		modalActionRow(c, parts, locales.T("commonCancel"), btnLabel, uikit.ButtonProps{Variant: variant, Loading: busy, Motion: v.motion(c)}, func() {
 			state := "disabled"
 			if isRevoke {
 				state = "revoked"
 			}
-			v.setKeyState(dlg.KeyID, state, func(err error) {
-				if err == nil {
-					dlg.modal.Close()
-				}
-			})
+			v.confirmKeyState(dlg.KeyID, state)
 		})
 	})
 }
@@ -1514,9 +1515,13 @@ func (v *View) policyDeleteModal(c *ui.Context) {
 	props := v.compactModalProps(c, fmt.Sprintf(locales.T("messageDeletePolicy"), dlg.Name))
 	props.Controller = &dlg.modal
 	props.Disabled = busy
+	props.DismissDisabled = busy
 	uikit.Modal(c.Key("mcp-policy-delete"), &dlg.Open, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.T("messageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
-		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageDeletePolicy2"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: busy}, func() {
+		if !dlg.Error.Empty() {
+			uikit.Banner(c, dlg.Error.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
+		}
+		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageDeletePolicy2"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Loading: busy, Motion: v.motion(c)}, func() {
 			v.deletePolicy(dlg.PolicyID)
 		})
 	})
@@ -1526,11 +1531,19 @@ func (v *View) listenModal(c *ui.Context) {
 	if !v.state.listenModalOpen {
 		return
 	}
+	busy := v.Busy()
+	props := v.compactModalProps(c, locales.T("messageEditListenerConfiguration"))
+	props.Controller = &v.state.listenModal
+	props.Disabled = busy
+	props.DismissDisabled = busy
 	var listenHost, hostError string
-	uikit.Modal(c.Key("mcp-listen-modal"), &v.state.listenModalOpen, v.compactModalProps(c, locales.T("messageEditListenerConfiguration")), func(parts uikit.ModalParts) {
+	uikit.Modal(c.Key("mcp-listen-modal"), &v.state.listenModalOpen, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.T("messageOnlyLocalListeningIsSupportedSavingAlsoUpdatesTheClientConfiguration"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		uikit.FormRow(c, locales.T("messageListeningHost"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
 			input := uikit.Input(c, &v.state.hostDraft, uikit.InputProps{Label: locales.T("messageListeningHost"), Placeholder: mcpadmin.DefaultConfig().Host, Mono: true, DeferStyle: true})
+			if input.Changed() {
+				v.state.listenError = locales.Text{}
+			}
 			host, code := mcpadmin.ListenerHost(v.state.hostDraft)
 			listenHost = host
 			if code != "" {
@@ -1540,13 +1553,19 @@ func (v *View) listenModal(c *ui.Context) {
 			return input
 		})
 		uikit.FormRow(c, locales.T("messageListeningPort"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
-			return uikit.PortInput(c, &v.state.portDraft, uikit.InputProps{Label: locales.T("messageListeningPort"), Placeholder: strconv.Itoa(mcpadmin.DefaultConfig().Port)})
+			input := uikit.PortInput(c, &v.state.portDraft, uikit.InputProps{Label: locales.T("messageListeningPort"), Placeholder: strconv.Itoa(mcpadmin.DefaultConfig().Port)})
+			if input.Changed() {
+				v.state.listenError = locales.Text{}
+			}
+			return input
 		})
+		if !v.state.listenError.Empty() {
+			uikit.Banner(c, v.state.listenError.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
+		}
 		portNum, err := strconv.Atoi(v.state.portDraft)
 		valid := hostError == "" && err == nil && mcpadmin.ValidPort(portNum)
-		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageSaveConfiguration"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid}, func() {
-			v.configureBackend(func(cfg *mcpadmin.Config) { cfg.Host, cfg.Port = listenHost, portNum })
-			parts.RequestDismiss()
+		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageSaveConfiguration"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid, Loading: busy, Motion: v.motion(c)}, func() {
+			v.configureListener(listenHost, portNum)
 		})
 	})
 }

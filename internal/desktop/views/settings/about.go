@@ -154,7 +154,12 @@ func (v *View) aboutSettings(c *ui.Context) {
 				uikit.Text(c, version, uikit.TextProps{Tone: uikit.ToneSecondary})
 				uikit.Button(c, locales.T("commonCopy"), uikit.ButtonProps{}).OnClick(func() {
 					if err := v.copyText("Burrow " + version); err != nil {
-						v.notice = locales.ErrorText(err)
+						v.showToast(c, desktophost.Toast{
+							ID:         "about-action-error",
+							Tone:       uikit.ToneDanger,
+							TitleText:  locales.Key("aboutTitle"),
+							DetailText: locales.ErrorText(err),
+						})
 						return
 					}
 					v.showToast(c, desktophost.Toast{
@@ -172,12 +177,22 @@ func (v *View) aboutSettings(c *ui.Context) {
 		control: func() {
 			uikit.Button(c, locales.T("aboutOpenInBrowser"), uikit.ButtonProps{}).OnClick(func() {
 				v.openExternal(projectURL, func(err error) {
-					v.notice = locales.ErrorText(err)
+					v.showToast(nil, desktophost.Toast{
+						ID:         "about-action-error",
+						Tone:       uikit.ToneDanger,
+						TitleText:  locales.Key("aboutTitle"),
+						DetailText: locales.ErrorText(err),
+					})
 				})
 			})
 			uikit.Button(c, locales.T("messageCopyAddress"), uikit.ButtonProps{}).OnClick(func() {
 				if err := v.copyText(projectURL); err != nil {
-					v.notice = locales.ErrorText(err)
+					v.showToast(c, desktophost.Toast{
+						ID:         "about-action-error",
+						Tone:       uikit.ToneDanger,
+						TitleText:  locales.Key("aboutTitle"),
+						DetailText: locales.ErrorText(err),
+					})
 					return
 				}
 				v.showToast(c, desktophost.Toast{

@@ -18,7 +18,6 @@ import (
 type credentialState struct {
 	draft                      *credentialDraft
 	busy                       bool
-	notice                     locales.Text
 	serial                     uint64
 	cancel                     context.CancelFunc
 	agentLoading, agentChecked bool
@@ -50,14 +49,6 @@ type credentialResult struct {
 type credentialFormValues struct {
 	name, comment, keyType string
 	remember               bool
-}
-
-// CredentialNotice returns the current Credentials section status/error notice.
-func (v *View) CredentialNotice() locales.Text {
-	if v == nil {
-		return locales.Text{}
-	}
-	return v.credentials.notice
 }
 
 // CancelCredentialWork aborts any in-flight credential crypto or I/O task.
@@ -149,7 +140,9 @@ func (v *View) credentialWork(work func(context.Context) credentialResult) {
 	v.credentials.cancel = cancel
 	serial := v.credentials.serial
 	v.credentials.busy = true
-	v.credentials.notice = locales.Text{}
+	if v.credentials.draft != nil {
+		v.credentials.draft.errorText = locales.Text{}
+	}
 	v.invalidate()
 
 	v.workers.Go(func() {
@@ -169,9 +162,15 @@ func (v *View) credentialWork(work func(context.Context) credentialResult) {
 			v.credentials.cancel = nil
 			v.credentials.busy = false
 			if result.err != nil {
-				v.credentials.notice = locales.ErrorText(result.err)
 				if v.credentials.draft != nil {
 					v.credentials.draft.errorText = locales.ErrorText(result.err)
+				} else {
+					v.showToast(nil, desktophost.Toast{
+						ID:         "credentials-error",
+						Tone:       uikit.ToneDanger,
+						TitleText:  locales.Key("messageKeysCredentials"),
+						DetailText: locales.ErrorText(result.err),
+					})
 				}
 			} else if result.draft != nil {
 				v.credentials.draft = result.draft
@@ -186,13 +185,26 @@ func (v *View) credentialWork(work func(context.Context) credentialResult) {
 				}
 				if result.publicKey != "" {
 					if copyErr := v.copyText(result.publicKey); copyErr != nil {
-						v.credentials.notice = locales.ErrorText(copyErr)
+						v.showToast(nil, desktophost.Toast{
+							ID:         "credentials-error",
+							Tone:       uikit.ToneDanger,
+							TitleText:  locales.Key("messageKeysCredentials"),
+							DetailText: locales.ErrorText(copyErr),
+						})
 					} else {
-						v.credentials.notice = locales.Key("messagePublicKeyCopied")
+						v.showToast(nil, desktophost.Toast{
+							ID:        "credentials-public-key-copied",
+							Tone:      uikit.ToneSuccess,
+							TitleText: locales.Key("messagePublicKeyCopied"),
+						})
 					}
 				}
 				if !result.notice.Empty() {
-					v.credentials.notice = result.notice
+					v.showToast(nil, desktophost.Toast{
+						ID:        "credentials-notice",
+						Tone:      uikit.ToneSuccess,
+						TitleText: result.notice,
+					})
 				}
 			}
 			v.invalidate()
@@ -213,7 +225,6 @@ func (v *View) choosePrivateKey() {
 		return
 	}
 	v.credentials.busy = true
-	v.credentials.notice = locales.Text{}
 	v.invalidate()
 	v.deps.Dialogs.OpenFileAsync(v.appCtx(), desktophost.OpenFileOptions{
 		Title:           locales.T("messageImportSshPrivateKey"),
@@ -221,7 +232,12 @@ func (v *View) choosePrivateKey() {
 	}, func(path string, err error) {
 		v.credentials.busy = false
 		if err != nil {
-			v.credentials.notice = locales.ErrorText(locales.Errf("messageChoosePrivateKey", err))
+			v.showToast(nil, desktophost.Toast{
+				ID:         "credentials-error",
+				Tone:       uikit.ToneDanger,
+				TitleText:  locales.Key("messageImportSshPrivateKey"),
+				DetailText: locales.ErrorText(locales.Errf("messageChoosePrivateKey", err)),
+			})
 			v.invalidate()
 			return
 		}
@@ -253,7 +269,11 @@ func (v *View) beginKeyGeneration() {
 	}
 	comment, problem := desktophost.DefaultKeyComment()
 	if !problem.Empty() {
-		v.credentials.notice = problem
+		v.showToast(nil, desktophost.Toast{
+			ID:        "credentials-error",
+			Tone:      uikit.ToneDanger,
+			TitleText: problem,
+		})
 		return
 	}
 	v.credentials.draft = &credentialDraft{
@@ -323,7 +343,6 @@ func (v *View) exportPrivateKey(key app.ManagedKey) {
 		return
 	}
 	v.credentials.busy = true
-	v.credentials.notice = locales.Text{}
 	v.invalidate()
 	v.deps.Dialogs.SaveFileAsync(v.appCtx(), desktophost.SaveFileOptions{
 		Title:       locales.T("messageExportPrivateKey"),
@@ -332,7 +351,12 @@ func (v *View) exportPrivateKey(key app.ManagedKey) {
 	}, func(path string, err error) {
 		v.credentials.busy = false
 		if err != nil {
-			v.credentials.notice = locales.ErrorText(err)
+			v.showToast(nil, desktophost.Toast{
+				ID:         "credentials-error",
+				Tone:       uikit.ToneDanger,
+				TitleText:  locales.Key("messageExportPrivateKey"),
+				DetailText: locales.ErrorText(err),
+			})
 			v.invalidate()
 			return
 		}
@@ -492,7 +516,12 @@ func (v *View) keySettings(c *ui.Context) {
 		})
 		uikit.Button(c, locales.T("messageAboutSshAgent"), uikit.ButtonProps{}).OnClick(func() {
 			v.openExternal("https://www.openssh.com/manual.html", func(err error) {
-				v.credentials.notice = locales.ErrorText(err)
+				v.showToast(nil, desktophost.Toast{
+					ID:         "credentials-error",
+					Tone:       uikit.ToneDanger,
+					TitleText:  locales.Key("messageAboutSshAgent"),
+					DetailText: locales.ErrorText(err),
+				})
 			})
 		})
 	})
@@ -516,9 +545,6 @@ func (v *View) keySettings(c *ui.Context) {
 	})
 	if v.credentials.busy {
 		uikit.Text(c, locales.T("messageProcessingKey"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
-	}
-	if !v.credentials.notice.Empty() {
-		uikit.Text(c, v.credentials.notice.String(), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 	}
 }
 
@@ -666,7 +692,7 @@ func (v *View) credentialDialogs(c *ui.Context) {
 			if d.kind == "delete" || d.kind == "clear-passwords" {
 				variant = uikit.ButtonDanger
 			}
-			uikit.Button(c, action, uikit.ButtonProps{Variant: variant, Disabled: v.credentials.busy}).
+			uikit.Button(c, action, uikit.ButtonProps{Variant: variant, Loading: v.credentials.busy, Motion: v.motion(c)}).
 				OnClick(submit)
 		})
 	})

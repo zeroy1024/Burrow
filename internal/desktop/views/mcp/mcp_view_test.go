@@ -785,6 +785,69 @@ func TestMCPRefreshRetriesUnappliedDataRevision(t *testing.T) {
 	}
 }
 
+func TestMCPModalErrorsStayInModalWithoutDuplicateToast(t *testing.T) {
+	core, ctrl := bootAppAndMCPController(t)
+	var mu sync.Mutex
+	shell := &stubShellActions{section: host.SectionMCP}
+	v := New(Deps{
+		App:          core,
+		MCP:          ctrl,
+		Host:         &lockedShellActions{mu: &mu, inner: shell},
+		FormatLocale: func() string { return "en-US" },
+	})
+	v.Tick(nil)
+	v.Wait()
+
+	// 1. Key creation failure stays in modal NameError without firing a duplicate toast.
+	mu.Lock()
+	v.OpenNewKeyModal()
+	v.state.keyModal.Name = ""
+	v.saveKey()
+	mu.Unlock()
+	v.Wait()
+	mu.Lock()
+	if !v.state.keyModal.Open || v.state.keyModal.NameError.Empty() {
+		errText := v.state.keyModal.NameError.String()
+		mu.Unlock()
+		t.Fatalf("expected key modal to stay open with NameError, got open=%v err=%q", v.state.keyModal.Open, errText)
+	}
+	if len(shell.toasts) != 0 {
+		toasts := slices.Clone(shell.toasts)
+		mu.Unlock()
+		t.Fatalf("expected no duplicate toast for in-modal key error, got %+v", toasts)
+	}
+	v.state.keyModal.Open = false
+
+	// 2. Listener configuration failure keeps listen modal open with listenError (no premature dismiss or duplicate toast).
+	v.state.listenModalOpen = true
+	v.configureListener("127.0.0.1", 0)
+	mu.Unlock()
+	v.Wait()
+	mu.Lock()
+	if !v.state.listenModalOpen || v.state.listenError.Empty() {
+		errText := v.state.listenError.String()
+		mu.Unlock()
+		t.Fatalf("expected listen modal to stay open with listenError, got open=%v err=%q", v.state.listenModalOpen, errText)
+	}
+	if len(shell.toasts) != 0 {
+		toasts := slices.Clone(shell.toasts)
+		mu.Unlock()
+		t.Fatalf("expected no duplicate toast for in-modal listen error, got %+v", toasts)
+	}
+
+	// 3. Valid listener configuration succeeds and requests modal close.
+	v.configureListener("127.0.0.1", 7801)
+	mu.Unlock()
+	v.Wait()
+	mu.Lock()
+	if !v.state.listenError.Empty() {
+		errText := v.state.listenError.String()
+		mu.Unlock()
+		t.Fatalf("expected listenError cleared on success, got %q", errText)
+	}
+	mu.Unlock()
+}
+
 type lockedShellActions struct {
 	mu    *sync.Mutex
 	inner *stubShellActions

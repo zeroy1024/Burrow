@@ -158,7 +158,7 @@ func (v *View) markPreferencesChanged() {
 
 func (v *View) preferencesChanged() {
 	if err := v.commitPreferences(); err != nil {
-		v.notice = locales.ErrorText(err)
+		v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		v.invalidate()
 	}
 }
@@ -313,14 +313,13 @@ func (v *View) setBackgroundPreferences(closeAction string, showTray, cmdQBackgr
 	if v.deps.ApplyBackgroundPrefs != nil {
 		if err := v.deps.ApplyBackgroundPrefs(v.prefs.Clone()); err != nil {
 			v.prefs.WindowClose, v.prefs.ShowTray, v.prefs.CmdQBackground = previousClose, previousTray, previousCmdQ
-			v.notice = locales.Concat(locales.Key("messageUnableToCreateTrayIcon"), locales.Raw(": "), locales.ErrorText(err))
 			v.persistenceNotice(locales.Fn("messageUnableToCreateTrayIcon"), err)
 			return
 		}
 	}
 	if err := v.commitPreferences(); err != nil {
 		v.prefs.WindowClose, v.prefs.ShowTray, v.prefs.CmdQBackground = previousClose, previousTray, previousCmdQ
-		v.notice = locales.ErrorText(err)
+		v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		v.invalidate()
 	}
 }

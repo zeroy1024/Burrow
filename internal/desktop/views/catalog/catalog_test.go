@@ -578,22 +578,37 @@ func TestGroupModalsAndPersistenceRollback(t *testing.T) {
 		t.Fatalf("valid group validation = (%q, %v, %v)", name, dup, valid)
 	}
 
-	// Failed save rolls back optimistic group creation and surfaces danger toast.
+	// Failed save rolls back optimistic group creation and keeps error inside the open group dialog (no duplicate toast).
 	core.SetWorkspaceSnapshot(func() workspace.Snapshot { return workspace.Snapshot{Version: -1} })
 	v.submitGroupDraft(svccatalog.ScopeSSH, "", "Lab")
 	v.Wait()
 	if _, exists := v.findGroupByName(svccatalog.ScopeSSH, "Lab"); exists {
 		t.Fatal("failed save did not roll back optimistic group creation")
 	}
-	if host.toastCount() == 0 || host.lastToast().Tone != uikit.ToneDanger {
-		t.Fatalf("expected danger toast on save failure, got %+v", host.lastToast())
+	if v.state(svccatalog.ScopeSSH).groupError.Empty() {
+		t.Fatal("expected groupError inside open group dialog on save failure")
 	}
+	if host.toastCount() != 0 {
+		t.Fatalf("expected no duplicate toast while group dialog is open, got %+v", host.lastToast())
+	}
+
+	// If the dialog was dismissed before failure resolves, fall back to a danger toast.
+	v.state(svccatalog.ScopeSSH).groupDialogOpen = false
+	v.submitGroupDraft(svccatalog.ScopeSSH, "", "Lab")
+	v.Wait()
+	if host.toastCount() == 0 || host.lastToast().Tone != uikit.ToneDanger {
+		t.Fatalf("expected danger toast fallback when group dialog is closed, got %+v", host.lastToast())
+	}
+	v.OpenAddGroup(svccatalog.ScopeSSH)
 
 	// Successful group creation clears query and persists.
 	core.SetWorkspaceSnapshot(nil)
 	v.SetQuery(svccatalog.ScopeSSH, "filter")
 	v.submitGroupDraft(svccatalog.ScopeSSH, "", "Lab")
 	v.Wait()
+	if !v.state(svccatalog.ScopeSSH).groupError.Empty() {
+		t.Fatalf("expected groupError cleared after success, got %q", v.state(svccatalog.ScopeSSH).groupError.String())
+	}
 	lab, exists := v.findGroupByName(svccatalog.ScopeSSH, "Lab")
 	if !exists {
 		t.Fatal("new group Lab not created")

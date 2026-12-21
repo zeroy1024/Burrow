@@ -1086,3 +1086,92 @@ func TestShortcutConflictRendersSingleInlineMessage(t *testing.T) {
 		t.Fatalf("shortcut conflict announced %d times (%v), want at most 1", annCount, tt.Announcements())
 	}
 }
+
+func TestSettingsNoticeIsolationAndCredentialToastRouting(t *testing.T) {
+	v, core, shell := bootedSettingsView(t, t.TempDir())
+	dialogs := &stubDialogs{openErr: errors.New("picker failed")}
+	v.deps.Dialogs = dialogs
+
+	// 1. Settings banner notice can be dismissed via its close button and clears on category switch.
+	v.SetCategory(CategoryGeneral)
+	v.SetNotice(locales.Raw("transient banner"))
+	tt := ui.NewTester(func(c *ui.Context) {
+		shell.uiMu.Lock()
+		defer shell.uiMu.Unlock()
+		uikit.Install(c)
+		v.Render(c)
+		v.RenderModals(c)
+	}, 960, 720)
+	tt.Frame()
+	if !tt.HasText("transient banner") {
+		t.Fatalf("expected settings banner text, got %v", tt.Texts())
+	}
+	if err := tt.Click(locales.T("commonClose")); err != nil {
+		t.Fatalf("expected close button on settings banner: %v (%v)", err, tt.Texts())
+	}
+	tt.Frame()
+	if !v.Notice().Empty() {
+		t.Fatalf("closing banner did not clear Notice(): %q", v.Notice().String())
+	}
+
+	v.SetNotice(locales.Raw("cross-tab banner"))
+	v.SetCategory(CategoryTerminal)
+	if !v.Notice().Empty() {
+		t.Fatalf("SetCategory did not clear Notice(): %q", v.Notice().String())
+	}
+
+	// 2. Non-modal credential dialog error routes to Danger Toast instead of bottom footnote.
+	v.SetCategory(CategoryKeys)
+	v.choosePrivateKey()
+	shell.mu.Lock()
+	toastCount := len(shell.toasts)
+	var last desktophost.Toast
+	if toastCount > 0 {
+		last = shell.toasts[toastCount-1]
+	}
+	shell.mu.Unlock()
+	if toastCount != 1 || last.Tone != uikit.ToneDanger {
+		t.Fatalf("expected danger toast from choosePrivateKey error, got count=%d toast=%+v", toastCount, last)
+	}
+
+	// 3. Modal credential error stays inside draft.errorText without adding a duplicate toast.
+	v.credentials.draft = &credentialDraft{kind: "unknown"}
+	v.submitCredentialDraft()
+	v.Wait()
+	if v.credentials.draft == nil || v.credentials.draft.errorText.Empty() {
+		t.Fatalf("expected modal credential error inside draft.errorText")
+	}
+	shell.mu.Lock()
+	afterModalErrCount := len(shell.toasts)
+	shell.mu.Unlock()
+	if afterModalErrCount != toastCount {
+		t.Fatalf("modal credential failure emitted duplicate toast: before=%d after=%d", toastCount, afterModalErrCount)
+	}
+
+	// 4. Extension disable confirmation modal stays mounted until async disable completes, then closes.
+	if err := core.SetExtensionEnabled(t.Context(), "jumpserver", true); err != nil {
+		t.Fatal(err)
+	}
+	var jmsInfo coreapp.ExtensionInfo
+	for _, info := range core.Extensions() {
+		if info.ID == "jumpserver" {
+			jmsInfo = info
+			break
+		}
+	}
+	v.SetCategory(CategoryExtensions)
+	v.extensions.confirm = &extensionConfirmation{info: jmsInfo}
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if err := tt.Click(locales.T("extensionDisableAction")); err != nil {
+		t.Fatalf("click disable extension: %v (%v)", err, tt.Texts())
+	}
+	v.Wait()
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if v.extensions.confirm != nil {
+		t.Fatalf("expected extension confirm dialog to close after disable completed")
+	}
+}

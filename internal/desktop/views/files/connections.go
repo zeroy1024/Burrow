@@ -376,7 +376,9 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 				return
 			}
 			if err != nil {
-				pane.errorText = locales.ErrorText(err)
+				if len(pane.directories[pane.path]) == 0 {
+					pane.errorText = locales.ErrorText(err)
+				}
 				v.showToast(host.Toast{
 					ID:         "directory-error",
 					Tone:       uikit.ToneDanger,
@@ -414,7 +416,12 @@ func (v *View) readDirectory(session *fileSession, pane *filePaneState, run *fil
 					v.localPaths[key] = location
 				}
 				if err := v.writeFilePreferences(); err != nil {
-					pane.errorText = locales.Concat(locales.Key("messageSaveDirectoryHistory"), locales.ErrorText(err))
+					v.showToast(host.Toast{
+						ID:         "file-directory-history-error",
+						Tone:       uikit.ToneDanger,
+						TitleText:  locales.Key("messageUnableToSaveFileTransferPreferences2"),
+						DetailText: locales.Concat(locales.Key("messageSaveDirectoryHistory"), locales.ErrorText(err)),
+					})
 				}
 			}
 			v.markDirty()

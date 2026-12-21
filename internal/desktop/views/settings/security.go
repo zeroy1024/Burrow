@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/app"
+	desktophost "github.com/zeroy1024/Burrow/internal/desktop/host"
 	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 )
@@ -512,10 +513,15 @@ func (v *View) changeApplicationProtection(d *protectionDraft) {
 			d.modal.Close()
 			v.security.requirePassword = protected
 			if cleanup != nil {
-				v.credentials.notice = locales.Concat(
-					locales.Key("messageUnlockSettingsSavedButPreviousUnlockMaterialCouldNotBeCleanedUp"),
-					locales.ErrorText(cleanup.Cause),
-				)
+				v.showToast(nil, desktophost.Toast{
+					ID:        "vault-protection-cleanup",
+					Tone:      uikit.ToneWarning,
+					TitleText: locales.Key("messageAppUnlock"),
+					DetailText: locales.Concat(
+						locales.Key("messageUnlockSettingsSavedButPreviousUnlockMaterialCouldNotBeCleanedUp"),
+						locales.ErrorText(cleanup.Cause),
+					),
+				})
 			}
 			v.invalidate()
 		})

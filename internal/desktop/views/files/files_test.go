@@ -729,6 +729,33 @@ func TestErrorsRouteToHostShowToastAndPrefsPersist(t *testing.T) {
 		toasts = shell.snapshotToasts()
 		return len(toasts) >= 2 && toasts[1].Tone == uikit.ToneDanger
 	})
+
+	// 4. Unreadable subdirectory from a populated directory shows Danger Toast without burying stale pane.errorText.
+	populated := t.TempDir()
+	if err := os.WriteFile(filepath.Join(populated, "a.txt"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shell.onUI(func() {
+		s.local.path = populated
+		v.ensureLocalFiles(s)
+	})
+	waitCondition(t, func() bool {
+		var loaded bool
+		shell.onUI(func() { loaded = !s.local.loading && len(s.local.directories[populated]) == 1 })
+		return loaded
+	})
+	before := len(shell.snapshotToasts())
+	shell.onUI(func() {
+		v.navigateFiles(s, s.local, filepath.Join(populated, "missing-subdir"))
+	})
+	waitCondition(t, func() bool {
+		return len(shell.snapshotToasts()) > before
+	})
+	shell.onUI(func() {
+		if !s.local.errorText.Empty() {
+			t.Fatalf("expected populated pane to stay clean of stale errorText, got %q", s.local.errorText.String())
+		}
+	})
 }
 
 func TestLocalFilePaneReadDirectoryAndFileActions(t *testing.T) {

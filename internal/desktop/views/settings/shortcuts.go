@@ -124,7 +124,7 @@ func (v *View) StoreShortcut(id, binding string) bool {
 	}
 	if err := v.commitPreferences(); err != nil {
 		v.prefs.Keymap = prevKeymap
-		v.notice = locales.ErrorText(err)
+		v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		v.invalidate()
 		return false
 	}
@@ -165,7 +165,7 @@ func (v *View) ReplaceConflictShortcut() bool {
 	}
 	if err := v.commitPreferences(); err != nil {
 		v.prefs.Keymap = prevKeymap
-		v.notice = locales.ErrorText(err)
+		v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		v.invalidate()
 		return false
 	}
@@ -180,7 +180,7 @@ func (v *View) ResetShortcuts() bool {
 	v.prefs.Keymap = map[string]string{}
 	if err := v.commitPreferences(); err != nil {
 		v.prefs.Keymap = prevKeymap
-		v.notice = locales.ErrorText(err)
+		v.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), err)
 		v.invalidate()
 		return false
 	}

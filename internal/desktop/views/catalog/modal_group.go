@@ -18,6 +18,7 @@ func (v *View) startGroupDraft(scope app.Scope) {
 	page.groupParentID = ""
 	page.groupDeleteID = ""
 	page.groupRenameID = ""
+	page.groupError = locales.Text{}
 	page.groupDialogOpen = true
 }
 
@@ -27,6 +28,7 @@ func (v *View) startGroupRename(group app.GroupRecord) {
 	page.groupParentID = group.ParentID
 	page.groupRenameID = group.ID
 	page.groupDeleteID = ""
+	page.groupError = locales.Text{}
 	page.groupDialogOpen = true
 }
 
@@ -63,18 +65,24 @@ func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 		dialogContext = c.Key("rename-group-dialog").Key(renameID)
 	}
 	save := false
+	saving := page.groupSaving || v.catalogSaving
 	var name string
 	valid := false
 	result := uikit.Modal(dialogContext, &page.groupDialogOpen, uikit.ModalProps{
-		Controller: &page.groupModal,
-		Title:      title,
-		Compact:    true,
-		Width:      t.Size.GroupDialogWidth,
-		Motion:     v.motion(c),
+		Controller:      &page.groupModal,
+		Title:           title,
+		Compact:         true,
+		Width:           t.Size.GroupDialogWidth,
+		Disabled:        saving,
+		DismissDisabled: saving,
+		Motion:          v.motion(c),
 	}, func(parts uikit.ModalParts) {
 		uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
 		input := uikit.Input(c, &page.groupDraft, uikit.InputProps{DeferStyle: true, ErrorAbove: true}).
 			AutoFocus().Label(locales.T("messageGroupName")).Placeholder(locales.T("messageGroupName")).FillWidth()
+		if input.Changed() {
+			page.groupError = locales.Text{}
+		}
 		uikit.Text(c, locales.T("groupParent"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
 		tree := v.groupTree()
 		options := []uikit.Option[string]{{Value: "", Label: locales.T("groupRoot")}}
@@ -83,7 +91,11 @@ func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 				options = append(options, uikit.Option[string]{Value: g.ID, Label: tree.Path[g.ID]})
 			}
 		}
+		prevParent := page.groupParentID
 		uikit.Select(c, &page.groupParentID, options, uikit.SelectProps{Motion: v.motion(c), Label: locales.T("groupParent")}).FillWidth()
+		if prevParent != page.groupParentID {
+			page.groupError = locales.Text{}
+		}
 		var duplicate bool
 		name, duplicate, valid = v.groupDraftValidation(scope, renameID, page.groupDraft)
 		message := ""
@@ -91,34 +103,48 @@ func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 			message = locales.T("messageThisGroupNameAlreadyExists")
 		}
 		uikit.StyleFormControl(c, input, message)
+		if !page.groupError.Empty() {
+			uikit.Banner(c, page.groupError.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
+		}
 		dirty := name != "" || page.groupParentID != ""
 		if renameID != "" && hasTarget {
 			dirty = page.groupDraft != target.Name || page.groupParentID != target.ParentID
 		}
 		parts.SetDirty(dirty)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			save = uikit.Button(c, action, uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid}).Clicked()
+			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Disabled: saving}).OnClick(parts.RequestDismiss)
+			save = uikit.Button(c, action, uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid, Loading: saving, Motion: v.motion(c)}).Clicked()
 		})
 	})
-	if (save || result.Submit) && valid {
+	if !saving && !result.Closing && (save || result.Submit) && valid {
 		v.submitGroupDraft(scope, renameID, name)
 	}
 	if !page.groupDialogOpen {
 		page.groupRenameID = ""
+		page.groupError = locales.Text{}
 	}
 	return result.Panel
 }
 
 func (v *View) submitGroupDraft(scope app.Scope, renameID, name string) {
 	page := v.state(scope)
+	if page.groupSaving || v.catalogSaving {
+		return
+	}
+	page.groupSaving = true
+	page.groupError = locales.Text{}
 	parent := page.groupParentID
 	v.runCatalogEdit(func(ctx context.Context) error {
 		_, err := v.deps.App.SaveGroupIn(ctx, scope, renameID, name, parent)
 		return err
 	}, func(err error) {
+		page.groupSaving = false
 		if err != nil {
-			v.persistenceNotice(locales.Fn("messageUnableToSaveGroup"), err)
+			if page.groupDialogOpen {
+				page.groupError = locales.ErrorText(err)
+			} else {
+				v.persistenceNotice(locales.Fn("messageUnableToSaveGroup"), err)
+			}
 			return
 		}
 		page.groupModal.Close()
@@ -136,12 +162,15 @@ func (v *View) deleteGroupDialog(c *ui.Context, scope app.Scope) ui.Element {
 	destination, hasDest := v.groupDeleteDestination(groupID)
 	valid := exists && hasDest
 	remove := false
+	saving := page.groupSaving || v.catalogSaving
 	result := uikit.Modal(c.Key(groupID), &page.groupDialogOpen, uikit.ModalProps{
-		Controller: &page.groupModal,
-		Title:      locales.T("messageDeleteGroup2"),
-		Compact:    true,
-		Width:      t.Size.GroupDialogWidth,
-		Motion:     v.motion(c),
+		Controller:      &page.groupModal,
+		Title:           locales.T("messageDeleteGroup2"),
+		Compact:         true,
+		Width:           t.Size.GroupDialogWidth,
+		Disabled:        saving,
+		DismissDisabled: saving,
+		Motion:          v.motion(c),
 	}, func(parts uikit.ModalParts) {
 		tree := v.groupTree()
 		detail := fmt.Sprintf(locales.T("messageDeleteGroupConnectionProfilesOpenSessionsAndTransfersWillBeRetained"), tree.Path[group.ID])
@@ -151,38 +180,58 @@ func (v *View) deleteGroupDialog(c *ui.Context, scope app.Scope) ui.Element {
 		uikit.Text(c, detail, uikit.TextProps{})
 		if len(tree.Children[groupID]) > 0 {
 			message := locales.T("groupPromoteChildren")
+			conflict := false
 			for _, child := range tree.Children[groupID] {
 				if slices.ContainsFunc(tree.Children[group.ParentID], func(sibling app.GroupRecord) bool {
 					return sibling.Scope == scope && sibling.ID != groupID && strings.EqualFold(child.Name, sibling.Name)
 				}) {
 					message = fmt.Sprintf(locales.T("groupPromotionConflict"), child.Name)
 					valid = false
+					conflict = true
 					break
 				}
 			}
-			uikit.Text(c, message, uikit.TextProps{})
+			if conflict {
+				uikit.Banner(c, message, uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
+			} else {
+				uikit.Text(c, message, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
+			}
+		}
+		if !page.groupError.Empty() {
+			uikit.Banner(c, page.groupError.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
 		}
 		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			remove = uikit.Button(c, locales.T("commonDelete"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: !valid}).Clicked()
+			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Disabled: saving}).OnClick(parts.RequestDismiss)
+			remove = uikit.Button(c, locales.T("commonDelete"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: !valid, Loading: saving, Motion: v.motion(c)}).Clicked()
 		})
 	})
-	if (remove || result.Submit) && valid {
+	if !saving && !result.Closing && (remove || result.Submit) && valid {
 		v.submitDeleteGroup(scope, groupID, destination.ID)
 	}
 	if !page.groupDialogOpen {
 		page.groupDeleteID = ""
+		page.groupError = locales.Text{}
 	}
 	return result.Panel
 }
 
 func (v *View) submitDeleteGroup(scope app.Scope, groupID, destinationID string) {
 	page := v.state(scope)
+	if page.groupSaving || v.catalogSaving {
+		return
+	}
+	page.groupSaving = true
+	page.groupError = locales.Text{}
 	v.runCatalogEdit(func(ctx context.Context) error {
 		return v.deps.App.DeleteGroup(ctx, groupID, destinationID)
 	}, func(err error) {
+		page.groupSaving = false
 		if err != nil {
-			v.persistenceNotice(locales.Fn("messageUnableToDeleteGroup"), err)
+			if page.groupDialogOpen {
+				page.groupError = locales.ErrorText(err)
+			} else {
+				v.persistenceNotice(locales.Fn("messageUnableToDeleteGroup"), err)
+			}
 			return
 		}
 		if page.lastGroupID == groupID {

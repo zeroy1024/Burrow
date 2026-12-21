@@ -246,12 +246,18 @@ func (v *View) keyOptions(all bool) []uikit.Option[string] {
 }
 
 func (v *View) runWork(work func() error, done func(error)) {
+	v.runWorkWithToast(true, work, done)
+}
+
+func (v *View) runWorkWithToast(toastOnError bool, work func() error, done func(error)) {
 	if v.deps.MCP == nil {
 		v.showErrorToast(locales.Fn("messageMcpUnavailable"), locales.Err("messageTheMcpBackendWasNotInitializedSuccessfully"))
 		return
 	}
 	if v.state.busy {
-		v.showErrorToast(locales.Fn("messageMcpOperationNotPerformed"), locales.Err("messageAnotherMcpManagementOperationIsInProgressTryAgainShortly"))
+		if toastOnError {
+			v.showErrorToast(locales.Fn("messageMcpOperationNotPerformed"), locales.Err("messageAnotherMcpManagementOperationIsInProgressTryAgainShortly"))
+		}
 		v.Refresh()
 		return
 	}
@@ -262,7 +268,7 @@ func (v *View) runWork(work func() error, done func(error)) {
 		v.runOnUI(func() {
 			v.state.busy = false
 			v.notifyDirty()
-			if err != nil {
+			if err != nil && toastOnError {
 				v.showErrorToast(locales.Fn("messageMcpOperationFailed"), err)
 			}
 			if done != nil {
@@ -333,20 +339,53 @@ func (v *View) pruneBackend(onDone func()) {
 	})
 }
 
+func (v *View) configureListener(host string, port int) {
+	ctrl := v.deps.MCP
+	if ctrl == nil {
+		return
+	}
+	v.state.listenError = locales.Text{}
+	if v.state.busy {
+		v.state.listenError = locales.Key("messageAnotherMcpManagementOperationIsInProgressTryAgainShortly")
+		return
+	}
+	cfg, _, _ := ctrl.RuntimeStatus()
+	cfg.Host, cfg.Port = host, port
+	ctx := v.ctx()
+	v.runWorkWithToast(false, func() error { return ctrl.Configure(ctx, cfg) }, func(err error) {
+		if err != nil {
+			if v.state.listenModalOpen {
+				v.state.listenError = locales.ErrorText(err)
+			} else {
+				v.showErrorToast(locales.Fn("messageMcpOperationFailed"), err)
+			}
+			return
+		}
+		if v.state.listenModalOpen {
+			v.state.listenModal.Close()
+		}
+	})
+}
+
 func (v *View) saveKey() {
 	draft := &v.state.keyModal
+	draft.NameError = locales.Text{}
 	input := mcpadmin.KeyEdit{ID: draft.EditingID, Name: draft.Name, UploadDirs: slices.Clone(draft.UploadDirs), DownloadDirs: slices.Clone(draft.DownloadDirs), Grants: cloneMCPGrants(draft.Grants)}
 	var keyID, secret string
 	ctrl, ctx := v.deps.MCP, v.ctx()
-	v.runWork(func() error {
+	v.runWorkWithToast(false, func() error {
 		var err error
 		keyID, secret, err = ctrl.SaveKeyEdit(ctx, input)
 		return err
 	}, func(err error) {
 		if err != nil {
-			draft.NameError = locales.ErrorText(err)
-			draft.Scroll.ScrollTo(0, 0, v.positionAnimation(ui.Animation{}))
-			draft.NameHandle.Focus()
+			if draft.Open {
+				draft.NameError = locales.ErrorText(err)
+				draft.Scroll.ScrollTo(0, 0, v.positionAnimation(ui.Animation{}))
+				draft.NameHandle.Focus()
+			} else {
+				v.showErrorToast(locales.Fn("messageMcpOperationFailed"), err)
+			}
 			return
 		}
 		v.state.selectedKeyID = keyID
@@ -386,12 +425,14 @@ func (v *View) savePolicy() {
 	}
 	ctrl := v.deps.MCP
 	ctx := v.ctx()
-	v.runWork(func() error { return ctrl.SavePolicyEdit(ctx, p) }, func(err error) {
+	v.runWorkWithToast(false, func() error { return ctrl.SavePolicyEdit(ctx, p) }, func(err error) {
 		if err == nil {
 			form.modal.Close()
-		} else {
+		} else if v.state.policyModalOpen {
 			form.SaveError = locales.ErrorText(err)
 			form.Scroll.ScrollTo(0, 0, v.positionAnimation(ui.Animation{}))
+		} else {
+			v.showErrorToast(locales.Fn("messageMcpOperationFailed"), err)
 		}
 	})
 }
@@ -400,6 +441,25 @@ func (v *View) setKeyState(id, state string, done func(error)) {
 	ctrl := v.deps.MCP
 	ctx := v.ctx()
 	v.runWork(func() error { return ctrl.SetKeyState(ctx, id, state) }, done)
+}
+
+func (v *View) confirmKeyState(id, state string) {
+	ctrl := v.deps.MCP
+	ctx := v.ctx()
+	v.state.keyConfirm.Error = locales.Text{}
+	v.runWorkWithToast(false, func() error { return ctrl.SetKeyState(ctx, id, state) }, func(err error) {
+		if err != nil {
+			if v.state.keyConfirm.Open && v.state.keyConfirm.KeyID == id {
+				v.state.keyConfirm.Error = locales.ErrorText(err)
+			} else {
+				v.showErrorToast(locales.Fn("messageMcpOperationFailed"), err)
+			}
+			return
+		}
+		if v.state.keyConfirm.Open && v.state.keyConfirm.KeyID == id {
+			v.state.keyConfirm.modal.Close()
+		}
+	})
 }
 
 func (v *View) togglePolicy(id string) {
@@ -419,14 +479,21 @@ func (v *View) togglePolicy(id string) {
 func (v *View) deletePolicy(id string) {
 	ctrl := v.deps.MCP
 	ctx := v.ctx()
-	v.runWork(func() error { return ctrl.DeletePolicy(ctx, id) }, func(err error) {
-		if err == nil {
-			if v.state.policyDelete.PolicyID == id {
-				v.state.policyDelete.modal.Close()
+	v.state.policyDelete.Error = locales.Text{}
+	v.runWorkWithToast(false, func() error { return ctrl.DeletePolicy(ctx, id) }, func(err error) {
+		if err != nil {
+			if v.state.policyDelete.Open && v.state.policyDelete.PolicyID == id {
+				v.state.policyDelete.Error = locales.ErrorText(err)
+			} else {
+				v.showErrorToast(locales.Fn("messageMcpOperationFailed"), err)
 			}
-			if v.state.selectedPolicyID == id {
-				v.state.selectedPolicyID = ""
-			}
+			return
+		}
+		if v.state.policyDelete.PolicyID == id {
+			v.state.policyDelete.modal.Close()
+		}
+		if v.state.selectedPolicyID == id {
+			v.state.selectedPolicyID = ""
 		}
 	})
 }

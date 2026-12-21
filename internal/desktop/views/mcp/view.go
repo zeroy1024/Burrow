@@ -155,12 +155,14 @@ type mcpKeyConfirmDialog struct {
 	modal               uikit.ModalController
 	Open                bool
 	KeyID, Name, Action string
+	Error               locales.Text
 }
 
 type mcpPolicyDeleteDialog struct {
 	modal          uikit.ModalController
 	Open           bool
 	PolicyID, Name string
+	Error          locales.Text
 }
 
 type mcpPolicyDraft struct {
@@ -191,6 +193,8 @@ type mcpUIState struct {
 	running, busy, refreshing, refreshDue, refreshFailed, autoPrune                      bool
 	policyModalOpen, auditDrawerOpen, auditFilesOpen                                     bool
 	listenModalOpen, retentionOpen, configModalOpen                                      bool
+	listenModal                                                                          uikit.ModalController
+	listenError                                                                          locales.Text
 	query                                                                                mcpadmin.AuditQuery
 	auditPolicyID, host, port, retentionDays, hostDraft, portDraft                       string
 	selectedKeyID, selectedPolicyID, selectedAuditID, selectedAgentID                    string

@@ -299,13 +299,19 @@ func (v *View) forwardDockRow(c *ui.Context, session *remoteSession, groupID str
 			if !row.Saved {
 				sub += " · " + locales.T("forwardTemporary")
 			}
+			subTone := uikit.ToneSecondary
+			subMono := compact
 			if compact {
 				sub = row.Rule.LocalAddress() + " · " + address
 				if detail != "" {
 					sub = detail
+					subMono = false
+					if tone != uikit.ToneNeutral {
+						subTone = tone
+					}
 				}
 			}
-			text := uikit.Text(c, sub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary, Mono: compact}).SingleLine().Ellipsis("…")
+			text := uikit.Text(c, sub, uikit.TextProps{Style: uikit.TextCaption, Tone: subTone, Mono: subMono}).SingleLine().Ellipsis("…")
 			uikit.Tip(c, text, sub)
 		})
 		if !compact {

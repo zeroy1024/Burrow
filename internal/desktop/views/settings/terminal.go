@@ -161,7 +161,6 @@ func (v *View) reportTerminalError(err error) {
 	if err == nil {
 		return
 	}
-	v.notice = locales.ErrorText(err)
 	v.showToast(nil, desktophost.Toast{
 		ID:         "terminal-settings-error",
 		TitleText:  locales.Key("messageTerminalSettings"),
