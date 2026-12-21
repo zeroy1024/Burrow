@@ -57,3 +57,53 @@ func TestDesktopDirtyTiles(t *testing.T) {
 		t.Fatal("stale tiles after resize")
 	}
 }
+
+func TestDesktopHiddenTilesReleaseAndStaticRestore(t *testing.T) {
+	notifies := 0
+	d := remote.NewDisplay(func() { notifies++ })
+	var tiles desktopTiles
+	src := image.NewRGBA(image.Rect(0, 0, 600, 400))
+	blue := color.RGBA{R: 20, G: 90, B: 220, A: 255}
+	draw.Draw(src, src.Rect, image.NewUniform(blue), image.Point{}, draw.Src)
+	d.Publish(src, src.Rect)
+	if notifies != 1 {
+		t.Fatalf("expected 1 notify on initial publish, got %d", notifies)
+	}
+	d.PresentDamage(true, tiles.update)
+	if len(tiles.parts) != 2 || d.Pending() {
+		t.Fatalf("expected 2 tiles and clean pending state, got %d pending=%t", len(tiles.parts), d.Pending())
+	}
+
+	// Hiding the desktop drops all tiles and marks a deferred full repaint
+	// without waking the UI while hidden.
+	notifies = 0
+	d.SetVisible(false)
+	if !tiles.clear() {
+		t.Fatal("expected tiles.clear() to report freed tiles")
+	}
+	d.RequestFullRepaint()
+	if len(tiles.parts) != 0 || tiles.clear() {
+		t.Fatal("tiles should remain empty after clear")
+	}
+	if notifies != 0 || d.Pending() {
+		t.Fatalf("hidden RequestFullRepaint should not wake UI: notifies=%d pending=%t", notifies, d.Pending())
+	}
+
+	// Becoming visible again must wake the UI and restore every pixel from
+	// Display.back even when the remote host sends zero new frames.
+	d.SetVisible(true)
+	if notifies != 1 || !d.Pending() {
+		t.Fatalf("expected wakeup and pending repaint on show: notifies=%d pending=%t", notifies, d.Pending())
+	}
+	d.PresentDamage(true, tiles.update)
+	if len(tiles.parts) != 2 || d.Pending() {
+		t.Fatalf("expected restored 2 tiles, got %d pending=%t", len(tiles.parts), d.Pending())
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { tiles.paint(p, r) })
+	}, 300, 200)
+	tt.Frame()
+	if got := tt.Image().RGBAAt(150, 100); got != blue {
+		t.Fatalf("restored static desktop pixel = %v, want %v", got, blue)
+	}
+}

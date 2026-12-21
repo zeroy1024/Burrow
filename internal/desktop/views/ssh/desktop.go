@@ -185,7 +185,12 @@ func (v *View) syncDesktops(visible, windowActive bool) {
 				continue
 			}
 			shown := visible && tab == v.currentTab() && (!tab.Maximized || tab.Focused == s) && !s.closing
-			d.session.Display().SetVisible(shown)
+			display := d.session.Display()
+			display.SetVisible(shown)
+			if !shown && d.tiles.clear() {
+				d.nextFrame = time.Time{}
+				display.RequestFullRepaint()
+			}
 			if !shown || !windowActive || tab.Focused != s {
 				d.release()
 			}
@@ -203,6 +208,9 @@ func (d *desktopView) update(c *ui.Context, focused bool) {
 		return
 	}
 	display := d.session.Display()
+	if len(d.tiles.parts) == 0 && !display.Pending() && display.Size() != (image.Point{}) {
+		display.RequestFullRepaint()
+	}
 	if !display.Pending() {
 		return
 	}

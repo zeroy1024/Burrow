@@ -41,12 +41,27 @@ def build(target):
             os.replace(download, archive)
         subprocess.run(["tar", "-xzf", archive, "-C", tmp], check=True)
         root = tmp / name
-        args = ["perl", "Configure", platform, "no-shared", "no-tests", "no-module", "no-dso",
-                "no-legacy", "no-autoload-config", "no-ssl3", "no-comp", "no-zlib"]
+        # transport.c only performs TLS 1.0-1.3 client handshakes over memory
+        # BIOs (ECDHE+AESGCM/CHACHA20/AES with RSA/ECDSA chains, plus SHA1/MD5
+        # signatures for LegacyTLS). Prune unused protocols and legacy ciphers
+        # without altering TLS 1.0-1.3 negotiation semantics.
+        args = [
+            "perl", "Configure", platform,
+            "no-shared", "no-tests", "no-apps", "no-docs",
+            "no-module", "no-dso", "no-legacy", "no-autoload-config", "no-engine",
+            "no-ssl3", "no-dtls", "no-quic", "no-comp", "no-zlib", "no-nextprotoneg",
+            "no-cms", "no-ocsp", "no-ts", "no-srp", "no-psk", "no-ct", "no-srtp", "no-rfc3779",
+            "no-async", "no-ui-console", "no-autoerrinit", "no-filenames",
+            "no-aria", "no-bf", "no-blake2", "no-camellia", "no-cast", "no-des", "no-dh",
+            "no-dsa", "no-ec2m", "no-gost", "no-idea", "no-md2", "no-md4", "no-mdc2",
+            "no-rc2", "no-rc4", "no-rc5", "no-rmd160", "no-scrypt", "no-seed",
+            "no-siphash", "no-sm2", "no-sm3", "no-sm4", "no-whirlpool",
+            "no-ml-dsa", "no-ml-kem", "no-slh-dsa", "no-lms",
+        ]
         if windows:
             args.append("no-asm")
         else:
-            args.append("-fPIC")
+            args.extend(["-Os", "-fPIC", "-ffunction-sections", "-fdata-sections"])
         make = [os.environ["NMAKE"]] if windows else ["make", "-j4"]
         with (tmp / "build.log").open("w+b") as log:
             for cmd in (args, [*make, "build_libs"]):

@@ -142,6 +142,39 @@ fn canvas(size: DesktopSize) -> Result<DecodedImage> {
     ))
 }
 
+// ironrdp-session's ResetGraphics path clears and resizes DecodedImage's Vec
+// without shrinking capacity, stranding peak 4K buffers after downsizing.
+fn compact_downsized_image(
+    stage: &mut ActiveStage,
+    image: &mut DecodedImage,
+    prev_pixels: u32,
+    painted: bool,
+) -> Result<()> {
+    let (w, h) = (image.width(), image.height());
+    if u32::from(w) * u32::from(h) >= prev_pixels {
+        return Ok(());
+    }
+    let mut compact = canvas(DesktopSize {
+        width: w,
+        height: h,
+    })?;
+    if painted {
+        let pixels = image.data().to_vec();
+        let full = ironrdp_pdu::geometry::ExclusiveRectangle {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        };
+        stage
+            .composite_rgba32(&mut compact, [(full, pixels)])
+            .map_err(|_| PROTOCOL)?;
+        let _ = stage.take_damage_regions();
+    }
+    *image = compact;
+    Ok(())
+}
+
 fn u16_at(data: &[u8], at: usize) -> Result<u16> {
     let b = data.get(at..at + 2).ok_or(INVALID)?;
     Ok(u16::from_le_bytes([b[0], b[1]]))
@@ -479,6 +512,7 @@ impl Session {
         if info.length != data.len() {
             return Err(PROTOCOL);
         }
+        let prev_pixels = u32::from(a.image.width()) * u32::from(a.image.height());
         let updates = a
             .stage
             .process(&mut a.image, info.action, data, None)
@@ -486,6 +520,10 @@ impl Session {
         if !valid_size(a.image.width(), a.image.height()) {
             return Err(SIZE);
         }
+        let painted = updates
+            .iter()
+            .any(|u| matches!(u, Output::GraphicsUpdate(_)));
+        compact_downsized_image(&mut a.stage, &mut a.image, prev_pixels, painted)?;
         reply.graphics = self.graphics.flags();
         if info.action == ironrdp_pdu::Action::FastPath {
             reply.graphics |= graphics::marker(data).unwrap_or_default();
@@ -940,4 +978,59 @@ fn black_canvas_ignores_alpha_but_preserves_any_visible_content() {
         pixels[28 + channel] = 1;
         assert!(!blank_canvas(&pixels));
     }
+}
+
+#[test]
+fn compact_downsized_image_reallocates_and_preserves_painted_pixels() {
+    use ironrdp_pdu::geometry::ExclusiveRectangle;
+
+    let mut stage = ActiveStageBuilder {
+        static_channels: Default::default(),
+        user_channel_id: 1,
+        io_channel_id: 2,
+        message_channel_id: None,
+        share_id: 1,
+        compression_type: None,
+        enable_server_pointer: false,
+        pointer_software_rendering: false,
+    }
+    .build();
+    let mut img = canvas(DesktopSize {
+        width: 8,
+        height: 8,
+    })
+    .unwrap();
+    let mut sample = vec![0u8; 8 * 8 * 4];
+    for px in sample.as_chunks_mut::<4>().0 {
+        px.copy_from_slice(&[12, 34, 56, 255]);
+    }
+    stage
+        .composite_rgba32(
+            &mut img,
+            [(
+                ExclusiveRectangle {
+                    left: 0,
+                    top: 0,
+                    right: 8,
+                    bottom: 8,
+                },
+                sample.clone(),
+            )],
+        )
+        .unwrap();
+    let _ = stage.take_damage_regions();
+
+    // Same or grown size keeps the existing buffer untouched.
+    let before = img.data().as_ptr();
+    compact_downsized_image(&mut stage, &mut img, 8 * 8, true).unwrap();
+    assert_eq!(img.data().as_ptr(), before);
+
+    // Downsize with painted pixels reallocates and preserves every pixel.
+    compact_downsized_image(&mut stage, &mut img, 64 * 64, true).unwrap();
+    assert_eq!(img.data(), sample.as_slice());
+    assert!(stage.take_damage_regions().is_empty());
+
+    // Downsize without painted pixels drops prior buffer cleanly.
+    compact_downsized_image(&mut stage, &mut img, 64 * 64, false).unwrap();
+    assert!(blank_canvas(img.data()));
 }

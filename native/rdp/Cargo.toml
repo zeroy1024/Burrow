@@ -28,3 +28,9 @@ ironrdp-graphics = "=0.11.2"
 
 [build-dependencies]
 cc = "=1.14.0"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "unwind"

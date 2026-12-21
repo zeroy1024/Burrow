@@ -168,6 +168,12 @@ def build_rdp(system, arch, dest=None):
     env.setdefault("RUSTUP_TOOLCHAIN", "stable")
     if system == "darwin":
         env["MACOSX_DEPLOYMENT_TARGET"] = "13.0"
+    dead_strip = {
+        "darwin": "-C link-arg=-Wl,-dead_strip",
+        "linux": "-C link-arg=-Wl,--gc-sections",
+        "windows": "-C link-arg=/OPT:REF -C link-arg=/OPT:ICF",
+    }[system]
+    env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " " + dead_strip).strip()
     subprocess.run(["cargo", "build", "--locked", "--release", "--lib", "--target", target],
                    check=True, cwd=SOURCE, env=env)
     compiled = CACHE / "target" / target / "release" / (("" if system == "windows" else "lib") + name)

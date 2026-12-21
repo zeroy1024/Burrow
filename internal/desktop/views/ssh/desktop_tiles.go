@@ -24,6 +24,14 @@ type desktopTiles struct {
 	spare map[image.Point]*image.RGBA
 }
 
+func (t *desktopTiles) clear() bool {
+	if len(t.parts) == 0 && len(t.spare) == 0 && t.size == (image.Point{}) {
+		return false
+	}
+	*t = desktopTiles{}
+	return true
+}
+
 func (t *desktopTiles) update(src *image.RGBA, damage image.Rectangle) {
 	if t.size != src.Rect.Size() {
 		*t = desktopTiles{size: src.Rect.Size(), spare: make(map[image.Point]*image.RGBA, 4)}

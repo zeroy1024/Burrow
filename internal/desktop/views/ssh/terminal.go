@@ -313,7 +313,9 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	translucent := v.translucencyEnabled() && !c.Preferences().HighContrast
 	var card, chrome ui.Element
 	paneSurface.Children(func() {
-		card = uikit.TerminalPaneCard(c, surface.Radius.Pane, colors, !animatingBounds)
+		// Remote desktop surfaces already manage their own tiled GPU textures;
+		// skip the redundant pane-sized offscreen .Cache() layer.
+		card = uikit.TerminalPaneCard(c, surface.Radius.Pane, colors, !animatingBounds && session.desktop == nil)
 		uikit.StylePaneFocus(paneSurface, card, paneProps)
 		var output ui.Element
 		var overlay func(*ui.Painter, ui.Rect)
