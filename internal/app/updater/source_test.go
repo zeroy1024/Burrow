@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -47,9 +49,62 @@ func TestSourceMirrorPrefixesGitHubDownloads(t *testing.T) {
 	}
 	data, _ := io.ReadAll(body)
 	body.Close()
-	want := "/https://github.com/" + Repository + "/releases/latest/download/update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
+	want := "/https://github.com/" + Repository + "/releases/latest/download/update-" + manifestTargetFor(runtime.GOOS, runtime.GOARCH, resolveExecutable) + ".json"
 	if string(data) != "manifest" || path != want || agent != "burrow-updater" {
 		t.Fatalf("mirror request = %q (agent %q, body %q), want %q", path, agent, data, want)
+	}
+}
+
+func TestManifestTargetDetectsUniversalMachO(t *testing.T) {
+	dir := t.TempDir()
+	fat32 := filepath.Join(dir, "fat32")
+	fat64 := filepath.Join(dir, "fat64")
+	thin := filepath.Join(dir, "thin")
+	if err := os.WriteFile(fat32, []byte{0xca, 0xfe, 0xba, 0xbe, 0x00, 0x00, 0x00, 0x02}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fat64, []byte{0xca, 0xfe, 0xba, 0xbf, 0x00, 0x00, 0x00, 0x02}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(thin, []byte{0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := manifestTargetFor("darwin", "arm64", func() (string, error) { return fat32, nil }); got != "darwin-universal" {
+		t.Fatalf("fat32 darwin target = %q, want darwin-universal", got)
+	}
+	if got := manifestTargetFor("darwin", "amd64", func() (string, error) { return fat64, nil }); got != "darwin-universal" {
+		t.Fatalf("fat64 darwin target = %q, want darwin-universal", got)
+	}
+	if got := manifestTargetFor("darwin", "arm64", func() (string, error) { return thin, nil }); got != "darwin-arm64" {
+		t.Fatalf("thin darwin target = %q, want darwin-arm64", got)
+	}
+	if got := manifestTargetFor("linux", "amd64", func() (string, error) { return fat32, nil }); got != "linux-amd64" {
+		t.Fatalf("non-darwin target = %q, want linux-amd64", got)
+	}
+	if got := manifestTargetFor("darwin", "arm64", func() (string, error) { return "", errors.New("boom") }); got != "darwin-arm64" {
+		t.Fatalf("fallback darwin target = %q, want darwin-arm64", got)
+	}
+
+	if runtime.GOOS == "darwin" {
+		previous := resolveExecutable
+		resolveExecutable = func() (string, error) { return fat32, nil }
+		t.Cleanup(func() { resolveExecutable = previous })
+
+		var gotPath string
+		useUpdateServer(t, func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			io.WriteString(w, "{}")
+		})
+		body, err := (Source{}).Manifest(t.Context(), false)
+		if err != nil {
+			t.Fatalf("Manifest: %v", err)
+		}
+		body.Close()
+		want := "/" + Repository + "/releases/latest/download/update-darwin-universal.json"
+		if gotPath != want {
+			t.Fatalf("universal Manifest request = %q, want %q", gotPath, want)
+		}
 	}
 }
 

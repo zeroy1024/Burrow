@@ -14,7 +14,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "native/rdp"
-CACHE = ROOT / ".cache/rdp"
+CACHE = Path(os.environ["BURROW_RDP_CACHE"]) if os.environ.get("BURROW_RDP_CACHE") else ROOT / ".cache/rdp"
 EXT = {"darwin": "dylib", "linux": "so", "windows": "dll"}
 TRIPLES = {"darwin": "apple-darwin", "linux": "unknown-linux-gnu", "windows": "pc-windows-msvc"}
 CPUS = {"arm64": "aarch64", "amd64": "x86_64"}

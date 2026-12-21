@@ -8,7 +8,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-CACHE = ROOT / ".cache/mesh"
+CACHE = Path(os.environ["BURROW_MESH_CACHE"]) if os.environ.get("BURROW_MESH_CACHE") else ROOT / ".cache/mesh"
 SOURCE = ROOT / "native/mesh"
 ARCHIVES = {
     "easytier": ("EasyTier/EasyTier", "469614084533781d4352668042a31594718f604a", "fb1b84a2d68a225df062d97db0405c4efef91fbea51a71490b002e4ceec36364"),
@@ -68,12 +68,20 @@ def extract(key, dest):
         run("curl", "-fsSL", "--retry", "2", f"https://codeload.github.com/{repo}/tar.gz/{revision}", "-o", archive)
     if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
         raise ValueError(f"Source checksum mismatch for {key}")
+    if dest.exists():
+        for entry in dest.rglob("*"):
+            if entry.is_symlink():
+                continue
+            try:
+                entry.chmod(entry.stat().st_mode | (0o700 if entry.is_dir() else 0o200))
+            except OSError:
+                pass
     dest.mkdir(parents=True, exist_ok=True)
     run("tar", "-xzf", archive, "--strip-components=1", "-C", dest)
 
 
 def build_easy(system, arch, host_arch, env):
-    work = CACHE / "engine"
+    work = CACHE / f"engine-{system}"
     extract("easytier", work)
     manifest = work / "Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
@@ -88,7 +96,8 @@ def build_easy(system, arch, host_arch, env):
     with (core / "src/lib.rs").open("a", encoding="utf-8") as f:
         f.write("\nmod burrow;\n")
     shutil.copyfile(SOURCE / "burrow.rs", core / "src/burrow.rs")
-    env["CARGO_TARGET_DIR"] = str(CACHE / "target")
+    target_dir = CACHE / f"target-{system}"
+    env["CARGO_TARGET_DIR"] = str(target_dir)
     env.setdefault("RUSTUP_TOOLCHAIN", "stable")
     if "PROTOC" not in env and not shutil.which("protoc"):
         proto = next((Path.home() / ".cargo/registry/src").glob("*/protoc-bin-vendored-macos-aarch_64-3.2.0/bin/protoc"), None) if system == "darwin" and host_arch == "arm64" else None
@@ -97,7 +106,7 @@ def build_easy(system, arch, host_arch, env):
         env["PROTOC"] = str(proto)
         env["PROTOC_INCLUDE"] = str(proto.parent.parent / "include")
     target = []
-    output = CACHE / "target"
+    output = target_dir
     if arch != host_arch:
         cpu = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
         triple = cpu + {"darwin": "-apple-darwin", "windows": "-pc-windows-msvc", "linux": "-unknown-linux-gnu"}[system]
@@ -110,7 +119,7 @@ def build_easy(system, arch, host_arch, env):
 
 
 def build_zero(system, arch, env):
-    work = CACHE / "libzt"
+    work = CACHE / f"libzt-{system}"
     extract("libzt", work)
     for key in ("ZeroTierOne", "lwip", "lwip-contrib"):
         extract(key, work / "ext" / key)
@@ -125,6 +134,9 @@ def build_zero(system, arch, env):
         flags += ["-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0", "-DCMAKE_OSX_ARCHITECTURES=" + ("arm64" if arch == "arm64" else "x86_64")]
     elif system == "windows":
         flags += ["-A", "ARM64" if arch == "arm64" else "x64"]
+    elif system == "linux":
+        # GCC 13+ no longer includes <stdexcept> transitively for pinned ZeroTierOne headers.
+        flags += ["-DCMAKE_CXX_FLAGS=-include stdexcept"]
     run(*cmake, "-S", work, "-B", out, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIB=ON",
         "-DBUILD_HOST_SELFTEST=OFF", *flags, env=env)
     run(*cmake, "--build", out, "--config", "Release", "--target", "zt-shared", "--parallel", "5", env=env)

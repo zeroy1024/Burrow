@@ -19,8 +19,9 @@ from repo_rules import check_runtime_binaries
 from mesh import mygo_env
 config = json.loads((project_root / "mygo.json").read_text(encoding="utf-8"))
 parser = argparse.ArgumentParser(description="Build the macOS APP, DMG, and ZIP")
-parser.add_argument("--arch", choices=("amd64", "arm64"))
+parser.add_argument("--arch", choices=("amd64", "arm64", "universal"))
 parser.add_argument("--out", type=Path, default=Path(config["out"]), help="MyGo output root")
+parser.add_argument("--sign", help="Override macOS signing identity (e.g. '-' for ad-hoc local verification; defaults to pinned identity)")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--build-only", action="store_true", help="Only build and sign the .app and update archive")
 mode.add_argument("--dmg-only", action="store_true", help="Only package the DMG and ZIP from an existing .app")
@@ -30,12 +31,30 @@ arch = args.arch or subprocess.check_output(["go", "env", "GOARCH"], text=True).
 output_dir = project_root / args.out / f"darwin-{arch}"
 app_path = output_dir / f"{config['name']}.app"
 
+REQUIRED_NATIVE_LIBS = ("libeasytier_core.dylib", "libzt.dylib", "burrow_rdp.dylib")
+EXPECTED_MACHO_ARCHS = {
+    "arm64": {"arm64"},
+    "amd64": {"x86_64"},
+    "universal": {"arm64", "x86_64"},
+}
+
 if not args.dmg_only:
-    subprocess.run(
-        [sys.executable, str(project_root / "tools/build/setup-macos-signing.py"), "--check"],
-        cwd=project_root,
-        check=True,
-    )
+    source_arches = ("arm64", "amd64") if arch == "universal" else (arch,)
+    for src_arch in source_arches:
+        src_dir = project_root / "resources" / f"darwin-{src_arch}"
+        for library in REQUIRED_NATIVE_LIBS:
+            if not (src_dir / library).is_file():
+                raise FileNotFoundError(
+                    f"macOS {src_arch} native library missing: {src_dir / library}. "
+                    f"Run: python3 -B tools/build/native.py --platform darwin --arch {src_arch}"
+                )
+
+    if args.sign is None:
+        subprocess.run(
+            [sys.executable, str(project_root / "tools/build/setup-macos-signing.py"), "--check"],
+            cwd=project_root,
+            check=True,
+        )
 
     # actool requires full Xcode. Respect explicit and xcode-select choices
     # without changing the machine's default Command Line Tools.
@@ -46,12 +65,10 @@ if not args.dmg_only:
         env["DEVELOPER_DIR"] = "/Applications/Xcode.app/Contents/Developer"
     if subprocess.run(["xcrun", "--find", "actool"], env=env, capture_output=True).returncode:
         raise RuntimeError("AppIcon.icon requires Xcode 26 or later. Set DEVELOPER_DIR to its Contents/Developer.")
-    subprocess.run(
-        ["go", "tool", "mygo", "build", "-skip-dmg", "-platform", f"darwin/{arch}", "-o", str(args.out)],
-        env=env,
-        cwd=project_root,
-        check=True,
-    )
+    cmd = ["go", "tool", "mygo", "build", "-skip-dmg", "-platform", f"darwin/{arch}", "-o", str(args.out)]
+    if args.sign is not None:
+        cmd.extend(["-sign", args.sign])
+    subprocess.run(cmd, env=env, cwd=project_root, check=True)
 
 if not app_path.is_dir():
     raise FileNotFoundError(f"macOS app bundle missing: {app_path}")
@@ -64,10 +81,21 @@ for filename, magic in (("Assets.car", b"BOMStore"), ("AppIcon.icns", b"icns")):
     with (resources / filename).open("rb") as icon:
         if icon.read(len(magic)) != magic:
             raise RuntimeError(f"Invalid macOS icon resource: {filename}")
-for library in ("libeasytier_core.dylib", "libzt.dylib", "burrow_rdp.dylib"):
+for filename in ("rdp-dependencies.json", "rdp-licenses.txt"):
+    if (resources / filename).exists():
+        raise RuntimeError(f"Build metadata bundled in macOS app: {resources / filename}")
+for library in ("libghostty-vt.dylib", *REQUIRED_NATIVE_LIBS):
     if not (resources / library).is_file():
         raise FileNotFoundError(f"macOS runtime artifact missing: {resources / library}")
-check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
+machos = [app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")]
+check_runtime_binaries(machos)
+expected_archs = EXPECTED_MACHO_ARCHS[arch]
+for macho in machos:
+    got_archs = set(subprocess.check_output(["lipo", "-archs", str(macho)], text=True).split())
+    if got_archs != expected_archs:
+        raise RuntimeError(
+            f"Unexpected Mach-O architectures for {macho.name}: got {sorted(got_archs)}, want {sorted(expected_archs)}"
+        )
 
 if not args.build_only:
     import dmgbuild

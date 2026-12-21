@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -202,9 +203,39 @@ func (s Source) waitReady(ctx context.Context) error {
 	return nil
 }
 
+var resolveExecutable = os.Executable
+
+func isUniversalMachO(path string) bool {
+	if path == "" {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	if _, err := io.ReadFull(f, magic[:]); err != nil {
+		return false
+	}
+	return magic == [4]byte{0xca, 0xfe, 0xba, 0xbe} ||
+		magic == [4]byte{0xbe, 0xba, 0xfe, 0xca} ||
+		magic == [4]byte{0xca, 0xfe, 0xba, 0xbf} ||
+		magic == [4]byte{0xbf, 0xba, 0xfe, 0xca}
+}
+
+func manifestTargetFor(goos, goarch string, executable func() (string, error)) string {
+	if goos == "darwin" && executable != nil {
+		if path, err := executable(); err == nil && isUniversalMachO(path) {
+			return "darwin-universal"
+		}
+	}
+	return goos + "-" + goarch
+}
+
 // Manifest fetches the platform update manifest from GitHub Releases.
 func (s Source) Manifest(ctx context.Context, prereleases bool) (io.ReadCloser, error) {
-	return s.ReleaseFile(ctx, prereleases, "update-"+runtime.GOOS+"-"+runtime.GOARCH+".json")
+	return s.ReleaseFile(ctx, prereleases, "update-"+manifestTargetFor(runtime.GOOS, runtime.GOARCH, resolveExecutable)+".json")
 }
 
 // ReleaseFile resolves a host-selected artifact under the configured release channel.

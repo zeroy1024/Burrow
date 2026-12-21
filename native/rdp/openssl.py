@@ -8,7 +8,11 @@ import tempfile
 
 VERSION = "4.1.1"
 SHA256 = "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62"
-CACHE = Path(__file__).resolve().parents[2] / ".cache/rdp/openssl"
+CACHE = (
+    Path(os.environ["BURROW_RDP_CACHE"]) / "openssl"
+    if os.environ.get("BURROW_RDP_CACHE")
+    else Path(__file__).resolve().parents[2] / ".cache/rdp/openssl"
+)
 PLATFORMS = {
     "aarch64-apple-darwin": "darwin64-arm64-cc",
     "x86_64-apple-darwin": "darwin64-x86_64-cc",

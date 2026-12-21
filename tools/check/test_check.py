@@ -105,6 +105,19 @@ class PrePushAndPackageSelectionTests(unittest.TestCase):
         self.assertIn(["go", "test", "-race", "-timeout=10m", "./..."], commands)
         self.assertIn((["go", "test", "-timeout=10m", "./..."], "en"), seen)
 
+    def test_cross_targets_exclude_host_and_cover_all_other_platforms(self):
+        with patch.object(check, "host_target", return_value=("darwin", "arm64")):
+            self.assertEqual(
+                check.cross_targets(),
+                (
+                    ("darwin", "amd64"),
+                    ("windows", "amd64"),
+                    ("windows", "arm64"),
+                    ("linux", "amd64"),
+                    ("linux", "arm64"),
+                ),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

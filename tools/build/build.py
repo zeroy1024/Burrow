@@ -25,13 +25,15 @@ def main():
     parser = argparse.ArgumentParser(description="Build Burrow for macOS, Windows, or Linux")
     parser.add_argument(
         "--platform",
-        help="comma-separated targets, e.g. windows/amd64,windows/arm64; defaults to the host",
+        help="comma-separated targets, e.g. darwin/universal,windows/amd64,linux/amd64; defaults to the host",
     )
     args = parser.parse_args()
     host = json.loads(subprocess.check_output(["go", "env", "-json", "GOHOSTOS", "GOHOSTARCH"], text=True))
     requested = args.platform or f"{host['GOHOSTOS']}/{host['GOHOSTARCH']}"
     targets = requested.split(",")
-    supported = {f"{system}/{arch}" for system in ("darwin", "windows", "linux") for arch in ("amd64", "arm64")}
+    supported = {f"{system}/{arch}" for system in ("darwin", "windows", "linux") for arch in ("amd64", "arm64")} | {
+        "darwin/universal",
+    }
     for target in targets:
         if target not in supported:
             parser.error(f"unsupported platform: {target}")
@@ -58,9 +60,28 @@ def main():
         )
         output = project_root / config["out"] / f"{system}-{arch}"
         if system != "windows":
-            for library in ("libeasytier_core.so", "libzt.so", "burrow_rdp.so"):
-                if not (output / library).is_file():
-                    raise FileNotFoundError(f"Linux runtime artifact missing: {output / library}")
+            for metadata in ("rdp-dependencies.json", "rdp-licenses.txt"):
+                if (output / metadata).exists():
+                    raise RuntimeError(f"Build metadata bundled in Linux output: {output / metadata}")
+            for resource in (
+                output / config["slug"],
+                output / "libghostty-vt.so",
+                output / "libeasytier_core.so",
+                output / "libzt.so",
+                output / "burrow_rdp.so",
+            ):
+                if not resource.is_file():
+                    raise FileNotFoundError(f"Linux runtime artifact missing: {resource}")
+            formats = (config.get("linux") or {}).get("formats") or ("deb", "rpm", "pkgbuild")
+            rpm_arch = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
+            expected_packages = [output / f"{config['slug']}-{config['version']}-linux-{arch}.tar.gz"]
+            if "deb" in formats:
+                expected_packages.append(output / f"{config['slug']}_{config['version']}_{arch}.deb")
+            if "rpm" in formats:
+                expected_packages.append(output / f"{config['slug']}-{config['version']}-1.{rpm_arch}.rpm")
+            for package in expected_packages:
+                if not package.is_file() or package.stat().st_size == 0:
+                    raise FileNotFoundError(f"Linux package artifact missing: {package}")
             check_runtime_binaries([output / config["slug"], *output.rglob("*.so"), *output.rglob("*.so.*")])
             continue
 

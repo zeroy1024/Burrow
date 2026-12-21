@@ -11,8 +11,6 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
-sys.path.insert(0, str(ROOT / "tools/build"))
-from mesh import TS_OMIT_TAGS
 SANDBOX = ["sandbox-exec", "-f", HERE / "loopback.sb"]
 PEER = "github.com/easytier/easytier/easytier-go@v0.0.0-20261215164037-f7d6fc8787a8"
 
@@ -31,6 +29,8 @@ def build(directory, *, race=False, target=None):
     subprocess.run(["go", "mod", "edit", "-require=" + PEER], cwd=src, env=env, check=True)
     subprocess.run(["go", "test", "-c", "-tags=integration,ts_omit_logtail", "-mod=mod", "-o", directory / "peer.test", "."],
                    cwd=src, env=env, check=True)
+    sys.path.insert(0, str(ROOT / "tools/build"))
+    from mesh import TS_OMIT_TAGS
     tags = "integration," + ",".join(TS_OMIT_TAGS)
     command = ["go", "test", "-c", "-tags=" + tags]
     if race:
@@ -132,7 +132,8 @@ def docker_test(directory, resources, image):
     network = "burrow-mesh-" + secrets.token_hex(6)
     subprocess.run(["docker", "network", "create", "--internal", network], check=True)
     try:
-        subprocess.run(["docker", "run", "--rm", "--network", network, "--read-only",
+        subprocess.run(["docker", "run", "--rm", "--platform", f"linux/{arch}",
+                        "--network", network, "--read-only",
                         "--tmpfs", "/tmp:exec", "-v", f"{stage}:/fixture:ro", image,
                         "sh", "-ec", "cp -R /fixture /tmp/lab; cd /tmp/lab; USER=test python3 -B -c "
                         "'import run; run.test_peers(run.Path.cwd(), prefix=[])'"], check=True)

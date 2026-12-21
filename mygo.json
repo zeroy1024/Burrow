@@ -19,6 +19,19 @@
     "signingIdentity": "ABFE3215F20C9AEBF0814D52BACD7762076D4AF0",
     "entitlements": "assets/macos.entitlements.plist"
   },
+  "linux": {
+    "webview": false,
+    "comment": "SSH、远程桌面、文件传输与组网网关工作台",
+    "categories": [
+      "Network",
+      "System"
+    ],
+    "command": "burrow",
+    "formats": [
+      "deb",
+      "rpm"
+    ]
+  },
   "i18n": {
     "dir": "internal/desktop/locales",
     "source": "zh-Hans"

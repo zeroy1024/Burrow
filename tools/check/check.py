@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -16,9 +17,12 @@ REPO = Path(__file__).resolve().parents[2]
 ZERO_OID = "0" * 40
 CATALOG_GEN = Path("internal/desktop/locales/catalog_gen.go")
 CROSS_TARGETS = (
+    ("darwin", "arm64"),
+    ("darwin", "amd64"),
     ("windows", "amd64"),
     ("windows", "arm64"),
     ("linux", "amd64"),
+    ("linux", "arm64"),
 )
 GO_TRIGGER_FILES = {"go.mod", "go.sum", "mygo.json"}
 GO_TRIGGER_PREFIXES = ("assets/", "internal/desktop/locales/")
@@ -289,6 +293,18 @@ def changed_go_packages(paths):
     return sorted(packages)
 
 
+def host_target():
+    goos = {"darwin": "darwin", "linux": "linux", "win32": "windows"}.get(sys.platform, sys.platform)
+    arch = platform.machine().lower()
+    goarch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}.get(arch, arch)
+    return (goos, goarch)
+
+
+def cross_targets():
+    host = host_target()
+    return tuple(target for target in CROSS_TARGETS if target != host)
+
+
 def check_go(*, full, paths, compile_only=False):
     if not full and not needs_go_checks(paths):
         print("== check: no Go or module changes detected; skipping Go build/test checks", flush=True)
@@ -301,8 +317,9 @@ def check_go(*, full, paths, compile_only=False):
     run(["go", "test", "-tags=integration", "-run=^$", "./..."], quiet=True)
     run(["go", "build", "./..."])
 
-    print("== check: cross-platform compile (Windows amd64/arm64, Linux amd64)", flush=True)
-    for goos, goarch in CROSS_TARGETS:
+    targets = cross_targets()
+    print("== check: cross-platform compile (" + ", ".join(f"{os_}/{arch_}" for os_, arch_ in targets) + ")", flush=True)
+    for goos, goarch in targets:
         env = clean_env(GOOS=goos, GOARCH=goarch, CGO_ENABLED="0")
         run(["go", "vet", "./..."], env=env)
         run(["go", "test", "-exec", "true", "-run=^$", "./..."], env=env, quiet=True)
