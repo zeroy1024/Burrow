@@ -8,13 +8,13 @@
 
 | 系统 / 架构 | 构建与产物 | 原生验证状态 |
 |---|---|---|
-| macOS arm64 | APP、DMG、ZIP；系统基线为 macOS 13；发布标签 CI 上传 DMG | 已有测试/race、静态检查及标准打包；GitHub 托管构建需配置签名 Secret 并远端验证 |
-| macOS amd64 | 同一构建入口保留该目标 | 本次未在 Intel 机器运行 |
-| Windows amd64 / arm64 | 发布标签 CI 生成 NSIS 安装程序，包含对应的 `ghostty-vt.dll`、`libeasytier_core.dll`、`libzt.dll` 和 `burrow_rdp.dll`。本地入口保留便携 ZIP | 尚无 Windows 原生运行结果；最低系统版本、应用内更新及杀软情况待原生验证确认 |
-| Linux amd64 | 已有目标编译检查；构建入口复用 MyGo | 未验证发行版依赖、X11/Wayland、系统凭据及桌面交互 |
-| Linux arm64 | 本地已构建 DEB、RPM 和 tar.gz | 三个包均核对了 IronRDP 资源。解包后的 DEB 和 tar.gz 在容器内通过动态加载、X.224 和 TLS 证书校验。尚未验证系统安装和图形会话 |
+| macOS arm64 | APP、DMG、ZIP、`update-darwin-arm64.json`；系统基线 macOS 13 | 已有本地单测/race、原生库 OpenSSL/组网测试与签名打包；发布流运行在 `macos-15` |
+| macOS amd64（Intel） | APP、DMG、ZIP、`update-darwin-amd64.json` | 可在 Apple Silicon 上直接交叉编译；真机实库测试配置在 `macos-15-intel` CI（远端结果按版本记录） |
+| macOS universal | Fat Mach-O APP、`burrow-{v}-universal.dmg`、`update-darwin-universal.json` | 通过 `lipo` 合并 `darwin-arm64` 与 `darwin-amd64` 切片，在线更新自动识别并拉取 `update-darwin-universal.json` |
+| Windows amd64 / arm64 | 发布流在 `windows-2022` 与 `windows-11-arm` 并行编译原生 DLL 并跑实库 OpenSSL 测试，由 `ubuntu-24.04` 打包 NSIS 安装程序 | 真实桌面 GUI、安装卸载、自更新与杀软行为仍需按发版清单在实体 Windows 主机/VM 验收 |
+| Linux amd64 / arm64 | `.deb`、`.rpm`、`.tar.gz`、`install.sh`、`update-linux-{arch}.json`（仅依赖 GTK 3，`webview: false`） | 可通过本地 Kiri/Docker 与 CI（`ubuntu-24.04` / `ubuntu-24.04-arm`）完成编译、共享库加载及 Xvfb 无头窗口启动冒烟；真 GPU/Wayland/托盘/密钥环需在桌面 Linux VM 验收 |
 
-构建方式与产物位置见 [mise.toml](../mise.toml) 与 [tools/build/build.py](../tools/build/build.py)。本机构建由 MyGo 准备 NSIS，交叉构建安装程序需主机提供 `makensis`。GitHub 标签工作流用 `windows-2022` 编译原生网关和 RDP DLL，`ubuntu-24.04` 打包 Windows 安装程序，Apple Silicon `macos-15` 构建 macOS 应用。macOS 签名身份通过仓库 Secret 导入临时钥匙串。工作流配置存在不表示标签触发、附件上传或原生运行已经通过，远端结果需分别记录。
+构建入口与本地容器流程见 [mise.toml](../mise.toml)、[tools/build/build.py](../tools/build/build.py) 与 [tools/build/linux-docker.py](../tools/build/linux-docker.py)。GitHub 发布工作流在 6 个真机架构上并行编译与实库校验，将 macOS 签名 Secret 隔离在单个 `macos` 打包作业中，并汇总 7 份平台更新清单。工作流配置本身不等于远端已执行或桌面已验收，具体结果按发布版本单独记录，详见[测试指南](testing.zh.md)。
 
 ## 已接入的平台差异
 
@@ -31,9 +31,9 @@ Windows 命名管道使用固定 `go-winio v0.6.4`，其许可证随应用「关
 
 当前 i18n 改动已通过现有测试、race、英文环境测试、vet、本机构建及 Windows amd64/arm64 交叉编译与 vet，语言资源检查覆盖中英文键、参数和源代码遗漏文案。这些结果不代表原生语言切换、英文布局、系统弹窗或读屏已验收。
 
-## 组网插件验证
+## 内置组网拓展验证
 
-本轮[插件验证](plugins.zh.md)覆盖 macOS arm64 独立安装和进程启动。此前在 macOS arm64 上使用独立标识和临时签名打包，检查内置库加载和签名，并在本机隔离网络中验证 EasyTier 与 Tailscale 的双节点 SSH 和 SFTP。ZeroTier 使用临时自组网验证节点身份恢复，额外的 TCP 回环验证使用单独的测试库。尚未验证外部账号、真实控制台审批、跨设备 ZeroTier 通信或其他平台的原生库。构建和测试方法见[组网网关](mesh-gateways.zh.md)。
+组网网关（`wireguard`、`easytier`、`zerotier`、`tailscale`）已收口为按需启用的内置[拓展功能](plugins.zh.md)。macOS arm64 通过 `test/e2e/mesh/run.py` 跑本机隔离的 EasyTier、Tailscale 与 ZeroTier 验证；Linux 容器可直接通过 `test/e2e/mesh/run.py --docker` 或 `mise run linux-docker -- --mesh` 运行同套测试。外部控制台账号审批与跨平台桌面交互按发版周期补充验收。构建与测试方法见[组网网关](mesh-gateways.zh.md)。
 
 ## WireGuard 验证
 

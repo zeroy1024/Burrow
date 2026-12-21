@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/zeroy1024/Burrow/releases">下载 macOS 和 Windows 预览版</a></strong><br>
+  <strong><a href="https://github.com/zeroy1024/Burrow/releases">下载 macOS、Windows 和 Linux 预览版</a></strong><br>
   <a href="https://zeroy1024.github.io/Burrow/?lang=zh">官网</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#项目架构">项目架构</a> ·
@@ -32,13 +32,17 @@
 
 Burrow 目前处于 **0.x 开发预览阶段**。在 [GitHub Releases](https://github.com/zeroy1024/Burrow/releases) 的 **Assets** 中按系统和处理器选择安装包。文件名中的 `*` 代表版本号。
 
-| 平台 | 安装包文件名 |
+| 平台 | 安装包 / 分发包 |
 | --- | --- |
 | macOS 13+ · Apple Silicon | `burrow-*-arm64.dmg` |
+| macOS 13+ · Intel x64 | `burrow-*-amd64.dmg` |
+| macOS 13+ · Universal 通用版 | `burrow-*-universal.dmg` |
 | Windows · x64 | `burrow-setup-*-amd64.exe` |
 | Windows · ARM64 | `burrow-setup-*-arm64.exe` |
+| Linux · x64 | `burrow_*_amd64.deb` · `burrow-*-1.x86_64.rpm` · `burrow-*-linux-amd64.tar.gz` |
+| Linux · ARM64 | `burrow_*_arm64.deb` · `burrow-*-1.aarch64.rpm` · `burrow-*-linux-arm64.tar.gz` |
 
-macOS 是主要开发平台，应用使用自签名，未经过 Apple 公证。Windows 安装包未签名，安装、运行和升级仍待实机验证。Intel Mac 和 Linux 保留了构建目标，暂未提供预编译安装包。详见[平台支持](docs/platform-support.zh.md)和[更新日志](CHANGELOG.md)。
+Linux 包仅依赖 GTK 3（不需要 WebKitGTK）。macOS 是主要开发平台，应用使用自签名，未经过 Apple 公证；Windows 安装包未签名；Intel Mac、Windows 与 Linux 真机桌面验收状态单独记录在[平台支持](docs/platform-support.zh.md)中。详见[更新日志](CHANGELOG.md)。
 
 ## 快速上手
 

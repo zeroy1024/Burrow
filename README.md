@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/zeroy1024/Burrow/releases">Download preview for macOS and Windows</a></strong><br>
+  <strong><a href="https://github.com/zeroy1024/Burrow/releases">Download preview for macOS, Windows, and Linux</a></strong><br>
   <a href="https://zeroy1024.github.io/Burrow/?lang=en">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -32,13 +32,17 @@
 
 Burrow is a **0.x developer preview**. Open **Assets** on [GitHub Releases](https://github.com/zeroy1024/Burrow/releases) and pick the installer for your processor. The `*` stands for the version number.
 
-| Platform | Installer |
+| Platform | Installer / Package |
 | --- | --- |
 | macOS 13+ · Apple Silicon | `burrow-*-arm64.dmg` |
+| macOS 13+ · Intel x64 | `burrow-*-amd64.dmg` |
+| macOS 13+ · Universal | `burrow-*-universal.dmg` |
 | Windows · x64 | `burrow-setup-*-amd64.exe` |
 | Windows · ARM64 | `burrow-setup-*-arm64.exe` |
+| Linux · x64 | `burrow_*_amd64.deb` · `burrow-*-1.x86_64.rpm` · `burrow-*-linux-amd64.tar.gz` |
+| Linux · ARM64 | `burrow_*_arm64.deb` · `burrow-*-1.aarch64.rpm` · `burrow-*-linux-arm64.tar.gz` |
 
-macOS is the primary development platform. The app is self-signed without Apple notarization. Windows installers are unsigned, and native installation, launch, and upgrades still need verification. Intel Macs and Linux have build targets but no prebuilt installers. See [platform support](docs/platform-support.md) and the [changelog](CHANGELOG.md).
+Linux packages only require GTK 3 (no WebKitGTK). macOS is the primary development platform and is self-signed without Apple notarization. Windows installers are unsigned, and native runtime acceptance on Intel Mac, Windows, and desktop Linux is tracked separately in [platform support](docs/platform-support.md). See also the [changelog](CHANGELOG.md).
 
 ## Quick start
 

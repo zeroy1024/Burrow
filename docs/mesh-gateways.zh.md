@@ -32,11 +32,10 @@ Linux amd64 和 arm64 上，当前锁定的 EasyTier 源码使用 `mold` 链接�
 
 ```sh
 mise install
-mise run dev:plugins
-mise run plugins:dev -- --only tailscale
+python3 -B tools/build/native.py
 ```
 
-[插件构建入口](../tools/build/plugins.py)将 EasyTier、ZeroTier 和 [IronRDP](remote-sessions-validation.zh.md#开发和打包) 的原生文件放入各自的签名包。[组网构建脚本](../tools/build/mesh.py)校验源码摘要，按 [Cargo.lock](../native/mesh/Cargo.lock) 编译 EasyTier，并独立编译 libzt。`resources/<系统>-<架构>` 只用于暂存，标准包和更新包排除这些文件。tsnet 只链接进 Tailscale 插件。跨系统打包时需先在目标平台准备原生文件。各包均附带[第三方许可声明](../THIRD_PARTY_NOTICES.md)。
+[原生运行库构建入口](../tools/build/native.py)将 EasyTier、ZeroTier 和 [IronRDP](remote-sessions-validation.zh.md#开发和打包) 的原生文件暂存到 `resources/<系统>-<架构>/`。[组网构建脚本](../tools/build/mesh.py)校验源码摘要，按 [Cargo.lock](../native/mesh/Cargo.lock) 编译 EasyTier，并独立编译 libzt。跨系统打包前需先在目标平台（或在 Apple Silicon 上交叉编译 `darwin/amd64`）准备好原生库，打包后的应用均附带[第三方许可声明](../THIRD_PARTY_NOTICES.md)。
 
 macOS 上可在仓库根目录运行以下测试。首次编译测试对端需要下载依赖。测试节点只允许本机回环通信，使用临时凭据和空数据库。独立的 EasyTier Go 参考对端仅用于测试，不随应用分发。
 

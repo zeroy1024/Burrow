@@ -13,7 +13,7 @@ mise run dev:plugins
 mise run plugins:dev -- --only rdp vnc jumpserver
 ```
 
-[插件构建](../tools/build/plugins.py)为选中的协议准备独立包。[IronRDP 构建脚本](../tools/build/rdp.py)按 [Cargo.lock](../native/rdp/Cargo.lock) 编译当前目标，在 `.cache/rdp/` 缓存依赖和编译产物，向 `resources/<系统>-<架构>/` 写入动态库、`rdp-dependencies.json` 和 `rdp-licenses.txt`。源码、锁文件、构建脚本和三项输出的摘要均匹配时，直接复用已校验的组件。修改 Rust 后可重新运行 `mise run dev:plugins`，或单独执行 `python3 -B tools/build/native.py --rdp-only` 刷新资源。
+[原生运行库构建脚本](../tools/build/native.py)将原生库暂存到 `resources/<系统>-<架构>/`。[IronRDP 构建脚本](../tools/build/rdp.py)按 [Cargo.lock](../native/rdp/Cargo.lock) 编译当前目标，在 `.cache/rdp/` 缓存依赖和编译产物，向 `resources/<系统>-<架构>/` 写入动态库、`rdp-dependencies.json` 和 `rdp-licenses.txt`。源码、锁文件、构建脚本和三项输出的摘要均匹配时，直接复用已校验的组件。修改 Rust 后可运行 `python3 -B tools/build/native.py --rdp-only` 刷新资源。
 
 [OpenSSL 构建脚本](../native/rdp/openssl.py)校验 OpenSSL 4.1.1 源码包 SHA-256，在 `.cache/rdp/openssl` 下为目标平台编译静态库。需要 Perl 和 make（Windows 使用原生 Perl 和 MSVC nmake）。安装包无需额外的 OpenSSL 动态库。升级时同步更新版本、源码摘要和 [许可文件](../internal/desktop/licenses/openssl.txt)。
 

@@ -8,13 +8,13 @@ SSH, transfer queues, sessions, and persistence share implementations. Platform 
 
 | System / architecture | Builds and outputs | Native validation status |
 |---|---|---|
-| macOS arm64 | APP, DMG, ZIP; macOS 13 baseline; tag CI uploads a DMG | Existing tests/race, static checks, and standard packaging; GitHub-hosted builds require signing Secrets and remote verification |
-| macOS amd64 | Retained by the same build entry point | Not run on an Intel machine in this validation |
-| Windows amd64 / arm64 | Tag CI generates NSIS installers with matching `ghostty-vt.dll`, `libeasytier_core.dll`, `libzt.dll` and `burrow_rdp.dll`. Local builds retain portable ZIPs | No native Windows runtime results; minimum OS version, in-app updates, and antivirus behavior need native acceptance |
-| Linux amd64 | Target compilation checked; build entry point reuses MyGo | Distribution dependencies, X11/Wayland, system credentials, and desktop interactions unverified |
-| Linux arm64 | DEB, RPM and tar.gz built locally | IronRDP resources verified in all three packages. Extracted DEB and tar.gz passed loading, X.224 and certificate checks in a container. Installation and graphical sessions unverified |
+| macOS arm64 | APP, DMG, ZIP, `update-darwin-arm64.json`; macOS 13 baseline | Full local unit/race, native library OpenSSL/mesh tests, and signed DMG packaging; tag CI runs on `macos-15` |
+| macOS amd64 (Intel) | APP, DMG, ZIP, `update-darwin-amd64.json` | Cross-buildable from Apple Silicon; native runtime checks configured on `macos-15-intel` CI (remote execution recorded per release) |
+| macOS universal | Fat Mach-O APP, `burrow-{v}-universal.dmg`, `update-darwin-universal.json` | Combines `darwin-arm64` + `darwin-amd64` slices via `lipo` and self-updates against `update-darwin-universal.json` |
+| Windows amd64 / arm64 | Tag CI builds native DLLs on `windows-2022` and `windows-11-arm` (with native OpenSSL load tests) and packages NSIS installers on `ubuntu-24.04` | Native desktop GUI, installer/upgrade, and antivirus behavior still require manual release-checklist verification on real Windows hosts/VMs |
+| Linux amd64 / arm64 | `.deb`, `.rpm`, `.tar.gz`, `install.sh`, `update-linux-{arch}.json` (GTK 3 only, `webview: false`) | Built and verified in Docker/Kiri and CI (`ubuntu-24.04` / `ubuntu-24.04-arm`) with shared-library checks and headless Xvfb GUI startup smoke; real GPU/Wayland/tray/keyring behavior requires a desktop Linux VM |
 
-See [mise.toml](../mise.toml) and [tools/build/build.py](../tools/build/build.py) for build commands and output paths. Native Windows builds have MyGo prepare NSIS; cross-building installers requires `makensis` on the host. GitHub tag workflows use hosted `windows-2022` for native gateway and RDP DLLs, `ubuntu-24.04` for packaging Windows installers and Apple Silicon `macos-15` for macOS builds, importing the macOS signing identity from repository Secrets into a temporary Keychain. Workflow configuration is not evidence of successful tag execution, artifact upload, or native runtime acceptance; record remote results separately.
+See [mise.toml](../mise.toml), [tools/build/build.py](../tools/build/build.py), and [tools/build/linux-docker.py](../tools/build/linux-docker.py) for build commands and local Docker workflows. GitHub release workflows build and test all 6 native runtime architectures in parallel, keep macOS signing secrets isolated to the single `macos` packaging job, and upload all 7 platform update manifests. Workflow configuration alone is not evidence of remote execution or desktop GUI acceptance; record real test results per release. See [Testing Burrow](testing.md).
 
 ## Integrated platform differences
 
@@ -31,9 +31,9 @@ Windows named pipes use pinned `go-winio v0.6.4`; its license appears in About. 
 
 The current i18n change passed existing tests, race, English-environment tests, vet, local builds, and Windows amd64/arm64 cross-builds and vet. Catalog checks cover English/Chinese keys, arguments, and missed source text. This does not establish acceptance of native language switching, English layouts, system dialogs, or accessibility.
 
-## Mesh plugin validation
+## Built-in mesh extension validation
 
-Current [plugin tests](plugins.md) cover independent installation and startup on macOS arm64. Earlier results follow. A macOS arm64 build with a separate identifier and ad hoc signature passed bundle and library loading checks. Loopback-only tests covered SSH and SFTP over separate EasyTier and Tailscale peers. ZeroTier identity recovery used an ad hoc network, with a separate test library for TCP loopback. External accounts, real controller approvals, cross-device ZeroTier traffic and native libraries on other platforms remain unverified. See [Mesh gateways](mesh-gateways.md) for build and test instructions.
+Mesh gateways (`wireguard`, `easytier`, `zerotier`, `tailscale`) are built-in lazy-loaded [extensions](plugins.md). macOS arm64 runs loopback-isolated EasyTier, Tailscale, and ZeroTier checks via `test/e2e/mesh/run.py`, and Linux containers can run the same suite with `test/e2e/mesh/run.py --docker` or `mise run linux-docker -- --mesh`. External SaaS controllers and cross-host Windows/Linux desktop acceptance remain tracked per release. See [Mesh gateways](mesh-gateways.md) for build and test instructions.
 
 ## WireGuard validation
 

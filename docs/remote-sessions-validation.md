@@ -13,7 +13,7 @@ mise run dev:plugins
 mise run plugins:dev -- --only rdp vnc jumpserver
 ```
 
-The [plugin builder](../tools/build/plugins.py) stages each selected protocol separately. The [RDP builder](../tools/build/rdp.py) compiles the target with the pinned [Cargo.lock](../native/rdp/Cargo.lock), caches Cargo packages and outputs under `.cache/rdp/`, and writes the library, `rdp-dependencies.json` and `rdp-licenses.txt` to `resources/<os>-<arch>/`. It reuses a verified build when the digests of the sources, lockfile, build script and all three outputs match. After editing Rust, restart `mise run dev:plugins` or run `python3 -B tools/build/native.py --rdp-only` separately to refresh resources.
+The [native runtime builder](../tools/build/native.py) stages the native libraries under `resources/<os>-<arch>/`. The [RDP builder](../tools/build/rdp.py) compiles the target with the pinned [Cargo.lock](../native/rdp/Cargo.lock), caches Cargo packages and outputs under `.cache/rdp/`, and writes the library, `rdp-dependencies.json` and `rdp-licenses.txt` to `resources/<os>-<arch>/`. It reuses a verified build when the digests of the sources, lockfile, build script and all three outputs match. After editing Rust, run `python3 -B tools/build/native.py --rdp-only` to refresh resources.
 
 The [OpenSSL builder](../native/rdp/openssl.py) verifies the SHA-256 of OpenSSL 4.1.1 and builds target-specific static libraries under `.cache/rdp/openssl`. It requires Perl and make (native Perl and MSVC nmake on Windows). No separate OpenSSL runtime is needed. Update the version, checksum and [license](../internal/desktop/licenses/openssl.txt) together.
 

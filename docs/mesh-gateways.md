@@ -32,11 +32,10 @@ On Linux amd64 and arm64, the pinned EasyTier sources select the `mold` linker. 
 
 ```sh
 mise install
-mise run dev:plugins
-mise run plugins:dev -- --only tailscale
+python3 -B tools/build/native.py
 ```
 
-The [plugin builder](../tools/build/plugins.py) packages EasyTier, ZeroTier and [IronRDP](remote-sessions-validation.md#development-and-packaging) separately. The [mesh builder](../tools/build/mesh.py) verifies source digests, builds EasyTier with the pinned [Cargo.lock](../native/mesh/Cargo.lock) and compiles libzt separately. The standard app and updater exclude native staging files under `resources/<os>-<arch>`. Only the Tailscale plugin links tsnet. Build native files on the target platform before cross-OS packaging. Each plugin includes [third-party notices](../THIRD_PARTY_NOTICES.md).
+The [native runtime builder](../tools/build/native.py) stages EasyTier, ZeroTier and [IronRDP](remote-sessions-validation.md#development-and-packaging) under `resources/<os>-<arch>/`. The [mesh builder](../tools/build/mesh.py) verifies source digests, builds EasyTier with the pinned [Cargo.lock](../native/mesh/Cargo.lock) and compiles libzt separately. Build native libraries on the target platform (or on Apple Silicon for `darwin/amd64`) before cross-OS packaging; packaged apps include [third-party notices](../THIRD_PARTY_NOTICES.md).
 
 On macOS run these tests from the repository root. The first build downloads fixture dependencies. Test processes only communicate over loopback, with temporary credentials and empty databases. The independent EasyTier Go peer is a test fixture only.
 
