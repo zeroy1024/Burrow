@@ -22,18 +22,15 @@ env:
   BURROW_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  verify:
-    name: 核对发布规则
+  verify-rules:
+    name: 核对发布规则与密钥
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     outputs:
       revision: ${{ steps.release-rules.outputs.revision }}
     defaults:
       run:
         shell: bash
-    env:
-      GOFLAGS: -mod=readonly
-      GOTOOLCHAIN: local
     steps:
       - name: 检出待打包版本
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -62,16 +59,50 @@ jobs:
           git show "$BURROW_WORKFLOW_REVISION:.gitleaks.toml" > "$RUNNER_TEMP/burrow-gitleaks.toml"
           bash "$RUNNER_TEMP/burrow-check-secrets.sh" --config "$RUNNER_TEMP/burrow-gitleaks.toml"
 
-      - name: 安装系统依赖
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl
+      - name: 核对许可证
+        run: python3 tools/check/licenses.py --check
+
+  verify-tests:
+    name: 核对语言资源与全仓竞态测试
+    needs: verify-rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      GOCACHE: ${{ runner.temp }}/burrow-go-build
+      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
+    steps:
+      - name: 检出待打包版本
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify-rules.outputs.revision }}
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
         with:
           version: 2026.10.25
           cache: false
+
+      - name: 缓存 Go 模块
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-mod
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 缓存 Go 编译产物
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-build
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: |
+            gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
 
       - name: 检查语言资源、静态检查与测试
         run: |
@@ -84,18 +115,20 @@ jobs:
 
   windows-native-amd64:
     name: Windows AMD64 原生运行库与实库校验
-    needs: verify
+    needs: verify-rules
     runs-on: windows-2022
     timeout-minutes: 45
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
       CGO_ENABLED: '0'
+      GOCACHE: ${{ runner.temp }}/burrow-go-build
+      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          ref: ${{ needs.verify.outputs.revision }}
+          ref: ${{ needs.verify-rules.outputs.revision }}
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -103,24 +136,79 @@ jobs:
           version: 2026.10.25
           cache: false
 
-      - name: 准备原生依赖并编译校验
+      - name: 缓存 Windows AMD64 组网原生库
+        id: cache-mesh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/windows-amd64/libeasytier_core.dll
+            resources/windows-amd64/libzt.dll
+            .cache/mesh/easytier-windows-amd64.stamp
+            .cache/mesh/zerotier-windows-amd64.stamp
+          key: native-mesh-v1-windows-amd64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+
+      - name: 缓存 Windows AMD64 RDP 原生库
+        id: cache-rdp
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/windows-amd64/burrow_rdp.dll
+            resources/windows-amd64/rdp-dependencies.json
+            resources/windows-amd64/rdp-licenses.txt
+            .cache/rdp/windows-amd64.stamp
+          key: native-rdp-v1-windows-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+
+      - name: 缓存 Windows AMD64 OpenSSL 静态库
+        if: steps.cache-rdp.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/rdp/openssl
+          key: native-openssl-v1-windows-amd64-${{ hashFiles('native/rdp/openssl.py') }}
+
+      - name: 缓存 Go 模块
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-mod
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 缓存 Go 编译产物
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-build
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: |
+            gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 下载固定版本 protoc
+        if: steps.cache-mesh.outputs.cache-hit != 'true'
         run: |
-          choco install protoc -y --no-progress
-          $protoc = Get-ChildItem 'C:\ProgramData\chocolatey\lib\protoc' -Recurse -Filter protoc.exe | Select-Object -First 1
-          $descriptor = Get-ChildItem 'C:\ProgramData\chocolatey\lib\protoc' -Recurse -Filter descriptor.proto | Where-Object { $_.FullName -like '*\google\protobuf\descriptor.proto' } | Select-Object -First 1
-          if (-not $protoc -or -not $descriptor) { throw "Could not locate protoc.exe and google/protobuf/descriptor.proto under Chocolatey" }
-          $env:PROTOC = $protoc.FullName
-          $env:PROTOC_INCLUDE = Split-Path (Split-Path $descriptor.DirectoryName -Parent) -Parent
+          $protocZip = Join-Path $env:RUNNER_TEMP 'protoc.zip'
+          $protocDir = Join-Path $env:RUNNER_TEMP 'protoc'
+          Invoke-WebRequest -Uri 'https://github.com/protocolbuffers/protobuf/releases/download/v37.1/protoc-37.1-win64.zip' -OutFile $protocZip
+          $got = (Get-FileHash -Path $protocZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($got -ne '45c8ba4bd45cee831504da9a1bd410e5c50e3a48bf658553de5586071e7640c0') {
+            throw "protoc SHA-256 mismatch: $got"
+          }
+          Expand-Archive -Path $protocZip -DestinationPath $protocDir -Force
+          Add-Content -Path $env:GITHUB_ENV -Value "PROTOC=$(Join-Path $protocDir 'bin\protoc.exe')"
+          Add-Content -Path $env:GITHUB_ENV -Value "PROTOC_INCLUDE=$(Join-Path $protocDir 'include')"
+
+      - name: 编译并校验 Windows AMD64 原生库
+        run: |
           if (Test-Path 'C:\Strawberry\perl\bin\perl.exe') { $env:PATH = "C:\Strawberry\perl\bin;$env:PATH" }
-          perl -e 'die "OpenSSL MSVC requires native Perl" unless $^O eq "MSWin32"'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ('${{ steps.cache-rdp.outputs.cache-hit }}' -ne 'true') {
+            perl -e 'die "OpenSSL MSVC requires native Perl" unless $^O eq "MSWin32"'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           python -B tools/build/native.py --platform windows --arch amd64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:BURROW_RDP_LIB = (Resolve-Path 'resources\windows-amd64\burrow_rdp.dll').Path
           go test -tags rdptls -count=1 -run '^TestOpenSSL' ./internal/infra/rdp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-native-amd64
           path: |
@@ -132,18 +220,20 @@ jobs:
 
   windows-native-arm64:
     name: Windows ARM64 原生运行库与实库校验
-    needs: verify
+    needs: verify-rules
     runs-on: windows-11-arm
     timeout-minutes: 45
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
       CGO_ENABLED: '0'
+      GOCACHE: ${{ runner.temp }}/burrow-go-build
+      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          ref: ${{ needs.verify.outputs.revision }}
+          ref: ${{ needs.verify-rules.outputs.revision }}
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -151,32 +241,87 @@ jobs:
           version: 2026.10.25
           cache: false
 
-      - name: 准备原生依赖并编译校验
+      - name: 缓存 Windows ARM64 组网原生库
+        id: cache-mesh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/windows-arm64/libeasytier_core.dll
+            resources/windows-arm64/libzt.dll
+            .cache/mesh/easytier-windows-arm64.stamp
+            .cache/mesh/zerotier-windows-arm64.stamp
+          key: native-mesh-v1-windows-arm64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+
+      - name: 缓存 Windows ARM64 RDP 原生库
+        id: cache-rdp
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/windows-arm64/burrow_rdp.dll
+            resources/windows-arm64/rdp-dependencies.json
+            resources/windows-arm64/rdp-licenses.txt
+            .cache/rdp/windows-arm64.stamp
+          key: native-rdp-v1-windows-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+
+      - name: 缓存 Windows ARM64 OpenSSL 静态库
+        if: steps.cache-rdp.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/rdp/openssl
+          key: native-openssl-v1-windows-arm64-${{ hashFiles('native/rdp/openssl.py') }}
+
+      - name: 缓存 Go 模块
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-mod
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 缓存 Go 编译产物
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-build
+          key: gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: |
+            gobuild-v1-check-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 下载固定版本 protoc
+        if: steps.cache-mesh.outputs.cache-hit != 'true'
         run: |
-          choco install protoc -y --no-progress
-          $protoc = Get-ChildItem 'C:\ProgramData\chocolatey\lib\protoc' -Recurse -Filter protoc.exe | Select-Object -First 1
-          $descriptor = Get-ChildItem 'C:\ProgramData\chocolatey\lib\protoc' -Recurse -Filter descriptor.proto | Where-Object { $_.FullName -like '*\google\protobuf\descriptor.proto' } | Select-Object -First 1
-          if (-not $protoc -or -not $descriptor) { throw "Could not locate protoc.exe and google/protobuf/descriptor.proto under Chocolatey" }
-          $env:PROTOC = $protoc.FullName
-          $env:PROTOC_INCLUDE = Split-Path (Split-Path $descriptor.DirectoryName -Parent) -Parent
-          if (Test-Path 'C:\Strawberry\perl\bin\perl.exe') {
-            $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
-          } else {
-            perl -e 'exit($^O eq "MSWin32" ? 0 : 1)'
-            if ($LASTEXITCODE -ne 0) {
-              choco install strawberryperl -y --no-progress
-              $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
-            }
+          $protocZip = Join-Path $env:RUNNER_TEMP 'protoc.zip'
+          $protocDir = Join-Path $env:RUNNER_TEMP 'protoc'
+          Invoke-WebRequest -Uri 'https://github.com/protocolbuffers/protobuf/releases/download/v37.1/protoc-37.1-win64.zip' -OutFile $protocZip
+          $got = (Get-FileHash -Path $protocZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($got -ne '45c8ba4bd45cee831504da9a1bd410e5c50e3a48bf658553de5586071e7640c0') {
+            throw "protoc SHA-256 mismatch: $got"
           }
-          perl -e 'die "OpenSSL MSVC requires native Perl" unless $^O eq "MSWin32"'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive -Path $protocZip -DestinationPath $protocDir -Force
+          Add-Content -Path $env:GITHUB_ENV -Value "PROTOC=$(Join-Path $protocDir 'bin\protoc.exe')"
+          Add-Content -Path $env:GITHUB_ENV -Value "PROTOC_INCLUDE=$(Join-Path $protocDir 'include')"
+
+      - name: 编译并校验 Windows ARM64 原生库
+        run: |
+          if ('${{ steps.cache-rdp.outputs.cache-hit }}' -ne 'true') {
+            if (Test-Path 'C:\Strawberry\perl\bin\perl.exe') {
+              $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
+            } else {
+              perl -e 'exit($^O eq "MSWin32" ? 0 : 1)'
+              if ($LASTEXITCODE -ne 0) {
+                choco install strawberryperl -y --no-progress
+                $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
+              }
+            }
+            perl -e 'die "OpenSSL MSVC requires native Perl" unless $^O eq "MSWin32"'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           python -B tools/build/native.py --platform windows --arch arm64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:BURROW_RDP_LIB = (Resolve-Path 'resources\windows-arm64\burrow_rdp.dll').Path
           go test -tags rdptls -count=1 -run '^TestOpenSSL' ./internal/infra/rdp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-native-arm64
           path: |
@@ -188,12 +333,12 @@ jobs:
 
   windows:
     name: Windows 双架构安装程序
-    needs: [verify, windows-native-amd64, windows-native-arm64]
+    needs: [verify-rules, windows-native-amd64, windows-native-arm64]
     permissions:
       contents: read
       actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -201,26 +346,41 @@ jobs:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
       CGO_ENABLED: '0'
+      GOCACHE: ${{ runner.temp }}/burrow-go-build
+      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          ref: ${{ needs.verify.outputs.revision }}
+          ref: ${{ needs.verify-rules.outputs.revision }}
 
       - name: 安装打包依赖
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ca-certificates nsis 7zip
 
-      - name: 核对许可证
-        run: python3 tools/check/licenses.py --check
-
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
         with:
           version: 2026.10.25
           cache: false
+
+      - name: 缓存 Go 模块
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-mod
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 缓存 Go 编译产物
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-build
+          key: gobuild-v1-pkg-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: |
+            gobuild-v1-pkg-windows-${{ runner.os }}-${{ runner.arch }}-
 
       - name: 下载本次构建的组网与 RDP 运行库
         env:
@@ -278,90 +438,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  macos-native-arm64:
-    name: macOS ARM64 原生运行库与实库校验
-    needs: verify
-    runs-on: macos-15
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    env:
-      GOFLAGS: -mod=readonly
-      GOTOOLCHAIN: local
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-          ref: ${{ needs.verify.outputs.revision }}
-
-      - name: 准备项目工具链
-        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
-        with:
-          version: 2026.10.25
-          cache: false
-
-      - name: 编译并校验 ARM64 运行库
-        run: |
-          command -v protoc || brew install protobuf
-          python3 -B tools/build/native.py --platform darwin --arch arm64
-          BURROW_RDP_LIB="$PWD/resources/darwin-arm64/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-native-arm64
-          path: |
-            resources/darwin-arm64/*.dylib
-            resources/darwin-arm64/rdp-dependencies.json
-            resources/darwin-arm64/rdp-licenses.txt
-          if-no-files-found: error
-          retention-days: 1
-
-  macos-native-amd64:
-    name: macOS Intel 原生运行库与实库校验
-    needs: verify
-    runs-on: macos-15-intel
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    env:
-      GOFLAGS: -mod=readonly
-      GOTOOLCHAIN: local
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-          ref: ${{ needs.verify.outputs.revision }}
-
-      - name: 准备项目工具链
-        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
-        with:
-          version: 2026.10.25
-          cache: false
-
-      - name: 编译并校验 Intel 运行库
-        run: |
-          command -v protoc || brew install protobuf
-          python3 -B tools/build/native.py --platform darwin --arch amd64
-          BURROW_RDP_LIB="$PWD/resources/darwin-amd64/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-native-amd64
-          path: |
-            resources/darwin-amd64/*.dylib
-            resources/darwin-amd64/rdp-dependencies.json
-            resources/darwin-amd64/rdp-licenses.txt
-          if-no-files-found: error
-          retention-days: 1
-
   macos:
-    name: macOS 三架构签名与 DMG
-    needs: [verify, macos-native-arm64, macos-native-amd64]
-    permissions:
-      contents: read
-      actions: read
+    name: macOS 双架构原生库、三架构签名与 DMG
+    needs: verify-rules
     runs-on: macos-15
     timeout-minutes: 45
     defaults:
@@ -370,15 +449,117 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOCACHE: ${{ runner.temp }}/burrow-go-build
+      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          ref: ${{ needs.verify.outputs.revision }}
+          ref: ${{ needs.verify-rules.outputs.revision }}
 
-      - name: 核对许可证
-        run: python3 tools/check/licenses.py --check
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 缓存 macOS ARM64 组网原生库
+        id: cache-mesh-arm64
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/darwin-arm64/libeasytier_core.dylib
+            resources/darwin-arm64/libzt.dylib
+            .cache/mesh/easytier-darwin-arm64.stamp
+            .cache/mesh/zerotier-darwin-arm64.stamp
+          key: native-mesh-v1-darwin-arm64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+
+      - name: 缓存 macOS ARM64 RDP 原生库
+        id: cache-rdp-arm64
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/darwin-arm64/burrow_rdp.dylib
+            resources/darwin-arm64/rdp-dependencies.json
+            resources/darwin-arm64/rdp-licenses.txt
+            .cache/rdp/darwin-arm64.stamp
+          key: native-rdp-v1-darwin-arm64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+
+      - name: 缓存 macOS Intel 组网原生库
+        id: cache-mesh-amd64
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/darwin-amd64/libeasytier_core.dylib
+            resources/darwin-amd64/libzt.dylib
+            .cache/mesh/easytier-darwin-amd64.stamp
+            .cache/mesh/zerotier-darwin-amd64.stamp
+          key: native-mesh-v1-darwin-amd64-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+
+      - name: 缓存 macOS Intel RDP 原生库
+        id: cache-rdp-amd64
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/darwin-amd64/burrow_rdp.dylib
+            resources/darwin-amd64/rdp-dependencies.json
+            resources/darwin-amd64/rdp-licenses.txt
+            .cache/rdp/darwin-amd64.stamp
+          key: native-rdp-v1-darwin-amd64-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+
+      - name: 缓存 macOS OpenSSL 静态库
+        if: steps.cache-rdp-arm64.outputs.cache-hit != 'true' || steps.cache-rdp-amd64.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/rdp/openssl
+          key: native-openssl-v1-darwin-all-${{ hashFiles('native/rdp/openssl.py') }}
+
+      - name: 缓存 Go 模块
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-mod
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 缓存 Go 编译产物
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-build
+          key: gobuild-v1-pkg-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: |
+            gobuild-v1-pkg-macos-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 准备原生交叉编译工具
+        if: >-
+          steps.cache-mesh-arm64.outputs.cache-hit != 'true' ||
+          steps.cache-mesh-amd64.outputs.cache-hit != 'true' ||
+          steps.cache-rdp-amd64.outputs.cache-hit != 'true'
+        run: |
+          if [ "${{ steps.cache-mesh-arm64.outputs.cache-hit }}" != "true" ] || [ "${{ steps.cache-mesh-amd64.outputs.cache-hit }}" != "true" ]; then
+            protoc_zip="$RUNNER_TEMP/protoc.zip"
+            protoc_dir="$RUNNER_TEMP/protoc"
+            curl -fsSL --retry 2 "https://github.com/protocolbuffers/protobuf/releases/download/v37.1/protoc-37.1-osx-universal_binary.zip" -o "$protoc_zip"
+            echo "0dbf9dd5ff09718aff74085866efacea8b9ae96f529f6be077c5b34d339529f1  $protoc_zip" | shasum -a 256 -c -
+            unzip -q -o "$protoc_zip" -d "$protoc_dir"
+            printf 'PROTOC=%s\nPROTOC_INCLUDE=%s\n' "$protoc_dir/bin/protoc" "$protoc_dir/include" >> "$GITHUB_ENV"
+          fi
+          if [ "${{ steps.cache-mesh-amd64.outputs.cache-hit }}" != "true" ] || [ "${{ steps.cache-rdp-amd64.outputs.cache-hit }}" != "true" ]; then
+            rustup target add --toolchain stable x86_64-apple-darwin
+          fi
+
+      - name: 编译并校验 macOS 双架构原生运行库
+        run: |
+          python3 -B tools/build/native.py --platform darwin --arch arm64
+          BURROW_RDP_LIB="$PWD/resources/darwin-arm64/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+          python3 -B tools/build/native.py --platform darwin --arch amd64
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go test -tags rdptls -c -o "$RUNNER_TEMP/rdp-amd64.test" ./internal/infra/rdp
+            BURROW_RDP_LIB="$PWD/resources/darwin-amd64/burrow_rdp.dylib" arch -x86_64 "$RUNNER_TEMP/rdp-amd64.test" -test.run "^TestOpenSSL" -test.count=1
+          else
+            echo "Rosetta 2 unavailable on macos-15; Intel TestOpenSSL is covered by check.yml macos-amd64"
+          fi
 
       - name: 导入固定签名身份
         env:
@@ -405,20 +586,6 @@ jobs:
           security list-keychains -d user -s "$burrow_keychain"
           security default-keychain -d user -s "$burrow_keychain"
           python3 tools/build/setup-macos-signing.py --check
-
-      - name: 准备项目工具链
-        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
-        with:
-          version: 2026.10.25
-          cache: false
-
-      - name: 下载本次构建的 macOS 双架构运行库
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p resources/darwin-arm64 resources/darwin-amd64
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name macos-native-arm64 --dir resources/darwin-arm64
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name macos-native-amd64 --dir resources/darwin-amd64
 
       - name: 构建 macOS 三架构应用与更新归档
         env:
@@ -519,7 +686,7 @@ jobs:
 
   linux:
     name: Linux ${{ matrix.arch }} 打包与无头冒烟
-    needs: verify
+    needs: verify-rules
     strategy:
       fail-fast: false
       matrix:
@@ -533,36 +700,81 @@ jobs:
             rpm_arch: aarch64
             upload_install_sh: false
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 50
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
+      GOCACHE: ${{ runner.temp }}/burrow-go-build
+      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          ref: ${{ needs.verify.outputs.revision }}
-
-      - name: 安装编译与无头验收依赖
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential ca-certificates curl mold perl pkg-config protobuf-compiler libprotobuf-dev \
-            libgtk-3-0 libayatana-appindicator3-1 libsecret-1-0 \
-            xvfb openbox x11-utils xdotool dbus-x11 fonts-dejavu-core
-
-      - name: 核对许可证
-        run: python3 tools/check/licenses.py --check
+          ref: ${{ needs.verify-rules.outputs.revision }}
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
         with:
           version: 2026.10.25
           cache: false
+
+      - name: 缓存 Linux ${{ matrix.arch }} 组网原生库
+        id: cache-mesh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/linux-${{ matrix.arch }}/libeasytier_core.so
+            resources/linux-${{ matrix.arch }}/libzt.so
+            .cache/mesh/easytier-linux-${{ matrix.arch }}.stamp
+            .cache/mesh/zerotier-linux-${{ matrix.arch }}.stamp
+          key: native-mesh-v1-linux-${{ matrix.arch }}-${{ hashFiles('tools/build/mesh.py', 'native/mesh/**') }}
+
+      - name: 缓存 Linux ${{ matrix.arch }} RDP 原生库
+        id: cache-rdp
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            resources/linux-${{ matrix.arch }}/burrow_rdp.so
+            resources/linux-${{ matrix.arch }}/rdp-dependencies.json
+            resources/linux-${{ matrix.arch }}/rdp-licenses.txt
+            .cache/rdp/linux-${{ matrix.arch }}.stamp
+          key: native-rdp-v1-linux-${{ matrix.arch }}-${{ hashFiles('tools/build/rdp.py', 'native/rdp/**', 'internal/desktop/licenses/openssl.txt') }}
+
+      - name: 缓存 Linux ${{ matrix.arch }} OpenSSL 静态库
+        if: steps.cache-rdp.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/rdp/openssl
+          key: native-openssl-v1-linux-${{ matrix.arch }}-${{ hashFiles('native/rdp/openssl.py') }}
+
+      - name: 缓存 Go 模块
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-mod
+          key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 缓存 Go 编译产物
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/burrow-go-build
+          key: gobuild-v1-pkg-linux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: |
+            gobuild-v1-pkg-linux-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 安装无头验收与按需编译依赖
+        run: |
+          sudo apt-get update
+          pkgs=(ca-certificates curl libgtk-3-0 libayatana-appindicator3-1 libsecret-1-0 xvfb openbox x11-utils xdotool dbus-x11 fonts-dejavu-core)
+          if [ "${{ steps.cache-mesh.outputs.cache-hit }}" != "true" ] || [ "${{ steps.cache-rdp.outputs.cache-hit }}" != "true" ]; then
+            pkgs+=(build-essential mold perl pkg-config protobuf-compiler libprotobuf-dev)
+          fi
+          sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
 
       - name: 编译并校验 Linux ${{ matrix.arch }} 原生运行库
         run: |
@@ -629,7 +841,7 @@ jobs:
 
   release:
     name: 汇总产物并上传 Release 草稿
-    needs: [verify, windows, macos, linux]
+    needs: [verify-rules, verify-tests, windows, macos, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -640,7 +852,7 @@ jobs:
         shell: bash
     env:
       GH_TOKEN: ${{ github.token }}
-      BURROW_VERIFIED_REVISION: ${{ needs.verify.outputs.revision }}
+      BURROW_VERIFIED_REVISION: ${{ needs.verify-rules.outputs.revision }}
     steps:
       - name: 复核标签指向已验证提交
         run: |

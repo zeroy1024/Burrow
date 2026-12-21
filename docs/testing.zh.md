@@ -4,7 +4,7 @@
 
 Burrow 采用**四层跨平台验收体系**：
 
-1. **CI 多架构真机矩阵**（[check.yml](../.github/workflows/check.yml)、[package.yml](../.github/workflows/package.yml)）：PR 跑主力 3 平台（`ubuntu-24.04`、`macos-15`、`windows-latest`）及全 5 异架构 Go 交叉编译；`main`、`v*` 标签与手动触发扩展至全部 6 个原生架构 runner（增跑 `ubuntu-24.04-arm`、`macos-15-intel`、`windows-11-arm`），执行实库 `TestOpenSSL` 校验与 Linux 无头 Xvfb 启动冒烟（`tools/check/linux_smoke.py`）。
+1. **CI 多架构真机矩阵**（[check.yml](../.github/workflows/check.yml)、[package.yml](../.github/workflows/package.yml)）：PR 跑主力 3 平台（`ubuntu-24.04`、`macos-15`、`windows-latest`）及剩余 3 个目标（`darwin/amd64`、`windows/arm64`、`linux/arm64`）的 Go 交叉编译；`main`、`v*` 标签与手动触发扩展至全部 6 个原生架构 runner（增跑 `ubuntu-24.04-arm`、`macos-15-intel`、`windows-11-arm`），执行实库 `TestOpenSSL` 校验与 Linux 无头 Xvfb 启动冒烟（`tools/check/linux_smoke.py`）。原生运行库、OpenSSL 静态库与 Go 缓存按精确输入指纹跨次复用。
 2. **本机 Mac + Kiri/Docker + VM 冒烟**：macOS 本机跑 `mise run check` / `mise run gate`；Linux `arm64`/`amd64` 可通过 `mise run linux-docker` 在本机完成 3 个 `.so` 编译、单测、`.deb`/`.rpm` 打包、Xvfb 启动冒烟以及可选 `--vnc` 交互预览；真实 Windows 与 Linux 桌面体验则在发版前按下方手工清单过一遍。
 3. **可选内网 Self-hosted Runner**：针对局域网多版本 Windows RDP 实机回归或原生动画测量等重环境验收，可将自建 Runner **仅绑定 `main`、发版标签或手动 `workflow_dispatch`**，严禁在公开仓库接收外部陌生 PR 自动执行。
 4. **Pre-release 灰度预发布通道**：重要改动先发 Preview 预览版在主力设备跑通覆盖更新与长尾系统兼容，再转为正式版。
