@@ -254,7 +254,7 @@ jobs:
               if manifest["version"] != config["version"] or archive.stat().st_size != manifest["size"]:
                   raise SystemExit(f"Update manifest differs from the build: windows-{arch}")
           PY
-          go run tools/check/verify_update_sig.go mygo.json build/windows-amd64/update-windows-amd64.json build/windows-arm64/update-windows-arm64.json
+          go run ./tools/check/verify_update_sig mygo.json build/windows-amd64/update-windows-amd64.json build/windows-arm64/update-windows-arm64.json
 
       - name: 保存 Windows 产物
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -482,7 +482,7 @@ jobs:
               if manifest["version"] != config["version"] or archive.stat().st_size != manifest["size"]:
                   raise SystemExit(f"Update manifest differs from the build: darwin-{arch}")
           PY
-          go run tools/check/verify_update_sig.go mygo.json \
+          go run ./tools/check/verify_update_sig mygo.json \
             build/darwin-arm64/update-darwin-arm64.json \
             build/darwin-amd64/update-darwin-amd64.json \
             build/darwin-universal/update-darwin-universal.json
@@ -593,7 +593,7 @@ jobs:
           subprocess.run([sys.executable, "-B", "tools/check/linux_smoke.py", "--arch", arch, "--deb", str(deb)], check=True)
           subprocess.run([sys.executable, "-B", "tools/check/linux_smoke.py", "--arch", arch, "--tar", str(tar), "--no-gui"], check=True)
           PY
-          go run tools/check/verify_update_sig.go mygo.json "build/linux-${{ matrix.arch }}/update-linux-${{ matrix.arch }}.json"
+          go run ./tools/check/verify_update_sig mygo.json "build/linux-${{ matrix.arch }}/update-linux-${{ matrix.arch }}.json"
 
       - name: 保存 Linux ${{ matrix.arch }} 产物
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

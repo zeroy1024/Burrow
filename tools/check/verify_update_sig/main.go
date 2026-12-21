@@ -1,5 +1,3 @@
-//go:build ignore
-
 package main
 
 import (
@@ -36,7 +34,7 @@ func verifyArtifact(pub ed25519.PublicKey, dir, rawURL string, size int64, sigB6
 
 func main() {
 	if len(os.Args) < 3 {
-		panic("usage: go run tools/check/verify_update_sig.go <mygo.json> <update-*.json>...")
+		panic("usage: go run ./tools/check/verify_update_sig <mygo.json> <update-*.json>...")
 	}
 	cfgBytes, err := os.ReadFile(os.Args[1])
 	if err != nil {
