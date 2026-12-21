@@ -9,8 +9,8 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
 	"github.com/zeroy1024/Burrow/internal/infra/wgconfig"
+	"github.com/zeroy1024/Burrow/internal/infra/wggateway"
 )
 
 // Drivers prepare a non-secret sharing identity before the pool decides
@@ -118,20 +118,11 @@ func wireGuardDriver(opts Options) overlayDriver {
 		if open != nil {
 			return open(ctx, cfg, cred)
 		}
-		tunnel, _, err := pluginrpc.OpenGateway(ctx, opts.Plugins, "wireguard", pluginrpc.GatewayConfig{WireGuard: cfg, Credential: cred}, nil)
-		if err != nil {
-			return nil, err
-		}
-		return tunnel, nil
+		return wggateway.Open(ctx, cfg, cred)
 	}
 	return func(hop profile.GatewayHop) (overlayPlan, error) {
 		if hop.WG == nil {
 			return overlayPlan{}, errcode.New("wgRouteFirst")
-		}
-		if open == nil {
-			if err := pluginrpc.Check(opts.Plugins, "wireguard"); err != nil {
-				return overlayPlan{}, err
-			}
 		}
 		cfg := *hop.WG
 		data, err := json.Marshal(cfg)

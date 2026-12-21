@@ -793,16 +793,16 @@ func (s *Service) dialSSHPlan(
 	if plan.promptObserver != nil {
 		ctx = context.WithValue(ctx, promptObserverKey{}, plan.promptObserver)
 	}
-	dial, release, err := s.dialGatewayChain(ctx, scope, plan)
+	lease, err := s.dialGatewayChain(ctx, scope, plan)
 	if err != nil {
 		return nil, nil, err
 	}
-	connection, err := s.openSSHStep(ctx, scope, plan.steps[len(plan.steps)-1], dial, override, testOut)
+	connection, err := s.openSSHStep(ctx, scope, plan.steps[len(plan.steps)-1], s.directAwareDial(lease), override, testOut)
 	if err != nil {
-		release()
+		lease.Release()
 		return nil, nil, err
 	}
-	return connection, release, nil
+	return connection, lease.Release, nil
 }
 
 func (s *Service) openSSHStep(

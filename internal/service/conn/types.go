@@ -18,11 +18,10 @@ import (
 	"time"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/domain/plugin"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
-	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
+	"github.com/zeroy1024/Burrow/internal/infra/overlaynode"
 	sshsession "github.com/zeroy1024/Burrow/internal/infra/session"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/internal/infra/wgconfig"
@@ -78,7 +77,7 @@ type OverlayTunnel interface {
 
 type WGTunnel = OverlayTunnel
 
-var _ OverlayTunnel = pluginrpc.Tunnel(nil)
+var _ OverlayTunnel = (*overlaynode.Tunnel)(nil)
 
 type TunnelState string
 
@@ -267,10 +266,17 @@ type Snapshot struct {
 
 // Options configures a Service instance.
 type Options struct {
-	Plugins      pluginrpc.Launcher
-	MeshIdentity func(context.Context, string, string, string) (plugin.Identity, error)
+	MeshIdentity func(context.Context, string, string, string) (overlaynode.Identity, error)
 	// CheckAdmission gates new connection work using the application phase.
 	CheckAdmission func() error
+	// ExtensionEnabled reports whether an optional extension (wireguard,
+	// easytier, zerotier, tailscale) is enabled. When nil, all extensions
+	// are allowed.
+	ExtensionEnabled func(id string) bool
+	// DefaultGatewayID optionally returns the active global default gateway ID
+	// so blocked default-exit routes return a distinct error without falling
+	// back to direct.
+	DefaultGatewayID func() string
 
 	ParentContext context.Context
 	Secrets       SecretProvider
@@ -291,9 +297,12 @@ type Options struct {
 	LatencyInterval time.Duration
 	LatencyMaxAge   time.Duration
 
-	// Optional transport hooks primarily for deterministic unit tests.
+	// Optional transport hooks primarily for deterministic unit tests and
+	// registering additional TransportDriver implementations.
+	Transports      []TransportDriver
 	DialSSH         func(ctx context.Context, cfg sshclient.Config) (*sshclient.Connection, error)
 	OpenWG          func(ctx context.Context, cfg wgconfig.Config, cred wgconfig.Credential) (OverlayTunnel, error)
+	OpenMesh        func(ctx context.Context, kind string, cfg profile.MeshConfig, id overlaynode.Identity, report func(overlaynode.Status)) (OverlayTunnel, overlaynode.Status, error)
 	DialFTP         func(ctx context.Context, cfg fileclient.FTPConfig) (fileclient.Client, error)
 	OpenSFTP        func(ctx context.Context, conn *sshclient.Connection, opts fileclient.SFTPOptions) (fileclient.Client, error)
 	BaseDialContext DialFunc

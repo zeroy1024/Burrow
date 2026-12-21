@@ -258,7 +258,6 @@ func (a *App) shutdown(ctx context.Context, force bool) (bool, error) {
 	a.closeDesktops()
 	a.transfer.Close()
 	a.conn.CloseAll()
-	a.plugins.StopAll()
 	a.monitor.Close()
 	a.writer.Close()
 

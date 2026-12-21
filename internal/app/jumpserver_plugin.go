@@ -6,15 +6,16 @@ import (
 	"context"
 
 	"github.com/zeroy1024/Burrow/internal/domain/asset"
-	"github.com/zeroy1024/Burrow/internal/domain/plugin"
+	"github.com/zeroy1024/Burrow/internal/domain/extension"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
+	api "github.com/zeroy1024/Burrow/internal/infra/jumpserver"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
+	"github.com/zeroy1024/Burrow/internal/service/jumpserver"
 )
 
-type siteSession = pluginrpc.Site
-type siteTerminal = pluginrpc.Terminal
-type siteChallenge = pluginrpc.Challenge
+type siteSession = jumpserver.Session
+type siteTerminal = jumpserver.Terminal
+type siteChallenge = jumpserver.Challenge
 type savedGrant struct{}
 
 func (a *App) readOAuth(context.Context, asset.Source) (*savedGrant, error) {
@@ -22,14 +23,18 @@ func (a *App) readOAuth(context.Context, asset.Source) (*savedGrant, error) {
 }
 func (a *App) restoreOAuthSources() {}
 func (a *App) checkSitePlugin(route []profile.GatewayHop) error {
-	return a.checkConnectionPlugins(plugin.JumpServer, route)
+	return a.checkExtensionsEnabled(extension.JumpServer, route)
 }
-func (a *App) newSiteSession(ctx context.Context, src asset.Source, dial conn.DialFunc, release func()) (*siteSession, error) {
-	return pluginrpc.NewSite(a.ctx, ctx, a.launcher, src, dial, release)
+func (a *App) newSiteSession(_ context.Context, src asset.Source, dial conn.DialFunc, release func()) (*siteSession, error) {
+	client, err := api.New(src, api.Dial(dial))
+	if err != nil {
+		return nil, err
+	}
+	return jumpserver.New(a.ctx, client, release), nil
 }
 func (a *App) authenticateSite(ctx context.Context, login *siteSession, src asset.Source, password string, prompt ManagedPrompt, launch func(string), saved *savedGrant) error {
 	if launch != nil || saved != nil || src.OAuth() {
 		return asset.ErrLogin
 	}
-	return login.Login(ctx, password, prompt)
+	return login.Login(ctx, jumpserver.Authentication{Password: password, Prompt: prompt})
 }

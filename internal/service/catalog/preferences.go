@@ -19,6 +19,7 @@ import (
 
 	"github.com/zeroy1024/Burrow/internal/design/termtheme"
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/domain/extension"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 )
@@ -32,6 +33,9 @@ const (
 	DefaultAccentHex = "#0a84ff"
 	// MaxImportedThemeBytes caps imported Ghostty theme files at 1 MiB.
 	MaxImportedThemeBytes = 1 << 20
+	// CurrentExtensionsMigrationVersion marks completion of one-time legacy
+	// plugin/config migration into EnabledExtensions.
+	CurrentExtensionsMigrationVersion = 1
 )
 
 var legacyAccentHexes = [...]string{
@@ -47,34 +51,36 @@ var legacyAccentHexes = [...]string{
 
 // Preferences holds persisted application settings (settings["preferences"]).
 type Preferences struct {
-	Version              int               `json:"version"`
-	Locale               string            `json:"locale"`
-	RestoreSessions      bool              `json:"restoreSessions"`
-	LastTabClose         string            `json:"lastTabClose"`
-	WindowClose          string            `json:"windowClose"`
-	CmdQBackground       bool              `json:"cmdQBackground"`
-	HideDockInBackground bool              `json:"hideDockInBackground"`
-	ShowTray             bool              `json:"showTray"`
-	ConfirmCloseActive   bool              `json:"confirmCloseActive"`
-	UpdateChannel        string            `json:"updateChannel"`
-	UpdateSystemProxy    bool              `json:"updateSystemProxy"`
-	UpdateMirror         string            `json:"updateMirror"`
-	AppTheme             string            `json:"appTheme"`
-	Accent               string            `json:"accent"`
-	ReduceMotion         string            `json:"reduceMotion"`
-	Translucency         bool              `json:"translucency"`
-	TermMode             string            `json:"termMode"`
-	TermFollowLight      string            `json:"termFollowLight"`
-	TermFollowDark       string            `json:"termFollowDark"`
-	TermBackground       string            `json:"termBackground"`
-	Term                 termtheme.Prefs   `json:"term"`
-	LineHeightEdited     bool              `json:"lineHeightEdited"`
-	DefaultLocalDir      string            `json:"defaultLocalDir"`
-	TransferParallel     int               `json:"transferParallel"`
-	ConflictPolicy       string            `json:"conflictPolicy"`
-	Keymap               map[string]string `json:"keymap"`
-	LastSettingsTab      string            `json:"lastSettingsTab"`
-	ModalAdvancedOpen    map[string]bool   `json:"modalAdvancedOpen"`
+	Version                    int               `json:"version"`
+	Locale                     string            `json:"locale"`
+	RestoreSessions            bool              `json:"restoreSessions"`
+	LastTabClose               string            `json:"lastTabClose"`
+	WindowClose                string            `json:"windowClose"`
+	CmdQBackground             bool              `json:"cmdQBackground"`
+	HideDockInBackground       bool              `json:"hideDockInBackground"`
+	ShowTray                   bool              `json:"showTray"`
+	ConfirmCloseActive         bool              `json:"confirmCloseActive"`
+	UpdateChannel              string            `json:"updateChannel"`
+	UpdateSystemProxy          bool              `json:"updateSystemProxy"`
+	UpdateMirror               string            `json:"updateMirror"`
+	AppTheme                   string            `json:"appTheme"`
+	Accent                     string            `json:"accent"`
+	ReduceMotion               string            `json:"reduceMotion"`
+	Translucency               bool              `json:"translucency"`
+	TermMode                   string            `json:"termMode"`
+	TermFollowLight            string            `json:"termFollowLight"`
+	TermFollowDark             string            `json:"termFollowDark"`
+	TermBackground             string            `json:"termBackground"`
+	Term                       termtheme.Prefs   `json:"term"`
+	LineHeightEdited           bool              `json:"lineHeightEdited"`
+	DefaultLocalDir            string            `json:"defaultLocalDir"`
+	TransferParallel           int               `json:"transferParallel"`
+	ConflictPolicy             string            `json:"conflictPolicy"`
+	Keymap                     map[string]string `json:"keymap"`
+	LastSettingsTab            string            `json:"lastSettingsTab"`
+	ModalAdvancedOpen          map[string]bool   `json:"modalAdvancedOpen"`
+	EnabledExtensions          map[string]bool   `json:"enabledExtensions,omitempty"`
+	ExtensionsMigrationVersion int               `json:"extensionsMigrationVersion,omitempty"`
 }
 
 // BackgroundEnabled reports whether closing the window or Cmd+Q keeps the app
@@ -93,6 +99,10 @@ func (p Preferences) Clone() Preferences {
 	p.ModalAdvancedOpen = maps.Clone(p.ModalAdvancedOpen)
 	if p.ModalAdvancedOpen == nil {
 		p.ModalAdvancedOpen = map[string]bool{}
+	}
+	p.EnabledExtensions = maps.Clone(p.EnabledExtensions)
+	if p.EnabledExtensions == nil {
+		p.EnabledExtensions = map[string]bool{}
 	}
 	return p
 }
@@ -213,6 +223,7 @@ func DefaultPreferences(term TerminalConfig) Preferences {
 		Keymap:             map[string]string{},
 		LastSettingsTab:    "terminal",
 		ModalAdvancedOpen:  map[string]bool{},
+		EnabledExtensions:  map[string]bool{},
 	}
 }
 
@@ -436,6 +447,14 @@ func ValidatePreferences(p Preferences, imported map[string]ImportedTheme, suppo
 			return errcode.Errorf("messageInvalidShortcut", binding)
 		}
 	}
+	if p.ExtensionsMigrationVersion < 0 {
+		return extension.ErrInvalid
+	}
+	for id := range p.EnabledExtensions {
+		if !extension.Known(id) {
+			return extension.ErrInvalid
+		}
+	}
 	return nil
 }
 
@@ -519,6 +538,9 @@ func decodePreferences(data []byte, found bool, term TerminalConfig, supportedLo
 	}
 	if err := ValidatePreferences(prefs, term.Imported, supportedLocales); err != nil {
 		return prefs, errcode.Wrap("messageReadSettings", err)
+	}
+	if prefs.EnabledExtensions == nil {
+		prefs.EnabledExtensions = map[string]bool{}
 	}
 	return prefs, nil
 }

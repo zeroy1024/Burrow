@@ -363,13 +363,6 @@ func (a *App) Boot(ctx context.Context) error {
 
 	a.catalog.AttachVault(opened.vault, opened.vaultErr)
 
-	// A corrupt optional installation must not prevent SSH or vault recovery.
-	if err := a.plugins.Initialize(ctx); err != nil {
-		a.stateMu.Lock()
-		a.pluginLoadErr = err
-		a.stateMu.Unlock()
-	}
-
 	// Load non-secret themes and preferences early so appearance, locale, and
 	// updater settings apply immediately even when the vault starts locked.
 	if opened.db != nil {
@@ -511,7 +504,6 @@ func (a *App) LockVault(ctx context.Context) error {
 	a.catalog.LockVault()
 	a.closeDesktops()
 	a.drainManaged(ctx)
-	a.plugins.StopAll()
 	a.conn.ClearCachedPassword("")
 	a.NotifyDirty(TopicLifecycle)
 	return a.suspendService(ctx)
@@ -565,6 +557,11 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 	// safe defaults without overwriting unreadable rows.
 	_ = a.catalog.Load(initial)
 
+	loadErrs := a.catalog.LoadErrors()
+	if loadErrs.Preferences == nil && loadErrs.Catalog == nil {
+		_ = a.migrateExtensions(ctx, db, a.catalog.Snapshot())
+	}
+
 	snap := a.catalog.Snapshot()
 	a.applyTransferLimit(snap.Preferences.TransferParallel)
 	keyIDs := make(map[string]bool, len(snap.Keys))
@@ -613,7 +610,7 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 		}
 	}
 
-	loadErrs := a.catalog.LoadErrors()
+	loadErrs = a.catalog.LoadErrors()
 	var startupErr error
 	for _, err := range []error{loadErrs.Preferences, loadErrs.Catalog, wsLoadErr, loadErrs.FilePrefs, a.transfer.Snapshot().StoreErr} {
 		if err != nil {

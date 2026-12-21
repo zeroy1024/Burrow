@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
+	"github.com/zeroy1024/Burrow/internal/domain/extension"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"golang.org/x/net/proxy"
@@ -314,11 +315,11 @@ func (p *gatewayPool) runOverlay(ctx context.Context, key overlayKey, entry *ove
 		stopped = tunnel.Done()
 	}
 	p.mu.Lock()
-	if err == nil && p.closed {
+	if err == nil && (p.closed || entry.closing) {
 		err = ErrServiceClosed
 	}
 	entry.tunnel, entry.stopped, entry.err = tunnel, stopped, err
-	discard := err != nil || entry.refs == 0
+	discard := err != nil || entry.refs == 0 || entry.closing
 	if discard {
 		entry.closing = true
 		if tunnel == nil {
@@ -434,6 +435,47 @@ func (p *gatewayPool) closeAll() {
 	p.workers.Wait()
 }
 
+func (p *gatewayPool) closeOverlayKind(kind string) {
+	type overlayCloseTarget struct {
+		cancel context.CancelFunc
+		tunnel OverlayTunnel
+		done   <-chan struct{}
+	}
+
+	p.mu.Lock()
+	var targets []overlayCloseTarget
+	var waits []<-chan struct{}
+	for key, e := range p.overlays {
+		if key.kind != kind {
+			continue
+		}
+		waits = append(waits, e.done)
+		if e.closing {
+			continue
+		}
+		e.closing = true
+		targets = append(targets, overlayCloseTarget{
+			cancel: e.cancel,
+			tunnel: e.tunnel,
+			done:   e.done,
+		})
+	}
+	p.mu.Unlock()
+
+	for _, t := range targets {
+		t.cancel()
+		if t.tunnel != nil {
+			t.tunnel.Close()
+		}
+	}
+	for _, done := range waits {
+		<-done
+	}
+	if len(targets) > 0 {
+		p.notifyDirty()
+	}
+}
+
 func (p *gatewayPool) snapshot() ([]GatewayPoolEntrySnapshot, map[string]int, map[string]int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -502,50 +544,23 @@ func gatewayRuntimeKey(route []profile.GatewayHop, steps []sshDialStep, scope st
 	return sha256Hex([]byte(identity))
 }
 
-// AcquireGatewayDialer builds a chained DialFunc through route (overlay,
-// SSH jump hops, SOCKS5 proxies) backed by the shared ref-counted gatewayPool.
-// Callers must invoke the returned release function when done.
+// AcquireGatewayDialer builds a chained DialFunc through route (direct,
+// overlay, SSH jump hops, SOCKS5 proxies) backed by the shared ref-counted
+// gatewayPool. Callers must invoke the returned release function when done.
 func (s *Service) AcquireGatewayDialer(
 	ctx context.Context,
 	scope Scope,
 	route []profile.GatewayHop,
 	gatewayScope string,
 ) (DialFunc, func(), error) {
-	scope = normalizeScope(scope)
-	if err := s.checkOpen(); err != nil {
-		return nil, nil, err
-	}
-	route = profile.CloneGatewayHops(route)
-	if err := profile.ValidateRoute(route); err != nil {
-		return nil, nil, err
-	}
-	dialCtx, cancelDial := context.WithCancel(ctx)
-	stopLink := context.AfterFunc(s.ctx, cancelDial)
-	defer stopLink()
-	defer cancelDial()
-
-	plan, err := s.captureRoutePlan(dialCtx, route, gatewayScope)
+	lease, err := s.AcquireTransport(ctx, scope, route, gatewayScope)
 	if err != nil {
 		return nil, nil, err
 	}
-	dial, releaseChain, err := s.dialGatewayChain(dialCtx, scope, plan)
-	if err != nil {
-		return nil, nil, err
-	}
-	untrack, ok := s.trackStandaloneRoute(scope, plan.route, plan.steps)
-	if !ok {
-		releaseChain()
-		return nil, nil, ErrServiceClosed
-	}
-	release := sync.OnceFunc(func() {
-		releaseChain()
-		untrack()
-	})
-	return dial, release, nil
+	return lease.Dial, lease.Release, nil
 }
 
-func (s *Service) dialGatewayChain(ctx context.Context, scope Scope, plan sshDialPlan) (DialFunc, func(), error) {
-	var dial DialFunc
+func (s *Service) dialGatewayChain(ctx context.Context, scope Scope, plan sshDialPlan) (TransportLease, error) {
 	releases := []func(){s.gatewayPool.retainRoute(plan.route)}
 	release := sync.OnceFunc(func() {
 		for i := len(releases) - 1; i >= 0; i-- {
@@ -553,56 +568,109 @@ func (s *Service) dialGatewayChain(ctx context.Context, scope Scope, plan sshDia
 		}
 	})
 
-	sshIndex := 0
-	for index, hop := range plan.route {
-		upstream := dial
-		switch hop.Kind {
-		case "ssh":
-			step := plan.steps[sshIndex]
-			sshIndex++
-			key := gatewayRuntimeKey(plan.route[:index+1], plan.steps[:sshIndex], plan.gatewayScope)
-			if plan.hopProgress != nil {
-				plan.hopProgress(index, false)
-			}
-			connection, stop, err := s.gatewayPool.acquireSSH(ctx, key, hop.ID, func(lifetime context.Context) (*sshclient.Connection, error) {
-				if plan.promptObserver != nil {
-					lifetime = context.WithValue(lifetime, promptObserverKey{}, plan.promptObserver)
-				}
-				return s.openSSHStep(lifetime, scope, step, upstream, sshSecretsOverride{}, nil)
-			})
-			if err != nil {
-				release()
-				return nil, nil, errcode.Errorf("messageGateway", hop.Name, err)
-			}
-			releases = append(releases, stop)
-			if plan.hopProgress != nil {
-				plan.hopProgress(index, true)
-			}
-			dial = connection.DialContext
+	directDriver, ok := s.TransportDriver(TransportKindDirect)
+	if !ok {
+		release()
+		return TransportLease{}, errcode.New("messageUnknownGatewaySnapshotType")
+	}
+	baseLease, err := directDriver.Chain(ctx, TransportChainStep{
+		Service:      s,
+		Scope:        scope,
+		GatewayScope: plan.gatewayScope,
+		PromptObs:    plan.promptObserver,
+		HopProgress:  plan.hopProgress,
+	}, nil)
+	if err != nil {
+		release()
+		return TransportLease{}, err
+	}
+	if baseLease.Release != nil {
+		releases = append(releases, baseLease.Release)
+	}
+	if len(plan.route) == 0 {
+		baseLease.Release = release
+		return baseLease, nil
+	}
 
-		case "socks5":
-			if plan.hopProgress != nil {
-				dial = s.gatewayTestSOCKSDialer(scope, hop, upstream, index, plan.hopProgress)
-			} else {
-				dial = s.socksGatewayDialer(scope, hop, upstream)
-			}
-		default:
-			if plan.hopProgress != nil {
-				plan.hopProgress(index, false)
-			}
-			lease, err := s.acquireOverlay(ctx, hop, plan.hopProgress != nil)
-			if err != nil {
-				release()
-				return nil, nil, errcode.Errorf("messageGateway", hop.Name, err)
-			}
-			releases = append(releases, lease.release)
-			dial = lease.dial
-			if plan.hopProgress != nil {
-				plan.hopProgress(index, true)
+	// Validate all hop drivers, RootOnly placement, and extension gates up front
+	// before opening any upstream hop. Disabled extensions must fail explicitly
+	// and never fall back to the direct root lease.
+	defaultID := ""
+	if s.defaultGatewayID != nil {
+		defaultID = s.defaultGatewayID()
+	}
+	usesDefault := false
+	if defaultID != "" {
+		for _, hop := range plan.route {
+			if hop.ID == defaultID {
+				usesDefault = true
+				break
 			}
 		}
 	}
-	return dial, release, nil
+	drivers := make([]TransportDriver, len(plan.route))
+	for index, hop := range plan.route {
+		driver, ok := s.TransportDriver(hop.Kind)
+		if !ok {
+			release()
+			return TransportLease{}, errcode.New("messageUnknownGatewaySnapshotType")
+		}
+		meta := driver.Meta()
+		if meta.RootOnly && index != 0 {
+			release()
+			return TransportLease{}, errcode.New("messageInvalidGatewaySnapshotIdOrRoutingLoop")
+		}
+		if meta.ExtensionID != "" && s.extensionEnabled != nil && !s.extensionEnabled(meta.ExtensionID) {
+			release()
+			if usesDefault {
+				return TransportLease{}, extension.DefaultGatewayDisabledError(meta.ExtensionID)
+			}
+			return TransportLease{}, extension.DisabledError(meta.ExtensionID)
+		}
+		drivers[index] = driver
+	}
+
+	dial := baseLease.Dial
+	sshIndex := 0
+	for index, hop := range plan.route {
+		driver := drivers[index]
+		meta := driver.Meta()
+		step := TransportChainStep{
+			Service:      s,
+			Scope:        scope,
+			Hop:          hop,
+			Index:        index,
+			RoutePrefix:  plan.route[:index+1],
+			GatewayScope: plan.gatewayScope,
+			PromptObs:    plan.promptObserver,
+			HopProgress:  plan.hopProgress,
+			Probe:        plan.hopProgress != nil,
+		}
+		if hop.Kind == "ssh" {
+			sshStep := plan.steps[sshIndex]
+			sshIndex++
+			step.SSHStep = &sshStep
+			step.SSHSteps = plan.steps[:sshIndex]
+		}
+		upstream := dial
+		if meta.RootOnly {
+			upstream = nil
+		}
+		hopLease, err := driver.Chain(ctx, step, upstream)
+		if err != nil {
+			release()
+			return TransportLease{}, err
+		}
+		if hopLease.Release != nil {
+			releases = append(releases, hopLease.Release)
+		}
+		dial = hopLease.Dial
+	}
+	return TransportLease{
+		Dial:    dial,
+		Release: release,
+		Direct:  false,
+	}, nil
 }
 
 func (s *Service) socksGatewayAuth(ctx context.Context, scope Scope, hop profile.GatewayHop) (*proxy.Auth, error) {

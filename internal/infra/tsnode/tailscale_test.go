@@ -2,12 +2,37 @@ package tsnode
 
 import (
 	"net/netip"
+	"os"
 	"testing"
 
+	"github.com/zeroy1024/Burrow/sdk/contract"
+	"github.com/zeroy1024/Burrow/sdk/errcode"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/types/key"
 	"tailscale.com/types/views"
 )
+
+func TestSanitizeProcessEnvAndGuard(t *testing.T) {
+	for _, k := range envVars {
+		t.Setenv(k, "leaked-value")
+	}
+	t.Setenv("BURROW_UNRELATED_ENV", "keep-me")
+
+	// Guard must still reject leaked TS_* variables when present.
+	if _, err := Open(t.Context(), contract.MeshConfig{}, contract.Identity{}); !errcode.IsCode(err, "meshTailEnvironment") {
+		t.Fatalf("Open with leaked TS_* env = %v, want meshTailEnvironment", err)
+	}
+
+	SanitizeProcessEnv()
+	for _, k := range envVars {
+		if got := os.Getenv(k); got != "" {
+			t.Fatalf("SanitizeProcessEnv left %s=%q", k, got)
+		}
+	}
+	if got := os.Getenv("BURROW_UNRELATED_ENV"); got != "keep-me" {
+		t.Fatalf("SanitizeProcessEnv cleared unrelated env var: got %q", got)
+	}
+}
 
 func TestTailTargetOnlyAdvertisedDestinations(t *testing.T) {
 	routes := views.SliceOf([]netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("0.0.0.0/0")})

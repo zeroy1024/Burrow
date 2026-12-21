@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/domain/plugin"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
-	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
+	"github.com/zeroy1024/Burrow/internal/infra/mesh"
+	"github.com/zeroy1024/Burrow/internal/infra/overlaynode"
+	"github.com/zeroy1024/Burrow/internal/infra/tsnode"
 )
 
-func meshStatus(s plugin.Status) TunnelStatus {
+func meshStatus(s overlaynode.Status) TunnelStatus {
 	status := TunnelStatus{State: TunnelConnecting, VirtualIPs: s.VirtualIPs, NodeID: s.NodeID, AuthURL: s.AuthURL}
 	switch {
 	case s.NeedsAuth:
@@ -19,6 +20,19 @@ func meshStatus(s plugin.Status) TunnelStatus {
 		status.State = TunnelOnline
 	}
 	return status
+}
+
+func meshFactory(kind string) overlaynode.Factory {
+	switch kind {
+	case "easytier":
+		return mesh.OpenEasy
+	case "zerotier":
+		return mesh.OpenZero
+	case "tailscale":
+		return tsnode.Open
+	default:
+		return nil
+	}
 }
 
 func meshDriver(opts Options) overlayDriver {
@@ -30,8 +44,9 @@ func meshDriver(opts Options) overlayDriver {
 		if err := cfg.Validate(hop.Kind); err != nil {
 			return overlayPlan{}, err
 		}
-		if err := pluginrpc.Check(opts.Plugins, hop.Kind); err != nil {
-			return overlayPlan{}, err
+		factory := meshFactory(hop.Kind)
+		if opts.OpenMesh == nil && factory == nil {
+			return overlayPlan{}, errcode.New("messageUnknownGatewaySnapshotType")
 		}
 		data, err := json.Marshal(cfg)
 		if err != nil {
@@ -47,7 +62,15 @@ func meshDriver(opts Options) overlayDriver {
 				if e != nil {
 					return nil, TunnelStatus{}, e
 				}
-				node, status, e := pluginrpc.OpenGateway(ctx, opts.Plugins, hop.Kind, pluginrpc.GatewayConfig{Mesh: cfg, Identity: id}, func(s plugin.Status) { report(meshStatus(s)) })
+				onStatus := func(s overlaynode.Status) { report(meshStatus(s)) }
+				if opts.OpenMesh != nil {
+					node, status, e := opts.OpenMesh(ctx, hop.Kind, cfg, id, onStatus)
+					if e != nil {
+						return nil, TunnelStatus{}, e
+					}
+					return node, meshStatus(status), nil
+				}
+				node, status, e := overlaynode.Start(ctx, hop.Kind, factory, cfg, id, onStatus)
 				if e != nil {
 					return nil, TunnelStatus{}, e
 				}

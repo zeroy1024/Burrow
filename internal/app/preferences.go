@@ -47,7 +47,10 @@ func (a *App) applyTransferLimit(limit int) {
 func (a *App) UpdatePreferences(next Preferences) error {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
-	next.ModalAdvancedOpen = a.Preferences().ModalAdvancedOpen
+	cur := a.Preferences()
+	next.ModalAdvancedOpen = cur.ModalAdvancedOpen
+	next.EnabledExtensions = cur.EnabledExtensions
+	next.ExtensionsMigrationVersion = cur.ExtensionsMigrationVersion
 	if err := a.catalog.UpdatePreferences(next); err != nil {
 		return err
 	}

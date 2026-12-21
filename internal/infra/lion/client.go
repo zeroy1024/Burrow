@@ -9,19 +9,17 @@ import (
 	"io"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/zeroy1024/Burrow/internal/infra/guacamole"
+	"github.com/zeroy1024/Burrow/internal/infra/netstats"
 	remote "github.com/zeroy1024/Burrow/sdk/desktop"
 	"github.com/zeroy1024/Burrow/sdk/errcode"
 )
 
 // A managed stream only sees the gateway hop, so end-to-end RTT is unknown.
-type Meter struct{ Received, Sent atomic.Uint64 }
-
-func (*Meter) LatencyMS() int { return -1 }
+type Meter = netstats.Meter
 
 type Client struct {
 	meter        Meter

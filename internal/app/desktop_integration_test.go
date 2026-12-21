@@ -33,15 +33,10 @@ func TestDesktopMissingComponent(t *testing.T) {
 	defer probe.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	for _, proto := range []string{"rdp", "vnc"} {
-		ep := profile.Endpoint{Name: "Lab", Protocol: proto, Host: "127.0.0.1", Port: probe.Addr().(*net.TCPAddr).Port}
-		if proto == "rdp" {
-			ep.User = "desktop"
-		}
-		profile.InitializeEndpoint(&ep)
-		if h, err := a.OpenDesktop(ctx, DesktopOptions{Endpoint: ep}); h != nil || !errcode.IsCode(err, "pluginMissing") {
-			t.Fatal("wrong missing component result", proto, err)
-		}
+	ep := profile.Endpoint{Name: "Lab", Protocol: "rdp", Host: "127.0.0.1", Port: probe.Addr().(*net.TCPAddr).Port, User: "desktop"}
+	profile.InitializeEndpoint(&ep)
+	if h, err := a.OpenDesktop(ctx, DesktopOptions{Endpoint: ep}); h != nil || !errcode.IsCode(err, "rdpLibrary") {
+		t.Fatal("wrong missing component result", err)
 	}
 	if err := probe.SetDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
 		t.Fatal(err)
@@ -112,21 +107,8 @@ func TestDeleteSiteCancelsVNCNegotiation(t *testing.T) {
 	}
 }
 
-func TestVNCPluginDirect(t *testing.T) {
-	t.Setenv("BURROW_DEV_PLUGIN_CATALOG_ONLY", "1")
+func TestVNCDirect(t *testing.T) {
 	a := remoteCore(t, t.TempDir())
-	var review *PluginReview
-	if err := a.PluginOperation(t.Context(), "vnc", "install", ""); !errors.As(err, &review) || a.PluginEnabled("vnc") {
-		t.Fatal("missing consent", err)
-	}
-	if err := a.ConfirmPlugin(t.Context(), "vnc", "install", "", *review); err != nil {
-		t.Fatal(err)
-	}
-	for _, info := range a.Plugins() {
-		if info.Installed != (info.ID == "vnc") {
-			t.Fatal("expected VNC alone", info)
-		}
-	}
 	f := desktop.Start(t, "tiger")
 	desktop.Docker(t, "exec", f.ID, "sh", "-c", `for i in $(seq 1 100);do if grep -qi ':170C .* 0A ' /proc/net/tcp;then exit 0;fi;sleep .1;done;exit 1`)
 	address, port, err := net.SplitHostPort(f.Address)
@@ -185,22 +167,7 @@ func TestVNCPluginDirect(t *testing.T) {
 	if err := h.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	details, err := a.PluginDetails("vnc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"route", "display", "input", "clipboard"} {
-		if details.Uses[key].Last == 0 {
-			t.Error("missing activity", key, details.Uses)
-		}
-	}
-	if err := a.PluginOperation(t.Context(), "vnc", "uninstall", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.OpenDesktop(ctx2, DesktopOptions{Endpoint: ep}); !errcode.IsCode(err, "pluginMissing") {
-		t.Fatal("uninstalled VNC still available", err)
-	}
-	t.Log("standalone VNC install, first frame, keyboard, pointer, Unicode clipboard, resize and uninstall verified")
+	t.Log("built-in VNC first frame, keyboard, pointer, Unicode clipboard, and resize verified")
 }
 
 func (p fixtureTrust) PromptHostKey(ctx context.Context, req conn.HostKeyPromptRequest) (conn.HostKeyDecision, error) {
@@ -212,8 +179,8 @@ func (p fixtureTrust) PromptAuth(context.Context, conn.AuthPromptRequest) (conn.
 
 // Only the SSH server has a loopback host port. Desktop names exist only
 // on the private network, so direct TCP cannot satisfy this test.
-func TestDesktopSSHGateway(t *testing.T)   { testDesktopSSHGateway(t, []string{"vnc", "rdp"}) }
-func TestVNCPluginSSHGateway(t *testing.T) { testDesktopSSHGateway(t, []string{"vnc"}) }
+func TestDesktopSSHGateway(t *testing.T) { testDesktopSSHGateway(t, []string{"vnc", "rdp"}) }
+func TestVNCSSHGateway(t *testing.T)     { testDesktopSSHGateway(t, []string{"vnc"}) }
 
 func testDesktopSSHGateway(t *testing.T, protocols []string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -347,7 +314,7 @@ func testDesktopSSHGateway(t *testing.T, protocols []string) {
 }
 
 // The SDK invocation broker limits do not apply to a routed desktop session.
-func TestVNCPluginPersistentTLS(t *testing.T) {
+func TestVNCPersistentTLS(t *testing.T) {
 	a := remoteCore(t, t.TempDir())
 	f := desktop.Start(t, "tiger-tls")
 	desktop.Docker(t, "exec", f.ID, "sh", "-ec", `for i in $(seq 1 100);do if grep -qi ':170C .* 0A ' /proc/net/tcp;then exit 0;fi;sleep .1;done;exit 1`)

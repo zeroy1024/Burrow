@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"slices"
 	"sync"
 
@@ -257,21 +256,15 @@ func (a *App) closeManaged() []<-chan error {
 	return done
 }
 
-// A nil gateway dialer means an explicitly resolved, empty route. A failed
-// or incomplete gateway chain must never open a direct TCP connection.
+// remoteDialer acquires a unified transport dialer for route. An empty route
+// uses the registered "direct" transport; a failed gateway chain never falls
+// back to a direct TCP connection.
 func (a *App) remoteDialer(ctx context.Context, route []profile.GatewayHop) (conn.DialFunc, func(), error) {
-	dial, release, err := a.conn.AcquireGatewayDialer(ctx, conn.ScopeTerminal, route, "")
+	lease, err := a.conn.AcquireTransport(ctx, conn.ScopeTerminal, route, "")
 	if err != nil {
 		return nil, nil, err
 	}
-	if dial == nil {
-		if len(route) != 0 {
-			release()
-			return nil, nil, errcode.New("messageInvalidGatewaySnapshotIdOrRoutingLoop")
-		}
-		dial = new(net.Dialer).DialContext
-	}
-	return dial, release, nil
+	return lease.Dial, lease.Release, nil
 }
 
 func (a *App) LoginSource(ctx context.Context, id string, password string, prompt ManagedPrompt) (asset.Identity, error) {

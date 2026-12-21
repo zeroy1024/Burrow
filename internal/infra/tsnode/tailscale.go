@@ -74,6 +74,27 @@ type tailNode struct {
 	dir    string
 }
 
+// envVars lists process-wide Tailscale variables that tsnet would otherwise
+// read implicitly, bypassing Burrow's per-gateway configuration.
+var envVars = []string{
+	"TS_AUTHKEY",
+	"TS_AUTH_KEY",
+	"TS_CLIENT_SECRET",
+	"TS_CLIENT_ID",
+	"TS_ID_TOKEN",
+	"TS_CONTROL_URL",
+	"TS_AUDIENCE",
+}
+
+// SanitizeProcessEnv removes Tailscale login variables from the current process
+// environment. Call once at startup before any goroutines are spawned so shell
+// environment leakage matches the former isolated helper allowlist.
+func SanitizeProcessEnv() {
+	for _, k := range envVars {
+		_ = os.Unsetenv(k)
+	}
+}
+
 func Open(ctx context.Context, cfg contract.MeshConfig, id contract.Identity) (contract.Node, error) {
 	store := &tailStore{data: make(map[ipn.StateKey][]byte), save: id.Save}
 	if len(id.State) > 0 {
@@ -82,7 +103,7 @@ func Open(ctx context.Context, cfg contract.MeshConfig, id contract.Identity) (c
 		}
 	}
 	// tsnet otherwise consults process-wide login variables, including for a custom server.
-	for _, k := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_CONTROL_URL", "TS_AUDIENCE"} {
+	for _, k := range envVars {
 		if os.Getenv(k) != "" {
 			return nil, errcode.New("meshTailEnvironment")
 		}
@@ -98,6 +119,21 @@ func Open(ctx context.Context, cfg contract.MeshConfig, id contract.Identity) (c
 	server := &tsnet.Server{Dir: dir, Hostname: host, AuthKey: id.Secret, ControlURL: cfg.ControlURL, Store: store, Logf: logger.Discard, UserLogf: logger.Discard}
 	n := &tailNode{server, dir}
 	if err := server.Start(); err != nil {
+		n.Stop()
+		return nil, errcode.New("meshTailStart")
+	}
+	// Accept advertised subnet routes in userspace netstack so tailTarget's
+	// PrimaryRoutes matches enter WireGuard AllowedIPs. OS routing is untouched
+	// (tsnet uses fakeRouter), and tailTarget still rejects /0 exit routes.
+	client, err := server.LocalClient()
+	if err != nil {
+		n.Stop()
+		return nil, errcode.New("meshTailStart")
+	}
+	if _, err := client.EditPrefs(ctx, &ipn.MaskedPrefs{
+		RouteAllSet: true,
+		Prefs:       ipn.Prefs{RouteAll: true},
+	}); err != nil {
 		n.Stop()
 		return nil, errcode.New("meshTailStart")
 	}

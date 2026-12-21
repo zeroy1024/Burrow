@@ -11,7 +11,6 @@ package app
 import (
 	"context"
 	"errors"
-	"io"
 	"strings"
 
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
@@ -179,7 +178,6 @@ type LifecycleHooks struct {
 // except DataDir (required by Boot) are optional and nil-safe for headless and
 // mobile targets.
 type Capabilities struct {
-	PluginFetch           func(context.Context, string, bool) (io.ReadCloser, error)
 	DataDir               string
 	LocalFSRoot           string
 	EnableMCP             bool

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeroy1024/Burrow/sdk/contract"
@@ -17,7 +18,56 @@ import (
 
 // The libzt C API owns one global node and socket namespace per process.
 // Separate gateways may have overlapping networks and must not share a node.
-var zeroActive sync.Mutex
+var (
+	zeroActive      sync.Mutex
+	zeroPoisoned    atomic.Bool
+	zeroStopTimeout = 8 * time.Second
+)
+
+func acquireZeroSlot() error {
+	if zeroPoisoned.Load() {
+		return errcode.New("meshZTRestartRequired")
+	}
+	if !zeroActive.TryLock() {
+		if zeroPoisoned.Load() {
+			return errcode.New("meshZTRestartRequired")
+		}
+		return errcode.New("meshZTBusy")
+	}
+	if zeroPoisoned.Load() {
+		zeroActive.Unlock()
+		return errcode.New("meshZTRestartRequired")
+	}
+	return nil
+}
+
+// stopZeroWithTimeout bounds how long release waits for libzt's background
+// service thread to exit. If libzt fails to stop before timeout, callers must
+// mark the runtime poisoned and keep zeroActive locked so no second node can
+// corrupt C++ process state, while still allowing app shutdown to finish.
+func stopZeroWithTimeout(stopFn, stoppedFn func() int32, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	stopping := false
+	for stoppedFn() == 0 {
+		if !stopping {
+			stopping = stopFn() == 0
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	return true
+}
+
+func releaseZeroSlot(stopFn, stoppedFn func() int32, timeout time.Duration) bool {
+	if stopZeroWithTimeout(stopFn, stoppedFn, timeout) {
+		zeroActive.Unlock()
+		return true
+	}
+	zeroPoisoned.Store(true)
+	return false
+}
 
 type ztPoll struct {
 	fd               int32
@@ -82,12 +132,13 @@ func (a *zeroAPI) loadIdentity(ctx context.Context, id Identity) error {
 }
 
 func OpenZero(ctx context.Context, cfg contract.MeshConfig, id Identity) (contract.Node, error) {
-	api, err := zeroLibrary()
-	if err != nil {
+	if err := acquireZeroSlot(); err != nil {
 		return nil, err
 	}
-	if !zeroActive.TryLock() {
-		return nil, errcode.New("meshZTBusy")
+	api, err := zeroLibrary()
+	if err != nil {
+		zeroActive.Unlock()
+		return nil, err
 	}
 	if err = api.loadIdentity(ctx, id); err != nil {
 		zeroActive.Unlock()
@@ -105,15 +156,8 @@ func OpenZero(ctx context.Context, cfg contract.MeshConfig, id Identity) (contra
 			api.leave(network)
 		}
 		// start returns before the worker enters run(). Until then libzt rejects
-		// stop. Once accepted, wait for the old identity to be fully released.
-		stopping := false
-		for api.stopped() == 0 {
-			if !stopping {
-				stopping = api.stop() == 0
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-		zeroActive.Unlock()
+		// stop. Once accepted, wait up to zeroStopTimeout for full release.
+		releaseZeroSlot(api.stop, api.stopped, zeroStopTimeout)
 	}
 	for nodeID == "" {
 		if api.stopped() != 0 {

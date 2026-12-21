@@ -12,12 +12,11 @@ import (
 	"sync/atomic"
 
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
-	"github.com/zeroy1024/Burrow/internal/domain/plugin"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/workspace"
 	"github.com/zeroy1024/Burrow/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/internal/infra/hostinfo"
-	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
+	"github.com/zeroy1024/Burrow/internal/infra/overlaynode"
 	"github.com/zeroy1024/Burrow/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
@@ -25,7 +24,6 @@ import (
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/conn"
 	"github.com/zeroy1024/Burrow/internal/service/monitor"
-	"github.com/zeroy1024/Burrow/internal/service/plugins"
 	"github.com/zeroy1024/Burrow/internal/service/transfer"
 	"golang.org/x/crypto/ssh"
 )
@@ -51,8 +49,6 @@ type App struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	plugins  *plugins.Manager
-	launcher pluginrpc.Launcher
 	catalog  *catalog.Service
 	conn     *conn.Service
 	transfer *transfer.Service
@@ -67,7 +63,6 @@ type App struct {
 	workspaceLoadErr error
 	startupNotice    *StartupNotice
 	startupErr       error
-	pluginLoadErr    error
 	migrationStage   string
 	lifecycleHooks   *LifecycleHooks
 	workspaceFn      func() workspace.Snapshot
@@ -133,29 +128,30 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 		OnDirty:               func() { a.NotifyDirty(TopicCatalog) },
 	})
 
-	a.plugins = plugins.New(caps.DataDir, a.checkBusinessReady, func() { a.NotifyDirty(TopicConn) })
 	connOpts := conn.Options{}
 	if caps.ConnOptions != nil {
 		connOpts = *caps.ConnOptions
 	}
-	if connOpts.Plugins == nil {
-		connOpts.Plugins = a.plugins
-	}
-	a.launcher = connOpts.Plugins
 	if connOpts.ParentContext == nil {
 		connOpts.ParentContext = a.ctx
 	}
 	connOpts.CheckAdmission = a.checkBusinessReady
+	if connOpts.ExtensionEnabled == nil {
+		connOpts.ExtensionEnabled = a.ExtensionEnabled
+	}
+	if connOpts.DefaultGatewayID == nil {
+		connOpts.DefaultGatewayID = func() string { return a.catalog.Snapshot().DefaultGatewayID }
+	}
 	if connOpts.Secrets == nil {
 		connOpts.Secrets = catalogSecretProvider{catalog: a.catalog}
 	}
 	if connOpts.MeshIdentity == nil {
-		connOpts.MeshIdentity = func(ctx context.Context, id, kind, revision string) (plugin.Identity, error) {
+		connOpts.MeshIdentity = func(ctx context.Context, id, kind, revision string) (overlaynode.Identity, error) {
 			cred, err := a.catalog.MeshCredential(ctx, id, kind, revision)
 			if err != nil {
-				return plugin.Identity{}, mapSecretNotFound(err)
+				return overlaynode.Identity{}, mapSecretNotFound(err)
 			}
-			out := plugin.Identity{Secret: cred.Secret, State: cred.State}
+			out := overlaynode.Identity{Secret: cred.Secret, State: cred.State}
 			cred.State = nil
 			out.Save = func(ctx context.Context, state []byte) error { return a.catalog.UpdateMeshState(ctx, id, cred, state) }
 			return out, nil

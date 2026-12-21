@@ -144,11 +144,11 @@ func (s *Service) testFTPConnection(
 	if len(plan.route) > 0 && options.FTPMode == "active" {
 		return errcode.New("messageActiveFtpDoesNotSupportGatewaysSelectPassiveMode")
 	}
-	dial, release, err := s.dialGatewayChain(ctx, ScopeTerminal, plan)
+	lease, err := s.dialGatewayChain(ctx, ScopeTerminal, plan)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer lease.Release()
 
 	userName := spec.Endpoint.User
 	if spec.Endpoint.Auth == "anonymous" {
@@ -181,12 +181,8 @@ func (s *Service) testFTPConnection(
 		}
 	}
 
-	dialCtx := dial
-	if dialCtx == nil && s.customBaseDial {
-		dialCtx = s.baseDial
-	}
 	client, err := s.dialFTP(ctx, fileclient.FTPConfig{
-		DialContext: dialCtx,
+		DialContext: s.directAwareDial(lease),
 		Host:        strings.Trim(spec.Endpoint.Host, "[]"),
 		Port:        spec.Endpoint.Port,
 		User:        userName,
@@ -346,16 +342,16 @@ func (s *Service) TestGatewayChain(
 	defer untrack()
 	defer s.gatewayPool.retainRoute(route[len(route)-1:])()
 
-	dial, releaseUpstream, err := s.dialGatewayChain(testCtx, ScopeTerminal, upstreamPlan)
+	upstreamLease, err := s.dialGatewayChain(testCtx, ScopeTerminal, upstreamPlan)
 	if err == nil {
-		defer releaseUpstream()
+		defer upstreamLease.Release()
 		current.Store(int32(len(route) - 1))
 		report()
 		switch target.Kind {
 		case "ssh":
 			step := plan.steps[len(plan.steps)-1]
 			var connTest ConnectionTestResult
-			connection, connectErr := s.openSSHStep(testCtx, ScopeTerminal, step, dial, sshSecretsOverride{}, &connTest)
+			connection, connectErr := s.openSSHStep(testCtx, ScopeTerminal, step, s.directAwareDial(upstreamLease), sshSecretsOverride{}, &connTest)
 			err = connectErr
 			result.NewHost = connTest.NewHost
 			result.Fingerprint = connTest.Fingerprint
@@ -368,11 +364,8 @@ func (s *Service) TestGatewayChain(
 			var auth *proxy.Auth
 			auth, err = s.socksGatewayAuth(testCtx, ScopeTerminal, target)
 			if err == nil {
-				if dial == nil {
-					dial = s.baseDial
-				}
 				addr := net.JoinHostPort(strings.Trim(target.SOCKS.Address, "[]"), strconv.Itoa(target.SOCKS.Port))
-				rawConn, connectErr := dial(testCtx, "tcp", addr)
+				rawConn, connectErr := upstreamLease.Dial(testCtx, "tcp", addr)
 				if connectErr != nil {
 					err = connectErr
 				} else {

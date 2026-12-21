@@ -246,10 +246,11 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 	cachedSecret := s.ftpSecrets[secretKey]
 	s.mu.Unlock()
 
-	dial, releaseGateway, err := s.dialGatewayChain(clientCtx, scope, plan)
+	lease, err := s.dialGatewayChain(clientCtx, scope, plan)
 	if err != nil {
 		return nil, err
 	}
+	releaseGateway = lease.Release
 
 	userName := spec.Endpoint.User
 	secret := ""
@@ -290,12 +291,8 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 		return nil, err
 	}
 
-	dialCtx := dial
-	if dialCtx == nil && s.customBaseDial {
-		dialCtx = s.baseDial
-	}
 	client, err = s.dialFTP(clientCtx, fileclient.FTPConfig{
-		DialContext: dialCtx,
+		DialContext: s.directAwareDial(lease),
 		Host:        strings.Trim(spec.Endpoint.Host, "[]"),
 		Port:        spec.Endpoint.Port,
 		User:        userName,

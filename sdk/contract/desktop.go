@@ -63,13 +63,3 @@ type VNCConfig struct {
 	Host, User string
 	Settings   VNCOptions
 }
-
-type DesktopProvider = NativeProvider
-
-func VNCProvider() DesktopProvider        { return OfficialProvider(VNC) }
-func VNCManifest(version string) Manifest { return OfficialManifest(VNC, version) }
-
-type StreamOffer struct {
-	Address string
-	Key     [32]byte
-}

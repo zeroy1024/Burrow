@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net"
 	"strconv"
@@ -12,10 +13,12 @@ import (
 	"github.com/zeroy1024/Burrow/internal/domain/errcode"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	"github.com/zeroy1024/Burrow/internal/domain/remote"
+	"github.com/zeroy1024/Burrow/internal/infra/desktoptls"
 	"github.com/zeroy1024/Burrow/internal/infra/netstats"
-	"github.com/zeroy1024/Burrow/internal/infra/pluginrpc"
+	"github.com/zeroy1024/Burrow/internal/infra/rdp"
 	"github.com/zeroy1024/Burrow/internal/infra/store"
 	"github.com/zeroy1024/Burrow/internal/infra/vault"
+	"github.com/zeroy1024/Burrow/internal/infra/vnc"
 	"github.com/zeroy1024/Burrow/internal/service/catalog"
 	"github.com/zeroy1024/Burrow/internal/service/remotedesktop"
 )
@@ -95,30 +98,31 @@ func (a *App) openDesktop(parent context.Context, options DesktopOptions, draftP
 		finish()
 		return nil, errcode.New("remoteInvalidOptions")
 	}
-	if err = a.checkConnectionPlugins(ep.Protocol, *ep.GatewayRoute); err != nil {
+	if err = a.checkExtensionsEnabled("", *ep.GatewayRoute); err != nil {
 		finish()
 		return nil, err
+	}
+	if ep.Protocol == "rdp" {
+		if err = rdp.Available(); err != nil {
+			finish()
+			return nil, err
+		}
 	}
 	address := net.JoinHostPort(ep.Host, strconv.Itoa(ep.Port))
 	setup, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	var conn net.Conn
-	var meter *netstats.Meter
-	var release func()
-	// Both desktop workers must start before the host acquires a route.
-	dialHost := func(setup context.Context) (net.Conn, error) {
-		dial, done, err := a.remoteDialer(setup, *ep.GatewayRoute)
-		if err != nil {
-			return nil, err
-		}
-		release = done
-		raw, err := dial(setup, "tcp", address)
-		if err != nil {
-			return nil, err
-		}
-		conn, meter = netstats.Wrap(raw, len(*ep.GatewayRoute) == 0)
-		return conn, nil
+	dial, release, err := a.remoteDialer(setup, *ep.GatewayRoute)
+	if err != nil {
+		finish()
+		return nil, err
 	}
+	raw, err := dial(setup, "tcp", address)
+	if err != nil {
+		release()
+		finish()
+		return nil, err
+	}
+	conn, meter := netstats.Wrap(raw, len(*ep.GatewayRoute) == 0)
 	password := func(ctx context.Context) (string, error) {
 		if options.Password != "" {
 			return options.Password, nil
@@ -147,26 +151,52 @@ func (a *App) openDesktop(parent context.Context, options DesktopOptions, draftP
 		if options.Width == 0 && options.Height == 0 {
 			options.Width, options.Height = 1280, 720
 		}
-		driver, err = pluginrpc.OpenRDP(ctx, setup, a.launcher, dialHost, pluginrpc.RDPConfig{Host: ep.Host, User: ep.User, Width: options.Width, Height: options.Height,
-			Settings: *ep.RDP}, policy, verify, password)
+		driver, err = rdp.Open(setup, conn, rdp.Options{
+			Host:     ep.Host,
+			User:     ep.User,
+			Width:    options.Width,
+			Height:   options.Height,
+			Settings: *ep.RDP,
+			Policy:   policy,
+			Verify:   verify,
+			Password: password,
+		})
 	case "vnc":
-		driver, err = pluginrpc.OpenVNC(ctx, setup, a.launcher, dialHost, pluginrpc.VNCConfig{
-			Host: ep.Host, User: ep.User, Settings: *ep.VNC}, policy, verify, password)
+		trust := desktoptls.Options{
+			Host:              ep.Host,
+			CertificateSHA256: display.CertificateSHA256,
+			Verify:            verify,
+		}
+		verifyChain := func(vctx context.Context, der []byte) error {
+			if len(der) == 0 || len(der) > 128<<10 {
+				return errcode.New("desktopCertificate")
+			}
+			chain, err := x509.ParseCertificates(der)
+			if err != nil {
+				return errcode.New("desktopCertificate")
+			}
+			return desktoptls.VerifyPeer(vctx, trust, chain)
+		}
+		driver, err = vnc.Open(setup, conn, vnc.Options{
+			Host:        ep.Host,
+			User:        ep.User,
+			Settings:    *ep.VNC,
+			Policy:      policy,
+			Notify:      options.Notify,
+			VerifyChain: verifyChain,
+			Password:    password,
+		})
 	default:
 		err = errcode.New("remoteUnsupported")
 	}
 	if err != nil || ctx.Err() != nil {
 		if err == nil {
 			_ = driver.Close()
-		} else if conn != nil {
+			err = ctx.Err()
+		} else {
 			_ = conn.Close()
 		}
-		if release != nil {
-			release()
-		}
-		if err == nil {
-			err = ctx.Err()
-		}
+		release()
 		finish()
 		return nil, err
 	}

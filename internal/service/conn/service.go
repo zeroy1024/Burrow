@@ -198,7 +198,9 @@ func (g *connGroup) referencesKeyLocked(keyID string) bool {
 // Service is the single synchronized owner of Burrow's live SSH, SFTP, FTP,
 // gateway pool, and port-forwarding state.
 type Service struct {
-	checkAdmission func() error
+	checkAdmission   func() error
+	extensionEnabled func(id string) bool
+	defaultGatewayID func() string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -215,6 +217,7 @@ type Service struct {
 	latencyMaxAge time.Duration
 
 	dialSSH        func(ctx context.Context, cfg sshclient.Config) (*sshclient.Connection, error)
+	transports     map[string]TransportDriver
 	overlayDrivers map[string]overlayDriver
 	dialFTP        func(ctx context.Context, cfg fileclient.FTPConfig) (fileclient.Client, error)
 	openSFTP       func(ctx context.Context, conn *sshclient.Connection, opts fileclient.SFTPOptions) (fileclient.Client, error)
@@ -277,6 +280,8 @@ func New(opts Options) *Service {
 
 	s := &Service{
 		checkAdmission:   opts.CheckAdmission,
+		extensionEnabled: opts.ExtensionEnabled,
+		defaultGatewayID: opts.DefaultGatewayID,
 		ctx:              ctx,
 		cancel:           cancel,
 		secrets:          opts.Secrets,
@@ -300,6 +305,7 @@ func New(opts Options) *Service {
 		ftpSecrets:       make(map[ftpSecretKey]string),
 	}
 	s.gatewayPool = newGatewayPool(ctx, s.markDirty)
+	s.registerDefaultTransports(opts)
 	if opts.OnPromptState != nil {
 		s.SetPromptStateHook(opts.OnPromptState)
 	}

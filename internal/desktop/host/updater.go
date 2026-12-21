@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
@@ -100,10 +99,4 @@ func IsDev() bool {
 // OnPowerResume registers fn to run when the system wakes from sleep.
 func OnPowerResume(fn func()) (off func()) {
 	return mygo.Power.OnResume(fn)
-}
-
-// OpenPluginAsset reuses the updater's proxy, mirror and validated origins.
-func OpenPluginAsset(ctx context.Context, cfg UpdateConfig, name string) (io.ReadCloser, error) {
-	return (updater.Source{SystemProxy: cfg.SystemProxy, Mirror: cfg.Mirror, ProxyLookup: netproxy.Proxy,
-		Ready: cfg.Ready, AppCtx: cfg.AppCtx, IsReady: cfg.IsReady, UnavailableErr: errUpdateUnavailable}).ReleaseFile(ctx, cfg.Prereleases, name)
 }

@@ -20,7 +20,6 @@ type Cursor struct {
 // textures. Present also supports consumers that retain a whole front image.
 // Animation frames may coalesce, protocol deltas may not.
 type Display struct {
-	shared           *frameWriter
 	mu               sync.Mutex
 	front, back      *image.RGBA
 	damage           image.Rectangle
@@ -51,6 +50,19 @@ func (d *Display) SetVisible(visible bool) {
 
 // Pending reports work for a visible surface. Hidden updates stay in the back buffer.
 func (d *Display) Pending() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.visible && d.pending }
+
+// RequestFullRepaint marks the entire committed back buffer dirty so a
+// presenter that dropped its tile textures can restore a static desktop
+// immediately on becoming visible again without waiting for a remote frame.
+func (d *Display) RequestFullRepaint() {
+	d.mu.Lock()
+	if d.back == nil {
+		d.mu.Unlock()
+		return
+	}
+	d.damage = d.back.Rect
+	d.signal()
+}
 
 func (d *Display) Size() image.Point {
 	d.mu.Lock()
@@ -90,10 +102,6 @@ func (d *Display) AwaitingDesktop() bool {
 
 func (d *Display) Publish(src *image.RGBA, changed image.Rectangle) {
 	d.mu.Lock()
-	if d.shared != nil {
-		d.publishShared(src, changed)
-		return
-	}
 	if d.back == nil || src.Rect != d.back.Rect {
 		d.back = image.NewRGBA(src.Rect)
 		changed = src.Rect
