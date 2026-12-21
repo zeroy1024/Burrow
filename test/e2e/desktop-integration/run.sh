@@ -50,16 +50,13 @@ esac
 export BURROW_RDP_LIB="$target/burrow_rdp.$ext"
 docker build -t burrow/integration-desktop:local test/e2e/desktop-integration
 docker build -t burrow/integration-sshd:local test/e2e/ssh-integration
-tags=desktopintegration,ts_omit_logtail,burrow_dev_plugins
-unset BURROW_DEV_PLUGIN_DIR BURROW_DEV_PLUGIN_CATALOG_ONLY
+tags=desktopintegration,ts_omit_logtail
 go test -mod=readonly -tags "$tags" -race -c -o "$target/gateway.test" ./internal/app
 run_cases absent TestDesktopMissingComponent "$target/gateway.test" -test.v -test.timeout 1m -test.run '^TestDesktopMissingComponent$'
 cp "$library" "$BURROW_RDP_LIB"
-export BURROW_DEV_PLUGIN_DIR="$target/plugins"
-python3 -B tools/build/plugins.py --dev --only rdp vnc --out "$BURROW_DEV_PLUGIN_DIR"
 run_cases protocols "TestDockerVNC TestDockerVNCVeNCrypt TestDockerVNCClipboard TestOpenSSLTransport TestDockerXRDP TestGuacdProxy" \
     go test -mod=readonly -tags "$tags" -race -count=1 -timeout 5m -v -run 'DockerVNC|DockerXRDP|OpenSSLTransport|GuacdProxy' ./internal/infra/vnc ./internal/infra/rdp ./internal/infra/lion
-run_cases direct "TestVNCPluginDirect TestVNCPluginPersistentTLS TestDeleteSiteCancelsVNCNegotiation" "$target/gateway.test" -test.v -test.timeout 2m -test.run '^Test(VNCPluginDirect|VNCPluginPersistentTLS|DeleteSiteCancelsVNCNegotiation)$'
+run_cases direct "TestVNCDirect TestVNCPersistentTLS TestDeleteSiteCancelsVNCNegotiation" "$target/gateway.test" -test.v -test.timeout 2m -test.run '^Test(VNCDirect|VNCPersistentTLS|DeleteSiteCancelsVNCNegotiation)$'
 run_cases gateway TestDesktopSSHGateway "$target/gateway.test" -test.v -test.timeout 2m -test.run '^TestDesktopSSHGateway$'
 go test -mod=readonly -tags "$tags" -race -c -o "$target/panes.test" ./internal/desktop/views/ssh
 run_cases panes "TestMixedRemoteWorkspace TestFourDesktopPanes TestDesktopReconnects TestDesktopRemoteLogout" \

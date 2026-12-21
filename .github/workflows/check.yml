@@ -84,7 +84,6 @@ jobs:
           cargo clippy --locked --all-features --all-targets --manifest-path native/rdp/Cargo.toml -- -D warnings
           python3 -B tools/build/native.py --rdp-only
           BURROW_RDP_LIB="$PWD/resources/linux-$(go env GOHOSTARCH)/burrow_rdp.so" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
-          python3 -B test/e2e/plugins/run.py --without-native-mesh
 
       - name: 检查语言资源
         run: |
@@ -143,7 +142,6 @@ jobs:
           export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
           cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
           BURROW_RDP_LIB="$PWD/resources/darwin-$(go env GOHOSTARCH)/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
-          python3 -B test/e2e/plugins/run.py --without-native-mesh
 
       - name: 检查 macOS 编译与测试
         run: |
@@ -185,7 +183,6 @@ jobs:
           export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
           cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
           BURROW_RDP_LIB="$(pwd -W)/resources/windows-$(go env GOHOSTARCH)/burrow_rdp.dll" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
-          python -B test/e2e/plugins/run.py --without-native-mesh
 
       - name: 检查 Windows 编译与测试
         run: |

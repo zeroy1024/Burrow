@@ -17,7 +17,6 @@ if _check_dir not in sys.path:
 
 from repo_rules import check_runtime_binaries
 from mesh import mygo_env
-from plugins import check_core
 config = json.loads((project_root / "mygo.json").read_text(encoding="utf-8"))
 parser = argparse.ArgumentParser(description="Build the macOS APP, DMG, and ZIP")
 parser.add_argument("--arch", choices=("amd64", "arm64"))
@@ -65,10 +64,9 @@ for filename, magic in (("Assets.car", b"BOMStore"), ("AppIcon.icns", b"icns")):
     with (resources / filename).open("rb") as icon:
         if icon.read(len(magic)) != magic:
             raise RuntimeError(f"Invalid macOS icon resource: {filename}")
-check_core(app_path)
-update = output_dir / f"{config['slug']}-{config['version']}-darwin-{arch}.tar.gz"
-if update.is_file():
-    check_core(update)
+for library in ("libeasytier_core.dylib", "libzt.dylib", "burrow_rdp.dylib"):
+    if not (resources / library).is_file():
+        raise FileNotFoundError(f"macOS runtime artifact missing: {resources / library}")
 check_runtime_binaries([app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")])
 
 if not args.build_only:
@@ -100,5 +98,4 @@ if not args.build_only:
         ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app_path), str(zip_path)],
         check=True,
     )
-    check_core(zip_path)
     print(f"Created {zip_path}")

@@ -2070,10 +2070,7 @@ def main():
     env = dict(os.environ, BURROW_INTEGRATION_CONFIG=str(config_root), MYGO_AUTOMATION=str(run_dir / "native.sock"))
     env.setdefault("GOCACHE", str(Path(tempfile.gettempdir()) / f"burrow-go-cache-{os.getuid()}"))
     if args.coverage:
-        env["BURROW_DEV_PLUGIN_DIR"] = str(run_dir / "plugins")
-        subprocess.run([sys.executable, "-B", "tools/build/plugins.py", "--dev", "--only", "wireguard",
-                        "--out", env["BURROW_DEV_PLUGIN_DIR"]], cwd=repo, env=env, check=True)
-        env["GOFLAGS"] = (env.get("GOFLAGS", "") + " -tags=ts_omit_logtail,burrow_dev_plugins").strip()
+        env["GOFLAGS"] = (env.get("GOFLAGS", "") + " -tags=ts_omit_logtail").strip()
     bundle = build_native_bundle(repo, args.template or macos_template_path(), overlay, run_dir, env)
     mode = ("migration" if args.migration else "coverage" if args.coverage else "core-e2e" if args.core_e2e else
             "file-protocols" if args.file_protocols else "concurrent-split" if args.concurrent_split else "terminal")

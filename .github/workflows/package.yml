@@ -160,9 +160,6 @@ jobs:
         run: |
           : "${MYGO_UPDATER_PRIVATE_KEY:?Configure the MYGO_UPDATER_PRIVATE_KEY repository secret}"
           mise run build -- --platform windows/amd64,windows/arm64
-          for arch in amd64 arm64; do
-            python3 -B tools/build/plugins.py --platform windows --arch "$arch" --offline
-          done
 
       - name: 校验安装程序内容与更新文件
         run: |
@@ -180,11 +177,10 @@ jobs:
                   raise SystemExit(f"Missing or empty installer: {installer}")
               with tempfile.TemporaryDirectory(prefix=f"burrow-installer-{arch}-") as directory:
                   subprocess.run(["7z", "x", "-y", f"-o{directory}", str(installer)], check=True)
-                  for filename in ("libzt.dll", "libeasytier_core.dll", "burrow_rdp.dll",
-                                   "rdp-dependencies.json", "rdp-licenses.txt"):
+                  for filename in ("rdp-dependencies.json", "rdp-licenses.txt"):
                       if (Path(directory) / filename).exists():
-                          raise SystemExit(f"Optional runtime bundled in the installer: {filename}")
-                  for filename in (f"{config['name']}.exe", "ghostty-vt.dll", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+                          raise SystemExit(f"Build metadata bundled in the installer: {filename}")
+                  for filename in (f"{config['name']}.exe", "ghostty-vt.dll", "libzt.dll", "libeasytier_core.dll", "burrow_rdp.dll", "LICENSE", "THIRD_PARTY_NOTICES.md"):
                       if (Path(directory) / filename).read_bytes() != (output / filename).read_bytes():
                           raise SystemExit(f"Installed runtime differs: {filename}")
               manifest = json.loads((output / f"update-windows-{arch}.json").read_text(encoding="utf-8"))
@@ -286,8 +282,6 @@ jobs:
             build/windows-*/*.tar.gz
             build/windows-*/*.delta
             build/windows-*/update-*.json
-            build/plugins/windows-*/*.zip
-            build/plugins/windows-*/plugins-*.json
           if-no-files-found: error
           retention-days: 14
 
@@ -348,7 +342,6 @@ jobs:
         run: |
           command -v protoc || brew install protobuf
           python3 -B tools/build/native.py --platform darwin --arch arm64
-          python3 -B test/e2e/plugins/run.py
 
       - name: 构建 macOS 应用与更新归档
         env:
@@ -356,7 +349,6 @@ jobs:
         run: |
           : "${MYGO_UPDATER_PRIVATE_KEY:?Configure the MYGO_UPDATER_PRIVATE_KEY repository secret}"
           python3 -B tools/build/build-macos.py --arch arm64 --build-only
-          python3 -B tools/build/plugins.py --platform darwin --arch arm64 --offline
 
       - name: 打包 macOS DMG 与 ZIP
         run: uv run --script tools/build/build-macos.py --arch arm64 --dmg-only
@@ -390,10 +382,12 @@ jobs:
               if got_fp != want_fp:
                   raise SystemExit(f"Signing identity fingerprint {got_fp} != expected {want_fp}")
           resources = app_path / "Contents" / "Resources"
-          for filename in ("burrow_rdp.dylib", "libeasytier_core.dylib", "libzt.dylib",
-                           "rdp-dependencies.json", "rdp-licenses.txt"):
+          for filename in ("rdp-dependencies.json", "rdp-licenses.txt"):
               if (resources / filename).exists():
-                  raise SystemExit(f"Optional runtime bundled in the app: {filename}")
+                  raise SystemExit(f"Build metadata bundled in the app: {filename}")
+          for filename in ("burrow_rdp.dylib", "libeasytier_core.dylib", "libzt.dylib"):
+              if not (resources / filename).is_file():
+                  raise SystemExit(f"Native runtime missing from the app: {filename}")
           for filename in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
               if (resources / filename).read_bytes() != Path(filename).read_bytes():
                   raise SystemExit(f"Bundled license differs: {filename}")
@@ -498,8 +492,6 @@ jobs:
             build/darwin-arm64/*.tar.gz
             build/darwin-arm64/*.delta
             build/darwin-arm64/update-*.json
-            build/plugins/darwin-arm64/*.zip
-            build/plugins/darwin-arm64/plugins-*.json
           if-no-files-found: error
           retention-days: 14
 
@@ -560,9 +552,6 @@ jobs:
           expected = [f"burrow-{version}-arm64.dmg", f"burrow-setup-{version}-amd64.exe", f"burrow-setup-{version}-arm64.exe"]
           shared_notes = None
           for target in ("darwin-arm64", "windows-amd64", "windows-arm64"):
-              expected.extend((f"plugins-{target}.json", f"burrow-offline-plugins-{version}-{target}.zip"))
-              for plugin in ("wireguard", "easytier", "zerotier", "tailscale", "jumpserver", "rdp", "vnc"):
-                  expected.append(f"burrow-plugin-{plugin}-{version}-{target}.zip")
               manifest = json.loads(Path(f"update-{target}.json").read_text(encoding="utf-8"))
               if manifest["version"] != version:
                   raise SystemExit(f"Update manifest version differs from the tag: {target}")
@@ -605,7 +594,6 @@ jobs:
             *) echo "Release $BURROW_RELEASE_TAG is already published" >&2; exit 1 ;;
           esac
           shopt -s extglob
-          gh release upload "$BURROW_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber -- !(update-*.json|plugins-*.json)
-          gh release upload "$BURROW_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber -- plugins-*.json
+          gh release upload "$BURROW_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber -- !(update-*.json)
           # Manifests last: apps must never see a manifest whose files are missing.
           gh release upload "$BURROW_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber -- update-*.json

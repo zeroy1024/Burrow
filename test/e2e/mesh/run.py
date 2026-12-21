@@ -6,10 +6,13 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
+sys.path.insert(0, str(ROOT / "tools/build"))
+from mesh import TS_OMIT_TAGS
 SANDBOX = ["sandbox-exec", "-f", HERE / "loopback.sb"]
 PEER = "github.com/easytier/easytier/easytier-go@v0.0.0-20261215164037-f7d6fc8787a8"
 
@@ -26,15 +29,14 @@ def build(directory, *, race=False, target=None):
     if target:
         env.update(GOOS="linux", GOARCH=target)
     subprocess.run(["go", "mod", "edit", "-require=" + PEER], cwd=src, env=env, check=True)
-    command = ["go", "test", "-c", "-tags=integration,ts_omit_logtail,pluginbenchmark"]
-    subprocess.run([*command, "-mod=mod", "-o", directory / "peer.test", "."], cwd=src, env=env, check=True)
+    subprocess.run(["go", "test", "-c", "-tags=integration,ts_omit_logtail", "-mod=mod", "-o", directory / "peer.test", "."],
+                   cwd=src, env=env, check=True)
+    tags = "integration," + ",".join(TS_OMIT_TAGS)
+    command = ["go", "test", "-c", "-tags=" + tags]
     if race:
         env["CGO_ENABLED"] = "1"
         command.append("-race")
-    for kind in ("tailscale", "easytier", "zerotier"):
-        out = directory / "MacOS" / ("plugin-" + kind)
-        subprocess.run(["go", "build", "-tags=ts_omit_logtail", "-o", out, "./cmd/plugin-" + kind],
-                       cwd=ROOT, env=env, check=True)
+    (directory / "MacOS").mkdir(parents=True, exist_ok=True)
     for package in ("internal/infra/mesh", "internal/app"):
         out = directory / "MacOS" / (Path(package).name + ".test")
         subprocess.run([*command, "-o", out, "./" + package], cwd=ROOT, env=env, check=True)

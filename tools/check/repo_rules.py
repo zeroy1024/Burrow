@@ -36,8 +36,7 @@ NATIVE_PATHS = (
 )
 SHARED_ALL_LAYER_PATHS = (
     "sdk/",
-    "internal/app/", "internal/domain/plugin/", "internal/service/plugins/",
-    "internal/infra/pluginrpc/", "cmd/plugin-", "cmd/pluginpack/", "test/e2e/plugins/",
+    "internal/app/", "internal/domain/extension/",
     "internal/domain/errcode/",
     "internal/infra/vault/",
     "internal/infra/store/",
@@ -48,7 +47,7 @@ SHARED_ALL_LAYER_PATHS = (
 )
 SHARED_ALL_LAYER_FILES = {"go.mod", "go.sum", "mygo.json", "main.go"}
 SHARED_NATIVE_TEST_PATHS = {
-    "tools/check/gate.py", "tools/build/plugins.py", "test/e2e/ssh-integration-server.py", "test/e2e/ssh-integration-ui.py",
+    "tools/check/gate.py", "test/e2e/ssh-integration-server.py", "test/e2e/ssh-integration-ui.py",
 }
 SECTION = re.compile(r"^##[ \t]+(.+?)\s*$", re.MULTILINE)
 RELEASE_HEADING = re.compile(r"(\S+) - (\d{4}-\d{2}-\d{2})")

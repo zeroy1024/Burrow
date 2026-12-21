@@ -72,16 +72,12 @@ func goBinaryPath() string {
 func TestPackageLayerBoundaries(t *testing.T) {
 	pkgLayers := map[string]archLayer{
 		"sdk/contract": layerL0Domain,
-		"sdk":          layerL0Domain,
 		"sdk/errcode":  layerL0Domain,
 		"sdk/asset":    layerL0Domain,
 		"sdk/wgconfig": layerL0Domain,
-		"sdk/site":     layerL1Infra,
-		"sdk/gateway":  layerL1Infra,
-		"sdk/rpc":      layerL1Infra,
 		"sdk/desktop":  layerL0Domain,
 		// L0Domain: Go stdlib + L0Domain only.
-		"internal/domain/plugin":    layerL0Domain,
+		"internal/domain/extension": layerL0Domain,
 		"internal/domain/remote":    layerL0Domain,
 		"internal/domain/asset":     layerL0Domain,
 		"internal/domain/errcode":   layerL0Domain,
@@ -105,7 +101,6 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/infra/hostinfo":    layerL1Infra,
 		"internal/infra/localfs":     layerL1Infra,
 		"internal/infra/netstats":    layerL1Infra,
-		"internal/infra/pluginrpc":   layerL1Infra,
 		"internal/infra/tsnode":      layerL1Infra,
 		"internal/infra/wgconfig":    layerL1Infra,
 		"internal/infra/overlaynode": layerL1Infra,
@@ -122,7 +117,6 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/service/remotedesktop": layerL2Service,
 		"internal/service/jumpserver":    layerL2Service,
 		"internal/service/catalog":       layerL2Service,
-		"internal/service/plugins":       layerL2Service,
 		"internal/service/conn":          layerL2Service,
 		"internal/service/monitor":       layerL2Service,
 		"internal/service/transfer":      layerL2Service,
@@ -418,72 +412,40 @@ func TestHostinfoAvoidsGOOSFilenameSuffixes(t *testing.T) {
 	}
 }
 
-func allowsWireGuardPackage(id, dep string) bool {
-	// Tailscale's Windows network monitor and DNS code use this IP Helper
-	// API wrapper. The WireGuard engine remains exclusive to its worker.
-	return id == "wireguard" || id == "tailscale" && dep == "golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
-}
-
-func TestWireGuardPackageBoundary(t *testing.T) {
-	const prefix = "golang.zx2c4.com/wireguard/"
-	const helper = prefix + "windows/tunnel/winipcfg"
-	if !allowsWireGuardPackage("tailscale", helper) || !allowsWireGuardPackage("wireguard", prefix+"device") {
-		t.Fatal("required network dependency rejected")
-	}
-	if allowsWireGuardPackage("tailscale", prefix+"device") || allowsWireGuardPackage("tailscale", prefix+"windows/tunnel") ||
-		allowsWireGuardPackage("jumpserver", helper) || allowsWireGuardPackage(modulePrefix, helper) {
-		t.Fatal("Windows helper exception leaked across package or provider boundaries")
-	}
-}
-
-// The desktop can render saved metadata without linking protocol engines.
-// A provider may import host contracts, never a sibling implementation.
-func TestPluginDependencyBoundaries(t *testing.T) {
-	out, err := exec.Command(goBinaryPath(), "list", "-f", `{{.ImportPath}} {{join .Deps " "}}`, ".", "./cmd/...").CombinedOutput()
+// Verify that protocol engines stay properly encapsulated within their infra/service
+// boundaries and never leak into L0Domain, Design, or UI toolkit/locales/vt packages.
+func TestProtocolEngineEncapsulation(t *testing.T) {
+	out, err := exec.Command(
+		goBinaryPath(), "list", "-deps",
+		"./internal/domain/...",
+		"./internal/design/...",
+		"./internal/desktop/uikit/...",
+		"./internal/desktop/locales/...",
+		"./internal/desktop/vt/...",
+	).CombinedOutput()
 	if err != nil {
-		t.Fatalf("list plugin dependencies: %v\n%s", err, out)
+		t.Fatalf("list domain/design/ui-base dependencies: %v\n%s", err, out)
 	}
-	allowed := map[string][]string{
-		"infra/guacamole":    {"jumpserver"},
-		"infra/mesh":         {"easytier", "zerotier"},
-		"infra/tsnode":       {"tailscale"},
-		"infra/wggateway":    {"wireguard"},
-		"infra/rdp":          {"rdp"},
-		"infra/vnc":          {"vnc"},
-		"infra/lion":         {"jumpserver"},
-		"infra/koko":         {"jumpserver"},
-		"infra/jumpserver":   {"jumpserver"},
-		"service/jumpserver": {"jumpserver"},
+	forbidden := []string{
+		modulePrefix + "internal/infra/wggateway",
+		modulePrefix + "internal/infra/mesh",
+		modulePrefix + "internal/infra/tsnode",
+		modulePrefix + "internal/infra/rdp",
+		modulePrefix + "internal/infra/vnc",
+		modulePrefix + "internal/service/jumpserver",
+		"tailscale.com/",
+		"golang.zx2c4.com/wireguard/",
+		"gvisor.dev/gvisor/",
 	}
-	seen := map[string]bool{}
-	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-		parts := strings.Fields(line)
-		if len(parts) < 2 {
-			t.Fatalf("invalid dependency list: %.80s", line)
+	for dep := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		dep = strings.TrimSpace(dep)
+		if dep == "" {
+			continue
 		}
-		id := strings.TrimPrefix(parts[0], modulePrefix+"cmd/plugin-")
-		seen[id] = true
-		for _, dep := range parts[1:] {
-			if strings.HasPrefix(parts[0], modulePrefix+"cmd/plugin-") && strings.HasPrefix(dep, modulePrefix+"internal/") && allowed[strings.TrimPrefix(dep, modulePrefix+"internal/")] == nil {
-				t.Errorf("%s must build with its own engine and the public SDK, found %s", id, dep)
+		for _, bad := range forbidden {
+			if dep == bad || strings.HasPrefix(dep, bad) {
+				t.Errorf("protocol engine leaked into domain/design/ui-base: %s", dep)
 			}
-			if owners := allowed[strings.TrimPrefix(dep, modulePrefix+"internal/")]; owners != nil && !slices.Contains(owners, id) {
-				t.Errorf("%s links an external provider %s", parts[0], dep)
-			}
-			if id != "tailscale" && strings.HasPrefix(dep, "tailscale.com/") ||
-				strings.HasPrefix(dep, "golang.zx2c4.com/wireguard/") && !allowsWireGuardPackage(id, dep) ||
-				id != "wireguard" && id != "tailscale" && strings.HasPrefix(dep, "gvisor.dev/gvisor/") {
-				t.Errorf("%s links an unrelated network stack %s", parts[0], dep)
-			}
-			if strings.HasPrefix(parts[0], modulePrefix+"cmd/plugin-") &&
-				(isMygoImport(dep) || dep == modulePrefix+"internal/app" || dep == modulePrefix+"internal/infra/vault" || dep == modulePrefix+"internal/infra/store") {
-				t.Errorf("%s imports host-private package %s", parts[0], dep)
-			}
-		}
-	}
-	for _, id := range []string{"wireguard", "easytier", "zerotier", "tailscale", "jumpserver", "rdp", "vnc"} {
-		if !seen[id] {
-			t.Errorf("missing independent provider executable for %s", id)
 		}
 	}
 }

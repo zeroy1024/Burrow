@@ -1,4 +1,4 @@
-"""Stage architecture-specific libraries for official plugin packages."""
+"""Stage architecture-specific native libraries bundled with Burrow."""
 import argparse
 import json
 import subprocess

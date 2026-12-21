@@ -46,19 +46,15 @@ def main():
                  str(ROOT / "test" / "e2e" / directory)],
                 check=True, cwd=ROOT, env=site.env,
             )
-        plugins = cache / site.name
-        subprocess.run(["python3", "-B", "tools/build/plugins.py", "--dev", "--integration",
-                        "--out", str(plugins), "--only", "jumpserver"], cwd=ROOT, env=dict(
-                        os.environ, GOCACHE=site.env["GOCACHE"]), check=True)
         site.start()
         # Separate processes isolate the UI fixture's temporary TLS root.
         # Run the lower-level suite last as it revokes all test asset grants.
         for package, case in (("desktop/shell", "TestJumpServerWorkspace"),
                               ("infra/jumpserver", "TestRealJumpServer")):
             result = subprocess.run(
-                ["go", "test", "-mod=readonly", "-race", "-tags=jumpserverintegration,ts_omit_logtail,burrow_dev_plugins",
+                ["go", "test", "-mod=readonly", "-race", "-tags=jumpserverintegration,ts_omit_logtail",
                  "-timeout=5m", "-count=1", "-run", f"^{case}$", "-v", "./internal/" + package],
-                cwd=ROOT, env=dict(os.environ, BURROW_JMS_PROJECT=site.name, BURROW_DEV_PLUGIN_DIR=str(plugins), GOCACHE=site.env["GOCACHE"]),
+                cwd=ROOT, env=dict(os.environ, BURROW_JMS_PROJECT=site.name, GOCACHE=site.env["GOCACHE"]),
                 stdout=subprocess.PIPE, text=True,
             )
             print(result.stdout, end="", flush=True)
