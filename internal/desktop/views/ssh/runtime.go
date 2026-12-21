@@ -66,7 +66,7 @@ func (session *remoteSession) sshHandle() *app.TerminalSession {
 
 func (v *View) supportsSSHControls() bool {
 	tab := v.currentTab()
-	return tab == nil || tab.Focused == nil || tab.Focused.localSSH()
+	return tab != nil && tab.Focused != nil && tab.Focused.localSSH()
 }
 
 func (v *View) connectSession(session *remoteSession) { v.startSession(session, true) }

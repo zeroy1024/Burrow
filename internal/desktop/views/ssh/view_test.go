@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/internal/app"
 	"github.com/zeroy1024/Burrow/internal/desktop/host"
+	"github.com/zeroy1024/Burrow/internal/desktop/locales"
 	"github.com/zeroy1024/Burrow/internal/desktop/uikit"
 	"github.com/zeroy1024/Burrow/internal/domain/profile"
 	svccatalog "github.com/zeroy1024/Burrow/internal/service/catalog"
@@ -235,6 +236,61 @@ func TestRenderWorkspaceFillsHeightBesideSidebar(t *testing.T) {
 	}
 	if wantW := float32(winW-sidebarW-8-padEnd) - (v.tokens().Size.StatsPanel + 8); areaBounds.W != wantW {
 		t.Fatalf("terminal+status workspace width = %.1f, want %.1f (area=%+v)", areaBounds.W, wantW, areaBounds)
+	}
+}
+
+func TestSSHTitleBarActionsHiddenWithoutLocalSSHSession(t *testing.T) {
+	v := New(Deps{})
+	defer v.Close()
+
+	render := func() *ui.Tester {
+		tt := ui.NewTester(func(c *ui.Context) {
+			uikit.Install(c)
+			uikit.TitleBar(c).Children(func() {
+				uikit.TitleBarActions(c).Children(func() { v.RenderTitleBarActions(c) })
+			})
+		}, 600, 80)
+		tt.Frame()
+		return tt
+	}
+
+	hasButton := func(tt *ui.Tester, label string) bool {
+		_, ok := tt.AccessByRole(ui.RoleToggleButton, label)
+		return ok
+	}
+
+	monitorLabel := locales.T("messageServerMonitoring")
+	forwardLabel := locales.T("forwardTitle")
+
+	// Empty state: neither monitoring nor port forwarding button should render.
+	v.ToggleStatus()
+	if v.StatusVisible() {
+		t.Fatal("StatusVisible() = true with no open session")
+	}
+	empty := render()
+	if hasButton(empty, monitorLabel) || hasButton(empty, forwardLabel) {
+		t.Fatalf("expected SSH action buttons hidden when no session is open, got access=%+v", empty.AccessAll())
+	}
+
+	// Local SSH session: both buttons should render.
+	v.OpenEndpoint(profile.Endpoint{Name: "app-01", Host: "10.0.0.1", Port: 22, User: "root"}, "")
+	open := render()
+	if !hasButton(open, monitorLabel) || !hasButton(open, forwardLabel) {
+		t.Fatalf("expected SSH action buttons visible for local SSH session, got access=%+v", open.AccessAll())
+	}
+
+	// Closing the session hides both buttons and collapses the status sidebar again.
+	v.ToggleStatus()
+	if !v.StatusVisible() {
+		t.Fatal("StatusVisible() = false after ToggleStatus on local SSH session")
+	}
+	v.closeTab(0)
+	if v.StatusVisible() {
+		t.Fatal("StatusVisible() = true after closing last SSH session")
+	}
+	closed := render()
+	if hasButton(closed, monitorLabel) || hasButton(closed, forwardLabel) {
+		t.Fatalf("expected SSH action buttons hidden after closing session, got access=%+v", closed.AccessAll())
 	}
 }
 
