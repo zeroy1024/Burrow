@@ -99,12 +99,24 @@ def build_easy(system, arch, host_arch, env):
     target_dir = CACHE / f"target-{system}"
     env["CARGO_TARGET_DIR"] = str(target_dir)
     env.setdefault("RUSTUP_TOOLCHAIN", "stable")
-    if "PROTOC" not in env and not shutil.which("protoc"):
-        proto = next((Path.home() / ".cargo/registry/src").glob("*/protoc-bin-vendored-macos-aarch_64-3.2.0/bin/protoc"), None) if system == "darwin" and host_arch == "arm64" else None
-        if not proto:
-            raise RuntimeError("Install protoc or set PROTOC before building EasyTier")
-        env["PROTOC"] = str(proto)
-        env["PROTOC_INCLUDE"] = str(proto.parent.parent / "include")
+    if "PROTOC" not in env:
+        protoc = shutil.which("protoc")
+        if system == "windows" and protoc:
+            # Chocolatey installs a shim under bin/protoc.exe without the sibling include/ tree.
+            choco_root = Path(protoc).resolve().parents[1] / "lib" / "protoc"
+            if choco_root.is_dir():
+                real_protoc = next(choco_root.rglob("protoc.exe"), None)
+                descriptor = next(choco_root.rglob("google/protobuf/descriptor.proto"), None)
+                if real_protoc:
+                    env["PROTOC"] = str(real_protoc)
+                if descriptor:
+                    env.setdefault("PROTOC_INCLUDE", str(descriptor.parents[2]))
+        elif not protoc:
+            proto = next((Path.home() / ".cargo/registry/src").glob("*/protoc-bin-vendored-macos-aarch_64-3.2.0/bin/protoc"), None) if system == "darwin" and host_arch == "arm64" else None
+            if not proto:
+                raise RuntimeError("Install protoc or set PROTOC before building EasyTier")
+            env["PROTOC"] = str(proto)
+            env["PROTOC_INCLUDE"] = str(proto.parent.parent / "include")
     target = []
     output = target_dir
     if arch != host_arch:

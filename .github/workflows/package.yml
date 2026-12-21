@@ -106,6 +106,11 @@ jobs:
       - name: 准备原生依赖并编译校验
         run: |
           choco install protoc -y --no-progress
+          $protoc = Get-ChildItem 'C:\ProgramData\chocolatey\lib\protoc' -Recurse -Filter protoc.exe | Select-Object -First 1
+          $descriptor = Get-ChildItem 'C:\ProgramData\chocolatey\lib\protoc' -Recurse -Filter descriptor.proto | Where-Object { $_.FullName -like '*\google\protobuf\descriptor.proto' } | Select-Object -First 1
+          if (-not $protoc -or -not $descriptor) { throw "Could not locate protoc.exe and google/protobuf/descriptor.proto under Chocolatey" }
+          $env:PROTOC = $protoc.FullName
+          $env:PROTOC_INCLUDE = Split-Path (Split-Path $descriptor.DirectoryName -Parent) -Parent
           if (Test-Path 'C:\Strawberry\perl\bin\perl.exe') { $env:PATH = "C:\Strawberry\perl\bin;$env:PATH" }
           perl -e 'die "OpenSSL MSVC requires native Perl" unless $^O eq "MSWin32"'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -149,6 +154,11 @@ jobs:
       - name: 准备原生依赖并编译校验
         run: |
           choco install protoc -y --no-progress
+          $protoc = Get-ChildItem 'C:\ProgramData\chocolatey\lib\protoc' -Recurse -Filter protoc.exe | Select-Object -First 1
+          $descriptor = Get-ChildItem 'C:\ProgramData\chocolatey\lib\protoc' -Recurse -Filter descriptor.proto | Where-Object { $_.FullName -like '*\google\protobuf\descriptor.proto' } | Select-Object -First 1
+          if (-not $protoc -or -not $descriptor) { throw "Could not locate protoc.exe and google/protobuf/descriptor.proto under Chocolatey" }
+          $env:PROTOC = $protoc.FullName
+          $env:PROTOC_INCLUDE = Split-Path (Split-Path $descriptor.DirectoryName -Parent) -Parent
           if (Test-Path 'C:\Strawberry\perl\bin\perl.exe') {
             $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
           } else {
@@ -311,7 +321,7 @@ jobs:
     name: macOS Intel 原生运行库与实库校验
     needs: verify
     runs-on: macos-15-intel
-    timeout-minutes: 50
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -352,7 +362,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:

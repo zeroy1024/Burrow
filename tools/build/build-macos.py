@@ -56,9 +56,29 @@ if not args.dmg_only:
             check=True,
         )
 
-    # actool requires full Xcode. Respect explicit and xcode-select choices
-    # without changing the machine's default Command Line Tools.
+    # actool requires full Xcode 26+ to compile AppIcon.icon. Prefer an installed
+    # Xcode 26+ bundle when DEVELOPER_DIR is unset without altering global defaults.
     env = mygo_env()
+    if "DEVELOPER_DIR" not in env:
+        for candidate in sorted(Path("/Applications").glob("Xcode*.app"), reverse=True):
+            dev_dir = candidate / "Contents/Developer"
+            if not (dev_dir / "usr/bin/actool").is_file():
+                continue
+            ver = subprocess.run(
+                ["xcodebuild", "-version"],
+                env={**env, "DEVELOPER_DIR": str(dev_dir)},
+                capture_output=True,
+                text=True,
+            )
+            first = ver.stdout.splitlines()[0] if ver.stdout else ""
+            if first.startswith("Xcode "):
+                try:
+                    major = int(first.split()[1].split(".")[0])
+                except ValueError:
+                    major = 0
+                if major >= 26:
+                    env["DEVELOPER_DIR"] = str(dev_dir)
+                    break
     if "DEVELOPER_DIR" not in env and subprocess.run(
         ["xcrun", "--find", "actool"], capture_output=True
     ).returncode:
