@@ -72,7 +72,7 @@ Enable the [local MCP server](docs/mcp.md) and issue a separate key to each trus
 
 ### Reach a private network or forward a port
 
-- **Gateways** control how Burrow reaches a host. Chain SSH jump hosts and SOCKS5 proxies. After installing the corresponding [plugin](docs/plugins.md), start a route with [WireGuard](docs/wireguard.md) or [EasyTier, ZeroTier, or Tailscale](docs/mesh-gateways.md) without installing a system VPN client. Terminals, transfers, and MCP use the same routing settings. Set a default or override it per connection. These gateways route only Burrow traffic.
+- **Gateways** control how Burrow reaches a host. Chain SSH jump hosts and SOCKS5 proxies out of the box. Enable the corresponding [extension](docs/plugins.md) to start a route with [WireGuard](docs/wireguard.md) or [EasyTier, ZeroTier, or Tailscale](docs/mesh-gateways.md) without installing a system VPN client. Terminals, transfers, and MCP use the same routing settings. Set a default or override it per connection. These gateways route only Burrow traffic.
 - **[SSH port forwarding](docs/session-settings.md#ssh-port-forwarding)** lets a local app reach a service through an open SSH connection. For example, point a database client at `127.0.0.1:15432` to reach `atlas-db:5432` through `atlas-api`. You can also run a local SOCKS5 proxy. Forwarding stops when SSH disconnects.
 
 <details>
@@ -128,7 +128,7 @@ Consider a **file upload**. Dragging a file into a remote pane creates a [deskto
 | Work on a remote host | [Files and transfers](docs/file-transfer.md) · [Terminal themes](docs/terminal-themes.md) · [Server monitoring](docs/monitoring.md) |
 | Manage access and local data | [MCP setup and approvals](docs/mcp.md) · [Data and credentials](docs/storage.md) |
 
-Install WireGuard, EasyTier, ZeroTier, Tailscale, JumpServer, RDP or VNC under **Settings → Plugins**. JumpServer handles managed RDP and VNC sessions without either direct desktop plugin. See [Plugins](docs/plugins.md) and [Remote session setup](docs/remote-sessions-validation.md).
+Direct SSH, SFTP/FTP, RDP, and VNC are built in and always available. Enable optional built-in extensions (WireGuard, EasyTier, ZeroTier, Tailscale, and JumpServer) on demand under **Settings → Extensions**. See [Extensions](docs/plugins.md) and [Remote session setup](docs/remote-sessions-validation.md).
 
 ## Run from source
 

@@ -72,7 +72,7 @@ macOS 是主要开发平台，应用使用自签名，未经过 Apple 公证。W
 
 ### 通过网关连接内网，或把端口转到本机
 
-- **连接网关** 决定如何到达目标主机。可串联 SSH 跳板和 SOCKS5 代理，安装对应[插件](docs/plugins.zh.md)后，第一跳支持 [WireGuard](docs/wireguard.zh.md)、[EasyTier、ZeroTier 和 Tailscale](docs/mesh-gateways.zh.md)，无需安装系统 VPN 客户端。终端、文件传输和 MCP 共用路由设置，支持应用默认值和单独指定。组网仅影响 Burrow 的流量。
+- **连接网关** 决定如何到达目标主机。开箱支持串联 SSH 跳板和 SOCKS5 代理；在「设置 → 拓展功能」启用对应[拓展](docs/plugins.zh.md)后，第一跳支持 [WireGuard](docs/wireguard.zh.md)、[EasyTier、ZeroTier 和 Tailscale](docs/mesh-gateways.zh.md)，无需安装系统 VPN 客户端。终端、文件传输和 MCP 共用路由设置，支持应用默认值和单独指定。组网仅影响 Burrow 的流量。
 - **[SSH 端口转发](docs/session-settings.zh.md#ssh-端口转发)** 让本机应用通过已有的 SSH 连接访问远端服务。例如，让数据库客户端连接 `127.0.0.1:15432`，由 `atlas-api` 转到 `atlas-db:5432`。也可以启动本地 SOCKS5 代理。SSH 断开时，转发随之停止。
 
 <details>
@@ -128,7 +128,7 @@ Burrow 用 Go 编写。[启动入口](main.go)在同一个进程中组装[桌面
 | 操作远程主机 | [文件管理与传输](docs/file-transfer.zh.md) · [终端与配色](docs/terminal-themes.zh.md) · [服务器监控](docs/monitoring.zh.md) |
 | 授权和本地数据 | [MCP 接入与审批](docs/mcp.zh.md) · [数据与凭据](docs/storage.zh.md) |
 
-在 **设置 → 插件** 按需安装 WireGuard、EasyTier、ZeroTier、Tailscale、JumpServer、RDP 或 VNC。通过 JumpServer 访问 RDP 或 VNC 资产只需 JumpServer 插件。详见[插件架构与安装](docs/plugins.zh.md)和[远程会话配置与验收](docs/remote-sessions-validation.zh.md)。
+直连 SSH、SFTP/FTP、RDP 与 VNC 均为核心内置能力，开箱可用；WireGuard、EasyTier、ZeroTier、Tailscale 与 JumpServer 可在 **设置 → 拓展功能** 按需启用。详见[拓展功能说明](docs/plugins.zh.md)和[远程会话配置与验收](docs/remote-sessions-validation.zh.md)。
 
 ## 从源码运行
 
