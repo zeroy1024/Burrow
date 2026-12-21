@@ -104,13 +104,15 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
-      GOCACHE: ${{ runner.temp }}/burrow-go-build
-      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: 配置 Go 缓存目录
+        run: |
+          printf 'GOCACHE=%s/burrow-go-build\nGOMODCACHE=%s/burrow-go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -219,13 +221,15 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
-      GOCACHE: ${{ runner.temp }}/burrow-go-build
-      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: 配置 Go 缓存目录
+        run: |
+          printf 'GOCACHE=%s/burrow-go-build\nGOMODCACHE=%s/burrow-go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -301,13 +305,15 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
-      GOCACHE: ${{ runner.temp }}/burrow-go-build
-      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: 配置 Go 缓存目录
+        run: |
+          printf 'GOCACHE=%s/burrow-go-build\nGOMODCACHE=%s/burrow-go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -377,13 +383,15 @@ jobs:
     env:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
-      GOCACHE: ${{ runner.temp }}/burrow-go-build
-      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: 配置 Go 缓存目录
+        run: |
+          printf 'GOCACHE=%s/burrow-go-build\nGOMODCACHE=%s/burrow-go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -454,13 +462,15 @@ jobs:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
       CGO_ENABLED: '0'
-      GOCACHE: ${{ runner.temp }}/burrow-go-build
-      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: 配置 Go 缓存目录
+        run: |
+          printf 'GOCACHE=%s/burrow-go-build\nGOMODCACHE=%s/burrow-go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -535,13 +545,15 @@ jobs:
       GOFLAGS: -mod=readonly
       GOTOOLCHAIN: local
       CGO_ENABLED: '0'
-      GOCACHE: ${{ runner.temp }}/burrow-go-build
-      GOMODCACHE: ${{ runner.temp }}/burrow-go-mod
     steps:
       - name: 检出代码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: 配置 Go 缓存目录
+        run: |
+          printf 'GOCACHE=%s/burrow-go-build\nGOMODCACHE=%s/burrow-go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
