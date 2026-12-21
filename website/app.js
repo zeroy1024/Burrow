@@ -8,11 +8,21 @@
   const repo = 'https://github.com/zeroy1024/Burrow';
   const verEl = $('.hero-meta .version');
   const release = (verEl ? verEl.textContent.trim() : 'v0.1.20').replace(/^v/, '');
-  const systems = [
-    ['macOS', 'Apple Silicon · macOS 13+', 'burrow-' + release + '-arm64.dmg', '.dmg', 'macOS arm64 (.dmg)'],
-    ['Windows x64', 'Intel / AMD', 'burrow-setup-' + release + '-amd64.exe', '.exe', 'Windows x64 (.exe)'],
-    ['Windows ARM64', 'ARM64', 'burrow-setup-' + release + '-arm64.exe', '.exe', 'Windows ARM64 (.exe)']
+  const releasedAssets = null;
+  const allSystems = [
+    ['macOS Apple Silicon', 'Apple Silicon · macOS 13+', 'burrow-' + release + '-arm64.dmg', '.dmg', 'macOS arm64 (.dmg)', 'mac-arm64'],
+    ['macOS Intel', 'Intel x64 · macOS 13+', 'burrow-' + release + '-amd64.dmg', '.dmg', 'macOS amd64 (.dmg)', 'mac-amd64'],
+    ['macOS Universal', 'Apple Silicon + Intel · macOS 13+', 'burrow-' + release + '-universal.dmg', '.dmg', 'macOS universal (.dmg)', 'mac-universal'],
+    ['Windows x64', 'Intel / AMD', 'burrow-setup-' + release + '-amd64.exe', '.exe', 'Windows x64 (.exe)', 'win-amd64'],
+    ['Windows ARM64', 'ARM64', 'burrow-setup-' + release + '-arm64.exe', '.exe', 'Windows ARM64 (.exe)', 'win-arm64'],
+    ['Linux x64 (.deb)', 'Debian / Ubuntu · x64', 'burrow_' + release + '_amd64.deb', '.deb', 'Linux x64 (.deb)', 'linux-amd64-deb'],
+    ['Linux x64 (.rpm)', 'Fedora / RHEL · x64', 'burrow-' + release + '-1.x86_64.rpm', '.rpm', 'Linux x64 (.rpm)', 'linux-amd64-rpm'],
+    ['Linux ARM64 (.deb)', 'Debian / Ubuntu · ARM64', 'burrow_' + release + '_arm64.deb', '.deb', 'Linux ARM64 (.deb)', 'linux-arm64-deb'],
+    ['Linux ARM64 (.rpm)', 'Fedora / RHEL · ARM64', 'burrow-' + release + '-1.aarch64.rpm', '.rpm', 'Linux ARM64 (.rpm)', 'linux-arm64-rpm']
   ];
+  const systems = Array.isArray(releasedAssets)
+    ? allSystems.filter(os => releasedAssets.includes(os[2]))
+    : allSystems;
   const params = new URLSearchParams(location.search);
   let en = !(params.get('lang') || navigator.language || 'zh').startsWith('zh');
   let theme = params.get('theme') === 'dark' ? 'dark' : 'light';
@@ -20,11 +30,23 @@
   let gwTabIdx = 0;
   const labels = all('[data-label]').map(el => [el, el.ariaLabel, el.dataset.label]);
 
+  function pickDefaultSystem(ua) {
+    const find = key => systems.findIndex(os => os[5] === key);
+    if (/Windows/.test(ua)) {
+      return find(/arm64|aarch64/i.test(ua) ? 'win-arm64' : 'win-amd64');
+    }
+    if (/Macintosh/.test(ua) && navigator.maxTouchPoints < 2) {
+      const universal = find('mac-universal');
+      return universal !== -1 ? universal : find('mac-arm64');
+    }
+    if (/Linux/.test(ua) && !/Android/.test(ua)) {
+      return find(/arm64|aarch64/i.test(ua) ? 'linux-arm64-deb' : 'linux-amd64-deb');
+    }
+    return -1;
+  }
+
   function renderDownloads() {
-    const ua = navigator.userAgent;
-    const idx = /Windows/.test(ua)
-      ? (/arm64|aarch64/i.test(ua) ? 2 : 1)
-      : (/Macintosh/.test(ua) && navigator.maxTouchPoints < 2 ? 0 : -1);
+    const idx = pickDefaultSystem(navigator.userAgent);
     const dlUrl = os => repo + '/releases/download/v' + release + '/' + os[2];
     const p1 = $('#primary-dl');
     const p2 = $('#final-primary-dl');
@@ -34,7 +56,7 @@
       p2.textContent = txt; p2.href = repo + '/releases/tag/v' + release;
     } else {
       const os = systems[idx];
-      const osShort = idx === 0 ? 'macOS' : os[0];
+      const osShort = os[5].startsWith('mac-') ? 'macOS' : os[0];
       const txt = en ? 'Download for ' + osShort : '下载 ' + osShort + ' 版';
       p1.textContent = txt; p1.href = dlUrl(os); p1.title = os[1];
       p2.textContent = txt; p2.href = dlUrl(os); p2.title = os[1];

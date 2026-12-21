@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    name: 格式、测试与跨平台编译
+    name: Linux AMD64 全检与跨平台编译
     if: github.event.deleted != true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -101,20 +101,64 @@ jobs:
           MYGO_LOCALE=en go test -timeout=10m ./...
           go build ./...
 
-      - name: 检查 Windows 双架构编译
+      - name: 检查其余五架构交叉编译
         run: |
-          for arch in amd64 arm64; do
-            GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go vet ./...
-            GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go test -exec true -run=^$ ./...
-            GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build ./...
+          for target in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64 linux/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go vet ./...
+            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go test -exec true -run=^$ ./...
+            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build ./...
           done
 
       - name: 确认依赖文件未被改写
         run: |
           git diff --exit-code -- go.mod go.sum
 
+  linux-arm64:
+    name: Linux ARM64 编译与测试
+    if: github.event.deleted != true && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: 安装系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl perl
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 检查 Linux ARM64 IronRDP 动态库
+        run: |
+          python3 -B tools/build/native.py --rdp-only
+          export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
+          cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
+          BURROW_RDP_LIB="$PWD/resources/linux-$(go env GOHOSTARCH)/burrow_rdp.so" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+
+      - name: 检查 Linux ARM64 编译与测试
+        run: |
+          go vet ./...
+          go test -tags=integration -run=^$ ./...
+          go test -race -timeout=10m ./...
+          go build ./...
+
   macos:
-    name: macOS 编译与测试
+    name: macOS ARM64 编译与测试
     if: github.event.deleted != true
     runs-on: macos-15
     timeout-minutes: 30
@@ -136,14 +180,51 @@ jobs:
           version: 2026.10.25
           cache: false
 
-      - name: 检查 macOS IronRDP 动态库
+      - name: 检查 macOS ARM64 IronRDP 动态库
         run: |
           python3 -B tools/build/native.py --rdp-only
           export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
           cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
           BURROW_RDP_LIB="$PWD/resources/darwin-$(go env GOHOSTARCH)/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
 
-      - name: 检查 macOS 编译与测试
+      - name: 检查 macOS ARM64 编译与测试
+        run: |
+          go vet ./...
+          go test -tags=integration -run=^$ ./...
+          go test -race -timeout=10m ./...
+          go build ./...
+
+  macos-amd64:
+    name: macOS Intel 编译与测试
+    if: github.event.deleted != true && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 检查 macOS Intel IronRDP 动态库
+        run: |
+          python3 -B tools/build/native.py --rdp-only
+          export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
+          cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
+          BURROW_RDP_LIB="$PWD/resources/darwin-$(go env GOHOSTARCH)/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+
+      - name: 检查 macOS Intel 编译与测试
         run: |
           go vet ./...
           go test -tags=integration -run=^$ ./...
@@ -151,7 +232,7 @@ jobs:
           go build ./...
 
   windows:
-    name: Windows 编译与测试
+    name: Windows AMD64 编译与测试
     if: github.event.deleted != true
     runs-on: windows-latest
     timeout-minutes: 30
@@ -174,17 +255,61 @@ jobs:
           version: 2026.10.25
           cache: false
 
-      - name: 检查 Windows IronRDP 动态库
+      - name: 检查 Windows AMD64 IronRDP 动态库
         run: |
           # Git Bash can put its MSYS Perl ahead of native Perl.
           if [ -x /c/Strawberry/perl/bin/perl.exe ]; then export PATH="/c/Strawberry/perl/bin:$PATH"; fi
           perl -e 'die "OpenSSL MSVC requires native Perl" unless $^O eq "MSWin32"'
-          python -B tools/build/native.py --rdp-only
+          python3 -B tools/build/native.py --rdp-only
           export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
           cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
           BURROW_RDP_LIB="$(pwd -W)/resources/windows-$(go env GOHOSTARCH)/burrow_rdp.dll" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
 
-      - name: 检查 Windows 编译与测试
+      - name: 检查 Windows AMD64 编译与测试
+        run: |
+          go vet ./...
+          go test -timeout=10m ./...
+          go build ./...
+
+  windows-arm64:
+    name: Windows ARM64 编译与测试
+    if: github.event.deleted != true && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: windows-11-arm
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 检查 Windows ARM64 IronRDP 动态库
+        run: |
+          if [ -x /c/Strawberry/perl/bin/perl.exe ]; then
+            export PATH="/c/Strawberry/perl/bin:$PATH"
+          elif ! perl -e 'exit($^O eq "MSWin32" ? 0 : 1)' 2>/dev/null; then
+            choco install strawberryperl -y --no-progress
+            export PATH="/c/Strawberry/perl/bin:$PATH"
+          fi
+          perl -e 'die "OpenSSL MSVC requires native Perl" unless $^O eq "MSWin32"'
+          python3 -B tools/build/native.py --rdp-only
+          export CARGO_HOME="$PWD/.cache/rdp/cargo" CARGO_TARGET_DIR="$PWD/.cache/rdp/target"
+          cargo test --locked --manifest-path native/rdp/Cargo.toml desktop::graphics
+          BURROW_RDP_LIB="$(pwd -W)/resources/windows-$(go env GOHOSTARCH)/burrow_rdp.dll" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+
+      - name: 检查 Windows ARM64 编译与测试
         run: |
           go vet ./...
           go test -timeout=10m ./...

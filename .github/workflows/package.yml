@@ -82,40 +82,103 @@ jobs:
           go vet ./...
           go test -race -timeout=10m ./...
 
-  windows-native:
-    name: Windows 组网与 RDP 运行库
+  windows-native-amd64:
+    name: Windows AMD64 原生运行库与实库校验
     needs: verify
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 45
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
           ref: ${{ needs.verify.outputs.revision }}
-      - name: 准备原生依赖
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 准备原生依赖并编译校验
         run: |
           choco install protoc -y --no-progress
-          python -m pip install uv==0.13.6
-          rustup target add --toolchain stable aarch64-pc-windows-msvc
-      - name: 编译两种架构
-        run: |
           if (Test-Path 'C:\Strawberry\perl\bin\perl.exe') { $env:PATH = "C:\Strawberry\perl\bin;$env:PATH" }
+          perl -e 'die "OpenSSL MSVC requires native Perl" unless $^O eq "MSWin32"'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/build/native.py --platform windows --arch amd64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B tools/build/native.py --platform windows --arch arm64
+          $env:BURROW_RDP_LIB = (Resolve-Path 'resources\windows-amd64\burrow_rdp.dll').Path
+          go test -tags rdptls -count=1 -run '^TestOpenSSL' ./internal/infra/rdp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: native-runtime
+          name: windows-native-amd64
           path: |
-            resources/windows-*/*.dll
-            resources/windows-*/rdp-dependencies.json
-            resources/windows-*/rdp-licenses.txt
+            resources/windows-amd64/*.dll
+            resources/windows-amd64/rdp-dependencies.json
+            resources/windows-amd64/rdp-licenses.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-native-arm64:
+    name: Windows ARM64 原生运行库与实库校验
+    needs: verify
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.revision }}
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 准备原生依赖并编译校验
+        run: |
+          choco install protoc -y --no-progress
+          if (Test-Path 'C:\Strawberry\perl\bin\perl.exe') {
+            $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
+          } else {
+            perl -e 'exit($^O eq "MSWin32" ? 0 : 1)'
+            if ($LASTEXITCODE -ne 0) {
+              choco install strawberryperl -y --no-progress
+              $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
+            }
+          }
+          perl -e 'die "OpenSSL MSVC requires native Perl" unless $^O eq "MSWin32"'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/build/native.py --platform windows --arch arm64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:BURROW_RDP_LIB = (Resolve-Path 'resources\windows-arm64\burrow_rdp.dll').Path
+          go test -tags rdptls -count=1 -run '^TestOpenSSL' ./internal/infra/rdp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-native-arm64
+          path: |
+            resources/windows-arm64/*.dll
+            resources/windows-arm64/rdp-dependencies.json
+            resources/windows-arm64/rdp-licenses.txt
           if-no-files-found: error
           retention-days: 1
 
   windows:
     name: Windows 双架构安装程序
-    needs: [verify, windows-native]
+    needs: [verify, windows-native-amd64, windows-native-arm64]
     permissions:
       contents: read
       actions: read
@@ -152,7 +215,10 @@ jobs:
       - name: 下载本次构建的组网与 RDP 运行库
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name native-runtime --dir resources
+        run: |
+          mkdir -p resources/windows-amd64 resources/windows-arm64
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-native-amd64 --dir resources/windows-amd64
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-native-arm64 --dir resources/windows-arm64
 
       - name: 构建 Windows 产物
         env:
@@ -188,90 +254,7 @@ jobs:
               if manifest["version"] != config["version"] or archive.stat().st_size != manifest["size"]:
                   raise SystemExit(f"Update manifest differs from the build: windows-{arch}")
           PY
-          cat > "$RUNNER_TEMP/verify_update_sig.go" <<'GO'
-          package main
-
-          import (
-            "crypto/ed25519"
-            "crypto/sha256"
-            "encoding/base64"
-            "encoding/json"
-            "fmt"
-            "os"
-            "path/filepath"
-            "strings"
-          )
-
-          func verifyArtifact(pub ed25519.PublicKey, dir, rawURL string, size int64, sigB64 string) error {
-            parts := strings.Split(rawURL, "/")
-            name := parts[len(parts)-1]
-            data, err := os.ReadFile(filepath.Join(dir, name))
-            if err != nil {
-              return err
-            }
-            if int64(len(data)) != size {
-              return fmt.Errorf("%s size %d != manifest %d", name, len(data), size)
-            }
-            sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sigB64))
-            if err != nil {
-              return err
-            }
-            sum := sha256.Sum256(data)
-            if !ed25519.Verify(pub, sum[:], sig) {
-              return fmt.Errorf("ed25519 signature verification failed for %s", name)
-            }
-            return nil
-          }
-
-          func main() {
-            cfgBytes, err := os.ReadFile(os.Args[2])
-            if err != nil {
-              panic(err)
-            }
-            var cfg struct {
-              Updates struct {
-                PublicKey string `json:"publicKey"`
-              } `json:"updates"`
-            }
-            if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
-              panic(err)
-            }
-            pubBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.Updates.PublicKey))
-            if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-              panic("invalid updates.publicKey")
-            }
-            pub := ed25519.PublicKey(pubBytes)
-            for _, manifestPath := range os.Args[3:] {
-              raw, err := os.ReadFile(manifestPath)
-              if err != nil {
-                panic(err)
-              }
-              var m struct {
-                URL       string `json:"url"`
-                Size      int64  `json:"size"`
-                Signature string `json:"signature"`
-                Deltas    []struct {
-                  URL       string `json:"url"`
-                  Size      int64  `json:"size"`
-                  Signature string `json:"signature"`
-                } `json:"deltas"`
-              }
-              if err := json.Unmarshal(raw, &m); err != nil {
-                panic(err)
-              }
-              dir := filepath.Dir(manifestPath)
-              if err := verifyArtifact(pub, dir, m.URL, m.Size, m.Signature); err != nil {
-                panic(err)
-              }
-              for _, d := range m.Deltas {
-                if err := verifyArtifact(pub, dir, d.URL, d.Size, d.Signature); err != nil {
-                  panic(err)
-                }
-              }
-            }
-          }
-          GO
-          go run "$RUNNER_TEMP/verify_update_sig.go" -- mygo.json build/windows-amd64/update-windows-amd64.json build/windows-arm64/update-windows-arm64.json
+          go run tools/check/verify_update_sig.go mygo.json build/windows-amd64/update-windows-amd64.json build/windows-arm64/update-windows-arm64.json
 
       - name: 保存 Windows 产物
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -285,9 +268,90 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  macos:
-    name: macOS ARM64 DMG
+  macos-native-arm64:
+    name: macOS ARM64 原生运行库与实库校验
     needs: verify
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.revision }}
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 编译并校验 ARM64 运行库
+        run: |
+          command -v protoc || brew install protobuf
+          python3 -B tools/build/native.py --platform darwin --arch arm64
+          BURROW_RDP_LIB="$PWD/resources/darwin-arm64/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-native-arm64
+          path: |
+            resources/darwin-arm64/*.dylib
+            resources/darwin-arm64/rdp-dependencies.json
+            resources/darwin-arm64/rdp-licenses.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  macos-native-amd64:
+    name: macOS Intel 原生运行库与实库校验
+    needs: verify
+    runs-on: macos-15-intel
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.revision }}
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 编译并校验 Intel 运行库
+        run: |
+          command -v protoc || brew install protobuf
+          python3 -B tools/build/native.py --platform darwin --arch amd64
+          BURROW_RDP_LIB="$PWD/resources/darwin-amd64/burrow_rdp.dylib" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-native-amd64
+          path: |
+            resources/darwin-amd64/*.dylib
+            resources/darwin-amd64/rdp-dependencies.json
+            resources/darwin-amd64/rdp-licenses.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  macos:
+    name: macOS 三架构签名与 DMG
+    needs: [verify, macos-native-arm64, macos-native-amd64]
+    permissions:
+      contents: read
+      actions: read
     runs-on: macos-15
     timeout-minutes: 45
     defaults:
@@ -338,22 +402,30 @@ jobs:
           version: 2026.10.25
           cache: false
 
-      - name: 准备组网与 RDP 运行库
+      - name: 下载本次构建的 macOS 双架构运行库
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          command -v protoc || brew install protobuf
-          python3 -B tools/build/native.py --platform darwin --arch arm64
+          mkdir -p resources/darwin-arm64 resources/darwin-amd64
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name macos-native-arm64 --dir resources/darwin-arm64
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name macos-native-amd64 --dir resources/darwin-amd64
 
-      - name: 构建 macOS 应用与更新归档
+      - name: 构建 macOS 三架构应用与更新归档
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
           : "${MYGO_UPDATER_PRIVATE_KEY:?Configure the MYGO_UPDATER_PRIVATE_KEY repository secret}"
-          python3 -B tools/build/build-macos.py --arch arm64 --build-only
+          for arch in arm64 amd64 universal; do
+            python3 -B tools/build/build-macos.py --arch "$arch" --build-only
+          done
 
-      - name: 打包 macOS DMG 与 ZIP
-        run: uv run --script tools/build/build-macos.py --arch arm64 --dmg-only
+      - name: 打包 macOS 三架构 DMG 与 ZIP
+        run: |
+          for arch in arm64 amd64 universal; do
+            uv run --script tools/build/build-macos.py --arch "$arch" --dmg-only
+          done
 
-      - name: 校验签名、DMG 与更新文件
+      - name: 校验签名、切片、DMG 与更新文件
         run: |
           python3 - <<'PY'
           import hashlib
@@ -363,135 +435,67 @@ jobs:
           import tempfile
 
           config = json.loads(Path("mygo.json").read_text(encoding="utf-8"))
-          output = Path(config["out"]) / "darwin-arm64"
-          app_path = output / f"{config['name']}.app"
-          subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app_path)], check=True)
-          with tempfile.TemporaryDirectory(prefix="burrow-codesign-") as cert_dir:
-              prefix = str(Path(cert_dir) / "cert")
-              info = subprocess.run(
-                  ["codesign", "-dv", "--verbose=2", f"--extract-certificates={prefix}", str(app_path)],
-                  check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-              ).stdout
-              if f"Identifier={config['identifier']}" not in info:
-                  raise SystemExit(f"Unexpected bundle identifier in codesign output:\n{info}")
-              leaf = Path(prefix + "0")
-              if not leaf.is_file():
-                  raise SystemExit("Signed app bundle is missing leaf signing certificate")
-              got_fp = hashlib.sha1(leaf.read_bytes()).hexdigest().upper()
-              want_fp = config["macos"]["signingIdentity"].upper()
-              if got_fp != want_fp:
-                  raise SystemExit(f"Signing identity fingerprint {got_fp} != expected {want_fp}")
-          resources = app_path / "Contents" / "Resources"
-          for filename in ("rdp-dependencies.json", "rdp-licenses.txt"):
-              if (resources / filename).exists():
-                  raise SystemExit(f"Build metadata bundled in the app: {filename}")
-          for filename in ("burrow_rdp.dylib", "libeasytier_core.dylib", "libzt.dylib"):
-              if not (resources / filename).is_file():
-                  raise SystemExit(f"Native runtime missing from the app: {filename}")
-          for filename in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-              if (resources / filename).read_bytes() != Path(filename).read_bytes():
-                  raise SystemExit(f"Bundled license differs: {filename}")
-          dmg = output / f"{config['slug']}-{config['version']}-arm64.dmg"
-          if not dmg.is_file() or dmg.stat().st_size == 0:
-              raise SystemExit(f"Missing or empty DMG: {dmg}")
-          subprocess.run(["hdiutil", "verify", str(dmg)], check=True)
-          manifest = json.loads((output / "update-darwin-arm64.json").read_text(encoding="utf-8"))
-          archive = output / manifest["url"].rsplit("/", 1)[1]
-          if manifest["version"] != config["version"] or archive.stat().st_size != manifest["size"]:
-              raise SystemExit("Update manifest differs from the build: darwin-arm64")
+          expected_slices = {
+              "arm64": {"arm64"},
+              "amd64": {"x86_64"},
+              "universal": {"arm64", "x86_64"},
+          }
+          for arch in ("arm64", "amd64", "universal"):
+              output = Path(config["out"]) / f"darwin-{arch}"
+              app_path = output / f"{config['name']}.app"
+              subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app_path)], check=True)
+              with tempfile.TemporaryDirectory(prefix=f"burrow-codesign-{arch}-") as cert_dir:
+                  prefix = str(Path(cert_dir) / "cert")
+                  info = subprocess.run(
+                      ["codesign", "-dv", "--verbose=2", f"--extract-certificates={prefix}", str(app_path)],
+                      check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                  ).stdout
+                  if f"Identifier={config['identifier']}" not in info:
+                      raise SystemExit(f"Unexpected bundle identifier in codesign output ({arch}):\n{info}")
+                  leaf = Path(prefix + "0")
+                  if not leaf.is_file():
+                      raise SystemExit(f"Signed app bundle is missing leaf signing certificate ({arch})")
+                  got_fp = hashlib.sha1(leaf.read_bytes()).hexdigest().upper()
+                  want_fp = config["macos"]["signingIdentity"].upper()
+                  if got_fp != want_fp:
+                      raise SystemExit(f"Signing identity fingerprint {got_fp} != expected {want_fp} ({arch})")
+              resources = app_path / "Contents" / "Resources"
+              for filename in ("rdp-dependencies.json", "rdp-licenses.txt"):
+                  if (resources / filename).exists():
+                      raise SystemExit(f"Build metadata bundled in the app ({arch}): {filename}")
+              for filename in ("libghostty-vt.dylib", "burrow_rdp.dylib", "libeasytier_core.dylib", "libzt.dylib"):
+                  if not (resources / filename).is_file():
+                      raise SystemExit(f"Native runtime missing from the app ({arch}): {filename}")
+              for macho in (app_path / "Contents" / "MacOS" / config["name"], *app_path.rglob("*.dylib")):
+                  got = set(subprocess.check_output(["lipo", "-archs", str(macho)], text=True).split())
+                  if got != expected_slices[arch]:
+                      raise SystemExit(f"Unexpected Mach-O slices in {macho} ({arch}): {got}")
+              for filename in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+                  if (resources / filename).read_bytes() != Path(filename).read_bytes():
+                      raise SystemExit(f"Bundled license differs ({arch}): {filename}")
+              dmg = output / f"{config['slug']}-{config['version']}-{arch}.dmg"
+              if not dmg.is_file() or dmg.stat().st_size == 0:
+                  raise SystemExit(f"Missing or empty DMG: {dmg}")
+              subprocess.run(["hdiutil", "verify", str(dmg)], check=True)
+              manifest = json.loads((output / f"update-darwin-{arch}.json").read_text(encoding="utf-8"))
+              archive = output / manifest["url"].rsplit("/", 1)[1]
+              if manifest["version"] != config["version"] or archive.stat().st_size != manifest["size"]:
+                  raise SystemExit(f"Update manifest differs from the build: darwin-{arch}")
           PY
-          cat > "$RUNNER_TEMP/verify_update_sig.go" <<'GO'
-          package main
-
-          import (
-            "crypto/ed25519"
-            "crypto/sha256"
-            "encoding/base64"
-            "encoding/json"
-            "fmt"
-            "os"
-            "path/filepath"
-            "strings"
-          )
-
-          func verifyArtifact(pub ed25519.PublicKey, dir, rawURL string, size int64, sigB64 string) error {
-            parts := strings.Split(rawURL, "/")
-            name := parts[len(parts)-1]
-            data, err := os.ReadFile(filepath.Join(dir, name))
-            if err != nil {
-              return err
-            }
-            if int64(len(data)) != size {
-              return fmt.Errorf("%s size %d != manifest %d", name, len(data), size)
-            }
-            sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sigB64))
-            if err != nil {
-              return err
-            }
-            sum := sha256.Sum256(data)
-            if !ed25519.Verify(pub, sum[:], sig) {
-              return fmt.Errorf("ed25519 signature verification failed for %s", name)
-            }
-            return nil
-          }
-
-          func main() {
-            cfgBytes, err := os.ReadFile(os.Args[2])
-            if err != nil {
-              panic(err)
-            }
-            var cfg struct {
-              Updates struct {
-                PublicKey string `json:"publicKey"`
-              } `json:"updates"`
-            }
-            if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
-              panic(err)
-            }
-            pubBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.Updates.PublicKey))
-            if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-              panic("invalid updates.publicKey")
-            }
-            pub := ed25519.PublicKey(pubBytes)
-            raw, err := os.ReadFile(os.Args[3])
-            if err != nil {
-              panic(err)
-            }
-            var m struct {
-              URL       string `json:"url"`
-              Size      int64  `json:"size"`
-              Signature string `json:"signature"`
-              Deltas    []struct {
-                URL       string `json:"url"`
-                Size      int64  `json:"size"`
-                Signature string `json:"signature"`
-              } `json:"deltas"`
-            }
-            if err := json.Unmarshal(raw, &m); err != nil {
-              panic(err)
-            }
-            dir := filepath.Dir(os.Args[3])
-            if err := verifyArtifact(pub, dir, m.URL, m.Size, m.Signature); err != nil {
-              panic(err)
-            }
-            for _, d := range m.Deltas {
-              if err := verifyArtifact(pub, dir, d.URL, d.Size, d.Signature); err != nil {
-                panic(err)
-              }
-            }
-          }
-          GO
-          go run "$RUNNER_TEMP/verify_update_sig.go" -- mygo.json build/darwin-arm64/update-darwin-arm64.json
+          go run tools/check/verify_update_sig.go mygo.json \
+            build/darwin-arm64/update-darwin-arm64.json \
+            build/darwin-amd64/update-darwin-amd64.json \
+            build/darwin-universal/update-darwin-universal.json
 
       - name: 保存 macOS 产物
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: burrow-macos
           path: |
-            build/darwin-arm64/*.dmg
-            build/darwin-arm64/*.tar.gz
-            build/darwin-arm64/*.delta
-            build/darwin-arm64/update-*.json
+            build/darwin-*/*.dmg
+            build/darwin-*/*.tar.gz
+            build/darwin-*/*.delta
+            build/darwin-*/update-*.json
           if-no-files-found: error
           retention-days: 14
 
@@ -503,9 +507,119 @@ jobs:
             security delete-keychain "$RUNNER_TEMP/burrow-signing.keychain-db" || rm -f "$RUNNER_TEMP/burrow-signing.keychain-db"
           fi
 
+  linux:
+    name: Linux ${{ matrix.arch }} 打包与无头冒烟
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            rpm_arch: x86_64
+            upload_install_sh: true
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            rpm_arch: aarch64
+            upload_install_sh: false
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.revision }}
+
+      - name: 安装编译与无头验收依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl mold perl pkg-config protobuf-compiler libprotobuf-dev \
+            libgtk-3-0 libayatana-appindicator3-1 libsecret-1-0 \
+            xvfb openbox x11-utils xdotool dbus-x11 fonts-dejavu-core
+
+      - name: 核对许可证
+        run: python3 tools/check/licenses.py --check
+
+      - name: 准备项目工具链
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
+        with:
+          version: 2026.10.25
+          cache: false
+
+      - name: 编译并校验 Linux ${{ matrix.arch }} 原生运行库
+        run: |
+          python3 -B tools/build/native.py --platform linux --arch ${{ matrix.arch }}
+          BURROW_RDP_LIB="$PWD/resources/linux-${{ matrix.arch }}/burrow_rdp.so" go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp
+
+      - name: 构建 Linux ${{ matrix.arch }} 安装包与更新归档
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          : "${MYGO_UPDATER_PRIVATE_KEY:?Configure the MYGO_UPDATER_PRIVATE_KEY repository secret}"
+          mise run build -- --platform linux/${{ matrix.arch }}
+
+      - name: 校验 Linux 包内容、更新签名与 Xvfb 启动冒烟
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          arch = "${{ matrix.arch }}"
+          rpm_arch = "${{ matrix.rpm_arch }}"
+          config = json.loads(Path("mygo.json").read_text(encoding="utf-8"))
+          version, slug = config["version"], config["slug"]
+          output = Path(config["out"]) / f"linux-{arch}"
+          deb = output / f"{slug}_{version}_{arch}.deb"
+          rpm = output / f"{slug}-{version}-1.{rpm_arch}.rpm"
+          tar = output / f"{slug}-{version}-linux-{arch}.tar.gz"
+          install_sh = output / "install.sh"
+          for path in (deb, rpm, tar, install_sh):
+              if not path.is_file() or path.stat().st_size == 0:
+                  raise SystemExit(f"Missing or empty Linux artifact: {path}")
+          manifest = json.loads((output / f"update-linux-{arch}.json").read_text(encoding="utf-8"))
+          archive = output / manifest["url"].rsplit("/", 1)[1]
+          if manifest["version"] != version or archive.stat().st_size != manifest["size"]:
+              raise SystemExit(f"Update manifest differs from the build: linux-{arch}")
+          subprocess.run([sys.executable, "-B", "tools/check/linux_smoke.py", "--arch", arch, "--deb", str(deb)], check=True)
+          subprocess.run([sys.executable, "-B", "tools/check/linux_smoke.py", "--arch", arch, "--tar", str(tar), "--no-gui"], check=True)
+          PY
+          go run tools/check/verify_update_sig.go mygo.json "build/linux-${{ matrix.arch }}/update-linux-${{ matrix.arch }}.json"
+
+      - name: 保存 Linux ${{ matrix.arch }} 产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: burrow-linux-${{ matrix.arch }}
+          path: |
+            build/linux-${{ matrix.arch }}/*.deb
+            build/linux-${{ matrix.arch }}/*.rpm
+            build/linux-${{ matrix.arch }}/*.tar.gz
+            build/linux-${{ matrix.arch }}/*.delta
+            build/linux-${{ matrix.arch }}/update-*.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 保存 Linux 安装脚本
+        if: matrix.upload_install_sh
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: burrow-install-sh
+          path: build/linux-${{ matrix.arch }}/install.sh
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: 汇总产物并上传 Release 草稿
-    needs: [verify, windows, macos]
+    needs: [verify, windows, macos, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -549,9 +663,28 @@ jobs:
           from pathlib import Path
 
           version = os.environ["BURROW_RELEASE_TAG"].removeprefix("v")
-          expected = [f"burrow-{version}-arm64.dmg", f"burrow-setup-{version}-amd64.exe", f"burrow-setup-{version}-arm64.exe"]
+          expected = {
+              f"burrow-{version}-arm64.dmg",
+              f"burrow-{version}-amd64.dmg",
+              f"burrow-{version}-universal.dmg",
+              f"burrow-setup-{version}-amd64.exe",
+              f"burrow-setup-{version}-arm64.exe",
+              f"burrow_{version}_amd64.deb",
+              f"burrow-{version}-1.x86_64.rpm",
+              f"burrow_{version}_arm64.deb",
+              f"burrow-{version}-1.aarch64.rpm",
+              "install.sh",
+          }
           shared_notes = None
-          for target in ("darwin-arm64", "windows-amd64", "windows-arm64"):
+          for target in (
+              "darwin-arm64",
+              "darwin-amd64",
+              "darwin-universal",
+              "windows-amd64",
+              "windows-arm64",
+              "linux-amd64",
+              "linux-arm64",
+          ):
               manifest = json.loads(Path(f"update-{target}.json").read_text(encoding="utf-8"))
               if manifest["version"] != version:
                   raise SystemExit(f"Update manifest version differs from the tag: {target}")
@@ -564,7 +697,7 @@ jobs:
                   raise SystemExit(f"Update manifest notes differ across targets: {target}")
               for item in (manifest, *manifest.get("deltas", [])):
                   name = item["url"].rsplit("/", 1)[1]
-                  expected.append(name)
+                  expected.add(name)
                   artifact = Path(name)
                   if not artifact.is_file() or artifact.stat().st_size != item["size"]:
                       raise SystemExit(f"Release artifact size differs from manifest: {name}")
@@ -572,7 +705,7 @@ jobs:
                       raise SystemExit(f"Release manifest missing signature for {name}")
           published = sorted(path.name for path in Path(".").iterdir() if not path.name.startswith("update-"))
           if published != sorted(expected):
-              raise SystemExit(f"Release files differ from the manifests: {published}")
+              raise SystemExit(f"Release files differ from the manifests: {published} != {sorted(expected)}")
           Path("SHA256SUMS").write_text(
               "".join(f"{hashlib.sha256(Path(name).read_bytes()).hexdigest()}  {name}\n" for name in published),
               encoding="utf-8",
