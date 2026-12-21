@@ -97,6 +97,7 @@ type ActivityLine = mcpadmin.ActivityLine
 type ActivityResult = mcpadmin.ActivityResult
 type ActivityOperationSnapshot = mcpadmin.ActivityOperationSnapshot
 type ActivitySessionSnapshot = mcpadmin.ActivitySessionSnapshot
+type ActivityCounts = mcpadmin.ActivityCounts
 type ActivitySnapshot = mcpadmin.ActivitySnapshot
 
 type activityStream struct {
@@ -442,20 +443,31 @@ func (s *ActivityStore) Rev() uint64 {
 	return s.rev
 }
 
-// Counts returns (runningOperations, unreadSessions, idleSessions).
-func (s *ActivityStore) Counts() (runningOps, unreadSessions, idleSessions int) {
+// ActivityCounts returns lightweight session and operation counts without
+// cloning sessions or output lines.
+func (s *ActivityStore) ActivityCounts() ActivityCounts {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	counts := ActivityCounts{
+		Rev:      s.rev,
+		Sessions: len(s.sessions),
+	}
 	for _, sess := range s.sessions {
-		runningOps += len(sess.running)
+		counts.Running += len(sess.running)
 		if sess.unread {
-			unreadSessions++
+			counts.Unread++
 		}
 		if len(sess.running) == 0 {
-			idleSessions++
+			counts.Idle++
 		}
 	}
-	return runningOps, unreadSessions, idleSessions
+	return counts
+}
+
+// Counts returns (runningOperations, unreadSessions, idleSessions).
+func (s *ActivityStore) Counts() (runningOps, unreadSessions, idleSessions int) {
+	c := s.ActivityCounts()
+	return c.Running, c.Unread, c.Idle
 }
 
 // MarkRead clears the unread flag for sessionID.

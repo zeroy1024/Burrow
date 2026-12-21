@@ -209,3 +209,73 @@ func FuzzTile(f *testing.F) {
 		}
 	})
 }
+
+func TestCompressedStreamCompactsOversizedBufferWithoutBreakingZlib(t *testing.T) {
+	var wire bytes.Buffer
+	zw := zlib.NewWriter(&wire)
+
+	// First chunk: large incompressible payload so the stream buffer grows past maxIdleCompressedCap.
+	large := make([]byte, 512<<10)
+	state := uint64(0x9e3779b97f4a7c15)
+	for i := range large {
+		state ^= state << 13
+		state ^= state >> 7
+		state ^= state << 17
+		large[i] = byte(state)
+	}
+	if _, err := zw.Write(large); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	chunk1 := append([]byte(nil), wire.Bytes()...)
+	if len(chunk1) <= maxIdleCompressedCap {
+		t.Fatalf("test setup expected chunk1 > %d bytes, got %d", maxIdleCompressedCap, len(chunk1))
+	}
+	wire.Reset()
+
+	// Second chunk: reuses the SAME ongoing zlib dictionary after compaction.
+	small := []byte("follow-up small frame after 4K downsize")
+	if _, err := zw.Write(small); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	chunk2 := append([]byte(nil), wire.Bytes()...)
+
+	var cs compressedStream
+	defer cs.reset()
+
+	r, err := cs.append(bytes.NewReader(chunk1), len(chunk1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got1 := make([]byte, len(large))
+	if _, err := io.ReadFull(r, got1); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got1, large) {
+		t.Fatal("first decoded chunk mismatch")
+	}
+	if cs.data.Cap() <= maxIdleCompressedCap {
+		t.Fatalf("expected pre-compact capacity > %d, got %d", maxIdleCompressedCap, cs.data.Cap())
+	}
+	cs.compact()
+	if cs.data.Cap() > maxIdleCompressedCap {
+		t.Fatalf("expected compacted capacity <= %d, got %d", maxIdleCompressedCap, cs.data.Cap())
+	}
+
+	r, err = cs.append(bytes.NewReader(chunk2), len(chunk2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got2 := make([]byte, len(small))
+	if _, err := io.ReadFull(r, got2); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got2, small) {
+		t.Fatalf("second decoded chunk = %q, want %q", got2, small)
+	}
+}

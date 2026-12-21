@@ -8,15 +8,86 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Plain cells share an immutable style instead of copying the ABI's three
-// color unions into every character of a line.
-var plainCellStyle cellStyle
+// cellAttrs packs the cell style flags used by the renderer directly inside
+// glyphCell so styled cells do not allocate a 72-byte cellStyle on the heap.
+type cellAttrs uint16
+
+const (
+	cellBold cellAttrs = 1 << iota
+	cellItalic
+	cellFaint
+	cellInverse
+	cellInvisible
+	cellStrike
+	cellOverline
+	cellUnderline
+)
+
+type kittyCellIDs struct {
+	image, placement uint32
+}
 
 type glyphCell struct {
 	column int
 	text   string
-	style  *cellStyle
 	fg, bg ui.Color
+	attrs  cellAttrs
+	kitty  *kittyCellIDs
+}
+
+// rowCellScratch lives inside heap-allocated grid so pointers and variadic
+// argument slices passed across purego.SyscallN do not escape on every cell.
+type rowCellScratch struct {
+	args      [3]uintptr
+	y         int32
+	id        rowID
+	changed   bool
+	rawRow    uint64
+	wrapped   bool
+	selection selectionRange
+	rawCells  cellsView
+	count     uint32
+	bg        rgb
+	fg        rgb
+	style     cellStyle
+	graphemes [8]rune
+}
+
+var asciiCellText = func() [128]string {
+	var table [128]string
+	for i := range table {
+		table[i] = string(rune(i))
+	}
+	return table
+}()
+
+func packCellAttrs(s cellStyle) cellAttrs {
+	var attrs cellAttrs
+	if s.Bold {
+		attrs |= cellBold
+	}
+	if s.Italic {
+		attrs |= cellItalic
+	}
+	if s.Faint {
+		attrs |= cellFaint
+	}
+	if s.Inverse {
+		attrs |= cellInverse
+	}
+	if s.Invisible {
+		attrs |= cellInvisible
+	}
+	if s.Strike {
+		attrs |= cellStrike
+	}
+	if s.Overline {
+		attrs |= cellOverline
+	}
+	if s.Underline != 0 {
+		attrs |= cellUnderline
+	}
+	return attrs
 }
 
 type screenRow struct {
@@ -91,30 +162,31 @@ func (g *grid) frame(l Layout, scale float32, previous frame, viewportOnly bool)
 		}
 	}
 	f.rows = make([]screenRow, 0, l.Rows+int(above)+int(below))
+	sc := &g.scratch
 	for g.nextRow(g.iterator) {
-		var y int32
-		var r screenRow
-		var changed bool
-		for _, field := range []struct {
-			key renderRowKey
-			ptr unsafe.Pointer
-		}{
-			{renderRowViewportY, unsafe.Pointer(&y)},
-			{renderRowID, unsafe.Pointer(&r.id)},
-			{renderRowDirty, unsafe.Pointer(&changed)},
-		} {
-			if err := nativeError(g.getRow(g.iterator, field.key, field.ptr)); err != nil {
-				return f, err
-			}
+		sc.y = 0
+		sc.id = rowID{}
+		sc.changed = false
+		if err := nativeError(g.getRow(g.iterator, renderRowViewportY, unsafe.Pointer(&sc.y))); err != nil {
+			return f, err
 		}
-		r.y = int(y)
-		var raw uint64
-		if g.getRow(g.iterator, renderRowRaw, unsafe.Pointer(&raw)) == abiSuccess {
-			g.rowData(raw, rowDataWrap, unsafe.Pointer(&r.wrapped))
+		if err := nativeError(g.getRow(g.iterator, renderRowID, unsafe.Pointer(&sc.id))); err != nil {
+			return f, err
 		}
-		r.selection.Size = unsafe.Sizeof(r.selection)
-		r.selected = g.getRow(g.iterator, renderRowSelection, unsafe.Pointer(&r.selection)) == abiSuccess
-		if old, ok := cache[r.id]; ok && (viewportOnly || !changed) {
+		if err := nativeError(g.getRow(g.iterator, renderRowDirty, unsafe.Pointer(&sc.changed))); err != nil {
+			return f, err
+		}
+		r := screenRow{id: sc.id, y: int(sc.y)}
+		sc.rawRow = 0
+		if g.getRow(g.iterator, renderRowRaw, unsafe.Pointer(&sc.rawRow)) == abiSuccess {
+			sc.wrapped = false
+			g.rowData(sc.rawRow, rowDataWrap, unsafe.Pointer(&sc.wrapped))
+			r.wrapped = sc.wrapped
+		}
+		sc.selection = selectionRange{Size: unsafe.Sizeof(sc.selection)}
+		r.selected = g.getRow(g.iterator, renderRowSelection, unsafe.Pointer(&sc.selection)) == abiSuccess
+		r.selection = sc.selection
+		if old, ok := cache[r.id]; ok && (viewportOnly || !sc.changed) {
 			r.cells, r.keepBackground = old.cells, old.keepBackground
 		} else if err := g.readRowCells(&r, f.colors); err != nil {
 			return f, err
@@ -132,17 +204,18 @@ func (g *grid) frame(l Layout, scale float32, previous frame, viewportOnly bool)
 func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 	// GhosttyCellsView borrows the row's packed cells from the render state.
 	// A zero word has no grapheme or background, so it needs no per-cell calls.
-	var raw cellsView
-	if err := nativeError(g.getRow(g.iterator, renderRowCellsRaw, unsafe.Pointer(&raw))); err != nil {
+	sc := &g.scratch
+	sc.rawCells = cellsView{}
+	if err := nativeError(g.getRow(g.iterator, renderRowCellsRaw, unsafe.Pointer(&sc.rawCells))); err != nil {
 		return err
 	}
-	if raw.cells == nil || raw.len != uintptr(g.cols) {
+	if sc.rawCells.cells == nil || sc.rawCells.len != uintptr(g.cols) {
 		return fmt.Errorf("Ghostty VT returned an invalid view of the %d-column row", g.cols)
 	}
 	if err := nativeError(g.getRow(g.iterator, renderRowCells, unsafe.Pointer(&g.cells))); err != nil {
 		return err
 	}
-	words := unsafe.Slice(raw.cells, int(raw.len))
+	words := unsafe.Slice(sc.rawCells.cells, int(sc.rawCells.len))
 	used := 0
 	for _, word := range words {
 		if word != 0 {
@@ -152,7 +225,7 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 	if used > 0 {
 		row.cells = make([]glyphCell, 0, used)
 	}
-	var scratch [8]rune
+	defaultFG := colorOf(colors.Foreground)
 	for x, value := range words {
 		if value == 0 {
 			continue
@@ -161,44 +234,46 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 		// grapheme, or other tag still goes through the full VT accessors.
 		if value&^uint64(0x7f<<cellCodepointShift) == 0 {
 			row.cells = append(row.cells, glyphCell{
-				column: x, text: string(rune(value >> cellCodepointShift)),
-				style: &plainCellStyle, fg: colorOf(colors.Foreground),
+				column: x,
+				text:   asciiCellText[value>>cellCodepointShift],
+				fg:     defaultFG,
 			})
 			continue
 		}
 		if err := nativeError(g.selectCell(g.cells, uint16(x))); err != nil {
 			return err
 		}
-		var count uint32
-		if err := nativeError(g.getCell(g.cells, renderCellGraphemesLen, unsafe.Pointer(&count))); err != nil {
+		sc.count = 0
+		if err := nativeError(g.getCell(g.cells, renderCellGraphemesLen, unsafe.Pointer(&sc.count))); err != nil {
 			return err
 		}
-		var bg rgb
-		hasBG := g.getCell(g.cells, renderCellBGColor, unsafe.Pointer(&bg)) == abiSuccess
-		var style cellStyle
-		style.Size = unsafe.Sizeof(style)
-		if err := nativeError(g.getCell(g.cells, renderCellStyle, unsafe.Pointer(&style))); err != nil {
+		sc.bg = rgb{}
+		hasBG := g.getCell(g.cells, renderCellBGColor, unsafe.Pointer(&sc.bg)) == abiSuccess
+		sc.style = cellStyle{Size: unsafe.Sizeof(sc.style)}
+		if err := nativeError(g.getCell(g.cells, renderCellStyle, unsafe.Pointer(&sc.style))); err != nil {
 			return err
 		}
+		style := sc.style
 		// Keep default-background cells that still paint inverse backgrounds or
 		// text rules, including erased cells and wide-character right halves.
 		hasDecoration := style.Inverse || style.Underline != 0 || style.Strike || style.Overline
+		count := sc.count
 		if count == 0 && !hasBG && !hasDecoration {
 			continue
 		}
-		cell := glyphCell{column: x, style: &style, fg: colorOf(colors.Foreground)}
+		cell := glyphCell{column: x, attrs: packCellAttrs(style), fg: defaultFG}
 		if hasBG {
-			cell.bg = colorOf(bg)
+			cell.bg = colorOf(sc.bg)
 		}
-		var fg rgb
-		if g.getCell(g.cells, renderCellFGColor, unsafe.Pointer(&fg)) == abiSuccess {
-			cell.fg = colorOf(fg)
+		sc.fg = rgb{}
+		if g.getCell(g.cells, renderCellFGColor, unsafe.Pointer(&sc.fg)) == abiSuccess {
+			cell.fg = colorOf(sc.fg)
 		}
 		if style.Inverse && !style.Invisible {
 			row.keepBackground = true
 		}
 		if count > 0 {
-			cp := scratch[:]
+			cp := sc.graphemes[:]
 			if int(count) > len(cp) {
 				cp = make([]rune, count)
 			} else {
@@ -207,7 +282,17 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 			if err := nativeError(g.getCell(g.cells, renderCellGraphemesBuf, unsafe.Pointer(&cp[0]))); err != nil {
 				return err
 			}
-			cell.text = string(cp)
+			if count == 1 && cp[0] >= 0 && cp[0] < 128 {
+				cell.text = asciiCellText[cp[0]]
+			} else {
+				cell.text = string(cp)
+				if cp[0] == kittyPlaceholder {
+					cell.kitty = &kittyCellIDs{
+						image:     pictureID(style.FG),
+						placement: pictureID(style.UnderlineColor),
+					}
+				}
+			}
 			// The standard palette tint cannot account for a cell's own
 			// RGB, extended palette, faint, or reverse-video foreground.
 			row.keepBackground = row.keepBackground || !style.Invisible && (style.Faint || style.Inverse ||

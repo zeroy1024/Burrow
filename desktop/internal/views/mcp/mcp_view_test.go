@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/core/app"
 	mcpctrl "github.com/zeroy1024/Burrow/core/app/mcp"
+	"github.com/zeroy1024/Burrow/core/app/mcpadmin"
 	mcphttp "github.com/zeroy1024/Burrow/core/mcp"
 	"github.com/zeroy1024/Burrow/core/testkit"
 	"github.com/zeroy1024/Burrow/desktop/internal/host"
@@ -365,6 +366,93 @@ func TestActivitySnapshotAcknowledgesOnlyProjectedRevision(t *testing.T) {
 	block := v.agents[first.Sessions[0].ID].blocks[0]
 	if v.activityRev != activity.Rev() || len(block.lines) != 1 || block.lines[0][0].Text != "second revision" {
 		t.Fatalf("later output did not load: revision=%d lines=%v", v.activityRev, block.lines)
+	}
+}
+
+type countingMCPController struct {
+	mcpadmin.Controller
+	countsCalls   int
+	snapshotCalls int
+}
+
+func (c *countingMCPController) ActivityCounts() mcpadmin.ActivityCounts {
+	c.countsCalls++
+	return c.Controller.ActivityCounts()
+}
+
+func (c *countingMCPController) ActivitySnapshot() mcpadmin.ActivitySnapshot {
+	c.snapshotCalls++
+	return c.Controller.ActivitySnapshot()
+}
+
+func TestHiddenMCPViewUsesLightweightActivityCounts(t *testing.T) {
+	core, ctrl := bootAppAndMCPController(t)
+	spy := &countingMCPController{Controller: ctrl}
+	shell := &stubShellActions{section: host.SectionSSH}
+	v := New(Deps{
+		App:          core,
+		MCP:          spy,
+		Host:         shell,
+		FormatLocale: func() string { return "en-US" },
+	})
+	v.SetTab(TabAudit)
+
+	activity := ctrl.Activity()
+	conn := mcpctrl.ConnectionInfo{ID: "c1", Name: "web-1", Protocol: "ssh", Host: "10.0.0.1", Port: 22, User: "root"}
+	now := time.Now()
+	activity.Record(mcpctrl.Activity{Phase: mcpctrl.ActivityStarted, OperationID: "op1", KeyID: "k1", KeyName: "agent", Connection: conn, Tool: "ssh_exec", Command: "tail -f app.log", At: now})
+	activity.Record(mcpctrl.Activity{Phase: mcpctrl.ActivityOutput, OperationID: "op1", KeyID: "k1", Connection: conn, Data: []byte(strings.Repeat("\x1b[32mline\x1b[0m\n", 100)), At: now})
+
+	// While hidden on SSH with the popover closed, sync/tick/badge/popover button
+	// must read ActivityCounts() without calling ActivitySnapshot() or projecting lines.
+	tester := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Tick(c)
+		v.RenderAgentPopover(c)
+	}, 900, 600)
+	v.SyncFromController()
+	tester.Frame()
+	sessions, running, unread := v.ActiveAgentCounts()
+	if sessions != 1 || running != 1 || unread != 1 {
+		t.Fatalf("ActiveAgentCounts() = (%d, %d, %d), want (1, 1, 1)", sessions, running, unread)
+	}
+	if spy.snapshotCalls != 0 {
+		t.Fatalf("ActivitySnapshot called %d times while hidden on SSH, want 0", spy.snapshotCalls)
+	}
+	if spy.countsCalls == 0 {
+		t.Fatal("expected ActivityCounts to be used while hidden")
+	}
+	if len(v.agents) != 0 {
+		t.Fatalf("expected v.agents to remain empty while hidden, got %d", len(v.agents))
+	}
+
+	// Switching to MCP -> Audit tab still renders the Sessions tab badge via
+	// ActivityCounts() without calling ActivitySnapshot().
+	shell.section = host.SectionMCP
+	v.SetTab(TabAudit)
+	v.SyncFromController()
+	v.Tick(nil)
+	v.Wait()
+	auditTester := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Render(c)
+	}, 1100, 720)
+	auditTester.Frame()
+	if spy.snapshotCalls != 0 {
+		t.Fatalf("ActivitySnapshot called %d times on MCP Audit tab, want 0", spy.snapshotCalls)
+	}
+	if len(v.agents) != 0 {
+		t.Fatalf("expected v.agents to remain empty on Audit tab, got %d", len(v.agents))
+	}
+
+	// Switching to MCP -> Sessions tab immediately projects the live session.
+	v.SetTab(TabSessions)
+	auditTester.Frame()
+	if spy.snapshotCalls == 0 {
+		t.Fatal("expected ActivitySnapshot to be called once TabSessions is visible")
+	}
+	if len(v.agents) != 1 {
+		t.Fatalf("expected 1 projected agent session, got %d", len(v.agents))
 	}
 }
 

@@ -85,6 +85,20 @@ func AppName() string {
 	return mygo.App.Name()
 }
 
+// NativeLibDir returns the directory containing bundled native shared libraries
+// (Contents/Resources inside a macOS app bundle, or the executable directory).
+func NativeLibDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	if runtime.GOOS == "darwin" && filepath.Base(dir) == "MacOS" {
+		return filepath.Join(filepath.Dir(dir), "Resources")
+	}
+	return dir
+}
+
 // AppVersion returns the packaged application version, or "dev" when running
 // without bundle version metadata.
 func AppVersion() string {

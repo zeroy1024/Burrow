@@ -157,6 +157,7 @@ func (c *Controller) DecideApproval(id string, allow bool) bool {
 }
 
 func (c *Controller) ActivityRevision() uint64           { return c.activity.Rev() }
+func (c *Controller) ActivityCounts() ActivityCounts     { return c.activity.ActivityCounts() }
 func (c *Controller) ActivitySnapshot() ActivitySnapshot { return c.activity.ActivitySnapshot() }
 func (c *Controller) MarkRead(id string)                 { c.activity.MarkRead(id) }
 func (c *Controller) MarkAllRead()                       { c.activity.MarkAllRead() }

@@ -59,6 +59,9 @@ func (c *Client) update(d *remote.Display) error {
 			}
 			if w != c.canvas.Rect.Dx() || h != c.canvas.Rect.Dy() {
 				c.canvas = image.NewRGBA(image.Rect(0, 0, w, h))
+				for i := range c.zlib {
+					c.zlib[i].compact()
+				}
 				damage = c.canvas.Rect
 				changedSize = true
 			}

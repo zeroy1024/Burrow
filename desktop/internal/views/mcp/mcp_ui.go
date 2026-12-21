@@ -174,7 +174,8 @@ func (v *View) serviceBarRow(c *ui.Context) {
 }
 
 func (v *View) tabBarRow(c *ui.Context) {
-	auditCount, agentCount := v.state.auditTotal, len(v.agents)
+	agentCount, _, _ := v.ActiveAgentCounts()
+	auditCount := v.state.auditTotal
 	pendingCount := len(v.state.pendingApprovals)
 	activeKeys, enabledPolicies := v.state.enabledCounts()
 	ui.Row(c).Key("mcp-tab-bar").FillWidth().Shrink(0).Padding(8, 14).AlignItems(ui.Center).Gap(10).Wrap().Children(func() {

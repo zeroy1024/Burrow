@@ -95,3 +95,35 @@ func TestMaxFrame(t *testing.T) {
 		t.Fatal("4K")
 	}
 }
+
+func TestDisplayDownsizeReleasesStaleFrontBuffer(t *testing.T) {
+	d := NewDisplay(nil)
+	big := image.NewRGBA(image.Rect(0, 0, 3840, 2160))
+	d.Publish(big, big.Rect)
+	d.Present(func(*image.RGBA) {})
+	if d.front == nil || d.front.Rect.Size() != image.Pt(3840, 2160) {
+		t.Fatalf("expected 4K front buffer after Present, got %v", d.front)
+	}
+
+	small := image.NewRGBA(image.Rect(0, 0, 1280, 720))
+	d.Publish(small, small.Rect)
+	if d.front != nil {
+		t.Fatalf("expected stale 4K front buffer released immediately on resize, got %v", d.front.Rect)
+	}
+	if d.back == nil || d.back.Rect.Size() != image.Pt(1280, 720) {
+		t.Fatalf("expected 720p back buffer, got %v", d.back)
+	}
+
+	// Same check via PublishRegion.
+	d.Present(func(*image.RGBA) {})
+	if d.front == nil {
+		t.Fatal("expected front buffer after Present")
+	}
+	tiny := make([]byte, 4*640*480)
+	if !d.PublishRegion(image.Pt(640, 480), image.Rect(0, 0, 640, 480), tiny) {
+		t.Fatal("PublishRegion failed")
+	}
+	if d.front != nil {
+		t.Fatalf("expected front buffer cleared on PublishRegion resize, got %v", d.front.Rect)
+	}
+}

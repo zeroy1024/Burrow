@@ -5,13 +5,9 @@ package rdp
 import (
 	"image"
 	"image/color"
-	"os"
-	"path/filepath"
 	"runtime"
-	"sync"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 	"github.com/zeroy1024/Burrow/core/domain/errcode"
 	remote "github.com/zeroy1024/Burrow/core/domain/remote"
 )
@@ -24,50 +20,7 @@ type library struct {
 	free   func(uintptr)
 }
 
-// Keep paths independent of the current directory and of untrusted profiles.
-var installed = sync.OnceValues(func() (*library, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	dir := filepath.Dir(exe)
-	if runtime.GOOS == "darwin" && filepath.Base(dir) == "MacOS" {
-		dir = filepath.Join(filepath.Dir(dir), "Resources")
-	}
-	ext := map[string]string{"windows": ".dll", "darwin": ".dylib", "linux": ".so"}[runtime.GOOS]
-	return loadLibrary(filepath.Join(dir, "burrow_rdp"+ext))
-})
-
 func Available() error { _, err := installed(); return err }
-func loadLibrary(path string) (*library, error) {
-	bad := errcode.New("rdpLibrary")
-	if !filepath.IsAbs(path) {
-		return nil, bad
-	}
-	h, err := load(path)
-	if err != nil {
-		return nil, bad
-	}
-	valid := false
-	defer func() {
-		if !valid {
-			unload(h)
-		}
-	}()
-	api := &library{}
-	for name, fn := range map[string]any{"tls": &api.tls, "abi": &api.abi, "create": &api.create, "call": &api.call, "free": &api.free} {
-		p, err := lookup(h, "burrow_rdp_"+name)
-		if err != nil || p == 0 {
-			return nil, bad
-		}
-		purego.RegisterFunc(fn, p)
-	}
-	if api.abi() != 3 {
-		return nil, bad
-	}
-	valid = true
-	return api, nil
-}
 
 // ABI v3. Borrowed pointers are consumed synchronously under Client.mu.
 // Display.Publish copies the damage before any subsequent native call.

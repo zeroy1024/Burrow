@@ -835,15 +835,13 @@ func (v *View) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 // RenderAgentPopover renders a compact AI activity indicator button and live
 // session popover for the SSH/Files titlebar whenever AI sessions exist.
 func (v *View) RenderAgentPopover(c *ui.Context) {
-	v.syncActivity()
-	if len(v.agents) == 0 {
+	sessions, running, unread := v.ActiveAgentCounts()
+	if sessions == 0 {
 		v.agentPopoverOpen = false
 		return
 	}
 	t := v.theme()
-	running := v.agentRunningCount()
-	unread := v.agentUnreadCount()
-	label := locales.Named("agentSessionsTotalCount", "count", len(v.agents))
+	label := locales.Named("agentSessionsTotalCount", "count", sessions)
 	if running > 0 {
 		label = locales.Named("agentSessionsRunningCount", "count", running)
 	}
@@ -1901,7 +1899,9 @@ func (v *View) sortedAgentViews() []*agentView {
 }
 
 func (v *View) agentRunningCount() int {
-	v.syncActivity()
+	if v.deps.MCP != nil {
+		return v.deps.MCP.ActivityCounts().Running
+	}
 	total := 0
 	for _, view := range v.agents {
 		total += len(view.running)
@@ -1910,7 +1910,9 @@ func (v *View) agentRunningCount() int {
 }
 
 func (v *View) agentUnreadCount() int {
-	v.syncActivity()
+	if v.deps.MCP != nil {
+		return v.deps.MCP.ActivityCounts().Unread
+	}
 	total := 0
 	for _, view := range v.agents {
 		if view.unread {
@@ -1921,7 +1923,9 @@ func (v *View) agentUnreadCount() int {
 }
 
 func (v *View) agentIdleCount() int {
-	v.syncActivity()
+	if v.deps.MCP != nil {
+		return v.deps.MCP.ActivityCounts().Idle
+	}
 	total := 0
 	for _, view := range v.agents {
 		if len(view.running) == 0 {

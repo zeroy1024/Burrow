@@ -18,16 +18,37 @@ type compressedStream struct {
 	reader io.ReadCloser
 }
 
+const maxIdleCompressedCap = 256 << 10
+
 func (z *compressedStream) reset() {
 	if z.reader != nil {
 		z.reader.Close()
 	}
 	*z = compressedStream{}
 }
+
+// compact drops oversized backing slices once the current rectangle has been
+// decoded, preserving any unread sync-flush trailer bytes so the live zlib
+// dictionary stays intact.
+func (z *compressedStream) compact() {
+	if z.data.Cap() <= maxIdleCompressedCap {
+		return
+	}
+	if z.data.Len() == 0 {
+		z.data = bytes.Buffer{}
+		return
+	}
+	if z.data.Len() <= 64<<10 {
+		rem := append([]byte(nil), z.data.Bytes()...)
+		z.data = *bytes.NewBuffer(rem)
+	}
+}
+
 func (z *compressedStream) append(r io.Reader, n int) (io.Reader, error) {
 	if n <= 0 || n > 32<<20 || z.data.Len() > 1<<16 {
 		return nil, errProtocol
 	}
+	z.compact()
 	if _, err := io.CopyN(&z.data, r, int64(n)); err != nil {
 		return nil, err
 	}
@@ -50,6 +71,7 @@ func (c *Client) zrle(rect image.Rectangle) error {
 	if err != nil {
 		return err
 	}
+	defer c.zlib[4].compact()
 	return tiles(rect, 64, func(tile image.Rectangle) error { return c.zrleTile(r, tile) })
 }
 func (c *Client) zrleTile(r io.Reader, tile image.Rectangle) error {
@@ -232,15 +254,18 @@ func (c *Client) tight(rect image.Rectangle) error {
 		return errProtocol
 	}
 	var src io.Reader = c.reader
+	var stream *compressedStream
 	if stride*rect.Dy() >= 12 {
 		n, err := c.compactLength()
 		if err != nil {
 			return err
 		}
-		src, err = c.zlib[op&3].append(c.reader, n)
+		stream = &c.zlib[op&3]
+		src, err = stream.append(c.reader, n)
 		if err != nil {
 			return err
 		}
+		defer stream.compact()
 	}
 	row := make([]byte, stride)
 	for y := rect.Min.Y; y < rect.Max.Y; y++ {

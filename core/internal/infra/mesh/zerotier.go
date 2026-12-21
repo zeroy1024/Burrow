@@ -92,18 +92,20 @@ type zeroAPI struct {
 	sockErr, close             func(int32) int32
 }
 
-var zeroLibrary = sync.OnceValues(func() (*zeroAPI, error) {
-	a := new(zeroAPI)
-	err := bindLibrary("libzt", map[string]any{
-		"zts_id_new": &a.generate, "zts_id_pair_is_valid": &a.validate, "zts_init_from_memory": &a.init,
-		"zts_init_allow_port_mapping": &a.mapping, "zts_node_start": &a.start, "zts_node_stop": &a.stop,
-		"burrow_zt_stopped": &a.stopped, "zts_node_get_id": &a.id, "zts_net_join": &a.join, "zts_net_leave": &a.leave,
-		"zts_net_transport_is_ready": &a.ready, "zts_net_get_status": &a.status, "zts_addr_get_str": &a.addr,
-		"zts_socket": &a.socket, "zts_set_blocking": &a.blocking, "burrow_zt_address_ready": &a.addressReady, "burrow_zt_connect": &a.connect, "zts_bsd_poll": &a.poll,
-		"zts_read": &a.read, "zts_write": &a.write, "zts_close": &a.close, "zts_get_last_socket_error": &a.sockErr,
+var zeroCache libraryCache[zeroAPI]
+
+func zeroLibrary() (*zeroAPI, error) {
+	return zeroCache.load(func(a *zeroAPI) error {
+		return bindLibrary("libzt", map[string]any{
+			"zts_id_new": &a.generate, "zts_id_pair_is_valid": &a.validate, "zts_init_from_memory": &a.init,
+			"zts_init_allow_port_mapping": &a.mapping, "zts_node_start": &a.start, "zts_node_stop": &a.stop,
+			"burrow_zt_stopped": &a.stopped, "zts_node_get_id": &a.id, "zts_net_join": &a.join, "zts_net_leave": &a.leave,
+			"zts_net_transport_is_ready": &a.ready, "zts_net_get_status": &a.status, "zts_addr_get_str": &a.addr,
+			"zts_socket": &a.socket, "zts_set_blocking": &a.blocking, "burrow_zt_address_ready": &a.addressReady, "burrow_zt_connect": &a.connect, "zts_bsd_poll": &a.poll,
+			"zts_read": &a.read, "zts_write": &a.write, "zts_close": &a.close, "zts_get_last_socket_error": &a.sockErr,
+		})
 	})
-	return a, err
-})
+}
 
 func (a *zeroAPI) loadIdentity(ctx context.Context, id Identity) error {
 	var data [384]byte // ZTS_ID_STR_BUF_LEN

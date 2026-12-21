@@ -142,6 +142,27 @@ fn canvas(size: DesktopSize) -> Result<DecodedImage> {
     ))
 }
 
+fn release_native_heap() {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        unsafe {
+            malloc_zone_pressure_relief(ptr::null_mut(), 0);
+        }
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        unsafe {
+            malloc_trim(0);
+        }
+    }
+}
+
 // ironrdp-session's ResetGraphics path clears and resizes DecodedImage's Vec
 // without shrinking capacity, stranding peak 4K buffers after downsizing.
 fn compact_downsized_image(
@@ -172,6 +193,7 @@ fn compact_downsized_image(
         let _ = stage.take_damage_regions();
     }
     *image = compact;
+    release_native_heap();
     Ok(())
 }
 
@@ -494,7 +516,11 @@ impl Session {
                     drawing_orders_color_depth
                         .map(|color_depth| DrawingOrdersConfig { color_depth }),
                 );
+                let prev_size = (a.image.width(), a.image.height());
                 a.image = canvas(desktop_size)?;
+                if prev_size != (desktop_size.width, desktop_size.height) {
+                    release_native_heap();
+                }
                 a.flags = input_flags;
                 a.refresh_rect = refresh_rect_support;
                 a.suppress_output = suppress_output_support;
@@ -644,6 +670,9 @@ impl Session {
     fn step(&mut self, op: u32, data: &[u8], reply: &mut Reply) -> Result<()> {
         self.wire.fill(0);
         self.wire.clear();
+        if self.wire.capacity() > 256 * 1024 {
+            self.wire = Vec::new();
+        }
         let mut buf = WriteBuf::new();
         match op {
             0 if self.active.is_some() => self.frame(data, reply, &mut buf)?,
@@ -746,7 +775,14 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.discard_password();
-        self.wire.fill(0)
+        self.wire.fill(0);
+        let had_active = self.active.take().is_some();
+        self.cursor = None;
+        self.clipboard = None;
+        self.wire = Vec::new();
+        if had_active {
+            release_native_heap();
+        }
     }
 }
 

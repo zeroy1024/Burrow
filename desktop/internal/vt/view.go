@@ -46,6 +46,7 @@ func view(c *ui.Context, t *Terminal, header, footer, side float32, background u
 			t.inputOwner = 0
 			t.setFocus(false)
 			t.visible = frame{}
+			t.g.releaseKittyBytes()
 			// Retain only a small font working set on a hidden pane.
 			t.paint.rows = nil
 			if len(t.paint.shapes) > 256 {
@@ -258,7 +259,7 @@ func (t *Terminal) drawOverlay(p *ui.Painter, r ui.Rect, barHovered, highContras
 			if row.y == int(cur.Y) {
 				for _, cell := range row.cells {
 					if cell.column == int(cur.X) {
-						p.Glyphs(t.paint.shape(cell.text, t.font, paintFont{cell.style.Bold, cell.style.Italic}), rect.X, rect.Y+t.baseline, t.opts.Theme.CursorText)
+						p.Glyphs(t.paint.shape(cell.text, t.font, paintFont{cell.attrs&cellBold != 0, cell.attrs&cellItalic != 0}), rect.X, rect.Y+t.baseline, t.opts.Theme.CursorText)
 						break
 					}
 				}
@@ -315,7 +316,7 @@ func (t *Terminal) prepareRow(row *paintedRow, line *screenRow, bg ui.Color) {
 	for _, cell := range line.cells {
 		x := float32(cell.column) * l.CellWidth
 		fg, back := cell.fg, cell.bg
-		if cell.style.Inverse {
+		if cell.attrs&cellInverse != 0 {
 			if back.A == 0 {
 				back = bg
 			}
@@ -328,11 +329,15 @@ func (t *Terminal) prepareRow(row *paintedRow, line *screenRow, bg ui.Color) {
 		} else if back.A != 0 {
 			row.backgrounds = append(row.backgrounds, rowOp{rect: ui.Rect{X: x, W: l.CellWidth, H: l.LineHeight}, ink: back})
 		}
-		runeAtCell, _ := utf8.DecodeRuneInString(cell.text)
-		if cell.style.Invisible || runeAtCell == kittyPlaceholder {
+		if cell.attrs&cellInvisible != 0 || cell.kitty != nil {
 			continue
 		}
-		if cell.style.Faint {
+		if len(cell.text) > 0 && cell.text[0] >= utf8.RuneSelf {
+			if runeAtCell, _ := utf8.DecodeRuneInString(cell.text); runeAtCell == kittyPlaceholder {
+				continue
+			}
+		}
+		if cell.attrs&cellFaint != 0 {
 			fg = fg.Alpha(.6)
 		}
 		if cell.text != "" {
@@ -340,7 +345,7 @@ func (t *Terminal) prepareRow(row *paintedRow, line *screenRow, bg ui.Color) {
 				flush()
 				ink = fg
 			}
-			for _, glyph := range t.paint.shape(cell.text, t.font, paintFont{cell.style.Bold, cell.style.Italic}) {
+			for _, glyph := range t.paint.shape(cell.text, t.font, paintFont{cell.attrs&cellBold != 0, cell.attrs&cellItalic != 0}) {
 				glyph.X += x
 				row.glyphs = append(row.glyphs, glyph)
 			}
@@ -349,13 +354,13 @@ func (t *Terminal) prepareRow(row *paintedRow, line *screenRow, bg ui.Color) {
 			flush()
 			row.foregrounds = append(row.foregrounds, rowOp{rect: ui.Rect{X: x, Y: dy, W: l.CellWidth, H: 1 / t.scale}, ink: fg})
 		}
-		if cell.style.Underline != 0 {
+		if cell.attrs&cellUnderline != 0 {
 			rule(t.baseline + 1)
 		}
-		if cell.style.Strike {
+		if cell.attrs&cellStrike != 0 {
 			rule(l.LineHeight * .5)
 		}
-		if cell.style.Overline {
+		if cell.attrs&cellOverline != 0 {
 			rule(0)
 		}
 	}

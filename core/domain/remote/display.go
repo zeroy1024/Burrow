@@ -104,6 +104,7 @@ func (d *Display) Publish(src *image.RGBA, changed image.Rectangle) {
 	d.mu.Lock()
 	if d.back == nil || src.Rect != d.back.Rect {
 		d.back = image.NewRGBA(src.Rect)
+		d.front = nil
 		changed = src.Rect
 		d.damage = image.Rectangle{}
 	}
@@ -145,6 +146,7 @@ func (d *Display) commitRegion(bounds, r image.Rectangle, src *image.RGBA) bool 
 			return false
 		}
 		d.back = image.NewRGBA(bounds)
+		d.front = nil
 		d.damage = image.Rectangle{}
 	}
 	draw.Draw(d.back, r, src, r.Min, draw.Src)

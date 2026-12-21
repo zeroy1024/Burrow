@@ -44,6 +44,7 @@ type Controller interface {
 	ReadApprovalOriginal(context.Context, string) (string, error)
 
 	ActivityRevision() uint64
+	ActivityCounts() ActivityCounts
 	ActivitySnapshot() ActivitySnapshot
 	MarkRead(string)
 	MarkAllRead()

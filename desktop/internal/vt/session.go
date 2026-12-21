@@ -643,7 +643,7 @@ type abi struct {
 	trackedPoint func(uintptr, pointTag, unsafe.Pointer) int32
 	freePoint    func(uintptr)
 	refRow       func(*gridRef, *uint64) int32
-	rowData      func(uint64, rowDataKey, unsafe.Pointer) int32
+	rowDataPtr   uintptr
 	selectionABI
 	imageABI
 	protocolABI
@@ -654,15 +654,58 @@ type abi struct {
 	getTerm                                  func(uintptr, termQuery, unsafe.Pointer) int32
 	setState                                 func(uintptr, renderStateOption, unsafe.Pointer) int32
 	getState                                 func(uintptr, renderStateKey, unsafe.Pointer) int32
-	getRow                                   func(uintptr, renderRowKey, unsafe.Pointer) int32
-	getCell                                  func(uintptr, renderCellKey, unsafe.Pointer) int32
-	nextRow                                  func(uintptr) bool
-	selectCell                               func(uintptr, uint16) int32
+	getRowPtr                                uintptr
+	getCellPtr                               uintptr
+	nextRowPtr                               uintptr
+	selectCellPtr                            uintptr
 	writeVT                                  func(uintptr, *byte, uintptr)
 	resize                                   func(uintptr, uint16, uint16, uint32, uint32) int32
 	scroll                                   func(uintptr, scrollRequest)
 	begin                                    func(uintptr, uintptr) int32
 	end, clean                               func(uintptr) int32
+}
+
+// Hot-path VT row/cell accessors invoke C symbols directly through purego.SyscallN
+// using grid-owned argument storage so neither purego.RegisterFunc reflection nor
+// variadic []uintptr slices allocate per cell.
+func (g *grid) nextRow(iter uintptr) bool {
+	g.scratch.args[0] = iter
+	r1, _, _ := purego.SyscallN(g.nextRowPtr, g.scratch.args[:1]...)
+	return byte(r1) != 0
+}
+
+func (g *grid) getRow(iter uintptr, key renderRowKey, out unsafe.Pointer) int32 {
+	g.scratch.args[0] = iter
+	g.scratch.args[1] = uintptr(key)
+	g.scratch.args[2] = uintptr(out)
+	r1, _, _ := purego.SyscallN(g.getRowPtr, g.scratch.args[:3]...)
+	runtime.KeepAlive(out)
+	return int32(r1)
+}
+
+func (g *grid) rowData(raw uint64, key rowDataKey, out unsafe.Pointer) int32 {
+	g.scratch.args[0] = uintptr(raw)
+	g.scratch.args[1] = uintptr(key)
+	g.scratch.args[2] = uintptr(out)
+	r1, _, _ := purego.SyscallN(g.rowDataPtr, g.scratch.args[:3]...)
+	runtime.KeepAlive(out)
+	return int32(r1)
+}
+
+func (g *grid) selectCell(cells uintptr, x uint16) int32 {
+	g.scratch.args[0] = cells
+	g.scratch.args[1] = uintptr(x)
+	r1, _, _ := purego.SyscallN(g.selectCellPtr, g.scratch.args[:2]...)
+	return int32(r1)
+}
+
+func (g *grid) getCell(cells uintptr, key renderCellKey, out unsafe.Pointer) int32 {
+	g.scratch.args[0] = cells
+	g.scratch.args[1] = uintptr(key)
+	g.scratch.args[2] = uintptr(out)
+	r1, _, _ := purego.SyscallN(g.getCellPtr, g.scratch.args[:3]...)
+	runtime.KeepAlive(out)
+	return int32(r1)
 }
 
 var loadABI = sync.OnceValues(func() (*abi, error) {
@@ -683,7 +726,6 @@ var loadABI = sync.OnceValues(func() (*abi, error) {
 	for name, dst := range map[string]any{
 		"terminal_vt_write_until_ground": &a.untilGround,
 		"terminal_grid_ref_track":        &a.trackPoint, "tracked_grid_ref_set": &a.movePoint, "tracked_grid_ref_point": &a.trackedPoint, "tracked_grid_ref_free": &a.freePoint, "grid_ref_row": &a.refRow,
-		"row_get":               &a.rowData,
 		"selection_gesture_new": &a.newGesture, "selection_gesture_free": &a.freeGesture, "selection_gesture_event_new": &a.newGestureEvent, "selection_gesture_event_free": &a.freeGestureEvent,
 		"selection_gesture_event_set": &a.gestureSet, "selection_gesture_event": &a.gestureApply, "grid_ref_hyperlink_uri": &a.hyperlink,
 		"kitty_graphics_get": &a.graphicsGet, "kitty_graphics_image": &a.imageByID, "kitty_graphics_image_get": &a.imageGet,
@@ -692,14 +734,27 @@ var loadABI = sync.OnceValues(func() (*abi, error) {
 		"terminal_new": &a.newTerm, "terminal_free": &a.freeTerm, "terminal_set": &a.setTerm, "terminal_get": &a.getTerm, "terminal_vt_write": &a.writeVT, "terminal_resize": &a.resize, "terminal_scroll_viewport": &a.scroll,
 		"render_state_new": &a.newState, "render_state_free": &a.freeState, "render_state_set": &a.setState, "render_state_get": &a.getState,
 		"render_state_begin_update": &a.begin, "render_state_end_update": &a.end, "render_state_clean": &a.clean,
-		"render_state_row_iterator_new": &a.newIter, "render_state_row_iterator_free": &a.freeIter, "render_state_row_iterator_next": &a.nextRow, "render_state_row_get": &a.getRow,
-		"render_state_row_cells_new": &a.newCells, "render_state_row_cells_free": &a.freeCells, "render_state_row_cells_select": &a.selectCell, "render_state_row_cells_get": &a.getCell,
+		"render_state_row_iterator_new": &a.newIter, "render_state_row_iterator_free": &a.freeIter,
+		"render_state_row_cells_new": &a.newCells, "render_state_row_cells_free": &a.freeCells,
 	} {
 		addr, err := symbol(h, "ghostty_"+name)
 		if err != nil {
 			return nil, fmt.Errorf("Ghostty %s: %w", name, err)
 		}
 		purego.RegisterFunc(dst, addr)
+	}
+	for name, dst := range map[string]*uintptr{
+		"row_get":                        &a.rowDataPtr,
+		"render_state_row_iterator_next": &a.nextRowPtr,
+		"render_state_row_get":           &a.getRowPtr,
+		"render_state_row_cells_select":  &a.selectCellPtr,
+		"render_state_row_cells_get":     &a.getCellPtr,
+	} {
+		addr, err := symbol(h, "ghostty_"+name)
+		if err != nil {
+			return nil, fmt.Errorf("Ghostty %s: %w", name, err)
+		}
+		*dst = addr
 	}
 	if err := a.bindProtocol(h); err != nil {
 		return nil, err
@@ -722,6 +777,7 @@ type grid struct {
 	cols, rows                                 int
 	kittyBytes                                 uint64
 	kittyBudget                                *kittyBudget
+	scratch                                    rowCellScratch
 }
 
 func newGrid(cols, rows int) (*grid, error) {
@@ -1708,11 +1764,14 @@ func pictureID(c styleColor) uint32 {
 	return 0
 }
 func placeholderCell(c glyphCell, prev virtualCell, adjacent bool) (virtualCell, bool) {
+	if c.kitty == nil {
+		return virtualCell{}, false
+	}
 	r, n := utf8.DecodeRuneInString(c.text)
 	if r != kittyPlaceholder {
 		return virtualCell{}, false
 	}
-	v := virtualCell{image: pictureID(c.style.FG), placement: pictureID(c.style.UnderlineColor)}
+	v := virtualCell{image: c.kitty.image, placement: c.kitty.placement}
 	if adjacent && prev.image&0xffffff == v.image && prev.placement == v.placement {
 		v.image, v.row, v.col = prev.image, prev.row, prev.col+1
 	}

@@ -713,3 +713,33 @@ func TestKittyGlobalBudgetAccountingAndRelease(t *testing.T) {
 		t.Fatalf("concurrent budget leaked %d bytes", got)
 	}
 }
+
+func TestKittyBudgetReleasedOnWindowHiddenDetach(t *testing.T) {
+	const (
+		imgSide  = 64
+		imgBytes = imgSide * imgSide * 4
+	)
+	shared := &kittyBudget{limit: imgBytes * 4}
+	term := newTestKittyTerminal(t, shared)
+	term.Feed(kittyRGBAEscape(1, imgSide, imgSide, 0, 128, 255, 255))
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		View(c, term, 0, 0, 0).Fill()
+	}, 320, 200)
+	tester.Frame()
+	if got := shared.usedBytes(); got != imgBytes {
+		t.Fatalf("budget after visible render = %d, want %d", got, imgBytes)
+	}
+
+	tester.SetWindowHidden(true)
+	tester.Frame()
+	if got := shared.usedBytes(); got != 0 {
+		t.Fatalf("budget after hidden detach = %d, want 0", got)
+	}
+
+	tester.SetWindowHidden(false)
+	tester.Frame()
+	if got := shared.usedBytes(); got != imgBytes {
+		t.Fatalf("budget after re-show = %d, want %d", got, imgBytes)
+	}
+}

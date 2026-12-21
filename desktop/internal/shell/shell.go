@@ -191,6 +191,7 @@ func New(cfg Config) *Shell {
 
 	s.core = coreapp.New(coreapp.Capabilities{
 		DataDir:               cfg.DataDir,
+		NativeLibDir:          desktophost.NativeLibDir(),
 		EnableMCP:             true,
 		ValidateMigrationMCP:  mcpctrl.ValidateMigration,
 		LegacyKeyStore:        desktophost.LegacyUnlockKeys(),

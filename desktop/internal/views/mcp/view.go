@@ -284,6 +284,8 @@ func (v *View) SetController(ctrl mcpadmin.Controller) {
 	v.state.pendingApprovals = nil
 	v.state.approvalID = ""
 	v.deps.MCP = ctrl
+	v.agents = nil
+	v.agentCache = agentFeedCache{}
 	v.activityRev = 0
 	v.approvalRev = 0
 	v.state.approvalQueue = false
@@ -394,10 +396,14 @@ func (v *View) HandleShortcut(actionID string) bool {
 	}
 }
 
-// ActiveAgentCounts syncs live AI activity from the controller and returns the
-// total session count, active running operation count, and unread session count.
+// ActiveAgentCounts returns the total session count, active running operation
+// count, and unread session count without triggering a full snapshot sync when
+// backed by a live controller.
 func (v *View) ActiveAgentCounts() (sessions, running, unread int) {
-	v.syncActivity()
+	if v.deps.MCP != nil {
+		counts := v.deps.MCP.ActivityCounts()
+		return counts.Sessions, counts.Running, counts.Unread
+	}
 	sessions = len(v.agents)
 	for _, view := range v.agents {
 		running += len(view.running)
@@ -508,13 +514,24 @@ func (v *View) ToggleService() {
 	})
 }
 
-// SyncFromController reconciles live activity, pending approvals, and listener
-// status after an app.TopicMCP notification, including while the page is hidden.
+func (v *View) shouldSyncActivity() bool {
+	return v.deps.Host == nil || v.agentPopoverOpen || (v.inMCPSection() && Tab(v.state.activeTab) == TabSessions)
+}
+
+// SyncFromController reconciles pending approvals, listener status, and live
+// activity (only when an activity view is visible or headless) after an
+// app.TopicMCP notification.
 func (v *View) SyncFromController() {
+	v.syncFromController(true)
+}
+
+func (v *View) syncFromController(windowVisible bool) {
 	if v.deps.MCP == nil {
 		return
 	}
-	v.syncActivity()
+	if windowVisible && v.shouldSyncActivity() {
+		v.syncActivity()
+	}
 	v.syncPendingApprovals()
 	cfg, running, started := v.deps.MCP.RuntimeStatus()
 	v.state.running, v.state.started = running, started
@@ -531,8 +548,8 @@ func (v *View) Tick(c *ui.Context) {
 	if ctrl == nil {
 		return
 	}
-	v.SyncFromController()
 	hidden := c != nil && c.WindowHidden()
+	v.syncFromController(!hidden)
 	if hidden || !v.inMCPSection() || !v.businessReady() {
 		return
 	}

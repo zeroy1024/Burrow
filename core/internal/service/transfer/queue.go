@@ -182,6 +182,7 @@ func (q *Queue[S]) Finish(task *Task[S], run *Run, cleanup bool, err error) bool
 					task.Entry.Name = Base(!task.SourceRemote, destination)
 					task.TargetPath = Dir(!task.SourceRemote, destination)
 				}
+				compactCompletedRoot(task.Job)
 			}
 			return true
 		}

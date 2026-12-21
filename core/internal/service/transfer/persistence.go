@@ -268,6 +268,9 @@ func (s *Service) Restore(saved *SavedSnapshot, opts RestoreOptions) error {
 				}
 			}
 		}
+		if task.State == Done {
+			compactCompletedRoot(task.Job)
+		}
 		tasks = append(tasks, task)
 	}
 

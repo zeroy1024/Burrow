@@ -180,6 +180,7 @@ type LifecycleHooks struct {
 type Capabilities struct {
 	DataDir               string
 	LocalFSRoot           string
+	NativeLibDir          string
 	EnableMCP             bool
 	LegacyKeyStore        LegacyKeyStore
 	LegacyCredentialStore LegacyCredentialStore

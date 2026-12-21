@@ -6,38 +6,41 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/ebitengine/purego"
-	"github.com/zeroy1024/Burrow/core/domain/errcode"
 )
 
-func bindLibrary(name string, symbols map[string]any) error {
-	bin, err := os.Executable()
+// libraryCache lazily binds a native symbol table and retries if SetLibraryDir
+// changes after an earlier lookup error.
+type libraryCache[T any] struct {
+	mu   sync.Mutex
+	dir  string
+	done bool
+	api  *T
+	err  error
+}
+
+func (c *libraryCache[T]) load(bind func(*T) error) (*T, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.api != nil {
+		return c.api, nil
+	}
+	dir, err := resolveLibraryDir()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	base := filepath.Dir(bin)
-	if runtime.GOOS == "darwin" && filepath.Base(base) == "MacOS" {
-		base = filepath.Join(filepath.Dir(base), "Resources")
+	if c.done && c.dir == dir {
+		return nil, c.err
 	}
-	ext := map[string]string{"windows": ".dll", "darwin": ".dylib", "linux": ".so"}[runtime.GOOS]
-	lib, err := openLibrary(filepath.Join(base, name+ext))
-	if err != nil {
-		return errcode.New("meshLibraryUnavailable")
+	api := new(T)
+	if err := bind(api); err != nil {
+		c.dir, c.done, c.err = dir, true, err
+		return nil, err
 	}
-	for key, dst := range symbols {
-		ptr, e := symbol(lib, key)
-		if e != nil {
-			return errcode.New("meshLibraryUnavailable")
-		}
-		purego.RegisterFunc(dst, ptr)
-	}
-	return nil
+	c.dir, c.done, c.api, c.err = dir, true, api, nil
+	return api, nil
 }
 
 // The lifetime lock keeps node memory valid across native probes and dials.

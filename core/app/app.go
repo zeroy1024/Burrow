@@ -16,7 +16,9 @@ import (
 	"github.com/zeroy1024/Burrow/core/domain/workspace"
 	"github.com/zeroy1024/Burrow/core/internal/infra/fileclient"
 	"github.com/zeroy1024/Burrow/core/internal/infra/hostinfo"
+	"github.com/zeroy1024/Burrow/core/internal/infra/mesh"
 	"github.com/zeroy1024/Burrow/core/internal/infra/overlaynode"
+	"github.com/zeroy1024/Burrow/core/internal/infra/rdp"
 	"github.com/zeroy1024/Burrow/core/internal/infra/sshclient"
 	"github.com/zeroy1024/Burrow/core/internal/infra/store"
 	"github.com/zeroy1024/Burrow/core/internal/infra/tsnode"
@@ -114,6 +116,10 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 		caps.AppVersion = "dev"
 	}
 	caps.SupportedLocales = slices.Clone(caps.SupportedLocales)
+	if caps.NativeLibDir != "" {
+		rdp.SetLibraryDir(caps.NativeLibDir)
+		mesh.SetLibraryDir(caps.NativeLibDir)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{

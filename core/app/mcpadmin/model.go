@@ -262,6 +262,17 @@ type ActivitySessionSnapshot struct {
 	Operations   []ActivityOperationSnapshot `json:"operations"`
 }
 
+// ActivityCounts is a lightweight, zero-allocation summary of live AI activity
+// for navigation badges, titlebar indicators, and tab counters without copying
+// session output lines.
+type ActivityCounts struct {
+	Rev      uint64 `json:"rev"`
+	Sessions int    `json:"sessions"`
+	Running  int    `json:"running"`
+	Unread   int    `json:"unread"`
+	Idle     int    `json:"idle"`
+}
+
 // ActivitySnapshot is an immutable, deep-copied snapshot of the bounded live
 // AI activity feed, sorted latest-active session first.
 type ActivitySnapshot struct {

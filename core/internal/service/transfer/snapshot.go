@@ -322,7 +322,7 @@ func (saved *SavedSnapshot) Validate() error {
 			if task.Entry.Name != expectedName {
 				return errcode.New("messageTheDisplayedTransferDestinationDoesNotMatchTheManifest")
 			}
-			total, done, err := validateTransferNode(task.Root, task.SourceRemote, task.SourcePath, task.TargetPath, owned, 0)
+			total, done, err := validateTransferNode(task.Root, task.SourceRemote, task.SourcePath, task.TargetPath, owned, 0, task.State == Done)
 			if err != nil {
 				return err
 			}
@@ -374,11 +374,25 @@ func validTransferTemporary(remote bool, name, destination string) bool {
 	return err == nil && len(value) == 16 && hex.EncodeToString(value) == encoded
 }
 
+// compactCompletedRoot releases the per-entry child tree once a directory
+// transfer finishes so completed large-directory tasks retain only root summary
+// metadata in memory and persisted snapshots.
+func compactCompletedRoot(job *Job) {
+	if job == nil || job.Root == nil || !job.Root.Entry.Directory {
+		return
+	}
+	if !job.Root.Done && !job.Root.Skipped {
+		return
+	}
+	job.Root.Children = nil
+	job.Root.Total = job.Total
+}
+
 // Every child's source is the named child of its parent. Every destination is
 // one safe component below its parent, and only generated staging names in that
 // same directory may be owned/deleted. A journal cannot nominate arbitrary files.
 func validateTransferNode(node *SavedNode, sourceRemote bool, source, destinationParent string,
-	owned map[string]bool, depth int,
+	owned map[string]bool, depth int, taskDone bool,
 ) (int64, int64, error) {
 	if node == nil || depth > 256 || node.Source != source || !canonicalTransferPath(sourceRemote, source) ||
 		!SafeName(node.Entry.Name) || node.Entry.Symlink || node.Entry.Size < 0 || node.Total < 0 || node.Done && node.Skipped {
@@ -467,6 +481,9 @@ func validateTransferNode(node *SavedNode, sourceRemote bool, source, destinatio
 	if node.Skipped && node.Destination != "" {
 		return 0, 0, errcode.New("messageASkippedDirectoryAlreadyContainsDestinationState")
 	}
+	if depth == 0 && taskDone && node.Done && len(node.Children) == 0 {
+		return node.Total, node.Total, nil
+	}
 	var original, total, done int64
 	seen := map[string]bool{}
 	for _, child := range node.Children {
@@ -480,7 +497,7 @@ func validateTransferNode(node *SavedNode, sourceRemote bool, source, destinatio
 		if child.Destination != "" && node.Destination == "" {
 			return 0, 0, errcode.New("messageAChildDestinationHasNoParentDirectory")
 		}
-		childTotal, childDone, err := validateTransferNode(child, sourceRemote, Join(sourceRemote, source, child.Entry.Name), node.Destination, owned, depth+1)
+		childTotal, childDone, err := validateTransferNode(child, sourceRemote, Join(sourceRemote, source, child.Entry.Name), node.Destination, owned, depth+1, false)
 		if err != nil {
 			return 0, 0, err
 		}

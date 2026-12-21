@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/netip"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zeroy1024/Burrow/core/domain/errcode"
@@ -26,16 +25,18 @@ type easyAPI struct {
 	cancelStream, dropStream, cancel, close func(uintptr)
 }
 
-var easyLibrary = sync.OnceValues(func() (*easyAPI, error) {
-	a := new(easyAPI)
-	err := bindLibrary("libeasytier_core", map[string]any{
-		"burrow_et_dial_token": &a.dialToken, "burrow_et_cancel_dial": &a.cancelDial, "burrow_et_drop_dial": &a.dropDial,
-		"burrow_et_open": &a.open, "burrow_et_status": &a.status, "burrow_et_connect": &a.connect,
-		"burrow_et_io": &a.io, "burrow_et_cancel_stream": &a.cancelStream, "burrow_et_drop_stream": &a.dropStream,
-		"burrow_et_cancel": &a.cancel, "burrow_et_close": &a.close,
+var easyCache libraryCache[easyAPI]
+
+func easyLibrary() (*easyAPI, error) {
+	return easyCache.load(func(a *easyAPI) error {
+		return bindLibrary("libeasytier_core", map[string]any{
+			"burrow_et_dial_token": &a.dialToken, "burrow_et_cancel_dial": &a.cancelDial, "burrow_et_drop_dial": &a.dropDial,
+			"burrow_et_open": &a.open, "burrow_et_status": &a.status, "burrow_et_connect": &a.connect,
+			"burrow_et_io": &a.io, "burrow_et_cancel_stream": &a.cancelStream, "burrow_et_drop_stream": &a.dropStream,
+			"burrow_et_cancel": &a.cancel, "burrow_et_close": &a.close,
+		})
 	})
-	return a, err
-})
+}
 
 func easyConfig(m profile.MeshConfig, secret string) string {
 	quote := func(v string) string { b, _ := json.Marshal(v); return string(b) }

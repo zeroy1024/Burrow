@@ -1,3 +1,5 @@
+//go:build windows
+
 package rdp
 
 import "golang.org/x/sys/windows"
