@@ -224,11 +224,14 @@ func StyleDragPill(c *ui.Context, pill ui.Element, props DragPillProps) {
 	}
 	reduced := MotionReduced(c, props.Motion)
 	seeded := ui.Local(pill, "drag-pill-seeded", func() bool { return false })
+	pose := ui.Pose{Scale: targetScale}
+	poseAnim := props.Animation
 	if !*seeded {
 		*seeded = true
-		if !reduced && props.Dragging {
+		if !reduced && !c.Instant() && props.Dragging {
 			Visual(pill, "drag-pill-alpha", 0.35, t.Motion.Duration.InstantNonzero)
-			pill.AnimatePose(ui.Pose{Scale: 0.96}, ui.Animation{Duration: t.Motion.Duration.InstantNonzero})
+			pose = ui.Pose{Scale: 0.96}
+			poseAnim = ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
 			c.AnimationFrame()
 		}
 	}
@@ -237,11 +240,10 @@ func StyleDragPill(c *ui.Context, pill ui.Element, props DragPillProps) {
 		alpha = targetAlpha
 	}
 	pill.Opacity(alpha)
-	pose := ui.Pose{Scale: targetScale}
 	if reduced {
 		pose.Scale = 1
 	}
-	pill.AnimatePose(pose, props.Animation)
+	pill.AnimatePose(pose, poseAnim)
 	shadow := Visual(pill, "drag-pill-shadow", targetShadow, t.Motion.Duration.Lift)
 	if reduced {
 		shadow = targetShadow

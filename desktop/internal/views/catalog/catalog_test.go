@@ -1318,9 +1318,6 @@ func TestCatalogDragPillAndDashedPlaceholder(t *testing.T) {
 	if d.pillRect.X <= x || d.pillRect.Y <= slots[1].rect.Y+4 {
 		t.Fatalf("expected pill offset bottom-right of pointer: pill=%+v", d.pillRect)
 	}
-	if motion := v.catalogMotion(scope, d.key); motion.offset != (ui.Point{}) {
-		t.Fatalf("source row drifted during drag: %+v", motion.offset)
-	}
 
 	// Move near bottom-right window edge: pill flips inside bounds instead of clipping.
 	tt.Move(248, 250)
@@ -1337,6 +1334,52 @@ func TestCatalogDragPillAndDashedPlaceholder(t *testing.T) {
 	if page.catalogDrag != nil {
 		t.Fatalf("drag did not settle: %+v", page.catalogDrag)
 	}
+}
+
+func TestCatalogGroupToggleIgnoresClickJitter(t *testing.T) {
+	core := newBootedTestApp(t, nil)
+	scope := coreapp.ScopeSSH
+	root, _, _, _, _, _ := seedTestCatalog(t, core.Catalog())
+	host := &catalogFrameHost{pending: make(chan func(), 16)}
+	v := New(Deps{App: core, Host: host})
+	t.Cleanup(v.Close)
+	page := v.state(scope)
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.BeginFrame(c, scope)
+		ui.Column(c).Fill().Children(func() {
+			uikit.Workspace(c, scope).Children(func() { v.RenderSidebar(c, scope) })
+			v.RenderDragOverlay(c, scope)
+		})
+	}, 280, 400)
+	tt.Frame()
+
+	// Click the group header with sub-threshold pointer jitter (< 4px):
+	// DragEnded fires on release, but it must toggle collapse instead of
+	// starting a phantom drag that swallows the click.
+	clickWithJitter := func(wantCollapsed bool) {
+		t.Helper()
+		r := page.catalogSlots[0].rect
+		x, y := r.X+40, r.Y+r.H/2
+		tt.Move(x, y)
+		tt.Press(x, y)
+		tt.Move(x+1, y+1.5)
+		tt.Release(x+1, y+1.5)
+		tt.Frame()
+		if page.catalogDrag != nil {
+			t.Fatalf("sub-threshold click jitter started a catalog drag: %+v", page.catalogDrag)
+		}
+		v.Wait()
+		host.drain()
+		tt.Frame()
+		grp, ok := v.groupByID(root.ID)
+		if !ok || grp.Collapsed != wantCollapsed {
+			t.Fatalf("group collapsed = %v (ok=%v), want %v", grp.Collapsed, ok, wantCollapsed)
+		}
+	}
+
+	clickWithJitter(true)
+	clickWithJitter(false)
 }
 
 // The native host dispatches completions between frames. Keep the same

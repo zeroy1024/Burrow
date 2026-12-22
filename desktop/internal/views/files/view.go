@@ -253,6 +253,7 @@ func (v *View) Render(c *ui.Context) ui.Element {
 		drag := v.drag
 		v.drag = nil
 		v.dragActive = false
+		v.dragPillWidth = 0
 		v.dragPillRect = ui.Rect{}
 		v.flushFileDrag(drag)
 		c.AnimationFrame()
@@ -265,6 +266,7 @@ func (v *View) Render(c *ui.Context) ui.Element {
 func (v *View) RenderDragOverlay(c *ui.Context) {
 	if v == nil || v.drag == nil || !v.dragActive || v.drag.cancelRequested() || len(v.drag.entries) == 0 {
 		if v != nil {
+			v.dragPillWidth = 0
 			v.dragPillRect = ui.Rect{}
 		}
 		return

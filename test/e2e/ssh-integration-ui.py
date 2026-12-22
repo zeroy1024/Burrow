@@ -273,9 +273,9 @@ func (v *View) E2ESessions() []E2ESessionSnapshot {
 			if s.connection != nil {
 				item.GroupID = s.connection.ID()
 			}
-			if s.ssh != nil {
-				item.ShellReturned = s.ssh.Stream() != nil
-				if ctx := s.ssh.Context(); ctx != nil {
+			if s.runtime != nil {
+				item.ShellReturned = s.runtime.Stream() != nil
+				if ctx := s.runtime.ctx; ctx != nil {
 					item.RunCtx = ctx
 					item.RunCanceled = ctx.Err() != nil
 				}
@@ -1235,8 +1235,11 @@ func (secrets) DeleteSecret(service, account string) error {
     replacement.write_text(content)
     mapping[str(original)] = str(replacement)
     pane_view = repo / "desktop/internal/vt/view.go"
-    instrumented = replace_once(pane_view.read_text(), 'if cell.text != "" {',
-                                'if cell.text != "" {\n t.traceInk(cell, y-r.Y)')
+    instrumented = replace_once(
+        pane_view.read_text(),
+        "\t\t\tif backgrounds {\n\t\t\t\tt.prepareRow(row, line, bg)\n\t\t\t\tops = row.backgrounds\n\t\t\t}",
+        "\t\t\tif backgrounds {\n\t\t\t\tt.prepareRow(row, line, bg)\n\t\t\t\tops = row.backgrounds\n\t\t\t} else {\n\t\t\t\tfor _, cell := range line.cells {\n\t\t\t\t\tif cell.text != \"\" {\n\t\t\t\t\t\tt.traceInk(cell, y-r.Y)\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}",
+    )
     pane_probe = overlay_dir / "pane-view.go"
     pane_probe.write_text(instrumented)
     mapping[str(pane_view)] = str(pane_probe)

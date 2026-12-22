@@ -505,3 +505,46 @@ func TestProgressPixelAwareScheduling(t *testing.T) {
 		t.Fatal("multi-pixel progress tick skipped intermediate animation frames")
 	}
 }
+
+func TestStyleDragPillSeedsScaleAnimation(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	th := theme.Light()
+	theme.Set(th)
+
+	show := false
+	var pillBounds ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		c.Root().Background(Color(th.Color.Bg.Window))
+		if !show {
+			return
+		}
+		pill := DragPill(c, "drag-pill").Left(20).Top(20).Width(100)
+		StyleDragPill(c, pill, DragPillProps{
+			Dragging:  true,
+			Animation: Tween(120 * time.Millisecond),
+			Motion:    MotionAllow,
+		})
+		pill.Children(func() {
+			DragPillLabel(c, "host-01")
+		})
+		pill.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			pillBounds = pill.Bounds()
+		})
+	}, 200, 80)
+
+	show = true
+	tt.Frame()
+	if pillBounds.W <= 0 || pillBounds.W >= 99 {
+		t.Fatalf("expected newly mounted drag pill to seed scale below 1.0, got width %.2f", pillBounds.W)
+	}
+	if !tt.FramePending() {
+		t.Fatal("expected drag pill lift-in animation to keep running after initial frame")
+	}
+
+	tt.Advance(200 * time.Millisecond)
+	if math.Abs(float64(pillBounds.W-100)) > 0.5 {
+		t.Fatalf("expected drag pill to settle at full width 100, got %.2f", pillBounds.W)
+	}
+}

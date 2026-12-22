@@ -431,7 +431,7 @@ func (v *View) catalogHeader(c *ui.Context, scope app.Scope, slot catalogSlot) u
 		motion.down, motion.count = count < motion.count, count
 	}
 	result.Present(c, uikit.SiderGroupPresentation{
-		Highlighted: highlight, DisableToggle: page.catalogDrag != nil, CountDown: motion.down,
+		Highlighted: highlight, DisableToggle: page.catalogDrag != nil && (page.catalogDrag.phase == catalogDragging || page.catalogDrag.pending), CountDown: motion.down,
 	})
 	if result.Toggled && strings.TrimSpace(page.query) == "" {
 		page.lastGroupID = group.ID
@@ -814,21 +814,22 @@ func (v *View) trackCatalogDrag(c *ui.Context, scope app.Scope, row ui.Element, 
 		}
 	}
 	idle := !held && !released
-	// Keep the source row stationary in its layout slot while Draggable drives
-	// the gesture; the floating pill overlay represents the dragged item.
-	motion.offset = ui.Point{}
-	options := ui.DraggableOptions{
-		Axis:      ui.Vertical,
-		Bounds:    &ui.Rect{},
-		Rigid:     true,
-		Animation: ui.Animation{Duration: t.Motion.Duration.InstantNonzero},
+	options := ui.DraggableOptions{Axis: ui.Vertical, Animation: v.catalogLandingAnimation()}
+	if idle || blockGesture {
+		// Only the root overlay animates a landing or return. Keep the native
+		// gesture current, and clear its own offset before another press catches it.
+		motion.offset = ui.Point{}
+		options.Bounds, options.Rigid = &ui.Rect{}, true
+		options.Animation = ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
 	}
 	row.Draggable(&motion.offset, options)
+	offset := row.DragOffset()
 	if settlingSource && (blockGesture || idle) {
 		return
 	}
 	dragging := row.Dragging()
-	endedDrag := released
+	continuing := active && !settlingSource
+	endedDrag := released && (continuing || offset.Y != 0)
 	if !dragging && !endedDrag {
 		return
 	}

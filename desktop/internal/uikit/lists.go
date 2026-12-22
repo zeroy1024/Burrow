@@ -244,11 +244,18 @@ func DataTable(
 			target := element
 			if props.CustomDragPreview {
 				element.Children(func() {
-					target = ui.Box(rowContext).Key("row-drag-handle").Absolute().Fill().ZIndex(1).Role(ui.RoleNone)
+					target = ui.Box(rowContext).Key("row-drag-handle").Absolute().Fill().ZIndex(1).
+						Label(props.RowLabel(index)).Role(ui.RoleNone)
 				})
 			}
-			if target.Clicked() {
-				state.choose(index, target.ClickModifiers(), props)
+			clicked := target.Clicked()
+			clickMods := target.ClickModifiers()
+			if props.CustomDragPreview && element.Clicked() {
+				clicked = true
+				clickMods = element.ClickModifiers()
+			}
+			if clicked {
+				state.choose(index, clickMods, props)
 				state.List.Focus(rowContext)
 			}
 			if target.DoubleClicked() {

@@ -224,9 +224,17 @@ func (v *View) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 		stripBounds := strip.Bounds()
 		scrollerBounds := parts.Scroller.Bounds()
 		offsetX := x - stripBounds.X
+		padX := (t.Size.TabStripHeight - t.Size.Control) / 2
 		leftClip := max(0, scrollerBounds.X-stripBounds.X)
+		rightClip := padX
+		if len(v.tabs.Items) > 0 {
+			rightClip += t.Size.ControlMd + 2
+		}
+		if v.tabScroll.MaxX > 0 && scrollerBounds.W > 0 {
+			rightClip = max(rightClip, (stripBounds.X+stripBounds.W)-(scrollerBounds.X+scrollerBounds.W))
+		}
 		strip.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
-			clip := ui.Rect{X: bounds.X + leftClip, Y: bounds.Y, W: max(0, bounds.W-leftClip), H: bounds.H}
+			clip := ui.Rect{X: bounds.X + leftClip, Y: bounds.Y, W: max(0, bounds.W-leftClip-rightClip), H: bounds.H}
 			p.Clip(clip, 0, func() {
 				slot := ui.Rect{
 					X: bounds.X + offsetX,

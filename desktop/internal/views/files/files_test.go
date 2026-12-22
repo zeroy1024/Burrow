@@ -778,8 +778,8 @@ func TestFileDragOverlayPillFollowsPointerAndClamps(t *testing.T) {
 
 	v.ClearTransientGestures()
 	tt.Frame()
-	if v.dragPillRect != (ui.Rect{}) {
-		t.Fatalf("pill remained after ClearTransientGestures: %+v", v.dragPillRect)
+	if v.dragPillRect != (ui.Rect{}) || v.dragPillWidth != 0 {
+		t.Fatalf("pill state remained after ClearTransientGestures: rect=%+v width=%v", v.dragPillRect, v.dragPillWidth)
 	}
 }
 

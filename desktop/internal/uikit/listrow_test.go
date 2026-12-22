@@ -132,3 +132,49 @@ func TestListRowOddUsesZebraAcrossBackdropModes(t *testing.T) {
 		})
 	}
 }
+
+func TestDataTableCustomDragPreviewSelectsAndExposesRow(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	theme.Set(theme.Light())
+
+	names := []string{"alpha.txt", "beta.txt"}
+	var state TableState
+	var scroll ui.ScrollState
+	columns := []Column{{ID: "name", Title: "Name"}}
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		DataTable(c, &state, &scroll, columns, TableProps{
+			Count:             len(names),
+			Width:             260,
+			Key:               func(i int) string { return names[i] },
+			RowLabel:          func(i int) string { return names[i] },
+			Label:             "Files",
+			Focused:           true,
+			CustomDragPreview: true,
+		}, func(row TableRow, parts TableParts) {
+			row.Element.Children(func() {
+				parts.Cells(row.Context, []string{names[row.Index]})
+			})
+		}, nil)
+	}, 260, 140)
+	tt.Frame()
+
+	rowInfo, ok := tt.AccessByRole(ui.RoleRow, "beta.txt")
+	if !ok {
+		t.Fatalf("expected accessible RoleRow for beta.txt, got %+v", tt.AccessAll())
+	}
+	if rowInfo.Selected {
+		t.Fatal("beta.txt should not be selected initially")
+	}
+	if err := tt.Click("beta.txt"); err != nil {
+		t.Fatalf("clicking beta.txt: %v", err)
+	}
+	if !state.Selection.Has("beta.txt") || state.Selection.Len() != 1 {
+		t.Fatalf("expected only beta.txt selected, got len=%d has=%t", state.Selection.Len(), state.Selection.Has("beta.txt"))
+	}
+	rowInfo, ok = tt.AccessByRole(ui.RoleRow, "beta.txt")
+	if !ok || !rowInfo.Selected {
+		t.Fatalf("expected accessible RoleRow to report selected after click, got ok=%t info=%+v", ok, rowInfo)
+	}
+}

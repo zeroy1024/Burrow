@@ -638,3 +638,86 @@ func TestGroupedTabCannotBeDraggedFromTabStrip(t *testing.T) {
 		t.Fatal("a grouped multi-pane tab should not be allowed to dock via fromTab transfer")
 	}
 }
+
+func TestOverflowTabStripClipsDashedSlotBeforeAddButton(t *testing.T) {
+	v := newTestView(host.ThemeEnv{ReduceMotion: "on"})
+	t.Cleanup(v.Close)
+	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "split-left-node", Port: 22}, false, nil)
+	right := v.newDisconnectedSession("right", profile.Endpoint{Name: "split-right-node", Port: 22}, false, nil)
+	v.tabs.Items = []*workspaceTab{{id: 1, paneTab: paneTab{Root: &terminalLayout{
+		First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5,
+	}, Focused: left}}}
+	for i := 2; i <= 8; i++ {
+		s := v.newDisconnectedSession("extra", profile.Endpoint{Name: "production-server-node-" + string(rune('0'+i)), Port: 22}, false, nil)
+		v.tabs.Items = append(v.tabs.Items, &workspaceTab{id: i, paneTab: workspace.NewTab(s)})
+	}
+	v.nextTab = 9
+	const width = 460
+	height := v.tokens().Size.TabStripHeight
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		x, y, _ := c.Root().PointerPosition()
+		v.BeginFrame(c, ui.Point{X: x, Y: y}, true)
+		ui.Column(c).Fill().Children(func() {
+			ui.Row(c).FillWidth().Height(height).Children(func() { v.RenderTabs(c) })
+			v.terminals(c, ui.Point{X: width, Y: 280})
+		})
+		v.RenderDragOverlay(c)
+	}, width, int(height)+280)
+	tt.Advance(time.Second)
+	if v.tabScroll.MaxX <= 0 {
+		t.Fatalf("expected overflowing tab strip, got MaxX=%v", v.tabScroll.MaxX)
+	}
+	addRect, ok := tt.Find(locales.T("messageNewSession"))
+	if !ok {
+		t.Fatal("missing tab strip add button")
+	}
+	// Scroll to the tail of the overflowing tab strip so the final tab sits right
+	// beside the + button, then drag a split pane into the right-most visible
+	// insertion slot so the dashed slot reaches the scroller/add boundary.
+	v.tabScroll.X = v.tabScroll.MaxX
+	tt.Frame()
+	lastTab, ok := tt.Find(locales.T("messageDragTab") + "production-server-node-8")
+	if !ok {
+		t.Fatal("missing final tab drag handle")
+	}
+	handle, ok := tt.Find(locales.T("messageDragPane") + left.endpoint.Name)
+	if !ok {
+		t.Fatal("missing pane drag handle")
+	}
+	tt.Press(handle.X+handle.W/2, handle.Y+handle.H/2)
+	// Hover the left half of the final tab so the new slot opens right before it
+	// (partially overlapping the right edge beside +), then also hover past its
+	// trailing edge. Neither position may bleed accent pixels onto +.
+	tt.Move(lastTab.X+8, height/2)
+	tt.Frame()
+
+	img := tt.Image()
+	accentIn := func(rect ui.Rect) int {
+		x0, y0 := max(0, int(rect.X)), max(0, int(rect.Y))
+		x1, y1 := min(img.Bounds().Dx(), int(rect.X+rect.W)), min(img.Bounds().Dy(), int(rect.Y+rect.H))
+		n := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				px := img.RGBAAt(x, y)
+				if int(px.B)-int(px.R) > 80 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if got := accentIn(ui.Rect{X: 0, Y: 0, W: addRect.X - 2, H: height}); got < 16 {
+		t.Fatalf("expected dashed tab drop slot inside scroller, got %d accent pixels (slot=%+v add=%+v)", got, v.drag.tabRect, addRect)
+	}
+	if got := accentIn(addRect); got != 0 {
+		t.Fatalf("dashed tab drop slot bled onto + button %+v (%d accent pixels)", addRect, got)
+	}
+	tt.Move(addRect.X-6, height/2)
+	tt.Frame()
+	img = tt.Image()
+	if got := accentIn(addRect); got != 0 {
+		t.Fatalf("trailing dashed tab drop slot bled onto + button %+v (%d accent pixels)", addRect, got)
+	}
+	tt.Release(addRect.X-6, height/2)
+}
