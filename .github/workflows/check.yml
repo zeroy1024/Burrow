@@ -315,7 +315,7 @@ jobs:
     name: macOS ARM64 编译与测试
     needs: changes
     if: github.event.deleted != true && needs.changes.outputs.docs_only != 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     defaults:
       run:

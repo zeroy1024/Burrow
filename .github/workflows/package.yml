@@ -470,7 +470,7 @@ jobs:
   macos:
     name: macOS 双架构原生库、三架构签名与 DMG
     needs: verify-rules
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:
@@ -591,7 +591,7 @@ jobs:
             (cd core && GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go test -tags rdptls -c -o "$RUNNER_TEMP/rdp-amd64.test" ./internal/infra/rdp)
             BURROW_RDP_LIB="$PWD/desktop/resources/darwin-amd64/burrow_rdp.dylib" arch -x86_64 "$RUNNER_TEMP/rdp-amd64.test" -test.run "^TestOpenSSL" -test.count=1
           else
-            echo "Rosetta 2 unavailable on macos-15; Intel TestOpenSSL is covered by check.yml macos-amd64"
+            echo "Rosetta 2 unavailable on macos-26; Intel TestOpenSSL is covered by check.yml macos-amd64"
           fi
 
       - name: 导入固定签名身份
