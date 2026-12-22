@@ -98,7 +98,7 @@ System reduced transparency disables app translucency. Settings supports search.
 | Search current page | `⌘F` |
 | Open Settings | `⌘,` |
 
-The table uses macOS notation. Windows uses Ctrl for the command modifier, with labels such as `Ctrl+N` and `Ctrl+D`. Number and previous/next bindings select panes first when split, and tabs in a single pane or file view. The Settings page is authoritative for recordable bindings; source: [shortcuts.go](../desktop/internal/views/settings/shortcuts.go).
+The table uses macOS notation. On Windows and Linux, defaults use `Ctrl+Shift` and `Alt` chords—such as `Ctrl+Shift+N`, `Ctrl+Shift+W`, `Ctrl+Shift+D`, and `Alt+1`–`Alt+4`—to avoid colliding with terminal Ctrl sequences. Number and previous/next bindings select panes first when split, and tabs in a single pane or file view. The Settings page is authoritative for recordable bindings; source: [shortcuts.go](../desktop/internal/views/settings/shortcuts.go).
 
 ## App unlock
 

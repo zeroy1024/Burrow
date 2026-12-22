@@ -675,20 +675,25 @@ func (g *grid) nextRow(iter uintptr) bool {
 }
 
 func (g *grid) getRow(iter uintptr, key renderRowKey, out unsafe.Pointer) int32 {
+	// Pinning out in heap-owned g.scratch.out forces escape analysis to keep
+	// out off the goroutine stack (immune to stack growth across SyscallN) and
+	// keeps it reachable for GC until cleared after the call.
+	g.scratch.out = out
 	g.scratch.args[0] = iter
 	g.scratch.args[1] = uintptr(key)
 	g.scratch.args[2] = uintptr(out)
 	r1, _, _ := purego.SyscallN(g.getRowPtr, g.scratch.args[:3]...)
-	runtime.KeepAlive(out)
+	g.scratch.out = nil
 	return int32(r1)
 }
 
 func (g *grid) rowData(raw uint64, key rowDataKey, out unsafe.Pointer) int32 {
+	g.scratch.out = out
 	g.scratch.args[0] = uintptr(raw)
 	g.scratch.args[1] = uintptr(key)
 	g.scratch.args[2] = uintptr(out)
 	r1, _, _ := purego.SyscallN(g.rowDataPtr, g.scratch.args[:3]...)
-	runtime.KeepAlive(out)
+	g.scratch.out = nil
 	return int32(r1)
 }
 
@@ -700,11 +705,12 @@ func (g *grid) selectCell(cells uintptr, x uint16) int32 {
 }
 
 func (g *grid) getCell(cells uintptr, key renderCellKey, out unsafe.Pointer) int32 {
+	g.scratch.out = out
 	g.scratch.args[0] = cells
 	g.scratch.args[1] = uintptr(key)
 	g.scratch.args[2] = uintptr(out)
 	r1, _, _ := purego.SyscallN(g.getCellPtr, g.scratch.args[:3]...)
-	runtime.KeepAlive(out)
+	g.scratch.out = nil
 	return int32(r1)
 }
 
@@ -1580,9 +1586,9 @@ func (g *grid) rowWraps(point gridPoint) (bool, error) {
 	if err := nativeError(g.refRow(&ref, &raw)); err != nil {
 		return false, err
 	}
-	var wrapped bool
-	err := nativeError(g.rowData(raw, rowDataWrap, unsafe.Pointer(&wrapped)))
-	return wrapped, err
+	g.scratch.wrapped = false
+	err := nativeError(g.rowData(raw, rowDataWrap, unsafe.Pointer(&g.scratch.wrapped)))
+	return g.scratch.wrapped, err
 }
 
 // A saved row can still soft-wrap into the erased screen. End that logical

@@ -841,11 +841,15 @@ func fileTableRowData(entry fileEntry, formatLocale string) (uikit.FileKind, []s
 
 func (v *View) paneMenu(session *fileSession, pane *filePaneState, selection []fileEntry) []uikit.MenuEntry {
 	label, icon := locales.T("messageUploadSelectedItems"), uikit.IconUpload
+	target := session.remote
 	if pane.remote {
 		label, icon = locales.T("messageDownloadSelectedItems"), uikit.IconDownload
+		target = session.local
 	}
 	writable := fileWritable(pane, pane.path)
-	canTransfer := len(selection) > 0 && (pane.remote || pane.path != app.LocalDrivesPath)
+	canTransfer := len(selection) > 0 &&
+		(pane.remote || pane.path != app.LocalDrivesPath) &&
+		(!pane.remote || target.path != app.LocalDrivesPath)
 	entries := []uikit.MenuEntry{
 		{
 			ID:       "transfer",
@@ -853,9 +857,7 @@ func (v *View) paneMenu(session *fileSession, pane *filePaneState, selection []f
 			Icon:     icon,
 			Disabled: !canTransfer,
 			OnChoose: func() {
-				target := session.remote
 				if pane.remote {
-					target = session.local
 					v.localOpen = true
 				}
 				v.requestFileTransfer(fileDrag{session: session, remote: pane.remote, entries: selection}, target, target.path)
@@ -998,7 +1000,7 @@ func (v *View) handleDropTarget(c *ui.Context, element ui.Element, session *file
 	external := pane.remote && element.FileDragOver()
 	valid := over && drag.remote != pane.remote && drag.session == session
 	writable := fileWritable(pane, directory)
-	if source, dropped := ui.Drop[fileDrag](element); dropped && source.session == session {
+	if source, dropped := ui.Drop[fileDrag](element); dropped && source.session == session && writable {
 		v.requestFileTransfer(source, pane, directory)
 	}
 	if pane.remote {

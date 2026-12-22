@@ -96,8 +96,8 @@ def build_pipeline_script(arch, *, native, test, race, package, smoke):
         steps.append(f"python3 -B tools/build/native.py --platform linux --arch {arch}")
     if test:
         steps.append(
-            f'BURROW_RDP_LIB="/work/desktop/resources/linux-{arch}/burrow_rdp.so" '
-            '(cd core && GOWORK=off go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)'
+            f'(cd core && BURROW_RDP_LIB="/work/desktop/resources/linux-{arch}/burrow_rdp.so" '
+            'GOWORK=off go test -tags rdptls -count=1 -run "^TestOpenSSL" ./internal/infra/rdp)'
         )
         race_flag = "-race " if race else ""
         steps.append(f"(cd core && GOWORK=off go test {race_flag}-timeout=10m ./internal/infra/rdp ./internal/service/conn)")

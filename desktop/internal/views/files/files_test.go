@@ -1160,3 +1160,33 @@ func TestHiddenFilesPersistAndRevealOnlyTheSelectedTarget(t *testing.T) {
 		t.Fatal("missing target left another file selected")
 	}
 }
+
+func TestWindowsDrivesPathBlockedAsDownloadTarget(t *testing.T) {
+	shell := &stubShell{section: host.SectionFiles}
+	v := New(Deps{Host: shell})
+	defer v.Close()
+
+	s := v.newFileSession("", profile.Endpoint{Protocol: "sftp", Name: "srv", Host: "10.0.0.1", Port: 22, User: "u"}, true, nil, "")
+	s.remote.path = "/srv"
+	s.local.path = coreapp.LocalDrivesPath
+	sel := []fileEntry{{name: "report.txt", path: "/srv/report.txt"}}
+
+	menu := v.paneMenu(s, s.remote, sel)
+	idx := slices.IndexFunc(menu, func(entry uikit.MenuEntry) bool { return entry.ID == "transfer" })
+	if idx < 0 || !menu[idx].Disabled {
+		t.Fatalf("download menu item should be disabled when local pane is at %q: %+v", coreapp.LocalDrivesPath, menu)
+	}
+
+	// Direct transfer requests targeting LocalDrivesPath must return without enqueuing.
+	v.requestFileTransfer(fileDrag{session: s, remote: true, entries: sel}, s.local, coreapp.LocalDrivesPath)
+	if toasts := shell.snapshotToasts(); len(toasts) != 0 {
+		t.Fatalf("requestFileTransfer to %q should have been ignored, got toasts: %+v", coreapp.LocalDrivesPath, toasts)
+	}
+
+	s.local.path = `D:\`
+	menu = v.paneMenu(s, s.remote, sel)
+	idx = slices.IndexFunc(menu, func(entry uikit.MenuEntry) bool { return entry.ID == "transfer" })
+	if idx < 0 || menu[idx].Disabled {
+		t.Fatalf("download menu item should be enabled for writable drive %q: %+v", s.local.path, menu)
+	}
+}

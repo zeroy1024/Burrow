@@ -55,6 +55,8 @@ func (d *desktopView) input(e ui.InputEvent, focused, readOnly bool) bool {
 	}
 	if d.panning {
 		switch e.Kind {
+		case ui.InputPointerDown:
+			return true
 		case ui.InputPointerMove:
 			d.pan = ui.Point{X: e.X - d.panStart.X, Y: e.Y - d.panStart.Y}
 			return true

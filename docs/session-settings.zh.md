@@ -98,7 +98,7 @@ macOS/Linux 的 agent 使用 `SSH_AUTH_SOCK` Unix socket。Windows 默认连接�
 | 搜索当前页面 | `⌘F` |
 | 打开设置 | `⌘,` |
 
-表中使用 macOS 显示方式；Windows 的命令修饰键为 Ctrl，界面会显示 `Ctrl+N`、`Ctrl+D` 等对应提示。多分屏时，数字和前后切换绑定优先作用于窗格；单窗格和文件页作用于标签。可录制的绑定以设置页为准，源码入口为 [shortcuts.go](../desktop/internal/views/settings/shortcuts.go)。
+表中使用 macOS 显示方式；Windows 和 Linux 为避免抢占终端 Ctrl 控制序列，默认使用 `Ctrl+Shift` 与 `Alt` 组合键，界面会显示 `Ctrl+Shift+N`、`Ctrl+Shift+W`、`Ctrl+Shift+D`、`Alt+1`–`Alt+4` 等对应提示。多分屏时，数字和前后切换绑定优先作用于窗格；单窗格和文件页作用于标签。可录制的绑定以设置页为准，源码入口为 [shortcuts.go](../desktop/internal/views/settings/shortcuts.go)。
 
 ## 应用解锁
 

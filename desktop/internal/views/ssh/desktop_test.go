@@ -436,3 +436,46 @@ func TestDesktopPanTriggerAcrossPlatforms(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopPanSwallowsOtherPointerDown(t *testing.T) {
+	_, _, s, log := desktopTestView(t)
+	d := s.desktop
+	d.mode = "actual"
+	d.size = image.Pt(200, 200)
+	d.frame = ui.Rect{W: 200, H: 200}
+
+	if !d.input(ui.InputEvent{Kind: ui.InputPointerDown, X: 20, Y: 20, Button: 2}, true, false) || !d.panning {
+		t.Fatal("middle button did not start panning")
+	}
+	if !d.input(ui.InputEvent{Kind: ui.InputPointerDown, X: 25, Y: 25, Button: 0}, true, false) {
+		t.Fatal("pointer down during pan was not consumed")
+	}
+	if d.buttons != 0 || len(log) != 0 {
+		t.Fatalf("pointer down during pan leaked to remote: buttons=%d events=%d", d.buttons, len(log))
+	}
+	if !d.input(ui.InputEvent{Kind: ui.InputPointerMove, X: 40, Y: 50}, true, false) {
+		t.Fatal("pointer move during pan was not consumed")
+	}
+	if !d.input(ui.InputEvent{Kind: ui.InputPointerUp, X: 40, Y: 50, Button: 0}, true, false) || !d.panning {
+		t.Fatal("unrelated pointer up should not end pan")
+	}
+	if !d.input(ui.InputEvent{Kind: ui.InputPointerUp, X: 40, Y: 50, Button: 2}, true, false) || d.panning {
+		t.Fatal("pan button up did not end pan")
+	}
+	if d.buttons != 0 || len(log) != 0 {
+		t.Fatalf("pan gesture leaked remote pointer events: buttons=%d events=%d", d.buttons, len(log))
+	}
+
+	if !d.input(ui.InputEvent{Kind: ui.InputPointerDown, X: 50, Y: 50, Button: 0}, true, false) {
+		t.Fatal("post-pan click down refused")
+	}
+	if ev := log.next(t, remote.Pointer); ev.Buttons != 1 {
+		t.Fatalf("post-pan click down = %+v, want buttons=1", ev)
+	}
+	if !d.input(ui.InputEvent{Kind: ui.InputPointerUp, X: 50, Y: 50, Button: 0}, true, false) {
+		t.Fatal("post-pan click up refused")
+	}
+	if ev := log.next(t, remote.Pointer); ev.Buttons != 0 || d.buttons != 0 {
+		t.Fatalf("post-pan click up = %+v (buttons=%d), want 0", ev, d.buttons)
+	}
+}

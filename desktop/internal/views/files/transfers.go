@@ -269,7 +269,7 @@ func (v *View) RecoverTransferTabs(tasks []app.TransferTask) {
 }
 
 func (v *View) requestFileTransfer(drag fileDrag, target *filePaneState, directory string) {
-	if drag.remote == target.remote || len(drag.entries) == 0 {
+	if drag.remote == target.remote || len(drag.entries) == 0 || (!target.remote && directory == app.LocalDrivesPath) {
 		return
 	}
 	v.enqueueFiles(drag.session, drag.remote, slices.Clone(drag.entries), directory)

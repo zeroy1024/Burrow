@@ -38,19 +38,21 @@ type glyphCell struct {
 // rowCellScratch lives inside heap-allocated grid so pointers and variadic
 // argument slices passed across purego.SyscallN do not escape on every cell.
 type rowCellScratch struct {
-	args      [3]uintptr
-	y         int32
-	id        rowID
-	changed   bool
-	rawRow    uint64
-	wrapped   bool
-	selection selectionRange
-	rawCells  cellsView
-	count     uint32
-	bg        rgb
-	fg        rgb
-	style     cellStyle
-	graphemes [8]rune
+	args           [3]uintptr
+	out            unsafe.Pointer
+	y              int32
+	id             rowID
+	changed        bool
+	rawRow         uint64
+	wrapped        bool
+	selection      selectionRange
+	rawCells       cellsView
+	count          uint32
+	bg             rgb
+	fg             rgb
+	style          cellStyle
+	graphemes      [8]rune
+	graphemesExtra []rune
 }
 
 var asciiCellText = func() [128]string {
@@ -275,7 +277,10 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 		if count > 0 {
 			cp := sc.graphemes[:]
 			if int(count) > len(cp) {
-				cp = make([]rune, count)
+				if cap(sc.graphemesExtra) < int(count) {
+					sc.graphemesExtra = make([]rune, count)
+				}
+				cp = sc.graphemesExtra[:count]
 			} else {
 				cp = cp[:count]
 			}

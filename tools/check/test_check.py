@@ -89,6 +89,16 @@ class PrePushAndPackageSelectionTests(unittest.TestCase):
             },
         )
 
+    def test_changed_go_packages_skips_build_tag_only_dirs(self):
+        paths = [
+            "core/testkit/jumpserver/site.go",
+            "core/test/remote_p0/login_test.go",
+        ]
+        self.assertEqual(
+            check.changed_go_packages(paths),
+            {"core": ["."]},
+        )
+
     def test_fast_mode_skips_go_when_only_docs_or_scripts_changed(self):
         with patch.object(check, "run") as run_cmd, redirect_stdout(StringIO()):
             check.check_go(full=False, paths=["README.md", "README.zh.md", "tools/check/check.py"])

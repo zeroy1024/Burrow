@@ -49,12 +49,12 @@ def main():
         site.start()
         # Separate processes isolate the UI fixture's temporary TLS root.
         # Run the lower-level suite last as it revokes all test asset grants.
-        for package, case in (("desktop/shell", "TestJumpServerWorkspace"),
-                              ("infra/jumpserver", "TestRealJumpServer")):
+        for module, package, case in (("desktop", "./internal/shell", "TestJumpServerWorkspace"),
+                                      ("core", "./internal/infra/jumpserver", "TestRealJumpServer")):
             result = subprocess.run(
                 ["go", "test", "-mod=readonly", "-race", "-tags=jumpserverintegration,ts_omit_logtail",
-                 "-timeout=5m", "-count=1", "-run", f"^{case}$", "-v", "./internal/" + package],
-                cwd=ROOT, env=dict(os.environ, BURROW_JMS_PROJECT=site.name, GOCACHE=site.env["GOCACHE"]),
+                 "-timeout=5m", "-count=1", "-run", f"^{case}$", "-v", package],
+                cwd=ROOT / module, env=dict(os.environ, GOWORK="off", BURROW_JMS_PROJECT=site.name, GOCACHE=site.env["GOCACHE"]),
                 stdout=subprocess.PIPE, text=True,
             )
             print(result.stdout, end="", flush=True)

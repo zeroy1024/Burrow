@@ -284,19 +284,45 @@ def needs_go_checks(paths):
     )
 
 
+def default_go_packages(mod):
+    mod_dir = REPO / mod
+    result = subprocess.run(
+        ["go", "list", "-f", "{{.Dir}}", "./..."],
+        cwd=mod_dir,
+        env=clean_env(GOWORK="off"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise CheckError(f"go list failed in {mod}: {result.stderr.strip()}")
+    pkgs = set()
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        rel = Path(line).resolve().relative_to(mod_dir.resolve())
+        pkgs.add("." if rel == Path(".") else "./" + rel.as_posix())
+    return pkgs
+
+
 def changed_go_packages(paths):
     by_mod = {mod: set() for mod in GO_MODULES}
+    default_pkgs = {}
     for path in paths:
         if not path.endswith(".go"):
             continue
         mod, sep, rest = path.partition("/")
         if not sep or mod not in by_mod:
             continue
+        if mod not in default_pkgs:
+            default_pkgs[mod] = default_go_packages(mod)
         parent = Path(rest).parent
-        pkg_dir = REPO / mod / parent
-        if pkg_dir.is_dir() and any(pkg_dir.glob("*.go")):
-            by_mod[mod].add("." if parent == Path(".") else "./" + parent.as_posix())
-        by_mod[mod].add(".")
+        rel_pkg = "." if parent == Path(".") else "./" + parent.as_posix()
+        if rel_pkg in default_pkgs[mod]:
+            by_mod[mod].add(rel_pkg)
+        if "." in default_pkgs[mod]:
+            by_mod[mod].add(".")
     return {mod: sorted(pkgs) for mod, pkgs in by_mod.items() if pkgs}
 
 

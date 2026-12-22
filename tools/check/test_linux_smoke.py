@@ -1,5 +1,8 @@
+import importlib.util
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 
@@ -50,6 +53,21 @@ class LinuxSmokeHelpersTests(unittest.TestCase):
             (root / "rdp-dependencies.json").write_text("{}", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "Build metadata"):
                 linux_smoke.verify_directory_layout(root, "arm64")
+
+    def test_linux_docker_pipeline_script_is_valid_bash(self):
+        script_path = Path(__file__).resolve().parents[1] / "build" / "linux-docker.py"
+        spec = importlib.util.spec_from_file_location("linux_docker", script_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        pipeline = module.build_pipeline_script(
+            "amd64", native=True, test=True, race=True, package=True, smoke=True
+        )
+        self.assertIn('(cd core && BURROW_RDP_LIB="/work/desktop/resources/linux-amd64/burrow_rdp.so"', pipeline)
+        bash = shutil.which("bash")
+        if bash:
+            result = subprocess.run([bash, "-n"], input=pipeline, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
