@@ -23,8 +23,8 @@ regexes = [
     '''^r3\.MCPOperationID$''',
 ]
 paths = [
-    '''^internal/(infra/)?vault/vault_test\.go$''',
-    '''^internal/service/transfer/service_test\.go$''',
+    '''^(core/)?internal/(infra/)?vault/vault_test\.go$''',
+    '''^(core/)?internal/service/transfer/service_test\.go$''',
 ]
 
 [[rules.allowlists]]
@@ -32,7 +32,7 @@ description = "Fixed marker for the JumpServer password persistence test against
 condition = "AND"
 regexTarget = "secret"
 regexes = ['''^test\-vault\-fixture\-0123$''']
-paths = ['''^internal/app/desktop_test\.go$''']
+paths = ['''^(internal/|core/)app/desktop_test\.go$''']
 
 [[rules.allowlists]]
 description = "Public Ed25519 verification key pinned by mygo.json and TestPinnedKey."

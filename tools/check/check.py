@@ -287,7 +287,7 @@ def needs_go_checks(paths):
 def default_go_packages(mod):
     mod_dir = REPO / mod
     result = subprocess.run(
-        ["go", "list", "-f", "{{.Dir}}", "./..."],
+        ["go", "list", "-find", "-f", "{{.Dir}}", "./..."],
         cwd=mod_dir,
         env=clean_env(GOWORK="off"),
         stdout=subprocess.PIPE,

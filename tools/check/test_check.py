@@ -81,23 +81,38 @@ class PrePushAndPackageSelectionTests(unittest.TestCase):
             "desktop/internal/uikit/form_control_test.go",
             "docs/mcp.md",
         ]
-        self.assertEqual(
-            check.changed_go_packages(paths),
-            {
-                "core": [".", "./design/theme"],
-                "desktop": [".", "./internal/uikit"],
-            },
-        )
+        default_pkgs = {
+            "core": {".", "./design/theme"},
+            "desktop": {".", "./internal/uikit"},
+        }
+        with patch.object(check, "default_go_packages", side_effect=lambda mod: default_pkgs[mod]):
+            self.assertEqual(
+                check.changed_go_packages(paths),
+                {
+                    "core": [".", "./design/theme"],
+                    "desktop": [".", "./internal/uikit"],
+                },
+            )
 
     def test_changed_go_packages_skips_build_tag_only_dirs(self):
         paths = [
             "core/testkit/jumpserver/site.go",
             "core/test/remote_p0/login_test.go",
         ]
-        self.assertEqual(
-            check.changed_go_packages(paths),
-            {"core": ["."]},
-        )
+        with patch.object(check, "default_go_packages", return_value={".", "./testkit"}):
+            self.assertEqual(
+                check.changed_go_packages(paths),
+                {"core": ["."]},
+            )
+
+    def test_default_go_packages_parses_go_list_dirs(self):
+        mod_dir = check.REPO / "core"
+        stdout = f"{mod_dir}\n{mod_dir / 'design' / 'theme'}\n"
+        result = subprocess.CompletedProcess(["go", "list"], 0, stdout=stdout, stderr="")
+        with patch.object(check.subprocess, "run", return_value=result) as run_mock:
+            self.assertEqual(check.default_go_packages("core"), {".", "./design/theme"})
+        args = run_mock.call_args[0][0]
+        self.assertEqual(args, ["go", "list", "-find", "-f", "{{.Dir}}", "./..."])
 
     def test_fast_mode_skips_go_when_only_docs_or_scripts_changed(self):
         with patch.object(check, "run") as run_cmd, redirect_stdout(StringIO()):
