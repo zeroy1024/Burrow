@@ -393,11 +393,19 @@ func Meter(c *ui.Context, value, low, high float64, props MeterProps) ui.Element
 	motion.color.Set(now, Color(ink), anim, instant)
 	rtl := c.Direction() == ui.RightToLeft
 	return container.Draw(func(painter *ui.Painter, track ui.Rect) {
+		scale := painter.Scale()
+		if scale <= 0 {
+			scale = 1
+		}
+		trackPx := float64(track.W * scale)
+		motion.level.setPixelSpan(trackPx)
 		sampleAt := painter.Now()
 		shown, movingLevel := motion.level.Sample(sampleAt)
 		fillColor, movingColor := motion.color.Sample(sampleAt)
-		if movingLevel || movingColor {
+		if movingColor {
 			painter.AnimationFrame()
+		} else if movingLevel {
+			motion.level.scheduleNextPixel(painter, sampleAt, trackPx)
 		}
 		fill := track
 		fill.W *= min(max(shown, 0), 1)

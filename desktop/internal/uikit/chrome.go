@@ -142,12 +142,15 @@ func SidePanel(c *ui.Context, props SidePanelProps, body func()) SidePanelResult
 	if scroll == nil {
 		scroll = ui.Local(result.Root, "uikit.sidepanel.scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	}
-	previousMax := scroll.MaxY
-	result.Root.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
-		if scroll.MaxY != previousMax {
-			c.Invalidate()
-		}
-	})
+	// When ScrollOverlay is nil, Scrollbars below already invalidates on MaxY changes.
+	if props.ScrollOverlay != nil {
+		previousMax := scroll.MaxY
+		result.Root.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			if scroll.MaxY != previousMax {
+				c.Invalidate()
+			}
+		})
+	}
 	result.Root.Children(func() {
 		if props.Header != nil {
 			result.Close = props.Header()

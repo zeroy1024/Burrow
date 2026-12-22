@@ -20,6 +20,33 @@ type paintScalar struct {
 	start                   time.Time
 	duration                time.Duration
 	ease                    ui.Easing
+	pixelSpan               float64
+}
+
+const (
+	pixelStepInterval = 8333 * time.Microsecond
+	pixelMaxLookahead = 60
+)
+
+func clamp01f64(v float64) float64 {
+	return min(max(v, 0), 1)
+}
+
+func snappedPixel(v, spanPx float64) float64 {
+	return math.Round(clamp01f64(v) * spanPx)
+}
+
+func (s *paintScalar) setPixelSpan(spanPx float64) {
+	if spanPx > 0 {
+		s.pixelSpan = spanPx
+	}
+}
+
+func (s *paintScalar) effectiveEps() float64 {
+	if s.pixelSpan > 0 {
+		return max(s.eps, 0.5/s.pixelSpan)
+	}
+	return s.eps
 }
 
 func (s *paintScalar) Jump(now time.Time, value float32) {
@@ -39,6 +66,12 @@ func (s *paintScalar) Set(now time.Time, target float32, anim ui.Animation, inst
 		return
 	}
 	if to != s.target {
+		if !s.moving && s.pixelSpan > 0 && math.Abs(snappedPixel(to, s.pixelSpan)-snappedPixel(s.value, s.pixelSpan)) <= 1 {
+			// Skip scheduling multi-frame animation when a stationary bar moves by at
+			// most one physical pixel; the triggering paint already shows the new edge.
+			s.value, s.target, s.velocity, s.moving = to, to, 0, false
+			return
+		}
 		s.retarget(to, anim)
 	} else if s.moving && !s.curve && anim.Duration <= 0 {
 		s.m, s.k, s.c, s.eps = springPhysics(anim.Spring)
@@ -85,26 +118,70 @@ func (s *paintScalar) advance(now time.Time) {
 		s.velocity = 0
 		return
 	}
+	s.value, s.velocity, s.moving = s.evalAt(now, dt)
+}
+
+func (s *paintScalar) evalAt(now time.Time, dt float64) (val, vel float64, moving bool) {
 	if s.curve {
 		d := s.duration.Seconds()
 		t := now.Sub(s.start).Seconds() / d
 		if t >= 1 {
-			s.value, s.velocity, s.moving = s.target, 0, false
-			return
+			return s.target, 0, false
 		}
 		t = max(t, 0)
 		span := s.target - s.from
-		s.value = s.from + span*float64(s.ease(float32(t)))
+		val = s.from + span*float64(s.ease(float32(t)))
+		if s.pixelSpan > 0 && math.Abs(val-s.target) <= 0.5/s.pixelSpan {
+			return s.target, 0, false
+		}
 		const h = 1e-3
 		lo, hi := max(t-h, 0), min(t+h, 1)
-		s.velocity = span * float64(s.ease(float32(hi))-s.ease(float32(lo))) / (hi - lo) / d
-		return
+		vel = span * float64(s.ease(float32(hi))-s.ease(float32(lo))) / (hi - lo) / d
+		return val, vel, true
 	}
 	x, v := solvePaintSpring(s.value-s.target, s.velocity, s.m, s.k, s.c, dt)
-	s.value, s.velocity = s.target+x, v
-	if math.Abs(x) <= s.eps && math.Abs(v) <= s.eps*math.Sqrt(s.k/s.m) {
-		s.value, s.velocity, s.moving = s.target, 0, false
+	val, vel = s.target+x, v
+	eps := s.effectiveEps()
+	velEps := eps * math.Sqrt(s.k/s.m)
+	if s.pixelSpan > 0 && s.c*s.c >= 4*s.m*s.k*(1-1e-6) {
+		// For critically/overdamped springs, |v|/(a*e) bounds any remaining
+		// overshoot; once position and overshoot stay inside 0.5 physical px,
+		// snap cleanly instead of creeping asymptotically across a pixel edge.
+		a := (s.c / s.m) / 2
+		velEps = max(velEps, 0.5*math.E*a/s.pixelSpan)
 	}
+	if math.Abs(x) <= eps && math.Abs(v) <= velEps {
+		return s.target, 0, false
+	}
+	return val, vel, true
+}
+
+// scheduleNextPixel requests the next repaint at the earliest 120 Hz display
+// slot where a [0, 1] fill bar crosses a physical pixel boundary or settles.
+func (s *paintScalar) scheduleNextPixel(p *ui.Painter, now time.Time, spanPx float64) {
+	if spanPx <= 0 {
+		p.AnimationFrame()
+		return
+	}
+	curPx := snappedPixel(s.value, spanPx)
+	for step := 1; step <= pixelMaxLookahead; step++ {
+		wait := time.Duration(step) * pixelStepInterval
+		nextAt := now.Add(wait)
+		dt := nextAt.Sub(s.at).Seconds()
+		if dt <= 0 {
+			continue
+		}
+		nextVal, _, stillMoving := s.evalAt(nextAt, dt)
+		if snappedPixel(nextVal, spanPx) != curPx || !stillMoving {
+			if step == 1 {
+				p.AnimationFrame()
+			} else {
+				p.After(wait)
+			}
+			return
+		}
+	}
+	p.After(time.Duration(pixelMaxLookahead) * pixelStepInterval)
 }
 
 const maxSpringBounce = 0.99
@@ -296,5 +373,26 @@ func DrawScalar(c *ui.Context, e ui.Element, key any, target float32, anim ui.An
 	motion.Set(c.Now(), target, anim, instant || c.Instant())
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
 		draw(p, r, motion.frame(p))
+	})
+}
+
+// DrawBarScalar animates a [0, 1] horizontal bar fill inside Draw, waking only
+// when the filled width crosses a physical pixel boundary.
+func DrawBarScalar(c *ui.Context, e ui.Element, key any, target float32, anim ui.Animation, instant bool, draw func(p *ui.Painter, r ui.Rect, value float32)) {
+	motion := ui.Local(e, key, func() paintScalar { return paintScalar{} })
+	motion.Set(c.Now(), target, anim, instant || c.Instant())
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		scale := p.Scale()
+		if scale <= 0 {
+			scale = 1
+		}
+		spanPx := float64(r.W * scale)
+		motion.setPixelSpan(spanPx)
+		sampleAt := p.Now()
+		shown, moving := motion.Sample(sampleAt)
+		if moving {
+			motion.scheduleNextPixel(p, sampleAt, spanPx)
+		}
+		draw(p, r, shown)
 	})
 }

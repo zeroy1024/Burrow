@@ -201,8 +201,7 @@ func TransferRow(c *ui.Context, transfer *Transfer) TransferRowResult {
 		icon, bg, ink = IconAlertCircle, t.Color.Danger.Subtle, t.Color.Danger.Text
 	}
 	progress := func() {
-		progressSpring := Spring(t.Motion.Spring.Smooth)
-		progressSpring.Precision = 0.003
+		progressSpring := ui.SpringOptions{Duration: t.Motion.Duration.Fast, Precision: 0.003}
 		Progress(c, ProgressProps{Value: transfer.Value, Tone: progressTone, Motion: transfer.Motion, Label: transfer.Name + locales.T("messageTransferProgress"), Animation: ui.Animation{Spring: progressSpring}})
 	}
 	row.Children(func() {

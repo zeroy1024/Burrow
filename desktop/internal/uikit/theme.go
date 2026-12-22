@@ -123,7 +123,27 @@ func Spring(s theme.Spring) ui.SpringOptions {
 	return ui.SpringOptions{Duration: s.Duration, Bounce: s.Bounce}
 }
 
-func Easing(b theme.Bezier) ui.Easing { return ui.CubicBezier(b[0], b[1], b[2], b[3]) }
+var (
+	easingOut    = ui.CubicBezier(0, 0, 0.58, 1)
+	easingPane   = ui.CubicBezier(0.2, 0.8, 0.2, 1)
+	easingSearch = ui.CubicBezier(0.42, 0, 0.58, 1)
+	easingIn     = ui.CubicBezier(0.42, 0, 1, 1)
+)
+
+func Easing(b theme.Bezier) ui.Easing {
+	switch b {
+	case theme.Bezier{0, 0, 0.58, 1}:
+		return easingOut
+	case theme.Bezier{0.2, 0.8, 0.2, 1}:
+		return easingPane
+	case theme.Bezier{0.42, 0, 0.58, 1}:
+		return easingSearch
+	case theme.Bezier{0.42, 0, 1, 1}:
+		return easingIn
+	default:
+		return ui.CubicBezier(b[0], b[1], b[2], b[3])
+	}
+}
 
 func Tween(duration time.Duration) ui.Animation {
 	return ui.Animation{Duration: duration, Ease: Easing(theme.Current().Motion.Easing.Out)}

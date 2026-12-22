@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -134,9 +135,62 @@ func (v *View) ApplyLoadedPreferences() error {
 	if v.deps.OnPrefsApplied != nil {
 		v.deps.OnPrefsApplied(v.prefs.Clone())
 	}
-	// Font enumeration can take tens of milliseconds on the first call.
-	go terminalFontOptions()
+	// Pre-warm cold CoreText font faces (Mono, tabular numerals, weights) and
+	// system font enumeration off the UI thread so first-frame opens of Settings
+	// and Server Monitor stay within the 120 Hz budget.
+	palette := v.palette()
+	termFont := slices.Clone(v.terminal.prefs.FontFamily)
+	termSize := v.terminal.prefs.FontSize
+	go func() {
+		warmStartupTypography(palette, termFont, termSize)
+		terminalFontOptions()
+	}()
 	return nil
+}
+
+var startupTypographyOnce sync.Once
+
+func warmStartupTypography(t *theme.Theme, termFont []string, termSize float32) {
+	startupTypographyOnce.Do(func() {
+		if t == nil {
+			t = theme.Current()
+		}
+		// Pre-parse Settings search keyword catalogs off the UI thread so the
+		// first Settings open does not spend ~4 ms in i18n message parsing.
+		_ = terminalColorKeywords()
+		_ = categorySearchCorpus()
+
+		uiFamily, monoFamily := t.Font.Family.Ui, t.Font.Family.Mono
+		samples := [...]struct {
+			text string
+			font ui.Font
+		}{
+			{"deploy@web:~$ ls", ui.Font{Family: monoFamily, Size: t.Size.SchemePreviewFont}},
+			{"deploy@prod-web-01", ui.Font{Family: monoFamily, Size: t.Font.Size.Small}},
+			{"12.4 / 32.0 GB", ui.Font{Family: monoFamily, Size: t.Font.Size.Caption}},
+			{"42%", ui.Font{Family: uiFamily, Size: t.Size.StatsValueLarge, Weight: t.Font.Weight.Medium, Features: "tnum"}},
+			{"64%", ui.Font{Family: uiFamily, Size: t.Font.Size.BodyLg, Weight: t.Font.Weight.Semibold, Features: "tnum"}},
+			{"12.4 / 32.0 GB", ui.Font{Family: uiFamily, Size: t.Font.Size.Caption, Features: "tnum"}},
+			{locales.T("messageServerStatus"), ui.Font{Family: uiFamily, Size: t.Font.Size.Title, Weight: t.Font.Weight.Semibold}},
+			{locales.T("messageLive"), ui.Font{Family: uiFamily, Size: t.Font.Size.Caption2}},
+			{locales.T("messageOperatingSystem"), ui.Font{Family: uiFamily, Size: t.Font.Size.Small, Weight: t.Font.Weight.Medium}},
+			{locales.T("messageColorSchemes"), ui.Font{Family: uiFamily, Size: t.Font.Size.Body, Weight: t.Font.Weight.Medium}},
+			{locales.T("messageColorsBackgroundFontAndCursorChangesApplyImmediately"), ui.Font{Family: uiFamily, Size: t.Font.Size.Footnote}},
+		}
+		for _, sample := range samples {
+			ui.ShapeText(sample.text, sample.font, 0)
+		}
+		for _, cat := range settingsCategories() {
+			ui.ShapeText(cat.label, ui.Font{Family: uiFamily, Size: t.Font.Size.Body, Weight: t.Font.Weight.Medium}, 0)
+			ui.ShapeText(cat.subtitle, ui.Font{Family: uiFamily, Size: t.Font.Size.Footnote}, 0)
+		}
+		if len(termFont) > 0 && termSize > 0 {
+			joined := strings.Join(termFont, ", ")
+			if joined != monoFamily || termSize != t.Size.SchemePreviewFont {
+				ui.ShapeText("deploy@prod-web-01:/srv/app$ git status -sb", ui.Font{Family: joined, Size: termSize}, 0)
+			}
+		}
+	})
 }
 
 func (v *View) commitPreferences() error {

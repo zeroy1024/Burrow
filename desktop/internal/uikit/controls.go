@@ -841,14 +841,22 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 		leftPadding += t.Size.Icon + 6
 	}
 	clear := props.Variant == SearchFilter && *value != "" && !props.ReadOnly
+	parts := SearchParts{Root: ui.Box(c).Height(height).Shrink(0).Radius(t.Radius.Control).Disabled(props.Disabled)}
 	if shortcut != "" && !clear {
-		width, _ := ui.ShapeText(shortcut, ui.Font{Family: t.Font.Family.Ui, Size: t.Font.Size.Caption}, 0).Size()
-		rightPadding += width + 6
+		type shortcutWidthCache struct {
+			text, family string
+			size, width  float32
+		}
+		cached := ui.Local(parts.Root, "uikit.search.kbd-width", func() shortcutWidthCache { return shortcutWidthCache{} })
+		if cached.text != shortcut || cached.family != t.Font.Family.Ui || cached.size != t.Font.Size.Caption {
+			cached.text, cached.family, cached.size = shortcut, t.Font.Family.Ui, t.Font.Size.Caption
+			cached.width, _ = ui.ShapeText(shortcut, ui.Font{Family: t.Font.Family.Ui, Size: t.Font.Size.Caption}, 0).Size()
+		}
+		rightPadding += cached.width + 6
 	}
 	if clear {
 		rightPadding += height
 	}
-	parts := SearchParts{Root: ui.Box(c).Height(height).Shrink(0).Radius(t.Radius.Control).Disabled(props.Disabled)}
 	if props.Variant == SearchSunken {
 		parts.Root.Margin(0, 12, 8, 12)
 	}

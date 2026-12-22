@@ -269,10 +269,8 @@ func (v *View) DeleteImportedTheme(name string) error {
 	return nil
 }
 
-// TerminalPreviewOutput returns the sample ANSI terminal transcript shown in
-// the Terminal settings live preview.
-func TerminalPreviewOutput() vt.TextLine {
-	return vt.TextLine{
+var (
+	terminalPreviewOutput = vt.TextLine{
 		{Text: "deploy@prod-web-01", Foreground: vt.IndexedColor(2)},
 		{Text: ":/srv/app", Foreground: vt.IndexedColor(4)},
 		{Text: "$ git status -sb\n"},
@@ -282,6 +280,27 @@ func TerminalPreviewOutput() vt.TextLine {
 		{Text: "?? ", Foreground: vt.IndexedColor(1)},
 		{Text: "scripts/backup.sh"},
 	}
+	terminalPromptLine = vt.TextLine{
+		{Text: "deploy@prod-web-01", Foreground: vt.IndexedColor(2)},
+		{Text: ":/srv/app", Foreground: vt.IndexedColor(4)},
+		{Text: "$ "},
+	}
+	schemePreviewOutput = vt.TextLine{
+		{Text: "deploy@web", Foreground: vt.IndexedColor(2)},
+		{Text: ":~$ ls\n"},
+		{Text: "src  ", Foreground: vt.IndexedColor(4)},
+		{Text: "bin  ", Foreground: vt.IndexedColor(6)},
+		{Text: "a.js\n", Foreground: vt.IndexedColor(5)},
+		{Text: "WARN ", Foreground: vt.IndexedColor(3)},
+		{Text: "ERR ", Foreground: vt.IndexedColor(1)},
+		{Text: "ok"},
+	}
+)
+
+// TerminalPreviewOutput returns the sample ANSI terminal transcript shown in
+// the Terminal settings live preview.
+func TerminalPreviewOutput() vt.TextLine {
+	return slices.Clone(terminalPreviewOutput)
 }
 
 func (v *View) terminalSettings(c *ui.Context) {
@@ -321,15 +340,10 @@ func (v *View) terminalPreview(c *ui.Context) {
 		ui.Column(c).FillWidth().Padding(14).Background(uikit.Color(colors.Background)).
 			TextColor(uikit.Color(colors.Foreground)).SelectionColor(uikit.Color(colors.Selection)).
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).Children(func() {
-			ui.RichText(c, vt.Spans(TerminalPreviewOutput(), scheme, style, 0, 0)...).
+			ui.RichText(c, vt.Spans(terminalPreviewOutput, scheme, style, 0, 0)...).
 				FixedLineHeight(prefs.LineHeight).FillWidth()
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				promptLine := vt.TextLine{
-					{Text: "deploy@prod-web-01", Foreground: vt.IndexedColor(2)},
-					{Text: ":/srv/app", Foreground: vt.IndexedColor(4)},
-					{Text: "$ "},
-				}
-				ui.RichText(c, vt.Spans(promptLine, scheme, style, 0, 0)...).FixedLineHeight(prefs.LineHeight)
+				ui.RichText(c, vt.Spans(terminalPromptLine, scheme, style, 0, 0)...).FixedLineHeight(prefs.LineHeight)
 				width := prefs.FontSize / 2
 				height := prefs.FontSize
 				if prefs.CursorShape == termtheme.CursorBar {
@@ -502,15 +516,8 @@ func (v *View) schemeCard(c *ui.Context, name string) {
 	item := uikit.SchemeCard(c, uikit.SchemeCardProps{
 		Name: name, Badge: badge, Selected: selected, Background: colors.Background, Colors: scheme.ANSI[:8],
 	}, func() {
-		lines := [3]vt.TextLine{
-			{{Text: "deploy@web", Foreground: vt.IndexedColor(2)}, {Text: ":~$ ls"}},
-			{{Text: "src  ", Foreground: vt.IndexedColor(4)}, {Text: "bin  ", Foreground: vt.IndexedColor(6)}, {Text: "a.js", Foreground: vt.IndexedColor(5)}},
-			{{Text: "WARN ", Foreground: vt.IndexedColor(3)}, {Text: "ERR ", Foreground: vt.IndexedColor(1)}, {Text: "ok"}},
-		}
-		for _, line := range lines {
-			ui.RichText(c, vt.Spans(line, scheme, style, 0, 0)...).
-				Height(t.Size.SchemePreviewLineHeight).FixedLineHeight(t.Size.SchemePreviewLineHeight).SingleLine().PassThrough()
-		}
+		ui.RichText(c, vt.Spans(schemePreviewOutput, scheme, style, 0, 0)...).
+			Height(3 * t.Size.SchemePreviewLineHeight).FixedLineHeight(t.Size.SchemePreviewLineHeight).PassThrough()
 	}).OnClick(func() {
 		_ = v.ChangeTerminalSettings(func(d *TerminalDraft) {
 			if d.Mode.Kind == termtheme.FixedScheme {

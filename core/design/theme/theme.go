@@ -418,7 +418,7 @@ func buildSemantic(dark bool) Semantic {
 			McpRuleModeWidth: 120, McpPermissionColumn: 76,
 		},
 		Font: Typography{
-			Family:     TypographyFamily{Ui: "-apple-system, SF Pro Text, PingFang SC, Inter, Noto Sans CJK SC, system-ui, sans-serif", Mono: "JetBrains Mono, Menlo, monospace"},
+			Family:     TypographyFamily{Ui: "system-ui", Mono: "JetBrains Mono, Menlo, monospace"},
 			Size:       TypographySize{Caption3: 10, Caption2: 10.5, Caption: 11, Footnote: 11.5, Small: 12, Body: 12.5, BodyLg: 13, Title: 15},
 			Weight:     TypographyWeight{Regular: 400, Medium: 500, Semibold: 600},
 			LineHeight: TypographyLineHeight{Sub: 15, Body: 16, Name: 17, Keycap: 12, Input: 18},
@@ -468,7 +468,7 @@ func buildSemantic(dark bool) Semantic {
 		Motion: Motion{
 			Duration: MotionDuration{
 				Instant: 0, Lift: ms(120), Focus: ms(160), Collapse: ms(180), Restore: ms(220), Cancel: ms(300), Drop: ms(320),
-				AutoExpand: ms(500), Flash: ms(600), Shimmer: ms(1400), LiveBeat: ms(900), FrameInterval: ms(16), Zoom: ms(240),
+				AutoExpand: ms(500), Flash: ms(600), Shimmer: ms(1400), LiveBeat: ms(500), FrameInterval: ms(16), Zoom: ms(240),
 				PaneEnter: ms(220), PaneClose: ms(160), DividerFade: ms(120), Sidebar: ms(220), ScrollbarHold: ms(700),
 				ScrollbarFade: ms(180), InstantNonzero: time.Nanosecond, Exit: ms(120), Spin: ms(800), PaneReveal: ms(220),
 				Test: ms(10000), Fast: ms(120), Base: ms(160), AutoHide: ms(3000), ScrollGesture: ms(300),

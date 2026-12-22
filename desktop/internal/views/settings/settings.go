@@ -162,12 +162,6 @@ func (v *View) settingsContent(c *ui.Context) {
 		})
 		viewport := ui.Box(c).Basis(0).Grow(1).MinHeight(0).FillWidth()
 		scroll := &v.scroll[v.category]
-		previousMax := scroll.MaxY
-		viewport.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
-			if scroll.MaxY != previousMax {
-				c.Invalidate()
-			}
-		})
 		viewport.Children(func() {
 			contentScroll := ui.Scroll(c).Fill().TrackScroll(scroll).Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {

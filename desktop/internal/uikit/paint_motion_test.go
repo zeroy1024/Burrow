@@ -446,3 +446,62 @@ func TestSparklineNonPositiveWindowGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestProgressPixelAwareScheduling(t *testing.T) {
+	previous := theme.Current()
+	t.Cleanup(func() { theme.Set(previous) })
+	th := theme.Light()
+	theme.Set(th)
+
+	value := float32(0.2)
+	var builds int
+	tt := ui.NewTester(func(c *ui.Context) {
+		builds++
+		Install(c)
+		c.Root().Background(Color(th.Color.Surface.Card))
+		Progress(c, ProgressProps{
+			Value:     value,
+			Height:    6,
+			Tone:      ProgressRunning,
+			Motion:    MotionAllow,
+			Animation: ui.Animation{Spring: ui.SpringOptions{Duration: th.Motion.Duration.Focus, Precision: 0.003}},
+		}).Width(180)
+	}, 200, 24)
+	tt.SetScale(2)
+	tt.Advance(400 * time.Millisecond)
+
+	// Subpixel / <=1px increments on a stationary bar should not spin up
+	// multi-frame animation, while still accumulating accurately.
+	startPix := slices.Clone(tt.Image().Pix)
+	for range 4 {
+		value += 0.001 // 0.36 physical px per step
+		tt.Frame()
+		if tt.FramePending() {
+			t.Fatalf("subpixel progress step scheduled an animation frame at value=%.3f", value)
+		}
+	}
+	if bytes.Equal(tt.Image().Pix, startPix) {
+		t.Fatal("accumulated subpixel steps did not advance rendered pixels")
+	}
+
+	// A multi-pixel transfer tick (~8.8 physical px at 1 MiB/s on an 8 MiB file)
+	// must animate smoothly with 0 view rebuilds and settle cleanly.
+	beforeTick := slices.Clone(tt.Image().Pix)
+	value += 0.0244
+	tt.Frame()
+	builds = 0
+	tt.Advance(32 * time.Millisecond)
+	midTick := slices.Clone(tt.Image().Pix)
+	tt.Advance(250 * time.Millisecond)
+	endTick := slices.Clone(tt.Image().Pix)
+
+	if builds != 0 {
+		t.Fatalf("progress animation rebuilt the view %d times, want 0", builds)
+	}
+	if tt.FramePending() {
+		t.Fatal("progress animation did not settle after 282ms")
+	}
+	if bytes.Equal(beforeTick, midTick) || bytes.Equal(midTick, endTick) {
+		t.Fatal("multi-pixel progress tick skipped intermediate animation frames")
+	}
+}

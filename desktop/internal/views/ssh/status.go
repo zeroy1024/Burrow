@@ -464,11 +464,15 @@ func statusCaption(c *ui.Context, text string) ui.Element {
 
 // statusFigure sets a value with a smaller unit after it.
 func statusFigure(c *ui.Context, t *theme.Theme, value, unit string, size, unitSize float32, weight int, tone uikit.Tone) ui.Element {
-	spans := []ui.Span{{Text: value, Size: size, Weight: weight, Color: uikit.ToneColor(tone), Features: "tnum"}}
-	if unit != "" {
-		spans = append(spans, ui.Span{Text: unit, Size: unitSize, Weight: t.Font.Weight.Medium, Color: uikit.Color(t.Color.Text.Secondary)})
+	if unit == "" {
+		return ui.Text(c, value).FontSize(size).FontWeight(weight).TextColor(uikit.ToneColor(tone)).
+			FontFeatures("tnum").SingleLine().Shrink(0)
 	}
-	return ui.RichText(c, spans...).SingleLine().Shrink(0)
+	spans := [2]ui.Span{
+		{Text: value, Size: size, Weight: weight, Color: uikit.ToneColor(tone), Features: "tnum"},
+		{Text: unit, Size: unitSize, Weight: t.Font.Weight.Medium, Color: uikit.Color(t.Color.Text.Secondary)},
+	}
+	return ui.RichText(c, spans[:]...).SingleLine().Shrink(0)
 }
 
 // statusTone colors a usage percentage at the Meter's thresholds.
@@ -726,7 +730,7 @@ func statusProcess(c *ui.Context, t *theme.Theme, key int, name, value string, s
 		style, tone = uikit.TextLabel, uikit.ToneNeutral
 	}
 	row := ui.Row(c).Key(key).FillWidth().Height(t.Size.KeyValueRow).Gap(8).AlignItems(ui.Center)
-	uikit.DrawScalar(c, row, "share", share, uikit.Tween(t.Motion.Duration.Focus), reduced, func(p *ui.Painter, r ui.Rect, shownShare float32) {
+	uikit.DrawBarScalar(c, row, "share", share, uikit.Tween(t.Motion.Duration.Focus), reduced, func(p *ui.Painter, r ui.Rect, shownShare float32) {
 		if shownShare <= 0 {
 			return
 		}

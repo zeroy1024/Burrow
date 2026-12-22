@@ -79,9 +79,15 @@ func Progress(c *ui.Context, props ProgressProps) ui.Element {
 	motion.Set(c.Now(), props.Value, props.Animation, MotionReduced(c, props.Motion) || c.Instant())
 	rtl := c.Direction() == ui.RightToLeft
 	return bar.Draw(func(painter *ui.Painter, track ui.Rect) {
+		scale := painter.Scale()
+		if scale <= 0 {
+			scale = 1
+		}
+		trackPx := float64(track.W * scale)
+		motion.setPixelSpan(trackPx)
 		shown, moving := motion.Sample(painter.Now())
 		if moving {
-			painter.AnimationFrame()
+			motion.scheduleNextPixel(painter, painter.Now(), trackPx)
 		}
 		segment := track
 		segment.W *= min(max(shown, 0), 1)

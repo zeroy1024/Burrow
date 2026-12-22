@@ -261,9 +261,8 @@ func (v *View) Render(c *ui.Context) {
 	if v == nil {
 		return
 	}
-	v.syncFromCatalog()
-	v.syncVaultStatus()
 	v.Tick(c)
+	v.syncVaultStatus()
 	t := v.palette()
 	env := v.themeEnv()
 	if v.sidebarWidth <= 0 {

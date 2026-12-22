@@ -133,6 +133,11 @@ func (v *View) sshWorkspace(c *ui.Context, size ui.Point) {
 	}
 	spring := uikit.Spring(t.Motion.Spring.Smooth)
 	spring.Precision = 0.25
+	if !open {
+		// Match local-pane-close: collapse cleanly with the opacity fade instead
+		// of trailing out subpixel unchanged frames after the dock is invisible.
+		spring = ui.SpringOptions{Duration: t.Motion.Duration.Collapse, Precision: 0.75}
+	}
 	reserved := work.AnimateTo(heightMotion, target, v.positionAnimation(ui.Animation{Spring: spring}))
 	reduced := v.reduceMotion(c)
 	if reduced {
