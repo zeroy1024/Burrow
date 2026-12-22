@@ -47,6 +47,10 @@ type View struct {
 	closeConfirmed bool
 	drag           *fileDrag
 	dragSeen       bool
+	dragActive     bool
+	pointer        ui.Point
+	dragPillWidth  float32
+	dragPillRect   ui.Rect
 
 	transfers            transferDockState
 	lastTransferWriteErr string
@@ -219,7 +223,12 @@ func (v *View) saveFilePreferences() {
 // Render builds the file workspace (empty state, connection state, or dual-pane
 // file browser) and the bottom transfer dock.
 func (v *View) Render(c *ui.Context) ui.Element {
+	if root := c.Root(); root.Valid() {
+		x, y, _ := root.PointerPosition()
+		v.pointer = ui.Point{X: x, Y: y}
+	}
 	v.dragSeen = false
+	v.dragActive = false
 	v.tickTransfers()
 	t := v.theme()
 	ws := uikit.FileWorkspace(c)
@@ -243,10 +252,49 @@ func (v *View) Render(c *ui.Context) ui.Element {
 	if v.drag != nil && !v.dragSeen {
 		drag := v.drag
 		v.drag = nil
+		v.dragActive = false
+		v.dragPillRect = ui.Rect{}
 		v.flushFileDrag(drag)
 		c.AnimationFrame()
 	}
 	return ws
+}
+
+// RenderDragOverlay paints the compact pointer-adjacent floating pill while an
+// in-app file drag is active above clipped panels.
+func (v *View) RenderDragOverlay(c *ui.Context) {
+	if v == nil || v.drag == nil || !v.dragActive || v.drag.cancelRequested() || len(v.drag.entries) == 0 {
+		if v != nil {
+			v.dragPillRect = ui.Rect{}
+		}
+		return
+	}
+	t := v.theme()
+	pill := uikit.DragPill(c, v.drag)
+	if bounds := pill.Bounds(); bounds.W > 0 {
+		v.dragPillWidth = bounds.W
+	}
+	pillW := v.dragPillWidth
+	if pillW <= 0 {
+		pillW = min(uikit.DragPillMaxWidth, 128)
+	}
+	pillH := t.Size.ControlLg
+	pos := uikit.DragPillPosition(c, v.pointer, pillW, pillH)
+	v.dragPillRect = ui.Rect{X: pos.X, Y: pos.Y, W: pillW, H: pillH}
+	pill.Left(pos.X).Top(pos.Y)
+	uikit.StyleDragPill(c, pill, uikit.DragPillProps{
+		Dragging:  true,
+		Animation: uikit.Anim(c, t.Motion.Duration.Lift, v.motion(c)),
+		Motion:    v.motion(c),
+	})
+	first := v.drag.entries[0]
+	kind := uikit.FileRegular
+	if first.dir {
+		kind = uikit.FileDirectory
+	}
+	pill.Children(func() {
+		uikit.DragPillFileLabel(c, kind, first.name, len(v.drag.entries))
+	})
 }
 
 // RenderTitleBar renders the full file titlebar including optional leading
@@ -841,6 +889,8 @@ func (v *View) ClearTransientGestures() {
 	v.transfers.dockResizing = false
 	drag := v.drag
 	v.drag = nil
+	v.dragActive = false
+	v.dragPillRect = ui.Rect{}
 	v.flushFileDrag(drag)
 }
 

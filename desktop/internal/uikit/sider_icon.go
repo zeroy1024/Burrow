@@ -125,10 +125,18 @@ func (mark siderMark) colors() (tint, ink, accent color.NRGBA, opacity, edge flo
 // SiderLogo shares the same geometry across local rows, managed assets and drag previews.
 func SiderLogo(c *ui.Context, platform string, fallback SiderDevice) {
 	size := theme.Current().Size
-	tile, glyph := size.OsLogo, size.OsGlyph
+	siderLogoSized(c, platform, fallback, size.OsLogo, size.OsGlyph, 7)
+}
+
+// SiderLogoCompact renders a compact icon tile for floating drag pills.
+func SiderLogoCompact(c *ui.Context, platform string, fallback SiderDevice) {
+	siderLogoSized(c, platform, fallback, 18, 12, 5)
+}
+
+func siderLogoSized(c *ui.Context, platform string, fallback SiderDevice, tile, glyph, radius float32) {
 	mark := siderIcon(platform, fallback)
 	tint, ink, accent, opacity, edge := mark.colors()
-	ui.Box(c).Size(tile, tile).Shrink(0).Radius(7).Center().PassThrough().
+	ui.Box(c).Size(tile, tile).Shrink(0).Radius(radius).Center().PassThrough().
 		Background(Color(tint).Alpha(opacity)).BorderWidth(.5).BorderColor(Color(accent).Alpha(edge)).Children(func() {
 		ui.Image(c, mark.glyph).Size(glyph, glyph).TextColor(Color(ink)).PassThrough()
 		if mark.detail != nil {

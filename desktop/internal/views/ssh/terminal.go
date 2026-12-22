@@ -34,9 +34,13 @@ func (v *View) terminals(c *ui.Context, size ui.Point) {
 		}
 		if over {
 			area.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				uikit.DrawDropIndicator(p, r, uikit.DropIndicatorProps{
-					Background: uikit.Color(t.Color.Accent.Tint035),
-					Radius:     t.Radius.DropZone,
+				inset := t.Size.PreviewInset
+				box := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: max(0, r.W-2*inset), H: max(0, r.H-2*inset)}
+				uikit.DrawDropIndicator(p, box, uikit.DropIndicatorProps{
+					Background:  uikit.Color(t.Color.Accent.Tint035),
+					Border:      uikit.Color(t.Color.Accent.Indicator).Alpha(uikit.DropBorderAlpha),
+					Radius:      t.Radius.DropZone,
+					BorderWidth: t.Size.FocusRing,
 				})
 			})
 		}

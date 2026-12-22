@@ -511,7 +511,7 @@ func TestDragSinglePaneTabIntoAnotherTabLandsWithoutPanic(t *testing.T) {
 	}
 }
 
-func TestPaneDragHighlightsWholeTabStrip(t *testing.T) {
+func TestPaneDragShowsDashedTabDropSlot(t *testing.T) {
 	v := newTestView(host.ThemeEnv{ReduceMotion: "on"})
 	t.Cleanup(v.Close)
 	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "Left", Port: 22}, false, nil)
@@ -537,14 +537,25 @@ func TestPaneDragHighlightsWholeTabStrip(t *testing.T) {
 		})
 	}, width, int(height)+320)
 	tt.Advance(time.Second)
-	check := func(want bool) {
-		t.Helper()
+	hasAccentInRect := func(rect ui.Rect) bool {
 		img := tt.Image()
-		ink := color.RGBAModel.Convert(v.tokens().Color.Accent.Indicator)
-		for _, p := range []image.Point{{20, 0}, {width - 1, int(height / 2)}, {width - 40, int(height) - 1}} {
-			if got := img.RGBAAt(p.X, p.Y); (got == ink) != want {
-				t.Fatalf("strip border at %v: got %v, want highlight=%t (%v)", p, got, want, ink)
+		x0, y0 := max(0, int(rect.X)), max(0, int(rect.Y))
+		x1, y1 := min(img.Bounds().Dx(), int(rect.X+rect.W)), min(img.Bounds().Dy(), int(rect.Y+rect.H))
+		accentPixels := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				px := img.RGBAAt(x, y)
+				if int(px.B)-int(px.R) > 80 {
+					accentPixels++
+				}
 			}
+		}
+		return accentPixels >= 16
+	}
+	checkSlot := func(rect ui.Rect, want bool) {
+		t.Helper()
+		if got := hasAccentInRect(rect); got != want {
+			t.Fatalf("dashed tab slot in %+v: got accent=%t, want %t", rect, got, want)
 		}
 	}
 	dragToStrip := func(label string) {
@@ -556,35 +567,47 @@ func TestPaneDragHighlightsWholeTabStrip(t *testing.T) {
 		tt.Press(handle.X+handle.W/2, handle.Y+handle.H/2)
 		tt.Move(width/2, height/2)
 	}
-	check(false)
+	fullStrip := ui.Rect{X: 0, Y: 0, W: width, H: height}
+	checkSlot(fullStrip, false)
 	restingX := firstTab.X
 	dragToStrip("messageDragPane")
-	check(true)
+	slotRect := v.drag.tabRect
+	if slotRect.W <= 0 || slotRect.H <= 0 {
+		t.Fatalf("expected non-empty insertion slot rect, got %+v", slotRect)
+	}
+	checkSlot(slotRect, true)
+	// Strip outer border must no longer highlight the far right edge outside the slot.
+	checkSlot(ui.Rect{X: width - 40, Y: 0, W: 40, H: height}, false)
 	if firstTab.X != restingX || firstTab.X != firstTab.Y || firstTab.X != height-firstTab.Y-firstTab.H {
 		t.Fatalf("uneven tab clearance or shift on drag: tab=%v restingX=%v height=%v", firstTab, restingX, height)
 	}
 	tt.Key(0, ui.KeyEscape)
-	check(false)
+	checkSlot(slotRect, false)
 	tt.Release(width/2, height/2)
 	tt.Advance(time.Second)
 	dragToStrip("messageDragPane")
-	check(true)
+	slotRect = v.drag.tabRect
+	checkSlot(slotRect, true)
 	tt.Move(width/2, height+80)
-	check(false)
+	checkSlot(slotRect, false)
 	tt.Move(width/2, height/2)
-	check(true)
+	checkSlot(slotRect, true)
 	tt.Release(width/2, height/2)
-	check(false)
+	tt.Advance(time.Second)
+	checkSlot(fullStrip, false)
 	if v.TabCount() != 2 || v.currentTab().Focused != left {
-		t.Fatal("dropping on the highlighted strip did not detach the pane")
+		t.Fatal("dropping on the dashed tab slot did not detach the pane")
 	}
 	tt.Advance(time.Second)
 	dragToStrip("messageDragTab")
 	if v.drag == nil || v.drag.kind != dragTab {
 		t.Fatal("expected tab reorder")
 	}
-	check(false)
+	// Reordering a tab inside the strip also renders a dashed placeholder at its slot.
+	checkSlot(fullStrip, true)
 	tt.Release(width/2, height/2)
+	tt.Advance(time.Second)
+	checkSlot(fullStrip, false)
 }
 
 func TestGroupedTabCannotBeDraggedFromTabStrip(t *testing.T) {

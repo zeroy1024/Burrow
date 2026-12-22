@@ -217,7 +217,33 @@ func (v *View) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 		paneWidth = uikit.SessionTabWidth(v.paneTabProps(c, source.session))
 	}
 	index, slotX := v.paneTabInsertion(c, parts, paneWidth)
+	drawSlot := func(x, width float32) {
+		if width <= 0 {
+			return
+		}
+		stripBounds := strip.Bounds()
+		scrollerBounds := parts.Scroller.Bounds()
+		offsetX := x - stripBounds.X
+		leftClip := max(0, scrollerBounds.X-stripBounds.X)
+		strip.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
+			clip := ui.Rect{X: bounds.X + leftClip, Y: bounds.Y, W: max(0, bounds.W-leftClip), H: bounds.H}
+			p.Clip(clip, 0, func() {
+				slot := ui.Rect{
+					X: bounds.X + offsetX,
+					Y: bounds.Y + (bounds.H-t.Size.Control)/2,
+					W: width,
+					H: t.Size.Control,
+				}
+				uikit.DrawTabDropSlot(p, slot)
+			})
+		})
+	}
 	if !over && !released {
+		if d := v.drag; d != nil && d.kind == dragTab && !d.detached && d.phase == dragActive {
+			if slot := v.tabSlot(c, d.originTab); slot.W > 0 {
+				drawSlot(slot.X, slot.W)
+			}
+		}
 		return
 	}
 	d := v.drag
@@ -284,9 +310,7 @@ func (v *View) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 				d.phase, d.landingTab = dragTabLanding, tab
 			}
 		} else {
-			strip.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
-				p.Stroke(bounds, uikit.Color(t.Color.Accent.Indicator), t.Radius.Control, t.Size.FocusRing)
-			})
+			drawSlot(slotX, paneWidth)
 		}
 		return
 	}
@@ -317,6 +341,8 @@ func (v *View) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 	if released {
 		d.phase, d.returnStarted = dragReturning, c.Now()
 		d.returnRect = v.tabSlot(c, d.originTab)
+	} else if slot := v.tabSlot(c, d.originTab); slot.W > 0 {
+		drawSlot(slot.X, slot.W)
 	}
 }
 

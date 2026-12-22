@@ -206,10 +206,15 @@ func (result *SiderGroupResult) Present(c *ui.Context, view SiderGroupPresentati
 func StyleSiderGroup(header ui.Element, highlighted bool) {
 	p := theme.Current()
 	background := ui.Transparent
+	ringTarget := float32(0)
 	if highlighted {
-		background = Color(p.Color.Accent.Tint08)
+		background = Color(p.Color.Accent.Tint10)
+		ringTarget = 1
 	}
 	header.Background(header.AnimateColor("header-bg", background, Tween(p.Motion.Duration.Focus)))
+	if ring := Visual(header, "header-stroke", ringTarget, p.Motion.Duration.Focus); ring > 0 {
+		ShadowOpacity(header, p.Shadow.PlaceholderAccent, ring)
+	}
 }
 
 type SiderGroupContentProps struct {
@@ -260,15 +265,8 @@ func SiderGroupContents(c *ui.Context, props SiderGroupContentProps) {
 func SiderGroupExpand(c *ui.Context, started time.Time, reduced bool) {
 	p := theme.Current()
 	ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(p.Size.ProgressThin).
-		Background(Color(p.Color.Accent.Tint15)).PassThrough().Draw(func(painter *ui.Painter, rect ui.Rect) {
-		if !reduced {
-			progress := min(1, float32(painter.Now().Sub(started))/float32(p.Motion.Duration.AutoExpand))
-			if progress < 1 {
-				painter.AnimationFrame()
-			}
-			rect.W *= progress
-		}
-		painter.Fill(rect, Color(p.Color.Accent.Indicator), 0)
+		PassThrough().Draw(func(painter *ui.Painter, rect ui.Rect) {
+		DrawDropExpandBar(painter, rect, started, reduced)
 	})
 }
 

@@ -166,77 +166,144 @@ func DragSkeleton(c *ui.Context, surface *theme.Theme) ui.Element {
 	})
 }
 
-func DragLift(c *ui.Context, key any, size ui.Point) ui.Element {
-	t := theme.Current()
-	return ui.Box(c).Key(key).Absolute().Radius(t.Radius.Lift).
-		Height(size.Y).Width(size.X).TextColor(Color(t.Color.Text.Primary)).PassThrough()
-}
+const (
+	DragPillMaxWidth float32 = 176
+	DragPillOffsetX  float32 = 14
+	DragPillOffsetY  float32 = 15
+	DropBorderAlpha  float32 = 0.72
+)
 
-type DragLiftProps struct {
-	Scale, Rotation, Shadow float32
-	Animation               ui.Animation
-	Motion                  MotionMode
-}
-
-func StyleDragLift(c *ui.Context, ghost ui.Element, props DragLiftProps) {
-	p := theme.Current()
-	pose := ui.Pose{Scale: props.Scale, Rotate: props.Rotation}
-	if MotionReduced(c, props.Motion) {
-		pose.Scale, pose.Rotate = 1, 0
+// DragPillPosition places a floating drag pill below and to the right of
+// anchor, flipping it to the opposite side when it would clip the window edge.
+func DragPillPosition(c *ui.Context, anchor ui.Point, pillW, pillH float32) ui.Point {
+	x := anchor.X + DragPillOffsetX
+	y := anchor.Y + DragPillOffsetY
+	winW, winH := c.Size()
+	if winW > 0 && x+pillW+8 > winW {
+		x = max(8, anchor.X-pillW-10)
 	}
-	ghost.AnimatePose(pose, props.Animation)
-	alpha := Visual(ghost, "shadow", props.Shadow, p.Motion.Duration.Lift)
-	ShadowOpacity(ghost, p.Shadow.Lift, alpha)
+	if winH > 0 && y+pillH+8 > winH {
+		y = max(8, anchor.Y-pillH-10)
+	}
+	return ui.Point{X: x, Y: y}
 }
 
-func DragLiftSheet(c *ui.Context, offset, height float32) ui.Element {
-	p := theme.Current()
-	sheet := ui.Box(c).Absolute().Top(offset).Left(offset).Right(offset).Height(height).
-		Radius(p.Radius.Lift).Background(Color(p.Color.Surface.LiftStack)).Opacity(p.Opacity.LiftStackBack).PassThrough()
-	return Shadow(sheet, p.Shadow.LiftStack)
-}
-
-func DragLiftCard(c *ui.Context) ui.Element {
+// DragPill builds a compact, pointer-adjacent translucent floating pill for
+// sidebar drag previews so the target group and drop seam under the cursor
+// stay unobstructed.
+func DragPill(c *ui.Context, key any) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).
-		Padding(0, 6, 0, 8).Gap(siderLogoGap).
-		Radius(t.Radius.Lift).Background(Color(t.Color.Surface.Raised)).PassThrough()
+	return ui.Row(c).Key(key).Absolute().
+		Height(t.Size.ControlLg).MaxWidth(DragPillMaxWidth).
+		Padding(0, 10, 0, 7).Gap(6).AlignItems(ui.Center).
+		Radius(t.Radius.Lift).
+		Background(Color(t.Color.Surface.Raised)).
+		BorderWidth(t.Size.Hairline).BorderColor(Color(t.Color.Border.Control)).
+		TextColor(Color(t.Color.Text.Primary)).
+		PassThrough()
 }
 
-type DragGroupLabelProps struct {
-	Dragging, Expanded bool
+type DragPillProps struct {
+	Dragging  bool
+	Animation ui.Animation
+	Motion    MotionMode
 }
 
-func DragGroupLabel(c *ui.Context, title string, count int, chevron *ui.SVG, props DragGroupLabelProps) {
+func StyleDragPill(c *ui.Context, pill ui.Element, props DragPillProps) {
 	t := theme.Current()
-
-	ink, weight := Color(t.Color.Text.Secondary), t.Font.Weight.Medium
+	targetAlpha := float32(0)
+	targetScale := float32(0.94)
+	targetShadow := float32(0)
 	if props.Dragging {
-		ink, weight = Color(t.Color.Text.Primary), t.Font.Weight.Semibold
+		targetAlpha = 0.86
+		if c.Preferences().ReduceTransparency || c.Preferences().HighContrast {
+			targetAlpha = 0.98
+		}
+		targetScale = 1
+		targetShadow = 1
 	}
-	rotation := float32(-90)
-	if !props.Dragging && props.Expanded {
-		rotation = 0
+	reduced := MotionReduced(c, props.Motion)
+	seeded := ui.Local(pill, "drag-pill-seeded", func() bool { return false })
+	if !*seeded {
+		*seeded = true
+		if !reduced && props.Dragging {
+			Visual(pill, "drag-pill-alpha", 0.35, t.Motion.Duration.InstantNonzero)
+			pill.AnimatePose(ui.Pose{Scale: 0.96}, ui.Animation{Duration: t.Motion.Duration.InstantNonzero})
+			c.AnimationFrame()
+		}
 	}
-	// The return preview uses the live header's expansion and count instead
-	// of keeping a collapsed stack until its position animation ends.
-	ui.Icon(c, chevron).Size(t.Font.Size.Caption, t.Font.Size.Caption).TextColor(ink).Rotate(rotation).PassThrough()
-	ui.Text(c, title).FontSize(t.Font.Size.Small).FontWeight(weight).TextColor(ink).PassThrough()
-	ui.Spacer(c).PassThrough()
-	if props.Dragging {
-		ui.Text(c, locales.Named("dragGroupHostCount", "count", count)).FontSize(t.Font.Size.Caption).TextColor(Color(t.Color.Text.Quaternary)).PassThrough()
-	} else {
-		Count(c, count, CountProps{Style: CountQuiet})
+	alpha := Visual(pill, "drag-pill-alpha", targetAlpha, t.Motion.Duration.Lift)
+	if reduced {
+		alpha = targetAlpha
+	}
+	pill.Opacity(alpha)
+	pose := ui.Pose{Scale: targetScale}
+	if reduced {
+		pose.Scale = 1
+	}
+	pill.AnimatePose(pose, props.Animation)
+	shadow := Visual(pill, "drag-pill-shadow", targetShadow, t.Motion.Duration.Lift)
+	if reduced {
+		shadow = targetShadow
+	}
+	if shadow > 0 {
+		ShadowOpacity(pill, t.Shadow.Float, shadow)
+	}
+}
+
+func DragPillLabel(c *ui.Context, title string) ui.Element {
+	t := theme.Current()
+	return ui.Text(c, title).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Medium).
+		TextColor(Color(t.Color.Text.Primary)).SingleLine().Ellipsis("…").
+		MinWidth(0).Shrink(1).PassThrough()
+}
+
+func DragPillGroupLabel(c *ui.Context, title string, count int, icon *ui.SVG) {
+	t := theme.Current()
+	ui.Icon(c, icon).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(t.Color.Text.Secondary)).Shrink(0).PassThrough()
+	DragPillLabel(c, title)
+	ui.Text(c, locales.Named("dragGroupHostCount", "count", count)).
+		FontSize(t.Font.Size.Caption).TextColor(Color(t.Color.Text.Quaternary)).
+		SingleLine().Shrink(0).PassThrough()
+}
+
+func DragPillFileLabel(c *ui.Context, kind FileKind, name string, count int) {
+	t := theme.Current()
+	icon, ink := fileIconAppearance(kind, name)
+	ui.Icon(c, icon).Size(t.Size.IconSm, t.Size.IconSm).TextColor(ink).Shrink(0).PassThrough()
+	DragPillLabel(c, name)
+	if count > 1 {
+		Count(c, count-1, CountProps{Style: CountInline}).TextColor(Color(t.Color.Text.Quaternary)).Shrink(0)
 	}
 }
 
 func CatalogPlaceholder(c *ui.Context, key any, height float32, transition ui.ElementTransition) ui.Element {
-	return ui.Box(c).Key(key).FillWidth().Height(height).Shrink(0).Radius(theme.Current().Radius.DropZone).Transition(transition)
+	return ui.Box(c).Key(key).FillWidth().Height(height).Shrink(0).
+		Radius(theme.Current().Radius.DropZone).Transition(transition)
 }
 
-func StyleCatalogPlaceholder(row ui.Element, background ui.Color, shadow theme.Shadow, animation ui.Animation) {
-	row.Background(row.AnimateColor("placeholder-bg", background, animation))
-	AnimatedShadow(row, "placeholder-stroke", shadow, animation)
+// StyleCatalogPlaceholder paints a solid-height dashed drop slot inset to match
+// sibling row content edges so nesting depth and alignment read clearly.
+func StyleCatalogPlaceholder(row ui.Element, active bool, animation ui.Animation) {
+	t := theme.Current()
+	fillTarget := Color(t.Color.Fill.Placeholder)
+	strokeTarget := Color(t.Color.Border.Control)
+	if active {
+		fillTarget = Color(t.Color.Accent.Tint06)
+		strokeTarget = Color(t.Color.Accent.Indicator).Alpha(DropBorderAlpha)
+	}
+	fill := row.AnimateColor("placeholder-bg", fillTarget, animation)
+	stroke := row.AnimateColor("placeholder-stroke", strokeTarget, animation)
+	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		const insetX float32 = 8
+		box := r
+		if box.W > 2*insetX {
+			box.X += insetX
+			box.W -= 2 * insetX
+		}
+		p.Fill(box, fill, t.Radius.DropZone)
+		p.StrokeDashed(box, stroke, t.Radius.DropZone, 1.25)
+	})
 }
 
 func StylePanePlaceholder(pane ui.Element) {
@@ -253,11 +320,51 @@ type DropIndicatorProps struct {
 	Radius, BorderWidth float32
 }
 
-// DrawDropIndicator paints the application's already computed target rectangle.
+// DrawDropIndicator paints a dashed drop target rectangle so all drop zones
+// share the same visual language across sidebars, workspaces, tabs, and files.
 func DrawDropIndicator(p *ui.Painter, rect ui.Rect, props DropIndicatorProps) {
 	p.Fill(rect, props.Background, props.Radius)
 	if props.BorderWidth > 0 {
-		p.Stroke(rect, props.Border, props.Radius, props.BorderWidth)
+		p.StrokeDashed(rect, props.Border, props.Radius, props.BorderWidth)
+	}
+}
+
+// DrawTabDropSlot paints a dashed insertion slot inside the session tab strip.
+func DrawTabDropSlot(p *ui.Painter, rect ui.Rect) {
+	if rect.W <= 2 || rect.H <= 2 {
+		return
+	}
+	t := theme.Current()
+	box := ui.Rect{X: rect.X + 1, Y: rect.Y + 1, W: rect.W - 2, H: rect.H - 2}
+	DrawDropIndicator(p, box, DropIndicatorProps{
+		Background:  Color(t.Color.Accent.Tint06),
+		Border:      Color(t.Color.Accent.Indicator).Alpha(DropBorderAlpha),
+		Radius:      t.Radius.Control,
+		BorderWidth: 1.25,
+	})
+}
+
+// DrawDropExpandBar paints the 2px auto-open progress bar along the bottom edge
+// of a hovered drop container (such as a folder row) waiting on AutoExpand.
+func DrawDropExpandBar(p *ui.Painter, rect ui.Rect, started time.Time, reduced bool) {
+	t := theme.Current()
+	h := t.Size.ProgressThin
+	bar := ui.Rect{X: rect.X + 4, Y: rect.Y + rect.H - h, W: max(0, rect.W-8), H: h}
+	if bar.W <= 0 {
+		return
+	}
+	p.Fill(bar, Color(t.Color.Accent.Tint15), h/2)
+	progress := float32(1)
+	if !reduced {
+		progress = min(1, max(0, float32(p.Now().Sub(started))/float32(t.Motion.Duration.AutoExpand)))
+		if progress < 1 {
+			p.AnimationFrame()
+		}
+	}
+	fill := bar
+	fill.W *= progress
+	if fill.W > 0 {
+		p.Fill(fill, Color(t.Color.Accent.Indicator), h/2)
 	}
 }
 
@@ -307,7 +414,7 @@ func DockPreview(c *ui.Context, props DockPreviewProps) ui.Element {
 	w := move("dock-w", state.rect.W)
 	h := move("dock-h", state.rect.H)
 	bg := Color(t.Color.Accent.Tint035)
-	border := Color(t.Color.Accent.Indicator)
+	border := Color(t.Color.Accent.Indicator).Alpha(DropBorderAlpha)
 	bg.A = uint8(float32(bg.A) * alpha)
 	border.A = uint8(float32(border.A) * alpha)
 	return box.Left(x).Top(y).Size(max(1, w), max(1, h)).Draw(func(p *ui.Painter, r ui.Rect) {

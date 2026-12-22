@@ -726,6 +726,63 @@ func TestClearTransientGesturesFlushesDragCallbacks(t *testing.T) {
 	}
 }
 
+func TestFileDragOverlayPillFollowsPointerAndClamps(t *testing.T) {
+	v := New(Deps{})
+	defer v.Close()
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Box(c).Fill().Children(func() {
+			if root := c.Root(); root.Valid() {
+				x, y, _ := root.PointerPosition()
+				v.pointer = ui.Point{X: x, Y: y}
+			}
+			v.RenderDragOverlay(c)
+		})
+	}, 260, 180)
+
+	// Press without active dragging must not show the pill.
+	v.drag = &fileDrag{
+		entries: []fileEntry{
+			{name: "deployment-report-2026.tar.gz"},
+			{name: "config.yaml"},
+			{name: "notes.txt"},
+		},
+	}
+	v.dragActive = false
+	tt.Move(40, 50)
+	tt.Frame()
+	if v.dragPillRect != (ui.Rect{}) {
+		t.Fatalf("pill rendered before dragging became active: %+v", v.dragPillRect)
+	}
+
+	// Active drag shows compact pill offset bottom-right of pointer with +2 badge.
+	v.dragActive = true
+	tt.Frame()
+	tt.Advance(16 * time.Millisecond)
+	if v.dragPillRect.W <= 0 || v.dragPillRect.W > uikit.DragPillMaxWidth {
+		t.Fatalf("unexpected pill width: %+v", v.dragPillRect)
+	}
+	if v.dragPillRect.X <= 40 || v.dragPillRect.Y <= 50 {
+		t.Fatalf("expected pill offset bottom-right of pointer (40,50), got %+v", v.dragPillRect)
+	}
+	if !tt.HasText("+2") {
+		t.Fatalf("expected +2 multi-file badge in drag pill, texts=%v", tt.Texts())
+	}
+
+	// Near bottom-right corner: pill flips inside window bounds.
+	tt.Move(248, 170)
+	tt.Frame()
+	if v.dragPillRect.X < 0 || v.dragPillRect.Y < 0 || v.dragPillRect.X+v.dragPillRect.W > 260 || v.dragPillRect.Y+v.dragPillRect.H > 180 {
+		t.Fatalf("file drag pill clipped outside window: %+v", v.dragPillRect)
+	}
+
+	v.ClearTransientGestures()
+	tt.Frame()
+	if v.dragPillRect != (ui.Rect{}) {
+		t.Fatalf("pill remained after ClearTransientGestures: %+v", v.dragPillRect)
+	}
+}
+
 func TestTransferDockFilterSummaryAndFormatting(t *testing.T) {
 	tasks := []coreapp.TransferTask{
 		{ID: 1, State: coreapp.TransferQueued, Total: 100},

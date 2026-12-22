@@ -1335,6 +1335,9 @@ func (s *Shell) view(c *ui.Context) {
 		if active == desktophost.SectionSSH {
 			s.ssh.RenderDragOverlay(c)
 		}
+		if active == desktophost.SectionFiles {
+			s.files.RenderDragOverlay(c)
+		}
 		if active.HasCatalog() {
 			s.catalog.RenderDragOverlay(c, scopeForSection(active))
 		}

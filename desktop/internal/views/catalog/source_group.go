@@ -44,19 +44,13 @@ func (v *View) pruneManagedTrees() {
 	}
 }
 
-func (v *View) sourceGhost(c *ui.Context, id string, returning bool) {
+func (v *View) sourcePill(c *ui.Context, id string) {
 	ink := uikit.Color(v.tokens().Color.Text.Tertiary)
 	if v.deps.App.SourceIdentity(id).ID != "" {
 		ink = jumpServerColor
 	}
-	uikit.SiderGroupContents(c, uikit.SiderGroupContentProps{
-		Title: v.sourceByID(id).Name, Chevron: chevronIcon, Motion: v.motion(c),
-		Expanded: returning && v.managed.id == id, ArrowAnimation: v.catalogDisplaceAnimation(),
-		Trailing: func() {
-			size := v.tokens().Size.ControlXs
-			ui.Box(c).Size(size, size).Center().Children(func() { ui.Icon(c, jumpServerMark).Size(16, 16).TextColor(ink) })
-		},
-	})
+	ui.Icon(c, jumpServerMark).Size(v.tokens().Size.IconSm, v.tokens().Size.IconSm).TextColor(ink).Shrink(0).PassThrough()
+	uikit.DragPillLabel(c, v.sourceByID(id).Name)
 }
 
 func (v *View) openSourceSignIn(src asset.Source) {

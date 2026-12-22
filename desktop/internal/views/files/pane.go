@@ -440,20 +440,21 @@ func (v *View) renderPane(c *ui.Context, session *fileSession, pane *filePaneSta
 			}
 		}
 		table := uikit.DataTable(c.Key("file-scroll"), &pane.table, &pane.scroll, columns, uikit.TableProps{
-			Count:        len(entries),
-			HeaderHeight: headHeight,
-			FooterHeight: footerHeight,
-			Width:        displayedWidth,
-			Focused:      v.activeRemote == pane.remote,
-			Zebra:        true,
-			Label:        paneTitle,
-			Key:          func(index int) string { return entries[index].path },
-			RowLabel:     func(index int) string { return entries[index].name },
-			Reveal:       pane.reveal,
-			Underlay:     func() { v.renderScrollEdge(c, headHeight, false); v.renderScrollEdge(c, footerHeight, true) },
-			Backdrop:     backdrop,
+			Count:             len(entries),
+			HeaderHeight:      headHeight,
+			FooterHeight:      footerHeight,
+			Width:             displayedWidth,
+			Focused:           v.activeRemote == pane.remote,
+			Zebra:             true,
+			CustomDragPreview: true,
+			Label:             paneTitle,
+			Key:               func(index int) string { return entries[index].path },
+			RowLabel:          func(index int) string { return entries[index].name },
+			Reveal:            pane.reveal,
+			Underlay:          func() { v.renderScrollEdge(c, headHeight, false); v.renderScrollEdge(c, footerHeight, true) },
+			Backdrop:          backdrop,
 		}, func(row uikit.TableRow, table uikit.TableParts) {
-			if row.Element.Clicked() || row.Element.RightClicked() {
+			if row.DragHandle.Clicked() || row.DragHandle.RightClicked() {
 				selection = pane.selectionFromEntries(entries)
 				menu = v.paneMenu(session, pane, selection)
 			}
@@ -769,10 +770,11 @@ func (v *View) renderRow(
 ) string {
 	t := v.theme()
 	row := tableRow.Element
+	handle := tableRow.DragHandle
 	canDrag := pane.remote || pane.path != app.LocalDrivesPath
 	if canDrag {
-		drag := ui.Local(row, "file-drag-source", func() fileDrag { return fileDrag{} })
-		if v.drag != drag && !row.Dragging() {
+		drag := ui.Local(handle, "file-drag-source", func() fileDrag { return fileDrag{} })
+		if v.drag != drag && !handle.Dragging() {
 			v.flushFileDrag(drag)
 			dragEntries := selection
 			if !pane.table.Selection.Has(entry.path) {
@@ -780,8 +782,8 @@ func (v *View) renderRow(
 			}
 			*drag = fileDrag{session: session, remote: pane.remote, entries: dragEntries}
 		}
-		row.Drag(*drag)
-		row.HandleInput(func(event ui.InputEvent) bool {
+		handle.Drag(*drag)
+		handle.HandleInput(func(event ui.InputEvent) bool {
 			if event.Kind == ui.InputPointerDown && event.Button == 0 {
 				if v.drag != drag {
 					prev := v.drag
@@ -791,7 +793,9 @@ func (v *View) renderRow(
 			}
 			return false
 		})
-		if row.Dragging() || v.drag == drag && row.Pressed() {
+		if handle.Dragging() {
+			v.drag, v.dragSeen, v.dragActive = drag, true, true
+		} else if v.drag == drag && handle.Pressed() {
 			v.drag, v.dragSeen = drag, true
 		}
 		if drag := v.drag; drag != nil && drag.session == session && drag.remote == pane.remote &&
@@ -801,7 +805,7 @@ func (v *View) renderRow(
 	}
 	uikit.ContextMenuOn(
 		tableRow.Context,
-		row,
+		handle,
 		menu,
 		uikit.MotionOverride(v.reduceMotion(tableRow.Context)),
 	)
@@ -1009,21 +1013,29 @@ func (v *View) handleDropTarget(c *ui.Context, element ui.Element, session *file
 		uikit.Tip(c, element, locales.T("messageThisDirectoryIsNotWritable"))
 		return ""
 	}
+	if directory != pane.path && pane.hoverFolder != directory {
+		pane.hoverFolder, pane.hoverStarted = directory, c.Now()
+	}
+	hoverStarted := pane.hoverStarted
+	reduced := v.reduceMotion(c)
 	element.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if directory == pane.path {
-			uikit.DrawDropIndicator(p, r, uikit.DropIndicatorProps{
+			inset := t.Size.FocusRing
+			box := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: max(0, r.W-2*inset), H: max(0, r.H-2*inset)}
+			uikit.DrawDropIndicator(p, box, uikit.DropIndicatorProps{
 				Background:  uikit.Color(t.Color.Accent.Tint035),
-				Border:      uikit.Color(t.Color.Accent.Indicator),
+				Border:      uikit.Color(t.Color.Accent.Indicator).Alpha(uikit.DropBorderAlpha),
 				Radius:      t.Radius.Card,
 				BorderWidth: t.Size.FocusRing,
 			})
 		} else {
 			uikit.DrawDropIndicator(p, r, uikit.DropIndicatorProps{
 				Background:  uikit.Color(t.Color.Accent.Tint06),
-				Border:      uikit.Color(t.Color.Accent.Indicator),
+				Border:      uikit.Color(t.Color.Accent.Indicator).Alpha(uikit.DropBorderAlpha),
 				Radius:      t.Radius.ControlSm,
-				BorderWidth: t.Size.FocusRing,
+				BorderWidth: 1.25,
 			})
+			uikit.DrawDropExpandBar(p, r, hoverStarted, reduced)
 		}
 	})
 	if directory == pane.path {

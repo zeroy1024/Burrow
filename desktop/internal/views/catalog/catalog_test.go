@@ -1187,7 +1187,7 @@ func TestCatalogTreeDragAndReturn(t *testing.T) {
 		if d == nil || d.origin.H != height || !slices.ContainsFunc(page.catalogSlots, func(s catalogSlot) bool {
 			return s.placeholder && s.key == d.key && s.rect.H == height
 		}) {
-			t.Fatalf("expected %vpx drag and placeholder, got %+v", height, page.catalogSlots)
+			t.Fatalf("expected %vpx drag and dashed placeholder, got %+v", height, page.catalogSlots)
 		}
 	}
 	middle := func(r ui.Rect) float32 { return r.Y + r.H/2 }
@@ -1201,6 +1201,8 @@ func TestCatalogTreeDragAndReturn(t *testing.T) {
 	tt.Advance(16 * time.Millisecond)
 	if d := page.catalogDrag; d == nil || d.targetGroupID != root.ID {
 		t.Fatalf("wrong host preview: %+v", d)
+	} else if d.pillRect.H != v.tokens().Size.ControlLg || d.pillRect.W > uikit.DragPillMaxWidth || d.pillRect.X <= x || d.pillRect.Y <= middle(dst) {
+		t.Fatalf("drag pill should stay compact and offset from pointer: pill=%+v pointer=(%v,%v)", d.pillRect, x, middle(dst))
 	}
 	checkPreview(38)
 	tt.Key(0, ui.KeyEscape)
@@ -1215,6 +1217,9 @@ func TestCatalogTreeDragAndReturn(t *testing.T) {
 	tt.Move(x, middle(src)-10)
 	tt.Move(x, middle(slots[0].rect))
 	tt.Advance(16 * time.Millisecond)
+	if d := page.catalogDrag; d == nil || d.hoverGroupID != root.ID {
+		t.Fatalf("expected group highlight on header hover: %+v", d)
+	}
 	tt.Release(x, middle(slots[0].rect))
 	v.Wait()
 	host.drain()
@@ -1233,6 +1238,8 @@ func TestCatalogTreeDragAndReturn(t *testing.T) {
 	settle()
 	if d := page.catalogDrag; d == nil || d.targetGroupID != child.ID {
 		t.Fatalf("group preview: %+v", d)
+	} else if d.hoverGroupID != child.ID || d.pillRect.X <= x || d.pillRect.Y <= middle(slots[1].rect) {
+		t.Fatalf("group drag pill covered hovered target: pill=%+v target=%+v", d.pillRect, slots[1].rect)
 	}
 	checkPreview(26)
 	tt.Release(x, middle(slots[1].rect))
@@ -1244,6 +1251,91 @@ func TestCatalogTreeDragAndReturn(t *testing.T) {
 	settle()
 	if g, _ := v.groupByID(other.ID); g.ParentID != child.ID || page.catalogDrag != nil {
 		t.Fatalf("group drop failed: %+v %+v", g, page.catalogDrag)
+	}
+}
+
+func TestCatalogDragPillAndDashedPlaceholder(t *testing.T) {
+	core := newBootedTestApp(t, nil)
+	scope := coreapp.ScopeSSH
+	root, other, _, web, db, _ := seedTestCatalog(t, core.Catalog())
+	if err := core.MoveCatalogItem(t.Context(), coreapp.CatalogMove{HostID: db.ID, GroupID: root.ID, Position: 1}); err != nil {
+		t.Fatal(err)
+	}
+	longEP := profile.Endpoint{
+		Config: profile.Config{ID: "host-long-01", Auth: "agent"},
+		Name:   "very-long-production-bastion-hostname-01",
+		Host:   "10.0.0.99",
+		Port:   22,
+		User:   "ops",
+	}
+	longHost, err := core.Catalog().UpsertHost(coreapp.HostRecord{ID: longEP.ID, Endpoint: longEP}, root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catalogFrameHost{pending: make(chan func(), 16)}
+	v := New(Deps{App: core, Host: host})
+	t.Cleanup(v.Close)
+	page := v.state(scope)
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.BeginFrame(c, scope)
+		ui.Column(c).Fill().Children(func() {
+			uikit.Workspace(c, scope).Children(func() { v.RenderSidebar(c, scope) })
+			v.RenderDragOverlay(c, scope)
+		})
+	}, 260, 260)
+	settle := func() {
+		for range 80 {
+			tt.Advance(16 * time.Millisecond)
+		}
+		tt.Frame()
+	}
+	tt.Frame()
+	settle()
+
+	slots := page.catalogSlots
+	// [root, web, db, longHost, other]
+	if len(slots) != 5 || slots[1].key.hostID != web.ID || slots[2].key.hostID != db.ID || slots[3].key.hostID != longHost.ID || slots[4].groupID != other.ID {
+		t.Fatalf("unexpected slots: %+v", slots)
+	}
+	mid := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	x := slots[3].rect.X + 40
+
+	// Drag longHost upward across web: dashed placeholder opens at index 0,
+	// pill stays compact/clamped and offset from pointer, and source node stays locked.
+	tt.Move(x, mid(slots[3].rect))
+	tt.Press(x, mid(slots[3].rect))
+	tt.Move(x, slots[1].rect.Y+4)
+	tt.Advance(16 * time.Millisecond)
+	tt.Advance(16 * time.Millisecond)
+	d := page.catalogDrag
+	if d == nil || !page.catalogSlots[1].placeholder || page.catalogSlots[1].key != d.key || page.catalogSlots[1].rect.H != catalogHostHeight {
+		t.Fatalf("expected 38px dashed placeholder at index 0, got %+v", page.catalogSlots)
+	}
+	if d.pillWidth <= 0 || d.pillWidth > uikit.DragPillMaxWidth {
+		t.Fatalf("expected clamped pill width <= %v, got %v", uikit.DragPillMaxWidth, d.pillWidth)
+	}
+	if d.pillRect.X <= x || d.pillRect.Y <= slots[1].rect.Y+4 {
+		t.Fatalf("expected pill offset bottom-right of pointer: pill=%+v", d.pillRect)
+	}
+	if motion := v.catalogMotion(scope, d.key); motion.offset != (ui.Point{}) {
+		t.Fatalf("source row drifted during drag: %+v", motion.offset)
+	}
+
+	// Move near bottom-right window edge: pill flips inside bounds instead of clipping.
+	tt.Move(248, 250)
+	tt.Advance(16 * time.Millisecond)
+	if d.pillRect.X+d.pillRect.W > 260 || d.pillRect.Y+d.pillRect.H > 260 || d.pillRect.X < 0 || d.pillRect.Y < 0 {
+		t.Fatalf("pill clipped outside window: %+v", d.pillRect)
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Release(248, 250)
+	v.Wait()
+	host.drain()
+	settle()
+	if page.catalogDrag != nil {
+		t.Fatalf("drag did not settle: %+v", page.catalogDrag)
 	}
 }
 

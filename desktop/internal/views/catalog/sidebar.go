@@ -97,7 +97,11 @@ type catalogDragState struct {
 	groupID                string
 	origin                 ui.Rect
 	originContentY         float32
+	dragOriginY            float32
+	visualX                float32
 	visualY                float32
+	pillWidth              float32
+	pillRect               ui.Rect
 	velocityY              float32
 	targetGroupID          string
 	invalidTarget          bool
@@ -331,7 +335,7 @@ func (v *View) catalogList(c *ui.Context, scope app.Scope) {
 				}
 				if d := page.catalogDrag; d != nil && d.phase == catalogDragging {
 					// Keep the actual pressed node alive, under the same parent/key,
-					// while the placeholder alone takes part in the preview layout.
+					// while the dashed placeholder takes part in the preview layout.
 					built := slices.ContainsFunc(page.catalogSlots, func(slot catalogSlot) bool {
 						return slot.key == d.key && !slot.placeholder
 					})
@@ -375,9 +379,7 @@ func (v *View) catalogItem(c *ui.Context, scope app.Scope, slot catalogSlot) ui.
 	}
 	d := v.state(scope).catalogDrag
 	if d != nil && d.key == slot.key {
-		// The overlay already animates the return. A second collapse on
-		// handoff would briefly shrink the visible row and its hit area.
-		if !d.finished {
+		if d.phase == catalogDragging {
 			row.Opacity(0)
 		}
 		transition := v.catalogTransition(scope, slot.key.kind)
@@ -391,19 +393,13 @@ func (v *View) catalogItem(c *ui.Context, scope app.Scope, slot catalogSlot) ui.
 }
 
 func (v *View) catalogPlaceholder(c *ui.Context, scope app.Scope, slot catalogSlot) ui.Element {
-	t := v.tokens()
 	page := v.state(scope)
 	animation := v.catalogDisplaceAnimation()
 	row := uikit.CatalogPlaceholder(c, "catalog-placeholder", slot.rect.H, ui.ElementTransition{
 		Position: true, Size: true, Animation: &animation, Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true},
 	})
-	background := uikit.Color(t.Color.Fill.Placeholder)
-	shadow := t.Shadow.Placeholder
-	if page.catalogDrag != nil && !page.catalogDrag.invalidTarget && page.catalogDrag.placeholderReady && v.insideLocalCatalog(c, page) {
-		background = uikit.Color(t.Color.Accent.Tint06)
-		shadow = t.Shadow.PlaceholderAccent
-	}
-	uikit.StyleCatalogPlaceholder(row, background, shadow, v.catalogColorAnimation())
+	active := page.catalogDrag != nil && !page.catalogDrag.invalidTarget && page.catalogDrag.placeholderReady && v.insideLocalCatalog(c, page)
+	uikit.StyleCatalogPlaceholder(row, active, v.catalogColorAnimation())
 	if page.catalogDrag != nil && !page.catalogDrag.placeholderReady {
 		page.catalogDrag.placeholderReady = true
 		c.AnimationFrame()
@@ -572,6 +568,22 @@ func catalogHostIcon(c *ui.Context, scope app.Scope, ep profile.Endpoint, logoNa
 	uikit.SiderLogo(c, logoName, uikit.SiderServer)
 }
 
+func catalogHostIconCompact(c *ui.Context, scope app.Scope, ep profile.Endpoint, logoName string) {
+	if scope == app.ScopeFiles {
+		protocol := uikit.SiderSFTP
+		if ep.Protocol == "ftp" {
+			protocol = uikit.SiderFTP
+		}
+		uikit.SiderLogoCompact(c, "", protocol)
+		return
+	}
+	if ep.Protocol == "vnc" {
+		uikit.SiderLogoCompact(c, "", uikit.SiderVNC)
+		return
+	}
+	uikit.SiderLogoCompact(c, logoName, uikit.SiderServer)
+}
+
 func (v *View) catalogHostRow(c *ui.Context, scope app.Scope, slot catalogSlot) ui.Element {
 	t := v.tokens()
 	page := v.state(scope)
@@ -627,58 +639,77 @@ func (v *View) catalogHostRow(c *ui.Context, scope app.Scope, slot catalogSlot) 
 	return row
 }
 
-func (v *View) catalogHostContents(c *ui.Context, scope app.Scope, id string) {
+func (v *View) catalogHostPillContents(c *ui.Context, scope app.Scope, id string) {
 	rec, ok := v.hostByID(id)
 	if !ok {
 		return
 	}
 	logoName, _ := v.hostSystem(rec.Endpoint)
-	catalogHostIcon(c, scope, rec.Endpoint, logoName)
-	uikit.CompactSiderRowLabel(c, rec.Endpoint.Name, hostSubtitle(rec.Endpoint))
+	catalogHostIconCompact(c, scope, rec.Endpoint, logoName)
+	uikit.DragPillLabel(c, rec.Endpoint.Name)
+}
+
+func (v *View) catalogPillPosition(c *ui.Context, d *catalogDragState) ui.Point {
+	t := v.tokens()
+	anchor := v.pointer
+	if anchor == (ui.Point{}) {
+		anchor = ui.Point{X: d.origin.X + 24, Y: d.dragOriginY + d.origin.H/2}
+	}
+	pillW := d.pillWidth
+	if pillW <= 0 {
+		pillW = min(uikit.DragPillMaxWidth, max(88, d.origin.W*0.65))
+	}
+	return uikit.DragPillPosition(c, anchor, pillW, t.Size.ControlLg)
+}
+
+func (v *View) catalogPillLanding(d *catalogDragState) ui.Point {
+	pillH := v.tokens().Size.ControlLg
+	return ui.Point{
+		X: d.settleBase.X + 8,
+		Y: d.settleBase.Y + (d.settleBase.H-pillH)/2,
+	}
 }
 
 func (v *View) catalogDragPreview(c *ui.Context, scope app.Scope) {
 	t := v.tokens()
 	page := v.state(scope)
 	d := page.catalogDrag
-	if d == nil || d.finished {
-		return
-	}
-	if d.workspacePreviewActive {
+	if d == nil || d.finished || d.workspacePreviewActive {
 		return
 	}
 	// This root sibling sits above the clipped sidebar and never takes layout
 	// space or pointer input. The native source node only drives the gesture.
-	ghost := uikit.DragLift(c, d, ui.Point{X: d.origin.W, Y: d.origin.H})
-	width := d.origin.W
-	if d.phase != catalogDragging {
-		width = d.settleBase.W
+	pill := uikit.DragPill(c, d)
+	if bounds := pill.Bounds(); bounds.W > 0 {
+		d.pillWidth = bounds.W
 	}
-	if !v.reduceMotion(c) {
-		width = ghost.Animate("landing-width", width, t.Motion.Duration.Lift)
-	}
-	ghost.Width(width)
-	scale, shadow := float32(1), float32(0)
+	pillH := t.Size.ControlLg
 	if d.phase == catalogDragging {
-		ghost.Left(d.origin.X).Top(d.visualY)
-		if !c.Now().Equal(d.started) {
-			scale, shadow = t.Motion.Drag.LiftScale, 1
+		pos := v.catalogPillPosition(c, d)
+		d.visualX, d.visualY = pos.X, pos.Y
+		w := d.pillWidth
+		if w <= 0 {
+			w = min(uikit.DragPillMaxWidth, max(88, d.origin.W*0.65))
 		}
+		d.pillRect = ui.Rect{X: pos.X, Y: pos.Y, W: w, H: pillH}
+		pill.Left(pos.X).Top(pos.Y)
 	} else {
 		animation := v.catalogLandingAnimation()
 		if d.phase == catalogCanceling {
 			animation = v.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)})
 		}
-		if d.origin.X == d.settleBase.X {
-			animation.Spring.Velocity = d.velocityY
-		}
-		ghost.Left(d.settleBase.X).Top(d.settleBase.Y).
+		target := v.catalogPillLanding(d)
+		pill.Left(target.X).Top(target.Y).
 			Draggable(&d.offset, ui.DraggableOptions{Animation: animation})
+		minWait := t.Motion.Duration.Lift
+		if v.reduceMotion(c) {
+			minWait = 0
+		}
 		if d.settleSeed {
 			d.settleSeed = false
 			d.offset = ui.Point{}
 			c.AnimationFrame()
-		} else if !ghost.Transitioning() && c.Now().Sub(d.settleStarted) >= t.Motion.Duration.Lift {
+		} else if !pill.Transitioning() && c.Now().Sub(d.settleStarted) >= minWait {
 			d.finished = true
 			if d.phase == catalogSettling && d.kind == catalogHostDrag {
 				key := d.key
@@ -687,54 +718,33 @@ func (v *View) catalogDragPreview(c *ui.Context, scope app.Scope) {
 			}
 			c.AnimationFrame()
 		}
-		dragOffset := ghost.DragOffset()
+		dragOffset := pill.DragOffset()
 		if !d.finished {
-			if remaining := t.Motion.Duration.Lift - c.Now().Sub(d.settleStarted); remaining > 0 {
+			if remaining := minWait - c.Now().Sub(d.settleStarted); remaining > 0 {
 				c.After(remaining)
-			} else if ghost.Transitioning() && dragOffset == (ui.Point{}) {
+			} else if pill.Transitioning() && dragOffset == (ui.Point{}) {
 				// AnimatePose settles without scheduling a build and Transitioning()
 				// lags one frame; wake once more when Draggable is already at rest.
 				c.AnimationFrame()
 			}
 		}
 	}
-	if v.reduceMotion(c) {
-		scale = 1
-	}
-	returningGroup := d.kind == catalogGroupDrag && d.phase != catalogDragging
-	if returningGroup {
-		// Keep the return spring's position, but stop presenting a lifted stack
-		// once the real list has restored this group's expanded state.
-		ghost.AnimatePose(ui.Pose{Scale: 1}, ui.Animation{Duration: t.Motion.Duration.InstantNonzero})
-	} else {
-		lift := v.positionAnimation(uikit.Tween(t.Motion.Duration.Lift))
-		uikit.StyleDragLift(c, ghost, uikit.DragLiftProps{
-			Scale: scale, Shadow: shadow, Animation: lift, Motion: v.motion(c),
-		})
-	}
-	ghost.Children(func() {
-		if d.kind == catalogGroupDrag && !returningGroup {
-			// Paint the sheets before the front card so their shadows remain behind it.
-			for _, offset := range []float32{6, 6 / 2} {
-				uikit.DragLiftSheet(c, offset, d.origin.H)
-			}
+	lift := v.positionAnimation(uikit.Tween(t.Motion.Duration.Lift))
+	uikit.StyleDragPill(c, pill, uikit.DragPillProps{
+		Dragging:  d.phase == catalogDragging,
+		Animation: lift,
+		Motion:    v.motion(c),
+	})
+	pill.Children(func() {
+		if d.kind == catalogHostDrag {
+			v.catalogHostPillContents(c, scope, d.host.hostID)
+			return
 		}
-		card := uikit.DragLiftCard(c)
-		if returningGroup {
-			card.Background(ui.Transparent).Padding(0, 8).Gap(4)
+		if d.key.sourceID != "" {
+			v.sourcePill(c, d.key.sourceID)
+		} else if grp, ok := v.groupByID(d.groupID); ok {
+			uikit.DragPillGroupLabel(c, grp.Name, v.groupCount(scope, grp), folderIcon)
 		}
-		card.Children(func() {
-			if d.kind == catalogHostDrag {
-				v.catalogHostContents(c, scope, d.host.hostID)
-				return
-			}
-			if d.key.sourceID != "" {
-				v.sourceGhost(c, d.key.sourceID, returningGroup)
-			} else if grp, ok := v.groupByID(d.groupID); ok {
-				uikit.DragGroupLabel(c, grp.Name, v.groupCount(scope, grp), chevronIcon,
-					uikit.DragGroupLabelProps{Dragging: !returningGroup, Expanded: v.catalogExpanded(scope, grp)})
-			}
-		})
 	})
 }
 
@@ -804,22 +814,21 @@ func (v *View) trackCatalogDrag(c *ui.Context, scope app.Scope, row ui.Element, 
 		}
 	}
 	idle := !held && !released
-	options := ui.DraggableOptions{Axis: ui.Vertical, Animation: v.catalogLandingAnimation()}
-	if idle || blockGesture {
-		// Only the root overlay animates a landing or return. Keep the native
-		// gesture current, and clear its own offset before another press catches it.
-		motion.offset = ui.Point{}
-		options.Bounds, options.Rigid = &ui.Rect{}, true
-		options.Animation = ui.Animation{Duration: t.Motion.Duration.InstantNonzero}
+	// Keep the source row stationary in its layout slot while Draggable drives
+	// the gesture; the floating pill overlay represents the dragged item.
+	motion.offset = ui.Point{}
+	options := ui.DraggableOptions{
+		Axis:      ui.Vertical,
+		Bounds:    &ui.Rect{},
+		Rigid:     true,
+		Animation: ui.Animation{Duration: t.Motion.Duration.InstantNonzero},
 	}
 	row.Draggable(&motion.offset, options)
-	offset := row.DragOffset()
 	if settlingSource && (blockGesture || idle) {
 		return
 	}
 	dragging := row.Dragging()
-	continuing := active && !settlingSource
-	endedDrag := released && (continuing || offset.Y != 0)
+	endedDrag := released
 	if !dragging && !endedDrag {
 		return
 	}
@@ -837,29 +846,22 @@ func (v *View) trackCatalogDrag(c *ui.Context, scope app.Scope, row ui.Element, 
 			groupID:        slot.groupID,
 			origin:         origin,
 			originContentY: origin.Y - viewport.Y - 2 + page.catalogScroll.Y,
-			visualY:        origin.Y + offset.Y,
+			dragOriginY:    origin.Y,
 			targetGroupID:  slot.groupID,
 			insideSidebar:  true,
 			started:        c.Now(),
 			lastFrame:      c.Now(),
 			autoExpanded:   map[string]bool{},
 		}
+		pos := v.catalogPillPosition(c, d)
+		d.visualX, d.visualY = pos.X, pos.Y
 		if d.kind == catalogHostDrag {
 			d.host = hostDrag{hostID: slot.key.hostID, groupID: slot.groupID}
 			if grp, ok := v.groupByID(slot.groupID); ok {
 				d.targetIndex = max(0, slices.Index(grp.HostIDs, d.host.hostID))
 			}
 		} else {
-			grp, _ := v.groupByID(slot.groupID)
-			d.targetGroupID = grp.ParentID
-			for _, g := range v.groupTree().Children[grp.ParentID] {
-				if g.ID == grp.ID {
-					break
-				}
-				if g.Scope == scope {
-					d.targetIndex++
-				}
-			}
+			d.targetGroupID, d.targetIndex = v.groupOriginalPosition(scope, slot.groupID)
 			if v.reduceMotion(c) {
 				d.collapseFrames = 2
 			}
@@ -875,7 +877,9 @@ func (v *View) trackCatalogDrag(c *ui.Context, scope app.Scope, row ui.Element, 
 		} else {
 			d.velocityY = releaseVelocityY
 		}
-		d.visualY = d.origin.Y + offset.Y
+		d.dragOriginY = d.origin.Y
+		pos := v.catalogPillPosition(c, d)
+		d.visualX, d.visualY = pos.X, pos.Y
 	}
 }
 
@@ -978,15 +982,39 @@ func (v *View) MatchingHosts(scope app.Scope, groupID string) []app.HostRecord {
 	return out
 }
 
-func (v *View) catalogPreviewHosts(scope app.Scope, group app.GroupRecord) []string {
+func catalogHostsWithout(group app.GroupRecord, excludeHostID string) []string {
 	ids := slices.Clone(group.HostIDs)
-	d := v.state(scope).catalogDrag
-	if d != nil && d.kind == catalogHostDrag && (d.phase == catalogDragging || d.pending) && (group.ID == d.host.groupID || d.pending) {
-		if index := slices.Index(ids, d.host.hostID); index >= 0 {
+	if excludeHostID != "" {
+		if index := slices.Index(ids, excludeHostID); index >= 0 {
 			ids = slices.Delete(ids, index, index+1)
 		}
 	}
 	return ids
+}
+
+func (v *View) groupOriginalPosition(scope app.Scope, groupID string) (string, int) {
+	grp, ok := v.groupByID(groupID)
+	if !ok {
+		return "", 0
+	}
+	pos := 0
+	for _, g := range v.groupTree().Children[grp.ParentID] {
+		if g.ID == grp.ID {
+			break
+		}
+		if g.Scope == scope {
+			pos++
+		}
+	}
+	return grp.ParentID, pos
+}
+
+func (v *View) catalogPreviewHosts(scope app.Scope, group app.GroupRecord) []string {
+	d := v.state(scope).catalogDrag
+	if d != nil && d.kind == catalogHostDrag && (d.phase == catalogDragging || d.pending) && (group.ID == d.host.groupID || d.pending) {
+		return catalogHostsWithout(group, d.host.hostID)
+	}
+	return slices.Clone(group.HostIDs)
 }
 
 // Every header and host is a sibling of the same Column. MyGo keys include
@@ -1156,6 +1184,7 @@ func (v *View) groupDrop(scope app.Scope, d *catalogDragState, slots []catalogSl
 			return g.Scope == scope && g.ID != d.groupID && strings.EqualFold(g.Name, moved.Name)
 		})
 		if d.invalidTarget {
+			d.hoverGroupID = ""
 			return
 		}
 	}
@@ -1229,7 +1258,7 @@ func (v *View) updateCatalogDestination(c *ui.Context, scope app.Scope) {
 			}
 		}
 	}
-	ids := v.catalogPreviewHosts(scope, group)
+	ids := catalogHostsWithout(group, d.host.hostID)
 	position := len(ids)
 	if headerID == "" && v.catalogExpanded(scope, group) {
 		// Keep the position among hidden rows until a visible neighbor's
@@ -1368,7 +1397,8 @@ func (v *View) settleCatalogDrag(c *ui.Context, scope app.Scope, commit bool) {
 			d.settleBase.H = d.origin.H
 		}
 	}
-	d.offset = ui.Point{X: d.origin.X - d.settleBase.X, Y: d.visualY - d.settleBase.Y}
+	landing := v.catalogPillLanding(d)
+	d.offset = ui.Point{X: d.visualX - landing.X, Y: d.visualY - landing.Y}
 	v.catalogMotion(scope, d.key).offset = ui.Point{}
 	if commit {
 		kind := d.kind
@@ -1398,7 +1428,8 @@ func (v *View) settleCatalogDrag(c *ui.Context, scope app.Scope, commit bool) {
 				if page.catalogDrag == d {
 					d.phase = catalogCanceling
 					d.settleBase = d.origin
-					d.offset = ui.Point{Y: d.visualY - d.origin.Y}
+					landing := v.catalogPillLanding(d)
+					d.offset = ui.Point{X: d.visualX - landing.X, Y: d.visualY - landing.Y}
 					d.settleSeed = true
 					d.finished = false
 					v.notifyDirty()

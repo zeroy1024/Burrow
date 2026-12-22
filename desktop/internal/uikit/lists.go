@@ -47,6 +47,7 @@ type TableProps struct {
 	HeaderHeight, FooterHeight float32
 	Width                      float32
 	Focused, Zebra             bool
+	CustomDragPreview          bool
 	Label                      string
 	Key                        func(int) string
 	RowLabel                   func(int) string
@@ -70,6 +71,7 @@ type TableParts struct {
 type TableRow struct {
 	Context           *ui.Context
 	Element           ui.Element
+	DragHandle        ui.Element
 	Index             int
 	Key               string
 	Selected, Focused bool
@@ -239,21 +241,27 @@ func DataTable(
 			selected := state.Selection.Has(key)
 			element := ListRow(rowContext, ListRowProps{Key: key, Label: props.RowLabel(index), Table: true,
 				Odd: props.Zebra && index%2 != 0, Selected: selected, Focused: props.Focused, FocusVisible: state.Cursor == index && parts.Root.FocusVisible()})
-			if element.Clicked() {
-				state.choose(index, element.ClickModifiers(), props)
+			target := element
+			if props.CustomDragPreview {
+				element.Children(func() {
+					target = ui.Box(rowContext).Key("row-drag-handle").Absolute().Fill().ZIndex(1).Role(ui.RoleNone)
+				})
+			}
+			if target.Clicked() {
+				state.choose(index, target.ClickModifiers(), props)
 				state.List.Focus(rowContext)
 			}
-			if element.DoubleClicked() {
+			if target.DoubleClicked() {
 				result.Open = index
 			}
-			if element.RightClicked() {
+			if target.RightClicked() {
 				if !state.Selection.Has(key) {
 					state.Select(key)
 				}
 				result.Menu = index
 			}
 			if props.Menu != nil {
-				element.ContextMenu(func(menu *ui.Menu) {
+				target.ContextMenu(func(menu *ui.Menu) {
 					if !state.Selection.Has(key) {
 						state.Select(key)
 					}
@@ -263,17 +271,17 @@ func DataTable(
 			}
 			rowParts := parts
 			rowParts.RowKey, rowParts.Focused = key, props.Focused
-			row(TableRow{Context: rowContext, Element: element, Index: index, Key: key, Selected: selected, Focused: props.Focused}, rowParts)
-			if element.Dragging() {
+			row(TableRow{Context: rowContext, Element: element, DragHandle: target, Index: index, Key: key, Selected: selected, Focused: props.Focused}, rowParts)
+			if target.Dragging() {
 				// MyGo builds a focused row even outside its virtual viewport.
 				// Retaining that row also retains its custom native Drag source.
-				element.Focus().FocusRing(false)
+				target.Focus().FocusRing(false)
 				state.dragging = true
 			}
 			if props.DropTarget != nil && props.DropTarget(index) {
 				element.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 					DrawDropIndicator(painter, rect, DropIndicatorProps{Background: Color(t.Color.Accent.Tint06),
-						Border: Color(t.Color.Accent.Indicator), Radius: t.Radius.ControlSm, BorderWidth: t.Size.FocusRing})
+						Border: Color(t.Color.Accent.Indicator).Alpha(DropBorderAlpha), Radius: t.Radius.ControlSm, BorderWidth: 1.25})
 				})
 			}
 		})
