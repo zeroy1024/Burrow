@@ -153,13 +153,16 @@ class RepositoryHistoryTests(unittest.TestCase):
         Path("CHANGELOG.md").write_text(CURRENT, encoding="utf-8")
         self.base = self.commit()
 
-    def write_version(self, version, public=None):
+    def write_version(self, version, public=None, changelog="../CHANGELOG.md"):
         Path(repo_rules.MYGO_CONFIG).parent.mkdir(parents=True, exist_ok=True)
+        updates = {"publicKey": public or self.public}
+        if changelog is not None:
+            updates["changelog"] = changelog
         Path(repo_rules.MYGO_CONFIG).write_text(json.dumps({
             "version": version,
             "resources": ["../LICENSE", "../THIRD_PARTY_NOTICES.md"],
             "macos": {"signingIdentity": REPO_SIGNING_FP},
-            "updates": {"publicKey": public or self.public},
+            "updates": updates,
         }), encoding="utf-8")
 
     def commit(self):
@@ -274,6 +277,16 @@ class RepositoryHistoryTests(unittest.TestCase):
         stripped_cert = self.commit()
         with self.assertRaisesRegex(repo_rules.RuleError, "missing for pinned macOS signingIdentity"):
             repo_rules.check_signing_and_resources(stripped_cert, repo_rules.mygo_config(stripped_cert))
+
+    def test_updates_changelog_must_resolve_to_root_changelog(self):
+        self.write_version("1.0.0", changelog=None)
+        missing = self.commit()
+        with self.assertRaisesRegex(repo_rules.RuleError, "must read release notes from CHANGELOG.md"):
+            repo_rules.check_release(missing, "v1.0.0")
+        self.write_version("1.0.0", changelog="CHANGELOG.md")
+        wrong = self.commit()
+        with self.assertRaisesRegex(repo_rules.RuleError, "must read release notes from CHANGELOG.md"):
+            repo_rules.check_release(wrong, "v1.0.0")
 
 
 if __name__ == "__main__":

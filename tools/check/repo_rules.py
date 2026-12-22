@@ -177,7 +177,7 @@ def mygo_config_blob(commit):
 
 
 def mygo_config(commit):
-    _, data = mygo_config_blob(commit)
+    cfg_path, data = mygo_config_blob(commit)
     if data is None:
         raise RuleError(f"{MYGO_CONFIG} is missing")
     try:
@@ -191,8 +191,13 @@ def mygo_config(commit):
         raise RuleError("mygo.json version must be a nonempty string")
     if not isinstance(public_key, str) or hashlib.sha256(public_key.encode()).hexdigest() != UPDATER_PUBLIC_FINGERPRINT:
         raise RuleError("mygo.json changes the trusted updater public key")
-    if updates.get("changelog", "CHANGELOG.md") != "CHANGELOG.md":
-        raise RuleError("the updater must read release notes from CHANGELOG.md")
+    if "changelog" in updates:
+        changelog = updates["changelog"]
+        if not isinstance(changelog, str) or not changelog:
+            raise RuleError("the updater must read release notes from CHANGELOG.md")
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(cfg_path), changelog))
+        if resolved != "CHANGELOG.md":
+            raise RuleError("the updater must read release notes from CHANGELOG.md")
     return config
 
 
@@ -311,6 +316,16 @@ def check_signing_and_resources(commit, config):
         raise RuleError(f"mygo.json macos.signingIdentity must match {cert_path}")
 
 
+def check_changelog_path(commit, config):
+    cfg_path, _ = mygo_config_blob(commit)
+    if cfg_path is None:
+        return
+    changelog = (config.get("updates") or {}).get("changelog") or "CHANGELOG.md"
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(cfg_path), changelog))
+    if resolved != "CHANGELOG.md":
+        raise RuleError("the updater must read release notes from CHANGELOG.md")
+
+
 def check_markdown_tree(commit):
     tracked = {
         os.fsdecode(path)
@@ -421,6 +436,7 @@ def check_range(base, head):
         except RuleError as error:
             raise RuleError(f"{commit[:12]}: {error}") from None
     check_signing_and_resources(head, head_config)
+    check_changelog_path(head, head_config)
     check_markdown_tree(head)
     release_section(changelog_at(head), current_version)
 
@@ -431,6 +447,7 @@ def check_release(commit, tag):
     if tag != "v" + version:
         raise RuleError("the release tag must match the version in mygo.json")
     check_signing_and_resources(commit, config)
+    check_changelog_path(commit, config)
     check_markdown_tree(commit)
     release_section(changelog_at(commit), version)
     for path in git("ls-tree", "-r", "--name-only", "-z", commit).split(b"\0"):
