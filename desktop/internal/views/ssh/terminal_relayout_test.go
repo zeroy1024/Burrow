@@ -537,12 +537,20 @@ func TestPaneDragShowsDashedTabDropSlot(t *testing.T) {
 		})
 	}, width, int(height)+320)
 	tt.Advance(time.Second)
+	slotTop := int((height - v.tokens().Size.Control) / 2)
+	slotBottom := slotTop + int(v.tokens().Size.Control)
 	hasAccentInRect := func(rect ui.Rect) bool {
 		img := tt.Image()
 		x0, y0 := max(0, int(rect.X)), max(0, int(rect.Y))
 		x1, y1 := min(img.Bounds().Dx(), int(rect.X+rect.W)), min(img.Bounds().Dy(), int(rect.Y+rect.H))
 		accentPixels := 0
 		for y := y0; y < y1; y++ {
+			// Sample the top/bottom border bands of the tab slot and outer strip
+			// edges, skipping the central text band where Windows ClearType
+			// subpixel antialiasing produces blue fringes on dark glyphs.
+			if y >= slotTop+3 && y < slotBottom-2 {
+				continue
+			}
 			for x := x0; x < x1; x++ {
 				px := img.RGBAAt(x, y)
 				if int(px.B)-int(px.R) > 80 {
@@ -693,11 +701,16 @@ func TestOverflowTabStripClipsDashedSlotBeforeAddButton(t *testing.T) {
 	tt.Frame()
 
 	img := tt.Image()
-	accentIn := func(rect ui.Rect) int {
+	slotTop := int((height - v.tokens().Size.Control) / 2)
+	slotBottom := slotTop + int(v.tokens().Size.Control)
+	accentIn := func(rect ui.Rect, borderOnly bool) int {
 		x0, y0 := max(0, int(rect.X)), max(0, int(rect.Y))
 		x1, y1 := min(img.Bounds().Dx(), int(rect.X+rect.W)), min(img.Bounds().Dy(), int(rect.Y+rect.H))
 		n := 0
 		for y := y0; y < y1; y++ {
+			if borderOnly && y >= slotTop+3 && y < slotBottom-2 {
+				continue
+			}
 			for x := x0; x < x1; x++ {
 				px := img.RGBAAt(x, y)
 				if int(px.B)-int(px.R) > 80 {
@@ -707,16 +720,16 @@ func TestOverflowTabStripClipsDashedSlotBeforeAddButton(t *testing.T) {
 		}
 		return n
 	}
-	if got := accentIn(ui.Rect{X: 0, Y: 0, W: addRect.X - 2, H: height}); got < 16 {
+	if got := accentIn(ui.Rect{X: 0, Y: 0, W: addRect.X - 2, H: height}, true); got < 16 {
 		t.Fatalf("expected dashed tab drop slot inside scroller, got %d accent pixels (slot=%+v add=%+v)", got, v.drag.tabRect, addRect)
 	}
-	if got := accentIn(addRect); got != 0 {
+	if got := accentIn(addRect, false); got != 0 {
 		t.Fatalf("dashed tab drop slot bled onto + button %+v (%d accent pixels)", addRect, got)
 	}
 	tt.Move(addRect.X-6, height/2)
 	tt.Frame()
 	img = tt.Image()
-	if got := accentIn(addRect); got != 0 {
+	if got := accentIn(addRect, false); got != 0 {
 		t.Fatalf("trailing dashed tab drop slot bled onto + button %+v (%d accent pixels)", addRect, got)
 	}
 	tt.Release(addRect.X-6, height/2)
