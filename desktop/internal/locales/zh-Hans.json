@@ -2342,6 +2342,23 @@
   "messageHideDockIcon": "隐藏程序坞图标",
   "messageHideDockIconHelp": "主窗口转入后台后，程序坞不再显示 Burrow；重新打开窗口时恢复",
   "trayActiveSessions": "活动会话",
+  "trayMcpActivity24h": "近 24 小时调用",
+  "trayMcpCallCount": "{count} 次",
+  "@trayMcpCallCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trayMcpIssueCount": "{count} 异常",
+  "@trayMcpIssueCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "trayTransfersInProgress": "传输中 {count} 项",
   "@trayTransfersInProgress": {
     "placeholders": {

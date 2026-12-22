@@ -18912,6 +18912,36 @@ func (msgs Messages) TrayActiveSessions() string {
 	return Catalog.Format(msgs.locale, "trayActiveSessions", nil)
 }
 
+// TrayMcpActivity24h says "近 24 小时调用"
+// in the language the app shows.
+func TrayMcpActivity24h() string { return In(i18n.Locale()).TrayMcpActivity24h() }
+
+// TrayMcpActivity24h says "近 24 小时调用"
+// in the language of msgs.
+func (msgs Messages) TrayMcpActivity24h() string {
+	return Catalog.Format(msgs.locale, "trayMcpActivity24h", nil)
+}
+
+// TrayMcpCallCount says "{count} 次"
+// in the language the app shows.
+func TrayMcpCallCount(count int) string { return In(i18n.Locale()).TrayMcpCallCount(count) }
+
+// TrayMcpCallCount says "{count} 次"
+// in the language of msgs.
+func (msgs Messages) TrayMcpCallCount(count int) string {
+	return Catalog.Format(msgs.locale, "trayMcpCallCount", map[string]any{"count": count})
+}
+
+// TrayMcpIssueCount says "{count} 异常"
+// in the language the app shows.
+func TrayMcpIssueCount(count int) string { return In(i18n.Locale()).TrayMcpIssueCount(count) }
+
+// TrayMcpIssueCount says "{count} 异常"
+// in the language of msgs.
+func (msgs Messages) TrayMcpIssueCount(count int) string {
+	return Catalog.Format(msgs.locale, "trayMcpIssueCount", map[string]any{"count": count})
+}
+
 // TrayTransfersInProgress says "传输中 {count} 项"
 // in the language the app shows.
 func TrayTransfersInProgress(count int) string {

@@ -148,6 +148,7 @@ const (
 	IconFilled
 	IconOnWindow
 	IconOnGroup
+	IconOnPopup
 )
 
 type IconProps struct {

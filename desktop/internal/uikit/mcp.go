@@ -11,6 +11,18 @@ import (
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 )
 
+// MCPStat pairs a quiet label with a tabular value in the service bar and tray.
+func MCPStat(c *ui.Context, label, value string, warn bool) ui.Element {
+	tone := ToneNeutral
+	if warn {
+		tone = ToneWarning
+	}
+	return ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		Text(c, label, TextProps{Style: TextFootnote, Tone: ToneTertiary})
+		Text(c, value, TextProps{Style: TextBodyStrong, Tone: tone}).FontFeatures("tnum")
+	})
+}
+
 type CopyFieldProps struct {
 	Key         any
 	Label       string
@@ -38,9 +50,7 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 		root.Key(props.Key)
 	}
 	if props.Plain {
-		hover, pressed := t.PopupActionFills(BackdropTranslucent(c))
-		root.Padding(0, 6).Justify(ui.Start).
-			Background(animatedControlFill(root, Color(hover).Alpha(0), Color(hover), Color(pressed), t.Motion.Duration.Focus))
+		stylePopoverAction(c, root)
 	} else {
 		root.Padding(0, 8).Border(t.Size.Hairline, Color(t.Color.Border.Outline)).
 			Background(scopedControlFill(c, t, root))

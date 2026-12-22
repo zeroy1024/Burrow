@@ -22,8 +22,12 @@ func TestTrayAndAppMenuNilSafety(t *testing.T) {
 	nilTray.UpdateMenu(TrayLabels{Open: "Open"})
 	nilTray.ClearQuitAccelerator()
 	nilTray.ClosePanel()
+	nilTray.ClosePanelAsync()
 	nilTray.ResizePanel(300, 200)
 	nilTray.InvalidatePanel()
+	if ox, oy, above := nilTray.PanelAnchorOrigin(324, 24); ox != 0.5 || oy != 0 || above {
+		t.Fatalf("nil Tray PanelAnchorOrigin = (%v, %v, %v), want (0.5, 0, false)", ox, oy, above)
+	}
 	nilTray.Destroy()
 
 	var zeroTray Tray
@@ -33,8 +37,12 @@ func TestTrayAndAppMenuNilSafety(t *testing.T) {
 	zeroTray.UpdateMenu(TrayLabels{Open: "Open"})
 	zeroTray.ClearQuitAccelerator()
 	zeroTray.ClosePanel()
+	zeroTray.ClosePanelAsync()
 	zeroTray.ResizePanel(300, 200)
 	zeroTray.InvalidatePanel()
+	if ox, oy, above := zeroTray.PanelAnchorOrigin(324, 24); ox != 0.5 || oy != 0 || above {
+		t.Fatalf("zero Tray PanelAnchorOrigin = (%v, %v, %v), want (0.5, 0, false)", ox, oy, above)
+	}
 	zeroTray.Destroy()
 
 	var nilMenu *AppMenu
@@ -45,6 +53,53 @@ func TestTrayAndAppMenuNilSafety(t *testing.T) {
 	var zeroMenu AppMenu
 	zeroMenu.SetLabels(AppMenuLabels{Settings: "Settings"})
 	zeroMenu.SyncQuitShortcut(true, &zeroTray)
+}
+
+func TestTrayPanelAnchorOrigin(t *testing.T) {
+	// Centered below macOS menu bar icon.
+	ox, oy, above := panelAnchorOrigin(
+		mygo.Rectangle{X: 700, Y: 0, Width: 28, Height: 24},
+		mygo.Rectangle{X: 528, Y: 24, Width: 372, Height: 320},
+		324, 24,
+	)
+	if ox < 0.49 || ox > 0.51 || oy != 0 || above {
+		t.Fatalf("centered menu bar = (%v, %v, %v), want (~0.5, 0, false)", ox, oy, above)
+	}
+
+	// Icon near right screen edge: panel clamped left, origin shifts right cleanly.
+	ox, oy, above = panelAnchorOrigin(
+		mygo.Rectangle{X: 1380, Y: 0, Width: 28, Height: 24},
+		mygo.Rectangle{X: 1068, Y: 24, Width: 372, Height: 320},
+		324, 24,
+	)
+	if ox < 0.85 || ox > 0.88 || oy != 0 || above {
+		t.Fatalf("right-edge menu bar = (%v, %v, %v), want ([0.85..0.88], 0, false)", ox, oy, above)
+	}
+
+	// Icon far left: clamped at minimum 0.12.
+	ox, oy, above = panelAnchorOrigin(
+		mygo.Rectangle{X: 10, Y: 0, Width: 20, Height: 24},
+		mygo.Rectangle{X: 0, Y: 24, Width: 372, Height: 320},
+		324, 24,
+	)
+	if ox != 0.12 || oy != 0 || above {
+		t.Fatalf("left-edge menu bar = (%v, %v, %v), want (0.12, 0, false)", ox, oy, above)
+	}
+
+	// Windows bottom taskbar: panel opens above tray icon.
+	ox, oy, above = panelAnchorOrigin(
+		mygo.Rectangle{X: 1700, Y: 1040, Width: 24, Height: 40},
+		mygo.Rectangle{X: 1526, Y: 720, Width: 372, Height: 320},
+		324, 24,
+	)
+	if ox < 0.49 || ox > 0.51 || oy != 1 || !above {
+		t.Fatalf("bottom taskbar = (%v, %v, %v), want (~0.5, 1, true)", ox, oy, above)
+	}
+
+	// Degenerate rectangles fall back safely.
+	if ox, oy, above := panelAnchorOrigin(mygo.Rectangle{}, mygo.Rectangle{}, 324, 24); ox != 0.5 || oy != 0 || above {
+		t.Fatalf("zero rects = (%v, %v, %v), want (0.5, 0, false)", ox, oy, above)
+	}
 }
 
 func TestDialogHostSyncAndAsyncTracking(t *testing.T) {

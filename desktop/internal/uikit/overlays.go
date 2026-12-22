@@ -157,14 +157,42 @@ func styleSelectPopupSurface(c *ui.Context, panel ui.Element) ui.Element {
 	return stylePopupGlass(c, panel.Padding(4), t.Radius.Lift, t.Color.Surface.Raised, t.Color.Glass.PopupBg, t.Glass.PopupBlur, t.Shadow.Lift, t.Shadow.PopupGlass)
 }
 
+// PopoverInset separates actions from the panel edge and aligns their content.
+const PopoverInset float32 = 6
+
+// PopoverSurface shares styling across panels with different placement and dismissal rules.
+func PopoverSurface(c *ui.Context, panel ui.Element) ui.Element {
+	t := theme.Current()
+	return stylePopupGlass(c, panel, t.Radius.Popover, t.Color.Surface.Raised, t.Color.Glass.PopupBg,
+		t.Glass.PopupBlur, t.Shadow.Lift, t.Shadow.PopupGlass).Column().Padding(PopoverInset)
+}
+
+// PopoverAction is a borderless button with room for a custom label and value.
+func PopoverAction(c *ui.Context, label string, disabled bool) ui.Element {
+	t := theme.Current()
+	row := ui.ButtonBase(c).Label(label).Disabled(disabled).FocusRing(false).
+		Gap(6).Radius(t.Radius.ControlSm)
+	stylePopoverAction(c, row)
+	if row.FocusVisible() && !row.IsDisabled() {
+		Shadow(row, t.Shadow.ControlFocus)
+	}
+	return StyleDisabled(row, disabled)
+}
+
+func stylePopoverAction(c *ui.Context, row ui.Element) {
+	t := theme.Current()
+	hover, pressed := t.PopupActionFills(BackdropTranslucent(c))
+	row.Height(t.Size.ControlMd).PaddingX(PopoverInset).Justify(ui.Start).
+		Background(animatedControlFill(row, Color(hover).Alpha(0), Color(hover), Color(pressed), t.Motion.Duration.Focus))
+}
+
 // Popover leaves opening with its caller and uses the SDK's outside-press,
 // Escape, edge avoidance and focus-return lifecycle.
 func Popover(c *ui.Context, anchor ui.Element, open *bool, props PopoverProps, body func()) ui.Element {
 	t := theme.Current()
 	width, height := c.Size()
 	return ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		stylePopupGlass(c, panel, t.Radius.Popover, t.Color.Surface.Raised, t.Color.Glass.PopupBg, t.Glass.PopupBlur, t.Shadow.Lift, t.Shadow.PopupGlass).
-			Column().Padding(6).Label(props.Label).
+		PopoverSurface(c, panel).Label(props.Label).
 			MaxWidth(max(0, width-24)).MaxHeight(max(0, height-24))
 		if props.Width > 0 {
 			panel.Width(props.Width)

@@ -140,25 +140,15 @@ func (v *View) serviceBarRow(c *ui.Context) {
 			}
 		})
 		activeKeys, enabledPolicies := v.state.enabledCounts()
-		statPair := func(label, val string, warn bool) {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				uikit.Text(c, label, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
-				tone := uikit.ToneNeutral
-				if warn {
-					tone = uikit.ToneWarning
-				}
-				uikit.Text(c, val, uikit.TextProps{Style: uikit.TextBodyStrong, Tone: tone}).FontFeatures("tnum")
-			})
-		}
 		uptime := "—"
 		if v.state.running {
 			uptime = time.Since(v.state.started).Round(time.Second).String()
 		}
-		statPair(locales.T("messageUptime"), uptime, false)
-		statPair(locales.T("messageEnableKey"), strconv.Itoa(activeKeys), false)
-		statPair(locales.T("messageEnablePolicy"), strconv.Itoa(enabledPolicies), false)
-		statPair(locales.T("messageCallsToday"), strconv.Itoa(v.state.todayCalls), false)
-		statPair(locales.T("messageBlockedToday"), strconv.Itoa(v.state.todayIntercepts), v.state.todayIntercepts > 0)
+		uikit.MCPStat(c, locales.T("messageUptime"), uptime, false)
+		uikit.MCPStat(c, locales.T("messageEnableKey"), strconv.Itoa(activeKeys), false)
+		uikit.MCPStat(c, locales.T("messageEnablePolicy"), strconv.Itoa(enabledPolicies), false)
+		uikit.MCPStat(c, locales.T("messageCallsToday"), strconv.Itoa(v.state.todayCalls), false)
+		uikit.MCPStat(c, locales.T("messageBlockedToday"), strconv.Itoa(v.state.todayIntercepts), v.state.todayIntercepts > 0)
 		ui.Spacer(c)
 		ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
 			if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{Key: "mcp-copy-config", Label: locales.T("messageCopyClientConfiguration")}).Clicked() {

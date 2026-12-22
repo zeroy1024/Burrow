@@ -528,6 +528,13 @@ func scanMCPOperation(row rowScanner) (MCPOperation, error) {
 
 const mcpToolOperations = "key_id<>'' AND action<>'authentication' AND substr(action,1,4)<>'mcp.'"
 
+// MCPCallBucket holds aggregated tool call counts for one time bucket.
+type MCPCallBucket struct {
+	Start  time.Time
+	Total  int
+	Issues int
+}
+
 func (s *Store) MCPCallCountSince(ctx context.Context, since time.Time) (int, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx,
@@ -535,6 +542,57 @@ func (s *Store) MCPCallCountSince(ctx context.Context, since time.Time) (int, er
 		mcpDate(since),
 	).Scan(&count)
 	return count, err
+}
+
+// MCPCallHistory aggregates tool calls into count consecutive buckets of size
+// bucket starting at start.
+func (s *Store) MCPCallHistory(ctx context.Context, start time.Time, bucket time.Duration, count int) ([]MCPCallBucket, error) {
+	if bucket <= 0 || count <= 0 {
+		return nil, nil
+	}
+	buckets := make([]MCPCallBucket, count)
+	for i := range buckets {
+		buckets[i].Start = start.Add(time.Duration(i) * bucket)
+	}
+	end := start.Add(time.Duration(count) * bucket)
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT started_at, status FROM mcp_operations WHERE "+mcpToolOperations+" AND started_at>=? AND started_at<?",
+		mcpDate(start), mcpDate(end),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var started, status string
+		if err := rows.Scan(&started, &status); err != nil {
+			return nil, err
+		}
+		at, err := mcpParseDate(started)
+		if err != nil {
+			return nil, err
+		}
+		idx := int(at.Sub(start) / bucket)
+		if idx < 0 || idx >= count {
+			continue
+		}
+		buckets[idx].Total++
+		if isMCPIssueStatus(status) {
+			buckets[idx].Issues++
+		}
+	}
+	return buckets, rows.Err()
+}
+
+func isMCPIssueStatus(status string) bool {
+	switch status {
+	case "failed", "partial_failed", "partial", "intercepted", "partial_intercepted",
+		"denied", "permission_denied", "auth_failed", "authentication_failed",
+		"timed_out", "interrupted", "cancelled", "canceled":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Store) MCPOperations(ctx context.Context, filter MCPOperationFilter) ([]MCPOperation, int, error) {

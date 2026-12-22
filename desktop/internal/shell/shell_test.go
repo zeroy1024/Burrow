@@ -18,6 +18,7 @@ import (
 	"github.com/zeroy1024/Burrow/core/testkit"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
+	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
 	settingsview "github.com/zeroy1024/Burrow/desktop/internal/views/settings"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -156,6 +157,52 @@ func bootedShellForCatalogTest(t *testing.T, dir string) *Shell {
 		}
 	}
 	return s
+}
+
+func TestTrayPanelInsets(t *testing.T) {
+	s := bootedShellForCatalogTest(t, t.TempDir())
+	dispatch, drain := newTestUIQueue()
+	s.uiDispatch = dispatch
+	openLabel := locales.T("messageOpenBurrow")
+	var labelWidth float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		drain()
+		s.trayPanelView(c)
+		labelWidth, _ = c.MeasureText(0, ui.Span{Text: openLabel, Size: uikit.TextFont(uikit.TextBody).Size})
+	}, 360, 480)
+	s.workers.Wait()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	find := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %q in %v", label, tt.Texts())
+		}
+		return r
+	}
+	panel := find("Burrow")
+	title := find(locales.T("messageMcpService"))
+	toggle := find(locales.T("messageEnableMcpService"))
+	open := find(openLabel)
+	settings := find(locales.T("settingsTitle"))
+	quit := find(locales.T("messageQuitApp"))
+	const pad = uikit.PopoverInset
+	near := func(a, b float32) bool { return a-b < 0.5 && b-a < 0.5 }
+	if !near(title.X-panel.X, 2*pad) || !near(panel.X+panel.W-toggle.X-toggle.W, 2*pad) {
+		t.Errorf("uneven header insets: panel=%v title=%v toggle=%v", panel, title, toggle)
+	}
+	if !near(open.X-panel.X, pad) || !near(panel.X+panel.W-quit.X-quit.W, pad) {
+		t.Errorf("uneven action insets: panel=%v open=%v quit=%v", panel, open, quit)
+	}
+	if !near(open.W, labelWidth+2*pad) || !near(quit.X-settings.X-settings.W, pad) {
+		t.Errorf("unexpected action spacing: label width=%v open=%v settings=%v quit=%v", labelWidth, open, settings, quit)
+	}
+	for _, button := range []ui.Rect{open, settings, quit} {
+		if !near(button.H, open.H) || !near(panel.Y+panel.H-button.Y-button.H, pad) {
+			t.Errorf("misaligned action: panel=%v open=%v button=%v", panel, open, button)
+		}
+	}
 }
 
 func TestTrayNilErrorSafety(t *testing.T) {

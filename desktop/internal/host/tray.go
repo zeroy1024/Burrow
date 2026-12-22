@@ -91,12 +91,15 @@ type TrayLabels struct {
 
 // FlyoutConfig describes a tray flyout window's dimensions and content view.
 type FlyoutConfig struct {
-	Width        int
-	Height       int
-	CornerRadius int
-	Translucent  bool
-	Content      func(*ui.Context)
-	OnClosed     func()
+	Width          int
+	Height         int
+	Gap            int
+	CornerRadius   int
+	Shadow         bool
+	Translucent    bool
+	Content        func(*ui.Context)
+	OnCloseRequest func() bool
+	OnClosed       func()
 }
 
 // Tray owns the OS status-bar icon, its native menu, and the optional flyout
@@ -107,7 +110,9 @@ type Tray struct {
 	open, status, toggle, settings, quit *mygo.MenuItem
 	err                                  error
 	panel                                *mygo.Window
+	panelWidth                           int
 	panelHeight                          int
+	allowPanelClose                      bool
 	onPanelClosed                        func()
 }
 
@@ -254,31 +259,44 @@ func (t *Tray) OpenPanel(cfg FlyoutConfig) *mygo.Window {
 		return nil
 	}
 	t.ClosePanel()
+	width := cfg.Width
 	height := t.panelHeight
-	if height == 0 {
+	if height == 0 || t.panelWidth != width {
 		height = cfg.Height
 	}
 	material := mygo.VibrancyNone
 	if cfg.Translucent {
 		material = FlyoutVibrancy()
 	}
+	t.allowPanelClose = false
 	panel := mygo.NewFlyout(mygo.FlyoutOptions{
 		Tray:         t.icon,
 		Placement:    mygo.PlacementBottom,
-		Gap:          4,
-		Width:        cfg.Width,
+		Gap:          cfg.Gap,
+		Width:        width,
 		Height:       height,
 		Focusable:    true,
-		Shadow:       true,
+		Shadow:       cfg.Shadow,
 		Vibrancy:     material,
 		CornerRadius: cfg.CornerRadius,
 		Content:      ui.View(cfg.Content),
 	})
 	t.panel = panel
+	t.panelWidth = width
+	t.panelHeight = height
 	t.onPanelClosed = cfg.OnClosed
+	if cfg.OnCloseRequest != nil {
+		onCloseRequest := cfg.OnCloseRequest
+		panel.OnClose(func(e *mygo.CloseEvent) {
+			if t.panel == panel && !t.allowPanelClose && onCloseRequest() {
+				e.PreventDefault()
+			}
+		})
+	}
 	panel.OnClosed(func() {
 		if t.panel == panel {
 			t.panel = nil
+			t.allowPanelClose = false
 			cb := t.onPanelClosed
 			t.onPanelClosed = nil
 			if cb != nil {
@@ -289,7 +307,7 @@ func (t *Tray) OpenPanel(cfg FlyoutConfig) *mygo.Window {
 	return panel
 }
 
-// ClosePanel closes the flyout panel if it is currently open.
+// ClosePanel closes the flyout panel immediately if it is currently open.
 func (t *Tray) ClosePanel() {
 	if t == nil || t.panel == nil {
 		return
@@ -297,23 +315,68 @@ func (t *Tray) ClosePanel() {
 	panel := t.panel
 	cb := t.onPanelClosed
 	t.panel = nil
+	t.allowPanelClose = true
 	t.onPanelClosed = nil
 	panel.Close()
+	t.allowPanelClose = false
 	if cb != nil {
 		cb()
 	}
 }
 
-// ResizePanel updates the remembered flyout height and resizes the open panel
-// when measured content height changes.
-func (t *Tray) ResizePanel(width, height int) {
-	if t == nil || height <= 0 || height == t.panelHeight {
+// ClosePanelAsync schedules an immediate panel close on the flyout's event loop,
+// safe to call from inside a ui.View build pass.
+func (t *Tray) ClosePanelAsync() {
+	if t == nil || t.panel == nil {
 		return
 	}
+	panel := t.panel
+	panel.Update(func() {
+		if t.panel == panel {
+			t.ClosePanel()
+		}
+	})
+}
+
+// ResizePanel updates the remembered flyout dimensions and resizes the open
+// panel when measured content size changes.
+func (t *Tray) ResizePanel(width, height int) {
+	if t == nil || width <= 0 || height <= 0 {
+		return
+	}
+	if width == t.panelWidth && height == t.panelHeight {
+		return
+	}
+	t.panelWidth = width
 	t.panelHeight = height
 	if t.panel != nil {
 		t.panel.SetSize(width, height)
 	}
+}
+
+// PanelAnchorOrigin returns the normalized transform origin [0..1] on the card
+// that aligns with the native tray icon, plus whether the flyout opened above
+// the icon (e.g. Windows bottom taskbar).
+func (t *Tray) PanelAnchorOrigin(cardWidth, padX float32) (originX, originY float32, above bool) {
+	if t == nil || t.icon == nil || t.panel == nil || cardWidth <= 0 {
+		return 0.5, 0, false
+	}
+	return panelAnchorOrigin(t.icon.Bounds(), t.panel.Bounds(), cardWidth, padX)
+}
+
+func panelAnchorOrigin(trayRect, panelRect mygo.Rectangle, cardWidth, padX float32) (originX, originY float32, above bool) {
+	if cardWidth <= 0 || trayRect.Width <= 0 || trayRect.Height <= 0 || panelRect.Width <= 0 || panelRect.Height <= 0 {
+		return 0.5, 0, false
+	}
+	trayCenterX := float32(trayRect.X) + float32(trayRect.Width)/2
+	cardLeftX := float32(panelRect.X) + padX
+	originX = max(0.12, min(0.88, (trayCenterX-cardLeftX)/cardWidth))
+	trayCenterY := float32(trayRect.Y) + float32(trayRect.Height)/2
+	panelCenterY := float32(panelRect.Y) + float32(panelRect.Height)/2
+	if trayCenterY > panelCenterY {
+		return originX, 1, true
+	}
+	return originX, 0, false
 }
 
 // InvalidatePanel schedules a redraw on the open flyout panel, if any.

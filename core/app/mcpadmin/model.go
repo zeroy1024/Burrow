@@ -20,6 +20,7 @@ type (
 	Policy       = store.MCPPolicy
 	AuditPayload = store.MCPAuditPayload
 	Operation    = store.MCPOperation
+	CallBucket   = store.MCPCallBucket
 	Task         = store.MCPTask
 	CommandRule  = store.MCPCommandRule
 	FileRule     = store.MCPFileRule

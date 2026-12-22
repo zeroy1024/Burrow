@@ -639,6 +639,18 @@ func (c *Controller) CallCountSince(ctx context.Context, since time.Time) (int, 
 	return db.MCPCallCountSince(ctx, since)
 }
 
+// CallHistory returns bucketed tool call counts starting at start.
+func (c *Controller) CallHistory(ctx context.Context, start time.Time, bucket time.Duration, count int) ([]mcpadmin.CallBucket, error) {
+	if err := c.checkReady(ctx); err != nil {
+		return nil, err
+	}
+	db := c.app.Store()
+	if db == nil {
+		return nil, app.ErrNotBooted
+	}
+	return db.MCPCallHistory(ctx, start, bucket, count)
+}
+
 // OperationDetail loads the complete audit detail for a single operation ID,
 // including file events, associated transfer task, and captured request/response
 // payload when present.

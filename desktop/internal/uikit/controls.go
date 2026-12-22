@@ -201,6 +201,9 @@ func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, variant IconVa
 	hover, pressed := Color(t.Color.State.Hover), Color(t.Color.State.Pressed)
 	if variant == IconOnGroup {
 		hover, pressed = c.Theme().Surface, c.Theme().SurfaceHover
+	} else if variant == IconOnPopup {
+		over, down := t.PopupActionFills(BackdropTranslucent(c))
+		hover, pressed = Color(over), Color(down)
 	} else if variant == IconOnWindow {
 		hover = Color(t.Color.State.OnWindow)
 		if runtime.GOOS == "windows" || (c.Vibrancy() && !c.Preferences().HighContrast) {

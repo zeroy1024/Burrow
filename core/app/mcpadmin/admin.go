@@ -36,6 +36,7 @@ type Controller interface {
 	FirstPausedOperation() string
 
 	CallCountSince(context.Context, time.Time) (int, error)
+	CallHistory(context.Context, time.Time, time.Duration, int) ([]CallBucket, error)
 	DetachApprover()
 	ApprovalCount() int
 	ApprovalRevision() uint64

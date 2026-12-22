@@ -97,6 +97,7 @@ type Shell struct {
 	relaunchHost   func()
 
 	tray          desktophost.Tray
+	trayPanel     trayPanelState
 	approvalBadge int
 	appMenu       *desktophost.AppMenu
 

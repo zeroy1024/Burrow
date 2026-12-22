@@ -1077,3 +1077,57 @@ func TestUpgradeFlatGroupsWithProfiles(t *testing.T) {
 		t.Fatalf("nested round trip: %+v %v", got.Groups, err)
 	}
 }
+
+func TestMCPCallHistoryBuckets(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := t.Context()
+
+	loc := time.FixedZone("UTC+8", 8*3600)
+	start := time.Date(2026, 12, 22, 18, 0, 0, 0, loc)
+
+	ops := []MCPOperation{
+		// Before window: excluded.
+		{ID: "op-before", KeyID: "k1", KeyName: "Agent", Action: "ssh_exec", Status: "completed", StartedAt: start.Add(-time.Second)},
+		// Bucket 0: 1 completed + 1 intercepted + 1 auth (excluded) + 1 admin (excluded) + 1 empty key (excluded).
+		{ID: "op-b0-ok", KeyID: "k1", KeyName: "Agent", Action: "ssh_exec", Status: "completed", StartedAt: start.Add(5 * time.Minute)},
+		{ID: "op-b0-block", KeyID: "k1", KeyName: "Agent", Action: "files_read", Status: "intercepted", StartedAt: start.Add(45 * time.Minute)},
+		{ID: "op-b0-auth", KeyID: "k1", KeyName: "Agent", Action: "authentication", Status: "auth_failed", StartedAt: start.Add(10 * time.Minute)},
+		{ID: "op-b0-admin", KeyID: "k1", KeyName: "Agent", Action: "mcp.key.create", Status: "completed", StartedAt: start.Add(12 * time.Minute)},
+		{ID: "op-b0-local", KeyID: "", KeyName: LocalUserKeyName, Action: "ssh_exec", Status: "completed", StartedAt: start.Add(15 * time.Minute)},
+		// Bucket 23: 1 running + 1 failed + 1 permission_denied.
+		{ID: "op-b23-run", KeyID: "k1", KeyName: "Agent", Action: "ssh_exec", Status: "running", StartedAt: start.Add(23*time.Hour + time.Minute)},
+		{ID: "op-b23-fail", KeyID: "k1", KeyName: "Agent", Action: "files_write", Status: "failed", StartedAt: start.Add(23*time.Hour + 20*time.Minute)},
+		{ID: "op-b23-deny", KeyID: "k1", KeyName: "Agent", Action: "files_read", Status: "permission_denied", StartedAt: start.Add(23*time.Hour + 59*time.Minute)},
+		// Exact end boundary: excluded.
+		{ID: "op-after", KeyID: "k1", KeyName: "Agent", Action: "ssh_exec", Status: "completed", StartedAt: start.Add(24 * time.Hour)},
+	}
+	for _, op := range ops {
+		if err := s.MCPBegin(ctx, op, nil); err != nil {
+			t.Fatalf("MCPBegin(%s): %v", op.ID, err)
+		}
+	}
+
+	buckets, err := s.MCPCallHistory(ctx, start, time.Hour, 24)
+	if err != nil {
+		t.Fatalf("MCPCallHistory: %v", err)
+	}
+	if len(buckets) != 24 {
+		t.Fatalf("len(buckets) = %d, want 24", len(buckets))
+	}
+	if !buckets[0].Start.Equal(start) || buckets[0].Total != 2 || buckets[0].Issues != 1 {
+		t.Fatalf("bucket[0] = %+v, want total=2 issues=1 start=%v", buckets[0], start)
+	}
+	for i := 1; i < 23; i++ {
+		if buckets[i].Total != 0 || buckets[i].Issues != 0 {
+			t.Fatalf("bucket[%d] = %+v, want empty", i, buckets[i])
+		}
+	}
+	if buckets[23].Total != 3 || buckets[23].Issues != 2 {
+		t.Fatalf("bucket[23] = %+v, want total=3 issues=2", buckets[23])
+	}
+
+	empty, err := s.MCPCallHistory(ctx, start, 0, 24)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("zero bucket = (%v, %v), want nil, nil", empty, err)
+	}
+}
