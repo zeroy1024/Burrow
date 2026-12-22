@@ -117,6 +117,8 @@ func TestCompletedDirectoryPrunesManifestChildrenAndValidates(t *testing.T) {
 	}
 
 	// Build a large completed directory tree with both copied and skipped files.
+	dst := t.TempDir()
+	dstBigDir := filepath.Join(dst, "bigdir")
 	const fileCount = 5000
 	children := make([]*Node, 0, fileCount)
 	var copiedTotal, originalTotal int64
@@ -132,7 +134,7 @@ func TestCompletedDirectoryPrunesManifestChildrenAndValidates(t *testing.T) {
 		if skipped {
 			child.Skipped = true
 		} else {
-			child.Destination = filepath.Join("/dst/bigdir", name)
+			child.Destination = filepath.Join(dstBigDir, name)
 			child.Done = true
 			copiedTotal += size
 		}
@@ -143,7 +145,7 @@ func TestCompletedDirectoryPrunesManifestChildrenAndValidates(t *testing.T) {
 	job := &Job{
 		SourceRemote: true,
 		SourcePath:   "/src/bigdir",
-		TargetPath:   "/dst",
+		TargetPath:   dst,
 		Name:         "bigdir",
 		Batch:        batch,
 		Total:        copiedTotal,
@@ -151,7 +153,7 @@ func TestCompletedDirectoryPrunesManifestChildrenAndValidates(t *testing.T) {
 		Temporary:    map[string]struct{}{},
 		Root: &Node{
 			Source:      "/src/bigdir",
-			Destination: "/dst/bigdir",
+			Destination: dstBigDir,
 			Entry:       fileclient.Entry{Name: "bigdir", Directory: true},
 			Children:    children,
 			Total:       originalTotal,
@@ -163,7 +165,7 @@ func TestCompletedDirectoryPrunesManifestChildrenAndValidates(t *testing.T) {
 		Entry:        fileclient.Entry{Name: "bigdir", Directory: true},
 		SourceRemote: true,
 		SourcePath:   "/src/bigdir",
-		TargetPath:   "/dst",
+		TargetPath:   dst,
 		Total:        copiedTotal,
 		Transferred:  copiedTotal,
 		Job:          job,
@@ -209,7 +211,7 @@ func TestCompletedDirectoryPrunesManifestChildrenAndValidates(t *testing.T) {
 	skippedJob := &Job{
 		SourceRemote: true,
 		SourcePath:   "/src/skipdir",
-		TargetPath:   "/dst",
+		TargetPath:   dst,
 		Name:         "skipdir",
 		Batch:        batch,
 		Total:        0,
@@ -225,7 +227,7 @@ func TestCompletedDirectoryPrunesManifestChildrenAndValidates(t *testing.T) {
 	}
 	skippedTask := &Task[int]{
 		ID: 2, Entry: fileclient.Entry{Name: "skipdir", Directory: true},
-		SourceRemote: true, SourcePath: "/src/skipdir", TargetPath: "/dst",
+		SourceRemote: true, SourcePath: "/src/skipdir", TargetPath: dst,
 		Job: skippedJob,
 	}
 	skipRun := skippedTask.Begin(t.Context(), false)
