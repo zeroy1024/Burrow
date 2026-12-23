@@ -2,11 +2,11 @@
 
 [English](mesh-gateways.md) | [简体中文](mesh-gateways.zh.md)
 
-Burrow runs each node in an on-demand plugin process. No system VPN client is required. Only connections that select the gateway use it. System routes, DNS and other applications keep their existing network settings.
+Burrow starts built-in network nodes on demand. Only connections using that gateway are routed through it. System routes, DNS and other apps stay unchanged. No system VPN client is required.
 
 ## First connection
 
-1. Install the desired provider under [Settings → Plugins](plugins.md) and add a gateway in **Gateways**.
+1. Enable the protocol in **Settings → [Extensions](extensions.md)** and add a gateway under **Gateways**.
 2. Save and test the gateway. Leave the test running during login or approval. The details show the assigned addresses once ready. Leaving the page or cancelling releases the test connection.
 3. Select the gateway for an SSH host or file site, or set it as the app default. Test the host or site separately to check its port and credentials. The gateway test checks node readiness only.
 
@@ -22,7 +22,7 @@ As with [WireGuard](wireguard.md), the gateway must be the first hop. It can pre
 
 - libzt supports one active ZeroTier node per process. Close the sessions, transfers and tests using that gateway before switching to a different ZeroTier gateway.
 - Changing the protocol, replacing a key, changing the ZeroTier network ID or switching Tailscale control servers starts a fresh identity. Renaming a gateway preserves its credentials. Select **Reset node identity** to authorize again or **Remove saved secret** to clear an EasyTier secret.
-- Keys and login state are stored in the encrypted Vault. Resetting or deleting a local record leaves server-side approvals intact. Revoke access in the management console if needed. Tailscale uses a separate login. The worker does not inherit Tailscale login parameters from the host environment.
+- Keys and login state are stored in the encrypted Vault. Resetting or deleting a local record leaves server-side approvals intact. Revoke access in the management console if needed. Tailscale uses a separate login.
 
 ## Building from source
 
@@ -32,10 +32,10 @@ On Linux amd64 and arm64, the pinned EasyTier sources select the `mold` linker. 
 
 ```sh
 mise install
-python3 -B tools/build/native.py
+mise exec -- python3 -B tools/build/native.py
 ```
 
-The [native runtime builder](../tools/build/native.py) stages EasyTier, ZeroTier and [IronRDP](remote-sessions-validation.md#development-and-packaging) under `resources/<os>-<arch>/`. The [mesh builder](../tools/build/mesh.py) verifies source digests, builds EasyTier with the pinned [Cargo.lock](../native/mesh/Cargo.lock) and compiles libzt separately. Build native libraries on the target platform (or on Apple Silicon for `darwin/amd64`) before cross-OS packaging; packaged apps include [third-party notices](../THIRD_PARTY_NOTICES.md).
+The [native runtime builder](../tools/build/native.py) stages EasyTier, ZeroTier and [IronRDP](remote-sessions-validation.md#development-and-packaging) under `desktop/resources/<os>-<arch>/`. The [mesh builder](../tools/build/mesh.py) verifies source digests, builds EasyTier with the pinned [Cargo.lock](../native/mesh/Cargo.lock) and compiles libzt separately. Build native libraries on the target platform (or on Apple Silicon for `darwin/amd64`) before cross-OS packaging; packaged apps include [third-party notices](../THIRD_PARTY_NOTICES.md).
 
 On macOS run these tests from the repository root. The first build downloads fixture dependencies. Test processes only communicate over loopback, with temporary credentials and empty databases. The independent EasyTier Go peer is a test fixture only.
 
@@ -44,4 +44,4 @@ mise exec -- python3 -B tools/build/mesh.py
 mise exec -- python3 -B test/e2e/mesh/run.py
 ```
 
-Use `--resources resources/darwin-arm64` to exercise staged libraries. Tests cover EasyTier and Tailscale two-node connections, SSH terminals, SFTP writes and reads, simulated login, and identity recovery, sharing and shutdown across all three gateways. ZeroTier uses an ad hoc network. This does not verify private-network approval or cross-device connectivity. Optionally pass `--zt-loopback` with a separate libzt built with `LWIP_NETIF_LOOPBACK=1` to test TCP on one virtual interface.
+Use `--resources desktop/resources/darwin-arm64` to exercise staged libraries. Tests cover EasyTier and Tailscale two-node connections, SSH terminals, SFTP writes and reads, simulated login, and identity recovery, sharing and shutdown across all three gateways. ZeroTier uses an ad hoc network. This does not verify private-network approval or cross-device connectivity. Optionally pass `--zt-loopback` with a separate libzt built with `LWIP_NETIF_LOOPBACK=1` to test TCP on one virtual interface.

@@ -33,7 +33,11 @@ Use **Test policies** to check saved rules and grants without running a command 
 
 For example, a release assistant wants to restart a worker on `atlas-api`. A rule requires approval. Review the target, original command, and matched policy in the prompt.
 
-![Burrow asks for approval to restart a worker on atlas-api, showing the command, matching policy, and time remaining](screenshots/readme/en/approval.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/readme/en/approval.png">
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/readme/en/approval-light.png">
+  <img src="screenshots/readme/en/approval-light.png" alt="Burrow asks for approval to restart a worker on atlas-api, showing the command, matching policy, and time remaining">
+</picture>
 
 - **Allow once** covers only the current action. Uploads and downloads check both ends. A directory transfer may prompt several times for different paths and actions.
 - Denying, closing the dialog, pressing Esc, or timing out stops the current request. Each approval waits up to two minutes. The client call may time out sooner. Open **Pending** to see queued requests.

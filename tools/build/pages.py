@@ -57,8 +57,10 @@ def stage_site(root, site, release):
     shutil.copyfile(root / "desktop/assets/icon.png", site / "assets/icon.png")
 
     screenshots = (
+        "mixed-light", "mixed-dark", "desktop-demo", "desktop-demo-dark",
+        "extensions", "extensions-dark", "approval", "approval-light",
         "ssh-dark", "ssh-light", "files", "files-dark", "forward", "forward-light",
-        "gateway", "gateway-dark", "mcp", "mcp-light", "approval", "themes", "themes-dark",
+        "gateway", "gateway-dark", "mcp", "mcp-light", "themes", "themes-dark",
     )
     for locale in ("", "en"):
         folder = site / "screenshots" / locale

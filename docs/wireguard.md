@@ -2,7 +2,7 @@
 
 [English](wireguard.md) | [简体中文](wireguard.zh.md)
 
-Install [WireGuard](plugins.md) under **Settings → Plugins**. Existing configurations remain editable when the plugin is missing. Connections never fall back to a direct route.
+Enable WireGuard under **Settings → [Extensions](extensions.md)**. Turning it off keeps your configuration and blocks connections that depend on it without falling back to a direct route.
 
 ## Scope
 

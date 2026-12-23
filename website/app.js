@@ -6,8 +6,7 @@
   const i18nNodes = all('[data-en]').map(el => [el, el.innerHTML, el.dataset.en]);
 
   const repo = 'https://github.com/zeroy1024/Burrow';
-  const verEl = $('.hero-meta .version');
-  const release = (verEl ? verEl.textContent.trim() : 'v0.1.20').replace(/^v/, '');
+  const release = $('.hero-meta .version').textContent.trim().replace(/^v/, '');
   const releasedAssets = null;
   const allSystems = [
     ['macOS Apple Silicon', 'Apple Silicon · macOS 13+', 'burrow-' + release + '-arm64.dmg', '.dmg', 'macOS arm64 (.dmg)', 'mac-arm64'],
@@ -25,10 +24,18 @@
     : allSystems;
   const params = new URLSearchParams(location.search);
   let en = !(params.get('lang') || navigator.language || 'zh').startsWith('zh');
-  let theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+  const requestedTheme = params.get('theme');
+  let followSystem = requestedTheme !== 'light' && requestedTheme !== 'dark';
+  let theme = followSystem ? (systemDark.matches ? 'dark' : 'light') : requestedTheme;
   let wfIdx = 0;
   let gwTabIdx = 0;
-  const labels = all('[data-label]').map(el => [el, el.ariaLabel, el.dataset.label]);
+  const translatedAttrs = [
+    ['aria-label', 'data-label'], ['title', 'data-title-en'],
+    ['alt', 'data-alt-en'], ['placeholder', 'data-ph-en']
+  ].flatMap(([attr, source]) => all(`[${source}]`).map(el => [
+    el, attr, el.getAttribute(attr), el.getAttribute(source)
+  ]));
 
   function pickDefaultSystem(ua) {
     const find = key => systems.findIndex(os => os[5] === key);
@@ -245,35 +252,57 @@
   /* ======================================================
      4. SCREEN 2 WORKFLOW + SCREEN 3 GATEWAY & MCP PILLARS
      ====================================================== */
-  const shotPath = name => '../docs/screenshots/readme/' + (en ? 'en/' : '') + name + '.png';
+  const shots = {
+    mixed: { light: 'mixed-light', dark: 'mixed-dark' },
+    ssh: { light: 'ssh-light', dark: 'ssh-dark' },
+    files: { light: 'files', dark: 'files-dark' },
+    forward: { light: 'forward-light', dark: 'forward' },
+    gateway: { light: 'gateway', dark: 'gateway-dark' },
+    mcp: { light: 'mcp-light', dark: 'mcp' },
+    approval: { light: 'approval-light', dark: 'approval' },
+    extensions: { light: 'extensions', dark: 'extensions-dark' },
+    themes: { light: 'themes', dark: 'themes-dark' },
+    desktop: { light: 'desktop-demo', dark: 'desktop-demo-dark' }
+  };
+  const shotPath = key => '../docs/screenshots/readme/' + (en ? 'en/' : '') + shots[key][theme] + '.png';
+
+  function setShot(img, key) {
+    const src = shotPath(key);
+    if (img.getAttribute('src') === src) return;
+    // Browsers can keep the previous bitmap visible while its replacement loads.
+    img.style.visibility = 'hidden';
+    img.onload = () => { img.style.visibility = ''; };
+    img.src = src;
+  }
+
   const wfData = [
-    { dark: 'ssh-dark',    light: 'ssh-light',     zh: '分屏终端与实时负载', en: 'Split Terminal & Metrics' },
-    { dark: 'files-dark',  light: 'files',         zh: '双栏文件传输与队列', en: 'Dual-Pane File Transfer' },
-    { dark: 'forward',     light: 'forward-light', zh: '端口转发与本地代理', en: 'Port Forwarding & SOCKS5' },
-    { dark: 'themes-dark', light: 'themes',        zh: '明暗终端配色设置',   en: 'Terminal Color Schemes' }
+    { key: 'mixed', zh: 'SSH 终端与 RDP 桌面', en: 'SSH terminal and RDP desktop' },
+    { key: 'files', zh: '双栏文件传输与队列', en: 'Dual-pane file transfer' },
+    { key: 'forward', zh: '端口转发与本地代理', en: 'Port forwarding and SOCKS5' },
+    { key: 'ssh', zh: 'Linux 实时监控', en: 'Live Linux metrics' }
   ];
   const wfBtns = all('#wf-steps .wf-step');
   const wfViewport = $('#wf-viewport');
-  const wfPreloadCache = new Map();
+  const preloadedShots = new Map();
   let wfPrevIdx = 0;
   let wfCurrentSrc = '';
   let wfCleanupTimer = 0;
 
-  function preloadWfImages() {
-    wfData.forEach(item => {
-      const src = shotPath(item[theme]);
-      if (!wfPreloadCache.has(src)) {
-        const im = new Image();
-        im.src = src;
-        wfPreloadCache.set(src, im);
+  function preloadShots() {
+    for (const key of Object.keys(shots)) {
+      const src = shotPath(key);
+      if (!preloadedShots.has(src)) {
+        const img = new Image();
+        img.src = src;
+        preloadedShots.set(src, img);
       }
-    });
+    }
   }
 
   function renderWorkflow(animate = false) {
     const cur = wfData[wfIdx];
     wfBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === wfIdx)));
-    const nextSrc = shotPath(cur[theme]);
+    const nextSrc = shotPath(cur.key);
     const dir = wfIdx >= wfPrevIdx ? 1 : -1;
     const oldSrc = wfCurrentSrc;
     wfPrevIdx = wfIdx;
@@ -282,7 +311,7 @@
     // First render, theme/lang swap, or reduced-motion: swap cleanly without push
     if (!animate || !oldSrc || oldSrc === nextSrc || reducedMotion.matches) {
       clearTimeout(wfCleanupTimer);
-      wfViewport.innerHTML = `<span class="wf-slide"><img id="wf-img" width="2880" height="1800" src="${nextSrc}" alt="Burrow"></span>`;
+      wfViewport.innerHTML = `<span class="wf-slide"><img id="wf-img" width="2880" height="1800" src="${nextSrc}" alt="${en ? cur.en : cur.zh}"></span>`;
       return;
     }
 
@@ -298,7 +327,7 @@
 
     const nextSlide = document.createElement('span');
     nextSlide.className = 'wf-slide ' + (dir > 0 ? 'enter-fwd' : 'enter-bwd');
-    nextSlide.innerHTML = `<img id="wf-img" width="2880" height="1800" src="${nextSrc}" alt="Burrow">`;
+    nextSlide.innerHTML = `<img id="wf-img" width="2880" height="1800" src="${nextSrc}" alt="${en ? cur.en : cur.zh}">`;
     wfViewport.append(nextSlide);
 
     wfCleanupTimer = setTimeout(() => {
@@ -316,8 +345,8 @@
   const gwPillarRoutes = [
     { zh: '多跳串联', en: 'Multi-hop',  parts: ['Mac', 'edge-west (SSH)', 'Atlas LAN (SOCKS5)', 'atlas-api'], hl: 2 },
     { zh: '直连',     en: 'Direct',     parts: ['Mac', 'atlas-api'], hl: 0 },
-    { zh: 'SSH 跳板', en: 'SSH Bastion',parts: ['Mac', 'edge-west (SSH)', 'atlas-api'], hl: 1 },
-    { zh: 'WireGuard',en: 'WireGuard',  parts: ['Mac', 'wg-01 (WireGuard)', 'atlas-api'], hl: 1 }
+    { zh: 'SSH 跳板', en: 'SSH',        parts: ['Mac', 'edge-west (SSH)', 'atlas-api'], hl: 1 },
+    ...['WireGuard', 'EasyTier', 'ZeroTier', 'Tailscale'].map(name => ({ zh: name, en: name, parts: ['Mac', name, 'atlas-api'], hl: 1 }))
   ];
   const rpWrap = $('#route-pills');
   const rpBtns = gwPillarRoutes.map((_, i) => {
@@ -340,14 +369,12 @@
   }
 
   function renderPillars() {
-    $('#pillar-gw-img').src = shotPath(theme === 'dark' ? 'gateway-dark' : 'gateway');
-    $('#pillar-mcp-img').src = shotPath(theme === 'dark' ? 'mcp' : 'mcp-light');
-    $('#pillar-ap-img').src = shotPath('approval');
+    all('[data-zoom]').forEach(button => setShot(button.querySelector('img'), button.dataset.zoom));
     renderPillarRoutes();
   }
 
   /* ======================================================
-     5. SCREEN 4: 1:1 PURE HTML NATIVE BURROW APP ENGINE
+     5. SCREEN 4: INTERACTIVE WORKSPACE DEMO
      ====================================================== */
   const bSchemes = [
     { name: 'Catppuccin Latte', modeZh: '浅色', modeEn: 'Light', dark: false, bg: '#fbfbfc', fg: '#4c4f69', p0: '#5c5f77', p1: '#d20f39', p2: '#40a02b', p3: '#df8e1d', p4: '#1e66f5', p5: '#ea76cb', p6: '#179299', cur: '#dc8a78' },
@@ -378,7 +405,6 @@
 
   const mqMobileWin = matchMedia('(max-width: 680px)');
   const mqCompactWin = matchMedia('(max-width: 960px), (max-height: 540px) and (pointer: coarse)');
-  const mqMediumWin = matchMedia('(max-width: 1180px)');
   const mqCoarsePointer = matchMedia('(pointer: coarse)');
   const simFsHost = $('#sim-fs-host');
   const simFsStage = $('#sim-fs-stage');
@@ -389,15 +415,15 @@
   let bView = 'ssh', bHostId = 'atlas-api', bFileSite = 'atlas-api';
   let bSshTabs = ['atlas-api', 'canary-api', 'metrics'];
   let bFileTabs = ['atlas-api', 'atlas-web', 'canary-api'];
-  let bFwdOpen = false, bStatsOpen = !mqMediumWin.matches, bSiderOpen = true, bFileSiderOpen = true;
-  let bSplitOpen = true, bMaxPane = 0, bFocusedPane = 1, bSplitRatio = 0.505, bFwdHeight = 198;
+  let bFwdOpen = false, bStatsOpen = false, bSiderOpen = true, bFileSiderOpen = true;
+  let bSplitOpen = true, bMaxPane = 0, bFocusedPane = 1, bSplitRatio = 0.43, bFwdHeight = 198;
   let bHostQuery = '', bFileQuery = '', bGwQuery = '', bSetQuery = '';
   let bSchemeMode = 'follow', bLightScheme = 0, bDarkScheme = 1, bFixedScheme = 0;
   let bTermBgMode = 'scheme', bTermFont = 'JetBrains Mono', bTermSize = 11, bTermCursor = 'block';
-  let bSetTab = 'terminal', bSetVaultLock = true, bSetAutoReconnect = true, bSetMaxConc = 3;
+  let bSetTab = 'extensions', bSetVaultLock = false, bRestoreTabs = true, bSetMaxConc = 3;
   let bMcpOn = true, bMcpTab = 'sessions', bMcpSession = 'atlas-api', bMcpPending = 1;
   let bMcpCalls = 46, bMcpBlocks = 2, bMcpUptimeSec = 2 * 3600 + 17 * 60 + 39, bApRemainSec = 112;
-  let bGwIdx = 2, bGwDefaultExit = -1, bGwTesting = false;
+  let bGwIdx = 2, bGwDefaultExit = -1, bGwTesting = null;
   let bSysUptimeSec = 19 * 86400 + 13 * 60 + 20, bCpuSpike = 0;
 
   let bToastTimer = 0;
@@ -416,32 +442,15 @@
 
   const activeSchemeIdx = () => bSchemeMode === 'fixed' ? bFixedScheme : (theme === 'dark' ? bDarkScheme : bLightScheme);
 
-  const simShotMap = {
-    ssh:     () => theme === 'dark' ? 'ssh-dark' : 'ssh-light',
-    forward: () => theme === 'dark' ? 'forward' : 'forward-light',
-    files:   () => theme === 'dark' ? 'files-dark' : 'files',
-    gateway: () => theme === 'dark' ? 'gateway-dark' : 'gateway',
-    mcp:     () => theme === 'dark' ? 'mcp' : 'mcp-light',
-    themes:  () => theme === 'dark' ? 'themes-dark' : 'themes'
-  };
-  function currentSimGuideKey() {
-    return (bView === 'ssh' && bFwdOpen) ? 'forward' : bView;
-  }
   function renderSimLaunchCard() {
     if (!simLaunchImg) return;
-    const key = currentSimGuideKey();
-    const fn = simShotMap[key] || simShotMap.ssh;
-    simLaunchImg.src = shotPath(fn());
-  }
-  function preloadSimLaunchImages() {
-    Object.values(simShotMap).forEach(fn => {
-      const src = shotPath(fn());
-      if (!wfPreloadCache.has(src)) {
-        const im = new Image();
-        im.src = src;
-        wfPreloadCache.set(src, im);
-      }
-    });
+    let key = bView;
+    if (bView === 'ssh') {
+      key = $('#bp2-protocol').value === 'SSH' ? 'ssh' : 'mixed';
+      if (bFwdOpen && !desktopFocused()) key = 'forward';
+    }
+    if (bView === 'themes' && bSetTab === 'extensions') key = 'extensions';
+    setShot(simLaunchImg, key);
   }
 
   // Port forwards state (bilingual)
@@ -588,6 +597,26 @@
     }
   ];
 
+  const networks = [
+    ['WireGuard', 'Lab', 'wg.example.com:51820', '导入隧道配置', 'Import a tunnel configuration'],
+    ['EasyTier', 'Build mesh', 'atlas', '使用网络名称和对等节点加入', 'Join with a network name and peers'],
+    ['ZeroTier', 'Studio', '0123456789abcdef', '加入网络并授权设备', 'Join a network and authorize a device'],
+    ['Tailscale', 'Office', 'atlas', '通过浏览器或授权密钥登录', 'Sign in with a browser or auth key']
+  ];
+  const enabled = new Set(['Tailscale', 'JumpServer']);
+  for (const [proto, name, addr, note1Zh, note1En] of networks) {
+    bGateways.push({
+      proto, name, addr, note1Zh, note1En, grpZh: proto, hopsCount: 1, mesh: true, refs: [],
+      note2Zh: '组网网关只能用作第一跳。关闭拓展会断开相关连接，保留配置。',
+      note2En: 'Use this gateway as the first hop. Disabling it disconnects sessions and keeps the configuration.',
+      hops: [
+        { kZh: '起点', kEn: 'Origin', nZh: '本机', nEn: 'This Mac', sZh: '本地网络', sEn: 'Local network', ico: 'laptop' },
+        { kZh: proto, kEn: proto, nZh: name, nEn: name, sZh: addr, sEn: addr, eZh: '组网', eEn: 'Network', cur: true, ico: 'globe' },
+        { kZh: '终点', kEn: 'Target', nZh: '目标主机', nEn: 'Target host', sZh: '内网地址', sEn: 'Private address', dst: true, eZh: '经网关', eEn: 'Via gateway', ico: 'server' }
+      ]
+    });
+  }
+
   // MCP Data: Keys, Policies, Sessions, Logs, Audit
   const bMcpKeys = [
     { id: 'k1', nameZh: '发布检查', nameEn: 'Release checks', token: 'brw_live_••••7a2f', scopeZh: '生产只读 + 重启需审批', scopeEn: 'Prod read-only + restart approval', hosts: 'atlas-api, atlas-db, atlas-web', on: true },
@@ -596,7 +625,7 @@
   const bMcpPolicies = [
     { id: 'p1', nameZh: '只读状态与健康检查', nameEn: 'Read-only status & health', match: 'docker compose ps, curl */health, df -h', action: 'allow', on: true },
     { id: 'p2', nameZh: '容器日志流查看', nameEn: 'Container log streaming', match: 'docker compose logs --tail *', action: 'allow', on: true },
-    { id: 'p3', nameZh: '服务变更与重启操作', nameEn: 'Service restart & writes', match: 'docker compose restart *, systemctl restart *', action: 'ask', on: true }
+    { id: 'p3', nameZh: '重启服务', nameEn: 'Restart services', match: 'docker compose restart *, systemctl restart *', action: 'ask', on: true }
   ];
   let bMcpSessions = [
     { id: 'atlas-api', addr: 'deploy@192.0.2.20:22', clientZh: '发布检查', clientEn: 'Release checks', live: true, time: '09:41', ops: 3 },
@@ -725,8 +754,8 @@
     const totalCols = bSplitOpen && !bMaxPane ? 112 : 114;
     const c1 = (bSplitOpen && !bMaxPane) ? Math.max(28, Math.round(totalCols * bSplitRatio)) : totalCols;
     const c2 = Math.max(28, totalCols - c1);
-    if ($('#bp1-dim')) $('#bp1-dim').textContent = `${c1} × ${rows}`;
-    if ($('#bp2-dim')) $('#bp2-dim').textContent = `${c2} × ${rows}`;
+    $('#bp1-dim').textContent = `${c1} × ${rows}`;
+    $('#bp2-dim').textContent = $('#bp2-protocol').value === 'SSH' ? `${c2} × ${rows}` : '1420 × 1612';
   }
 
   function setFwdOpen(open) {
@@ -742,21 +771,10 @@
   function syncResponsivePanels() {
     $('#bw-ssh-sider').classList.toggle('collapsed', !bSiderOpen);
     $('#bw-files-sider').classList.toggle('collapsed', !bFileSiderOpen);
-    $('#bw-stats-card').classList.toggle('collapsed', !bStatsOpen);
+    $('#bw-stats-card').classList.toggle('collapsed', !bStatsOpen || desktopFocused());
+    $('#bw-fwd-card').classList.toggle('collapsed', !bFwdOpen || desktopFocused());
     $('#bw-tb-stats').setAttribute('aria-pressed', String(bStatsOpen));
     syncTitlebarChrome();
-  }
-  function syncPanelsForViewport() {
-    if (simFsOpen) {
-      bSiderOpen = true;
-      bFileSiderOpen = true;
-      bStatsOpen = true;
-    } else {
-      bSiderOpen = true;
-      bFileSiderOpen = true;
-      bStatsOpen = !mqMediumWin.matches;
-    }
-    syncResponsivePanels();
   }
 
   // Fullscreen forced-landscape engine (Plan A for mobile & tablet portrait)
@@ -800,8 +818,8 @@
     const tip = $('#sim-fs-tip');
     if (tip) {
       tip.textContent = rotated
-        ? t('1:1 桌面交互演示 · 横拿设备即可操作', '1:1 desktop workspace · Hold device sideways')
-        : t('1:1 桌面交互演示', '1:1 desktop workspace');
+        ? t('桌面交互演示 · 横拿设备即可操作', 'Desktop demo · Hold device sideways')
+        : t('桌面交互演示', 'Desktop demo');
     }
     requestAnimationFrame(moveRailPill);
   }
@@ -813,7 +831,7 @@
     root.classList.add('sim-fs-lock');
     simFsHost.classList.add('open');
     winEl.classList.add('win-ready', 'sim-fs-active');
-    syncPanelsForViewport();
+    syncResponsivePanels();
     layoutFsStage();
 
     try {
@@ -855,7 +873,7 @@
     winEl.style.height = '';
     winEl.style.transform = '';
 
-    syncPanelsForViewport();
+    syncResponsivePanels();
     renderSimLaunchCard();
     syncAllGlides();
     requestAnimationFrame(moveRailPill);
@@ -882,20 +900,16 @@
       exitSimFullscreen();
       return;
     }
-    syncPanelsForViewport();
+    syncResponsivePanels();
     syncAllGlides();
     requestAnimationFrame(moveRailPill);
-  });
-  mqMediumWin.addEventListener('change', () => {
-    syncPanelsForViewport();
-    syncAllGlides();
   });
 
   // Dynamic Titlebar Tabs (SSH & Files)
   function renderTitleTabs() {
-    $('#bw-tabs').innerHTML = bSshTabs.map((id, idx) => {
+    $('#bw-tabs').innerHTML = bSshTabs.map(id => {
       const sel = id === bHostId;
-      const isSplitTab = idx === 0 && bSplitOpen && bMaxPane !== 1;
+      const isSplitTab = sel && bSplitOpen && bMaxPane !== 1;
       const ico = isSplitTab ? bIcon('layout-grid', 'sm') : '<span class="bw-dot-on"></span>';
       const extra = isSplitTab ? ' <span style="opacity:.6">+1</span>' : '';
       const closeBtn = bSshTabs.length > 1 ? `<span class="bw-tab-x" data-close-btab="${id}" title="${t('关闭标签', 'Close tab')}">×</span>` : '';
@@ -956,8 +970,8 @@
     $('#bw-tabs').hidden = !isSSH;
     $('#bw-file-tabs').hidden = !isFiles;
     $('#bw-tb-right').hidden = !hasSiderAndTabs;
-    $('#bw-tb-fwd').hidden = !isSSH;
-    $('#bw-tb-stats').hidden = !isSSH;
+    $('#bw-tb-fwd').hidden = !isSSH || desktopFocused();
+    $('#bw-tb-stats').hidden = !isSSH || desktopFocused();
 
     const siderOpenNow = isSSH ? bSiderOpen : bFileSiderOpen;
     $('#bw-toggle-sider').setAttribute('aria-pressed', String(siderOpenNow));
@@ -1009,6 +1023,13 @@
   all('#bw-rail .bw-rail-btn').forEach(b => b.onclick = () => switchBView(b.dataset.brail));
   all('#sim-guides .sim-pill').forEach(b => b.onclick = () => {
     const v = b.dataset.simview;
+    if (v === 'ssh' || v === 'forward') {
+      bMaxPane = 0;
+      bSplitOpen = true;
+      focusPane(1);
+      syncPaneLayout();
+    }
+    if (v === 'themes') return openExtensions();
     if (v === 'forward') switchBView('ssh', { openFwd: true });
     else if (v === 'mcp') switchBView('mcp', { popAp: true });
     else { if (v === 'ssh') setFwdOpen(false); switchBView(v); }
@@ -1033,6 +1054,34 @@
     else showBToast(t('全部演示主机均已连接', 'All demo hosts connected'));
   };
 
+  function desktopFocused() {
+    return bFocusedPane === 2 && $('#bp2-protocol').value !== 'SSH';
+  }
+
+  function renderSecondPane() {
+    const protocol = $('#bp2-protocol').value;
+    const desktop = protocol !== 'SSH';
+    const managed = protocol === 'JumpServer';
+    const screen = $('#bp2-desktop');
+    screen.hidden = !desktop;
+    setShot(screen, 'desktop');
+    $('#bp2-scroll').hidden = desktop;
+    $('[data-qpane="2"]').hidden = desktop;
+    $('#bw-pane-2 .bw-foot-stat').hidden = desktop;
+    $('#bp2-name').textContent = desktop ? 'atlas-win' : 'atlas-db';
+    $('#bp2-addr').textContent = managed ? 'Lion · RDP' : desktop
+      ? '192.0.2.34:' + (protocol === 'VNC' ? '5900' : '3389') : 'deploy@192.0.2.21:22';
+    $('#bp2-mode').textContent = desktop ? (managed ? 'JumpServer · RDP' : protocol) + t(' · 演示画面', ' · Sample display') : '';
+    updatePaneDims();
+    syncResponsivePanels();
+    renderSimLaunchCard();
+  }
+  $('#bp2-protocol').onchange = () => {
+    focusPane(2);
+    renderSecondPane();
+    if ($('#bp2-protocol').value === 'SSH') renderPaneOutput(2);
+  };
+
   // Split & maximize controls + drag splitters
   function syncPaneLayout() {
     const panes = $('#bw-panes');
@@ -1045,18 +1094,23 @@
     renderTitleTabs();
   }
   function focusPane(num, focusInput = false) {
+    if (bMaxPane && bMaxPane !== num) {
+      bMaxPane = 0;
+      syncPaneLayout();
+    }
     bFocusedPane = num;
     $('#bw-pane-1').classList.toggle('focused', num === 1);
     $('#bw-pane-2').classList.toggle('focused', num === 2);
-    if (focusInput && !mqCoarsePointer.matches) $(`#bw-cmd-in-${num}`)?.focus();
+    syncResponsivePanels();
+    if (focusInput && !desktopFocused() && !mqCoarsePointer.matches) $(`#bw-cmd-in-${num}`)?.focus();
   }
-  $('#bw-toggle-split').onclick = () => { bMaxPane = 0; bSplitOpen = !bSplitOpen; syncPaneLayout(); };
-  $('#bw-max-p1').onclick = e => { e.stopPropagation(); if (!bSplitOpen) { bSplitOpen = true; bMaxPane = 0; } else bMaxPane = bMaxPane === 1 ? 0 : 1; syncPaneLayout(); };
-  $('#bw-max-p2').onclick = e => { e.stopPropagation(); bMaxPane = bMaxPane === 2 ? 0 : 2; syncPaneLayout(); };
+  $('#bw-toggle-split').onclick = () => { bMaxPane = 0; bSplitOpen = !bSplitOpen; focusPane(1); syncPaneLayout(); };
+  $('#bw-max-p1').onclick = e => { e.stopPropagation(); focusPane(1); if (!bSplitOpen) { bSplitOpen = true; bMaxPane = 0; } else bMaxPane = bMaxPane === 1 ? 0 : 1; syncPaneLayout(); };
+  $('#bw-max-p2').onclick = e => { e.stopPropagation(); focusPane(2); bMaxPane = bMaxPane === 2 ? 0 : 2; syncPaneLayout(); };
   $('#bw-close-p1').onclick = e => { e.stopPropagation(); const sess = getTermSession(bHostId); sess.extra = []; sess.cleared = true; renderPaneOutput(1); showBToast(t('已清空当前终端', 'Cleared terminal')); };
   $('#bw-close-p2').onclick = e => { e.stopPropagation(); bMaxPane = 0; bSplitOpen = false; focusPane(1); syncPaneLayout(); };
   $('#bw-pane-1').onclick = e => focusPane(1, !e.target.closest('button'));
-  $('#bw-pane-2').onclick = e => focusPane(2, !e.target.closest('button'));
+  $('#bw-pane-2').onclick = e => focusPane(2, !e.target.closest('button, select'));
 
   // Vertical splitter drag between pane 1 & pane 2
   const splitHandle = $('#bw-split-handle');
@@ -1123,7 +1177,7 @@
   }
   $('#bw-host-search').oninput = e => { bHostQuery = e.target.value; renderHostTree(); };
 
-  // Terminal rendering & real shell command engine (both panes)
+  // Local command simulation for SSH panes
   const shellCommands = ['help', 'ls', 'll', 'pwd', 'cd', 'cat', 'docker compose ps', 'curl -s localhost:8080/health', 'pg_isready', 'df -h', 'free -h', 'uptime', 'whoami', 'uname -a', 'ps', 'top', 'clear'];
   function renderPaneOutput(paneNum) {
     const s = bSchemes[activeSchemeIdx()];
@@ -1350,6 +1404,7 @@
   }, 1500);
 
   function selectBHost(id) {
+    if (id !== bHostId) focusPane(1);
     bHostId = id;
     if (!bSshTabs.includes(id)) bSshTabs.push(id);
     const h = getHost(id);
@@ -1682,6 +1737,9 @@
   }, 900);
 
   // Gateways View (working default exit dropdown, search, node icons, solid/dashed arrows, hop-by-hop probe)
+  const gatewayEnabled = g => !g.mesh || enabled.has(g.proto);
+  const gatewayInUse = (g, i) => gatewayEnabled(g) && (g.active || i === bGwDefaultExit);
+
   function renderGatewayExitBar() {
     const isDirect = bGwDefaultExit === -1;
     const g = isDirect ? null : bGateways[bGwDefaultExit];
@@ -1689,13 +1747,16 @@
     $('#bgw-exit-hint').textContent = isDirect
       ? t('连接直接从本机发出', 'Connections go directly from this Mac')
       : t(`未单独指定路由的主机将默认经由 ${g.name}`, `Default hosts route via ${g.name}`);
-    const activeCnt = bGateways.filter((x, i) => x.active || i === bGwDefaultExit).length;
+    if (g && !gatewayEnabled(g)) {
+      $('#bgw-exit-hint').textContent = t(`${g.proto} 已关闭，默认连接会被阻止`, `${g.proto} is off. Default connections are blocked.`);
+    }
+    const activeCnt = bGateways.filter(gatewayInUse).length;
     $('#bgw-top-stat').innerHTML = t(
       `跟随默认 14 · 网关 ${bGateways.length} · <b style="color:var(--bw-green-txt)">使用中 ${activeCnt}</b>`,
       `Default 14 · Gateways ${bGateways.length} · <b style="color:var(--bw-green-txt)">Active ${activeCnt}</b>`
     );
     const opts = [{ idx: -1, label: t('直连 · 不经过网关', 'Direct · No gateway'), sub: t('本机直出', 'Direct') }]
-      .concat(bGateways.map((gw, idx) => ({ idx, label: gw.name, sub: gw.proto })));
+      .concat(bGateways.flatMap((gw, idx) => gatewayEnabled(gw) ? [{ idx, label: gw.name, sub: gw.proto }] : []));
     $('#bgw-exit-pop').innerHTML = opts.map(o =>
       `<button type="button" data-gexit="${o.idx}" aria-selected="${o.idx === bGwDefaultExit}"><span>${o.label}</span><span class="mono" style="font-size:10px;opacity:.7">${o.sub}</span></button>`
     ).join('');
@@ -1716,31 +1777,42 @@
   };
 
   function renderBGateways(anim = false) {
+    if (bGwTesting) {
+      bGwTesting = null;
+      $('.bw-gw-path-box').classList.remove('is-testing');
+      $('#bgw-test .b-ico')?.classList.remove('bw-spinning');
+    }
+    $('#bgw-test-out').hidden = true;
     renderGatewayExitBar();
     const q = bGwQuery.trim().toLowerCase();
-    const groups = [{ zh: 'SSH 网关', en: 'SSH Gateways' }, { zh: 'SOCKS5 代理', en: 'SOCKS5 Proxies' }];
+    const groups = [
+      { zh: 'SSH 网关', en: 'SSH Gateways' }, { zh: 'SOCKS5 代理', en: 'SOCKS5 Proxies' },
+      ...networks.map(([name]) => ({ zh: name, en: name }))
+    ];
     $('#bw-gw-list').innerHTML = groups.map(grp => {
       const list = bGateways.map((g, idx) => ({ ...g, idx }))
         .filter(g => g.grpZh === grp.zh && (!q || g.name.toLowerCase().includes(q) || g.addr.toLowerCase().includes(q) || g.proto.toLowerCase().includes(q)));
       if (!list.length) return '';
       return `<div class="bw-grp-btn">${bIcon('chevron-down', 'xs')}<span>${en ? grp.en : grp.zh}</span><span class="bw-grp-cnt">${list.length}</span></div>` +
         list.map(g => {
-          const inUse = g.active || g.idx === bGwDefaultExit;
+          const inUse = gatewayInUse(g, g.idx);
           const hopsLabel = t(`${g.hopsCount} 跳`, `${g.hopsCount} ${g.hopsCount > 1 ? 'hops' : 'hop'}`);
-          return `<button class="bw-host-row" data-bgw="${g.idx}" aria-selected="${g.idx === bGwIdx}"><span class="bw-os-tile" style="background:${g.proto === 'SOCKS5' ? 'var(--bw-violet-sub)' : 'var(--bw-blue-sub)'};color:${g.proto === 'SOCKS5' ? 'var(--bw-violet)' : 'var(--bw-blue-txt)'}">${bIcon(g.proto === 'SOCKS5' ? 'globe' : 'square-terminal', 'sm')}</span><div class="bw-host-meta"><span class="bw-host-name">${g.name}${inUse ? ' <span style="color:var(--bw-green);font-size:9px">●</span>' : ''}</span><span class="bw-host-sub">${g.addr}</span></div><span style="font-size:10px;color:var(--bw-muted);white-space:nowrap">${hopsLabel}</span></button>`;
+          return `<button class="bw-host-row" data-bgw="${g.idx}" aria-selected="${g.idx === bGwIdx}"><span class="bw-os-tile" style="background:${g.proto === 'SOCKS5' ? 'var(--bw-violet-sub)' : 'var(--bw-blue-sub)'};color:${g.proto === 'SOCKS5' ? 'var(--bw-violet)' : 'var(--bw-blue-txt)'}">${bIcon(g.proto === 'SSH' ? 'square-terminal' : 'globe', 'sm')}</span><div class="bw-host-meta"><span class="bw-host-name">${g.name}${inUse ? ' <span style="color:var(--bw-green);font-size:9px">●</span>' : ''}</span><span class="bw-host-sub">${g.addr}</span></div><span style="font-size:10px;color:var(--bw-muted);white-space:nowrap">${hopsLabel}</span></button>`;
         }).join('');
     }).join('');
     all('[data-bgw]').forEach(b => b.onclick = () => { bGwIdx = Number(b.dataset.bgw); $('#bgw-test-out').hidden = true; renderBGateways(true); });
 
     const g = bGateways[bGwIdx];
-    const inUse = g.active || bGwIdx === bGwDefaultExit;
-    $('#bgw-ico').innerHTML = bIcon(g.proto === 'SOCKS5' ? 'globe' : 'square-terminal');
+    const inUse = gatewayInUse(g, bGwIdx);
+    $('#bgw-ico').innerHTML = bIcon(g.proto === 'SSH' ? 'square-terminal' : 'globe');
     $('#bgw-ico').style.background = g.proto === 'SOCKS5' ? 'var(--bw-violet-sub)' : 'var(--bw-blue-sub)';
     $('#bgw-ico').style.color = g.proto === 'SOCKS5' ? 'var(--bw-violet)' : 'var(--bw-blue-txt)';
     $('#bgw-name').textContent = g.name;
     $('#bgw-proto').textContent = g.proto;
     $('#bgw-addr').textContent = g.addr;
-    $('#bgw-status').textContent = inUse ? t('● 使用中', '● Active') : t('● 就绪', '● Ready');
+    const disabled = !gatewayEnabled(g);
+    $('#bgw-test').disabled = disabled;
+    $('#bgw-status').textContent = disabled ? t('拓展已关闭', 'Extension off') : inUse ? t('● 使用中', '● Active') : t('● 就绪', '● Ready');
     $('#bgw-status').style.color = inUse ? 'var(--bw-green-txt)' : 'var(--bw-muted)';
 
     $('#bgw-hops').innerHTML = g.hops.map((h, i) =>
@@ -1757,13 +1829,16 @@
     const upHtml = g.upstreamIdx >= 0
       ? `<button type="button" class="bw-upstream-pill" id="bgw-jump-up">${bIcon('square-terminal', 'xs')}<span>${bGateways[g.upstreamIdx].name}</span>${bIcon('chevron-right', 'xs')}</button>`
       : `<span>${t('直连', 'Direct')}</span>`;
-    $('#bgw-cfg').innerHTML =
+    $('#bgw-cfg').innerHTML = g.mesh ?
+      `<div class="bw-sys-row"><span>${g.proto}</span><span>${g.addr}</span></div>
+       <div class="bw-sys-row"><span>${t('拓展功能', 'Extension')}</span><button class="bw-upstream-pill" id="bgw-manage">${t('管理', 'Manage')} ${bIcon('chevron-right', 'xs')}</button></div>` :
       `<div class="bw-sys-row"><span>${t('地址', 'Endpoint')}</span><span>${g.addr}</span></div>` +
       `<div class="bw-sys-row"><span>${t('认证', 'Auth')}</span><span>${en ? g.authEn : g.authZh}</span></div>` +
       `<div class="bw-sys-row"><span>${t('用户名', 'Username')}</span><span>${g.user}</span></div>` +
       `<div class="bw-sys-row"><span>${t('密码', 'Password')}</span><span>—</span></div>` +
       `<div class="bw-sys-row"><span>${t('上游网关', 'Upstream')}</span>${upHtml}</div>` +
       `<div class="bw-sys-row"><span>${t('连接方式', 'Mode')}</span><span>${t('每个目标单独建立连接', 'Per target connection')}</span></div>`;
+    if (g.mesh) $('#bgw-manage').onclick = openExtensions;
     if ($('#bgw-jump-up')) $('#bgw-jump-up').onclick = () => { bGwIdx = g.upstreamIdx; $('#bgw-test-out').hidden = true; renderBGateways(true); };
 
     const refTotal = g.refs.length + (inUse ? 2 : 0);
@@ -1783,10 +1858,16 @@
   }
   $('#bw-gw-search').oninput = e => { bGwQuery = e.target.value; renderBGateways(false); };
   $('#bgw-edit').onclick = () => showBToast(t(`已打开 ${bGateways[bGwIdx].name} 配置（演示只读）`, `${bGateways[bGwIdx].name} config (demo preview)`));
-  $('#bw-add-gw').onclick = () => showBToast(t('桌面端支持新增 SSH / SOCKS5 / WireGuard 网关', 'Add SSH, SOCKS5, or WireGuard gateways in the desktop app'));
+  function openExtensions() {
+    bSetTab = 'extensions';
+    bSetQuery = $('#bw-set-search').value = '';
+    switchBView('themes');
+  }
+  $('#bw-add-gw').onclick = openExtensions;
   $('#bgw-test').onclick = () => {
     if (bGwTesting) return;
-    bGwTesting = true;
+    const test = Symbol();
+    bGwTesting = test;
     const g = bGateways[bGwIdx];
     const out = $('#bgw-test-out'), box = $('.bw-gw-path-box'), btn = $('#bgw-test');
     const hopsToTest = g.hops.slice(1, g.hops.length - 1);
@@ -1801,9 +1882,11 @@
     hopsToTest.forEach((h, idx) => {
       const nodeIdx = idx + 1;
       setTimeout(() => {
+        if (bGwTesting !== test) return;
         $(`[data-hnode="${nodeIdx}"]`)?.classList.add('is-probe');
       }, idx * 360);
       setTimeout(() => {
+        if (bGwTesting !== test) return;
         const ms = 6 + Math.floor(Math.random() * 11);
         totalMs += ms;
         parts.push(`${h.nZh} (${ms} ms)`);
@@ -1815,7 +1898,7 @@
         }
         $(`[data-hlink="${nodeIdx}"]`)?.classList.add('is-ok');
         if (idx === hopsToTest.length - 1) {
-          bGwTesting = false;
+          bGwTesting = null;
           box.classList.remove('is-testing');
           btn.querySelector('.b-ico')?.classList.remove('bw-spinning');
           out.style.color = 'var(--bw-green-txt)';
@@ -1868,7 +1951,7 @@
 
     if (bMcpTab === 'policies') {
       stream.innerHTML =
-        `<div class="bw-mcp-panel-head"><div><strong>${t('访问策略', 'Access Policies')}</strong><div style="font-size:11px;color:var(--bw-muted)">${t('按命令规则决定自动放行或弹出原文等待人工审批', 'Auto-allow read-only checks or pause destructive actions for confirmation')}</div></div></div>` +
+        `<div class="bw-mcp-panel-head"><div><strong>${t('访问策略', 'Access Policies')}</strong><div style="font-size:11px;color:var(--bw-muted)">${t('匹配规则后按策略处理，未命中时沿用密钥权限', 'Matching rules apply. Otherwise the key’s grants apply.')}</div></div></div>` +
         `<div class="bw-mcp-list">${bMcpPolicies.map((p, i) =>
           `<div class="bw-mcp-item"><div style="min-width:0"><div style="display:flex;align-items:center;gap:8px"><strong>${en ? p.nameEn : p.nameZh}</strong><button type="button" class="bw-fwd-pill ${p.action === 'allow' ? 'on' : 'off'}" data-pact="${i}" style="${p.action === 'ask' ? 'background:var(--bw-amber-sub);color:var(--bw-amber-txt)' : ''}">${p.action === 'allow' ? t('策略放行', 'Auto allow') : t('人工审批', 'Manual approval')}</button></div><div class="mono" style="font-size:10.5px;color:var(--bw-muted);margin-top:3px">${p.match}</div></div>` +
           `<button class="bw-switch" data-ptog="${i}" aria-pressed="${p.on}"></button></div>`
@@ -1895,7 +1978,7 @@
       return;
     }
 
-    // Sessions Tab (1:1 mcp-light.png with sidebar + timeline + live logs)
+    // AI sessions and command output
     const totalOps = bMcpSessions.reduce((s, x) => s + x.ops, 0);
     const activeSess = bMcpSessions.filter(s => s.live);
     const recentSess = bMcpSessions.filter(s => !s.live);
@@ -1994,7 +2077,7 @@
   $('#bap-deny').onclick = () => resolveApproval(false);
   $('#bap-x').onclick = () => resolveApproval(null);
 
-  // Settings & Terminal Color Schemes View (1:1 themes.png + all 6 tabs interactive)
+  // Settings and terminal color schemes
   function renderSettingsView() {
     const q = bSetQuery.trim().toLowerCase();
     all('#bw-set-list .bw-set-item').forEach(btn => {
@@ -2004,6 +2087,40 @@
     });
     const main = $('#bset-main');
     if (!main) return;
+
+    if (bSetTab === 'extensions') {
+      const rows = networks.map(([id, , , zh, english]) => [id, t(zh, english)]);
+      rows.push(['JumpServer', t('在右侧窗格预览托管的 RDP 会话', 'Preview a managed RDP session in the right pane')]);
+      main.innerHTML = `<strong>${t('拓展功能', 'Extensions')}</strong>
+        <span>${t('新安装时默认关闭。此演示已开启 Tailscale 和 JumpServer。', 'Off on a fresh install. This demo starts with Tailscale and JumpServer enabled.')}</span>
+        <div class="bw-set-group">${rows.map(([id, note]) => `
+          <div class="bw-set-row"><div><strong>${id}</strong><small>${note}</small></div>
+            <button class="bw-switch" aria-label="${id}" data-extension="${id}" aria-pressed="${enabled.has(id)}"></button>
+          </div>`).join('')}</div>`;
+      all('[data-extension]').forEach(button => button.onclick = () => {
+        const id = button.dataset.extension;
+        if (enabled.has(id)) enabled.delete(id);
+        else enabled.add(id);
+        button.setAttribute('aria-pressed', String(enabled.has(id)));
+        if (id === 'JumpServer') {
+          const select = $('#bp2-protocol');
+          if (!enabled.has(id) && select.value === id) {
+            select.value = 'SSH';
+            bSplitOpen = false;
+            bMaxPane = 0;
+            focusPane(1);
+            syncPaneLayout();
+          }
+          const managed = select.querySelector('option[value="JumpServer"]');
+          managed.hidden = managed.disabled = !enabled.has(id);
+          renderSecondPane();
+        }
+        showBToast(enabled.has(id)
+          ? t(`已启用 ${id}`, `${id} enabled`)
+          : t(`已关闭 ${id}，保留配置`, `${id} disabled. Settings kept.`));
+      });
+      return;
+    }
 
     if (bSetTab === 'terminal') {
       const s = bSchemes[activeSchemeIdx()];
@@ -2018,7 +2135,7 @@
       const optList = bSchemes.map((sc, i) => `<option value="${i}">${sc.name}</option>`).join('');
 
       main.innerHTML =
-        `<div><div style="font-size:15px;font-weight:620">${t('终端', 'Terminal')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('配色、背景、字体与光标 · 修改立即同步到「分屏终端」', 'Palette, background, font and cursor · Applies live to Split Terminal')}</div></div>` +
+        `<div><div style="font-size:15px;font-weight:620">${t('终端', 'Terminal')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('配色、背景、字体与光标 · 修改立即同步到「混合分屏」', 'Palette, background, font and cursor · Applies live to Split Terminal')}</div></div>` +
         `<div class="bw-set-group"><div class="bw-prev-head"><span>${t('预览', 'Preview')}</span><span class="mono">${s.name} · ${bTermFont} ${(bTermSize + 2).toFixed(1)} / 20 · ${curName}</span></div>` +
         `<div id="bset-preview" style="border-radius:7px;padding:12px 14px;font-family:var(--bw-term-font,var(--mono));font-size:${bTermSize + 0.5}px;line-height:1.65;white-space:pre-wrap;border:1px solid var(--bw-border);background:${bg};color:${fg}">` +
         `<span style="color:${s.p2}">deploy@prod-web-01</span>:<span style="color:${s.p4}">/srv/app</span>$ git status -sb\n<span style="color:${s.p2}">## main...origin/main</span>\n <span style="color:${s.p3}">M</span> config/nginx.conf\n<span style="color:${s.p1}">??</span> scripts/backup.sh\n<span style="color:${s.p2}">deploy@prod-web-01</span>:<span style="color:${s.p4}">/srv/app</span>$${curHtml}</div></div>` +
@@ -2066,24 +2183,26 @@
         `<div><div style="font-size:15px;font-weight:620">${t('外观', 'Appearance')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('切换窗口主题会同步更新整页预览效果', 'Switching theme updates the full preview live')}</div></div>` +
         `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('主题模式', 'Theme Mode')}</strong><small>${t('浅色与深色分别使用独立优化的配色层级', 'Tuned light and dark color hierarchies')}</small></div><div class="bw-seg"><button type="button" data-apptheme="light" aria-pressed="${theme === 'light'}">${t('浅色', 'Light')}</button><button type="button" data-apptheme="dark" aria-pressed="${theme === 'dark'}">${t('深色', 'Dark')}</button></div></div>` +
         `<div class="bw-set-row"><div><strong>${t('界面语言', 'Language')}</strong></div><div class="bw-seg"><button type="button" data-applang="zh" aria-pressed="${!en}">简体中文</button><button type="button" data-applang="en" aria-pressed="${en}">English</button></div></div></div>`;
-      all('[data-apptheme]').forEach(b => b.onclick = () => { theme = b.dataset.apptheme; renderAll(false); });
+      all('[data-apptheme]').forEach(b => b.onclick = () => chooseTheme(b.dataset.apptheme));
       all('[data-applang]').forEach(b => b.onclick = () => { en = b.dataset.applang === 'en'; renderAll(false); });
       return;
     }
 
     if (bSetTab === 'general') {
-      main.innerHTML =
-        `<div><div style="font-size:15px;font-weight:620">${t('通用', 'General')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('会话重连与标签恢复行为', 'Session reconnection and tab restoration')}</div></div>` +
-        `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('断线自动重连', 'Auto-reconnect sessions')}</strong><small>${t('网络抖动恢复后自动重连并恢复端口转发', 'Restore shell and port forwards after transient drops')}</small></div><button class="bw-switch" id="bset-reconn" aria-pressed="${bSetAutoReconnect}"></button></div>` +
-        `<div class="bw-set-row"><div><strong>${t('启动时恢复上次标签', 'Restore tabs on launch')}</strong><small>${t('仅恢复主机标签列表，点击后再发起 SSH 握手', 'Restores layout without auto-dialing hosts')}</small></div><span class="mono" style="color:var(--bw-sec)">${t('已启用', 'Enabled')}</span></div></div>`;
-      $('#bset-reconn').onclick = () => { bSetAutoReconnect = !bSetAutoReconnect; renderSettingsView(); };
+      const label = t('启动时恢复会话', 'Restore sessions on launch');
+      main.innerHTML = `<strong>${t('通用', 'General')}</strong>
+        <div class="bw-set-group"><div class="bw-set-row"><div><strong>${label}</strong>
+          <small>${t('恢复上次的布局，手动连接后继续工作。', 'Restore the layout and reconnect manually.')}</small></div>
+          <button class="bw-switch" id="bset-restore" aria-label="${label}" aria-pressed="${bRestoreTabs}"></button>
+        </div></div>`;
+      $('#bset-restore').onclick = () => { bRestoreTabs = !bRestoreTabs; renderSettingsView(); };
       return;
     }
 
     if (bSetTab === 'transfers') {
       main.innerHTML =
         `<div><div style="font-size:15px;font-weight:620">${t('文件传输', 'Transfers')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('SFTP / FTP / FTPS 并发队列策略', 'SFTP / FTP / FTPS queue policy')}</div></div>` +
-        `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('最大并发任务数', 'Max concurrent transfers')}</strong><small>${t('同一主机复用既有 SSH 通道', 'Reuses active SSH transport per host')}</small></div><div class="bw-stepper"><button type="button" id="bset-c-dec">−</button><span class="mono">${bSetMaxConc}</span><button type="button" id="bset-c-inc">+</button></div></div>` +
+        `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('最大并发任务数', 'Max concurrent transfers')}</strong><small>${t('限制同时运行的传输任务数', 'Limit simultaneous transfers')}</small></div><div class="bw-stepper"><button type="button" id="bset-c-dec">−</button><span class="mono">${bSetMaxConc}</span><button type="button" id="bset-c-inc">+</button></div></div>` +
         `<div class="bw-set-row"><div><strong>${t('同名文件冲突', 'On file conflict')}</strong></div><span style="color:var(--bw-sec)">${t('每次询问', 'Ask every time')}</span></div></div>`;
       $('#bset-c-dec').onclick = () => { bSetMaxConc = Math.max(1, bSetMaxConc - 1); renderSettingsView(); };
       $('#bset-c-inc').onclick = () => { bSetMaxConc = Math.min(8, bSetMaxConc + 1); renderSettingsView(); };
@@ -2094,28 +2213,29 @@
       main.innerHTML =
         `<div><div style="font-size:15px;font-weight:620">${t('密钥与凭据', 'Vault & Keys')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('本地加密 Vault · 零云端同步、零遥测', 'Local encrypted Vault · Zero cloud sync, zero telemetry')}</div></div>` +
         `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('应用启动密码锁', 'Startup master password')}</strong><small>${t('打开 Burrow 时输入主密码解锁本地密钥库', 'Unlock local vault with master password on launch')}</small></div><button class="bw-switch" id="bset-vlock" aria-pressed="${bSetVaultLock}"></button></div>` +
-        `<div class="bw-set-row"><div><strong>${t('加密算法', 'Cipher')}</strong></div><span class="mono" style="color:var(--bw-sec)">Argon2id + AES-256-GCM</span></div>` +
+        `<div class="bw-set-row"><div><strong>${t('加密算法', 'Cipher')}</strong></div><span class="mono" style="color:var(--bw-sec)">XChaCha20-Poly1305</span></div>` +
         `<div class="bw-set-row"><div><strong>${t('托管私钥', 'Managed keys')}</strong></div><span class="mono" style="color:var(--bw-sec)">3 keys (ed25519)</span></div></div>`;
       $('#bset-vlock').onclick = () => { bSetVaultLock = !bSetVaultLock; renderSettingsView(); };
       return;
     }
 
     main.innerHTML =
-      `<div><div style="font-size:15px;font-weight:620">${t('关于 Burrow', 'About Burrow')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('原生 Go 核心 SSH 工作区', 'Native Go core SSH workspace')}</div></div>` +
+      `<div><div style="font-size:15px;font-weight:620">${t('关于 Burrow', 'About Burrow')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('原生远程工作区', 'Native remote workspace')}</div></div>` +
       `<div class="bw-set-group"><div class="bw-set-row"><span>${t('当前版本', 'Version')}</span><span class="mono">v${release}</span></div>` +
       `<div class="bw-set-row"><span>${t('开源协议', 'License')}</span><span class="mono">MIT</span></div>` +
       `<div class="bw-set-row"><span>GitHub</span><a href="${repo}" style="color:var(--bw-blue-txt)">zeroy1024/Burrow ↗</a></div></div>`;
   }
-  all('#bw-set-list .bw-set-item').forEach(btn => btn.onclick = () => { bSetTab = btn.dataset.settab; renderSettingsView(); });
+  all('#bw-set-list .bw-set-item').forEach(btn => btn.onclick = () => { bSetTab = btn.dataset.settab; renderSettingsView(); renderSimLaunchCard(); });
   $('#bw-set-search').oninput = e => { bSetQuery = e.target.value; renderSettingsView(); };
 
-  // In-window keyboard shortcuts (Cmd/Ctrl+1, Cmd/Ctrl+2, Cmd/Ctrl+F when focused inside Burrow window)
+  // Match the desktop shortcuts while the demo has focus.
   window.addEventListener('keydown', e => {
     const inWin = simFsOpen || winEl.contains(document.activeElement);
-    if (!inWin || !(e.metaKey || e.ctrlKey)) return;
-    if (e.key === '1' && bView === 'ssh') { e.preventDefault(); focusPane(1, true); }
-    else if (e.key === '2' && bView === 'ssh') { e.preventDefault(); if (!bSplitOpen) { bSplitOpen = true; bMaxPane = 0; syncPaneLayout(); } focusPane(2, true); }
-    else if (e.key.toLowerCase() === 'f') {
+    if (!inWin) return;
+    const paneShortcut = e.metaKey || e.altKey;
+    if (paneShortcut && e.key === '1' && bView === 'ssh') { e.preventDefault(); focusPane(1, true); }
+    else if (paneShortcut && e.key === '2' && bView === 'ssh') { e.preventDefault(); if (!bSplitOpen) { bSplitOpen = true; bMaxPane = 0; syncPaneLayout(); } focusPane(2, true); }
+    else if ((e.metaKey || (e.ctrlKey && e.shiftKey)) && e.key.toLowerCase() === 'f') {
       const target = bView === 'ssh' ? $('#bw-host-search') : bView === 'files' ? $('#bw-file-search') : bView === 'gateway' ? $('#bw-gw-search') : bView === 'themes' ? $('#bw-set-search') : null;
       if (target) { e.preventDefault(); target.focus(); target.select(); }
     }
@@ -2128,16 +2248,18 @@
     finishTypewriter();
     root.dataset.theme = theme;
     root.lang = en ? 'en' : 'zh-Hans';
-    document.title = en ? 'Burrow — Native SSH workspace' : 'Burrow — 原生 SSH 工作区';
+    document.title = en ? 'Burrow — SSH, RDP and VNC workspace' : 'Burrow — SSH、RDP 与 VNC 远程工作区';
+    $('meta[name="description"]').content = t(
+      'Burrow 是 macOS、Windows 和 Linux 上的原生远程工作区。并排使用 SSH、RDP 和 VNC，通过 JumpServer 访问资产，传输文件并管理本机 MCP 权限。',
+      'A native workspace for macOS, Windows and Linux. Combine SSH, RDP and VNC, reach JumpServer assets, transfer files and manage local MCP access.'
+    );
     i18nNodes.forEach(([el, zh, english]) => { el.innerHTML = en ? english : zh; });
-    labels.forEach(([el, zh, english]) => { el.ariaLabel = en ? english : zh; });
-    all('[data-ph-en]').forEach(el => {
-      if (!el.dataset.phZh) el.dataset.phZh = el.placeholder;
-      el.placeholder = en ? el.dataset.phEn : el.dataset.phZh;
-    });
+    translatedAttrs.forEach(([el, attr, zh, english]) => el.setAttribute(attr, t(zh, english)));
     const docFile = name => repo + '/blob/main/' + name + (en ? '.md' : '.zh.md');
     const docs = {
       readme: docFile('README') + (en ? '#guides' : '#使用文档'),
+      remote: docFile('docs/remote-sessions'),
+      extensions: docFile('docs/extensions'),
       mcp: docFile('docs/mcp'),
       storage: docFile('docs/storage'),
       architecture: docFile('README') + (en ? '#architecture' : '#项目架构'),
@@ -2150,10 +2272,10 @@
     $('#bs-cores').textContent = en ? '8 cores' : '8 核';
     $('#bs-peak').textContent = t('峰值 ', 'Peak ') + Math.max(...bWave) + '%';
     renderWorkflow();
-    preloadWfImages();
-    renderSimLaunchCard();
-    preloadSimLaunchImages();
+    preloadShots();
+    if (dlg.open) setShot(dlgImg, dlg.dataset.shot);
     renderPillars();
+    renderSecondPane();
     syncPaneLayout();
     selectBHost(bHostId);
     renderBFwds();
@@ -2163,14 +2285,24 @@
     renderBMcp();
     renderSettingsView();
     renderApTimer();
-    syncPanelsForViewport();
+    syncResponsivePanels();
     if (simFsOpen) layoutFsStage();
     requestAnimationFrame(() => { moveRailPill(); syncAllGlides(); window.BurrowMatrix?.rebuild(); });
     if (retype) startTypewriter();
   }
 
   $('#lang-btn').onclick = () => { en = !en; renderAll(true); };
-  $('#theme-btn').onclick = () => { theme = theme === 'dark' ? 'light' : 'dark'; renderAll(false); };
+  function chooseTheme(next) {
+    followSystem = false;
+    theme = next;
+    renderAll(false);
+  }
+  $('#theme-btn').onclick = () => chooseTheme(theme === 'dark' ? 'light' : 'dark');
+  systemDark.addEventListener('change', e => {
+    if (!followSystem) return;
+    theme = e.matches ? 'dark' : 'light';
+    renderAll(false);
+  });
 
   const more = $('#more-dl'), pop = $('#dl-pop');
   more.onclick = e => { e.stopPropagation(); const open = pop.hidden; pop.hidden = !open; more.setAttribute('aria-expanded', String(open)); };
@@ -2180,14 +2312,17 @@
   });
 
   const dlg = $('#lightbox'), dlgImg = $('#dlg-img'), dlgTitle = $('#dlg-title');
-  const openBox = (src, title) => { dlgImg.src = src; dlgTitle.textContent = title; dlg.showModal(); };
-  $('#wf-viewport').onclick = () => openBox(wfCurrentSrc, en ? wfData[wfIdx].en : wfData[wfIdx].zh);
-  all('[data-zoom]').forEach(btn => btn.onclick = () => {
-    const k = btn.dataset.zoom;
-    if (k === 'approval') openBox(shotPath('approval'), en ? 'MCP Approval Prompt' : 'MCP 人工审批弹窗');
-    else if (k === 'mcp') openBox(shotPath(theme === 'dark' ? 'mcp' : 'mcp-light'), en ? 'AI Sessions' : 'MCP 实时会话');
-    else openBox(shotPath(theme === 'dark' ? 'gateway-dark' : 'gateway'), en ? 'Connection Gateways' : '连接网关');
-  });
+  function openBox(key, title) {
+    dlg.dataset.shot = key;
+    setShot(dlgImg, key);
+    dlgTitle.textContent = title;
+    dlg.showModal();
+  }
+  $('#wf-viewport').onclick = () => {
+    const item = wfData[wfIdx];
+    openBox(item.key, t(item.zh, item.en));
+  };
+  all('[data-zoom]').forEach(btn => btn.onclick = () => openBox(btn.dataset.zoom, btn.querySelector('img').alt));
   $('#dlg-close').onclick = () => dlg.close();
   dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
 

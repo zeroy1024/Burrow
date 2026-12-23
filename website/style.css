@@ -488,8 +488,9 @@ code, .mono { font-family: var(--mono); }
 .route-pills {
   position: relative;
   display: inline-flex;
+  justify-content: center;
   padding: 3px;
-  border-radius: 999px;
+  border-radius: 16px;
   background: var(--card);
   border: 1px solid var(--line);
   gap: 2px;
@@ -511,7 +512,7 @@ code, .mono { font-family: var(--mono); }
 .route-pills button {
   position: relative;
   z-index: 1;
-  padding: 5px 12px;
+  padding: 5px 7px;
   border-radius: 999px;
   font-size: 12.5px;
   font-weight: 530;
@@ -626,31 +627,31 @@ code, .mono { font-family: var(--mono); }
   cursor: zoom-in;
 }
 .mcp-back img { width: 100%; height: auto; display: block; border-radius: inherit; }
-/* Pixel-exact framing of the genuine approval modal box (x=760..2120, y=216..828 in 2880x1800) */
+/* Frame the approval dialog at (760,216) within the 2880 × 1800 capture. */
 .mcp-front {
   position: absolute;
   right: 0;
   bottom: 0;
   z-index: 2;
   width: 68%;
-  aspect-ratio: 1360 / 612;
+  aspect-ratio: 1360 / 578;
   border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), var(--shadow-win);
   cursor: zoom-in;
-  background: #222222;
+  background: var(--card);
 }
 .mcp-front img {
   position: absolute;
   max-width: none;
   width: 212.1%;
   left: -56.0%;
-  top: -35.4%;
+  top: -37.4%;
   pointer-events: none;
 }
 
 /* ======================================================
-   SCREEN 4: INTERACTIVE CLIMAX — 1:1 PURE HTML NATIVE BURROW APP
+   SCREEN 4: INTERACTIVE WORKSPACE
    ====================================================== */
 #sim-sec {
   padding: 96px 0 88px;
@@ -696,7 +697,7 @@ code, .mono { font-family: var(--mono); }
   border: 1px solid var(--line);
 }
 
-/* Mobile & Tablet Portrait preview launcher + Fullscreen 1:1 Landscape Host */
+/* Mobile & Tablet Portrait preview launcher + Fullscreen Landscape Host */
 .sim-launch-card {
   display: none;
   position: relative;
@@ -836,7 +837,7 @@ html.sim-fs-lock, html.sim-fs-lock body { overflow: hidden !important; }
   transition: background-color .22s;
 }
 
-/* Official Burrow Radix Design Tokens (1:1 HTML recreation) */
+/* Official Burrow Radix Design Tokens */
 .burrow-win {
   --bw-window: #e8e8e8;
   --bw-card: #ffffff;
@@ -1013,6 +1014,19 @@ html.sim-fs-lock, html.sim-fs-lock body { overflow: hidden !important; }
 .bw-panes.max-p1 #bw-pane-2, .bw-panes.max-p1 .bw-split-handle { display: none; }
 .bw-panes.max-p2 #bw-pane-1, .bw-panes.max-p2 .bw-split-handle { display: none; }
 .bw-pane { border-radius: 10px; border: 1px solid var(--bw-border); display: flex; flex-direction: column; min-height: 0; overflow: hidden; transition: border-color .14s, box-shadow .14s, background-color .24s, color .24s; }
+#bp2-protocol {
+  flex: none;
+  font: inherit;
+  color: var(--bw-blue-txt);
+  background: var(--bw-blue-sub);
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+#bp2-desktop { flex: 1; width: 100%; min-height: 0; object-fit: contain; background: var(--bw-sunken); }
+#bp2-mode { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#bgw-test:disabled { opacity: .5; cursor: default; }
 .bw-pane.focused { border-color: var(--bw-blue-ring); box-shadow: 0 0 0 .5px var(--bw-blue-ring); }
 .bw-pane-head { height: 32px; flex: none; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid rgba(128,128,128,.16); font-size: 11.5px; }
 .bw-pane-left { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
@@ -1529,7 +1543,7 @@ dialog::backdrop { background: rgba(10, 12, 16, .88); backdrop-filter: blur(8px)
   .gw-theater-shot { padding: 0 24px 28px; }
   .mcp-theater { grid-template-columns: minmax(0, 1fr); gap: 28px; padding: 28px 24px; }
 
-  /* Interactive Demo: show 16:10 desktop preview launcher; tap opens 1:1 fullscreen landscape PC window */
+  /* Interactive Demo: show 16:10 desktop preview launcher; tap opens the fullscreen demo */
   #sim-sec { padding: 72px 0; }
   .stage-cradle { padding: 14px; border-radius: 20px; }
   .sim-launch-card { display: block; }
@@ -1662,7 +1676,7 @@ dialog::backdrop { background: rgba(10, 12, 16, .88); backdrop-filter: blur(8px)
   .burrow-win, .rv-item, #gw-pillar .shot-frame, #mcp-pillar .policy-row, #mcp-pillar .mcp-back, #mcp-pillar .mcp-front, .final-cta .final-icon, .wf-body, .wf-step p, .wf-step::before {
     transition: none !important; animation: none !important;
   }
-  .burrow-win, .rv-item, #gw-pillar .shot-frame, #mcp-pillar .policy-row, #mcp-pillar .mcp-back, #mcp-pillar .mcp-front, .final-cta .final-icon {
+  .burrow-win:not(.sim-fs-active), .rv-item, #gw-pillar .shot-frame, #mcp-pillar .policy-row, #mcp-pillar .mcp-back, #mcp-pillar .mcp-front, .final-cta .final-icon {
     opacity: 1 !important; transform: none !important;
   }
 }

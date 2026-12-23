@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh.md)
 
-2026-12-17，macOS arm64，Go 1.27.4，Cargo 1.100.1。对应[架构与实施计划](../../docs/remote-sessions.zh.md)。**四条本地验证均通过。** 本页保留最初四个探针的证据边界。后续实现、隔离预览包、真实 Docker 服务和剩余验收见[远程会话配置与验收](../../docs/remote-sessions-validation.zh.md)。
+2026-12-17，macOS arm64，Go 1.27.4，Cargo 1.100.1。对应[原始实施计划](../../docs/archive/remote-sessions-plan.zh.md)。**四条本地验证均通过。** 本页保留最初四个探针的证据边界。后续 Docker 联测见[历史结果](../../docs/archive/remote-sessions-results.zh.md)，现行步骤见[开发与验收](../../docs/remote-sessions-validation.zh.md)。
 
 ## 复验
 

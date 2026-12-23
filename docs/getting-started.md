@@ -2,19 +2,19 @@
 
 [English](getting-started.md) | [简体中文](getting-started.zh.md)
 
-SSH, file transfers and SSH / SOCKS5 gateways are built in. Open **Settings → [Plugins](plugins.md)** for overlay networks, JumpServer, direct RDP or direct VNC.
+SSH, RDP, VNC and file transfers are ready to use. On a fresh install, enable JumpServer and any of the four private network gateways you need under **Settings → [Extensions](extensions.md)**.
 
 ## Run the app
 
-macOS requires version 13 or later. See [platform support](platform-support.md) for Windows build entry points and native acceptance scope, and [mise.toml](../mise.toml) for source run and packaging tasks.
+Download the installer for macOS 13+, Windows or Linux from [Releases](https://github.com/zeroy1024/Burrow/releases). See [platform support](platform-support.md) for architectures, signing and testing status.
 
-The first launch has no preset hosts or file sites. The app provides SSH, File Transfer, Gateways, MCP, and Settings pages. Switching pages preserves established connections and background transfers.
+Burrow starts with no saved hosts or file sites. Connections and background transfers continue as you switch between Remote sessions, File transfer, Gateways, MCP and Settings.
 
 Choose English, Simplified Chinese, or System in **Settings → General → Language**. Changes apply immediately without resetting connections, transfers, or form state. Raw system and remote diagnostics, user input, and historical free text retain their original content.
 
 ## Create your first SSH session
 
-1. Open SSH and use the add action or `⌘N` to create a session.
+1. Click **+** in **Remote sessions** and create an SSH session. Use `⌘N` on macOS or `Ctrl+Shift+N` on Windows and Linux.
 2. Enter a name, host address, port, and username. Choose password, private key, or SSH agent authentication. You can create a group in the form.
 3. Optionally choose **Test connection** to check authentication and reachability, then **Save Only** or **Save and Connect**. Testing contacts the server and follows the same host trust rules as a normal connection.
 4. For an unknown host key, verify the fingerprint before trusting it. Changed or revoked host keys are rejected.
@@ -24,10 +24,10 @@ A single sidebar click focuses an entry; a double-click opens an independent ses
 
 ## Use splits and tabs
 
-- Select a connected SSH pane and use the split button or `⌘D` to create an independent Shell on the same SSH connection.
-- Drag panes or tabs to regroup them. Moving a pane preserves its terminal and connection.
+- Select a connected regular SSH pane. Use the split button, `⌘D` on macOS or `Ctrl+Shift+D` on Windows and Linux to start another shell on that connection.
+- Drag a tab to a dashed drop target to combine up to four panes. Mix [SSH, RDP, VNC and JumpServer sessions](remote-sessions.md) without reconnecting.
 - Use maximize to show one pane, or close to end that pane's session.
-- `⌘1` through `⌘4` select panes first in a split workspace. `Ctrl+Tab` and `Ctrl+Shift+Tab` always switch tabs.
+- `⌘1`–`⌘4` on macOS or `Alt+1`–`Alt+4` on Windows and Linux select panes first. `Ctrl+Tab` and `Ctrl+Shift+Tab` always cycle tabs.
 
 Closing one Shell does not close other Shells on its connection. More bindings are listed under [default shortcuts](session-settings.md#default-shortcuts).
 
@@ -38,13 +38,16 @@ Closing one Shell does not close other Shells on its connection. More bindings a
 3. Set initial local and remote directories, then save and connect.
 4. Drag files or directories between the panes to upload or download. Manage the current tab's tasks in the transfer panel below.
 
-SSH and file catalogs are independent. Matching names or addresses do not synchronize edits or deletion. See [file management and transfers](file-transfer.md) for pausing, conflicts, and recovery after quitting.
+Remote sessions and file sites have separate catalogs. Matching names or addresses do not synchronize edits or deletion. See [file management and transfers](file-transfer.md) for pausing, conflicts, and recovery after quitting.
 
 ## Close and restore
 
 By default, closing the main window quits the app: it saves the workspace and preferences, stops MCP, pauses and saves transfers, and closes all session connections. macOS, Windows, and Linux use the same behavior. The last-tab action is configured separately in Settings.
 
-In **Settings → General → Background running**, choose whether closing the main window quits or runs in the background. Background running hides the window while keeping enabled MCP, connections, transfers, and the currently unlocked credentials active. The menu bar / tray icon is shown by default and can be hidden when closing the window is set to quit; background running requires the icon. On macOS and Windows, clicking it opens a panel: start or stop MCP, click its listening address to copy the full endpoint, and see today’s call count, list this run’s AI sessions (click one to open its read-only view under MCP), list connected SSH sessions from every tab with their latency (click one to jump to it), follow active transfers, and open Burrow, Settings, or quit. Right-clicking (or Control-clicking on macOS) still shows the native menu. Linux trays only support menus, so clicking the icon there shows the native menu. Launching Burrow again brings the existing window forward. Authentication requests show the window when user input is needed. On Linux, tray support requires `libayatana-appindicator3` and a desktop panel that displays AppIndicator icons; tray creation failures are reported and the window stays accessible.
+Choose **Settings → General → Background running** to hide the window on close. MCP, connections and transfers stay active and credentials remain unlocked. Background mode requires the menu bar or tray icon. Launch Burrow again to show its window.
+
+- **macOS and Windows** offer a popover to toggle MCP, copy its endpoint, review pending requests and check transfers. The summaries open Remote sessions or AI sessions. Hover over the 24-hour chart for hourly calls and issues. Click it to open the audit log. Right-click the icon for the system menu.
+- **Linux** provides a tray menu only. It needs `libayatana-appindicator3` and an AppIndicator-compatible panel. The window stays accessible if the icon cannot be created.
 
 macOS has two independent options, both off by default. **Hide Dock icon** hides Burrow from the Dock when the main window runs in the background and restores it when the window reopens. **⌘Q only closes the window** makes Cmd+Q hide the main window while Burrow stays in the menu bar and enabled MCP, connections, and transfers keep running. The latter option requires the menu bar icon regardless of the window-close setting; the app menu shows **Run in background** with the Cmd+Q shortcut. Neither option appears on Windows or Linux.
 

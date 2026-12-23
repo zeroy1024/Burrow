@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 626" width="1040" height="626" role="img" aria-labelledby="title description" xml:lang="zh-Hans">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 696" width="1040" height="696" role="img" aria-labelledby="title description" xml:lang="zh-Hans">
   <title id="title">Burrow 整体架构</title>
-  <desc id="description">桌面界面与本机 MCP 服务通过应用层协调四个独立服务，底层负责网络协议、文件与存储。领域模型和界面主题各自独立。</desc>
+  <desc id="description">桌面界面与本机 MCP 服务通过应用层协调六个独立服务，底层负责网络协议、文件与存储。领域模型和界面主题各自独立。</desc>
   <style>
     text { font: 600 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #15283f }
     .row { font-size: 20px }
@@ -22,7 +22,7 @@
       .icon, .flow { stroke: #6cb7ff }
     }
   </style>
-  <rect class="canvas" x="1" y="1" width="1038" height="624" rx="22"/>
+  <rect class="canvas" x="1" y="1" width="1038" height="694" rx="22"/>
 
   <text class="code" x="26" y="60">L4</text>
   <text class="row" x="26" y="89">用户入口</text>
@@ -55,38 +55,41 @@
   <text class="caption" x="636" y="214">密钥权限 · 访问策略 · 人工审批 · 审计</text>
   <path class="flow" d="M604 240v22m-6-6 6 6 6-6"/>
 
-  <text class="code" x="26" y="304">L2 · service</text>
-  <text class="row" x="26" y="333">业务服务</text>
-  <rect class="box" x="192" y="268" width="824" height="90" rx="15"/>
-  <path class="rule" d="M604 283v60"/>
-  <path class="rule" d="M398 283v60m412-60v60"/>
+  <text class="code" x="26" y="339">L2 · service</text>
+  <text class="row" x="26" y="368">业务服务</text>
+  <rect class="box" x="192" y="268" width="824" height="160" rx="15"/>
+  <path class="rule" d="M467 280v136m274-136v136M210 348h788"/>
   <g text-anchor="middle">
-    <text x="295" y="306">主机与网关</text>
-  <text class="code" x="295" y="336">catalog</text>
-    <text x="501" y="306">连接与会话</text>
-  <text class="code" x="501" y="336">conn</text>
-    <text x="707" y="306">传输队列</text>
-  <text class="code" x="707" y="336">transfer</text>
-    <text x="913" y="306">主机监控</text>
-  <text class="code" x="913" y="336">monitor</text>
+    <text x="329" y="302">主机与网关</text>
+    <text class="code" x="329" y="329">catalog</text>
+    <text x="604" y="302">连接与统一传输层</text>
+    <text class="code" x="604" y="329">conn</text>
+    <text x="879" y="302">文件传输</text>
+    <text class="code" x="879" y="329">transfer</text>
+    <text x="329" y="382">主机监控</text>
+    <text class="code" x="329" y="409">monitor</text>
+    <text x="604" y="382">远程桌面</text>
+    <text class="code" x="604" y="409">remotedesktop</text>
+    <text x="879" y="382">托管资产</text>
+    <text class="code" x="879" y="409">jumpserver</text>
   </g>
-  <path class="flow" d="M604 362v22m-6-6 6 6 6-6"/>
+  <path class="flow" d="M604 432v22m-6-6 6 6 6-6"/>
 
-  <text class="code" x="26" y="426">L1 · infra</text>
-  <text class="row" x="26" y="455">基础设施</text>
-  <rect class="box" x="192" y="390" width="824" height="90" rx="15"/>
-  <path class="rule" d="M604 405v60"/>
-  <text x="218" y="428">网络协议</text>
-  <text class="caption" x="218" y="458">SSH · SFTP · FTP / FTPS · WireGuard</text>
-  <text x="636" y="428">本地文件与存储</text>
-  <text class="caption" x="636" y="458">文件系统 · SQLite · Vault · 数据迁移</text>
+  <text class="code" x="26" y="496">L1 · infra</text>
+  <text class="row" x="26" y="525">基础设施</text>
+  <rect class="box" x="192" y="460" width="824" height="90" rx="15"/>
+  <path class="rule" d="M604 475v60"/>
+  <text x="218" y="498">网络协议</text>
+  <text class="caption" x="218" y="528">SSH · SFTP · FTP(S) · RDP · VNC</text>
+  <text x="636" y="498">本地文件与存储</text>
+  <text class="caption" x="636" y="528">文件系统 · SQLite · Vault · 数据迁移</text>
 
-  <path class="rule" d="M26 506h990"/>
-  <text class="row" x="26" y="565">基础模块</text>
-  <rect class="box" x="192" y="530" width="404" height="72" rx="13"/>
-  <rect class="box" x="612" y="530" width="404" height="72" rx="13"/>
-  <text x="218" y="558">领域模型</text>
-  <text class="code" x="218" y="588">L0 · domain</text>
-  <text x="636" y="558">界面与终端主题</text>
-  <text class="code" x="636" y="588">design</text>
+  <path class="rule" d="M26 576h990"/>
+  <text class="row" x="26" y="635">基础模块</text>
+  <rect class="box" x="192" y="600" width="404" height="72" rx="13"/>
+  <rect class="box" x="612" y="600" width="404" height="72" rx="13"/>
+  <text x="218" y="628">领域模型</text>
+  <text class="code" x="218" y="658">L0 · domain</text>
+  <text x="636" y="628">界面与终端主题</text>
+  <text class="code" x="636" y="658">design</text>
 </svg>

@@ -4,7 +4,7 @@
 
 ## Saved catalogs and running sessions
 
-SSH and File Transfer maintain their own entries, groups, order, and collapsed state. Both catalogs may contain entries with the same name without affecting each other.
+Remote sessions and File transfer each keep their own entries, groups, order and collapsed state. Drag to reorder or nest groups up to three levels deep. See [Remote sessions](remote-sessions.md) for desktops and managed assets.
 
 **Quick add to SFTP…** on an SSH host and **Quick add to SSH…** on an SFTP site open a new-session form for the other protocol. They prefill the name, address, original port, username, authentication, private key, and connection gateway. Protocol-specific fields use new-session defaults. Saving creates an independent ID and password credential; a managed private key continues to reference the same key. FTP / FTPS does not offer this action.
 
@@ -14,7 +14,7 @@ When deleting a saved host or site, the confirmation lists related transfers wit
 
 ## SSH port forwarding
 
-Open **Port forwarding** from the SSH title bar to manage the current connection's rules. The dock is hidden by default and can open alongside server monitoring. Terminal panes that share one SSH connection also share its forwarding rules.
+Focus a regular SSH pane to show Port forwarding and Server monitoring in the title bar. Both can be open at once. Panes on the same SSH connection share forwarding rules.
 
 Local forwarding connects one local port to a fixed destination. The SOCKS5 proxy accepts TCP destinations chosen by the application and passes hostnames to the SSH side. Both let you set a local IPv4 or IPv6 listen address and a port from 1024 to 65535. New rules prefill `127.0.0.1`, and existing rules with no address use that default. `0.0.0.0` binds all IPv4 interfaces, and `::` binds all IPv6 interfaces. For wildcard listeners, clients connect to a reachable address of the local machine. The SOCKS5 proxy uses no client authentication. The destination test checks whether the current SSH connection can open a TCP channel to the target.
 
@@ -22,11 +22,11 @@ Hiding the dock, changing pages, or moving Burrow to the tray keeps forwarding a
 
 ## Connection gateways
 
-Creation menus show enabled providers. Install and enable providers in [Settings → Plugins](plugins.md).
+SSH jump hosts and SOCKS5 proxies are always available. Enable additional tunnel and network protocols in **Settings → [Extensions](extensions.md)**.
 
 Open **Gateways** below File Transfer in the app rail. Click **+** in the sidebar and choose a protocol under **Jump hosts and proxies** (SSH, SOCKS5) or **Tunnels and networks** (WireGuard, EasyTier, ZeroTier, Tailscale). When adding or editing a gateway, use the **Protocol** menu to switch types. Switching back restores the draft while the dialog stays open. The sidebar groups gateways by type and supports search, resizing and collapse. Select a gateway to see its route, settings and references on the right. After adding a gateway, use the top of the right pane to set the app default and view its resolved route.
 
-On this page, `⌘N` (`Ctrl+N` on Windows/Linux) opens the new gateway form with SSH selected. Press `⌘F` to search gateways. Session close and switch shortcuts do not operate on background terminal tabs.
+In Gateways, press `⌘N` to add a gateway and `⌘F` to search. On Windows and Linux, use `Ctrl+Shift+N` and `Ctrl+Shift+F`. New gateways default to SSH.
 
 Hosts and file sites can follow the app default, connect directly, or use a specific gateway. The initial app default is direct. Edits affect later connections; running sessions and transfers retain their captured routes and credential versions. Terminals, file browsing, background transfers, connection tests, and MCP share the same routing rules. Gateway failure is reported; it does not silently switch to a direct connection.
 
@@ -73,6 +73,7 @@ Settings apply immediately and save after a short debounce. Save failures are re
 | Terminal | [Fonts, colors, and cursor](terminal-themes.md) |
 | File Transfer | Default local directory, concurrency, and name conflict policy |
 | Keyboard Shortcuts | Record bindings by group; Esc or clicking elsewhere cancels, Delete clears; replace conflicts or reset individual/all bindings |
+| [Extensions](extensions.md) | Network gateway and JumpServer switches |
 | Keys & Credentials | Startup unlock, password changes, managed keys, and saved credentials |
 | About | Version and open source licenses |
 
@@ -84,21 +85,22 @@ System reduced transparency disables app translucency. Settings supports search.
 
 ## Default shortcuts
 
-| Action | Default binding |
-|---|---|
-| New session on the current page | `⌘N` |
-| Close the current pane or tab | `⌘W` |
-| Reopen a closed tab | `⌘⇧T` |
-| Select pane or tab 1–4 | `⌘1`–`⌘4` |
-| Previous / next pane or tab | `⌘[` / `⌘]` |
-| Always select previous / next tab | `Ctrl+Shift+Tab` / `Ctrl+Tab` |
-| Toggle sidebar | `⌘\` |
-| SSH / File Transfer page | `⌘⌥1` / `⌘⌥2` |
-| Split SSH pane | `⌘D` |
-| Search current page | `⌘F` |
-| Open Settings | `⌘,` |
+| Action | macOS | Windows / Linux |
+|---|---|---|
+| New session on the current page | `⌘N` | `Ctrl+Shift+N` |
+| Close the current pane or tab | `⌘W` | `Ctrl+Shift+W` |
+| Reopen a closed tab | `⌘⇧T` | `Ctrl+Shift+T` |
+| Select pane or tab 1–4 | `⌘1`–`⌘4` | `Alt+1–Alt+4` |
+| Previous / next pane or tab | `⌘[` / `⌘]` | `Ctrl+Shift+[` / `Ctrl+Shift+]` |
+| Always select previous / next tab | `Ctrl+Shift+Tab` / `Ctrl+Tab` | `Ctrl+Shift+Tab` / `Ctrl+Tab` |
+| Toggle sidebar | `⌘\` | `Ctrl+Shift+\` |
+| Remote sessions / File transfer | `⌘⌥1` / `⌘⌥2` | `Ctrl+Alt+1` / `Ctrl+Alt+2` |
+| Split SSH pane | `⌘D` | `Ctrl+Shift+D` |
+| Search current page | `⌘F` | `Ctrl+Shift+F` |
+| Open Settings | `⌘,` | `Ctrl+Shift+,` |
+| Reconnect | `⌘⇧R` | `Ctrl+Shift+R` |
 
-The table uses macOS notation. On Windows and Linux, defaults use `Ctrl+Shift` and `Alt` chords—such as `Ctrl+Shift+N`, `Ctrl+Shift+W`, `Ctrl+Shift+D`, and `Alt+1`–`Alt+4`—to avoid colliding with terminal Ctrl sequences. Number and previous/next bindings select panes first when split, and tabs in a single pane or file view. The Settings page is authoritative for recordable bindings; source: [shortcuts.go](../desktop/internal/views/settings/shortcuts.go).
+Number and previous/next shortcuts select panes first in a split tab. Customize the [default bindings](../core/app/shortcuts.go) under **Settings → Keyboard Shortcuts**.
 
 ## App unlock
 

@@ -33,7 +33,11 @@ Burrow 可以把已保存的 SSH 主机和文件站点提供给同一台电脑�
 
 例如，发布助手要重启 `atlas-api` 上的后台服务。下图中的请求命中了人工审批规则，需要先核对主机、命令和命中原因。
 
-![Burrow 审批窗口显示要在 atlas-api 上执行的重启命令、匹配的策略和剩余时间](screenshots/readme/approval.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/readme/approval.png">
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/readme/approval-light.png">
+  <img src="screenshots/readme/approval-light.png" alt="Burrow 审批窗口显示要在 atlas-api 上执行的重启命令、匹配的策略和剩余时间">
+</picture>
 
 - **仅允许本次** 只批准当前操作。上传和下载会分别检查两端，传输整个目录时可能需要按路径和操作确认多次。
 - 拒绝、关闭弹窗、按 Esc 或等待超时都会终止当前请求。每次审批最多等待两分钟，调用本身可能更早超时。可在 **待审批** 中查看排队的请求。

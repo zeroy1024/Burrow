@@ -4,6 +4,8 @@
 
 Burrow collects server information over each SSH connection that has a connected terminal. Sampling starts once the terminal is connected and continues whether or not the panel is open, so opening the panel shows the trend already collected. Samples are discarded when that connection ends; monitoring requests never close Shells or transfers.
 
+The monitoring button appears only when a regular SSH pane has focus. JumpServer sessions and remote desktops do not offer this panel.
+
 ## Remote platforms
 
 Platform-specific collectors provide a shared host-information and metrics model. Linux, macOS, and Windows provide basic host information; only Linux currently provides monitoring metrics. Other platforms show that monitoring is unsupported without running Linux scripts or repeatedly reporting errors.

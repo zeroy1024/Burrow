@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="description" content="Burrow，一款原生 SSH 工作区，集成分屏终端、文件传输、端口转发、多跳网关和可选的本机 MCP 服务。">
-  <title>Burrow — 原生 SSH 工作区</title>
+  <meta name="description" content="Burrow 是 macOS、Windows 和 Linux 上的原生远程工作区。并排使用 SSH、RDP 和 VNC，通过 JumpServer 访问资产，传输文件并管理本机 MCP 权限。">
+  <title>Burrow — SSH、RDP 与 VNC 远程工作区</title>
   <link rel="icon" href="../desktop/assets/icon.png">
   <link rel="stylesheet" href="style.css">
   <script defer src="landscape.js"></script>
@@ -38,9 +38,9 @@
 
       <div class="hero-grid wrap" id="hero-grid">
         <div class="hero-copy" id="hero-copy">
-          <h1 class="hero-h1" data-en="Burrow<br>Native SSH workspace.">Burrow<br>原生 SSH 工作区。</h1>
-          <p class="hero-lead" data-en="Split terminals, file transfers, port forwarding, gateways, and local MCP. All in one native window.">
-            分屏终端、文件传输、端口转发、多跳网关与本机 MCP。一切都在同一个窗口里。
+          <h1 class="hero-h1" data-en="Burrow<br>Remote workspace.">Burrow<br>原生远程工作区。</h1>
+          <p class="hero-lead" data-en="Put SSH terminals beside RDP and VNC desktops. Reach JumpServer assets and manage AI access through local MCP.">
+            并排打开 SSH 终端和 RDP、VNC 桌面。通过 JumpServer 访问资产，用本机 MCP 管理 AI 权限。
           </p>
           <div class="hero-cta-row">
             <div class="picker">
@@ -52,7 +52,7 @@
             </div>
             <button class="cta-ghost" id="scroll-cue"><span data-en="Learn more ↓">了解详情 ↓</span></button>
           </div>
-          <p class="hero-meta"><a class="version" href="https://github.com/zeroy1024/Burrow/releases/tag/v0.1.20">v0.1.20</a> · <span data-en="macOS 13+, Windows &amp; Linux · MIT License">macOS 13+、Windows 与 Linux · MIT 开源</span></p>
+          <p class="hero-meta"><a class="version" href="https://github.com/zeroy1024/Burrow/releases/tag/v0.1.22">v0.1.22</a> · <span data-en="macOS 13+, Windows &amp; Linux · MIT License">macOS 13+、Windows 与 Linux · MIT 开源</span></p>
         </div>
 
         <div class="hero-art-meta" aria-hidden="true"></div>
@@ -72,32 +72,33 @@
       </div>
     </section>
 
-    <!-- SCREEN 2: DAILY SSH WORKFLOW (FIRST EXPLAIN THE CORE PRODUCT) -->
+    <!-- SCREEN 2: REMOTE WORKSPACE -->
     <section id="workflow-sec">
       <div class="wrap">
         <div class="sec-kicker" data-en="01 · WORKSPACE">01 · 工作区</div>
-        <h2 class="sec-h2" data-en="One SSH session. Everything at hand.">一条 SSH 连接，搞定日常一切。</h2>
-        <p class="sec-sub" data-en="Terminals, files, port forwards, and live host metrics — united in one window, over the connection you already have.">
-          终端、文件、端口转发和主机状态，不再分散在四个应用里。连上就能直接工作。
+        <h2 class="sec-h2" data-en="Logs on the left. Desktop on the right.">左边查日志，右边看桌面。</h2>
+        <p class="sec-sub" data-en="Drag up to four sessions into one tab. Mix direct connections with authorized JumpServer assets.">
+          把标签拖到一起，最多同时查看四个会话。直连主机和 JumpServer 授权资产也能混合分屏。
         </p>
+        <a class="doc-link" data-doc="remote" href="https://github.com/zeroy1024/Burrow/blob/main/docs/remote-sessions.zh.md" data-en="Connect to a remote host →">查看远程会话指南 →</a>
 
         <div class="wf-grid">
           <div class="wf-steps" id="wf-steps">
             <button class="wf-step" data-wf="0" aria-pressed="true">
-              <div class="wf-step-head"><span class="wf-num">01</span><h3 data-en="Split shells, live metrics">分屏看日志，顺带看负载</h3></div>
-              <div class="wf-body"><div class="wf-body-inner"><p data-en="Follow API logs next to a database shell. The sidebar streams CPU, memory, network, and processes over SSH — no remote agent.">左屏跟 API 日志，右屏查数据库。侧栏复用同一条 SSH 刷新 CPU、内存、网络与进程，不用在服务器装任何 Agent。</p></div></div>
+              <div class="wf-step-head"><span class="wf-num">01</span><h3 data-en="SSH, RDP and VNC">终端与远程桌面</h3></div>
+              <div class="wf-body"><div class="wf-body-inner"><p data-en="Watch API logs over SSH as you check a rollout on a Windows desktop. Maximize either pane without disconnecting the other.">在 SSH 里跟踪 API 日志，同时在 Windows 桌面确认发布结果。放大一个窗格，另一个仍保持连接。</p></div></div>
             </button>
             <button class="wf-step" data-wf="1" aria-pressed="false">
-              <div class="wf-step-head"><span class="wf-num">02</span><h3 data-en="Dual-pane files, queued cleanly">双栏传文件，队列稳稳跑</h3></div>
-              <div class="wf-body"><div class="wf-body-inner"><p data-en="Browse local and remote folders over SFTP, FTP, or FTPS. Every upload and download stays in one queue you can pause or retry.">左侧本地目录，右侧远端目录，支持 SFTP、FTP 与 FTPS。上传下载统一进入底部队列，随时看速度、暂停或重试。</p></div></div>
+              <div class="wf-step-head"><span class="wf-num">02</span><h3 data-en="Dual-pane transfers">双栏文件传输</h3></div>
+              <div class="wf-body"><div class="wf-body-inner"><p data-en="Drag files between local and remote folders over SFTP, FTP or FTPS. Pause or retry transfers from the queue.">在本地和远程目录之间拖放文件，支持 SFTP、FTP 和 FTPS。切回终端后传输继续，随时可以暂停或重试。</p></div></div>
             </button>
             <button class="wf-step" data-wf="2" aria-pressed="false">
-              <div class="wf-step-head"><span class="wf-num">03</span><h3 data-en="Port forwards, right below">端口转发，就在终端下面</h3></div>
-              <div class="wf-body"><div class="wf-body-inner"><p data-en="Skip memorizing tunnel flags. Start local forwards or a SOCKS5 proxy under your shell with live reachability — stops on disconnect.">不用背一长串隧道参数。在终端下方直接开启本地端口映射或 SOCKS5 代理，目标是否可达一眼看清，断连自动停止。</p></div></div>
+              <div class="wf-step-head"><span class="wf-num">03</span><h3 data-en="Forward a port over SSH">SSH 端口转发</h3></div>
+              <div class="wf-body"><div class="wf-body-inner"><p data-en="Reach a private database through your existing SSH connection. Local forwards and SOCKS5 listeners stop on disconnect.">在终端下方添加本地端口映射，用熟悉的数据库客户端访问内网。也可以启动 SOCKS5 代理，SSH 断开时自动停止。</p></div></div>
             </button>
             <button class="wf-step" data-wf="3" aria-pressed="false">
-              <div class="wf-step-head"><span class="wf-num">04</span><h3 data-en="Light and dark, tuned separately">明暗两套配色，各自独立</h3></div>
-              <div class="wf-body"><div class="wf-body-inner"><p data-en="Includes Catppuccin, Dracula, Nord, and custom imports. Pair separate palettes, fonts, and cursors for light and dark mode live.">内置 Catppuccin、Dracula 与 Nord，也支持导入自定义主题。浅色和深色外观各自绑定配色、字体与光标，改完立刻生效。</p></div></div>
+              <div class="wf-step-head"><span class="wf-num">04</span><h3 data-en="Live Linux metrics">Linux 实时监控</h3></div>
+              <div class="wf-body"><div class="wf-body-inner"><p data-en="Focus a regular SSH pane to see CPU, memory, traffic and top processes over the existing connection. No remote agent required.">聚焦普通 SSH 窗格，复用当前连接查看 CPU、内存、网络和进程排行。服务器无需安装额外程序。</p></div></div>
             </button>
           </div>
 
@@ -105,7 +106,7 @@
             <div class="wf-deck">
               <span class="wf-ghost wf-ghost-2" aria-hidden="true"></span>
               <span class="wf-ghost wf-ghost-1" aria-hidden="true"></span>
-              <button class="wf-viewport" id="wf-viewport" aria-label="点击查看 2880×1800 完整原图">
+              <button class="wf-viewport" id="wf-viewport" aria-label="点击查看 2880×1800 完整原图" data-label="View full screenshot">
                 <span class="wf-slide" id="wf-active-slide"><img id="wf-img" width="2880" height="1800" alt="Burrow 工作区"></span>
               </button>
             </div>
@@ -123,18 +124,19 @@
             <div>
               <div class="sec-kicker" data-en="02 · GATEWAYS">02 · 连接网关</div>
               <h3 data-en="See every hop before you connect.">每一跳，连接前就看得清。</h3>
-              <p data-en="Chain SSH bastions and SOCKS5 proxies, or enter through WireGuard. Set one default exit for the app, or choose a route per host.">
-                串联 SSH 跳板机和 SOCKS5 代理，或者直接从 WireGuard 进入内网。你可以设一个全局默认出口，也可以为单台主机指定路径。
+              <p data-en="Chain SSH jump hosts and SOCKS5 proxies. Enable WireGuard, EasyTier, ZeroTier or Tailscale to reach private networks without changing system routes.">
+                串联 SSH 跳板和 SOCKS5 代理。也可以按需启用 WireGuard、EasyTier、ZeroTier 或 Tailscale 进入内网，系统路由保持不变。
               </p>
+              <a class="doc-link" data-doc="extensions" href="https://github.com/zeroy1024/Burrow/blob/main/docs/extensions.zh.md" data-en="Explore built-in extensions →">了解内置拓展 →</a>
             </div>
             <div class="gw-route-bar">
-              <div class="route-pills" id="route-pills" role="group" aria-label="选择网关链路"><span class="pill-glide" id="route-glide" aria-hidden="true"></span></div>
+              <div class="route-pills" id="route-pills" role="group" aria-label="选择网关链路" data-label="Choose a gateway route"><span class="pill-glide" id="route-glide" aria-hidden="true"></span></div>
               <div class="route-readout" id="route-readout"></div>
             </div>
           </div>
           <div class="gw-theater-shot">
-            <button class="shot-frame" data-zoom="gateway" aria-label="点击查看完整连接网关截图">
-              <img id="pillar-gw-img" width="2880" height="1800" alt="Burrow 连接网关界面">
+            <button class="shot-frame" data-zoom="gateway" aria-label="点击查看完整连接网关截图" data-label="View full gateway screenshot">
+              <img id="pillar-gw-img" width="2880" height="1800" alt="Burrow 连接网关界面" data-alt-en="Burrow gateway routes">
             </button>
           </div>
         </article>
@@ -144,9 +146,9 @@
           <div class="mcp-theater">
             <div>
               <div class="sec-kicker" data-en="03 · LOCAL MCP">03 · 本机 MCP</div>
-              <h3 data-en="Decide what AI can run.">AI 能跑什么，由你点头。</h3>
-              <p data-en="Off by default, and bound only to 127.0.0.1. Choose which hosts AI can reach: read-only checks pass while restarts pause for your confirmation.">
-                默认关闭，开启后也只监听 127.0.0.1。你可以为 AI 客户端指定能访问的主机：查日志按规则直接放行，遇到重启或写操作则弹出原文等你确认。
+              <h3 data-en="Choose which actions need approval.">哪些操作需要确认，由你设定。</h3>
+              <p data-en="Local MCP is off by default and listens only on loopback. Grant access per client. In this example, health checks run immediately and a restart needs approval. Without a matching rule, the key’s permissions apply.">
+                MCP 默认关闭，只监听本机回环地址。你可以按客户端授权。示例策略允许直接检查服务状态，重启前需要确认。未命中规则时，沿用密钥权限。
               </p>
               <div class="policy-list">
                 <div class="policy-row" style="--rv-d:.06s">
@@ -166,11 +168,11 @@
             </div>
 
             <div class="mcp-visual">
-              <button class="mcp-back" data-zoom="mcp" aria-label="查看完整 MCP 会话界面">
-                <img id="pillar-mcp-img" width="2880" height="1800" alt="Burrow MCP 实时会话">
+              <button class="mcp-back" data-zoom="mcp" aria-label="查看完整 MCP 会话界面" data-label="View full MCP session screenshot">
+                <img id="pillar-mcp-img" width="2880" height="1800" alt="Burrow MCP 实时会话" data-alt-en="Burrow live MCP sessions">
               </button>
-              <button class="mcp-front" data-zoom="approval" aria-label="查看完整审批弹窗截图">
-                <img id="pillar-ap-img" alt="Burrow MCP 审批弹窗">
+              <button class="mcp-front" data-zoom="approval" aria-label="查看完整审批弹窗截图" data-label="View approval request screenshot">
+                <img id="pillar-ap-img" alt="Burrow MCP 审批弹窗" data-alt-en="Burrow MCP approval request">
               </button>
             </div>
           </div>
@@ -178,38 +180,38 @@
       </div>
     </section>
 
-    <!-- SCREEN 4: CLIMAX — NOW TRY THE 1:1 PURE HTML INTERACTIVE BURROW APP -->
+    <!-- SCREEN 4: INTERACTIVE DEMO -->
     <section id="sim-sec">
       <div class="wrap">
         <div class="sim-top">
           <div>
             <div class="sec-kicker" data-en="04 · INTERACTIVE">04 · 交互演示</div>
-            <h2 class="sec-h2" data-en="Try it right here.">先上手试一试。</h2>
-            <p class="sec-sub" data-en="Click through a live preview of Burrow below. Switch views, filter hosts, run a command in the shell, or review an MCP approval prompt.">
-              下方是一个可操作的 Burrow 界面预览。切换左侧视图、筛选主机、在终端里敲两条命令，或者点开一次 MCP 审批弹窗试试。
+            <h2 class="sec-h2" data-en="Try a split session.">试试混合分屏。</h2>
+            <p class="sec-sub" data-en="Switch the right pane between SSH, RDP and VNC, try a gateway or review an MCP request. All hosts, commands and desktops are simulated.">
+              切换右侧窗格的 SSH、RDP 和 VNC，试试网关或审批一次 MCP 请求。主机、命令和桌面画面均为模拟演示。
             </p>
           </div>
           <div class="sim-guides" id="sim-guides">
             <span class="pill-glide" id="sim-glide" aria-hidden="true"></span>
-            <button class="sim-pill" data-simview="ssh" aria-pressed="true" data-en="Terminal">分屏终端</button>
+            <button class="sim-pill" data-simview="ssh" aria-pressed="true" data-en="Split view">混合分屏</button>
             <button class="sim-pill" data-simview="forward" aria-pressed="false" data-en="Forwarding">端口转发</button>
             <button class="sim-pill" data-simview="files" aria-pressed="false" data-en="Transfers">文件队列</button>
             <button class="sim-pill" data-simview="gateway" aria-pressed="false" data-en="Gateways">连接网关</button>
             <button class="sim-pill" data-simview="mcp" aria-pressed="false" data-en="MCP Approval">MCP 审批</button>
-            <button class="sim-pill" data-simview="themes" aria-pressed="false" data-en="Themes">终端配色</button>
+            <button class="sim-pill" data-simview="themes" aria-pressed="false" data-en="Extensions">拓展功能</button>
           </div>
         </div>
 
         <div class="stage-cradle" id="stage-cradle">
           <button class="sim-launch-card" id="sim-launch-btn" type="button" aria-label="横屏全屏体验 Burrow 桌面端" data-label="Launch landscape desktop demo">
-            <img id="sim-launch-img" width="2880" height="1800" alt="Burrow 桌面端交互预览">
+            <img id="sim-launch-img" width="2880" height="1800" alt="Burrow 桌面端交互预览" data-alt-en="Burrow interactive demo">
             <span class="sim-launch-scrim" aria-hidden="true"></span>
             <span class="sim-launch-overlay">
               <span class="sim-launch-pill">
                 <span data-bico="maximize-2" data-bsz="sm"></span>
                 <span data-en="Launch Landscape Demo">横屏全屏体验</span>
               </span>
-              <span class="sim-launch-hint" data-en="Interactive 1:1 desktop workspace · Tap to open">1:1 PC 桌面交互工作区 · 点击进入</span>
+              <span class="sim-launch-hint" data-en="Interactive desktop demo · Tap to open">桌面交互演示 · 点击进入</span>
             </span>
           </button>
 
@@ -218,7 +220,7 @@
               <div class="sim-fs-topbar">
                 <div class="sim-fs-bar-left">
                   <strong class="sim-fs-badge">Burrow</strong>
-                  <span class="sim-fs-tip" id="sim-fs-tip" data-en="1:1 desktop preview · Hold horizontally">1:1 桌面交互演示 · 横拿设备操作</span>
+                  <span class="sim-fs-tip" id="sim-fs-tip" data-en="Desktop preview · Hold horizontally">桌面交互演示 · 横拿设备操作</span>
                 </div>
                 <button class="sim-fs-exit" id="sim-fs-exit" type="button" aria-label="退出全屏" data-label="Exit full screen">
                   <span data-bico="x" data-bsz="sm"></span>
@@ -226,28 +228,28 @@
                 </button>
               </div>
               <div class="sim-fs-viewport" id="sim-fs-viewport">
-                <div class="burrow-win" id="burrow-win" aria-label="Burrow 桌面端 1:1 交互复刻">
+                <div class="burrow-win" id="burrow-win" aria-label="Burrow 桌面交互演示" data-label="Burrow interactive demo">
             <div class="bw-titlebar">
               <div class="bw-lights" aria-hidden="true"><i></i><i></i><i></i></div>
-              <button class="bw-ibtn" id="bw-toggle-sider" aria-pressed="true" title="显示/隐藏侧栏" data-bico="panel-left"></button>
+              <button class="bw-ibtn" id="bw-toggle-sider" aria-pressed="true" title="显示/隐藏侧栏" data-title-en="Toggle sidebar" data-bico="panel-left"></button>
               <div class="bw-tabs" id="bw-tabs"></div>
               <div class="bw-tabs" id="bw-file-tabs" hidden></div>
               <div class="bw-tb-right" id="bw-tb-right">
-                <button class="bw-ibtn bw-tb-mcp-btn" id="bw-tb-mcp" title="AI / MCP 会话"><span data-bico="bot"></span><i class="bw-mini-dot" id="bw-tb-mcp-dot"></i></button>
-                <button class="bw-ibtn" id="bw-tb-fwd" aria-pressed="false" title="展开/收起端口转发" data-bico="route"></button>
-                <button class="bw-ibtn" id="bw-tb-stats" aria-pressed="true" title="显示/隐藏服务器状态" data-bico="activity"></button>
+                <button class="bw-ibtn bw-tb-mcp-btn" id="bw-tb-mcp" title="AI / MCP 会话" data-title-en="AI / MCP sessions"><span data-bico="bot"></span><i class="bw-mini-dot" id="bw-tb-mcp-dot"></i></button>
+                <button class="bw-ibtn" id="bw-tb-fwd" aria-pressed="false" title="展开/收起端口转发" data-title-en="Toggle port forwarding" data-bico="route"></button>
+                <button class="bw-ibtn" id="bw-tb-stats" aria-pressed="false" title="显示/隐藏服务器状态" data-title-en="Toggle server monitoring" data-bico="activity"></button>
               </div>
             </div>
 
             <div class="bw-body">
               <div class="bw-rail" id="bw-rail">
                 <span class="bw-rail-pill" id="bw-rail-pill" aria-hidden="true"></span>
-                <button class="bw-rail-btn" data-brail="ssh" aria-pressed="true" title="远程会话" data-bico="square-terminal" data-bsz="lg"></button>
-                <button class="bw-rail-btn" data-brail="files" aria-pressed="false" title="文件传输" data-bico="folder-sync" data-bsz="lg"></button>
-                <button class="bw-rail-btn" data-brail="gateway" aria-pressed="false" title="连接网关" data-bico="route" data-bsz="lg"></button>
-                <button class="bw-rail-btn" data-brail="mcp" aria-pressed="false" title="本机 MCP 服务"><span data-bico="mcp" data-bsz="lg"></span><i class="bw-rail-dot" id="bw-rail-mcp-dot"></i></button>
+                <button class="bw-rail-btn" data-brail="ssh" aria-pressed="true" title="远程会话" data-title-en="Remote sessions" data-bico="square-terminal" data-bsz="lg"></button>
+                <button class="bw-rail-btn" data-brail="files" aria-pressed="false" title="文件传输" data-title-en="File transfer" data-bico="folder-sync" data-bsz="lg"></button>
+                <button class="bw-rail-btn" data-brail="gateway" aria-pressed="false" title="连接网关" data-title-en="Gateways" data-bico="route" data-bsz="lg"></button>
+                <button class="bw-rail-btn" data-brail="mcp" aria-pressed="false" title="本机 MCP 服务" data-title-en="Local MCP server"><span data-bico="mcp" data-bsz="lg"></span><i class="bw-rail-dot" id="bw-rail-mcp-dot"></i></button>
                 <span class="bw-rail-spacer"></span>
-                <button class="bw-rail-btn" data-brail="themes" aria-pressed="false" title="设置与终端配色" data-bico="settings" data-bsz="lg"></button>
+                <button class="bw-rail-btn" data-brail="themes" aria-pressed="false" title="设置与终端配色" data-title-en="Settings and terminal themes" data-bico="settings" data-bsz="lg"></button>
               </div>
 
               <div class="bw-stage">
@@ -255,8 +257,8 @@
                 <div class="bw-view" id="bview-ssh">
                   <aside class="bw-card bw-sider" id="bw-ssh-sider">
                     <div class="bw-sider-top">
-                      <span class="bw-sider-title" data-en="Remote Hosts">远程会话</span>
-                      <button class="bw-plus" id="bw-add-host" title="新建主机" data-bico="plus" data-bsz="sm"></button>
+                      <span class="bw-sider-title" data-en="Remote sessions">远程会话</span>
+                      <button class="bw-plus" id="bw-add-host" title="新建主机" data-title-en="New host" data-bico="plus" data-bsz="sm"></button>
                     </div>
                     <div class="bw-search">
                       <span data-bico="search" data-bsz="sm"></span>
@@ -276,9 +278,9 @@
                             <span class="mono bw-pane-addr" id="bp1-addr">deploy@192.0.2.20:22</span>
                           </div>
                           <div class="bw-pane-acts">
-                            <button id="bw-toggle-split" title="切换单/双分屏" data-bico="columns-2" data-bsz="xs"></button>
-                            <button id="bw-max-p1" title="最大化/还原" data-bico="maximize-2" data-bsz="xs"></button>
-                            <button id="bw-close-p1" title="清屏/关闭" data-bico="x" data-bsz="xs"></button>
+                            <button id="bw-toggle-split" title="切换单/双分屏" data-title-en="Toggle split view" data-bico="columns-2" data-bsz="xs"></button>
+                            <button id="bw-max-p1" title="最大化/还原" data-title-en="Maximize or restore" data-bico="maximize-2" data-bsz="xs"></button>
+                            <button id="bw-close-p1" title="清屏" data-title-en="Clear terminal" data-bico="x" data-bsz="xs"></button>
                           </div>
                         </div>
                         <div class="bw-term-body" id="bp1-scroll">
@@ -287,7 +289,7 @@
                             <span class="bw-prompt" id="bp1-prompt">deploy@atlas-api:/srv/app#</span>
                             <span class="bw-term-input-wrap">
                               <span class="bw-term-mirror" id="bp1-mirror"></span><span class="bw-term-cur" id="bp1-cur" aria-hidden="true"></span>
-                              <input class="bw-cmd-in" id="bw-cmd-in-1" type="text" autocomplete="off" spellcheck="false" aria-label="左屏终端命令输入">
+                              <input class="bw-cmd-in" id="bw-cmd-in-1" type="text" autocomplete="off" spellcheck="false" aria-label="左屏终端命令输入" data-label="Left terminal command">
                             </span>
                           </form>
                         </div>
@@ -310,27 +312,31 @@
                         </div>
                       </div>
 
-                      <div class="bw-split-handle" id="bw-split-handle" role="separator" aria-orientation="vertical" title="拖动调整分屏比例"></div>
+                      <div class="bw-split-handle" id="bw-split-handle" role="separator" aria-orientation="vertical" title="拖动调整分屏比例" data-title-en="Drag to resize panes"></div>
 
                       <div class="bw-pane" id="bw-pane-2">
                         <div class="bw-pane-head">
                           <div class="bw-pane-left">
                             <span class="bw-kbd">⌘2</span>
-                            <strong id="bp2-name">atlas-db</strong>
+                            <select id="bp2-protocol" aria-label="右侧演示协议" data-label="Right pane demo protocol">
+                              <option>SSH</option><option selected>RDP</option><option>VNC</option><option value="JumpServer">JumpServer</option>
+                            </select>
+                            <strong id="bp2-name">atlas-win</strong>
                             <span class="mono bw-pane-addr" id="bp2-addr">deploy@192.0.2.21:22</span>
                           </div>
                           <div class="bw-pane-acts">
-                            <button id="bw-max-p2" title="最大化/还原" data-bico="maximize-2" data-bsz="xs"></button>
-                            <button title="关闭分屏" id="bw-close-p2" data-bico="x" data-bsz="xs"></button>
+                            <button id="bw-max-p2" title="最大化/还原" data-title-en="Maximize or restore" data-bico="maximize-2" data-bsz="xs"></button>
+                            <button title="关闭分屏" data-title-en="Close pane" id="bw-close-p2" data-bico="x" data-bsz="xs"></button>
                           </div>
                         </div>
-                        <div class="bw-term-body" id="bp2-scroll">
+                        <img id="bp2-desktop" alt="Atlas 服务状态演示桌面" data-alt-en="Simulated Atlas service dashboard">
+                        <div class="bw-term-body" id="bp2-scroll" hidden>
                           <div id="bp2-out"></div>
                           <form class="bw-cmd-form" id="bw-cmd-form-2" data-pane="2">
                             <span class="bw-prompt" id="bp2-prompt">deploy@atlas-db:/srv/app#</span>
                             <span class="bw-term-input-wrap">
                               <span class="bw-term-mirror" id="bp2-mirror"></span><span class="bw-term-cur" id="bp2-cur" aria-hidden="true"></span>
-                              <input class="bw-cmd-in" id="bw-cmd-in-2" type="text" autocomplete="off" spellcheck="false" aria-label="右屏终端命令输入">
+                              <input class="bw-cmd-in" id="bw-cmd-in-2" type="text" autocomplete="off" spellcheck="false" aria-label="右屏终端命令输入" data-label="Right terminal command">
                             </span>
                           </form>
                         </div>
@@ -348,13 +354,14 @@
                             <span><i data-bico="cpu" data-bsz="xs"></i>13%</span>
                             <span><i data-bico="memory-stick" data-bsz="xs"></i>36%</span>
                           </div>
-                          <span class="bw-pane-dim" id="bp2-dim">55 × 38</span>
+                          <span id="bp2-mode"></span>
+                          <span class="bw-pane-dim" id="bp2-dim"></span>
                         </div>
                       </div>
                     </div>
 
                     <div class="bw-card bw-fwd-card collapsed" id="bw-fwd-card">
-                      <div class="bw-fwd-handle" id="bw-fwd-handle" role="separator" aria-orientation="horizontal" title="拖动调整端口转发面板高度"><i></i></div>
+                      <div class="bw-fwd-handle" id="bw-fwd-handle" role="separator" aria-orientation="horizontal" title="拖动调整端口转发面板高度" data-title-en="Drag to resize port forwarding"><i></i></div>
                       <div class="bw-fwd-head">
                         <div style="display:flex;align-items:center;gap:6px">
                           <span style="color:var(--bw-blue-txt)" data-bico="route" data-bsz="sm"></span>
@@ -363,8 +370,8 @@
                         </div>
                         <div style="display:flex;align-items:center;gap:6px;color:var(--bw-sec);font-size:11px">
                           <span id="bw-fwd-cnt">2 条运行</span>
-                          <button class="bw-ibtn" id="bw-fwd-add" style="width:20px;height:20px" title="添加转发规则" data-bico="plus" data-bsz="xs"></button>
-                          <button class="bw-ibtn" id="bw-fwd-close" style="width:20px;height:20px" title="收起" data-bico="x" data-bsz="xs"></button>
+                          <button class="bw-ibtn" id="bw-fwd-add" style="width:20px;height:20px" title="添加转发规则" data-title-en="Add forwarding rule" data-bico="plus" data-bsz="xs"></button>
+                          <button class="bw-ibtn" id="bw-fwd-close" style="width:20px;height:20px" title="收起" data-title-en="Collapse" data-bico="x" data-bsz="xs"></button>
                         </div>
                       </div>
                       <div class="bw-scroll" id="bw-fwd-rows"></div>
@@ -428,7 +435,7 @@
                 <!-- VIEW 2: FILES -->
                 <div class="bw-view" id="bview-files" hidden>
                   <aside class="bw-card bw-sider" id="bw-files-sider">
-                    <div class="bw-sider-top"><span class="bw-sider-title" data-en="File Transfer">文件传输</span><button class="bw-plus" id="bw-add-site" title="新建站点" data-bico="plus" data-bsz="sm"></button></div>
+                    <div class="bw-sider-top"><span class="bw-sider-title" data-en="File Transfer">文件传输</span><button class="bw-plus" id="bw-add-site" title="新建站点" data-title-en="New site" data-bico="plus" data-bsz="sm"></button></div>
                     <div class="bw-search"><span data-bico="search" data-bsz="sm"></span><input id="bw-file-search" type="text" placeholder="搜索站点、标签" data-ph-en="Search sites, tags" autocomplete="off"><kbd>⌘F</kbd></div>
                     <div class="bw-scroll" id="bw-file-sites"></div>
                   </aside>
@@ -438,13 +445,13 @@
                         <div class="bw-fp-head">
                           <strong style="white-space:nowrap" data-en="Local">本地</strong>
                           <div class="bw-fp-nav">
-                            <button class="bw-fp-ibtn" id="bf-local-back" title="返回上级" data-bico="chevron-left" data-bsz="xs"></button>
-                            <button class="bw-fp-ibtn" id="bf-local-fwd" title="前进" data-bico="chevron-right" data-bsz="xs" disabled></button>
+                            <button class="bw-fp-ibtn" id="bf-local-back" title="返回上级" data-title-en="Back" data-bico="chevron-left" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-local-fwd" title="前进" data-title-en="Forward" data-bico="chevron-right" data-bsz="xs" disabled></button>
                           </div>
                           <div class="bw-crumb" id="bw-local-crumb"></div>
                           <div class="bw-fp-tools">
-                            <button class="bw-fp-ibtn" id="bf-local-mkdir" title="新建文件夹" data-bico="folder-plus" data-bsz="xs"></button>
-                            <button class="bw-fp-ibtn" id="bf-local-refresh" title="刷新" data-bico="refresh-cw" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-local-mkdir" title="新建文件夹" data-title-en="New folder" data-bico="folder-plus" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-local-refresh" title="刷新" data-title-en="Refresh" data-bico="refresh-cw" data-bsz="xs"></button>
                           </div>
                         </div>
                         <div class="bw-ftbl-head" id="bf-local-head">
@@ -459,13 +466,13 @@
                         <div class="bw-fp-head">
                           <span class="bw-remote-tag" data-en="Remote">远程</span>
                           <div class="bw-fp-nav">
-                            <button class="bw-fp-ibtn" id="bf-remote-back" title="返回上级" data-bico="chevron-left" data-bsz="xs"></button>
-                            <button class="bw-fp-ibtn" id="bf-remote-fwd" title="前进" data-bico="chevron-right" data-bsz="xs" disabled></button>
+                            <button class="bw-fp-ibtn" id="bf-remote-back" title="返回上级" data-title-en="Back" data-bico="chevron-left" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-remote-fwd" title="前进" data-title-en="Forward" data-bico="chevron-right" data-bsz="xs" disabled></button>
                           </div>
                           <div class="bw-crumb" id="bw-remote-crumb"></div>
                           <div class="bw-fp-tools">
-                            <button class="bw-fp-ibtn" id="bf-remote-mkdir" title="新建远程文件夹" data-bico="folder-plus" data-bsz="xs"></button>
-                            <button class="bw-fp-ibtn" id="bf-remote-refresh" title="刷新" data-bico="refresh-cw" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-remote-mkdir" title="新建远程文件夹" data-title-en="New remote folder" data-bico="folder-plus" data-bsz="xs"></button>
+                            <button class="bw-fp-ibtn" id="bf-remote-refresh" title="刷新" data-title-en="Refresh" data-bico="refresh-cw" data-bsz="xs"></button>
                           </div>
                         </div>
                         <div class="bw-ftbl-head" id="bf-remote-head">
@@ -488,8 +495,8 @@
                         </div>
                         <div class="bw-dock-ctrls">
                           <span class="mono bw-dock-speed" id="bq-speed">总速度 10.0 MB/s · 剩余约 00:16</span>
-                          <button class="bw-fp-ibtn" id="bq-toggle-all" title="全部暂停/继续" data-bico="pause" data-bsz="xs"></button>
-                          <button class="bw-fp-ibtn" id="bq-clear-done" title="清空已完成" data-bico="trash" data-bsz="xs"></button>
+                          <button class="bw-fp-ibtn" id="bq-toggle-all" title="全部暂停/继续" data-title-en="Pause or resume all" data-bico="pause" data-bsz="xs"></button>
+                          <button class="bw-fp-ibtn" id="bq-clear-done" title="清空已完成" data-title-en="Clear completed transfers" data-bico="trash" data-bsz="xs"></button>
                         </div>
                       </div>
                       <div class="bw-scroll" id="bw-queue-list"></div>
@@ -514,7 +521,7 @@
                     </div>
                     <div class="bw-gw-body">
                       <aside class="bw-card bw-sider bw-gw-sider" id="bw-gw-sider">
-                        <div class="bw-sider-top"><span class="bw-sider-title" data-en="Gateways">网关</span><button class="bw-plus" id="bw-add-gw" title="新建网关" data-bico="plus" data-bsz="sm"></button></div>
+                        <div class="bw-sider-top"><span class="bw-sider-title" data-en="Gateways">网关</span><button class="bw-plus" id="bw-add-gw" title="管理拓展功能" data-title-en="Manage extensions" data-bico="settings" data-bsz="sm"></button></div>
                         <div class="bw-search"><span data-bico="search" data-bsz="sm"></span><input id="bw-gw-search" type="text" placeholder="搜索网关、地址" data-ph-en="Search gateways, address" autocomplete="off"><kbd>⌘F</kbd></div>
                         <div class="bw-scroll" id="bw-gw-list"></div>
                       </aside>
@@ -557,11 +564,11 @@
                   <div class="bw-mcp-wrap">
                     <div class="bw-card bw-mcp-head">
                       <div class="bw-mcp-row1">
-                        <button class="bw-switch" id="bmcp-sw" aria-pressed="true" aria-label="启停 MCP 服务"></button>
+                        <button class="bw-switch" id="bmcp-sw" aria-pressed="true" aria-label="启停 MCP 服务" data-label="Toggle MCP server"></button>
                         <strong data-en="MCP Server">MCP 服务</strong>
                         <span id="bmcp-st" style="color:var(--bw-green-txt)">● 运行中</span>
                         <span style="color:var(--bw-muted)" data-en="Listen">监听地址</span>
-                        <span class="bw-code-copy"><code>127.0.0.1:7801</code><button type="button" id="bmcp-copy-addr" title="复制监听地址" data-bico="copy" data-bsz="xs"></button></span>
+                        <span class="bw-code-copy"><code>127.0.0.1:7801</code><button type="button" id="bmcp-copy-addr" title="复制监听地址" data-title-en="Copy listening address" data-bico="copy" data-bsz="xs"></button></span>
                         <span style="color:var(--bw-muted)"><span data-en="Uptime">运行时长</span> <b class="mono" id="bmcp-uptime" style="color:var(--bw-ink);font-weight:500">2h17m39s</b></span>
                         <span style="color:var(--bw-muted)" id="bmcp-cnt">今日调用 <b style="color:var(--bw-ink)">46</b> · 拦截 <b style="color:var(--bw-amber-txt)">2</b></span>
                       </div>
@@ -596,10 +603,11 @@
                       <button type="button" class="bw-set-item" data-settab="appearance"><i data-bico="palette" data-bsz="sm"></i><span data-en="Appearance">外观</span></button>
                       <button type="button" class="bw-set-item active" data-settab="terminal"><i data-bico="square-terminal" data-bsz="sm"></i><span data-en="Terminal">终端</span></button>
                       <button type="button" class="bw-set-item" data-settab="transfers"><i data-bico="folder-sync" data-bsz="sm"></i><span data-en="Transfers">文件传输</span></button>
+                      <button type="button" class="bw-set-item" data-settab="extensions"><i data-bico="layout-grid" data-bsz="sm"></i><span data-en="Extensions">拓展功能</span></button>
                       <button type="button" class="bw-set-item" data-settab="vault"><i data-bico="lock" data-bsz="sm"></i><span data-en="Vault &amp; Keys">密钥与凭据</span></button>
                       <button type="button" class="bw-set-item" data-settab="about"><i data-bico="info" data-bsz="sm"></i><span data-en="About">关于</span></button>
                     </div>
-                    <div id="bset-ver" style="margin-top:auto;font-size:10.5px;color:var(--bw-muted);padding:4px 8px">Burrow v0.1.20</div>
+                    <div id="bset-ver" style="margin-top:auto;font-size:10.5px;color:var(--bw-muted);padding:4px 8px">Burrow</div>
                   </aside>
                   <div class="bw-card bw-set-main" id="bset-main"></div>
                 </div>
@@ -610,7 +618,7 @@
 
             <!-- In-App Approval Modal -->
             <div class="bw-modal-mask" id="bw-modal-mask">
-              <div class="bw-modal" role="dialog" aria-modal="true" aria-label="命令执行审批">
+              <div class="bw-modal" role="dialog" aria-modal="true" aria-label="命令执行审批" data-label="Review command execution">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
                   <div style="display:flex;gap:10px;align-items:center">
                     <div class="bw-os-tile" style="width:32px;height:32px;background:var(--bw-control);color:var(--bw-ink)" data-bico="shield"></div>
@@ -651,8 +659,8 @@
       <div class="wrap trust-cols">
         <div class="trust-col rv-item" style="--rv-d:.02s">
           <div class="trust-idx">01 / LOCAL VAULT</div>
-          <h3 data-en="Credentials stay local.">凭据只留在本机。</h3>
-          <p data-en="Passwords and managed keys live encrypted on your device, with an optional startup lock. No accounts, no telemetry.">密码和托管私钥加密保存在本地 Vault，可设应用启动密码解锁。没有云端账号，也没有遥测。</p>
+          <h3 data-en="Local credential storage.">凭据加密保存在本机。</h3>
+          <p data-en="Vault encrypts saved passwords and managed keys. Set a startup password for an extra lock. Connection details and audit logs remain readable.">Vault 加密保存密码和托管私钥，可另设启动密码。连接信息和审计记录仍可能含敏感内容。</p>
           <a data-doc="storage" href="https://github.com/zeroy1024/Burrow/blob/main/docs/storage.zh.md" data-en="Storage details →">存储说明 →</a>
         </div>
         <div class="trust-col rv-item" style="--rv-d:.11s">
@@ -664,7 +672,7 @@
         <div class="trust-col rv-item" style="--rv-d:.20s">
           <div class="trust-idx">03 / PREVIEW BUILDS</div>
           <h3 data-en="Clear about preview signing.">预览版现状，提前说清。</h3>
-          <p data-en="macOS builds are self-signed (not notarized) and Windows installers are unsigned previews. Source builds always work.">macOS 版本目前自签名且未经公证，Windows 安装包未签名仍在验证，随时支持源码构建。</p>
+          <p data-en="macOS builds are self-signed (not notarized) and Windows installers are unsigned previews. Linux packages use GTK 3.">macOS 版本目前自签名且未经公证，Windows 安装包未签名。Linux 使用 GTK 3。</p>
           <a data-doc="platform" href="https://github.com/zeroy1024/Burrow/blob/main/docs/platform-support.zh.md" data-en="Platform support →">平台支持 →</a>
         </div>
       </div>
@@ -691,7 +699,7 @@
           <img src="../desktop/assets/icon.png" alt="">
           <span>Burrow</span>
         </a>
-        <span data-en="Your native SSH workspace">原生 SSH 工作区</span>
+        <span data-en="Native remote workspace">原生远程工作区</span>
       </div>
       <div class="foot-right">
         <a data-doc="readme" href="https://github.com/zeroy1024/Burrow/blob/main/README.zh.md#使用文档" data-en="Docs">使用文档</a>

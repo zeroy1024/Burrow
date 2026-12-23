@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 626" width="1040" height="626" role="img" aria-labelledby="title description" xml:lang="en">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 696" width="1040" height="696" role="img" aria-labelledby="title description" xml:lang="en">
   <title id="title">Burrow architecture</title>
-  <desc id="description">The desktop UI and local MCP server call the application layer. It coordinates four independent services that use network and storage adapters. Domain models and visual themes live in separate packages.</desc>
+  <desc id="description">The desktop UI and local MCP server call the application layer. It coordinates six independent services that use network and storage adapters. Domain models and visual themes live in separate packages.</desc>
   <style>
     text { font: 600 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #15283f }
     .row { font-size: 20px }
@@ -22,7 +22,7 @@
       .icon, .flow { stroke: #6cb7ff }
     }
   </style>
-  <rect class="canvas" x="1" y="1" width="1038" height="624" rx="22"/>
+  <rect class="canvas" x="1" y="1" width="1038" height="694" rx="22"/>
 
   <text class="code" x="26" y="60">L4</text>
   <text class="row" x="26" y="89">Entry points</text>
@@ -55,38 +55,41 @@
   <text class="caption" x="636" y="214">Grants · Policies · Approvals · Audit</text>
   <path class="flow" d="M604 240v22m-6-6 6 6 6-6"/>
 
-  <text class="code" x="26" y="304">L2 · service</text>
-  <text class="row" x="26" y="333">Services</text>
-  <rect class="box" x="192" y="268" width="824" height="90" rx="15"/>
-  <path class="rule" d="M604 283v60"/>
-  <path class="rule" d="M398 283v60m412-60v60"/>
+  <text class="code" x="26" y="339">L2 · service</text>
+  <text class="row" x="26" y="368">Services</text>
+  <rect class="box" x="192" y="268" width="824" height="160" rx="15"/>
+  <path class="rule" d="M467 280v136m274-136v136M210 348h788"/>
   <g text-anchor="middle">
-    <text x="295" y="306">Host catalog</text>
-  <text class="code" x="295" y="336">catalog</text>
-    <text x="501" y="306">Connections</text>
-  <text class="code" x="501" y="336">conn</text>
-    <text x="707" y="306">Transfers</text>
-  <text class="code" x="707" y="336">transfer</text>
-    <text x="913" y="306">Monitoring</text>
-  <text class="code" x="913" y="336">monitor</text>
+    <text x="329" y="302">Host catalog</text>
+    <text class="code" x="329" y="329">catalog</text>
+    <text x="604" y="302">Connections &amp; routing</text>
+    <text class="code" x="604" y="329">conn</text>
+    <text x="879" y="302">File transfers</text>
+    <text class="code" x="879" y="329">transfer</text>
+    <text x="329" y="382">Monitoring</text>
+    <text class="code" x="329" y="409">monitor</text>
+    <text x="604" y="382">Remote desktops</text>
+    <text class="code" x="604" y="409">remotedesktop</text>
+    <text x="879" y="382">Managed assets</text>
+    <text class="code" x="879" y="409">jumpserver</text>
   </g>
-  <path class="flow" d="M604 362v22m-6-6 6 6 6-6"/>
+  <path class="flow" d="M604 432v22m-6-6 6 6 6-6"/>
 
-  <text class="code" x="26" y="426">L1 · infra</text>
-  <text class="row" x="26" y="455">Infrastructure</text>
-  <rect class="box" x="192" y="390" width="824" height="90" rx="15"/>
-  <path class="rule" d="M604 405v60"/>
-  <text x="218" y="428">Network protocols</text>
-  <text class="caption" x="218" y="458">SSH · SFTP · FTP / FTPS · WireGuard</text>
-  <text x="636" y="428">Local files and storage</text>
-  <text class="caption" x="636" y="458">File system · SQLite · Vault · Migration</text>
+  <text class="code" x="26" y="496">L1 · infra</text>
+  <text class="row" x="26" y="525">Infrastructure</text>
+  <rect class="box" x="192" y="460" width="824" height="90" rx="15"/>
+  <path class="rule" d="M604 475v60"/>
+  <text x="218" y="498">Network protocols</text>
+  <text class="caption" x="218" y="528">SSH · SFTP · FTP(S) · RDP · VNC</text>
+  <text x="636" y="498">Local files and storage</text>
+  <text class="caption" x="636" y="528">File system · SQLite · Vault · Migration</text>
 
-  <path class="rule" d="M26 506h990"/>
-  <text class="row" x="26" y="565">Foundations</text>
-  <rect class="box" x="192" y="530" width="404" height="72" rx="13"/>
-  <rect class="box" x="612" y="530" width="404" height="72" rx="13"/>
-  <text x="218" y="558">Domain models</text>
-  <text class="code" x="218" y="588">L0 · domain</text>
-  <text x="636" y="558">UI and terminal themes</text>
-  <text class="code" x="636" y="588">design</text>
+  <path class="rule" d="M26 576h990"/>
+  <text class="row" x="26" y="635">Foundations</text>
+  <rect class="box" x="192" y="600" width="404" height="72" rx="13"/>
+  <rect class="box" x="612" y="600" width="404" height="72" rx="13"/>
+  <text x="218" y="628">Domain models</text>
+  <text class="code" x="218" y="658">L0 · domain</text>
+  <text x="636" y="628">UI and terminal themes</text>
+  <text class="code" x="636" y="658">design</text>
 </svg>

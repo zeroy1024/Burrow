@@ -2,16 +2,15 @@
 
 [English](testing.md) · [简体中文](testing.zh.md)
 
-Burrow uses a **four-layer cross-platform verification model**:
-
-1. **CI multi-architecture matrix** ([check.yml](../.github/workflows/check.yml), [package.yml](../.github/workflows/package.yml)): PRs check the 3 primary runners (`ubuntu-24.04`, `macos-15`, `windows-latest`) plus Go cross-compilation for the remaining 3 targets (`darwin/amd64`, `windows/arm64`, `linux/arm64`); `main`, `v*` tags, and manual runs expand to all 6 native CPU runners (`+ ubuntu-24.04-arm`, `macos-15-intel`, `windows-11-arm`) with real-library `TestOpenSSL` checks and headless Linux Xvfb startup smoke (`tools/check/linux_smoke.py`). Native libraries, OpenSSL static libraries, and Go caches are reused across runs by exact input fingerprints.
-2. **Local Mac + Docker/Kiri + VM smoke**: Use `mise run check` / `mise run gate` on macOS, `mise run linux-docker` for local Linux `arm64`/`amd64` native library builds, tests, `.deb`/`.rpm` packaging, Xvfb smoke, and optional `--vnc` desktop preview, plus the manual release checklist below on real Windows and Linux desktop VMs/hosts.
-3. **Optional private self-hosted runners**: For heavy real-device regressions (such as local Windows 7/11/Server 2008/2012 RDP labs or animation measurements), attach self-hosted runners only to `main`, release tags, or manual `workflow_dispatch` — **never** run untrusted public PRs on private self-hosted runners.
-4. **Pre-release preview channel**: Publish draft/pre-release previews first and dogfood in-place updates before promoting to stable.
+- [Commit checks](../.github/workflows/check.yml) depend on what changed. Regular PRs use `ubuntu-24.04`, `macos-26` and `windows-latest`, with cross-builds for the remaining architectures. Full checks on main and manual runs add Linux ARM64, Intel Mac and Windows ARM64. Documentation-only changes skip the build matrix.
+- The [package workflow](../.github/workflows/package.yml) prepares seven update manifests. macOS packaging defaults to a self-hosted runner. Keep external PRs off this runner. Linux jobs launch the DEB build under Xvfb and check the tar.gz runtime libraries.
+- Use `mise run linux-docker` to verify Linux packages locally. Before release, check installation, interaction and upgrades on real desktops using the checklist below.
 
 Run `mise run gate -- --plan` in the repository root to preview the local gate plan. The default runs background tests only. Foreground tests use the current Mac's keyboard, pointer and windows.
 
 Unit and offscreen tests for [remote sessions](remote-sessions.md) run in the background gates. Run the [P0 probes](../test/remote_p0/README.md) and [desktop and JumpServer suites](remote-sessions-validation.md) separately. With a local libzt test build, use `mise run gate -- --zt-loopback .cache/mesh/zt-test/lib/libzt.dylib` to isolate the two mutually exclusive mesh test modes.
+
+After editing desktop language resources, run `mise run i18n` to regenerate localization code and check both languages.
 
 ## Select tests
 

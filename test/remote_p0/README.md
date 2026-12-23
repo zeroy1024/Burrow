@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh.md)
 
-2026-12-17, macOS arm64, Go 1.27.4, Cargo 1.100.1. See the [architecture and rollout](../../docs/remote-sessions.md). **All four local probes passed.** This page records the scope of the initial probes. See [setup and verification](../../docs/remote-sessions-validation.md) for the integrated preview, Docker results and remaining release checks.
+2026-12-17, macOS arm64, Go 1.27.4, Cargo 1.100.1. See the [architecture and rollout](../../docs/archive/remote-sessions-plan.md). **All four local probes passed.** This page records the scope of the initial probes. See [archived Docker results](../../docs/archive/remote-sessions-results.md) and [current verification steps](../../docs/remote-sessions-validation.md).
 
 ## Reproduce
 

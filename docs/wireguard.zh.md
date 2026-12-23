@@ -2,7 +2,7 @@
 
 [English](wireguard.md) | [简体中文](wireguard.zh.md)
 
-在「设置 → 插件」安装 [WireGuard 插件](plugins.zh.md)。未安装时原有配置仍可查看和编辑，连接不会改为直连。
+在 **设置 → [拓展功能](extensions.zh.md)** 启用 WireGuard。关闭后保留已有配置，依赖该网关的连接会被拒绝，不会自动直连。
 
 ## 功能范围
 

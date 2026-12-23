@@ -2,16 +2,15 @@
 
 [English](testing.md) · [简体中文](testing.zh.md)
 
-Burrow 采用**四层跨平台验收体系**：
-
-1. **CI 多架构真机矩阵**（[check.yml](../.github/workflows/check.yml)、[package.yml](../.github/workflows/package.yml)）：PR 跑主力 3 平台（`ubuntu-24.04`、`macos-15`、`windows-latest`）及剩余 3 个目标（`darwin/amd64`、`windows/arm64`、`linux/arm64`）的 Go 交叉编译；`main`、`v*` 标签与手动触发扩展至全部 6 个原生架构 runner（增跑 `ubuntu-24.04-arm`、`macos-15-intel`、`windows-11-arm`），执行实库 `TestOpenSSL` 校验与 Linux 无头 Xvfb 启动冒烟（`tools/check/linux_smoke.py`）。原生运行库、OpenSSL 静态库与 Go 缓存按精确输入指纹跨次复用。
-2. **本机 Mac + Kiri/Docker + VM 冒烟**：macOS 本机跑 `mise run check` / `mise run gate`；Linux `arm64`/`amd64` 可通过 `mise run linux-docker` 在本机完成 3 个 `.so` 编译、单测、`.deb`/`.rpm` 打包、Xvfb 启动冒烟以及可选 `--vnc` 交互预览；真实 Windows 与 Linux 桌面体验则在发版前按下方手工清单过一遍。
-3. **可选内网 Self-hosted Runner**：针对局域网多版本 Windows RDP 实机回归或原生动画测量等重环境验收，可将自建 Runner **仅绑定 `main`、发版标签或手动 `workflow_dispatch`**，严禁在公开仓库接收外部陌生 PR 自动执行。
-4. **Pre-release 灰度预发布通道**：重要改动先发 Preview 预览版在主力设备跑通覆盖更新与长尾系统兼容，再转为正式版。
+- [提交检查](../.github/workflows/check.yml)按变更范围运行。常规 PR 使用 `ubuntu-24.04`、`macos-26` 和 `windows-latest`，并交叉编译其余架构。主线和手动全检另有 Linux ARM64、Intel Mac 和 Windows ARM64 节点。纯文档改动跳过编译矩阵。
+- [发版流程](../.github/workflows/package.yml)生成七个目标的更新清单。macOS 默认使用自托管节点，不在该节点上执行外部 PR。Linux 对 DEB 执行 Xvfb 启动测试，对 tar.gz 检查运行库。
+- 本地可用 `mise run linux-docker` 复验 Linux 包。发布前还需按文末清单在真实桌面验证安装、交互和升级。
 
 在仓库根目录运行 `mise run gate -- --plan` 查看本地门禁测试计划。默认只运行后台测试；前台测试会使用当前 Mac 的键盘、鼠标和窗口，请在桌面空闲时运行。
 
-[远程会话方案](remote-sessions.zh.md)的单元与离屏测试随后台门禁运行。[P0 原型](../test/remote_p0/README.zh.md)、[桌面和 JumpServer 联测](remote-sessions-validation.zh.md)另行启动。已构建测试版 libzt 的环境可以用 `mise run gate -- --zt-loopback .cache/mesh/zt-test/lib/libzt.dylib` 将两类互斥的组网测试分开执行。
+[远程会话](remote-sessions.zh.md)的单元与离屏测试随后台门禁运行。[P0 原型](../test/remote_p0/README.zh.md)、[桌面与 JumpServer 联测](remote-sessions-validation.zh.md)另行启动。已构建测试版 libzt 的环境可以用 `mise run gate -- --zt-loopback .cache/mesh/zt-test/lib/libzt.dylib` 将两类互斥的组网测试分开执行。
+
+修改桌面语言资源后，运行 `mise run i18n` 重新生成本地化代码并检查中英文完整性。
 
 ## 选择测试
 
@@ -62,7 +61,7 @@ Burrow 采用**四层跨平台验收体系**：
 
 1. **安装与首次启动**：`.dmg` / NSIS `.exe` / `.deb` / `.rpm` 正常安装，无缺库报错、无意外崩溃。
 2. **显示与 GPU**：150%/200% 高分屏清晰无模糊，窗口缩放/最大化正常，Direct3D/OpenGL/Wayland/X11 无花屏。
-3. **输入法与快捷键**：中文 IME 候选框在终端和表单里提交正常，复制粘贴与平台快捷键（`Cmd`/`Ctrl`）符合直觉。
+3. **输入法与快捷键**：中文 IME 候选框在终端和表单里提交正常，复制粘贴与平台快捷键（`⌘N` / `Ctrl+Shift+N`）符合直觉。
 4. **SSH 与文件传输**：密码/私钥登录、分屏终端、SFTP 上传下载及暂停/恢复/取消均正常，无权限或残留文件锁错误。
 5. **RDP 与 VNC**：远程桌面正常出图、窗口调整大小与剪贴板同步正常，断开后无残留异常。
 6. **拓展功能启停**：在「设置 → 拓展功能」开启任一拓展（WireGuard/Tailscale/EasyTier/ZeroTier/JumpServer）可按需加载；关闭后活跃会话立即断开且绝不静默回退直连。

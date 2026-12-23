@@ -2,11 +2,11 @@
 
 [English](mesh-gateways.md) | [简体中文](mesh-gateways.zh.md)
 
-Burrow 通过独立插件按需运行组网节点，无需安装系统 VPN 客户端。只有选择此网关的连接才使用它。系统的默认路由、DNS 和其他应用的网络保持原样。
+Burrow 按需启动内置组网节点，无需系统 VPN 客户端。只有选用该网关的连接才经过它，系统路由、DNS 和其他应用不受影响。
 
 ## 首次连接
 
-1. 先在[设置 → 插件](plugins.zh.md)安装所需的组网插件，再到「网关」新增配置。
+1. 先在 **设置 → [拓展功能](extensions.zh.md)** 启用对应协议，再到 **网关** 新增配置。
 2. 保存后在详情中测试连接。首次登录或审批时请保持测试运行，完成后可看到虚拟地址。离开网关页或取消测试会释放这次测试占用的连接。
 3. 为 SSH 主机或文件站点选择这个网关，也可将它设为应用默认出口。再测试主机或站点，确认目标端口和账号可用。网关测试只检查节点是否就绪。
 
@@ -22,7 +22,7 @@ Burrow 通过独立插件按需运行组网节点，无需安装系统 VPN 客�
 
 - 同一进程的 libzt 同时只支持一个 ZeroTier 节点。切换到另一条 ZeroTier 网关前，请先关闭占用当前网关的会话、传输和测试。
 - 保存新的密钥、切换协议、更换 ZeroTier 网络 ID 或 Tailscale 控制服务器时，旧身份不会用于新配置。只改名称可保留原凭据。重新授权可在编辑时选择「重置节点身份」。EasyTier 支持「移除已保存的密钥」。
-- 密钥和登录状态保存在加密保险库，重置或删除本地记录不会撤销服务端设备授权。需要吊销时请在管理端操作。Tailscale 不使用外部客户端的登录状态。插件进程不继承主程序环境中的 Tailscale 登录参数。
+- 密钥和登录状态保存在加密保险库，重置或删除本地记录不会撤销服务端设备授权。需要吊销时请在管理端操作。Tailscale 不使用外部客户端的登录状态。
 
 ## 从源码构建
 
@@ -32,10 +32,10 @@ Linux amd64 和 arm64 上，当前锁定的 EasyTier 源码使用 `mold` 链接�
 
 ```sh
 mise install
-python3 -B tools/build/native.py
+mise exec -- python3 -B tools/build/native.py
 ```
 
-[原生运行库构建入口](../tools/build/native.py)将 EasyTier、ZeroTier 和 [IronRDP](remote-sessions-validation.zh.md#开发和打包) 的原生文件暂存到 `resources/<系统>-<架构>/`。[组网构建脚本](../tools/build/mesh.py)校验源码摘要，按 [Cargo.lock](../native/mesh/Cargo.lock) 编译 EasyTier，并独立编译 libzt。跨系统打包前需先在目标平台（或在 Apple Silicon 上交叉编译 `darwin/amd64`）准备好原生库，打包后的应用均附带[第三方许可声明](../THIRD_PARTY_NOTICES.md)。
+[原生运行库构建入口](../tools/build/native.py)将 EasyTier、ZeroTier 和 [IronRDP](remote-sessions-validation.zh.md#开发和打包) 的原生文件暂存到 `desktop/resources/<系统>-<架构>/`。[组网构建脚本](../tools/build/mesh.py)校验源码摘要，按 [Cargo.lock](../native/mesh/Cargo.lock) 编译 EasyTier，并独立编译 libzt。跨系统打包前需先在目标平台（或在 Apple Silicon 上交叉编译 `darwin/amd64`）准备好原生库，打包后的应用均附带[第三方许可声明](../THIRD_PARTY_NOTICES.md)。
 
 macOS 上可在仓库根目录运行以下测试。首次编译测试对端需要下载依赖。测试节点只允许本机回环通信，使用临时凭据和空数据库。独立的 EasyTier Go 参考对端仅用于测试，不随应用分发。
 
@@ -44,4 +44,4 @@ mise exec -- python3 -B tools/build/mesh.py
 mise exec -- python3 -B test/e2e/mesh/run.py
 ```
 
-可用 `--resources resources/darwin-arm64` 测试暂存的库。脚本覆盖 EasyTier 和 Tailscale 的双节点通信、SSH 终端和 SFTP 读写、模拟登录、三种网关的身份恢复、共享和断开。ZeroTier 使用临时自组网，不能据此确认私有网络审批或跨设备通信。可用 `--zt-loopback` 指向单独以 `LWIP_NETIF_LOOPBACK=1` 编译的测试版 libzt，额外检查同一虚拟接口上的 TCP 收发。
+可用 `--resources desktop/resources/darwin-arm64` 测试暂存的库。脚本覆盖 EasyTier 和 Tailscale 的双节点通信、SSH 终端和 SFTP 读写、模拟登录、三种网关的身份恢复、共享和断开。ZeroTier 使用临时自组网，不能据此确认私有网络审批或跨设备通信。可用 `--zt-loopback` 指向单独以 `LWIP_NETIF_LOOPBACK=1` 编译的测试版 libzt，额外检查同一虚拟接口上的 TCP 收发。

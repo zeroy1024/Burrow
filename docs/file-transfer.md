@@ -4,7 +4,9 @@
 
 ## Connect and browse
 
-The file page has local and remote panes. Remote connections support SFTP, FTP, and FTPS. Sites and groups are independent of the SSH catalog. One site can have several file tabs.
+The file page shows local folders on the left and SFTP, FTP or FTPS on the right. File sites and remote sessions each support three levels of groups. A site can have several tabs.
+
+On Windows, click **This computer** in the local path bar to switch drives. The drive list is read-only. Open a drive or folder before downloading.
 
 Navigate using the path bar, history, and directory entries. Filter, sort, preview metadata, create directories, rename, and delete entries. After editing a saved site's initial directory, an existing tab applies that change on explicit reconnect. If the initial directory is unchanged, it retains the current browsing location.
 

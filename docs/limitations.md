@@ -6,7 +6,8 @@ This page records current boundaries. Validation applies only to the code versio
 
 ## Platforms and UI
 
-- macOS requires version 13 or later. Windows amd64/arm64 has compilation and EXE/portable ZIP packaging entry points; native runtime acceptance requires a Windows environment. Linux has compilation checks without a guarantee of desktop runtime support. See [platform support](platform-support.md).
+- Preview packages cover macOS 13+, Windows and Linux. Linux release checks include headless startup. Installation, graphics acceleration, IME and tray behavior still need desktop validation on each [supported platform](platform-support.md).
+- [Remote desktops](remote-sessions.md) support text clipboard transfer. Drive, file and audio redirection are unavailable. JumpServer assets do not support MCP, forwarding or host monitoring.
 - Linux monitoring requires suitable remote `/proc` data. Root disk capacity also requires usable SFTP statvfs support and a matching root mount.
 - App UI and business messages support English, Simplified Chinese, and System. Historical free text and raw system, third-party, and remote diagnostics retain their original content. Some native system text updates only after restarting. Native language switching, English layouts, and accessibility behavior have not been accepted.
 - In-app updates come from GitHub Releases; About checks for updates and chooses the channel, system proxy, and GitHub mirror. Versions 0.1.8 and earlier need a manual install of a newer version. Cross-version upgrades have not had native acceptance on each platform, and the Preview channel depends on the GitHub API. About shows the current version and licenses.
@@ -43,8 +44,6 @@ See [terminal and color schemes](terminal-themes.md).
 
 Integration tests skipped for missing environment variables do not count as protocol acceptance. Existing ordinary tests do not cover every monitoring parser/scheduler or statvfs path. Historical monitoring records did not complete an end-to-end successful Linux/OpenWrt collection check.
 
-Windows ACLs, handle-based rename, agent, system credentials, window interactions, and installation/uninstallation have not received native acceptance. Existing local filesystem tests were run only on macOS/Linux. Cross-builds and PE/ZIP resource checks do not establish these behaviors.
-
-Recent ShellCard scroll-edge fixes passed existing tests, static checks, and builds, but have not received another native GPU visual check. Record device, server, and visual results separately; do not infer them from old logs or the presence of code.
+Windows ACLs, handle-based rename, agent, legacy credential migration, window interactions, and installation/uninstallation have not received native acceptance. Existing local filesystem tests were run only on macOS/Linux. Cross-builds and PE/ZIP resource checks do not establish these behaviors.
 
 See [mise.toml](../mise.toml) and [tools/check/gate.py](../tools/check/gate.py) for check commands, controlled fixtures, and native E2E entry points.

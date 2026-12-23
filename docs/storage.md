@@ -2,7 +2,7 @@
 
 [English](storage.md) | [简体中文](storage.zh.md)
 
-Official [plugins](plugins.md) use `plugins/` under the app data directory. Explicit development builds use `plugins-dev/`. Packages and version records are separate from Vault credentials. Uninstalling keeps hosts, gateways and sites. Reinstall matching packages after a device migration.
+Built-in [extension](extensions.md) switches are saved in preferences. There is nothing to reinstall after device migration. JumpServer passwords can be saved in the encrypted Vault. Verification codes and sign-in tokens stay in memory.
 
 ## Default data locations
 
@@ -24,6 +24,7 @@ Only one Burrow process may hold a database at a time, preventing stale in-memor
 |---|---|
 | SQLite `catalog_groups` / `profiles` | Groups, stable IDs, ordering, connection settings, and credential-version references |
 | SQLite `gateways` / `gateway_settings` | SSH / SOCKS5 / WireGuard / EasyTier / ZeroTier / Tailscale gateways, source host/upstream references, and the app default exit |
+| SQLite `settings` entry `jumpserver.sources` | JumpServer sites, usernames and connector settings |
 | SQLite `managed_keys` | Public key text, name, type, fingerprint, and private credential references |
 | SQLite `settings` | One set of app/terminal settings, shortcuts, and file-pane preferences |
 | SQLite `workspace` / `endpoints` | Layout, focus, file-tab paths, and independent connection snapshots |
