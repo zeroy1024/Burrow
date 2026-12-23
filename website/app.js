@@ -682,7 +682,7 @@
     else winEl.focus({ preventScroll:true });
   }
 
-  function openDemoDialog(title, html, submitLabel, onSubmit) {
+  function openDemoDialog(title, html, submitLabel, onSubmit, { compactWidth, danger = false } = {}) {
     closePopup();
     returnFocus = document.activeElement;
     demoDialog.innerHTML = `<form role="dialog" aria-modal="true" aria-labelledby="bw-dialog-title">
@@ -692,6 +692,11 @@
     demoDialog.hidden = false;
     $('.bw-body').inert = $('.bw-titlebar').inert = true;
     const form = demoDialog.firstChild;
+    if (compactWidth) {
+      form.classList.add('compact');
+      form.style.width = compactWidth + 'px';
+    }
+    if (danger) form.querySelector('[type=submit]').classList.add('bw-btn-danger');
     form.onkeydown = e => {
       if (e.key !== 'Tab') return;
       const controls = [...form.elements].filter(el => !el.disabled && el.offsetWidth);
@@ -729,7 +734,7 @@
         ? t('关闭此标签会结束其中的所有会话。','Closing this tab ends all its sessions.')
         : t('关闭此窗格会结束当前会话。','Closing this pane ends its session.');
       openDemoDialog(t('关闭活动连接？','Close active connection?'), '<p>' + message + '</p>',
-        group ? t('关闭标签','Close tab') : t('关闭窗格','Close pane'), onConfirm);
+        group ? t('关闭标签','Close tab') : t('关闭窗格','Close pane'), onConfirm, { compactWidth:360, danger:true });
     },
     openFiles(id) { if (selectFileSite(id)) switchBView('files'); }
   });
@@ -1274,7 +1279,7 @@
     const menu = showPopup(e.currentTarget, `
       <button data-new>${bIcon('plus')}${t('新建主机','New host')}</button>
       <button data-quick>${bIcon('zap')}${t('快速连接','Quick connect')}</button>
-      ${enabled.has('JumpServer') ? '<button data-managed>'+bIcon('shield')+'JumpServer</button>' : ''}`);
+      ${enabled.has('JumpServer') ? '<hr><button data-managed>'+bIcon('shield')+'JumpServer</button>' : ''}`);
     menu.querySelector('[data-new]').onclick = () => connectDialog(true);
     menu.querySelector('[data-quick]').onclick = () => connectDialog(false);
     if (enabled.has('JumpServer')) menu.querySelector('[data-managed]').onclick = () => workspace.open(desktopHosts[2]);
@@ -2544,7 +2549,7 @@
   }
   $('#bgw-exit-btn').onclick = e => {
     const menu = [null, ...bGateways].map((g, idx) => {
-      const label = g ? `${gatewayTile(g.proto)}<span>${esc(g.name)}</span><small>${g.proto}</small>` : t('直连', 'Direct');
+      const label = g ? `${gatewayTile(g.proto)}<span>${esc(g.name)}</span><small>${g.proto}</small>` : `<span>${t('直连', 'Direct')}</span>`;
       const reason = g && !validExit(g) ? t('拓展已关闭', 'Extension off') : '';
       return `<button data-gexit="${idx - 1}" ${reason ? 'disabled' : ''}>${label}${reason ? `<small>${reason}</small>` : ''}${idx - 1 === bGwDefaultExit ? bIcon('check') : ''}</button>`;
     }).join('');
@@ -2787,7 +2792,7 @@
         if (bGwDefaultExit > i) bGwDefaultExit--;
         if (!bGateways.length || bGwIdx < 0) { bGwIdx = -1; renderBGateways(); }
         else selectGateway(Math.min(bGwIdx > i ? bGwIdx - 1 : bGwIdx, bGateways.length - 1));
-      });
+      }, { compactWidth:380, danger:!blocked });
     };
   }
 
@@ -3342,7 +3347,7 @@
         };
         if (enabled.has(id) && ((id === 'JumpServer' && workspace.connected.some(s => s.host.protocol === id)) || bGateways.some(g => g.proto === id))) {
           openDemoDialog(t('关闭 ','Disable ') + id + t('？','?'),
-            `<p>${t('相关连接会断开，已保存的配置会保留。','Related sessions will disconnect. Saved settings will be kept.')}</p>`,t('关闭','Disable'),toggle);
+            `<p>${t('相关连接会断开，已保存的配置会保留。','Related sessions will disconnect. Saved settings will be kept.')}</p>`,t('关闭','Disable'),toggle, { danger:true });
         } else toggle();
       });
       return;

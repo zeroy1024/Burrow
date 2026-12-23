@@ -48,6 +48,25 @@ async function test(name, run) {
   }
 }
 
+await test('Menu icons align with labels and submenu arrows stay on the right', () => {
+  click('#bw-add-host');
+  const items = all('.bw-popup > button');
+  check(items.length === 3, 'missing host menu actions');
+  for (const item of items) {
+    const row = item.getBoundingClientRect();
+    const icon = item.querySelector('svg').getBoundingClientRect();
+    check(icon.width > 0 && Math.abs((icon.left - row.left) * item.offsetWidth / row.width - 8) < 1, 'leading icon shifted');
+  }
+  click('#bw-add-btab');
+  const groups = all('.bw-popup > [data-group]');
+  check(groups.length > 0, 'missing session groups');
+  for (const item of groups) {
+    const row = item.getBoundingClientRect();
+    const arrow = item.lastElementChild.getBoundingClientRect();
+    check(arrow.right > row.right - 10, 'submenu arrow shifted');
+  }
+});
+
 await test('Tab names, terminal focus and close confirmation', async () => {
   scene('forward');
   const labels = all('#bw-tabs .bw-tab').map(tab => tab.textContent);
@@ -56,6 +75,12 @@ await test('Tab names, terminal focus and close confirmation', async () => {
   await until(() => doc.activeElement === $('#bw-pane-1 input'), 'terminal lost focus');
   click('#bw-pane-1 [data-close]');
   check(!$('#bw-dialog').hidden && $('#bw-pane-2'), 'pane disappeared without confirmation');
+  const mask = $('#bw-dialog');
+  const panel = mask.querySelector('form');
+  const actions = panel.querySelector('footer');
+  check(panel.offsetWidth === 360 && Math.abs(panel.offsetTop * 2 + panel.offsetHeight - mask.clientHeight) <= 2, 'confirmation size or position');
+  check(actions.offsetHeight === 28 && getComputedStyle(panel).paddingBottom === '20px', 'page footer spacing on dialog');
+  check(actions.querySelector('[type=submit]').classList.contains('bw-btn-danger'), 'close action should be destructive');
   click('#bw-dialog footer [type=button]');
   check($('#bw-pane-2'), 'cancel removed the pane');
   click('#lang-btn');
@@ -76,6 +101,7 @@ await test('Remote refresh preserves app, scale and input mode', () => {
 await test('Host identity and local port conflicts', () => {
   click('#bw-add-host');
   click('[data-new]');
+  check(!$('#bw-dialog .bw-btn-danger') && $('#bw-dialog footer').offsetHeight === 28, 'incorrect form actions');
   $('#bw-dialog input[name=name]').value = 'ATLAS-api';
   submit();
   check(!$('#bw-dialog input[name=name]').validity.valid, 'duplicate host accepted');
