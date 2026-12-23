@@ -3,6 +3,7 @@
 [English](testing.md) · [简体中文](testing.zh.md)
 
 - [提交检查](../.github/workflows/check.yml)按变更范围运行。常规 PR 使用 `ubuntu-24.04`、`macos-26` 和 `windows-latest`，并交叉编译其余架构。主线和手动全检另有 Linux ARM64、Intel Mac 和 Windows ARM64 节点。纯文档改动跳过编译矩阵。
+- 只改官网、展示截图或官网专用构建与测试时，PR 和主线推送只运行[官网工作流](../.github/workflows/pages.yml)。它会检查静态资源，并在浏览器中验证[交互演示](../test/e2e/website.html)。PR 不部署。涉及客户端代码或共用图标时，仍会运行提交检查。
 - [发版流程](../.github/workflows/package.yml)生成七个目标的更新清单。macOS 默认使用自托管节点，不在该节点上执行外部 PR。Linux 对 DEB 执行 Xvfb 启动测试，对 tar.gz 检查运行库。
 - 本地可用 `mise run linux-docker` 复验 Linux 包。发布前还需按文末清单在真实桌面验证安装、交互和升级。
 

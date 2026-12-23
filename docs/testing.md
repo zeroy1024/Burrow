@@ -3,6 +3,7 @@
 [English](testing.md) · [简体中文](testing.zh.md)
 
 - [Commit checks](../.github/workflows/check.yml) depend on what changed. Regular PRs use `ubuntu-24.04`, `macos-26` and `windows-latest`, with cross-builds for the remaining architectures. Full checks on main and manual runs add Linux ARM64, Intel Mac and Windows ARM64. Documentation-only changes skip the build matrix.
+- PRs and pushes to main that only touch the website, screenshots, or site-specific builds and tests run just the [Pages workflow](../.github/workflows/pages.yml). It checks the static assets and runs the [interactive demo tests](../test/e2e/website.html) in a browser. PRs never deploy. Changes to app code or shared icons still trigger commit checks.
 - The [package workflow](../.github/workflows/package.yml) prepares seven update manifests. macOS packaging defaults to a self-hosted runner. Keep external PRs off this runner. Linux jobs launch the DEB build under Xvfb and check the tar.gz runtime libraries.
 - Use `mise run linux-docker` to verify Linux packages locally. Before release, check installation, interaction and upgrades on real desktops using the checklist below.
 

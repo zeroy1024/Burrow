@@ -104,7 +104,6 @@
 
         <div class="stage-cradle" id="stage-cradle">
           <button class="sim-launch-card" id="sim-launch-btn" type="button" aria-label="全屏体验 Burrow" data-label="Try Burrow in full screen">
-            <img id="sim-launch-img" width="2880" height="1800" alt="Burrow 桌面端交互预览" data-alt-en="Burrow interactive demo">
             <span class="sim-launch-scrim" aria-hidden="true"></span>
             <span class="sim-launch-overlay">
               <span class="sim-launch-pill">
@@ -199,39 +198,42 @@
                       </div>
                       <span class="bw-st-live"><span class="bw-dot-on"></span><span data-en="Live">实时</span></span>
                     </div>
-                    <div>
-                      <div class="bw-st-lbl"><span>CPU</span><span id="bs-cores">8 核</span></div>
-                      <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:4px">
-                        <span class="bw-st-val" id="bs-cpu">26%</span>
-                        <div style="text-align:right;font-size:9.5px;color:var(--bw-muted);line-height:1.3">
-                          <div data-en="Load 1·5·15">负载 1 · 5 · 15</div>
-                          <div class="mono" style="color:var(--bw-sec)" id="bs-load">0.83 0.62 0.51</div>
+                    <p id="bs-unsupported" hidden data-en="Live metrics are available on Linux only. You can still view system information below.">目前仅支持 Linux 实时监控。仍可查看下方的系统信息。</p>
+                    <div class="bw-metrics">
+                      <div>
+                        <div class="bw-st-lbl"><span>CPU</span><span id="bs-cores">8 核</span></div>
+                        <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:4px">
+                          <span class="bw-st-val" id="bs-cpu">26%</span>
+                          <div style="text-align:right;font-size:9.5px;color:var(--bw-muted);line-height:1.3">
+                            <div data-en="Load 1·5·15">负载 1 · 5 · 15</div>
+                            <div class="mono" style="color:var(--bw-sec)" id="bs-load">0.83 0.62 0.51</div>
+                          </div>
                         </div>
+                        <svg id="bs-cpu-wave" viewBox="0 0 172 34" style="width:100%;height:34px;margin-top:5px"></svg>
+                        <div class="bw-st-lbl" style="font-size:9.5px;color:var(--bw-muted)"><span data-en="Last 2m · 0–100%">约 2 分钟 · 0-100%</span><span id="bs-peak">峰值 45%</span></div>
                       </div>
-                      <svg id="bs-cpu-wave" viewBox="0 0 172 34" style="width:100%;height:34px;margin-top:5px"></svg>
-                      <div class="bw-st-lbl" style="font-size:9.5px;color:var(--bw-muted)"><span data-en="Last 2m · 0–100%">约 2 分钟 · 0-100%</span><span id="bs-peak">峰值 45%</span></div>
-                    </div>
-                    <div>
-                      <div class="bw-st-lbl"><span data-en="Memory">内存</span><strong style="color:var(--bw-ink)" id="bs-mem">42%</strong></div>
-                      <div class="bw-meter"><i id="bs-mem-bar" style="width:42%"></i></div>
-                      <div class="bw-st-lbl" style="font-size:9.5px;margin-top:3px;color:var(--bw-muted)"><span id="bs-mem-used">6.7 / 16.0 GB</span><span id="bs-mem-free">可用 9.3 GB</span></div>
-                    </div>
-                    <div>
-                      <div class="bw-st-lbl"><span data-en="Disk /">磁盘 /</span><strong style="color:var(--bw-ink)" id="bs-disk">43%</strong></div>
-                      <div class="bw-meter"><i id="bs-disk-bar" style="width:43%"></i></div>
-                      <div class="bw-st-lbl" style="font-size:9.5px;margin-top:3px;color:var(--bw-muted)"><span id="bs-disk-used">51.6 / 120.0 GB</span><span class="mono">/dev/vda1</span></div>
-                    </div>
-                    <div>
-                      <div class="bw-st-lbl"><span data-en="Network">网络</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="Default route">默认路由接口</span></div>
-                      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;font-size:10px">
-                        <div><span style="color:var(--bw-muted)" data-en="↓ Down">↓ 下行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-down">4.2 MB/s</div></div>
-                        <div><span style="color:var(--bw-muted)" data-en="↑ Up">↑ 上行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-up">894.0 KB/s</div></div>
+                      <div>
+                        <div class="bw-st-lbl"><span data-en="Memory">内存</span><strong style="color:var(--bw-ink)" id="bs-mem">42%</strong></div>
+                        <div class="bw-meter"><i id="bs-mem-bar" style="width:42%"></i></div>
+                        <div class="bw-st-lbl" style="font-size:9.5px;margin-top:3px;color:var(--bw-muted)"><span id="bs-mem-used">6.7 / 16.0 GB</span><span id="bs-mem-free">可用 9.3 GB</span></div>
                       </div>
-                      <svg id="bs-net-wave" viewBox="0 0 172 20" style="width:100%;height:20px;margin-top:3px"></svg>
-                    </div>
-                    <div>
-                      <div class="bw-st-lbl" style="margin-bottom:4px"><span data-en="Top Processes">进程 Top</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="156 procs · CPU">156 个进程 · CPU</span></div>
-                      <div id="bs-procs"></div>
+                      <div>
+                        <div class="bw-st-lbl"><span data-en="Disk /">磁盘 /</span><strong style="color:var(--bw-ink)" id="bs-disk">43%</strong></div>
+                        <div class="bw-meter"><i id="bs-disk-bar" style="width:43%"></i></div>
+                        <div class="bw-st-lbl" style="font-size:9.5px;margin-top:3px;color:var(--bw-muted)"><span id="bs-disk-used">51.6 / 120.0 GB</span><span class="mono">/dev/vda1</span></div>
+                      </div>
+                      <div>
+                        <div class="bw-st-lbl"><span data-en="Network">网络</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="Default route">默认路由接口</span></div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;font-size:10px">
+                          <div><span style="color:var(--bw-muted)" data-en="↓ Down">↓ 下行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-down">4.2 MB/s</div></div>
+                          <div><span style="color:var(--bw-muted)" data-en="↑ Up">↑ 上行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-up">894.0 KB/s</div></div>
+                        </div>
+                        <svg id="bs-net-wave" viewBox="0 0 172 20" style="width:100%;height:20px;margin-top:3px"></svg>
+                      </div>
+                      <div>
+                        <div class="bw-st-lbl" style="margin-bottom:4px"><span data-en="Top Processes">进程 Top</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="156 procs · CPU">156 个进程 · CPU</span></div>
+                        <div id="bs-procs"></div>
+                      </div>
                     </div>
                     <div style="border-top:1px solid var(--bw-divider);padding-top:7px">
                       <div class="bw-st-lbl" style="margin-bottom:3px"><span data-en="System">系统</span><span style="font-size:9.5px;color:var(--bw-muted)" id="bs-sys-up">运行 19 天 0 小时</span></div>

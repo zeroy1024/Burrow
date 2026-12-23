@@ -3,8 +3,10 @@ name: 发布官网
 on:
   push:
     branches: [main]
-    paths:
+    paths: &site-paths
       - 'website/**'
+      - 'test/e2e/website.html'
+      - 'tools/check/test_pages.py'
       - 'desktop/assets/icon.png'
       - 'desktop/internal/views/gateway/logos/**'
       - 'desktop/internal/views/catalog/jumpserver.svg'
@@ -12,6 +14,8 @@ on:
       - 'tools/build/pages.py'
       - 'tools/build/pages-previews.go'
       - '.github/workflows/pages.yml'
+  pull_request:
+    paths: *site-paths
   release:
     types: [published]
   workflow_dispatch:
@@ -20,12 +24,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: github-pages
+  group: github-pages-${{ github.event.pull_request.number || 'production' }}
   cancel-in-progress: false
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' || (github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || (github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -33,25 +37,62 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A release tag can predate changes to the website.
-          ref: main
+          ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
 
-      - name: 核对最新公开版本并整理静态资源
+      - name: 检查密钥、脚本语法和官网构建
+        shell: bash
+        run: |
+          bash tools/check/check-secrets.sh
+          for script in website/*.js; do node --check "$script"; done
+          python3 -B -m unittest discover -s tools/check -p 'test_pages.py'
+
+      - name: 核对最新公开版本
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          for script in website/*.js; do node --check "$script"; done
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            | jq -s 'add | map(select(.draft == false)) | max_by(.published_at)' \
-            | python3 -B tools/build/pages.py "$RUNNER_TEMP/site"
+            | jq -es 'add | map(select(.draft == false)) | max_by(.published_at)' > "$RUNNER_TEMP/release.json"
+
+      - name: 构建静态资源并验证实机演示
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/preview"
+          python3 -B tools/build/pages.py "$root/website" < "$RUNNER_TEMP/release.json"
+          mkdir -p "$root/test/e2e"
+          cp test/e2e/website.html "$root/test/e2e/"
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory "$root" &
+          server=$!
+          chromedriver --port=9515 &
+          driver=$!
+          trap 'kill "$server" "$driver" 2>/dev/null || true' EXIT
+
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8000/test/e2e/website.html > /dev/null
+          endpoint=http://127.0.0.1:9515
+          curl -fsS --retry 5 --retry-connrefused "$endpoint/status" > /dev/null
+          driver_post() { curl --fail-with-body -sS -H 'Content-Type: application/json' -d "$2" "$1"; }
+          options='{"capabilities":{"alwaysMatch":{"goog:chromeOptions":{"args":["--headless","--window-size=1440,1000"]}}}}'
+          session=$(driver_post "$endpoint/session" "$options" | jq -er '.value.sessionId')
+          url="$endpoint/session/$session"
+          driver_post "$url/url" '{"url":"http://127.0.0.1:8000/test/e2e/website.html"}'
+          for attempt in {1..30}; do
+            report=$(driver_post "$url/execute/sync" '{"script":"return document.body.innerText","args":[]}' | jq -er '.value')
+            if grep -Eq '^[0-9]+ failed / [1-9][0-9]* scenarios$' <<< "$report"; then break; fi
+            sleep 1
+          done
+          printf '%s\n' "$report"
+          grep -Eq '^0 failed / [1-9][0-9]* scenarios$' <<< "$report"
 
       - name: 上传官网
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: ${{ runner.temp }}/site
+          path: ${{ runner.temp }}/preview/website
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 12

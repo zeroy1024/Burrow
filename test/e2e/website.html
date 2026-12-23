@@ -1,0 +1,231 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Burrow website interaction tests</title>
+<!-- Serve the repository root over HTTP and visit /test/e2e/website.html. No service or credentials required. -->
+<style>body{font:14px system-ui} iframe{border:0} .fail{color:#bd2828}</style>
+<h1>Burrow website interaction tests</h1>
+<ol></ol>
+<iframe width="1280" height="720" title="Website under test"></iframe>
+<script type="module">
+const frame = document.querySelector('iframe');
+const results = document.querySelector('ol');
+const page = new Promise(resolve => { frame.onload = resolve; });
+frame.src = '../../website/index.html?lang=zh&theme=light#sim-sec';
+await page;
+const doc = frame.contentDocument;
+const $ = selector => doc.querySelector(selector);
+const all = selector => [...doc.querySelectorAll(selector)];
+const click = selector => $(selector).click();
+const scene = name => click('[data-simview="' + name + '"]');
+const submit = () => click('#bw-dialog [type=submit]');
+const reset = () => click('.sim-top [data-sim-reset]');
+const check = (pass, context) => { if (!pass) throw new Error(context); };
+const errors = [];
+frame.contentWindow.addEventListener('error', e => errors.push(e.message));
+frame.contentWindow.addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
+async function until(predicate, message) {
+  const start = performance.now();
+  while (!predicate()) {
+    check(performance.now() - start < 4000, message);
+    await new Promise(requestAnimationFrame);
+  }
+}
+
+async function test(name, run) {
+  const result = document.createElement('li');
+  results.append(result);
+  result.textContent = name + ' …';
+  try {
+    errors.length = 0;
+    reset();
+    await run();
+    check(!errors.length, errors.join(', '));
+    result.textContent = 'PASS ' + name;
+  } catch (err) {
+    result.className = 'fail';
+    result.textContent = 'FAIL ' + name + ' — ' + err.message;
+    console.error(err);
+  }
+}
+
+await test('Tab names, terminal focus and close confirmation', async () => {
+  scene('forward');
+  const labels = all('#bw-tabs .bw-tab').map(tab => tab.textContent);
+  check(labels.length === 2 && labels[0] !== labels[1], 'indistinguishable session groups');
+  click('#bw-tabs .bw-tab');
+  await until(() => doc.activeElement === $('#bw-pane-1 input'), 'terminal lost focus');
+  click('#bw-pane-1 [data-close]');
+  check(!$('#bw-dialog').hidden && $('#bw-pane-2'), 'pane disappeared without confirmation');
+  click('#bw-dialog footer [type=button]');
+  check($('#bw-pane-2'), 'cancel removed the pane');
+  click('#lang-btn');
+  check($('.bw-split-handle').title.includes('Drag'), 'stale divider language');
+  click('#lang-btn');
+});
+
+await test('Remote refresh preserves app, scale and input mode', () => {
+  click('[data-rd="tab-1"]');
+  for (const action of ['fit','read','reset']) {
+    click('#bw-desktop-menu');
+    click('.bw-popup [data-' + action + ']');
+  }
+  check($('.rd-host.native-size.view-only [data-rd="tab-1"][aria-pressed=true]'), 'desktop reset');
+  check($('.desktop .bw-pane-dim').textContent.includes('仅查看'), 'no read-only indicator');
+});
+
+await test('Host identity and local port conflicts', () => {
+  click('#bw-add-host');
+  click('[data-new]');
+  $('#bw-dialog input[name=name]').value = 'ATLAS-api';
+  submit();
+  check(!$('#bw-dialog input[name=name]').validity.valid, 'duplicate host accepted');
+  click('#bw-dialog footer [type=button]');
+  scene('forward');
+  click('#bw-pane-2 .bw-pane-left');
+  click('#bw-fwd-add');
+  $('#bw-dialog input[name=port]').value = '18080';
+  submit();
+  check(!$('#bw-dialog input[name=port]').validity.valid, 'duplicate listener accepted');
+});
+
+await test('Host measurements and platform support', () => {
+  scene('forward');
+  click('#bw-pane-2 .bw-pane-left');
+  const input = $('#bw-pane-2 input');
+  for (const cmd of ['free -h', 'df -h']) {
+    input.value = cmd;
+    input.form.requestSubmit();
+  }
+  const output = $('#bw-pane-2 .bw-output').innerText;
+  check(output.includes('32.0G') && output.includes('20.5G') && $('#bs-mem-used').textContent.includes('32.0 GB'), 'memory totals');
+  check(output.includes('61.2G') && $('#bs-disk-used').textContent.includes('61.2 / 120.0'), 'disk totals');
+  click('[data-bhost=lab-mini]');
+  check($('.bw-metrics').hidden && !$('#bs-unsupported').hidden, 'unsupported monitoring');
+});
+
+await test('File queue continues in background and honors concurrency', async () => {
+  scene('themes');
+  click('[data-settab=transfers]');
+  check(!$('#sim-guides [aria-pressed=true]'), 'incorrect scene');
+  click('#bset-c-dec');
+  click('#bset-c-dec');
+  scene('files');
+  click('.bw-dock-row.paused [data-bq]');
+  check(all('.bw-dock-row.running').length === 1 && $('.bw-dock-row.queued'), 'concurrency not enforced');
+  const row = '.bw-dock-row.running .bw-dock-prog';
+  const before = $(row).textContent;
+  scene('ssh');
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  scene('files');
+  check($(row).textContent !== before, 'transfer stalled while in terminal');
+});
+
+await test('Merge folders without losing a remote file', async () => {
+  scene('files');
+  const assets = side => all('#bw-' + side + '-list [data-frow]').find(e => e.textContent.includes('assets'));
+  assets('local').querySelector('[data-fxfer]').click();
+  check(!$('#bw-dialog').hidden && $('#bw-dialog').textContent.includes('合并文件夹'), 'no merge prompt');
+  submit();
+  await until(() => all('.bw-dock-row.done').some(e => e.textContent.includes('/app/assets')), 'merge did not finish');
+  assets('remote').dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+  for (const name of ['favicon.ico','brand.svg','icon.png']) check($('#bw-remote-list').textContent.includes(name), name);
+});
+
+await test('Two tabs for one site share files but not selection or queues', () => {
+  scene('files');
+  click('#bw-local-list [data-frow]');
+  click('[data-fsite=atlas-api]');
+  const tabs = all('[data-ftab=atlas-api]');
+  check(tabs.length === 2 && tabs[0].textContent !== tabs[1].textContent, 'duplicate file tabs');
+  check(!$('.bw-dock-row') && !$('#bw-local-list [aria-selected=true]'), 'new tab inherited old state');
+  tabs[0].click();
+  check($('.bw-dock-row') && $('#bw-local-list [aria-selected=true]'), 'lost existing tab state');
+});
+
+await test('MCP deadlines, authorization and isolated output', async () => {
+  scene('forward');
+  scene('mcp');
+  const initial = $('#bap-timer').textContent;
+  click('#bap-queue');
+  await until(() => $('#bmcp-queue-timer').textContent !== initial, 'timer stopped');
+  click('#bmcp-btn-trig');
+  check($('#bap-timer').textContent !== initial, 'deadline reset');
+  await until(() => !$('#bap-allow').disabled, 'approval never enabled');
+  click('#bap-allow');
+  check($('#bmcp-tab-pend').textContent === '0', 'request still pending');
+  for (const name of ['ssh','forward']) {
+    scene(name);
+    check(!$('#bw-panes').textContent.includes('Restarting'), 'MCP output leaked into SSH');
+  }
+  click('[data-brail=mcp]');
+  click('[data-mtab=keys]');
+  click('[data-ktog="0"]');
+  click('[data-mtab=pending]');
+  click('#bmcp-btn-trig');
+  check($('#bw-modal-mask').inert && $('#bmcp-tab-pend').textContent === '0', 'disabled key issued a request');
+});
+
+await test('MCP policy changes and audit history after clearing sessions', () => {
+  click('[data-brail=mcp]');
+  click('#bmcp-sw');
+  click('#bmcp-clear-idle');
+  click('#bmcp-sw');
+  click('[data-mtab=keys]');
+  click('#bmcp-new-key');
+  check($('#bw-dialog select').textContent.includes('atlas-db'), 'saved host disappeared');
+  click('#bw-dialog footer [type=button]');
+  click('[data-mtab=policies]');
+  click('[data-pact="2"]');
+  scene('mcp');
+  check($('#bw-modal-mask').inert && $('[data-audit]').textContent.includes('策略放行'), 'automatic policy ignored');
+  all('[data-audit]').find(row => row.textContent.includes('09:40:38')).click();
+  check($('#bmcp-audit-drawer').textContent.includes('healthy'), 'old output disappeared');
+});
+
+await test('Disabled default gateway blocks only new connections through it', () => {
+  scene('files');
+  click('[data-ftab=atlas-api] .bw-tab-x');
+  scene('gateway');
+  click('#bgw-exit-btn');
+  all('[data-gexit]').find(b => b.textContent.includes('Office')).click();
+  scene('themes');
+  click('[data-extension=Tailscale]');
+  submit();
+  scene('ssh');
+  check(!$('#bview-ssh').hidden, 'existing session could not be selected');
+  click('[data-bhost=atlas-db]');
+  check(all('#bw-tabs .bw-tab').length === 1, 'blocked host opened or existing connection lost');
+  click('[data-bhost=edge-west]');
+  check(all('#bw-tabs .bw-tab').length === 2, 'direct host blocked');
+  scene('files');
+  click('.bw-dock-head .bw-btn-ctrl');
+  check($('.bw-dock-row'), 'lost tasks on an unaffected route');
+});
+
+await test('Split focus, input and explicit close', async () => {
+  click('#bw-pane-1 [data-split]');
+  await until(() => doc.activeElement === $('#bw-pane-2 input'), 'new pane did not receive input');
+  click('#bw-pane-2 [data-close]');
+  submit();
+  await until(() => all('#bw-panes section').length === 2, 'confirmed close ignored');
+  check($('.bw-pane.focused input') === doc.activeElement, 'lost focus after close');
+});
+
+await test('Scene changes reuse groups and reset clears pending work', () => {
+  for (let i = 0; i < 3; i++) {
+    scene('forward');
+    scene('files');
+    scene('ssh');
+  }
+  check(all('#bw-tabs .bw-tab').length === 2, 'scene created extra tabs');
+  scene('mcp');
+  reset();
+  check($('#bw-dialog').hidden && $('#bw-modal-mask').inert, 'modal survived reset');
+  check(all('#bw-tabs .bw-tab').length === 1 && $('#bw-pane-2.desktop'), 'default split not restored');
+  check(!$('#bw-host-search').value && $('#bw-fwd-card').inert, 'controls not reset');
+});
+
+reset();
+const failed = results.querySelectorAll('.fail').length;
+document.querySelector('h1').textContent = failed + ' failed / ' + results.children.length + ' scenarios';
+</script>

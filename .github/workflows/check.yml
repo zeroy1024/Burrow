@@ -3,7 +3,16 @@ name: 提交检查
 on:
   push:
     branches: ['**']
+    # Shared desktop assets still need the native checks.
+    paths-ignore: &site-only
+      - 'website/**'
+      - 'docs/screenshots/readme/**'
+      - 'test/e2e/website.html'
+      - 'tools/build/pages.py'
+      - 'tools/build/pages-previews.go'
+      - 'tools/check/test_pages.py'
   pull_request:
+    paths-ignore: *site-only
   workflow_dispatch:
 
 permissions:
@@ -78,6 +87,8 @@ jobs:
               paths = repo_rules.changed_paths(base, head)
               docs_only = bool(paths) and all(
                   p.endswith(".md") or p.startswith(("docs/", "website/"))
+                  or p in ("test/e2e/website.html", "tools/build/pages.py",
+                           "tools/build/pages-previews.go", "tools/check/test_pages.py")
                   for p in paths
               )
               rdp_changed = (not paths) or any(

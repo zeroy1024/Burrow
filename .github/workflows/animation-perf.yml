@@ -3,6 +3,13 @@ name: 原生动画性能
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'website/**'
+      - 'docs/screenshots/readme/**'
+      - 'test/e2e/website.html'
+      - 'tools/build/pages.py'
+      - 'tools/build/pages-previews.go'
+      - 'tools/check/test_pages.py'
   workflow_dispatch:
 
 permissions:

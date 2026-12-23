@@ -30,8 +30,29 @@
     const screen = find('.rd-screen'), win = find('.rd-window'), popup = find('.rd-popup');
     // Measure in local coordinates so the phone's rotated stage keeps the same desktop ratio.
     new ResizeObserver(([{ contentRect: { width, height } }]) => {
+      host.style.setProperty('--rd-dpr', window.devicePixelRatio);
       screen.style.transform = `translate(-50%, -50%) scale(${Math.min(width / 710, height / 806)})`;
     }).observe(host);
+
+    // Panning belongs to the local viewport and stays available in view-only mode.
+    host.addEventListener('pointerdown', e => {
+      if (!host.classList.contains('native-size')) return;
+      if (e.button !== 1 && !(e.button === 0 && (e.metaKey || (e.ctrlKey && e.altKey)))) return;
+      e.preventDefault();
+      host.setPointerCapture(e.pointerId);
+      const left = host.scrollLeft, top = host.scrollTop;
+      const scale = Number(getComputedStyle(host).getPropertyValue('--win-scale')) || 1;
+      const rotated = !!host.closest('.is-rotated');
+      host.classList.add('rd-panning');
+      host.onpointermove = event => {
+        const dx = (event.clientX - e.clientX) / scale, dy = (event.clientY - e.clientY) / scale;
+        host.scrollTo(left - (rotated ? dy : dx), top - (rotated ? -dx : dy));
+      };
+      host.onlostpointercapture = () => {
+        host.onpointermove = null;
+        host.classList.remove('rd-panning');
+      };
+    });
 
     let protocol, en, tab = 0, selected = 0, app = '';
     const t = (zh, english) => en ? english : zh;
@@ -143,7 +164,12 @@
         win.classList.remove('rd-max');
       }
       host.classList.toggle('rd-dark', options.theme === 'dark');
-      if (en === options.en && protocol === options.protocol) return;
+      screen.inert = host.classList.contains('view-only');
+      const status = host.parentElement.querySelector('.bw-pane-dim');
+      const type = options.protocol === 'JumpServer' ? 'RDP' : options.protocol;
+      const mode = screen.inert ? (options.en ? ' · View only' : ' · 仅查看') : '';
+      status.textContent = type + mode + '　1420 × 1612';
+      if (!options.refresh && en === options.en && protocol === options.protocol) return;
       ({ protocol, en } = options);
       chrome();
       dashboard();

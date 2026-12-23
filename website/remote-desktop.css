@@ -30,6 +30,18 @@
   --rd-badge: #163e3d;
   color: #e7edf7;
 }
+.rd-host.native-size { display: flex; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.rd-host.native-size .rd-screen {
+  position: relative;
+  inset: auto;
+  flex: none;
+  margin: auto;
+  transform: none !important;
+  /* The 710 × 806 design represents a 1420 × 1612 remote display. */
+  zoom: calc(2 / var(--rd-dpr, 1) / var(--win-scale, 1));
+}
+.rd-host.rd-panning { cursor: grabbing; }
+.rd-host.view-only + .bw-pane-foot .bw-pane-dim { color: var(--bw-blue-txt); }
 .rd-screen {
   position: absolute;
   left: 50%;
