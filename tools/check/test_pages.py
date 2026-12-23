@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+import re
+import struct
 import sys
 import tempfile
 import unittest
@@ -50,6 +52,19 @@ class PagesStagingTests(unittest.TestCase):
             pages.stage_site(ROOT, site, make_release("v0.1.21", full))
             app_js = (site / "app.js").read_text(encoding="utf-8")
             self.assertIn(f"const releasedAssets = {json.dumps(sorted(full))};", app_js)
+            html = (site / "index.html").read_text(encoding="utf-8")
+            for name in re.findall(r'(?:src|href)="([^"]+\.(?:js|css))"', html):
+                self.assertTrue((site / name).is_file(), name)
+            self.assertNotIn("../desktop/", app_js)
+            self.assertIn("const previewRoot = './previews/';", app_js)
+            for source in (site / "screenshots").rglob("*.png"):
+                preview = site / "previews" / source.relative_to(site / "screenshots")
+                with source.open("rb") as src, preview.open("rb") as thumb:
+                    width, height = struct.unpack(">II", src.read(24)[16:24])
+                    self.assertEqual(struct.unpack(">II", thumb.read(24)[16:24]), (width // 2, height // 2), str(preview))
+                self.assertLess(preview.stat().st_size, source.stat().st_size)
+            for logo in ("easytier.png", "tailscale.svg", "tailscale-dark.svg", "wireguard.png", "zerotier.svg", "jumpserver.svg"):
+                self.assertTrue((site / "assets" / logo).is_file(), logo)
 
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(SystemExit):

@@ -2,9 +2,11 @@
 """Stage the static site for GitHub Pages using a published release from stdin."""
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 
 
@@ -45,28 +47,43 @@ def stage_site(root, site, release):
     (site / "index.html").write_text(html.replace("../desktop/assets/", "./assets/"), encoding="utf-8")
     app = (root / "website/app.js").read_text(encoding="utf-8")
     app = app.replace("../docs/screenshots/readme/", "./screenshots/")
+    app = app.replace("const previewRoot = shotRoot;", "const previewRoot = './previews/';")
+    app = app.replace("../desktop/internal/views/gateway/logos/", "./assets/")
+    app = app.replace("../desktop/internal/views/catalog/", "./assets/")
     marker = "const releasedAssets = null;"
     if marker not in app:
         raise SystemExit("website/app.js is missing the releasedAssets placeholder")
     app = app.replace(marker, f"const releasedAssets = {json.dumps(available)};", 1)
     (site / "app.js").write_text(app, encoding="utf-8")
-    for name in ("landscape.js", "style.css"):
+    for name in ("landscape.js", "style.css", "workspace.js", "remote-desktop.js", "remote-desktop.css"):
         shutil.copyfile(root / "website" / name, site / name)
 
     (site / "assets").mkdir(parents=True)
     shutil.copyfile(root / "desktop/assets/icon.png", site / "assets/icon.png")
 
+    views = root / "desktop/internal/views"
+    for name in ("easytier.png", "tailscale.svg", "tailscale-dark.svg", "wireguard.png", "zerotier.svg"):
+        shutil.copyfile(views / "gateway/logos" / name, site / "assets" / name)
+    shutil.copyfile(views / "catalog/jumpserver.svg", site / "assets/jumpserver.svg")
+
     screenshots = (
-        "mixed-light", "mixed-dark", "desktop-demo", "desktop-demo-dark",
+        "mixed-light", "mixed-dark",
         "extensions", "extensions-dark", "approval", "approval-light",
         "ssh-dark", "ssh-light", "files", "files-dark", "forward", "forward-light",
         "gateway", "gateway-dark", "mcp", "mcp-light", "themes", "themes-dark",
     )
+    originals = site / "screenshots"
+    files = []
     for locale in ("", "en"):
-        folder = site / "screenshots" / locale
-        folder.mkdir()
+        folder = originals / locale
+        folder.mkdir(exist_ok=True)
         for name in screenshots:
             shutil.copyfile(root / "docs/screenshots/readme" / locale / f"{name}.png", folder / f"{name}.png")
+            files.append(Path(locale) / f"{name}.png")
+    subprocess.run(
+        ["go", "run", (root / "tools/build/pages-previews.go").resolve(), "../previews", *files],
+        cwd=originals, env={**os.environ, "GOWORK": "off", "GOTOOLCHAIN": "local"}, check=True,
+    )
     print(f"Staged Burrow {tag} in {site}")
 
 

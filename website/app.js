@@ -8,20 +8,18 @@
   const repo = 'https://github.com/zeroy1024/Burrow';
   const release = $('.hero-meta .version').textContent.trim().replace(/^v/, '');
   const releasedAssets = null;
-  const allSystems = [
-    ['macOS Apple Silicon', 'Apple Silicon · macOS 13+', 'burrow-' + release + '-arm64.dmg', '.dmg', 'macOS arm64 (.dmg)', 'mac-arm64'],
-    ['macOS Intel', 'Intel x64 · macOS 13+', 'burrow-' + release + '-amd64.dmg', '.dmg', 'macOS amd64 (.dmg)', 'mac-amd64'],
-    ['macOS Universal', 'Apple Silicon + Intel · macOS 13+', 'burrow-' + release + '-universal.dmg', '.dmg', 'macOS universal (.dmg)', 'mac-universal'],
-    ['Windows x64', 'Intel / AMD', 'burrow-setup-' + release + '-amd64.exe', '.exe', 'Windows x64 (.exe)', 'win-amd64'],
-    ['Windows ARM64', 'ARM64', 'burrow-setup-' + release + '-arm64.exe', '.exe', 'Windows ARM64 (.exe)', 'win-arm64'],
-    ['Linux x64 (.deb)', 'Debian / Ubuntu · x64', 'burrow_' + release + '_amd64.deb', '.deb', 'Linux x64 (.deb)', 'linux-amd64-deb'],
-    ['Linux x64 (.rpm)', 'Fedora / RHEL · x64', 'burrow-' + release + '-1.x86_64.rpm', '.rpm', 'Linux x64 (.rpm)', 'linux-amd64-rpm'],
-    ['Linux ARM64 (.deb)', 'Debian / Ubuntu · ARM64', 'burrow_' + release + '_arm64.deb', '.deb', 'Linux ARM64 (.deb)', 'linux-arm64-deb'],
-    ['Linux ARM64 (.rpm)', 'Fedora / RHEL · ARM64', 'burrow-' + release + '-1.aarch64.rpm', '.rpm', 'Linux ARM64 (.rpm)', 'linux-arm64-rpm']
-  ];
-  const systems = Array.isArray(releasedAssets)
-    ? allSystems.filter(os => releasedAssets.includes(os[2]))
-    : allSystems;
+  const systems = [
+    { platform: 'macOS', variant: 'Apple Silicon', file: `burrow-${release}-arm64.dmg` },
+    { platform: 'macOS', variant: 'Intel', file: `burrow-${release}-amd64.dmg` },
+    { platform: 'macOS', variant: 'Universal', file: `burrow-${release}-universal.dmg` },
+    { platform: 'Windows', variant: 'x64', file: `burrow-setup-${release}-amd64.exe` },
+    { platform: 'Windows', variant: 'ARM64', file: `burrow-setup-${release}-arm64.exe` },
+    { platform: 'Linux', variant: 'Debian / Ubuntu · x64', file: `burrow_${release}_amd64.deb` },
+    { platform: 'Linux', variant: 'Fedora / RHEL · x64', file: `burrow-${release}-1.x86_64.rpm` },
+    { platform: 'Linux', variant: 'Debian / Ubuntu · ARM64', file: `burrow_${release}_arm64.deb` },
+    { platform: 'Linux', variant: 'Fedora / RHEL · ARM64', file: `burrow-${release}-1.aarch64.rpm` }
+  ].filter(pkg => !releasedAssets || releasedAssets.includes(pkg.file));
+  const platforms = [...new Set(systems.map(pkg => pkg.platform))];
   const params = new URLSearchParams(location.search);
   let en = !(params.get('lang') || navigator.language || 'zh').startsWith('zh');
   const systemDark = matchMedia('(prefers-color-scheme: dark)');
@@ -38,42 +36,54 @@
   ]));
 
   function pickDefaultSystem(ua) {
-    const find = key => systems.findIndex(os => os[5] === key);
-    if (/Windows/.test(ua)) {
-      return find(/arm64|aarch64/i.test(ua) ? 'win-arm64' : 'win-amd64');
-    }
+    const find = suffix => systems.find(pkg => pkg.file.endsWith(suffix));
+    const arm = /arm64|aarch64/i.test(ua);
+    if (/Windows/.test(ua)) return find(arm ? 'arm64.exe' : 'amd64.exe');
     if (/Macintosh/.test(ua) && navigator.maxTouchPoints < 2) {
-      const universal = find('mac-universal');
-      return universal !== -1 ? universal : find('mac-arm64');
+      // Browsers can report an Intel Mac on Apple Silicon.
+      return find('universal.dmg') || find('arm64.dmg');
     }
     if (/Linux/.test(ua) && !/Android/.test(ua)) {
-      return find(/arm64|aarch64/i.test(ua) ? 'linux-arm64-deb' : 'linux-amd64-deb');
+      if (/Fedora|RHEL|CentOS/i.test(ua)) return find(arm ? 'aarch64.rpm' : 'x86_64.rpm');
+      return find(arm ? 'arm64.deb' : 'amd64.deb');
     }
-    return -1;
   }
 
   function renderDownloads() {
-    const idx = pickDefaultSystem(navigator.userAgent);
-    const dlUrl = os => repo + '/releases/download/v' + release + '/' + os[2];
-    const p1 = $('#primary-dl');
-    const p2 = $('#final-primary-dl');
-    if (idx === -1) {
-      const txt = en ? 'Choose platform' : '选择安装包';
-      p1.textContent = txt; p1.href = '#download';
-      p2.textContent = txt; p2.href = repo + '/releases/tag/v' + release;
-    } else {
-      const os = systems[idx];
-      const osShort = os[5].startsWith('mac-') ? 'macOS' : os[0];
-      const txt = en ? 'Download for ' + osShort : '下载 ' + osShort + ' 版';
-      p1.textContent = txt; p1.href = dlUrl(os); p1.title = os[1];
-      p2.textContent = txt; p2.href = dlUrl(os); p2.title = os[1];
+    const preferred = pickDefaultSystem(navigator.userAgent);
+    const url = pkg => repo + '/releases/download/v' + release + '/' + pkg.file;
+    const format = pkg => pkg.file.slice(pkg.file.lastIndexOf('.'));
+    const recommended = t('推荐', 'Recommended');
+    const platformName = os => os === 'macOS' ? 'macOS 13+' : os;
+    $('#hero-platforms').textContent = platforms.map(platformName).join(' · ');
+    $('#final-version').textContent = 'v' + release;
+    $('.final-btn-wrap').hidden = !preferred;
+    for (const button of [$('#primary-dl'), $('#final-primary-dl')]) {
+      if (!preferred) {
+        button.textContent = t('选择安装包', 'Choose platform');
+        button.href = '#download';
+        continue;
+      }
+      const { platform, variant } = preferred;
+      button.textContent = t(`下载 ${platform} 版`, `Download for ${platform}`);
+      button.title = platform + ' ' + variant + ' (' + format(preferred) + ')';
+      button.href = url(preferred);
     }
-    $('#dl-pop').innerHTML = systems.map(os =>
-      `<a href="${dlUrl(os)}"><div><strong>${os[0]}</strong><small>${os[1]}</small></div><span class="mono">${os[3]}</span></a>`
-    ).join('');
-    $('#final-pkgs').innerHTML = systems.map(os =>
-      `<a href="${dlUrl(os)}">${os[4]}</a>`
-    ).join('') + `<a href="${repo}/releases">${en ? 'All releases ↗' : '全部版本 ↗'}</a>`;
+    const link = (pkg, menu) => {
+      const { platform, variant } = pkg;
+      const isDefault = pkg === preferred;
+      const title = [platform, variant, format(pkg), isDefault ? recommended : ''].join(' ').trim();
+      const badge = isDefault && !menu ? `<small>${recommended}</small>` : '';
+      return `<a href="${url(pkg)}" aria-label="${title}" class="${isDefault ? 'recommended' : ''}">
+        <span>${menu ? '<strong>' + platform + '</strong> ' : ''}${variant}${badge}</span>
+        <span class="mono">${format(pkg)}</span>
+      </a>`;
+    };
+    const groups = platforms.map(os => ({ os, packages: systems.filter(pkg => pkg.platform === os) }));
+    $('#dl-pop').innerHTML = groups.map(({ packages }) =>
+      `<div>${packages.map(pkg => link(pkg, true)).join('')}</div>`).join('');
+    $('#final-pkgs').innerHTML = groups.map(({ os, packages }) =>
+      `<div><h3>${platformName(os)}</h3>${packages.map(pkg => link(pkg, false)).join('')}</div>`).join('');
     const bsetVer = $('#bset-ver');
     if (bsetVer) bsetVer.textContent = 'Burrow v' + release;
   }
@@ -82,97 +92,52 @@
   const t = (zh, enTxt) => en ? enTxt : zh;
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const OSLOGO = {"ubuntu": "M17.61.455a3.41 3.41 0 0 0-3.41 3.41 3.41 3.41 0 0 0 3.41 3.41 3.41 3.41 0 0 0 3.41-3.41 3.41 3.41 0 0 0-3.41-3.41zM12.92.8C8.923.777 5.137 2.941 3.148 6.451a4.5 4.5 0 0 1 .26-.007 4.92 4.92 0 0 1 2.585.737A8.316 8.316 0 0 1 12.688 3.6 4.944 4.944 0 0 1 13.723.834 11.008 11.008 0 0 0 12.92.8zm9.226 4.994a4.915 4.915 0 0 1-1.918 2.246 8.36 8.36 0 0 1-.273 8.303 4.89 4.89 0 0 1 1.632 2.54 11.156 11.156 0 0 0 .559-13.089zM3.41 7.932A3.41 3.41 0 0 0 0 11.342a3.41 3.41 0 0 0 3.41 3.409 3.41 3.41 0 0 0 3.41-3.41 3.41 3.41 0 0 0-3.41-3.41zm2.027 7.866a4.908 4.908 0 0 1-2.915.358 11.1 11.1 0 0 0 7.991 6.698 11.234 11.234 0 0 0 2.422.249 4.879 4.879 0 0 1-.999-2.85 8.484 8.484 0 0 1-.836-.136 8.304 8.304 0 0 1-5.663-4.32zm11.405.928a3.41 3.41 0 0 0-3.41 3.41 3.41 3.41 0 0 0 3.41 3.41 3.41 3.41 0 0 0 3.41-3.41 3.41 3.41 0 0 0-3.41-3.41z", "debian": "M13.88 12.685c-.4 0 .08.2.601.28.14-.1.27-.22.39-.33a3.001 3.001 0 01-.99.05m2.14-.53c.23-.33.4-.69.47-1.06-.06.27-.2.5-.33.73-.75.47-.07-.27 0-.56-.8 1.01-.11.6-.14.89m.781-2.05c.05-.721-.14-.501-.2-.221.07.04.13.5.2.22M12.38.31c.2.04.45.07.42.12.23-.05.28-.1-.43-.12m.43.12l-.15.03.14-.01V.43m6.633 9.944c.02.64-.2.95-.38 1.5l-.35.181c-.28.54.03.35-.17.78-.44.39-1.34 1.22-1.62 1.301-.201 0 .14-.25.19-.34-.591.4-.481.6-1.371.85l-.03-.06c-2.221 1.04-5.303-1.02-5.253-3.842-.03.17-.07.13-.12.2a3.551 3.552 0 012.001-3.501 3.361 3.362 0 013.732.48 3.341 3.342 0 00-2.721-1.3c-1.18.01-2.281.76-2.651 1.57-.6.38-.67 1.47-.93 1.661-.361 2.601.66 3.722 2.38 5.042.27.19.08.21.12.35a4.702 4.702 0 01-1.53-1.16c.23.33.47.66.8.91-.55-.18-1.27-1.3-1.48-1.35.93 1.66 3.78 2.921 5.261 2.3a6.203 6.203 0 01-2.33-.28c-.33-.16-.77-.51-.7-.57a5.802 5.803 0 005.902-.84c.44-.35.93-.94 1.07-.95-.2.32.04.16-.12.44.44-.72-.2-.3.46-1.24l.24.33c-.09-.6.74-1.321.66-2.262.19-.3.2.3 0 .97.29-.74.08-.85.15-1.46.08.2.18.42.23.63-.18-.7.2-1.2.28-1.6-.09-.05-.28.3-.32-.53 0-.37.1-.2.14-.28-.08-.05-.26-.32-.38-.861.08-.13.22.33.34.34-.08-.42-.2-.75-.2-1.08-.34-.68-.12.1-.4-.3-.34-1.091.3-.25.34-.74.54.77.84 1.96.981 2.46-.1-.6-.28-1.2-.49-1.76.16.07-.26-1.241.21-.37A7.823 7.824 0 0017.702 1.6c.18.17.42.39.33.42-.75-.45-.62-.48-.73-.67-.61-.25-.65.02-1.06 0C15.082.73 14.862.8 13.8.4l.05.23c-.77-.25-.9.1-1.73 0-.05-.04.27-.14.53-.18-.741.1-.701-.14-1.431.03.17-.13.36-.21.55-.32-.6.04-1.44.35-1.18.07C9.6.68 7.847 1.3 6.867 2.22L6.838 2c-.45.54-1.96 1.611-2.08 2.311l-.131.03c-.23.4-.38.85-.57 1.261-.3.52-.45.2-.4.28-.6 1.22-.9 2.251-1.16 3.102.18.27 0 1.65.07 2.76-.3 5.463 3.84 10.776 8.363 12.006.67.23 1.65.23 2.49.25-.99-.28-1.12-.15-2.08-.49-.7-.32-.85-.7-1.34-1.13l.2.35c-.971-.34-.57-.42-1.361-.67l.21-.27c-.31-.03-.83-.53-.97-.81l-.34.01c-.41-.501-.63-.871-.61-1.161l-.111.2c-.13-.21-1.52-1.901-.8-1.511-.13-.12-.31-.2-.5-.55l.14-.17c-.35-.44-.64-1.02-.62-1.2.2.24.32.3.45.33-.88-2.172-.93-.12-1.601-2.202l.15-.02c-.1-.16-.18-.34-.26-.51l.06-.6c-.63-.74-.18-3.102-.09-4.402.07-.54.53-1.1.88-1.981l-.21-.04c.4-.71 2.341-2.872 3.241-2.761.43-.55-.09 0-.18-.14.96-.991 1.26-.7 1.901-.88.7-.401-.6.16-.27-.151 1.2-.3.85-.7 2.421-.85.16.1-.39.14-.52.26 1-.49 3.151-.37 4.562.27 1.63.77 3.461 3.011 3.531 5.132l.08.02c-.04.85.13 1.821-.17 2.711l.2-.42M9.54 13.236l-.05.28c.26.35.47.73.8 1.01-.24-.47-.42-.66-.75-1.3m.62-.02c-.14-.15-.22-.34-.31-.52.08.32.26.6.43.88l-.12-.36m10.945-2.382l-.07.15c-.1.76-.34 1.511-.69 2.212.4-.73.65-1.541.75-2.362M12.45.12c.27-.1.66-.05.95-.12-.37.03-.74.05-1.1.1l.15.02M3.006 5.142c.07.57-.43.8.11.42.3-.66-.11-.18-.1-.42m-.64 2.661c.12-.39.15-.62.2-.84-.35.44-.17.53-.2.83", "alpine": "M5.998 1.607L0 12l5.998 10.393h12.004L24 12 18.002 1.607H5.998zM9.965 7.12L12.66 9.9l1.598 1.595.002-.002 2.41 2.363c-.2.14-.386.252-.563.344a3.756 3.756 0 01-.496.217 2.702 2.702 0 01-.425.111c-.131.023-.25.034-.358.034-.13 0-.242-.014-.338-.034a1.317 1.317 0 01-.24-.072.95.95 0 01-.2-.113l-1.062-1.092-3.039-3.041-1.1 1.053-3.07 3.072a.974.974 0 01-.2.111 1.274 1.274 0 01-.237.073c-.096.02-.209.033-.338.033-.108 0-.227-.009-.358-.031a2.7 2.7 0 01-.425-.114 3.748 3.748 0 01-.496-.217 5.228 5.228 0 01-.563-.343l6.803-6.727zm4.72.785l4.579 4.598 1.382 1.353a5.24 5.24 0 01-.564.344 3.73 3.73 0 01-.494.217 2.697 2.697 0 01-.426.111c-.13.023-.251.034-.36.034-.129 0-.241-.014-.337-.034a1.285 1.285 0 01-.385-.146c-.033-.02-.05-.036-.053-.04l-1.232-1.218-2.111-2.111-.334.334L12.79 9.8l1.896-1.897zm-5.966 4.12v2.529a2.128 2.128 0 01-.356-.035 2.765 2.765 0 01-.422-.116 3.708 3.708 0 01-.488-.214 5.217 5.217 0 01-.555-.34l1.82-1.825Z", "rocky": "M23.332 15.957c.433-1.239.668-2.57.668-3.957 0-6.627-5.373-12-12-12S0 5.373 0 12c0 3.28 1.315 6.251 3.447 8.417L15.62 8.245l3.005 3.005zm-2.192 3.819l-5.52-5.52L6.975 22.9c1.528.706 3.23 1.1 5.025 1.1 3.661 0 6.94-1.64 9.14-4.224z", "macos": "M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"};
-  const OSBRAND = { ubuntu: '#E95420', debian: '#A81D33', alpine: '#0D597F', rocky: '#10B981', macos: '#1d1d1f' };
+  OSLOGO.windows = 'M0 0h11.4v11.4H0zM12.6 0H24v11.4H12.6zM0 12.6h11.4V24H0zM12.6 12.6H24V24H12.6z';
+  LUCIDE.restore = '<path d="M4 14h6v6m10-10h-6V4M3 21l7-7m4-4 7-7"/>';
+  LUCIDE.keyboard = '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15h8"/>';
+  const OSBRAND = { windows:'#0078d4', vnc:'#77719e', ubuntu: '#E95420', debian: '#A81D33', alpine: '#0D597F', rocky: '#10B981', macos: '#1d1d1f' };
 
   function bIcon(name, sz = '') {
     const cls = sz ? 'b-ico b-ico-' + sz : 'b-ico';
     return `<svg class="${cls}" aria-hidden="true" viewBox="0 0 24 24">${LUCIDE[name] || ''}</svg>`;
   }
+  function extensionIcon(id) {
+    const file = { EasyTier:'easytier.png', WireGuard:'wireguard.png', ZeroTier:'zerotier.svg',
+      Tailscale:theme === 'dark' ? 'tailscale-dark.svg' : 'tailscale.svg' };
+    const src = id === 'JumpServer' ? '../desktop/internal/views/catalog/jumpserver.svg' : '../desktop/internal/views/gateway/logos/' + file[id];
+    return '<img src="' + src + '" alt="" width="30" height="30">';
+  }
   function osBadge(key) {
     const color = (key === 'macos' && theme === 'dark') ? '#eeeeee' : OSBRAND[key];
     const bg = `color-mix(in srgb, ${color} var(--bw-os-mix), var(--bw-card))`;
+    if (key === 'vnc') return `<span class="bw-os-tile" style="background:${bg};color:${color}">${bIcon('laptop')}</span>`;
     return `<span class="bw-os-tile" style="background:${bg};color:${color}"><svg class="b-brand" viewBox="0 0 24 24"><path d="${OSLOGO[key]}"/></svg></span>`;
   }
   all('[data-bico]').forEach(el => { el.innerHTML = bIcon(el.dataset.bico, el.dataset.bsz || ''); });
 
-  /* ======================================================
-     2. REAL-TIME SYNCED SNAP TRANSITION (HERO <-> WORKFLOW)
-     ====================================================== */
-  const wfSec = $('#workflow-sec');
-  const heroGrid = $('#hero-grid');
+  const hero = $('#hero-sec');
   const winEl = $('#burrow-win');
-  let transitioning = false, wheelLockUntil = 0, scrollAnimId = 0;
-
   function syncHeroWithScroll(y) {
-    const heroH = Math.max(1, wfSec.offsetTop || window.innerHeight);
-    const disperse = reducedMotion.matches ? 0 : Math.min(1, Math.max(0, y / (heroH * 0.78)));
+    const disperse = reducedMotion.matches ? 0 : Math.min(1, y / (hero.offsetHeight * .78));
     $('#topbar').classList.toggle('scrolled', y > 20);
-    if (!reducedMotion.matches) {
-      heroGrid.style.opacity = String(Math.max(0, 1 - disperse * 1.35));
-      heroGrid.style.transform = `translate3d(0, ${(-disperse * 32).toFixed(1)}px, 0)`;
-    }
     window.BurrowMatrix?.setScroll(disperse, y);
   }
 
-  function animateScrollTo(targetY, duration, onDone) {
-    cancelAnimationFrame(scrollAnimId);
-    const startY = window.scrollY, diff = targetY - startY, t0 = performance.now();
-    function stepS(now) {
-      const p = Math.min(1, (now - t0) / duration);
-      const ease = p < 0.5 ? 4*p*p*p : 1 - Math.pow(-2*p + 2, 3) / 2;
-      const nextY = startY + diff * ease;
-      window.scrollTo(0, nextY);
-      syncHeroWithScroll(nextY);
-      if (p < 1) scrollAnimId = requestAnimationFrame(stepS);
-      else if (onDone) onDone();
-    }
-    scrollAnimId = requestAnimationFrame(stepS);
-  }
-
-  function jumpToWorkflow() {
-    if (transitioning) return;
-    const targetY = wfSec.offsetTop;
-    if (reducedMotion.matches) { window.scrollTo(0, targetY); return; }
-    transitioning = true;
-    wheelLockUntil = performance.now() + 920;
-    animateScrollTo(targetY, 700, () => { transitioning = false; });
-  }
-  function jumpBackToHero() {
-    if (transitioning) return;
-    if (reducedMotion.matches) { window.scrollTo(0, 0); return; }
-    transitioning = true;
-    wheelLockUntil = performance.now() + 860;
-    animateScrollTo(0, 660, () => { transitioning = false; syncHeroWithScroll(0); });
-  }
-
-  window.addEventListener('wheel', e => {
-    if (reducedMotion.matches || $('#lightbox').open || window.innerWidth < 960 || window.innerHeight < 680) return;
-    const now = performance.now(), sec2Top = wfSec.offsetTop;
-    if (transitioning || now < wheelLockUntil) { if (window.scrollY <= sec2Top + 40) e.preventDefault(); return; }
-    const y = window.scrollY;
-    if (y < 48 && e.deltaY > 8) { e.preventDefault(); jumpToWorkflow(); return; }
-    if (y >= sec2Top - 48 && y <= sec2Top + 56 && e.deltaY < -16) { e.preventDefault(); jumpBackToHero(); }
-  }, { passive: false });
-
   window.addEventListener('keydown', e => {
-    if ($('#lightbox').open || e.target.closest('input, textarea')) return;
-    if (e.key === 'Escape') {
-      if ($('#bw-modal-mask').classList.contains('open')) { resolveApproval(false); return; }
-      if (simFsOpen) { exitSimFullscreen(); return; }
-    }
-    if (simFsOpen || reducedMotion.matches || window.innerWidth < 960 || window.innerHeight < 680) return;
-    if (window.scrollY < 48 && (e.key === 'ArrowDown' || e.key === 'PageDown')) { e.preventDefault(); jumpToWorkflow(); }
+    if (e.key !== 'Escape' || e.defaultPrevented || $('#lightbox').open) return;
+    if (menuEl) closePopup();
+    else if (!demoDialog.hidden) closeDemoDialog();
+    else if ($('#bw-modal-mask').classList.contains('open')) resolveApproval(false);
+    else if (simFsOpen) exitSimFullscreen();
   });
-
-  $('#scroll-cue').onclick = $('#scroll-cue-bar').onclick = jumpToWorkflow;
-  $('#brand-top').onclick = $('#foot-top').onclick = e => { e.preventDefault(); jumpBackToHero(); };
-  window.addEventListener('scroll', () => { if (!transitioning) syncHeroWithScroll(window.scrollY); }, { passive: true });
+  window.addEventListener('scroll', () => syncHeroWithScroll(window.scrollY), { passive: true });
+  reducedMotion.addEventListener('change', () => syncHeroWithScroll(window.scrollY));
   const revealIO = new IntersectionObserver(entries => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
       if (entry.target === winEl) {
         winEl.classList.add('win-ready');
-        requestAnimationFrame(() => { moveRailPill(); moveGlide('#sim-guides', '#sim-glide'); });
+        requestAnimationFrame(() => { moveGlide('#sim-guides', '#sim-glide'); });
       } else {
         entry.target.classList.add('in-view');
         if (entry.target.id === 'gw-pillar') requestAnimationFrame(() => moveGlide('#route-pills', '#route-glide'));
@@ -220,18 +185,14 @@
   }
   function startTypewriter() {
     finishTypewriter();
-    if (reducedMotion.matches) return;
-    const targets = [[$('.hero-h1'), en ? 48 : 72], [$('.hero-lead'), en ? 10 : 22]];
-    for (const [el, delay] of targets) {
-      for (const node of [...el.childNodes]) {
-        if (node.nodeType !== Node.TEXT_NODE) continue;
-        const text = node.data.replace(/^\s+|\s+$/g, m => m.includes('\n') ? '' : m);
-        if (!text) continue;
-        const tail = document.createElement('span');
-        tail.className = 'tw-untyped'; tail.textContent = text;
-        node.data = ''; node.after(tail);
-        twRuns.push({ node, text, tail, delay });
-      }
+    if (reducedMotion.matches || location.hash) return;
+    for (const node of [...$('.hero-h1').childNodes]) {
+      if (node.nodeType !== Node.TEXT_NODE || !node.data) continue;
+      const text = node.data;
+      const tail = document.createElement('span');
+      tail.className = 'tw-untyped'; tail.textContent = text;
+      node.data = ''; node.after(tail);
+      twRuns.push({ node, text, tail, delay: en ? 32 : 56 });
     }
     if (!twRuns.length) return;
     twCursor = document.createElement('span');
@@ -250,7 +211,7 @@
   }
 
   /* ======================================================
-     4. SCREEN 2 WORKFLOW + SCREEN 3 GATEWAY & MCP PILLARS
+     WORKSPACE AND PRODUCT SCREENSHOTS
      ====================================================== */
   const shots = {
     mixed: { light: 'mixed-light', dark: 'mixed-dark' },
@@ -261,13 +222,14 @@
     mcp: { light: 'mcp-light', dark: 'mcp' },
     approval: { light: 'approval-light', dark: 'approval' },
     extensions: { light: 'extensions', dark: 'extensions-dark' },
-    themes: { light: 'themes', dark: 'themes-dark' },
-    desktop: { light: 'desktop-demo', dark: 'desktop-demo-dark' }
+    themes: { light: 'themes', dark: 'themes-dark' }
   };
-  const shotPath = key => '../docs/screenshots/readme/' + (en ? 'en/' : '') + shots[key][theme] + '.png';
+  const shotRoot = '../docs/screenshots/readme/';
+  const previewRoot = shotRoot;
+  const shotPath = (key, full = false) => (full ? shotRoot : previewRoot) + (en ? 'en/' : '') + shots[key][theme] + '.png';
 
-  function setShot(img, key) {
-    const src = shotPath(key);
+  function setShot(img, key, full = false) {
+    const src = shotPath(key, full);
     if (img.getAttribute('src') === src) return;
     // Browsers can keep the previous bitmap visible while its replacement loads.
     img.style.visibility = 'hidden';
@@ -283,20 +245,24 @@
   ];
   const wfBtns = all('#wf-steps .wf-step');
   const wfViewport = $('#wf-viewport');
-  const preloadedShots = new Map();
   let wfPrevIdx = 0;
   let wfCurrentSrc = '';
   let wfCleanupTimer = 0;
 
-  function preloadShots() {
-    for (const key of Object.keys(shots)) {
-      const src = shotPath(key);
-      if (!preloadedShots.has(src)) {
-        const img = new Image();
-        img.src = src;
-        preloadedShots.set(src, img);
-      }
+  // Start only the visible preview. The lightbox requests the original on demand.
+  const previewObserver = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      target.toggleAttribute('data-nearby', isIntersecting);
+      if (isIntersecting) loadPreview(target);
     }
+  }, { rootMargin: '180px 0px' });
+  const previewAreas = [wfViewport, $('.mcp-visual'), $('#sim-launch-btn')];
+  previewAreas.forEach(area => previewObserver.observe(area));
+
+  function loadPreview(area) {
+    if (area === wfViewport) renderWorkflow();
+    else if (area.id === 'sim-launch-btn') renderSimLaunchCard();
+    else area.querySelectorAll('[data-zoom]').forEach(b => setShot(b.querySelector('img'), b.dataset.zoom));
   }
 
   function renderWorkflow(animate = false) {
@@ -305,35 +271,37 @@
     const nextSrc = shotPath(cur.key);
     const dir = wfIdx >= wfPrevIdx ? 1 : -1;
     const oldSrc = wfCurrentSrc;
+    if (oldSrc === nextSrc) return;
     wfPrevIdx = wfIdx;
     wfCurrentSrc = nextSrc;
 
-    // First render, theme/lang swap, or reduced-motion: swap cleanly without push
-    if (!animate || !oldSrc || oldSrc === nextSrc || reducedMotion.matches) {
+    const next = document.createElement('span');
+    next.className = 'wf-slide';
+    const img = new Image(2880, 1800);
+    img.id = 'wf-img';
+    img.alt = en ? cur.en : cur.zh;
+    next.append(img);
+
+    // Only animate after the requested image arrives. An older load can finish last.
+    if (animate && oldSrc && !reducedMotion.matches) {
+      img.onload = () => {
+        if (wfCurrentSrc !== nextSrc) return;
+        clearTimeout(wfCleanupTimer);
+        const previous = wfViewport.lastElementChild;
+        wfViewport.replaceChildren(previous, next);
+        previous.querySelector('img').removeAttribute('id');
+        previous.className = 'wf-slide ' + (dir > 0 ? 'leave-fwd' : 'leave-bwd');
+        next.classList.add(dir > 0 ? 'enter-fwd' : 'enter-bwd');
+        wfCleanupTimer = setTimeout(() => {
+          previous.remove();
+          next.className = 'wf-slide';
+        }, 460);
+      };
+    } else {
       clearTimeout(wfCleanupTimer);
-      wfViewport.innerHTML = `<span class="wf-slide"><img id="wf-img" width="2880" height="1800" src="${nextSrc}" alt="${en ? cur.en : cur.zh}"></span>`;
-      return;
+      wfViewport.replaceChildren(next);
     }
-
-    // Remove any lingering leaving slides on rapid clicks
-    clearTimeout(wfCleanupTimer);
-    wfViewport.querySelectorAll('.leave-fwd, .leave-bwd').forEach(el => el.remove());
-
-    const oldSlide = wfViewport.querySelector('.wf-slide');
-    if (oldSlide) {
-      oldSlide.classList.remove('enter-fwd', 'enter-bwd');
-      oldSlide.classList.add(dir > 0 ? 'leave-fwd' : 'leave-bwd');
-    }
-
-    const nextSlide = document.createElement('span');
-    nextSlide.className = 'wf-slide ' + (dir > 0 ? 'enter-fwd' : 'enter-bwd');
-    nextSlide.innerHTML = `<img id="wf-img" width="2880" height="1800" src="${nextSrc}" alt="${en ? cur.en : cur.zh}">`;
-    wfViewport.append(nextSlide);
-
-    wfCleanupTimer = setTimeout(() => {
-      if (oldSlide && oldSlide.parentNode) oldSlide.remove();
-      nextSlide.classList.remove('enter-fwd', 'enter-bwd');
-    }, 460);
+    img.src = nextSrc;
   }
   wfBtns.forEach(b => b.onclick = () => {
     const next = Number(b.dataset.wf);
@@ -343,38 +311,35 @@
   });
 
   const gwPillarRoutes = [
-    { zh: '多跳串联', en: 'Multi-hop',  parts: ['Mac', 'edge-west (SSH)', 'Atlas LAN (SOCKS5)', 'atlas-api'], hl: 2 },
-    { zh: '直连',     en: 'Direct',     parts: ['Mac', 'atlas-api'], hl: 0 },
-    { zh: 'SSH 跳板', en: 'SSH',        parts: ['Mac', 'edge-west (SSH)', 'atlas-api'], hl: 1 },
-    ...['WireGuard', 'EasyTier', 'ZeroTier', 'Tailscale'].map(name => ({ zh: name, en: name, parts: ['Mac', name, 'atlas-api'], hl: 1 }))
+    { zh: '多跳串联', en: 'Multi-hop', proto: 'SOCKS5' },
+    { zh: '直连', en: 'Direct' },
+    { zh: 'SSH 跳板', en: 'SSH jump', proto: 'SSH' },
+    ...['WireGuard', 'EasyTier', 'ZeroTier', 'Tailscale'].map(proto => ({ zh: proto, en: proto, proto }))
   ];
   const rpWrap = $('#route-pills');
   const rpBtns = gwPillarRoutes.map((_, i) => {
     const b = document.createElement('button');
-    b.onclick = () => { gwTabIdx = i; renderPillarRoutes(true); };
+    b.setAttribute('aria-controls', 'gw-topology');
+    b.onclick = () => { gwTabIdx = i; renderPillars(); };
     rpWrap.append(b);
     return b;
   });
-  function renderPillarRoutes(animate = false) {
-    const r = gwPillarRoutes[gwTabIdx];
+  function renderPillars() {
     rpBtns.forEach((b, i) => {
       b.textContent = en ? gwPillarRoutes[i].en : gwPillarRoutes[i].zh;
       b.setAttribute('aria-pressed', String(i === gwTabIdx));
     });
-    $('#route-readout').innerHTML = r.parts.map((pt, i) => {
-      const inner = i === r.hl ? `<em>${pt}</em>` : pt;
-      return animate ? `<b class="r-hop" style="font-weight:inherit;--hi:${i}">${inner}</b>` : inner;
-    }).join('<span>→</span>');
+    const topology = $('#gw-topology');
+    const { proto } = gwPillarRoutes[gwTabIdx];
+    const saved = initialDemo.bGateways.find(g => g.proto === proto);
+    const hops = saved ? gatewayChain(saved) : [];
+    topology.innerHTML = gatewayRouteMarkup(hops, true);
+    Array.from(topology.children).forEach((node, i) => node.style.setProperty('--step', i));
     requestAnimationFrame(() => moveGlide('#route-pills', '#route-glide'));
   }
 
-  function renderPillars() {
-    all('[data-zoom]').forEach(button => setShot(button.querySelector('img'), button.dataset.zoom));
-    renderPillarRoutes();
-  }
-
   /* ======================================================
-     5. SCREEN 4: INTERACTIVE WORKSPACE DEMO
+     INTERACTIVE WORKSPACE DEMO
      ====================================================== */
   const bSchemes = [
     { name: 'Catppuccin Latte', modeZh: '浅色', modeEn: 'Light', dark: false, bg: '#fbfbfc', fg: '#4c4f69', p0: '#5c5f77', p1: '#d20f39', p2: '#40a02b', p3: '#df8e1d', p4: '#1e66f5', p5: '#ea76cb', p6: '#179299', cur: '#dc8a78' },
@@ -400,11 +365,11 @@
       { id: 'lab-mini', os: 'macos', osName: 'macOS 15.2', ip: 'ops@192.0.2.29', rtt: 3, cpu: 17, load: '1.42 1.28 1.19', mem: 46, memU: '11.0 / 24.0 GB', memFreeGb: '13.0 GB', disk: 37, downMb: 3.4, upKb: 1200, procs: [['orbstack', 8.5], ['burrow', 3.1], ['git-runner', 2.6], ['sshd', 0.4]] }
     ]}
   ];
-  const allHosts = hostGroups.flatMap(g => g.items);
+  let allHosts = hostGroups.flatMap(g => g.items);
   const getHost = id => allHosts.find(h => h.id === id) || allHosts[0];
 
   const mqMobileWin = matchMedia('(max-width: 680px)');
-  const mqCompactWin = matchMedia('(max-width: 960px), (max-height: 540px) and (pointer: coarse)');
+  const mqCompactWin = matchMedia('(max-width: 680px), (max-width: 960px) and (pointer: coarse), (max-height: 540px) and (pointer: coarse)');
   const mqCoarsePointer = matchMedia('(pointer: coarse)');
   const simFsHost = $('#sim-fs-host');
   const simFsStage = $('#sim-fs-stage');
@@ -412,18 +377,17 @@
   let simFsOpen = false, simFsNative = false, simFsPendingModal = false;
 
   // Core Burrow simulator state
-  let bView = 'ssh', bHostId = 'atlas-api', bFileSite = 'atlas-api';
-  let bSshTabs = ['atlas-api', 'canary-api', 'metrics'];
+  let bView = 'ssh', bFileSite = 'atlas-api';
   let bFileTabs = ['atlas-api', 'atlas-web', 'canary-api'];
   let bFwdOpen = false, bStatsOpen = false, bSiderOpen = true, bFileSiderOpen = true;
-  let bSplitOpen = true, bMaxPane = 0, bFocusedPane = 1, bSplitRatio = 0.43, bFwdHeight = 198;
+  let bGwSiderOpen = true, bFwdHeight = 192;
   let bHostQuery = '', bFileQuery = '', bGwQuery = '', bSetQuery = '';
   let bSchemeMode = 'follow', bLightScheme = 0, bDarkScheme = 1, bFixedScheme = 0;
-  let bTermBgMode = 'scheme', bTermFont = 'JetBrains Mono', bTermSize = 11, bTermCursor = 'block';
+  let bTermBgMode = 'scheme', bTermFont = 'JetBrains Mono', bTermSize = 13, bTermCursor = 'block';
   let bSetTab = 'extensions', bSetVaultLock = false, bRestoreTabs = true, bSetMaxConc = 3;
   let bMcpOn = true, bMcpTab = 'sessions', bMcpSession = 'atlas-api', bMcpPending = 1;
   let bMcpCalls = 46, bMcpBlocks = 2, bMcpUptimeSec = 2 * 3600 + 17 * 60 + 39, bApRemainSec = 112;
-  let bGwIdx = 2, bGwDefaultExit = -1, bGwTesting = null;
+  let bGwIdx = 2, bGwDefaultExit = 2, bGwTesting = null;
   let bSysUptimeSec = 19 * 86400 + 13 * 60 + 20, bCpuSpike = 0;
 
   let bToastTimer = 0;
@@ -443,40 +407,45 @@
   const activeSchemeIdx = () => bSchemeMode === 'fixed' ? bFixedScheme : (theme === 'dark' ? bDarkScheme : bLightScheme);
 
   function renderSimLaunchCard() {
-    if (!simLaunchImg) return;
+    if (!mqCompactWin.matches || !simLaunchImg.parentElement.hasAttribute('data-nearby')) return;
     let key = bView;
     if (bView === 'ssh') {
-      key = $('#bp2-protocol').value === 'SSH' ? 'ssh' : 'mixed';
+      key = workspace.sessions.some(s => s.host.protocol) ? 'mixed' : 'ssh';
       if (bFwdOpen && !desktopFocused()) key = 'forward';
     }
     if (bView === 'themes' && bSetTab === 'extensions') key = 'extensions';
     setShot(simLaunchImg, key);
   }
 
-  // Port forwards state (bilingual)
-  const bFwds = [
+  const demoForwards = [
     { name: 'Atlas API', kindZh: '本地转发', kindEn: 'Local forward', local: '127.0.0.1:18080', remote: 'localhost:8080', noteZh: '目标可达', noteEn: 'Target reachable', on: true },
     { name: 'PostgreSQL', kindZh: '本地转发', kindEn: 'Local forward', local: '127.0.0.1:15432', remote: 'atlas-db:5432', noteZh: '目标可达', noteEn: 'Target reachable', on: true },
     { name: 'SOCKS', kindZh: 'SOCKS5 代理', kindEn: 'SOCKS5 proxy', local: '127.0.0.1:1080', remoteZh: '由应用指定目标', remoteEn: 'Target chosen by app', noteZh: '', noteEn: '', on: false }
   ];
   const bExtraFwds = [
-    { name: 'Redis', kindZh: '本地转发', kindEn: 'Local forward', local: '127.0.0.1:16379', remote: 'redis:6379', noteZh: '目标可达', noteEn: 'Target reachable', on: true },
-    { name: 'Grafana', kindZh: '本地转发', kindEn: 'Local forward', local: '127.0.0.1:13000', remote: 'metrics:3000', noteZh: '目标可达', noteEn: 'Target reachable', on: true }
+    { name: 'Redis', local: '127.0.0.1:16379', remote: 'redis:6379' },
+    { name: 'Grafana', local: '127.0.0.1:13000', remote: 'metrics:3000' }
   ];
-  let bExtraFwdCursor = 0;
+  let hostForwards = new Map([['atlas-api',demoForwards]]);
 
   // Virtual file trees for local & remote panes
-  const localFs = {
+  let localFs = {
     '': [
       { name: 'assets', size: '—', bytes: 0, dateZh: '12月11日 09:40', dateEn: 'Dec 11 09:40', ico: 'folder', dir: true },
       { name: 'cmd', size: '—', bytes: 0, dateZh: '12月10日 10:38', dateEn: 'Dec 10 10:38', ico: 'folder', dir: true },
       { name: 'config', size: '—', bytes: 0, dateZh: '12月9日 11:36', dateEn: 'Dec 9 11:36', ico: 'folder', dir: true },
+      { name: 'deploy', size: '—', bytes: 0, dateZh: '12月8日 12:34', dateEn: 'Dec 8 12:34', ico: 'folder', dir: true },
+      { name: 'docs', size: '—', bytes: 0, dateZh: '12月7日 13:32', dateEn: 'Dec 7 13:32', ico: 'folder', dir: true },
       { name: 'internal', size: '—', bytes: 0, dateZh: '12月11日 14:30', dateEn: 'Dec 11 14:30', ico: 'folder', dir: true },
+      { name: 'scripts', size: '—', bytes: 0, dateZh: '12月10日 15:28', dateEn: 'Dec 10 15:28', ico: 'folder', dir: true },
+      { name: 'web', size: '—', bytes: 0, dateZh: '12月9日 16:26', dateEn: 'Dec 9 16:26', ico: 'folder', dir: true },
       { name: 'atlas-api.tar.gz', size: '464.0 MB', bytes: 486539264, dateZh: '12月8日 09:24', dateEn: 'Dec 8 09:24', ico: 'archive', dir: false },
       { name: 'compose.yaml', size: '2.8 KB', bytes: 2867, dateZh: '12月7日 10:22', dateEn: 'Dec 7 10:22', ico: 'code-xml', dir: false },
       { name: 'Dockerfile', size: '1.2 KB', bytes: 1228, dateZh: '12月11日 11:20', dateEn: 'Dec 11 11:20', ico: 'file-text', dir: false },
       { name: 'go.mod', size: '13.4 KB', bytes: 13721, dateZh: '12月10日 12:18', dateEn: 'Dec 10 12:18', ico: 'file-text', dir: false },
-      { name: 'nginx.conf', size: '15.8 KB', bytes: 16179, dateZh: '12月8日 14:14', dateEn: 'Dec 8 14:14', ico: 'file-text', dir: false },
+      { name: 'go.sum', size: '14.6 KB', bytes: 14950, dateZh: '12月9日 13:16', dateEn: 'Dec 9 13:16', ico: 'file-text', dir: false },
+      { name: 'LICENSE', size: '1.0 KB', bytes: 1024, dateZh: '12月8日 14:14', dateEn: 'Dec 8 14:14', ico: 'file-text', dir: false },
+      { name: 'README.md', size: '16.9 KB', bytes: 17305, dateZh: '12月7日 15:12', dateEn: 'Dec 7 15:12', ico: 'file-text', dir: false },
       { name: 'web-dist.zip', size: '94.0 MB', bytes: 98566144, dateZh: '12月11日 16:10', dateEn: 'Dec 11 16:10', ico: 'archive', dir: false }
     ],
     assets: [
@@ -496,12 +465,18 @@
       { name: 'metrics.go', size: '8.8 KB', bytes: 9011, dateZh: '12月10日 19:22', dateEn: 'Dec 10 19:22', ico: 'code-xml', dir: false }
     ]
   };
-  const remoteFs = {
+  let remoteFs = {
     '': [
       { name: 'assets', size: '—', bytes: 0, dateZh: '12月11日 09:40', dateEn: 'Dec 11 09:40', ico: 'folder', dir: true },
       { name: 'backups', size: '—', bytes: 0, dateZh: '12月10日 10:38', dateEn: 'Dec 10 10:38', ico: 'folder', dir: true },
       { name: 'bin', size: '—', bytes: 0, dateZh: '12月9日 11:36', dateEn: 'Dec 9 11:36', ico: 'folder', dir: true },
+      { name: 'config', size: '—', bytes: 0, dateZh: '12月8日 12:34', dateEn: 'Dec 8 12:34', ico: 'folder', dir: true },
+      { name: 'data', size: '—', bytes: 0, dateZh: '12月7日 13:32', dateEn: 'Dec 7 13:32', ico: 'folder', dir: true },
+      { name: 'logs', size: '—', bytes: 0, dateZh: '12月11日 14:30', dateEn: 'Dec 11 14:30', ico: 'folder', dir: true },
+      { name: 'public', size: '—', bytes: 0, dateZh: '12月10日 15:28', dateEn: 'Dec 10 15:28', ico: 'folder', dir: true },
       { name: 'releases', size: '—', bytes: 0, dateZh: '12月9日 16:26', dateEn: 'Dec 9 16:26', ico: 'folder', dir: true },
+      { name: 'scripts', size: '—', bytes: 0, dateZh: '12月8日 09:24', dateEn: 'Dec 8 09:24', ico: 'folder', dir: true },
+      { name: 'tmp', size: '—', bytes: 0, dateZh: '12月7日 10:22', dateEn: 'Dec 7 10:22', ico: 'folder', dir: true },
       { name: 'atlas.service', size: '1.2 KB', bytes: 1228, dateZh: '12月11日 11:20', dateEn: 'Dec 11 11:20', ico: 'file-text', dir: false },
       { name: 'compose.yaml', size: '2.8 KB', bytes: 2867, dateZh: '12月7日 10:22', dateEn: 'Dec 7 10:22', ico: 'code-xml', dir: false },
       { name: 'config.toml', size: '14.6 KB', bytes: 14950, dateZh: '12月9日 13:16', dateEn: 'Dec 9 13:16', ico: 'code-xml', dir: false },
@@ -525,10 +500,6 @@
       { name: 'atlas-v2.8.3.tar.gz', size: '458.0 MB', bytes: 480247808, dateZh: '12月2日 14:15', dateEn: 'Dec 2 14:15', ico: 'archive', dir: false }
     ]
   };
-  let bfLocalPath = '', bfRemotePath = '', bfLocalSel = '', bfRemoteSel = '';
-  let bfLocalHist = [''], bfLocalPos = 0, bfRemoteHist = [''], bfRemotePos = 0;
-  let bfLocalSort = { key: 'name', asc: true }, bfRemoteSort = { key: 'name', asc: true };
-  let bfActiveSide = 'remote';
 
   function fmtBytes(bytes) {
     const b = Math.max(0, Math.round(bytes || 0));
@@ -536,105 +507,42 @@
     if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
     return (b / 1048576).toFixed(1) + ' MB';
   }
-  const bQueue = [
-    { id: 1, dir: 'up', targetPath: 'releases', name: 'atlas-api.tar.gz', size: '464.0 MB', bytes: 486539264, path: '/Users/demo/Projects/atlas/atlas-api.tar.gz → /srv/app/releases/atlas-api.tar.gz', pct: 65, info: '301.6 MB / 464.0 MB', speedMb: 10.0, etaSec: 16, state: 'running' },
-    { id: 2, dir: 'up', targetPath: '', name: 'web-dist.zip', size: '94.0 MB', bytes: 98566144, path: '/Users/demo/Projects/atlas/web-dist.zip → /srv/app/public/web-dist.zip', pct: 25, info: '23.5 MB / 94.0 MB', speedMb: 0, etaSec: 0, state: 'paused' },
-    { id: 3, dir: 'down', targetPath: '', name: 'compose.yaml', size: '2.8 KB', bytes: 2867, path: '/srv/app/compose.yaml → /Users/demo/Projects/atlas/compose.yaml', pct: 100, info: '2.8 KB / 2.8 KB', speedMb: 0, doneZh: '用时 1.0 秒', doneEn: '1.0s', doneAt: '09:39:55', state: 'done' }
-  ];
-  let bQueueSeq = 4;
 
-  // Gateways (full bilingual + upstream index)
-  const bGateways = [
-    {
-      grpZh: 'SSH 网关', grpEn: 'SSH Gateways', name: 'West bastion', proto: 'SSH', addr: 'ops@192.0.2.27:22',
-      authZh: '私钥 (ed25519)', authEn: 'Key (ed25519)', user: 'ops', upstreamIdx: -1, hopsCount: 1, active: true,
-      note1Zh: '测试会直接向 SSH 跳板机发起握手与公钥认证；不访问目标主机。', note1En: 'Test verifies SSH handshake & key auth to this bastion; target hosts are not touched.',
-      note2Zh: '所有经此跳板机的终端、SFTP 和下游代理复用同一连接策略。', note2En: 'Terminals, SFTP, and downstream proxies share this bastion route.',
-      hops: [
-        { kZh: '起点', kEn: 'Origin', nZh: '本机', nEn: 'This Mac', sZh: '本地网络', sEn: 'Local network', ico: 'laptop' },
-        { kZh: 'SSH', kEn: 'SSH', nZh: 'West bastion', nEn: 'West bastion', sZh: '192.0.2.27:22', sEn: '192.0.2.27:22', cur: true, eZh: '直连', eEn: 'Direct', ico: 'square-terminal' },
-        { kZh: '终点', kEn: 'Target', nZh: '目标主机', nEn: 'Target host', sZh: '由主机决定', sEn: 'Per host', dst: true, eZh: 'SSH 跳转', eEn: 'SSH jump', ico: 'server' }
-      ],
-      refs: [['Atlas LAN', 'gw'], ['atlas-api', 'ssh'], ['atlas-db', 'ssh'], ['canary-api', 'ssh']]
-    },
-    {
-      grpZh: 'SSH 网关', grpEn: 'SSH Gateways', name: 'East bastion', proto: 'SSH', addr: 'ops@192.0.2.28:22',
-      authZh: '私钥 (ed25519)', authEn: 'Key (ed25519)', user: 'ops', upstreamIdx: -1, hopsCount: 1, active: false,
-      note1Zh: '测试会直接向 SSH 跳板机发起握手与公钥认证；不访问目标主机。', note1En: 'Test verifies SSH handshake & key auth to this bastion; target hosts are not touched.',
-      note2Zh: '作为华东内网备份跳板入口，可随时切换为应用默认出口。', note2En: 'Secondary regional bastion, selectable as default exit at any time.',
-      hops: [
-        { kZh: '起点', kEn: 'Origin', nZh: '本机', nEn: 'This Mac', sZh: '本地网络', sEn: 'Local network', ico: 'laptop' },
-        { kZh: 'SSH', kEn: 'SSH', nZh: 'East bastion', nEn: 'East bastion', sZh: '192.0.2.28:22', sEn: '192.0.2.28:22', cur: true, eZh: '直连', eEn: 'Direct', ico: 'square-terminal' },
-        { kZh: '终点', kEn: 'Target', nZh: '目标主机', nEn: 'Target host', sZh: '由主机决定', sEn: 'Per host', dst: true, eZh: 'SSH 跳转', eEn: 'SSH jump', ico: 'server' }
-      ],
-      refs: [['Build LAN', 'gw'], ['canary-web', 'ssh']]
-    },
-    {
-      grpZh: 'SOCKS5 代理', grpEn: 'SOCKS5 Proxies', name: 'Atlas LAN', proto: 'SOCKS5', addr: '192.0.2.61:1080',
-      authZh: '无认证', authEn: 'None', user: '—', upstreamIdx: 0, hopsCount: 2, active: true,
-      note1Zh: '测试会经上游连接本网关，检查 SOCKS5 协商与认证方式；不访问目标主机。', note1En: 'Test connects through upstream to verify SOCKS5 negotiation; target hosts are not touched.',
-      note2Zh: '目标主机名交由代理解析；FTP / FTPS 经网关时仅支持被动模式。', note2En: 'Hostnames resolve on the proxy; FTP / FTPS over gateways uses passive mode.',
-      hops: [
-        { kZh: '起点', kEn: 'Origin', nZh: '本机', nEn: 'This Mac', sZh: '本地网络', sEn: 'Local network', ico: 'laptop' },
-        { kZh: 'SSH', kEn: 'SSH', nZh: 'West bastion', nEn: 'West bastion', sZh: '192.0.2.27:22', sEn: '192.0.2.27:22', eZh: '直连', eEn: 'Direct', ico: 'square-terminal' },
-        { kZh: 'SOCKS5', kEn: 'SOCKS5', nZh: 'Atlas LAN', nEn: 'Atlas LAN', sZh: '192.0.2.61:1080', sEn: '192.0.2.61:1080', cur: true, eZh: 'SSH 通道', eEn: 'SSH tunnel', ico: 'globe' },
-        { kZh: '终点', kEn: 'Target', nZh: '目标主机', nEn: 'Target host', sZh: '由主机决定', sEn: 'Per host', dst: true, eZh: '经代理', eEn: 'Via proxy', ico: 'server' }
-      ],
-      refs: [['atlas-web', 'ssh'], ['atlas-worker', 'ssh'], ['metrics', 'ssh'], ['atlas-web', 'sftp'], ['atlas-worker', 'sftp'], ['metrics', 'sftp']]
-    },
-    {
-      grpZh: 'SOCKS5 代理', grpEn: 'SOCKS5 Proxies', name: 'Build LAN', proto: 'SOCKS5', addr: '192.0.2.71:1080',
-      authZh: '用户名 / 密码', authEn: 'Username / Password', user: 'ci-runner', upstreamIdx: 1, hopsCount: 2, active: false,
-      note1Zh: '测试会经上游连接本网关，检查 SOCKS5 协商与认证方式；不访问目标主机。', note1En: 'Test connects through upstream to verify SOCKS5 negotiation; target hosts are not touched.',
-      note2Zh: '目标主机名交由代理解析；仅对构建集群子网开放。', note2En: 'Hostnames resolve on the proxy; scoped to build subnet.',
-      hops: [
-        { kZh: '起点', kEn: 'Origin', nZh: '本机', nEn: 'This Mac', sZh: '本地网络', sEn: 'Local network', ico: 'laptop' },
-        { kZh: 'SSH', kEn: 'SSH', nZh: 'East bastion', nEn: 'East bastion', sZh: '192.0.2.28:22', sEn: '192.0.2.28:22', eZh: '直连', eEn: 'Direct', ico: 'square-terminal' },
-        { kZh: 'SOCKS5', kEn: 'SOCKS5', nZh: 'Build LAN', nEn: 'Build LAN', sZh: '192.0.2.71:1080', sEn: '192.0.2.71:1080', cur: true, eZh: 'SSH 通道', eEn: 'SSH tunnel', ico: 'globe' },
-        { kZh: '终点', kEn: 'Target', nZh: '目标主机', nEn: 'Target host', sZh: '由主机决定', sEn: 'Per host', dst: true, eZh: '经代理', eEn: 'Via proxy', ico: 'server' }
-      ],
-      refs: [['lab-mini', 'ssh'], ['edge-east', 'ssh']]
-    }
-  ];
-
+  // The saved gateways share upstream objects so edits also update downstream routes.
   const networks = [
     ['WireGuard', 'Lab', 'wg.example.com:51820', '导入隧道配置', 'Import a tunnel configuration'],
     ['EasyTier', 'Build mesh', 'atlas', '使用网络名称和对等节点加入', 'Join with a network name and peers'],
     ['ZeroTier', 'Studio', '0123456789abcdef', '加入网络并授权设备', 'Join a network and authorize a device'],
     ['Tailscale', 'Office', 'atlas', '通过浏览器或授权密钥登录', 'Sign in with a browser or auth key']
   ];
-  const enabled = new Set(['Tailscale', 'JumpServer']);
-  for (const [proto, name, addr, note1Zh, note1En] of networks) {
-    bGateways.push({
-      proto, name, addr, note1Zh, note1En, grpZh: proto, hopsCount: 1, mesh: true, refs: [],
-      note2Zh: '组网网关只能用作第一跳。关闭拓展会断开相关连接，保留配置。',
-      note2En: 'Use this gateway as the first hop. Disabling it disconnects sessions and keeps the configuration.',
-      hops: [
-        { kZh: '起点', kEn: 'Origin', nZh: '本机', nEn: 'This Mac', sZh: '本地网络', sEn: 'Local network', ico: 'laptop' },
-        { kZh: proto, kEn: proto, nZh: name, nEn: name, sZh: addr, sEn: addr, eZh: '组网', eEn: 'Network', cur: true, ico: 'globe' },
-        { kZh: '终点', kEn: 'Target', nZh: '目标主机', nEn: 'Target host', sZh: '内网地址', sEn: 'Private address', dst: true, eZh: '经网关', eEn: 'Via gateway', ico: 'server' }
-      ]
-    });
-  }
+  let enabled = new Set(['EasyTier', 'ZeroTier', 'Tailscale', 'JumpServer']);
+  const westGateway = { name: 'West bastion', proto: 'SSH', source: 'edge-west' };
+  const atlasGateway = { name: 'Atlas LAN', proto: 'SOCKS5', addr: '192.0.2.61:1080', upstream: westGateway, active: true };
+  let bGateways = [
+    westGateway,
+    { name: 'East bastion', proto: 'SSH', source: 'edge-east', upstream: atlasGateway, viaHost: true },
+    atlasGateway,
+    ...networks.map(([proto, name, addr]) => ({ proto, name, addr }))
+  ];
 
   // MCP Data: Keys, Policies, Sessions, Logs, Audit
-  const bMcpKeys = [
+  let bMcpKeys = [
     { id: 'k1', nameZh: '发布检查', nameEn: 'Release checks', token: 'brw_live_••••7a2f', scopeZh: '生产只读 + 重启需审批', scopeEn: 'Prod read-only + restart approval', hosts: 'atlas-api, atlas-db, atlas-web', on: true },
     { id: 'k2', nameZh: '运维助手', nameEn: 'Ops assistant', token: 'brw_live_••••9e1c', scopeZh: '仅只读诊断命令', scopeEn: 'Read-only diagnostics only', hosts: 'canary-api, metrics', on: true }
   ];
-  const bMcpPolicies = [
+  let bMcpPolicies = [
     { id: 'p1', nameZh: '只读状态与健康检查', nameEn: 'Read-only status & health', match: 'docker compose ps, curl */health, df -h', action: 'allow', on: true },
     { id: 'p2', nameZh: '容器日志流查看', nameEn: 'Container log streaming', match: 'docker compose logs --tail *', action: 'allow', on: true },
     { id: 'p3', nameZh: '重启服务', nameEn: 'Restart services', match: 'docker compose restart *, systemctl restart *', action: 'ask', on: true }
   ];
   let bMcpSessions = [
     { id: 'atlas-api', addr: 'deploy@192.0.2.20:22', clientZh: '发布检查', clientEn: 'Release checks', live: true, time: '09:41', ops: 3 },
-    { id: 'atlas-db',  addr: 'deploy@192.0.2.21:22', clientZh: '发布检查', clientEn: 'Release checks', live: false, time: '09:40', ops: 2 },
+    { id: 'atlas-db',  addr: 'deploy@192.0.2.21:22', clientZh: '发布检查', clientEn: 'Release checks', live: false, unread: true, time: '09:40', ops: 2 },
     { id: 'atlas-web', addr: 'deploy@192.0.2.22:22', clientZh: '发布检查', clientEn: 'Release checks', live: false, time: '09:31', ops: 2 },
     { id: 'canary-api',addr: 'deploy@192.0.2.24:22', clientZh: '运维助手', clientEn: 'Ops assistant', live: false, time: '09:26', ops: 2 },
     { id: 'metrics',   addr: 'ops@192.0.2.26:22',    clientZh: '运维助手', clientEn: 'Ops assistant', live: false, time: '09:21', ops: 1 }
   ];
-  const bMcpSessionLogs = {
+  let bMcpSessionLogs = {
     'atlas-api': [
       { time: '09:40:38', ms: '170ms', codeZh: '退出码 0', codeEn: 'exit 0', ok: true, live: false, cmd: `cd /srv/app && docker compose ps --format 'table {{.Service}}\\t{{.Status}}' | tail -n +2`, out: 'api       Up 12 days (healthy)\nworker    Up 12 days (healthy)\nredis     Up 18 days (healthy)\nnginx     Up 18 days (healthy)' },
       { time: '09:40:56', ms: '90ms',  codeZh: '退出码 0', codeEn: 'exit 0', ok: true, live: false, cmd: `curl -fsS http://localhost:8080/health | jq -r '.checks | to_entries[] | "\\(.key): \\(.value)"'`, out: 'database: ok\ncache: ok' },
@@ -656,7 +564,7 @@
       { time: '09:21:05', ms: '73ms', codeZh: '退出码 0', codeEn: 'exit 0', ok: true, live: false, cmd: 'curl -fsS localhost:8428/health', out: 'OK' }
     ]
   };
-  const bMcpAudit = [
+  let bMcpAudit = [
     { time: '09:41:19', clientZh: '发布检查', clientEn: 'Release checks', host: 'atlas-api', cmd: 'docker compose logs --follow --tail 2 api', status: 'allow', ms: 'live' },
     { time: '09:40:56', clientZh: '发布检查', clientEn: 'Release checks', host: 'atlas-api', cmd: 'curl -fsS http://localhost:8080/health | jq ...', status: 'allow', ms: '90ms' },
     { time: '09:40:38', clientZh: '发布检查', clientEn: 'Release checks', host: 'atlas-api', cmd: 'docker compose ps --format ...', status: 'allow', ms: '170ms' },
@@ -664,15 +572,8 @@
     { time: '09:26:40', clientZh: '运维助手', clientEn: 'Ops assistant', host: 'canary-api', cmd: 'rm -rf /srv/app/tmp/*', status: 'deny', ms: '0ms' }
   ];
 
-  // Per-host terminal sessions (isolated cwd, command history, appended output)
-  const termSessions = {};
-  function getTermSession(hostId) {
-    if (!termSessions[hostId]) {
-      termSessions[hostId] = { cwd: hostId === 'lab-mini' ? '~/Projects/Burrow' : '/srv/app', history: [], histIdx: -1, extra: [], cleared: false };
-    }
-    return termSessions[hostId];
-  }
-  function defaultBannerForHost(hostId, s) {
+  function defaultBannerForHost(h, s) {
+    const hostId = h.id;
     if (hostId === 'atlas-db') {
       return `<span style="color:${s.p4}">›</span> systemctl status postgresql@17-main\n` +
         `<span style="color:${s.p2}">●</span> postgresql@17-main.service\n` +
@@ -716,7 +617,6 @@
         `builder    <span style="color:${s.p2}">running</span>  ubuntu   198.19.249.12\n` +
         `sandbox    <span style="color:${s.p2}">running</span>  alpine   198.19.249.18`;
     }
-    const h = getHost(hostId);
     return `<span style="color:${s.p4}">›</span> cd /srv/app\n` +
       `<span style="color:${s.p4}">›</span> git log -3 --oneline\n` +
       `<span style="color:${s.p3}">a18b4d3</span> (<span style="color:${s.p6}">HEAD</span> → <span style="color:${s.p2}">main</span>) Add route metrics\n` +
@@ -736,54 +636,160 @@
       `<span style="opacity:.6">09:41:24</span> GET  /metrics     <span style="color:${s.p2}">200</span>  2ms`;
   }
 
-  function moveRailPill() {
-    const active = $(`#bw-rail .bw-rail-btn[data-brail="${bView}"]`);
-    const pill = $('#bw-rail-pill');
-    if (!active || !pill) return;
-    pill.style.width = active.offsetWidth + 'px';
-    pill.style.height = active.offsetHeight + 'px';
-    pill.style.transform = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
-  }
-  window.addEventListener('resize', moveRailPill);
-  if (typeof ResizeObserver !== 'undefined' && $('#bw-rail')) {
-    new ResizeObserver(moveRailPill).observe($('#bw-rail'));
+  function localPoint(event, relativeTo = winEl) {
+    const r = relativeTo.getBoundingClientRect();
+    const rotated = simFsOpen && simFsStage.classList.contains('is-rotated');
+    return rotated
+      ? { x: (event.clientY - r.top) * relativeTo.offsetWidth / r.height, y: (r.right - event.clientX) * relativeTo.offsetHeight / r.width }
+      : { x: (event.clientX - r.left) * relativeTo.offsetWidth / r.width, y: (event.clientY - r.top) * relativeTo.offsetHeight / r.height };
   }
 
-  function updatePaneDims() {
-    const rows = bFwdOpen ? Math.max(18, Math.round(38 - (bFwdHeight - 100) / 16)) : 38;
-    const totalCols = bSplitOpen && !bMaxPane ? 112 : 114;
-    const c1 = (bSplitOpen && !bMaxPane) ? Math.max(28, Math.round(totalCols * bSplitRatio)) : totalCols;
-    const c2 = Math.max(28, totalCols - c1);
-    $('#bp1-dim').textContent = `${c1} × ${rows}`;
-    $('#bp2-dim').textContent = $('#bp2-protocol').value === 'SSH' ? `${c2} × ${rows}` : '1420 × 1612';
+  const demoDialog = $('#bw-dialog');
+  let popupAnchor, menuEl, returnFocus;
+  function closePopup() {
+    menuEl?.remove();
+    menuEl = popupAnchor = null;
   }
 
-  function setFwdOpen(open) {
-    bFwdOpen = open;
-    const card = $('#bw-fwd-card');
-    card.style.setProperty('--fwd-h', bFwdHeight + 'px');
-    card.classList.toggle('collapsed', !open);
-    $('#bw-tb-fwd').setAttribute('aria-pressed', String(open));
-    updatePaneDims();
-    renderSimLaunchCard();
-    requestAnimationFrame(moveRailPill);
+  function showPopup(anchor, html) {
+    closePopup();
+    popupAnchor = anchor;
+    const el = document.createElement('div');
+    menuEl = el;
+    el.className = 'bw-popup';
+    el.innerHTML = html;
+    winEl.append(el);
+    const r = anchor.getBoundingClientRect();
+    const rotated = simFsStage.classList.contains('is-rotated');
+    const p = localPoint({clientX: r.left, clientY: rotated ? r.top : r.bottom});
+    const position = () => {
+      el.style.left = Math.max(8, Math.min(p.x, winEl.clientWidth - el.offsetWidth - 8)) + 'px';
+      el.style.top = Math.max(8, Math.min(p.y+4, winEl.clientHeight - el.offsetHeight - 8)) + 'px';
+    };
+    position();
+    requestAnimationFrame(position);
+    el.addEventListener('click', e => {
+      if (e.target.closest('button') && el === menuEl) closePopup();
+    });
+    return el;
   }
+  document.addEventListener('pointerdown', e => {
+    if (menuEl && !menuEl.contains(e.target) && !popupAnchor.contains(e.target)) closePopup();
+  }, true);
+
+  function closeDemoDialog() {
+    if (demoDialog.hidden) return;
+    demoDialog.hidden = true;
+    demoDialog.replaceChildren();
+    $('.bw-body').inert = $('.bw-titlebar').inert = false;
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll:true });
+    else winEl.focus({ preventScroll:true });
+  }
+
+  function openDemoDialog(title, html, submitLabel, onSubmit) {
+    closePopup();
+    returnFocus = document.activeElement;
+    demoDialog.innerHTML = `<form role="dialog" aria-modal="true" aria-labelledby="bw-dialog-title">
+      <strong id="bw-dialog-title">${esc(title)}</strong>${html}
+      <footer><button class="bw-btn-ctrl" type="button">${t('取消','Cancel')}</button>
+        <button class="bw-btn-primary" type="submit">${esc(submitLabel)}</button></footer></form>`;
+    demoDialog.hidden = false;
+    $('.bw-body').inert = $('.bw-titlebar').inert = true;
+    const form = demoDialog.firstChild;
+    form.onkeydown = e => {
+      if (e.key !== 'Tab') return;
+      const controls = [...form.elements].filter(el => !el.disabled && el.offsetWidth);
+      if (e.target === (e.shiftKey ? controls[0] : controls.at(-1))) {
+        e.preventDefault();
+        (e.shiftKey ? controls.at(-1) : controls[0]).focus();
+      }
+    };
+    form.querySelector('footer [type=button]').onclick = closeDemoDialog;
+    form.onsubmit = e => {
+      e.preventDefault();
+      if (onSubmit(new FormData(form)) !== false) closeDemoDialog();
+    };
+    form.querySelector('input,select,button').focus({ preventScroll:true });
+    return form;
+  }
+  demoDialog.onclick = e => { if (e.target === demoDialog) closeDemoDialog(); };
+
+  let desktopHosts = [
+    {id:'atlas-win', protocol:'RDP', ip:'ops@192.0.2.34', label:'RDP · ops@192.0.2.34:3389', os:'windows'},
+    {id:'qa-desktop', protocol:'VNC', ip:'VNC · 192.0.2.32', label:'VNC · 192.0.2.32:5900', os:'vnc'},
+    {id:'atlas-lion', protocol:'JumpServer', ip:'JumpServer · RDP', label:'RDP · Lion · ops@atlas-win', os:'windows'}
+  ];
+  const workspace = window.createSessionWorkspace({
+    win:winEl, t, icon:bIcon, point:localPoint, popup:showPopup, content:buildPane, refresh:refreshPane,
+    onFocus:sessionChanged, chooseHost, openFiles(id) { selectFileSite(id); switchBView('files'); }
+  });
+  const desktopFocused = () => !workspace.current || !!workspace.current.host.protocol;
+
+  const sidebars = {ssh:'bw-ssh-sider',files:'bw-files-sider',gateway:'bw-gw-sider'};
+  let sidebarWidths = {ssh:236, files:236, gateway:236};
   function syncResponsivePanels() {
-    $('#bw-ssh-sider').classList.toggle('collapsed', !bSiderOpen);
-    $('#bw-files-sider').classList.toggle('collapsed', !bFileSiderOpen);
-    $('#bw-stats-card').classList.toggle('collapsed', !bStatsOpen || desktopFocused());
-    $('#bw-fwd-card').classList.toggle('collapsed', !bFwdOpen || desktopFocused());
+    const open = { ssh:bSiderOpen, files:bFileSiderOpen, gateway:bGwSiderOpen };
+    for (const [view,id] of Object.entries(sidebars)) {
+      const panel = document.getElementById(id);
+      panel.classList.toggle('collapsed', !open[view]);
+      panel.inert = !open[view];
+    }
+    winEl.style.setProperty('--sider-width',(sidebarWidths[bView] || 236)+'px');
+    winEl.classList.toggle('sider-folded', open[bView] === false);
+    $('#bw-toggle-sider').setAttribute('aria-pressed', String(!!open[bView]));
+    const regular = !desktopFocused();
+    for (const [id,shown] of [['bw-stats-card',bStatsOpen],['bw-fwd-card',bFwdOpen]]) {
+      const card = document.getElementById(id);
+      card.classList.toggle('collapsed', !regular || !shown);
+      card.inert = !regular || !shown;
+    }
     $('#bw-tb-stats').setAttribute('aria-pressed', String(bStatsOpen));
+    $('#bw-tb-fwd').setAttribute('aria-pressed', String(bFwdOpen));
     syncTitlebarChrome();
+    const guide = bView === 'ssh' && regular && bFwdOpen ? 'forward' : bView;
+    all('#sim-guides button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.simview === guide)));
+    syncAllGlides();
+    renderSimLaunchCard();
   }
 
-  // Fullscreen forced-landscape engine (Plan A for mobile & tablet portrait)
+  for (const [view,id] of Object.entries(sidebars)) {
+    const panel = document.getElementById(id);
+    const grip = document.createElement('div');
+    grip.className = 'bw-sider-grip';
+    panel.after(grip);
+    grip.onpointerdown = e => {
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      const start = localPoint(e).x, width = sidebarWidths[view];
+      winEl.classList.add('resizing');
+      grip.onpointermove = event => {
+        sidebarWidths[view] = Math.round(Math.max(236,Math.min(320,width+localPoint(event).x-start)));
+        winEl.style.setProperty('--sider-width',sidebarWidths[view]+'px');
+      };
+      grip.onlostpointercapture = () => { grip.onpointermove = null; winEl.classList.remove('resizing'); };
+    };
+  }
+
+  function layoutInline() {
+    if (simFsOpen) return;
+    const viewport = $('#sim-fs-viewport');
+    if (!viewport.clientWidth) return;
+    const minWidth = window.innerWidth <= 960 ? 1080 : 1180;
+    const scale = Math.min(.88, viewport.clientWidth / minWidth);
+    winEl.style.width = viewport.clientWidth / scale + 'px';
+    winEl.style.height = viewport.clientHeight / scale + 'px';
+    winEl.style.setProperty('--win-scale', scale);
+  }
+  new ResizeObserver(layoutInline).observe($('#sim-fs-viewport'));
+  layoutInline();
+
+  // Keep phone controls and pointer coordinates in landscape orientation.
   function layoutFsStage() {
-    if (!simFsOpen || !simFsStage) return;
+    if (!simFsOpen) return;
     const vv = window.visualViewport;
     const vw = Math.round(vv ? vv.width : window.innerWidth);
     const vh = Math.round(vv ? vv.height : window.innerHeight);
-    const rotated = vh > vw;
+    const rotated = mqCoarsePointer.matches && vh > vw;
     const stageW = rotated ? vh : vw;
     const stageH = rotated ? vw : vh;
 
@@ -806,10 +812,10 @@
     const availW = Math.max(240, stageW - padX * 2);
     const availH = Math.max(200, stageH - topbarH - padY * 2);
 
-    const minW = 1100, minH = 600;
+    const minW = mqCoarsePointer.matches ? 1180 : 1040, minH = 680;
     const scale = Math.min(1, availW / minW, availH / minH);
-    const winW = Math.min(1340, Math.max(minW, Math.floor(availW / scale)));
-    const winH = Math.min(760, Math.max(minH, Math.floor(availH / scale)));
+    const winW = Math.min(1680, Math.max(minW, Math.floor(availW / scale)));
+    const winH = Math.min(1050, Math.max(minH, Math.floor(availH / scale)));
 
     winEl.style.width = winW + 'px';
     winEl.style.height = winH + 'px';
@@ -821,13 +827,16 @@
         ? t('桌面交互演示 · 横拿设备即可操作', 'Desktop demo · Hold device sideways')
         : t('桌面交互演示', 'Desktop demo');
     }
-    requestAnimationFrame(moveRailPill);
   }
 
+  const demoBackground = all('#topbar, main > :not(#sim-sec), .sim-top, #sim-launch-btn, body > footer');
+  let beforeFullscreen;
   function openSimFullscreen() {
-    if (simFsOpen || !simFsHost) return;
+    if (simFsOpen) return;
     simFsOpen = true;
     simFsNative = false;
+    beforeFullscreen = document.activeElement;
+    demoBackground.forEach(el => { el.inert = true; });
     root.classList.add('sim-fs-lock');
     simFsHost.classList.add('open');
     winEl.classList.add('win-ready', 'sim-fs-active');
@@ -839,7 +848,7 @@
       if (req) {
         Promise.resolve(req.call(simFsHost)).then(() => {
           simFsNative = !!document.fullscreenElement;
-          if (screen.orientation && screen.orientation.lock) {
+          if (mqCoarsePointer.matches && screen.orientation && screen.orientation.lock) {
             screen.orientation.lock('landscape').catch(() => {});
           }
           requestAnimationFrame(layoutFsStage);
@@ -847,6 +856,7 @@
       }
     } catch {}
 
+    $('#sim-fs-exit').focus({ preventScroll: true });
     if (simFsPendingModal && bView === 'mcp') {
       simFsPendingModal = false;
       openApprovalModal();
@@ -857,30 +867,49 @@
     if (!simFsOpen || !simFsHost) return;
     simFsOpen = false;
     simFsPendingModal = false;
-    $('#bw-modal-mask').classList.remove('open');
+    if (mcpMask.classList.contains('open')) resolveApproval(false);
+    closePopup();
+    closeDemoDialog();
     try {
-      if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
+      if (mqCoarsePointer.matches && screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     } catch {}
     simFsNative = false;
 
     root.classList.remove('sim-fs-lock');
+    demoBackground.forEach(el => { el.inert = false; });
     simFsHost.classList.remove('open');
     winEl.classList.remove('sim-fs-active');
     simFsStage.classList.remove('is-rotated');
     simFsStage.style.cssText = '';
-    winEl.style.width = '';
-    winEl.style.height = '';
     winEl.style.transform = '';
+    layoutInline();
 
     syncResponsivePanels();
-    renderSimLaunchCard();
-    syncAllGlides();
-    requestAnimationFrame(moveRailPill);
+    beforeFullscreen?.focus({ preventScroll: true });
   }
 
-  if ($('#sim-launch-btn')) $('#sim-launch-btn').onclick = openSimFullscreen;
-  if ($('#sim-fs-exit')) $('#sim-fs-exit').onclick = exitSimFullscreen;
+  $('#bw-fullscreen').onclick = () => simFsOpen ? exitSimFullscreen() : openSimFullscreen();
+  $('#sim-launch-btn').onclick = $('#sim-expand').onclick = openSimFullscreen;
+  all('[data-sim-reset]').forEach(button => button.onclick = resetDemo);
+  all('[data-try]').forEach(button => button.onclick = () => {
+    const view = button.dataset.try;
+    if (view === 'gateway') {
+      const proto = gwPillarRoutes[gwTabIdx].proto;
+      const index = bGateways.findIndex(g => g.proto === proto);
+      bGwSiderOpen = true;
+      bGwQuery = $('#bw-gw-search').value = '';
+      if (!proto) bGwDefaultExit = -1;
+      else if (index >= 0) {
+        bGwIdx = index;
+        foldedGateways.delete(proto);
+      }
+    }
+    switchBView(view, { popAp: view === 'mcp' });
+    if (mqCompactWin.matches) openSimFullscreen();
+    else $('#sim-sec').scrollIntoView({ block: 'start' });
+  });
+  $('#sim-fs-exit').onclick = exitSimFullscreen;
   document.addEventListener('fullscreenchange', () => {
     if (simFsOpen && simFsNative && !document.fullscreenElement) exitSimFullscreen();
     else if (simFsOpen) requestAnimationFrame(layoutFsStage);
@@ -896,338 +925,465 @@
     if (simFsOpen) layoutFsStage();
   });
   mqCompactWin.addEventListener('change', () => {
-    if (!mqCompactWin.matches && simFsOpen && !document.fullscreenElement) {
-      exitSimFullscreen();
-      return;
-    }
+    if (simFsOpen) layoutFsStage();
+    else layoutInline();
     syncResponsivePanels();
     syncAllGlides();
-    requestAnimationFrame(moveRailPill);
   });
 
   // Dynamic Titlebar Tabs (SSH & Files)
+  const fileTabs = $('#bw-file-tabs');
+  function revealFileTab() {
+    const current = fileTabs.querySelector('[aria-selected=true]');
+    if (!current || !fileTabs.clientWidth) return;
+    const x = current.offsetLeft - fileTabs.scrollLeft;
+    if (x < 0) fileTabs.scrollLeft += x;
+    else if (x + current.offsetWidth > fileTabs.clientWidth) fileTabs.scrollLeft += x + current.offsetWidth - fileTabs.clientWidth;
+  }
+  new ResizeObserver(revealFileTab).observe(fileTabs);
+  fileTabs.addEventListener('wheel', e => {
+    if (fileTabs.scrollWidth <= fileTabs.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    fileTabs.scrollLeft += e.deltaY;
+  }, { passive: false });
   function renderTitleTabs() {
-    $('#bw-tabs').innerHTML = bSshTabs.map(id => {
-      const sel = id === bHostId;
-      const isSplitTab = sel && bSplitOpen && bMaxPane !== 1;
-      const ico = isSplitTab ? bIcon('layout-grid', 'sm') : '<span class="bw-dot-on"></span>';
-      const extra = isSplitTab ? ' <span style="opacity:.6">+1</span>' : '';
-      const closeBtn = bSshTabs.length > 1 ? `<span class="bw-tab-x" data-close-btab="${id}" title="${t('关闭标签', 'Close tab')}">×</span>` : '';
-      return `<button class="bw-tab" data-btab="${id}" aria-selected="${sel}">${ico}<span>${id}</span>${extra}${closeBtn}</button>`;
-    }).join('') + `<button class="bw-ibtn" id="bw-add-btab" title="${t('新建标签', 'New tab')}">${bIcon('plus', 'sm')}</button>`;
-
-    all('#bw-tabs .bw-tab').forEach(b => b.onclick = e => {
-      if (e.target.closest('[data-close-btab]')) return;
-      switchBView('ssh');
-      selectBHost(b.dataset.btab);
-    });
-    all('[data-close-btab]').forEach(x => x.onclick = e => {
-      e.stopPropagation();
-      const id = x.dataset.closeBtab;
-      if (bSshTabs.length <= 1) return;
-      bSshTabs = bSshTabs.filter(item => item !== id);
-      if (bHostId === id) selectBHost(bSshTabs[0]);
-      else renderTitleTabs();
-    });
-    $('#bw-add-btab').onclick = () => {
-      const next = allHosts.find(h => !bSshTabs.includes(h.id));
-      if (!next) { showBToast(t('全部演示主机已打开', 'All demo hosts are open')); return; }
-      bSshTabs.push(next.id);
-      selectBHost(next.id);
+    fileTabs.replaceChildren();
+    for (const id of bFileTabs) {
+      const tab = document.createElement('button');
+      tab.className = 'bw-tab';
+      tab.dataset.ftab = id;
+      tab.setAttribute('aria-selected', String(id === bFileSite));
+      const closeLabel = t('关闭站点', 'Close site');
+      const closeBtn = bFileTabs.length > 1 ? `<span class="bw-tab-x" title="${closeLabel}">${bIcon('x', 'sm')}</span>` : '';
+      tab.innerHTML = `<span class="bw-dot-on"></span><strong>${esc(id)}</strong>${closeBtn}`;
+      const close = () => {
+        if (bFileTabs.length < 2) return;
+        const index = bFileTabs.indexOf(id);
+        bFileTabs.splice(index, 1);
+        if (bFileSite === id) selectFileSite(bFileTabs[Math.min(index, bFileTabs.length - 1)]);
+        else renderTitleTabs();
+      };
+      tab.onclick = e => e.target.closest('.bw-tab-x') ? close() : selectFileSite(id);
+      tab.onauxclick = e => { if (e.button === 1) close(); };
+      tab.oncontextmenu = e => {
+        e.preventDefault();
+        const menu = showPopup(tab, `<button ${closeBtn ? '' : 'disabled'}>${bIcon('x')}${closeLabel}</button>`);
+        menu.querySelector('button').onclick = close;
+      };
+      fileTabs.append(tab);
+    }
+    const add = document.createElement('button');
+    add.id = 'bw-add-ftab';
+    add.className = 'bw-ibtn';
+    add.title = t('新建连接', 'New site tab');
+    add.innerHTML = bIcon('plus', 'sm');
+    add.onclick = () => {
+      const menu = showPopup(add, fileGroups.map(g => `<button>${bIcon('folder')}${t(g.name, g.nameEn)}${bIcon('chevron-right', 'sm')}</button>`).join(''));
+      menu.querySelectorAll('button').forEach((b, i) => b.onclick = () => {
+        const hosts = fileGroups[i].items;
+        const sub = showPopup(add, hosts.map(h => `<button>${bIcon('folder')}${esc(h.id)}</button>`).join(''));
+        sub.querySelectorAll('button').forEach((item, j) => item.onclick = () => selectFileSite(hosts[j].id));
+      });
     };
-
-    $('#bw-file-tabs').innerHTML = bFileTabs.map(id => {
-      const sel = id === bFileSite;
-      const closeBtn = bFileTabs.length > 1 ? `<span class="bw-tab-x" data-close-ftab="${id}" title="${t('关闭站点', 'Close site')}">×</span>` : '';
-      return `<button class="bw-tab" data-ftab="${id}" aria-selected="${sel}"><span class="bw-dot-on"></span><span>${id}</span>${closeBtn}</button>`;
-    }).join('') + `<button class="bw-ibtn" id="bw-add-ftab" title="${t('新建连接', 'New site tab')}">${bIcon('plus', 'sm')}</button>`;
-
-    all('#bw-file-tabs .bw-tab').forEach(b => b.onclick = e => {
-      if (e.target.closest('[data-close-ftab]')) return;
-      selectFileSite(b.dataset.ftab);
-    });
-    all('[data-close-ftab]').forEach(x => x.onclick = e => {
-      e.stopPropagation();
-      const id = x.dataset.closeFtab;
-      if (bFileTabs.length <= 1) return;
-      bFileTabs = bFileTabs.filter(item => item !== id);
-      if (bFileSite === id) selectFileSite(bFileTabs[0]);
-      else renderTitleTabs();
-    });
-    $('#bw-add-ftab').onclick = () => {
-      const next = allHosts.find(h => !bFileTabs.includes(h.id));
-      if (!next) { showBToast(t('全部站点已打开', 'All sites are open')); return; }
-      bFileTabs.push(next.id);
-      selectFileSite(next.id);
-    };
+    fileTabs.append(add);
+    revealFileTab();
   }
 
   function syncTitlebarChrome() {
     const isSSH = bView === 'ssh';
     const isFiles = bView === 'files';
-    const hasSiderAndTabs = isSSH || isFiles;
-    $('#bw-toggle-sider').hidden = !hasSiderAndTabs;
+    $('#bw-toggle-sider').hidden = !sidebars[bView];
     $('#bw-tabs').hidden = !isSSH;
     $('#bw-file-tabs').hidden = !isFiles;
-    $('#bw-tb-right').hidden = !hasSiderAndTabs;
+    $('#bw-tb-right').hidden = !isSSH && !isFiles;
     $('#bw-tb-fwd').hidden = !isSSH || desktopFocused();
     $('#bw-tb-stats').hidden = !isSSH || desktopFocused();
-
-    const siderOpenNow = isSSH ? bSiderOpen : bFileSiderOpen;
-    $('#bw-toggle-sider').setAttribute('aria-pressed', String(siderOpenNow));
-    winEl.classList.toggle('sider-folded', hasSiderAndTabs && !siderOpenNow);
-    const hasPend = bMcpOn && bMcpPending > 0;
+    $('#bw-desktop-menu').hidden = !isSSH || !workspace.current?.host.protocol;
+    const hasPend = bMcpOn && bMcpSessions.some(s => s.live || s.unread);
     $('#bw-rail-mcp-dot')?.classList.toggle('off', !hasPend);
     $('#bw-tb-mcp-dot')?.classList.toggle('off', !hasPend);
   }
 
+  const mcpMask = $('#bw-modal-mask');
+  const approval = $('#bw-modal-mask .bw-modal');
+  const approvalCommand = $('#bap-command').textContent;
+  let mcpReturnFocus, mcpReadyTimer;
+
+  function dismissMcpDialog() {
+    clearTimeout(mcpReadyTimer);
+    mcpMask.classList.remove('open');
+    mcpMask.inert = true;
+    $('.bw-body').inert = $('.bw-titlebar').inert = false;
+    mcpReturnFocus?.focus({ preventScroll: true });
+  }
+
   function openApprovalModal() {
-    if (!bMcpOn) { showBToast(t('MCP 服务已停止，请先开启', 'MCP Server is stopped')); return; }
+    if (!bMcpOn) { showBToast(t('MCP 服务已停止，请先开启', 'Start the MCP server first')); return; }
+    if (!bMcpPending) {
+      bMcpPending = 1;
+      renderBMcp();
+    }
     bApRemainSec = 112;
     renderApTimer();
-    $('#bw-modal-mask').classList.add('open');
+    $('#bap-allow').disabled = true;
+    $('#bap-raw').setAttribute('aria-pressed', 'false');
+    $('#bap-command').hidden = false;
+    $('#bap-text').hidden = true;
+    closePopup();
+    mcpReturnFocus = document.activeElement;
+    $('.bw-body').inert = $('.bw-titlebar').inert = true;
+    mcpMask.inert = false;
+    mcpMask.classList.add('open');
+    approval.focus({ preventScroll: true });
+    clearTimeout(mcpReadyTimer);
+    mcpReadyTimer = setTimeout(() => { $('#bap-allow').disabled = false; }, 300);
   }
+
   function renderApTimer() {
     const m = String(Math.floor(bApRemainSec / 60)).padStart(2, '0');
     const sec = String(bApRemainSec % 60).padStart(2, '0');
-    if ($('#bap-timer')) $('#bap-timer').textContent = t(`剩余 ${m}:${sec}`, `Expires in ${m}:${sec}`);
+    $('#bap-timer').textContent = t(`剩余 ${m}:${sec}`, `Expires in ${m}:${sec}`);
   }
 
-  function switchBView(next, { openFwd = false, popAp = false } = {}) {
-    const changed = next !== bView;
+  mcpMask.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); resolveApproval(false); }
+    if (e.key !== 'Tab') return;
+    const items = all('#bw-modal-mask :is(button, textarea):enabled').filter(el => el.offsetWidth);
+    const end = e.shiftKey ? items[0] : items.at(-1);
+    if (e.target === end || e.target === approval) {
+      e.preventDefault();
+      (e.shiftKey ? items.at(-1) : items[0]).focus();
+    }
+  };
+  mcpMask.onclick = e => { if (e.target === mcpMask) resolveApproval(false); };
+
+  function switchBView(next, { popAp = false } = {}) {
+    closePopup();
+    closeDemoDialog();
+    if (mcpMask.classList.contains('open')) resolveApproval(false);
     bView = next;
     all('#bw-rail .bw-rail-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.brail === bView)));
-    ['ssh', 'files', 'gateway', 'mcp', 'themes'].forEach(v => {
-      const el = $('#bview-' + v);
-      el.hidden = v !== bView;
-      if (v === bView && changed) { el.classList.remove('anim-enter'); void el.offsetWidth; el.classList.add('anim-enter'); }
-    });
-    if (openFwd && bView === 'ssh') setFwdOpen(true);
+    all('.bw-stage > .bw-view').forEach(el => { el.hidden = el.id !== 'bview-' + next; });
     syncResponsivePanels();
-    all('#sim-guides .sim-pill').forEach(b => {
-      const m = b.dataset.simview === 'forward' ? (bView === 'ssh' && bFwdOpen) : (b.dataset.simview === bView && !(bView === 'ssh' && bFwdOpen));
-      b.setAttribute('aria-pressed', String(m));
-    });
-    renderSimLaunchCard();
-    if (bView === 'gateway') renderBGateways(true);
+    if (bView === 'gateway') renderBGateways();
+    if (bView === 'mcp') renderBMcp();
     if (bView === 'themes') renderSettingsView();
-    requestAnimationFrame(() => { moveRailPill(); moveGlide('#sim-guides', '#sim-glide'); });
-    if (popAp && bView === 'mcp') {
-      if (mqCompactWin.matches && !simFsOpen) simFsPendingModal = true;
-      else openApprovalModal();
-    } else {
-      simFsPendingModal = false;
-    }
+    simFsPendingModal = popAp && mqCompactWin.matches && !simFsOpen;
+    if (popAp && !simFsPendingModal) openApprovalModal();
   }
 
   all('#bw-rail .bw-rail-btn').forEach(b => b.onclick = () => switchBView(b.dataset.brail));
   all('#sim-guides .sim-pill').forEach(b => b.onclick = () => {
     const v = b.dataset.simview;
     if (v === 'ssh' || v === 'forward') {
-      bMaxPane = 0;
-      bSplitOpen = true;
-      focusPane(1);
-      syncPaneLayout();
-    }
-    if (v === 'themes') return openExtensions();
-    if (v === 'forward') switchBView('ssh', { openFwd: true });
-    else if (v === 'mcp') switchBView('mcp', { popAp: true });
-    else { if (v === 'ssh') setFwdOpen(false); switchBView(v); }
+      bFwdOpen = bStatsOpen = v === 'forward';
+      bSiderOpen = true;
+      switchBView('ssh');
+      workspace.showPair(getHost('atlas-api'), v === 'forward' ? getHost('atlas-db') : desktopHosts[0]);
+    } else if (v === 'themes') openExtensions();
+    else switchBView(v, { popAp: v === 'mcp' });
   });
-  $('#bw-tb-mcp').onclick = () => switchBView('mcp');
-  $('#bw-tb-fwd').onclick = () => {
-    if (bView !== 'ssh') switchBView('ssh');
-    setFwdOpen(!bFwdOpen);
-    all('#sim-guides .sim-pill').forEach(b => b.setAttribute('aria-pressed', String(bFwdOpen ? b.dataset.simview === 'forward' : b.dataset.simview === 'ssh')));
-    requestAnimationFrame(() => moveGlide('#sim-guides', '#sim-glide'));
-  };
-  $('#bw-fwd-close').onclick = () => { setFwdOpen(false); all('#sim-guides .sim-pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.simview === 'ssh'))); requestAnimationFrame(() => moveGlide('#sim-guides', '#sim-glide')); };
-  $('#bw-tb-stats').onclick = () => { if (bView !== 'ssh') switchBView('ssh'); bStatsOpen = !bStatsOpen; syncResponsivePanels(); };
+  $('#bw-tb-mcp').onclick = showAgentSessions;
+  $('#bw-tb-fwd').onclick = () => { bFwdOpen = !bFwdOpen; syncResponsivePanels(); };
+  $('#bw-fwd-close').onclick = () => { bFwdOpen = false; syncResponsivePanels(); };
+  $('#bw-tb-stats').onclick = () => { bStatsOpen = !bStatsOpen; syncResponsivePanels(); };
   $('#bw-toggle-sider').onclick = () => {
     if (bView === 'ssh') bSiderOpen = !bSiderOpen;
-    else if (bView === 'files') bFileSiderOpen = !bFileSiderOpen;
+    if (bView === 'files') bFileSiderOpen = !bFileSiderOpen;
+    if (bView === 'gateway') bGwSiderOpen = !bGwSiderOpen;
     syncResponsivePanels();
   };
-  $('#bw-add-host').onclick = () => {
-    const next = allHosts.find(h => !bSshTabs.includes(h.id));
-    if (next) { bSshTabs.push(next.id); selectBHost(next.id); showBToast(t(`已连接 ${next.id}`, `Connected to ${next.id}`)); }
-    else showBToast(t('全部演示主机均已连接', 'All demo hosts connected'));
+
+  $('#bw-desktop-menu').onclick = e => {
+    const session = workspace.current;
+    const screen = session.el.querySelector('.rd-host');
+    const menu = showPopup(e.currentTarget, `
+      <button data-full>${bIcon('maximize-2')}${simFsOpen ? t('退出全屏','Exit full screen') : t('全屏','Full screen')}</button>
+      <button data-fit>${bIcon('laptop')}${screen.classList.contains('native-size') ? t('适应窗格','Fit to pane') : t('原始像素','Actual size')}</button>
+      <button data-read>${bIcon('eye')}${screen.inert ? t('允许输入','Enable input') : t('仅查看','View only')}</button>
+      <button data-reset>${bIcon('refresh-cw')}${t('刷新远程画面','Refresh display')}</button>`);
+    menu.querySelector('[data-full]').onclick = () => simFsOpen ? exitSimFullscreen() : openSimFullscreen();
+    menu.querySelector('[data-fit]').onclick = () => screen.classList.toggle('native-size');
+    menu.querySelector('[data-read]').onclick = () => { screen.inert = !screen.inert; };
+    menu.querySelector('[data-reset]').onclick = () => {
+      const next = document.createElement('div');
+      next.id = screen.id;
+      next.inert = screen.inert;
+      screen.replaceWith(next);
+      window.renderRemoteDesktop(next, {protocol:session.host.protocol, en, theme});
+    };
   };
-
-  function desktopFocused() {
-    return bFocusedPane === 2 && $('#bp2-protocol').value !== 'SSH';
-  }
-
-  function renderSecondPane() {
-    const protocol = $('#bp2-protocol').value;
-    const desktop = protocol !== 'SSH';
-    const managed = protocol === 'JumpServer';
-    const screen = $('#bp2-desktop');
-    screen.hidden = !desktop;
-    setShot(screen, 'desktop');
-    $('#bp2-scroll').hidden = desktop;
-    $('[data-qpane="2"]').hidden = desktop;
-    $('#bw-pane-2 .bw-foot-stat').hidden = desktop;
-    $('#bp2-name').textContent = desktop ? 'atlas-win' : 'atlas-db';
-    $('#bp2-addr').textContent = managed ? 'Lion · RDP' : desktop
-      ? '192.0.2.34:' + (protocol === 'VNC' ? '5900' : '3389') : 'deploy@192.0.2.21:22';
-    $('#bp2-mode').textContent = desktop ? (managed ? 'JumpServer · RDP' : protocol) + t(' · 演示画面', ' · Sample display') : '';
-    updatePaneDims();
-    syncResponsivePanels();
-    renderSimLaunchCard();
-  }
-  $('#bp2-protocol').onchange = () => {
-    focusPane(2);
-    renderSecondPane();
-    if ($('#bp2-protocol').value === 'SSH') renderPaneOutput(2);
-  };
-
-  // Split & maximize controls + drag splitters
-  function syncPaneLayout() {
-    const panes = $('#bw-panes');
-    panes.classList.toggle('single', !bSplitOpen);
-    panes.classList.toggle('max-p1', bSplitOpen && bMaxPane === 1);
-    panes.classList.toggle('max-p2', bSplitOpen && bMaxPane === 2);
-    panes.style.setProperty('--p1', bSplitRatio.toFixed(3));
-    panes.style.setProperty('--p2', (1 - bSplitRatio).toFixed(3));
-    updatePaneDims();
-    renderTitleTabs();
-  }
-  function focusPane(num, focusInput = false) {
-    if (bMaxPane && bMaxPane !== num) {
-      bMaxPane = 0;
-      syncPaneLayout();
-    }
-    bFocusedPane = num;
-    $('#bw-pane-1').classList.toggle('focused', num === 1);
-    $('#bw-pane-2').classList.toggle('focused', num === 2);
-    syncResponsivePanels();
-    if (focusInput && !desktopFocused() && !mqCoarsePointer.matches) $(`#bw-cmd-in-${num}`)?.focus();
-  }
-  $('#bw-toggle-split').onclick = () => { bMaxPane = 0; bSplitOpen = !bSplitOpen; focusPane(1); syncPaneLayout(); };
-  $('#bw-max-p1').onclick = e => { e.stopPropagation(); focusPane(1); if (!bSplitOpen) { bSplitOpen = true; bMaxPane = 0; } else bMaxPane = bMaxPane === 1 ? 0 : 1; syncPaneLayout(); };
-  $('#bw-max-p2').onclick = e => { e.stopPropagation(); focusPane(2); bMaxPane = bMaxPane === 2 ? 0 : 2; syncPaneLayout(); };
-  $('#bw-close-p1').onclick = e => { e.stopPropagation(); const sess = getTermSession(bHostId); sess.extra = []; sess.cleared = true; renderPaneOutput(1); showBToast(t('已清空当前终端', 'Cleared terminal')); };
-  $('#bw-close-p2').onclick = e => { e.stopPropagation(); bMaxPane = 0; bSplitOpen = false; focusPane(1); syncPaneLayout(); };
-  $('#bw-pane-1').onclick = e => focusPane(1, !e.target.closest('button'));
-  $('#bw-pane-2').onclick = e => focusPane(2, !e.target.closest('button, select'));
-
-  // Vertical splitter drag between pane 1 & pane 2
-  const splitHandle = $('#bw-split-handle');
-  if (splitHandle) {
-    splitHandle.addEventListener('pointerdown', e => {
-      e.preventDefault();
-      splitHandle.classList.add('dragging');
-      splitHandle.setPointerCapture(e.pointerId);
-      const rect = $('#bw-panes').getBoundingClientRect();
-      const rotated = simFsOpen && simFsStage?.classList.contains('is-rotated');
-      const onMove = ev => {
-        const frac = rotated
-          ? (ev.clientY - rect.top) / Math.max(1, rect.height)
-          : (ev.clientX - rect.left) / Math.max(1, rect.width);
-        bSplitRatio = Math.max(0.28, Math.min(0.72, frac));
-        syncPaneLayout();
-      };
-      const onUp = () => {
-        splitHandle.classList.remove('dragging');
-        splitHandle.removeEventListener('pointermove', onMove);
-        splitHandle.removeEventListener('pointerup', onUp);
-      };
-      splitHandle.addEventListener('pointermove', onMove);
-      splitHandle.addEventListener('pointerup', onUp);
-    });
-  }
-  // Horizontal splitter drag on top of Port Forwarding card
   const fwdHandle = $('#bw-fwd-handle');
-  if (fwdHandle) {
-    fwdHandle.addEventListener('pointerdown', e => {
-      e.preventDefault();
-      const card = $('#bw-fwd-card');
-      card.classList.add('dragging');
-      fwdHandle.setPointerCapture(e.pointerId);
-      const startY = e.clientY, startX = e.clientX, startH = bFwdHeight;
-      const rotated = simFsOpen && simFsStage?.classList.contains('is-rotated');
-      const onMove = ev => {
-        const delta = rotated ? (ev.clientX - startX) : (startY - ev.clientY);
-        bFwdHeight = Math.max(120, Math.min(310, Math.round(startH + delta)));
-        card.style.setProperty('--fwd-h', bFwdHeight + 'px');
-        updatePaneDims();
-      };
-      const onUp = () => {
-        card.classList.remove('dragging');
-        fwdHandle.removeEventListener('pointermove', onMove);
-        fwdHandle.removeEventListener('pointerup', onUp);
-      };
-      fwdHandle.addEventListener('pointermove', onMove);
-      fwdHandle.addEventListener('pointerup', onUp);
+  fwdHandle.ondblclick = () => {
+    bFwdHeight = 192;
+    $('#bw-fwd-card').style.removeProperty('--fwd-h');
+  };
+  fwdHandle.onpointerdown = e => {
+    e.preventDefault();
+    const card = $('#bw-fwd-card');
+    card.classList.add('dragging');
+    fwdHandle.setPointerCapture(e.pointerId);
+    const start = localPoint(e).y, initial = bFwdHeight;
+    fwdHandle.onpointermove = ev => {
+      bFwdHeight = Math.max(120, Math.min(310, Math.round(initial + start - localPoint(ev).y)));
+      card.style.setProperty('--fwd-h', bFwdHeight + 'px');
+    };
+    fwdHandle.onlostpointercapture = () => { card.classList.remove('dragging'); fwdHandle.onpointermove = null; };
+  };
+
+  let remoteGroups = hostGroups.map(g => ({...g,items:[...g.items]}));
+  remoteGroups[0].items.splice(1,0,desktopHosts[0]);
+  remoteGroups[1].items.push(desktopHosts[1]);
+  remoteGroups.push({name:'JumpServer',nameEn:'JumpServer',open:true,items:[desktopHosts[2]]});
+  const visibleGroups = () => remoteGroups.filter(g => g.name !== 'JumpServer' || enabled.has('JumpServer'));
+  let selectedHost;
+
+  function chooseHost(anchor) {
+    const groups = visibleGroups();
+    const menu = showPopup(anchor, groups.map((g,i) =>
+      `<button data-group="${i}">${bIcon('folder')}${t(g.name,g.nameEn)}${bIcon('chevron-right','sm')}</button>`).join(''));
+    menu.querySelectorAll('button').forEach(b => b.onclick = () => {
+      const group = groups[Number(b.dataset.group)];
+      const sub = showPopup(anchor, group.items.map(h => `<button>${osBadge(h.os)}${esc(h.id)}</button>`).join(''));
+      sub.querySelectorAll('button').forEach((item,i) => item.onclick = () => workspace.open(group.items[i]));
     });
   }
 
-  // Host tree
+  function connectDialog(save) {
+    const label = save ? t('新建主机','New host') : t('快速连接','Quick connect');
+    const form = openDemoDialog(label, `
+      <small>${t('仅在本页模拟连接，请勿填写真实凭据。','Simulated locally. Do not enter real credentials.')}</small>
+      <label>${t('协议','Protocol')}<select name="protocol"><option>SSH</option><option>RDP</option><option>VNC</option></select></label>
+      ${save ? `<label>${t('名称','Name')}<input name="name" value="demo-node" required pattern="[a-zA-Z0-9_.\\-]{1,36}"></label>` : ''}
+      <label>${t('主机','Host')}<input name="address" value="192.0.2.51" required pattern="[a-zA-Z0-9_.\\-]{1,64}"></label>
+      <label>${t('端口','Port')}<input name="port" type="number" min="1" max="65535" required value="22"></label>`,
+      save ? t('保存并连接','Save and connect') : t('连接','Connect'), data => {
+        const protocol = data.get('protocol'), addr = data.get('address');
+        const base = protocol === 'SSH' ? getHost('atlas-api') : desktopHosts[protocol === 'RDP' ? 0 : 1];
+        const ip = (protocol === 'SSH' ? 'deploy@' : protocol === 'RDP' ? 'ops@' : '') + addr;
+        const host = {...base,id:data.get('name') || addr,ip,label:(protocol === 'SSH' ? '' : protocol + ' · ') + ip + ':' + data.get('port')};
+        if (save) { remoteGroups[0].items.push(host); renderHostTree(); }
+        workspace.open(host);
+      });
+    form.elements.protocol.onchange = e => { form.elements.port.value = {SSH:22,RDP:3389,VNC:5900}[e.target.value]; };
+  }
+  $('#bw-add-host').onclick = e => {
+    const menu = showPopup(e.currentTarget, `
+      <button data-new>${bIcon('plus')}${t('新建主机','New host')}</button>
+      <button data-quick>${bIcon('zap')}${t('快速连接','Quick connect')}</button>
+      ${enabled.has('JumpServer') ? '<button data-managed>'+bIcon('shield')+'JumpServer</button>' : ''}`);
+    menu.querySelector('[data-new]').onclick = () => connectDialog(true);
+    menu.querySelector('[data-quick]').onclick = () => connectDialog(false);
+    if (enabled.has('JumpServer')) menu.querySelector('[data-managed]').onclick = () => workspace.open(desktopHosts[2]);
+  };
+
   function renderHostTree() {
     const q = bHostQuery.trim().toLowerCase();
-    $('#bw-host-tree').innerHTML = hostGroups.map((g, gi) => {
-      const filtered = g.items.filter(h => !q || h.id.includes(q) || h.ip.includes(q) || h.os.includes(q));
-      if (!filtered.length) return '';
-      return `<button class="bw-grp-btn${g.open ? '' : ' is-closed'}" data-gfold="${gi}">${bIcon('chevron-down', 'xs')}<span>${en ? g.nameEn : g.name}</span><span class="bw-grp-cnt">${filtered.length}</span></button>` +
-        (g.open ? filtered.map(h => `<button class="bw-host-row" data-bhost="${h.id}" aria-selected="${h.id === bHostId}">${osBadge(h.os)}<div class="bw-host-meta"><span class="bw-host-name">${h.id}</span><span class="bw-host-sub">${h.ip}</span></div></button>`).join('') : '');
-    }).join('');
-    all('[data-gfold]').forEach(b => b.onclick = () => { hostGroups[Number(b.dataset.gfold)].open = !hostGroups[Number(b.dataset.gfold)].open; renderHostTree(); });
-    all('[data-bhost]').forEach(b => b.onclick = () => selectBHost(b.dataset.bhost));
+    const tree = $('#bw-host-tree');
+    tree.replaceChildren();
+    for (const g of visibleGroups()) {
+      const hosts = g.items.filter(h => [h.id,h.ip,h.os,h.protocol || 'ssh',g.name,g.nameEn].some(s => s.toLowerCase().includes(q)));
+      if (!hosts.length) continue;
+      const group = document.createElement('button');
+      group.className = 'bw-grp-btn';
+      group.innerHTML = `${bIcon('chevron-down','xs')}${t(g.name,g.nameEn)}<span class="bw-grp-cnt">${hosts.length}</span>`;
+      const list = document.createElement('div');
+      list.className = 'bw-host-items';
+      const content = document.createElement('div');
+      list.append(content);
+      const fold = closed => {
+        list.classList.toggle('folded',closed);
+        list.inert = closed;
+        group.classList.toggle('is-closed',closed);
+        group.setAttribute('aria-expanded',String(!closed));
+      };
+      fold(!q && !g.open);
+      group.onclick = () => { g.open = list.inert; fold(!g.open); };
+      tree.append(group,list);
+      hosts.forEach(h => {
+        const row = document.createElement('button');
+        row.className = 'bw-host-row';
+        row.dataset.bhost = h.id;
+        row.title = t('双击连接或拖入窗格','Double-click to connect or drag into a pane');
+        row.setAttribute('aria-selected', String(selectedHost === h));
+        row.innerHTML = osBadge(h.os) + `<span class="bw-host-meta"><span class="bw-host-name">${esc(h.id)}</span><span class="bw-host-sub">${esc(h.ip)}</span></span>`;
+        row.onpointerdown = e => workspace.dragHost(e,h);
+        row.onclick = e => {
+          selectedHost = h;
+          all('[data-bhost]').forEach(b => b.setAttribute('aria-selected',String(b === row)));
+          if (!e.detail || e.detail === 2 || mqCoarsePointer.matches) workspace.open(h);
+        };
+        row.oncontextmenu = e => {
+          e.preventDefault();
+          const menu = showPopup(row, `<button>${bIcon('play')}${t('连接','Connect')} ${esc(h.id)}</button>`);
+          menu.firstChild.onclick = () => workspace.open(h);
+        };
+        content.append(row);
+      });
+    }
+    if (!tree.childElementCount) tree.textContent = t('未找到主机','No matching hosts');
   }
   $('#bw-host-search').oninput = e => { bHostQuery = e.target.value; renderHostTree(); };
 
   // Local command simulation for SSH panes
   const shellCommands = ['help', 'ls', 'll', 'pwd', 'cd', 'cat', 'docker compose ps', 'curl -s localhost:8080/health', 'pg_isready', 'df -h', 'free -h', 'uptime', 'whoami', 'uname -a', 'ps', 'top', 'clear'];
-  function renderPaneOutput(paneNum) {
-    const s = bSchemes[activeSchemeIdx()];
-    const hostId = paneNum === 1 ? bHostId : 'atlas-db';
-    const h = getHost(hostId);
-    const sess = getTermSession(hostId);
-    const user = h.ip.split('@')[0];
-    $(`#bp${paneNum}-prompt`).textContent = `${user}@${h.id}:${sess.cwd}#`;
-    $(`#bp${paneNum}-prompt`).style.color = s.p2;
-    const base = sess.cleared ? '' : defaultBannerForHost(hostId, s);
-    const extra = sess.extra.map(item =>
-      `<div class="bw-line-new" style="margin-top:7px"><span style="color:${s.p4}">›</span> ${esc(item.cmd)}${item.out ? `\n<span style="color:${item.err ? s.p1 : s.fg}">${item.out}</span>` : ''}</div>`
-    ).join('');
-    $(`#bp${paneNum}-out`).innerHTML = base + extra;
-    const sc = $(`#bp${paneNum}-scroll`);
-    if (sc) sc.scrollTop = sc.scrollHeight;
+  function apiBanner(s) {
+    const prompt = `<b style="color:${s.p2}">deploy@atlas-api</b> <span style="color:${s.p4}">~</span> $ `;
+    const services = ['api','worker','web'].map(name =>
+      ('atlas-'+name).padEnd(15) + ('atlas/'+name+':2.8.4').padEnd(21) + `<span style="color:${s.p2}">Healthy</span>`);
+    const paths = ['/v1/services','/v1/builds','/health','/v1/metrics','/v1/events','/v1/nodes','/v1/deployments'];
+    const logs = Array.from({length:21},(_,i) => {
+      const path = paths[(i*3 + Math.floor(i/4)) % paths.length];
+      return `<div class="bw-log-line"><span>09:41:${String(i+2).padStart(2,'0')}</span><span style="color:${s.p6}">GET</span><span>${path}</span><span style="color:${s.p2}">200</span><span>${String((i*17+12)%43+1).padStart(2)} ms</span></div>`;
+    }).join('');
+    return [prompt+'docker compose ps','','<b>NAME           IMAGE                STATUS</b>',...services,'',
+      prompt+'curl -s 127.0.0.1:8080/health','{',
+      `  <span style="color:${s.p4}">"status"</span>:  <span style="color:${s.p2}">"ok"</span>,`,
+      `  <span style="color:${s.p4}">"version"</span>: <span style="color:${s.p2}">"2.8.4"</span>,`,
+      `  <span style="color:${s.p4}">"replicas"</span>: <span style="color:${s.p5}">4</span>`,
+      '}','',prompt+'docker logs --tail 21 atlas-api','',logs].join('\n');
   }
 
-  function runTerminalCmd(paneNum, rawCmd) {
+  const termSizeObserver = new ResizeObserver(entries => {
+    for (const {target,contentRect} of entries) {
+      const cellWidth = target.querySelector('.bw-cell').offsetWidth / 10;
+      if (!cellWidth || !contentRect.width) continue;
+      const lineHeight = parseFloat(getComputedStyle(target).lineHeight);
+      const rows = Math.floor(contentRect.height / lineHeight);
+      target.style.setProperty('--terminal-gap', (contentRect.height - rows * lineHeight) + 'px');
+      target.parentNode.querySelector('.bw-pane-dim').textContent = Math.floor(contentRect.width / cellWidth) + ' × ' + rows;
+      if (target.dataset.tail === 'true') target.scrollTop = target.scrollHeight;
+    }
+  });
+
+  function buildPane(session) {
+    const { el,host:h } = session;
+    const desktop = !!h.protocol;
+    el.classList.toggle('desktop',desktop);
+    const rates = desktop ? '<span>↓ 82 KB/s</span><span>↑ 2 KB/s</span>' :
+      `<span>${bIcon('cpu','xs')}<b class="cpu">${h.cpu}%</b></span><span>${bIcon('memory-stick','xs')}${h.mem}%</span>`;
+    const footer = `<div class="bw-pane-foot"><div class="bw-foot-stat">
+      <span class="bw-foot-pill"></span><span>${bIcon('zap','xs')}${h.rtt ? h.rtt+' ms' : '—'}</span>${rates}</div>
+      <span class="bw-pane-dim">${desktop ? (h.protocol === 'JumpServer' ? 'RDP' : h.protocol) + '　1420 × 1612' : ''}</span></div>`;
+    if (desktop) {
+      el.insertAdjacentHTML('beforeend','<div class="rd-host"></div>'+footer);
+      return;
+    }
+    el.insertAdjacentHTML('beforeend',`<div class="bw-term-body" data-tail="true"><span class="bw-cell">0000000000</span><div class="bw-output"></div>
+      <form class="bw-cmd-form"><span class="bw-prompt"></span>
+        <span class="bw-term-input-wrap"><span class="bw-term-mirror"></span><span class="bw-term-cur" aria-hidden="true"></span><span class="bw-term-rest"></span><input class="bw-cmd-in" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></span>
+      </form></div>
+      <div class="bw-quick-cmds">${['ls','pwd','uptime','top','help','clear'].map(c => `<button>${c}</button>`).join('')}</div>`+footer);
+    const sc = el.querySelector('.bw-term-body');
+    termSizeObserver.observe(sc);
+    // Resizing a pane also fires scroll events. Only user scrolls should pause following output.
+    sc.addEventListener('wheel', e => {
+      sc.dataset.tail = String(e.deltaY > 0 && sc.scrollHeight - sc.clientHeight - sc.scrollTop <= e.deltaY + 4);
+    }, {passive:true});
+    sc.ontouchend = () => { sc.dataset.tail = String(sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4); };
+    const input = el.querySelector('input');
+    const mirror = () => {
+      el.querySelector('.bw-term-mirror').textContent = input.value.slice(0,input.selectionStart);
+      el.querySelector('.bw-term-rest').textContent = input.value.slice(input.selectionStart);
+      sc.scrollTop = sc.scrollHeight;
+    };
+    input.oninput = input.onkeyup = input.onselect = mirror;
+    input.onkeydown = e => {
+      if (e.isComposing) return;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        session.histIdx = Math.max(0, Math.min(session.history.length,session.histIdx + (e.key === 'ArrowUp' ? -1 : 1)));
+        input.value = session.history[session.histIdx] || '';
+      } else if (e.key === 'Tab' && input.value && !e.shiftKey) {
+        input.value = shellCommands.find(c => c.startsWith(input.value)) || input.value;
+      } else if (e.ctrlKey && e.key === 'l') runTerminalCmd(session,'clear');
+      else if (e.ctrlKey && e.key === 'c' && !getSelection().toString()) input.value = '';
+      else return;
+      e.preventDefault();
+      mirror();
+    };
+    input.form.onsubmit = e => {
+      e.preventDefault();
+      runTerminalCmd(session,input.value);
+      input.value = '';
+      mirror();
+    };
+    el.querySelectorAll('.bw-quick-cmds button').forEach(b => b.onclick = () => runTerminalCmd(session,b.textContent));
+  }
+
+  function refreshPane(session,i) {
+    const { el,host:h } = session;
+    el.querySelector('.bw-foot-pill').textContent = t('已连接','Connected');
+    if (h.protocol) {
+      const desktop = el.querySelector('.rd-host');
+      desktop.id = `bp${i+1}-desktop`;
+      window.renderRemoteDesktop(desktop, {protocol:h.protocol, en, theme});
+    } else {
+      const input = el.querySelector('input');
+      input.id = 'bw-cmd-in-' + (i+1);
+      input.setAttribute('aria-label',h.id + t(' 终端命令',' terminal command'));
+      el.querySelector('.bw-term-body').id = `bp${i+1}-scroll`;
+      renderPaneOutput(session);
+    }
+  }
+
+  function renderPaneOutput(sess) {
+    const s = bSchemes[activeSchemeIdx()];
+    const h = sess.host;
+    const sc = sess.el.querySelector('.bw-term-body');
+    const prompt = sc.querySelector('.bw-prompt');
+    prompt.textContent = h.ip.split('@')[0] + '@' + h.id + ':' + sess.cwd + '#';
+    prompt.style.color = s.p2;
+    const base = sess.cleared ? '' : h.id === 'atlas-api' ? apiBanner(s) : defaultBannerForHost(h,s);
+    const extra = sess.extra.map(item =>
+      `<div><span style="color:${s.p4}">›</span> ${esc(item.cmd)}${item.out ? `\n<span style="color:${item.err ? s.p1 : 'inherit'}">${item.out}</span>` : ''}</div>`
+    ).join('');
+    sc.querySelector('.bw-output').innerHTML = base + extra;
+    if (sc.dataset.tail === 'true') sc.scrollTop = sc.scrollHeight;
+  }
+
+  function appendMcpOutput() {
+    for (const s of workspace.connected) {
+      if (s.host.protocol || s.host.id !== 'atlas-api') continue;
+      s.extra.push({ cmd:approvalCommand, out:'[+] Restarting 1/1 Container atlas-worker  Started' });
+      renderPaneOutput(s);
+    }
+  }
+
+
+  function runTerminalCmd(sess, rawCmd) {
     const cmd = rawCmd.trim();
     if (!cmd) return;
-    const hostId = paneNum === 1 ? bHostId : 'atlas-db';
-    const h = getHost(hostId);
-    const sess = getTermSession(hostId);
-    const s = bSchemes[activeSchemeIdx()];
+    const h = sess.host;
+    const appFiles = fileSessions.get(h.id)?.appFiles || remoteSeed[''];
+    sess.el.querySelector('.bw-term-body').dataset.tail = 'true';
+    const s = {p2:'var(--ansi-green)',p3:'var(--ansi-yellow)',p4:'var(--ansi-blue)'};
     sess.history.push(cmd);
     sess.histIdx = sess.history.length;
 
     if (cmd === 'clear') {
       sess.extra = [];
       sess.cleared = true;
-      renderPaneOutput(paneNum);
+      renderPaneOutput(sess);
       return;
     }
     let out = '', err = false;
     if (cmd === 'help') {
-      out = t('可用命令: ls, ll, pwd, cd <dir>, cat <file>, docker compose ps, curl -s localhost:8080/health, pg_isready, df -h, free -h, uptime, top, whoami, uname -a, clear',
-              'Commands: ls, ll, pwd, cd <dir>, cat <file>, docker compose ps, curl -s localhost:8080/health, pg_isready, df -h, free -h, uptime, top, whoami, uname -a, clear');
+      out = esc(t('可用命令: ls, ll, pwd, cd <dir>, cat <file>, docker compose ps, curl -s localhost:8080/health, pg_isready, df -h, free -h, uptime, top, whoami, uname -a, clear',
+              'Commands: ls, ll, pwd, cd <dir>, cat <file>, docker compose ps, curl -s localhost:8080/health, pg_isready, df -h, free -h, uptime, top, whoami, uname -a, clear'));
     } else if (cmd === 'pwd') {
-      out = sess.cwd;
+      out = esc(sess.cwd);
     } else if (cmd.startsWith('cd')) {
       const target = cmd.slice(2).trim();
-      const subDirs = ['assets', 'backups', 'bin', 'releases'];
+      const subDirs = appFiles.filter(f => f.dir).map(f => f.name);
       if (!target || target === '~' || target === '/srv/app') sess.cwd = '/srv/app';
       else if (target === '..') sess.cwd = '/srv/app';
       else if (subDirs.includes(target.replace(/\/$/, ''))) sess.cwd = '/srv/app/' + target.replace(/\/$/, '');
       else { out = `cd: no such file or directory: ${esc(target)}`; err = true; }
     } else if (cmd === 'ls' || cmd === 'll') {
       const rel = sess.cwd.replace(/^\/srv\/app\/?/, '');
-      const list = remoteFs[rel] || remoteFs[''];
+      const folder = appFiles.find(f => f.dir && f.name === rel);
+      const list = folder ? (folder.items || remoteSeed[rel] || []) : appFiles;
       out = cmd === 'll'
         ? list.map(f => `${f.dir ? 'drwxr-xr-x' : '-rw-r--r--'}  ${f.size.padStart(8)}  ${esc(f.name)}${f.dir ? '/' : ''}`).join('\n')
         : list.map(f => f.dir ? `<span style="color:${s.p4}">${esc(f.name)}/</span>` : esc(f.name)).join('  ');
@@ -1249,8 +1405,10 @@
       out = `              total        used        free\nMem:          16.0G        ${h.memU.split('/')[0].trim()}       ${h.memFreeGb}`;
     } else if (cmd === 'uptime') {
       out = `${new Date().toTimeString().slice(0, 8)} up 19 days, 0:13,  2 users,  load average: ${h.load}`;
+    } else if (cmd === 'hostname') {
+      out = esc(h.id);
     } else if (cmd === 'whoami') {
-      out = `${h.ip.split('@')[0]} (${h.id})`;
+      out = esc(h.ip.split('@')[0]);
     } else if (cmd === 'uname -a') {
       out = h.os === 'macos' ? `Darwin ${h.id} 24.2.0 arm64` : `Linux ${h.id} 6.8.0-87-generic x86_64 GNU/Linux`;
     } else if (cmd === 'top') {
@@ -1262,56 +1420,11 @@
     }
     sess.extra.push({ cmd, out, err });
     if (sess.extra.length > 24) sess.extra.shift();
-    renderPaneOutput(paneNum);
+    renderPaneOutput(sess);
   }
 
-  [1, 2].forEach(paneNum => {
-    const form = $(`#bw-cmd-form-${paneNum}`);
-    const inp = $(`#bw-cmd-in-${paneNum}`);
-    const mirror = $(`#bp${paneNum}-mirror`);
-    const syncMirror = () => { mirror.textContent = inp.value; };
-    inp.addEventListener('input', syncMirror);
-    inp.addEventListener('focus', () => focusPane(paneNum, false));
-    inp.addEventListener('keydown', e => {
-      const hostId = paneNum === 1 ? bHostId : 'atlas-db';
-      const sess = getTermSession(hostId);
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        if (!sess.history.length) return;
-        sess.histIdx = Math.max(0, sess.histIdx - 1);
-        inp.value = sess.history[sess.histIdx] || '';
-        syncMirror();
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        if (!sess.history.length) return;
-        sess.histIdx = Math.min(sess.history.length, sess.histIdx + 1);
-        inp.value = sess.history[sess.histIdx] || '';
-        syncMirror();
-      } else if (e.key === 'Tab') {
-        e.preventDefault();
-        const cur = inp.value.trim();
-        if (!cur) return;
-        const match = shellCommands.find(c => c.startsWith(cur));
-        if (match) { inp.value = match; syncMirror(); }
-      }
-    });
-    form.onsubmit = e => {
-      e.preventDefault();
-      const val = inp.value;
-      inp.value = '';
-      syncMirror();
-      runTerminalCmd(paneNum, val);
-    };
-  });
-  all('.bw-quick-cmds button').forEach(btn => btn.onclick = e => {
-    e.stopPropagation();
-    const paneNum = Number(btn.closest('.bw-quick-cmds').dataset.qpane);
-    focusPane(paneNum, false);
-    runTerminalCmd(paneNum, btn.dataset.qcmd);
-  });
-
   // Apply terminal palette, background mode, font, size, and cursor style live
-  function applyBScheme() {
+  function applyBScheme(refresh = true) {
     const s = bSchemes[activeSchemeIdx()];
     const termBg = bTermBgMode === 'card' ? 'var(--bw-card)' : s.bg;
     const termFg = bTermBgMode === 'card' ? 'var(--bw-ink)' : s.fg;
@@ -1325,13 +1438,14 @@
     winEl.style.setProperty('--bw-term-font', fontStack);
     winEl.style.setProperty('--bw-term-size', bTermSize + 'px');
     winEl.style.setProperty('--bw-cur-color', s.cur);
-    [$('#bw-pane-1'), $('#bw-pane-2')].forEach(el => {
-      el.style.background = termBg;
-      el.style.color = termFg;
-    });
-    renderPaneOutput(1);
-    renderPaneOutput(2);
-    if (bView === 'themes' || $('#bset-main')?.children.length) renderSettingsView();
+    winEl.style.setProperty('--ansi-green',s.p2);
+    winEl.style.setProperty('--ansi-yellow',s.p3);
+    winEl.style.setProperty('--ansi-blue',s.p4);
+    winEl.style.setProperty('--term-bg',termBg);
+    winEl.style.setProperty('--term-fg',termFg);
+    if (!refresh) return;
+    workspace.sessions.forEach(refreshPane);
+    if (bView === 'themes') renderSettingsView();
   }
 
   // Server status live waveforms (CPU area fill + live dual network chart + live uptime)
@@ -1379,17 +1493,17 @@
       renderApTimer();
       if (bApRemainSec === 0) resolveApproval(false);
     }
-    if ($('#bview-ssh').hidden || !bStatsOpen) return;
+    if ($('#bview-ssh').hidden || desktopFocused() || !bStatsOpen) return;
     if ($('#bs-uptime')) $('#bs-uptime').textContent = formatUptime(bSysUptimeSec);
   }, 1000);
 
   setInterval(() => {
-    if ($('#bview-ssh').hidden || !bStatsOpen) return;
-    const h = getHost(bHostId);
+    if ($('#bview-ssh').hidden || desktopFocused() || !bStatsOpen) return;
+    const h = workspace.current.host;
     const v = Math.max(5, Math.min(92, Math.round(h.cpu + bCpuSpike + (Math.random() - 0.5) * 8)));
     if (bCpuSpike > 0) bCpuSpike = Math.max(0, bCpuSpike - 7);
     bWave.push(v); if (bWave.length > 16) bWave.shift();
-    $('#bs-cpu').textContent = v + '%'; $('#bf-cpu').textContent = v + '%';
+    $('#bs-cpu').textContent = v + '%'; workspace.current.el.querySelector('.cpu').textContent = v + '%';
     $('#bs-peak').textContent = t('峰值 ', 'Peak ') + Math.max(...bWave) + '%';
     const dRate = Math.max(0.2, +(h.downMb + (Math.random() - 0.5) * 1.1).toFixed(1));
     const uRate = Math.max(80, Math.round(h.upKb + (Math.random() - 0.5) * 180));
@@ -1403,17 +1517,15 @@
     drawBNetWave();
   }, 1500);
 
-  function selectBHost(id) {
-    if (id !== bHostId) focusPane(1);
-    bHostId = id;
-    if (!bSshTabs.includes(id)) bSshTabs.push(id);
-    const h = getHost(id);
-    renderTitleTabs();
-    renderHostTree();
-    $('#bp1-name').textContent = h.id; $('#bp1-addr').textContent = h.ip + ':22';
+  function sessionChanged(session) {
+    syncResponsivePanels();
+    if (desktopFocused()) return;
+    const h = session.host;
+    bCpuSpike = 0;
     $('#bw-fwd-host').textContent = h.id;
-    $('#bf-rtt').textContent = h.rtt + ' ms';
-    $('#bf-cpu').textContent = h.cpu + '%'; $('#bf-mem').textContent = h.mem + '%';
+    $('#bs-disk-used').textContent = (h.disk * 1.2).toFixed(1) + ' / 120.0 GB';
+    $('#bs-kernel').textContent = h.os === 'macos' ? 'Darwin 24.2' : '6.8.0-87-generic';
+    $('#bs-arch').textContent = h.os === 'macos' ? 'arm64' : 'x86_64';
     $('#bs-os-tile').outerHTML = osBadge(h.os).replace('class="bw-os-tile"', 'class="bw-os-tile" id="bs-os-tile"');
     $('#bs-host').textContent = h.id; $('#bs-hostname').textContent = h.id;
     $('#bs-cpu').textContent = h.cpu + '%'; $('#bs-load').textContent = h.load;
@@ -1425,15 +1537,20 @@
     $('#bs-os-name').textContent = h.osName;
     $('#bs-sys-up').textContent = t('运行 19 天 0 小时', 'Up 19d 0h');
     $('#bs-uptime').textContent = formatUptime(bSysUptimeSec);
-    $('#bs-procs').innerHTML = h.procs.map(([n, pct]) => `<div class="bw-proc-row"><i class="bw-proc-bg" style="width:${Math.min(100, pct * 3.8)}%"></i><span>${n}</span><span style="color:var(--bw-ink);font-weight:560">${pct.toFixed(1)}%</span></div>`).join('');
+    $('#bs-procs').innerHTML = h.procs.map(([n, pct]) => `<div class="bw-proc-row"><i class="bw-proc-bg" style="width:${Math.min(100, pct)}%"></i><span>${n}</span><span style="color:var(--bw-ink);font-weight:560">${pct.toFixed(1)}%</span></div>`).join('');
     bWave = bWave.map(() => Math.max(5, h.cpu + Math.round((Math.random() - 0.5) * 10)));
     drawBWave();
+    $('#bs-peak').textContent = t('峰值 ', 'Peak ') + Math.max(...bWave) + '%';
     drawBNetWave();
-    applyBScheme();
+    renderBFwds();
   }
 
-  // Port Forwards (with copy / probe / toggle / delete / add)
+  // Port forwarding rules belong to their SSH host.
   function renderBFwds() {
+    if (desktopFocused()) return;
+    const id = workspace.current.host.id;
+    if (!hostForwards.has(id)) hostForwards.set(id,[]);
+    const bFwds = hostForwards.get(id);
     const run = bFwds.filter(f => f.on).length;
     $('#bw-fwd-cnt').textContent = t(`${run} 条运行`, `${run} active`);
     $('#bw-fwd-rows').innerHTML = bFwds.map((f, i) => {
@@ -1441,16 +1558,23 @@
       const remote = f.remote || (en ? f.remoteEn : f.remoteZh);
       const note = en ? f.noteEn : f.noteZh;
       return `<div class="bw-fwd-row">` +
-        `<div class="bw-fwd-name"><strong>${f.name}</strong><span class="bw-fwd-sub">${kind}</span></div>` +
+        `<div class="bw-fwd-name"><strong>${esc(f.name)}</strong><span class="bw-fwd-sub">${kind}</span></div>` +
         `<code class="bw-fwd-local">${f.local}</code>` +
-        `<div class="bw-fwd-remote"><code style="color:var(--bw-ink)">${remote}</code>${note ? `<span class="bw-fwd-sub" style="color:var(--bw-green-txt)">${note}</span>` : ''}</div>` +
+        `<div class="bw-fwd-remote"><code style="color:var(--bw-ink)">${esc(remote)}</code>${note ? `<span class="bw-fwd-sub" style="color:var(--bw-green-txt)">${note}</span>` : ''}</div>` +
         `<button class="bw-fwd-pill ${f.on ? 'on' : 'off'}" data-bfwd="${i}">● ${f.on ? t('监听中', 'Listening') : t('已停止', 'Stopped')}</button>` +
         `<div class="bw-fwd-acts">` +
           `<button class="bw-fwd-ibtn" data-fwd-copy="${i}" title="${t('复制本地地址', 'Copy local address')}">${bIcon('copy', 'xs')}</button>` +
-          `<button class="bw-fwd-ibtn" data-fwd-probe="${i}" title="${t('探测目标可达性', 'Probe reachability')}">${bIcon('activity', 'xs')}</button>` +
+          `<button class="bw-fwd-ibtn" data-fwd-probe="${i}" ${f.remote ? '' : 'disabled'} title="${t('探测目标可达性', 'Probe reachability')}">${bIcon('activity', 'xs')}</button>` +
           `<button class="bw-fwd-ibtn" data-bfwd="${i}" title="${f.on ? t('停止', 'Stop') : t('启动', 'Start')}">${bIcon(f.on ? 'pause' : 'play', 'xs')}</button>` +
+          `<button class="bw-fwd-ibtn" data-fwd-more="${i}" title="${t('更多','More')}">${bIcon('ellipsis','sm')}</button>` +
         `</div></div>`;
     }).join('');
+    if (!bFwds.length) $('#bw-fwd-rows').innerHTML = `<div class="bw-no-rules">${t('暂无转发规则','No port forwards')}</div>`;
+    all('[data-fwd-more]').forEach(b => b.onclick = () => {
+      const index = Number(b.dataset.fwdMore);
+      const menu = showPopup(b, `<button data-delete>${bIcon('trash')}${t('删除规则','Delete rule')}</button>`);
+      menu.firstChild.onclick = () => { bFwds.splice(index,1); renderBFwds(); };
+    });
     all('[data-bfwd]').forEach(b => b.onclick = () => {
       const item = bFwds[Number(b.dataset.bfwd)];
       item.on = !item.on;
@@ -1470,612 +1594,1158 @@
     });
   }
   $('#bw-fwd-add').onclick = () => {
-    if (bExtraFwdCursor < bExtraFwds.length) {
-      bFwds.push({ ...bExtraFwds[bExtraFwdCursor++] });
-      renderBFwds();
-      showBToast(t('已添加新的本地端口转发', 'Added local port forward'));
-    } else {
-      showBToast(t('演示转发规则已全部添加', 'All demo forwards added'));
-    }
+    const list = hostForwards.get(workspace.current.host.id);
+    const preset = bExtraFwds.find(item => !list.some(f => f.local === item.local));
+    const form = openDemoDialog(t('新建端口转发','New port forward'), `
+      <label>${t('名称','Name')}<input name="name" maxlength="32" value="${preset?.name || ''}" required></label>
+      <label>${t('本地端口','Local port')}<input name="port" type="number" min="1" max="65535" value="${preset?.local.split(':').pop() || ''}" required></label>
+      <label>${t('目标地址','Destination')}<input name="remote" maxlength="90" value="${preset?.remote || ''}" placeholder="localhost:3000" required></label>`,
+      t('保存并启动','Save and start'), data => {
+        const local = '127.0.0.1:' + Number(data.get('port'));
+        if (list.some(item => item.local === local)) {
+          form.elements.port.setCustomValidity(t('本地端口已被占用','Local port is in use'));
+          form.reportValidity();
+          return false;
+        }
+        list.push({name:data.get('name'),kindZh:'本地转发',kindEn:'Local forward',local,remote:data.get('remote'),on:true});
+        renderBFwds();
+        $('#bw-fwd-rows').scrollTop = $('#bw-fwd-rows').scrollHeight;
+      });
+    form.elements.port.oninput = () => form.elements.port.setCustomValidity('');
   };
 
-  // Files View (real directories, clickable breadcrumbs, sorting, upload/download, queue controls)
+  // Files View. Tabs own their history, remote tree and transfers. Only local files are shared.
+  function newFolder(name, items = []) {
+    return { name, items, dir: true, ico: 'folder', bytes: 0, size: '—', dateZh: '刚刚', dateEn: 'Just now' };
+  }
+  function fileTree(fs, path) {
+    let children = fs[''];
+    children.forEach(f => { if (f.dir) f.items = fs[f.name] ||= []; });
+    const chain = [];
+    for (const name of path.reverse()) {
+      chain.unshift(newFolder(name, children));
+      children = [chain[0]];
+    }
+    return chain;
+  }
+  let localRoot = fileTree(localFs, ['Users', 'demo', 'Projects', 'atlas']);
+  const remoteSeed = structuredClone(remoteFs);
+  const fileSessions = new Map();
+  const fileSides = ['local', 'remote'];
+  const fileColumns = {
+    name: ['名称', 'Name'], size: ['大小', 'Size'], date: ['修改时间', 'Modified'],
+    mode: ['权限', 'Permissions'], owner: ['所有者', 'Owner']
+  };
+  let fileGroups = hostGroups.map(g => ({ ...g, items: [...g.items], open: true }));
+  let selectedSite;
+  const fileGrid = $('.bw-fp-grid'), fileDock = $('.bw-dock');
+  let queueFilter = 'total', dragEntry;
+  let transferId = 0;
+  const folderPath = path => path.map(d => d.name).filter(Boolean).map(name => '/' + name).join('');
+  const filePane = path => ({ path, history: [path], index: 0, sort: 'name', asc: true, query: '', search: false, selected: null });
+  function fileSession() {
+    if (!fileSessions.has(bFileSite)) {
+      const fs = bFileSite === 'atlas-api' ? remoteFs : structuredClone(remoteSeed);
+      const remote = fileTree(fs, ['', 'srv', 'app']);
+      const session = { local: filePane(localRoot), remote: filePane(remote), appFiles: fs[''], queue: [] };
+      fileSessions.set(bFileSite, session);
+      if (bFileSite === 'atlas-api') {
+        const upload = (name, folder) => makeTransfer('local', localRoot, localFs[''].find(f => f.name === name),
+          [...remote, fs[''].find(f => f.name === folder)]);
+        session.queue = [
+          { ...upload('atlas-api.tar.gz', 'releases'), loaded: 304 * 1048576, elapsed: 30 },
+          { ...upload('web-dist.zip', 'public'), loaded: 24 * 1048576, state: 'paused' },
+          { ...makeTransfer('remote', remote, fs[''].find(f => f.name === 'compose.yaml'), localRoot), state: 'done', elapsed: 1, doneAt: '09:39:55' }
+        ];
+      }
+    }
+    return fileSessions.get(bFileSite);
+  }
   function selectFileSite(id) {
     bFileSite = id;
     if (!bFileTabs.includes(id)) bFileTabs.push(id);
-    bfRemotePath = ''; bfRemoteHist = ['']; bfRemotePos = 0; bfRemoteSel = '';
     renderTitleTabs();
     renderBFiles();
-  }
-  function sortItems(list, sort) {
-    return [...list].sort((a, b) => {
-      if (a.dir !== b.dir) return a.dir ? -1 : 1;
-      let d = 0;
-      if (sort.key === 'name') d = a.name.localeCompare(b.name);
-      else if (sort.key === 'size') d = a.bytes - b.bytes;
-      else d = (a.dateEn || '').localeCompare(b.dateEn || '');
-      return sort.asc ? d : -d;
-    });
-  }
-  function renderBreadcrumbs() {
-    const lSegs = ['Users', 'demo', 'Projects', 'atlas', ...(bfLocalPath ? [bfLocalPath] : [])];
-    $('#bw-local-crumb').innerHTML = bIcon('laptop', 'xs') + lSegs.map((seg, i) => {
-      const isLast = i === lSegs.length - 1;
-      const target = i < 4 ? '' : seg;
-      return (i > 0 ? '<span class="bw-crumb-sep">›</span>' : '') +
-        `<button type="button" class="bw-crumb-seg${isLast ? ' cur' : ''}" data-lcrumb="${target}">${seg}</button>`;
-    }).join('');
-    all('[data-lcrumb]').forEach(b => b.onclick = () => navigateFiles('local', b.dataset.lcrumb));
-
-    const rSegs = [bFileSite, 'srv', 'app', ...(bfRemotePath ? [bfRemotePath] : [])];
-    $('#bw-remote-crumb').innerHTML = bIcon('server', 'xs') + rSegs.map((seg, i) => {
-      const isLast = i === rSegs.length - 1;
-      const target = i < 3 ? '' : seg;
-      return (i > 0 ? '<span class="bw-crumb-sep">›</span>' : '') +
-        `<button type="button" class="bw-crumb-seg${isLast ? ' cur' : ''}" data-rcrumb="${target}">${seg}</button>`;
-    }).join('');
-    all('[data-rcrumb]').forEach(b => b.onclick = () => navigateFiles('remote', b.dataset.rcrumb));
-
-    $('#bf-local-back').disabled = bfLocalPos <= 0;
-    $('#bf-local-fwd').disabled = bfLocalPos >= bfLocalHist.length - 1;
-    $('#bf-remote-back').disabled = bfRemotePos <= 0;
-    $('#bf-remote-fwd').disabled = bfRemotePos >= bfRemoteHist.length - 1;
-  }
-  function navigateFiles(side, nextPath, fromHist = false) {
-    if (side === 'local') {
-      if (nextPath === bfLocalPath && !fromHist) return;
-      bfLocalPath = nextPath; bfLocalSel = '';
-      if (!fromHist) { bfLocalHist = bfLocalHist.slice(0, bfLocalPos + 1); bfLocalHist.push(nextPath); bfLocalPos = bfLocalHist.length - 1; }
-    } else {
-      if (nextPath === bfRemotePath && !fromHist) return;
-      bfRemotePath = nextPath; bfRemoteSel = '';
-      if (!fromHist) { bfRemoteHist = bfRemoteHist.slice(0, bfRemotePos + 1); bfRemoteHist.push(nextPath); bfRemotePos = bfRemoteHist.length - 1; }
-    }
-    bfActiveSide = side;
-    renderBFiles();
-  }
-  function enqueueTransfer(dir, file) {
-    const lDir = '/Users/demo/Projects/atlas' + (bfLocalPath ? '/' + bfLocalPath : '');
-    const rDir = '/srv/app' + (bfRemotePath ? '/' + bfRemotePath : '');
-    const path = dir === 'up' ? `${lDir}/${file.name} → ${rDir}/${file.name}` : `${rDir}/${file.name} → ${lDir}/${file.name}`;
-    const totalBytes = file.bytes || 4096;
-    const pct = totalBytes < 1048576 ? 35 : 12;
-    bQueue.unshift({
-      id: bQueueSeq++, dir, targetPath: dir === 'up' ? bfRemotePath : bfLocalPath,
-      name: file.name, size: file.size, bytes: totalBytes, ico: file.ico || 'file-text',
-      path, pct, info: `${fmtBytes(totalBytes * pct / 100)} / ${file.size}`, speedMb: 11.4, etaSec: totalBytes < 1048576 ? 2 : 6, state: 'running', fresh: true
-    });
     renderBQueue();
-    showBToast(dir === 'up' ? t(`已加入上传队列：${file.name}`, `Queued upload: ${file.name}`) : t(`已加入下载队列：${file.name}`, `Queued download: ${file.name}`));
   }
 
-  function renderBFiles() {
+  function renderFileSites() {
     const q = bFileQuery.trim().toLowerCase();
-    $('#bw-file-sites').innerHTML = hostGroups.map((g, gi) => {
-      const filtered = g.items.filter(h => !q || h.id.includes(q) || h.ip.includes(q));
+    $('#bw-file-sites').innerHTML = fileGroups.map((g, gi) => {
+      const filtered = g.items.filter(h => [h.id, h.ip, g.name, g.nameEn].some(s => s.toLowerCase().includes(q)));
       if (!filtered.length) return '';
-      return `<button class="bw-grp-btn${g.open ? '' : ' is-closed'}" data-fgfold="${gi}">${bIcon('chevron-down', 'xs')}<span>${en ? g.nameEn : g.name}</span><span class="bw-grp-cnt">${filtered.length}</span></button>` +
-        (g.open ? filtered.map(h => `<button class="bw-host-row" data-fsite="${h.id}" aria-selected="${h.id === bFileSite}"><span class="bw-os-tile" style="background:var(--bw-blue-sub);color:var(--bw-blue-txt)">${bIcon('folder', 'sm')}</span><div class="bw-host-meta"><span class="bw-host-name">${h.id}</span><span class="bw-host-sub">${h.ip}</span></div></button>`).join('') : '');
+      const open = !!q || g.open;
+      const rows = filtered.map(h => `<button class="bw-host-row" data-fsite="${h.id}" aria-selected="${h.id === selectedSite}" title="${t('双击连接', 'Double-click to connect')}">
+        <span class="bw-os-tile">${bIcon('folder')}${bIcon('lock', 'xs')}</span><span class="bw-host-meta"><span class="bw-host-name">${esc(h.id)}</span><span class="bw-host-sub">${esc(h.ip)}</span></span></button>`).join('');
+      return `<button class="bw-grp-btn${open ? '' : ' is-closed'}" data-fgfold="${gi}" aria-expanded="${open}">${bIcon('chevron-down', 'xs')}${t(g.name, g.nameEn)}<span class="bw-grp-cnt">${filtered.length}</span></button>
+        <div class="bw-host-items${open ? '' : ' folded'}"${open ? '' : ' inert'}><div>${rows}</div></div>`;
     }).join('');
-    all('[data-fgfold]').forEach(b => b.onclick = () => { hostGroups[Number(b.dataset.fgfold)].open = !hostGroups[Number(b.dataset.fgfold)].open; renderBFiles(); });
-    all('[data-fsite]').forEach(b => b.onclick = () => selectFileSite(b.dataset.fsite));
-
-    $('#bf-card-local').classList.toggle('active', bfActiveSide === 'local');
-    $('#bf-card-remote').classList.toggle('active', bfActiveSide === 'remote');
-    renderBreadcrumbs();
-
-    const arrow = s => s.asc ? ' ⌃' : ' ⌄';
-    all('[data-fsort]').forEach(btn => {
-      const [side, key] = btn.dataset.fsort.split(':');
-      const cur = side === 'local' ? bfLocalSort : bfRemoteSort;
-      const lbl = key === 'name' ? t('名称', 'Name') : key === 'size' ? t('大小', 'Size') : t('修改时间', 'Modified');
-      btn.textContent = lbl + (cur.key === key ? arrow(cur) : '');
+    all('[data-fgfold]').forEach(b => b.onclick = () => {
+      const group = fileGroups[Number(b.dataset.fgfold)];
+      const list = b.nextElementSibling;
+      group.open = list.inert;
+      list.classList.toggle('folded', !group.open);
+      list.inert = !group.open;
+      b.classList.toggle('is-closed', !group.open);
+      b.setAttribute('aria-expanded', String(group.open));
     });
+    all('[data-fsite]').forEach(b => b.onclick = e => {
+      selectedSite = b.dataset.fsite;
+      all('[data-fsite]').forEach(row => row.setAttribute('aria-selected', String(row === b)));
+      if (!e.detail || e.detail === 2 || mqCoarsePointer.matches) selectFileSite(selectedSite);
+    });
+  }
+  $('#bw-file-search').oninput = e => { bFileQuery = e.target.value; renderFileSites(); };
+  $('#bw-add-site').onclick = () => {
+    const form = openDemoDialog(t('新建站点', 'New site'), `
+      <small>${t('模拟 SFTP 站点，仅在本页可用。', 'Simulated SFTP site available only on this page.')}</small>
+      <label>${t('名称', 'Name')}<input name="site" value="demo-sftp" required pattern="[a-zA-Z0-9_.\\-]{1,36}"></label>
+      <label>${t('主机', 'Host')}<input name="host" value="192.0.2.52" required pattern="[a-zA-Z0-9_.\\-]{1,64}"></label>`,
+      t('保存并连接', 'Save and connect'), data => {
+        const id = data.get('site');
+        if (fileGroups.some(g => g.items.some(h => h.id === id))) {
+          form.elements.site.setCustomValidity(t('站点名称已存在', 'That site name already exists'));
+          form.reportValidity();
+          return false;
+        }
+        fileGroups[0].items.push({ id, ip: 'deploy@' + data.get('host') });
+        fileGroups[0].open = true;
+        $('#bw-file-search').value = bFileQuery = '';
+        selectedSite = id;
+        selectFileSite(id);
+      });
+    form.elements.site.oninput = () => form.elements.site.setCustomValidity('');
+  };
 
-    const localList = sortItems(localFs[bfLocalPath] || [], bfLocalSort);
-    const remoteList = sortItems(remoteFs[bfRemotePath] || [], bfRemoteSort);
+  function focusFiles(side) {
+    for (const s of fileSides) $('#bf-card-' + s).classList.toggle('active', s === side);
+  }
+  function navigateFiles(side, path, index) {
+    const pane = fileSession()[side];
+    if (index == null) {
+      pane.history.splice(pane.index + 1, Infinity, path);
+      pane.index++;
+    } else pane.index = index;
+    Object.assign(pane, { path, selected: null, query: '', search: false });
+    focusFiles(side);
+    renderFilePane(side);
+    const list = $('#bw-' + side + '-list');
+    list.scrollTop = 0;
+    list.focus({preventScroll: true});
+  }
+  function selectEntry(side, entry, reveal = false) {
+    const pane = fileSession()[side];
+    pane.selected = entry;
+    const list = $('#bw-' + side + '-list');
+    list.querySelectorAll('[data-frow]').forEach((el, i) => {
+      const selected = pane.rows[i] === entry;
+      el.setAttribute('aria-selected', String(selected));
+      if (selected && reveal) el.scrollIntoView({ block: 'nearest' });
+    });
+    const count = t(`${pane.rows.length} 项`, `${pane.rows.length} items`);
+    const selected = entry ? t(' · 已选择 1 项', ' · 1 selected') + (entry.dir ? '' : ' · ' + entry.size) : '';
+    const source = side === 'local' ? bIcon('laptop') + '<strong>' + t('本机', 'Local') + '</strong>' : bIcon('lock');
+    $('#bf-' + side + '-foot').innerHTML = source + esc(count + selected);
+  }
+  function renderFilePane(side) {
+    const pane = fileSession()[side];
+    const { path, history, index, sort, asc, query, search } = pane;
+    const local = side === 'local';
+    const card = $('#bf-card-' + side);
+    const input = card.querySelector('input');
+    input.value = query;
+    card.classList.toggle('searching', search);
+    $('#bf-' + side + '-search').setAttribute('aria-expanded', String(search));
+    $('#bf-' + side + '-back').disabled = index === 0;
+    $('#bf-' + side + '-fwd').disabled = index === history.length - 1;
+    const crumbs = $('#bw-' + side + '-crumb');
+    crumbs.innerHTML = bIcon(local ? 'laptop' : 'server', 'sm') + path.map((part, i) =>
+      (i ? bIcon('chevron-right', 'xs') : '') + `<button>${esc(part.name || bFileSite)}</button>`).join('');
+    crumbs.querySelectorAll('button').forEach((b, i) => b.onclick = () => {
+      if (i + 1 < path.length) navigateFiles(side, path.slice(0, i + 1));
+    });
+    crumbs.scrollLeft = crumbs.scrollWidth;
+    const owner = local ? 'demo' : getHost(bFileSite).ip.split('@')[0];
+    const mode = f => f.dir ? 'drwxr-xr-x' : '-rw-r--r--';
+    const value = f => ({ name: f.name, size: f.bytes, date: f.dateEn, mode: mode(f), owner })[sort];
+    pane.rows = path.at(-1).items.filter(f => f.name.toLowerCase().includes(query.trim().toLowerCase()));
+    pane.rows.sort((a, b) => {
+      if (a.dir !== b.dir) return a.dir ? -1 : 1;
+      return String(value(a)).localeCompare(String(value(b)), 'en', { numeric: true }) * (asc ? 1 : -1);
+    });
+    const head = $('#bf-' + side + '-head');
+    head.innerHTML = Object.entries(fileColumns).map(([key, label]) =>
+      `<button data-fsort="${side}:${key}">${t(...label)}${sort === key ? bIcon('chevron-down', 'xs') : ''}</button>`).join('');
+    head.classList.toggle('asc', asc);
+    head.querySelectorAll('button').forEach(b => b.onclick = () => {
+      const key = b.dataset.fsort.split(':')[1];
+      pane.asc = sort !== key || !asc;
+      pane.sort = key;
+      renderFilePane(side);
+    });
+    const list = $('#bw-' + side + '-list');
+    list.innerHTML = pane.rows.map((f, i) =>
+      `<div class="bw-ftbl-row" data-frow="${i}" draggable="true" role="option">
+        <span class="bw-fname${f.dir ? ' folder' : ''}">${bIcon(f.ico)}<span>${esc(f.name)}</span></span>
+        <span>${f.size}</span><span>${t(f.dateZh, f.dateEn)}</span><span class="mono">${mode(f)}</span><span>${owner}</span>
+        <button class="bw-row-act" data-fxfer title="${local ? t('上传', 'Upload') : t('下载', 'Download')}">${bIcon(local ? 'upload' : 'download', 'sm')}</button>
+      </div>`).join('') || `<div class="bw-files-empty">${query ? t('没有匹配的文件', 'No matching files') : t('此文件夹为空', 'This folder is empty')}</div>`;
+    selectEntry(side, pane.rows.includes(pane.selected) ? pane.selected : null);
+  }
+  function renderBFiles() {
+    renderFileSites();
+    fileSides.forEach(renderFilePane);
+  }
 
-    const renderList = (list, side, selName) => {
-      const backRow = (side === 'local' ? bfLocalPath : bfRemotePath)
-        ? `<div class="bw-ftbl-row" data-fup="${side}"><span class="bw-fname"><i style="color:var(--bw-blue-txt)">${bIcon('folder', 'sm')}</i>..</span><span class="mono" style="font-size:10.5px;color:var(--bw-muted)">—</span><span class="bw-fdate">${t('返回上级', 'Parent dir')}</span></div>`
-        : '';
-      return backRow + list.map(f => {
-        const dt = en ? f.dateEn : f.dateZh;
-        const isSel = f.name === selName;
-        const act = f.dir ? '' : `<button type="button" class="bw-row-act" data-fxfer="${side}:${esc(f.name)}">${side === 'local' ? t('上传 ↑', 'Upload ↑') : t('下载 ↓', 'Download ↓')}</button>`;
-        return `<div class="bw-ftbl-row${isSel ? ' selected' : ''}${f.dir ? '' : ' has-act'}" data-frow="${side}:${esc(f.name)}" data-fdir="${f.dir ? '1' : '0'}">` +
-          `<span class="bw-fname"><i style="color:${f.dir ? 'var(--bw-blue-txt)' : 'var(--bw-sec)'}">${bIcon(f.ico, 'sm')}</i>${esc(f.name)}</span>` +
-          `<span class="mono" style="font-size:10.5px;color:var(--bw-muted)">${f.size}</span>` +
-          `<span class="bw-fdate">${dt}</span>${act}</div>`;
-      }).join('');
+  function fileAction(side, action) {
+    const { path, selected } = fileSession()[side];
+    const items = path.at(-1).items;
+    const transfer = side === 'local' ? t('上传', 'Upload') : t('下载', 'Download');
+    if (action === 'transfer') return enqueueTransfer(side, selected);
+    if (action === 'copy') return copyText(folderPath(path) + '/' + selected.name);
+    const preview = action === 'preview', upload = action === 'upload';
+    const title = preview ? selected.name : upload ? t('上传文件', 'Upload files') :
+      action === 'mkdir' ? t('新建文件夹', 'New folder') : t('重命名', 'Rename');
+    const files = fileSession().local.path.at(-1).items.filter(f => !f.dir);
+    if (upload && !files.length) return showBToast(t('当前本地目录没有文件', 'No files in the current local folder'));
+    const value = preview ? `<p>${esc(folderPath(path))} · ${selected.size} · ${t(selected.dateZh, selected.dateEn)}</p>` :
+      upload ? `<label>${t('本地文件', 'Local file')}<select>${files.map(f => `<option>${esc(f.name)}</option>`).join('')}</select></label>` :
+      `<label>${t('名称', 'Name')}<input type="text" required autocomplete="off" maxlength="120"></label>`;
+    const submit = preview ? transfer : upload ? t('上传', 'Upload') : t('确定', 'OK');
+    const form = openDemoDialog(title, value, submit, () => {
+      if (preview) enqueueTransfer(side, selected);
+      else if (upload) enqueueTransfer('local', files[control.selectedIndex]);
+      else {
+        const name = control.value.trim();
+        if (!name || name.includes('/') || ['.', '..'].includes(name) || items.some(f => f.name === name && !(action === 'rename' && f === selected))) {
+          control.setCustomValidity(t('名称无效或已存在', 'Invalid or duplicate name'));
+          control.reportValidity();
+          return false;
+        }
+        const entry = action === 'mkdir' ? newFolder(name) : selected;
+        if (action === 'mkdir') items.push(entry);
+        else entry.name = name;
+        fileSession()[side].query = '';
+        renderFilePane(side);
+        selectEntry(side, entry, true);
+      }
+    });
+    const control = form.querySelector('input,select');
+    if (!upload && !preview) {
+      control.value = action === 'mkdir' ? title : selected.name;
+      control.oninput = () => control.setCustomValidity('');
+      control.select();
+    }
+  }
+  function showFileMenu(side, anchor) {
+    const selected = fileSession()[side].selected;
+    const actions = [
+      ['transfer', side === 'local' ? 'upload' : 'download', side === 'local' ? t('上传所选项目', 'Upload selected item') : t('下载所选项目', 'Download selected item')],
+      ['mkdir', 'folder-plus', t('新建文件夹', 'New folder')],
+      ['rename', 'pencil', t('重命名', 'Rename')],
+      ['copy', 'copy', t('复制路径', 'Copy path')]
+    ];
+    const fileMenu = showPopup(anchor, actions.map(([key, icon, label]) =>
+      `<button data-file-action="${key}" ${!selected && key !== 'mkdir' ? 'disabled' : ''}>${bIcon(icon)}${label}</button>`).join(''));
+    fileMenu.querySelectorAll('button').forEach(b => b.onclick = () => fileAction(side, b.dataset.fileAction));
+  }
+  $('#bview-files').addEventListener('keydown', e => {
+    if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      $('#bf-toggle-local').click();
+    }
+  });
+  for (const side of fileSides) {
+    const card = $('#bf-card-' + side), list = $('#bw-' + side + '-list');
+    const input = card.querySelector('input');
+    const btn = key => $('#bf-' + side + '-' + key);
+    const pane = () => fileSession()[side];
+    const entryAt = target => pane().rows[target.closest('[data-frow]')?.dataset.frow];
+    const open = entry => {
+      if (entry.dir) navigateFiles(side, [...pane().path, entry]);
+      else fileAction(side, 'preview');
     };
+    card.onpointerdown = card.onfocusin = () => focusFiles(side);
+    for (const [key, delta] of [['back', -1], ['fwd', 1]]) btn(key).onclick = () => {
+      const index = pane().index + delta;
+      navigateFiles(side, pane().history[index], index);
+    };
+    btn('search').onclick = () => {
+      pane().search = !pane().search;
+      pane().query = '';
+      renderFilePane(side);
+      (pane().search ? input : list).focus({preventScroll: true});
+    };
+    input.oninput = () => { pane().query = input.value; renderFilePane(side); };
+    input.onkeydown = e => { if (e.key === 'Escape') { btn('search').click(); e.stopPropagation(); } };
+    btn('mkdir').onclick = () => fileAction(side, 'mkdir');
+    btn('refresh').onclick = () => {
+      if (!reducedMotion.matches) btn('refresh').firstElementChild.animate({transform: ['rotate(0)', 'rotate(360deg)']}, 320);
+      renderFilePane(side);
+    };
+    btn('more').onclick = () => showFileMenu(side, btn('more'));
+    list.onclick = e => {
+      const entry = entryAt(e.target);
+      selectEntry(side, entry);
+      if (e.target.closest('[data-fxfer]')) return enqueueTransfer(side, entry);
+      list.focus({preventScroll: true});
+      if (entry && mqCoarsePointer.matches) open(entry);
+    };
+    list.ondblclick = e => {
+      const entry = entryAt(e.target);
+      if (entry && !e.target.closest('[data-fxfer]')) open(entry);
+    };
+    list.oncontextmenu = e => {
+      e.preventDefault();
+      selectEntry(side, entryAt(e.target));
+      showFileMenu(side, e.target.closest('[data-frow]') || btn('more'));
+    };
+    list.onkeydown = e => {
+      const { rows, selected } = pane();
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const index = Math.max(0, Math.min(rows.length - 1, rows.indexOf(selected) + (e.key === 'ArrowUp' ? -1 : 1)));
+        selectEntry(side, rows[index], true);
+      } else if (selected && e.key === 'Enter') open(selected);
+      else if (selected && e.key === ' ') fileAction(side, 'preview');
+      else if ((e.metaKey || e.altKey) && e.key === 'ArrowLeft') btn('back').click();
+      else if ((e.metaKey || e.altKey) && e.key === 'ArrowRight') btn('fwd').click();
+      else return;
+      e.preventDefault();
+    };
+    list.ondragstart = e => {
+      const entry = entryAt(e.target);
+      dragEntry = { side, entry };
+      selectEntry(side, entry);
+      e.dataTransfer.effectAllowed = 'copy';
+      e.dataTransfer.setData('text/plain', entry.name);
+    };
+    card.ondragover = e => {
+      if (!dragEntry || dragEntry.side === side) return;
+      e.preventDefault();
+      card.classList.add('drop');
+      const folder = entryAt(e.target)?.dir && e.target.closest('[data-frow]');
+      card.querySelector('.drop')?.classList.remove('drop');
+      if (folder) folder.classList.add('drop');
+    };
+    card.ondragleave = e => { if (!card.contains(e.relatedTarget)) card.classList.remove('drop'); };
+    card.ondrop = e => {
+      e.preventDefault();
+      if (!dragEntry || dragEntry.side === side) return;
+      const entry = entryAt(e.target);
+      enqueueTransfer(dragEntry.side, dragEntry.entry, entry?.dir ? [...pane().path, entry] : pane().path);
+    };
+    list.ondragend = () => { dragEntry = null; all('#bview-files .drop').forEach(el => el.classList.remove('drop')); };
+  }
+  $('#bf-remote-upload').onclick = () => fileAction('remote', 'upload');
+  $('#bf-toggle-local').onclick = () => {
+    const closed = fileGrid.classList.toggle('local-closed');
+    $('#bf-toggle-local').setAttribute('aria-expanded', String(!closed));
+    $('#bf-card-local').inert = $('#bf-split').inert = closed;
+    if (closed) focusFiles('remote');
+  };
 
-    $('#bw-local-list').innerHTML = renderList(localList, 'local', bfLocalSel);
-    $('#bw-remote-list').innerHTML = renderList(remoteList, 'remote', bfRemoteSel);
-    $('#bf-local-foot').innerHTML = `${bIcon('laptop', 'xs')}<span>${t(`本机 · ${localList.length} 项`, `Local · ${localList.length} items`)}</span>`;
-    $('#bf-remote-foot').innerHTML = `${bIcon('lock', 'xs')}<span>${t(`SFTP · ${remoteList.length} 项`, `SFTP · ${remoteList.length} items`)}</span>`;
+  for (const handle of [$('#bf-split'), $('#bf-resize')]) {
+    const vertical = handle.id === 'bf-split';
+    const parent = vertical ? fileGrid : fileDock.parentElement;
+    const key = vertical ? '--file-split' : '--dock-size';
+    const set = value => {
+      const size = vertical ? parent.clientWidth - 8 : parent.clientHeight;
+      const px = vertical ? Math.max(320, Math.min(size - 420, value)) : Math.max(92, Math.min(size * .55, value));
+      parent.style.setProperty(key, vertical ? (px / size * 100) + '%' : px + 'px');
+    };
+    handle.ondblclick = () => parent.style.removeProperty(key);
+    handle.onpointerdown = e => {
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      parent.classList.add('resizing');
+      handle.onpointermove = event => {
+        const point = localPoint(event, parent);
+        set(vertical ? point.x - 4 : parent.clientHeight - point.y - 4);
+      };
+      handle.onlostpointercapture = () => { handle.onpointermove = null; parent.classList.remove('resizing'); };
+    };
+    handle.onkeydown = e => {
+      const delta = vertical ? { ArrowLeft: -10, ArrowRight: 10 } : { ArrowUp: 10, ArrowDown: -10 };
+      if (!delta[e.key]) return;
+      e.preventDefault();
+      set((vertical ? $('#bf-card-local').offsetWidth : fileDock.offsetHeight) + delta[e.key]);
+    };
+  }
 
-    all('[data-fup]').forEach(el => el.onclick = () => navigateFiles(el.dataset.fup, ''));
-    all('[data-frow]').forEach(el => {
-      const [side, name] = el.dataset.frow.split(':');
-      const isDir = el.dataset.fdir === '1';
-      el.onclick = e => {
-        if (e.target.closest('[data-fxfer]')) return;
-        bfActiveSide = side;
-        if (side === 'local') bfLocalSel = name; else bfRemoteSel = name;
-        if (isDir) { navigateFiles(side, name); return; }
-        renderBFiles();
+  function makeTransfer(side, source, file, target) {
+    const path = folderPath(source) + '/' + file.name + ' → ' + folderPath(target) + '/' + file.name;
+    const size = f => f.dir ? f.items.reduce((n, item) => n + size(item), 0) : f.bytes;
+    return { id: ++transferId, side, file: structuredClone(file), target, path, bytes: size(file),
+      loaded: 0, elapsed: 0, state: 'running', speed: 10 * 1048576 };
+  }
+  function enqueueTransfer(side, file, target) {
+    const session = fileSession();
+    if (side === 'remote' && fileGrid.classList.contains('local-closed')) $('#bf-toggle-local').click();
+    const destination = target || (side === 'local' ? session.remote.path : session.local.path);
+    session.queue.unshift(makeTransfer(side, session[side].path, file, destination));
+    queueFilter = 'total';
+    if (fileDock.classList.contains('collapsed')) $('#bq-collapse').click();
+    renderBQueue();
+    $('#bw-queue-list').scrollTop = 0;
+  }
+  function remaining(bytes, speed) {
+    if (!speed) return t('剩余 —', 'Remaining —');
+    const sec = Math.ceil(bytes / speed);
+    const clock = [Math.floor(sec / 60), sec % 60].map(n => String(n).padStart(2, '0')).join(':');
+    return t('剩余约 ' + clock, '~' + clock + ' left');
+  }
+  const syncFileFilter = () => moveGlide('.bw-filters', '#bq-glide');
+  new ResizeObserver(syncFileFilter).observe($('.bw-filters'));
+  function renderBQueue(progressOnly = false) {
+    const { queue } = fileSession();
+    const active = queue.filter(q => q.state !== 'done');
+    const running = active.filter(q => q.state === 'running');
+    const speed = running.reduce((sum, q) => sum + q.speed, 0);
+    const left = active.reduce((sum, q) => sum + q.bytes - q.loaded, 0);
+    $('#bq-speed').textContent = active.length ? t('总速度 ', 'Total ') + fmtBytes(speed) + '/s · ' + remaining(left, speed) : '';
+    // Keep controls and progress bars mounted while bytes advance.
+    if (progressOnly) {
+      for (const task of running) {
+        const row = $('#bq-row-' + task.id);
+        if (row) updateTransfer(row, task);
+      }
+      return;
+    }
+    const done = queue.filter(q => q.state === 'done');
+    const rows = { total: queue, running: active, done };
+    const labels = { total: t('全部', 'All'), running: t('进行中', 'In progress'), done: t('已完成', 'Completed') };
+    for (const key in rows) {
+      const b = $('#bq-' + key);
+      b.innerHTML = labels[key] + ' <span>' + rows[key].length + '</span>';
+      b.setAttribute('aria-pressed', String(queueFilter === key));
+      b.onclick = () => { queueFilter = key; renderBQueue(); };
+    }
+    syncFileFilter();
+    $('#bq-toggle-all').innerHTML = bIcon(active.length && !running.length ? 'play' : 'pause');
+    $('#bq-toggle-all').disabled = !active.length;
+    $('#bq-clear-done').disabled = !done.length;
+    $('#bq-toggle-all').onclick = () => {
+      active.forEach(q => q.state = running.length ? 'paused' : 'running');
+      renderBQueue();
+    };
+    $('#bq-clear-done').onclick = () => { fileSession().queue = active; renderBQueue(); };
+    const visible = rows[queueFilter];
+    fileDock.style.setProperty('--dock-rows', Math.max(1, Math.min(5, visible.length)));
+    const list = $('#bw-queue-list');
+    list.innerHTML = visible.map((q, i) => {
+      const complete = q.state === 'done', run = q.state === 'running';
+      const icon = complete ? 'check' : q.side === 'local' ? 'upload' : 'download';
+      const speed = complete ? t(`用时 ${q.elapsed.toFixed(1)} 秒`, `${q.elapsed.toFixed(1)}s`) : fmtBytes(run ? q.speed : 0) + '/s';
+      const label = complete ? t('已完成', 'Done') : run ? t('进行中', 'Active') : t('已暂停', 'Paused');
+      const toggle = complete ? '' : `<button class="bw-fp-ibtn" data-bq="${i}" title="${run ? t('暂停', 'Pause') : t('继续', 'Resume')}">${bIcon(run ? 'pause' : 'play')}</button>`;
+      const action = complete ? t('在文件夹中显示', 'Show in folder') : t('取消', 'Cancel');
+      return `<div class="bw-dock-row ${q.state}${q.id % 2 ? '' : ' even'}" id="bq-row-${q.id}">
+        <span class="bw-q-ico">${bIcon(icon)}</span>
+        <div class="bw-dock-info"><strong>${esc(q.file.name)}</strong><span class="mono">${esc(q.path)}</span></div>
+        <div><div class="bw-dock-prog"></div><div class="bw-meter"><i></i></div></div>
+        <div class="bw-dock-spd">${speed}<small></small></div>
+        <span class="bw-dock-status">${label}</span>
+        <div class="bw-q-btns">${toggle}<button class="bw-fp-ibtn" data-bq-action="${i}" title="${action}">${bIcon(complete ? 'folder' : 'x')}</button></div>
+      </div>`;
+    }).join('') || `<div class="bw-files-empty">${queue.length ? t('此分类暂无传输任务', 'No transfers in this category') : t('暂无传输任务', 'No transfers yet')}</div>`;
+    list.querySelectorAll('.bw-dock-row').forEach((row, i) => {
+      const task = visible[i];
+      updateTransfer(row, task);
+      const toggle = row.querySelector('[data-bq]');
+      if (toggle) toggle.onclick = () => {
+        task.state = task.state === 'running' ? 'paused' : 'running';
+        renderBQueue();
+      };
+      row.ondblclick = () => {
+        const side = task.side === 'local' ? 'remote' : 'local';
+        if (side === 'local' && fileGrid.classList.contains('local-closed')) $('#bf-toggle-local').click();
+        navigateFiles(side, task.target);
+        selectEntry(side, task.target.at(-1).items.find(f => f.name === task.file.name), true);
+      };
+      row.querySelector('[data-bq-action]').onclick = () => {
+        if (task.state === 'done') return row.ondblclick();
+        queue.splice(queue.indexOf(task), 1);
+        renderBQueue();
       };
     });
-    all('[data-fxfer]').forEach(btn => btn.onclick = e => {
-      e.stopPropagation();
-      const [side, name] = btn.dataset.fxfer.split(':');
-      const pool = side === 'local' ? (localFs[bfLocalPath] || []) : (remoteFs[bfRemotePath] || []);
-      const file = pool.find(f => f.name === name);
-      if (file) enqueueTransfer(side === 'local' ? 'up' : 'down', file);
-    });
   }
-
-  $('#bw-file-search').oninput = e => { bFileQuery = e.target.value; renderBFiles(); };
-  $('#bf-local-back').onclick = () => { if (bfLocalPos > 0) { bfLocalPos--; navigateFiles('local', bfLocalHist[bfLocalPos], true); } };
-  $('#bf-local-fwd').onclick = () => { if (bfLocalPos < bfLocalHist.length - 1) { bfLocalPos++; navigateFiles('local', bfLocalHist[bfLocalPos], true); } };
-  $('#bf-remote-back').onclick = () => { if (bfRemotePos > 0) { bfRemotePos--; navigateFiles('remote', bfRemoteHist[bfRemotePos], true); } };
-  $('#bf-remote-fwd').onclick = () => { if (bfRemotePos < bfRemoteHist.length - 1) { bfRemotePos++; navigateFiles('remote', bfRemoteHist[bfRemotePos], true); } };
-  all('[data-fsort]').forEach(btn => btn.onclick = () => {
-    const [side, key] = btn.dataset.fsort.split(':');
-    const st = side === 'local' ? bfLocalSort : bfRemoteSort;
-    if (st.key === key) st.asc = !st.asc; else { st.key = key; st.asc = true; }
-    renderBFiles();
-  });
-  $('#bf-local-mkdir').onclick = () => {
-    const list = localFs[bfLocalPath] || (localFs[bfLocalPath] = []);
-    const name = 'draft-' + (list.filter(x => x.dir).length + 1);
-    list.unshift({ name, size: '—', bytes: 0, dateZh: '刚刚', dateEn: 'Just now', ico: 'folder', dir: true });
-    localFs[name] = [];
-    renderBFiles();
-    showBToast(t(`已新建本地目录 ${name}`, `Created local folder ${name}`));
-  };
-  $('#bf-remote-mkdir').onclick = () => {
-    const list = remoteFs[bfRemotePath] || (remoteFs[bfRemotePath] = []);
-    const name = 'staging-' + (list.filter(x => x.dir).length + 1);
-    list.unshift({ name, size: '—', bytes: 0, dateZh: '刚刚', dateEn: 'Just now', ico: 'folder', dir: true });
-    remoteFs[name] = [];
-    renderBFiles();
-    showBToast(t(`已新建远程目录 ${name}`, `Created remote folder ${name}`));
-  };
-  $('#bf-local-refresh').onclick = () => showBToast(t('已刷新本地目录', 'Local directory refreshed'));
-  $('#bf-remote-refresh').onclick = () => showBToast(t(`已刷新 ${bFileSite} 远程目录`, `Refreshed ${bFileSite}`));
-  $('#bw-add-site').onclick = () => $('#bw-add-ftab')?.click();
-
-  function renderBQueue() {
-    const run = bQueue.filter(q => q.state === 'running').length;
-    const done = bQueue.filter(q => q.state === 'done').length;
-    $('#bq-total').textContent = t('全部 ', 'All ') + bQueue.length;
-    $('#bq-running').textContent = t('进行中 ', 'Active ') + run;
-    $('#bq-done').textContent = t('已完成 ', 'Done ') + done;
-    const totalSpd = bQueue.filter(q => q.state === 'running').reduce((a, b) => a + (b.speedMb || 10), 0);
-    const maxEta = Math.max(0, ...bQueue.filter(q => q.state === 'running').map(q => q.etaSec || 8));
-    $('#bq-speed').textContent = run
-      ? t(`总速度 ${totalSpd.toFixed(1)} MB/s · 剩余约 00:${String(maxEta).padStart(2, '0')}`, `${totalSpd.toFixed(1)} MB/s · ~00:${String(maxEta).padStart(2, '0')} left`)
-      : t('队列空闲', 'Queue idle');
-    $('#bq-toggle-all').innerHTML = bIcon(run > 0 ? 'pause' : 'play', 'xs');
-
-    $('#bw-queue-list').innerHTML = bQueue.length ? bQueue.map((q, i) => {
-      const isDone = q.state === 'done', isRun = q.state === 'running';
-      const freshCls = q.fresh ? ' is-new' : ''; q.fresh = false;
-      const bg = isDone ? 'var(--bw-green-sub)' : 'var(--bw-blue-sub)', col = isDone ? 'var(--bw-green-txt)' : 'var(--bw-blue-txt)';
-      const bar = isDone ? 'var(--bw-green)' : isRun ? 'var(--bw-blue)' : 'var(--bw-muted)';
-      const icoName = isDone ? 'circle-check' : (q.dir === 'down' ? 'download' : 'upload');
-      const spdTop = isDone ? (en ? q.doneEn : q.doneZh) : (isRun ? `${(q.speedMb || 10).toFixed(1)} MB/s` : '0 B/s');
-      const spdSub = isDone ? `${q.doneAt || '09:42:10'} ${t('完成', 'done')}` : (isRun ? t(`剩余约 00:${String(q.etaSec || 5).padStart(2, '0')}`, `~00:${String(q.etaSec || 5).padStart(2, '0')} left`) : t('剩余 —', 'Paused'));
-      const pill = isDone
-        ? `<span class="bw-fwd-pill on">${t('已完成', 'Done')}</span>`
-        : `<button class="bw-fwd-pill ${isRun ? 'on' : 'off'}" data-bq="${i}">● ${isRun ? t('进行中', 'Active') : t('已暂停', 'Paused')}</button>`;
-      const actionBtn = isDone
-        ? `<button class="bw-fp-ibtn" data-bq-del="${i}" title="${t('移除', 'Remove')}">${bIcon('x', 'xs')}</button>`
-        : `<button class="bw-fp-ibtn" data-bq="${i}" title="${isRun ? t('暂停', 'Pause') : t('继续', 'Resume')}">${bIcon(isRun ? 'pause' : 'play', 'xs')}</button><button class="bw-fp-ibtn" data-bq-del="${i}" title="${t('取消', 'Cancel')}">${bIcon('x', 'xs')}</button>`;
-      return `<div class="bw-dock-row${freshCls}">` +
-        `<span class="bw-q-ico" style="background:${bg};color:${col}">${bIcon(icoName, 'sm')}</span>` +
-        `<div class="bw-dock-info"><strong class="bw-dock-name">${esc(q.name)}</strong><span class="mono bw-dock-path">${esc(q.path)}</span></div>` +
-        `<div class="bw-dock-prog"><div class="bw-st-lbl bw-dock-prog-lbl"><span>${q.info}</span><span class="mono">${q.pct}%</span></div><div class="bw-meter" style="margin-top:3px"><i style="width:${q.pct}%;background:${bar}"></i></div></div>` +
-        `<span class="mono bw-dock-spd" style="color:${isRun ? 'var(--bw-blue-txt)' : 'var(--bw-muted)'}">${spdTop}<small>${spdSub}</small></span>` +
-        `<div class="bw-dock-act">${pill}</div>` +
-        `<div class="bw-q-btns">${actionBtn}</div></div>`;
-    }).join('') : `<div style="padding:18px;text-align:center;color:var(--bw-muted);font-size:11.5px">${t('当前没有传输任务，悬停任意文件可一键上传或下载', 'No active transfers. Hover any file to upload or download.')}</div>`;
-
-    all('[data-bq]').forEach(b => b.onclick = () => {
-      const j = bQueue[Number(b.dataset.bq)];
-      j.state = j.state === 'running' ? 'paused' : 'running';
-      j.speedMb = j.state === 'running' ? 10.4 : 0;
-      renderBQueue();
-    });
-    all('[data-bq-del]').forEach(b => b.onclick = () => {
-      bQueue.splice(Number(b.dataset.bqDel), 1);
-      renderBQueue();
-    });
+  function updateTransfer(row, task) {
+    const complete = task.state === 'done';
+    const pct = complete ? 100 : Math.floor(100 * task.loaded / Math.max(1, task.bytes));
+    row.querySelector('.bw-dock-prog').innerHTML = fmtBytes(complete ? task.bytes : task.loaded) + ' / ' + fmtBytes(task.bytes) + '<span>' + pct + '%</span>';
+    row.querySelector('.bw-meter i').style.width = pct + '%';
+    row.querySelector('small').textContent = complete ? task.doneAt + t(' 完成', ' done') :
+      remaining(task.bytes - task.loaded, task.state === 'running' ? task.speed : 0);
   }
-  $('#bq-toggle-all').onclick = () => {
-    const anyRun = bQueue.some(q => q.state === 'running');
-    bQueue.forEach(q => {
-      if (q.state !== 'done') {
-        q.state = anyRun ? 'paused' : 'running';
-        q.speedMb = anyRun ? 0 : 10.2;
-      }
-    });
-    renderBQueue();
-  };
-  $('#bq-clear-done').onclick = () => {
-    for (let i = bQueue.length - 1; i >= 0; i--) if (bQueue[i].state === 'done') bQueue.splice(i, 1);
-    renderBQueue();
-    showBToast(t('已清理完成记录', 'Cleared completed transfers'));
+  $('#bq-collapse').onclick = () => {
+    const collapsed = fileDock.classList.toggle('collapsed');
+    $('#bq-collapse').setAttribute('aria-expanded', String(!collapsed));
+    $('#bf-resize').inert = $('#bw-queue-list').inert = collapsed;
   };
   setInterval(() => {
-    if ($('#bview-files').hidden) return;
-    let chg = false, fsChanged = false;
-    for (const q of bQueue) {
-      if (q.state === 'running') {
-        const step = (q.bytes || 0) < 1048576 ? 35 : 5;
-        q.pct = Math.min(100, q.pct + step);
-        q.etaSec = Math.max(1, Math.round((100 - q.pct) / step));
-        q.info = q.pct >= 100 ? `${q.size} / ${q.size}` : `${fmtBytes((q.bytes || 0) * q.pct / 100)} / ${q.size}`;
-        if (q.pct >= 100) {
-          q.state = 'done'; q.speedMb = 0;
-          q.doneZh = '用时 1.8 秒'; q.doneEn = '1.8s'; q.doneAt = new Date().toTimeString().slice(0, 8);
-          // Sync completed file into target directory
-          const fs = q.dir === 'up' ? remoteFs : localFs;
-          const bucket = fs[q.targetPath || ''] || fs[''];
-          const existing = bucket.find(f => f.name === q.name);
-          if (existing) { existing.dateZh = '刚刚'; existing.dateEn = 'Just now'; }
-          else bucket.push({ name: q.name, size: q.size || '2.4 KB', bytes: q.bytes || 2457, dateZh: '刚刚', dateEn: 'Just now', ico: q.ico || 'file-text', dir: false });
-          fsChanged = true;
-        }
-        chg = true;
+    if ($('#bview-files').hidden || document.hidden) return;
+    let changed = false, progressOnly = true;
+    for (const session of fileSessions.values()) for (const task of session.queue) {
+      if (task.state !== 'running') continue;
+      task.elapsed++;
+      task.loaded = Math.min(task.bytes, task.loaded + task.speed);
+      if (task.loaded === task.bytes) {
+        if (session === fileSession()) progressOnly = false;
+        task.state = 'done';
+        task.doneAt = new Date().toTimeString().slice(0, 8);
+        const dest = task.target.at(-1);
+        const existing = dest.items.find(f => f.name === task.file.name);
+        const file = { ...task.file, dateZh: '刚刚', dateEn: 'Just now' };
+        if (existing) Object.assign(existing, file);
+        else dest.items.push(file);
+        for (const side of fileSides) if (fileSession()[side].path.at(-1) === dest) renderFilePane(side);
       }
+      if (session === fileSession()) changed = true;
     }
-    if (chg) renderBQueue();
-    if (fsChanged) renderBFiles();
-  }, 900);
+    if (changed) renderBQueue(progressOnly);
+  }, 1000);
 
-  // Gateways View (working default exit dropdown, search, node icons, solid/dashed arrows, hop-by-hop probe)
-  const gatewayEnabled = g => !g.mesh || enabled.has(g.proto);
-  const gatewayInUse = (g, i) => gatewayEnabled(g) && (g.active || i === bGwDefaultExit);
+  // Gateways
+  const gatewayKinds = ['SSH', 'SOCKS5', ...networks.map(([id]) => id)];
+  const foldedGateways = new Set();
+  const gatewayChain = g => g.upstream ? [...gatewayChain(g.upstream), g] : [g];
+  const gatewayEnabled = g => gatewayChain(g).every(h => h.proto === 'SSH' || h.proto === 'SOCKS5' || enabled.has(h.proto));
+  const gatewayInUse = g => bGateways.some(h => h.active && gatewayEnabled(h) && gatewayChain(h).includes(g));
+  const gatewayAddress = g => g.source ? getHost(g.source).ip + ':22' : g.addr;
+  const gatewayLabel = proto => proto === 'SOCKS5' ? t('SOCKS5 代理', 'SOCKS5 proxies') : proto + t(' 网关', ' gateways');
+
+  function gatewayTile(proto, live = false) {
+    const glyph = proto === 'SSH' ? 'square-terminal' : proto === 'SOCKS5' ? 'globe' : null;
+    return `<span class="bw-gw-tile" data-kind="${proto}">${glyph ? bIcon(glyph) : extensionIcon(proto)}${live ? '<i></i>' : ''}</span>`;
+  }
 
   function renderGatewayExitBar() {
-    const isDirect = bGwDefaultExit === -1;
-    const g = isDirect ? null : bGateways[bGwDefaultExit];
-    $('#bgw-exit-label').textContent = isDirect ? t('直连 · 不经过网关', 'Direct · No gateway') : `${g.name} (${g.proto})`;
-    $('#bgw-exit-hint').textContent = isDirect
-      ? t('连接直接从本机发出', 'Connections go directly from this Mac')
-      : t(`未单独指定路由的主机将默认经由 ${g.name}`, `Default hosts route via ${g.name}`);
-    if (g && !gatewayEnabled(g)) {
-      $('#bgw-exit-hint').textContent = t(`${g.proto} 已关闭，默认连接会被阻止`, `${g.proto} is off. Default connections are blocked.`);
-    }
-    const activeCnt = bGateways.filter(gatewayInUse).length;
-    $('#bgw-top-stat').innerHTML = t(
-      `跟随默认 14 · 网关 ${bGateways.length} · <b style="color:var(--bw-green-txt)">使用中 ${activeCnt}</b>`,
-      `Default 14 · Gateways ${bGateways.length} · <b style="color:var(--bw-green-txt)">Active ${activeCnt}</b>`
-    );
-    const opts = [{ idx: -1, label: t('直连 · 不经过网关', 'Direct · No gateway'), sub: t('本机直出', 'Direct') }]
-      .concat(bGateways.flatMap((gw, idx) => gatewayEnabled(gw) ? [{ idx, label: gw.name, sub: gw.proto }] : []));
-    $('#bgw-exit-pop').innerHTML = opts.map(o =>
-      `<button type="button" data-gexit="${o.idx}" aria-selected="${o.idx === bGwDefaultExit}"><span>${o.label}</span><span class="mono" style="font-size:10px;opacity:.7">${o.sub}</span></button>`
-    ).join('');
-    all('[data-gexit]').forEach(b => b.onclick = e => {
-      e.stopPropagation();
-      bGwDefaultExit = Number(b.dataset.gexit);
-      $('#bgw-exit-pop').hidden = true;
-      $('#bgw-exit-btn').setAttribute('aria-expanded', 'false');
-      renderBGateways(false);
-    });
+    const g = bGateways[bGwDefaultExit];
+    $('#bgw-exit-label').innerHTML = g ? `${gatewayTile(g.proto)}<span>${esc(g.name)}</span><small>${g.proto}</small>` : t('直连', 'Direct');
+    $('#bgw-exit-hint').innerHTML = !g ? t('连接直接从本机发出', 'Connect directly from this computer') :
+      !gatewayEnabled(g) ? t('所需拓展已关闭，默认连接会被阻止', 'Extension disabled. Default connections are blocked.') :
+      t('本机', 'This Mac') + gatewayChain(g).map(h => `${bIcon('chevron-right', 'xs')}<span class="mono">${esc(h.name)}</span>`).join('');
+    $('#bgw-top-stat').innerHTML = `${t('跟随默认', 'Following default')} <b>${allHosts.length}</b>
+      ${t('网关', 'Gateways')} <b>${bGateways.length}</b> ${t('使用中', 'In use')} <b>${bGateways.filter(gatewayInUse).length}</b>`;
   }
+
   $('#bgw-exit-btn').onclick = e => {
-    e.stopPropagation();
-    const pop = $('#bgw-exit-pop');
-    const open = pop.hidden;
-    pop.hidden = !open;
-    $('#bgw-exit-btn').setAttribute('aria-expanded', String(open));
+    const menu = [null, ...bGateways].map((g, idx) => {
+      const label = g ? `${gatewayTile(g.proto)}<span>${esc(g.name)}</span><small>${g.proto}</small>` : t('直连', 'Direct');
+      return `<button data-gexit="${idx - 1}" ${g && !gatewayEnabled(g) ? 'disabled' : ''}>${label}${idx - 1 === bGwDefaultExit ? bIcon('check') : ''}</button>`;
+    }).join('');
+    const pop = showPopup(e.currentTarget, menu);
+    pop.querySelectorAll('[data-gexit]').forEach(b => b.onclick = () => {
+      bGwDefaultExit = Number(b.dataset.gexit);
+      renderBGateways();
+    });
   };
 
-  function renderBGateways(anim = false) {
-    if (bGwTesting) {
-      bGwTesting = null;
-      $('.bw-gw-path-box').classList.remove('is-testing');
-      $('#bgw-test .b-ico')?.classList.remove('bw-spinning');
-    }
-    $('#bgw-test-out').hidden = true;
-    renderGatewayExitBar();
-    const q = bGwQuery.trim().toLowerCase();
-    const groups = [
-      { zh: 'SSH 网关', en: 'SSH Gateways' }, { zh: 'SOCKS5 代理', en: 'SOCKS5 Proxies' },
-      ...networks.map(([name]) => ({ zh: name, en: name }))
-    ];
-    $('#bw-gw-list').innerHTML = groups.map(grp => {
-      const list = bGateways.map((g, idx) => ({ ...g, idx }))
-        .filter(g => g.grpZh === grp.zh && (!q || g.name.toLowerCase().includes(q) || g.addr.toLowerCase().includes(q) || g.proto.toLowerCase().includes(q)));
-      if (!list.length) return '';
-      return `<div class="bw-grp-btn">${bIcon('chevron-down', 'xs')}<span>${en ? grp.en : grp.zh}</span><span class="bw-grp-cnt">${list.length}</span></div>` +
-        list.map(g => {
-          const inUse = gatewayInUse(g, g.idx);
-          const hopsLabel = t(`${g.hopsCount} 跳`, `${g.hopsCount} ${g.hopsCount > 1 ? 'hops' : 'hop'}`);
-          return `<button class="bw-host-row" data-bgw="${g.idx}" aria-selected="${g.idx === bGwIdx}"><span class="bw-os-tile" style="background:${g.proto === 'SOCKS5' ? 'var(--bw-violet-sub)' : 'var(--bw-blue-sub)'};color:${g.proto === 'SOCKS5' ? 'var(--bw-violet)' : 'var(--bw-blue-txt)'}">${bIcon(g.proto === 'SSH' ? 'square-terminal' : 'globe', 'sm')}</span><div class="bw-host-meta"><span class="bw-host-name">${g.name}${inUse ? ' <span style="color:var(--bw-green);font-size:9px">●</span>' : ''}</span><span class="bw-host-sub">${g.addr}</span></div><span style="font-size:10px;color:var(--bw-muted);white-space:nowrap">${hopsLabel}</span></button>`;
-        }).join('');
-    }).join('');
-    all('[data-bgw]').forEach(b => b.onclick = () => { bGwIdx = Number(b.dataset.bgw); $('#bgw-test-out').hidden = true; renderBGateways(true); });
+  function renderGatewayList() {
+    const query = bGwQuery.trim().toLowerCase();
+    const list = $('#bw-gw-list');
+    list.innerHTML = gatewayKinds.map(proto => {
+      const rows = bGateways.filter(g => g.proto === proto && `${g.name} ${proto} ${gatewayAddress(g)}`.toLowerCase().includes(query));
+      if (!rows.length) return '';
+      const open = !!query || !foldedGateways.has(proto);
+      return `<button class="bw-grp-btn${open ? '' : ' is-closed'}" data-gwgroup="${proto}" aria-expanded="${open}" ${query ? 'disabled' : ''}>
+        ${bIcon('chevron-down', 'xs')}${gatewayLabel(proto)}<span class="bw-grp-cnt">${rows.length}</span></button>
+        <div class="bw-gw-group" ${open ? '' : 'inert'}><div>${rows.map(g => {
+          const i = bGateways.indexOf(g), hops = gatewayChain(g).length;
+          return `<button class="bw-host-row" data-bgw="${i}" aria-selected="${i === bGwIdx}">
+            ${gatewayTile(proto, gatewayInUse(g))}
+            <span class="bw-host-meta"><span class="bw-host-name">${esc(g.name)}</span><span class="bw-host-sub">${esc(gatewayAddress(g))}</span></span>
+            <span class="bw-gw-labels">${i === bGwDefaultExit ? `<b>${t('默认', 'Default')}</b>` : ''}
+              ${hops > 1 ? `<span>${bIcon('route', 'xs')} ${hops}${t(' 跳', ' hops')}</span>` : ''}</span>
+            <span class="bw-gw-more">${bIcon('ellipsis')}</span>
+          </button>`;
+        }).join('')}</div></div>`;
+    }).join('') || `<div class="bw-gw-empty">${t('没有匹配的网关', 'No matching gateways')}</div>`;
+    list.querySelectorAll('[data-gwgroup]').forEach(b => b.onclick = () => {
+      const key = b.dataset.gwgroup;
+      const open = foldedGateways.has(key);
+      if (open) foldedGateways.delete(key);
+      else foldedGateways.add(key);
+      b.setAttribute('aria-expanded', open);
+      b.classList.toggle('is-closed', !open);
+      b.nextElementSibling.inert = !open;
+    });
+    list.querySelectorAll('[data-bgw]').forEach(b => {
+      const i = Number(b.dataset.bgw);
+      b.onclick = e => e.target.closest('.bw-gw-more') ? gatewayMenu(b, i) : selectGateway(i);
+      b.oncontextmenu = e => { e.preventDefault(); gatewayMenu(b, i); };
+    });
+  }
 
+  function selectGateway(i) {
+    bGwIdx = i;
+    foldedGateways.delete(bGateways[i].proto);
+    $('.bw-gw-content').scrollTop = 0;
+    renderBGateways();
+  }
+
+  function gatewayRouteMarkup(hops, preview = false) {
+    const g = hops.at(-1);
+    const step = preview ? -1 : g.tested && gatewayEnabled(g) ? hops.length : bGwTesting?.step;
+    const link = (via, state) => {
+      const label = !via ? t('直连', 'Direct') : via === 'SSH' ? t('SSH 通道', 'SSH tunnel') :
+        via === 'SOCKS5' ? t('经代理', 'Via proxy') : preview ? t('内网', 'Private') : via;
+      return `<div class="bw-gw-link ${state}">${label}<div></div></div>`;
+    };
+    const end = (origin, kind, name, sub) =>
+      `<div class="bw-gw-node ${origin ? 'origin' : 'target'}">
+        <span><i>${bIcon(origin ? 'laptop' : 'server', 'xs')}</i>${kind}</span><strong>${name}</strong><small>${sub}</small></div>`;
+    const target = preview ? end(false, t('目标主机', 'Target host'), 'atlas-api', '192.0.2.20:22')
+      : end(false, t('终点', 'Destination'), t('目标主机', 'Target host'), t('由主机或站点决定', 'Set by host or site'));
+    return end(true, t('起点', 'Origin'), t('本机', 'This Mac'), t('本地网络', 'Local network')) +
+      hops.map((h, i) => {
+        const state = i < step ? 'ok' : i === step ? 'probing' : '';
+        const mark = state === 'ok' ? bIcon('check', 'xs') : state ? bIcon('loader', 'xs') : '';
+        const tag = preview || h === g ? 'div' : 'button';
+        const attr = preview ? '' : `data-hop="${bGateways.indexOf(h)}"`;
+        return link(hops[i - 1]?.proto, state) + `<${tag} class="bw-gw-node ${h === g ? 'cur' : ''}" ${attr}>
+          ${h === g && !preview ? `<b>${t('本网关', 'Current')}</b>` : ''}
+          <span>${gatewayTile(h.proto)}${h.proto}<i class="${state}">${mark}</i></span>
+          <strong>${esc(h.name)}</strong><small class="mono">${esc(gatewayAddress(h).split('@').pop())}</small></${tag}>`;
+      }).join('') + link(g?.proto, 'target') + target;
+  }
+
+  function renderGatewayRoute(g) {
+    const hops = gatewayChain(g);
+    $('#bgw-hops').innerHTML = gatewayRouteMarkup(hops);
+    const strip = $('#bgw-test-out');
+    $('#bgw-test').disabled = !!bGwTesting || !gatewayEnabled(g);
+    strip.className = 'bw-gw-note';
+    if (bGwTesting) {
+      const i = bGwTesting.step;
+      strip.classList.add('probing');
+      strip.innerHTML = `${bIcon('loader')}<span>${t('正在连接', 'Connecting')} ${i + 1}/${hops.length} · ${esc(hops[i].name)}</span><button>${t('取消', 'Cancel')}</button>`;
+      strip.querySelector('button').onclick = () => { clearTimeout(bGwTesting.timer); bGwTesting = null; renderGatewayRoute(g); };
+    } else if (g.tested && gatewayEnabled(g)) {
+      strip.classList.add('ok');
+      strip.innerHTML = `${bIcon('check')}<b>${t('连接成功', 'Connected')}</b><span>${g.proto} · ${g.tested} ms</span>
+        <button>${bIcon('refresh-cw', 'xs')} ${t('再次测试', 'Test again')}</button>`;
+      strip.querySelector('button').onclick = testGateway;
+    } else {
+      const via = hops.length > 1 ? t('经上游', 'via the upstream gateway') : t('直接', 'directly');
+      const hint = gatewayEnabled(g) ? t(`测试会${via}连接本网关，检查 ${g.proto} 握手与认证方式，测试不会访问目标主机。`,
+        `Test the ${g.proto} handshake ${via} without contacting the target host.`) : t('启用所需的拓展后即可测试连接。', 'Enable the required extension to test this connection.');
+      strip.innerHTML = bIcon('info', 'xs') + hint;
+    }
+  }
+
+  function testGateway() {
+    const g = bGateways[bGwIdx], count = gatewayChain(g).length;
+    g.tested = 0;
+    bGwTesting = { step: 0 };
+    const tick = () => {
+      if (bGwTesting.step === count) {
+        g.tested = 8 * count + 3;
+        bGwTesting = null;
+      } else {
+        bGwTesting.timer = setTimeout(() => { bGwTesting.step++; tick(); }, 650);
+      }
+      renderGatewayRoute(g);
+    };
+    tick();
+  }
+
+  function renderGatewayDetails(g) {
+    const up = g.upstream;
+    const upstream = up ? `<button id="bgw-jump-up" data-hop="${bGateways.indexOf(up)}">${gatewayTile(up.proto)}<span>${esc(up.name)}</span>${bIcon('chevron-right', 'xs')}</button>` : t('直连', 'Direct');
+    const address = [t('地址', 'Address'), `<span class="mono">${esc(gatewayAddress(g))}</span>`];
+    const via = [t('上游网关', 'Upstream'), upstream];
+    const auth = t('认证', 'Authentication');
+    let facts, note;
+    if (g.proto === 'SSH') {
+      facts = [[t('来源主机', 'Source host'), esc(g.source)], address, [auth, 'SSH Agent'], [t('TCP 保活', 'TCP keepalive'), '30 s'],
+        [t('健康检查', 'Health check'), '15 s'], via, [t('连接共享', 'Sharing'), t('多个目标共用一个 SSH 连接', 'One SSH connection for multiple targets')]];
+      note = t(`使用 ${esc(g.source)} 的连接设置和认证信息。`, `Uses connection settings and authentication from ${esc(g.source)}.`);
+    } else if (g.proto === 'SOCKS5') {
+      facts = [address, [auth, t('无认证', 'None')], [t('用户名', 'Username'), '—'], [t('密码', 'Password'), '—'], via,
+        [t('连接方式', 'Mode'), t('每个目标单独建立连接', 'Separate connection per target')]];
+      note = t('目标主机名交由代理解析。FTP / FTPS 经网关时仅支持被动模式。', 'The proxy resolves hostnames. FTP / FTPS requires passive mode through a gateway.');
+    } else {
+      facts = [address, [t('拓展功能', 'Extension'), `<button id="bgw-manage">${t('管理', 'Manage')}${bIcon('chevron-right', 'xs')}</button>`],
+        [t('连接共享', 'Sharing'), t('共用一个隧道', 'Shared tunnel')]];
+      note = t('组网网关只能用作第一跳。关闭拓展会保留配置。', 'Network gateways must be the first hop. Disabling the extension keeps the configuration.');
+    }
+    $('#bgw-cfg').innerHTML = facts.map(([label, value]) => `<div><span>${label}</span>${value}</div>`).join('');
+    if ($('#bgw-manage')) $('#bgw-manage').onclick = openExtensions;
+    $('#bgw-note-2').innerHTML = bIcon('info', 'xs') + note;
+
+    const refs = [];
+    if (g === bGateways[bGwDefaultExit]) refs.push([t('应用设置', 'App settings'), 'route', t('应用默认出口', 'Default gateway'), t(`跟随默认的 ${allHosts.length} 个会话`, `${allHosts.length} sessions follow default`)]);
+    bGateways.forEach((other, i) => {
+      if (other.upstream === g && !other.viaHost) refs.push([t('下游网关', 'Downstream gateways'), 'route', esc(other.name), t('使用此上游网关', 'Uses this gateway'), i]);
+    });
+    if (gatewayInUse(g)) refs.push([t('运行中', 'Running'), 'activity', t('终端、传输或可恢复标签', 'Terminal, transfer or restorable tab'), t('关闭后解除', 'Released when closed')]);
+    $('#bgw-ref-title').textContent = refs.length;
+    $('#bgw-ref-note').hidden = !refs.length;
+    $('#bgw-refs').innerHTML = refs.map(([kind, icon, label, detail, idx]) => {
+      const tag = idx == null ? 'div' : 'button';
+      return `<${tag} ${idx == null ? '' : `data-hop="${idx}"`}>${kind} &nbsp; 1<span>${bIcon(icon, 'xs')}${label}<small>${detail}</small></span></${tag}>`;
+    }).join('') || `<div>${bIcon('circle-check')} ${t('当前无引用，可以删除本网关。', 'No references. You can delete this gateway.')}</div>`;
+  }
+
+  function renderBGateways() {
+    if (bGwTesting) { clearTimeout(bGwTesting.timer); bGwTesting = null; }
     const g = bGateways[bGwIdx];
-    const inUse = gatewayInUse(g, bGwIdx);
-    $('#bgw-ico').innerHTML = bIcon(g.proto === 'SSH' ? 'square-terminal' : 'globe');
-    $('#bgw-ico').style.background = g.proto === 'SOCKS5' ? 'var(--bw-violet-sub)' : 'var(--bw-blue-sub)';
-    $('#bgw-ico').style.color = g.proto === 'SOCKS5' ? 'var(--bw-violet)' : 'var(--bw-blue-txt)';
+    renderGatewayExitBar();
+    renderGatewayList();
+    $('#bgw-ico').innerHTML = gatewayTile(g.proto);
     $('#bgw-name').textContent = g.name;
     $('#bgw-proto').textContent = g.proto;
-    $('#bgw-addr').textContent = g.addr;
-    const disabled = !gatewayEnabled(g);
-    $('#bgw-test').disabled = disabled;
-    $('#bgw-status').textContent = disabled ? t('拓展已关闭', 'Extension off') : inUse ? t('● 使用中', '● Active') : t('● 就绪', '● Ready');
-    $('#bgw-status').style.color = inUse ? 'var(--bw-green-txt)' : 'var(--bw-muted)';
-
-    $('#bgw-hops').innerHTML = g.hops.map((h, i) =>
-      (i === 0 ? '' : `<div class="hop-link${h.dst ? ' is-dst' : ''}" data-hlink="${i}"><span>${en ? h.eEn : h.eZh}</span><div class="hop-track"></div></div>`) +
-      `<div class="bw-gw-node${h.cur ? ' cur' : ''}${h.dst ? ' dst' : ''}${anim ? ' anim-hop' : ''}" data-hnode="${i}" style="--hi:${i}">` +
-        `${h.cur ? `<span class="bw-cur-pill">${t('本网关', 'Current')}</span>` : ''}` +
-        `<div class="bw-node-k">${bIcon(h.ico, 'xs')}<span>${en ? h.kEn : h.kZh}</span></div>` +
-        `<div style="font-size:12px;font-weight:600;margin-top:3px">${en ? h.nEn : h.nZh}</div>` +
-        `<div class="mono" style="font-size:10px;color:var(--bw-sec);margin-top:2px">${en ? h.sEn : h.sZh}</div></div>`
-    ).join('');
-    $('#bgw-note-1').innerHTML = `${bIcon('info', 'xs')}<span>${en ? g.note1En : g.note1Zh}</span>`;
-    $('#bgw-note-2').innerHTML = `${bIcon('info', 'xs')}<span>${en ? g.note2En : g.note2Zh}</span>`;
-
-    const upHtml = g.upstreamIdx >= 0
-      ? `<button type="button" class="bw-upstream-pill" id="bgw-jump-up">${bIcon('square-terminal', 'xs')}<span>${bGateways[g.upstreamIdx].name}</span>${bIcon('chevron-right', 'xs')}</button>`
-      : `<span>${t('直连', 'Direct')}</span>`;
-    $('#bgw-cfg').innerHTML = g.mesh ?
-      `<div class="bw-sys-row"><span>${g.proto}</span><span>${g.addr}</span></div>
-       <div class="bw-sys-row"><span>${t('拓展功能', 'Extension')}</span><button class="bw-upstream-pill" id="bgw-manage">${t('管理', 'Manage')} ${bIcon('chevron-right', 'xs')}</button></div>` :
-      `<div class="bw-sys-row"><span>${t('地址', 'Endpoint')}</span><span>${g.addr}</span></div>` +
-      `<div class="bw-sys-row"><span>${t('认证', 'Auth')}</span><span>${en ? g.authEn : g.authZh}</span></div>` +
-      `<div class="bw-sys-row"><span>${t('用户名', 'Username')}</span><span>${g.user}</span></div>` +
-      `<div class="bw-sys-row"><span>${t('密码', 'Password')}</span><span>—</span></div>` +
-      `<div class="bw-sys-row"><span>${t('上游网关', 'Upstream')}</span>${upHtml}</div>` +
-      `<div class="bw-sys-row"><span>${t('连接方式', 'Mode')}</span><span>${t('每个目标单独建立连接', 'Per target connection')}</span></div>`;
-    if (g.mesh) $('#bgw-manage').onclick = openExtensions;
-    if ($('#bgw-jump-up')) $('#bgw-jump-up').onclick = () => { bGwIdx = g.upstreamIdx; $('#bgw-test-out').hidden = true; renderBGateways(true); };
-
-    const refTotal = g.refs.length + (inUse ? 2 : 0);
-    $('#bgw-ref-title').textContent = t(`引用 · ${refTotal}`, `References · ${refTotal}`);
-    const refKind = k => k === 'ssh' ? t('SSH 主机', 'SSH Host') : k === 'sftp' ? t('SFTP 站点', 'SFTP Site') : t('下游网关', 'Downstream');
-    const refIco = k => k === 'ssh' ? 'square-terminal' : k === 'sftp' ? 'folder' : 'globe';
-    $('#bgw-refs').innerHTML =
-      `<div class="bw-ref-box"><div style="font-size:11px;color:var(--bw-muted);margin-bottom:6px">${t('主机与站点', 'Hosts & Sites')} · ${g.refs.length}</div>` +
-      g.refs.map(([name, k]) => `<div class="bw-ref-row"><span class="bw-ref-left"><i>${bIcon(refIco(k), 'xs')}</i>${name}</span><span>${refKind(k)}</span></div>`).join('') +
-      `</div>` +
-      `<div class="bw-ref-box"><div style="font-size:11px;color:var(--bw-muted);margin-bottom:6px">${t('运行中', 'Active')} · ${inUse ? 2 : 0}</div>` +
-      (inUse
-        ? `<div class="bw-ref-row"><span class="bw-ref-left"><i>${bIcon('activity', 'xs')}</i>${t('终端、传输或可恢复标签', 'Terminals & restorable tabs')}</span><span>${t('关闭后解除', 'Clears on close')}</span></div>` +
-          `<div class="bw-ref-row"><span class="bw-ref-left"><i>${bIcon('activity', 'xs')}</i>${t('文件会话或传输任务', 'File sessions & transfers')}</span><span>${t('关闭后解除', 'Clears on close')}</span></div>`
-        : `<div style="font-size:11px;color:var(--bw-muted);padding:6px 0">${t('当前无活动会话', 'No active sessions')}</div>`) +
-      `</div>`;
+    $('#bgw-addr').textContent = gatewayAddress(g);
+    $('#bgw-default').hidden = bGwIdx !== bGwDefaultExit;
+    const status = $('#bgw-status');
+    status.hidden = gatewayEnabled(g) && !gatewayInUse(g);
+    status.classList.toggle('off', !gatewayEnabled(g));
+    status.textContent = gatewayEnabled(g) ? t('● 使用中', '● In use') : t('拓展已关闭', 'Extension off');
+    renderGatewayRoute(g);
+    renderGatewayDetails(g);
   }
-  $('#bw-gw-search').oninput = e => { bGwQuery = e.target.value; renderBGateways(false); };
-  $('#bgw-edit').onclick = () => showBToast(t(`已打开 ${bGateways[bGwIdx].name} 配置（演示只读）`, `${bGateways[bGwIdx].name} config (demo preview)`));
+
+  function gatewayMenu(anchor, i) {
+    const g = bGateways[i];
+    const pop = showPopup(anchor, `
+      <button data-gaction="test" ${!gatewayEnabled(g) || (bGwTesting && i === bGwIdx) ? 'disabled' : ''}>${bIcon('play')}${t('测试连接', 'Test connection')}</button>
+      <button data-gaction="edit">${bIcon('pencil')}${t('编辑网关', 'Edit gateway')}</button>
+      <button data-gaction="default" ${bGwDefaultExit === i || !gatewayEnabled(g) ? 'disabled' : ''}>${bIcon('route')}${t('设为应用默认出口', 'Set as default gateway')}</button>
+      <hr><button data-gaction="delete" style="color:var(--bw-red-txt)">${bIcon('trash')}${t('删除网关', 'Delete gateway')}</button>`);
+    pop.querySelector('[data-gaction=test]').onclick = () => { selectGateway(i); testGateway(); };
+    pop.querySelector('[data-gaction=edit]').onclick = () => editGateway(g.proto, g);
+    pop.querySelector('[data-gaction=default]').onclick = () => { bGwDefaultExit = i; renderBGateways(); };
+    pop.querySelector('[data-gaction=delete]').onclick = () => {
+      const blocked = i === bGwDefaultExit || g.active || bGateways.some(x => x.upstream === g);
+      const prompt = blocked ? t('请先解除所有引用。', 'Remove all references first.') : t('从演示中移除这个网关？', 'Remove this gateway from the demo?');
+      openDemoDialog(t('删除网关', 'Delete gateway'), `<strong>${esc(g.name)}</strong><p>${prompt}</p>`, blocked ? t('查看引用', 'View references') : t('删除', 'Delete'), () => {
+        if (blocked) { selectGateway(i); return; }
+        bGateways.splice(i, 1);
+        if (bGwDefaultExit > i) bGwDefaultExit--;
+        selectGateway(Math.min(bGwIdx > i ? bGwIdx - 1 : bGwIdx, bGateways.length - 1));
+      });
+    };
+  }
+
+  function editGateway(proto, g) {
+    const field = (label, name, value) => `<label>${label}<input name="${name}" value="${esc(value).replace(/"/g, '&quot;')}" maxlength="48" required pattern=".*\\S.*"></label>`;
+    const selector = (label, name, choices, current) => `<label>${label}<select name="${name}">${choices.map(([key, text]) =>
+      `<option value="${key}" ${key === current ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
+    const ssh = proto === 'SSH', socks = proto === 'SOCKS5';
+    const sample = networks.find(([id]) => id === proto);
+    let fields = field(t('名称', 'Name'), 'name', g?.name || '') + `<label>${t('类型', 'Type')}<span>${proto}</span></label>`;
+    if (ssh) {
+      fields += selector(t('SSH 主机', 'SSH host'), 'source', allHosts.map(h => [h.id, h.id]), g?.source);
+    } else fields += field(t('地址', 'Address'), 'addr', g?.addr || sample?.[2] || '192.0.2.71:1080');
+    if (ssh || socks) {
+      const choices = [[-1, t('直连', 'Direct')]];
+      bGateways.forEach((h, i) => {
+        if (!gatewayChain(h).includes(g)) choices.push([i, h.name]);
+      });
+      fields += selector(t('上游网关', 'Upstream'), 'upstream', choices, bGateways.indexOf(g?.upstream));
+    }
+    openDemoDialog(g ? t('编辑网关', 'Edit gateway') : t('添加网关', 'Add gateway'), fields, t('保存', 'Save'), fd => {
+      const name = fd.get('name').trim();
+      if (bGateways.some(h => h !== g && h.name === name)) { showBToast(t('网关名称已存在', 'Gateway name already exists')); return false; }
+      const draft = { name, proto, addr: fd.get('addr')?.trim(), source: fd.get('source'), upstream: bGateways[fd.get('upstream')] };
+      if (g) {
+        if (draft.upstream !== g.upstream) delete g.viaHost;
+        Object.assign(g, draft);
+        bGateways.forEach(h => { if (gatewayChain(h).includes(g)) h.tested = 0; });
+      } else bGateways.push(draft);
+      bGwQuery = $('#bw-gw-search').value = '';
+      selectGateway(g ? bGateways.indexOf(g) : bGateways.length - 1);
+    });
+  }
+
   function openExtensions() {
     bSetTab = 'extensions';
     bSetQuery = $('#bw-set-search').value = '';
     switchBView('themes');
   }
-  $('#bw-add-gw').onclick = openExtensions;
-  $('#bgw-test').onclick = () => {
-    if (bGwTesting) return;
-    const test = Symbol();
-    bGwTesting = test;
-    const g = bGateways[bGwIdx];
-    const out = $('#bgw-test-out'), box = $('.bw-gw-path-box'), btn = $('#bgw-test');
-    const hopsToTest = g.hops.slice(1, g.hops.length - 1);
-    box.classList.add('is-testing'); btn.querySelector('.b-ico')?.classList.add('bw-spinning');
-    all('[data-hnode]').forEach(el => { el.classList.remove('is-ok', 'is-probe'); el.querySelector('.bw-hop-ms')?.remove(); });
-    all('[data-hlink]').forEach(el => el.classList.remove('is-ok'));
-    out.hidden = false; out.style.color = 'var(--bw-sec)';
-    out.textContent = t('正在逐跳测试握手...', 'Probing hops sequentially...');
-
-    let totalMs = 0;
-    const parts = [];
-    hopsToTest.forEach((h, idx) => {
-      const nodeIdx = idx + 1;
-      setTimeout(() => {
-        if (bGwTesting !== test) return;
-        $(`[data-hnode="${nodeIdx}"]`)?.classList.add('is-probe');
-      }, idx * 360);
-      setTimeout(() => {
-        if (bGwTesting !== test) return;
-        const ms = 6 + Math.floor(Math.random() * 11);
-        totalMs += ms;
-        parts.push(`${h.nZh} (${ms} ms)`);
-        const node = $(`[data-hnode="${nodeIdx}"]`);
-        if (node) {
-          node.classList.remove('is-probe');
-          node.classList.add('is-ok');
-          node.insertAdjacentHTML('beforeend', `<span class="bw-hop-ms">${ms} ms</span>`);
-        }
-        $(`[data-hlink="${nodeIdx}"]`)?.classList.add('is-ok');
-        if (idx === hopsToTest.length - 1) {
-          bGwTesting = null;
-          box.classList.remove('is-testing');
-          btn.querySelector('.b-ico')?.classList.remove('bw-spinning');
-          out.style.color = 'var(--bw-green-txt)';
-          out.textContent = t(`✓ 逐跳握手通过：${parts.join(' → ')} · 总计 ${totalMs} ms`, `✓ Handshake ok: ${parts.join(' → ')} · Total ${totalMs} ms`);
-        }
-      }, idx * 360 + 300);
-    });
+  $('#bw-add-gw').onclick = e => {
+    const pop = showPopup(e.currentTarget, gatewayKinds.filter(p => p === 'SSH' || p === 'SOCKS5' || enabled.has(p))
+      .map(p => `<button data-gadd="${p}">${gatewayTile(p)}${p}</button>`).join('') +
+      `<hr><button data-gadd="manage">${bIcon('settings')}${t('管理拓展功能', 'Manage extensions')}</button>`);
+    pop.querySelectorAll('[data-gadd]').forEach(b => b.onclick = () => b.dataset.gadd === 'manage' ? openExtensions() : editGateway(b.dataset.gadd));
   };
+  $('#bw-gw-search').oninput = e => { bGwQuery = e.target.value; renderGatewayList(); };
+  $('.bw-gw-content').onclick = e => {
+    const b = e.target.closest('button[data-hop]');
+    if (b) selectGateway(Number(b.dataset.hop));
+  };
+  $('#bgw-edit').onclick = () => editGateway(bGateways[bGwIdx].proto, bGateways[bGwIdx]);
+  $('#bgw-more').onclick = e => gatewayMenu(e.currentTarget, bGwIdx);
+  $('#bgw-test').onclick = testGateway;
 
-  // MCP View (All 5 tabs interactive + Timeline UI + Live streaming logs + Copy buttons)
-  function renderBMcp() {
-    $('#bmcp-sw').setAttribute('aria-pressed', String(bMcpOn));
-    $('#bmcp-st').textContent = bMcpOn ? t('● 运行中', '● Running') : t('● 已停止', '● Stopped');
-    $('#bmcp-st').style.color = bMcpOn ? 'var(--bw-green-txt)' : 'var(--bw-muted)';
-    $('#bmcp-cnt').innerHTML = t(
-      `今日调用 <b style="color:var(--bw-ink)">${bMcpCalls}</b> · 拦截 <b style="color:var(--bw-amber-txt)">${bMcpBlocks}</b>`,
-      `Calls <b style="color:var(--bw-ink)">${bMcpCalls}</b> · Blocked <b style="color:var(--bw-amber-txt)">${bMcpBlocks}</b>`
-    );
-    const activeKeys = bMcpKeys.filter(k => k.on).length;
-    const activePols = bMcpPolicies.filter(p => p.on).length;
-    $('#bmcp-tab-keys').textContent = t(`授权密钥 ${activeKeys}`, `API Keys ${activeKeys}`);
-    $('#bmcp-tab-pol').textContent = t(`访问策略 ${activePols}`, `Policies ${activePols}`);
-    $('#bmcp-tab-audit').textContent = t(`审计记录 ${bMcpCalls}`, `Audit ${bMcpCalls}`);
-    $('#bmcp-tab-sess').textContent = t(`AI 会话 ${bMcpSessions.length}`, `AI Sessions ${bMcpSessions.length}`);
-    $('#bmcp-sess-cnt').textContent = String(bMcpSessions.length);
-    const pendBtn = $('#bmcp-open-ap');
-    pendBtn.classList.toggle('zero', !bMcpOn || bMcpPending === 0);
-    $('#bmcp-tab-pend').textContent = bMcpPending > 0
-      ? t(`待审批 ${bMcpPending} · 点击体验弹窗`, `Pending ${bMcpPending} · Review`)
-      : t('待审批 0', 'Pending 0');
+  // MCP service, agent sessions and approval queue
+  let mcpPort = 7801, auditHost = '';
+  const mcpEndpoint = () => `http://127.0.0.1:${mcpPort}/mcp`;
+  const agentName = session => en ? session.clientEn : session.clientZh;
+  const agentOps = session => bMcpSessionLogs[session.id].length;
+  const agentRunning = session => bMcpOn && session.live;
+  const runningLabel = () => t('运行中', 'Running');
+  const agentTile = (icon, live) => `<span class="bw-os-tile${live ? ' live' : ''}">${bIcon(icon, 'lg')}</span>`;
 
-    all('#bmcp-tabs [data-mtab]').forEach(b => b.classList.toggle('active', b.dataset.mtab === bMcpTab));
-    $('#bmcp-body').classList.toggle('full-panel', bMcpTab !== 'sessions');
-    $('#bmcp-clear-idle').hidden = bMcpTab !== 'sessions';
-    syncTitlebarChrome();
-
-    const stream = $('#bmcp-stream');
-    if (bMcpTab === 'keys') {
-      stream.innerHTML =
-        `<div class="bw-mcp-panel-head"><div><strong>${t('授权密钥', 'API Keys')}</strong><div style="font-size:11px;color:var(--bw-muted)">${t('每个本地 AI 客户端使用独立密钥与主机白名单', 'Each local AI client gets its own token and host scope')}</div></div><button class="bw-btn-ctrl" id="bmcp-new-key">${bIcon('plus', 'xs')}<span>${t('新建密钥', 'New key')}</span></button></div>` +
-        `<div class="bw-mcp-list">${bMcpKeys.map((k, i) =>
-          `<div class="bw-mcp-item"><div style="min-width:0"><div style="display:flex;align-items:center;gap:8px"><strong>${en ? k.nameEn : k.nameZh}</strong><code style="font-size:10.5px;color:var(--bw-sec)">${k.token}</code></div><div style="font-size:11px;color:var(--bw-muted);margin-top:2px">${en ? k.scopeEn : k.scopeZh} · <span class="mono">${k.hosts}</span></div></div>` +
-          `<div style="display:flex;align-items:center;gap:8px"><button class="bw-fwd-ibtn" data-kcopy="${i}" title="${t('复制配置片段', 'Copy snippet')}">${bIcon('copy', 'xs')}</button><button class="bw-switch" data-ktog="${i}" aria-pressed="${k.on}"></button></div></div>`
-        ).join('')}</div>`;
-      all('[data-ktog]').forEach(b => b.onclick = () => { bMcpKeys[Number(b.dataset.ktog)].on = !bMcpKeys[Number(b.dataset.ktog)].on; renderBMcp(); });
-      all('[data-kcopy]').forEach(b => b.onclick = () => copyText(`http://127.0.0.1:7801/mcp`, t('已复制 MCP 客户端配置地址', 'Copied MCP endpoint')));
-      $('#bmcp-new-key').onclick = () => showBToast(t('桌面端可为新 AI 客户端签发独立密钥', 'Issue scoped client keys in the desktop app'));
-      return;
-    }
-
-    if (bMcpTab === 'policies') {
-      stream.innerHTML =
-        `<div class="bw-mcp-panel-head"><div><strong>${t('访问策略', 'Access Policies')}</strong><div style="font-size:11px;color:var(--bw-muted)">${t('匹配规则后按策略处理，未命中时沿用密钥权限', 'Matching rules apply. Otherwise the key’s grants apply.')}</div></div></div>` +
-        `<div class="bw-mcp-list">${bMcpPolicies.map((p, i) =>
-          `<div class="bw-mcp-item"><div style="min-width:0"><div style="display:flex;align-items:center;gap:8px"><strong>${en ? p.nameEn : p.nameZh}</strong><button type="button" class="bw-fwd-pill ${p.action === 'allow' ? 'on' : 'off'}" data-pact="${i}" style="${p.action === 'ask' ? 'background:var(--bw-amber-sub);color:var(--bw-amber-txt)' : ''}">${p.action === 'allow' ? t('策略放行', 'Auto allow') : t('人工审批', 'Manual approval')}</button></div><div class="mono" style="font-size:10.5px;color:var(--bw-muted);margin-top:3px">${p.match}</div></div>` +
-          `<button class="bw-switch" data-ptog="${i}" aria-pressed="${p.on}"></button></div>`
-        ).join('')}</div>`;
-      all('[data-ptog]').forEach(b => b.onclick = () => { bMcpPolicies[Number(b.dataset.ptog)].on = !bMcpPolicies[Number(b.dataset.ptog)].on; renderBMcp(); });
-      all('[data-pact]').forEach(b => b.onclick = () => {
-        const p = bMcpPolicies[Number(b.dataset.pact)];
-        p.action = p.action === 'allow' ? 'ask' : 'allow';
-        renderBMcp();
-      });
-      return;
-    }
-
-    if (bMcpTab === 'audit') {
-      stream.innerHTML =
-        `<div class="bw-mcp-panel-head"><div><strong>${t('审计记录', 'Audit Log')}</strong><div style="font-size:11px;color:var(--bw-muted)">${t('每次命令执行与审批决定完整落盘在本机', 'Every command and approval decision recorded locally')}</div></div><button class="bw-btn-ctrl" id="bmcp-audit-trig">${t('模拟审批拦截', 'Simulate approval')}</button></div>` +
-        `<div><div class="bw-audit-row head"><span>${t('时间', 'Time')}</span><span>${t('客户端', 'Client')}</span><span>${t('主机', 'Host')}</span><span>${t('命令', 'Command')}</span><span>${t('结果', 'Result')}</span></div>` +
-        bMcpAudit.map(a => {
-          const isOk = a.status !== 'deny';
-          const lbl = a.status === 'approved' ? t('人工放行', 'Approved') : a.status === 'deny' ? t('已拒绝', 'Denied') : t('策略放行', 'Allowed');
-          return `<div class="bw-audit-row"><span class="mono" style="color:var(--bw-muted)">${a.time}</span><span>${en ? a.clientEn : a.clientZh}</span><span class="mono">${a.host}</span><span class="bw-audit-cmd" title="${esc(a.cmd)}">${esc(a.cmd)}</span><span class="bw-fwd-pill ${isOk ? 'on' : 'off'}" style="${isOk ? '' : 'background:var(--bw-red-sub);color:var(--bw-red-txt)'}">${lbl}</span></div>`;
-        }).join('') + `</div>`;
-      $('#bmcp-audit-trig').onclick = openApprovalModal;
-      return;
-    }
-
-    // AI sessions and command output
-    const totalOps = bMcpSessions.reduce((s, x) => s + x.ops, 0);
-    const activeSess = bMcpSessions.filter(s => s.live);
-    const recentSess = bMcpSessions.filter(s => !s.live);
-    $('#bmcp-sessions-list').innerHTML =
-      `<button class="bw-host-row" data-msess="all" aria-selected="${bMcpSession === 'all'}"><span class="bw-os-tile" style="background:var(--bw-blue-sub);color:var(--bw-blue-txt)">${bIcon('activity', 'sm')}</span><div class="bw-host-meta"><span class="bw-host-name">${t('全部实时动态', 'All Live Activity')}</span><span class="bw-host-sub">${t(`${bMcpSessions.length} 个会话 · ${totalOps} 次操作`, `${bMcpSessions.length} sessions · ${totalOps} ops`)}</span></div></button>` +
-      (activeSess.length ? `<div class="bw-grp-btn"><span>${t('进行中', 'Active')}</span><span class="bw-grp-cnt">${activeSess.length}</span></div>` +
-        activeSess.map(s => `<button class="bw-host-row" data-msess="${s.id}" aria-selected="${bMcpSession === s.id}"><span class="bw-os-tile" style="background:var(--bw-blue-sub);color:var(--bw-blue-txt)">${bIcon('square-terminal', 'sm')}</span><div class="bw-host-meta"><span class="bw-host-name">${s.id}</span><span class="bw-host-sub">${en ? s.clientEn : s.clientZh} · ${bMcpOn ? t('运行中', 'Live') : t('已暂停', 'Stopped')}</span></div></button>`).join('') : '') +
-      (recentSess.length ? `<div class="bw-grp-btn"><span>${t('近期会话', 'Recent')}</span><span class="bw-grp-cnt">${recentSess.length}</span></div>` +
-        recentSess.map(s => `<button class="bw-host-row" data-msess="${s.id}" aria-selected="${bMcpSession === s.id}"><span class="bw-os-tile" style="background:var(--bw-control);color:var(--bw-sec)">${bIcon('square-terminal', 'sm')}</span><div class="bw-host-meta"><span class="bw-host-name">${s.id}</span><span class="bw-host-sub">${en ? s.clientEn : s.clientZh} · ${s.time}</span></div></button>`).join('') : '');
-    all('[data-msess]').forEach(b => b.onclick = () => { bMcpSession = b.dataset.msess; renderBMcp(); });
-
-    const curS = bMcpSessions.find(s => s.id === bMcpSession);
-    const logs = bMcpSession === 'all'
-      ? Object.entries(bMcpSessionLogs).flatMap(([hid, arr]) => arr.map(x => ({ ...x, host: hid })))
-      : (bMcpSessionLogs[bMcpSession] || []).map(x => ({ ...x, host: bMcpSession }));
-
-    const headTitle = bMcpSession === 'all'
-      ? `<strong>${t('全部实时动态', 'All Live Activity')}</strong> <span class="bw-mcp-live">● ${bMcpOn ? t('监听中', 'Live') : t('已停止', 'Stopped')}</span>`
-      : `<strong>${curS.id}</strong> <span class="bw-kbd">SSH</span> <span class="bw-mcp-live">${curS.live && bMcpOn ? '● ' + t('运行中', 'Live') : t('已完成', 'Idle')}</span>`;
-    const headSub = bMcpSession === 'all'
-      ? t(`${bMcpSessions.length} 个会话 · 来自本地 127.0.0.1:7801`, `${bMcpSessions.length} sessions · via 127.0.0.1:7801`)
-      : `${curS.addr} · ${t('由', 'by')} ${en ? curS.clientEn : curS.clientZh}`;
-
-    stream.innerHTML =
-      `<div class="bw-mcp-stream-head"><div style="min-width:0"><div class="bw-mcp-host-line">${headTitle}</div><div class="mono" style="font-size:10px;color:var(--bw-muted);margin-top:2px">${headSub}</div></div>` +
-      `<div style="display:flex;gap:6px"><button class="bw-btn-ctrl" id="bmcp-go-audit">${bIcon('file-text', 'xs')}<span>${t('查看关联审计', 'View audit')}</span></button><button class="bw-btn-ctrl" id="bmcp-btn-trig">${t('模拟审批拦截', 'Simulate approval')}</button></div></div>` +
-      `<div class="bw-tl-list">${logs.map((item, idx) => {
-        const isLive = item.live && bMcpOn;
-        const dotCls = isLive ? 'live' : (item.ok ? 'ok' : 'err');
-        const dotIco = isLive ? `<span class="bw-spinning" style="display:grid">${bIcon('loader', 'xs')}</span>` : bIcon(item.ok ? 'check' : 'circle-alert', 'xs');
-        const pillStyle = isLive ? 'background:var(--bw-blue-sub);color:var(--bw-blue-txt)' : (item.ok ? '' : 'background:var(--bw-red-sub);color:var(--bw-red-txt)');
-        const codeTxt = en ? item.codeEn : item.codeZh;
-        return `<div class="bw-tl-item"><div class="bw-tl-rail"><span class="bw-tl-dot ${dotCls}">${dotIco}</span><span class="bw-tl-line"></span></div>` +
-          `<div class="bw-cmd-card${item.fresh ? ' is-new' : ''}${isLive ? ' is-live' : ''}">` +
-          `<div class="bw-cmd-head"><span class="bw-cmd-title">${t('命令执行', 'Command')}${bMcpSession === 'all' ? ` <span class="bw-kbd">${item.host}</span>` : ''} <span class="mono" style="font-weight:400;color:var(--bw-muted)">${item.time}</span></span><span class="mono bw-cmd-meta">${item.ms ? `<span style="color:var(--bw-muted)">${item.ms}</span>` : ''}<span class="bw-fwd-pill ${item.ok ? 'on' : 'off'}" style="${pillStyle}">${codeTxt}</span></span></div>` +
-          `<div class="bw-io-wrap"><div class="bw-io-head"><span class="bw-io-lbl">${t('输入', 'Input')}</span><button type="button" class="bw-io-copy" data-mcopy="${idx}" title="${t('复制命令', 'Copy command')}">${bIcon('copy', 'xs')}</button></div><div class="bw-io-box"><span style="color:var(--bw-blue-txt)">$</span> ${esc(item.cmd)}</div></div>` +
-          `<div class="bw-io-wrap"><div class="bw-io-head"><span class="bw-io-lbl">${t('输出', 'Output')}</span><button type="button" class="bw-io-copy" data-mcopy-out="${idx}" title="${t('复制输出', 'Copy output')}">${bIcon('copy', 'xs')}</button></div><div class="bw-io-box" style="color:var(--bw-sec)">${esc(item.out)}</div></div>` +
-          `</div></div>`;
-      }).join('')}</div>`;
-
-    Object.values(bMcpSessionLogs).flat().forEach(x => { x.fresh = false; });
-    $('#bmcp-btn-trig').onclick = openApprovalModal;
-    $('#bmcp-go-audit').onclick = () => { bMcpTab = 'audit'; renderBMcp(); };
-    all('[data-mcopy]').forEach(b => b.onclick = () => copyText(logs[Number(b.dataset.mcopy)].cmd, t('已复制命令', 'Command copied')));
-    all('[data-mcopy-out]').forEach(b => b.onclick = () => copyText(logs[Number(b.dataset.mcopyOut)].out, t('已复制输出', 'Output copied')));
+  function agentRow(s, compact = false) {
+    const running = agentRunning(s);
+    const status = running
+      ? `<span class="bw-mcp-running">${runningLabel()}</span>`
+      : s.unread ? '<i class="bw-agent-unread"></i>' : s.time;
+    return `<button class="bw-agent-row" data-msess="${s.id}" aria-pressed="${!compact && s.id === bMcpSession}">
+      ${agentTile('square-terminal', running)}
+      <span><strong>${s.id}</strong><span>${agentName(s)}</span></span>
+      <span>${status}${compact ? '' : `<span>${agentOps(s)}</span>`}</span>
+    </button>`;
   }
 
-  // Live streaming MCP log tick every 3.2s
+  function showAgentSessions() {
+    if ($('.bw-agent-popup')) return closePopup();
+    const popup = showPopup($('#bw-tb-mcp'), `
+      <div class="bw-agent-title">
+        <strong>${t('AI 会话', 'AI sessions')}</strong>${bMcpSessions.length}
+        <button class="bw-mcp-flat" data-msess="all">${t('在 MCP 中打开', 'Open in MCP')}</button>
+      </div>
+      <div class="bw-agent-list">${bMcpSessions.map(s => agentRow(s, true)).join('')}</div>`);
+    popup.classList.add('bw-agent-popup');
+    popup.querySelectorAll('[data-msess]').forEach(button => button.onclick = () => selectAgentSession(button.dataset.msess));
+  }
+
+  function selectAgentSession(id) {
+    bMcpSession = id;
+    bMcpTab = 'sessions';
+    bMcpSessions.forEach(s => { if (s.id === id || id === 'all') s.unread = false; });
+    if (bView === 'mcp') renderBMcp();
+    else switchBView('mcp');
+  }
+
+  function alignMcpTabs() {
+    const tab = $('#bmcp-tabs [aria-pressed="true"]');
+    if (!tab?.offsetWidth) return;
+    const track = $('#bmcp-tabs');
+    track.style.setProperty('--tab-left', tab.offsetLeft + 'px');
+    track.style.setProperty('--tab-width', tab.offsetWidth + 'px');
+  }
+  new ResizeObserver(alignMcpTabs).observe($('#bmcp-tabs'));
+
+  function renderMcpHeader() {
+    const keys = bMcpKeys.filter(k => k.on).length;
+    const policies = bMcpPolicies.filter(p => p.on).length;
+    const sessions = bMcpTab === 'sessions';
+    $('#bmcp-sw').setAttribute('aria-pressed', String(bMcpOn));
+    $('#bmcp-st').textContent = bMcpOn ? runningLabel() : t('已关闭', 'Off');
+    $('#bmcp-st').classList.toggle('ok', bMcpOn);
+    $('#bmcp-addr').textContent = `127.0.0.1:${mcpPort}`;
+    $('#bmcp-uptime').textContent = bMcpOn
+      ? `${Math.floor(bMcpUptimeSec / 3600)}h${Math.floor(bMcpUptimeSec / 60) % 60}m${bMcpUptimeSec % 60}s`
+      : '—';
+    $('#bmcp-cnt').textContent = bMcpCalls;
+    $('#bmcp-blocks').textContent = bMcpBlocks;
+    $('#bmcp-tab-keys').textContent = $('#bmcp-active-keys').textContent = keys;
+    $('#bmcp-tab-pol').textContent = $('#bmcp-active-policies').textContent = policies;
+    $('#bmcp-tab-audit').textContent = bMcpCalls;
+    $('#bmcp-tab-sess').textContent = $('#bmcp-sess-cnt').textContent = bMcpSessions.length;
+    $('#bmcp-tab-pend').textContent = bMcpPending;
+    all('#bmcp-tabs [data-mtab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mtab === bMcpTab));
+    $('#bw-mcp-sider').hidden = !sessions;
+    $('#bmcp-clear-idle').hidden = !sessions || !bMcpSessions.some(s => !s.live);
+    $('#bmcp-new-key').hidden = bMcpTab !== 'keys';
+    $('#bmcp-new-policy').hidden = bMcpTab !== 'policies';
+    alignMcpTabs();
+    syncTitlebarChrome();
+  }
+
+  function renderBMcp() {
+    renderMcpHeader();
+    $('#bmcp-audit-drawer').inert = true;
+    const stream = $('#bmcp-stream');
+    stream.scrollTop = 0;
+    if (bMcpTab === 'sessions') renderAgentStream(stream);
+    else if (bMcpTab === 'audit') renderMcpAudit(stream);
+    else if (bMcpTab === 'pending') renderApprovalQueue(stream);
+    else renderMcpAccess(stream);
+  }
+
+  function agentOutput(text) {
+    return esc(text)
+      .replace(/^(atlas-api\s+\|)/gm, '<span class="bw-output-prefix">$1</span>')
+      .replace(/Up .+ \(healthy\)|\bok\b|\b200\b/g, '<span class="bw-output-ok">$&</span>');
+  }
+
+  function renderAgentStream(stream) {
+    const active = bMcpSessions.filter(agentRunning);
+    const recent = bMcpSessions.filter(s => !agentRunning(s));
+    const total = bMcpSessions.reduce((n, s) => n + agentOps(s), 0);
+    const count = bMcpSessions.length;
+    const summary = t(`${count} 个会话 · ${total} 次操作`, `${count} ${count === 1 ? 'session' : 'sessions'} · ${total} operations`);
+    const allTitle = t('全部实时动态', 'All live activity');
+    const group = (title, list) => list.length
+      ? `<div class="bw-agent-group">${title}<span>${list.length}</span></div>${list.map(s => agentRow(s)).join('')}` : '';
+    $('#bmcp-sessions-list').innerHTML = `
+      <button class="bw-agent-row" data-msess="all" aria-pressed="${bMcpSession === 'all'}">
+        ${agentTile('activity', true)}
+        <span><strong>${allTitle}</strong><span>${summary}</span></span>
+        ${active.length ? `<span><span class="bw-mcp-running">${runningLabel()}</span></span>` : ''}
+      </button>
+      ${group(t('进行中', 'Active'), active)}
+      ${group(t('近期会话', 'Recent'), recent)}`;
+    all('#bmcp-sessions-list [data-msess]').forEach(b => b.onclick = () => selectAgentSession(b.dataset.msess));
+
+    const session = bMcpSessions.find(s => s.id === bMcpSession);
+    const logs = (session ? [session] : bMcpSessions).flatMap(s =>
+      bMcpSessionLogs[s.id].map(log => ({ ...log, host: s.id })));
+    if (!session) logs.sort((a, b) => a.time.localeCompare(b.time));
+    const running = session ? agentRunning(session) : !!active.length;
+    const scheme = bSchemes[activeSchemeIdx()];
+    stream.style.setProperty('--feed-bg', scheme.bg);
+    stream.style.setProperty('--feed-fg', scheme.fg);
+    stream.style.setProperty('--feed-ok', scheme.p2);
+    stream.style.setProperty('--feed-prefix', scheme.p6);
+    const details = session
+      ? `<code>${session.addr}</code> · ${bIcon('lock', 'xs')} ${t(`由 ${agentName(session)} 操作`, `Operated by ${agentName(session)}`)}
+         · ${t(`${agentOps(session)} 次操作`, `${agentOps(session)} ${agentOps(session) === 1 ? 'operation' : 'operations'}`)}`
+      : summary;
+    const runningBadge = `<span class="bw-mcp-badge live">${runningLabel()}</span>`;
+    const copyButton = (i, output) => `<button class="bw-ibtn" data-mcopy${output ? '-out' : ''}="${i}"
+      title="${output ? t('复制输出', 'Copy output') : t('复制命令', 'Copy command')}">${bIcon('copy','xs')}</button>`;
+    stream.innerHTML = `
+      <div class="bw-agent-head">
+        ${agentTile(session ? 'square-terminal' : 'activity', running)}
+        <div>
+          <div><strong>${session ? session.id : allTitle}</strong>${session ? '<code>SSH</code>' : ''}
+            ${running ? `<i class="bw-spinning">${bIcon('loader', 'xs')}</i>${runningBadge}` : t('只读', 'Read-only')}
+          </div>
+          <div>${details}</div>
+        </div>
+        ${session ? `<button class="bw-btn-ctrl" id="bmcp-go-audit">${bIcon('file-text')}${t('查看关联审计', 'View related audit')}</button>
+        <button class="bw-ibtn" id="bmcp-remove" title="${t('清除会话记录', 'Clear session')}" ${session.live ? 'disabled' : ''}>${bIcon('trash')}</button>` : ''}
+      </div>
+      <div class="bw-scroll bw-tl-list">${logs.map((log, i) => {
+        const live = log.live && bMcpOn;
+        const tone = live ? 'live' : log.ok ? 'ok' : 'err';
+        const result = log.live ? t('已停止', 'Stopped') : en ? log.codeEn : log.codeZh;
+        return `<div class="bw-tl-item">
+          <span class="bw-tl-dot ${tone}">${live ? `<i class="bw-spinning">${bIcon('loader')}</i>` : bIcon(log.ok ? 'check' : 'circle-alert')}</span>
+          <div class="bw-tl-command">
+            <div class="bw-cmd-head">
+              <strong>${t('命令执行', 'Command execution')}</strong>${session ? '' : log.host} ${log.time}
+              <span>${log.ms}</span>${live ? runningBadge : `<span class="bw-mcp-badge ${tone}">${result}</span>`}
+            </div>
+            <div class="bw-io-wrap ${tone}">
+              <div>
+                <div class="bw-io-head"><span>${t('输入', 'Input')}</span>${copyButton(i, false)}</div>
+                <div class="bw-io-box"><span>$</span> ${esc(log.cmd)}</div>
+              </div>
+              <div>
+                <div class="bw-io-head"><span>${t('输出', 'Output')}</span>${copyButton(i, true)}</div>
+                <div class="bw-io-box"${live ? ' id="bmcp-live-output"' : ''}>${agentOutput(log.out)}</div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}</div>`;
+    if (session) {
+      $('#bmcp-go-audit').onclick = () => { auditHost = session.id; bMcpTab = 'audit'; renderBMcp(); };
+      $('#bmcp-remove').onclick = () => {
+        bMcpSessions = bMcpSessions.filter(s => s !== session);
+        selectAgentSession('all');
+      };
+    }
+    all('[data-mcopy]').forEach(b => b.onclick = () => copyText(logs[b.dataset.mcopy].cmd));
+    all('[data-mcopy-out]').forEach(b => b.onclick = () => copyText(logs[b.dataset.mcopyOut].out));
+    const feed = $('.bw-tl-list');
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  // Only replace the live output so the rest of the timeline keeps its focus and scroll position.
   const livePaths = ['/v1/releases', '/v1/metrics', '/v1/projects', '/health', '/v1/events'];
   setInterval(() => {
-    if ($('#bview-mcp').hidden || !bMcpOn || bMcpTab !== 'sessions') return;
-    if (bMcpSession !== 'atlas-api' && bMcpSession !== 'all') return;
-    const liveLog = bMcpSessionLogs['atlas-api']?.find(x => x.live);
-    if (!liveLog) return;
-    const ts = new Date().toTimeString().slice(0, 8);
-    const p = livePaths[Math.floor(Math.random() * livePaths.length)];
+    const output = $('#bmcp-live-output');
+    if (bView !== 'mcp' || !output || mcpMask.classList.contains('open') || document.hidden) return;
+    const log = bMcpSessionLogs['atlas-api'].find(x => x.live);
+    const path = livePaths[Math.floor(Math.random() * livePaths.length)];
     const ms = 2 + Math.floor(Math.random() * 19);
-    const lines = liveLog.out.split('\n');
-    lines.push(`atlas-api | ${ts} GET ${p.padEnd(12)} 200 ${String(ms).padStart(2)} ms`);
-    if (lines.length > 4) lines.shift();
-    liveLog.out = lines.join('\n');
-    renderBMcp();
+    const timestamp = new Date().toTimeString().slice(0, 8);
+    log.out = `${log.out.split('\n').at(-1)}\natlas-api | ${timestamp} GET ${path.padEnd(12)} 200 ${String(ms).padStart(2)} ms`;
+    output.innerHTML = agentOutput(log.out);
   }, 3200);
 
+  function renderMcpAccess(stream) {
+    const keys = bMcpTab === 'keys';
+    const items = keys ? bMcpKeys : bMcpPolicies;
+    const headings = keys
+      ? [t('密钥名称 / ID', 'Key name / ID'), t('授权连接', 'Connections'), t('权限', 'Permissions'), t('启用', 'Enabled')]
+      : [t('策略名称', 'Policy name'), t('规则摘要', 'Rules'), t('处理方式', 'Action'), t('启用', 'Enabled')];
+    stream.innerHTML = `<table class="bw-mcp-table">
+      <thead><tr>${headings.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${items.map((item, i) => {
+        const name = esc(en ? item.nameEn : item.nameZh);
+        const toggle = keys ? 'ktog' : 'ptog';
+        const details = keys
+          ? `<code>${item.token}</code><button class="bw-ibtn" data-kcopy="${i}" title="${t('复制地址', 'Copy endpoint')}">${bIcon('copy','xs')}</button>` : '';
+        const action = item.action === 'allow' ? t('放行', 'Allow') : t('人工审批', 'Approval');
+        return `<tr><td><strong>${name}</strong><div>${details}</div></td>
+          <td><code>${esc(keys ? item.hosts : item.match)}</code></td>
+          <td>${keys ? esc(en ? item.scopeEn : item.scopeZh) :
+            `<button class="bw-btn-ctrl" data-pact="${i}">${action}${bIcon('refresh-cw','xs')}</button>`}</td>
+          <td><button class="bw-switch" data-${toggle}="${i}" aria-label="${t('启用', 'Enable')} ${i+1}" aria-pressed="${item.on}"></button></td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table>`;
+    all('[data-ktog], [data-ptog]').forEach(button => button.onclick = () => {
+      const item = items[button.dataset.ktog ?? button.dataset.ptog];
+      item.on = !item.on;
+      button.setAttribute('aria-pressed', item.on);
+      renderMcpHeader();
+    });
+    all('[data-kcopy]').forEach(b => b.onclick = () => copyText(mcpEndpoint()));
+    all('[data-pact]').forEach(b => b.onclick = () => {
+      const policy = bMcpPolicies[b.dataset.pact];
+      policy.action = policy.action === 'allow' ? 'ask' : 'allow';
+      renderBMcp();
+    });
+  }
+
+  function renderMcpAudit(stream) {
+    const rows = bMcpAudit.filter(a => !auditHost || a.host === auditHost);
+    const headings = [t('时间', 'Time'), t('密钥名称', 'Key'), t('目标连接', 'Connection'),
+      t('操作类型', 'Action'), t('命令或路径摘要', 'Command or path'), t('状态', 'Status'), t('耗时', 'Duration')];
+    stream.innerHTML = `
+      ${auditHost ? `<button class="bw-mcp-flat" id="bmcp-filter">${auditHost}${bIcon('x', 'xs')}</button>` : ''}
+      <table class="bw-mcp-table">
+        <thead><tr>${headings.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((a, i) => {
+          const result = a.status === 'approved' ? t('人工放行', 'Approved') : a.status === 'deny' ? t('已拒绝', 'Denied') : t('策略放行', 'Allowed');
+          return `<tr data-audit="${i}"><td>${a.time}</td><td>${agentName(a)}</td><td>${a.host}</td><td>${t('命令执行', 'Command')}</td>
+            <td><button aria-controls="bmcp-audit-drawer"><code>${esc(a.cmd)}</code></button></td><td><span class="bw-mcp-badge ${a.status === 'deny' ? 'err' : 'ok'}">${result}</span></td>
+            <td>${a.ms === 'live' ? '—' : a.ms}</td></tr>`;
+        }).join('')}</tbody>
+      </table>`;
+    if (auditHost) $('#bmcp-filter').onclick = () => { auditHost = ''; renderBMcp(); };
+    if (!rows.length) stream.insertAdjacentHTML('beforeend', `<p class="bw-mcp-empty">${t('暂无相关记录', 'No matching records')}</p>`);
+    all('[data-audit]').forEach(row => row.onclick = () => {
+      all('[data-audit]').forEach(r => r.setAttribute('aria-selected', r === row));
+      const entry = rows[row.dataset.audit];
+      const log = bMcpSessionLogs[entry.host].find(x => x.time === entry.time && x.ms === (entry.ms === 'live' ? '' : entry.ms));
+      const related = bMcpSessions.find(s => s.id === entry.host);
+      const drawer = $('#bmcp-audit-drawer');
+      drawer.innerHTML = `<div>
+        <div class="bw-audit-head">
+          <strong>${t('操作详情','Operation details')}</strong>
+          ${related ? `<button class="bw-ibtn" id="bmcp-reveal" title="${t('查看会话','View session')}">${bIcon('bot')}</button>` : ''}
+          <button class="bw-ibtn" id="bmcp-close-audit" title="${t('关闭','Close')}">${bIcon('x')}</button>
+        </div>
+        <div class="bw-audit-detail">
+          <span>${entry.time} · ${agentName(entry)} → ${related?.addr || entry.host}</span>
+          <strong>${t('命令原文','Original command')}</strong><code>${esc(log?.cmd || entry.cmd)}</code>
+          ${log ? `<strong>${t('输出','Output')}</strong><code>${esc(log.out)}</code>` : ''}
+        </div>
+      </div>`;
+      drawer.inert = false;
+      if (related) $('#bmcp-reveal').onclick = () => selectAgentSession(entry.host);
+      $('#bmcp-close-audit').onclick = () => {
+        drawer.inert = true;
+        row.removeAttribute('aria-selected');
+        row.querySelector('button').focus({preventScroll:true});
+      };
+    });
+  }
+
+  function renderApprovalQueue(stream) {
+    stream.innerHTML = bMcpPending ? `
+      <div class="bw-review-row">
+        <div><strong>${t('命令执行', 'Command execution')}</strong><div>${t('发布检查', 'Release checks')} → atlas-api</div></div>
+        <code>${esc(approvalCommand)}</code>
+        <button class="bw-btn-ctrl" id="bmcp-btn-trig">${t('审阅', 'Review')}</button>
+      </div>` : `
+      <div class="bw-mcp-empty">${t('暂无待审批请求', 'No pending requests')}
+        <button class="bw-btn-ctrl" id="bmcp-btn-trig">${t('模拟新请求', 'Simulate request')}</button>
+      </div>`;
+    $('#bmcp-btn-trig').disabled = !bMcpOn;
+    $('#bmcp-btn-trig').onclick = openApprovalModal;
+  }
+
   function resolveApproval(allow) {
-    $('#bw-modal-mask').classList.remove('open');
-    if (allow === null) return;
-    const ts = new Date().toTimeString().slice(0, 8);
-    bMcpPending = Math.max(0, bMcpPending - 1);
-    if (allow) {
-      bMcpCalls++;
-      bMcpSessionLogs['atlas-api'].unshift({ time: ts, ms: '280ms', codeZh: '退出码 0', codeEn: 'exit 0', ok: true, live: false, fresh: true, cmd: 'cd /srv/app && docker compose restart worker', out: '[+] Restarting 1/1 Container atlas-worker  Started' });
-      bMcpAudit.unshift({ time: ts, clientZh: '发布检查', clientEn: 'Release checks', host: 'atlas-api', cmd: 'cd /srv/app && docker compose restart worker', status: 'approved', ms: '280ms' });
-      getTermSession('atlas-api').extra.push({ cmd: '# [MCP approved] docker compose restart worker', out: '[+] Restarting 1/1 Container atlas-worker  Started', err: false });
-      showBToast(t('已放行并写入审计记录', 'Approved and logged to audit'));
-    } else {
-      bMcpBlocks++;
-      bMcpSessionLogs['atlas-api'].unshift({ time: ts, ms: '0ms', codeZh: '已拒绝', codeEn: 'Denied', ok: false, live: false, fresh: true, cmd: 'cd /srv/app && docker compose restart worker', out: 'Request denied by operator. Service left running.' });
-      bMcpAudit.unshift({ time: ts, clientZh: '发布检查', clientEn: 'Release checks', host: 'atlas-api', cmd: 'cd /srv/app && docker compose restart worker', status: 'deny', ms: '0ms' });
-      showBToast(t('已拒绝本次命令执行', 'Command request denied'));
-    }
+    if (mcpMask.inert) return;
+    dismissMcpDialog();
+    const time = new Date().toTimeString().slice(0, 8);
+    const ms = allow ? '280ms' : '0ms';
+    const out = allow ? '[+] Restarting 1/1 Container atlas-worker  Started' : 'Request denied by operator. Service left running.';
+    bMcpPending = 0;
+    bMcpCalls++;
+    if (!allow) bMcpBlocks++;
+    bMcpSessionLogs['atlas-api'].push({
+      time, ms, codeZh: allow ? '退出码 0' : '已拒绝', codeEn: allow ? 'exit 0' : 'Denied',
+      ok: allow, cmd: approvalCommand, out
+    });
+    bMcpAudit.unshift({
+      time, clientZh: '发布检查', clientEn: 'Release checks', host: 'atlas-api',
+      cmd: approvalCommand, status: allow ? 'approved' : 'deny', ms
+    });
+    if (allow) appendMcpOutput();
+    showBToast(allow ? t('已放行并写入审计记录', 'Approved and logged') : t('已拒绝本次命令执行', 'Command denied'));
     renderBMcp();
   }
-  $('#bmcp-sw').onclick = () => { bMcpOn = !bMcpOn; renderBMcp(); showBToast(bMcpOn ? t('本机 MCP 服务已启动', 'Local MCP Server started') : t('本机 MCP 服务已停止', 'Local MCP Server stopped')); };
-  $('#bmcp-copy-addr').onclick = () => copyText('127.0.0.1:7801', t('已复制监听地址 127.0.0.1:7801', 'Copied 127.0.0.1:7801'));
-  all('#bmcp-tabs [data-mtab]').forEach(b => b.onclick = () => { bMcpTab = b.dataset.mtab; renderBMcp(); });
-  $('#bmcp-open-ap').onclick = openApprovalModal;
-  $('#bmcp-clear-idle').onclick = () => {
-    const before = bMcpSessions.length;
-    bMcpSessions = bMcpSessions.filter(s => s.live);
-    if (bMcpSession !== 'all' && !bMcpSessions.some(s => s.id === bMcpSession)) bMcpSession = 'atlas-api';
+
+  function editMcpConfig(title, fields, save) {
+    openDemoDialog(title, fields, t('保存', 'Save'), data => {
+      save(data);
+      renderBMcp();
+    });
+  }
+
+  $('#bmcp-edit').onclick = () => editMcpConfig(t('编辑监听配置', 'Edit listener'), `
+    <label>${t('监听主机', 'Host')}<input value="127.0.0.1" readonly></label>
+    <label>${t('监听端口', 'Port')}<input type="number" name="port" min="1" max="65535" value="${mcpPort}" required></label>`,
+    data => { mcpPort = Number(data.get('port')); });
+  $('#bmcp-new-key').onclick = () => editMcpConfig(t('新建密钥', 'New key'), `
+    <label>${t('密钥名称', 'Key name')}<input name="label" maxlength="36" required></label>
+    <label>${t('只读连接', 'Read-only connection')}<select name="host">${bMcpSessions.map(s => `<option>${s.id}</option>`).join('')}</select></label>`,
+    data => bMcpKeys.push({
+      nameZh: data.get('label'), nameEn: data.get('label'), token: `demo-${bMcpKeys.length + 1}`,
+      hosts: data.get('host'), scopeZh: '只读', scopeEn: 'Read-only', on: true
+    }));
+  $('#bmcp-new-policy').onclick = () => editMcpConfig(t('新建策略', 'New policy'), `
+    <label>${t('策略名称', 'Policy name')}<input name="label" maxlength="36" required></label>
+    <label>${t('命令规则', 'Command pattern')}<input name="match" maxlength="90" required></label>
+    <label>${t('处理方式', 'Action')}<select name="action"><option value="ask">${t('人工审批', 'Approval')}</option><option value="allow">${t('放行', 'Allow')}</option></select></label>`,
+    data => bMcpPolicies.push({
+      nameZh: data.get('label'), nameEn: data.get('label'), match: data.get('match'), action: data.get('action'), on: true
+    }));
+  $('#bmcp-config').onclick = () => copyText(JSON.stringify({ mcpServers: { burrow: { url: mcpEndpoint() } } }, null, 2));
+  $('#bmcp-copy-addr').onclick = () => copyText(mcpEndpoint());
+  $('#bmcp-sw').onclick = () => {
+    bMcpOn = !bMcpOn;
+    bMcpUptimeSec = 0;
+    if (!bMcpOn) bMcpPending = 0;
     renderBMcp();
-    showBToast(before > bMcpSessions.length ? t('已清除空闲 AI 会话', 'Cleared idle AI sessions') : t('没有可清除的空闲会话', 'No idle sessions to clear'));
+  };
+  all('#bmcp-tabs [data-mtab]').forEach(b => b.onclick = () => {
+    bMcpTab = b.dataset.mtab;
+    auditHost = '';
+    renderBMcp();
+  });
+  $('#bmcp-clear-idle').onclick = () => {
+    bMcpSessions = bMcpSessions.filter(s => s.live);
+    selectAgentSession(bMcpSession === 'all' ? 'all' : 'atlas-api');
   };
   $('#bap-allow').onclick = () => resolveApproval(true);
-  $('#bap-deny').onclick = () => resolveApproval(false);
-  $('#bap-x').onclick = () => resolveApproval(null);
+  $('#bap-deny').onclick = $('#bap-x').onclick = () => resolveApproval(false);
+  $('#bap-copy').onclick = () => copyText(approvalCommand);
+  $('#bap-raw').onclick = e => {
+    const raw = !$('#bap-command').hidden;
+    e.currentTarget.setAttribute('aria-pressed', raw);
+    $('#bap-command').hidden = raw;
+    $('#bap-text').hidden = !raw;
+    $('#bap-text').value = approvalCommand;
+  };
+  $('#bap-queue').onclick = () => {
+    dismissMcpDialog();
+    bMcpTab = 'pending';
+    renderBMcp();
+    $('#bmcp-btn-trig').focus({ preventScroll: true });
+  };
 
   // Settings and terminal color schemes
   function renderSettingsView() {
@@ -2086,41 +2756,67 @@
       btn.classList.toggle('active', btn.dataset.settab === bSetTab);
     });
     const main = $('#bset-main');
-    if (!main) return;
+    const nav = $('#bw-set-list');
+    const selected = nav.querySelector('.active');
+    nav.style.setProperty('--offset', selected.offsetTop + 'px');
+    nav.classList.toggle('filtered',selected.hidden);
+    const descriptions = {
+      extensions: t('按需启用内置拓展能力，关闭后释放连接并保留配置。', 'Enable built-in extensions as needed. Disabling one disconnects it and keeps its settings.'),
+      terminal: t('设置终端的配色、背景、字体与光标。','Choose terminal colors, background, font and cursor.'),
+      appearance: t('选择应用的主题和语言。','Choose your theme and language.'),
+      transfers: t('管理 SFTP、FTP 和 FTPS 的传输队列。','Manage SFTP, FTP and FTPS queues.'),
+      shortcuts: t('在工作区内使用快捷键。部分组合键由浏览器保留。','Shortcuts work inside the workspace. Some keys are reserved by the browser.'),
+      about: t('原生远程工作区','Native remote workspace')
+    };
+    $('#bset-head').innerHTML = `<strong>${selected.textContent}</strong>${descriptions[bSetTab] || ''}`;
+    if (main.dataset.section !== bSetTab) {
+      main.dataset.section = bSetTab;
+      main.parentNode.scrollTop = 0;
+      if (!reducedMotion.matches) main.animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:160,easing:'ease-out'});
+    }
+
+    if (bSetTab === 'shortcuts') {
+      const rows = [
+        ['⌘N','新建会话','New session'],['⌘W','关闭窗格或标签','Close pane or tab'],['⇧⌘T','重新打开关闭的标签','Reopen closed tab'],
+        ['⌘1 – ⌘4','选择窗格或标签','Select pane or tab'],['⌘[ / ⌘]','上一个或下一个窗格','Previous or next pane'],
+        ['⌘D','分屏','Split pane'],['⌘\\','显示或隐藏侧栏','Toggle sidebar'],['⌘F','搜索当前页面','Search this page'],['⌘,','设置','Settings']
+      ];
+      main.innerHTML = `<div class="bw-set-group">${rows.map(([key,zh,eng]) =>
+        `<div class="bw-set-row">${t(zh,eng)}<kbd>${key}</kbd></div>`).join('')}</div>`;
+      return;
+    }
 
     if (bSetTab === 'extensions') {
-      const rows = networks.map(([id, , , zh, english]) => [id, t(zh, english)]);
-      rows.push(['JumpServer', t('在右侧窗格预览托管的 RDP 会话', 'Preview a managed RDP session in the right pane')]);
-      main.innerHTML = `<strong>${t('拓展功能', 'Extensions')}</strong>
-        <span>${t('新安装时默认关闭。此演示已开启 Tailscale 和 JumpServer。', 'Off on a fresh install. This demo starts with Tailscale and JumpServer enabled.')}</span>
-        <div class="bw-set-group">${rows.map(([id, note]) => `
-          <div class="bw-set-row"><div><strong>${id}</strong><small>${note}</small></div>
-            <button class="bw-switch" aria-label="${id}" data-extension="${id}" aria-pressed="${enabled.has(id)}"></button>
-          </div>`).join('')}</div>`;
+      const extensionRow = (id,note) => {
+        const count = bGateways.filter(g => g.proto === id).length;
+        const info = count ? `<small>${t(count+' 个网关', count+(count === 1 ? ' gateway' : ' gateways'))}</small>` : '';
+        return `<div class="bw-set-row">${extensionIcon(id)}
+          <div><strong>${id}</strong><small>${note}</small>${info}</div>
+          <button class="bw-switch" aria-label="${id}" data-extension="${id}" aria-pressed="${enabled.has(id)}"></button></div>`;
+      };
+      main.innerHTML = `<section><h4>${t('隧道与组网','Tunnels and networks')}</h4>
+        <div class="bw-set-group">${networks.map(([id,,,zh,eng]) => extensionRow(id,t(zh,eng))).join('')}</div></section>
+        <section><h4>${t('堡垒机与托管资产','Bastions and managed assets')}</h4>
+        <div class="bw-set-group">${extensionRow('JumpServer',t('登录 JumpServer 并访问授权的 SSH、RDP 和 VNC 资产','Sign in to JumpServer to access authorized SSH, RDP and VNC assets'))}</div></section>`;
       all('[data-extension]').forEach(button => button.onclick = () => {
         const id = button.dataset.extension;
-        if (enabled.has(id)) enabled.delete(id);
-        else enabled.add(id);
-        button.setAttribute('aria-pressed', String(enabled.has(id)));
-        if (id === 'JumpServer') {
-          const select = $('#bp2-protocol');
-          if (!enabled.has(id) && select.value === id) {
-            select.value = 'SSH';
-            bSplitOpen = false;
-            bMaxPane = 0;
-            focusPane(1);
-            syncPaneLayout();
+        const toggle = () => {
+          if (enabled.has(id)) enabled.delete(id);
+          else enabled.add(id);
+          button.setAttribute('aria-pressed', String(enabled.has(id)));
+          if (id === 'JumpServer') {
+            if (!enabled.has(id)) workspace.disconnectManaged();
+            renderHostTree();
           }
-          const managed = select.querySelector('option[value="JumpServer"]');
-          managed.hidden = managed.disabled = !enabled.has(id);
-          renderSecondPane();
-        }
-        showBToast(enabled.has(id)
-          ? t(`已启用 ${id}`, `${id} enabled`)
-          : t(`已关闭 ${id}，保留配置`, `${id} disabled. Settings kept.`));
+        };
+        if (enabled.has(id) && ((id === 'JumpServer' && workspace.connected.some(s => s.host.protocol === id)) || bGateways.some(g => g.proto === id))) {
+          openDemoDialog(t('关闭 ','Disable ') + id + t('？','?'),
+            `<p>${t('相关连接会断开，已保存的配置会保留。','Related sessions will disconnect. Saved settings will be kept.')}</p>`,t('关闭','Disable'),toggle);
+        } else toggle();
       });
       return;
     }
+
 
     if (bSetTab === 'terminal') {
       const s = bSchemes[activeSchemeIdx()];
@@ -2135,9 +2831,8 @@
       const optList = bSchemes.map((sc, i) => `<option value="${i}">${sc.name}</option>`).join('');
 
       main.innerHTML =
-        `<div><div style="font-size:15px;font-weight:620">${t('终端', 'Terminal')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('配色、背景、字体与光标 · 修改立即同步到「混合分屏」', 'Palette, background, font and cursor · Applies live to Split Terminal')}</div></div>` +
-        `<div class="bw-set-group"><div class="bw-prev-head"><span>${t('预览', 'Preview')}</span><span class="mono">${s.name} · ${bTermFont} ${(bTermSize + 2).toFixed(1)} / 20 · ${curName}</span></div>` +
-        `<div id="bset-preview" style="border-radius:7px;padding:12px 14px;font-family:var(--bw-term-font,var(--mono));font-size:${bTermSize + 0.5}px;line-height:1.65;white-space:pre-wrap;border:1px solid var(--bw-border);background:${bg};color:${fg}">` +
+        `<div class="bw-set-group"><div class="bw-prev-head"><span>${t('预览', 'Preview')}</span><span class="mono">${s.name} · ${bTermFont} ${(bTermSize).toFixed(1)} / 20 · ${curName}</span></div>` +
+        `<div id="bset-preview" style="border-radius:7px;padding:12px 14px;font-family:var(--bw-term-font,var(--mono));font-size:${bTermSize}px;line-height:1.65;white-space:pre-wrap;border:1px solid var(--bw-border);background:${bg};color:${fg}">` +
         `<span style="color:${s.p2}">deploy@prod-web-01</span>:<span style="color:${s.p4}">/srv/app</span>$ git status -sb\n<span style="color:${s.p2}">## main...origin/main</span>\n <span style="color:${s.p3}">M</span> config/nginx.conf\n<span style="color:${s.p1}">??</span> scripts/backup.sh\n<span style="color:${s.p2}">deploy@prod-web-01</span>:<span style="color:${s.p4}">/srv/app</span>$${curHtml}</div></div>` +
         `<div class="bw-set-group"><div class="bw-set-row" style="border-top:0;padding-top:0"><strong>${t('配色方案', 'Color Schemes')}</strong>` +
         `<div class="bw-seg"><button type="button" data-smode="follow" aria-pressed="${bSchemeMode === 'follow'}">${t('跟随应用明暗', 'Follow theme')}</button><button type="button" data-smode="fixed" aria-pressed="${bSchemeMode === 'fixed'}">${t('固定一种', 'Fixed')}</button></div></div>` +
@@ -2155,7 +2850,7 @@
         `</div>` +
         `<div class="bw-set-group">` +
         `<div class="bw-set-row"><div><strong>${t('终端背景', 'Background')}</strong><small>${t('使用配色自带底色或与窗口卡片融为一体', 'Use palette background or match window card')}</small></div><div class="bw-seg"><button type="button" data-tbg="scheme" aria-pressed="${bTermBgMode === 'scheme'}">${t('配色自带', 'Palette')}</button><button type="button" data-tbg="card" aria-pressed="${bTermBgMode === 'card'}">${t('与卡片一致', 'Match card')}</button></div></div>` +
-        `<div class="bw-set-row"><div><strong>${t('字体与字号', 'Font & Size')}</strong></div><div style="display:flex;align-items:center;gap:8px"><select class="bw-select" id="bset-font-sel"><option value="JetBrains Mono">JetBrains Mono</option><option value="SF Mono">SF Mono</option><option value="Fira Code">Fira Code</option></select><div class="bw-stepper"><button type="button" id="bset-sz-dec">−</button><span class="mono" style="min-width:34px;text-align:center">${(bTermSize + 2).toFixed(1)}</span><button type="button" id="bset-sz-inc">+</button></div></div></div>` +
+        `<div class="bw-set-row"><div><strong>${t('字体与字号', 'Font & Size')}</strong></div><div style="display:flex;align-items:center;gap:8px"><select class="bw-select" id="bset-font-sel"><option value="JetBrains Mono">JetBrains Mono</option><option value="SF Mono">SF Mono</option><option value="Fira Code">Fira Code</option></select><div class="bw-stepper"><button type="button" id="bset-sz-dec">−</button><span class="mono" style="min-width:34px;text-align:center">${(bTermSize).toFixed(1)}</span><button type="button" id="bset-sz-inc">+</button></div></div></div>` +
         `<div class="bw-set-row"><div><strong>${t('光标样式', 'Cursor Style')}</strong></div><div class="bw-seg"><button type="button" data-tcur="block" aria-pressed="${bTermCursor === 'block'}">${t('块状', 'Block')}</button><button type="button" data-tcur="bar" aria-pressed="${bTermCursor === 'bar'}">${t('竖线', 'Bar')}</button><button type="button" data-tcur="underline" aria-pressed="${bTermCursor === 'underline'}">${t('下划线', 'Underline')}</button></div></div>` +
         `</div>`;
 
@@ -2174,13 +2869,12 @@
       $('#bset-font-sel').value = bTermFont;
       $('#bset-font-sel').onchange = e => { bTermFont = e.target.value; applyBScheme(); };
       $('#bset-sz-dec').onclick = () => { bTermSize = Math.max(9.5, +(bTermSize - 0.5).toFixed(1)); applyBScheme(); };
-      $('#bset-sz-inc').onclick = () => { bTermSize = Math.min(13.5, +(bTermSize + 0.5).toFixed(1)); applyBScheme(); };
+      $('#bset-sz-inc').onclick = () => { bTermSize = Math.min(24, +(bTermSize + 0.5).toFixed(1)); applyBScheme(); };
       return;
     }
 
     if (bSetTab === 'appearance') {
       main.innerHTML =
-        `<div><div style="font-size:15px;font-weight:620">${t('外观', 'Appearance')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('切换窗口主题会同步更新整页预览效果', 'Switching theme updates the full preview live')}</div></div>` +
         `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('主题模式', 'Theme Mode')}</strong><small>${t('浅色与深色分别使用独立优化的配色层级', 'Tuned light and dark color hierarchies')}</small></div><div class="bw-seg"><button type="button" data-apptheme="light" aria-pressed="${theme === 'light'}">${t('浅色', 'Light')}</button><button type="button" data-apptheme="dark" aria-pressed="${theme === 'dark'}">${t('深色', 'Dark')}</button></div></div>` +
         `<div class="bw-set-row"><div><strong>${t('界面语言', 'Language')}</strong></div><div class="bw-seg"><button type="button" data-applang="zh" aria-pressed="${!en}">简体中文</button><button type="button" data-applang="en" aria-pressed="${en}">English</button></div></div></div>`;
       all('[data-apptheme]').forEach(b => b.onclick = () => chooseTheme(b.dataset.apptheme));
@@ -2190,7 +2884,7 @@
 
     if (bSetTab === 'general') {
       const label = t('启动时恢复会话', 'Restore sessions on launch');
-      main.innerHTML = `<strong>${t('通用', 'General')}</strong>
+      main.innerHTML = `
         <div class="bw-set-group"><div class="bw-set-row"><div><strong>${label}</strong>
           <small>${t('恢复上次的布局，手动连接后继续工作。', 'Restore the layout and reconnect manually.')}</small></div>
           <button class="bw-switch" id="bset-restore" aria-label="${label}" aria-pressed="${bRestoreTabs}"></button>
@@ -2201,7 +2895,6 @@
 
     if (bSetTab === 'transfers') {
       main.innerHTML =
-        `<div><div style="font-size:15px;font-weight:620">${t('文件传输', 'Transfers')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('SFTP / FTP / FTPS 并发队列策略', 'SFTP / FTP / FTPS queue policy')}</div></div>` +
         `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('最大并发任务数', 'Max concurrent transfers')}</strong><small>${t('限制同时运行的传输任务数', 'Limit simultaneous transfers')}</small></div><div class="bw-stepper"><button type="button" id="bset-c-dec">−</button><span class="mono">${bSetMaxConc}</span><button type="button" id="bset-c-inc">+</button></div></div>` +
         `<div class="bw-set-row"><div><strong>${t('同名文件冲突', 'On file conflict')}</strong></div><span style="color:var(--bw-sec)">${t('每次询问', 'Ask every time')}</span></div></div>`;
       $('#bset-c-dec').onclick = () => { bSetMaxConc = Math.max(1, bSetMaxConc - 1); renderSettingsView(); };
@@ -2211,7 +2904,6 @@
 
     if (bSetTab === 'vault') {
       main.innerHTML =
-        `<div><div style="font-size:15px;font-weight:620">${t('密钥与凭据', 'Vault & Keys')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('本地加密 Vault · 零云端同步、零遥测', 'Local encrypted Vault · Zero cloud sync, zero telemetry')}</div></div>` +
         `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('应用启动密码锁', 'Startup master password')}</strong><small>${t('打开 Burrow 时输入主密码解锁本地密钥库', 'Unlock local vault with master password on launch')}</small></div><button class="bw-switch" id="bset-vlock" aria-pressed="${bSetVaultLock}"></button></div>` +
         `<div class="bw-set-row"><div><strong>${t('加密算法', 'Cipher')}</strong></div><span class="mono" style="color:var(--bw-sec)">XChaCha20-Poly1305</span></div>` +
         `<div class="bw-set-row"><div><strong>${t('托管私钥', 'Managed keys')}</strong></div><span class="mono" style="color:var(--bw-sec)">3 keys (ed25519)</span></div></div>`;
@@ -2220,7 +2912,6 @@
     }
 
     main.innerHTML =
-      `<div><div style="font-size:15px;font-weight:620">${t('关于 Burrow', 'About Burrow')}</div><div style="font-size:11.5px;color:var(--bw-sec);margin-top:2px">${t('原生远程工作区', 'Native remote workspace')}</div></div>` +
       `<div class="bw-set-group"><div class="bw-set-row"><span>${t('当前版本', 'Version')}</span><span class="mono">v${release}</span></div>` +
       `<div class="bw-set-row"><span>${t('开源协议', 'License')}</span><span class="mono">MIT</span></div>` +
       `<div class="bw-set-row"><span>GitHub</span><a href="${repo}" style="color:var(--bw-blue-txt)">zeroy1024/Burrow ↗</a></div></div>`;
@@ -2228,17 +2919,80 @@
   all('#bw-set-list .bw-set-item').forEach(btn => btn.onclick = () => { bSetTab = btn.dataset.settab; renderSettingsView(); renderSimLaunchCard(); });
   $('#bw-set-search').oninput = e => { bSetQuery = e.target.value; renderSettingsView(); };
 
-  // Match the desktop shortcuts while the demo has focus.
+  // Clone the samples together to preserve shared host, file and upstream gateway references.
+  const initialDemo = structuredClone({
+    allHosts, desktopHosts, remoteGroups, fileGroups, sidebarWidths, hostForwards,
+    bFwdOpen, bStatsOpen, bSiderOpen, bFileSiderOpen, bGwSiderOpen, bFwdHeight,
+    bSysUptimeSec, bNetDown, bNetUp, bFileSite, bFileTabs, localFs, localRoot, remoteFs,
+    bSchemeMode, bLightScheme, bDarkScheme, bFixedScheme, bTermBgMode, bTermFont, bTermSize, bTermCursor,
+    bSetTab, bSetVaultLock, bRestoreTabs, bSetMaxConc, enabled, bGateways, bGwIdx, bGwDefaultExit,
+    mcpPort, bMcpOn, bMcpTab, bMcpSession, bMcpPending, bMcpCalls, bMcpBlocks, bMcpUptimeSec, bApRemainSec,
+    bMcpKeys, bMcpPolicies, bMcpSessions, bMcpSessionLogs, bMcpAudit
+  });
+
+  function resetDemo() {
+    if (mcpMask.classList.contains('open')) dismissMcpDialog();
+    ({
+      allHosts, desktopHosts, remoteGroups, fileGroups, sidebarWidths, hostForwards,
+      bFwdOpen, bStatsOpen, bSiderOpen, bFileSiderOpen, bGwSiderOpen, bFwdHeight,
+      bSysUptimeSec, bNetDown, bNetUp, bFileSite, bFileTabs, localFs, localRoot, remoteFs,
+      bSchemeMode, bLightScheme, bDarkScheme, bFixedScheme, bTermBgMode, bTermFont, bTermSize, bTermCursor,
+      bSetTab, bSetVaultLock, bRestoreTabs, bSetMaxConc, enabled, bGateways, bGwIdx, bGwDefaultExit,
+      mcpPort, bMcpOn, bMcpTab, bMcpSession, bMcpPending, bMcpCalls, bMcpBlocks, bMcpUptimeSec, bApRemainSec,
+      bMcpKeys, bMcpPolicies, bMcpSessions, bMcpSessionLogs, bMcpAudit
+    } = structuredClone(initialDemo));
+    selectedHost = selectedSite = dragEntry = null;
+    bHostQuery = bFileQuery = bGwQuery = bSetQuery = auditHost = '';
+    for (const id of ['host', 'file', 'gw', 'set']) $('#bw-' + id + '-search').value = '';
+    foldedGateways.clear();
+    fileSessions.clear();
+    transferId = 0;
+    queueFilter = 'total';
+    if (fileGrid.classList.contains('local-closed')) $('#bf-toggle-local').click();
+    if (fileDock.classList.contains('collapsed')) $('#bq-collapse').click();
+    fileGrid.style.removeProperty('--file-split');
+    fileDock.parentElement.style.removeProperty('--dock-size');
+    $('#bw-fwd-card').style.removeProperty('--fwd-h');
+    focusFiles('remote');
+    winEl.querySelectorAll('.bw-scroll, .bw-tabs, .bw-stats').forEach(el => el.scrollTo(0, 0));
+
+    switchBView('ssh');
+    termSizeObserver.disconnect();
+    applyBScheme(false);
+    renderHostTree();
+    workspace.reset(getHost('atlas-api'), desktopHosts[0]);
+    renderTitleTabs();
+    renderBFiles();
+    renderBQueue();
+    renderBGateways();
+    renderBMcp();
+    renderSettingsView();
+    renderApTimer();
+    showBToast(t('已重置演示', 'Demo reset'));
+  }
+
   window.addEventListener('keydown', e => {
-    const inWin = simFsOpen || winEl.contains(document.activeElement);
-    if (!inWin) return;
-    const paneShortcut = e.metaKey || e.altKey;
-    if (paneShortcut && e.key === '1' && bView === 'ssh') { e.preventDefault(); focusPane(1, true); }
-    else if (paneShortcut && e.key === '2' && bView === 'ssh') { e.preventDefault(); if (!bSplitOpen) { bSplitOpen = true; bMaxPane = 0; syncPaneLayout(); } focusPane(2, true); }
-    else if ((e.metaKey || (e.ctrlKey && e.shiftKey)) && e.key.toLowerCase() === 'f') {
-      const target = bView === 'ssh' ? $('#bw-host-search') : bView === 'files' ? $('#bw-file-search') : bView === 'gateway' ? $('#bw-gw-search') : bView === 'themes' ? $('#bw-set-search') : null;
-      if (target) { e.preventDefault(); target.focus(); target.select(); }
-    }
+    if (e.defaultPrevented || (!simFsOpen && !winEl.contains(document.activeElement)) || !demoDialog.hidden || mcpMask.classList.contains('open')) return;
+    const cmd = e.metaKey || (e.ctrlKey && e.shiftKey);
+    const key = e.key.toLowerCase();
+    if (cmd && e.altKey && ['1','2'].includes(key)) switchBView(key === '1' ? 'ssh' : 'files');
+    else if (cmd && key === ',') switchBView('themes');
+    else if (cmd && key === '\\' && sidebars[bView]) $('#bw-toggle-sider').click();
+    else if (cmd && key === 'f') {
+      const target = $({ssh:'#bw-host-search',files:'#bw-file-search',gateway:'#bw-gw-search',themes:'#bw-set-search'}[bView] || '#none');
+      if (!target) return;
+      if (target.closest('[inert]')) $('#bw-toggle-sider').click();
+      target.focus({preventScroll:true});
+      target.select();
+    } else if (bView !== 'ssh') return;
+    else if ((e.metaKey || e.altKey) && /^[1-4]$/.test(key)) workspace.shortcut(key);
+    else if (cmd && (key === '[' || key === ']')) workspace.shortcut(key);
+    else if (cmd && key === 'd') workspace.shortcut('split');
+    else if (cmd && key === 'w') workspace.shortcut('close');
+    else if (cmd && e.shiftKey && key === 't') workspace.shortcut('reopen');
+    else if (cmd && key === 'n') connectDialog(false);
+    else return;
+    e.preventDefault();
   });
 
   /* ======================================================
@@ -2271,14 +3025,22 @@
     $('#theme-btn').textContent = theme === 'dark' ? (en ? 'Light' : '浅色') : (en ? 'Dark' : '深色');
     $('#bs-cores').textContent = en ? '8 cores' : '8 核';
     $('#bs-peak').textContent = t('峰值 ', 'Peak ') + Math.max(...bWave) + '%';
-    renderWorkflow();
-    preloadShots();
-    if (dlg.open) setShot(dlgImg, dlg.dataset.shot);
+    for (const area of previewAreas) {
+      if (area.hasAttribute('data-nearby')) loadPreview(area);
+      else {
+        // Don't flash a previously loaded theme or language on a fast scroll.
+        area.querySelectorAll('img[src]').forEach(img => img.removeAttribute('src'));
+        if (area === wfViewport) wfCurrentSrc = '';
+      }
+    }
+    if (dlg.open) setShot(dlgImg, dlg.dataset.shot, true);
     renderPillars();
-    renderSecondPane();
-    syncPaneLayout();
-    selectBHost(bHostId);
-    renderBFwds();
+    closePopup();
+    closeDemoDialog();
+    renderHostTree();
+    applyBScheme(false);
+    workspace.render();
+    renderTitleTabs();
     renderBFiles();
     renderBQueue();
     renderBGateways();
@@ -2287,11 +3049,11 @@
     renderApTimer();
     syncResponsivePanels();
     if (simFsOpen) layoutFsStage();
-    requestAnimationFrame(() => { moveRailPill(); syncAllGlides(); window.BurrowMatrix?.rebuild(); });
+    requestAnimationFrame(() => { syncAllGlides(); window.BurrowMatrix?.rebuild(); });
     if (retype) startTypewriter();
   }
 
-  $('#lang-btn').onclick = () => { en = !en; renderAll(true); };
+  $('#lang-btn').onclick = () => { en = !en; renderAll(); };
   function chooseTheme(next) {
     followSystem = false;
     theme = next;
@@ -2305,17 +3067,77 @@
   });
 
   const more = $('#more-dl'), pop = $('#dl-pop');
-  more.onclick = e => { e.stopPropagation(); const open = pop.hidden; pop.hidden = !open; more.setAttribute('aria-expanded', String(open)); };
-  document.addEventListener('click', () => {
-    pop.hidden = true; more.setAttribute('aria-expanded', 'false');
-    if ($('#bgw-exit-pop')) { $('#bgw-exit-pop').hidden = true; $('#bgw-exit-btn')?.setAttribute('aria-expanded', 'false'); }
+  // Keep the list outside the clipped hero and position it in viewport coordinates.
+  document.body.append(pop);
+  function closeDownloads() {
+    pop.hidden = true;
+    more.setAttribute('aria-expanded', 'false');
+  }
+  function placeDownloads() {
+    if (pop.hidden) return;
+    const rect = more.closest('.picker').getBoundingClientRect();
+    const top = $('#topbar').getBoundingClientRect().bottom + 8;
+    const bottom = (window.visualViewport?.height || window.innerHeight) - 12;
+    if (rect.bottom <= top || rect.top >= bottom) return closeDownloads();
+    const below = bottom - rect.bottom - 8;
+    const above = rect.top - top - 8;
+    const up = below < pop.scrollHeight + 2 && above > below;
+    pop.style.maxHeight = (up ? above : below) + 'px';
+    pop.style.top = (up ? rect.top - 8 - pop.offsetHeight : rect.bottom + 8) + 'px';
+    pop.style.left = Math.max(12, Math.min(rect.left, root.clientWidth - pop.offsetWidth - 12)) + 'px';
+  }
+  function openDownloads() {
+    pop.hidden = false;
+    more.setAttribute('aria-expanded', 'true');
+    placeDownloads();
+    pop.scrollTop = 0;
+  }
+  more.onclick = () => pop.hidden ? openDownloads() : closeDownloads();
+  pop.onclick = e => { if (e.target.closest('a')) closeDownloads(); };
+  function dismissDownloads(e) {
+    if (!pop.hidden && !more.contains(e.target) && !pop.contains(e.target)) closeDownloads();
+  }
+  document.addEventListener('pointerdown', dismissDownloads);
+  document.addEventListener('focusin', dismissDownloads);
+  window.addEventListener('scroll', placeDownloads, { passive: true });
+  window.addEventListener('resize', placeDownloads);
+  window.visualViewport?.addEventListener('resize', placeDownloads);
+  document.addEventListener('keydown', e => {
+    if (pop.hidden) {
+      if (e.target !== more || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+      openDownloads();
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeDownloads();
+      more.focus({ preventScroll: true });
+      return;
+    }
+    const links = [...pop.querySelectorAll('a')];
+    const i = links.indexOf(e.target);
+    if (e.key === 'Tab') {
+      // Preserve the tab order the links would have inside the picker.
+      if (e.target === more && !e.shiftKey) {
+        e.preventDefault();
+        links[0].focus();
+      } else if ((e.shiftKey && i === 0) || (!e.shiftKey && i === links.length - 1)) {
+        if (e.shiftKey) e.preventDefault();
+        closeDownloads();
+        more.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const next = { ArrowDown: (i + 1) % links.length, ArrowUp: i <= 0 ? links.length - 1 : i - 1, Home: 0, End: links.length - 1 };
+    if (!Object.hasOwn(next, e.key)) return;
+    e.preventDefault();
+    links[next[e.key]].focus();
   });
 
   const dlg = $('#lightbox'), dlgImg = $('#dlg-img'), dlgTitle = $('#dlg-title');
   function openBox(key, title) {
     dlg.dataset.shot = key;
-    setShot(dlgImg, key);
-    dlgTitle.textContent = title;
+    setShot(dlgImg, key, true);
+    dlgTitle.textContent = dlgImg.alt = title;
     dlg.showModal();
   }
   $('#wf-viewport').onclick = () => {
@@ -2326,6 +3148,7 @@
   $('#dlg-close').onclick = () => dlg.close();
   dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
 
+  workspace.open(getHost('atlas-api'),desktopHosts[0]);
   renderAll(true);
   syncHeroWithScroll(window.scrollY);
 })();

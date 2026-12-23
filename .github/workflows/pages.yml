@@ -6,8 +6,11 @@ on:
     paths:
       - 'website/**'
       - 'desktop/assets/icon.png'
+      - 'desktop/internal/views/gateway/logos/**'
+      - 'desktop/internal/views/catalog/jumpserver.svg'
       - 'docs/screenshots/readme/**'
       - 'tools/build/pages.py'
+      - 'tools/build/pages-previews.go'
       - '.github/workflows/pages.yml'
   release:
     types: [published]
@@ -38,8 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          node --check website/app.js
-          node --check website/landscape.js
+          for script in website/*.js; do node --check "$script"; done
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             | jq -s 'add | map(select(.draft == false)) | max_by(.published_at)' \
             | python3 -B tools/build/pages.py "$RUNNER_TEMP/site"
