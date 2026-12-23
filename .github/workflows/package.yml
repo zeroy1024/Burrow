@@ -10,6 +10,16 @@ on:
         description: 已存在的版本标签，例如 v0.1.2
         required: true
         type: string
+      macos_runner:
+        description: macOS 构建节点（auto 读取仓库变量 BURROW_MACOS_RUNNER，默认自托管 Mac mini）
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - self-hosted
+          - macos-26
+          - macos-15-intel
 
 permissions:
   contents: read
@@ -28,6 +38,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       revision: ${{ steps.release-rules.outputs.revision }}
+      macos_runs_on: ${{ steps.release-rules.outputs.macos_runs_on }}
+      macos_is_self_hosted: ${{ steps.release-rules.outputs.macos_is_self_hosted }}
     defaults:
       run:
         shell: bash
@@ -43,13 +55,36 @@ jobs:
         id: release-rules
         env:
           BURROW_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          BURROW_MACOS_RUNNER_INPUT: ${{ inputs.macos_runner }}
+          BURROW_MACOS_RUNNER_VAR: ${{ vars.BURROW_MACOS_RUNNER }}
         run: |
           git show "$BURROW_WORKFLOW_REVISION:tools/check/repo_rules.py" > "$RUNNER_TEMP/burrow-repo-rules.py"
           python3 -B "$RUNNER_TEMP/burrow-repo-rules.py" --tag "$BURROW_RELEASE_TAG"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             python3 -B "$RUNNER_TEMP/burrow-repo-rules.py" --github
           fi
+          runner_choice="$BURROW_MACOS_RUNNER_INPUT"
+          if [ -z "$runner_choice" ] || [ "$runner_choice" = "auto" ]; then
+            runner_choice="${BURROW_MACOS_RUNNER_VAR:-self-hosted}"
+          fi
+          case "$runner_choice" in
+            self-hosted)
+              macos_runs_on='["self-hosted","macOS","ARM64","burrow-release"]'
+              macos_is_self_hosted='true'
+              ;;
+            macos-26|macos-15|macos-15-intel)
+              macos_runs_on="[\"$runner_choice\"]"
+              macos_is_self_hosted='false'
+              ;;
+            *)
+              echo "Unsupported macOS runner: $runner_choice" >&2
+              exit 1
+              ;;
+          esac
+          echo "Selected macOS runner: $macos_runs_on"
           printf 'revision=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf 'macos_runs_on=%s\n' "$macos_runs_on" >> "$GITHUB_OUTPUT"
+          printf 'macos_is_self_hosted=%s\n' "$macos_is_self_hosted" >> "$GITHUB_OUTPUT"
 
       - name: 扫描当前文件与 Git 历史
         env:
@@ -470,7 +505,7 @@ jobs:
   macos:
     name: macOS 双架构原生库、三架构签名与 DMG
     needs: verify-rules
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.verify-rules.outputs.macos_runs_on) }}
     timeout-minutes: 45
     defaults:
       run:
@@ -488,7 +523,22 @@ jobs:
 
       - name: 配置 Go 缓存目录
         run: |
-          printf 'GOCACHE=%s/burrow-go-build\nGOMODCACHE=%s/burrow-go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          if [ -n "${BURROW_LOCAL_CACHE_DIR:-}" ]; then
+            mkdir -p "$BURROW_LOCAL_CACHE_DIR/go-build" "$BURROW_LOCAL_CACHE_DIR/go-mod"
+            cache_kb="$(du -sk "$BURROW_LOCAL_CACHE_DIR" | awk '{print $1}')"
+            if [ "${cache_kb:-0}" -gt 8388608 ]; then
+              echo "Local cache (${cache_kb} KiB) exceeds 8 GiB limit; pruning Go build and module caches"
+              chmod -R u+w "$BURROW_LOCAL_CACHE_DIR/go-mod" 2>/dev/null || true
+              rm -rf "$BURROW_LOCAL_CACHE_DIR/go-build" "$BURROW_LOCAL_CACHE_DIR/go-mod"
+              mkdir -p "$BURROW_LOCAL_CACHE_DIR/go-build" "$BURROW_LOCAL_CACHE_DIR/go-mod"
+            fi
+            if [ -d "$HOME/runner/_diag" ]; then
+              find "$HOME/runner/_diag" -type f -mtime +30 -delete 2>/dev/null || true
+            fi
+            printf 'GOCACHE=%s/go-build\nGOMODCACHE=%s/go-mod\n' "$BURROW_LOCAL_CACHE_DIR" "$BURROW_LOCAL_CACHE_DIR" >> "$GITHUB_ENV"
+          else
+            printf 'GOCACHE=%s/burrow-go-build\nGOMODCACHE=%s/burrow-go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          fi
 
       - name: 准备项目工具链
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5
@@ -548,6 +598,7 @@ jobs:
           key: native-openssl-v1-darwin-all-${{ hashFiles('native/rdp/openssl.py') }}
 
       - name: 缓存 Go 模块
+        if: needs.verify-rules.outputs.macos_is_self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-mod
@@ -556,6 +607,7 @@ jobs:
             gomod-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: 缓存 Go 编译产物
+        if: needs.verify-rules.outputs.macos_is_self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/burrow-go-build
@@ -591,7 +643,7 @@ jobs:
             (cd core && GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go test -tags rdptls -c -o "$RUNNER_TEMP/rdp-amd64.test" ./internal/infra/rdp)
             BURROW_RDP_LIB="$PWD/desktop/resources/darwin-amd64/burrow_rdp.dylib" arch -x86_64 "$RUNNER_TEMP/rdp-amd64.test" -test.run "^TestOpenSSL" -test.count=1
           else
-            echo "Rosetta 2 unavailable on macos-26; Intel TestOpenSSL is covered by check.yml macos-amd64"
+            echo "Rosetta 2 unavailable on this macOS runner; Intel TestOpenSSL is covered by check.yml macos-amd64"
           fi
 
       - name: 导入固定签名身份
@@ -616,6 +668,21 @@ jobs:
           rm -f "$burrow_certificate"
           security set-key-partition-list -S apple-tool:,apple: -s \
             -k "$burrow_keychain_password" "$burrow_keychain"
+          python3 - "$RUNNER_TEMP/orig-keychains.json" "$RUNNER_TEMP/orig-default-keychain.json" <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          list_out = subprocess.run(["security", "list-keychains", "-d", "user"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+          keychains = re.findall(r'"([^"]+)"', list_out.stdout) if list_out.returncode == 0 else []
+          Path(sys.argv[1]).write_text(json.dumps(keychains), encoding="utf-8")
+
+          def_out = subprocess.run(["security", "default-keychain", "-d", "user"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+          default_kc = re.findall(r'"([^"]+)"', def_out.stdout) if def_out.returncode == 0 else []
+          Path(sys.argv[2]).write_text(json.dumps(default_kc[0] if default_kc else None), encoding="utf-8")
+          PY
           security list-keychains -d user -s "$burrow_keychain"
           security default-keychain -d user -s "$burrow_keychain"
           python3 tools/build/setup-macos-signing.py --check
@@ -710,12 +777,32 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: 清理临时签名钥匙串
+      - name: 清理临时签名钥匙串与自托管工作区残留
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/burrow-signing.p12"
+          python3 - "$RUNNER_TEMP/orig-keychains.json" "$RUNNER_TEMP/orig-default-keychain.json" "$RUNNER_TEMP/burrow-signing.keychain-db" <<'PY'
+          import json
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          list_file, def_file, temp_kc = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+          if list_file.is_file():
+              orig = [p for p in json.loads(list_file.read_text(encoding="utf-8")) if p != temp_kc and Path(p).exists()]
+              if orig:
+                  subprocess.run(["security", "list-keychains", "-d", "user", "-s", *orig], check=False)
+          if def_file.is_file():
+              default_kc = json.loads(def_file.read_text(encoding="utf-8"))
+              if default_kc and default_kc != temp_kc and Path(default_kc).exists():
+                  subprocess.run(["security", "default-keychain", "-d", "user", "-s", default_kc], check=False)
+          PY
+          rm -f "$RUNNER_TEMP/orig-keychains.json" "$RUNNER_TEMP/orig-default-keychain.json"
           if [ -f "$RUNNER_TEMP/burrow-signing.keychain-db" ]; then
             security delete-keychain "$RUNNER_TEMP/burrow-signing.keychain-db" || rm -f "$RUNNER_TEMP/burrow-signing.keychain-db"
+          fi
+          if [ -n "${BURROW_LOCAL_CACHE_DIR:-}" ]; then
+            rm -rf build .cache
           fi
 
   linux:
