@@ -654,6 +654,7 @@ jobs:
           : "${MACOS_CERTIFICATE_BASE64:?Configure the MACOS_CERTIFICATE_BASE64 repository secret}"
           : "${MACOS_CERTIFICATE_PASSWORD:?Configure the MACOS_CERTIFICATE_PASSWORD repository secret}"
           umask 077
+          mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains" "$HOME/Library/Caches"
           burrow_certificate="$RUNNER_TEMP/burrow-signing.p12"
           burrow_keychain="$RUNNER_TEMP/burrow-signing.keychain-db"
           trap 'rm -f "$burrow_certificate"' EXIT
