@@ -918,7 +918,10 @@
   let sidebarWidths = {ssh:defaultSidebar, files:defaultSidebar, gateway:defaultSidebar};
   // The monitor can clamp the SSH sidebar below the saved drag width.
   new ResizeObserver(([{target}]) => {
-    if (target.offsetWidth) $('#bw-tabs').style.setProperty('--sider-width', target.offsetWidth + 'px');
+    // A long tab strip has its own observer higher in the layout tree.
+    requestAnimationFrame(() => {
+      if (target.offsetWidth) $('#bw-tabs').style.setProperty('--sider-width', target.offsetWidth + 'px');
+    });
   }).observe($('#bw-ssh-sider'));
   function syncResponsivePanels() {
     const open = { ssh:bSiderOpen, files:bFileSiderOpen, gateway:bGwSiderOpen };
@@ -1550,7 +1553,6 @@
       const height = target.clientHeight - parseFloat(style.paddingTop);
       const width = target.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       const rows = Math.max(1, Math.floor(height / lineHeight));
-      target.style.setProperty('--terminal-gap', Math.max(0, height - rows * lineHeight) + 'px');
       target.parentNode.querySelector('.bw-pane-dim').textContent = Math.max(1, Math.floor(width / cellWidth)) + ' × ' + rows;
       if (target.dataset.tail === 'true') target.scrollTop = target.scrollHeight;
     }

@@ -310,6 +310,7 @@ await test('Terminal metrics follow the pane and the font preview', async () => 
     const style = getComputedStyle(body);
     check(parseFloat(style.paddingTop) === inset && parseFloat(style.fontSize) === size && parseFloat(style.lineHeight) === line, 'wrong terminal metrics');
     await until(() => $('#bw-pane-1 .bw-pane-dim').textContent.endsWith(' × ' + Math.floor((body.clientHeight - inset) / line)), 'row count includes padding');
+    check(parseFloat(getComputedStyle(body, '::after').height) === (body.clientHeight - inset) % line, 'terminal bottom gap is not aligned to the last full row');
   }
   await checkGrid(2, 13, 19);
   click('#bw-pane-2 [data-close]');

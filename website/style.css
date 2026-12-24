@@ -1077,7 +1077,8 @@ html.sim-fs-lock, html.sim-fs-lock body { overflow: hidden !important; }
 .bw-panes.single .bw-term-body { padding-top:var(--terminal-inset); }
 .bw-term-body .bw-cell { position:absolute; visibility:hidden; white-space:nowrap; }
 .bw-output { white-space:pre-wrap; container:terminal / inline-size; }
-.bw-term-body::after { content:""; display:block; height:var(--terminal-gap,0); }
+/* Match clientHeight rounding without toggling scrollbars inside ResizeObserver. */
+.bw-term-body::after { content:""; display:block; height:mod(round(nearest, 100%, 1px), var(--bw-term-line)); }
 .bw-log-line { display:grid; grid-template-columns:max-content max-content minmax(0,1fr) max-content max-content; column-gap:clamp(1ch,4.6cqw,2.5ch); max-width:46ch; white-space:pre; }
 .bw-log-line > span:first-child { opacity:.56; }
 .bw-log-line > span:nth-child(3) { overflow:hidden; text-overflow:ellipsis; }
