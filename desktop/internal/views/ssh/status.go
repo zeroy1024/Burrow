@@ -526,7 +526,7 @@ func statusCPU(c *ui.Context, t *theme.Theme, metrics app.Metrics, samples []app
 	}
 	ui.Column(c).Gap(t.Space.SM).Children(func() {
 		statusHeading(c, "CPU", cores)
-		ui.Row(c).FillWidth().Gap(t.Space.XS).AlignItems(ui.End).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(t.Space.XS).AlignItems(ui.End).Children(func() {
 			if metrics.CPU == nil {
 				statusFigure(c, t, "—", "", t.Size.StatsValueLarge, 0, t.Font.Weight.Medium, uikit.ToneTertiary)
 			} else {
@@ -559,8 +559,8 @@ func statusCPU(c *ui.Context, t *theme.Theme, metrics app.Metrics, samples []app
 	})
 }
 
-// Move the first reading next to the caption when three readings cannot
-// share the second line. Keep the same precision and two-line footprint.
+// Keep the last two readings together. Wide fallback fonts may need the
+// full panel width below the CPU figure instead of the space beside it.
 func statusLoad(c *ui.Context, t *theme.Theme, metrics app.Metrics) {
 	fields, _, high := app.ParseLoad(metrics.Load, metrics.Cores)
 	load := strings.Join(fields, " ")
@@ -571,25 +571,29 @@ func statusLoad(c *ui.Context, t *theme.Theme, metrics app.Metrics) {
 	if high {
 		props.Tone = uikit.ToneWarning
 	}
-	column := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space.XS).AlignItems(ui.End).
+	column := ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).AlignItems(ui.End).
 		Description(locales.T("messageAverageLoadOverAndMinutes"))
 	type measurement struct {
-		text  string
-		width float32
+		text, pair       string
+		width, pairWidth float32
 	}
 	measured := ui.Local(column, "load-width", func() measurement { return measurement{} })
 	if measured.text != load {
 		font := uikit.TextFont(props.Style)
 		font.Family = t.Font.Family.Mono
-		measured.text = load
+		*measured = measurement{text: load}
 		measured.width, _ = ui.ShapeText(load, font, 0).Size()
+		if len(fields) == 3 {
+			_, measured.pair, _ = strings.Cut(load, " ")
+			measured.pairWidth, _ = ui.ShapeText(measured.pair, font, 0).Size()
+		}
 	}
-	column.Children(func() {
-		ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
+	column.Basis(measured.pairWidth).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
 			statusCaption(c, locales.T("messageLoad")).FontSize(t.Font.Size.Caption3).FontFeatures("")
 			if len(fields) == 3 && measured.width > column.Bounds().W {
 				uikit.Text(c, fields[0], props).FontSize(t.Font.Size.Caption3)
-				load = strings.Join(fields[1:], " ")
+				load = measured.pair
 			}
 		})
 		uikit.Text(c, load, props).FillWidth().TextAlign(ui.End)
