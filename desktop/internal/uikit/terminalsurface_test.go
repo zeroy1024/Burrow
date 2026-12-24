@@ -169,46 +169,42 @@ func TestTerminalGlassKeepsTextReadableOverOutput(t *testing.T) {
 			bg, output := theme.Hex(tc.background), theme.Hex(tc.output)
 			surface := TerminalChrome(bg, light, dark)
 			header, footer := int(surface.Size.PaneHeader), int(surface.Size.PaneStatusBar)
-			for _, inactive := range []float64{0, .5, 1} {
-				paneBackground := theme.Mix(bg, theme.Hex("#000000"), float64(surface.Opacity.InactivePaneTint)*inactive)
-				for _, translucent := range []bool{true, false} {
-					frame := ui.Render(func(c *ui.Context) {
-						// Reverse video passing beneath the bars stresses the same pane
-						// background at each stage of the focus fade.
-						c.Root().Background(Color(output))
-						props := ScrollFadeProps{
-							Height:          float32(header),
-							Background:      Color(paneBackground),
-							Translucent:     translucent,
-							TextBandOpacity: surface.Glass.Fade.TextBandOpacity,
+			for _, translucent := range []bool{true, false} {
+				frame := ui.Render(func(c *ui.Context) {
+					// Test the bar backing over high-contrast reverse video.
+					c.Root().Background(Color(output))
+					props := ScrollFadeProps{
+						Height:          float32(header),
+						Background:      Color(bg),
+						Translucent:     translucent,
+						TextBandOpacity: surface.Glass.Fade.TextBandOpacity,
+					}
+					ScrollFade(c.Key("header"), EdgeTop, props)
+					props.Height = float32(footer)
+					ScrollFade(c.Key("footer"), EdgeBottom, props)
+				}, width, height, scale)
+				for _, band := range []struct {
+					name           string
+					centerY, edgeY int
+					ink            color.NRGBA
+				}{
+					{"header", header / 2, header - 2, surface.Color.Text.Disabled},
+					{"footer", height - footer/2, height - footer + 2, surface.Color.Text.Secondary},
+				} {
+					sample := func(y int) color.NRGBA {
+						return color.NRGBA(frame.RGBAAt(width*scale/2, y*scale))
+					}
+					center := sample(band.centerY)
+					if ratio := theme.Contrast(band.ink, center); ratio < 4.5 {
+						t.Errorf("%s text band, translucent=%t: %v on %v gives %.2f",
+							band.name, translucent, band.ink, center, ratio)
+					}
+					if translucent {
+						if theme.Contrast(output, sample(band.edgeY)) >= theme.Contrast(output, center) {
+							t.Errorf("%s does not reveal more output at the inner edge", band.name)
 						}
-						ScrollFade(c.Key("header"), EdgeTop, props)
-						props.Height = float32(footer)
-						ScrollFade(c.Key("footer"), EdgeBottom, props)
-					}, width, height, scale)
-					for _, band := range []struct {
-						name           string
-						centerY, edgeY int
-						ink            color.NRGBA
-					}{
-						{"header", header / 2, header - 2, surface.Color.Text.Disabled},
-						{"footer", height - footer/2, height - footer + 2, surface.Color.Text.Secondary},
-					} {
-						sample := func(y int) color.NRGBA {
-							return color.NRGBA(frame.RGBAAt(width*scale/2, y*scale))
-						}
-						center := sample(band.centerY)
-						if ratio := theme.Contrast(band.ink, center); ratio < 4.5 {
-							t.Errorf("%s text band, inactive=%g translucent=%t: %v on %v gives %.2f",
-								band.name, inactive, translucent, band.ink, center, ratio)
-						}
-						if translucent {
-							if theme.Contrast(output, sample(band.edgeY)) >= theme.Contrast(output, center) {
-								t.Errorf("%s does not reveal more output at the inner edge", band.name)
-							}
-						} else if center != paneBackground || sample(band.edgeY) != paneBackground {
-							t.Errorf("%s allowed color bleed with translucency disabled", band.name)
-						}
+					} else if center != bg || sample(band.edgeY) != bg {
+						t.Errorf("%s allowed color bleed with translucency disabled", band.name)
 					}
 				}
 			}

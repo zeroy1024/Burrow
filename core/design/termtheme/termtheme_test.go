@@ -15,7 +15,7 @@ func TestBundled(t *testing.T) {
 		}
 	}
 	l, _ := Lookup(DefaultLight)
-	if Hex(l.Background) != "#fbfbfc" || Hex(l.Foreground) != "#4c4f69" || Hex(l.ANSI[4]) != "#1e66f5" {
+	if Hex(l.Background) != "#eff1f5" || l.CursorText != l.Background || Hex(l.Foreground) != "#4c4f69" || Hex(l.ANSI[4]) != "#1e66f5" {
 		t.Fatalf("latte: %s %s %s", Hex(l.Background), Hex(l.Foreground), Hex(l.ANSI[4]))
 	}
 	d, _ := Lookup(DefaultDark)
@@ -176,12 +176,12 @@ func TestModeAndSwitch(t *testing.T) {
 	if got != "Dracula" || Current().Name != DefaultLight {
 		t.Fatal("cancel")
 	}
-	// The terminal fill is always the scheme's own background.
+	// Resolving a scheme preserves its upstream background.
 	if Hex(Resolve(FollowAppTheme(), true).Background) != "#1e1e2e" {
 		t.Fatal("dark follow should fill with Mocha #1e1e2e")
 	}
-	if Hex(Resolve(FollowAppTheme(), false).Background) != "#fbfbfc" {
-		t.Fatal("light follow should fill with Latte override #fbfbfc")
+	if Hex(Resolve(FollowAppTheme(), false).Background) != "#eff1f5" {
+		t.Fatal("light follow should fill with Latte #eff1f5")
 	}
 	if Hex(Resolve(Fixed("Dracula"), false).Background) != "#282a36" {
 		t.Fatal("fixed Dracula in a light app should fill with Dracula bg")

@@ -12,6 +12,63 @@ import (
 	"github.com/zeroy1024/Burrow/core/design/theme"
 )
 
+func TestFirstSessionTabAlignsWithWorkspace(t *testing.T) {
+	base := theme.Current()
+	for _, sidebar := range []float32{base.Size.Sider, 320, 0} {
+		left := base.Size.Rail
+		if sidebar != 0 {
+			left += sidebar + WorkspaceGap
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			Install(c)
+			c.Root().Column()
+			TitleBar(c).FillWidth().Children(func() {
+				TitleBarLeading(c, left)
+				SessionTabs(c, SessionTabsProps{BuildTabs: func(ui.Element) {
+					SessionTab(c, SessionTabProps{Key: "first", Title: "Atlas", Selected: true, ReduceMotion: true})
+				}})
+			})
+		}, 1000, 640)
+		tt.SetTitleBar(ui.TitleBar{Left: 80, Height: base.Size.Titlebar})
+		tt.Frame()
+		tab, ok := tt.Find("Atlas")
+		want := left
+		if sidebar == 0 {
+			want = 80 + base.Size.Titlebar + base.Space.XS + SessionTabsInset(base)
+		}
+		if !ok || tab.X != want || tab.H != base.Size.Control {
+			t.Errorf("sidebar %v: tab %v, want left %v and height %v", sidebar, tab, want, base.Size.Control)
+		}
+	}
+}
+
+func TestLongSessionTabKeepsCloseAndNextTabVisible(t *testing.T) {
+	const name = "production-cluster-database-replica-04.cache.region.example.internal.net"
+	for _, variant := range []SessionTabVariant{SessionTabTerminal, SessionTabFiles} {
+		props := SessionTabProps{
+			Key: name, Title: name, Selected: true, Variant: variant, ReduceMotion: true,
+			CloseLabel: "close", CloseIcon: IconSVG(IconClose),
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			Install(c)
+			c.Root().Row()
+			SessionTabs(c, SessionTabsProps{BuildTabs: func(ui.Element) {
+				tab := SessionTab(c, props)
+				tab.Children(func() { SessionTabContents(c, tab, props) })
+				SessionTab(c, SessionTabProps{Key: "next", Title: "Next", Variant: variant, ReduceMotion: true})
+			}})
+		}, 350, 44)
+		tt.Advance(time.Second)
+		tab, found := tt.Find(name)
+		closeButton, closeFound := tt.Find("close")
+		next, nextFound := tt.Find("Next")
+		if !found || !closeFound || !nextFound || next.W <= 0 || closeButton.W <= 0 ||
+			closeButton.X+closeButton.W > next.X || math.Abs(float64(tab.W-SessionTabWidth(props))) > 1 {
+			t.Fatalf("tab=%v, preview width=%v, close=%v, next=%v", tab, SessionTabWidth(props), closeButton, next)
+		}
+	}
+}
+
 func TestSessionTabsCloseMotion(t *testing.T) {
 	for _, test := range []struct {
 		name    string

@@ -5,6 +5,7 @@ import (
 	"math"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/design/ansi"
 	"github.com/zeroy1024/Burrow/core/design/termtheme"
@@ -60,9 +61,6 @@ const (
 func IndexedColor(index uint8) Color        { return ansi.IndexedColor(index) }
 func RGBColor(r, g, b uint8) Color          { return ansi.RGBColor(r, g, b) }
 func PlainText(groups ...[]TextLine) string { return ansi.PlainText(groups...) }
-func TranscriptNeedsOriginalBackground(lines []TextLine, scheme *termtheme.Scheme) bool {
-	return ansi.NeedsOriginalBackground(lines, scheme)
-}
 
 func resolveUIColor(c Color, scheme *termtheme.Scheme, defaultColor ui.Color) ui.Color {
 	fallback := color.NRGBA{R: defaultColor.R, G: defaultColor.G, B: defaultColor.B, A: defaultColor.A}
@@ -82,14 +80,17 @@ func SpanColors(span TextSpan, scheme *termtheme.Scheme, style TextStyle) (ui.Co
 	if span.Bold && style.BoldIsBright && foreground.Kind() == ColorPalette && foreground.Index() < 8 {
 		foreground = IndexedColor(foreground.Index() + 8)
 	}
-	fg := resolveUIColor(foreground, scheme, uikit.Color(scheme.Foreground))
-	bg := resolveUIColor(span.Background, scheme, style.Background)
+	// Theme-specific inks are defaults. SGR can set a color on a bold run
+	// or inside an OSC 8 link and restore the default with SGR 39.
+	fallback := scheme.Foreground
 	if span.Bold && scheme.Bold != nil {
-		fg = uikit.Color(*scheme.Bold)
+		fallback = *scheme.Bold
 	}
 	if span.Link != "" && scheme.Link != nil {
-		fg = uikit.Color(*scheme.Link)
+		fallback = *scheme.Link
 	}
+	fg := resolveUIColor(foreground, scheme, uikit.Color(fallback))
+	bg := resolveUIColor(span.Background, scheme, style.Background)
 	if span.Reverse {
 		fg, bg = bg, fg
 	}
@@ -97,6 +98,13 @@ func SpanColors(span TextSpan, scheme *termtheme.Scheme, style TextStyle) (ui.Co
 		fg = fg.Alpha(0.5)
 	}
 	return fg, bg
+}
+
+// RichText gives transparent spans a transparent fallback instead of the
+// parent ink. AppendSelection already paints the highlight, so MyGo must
+// not blend a translucent selection a second time.
+func RichText(c *ui.Context, spans ...ui.Span) ui.Element {
+	return ui.RichText(c, spans...).TextColor(ui.Transparent).SelectionColor(ui.Transparent)
 }
 
 // Spans converts line into ui.Span values using scheme and style, highlighting
@@ -162,4 +170,12 @@ func Selection(scope ui.Element) map[uint64]ui.SelectedText {
 		selected[part.ID] = part
 	}
 	return selected
+}
+
+// SetSelectionCopyText lets a virtualized transcript supply the text of
+// paragraphs outside its rendered window for both keyboard and menu copies.
+func SetSelectionCopyText(scope ui.Element, copyText func([]ui.SelectedText) string) {
+	scope.CopyData(func(parts []ui.SelectedText) transfer.Data {
+		return transfer.TextData(copyText(parts))
+	})
 }

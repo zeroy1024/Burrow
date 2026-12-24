@@ -18,6 +18,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/termtheme"
 	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	"github.com/zeroy1024/Burrow/core/domain/workspace"
@@ -1090,7 +1091,7 @@ func TestNestedGroupSidebar(t *testing.T) {
 	v.SetQuery(scope, web.Endpoint.Name)
 	tt.Frame()
 	slots := page.catalogSlots
-	if len(slots) != 4 || slots[0].groupID != root.ID || slots[1].indent != 14 || slots[2].indent != 28 || slots[3].indent != 42 || slots[3].key.hostID != web.ID {
+	if len(slots) != 4 || slots[0].groupID != root.ID || slots[1].indent != 12 || slots[2].indent != 24 || slots[3].indent != 36 || slots[3].key.hostID != web.ID {
 		t.Fatalf("search did not reveal path: %+v", slots)
 	}
 	if v.groupCount(scope, middle) != 1 || v.groupTree().Path[leaf.ID] != "Production / Lab / Machines" {
@@ -1131,6 +1132,60 @@ func TestNestedGroupSidebar(t *testing.T) {
 	}
 }
 
+func TestHostSchemeSelectTracksGlobalMode(t *testing.T) {
+	core := newBootedTestApp(t, nil)
+	v := New(Deps{App: core, Host: &stubShellActions{}})
+	t.Cleanup(v.Close)
+	cfg := core.CatalogSnapshot().TerminalConfig
+	draft := &hostDraft{}
+	view := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.sessionSchemeSelect(c, draft)
+	}, 480, 80)
+	for _, tc := range []struct {
+		mode   termtheme.Mode
+		detail string
+	}{
+		{termtheme.Fixed("Dracula"), "Dracula"},
+		{termtheme.FollowAppTheme(), cfg.FollowLight + " / " + cfg.FollowDark},
+	} {
+		if err := core.UpdateTerminalPrefs(coreapp.TerminalPrefsInput{
+			Mode: tc.mode, Prefs: cfg.Prefs, FollowLight: cfg.FollowLight, FollowDark: cfg.FollowDark,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		view.Frame()
+		if !view.HasText(tc.detail) || draft.termScheme != "" {
+			t.Fatalf("global %q preview = %v, override = %q", tc.mode.String(), view.Texts(), draft.termScheme)
+		}
+	}
+}
+
+func TestCatalogDropAtSharedRowEdge(t *testing.T) {
+	size := theme.Current().Size
+	var slots []catalogSlot
+	y := float32(0)
+	add := func(key catalogKey, group string, height float32) {
+		rect := ui.Rect{Y: y, W: size.Sider, H: height}
+		slots = append(slots, catalogSlot{key: key, groupID: group, rect: rect, headerRect: rect})
+		y += height
+	}
+	add(catalogGroupKey("first"), "first", size.GroupRow)
+	add(catalogGroupKey("second"), "second", size.GroupRow)
+	add(catalogHostKey("host"), "second", size.CatalogRowHeight)
+	add(sourceKey("jumpserver"), "", size.GroupRow)
+	for _, slot := range slots {
+		header := ""
+		if slot.key.kind == catalogGroupDrag {
+			header = slot.groupID
+		}
+		group, hit := catalogHostTarget(slots, ui.Point{X: size.Sider / 2, Y: slot.rect.Y})
+		if group != slot.groupID || hit != header {
+			t.Errorf("y=%v: group=%q header=%q, want %q and %q", slot.rect.Y, group, hit, slot.groupID, header)
+		}
+	}
+}
+
 func TestCatalogTreeDragAndReturn(t *testing.T) {
 	core := newBootedTestApp(t, nil)
 	root, other, _, web, db, _ := seedTestCatalog(t, core.Catalog())
@@ -1166,18 +1221,25 @@ func TestCatalogTreeDragAndReturn(t *testing.T) {
 	if len(slots) != 5 || slots[1].groupID != child.ID || slots[2].key.hostID != db.ID || slots[3].key.hostID != web.ID || slots[4].groupID != other.ID {
 		t.Fatalf("wrong tree order: %+v", slots)
 	}
-	if slots[1].indent != slots[3].indent || slots[0].gap != 0 {
+	if slots[1].indent != slots[3].indent || slots[1].indent != catalogIndent || slots[0].indent != 0 {
 		t.Fatalf("wrong tree alignment: %+v", slots)
 	}
+	for i, rec := range []coreapp.HostRecord{db, web} {
+		slot := slots[2+i]
+		name := locales.Named("uikitLabelWithDetail", "label", rec.Endpoint.Name, "detail", hostSubtitle(rec.Endpoint))
+		if row, ok := tt.AccessByRole(ui.RoleListItem, name); !ok || row.Bounds != slot.rect {
+			t.Fatalf("host %q rendered at %v, drag target %v", name, row.Bounds, slot.rect)
+		}
+	}
 	for i, slot := range slots {
-		want := float32(38)
+		want := float32(40)
 		if slot.key.kind == catalogGroupDrag {
-			want = 26
-			if slot.headerRect.H != want {
+			want = 28
+			if slot.headerRect.H != want || slot.headerRect.Y != slot.rect.Y {
 				t.Fatalf("header hit area %d: %+v", i, slot)
 			}
 		}
-		if slot.rect.H != want || i > 0 && (slot.gap != 2 || slot.rect.Y-slots[i-1].rect.Y != slots[i-1].rect.H+2) {
+		if slot.rect.H != want || i > 0 && slot.rect.Y-slots[i-1].rect.Y != slots[i-1].rect.H {
 			t.Fatalf("wrong row geometry %d: %+v", i, slot)
 		}
 	}
@@ -1204,7 +1266,7 @@ func TestCatalogTreeDragAndReturn(t *testing.T) {
 	} else if d.pillRect.H != v.tokens().Size.ControlLg || d.pillRect.W > uikit.DragPillMaxWidth || d.pillRect.X <= x || d.pillRect.Y <= middle(dst) {
 		t.Fatalf("drag pill should stay compact and offset from pointer: pill=%+v pointer=(%v,%v)", d.pillRect, x, middle(dst))
 	}
-	checkPreview(38)
+	checkPreview(40)
 	tt.Key(0, ui.KeyEscape)
 	tt.Release(x, middle(dst))
 	settle()
@@ -1241,11 +1303,11 @@ func TestCatalogTreeDragAndReturn(t *testing.T) {
 	} else if d.hoverGroupID != child.ID || d.pillRect.X <= x || d.pillRect.Y <= middle(slots[1].rect) {
 		t.Fatalf("group drag pill covered hovered target: pill=%+v target=%+v", d.pillRect, slots[1].rect)
 	}
-	checkPreview(26)
+	checkPreview(28)
 	tt.Release(x, middle(slots[1].rect))
 	v.Wait()
 	host.drain()
-	if d := page.catalogDrag; d == nil || d.settleBase.H != catalogGroupHeight || d.settleBase.Y != slots[1].rect.Y+catalogGroupHeight+catalogRowGap {
+	if d := page.catalogDrag; d == nil || d.settleBase.H != slots[1].rect.H || d.settleBase.Y != slots[1].rect.Y+slots[1].rect.H {
 		t.Fatalf("wrong group landing: %+v", d)
 	}
 	settle()
@@ -1309,8 +1371,8 @@ func TestCatalogDragPillAndDashedPlaceholder(t *testing.T) {
 	tt.Advance(16 * time.Millisecond)
 	tt.Advance(16 * time.Millisecond)
 	d := page.catalogDrag
-	if d == nil || !page.catalogSlots[1].placeholder || page.catalogSlots[1].key != d.key || page.catalogSlots[1].rect.H != catalogHostHeight {
-		t.Fatalf("expected 38px dashed placeholder at index 0, got %+v", page.catalogSlots)
+	if d == nil || !page.catalogSlots[1].placeholder || page.catalogSlots[1].key != d.key || page.catalogSlots[1].rect.H != slots[3].rect.H {
+		t.Fatalf("expected host-height dashed placeholder at index 0, got %+v", page.catalogSlots)
 	}
 	if d.pillWidth <= 0 || d.pillWidth > uikit.DragPillMaxWidth {
 		t.Fatalf("expected clamped pill width <= %v, got %v", uikit.DragPillMaxWidth, d.pillWidth)

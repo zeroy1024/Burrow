@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"golang.org/x/text/width"
 )
@@ -683,7 +684,7 @@ type Layout struct {
 	Width, Height, Header, Footer, Side, CellWidth, LineHeight, GridTop float32
 }
 
-const topInset = 2
+const topInset = theme.TerminalSplitInset
 
 // TopInset returns the vertical gap between the pane header (or top edge when
 // header is zero) and the first terminal row.

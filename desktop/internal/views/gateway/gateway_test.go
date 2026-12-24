@@ -1310,6 +1310,68 @@ func TestRenderEmptyPopulatedAndModals(t *testing.T) {
 	renderModal(locales.T("commonDelete"))
 }
 
+func TestGatewayOverflowAtMinimumWindow(t *testing.T) {
+	core := bootTestApp(t, nil)
+	var first, last string
+	for i := 1; i <= 20; i++ {
+		upstream := last
+		if i > 5 {
+			upstream = first
+		}
+		gateway, err := core.Catalog().UpsertGateway(coreapp.GatewayRecord{
+			ID: fmt.Sprintf("proxy-%d", i), Name: fmt.Sprintf("Proxy %d", i), Kind: "socks5", UpstreamID: upstream,
+			SOCKS: &profile.SOCKSGateway{Address: fmt.Sprintf("192.0.2.%d", i), Port: 1080},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			first = gateway.ID
+		}
+		if i <= 5 {
+			last = gateway.ID
+		}
+	}
+	v := New(Deps{App: core, Host: &fakeShellActions{}})
+	v.SelectGateway(last)
+	const width, height = 940, 588
+	view := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Render(c)
+		v.RenderModals(c)
+	}, width, height)
+	view.Advance(time.Second)
+	if v.routeScroll.MaxX <= 0 {
+		t.Fatalf("long route cannot scroll: %+v", v.routeScroll)
+	}
+	v.routeScroll.X = v.routeScroll.MaxX
+	view.Frame()
+	if target, ok := view.Find(locales.T("messageTargetHost")); !ok || target.X < 0 || target.X+target.W > width {
+		t.Fatalf("route target not reachable: %+v", target)
+	}
+	v.SelectGateway(first)
+	view.Frame()
+	view.Advance(time.Second)
+	if v.routeScroll.MaxX != 0 || v.routeScroll.X != 0 {
+		t.Fatalf("short route should fit: %+v", v.routeScroll)
+	}
+	v.OpenDeleteDialog(first)
+	view.Frame()
+	view.Advance(time.Second)
+	if v.draft.scroll.MaxY <= 0 {
+		t.Fatalf("references cannot scroll: %+v", v.draft.scroll)
+	}
+	cancel, ok := view.Find(locales.T("commonCancel"))
+	if !ok || cancel.Y+cancel.H > height {
+		t.Fatalf("cancel not reachable: %+v", cancel)
+	}
+	v.draft.scroll.Y = v.draft.scroll.MaxY
+	view.Frame()
+	if after, ok := view.Find(locales.T("commonCancel")); !ok || after.Y < cancel.Y-1 || after.Y > cancel.Y+1 {
+		t.Fatalf("scrolling references moved footer from %+v to %+v", cancel, after)
+	}
+}
+
 func TestEmptyPluginStoreExposesOnlyBuiltins(t *testing.T) {
 	t.Setenv("BURROW_DEV_PLUGIN_DIR", "")
 	core := bootTestApp(t, nil)

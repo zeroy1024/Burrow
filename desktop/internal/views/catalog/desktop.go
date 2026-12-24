@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
@@ -59,7 +60,7 @@ func (v *View) remoteProtocolPicker(c *ui.Context, d *hostDraft) {
 	protocols := []string{"SSH", "RDP", "VNC"}
 	selected := max(0, slices.Index(protocols, d.protocol))
 	before := selected
-	ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 8, 24).Children(func() {
+	ui.Column(c).FillWidth().Shrink(0).Padding(0, theme.SpaceXXL, theme.SpaceSM).Children(func() {
 		uikit.Segmented(c.Key("remote-protocol"), &selected, uikit.SegmentItems(protocols), uikit.SegmentedProps{Motion: v.motion(c), Label: locales.T("messageProtocol"), Fill: true})
 	})
 	if selected != before {

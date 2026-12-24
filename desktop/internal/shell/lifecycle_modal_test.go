@@ -186,6 +186,44 @@ func TestSetHostWithEmptyIDPreservesLazyHostIndex(t *testing.T) {
 	}
 }
 
+func TestSSHAuthLongInstructionKeepsConnectVisible(t *testing.T) {
+	s := newTestShell(t, t.TempDir())
+	if err := s.core.Boot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.observeLifecycle()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = s.promptQueue.PromptAuth(ctx, testkit.AuthPromptRequest{
+			Address: "192.0.2.1:22", Instruction: strings.Repeat("Company access terms.\n", 42), Question: "Password",
+		})
+	}()
+	defer func() { cancel(); <-done }()
+	for deadline := time.Now().Add(time.Second); !s.hasSSHPrompt() && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		s.renderSSHPromptModal(c)
+	}, 1000, 640)
+	tt.Advance(time.Second)
+	connect, ok := tt.Find(locales.T("messageConnect"))
+	if !ok || connect.H < theme.Current().Size.Control-0.01 || connect.Y+connect.H > 640-theme.Current().Space.XL {
+		t.Fatalf("long challenge clipped the connect button: %v", connect)
+	}
+	if err := tt.Click(locales.T("commonCancel")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not dismiss the long challenge")
+	}
+}
+
 func TestCentralModalGuardCoversEveryModalFlag(t *testing.T) {
 	s := newTestShell(t, t.TempDir())
 	if err := s.core.Boot(t.Context()); err != nil {

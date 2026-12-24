@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
 	"github.com/zeroy1024/Burrow/core/design/termtheme"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
@@ -318,7 +319,7 @@ func (v *View) terminalPreview(c *ui.Context) {
 	colors := uikit.ResolveTerminalColors(scheme, prefs.Background, false)
 	style := vt.TextStyle{Background: uikit.Color(colors.Background), BoldIsBright: prefs.BoldIsBright}
 	uikit.SettingsGroupBody(c).Clip().Children(func() {
-		ui.Row(c).FillWidth().Padding(10, 14).Children(func() {
+		ui.Row(c).FillWidth().Padding(t.Space.SM, t.Space.MD).Children(func() {
 			uikit.SettingsGroupTitle(c, locales.T("messagePreview"), "", func() {
 				fontName := resolveTerminalFont(prefs.FontFamily, terminalFontOptions())
 				cursorLabels := []string{
@@ -337,13 +338,13 @@ func (v *View) terminalPreview(c *ui.Context) {
 				)
 			})
 		})
-		ui.Column(c).FillWidth().Padding(14).Background(uikit.Color(colors.Background)).
+		ui.Column(c).FillWidth().Padding(t.Space.MD).Background(uikit.Color(colors.Background)).
 			TextColor(uikit.Color(colors.Foreground)).SelectionColor(uikit.Color(colors.Selection)).
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).Children(func() {
-			ui.RichText(c, vt.Spans(terminalPreviewOutput, scheme, style, 0, 0)...).
+			vt.RichText(c, vt.Spans(terminalPreviewOutput, scheme, style, 0, 0)...).
 				FixedLineHeight(prefs.LineHeight).FillWidth()
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.RichText(c, vt.Spans(terminalPromptLine, scheme, style, 0, 0)...).FixedLineHeight(prefs.LineHeight)
+				vt.RichText(c, vt.Spans(terminalPromptLine, scheme, style, 0, 0)...).FixedLineHeight(prefs.LineHeight)
 				width := prefs.FontSize / 2
 				height := prefs.FontSize
 				if prefs.CursorShape == termtheme.CursorBar {
@@ -374,13 +375,13 @@ func (v *View) terminalPreview(c *ui.Context) {
 var terminalColorKeywords = sync.OnceValue(func() string {
 	return bilingualKeywords(
 		"messageColorSchemes", "messageFollowAppAppearance", "messageFixedScheme",
-		"messageLightAppearance", "messageDarkAppearance", "messageScheme",
+		"messageLightAppearance", "messageDarkAppearance", "messageScheme", "messageImportScheme",
 	)
 })
 
 func (v *View) terminalColorSettings(c *ui.Context) {
 	if v.SettingMatches(locales.T("messageColorSchemes"), terminalColorKeywords()) {
-		uikit.SettingsGroup(c, uikit.SettingsGroupProps{
+		v.renderSettingsGroup(c, uikit.SettingsGroupProps{
 			Title: locales.T("messageColorSchemes"),
 			Help:  locales.T("messageClickACardToAssignItsLightOrDarkSlotImportAcceptsGhostty"),
 			Actions: func() {
@@ -392,7 +393,7 @@ func (v *View) terminalColorSettings(c *ui.Context) {
 			},
 		}, func() {
 			uikit.SettingsRow(c, uikit.SettingsRowProps{
-				Gap: 16, Title: locales.T("messageMode"), Help: locales.T("messageFollowSwitchBetweenTheLightAndDarkSchemesWithAppAppearance"),
+				Gap: theme.SpaceLG, Title: locales.T("messageMode"), Help: locales.T("messageFollowSwitchBetweenTheLightAndDarkSchemesWithAppAppearance"),
 				Control: func() {
 					index := 0
 					if v.terminal.mode.Kind == termtheme.FixedScheme {
@@ -413,7 +414,7 @@ func (v *View) terminalColorSettings(c *ui.Context) {
 			})
 			names := termtheme.Names()
 			v.schemeGrid(c, names)
-			options := v.settingsSchemeOptions(c, names)
+			options := uikit.SchemeOptions(c, v.palette(), names)
 			if v.terminal.mode.Kind == termtheme.FollowApp {
 				v.schemeSelectRow(c, locales.T("messageLightAppearance"), v.terminal.followLight, options, func(selected string) {
 					_ = v.ChangeTerminalSettings(func(d *TerminalDraft) { d.FollowLight = selected })
@@ -446,7 +447,7 @@ func (v *View) terminalColorSettings(c *ui.Context) {
 
 func (v *View) schemeSelectRow(c *ui.Context, label, current string, options []uikit.Option[string], onChange func(string)) {
 	uikit.SettingsRow(c, uikit.SettingsRowProps{
-		Key: label, Gap: 16, Divider: true, Title: label,
+		Key: label, Gap: theme.SpaceLG, Divider: true, Title: label,
 		Control: func() {
 			selected := current
 			// The value is a per-frame copy; key the control independently of it.
@@ -471,14 +472,14 @@ func (v *View) schemeGrid(c *ui.Context, allNames []string) {
 	if !v.allSchemes && count > 8 {
 		names = names[:8]
 	}
-	ui.Column(c).FillWidth().Padding(6, 14, 16).Gap(12).Children(func() {
+	ui.Column(c).FillWidth().Padding(theme.SpaceXS, theme.SpaceMD, theme.SpaceLG).Gap(theme.SpaceMD).Children(func() {
 		for start := 0; start < len(names); start += 4 {
-			ui.Row(c).FillWidth().Gap(12).Children(func() {
+			ui.Row(c).FillWidth().Gap(theme.SpaceMD).Children(func() {
 				for index := start; index < start+4; index++ {
 					if index < len(names) {
 						v.schemeCard(c, names[index])
 					} else {
-						ui.Box(c).Grow(1)
+						ui.Box(c).Grow(1).Basis(0)
 					}
 				}
 			})
@@ -516,9 +517,9 @@ func (v *View) schemeCard(c *ui.Context, name string) {
 	item := uikit.SchemeCard(c, uikit.SchemeCardProps{
 		Name: name, Badge: badge, Selected: selected, Background: colors.Background, Colors: scheme.ANSI[:8],
 	}, func() {
-		ui.RichText(c, vt.Spans(schemePreviewOutput, scheme, style, 0, 0)...).
+		vt.RichText(c, vt.Spans(schemePreviewOutput, scheme, style, 0, 0)...).
 			Height(3 * t.Size.SchemePreviewLineHeight).FixedLineHeight(t.Size.SchemePreviewLineHeight).PassThrough()
-	}).OnClick(func() {
+	}).Grow(1).Basis(0).OnClick(func() {
 		_ = v.ChangeTerminalSettings(func(d *TerminalDraft) {
 			if d.Mode.Kind == termtheme.FixedScheme {
 				d.Mode = termtheme.Fixed(name)
@@ -551,23 +552,6 @@ func (v *View) importedThemeMenu(c *ui.Context, name string) func(*ui.Menu) {
 			}
 		}
 	}
-}
-
-func (v *View) settingsSchemeOptions(c *ui.Context, names []string) []uikit.Option[string] {
-	t := v.palette()
-	options := make([]uikit.Option[string], 0, len(names))
-	for _, name := range names {
-		scheme, ok := termtheme.Lookup(name)
-		if !ok {
-			continue
-		}
-		background := uikit.Color(scheme.Background)
-		options = append(options, uikit.Option[string]{Value: name, Label: name, Leading: func() {
-			ui.Box(c).Size(t.Size.IconSm, t.Size.IconSm).Radius(t.Radius.Chip).
-				Background(background).Border(t.Size.Hairline, uikit.Color(t.Color.Border.Field)).PassThrough()
-		}})
-	}
-	return options
 }
 
 var terminalFontOptions = sync.OnceValue(func() []uikit.Option[string] {
@@ -630,6 +614,12 @@ func resolveTerminalFont(families []string, options []uikit.Option[string]) stri
 	return options[0].Value
 }
 
+var cursorStyleKeywords = sync.OnceValue(func() string {
+	return bilingualKeywords("messageCursorStyle", "messageBlockCursor", "messageBarCursor", "messageUnderlineCursor")
+})
+
+var cursorBlinkKeywords = sync.OnceValue(func() string { return bilingualKeywords("messageCursorBlink") })
+
 func (v *View) terminalTextSettings(c *ui.Context) {
 	t := v.palette()
 	v.settingsGroup(c, "MessageFont", locales.T("messageFont"), "", []settingField{
@@ -651,16 +641,13 @@ func (v *View) terminalTextSettings(c *ui.Context) {
 			id: "MessageFontSize", label: locales.T("messageFontSize"),
 			control: func() {
 				value := float64(v.terminal.prefs.FontSize)
-				if settingsNumberInput(c, locales.T("messageFontSize"), &value, 9, 24, 0.5, t.Size.SettingsNumber) {
+				if settingsNumberInput(c, locales.T("messageFontSize"), &value, termtheme.MinFontSize, termtheme.MaxFontSize, termtheme.FontStep, t.Size.SettingsNumber) {
 					_ = v.ChangeTerminalSettings(func(d *TerminalDraft) {
 						d.Prefs.FontSize = float32(value)
 						if !d.LineHeightEdited {
-							defaults := termtheme.DefaultPrefs()
-							d.Prefs.LineHeight = float32(math.Round(
-								value * float64(defaults.LineHeight) / float64(defaults.FontSize),
-							))
+							d.Prefs.LineHeight = termtheme.LineHeightForFontSize(d.Prefs.FontSize)
 						}
-						d.Prefs.LineHeight = max(d.Prefs.LineHeight, float32(math.Ceil(value*1.2)))
+						d.Prefs.LineHeight = max(d.Prefs.LineHeight, float32(math.Ceil(value*termtheme.MinLineRatio)))
 					})
 				}
 				uikit.Text(c, "px", uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneTertiary})
@@ -670,7 +657,7 @@ func (v *View) terminalTextSettings(c *ui.Context) {
 			id: "MessageLineHeight", label: locales.T("messageLineHeight"),
 			control: func() {
 				value := float64(v.terminal.prefs.LineHeight)
-				if settingsNumberInput(c, locales.T("messageLineHeight"), &value, math.Ceil(float64(v.terminal.prefs.FontSize)*1.2), 40, 1, t.Size.SettingsNumber) {
+				if settingsNumberInput(c, locales.T("messageLineHeight"), &value, math.Ceil(float64(v.terminal.prefs.FontSize)*termtheme.MinLineRatio), termtheme.MaxLineHeight, 1, t.Size.SettingsNumber) {
 					_ = v.ChangeTerminalSettings(func(d *TerminalDraft) {
 						d.Prefs.LineHeight = float32(value)
 						d.LineHeightEdited = true
@@ -682,7 +669,7 @@ func (v *View) terminalTextSettings(c *ui.Context) {
 	})
 	v.settingsGroup(c, "MessageCursor", locales.T("messageCursor"), "", []settingField{
 		{
-			id: "MessageStyle", label: locales.T("messageStyle"),
+			id: "MessageStyle", label: locales.T("messageStyle"), keywords: cursorStyleKeywords(),
 			control: func() {
 				v.settingsSegment(c, "cursor-shape", locales.T("messageCursorStyle"),
 					[]string{locales.T("messageBlock"), locales.T("messageBar"), locales.T("messageUnderline")},
@@ -695,7 +682,7 @@ func (v *View) terminalTextSettings(c *ui.Context) {
 			},
 		},
 		{
-			id: "MessageBlink", label: locales.T("messageBlink"),
+			id: "MessageBlink", label: locales.T("messageBlink"), keywords: cursorBlinkKeywords(),
 			control: func() {
 				value := v.terminal.prefs.CursorBlink
 				if uikit.Switch(c, &value, uikit.ToggleProps{

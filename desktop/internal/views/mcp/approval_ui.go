@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app/mcpadmin"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
@@ -75,15 +76,16 @@ func (v *View) approvalsTab(c *ui.Context) {
 		uikit.EmptyState(c, uikit.EmptyProps{IconName: uikit.IconShield, Title: locales.T("mcpQueueNone")}).Root.Grow(1)
 		return
 	}
-	uikit.TableViewport(c, &v.state.queueScroll, uikit.TableViewportProps{Label: locales.T("mcpQueue"), MinWidth: 610, PaddingY: 6}, func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+	size := v.theme().Size
+	uikit.TableViewport(c, &v.state.queueScroll, uikit.TableViewportProps{Label: locales.T("mcpQueue"), MinWidth: size.McpApprovalMinWidth, PaddingY: theme.SpaceSM}, func() {
+		ui.Column(c).FillWidth().Gap(theme.SpaceSM).Children(func() {
 			for _, req := range pending {
-				ui.Row(c).Key(req.ID).FillWidth().Padding(12, 16).Gap(14).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Width(170).Gap(5).Children(func() {
+				ui.Row(c).Key(req.ID).FillWidth().Padding(theme.SpaceMD, theme.SpaceLG).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Width(size.McpApprovalKeyWidth).Gap(theme.SpaceXS).Children(func() {
 						uikit.Text(c, req.KeyName, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
 						uikit.Text(c, reviewEndpoint(req.Connection), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
 					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(theme.SpaceXS).Children(func() {
 						uikit.Text(c, reviewTitle(req)+"  ·  "+req.Connection.Name, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
 						summary := req.Command
 						if summary == "" {
@@ -147,7 +149,7 @@ func (v *View) renderApprovalModal(c *ui.Context) {
 		Footer: func(parts uikit.ModalParts) {
 			uikit.ModalFooter(c).Children(func() {
 				var expired bool
-				ui.Column(c).MinWidth(0).Shrink(1).Gap(3).Children(func() {
+				ui.Column(c).MinWidth(0).Shrink(1).Gap(theme.SpaceXS).Children(func() {
 					expired = reviewClock(c, req.ExpiresAt)
 					uikit.Text(c, locales.T("mcpReviewClosed"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
 				})
@@ -165,14 +167,14 @@ func (v *View) renderApprovalModal(c *ui.Context) {
 		},
 	}
 	result := uikit.Modal(c.Key("mcp-approval-modal").Key(req.ID), &open, props, func(parts uikit.ModalParts) {
-		modalScrollBody(c, v.theme(), parts, "mcp-approval-details", &v.state.approvalScroll, title, func() {
-			ui.Column(c).FillWidth().Padding(12, 24).Gap(10).Children(func() {
+		parts.ScrollBody("mcp-approval-details", &v.state.approvalScroll, title, func() {
+			uikit.ModalBody(c).Gap(theme.SpaceSM).Children(func() {
 				if endpoint := reviewEndpoint(req.Connection); endpoint != "" {
 					tone := uikit.ToneNeutral
 					if strings.EqualFold(req.Connection.User, "root") {
 						tone = uikit.ToneDanger
 					}
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 						uikit.Text(c, locales.T("mcpReviewTarget"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 						uikit.Text(c, endpoint, uikit.TextProps{Style: uikit.TextBodyStrong, Mono: true, Tone: tone}).MinWidth(0).Shrink(1)
 					})
@@ -221,7 +223,7 @@ func (v *View) approvalFiles(c *ui.Context, req mcpadmin.PendingApproval) {
 		if req.TaskID != 0 {
 			task = fmt.Sprintf(locales.T("mcpReviewTask"), req.TaskID)
 		}
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			uikit.Badge(c, side+" · "+action, uikit.BadgeProps{Tone: uikit.ToneAccent})
 			uikit.Text(c, task, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).Shrink(1).SingleLine().Ellipsis("…")
 			ui.Spacer(c)
@@ -312,6 +314,6 @@ func (v *View) comparisonView(c *ui.Context, req mcpadmin.PendingApproval) {
 		uikit.Text(c, locales.T("mcpCompareLineEndings"), uikit.TextProps{Tone: uikit.ToneWarning})
 	default:
 		uikit.Text(c, locales.T("mcpCompareNote"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
-		current.diff.View(c.Key(req.ID)).FillWidth().Height(166).Shrink(0)
+		current.diff.View(c.Key(req.ID)).FillWidth().Height(v.theme().Size.McpDiffHeight).Shrink(0)
 	}
 }

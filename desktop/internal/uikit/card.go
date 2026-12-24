@@ -48,13 +48,13 @@ func Card(c *ui.Context, options ...CardProps) ui.Element {
 		if props.Variant == CardSidebar {
 			alpha = t.Opacity.SidebarFrosted
 		}
-		card := Shadow(base.Background(Color(t.Color.Surface.Card).Alpha(alpha)), t.Shadow.CardTranslucent)
+		card := SurfaceShadow(base, Color(t.Color.Surface.Card).Alpha(alpha), t.Shadow.CardTranslucent)
 		if props.Clip {
 			card.Clip()
 		}
 		return card
 	}
-	card := Shadow(base.Background(Color(t.Color.Surface.Card)), t.Shadow.CardInset)
+	card := SurfaceShadow(base, Color(t.Color.Surface.Card), t.Shadow.CardInset)
 	if props.Clip {
 		card.Clip()
 	}
@@ -107,28 +107,31 @@ func Inset(c *ui.Context, options ...InsetProps) ui.Element {
 			bg = p.Color.Surface.SettingsGroup
 		}
 	}
-	inset := ui.Themed(c, controls).Padding(12).Radius(p.Radius.Card)
+	inset := ui.Themed(c, controls).Padding(p.Space.MD).Radius(p.Radius.Card)
 	if props.Compact {
-		inset.Padding(6, 8).Radius(p.Radius.Control)
+		inset.Padding(p.Space.XS, p.Space.SM).Radius(p.Radius.Control)
 	}
-	return inset.Background(Color(bg)).Border(p.Size.Hairline, Color(p.Color.Border.Outline))
+	return SurfaceBorder(inset, Color(bg), p.Size.Hairline, Color(p.Color.Border.Outline))
 }
+
+// WorkspaceGap is shared by pane layout, resize handles and drag hit tests.
+const WorkspaceGap = theme.SpaceSM
 
 func Workspace(c *ui.Context, key any) ui.Element {
 	return ui.Row(c).Key(key).Fill().MinWidth(0).AlignItems(ui.Stretch).
-		Padding(0, 8, 8, 0)
+		Padding(0, WorkspaceGap, WorkspaceGap, 0)
 }
 
 // SidebarDivider is the resize target in the gutter after a sidebar.
 func SidebarDivider(c *ui.Context, label string, left, shown float32) ui.Element {
 	return gutterDivider(c, "resize-sidebar", label).Left(left).
-		Width(8 * shown).Hidden(shown != 1)
+		Width(WorkspaceGap * shown).Hidden(shown != 1)
 }
 
 // DrawerDivider is the resize target in the gutter before a drawer whose
 // width is right.
 func DrawerDivider(c *ui.Context, key any, label string, right float32) ui.Element {
-	return gutterDivider(c, key, label).Right(right).Width(8)
+	return gutterDivider(c, key, label).Right(right).Width(WorkspaceGap)
 }
 
 func gutterDivider(c *ui.Context, key any, label string) ui.Element {
@@ -136,26 +139,33 @@ func gutterDivider(c *ui.Context, key any, label string) ui.Element {
 		Cursor(ui.CursorResizeEW).Focusable().FocusRing(false).Center().Role(ui.RoleSplitter).Label(label)
 }
 
+// DividerKeyDelta uses the same logical step for panels and column widths.
+// Each caller supplies the keys that shrink and grow its own extent.
+func DividerKeyDelta(divider ui.Element, decrease, increase ui.Key) float32 {
+	if divider.Shortcut(0, decrease) {
+		return -theme.Current().Size.ResizeKeyboardStep
+	}
+	if divider.Shortcut(0, increase) {
+		return theme.Current().Size.ResizeKeyboardStep
+	}
+	return 0
+}
+
 // ResizeGutter applies a gutter divider's drag and Left/Right keys to *width
 // within [lo, hi] and draws its handle. A trailing panel, such as a drawer,
 // grows as the divider moves left. It reports whether the width changed.
 func ResizeGutter(c *ui.Context, divider ui.Element, width *float32, lo, hi float32, trailing bool) bool {
-	step := float32(10)
 	delta, _, dragging := divider.Dragged()
 	if dragging {
 		divider.Focus()
 	}
-	if divider.Shortcut(0, ui.KeyLeft) {
-		delta -= step
-	}
-	if divider.Shortcut(0, ui.KeyRight) {
-		delta += step
-	}
+	delta += DividerKeyDelta(divider, ui.KeyLeft, ui.KeyRight)
 	if trailing {
 		delta = -delta
 	}
+	previous := *width
 	if delta != 0 {
-		*width = min(max(*width+delta, lo), hi)
+		*width = min(max(previous+delta, lo), hi)
 	}
 	divider.Range(float64(lo), float64(hi), float64(*width))
 	visible := float32(0)
@@ -163,7 +173,7 @@ func ResizeGutter(c *ui.Context, divider ui.Element, width *float32, lo, hi floa
 		visible = 1
 	}
 	divider.Children(func() { SplitterHandle(c, divider, visible, dragging, false) })
-	return delta != 0
+	return *width != previous
 }
 
 func SplitterHandle(c *ui.Context, owner ui.Element, visible float32, dragging, horizontal bool) ui.Element {

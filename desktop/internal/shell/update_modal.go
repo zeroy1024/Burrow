@@ -91,9 +91,17 @@ func (s *Shell) renderUpdateModal(c *ui.Context) {
 			},
 		},
 		func(parts uikit.ModalParts) {
-			uikit.ModalBody(c).Children(func() {
-				s.renderUpdateModalBody(c, parts, snap)
-			})
+			body := func() {
+				uikit.ModalBody(c).Shrink(1).Children(func() {
+					s.renderUpdateModalBody(c, parts, snap)
+				})
+			}
+			if snap.Phase == desktophost.UpdateError {
+				scroll := ui.Local(parts.Panel, "update-error-scroll", func() ui.ScrollState { return ui.ScrollState{} })
+				parts.ScrollBody("update-error", scroll, title, body)
+			} else {
+				body()
+			}
 		},
 	)
 
@@ -162,17 +170,13 @@ func (s *Shell) renderUpdateModalBody(c *ui.Context, parts uikit.ModalParts, sna
 			uikit.Text(c, locales.T("updateReleaseNotes"), uikit.TextProps{
 				Style: uikit.TextLabel,
 				Tone:  uikit.ToneSecondary,
-			})
-			reserve := (18 + t.Size.ModalIconTile + 14) + (14 + t.Size.Control + 16) + 96
-			maxH := min(float32(280), max(float32(120), parts.Bounds.MaxHeight-reserve))
-			ui.Box(c).FillWidth().Radius(t.Radius.Card).
-				Background(uikit.Color(t.Color.Surface.SettingsGroup)).
-				Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline)).
-				Padding(10, 12).
+			}).Shrink(0)
+			uikit.Inset(c, uikit.InsetProps{Raised: true}).FillWidth().MinHeight(0).Shrink(1).
+				Padding(t.Space.MD - t.Size.Hairline).
 				Children(func() {
-					viewer := ui.Scroll(c).Key("update-notes-scroll").FillWidth().MaxHeight(maxH).
+					viewer := ui.Scroll(c).Key("update-notes-scroll").FillWidth().MaxHeight(t.Size.UpdateNotesMaxHeight).Shrink(1).MinHeight(0).
 						TrackScroll(&s.updateNotesScroll).Children(func() {
-						ui.Column(c).FillWidth().Gap(6).Children(func() {
+						ui.Column(c).FillWidth().Gap(theme.SpaceXS).Children(func() {
 							for idx, block := range blocks {
 								s.renderReleaseNoteBlock(c.Key(idx), block)
 							}
@@ -186,7 +190,7 @@ func (s *Shell) renderUpdateModalBody(c *ui.Context, parts uikit.ModalParts, sna
 		autoDownloads := snap.AutomaticDownloads
 		if uikit.Checkbox(c, &autoDownloads, locales.T("updateAutomaticDownloads"), uikit.CheckProps{
 			Motion: motion,
-		}).Changed() {
+		}).Shrink(0).Changed() {
 			s.persistenceNotice(locales.Fn("messageUnableToSaveSettings"), s.updater.SetAutomaticDownloads(autoDownloads))
 		}
 
@@ -241,7 +245,7 @@ func (s *Shell) renderReleaseNoteBlock(c *ui.Context, block desktophost.NoteBloc
 	case desktophost.NoteHeading:
 		uikit.Text(c, block.Text, uikit.TextProps{Style: uikit.TextBodyStrong}).Selectable()
 	case desktophost.NoteBullet:
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).FillWidth().Gap(theme.SpaceXS).AlignItems(ui.Start).Children(func() {
 			uikit.Text(c, "\u2022", uikit.TextProps{Tone: uikit.ToneSecondary}).Shrink(0)
 			uikit.Text(c, block.Text, uikit.TextProps{}).Grow(1).MinWidth(0).Selectable()
 		})

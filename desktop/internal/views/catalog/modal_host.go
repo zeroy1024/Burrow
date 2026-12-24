@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
 	"github.com/zeroy1024/Burrow/core/design/termtheme"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/errcode"
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
@@ -148,28 +149,25 @@ func (v *View) hostDialog(c *ui.Context, scope app.Scope) ui.Element {
 		CloseLabel: locales.T("messageCloseSessionSettings"),
 		Header:     func(uikit.ModalParts) { v.sessionDraftHeader(c, d) },
 	}, func(parts uikit.ModalParts) {
-		panel, bounds := parts.Panel, parts.Bounds
+		panel := parts.Panel
 		noticeHeight := float32(0)
 		if count := v.draftOpenTabs(d); count > 0 {
 			// Banner fills its parent's content width. Inset that content with
 			// padding rather than adding margins outside an already full width.
 			notice := ui.Box(c).FillWidth().MinWidth(0).Shrink(0).
-				Padding(0, 24, 12, 24).Children(func() {
+				Padding(0, t.Space.XXL, t.Space.MD).Children(func() {
 				uikit.Banner(c, locales.Named("sessionOpenTabsNotice", "count", count), uikit.BannerProps{Icon: infoIcon})
 			})
 			noticeHeight = notice.LayoutBounds().H
 		}
-		headerHeight := 18 + t.Size.ModalIconTile + 14
-		footerHeight := 14 + t.Size.Control + 16
 		formScroll := ui.Scroll(c).Key("session-form-scroll").FillWidth().MinHeight(0).Shrink(1).
-			MaxHeight(bounds.MaxHeight - headerHeight - footerHeight - noticeHeight).TrackScroll(&d.scroll).Children(func() {
+			MaxHeight(max(0, parts.BodyMaxHeight()-noticeHeight)).TrackScroll(&d.scroll).Children(func() {
 			if d.files {
 				v.sessionProtocolPicker(c, d)
 			} else if !d.editing {
 				v.remoteProtocolPicker(c, d)
 			}
-			uikit.FormSection(c, "", func() { v.sessionDraftFields(c, scope, d, parts.RequestDismiss) }).
-				Padding(8, 24, 16, 24)
+			uikit.ModalForm(c, func() { v.sessionDraftFields(c, scope, d, parts.RequestDismiss) })
 			v.sessionAdvanced(c, scope, d)
 		})
 		v.sessionDraftFooter(c, scope, d, parts.RequestDismiss)
@@ -235,8 +233,7 @@ func (v *View) sessionDraftTitle(d *hostDraft) string {
 func (v *View) sessionDraftHeader(c *ui.Context, d *hostDraft) {
 	t := v.tokens()
 
-	ui.Row(c).FillWidth().Shrink(0).Padding(18, 16, 14, 24).
-		Gap(12).AlignItems(ui.Center).Children(func() {
+	uikit.ModalHeaderRow(c).Children(func() {
 		if d.desktop() {
 			uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeLg}, func() {
 				uikit.Icon(c, uikit.IconLaptop, uikit.IconProps{}).TextColor(uikit.Color(t.Color.Text.Strong))
@@ -257,12 +254,13 @@ func (v *View) sessionDraftHeader(c *ui.Context, d *hostDraft) {
 				if d.protocol == "FTP" {
 					icon, fg, bg = folderIcon, t.Color.Protocol.FtpGlyph, t.Color.Protocol.FtpBg
 				}
-				ui.Box(c).Key("protocol-header-" + d.protocol).Fill().Radius(t.Radius.RailButton).Background(uikit.Color(bg)).Center().
+				tile := ui.Box(c).Key("protocol-header-" + d.protocol).Fill().Radius(t.Radius.RailButton).Center()
+				uikit.SurfaceFill(tile, uikit.Color(bg)).
 					Transition(ui.ElementTransition{Duration: t.Motion.Duration.Focus, Enter: &ui.Motion{}, Exit: &ui.Motion{}}).
 					Children(func() { uikit.Icon(c, icon, uikit.IconProps{}).TextColor(uikit.Color(fg)) })
 			})
 		}
-		uikit.IconLabelColumn(c, uikit.SizeLg).Basis(0).PaddingEnd(t.Size.ControlMd).Children(func() {
+		uikit.IconLabelColumn(c, uikit.SizeLg).Basis(0).Children(func() {
 			uikit.Text(c, v.sessionDraftTitle(d), uikit.TextProps{Style: uikit.TextTitle}).SingleLine()
 			subtitle := locales.T("messageTerminalSessionAppearsUnderSessionsAfterSaving")
 			if d.desktop() {
@@ -288,7 +286,7 @@ func (v *View) sessionProtocolPicker(c *ui.Context, d *hostDraft) {
 		selected = 1
 	}
 	before := selected
-	ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 8, 24).Children(func() {
+	ui.Column(c).FillWidth().Shrink(0).Padding(0, theme.SpaceXXL, theme.SpaceSM).Children(func() {
 		uikit.Segmented(
 			c.Key("file-protocol"),
 			&selected,
@@ -388,7 +386,7 @@ func (v *View) sessionDraftFields(c *ui.Context, scope app.Scope, d *hostDraft, 
 	}
 	v.sessionField(c, d, "host", locales.T("messageHost"), "", func() ui.Element {
 		var input ui.Element
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 			input = v.sessionInput(c, scope, d, "host", locales.T("messageHost"), &d.address, true).Basis(0).Grow(1).Placeholder(locales.T("messageHostnameOrIp"))
 			ui.Text(c, locales.T("messagePort")).Shrink(0).FontSize(t.Font.Size.Body).TextColor(uikit.Color(t.Color.Text.Muted))
 			v.sessionPortInput(c, scope, d)
@@ -429,7 +427,7 @@ func (v *View) sessionDraftFields(c *ui.Context, scope app.Scope, d *hostDraft, 
 	}
 	transition := v.sessionCollapseTransition(c)
 	if d.auth != "anonymous" && !(d.protocol == "VNC" && d.vnc.Security == "none") {
-		ui.Column(c).Key("auth-" + d.auth).FillWidth().Gap(12).Transition(transition).Children(func() {
+		ui.Column(c).Key("auth-" + d.auth).FillWidth().Gap(t.Space.MD).Transition(transition).Children(func() {
 			switch d.auth {
 			case "password":
 				desc := locales.T("messageSaveInSystemCredentialStore")
@@ -443,7 +441,7 @@ func (v *View) sessionDraftFields(c *ui.Context, scope app.Scope, d *hostDraft, 
 			case "key":
 				v.sessionField(c, d, "key", locales.T("messagePrivateKeys"), "", func() ui.Element {
 					var input ui.Element
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).FillWidth().Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 						input = v.sessionKeySelect(c, d)
 						if v.deps.OnManageCredentials != nil {
 							uikit.Button(c, locales.T("messageManage"), uikit.ButtonProps{Size: uikit.SizeSm}).Shrink(0).OnClick(func() {
@@ -467,7 +465,7 @@ func (v *View) sessionDraftFields(c *ui.Context, scope app.Scope, d *hostDraft, 
 					if d.agentError != nil {
 						color, icon, text = t.Color.Warning.Text, sessionAlertIcon, locales.T("messageSshAgentNotDetectedSshAuthSock")
 					}
-					return ui.Row(c).Height(t.Size.Control).Gap(6).AlignItems(ui.Center).Children(func() {
+					return ui.Row(c).Height(t.Size.Control).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 						uikit.Icon(c, icon, uikit.IconProps{Size: uikit.SizeSm}).TextColor(uikit.Color(color))
 						uikit.Text(c, text, uikit.TextProps{Style: uikit.TextSmall}).TextColor(uikit.Color(color))
 					})
@@ -553,7 +551,7 @@ func (v *View) sessionPortInput(c *ui.Context, scope app.Scope, d *hostDraft) {
 		// Text so automatic protocol/TLS updates can crossfade independently.
 		input.TextColor(ui.Transparent)
 		animation := uikit.Tween(t.Motion.Duration.Focus)
-		inset := 9 + t.Size.Divider
+		inset := t.Space.SM + t.Size.Divider
 		ui.Row(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Padding(0, inset).AlignItems(ui.Center).PassThrough().Children(func() {
 			ui.Text(c, d.port).Role(ui.RoleNone).Font(t.Font.Family.Mono).FontSize(t.Size.InputMonoSize).LetterSpacing(t.Font.Tracking.InputMono).
 				FixedLineHeight(t.Font.LineHeight.Input).TextColor(uikit.Color(t.Color.Text.Primary)).SingleLine().PassThrough().ContentTransition(ui.ContentTransition{Animation: &animation})
@@ -575,7 +573,7 @@ func (v *View) sessionPasswordField(c *ui.Context, scope app.Scope, d *hostDraft
 			p := v.tokens()
 			parts.Root.Children(func() {
 				ui.Row(c).Key("saved-password-mask").Absolute().Top(0).Right(p.Size.Control).Bottom(0).
-					Left(9 + p.Size.Divider).AlignItems(ui.Center).PassThrough().Children(func() {
+					Left(p.Space.SM + p.Size.Divider).AlignItems(ui.Center).PassThrough().Children(func() {
 					ui.Text(c, "••••••••••").Role(ui.RoleNone).Font(p.Font.Family.Mono).
 						FontSize(p.Size.InputMonoSize).LetterSpacing(p.Font.Tracking.InputMono).FixedLineHeight(p.Font.LineHeight.Input).
 						TextColor(uikit.Color(p.Color.Text.Primary)).SingleLine().PassThrough()
@@ -642,14 +640,14 @@ func (v *View) sessionCollapseTransition(c *ui.Context) ui.ElementTransition {
 func (v *View) sessionDraftFooter(c *ui.Context, scope app.Scope, d *hostDraft, dismiss func()) {
 	uikit.ModalFooter(c).Children(func() {
 		disabled := strings.TrimSpace(d.address) == ""
-		uikit.Button(c, locales.T("messageTestConnection"), uikit.ButtonProps{Disabled: disabled || d.testing}).Padding(0, 12).Shrink(0).OnClick(func() {
+		uikit.Button(c, locales.T("messageTestConnection"), uikit.ButtonProps{Disabled: disabled || d.testing}).Shrink(0).OnClick(func() {
 			v.startDraftTest(c, scope, d)
 		})
 		v.sessionTestResult(c, d)
 		ui.Spacer(c)
-		uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Variant: uikit.ButtonPlain}).Padding(0, 12).OnClick(dismiss)
+		uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Variant: uikit.ButtonPlain}).OnClick(dismiss)
 		if d.quickConnect {
-			uikit.Button(c, locales.T("messageConnect"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Kbd: "↩", Disabled: disabled}).Padding(0, 12).Shrink(0).OnClick(func() {
+			uikit.Button(c, locales.T("messageConnect"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Kbd: "↩", Disabled: disabled}).Shrink(0).OnClick(func() {
 				v.submitQuickConnect(c, scope, d)
 			})
 			return
@@ -658,10 +656,10 @@ func (v *View) sessionDraftFooter(c *ui.Context, scope app.Scope, d *hostDraft, 
 		if d.editing {
 			label = locales.T("commonSave")
 		}
-		uikit.Button(c, label, uikit.ButtonProps{Disabled: disabled}).Padding(0, 12).Shrink(0).OnClick(func() {
+		uikit.Button(c, label, uikit.ButtonProps{Disabled: disabled}).Shrink(0).OnClick(func() {
 			v.saveSessionDraft(c, scope, d, false)
 		})
-		uikit.Button(c, locales.T("messageSaveAndConnect"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Kbd: "↩", Disabled: disabled}).Padding(0, 12).Shrink(0).OnClick(func() {
+		uikit.Button(c, locales.T("messageSaveAndConnect"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Kbd: "↩", Disabled: disabled}).Shrink(0).OnClick(func() {
 			v.saveSessionDraft(c, scope, d, true)
 		})
 	})
@@ -1171,7 +1169,7 @@ func (v *View) sessionSSHAdvanced(c *ui.Context, scope app.Scope, d *hostDraft) 
 	})
 	v.sessionField(c, d, "keepalive", locales.T("tcpKeepalive"), locales.T("tcpKeepaliveHelp"), func() ui.Element {
 		var input ui.Element
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 			input = v.sessionInput(c, scope, d, "keepalive", locales.T("messageKeepaliveSeconds"), &d.keepalive, true).Width(t.Size.FormLabel).Shrink(0)
 			uikit.Text(c, locales.T("messageSecondsDisablesKeepalive"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
 		})
@@ -1179,7 +1177,7 @@ func (v *View) sessionSSHAdvanced(c *ui.Context, scope app.Scope, d *hostDraft) 
 	})
 	v.sessionField(c, d, "healthCheck", locales.T("sshHealthCheck"), locales.T("sshHealthCheckHelp"), func() ui.Element {
 		var input ui.Element
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 			input = v.sessionInput(c, scope, d, "healthCheck", locales.T("sshHealthCheck"), &d.healthCheck, true).
 				Width(t.Size.FormLabel).Shrink(0)
 			uikit.Text(c, locales.T("sshHealthCheckDisabled"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
@@ -1211,35 +1209,16 @@ func (v *View) sessionSchemeSelect(c *ui.Context, d *hostDraft) ui.Element {
 	t := v.tokens()
 	termCfg := v.syncSnapshot().TerminalConfig
 	selected := d.schemeName()
-	options := make([]uikit.Option[string], 0, len(termtheme.Names())+1)
-	options = append(options, uikit.Option[string]{Value: "", Label: locales.T("messageUseGlobalSetting")})
-	for _, name := range termtheme.Names() {
-		scheme, ok := termtheme.Lookup(name)
-		if !ok {
-			continue
-		}
-		options = append(options, uikit.Option[string]{
-			Value: name,
-			Label: name,
-			Leading: func() {
-				ui.Box(c).Size(t.Size.IconSm, t.Size.IconSm).Radius(t.Radius.Chip).
-					Background(uikit.Color(scheme.Background)).PassThrough()
-			},
-		})
+	light, dark := termCfg.ResolveScheme(termCfg.Mode, false), termCfg.ResolveScheme(termCfg.Mode, true)
+	global := uikit.Option[string]{Label: locales.T("messageUseGlobalSetting"), Detail: light.Name, Leading: func() {
+		uikit.SchemePairSwatch(c, t, light, dark)
+	}}
+	if light.Name != dark.Name {
+		global.Detail += " / " + dark.Name
 	}
+	options := []uikit.Option[string]{global}
+	options = append(options, uikit.SchemeOptions(c, t, termtheme.Names())...)
 	props := uikit.SelectProps{Motion: v.motion(c), Label: locales.T("messageTerminalColorScheme")}
-	if selected == "" {
-		props.Detail = termCfg.FollowLight + " / " + termCfg.FollowDark
-		props.Leading = func() {
-			ui.Row(c).Shrink(0).PassThrough().Children(func() {
-				for _, name := range []string{termCfg.FollowLight, termCfg.FollowDark} {
-					if scheme, ok := termtheme.Lookup(name); ok {
-						ui.Box(c).Size(6, t.Size.IconSm).Background(uikit.Color(scheme.Background)).PassThrough()
-					}
-				}
-			})
-		}
-	}
 	input := uikit.Select(c.Key("session-scheme"), &selected, options, props)
 	if selected != d.schemeName() {
 		d.termScheme = ""
@@ -1288,7 +1267,7 @@ func (v *View) sessionFileAdvanced(c *ui.Context, scope app.Scope, d *hostDraft)
 	})
 	v.sessionField(c, d, "localDir", locales.T("messageLocalDirectories"), locales.T("messageOpenedWhenShowingTheLocalPaneLeaveBlankForTheDefaultInSettings"), func() ui.Element {
 		var input ui.Element
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 			input = v.sessionInput(c, scope, d, "localDir", locales.T("messageLocalDirectories"), &d.localDir, true).Basis(0).Grow(1)
 			uikit.IconButton(c, folderIcon, uikit.IconButtonProps{
 				Key:      "choose-directory",
@@ -1326,7 +1305,7 @@ func (v *View) sessionFileAdvanced(c *ui.Context, scope app.Scope, d *hostDraft)
 		})
 	}
 	if d.protocol == "FTP" {
-		ui.Column(c).Key("ftp-options").FillWidth().Gap(12).Transition(v.sessionCollapseTransition(c)).Children(func() {
+		ui.Column(c).Key("ftp-options").FillWidth().Gap(t.Space.MD).Transition(v.sessionCollapseTransition(c)).Children(func() {
 			v.sessionField(c, d, "ftpMode", locales.T("messageTransferMode"), "", func() ui.Element {
 				selected := 0
 				if d.ftpMode == "active" {
@@ -1414,7 +1393,7 @@ func (v *View) deleteSiteDialogContents(c *ui.Context, scope app.Scope, parts ui
 		uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
 	)
 	if len(tasks) > 0 {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			uikit.Text(c, locales.Named("sessionRelatedTransfers", "count", len(tasks)), uikit.TextProps{Style: uikit.TextBodyStrong})
 			ui.Spacer(c)
 			if v.deps.OnViewTransfers != nil {
@@ -1426,8 +1405,8 @@ func (v *View) deleteSiteDialogContents(c *ui.Context, scope app.Scope, parts ui
 		})
 		list := ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(parts.Bounds.MaxHeight / 2).TrackScroll(&d.scroll).Children(func() {
 			for _, task := range tasks {
-				ui.Column(c).Key(task.ID).FillWidth().Gap(4).Padding(8, 0).Children(func() {
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Key(task.ID).FillWidth().Gap(theme.SpaceXS).Padding(theme.SpaceSM, 0).Children(func() {
+					ui.Row(c).FillWidth().Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
 						source := locales.T("sessionManualTransfer")
 						if task.Owner == app.OwnerMCP {
 							source = "MCP"
@@ -1456,7 +1435,7 @@ func (v *View) deleteSiteDialogContents(c *ui.Context, scope app.Scope, parts ui
 	} else if needsCancellation {
 		uikit.Text(c, locales.T("sessionCancelTransfersNotice"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
 	}
-	ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
+	ui.Row(c).Justify(ui.End).Gap(theme.SpaceSM).Children(func() {
 		uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Disabled: d.saving}).OnClick(parts.RequestDismiss)
 		label := locales.T("commonDelete")
 		if needsCancellation {

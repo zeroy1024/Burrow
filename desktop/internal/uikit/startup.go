@@ -245,33 +245,7 @@ func over(color vec4, coverage float, under vec4) vec4 {
 	return vec4(color.rgb*a, a) + under*(1.0-a)
 }
 
-// Match the symmetric case of MyGo's continuous-corner distance in the
-// unstretched device-pixel rectangle (MyGo contributors, MIT).
-func distance(p vec2, rect vec4, radius float) float {
-	inside := min(p-rect.xy, rect.xy+rect.zw-p)
-	edge := -min(inside.x, inside.y)
-	r := min(radius, min(rect.z, rect.w)*0.5)
-	extent := r * 1.528665
-	if r <= 0.0 || max(inside.x, inside.y) >= extent {
-		return edge
-	}
-	v := 1.0 - inside/extent
-	n := length(v)
-	ratio := min(v.x, v.y) / max(v.x, v.y)
-	curve := ((((ratio*-0.926054+3.15601)*ratio-3.64122)*ratio+1.26803)*ratio + 0.268531)
-	continuous := n + 1.0 - 1.0/(1.0-ratio*ratio*min(n, 1.0)*curve)
-	circular := length(max(vec2(0.0), v*1.528665-0.528665))*0.654166 + 0.345834
-	clampXY := clamp((1.528665-rect.zw/(2.0*r))/0.528665, vec2(0.0), vec2(1.0))
-	lean := 1.0
-	if v.y <= v.x {
-		lean = -1.0
-	}
-	ease := clamp(0.5-lean+lean*ratio, 0.0, 1.0)
-	shrink := mix(extent, r, max(clampXY.x, clampXY.y))
-	d := min(max(shrink-inside.x, shrink-inside.y), 0.0)
-	return max(edge, d+extent*(mix(continuous, circular, mix(clampXY.x, clampXY.y, ease))-1.0))
-}
-
+` + cornerDistance + `
 func coverage(p vec2, rect vec4, radius float) float {
 	d := distance(p, rect, radius)
 	reach := 1.0 + 1.0/Stretch

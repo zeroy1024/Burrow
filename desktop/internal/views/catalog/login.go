@@ -77,9 +77,8 @@ func (v *View) loginChallengeModal(c *ui.Context) ui.Element {
 			uikit.Text(c, label, uikit.TextProps{})
 			submit = uikit.PasswordInput(c, &q.value, uikit.InputProps{Label: label}).Input.AutoFocus().Submitted()
 		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			submit = uikit.Button(c, action, uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: q.value == ""}).Clicked() || submit
+		parts.ActionRow(locales.T("commonCancel"), action, uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: q.value == ""}, func() {
+			submit = true
 		})
 	})
 	if result.Dismissed {

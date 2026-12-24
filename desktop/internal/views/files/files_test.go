@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -494,6 +495,37 @@ func TestRecoverPendingConflictAndPauseOnViewClose(t *testing.T) {
 	}
 }
 
+func TestConflictDialogKeepsActionsVisibleWithLongPath(t *testing.T) {
+	queue := coreapp.NewConflictQueue(nil)
+	defer queue.Close()
+	v := New(Deps{Host: &stubShell{section: host.SectionFiles}, Conflicts: queue})
+	defer v.Close()
+	s := v.newFileSession("", profile.Endpoint{Protocol: "sftp", Name: "srv", Host: "192.0.2.1", Port: 22, User: "ops"}, true, nil, "")
+	v.sessions, v.active = []*fileSession{s}, 0
+	request := coreapp.ConflictRequest{TaskID: 1, BatchID: 10, ViewID: s.restoreID,
+		TargetDir: strings.Repeat("/sub_project", 160), Entry: coreapp.FileEntry{Name: "config.env"}}
+	go func() { _, _ = queue.ResolveConflict(t.Context(), request) }()
+	waitCondition(t, func() bool { return v.ActiveModal() == "file-conflict" })
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.renderConflictModal(c)
+	}, 1000, 640)
+	tt.Advance(time.Second)
+	before, _ := tt.Find(request.Entry.Name)
+	tt.Scroll(480, 310, 0, 1600)
+	tt.Advance(time.Second)
+	after, _ := tt.Find(request.Entry.Name)
+	if before.H <= 0 || after.H != 0 {
+		t.Fatalf("path did not scroll past filename: %v -> %v", before, after)
+	}
+	for _, label := range []string{"commonCancel", "messageSkip", "messageKeepBoth", "messageOverwrite"} {
+		r, ok := tt.Find(locales.T(label))
+		if !ok || r.H < v.theme().Size.Control-0.01 || r.Y+r.H > 640-v.theme().Space.XL {
+			t.Errorf("conflict action %s clipped at %v", label, r)
+		}
+	}
+}
+
 func TestConflictDialogAnswerAndCancellation(t *testing.T) {
 	shell := &stubShell{section: host.SectionFiles}
 	queue := coreapp.NewConflictQueue(nil)
@@ -955,6 +987,62 @@ func TestLocalFilePaneReadDirectoryAndFileActions(t *testing.T) {
 	})
 }
 
+func TestFileFilterStaysVisibleWhenOpeningLocalPane(t *testing.T) {
+	v := New(Deps{FormatLocale: func() string { return "en-US" }})
+	defer v.Close()
+	v.localOpen = false
+	s := v.newFileSession("", profile.Endpoint{Protocol: "sftp", Name: "test", Host: "sample.invalid", Port: 22}, true, nil, "")
+	s.state = connConnected
+	v.sessions = []*fileSession{s}
+	s.remote.path = "/"
+	s.remote.directories["/"] = []fileEntry{{name: "alpha", path: "/alpha"}, {name: "beta", path: "/beta"}}
+	s.local.directories[s.local.path] = []fileEntry{{name: "local", path: "local"}}
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Children(func() { v.renderPanels(c, s) })
+	}, 1100, 580)
+	tt.SetScale(1.25)
+	tt.Advance(time.Second)
+	if err := tt.Click(locales.T("messageSearchCurrentFolder")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("missing")
+	tt.Advance(time.Second)
+	if !tt.HasText(uikit.FormatSelection(0, 0, 0)) {
+		t.Fatal("footer did not reflect the filtered count")
+	}
+	tt.SetSize(680, 580)
+	tt.Advance(time.Second)
+	tt.Type("x")
+	tt.SetSize(1100, 580)
+	tt.Advance(time.Second)
+	tt.Type("y")
+	if s.remote.query != "missingxy" {
+		t.Fatalf("filter lost keyboard focus on resize, query %q", s.remote.query)
+	}
+	if err := tt.Click(locales.T("messageShowLocalPane")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if s.remote.query != "missingxy" || !tt.HasText(locales.T("messageNoMatchingResults")) || tt.HasText(locales.T("messageThisFolderIsEmpty")) {
+		t.Fatal("split pane lost the filter or showed an empty folder instead of no results")
+	}
+	if err := tt.Click(locales.T("messageClearSearch")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if s.remote.query != "" || !tt.HasText("alpha") || !tt.HasText("beta") {
+		t.Fatal("clearing the filter did not restore the file list")
+	}
+	if err := tt.Click(locales.T("messageCloseSearch")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if s.remote.searchOpen {
+		t.Fatal("closing compact search should restore breadcrumbs")
+	}
+}
+
 func TestFileDividerMovesOnInputFrameAndCommitsRelease(t *testing.T) {
 	var saved []coreapp.FilePrefs
 	v := New(Deps{FormatLocale: func() string { return "en-US" }, SaveFilePrefs: func(p coreapp.FilePrefs) { saved = append(saved, p) }})
@@ -994,6 +1082,74 @@ func TestFileDividerMovesOnInputFrameAndCommitsRelease(t *testing.T) {
 	tt.Release(x, 260)
 	if v.ratio != v.theme().Opacity.SplitDefaultRatio || r.X != start {
 		t.Fatalf("double click: ratio=%v x=%v", v.ratio, r.X)
+	}
+
+	// With 800 available, the 420px remote minimum caps the local pane at 380.
+	tt.SetSize(808, 540)
+	tt.Advance(time.Second)
+	saved = nil
+	x = r.X - 4
+	tt.Press(x, 260)
+	tt.Release(x+16, 260)
+	tt.Key(0, ui.KeyRight)
+	if l.W != 380 || v.ratio != .5 || len(saved) != 0 {
+		t.Fatalf("blocked resize replaced the preferred ratio: local=%v ratio=%v saves=%v", l, v.ratio, saved)
+	}
+	tt.SetSize(1152, 540)
+	tt.Advance(time.Second)
+	if r.X != start {
+		t.Fatalf("remote pane did not return to %g, got %g", start, r.X)
+	}
+}
+
+func TestTransferDividerPreservesAutomaticAndConstrainedHeights(t *testing.T) {
+	var saved []coreapp.FilePrefs
+	v := New(Deps{SaveFilePrefs: func(p coreapp.FilePrefs) { saved = append(saved, p) }})
+	defer v.Close()
+	maxHeight := float32(264)
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Children(func() {
+			ui.Spacer(c)
+			v.renderTransferDock(c, maxHeight)
+		})
+	}, 960, 520)
+	tt.Advance(time.Second)
+	divider := func() ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(locales.T("messageResizeTransferPanel"))
+		if !ok || r.H <= 0 {
+			t.Fatalf("missing transfer divider: %v", r)
+		}
+		return r
+	}
+	drag := func(dy float32) {
+		r := divider()
+		x, y := r.X+r.W/2, r.Y+r.H/2
+		tt.Press(x, y)
+		tt.Release(x, y+dy)
+	}
+	drag(16)
+	tt.Key(0, ui.KeyDown)
+	if v.transfers.dockHeight != 0 || len(saved) != 0 {
+		t.Fatalf("blocked shrink disabled auto height: %v, %v", v.transfers.dockHeight, saved)
+	}
+	v.transfers.dockHeight = 392
+	tt.Advance(time.Second)
+	drag(-16)
+	tt.Key(0, ui.KeyUp)
+	if v.transfers.dockHeight != 392 || len(saved) != 0 {
+		t.Fatalf("blocked growth replaced the preferred height: %v, %v", v.transfers.dockHeight, saved)
+	}
+	top := divider().Y
+	maxHeight = 460
+	tt.Frame()
+	if divider().Y != top-(392-264) {
+		t.Fatal("transfer dock did not restore preferred height")
+	}
+	tt.Key(0, ui.KeyDown)
+	if len(saved) != 1 || saved[0].TransferDockHeight != 382 {
+		t.Fatalf("transfer dock keyboard adjustment: %v", saved)
 	}
 }
 

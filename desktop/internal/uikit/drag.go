@@ -142,14 +142,20 @@ func StyleDragGhost(ghost ui.Element, visible float32, duration time.Duration) {
 	Shadow(ghost, theme.Current().Shadow.Ghost)
 }
 
+// DragPaneContentSize excludes the same insets, header and gap used by the ghost.
+func DragPaneContentSize(t *theme.Theme) (width, height float32) {
+	return t.Size.DragPreviewWidth - 2*t.Space.MD, t.Size.DragPreviewHeight - 3*t.Space.SM - t.Size.Control
+}
+
 func DragPaneGhost(c *ui.Context, background color.NRGBA, surface *theme.Theme) ui.Element {
 
-	return ui.Column(c).Fill().Radius(surface.Radius.DropZone).Background(Color(background)).Clip().PassThrough().
-		Padding(7, 12, 7, 10).Gap(8)
+	ghost := ui.Column(c).Fill().Radius(surface.Radius.DropZone).Clip().PassThrough().
+		Padding(surface.Space.SM, surface.Space.MD).Gap(surface.Space.SM)
+	return SurfaceFill(ghost, Color(background))
 }
 
 func DragPaneHeader(c *ui.Context, surface *theme.Theme) ui.Element {
-	return ui.Row(c).Height(surface.Size.Control).Shrink(0).Gap(8).PassThrough()
+	return ui.Row(c).Height(surface.Size.Control).Shrink(0).Gap(surface.Space.SM).PassThrough()
 }
 
 func DragPaneTitle(c *ui.Context, title string, surface *theme.Theme) ui.Element {
@@ -159,7 +165,7 @@ func DragPaneTitle(c *ui.Context, title string, surface *theme.Theme) ui.Element
 
 func DragSkeleton(c *ui.Context, surface *theme.Theme) ui.Element {
 
-	return ui.Column(c).FillWidth().Grow(1).Justify(ui.Center).Gap(8).PassThrough().Children(func() {
+	return ui.Column(c).FillWidth().Grow(1).Justify(ui.Center).Gap(surface.Space.SM).PassThrough().Children(func() {
 		for _, width := range []float32{surface.Size.PreviewLineLong, surface.Size.PreviewLineMedium, surface.Size.PreviewLineLong, surface.Size.PreviewLineShort} {
 			ui.Box(c).WidthPercent(width * 100).Height(surface.Size.PreviewLineHeight).Shrink(0).Radius(surface.Radius.Bar).Background(Color(surface.Color.Fill.Skeleton)).PassThrough()
 		}
@@ -167,9 +173,9 @@ func DragSkeleton(c *ui.Context, surface *theme.Theme) ui.Element {
 }
 
 const (
-	DragPillMaxWidth float32 = 176
-	DragPillOffsetX  float32 = 14
-	DragPillOffsetY  float32 = 15
+	DragPillMaxWidth float32 = theme.DragPillMaxWidth
+	DragPillOffsetX  float32 = theme.SpaceLG
+	DragPillOffsetY  float32 = theme.SpaceLG
 	DropBorderAlpha  float32 = 0.72
 )
 
@@ -179,11 +185,11 @@ func DragPillPosition(c *ui.Context, anchor ui.Point, pillW, pillH float32) ui.P
 	x := anchor.X + DragPillOffsetX
 	y := anchor.Y + DragPillOffsetY
 	winW, winH := c.Size()
-	if winW > 0 && x+pillW+8 > winW {
-		x = max(8, anchor.X-pillW-10)
+	if winW > 0 && x+pillW+theme.SpaceSM > winW {
+		x = max(theme.SpaceSM, anchor.X-pillW-theme.SpaceMD)
 	}
-	if winH > 0 && y+pillH+8 > winH {
-		y = max(8, anchor.Y-pillH-10)
+	if winH > 0 && y+pillH+theme.SpaceSM > winH {
+		y = max(theme.SpaceSM, anchor.Y-pillH-theme.SpaceMD)
 	}
 	return ui.Point{X: x, Y: y}
 }
@@ -193,14 +199,13 @@ func DragPillPosition(c *ui.Context, anchor ui.Point, pillW, pillH float32) ui.P
 // stay unobstructed.
 func DragPill(c *ui.Context, key any) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).Key(key).Absolute().
+	pill := ui.Row(c).Key(key).Absolute().
 		Height(t.Size.ControlLg).MaxWidth(DragPillMaxWidth).
-		Padding(0, 10, 0, 7).Gap(6).AlignItems(ui.Center).
+		PaddingX(t.Space.SM).Gap(t.Space.SM).AlignItems(ui.Center).
 		Radius(t.Radius.Lift).
-		Background(Color(t.Color.Surface.Raised)).
-		BorderWidth(t.Size.Hairline).BorderColor(Color(t.Color.Border.Control)).
 		TextColor(Color(t.Color.Text.Primary)).
 		PassThrough()
+	return SurfaceBorder(pill, Color(t.Color.Surface.Raised), t.Size.Hairline, Color(t.Color.Border.Control))
 }
 
 type DragPillProps struct {
@@ -297,13 +302,13 @@ func StyleCatalogPlaceholder(row ui.Element, active bool, animation ui.Animation
 	fill := row.AnimateColor("placeholder-bg", fillTarget, animation)
 	stroke := row.AnimateColor("placeholder-stroke", strokeTarget, animation)
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
-		const insetX float32 = 8
+		const insetX float32 = theme.SpaceSM
 		box := r
 		if box.W > 2*insetX {
 			box.X += insetX
 			box.W -= 2 * insetX
 		}
-		p.Fill(box, fill, t.Radius.DropZone)
+		FillRounded(p, box, fill, t.Radius.DropZone)
 		p.StrokeDashed(box, stroke, t.Radius.DropZone, 1.25)
 	})
 }
@@ -311,7 +316,7 @@ func StyleCatalogPlaceholder(row ui.Element, active bool, animation ui.Animation
 func StylePanePlaceholder(pane ui.Element) {
 	pane.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := theme.Current()
-		p.Fill(r, Color(t.Color.Fill.Placeholder), t.Radius.Pane)
+		FillRounded(p, r, Color(t.Color.Fill.Placeholder), t.Radius.Pane)
 		layer := t.Shadow.Placeholder[0]
 		p.StrokeDashed(r, Color(layer.Color), t.Radius.Pane, layer.Spread)
 	})
@@ -325,7 +330,7 @@ type DropIndicatorProps struct {
 // DrawDropIndicator paints a dashed drop target rectangle so all drop zones
 // share the same visual language across sidebars, workspaces, tabs, and files.
 func DrawDropIndicator(p *ui.Painter, rect ui.Rect, props DropIndicatorProps) {
-	p.Fill(rect, props.Background, props.Radius)
+	FillRounded(p, rect, props.Background, props.Radius)
 	if props.BorderWidth > 0 {
 		p.StrokeDashed(rect, props.Border, props.Radius, props.BorderWidth)
 	}
@@ -351,7 +356,7 @@ func DrawTabDropSlot(p *ui.Painter, rect ui.Rect) {
 func DrawDropExpandBar(p *ui.Painter, rect ui.Rect, started time.Time, reduced bool) {
 	t := theme.Current()
 	h := t.Size.ProgressThin
-	bar := ui.Rect{X: rect.X + 4, Y: rect.Y + rect.H - h, W: max(0, rect.W-8), H: h}
+	bar := ui.Rect{X: rect.X + t.Space.XS, Y: rect.Y + rect.H - h, W: max(0, rect.W-2*t.Space.XS), H: h}
 	if bar.W <= 0 {
 		return
 	}
@@ -431,8 +436,8 @@ func DockPreview(c *ui.Context, props DockPreviewProps) ui.Element {
 
 func DropHint(c *ui.Context, label string, bottom float32) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).Absolute().Bottom(bottom).Left(12).Right(12).Center().PassThrough().Children(func() {
-		ui.Text(c, label).Padding(6, 12).Radius(t.Radius.Pill).Background(Color(t.Color.Accent.Subtle)).
+	return ui.Row(c).Absolute().Bottom(bottom).Left(t.Space.MD).Right(t.Space.MD).Center().PassThrough().Children(func() {
+		ui.Text(c, label).Padding(t.Space.XS, t.Space.MD).Radius(t.Radius.Pill).Background(Color(t.Color.Accent.Subtle)).
 			TextColor(Color(t.Color.Text.AccentStrong)).FontSize(t.Font.Size.Footnote).PassThrough()
 	})
 }

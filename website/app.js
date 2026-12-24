@@ -107,11 +107,11 @@
     const src = id === 'JumpServer' ? '../desktop/internal/views/catalog/jumpserver.svg' : '../desktop/internal/views/gateway/logos/' + file[id];
     return '<img src="' + src + '" alt="" width="30" height="30">';
   }
-  function osBadge(key) {
+  function osBadge(key, standalone = false) {
     const color = (key === 'macos' && theme === 'dark') ? '#eeeeee' : OSBRAND[key];
-    const bg = `color-mix(in srgb, ${color} var(--bw-os-mix), var(--bw-card))`;
-    if (key === 'vnc') return `<span class="bw-os-tile" style="background:${bg};color:${color}">${bIcon('laptop')}</span>`;
-    return `<span class="bw-os-tile" style="background:${bg};color:${color}"><svg class="b-brand" viewBox="0 0 24 24"><path d="${OSLOGO[key]}"/></svg></span>`;
+    const icon = key === 'vnc' ? bIcon('laptop') : `<svg class="b-brand" viewBox="0 0 24 24"><path d="${OSLOGO[key]}"/></svg>`;
+    const attrs = standalone ? 'id="bs-os-tile" aria-hidden="true"' : 'class="bw-os-tile"';
+    return `<span ${attrs} style="color:${color}">${icon}</span>`;
   }
   all('[data-bico]').forEach(el => { el.innerHTML = bIcon(el.dataset.bico, el.dataset.bsz || ''); });
 
@@ -125,7 +125,8 @@
 
   window.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented || $('#lightbox').open) return;
-    if (menuEl) closePopup();
+    if (subMenu) closeSubMenu(true);
+    else if (menuEl) closePopup(true);
     else if (!demoDialog.hidden) closeDemoDialog();
     else if ($('#bw-modal-mask').classList.contains('open')) resolveApproval(false);
     else if (simFsOpen) exitSimFullscreen();
@@ -341,12 +342,24 @@
   /* ======================================================
      INTERACTIVE WORKSPACE DEMO
      ====================================================== */
-  const bSchemes = [
-    { name: 'Catppuccin Latte', modeZh: '浅色', modeEn: 'Light', dark: false, bg: '#fbfbfc', fg: '#4c4f69', p0: '#5c5f77', p1: '#d20f39', p2: '#40a02b', p3: '#df8e1d', p4: '#1e66f5', p5: '#ea76cb', p6: '#179299', cur: '#dc8a78' },
-    { name: 'Catppuccin Mocha', modeZh: '深色', modeEn: 'Dark',  dark: true,  bg: '#1e1e2e', fg: '#cdd6f4', p0: '#45475a', p1: '#f38ba8', p2: '#a6e3a1', p3: '#f9e2af', p4: '#89b4fa', p5: '#f5c2e7', p6: '#94e2d5', cur: '#f5e0dc' },
-    { name: 'Dracula',          modeZh: '深色', modeEn: 'Dark',  dark: true,  bg: '#282a36', fg: '#f8f8f2', p0: '#21222c', p1: '#ff5555', p2: '#50fa7b', p3: '#f1fa8c', p4: '#bd93f9', p5: '#ff79c6', p6: '#8be9fd', cur: '#f8f8f2' },
-    { name: 'Nord',             modeZh: '深色', modeEn: 'Dark',  dark: true,  bg: '#2e3440', fg: '#d8dee9', p0: '#3b4252', p1: '#bf616a', p2: '#a3be8c', p3: '#ebcb8b', p4: '#81a1c1', p5: '#b48ead', p6: '#88c0d0', cur: '#eceff4' }
-  ];
+  const demoStyle = getComputedStyle(winEl);
+  // Hit testing and CSS share the same unscaled desktop metrics (px and ms).
+  const metric = name => parseFloat(demoStyle.getPropertyValue('--' + name));
+  const gutter = metric('space-sm'), inset = metric('space-xs');
+  const resizeStep = metric('resize-keyboard-step');
+  const defaultFontSize = metric('terminal-font-size');
+  const defaultLineHeight = metric('terminal-line-height');
+  function terminalPalette(name) {
+    const key = name.toLowerCase().replaceAll(' ', '-');
+    const read = role => demoStyle.getPropertyValue('--terminal-' + key + '-' + role).trim();
+    const ansi = read('ansi').split(/\s+/);
+    const [, p1, p2, p3, p4, p5, p6] = ansi;
+    return {
+      name, dark: read('dark') === 'true', ansi, p1, p2, p3, p4, p5, p6,
+      bg: read('bg'), fg: read('fg'), cur: read('cursor'), title: read('title'), muted: read('muted')
+    };
+  }
+  const bSchemes = ['Catppuccin Latte', 'Catppuccin Mocha', 'Dracula', 'Nord'].map(terminalPalette);
   const hostGroups = [
     { name: '生产环境', nameEn: 'Production', open: true, items: [
       { id: 'atlas-api', os: 'ubuntu', osName: 'Ubuntu 24.04 LTS', ip: 'deploy@192.0.2.20', rtt: 15, cpu: 26, load: '0.83 0.62 0.51', memUsed: 6.7, memTotal: 16.0, disk: 43, downMb: 4.2, upKb: 894, procs: [['atlas-api', 16.8], ['atlas-worker', 8.3], ['redis-server', 5.2], ['nginx', 2.4]] },
@@ -379,10 +392,13 @@
   let bView = 'ssh', bFileSite = 'atlas-api';
   let bFileTabs = ['atlas-api', 'atlas-web', 'canary-api'];
   let bFwdOpen = false, bStatsOpen = false, bSiderOpen = true, bFileSiderOpen = true;
-  let bGwSiderOpen = true, bFwdHeight = 192;
+  let bGwSiderOpen = true;
   let bHostQuery = '', bFileQuery = '', bGwQuery = '', bSetQuery = '';
   let bSchemeMode = 'follow', bLightScheme = 0, bDarkScheme = 1, bFixedScheme = 0;
-  let bTermBgMode = 'scheme', bTermFont = 'JetBrains Mono', bTermSize = 13, bTermCursor = 'block';
+  let bTermBgMode = 'scheme', bTermFont = 'JetBrains Mono', bTermSize = defaultFontSize, bTermCursor = 'block';
+  let bCustomLineHeight = null;
+  const minLineHeight = () => Math.ceil(bTermSize * metric('terminal-min-line-ratio'));
+  const termLineHeight = () => bCustomLineHeight ?? Math.round(bTermSize * defaultLineHeight / defaultFontSize);
   let bSetTab = 'extensions', bSetVaultLock = false, bRestoreTabs = true, bSetMaxConc = 3;
   let bMcpOn = true, bMcpTab = 'sessions', bMcpSession = 'atlas-api', bMcpPending = 1;
   let bMcpCalls = 46, bMcpBlocks = 2, bMcpUptimeSec = 2 * 3600 + 17 * 60 + 39, approvalDeadline = 0;
@@ -408,6 +424,12 @@
   }
 
   const activeSchemeIdx = () => bSchemeMode === 'fixed' ? bFixedScheme : (theme === 'dark' ? bDarkScheme : bLightScheme);
+  function activePalette() {
+    const scheme = bSchemes[activeSchemeIdx()];
+    return bTermBgMode === 'card'
+      ? { ...scheme, bg: 'var(--bw-terminal)', title: 'var(--bw-ink)', muted: 'var(--bw-sec)' }
+      : scheme;
+  }
 
   const demoForwards = [
     { name: 'Atlas API', kindZh: '本地转发', kindEn: 'Local forward', local: '127.0.0.1:18080', remote: 'localhost:8080', noteZh: '目标可达', noteEn: 'Target reachable', on: true },
@@ -641,10 +663,26 @@
   }
 
   const demoDialog = $('#bw-dialog');
-  let popupAnchor, menuEl, returnFocus;
-  function closePopup() {
+  let popupAnchor, menuEl, subMenu, returnFocus, reopenDialog, dialogControl;
+  function closeSubMenu(restore = false) {
+    if (!subMenu) return;
+    const parent = menuEl.querySelector('[aria-expanded=true]');
+    subMenu.remove();
+    subMenu = null;
+    parent.setAttribute('aria-expanded', 'false');
+    if (restore) parent.focus({preventScroll:true});
+  }
+  function closePopup(restore = false) {
+    closeSubMenu();
     menuEl?.remove();
+    if (popupAnchor?.hasAttribute('aria-haspopup')) popupAnchor.setAttribute('aria-expanded', 'false');
+    if (restore && popupAnchor?.isConnected) popupAnchor.focus({preventScroll:true});
     menuEl = popupAnchor = null;
+  }
+
+  function placePopup(el, x, y) {
+    el.style.left = Math.max(gutter, Math.min(x, winEl.clientWidth - el.offsetWidth - gutter)) + 'px';
+    el.style.top = Math.max(gutter, Math.min(y, winEl.clientHeight - el.offsetHeight - gutter)) + 'px';
   }
 
   function showPopup(anchor, html) {
@@ -658,33 +696,129 @@
     const r = anchor.getBoundingClientRect();
     const rotated = simFsStage.classList.contains('is-rotated');
     const p = localPoint({clientX: r.left, clientY: rotated ? r.top : r.bottom});
-    const position = () => {
-      el.style.left = Math.max(8, Math.min(p.x, winEl.clientWidth - el.offsetWidth - 8)) + 'px';
-      el.style.top = Math.max(8, Math.min(p.y+4, winEl.clientHeight - el.offsetHeight - 8)) + 'px';
-    };
+    const position = () => placePopup(el, p.x, p.y + inset);
     position();
     requestAnimationFrame(position);
+    if (anchor.hasAttribute('aria-haspopup')) anchor.setAttribute('aria-expanded', 'true');
+    el.setAttribute('role', 'menu');
+    if (anchor.title) el.setAttribute('aria-label', anchor.title);
+    el.onkeydown = menuKeys;
+    el.querySelectorAll('button').forEach(item => {
+      item.setAttribute('role', 'menuitem');
+      item.onpointerenter = e => { if (e.pointerType !== 'touch') item.focus({preventScroll:true}); };
+    });
+    el.querySelector('button:enabled')?.focus({preventScroll:true});
     el.addEventListener('click', e => {
-      if (e.target.closest('button') && el === menuEl) closePopup();
+      if (e.target.closest('button:not([aria-haspopup])') && el === menuEl) closePopup(el.contains(document.activeElement));
     });
     return el;
   }
   document.addEventListener('pointerdown', e => {
-    if (menuEl && !menuEl.contains(e.target) && !popupAnchor.contains(e.target)) closePopup();
+    if (menuEl && !menuEl.contains(e.target) && !subMenu?.contains(e.target) && !popupAnchor.contains(e.target)) closePopup();
   }, true);
+  winEl.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowDown' || menuEl || !e.target.matches('[aria-haspopup=menu]')) return;
+    e.preventDefault();
+    e.target.click();
+  });
+
+  function menuKeys(e) {
+    const buttons = [...e.currentTarget.querySelectorAll('button:enabled')];
+    const index = buttons.indexOf(e.target);
+    switch (e.key) {
+      case 'ArrowDown': buttons[(index + 1) % buttons.length].focus(); break;
+      case 'ArrowUp': buttons[(index + buttons.length - 1) % buttons.length].focus(); break;
+      case 'Home': buttons[0].focus(); break;
+      case 'End': buttons.at(-1).focus(); break;
+      case 'ArrowRight':
+        if (e.currentTarget === menuEl && e.target.hasAttribute('aria-haspopup')) e.target.click();
+        break;
+      case 'ArrowLeft': closeSubMenu(true); break;
+      case 'Tab': closePopup(true); return;
+      default: return;
+    }
+    e.preventDefault();
+  }
+
+  function chooseFromGroups(anchor, groups, select) {
+    if (anchor === popupAnchor) return closePopup(true);
+    const menu = showPopup(anchor, groups.map((g, i) =>
+      `<button data-group="${i}" role="menuitem" aria-haspopup="menu" aria-expanded="false" ${g.items.length ? '' : 'disabled'}><span>${esc(t(g.name,g.nameEn))}</span>${bIcon('chevron-right','xs')}</button>`).join(''));
+    menu.querySelectorAll('button:enabled').forEach(b => {
+      const open = focus => {
+        if (b.getAttribute('aria-expanded') !== 'true') {
+          closeSubMenu();
+          b.setAttribute('aria-expanded', 'true');
+          b.focus({preventScroll:true});
+          const hosts = groups[Number(b.dataset.group)].items;
+          const sub = subMenu = document.createElement('div');
+          sub.className = 'bw-popup bw-submenu';
+          sub.setAttribute('role', 'menu');
+          sub.setAttribute('aria-label', b.textContent);
+          sub.innerHTML = hosts.map(h => `<button role="menuitem"><span>${esc(h.id)}</span></button>`).join('');
+          winEl.append(sub);
+          // Use layout offsets so entrance animations and rotated devices do not move the anchor.
+          const right = menu.offsetLeft + menu.offsetWidth + inset;
+          const rightSpace = winEl.clientWidth - right - gutter;
+          const leftSpace = menu.offsetLeft - inset - gutter;
+          sub.style.maxWidth = Math.max(leftSpace, rightSpace) + 'px';
+          const left = menu.offsetLeft - sub.offsetWidth - inset;
+          placePopup(sub, sub.offsetWidth <= rightSpace ? right : left,
+            menu.offsetTop + b.offsetTop - menu.scrollTop - inset);
+          sub.onkeydown = menuKeys;
+          sub.querySelectorAll('button').forEach((item, i) => {
+            item.onpointerenter = e => { if (e.pointerType !== 'touch') item.focus({preventScroll:true}); };
+            item.onclick = () => {
+              closePopup();
+              select(hosts[i]);
+            };
+          });
+        }
+        if (focus) subMenu.firstElementChild.focus({preventScroll:true});
+      };
+      b.onpointerenter = e => { if (e.pointerType !== 'touch') open(false); };
+      b.onfocus = () => { if (b.getAttribute('aria-expanded') === 'false') closeSubMenu(); };
+      b.onclick = () => open(true);
+    });
+  }
 
   function closeDemoDialog() {
     if (demoDialog.hidden) return;
     demoDialog.hidden = true;
+    reopenDialog = dialogControl = null;
     demoDialog.replaceChildren();
     $('.bw-body').inert = $('.bw-titlebar').inert = false;
     if (returnFocus?.isConnected) returnFocus.focus({ preventScroll:true });
     else winEl.focus({ preventScroll:true });
+    returnFocus = null;
   }
 
-  function openDemoDialog(title, html, submitLabel, onSubmit, { compactWidth, danger = false } = {}) {
+  // A theme change only needs CSS. On language changes rebuild the labels and
+  // keep the draft (including unnamed file controls) in form order.
+  function translateDemoDialog() {
+    const previous = demoDialog.firstElementChild;
+    if (!previous || previous.lang === root.lang) return;
+    const index = [...previous.elements].indexOf(dialogControl);
+    const scroll = previous.scrollTop;
+    reopenDialog();
+    const current = demoDialog.firstElementChild;
+    for (const [i, old] of [...previous.elements].entries()) {
+      const field = current.elements[i];
+      if (old.type === 'checkbox') field.checked = old.checked;
+      else if (old.matches('input,select')) {
+        field.value = old.value;
+        if (old.matches('select')) field.dispatchEvent(new Event('change'));
+      }
+    }
+    current.elements[index]?.focus({preventScroll:true});
+    current.scrollTop = scroll;
+  }
+
+  function openDemoDialog(title, html, submitLabel, onSubmit, { compact, danger = false, reopen }) {
+    if (demoDialog.hidden) returnFocus = popupAnchor || document.activeElement;
+    reopenDialog = reopen;
+    workspace.cancelDrag();
     closePopup();
-    returnFocus = document.activeElement;
     demoDialog.innerHTML = `<form role="dialog" aria-modal="true" aria-labelledby="bw-dialog-title">
       <strong id="bw-dialog-title">${esc(title)}</strong>${html}
       <footer><button class="bw-btn-ctrl" type="button">${t('取消','Cancel')}</button>
@@ -692,10 +826,8 @@
     demoDialog.hidden = false;
     $('.bw-body').inert = $('.bw-titlebar').inert = true;
     const form = demoDialog.firstChild;
-    if (compactWidth) {
-      form.classList.add('compact');
-      form.style.width = compactWidth + 'px';
-    }
+    form.lang = root.lang;
+    if (compact) form.dataset.compact = compact;
     if (danger) form.querySelector('[type=submit]').classList.add('bw-btn-danger');
     form.onkeydown = e => {
       if (e.key !== 'Tab') return;
@@ -713,6 +845,7 @@
     form.querySelector('input,select,button').focus({ preventScroll:true });
     return form;
   }
+  demoDialog.addEventListener('focusin', e => { dialogControl = e.target; });
   demoDialog.onclick = e => { if (e.target === demoDialog) closeDemoDialog(); };
 
   let desktopHosts = [
@@ -726,30 +859,76 @@
     return label.replace(/⌘([1-4])/g, 'Alt+$1').replace(/⇧?⌘/g, 'Ctrl+Shift+');
   }
   all('.bw-search kbd').forEach(k => { k.textContent = shortcutLabel(k.textContent); });
-  const workspace = window.createSessionWorkspace({
-    win:winEl, t, icon:bIcon, point:localPoint, popup:showPopup, content:buildPane, refresh:refreshPane,
-    onFocus:sessionChanged, chooseHost, canConnect, captureRoute, shortcutLabel, onSessionsChanged,
-    confirmClose(group, onConfirm) {
-      const message = group
+  function sessionTabs(root, choose) {
+    const list = root.querySelector('.bw-tab-list'), add = root.querySelector('button');
+    add.onclick = () => choose(add);
+    function reveal() {
+      const current = list.querySelector('[aria-selected=true]');
+      if (!current || !list.clientWidth) return;
+      const x = current.offsetLeft - list.scrollLeft;
+      if (x < 0) list.scrollLeft += x;
+      else if (x + current.offsetWidth > list.clientWidth) list.scrollLeft += x + current.offsetWidth - list.clientWidth;
+    }
+    new ResizeObserver(reveal).observe(list);
+    list.addEventListener('wheel', e => {
+      if (list.scrollWidth <= list.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      list.scrollLeft += e.deltaY;
+    }, { passive:false });
+    list.onkeydown = e => {
+      const n = list.children.length, i = [...list.children].indexOf(e.target);
+      if (i < 0 || e.metaKey || e.ctrlKey || e.altKey) return;
+      const next = {ArrowLeft:(i+n-1)%n, ArrowRight:(i+1)%n, Home:0, End:n-1}[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      list.children[next].click();
+      // Both workspaces refresh their tabs on activation. Keep arrow focus on the new tab.
+      list.children[next].focus({preventScroll:true});
+    };
+    return {list, reveal};
+  }
+  function confirmSessionClose(kind, onConfirm) {
+    const message = kind === 'files'
+      ? t('关闭此选项卡将结束文件会话。','Closing this tab will end the file session.')
+      : kind === 'tab'
         ? t('关闭此标签会结束其中的所有会话。','Closing this tab ends all its sessions.')
         : t('关闭此窗格会结束当前会话。','Closing this pane ends its session.');
-      openDemoDialog(t('关闭活动连接？','Close active connection?'), '<p>' + message + '</p>',
-        group ? t('关闭标签','Close tab') : t('关闭窗格','Close pane'), onConfirm, { compactWidth:360, danger:true });
-    },
+    const label = kind === 'files' ? t('关闭选项卡','Close tab') : kind === 'tab' ? t('关闭标签','Close tab') : t('关闭窗格','Close pane');
+    openDemoDialog(t('关闭活动连接？','Close active connection?'), '<p>' + message + '</p>', label, onConfirm,
+      { compact:'group', danger:true, reopen:() => confirmSessionClose(kind, onConfirm) });
+  }
+  function beginResize(e) {
+    e.preventDefault();
+    e.currentTarget.focus({preventScroll:true});
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  const workspace = window.createSessionWorkspace({
+    win:winEl, t, metric, gutter, beginResize, icon:bIcon, point:localPoint, popup:showPopup, content:buildPane, refresh:refreshPane,
+    tabStrip:sessionTabs($('#bw-tabs'), chooseHost),
+    onFocus:sessionChanged, chooseHost, canConnect, captureRoute, shortcutLabel, onSessionsChanged,
+    confirmClose(whole, onConfirm) { confirmSessionClose(whole ? 'tab' : 'pane', onConfirm); },
     openFiles(id) { if (selectFileSite(id)) switchBView('files'); }
   });
   const desktopFocused = () => !workspace.current || !!workspace.current.host.protocol;
 
   const sidebars = {ssh:'bw-ssh-sider',files:'bw-files-sider',gateway:'bw-gw-sider'};
-  let sidebarWidths = {ssh:236, files:236, gateway:236};
+  const defaultSidebar = metric('sider-width');
+  const sidebarMin = metric('size-sider-min-width'), sidebarMax = metric('size-sider-max-width');
+  let sidebarWidths = {ssh:defaultSidebar, files:defaultSidebar, gateway:defaultSidebar};
+  // The monitor can clamp the SSH sidebar below the saved drag width.
+  new ResizeObserver(([{target}]) => {
+    if (target.offsetWidth) $('#bw-tabs').style.setProperty('--sider-width', target.offsetWidth + 'px');
+  }).observe($('#bw-ssh-sider'));
   function syncResponsivePanels() {
     const open = { ssh:bSiderOpen, files:bFileSiderOpen, gateway:bGwSiderOpen };
     for (const [view,id] of Object.entries(sidebars)) {
       const panel = document.getElementById(id);
       panel.classList.toggle('collapsed', !open[view]);
       panel.inert = !open[view];
+      panel.nextElementSibling.title = t('调整侧栏宽度', 'Resize sidebar');
     }
-    winEl.style.setProperty('--sider-width',(sidebarWidths[bView] || 236)+'px');
+    winEl.style.setProperty('--sider-width',(sidebarWidths[bView] || defaultSidebar)+'px');
     winEl.classList.toggle('sider-folded', open[bView] === false);
     $('#bw-toggle-sider').setAttribute('aria-pressed', String(!!open[bView]));
     const regular = !desktopFocused();
@@ -780,16 +959,30 @@
     const panel = document.getElementById(id);
     const grip = document.createElement('div');
     grip.className = 'bw-sider-grip';
+    grip.tabIndex = 0;
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-orientation', 'vertical');
+    const setWidth = width => {
+      const before = panel.offsetWidth;
+      const target = Math.round(Math.max(sidebarMin, Math.min(sidebarMax, width)));
+      if (!before || before === target) return;
+      // Let CSS resolve the monitor's temporary limit without replacing a wider preference.
+      winEl.style.setProperty('--sider-width', target + 'px');
+      const shown = panel.offsetWidth;
+      if (shown !== before) sidebarWidths[view] = shown;
+      if (shown !== target) winEl.style.setProperty('--sider-width', sidebarWidths[view] + 'px');
+    };
+    grip.onkeydown = e => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      setWidth(panel.offsetWidth + (e.key === 'ArrowLeft' ? -resizeStep : resizeStep));
+    };
     panel.after(grip);
     grip.onpointerdown = e => {
-      e.preventDefault();
-      grip.setPointerCapture(e.pointerId);
-      const start = localPoint(e).x, width = sidebarWidths[view];
+      beginResize(e);
+      const start = localPoint(e).x, width = panel.offsetWidth;
       winEl.classList.add('resizing');
-      grip.onpointermove = event => {
-        sidebarWidths[view] = Math.round(Math.max(236,Math.min(320,width+localPoint(event).x-start)));
-        winEl.style.setProperty('--sider-width',sidebarWidths[view]+'px');
-      };
+      grip.onpointermove = event => setWidth(width + localPoint(event).x - start);
       grip.onlostpointercapture = () => { grip.onpointermove = null; winEl.classList.remove('resizing'); };
     };
   }
@@ -953,32 +1146,21 @@
     syncAllGlides();
   });
 
-  // Dynamic Titlebar Tabs (SSH & Files)
-  const fileTabs = $('#bw-file-tabs');
-  function revealFileTab() {
-    const current = fileTabs.querySelector('[aria-selected=true]');
-    if (!current || !fileTabs.clientWidth) return;
-    const x = current.offsetLeft - fileTabs.scrollLeft;
-    if (x < 0) fileTabs.scrollLeft += x;
-    else if (x + current.offsetWidth > fileTabs.clientWidth) fileTabs.scrollLeft += x + current.offsetWidth - fileTabs.clientWidth;
-  }
-  new ResizeObserver(revealFileTab).observe(fileTabs);
-  fileTabs.addEventListener('wheel', e => {
-    if (fileTabs.scrollWidth <= fileTabs.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-    e.preventDefault();
-    fileTabs.scrollLeft += e.deltaY;
-  }, { passive: false });
-  function renderTitleTabs() {
+  const {list:fileTabs, reveal:revealFileTab} = sessionTabs($('#bw-file-tabs'),
+    add => chooseFromGroups(add, fileGroups, host => selectFileSite(host.id)));
+  function renderTitleTabs(focus = fileTabs.contains(document.activeElement)) {
     fileTabs.replaceChildren();
     const counts = new Map();
     for (const id of bFileTabs) {
-      const { site, host } = fileSessions.get(id);
+      const session = fileSessions.get(id);
+      const { site, host } = session;
       const count = (counts.get(site) || 0) + 1;
       counts.set(site, count);
-      const tab = document.createElement('button');
+      const tab = session.button ||= document.createElement('button');
       tab.className = 'bw-tab';
+      tab.setAttribute('role', 'tab');
       tab.dataset.ftab = site;
-      tab.title = host?.ip || site;
+      tab.title = host?.ip ? `${site} · ${host.ip}` : site;
       tab.setAttribute('aria-selected', String(id === bFileSite));
       const closeLabel = t('关闭站点', 'Close site');
       tab.innerHTML = `<span class="bw-dot-on"></span><strong>${esc(site)}</strong><span class="bw-tab-x" title="${closeLabel}">${bIcon('x', 'sm')}</span>`;
@@ -987,12 +1169,12 @@
         badge.textContent = '(' + count + ')';
         tab.querySelector('.bw-tab-x').before(badge);
       }
-      const close = () => {
+      const close = () => confirmSessionClose('files', () => {
         const index = bFileTabs.indexOf(id);
         bFileTabs.splice(index, 1);
         if (!fileSessions.get(id).queue.length) fileSessions.delete(id);
         activateFileTab(bFileSite === id ? bFileTabs[index] || bFileTabs.at(-1) : bFileSite);
-      };
+      });
       tab.onclick = e => e.target.closest('.bw-tab-x') ? close() : activateFileTab(id);
       tab.onauxclick = e => { if (e.button === 1) close(); };
       tab.oncontextmenu = e => {
@@ -1002,21 +1184,12 @@
       };
       fileTabs.append(tab);
     }
-    const add = document.createElement('button');
-    add.id = 'bw-add-ftab';
-    add.className = 'bw-ibtn';
-    add.title = t('新建连接', 'New site tab');
-    add.innerHTML = bIcon('plus', 'sm');
-    add.onclick = () => {
-      const menu = showPopup(add, fileGroups.map(g => `<button>${bIcon('folder')}${t(g.name, g.nameEn)}${bIcon('chevron-right', 'sm')}</button>`).join(''));
-      menu.querySelectorAll('button').forEach((b, i) => b.onclick = () => {
-        const hosts = fileGroups[i].items;
-        const sub = showPopup(add, hosts.map(h => `<button>${bIcon('folder')}${esc(h.id)}</button>`).join(''));
-        sub.querySelectorAll('button').forEach((item, j) => item.onclick = () => selectFileSite(hosts[j].id));
-      });
-    };
-    fileTabs.append(add);
     revealFileTab();
+    if (focus) {
+      const target = fileSession()?.button || $('#bw-add-ftab');
+      if (demoDialog.hidden) target.focus({preventScroll:true});
+      else returnFocus = target;
+    }
   }
 
   function syncTitlebarChrome() {
@@ -1128,6 +1301,7 @@
   mcpMask.onclick = e => { if (e.target === mcpMask) resolveApproval(false); };
 
   function switchBView(next, { popAp = false } = {}) {
+    workspace.cancelDrag();
     closePopup();
     closeDemoDialog();
     if (mcpMask.classList.contains('open')) dismissMcpDialog();
@@ -1190,25 +1364,38 @@
       showBToast(t('已刷新远程画面', 'Display refreshed'));
     };
   };
-  const fwdHandle = $('#bw-fwd-handle');
-  fwdHandle.ondblclick = () => {
-    bFwdHeight = 192;
-    $('#bw-fwd-card').style.removeProperty('--fwd-h');
-  };
-  fwdHandle.onpointerdown = e => {
-    e.preventDefault();
-    const card = $('#bw-fwd-card');
-    card.classList.add('dragging');
-    fwdHandle.setPointerCapture(e.pointerId);
-    const start = localPoint(e).y, initial = card.offsetHeight;
-    const minHeight = parseFloat(getComputedStyle(card.parentElement).getPropertyValue('--min-pane-h'));
-    const limit = Math.min(310, card.parentElement.clientHeight - minHeight - 8);
-    fwdHandle.onpointermove = ev => {
-      bFwdHeight = Math.max(120, Math.min(limit, Math.round(initial + start - localPoint(ev).y)));
-      card.style.setProperty('--fwd-h', bFwdHeight + 'px');
+  const minDock = metric('size-dock-header') + metric('size-dock-row');
+  const setDockRows = (card, count) => card.style.setProperty('--dock-rows', Math.max(1, Math.min(metric('dock-max-rows'), count)));
+  function dockHeight(parent, value) {
+    const minHeight = parseFloat(getComputedStyle(parent).getPropertyValue('--min-pane-h'));
+    return Math.max(minDock, Math.min(parent.clientHeight - minHeight - gutter, Math.round(value)));
+  }
+  function bindDockResize(handle, card) {
+    const clamp = height => dockHeight(card.parentElement, height);
+    // A held key repeats before the previous height transition has settled.
+    const currentHeight = () => {
+      const target = parseFloat(card.style.getPropertyValue('--dock-size'));
+      return Number.isFinite(target) ? clamp(target) : card.offsetHeight;
     };
-    fwdHandle.onlostpointercapture = () => { card.classList.remove('dragging'); fwdHandle.onpointermove = null; };
-  };
+    const setHeight = height => {
+      const next = clamp(height);
+      if (next !== currentHeight()) card.style.setProperty('--dock-size', next + 'px');
+    };
+    handle.ondblclick = () => card.style.removeProperty('--dock-size');
+    handle.onkeydown = e => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      setHeight(currentHeight() + (e.key === 'ArrowUp' ? resizeStep : -resizeStep));
+    };
+    handle.onpointerdown = e => {
+      beginResize(e);
+      card.classList.add('dragging');
+      const start = localPoint(e).y, initial = card.offsetHeight;
+      handle.onpointermove = ev => setHeight(initial + start - localPoint(ev).y);
+      handle.onlostpointercapture = () => { card.classList.remove('dragging'); handle.onpointermove = null; };
+    };
+  }
+  bindDockResize($('#bw-fwd-handle'), $('#bw-fwd-card'));
 
   let remoteGroups = hostGroups.map(g => ({...g,items:[...g.items]}));
   remoteGroups[0].items.splice(1,0,desktopHosts[0]);
@@ -1218,17 +1405,10 @@
   let selectedHost;
 
   function chooseHost(anchor) {
-    const groups = visibleGroups();
-    const menu = showPopup(anchor, groups.map((g,i) =>
-      `<button data-group="${i}">${bIcon('folder')}${t(g.name,g.nameEn)}${bIcon('chevron-right','sm')}</button>`).join(''));
-    menu.querySelectorAll('button').forEach(b => b.onclick = () => {
-      const group = groups[Number(b.dataset.group)];
-      const sub = showPopup(anchor, group.items.map(h => `<button>${osBadge(h.os)}${esc(h.id)}</button>`).join(''));
-      sub.querySelectorAll('button').forEach((item,i) => item.onclick = () => workspace.open(group.items[i]));
-    });
+    chooseFromGroups(anchor, visibleGroups(), host => workspace.open(host));
   }
 
-  function connectDialog(save) {
+  function connectDialog(save, portEdited = false) {
     const label = save ? t('新建主机','New host') : t('快速连接','Quick connect');
     const options = bGateways.map((g, i) => '<option value="' + i + '"' + (gatewayEnabled(g) ? '' : ' disabled') +
       '>' + esc(g.name) + ' · ' + g.proto + '</option>').join('');
@@ -1271,9 +1451,17 @@
           renderHostTree();
         }
         workspace.open(host);
-      });
+      }, { reopen:() => connectDialog(save, portEdited) });
     if (save) form.elements.name.oninput = () => form.elements.name.setCustomValidity('');
-    form.elements.protocol.onchange = e => { form.elements.port.value = {SSH:22,RDP:3389,VNC:5900}[e.target.value]; };
+    const { protocol, port } = form.elements;
+    const defaultPort = () => { port.value = {SSH:22,RDP:3389,VNC:5900}[protocol.value]; };
+    port.oninput = () => { portEdited = true; };
+    port.onblur = () => {
+      if (port.value !== '' || port.validity.badInput) return;
+      portEdited = false;
+      defaultPort();
+    };
+    protocol.onchange = () => { if (!portEdited) defaultPort(); };
   }
   $('#bw-add-host').onclick = e => {
     const menu = showPopup(e.currentTarget, `
@@ -1353,13 +1541,17 @@
   }
 
   const termSizeObserver = new ResizeObserver(entries => {
-    for (const {target,contentRect} of entries) {
-      const cellWidth = target.querySelector('.bw-cell').offsetWidth / 10;
-      if (!cellWidth || !contentRect.width) continue;
-      const lineHeight = parseFloat(getComputedStyle(target).lineHeight);
-      const rows = Math.floor(contentRect.height / lineHeight);
-      target.style.setProperty('--terminal-gap', (contentRect.height - rows * lineHeight) + 'px');
-      target.parentNode.querySelector('.bw-pane-dim').textContent = Math.floor(contentRect.width / cellWidth) + ' × ' + rows;
+    // A font change can resize the cell probe without resizing the pane.
+    const bodies = new Set(entries.map(({target}) => target.closest('.bw-term-body')));
+    for (const target of bodies) {
+      const cellWidth = parseFloat(getComputedStyle(target.querySelector('.bw-cell')).width) / 10;
+      if (!cellWidth || !target.clientWidth) continue;
+      const style = getComputedStyle(target), lineHeight = parseFloat(style.lineHeight);
+      const height = target.clientHeight - parseFloat(style.paddingTop);
+      const width = target.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const rows = Math.max(1, Math.floor(height / lineHeight));
+      target.style.setProperty('--terminal-gap', Math.max(0, height - rows * lineHeight) + 'px');
+      target.parentNode.querySelector('.bw-pane-dim').textContent = Math.max(1, Math.floor(width / cellWidth)) + ' × ' + rows;
       if (target.dataset.tail === 'true') target.scrollTop = target.scrollHeight;
     }
   });
@@ -1384,6 +1576,7 @@
       <div class="bw-quick-cmds">${['ls','pwd','uptime','top','help','clear'].map(c => `<button>${c}</button>`).join('')}</div>`+footer);
     const sc = el.querySelector('.bw-term-body');
     termSizeObserver.observe(sc);
+    termSizeObserver.observe(sc.querySelector('.bw-cell'));
     // Resizing a pane also fires scroll events. Only user scrolls should pause following output.
     sc.addEventListener('wheel', e => {
       sc.dataset.tail = String(e.deltaY > 0 && sc.scrollHeight - sc.clientHeight - sc.scrollTop <= e.deltaY + 4);
@@ -1435,7 +1628,7 @@
   }
 
   function renderPaneOutput(sess) {
-    const s = bSchemes[activeSchemeIdx()];
+    const s = activePalette();
     const h = sess.host;
     const sc = sess.el.querySelector('.bw-term-body');
     const prompt = sc.querySelector('.bw-prompt');
@@ -1443,7 +1636,7 @@
     prompt.style.color = s.p2;
     const base = sess.cleared ? '' : h.id === 'atlas-api' ? apiBanner(s) : defaultBannerForHost(h,s);
     const extra = sess.extra.map(item =>
-      `<div><span style="color:${s.p4}">›</span> ${esc(item.cmd)}${item.out ? `\n<span style="color:${item.err ? s.p1 : 'inherit'}">${item.out}</span>` : ''}</div>`
+      `<div><span style="color:${s.p4}">›</span> ${esc(item.cmd)}${item.out ? '\n' + item.out : ''}</div>`
     ).join('');
     sc.querySelector('.bw-output').innerHTML = base + extra;
     if (sc.dataset.tail === 'true') sc.scrollTop = sc.scrollHeight;
@@ -1479,7 +1672,7 @@
       renderPaneOutput(sess);
       return;
     }
-    let out = '', err = false;
+    let out = '';
     if (cmd === 'help') {
       out = esc(t('可用命令: ls, ll, pwd, cd <dir>, cat <file>, docker compose ps, curl -s localhost:8080/health, pg_isready, df -h, free -h, uptime, top, whoami, uname -a, clear',
               'Commands: ls, ll, pwd, cd <dir>, cat <file>, docker compose ps, curl -s localhost:8080/health, pg_isready, df -h, free -h, uptime, top, whoami, uname -a, clear'));
@@ -1492,7 +1685,7 @@
       else if (target === '/srv/app') sess.cwd = target;
       else if (target === '..') sess.cwd = '/srv/app';
       else if (subDirs.includes(target.replace(/\/$/, ''))) sess.cwd = '/srv/app/' + target.replace(/\/$/, '');
-      else { out = `cd: no such file or directory: ${esc(target)}`; err = true; }
+      else out = `cd: no such file or directory: ${esc(target)}`;
     } else if (cmd === 'ls' || cmd === 'll') {
       const rel = sess.cwd.replace(/^\/srv\/app\/?/, '');
       const folder = appFiles.find(f => f.dir && f.name === rel);
@@ -1505,7 +1698,7 @@
       if (f === 'VERSION') out = '2.8.4';
       else if (f === 'compose.yaml') out = 'services:\n  api:\n    image: ghcr.io/atlas/api:2.8.4\n    ports: ["127.0.0.1:8080:8080"]\n  worker:\n    image: ghcr.io/atlas/worker:2.8.4';
       else if (f === 'config.toml') out = '[server]\nlisten = "127.0.0.1:8080"\nlog_level = "info"\n[db]\npool_max = 32';
-      else { out = `cat: ${esc(f)}: No such file or directory`; err = true; }
+      else out = `cat: ${esc(f)}: No such file or directory`;
     } else if (cmd === 'ps' || cmd === 'docker compose ps') {
       out = `<span style="color:${s.p4};font-weight:600">SERVICE   STATUS                PORT</span>\napi       <span style="color:${s.p2}">Up 12 days (healthy)</span>  8080\nworker    <span style="color:${s.p2}">Up 12 days (healthy)</span>  -\nredis     <span style="color:${s.p2}">Up 18 days (healthy)</span>  6379`;
     } else if (cmd.includes('health')) {
@@ -1515,7 +1708,7 @@
     } else if (cmd.startsWith('df')) {
       out = diskReport(h);
     } else if (cmd.startsWith('free')) {
-      if (h.os === 'macos') { out = 'zsh: command not found: free'; err = true; }
+      if (h.os === 'macos') out = 'zsh: command not found: free';
       else out = '       total   used   available\nMem:   ' + h.memTotal.toFixed(1) + 'G  ' +
         h.memUsed.toFixed(1) + 'G  ' + (h.memTotal-h.memUsed).toFixed(1) + 'G';
     } else if (cmd === 'uptime') {
@@ -1531,18 +1724,15 @@
       out = h.procs.map(([n, pct]) => `${n.padEnd(14)} CPU <span style="color:${s.p3}">${(pct + 6.4).toFixed(1)}%</span>`).join('\n');
     } else {
       out = `zsh: command not found: ${esc(cmd)} (try help / ls / docker compose ps / top / clear)`;
-      err = true;
     }
-    sess.extra.push({ cmd, out, err });
+    sess.extra.push({ cmd, out });
     if (sess.extra.length > 24) sess.extra.shift();
     renderPaneOutput(sess);
   }
 
   // Apply terminal palette, background mode, font, size, and cursor style live
   function applyBScheme(refresh = true) {
-    const s = bSchemes[activeSchemeIdx()];
-    const termBg = bTermBgMode === 'card' ? 'var(--bw-card)' : s.bg;
-    const termFg = bTermBgMode === 'card' ? 'var(--bw-ink)' : s.fg;
+    const s = activePalette();
     const fontStack = bTermFont === 'SF Mono'
       ? '"SFMono-Regular", ui-monospace, Menlo, monospace'
       : bTermFont === 'Fira Code'
@@ -1552,12 +1742,15 @@
     winEl.dataset.cur = bTermCursor;
     winEl.style.setProperty('--bw-term-font', fontStack);
     winEl.style.setProperty('--bw-term-size', bTermSize + 'px');
+    winEl.style.setProperty('--bw-term-line', termLineHeight() + 'px');
     winEl.style.setProperty('--bw-cur-color', s.cur);
     winEl.style.setProperty('--ansi-green',s.p2);
     winEl.style.setProperty('--ansi-yellow',s.p3);
     winEl.style.setProperty('--ansi-blue',s.p4);
-    winEl.style.setProperty('--term-bg',termBg);
-    winEl.style.setProperty('--term-fg',termFg);
+    winEl.style.setProperty('--term-bg',s.bg);
+    winEl.style.setProperty('--term-fg',s.fg);
+    winEl.style.setProperty('--term-title',s.title);
+    winEl.style.setProperty('--term-muted',s.muted);
     if (!refresh) return;
     workspace.sessions.forEach(refreshPane);
     if (bView === 'themes') renderSettingsView();
@@ -1617,7 +1810,7 @@
     const v = Math.max(5, Math.min(92, Math.round(h.cpu + bCpuSpike + (Math.random() - 0.5) * 8)));
     if (bCpuSpike > 0) bCpuSpike = Math.max(0, bCpuSpike - 7);
     bWave.push(v); if (bWave.length > 16) bWave.shift();
-    $('#bs-cpu').textContent = v + '%'; workspace.current.el.querySelector('.cpu').textContent = v + '%';
+    $('#bs-cpu').textContent = v; workspace.current.el.querySelector('.cpu').textContent = v + '%';
     $('#bs-peak').textContent = t('峰值 ', 'Peak ') + Math.max(...bWave) + '%';
     const dRate = Math.max(0.2, +(h.downMb + (Math.random() - 0.5) * 1.1).toFixed(1));
     const uRate = Math.max(80, Math.round(h.upKb + (Math.random() - 0.5) * 180));
@@ -1636,16 +1829,19 @@
     if (desktopFocused()) return;
     const h = session.host;
     bCpuSpike = 0;
-    $('#bw-fwd-host').textContent = h.id;
+    $('#bw-fwd-host').textContent = $('#bw-fwd-host').title = h.id;
     const monitored = h.os !== 'macos';
     $('.bw-metrics').hidden = $('.bw-st-live').hidden = !monitored;
     $('#bs-unsupported').hidden = monitored;
     $('#bs-disk-used').textContent = diskUsed(h).toFixed(1) + ' / ' + diskCapacity.toFixed(1) + ' GB';
     $('#bs-kernel').textContent = h.os === 'macos' ? 'Darwin 24.2' : '6.8.0-87-generic';
     $('#bs-arch').textContent = h.os === 'macos' ? 'arm64' : 'x86_64';
-    $('#bs-os-tile').outerHTML = osBadge(h.os).replace('class="bw-os-tile"', 'class="bw-os-tile" id="bs-os-tile"');
+    $('#bs-os-tile').outerHTML = osBadge(h.os, true);
     $('#bs-host').textContent = h.id; $('#bs-hostname').textContent = h.id;
-    $('#bs-cpu').textContent = h.cpu + '%'; $('#bs-load').textContent = h.load;
+    $('#bs-cpu').textContent = h.cpu;
+    const [one, ...rest] = h.load.split(' ');
+    $('#bs-load-one').textContent = one;
+    $('#bs-load-rest').textContent = rest.join(' ');
     $('#bs-mem').textContent = $('#bs-mem-bar').style.width = memoryPercent(h) + '%';
     $('#bs-mem-used').textContent = h.memUsed.toFixed(1) + ' / ' + h.memTotal.toFixed(1) + ' GB';
     $('#bs-mem-free').textContent = t('可用 ', 'Free ') + (h.memTotal-h.memUsed).toFixed(1) + ' GB';
@@ -1684,6 +1880,7 @@
     const host = workspace.current.host;
     if (!hostForwards.has(host)) hostForwards.set(host, []);
     const bFwds = hostForwards.get(host);
+    setDockRows($('#bw-fwd-card'), bFwds.length);
     const run = bFwds.filter(f => f.on).length;
     $('#bw-fwd-cnt').textContent = t(`${run} 条运行`, `${run} active`);
     $('#bw-fwd-rows').innerHTML = bFwds.map((f, i) => {
@@ -1699,7 +1896,7 @@
           `<button class="bw-fwd-ibtn" data-fwd-copy="${i}" title="${t('复制本地地址', 'Copy local address')}">${bIcon('copy', 'xs')}</button>` +
           `<button class="bw-fwd-ibtn" data-fwd-probe="${i}" ${f.remote ? '' : 'disabled'} title="${t('探测目标可达性', 'Probe reachability')}">${bIcon('activity', 'xs')}</button>` +
           `<button class="bw-fwd-ibtn" data-bfwd="${i}" title="${f.on ? t('停止', 'Stop') : t('启动', 'Start')}">${bIcon(f.on ? 'pause' : 'play', 'xs')}</button>` +
-          `<button class="bw-fwd-ibtn" data-fwd-more="${i}" title="${t('更多','More')}">${bIcon('ellipsis','sm')}</button>` +
+          `<button class="bw-fwd-ibtn" data-fwd-more="${i}" aria-haspopup="menu" title="${t('更多','More')}">${bIcon('ellipsis','sm')}</button>` +
         `</div></div>`;
     }).join('');
     if (!bFwds.length) $('#bw-fwd-rows').innerHTML = `<div class="bw-no-rules">${t('暂无转发规则','No port forwards')}</div>`;
@@ -1730,7 +1927,7 @@
       showBToast(t(`${item.name} 探测通过 (${ms} ms)`, `${item.name} reachable (${ms} ms)`));
     });
   }
-  $('#bw-fwd-add').onclick = () => {
+  $('#bw-fwd-add').onclick = function addForward() {
     const list = hostForwards.get(workspace.current.host);
     const preset = bExtraFwds.find(item => !list.some(f => f.local === item.local));
     const form = openDemoDialog(t('新建端口转发','New port forward'), `
@@ -1747,7 +1944,7 @@
         list.push({name:data.get('name'),kindZh:'本地转发',kindEn:'Local forward',local,remote:data.get('remote'),on:true});
         renderBFwds();
         $('#bw-fwd-rows').scrollTop = $('#bw-fwd-rows').scrollHeight;
-      });
+      }, { reopen:addForward });
     form.elements.port.oninput = () => form.elements.port.setCustomValidity('');
   };
 
@@ -1777,6 +1974,9 @@
   let fileGroups = hostGroups.map(g => ({ ...g, items: [...g.items], open: true }));
   let selectedSite;
   const fileGrid = $('.bw-fp-grid'), fileDock = $('.bw-dock');
+  // Keep the toolbar, column headers, one file and the status bar above the queue.
+  const fileMinHeight = metric('size-file-toolbar') + metric('size-list-row') + metric('size-file-row') + metric('size-status-bar');
+  fileDock.parentElement.style.setProperty('--min-pane-h', fileMinHeight + 'px');
   const blankFiles = document.createElement('button');
   blankFiles.className = 'bw-card bw-empty-files';
   blankFiles.onclick = () => $('#bw-add-ftab').click();
@@ -1835,7 +2035,7 @@
   function activateFileTab(id) {
     bFileSite = id;
     selectedSite = fileSession()?.site;
-    renderTitleTabs();
+    renderTitleTabs(bView === 'files');
     renderBFiles();
     renderBQueue();
   }
@@ -1889,7 +2089,7 @@
     });
   }
   $('#bw-file-search').oninput = e => { bFileQuery = e.target.value; renderFileSites(); };
-  $('#bw-add-site').onclick = () => {
+  $('#bw-add-site').onclick = function addSite() {
     const form = openDemoDialog(t('新建站点', 'New site'), `
       <small>${t('模拟 SFTP 站点，仅在本页可用。', 'Simulated SFTP site available only on this page.')}</small>
       <label>${t('名称', 'Name')}<input name="site" value="demo-sftp" required pattern="[a-zA-Z0-9_.\\-]{1,36}"></label>
@@ -1907,7 +2107,7 @@
         fileGroups[0].open = true;
         $('#bw-file-search').value = bFileQuery = '';
         renderFileSites();
-      });
+      }, { reopen:addSite });
     form.elements.site.oninput = () => form.elements.site.setCustomValidity('');
   };
 
@@ -1963,8 +2163,11 @@
     const card = $('#bf-card-' + side);
     const input = card.querySelector('input');
     input.value = query;
-    card.classList.toggle('searching', search);
-    $('#bf-' + side + '-search').setAttribute('aria-expanded', String(search));
+    const searching = search || !!query;
+    card.classList.toggle('searching', searching);
+    const toggle = $('#bf-' + side + '-search');
+    toggle.setAttribute('aria-expanded', String(searching));
+    toggle.title = searching ? t('关闭搜索', 'Close search') : t('搜索当前文件夹', 'Search current folder');
     $('#bf-' + side + '-back').disabled = index === 0;
     $('#bf-' + side + '-fwd').disabled = index === history.length - 1;
     const crumbs = $('#bw-' + side + '-crumb');
@@ -1998,7 +2201,7 @@
         <span class="bw-fname${f.dir ? ' folder' : ''}">${bIcon(f.ico)}<span>${esc(f.name)}</span></span>
         <span>${f.size}</span><span>${t(f.dateZh, f.dateEn)}</span><span class="mono">${mode(f)}</span><span>${esc(owner)}</span>
         <button class="bw-row-act" data-fxfer title="${local ? t('上传', 'Upload') : t('下载', 'Download')}">${bIcon(local ? 'upload' : 'download', 'sm')}</button>
-      </div>`).join('') || `<div class="bw-files-empty">${query ? t('没有匹配的文件', 'No matching files') : t('此文件夹为空', 'This folder is empty')}</div>`;
+      </div>`).join('') || `<div class="bw-files-empty">${query.trim() && path.at(-1).items.length ? t('筛选无结果', 'No matching results') : t('此文件夹为空', 'This folder is empty')}</div>`;
     for (const item of pane.selection) if (!pane.rows.includes(item)) pane.selection.delete(item);
     if (!pane.selection.has(pane.selected)) pane.selected = [...pane.selection].at(-1);
     list.scrollTop = pane.scroll || 0;
@@ -2048,7 +2251,7 @@
         renderFilePane(side);
         selectEntry(side, entry, true);
       }
-    });
+    }, { reopen:() => fileAction(side, action) });
     const control = form.querySelector('input,select');
     if (!upload && !preview) {
       control.value = action === 'mkdir' ? title : selected.name;
@@ -2096,13 +2299,24 @@
       navigateFiles(side, pane().history[index], index);
     };
     btn('search').onclick = () => {
-      pane().search = !pane().search;
+      pane().search = !pane().search && !pane().query;
       pane().query = '';
       renderFilePane(side);
       (pane().search ? input : list).focus({preventScroll: true});
     };
-    input.oninput = () => { pane().query = input.value; pane().scroll = 0; renderFilePane(side); };
-    input.onkeydown = e => { if (e.key === 'Escape') { btn('search').click(); e.stopPropagation(); } };
+    input.oninput = () => {
+      Object.assign(pane(), { search: true, query: input.value, scroll: 0 });
+      renderFilePane(side);
+    };
+    input.onkeydown = e => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      pane().search = false;
+      pane().query = '';
+      renderFilePane(side);
+      list.focus({preventScroll: true});
+    };
     btn('mkdir').onclick = () => fileAction(side, 'mkdir');
     btn('refresh').onclick = () => {
       if (!reducedMotion.matches) btn('refresh').firstElementChild.animate({transform: ['rotate(0)', 'rotate(360deg)']}, 320);
@@ -2175,40 +2389,42 @@
     list.ondragend = () => { dragEntry = null; all('#bview-files .drop').forEach(el => el.classList.remove('drop')); };
   }
   $('#bf-remote-upload').onclick = () => fileAction('remote', 'upload');
-  $('#bf-toggle-local').onclick = () => {
-    const closed = fileGrid.classList.toggle('local-closed');
-    $('#bf-toggle-local').setAttribute('aria-expanded', String(!closed));
+  const minLocal = metric('size-pane-min-local'), minRemote = metric('size-pane-min-remote');
+  const toggleLocal = $('#bf-toggle-local');
+  let localOpen = true;
+  function syncLocalPane() {
+    // A temporary lack of room must not change the user's local-pane preference.
+    const narrow = fileGrid.clientWidth > 0 && fileGrid.clientWidth < minLocal + gutter + minRemote;
+    const closed = narrow || !localOpen;
+    fileGrid.classList.toggle('local-closed', closed);
+    toggleLocal.disabled = narrow;
+    toggleLocal.setAttribute('aria-expanded', String(!closed));
     $('#bf-card-local').inert = $('#bf-split').inert = closed;
     if (closed) focusFiles('remote');
-  };
-
-  for (const handle of [$('#bf-split'), $('#bf-resize')]) {
-    const vertical = handle.id === 'bf-split';
-    const parent = vertical ? fileGrid : fileDock.parentElement;
-    const key = vertical ? '--file-split' : '--dock-size';
-    const set = value => {
-      const size = vertical ? parent.clientWidth - 8 : parent.clientHeight;
-      const px = vertical ? Math.max(320, Math.min(size - 420, value)) : Math.max(92, Math.min(size * .55, value));
-      parent.style.setProperty(key, vertical ? (px / size * 100) + '%' : px + 'px');
-    };
-    handle.ondblclick = () => parent.style.removeProperty(key);
-    handle.onpointerdown = e => {
-      e.preventDefault();
-      handle.setPointerCapture(e.pointerId);
-      parent.classList.add('resizing');
-      handle.onpointermove = event => {
-        const point = localPoint(event, parent);
-        set(vertical ? point.x - 4 : parent.clientHeight - point.y - 4);
-      };
-      handle.onlostpointercapture = () => { handle.onpointermove = null; parent.classList.remove('resizing'); };
-    };
-    handle.onkeydown = e => {
-      const delta = vertical ? { ArrowLeft: -10, ArrowRight: 10 } : { ArrowUp: 10, ArrowDown: -10 };
-      if (!delta[e.key]) return;
-      e.preventDefault();
-      set((vertical ? $('#bf-card-local').offsetWidth : fileDock.offsetHeight) + delta[e.key]);
-    };
   }
+  toggleLocal.onclick = () => { localOpen = !localOpen; syncLocalPane(); };
+  new ResizeObserver(syncLocalPane).observe(fileGrid);
+
+  bindDockResize($('#bf-resize'), fileDock);
+  const fileSplit = $('#bf-split'), localCard = $('#bf-card-local');
+  function resizeLocal(width) {
+    const size = fileGrid.clientWidth;
+    const next = Math.max(minLocal, Math.min(size - gutter - minRemote, Math.round(width)));
+    if (next === localCard.offsetWidth) return;
+    fileGrid.style.setProperty('--file-split', ((next + gutter / 2) / size * 100) + '%');
+  }
+  fileSplit.ondblclick = () => fileGrid.style.removeProperty('--file-split');
+  fileSplit.onpointerdown = e => {
+    beginResize(e);
+    const start = localPoint(e).x, initial = localCard.offsetWidth;
+    fileSplit.onpointermove = ev => resizeLocal(initial + localPoint(ev).x - start);
+    fileSplit.onlostpointercapture = () => { fileSplit.onpointermove = null; };
+  };
+  fileSplit.onkeydown = e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    resizeLocal(localCard.offsetWidth + (e.key === 'ArrowLeft' ? -resizeStep : resizeStep));
+  };
 
   function makeTransfer(side, source, file, target) {
     const path = folderPath(source) + '/' + file.name + ' → ' + folderPath(target) + '/' + file.name;
@@ -2246,9 +2462,9 @@
     const merge = task.file.dir;
     const overwrite = merge ? t('合并文件夹', 'Merge folders') : t('覆盖', 'Replace');
     const prompt = openDemoDialog(t('已存在同名项目', 'An item with this name already exists'),
-      `<strong>${esc(task.file.name)}</strong><small>${t('目标', 'Destination')} · ${esc(folderPath(task.target))}</small>
+      `<div class="bf-conflict-details"><strong>${esc(task.file.name)}</strong><small>${t('目标', 'Destination')} · ${esc(folderPath(task.target))}</small></div>
        <label class="bf-apply-all"><input type="checkbox">${t('对本批所有重名项应用', 'Apply to all conflicts in this batch')}</label>`,
-      overwrite, () => choose('overwrite'));
+      overwrite, () => choose('overwrite'), {compact:'host', reopen:() => askFileConflict(task, canReplace, answer)});
     const choose = action => {
       const repeat = prompt.querySelector('input').checked;
       closeDemoDialog();
@@ -2386,7 +2602,7 @@
     };
     $('#bq-clear-done').onclick = () => { fileSession().queue = active; renderBQueue(); };
     const visible = rows[queueFilter];
-    fileDock.style.setProperty('--dock-rows', Math.max(1, Math.min(5, visible.length)));
+    setDockRows(fileDock, visible.length);
     const list = $('#bw-queue-list');
     list.innerHTML = visible.map((q, i) => {
       const complete = q.state === 'done', run = q.state === 'running';
@@ -2782,7 +2998,7 @@
     pop.querySelector('[data-gaction=test]').onclick = () => { selectGateway(i); testGateway(); };
     pop.querySelector('[data-gaction=edit]').onclick = () => editGateway(g.proto, g);
     pop.querySelector('[data-gaction=default]').onclick = () => setGatewayExit(i);
-    pop.querySelector('[data-gaction=delete]').onclick = () => {
+    pop.querySelector('[data-gaction=delete]').onclick = function deleteGateway() {
       const blocked = gatewayReferences(g).length > 0;
       const prompt = blocked ? t('请先解除所有引用。', 'Remove all references first.') : t('从演示中移除这个网关？', 'Remove this gateway from the demo?');
       openDemoDialog(t('删除网关', 'Delete gateway'), `<strong>${esc(g.name)}</strong><p>${prompt}</p>`, blocked ? t('查看引用', 'View references') : t('删除', 'Delete'), () => {
@@ -2792,7 +3008,7 @@
         if (bGwDefaultExit > i) bGwDefaultExit--;
         if (!bGateways.length || bGwIdx < 0) { bGwIdx = -1; renderBGateways(); }
         else selectGateway(Math.min(bGwIdx > i ? bGwIdx - 1 : bGwIdx, bGateways.length - 1));
-      }, { compactWidth:380, danger:!blocked });
+      }, { compact:'host', danger:!blocked, reopen:deleteGateway });
     };
   }
 
@@ -2837,7 +3053,7 @@
       } else bGateways.push(draft);
       bGwQuery = $('#bw-gw-search').value = '';
       selectGateway(g ? bGateways.indexOf(g) : bGateways.length - 1);
-    });
+    }, { reopen:() => editGateway(proto, g) });
     form.elements.namedItem('name').oninput = e => e.target.setCustomValidity('');
     if (socks) form.elements.addr.oninput = e => e.target.setCustomValidity('');
     if (ssh) {
@@ -2959,12 +3175,6 @@
     else renderMcpAccess(stream);
   }
 
-  function agentOutput(text) {
-    return esc(text)
-      .replace(/^(atlas-api\s+\|)/gm, '<span class="bw-output-prefix">$1</span>')
-      .replace(/Up .+ \(healthy\)|\bok\b|\b200\b/g, '<span class="bw-output-ok">$&</span>');
-  }
-
   function renderAgentStream(stream) {
     const active = bMcpSessions.filter(agentRunning);
     const recent = bMcpSessions.filter(s => !agentRunning(s));
@@ -2989,11 +3199,9 @@
       bMcpSessionLogs[s.id].map(log => ({ ...log, host: s.id })));
     if (!session) logs.sort((a, b) => a.time.localeCompare(b.time));
     const running = session ? agentRunning(session) : !!active.length;
-    const scheme = bSchemes[activeSchemeIdx()];
+    const scheme = activePalette();
     stream.style.setProperty('--feed-bg', scheme.bg);
     stream.style.setProperty('--feed-fg', scheme.fg);
-    stream.style.setProperty('--feed-ok', scheme.p2);
-    stream.style.setProperty('--feed-prefix', scheme.p6);
     const details = session
       ? `<code>${session.addr}</code> · ${bIcon('lock', 'xs')} ${t(`由 ${agentName(session)} 操作`, `Operated by ${agentName(session)}`)}
          · ${t(`${agentOps(session)} 次操作`, `${agentOps(session)} ${agentOps(session) === 1 ? 'operation' : 'operations'}`)}`
@@ -3021,7 +3229,7 @@
           <span class="bw-tl-dot ${tone}">${live ? `<i class="bw-spinning">${bIcon('loader')}</i>` : bIcon(log.ok ? 'check' : 'circle-alert')}</span>
           <div class="bw-tl-command">
             <div class="bw-cmd-head">
-              <strong>${t('命令执行', 'Command execution')}</strong>${session ? '' : log.host} ${log.time}
+              <strong>${t('命令执行', 'Command execution')}</strong>${session ? '' : `<span class="bw-cmd-host">${esc(log.host)}</span>`} ${log.time}
               <span>${log.ms}</span>${live ? runningBadge : `<span class="bw-mcp-badge ${tone}">${result}</span>`}
             </div>
             <div class="bw-io-wrap ${tone}">
@@ -3031,7 +3239,7 @@
               </div>
               <div>
                 <div class="bw-io-head"><span>${t('输出', 'Output')}</span>${copyButton(i, true)}</div>
-                <div class="bw-io-box"${live ? ' id="bmcp-live-output"' : ''}>${agentOutput(log.out)}</div>
+                <div class="bw-io-box"${live ? ' id="bmcp-live-output"' : ''}>${esc(log.out)}</div>
               </div>
             </div>
           </div>
@@ -3044,6 +3252,7 @@
         selectAgentSession('all');
       };
     }
+    stream.querySelectorAll('.bw-cmd-host').forEach(label => { label.title = label.textContent; });
     all('[data-mcopy]').forEach(b => b.onclick = () => copyText(logs[b.dataset.mcopy].cmd));
     all('[data-mcopy-out]').forEach(b => b.onclick = () => copyText(b.closest('.bw-io-head').nextElementSibling.textContent));
     const feed = $('.bw-tl-list');
@@ -3060,7 +3269,7 @@
     const ms = 2 + Math.floor(Math.random() * 19);
     const timestamp = new Date().toTimeString().slice(0, 8);
     log.out = `${log.out.split('\n').at(-1)}\natlas-api | ${timestamp} GET ${path.padEnd(12)} 200 ${String(ms).padStart(2)} ms`;
-    output.innerHTML = agentOutput(log.out);
+    output.textContent = log.out;
   }, 3200);
 
   function renderMcpAccess(stream) {
@@ -3209,38 +3418,44 @@
     renderBMcp();
   }
 
-  function editMcpConfig(title, fields, save) {
+  function editMcpConfig(reopen, title, fields, save) {
     openDemoDialog(title, fields, t('保存', 'Save'), data => {
       if (save(data) === false) return false;
       renderBMcp();
-    });
+    }, { reopen });
   }
 
-  $('#bmcp-edit').onclick = () => editMcpConfig(t('编辑监听配置', 'Edit listener'), `
-    <label>${t('监听主机', 'Host')}<input value="127.0.0.1" readonly></label>
-    <label>${t('监听端口', 'Port')}<input type="number" name="port" min="1" max="65535" value="${mcpPort}" required></label>`,
-    data => {
-      const port = Number(data.get('port'));
-      if (port !== mcpPort && portBusy(port)) {
-        showBToast(t('本地端口已被占用','Local port is in use'));
-        return false;
-      }
-      mcpPort = port;
-    });
-  $('#bmcp-new-key').onclick = () => editMcpConfig(t('新建密钥', 'New key'), `
-    <label>${t('密钥名称', 'Key name')}<input name="label" maxlength="36" required></label>
-    <label>${t('只读连接', 'Read-only connection')}<select name="host">${allHosts.map(s => `<option>${s.id}</option>`).join('')}</select></label>`,
-    data => bMcpKeys.push({
-      nameZh: data.get('label'), nameEn: data.get('label'), token: `demo-${bMcpKeys.length + 1}`,
-      hosts: data.get('host'), scopeZh: '只读', scopeEn: 'Read-only', on: true
-    }));
-  $('#bmcp-new-policy').onclick = () => editMcpConfig(t('新建策略', 'New policy'), `
-    <label>${t('策略名称', 'Policy name')}<input name="label" maxlength="36" required></label>
-    <label>${t('命令规则', 'Command pattern')}<input name="match" maxlength="90" required></label>
-    <label>${t('处理方式', 'Action')}<select name="action"><option value="ask">${t('人工审批', 'Approval')}</option><option value="allow">${t('放行', 'Allow')}</option><option value="deny">${t('拒绝', 'Deny')}</option></select></label>`,
-    data => bMcpPolicies.push({
-      nameZh: data.get('label'), nameEn: data.get('label'), match: data.get('match'), action: data.get('action'), on: true
-    }));
+  $('#bmcp-edit').onclick = function editListener() {
+    editMcpConfig(editListener, t('编辑监听配置', 'Edit listener'), `
+      <label>${t('监听主机', 'Host')}<input value="127.0.0.1" readonly></label>
+      <label>${t('监听端口', 'Port')}<input type="number" name="port" min="1" max="65535" value="${mcpPort}" required></label>`,
+      data => {
+        const port = Number(data.get('port'));
+        if (port !== mcpPort && portBusy(port)) {
+          showBToast(t('本地端口已被占用','Local port is in use'));
+          return false;
+        }
+        mcpPort = port;
+      });
+  };
+  $('#bmcp-new-key').onclick = function newKey() {
+    editMcpConfig(newKey, t('新建密钥', 'New key'), `
+      <label>${t('密钥名称', 'Key name')}<input name="label" maxlength="36" required></label>
+      <label>${t('只读连接', 'Read-only connection')}<select name="host">${allHosts.map(s => `<option>${s.id}</option>`).join('')}</select></label>`,
+      data => bMcpKeys.push({
+        nameZh: data.get('label'), nameEn: data.get('label'), token: `demo-${bMcpKeys.length + 1}`,
+        hosts: data.get('host'), scopeZh: '只读', scopeEn: 'Read-only', on: true
+      }));
+  };
+  $('#bmcp-new-policy').onclick = function newPolicy() {
+    editMcpConfig(newPolicy, t('新建策略', 'New policy'), `
+      <label>${t('策略名称', 'Policy name')}<input name="label" maxlength="36" required></label>
+      <label>${t('命令规则', 'Command pattern')}<input name="match" maxlength="90" required></label>
+      <label>${t('处理方式', 'Action')}<select name="action"><option value="ask">${t('人工审批', 'Approval')}</option><option value="allow">${t('放行', 'Allow')}</option><option value="deny">${t('拒绝', 'Deny')}</option></select></label>`,
+      data => bMcpPolicies.push({
+        nameZh: data.get('label'), nameEn: data.get('label'), match: data.get('match'), action: data.get('action'), on: true
+      }));
+  };
   $('#bmcp-config').onclick = () => copyText(JSON.stringify({ mcpServers: { burrow: { url: mcpEndpoint() } } }, null, 2));
   $('#bmcp-copy-addr').onclick = () => copyText(mcpEndpoint());
   $('#bmcp-sw').onclick = () => {
@@ -3280,34 +3495,118 @@
   };
 
   // Settings and terminal color schemes
+  function numberField(id, label, value, min, max, step = 1) {
+    return `<div class="bw-number">
+      <input type="number" id="bset-${id}" aria-label="${label}" value="${value}" min="${min}" max="${max}" step="any" data-step="${step}">
+      <div class="bw-stepper">
+        <button type="button" id="bset-${id}-inc" aria-label="${t('增大','Increase ')}${label}">${bIcon('chevron-down','xs')}</button>
+        <button type="button" id="bset-${id}-dec" aria-label="${t('减小','Decrease ')}${label}">${bIcon('chevron-down','xs')}</button>
+      </div></div>`;
+  }
+  function bindNumberField(id, change) {
+    const field = $('#bset-' + id);
+    const inc = $('#' + field.id + '-inc'), dec = $('#' + field.id + '-dec');
+    const digits = field.dataset.step.split('.')[1]?.length || 0;
+    const factor = 10 ** digits;
+    // Keep the next focus target mounted when a blur commits a typed value.
+    const sync = (value, min = field.min) => {
+      field.min = min;
+      value = Math.round(value * factor) / factor;
+      field.value = field.defaultValue = value.toFixed(digits);
+      inc.disabled = value >= Number(field.max);
+      dec.disabled = value <= Number(field.min);
+    };
+    sync(field.valueAsNumber);
+    field.onchange = () => {
+      if (field.value === '' || !field.validity.valid) {
+        field.value = field.defaultValue;
+        return;
+      }
+      sync(field.valueAsNumber);
+      change(field.valueAsNumber);
+    };
+    // Match NumberInput: arrows add a step to the typed value without snapping it to a grid.
+    const step = direction => {
+      const value = field.value && field.validity.valid ? field.valueAsNumber : Number(field.defaultValue);
+      field.value = Math.max(field.min, Math.min(field.max, value + direction * Number(field.dataset.step)));
+      field.onchange();
+    };
+    inc.onclick = () => step(1);
+    dec.onclick = () => step(-1);
+    field.onkeydown = e => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      step(e.key === 'ArrowUp' ? 1 : -1);
+    };
+    return sync;
+  }
+
   function renderSettingsView() {
-    const q = bSetQuery.trim().toLowerCase();
-    all('#bw-set-list .bw-set-item').forEach(btn => {
-      const match = !q || btn.textContent.toLowerCase().includes(q);
-      btn.hidden = !match;
+    const normalize = text => text.toLowerCase().replace(/\s+/g, '');
+    const q = normalize(bSetQuery);
+    const categories = all('#bw-set-list .bw-set-item');
+    categories.forEach(btn => {
       btn.classList.toggle('active', btn.dataset.settab === bSetTab);
     });
     const main = $('#bset-main');
     const nav = $('#bw-set-list');
     const selected = nav.querySelector('.active');
     nav.style.setProperty('--offset', selected.offsetTop + 'px');
-    nav.classList.toggle('filtered',selected.hidden);
     const descriptions = {
-      extensions: t('按需启用内置拓展能力，关闭后释放连接并保留配置。', 'Enable built-in extensions as needed. Disabling one disconnects it and keeps its settings.'),
-      terminal: t('设置终端的配色、背景、字体与光标。','Choose terminal colors, background, font and cursor.'),
-      appearance: t('选择应用的主题和语言。','Choose your theme and language.'),
-      transfers: t('管理 SFTP、FTP 和 FTPS 的传输队列。','Manage SFTP, FTP and FTPS queues.'),
-      shortcuts: t('在工作区内使用快捷键。部分组合键由浏览器保留。','Shortcuts work inside the workspace. Some keys are reserved by the browser.'),
-      about: t('原生远程工作区','Native remote workspace')
+      extensions: ['按需启用内置拓展能力，关闭后释放连接并保留配置。', 'Enable built-in extensions as needed. Disabling one disconnects it and keeps its settings.'],
+      terminal: ['设置终端的配色、背景、字体与光标。','Choose terminal colors, background, font and cursor.'],
+      appearance: ['选择应用的主题和语言。','Choose your theme and language.'],
+      transfers: ['管理 SFTP、FTP 和 FTPS 的传输队列。','Manage SFTP, FTP and FTPS queues.'],
+      shortcuts: ['在工作区内使用快捷键。部分组合键由浏览器保留。','Shortcuts work inside the workspace. Some keys are reserved by the browser.'],
+      about: ['原生远程工作区','Native remote workspace']
     };
-    $('#bset-head').innerHTML = `<strong>${selected.textContent}</strong>${descriptions[bSetTab] || ''}`;
-    if (main.dataset.section !== bSetTab) {
-      main.dataset.section = bSetTab;
+    $('#bset-head').innerHTML = q
+      ? `<strong>${t('搜索结果', 'Search Results')}</strong>${t('匹配设置名称与说明 · 修改立即生效', 'Matching setting names and descriptions · Changes apply immediately')}`
+      : `<strong>${selected.textContent}</strong>${descriptions[bSetTab] ? t(...descriptions[bSetTab]) : ''}`;
+    const section = q ? 'search' : bSetTab;
+    if (main.dataset.section !== section) {
+      main.dataset.section = section;
       main.parentNode.scrollTop = 0;
-      if (!reducedMotion.matches) main.animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:160,easing:'ease-out'});
+      if (!reducedMotion.matches) main.animate([{opacity:0,transform:'translateY(var(--space-xs))'},{opacity:1,transform:'none'}],{duration:metric('duration-base'),easing:'ease-out'});
     }
 
-    if (bSetTab === 'shortcuts') {
+    if (!q) return renderSettingsCategory(main, bSetTab, t);
+
+    // Render the same controls in search results. Match both translations
+    // from the labels themselves, so switching languages keeps the results.
+    main.replaceChildren();
+    const matches = text => normalize(text).includes(q);
+    let found = false;
+    for (const button of categories) {
+      const category = document.createElement('div');
+      category.className = 'bw-set-results';
+      main.append(category);
+      const labels = [];
+      renderSettingsCategory(category, button.dataset.settab, (zh, eng) => {
+        if (matches(zh) || matches(eng)) labels.push(t(zh, eng));
+        return t(zh, eng);
+      });
+      const whole = descriptions[button.dataset.settab]?.some(matches) ||
+        i18nNodes.some(([el, zh, eng]) => button.contains(el) && (matches(zh) || matches(eng)));
+      const hit = text => matches(text) || labels.some(label => text.includes(label));
+      for (const group of category.querySelectorAll('.bw-set-group')) {
+        const rows = [...group.querySelectorAll('.bw-set-row')];
+        const heading = group.parentElement.querySelector(':scope > h4');
+        const showAll = whole || (heading && hit(heading.textContent));
+        for (const row of rows) {
+          row.hidden = !showAll && !hit(row.textContent) &&
+            ![...row.querySelectorAll('[aria-label]')].some(el => hit(el.getAttribute('aria-label')));
+        }
+        group.hidden = !rows.some(row => !row.hidden);
+        if (group.parentElement.matches('section')) group.parentElement.hidden = group.hidden;
+        if (!group.hidden) found = true;
+      }
+    }
+    if (!found) main.innerHTML = `<div class="bw-files-empty">${t('没有匹配的设置', 'No matching settings')}</div>`;
+  }
+
+  function renderSettingsCategory(main, tab, t) {
+    if (tab === 'shortcuts') {
       const rows = [
         ['⌘N','新建会话','New session'],['⌘W','关闭窗格或标签','Close pane or tab'],['⇧⌘T','重新打开关闭的标签','Reopen closed tab'],
         ['⌘1 – ⌘4','选择窗格或标签','Select pane or tab'],['⌘[ / ⌘]','上一个或下一个窗格','Previous or next pane'],
@@ -3318,7 +3617,7 @@
       return;
     }
 
-    if (bSetTab === 'extensions') {
+    if (tab === 'extensions') {
       const extensionRow = (id,note) => {
         const count = bGateways.filter(g => g.proto === id).length;
         const info = count ? `<small>${t(count+' 个网关', count+(count === 1 ? ' gateway' : ' gateways'))}</small>` : '';
@@ -3330,12 +3629,12 @@
         <div class="bw-set-group">${networks.map(([id,,,zh,eng]) => extensionRow(id,t(zh,eng))).join('')}</div></section>
         <section><h4>${t('堡垒机与托管资产','Bastions and managed assets')}</h4>
         <div class="bw-set-group">${extensionRow('JumpServer',t('登录 JumpServer 并访问授权的 SSH、RDP 和 VNC 资产','Sign in to JumpServer to access authorized SSH, RDP and VNC assets'))}</div></section>`;
-      all('[data-extension]').forEach(button => button.onclick = () => {
+      all('[data-extension]').forEach(button => button.onclick = function toggleExtension() {
         const id = button.dataset.extension;
         const toggle = () => {
           if (enabled.has(id)) enabled.delete(id);
           else enabled.add(id);
-          button.setAttribute('aria-pressed', String(enabled.has(id)));
+          $(`[data-extension="${id}"]`).setAttribute('aria-pressed', String(enabled.has(id)));
           if (!enabled.has(id)) {
             const matches = hop => hop.proto === id;
             const affected = s => s.host?.protocol === id || s.gatewayRoute.some(matches);
@@ -3347,69 +3646,99 @@
         };
         if (enabled.has(id) && ((id === 'JumpServer' && workspace.connected.some(s => s.host.protocol === id)) || bGateways.some(g => g.proto === id))) {
           openDemoDialog(t('关闭 ','Disable ') + id + t('？','?'),
-            `<p>${t('相关连接会断开，已保存的配置会保留。','Related sessions will disconnect. Saved settings will be kept.')}</p>`,t('关闭','Disable'),toggle, { danger:true });
+            `<p>${t('相关连接会断开，已保存的配置会保留。','Related sessions will disconnect. Saved settings will be kept.')}</p>`,t('关闭','Disable'),toggle, { danger:true, reopen:toggleExtension });
         } else toggle();
       });
       return;
     }
 
 
-    if (bSetTab === 'terminal') {
-      const s = bSchemes[activeSchemeIdx()];
-      const bg = bTermBgMode === 'card' ? 'var(--bw-card)' : s.bg;
-      const fg = bTermBgMode === 'card' ? 'var(--bw-ink)' : s.fg;
-      const curName = bTermCursor === 'block' ? t('块状光标', 'Block cursor') : bTermCursor === 'bar' ? t('竖线光标', 'Bar cursor') : t('下划线光标', 'Underline cursor');
-      const curHtml = bTermCursor === 'block'
-        ? `<span style="display:inline-block;width:7px;height:13px;background:${s.cur};vertical-align:-2px;margin-left:2px"></span>`
-        : bTermCursor === 'bar'
-          ? `<span style="display:inline-block;width:2px;height:13px;background:${s.cur};vertical-align:-2px;margin-left:2px"></span>`
-          : `<span style="display:inline-block;width:7px;height:2px;background:${s.cur};vertical-align:-2px;margin-left:2px"></span>`;
-      const optList = bSchemes.map((sc, i) => `<option value="${i}">${sc.name}</option>`).join('');
+    if (tab === 'terminal') {
+      const s = activePalette();
+      const cursors = {
+        block: t('块状光标', 'Block cursor'), bar: t('竖线光标', 'Bar cursor'), underline: t('下划线光标', 'Underline cursor')
+      };
+      const curHtml = '<span class="bw-term-cur" aria-hidden="true"></span>';
+      const schemeRow = (id, label, current) => `<div class="bw-set-row">
+        <label for="bset-${id}-sel">${label}</label>
+        <div class="bw-scheme-picker"><i style="background:${bSchemes[current].bg}"></i>
+          <select class="bw-select" id="bset-${id}-sel" data-scheme-mode="${id}">
+            ${bSchemes.map((sc, i) => `<option value="${i}" ${i === current ? 'selected' : ''}>${sc.name}</option>`).join('')}
+          </select>
+        </div></div>`;
+      const fontSize = t('字号', 'Font size'), lineHeight = t('行高', 'Line height');
 
+      const previewLabel = () => `${s.name} · ${bTermFont} ${bTermSize.toFixed(1)} / ${termLineHeight()} · ${cursors[bTermCursor]}`;
       main.innerHTML =
-        `<div class="bw-set-group"><div class="bw-prev-head"><span>${t('预览', 'Preview')}</span><span class="mono">${s.name} · ${bTermFont} ${(bTermSize).toFixed(1)} / 20 · ${curName}</span></div>` +
-        `<div id="bset-preview" style="border-radius:7px;padding:12px 14px;font-family:var(--bw-term-font,var(--mono));font-size:${bTermSize}px;line-height:1.65;white-space:pre-wrap;border:1px solid var(--bw-border);background:${bg};color:${fg}">` +
-        `<span style="color:${s.p2}">deploy@prod-web-01</span>:<span style="color:${s.p4}">/srv/app</span>$ git status -sb\n<span style="color:${s.p2}">## main...origin/main</span>\n <span style="color:${s.p3}">M</span> config/nginx.conf\n<span style="color:${s.p1}">??</span> scripts/backup.sh\n<span style="color:${s.p2}">deploy@prod-web-01</span>:<span style="color:${s.p4}">/srv/app</span>$${curHtml}</div></div>` +
-        `<div class="bw-set-group"><div class="bw-set-row" style="border-top:0;padding-top:0"><strong>${t('配色方案', 'Color Schemes')}</strong>` +
+        `<div class="bw-set-group"><div class="bw-prev-head"><span>${t('预览', 'Preview')}</span><span class="mono">${previewLabel()}</span></div>` +
+        `<div id="bset-preview" style="background:${s.bg};color:${s.fg}">` +
+        `<span style="color:${s.p2}">deploy@prod-web-01</span><span style="color:${s.p4}">:/srv/app</span>$ git status -sb\n<span style="color:${s.p2}">## main...origin/main</span>\n<span style="color:${s.p1}"> M </span>config/nginx.conf\n<span style="color:${s.p1}">??</span> scripts/backup.sh\n<span style="color:${s.p2}">deploy@prod-web-01</span><span style="color:${s.p4}">:/srv/app</span>$${curHtml}</div></div>` +
+        `<div class="bw-set-group"><div class="bw-set-row"><strong>${t('配色方案', 'Color Schemes')}</strong>` +
         `<div class="bw-seg"><button type="button" data-smode="follow" aria-pressed="${bSchemeMode === 'follow'}">${t('跟随应用明暗', 'Follow theme')}</button><button type="button" data-smode="fixed" aria-pressed="${bSchemeMode === 'fixed'}">${t('固定一种', 'Fixed')}</button></div></div>` +
         `<div class="bw-scheme-grid">${bSchemes.map((sc, i) => {
-          const bar = [sc.p0, sc.p1, sc.p2, sc.p3, sc.p4, sc.p5, sc.p6, sc.fg].map(c => `<i style="background:${c}"></i>`).join('');
-          const isCur = i === activeSchemeIdx();
+          const bar = sc.ansi.map(c => `<i style="background:${c}"></i>`).join('');
+          const badge = bSchemeMode !== 'follow' ? '' : i === bDarkScheme ? t('深色', 'Dark') : i === bLightScheme ? t('浅色', 'Light') : '';
+          const isCur = bSchemeMode === 'fixed' ? i === bFixedScheme : !!badge;
           return `<button class="bw-scheme-card" data-bscheme="${i}" aria-pressed="${isCur}">` +
-            `<div class="bw-scheme-term" style="background:${sc.bg};color:${sc.fg}"><div style="color:${sc.p2}">deploy@web:~$ ls</div><div>src  bin  a.js</div><div><span style="color:${sc.p3}">WARN</span> <span style="color:${sc.p1}">ERR</span> <span style="color:${sc.p2}">ok</span></div><div class="bw-ansi-bar">${bar}</div></div>` +
-            `<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;padding:0 2px"><strong style="font-weight:580;color:var(--bw-ink)">${sc.name}</strong><span style="font-size:10px;color:var(--bw-blue-txt);display:inline-flex;align-items:center;gap:3px">${bIcon(sc.dark ? 'moon' : 'sun', 'xs')}${en ? sc.modeEn : sc.modeZh}</span></div></button>`;
+            `<div class="bw-scheme-term" style="background:${sc.bg};color:${sc.fg}"><div><span style="color:${sc.p2}">deploy@web</span>:~$ ls</div><div><span style="color:${sc.p4}">src</span>  <span style="color:${sc.p6}">bin</span>  <span style="color:${sc.p5}">a.js</span></div><div><span style="color:${sc.p3}">WARN</span> <span style="color:${sc.p1}">ERR</span> ok</div></div><div class="bw-ansi-bar">${bar}</div>` +
+            `<div class="bw-scheme-meta"><strong>${sc.name}</strong><span>${badge}</span></div></button>`;
         }).join('')}</div>` +
         (bSchemeMode === 'follow'
-          ? `<div class="bw-set-row"><span>${t('浅色外观时', 'In Light Mode')}</span><select class="bw-select" id="bset-light-sel">${optList}</select></div>` +
-            `<div class="bw-set-row"><span>${t('深色外观时', 'In Dark Mode')}</span><select class="bw-select" id="bset-dark-sel">${optList}</select></div>`
-          : '') +
+          ? schemeRow('light', t('浅色外观时', 'In Light Mode'), bLightScheme) +
+            schemeRow('dark', t('深色外观时', 'In Dark Mode'), bDarkScheme)
+          : schemeRow('fixed', t('配色方案', 'Color Scheme'), bFixedScheme)) +
         `</div>` +
         `<div class="bw-set-group">` +
-        `<div class="bw-set-row"><div><strong>${t('终端背景', 'Background')}</strong><small>${t('使用配色自带底色或与窗口卡片融为一体', 'Use palette background or match window card')}</small></div><div class="bw-seg"><button type="button" data-tbg="scheme" aria-pressed="${bTermBgMode === 'scheme'}">${t('配色自带', 'Palette')}</button><button type="button" data-tbg="card" aria-pressed="${bTermBgMode === 'card'}">${t('与卡片一致', 'Match card')}</button></div></div>` +
-        `<div class="bw-set-row"><div><strong>${t('字体与字号', 'Font & Size')}</strong></div><div style="display:flex;align-items:center;gap:8px"><select class="bw-select" id="bset-font-sel"><option value="JetBrains Mono">JetBrains Mono</option><option value="SF Mono">SF Mono</option><option value="Fira Code">Fira Code</option></select><div class="bw-stepper"><button type="button" id="bset-sz-dec">−</button><span class="mono" style="min-width:34px;text-align:center">${(bTermSize).toFixed(1)}</span><button type="button" id="bset-sz-inc">+</button></div></div></div>` +
-        `<div class="bw-set-row"><div><strong>${t('光标样式', 'Cursor Style')}</strong></div><div class="bw-seg"><button type="button" data-tcur="block" aria-pressed="${bTermCursor === 'block'}">${t('块状', 'Block')}</button><button type="button" data-tcur="bar" aria-pressed="${bTermCursor === 'bar'}">${t('竖线', 'Bar')}</button><button type="button" data-tcur="underline" aria-pressed="${bTermCursor === 'underline'}">${t('下划线', 'Underline')}</button></div></div>` +
+        `<div class="bw-set-row"><div><strong>${t('终端背景', 'Terminal background')}</strong><small>${t('使用配色自带底色或与窗口卡片融为一体', 'Use palette background or match window card')}</small></div><div class="bw-seg"><button type="button" data-tbg="scheme" aria-pressed="${bTermBgMode === 'scheme'}">${t('配色自带', 'Palette')}</button><button type="button" data-tbg="card" aria-pressed="${bTermBgMode === 'card'}">${t('与卡片一致', 'Match card')}</button></div></div>` +
+        `<div class="bw-set-row"><label for="bset-font-sel"><strong>${t('字体', 'Font')}</strong></label>
+          <div class="bw-term-options">
+            <select class="bw-select" id="bset-font-sel"><option>JetBrains Mono</option><option>SF Mono</option><option>Fira Code</option></select>
+            <div><label for="bset-sz">${fontSize}</label>
+              ${numberField('sz', fontSize, bTermSize.toFixed(1), metric('terminal-min-font-size'), metric('terminal-max-font-size'), metric('terminal-font-step'))} px</div>
+            <div><label for="bset-lh">${lineHeight}</label>
+              ${numberField('lh', lineHeight, termLineHeight(), minLineHeight(), metric('terminal-max-line-height'))} px</div>
+          </div></div>` +
+        `<div class="bw-set-row"><div><strong>${t('光标样式', 'Cursor Style')}</strong></div><div class="bw-seg"><button type="button" data-tcur="block" aria-label="${cursors.block}" aria-pressed="${bTermCursor === 'block'}">${t('块状', 'Block')}</button><button type="button" data-tcur="bar" aria-label="${cursors.bar}" aria-pressed="${bTermCursor === 'bar'}">${t('竖线', 'Bar')}</button><button type="button" data-tcur="underline" aria-label="${cursors.underline}" aria-pressed="${bTermCursor === 'underline'}">${t('下划线', 'Underline')}</button></div></div>` +
         `</div>`;
 
       all('[data-bscheme]').forEach(b => b.onclick = () => {
         const idx = Number(b.dataset.bscheme);
         if (bSchemeMode === 'fixed') bFixedScheme = idx;
-        else if (theme === 'dark') bDarkScheme = idx;
+        else if (bSchemes[idx].dark) bDarkScheme = idx;
         else bLightScheme = idx;
         applyBScheme();
       });
-      all('[data-smode]').forEach(b => b.onclick = () => { bSchemeMode = b.dataset.smode; applyBScheme(); });
+      all('[data-smode]').forEach(b => b.onclick = () => {
+        if (b.dataset.smode === 'fixed') bFixedScheme = activeSchemeIdx();
+        bSchemeMode = b.dataset.smode;
+        applyBScheme();
+      });
       all('[data-tbg]').forEach(b => b.onclick = () => { bTermBgMode = b.dataset.tbg; applyBScheme(); });
       all('[data-tcur]').forEach(b => b.onclick = () => { bTermCursor = b.dataset.tcur; applyBScheme(); });
-      if ($('#bset-light-sel')) { $('#bset-light-sel').value = String(bLightScheme); $('#bset-light-sel').onchange = e => { bLightScheme = Number(e.target.value); applyBScheme(); }; }
-      if ($('#bset-dark-sel')) { $('#bset-dark-sel').value = String(bDarkScheme); $('#bset-dark-sel').onchange = e => { bDarkScheme = Number(e.target.value); applyBScheme(); }; }
+      all('[data-scheme-mode]').forEach(picker => picker.onchange = () => {
+        const idx = Number(picker.value);
+        if (picker.dataset.schemeMode === 'fixed') bFixedScheme = idx;
+        else if (picker.dataset.schemeMode === 'light') bLightScheme = idx;
+        else bDarkScheme = idx;
+        applyBScheme();
+      });
       $('#bset-font-sel').value = bTermFont;
       $('#bset-font-sel').onchange = e => { bTermFont = e.target.value; applyBScheme(); };
-      $('#bset-sz-dec').onclick = () => { bTermSize = Math.max(9.5, +(bTermSize - 0.5).toFixed(1)); applyBScheme(); };
-      $('#bset-sz-inc').onclick = () => { bTermSize = Math.min(24, +(bTermSize + 0.5).toFixed(1)); applyBScheme(); };
+      const refreshMetrics = () => {
+        applyBScheme(false);
+        $('.bw-prev-head .mono').textContent = previewLabel();
+      };
+      const syncLine = bindNumberField('lh', value => { bCustomLineHeight = value; refreshMetrics(); });
+      bindNumberField('sz', value => {
+        bTermSize = value;
+        if (bCustomLineHeight !== null) bCustomLineHeight = Math.max(bCustomLineHeight, minLineHeight());
+        syncLine(termLineHeight(), minLineHeight());
+        refreshMetrics();
+      });
       return;
     }
 
-    if (bSetTab === 'appearance') {
+    if (tab === 'appearance') {
       main.innerHTML =
         `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('主题模式', 'Theme Mode')}</strong><small>${t('浅色与深色分别使用独立优化的配色层级', 'Tuned light and dark color hierarchies')}</small></div><div class="bw-seg"><button type="button" data-apptheme="light" aria-pressed="${theme === 'light'}">${t('浅色', 'Light')}</button><button type="button" data-apptheme="dark" aria-pressed="${theme === 'dark'}">${t('深色', 'Dark')}</button></div></div>` +
         `<div class="bw-set-row"><div><strong>${t('界面语言', 'Language')}</strong></div><div class="bw-seg"><button type="button" data-applang="zh" aria-pressed="${!en}">简体中文</button><button type="button" data-applang="en" aria-pressed="${en}">English</button></div></div></div>`;
@@ -3418,7 +3747,7 @@
       return;
     }
 
-    if (bSetTab === 'general') {
+    if (tab === 'general') {
       const label = t('启动时恢复会话', 'Restore sessions on launch');
       main.innerHTML = `
         <div class="bw-set-group"><div class="bw-set-row"><div><strong>${label}</strong>
@@ -3429,7 +3758,7 @@
       return;
     }
 
-    if (bSetTab === 'transfers') {
+    if (tab === 'transfers') {
       const modes = {
         ask: t('每次询问', 'Ask every time'), overwrite: t('覆盖', 'Replace'),
         skip: t('跳过', 'Skip'), rename: t('保留两者', 'Keep both')
@@ -3437,20 +3766,16 @@
       main.innerHTML = `<div class="bw-set-group">
         <div class="bw-set-row"><div><strong>${t('最大并发任务数', 'Max concurrent transfers')}</strong>
           <small>${t('限制同时运行的传输任务数', 'Limit simultaneous transfers')}</small></div>
-          <div class="bw-stepper"><button type="button" id="bset-c-dec" ${bSetMaxConc === 1 ? 'disabled' : ''}>−</button>
-            <span class="mono">${bSetMaxConc}</span><button type="button" id="bset-c-inc" ${bSetMaxConc === 8 ? 'disabled' : ''}>+</button></div>
+          ${numberField('c', t('最大并发任务数', 'Max concurrent transfers'), bSetMaxConc, 1, 8)}
         </div>
         <div class="bw-set-row"><strong>${t('同名文件冲突', 'On file conflict')}</strong>
           <div class="bw-seg">${Object.entries(modes).map(([key, text]) =>
             `<button data-conflict="${key}" aria-pressed="${conflictMode === key}">${text}</button>`).join('')}</div>
         </div></div>`;
-      const adjust = delta => {
-        bSetMaxConc += delta;
+      bindNumberField('c', value => {
+        bSetMaxConc = value;
         scheduleTransfers();
-        renderSettingsView();
-      };
-      $('#bset-c-dec').onclick = () => adjust(-1);
-      $('#bset-c-inc').onclick = () => adjust(1);
+      });
       all('[data-conflict]').forEach(button => button.onclick = () => {
         conflictMode = button.dataset.conflict;
         renderSettingsView();
@@ -3458,7 +3783,7 @@
       return;
     }
 
-    if (bSetTab === 'vault') {
+    if (tab === 'vault') {
       main.innerHTML =
         `<div class="bw-set-group"><div class="bw-set-row"><div><strong>${t('应用启动密码锁', 'Startup master password')}</strong><small>${t('打开 Burrow 时输入主密码解锁本地密钥库', 'Unlock local vault with master password on launch')}</small></div><button class="bw-switch" id="bset-vlock" aria-pressed="${bSetVaultLock}"></button></div>` +
         `<div class="bw-set-row"><div><strong>${t('加密算法', 'Cipher')}</strong></div><span class="mono" style="color:var(--bw-sec)">XChaCha20-Poly1305</span></div>` +
@@ -3472,15 +3797,24 @@
       `<div class="bw-set-row"><span>${t('开源协议', 'License')}</span><span class="mono">MIT</span></div>` +
       `<div class="bw-set-row"><span>GitHub</span><a href="${repo}" style="color:var(--bw-blue-txt)">zeroy1024/Burrow ↗</a></div></div>`;
   }
-  all('#bw-set-list .bw-set-item').forEach(btn => btn.onclick = () => { bSetTab = btn.dataset.settab; renderSettingsView(); syncScene(); });
-  $('#bw-set-search').oninput = e => { bSetQuery = e.target.value; renderSettingsView(); };
+  all('#bw-set-list .bw-set-item').forEach(btn => btn.onclick = () => {
+    bSetQuery = $('#bw-set-search').value = '';
+    bSetTab = btn.dataset.settab;
+    renderSettingsView();
+    syncScene();
+  });
+  $('#bw-set-search').oninput = e => {
+    bSetQuery = e.target.value;
+    $('#bset-main').parentNode.scrollTop = 0;
+    renderSettingsView();
+  };
 
   // Clone the samples together to preserve shared host, file and upstream gateway references.
   const initialDemo = structuredClone({
     allHosts, desktopHosts, remoteGroups, fileGroups, sidebarWidths, hostForwards,
-    bFwdOpen, bStatsOpen, bSiderOpen, bFileSiderOpen, bGwSiderOpen, bFwdHeight,
+    bFwdOpen, bStatsOpen, bSiderOpen, bFileSiderOpen, bGwSiderOpen,
     bSysUptimeSec, bNetDown, bNetUp, bFileSite, bFileTabs, localFs, localRoot, remoteFs,
-    bSchemeMode, bLightScheme, bDarkScheme, bFixedScheme, bTermBgMode, bTermFont, bTermSize, bTermCursor,
+    bSchemeMode, bLightScheme, bDarkScheme, bFixedScheme, bTermBgMode, bTermFont, bTermSize, bTermCursor, bCustomLineHeight,
     bSetTab, bSetVaultLock, bRestoreTabs, bSetMaxConc, enabled, bGateways, bGwIdx, bGwDefaultExit,
     mcpPort, bMcpOn, bMcpTab, bMcpSession, bMcpPending, bMcpCalls, bMcpBlocks, bMcpUptimeSec, approvalDeadline,
     bMcpKeys, bMcpPolicies, bMcpSessions, bMcpSessionLogs, bMcpAudit
@@ -3491,9 +3825,9 @@
     closeDemoDialog();
     ({
       allHosts, desktopHosts, remoteGroups, fileGroups, sidebarWidths, hostForwards,
-      bFwdOpen, bStatsOpen, bSiderOpen, bFileSiderOpen, bGwSiderOpen, bFwdHeight,
+      bFwdOpen, bStatsOpen, bSiderOpen, bFileSiderOpen, bGwSiderOpen,
       bSysUptimeSec, bNetDown, bNetUp, bFileSite, bFileTabs, localFs, localRoot, remoteFs,
-      bSchemeMode, bLightScheme, bDarkScheme, bFixedScheme, bTermBgMode, bTermFont, bTermSize, bTermCursor,
+      bSchemeMode, bLightScheme, bDarkScheme, bFixedScheme, bTermBgMode, bTermFont, bTermSize, bTermCursor, bCustomLineHeight,
       bSetTab, bSetVaultLock, bRestoreTabs, bSetMaxConc, enabled, bGateways, bGwIdx, bGwDefaultExit,
       mcpPort, bMcpOn, bMcpTab, bMcpSession, bMcpPending, bMcpCalls, bMcpBlocks, bMcpUptimeSec, approvalDeadline,
       bMcpKeys, bMcpPolicies, bMcpSessions, bMcpSessionLogs, bMcpAudit
@@ -3504,13 +3838,14 @@
     foldedGateways.clear();
     resetFileSessions();
     resetGatewayTest();
-    if (fileGrid.classList.contains('local-closed')) $('#bf-toggle-local').click();
+    localOpen = true;
+    syncLocalPane();
     if (fileDock.classList.contains('collapsed')) $('#bq-collapse').click();
     fileGrid.style.removeProperty('--file-split');
-    fileDock.parentElement.style.removeProperty('--dock-size');
-    $('#bw-fwd-card').style.removeProperty('--fwd-h');
+    fileDock.style.removeProperty('--dock-size');
+    $('#bw-fwd-card').style.removeProperty('--dock-size');
     focusFiles('remote');
-    winEl.querySelectorAll('.bw-scroll, .bw-tabs, .bw-stats').forEach(el => el.scrollTo(0, 0));
+    winEl.querySelectorAll('.bw-scroll, .bw-tab-list, .bw-stats').forEach(el => el.scrollTo(0, 0));
 
     switchBView('ssh');
     termSizeObserver.disconnect();
@@ -3538,6 +3873,7 @@
     else if (cmd && key === 'f') {
       const target = $({ssh:'#bw-host-search',files:'#bw-file-search',gateway:'#bw-gw-search',themes:'#bw-set-search'}[bView] || '#none');
       if (!target) return;
+      closePopup();
       if (target.closest('[inert]')) $('#bw-toggle-sider').click();
       target.focus({preventScroll:true});
       target.select();
@@ -3593,7 +3929,7 @@
     if (dlg.open) setShot(dlgImg, dlg.dataset.shot, true);
     renderPillars();
     closePopup();
-    closeDemoDialog();
+    translateDemoDialog();
     renderHostTree();
     applyBScheme(false);
     workspace.render();

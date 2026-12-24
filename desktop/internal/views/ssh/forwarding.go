@@ -115,7 +115,7 @@ func (v *View) sshWorkspace(c *ui.Context, size ui.Point) {
 	if tab := v.currentTab(); tab != nil {
 		minimum = minimumLayoutSize(tab.Root, t).Y
 	}
-	gutter := float32(8)
+	const gutter = uikit.WorkspaceGap
 	available := max(0, size.Y-minimum)
 	minHeight := forwardMinimumHeight(t)
 	maxHeight := max(minHeight, available-gutter)
@@ -179,14 +179,7 @@ func (v *View) sshWorkspace(c *ui.Context, size ui.Point) {
 func (f *forwardPanel) resizeHandle(c *ui.Context, height, minHeight, maxHeight float32) (ui.Element, float32) {
 	divider := uikit.TransferDockDivider(c, locales.T("forwardResize"), locales.T("messageDragToResizeDoubleClickToReset"))
 	_, dy, dragging := divider.Dragged()
-	delta := -dy
-	step := float32(10)
-	if divider.Shortcut(0, ui.KeyUp) {
-		delta += step
-	}
-	if divider.Shortcut(0, ui.KeyDown) {
-		delta -= step
-	}
+	delta := -dy + uikit.DividerKeyDelta(divider, ui.KeyDown, ui.KeyUp)
 	resized := min(max(height+delta, minHeight), maxHeight)
 	if resized != height {
 		f.height = resized
@@ -287,12 +280,12 @@ func (v *View) forwardDockRow(c *ui.Context, session *remoteSession, groupID str
 	}
 	detail, tone := forwardSnapshotDetail(row)
 	container := ui.Row(c).FillWidth().Height(t.Size.DockRow).Shrink(0).
-		Padding(0, 8).Gap(8).AlignItems(ui.Center)
+		Padding(0, t.Space.SM).Gap(t.Space.SM).AlignItems(ui.Center)
 	if zebra {
 		container.Background(uikit.Color(t.Color.Surface.Zebra))
 	}
 	container.Children(func() {
-		label := ui.Column(c).MinWidth(0).Gap(2)
+		label := ui.Column(c).MinWidth(0).Gap(t.Space.XS)
 		if compact {
 			label.Grow(1)
 		} else {
@@ -321,7 +314,7 @@ func (v *View) forwardDockRow(c *ui.Context, session *remoteSession, groupID str
 		})
 		if !compact {
 			uikit.Text(c, row.Rule.LocalAddress(), uikit.TextProps{Style: uikit.TextMono}).Width(width * .22).SingleLine().Ellipsis("…")
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
 				uikit.Text(c, address, uikit.TextProps{Style: uikit.TextFootnote, Mono: !row.Rule.SOCKS}).SingleLine().Ellipsis("…")
 				if detail != "" {
 					text := uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextCaption, Tone: tone}).SingleLine().Ellipsis("…")
@@ -485,9 +478,9 @@ func (v *View) renderForwardDialog(c *ui.Context) {
 		Footer: func(parts uikit.ModalParts) {
 			uikit.ModalFooter(c).Justify(ui.End).Children(func() {
 				uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Variant: uikit.ButtonPlain, Disabled: d.busy}).
-					Padding(0, 12).OnClick(parts.RequestDismiss)
+					OnClick(parts.RequestDismiss)
 				submitted = uikit.Button(c, action, uikit.ButtonProps{Variant: variant, Disabled: d.busy}).
-					Padding(0, 12).Shrink(0).Clicked()
+					Shrink(0).Clicked()
 			})
 		},
 	}
@@ -524,12 +517,11 @@ func (v *View) renderForwardDialog(c *ui.Context) {
 }
 
 func forwardRuleHeader(c *ui.Context, t *theme.Theme, title, hostName string) {
-	ui.Row(c).FillWidth().Shrink(0).Padding(18, 16, 14, 24).
-		Gap(12).AlignItems(ui.Center).Children(func() {
+	uikit.ModalHeaderRow(c).Children(func() {
 		uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeLg}, func() {
 			uikit.Icon(c, uikit.IconRoute, uikit.IconProps{}).TextColor(uikit.Color(t.Color.Text.Strong))
 		})
-		uikit.IconLabelColumn(c, uikit.SizeLg).PaddingEnd(t.Size.ControlMd).Children(func() {
+		uikit.IconLabelColumn(c, uikit.SizeLg).Children(func() {
 			uikit.Text(c, title, uikit.TextProps{Style: uikit.TextTitle}).SingleLine().Ellipsis("…")
 			uikit.Text(c, hostName, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 		})
@@ -537,11 +529,8 @@ func forwardRuleHeader(c *ui.Context, t *theme.Theme, title, hostName string) {
 }
 
 func (v *View) forwardRuleForm(c *ui.Context, d *forwardDialog, parts uikit.ModalParts, fields func()) {
-	t := v.tokens()
-	reserve := (18 + t.Size.ModalIconTile + 14) + (14 + t.Size.Control + 16)
-	scroller := ui.Scroll(c).Key("forward-form-scroll").FillWidth().MinHeight(0).Shrink(1).
-		MaxHeight(parts.Bounds.MaxHeight - reserve).TrackScroll(&d.scroll).Children(func() {
-		ui.Column(c).FillWidth().Shrink(0).Padding(0, 24, 8, 24).Children(func() {
+	parts.ScrollBody("forward-form-scroll", &d.scroll, locales.T("forwardTitle"), func() {
+		ui.Column(c).FillWidth().Shrink(0).Padding(0, theme.SpaceXXL, theme.SpaceSM).Children(func() {
 			uikit.Segmented(c.Key("forward-kind"), &d.kind, []uikit.SegItem{
 				{Label: locales.T("forwardLocal"), IconSVG: uikit.IconSVG(uikit.IconRoute)},
 				{Label: locales.T("forwardSOCKS"), IconSVG: uikit.IconSVG(uikit.IconGlobe)},
@@ -553,9 +542,8 @@ func (v *View) forwardRuleForm(c *ui.Context, d *forwardDialog, parts uikit.Moda
 				Motion:           v.motion(c),
 			}).Disabled(d.busy)
 		})
-		uikit.FormSection(c, "", fields).Padding(8, 24, 16, 24)
+		uikit.ModalForm(c, fields)
 	})
-	uikit.Scrollbars(c, parts.Panel, scroller, &d.scroll, uikit.ScrollbarProps{Label: locales.T("forwardTitle")})
 }
 
 func (v *View) forwardFields(c *ui.Context, d *forwardDialog) {
@@ -583,7 +571,7 @@ func (v *View) forwardFields(c *ui.Context, d *forwardDialog) {
 	}
 	if d.action == forwardEdit && d.canSave {
 		row := v.tokens()
-		ui.Box(c).FillWidth().PaddingStart(row.Size.FormLabel + 12).Children(func() {
+		ui.Box(c).FillWidth().PaddingStart(row.Size.FormLabel + row.Space.MD).Children(func() {
 			uikit.Checkbox(c, &d.saved, locales.T("forwardSaveHost"), uikit.CheckProps{Disabled: d.busy || v.catalogSaving(), Motion: motion})
 		})
 	}

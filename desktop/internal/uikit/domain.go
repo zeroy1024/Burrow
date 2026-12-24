@@ -35,8 +35,8 @@ func OsLogo(c *ui.Context, name string, size Size) {
 	}
 	tile := domainSize(size, t.Size.OsLogo)
 	glyph := tile * t.Size.OsGlyph / t.Size.OsLogo
-	ui.Box(c).Size(tile, tile).Shrink(0).Radius(t.Radius.Control).
-		Background(Color(t.OSLogoBg(asset.Brand))).Center().PassThrough().Children(func() {
+	box := ui.Box(c).Size(tile, tile).Shrink(0).Radius(t.Radius.Control).Center().PassThrough()
+	SurfaceFill(box, Color(t.OSLogoBg(asset.Brand))).Children(func() {
 		ui.Image(c, asset.Icon).Size(glyph, glyph).TextColor(Color(OSLogoInk(asset.Brand))).PassThrough()
 	})
 }
@@ -93,8 +93,12 @@ func iconTile(c *ui.Context, icon *ui.SVG, size Size, background, foreground col
 	p := theme.Current()
 	tile := domainSize(size, p.Size.OsLogo)
 	glyph := tile * p.Size.OsGlyph / p.Size.OsLogo
-	ui.Box(c).Size(tile, tile).Shrink(0).Radius(p.Radius.Control).Background(Color(background)).
-		Center().PassThrough().Children(func() { ui.Icon(c, icon).Size(glyph, glyph).TextColor(Color(foreground)).PassThrough() })
+	radius := p.Radius.Control
+	if size == SizeSm {
+		radius = theme.InsetRadius(radius, p.Space.XS)
+	}
+	box := ui.Box(c).Size(tile, tile).Shrink(0).Radius(radius).Center().PassThrough()
+	SurfaceFill(box, Color(background)).Children(func() { ui.Icon(c, icon).Size(glyph, glyph).TextColor(Color(foreground)).PassThrough() })
 }
 
 type FileKind uint8
@@ -181,9 +185,9 @@ func domainSize(size Size, standard float32) float32 {
 	case SizeXs:
 		return t.Size.Icon
 	case SizeSm:
-		return standard - 2
+		return t.Size.ControlSm
 	case SizeLg:
-		return standard + 4
+		return standard + t.Space.XS
 	}
 	return standard
 }
@@ -203,16 +207,15 @@ type HostLabelProps struct {
 
 func HostLabel(c *ui.Context, name, userHost string, props HostLabelProps) ui.Element {
 	t := theme.Current()
-	root := ui.Row(c).Gap(6).MinWidth(0).PassThrough()
+	root := ui.Row(c).Gap(t.Space.SM).MinWidth(0).PassThrough()
 	if props.Stacked {
-		root.Column().Gap(2)
+		root.Column().Gap(0)
 	}
 	nameFont := ui.Font{Family: t.Font.Family.Ui, Size: t.Font.Size.Body, Weight: t.Font.Weight.Medium}
 	metaFont := ui.Font{Family: t.Font.Family.Mono, Size: t.Font.Size.Footnote}
 	nameLine, metaLine := float32(0), float32(0)
 	metaInk := Color(t.Color.Text.Secondary)
 	if props.Profile == HostLabelCatalog || props.Profile == HostLabelCompactCatalog {
-		root.Gap(1)
 		nameFont.Size, nameFont.Weight, nameLine = t.Font.Size.BodyLg, t.Font.Weight.Medium, t.Font.LineHeight.Name
 		metaFont.Family, metaFont.Size, metaLine = t.Font.Family.Mono, t.Font.Size.Footnote, t.Font.LineHeight.Sub
 		if props.Profile == HostLabelCompactCatalog {
@@ -416,7 +419,7 @@ func PaneMetric(c *ui.Context, icon IconName, value, label string, surface *them
 
 func paneReading(c *ui.Context, icon IconName, value, label string, ink ui.Color, surface *theme.Theme) ui.Element {
 	size := surface.Size.IconXs
-	return ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Label(label + " " + value).Children(func() {
+	return ui.Row(c).Shrink(0).Gap(surface.Space.XS).AlignItems(ui.Center).Label(label + " " + value).Children(func() {
 		ui.Icon(c, IconSVG(icon)).Size(size, size).TextColor(ink)
 		ui.Text(c, value).FontSize(surface.Font.Size.Footnote).SingleLine().TextColor(ink).FontFeatures("tnum")
 	})

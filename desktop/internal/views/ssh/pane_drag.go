@@ -224,11 +224,11 @@ func (v *View) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 		stripBounds := strip.Bounds()
 		scrollerBounds := parts.Scroller.Bounds()
 		offsetX := x - stripBounds.X
-		padX := (t.Size.TabStripHeight - t.Size.Control) / 2
+		padX := uikit.SessionTabsInset(t)
 		leftClip := max(0, scrollerBounds.X-stripBounds.X)
 		rightClip := padX
 		if len(v.tabs.Items) > 0 {
-			rightClip += t.Size.ControlMd + 2
+			rightClip += t.Size.ControlMd + uikit.SessionTabGap
 		}
 		if v.tabScroll.MaxX > 0 && scrollerBounds.W > 0 {
 			rightClip = max(rightClip, (stripBounds.X+stripBounds.W)-(scrollerBounds.X+scrollerBounds.W))
@@ -339,7 +339,7 @@ func (v *View) tabStripTarget(c *ui.Context, parts uikit.TabsResult) {
 		if i > from && center > x+width/2 {
 			to = max(to, i)
 		}
-		x += width + 2
+		x += width + uikit.SessionTabGap
 	}
 	if to != from {
 		v.tabs.Move(from, to)
@@ -363,9 +363,9 @@ func (v *View) paneTabInsertion(c *ui.Context, parts uikit.TabsResult, width flo
 		if index == len(v.tabs.Items) && v.pointer.X < x+w/2 {
 			index, slotX = i, x
 		}
-		x += w + 2
+		x += w + uikit.SessionTabGap
 		if i > 0 {
-			total += 2
+			total += uikit.SessionTabGap
 		}
 		total += w
 	}
@@ -374,7 +374,7 @@ func (v *View) paneTabInsertion(c *ui.Context, parts uikit.TabsResult, width flo
 	}
 	space := float32(0)
 	if width > 0 {
-		space = width + 2
+		space = width + uikit.SessionTabGap
 		for i, tab := range v.tabs.Items {
 			if i >= index {
 				c.Resolve(tab.frame).Left(space)
@@ -402,7 +402,7 @@ func (v *View) tabSlot(c *ui.Context, tab *workspaceTab) ui.Rect {
 	r := tab.frame.Bounds(c)
 	r.X = v.tabScroll.Bounds(c).X - v.tabScroll.X
 	for _, before := range v.tabs.Items[:index] {
-		r.X += before.frame.Bounds(c).W + 2
+		r.X += before.frame.Bounds(c).W + uikit.SessionTabGap
 	}
 	return r
 }
@@ -474,7 +474,7 @@ func (v *View) dragPreview(c *ui.Context) {
 		animation = v.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)})
 		visible = 0
 	} else if d.phase == dragPaneLanding {
-		r = paneGhostLandingRect(d.returnRect, t.Size.DragPreviewWidth, t.Size.DragPreviewHeight, 8)
+		r = paneGhostLandingRect(d.returnRect, t.Size.DragPreviewWidth, t.Size.DragPreviewHeight, t.Space.SM)
 		animation = v.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Drop)})
 		visible = 0
 		fadeDuration = t.Motion.Spring.Drop.Duration
@@ -536,12 +536,12 @@ func (v *View) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 		d.paneRect = pane
 	case dragReturning:
 		if d.kind == dragPane {
-			pane = paneGhostLandingRect(d.returnRect, t.Size.DragPreviewWidth, t.Size.DragPreviewHeight, 8)
+			pane = paneGhostLandingRect(d.returnRect, t.Size.DragPreviewWidth, t.Size.DragPreviewHeight, t.Space.SM)
 		} else {
 			pane = d.paneRect
 		}
 	case dragPaneLanding:
-		pane = paneGhostLandingRect(d.returnRect, t.Size.DragPreviewWidth, t.Size.DragPreviewHeight, 8)
+		pane = paneGhostLandingRect(d.returnRect, t.Size.DragPreviewWidth, t.Size.DragPreviewHeight, t.Space.SM)
 	case dragTabLanding:
 		pane = d.paneRect
 	}
@@ -620,8 +620,7 @@ func (v *View) paneTabDragPreview(c *ui.Context, d *paneDragState) {
 				}).PassThrough()
 				uikit.DragPaneTitle(c, d.session.endpoint.Name, surface)
 			})
-			width := t.Size.DragPreviewWidth - 10 - 12
-			height := t.Size.DragPreviewHeight - 2*7 - t.Size.Control - 8
+			width, height := uikit.DragPaneContentSize(t)
 			if d.viewport.Width > 0 && d.viewport.BodyHeight > 0 {
 				v.terminalDragContents(c, d.session, d.viewport, width, height, colors)
 			} else {
@@ -705,15 +704,15 @@ func (v *View) paneDrop(c *ui.Context, pane ui.Element, target *remoteSession, c
 		r.X, r.Y, r.W, r.H = r.X+inset, r.Y+inset, r.W-2*inset, r.H-2*inset
 		switch plan.zone {
 		case dropLeft:
-			r.W = (r.W - 8) / 2
+			r.W = (r.W - uikit.WorkspaceGap) / 2
 		case dropRight:
-			r.W = (r.W - 8) / 2
-			r.X += r.W + 8
+			r.W = (r.W - uikit.WorkspaceGap) / 2
+			r.X += r.W + uikit.WorkspaceGap
 		case dropTop:
-			r.H = (r.H - 8) / 2
+			r.H = (r.H - uikit.WorkspaceGap) / 2
 		case dropBottom:
-			r.H = (r.H - 8) / 2
-			r.Y += r.H + 8
+			r.H = (r.H - uikit.WorkspaceGap) / 2
+			r.Y += r.H + uikit.WorkspaceGap
 		}
 		v.dockPreview = &r
 	}
@@ -1021,9 +1020,9 @@ func minimumLayoutSize(n *terminalLayout, t *theme.Theme) ui.Point {
 	}
 	a, b := minimumLayoutSize(n.First, t), minimumLayoutSize(n.Second, t)
 	if n.Stacked {
-		return ui.Point{X: max(a.X, b.X), Y: a.Y + b.Y + 8}
+		return ui.Point{X: max(a.X, b.X), Y: a.Y + b.Y + uikit.WorkspaceGap}
 	}
-	return ui.Point{X: a.X + b.X + 8, Y: max(a.Y, b.Y)}
+	return ui.Point{X: a.X + b.X + uikit.WorkspaceGap, Y: max(a.Y, b.Y)}
 }
 
 func placeLayout(n *terminalLayout, r ui.Rect, t *theme.Theme, panes *[]panePlacement, divider layoutDivider) {
@@ -1077,9 +1076,9 @@ func divideLayout(n *terminalLayout, r ui.Rect, t *theme.Theme) (first, second, 
 	}
 	a, b := minimumLayoutSize(n.First, t), minimumLayoutSize(n.Second, t)
 	if n.Stacked {
-		axis := r.H - 8
+		axis := r.H - uikit.WorkspaceGap
 		if axis <= 0 {
-			gapH := min(max(0, r.H), 8)
+			gapH := min(max(0, r.H), uikit.WorkspaceGap)
 			first.H = 0
 			gap.Y, gap.H = r.Y, gapH
 			second.Y, second.H = r.Y+gapH, 0
@@ -1087,12 +1086,12 @@ func divideLayout(n *terminalLayout, r ui.Rect, t *theme.Theme) (first, second, 
 		}
 		ratio := clampSplitRatio(n.Ratio, axis, a.Y, b.Y)
 		first.H = axis * ratio
-		second.Y, second.H = r.Y+first.H+8, max(0, axis-first.H)
-		gap.Y, gap.H = r.Y+first.H, 8
+		second.Y, second.H = r.Y+first.H+uikit.WorkspaceGap, max(0, axis-first.H)
+		gap.Y, gap.H = r.Y+first.H, uikit.WorkspaceGap
 	} else {
-		axis := r.W - 8
+		axis := r.W - uikit.WorkspaceGap
 		if axis <= 0 {
-			gapW := min(max(0, r.W), 8)
+			gapW := min(max(0, r.W), uikit.WorkspaceGap)
 			first.W = 0
 			gap.X, gap.W = r.X, gapW
 			second.X, second.W = r.X+gapW, 0
@@ -1100,8 +1099,8 @@ func divideLayout(n *terminalLayout, r ui.Rect, t *theme.Theme) (first, second, 
 		}
 		ratio := clampSplitRatio(n.Ratio, axis, a.X, b.X)
 		first.W = axis * ratio
-		second.X, second.W = r.X+first.W+8, max(0, axis-first.W)
-		gap.X, gap.W = r.X+first.W, 8
+		second.X, second.W = r.X+first.W+uikit.WorkspaceGap, max(0, axis-first.W)
+		gap.X, gap.W = r.X+first.W, uikit.WorkspaceGap
 	}
 	return first, second, gap
 }
@@ -1114,10 +1113,10 @@ func copyLayoutAt(n *terminalLayout, r ui.Rect, t *theme.Theme) *terminalLayout 
 	copied := *n
 	if n.Session == nil {
 		first, second, _ := divideLayout(n, r, t)
-		axis := r.W - 8
+		axis := r.W - uikit.WorkspaceGap
 		firstSize := first.W
 		if n.Stacked {
-			axis = r.H - 8
+			axis = r.H - uikit.WorkspaceGap
 			firstSize = first.H
 		}
 		if axis <= 0 {
@@ -1179,7 +1178,7 @@ func canSplit(r ui.Rect, zone dropZone, t *theme.Theme) bool {
 	if t == nil {
 		t = theme.Current()
 	}
-	minimumWidth, minimumHeight, gap := t.Size.PaneMinWidth, t.Size.PaneMinHeight, float32(8)
+	minimumWidth, minimumHeight, gap := t.Size.PaneMinWidth, t.Size.PaneMinHeight, float32(uikit.WorkspaceGap)
 	if zone == dropTop || zone == dropBottom {
 		return r.H >= 2*minimumHeight+gap && r.W >= minimumWidth
 	}
@@ -1462,15 +1461,15 @@ func (v *View) terminalDivider(c *ui.Context, node *terminalLayout, parent ui.Re
 	edge := ui.Box(c).Key(node).Absolute().ZIndex(1).
 		Center().Focusable().FocusRing(false).Role(ui.RoleSplitter).Label(locales.T("messageResizeTerminalPanes"))
 	dx, dy, held := edge.Dragged()
-	axis, delta := parent.W-8, dx
+	axis, delta := parent.W-uikit.WorkspaceGap, dx
 	edge.Cursor(ui.CursorResizeEW)
 	if node.Stacked {
 		edge.Cursor(ui.CursorResizeNS)
-		axis, delta = parent.H-8, dy
+		axis, delta = parent.H-uikit.WorkspaceGap, dy
 	}
-	move := func(distance float32) {
+	move := func(distance float32) bool {
 		if distance == 0 || axis <= 0 {
-			return
+			return false
 		}
 		a, b := minimumLayoutSize(node.First, t), minimumLayoutSize(node.Second, t)
 		firstMin, secondMin := a.X, b.X
@@ -1478,11 +1477,17 @@ func (v *View) terminalDivider(c *ui.Context, node *terminalLayout, parent ui.Re
 			firstMin, secondMin = a.Y, b.Y
 		}
 		current := clampSplitRatio(node.Ratio, axis, firstMin, secondMin)
-		node.Ratio = clampSplitRatio(current+distance/axis, axis, firstMin, secondMin)
+		next := clampSplitRatio(current+distance/axis, axis, firstMin, secondMin)
+		if next == current {
+			return false
+		}
+		node.Ratio = next
+		return true
 	}
 	if held {
-		v.resizing = node
-		move(delta)
+		if move(delta) {
+			v.resizing = node
+		}
 	} else if v.resizing == node {
 		v.resizing = nil
 		v.notifyWorkspaceChanged()
@@ -1507,8 +1512,7 @@ func (v *View) terminalDivider(c *ui.Context, node *terminalLayout, parent ui.Re
 		if edge.Shortcut(0, ui.KeyRight) || edge.Shortcut(0, ui.KeyDown) {
 			direction = 1
 		}
-		if direction != 0 && axis > 0 {
-			move(direction * t.Size.DividerKeyboardStep)
+		if move(direction * t.Size.DividerKeyboardStep) {
 			if tab := v.currentTab(); tab != nil {
 				v.markPaneLayout(tab, t.Motion.Duration.PaneEnter)
 			}

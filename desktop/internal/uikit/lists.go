@@ -130,12 +130,12 @@ func TableViewport(c *ui.Context, scroll *ui.ScrollState, props TableViewportPro
 }
 
 // tableViewportInset is the side padding TableViewport keeps around its rows.
-func tableViewportInset(t *theme.Theme) float32 { return 10 }
+func tableViewportInset(t *theme.Theme) float32 { return t.Space.SM }
 
 // TableToolbar holds a TableViewport table's filters above its column header.
 func TableToolbar(c *ui.Context) ui.Element {
 	t := theme.Current()
-	return ui.Column(c).FillWidth().Shrink(0).Padding(8, 14).Gap(8).
+	return ui.Column(c).FillWidth().Shrink(0).Padding(t.Space.SM, t.Space.LG).Gap(t.Space.SM).
 		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(Color(t.Color.Border.Divider))
 }
 
@@ -146,7 +146,7 @@ func TableHeaderRow(c *ui.Context, columns []Column) ui.Element {
 	t := theme.Current()
 
 	return ui.Row(c).FillWidth().Height(t.Size.ListRow).Shrink(0).Role(ui.RoleRow).
-		Padding(0, tableViewportInset(t)+8).Gap(16).
+		PaddingX(tableViewportInset(t)+t.Space.SM).Gap(t.Space.LG).
 		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(Color(t.Color.Border.Divider)).Children(func() {
 		for _, column := range columns {
 			TableCell(c, column).Role(ui.RoleColumnHeader).Label(column.Title).Children(func() {
@@ -159,7 +159,7 @@ func TableHeaderRow(c *ui.Context, columns []Column) ui.Element {
 // TableCell contains one cell of a TableViewport row: its column's width, or
 // the remaining width when the column has none. Stacked lines share one gap.
 func TableCell(c *ui.Context, column Column) ui.Element {
-	cell := ui.Column(c).Key(column.ID).Gap(2)
+	cell := ui.Column(c).Key(column.ID).Gap(theme.SpaceXS)
 	if column.Width > 0 {
 		cell.Width(column.Width).Shrink(0)
 	} else {
@@ -227,20 +227,20 @@ func DataTable(
 			}
 		}
 	}
-	parts.Widths = resolveColumnWidths(columns, state.List.Columns.Widths, width-2*8)
+	parts.Widths = resolveColumnWidths(columns, state.List.Columns.Widths, width-2*tableViewportInset(t))
 	parts.Frame.Children(func() {
 		parts.Root = ui.List(c.Key("rows"), &state.List, props.Count).
 			Absolute().Top(props.HeaderHeight).Bottom(props.FooterHeight).Left(0).Right(0).
-			Focusable().FocusRing(false).TrackScroll(scroll).Label(props.Label+locales.T("messageDataRow")).
-			Padding(0, 8).Gap(2)
-		parts.Root.RowWidth(sumColumnWidths(parts.Widths) + 2*8 + float32(max(0, len(columns)-1))*16)
+			Focusable().FocusRing(false).TrackScroll(scroll).Label(props.Label + locales.T("messageDataRow")).
+			PaddingX(tableViewportInset(t)).Gap(t.Space.XS)
+		parts.Root.RowWidth(sumColumnWidths(parts.Widths) + tableWidthExtras(t, len(columns)))
 		parts.Root.Rows(func(native ui.ListRow) {
 			index := native.Index
 			rowContext := native.Context
 			key := props.Key(index)
 			selected := state.Selection.Has(key)
 			element := ListRow(rowContext, ListRowProps{Key: key, Label: props.RowLabel(index), Table: true,
-				Odd: props.Zebra && index%2 != 0, Selected: selected, Focused: props.Focused, FocusVisible: state.Cursor == index && parts.Root.FocusVisible()})
+				Odd: props.Zebra && index%2 != 0, Selected: selected, Focused: props.Focused, FocusVisible: state.Cursor == index && parts.Root.FocusVisible()}).Height(t.Size.FileRow)
 			target := element
 			if props.CustomDragPreview {
 				element.Children(func() {
@@ -294,7 +294,7 @@ func DataTable(
 		})
 		if props.Count == 0 && empty != nil {
 			ui.Box(c).Key("empty").Absolute().Top(props.HeaderHeight).Bottom(props.FooterHeight).
-				Left(8).Right(8).Center().Clip().PassThrough().Children(empty)
+				Left(t.Space.SM).Right(t.Space.SM).Center().Clip().PassThrough().Children(empty)
 		}
 		if props.Underlay != nil {
 			if props.Backdrop != nil {
@@ -331,12 +331,19 @@ func DataTable(
 	return result
 }
 
+// Both the virtual rows and the scrolled backdrop use the same column
+// gutters and row insets. The viewport adds its own inset on either side.
+func tableWidthExtras(t *theme.Theme, columns int) float32 {
+	return 2*t.Space.SM + float32(max(0, columns-1))*t.Space.LG
+}
+
 func resolveColumnWidths(columns []Column, stored map[string]float32, available float32) []float32 {
+	t := theme.Current()
 	widths := make([]float32, len(columns))
 	fixed, flexible := float32(0), 0
 	for i, column := range columns {
 		if column.MinWidth == 0 && column.Width == 0 {
-			column.MinWidth = theme.Current().Size.TableNameMinWidth
+			column.MinWidth = t.Size.TableNameMinWidth
 		}
 		width := column.Width
 		if resized, ok := stored[column.ID]; ok && !column.Fixed {
@@ -353,10 +360,10 @@ func resolveColumnWidths(columns []Column, stored map[string]float32, available 
 		widths[i] = width
 		fixed += width
 	}
-	gap := 16*float32(max(0, len(columns)-1)) + 2*8
+	gap := tableWidthExtras(t, len(columns))
 	for i, column := range columns {
 		if column.MinWidth == 0 && column.Width == 0 {
-			column.MinWidth = theme.Current().Size.TableNameMinWidth
+			column.MinWidth = t.Size.TableNameMinWidth
 		}
 		if widths[i] == 0 {
 			widths[i] = max(column.MinWidth, (available-fixed-gap)/float32(max(flexible, 1)))
@@ -516,7 +523,7 @@ func (state *TableState) tableKeys(list ui.Element, props TableProps) {
 		list.SetChanged()
 	}
 	fileList := theme.Current()
-	page := max(1, int(list.Bounds().H/(fileList.Size.ListRow+2)))
+	page := max(1, int(list.Bounds().H/(fileList.Size.FileRow+fileList.Space.XS)))
 	for _, mods := range []ui.Modifiers{0, ui.Shift} {
 		to := -1
 		if list.Shortcut(mods, ui.KeyDown) {
@@ -625,10 +632,9 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 	ui.Box(c).Key("table-backdrop").Absolute().Fill().PassThrough().Role(ui.RoleNone).
 		Draw(func(p *ui.Painter, frame ui.Rect) {
 			t := theme.Current()
-			height := t.Size.ListRow
-			stride := height + 2
-			width := max(frame.W-2*8, sumColumnWidths(parts.Widths)+
-				2*8+float32(max(0, len(parts.Columns)-1))*16)
+			height := t.Size.FileRow
+			stride := height + t.Space.XS
+			width := max(frame.W-2*tableViewportInset(t), sumColumnWidths(parts.Widths)+tableWidthExtras(t, len(parts.Columns)))
 			origin := frame.Y + props.HeaderHeight - scroll.Y
 			for _, band := range []ui.Rect{
 				{X: frame.X, Y: frame.Y, W: frame.W, H: props.HeaderHeight},
@@ -641,7 +647,7 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 				last := min(props.Count, int(math.Ceil(float64((band.Y+band.H-origin)/stride))))
 				p.Clip(band, 0, func() {
 					for index := first; index < last; index++ {
-						row := ui.Rect{X: frame.X + 8 - scroll.X,
+						row := ui.Rect{X: frame.X + tableViewportInset(t) - scroll.X,
 							Y: origin + float32(index)*stride, W: width, H: height}
 						selected := parts.State.Selection.Has(props.Key(index))
 						background, ink := ui.Transparent, Color(t.Color.Text.Primary)
@@ -654,9 +660,9 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 								background, ink = Color(t.Color.State.SelectedAccent), Color(t.Color.Text.SelectedAccent)
 							}
 						}
-						p.Fill(row, background, t.Radius.ControlSm)
+						FillRounded(p, row, background, t.Radius.ControlSm)
 						data := props.Backdrop(index)
-						x := row.X + 8
+						x := row.X + t.Space.SM
 						if data.Leading != nil {
 							data.Leading(p, ui.Rect{X: x, Y: row.Y + (height-t.Size.Icon)/2, W: t.Size.Icon, H: t.Size.Icon})
 						}
@@ -673,7 +679,7 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 								break
 							}
 							if raw == "" || cell.X+cell.W <= band.X {
-								x += parts.Widths[i] + 16
+								x += parts.Widths[i] + t.Space.LG
 								continue
 							}
 							font := tableCellFont(column)
@@ -695,7 +701,7 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 								color = Color(t.Color.Text.Secondary)
 							}
 							p.Clip(cell, 0, func() { p.TextLayout(layout, tx, cell.Y+(cell.H-h)/2, color) })
-							x += parts.Widths[i] + 16
+							x += parts.Widths[i] + t.Space.LG
 						}
 					}
 				})
@@ -722,9 +728,9 @@ type SortHeaderParts struct {
 func SortHeader(c *ui.Context, props SortHeaderProps) SortHeaderParts {
 	t := theme.Current()
 	parts := SortHeaderParts{Buttons: make([]ui.Element, len(props.Columns))}
-	widths := resolveColumnWidths(props.Columns, props.State.List.Columns.Widths, props.Width-2*8)
-	parts.Root = ui.Row(c).Height(t.Size.ListRow).Padding(0, 8+8).
-		Gap(16).FillWidth().Background(Color(t.Color.Surface.Card)).Role(ui.RoleRow)
+	widths := resolveColumnWidths(props.Columns, props.State.List.Columns.Widths, props.Width-2*tableViewportInset(t))
+	parts.Root = ui.Row(c).Height(t.Size.ListRow).PaddingX(tableViewportInset(t) + t.Space.SM).
+		Gap(t.Space.LG).FillWidth().Background(Color(t.Color.Surface.Card)).Role(ui.RoleRow)
 	if props.Translucent {
 		parts.Root.Background(ui.Transparent)
 	}
@@ -776,21 +782,16 @@ func SortHeader(c *ui.Context, props SortHeaderProps) SortHeaderParts {
 				if !column.Fixed {
 					gap := float32(0)
 					if index < len(props.Columns)-1 {
-						gap = 16
+						gap = t.Space.LG
 					}
-					edge := ui.Box(c).Key("resize").Absolute().Top(0).Bottom(0).Right(-(gap + 8) / 2).Width(8).
+					edge := ui.Box(c).Key("resize").Absolute().Top(0).Bottom(0).Right(-(gap + t.Space.SM) / 2).Width(t.Space.SM).
 						Cursor(ui.CursorResizeEW).Focusable().FocusRing(false).Role(ui.RoleSplitter).Label(locales.Named("tableResizeColumn", "column", column.Title)).Center()
 					dx, _, dragging := edge.Dragged()
 					width := widths[index]
 					if dragging && dx != 0 {
 						width += dx
 					}
-					if edge.Shortcut(0, ui.KeyLeft) {
-						width -= 10
-					}
-					if edge.Shortcut(0, ui.KeyRight) {
-						width += 10
-					}
+					width += DividerKeyDelta(edge, ui.KeyLeft, ui.KeyRight)
 					if edge.DoubleClicked() {
 						delete(props.State.List.Columns.Widths, column.ID)
 						parts.Resized = true
@@ -880,11 +881,14 @@ func ListRowWithText(c *ui.Context, props ListRowProps) (ui.Element, func(*ui.Co
 func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 	t := theme.Current()
 
-	paddingX, gap, radius, role := float32(8), float32(9), t.Radius.ControlSm, ui.RoleListItem
+	gap, radius, role := t.Space.SM, t.Radius.ControlSm, ui.RoleListItem
 	if props.Table {
-		paddingX, gap, radius, role = 8, 16, t.Radius.ControlSm, ui.RoleRow
+		gap, role = t.Space.LG, ui.RoleRow
 	}
-	row := ui.Row(c).Key(props.Key).FillWidth().Shrink(0).Padding(props.PaddingY, paddingX).Gap(gap).Radius(radius).
+	if props.OnPopup {
+		radius = theme.InsetRadius(t.Radius.Popover, PopoverInset)
+	}
+	row := ui.Row(c).Key(props.Key).FillWidth().Shrink(0).Padding(props.PaddingY, t.Space.SM).Gap(gap).Radius(radius).
 		Label(props.Label).Role(role).Selected(props.Selected)
 	if props.PaddingY > 0 {
 		row.MinHeight(t.Size.ListRow)
@@ -919,11 +923,11 @@ func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 	}
 	animation := Tween(t.Motion.Duration.Focus)
 	background = row.AnimateColor("selection", background, animation)
-	row.Background(background).
+	SurfaceFill(row, background).
 		TextColor(row.AnimateColor("selection-text", text, animation))
 	row.FocusRing(false)
 	if props.FocusVisible || row.FocusVisible() {
-		Shadow(row, t.Shadow.ControlFocus)
+		FocusOutline(row, radius, t)
 	}
 	if props.Title != "" || props.Meta != "" || props.Leading != nil {
 		row.Children(func() {
@@ -974,8 +978,9 @@ func PathBar(c *ui.Context, props PathBarProps) PathBarParts {
 	family := t.Font.Family.Ui
 	font := ui.Font{Family: family, Size: t.Font.Size.Body, Weight: t.Font.Weight.Regular}
 	bar := Tip(c, ui.Box(c).Key("file-breadcrumbs").Grow(1).MinWidth(0).Clip().Height(t.Size.ControlMd).
-		Radius(t.Radius.ControlSm).Background(Color(t.Color.Surface.Field)).
+		Radius(t.Radius.ControlSm).
 		Font(family).FontSize(font.Size).FontWeight(font.Weight).Label(locales.T("messageCurrentDirectory")+props.Path), props.Path)
+	SurfaceFill(bar, Color(t.Color.Surface.Field))
 	type pathWidthCache struct {
 		valid         bool
 		font          ui.Font
@@ -1015,10 +1020,10 @@ func PathBar(c *ui.Context, props PathBarProps) PathBarParts {
 	}
 	parts := PathBarParts{Root: bar, Index: -1}
 	width := bar.LayoutBounds().W
-	available := max(0, width-2*8)
+	available := max(0, width-2*t.Space.SM)
 	required := func(indices []int) float32 {
 		result := t.Size.IconXs + float32(len(indices)-1)*t.Font.Size.Caption +
-			float32(2*len(indices)-1)*3
+			float32(2*len(indices)-1)*t.Space.XS
 		for _, index := range indices {
 			if index < 0 {
 				result += ellipsisWidth
@@ -1049,8 +1054,8 @@ func PathBar(c *ui.Context, props PathBarProps) PathBarParts {
 		}
 	})
 	bar.Children(func() {
-		ui.Row(c).Absolute().Top(0).Bottom(0).Left(8).Right(8).
-			Gap(3).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Absolute().Top(0).Bottom(0).Left(t.Space.SM).Right(t.Space.SM).
+			Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, props.Icon).Size(t.Size.IconXs, t.Size.IconXs).TextColor(Color(t.Color.Text.Muted)).Shrink(0).PassThrough()
 			for position, index := range visible {
 				if position > 0 {

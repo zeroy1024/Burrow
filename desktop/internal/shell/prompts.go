@@ -133,8 +133,10 @@ func (s *Shell) renderSSHPromptModal(c *ui.Context) {
 					}
 				}
 			}
-			uikit.Text(c, help, uikit.TextProps{Style: uikit.TextSmall})
-			uikit.Text(c, fmt.Sprintf("%s\n%s", keyType, fingerprint), uikit.TextProps{Style: uikit.TextMono}).Selectable()
+			parts.ScrollDetails(locales.T("messageDetails"), func() {
+				uikit.Text(c, help, uikit.TextProps{Style: uikit.TextSmall})
+				uikit.Text(c, fmt.Sprintf("%s\n%s", keyType, fingerprint), uikit.TextProps{Style: uikit.TextMono}).Selectable()
+			})
 		} else {
 			if echo {
 				uikit.Input(c, &s.promptUI.secret, uikit.InputProps{Label: title.String(), Mono: true}).FillWidth().AutoFocus()
@@ -145,9 +147,11 @@ func (s *Shell) renderSSHPromptModal(c *ui.Context) {
 			if d == "" {
 				d = locales.T("messageUsedOnlyForThisConnectionAndNotSavedInTheConfiguration")
 			}
-			uikit.Text(c, d, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
+			parts.ScrollDetails(locales.T("messageDetails"), func() {
+				uikit.Text(c, d, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
+			})
 		}
-		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
+		ui.Row(c).Shrink(0).Justify(ui.End).Gap(theme.SpaceSM).Children(func() {
 			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
 			label := locales.T("messageConnect")
 			if canSave {
@@ -176,23 +180,13 @@ func (s *Shell) renderQuitConfirmModal(c *ui.Context) {
 	if !s.quitConfirmOpen {
 		return
 	}
-	t := theme.Current()
 	open := true
-	confirmed := false
-	result := uikit.Modal(c.Key("quit-confirm"), &open, uikit.ModalProps{
+	result := uikit.CloseConfirmation(c.Key("quit-confirm"), &open, uikit.ModalProps{
 		Controller: &s.quitConfirmModal,
 		Title:      locales.T("messageQuitApp"),
-		Compact:    true,
-		Width:      t.Size.GroupDialogWidth,
 		Motion:     s.motion(c),
-	}, func(parts uikit.ModalParts) {
-		uikit.Text(c, locales.T("messageCloseActiveConnection"), uikit.TextProps{})
-		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			confirmed = uikit.Button(c, locales.T("messageQuitApp"), uikit.ButtonProps{Variant: uikit.ButtonDanger}).Clicked()
-		})
-	})
-	if confirmed || result.Submit {
+	}, locales.T("messageCloseActiveConnection"), locales.T("messageQuitApp"))
+	if result.Submit {
 		s.quitConfirmOpen = false
 		s.quitConfirmModal.Close()
 		s.invokeQuit()
@@ -221,7 +215,7 @@ func (s *Shell) renderTerminalErrorModal(c *ui.Context) {
 			Tone: uikit.ToneDanger,
 			Icon: uikit.IconSVG(uikit.IconAlertCircle),
 		})
-		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
+		ui.Row(c).Justify(ui.End).Gap(theme.SpaceSM).Children(func() {
 			uikit.Button(c, locales.T("commonClose"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).OnClick(parts.RequestDismiss)
 		})
 	})

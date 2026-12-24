@@ -112,7 +112,7 @@ func (v *View) renderStatusCard(c *ui.Context, statusShown, statusOpacity float3
 	t := v.tokens()
 	status := uikit.Card(c, v.cardProps(c, uikit.CardDefault)).Key("status").
 		Width(t.Size.StatsPanel * statusShown).Shrink(0).
-		MarginStart(8 * statusShown).Hidden(statusShown == 0 && statusOpacity == 0)
+		MarginStart(uikit.WorkspaceGap * statusShown).Hidden(statusShown == 0 && statusOpacity == 0)
 	if !v.StatusVisible() {
 		status.PassThrough()
 	}
@@ -178,7 +178,7 @@ func (v *View) serverStatus(c *ui.Context) {
 	uikit.SidePanel(c, uikit.SidePanelProps{
 		Title:           title,
 		Scroll:          &v.statusScroll,
-		ContentPaddingX: 16,
+		ContentPaddingX: t.Space.LG,
 		Scrollbar:       &v.statusScrollbar,
 		Header: func() bool {
 			v.statusPanelHeader(c, t, title, sessionName, osName, live)
@@ -190,7 +190,7 @@ func (v *View) serverStatus(c *ui.Context) {
 				c,
 				locales.T("messageSelectATerminalToViewItsStatus"),
 				uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
-			).Margin(14, -2, 14, -2)
+			).Margin(t.Space.MD, 0)
 			return
 		}
 		ui.Column(c).Gap(t.Size.StatsSectionGap).Children(func() {
@@ -201,7 +201,7 @@ func (v *View) serverStatus(c *ui.Context) {
 				uptime = statusMetrics(c, t, monitorSnap, fresh, reduced)
 			}
 			statusFacts(c, facts, systemName, factsMessage, uptime)
-			ui.Box(c).Height(8)
+			ui.Box(c).Height(t.Space.SM)
 		})
 	})
 }
@@ -232,7 +232,7 @@ func (v *View) statusPanelHeader(c *ui.Context, t *theme.Theme, title, sessionNa
 			}
 		},
 	})
-	header.Root.FillWidth().Height(t.Size.PanelHeader).Padding(0, 16).Gap(6)
+	header.Root.FillWidth().Height(t.Size.PanelHeader).PaddingX(t.Space.LG).Gap(t.Space.SM)
 	if live.label != "" {
 		uikit.Tip(c, header.Root, locales.T("messageFollowsTheFocusedTerminal"))
 	}
@@ -337,7 +337,7 @@ func (v *View) paneReadings(c *ui.Context, session *remoteSession, surface *them
 		}
 		session.desktop.sampleLatency(c)
 	}
-	ui.Row(c).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Shrink(0).Gap(surface.Space.MD).AlignItems(ui.Center).Children(func() {
 		uikit.Latency(c, v.sessionLatencyMS(session), uikit.LatencyProps{Surface: surface, Label: locales.T("messageLatency")})
 		if desktop {
 			if session.layoutRect.W >= surface.Size.PaneMetricsNetMinWidth {
@@ -420,7 +420,7 @@ func (v *View) statusHostFacts(session *remoteSession) (*app.HostFacts, string) 
 }
 
 func statusLiveBadge(c *ui.Context, t *theme.Theme, live statusLive) {
-	ui.Row(c).Shrink(0).Gap(5).AlignItems(ui.Center).Role(ui.RoleStatus).Label(live.label).PassThrough().Children(func() {
+	ui.Row(c).Shrink(0).Gap(t.Space.XS).AlignItems(ui.Center).Role(ui.RoleStatus).Label(live.label).PassThrough().Children(func() {
 		size, ring := t.Size.DotSm, t.Size.DotHalo
 		ui.Box(c).Size(size, size).Shrink(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
 			// The dot and its halo start enlarged at each sample and ease
@@ -446,7 +446,7 @@ func statusLiveBadge(c *ui.Context, t *theme.Theme, live statusLive) {
 
 // statusHeading is a section label with its context on the right.
 func statusHeading(c *ui.Context, label, meta string) {
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Baseline).Children(func() {
+	ui.Row(c).FillWidth().Gap(theme.SpaceSM).AlignItems(ui.Baseline).Children(func() {
 		statusLabel(c, label)
 		ui.Spacer(c)
 		uikit.Text(c, meta, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).FontFeatures("tnum").
@@ -499,7 +499,7 @@ func statusPlaceholder(c *ui.Context, t *theme.Theme, height float32, shimmer bo
 func statusSkeleton(p *ui.Painter, t *theme.Theme, r ui.Rect, shimmer bool) {
 	radius := t.Radius.Bar
 	base := uikit.Color(t.Color.Border.Subtle)
-	p.Fill(r, base, radius)
+	uikit.FillRounded(p, r, base, radius)
 	if !shimmer {
 		return
 	}
@@ -524,25 +524,16 @@ func statusCPU(c *ui.Context, t *theme.Theme, metrics app.Metrics, samples []app
 	if metrics.Cores > 0 {
 		cores = locales.Named("monitorCoreCount", "count", metrics.Cores)
 	}
-	ui.Column(c).Gap(8).Children(func() {
+	ui.Column(c).Gap(t.Space.SM).Children(func() {
 		statusHeading(c, "CPU", cores)
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.XS).AlignItems(ui.End).Children(func() {
 			if metrics.CPU == nil {
 				statusFigure(c, t, "—", "", t.Size.StatsValueLarge, 0, t.Font.Weight.Medium, uikit.ToneTertiary)
 			} else {
-				statusFigure(c, t, fmt.Sprintf("%.0f", *metrics.CPU), "%", t.Size.StatsValueLarge, t.Font.Size.Title,
+				statusFigure(c, t, fmt.Sprintf("%.0f", *metrics.CPU), "%", t.Size.StatsValueLarge, t.Font.Size.Small,
 					t.Font.Weight.Medium, statusTone(t, *metrics.CPU))
 			}
-			ui.Spacer(c)
-			load, high := statusLoad(metrics)
-			ui.Column(c).Shrink(0).Gap(2).AlignItems(ui.End).Description(locales.T("messageAverageLoadOverAndMinutes")).Children(func() {
-				statusCaption(c, locales.T("messageLoad"))
-				tone := uikit.ToneNeutral
-				if high {
-					tone = uikit.ToneWarning
-				}
-				uikit.Text(c, load, uikit.TextProps{Style: uikit.TextCaption, Tone: tone, Mono: true}).SingleLine()
-			})
+			statusLoad(c, t, metrics)
 		})
 		peak, hasSamples := app.Peak(samples)
 		if !hasSamples {
@@ -560,7 +551,7 @@ func statusCPU(c *ui.Context, t *theme.Theme, metrics app.Metrics, samples []app
 			Grid:   true,
 			Label:  locales.T("messageCpuUsageTrend"),
 		})
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 			statusCaption(c, fmt.Sprintf(locales.T("messageAboutMinutes"), scale))
 			ui.Spacer(c)
 			statusCaption(c, fmt.Sprintf(locales.T("messagePeak"), peak))
@@ -568,21 +559,48 @@ func statusCPU(c *ui.Context, t *theme.Theme, metrics app.Metrics, samples []app
 	})
 }
 
-// statusLoad lists the 1, 5 and 15 minute loads; high reports a 1-minute
-// load above the core count.
-func statusLoad(metrics app.Metrics) (text string, high bool) {
+// Move the first reading next to the caption when three readings cannot
+// share the second line. Keep the same precision and two-line footprint.
+func statusLoad(c *ui.Context, t *theme.Theme, metrics app.Metrics) {
 	fields, _, high := app.ParseLoad(metrics.Load, metrics.Cores)
-	if len(fields) == 0 {
-		return "—", false
+	load := strings.Join(fields, " ")
+	if load == "" {
+		load = "—"
 	}
-	return strings.Join(fields, " "), high
+	props := uikit.TextProps{Style: uikit.TextCaption, Mono: true}
+	if high {
+		props.Tone = uikit.ToneWarning
+	}
+	column := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space.XS).AlignItems(ui.End).
+		Description(locales.T("messageAverageLoadOverAndMinutes"))
+	type measurement struct {
+		text  string
+		width float32
+	}
+	measured := ui.Local(column, "load-width", func() measurement { return measurement{} })
+	if measured.text != load {
+		font := uikit.TextFont(props.Style)
+		font.Family = t.Font.Family.Mono
+		measured.text = load
+		measured.width, _ = ui.ShapeText(load, font, 0).Size()
+	}
+	column.Children(func() {
+		ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
+			statusCaption(c, locales.T("messageLoad")).FontSize(t.Font.Size.Caption3).FontFeatures("")
+			if len(fields) == 3 && measured.width > column.Bounds().W {
+				uikit.Text(c, fields[0], props).FontSize(t.Font.Size.Caption3)
+				load = strings.Join(fields[1:], " ")
+			}
+		})
+		uikit.Text(c, load, props).FillWidth().TextAlign(ui.End)
+	})
 }
 
 func statusResources(
 	c *ui.Context, t *theme.Theme, metrics app.Metrics, disk *float64, diskUsed, diskTotal uint64,
 	memoryShimmer, diskShimmer, reduced bool,
 ) {
-	ui.Column(c).Gap(14).Children(func() {
+	ui.Column(c).Gap(t.Space.MD).Children(func() {
 		memory, free := "—", ""
 		if metrics.Memory != nil {
 			memory = fmt.Sprintf("%.1f / %.1f GB", float64(metrics.MemoryUsed)/1e9, float64(metrics.MemoryTotal)/1e9)
@@ -605,8 +623,8 @@ func statusResources(
 }
 
 func statusResource(c *ui.Context, t *theme.Theme, label, mount string, percent *float64, usage, detail string, shimmer, reduced bool) {
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Baseline).Children(func() {
+	ui.Column(c).Gap(t.Space.XS).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.XS).AlignItems(ui.Baseline).Children(func() {
 			statusLabel(c, label)
 			if mount != "" {
 				uikit.Text(c, mount, uikit.TextProps{Style: uikit.TextCaption2, Tone: uikit.ToneTertiary, Mono: true}).SingleLine()
@@ -628,7 +646,7 @@ func statusResource(c *ui.Context, t *theme.Theme, label, mount string, percent 
 				Motion: uikit.MotionOverride(reduced),
 			})
 		}
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 			uikit.Text(c, usage, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).
 				FontFeatures("tnum").SingleLine().Shrink(0)
 			ui.Spacer(c)
@@ -649,9 +667,9 @@ func statusNetwork(c *ui.Context, t *theme.Theme, metrics app.Metrics, history a
 	downPeak, _ := app.Peak(history.NetIn)
 	upPeak, _ := app.Peak(history.NetOut)
 	top := max(downPeak, upPeak)
-	ui.Column(c).Gap(8).Children(func() {
+	ui.Column(c).Gap(t.Space.SM).Children(func() {
 		statusHeading(c, locales.T("messageNetwork"), locales.T("messageDefaultRouteInterface"))
-		ui.Row(c).FillWidth().Gap(10).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 			statusRate(c, t, locales.T("messageDownload3"), metrics.Down, history.NetIn, top, shimmer)
 			statusRate(c, t, locales.T("messageUpload3"), metrics.Up, history.NetOut, top, shimmer)
 		})
@@ -659,7 +677,7 @@ func statusNetwork(c *ui.Context, t *theme.Theme, metrics app.Metrics, history a
 }
 
 func statusRate(c *ui.Context, t *theme.Theme, label string, value *float64, samples []app.SamplePoint, top float64, shimmer bool) {
-	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space.XS).Children(func() {
 		uikit.Text(c, label, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine()
 		if value == nil {
 			statusFigure(c, t, "—", "", t.Font.Size.Title, 0, t.Font.Weight.Semibold, uikit.ToneTertiary)
@@ -688,9 +706,9 @@ func statusProcesses(c *ui.Context, t *theme.Theme, metrics app.Metrics, shimmer
 	if metrics.Processes != nil {
 		meta = locales.Named("monitorProcessesCount", "count", *metrics.Processes)
 	}
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(t.Space.XS).Children(func() {
 		statusHeading(c, locales.Named("monitorProcessRanking", "limit", app.TopProcessLimit), meta)
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Column(c).Children(func() {
 			if len(metrics.Top) == 0 && shimmer {
 				// Uneven name lengths, as fractions of the row, read as a list
 				// still loading; the value column is a fixed short bar.
@@ -729,14 +747,14 @@ func statusProcess(c *ui.Context, t *theme.Theme, key int, name, value string, s
 	if active {
 		style, tone = uikit.TextLabel, uikit.ToneNeutral
 	}
-	row := ui.Row(c).Key(key).FillWidth().Height(t.Size.KeyValueRow).Gap(8).AlignItems(ui.Center)
+	row := ui.Row(c).Key(key).FillWidth().Height(t.Size.KeyValueRow).Gap(t.Space.SM).AlignItems(ui.Center)
 	uikit.DrawBarScalar(c, row, "share", share, uikit.Tween(t.Motion.Duration.Focus), reduced, func(p *ui.Painter, r ui.Rect, shownShare float32) {
 		if shownShare <= 0 {
 			return
 		}
 		// The bar reaches into the panel padding so the text keeps the column's edge.
-		inset := float32(6)
-		p.Fill(ui.Rect{X: r.X - inset, Y: r.Y, W: (r.W + 2*inset) * shownShare, H: r.H}, uikit.Color(t.Color.Accent.Tint10), t.Radius.ControlSm)
+		inset := t.Space.SM
+		uikit.FillRounded(p, ui.Rect{X: r.X - inset, Y: r.Y, W: (r.W + 2*inset) * shownShare, H: r.H}, uikit.Color(t.Color.Accent.Tint10), t.Radius.ControlSm)
 	})
 	row.Children(func() {
 		uikit.Text(c, name, uikit.TextProps{Style: uikit.TextMono, Tone: tone}).SingleLine().Ellipsis("…").Basis(0).Grow(1).MinWidth(0)
@@ -760,15 +778,15 @@ func statusFacts(
 	if facts != nil {
 		hostname, kernel, arch = monitorText(facts.Hostname), monitorText(facts.Kernel), monitorText(facts.Arch)
 	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
+	ui.Column(c).FillWidth().Gap(theme.SpaceSM).Children(func() {
 		statusHeading(c, locales.T("messageOperatingSystem"), meta)
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Column(c).FillWidth().Gap(theme.SpaceSM).Children(func() {
 			if systemName != "" {
 				uikit.Text(c, systemName, uikit.TextProps{Style: uikit.TextSmall})
 			}
 			statusFact(c, locales.T("messageHostname"), hostname, true)
 			statusFact(c, locales.T("messageKernel"), kernel, true)
-			ui.Row(c).FillWidth().Gap(16).Children(func() {
+			ui.Row(c).FillWidth().Gap(theme.SpaceLG).Children(func() {
 				statusFact(c, locales.T("messageArchitecture"), arch, true).Shrink(0)
 				if uptime != nil {
 					statusFact(c, locales.T("messageUptime2"), monitorUptime(uptime, false), false)
@@ -786,7 +804,7 @@ func statusFacts(
 
 // statusFact stacks a label over its value, which wraps rather than being cut.
 func statusFact(c *ui.Context, label, value string, mono bool) ui.Element {
-	return ui.Column(c).MinWidth(0).Gap(1).Children(func() {
+	return ui.Column(c).MinWidth(0).Children(func() {
 		statusCaption(c, label)
 		style := uikit.TextSmall
 		if mono {

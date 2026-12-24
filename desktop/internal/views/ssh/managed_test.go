@@ -15,6 +15,28 @@ import (
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
 )
 
+func TestManagedReviewKeepsActionsVisibleWithLongReviewerList(t *testing.T) {
+	v := New(Deps{})
+	defer v.Close()
+	q := &challenge{ctx: t.Context(), target: "staging", open: true, reply: make(chan string, 1), Challenge: asset.Challenge{Step: "review"}}
+	for range 12 {
+		q.Reviewers = append(q.Reviewers, strings.Repeat("审批人组", 20))
+	}
+	v.challenges = []*challenge{q}
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.renderChallenge(c)
+	}, 1000, 640)
+	tt.SetScale(1.25)
+	tt.Advance(time.Second)
+	for _, key := range []string{"commonCancel", "jmsContinue"} {
+		r, ok := tt.Find(locales.T(key))
+		if !ok || r.H < v.tokens().Size.Control-0.01 || r.Y+r.H > 640-v.tokens().Space.XL {
+			t.Errorf("review action %s clipped at %v", key, r)
+		}
+	}
+}
+
 func TestManagedClipboardToggleDiscardsPreviousGrant(t *testing.T) {
 	v, _, s, _ := desktopTestView(t)
 	s.managed = &asset.Ref{Protocol: "vnc"}

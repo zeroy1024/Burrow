@@ -70,9 +70,8 @@ type ModalProps struct {
 	// Centered starts a standard form in the center and lets it grow downward.
 	Centered bool
 	// Compact keeps a centered confirmation/input layout. Width is its content
-	// width, matching the Dialog.GroupWidth/HostWidth tokens.
+	// width, matching the GroupDialogWidth and HostDialogWidth tokens.
 	Compact        bool
-	ContentGap     float32
 	Motion         MotionMode
 	Controller     *ModalController
 	CloseKey       any
@@ -173,19 +172,19 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 	width, height := c.Size()
 	top := max(t.Size.ModalTopMin, height*t.Size.ModalTopRatio)
 	if props.Centered {
-		top = 24
+		top = t.Space.XXL
 	}
-	bounds := ModalBounds{Top: top, MaxWidth: max(0, width-48), MaxHeight: max(0, height-top-24)}
+	bounds := ModalBounds{Top: top, MaxWidth: max(0, width-2*t.Space.XXL), MaxHeight: max(0, height-top-t.Space.XXL)}
 	panelWidth := props.Width
 	if panelWidth == 0 {
 		panelWidth = t.Size.Modal
 	}
 	if props.Compact {
-		bounds = ModalBounds{Top: 20, MaxWidth: max(0, width-40), MaxHeight: max(0, height-40)}
+		bounds = ModalBounds{Top: t.Space.XL, MaxWidth: max(0, width-2*t.Space.XL), MaxHeight: max(0, height-2*t.Space.XL)}
 		if props.Width == 0 {
 			panelWidth = t.Size.GroupDialogWidth
 		}
-		panelWidth += 40
+		panelWidth += 2 * t.Space.XL
 	}
 	label := props.Title
 	if props.Label != "" {
@@ -266,7 +265,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 					state.initialHeight = h
 				}
 				origin := (height - state.initialHeight) / 2
-				top = max(bounds.Top, min(origin, height-24-h))
+				top = max(bounds.Top, min(origin, height-t.Space.XXL-h))
 				backdrop.Justify(ui.Start).Padding(top, 0, 0, 0)
 				panel.Shrink(0)
 			} else if props.Centered || props.Compact {
@@ -280,19 +279,15 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 			defer func() { *background = outer }()
 			panel.Column().Width(panelWidth).MaxWidth(bounds.MaxWidth).MaxHeight(bounds.MaxHeight).
 				Padding(0).Gap(0).Radius(t.Radius.Window).Label(label)
+			layers := t.Shadow.Modal
 			if props.Compact {
 				*background = Color(t.Color.Surface.Raised)
-				gap := props.ContentGap
-				if gap == 0 {
-					gap = 14
-				}
-				panel.Padding(20).Gap(gap).Radius(t.Radius.Window)
-				Shadow(panel, t.Shadow.Dialog)
+				panel.Padding(t.Space.XL).Gap(t.Space.MD)
+				layers = t.Shadow.Dialog
 			} else {
 				*background = Color(t.Color.Surface.Card)
-				Shadow(panel, t.Shadow.Modal)
 			}
-			panel.Background(*background)
+			SurfaceShadow(panel, *background, layers)
 			if panel.Dismissed() && !dismissDisabled {
 				state.Requested = true
 			}
@@ -318,7 +313,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 				if props.Compact {
 					Text(c, props.Title, TextProps{Style: TextTitle}).FontSize(t.Size.DialogTitleSize)
 				} else {
-					ModalHeader(c, props).Padding(18, 24, 14)
+					ModalHeaderRow(c).Children(func() { modalHeading(c, props) })
 				}
 			}
 			body(parts)
@@ -332,7 +327,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 				}
 				if IconButton(c, IconClose, IconButtonProps{
 					Key: props.CloseKey, Label: closeLabel, Size: SizeSm, Disabled: dismissDisabled,
-				}).Absolute().Top(18).Right(16).Clicked() {
+				}).Absolute().Top(t.Space.LG).Right(t.Space.LG).Clicked() {
 					parts.RequestDismiss()
 				}
 			}
@@ -358,17 +353,12 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 	})
 	if state.Confirm {
 		confirm := Modal(c.Key(modalLayerKey{owner: anchor.ID(), part: "confirm"}), &state.Confirm, ModalProps{
-			Title: locales.T("messageDiscardUnsavedChanges"), Compact: true, Motion: props.Motion, ContentGap: 12,
+			Title: locales.T("messageDiscardUnsavedChanges"), Compact: true, Motion: props.Motion,
 		}, func(parts ModalParts) {
 			Text(c, locales.T("messageUnsavedChangesInThisWindowWillBeLostIfYouCloseIt"), TextProps{})
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				if Button(c, locales.T("messageKeepEditing"), ButtonProps{}).Clicked() {
-					parts.RequestDismiss()
-				}
-				if Button(c, locales.T("messageDiscardChanges"), ButtonProps{Variant: ButtonDanger}).Clicked() {
-					state.Discard = true
-					parts.Close()
-				}
+			parts.ActionRow(locales.T("messageKeepEditing"), locales.T("messageDiscardChanges"), ButtonProps{Variant: ButtonDanger}, func() {
+				state.Discard = true
+				parts.Close()
 			})
 		})
 		confirm.Panel.Role(ui.RoleAlertDialog).Label(locales.T("messageDiscardUnsavedChanges2"))
@@ -389,40 +379,107 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 	return result
 }
 
-func ModalHeader(c *ui.Context, props ModalProps) ui.Element {
+// Reserve the close button's hit area and one gap even when a subtitle wraps.
+func ModalHeaderRow(c *ui.Context) ui.Element {
 	t := theme.Current()
+	end := t.Space.LG + t.Size.ControlSm + t.Space.SM
+	return ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.LG, end, t.Space.LG, t.Space.XXL).
+		Gap(t.Space.MD).AlignItems(ui.Center)
+}
 
-	return ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		if props.Icon != nil {
-			IconTile(c, IconTileProps{Size: SizeLg}, func() {
-				icon := ui.Icon(c, props.Icon).Size(t.Size.Icon, t.Size.Icon).PassThrough()
-				if props.IconColor.A != 0 {
-					icon.TextColor(props.IconColor)
-				}
-			})
-		}
-		var labels ui.Element
-		if props.Icon != nil && props.Subtitle != "" {
-			labels = IconLabelColumn(c, SizeLg)
-		} else {
-			labels = ui.Column(c).Grow(1).MinWidth(0).Gap(4)
-		}
-		labels.Basis(0).Children(func() {
-			ui.Text(c, props.Title).FontSize(t.Font.Size.Title).FontWeight(t.Font.Weight.Semibold)
-			if props.Subtitle != "" {
-				ui.Text(c, props.Subtitle).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary))
+// ModalHeader is also used inside panels that own their padding.
+func ModalHeader(c *ui.Context, props ModalProps) ui.Element {
+	return ModalHeaderRow(c).Padding(0).Children(func() { modalHeading(c, props) })
+}
+
+func modalHeading(c *ui.Context, props ModalProps) {
+	t := theme.Current()
+	if props.Icon != nil {
+		IconTile(c, IconTileProps{Size: SizeLg}, func() {
+			icon := ui.Icon(c, props.Icon).Size(t.Size.Icon, t.Size.Icon).PassThrough()
+			if props.IconColor.A != 0 {
+				icon.TextColor(props.IconColor)
 			}
 		})
+	}
+	var labels ui.Element
+	if props.Icon != nil && props.Subtitle != "" {
+		labels = IconLabelColumn(c, SizeLg)
+	} else {
+		labels = ui.Column(c).Grow(1).MinWidth(0).Gap(theme.SpaceXS)
+	}
+	labels.Basis(0).Children(func() {
+		ui.Text(c, props.Title).FontSize(t.Font.Size.Title).FontWeight(t.Font.Weight.Semibold)
+		if props.Subtitle != "" {
+			ui.Text(c, props.Subtitle).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary))
+		}
 	})
 }
 
 func ModalBody(c *ui.Context) ui.Element {
-	return ui.Column(c).FillWidth().MinHeight(0).Padding(8, 24, 16).
-		Gap(12)
+	return ui.Column(c).FillWidth().MinHeight(0).Padding(theme.SpaceSM, theme.SpaceXXL, theme.SpaceLG).
+		Gap(theme.SpaceMD)
+}
+
+func ModalForm(c *ui.Context, fields func()) ui.Element {
+	return FormSection(c, "", fields).Padding(theme.SpaceSM, theme.SpaceXXL, theme.SpaceLG)
 }
 
 func ModalFooter(c *ui.Context) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).FillWidth().Shrink(0).Padding(14, 16, 16, 24).
-		BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(t.Color.Border.Divider)).Gap(8).AlignItems(ui.Center)
+	return ui.Row(c).FillWidth().Shrink(0).Padding(theme.SpaceLG, theme.SpaceXXL).
+		BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(t.Color.Border.Divider)).Gap(theme.SpaceSM).AlignItems(ui.Center)
+}
+
+// BodyMaxHeight reserves one icon header and one control footer. Scrollable
+// bodies can still shrink if a translated heading wraps onto another line.
+func (parts ModalParts) BodyMaxHeight() float32 {
+	size := theme.Current().Size
+	return max(0, parts.Bounds.MaxHeight-size.ModalIconTile-size.Control-size.Divider-4*theme.SpaceLG)
+}
+
+func (parts ModalParts) ScrollBody(key string, state *ui.ScrollState, label string, body func()) {
+	parts.scrollSection(key, state, label, parts.BodyMaxHeight(), body)
+}
+
+// ScrollDetails lets a compact dialog's variable text shrink before the
+// input and actions. A short message still takes only its natural height.
+func (parts ModalParts) ScrollDetails(label string, body func()) {
+	t := theme.Current()
+	state := ui.Local(parts.Panel, "uikit.modal.details", func() ui.ScrollState { return ui.ScrollState{} })
+	parts.scrollSection("details", state, label, parts.Bounds.MaxHeight, func() {
+		ui.Column(parts.context).FillWidth().Gap(t.Space.MD).Children(body)
+	})
+}
+
+func (parts ModalParts) scrollSection(key string, state *ui.ScrollState, label string, limit float32, body func()) {
+	c := parts.context
+	scroller := ui.Scroll(c).Key(key).FillWidth().MinHeight(0).Shrink(1).
+		MaxHeight(limit).TrackScroll(state).Children(body)
+	Scrollbars(c, parts.Panel, scroller, state, ScrollbarProps{Label: label})
+}
+
+func (parts ModalParts) ActionRow(cancelLabel, actionLabel string, props ButtonProps, onAction func()) {
+	c := parts.context
+	ui.Row(c).FillWidth().Justify(ui.End).Gap(theme.SpaceSM).Children(func() {
+		Button(c, cancelLabel, ButtonProps{}).OnClick(parts.RequestDismiss)
+		if Button(c, actionLabel, props).Clicked() {
+			onAction()
+		}
+	})
+}
+
+// CloseConfirmation shares the destructive action and keyboard handling.
+// The owner decides whether to act immediately or after the exit animation.
+func CloseConfirmation(c *ui.Context, open *bool, props ModalProps, detail, action string) ModalResult {
+	props.Compact = true
+	confirmed := false
+	result := Modal(c, open, props, func(parts ModalParts) {
+		Text(c, detail, TextProps{})
+		parts.ActionRow(locales.T("commonCancel"), action, ButtonProps{Variant: ButtonDanger}, func() {
+			confirmed = true
+		})
+	})
+	result.Submit = result.Submit || confirmed
+	return result
 }

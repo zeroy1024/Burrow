@@ -138,12 +138,16 @@ func (v *View) gatewayDeleteDialog(c *ui.Context, env host.ThemeEnv, t *theme.Th
 		if len(refs) > 0 {
 			uikit.Banner(c, locales.Named("gatewayReferencesRemain", "count", len(refs)), uikit.BannerProps{Tone: uikit.ToneWarning, Icon: sessionAlertIcon})
 			groupTitles := gatewayRefGroups()
-			ui.Column(c).FillWidth().Padding(4).Radius(t.Radius.Lift).
-				Background(uikit.Color(t.Color.Surface.Sunken)).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline)).Children(func() {
-				for index, ref := range refs {
-					ref.detail = groupTitles[ref.kind]
-					v.gatewayReferenceRow(c.Key(index), t, snap, ref, false)
-				}
+			panel := gatewayReferencePanel(ui.Column(c), t, t.Color.Surface.Sunken).MinHeight(0).Shrink(1)
+			panel.Children(func() {
+				list := ui.Scroll(c).Key("gateway-delete-references").FillWidth().MinHeight(0).Shrink(1).
+					MaxHeight(parts.Bounds.MaxHeight / 2).TrackScroll(&d.scroll).Children(func() {
+					for index, ref := range refs {
+						ref.detail = groupTitles[ref.kind]
+						v.gatewayReferenceRow(c.Key(index), t, snap, ref, false)
+					}
+				})
+				uikit.Scrollbars(c, panel, list, &d.scroll, uikit.ScrollbarProps{Label: locales.T("messageReferences")})
 			})
 		} else {
 			message := locales.T("messageThisCannotBeUndone")
@@ -161,7 +165,7 @@ func (v *View) gatewayDeleteDialog(c *ui.Context, env host.ThemeEnv, t *theme.Th
 		if !d.errorText.Empty() {
 			uikit.Banner(c, d.errorText.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
 		}
-		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("commonDelete"),
+		parts.ActionRow(locales.T("commonCancel"), locales.T("commonDelete"),
 			uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: len(refs) > 0}, func() { v.deleteGateway(d) })
 	})
 }
@@ -176,12 +180,12 @@ func (v *View) gatewayEditDialog(c *ui.Context, env host.ThemeEnv, t *theme.Them
 		Controller: &d.modal, Title: title, Dirty: dirty, Disabled: v.isCatalogSaving(),
 		CloseKey: "gateway-close", CloseLabel: locales.T("messageCloseGatewaySettings"), Motion: env.Motion(c),
 		Header: func(uikit.ModalParts) {
-			ui.Row(c).FillWidth().Shrink(0).Padding(18, 16, 14, 24).Gap(12).AlignItems(ui.Center).Children(func() {
+			uikit.ModalHeaderRow(c).Children(func() {
 				ui.Box(c).Key("gateway-header-" + d.value.Kind).Shrink(0).
 					Transition(ui.ElementTransition{Duration: t.Motion.Duration.Focus, Enter: &ui.Motion{}, Exit: &ui.Motion{}}).Children(func() {
 					gatewayKindTile(c, t, d.value.Kind, t.Size.ModalIconTile, t.Size.Icon, t.Radius.RailButton)
 				})
-				uikit.IconLabelColumn(c, uikit.SizeLg).PaddingEnd(t.Size.ControlMd).Children(func() {
+				uikit.IconLabelColumn(c, uikit.SizeLg).Children(func() {
 					uikit.Text(c, title, uikit.TextProps{Style: uikit.TextTitle}).SingleLine()
 					subtitle := locales.T("messageAfterSavingSelectThisGatewayForHostsFileSitesOrTheAppDefault")
 					if d.editing {
@@ -194,14 +198,14 @@ func (v *View) gatewayEditDialog(c *ui.Context, env host.ThemeEnv, t *theme.Them
 		Footer: func(parts uikit.ModalParts) {
 			uikit.ModalFooter(c).Children(func() {
 				ui.Spacer(c)
-				uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Variant: uikit.ButtonPlain}).Padding(0, 12).OnClick(parts.RequestDismiss)
+				uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Variant: uikit.ButtonPlain}).OnClick(parts.RequestDismiss)
 				uikit.Button(c, locales.T("commonSave"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Kbd: "↩", Disabled: d.wg.importing}).
-					Padding(0, 12).Shrink(0).OnClick(func() { v.saveGateway(d) })
+					Shrink(0).OnClick(func() { v.saveGateway(d) })
 			})
 		},
 	}, func(parts uikit.ModalParts) {
-		modalScrollBody(c, t, parts, "gateway-form-scroll", &d.scroll, locales.T("messageGatewayFormScrollbar"), func() {
-			uikit.FormSection(c, "", func() { v.gatewayDraftFields(c, env, t, snap, d) }).Padding(8, 24, 16, 24)
+		parts.ScrollBody("gateway-form-scroll", &d.scroll, locales.T("messageGatewayFormScrollbar"), func() {
+			uikit.ModalForm(c, func() { v.gatewayDraftFields(c, env, t, snap, d) })
 		})
 	})
 	if result.Submit {
@@ -219,12 +223,12 @@ func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.The
 			}
 			options = append(options, uikit.Option[string]{
 				Value: kind, Label: gatewayKindLabel(kind), Group: gatewayKindGroup(kind),
-				Leading: func() { gatewayKindTile(c, t, kind, 18, t.Size.IconXs, t.Radius.Chip) },
+				Leading: func() { gatewayKindTile(c, t, kind, t.Size.BadgeSmall, t.Size.IconXs, t.Radius.Chip) },
 			})
 		}
 		motion := env.Motion(c)
 		var input ui.Element
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 			kind := d.value.Kind
 			input = uikit.Select(c, &kind, options, uikit.SelectProps{
 				Motion: motion, Label: kindLabel, Disabled: d.wg.importing,
@@ -274,7 +278,7 @@ func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.The
 			return uikit.Select(c, &d.value.SSHProfileID, options, uikit.SelectProps{Motion: env.Motion(c), Label: locales.T("messageSshHost"), Placeholder: locales.T("messageSelectASavedSshHost")})
 		})
 		uikit.FormRow(c, locales.T("messageUpstreamGateway"), uikit.FormRowProps{Key: "upstream", Help: locales.T("messageAnSshGatewayUsesItsSourceHostSGatewayRouteJustLikeA")}, func() ui.Element {
-			return ui.Row(c).FillWidth().Height(t.Size.Control).Gap(6).AlignItems(ui.Center).Children(func() {
+			return ui.Row(c).FillWidth().Height(t.Size.Control).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 				source, _, ok := gatewayHost(snap, d.value)
 				if !ok {
 					uikit.Text(c, locales.T("messageSelectAnSshHostFirst"), uikit.TextProps{Tone: uikit.ToneTertiary})
@@ -301,7 +305,7 @@ func (v *View) gatewayDraftFields(c *ui.Context, env host.ThemeEnv, t *theme.The
 			d.value.SOCKS = &profile.SOCKSGateway{Port: 1080}
 		}
 		uikit.FormRow(c, locales.T("messageProxyAddress"), uikit.FormRowProps{Key: "socks-address"}, func() ui.Element {
-			return ui.Row(c).FillWidth().Gap(8).Children(func() {
+			return ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 				uikit.Input(c, &d.value.SOCKS.Address, uikit.InputProps{Label: locales.T("messageSocks5Address"), Placeholder: locales.T("messageHostnameOrIp"), Mono: true}).Grow(1)
 				uikit.PortInput(c, &d.port, uikit.InputProps{Label: locales.T("messageSocks5Port"), Width: t.Size.PortFieldWidth}).Shrink(0)
 			})
@@ -371,7 +375,7 @@ func (v *View) wireguardDraftFields(c *ui.Context, d *gatewayDraft) {
 		return uikit.PasswordInput(c, &d.wg.private, uikit.InputProps{Label: locales.T("wgPrivateKey"), Mono: true}).Root
 	})
 	uikit.FormRow(c, locales.T("wgClientKey"), uikit.FormRowProps{Key: "wg-client-key"}, func() ui.Element {
-		return ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		return ui.Row(c).FillWidth().Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
 			uikit.Text(c, d.wireguardClientPublicKey(), uikit.TextProps{Mono: true}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Selectable()
 			uikit.Button(c, locales.T("wgGenerate"), uikit.ButtonProps{Size: uikit.SizeSm}).OnClick(func() {
 				key, err := app.GenerateWireGuardKey()
@@ -384,7 +388,7 @@ func (v *View) wireguardDraftFields(c *ui.Context, d *gatewayDraft) {
 		})
 	})
 	uikit.FormRow(c, locales.T("wgPSK"), uikit.FormRowProps{Key: "wg-psk", Help: locales.T("wgPSKHelp")}, func() ui.Element {
-		return ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		return ui.Row(c).FillWidth().Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
 			input := uikit.PasswordInput(c, &d.wg.psk, uikit.InputProps{Label: locales.T("wgPSK"), Mono: true})
 			input.Root.Grow(1).MinWidth(0)
 			if input.Input.Changed() && d.wg.psk != "" {
@@ -466,8 +470,8 @@ func (v *View) gatewayRoutePreview(c *ui.Context, t *theme.Theme, d *gatewayDraf
 		chain, err = v.deps.App.GatewayChain(preview.ID, &preview)
 	}
 	if err != nil {
-		return ui.Row(c).FillWidth().Gap(6).Padding(8, 10).AlignItems(ui.Center).
-			Radius(t.Radius.Control).Background(uikit.Color(t.Color.Danger.Subtle)).Children(func() {
+		row := ui.Row(c).FillWidth().Gap(t.Space.SM).Padding(t.Space.SM).AlignItems(ui.Center).Radius(t.Radius.Control)
+		return uikit.SurfaceFill(row, uikit.Color(t.Color.Danger.Subtle)).Children(func() {
 			uikit.Icon(c, sessionAlertIcon, uikit.IconProps{Size: uikit.SizeSm}).TextColor(uikit.Color(t.Color.Danger.Default))
 			uikit.Text(c, locales.ErrorText(err).String(), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneDanger}).Grow(1).MinWidth(0)
 		})
@@ -479,16 +483,17 @@ func (v *View) gatewayRoutePreview(c *ui.Context, t *theme.Theme, d *gatewayDraf
 	if name == "" {
 		name = locales.T("messageNewGateway")
 	}
-	box, glyph := float32(18), t.Size.IconXs
+	box, glyph := t.Size.Icon, t.Size.IconXs
 	chip := func(key string, leading func(), label string, current, target bool) {
-		e := ui.Row(c).Key(key).Height(t.Size.ControlSm).Padding(0, 8, 0, 3).Gap(6).
-			Radius(t.Radius.ControlSm).AlignItems(ui.Center).Background(uikit.Color(t.Color.Surface.Raised)).
-			Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline))
+		width, edge := t.Size.Divider, t.Color.Border.Outline
 		if current {
-			e.Border(t.Size.FocusRing, uikit.Color(t.Color.Accent.Indicator))
+			width, edge = t.Size.FocusRing, t.Color.Accent.Indicator
 		}
+		e := gatewayChip(ui.Row(c).Key(key), t, width).MaxWidthPercent(100)
 		if target {
-			e.Padding(0, 8).Background(ui.Transparent).Border(t.Size.Divider, uikit.Color(t.Color.Border.ControlHover)).BorderStyle(ui.BorderDashed)
+			e.PaddingX(t.Space.SM-width).Border(width, uikit.Color(t.Color.Border.ControlHover)).BorderStyle(ui.BorderDashed)
+		} else {
+			uikit.SurfaceBorder(e, uikit.Color(t.Color.Surface.Raised), width, uikit.Color(edge))
 		}
 		e.Children(func() {
 			if leading != nil {
@@ -498,14 +503,14 @@ func (v *View) gatewayRoutePreview(c *ui.Context, t *theme.Theme, d *gatewayDraf
 			if target {
 				tone = uikit.ToneSecondary
 			}
-			uikit.Text(c, label, uikit.TextProps{Style: uikit.TextSmall, Tone: tone}).SingleLine()
+			uikit.Text(c, label, uikit.TextProps{Style: uikit.TextSmall, Tone: tone}).MinWidth(0).SingleLine().Ellipsis("…")
 		})
 	}
 	arrow := func() {
 		uikit.Icon(c, uikit.IconArrowRight, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary})
 	}
-	return ui.Row(c).FillWidth().Wrap().Gap(6).Padding(8, 10).AlignItems(ui.Center).
-		Radius(t.Radius.Control).Background(uikit.Color(t.Color.Surface.Sunken)).Children(func() {
+	preview := ui.Row(c).FillWidth().Wrap().Gap(t.Space.XS).Padding(t.Space.XS).AlignItems(ui.Center).Radius(t.Radius.Card)
+	return uikit.SurfaceFill(preview, uikit.Color(t.Color.Surface.Sunken)).Children(func() {
 		chip("local", func() { gatewayTile(c, t, uikit.IconSVG(uikit.IconLaptop), color.NRGBA{}, box, glyph, t.Radius.Chip) }, locales.T("messageThisComputer"), false, false)
 		for _, hop := range chain {
 			arrow()

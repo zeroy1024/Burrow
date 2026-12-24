@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +36,44 @@ func TestServerStatusIdentifiesDisconnectedPinnedSession(t *testing.T) {
 	for _, label := range []string{locales.T("messageServerStatus"), name, platformDisplayName(testkit.PlatformWindows)} {
 		if _, ok := view.Find(label); !ok {
 			t.Errorf("server status did not show %q", label)
+		}
+	}
+}
+
+func TestMonitorLoadStaysInsideStatusPanel(t *testing.T) {
+	th := theme.Current()
+	cpu := 100.0
+	metrics := coreapp.Metrics{CPU: &cpu, Cores: 16}
+	view := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		uikit.SidePanel(c, uikit.SidePanelProps{ContentPaddingX: th.Space.LG}, func() {
+			statusCPU(c, th, metrics, nil, true, false)
+		})
+	}, int(th.Size.StatsPanel), 300)
+	font := uikit.TextFont(uikit.TextCaption)
+	font.Family = th.Font.Family.Mono
+	for _, load := range []string{"1.10 1.46 2.57", "16.21 16.44 16.89", "120.12 125.06 123.45", "1001.01 1250.11 1234.05"} {
+		metrics.Load = load
+		view.Frame()
+		view.Frame()
+		parts := []string{load}
+		if _, ok := view.Find(load); !ok {
+			parts = strings.SplitN(load, " ", 2)
+		}
+		caption := locales.T("messageLoad")
+		for i, part := range append(parts, caption) {
+			r, ok := view.Find(part)
+			face := font
+			if part == caption {
+				face = uikit.TextFont(uikit.TextCaption2)
+				face.Size = th.Font.Size.Caption3
+			} else if len(parts) > 1 && i == 0 {
+				face.Size = th.Font.Size.Caption3
+			}
+			w, _ := ui.ShapeText(part, face, 0).Size()
+			if !ok || r.W+0.1 < w || r.X+r.W > th.Size.StatsPanel-th.Space.LG+0.1 {
+				t.Fatalf("load %q clipped: %v, need %g", part, r, w)
+			}
 		}
 	}
 }

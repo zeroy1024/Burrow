@@ -209,9 +209,10 @@ const (
 )
 
 type KbdProps struct {
-	Tone     KbdTone
-	FontSize float32
-	Text     *color.NRGBA
+	Tone       KbdTone
+	FontSize   float32
+	Text       *color.NRGBA
+	Background *color.NRGBA
 }
 
 func ShortcutDisplay(binding string) string {
@@ -253,16 +254,20 @@ func Kbd(c *ui.Context, keys string, props KbdProps) ui.Element {
 	if props.Text != nil {
 		text = *props.Text
 	}
+	if props.Background != nil {
+		background = *props.Background
+	}
 	e := ui.Text(c, keys).FontSize(fontSize).TextColor(Color(text)).SingleLine().Role(ui.RoleNone).PassThrough()
 	if props.Tone == KbdFlat {
 		return e
 	}
-	e.Height(t.Size.Keycap).MinWidth(t.Size.Keycap).Padding(0, 5).Radius(t.Radius.Keycap).Background(Color(background)).
+	e.Height(t.Size.Keycap).MinWidth(t.Size.Keycap).PaddingX(t.Space.XS).Radius(t.Radius.Keycap).
 		FixedLineHeight(t.Size.Keycap).TextAlign(ui.Center)
 	if props.Tone == KbdKeycap {
-		e.Border(t.Size.Divider, Color(t.Color.Border.Outline)).FixedLineHeight(t.Size.Keycap - 2*t.Size.Divider)
+		e.FixedLineHeight(t.Size.Keycap - 2*t.Size.Divider)
+		return SurfaceBorder(e, Color(background), t.Size.Divider, Color(t.Color.Border.Outline))
 	}
-	return e
+	return SurfaceFill(e, Color(background))
 }
 
 type KV struct {
@@ -288,7 +293,7 @@ func KeyValue(c *ui.Context, rows []KV) ui.Element {
 	t := theme.Current()
 	return ui.Column(c).FillWidth().Children(func() {
 		for _, item := range rows {
-			ui.Row(c).Key(item.Key).FillWidth().MinHeight(t.Size.KeyValueRow).Gap(8).Children(func() {
+			ui.Row(c).Key(item.Key).FillWidth().MinHeight(t.Size.KeyValueRow).Gap(t.Space.SM).Children(func() {
 				name := ui.Text(c, item.Key).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary)).Shrink(0)
 				if item.Mono {
 					name.Font(t.Font.Family.Mono)
@@ -307,18 +312,18 @@ func KeyValue(c *ui.Context, rows []KV) ui.Element {
 func KeyValueGrid(c *ui.Context, columns int, rows []KV) ui.Element {
 	t := theme.Current()
 	columns = max(1, columns)
-	return ui.Column(c).FillWidth().Gap(6).Children(func() {
+	return ui.Column(c).FillWidth().Gap(t.Space.XS).Children(func() {
 		for start := 0; start < len(rows); start += columns {
 			end := min(start+columns, len(rows))
-			ui.Row(c).Key(start).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Key(start).FillWidth().Gap(t.Space.LG).AlignItems(ui.Center).Children(func() {
 				for _, item := range rows[start:end] {
-					ui.Row(c).Key(item.Key).Grow(1).Basis(0).MinWidth(0).MinHeight(t.Size.KeyValueRow).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Key(item.Key).Grow(1).Basis(0).MinWidth(0).MinHeight(t.Size.KeyValueRow).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 						name := ui.Text(c, item.Key).Width(t.Size.ControlLg * 1.8).Shrink(0).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary)).SingleLine()
 						if item.Mono {
 							name.Font(t.Font.Family.Mono)
 						}
 						if item.Render != nil {
-							ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(item.Render)
+							ui.Row(c).Grow(1).MinWidth(0).Gap(t.Space.XS).AlignItems(ui.Center).Children(item.Render)
 							return
 						}
 						kvValueText(c, t, item).Grow(1)
@@ -339,7 +344,7 @@ type CodeBlockResult struct {
 
 func CodeBlock(c *ui.Context, label, value string) CodeBlockResult {
 	t := theme.Current()
-	result := CodeBlockResult{Root: ui.Column(c).FillWidth().MinWidth(0).Gap(6)}
+	result := CodeBlockResult{Root: ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.XS)}
 	scroll := ui.Local(result.Root, "uikit.codeblock.scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	shown := ui.Local(result.Root, "uikit.codeblock.shown", func() string { return "" })
 	result.Root.Children(func() {
@@ -349,10 +354,10 @@ func CodeBlock(c *ui.Context, label, value string) CodeBlockResult {
 			result.Copy = IconButton(c, IconCopy, IconButtonProps{Key: "copy", Label: locales.T("commonCopy") + label, Size: SizeSm}).Clicked()
 		})
 		content := ui.TextAreaBase(c, &value).FillWidth().MinWidth(0).Lines(2, 12).ReadOnly(true).TrackScroll(scroll).
-			Label(label).Padding(8).Radius(t.Radius.ControlSm).
+			Label(label).Padding(t.Space.SM).Radius(t.Radius.ControlSm).
 			Font(t.Font.Family.Mono).FontSize(t.Font.Size.Footnote).
-			FixedLineHeight(t.Font.LineHeight.Input).TextColor(Color(t.Color.Text.Primary)).
-			Background(Color(t.Color.Surface.Sunken)).Border(t.Size.Hairline, Color(t.Color.Border.Outline))
+			FixedLineHeight(t.Font.LineHeight.Input).TextColor(Color(t.Color.Text.Primary))
+		SurfaceBorder(content, Color(t.Color.Surface.Sunken), t.Size.Hairline, Color(t.Color.Border.Outline))
 		if *shown != value {
 			content.SetTextSelection(0, 0)
 			*shown = value
@@ -456,14 +461,14 @@ func EmptyMessage(c *ui.Context, text string, kind EmptyMessageKind) ui.Element 
 	t := theme.Current()
 	switch kind {
 	case EmptyCompact:
-		root := ui.Column(c).FillWidth().Padding(12, 8).Gap(6).AlignItems(ui.Center).Role(ui.RoleStatus).Label(text)
+		root := ui.Column(c).FillWidth().Padding(t.Space.MD, t.Space.SM).Gap(t.Space.XS).AlignItems(ui.Center).Role(ui.RoleStatus).Label(text)
 		root.Children(func() {
-			ui.Icon(c, emptyTray).Size(28, 28).TextColor(Color(t.Color.Text.Tertiary)).PassThrough()
+			ui.Icon(c, emptyTray).Size(t.Size.EmptyIcon, t.Size.EmptyIcon).TextColor(Color(t.Color.Text.Tertiary)).PassThrough()
 			ui.Text(c, text).FillWidth().FontSize(t.Font.Size.Small).TextColor(Color(t.Color.Text.Secondary)).TextAlign(ui.Center)
 		})
 		return root
 	case EmptyFolder:
-		return ui.Text(c, text).FillWidth().Padding(24).TextAlign(ui.Center).TextColor(Color(t.Color.Text.Secondary))
+		return ui.Text(c, text).FillWidth().Padding(t.Space.XXL).TextAlign(ui.Center).TextColor(Color(t.Color.Text.Secondary))
 	default:
 		return ui.Text(c, text).FontSize(t.Font.Size.Body).TextColor(Color(t.Color.Text.Tertiary))
 	}
@@ -486,14 +491,15 @@ func EmptyState(c *ui.Context, props EmptyProps) EmptyParts {
 	default:
 		root.FillWidth()
 	}
-	parts := EmptyParts{Root: root.Center().Gap(12)}
+	parts := EmptyParts{Root: root.Center().Gap(t.Space.MD)}
 	parts.Root.Children(func() {
 		icon := props.Icon
 		if props.IconName != "" {
 			icon = IconSVG(props.IconName)
 		}
 		if icon != nil {
-			ui.Box(c).Size(t.Size.Titlebar, t.Size.Titlebar).Radius(t.Radius.Card).Background(Color(t.Color.Surface.Control)).Center().Children(func() {
+			tile := ui.Box(c).Size(t.Size.Titlebar, t.Size.Titlebar).Radius(t.Radius.Card).Center()
+			SurfaceFill(tile, Color(t.Color.Surface.Control)).Children(func() {
 				ui.Icon(c, icon).Size(t.Size.Icon, t.Size.Icon).TextColor(Color(t.Color.Text.Secondary)).PassThrough()
 			})
 		}
@@ -527,7 +533,7 @@ func Section(c *ui.Context, open *bool, props SectionProps, body func()) ui.Elem
 	}
 	root.Children(func() {
 		parts := ui.CollapsibleBase(c, open)
-		trigger = parts.Trigger.FillWidth().Height(t.Size.Titlebar).Padding(0, 24).Gap(8).AlignItems(ui.Center).Label(props.Title)
+		trigger = parts.Trigger.FillWidth().Height(t.Size.Titlebar).PaddingX(t.Space.XXL).Gap(t.Space.SM).AlignItems(ui.Center).Label(props.Title)
 		target := float32(0)
 		if *open {
 			target = 1
@@ -545,7 +551,7 @@ func Section(c *ui.Context, open *bool, props SectionProps, body func()) ui.Elem
 		})
 		if *open {
 			motion := &ui.Motion{Collapse: !props.Reduced}
-			ui.Column(c).Key("section-content").FillWidth().Shrink(0).Padding(0, 24, 20, 24).Gap(12).
+			ui.Column(c).Key("section-content").FillWidth().Shrink(0).Padding(0, t.Space.XXL, t.Space.XL).Gap(t.Space.MD).
 				Transition(ui.ElementTransition{Colors: props.Reduced, Height: !props.Reduced, Duration: t.Motion.Duration.Collapse, Enter: motion, Exit: motion}).Children(body)
 		}
 	})
@@ -573,9 +579,9 @@ func Disclosure(c *ui.Context, open *bool, props DisclosureProps, body func()) u
 				progress = 0
 			}
 		}
-		trigger := parts.Trigger.FillWidth().Gap(4).Radius(t.Radius.ControlSm).FocusRing(false).Label(props.Title)
+		trigger := parts.Trigger.FillWidth().Gap(t.Space.XS).Radius(t.Radius.ControlSm).FocusRing(false).Label(props.Title)
 		if trigger.FocusVisible() {
-			Shadow(trigger, t.Shadow.ControlFocus)
+			FocusOutline(trigger, t.Radius.ControlSm, t)
 		}
 		trigger.Children(func() {
 			Text(c, props.Title, TextProps{Style: props.TitleStyle, Tone: props.TitleTone}).SingleLine().PassThrough()
@@ -586,7 +592,7 @@ func Disclosure(c *ui.Context, open *bool, props DisclosureProps, body func()) u
 			ui.Icon(c, IconSVG(IconChevronDown)).Size(t.Size.CollapseChevron, t.Size.CollapseChevron).
 				Rotate(-t.Size.CollapseChevronRotate * (1 - progress)).TextColor(Color(t.Color.Text.Secondary)).PassThrough()
 		})
-		panel := func() { ui.Column(c).FillWidth().Padding(10, 0, 0, 0).Children(body) }
+		panel := func() { ui.Column(c).FillWidth().PaddingTop(t.Space.SM).Children(body) }
 		if reduced {
 			if *open {
 				panel()

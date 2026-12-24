@@ -16,8 +16,8 @@ Terminal background has two sources:
 
 | Option | Behavior |
 |---|---|
-| Scheme background | Use the scheme's background; this is the default |
-| Match card | Use the app card background while retaining terminal text colors; check readability yourself |
+| Scheme background | Use the scheme's own background by default |
+| Match card | Replace only the default background with the card color. Check the combination in the preview. |
 
 An imported scheme background can include an alpha channel. With window translucency enabled, the terminal canvas shows that alpha. Its controls use a backing derived from the scheme color over the application's window background. Turning off window translucency or turning on the system's Reduce Transparency setting gives the canvas that same opaque backing. The imported file and the terminal's text palette retain their stored colors.
 
@@ -25,7 +25,7 @@ A remote program can set the terminal background with OSC 11. A color that match
 
 Import Ghostty-format color scheme files. Scheme names, original filenames, and source bytes are saved in SQLite's `themes` table and reloaded on startup. See [data and credentials](storage.md). Built-in scheme licenses are available in About.
 
-The native terminal theme interface receives ANSI colors 0–15. Indices 16–255 retain the terminal's default indexed palette. The parser can retain imported overrides for those indices, but they are not passed to the native terminal. True-color output keeps its own RGB values.
+The terminal uses the scheme’s ANSI colors and any custom entries at indices 16–255. Unspecified extended entries use the xterm palette. Explicit RGB colors remain unchanged. In transcripts and MCP output, colors set by the program take precedence over the scheme’s bold and link colors. Standard error uses the same color rules as standard output.
 
 ## Scrollback
 
@@ -39,7 +39,7 @@ Terminal scrollbars use a translucent thumb. Dragging the thumb or using the scr
 
 The terminal keeps 8 pt of horizontal padding. The body starts 2 pt below the header and fits as many whole rows as the configured line height allows. The first overflow consumes any spare space before scrolling, leaving a slice of the preceding row at the top and the last row flush with the status bar.
 
-When a pane dims on focus loss, its title bar, terminal body and status bar share the same background tint throughout the transition. With translucency enabled, Burrow draws the terminal rows across the pane and then blurs the rows beneath the bars. Live output and scrollback share this viewport.
+The border and title bar indicate which pane has focus. Switching panes leaves the terminal canvas and text colors unchanged. With translucency enabled, Burrow draws the terminal rows across the pane and then blurs the rows beneath the bars. Live output and scrollback share this viewport.
 
 Drag previews prefer terminal content captured on pointer press. Hidden sources or capture failures use an independent terminal-state snapshot; this fallback cannot guarantee pixel alignment in the middle of history.
 

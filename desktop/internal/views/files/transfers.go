@@ -436,7 +436,7 @@ func (v *View) renderTransferDock(c *ui.Context, maxHeight float32) {
 		dock.Height(t.Size.DockHeader + (height-t.Size.DockHeader)*max(0, rowsShown))
 	}
 	setHeight()
-	dock.Margin(8, 0, 0, 0).Children(func() {
+	dock.MarginTop(uikit.WorkspaceGap).Children(func() {
 		card := uikit.TransferDockCard(c)
 		card.Children(func() {
 			v.renderTransferHeader(c, session, tasks)
@@ -470,30 +470,17 @@ func (v *View) renderTransferDock(c *ui.Context, maxHeight float32) {
 		// Keep the gap outside the clipped card so it remains a full-height hit target.
 		divider := uikit.TransferDockDivider(c, locales.T("messageResizeTransferPanel"), locales.T("messageDragToResizeDoubleClickToReset"))
 		_, dy, dragging := divider.Dragged()
-		if dragging && dy != 0 {
-			height = min(max(height-dy, minHeight), maxHeight)
+		delta := -dy + uikit.DividerKeyDelta(divider, ui.KeyDown, ui.KeyUp)
+		resized := min(max(height+delta, minHeight), maxHeight)
+		if divider.DoubleClicked() {
+			q.dockHeight, q.dockResizing = 0, true
+		} else if resized != height {
+			height = resized
 			q.dockHeight, q.dockResizing = height, true
 			setHeight()
 		}
 		if q.dockResizing && !dragging {
 			q.dockResizing = false
-			v.saveFilePreferences()
-		}
-		if divider.DoubleClicked() {
-			q.dockHeight = 0
-			v.saveFilePreferences()
-		}
-		step := float32(0)
-		if divider.Shortcut(0, ui.KeyUp) {
-			step = 10
-		}
-		if divider.Shortcut(0, ui.KeyDown) {
-			step = -10
-		}
-		if step != 0 {
-			height = min(max(height+step, minHeight), maxHeight)
-			q.dockHeight = height
-			setHeight()
 			v.saveFilePreferences()
 		}
 		divider.Range(float64(minHeight), float64(maxHeight), float64(height))

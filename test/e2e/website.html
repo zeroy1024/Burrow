@@ -16,6 +16,7 @@ const doc = frame.contentDocument;
 const $ = selector => doc.querySelector(selector);
 const all = selector => [...doc.querySelectorAll(selector)];
 const click = selector => $(selector).click();
+const press = (element, key, options = {}) => element.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', {key, bubbles:true, cancelable:true, ...options}));
 const scene = name => click('[data-simview="' + name + '"]');
 const submit = () => click('#bw-dialog [type=submit]');
 const reset = () => click('.sim-top [data-sim-reset]');
@@ -48,15 +49,196 @@ async function test(name, run) {
   }
 }
 
-await test('Menu icons align with labels and submenu arrows stay on the right', () => {
+await test('Desktop spacing, nested corners and list density survive scene and theme changes', () => {
+  const desktop = getComputedStyle($('#burrow-win'));
+  const token = name => parseFloat(desktop.getPropertyValue('--' + name));
+  function checkInset(outer, inner) {
+    const panel = getComputedStyle($(outer));
+    const child = getComputedStyle($(inner));
+    const inset = token('space-xs');
+    check(['Top','Right','Bottom','Left'].every(side => parseFloat(panel['padding' + side]) === inset), outer + ' uneven inset');
+    check(parseFloat(child.borderTopLeftRadius) === parseFloat(panel.borderTopLeftRadius) - inset, inner + ' corner mismatch');
+  }
+  const pitch = selector => {
+    const [a, b] = all(selector);
+    return b.offsetTop - a.offsetTop;
+  };
+  check(token('space-xs') === 4 && token('space-sm') === 8, 'desktop spacing scale not loaded');
+  check(pitch('#bw-host-tree [data-bhost]') === 40, 'host row density');
+  check($('.bw-split-handle').offsetWidth === token('space-sm'), 'split gutter');
   click('#bw-add-host');
+  checkInset('.bw-popup', '.bw-popup > button');
+  scene('files');
+  check(pitch('#bw-local-list [data-frow]') === 32, 'file row density');
+  checkInset('.bw-filters', '#bq-glide');
+  check($('.bw-filters').offsetHeight === 24, 'transfer filter height');
+  const light = desktop.getPropertyValue('--bw-card');
+  click('#theme-btn');
+  check(light !== desktop.getPropertyValue('--bw-card'), 'desktop surface did not follow dark mode');
+  scene('themes');
+  click('[data-settab=terminal]');
+  checkInset('.bw-scheme-card', '.bw-scheme-term');
+  for (const card of all('.bw-scheme-card')) {
+    const colors = card.querySelectorAll('.bw-ansi-bar i');
+    check(colors.length === 8 && [...colors].every(s => s.style.backgroundColor), 'missing terminal palette');
+  }
+  checkInset('.bw-seg', '.bw-seg button');
+  check($('.bw-seg').offsetHeight === token('size-control'), 'segment track height');
+  click('#theme-btn');
+  click('[data-bscheme="2"]');
+  check($('#bset-dark-sel').value === '2' && $('#bset-light-sel').value === '0', 'dark preset replaced the light preference');
+  check(all('.bw-scheme-card[aria-pressed=true]').length === 2, 'missing light or dark preview');
+  click('#theme-btn');
+  click('[data-smode=fixed]');
+  check($('#bset-fixed-sel').value === '2' && all('.bw-scheme-card[aria-pressed=true]').length === 1, 'fixed mode lost the active palette');
+  const fixed = $('#bset-fixed-sel');
+  fixed.value = '3';
+  fixed.dispatchEvent(new frame.contentWindow.Event('change'));
+  check($('.bw-scheme-picker i').style.backgroundColor === $('[data-bscheme="3"] .bw-scheme-term').style.backgroundColor, 'incorrect fixed swatch');
+  click('[data-smode=follow]');
+  check($('#bset-dark-sel').value === '2' && $('#bset-light-sel').value === '0', 'fixed mode changed follow preferences');
+  click('#theme-btn');
+});
+
+await test('Fixed terminal palettes keep pane controls readable and share card backgrounds with MCP', async () => {
+  const luminance = rgb => rgb.match(/\d+/g).slice(0, 3).reduce((sum, channel, i) => {
+    const c = channel / 255;
+    return sum + [.2126, .7152, .0722][i] * (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+  }, 0);
+  const readable = selector => {
+    const bg = luminance(getComputedStyle($('#bw-pane-1')).backgroundColor);
+    const fg = luminance(getComputedStyle($('#bw-pane-1 ' + selector)).color);
+    return (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05) >= 4.5;
+  };
+  scene('themes');
+  click('[data-settab=terminal]');
+  click('[data-smode=fixed]');
+  const terminalColors = () => ['--term-fg', '--bw-cur-color', '--ansi-green', '--ansi-yellow', '--ansi-blue']
+    .map(key => $('#burrow-win').style.getPropertyValue(key)).join(' ');
+  for (const palette of ['1', '0', '2', '3']) {
+    click('[data-bscheme="' + palette + '"]');
+    click('[data-tbg=scheme]');
+    click('[data-brail=ssh]');
+    await until(() => ['strong', '.bw-pane-addr', '.bw-pane-acts', '.bw-pane-dim'].every(readable), 'unreadable fixed theme');
+    const original = terminalColors();
+    const paletteCard = $('[data-bscheme="' + palette + '"]');
+    const red = getComputedStyle(paletteCard.querySelectorAll('.bw-ansi-bar i')[1]).backgroundColor;
+    const prompt = getComputedStyle($('#bw-pane-1 .bw-prompt')).color;
+    click('[data-brail=themes]');
+    click('[data-tbg=card]');
+    check(terminalColors() === original, 'card background changed terminal colors');
+    const preview = getComputedStyle($('#bset-preview')).backgroundColor;
+    const modified = all('#bset-preview span').find(el => el.textContent.trim() === 'M');
+    check(getComputedStyle(modified).color === red, 'preview uses the wrong ANSI index for modified files');
+    click('[data-brail=ssh]');
+    check(getComputedStyle($('#bw-pane-1')).backgroundColor === preview &&
+      getComputedStyle($('#bw-pane-1 .bw-prompt')).color === prompt, 'wrong card colors');
+    const foreground = getComputedStyle($('#bw-pane-1')).color;
+    const input = $('#bw-pane-1 input');
+    input.value = 'unknown-command';
+    input.form.requestSubmit();
+    const error = $('#bw-pane-1 .bw-output > div:last-child');
+    check(error.textContent.includes('command not found') && getComputedStyle(error).color === foreground &&
+      [...error.querySelectorAll(':scope > :not(:first-child)')].every(el => getComputedStyle(el).color === foreground),
+      'uncolored shell error did not retain the default ink');
+    click('[data-brail=mcp]');
+    check(getComputedStyle($('.bw-io-wrap')).backgroundColor === preview &&
+      getComputedStyle($('.bw-io-wrap')).color === foreground, 'MCP changed the terminal colors');
+    check(all('.bw-io-wrap > div:last-child .bw-io-box :is(span, b)').every(el => getComputedStyle(el).color === foreground),
+      'MCP inferred colors from plain output');
+    click('[data-brail=themes]');
+    click('#theme-btn');
+  }
+});
+
+await test('Narrow workspaces keep tabs aligned and reserve room for the remote pane', async () => {
+  const win = $('#burrow-win');
+  const width = win.style.width;
+  try {
+    win.style.width = '1120px';
+    scene('forward');
+    win.style.setProperty('--sider-width', '320px');
+    await until(() => $('#bw-fwd-card').offsetHeight === 192, 'three forwarding rules should fit');
+    check($('#bw-ssh-sider').offsetWidth < 320, 'monitor failed to constrain the sidebar');
+    const left = selector => $(selector).getBoundingClientRect().left;
+    await until(() => Math.abs(left('#bw-tabs .bw-tab') - left('.bw-ssh-col')) < 1, 'misaligned tabs');
+    click('#bw-toggle-sider');
+    await until(() => $('#bw-tabs').offsetLeft + $('#bw-tabs .bw-tab').offsetLeft === 132, 'collapsed tab inset');
+    click('#bw-pane-2 .bw-pane-left');
+    await until(() => $('#bw-fwd-card').offsetHeight === 92, 'empty forwarding panel took extra space');
+    click('#bw-toggle-sider');
+    click('#bw-add-host');
+    click('[data-quick]');
+    $('#bw-dialog [name=address]').value = 'staging.cache.production.west2.elasticache.example.internal.net';
+    submit();
+    win.style.setProperty('--sider-width', '320px');
+    await until(() => $('#bw-fwd-card').offsetWidth <= 580, 'forward panel did not shrink');
+    const head = $('.bw-fwd-head');
+    check(head.scrollWidth === head.clientWidth && $('#bw-fwd-host').scrollWidth > $('#bw-fwd-host').clientWidth, 'forward actions clipped');
+    scene('files');
+    win.style.setProperty('--sider-width', '320px');
+    await until(() => $('#bf-card-local').inert && $('#bf-card-remote').offsetWidth >= 420, 'cramped remote pane');
+    win.style.removeProperty('--sider-width');
+    await until(() => !$('#bf-card-local').inert && $('#bf-card-local').offsetWidth >= 320, 'local pane did not reopen');
+  } finally {
+    win.style.width = width;
+    win.style.removeProperty('--sider-width');
+  }
+});
+
+await test('Search retains filters in split view and finds settings in either language', async () => {
+  const enter = (el, query) => {
+    el.value = query;
+    el.dispatchEvent(new frame.contentWindow.Event('input'));
+  };
+  scene('files');
+  click('#bf-toggle-local');
+  const field = $('#bf-card-remote input');
+  await until(() => field.offsetWidth > 0, 'remote search missing');
+  enter(field, 'unmatched-file');
+  click('#bf-toggle-local');
+  await until(() => $('#bf-remote-search').offsetWidth > 0, 'split pane did not narrow');
+  check(getComputedStyle(field).visibility === 'visible' && field.value === 'unmatched-file' &&
+    $('#bw-remote-list .bw-files-empty') && $('#bf-remote-foot').textContent.includes('0'), 'hidden file filter');
+  field.focus();
+  enter(field, '');
+  check(doc.activeElement === field && getComputedStyle(field).visibility === 'visible', 'clearing the field dropped focus');
+  enter(field, 'another-filter');
+  click('#bf-remote-search');
+  check(!field.value && $('#bw-remote-list [data-frow]'), 'closing search did not clear the filter');
+
+  scene('themes');
+  const search = $('#bw-set-search');
+  for (const query of ['Font size', '字号']) {
+    enter(search, query);
+    check($('#bset-sz')?.offsetHeight && !$('#bset-preview').offsetHeight, 'missing bilingual font size result');
+    click('#lang-btn');
+    check($('#bset-sz')?.offsetHeight && search.value === query, 'language change lost the result');
+  }
+  for (const query of ['隧道与组网', 'Terminal background', 'SFTP', 'Bar cursor', 'fontsize']) {
+    enter(search, query);
+    check(all('#bset-main .bw-set-row').some(row => row.offsetHeight), 'missing settings group for ' + query);
+  }
+  enter(search, 'unmatched-setting');
+  check($('#bset-main').innerText.trim() && !$('#bset-sz'), 'missing empty state');
+  click('[data-settab=terminal]');
+  check(!search.value && $('#bset-preview').offsetHeight, 'category did not clear search');
+});
+
+await test('Menu icons align with labels and submenu arrows stay on the right', () => {
+  press($('#bw-add-host'), 'ArrowDown');
   const items = all('.bw-popup > button');
   check(items.length === 3, 'missing host menu actions');
+  check(doc.activeElement === items[0], 'menu did not receive focus');
+  press(items[0], 'ArrowUp');
+  check(doc.activeElement === items.at(-1), 'arrow did not wrap to last menu item');
   for (const item of items) {
     const row = item.getBoundingClientRect();
     const icon = item.querySelector('svg').getBoundingClientRect();
     check(icon.width > 0 && Math.abs((icon.left - row.left) * item.offsetWidth / row.width - 8) < 1, 'leading icon shifted');
   }
+  press(doc.activeElement, 'Escape');
+  check(doc.activeElement === $('#bw-add-host') && !$('.bw-popup'), 'host menu lost trigger focus');
   click('#bw-add-btab');
   const groups = all('.bw-popup > [data-group]');
   check(groups.length > 0, 'missing session groups');
@@ -67,12 +249,197 @@ await test('Menu icons align with labels and submenu arrows stay on the right', 
   }
 });
 
+await test('Overflowing tabs keep the add button visible and support keyboard navigation', () => {
+  for (const id of ['#bw-tabs', '#bw-file-tabs']) {
+    if (id === '#bw-file-tabs') scene('files');
+    const list = $(id + ' [role=tablist]'), add = $(id + ' > button');
+    for (let i = 0; i < 10; i++) {
+      add.click();
+      click('.bw-popup > button');
+      click('.bw-submenu > button');
+    }
+    const right = add.getBoundingClientRect().right;
+    check(list.scrollWidth > list.clientWidth && right <= $(id).getBoundingClientRect().right, 'add button scrolled out');
+    check(getComputedStyle(list.lastElementChild).touchAction !== 'none', 'tabs blocked touch scrolling');
+    if (id === '#bw-file-tabs') check(doc.activeElement === list.lastElementChild, 'new file tab lost focus');
+    press(list.lastElementChild, 'ArrowLeft');
+    check(doc.activeElement === list.lastElementChild.previousElementSibling && doc.activeElement.matches('[aria-selected=true]'), 'arrow lost tab focus');
+    press(doc.activeElement, 'Home');
+    check(doc.activeElement === list.firstElementChild && right === add.getBoundingClientRect().right, 'add button moved with tabs');
+    if (id === '#bw-file-tabs') {
+      list.children[1].click();
+      press(doc.activeElement, 'ArrowRight');
+      check(doc.activeElement === list.children[2] && doc.activeElement.matches('[aria-selected=true]'), 'click lost file tab navigation');
+    }
+  }
+});
+
+await test('Session and file tabs keep the group menu open while choosing a host', () => {
+  for (const add of ['#bw-add-btab', '#bw-add-ftab']) {
+    if (add === '#bw-add-ftab') scene('files');
+    const trigger = $(add), tabs = trigger.parentElement;
+    const count = tabs.querySelectorAll('.bw-tab').length;
+    trigger.click();
+    const parent = $('.bw-popup'), first = parent.querySelector('button');
+    first.dispatchEvent(new frame.contentWindow.PointerEvent('pointerenter', {pointerType:'mouse'}));
+    const sub = $('.bw-submenu');
+    check(parent.isConnected && sub && !sub.querySelector('svg'), 'missing text-only host submenu');
+    check(sub.offsetLeft >= parent.offsetLeft + parent.offsetWidth || sub.offsetLeft + sub.offsetWidth <= parent.offsetLeft, 'overlapping menus');
+    press(first, 'ArrowRight');
+    check(doc.activeElement === sub.firstElementChild, 'right arrow did not focus host');
+    press(doc.activeElement, 'ArrowLeft');
+    check(doc.activeElement === first && !$('.bw-submenu'), 'left arrow did not restore group');
+    press(first, 'ArrowDown');
+    const second = doc.activeElement;
+    check(second === first.nextElementSibling, 'next group lost focus');
+    second.click();
+    press(doc.activeElement, 'Escape');
+    check(doc.activeElement === second && parent.isConnected && !$('.bw-submenu'), 'Escape dismissed both menus');
+    press(second, 'Escape');
+    check(doc.activeElement === trigger && !$('.bw-popup'), 'Escape lost the new tab button');
+    trigger.click();
+    click('.bw-popup > button');
+    click('.bw-submenu > button');
+    check(!$('.bw-popup') && tabs.querySelectorAll('.bw-tab').length === count + 1, 'host selection failed');
+  }
+});
+
+await test('Terminal metrics follow the pane and the font preview', async () => {
+  async function checkGrid(inset, size, line) {
+    const body = $('#bw-pane-1 .bw-term-body');
+    const style = getComputedStyle(body);
+    check(parseFloat(style.paddingTop) === inset && parseFloat(style.fontSize) === size && parseFloat(style.lineHeight) === line, 'wrong terminal metrics');
+    await until(() => $('#bw-pane-1 .bw-pane-dim').textContent.endsWith(' × ' + Math.floor((body.clientHeight - inset) / line)), 'row count includes padding');
+  }
+  await checkGrid(2, 13, 19);
+  click('#bw-pane-2 [data-close]');
+  submit();
+  await checkGrid(8, 13, 19);
+  scene('themes');
+  click('[data-settab=terminal]');
+  click('#bset-sz-inc');
+  check(getComputedStyle($('#bset-preview')).lineHeight === '20px' && $('.bw-prev-head').textContent.includes('13.5 / 20'), 'stale preview metrics');
+  click('#bset-lh-inc');
+  click('#bset-sz-dec');
+  check($('.bw-prev-head').textContent.includes('13.0 / 21'), 'font change overwrote custom line height');
+  const editSize = text => {
+    const field = $('#bset-sz');
+    const line = $('#bset-lh');
+    field.value = text;
+    field.dispatchEvent(new frame.contentWindow.Event('change'));
+    check(line.isConnected && line.offsetHeight === 28 && field.offsetTop === line.offsetTop, 'number edit replaced or displaced the next focus target');
+  };
+  editSize('25');
+  check($('#bset-sz').value === '13.0', 'invalid font size was retained');
+  editSize('13.3');
+  check($('#bset-sz').value === '13.3' && $('.bw-prev-head').textContent.includes('13.3 / 21'), 'typed size snapped to a step');
+  press($('#bset-sz'), 'ArrowUp');
+  check($('#bset-sz').value === '13.8', 'arrow did not increment the typed size');
+  click('#bset-sz-dec');
+  check($('#bset-sz').value === '13.3', 'stepper did not decrement the typed size');
+  editSize('24');
+  check($('#bset-sz-inc').disabled && $('#bset-lh-dec').disabled && $('#bset-lh').value === '29', 'incorrect line height bounds');
+  click('[data-brail=ssh]');
+  await checkGrid(8, 24, 29);
+  scene('forward');
+  const body = $('#bw-pane-1 .bw-term-body');
+  await until(() => $('#bw-fwd-card').offsetHeight === 192, 'forwarding layout did not settle');
+  check($('.bw-log-line span:nth-child(3)').offsetWidth > 100 && body.scrollWidth <= body.clientWidth, 'large text clipped the request path');
+});
+
+await test('Keyboard separators use desktop steps and preserve one file row', async () => {
+  const before = $('#bw-ssh-sider').offsetWidth;
+  press($('#bw-ssh-sider + .bw-sider-grip'), 'ArrowRight');
+  check($('#bw-ssh-sider').offsetWidth === before + 10, 'sidebar step');
+  scene('forward');
+  await until(() => $('#bw-fwd-card').offsetHeight === 192, 'forward panel height');
+  check($('#bs-os-tile svg').getBoundingClientRect().width > 0 && $('#bs-os-tile').offsetWidth === 16 && !$('#bs-os-tile.bw-os-tile'), 'status glyph has a tile');
+  const grip = $('#bw-fwd-handle');
+  check(grip.offsetHeight === 8 && grip.offsetTop + grip.offsetHeight === $('#bw-fwd-card').offsetTop &&
+    $('.bw-fwd-head').offsetHeight === 42 && $('#bw-fwd-close').offsetHeight === 24, 'forward divider took up header space');
+  for (let i = 0; i < 10; i++) press(grip, 'ArrowUp');
+  await until(() => $('#bw-fwd-card').offsetHeight === 292, 'repeat lost forward panel steps');
+  scene('files');
+  const local = $('#bf-card-local').offsetWidth;
+  press($('#bf-split'), 'ArrowLeft');
+  check($('#bf-card-local').offsetWidth === local - 10, 'file pane step');
+  const dock = $('.bw-dock'), resize = $('#bf-resize');
+  const height = dock.offsetHeight;
+  for (let i = 0; i < 10; i++) press(resize, 'ArrowUp');
+  await until(() => dock.offsetHeight === height + 100, 'repeat lost transfer panel steps');
+  for (let i = 0; i < 100; i++) press(resize, 'ArrowUp');
+  await until(() => $('.bw-fp-grid').offsetHeight === 44 + 30 + 28 + 34, 'transfer panel obscured the first file');
+});
+
+await test('Blocked resize attempts preserve sidebar, split and dock preferences', async () => {
+  const win = $('#burrow-win');
+  const {width, height} = win.style;
+  const grow = (handle, key, count) => { for (let i = 0; i < count; i++) press(handle, key); };
+  try {
+    win.style.width = '1440px';
+    win.style.height = '780px';
+    const sidebar = $('#bw-ssh-sider'), grip = sidebar.nextElementSibling;
+    grow(grip, 'ArrowRight', 10);
+    scene('forward');
+    const ssh = $('.bw-split-handle'), fwd = $('#bw-fwd-card');
+    await until(() => fwd.offsetHeight === 192 && sidebar.offsetWidth === 320 &&
+      !$('#bw-stats-card').getAnimations().length, 'forward view did not settle');
+    // With reduced motion the monitor appears immediately, before ResizeObserver positions the divider.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const initial = ssh.offsetLeft;
+    press(ssh, 'ArrowRight');
+    check(ssh.offsetLeft === initial + 8, 'SSH split step');
+    grow($('#bw-fwd-handle'), 'ArrowUp', 20);
+    await until(() => fwd.offsetHeight === 392 && !fwd.getAnimations().length, 'forward height did not settle');
+    const wantedSplit = ssh.offsetLeft;
+    win.style.width = '1120px';
+    win.style.height = '460px';
+    await until(() => sidebar.offsetWidth < 320 && fwd.offsetHeight < 392 && ssh.offsetLeft === 280, 'SSH temporary limits not applied');
+    press(grip, 'ArrowRight');
+    press(ssh, 'ArrowRight');
+    press($('#bw-fwd-handle'), 'ArrowUp');
+    win.style.width = '1440px';
+    win.style.height = '780px';
+    await until(() => sidebar.offsetWidth === 320 && fwd.offsetHeight === 392 && ssh.offsetLeft === wantedSplit, 'blocked resize replaced SSH preferences');
+    win.style.width = '1120px';
+    await until(() => ssh.offsetLeft === 280, 'divider did not reach its minimum');
+    ssh.dispatchEvent(new frame.contentWindow.MouseEvent('dblclick', {bubbles:true}));
+    win.style.width = '1440px';
+    await until(() => ssh.offsetLeft === Math.round(($('#bw-panes').clientWidth - ssh.offsetWidth) / 2), 'explicit reset lost at the size limit');
+    scene('files');
+    const local = $('#bf-card-local'), dock = $('.bw-dock');
+    grow($('#bf-split'), 'ArrowRight', 10);
+    const wanted = local.offsetWidth;
+    grow($('#bf-resize'), 'ArrowUp', 28);
+    const tall = parseFloat(dock.style.getPropertyValue('--dock-size'));
+    await until(() => dock.offsetHeight === tall, 'file view did not settle');
+    win.style.width = '1120px';
+    win.style.height = '460px';
+    await until(() => local.offsetWidth < wanted && dock.offsetHeight < tall, 'file limits did not apply');
+    press($('#bf-split'), 'ArrowRight');
+    press($('#bf-resize'), 'ArrowUp');
+    win.style.width = '1440px';
+    win.style.height = '780px';
+    await until(() => local.offsetWidth === wanted && dock.offsetHeight === tall, 'blocked resize replaced file preferences');
+  } finally {
+    win.style.width = width;
+    win.style.height = height;
+  }
+});
+
 await test('Tab names, terminal focus and close confirmation', async () => {
   scene('forward');
   const labels = all('#bw-tabs .bw-tab').map(tab => tab.textContent);
   check(labels.length === 2 && labels[0] !== labels[1], 'indistinguishable session groups');
   click('#bw-tabs .bw-tab');
   await until(() => doc.activeElement === $('#bw-pane-1 input'), 'terminal lost focus');
+  const pane = $('#bw-pane-1');
+  const inks = () => [getComputedStyle(pane).backgroundColor, getComputedStyle(pane).color,
+    getComputedStyle(pane.querySelector('.bw-prompt')).color, getComputedStyle(pane.querySelector('.bw-term-cur')).backgroundColor].join(' ');
+  const colors = inks();
+  click('#bw-pane-2 .bw-pane-left');
+  check(!pane.classList.contains('focused') && inks() === colors, 'inactive pane changed the terminal palette');
+  click('#bw-pane-1 .bw-pane-left');
   click('#bw-pane-1 [data-close]');
   check(!$('#bw-dialog').hidden && $('#bw-pane-2'), 'pane disappeared without confirmation');
   const mask = $('#bw-dialog');
@@ -81,11 +448,15 @@ await test('Tab names, terminal focus and close confirmation', async () => {
   check(panel.offsetWidth === 360 && Math.abs(panel.offsetTop * 2 + panel.offsetHeight - mask.clientHeight) <= 2, 'confirmation size or position');
   check(actions.offsetHeight === 28 && getComputedStyle(panel).paddingBottom === '20px', 'page footer spacing on dialog');
   check(actions.querySelector('[type=submit]').classList.contains('bw-btn-danger'), 'close action should be destructive');
+  check(actions.querySelector('[type=submit]').textContent === '关闭窗格', 'wrong pane close label');
   click('#bw-dialog footer [type=button]');
   check($('#bw-pane-2'), 'cancel removed the pane');
   click('#lang-btn');
   check($('.bw-split-handle').title.includes('Drag'), 'stale divider language');
   click('#lang-btn');
+  click('[data-bhost=atlas-db]');
+  click('#bw-tabs [aria-selected=true] .bw-tab-x');
+  check($('#bw-dialog [type=submit]').textContent === '关闭标签', 'single tab mistaken for a pane');
 });
 
 await test('Remote refresh preserves app, scale and input mode', () => {
@@ -96,6 +467,79 @@ await test('Remote refresh preserves app, scale and input mode', () => {
   }
   check($('.rd-host.native-size.view-only [data-rd="tab-1"][aria-pressed=true]'), 'desktop reset');
   check($('.desktop .bw-pane-dim').textContent.includes('仅查看'), 'no read-only indicator');
+});
+
+await test('Search dismisses the host menu and appearance changes preserve a connection draft', () => {
+  click('#bw-add-btab');
+  click('.bw-popup > button');
+  press(doc.activeElement, 'f', {metaKey:true});
+  check(!$('.bw-popup') && doc.activeElement === $('#bw-host-search'), 'search left a menu over the list');
+  click('#bw-add-host');
+  click('[data-new]');
+  const form = $('#bw-dialog form');
+  form.elements.name.value = 'draft-node';
+  form.elements.protocol.value = 'RDP';
+  form.elements.port.value = '3392';
+  form.elements.gateway.value = 'direct';
+  click('#theme-btn');
+  check(form.isConnected && form.elements.name.value === 'draft-node', 'theme change discarded the draft');
+  click('#theme-btn');
+  click('#lang-btn');
+  const translated = $('#bw-dialog form');
+  const valid = $('#bw-dialog-title').textContent === 'New host' && translated.elements.name.value === 'draft-node' &&
+    translated.elements.gateway.value === 'direct' && translated.elements.protocol.value === 'RDP' && translated.elements.port.value === '3392';
+  click('#lang-btn');
+  check(valid, 'language change lost draft fields or left stale labels');
+  submit();
+  check($('#bw-dialog').hidden && $('[data-btab=draft-node]').title.includes(':3392'), 'restored draft could not connect');
+});
+
+await test('Host and quick-connect dialogs only update unedited default ports', () => {
+  const fields = () => $('#bw-dialog form').elements;
+  const set = (field, value, event) => {
+    field.value = value;
+    field.dispatchEvent(new frame.contentWindow.Event(event));
+  };
+  for (const menu of ['[data-quick]', '[data-new]']) {
+    click('#bw-add-host');
+    click(menu);
+    set(fields().protocol, 'RDP', 'change');
+    check(fields().port.value === '3389', 'default RDP port not applied');
+    set(fields().port, '2222', 'input');
+    set(fields().protocol, 'VNC', 'change');
+    check(fields().port.value === '2222', 'custom port overwritten');
+    click('#lang-btn');
+    set(fields().protocol, 'SSH', 'change');
+    check(fields().port.value === '2222', 'language change forgot edited port');
+    click('#lang-btn');
+    fields().port.focus();
+    set(fields().port, '', 'input');
+    fields().port.blur();
+    check(fields().port.value === '22', 'clearing a custom port did not reset its default');
+    set(fields().protocol, 'VNC', 'change');
+    check(fields().port.value === '5900', 'automatic port did not follow the new protocol');
+    click('#bw-dialog footer [type=button]');
+  }
+});
+
+await test('File close confirmation supports cancel, middle click and the context menu', () => {
+  scene('files');
+  const tab = $('[data-ftab=atlas-web]');
+  tab.focus();
+  tab.querySelector('.bw-tab-x').click();
+  check(!$('#bw-dialog').hidden && tab.isConnected && $('#bw-dialog p').textContent.includes('文件会话'), 'file tab closed before confirmation');
+  click('#lang-btn');
+  click('#lang-btn');
+  click('#bw-dialog footer [type=button]');
+  check(doc.activeElement === tab, 'cancel failed to restore file tab focus');
+  tab.dispatchEvent(new frame.contentWindow.MouseEvent('auxclick', {button:1}));
+  check(!$('#bw-dialog').hidden && tab.isConnected, 'middle click bypassed confirmation');
+  click('#bw-dialog footer [type=button]');
+  tab.dispatchEvent(new frame.contentWindow.MouseEvent('contextmenu', {cancelable:true}));
+  click('.bw-popup > button');
+  check($('#bw-dialog .bw-btn-danger') && tab.isConnected, 'menu bypassed confirmation');
+  submit();
+  check(!$('[data-ftab=atlas-web]') && doc.activeElement === $('#bw-file-tabs [aria-selected=true]'), 'file close lost the active tab');
 });
 
 await test('Host identity and local port conflicts', () => {
@@ -125,6 +569,12 @@ await test('Host measurements and platform support', () => {
   const output = $('#bw-pane-2 .bw-output').innerText;
   check(output.includes('32.0G') && output.includes('20.5G') && $('#bs-mem-used').textContent.includes('32.0 GB'), 'memory totals');
   check(output.includes('61.2G') && $('#bs-disk-used').textContent.includes('61.2 / 120.0'), 'disk totals');
+  const load = $('#bs-load'), height = load.offsetHeight;
+  $('#bs-cpu').textContent = '100';
+  $('#bs-load-one').textContent = '120.12';
+  $('#bs-load-rest').textContent = '125.06 123.45';
+  check(load.offsetHeight <= height + 1 && load.scrollWidth <= load.clientWidth &&
+    load.firstElementChild.scrollWidth <= load.firstElementChild.clientWidth, 'high load changed density or clipped a reading');
   click('[data-bhost=lab-mini]');
   check($('.bw-metrics').hidden && !$('#bs-unsupported').hidden, 'unsupported monitoring');
 });
@@ -151,6 +601,9 @@ await test('Merge folders without losing a remote file', async () => {
   const assets = side => all('#bw-' + side + '-list [data-frow]').find(e => e.textContent.includes('assets'));
   assets('local').querySelector('[data-fxfer]').click();
   check(!$('#bw-dialog').hidden && $('#bw-dialog').textContent.includes('合并文件夹'), 'no merge prompt');
+  const details = $('.bf-conflict-details'), form = $('#bw-dialog form');
+  details.querySelector('small').textContent = '/sub_project'.repeat(180);
+  check(details.scrollHeight > details.clientHeight && form.scrollHeight <= form.clientHeight, 'long path displaced conflict actions');
   submit();
   await until(() => all('.bw-dock-row.done').some(e => e.textContent.includes('/app/assets')), 'merge did not finish');
   assets('remote').dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
@@ -172,6 +625,11 @@ await test('MCP deadlines, authorization and isolated output', async () => {
   scene('forward');
   scene('mcp');
   const initial = $('#bap-timer').textContent;
+  const subtitle = $('#bap-title').nextElementSibling, heading = subtitle.parentNode;
+  const previous = subtitle.textContent;
+  subtitle.textContent = 'production'.repeat(18) + ' → backup';
+  check(heading.scrollWidth <= heading.clientWidth && heading.offsetLeft + heading.offsetWidth < $('#bap-x').offsetLeft, 'approval heading covered close');
+  subtitle.textContent = previous;
   click('#bap-queue');
   await until(() => $('#bmcp-queue-timer').textContent !== initial, 'timer stopped');
   click('#bmcp-btn-trig');
@@ -211,6 +669,7 @@ await test('MCP policy changes and audit history after clearing sessions', () =>
 await test('Disabled default gateway blocks only new connections through it', () => {
   scene('files');
   click('[data-ftab=atlas-api] .bw-tab-x');
+  submit();
   scene('gateway');
   click('#bgw-exit-btn');
   all('[data-gexit]').find(b => b.textContent.includes('Office')).click();
@@ -234,7 +693,7 @@ await test('Split focus, input and explicit close', async () => {
   click('#bw-pane-2 [data-close]');
   submit();
   await until(() => all('#bw-panes section').length === 2, 'confirmed close ignored');
-  check($('.bw-pane.focused input') === doc.activeElement, 'lost focus after close');
+  await until(() => $('.bw-pane.focused input') === doc.activeElement, 'lost focus after close');
 });
 
 await test('Scene changes reuse groups and reset clears pending work', () => {

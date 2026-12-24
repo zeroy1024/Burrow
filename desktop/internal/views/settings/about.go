@@ -147,10 +147,11 @@ func (v *View) aboutSettings(c *ui.Context) {
 	t := v.palette()
 	version := v.appVersion()
 	if v.SettingMatches(locales.T("aboutTitle"), locales.T("messageBurrowVersion")) {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(16).Children(func() {
+		v.searchMatched = true
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Padding(t.Space.LG).Children(func() {
 			ui.Image(c, v.appIconBitmap()).Size(t.Size.ModalIconTile*2, t.Size.ModalIconTile*2)
 			uikit.Text(c, "Burrow", uikit.TextProps{Style: uikit.TextTitle})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 				uikit.Text(c, version, uikit.TextProps{Tone: uikit.ToneSecondary})
 				uikit.Button(c, locales.T("commonCopy"), uikit.ButtonProps{}).OnClick(func() {
 					if err := v.copyText("Burrow " + version); err != nil {
@@ -351,7 +352,7 @@ func (v *View) updateSettings(c *ui.Context) {
 					v.updateMirrorDraft = v.prefs.UpdateMirror
 					v.updateMirrorLoaded = true
 				}
-				ui.Column(c).Gap(4).Width(t.Size.SettingsSelect).Children(func() {
+				ui.Column(c).Gap(t.Space.XS).Width(t.Size.SettingsSelect).Children(func() {
 					input := uikit.Input(c, &v.updateMirrorDraft, uikit.InputProps{
 						Mono: true, Label: locales.T("updateMirror"), Placeholder: "https://", DeferStyle: true,
 					}).FillWidth()
@@ -401,8 +402,7 @@ func (v *View) licenseModal(c *ui.Context) {
 			},
 		},
 		func(parts uikit.ModalParts) {
-			reserve := (18 + t.Size.ModalIconTile + 14) + (14 + t.Size.Control + 16)
-			maxH := min(t.Size.SettingsContent/2, max(120, parts.Bounds.MaxHeight-reserve))
+			maxH := min(t.Size.SettingsContent/2, parts.BodyMaxHeight())
 			uikit.ModalBody(c).Children(func() {
 				viewer := ui.Scroll(c).Key("license-text-scroll").FillWidth().MaxHeight(maxH).TrackScroll(&v.licenseScroll).Children(func() {
 					uikit.Text(c, notice.Text, uikit.TextProps{Style: uikit.TextMono}).Selectable()

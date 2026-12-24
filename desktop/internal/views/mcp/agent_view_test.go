@@ -120,6 +120,39 @@ func TestAgentRecordTracksTerminalSchemeAndBackground(t *testing.T) {
 	checkBackground(uikit.ResolveTerminalColors(termtheme.Current(), prefs.Background, false).Background)
 }
 
+func TestAgentCardPreservesSchemeColorsAcrossBackgroundModes(t *testing.T) {
+	prefs := termtheme.DefaultPrefs()
+	v := New(Deps{TermPrefs: func() termtheme.Prefs { return prefs }})
+	scheme := termtheme.Current().Clone()
+	scheme.ANSI[1] = theme.Current().Color.Surface.Terminal
+	scheme.Foreground = scheme.ANSI[1]
+	scheme.SelectionBg.A = 120
+	scheme.SelectionFg = scheme.SelectionBg
+	original := scheme.PaletteKey()
+	block := &agentBlock{
+		request: mcp.Activity{OperationID: "card", Tool: "ssh_exec", Command: "echo test"},
+		lines:   []vt.TextLine{{{Text: "test", Foreground: vt.IndexedColor(1)}}},
+	}
+	view := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.agentCardList(c, []agentCardItem{{block: block}}, 600, scheme)
+	}, 600, 360)
+	for _, mode := range []termtheme.BackgroundSource{termtheme.BackgroundScheme, termtheme.BackgroundCard, termtheme.BackgroundScheme} {
+		prefs.Background = mode
+		view.Frame()
+		if got := block.lineSpans[0][0].Color; got != uikit.Color(original.ANSI[1]) || scheme.PaletteKey() != original {
+			t.Fatalf("mode %v: rendered %v, wanted %v without modifying the source", mode, got, original.ANSI[1])
+		}
+		colors := uikit.ResolveTerminalColors(scheme, mode, false)
+		palette := newAgentRecordPalette(v.theme(), v.deps.Surfaces.Surface(colors.Background), scheme, colors)
+		want := original
+		want.Background = colors.Background
+		if palette.scheme.PaletteKey() != want {
+			t.Fatalf("mode %v altered terminal colors", mode)
+		}
+	}
+}
+
 func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T) {
 	const first, second = "MMMM 色", "Mundo 世界"
 	const scale = 2
@@ -214,6 +247,16 @@ func TestAgentRecordSelectionPreservesANSIAndCopiesAcrossParagraphs(t *testing.T
 	}
 	if !hasColor(captionBox, palette.scheme.SelectionBg) {
 		t.Fatal("selected output caption lost its highlight")
+	}
+	scheme.Background = color.NRGBA{A: 255}
+	scheme.SelectionBg = color.NRGBA{R: 255, A: 120}
+	scheme.SelectionFg.A = 0
+	view.Frame()
+	// The middle of the first selected line has no visible glyphs. A
+	// second pass of the highlight would turn the red channel into 184.
+	x, y := int((firstLine.X+12)*scale), int((firstLine.Y+firstLine.H/2)*scale)
+	if got := view.Image().RGBAAt(x, y); got != (color.RGBA{R: 120, A: 255}) {
+		t.Fatalf("translucent selection did not blend once over black: %v", got)
 	}
 }
 
@@ -389,6 +432,257 @@ func seedHeavyAgentSessions(t testing.TB, sessions, opsPerSession, linesPerOp in
 	}
 	v.syncActivity()
 	return v, activity
+}
+
+func TestAgentVirtualHeightAccountsForWrappedCommandsAndVisibleOutput(t *testing.T) {
+	s := theme.ForAppearance(false)
+	prefs := termtheme.DefaultPrefs()
+	layout := agentTextLayout{font: ui.Font{Family: strings.Join(prefs.FontFamily, ", "), Size: prefs.FontSize, LineHeight: prefs.LineHeight / prefs.FontSize}, lineHeight: prefs.LineHeight, scheme: termtheme.Current()}
+	layout.advance = measureMonoAdvance(layout.font.Family, layout.font.Size)
+	layout.width = 10.5 * layout.advance
+	command := "1234567890" // The shell prompt leaves room for fewer than ten columns.
+	long := vt.TextLine{{Text: strings.Repeat("x", 21)}}
+	for _, tc := range []struct {
+		name              string
+		lines, rows       int
+		running, expanded bool
+	}{
+		{"short", 2, 6, false, false},
+		{"finished", 22, agentCollapsedHead + agentCollapsedTail + 4, false, false},
+		{"running", 22, agentRunningPreview + 4, true, false},
+		{"expanded", 22, 28, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			block := &agentBlock{
+				inputText: command, inputPrepared: true, inputLines: []vt.TextLine{{{Text: command}}},
+				lines: make([]vt.TextLine, tc.lines-1), tailLines: []vt.TextLine{long}, expanded: tc.expanded,
+			}
+			block.request.Tool = "ssh_exec"
+			block.lines[0] = long
+			if tc.lines > agentCollapsedLimit {
+				block.lines[agentCollapsedHead] = long
+			}
+			item := agentCardItem{block: block, running: tc.running}
+			got, offset := estimateAgentCardHeight(s, item, layout, true)
+			wantOffset := s.Size.ControlSm + s.Space.SM + 2*s.Size.Hairline +
+				s.Size.ControlXs + 3*s.Space.SM + 2*prefs.LineHeight + 2*s.Space.SM
+			extra := float32(0)
+			if tc.lines <= agentCollapsedLimit {
+				wantOffset += s.Size.ControlXs
+			} else {
+				wantOffset += s.Size.ControlSm
+				if !tc.expanded {
+					extra = s.Size.ControlSm + 4*s.Space.XS
+					if tc.running {
+						extra -= 2 * s.Space.XS
+					}
+				}
+			}
+			want := wantOffset + float32(tc.rows)*prefs.LineHeight + extra + s.Space.SM + s.Size.Hairline
+			if offset != wantOffset || got != want {
+				t.Fatalf("height/offset = %g/%g, want %g/%g", got, offset, want, wantOffset)
+			}
+			if !tc.expanded && len(block.wrapPrefix) != 0 {
+				t.Fatal("collapsed card indexed hidden output")
+			}
+		})
+	}
+}
+
+func agentLogFixture(prefs *termtheme.Prefs, block *agentBlock, width, height int) (*ui.Tester, *vt.ScrollState) {
+	source := "production-bastion-arm64-example.example.com · automated-infrastructure-maintenance-account"
+	tt, scroll, _ := agentCardsFixture(prefs, []agentCardItem{{block: block, source: source}}, width, height)
+	return tt, scroll
+}
+
+func agentCardsFixture(prefs *termtheme.Prefs, items []agentCardItem, width, height int) (*ui.Tester, *vt.ScrollState, *agentVirtualState) {
+	v := New(Deps{TermPrefs: func() termtheme.Prefs { return *prefs }})
+	var contentWidth float32
+	var scroll vt.ScrollState
+	var virtual agentVirtualState
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		ui.Column(c).Fill().Clip().Children(func() {
+			v.renderAgentDetail(c, agentDetailProps{
+				key: "log", title: locales.T("agentSessionsAllActivity"), icon: uikit.IconActivity,
+				items:  items,
+				scroll: &scroll, virtual: &virtual, widthRef: &contentWidth,
+			})
+		})
+	}, width, height)
+	tt.Frame()
+	tt.Frame()
+	return tt, &scroll, &virtual
+}
+
+func TestAgentFeedShowsLongSourceResultAndLastWrappedLine(t *testing.T) {
+	prefs := termtheme.DefaultPrefs()
+	exit := 1
+	block := &agentBlock{
+		request:  mcp.Activity{OperationID: "log", Tool: "ssh_exec", Command: "cat log.txt"},
+		results:  []agentResult{{status: "failed", exitCode: &exit, elapsed: time.Second}},
+		expanded: true,
+	}
+	for i := range 300 {
+		text := fmt.Sprintf("row%03d %s", i, strings.Repeat("中文测试", 9))
+		block.lines = append(block.lines, vt.TextLine{{Text: text}})
+	}
+	const width, height = 656, 500
+	tt, scroll := agentLogFixture(&prefs, block, width, height)
+	status, ok := tt.Find(agentResultLabel(block.results[0]))
+	if !ok || status.W <= 0 || status.X+status.W > width-theme.Current().Space.XL {
+		t.Fatalf("long source hid the exit status: %v", status)
+	}
+	checkEnd := func() {
+		t.Helper()
+		scroll.Offset.Y = scroll.Offset.MaxY
+		tt.Frame()
+		tt.Frame()
+		last, ok := tt.Find(block.lines[len(block.lines)-1][0].Text)
+		if !ok || last.H < prefs.LineHeight || last.Y+last.H > height {
+			t.Fatalf("last log line unreachable with %v: %+v, scroll %g/%g", prefs.FontFamily, last, scroll.Offset.Y, scroll.Offset.MaxY)
+		}
+	}
+	checkEnd()
+	prefs.FontFamily = []string{"monospace"}
+	tt.Frame()
+	tt.Frame()
+	checkEnd()
+	if block.wrapFont.Family != "monospace" {
+		t.Fatalf("wrap cache retained the previous font: %v", block.wrapFont)
+	}
+}
+
+func TestAgentFeedCopiesContinuousSelectionAcrossVirtualPages(t *testing.T) {
+	prefs := termtheme.DefaultPrefs()
+	block := &agentBlock{request: mcp.Activity{OperationID: "copy", Tool: "ssh_exec", Command: "cat log.txt"}, expanded: true}
+	for i := range 300 {
+		block.lines = append(block.lines, vt.TextLine{{Text: fmt.Sprintf("row%03d", i)}})
+	}
+	tt, scroll := agentLogFixture(&prefs, block, 656, 500)
+	first, ok := tt.Find("row000")
+	if !ok {
+		t.Fatal("missing first output row")
+	}
+	x, y := first.X+100, first.Y+2*first.H
+	tt.Press(first.X+1, first.Y+first.H/2)
+	tt.Move(x, y)
+	for range 8 {
+		tt.Scroll(x, y, 0, 110)
+		tt.Advance(400 * time.Millisecond)
+		x++
+		tt.Move(x, y)
+	}
+	tt.Release(x, y)
+	tt.Key(ui.Cmd, ui.KeyC)
+	rows := strings.Split(tt.Clipboard(), "\n")
+	if scroll.Offset.Y < 800 || len(rows) < 40 {
+		t.Fatalf("copied only %d rows after scrolling %.1f", len(rows), scroll.Offset.Y)
+	}
+	for i, row := range rows {
+		if row != fmt.Sprintf("row%03d", i) {
+			t.Fatalf("copied row %d = %q", i, row)
+		}
+	}
+}
+
+func TestAgentFeedCopiesSkippedCardsWithoutMountingHistory(t *testing.T) {
+	prefs := termtheme.DefaultPrefs()
+	items := make([]agentCardItem, 10)
+	for i := range items {
+		b := &agentBlock{request: mcp.Activity{OperationID: fmt.Sprint(i), Tool: "ssh_exec", Command: "cat log.txt"}, expanded: true}
+		for j := range 100 {
+			b.lines = append(b.lines, vt.TextLine{{Text: fmt.Sprintf("row%03d", i*100+j)}})
+		}
+		items[i].block = b
+	}
+	tt, scroll, virtual := agentCardsFixture(&prefs, items, 656, 500)
+	first, ok := tt.Find("row000")
+	if !ok {
+		t.Fatal("missing first row")
+	}
+	x, y := first.X+100, first.Y+2*first.H
+	tt.Press(first.X+1, first.Y+first.H/2)
+	// The first pointer move and scroll arrive in the same frame.
+	tt.Scroll(x, y, 0, 12000)
+	tt.Advance(400 * time.Millisecond)
+	tt.Move(x+1, y)
+	tt.Release(x+1, y)
+	check := func() int {
+		t.Helper()
+		tt.SetClipboard("")
+		tt.Key(ui.Cmd, ui.KeyC)
+		n := 0
+		for line := range strings.SplitSeq(tt.Clipboard(), "\n") {
+			if strings.HasPrefix(line, "row") {
+				if line != fmt.Sprintf("row%03d", n) {
+					t.Fatalf("expected output row %d, got %q", n, line)
+				}
+				n++
+			}
+		}
+		if virtual.lastRenderedCards > 4 || virtual.lastRenderedLines > 160 {
+			t.Fatalf("selection mounted %d cards and %d lines", virtual.lastRenderedCards, virtual.lastRenderedLines)
+		}
+		return n
+	}
+	if n := check(); n < 500 {
+		t.Fatalf("copied only %d lines across cards", n)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	scroll.Offset.Y = scroll.Offset.MaxY
+	tt.Frame()
+	tt.Frame()
+	if n := check(); n != 1000 {
+		t.Fatalf("select all copied %d/1000 lines", n)
+	}
+}
+
+func TestAgentFeedTracksActualWrappedParagraphHeight(t *testing.T) {
+	prefs := termtheme.DefaultPrefs()
+	prefs.FontSize, prefs.LineHeight = 24, 29
+	block := &agentBlock{request: mcp.Activity{OperationID: "height", Tool: "ssh_exec", Command: "cat log.txt"}, expanded: true}
+	for i := range 120 {
+		text := fmt.Sprintf("row%03d %s", i, strings.Repeat("中文测试", 11))
+		block.lines = append(block.lines, vt.TextLine{{Text: text}})
+	}
+	tt, scroll := agentLogFixture(&prefs, block, 656, 500)
+	// Keep the reference paragraph below the clipped feed header as the
+	// top spacer replaces paragraphs above it.
+	start := float32(block.wrapPrefix[23]) - 80
+	var initialY float32
+	for dy := float32(0); dy <= 180; dy += 3 {
+		scroll.Offset.Y = start + dy
+		tt.Frame()
+		line, ok := tt.Find(block.lines[23][0].Text)
+		if !ok || line.H <= prefs.LineHeight {
+			t.Fatalf("expected a visible wrapped line, got %v", line)
+		}
+		if dy == 0 {
+			initialY = line.Y
+		}
+		if drift := line.Y + dy - initialY; drift < -0.1 || drift > 0.1 {
+			t.Fatalf("paragraph drifted %.2f after scrolling %.1f", drift, dy)
+		}
+	}
+	// Only the first visible paragraph keeps its y-position when the
+	// viewport narrows and the paragraphs above it all wrap again.
+	var first string
+	var before ui.Rect
+	for _, line := range block.lines {
+		if r, ok := tt.Find(line[0].Text); ok && r.H > 0 {
+			first, before = line[0].Text, r
+			break
+		}
+	}
+	tt.SetSize(466, 500)
+	for range 4 {
+		tt.Frame()
+	}
+	after, ok := tt.Find(first)
+	if !ok || after.Y < before.Y-1 || after.Y > before.Y+1 {
+		t.Fatalf("resizing displaced the first visible paragraph from %v to %v", before, after)
+	}
 }
 
 func TestAgentFeedVirtualizesCardsCollapsesAndVirtualizesExpandedLines(t *testing.T) {

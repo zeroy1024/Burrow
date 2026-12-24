@@ -45,24 +45,59 @@ type agentFeedCache struct {
 type agentMeasuredCard struct {
 	height       float32
 	outputOffset float32
-	lines        int
+	revision     uint64
 	expanded     bool
-	results      int
 	running      bool
 	last         bool
 }
 
 type agentVirtualState struct {
 	width       float32
-	fontSize    float32
-	lineHeight  float32
+	font        ui.Font
 	heights     map[string]agentMeasuredCard
 	anchorID    string
 	anchorY     float32
-	selectedOps map[string]struct{}
+	anchorLine  int
+	anchorLineY float32
+	selectedOps map[string][]int
+	positions   map[uint64]agentOutputPosition
+	focused     agentOutputPosition
 	// Metrics inspected by benchmarks/tests.
 	lastRenderedCards int
 	lastRenderedLines int
+}
+
+type agentOutputPosition struct {
+	op   string
+	line int // Absolute output index, or -1 for the rest of a card.
+}
+
+// MyGo clears a selection if an endpoint disappears. Resolve both endpoints
+// against the previous tree before a large scroll can replace either one.
+func (vs *agentVirtualState) prepareSelection(column ui.Element, style *agentRecordStyle) {
+	clear(vs.selectedOps)
+	if !column.FocusWithin() && !column.Selecting() {
+		vs.focused = agentOutputPosition{}
+		return
+	}
+	if vs.positions == nil {
+		vs.positions = make(map[uint64]agentOutputPosition)
+		vs.selectedOps = make(map[string][]int)
+	}
+	pin := func(pos agentOutputPosition) {
+		if pos.op != "" {
+			vs.selectedOps[pos.op] = append(vs.selectedOps[pos.op], pos.line)
+		}
+	}
+	pin(vs.focused)
+	if parts := column.SelectedTexts(); len(parts) > 0 {
+		pin(vs.positions[parts[0].ID])
+		pin(vs.positions[parts[len(parts)-1].ID])
+	}
+	clear(vs.positions)
+	style.virtual = vs
+	style.gaps = make(agentTextGaps)
+	vt.SetSelectionCopyText(column, style.gaps.copyText)
 }
 
 type agentViewportWindow struct {
@@ -72,24 +107,25 @@ type agentViewportWindow struct {
 }
 
 type agentLineViewport struct {
-	active   bool
-	cardTop  float32
-	visTop   float32
-	visBot   float32
-	textW    float32
-	measured agentMeasuredCard
-	hasMeas  bool
+	active       bool
+	cardTop      float32
+	visTop       float32
+	visBot       float32
+	layout       agentTextLayout
+	outputOffset float32
+	selected     []int
 }
 
 const (
-	agentCollapsedLimit       = 20
-	agentCollapsedHead        = 10
-	agentCollapsedTail        = 6
-	agentRunningPreview       = 18
-	agentLineVirtualThreshold = 48
-	agentOverscanPx           = 320
-	agentLineOverscan         = 12
-	agentSpanCacheLimit       = 512
+	agentCollapsedLimit          = 20
+	agentCollapsedHead           = 10
+	agentCollapsedTail           = 6
+	agentRunningPreview          = 18
+	agentLineVirtualThreshold    = 48
+	agentBottomCollapseThreshold = 40
+	agentOverscanPx              = 320
+	agentLineOverscan            = 12
+	agentSpanCacheLimit          = 512
 )
 
 func (v *View) agentCardList(c *ui.Context, items []agentCardItem, contentWidth float32, scheme *termtheme.Scheme) {
@@ -102,7 +138,7 @@ func (v *View) agentCardListVirtual(c *ui.Context, items []agentCardItem, conten
 	column := ui.Column(c).FillWidth().MinWidth(0).Selectable()
 	colWidth := float32(0)
 	if contentWidth > 0 {
-		colWidth = max(1, contentWidth-2*20)
+		colWidth = max(1, contentWidth-2*t.Space.XL)
 		column.Width(colWidth).Shrink(0)
 	}
 	colors := uikit.ResolveTerminalColors(scheme, prefs.Background, false)
@@ -131,48 +167,70 @@ func (v *View) agentCardListVirtual(c *ui.Context, items []agentCardItem, conten
 	}
 	column.SelectionColor(uikit.Color(style.scheme.SelectionBg))
 
-	textWidth := max(float32(120), colWidth-24-12-24)
+	railWidth := t.Size.ControlSm + t.Space.MD
 	if colWidth == 0 {
-		textWidth = 640
+		// On the first frame the feed has not been measured yet.
+		winW, _ := c.Size()
+		colWidth = max(t.Size.McpMainMinWidth, winW-t.Size.McpSessionListWidth-2*t.Space.XL)
 	}
+	layout := agentTextLayout{
+		width:   max(1, colWidth-railWidth-2*(t.Space.MD+t.Size.Hairline)),
+		font:    ui.Font{Family: monoFamily, Size: prefs.FontSize, Lang: c.Locale(), LineHeight: prefs.LineHeight / prefs.FontSize},
+		advance: style.monoAdvance,
+		scheme:  &style.scheme,
+	}
+	metrics := layout.font.Metrics()
+	layout.lineHeight = max(prefs.LineHeight, metrics.Ascent+metrics.Descent)
 
 	virtualActive := viewport.scroll != nil && viewport.virtual != nil && viewport.viewportHeight > 0 && len(items) > 0
 	first, last := 0, len(items)-1
 	var offsets []float32
 	var visTop, visBot float32
+	var geometryChanged bool
 	if virtualActive {
 		vs := viewport.virtual
-		if vs.heights == nil || vs.width != colWidth || vs.fontSize != prefs.FontSize || vs.lineHeight != prefs.LineHeight {
-			vs.width, vs.fontSize, vs.lineHeight = colWidth, prefs.FontSize, prefs.LineHeight
+		vs.prepareSelection(column, &style)
+		geometryChanged = vs.heights == nil || vs.width != colWidth || vs.font != layout.font
+		if geometryChanged {
+			vs.width, vs.font = colWidth, layout.font
 			vs.heights = make(map[string]agentMeasuredCard, min(len(items), agentBlockLimit))
-			vs.anchorID = ""
+		} else if len(vs.heights) > agentBlockLimit*2 {
+			clear(vs.heights)
 		}
 		offsets = make([]float32, len(items)+1)
+		scroll := &viewport.scroll.Offset
+		autoFollow := scroll.Y >= math.MaxFloat32/2
 		anchorIdx := -1
 		for i, item := range items {
 			opID := item.block.request.OperationID
 			if opID == vs.anchorID && anchorIdx < 0 {
 				anchorIdx = i
 			}
-			totalLines := item.block.totalLineCount()
 			isLast := i == len(items)-1
-			var h float32
-			if m, ok := vs.heights[opID]; ok &&
-				m.lines == totalLines && m.expanded == item.block.expanded &&
-				m.results == len(item.block.results) && m.running == item.running && m.last == isLast {
-				h = m.height
-			} else {
-				h = estimateAgentCardHeight(item, totalLines, textWidth, style.monoAdvance, prefs, isLast)
+			m, ok := vs.heights[opID]
+			if !ok || m.revision != item.block.layoutRevision || m.expanded != item.block.expanded || m.running != item.running || m.last != isLast {
+				// During resize don't shape the history of every offscreen
+				// operation. Mounted cards replace estimates with their bounds.
+				m = agentMeasuredCard{revision: item.block.layoutRevision, expanded: item.block.expanded, running: item.running, last: isLast}
+				measure := layout
+				nearViewport := math.Abs(float64(offsets[i]-scroll.Y)) <= float64(viewport.viewportHeight+agentOverscanPx)
+				measure.estimateOnly = !nearViewport && i != anchorIdx && !(isLast && autoFollow)
+				m.height, m.outputOffset = estimateAgentCardHeight(t, item, measure, isLast)
+				vs.heights[opID] = m
 			}
-			offsets[i+1] = offsets[i] + h
+			offsets[i+1] = offsets[i] + m.height
 		}
 		totalH := offsets[len(items)]
-		scroll := &viewport.scroll.Offset
-		autoFollow := scroll.Y >= math.MaxFloat32/2
 		if !autoFollow && anchorIdx >= 0 && scroll.MaxY > 0 && scroll.Y < scroll.MaxY-4 {
-			if delta := offsets[anchorIdx] - vs.anchorY; delta != 0 {
-				scroll.Y = max(0, scroll.Y+delta)
+			delta := offsets[anchorIdx] - vs.anchorY
+			// A resize or eviction can move the paragraph within the same
+			// expanded card. Preserve its position while reading history.
+			block := items[anchorIdx].block
+			line := vs.anchorLine - block.dropped
+			if vs.anchorLineY > 0 && block.expanded && line >= 0 && line+1 < len(block.wrapPrefix) {
+				delta += vs.heights[vs.anchorID].outputOffset + float32(block.wrapPrefix[line]) - vs.anchorLineY
 			}
+			scroll.Y = max(0, scroll.Y+delta)
 		}
 		effectiveY := scroll.Y
 		if autoFollow {
@@ -185,94 +243,84 @@ func (v *View) agentCardListVirtual(c *ui.Context, items []agentCardItem, conten
 
 		first = agentFindFirstCard(offsets, visTop)
 		last = agentFindLastCard(offsets, visBot, first)
-		if len(style.selected) > 0 && len(vs.selectedOps) > 0 {
-			for i, item := range items {
-				if _, ok := vs.selectedOps[item.block.request.OperationID]; ok {
-					if i < first {
-						first = i
-					}
-					if i > last {
-						last = i
-					}
-				}
+		visibleFirst := agentFindFirstCard(offsets, effectiveY)
+		block := items[visibleFirst].block
+		vs.anchorID = block.request.OperationID
+		vs.anchorY = offsets[visibleFirst]
+		vs.anchorLineY = 0
+		if block.expanded && len(block.wrapPrefix) > 1 {
+			out := vs.heights[vs.anchorID].outputOffset
+			rel := effectiveY - vs.anchorY - out - t.Space.XL
+			line, exact := slices.BinarySearch(block.wrapPrefix, float64(rel))
+			if !exact {
+				line--
+			}
+			if line >= 0 && line+1 < len(block.wrapPrefix) {
+				vs.anchorLine = block.dropped + line
+				vs.anchorLineY = out + float32(block.wrapPrefix[line])
 			}
 		}
-		visibleFirst := agentFindFirstCard(offsets, effectiveY)
-		vs.anchorID = items[visibleFirst].block.request.OperationID
-		vs.anchorY = offsets[visibleFirst]
 	}
 
 	renderedCards := 0
 	renderedLines := 0
-	var nextSelectedOps map[string]struct{}
-
 	column.Children(func() {
-		if virtualActive && offsets[first] > 0 {
-			ui.Box(c).Key("agent-virtual-top").Height(offsets[first]).Shrink(0).PassThrough()
-		}
-		for index := first; index <= last; index++ {
+		render := func(index int) {
 			item := items[index]
 			opID := item.block.request.OperationID
 			isLast := index == len(items)-1
 			var lineVP agentLineViewport
 			if virtualActive {
-				m, hasMeas := viewport.virtual.heights[opID]
 				lineVP = agentLineViewport{
-					active:   true,
-					cardTop:  offsets[index],
-					visTop:   visTop,
-					visBot:   visBot,
-					textW:    textWidth,
-					measured: m,
-					hasMeas:  hasMeas,
+					active:       true,
+					cardTop:      offsets[index],
+					visTop:       visTop,
+					visBot:       visBot,
+					layout:       layout,
+					outputOffset: viewport.virtual.heights[opID].outputOffset,
+					selected:     viewport.virtual.selectedOps[opID],
 				}
 			}
-			prevSelCount := len(style.selectedParagraphs)
+			style.opID = opID
 			row, outOffset, linesDrawn := v.agentTimelineStep(c, item.block, item.running, item.source, isLast, &style, lineVP)
 			renderedCards++
 			renderedLines += linesDrawn
-			if len(style.selectedParagraphs) > prevSelCount {
-				if nextSelectedOps == nil {
-					nextSelectedOps = map[string]struct{}{}
-				}
-				nextSelectedOps[opID] = struct{}{}
-			}
-			if virtualActive {
+			// Bounds describe the previous frame and may use a different width.
+			if virtualActive && !geometryChanged {
 				if h := row.Bounds().H; h > 0 {
-					vs := viewport.virtual
-					if len(vs.heights) > agentBlockLimit*2 {
-						clear(vs.heights)
+					m := viewport.virtual.heights[opID]
+					m.height = h
+					if outOffset > 0 {
+						m.outputOffset = outOffset
 					}
-					prev := vs.heights[opID]
-					if outOffset <= 0 {
-						outOffset = prev.outputOffset
-					}
-					vs.heights[opID] = agentMeasuredCard{
-						height:       h,
-						outputOffset: outOffset,
-						lines:        item.block.totalLineCount(),
-						expanded:     item.block.expanded,
-						results:      len(item.block.results),
-						running:      item.running,
-						last:         isLast,
-					}
+					viewport.virtual.heights[opID] = m
 				}
 			}
 		}
-		if virtualActive {
-			if botH := offsets[len(items)] - offsets[last+1]; botH > 0 {
-				ui.Box(c).Key("agent-virtual-bot").Height(botH).Shrink(0).PassThrough()
+		if !virtualActive {
+			for i := range items {
+				render(i)
+			}
+			return
+		}
+		var pinned []int
+		if len(viewport.virtual.selectedOps) > 0 {
+			for i, item := range items {
+				if _, ok := viewport.virtual.selectedOps[item.block.request.OperationID]; ok {
+					pinned = append(pinned, i)
+				}
 			}
 		}
+		// Stable boundaries keep Select All active across subsequent scrolling.
+		style.gaps.spacer(c, "feed-start", 0, nil)
+		agentRenderWindow(c, style.gaps, offsets, first, last, pinned, render, func(i, j int) string {
+			return agentCardsText(items[i:j])
+		})
+		style.gaps.spacer(c, "feed-end", 0, nil)
 	})
 	if viewport.virtual != nil {
 		viewport.virtual.lastRenderedCards = renderedCards
 		viewport.virtual.lastRenderedLines = renderedLines
-		if len(style.selected) == 0 {
-			viewport.virtual.selectedOps = nil
-		} else {
-			viewport.virtual.selectedOps = nextSelectedOps
-		}
 	}
 	for _, build := range style.selectedParagraphs {
 		build()
@@ -313,72 +361,104 @@ func agentFindLastCard(offsets []float32, visBot float32, first int) int {
 	return lo
 }
 
-func estimateAgentLineRows(line vt.TextLine, textWidth, monoAdvance float32) int {
-	if textWidth <= 0 || monoAdvance <= 0 || len(line) == 0 {
-		return 1
-	}
-	byteLen := 0
-	for _, span := range line {
-		byteLen += len(span.Text)
-	}
-	if float32(byteLen)*monoAdvance <= textWidth*0.85 {
-		return 1
-	}
-	cols := 0
-	for _, span := range line {
-		for _, r := range span.Text {
-			if r >= 0x1100 {
-				cols += 2
-			} else {
-				cols++
-			}
-		}
-	}
-	maxCols := max(1, int(textWidth/monoAdvance))
-	if cols <= maxCols {
-		return 1
-	}
-	return (cols + maxCols - 1) / maxCols
+type agentTextLayout struct {
+	width, advance, lineHeight float32
+	font                       ui.Font
+	scheme                     *termtheme.Scheme
+	estimateOnly               bool
 }
 
-func estimateAgentCardHeight(item agentCardItem, totalLines int, textWidth, monoAdvance float32, prefs termtheme.Prefs, last bool) float32 {
-	lineH := max(float32(14), prefs.LineHeight)
-	_, inputLines := item.block.preparedInput()
-	inputRows := 0
+func (layout agentTextLayout) height(line vt.TextLine) float32 {
+	if len(line) == 0 {
+		return layout.lineHeight
+	}
+	// Short printable ASCII fits even at one em per glyph. For everything
+	// else use the same word breaks, bold runs and fallback fonts as RichText.
+	if len(line) == 1 && float32(len(line[0].Text))*layout.font.Size <= layout.width &&
+		strings.IndexFunc(line[0].Text, func(r rune) bool { return r < ' ' || r > '~' }) < 0 {
+		return layout.lineHeight
+	}
+	if layout.estimateOnly {
+		var width float32
+		for _, span := range line {
+			for _, r := range span.Text {
+				if r >= 0x1100 {
+					width += layout.font.Size
+				} else {
+					width += layout.advance
+				}
+			}
+		}
+		return max(1, float32(math.Ceil(float64(width/layout.width)))) * layout.lineHeight
+	}
+	spans := vt.Spans(line, layout.scheme, vt.TextStyle{}, 0, 0)
+	// FixedLineHeight is a minimum. Fallback fonts can be taller, even
+	// within one wrapped paragraph, so count DIPs instead of rows.
+	_, height := ui.ShapeRichText(spans, layout.font, layout.width).Size()
+	return height
+}
+
+func estimateAgentCardHeight(t *theme.Theme, item agentCardItem, layout agentTextLayout, last bool) (height, outputOffset float32) {
+	block := item.block
+	requestText, inputLines := block.preparedInput()
+	input := layout
+	if block.request.Tool == "ssh_exec" {
+		input.width = max(1, input.width-t.Space.SM-layout.advance)
+	}
+	var inputHeight float32
 	for _, line := range inputLines {
-		inputRows += estimateAgentLineRows(line, textWidth, monoAdvance)
+		inputHeight += input.height(line)
 	}
-	if inputRows == 0 {
-		inputRows = 1
+	inputHeader := t.Size.BadgeMedium
+	if requestText != "" {
+		inputHeader = t.Size.ControlXs
 	}
-	// Step header (24) + gap (8) + input section chrome (48) + input lines.
-	h := float32(24+8+48) + float32(inputRows)*lineH
-	for _, res := range item.block.results {
+	height = t.Size.ControlSm + t.Space.SM + t.Size.Hairline
+	height += inputHeader + 3*t.Space.SM + inputHeight
+	for _, res := range block.results {
 		if res.detail != "" && res.exitCode == nil {
-			h += 38
+			height += t.Size.Hairline + t.Font.LineHeight.Body + 2*t.Space.SM
 		}
 	}
+	totalLines := block.totalLineCount()
 	if totalLines > 0 {
-		h += 48 // Output section padding + header row + divider.
+		outputHeader := t.Size.ControlXs
+		if totalLines > agentCollapsedLimit {
+			outputHeader = t.Size.ControlSm
+		}
+		outputOffset = height + t.Size.Hairline + outputHeader + 2*t.Space.SM
+		height = outputOffset + t.Space.SM
+		// Collapsed output can hide thousands of lines.
+		count := func(start, end int) {
+			for i := start; i < end; i++ {
+				height += layout.height(block.lineAt(i, block.tailLines))
+			}
+		}
 		switch {
 		case totalLines <= agentCollapsedLimit:
-			h += float32(totalLines) * lineH
-		case !item.block.expanded:
-			if item.running {
-				h += float32(min(totalLines, agentRunningPreview))*lineH + 28
-			} else {
-				h += float32(agentCollapsedHead+agentCollapsedTail)*lineH + 34
-			}
+			count(0, totalLines)
+		case !block.expanded && item.running:
+			count(totalLines-agentRunningPreview, totalLines)
+			height += t.Size.ControlSm + 2*t.Space.XS
+		case !block.expanded:
+			count(0, agentCollapsedHead)
+			count(totalLines-agentCollapsedTail, totalLines)
+			height += t.Size.ControlSm + 4*t.Space.XS
 		default:
-			tail := item.block.tailLines
-			rows := item.block.ensureWrapPrefix(totalLines, tail, textWidth, monoAdvance)
-			h += float32(rows)*lineH + 28
+			if layout.estimateOnly {
+				count(0, totalLines)
+			} else {
+				height += block.ensureWrapPrefix(layout)
+			}
+			if totalLines > agentBottomCollapseThreshold {
+				height += t.Size.ControlSm + t.Space.XS
+			}
 		}
 	}
 	if !last {
-		h += 18
+		height += t.Space.LG
 	}
-	return h
+	return height + t.Size.Hairline, outputOffset
 }
 
 func (v *View) selectedAgentView(views []*agentView) (*agentView, bool) {
@@ -429,7 +509,7 @@ func (v *View) agentSessionsTab(c *ui.Context) {
 			}
 		}
 	}
-	ui.Row(c).Key("mcp-agent-sessions").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Gap(8).Children(func() {
+	ui.Row(c).Key("mcp-agent-sessions").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Gap(uikit.WorkspaceGap).Children(func() {
 		v.agentSessionListCard(c, views, selected, allMode)
 		uikit.Card(c, v.cardProps(c, uikit.CardDefault)).Key("mcp-agent-session-detail").Grow(1).MinWidth(0).FillHeight().Children(func() {
 			if allMode {
@@ -443,7 +523,7 @@ func (v *View) agentSessionsTab(c *ui.Context) {
 
 func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected *agentView, allMode bool) {
 	t := v.theme()
-	listWidth := max(t.Size.Sider, float32(276))
+	listWidth := max(t.Size.Sider, t.Size.McpSessionListWidth)
 	totalOps := 0
 	var runningViews, idleViews []*agentView
 	for _, view := range views {
@@ -456,8 +536,8 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 	}
 
 	uikit.Card(c, v.cardProps(c, uikit.CardSidebar)).Key("mcp-agent-list-card").Width(listWidth).Shrink(0).FillHeight().Children(func() {
-		ui.Row(c).FillWidth().Shrink(0).Padding(14, 14, 10, 16).
-			AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.MD, t.Space.LG).
+			AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 			uikit.Text(c, locales.T("trayAgentSessions"), uikit.TextProps{Style: uikit.TextHeadline}).Grow(1)
 			uikit.Count(c, len(views), uikit.CountProps{})
 		})
@@ -465,14 +545,14 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 		listBox := ui.Box(c).Key("mcp-agent-list-body").Grow(1).MinHeight(0).FillWidth().Clip()
 		listBox.Children(func() {
 			viewport := ui.Scroll(c.Key("mcp-agent-list-scroll")).TrackScroll(&v.state.agentListScroll).Fill().MinHeight(0).
-				Padding(0, 8, 8, 8).Label(locales.T("agentSessionsListLabel"))
+				Padding(0, t.Space.SM, t.Space.SM).Label(locales.T("agentSessionsListLabel"))
 			viewport.Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
+				ui.Column(c).FillWidth().Children(func() {
 					if len(views) > 1 {
 						runningTotal := v.agentRunningCount()
 						allRow, allText := uikit.ListRowWithText(c, uikit.ListRowProps{
 							Key: AllSessionsID, Label: locales.T("agentSessionsAllActivity"),
-							Selected: allMode, Focused: true, PaddingY: 8,
+							Selected: allMode, Focused: true, PaddingY: t.Space.SM,
 						})
 						allRow.AlignItems(ui.Center).Children(func() {
 							tileBg := theme.WithAlpha(t.Color.Accent.Default, .12)
@@ -483,7 +563,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 								uikit.Icon(c, uikit.IconActivity, uikit.IconProps{Tone: uikit.ToneAccent})
 							})
 							uikit.IconLabelColumn(c, uikit.SizeDefault).PassThrough().Children(func() {
-								ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.XS).AlignItems(ui.Center).PassThrough().Children(func() {
 									uikit.Text(c, locales.T("agentSessionsAllActivity"), uikit.TextProps{Style: uikit.TextBodyStrong}).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
 									if runningTotal > 0 {
@@ -506,7 +586,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 						}
 					}
 					groupHeader := func(title string, count int) {
-						ui.Row(c).FillWidth().Padding(12, 8, 4, 8).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).FillWidth().Padding(t.Space.MD, t.Space.SM, t.Space.XS).AlignItems(ui.Center).Children(func() {
 							uikit.Text(c, title, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).
 								FontWeight(t.Font.Weight.Medium).Grow(1)
 							uikit.Text(c, fmt.Sprintf("%d", count), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).
@@ -519,7 +599,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 						isSelected := !allMode && selected == view
 						row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 							Key: view.id, Label: h.name,
-							Selected: isSelected, Focused: true, PaddingY: 8,
+							Selected: isSelected, Focused: true, PaddingY: t.Space.SM,
 						})
 						row.AlignItems(ui.Center).Children(func() {
 							tileProps := uikit.IconTileProps{}
@@ -535,7 +615,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 								uikit.Icon(c, agentSessionIcon(h.protocol), uikit.IconProps{Tone: iconTone})
 							})
 							uikit.IconLabelColumn(c, uikit.SizeDefault).PassThrough().Children(func() {
-								ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.XS).AlignItems(ui.Center).PassThrough().Children(func() {
 									uikit.Text(c, h.name, uikit.TextProps{Style: uikit.TextBodyStrong}).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
 									switch {
@@ -550,7 +630,7 @@ func (v *View) agentSessionListCard(c *ui.Context, views []*agentView, selected 
 										}).SingleLine().FontFeatures("tnum").Shrink(0).PassThrough()
 									}
 								})
-								ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.XS).AlignItems(ui.Center).PassThrough().Children(func() {
 									rowText(c, view.keyName, uikit.TextProps{
 										Style: uikit.TextCaption, Tone: uikit.ToneSecondary,
 									}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
@@ -608,7 +688,7 @@ func agentRowRunningIndicator(c *ui.Context, t *theme.Theme, selected, onPopup b
 		bg = theme.Composite(t.Color.State.SelectedAccent, t.Color.Surface.Card)
 	}
 	ink := theme.EnsureContrast(t.Color.Accent.Default, bg, 4.5)
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus).Label(locales.T("messageRunning")).PassThrough().Children(func() {
+	ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus).Label(locales.T("messageRunning")).PassThrough().Children(func() {
 		ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Size.DotSm / 2).
 			Background(uikit.Color(t.Color.Accent.Default)).Shrink(0).PassThrough()
 		ui.Text(c, locales.T("messageRunning")).FontSize(t.Font.Size.Caption).FontWeight(t.Font.Weight.Medium).
@@ -728,7 +808,7 @@ func (v *View) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 	scheme := v.feedScheme(t, props.sessionView)
 
 	ui.Row(c).Key("agent-detail-header").FillWidth().Shrink(0).
-		Padding(14, 20).Gap(12).AlignItems(ui.Center).
+		Padding(t.Space.MD, t.Space.XL).Gap(t.Space.MD).AlignItems(ui.Center).
 		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).Children(func() {
 		tileProps := uikit.IconTileProps{Size: uikit.SizeLg}
 		iconTone := uikit.ToneNeutral
@@ -740,7 +820,7 @@ func (v *View) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 			uikit.Icon(c, props.icon, uikit.IconProps{Tone: iconTone})
 		})
 		uikit.IconLabelColumn(c, uikit.SizeLg).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 				uikit.Text(c, props.title, uikit.TextProps{Style: uikit.TextHeadline}).SingleLine().Ellipsis("…")
 				if props.protocol != "" {
 					uikit.Badge(c, props.protocol, uikit.BadgeProps{Tone: uikit.ToneMuted}).
@@ -758,7 +838,7 @@ func (v *View) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 					uikit.Badge(c, locales.T("agentSessionsReadOnlyBadge"), uikit.BadgeProps{Tone: uikit.ToneMuted})
 				}
 			})
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 				if props.endpoint != "" {
 					style := uikit.TextMono
 					if props.sessionView == nil {
@@ -769,7 +849,7 @@ func (v *View) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 				if props.sessionView != nil {
 					uikit.Text(c, "·", uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
 					statusLabel := locales.T("agentSessionReadOnly") + " " + props.operator
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Role(ui.RoleStatus).Label(statusLabel).Children(func() {
+					ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).Role(ui.RoleStatus).Label(statusLabel).Children(func() {
 						uikit.Icon(c, uikit.IconLock, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary}).PassThrough()
 						uikit.Text(c, props.operator, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).SingleLine().PassThrough()
 					})
@@ -780,7 +860,7 @@ func (v *View) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 			})
 		})
 		if props.sessionView != nil {
-			ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(t.Space.SM).Shrink(0).AlignItems(ui.Center).Children(func() {
 				if uikit.Button(c, locales.T("agentSessionsViewAudit"), uikit.ButtonProps{Size: uikit.SizeSm, Icon: uikit.IconDocument}).Clicked() {
 					v.openAuditForAgent(props.sessionView)
 				}
@@ -809,14 +889,13 @@ func (v *View) renderAgentDetail(c *ui.Context, props agentDetailProps) {
 	}
 	viewportH := feedBounds.H
 	if viewportH <= 0 {
-		_, winH := c.Size()
-		viewportH = max(0, winH-200)
+		_, viewportH = c.Size()
 	}
 	feedFrame.Children(func() {
 		output := ui.Scroll(c.Key("output")).Fill().MinWidth(0).MinHeight(0).
 			Focusable().FocusRing(false).
 			TrackScroll(&props.scroll.Offset).
-			Padding(18, 20).
+			Padding(t.Space.XL).
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
 			TextColor(uikit.Color(t.Color.Text.Primary)).SelectionColor(uikit.Color(scheme.SelectionBg))
 		output.Children(func() {
@@ -871,7 +950,7 @@ func (v *View) RenderAgentPopover(c *ui.Context) {
 		Motion:    v.motion(c),
 	}, func() {
 		views := v.sortedAgentViews()
-		ui.Row(c).FillWidth().Padding(4, 6, 6, 6).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().Padding(t.Space.XS).AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 			uikit.Text(c, locales.T("trayAgentSessions"), uikit.TextProps{Style: uikit.TextBodyStrong})
 			uikit.Count(c, len(views), uikit.CountProps{})
 			ui.Spacer(c)
@@ -883,15 +962,15 @@ func (v *View) RenderAgentPopover(c *ui.Context) {
 		})
 		uikit.PopupDivider(c)
 		listViewport = ui.Scroll(c.Key("agent-popover-scroll")).FillWidth().MinHeight(0).
-			MaxHeight(t.Size.TraySessionListMaxHeight).Padding(4, 0, 0, 0)
+			MaxHeight(t.Size.TraySessionListMaxHeight).PaddingTop(t.Space.XS)
 		listScroll = ui.Local(listViewport, "agent-popover-scroll-state", func() ui.ScrollState { return ui.ScrollState{} })
 		listViewport.TrackScroll(listScroll).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
 				for _, view := range views {
 					h := view.endpoint
 					isRunning := len(view.running) > 0
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
-						Key: view.id, Label: h.name, OnPopup: true, PaddingY: 6,
+						Key: view.id, Label: h.name, OnPopup: true, PaddingY: t.Space.XS,
 					})
 					row.AlignItems(ui.Center).Children(func() {
 						tileProps := uikit.IconTileProps{}
@@ -979,6 +1058,55 @@ func agentBlockPlainText(lines, tail []vt.TextLine) string {
 	return vt.PlainText(lines, tail)
 }
 
+// Match the selectable labels and output of cards skipped by a large scroll.
+func agentCardsText(items []agentCardItem) string {
+	var parts []string
+	for _, item := range items {
+		b := item.block
+		parts = append(parts, mcpActionName(b.request.Tool))
+		if item.source != "" {
+			parts = append(parts, item.source)
+		}
+		parts = append(parts, b.request.At.Local().Format(time.TimeOnly))
+		if item.running {
+			parts = append(parts, locales.T("messageRunning"))
+		}
+		for _, result := range b.results {
+			parts = append(parts, result.elapsed.Round(10*time.Millisecond).String(), agentResultLabel(result))
+		}
+		parts = append(parts, locales.T("agentSessionInput"))
+		if b.request.Tool == "ssh_exec" {
+			parts = append(parts, "$")
+		}
+		request, _ := b.preparedInput()
+		parts = append(parts, request)
+		for i := range b.results {
+			if res := &b.results[i]; res.detail != "" && res.exitCode == nil {
+				parts = append(parts, res.cleanedDetail())
+			}
+		}
+		n := b.totalLineCount()
+		if n == 0 {
+			continue
+		}
+		parts = append(parts, locales.T("agentSessionOutput"))
+		if b.dropped > 0 {
+			parts = append(parts, fmt.Sprintf(locales.T("agentSessionDropped"), b.dropped))
+		}
+		switch {
+		case b.expanded || n <= agentCollapsedLimit:
+			parts = append(parts, b.outputText(0, n))
+		case item.running:
+			start := n - agentRunningPreview
+			parts = append(parts, locales.Named("agentSessionCollapsedLines", "count", start), b.outputText(start, n))
+		default:
+			start := n - agentCollapsedTail
+			parts = append(parts, b.outputText(0, agentCollapsedHead), locales.Named("agentSessionCollapsedLines", "count", start-agentCollapsedHead), b.outputText(start, n))
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 type agentStatusColors struct {
 	bg, ink, detail, dot, border color.NRGBA
 }
@@ -1009,13 +1137,52 @@ type agentRecordStyle struct {
 	*agentRecordPalette
 	paletteKey         agentRecordPaletteKey
 	selected           map[uint64]ui.SelectedText
+	virtual            *agentVirtualState
+	opID               string
+	gaps               agentTextGaps
 	selectedParagraphs []func()
 	keyboardFocused    bool
 }
 
+// Empty selectable paragraphs stand in for virtual spacers. Only a copy
+// spanning that spacer reads the underlying lines, without mounting them.
+type agentTextGaps map[uint64]func() string
+
+func (g agentTextGaps) spacer(c *ui.Context, key any, height float32, text func() string) {
+	if g == nil {
+		if height > 0 {
+			ui.Box(c).Key(key).Height(height).Shrink(0).PassThrough()
+		}
+		return
+	}
+	gap := ui.Text(c, "").Key(key).Height(height).Shrink(0).PassThrough()
+	g[gap.ID()] = text
+}
+
+func (g agentTextGaps) copyText(parts []ui.SelectedText) string {
+	var out strings.Builder
+	wrote := false
+	for _, part := range parts {
+		text, gap := g[part.ID]
+		if gap && text == nil {
+			continue
+		}
+		if wrote {
+			out.WriteByte('\n')
+		}
+		wrote = true
+		if gap {
+			out.WriteString(text())
+		} else {
+			out.WriteString(string([]rune(part.Text)[part.Start:part.End]))
+		}
+	}
+	return out.String()
+}
+
 func measureMonoAdvance(family string, size float32) float32 {
 	if size <= 0 {
-		size = 13
+		size = termtheme.DefaultPrefs().FontSize
 	}
 	if family != "" {
 		w, _ := ui.ShapeText("MMMMMMMMMM", ui.Font{Family: family, Size: size}, 0).Size()
@@ -1042,9 +1209,6 @@ func newAgentRecordPalette(t, surface *theme.Theme, scheme *termtheme.Scheme, co
 		panelCaption: theme.EnsureContrast(surface.Color.Text.Secondary, tagBg, 4.5),
 	}
 	palette.scheme.Background = boxBg
-	palette.scheme.Foreground = theme.EnsureContrast(colors.Foreground, boxBg, 4.5)
-	palette.scheme.SelectionBg = theme.Composite(colors.Selection, boxBg)
-	palette.scheme.SelectionFg = theme.EnsureContrast(colors.SelectionForeground, palette.scheme.SelectionBg, 4.5)
 	for _, tone := range []uikit.Tone{uikit.ToneMuted, uikit.ToneAccent, uikit.ToneSuccess, uikit.ToneWarning, uikit.ToneDanger} {
 		_, text, dot := uikit.BadgeColors(t, tone)
 		badgeBg := theme.Composite(theme.WithAlpha(dot, .14), cardBg)
@@ -1059,11 +1223,22 @@ func newAgentRecordPalette(t, surface *theme.Theme, scheme *termtheme.Scheme, co
 	return palette
 }
 
+func (style *agentRecordStyle) track(paragraph ui.Element, line int) ui.Element {
+	if vs := style.virtual; vs != nil {
+		pos := agentOutputPosition{style.opID, line}
+		vs.positions[paragraph.ID()] = pos
+		if paragraph.Focused() {
+			vs.focused = pos
+		}
+	}
+	return paragraph
+}
+
 func (style *agentRecordStyle) label(c *ui.Context, label string) ui.Element {
 	if len(style.selected) == 0 {
-		return ui.Text(c, label)
+		return style.track(ui.Text(c, label), -1)
 	}
-	paragraph := ui.RichText(c)
+	paragraph := style.track(ui.RichText(c).SelectionColor(ui.Transparent), -1)
 	style.buildParagraph(paragraph, func(selection ui.SelectedText) {
 		from := max(0, selection.Start)
 		to := min(utf8.RuneCountInString(label), selection.End)
@@ -1149,16 +1324,15 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 	caption := func(text string, ink color.NRGBA) ui.Element {
 		return style.label(c, text).Font(family).FontSize(t.Font.Size.Caption).TextColor(uikit.Color(ink)).SingleLine().Shrink(0)
 	}
-	renderParagraphLine := func(key any, line vt.TextLine, cachedSpans []ui.Span) {
+	renderParagraphLine := func(key any, line vt.TextLine, cachedSpans []ui.Span) ui.Element {
 		linesDrawn++
 		if len(style.selected) == 0 {
 			if cachedSpans == nil {
 				cachedSpans = vt.Spans(line, &style.scheme, lineStyle, 0, 0)
 			}
-			ui.RichText(c, cachedSpans...).Key(key).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
-			return
+			return vt.RichText(c, cachedSpans...).Key(key).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
 		}
-		paragraph := ui.RichText(c).Key(key).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
+		paragraph := vt.RichText(c).Key(key).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
 		style.buildParagraph(paragraph, func(selection ui.SelectedText) {
 			if selection.Start >= selection.End && cachedSpans != nil {
 				ui.RichText(c, cachedSpans...)
@@ -1166,26 +1340,27 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 			}
 			ui.RichText(c, vt.Spans(line, &style.scheme, lineStyle, selection.Start, selection.End)...)
 		})
+		return paragraph
 	}
 	renderInputLines := func(lines []vt.TextLine, prefix string) {
-		ui.Row(c).Key("input").FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Key("input").FillWidth().MinWidth(0).Gap(t.Space.SM).AlignItems(ui.Start).Children(func() {
 			if prefix != "" {
-				ui.Text(c, prefix).Font(t.Font.Family.Mono).FontSize(prefs.FontSize).
+				style.track(ui.Text(c, prefix), -1).Width(style.monoAdvance).Font(style.paletteKey.monoFamily).FontSize(prefs.FontSize).
 					FixedLineHeight(prefs.LineHeight).TextColor(uikit.Color(style.promptInk)).Shrink(0).PassThrough()
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				for idx, line := range lines {
-					renderParagraphLine(idx, line, nil)
+					style.track(renderParagraphLine(idx, line, nil), -1)
 				}
 			})
 		})
 	}
 
 	var outputBodyCol ui.Element
-	row := ui.Row(c).Key(request.OperationID).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Stretch)
+	row := ui.Row(c).Key(request.OperationID).FillWidth().MinWidth(0).Gap(t.Space.MD).AlignItems(ui.Stretch)
 	row.Children(func() {
-		ui.Column(c).Width(24).Shrink(0).AlignItems(ui.Center).Children(func() {
-			node := ui.Box(c).Size(24, 24).Radius(12).Background(uikit.Color(accent.bg)).
+		ui.Column(c).Width(t.Size.ControlSm).Shrink(0).AlignItems(ui.Center).Children(func() {
+			node := ui.Box(c).Size(t.Size.ControlSm, t.Size.ControlSm).Radius(t.Size.ControlSm/2).Background(uikit.Color(accent.bg)).
 				Border(t.Size.Hairline, uikit.Color(accent.border)).Center().Shrink(0)
 			node.Children(func() {
 				if running {
@@ -1202,23 +1377,24 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 				}
 			})
 			if !last {
-				ui.Box(c).Width(1.5).Grow(1).MinHeight(12).Margin(4, 0, 4, 0).
+				ui.Box(c).Width(t.Size.SparklineStroke).Grow(1).MinHeight(t.Space.MD).Margin(t.Space.XS, 0).
 					Background(uikit.Color(style.railColor))
 			}
 		})
 
-		bottomPad := float32(18)
+		bottomPad := t.Space.LG
 		if last {
 			bottomPad = 0
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Padding(0, 0, bottomPad, 0).Gap(8).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).MinHeight(24).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).PaddingBottom(bottomPad).Gap(t.Space.SM).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).MinHeight(t.Size.ControlSm).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 				style.label(c, mcpActionName(request.Tool)).Font(family).FontSize(t.Font.Size.Body).
 					FontWeight(t.Font.Weight.Semibold).TextColor(uikit.Color(style.title)).SingleLine().Shrink(0)
 				if source != "" {
-					ui.Row(c).Height(t.Size.BadgeSmall).Padding(0, 6).Radius(t.Radius.ControlSm).
-						Background(uikit.Color(style.sourceBg)).AlignItems(ui.Center).Shrink(0).Children(func() {
-						caption(source, style.caption)
+					tag := ui.Row(c).MinWidth(0).Height(t.Size.BadgeSmall).PaddingX(t.Space.XS).Radius(t.Radius.ControlSm).AlignItems(ui.Center)
+					uikit.Tip(c, tag, source)
+					uikit.SurfaceFill(tag, uikit.Color(style.sourceBg)).Children(func() {
+						caption(source, style.caption).Shrink(1).MinWidth(0).Ellipsis("…")
 					})
 				}
 				caption(request.At.Local().Format(time.TimeOnly), style.caption).FontFeatures("tnum")
@@ -1236,20 +1412,18 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 			if running {
 				borderColor = accent.border
 			}
-			box := ui.Column(c).FillWidth().MinWidth(0).Radius(surface.Radius.Pane).
-				Background(uikit.Color(style.scheme.Background)).
-				Border(t.Size.Hairline, uikit.Color(borderColor)).Clip()
-			box.Children(func() {
+			box := ui.Column(c).FillWidth().MinWidth(0).Radius(surface.Radius.Pane).Clip()
+			uikit.SurfaceBorder(box, uikit.Color(style.scheme.Background), t.Size.Hairline, uikit.Color(borderColor)).Children(func() {
 				sectionTag := func(label string) {
-					ui.Row(c).Height(20).Padding(0, 6).Radius(t.Radius.ControlSm).
-						Background(uikit.Color(style.tagBg)).AlignItems(ui.Center).Shrink(0).Children(func() {
+					tag := ui.Row(c).Height(t.Size.BadgeMedium).PaddingX(t.Space.XS).Radius(t.Radius.ControlSm).AlignItems(ui.Center).Shrink(0)
+					uikit.SurfaceFill(tag, uikit.Color(style.tagBg)).Children(func() {
 						caption(label, style.panelCaption)
 					})
 				}
 
 				requestText, inputLines := block.preparedInput()
-				ui.Column(c).FillWidth().MinWidth(0).Padding(10, 12).Gap(6).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Padding(t.Space.SM, t.Space.MD).Gap(t.Space.SM).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 						sectionTag(locales.T("agentSessionInput"))
 						ui.Spacer(c)
 						if requestText != "" {
@@ -1283,7 +1457,7 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 					ui.Row(c.Key(index)).FillWidth().MinWidth(0).
 						Background(uikit.Color(colors.bg)).
 						BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(uikit.Color(colors.border)).
-						Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+						Padding(t.Space.SM, t.Space.MD).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, uikit.IconSVG(calloutIcon)).Size(t.Size.IconSm, t.Size.IconSm).
 							TextColor(uikit.Color(colors.ink)).Shrink(0).PassThrough()
 						style.label(c, text).Font(family).FontSize(t.Font.Size.Footnote).
@@ -1304,12 +1478,13 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 					if idx < len(block.lines) {
 						spans = block.cachedOutputSpans(block.dropped+idx, line, &style.scheme, lineStyle, spanKey)
 					}
-					renderParagraphLine(block.dropped+idx, line, spans)
+					abs := block.dropped + idx
+					style.track(renderParagraphLine(abs, line, spans), abs)
 				}
 				ui.Column(c).FillWidth().MinWidth(0).
 					BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(uikit.Color(style.divider)).
-					Padding(10, 12).Gap(6).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					Padding(t.Space.SM, t.Space.MD).Gap(t.Space.SM).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 						sectionTag(locales.T("agentSessionOutput"))
 						if block.dropped > 0 {
 							caption(fmt.Sprintf(locales.T("agentSessionDropped"), block.dropped), style.panelCaption)
@@ -1349,7 +1524,7 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 							if running {
 								start := max(0, totalLines-agentRunningPreview)
 								if start > 0 {
-									ui.Row(c).Key("collapsed-running-banner").FillWidth().Padding(4, 0, 6, 0).AlignItems(ui.Center).Gap(8).Children(func() {
+									ui.Row(c).Key("collapsed-running-banner").FillWidth().Padding(t.Space.XS, 0).AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 										caption(locales.Named("agentSessionCollapsedLines", "count", start), style.panelCaption)
 										if uikit.Button(c.Key("expand-inline"), locales.Named("agentSessionExpandAll", "count", totalLines), uikit.ButtonProps{
 											Variant: uikit.ButtonPlain, Size: uikit.SizeSm, Surface: surface,
@@ -1368,9 +1543,9 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 									renderOutputIndex(idx)
 								}
 								if hidden := tailStart - headEnd; hidden > 0 {
-									ui.Row(c).Key("collapsed-divider").FillWidth().Margin(4, 0).Padding(4, 8).
-										Radius(t.Radius.ControlSm).Background(uikit.Color(style.tagBg)).
-										AlignItems(ui.Center).Gap(8).Children(func() {
+									divider := ui.Row(c).Key("collapsed-divider").FillWidth().Margin(t.Space.XS, 0).Padding(t.Space.XS, t.Space.SM).
+										Radius(t.Radius.ControlSm).AlignItems(ui.Center).Gap(t.Space.SM)
+									uikit.SurfaceFill(divider, uikit.Color(style.tagBg)).Children(func() {
 										caption(locales.Named("agentSessionCollapsedLines", "count", hidden), style.panelCaption)
 										ui.Spacer(c)
 										if uikit.Button(c.Key("expand-middle"), locales.Named("agentSessionExpandAll", "count", totalLines), uikit.ButtonProps{
@@ -1386,31 +1561,21 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 							}
 						default:
 							if totalLines > agentLineVirtualThreshold && lineVP.active {
-								lineH := max(float32(14), prefs.LineHeight)
-								totalRows := block.ensureWrapPrefix(totalLines, tail, lineVP.textW, style.monoAdvance)
-								outOffset := lineVP.measured.outputOffset
-								if !lineVP.hasMeas || outOffset <= 0 {
-									outOffset = 128
+								block.ensureWrapPrefix(lineVP.layout)
+								relTop := lineVP.visTop - (lineVP.cardTop + lineVP.outputOffset)
+								relBot := lineVP.visBot - (lineVP.cardTop + lineVP.outputOffset)
+								lineFirst, lineLast := agentFindLineRange(block.wrapPrefix, relTop, relBot)
+								for i := range lineVP.selected {
+									lineVP.selected[i] -= block.dropped
 								}
-								relTop := lineVP.visTop - (lineVP.cardTop + outOffset)
-								relBot := lineVP.visBot - (lineVP.cardTop + outOffset)
-								lineFirst, lineLast := agentFindLineRange(block.wrapPrefix, lineH, relTop, relBot, totalLines)
-								if topH := float32(block.wrapPrefix[lineFirst]) * lineH; topH > 0 {
-									ui.Box(c).Key("lines-top-spacer").Height(topH).Shrink(0).PassThrough()
-								}
-								for idx := lineFirst; idx <= lineLast; idx++ {
-									renderOutputIndex(idx)
-								}
-								if botRows := totalRows - block.wrapPrefix[lineLast+1]; botRows > 0 {
-									ui.Box(c).Key("lines-bot-spacer").Height(float32(botRows) * lineH).Shrink(0).PassThrough()
-								}
+								agentRenderWindow(c, style.gaps, block.wrapPrefix, lineFirst, lineLast, lineVP.selected, renderOutputIndex, block.outputText)
 							} else {
 								for idx := 0; idx < totalLines; idx++ {
 									renderOutputIndex(idx)
 								}
 							}
-							if totalLines > 40 {
-								ui.Row(c).Key("collapse-bottom-row").FillWidth().Padding(6, 0, 0, 0).Justify(ui.End).Children(func() {
+							if totalLines > agentBottomCollapseThreshold {
+								ui.Row(c).Key("collapse-bottom-row").FillWidth().PaddingTop(t.Space.XS).Justify(ui.End).Children(func() {
 									if uikit.Button(c.Key("collapse-bottom"), locales.T("agentSessionCollapse"), uikit.ButtonProps{
 										Variant: uikit.ButtonPlain, Size: uikit.SizeSm,
 									}).Clicked() {
@@ -1435,17 +1600,57 @@ func (v *View) agentTimelineStep(c *ui.Context, block *agentBlock, running bool,
 	return row, outOffset, linesDrawn
 }
 
-func agentFindLineRange(prefix []int, lineH, relTop, relBot float32, totalLines int) (int, int) {
+func (b *agentBlock) outputText(start, end int) string {
+	final := len(b.lines)
+	return vt.PlainText(b.lines[min(start, final):min(end, final)], b.tailLines[max(0, start-final):max(0, end-final)])
+}
+
+// A virtual window can also contain up to three disjoint positions for
+// keyboard focus and the selection endpoints. Only gaps take a spacer.
+func agentRenderWindow[T float32 | float64](c *ui.Context, gaps agentTextGaps, offsets []T, first, last int, pinned []int, render func(int), text func(int, int) string) {
+	cursor := 0
+	gapTo := func(end int) {
+		start := cursor
+		if start < end {
+			gaps.spacer(c, fmt.Sprintf("skip-%d", start), float32(offsets[end]-offsets[start]), func() string { return text(start, end) })
+			cursor = end
+		}
+	}
+	show := func(i int) {
+		if i >= cursor && i < len(offsets)-1 {
+			gapTo(i)
+			render(i)
+			cursor++
+		}
+	}
+	slices.Sort(pinned)
+	for _, i := range pinned {
+		if i < first {
+			show(i)
+		}
+	}
+	gapTo(first)
+	for i := first; i <= last; i++ {
+		render(i)
+	}
+	cursor = last + 1
+	for _, i := range pinned {
+		show(i)
+	}
+	gapTo(len(offsets) - 1)
+}
+
+func agentFindLineRange(prefix []float64, relTop, relBot float32) (int, int) {
+	totalLines := len(prefix) - 1
 	if totalLines <= 0 {
 		return 0, -1
 	}
 	first := 0
 	if relTop > 0 {
-		targetRow := int(relTop / lineH)
 		lo, hi := 0, totalLines-1
 		for lo < hi {
 			mid := lo + (hi-lo)/2
-			if prefix[mid+1] <= targetRow {
+			if prefix[mid+1] <= float64(relTop) {
 				lo = mid + 1
 			} else {
 				hi = mid
@@ -1455,11 +1660,10 @@ func agentFindLineRange(prefix []int, lineH, relTop, relBot float32, totalLines 
 	}
 	last := totalLines - 1
 	if relBot >= 0 {
-		targetRow := int(math.Ceil(float64(relBot / lineH)))
 		lo, hi := first, totalLines-1
 		for lo < hi {
 			mid := lo + (hi-lo+1)/2
-			if prefix[mid] <= targetRow {
+			if prefix[mid] <= float64(relBot) {
 				lo = mid
 			} else {
 				hi = mid - 1
@@ -1502,7 +1706,7 @@ func (style *agentRecordStyle) pill(c *ui.Context, label string, tone uikit.Tone
 	t := style.paletteKey.theme
 
 	colors := style.badges[tone]
-	ui.Row(c).Height(t.Size.BadgeSmall).Shrink(0).Padding(0, 7).Gap(4).AlignItems(ui.Center).Radius(t.Radius.Pill).
+	ui.Row(c).Height(t.Size.BadgeSmall).Shrink(0).PaddingX(t.Space.SM).Gap(t.Space.XS).AlignItems(ui.Center).Radius(t.Radius.Pill).
 		Background(uikit.Color(colors.bg)).Role(ui.RoleStatus).Label(label).Children(func() {
 		if dot {
 			ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Size.DotSm / 2).
@@ -1556,8 +1760,7 @@ type agentBlock struct {
 
 	// Render-side caches populated lazily and invalidated only on mutation.
 
-	syncedDropped       int
-	syncedLines         int
+	layoutRevision      uint64
 	syncedPendingStdout string
 	syncedPendingStderr string
 	syncedRunning       bool
@@ -1566,14 +1769,11 @@ type agentBlock struct {
 	inputLines          []vt.TextLine
 	tailLines           []vt.TextLine
 
-	spanKey        agentSpanCacheKey
-	lineSpans      map[int][]ui.Span
-	wrapWidth      float32
-	wrapAdvance    float32
-	wrapDropped    int
-	wrapCount      int
-	wrapFinalCount int
-	wrapPrefix     []int
+	spanKey    agentSpanCacheKey
+	lineSpans  map[int][]ui.Span
+	wrapWidth  float32
+	wrapFont   ui.Font
+	wrapPrefix []float64
 }
 
 type agentResult struct {
@@ -1625,25 +1825,49 @@ func (b *agentBlock) cachedOutputSpans(absIdx int, line vt.TextLine, scheme *ter
 	return spans
 }
 
-func (b *agentBlock) ensureWrapPrefix(totalLines int, tail []vt.TextLine, textWidth, monoAdvance float32) int {
-	sameGeometry := b.wrapWidth == textWidth && b.wrapAdvance == monoAdvance && b.wrapDropped == b.dropped
-	if sameGeometry && b.wrapCount == totalLines && len(b.wrapPrefix) == totalLines+1 {
-		return b.wrapPrefix[totalLines]
+func (b *agentBlock) ensureWrapPrefix(layout agentTextLayout) float32 {
+	if b.wrapWidth != layout.width || b.wrapFont != layout.font || len(b.wrapPrefix) == 0 {
+		b.wrapWidth, b.wrapFont = layout.width, layout.font
+		b.wrapPrefix = append(b.wrapPrefix[:0], 0)
 	}
-	prefix := b.wrapPrefix[:0]
-	if sameGeometry && len(b.wrapPrefix) > 0 {
-		prefix = b.wrapPrefix[:min(b.wrapFinalCount, len(b.lines))+1]
-	} else {
-		prefix = append(prefix, 0)
+	total := b.totalLineCount()
+	for i := len(b.wrapPrefix) - 1; i < total; i++ {
+		h := layout.height(b.lineAt(i, b.tailLines))
+		b.wrapPrefix = append(b.wrapPrefix, b.wrapPrefix[i]+float64(h))
 	}
-	for i := len(prefix) - 1; i < totalLines; i++ {
-		prefix = append(prefix, prefix[i]+estimateAgentLineRows(b.lineAt(i, tail), textWidth, monoAdvance))
+	return float32(b.wrapPrefix[total])
+}
+
+// The store evicts a prefix of complete lines. Retain the parsed text, ANSI
+// state and measured heights of the overlap when the output window advances.
+func (b *agentBlock) advanceOutput(dropped, count int) {
+	delta := dropped - b.dropped
+	kept := len(b.lines) - delta
+	switch {
+	case delta < 0 || kept <= 0 || kept > count:
+		b.streams = [2]vt.TextState{}
+		b.lines = nil
+		b.lineSpans = nil
+		b.wrapPrefix = nil
+	case delta > 0:
+		b.lines = slices.Delete(b.lines, 0, delta)
+		for idx := b.dropped; idx < dropped; idx++ {
+			delete(b.lineSpans, idx)
+		}
+		if delta >= len(b.wrapPrefix) {
+			b.wrapPrefix = nil
+		} else {
+			base := b.wrapPrefix[delta]
+			b.wrapPrefix = slices.Delete(b.wrapPrefix, 0, delta)
+			for i := range b.wrapPrefix {
+				b.wrapPrefix[i] -= base
+			}
+		}
 	}
-	b.wrapWidth, b.wrapAdvance = textWidth, monoAdvance
-	b.wrapDropped, b.wrapCount = b.dropped, totalLines
-	b.wrapFinalCount = len(b.lines)
-	b.wrapPrefix = prefix
-	return prefix[totalLines]
+	b.dropped = dropped
+	// Pending stdout/stderr can change or become complete without any
+	// change in total line count. Only finished lines are reusable.
+	b.wrapPrefix = b.wrapPrefix[:min(len(b.wrapPrefix), len(b.lines)+1)]
 }
 
 func (v *View) bumpAgentRev() {
@@ -1755,50 +1979,34 @@ func (v *View) syncActivitySnapshot(snap mcpadmin.ActivitySnapshot) {
 
 func syncAgentBlockFromSnapshot(b *agentBlock, op mcpadmin.ActivityOperationSnapshot) bool {
 	changedResults := resultsDiffer(b.results, op.Results)
-	if b.syncedDropped == op.DroppedLines &&
-		b.syncedLines == len(op.Lines) &&
-		b.syncedPendingStdout == op.PendingStdout &&
-		b.syncedPendingStderr == op.PendingStderr &&
+	outputChanged := b.dropped != op.DroppedLines ||
+		len(b.lines) != len(op.Lines) ||
+		b.syncedPendingStdout != op.PendingStdout ||
+		b.syncedPendingStderr != op.PendingStderr
+	if !outputChanged &&
 		b.queued == op.Queued && !changedResults &&
 		b.syncedRunning == op.Running {
 		return false
 	}
 
+	// A streaming line can gain wrapped rows without changing the line count.
+	b.layoutRevision++
 	b.queued = op.Queued
 
-	b.dropped = op.DroppedLines
-
-	rebuild := b.syncedDropped != op.DroppedLines || len(op.Lines) < b.syncedLines
-	if rebuild {
-		b.streams[0] = vt.TextState{}
-		b.streams[1] = vt.TextState{}
-		b.lines = nil
-		b.lineSpans = nil
-		b.wrapPrefix = nil
-		b.syncedLines = 0
-		b.syncedDropped = op.DroppedLines
-	}
-
-	if len(op.Lines) > b.syncedLines {
-		for _, line := range op.Lines[b.syncedLines:] {
+	if outputChanged {
+		b.advanceOutput(op.DroppedLines, len(op.Lines))
+		for _, line := range op.Lines[len(b.lines):] {
 			streamIdx := 0
 			if line.Stderr {
 				streamIdx = 1
 			}
 			parsed, _ := b.streams[streamIdx].Parse(line.Text + "\n")
-			if streamIdx == 1 {
-				agentMarkErrors(parsed)
-			}
 			if len(parsed) == 0 {
 				b.lines = append(b.lines, vt.TextLine{})
 			} else {
 				b.lines = append(b.lines, parsed...)
 			}
 		}
-		b.syncedLines = len(op.Lines)
-	}
-
-	if rebuild || b.syncedPendingStdout != op.PendingStdout || b.syncedPendingStderr != op.PendingStderr {
 		var tail []vt.TextLine
 		for streamIdx, raw := range [2]string{op.PendingStdout, op.PendingStderr} {
 			if raw == "" {
@@ -1806,14 +2014,10 @@ func syncAgentBlockFromSnapshot(b *agentBlock, op mcpadmin.ActivityOperationSnap
 			}
 			copyState := b.streams[streamIdx]
 			parsed, _ := copyState.Parse(raw)
-			if streamIdx == 1 {
-				agentMarkErrors(parsed)
-			}
 			tail = append(tail, parsed...)
 		}
 		b.tailLines = tail
 
-		b.wrapCount = -1
 		b.syncedPendingStdout = op.PendingStdout
 		b.syncedPendingStderr = op.PendingStderr
 	}
@@ -1858,17 +2062,6 @@ func agentEndpoint(connection mcpadmin.Connection) agentEndpointInfo {
 		user:     connection.User,
 		address:  connection.Host,
 		port:     connection.Port,
-	}
-}
-
-// agentMarkErrors gives stderr text that has no color of its own the palette's red.
-func agentMarkErrors(lines []vt.TextLine) {
-	for _, line := range lines {
-		for i := range line {
-			if line[i].Foreground.IsDefault() {
-				line[i].Foreground = vt.IndexedColor(1)
-			}
-		}
 	}
 }
 

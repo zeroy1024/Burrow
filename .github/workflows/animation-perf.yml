@@ -9,6 +9,7 @@ on:
       - 'test/e2e/website.html'
       - 'tools/build/pages.py'
       - 'tools/build/pages-previews.go'
+      - 'tools/build/pages-tokens.go'
       - 'tools/check/test_pages.py'
   workflow_dispatch:
 

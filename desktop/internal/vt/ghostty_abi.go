@@ -352,8 +352,12 @@ type frameCursor struct {
 	Shape                                 cursorVisualStyle
 }
 
-// GhosttyCell's CODEPOINT tag is zero. Its content starts after the two tag bits.
-const cellCodepointShift = 2
+// Packed GhosttyCell content starts after the low tag bits.
+const (
+	cellContentShift = 2
+	cellContentMask  = 1<<cellContentShift - 1
+	cellBGPalette    = 2 // GHOSTTY_CELL_CONTENT_TAG_BG_COLOR_PALETTE
+)
 
 type cellsView struct {
 	cells *uint64

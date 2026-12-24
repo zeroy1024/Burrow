@@ -45,7 +45,7 @@ func RevealRing(c *ui.Context, target ui.Element, trigger bool, mode MotionMode)
 		alpha := ringOpacity(elapsed, period, reduced)
 		const inset = 6
 		rect := ui.Rect{X: r.X - inset, Y: r.Y - inset, W: r.W + 2*inset, H: r.H + 2*inset}
-		p.Stroke(rect, ink.Alpha(alpha), min(t.Radius.Card, rect.H/2), 2)
+		StrokeRounded(p, rect, ink.Alpha(alpha), min(t.Radius.Card, rect.H/2), t.Size.FocusRing)
 	})
 }
 

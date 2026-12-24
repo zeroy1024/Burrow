@@ -56,7 +56,7 @@ func TestTransparentTerminalBackgroundMatchesHistoryAndLiveGrid(t *testing.T) {
 			})
 			view := ui.NewTester(func(c *ui.Context) {
 				c.Root().Background(uikit.Color(backdrop))
-				colors := v.terminalViewColors(c, scheme, session, true)
+				colors := v.terminalViewColors(c, scheme, session)
 				card := uikit.TerminalPaneCard(c, 8, colors, true)
 				if session.terminal != nil {
 					card.Children(func() {
@@ -98,7 +98,7 @@ func TestTransparentTerminalBackgroundMatchesHistoryAndLiveGrid(t *testing.T) {
 	}
 }
 
-func TestRemoteColorsKeepInactiveTerminalBackground(t *testing.T) {
+func TestOnlyRemoteBackgroundChangesTerminalCanvas(t *testing.T) {
 	scheme, _ := termtheme.Lookup(termtheme.DefaultDark)
 	v := newTestView(host.ThemeEnv{Translucency: true})
 	t.Cleanup(v.Close)
@@ -122,9 +122,8 @@ func TestRemoteColorsKeepInactiveTerminalBackground(t *testing.T) {
 	})
 	session := &remoteSession{terminal: &sshTerminal{view: live}}
 	view := ui.NewTester(func(c *ui.Context) {
-		resolved := v.terminalViewColors(c, scheme, session, true)
+		paneColors := v.terminalViewColors(c, scheme, session)
 		body := ui.Box(c).Fill()
-		paneColors := shellPaneColors(body, scheme, resolved, .14, 1)
 		if paneColors.Background != paneColors.ChromeBackground {
 			t.Fatalf("live grid and bars use different opaque colors: %+v", paneColors)
 		}
@@ -134,9 +133,9 @@ func TestRemoteColorsKeepInactiveTerminalBackground(t *testing.T) {
 		})
 	}, 200, 100)
 	view.Frame()
-	inactive := view.Image().RGBAAt(170, 60)
-	if inactive == color.RGBA(scheme.Background) {
-		t.Fatal("the default palette should have a distinct inactive background")
+	initial := view.Image().RGBAAt(170, 60)
+	if initial != color.RGBA(scheme.Background) {
+		t.Fatalf("initial background = %v, want %v", initial, scheme.Background)
 	}
 	for _, test := range []struct {
 		name, set, reset string
@@ -156,13 +155,13 @@ func TestRemoteColorsKeepInactiveTerminalBackground(t *testing.T) {
 			for _, frame := range []string{"new VT colors", "cached frame"} {
 				view.Frame()
 				if got := color.NRGBA(view.Image().RGBAAt(170, 60)); got != test.ink {
-					t.Errorf("%s: inactive background = %v, want %v", frame, got, test.ink)
+					t.Errorf("%s: terminal background = %v, want %v", frame, got, test.ink)
 				}
 			}
 			live.Feed([]byte(test.reset))
 			view.Frame()
-			if got := view.Image().RGBAAt(170, 60); got != inactive {
-				t.Errorf("reset inactive background = %v, want %v", got, inactive)
+			if got := view.Image().RGBAAt(170, 60); got != initial {
+				t.Errorf("reset background = %v, want %v", got, initial)
 			}
 		})
 	}
@@ -191,7 +190,7 @@ func TestLiveTerminalUsesOneFrameForTextAndBackground(t *testing.T) {
 	session := &remoteSession{terminal: &sshTerminal{view: live}}
 	var betweenBuildAndDraw []byte
 	view := ui.NewTester(func(c *ui.Context) {
-		colors := v.terminalViewColors(c, scheme, session, false)
+		colors := v.terminalViewColors(c, scheme, session)
 		if betweenBuildAndDraw != nil {
 			live.Feed(betweenBuildAndDraw)
 			betweenBuildAndDraw = nil

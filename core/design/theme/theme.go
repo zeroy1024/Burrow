@@ -108,7 +108,7 @@ var RadixDarkAlpha = RadixScales{
 }
 
 type (
-	ColorsPane          struct{ KbdText, CursorRing, BellText color.NRGBA }
+	ColorsPane          struct{ KbdText, BellText color.NRGBA }
 	ColorsBg            struct{ Window color.NRGBA }
 	ColorsSurface       struct{ Card, Terminal, Raised, Sunken, Input, InputChip, Field, Zebra, SettingsGroup, Control, ControlStrong, ControlPressed, GroupControlPressed, SegmentTrack, SegmentSelected, Keycap, LiftStack color.NRGBA }
 	ColorsState         struct{ Hover, Selected, RowHover, RowSelected, PopupHover, Pressed, OnWindow, RailSelected, SelectedAccent, TabHover, RailHover, RailPressed color.NRGBA }
@@ -166,36 +166,64 @@ type Radii struct {
 	Badge, Hair, Popover                           float32
 }
 
+// InsetRadius keeps adjacent outlines concentric. The inset is the distance
+// between the painted edges, including any space occupied by a border.
+func InsetRadius(outer, inset float32) float32 { return max(0, outer-inset) }
+
+// Layout uses logical pixels. Constants also serve layout planners that
+// compute hit targets and drag previews before a UI context exists.
+const (
+	SpaceXS   = 4
+	SpaceSM   = 2 * SpaceXS
+	SpaceMD   = 3 * SpaceXS
+	SpaceLG   = 4 * SpaceXS
+	SpaceXL   = 5 * SpaceXS
+	SpaceXXL  = 6 * SpaceXS
+	SpaceXXXL = 8 * SpaceXS
+
+	TerminalInset = SpaceSM
+	// Leave a half step below the split header to preserve terminal density.
+	TerminalSplitInset = SpaceXS / 2
+	DragPillMaxWidth   = 176
+)
+
+type Spacing struct {
+	XS, SM, MD, LG, XL, XXL, XXXL float32
+}
+
 type Sizes struct {
-	Hairline, Divider, FocusRing, Dot, DotSm, DotHalo                                                                               float32
-	Icon, IconMd, IconSm, IconStroke, ControlXs, ControlSm                                                                          float32
-	ControlMd, Control, ControlLg, RailButton, Titlebar, Rail                                                                       float32
-	Sider, PaneHeader, StatusBar, PaneStatusBar, ListRow, FileHeader                                                                float32
-	GroupRow, OsLogo, OsGlyph, Progress, ProgressThin, FadeExtent                                                                   float32
-	StatsPanel, AutoScrollZone, SeparatorShort, WindowWidth, WindowHeight, WindowMinWidth                                           float32
-	WindowMinHeight, TrafficLightY, SiderMinWidth, SiderMaxWidth, PaneMinWidth, PaneMinHeight                                       float32
-	DragPreviewWidth, DragPreviewHeight, TabDetachDistance, DragGrabX, DragGrabY, DividerHandleWidth                                float32
-	DividerHandleHeight, DividerKeyboardStep, PreviewInset, PaneActionRevealPadding, HostDialogWidth, GroupDialogWidth              float32
-	PortFieldWidth, DialogTitleSize, TabContentHeight, TabStripHeight, TabDragHandleInset, TabTitleOffset                           float32
-	TabCountOffset, ScrollbarMinThumb, ScrollbarRevealZone, StatsChartHeight, StatsSectionGap, PaneMetricsMinWidth                  float32
-	PaneMetricsNetMinWidth, StatsNetChartHeight, StatsValueLarge, StatsSkeletonLine, BellIcon                                       float32
-	CatalogRowHeight, PaneMinLocal, PaneMinRemote, Popover, TrayPanel, TraySessionListMaxHeight                                     float32
-	DockHeader, DockRow, TabSpinner, FileToolbar, FileCompactWidth, FileSearchWidth                                                 float32
-	FileSizeWidth, FileDateWidth, FilePermissionsWidth, FileOwnerWidth, TransferProgressWidth, TransferSpeedWidth                   float32
-	TransferStatusWidth, SplitGripHeight, FileNameMinWidth, TransferDockMaxRows, TooltipMaxWidth, PreviewLineHeight                 float32
-	PreviewLineLong, PreviewLineMedium, PreviewLineShort, Modal, FormLabel, SettingsContent                                         float32
-	ModalTopRatio, ModalTopMin, ModalIconTile, InputMonoSize, FormErrorIcon, TestSpinner                                            float32
-	CollapseChevron, CollapseChevronRotate, SwitchWidth, SwitchHeight, SwitchKnob, SettingsHeaderPaddingX                           float32
-	SettingsRowHeight, SettingsFadeHeight, SchemePreviewHeight, SchemePreviewFont, SchemePreviewLineHeight, ThemeAspect             float32
-	AccentSwatch, AccentRing, AccentRingGap, CredentialModal, SettingsSelect, SettingsNumber                                        float32
-	SettingsShortcut, Keycap, ButtonLarge, BadgeSmall, BadgeMedium, Check                                                           float32
-	RadioDot, PanelHeader, Toast, EmptyMaxWidth, KeyValueRow, SparklineHeight                                                       float32
-	SparklineStroke, MeterHeight, IconXs, SegmentedItem, LatencyWarn, LatencyBad                                                    float32
-	TableNameMinWidth, SparklineDotRadius, SparklineHaloRadius, MeterWarnRatio, MeterCriticalRatio, McpTableMinWidth                float32
-	McpNameColumn, McpBadgeColumn, McpScopeColumn, McpTimeColumn, McpKeysColumn, McpAuditTimeColumn                                 float32
-	McpAuditKeyColumn, McpAuditConnectionColumn, McpAuditActionColumn, McpAuditStatusColumn, McpAuditDurationColumn, McpPolicyModal float32
-	McpKeyModal, McpDialog, McpDrawerMinWidth, McpDrawerWidth, McpMainMinWidth, McpRuleModeWidth                                    float32
-	McpPermissionColumn                                                                                                             float32
+	Hairline, Divider, FocusRing, Dot, DotSm, DotHalo                                                                                float32
+	Icon, IconMd, IconSm, IconStroke, ControlXs, ControlSm                                                                           float32
+	ControlMd, Control, ControlLg, RailButton, Titlebar, Rail                                                                        float32
+	Sider, PaneHeader, StatusBar, PaneStatusBar, ListRow, FileHeader                                                                 float32
+	GroupRow, OsLogo, OsGlyph, Progress, ProgressThin, FadeExtent, TabTitleMaxWidth, ResizeKeyboardStep                              float32
+	StatsPanel, AutoScrollZone, SeparatorShort, WindowWidth, WindowHeight, WindowMinWidth                                            float32
+	WindowMinHeight, TrafficLightY, SiderMinWidth, SiderMaxWidth, PaneMinWidth, PaneMinHeight                                        float32
+	DragPreviewWidth, DragPreviewHeight, TabDetachDistance, DragGrabX, DragGrabY, DividerHandleWidth                                 float32
+	DividerHandleHeight, DividerKeyboardStep, PreviewInset, PaneActionRevealPadding, HostDialogWidth, GroupDialogWidth               float32
+	PortFieldWidth, DialogTitleSize, TabContentHeight, TabStripHeight, TabDragHandleInset, TabTitleOffset                            float32
+	TabCountOffset, ScrollbarWidth, ScrollbarMinThumb, ScrollbarRevealZone, StatsChartHeight, StatsSectionGap, PaneMetricsMinWidth   float32
+	PaneMetricsNetMinWidth, StatsNetChartHeight, StatsValueLarge, StatsSkeletonLine, BellIcon                                        float32
+	CatalogRowHeight, PaneMinLocal, PaneMinRemote, Popover, TrayPanel, TraySessionListMaxHeight                                      float32
+	DockHeader, DockRow, TabSpinner, FileToolbar, FileRow, FileCompactWidth, FileSearchWidth                                         float32
+	FileSizeWidth, FileDateWidth, FilePermissionsWidth, FileOwnerWidth, TransferProgressWidth, TransferSpeedWidth                    float32
+	TransferStatusWidth, SplitGripWidth, SplitGripHeight, FileNameMinWidth, TransferDockMaxRows, TooltipMaxWidth, PreviewLineHeight  float32
+	PreviewLineLong, PreviewLineMedium, PreviewLineShort, Modal, FormLabel, SettingsContent                                          float32
+	ModalTopRatio, ModalTopMin, ModalIconTile, InputMonoSize, FormErrorIcon, TestSpinner                                             float32
+	CollapseChevron, CollapseChevronRotate, SwitchWidth, SwitchHeight, SwitchKnob, SettingsHeaderPaddingX                            float32
+	SettingsRowHeight, SettingsFadeHeight, SchemePreviewHeight, SchemePreviewFont, SchemePreviewLineHeight, ThemeAspect              float32
+	AccentSwatch, AccentRing, AccentRingGap, CredentialModal, SettingsSelect, SettingsNumber                                         float32
+	SettingsShortcut, Keycap, ButtonLarge, BadgeSmall, BadgeMedium, Check                                                            float32
+	RadioDot, PanelHeader, Toast, EmptyMaxWidth, KeyValueRow, SparklineHeight                                                        float32
+	SparklineStroke, MeterHeight, IconXs, SegmentedItem, LatencyWarn, LatencyBad                                                     float32
+	TableNameMinWidth, SparklineDotRadius, SparklineHaloRadius, MeterWarnRatio, MeterCriticalRatio, McpTableMinWidth                 float32
+	McpNameColumn, McpBadgeColumn, McpScopeColumn, McpTimeColumn, McpKeysColumn, McpAuditTimeColumn                                  float32
+	McpAuditKeyColumn, McpAuditConnectionColumn, McpAuditActionColumn, McpAuditStatusColumn, McpAuditDurationColumn, McpPolicyModal  float32
+	McpKeyModal, McpDialog, McpDrawerMinWidth, McpDrawerWidth, McpMainMinWidth, McpRuleModeWidth                                     float32
+	GatewayEndMinWidth, GatewayHopMinWidth, GatewaySummaryWidth, GatewayArrowHeight                                                  float32
+	ManagedLabelWidth, ManagedPortWidth, ExtensionIcon, ExtensionGlyph, StepperWidth, EmptyIcon, TLSGuideWidth, UpdateNotesMaxHeight float32
+	McpApprovalMinWidth, McpApprovalKeyWidth, McpDiffHeight                                                                          float32
+	McpPermissionColumn, McpSessionListWidth                                                                                         float32
 }
 
 type (
@@ -234,7 +262,7 @@ type (
 )
 
 type Opacities struct {
-	WindowTint, TitlebarTint, InactivePaneTint, DragSource, LiftStackBack, Hidden               float32
+	WindowTint, TitlebarTint, DragSource, LiftStackBack, Hidden                                 float32
 	LiveBeatScale, PaneCloseScale, DropEdgeRatio, PaneActionTint, RevealFrom, PopoverEnterScale float32
 	SplitDefaultRatio, Disabled, ModalEnterScale, ModalExitScale, SparklineFill, SparklineHalo  float32
 	CardFrosted, SidebarFrosted                                                                 float32
@@ -260,6 +288,7 @@ type (
 
 type Semantic struct {
 	Color   Colors
+	Space   Spacing
 	Radius  Radii
 	Size    Sizes
 	Font    Typography
@@ -384,6 +413,7 @@ func buildSemantic(dark bool) Semantic {
 			Keycap: ColorsKeycap{InkBg: wht(0x29), InkText: wht(0xbf), AccentBg: blk(0x33), DangerBg: blk(0x33)},
 			Toast:  ColorsToast{Action: RadixDark.Blue[10], Ok: RadixDark.Green[10], Error: RadixDark.Red[10], Warning: RadixDark.Amber[10]},
 		},
+		Space: Spacing{XS: SpaceXS, SM: SpaceSM, MD: SpaceMD, LG: SpaceLG, XL: SpaceXL, XXL: SpaceXXL, XXXL: SpaceXXXL},
 		Radius: Radii{
 			Window: 16, Card: 12, Pane: 12, Lift: 12, RailButton: 8, DropZone: 8, Control: 8, ControlSm: 6,
 			Chip: 4, Keycap: 4, Bar: 4, Pill: 20, Badge: 20, Hair: 2, Popover: 12,
@@ -392,17 +422,17 @@ func buildSemantic(dark bool) Semantic {
 			Hairline: 0.5, Divider: 1, FocusRing: 1.5, Dot: 7, DotSm: 6, DotHalo: 3, Icon: 16, IconMd: 15,
 			IconSm: 14, IconStroke: 1.75, ControlXs: 22, ControlSm: 24, ControlMd: 26, Control: 28, ControlLg: 30, RailButton: 34,
 			Titlebar: 44, Rail: 52, Sider: 236, PaneHeader: 36, StatusBar: 34, PaneStatusBar: 32, ListRow: 30, FileHeader: 40,
-			GroupRow: 30, OsLogo: 26, OsGlyph: 15, Progress: 5, ProgressThin: 2, FadeExtent: 24, StatsPanel: 204, AutoScrollZone: 48,
+			GroupRow: 28, OsLogo: 26, OsGlyph: 15, Progress: 5, ProgressThin: 2, FadeExtent: 24, StatsPanel: 204, AutoScrollZone: 48,
 			SeparatorShort: 12, WindowWidth: 1180, WindowHeight: 780, WindowMinWidth: 1000, WindowMinHeight: 640, TrafficLightY: 17,
 			SiderMinWidth: 236, SiderMaxWidth: 320, PaneMinWidth: 280, PaneMinHeight: 160, DragPreviewWidth: 220, DragPreviewHeight: 140,
-			TabDetachDistance: 8, DragGrabX: 30, DragGrabY: 18, DividerHandleWidth: 3, DividerHandleHeight: 28, DividerKeyboardStep: 8,
+			TabDetachDistance: 8, DragGrabX: 30, DragGrabY: 18, DividerHandleWidth: 3, DividerHandleHeight: 28, DividerKeyboardStep: 8, ResizeKeyboardStep: 10,
 			PreviewInset: 4, PaneActionRevealPadding: 40, HostDialogWidth: 340, GroupDialogWidth: 320, PortFieldWidth: 90, DialogTitleSize: 18,
-			TabContentHeight: 20, TabStripHeight: 36, TabDragHandleInset: 30, TabTitleOffset: -1.5, TabCountOffset: -0.5, ScrollbarMinThumb: 24,
-			ScrollbarRevealZone: 24, StatsChartHeight: 44, StatsSectionGap: 18, PaneMetricsMinWidth: 380, PaneMetricsNetMinWidth: 560,
+			TabContentHeight: 20, TabTitleMaxWidth: 164, TabStripHeight: 36, TabDragHandleInset: 30, TabTitleOffset: -1.5, TabCountOffset: -0.5, ScrollbarWidth: 6, ScrollbarMinThumb: 24,
+			ScrollbarRevealZone: 24, StatsChartHeight: 44, StatsSectionGap: SpaceLG, PaneMetricsMinWidth: 380, PaneMetricsNetMinWidth: 560,
 			StatsNetChartHeight: 20, StatsValueLarge: 28, StatsSkeletonLine: 10, BellIcon: 13, CatalogRowHeight: 40, PaneMinLocal: 320,
 			PaneMinRemote: 420, Popover: 384, TrayPanel: 300, TraySessionListMaxHeight: 180, DockHeader: 42, DockRow: 50, TabSpinner: 10,
-			FileToolbar: 44, FileCompactWidth: 720, FileSearchWidth: 160, FileSizeWidth: 80, FileDateWidth: 140, FilePermissionsWidth: 100,
-			FileOwnerWidth: 90, TransferProgressWidth: 180, TransferSpeedWidth: 120, TransferStatusWidth: 80, SplitGripHeight: 32,
+			FileToolbar: 44, FileRow: 28, FileCompactWidth: 720, FileSearchWidth: 160, FileSizeWidth: 80, FileDateWidth: 140, FilePermissionsWidth: 100,
+			FileOwnerWidth: 90, TransferProgressWidth: 180, TransferSpeedWidth: 120, TransferStatusWidth: 80, SplitGripWidth: SpaceXS, SplitGripHeight: 32,
 			FileNameMinWidth: 100, TransferDockMaxRows: 5, TooltipMaxWidth: 320, PreviewLineHeight: 6, PreviewLineLong: 0.78, PreviewLineMedium: 0.6,
 			PreviewLineShort: 0.45, Modal: 560, FormLabel: 72, SettingsContent: 720, ModalTopRatio: 0.12, ModalTopMin: 72, ModalIconTile: 32,
 			InputMonoSize: 12, FormErrorIcon: 12, TestSpinner: 13, CollapseChevron: 12, CollapseChevronRotate: 90, SwitchWidth: 32,
@@ -410,12 +440,15 @@ func buildSemantic(dark bool) Semantic {
 			SchemePreviewFont: 10, SchemePreviewLineHeight: 16, ThemeAspect: 1.6, AccentSwatch: 20, AccentRing: 1.5, AccentRingGap: 2,
 			CredentialModal: 420, SettingsSelect: 220, SettingsNumber: 64, SettingsShortcut: 176, Keycap: 18, ButtonLarge: 32, BadgeSmall: 18,
 			BadgeMedium: 20, Check: 14, RadioDot: 4.5, PanelHeader: 46, Toast: 340, EmptyMaxWidth: 220, KeyValueRow: 22, SparklineHeight: 34,
-			SparklineStroke: 1.5, MeterHeight: 4, IconXs: 12, SegmentedItem: 24, LatencyWarn: 150, LatencyBad: 400, TableNameMinWidth: 160,
+			SparklineStroke: 1.5, MeterHeight: 4, IconXs: 12, LatencyWarn: 150, LatencyBad: 400, TableNameMinWidth: 160,
 			SparklineDotRadius: 2.5, SparklineHaloRadius: 5, MeterWarnRatio: 0.7, MeterCriticalRatio: 0.9, McpTableMinWidth: 1024,
 			McpNameColumn: 210, McpBadgeColumn: 86, McpScopeColumn: 130, McpTimeColumn: 150, McpKeysColumn: 115, McpAuditTimeColumn: 72,
 			McpAuditKeyColumn: 148, McpAuditConnectionColumn: 120, McpAuditActionColumn: 96, McpAuditStatusColumn: 104, McpAuditDurationColumn: 56,
 			McpPolicyModal: 720, McpKeyModal: 680, McpDialog: 440, McpDrawerMinWidth: 340, McpDrawerWidth: 500, McpMainMinWidth: 360,
-			McpRuleModeWidth: 120, McpPermissionColumn: 76,
+			GatewayEndMinWidth: 72, GatewayHopMinWidth: 96, GatewaySummaryWidth: 384, GatewayArrowHeight: 10,
+			ManagedLabelWidth: 105, ManagedPortWidth: 82, ExtensionIcon: 32, ExtensionGlyph: 20, StepperWidth: 20, EmptyIcon: 28, TLSGuideWidth: 380, UpdateNotesMaxHeight: 280,
+			McpApprovalMinWidth: 610, McpApprovalKeyWidth: 170, McpDiffHeight: 166,
+			McpRuleModeWidth: 120, McpPermissionColumn: 76, McpSessionListWidth: 276,
 		},
 		Font: Typography{
 			Family:     TypographyFamily{Ui: "system-ui", Mono: "JetBrains Mono, Menlo, monospace"},
@@ -460,7 +493,7 @@ func buildSemantic(dark bool) Semantic {
 			PaneActionBlur: 4, PaneRevealBlur: 8, PopupBlur: 12, ModalBlur: 4,
 		},
 		Opacity: Opacities{
-			WindowTint: 0.18, TitlebarTint: 0.92, InactivePaneTint: 0.04, DragSource: 0.4, LiftStackBack: 0.8, Hidden: 0,
+			WindowTint: 0.18, TitlebarTint: 0.92, DragSource: 0.4, LiftStackBack: 0.8, Hidden: 0,
 			LiveBeatScale: 1.35, PaneCloseScale: 0.97, DropEdgeRatio: 0.3, PaneActionTint: 0.9, RevealFrom: 0.6, PopoverEnterScale: 0.96,
 			SplitDefaultRatio: 0.5, Disabled: 0.4, ModalEnterScale: 0.96, ModalExitScale: 0.98, SparklineFill: 0.2, SparklineHalo: 0.18,
 			CardFrosted: 1, SidebarFrosted: 1,
@@ -481,6 +514,7 @@ func buildSemantic(dark bool) Semantic {
 			Drag: MotionDrag{LiftScale: 1.03, AutoScrollMax: 900, AutoScrollZone: 48, StandardScale: 1.02, StandardRotation: -0.6},
 		},
 	}
+	s.Size.SegmentedItem = s.Size.Control - 2*s.Space.XS
 	if !dark {
 		return s
 	}
@@ -513,7 +547,7 @@ func buildSemantic(dark bool) Semantic {
 	}
 	c.Danger.OnTitleTab, c.Protocol.FtpBg = r.Red[11], r.Gray[3]
 	c.Scrim, c.Keycap.InkText, c.Toast.Action = blk(0x73), wht(0xd9), RadixDark.Blue[11]
-	s.Opacity.InactivePaneTint, s.Opacity.CardFrosted, s.Opacity.SidebarFrosted = 0.14, 1, 1
+	s.Opacity.CardFrosted, s.Opacity.SidebarFrosted = 1, 1
 	s.Shadow.Window = Shadow{sh(0, 0, 0.5, wht(0x24)), sh(24, 60, 0, blk(0x80)), sh(4, 14, 0, blk(0x4c))}
 	s.Shadow.Card = nil
 	s.Shadow.PaneOutline = Shadow{shi(0, 0, 0.5, wht(0x1a))}
@@ -546,7 +580,7 @@ type Theme struct {
 
 // New builds a theme from a semantic tier, syncing pane defaults from semantic colors.
 func New(name string, dark bool, s Semantic) *Theme {
-	s.Color.Pane = ColorsPane{KbdText: s.Color.Text.Secondary, CursorRing: s.Color.Text.Secondary, BellText: s.Color.Warning.Text}
+	s.Color.Pane = ColorsPane{KbdText: s.Color.Text.Secondary, BellText: s.Color.Warning.Text}
 	return &Theme{Name: name, IsDark: dark, Semantic: s}
 }
 
@@ -638,12 +672,15 @@ func (t *Theme) PopupActionFills(translucent bool) (hover, pressed color.NRGBA) 
 	return RadixLightAlpha.Gray[3], RadixLightAlpha.Gray[4]
 }
 
-func (t *Theme) OSLogoBg(brand color.NRGBA) color.NRGBA {
-	mix := 0.09
+func (t *Theme) OSLogoTint() float64 {
 	if t.IsDark {
-		mix = 0.18
+		return 0.18
 	}
-	return Mix(t.Color.Surface.Card, brand, mix)
+	return 0.09
+}
+
+func (t *Theme) OSLogoBg(brand color.NRGBA) color.NRGBA {
+	return Mix(t.Color.Surface.Card, brand, t.OSLogoTint())
 }
 
 func Hex(s string) color.NRGBA {

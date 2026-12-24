@@ -1220,7 +1220,7 @@
   "messageUnableToRetrieveHostInformation3": "Unable to retrieve host information: ",
   "messageFollowsTheFocusedTerminal": "Follows the focused terminal",
   "messageAverageLoadOverAndMinutes": "Average load over 1, 5, and 15 minutes",
-  "messageLoad": "Load 1 · 5 · 15",
+  "messageLoad": "Load 1/5/15",
   "messageTwoSamplesAreRequiredToEstablishABaseline": "Two samples are required to establish a baseline",
   "messageCpuUsageTrend": "CPU usage trend",
   "messageAboutMinutes": "About 2 minutes · 0–%.0f%%",

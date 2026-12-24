@@ -15,6 +15,9 @@ import (
 	"github.com/zeroy1024/Burrow/desktop/internal/vt"
 )
 
+// The live grid, plain transcript and both drag previews must share the same inset.
+const terminalInset = theme.TerminalInset
+
 func (v *View) terminals(c *ui.Context, size ui.Point) {
 	t := v.tokens()
 	area := ui.Box(c).Key("terminals").Grow(1).MinWidth(0).MinHeight(0).Bind(&v.workArea)
@@ -222,7 +225,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 		v.syncSSHTerminal(session)
 	}
 	multiple := count > 1
-	colors := v.terminalViewColors(c, s, session, multiple)
+	colors := v.terminalViewColors(c, s, session)
 	surface := v.terminalSurface(colors.ChromeBackground)
 
 	h := session.endpoint
@@ -230,7 +233,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	if multiple {
 		headerHeight = surface.Size.PaneHeader
 	}
-	topPadding, bottomPadding := headerHeight+vt.TopInset(headerHeight, 8), surface.Size.PaneStatusBar+8
+	topPadding, bottomPadding := headerHeight+vt.TopInset(headerHeight, terminalInset), surface.Size.PaneStatusBar+terminalInset
 	v.paneMotion(c, pane, tab, placement)
 	focused := tab.Focused == session
 	if animate := v.deps.AnimateStartupPane; animate != nil {
@@ -252,7 +255,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 			session.contentWidth, session.contentHeight = rect.W, rect.H
 		}
 		if session.terminal == nil && session.desktop == nil {
-			grid := vt.NewLayout(rect.W, rect.H, headerHeight, surface.Size.PaneStatusBar, 8, v.cellWidth, prefs.LineHeight)
+			grid := vt.NewLayout(rect.W, rect.H, headerHeight, surface.Size.PaneStatusBar, terminalInset, v.cellWidth, prefs.LineHeight)
 			session.columns, session.rows = grid.Columns, grid.Rows
 		}
 	}
@@ -312,14 +315,14 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	})
 	hovered := paneSurface.Hovered()
 	appearance := uikit.PaneVisualStyle(pane, focused, hovered, multiple, surface)
-	colors = shellPaneColors(pane, s, colors, surface.Opacity.InactivePaneTint, appearance.Inactive)
 	background := uikit.Color(colors.ChromeBackground)
 	translucent := v.translucencyEnabled() && !c.Preferences().HighContrast
 	var card, chrome ui.Element
 	paneSurface.Children(func() {
 		// Remote desktop surfaces already manage their own tiled GPU textures;
 		// skip the redundant pane-sized offscreen .Cache() layer.
-		card = uikit.TerminalPaneCard(c, surface.Radius.Pane, colors, !animatingBounds && session.desktop == nil)
+		composite := uikit.CompositeTerminalPane(animatingBounds, session.desktop != nil)
+		card = uikit.TerminalPaneCard(c, surface.Radius.Pane, colors, composite)
 		uikit.StylePaneFocus(paneSurface, card, paneProps)
 		var output ui.Element
 		var overlay func(*ui.Painter, ui.Rect)
@@ -332,7 +335,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 				if session.desktop != nil {
 					v.desktopSurface(c.Key("desktop"), tab, session, headerHeight, surface.Size.PaneStatusBar, rect, frozen)
 				} else if session.terminal != nil {
-					output, overlay = v.sshTerminalView(c.Key("live-output"), session, headerHeight, surface.Size.PaneStatusBar, 8, background)
+					output, overlay = v.sshTerminalView(c.Key("live-output"), session, headerHeight, surface.Size.PaneStatusBar, terminalInset, background)
 					output.Absolute().Left(0).Top(0).Size(session.contentWidth, session.contentHeight)
 					if animatingBounds {
 						output.Cache()
@@ -341,7 +344,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 					// Scrollbars decorates this same scroll node without replacing its handle.
 					output := ui.Scroll(c.Key("output")).Fill().MinWidth(0).MinHeight(0).
 						Bind(&session.focus).Focusable().FocusRing(false).
-						TrackScroll(&scroll.Offset).Padding(topPadding, 8, bottomPadding, 8).Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
+						TrackScroll(&scroll.Offset).Padding(topPadding, terminalInset, bottomPadding, terminalInset).Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
 						TextColor(uikit.Color(colors.Foreground)).SelectionColor(uikit.Color(colors.Selection)).Cache().
 						OnClick(func() { v.focusSession(tab, session) })
 					if animatingBounds {
@@ -354,7 +357,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 						session.focusPending = false
 					}
 					output.Children(func() {
-						v.terminalLines(c, session, focused, colors, surface)
+						v.terminalLines(c, session, colors)
 					})
 					// The scrollbar owns the node's input handler, so Enter rides on its hook.
 					vt.PaneScrollbar(c, card, output, scroll, locales.T("messageTerminalScrollbar"), surface, func(ev ui.InputEvent) bool {
@@ -387,12 +390,12 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 			if multiple {
 				// A shared drag ancestor lets the title and bell keep their own hover targets.
 				header = uikit.PaneHeader(c, uikit.HeaderProps{Key: "identity", Density: uikit.DensityCompact, Surface: surface}).Root.
-					Absolute().Top(0).Left(0).Padding(0, 0, 0, 14).Label(locales.T("messageDragPane") + h.Name).
+					Absolute().Top(0).Left(0).PaddingEnd(0).Label(locales.T("messageDragPane") + h.Name).
 					OnClick(func() { v.focusSession(tab, session) })
 				v.paneDragHandle(c, header, paneTransfer{tab: tab, session: session})
 				header.Children(func() {
 					content := ui.Row(c).Key("drag-header-content").Grow(1).MinWidth(0).
-						FillHeight().AlignItems(ui.Center).Gap(7)
+						FillHeight().AlignItems(ui.Center).Gap(surface.Space.SM)
 					if header.Dragging() {
 						// The SDK redraws the drag source with root opacity ignored.
 						// Hide its content instead, leaving our one card preview visible.
@@ -410,13 +413,14 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 					})
 				})
 			}
+			actionStride := surface.Size.ControlXs + surface.Space.XS
 			actionsWidth := surface.Size.ControlXs
 			if multiple {
-				actionsWidth = 3*surface.Size.ControlXs + 2*2
+				actionsWidth += 2 * actionStride
 			}
 			actions := uikit.PaneActions(c, actionsWidth, surface)
 			x, y, over := paneSurface.PointerPosition()
-			inActionBand := x >= paneSurface.Bounds().W-actionsWidth-surface.Size.PaneActionRevealPadding && y <= surface.Size.PaneHeader+8
+			inActionBand := x >= paneSurface.Bounds().W-actionsWidth-surface.Size.PaneActionRevealPadding && y <= surface.Size.PaneHeader+surface.Space.SM
 			nearActions := over && inActionBand
 			var keyboardFocus bool
 			bounds := pane.Bounds()
@@ -448,14 +452,14 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 					animation := uikit.Anim(c, t.Motion.Duration.Focus, v.motion(c))
 					expand := uikit.PaneIconButton(c.Key("pane-zoom"), label+h.Name, icon, surface, uikit.PaneIconButtonProps{
 						IconTransition: &ui.ContentTransition{Animation: &animation},
-					}).Absolute().Top(0).Left(surface.Size.ControlXs+2).Size(surface.Size.ControlXs, surface.Size.ControlSm)
+					}).Absolute().Top(0).Left(actionStride).Size(surface.Size.ControlXs, surface.Size.ControlSm)
 					keyboardFocus = keyboardFocus || expand.FocusVisible()
 					expand.OnClick(func() {
 						v.togglePaneZoom(c, tab, session)
 					})
 					closeBtn := uikit.PaneIconButton(c, locales.T("messageClosePane2")+h.Name, uikit.IconSVG(uikit.IconClose), surface, uikit.PaneIconButtonProps{
 						Shortcut: closeShortcut,
-					}).Absolute().Top(0).Left(2*(surface.Size.ControlXs+2)).Size(surface.Size.ControlXs, surface.Size.ControlSm)
+					}).Absolute().Top(0).Left(2*actionStride).Size(surface.Size.ControlXs, surface.Size.ControlSm)
 					keyboardFocus = keyboardFocus || closeBtn.FocusVisible()
 					closeBtn.OnClick(func() { v.requestClosePane(tab, session) })
 				}
@@ -478,7 +482,7 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 				}
 			}
 			if multiple {
-				header.Right(8 + (actionsWidth+10)*actionVisibility)
+				header.Right(surface.Space.SM + (actionsWidth+surface.Space.SM)*actionVisibility)
 			}
 			uikit.PaneFooter(c, uikit.FooterProps{Key: "status", Surface: surface}).Absolute().Bottom(0).Left(0).Right(0).
 				PassThrough().Children(func() {
@@ -500,78 +504,6 @@ func (v *View) terminalPane(c *ui.Context, tab *workspaceTab, placement panePlac
 	return pane
 }
 
-type shellBackgroundKey struct {
-	ansi            [16]color.NRGBA
-	background, ink color.NRGBA
-	darken          float32
-}
-
-type shellBackgroundCache struct {
-	key      shellBackgroundKey
-	inactive color.NRGBA
-}
-
-func shellPaneColors(surface ui.Element, scheme *termtheme.Scheme, colors uikit.TerminalColors, shade, inactive float32) uikit.TerminalColors {
-	if inactive == 0 || colors.Background.A != 255 || colors.KeepBackground {
-		// Preserve the contrast of custom text against the original backdrop.
-		return colors
-	}
-	var ansi [16]color.NRGBA
-	if scheme != nil {
-		ansi = scheme.ANSI
-	}
-	key := shellBackgroundKey{ansi: ansi, background: colors.Background, ink: colors.Foreground, darken: shade}
-	cached := ui.Local(surface, "inactive-shell-background", func() shellBackgroundCache { return shellBackgroundCache{} })
-	if cached.key != key {
-		cached.key = key
-		cached.inactive = inactiveShellBackground(key)
-	}
-	colors.Background = theme.Mix(colors.Background, cached.inactive, float64(inactive))
-	colors.ChromeBackground = colors.Background
-	return colors
-}
-
-func inactiveShellBackground(key shellBackgroundKey) color.NRGBA {
-	// Some ANSI colors already have low contrast by design. Protect the
-	// normal foreground and those ANSI colors that are readable today.
-	const minimum = 4.5
-	foregroundMinimum := min(minimum, theme.Contrast(key.ink, key.background))
-	var readable [16]color.NRGBA
-	count := 0
-	for _, ink := range key.ansi {
-		if theme.Contrast(ink, key.background) >= minimum {
-			readable[count] = ink
-			count++
-		}
-	}
-	black := color.NRGBA{A: 255}
-	ok := func(bg color.NRGBA) bool {
-		if theme.Contrast(key.ink, bg) < foregroundMinimum {
-			return false
-		}
-		for _, ink := range readable[:count] {
-			if theme.Contrast(ink, bg) < minimum {
-				return false
-			}
-		}
-		return true
-	}
-	limit := float64(key.darken)
-	if darkened := theme.Mix(key.background, black, limit); ok(darkened) {
-		return darkened
-	}
-	low, high := 0.0, limit
-	for range 8 {
-		amount := (low + high) / 2
-		if ok(theme.Mix(key.background, black, amount)) {
-			low = amount
-		} else {
-			high = amount
-		}
-	}
-	return theme.Mix(key.background, black, low)
-}
-
 func terminalActivity(c *ui.Context, session *remoteSession, surface *theme.Theme) {
 	if session.hasNewOutput {
 		uikit.ActivityBadge(c.Key(uikit.ActivityNewOutput), uikit.ActivityNewOutput, surface)
@@ -581,16 +513,12 @@ func terminalActivity(c *ui.Context, session *remoteSession, surface *theme.Them
 	}
 }
 
-func (v *View) terminalCursor(c *ui.Context, session *remoteSession, focused bool, text string, surface *theme.Theme) {
+func (v *View) terminalCursor(c *ui.Context, session *remoteSession) {
 	prefs, scheme := v.terminalPrefs, v.sessionScheme(session)
 	width := v.terminalCellWidth()
 	height := min(prefs.LineHeight, prefs.FontSize+termtheme.CursorHeightPadding)
 	cursor := ui.Box(c).Key("terminal-cursor").Size(width, height).Shrink(0).
 		Radius(termtheme.CursorRadius).Margin(0, 0, termtheme.CursorBottomInset, 0).Unselectable()
-	if !focused {
-		cursor.InsetShadow(0, 0, 0, termtheme.CursorOutlineWidth, uikit.Color(surface.Color.Pane.CursorRing))
-		return
-	}
 	cursor.Children(func() {
 		mark := ui.Box(c).Absolute().Left(0).Bottom(0).Background(uikit.Color(scheme.Cursor))
 		switch prefs.CursorShape {
@@ -599,9 +527,7 @@ func (v *View) terminalCursor(c *ui.Context, session *remoteSession, focused boo
 		case termtheme.CursorUnderline:
 			mark.Size(width, termtheme.CursorUnderlineSize)
 		default:
-			mark.Size(width, height).Children(func() {
-				ui.Text(c, text).TextColor(uikit.Color(scheme.CursorText)).SingleLine()
-			})
+			mark.Size(width, height)
 		}
 	})
 	if !prefs.CursorBlink {
@@ -618,23 +544,12 @@ func (v *View) terminalCursor(c *ui.Context, session *remoteSession, focused boo
 	c.After(interval - phase%interval)
 }
 
-func (v *View) sessionScheme(session *remoteSession) *termtheme.Scheme {
-	if session != nil && session.endpoint.SSH != nil && session.endpoint.SSH.TermScheme != "" {
-		return termtheme.Resolve(termtheme.ParseMode(session.endpoint.SSH.TermScheme), v.tokens().IsDark)
-	}
-	return termtheme.Current()
-}
-
-func (v *View) terminalViewColors(c *ui.Context, scheme *termtheme.Scheme, session *remoteSession, protectText bool) uikit.TerminalColors {
+func (v *View) terminalViewColors(c *ui.Context, scheme *termtheme.Scheme, session *remoteSession) uikit.TerminalColors {
 	translucent := v.translucencyEnabled()
 	colors := uikit.ResolveTerminalColors(scheme, v.terminalPrefs.Background, translucent)
 	if live := session.terminal; live != nil && !c.WindowHidden() {
-		native, keepBackground := live.view.PaneBackground(c.Now(), protectText, v.reduceMotion(c))
+		native := live.view.PaneBackground(c.Now(), v.reduceMotion(c))
 		colors = colors.WithBackground(color.NRGBA{R: native.R, G: native.G, B: native.B, A: native.A}, translucent)
-		colors.KeepBackground = keepBackground
-	} else if protectText {
-		colors.KeepBackground = vt.TranscriptNeedsOriginalBackground(session.transcript, scheme) ||
-			vt.TranscriptNeedsOriginalBackground(session.output, scheme)
 	}
 	return colors
 }
@@ -659,19 +574,19 @@ func reconnectHint(session *remoteSession) []vt.TextLine {
 	if len(session.transcript) == 0 && len(session.output) == 0 {
 		return []vt.TextLine{
 			{{Text: locales.T("messageSessionRestoredNotConnectedYet")}},
-			{{Text: fmt.Sprintf(locales.T("messagePressEnterToConnectTo"), session.loginLabel()), Dim: true}},
+			{{Text: fmt.Sprintf(locales.T("messagePressEnterToConnectTo"), session.loginLabel())}},
 		}
 	}
-	return []vt.TextLine{{{Text: locales.T("messagePressEnterToReconnect"), Dim: true}}}
+	return []vt.TextLine{{{Text: locales.T("messagePressEnterToReconnect")}}}
 }
 
-func (v *View) terminalLines(c *ui.Context, session *remoteSession, focused bool, colors uikit.TerminalColors, surface *theme.Theme) {
+func (v *View) terminalLines(c *ui.Context, session *remoteSession, colors uikit.TerminalColors) {
 	h := session.endpoint
 	scheme, prefs := v.sessionScheme(session), v.terminalPrefs
 	style := vt.TextStyle{Background: uikit.Color(colors.ChromeBackground), BoldIsBright: prefs.BoldIsBright}
 	column := ui.Column(c).FillWidth().MinWidth(0).Selectable().SelectionColor(uikit.Color(scheme.SelectionBg))
 	if session.contentWidth > 0 {
-		column.Width(max(1, session.contentWidth-2*8)).Shrink(0)
+		column.Width(max(1, session.contentWidth-2*terminalInset)).Shrink(0)
 	}
 	// Native text selection owns keyboard focus. Sync the pane without moving
 	// that focus to the scroll view, which would hide the selection.
@@ -685,7 +600,7 @@ func (v *View) terminalLines(c *ui.Context, session *remoteSession, focused bool
 	}
 	selected := vt.Selection(column)
 	lineView := func(line vt.TextLine) {
-		paragraph := ui.RichText(c).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
+		paragraph := vt.RichText(c).FillWidth().MinWidth(0).FixedLineHeight(prefs.LineHeight).Shrink(0)
 		selection := selected[paragraph.ID()]
 		spans := vt.Spans(line, scheme, style, selection.Start, selection.End)
 		paragraph.Children(func() { ui.RichText(c, spans...) })
@@ -703,12 +618,12 @@ func (v *View) terminalLines(c *ui.Context, session *remoteSession, focused bool
 			}
 			// The last hint line takes the cursor, as a shell prompt does.
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.End).Children(func() {
-				paragraph := ui.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight)
+				paragraph := vt.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight)
 				selection := selected[paragraph.ID()]
 				paragraph.Children(func() {
 					ui.RichText(c, vt.Spans(hint[len(hint)-1], scheme, style, selection.Start, selection.End)...)
 				})
-				v.terminalCursor(c, session, focused, " ", surface)
+				v.terminalCursor(c, session)
 			})
 			return
 		}
@@ -721,12 +636,12 @@ func (v *View) terminalLines(c *ui.Context, session *remoteSession, focused bool
 				{Text: ":/srv/app", Foreground: vt.IndexedColor(4), Bold: true},
 				{Text: "# "},
 			}
-			paragraph := ui.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight)
+			paragraph := vt.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight)
 			selection := selected[paragraph.ID()]
 			paragraph.Children(func() {
 				ui.RichText(c, vt.Spans(prompt, scheme, style, selection.Start, selection.End)...)
 			})
-			v.terminalCursor(c, session, focused, " ", surface)
+			v.terminalCursor(c, session)
 		})
 	})
 }
@@ -743,7 +658,7 @@ func terminalDragViewportFor(tab *workspaceTab, session *remoteSession, surface 
 	return terminalDragViewport{
 		Width:      session.contentWidth,
 		BodyHeight: session.contentHeight - headerHeight - surface.Size.PaneStatusBar,
-		TopInset:   vt.TopInset(headerHeight, 8),
+		TopInset:   vt.TopInset(headerHeight, terminalInset),
 		ScrollY:    min(session.scroll.Offset.Y, session.scroll.Offset.MaxY),
 	}
 }
@@ -771,10 +686,10 @@ func (v *View) terminalDragContents(c *ui.Context, session *remoteSession, viewp
 			Scale(scale, scale).TransformOrigin(0, 0).Clip().PassThrough().
 			Font(strings.Join(prefs.FontFamily, ", ")).FontSize(prefs.FontSize).
 			TextColor(uikit.Color(colors.Foreground)).Children(func() {
-			ui.Column(c).Absolute().Left(8).Top(viewport.TopInset - viewport.ScrollY).
-				Width(sourceWidth - 2*8).MinWidth(0).Shrink(0).PassThrough().Children(func() {
+			ui.Column(c).Absolute().Left(terminalInset).Top(viewport.TopInset - viewport.ScrollY).
+				Width(sourceWidth - 2*terminalInset).MinWidth(0).Shrink(0).PassThrough().Children(func() {
 				lineView := func(line vt.TextLine) {
-					paragraph := ui.RichText(c).FillWidth().MinWidth(0).
+					paragraph := vt.RichText(c).FillWidth().MinWidth(0).
 						FixedLineHeight(prefs.LineHeight).Shrink(0).PassThrough()
 					paragraph.Children(func() {
 						ui.RichText(c, vt.Spans(line, scheme, style, 0, 0)...).PassThrough()
@@ -799,7 +714,7 @@ func (v *View) terminalDragContents(c *ui.Context, session *remoteSession, viewp
 						{Text: ":/srv/app", Foreground: vt.IndexedColor(4), Bold: true},
 						{Text: "# "},
 					}
-					ui.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight).PassThrough().
+					vt.RichText(c).MinWidth(0).Shrink(1).FixedLineHeight(prefs.LineHeight).PassThrough().
 						Children(func() {
 							ui.RichText(c, vt.Spans(prompt, scheme, style, 0, 0)...).PassThrough()
 						})

@@ -25,12 +25,12 @@ func Badge(c *ui.Context, text string, props BadgeProps) ui.Element {
 	if props.Surface != nil {
 		t = props.Surface
 	}
-	height, font, padding := t.Size.BadgeSmall, t.Font.Size.Caption, float32(7)
+	height, font := t.Size.BadgeSmall, t.Font.Size.Caption
 	if props.Size == SizeMd || props.Size == SizeLg {
-		height, font, padding = t.Size.BadgeMedium, t.Font.Size.Footnote, 8
+		height, font = t.Size.BadgeMedium, t.Font.Size.Footnote
 	}
 	background, ink, dot := BadgeColors(t, props.Tone)
-	return ui.Row(c).Height(height).Shrink(0).Padding(0, padding).Gap(5).AlignItems(ui.Center).
+	return ui.Row(c).Height(height).Shrink(0).PaddingX(t.Space.SM).Gap(t.Space.XS).AlignItems(ui.Center).
 		Radius(t.Radius.Pill).Background(Color(background)).TextColor(Color(ink)).Children(func() {
 		if props.Dot {
 			ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Radius.Pill).Background(Color(dot)).PassThrough()
@@ -86,7 +86,7 @@ func Count(c *ui.Context, count int, props CountProps) ui.Element {
 	e := ui.Text(c, label).FontFeatures("tnum").SingleLine().PassThrough()
 	switch props.Style {
 	case CountAccent:
-		e.Height(t.Size.Keycap).MinWidth(t.Size.Keycap).Padding(0, 4).Radius(t.Radius.Pill).
+		e.Height(t.Size.Keycap).MinWidth(t.Size.Keycap).PaddingX(t.Space.XS).Radius(t.Radius.Pill).
 			FontSize(t.Font.Size.Caption).FixedLineHeight(t.Size.Keycap).TextAlign(ui.Center).
 			Background(Color(t.Color.Accent.Solid)).TextColor(Color(t.Color.Text.OnAccent))
 	case CountInline:
@@ -157,14 +157,14 @@ func ActivityBadge(c *ui.Context, kind ActivityBadgeKind, surface *theme.Theme) 
 	if surface != nil {
 		t = surface
 	}
-	badge := ui.Row(c).Shrink(0).Padding(2, 7, 2, 6).Radius(t.Radius.Badge)
+	badge := ui.Row(c).Shrink(0).Height(t.Size.BadgeSmall).PaddingX(t.Space.SM).AlignItems(ui.Center).Radius(t.Radius.Badge)
 	if kind == ActivityBell {
 		return Tip(c, badge.Label(locales.T("messageSessionBell")), locales.T("messageSessionBell")).
 			Background(Color(t.Color.Warning.Tint14)).Children(func() {
 			ui.Icon(c, IconSVG(IconBell)).Size(t.Size.BellIcon, t.Size.BellIcon).TextColor(Color(t.Color.Pane.BellText)).PassThrough()
 		})
 	}
-	return badge.Gap(4).Background(Color(t.Color.Accent.Tint10)).PassThrough().Children(func() {
+	return badge.Gap(t.Space.XS).Background(Color(t.Color.Accent.Tint10)).PassThrough().Children(func() {
 		ui.Box(c).Size(t.Size.DotSm, t.Size.DotSm).Radius(t.Radius.Pill).Background(Color(t.Color.Accent.Indicator)).PassThrough()
 		ui.Text(c, locales.T("messageNewOutput")).FontSize(t.Font.Size.Caption).TextColor(Color(t.Color.Text.Accent)).SingleLine().PassThrough()
 	})
@@ -196,10 +196,11 @@ func Banner(c *ui.Context, message string, props BannerProps) BannerResult {
 		background, ink, glyph = t.Color.Danger.Subtle, t.Color.Danger.Text, t.Color.Danger.Default
 	}
 	result := BannerResult{
-		Root: ui.Row(c).FillWidth().Shrink(0).Padding(9, 12).AlignItems(ui.Center).
-			Radius(t.Radius.RailButton).Background(Color(background)).Gap(8).Role(ui.RoleStatus).Label(message),
+		Root: ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.SM, t.Space.MD).AlignItems(ui.Center).
+			Radius(t.Radius.RailButton).Gap(t.Space.SM).Role(ui.RoleStatus).Label(message),
 		ActionIndex: -1,
 	}
+	SurfaceFill(result.Root, Color(background))
 	if props.Tone == ToneDanger {
 		announced := ui.Local(result.Root, "uikit.banner.announced", func() string { return "" })
 		if *announced != message {
@@ -257,7 +258,7 @@ type TestResultParts struct {
 
 func TestResult(c *ui.Context, state *TestState, props TestResultProps) TestResultParts {
 	p := theme.Current()
-	row := ui.Row(c).MinWidth(0).Shrink(1).Gap(6).AlignItems(ui.Center).
+	row := ui.Row(c).MinWidth(0).Shrink(1).Gap(p.Space.XS).AlignItems(ui.Center).
 		Transition(ui.ElementTransition{Duration: p.Motion.Duration.Focus, Enter: &ui.Motion{}})
 	parts := TestResultParts{Root: row}
 	shown := float32(0)
@@ -302,7 +303,7 @@ func TestResult(c *ui.Context, state *TestState, props TestResultProps) TestResu
 		} else if state.State == TestFailed {
 			stage = "failure"
 		}
-		ui.Row(c).Key(stage).MinWidth(0).Gap(6).AlignItems(ui.Center).
+		ui.Row(c).Key(stage).MinWidth(0).Gap(p.Space.XS).AlignItems(ui.Center).
 			Transition(ui.ElementTransition{Duration: p.Motion.Duration.Focus, Enter: &ui.Motion{}, Exit: &ui.Motion{}}).Children(func() {
 			if state.State == TestPending {
 				Spinner(c, SpinnerProps{Size: SizeXs, Tone: ToneSecondary, Label: locales.T("messageConnecting3"), Motion: props.Motion}).Size(p.Size.TestSpinner, p.Size.TestSpinner).Shrink(0)
@@ -336,7 +337,7 @@ func TestResultTooltip(c *ui.Context, anchor ui.Element, detail string) {
 	text := strings.Join(lines, "\n")
 	anchor.Description(text)
 	ui.TooltipBase(c, anchor, func(panel ui.Element) {
-		StyleTooltip(panel).AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, 6, 0).
+		StyleTooltip(panel).AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, t.Space.SM, 0).
 			Children(func() { ui.Text(c, text).Font(t.Font.Family.Mono).FontSize(t.Font.Size.Footnote) })
 	})
 }

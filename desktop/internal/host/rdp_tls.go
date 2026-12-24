@@ -2,6 +2,7 @@ package host
 
 import (
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/errcode"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
@@ -38,7 +39,7 @@ func (g *RDPTLSGuide) Render(c *ui.Context, motion uikit.MotionMode) bool {
 		return false
 	}
 	dialog := uikit.Modal(c.Key(g), &g.open, uikit.ModalProps{
-		Compact: true, Width: 380, Title: g.Title(), Motion: motion,
+		Compact: true, Width: theme.Current().Size.TLSGuideWidth, Title: g.Title(), Motion: motion,
 	}, func(parts uikit.ModalParts) {
 		uikit.Text(c, g.address, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).SingleLine()
 		detail := locales.T("rdpTLSGuideBody")
@@ -46,12 +47,9 @@ func (g *RDPTLSGuide) Render(c *ui.Context, motion uikit.MotionMode) bool {
 			detail = locales.T("rdpTLSResetGuide")
 		}
 		uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextSmall})
-		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			uikit.Button(c, locales.T("rdpTLSSettings"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).OnClick(func() {
-				g.jump = true
-				parts.Close()
-			})
+		parts.ActionRow(locales.T("commonCancel"), locales.T("rdpTLSSettings"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}, func() {
+			g.jump = true
+			parts.Close()
 		})
 	})
 	return dialog.Dismissed && g.jump

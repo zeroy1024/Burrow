@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	"github.com/zeroy1024/Burrow/core/domain/workspace"
 	"github.com/zeroy1024/Burrow/desktop/internal/host"
@@ -246,8 +247,8 @@ func (v *View) Render(c *ui.Context) ui.Element {
 		} else {
 			v.renderPanels(c, session)
 		}
-		minFileHeight := t.Size.FileToolbar + t.Size.ListRow + t.Size.ListRow + t.Size.StatusBar
-		v.renderTransferDock(c, ws.Bounds().H-minFileHeight-8)
+		minFileHeight := t.Size.FileToolbar + t.Size.ListRow + t.Size.FileRow + t.Size.StatusBar
+		v.renderTransferDock(c, ws.Bounds().H-minFileHeight-uikit.WorkspaceGap)
 	})
 	if v.drag != nil && !v.dragSeen {
 		drag := v.drag
@@ -304,7 +305,7 @@ func (v *View) RenderDragOverlay(c *ui.Context) {
 func (v *View) RenderTitleBar(c *ui.Context, opts TitleBarOptions) ui.Element {
 	bar := uikit.TitleBar(c)
 	if opts.Trailing == nil {
-		bar.PaddingEnd(c.TitleBar().Right + 8)
+		bar.PaddingEnd(c.TitleBar().Right + theme.SpaceSM)
 	}
 	bar.Children(func() {
 		if opts.Leading != nil {

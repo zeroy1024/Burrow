@@ -2,7 +2,9 @@ package sshview
 
 import (
 	"bytes"
+	"image/color"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -37,12 +39,20 @@ type sshColorsKey struct {
 	termScheme  string
 }
 
+// The live grid, scrollback and drag preview must use the same resolved
+// palette, including host overrides and the app's current card background.
+type sshPalette struct {
+	scheme *termtheme.Scheme
+	native nativeterm.Theme
+}
+
 type sshTerminal struct {
-	view   *vt.Terminal
-	colors nativeterm.Theme
-	font   nativeterm.Font
-	cursor termtheme.CursorShape
-	blink  bool
+	view     *vt.Terminal
+	colors   nativeterm.Theme
+	extended map[int]color.NRGBA
+	font     nativeterm.Font
+	cursor   termtheme.CursorShape
+	blink    bool
 }
 
 // The emulator consumes saved history before reading any new remote output.
@@ -124,10 +134,11 @@ func (v *View) attachTerminal(session *remoteSession, run *paneRuntime) {
 	blink := prefs.CursorBlink
 	columns, rows := stream.Size()
 	var view *vt.Terminal
-	view, err := vt.New(nativeterm.Options{
+	palette := v.sessionPalette(session)
+	view, err := vt.NewWithPalette(nativeterm.Options{
 		Conn:             transport,
 		Font:             v.sshFont(),
-		Theme:            v.sshColors(session),
+		Theme:            &palette.native,
 		Cursor:           nativeterm.CursorStyle(prefs.CursorShape),
 		NoBlink:          !blink,
 		Transparent:      true,
@@ -173,7 +184,7 @@ func (v *View) attachTerminal(session *remoteSession, run *paneRuntime) {
 			v.connectSession(session)
 			return true
 		},
-	}, columns, rows, v.invalidate)
+	}, columns, rows, v.invalidate, palette.scheme.Extended)
 	if err != nil {
 
 		run.Close()
@@ -200,11 +211,12 @@ func (v *View) attachTerminal(session *remoteSession, run *paneRuntime) {
 	})
 	session.columns, session.rows = columns, rows
 	session.terminal = &sshTerminal{
-		view:   view,
-		colors: *v.sshColors(session),
-		font:   v.sshFont(),
-		cursor: prefs.CursorShape,
-		blink:  blink,
+		view:     view,
+		colors:   palette.native,
+		extended: palette.scheme.Extended,
+		font:     v.sshFont(),
+		cursor:   prefs.CursorShape,
+		blink:    blink,
 	}
 	if previous != nil {
 		previous.view.Close()
@@ -253,6 +265,15 @@ func (v *View) sshFont() nativeterm.Font {
 }
 
 func (v *View) sshColors(session *remoteSession) *nativeterm.Theme {
+	colors := v.sessionPalette(session).native
+	return &colors
+}
+
+func (v *View) sessionScheme(session *remoteSession) *termtheme.Scheme {
+	return v.sessionPalette(session).scheme
+}
+
+func (v *View) sessionPalette(session *remoteSession) *sshPalette {
 	termScheme := ""
 	if session != nil && session.endpoint.SSH != nil {
 		termScheme = session.endpoint.SSH.TermScheme
@@ -266,14 +287,20 @@ func (v *View) sshColors(session *remoteSession) *nativeterm.Theme {
 		termScheme:  termScheme,
 	}
 	if cached, ok := v.colorCache[key]; ok {
-		cp := cached
-		return &cp
+		return cached
 	}
-	s := v.sessionScheme(session)
-	resolved := uikit.ResolveTerminalColors(s, p.Background, true)
+	s := key.termCurrent
+	if termScheme != "" {
+		s = termtheme.Resolve(termtheme.ParseMode(termScheme), key.appTheme.IsDark)
+	}
+	if p.Background == termtheme.BackgroundCard {
+		// ANSI indices can also be backgrounds. Only replace the default canvas.
+		s = s.Clone()
+		s.Background = key.appTheme.Color.Surface.Terminal
+	}
 	colors := nativeterm.Theme{
 		Foreground:    uikit.Color(s.Foreground),
-		Background:    uikit.Color(resolved.Background),
+		Background:    uikit.Color(s.Background),
 		Cursor:        uikit.Color(s.Cursor),
 		CursorText:    uikit.Color(s.CursorText),
 		Selection:     uikit.Color(s.SelectionBg),
@@ -283,21 +310,22 @@ func (v *View) sshColors(session *remoteSession) *nativeterm.Theme {
 		colors.Palette[i] = uikit.Color(value)
 	}
 	if v.colorCache == nil {
-		v.colorCache = make(map[sshColorsKey]nativeterm.Theme)
+		v.colorCache = make(map[sshColorsKey]*sshPalette)
 	} else if len(v.colorCache) >= 32 {
 		clear(v.colorCache)
 	}
-	v.colorCache[key] = colors
-	cp := colors
-	return &cp
+	palette := &sshPalette{scheme: s, native: colors}
+	v.colorCache[key] = palette
+	return palette
 }
 
 func (v *View) syncSSHTerminal(session *remoteSession) {
 	live := session.terminal
-	colors, font := v.sshColors(session), v.sshFont()
-	if *colors != live.colors {
-		live.view.SetTheme(colors)
-		live.colors = *colors
+	palette, font := v.sessionPalette(session), v.sshFont()
+	if palette.native != live.colors || !maps.Equal(palette.scheme.Extended, live.extended) {
+		live.view.SetThemeWithPalette(&palette.native, palette.scheme.Extended)
+		live.colors = palette.native
+		live.extended = palette.scheme.Extended
 	}
 	if font.Family != live.font.Family || font.Size != live.font.Size || font.LineHeight != live.font.LineHeight {
 		live.view.SetFont(font)
@@ -389,7 +417,8 @@ func showReconnectHint(session *remoteSession, newLine bool) {
 	if session == nil || session.terminal == nil || terminalRunning(session) {
 		return
 	}
-	hint := "\x1b[0;2m" + locales.T("messagePressEnterToReconnect") + "\x1b[0m"
+	// Reset remote styling so the connection action keeps the palette's contrast.
+	hint := "\x1b[0m" + locales.T("messagePressEnterToReconnect")
 	if newLine {
 		hint = "\r\n" + hint
 	}

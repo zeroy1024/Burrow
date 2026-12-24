@@ -136,15 +136,12 @@ func (v *View) renderActionModal(c *ui.Context) {
 		if !dialog.errorText.Empty() {
 			uikit.Banner(c, dialog.errorText.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
 		}
-		ui.Row(c).Key("actions").Justify(ui.End).Gap(8).Children(func() {
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			clicked = uikit.Button(c, action, uikit.ButtonProps{
-				Variant:  variant,
-				Disabled: nameError != "",
-				Loading:  dialog.busy,
-				Motion:   v.motion(c),
-			}).Clicked()
-		})
+		parts.ActionRow(locales.T("commonCancel"), action, uikit.ButtonProps{
+			Variant:  variant,
+			Disabled: nameError != "",
+			Loading:  dialog.busy,
+			Motion:   v.motion(c),
+		}, func() { clicked = true })
 	})
 	if (clicked || submitted || result.Submit) && nameError == "" {
 		if v.applyFileAction(dialog) {
@@ -257,14 +254,16 @@ func (v *View) renderConflictModal(c *ui.Context) {
 		Title:   locales.T("messageAnItemWithThisNameAlreadyExists"),
 		Motion:  v.motion(c),
 	}, func(parts uikit.ModalParts) {
-		uikit.Text(c, entry.Name, uikit.TextProps{Style: uikit.TextHeadline})
-		uikit.Text(
-			c,
-			locales.T("messageDestination")+app.JoinFilePath(!conflict.Request.SourceRemote, conflict.Request.TargetDir, entry.Name),
-			uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
-		)
+		parts.ScrollDetails(locales.T("messageDestination2"), func() {
+			uikit.Text(c, entry.Name, uikit.TextProps{Style: uikit.TextHeadline})
+			uikit.Text(
+				c,
+				locales.T("messageDestination")+app.JoinFilePath(!conflict.Request.SourceRemote, conflict.Request.TargetDir, entry.Name),
+				uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary},
+			)
+		})
 		uikit.Checkbox(c, &conflict.applyAll, locales.T("messageApplyThisChoiceToAllConflicts"), uikit.CheckProps{Motion: v.motion(c)})
-		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
+		ui.Row(c).Shrink(0).Justify(ui.End).Gap(t.Space.SM).Children(func() {
 			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
 			if uikit.Button(c, locales.T("messageSkip"), uikit.ButtonProps{}).Clicked() {
 				choice = app.ConflictSkip
@@ -294,22 +293,12 @@ func (v *View) renderCloseTabModal(c *ui.Context) {
 	if !open {
 		return
 	}
-	t := v.theme()
 	fileRequest := v.closeRequest
-	closeRequested := false
-	result := uikit.Modal(c.Key(fileRequest), &open, uikit.ModalProps{
-		Title:   locales.T("messageCloseActiveConnection"),
-		Compact: true,
-		Width:   t.Size.GroupDialogWidth,
-		Motion:  v.motion(c),
-	}, func(parts uikit.ModalParts) {
-		uikit.Text(c, locales.T("messageClosingThisTabWillEndTheFileSession"), uikit.TextProps{})
-		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			closeRequested = uikit.Button(c, locales.T("messageCloseTab"), uikit.ButtonProps{Variant: uikit.ButtonDanger}).Clicked()
-		})
-	})
-	if closeRequested || result.Submit {
+	result := uikit.CloseConfirmation(c.Key(fileRequest), &open, uikit.ModalProps{
+		Title:  locales.T("messageCloseActiveConnection"),
+		Motion: v.motion(c),
+	}, locales.T("messageClosingThisTabWillEndTheFileSession"), locales.T("messageCloseTab"))
+	if result.Submit {
 		v.closeConfirmed = true
 		result.Close()
 	}

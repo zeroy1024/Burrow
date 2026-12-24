@@ -48,7 +48,7 @@ func (v *View) initialTerminalSize(session *remoteSession) (int, int) {
 			if len(panes) > 1 {
 				header = t.Size.PaneHeader
 			}
-			grid := vt.Measure(rect.W, rect.H, header, t.Size.PaneStatusBar, 8, v.sshFont(), v.sshAreaScale)
+			grid := vt.Measure(rect.W, rect.H, header, t.Size.PaneStatusBar, terminalInset, v.sshFont(), v.sshAreaScale)
 			return grid.Columns, grid.Rows
 		}
 	}

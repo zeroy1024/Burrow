@@ -80,6 +80,42 @@ func TestCapturedPreviewKeepsBodyEdges(t *testing.T) {
 	}
 }
 
+func TestDragFallbackPreservesIndexedBackgroundAlpha(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	colors := terminal.DarkTheme()
+	colors.Background = ui.RGB(0, 0, 0)
+	colors.Palette[1] = ui.RGBA(255, 0, 0, 0)
+	colors.Palette[2] = ui.RGBA(0, 255, 0, .5)
+	extended := map[int]color.NRGBA{200: {B: 255, A: 55}}
+	live, err := vt.NewWithPalette(terminal.Options{
+		Conn: terminalSurfaceTestStream{reader}, Theme: colors, NoBlink: true,
+		Font: terminal.Font{Family: "monospace", Size: 13},
+	}, 32, 6, nil, extended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	live.Feed([]byte("\x1b[?25l\x1b[41m     \x1b[42m     \x1b[48;5;200m     \x1b[0m"))
+	preview := newTerminalPreview(&sshTerminal{view: live, colors: *colors, extended: extended}, colors.Background)
+	if preview.err != nil {
+		t.Fatal(preview.err)
+	}
+	defer preview.view.Close()
+	view := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(colors.Background).Draw(preview.view.DrawPreview)
+	}, 300, 120)
+	view.Frame()
+	image := view.Image()
+	seen := map[color.RGBA]bool{}
+	for x := 0; x < image.Bounds().Dx(); x++ {
+		seen[image.RGBAAt(x, 5)] = true
+	}
+	if len(seen) != 3 || !seen[color.RGBA{A: 255}] || !seen[color.RGBA{G: 128, A: 255}] || !seen[color.RGBA{B: 55, A: 255}] {
+		t.Fatalf("unexpected drag preview fills over black: %v", seen)
+	}
+}
+
 func TestLiveDragCapturesOnlySourceBodyOnLift(t *testing.T) {
 	v := newTestView(host.ThemeEnv{ReduceMotion: "on"})
 	left := v.newDisconnectedSession("l", profile.Endpoint{Name: "Left", Port: 22}, false, nil)

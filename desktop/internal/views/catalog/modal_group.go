@@ -111,7 +111,7 @@ func (v *View) groupDialog(c *ui.Context, scope app.Scope) ui.Element {
 			dirty = page.groupDraft != target.Name || page.groupParentID != target.ParentID
 		}
 		parts.SetDirty(dirty)
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		ui.Row(c).Gap(t.Space.SM).Justify(ui.End).Children(func() {
 			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Disabled: saving}).OnClick(parts.RequestDismiss)
 			save = uikit.Button(c, action, uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid, Loading: saving, Motion: v.motion(c)}).Clicked()
 		})
@@ -200,7 +200,7 @@ func (v *View) deleteGroupDialog(c *ui.Context, scope app.Scope) ui.Element {
 		if !page.groupError.Empty() {
 			uikit.Banner(c, page.groupError.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: sessionAlertIcon})
 		}
-		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
+		ui.Row(c).Justify(ui.End).Gap(t.Space.SM).Children(func() {
 			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Disabled: saving}).OnClick(parts.RequestDismiss)
 			remove = uikit.Button(c, locales.T("commonDelete"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: !valid, Loading: saving, Motion: v.motion(c)}).Clicked()
 		})

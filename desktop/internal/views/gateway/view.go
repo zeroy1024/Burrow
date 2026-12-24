@@ -85,6 +85,7 @@ type View struct {
 	collapsed        map[string]bool
 	listScroll       ui.ScrollState
 	scroll           ui.ScrollState
+	routeScroll      ui.ScrollState
 
 	open   bool
 	draft  *gatewayDraft
@@ -305,6 +306,7 @@ func (v *View) searchShortcut(snap app.CatalogSnapshot) string {
 func (v *View) selectGateway(id string) {
 	if v.selected != id {
 		v.selected, v.scroll = id, ui.ScrollState{}
+		v.routeScroll = ui.ScrollState{}
 	}
 }
 
@@ -449,7 +451,7 @@ func (v *View) kindAvailable(kind string) bool {
 
 func ExtensionIcon(c *ui.Context, kind string) {
 	t := theme.Current()
-	gatewayKindTile(c, t, kind, 32, 20, t.Radius.Control)
+	gatewayKindTile(c, t, kind, t.Size.ExtensionIcon, t.Size.ExtensionGlyph, t.Radius.Control)
 }
 
 func gatewayKindGroup(kind string) string {
@@ -518,7 +520,8 @@ func gatewayTile(c *ui.Context, t *theme.Theme, icon *ui.SVG, brand color.NRGBA,
 	if brand.A != 0 {
 		background, ink = t.OSLogoBg(brand), uikit.OSLogoInk(brand)
 	}
-	return ui.Box(c).Size(box, box).Shrink(0).Radius(radius).Background(uikit.Color(background)).Center().PassThrough().Children(func() {
+	tile := ui.Box(c).Size(box, box).Shrink(0).Radius(radius).Center().PassThrough()
+	return uikit.SurfaceFill(tile, uikit.Color(background)).Children(func() {
 		ui.Icon(c, icon).Size(glyph, glyph).TextColor(uikit.Color(ink)).PassThrough()
 	})
 }
@@ -569,23 +572,5 @@ func scrollViewport(c *ui.Context, viewportKey, scrollKey string, state *ui.Scro
 		content := ui.Scroll(c.Key(scrollKey)).TrackScroll(state).Fill().MinHeight(0)
 		body(content)
 		uikit.Scrollbars(c, viewport, content, state, uikit.ScrollbarProps{Label: label})
-	})
-}
-
-func modalScrollBody(c *ui.Context, t *theme.Theme, parts uikit.ModalParts, key string, state *ui.ScrollState, label string, body func()) {
-	reserve := (18 + t.Size.ModalIconTile + 14) + (14 + t.Size.Control + 16)
-	scroller := ui.Scroll(c).Key(key).FillWidth().MinHeight(0).Shrink(1).
-		MaxHeight(parts.Bounds.MaxHeight - reserve).TrackScroll(state).Children(body)
-	uikit.Scrollbars(c, parts.Panel, scroller, state, uikit.ScrollbarProps{Label: label})
-}
-
-func modalActionRow(c *ui.Context, parts uikit.ModalParts, cancelLabel, actionLabel string, actionProps uikit.ButtonProps, onAction func()) {
-	ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-		if uikit.Button(c, cancelLabel, uikit.ButtonProps{}).Clicked() {
-			parts.RequestDismiss()
-		}
-		if uikit.Button(c, actionLabel, actionProps).Clicked() {
-			onAction()
-		}
 	})
 }

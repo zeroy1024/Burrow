@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app/mcpadmin"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
 )
@@ -67,8 +68,8 @@ func (v *View) probeModal(c *ui.Context) {
 			})
 		}}
 	dialog := uikit.Modal(c.Key("policy-probe"), &open, props, func(parts uikit.ModalParts) {
-		modalScrollBody(c, v.theme(), parts, "policy-probe-body", &form.scroll, title, func() {
-			ui.Column(c).FillWidth().Padding(12, 24).Gap(12).Children(func() {
+		parts.ScrollBody("policy-probe-body", &form.scroll, title, func() {
+			uikit.ModalBody(c).Children(func() {
 				choose := func(id, label string, value *string, options []uikit.Option[string]) {
 					if !slices.ContainsFunc(options, func(opt uikit.Option[string]) bool { return opt.Value == *value }) {
 						*value = ""
@@ -115,7 +116,7 @@ func (v *View) probeModal(c *ui.Context) {
 					uikit.Banner(c, locales.T("mcpDryBlocked")+" · "+locales.ErrorText(form.err).String(), uikit.BannerProps{Tone: uikit.ToneDanger})
 				} else if result := form.result; result != nil {
 					effect, tone := policyEffect(result.Effect)
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 						uikit.Text(c, locales.T("mcpPreviewResult"), uikit.TextProps{Style: uikit.TextBodyStrong})
 						uikit.Badge(c, effect, uikit.BadgeProps{Tone: tone, Dot: true})
 						ui.Spacer(c)
@@ -125,7 +126,7 @@ func (v *View) probeModal(c *ui.Context) {
 						uikit.Text(c, locales.T("mcpNoMatches"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 					}
 					for _, hit := range result.Hits {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 							effect, tone := policyEffect(hit.Effect)
 							uikit.Badge(c, effect, uikit.BadgeProps{Tone: tone})
 							uikit.Text(c, fmt.Sprintf("%s · v%d", hit.Name, hit.Version), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…").Shrink(1)

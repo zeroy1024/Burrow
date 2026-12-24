@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/core/app"
 	"github.com/zeroy1024/Burrow/core/design/termtheme"
@@ -158,6 +159,34 @@ func bootedSettingsView(t *testing.T, dataDir string, extra ...func(*Deps)) (*Vi
 		_ = core.Close()
 	})
 	return v, core, shell
+}
+
+func TestSettingsSearchMatchesTranslatedRowsAndReportsEmptyResults(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	for _, lang := range []string{"zh-Hans", "en"} {
+		i18n.SetLocaleFunc(func() string { return lang })
+		v := New(Deps{})
+		t.Cleanup(v.Close)
+		tt := ui.NewTester(func(c *ui.Context) {
+			uikit.Install(c)
+			v.Render(c)
+		}, 940, 588)
+		tt.SetScale(1.25)
+		for query, key := range map[string]string{"Font size": "messageFontSize", "字号": "messageFontSize", "Bar cursor": "messageStyle"} {
+			v.SetQuery(query)
+			tt.Frame()
+			tt.Advance(time.Second)
+			if r, ok := tt.Find(locales.Catalog.Format(lang, key, nil)); !ok || r.H <= 0 || tt.HasText(locales.T("messageNoMatchingSettings")) {
+				t.Errorf("%s: %q did not show %s, rect=%v", lang, query, key, r)
+			}
+		}
+		v.SetQuery("Font size Line height")
+		tt.Frame()
+		tt.Advance(time.Second)
+		if !v.CategoryHasMatch(CategoryTerminal) || !tt.HasText(locales.T("messageNoMatchingSettings")) {
+			t.Errorf("%s: a match spanning separate fields did not report empty results", lang)
+		}
+	}
 }
 
 func TestSettingsSearchFindsNoticesByName(t *testing.T) {

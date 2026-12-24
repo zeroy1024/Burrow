@@ -712,7 +712,6 @@ func (v *View) renderCloseConfirmModal(c *ui.Context) {
 	if !open {
 		return
 	}
-	t := v.tokens()
 	paneRequest := v.closePaneRequest
 	var key any = v.closeRequest
 	detail := locales.T("messageClosingThisTabWillEndItsSessions")
@@ -720,20 +719,11 @@ func (v *View) renderCloseConfirmModal(c *ui.Context) {
 	if paneRequest != nil {
 		key, detail, button = paneRequest.session, locales.T("messageClosingThisPaneWillEndItsSession"), locales.T("messageClosePane")
 	}
-	closeRequested := false
-	result := uikit.Modal(c.Key("ssh-close-confirm").Key(key), &open, uikit.ModalProps{
-		Title:   locales.T("messageCloseActiveConnection"),
-		Compact: true,
-		Width:   t.Size.GroupDialogWidth,
-		Motion:  v.motion(c),
-	}, func(parts uikit.ModalParts) {
-		uikit.Text(c, detail, uikit.TextProps{})
-		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			closeRequested = uikit.Button(c, button, uikit.ButtonProps{Variant: uikit.ButtonDanger}).Clicked()
-		})
-	})
-	if closeRequested || result.Submit {
+	result := uikit.CloseConfirmation(c.Key("ssh-close-confirm").Key(key), &open, uikit.ModalProps{
+		Title:  locales.T("messageCloseActiveConnection"),
+		Motion: v.motion(c),
+	}, detail, button)
+	if result.Submit {
 		v.closeConfirmed = true
 		result.Close()
 	}

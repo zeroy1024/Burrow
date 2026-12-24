@@ -8,8 +8,9 @@ import (
 )
 
 func Rail(c *ui.Context) ui.Element {
-	return ui.Column(c).Width(theme.Current().Size.Rail).Shrink(0).Padding(4, 6, 10, 6).
-		Gap(6).AlignItems(ui.Center).Label(locales.T("messageMainNavigation")).Role(ui.RoleTabList).FocusGroup(ui.Vertical)
+	t := theme.Current()
+	return ui.Column(c).Width(t.Size.Rail).Shrink(0).Padding(t.Space.XS, t.Space.SM, t.Space.SM).
+		Gap(t.Space.XS).AlignItems(ui.Center).Label(locales.T("messageMainNavigation")).Role(ui.RoleTabList).FocusGroup(ui.Vertical)
 }
 
 type RailButtonProps struct {
@@ -47,7 +48,7 @@ func RailButton(c *ui.Context, props RailButtonProps) ui.Element {
 	paintBackground(button, localPaintColor(c, button, backgroundKey, background, fade), t.Radius.RailButton)
 	ink := localPaintColor(c, button, iconKey, foreground, fade)
 	if button.FocusVisible() {
-		Shadow(button, t.Shadow.ControlFocus)
+		SurfaceShadow(button, ui.Transparent, t.Shadow.ControlFocus)
 	}
 	button.Children(func() {
 		icon := ui.Box(c).Size(t.Size.IconMd, t.Size.IconMd).PassThrough()
@@ -62,25 +63,33 @@ func RailButton(c *ui.Context, props RailButtonProps) ui.Element {
 	})
 	ui.TooltipBase(c, button, func(tip ui.Element) {
 		StyleTooltip(tip).AttachTo(button, ui.AnchorRight, ui.AnchorLeft).
-			MarginStart(8).Children(func() { ui.Text(c, props.Label).PassThrough() })
+			MarginStart(t.Space.SM).Children(func() { ui.Text(c, props.Label).PassThrough() })
 	})
 	return button
 }
 
 func TitleBar(c *ui.Context) ui.Element {
 	bar := c.TitleBar()
-	return ui.Row(c).Height(max(theme.Current().Size.Titlebar, bar.Height)).PaddingEnd(bar.Right).Shrink(0).Gap(6).DragWindow()
+	t := theme.Current()
+	return ui.Row(c).Height(max(t.Size.Titlebar, bar.Height)).PaddingEnd(bar.Right).Shrink(0).Gap(t.Space.XS).DragWindow()
 }
 
 func TitleBarLeading(c *ui.Context, workspaceWidth float32) ui.Element {
 	bar := c.TitleBar()
-	return ui.Row(c).Width(max(workspaceWidth-6, bar.Left+theme.Current().Size.Titlebar)).Shrink(0).PaddingStart(bar.Left + 8).DragWindow()
+	t := theme.Current()
+	return ui.Row(c).Width(max(workspaceWidth-t.Space.XS-SessionTabsInset(t), bar.Left+t.Size.Titlebar)).Shrink(0).PaddingStart(bar.Left + t.Space.SM).DragWindow()
+}
+
+// SessionTabsInset leaves room for the tab shadow. The leading region
+// subtracts it so the first visible tab lines up with the first pane.
+func SessionTabsInset(t *theme.Theme) float32 {
+	return (t.Size.TabStripHeight - t.Size.Control) / 2
 }
 
 func SessionTabsViewport(c *ui.Context) ui.Element {
-	size := theme.Current().Size
-	return ui.Box(c).Grow(1).MinWidth(0).Height(size.TabStripHeight).
-		Padding(0, (size.TabStripHeight-size.Control)/2).Clip()
+	t := theme.Current()
+	return ui.Box(c).Grow(1).MinWidth(0).Height(t.Size.TabStripHeight).
+		PaddingX(SessionTabsInset(t)).Clip()
 }
 
 func SessionTabsScroll(c *ui.Context, scroll *ui.ScrollState) ui.Element {
@@ -93,10 +102,12 @@ func SessionTabsScroll(c *ui.Context, scroll *ui.ScrollState) ui.Element {
 }
 
 func SessionTabsRow(c *ui.Context) ui.Element {
-	return ui.Row(c).Gap(sessionTabGap).FillHeight().Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
+	return ui.Row(c).Gap(SessionTabGap).FillHeight().Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
 }
 
-func TitleBarActions(c *ui.Context) ui.Element { return ui.Row(c).PaddingEnd(10).Gap(3).Shrink(0) }
+func TitleBarActions(c *ui.Context) ui.Element {
+	return ui.Row(c).PaddingEnd(theme.SpaceSM).Gap(theme.SpaceXS).Shrink(0)
+}
 
 func CountTabs(c *ui.Context, selected *int, items []SegItem, motion MotionMode) ui.Element {
 	return Segmented(c, selected, items, SegmentedProps{Size: SizeSm, Motion: motion}).AlignSelf(ui.Center)
@@ -128,7 +139,7 @@ func SidePanel(c *ui.Context, props SidePanelProps, body func()) SidePanelResult
 	t := theme.Current()
 	padding, width := props.ContentPaddingX, props.Width
 	if padding == 0 {
-		padding = 14
+		padding = t.Space.MD
 	}
 	if width == 0 {
 		width = t.Size.StatsPanel
@@ -172,7 +183,7 @@ func SidePanel(c *ui.Context, props SidePanelProps, body func()) SidePanelResult
 				ScrollFade(c, EdgeBottom, ScrollFadeProps{Height: t.Size.FadeExtent, Gradient: true, Background: CardSurfaceBg(c, t)})
 			}
 			if props.ScrollOverlay != nil {
-				content.ScrollbarInsets(0, -12, 0, 0)
+				content.ScrollbarInsets(0, -t.Space.MD, 0, 0)
 				if props.ScrollInput != nil {
 					content.HandleInput(props.ScrollInput)
 				}
@@ -184,9 +195,9 @@ func SidePanel(c *ui.Context, props SidePanelProps, body func()) SidePanelResult
 			}
 		})
 		if props.Footer != nil {
-			ui.Row(c).FillWidth().Shrink(0).Padding(10, padding).
+			ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.SM, padding).
 				BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(t.Color.Border.Divider)).
-				AlignItems(ui.Center).Gap(8).Children(props.Footer)
+				AlignItems(ui.Center).Gap(t.Space.SM).Children(props.Footer)
 		}
 	})
 	return result
@@ -205,7 +216,8 @@ func FilePane(c *ui.Context, key any, label string, focus *ui.Handle, focused bo
 }
 
 func FilePaneHeader(c *ui.Context) ui.Element {
-	return PaneHeader(c, HeaderProps{Density: DensityToolbar}).Root.Height(theme.Current().Size.FileToolbar).Padding(0, 8).Gap(4).FillWidth()
+	t := theme.Current()
+	return PaneHeader(c, HeaderProps{Density: DensityToolbar}).Root.Height(t.Size.FileToolbar).PaddingX(t.Space.SM).Gap(t.Space.XS).FillWidth()
 }
 
 type PaneToggleProps struct {
@@ -225,12 +237,12 @@ func FilePaneFooter(c *ui.Context, props ...FooterProps) ui.Element {
 	if len(props) != 0 {
 		footer = props[0]
 	}
-	return PaneFooter(c, footer).Absolute().Bottom(0).Left(0).Right(0).Height(theme.Current().Size.StatusBar).Padding(0, 14).Gap(8)
+	return PaneFooter(c, footer).Absolute().Bottom(0).Left(0).Right(0).Height(theme.Current().Size.StatusBar)
 }
 
 func FileDivider(c *ui.Context, left float32) ui.Element {
 	return ui.Box(c).Key("file-divider").Absolute().Left(left).Top(0).Bottom(0).
-		Width(8).Cursor(ui.CursorResizeEW).Focusable().Role(ui.RoleSplitter).Label(locales.T("messageResizeLocalPane"))
+		Width(WorkspaceGap).Cursor(ui.CursorResizeEW).Focusable().Role(ui.RoleSplitter).Label(locales.T("messageResizeLocalPane"))
 }
 
 func StyleFileDivider(c *ui.Context, divider ui.Element, dragging bool) {
@@ -241,7 +253,7 @@ func StyleFileDivider(c *ui.Context, divider ui.Element, dragging bool) {
 			ink = t.Color.Accent.Indicator
 		}
 		divider.Center().Children(func() {
-			ui.Box(c).Size(4, t.Size.SplitGripHeight).Radius(t.Radius.Pill).Background(Color(ink)).PassThrough()
+			ui.Box(c).Size(t.Size.SplitGripWidth, t.Size.SplitGripHeight).Radius(t.Radius.Pill).Background(Color(ink)).PassThrough()
 		})
 	}
 }
@@ -254,9 +266,9 @@ func PaneLabel(c *ui.Context, label string, localOpen, active bool) ui.Element {
 	} else if !localOpen {
 		ink, weight = Color(t.Color.Text.Primary), t.Font.Weight.Semibold
 	}
-	badge := ui.Row(c).Height(t.Size.ControlMd).Padding(0, 8).Radius(t.Radius.ControlSm).Shrink(0)
+	badge := ui.Row(c).Height(t.Size.ControlMd).PaddingX(t.Space.SM).Radius(t.Radius.ControlSm).Shrink(0)
 	animation := Tween(t.Motion.Duration.Focus)
-	return badge.Background(badge.AnimateColor("label-bg", bg, animation)).Children(func() {
+	return SurfaceFill(badge, badge.AnimateColor("label-bg", bg, animation)).Children(func() {
 		text := ui.Text(c, label).FontSize(t.Font.Size.Body).FontWeight(weight).SingleLine()
 		text.TextColor(text.AnimateColor("label-fg", ink, animation))
 	})

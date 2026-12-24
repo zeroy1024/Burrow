@@ -55,7 +55,7 @@ def stage_site(root, site, release):
         raise SystemExit("website/app.js is missing the releasedAssets placeholder")
     app = app.replace(marker, f"const releasedAssets = {json.dumps(available)};", 1)
     (site / "app.js").write_text(app, encoding="utf-8")
-    for name in ("landscape.js", "style.css", "workspace.js", "remote-desktop.js", "remote-desktop.css"):
+    for name in ("landscape.js", "style.css", "tokens.css", "workspace.js", "remote-desktop.js", "remote-desktop.css"):
         shutil.copyfile(root / "website" / name, site / name)
 
     (site / "assets").mkdir(parents=True)

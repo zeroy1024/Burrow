@@ -21,7 +21,6 @@ func FuzzTextStateParse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, input string) {
 		var state TextState
 		lines, _ := state.Parse(input)
-		_ = TranscriptNeedsOriginalBackground(lines, scheme)
 		_ = PlainText(lines)
 		for _, line := range lines {
 			_ = line.Bytes()

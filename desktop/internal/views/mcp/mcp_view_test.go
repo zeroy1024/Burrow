@@ -716,6 +716,42 @@ func TestRefreshConnectionsDoesNotNotifyView(t *testing.T) {
 	}
 }
 
+func TestAuditDrawerRespectsPreferredWidthAfterWindowResize(t *testing.T) {
+	v := New(Deps{})
+	v.SetTab(TabAudit)
+	v.state.auditDrawerOpen = true
+	const preferred = 540
+	v.state.auditDrawerWidth = preferred
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		v.Render(c)
+	}, 1200, 660)
+	tt.Advance(time.Second)
+	divider := func() ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(locales.T("messageResizeAuditDetails"))
+		if !ok || r.W <= 0 {
+			t.Fatalf("missing audit divider: %v", r)
+		}
+		return r
+	}
+	start := divider().X
+	tt.SetSize(880, 660)
+	tt.Advance(time.Second)
+	r := divider()
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Key(0, ui.KeyLeft)
+	tt.SetSize(1200, 660)
+	tt.Advance(time.Second)
+	if v.state.auditDrawerWidth != preferred || divider().X != start {
+		t.Fatalf("drawer width was overwritten: %v", v.state.auditDrawerWidth)
+	}
+	tt.Key(0, ui.KeyRight)
+	if v.state.auditDrawerWidth != preferred-10 {
+		t.Fatalf("drawer keyboard adjustment: %v", v.state.auditDrawerWidth)
+	}
+}
+
 func TestAuditTimeFilterDefaultsAndResetsToAll(t *testing.T) {
 	core, ctrl := bootAppAndMCPController(t)
 	yesterday := time.Now().AddDate(0, 0, -1)

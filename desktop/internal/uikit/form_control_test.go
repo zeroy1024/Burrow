@@ -11,6 +11,61 @@ import (
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 )
 
+func TestInsetIconButtonGeometry(t *testing.T) {
+	base := theme.Current()
+	value := "secret"
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		ui.Column(c).Fill().Children(func() {
+			PasswordInput(c, &value, InputProps{Label: "Password"})
+		})
+	}, 240, 64)
+	tt.Frame()
+	field, found := tt.Find("Password")
+	toggle, shown := tt.Find(locales.T("messageShowPassword"))
+	inset := (field.H - toggle.H) / 2
+	if !found || !shown || field.H != base.Size.Control || toggle.H != base.Size.ControlXs ||
+		toggle.W != toggle.H || toggle.Y-field.Y != inset || field.X+field.W-toggle.X-toggle.W != inset {
+		t.Fatalf("password field %v and reveal button %v are not concentric", field, toggle)
+	}
+	for _, gap := range []float32{inset, base.Space.XS, (base.Size.Control - base.Size.TabContentHeight) / 2, 2 * base.Space.XS} {
+		if got := iconButtonRadius(base, IconButtonProps{ControlInset: gap}); got != max(0, base.Radius.Control-gap) {
+			t.Errorf("button radius %v and inset %v do not match control radius %v", got, gap, base.Radius.Control)
+		}
+	}
+}
+
+func TestSearchClearFeedbackStaysInsideField(t *testing.T) {
+	th := theme.Current()
+	for _, height := range []float32{th.Size.ControlMd, th.Size.ControlLg} {
+		query := "prod"
+		tt := ui.NewTester(func(c *ui.Context) {
+			Install(c)
+			ui.Column(c).Fill().Padding(8).Children(func() {
+				SearchField(c, &query, SearchProps{Variant: SearchFilter, Height: height, Label: "Query"}).Root.Label("Search")
+			})
+		}, 240, 64)
+		tt.Frame()
+		field, found := tt.Find("Search")
+		clear, shown := tt.Find(locales.T("messageClearSearch"))
+		if !found || !shown || clear.W != height || clear.H != height || clear.Y != field.Y ||
+			clear.X+clear.W != field.X+field.W {
+			t.Fatalf("clear target %v does not fill the trailing edge of %v", clear, field)
+		}
+		x, y := clear.X+clear.W/2, clear.Y
+		tt.Move(x, y+height/2)
+		tt.Advance(2 * th.Motion.Duration.Focus)
+		frame := tt.Image()
+		if frame.RGBAAt(int(x), int(y+2)) == frame.RGBAAt(int(x), int(y+th.Space.XS+1)) {
+			t.Errorf("missing inset hover feedback for a %vpx filter", height)
+		}
+		tt.ClickAt(x, y+2)
+		if query != "" {
+			t.Fatalf("clicking outside the hover fill did not clear %q", query)
+		}
+	}
+}
+
 func TestGroupedControlsUseLocalFills(t *testing.T) {
 	original := theme.Current()
 	t.Cleanup(func() { theme.Set(original) })
@@ -54,8 +109,8 @@ func TestGroupedControlsUseLocalFills(t *testing.T) {
 			}
 			check("Font", s.ControlStrong)
 			number := check("Size", s.ControlStrong)
-			// The stepper sits 6 points after the field. Sample left of the upper arrow.
-			if got := color.NRGBA(tt.Image().RGBAAt(int((number.X+number.W+9)*2), int((number.Y+4)*2))); got != s.ControlStrong {
+			// Sample the stepper fill left of its upper arrow.
+			if got := color.NRGBA(tt.Image().RGBAAt(int((number.X+number.W+base.Space.XS+5)*2), int((number.Y+4)*2))); got != s.ControlStrong {
 				t.Errorf("stepper fill %v, want %v", got, s.ControlStrong)
 			}
 			button := check("Pause", s.ControlStrong)
@@ -133,6 +188,9 @@ func TestGroupedAuxiliaryControlsAndRaisedFill(t *testing.T) {
 				t.Errorf("grouped scheme card fill = %v, want %v", got, surface.ControlStrong)
 			}
 			readRect := mustFind(locales.Named("mcpBlockAction", "action", "Read"))
+			if schemeRect.H < base.Size.SchemePreviewHeight || schemeRect.Y < readRect.Y+readRect.H {
+				t.Fatalf("scheme preview must fit its card below the policy row: card=%v policy=%v", schemeRect, readRect)
+			}
 			if got := sample(readRect); got != surface.ControlStrong {
 				t.Errorf("grouped policy action fill = %v, want %v", got, surface.ControlStrong)
 			}
@@ -333,6 +391,44 @@ func TestFormControlColorsFollowHoverFocusAndValidation(t *testing.T) {
 				t.Errorf("first frame after theme change has fill %v, want %v", fill, next.Color.Surface.Control)
 			}
 		})
+	}
+}
+
+func TestNestedFieldInsetsAndControlHeights(t *testing.T) {
+	th := theme.Current()
+	for _, compact := range []bool{false, true} {
+		size, height := SizeDefault, th.Size.Control
+		if compact {
+			size, height = SizeSm, th.Size.ControlSm
+		}
+		selected, values := 0, []string{"KEY=value"}
+		tt := ui.NewTester(func(c *ui.Context) {
+			Install(c)
+			ui.Column(c).Fill().Children(func() {
+				Segmented(c, &selected, SegmentItems([]string{"First", "Last"}), SegmentedProps{
+					Size: size, Label: "Track", Motion: MotionReduce,
+				})
+				ChipInput(c, &values, ChipInputProps{Label: "Tags", ReadOnly: true})
+			})
+		}, 280, 100)
+		tt.Frame()
+		find := func(label string) ui.Rect {
+			t.Helper()
+			r, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("missing %q in %v", label, tt.Texts())
+			}
+			return r
+		}
+		track, first, last := find("Track"), find("First"), find("Last")
+		if track.H != height || first.X-track.X != th.Space.XS || first.Y-track.Y != th.Space.XS ||
+			track.X+track.W-last.X-last.W != th.Space.XS || track.H-first.H != 2*th.Space.XS {
+			t.Errorf("uneven segment insets: track=%v first=%v last=%v", track, first, last)
+		}
+		field, text := find("Tags"), find(values[0])
+		if field.H != th.Size.ControlXs+2*th.Space.XS || text.X-field.X != 2*th.Space.XS {
+			t.Errorf("chip field must count its own border in the inset: field=%v text=%v", field, text)
+		}
 	}
 }
 

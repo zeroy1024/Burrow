@@ -24,7 +24,63 @@ func newTestView(env host.ThemeEnv) *View {
 	})
 }
 
-func TestSplitPaneKeepsOutputAndStatusReadableWhenUnfocused(t *testing.T) {
+func TestSessionCardOnlyReplacesDefaultBackground(t *testing.T) {
+	base := theme.Light()
+	v := New(Deps{ThemeEnv: func() host.ThemeEnv { return host.ThemeEnv{Tokens: base} }})
+	t.Cleanup(v.Close)
+	session := v.newDisconnectedSession("ssh", profile.Endpoint{Name: "Shell", Port: 22}, false, nil)
+	for _, name := range termtheme.Names() {
+		scheme, _ := termtheme.Lookup(name)
+		session.endpoint.SSH.TermScheme = termtheme.Fixed(name).String()
+		for _, dark := range []bool{false, true} {
+			base = theme.ForAppearance(dark)
+			for _, source := range []termtheme.BackgroundSource{termtheme.BackgroundCard, termtheme.BackgroundScheme} {
+				v.terminalPrefs.Background = source
+				want := scheme.PaletteKey()
+				want.Background = termtheme.TerminalBackground(scheme, base.Color.Surface.Terminal, source)
+				live, history := v.sshColors(session), v.sessionScheme(session)
+				if history.PaletteKey() != want || live.Foreground != uikit.Color(want.Foreground) ||
+					live.Background != uikit.Color(want.Background) || live.Cursor != uikit.Color(want.Cursor) ||
+					live.CursorText != uikit.Color(want.CursorText) || live.Selection != uikit.Color(want.SelectionBg) ||
+					live.SelectionText != uikit.Color(want.SelectionFg) {
+					t.Fatalf("%s on %s (%s): live grid or history altered the palette", name, base.Name, source)
+				}
+				for i, ink := range want.ANSI {
+					if live.Palette[i] != uikit.Color(ink) {
+						t.Fatalf("%s on %s (%s): changed ANSI %d", name, base.Name, source, i)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSplitPaneLoginUsesSpaceUpToActions(t *testing.T) {
+	v := newTestView(host.ThemeEnv{ReduceMotion: "on"})
+	t.Cleanup(v.Close)
+	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "Left", Host: "metrics.production.example.com", User: "operator", Port: 22}, false, nil)
+	right := v.newDisconnectedSession("right", profile.Endpoint{Name: "Right", Port: 22}, false, nil)
+	tab := &workspaceTab{paneTab: paneTab{
+		Root: &terminalLayout{
+			First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .5,
+		},
+		Focused: left,
+	}}
+	v.tabs.Items = []*workspaceTab{tab}
+	const width, height = 660, 216
+	tt := ui.NewTester(func(c *ui.Context) {
+		v.beginWorkspaceFrame(c)
+		ui.Column(c).Fill().Children(func() { v.terminals(c, ui.Point{X: width, Y: height}) })
+	}, width, height)
+	tt.Advance(time.Second)
+	login, found := tt.Find(left.loginLabel())
+	split, shown := tt.Find(locales.T("messageSplit") + left.endpoint.Name)
+	if !found || !shown || login.W <= 0 || split.X-login.X-login.W != theme.Current().Space.SM {
+		t.Fatalf("expected one gap between login %v and split action %v", login, split)
+	}
+}
+
+func TestSplitPanePreservesTerminalInksAndStatusContrastWhenUnfocused(t *testing.T) {
 	for _, scheme := range []string{termtheme.DefaultLight, termtheme.DefaultDark} {
 		for _, mode := range []struct {
 			name        string
@@ -41,7 +97,7 @@ func TestSplitPaneKeepsOutputAndStatusReadableWhenUnfocused(t *testing.T) {
 				right := v.newDisconnectedSession("right", profile.Endpoint{Name: "Right", Port: 22}, false, nil)
 				left.endpoint.SSH.TermScheme = termtheme.Fixed(scheme).String()
 				left.output = []vt.TextLine{{
-					{Text: "Review one shell while typing into the other.", Foreground: vt.IndexedColor(4)},
+					{Text: "Review one shell", Foreground: vt.IndexedColor(4)}, {Text: " while typing into the other."},
 				}}
 				tab := &workspaceTab{paneTab: paneTab{
 					Root: &terminalLayout{
@@ -64,30 +120,29 @@ func TestSplitPaneKeepsOutputAndStatusReadableWhenUnfocused(t *testing.T) {
 				test.Frame()
 				surface := theme.Current()
 				test.Advance(surface.Motion.Duration.Focus / 2)
-				midway := assertPaneBackgroundMatchesBars(t, "during focus fade", test.Image())
+				midway := assertPaneBackgroundMatchesBars(t, "during focus change", test.Image())
 				test.Advance(time.Second)
 				unfocused := test.Image()
 				passiveBody := assertPaneBackgroundMatchesBars(t, "unfocused", unfocused)
-				if activeBody != palette.Background || termtheme.Luminance(passiveBody) >= termtheme.Luminance(activeBody) {
-					t.Fatalf("focus loss did not darken the pane: %v -> %v", activeBody, passiveBody)
-				}
-				if midway == activeBody || midway == passiveBody {
-					t.Fatalf("focus fade skipped the intermediate background: %v -> %v -> %v", activeBody, midway, passiveBody)
+				if activeBody != palette.Background || midway != activeBody || passiveBody != activeBody {
+					t.Fatalf("focus changed the terminal background: %v -> %v -> %v, want %v", activeBody, midway, passiveBody, palette.Background)
 				}
 
 				bodyStart := int(surface.Size.PaneHeader)
-				ink := color.RGBA(palette.Color(4))
-				ansiUnchanged := false
-				for y := bodyStart + 4; y < bodyStart+22; y++ {
-					for x := 10; x < width/2-12; x++ {
-						if focused.RGBAAt(x, y) == ink && unfocused.RGBAAt(x, y) == ink {
-							ansiUnchanged = true
+				// Both inks come from the scheme, even if it deliberately uses a low-contrast color.
+				for _, ink := range []color.RGBA{color.RGBA(palette.Color(4)), color.RGBA(palette.Foreground)} {
+					unchanged := false
+					for y := bodyStart + 4; y < bodyStart+22 && !unchanged; y++ {
+						for x := 10; x < width/2-12; x++ {
+							if focused.RGBAAt(x, y) == ink && unfocused.RGBAAt(x, y) == ink {
+								unchanged = true
+								break
+							}
 						}
 					}
-				}
-				if !ansiUnchanged || theme.Contrast(palette.Color(4), passiveBody) < 4.5 ||
-					theme.Contrast(palette.Foreground, passiveBody) < 4.5 {
-					t.Fatalf("focus loss changed readable terminal colors: ANSI=%v, background=%v", ansiUnchanged, passiveBody)
+					if !unchanged {
+						t.Fatalf("terminal ink %v missing after focus change", ink)
+					}
 				}
 				footerStart := height - int(surface.Size.PaneStatusBar)
 				// The pane dimensions at the trailing end are plain text on the pane background.

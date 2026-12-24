@@ -10,6 +10,7 @@ on:
       - 'test/e2e/website.html'
       - 'tools/build/pages.py'
       - 'tools/build/pages-previews.go'
+      - 'tools/build/pages-tokens.go'
       - 'tools/check/test_pages.py'
   pull_request:
     paths-ignore: *site-only
@@ -88,7 +89,7 @@ jobs:
               docs_only = bool(paths) and all(
                   p.endswith(".md") or p.startswith(("docs/", "website/"))
                   or p in ("test/e2e/website.html", "tools/build/pages.py",
-                           "tools/build/pages-previews.go", "tools/check/test_pages.py")
+                           "tools/build/pages-previews.go", "tools/build/pages-tokens.go", "tools/check/test_pages.py")
                   for p in paths
               )
               rdp_changed = (not paths) or any(

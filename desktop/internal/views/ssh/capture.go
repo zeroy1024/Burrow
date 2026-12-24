@@ -9,11 +9,12 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
+	"github.com/zeroy1024/Burrow/desktop/internal/vt"
 )
 
 type terminalPreview struct {
 	top  float32
-	view *nativeterm.Terminal
+	view *vt.Terminal
 	err  error
 }
 
@@ -33,9 +34,9 @@ func (capture *terminalCapture) PaintEffect(p *ui.Painter, box ui.Rect, content 
 		return
 	}
 	scale := p.Scale()
-	x := float32(math.Ceil(float64(inset.X + 8*scale)))
+	x := float32(math.Ceil(float64(inset.X + terminalInset*scale)))
 	y := float32(math.Ceil(float64(inset.Y + capture.top*scale)))
-	w := int(inset.X + (box.W-8)*scale - x)
+	w := int(inset.X + (box.W-terminalInset)*scale - x)
 	h := int(inset.Y + (box.H-capture.bottom)*scale - y)
 	if w <= 0 || h <= 0 {
 		return
@@ -65,8 +66,6 @@ func (p *terminalPreviewConn) Read(data []byte) (int, error) {
 
 func (p *terminalPreviewConn) Write(data []byte) (int, error) { return len(data), nil }
 
-func (p *terminalPreviewConn) Resize(int, int) error { return nil }
-
 func (p *terminalPreviewConn) Close() error {
 	p.once.Do(func() { close(p.done) })
 	return nil
@@ -80,23 +79,14 @@ func newTerminalPreview(live *sshTerminal, background ui.Color) *terminalPreview
 	colors := live.colors
 	colors.Background = background
 	conn := &terminalPreviewConn{done: make(chan struct{})}
-	view, err := nativeterm.New(nativeterm.Options{
-		Conn:              conn,
-		ResizeByConn:      true,
-		Font:              snapshot.Font,
-		Theme:             &colors,
-		Padding:           nativeterm.Padding{X: -1, Y: -1},
-		Transparent:       true,
-		NoBlink:           true,
-		NoDefaultKeybinds: true,
-		NoClipboardWrite:  true,
-		ClipboardRead:     nativeterm.ClipboardDeny,
-	})
+	view, err := vt.NewWithPalette(nativeterm.Options{
+		Conn: conn, Font: snapshot.Font, Theme: &colors, Transparent: true,
+		NoClipboardWrite: true, ClipboardRead: nativeterm.ClipboardDeny,
+	}, snapshot.Columns, snapshot.Rows, nil, live.extended)
 	if err != nil {
 		conn.Close()
 		return &terminalPreview{top: snapshot.TopInset, err: err}
 	}
-	view.Resize(snapshot.Columns, snapshot.Rows)
 	view.Feed(snapshot.Data)
 	return &terminalPreview{view: view, top: snapshot.TopInset}
 }
@@ -133,8 +123,8 @@ func (v *View) nativeTerminalDragContents(c *ui.Context, session *remoteSession,
 	ui.Box(c).Size(width, height).Clip().PassThrough().Children(func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Size(sourceWidth, sourceHeight).
 			Scale(scale, scale).TransformOrigin(0, 0).Clip().PassThrough().Children(func() {
-			ui.Box(c).Absolute().Left(8).Top(preview.top).
-				Width(sourceWidth - 2*8).Height(max(1, sourceHeight-preview.top)).Clip().PassThrough().Children(func() {
+			ui.Box(c).Absolute().Left(terminalInset).Top(preview.top).
+				Width(sourceWidth - 2*terminalInset).Height(max(1, sourceHeight-preview.top)).Clip().PassThrough().Children(func() {
 				if preview.err != nil {
 					uikit.Text(
 						c,
@@ -143,8 +133,7 @@ func (v *View) nativeTerminalDragContents(c *ui.Context, session *remoteSession,
 					).PassThrough()
 					return
 				}
-				nativeterm.View(c, preview.view).Fill().PassThrough().Unselectable().InputMethod(false).
-					HandleInput(nil).ContextMenu(func(*ui.Menu) {})
+				ui.Box(c).Fill().PassThrough().Draw(preview.view.DrawPreview)
 			})
 		})
 	})
@@ -152,12 +141,11 @@ func (v *View) nativeTerminalDragContents(c *ui.Context, session *remoteSession,
 }
 
 func drawTerminalCapture(p *ui.Painter, r ui.Rect, bitmap *ui.Bitmap, width float32) {
-	const side = 8
-	w := width - 2*side
+	w := width - 2*terminalInset
 	pixelsX, pixelsY := bitmap.Size()
 	h := w * float32(pixelsY) / float32(pixelsX)
 	scale := min(r.W/width, r.H/h)
-	p.ImageRegion(bitmap, ui.Rect{}, ui.Rect{X: r.X + side*scale, Y: r.Y, W: w * scale, H: h * scale}, ui.ImageOptions{})
+	p.ImageRegion(bitmap, ui.Rect{}, ui.Rect{X: r.X + terminalInset*scale, Y: r.Y, W: w * scale, H: h * scale}, ui.ImageOptions{})
 }
 
 func (v *View) clearTerminalPreviews() {

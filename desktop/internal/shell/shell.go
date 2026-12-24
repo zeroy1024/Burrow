@@ -1325,11 +1325,11 @@ func (s *Shell) view(c *ui.Context) {
 				case desktophost.SectionFiles:
 					s.filesWorkspacePanel(c)
 				case desktophost.SectionMCP:
-					ui.Box(c).Fill().Padding(0, 8, 8, 0).Children(func() { s.mcp.Render(c) })
+					ui.Box(c).Fill().Padding(0, uikit.WorkspaceGap, uikit.WorkspaceGap, 0).Children(func() { s.mcp.Render(c) })
 				case desktophost.SectionGateways:
 					s.gateway.Render(c)
 				case desktophost.SectionSettings:
-					ui.Box(c).Fill().Padding(0, 8, 8, 0).Children(func() { s.settings.Render(c) })
+					ui.Box(c).Fill().Padding(0, uikit.WorkspaceGap, uikit.WorkspaceGap, 0).Children(func() { s.settings.Render(c) })
 				}
 			})
 		})
@@ -1449,7 +1449,7 @@ func (s *Shell) titleBarSidebarToggle(c *ui.Context, scope coreapp.Scope, shown 
 	if s.catalog.SidebarCollapsed(scope) {
 		label = expandLabel
 	}
-	s.sidebarToggleButton(c, (s.catalog.SidebarWidth(scope)+8)*shown, label, func() { s.catalog.ToggleSidebar(scope) })
+	s.sidebarToggleButton(c, (s.catalog.SidebarWidth(scope)+uikit.WorkspaceGap)*shown, label, func() { s.catalog.ToggleSidebar(scope) })
 }
 
 func (s *Shell) sidebarToggleButton(c *ui.Context, tabInset float32, label string, toggle func()) {
@@ -1494,10 +1494,10 @@ func (s *Shell) sshWorkspacePanel(c *ui.Context, shown float32) {
 		sidebar := s.catalog.RenderSidebar(c, coreapp.ScopeSSH)
 		s.splash.pose(c, sidebar, splashSidebar)
 		width, height := c.Size()
-		sidebarWidth := (s.catalog.SidebarWidth(coreapp.ScopeSSH) + 8) * shown
+		sidebarWidth := (s.catalog.SidebarWidth(coreapp.ScopeSSH) + uikit.WorkspaceGap) * shown
 		available := ui.Point{
-			X: max(0, width-t.Size.Rail-8-sidebarWidth),
-			Y: max(0, height-max(t.Size.Titlebar, c.TitleBar().Height)-8),
+			X: max(0, width-t.Size.Rail-uikit.WorkspaceGap-sidebarWidth),
+			Y: max(0, height-max(t.Size.Titlebar, c.TitleBar().Height)-uikit.WorkspaceGap),
 		}
 		s.ssh.RenderWorkspace(c, available)
 		s.catalog.RenderSidebarResizeHandle(c, coreapp.ScopeSSH)
@@ -1525,21 +1525,21 @@ func (s *Shell) enforcePaneMinimum(c *ui.Context) {
 	if active == desktophost.SectionFiles {
 		minimum.X = t.Size.PaneMinRemote
 		if s.files.FilePrefs().LocalPaneOpen {
-			minimum.X += t.Size.PaneMinLocal + 8
+			minimum.X += t.Size.PaneMinLocal + uikit.WorkspaceGap
 		}
 	} else if active == desktophost.SectionSSH {
 		minimum = s.ssh.MinimumSize()
 	}
-	width := minimum.X + t.Size.Rail + 8
+	width := minimum.X + t.Size.Rail + uikit.WorkspaceGap
 	if active.HasCatalog() {
 		scope := scopeForSection(active)
 		if !s.catalog.SidebarCollapsed(scope) {
-			width += s.catalog.SidebarWidth(scope) + 8
+			width += s.catalog.SidebarWidth(scope) + uikit.WorkspaceGap
 		}
 	}
 	size := [2]int{
 		max(int(t.Size.WindowMinWidth), int(math.Ceil(float64(width)))),
-		max(int(t.Size.WindowMinHeight), int(minimum.Y+t.Size.Titlebar+8)),
+		max(int(t.Size.WindowMinHeight), int(minimum.Y+t.Size.Titlebar+uikit.WorkspaceGap)),
 	}
 	if size == s.minimumWindow {
 		return

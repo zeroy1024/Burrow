@@ -25,7 +25,7 @@ func benchmarkTerminal(b *testing.B, blink, rail bool) (*Terminal, *ui.Tester) {
 	}
 	b.Cleanup(func() { term.Close(); writer.Close() })
 	view := ui.NewTester(func(c *ui.Context) {
-		bg, _ := term.PaneBackground(c.Now(), false, false)
+		bg := term.PaneBackground(c.Now(), false)
 		c.Root().Background(bg)
 		ui.Row(c).Fill().Children(func() {
 			if rail {

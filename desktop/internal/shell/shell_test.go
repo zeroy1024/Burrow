@@ -187,15 +187,15 @@ func TestTrayPanelInsets(t *testing.T) {
 	open := find(openLabel)
 	settings := find(locales.T("settingsTitle"))
 	quit := find(locales.T("messageQuitApp"))
-	const pad = uikit.PopoverInset
+	const pad, content = uikit.PopoverInset, uikit.PopoverActionInset
 	near := func(a, b float32) bool { return a-b < 0.5 && b-a < 0.5 }
-	if !near(title.X-panel.X, 2*pad) || !near(panel.X+panel.W-toggle.X-toggle.W, 2*pad) {
+	if !near(title.X-panel.X, pad+content) || !near(panel.X+panel.W-toggle.X-toggle.W, pad+content) {
 		t.Errorf("uneven header insets: panel=%v title=%v toggle=%v", panel, title, toggle)
 	}
 	if !near(open.X-panel.X, pad) || !near(panel.X+panel.W-quit.X-quit.W, pad) {
 		t.Errorf("uneven action insets: panel=%v open=%v quit=%v", panel, open, quit)
 	}
-	if !near(open.W, labelWidth+2*pad) || !near(quit.X-settings.X-settings.W, pad) {
+	if !near(open.W, labelWidth+2*content) || !near(quit.X-settings.X-settings.W, pad) {
 		t.Errorf("unexpected action spacing: label width=%v open=%v settings=%v quit=%v", labelWidth, open, settings, quit)
 	}
 	for _, button := range []ui.Rect{open, settings, quit} {

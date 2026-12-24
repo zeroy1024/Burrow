@@ -60,16 +60,16 @@ func ToastViewport(c *ui.Context, modes ...MotionMode) ui.Element {
 	}
 	width, _ := c.Size()
 	return ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Bottom(24).AlignItems(ui.Center).Gap(8).Padding(0, 12)
+		viewport.Bottom(t.Space.XXL).AlignItems(ui.Center).Gap(t.Space.SM).PaddingX(t.Space.MD)
 		for _, toast := range toasts {
 			content, ok := toast.Data.(ToastProps)
 			if ok {
 				toast.Title, toast.Description, toast.Action = content.Title.String(), content.Detail.String(), content.Action.String()
 			}
 			parts := ui.ToastBase(c, toast)
-			root := Shadow(parts.Root.Row().Width(t.Size.Toast).MaxWidth(width-2*12).
-				Padding(10, 14).Gap(8).Radius(t.Radius.Card).
-				Background(Color(t.Color.Tooltip.Bg)).TextColor(Color(t.Color.Tooltip.Text)), t.Shadow.Lift)
+			root := parts.Root.Row().Width(t.Size.Toast).MaxWidth(width-2*t.Space.MD).
+				Padding(t.Space.SM, t.Space.MD).Gap(t.Space.SM).Radius(t.Radius.Card).TextColor(Color(t.Color.Tooltip.Text))
+			SurfaceShadow(root, Color(t.Color.Tooltip.Bg), t.Shadow.Lift)
 			enter := ui.Motion{}
 			if !MotionReduced(c, mode) {
 				enter.Scale = t.Opacity.PopoverEnterScale
@@ -87,14 +87,14 @@ func ToastViewport(c *ui.Context, modes ...MotionMode) ui.Element {
 					}
 					ui.Icon(c, icon).Size(t.Size.Icon, t.Size.Icon).Shrink(0).TextColor(Color(ink)).PassThrough()
 				}
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
 					ui.Text(c, toast.Title).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Medium).PassThrough()
 					if toast.Description != "" {
 						ui.Text(c, toast.Description).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Tooltip.Kbd)).PassThrough()
 					}
 				})
 				if toast.Action != "" {
-					parts.ActionButton().Label(toast.Action).Padding(4, 6).Gap(8).
+					parts.ActionButton().Label(toast.Action).Padding(t.Space.XS, t.Space.SM).Gap(t.Space.SM).
 						Radius(t.Radius.ControlSm).FocusRingColor(Color(t.Color.Tooltip.Text)).TextColor(Color(t.Color.Toast.Action)).Children(func() {
 						ui.Text(c, toast.Action).FontSize(t.Font.Size.Small).SingleLine().PassThrough()
 						if content.Shortcut != "" {
@@ -111,7 +111,7 @@ func ToastViewport(c *ui.Context, modes ...MotionMode) ui.Element {
 				} else if close.Hovered() {
 					fill = Color(t.Color.Keycap.InkBg).Alpha(.5)
 				}
-				close.Background(close.AnimateColor("background", fill, Tween(t.Motion.Duration.Focus)))
+				SurfaceFill(close, close.AnimateColor("background", fill, Tween(t.Motion.Duration.Focus)))
 				Tip(c, close, locales.T("messageDismissNotification"))
 				close.Children(func() { ui.Icon(c, toastCloseIcon).Size(t.Size.IconSm, t.Size.IconSm).PassThrough() })
 			})

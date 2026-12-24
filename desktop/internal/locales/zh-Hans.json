@@ -1328,7 +1328,7 @@
   "messageUnableToRetrieveHostInformation3": "基础信息获取失败：",
   "messageFollowsTheFocusedTerminal": "跟随当前聚焦的终端",
   "messageAverageLoadOverAndMinutes": "1、5、15 分钟平均负载",
-  "messageLoad": "负载 1 · 5 · 15",
+  "messageLoad": "负载 1/5/15",
   "messageTwoSamplesAreRequiredToEstablishABaseline": "需要两次采样建立基线",
   "messageCpuUsageTrend": "CPU 使用率趋势",
   "messageAboutMinutes": "约 2 分钟 · 0–%.0f%%",

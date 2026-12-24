@@ -3,6 +3,7 @@ package uikit
 import (
 	"fmt"
 	"image/color"
+	"runtime"
 	"slices"
 
 	"github.com/egoist/mygo/plugins/glass"
@@ -52,7 +53,9 @@ func Pane(c *ui.Context, props PaneProps, slots ...PaneSlots) ui.Element {
 		bg := Color(t.Color.Surface.Card)
 		if BackdropTranslucent(c) {
 			bg = bg.Alpha(t.Opacity.CardFrosted)
-			Shadow(root, t.Shadow.CardTranslucent)
+			SurfaceShadow(root, bg, t.Shadow.CardTranslucent)
+		} else {
+			SurfaceFill(root, bg)
 		}
 		focusRing := Color(t.Color.Focus.Ring)
 		restingRing := focusRing.Alpha(0)
@@ -60,7 +63,7 @@ func Pane(c *ui.Context, props PaneProps, slots ...PaneSlots) ui.Element {
 			// Paint inside the pane so the file panels' clip keeps all four edges.
 			restingRing = Color(t.Color.Border.Raised)
 		}
-		root.Background(bg).Radius(t.Radius.Card).Clip()
+		root.Radius(t.Radius.Card).Clip()
 		root.DrawOver(func(p *ui.Painter, rect ui.Rect) {
 			focus, moving := focusMotion.Sample(p.Now())
 			if moving {
@@ -69,7 +72,7 @@ func Pane(c *ui.Context, props PaneProps, slots ...PaneSlots) ui.Element {
 			ink := restingRing.Mix(focusRing, focus)
 			if ink.A > 0 {
 				width := t.Size.Divider + (t.Size.FocusRing-t.Size.Divider)*focus
-				p.Stroke(rect, ink, t.Radius.Card, width)
+				StrokeRounded(p, rect, ink, t.Radius.Card, width)
 			}
 		})
 	}
@@ -88,7 +91,6 @@ func Pane(c *ui.Context, props PaneProps, slots ...PaneSlots) ui.Element {
 type PaneAppearance struct {
 	TitleColor, LoginColor ui.Color
 	TitleWeight            int
-	Inactive               float32
 }
 
 func PaneVisualStyle(pane ui.Element, focused, hovered, multiple bool, surface *theme.Theme) PaneAppearance {
@@ -97,7 +99,6 @@ func PaneVisualStyle(pane ui.Element, focused, hovered, multiple bool, surface *
 		TitleColor: Color(surface.Color.Text.Primary), LoginColor: Color(surface.Color.Text.Secondary), TitleWeight: surface.Font.Weight.Semibold,
 	}
 	if multiple && !focused {
-		style.Inactive = 1
 		style.TitleColor, style.LoginColor, style.TitleWeight = Color(surface.Color.Text.Muted), Color(surface.Color.Text.Disabled), surface.Font.Weight.Medium
 		if hovered {
 			style.TitleColor = Color(surface.Color.Text.Primary)
@@ -105,7 +106,6 @@ func PaneVisualStyle(pane ui.Element, focused, hovered, multiple bool, surface *
 	}
 	style.TitleColor = pane.AnimateColor("host-color", style.TitleColor, Tween(surface.Motion.Duration.Focus))
 	style.LoginColor = pane.AnimateColor("login-color", style.LoginColor, Tween(surface.Motion.Duration.Focus))
-	style.Inactive = Visual(pane, "inactive-pane-tint", style.Inactive, surface.Motion.Duration.Focus)
 	return style
 }
 
@@ -146,8 +146,8 @@ func PaneHeader(c *ui.Context, props HeaderProps) HeaderResult {
 		height = t.Size.PanelHeader
 	}
 	result := HeaderResult{Action: -1, Buttons: make([]ui.Element, 0, len(props.Actions))}
-	result.Root = ui.Row(c).Height(height).MinWidth(0).Shrink(0).Padding(0, 8, 0, 14).
-		Gap(7).AlignItems(ui.Center)
+	result.Root = ui.Row(c).Height(height).MinWidth(0).Shrink(0).PaddingX(t.Space.MD).
+		Gap(t.Space.SM).AlignItems(ui.Center)
 	if props.Key != nil {
 		result.Root.Key(props.Key)
 	}
@@ -156,7 +156,7 @@ func PaneHeader(c *ui.Context, props HeaderProps) HeaderResult {
 			props.Leading()
 		}
 		if props.Title != "" || props.Subtitle != "" {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(0).Children(func() {
 				font := t.Font.Size.Body
 				if props.Density == DensityTitle {
 					font = t.Font.Size.BodyLg
@@ -199,9 +199,9 @@ func PaneShortcut(c *ui.Context, keys string, focused bool, surface *theme.Theme
 	if focused {
 		text, background = Color(surface.Color.Text.OnAccent), Color(surface.Color.Accent.Solid)
 	}
-	return ui.Text(c, keys).FontSize(surface.Font.Size.Caption2).FontWeight(surface.Font.Weight.Medium).
-		FixedLineHeight(surface.Font.LineHeight.Keycap).SingleLine().Padding(3, 5).Radius(surface.Radius.Chip).
-		Background(background).TextColor(text)
+	badge := ui.Text(c, keys).FontSize(surface.Font.Size.Caption2).FontWeight(surface.Font.Weight.Medium).
+		FixedLineHeight(surface.Size.Keycap).SingleLine().PaddingX(surface.Space.XS).Radius(surface.Radius.Chip)
+	return SurfaceFill(badge, background).TextColor(text)
 }
 
 func PaneTitle(c *ui.Context, title string, style PaneAppearance, surface *theme.Theme) ui.Element {
@@ -217,7 +217,8 @@ func PaneLogin(c *ui.Context, login string, style PaneAppearance, surface *theme
 
 func PaneActions(c *ui.Context, width float32, surface *theme.Theme) ui.Element {
 
-	return ui.Box(c).Key("pane-actions").Absolute().Top(6).Right(8).Size(width, surface.Size.ControlSm)
+	return ui.Box(c).Key("pane-actions").Absolute().Top((surface.Size.PaneHeader-surface.Size.ControlSm)/2).
+		Right(surface.Space.SM).Size(width, surface.Size.ControlSm)
 }
 
 func PaneActionBackdrop(c *ui.Context, width, blurRadius float32, background ui.Color, surface *theme.Theme) {
@@ -228,8 +229,8 @@ func PaneActionBackdrop(c *ui.Context, width, blurRadius float32, background ui.
 		material.Material(glass.Blur{Radius: blurRadius})
 		tint = background.Alpha(max(surface.Opacity.PaneActionTint, surface.Glass.Fade.TextBandOpacity))
 	}
-	ui.Box(c).Absolute().Top(0).Left(0).Size(width, surface.Size.ControlSm).Radius(surface.Radius.Control).PassThrough().
-		Background(tint)
+	overlay := ui.Box(c).Absolute().Top(0).Left(0).Size(width, surface.Size.ControlSm).Radius(surface.Radius.Control).PassThrough()
+	SurfaceFill(overlay, tint)
 }
 
 type PaneIconButtonProps struct {
@@ -273,7 +274,7 @@ func PaneFooter(c *ui.Context, props FooterProps) ui.Element {
 		t = theme.Current()
 	}
 
-	root := ui.Row(c).Height(t.Size.PaneStatusBar).Padding(0, 14).Gap(10).
+	root := ui.Row(c).Height(t.Size.PaneStatusBar).PaddingX(t.Space.MD).Gap(t.Space.SM).
 		TextColor(Color(t.Color.Text.Secondary)).FontSize(t.Font.Size.Footnote).AlignItems(ui.Center)
 	if props.Key != nil {
 		root.Key(props.Key)
@@ -328,9 +329,8 @@ func FormatSelection(total, selected int, bytes int64) string {
 }
 
 func PaneHairline(c *ui.Context, surface *theme.Theme) ui.Element {
-
 	hairline := ui.Box(c).Key("hairline").Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(surface.Radius.Pane).PassThrough()
-	return Shadow(hairline, surface.Shadow.PaneOutline)
+	return SurfaceShadow(hairline, ui.Transparent, surface.Shadow.PaneOutline)
 }
 
 func StylePaneFocus(pane, card ui.Element, props PaneProps) {
@@ -350,12 +350,20 @@ func StylePaneFocus(pane, card ui.Element, props PaneProps) {
 	if !props.Multiple {
 		return
 	}
-	ShadowOpacity(pane, props.Surface.Shadow.HoverRing, hover)
+	if runtime.GOOS == "darwin" {
+		ShadowOpacity(pane, props.Surface.Shadow.HoverRing, hover)
+	} else if hover > 0 {
+		ring := props.Surface.Shadow.HoverRing[0]
+		ring.Color.A = uint8(float32(ring.Color.A)*hover + 0.5)
+		pane.Draw(func(p *ui.Painter, rect ui.Rect) {
+			ShadowRounded(p, rect, props.Surface.Radius.Pane, ring)
+		})
+	}
 	if focus > 0 {
 		ring := props.Surface.Shadow.FocusRing[0]
 		ink := Color(ring.Color).Alpha(focus)
 		card.DrawOver(func(p *ui.Painter, rect ui.Rect) {
-			p.Stroke(rect, ink, props.Surface.Radius.Pane, ring.Spread)
+			StrokeRounded(p, rect, ink, props.Surface.Radius.Pane, ring.Spread)
 		})
 	}
 }
@@ -363,7 +371,6 @@ func StylePaneFocus(pane, card ui.Element, props PaneProps) {
 type TerminalColors struct {
 	Background, ChromeBackground               color.NRGBA
 	Foreground, Selection, SelectionForeground color.NRGBA
-	KeepBackground                             bool
 }
 
 func ResolveTerminalColors(scheme *termtheme.Scheme, source termtheme.BackgroundSource, translucent bool) TerminalColors {
@@ -384,17 +391,24 @@ func (c TerminalColors) WithBackground(background color.NRGBA, translucent bool)
 }
 
 func TerminalPaneCard(c *ui.Context, radius float32, colors TerminalColors, composite bool) ui.Element {
-	frame := ui.Box(c).Key("card-frame").Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(radius).Clip()
+	frame := ui.Box(c).Key("card-frame").Absolute().Top(0).Right(0).Bottom(0).Left(0).Clip()
+	maskCache := composite && radius > 0 && runtime.GOOS != "darwin"
+	if !maskCache {
+		frame.Radius(radius)
+	}
 	var card ui.Element
 	frame.Children(func() {
 		card = ui.Column(c).Key("card").Fill().
 			TextColor(Color(colors.Foreground)).SelectionColor(Color(colors.Selection)).Clip()
 		if composite {
-			// Composite the background and chrome before applying the frame's rounded edge.
+			// Composite the background and chrome before applying one rounded edge.
 			card.Background(Color(colors.Background)).Cache()
+			if maskCache {
+				card.Effect(cachedCorners(radius))
+			}
 		} else {
 			// The frame can change size without reallocating a pane-sized texture.
-			frame.Background(Color(colors.Background))
+			SurfaceFill(frame, Color(colors.Background))
 		}
 	})
 	return card
@@ -423,33 +437,8 @@ func TerminalChrome(background color.NRGBA, light, dark *theme.Theme) *theme.The
 		*bandOpacity = 1
 	}
 	barWorst := bandOverOutput(background)
-	backdropWorst := background
-	if !surface.IsDark {
-		// The whole pane darkens as it loses focus. Choose a safe limit and
-		// check bar ink against that endpoint so it works throughout the fade.
-		maxShade := surface.Opacity.InactivePaneTint
-		worst := func(shade float32) color.NRGBA {
-			return bandOverOutput(theme.Mix(background, black, float64(shade)))
-		}
-		safe := maxShade
-		if !readable(worst(safe)) {
-			var unsafe float32
-			safe, unsafe = 0, maxShade
-			for range 8 {
-				proposed := (safe + unsafe) / 2
-				if readable(worst(proposed)) {
-					safe = proposed
-				} else {
-					unsafe = proposed
-				}
-			}
-		}
-		surface.Opacity.InactivePaneTint = safe
-		backdropWorst = theme.Mix(background, black, float64(safe))
-		barWorst = bandOverOutput(backdropWorst)
-	}
 	onBackground := func(source color.NRGBA, minimum float64) color.NRGBA {
-		return theme.EnsureContrast(source, backdropWorst, minimum)
+		return theme.EnsureContrast(source, background, minimum)
 	}
 	onBar := func(source color.NRGBA, minimum float64) color.NRGBA {
 		return theme.EnsureContrast(source, barWorst, minimum)
@@ -462,7 +451,6 @@ func TerminalChrome(background color.NRGBA, light, dark *theme.Theme) *theme.The
 	surface.Color.Text.Disabled = secondary
 	surface.Color.Fill.Quiet = theme.Composite(base.Color.Fill.Quiet, barWorst)
 	surface.Color.Pane.KbdText = theme.EnsureContrast(base.Color.Pane.KbdText, surface.Color.Fill.Quiet, 4.5)
-	surface.Color.Pane.CursorRing = onBackground(base.Color.Pane.CursorRing, 3)
 	surface.Shadow.FocusRing = slices.Clone(base.Shadow.FocusRing)
 	surface.Shadow.FocusRing[0].Color = onBackground(surface.Shadow.FocusRing[0].Color, 3)
 	surface.Color.Warning.Text = onBar(base.Color.Warning.Text, 4.5)

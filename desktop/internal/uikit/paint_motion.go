@@ -314,7 +314,7 @@ func localPaintColor(c *ui.Context, e ui.Element, key any, target ui.Color, anim
 func paintBackground(e ui.Element, color *paintColor, radius float32) {
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
 		if fill := color.frame(p); fill.A > 0 {
-			p.Fill(r, fill, radius)
+			FillRounded(p, r, fill, radius)
 		}
 	})
 }

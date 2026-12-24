@@ -22,7 +22,7 @@ type ShortcutFieldProps struct {
 func ShortcutField(c *ui.Context, props ShortcutFieldProps) ui.Element {
 	t := theme.Current()
 
-	e := ui.ButtonBase(c).Width(t.Size.SettingsShortcut).Height(t.Size.Control).Padding(0, 9).Gap(4).
+	e := ui.ButtonBase(c).Width(t.Size.SettingsShortcut).Height(t.Size.Control).PaddingX(t.Space.SM).Gap(t.Space.XS).
 		Radius(t.Radius.Control).FontSize(t.Font.Size.Body).Label(props.Label).FocusRing(false)
 	focused := props.Recording || e.FocusVisible()
 	styleFormControl(c, e, props.Error, focused)
@@ -50,7 +50,7 @@ func ShortcutField(c *ui.Context, props ShortcutFieldProps) ui.Element {
 			background = t.Color.Surface.Control
 		}
 		for index, key := range props.Keys {
-			Kbd(c.Key(index), key, KbdProps{Text: &ink}).Background(Color(background))
+			Kbd(c.Key(index), key, KbdProps{Text: &ink, Background: &background})
 		}
 	})
 	return e
@@ -64,7 +64,7 @@ type SettingsGroupProps struct {
 }
 
 func SettingsGroup(c *ui.Context, props SettingsGroupProps, content func()) ui.Element {
-	group := ui.Column(c).FillWidth().Gap(8)
+	group := ui.Column(c).FillWidth().Gap(theme.SpaceSM)
 	if props.Key != nil {
 		group.Key(props.Key)
 	}
@@ -88,7 +88,7 @@ func SettingsGroupTitle(c *ui.Context, title, help string, actions func()) ui.El
 	if actions == nil {
 		return heading()
 	}
-	return ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+	return ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 		heading().Basis(0).Grow(1).MinWidth(0)
 		actions()
 	})
@@ -96,14 +96,14 @@ func SettingsGroupTitle(c *ui.Context, title, help string, actions func()) ui.El
 
 func SettingsGroupBody(c *ui.Context) ui.Element {
 	p := theme.Current()
-	return ui.Themed(c, groupTheme(c, p)).FillWidth().Radius(p.Radius.Card).
-		Background(Color(p.Color.Surface.SettingsGroup)).Border(p.Size.Hairline, Color(p.Color.Border.Outline))
+	group := ui.Themed(c, groupTheme(c, p)).FillWidth().Radius(p.Radius.Card)
+	return SurfaceBorder(group, Color(p.Color.Surface.SettingsGroup), p.Size.Hairline, Color(p.Color.Border.Outline))
 }
 
 func SettingsDivider(c *ui.Context) ui.Element {
 	t := theme.Current()
 
-	return ui.Row(c).FillWidth().Padding(0, 0, 0, 14).Children(func() {
+	return ui.Row(c).FillWidth().PaddingX(t.Space.MD).Children(func() {
 		ui.Box(c).FillWidth().Height(t.Size.Divider).Background(Color(t.Color.Border.SettingsRow))
 	})
 }
@@ -128,7 +128,7 @@ func SettingsRow(c *ui.Context, props SettingsRowProps) ui.Element {
 		row.Key(props.Key)
 	}
 	if !props.Inline {
-		row.MinHeight(p.Size.SettingsRowHeight).Padding(9, 14)
+		row.MinHeight(p.Size.SettingsRowHeight).Padding(p.Space.SM, p.Space.MD)
 	}
 	if props.Title != "" || props.Text != nil || props.Control != nil {
 		row.Children(func() {
@@ -155,7 +155,7 @@ func SettingsRow(c *ui.Context, props SettingsRowProps) ui.Element {
 // SettingsLabel puts a HelpTip after the label that label builds, when help
 // is not empty; hints are not shown on the page itself.
 func SettingsLabel(c *ui.Context, help string, label func()) ui.Element {
-	return ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+	return ui.Row(c).Gap(theme.SpaceXS).AlignItems(ui.Center).Children(func() {
 		label()
 		if help != "" {
 			HelpTip(c, help)
@@ -164,7 +164,7 @@ func SettingsLabel(c *ui.Context, help string, label func()) ui.Element {
 }
 
 func SettingsTextColumn(c *ui.Context) ui.Element {
-	return ui.Column(c).Basis(0).Grow(1).MinWidth(0).Gap(4)
+	return ui.Column(c).Basis(0).Grow(1).MinWidth(0).Gap(theme.SpaceXS)
 }
 
 type SettingsNavItemProps struct {
@@ -178,10 +178,10 @@ func SettingsNavItem(c *ui.Context, props SettingsNavItemProps) ui.Element {
 	t := theme.Current()
 
 	item := ui.ButtonBase(c).Key(props.Key).FillWidth().Height(t.Size.ModalIconTile).
-		Padding(0, 8).Radius(t.Radius.Control).Justify(ui.Start).AlignItems(ui.Center).
-		Gap(9).Label(props.Label).Selected(props.Selected).FocusRing(false)
+		PaddingX(t.Space.SM).Radius(t.Radius.Control).Justify(ui.Start).AlignItems(ui.Center).
+		Gap(t.Space.SM).Label(props.Label).Selected(props.Selected).FocusRing(false)
 	if item.FocusVisible() && !item.IsDisabled() {
-		Shadow(item, t.Shadow.ControlFocus)
+		FocusOutline(item, t.Radius.Control, t)
 	}
 	fg, icon := Color(t.Color.Text.Primary), Color(t.Color.Text.Secondary)
 	if props.Selected {
@@ -201,7 +201,7 @@ func AnimateSettingsNavPill(c *ui.Context, list ui.Element, items []ui.Element, 
 	t := theme.Current()
 
 	paintSlidingSelection(c, list, items, selected, slidingSelectionStyle{
-		background: Color(t.Color.Accent.Subtle), hover: Color(t.Color.State.RowHover), radius: t.Radius.Control,
+		background: Color(theme.Composite(t.Color.Accent.Subtle, t.Color.Surface.Card)), hover: Color(t.Color.State.RowHover), radius: t.Radius.Control,
 		feedback: Tween(t.Motion.Duration.Focus), reduced: reduceMotion || c.Preferences().ReduceMotion,
 	})
 }
@@ -215,35 +215,40 @@ type ThemeCardProps struct {
 	Motion     MotionMode
 }
 
-func styleSelectableCard(item ui.Element, selected bool, t *theme.Theme) float32 {
+func styleSelectableCard(item ui.Element, selected bool, t *theme.Theme, fill ui.Color) (progress, borderWidth float32) {
 	target, borderColor := float32(0), Color(t.Color.Border.Outline)
 	if selected {
 		target, borderColor = 1, Color(t.Color.Accent.Indicator)
 	}
-	progress := Visual(item, "selected", target, t.Motion.Duration.Focus)
-	item.Border(t.Size.Divider+(t.Size.ProgressThin-t.Size.Divider)*progress, item.AnimateColor("border", borderColor, Tween(t.Motion.Duration.Focus)))
+	progress = Visual(item, "selected", target, t.Motion.Duration.Focus)
+	borderWidth = t.Size.Divider + (t.Size.ProgressThin-t.Size.Divider)*progress
+	SurfaceBorder(item, fill, borderWidth, item.AnimateColor("border", borderColor, Tween(t.Motion.Duration.Focus)))
 	if item.FocusVisible() && !item.IsDisabled() {
-		Shadow(item, t.Shadow.ControlFocus)
+		FocusOutline(item, t.Radius.Lift, t)
 	}
-	return progress
+	return progress, borderWidth
 }
 
 func ThemeCard(c *ui.Context, props ThemeCardProps) ui.Element {
 	t := theme.Current()
 	var item ui.Element
-	ui.Column(c).Grow(1).Gap(8).Children(func() {
+	ui.Column(c).Grow(1).Gap(t.Space.SM).Children(func() {
 		item = ui.ButtonBase(c).Key(props.Key).FillWidth().AspectRatio(t.Size.ThemeAspect).Radius(t.Radius.Lift).Clip().Label(props.Label).Selected(props.Selected).FocusRing(false)
-		ShadowOpacity(item, t.Shadow.ThemeSelected, styleSelectableCard(item, props.Selected, t))
+		selection, border := styleSelectableCard(item, props.Selected, t, ui.Transparent)
+		ShadowOpacity(item, t.Shadow.ThemeSelected, selection)
 		item.Children(func() {
 			preview := ui.Box(c).Fill().PassThrough()
-			preview.Draw(func(painter *ui.Painter, rect ui.Rect) { drawThemeThumbnail(painter, rect, props.Appearance, t) })
+			previewRadius := theme.InsetRadius(t.Radius.Lift, border)
+			preview.Draw(func(painter *ui.Painter, rect ui.Rect) {
+				drawThemeThumbnail(painter, rect, props.Appearance, t, previewRadius)
+			})
 			if item.Hovered() && !props.Selected {
 				preview.DrawOver(func(p *ui.Painter, rect ui.Rect) {
-					p.Fill(rect, Color(t.Color.Accent.Tint08), t.Radius.Lift)
+					FillRounded(p, rect, Color(t.Color.Accent.Tint08), previewRadius)
 				})
 			}
 		})
-		ui.Row(c).Justify(ui.Center).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Justify(ui.Center).Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
 			Radio(c, props.Choice, props.Appearance, props.Label, CheckProps{Motion: props.Motion})
 		})
 	})
@@ -285,32 +290,32 @@ func AccentSwatch(c *ui.Context, props AccentSwatchProps) ui.Element {
 	return Tip(c, swatch, props.Label)
 }
 
-func drawThemeThumbnail(p *ui.Painter, r ui.Rect, index int, t *theme.Theme) {
+func drawThemeThumbnail(p *ui.Painter, r ui.Rect, index int, t *theme.Theme, radius float32) {
 	light, dark := theme.ForAppearance(false), theme.ForAppearance(true)
 	sample := light
 	if index == 1 {
 		sample = dark
 	}
-	p.Fill(r, Color(sample.Color.Bg.Window), t.Radius.Lift)
-	body := ui.Rect{X: r.X + 4, Y: r.Y + 12, W: r.W - 2*4, H: r.H - 16}
-	p.Fill(body, Color(sample.Color.Surface.Card), t.Radius.Control)
+	FillRounded(p, r, Color(sample.Color.Bg.Window), radius)
+	body := ui.Rect{X: r.X + t.Space.XS, Y: r.Y + t.Space.MD, W: r.W - 2*t.Space.XS, H: r.H - t.Space.MD - t.Space.XS}
+	inner := theme.InsetRadius(radius, t.Space.XS)
+	FillRounded(p, body, Color(sample.Color.Surface.Card), inner)
 	sidebar := body
 	sidebar.W = body.W / 4
-	p.Fill(sidebar, Color(sample.Color.Surface.Control), t.Radius.Control)
+	FillRounded(p, sidebar, Color(sample.Color.Surface.Control), inner)
 	if index == 2 {
 		right := r
 		right.X += r.W / 2
 		right.W = r.W / 2
 		p.Fill(right, Color(dark.Color.Bg.Window), 0)
-		right.X += 4
-		right.Y += 12
-		right.W -= 8
-		right.H -= 16
-		p.Fill(right, Color(dark.Color.Surface.Card), t.Radius.Control)
+		right.X += t.Space.XS
+		right.Y, right.H = body.Y, body.H
+		right.W -= 2 * t.Space.XS
+		FillRounded(p, right, Color(dark.Color.Surface.Card), inner)
 	}
 	for i := range 3 {
-		line := ui.Rect{X: body.X + body.W/3, Y: body.Y + 8 + float32(i)*8, W: body.W / 2, H: 2}
-		p.Fill(line, Color(sample.Color.Border.Control), 2)
+		line := ui.Rect{X: body.X + body.W/3, Y: body.Y + float32(i+1)*t.Space.SM, W: body.W / 2, H: t.Size.ProgressThin}
+		p.Fill(line, Color(sample.Color.Border.Control), t.Radius.Hair)
 	}
 }
 
@@ -324,19 +329,24 @@ type SchemeCardProps struct {
 
 func SchemeCard(c *ui.Context, props SchemeCardProps, preview func()) ui.Element {
 	t := theme.Current()
-	item := ui.ButtonBase(c).Key(props.Name).Grow(1).Basis(0).MinWidth(0).Padding(4).Radius(t.Radius.Lift).
+	item := ui.ButtonBase(c).Key(props.Name).MinWidth(0).Radius(t.Radius.Lift).
 		Label(props.Name).Selected(props.Selected).TextColor(Color(t.Color.Text.Primary)).FocusRing(false)
-	item.Background(scopedControlFill(c, t, item))
-	styleSelectableCard(item, props.Selected, t)
+	_, border := styleSelectableCard(item, props.Selected, t, scopedControlFill(c, t, item))
+	// The animated selection border must not shift the preview or its label.
+	item.Padding(t.Space.XS - border)
 	item.Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Column(c).FillWidth().Height(t.Size.SchemePreviewHeight).Radius(t.Radius.Control).Padding(6).
-				Background(Color(props.Background)).Font(t.Font.Family.Mono).FontSize(t.Size.SchemePreviewFont).Clip().Children(preview)
+		ui.Column(c).FillWidth().Gap(t.Space.XS).Children(func() {
+			sample := ui.Column(c).FillWidth().Height(t.Size.SchemePreviewHeight).
+				Radius(theme.InsetRadius(t.Radius.Lift, t.Space.XS)).Padding(t.Space.XS).
+				Font(t.Font.Family.Mono).FontSize(t.Size.SchemePreviewFont).Clip()
+			SurfaceFill(sample, Color(props.Background)).Children(preview)
 			schemeCardPalette(c, props.Colors)
-			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Padding(0, t.Space.XS, t.Space.XS).Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, props.Name).Grow(1).MinWidth(0).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Medium).SingleLine().PassThrough()
 				if props.Badge != "" {
-					ui.Text(c, props.Badge).FontSize(t.Font.Size.Caption2).FontWeight(t.Font.Weight.Semibold).TextColor(Color(t.Color.Text.AccentStrong)).Background(Color(t.Color.Accent.Subtle)).Radius(t.Radius.Chip).PassThrough()
+					badge := ui.Text(c, props.Badge).FontSize(t.Font.Size.Caption2).FontWeight(t.Font.Weight.Semibold).
+						TextColor(Color(t.Color.Text.AccentStrong)).Radius(t.Radius.Chip).PassThrough()
+					SurfaceFill(badge, Color(t.Color.Accent.Subtle))
 				}
 			})
 		})
@@ -345,18 +355,18 @@ func SchemeCard(c *ui.Context, props SchemeCardProps, preview func()) ui.Element
 }
 
 func schemeCardPalette(c *ui.Context, colors []color.NRGBA) {
-	palette := ui.Box(c).FillWidth().PassThrough()
 	if len(colors) == 0 {
 		return
 	}
+	palette := ui.Box(c).FillWidth().PassThrough()
 	p := theme.Current()
 	rtl := c.Direction() == ui.RightToLeft
 	palette.Height(p.Size.Progress).Draw(func(painter *ui.Painter, r ui.Rect) {
-		width := (r.W - float32(len(colors)-1)*2) / float32(len(colors))
+		width := (r.W - float32(len(colors)-1)*p.Space.XS) / float32(len(colors))
 		if width <= 0 {
 			return
 		}
-		x, step := r.X, width+2
+		x, step := r.X, width+p.Space.XS
 		if rtl {
 			x, step = r.X+r.W-width, -step
 		}

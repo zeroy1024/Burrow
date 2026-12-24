@@ -67,6 +67,36 @@ func TestDividerReleaseAndMonitorReversalRestoreBothPanes(t *testing.T) {
 	}
 }
 
+func TestTerminalDividerKeepsRatioAtTemporaryLimit(t *testing.T) {
+	v := newTestView(host.ThemeEnv{ReduceMotion: "on"})
+	t.Cleanup(v.Close)
+	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "Left", Port: 22}, false, nil)
+	right := v.newDisconnectedSession("right", profile.Endpoint{Name: "Right", Port: 22}, false, nil)
+	split := &terminalLayout{First: &terminalLayout{Session: left}, Second: &terminalLayout{Session: right}, Ratio: .7}
+	v.tabs.Items = []*workspaceTab{{paneTab: paneTab{Root: split, Focused: left}}}
+	tt := ui.NewTester(func(c *ui.Context) {
+		uikit.Install(c)
+		w, h := c.Size()
+		ui.Column(c).Fill().Children(func() { v.terminals(c, ui.Point{X: w, Y: h}) })
+	}, 808, 540)
+	tt.Advance(time.Second)
+	start := left.layoutRect.W
+	saved := 0
+	v.deps.SaveWorkspace = func() { saved++ }
+	x := start + 4
+	tt.Press(x, 250)
+	tt.Release(x+20, 250)
+	tt.Key(0, ui.KeyRight)
+	if start != 520 || split.Ratio != .7 || saved != 0 {
+		t.Fatalf("blocked resize changed workspace: left=%v ratio=%v saves=%v", start, split.Ratio, saved)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Advance(time.Second)
+	if left.layoutRect.W != start-8 || saved != 1 {
+		t.Fatalf("terminal divider moved %g, saves=%v", start-left.layoutRect.W, saved)
+	}
+}
+
 func TestDividerDragKeepsTerminalBehindBothBars(t *testing.T) {
 	v := newTestView(host.ThemeEnv{Translucency: true, ReduceMotion: "off"})
 	left := v.newDisconnectedSession("left", profile.Endpoint{Name: "Left", Port: 22}, false, nil)

@@ -13,26 +13,19 @@ func TransferDock(c *ui.Context) ui.Element {
 }
 
 func TransferDockCard(c *ui.Context) ui.Element {
-	t := theme.Current()
-
-	card := ui.Column(c).Key("transfer-dock-card").Fill().MinHeight(0).Radius(t.Radius.Card)
-	if BackdropTranslucent(c) {
-		Shadow(card.Background(Color(t.Color.Surface.Card).Alpha(t.Opacity.CardFrosted)), t.Shadow.CardTranslucent)
-	} else {
-		Shadow(card.Background(Color(t.Color.Surface.Card)), t.Shadow.CardInset)
-	}
-	return card.Clip()
+	return Card(c, CardProps{Clip: true, Translucent: BackdropTranslucent(c)}).
+		Key("transfer-dock-card").Fill().MinHeight(0)
 }
 
 func TransferDockEmpty(c *ui.Context, message string) ui.Element {
 	t := theme.Current()
 	return Text(c, message, TextProps{Style: TextFootnote, Tone: ToneSecondary}).
-		Height(t.Size.DockRow).Padding(12).TextColor(Color(t.Color.Text.Secondary))
+		Height(t.Size.DockRow).Padding(t.Space.MD).TextColor(Color(t.Color.Text.Secondary))
 }
 
 func TransferDockDivider(c *ui.Context, label, hint string) ui.Element {
 	return Tip(c, ui.Box(c).Key("transfer-dock-divider").Absolute().Left(0).Right(0).
-		Top(-8).Height(8).Cursor(ui.CursorResizeNS).Focusable().FocusRing(false).Role(ui.RoleSplitter).Label(label), hint)
+		Top(-WorkspaceGap).Height(WorkspaceGap).Cursor(ui.CursorResizeNS).Focusable().FocusRing(false).Role(ui.RoleSplitter).Label(label), hint)
 }
 
 func TransferDockGrip(c *ui.Context, divider ui.Element, active bool) {
@@ -42,13 +35,13 @@ func TransferDockGrip(c *ui.Context, divider ui.Element, active bool) {
 		ink = p.Color.Accent.Indicator
 	}
 	divider.Center().Children(func() {
-		ui.Box(c).Size(p.Size.SplitGripHeight, 4).Radius(p.Radius.Pill).Background(Color(ink)).PassThrough()
+		ui.Box(c).Size(p.Size.SplitGripHeight, p.Size.SplitGripWidth).Radius(p.Radius.Pill).Background(Color(ink)).PassThrough()
 	})
 }
 
 func TransferHeader(c *ui.Context) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).Height(t.Size.DockHeader).Shrink(0).Padding(0, 8).Gap(6).AlignItems(ui.Center)
+	return ui.Row(c).Height(t.Size.DockHeader).Shrink(0).PaddingX(t.Space.SM).Gap(t.Space.SM).AlignItems(ui.Center)
 }
 
 func TransferHeaderTitle(c *ui.Context, title string, icon *ui.SVG) {
@@ -82,10 +75,10 @@ type transferRowProps struct {
 func transferRowShell(c *ui.Context, props transferRowProps) ui.Element {
 	t := theme.Current()
 
-	row := ui.Row(c).Key(props.Key).Height(t.Size.DockRow).Shrink(0).FillWidth().Padding(0, 12).
-		Gap(8).AlignItems(ui.Center).Radius(t.Radius.ControlSm)
+	row := ui.Row(c).Key(props.Key).Height(t.Size.DockRow).Shrink(0).FillWidth().PaddingX(t.Space.MD).
+		Gap(t.Space.SM).AlignItems(ui.Center).Radius(t.Radius.ControlSm)
 	if props.Zebra {
-		row.Background(Color(t.Color.Surface.Zebra))
+		SurfaceFill(row, Color(t.Color.Surface.Zebra))
 	}
 	return row
 }
@@ -117,7 +110,7 @@ func TransferPath(c *ui.Context, path string) ui.Element {
 func TransferProgressColumn(c *ui.Context, amount, percent string, progress func()) ui.Element {
 	t := theme.Current()
 
-	return ui.Column(c).Width(t.Size.TransferProgressWidth).Shrink(0).Gap(3).Children(func() {
+	return ui.Column(c).Width(t.Size.TransferProgressWidth).Shrink(0).Gap(t.Space.XS).Children(func() {
 		ui.Row(c).FillWidth().Children(func() {
 			TransferDetail(c, amount, t.Color.Text.Secondary, false)
 			ui.Spacer(c)
@@ -128,7 +121,8 @@ func TransferProgressColumn(c *ui.Context, amount, percent string, progress func
 }
 
 func TransferSpeedColumn(c *ui.Context) ui.Element {
-	return ui.Column(c).Width(theme.Current().Size.TransferSpeedWidth).Shrink(0).Gap(2)
+	t := theme.Current()
+	return ui.Column(c).Width(t.Size.TransferSpeedWidth).Shrink(0).Gap(t.Space.XS)
 }
 
 func TransferDetail(c *ui.Context, text string, foreground color.NRGBA, tooltip bool) ui.Element {
@@ -146,7 +140,7 @@ func TransferStatus(c *ui.Context) ui.Element {
 func TransferActions(c *ui.Context) ui.Element {
 	t := theme.Current()
 
-	return ui.Row(c).Key("transfer-actions").Width(2*t.Size.ControlSm + 8).Shrink(0).Gap(8).Justify(ui.End).AlignItems(ui.Center)
+	return ui.Row(c).Key("transfer-actions").Width(2*t.Size.ControlSm + t.Space.SM).Shrink(0).Gap(t.Space.SM).Justify(ui.End).AlignItems(ui.Center)
 }
 
 type TransferState uint8

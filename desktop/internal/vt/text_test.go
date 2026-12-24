@@ -92,8 +92,13 @@ func TestTerminalBoldDimReverseAndBackground(t *testing.T) {
 	bold := color.NRGBA{R: 18, G: 52, B: 86, A: 255}
 	scheme.Bold = &bold
 	fg, _ = SpanColors(run, scheme, style)
+	if fg != uikit.Color(scheme.ANSI[9]) {
+		t.Fatalf("theme bold color replaced the bright ANSI foreground: %+v", fg)
+	}
+	run.Foreground = Color{}
+	fg, _ = SpanColors(run, scheme, style)
 	if fg != uikit.Color(bold) {
-		t.Fatalf("explicit bold color was ignored: %+v", fg)
+		t.Fatalf("default bold text ignored the theme: %+v", fg)
 	}
 	run.Background, run.Reverse, run.Dim = IndexedColor(4), true, true
 	fg, bg := SpanColors(run, scheme, style)
@@ -107,6 +112,26 @@ func TestTerminalBoldDimReverseAndBackground(t *testing.T) {
 		fg, bg = SpanColors(run, scheme, style)
 		if fg != uikit.Color(expected) || bg != uikit.Color(scheme.Foreground) {
 			t.Fatalf("reverse did not use background source %s", source)
+		}
+	}
+}
+
+func TestTerminalExplicitColorsOverrideBoldAndLinkDefaults(t *testing.T) {
+	scheme, _ := termtheme.Lookup("Nord")
+	scheme.Bold = &color.NRGBA{R: 10, G: 20, B: 30, A: 255}
+	scheme.Link = &color.NRGBA{R: 40, G: 50, B: 60, A: 255}
+	var state TextState
+	lines, _ := state.Parse("\x1b[1;31mred\x1b]8;;https://example.com\a\x1b[38;5;200mindexed" +
+		"\x1b[38;2;1;2;3mrgb\x1b[39mlink\x1b]8;;\abold\x1b[0mplain")
+	spans := Spans(lines[0], scheme, TextStyle{}, 0, 0)
+	want := []ui.Color{uikit.Color(scheme.ANSI[1]), uikit.Color(scheme.Color(200)), ui.RGB(1, 2, 3),
+		uikit.Color(*scheme.Link), uikit.Color(*scheme.Bold), uikit.Color(scheme.Foreground)}
+	if len(spans) != len(want) {
+		t.Fatalf("unexpected spans: %+v", spans)
+	}
+	for i, span := range spans {
+		if span.Color != want[i] || span.Underline != (i >= 1 && i <= 3) || (span.Weight == 700) != (i < 5) {
+			t.Errorf("unexpected style on %q: %+v, want color %v", span.Text, span, want[i])
 		}
 	}
 }
@@ -161,6 +186,41 @@ func TestTerminalSelectionUsesRuneOffsets(t *testing.T) {
 	}
 }
 
+func TestTerminalRichTextPreservesTransparentInks(t *testing.T) {
+	scheme, _ := termtheme.Lookup("Nord")
+	scheme.ANSI[1].A = 0
+	scheme.SelectionFg.A, scheme.SelectionBg.A = 0, 0
+	bg := uikit.Color(scheme.Background)
+	view := ui.NewTester(func(c *ui.Context) {
+		c.Root().Column().Background(bg).TextColor(uikit.Color(scheme.Foreground))
+		style := TextStyle{Background: bg}
+		RichText(c, Spans(TextLine{{Text: "transparent", Foreground: IndexedColor(1)}}, scheme, style, 0, 0)...)
+		RichText(c).Children(func() {
+			ui.RichText(c, Spans(TextLine{{Text: "selected"}}, scheme, style, 0, 8)...)
+		})
+		RichText(c, Spans(TextLine{{Text: "visible"}}, scheme, style, 0, 0)...)
+	}, 200, 120)
+	view.Frame()
+	img := view.Image()
+	for _, label := range []string{"transparent", "selected", "visible"} {
+		r, ok := view.Find(label)
+		if !ok || r.W == 0 || r.H == 0 {
+			t.Fatalf("missing %q", label)
+		}
+		painted := false
+		for y := int(math.Ceil(float64(r.Y))); y < int(r.Y+r.H); y++ {
+			for x := int(r.X); x < int(r.X+r.W); x++ {
+				if img.RGBAAt(x, y) != color.RGBA(scheme.Background) {
+					painted = true
+				}
+			}
+		}
+		if painted != (label == "visible") {
+			t.Errorf("%q painted=%v", label, painted)
+		}
+	}
+}
+
 func TestTextLineSplitBytesAndPlainText(t *testing.T) {
 	line := TextLine{
 		{Text: "你", Foreground: IndexedColor(2)},
@@ -179,28 +239,6 @@ func TestTextLineSplitBytesAndPlainText(t *testing.T) {
 	for i, chunk := range chunks {
 		if chunk.Bytes() > 4 {
 			t.Fatalf("chunk %d exceeded byte limit: %d", i, chunk.Bytes())
-		}
-	}
-}
-
-func TestTranscriptNeedsOriginalBackground(t *testing.T) {
-	scheme, _ := termtheme.Lookup(termtheme.DefaultDark)
-	plain := []TextLine{{{Text: "ok", Foreground: IndexedColor(2)}}}
-	if TranscriptNeedsOriginalBackground(plain, scheme) {
-		t.Fatal("basic ANSI foreground should not force original background")
-	}
-	cases := []struct {
-		name string
-		span TextSpan
-	}{
-		{"dim", TextSpan{Text: "x", Dim: true}},
-		{"reverse", TextSpan{Text: "x", Reverse: true}},
-		{"extended palette", TextSpan{Text: "x", Foreground: IndexedColor(200)}},
-		{"truecolor", TextSpan{Text: "x", Foreground: RGBColor(10, 20, 30)}},
-	}
-	for _, tc := range cases {
-		if !TranscriptNeedsOriginalBackground([]TextLine{{tc.span}}, scheme) {
-			t.Errorf("%s should require original background", tc.name)
 		}
 	}
 }

@@ -21,6 +21,7 @@ const (
 	cellStrike
 	cellOverline
 	cellUnderline
+	cellHasBackground
 )
 
 type kittyCellIDs struct {
@@ -93,26 +94,47 @@ func packCellAttrs(s cellStyle) cellAttrs {
 }
 
 type screenRow struct {
-	wrapped, keepBackground bool
-	selection               selectionRange
-	selected                bool
-	id                      rowID
-	y                       int
-	cells                   []glyphCell
+	wrapped   bool
+	selection selectionRange
+	selected  bool
+	id        rowID
+	y         int
+	cells     []glyphCell
 }
 type frame struct {
-	pageStart      pagePoint
-	hasPageStart   bool
-	keepBackground bool
-	pictures       []placement
-	bitmaps        map[uint32]*picture
-	rows           []screenRow
-	cursor         frameCursor
-	colors         frameColors
-	scroll         scrollRange
+	pageStart    pagePoint
+	hasPageStart bool
+	pictures     []placement
+	bitmaps      map[uint32]*picture
+	rows         []screenRow
+	cursor       frameCursor
+	colors       frameColors
+	inks         *cellInks
+	scroll       scrollRange
 }
 
 func colorOf(c rgb) ui.Color { return ui.RGB(c.R, c.G, c.B) }
+
+// OSC overrides that change the RGB are opaque. Explicit RGB cells never
+// inherit a theme alpha, even when their color matches a palette entry.
+func configuredColor(current rgb, configured ui.Color) ui.Color {
+	if current == (rgb{configured.R, configured.G, configured.B}) {
+		return configured
+	}
+	return colorOf(current)
+}
+
+type cellInks struct {
+	foreground ui.Color
+	palette    [256]ui.Color
+}
+
+func (g *grid) cellColor(current rgb, source styleColor) ui.Color {
+	if g.inks != nil && source.Tag == styleColorPalette {
+		return configuredColor(current, g.inks.palette[source.Value[0]])
+	}
+	return colorOf(current)
+}
 
 func (g *grid) frame(l Layout, scale float32, previous frame, viewportOnly bool) (frame, error) {
 	above, below := l.overscan()
@@ -154,7 +176,8 @@ func (g *grid) frame(l Layout, scale float32, previous frame, viewportOnly bool)
 	var cache map[rowID]*screenRow
 	// Ghostty marks rows dirty when the viewport moves, even though shifting
 	// an existing row to another viewport position cannot change its cells.
-	if (viewportOnly || dirty != renderDirtyFull) && f.colors == previous.colors {
+	f.inks = g.inks
+	if (viewportOnly || dirty != renderDirtyFull) && f.colors == previous.colors && f.inks == previous.inks {
 		cache = make(map[rowID]*screenRow, len(previous.rows))
 		for i := range previous.rows {
 			r := &previous.rows[i]
@@ -189,11 +212,10 @@ func (g *grid) frame(l Layout, scale float32, previous frame, viewportOnly bool)
 		r.selected = g.getRow(g.iterator, renderRowSelection, unsafe.Pointer(&sc.selection)) == abiSuccess
 		r.selection = sc.selection
 		if old, ok := cache[r.id]; ok && (viewportOnly || !sc.changed) {
-			r.cells, r.keepBackground = old.cells, old.keepBackground
+			r.cells = old.cells
 		} else if err := g.readRowCells(&r, f.colors); err != nil {
 			return f, err
 		}
-		f.keepBackground = f.keepBackground || r.keepBackground
 		f.rows = append(f.rows, r)
 	}
 	if err := nativeError(g.clean(g.state)); err != nil {
@@ -228,16 +250,19 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 		row.cells = make([]glyphCell, 0, used)
 	}
 	defaultFG := colorOf(colors.Foreground)
+	if g.inks != nil {
+		defaultFG = configuredColor(colors.Foreground, g.inks.foreground)
+	}
 	for x, value := range words {
 		if value == 0 {
 			continue
 		}
 		// A plain ASCII codepoint is self-contained. Any style, wide cell,
 		// grapheme, or other tag still goes through the full VT accessors.
-		if value&^uint64(0x7f<<cellCodepointShift) == 0 {
+		if value&^uint64(0x7f<<cellContentShift) == 0 {
 			row.cells = append(row.cells, glyphCell{
 				column: x,
-				text:   asciiCellText[value>>cellCodepointShift],
+				text:   asciiCellText[value>>cellContentShift],
 				fg:     defaultFG,
 			})
 			continue
@@ -265,14 +290,18 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 		}
 		cell := glyphCell{column: x, attrs: packCellAttrs(style), fg: defaultFG}
 		if hasBG {
-			cell.bg = colorOf(sc.bg)
+			cell.attrs |= cellHasBackground
+			// Erased cells can store an indexed background directly in
+			// their packed content, with no background in the style.
+			if g.inks != nil && value&cellContentMask == cellBGPalette {
+				cell.bg = configuredColor(sc.bg, g.inks.palette[uint8(value>>cellContentShift)])
+			} else {
+				cell.bg = g.cellColor(sc.bg, style.BG)
+			}
 		}
 		sc.fg = rgb{}
-		if g.getCell(g.cells, renderCellFGColor, unsafe.Pointer(&sc.fg)) == abiSuccess {
-			cell.fg = colorOf(sc.fg)
-		}
-		if style.Inverse && !style.Invisible {
-			row.keepBackground = true
+		if style.FG.Tag != styleColorNone && g.getCell(g.cells, renderCellFGColor, unsafe.Pointer(&sc.fg)) == abiSuccess {
+			cell.fg = g.cellColor(sc.fg, style.FG)
 		}
 		if count > 0 {
 			cp := sc.graphemes[:]
@@ -298,10 +327,6 @@ func (g *grid) readRowCells(row *screenRow, colors frameColors) error {
 					}
 				}
 			}
-			// The standard palette tint cannot account for a cell's own
-			// RGB, extended palette, faint, or reverse-video foreground.
-			row.keepBackground = row.keepBackground || !style.Invisible && (style.Faint || style.Inverse ||
-				style.FG.Tag == styleColorRGB || style.FG.Tag == styleColorPalette && style.FG.Value[0] >= 16)
 		}
 		row.cells = append(row.cells, cell)
 	}

@@ -57,10 +57,10 @@ func (v *View) commandPreview(c *ui.Context, command string) {
 		return
 	}
 	t := v.theme()
-	root := ui.Column(c).FillWidth().Gap(6)
+	root := ui.Column(c).FillWidth().Gap(t.Space.SM)
 	raw := ui.Local(root, "raw-command", func() bool { return false })
 	root.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 			uikit.Text(c, locales.T("messageOriginalCommand"), uikit.TextProps{Style: uikit.TextLabel})
 			ui.Spacer(c)
 			toggle := locales.T("mcpShowRaw")
@@ -74,11 +74,15 @@ func (v *View) commandPreview(c *ui.Context, command string) {
 				v.copyText(command)
 			}
 		})
+		preview := func(e ui.Element) ui.Element {
+			e.FillWidth().Padding(t.Space.MD).Radius(t.Radius.ControlSm)
+			return uikit.SurfaceFill(e, uikit.Color(t.Color.Surface.Sunken))
+		}
 		if *raw {
-			ui.TextAreaBase(c, &command).ReadOnly(true).Label(locales.T("messageOriginalCommand")).Lines(2, 12).FillWidth().Font(t.Font.Family.Mono).Padding(10).Background(uikit.Color(t.Color.Surface.Sunken))
+			preview(ui.TextAreaBase(c, &command).ReadOnly(true).Label(locales.T("messageOriginalCommand")).Lines(2, 12).Font(t.Font.Family.Mono))
 			return
 		}
-		ui.Box(c).FillWidth().Padding(12).Radius(t.Radius.ControlSm).Background(uikit.Color(t.Color.Surface.Sunken)).Children(func() {
+		preview(ui.Box(c)).Children(func() {
 			ui.RichText(c, commandSpans(command)...).Font(t.Font.Family.Mono).FontSize(t.Font.Size.Body).FillWidth().Selectable()
 		})
 	})

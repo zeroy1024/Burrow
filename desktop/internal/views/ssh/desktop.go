@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/asset"
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	"github.com/zeroy1024/Burrow/core/domain/remote"
@@ -358,7 +359,7 @@ func (v *View) desktopLoginNotice(c *ui.Context, s *remoteSession, d *desktopVie
 		c.After(wait)
 		return
 	}
-	ui.Box(c).Absolute().Top(top + 10).Left(12).Right(12).Children(func() {
+	ui.Box(c).Absolute().Top(top + theme.SpaceMD).Left(theme.SpaceMD).Right(theme.SpaceMD).Children(func() {
 		notice := uikit.Banner(c, locales.T("rdpWaitingForDesktop"), uikit.BannerProps{
 			Tone: uikit.ToneWarning, Action: locales.T("messageReconnect"),
 		})

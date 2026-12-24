@@ -134,6 +134,7 @@ type IconButtonProps struct {
 	Key             any
 	Size            Size
 	Variant         IconVariant
+	ControlInset    float32 // Distance from the edge of an enclosing control, if any.
 	On              *bool
 	IconOn          *ui.SVG
 	Disabled        bool
@@ -149,6 +150,7 @@ const (
 	IconOnWindow
 	IconOnGroup
 	IconOnPopup
+	iconSearchClear
 )
 
 type IconProps struct {
@@ -205,7 +207,7 @@ func IconButton[T IconSource](c *ui.Context, icon T, props IconButtonProps) ui.E
 	}
 	button.Label(props.Label).Disabled(props.Disabled)
 	on := props.On != nil && *props.On
-	ink := styleIconButton(c, button, t, props.Variant, on)
+	ink := styleIconButton(c, button, t, props, on)
 	size, glyph := t.Size.ControlMd, t.Size.Icon
 	switch props.Size {
 	case SizeSm:
@@ -270,5 +272,5 @@ func IconTile(c *ui.Context, props IconTileProps, glyph func()) ui.Element {
 	if props.Background.A != 0 {
 		bg = props.Background
 	}
-	return ui.Box(c).Size(size, size).Shrink(0).Radius(radius).Background(Color(bg)).Center().Children(glyph)
+	return SurfaceFill(ui.Box(c).Size(size, size).Shrink(0).Radius(radius), Color(bg)).Center().Children(glyph)
 }

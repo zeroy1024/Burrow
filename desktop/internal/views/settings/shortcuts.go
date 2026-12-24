@@ -212,7 +212,7 @@ func (v *View) shortcutSettings(c *ui.Context) {
 		if group == locales.T("messageSessions") {
 			help = locales.T("messageWithMultipleSshPanesSwitchPanesWithOnePaneOrInFileTransfer")
 		}
-		uikit.SettingsGroup(c, uikit.SettingsGroupProps{Key: group, Title: group, Help: help}, func() {
+		v.renderSettingsGroup(c, uikit.SettingsGroupProps{Key: group, Title: group, Help: help}, func() {
 			for index, action := range actions[group] {
 				v.shortcutRow(c, action, index > 0)
 			}
@@ -240,20 +240,20 @@ func (v *View) shortcutRow(c *ui.Context, action ShortcutAction, divider bool) {
 	binding := v.ShortcutBinding(action.ID)
 	row.Children(func() {
 		uikit.SettingsRow(c, uikit.SettingsRowProps{
-			Gap: 16, Divider: divider,
+			Gap: t.Space.LG, Divider: divider,
 			Text: func() {
 				v.settingsText(c, action.Label, uikit.TextProps{}, t.Font.Size.BodyLg)
 				if conflict == "" {
 					return
 				}
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
+				ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 					uikit.FieldMessage(c, conflict, uikit.FieldMessageProps{Tone: uikit.ToneDanger}).Grow(1)
 					uikit.Button(c, locales.T("messageReplace"), uikit.ButtonProps{Size: uikit.SizeSm}).
 						OnClick(func() { v.ReplaceConflictShortcut() })
 				})
 			},
 			Control: func() {
-				ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Shrink(0).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 					v.shortcutField(c, action, binding, recording, conflict)
 					size := t.Size.ControlSm
 					if binding == action.DefaultBinding {

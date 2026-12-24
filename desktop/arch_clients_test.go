@@ -70,6 +70,9 @@ func checkDesktopClientOperations(t *testing.T) {
 		if _, err := cfg.Check(path, fset, files, &info); err != nil {
 			t.Fatal(err)
 		}
+		for _, file := range files {
+			checkLayoutTokens(t, fset, &info, file)
+		}
 		var violations []string
 		for id, obj := range info.Uses {
 			if forbiddenClientUse(path, obj) {
@@ -126,6 +129,43 @@ func bind(a *core.App, v *atomic.Int32) {
 	_ = a.CatalogSnapshot
 	_ = net.JoinHostPort
 }`, "app.Store", "app.Vault", "app.Conn", "app.SaveSetting", "net.Dial")
+}
+
+// Keep fixed layout and typography in the theme. Zero clears an edge, and expressions
+// can account for measured text, borders, safe areas and drag positions.
+func checkLayoutTokens(t *testing.T, fset *token.FileSet, info *types.Info, file *ast.File) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		name := sel.Sel.Name
+		switch name {
+		case "Gap", "Radius", "Size", "Width", "Height", "MinWidth", "MinHeight", "MaxWidth", "MaxHeight", "Basis", "FontSize", "FixedLineHeight":
+		default:
+			if !strings.HasPrefix(name, "Padding") && !strings.HasPrefix(name, "Margin") {
+				return true
+			}
+		}
+		fn, ok := info.Uses[sel.Sel].(*types.Func)
+		if !ok || fn.Pkg() == nil || fn.Pkg().Path() != mygoModule+"/ui" {
+			return true
+		}
+		for _, arg := range call.Args {
+			arg = ast.Unparen(arg)
+			if neg, ok := arg.(*ast.UnaryExpr); ok {
+				arg = ast.Unparen(neg.X)
+			}
+			if lit, ok := arg.(*ast.BasicLit); ok && lit.Value != "0" {
+				t.Errorf("%s: use a design token for %s instead of %s", fset.Position(arg.Pos()), name, lit.Value)
+			}
+		}
+		return true
+	})
 }
 
 // Check the result type so a renamed accessor cannot expose a service under a new name.

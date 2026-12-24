@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
@@ -204,8 +205,8 @@ func (v *View) RenderUnlockScreen(c *ui.Context) {
 	c.Root().Background(uikit.Color(t.Color.Bg.Window))
 	ui.Column(c).Fill().Children(func() {
 		uikit.TitleBar(c).FillWidth()
-		ui.Column(c).Grow(1).FillWidth().Center().Padding(24).Children(func() {
-			uikit.Card(c).Width(t.Size.CredentialModal).Padding(24).Children(func() {
+		ui.Column(c).Grow(1).FillWidth().Center().Padding(t.Space.XXL).Children(func() {
+			uikit.Card(c).Width(t.Size.CredentialModal).Padding(t.Space.XXL).Children(func() {
 				v.renderUnlockForm(c, true, nil)
 			})
 		})
@@ -245,7 +246,7 @@ func (v *View) unlockModal(c *ui.Context) {
 }
 
 func (v *View) renderUnlockForm(c *ui.Context, startupMode bool, onCancel func()) {
-	ui.Column(c).FillWidth().Gap(16).Children(func() {
+	ui.Column(c).FillWidth().Gap(theme.SpaceLG).Children(func() {
 		if startupMode {
 			uikit.Text(c, "Burrow", uikit.TextProps{Style: uikit.TextTitle})
 		}
@@ -287,7 +288,7 @@ func (v *View) renderUnlockForm(c *ui.Context, startupMode bool, onCancel func()
 		if v.security.busy {
 			uikit.Text(c, locales.T("messageProcessing"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		}
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(theme.SpaceSM).Children(func() {
 			if startupMode {
 				uikit.Button(c, locales.T("messageQuitApp"), uikit.ButtonProps{}).OnClick(v.requestQuit)
 			} else if onCancel != nil {

@@ -179,10 +179,10 @@ func (v *View) Render(c *ui.Context) {
 	width := v.sidebarWidth * shown
 	workspace.Children(func() {
 		uikit.Card(c, env.CardProps(c, uikit.CardSidebar)).Key("gateway-list").
-			Width(width).Shrink(0).MarginEnd(8 * shown).Hidden(shown == 0).Children(func() {
+			Width(width).Shrink(0).MarginEnd(uikit.WorkspaceGap * shown).Hidden(shown == 0).Children(func() {
 			v.gatewayList(c, env, t, snap, live, shown)
 		})
-		ui.Column(c).Key("gateway-workspace").Grow(1).MinWidth(0).MinHeight(0).Gap(8).Children(func() {
+		ui.Column(c).Key("gateway-workspace").Grow(1).MinWidth(0).MinHeight(0).Gap(uikit.WorkspaceGap).Children(func() {
 			if len(snap.Gateways) > 0 {
 				v.gatewayDefaultBar(c, env, t, snap, live)
 			}
@@ -206,19 +206,19 @@ func (v *View) Render(c *ui.Context) {
 }
 
 func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, liveGateways map[string]bool) {
-	uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-default-bar").FillWidth().Shrink(0).Padding(10, 16).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Shrink(0).Children(func() {
+	uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-default-bar").FillWidth().Shrink(0).Padding(t.Space.SM, t.Space.LG).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Space.MD).Shrink(0).Children(func() {
 				uikit.Icon(c, routeIcon, uikit.IconProps{Tone: uikit.ToneSecondary})
 				uikit.Text(c, locales.T("messageDefaultAppGateway"), uikit.TextProps{Style: uikit.TextBodyStrong}).Shrink(0)
 				selected, glyph := snap.DefaultGatewayID, t.Size.IconXs
 				options := []uikit.Option[string]{{Value: "", Label: locales.T("messageDirect"), Detail: locales.T("messageNoGateway"), Leading: func() {
-					gatewayTile(c, t, uikit.IconSVG(uikit.IconLaptop), color.NRGBA{}, 18, glyph, t.Radius.Chip)
+					gatewayTile(c, t, uikit.IconSVG(uikit.IconLaptop), color.NRGBA{}, t.Size.BadgeSmall, glyph, t.Radius.Chip)
 				}}}
 				for _, g := range snap.Gateways {
 					kind := g.Kind
 					options = append(options, uikit.Option[string]{Value: g.ID, Label: g.Name, Detail: gatewayKindLabel(kind), Leading: func() {
-						gatewayKindTile(c, t, kind, 18, glyph, t.Radius.Chip)
+						gatewayKindTile(c, t, kind, t.Size.BadgeSmall, glyph, t.Radius.Chip)
 					}})
 				}
 				input := uikit.Select(c, &selected, options, uikit.SelectProps{
@@ -231,8 +231,8 @@ func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Them
 				}
 			})
 			// Keep the route and counts together when the sidebar leaves less room.
-			ui.Row(c).Grow(1).Basis(384).MinWidth(0).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Row(c).Grow(1).Basis(0).MinWidth(0).Clip().Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).Basis(t.Size.GatewaySummaryWidth).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.MD).Children(func() {
+				ui.Row(c).Grow(1).Basis(0).MinWidth(0).Clip().Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
 					chain := v.gatewayChain(snap.DefaultGatewayID)
 					if len(chain) == 0 {
 						uikit.Text(c, locales.T("messageConnectDirectlyFromThisComputer"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).MinWidth(0).SingleLine().Ellipsis("…")
@@ -251,7 +251,7 @@ func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Them
 					}
 				}
 				stat := func(label, value string, tone uikit.Tone) {
-					ui.Row(c).Key(label).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Row(c).Key(label).Gap(t.Space.XS).AlignItems(ui.Center).Shrink(0).Children(func() {
 						uikit.Text(c, label, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary})
 						uikit.Text(c, value, uikit.TextProps{Style: uikit.TextBodyStrong, Tone: tone}).FontFeatures("tnum")
 					})
@@ -317,8 +317,8 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 		"easytier":  locales.T("meshEasyTitle"), "zerotier": locales.T("meshZeroTitle"), "tailscale": locales.T("meshTailTitle"),
 	}
 	scrollViewport(c, "gateway-list-viewport", "gateway-list-scroll", &v.listScroll, locales.T("messageGatewayListScrollbar"), func(content ui.Element) {
-		content.Padding(2, 8).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
+		content.Padding(t.Space.XS, t.Space.SM).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
 				shown := 0
 				for _, kind := range gatewayKinds {
 					var items []app.GatewayRecord
@@ -337,7 +337,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 					})
 					group.Root.Transition(transition)
 					if shown > 0 {
-						group.Root.Margin(10, 0, 0, 0)
+						group.Root.MarginTop(t.Space.MD)
 					}
 					group.Present(c, uikit.SiderGroupPresentation{DisableToggle: query != ""})
 					if group.Toggled {
@@ -363,9 +363,8 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 
 func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord, live bool, transition ui.ElementTransition) {
 	selected, address := v.selected == g.ID, gatewayAddress(snap, g)
-	row := ui.ButtonBase(c).Key(g.ID).Height(t.Size.CatalogRowHeight).Shrink(0).FillWidth().
-		Padding(0, 6, 0, 8).Gap(9).Radius(t.Radius.Control).Role(ui.RoleListItem).
-		Label(locales.Named("uikitLabelWithDetail", "label", g.Name, "detail", address)).Selected(selected).FocusRing(false).TextColor(uikit.Color(t.Color.Text.Primary)).
+	row := uikit.SiderRowBase(c, g.ID).
+		Label(locales.Named("uikitLabelWithDetail", "label", g.Name, "detail", address)).Selected(selected).FocusRing(false).
 		Transition(transition)
 	background := ui.Transparent
 	if selected {
@@ -373,9 +372,9 @@ func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap
 	} else if row.Hovered() {
 		background = uikit.Color(t.Color.State.RowHover)
 	}
-	row.Background(row.AnimateColor("row-bg", background, uikit.Tween(t.Motion.Duration.Focus)))
+	uikit.SurfaceFill(row, row.AnimateColor("row-bg", background, uikit.Tween(t.Motion.Duration.Focus)))
 	if row.FocusVisible() {
-		uikit.Shadow(row, t.Shadow.ControlFocus)
+		uikit.FocusOutline(row, t.Radius.Control, t)
 	}
 	if row.Clicked() {
 		v.selectGateway(g.ID)
@@ -389,19 +388,20 @@ func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap
 				if selected {
 					ring = uikit.Color(t.Color.State.SelectedAccent)
 				}
-				dot := t.Size.Dot + 4
-				ui.Box(c).Absolute().Right(-3).Bottom(-3).Size(dot, dot).Radius(t.Radius.Pill).
-					Background(uikit.Color(t.Color.Success.Default)).Border(2, ring).PassThrough()
+				stroke := 2 * t.Size.Divider
+				dot := t.Size.Dot + 2*stroke
+				ui.Box(c).Absolute().Right(-t.Size.DotHalo).Bottom(-t.Size.DotHalo).Size(dot, dot).Radius(t.Radius.Pill).
+					Background(uikit.Color(t.Color.Success.Default)).Border(stroke, ring).PassThrough()
 			}
 		})
 		uikit.SiderRowLabel(c, g.Name, address)
 		if isDefault || hops > 1 {
-			ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(2).PassThrough().Children(func() {
+			ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(t.Space.XS).PassThrough().Children(func() {
 				if isDefault {
 					uikit.Badge(c, locales.T("messageDefault"), uikit.BadgeProps{Tone: uikit.ToneAccent}).PassThrough()
 				}
 				if hops > 1 {
-					ui.Row(c).Gap(3).AlignItems(ui.Center).PassThrough().Children(func() {
+					ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).PassThrough().Children(func() {
 						uikit.Icon(c, routeIcon, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary}).PassThrough()
 						uikit.Text(c, locales.Named("gatewayHopCount", "count", hops), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).PassThrough()
 					})
@@ -416,11 +416,11 @@ func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap
 func (v *View) gatewayDetail(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord) {
 	refs := v.gatewayReferences(snap, g.ID)
 	live := slices.ContainsFunc(refs, func(ref gatewayRef) bool { return ref.kind == gatewayRefRuntime })
-	ui.Row(c).Key("gateway-detail-header").FillWidth().Shrink(0).Padding(16, 16, 16, 20).
-		Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).Children(func() {
+	ui.Row(c).Key("gateway-detail-header").FillWidth().Shrink(0).Padding(t.Space.LG, t.Space.XL).
+		Gap(t.Space.MD).AlignItems(ui.Center).BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).Children(func() {
 		gatewayKindTile(c, t, g.Kind, t.Size.ModalIconTile, t.Size.Icon, t.Radius.RailButton)
 		uikit.IconLabelColumn(c, uikit.SizeLg).Children(func() {
-			ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).MinWidth(0).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 				uikit.Text(c, g.Name, uikit.TextProps{Style: uikit.TextTitle}).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 				uikit.Badge(c, gatewayKindLabel(g.Kind), uikit.BadgeProps{})
 				if snap.DefaultGatewayID == g.ID {
@@ -433,7 +433,7 @@ func (v *View) gatewayDetail(c *ui.Context, env host.ThemeEnv, t *theme.Theme, s
 			uikit.Text(c, gatewayAddress(snap, g), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary, Mono: true}).
 				SingleLine().Ellipsis("…").Selectable()
 		})
-		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Shrink(0).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 			uikit.Button(c, locales.T("messageTestConnection"), uikit.ButtonProps{Icon: uikit.IconPlay, Disabled: v.gatewayTestRunning(g.ID)}).
 				OnClick(func() { v.startGatewayTest(g.ID) })
 			uikit.Button(c, locales.T("messageEdit"), uikit.ButtonProps{Icon: uikit.IconEdit}).
@@ -444,7 +444,7 @@ func (v *View) gatewayDetail(c *ui.Context, env host.ThemeEnv, t *theme.Theme, s
 	})
 	scrollViewport(c, "gateway-detail-viewport", "gateway-detail-scroll", &v.scroll, locales.T("messageGatewayDetailsScrollbar"), func(content ui.Element) {
 		content.Children(func() {
-			ui.Column(c).FillWidth().Padding(18, 20, 24, 20).Gap(24).Children(func() {
+			ui.Column(c).FillWidth().Padding(t.Space.XL).Gap(t.Space.XXL).Children(func() {
 				ui.Column(c).Key("route").FillWidth().Children(func() {
 					gatewaySectionTitle(c, locales.T("messageConnectionRoute"), locales.T("messageOutboundRouteForTerminalFileTransferAndMcpConnectionsUsingThisGateway"), nil)
 					v.gatewayRoute(c, env, t, snap, g)
@@ -468,7 +468,7 @@ func (v *View) gatewayDetail(c *ui.Context, env host.ThemeEnv, t *theme.Theme, s
 }
 
 func gatewaySectionTitle(c *ui.Context, title, note string, count func()) {
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Margin(0, 0, 10, 0).Children(func() {
+	ui.Row(c).FillWidth().Gap(theme.SpaceSM).AlignItems(ui.Center).MarginBottom(theme.SpaceSM).Children(func() {
 		uikit.Text(c, title, uikit.TextProps{Style: uikit.TextHeadline}).Shrink(0)
 		if count != nil {
 			count()
@@ -492,35 +492,46 @@ const (
 
 func (v *View) gatewayRoute(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord) {
 	chain, test, reduced := v.gatewayChain(g.ID), v.gatewayTestHops(g.ID), env.ReducedMotion(c)
-	ui.Row(c).Key("gateway-route").FillWidth().Padding(24, 18, 22, 18).
-		Radius(t.Radius.Card).Background(uikit.Color(t.Color.Surface.Sunken)).AlignItems(ui.Center).Children(func() {
-		gatewayRouteEnd(c, t, uikit.IconSVG(uikit.IconLaptop), locales.T("messageOrigin"), locales.T("messageThisComputer"), locales.T("messageLocalNetwork"), false)
-		for index, hop := range chain {
-			label := locales.T("messageDirect")
-			if index > 0 {
-				label = gatewayLegLabel(chain[index-1].Kind)
-			}
-			link, mark := test.link(hop.ID)
-			gatewayRouteLink(c.Key("link-"+hop.ID), t, label, link, reduced)
-			v.gatewayRouteNode(c, env, t, snap, hop, hop.ID == g.ID, mark)
-		}
-		gatewayRouteLink(c.Key("link-target"), t, gatewayLegLabel(g.Kind), gatewayLinkTarget, reduced)
-		gatewayRouteEnd(c, t, serverIcon, locales.T("messageDestination2"), locales.T("messageTargetHost"), locales.T("messageDeterminedByTheHostOrSite"), true)
+	route := ui.Box(c).Key("gateway-route").FillWidth().MinWidth(0).Radius(t.Radius.Card).Clip()
+	uikit.SurfaceFill(route, uikit.Color(t.Color.Surface.Sunken)).Children(func() {
+		scroll := ui.ScrollHorizontal(c).FillWidth().MinWidth(0).TrackScroll(&v.routeScroll)
+		scroll.Children(func() {
+			// Keep the existing flex layout until even the minimum node widths
+			// no longer fit. The links' translated labels also need room.
+			body := ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.XL).AlignItems(ui.Center)
+			minWidth := 2*(t.Space.XL+t.Size.GatewayEndMinWidth) + float32(len(chain))*t.Size.GatewayHopMinWidth
+			body.Children(func() {
+				gatewayRouteEnd(c, t, uikit.IconSVG(uikit.IconLaptop), locales.T("messageOrigin"), locales.T("messageThisComputer"), locales.T("messageLocalNetwork"), false)
+				for index, hop := range chain {
+					label := locales.T("messageDirect")
+					if index > 0 {
+						label = gatewayLegLabel(chain[index-1].Kind)
+					}
+					link, mark := test.link(hop.ID)
+					minWidth += gatewayRouteLink(c.Key("link-"+hop.ID), t, label, link, reduced)
+					v.gatewayRouteNode(c, env, t, snap, hop, hop.ID == g.ID, mark)
+				}
+				minWidth += gatewayRouteLink(c.Key("link-target"), t, gatewayLegLabel(g.Kind), gatewayLinkTarget, reduced)
+				gatewayRouteEnd(c, t, serverIcon, locales.T("messageDestination2"), locales.T("messageTargetHost"), locales.T("messageDeterminedByTheHostOrSite"), true)
+			})
+			body.MinWidth(minWidth)
+		})
+		uikit.Scrollbars(c, route, scroll, &v.routeScroll, uikit.ScrollbarProps{Horizontal: true, Label: locales.T("messageConnectionRoute")})
 	})
 }
 
 func gatewayRouteEnd(c *ui.Context, t *theme.Theme, icon *ui.SVG, kind, title, detail string, target bool) {
-	node := ui.Column(c).Key(kind).Basis(t.Size.Sider / 2).Shrink(1).MinWidth(72).
-		Padding(10).Gap(2).Radius(t.Radius.Control)
+	node := ui.Column(c).Key(kind).Basis(t.Size.Sider / 2).Shrink(1).MinWidth(t.Size.GatewayEndMinWidth).
+		Padding(t.Space.SM - t.Size.Divider).Gap(t.Space.XS).Radius(t.Radius.Control)
 	if target {
 		node.Basis(t.Size.Sider*2/3).Border(t.Size.Divider, uikit.Color(t.Color.Border.ControlHover)).BorderStyle(ui.BorderDashed)
 	} else {
-		node.Background(uikit.Color(t.Color.Surface.Raised)).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline))
+		uikit.SurfaceBorder(node, uikit.Color(t.Color.Surface.Raised), t.Size.Divider, uikit.Color(t.Color.Border.Outline))
 	}
 	node.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(0, 0, 6, 0).Children(func() {
-			gatewayTile(c, t, icon, color.NRGBA{}, 20, t.Size.IconXs, t.Radius.Chip)
-			uikit.Text(c, kind, uikit.TextProps{Style: uikit.TextCaption2, Tone: uikit.ToneTertiary})
+		ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).MarginBottom(t.Space.XS).Children(func() {
+			gatewayTile(c, t, icon, color.NRGBA{}, t.Size.BadgeMedium, t.Size.IconXs, t.Radius.Chip)
+			uikit.Text(c, kind, uikit.TextProps{Style: uikit.TextCaption2, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 		uikit.Text(c, title, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…").MinWidth(0)
 		uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…").MinWidth(0)
@@ -531,21 +542,23 @@ func (v *View) gatewayRouteNode(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 	var node ui.Element
 	fill := uikit.Color(t.Color.Surface.Raised)
 	if current {
-		node = uikit.Shadow(ui.Column(c).Key(hop.ID), t.Shadow.ControlFocus)
+		node = uikit.SurfaceShadow(ui.Column(c).Key(hop.ID).Padding(t.Space.SM), fill, t.Shadow.ControlFocus)
 	} else {
-		node = ui.ButtonBase(c).Key(hop.ID).Column().AlignItems(ui.Stretch).Label(locales.T("messageViewGateway")+hop.Name).
-			FocusRing(false).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline))
+		node = ui.ButtonBase(c).Key(hop.ID).Column().AlignItems(ui.Stretch).Label(locales.T("messageViewGateway") + hop.Name).
+			FocusRing(false).Padding(t.Space.SM - t.Size.Divider)
 		fill = uikit.RaisedFill(t, node)
+		uikit.SurfaceBorder(node, fill, t.Size.Divider, uikit.Color(t.Color.Border.Outline))
 		if node.FocusVisible() {
-			uikit.Shadow(node, t.Shadow.ControlFocus)
+			uikit.FocusOutline(node, t.Radius.Control, t)
 		}
 		node.OnClick(func() { v.selectGateway(hop.ID) })
 	}
-	node.Basis(t.Size.Sider * 3 / 4).Shrink(1).MinWidth(96).Padding(10).Gap(2).
-		Radius(t.Radius.Control).Background(fill).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(0, 0, 6, 0).PassThrough().Children(func() {
-			gatewayKindTile(c, t, hop.Kind, 20, t.Size.IconXs, t.Radius.Chip)
-			uikit.Text(c, gatewayKindLabel(hop.Kind), uikit.TextProps{Style: uikit.TextCaption2, Tone: uikit.ToneTertiary}).PassThrough()
+	node.Basis(t.Size.Sider * 3 / 4).Shrink(1).MinWidth(t.Size.GatewayHopMinWidth).Gap(t.Space.XS).Radius(t.Radius.Control)
+	node.Children(func() {
+		ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).MarginBottom(t.Space.XS).PassThrough().Children(func() {
+			gatewayKindTile(c, t, hop.Kind, t.Size.BadgeMedium, t.Size.IconXs, t.Radius.Chip)
+			uikit.Text(c, gatewayKindLabel(hop.Kind), uikit.TextProps{Style: uikit.TextCaption2, Tone: uikit.ToneTertiary}).
+				SingleLine().Ellipsis("…").MinWidth(0).PassThrough()
 			ui.Spacer(c).PassThrough()
 			switch mark {
 			case gatewayLinkFlow:
@@ -556,7 +569,7 @@ func (v *View) gatewayRouteNode(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 					icon, tone = uikit.IconClose, uikit.ToneDanger
 				}
 				fill, ink, _ := uikit.BadgeColors(t, tone)
-				ui.Box(c).Size(18, 18).Radius(t.Radius.Pill).Background(uikit.Color(fill)).Center().PassThrough().Children(func() {
+				ui.Box(c).Size(t.Size.BadgeSmall, t.Size.BadgeSmall).Radius(t.Radius.Pill).Background(uikit.Color(fill)).Center().PassThrough().Children(func() {
 					uikit.Icon(c, icon, uikit.IconProps{Size: uikit.SizeXs}).TextColor(uikit.Color(ink)).PassThrough()
 				})
 			}
@@ -567,12 +580,12 @@ func (v *View) gatewayRouteNode(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 		uikit.Tip(c, endpoint, gatewayAddress(snap, hop), "")
 		if current {
 			uikit.Badge(c, locales.T("messageThisGateway"), uikit.BadgeProps{Tone: uikit.ToneOnAccent}).Absolute().
-				Top(-t.Size.BadgeSmall / 2).Left(10).PassThrough()
+				Top(-t.Size.BadgeSmall / 2).Left(t.Space.SM).PassThrough()
 		}
 	})
 }
 
-func gatewayRouteLink(c *ui.Context, t *theme.Theme, label string, state gatewayLinkState, reduced bool) {
+func gatewayRouteLink(c *ui.Context, t *theme.Theme, label string, state gatewayLinkState, reduced bool) float32 {
 	ink, tone := t.Color.Border.ControlHover, uikit.ToneTertiary
 	switch state {
 	case gatewayLinkTarget:
@@ -585,10 +598,11 @@ func gatewayRouteLink(c *ui.Context, t *theme.Theme, label string, state gateway
 		ink = t.Color.Danger.Text
 	}
 	labelWidth, _ := ui.ShapeText(label, uikit.TextFont(uikit.TextCaption2), 0).Size()
-	ui.Column(c).Basis(t.Size.Control+16).Grow(1).Shrink(1).MinWidth(max(t.Size.ControlLg+10, labelWidth+12)).
-		Padding(0, 6).Gap(2).AlignItems(ui.Center).PassThrough().Children(func() {
+	minWidth := max(t.Size.Control+t.Space.MD, labelWidth+2*t.Space.XS)
+	ui.Column(c).Basis(t.Size.Control + t.Space.LG).Grow(1).Shrink(1).MinWidth(minWidth).
+		PaddingX(t.Space.XS).Gap(t.Space.XS).AlignItems(ui.Center).PassThrough().Children(func() {
 		uikit.Text(c, label, uikit.TextProps{Style: uikit.TextCaption2, Tone: tone}).SingleLine().PassThrough()
-		arrow := ui.Box(c).FillWidth().Height(10).PassThrough()
+		arrow := ui.Box(c).FillWidth().Height(t.Size.GatewayArrowHeight).PassThrough()
 		type cachedHead struct {
 			end, y float32
 			path   ui.Path
@@ -600,16 +614,16 @@ func gatewayRouteLink(c *ui.Context, t *theme.Theme, label string, state gateway
 			span := max(0, end-r.X)
 			switch state {
 			case gatewayLinkTarget, gatewayLinkFail:
-				for x := r.X; x < end; x += 8 {
-					x1 := min(end, x+4)
+				for x := r.X; x < end; x += 2 * t.Space.XS {
+					x1 := min(end, x+t.Space.XS)
 					if x1 > x {
 						p.Fill(ui.Rect{X: x, Y: y - stroke/2, W: x1 - x, H: stroke}, strokeColor, 0)
 					}
 				}
 			case gatewayLinkFlow:
 				const period = 450 * time.Millisecond
-				const dash, gap = float32(6), float32(4)
-				const cycle = dash + gap
+				dash := 4 * stroke
+				cycle := dash + t.Space.XS
 				offset := float32(0)
 				if !reduced {
 					offset = float32(p.Now().UnixNano()%int64(period)) / float32(period) * cycle
@@ -627,19 +641,21 @@ func gatewayRouteLink(c *ui.Context, t *theme.Theme, label string, state gateway
 				}
 			}
 			if head.end != end || head.y != y {
-				const tip = float32(4)
+				tip := r.H/2 - t.Size.Divider
 				head.end, head.y = end, y
 				head.path.Reset().MoveTo(end-tip, y-tip).LineTo(end, y).LineTo(end-tip, y+tip)
 			}
 			p.StrokePath(&head.path, stroke, strokeColor)
 		})
 	})
+	return minWidth
 }
 
 func (v *View) gatewayTestStrip(c *ui.Context, env host.ThemeEnv, t *theme.Theme, g app.GatewayRecord) {
 	strip := func(background color.NRGBA, label string) ui.Element {
-		return ui.Row(c).Key("gateway-test-strip").FillWidth().Margin(10, 0, 0, 0).Padding(9, 12).
-			Gap(8).Radius(t.Radius.RailButton).Background(uikit.Color(background)).AlignItems(ui.Center).Role(ui.RoleStatus).Label(label)
+		row := ui.Row(c).Key("gateway-test-strip").FillWidth().MarginTop(t.Space.SM).Padding(t.Space.SM, t.Space.MD).
+			Gap(t.Space.SM).Radius(t.Radius.Control).AlignItems(ui.Center).Role(ui.RoleStatus).Label(label)
+		return uikit.SurfaceFill(row, uikit.Color(background))
 	}
 	retry := func() {
 		uikit.Button(c, locales.T("messageTestAgain"), uikit.ButtonProps{Variant: uikit.ButtonPlain, Size: uikit.SizeSm, Icon: uikit.IconRefresh}).
@@ -676,7 +692,7 @@ func (v *View) gatewayTestStrip(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 		if len(chain) > 1 {
 			via = locales.T("messageViaUpstreamGateway")
 		}
-		ui.Row(c).Key("gateway-test-hint").FillWidth().Margin(10, 0, 0, 0).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key("gateway-test-hint").FillWidth().MarginTop(t.Space.SM).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 			uikit.Icon(c, infoIcon, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary})
 			uikit.Text(c, locales.Named("gatewayTestHint", "via", via, "kind", g.Kind), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).Grow(1).MinWidth(0)
 		})
@@ -696,13 +712,18 @@ func (v *View) gatewayTestStrip(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 		summary = locales.Named("gatewayFailureAtHop", "name", test.route[test.failed].Name, "reason", summary)
 	}
 	strip(t.Color.Danger.Subtle, summary).AlignItems(ui.Start).Children(func() {
-		uikit.Icon(c, sessionAlertIcon, uikit.IconProps{Size: uikit.SizeSm}).TextColor(uikit.Color(t.Color.Danger.Default)).Margin(2, 0, 0, 0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+		uikit.Icon(c, sessionAlertIcon, uikit.IconProps{Size: uikit.SizeSm}).TextColor(uikit.Color(t.Color.Danger.Default))
+		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
 			uikit.Text(c, summary, uikit.TextProps{Style: uikit.TextBodyStrong, Tone: uikit.ToneDanger})
 			uikit.Text(c, result.Detail.String(), uikit.TextProps{Style: uikit.TextFootnote, Mono: true}).Selectable()
 		})
 		retry()
 	})
+}
+
+func gatewayChip(row ui.Element, t *theme.Theme, border float32) ui.Element {
+	return row.Height(t.Size.ControlSm).Padding(0, t.Space.SM-border, 0, t.Space.XS-border).Gap(t.Space.XS).
+		Radius(theme.InsetRadius(t.Radius.Card, t.Space.XS)).AlignItems(ui.Center)
 }
 
 func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord) {
@@ -711,14 +732,13 @@ func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnaps
 		mono         bool
 		render       func()
 	}
-	tile, glyph := float32(18), t.Size.IconXs
+	tile, glyph := t.Size.Icon, t.Size.IconXs
 	chip := func(key string, leading func(), label string, open func()) func() {
 		return func() {
-			button := ui.ButtonBase(c).Key(key).Height(t.Size.ControlSm).Padding(0, 6, 0, 3).Gap(6).
-				Radius(t.Radius.ControlSm).AlignItems(ui.Center).Label(label).FocusRing(false)
-			button.Background(uikit.ControlFill(t, button, uikit.Color(t.Color.Surface.Control)))
+			button := gatewayChip(ui.ButtonBase(c).Key(key), t, 0).Label(label).FocusRing(false)
+			uikit.SurfaceFill(button, uikit.ControlFill(t, button, uikit.Color(t.Color.Surface.Control)))
 			if button.FocusVisible() {
-				uikit.Shadow(button, t.Shadow.ControlFocus)
+				uikit.FocusOutline(button, theme.InsetRadius(t.Radius.Card, t.Space.XS), t)
 			}
 			button.OnClick(open).Children(func() {
 				leading()
@@ -816,10 +836,10 @@ func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnaps
 		}
 	}
 	for start := 0; start < len(facts); start += 2 {
-		ui.Row(c).Key(start).FillWidth().Gap(24).Children(func() {
+		ui.Row(c).Key(start).FillWidth().Gap(t.Space.XXL).Children(func() {
 			for _, item := range facts[start:min(start+2, len(facts))] {
-				ui.Row(c).Key(item.label).Grow(1).Basis(0).MinWidth(0).MinHeight(t.Size.ControlLg+6).
-					Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Subtle)).Children(func() {
+				ui.Row(c).Key(item.label).Grow(1).Basis(0).MinWidth(0).MinHeight(t.Size.Control+t.Space.SM).
+					Gap(t.Space.MD).AlignItems(ui.Center).BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Subtle)).Children(func() {
 					uikit.Text(c, item.label, uikit.TextProps{Tone: uikit.ToneSecondary}).Width(t.Size.FormLabel).Shrink(0).SingleLine()
 					if item.render != nil {
 						item.render()
@@ -830,8 +850,8 @@ func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnaps
 			}
 		})
 	}
-	ui.Row(c).Key("note").FillWidth().Margin(12, 0, 0, 0).Gap(6).AlignItems(ui.Start).Children(func() {
-		uikit.Icon(c, infoIcon, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary}).Margin(2, 0, 0, 0)
+	ui.Row(c).Key("note").FillWidth().MarginTop(t.Space.MD).Gap(t.Space.SM).AlignItems(ui.Start).Children(func() {
+		uikit.Icon(c, infoIcon, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneTertiary})
 		uikit.Text(c, note, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).Grow(1).MinWidth(0)
 		if editHost != nil {
 			uikit.Button(c, locales.T("messageEditHost"), uikit.ButtonProps{Variant: uikit.ButtonPlain, Size: uikit.SizeSm}).Shrink(0).OnClick(editHost)
@@ -839,10 +859,15 @@ func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnaps
 	})
 }
 
+func gatewayReferencePanel(panel ui.Element, t *theme.Theme, background color.NRGBA) ui.Element {
+	panel.FillWidth().Padding(t.Space.XS - t.Size.Divider).Radius(t.Radius.Lift)
+	return uikit.SurfaceBorder(panel, uikit.Color(background), t.Size.Divider, uikit.Color(t.Color.Border.Outline))
+}
+
 func (v *View) gatewayReferenceGroups(c *ui.Context, t *theme.Theme, snap app.CatalogSnapshot, refs []gatewayRef) {
 	if len(refs) == 0 {
-		ui.Row(c).FillWidth().Padding(12, 14).Gap(8).AlignItems(ui.Center).Radius(t.Radius.Lift).
-			Background(uikit.Color(t.Color.Surface.SettingsGroup)).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline)).Children(func() {
+		gatewayReferencePanel(ui.Row(c), t, t.Color.Surface.SettingsGroup).
+			Padding(t.Space.MD - t.Size.Divider).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 			uikit.Icon(c, sessionCheckIcon, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneSuccess})
 			uikit.Text(c, locales.T("messageNoSessionsGatewaysOrActiveConnectionsReferenceThisGatewayItCanBeDeleted"),
 				uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
@@ -862,14 +887,13 @@ func (v *View) gatewayReferenceGroups(c *ui.Context, t *theme.Theme, snap app.Ca
 			groups = append(groups, group)
 		}
 	}
-	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+	ui.Row(c).FillWidth().Gap(t.Space.SM).AlignItems(ui.Start).Children(func() {
 		for column := range 2 {
-			ui.Column(c).Key(column).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(func() {
+			ui.Column(c).Key(column).Grow(1).Basis(0).MinWidth(0).Gap(t.Space.SM).Children(func() {
 				for index := column; index < len(groups); index += 2 {
 					group := groups[index]
-					ui.Column(c).Key(group[0].kind).FillWidth().Padding(4).Radius(t.Radius.Lift).
-						Background(uikit.Color(t.Color.Surface.SettingsGroup)).Border(t.Size.Divider, uikit.Color(t.Color.Border.Outline)).Children(func() {
-						ui.Row(c).Padding(4, 6, 6, 6).Gap(6).AlignItems(ui.Center).Children(func() {
+					gatewayReferencePanel(ui.Column(c).Key(group[0].kind), t, t.Color.Surface.SettingsGroup).Children(func() {
+						ui.Row(c).Padding(t.Space.XS).Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
 							uikit.Text(c, groupTitles[group[0].kind], uikit.TextProps{Style: uikit.TextLabel, Tone: uikit.ToneSecondary})
 							uikit.Count(c, len(group), uikit.CountProps{})
 						})
@@ -886,23 +910,24 @@ func (v *View) gatewayReferenceGroups(c *ui.Context, t *theme.Theme, snap app.Ca
 func (v *View) gatewayReferenceRow(c *ui.Context, t *theme.Theme, snap app.CatalogSnapshot, ref gatewayRef, interactive bool) {
 	navigable := interactive && (ref.kind == gatewayRefHost || ref.kind == gatewayRefGateway)
 	var row ui.Element
+	rowRadius := theme.InsetRadius(t.Radius.Lift, t.Space.XS)
 	if navigable {
 		label := locales.T("messageEdit2") + ref.label
 		if ref.kind == gatewayRefGateway {
 			label = locales.T("messageViewGateway") + ref.label
 		}
 		row = ui.ButtonBase(c).Label(label).FocusRing(false)
-		row.Background(uikit.ControlFill(t, row, uikit.Color(t.Color.Surface.SettingsGroup)))
+		uikit.SurfaceFill(row, uikit.ControlFill(t, row, uikit.Color(t.Color.Surface.SettingsGroup)))
 		if row.FocusVisible() {
-			uikit.Shadow(row, t.Shadow.ControlFocus)
+			uikit.FocusOutline(row, rowRadius, t)
 		}
 		row.OnClick(func() { v.openGatewayReference(snap, ref) })
 	} else {
 		row = ui.Row(c).Label(ref.label)
 	}
-	row.FillWidth().Height(t.Size.ControlLg+2).Padding(0, 6).Gap(8).Radius(t.Radius.Control).
+	row.FillWidth().Shrink(0).Height(t.Size.ControlSm + 2*t.Space.XS).PaddingX(t.Space.XS).Gap(t.Space.SM).Radius(rowRadius).
 		AlignItems(ui.Center).Description(ref.detail).Children(func() {
-		box, glyph, radius := t.Size.ControlSm, t.Size.IconXs, t.Radius.ControlSm
+		box, glyph, radius := t.Size.ControlSm, t.Size.IconXs, theme.InsetRadius(rowRadius, t.Space.XS)
 		switch ref.kind {
 		case gatewayRefDefault:
 			gatewayTile(c, t, routeIcon, color.NRGBA{}, box, glyph, radius)

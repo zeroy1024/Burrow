@@ -12852,11 +12852,11 @@ func (msgs Messages) MessageAverageLoadOverAndMinutes() string {
 	return Catalog.Format(msgs.locale, "messageAverageLoadOverAndMinutes", nil)
 }
 
-// MessageLoad says "负载 1 · 5 · 15"
+// MessageLoad says "负载 1/5/15"
 // in the language the app shows.
 func MessageLoad() string { return In(i18n.Locale()).MessageLoad() }
 
-// MessageLoad says "负载 1 · 5 · 15"
+// MessageLoad says "负载 1/5/15"
 // in the language of msgs.
 func (msgs Messages) MessageLoad() string {
 	return Catalog.Format(msgs.locale, "messageLoad", nil)

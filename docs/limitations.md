@@ -27,7 +27,6 @@ See [file management and transfers](file-transfer.md) for the complete behavior.
 
 ## Terminal
 
-- Custom imported colors at indices 16–255 are not passed to the native terminal; it retains its default indexed palette there.
 - The native terminal scrollbar and shared UIKit scrollbars have a consistent style but different dimensions and visibility durations.
 - The fallback drag Snapshot lacks a historical viewport position and cannot guarantee pixel-for-pixel alignment in the middle of history.
 

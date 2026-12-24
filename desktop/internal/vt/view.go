@@ -17,6 +17,27 @@ func View(c *ui.Context, t *Terminal, header, footer, side float32) ui.Element {
 	return grid.DrawOver(overlay)
 }
 
+// DrawPreview paints a snapshot at its captured grid dimensions. The drag
+// source already positions and scales the rows, so this must not reflow them
+// or mount a second input handler.
+func (t *Terminal) DrawPreview(p *ui.Painter, r ui.Rect) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
+	if t.layout.Rows == 0 || t.scale != p.Scale() {
+		t.scale = p.Scale()
+		cw, ch, baseline := fontGrid(t.font, t.requestedHeight, t.scale)
+		t.baseline = baseline
+		t.layout = Layout{Columns: t.g.cols, Rows: t.g.rows, Width: r.W, Height: r.H, CellWidth: cw, LineHeight: ch}
+		t.paint.rows = nil
+		t.revision++
+	}
+	t.refresh(p.Now(), true)
+	t.drawRows(p, r, func(y int) float32 { return r.Y + float32(y)*t.layout.LineHeight }, t.opts.Theme.Background)
+}
+
 // ViewOnBackground shares a background painted by the parent across the grid
 // and its chrome. Call PaneBackground before building the parent so it and the
 // terminal use the same snapshot.
@@ -210,7 +231,7 @@ func (t *Terminal) drawOverlay(p *ui.Painter, r ui.Rect, barHovered, highContras
 		p.AnimationFrame()
 		return
 	}
-	if cur.Blinking && t.focused && !t.ended && t.preedit == "" {
+	if cur.Blinking && !t.ended && t.preedit == "" {
 		const half = time.Millisecond * 600
 		if t.startBlink.IsZero() {
 			t.startBlink = p.Now()
@@ -223,7 +244,7 @@ func (t *Terminal) drawOverlay(p *ui.Painter, r ui.Rect, barHovered, highContras
 	}
 	cursorColor := t.opts.Theme.Cursor
 	if f.colors.HasCursor {
-		cursorColor = colorOf(f.colors.Cursor)
+		cursorColor = configuredColor(f.colors.Cursor, cursorColor)
 	}
 	rect := t.cursorRect()
 	rect.X += r.X
@@ -237,11 +258,14 @@ func (t *Terminal) drawOverlay(p *ui.Painter, r ui.Rect, barHovered, highContras
 		box := rect
 		box.W = max(w, rect.W)
 		p.Fill(box, background, 0)
-		p.Glyphs(g, rect.X, rect.Y+t.baseline, colorOf(f.colors.Foreground))
+		p.Glyphs(g, rect.X, rect.Y+t.baseline, configuredColor(f.colors.Foreground, t.opts.Theme.Foreground))
 		p.Fill(ui.Rect{X: rect.X, Y: rect.Y + rect.H - 1, W: box.W, H: 1}, cursorColor, 0)
 		return
 	}
-	if !t.focused || cur.Shape == cursorStyleBlockHollow {
+	if cursorColor.A == 0 {
+		return
+	}
+	if cur.Shape == cursorStyleBlockHollow {
 		p.Stroke(rect, cursorColor, 0, 1/t.scale)
 		return
 	}
@@ -317,13 +341,13 @@ func (t *Terminal) prepareRow(row *paintedRow, line *screenRow, bg ui.Color) {
 		x := float32(cell.column) * l.CellWidth
 		fg, back := cell.fg, cell.bg
 		if cell.attrs&cellInverse != 0 {
-			if back.A == 0 {
+			if cell.attrs&cellHasBackground == 0 {
 				back = bg
 			}
 			fg, back = back, fg
 		}
 		if line.selected && cell.column >= int(line.selection.First) && cell.column <= int(line.selection.Last) {
-			if t.opts.Theme.SelectionText.A != 0 {
+			if t.useSelectionText {
 				fg = t.opts.Theme.SelectionText
 			}
 		} else if back.A != 0 {

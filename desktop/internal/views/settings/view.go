@@ -154,6 +154,7 @@ type View struct {
 
 	searchHandle       ui.Handle
 	query              string
+	searchMatched      bool
 	scroll             [categoryCount]ui.ScrollState
 	notice             locales.Text
 	allSchemes         bool
@@ -269,7 +270,7 @@ func (v *View) Render(c *ui.Context) {
 		v.sidebarWidth = t.Size.Sider
 	}
 
-	ui.Row(c).Key("settings-page").Fill().Gap(8).Children(func() {
+	ui.Row(c).Key("settings-page").Fill().Gap(uikit.WorkspaceGap).Children(func() {
 		uikit.Card(c, env.CardProps(c, uikit.CardSidebar)).Width(v.sidebarWidth).Shrink(0).FillHeight().Children(func() {
 			v.settingsSidebar(c)
 		})
@@ -681,12 +682,20 @@ func (v *View) awaitPersist(ch <-chan error, cancel context.CancelFunc, done fun
 }
 
 func bilingualKeywords(keys ...string) string {
+	return indexKeywords(nil, keys...)
+}
+
+func indexKeywords(aliases map[string][]string, keys ...string) string {
 	var b strings.Builder
 	for _, key := range keys {
-		b.WriteString(locales.Catalog.Format("zh-Hans", key, nil))
-		b.WriteByte(' ')
-		b.WriteString(locales.Catalog.Format("en", key, nil))
-		b.WriteByte(' ')
+		zh := locales.Catalog.Format("zh-Hans", key, nil)
+		en := locales.Catalog.Format("en", key, nil)
+		if aliases != nil && zh != en {
+			// Distinct settings can share a translation in one language.
+			aliases[zh] = append(aliases[zh], en)
+			aliases[en] = append(aliases[en], zh)
+		}
+		b.WriteString(zh + " " + en + " ")
 	}
 	return b.String()
 }

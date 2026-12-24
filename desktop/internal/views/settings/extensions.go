@@ -204,7 +204,7 @@ func (v *View) extensionSettings(c *ui.Context) {
 			if info.Category != group.category {
 				continue
 			}
-			if !v.SettingMatches(info.Name, group.title+" "+extensionDetail(info)) {
+			if !v.SettingMatches(info.Name, group.title) && !v.SettingMatches(info.Name, extensionDetail(info)) {
 				continue
 			}
 			rows = append(rows, info)
@@ -212,7 +212,7 @@ func (v *View) extensionSettings(c *ui.Context) {
 		if len(rows) == 0 {
 			continue
 		}
-		uikit.SettingsGroup(c, uikit.SettingsGroupProps{Key: string(group.category), Title: group.title}, func() {
+		v.renderSettingsGroup(c, uikit.SettingsGroupProps{Key: string(group.category), Title: group.title}, func() {
 			for i, info := range rows {
 				v.extensionRow(c, info, busy, i != 0)
 			}
@@ -225,11 +225,11 @@ func (v *View) extensionRow(c *ui.Context, info app.ExtensionInfo, busy, divider
 	t := v.palette()
 	motion := v.motion(c)
 	impact := p.usage[info.ID]
-	uikit.SettingsRow(c, uikit.SettingsRowProps{Key: info.ID, Gap: 12, Divider: divider}).Children(func() {
+	uikit.SettingsRow(c, uikit.SettingsRowProps{Key: info.ID, Gap: t.Space.MD, Divider: divider}).Children(func() {
 		if v.deps.ExtensionIcon != nil {
-			ui.Box(c).Size(32, 32).Shrink(0).Center().Children(func() { v.deps.ExtensionIcon(c, info.ID) })
+			ui.Box(c).Size(t.Size.ExtensionIcon, t.Size.ExtensionIcon).Shrink(0).Center().Children(func() { v.deps.ExtensionIcon(c, info.ID) })
 		}
-		ui.Column(c).Basis(0).Grow(1).MinWidth(0).Gap(3).Children(func() {
+		ui.Column(c).Basis(0).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
 			uikit.Text(c, info.Name, uikit.TextProps{Style: uikit.TextBodyStrong})
 			uikit.Text(c, extensionDetail(info), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).FillWidth()
 			if usage := extensionUsageText(impact); usage != "" {

@@ -484,7 +484,7 @@ var bundled embed.FS
 
 // Names of the bundled default schemes.
 const (
-	DefaultLight = "Catppuccin Latte" // background overridden to #fbfbfc (= terminal card)
+	DefaultLight = "Catppuccin Latte"
 	DefaultDark  = "Catppuccin Mocha"
 )
 
@@ -777,7 +777,6 @@ const (
 	CursorHeightPadding float32 = 3.5
 	CursorRadius        float32 = 1
 	CursorBottomInset   float32 = 1.5
-	CursorOutlineWidth  float32 = 1.2
 	CursorBarWidth      float32 = 1.5
 	CursorUnderlineSize float32 = 2
 	CursorBlinkInterval         = 500 * time.Millisecond
@@ -796,6 +795,23 @@ type Prefs struct {
 	// BoldIsBright renders bold text in ANSI 0–7 with the bright 8–15
 	// color (xterm behaviour).
 	BoldIsBright bool
+}
+
+// The font picker and the website preview share these editing bounds.
+// Imported preferences have a separate, wider validation range.
+const (
+	MinFontSize   = 9
+	MaxFontSize   = 24
+	FontStep      = 0.5
+	MinLineRatio  = 1.2
+	MaxLineHeight = 40
+)
+
+// LineHeightForFontSize preserves the default proportions until the user
+// sets a custom line height.
+func LineHeightForFontSize(size float32) float32 {
+	p := DefaultPrefs()
+	return float32(math.Round(float64(size) * float64(p.LineHeight) / float64(p.FontSize)))
 }
 
 // DefaultPrefs uses JetBrains Mono at 13px with a 19px line height.

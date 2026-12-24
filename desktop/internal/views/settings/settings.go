@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
@@ -68,6 +69,7 @@ func settingsCategories() [categoryCount]settingsCategoryMeta {
 type settingField struct {
 	id                       any
 	label, description, help string
+	keywords                 string
 	control                  func()
 }
 
@@ -82,7 +84,7 @@ func (v *View) settingsSidebar(c *ui.Context) {
 			Handle:      &v.searchHandle,
 		})
 		categories := settingsCategories()
-		navList := ui.Column(c).Key("settings-nav-list").FillWidth().Padding(2, 8).Gap(2)
+		navList := ui.Column(c).Key("settings-nav-list").FillWidth().Padding(theme.SpaceXS, theme.SpaceSM)
 		items := make([]ui.Element, len(categories))
 		navList.Children(func() {
 			for index, category := range categories {
@@ -98,7 +100,7 @@ func (v *View) settingsSidebar(c *ui.Context) {
 		uikit.AnimateSettingsNavPill(c, navList, items, int(v.category), v.reduceMotion(c))
 		ui.Box(c).Grow(1)
 		ui.Row(c).FillWidth().
-			Padding(10, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+			Padding(theme.SpaceSM, theme.SpaceLG).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
 			uikit.Icon(c, uikit.IconSVG(uikit.IconInfo), uikit.IconProps{Tone: uikit.ToneTertiary})
 			uikit.Text(c, "Burrow "+v.appVersion(), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneTertiary})
 		})
@@ -142,11 +144,11 @@ func (v *View) settingsContent(c *ui.Context) {
 	categories := settingsCategories()
 	// The navigation has a fixed width, so the content takes the remainder.
 	uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("settings-content").Basis(0).Grow(1).MinWidth(0).FillHeight().Children(func() {
-		ui.Row(c).FillWidth().Shrink(0).Padding(16, 14, 14, t.Size.SettingsHeaderPaddingX).
+		ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.LG, t.Size.SettingsHeaderPaddingX).
 			BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).AlignItems(ui.Center).Children(func() {
 			category := categories[v.category]
 			ui.Box(c).Key("settings-header-stage").Basis(0).Grow(1).MinWidth(0).Children(func() {
-				header := ui.Column(c).Key(stageKey).FillWidth().Gap(4)
+				header := ui.Column(c).Key(stageKey).FillWidth().Gap(t.Space.XS)
 				if !reduced {
 					header.Transition(switchTransition)
 				}
@@ -167,7 +169,7 @@ func (v *View) settingsContent(c *ui.Context) {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Key("settings-content-stage").FillWidth().MaxWidth(t.Size.SettingsContent + 2*t.Size.SettingsHeaderPaddingX).Children(func() {
 						content := ui.Column(c).Key(stageKey).FillWidth().
-							Padding(20, t.Size.SettingsHeaderPaddingX).Gap(22)
+							Padding(t.Space.XL, t.Size.SettingsHeaderPaddingX).Gap(t.Space.XL)
 						if !reduced {
 							content.Transition(switchTransition)
 						}
@@ -187,14 +189,14 @@ func (v *View) settingsContent(c *ui.Context) {
 								})
 							}
 							if searching {
-								count := 0
+								// A category can match keywords without producing any visible rows.
+								v.searchMatched = false
 								for index := Category(0); index < categoryCount; index++ {
 									if v.CategoryHasMatch(index) {
 										v.settingsCategoryContent(c, index)
-										count++
 									}
 								}
-								if count == 0 {
+								if !v.searchMatched {
 									uikit.EmptyMessage(c, locales.T("messageNoMatchingSettings"), uikit.EmptySettingsSearch)
 								}
 							} else {
@@ -249,8 +251,23 @@ func (v *View) SettingMatches(label, description string) bool {
 		return true
 	}
 	needle := []rune(query)
+	if matchesSettingText(needle, label+" "+description) {
+		return true
+	}
+	aliases := categorySearchCorpus().aliases
+	for _, text := range []string{label, description} {
+		for _, alias := range aliases[text] {
+			if matchesSettingText(needle, alias) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchesSettingText(needle []rune, text string) bool {
 	at := 0
-	for _, r := range strings.ToLower(label + " " + description) {
+	for _, r := range strings.ToLower(text) {
 		if r == needle[at] {
 			at++
 			if at == len(needle) {
@@ -261,56 +278,73 @@ func (v *View) SettingMatches(label, description string) bool {
 	return false
 }
 
-var categorySearchCorpus = sync.OnceValue(func() [categoryCount]string {
-	return [categoryCount]string{
-		CategoryGeneral: bilingualKeywords(
+type settingsSearchIndex struct {
+	categories [categoryCount]string
+	aliases    map[string][]string
+}
+
+var categorySearchCorpus = sync.OnceValue(func() settingsSearchIndex {
+	index := settingsSearchIndex{aliases: make(map[string][]string)}
+	keywords := func(keys ...string) string {
+		return indexKeywords(index.aliases, keys...)
+	}
+	index.categories = [categoryCount]string{
+		CategoryGeneral: keywords(
 			"messageGeneral", "settingsLanguage", "settingsLanguageSystem",
 			"messageStartupTabs", "messageRestoreSessionsOnStartup",
 			"messageWhenTheLastTabCloses", "messageKeepWindow", "messageCloseWindow", "messageQuitApp",
 			"messageConfirmBeforeClosingAnActiveConnection", "messageBackgroundRunning",
 			"messageWhenTheMainWindowCloses", "messageRunInBackground",
 			"messageShowTrayIcon", "messageHideDockIcon", "messageCommandQBackground",
+			"messageChangesApplyImmediately", "messageReopenTabsFromThePreviousSessionWithoutSubmittingPasswords",
+			"messageBackgroundRunningKeepsServicesAndConnections", "messageBackgroundRunningRequiresTrayIcon",
+			"messageHideDockIconHelp", "messageCommandQBackgroundHelp",
 			"migrationTitle", "migrationExport", "migrationExportDescription",
 			"migrationImport", "migrationImportDescription",
 		) + "English agent MCP Dock Command Q ⌘Q",
-		CategoryAppearance: bilingualKeywords(
+		CategoryAppearance: keywords(
 			"messageAppearance", "messageAppTheme", "messageLight2", "messageDark2",
 			"settingsLanguageSystem", "messageAccentColor", "messagePreview",
 			"messageAccessibility", "messageReduceMotion", "messageWindowTranslucency",
+			"messageReduceMovementAndScalingWhileRetainingFadesAndColorTransitions",
 			"messageFrostedWindowBackgroundOnMacosAndBlurWithinBarsDisabledWhenTheSystem",
 		) + "macOS blur glass",
-		CategoryTerminal: bilingualKeywords(
+		CategoryTerminal: keywords(
 			"messageTerminal", "messageColorSchemes", "messageFollowAppAppearance",
 			"messageFixedScheme", "messageLightAppearance", "messageDarkAppearance",
 			"messageScheme", "messageTerminalBackground", "messageSchemeDefault",
 			"messageMatchCard", "messageFont", "messageFontSize", "messageLineHeight",
 			"messageCursor", "messageStyle", "messageBlink", "messageImportScheme",
-		),
-		CategoryFiles: bilingualKeywords(
-			"filesTitle", "messageDirectories", "messageDefaultLocalDirectory",
+			"messageSchemeUseItsBackgroundInAnyAppearanceMatchCardUseTheCardBackground",
+		) + cursorStyleKeywords() + cursorBlinkKeywords(),
+		CategoryFiles: keywords(
+			"filesTitle", "messageDirectories", "messageDefaultLocalDirectory", "messageDirectoryOpenedWhenShowingTheLocalPane",
 			"messageTransfers", "messageConcurrentTransfers", "messageNameConflicts",
 			"messageAsk", "messageOverwrite", "messageSkip", "messageRename",
 		),
-		CategoryShortcuts: bilingualKeywords(
+		CategoryShortcuts: keywords(
 			"messageKeyboardShortcuts", "messageNewSession", "messageClosePaneOrTab",
 			"messageReopenClosedTab", "messageReconnectCurrentSession",
 			"messageSelectPaneOrTab", "messagePreviousPaneOrTab", "messageNextPaneOrTab",
 			"messageToggleSidebar", "messageTerminalMode", "messageFileTransferMode",
 			"messageSplitPane", "messageSearchCurrentPage", "settingsTitle",
 		),
-		CategoryExtensions: bilingualKeywords("extensionsTitle", "extensionsSubtitle", "gatewayTunnelsAndNetworks", "extensionsCategoryBastion", "extensionDisableAction") + "WireGuard EasyTier ZeroTier Tailscale JumpServer",
-		CategoryKeys: bilingualKeywords(
+		CategoryExtensions: keywords("extensionsTitle", "extensionsSubtitle", "gatewayTunnelsAndNetworks", "extensionsCategoryBastion", "extensionDisableAction") + "WireGuard EasyTier ZeroTier Tailscale JumpServer",
+		CategoryKeys: keywords(
 			"messageKeysCredentials", "messagePrivateKeys", "messageImport2", "messageGenerate2",
 			"messageSavedPasswords", "messageClearAll2", "messageAppUnlock",
 			"messageRequireUnlockingWhenOpeningTheApp", "messageChangePassword", "messageUnlockPassword",
+			"messageRequireTheUnlockPasswordEachTimeBurrowStarts",
 		) + "ssh-agent add refresh credentials",
-		CategoryAbout: bilingualKeywords(
+		CategoryAbout: keywords(
 			"aboutTitle", "aboutProject", "messageBurrowVersion", "updateTitle",
 			"updateCheck", "updateAutomatic", "updateChannel", "updateChannelStable",
 			"updateChannelPreview", "updateSystemProxy", "updateMirror",
+			"updateAutomaticDetail", "updateChannelDetail", "updateSystemProxyDetail", "updateMirrorDetail",
 			"messageOpenSourceLicenses",
 		) + "GitHub zeroy1024 Burrow MyGo Catppuccin Dracula Nord JetBrains Mono",
 	}
+	return index
 })
 
 // CategoryHasMatch reports whether category cat contains any setting matching the
@@ -330,7 +364,7 @@ func (v *View) CategoryHasMatch(cat Category) bool {
 		return true
 	}
 	categories := settingsCategories()
-	return v.SettingMatches(categories[cat].label, categorySearchCorpus()[cat])
+	return v.SettingMatches(categories[cat].label, categorySearchCorpus().categories[cat])
 }
 
 func (v *View) settingsText(c *ui.Context, text string, props uikit.TextProps, size float32) {
@@ -354,20 +388,26 @@ func (v *View) settingsText(c *ui.Context, text string, props uikit.TextProps, s
 	ui.RichText(c, spans...).Font(font.Family).FontSize(font.Size).FontWeight(font.Weight)
 }
 
+func (v *View) renderSettingsGroup(c *ui.Context, props uikit.SettingsGroupProps, content func()) {
+	v.searchMatched = true
+	uikit.SettingsGroup(c, props, content)
+}
+
 func (v *View) settingsGroup(c *ui.Context, id, title, help string, fields []settingField) {
-	if strings.TrimSpace(v.query) != "" {
+	if !v.SettingMatches(title, help) {
 		fields = slices.DeleteFunc(fields, func(field settingField) bool {
-			return !v.SettingMatches(field.label, field.description) && !v.SettingMatches(field.label, field.help)
+			return !v.SettingMatches(field.label, field.description) && !v.SettingMatches(field.label, field.help) &&
+				(field.keywords == "" || !v.SettingMatches("", field.keywords))
 		})
 	}
 	if len(fields) == 0 {
 		return
 	}
 	t := v.palette()
-	uikit.SettingsGroup(c, uikit.SettingsGroupProps{Key: id, Title: title, Help: help}, func() {
+	v.renderSettingsGroup(c, uikit.SettingsGroupProps{Key: id, Title: title, Help: help}, func() {
 		for index, field := range fields {
 			uikit.SettingsRow(c, uikit.SettingsRowProps{
-				Key: field.id, Gap: 16, Title: field.label, Detail: field.description,
+				Key: field.id, Gap: t.Space.LG, Title: field.label, Detail: field.description,
 				Divider: index > 0,
 				Text: func() {
 					uikit.SettingsLabel(c, field.help, func() {
@@ -378,7 +418,7 @@ func (v *View) settingsGroup(c *ui.Context, id, title, help string, fields []set
 					}
 				},
 				Control: func() {
-					ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(field.control)
+					ui.Row(c).Gap(t.Space.SM).Shrink(0).AlignItems(ui.Center).Children(field.control)
 				},
 			})
 		}
@@ -516,7 +556,7 @@ func (v *View) appearanceSettings(c *ui.Context) {
 	v.settingsGroup(c, "MessageAppTheme", locales.T("messageAppTheme"), "", []settingField{{
 		id: "MessageAppTheme", label: locales.T("messageAppTheme"),
 		control: func() {
-			ui.Row(c).Gap(12).Width(t.Size.SettingsContent * 2 / 3).Children(func() {
+			ui.Row(c).Gap(t.Space.MD).Width(t.Size.SettingsContent * 2 / 3).Children(func() {
 				choice := v.appearance
 				for index, label := range []string{locales.T("messageLight2"), locales.T("messageDark2"), locales.T("settingsLanguageSystem")} {
 					uikit.ThemeCard(c, uikit.ThemeCardProps{
@@ -534,7 +574,7 @@ func (v *View) appearanceSettings(c *ui.Context) {
 		{
 			id: "MessageAccentColor", label: locales.T("messageAccentColor"), description: v.AccentName(),
 			control: func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 					colors := make([]color.NRGBA, 0, len(appAccentOptions))
 					for _, option := range appAccentOptions {
 						colors = append(colors, option.swatch(t))
@@ -561,13 +601,13 @@ func (v *View) appearanceSettings(c *ui.Context) {
 		{
 			id: "MessagePreview", label: locales.T("messagePreview"),
 			control: func() {
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(t.Space.MD).AlignItems(ui.Center).Children(func() {
 					uikit.Button(c, locales.T("messagePrimary"), uikit.ButtonProps{Variant: uikit.ButtonPrimary})
 					v.settingsSegment(c, "accent-preview", locales.T("messagePreview"), []string{locales.T("messageOne"), locales.T("messageTwo")}, 0, func(int) {})
 					on := true
 					uikit.Progress(c.Key("accent-progress-preview"), uikit.ProgressProps{
 						Value: 0.5, Height: t.Size.Progress, Track: t.Color.Border.Subtle, Fill: t.Color.Accent.Default,
-					}).Width(24 * 2)
+					}).Width(2 * t.Size.ControlSm)
 					uikit.Switch(c, &on, uikit.ToggleProps{Label: locales.T("messageSwitchPreview"), Disabled: true, Motion: v.motion(c)})
 				})
 			},

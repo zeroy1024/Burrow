@@ -164,6 +164,10 @@ func TestDataTableCustomDragPreviewSelectsAndExposesRow(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected accessible RoleRow for beta.txt, got %+v", tt.AccessAll())
 	}
+	first, ok := tt.AccessByRole(ui.RoleRow, "alpha.txt")
+	if !ok || first.Bounds.H != theme.Current().Size.FileRow || rowInfo.Bounds.Y-first.Bounds.Y != 32 {
+		t.Fatalf("file row pitch changed: first=%v second=%v", first.Bounds, rowInfo.Bounds)
+	}
 	if rowInfo.Selected {
 		t.Fatal("beta.txt should not be selected initially")
 	}

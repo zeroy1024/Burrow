@@ -17,7 +17,7 @@ func MCPStat(c *ui.Context, label, value string, warn bool) ui.Element {
 	if warn {
 		tone = ToneWarning
 	}
-	return ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+	return ui.Row(c).Gap(theme.SpaceXS).AlignItems(ui.Center).Children(func() {
 		Text(c, label, TextProps{Style: TextFootnote, Tone: ToneTertiary})
 		Text(c, value, TextProps{Style: TextBodyStrong, Tone: tone}).FontFeatures("tnum")
 	})
@@ -44,7 +44,7 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 	if label == "" {
 		label = locales.T("messageCopy") + value
 	}
-	root := ui.ButtonBase(c).Height(t.Size.ControlSm).Gap(6).
+	root := ui.ButtonBase(c).Height(t.Size.ControlSm).Gap(t.Space.XS).
 		Radius(t.Radius.ControlSm).AlignItems(ui.Center).FocusRing(false).Label(label)
 	if props.Key != nil {
 		root.Key(props.Key)
@@ -52,8 +52,8 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 	if props.Plain {
 		stylePopoverAction(c, root)
 	} else {
-		root.Padding(0, 8).Border(t.Size.Hairline, Color(t.Color.Border.Outline)).
-			Background(scopedControlFill(c, t, root))
+		root.PaddingX(t.Space.SM)
+		SurfaceBorder(root, scopedControlFill(c, t, root), t.Size.Hairline, Color(t.Color.Border.Outline))
 	}
 	if props.Fill {
 		root.FillWidth()
@@ -70,7 +70,11 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 		c.After(copiedDuration - c.Now().Sub(*copiedAt))
 	}
 	if root.FocusVisible() {
-		Shadow(root, t.Shadow.ControlFocus)
+		radius := t.Radius.ControlSm
+		if props.Plain {
+			radius = theme.InsetRadius(t.Radius.Popover, PopoverInset)
+		}
+		FocusOutline(root, radius, t)
 	}
 	root.Children(func() {
 		text := ui.Text(c, value).Font(t.Font.Family.Mono).FontSize(t.Font.Size.Footnote).
@@ -97,7 +101,7 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 			if copied {
 				btnText = locales.T("messageCopied")
 			}
-			ui.Row(c).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
+			ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).PassThrough().Children(func() {
 				ui.Icon(c, IconSVG(icon)).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(ink)).PassThrough()
 				ui.Text(c, btnText).FontSize(t.Font.Size.Caption).TextColor(Color(ink)).SingleLine().PassThrough()
 			})
@@ -131,7 +135,7 @@ func FilterChip[T comparable](c *ui.Context, prefix string, selected *T, options
 	if aria == "" {
 		aria = prefix + " " + currentLabel
 	}
-	trigger := ui.ButtonBase(c).Height(t.Size.ControlSm).Padding(0, 9.5).Gap(6).
+	trigger := ui.ButtonBase(c).Height(t.Size.ControlSm).PaddingX(t.Space.SM).Gap(t.Space.XS).
 		Radius(t.Radius.ControlSm).AlignItems(ui.Center).FocusRing(false).Label(aria)
 	if props.Key != nil {
 		trigger.Key(props.Key)
@@ -183,8 +187,8 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 	if summary == "" {
 		summary = locales.Named("mcpPaginationSummary", "count", props.Total, "pageSize", pageSize)
 	}
-	const inset, gap, pagePadding = 14, 8, 4
-	footer := ui.Row(c).FillWidth().Height(t.Size.StatusBar+8).Shrink(0).
+	inset, gap, pagePadding := t.Space.LG, t.Space.SM, t.Space.XS
+	footer := ui.Row(c).FillWidth().Height(t.Size.StatusBar+t.Space.SM).Shrink(0).
 		Padding(0, inset).BorderWidth(t.Size.Divider, 0, 0, 0).BorderColor(Color(t.Color.Border.Divider)).
 		AlignItems(ui.Center).Gap(gap)
 
@@ -232,9 +236,9 @@ func Pagination(c *ui.Context, page *int, props PaginationProps) ui.Element {
 			} else if btn.Hovered() {
 				bg, fg = Color(t.Color.State.Hover), Color(t.Color.Text.Primary)
 			}
-			btn.Background(bg).TextColor(fg)
+			SurfaceFill(btn, bg).TextColor(fg)
 			if btn.FocusVisible() {
-				Shadow(btn, t.Shadow.ControlFocus)
+				FocusOutline(btn, t.Radius.ControlSm, t)
 			}
 			btn.Children(func() {
 				ui.Text(c, strconv.Itoa(pageNum)).FontSize(t.Font.Size.Footnote).FontWeight(t.Font.Weight.Semibold).
@@ -299,8 +303,8 @@ func Timeline(c *ui.Context, items []TimelineItem) ui.Element {
 	return ui.Column(c).FillWidth().Gap(0).Children(func() {
 		for idx, item := range items {
 			last := idx == len(items)-1
-			ui.Row(c).Key(idx).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
-				ui.Column(c).Width(14).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Key(idx).FillWidth().Gap(t.Space.SM).AlignItems(ui.Stretch).Children(func() {
+				ui.Column(c).Width(t.Size.IconSm).Shrink(0).AlignItems(ui.Center).Children(func() {
 					dotColor := t.Color.Text.Muted
 					switch item.Tone {
 					case ToneSuccess:
@@ -312,17 +316,17 @@ func Timeline(c *ui.Context, items []TimelineItem) ui.Element {
 					case ToneAccent:
 						dotColor = t.Color.Accent.Indicator
 					}
-					dot := ui.Box(c).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Pill).Margin(4, 0, 0, 0)
+					dot := ui.Box(c).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Pill).Margin(t.Space.XS, 0, 0, 0)
 					if item.Pending {
 						dot.Border(t.Size.Hairline*2, Color(dotColor))
 					} else {
 						dot.Background(Color(dotColor))
 					}
 					if !last {
-						ui.Box(c).Width(t.Size.Divider).Grow(1).MinHeight(12).Background(Color(t.Color.Border.Subtle))
+						ui.Box(c).Width(t.Size.Divider).Grow(1).MinHeight(t.Space.MD).Background(Color(t.Color.Border.Subtle))
 					}
 				})
-				ui.Row(c).Grow(1).MinWidth(0).Padding(0, 0, 8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).Padding(0, 0, t.Space.SM, 0).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, item.Stage).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Semibold).
 						TextColor(Color(t.Color.Text.Primary)).Shrink(0)
 					ui.Text(c, item.Detail).Grow(1).MinWidth(0).FontSize(t.Font.Size.Footnote).
@@ -357,7 +361,7 @@ func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, m
 	t := theme.Current()
 	colW := t.Size.McpPermissionColumn
 	return Inset(c, InsetProps{Raised: true}).FillWidth().Padding(0).Clip().Children(func() {
-		ui.Row(c).FillWidth().Height(t.Size.ControlLg).Padding(0, 12).Gap(4).
+		ui.Row(c).FillWidth().Height(t.Size.ControlLg).PaddingX(t.Space.MD).Gap(t.Space.XS).
 			Background(Color(t.Color.Surface.Sunken)).AlignItems(ui.Center).Children(func() {
 			Text(c, locales.T("messageConnect"), TextProps{Style: TextFootnote, Tone: ToneSecondary}).
 				FontWeight(t.Font.Weight.Medium).Grow(1).MinWidth(0)
@@ -368,7 +372,7 @@ func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, m
 		})
 		Divider(c).Background(Color(t.Color.Border.SettingsRow))
 		if len(rows) == 0 {
-			ui.Box(c).FillWidth().Padding(18, 12).Center().Children(func() {
+			ui.Box(c).FillWidth().Padding(t.Space.LG, t.Space.MD).Center().Children(func() {
 				Text(c, empty, TextProps{Style: TextSmall, Tone: ToneSecondary})
 			})
 			return
@@ -378,9 +382,9 @@ func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, m
 			if index > 0 {
 				Divider(c).Background(Color(t.Color.Border.SettingsRow))
 			}
-			ui.Column(c).Key(item.ID).FillWidth().Padding(8, 12).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
-					ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Column(c).Key(item.ID).FillWidth().Padding(t.Space.SM, t.Space.MD).Gap(t.Space.XS).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.XS).Children(func() {
+					ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 						kind := ProtocolFTP
 						switch item.Protocol {
 						case "ssh":
@@ -389,15 +393,15 @@ func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, m
 							kind = ProtocolSFTP
 						}
 						ProtocolIcon(c, kind, SizeSm)
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.XS).Children(func() {
 								Text(c, item.Name, TextProps{Style: TextBody}).FontWeight(t.Font.Weight.Semibold).
 									SingleLine().Ellipsis("…").MinWidth(0)
 								if item.Merged > 1 {
 									Badge(c, locales.Named("mcpMergedConfigurations", "count", item.Merged), BadgeProps{})
 								}
 							})
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.XS).Children(func() {
 								Text(c, strings.ToUpper(item.Protocol), TextProps{Style: TextCaption, Tone: ToneSecondary}).
 									FontWeight(t.Font.Weight.Semibold).Shrink(0)
 								Text(c, item.Endpoint, TextProps{Style: TextCaption, Tone: ToneSecondary, Mono: true}).
@@ -452,13 +456,13 @@ func DefaultFilePolicyActions() []PolicyActionItem {
 // PolicyActionMatrix renders the 7-action multi-select grid for a file policy path rule.
 func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyActionItem, tone Tone, onToggle func(id string, checked bool)) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
+	return ui.Row(c).FillWidth().Gap(t.Space.XS).AlignItems(ui.Stretch).Children(func() {
 		for _, action := range items {
 			item := action
 			checked := selected[item.ID]
-			tile := ui.ButtonBase(c.Key(item.ID)).Grow(1).Basis(0).MinWidth(0).Padding(6, 6).
-				Radius(t.Radius.ControlSm).Border(t.Size.Hairline, Color(t.Color.Border.Outline)).
-				Column().AlignItems(ui.Start).Gap(2).FocusRing(false).
+			tile := ui.ButtonBase(c.Key(item.ID)).Grow(1).Basis(0).MinWidth(0).Padding(t.Space.XS).
+				Radius(t.Radius.ControlSm).
+				Column().AlignItems(ui.Start).Gap(t.Space.XS).FocusRing(false).
 				Role(ui.RoleCheckBox).Checked(checked).Label(locales.Named("mcpBlockAction", "action", item.Label))
 			var bg ui.Color
 			fg := t.Color.Text.Primary
@@ -476,12 +480,12 @@ func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyA
 				bg = Color(t.Color.Danger.Subtle)
 				fg, hintFg = t.Color.Danger.Text, t.Color.Danger.Text
 			}
-			tile.Background(bg)
+			SurfaceBorder(tile, bg, t.Size.Hairline, Color(t.Color.Border.Outline))
 			if tile.FocusVisible() {
-				Shadow(tile, t.Shadow.ControlFocus)
+				FocusOutline(tile, t.Radius.ControlSm, t)
 			}
 			tile.Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).PassThrough().Children(func() {
+				ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).PassThrough().Children(func() {
 					if checked {
 						ui.Icon(c, IconSVG(IconCheck)).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(fg)).PassThrough()
 					} else {
@@ -512,11 +516,11 @@ type DirectoryListEditorProps struct {
 // groups inside one shared panel, separated by a Divider.
 func DirectoryListEditor(c *ui.Context, paths []string, props DirectoryListEditorProps) ui.Element {
 	t := theme.Current()
-	return ui.Column(c).FillWidth().Padding(10, 8, 10, 12).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+	return ui.Column(c).FillWidth().Padding(t.Space.SM, t.Space.MD).Gap(t.Space.SM).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 			IconTile(c, IconTileProps{Size: SizeSm}, func() { Icon(c, props.Icon, IconProps{Size: SizeSm}) })
 			IconLabelColumn(c, SizeSm).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Space.XS).Children(func() {
 					Text(c, props.Title, TextProps{Style: TextBody}).FontWeight(t.Font.Weight.Semibold).SingleLine()
 					count := locales.T("messageNoneAdded")
 					if len(paths) > 0 {
@@ -535,15 +539,16 @@ func DirectoryListEditor(c *ui.Context, paths []string, props DirectoryListEdito
 			return
 		}
 		// Paths align with the title text, past the icon tile.
-		ui.Column(c).FillWidth().PaddingStart(t.Size.ControlSm + 10).Gap(4).Children(func() {
+		pad := t.Space.XS - t.Size.Hairline
+		ui.Column(c).FillWidth().PaddingStart(t.Size.ControlSm + t.Space.SM).Gap(t.Space.XS).Children(func() {
 			for idx, dir := range paths {
 				removeIdx := idx
 				dirPath := dir
-				Inset(c, InsetProps{Compact: true}).Key(dirPath).FillWidth().Shrink(0).Padding(2, 2, 2, 8).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				Inset(c, InsetProps{Compact: true}).Key(dirPath).FillWidth().Shrink(0).Padding(pad, pad, pad, t.Space.SM).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 						Icon(c, IconFolder, IconProps{Size: SizeSm})
 						Text(c, dirPath, TextProps{Style: TextMono}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						if IconButton(c, IconClose, IconButtonProps{Key: "rm", Label: locales.T("messageRemoveDirectory") + dirPath, Size: SizeXs, Variant: IconOnGroup}).Clicked() && props.OnRemove != nil {
+						if IconButton(c, IconClose, IconButtonProps{Key: "rm", Label: locales.T("messageRemoveDirectory") + dirPath, Size: SizeXs, Variant: IconOnGroup, ControlInset: t.Space.XS}).Clicked() && props.OnRemove != nil {
 							props.OnRemove(removeIdx)
 						}
 					})
@@ -562,11 +567,11 @@ type OneTimeSecretProps struct {
 
 // OneTimeSecretCard renders the post-creation one-time secret view inside the Key modal.
 func OneTimeSecretCard(c *ui.Context, props OneTimeSecretProps) ui.Element {
-	return ui.Column(c).FillWidth().Gap(10).Children(func() {
+	return ui.Column(c).FillWidth().Gap(theme.SpaceSM).Children(func() {
 		Banner(c, locales.T("messageCopyAndSaveThisKeySecurelyItsPlainTextCannotBeViewedAgain"), BannerProps{
 			Tone: ToneWarning, Icon: IconSVG(IconAlertCircle),
 		})
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Column(c).FillWidth().Gap(theme.SpaceXS).Children(func() {
 			Text(c, locales.Named("mcpPlainTextKeyName", "name", props.KeyName), TextProps{Style: TextFootnote, Tone: ToneSecondary})
 			copyRes := CopyField(c, props.Secret, CopyFieldProps{
 				Key: "secret-copy", Label: locales.T("messageCopyAccessKey"), ButtonLabel: locales.T("messageCopyKey"), Fill: true,

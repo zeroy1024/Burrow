@@ -71,8 +71,7 @@ func animatedControlFill(e ui.Element, rest, hovered, pressed ui.Color, duration
 }
 
 func styleFilledButton(c *ui.Context, t *theme.Theme, e ui.Element) {
-	e.Border(t.Size.Divider, Color(t.Color.Border.Outline)).
-		Background(scopedControlFill(c, t, e))
+	SurfaceBorder(e, scopedControlFill(c, t, e), t.Size.Divider, Color(t.Color.Border.Outline))
 }
 
 func styleButton(c *ui.Context, e ui.Element, t *theme.Theme, variant ButtonVariant, radius float32) ui.Color {
@@ -110,7 +109,7 @@ func styleButton(c *ui.Context, e ui.Element, t *theme.Theme, variant ButtonVari
 			if position > 1 {
 				fill = shades[1].Mix(shades[2], position-1)
 			}
-			p.Fill(r, fill, radius)
+			FillRounded(p, r, fill, radius)
 		})
 	default:
 		paintBackground(e, localPaintColor(c, e, "background", shades[state], animation), radius)
@@ -124,20 +123,20 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 		t = theme.Current()
 	}
 
-	height, padding, radius := t.Size.Control, float32(9), t.Radius.Control
+	height, padding, radius := t.Size.Control, t.Space.SM, t.Radius.Control
 	switch props.Size {
 	case SizeSm, SizeXs:
-		height, padding, radius = t.Size.ControlSm, 9, t.Radius.ControlSm
+		height, radius = t.Size.ControlSm, t.Radius.ControlSm
 	case SizeLg:
-		height, padding = t.Size.ButtonLarge, 14
+		height, padding = t.Size.ButtonLarge, t.Space.MD
 	}
 	disabled := props.Disabled || props.Loading
-	e := ui.ButtonBase(c).Height(height).Padding(0, padding).Gap(6).
+	e := ui.ButtonBase(c).Height(height).PaddingX(padding).Gap(t.Space.SM).
 		Radius(radius).FontSize(t.Font.Size.Body).Label(label).Disabled(disabled).FocusRing(false)
 	fg := styleButton(c, e, t, props.Variant, radius)
 	e.TextColor(fg)
 	if e.FocusVisible() && !disabled {
-		Shadow(e, t.Shadow.ControlFocus)
+		FocusOutline(e, radius, t)
 	}
 	if props.Kbd != "" {
 		e.Description(label + " " + props.Kbd)
@@ -165,7 +164,7 @@ func Button(c *ui.Context, label string, props ButtonProps) ui.Element {
 			case ButtonDanger:
 				tone = kbdOnDanger
 			}
-			Kbd(c, props.Kbd, KbdProps{Tone: tone}).MarginStart(6 - 6)
+			Kbd(c, props.Kbd, KbdProps{Tone: tone})
 		}
 	})
 	return StyleDisabled(e, disabled)
@@ -182,17 +181,41 @@ func StyleDisabled(e ui.Element, disabled bool) ui.Element {
 	return e
 }
 
-func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, variant IconVariant, on bool) ui.Color {
-	e.Radius(t.Radius.ControlSm).FocusRing(false)
-	if e.FocusVisible() && !e.IsDisabled() {
-		Shadow(e, t.Shadow.ControlFocus)
+func iconButtonRadius(t *theme.Theme, props IconButtonProps) float32 {
+	if props.ControlInset > 0 {
+		return theme.InsetRadius(t.Radius.Control, props.ControlInset)
 	}
+	if props.Variant == IconOnPopup {
+		return theme.InsetRadius(t.Radius.Popover, PopoverInset)
+	}
+	return t.Radius.ControlSm
+}
+
+func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, props IconButtonProps, on bool) ui.Color {
+	variant, radius := props.Variant, iconButtonRadius(t, props)
+	e.Radius(radius).FocusRing(false)
+	focused := e.FocusVisible() && !e.IsDisabled()
 	if variant == IconFilled && !on {
 		styleFilledButton(c, t, e)
+		if focused {
+			FocusOutline(e, radius, t)
+		}
 		if e.Hovered() && !e.IsDisabled() {
 			return Color(t.Color.Text.Primary)
 		}
 		return Color(t.Color.Icon.Default)
+	}
+	feedback := e
+	if variant == iconSearchClear {
+		// Keep the entire end of the field clickable, including its border.
+		inset := props.ControlInset
+		e.Children(func() {
+			feedback = ui.Box(c).Absolute().Top(inset).Right(inset).Bottom(inset).Left(inset).Radius(radius).PassThrough()
+		})
+	}
+	if focused {
+		// The fill owns Draw and title-bar notification dots own DrawOver.
+		SurfaceShadow(feedback, ui.Transparent, t.Shadow.ControlFocus)
 	}
 	bg, ink := ui.Transparent, Color(t.Color.Icon.Default)
 	if on {
@@ -228,7 +251,7 @@ func styleIconButton(c *ui.Context, e ui.Element, t *theme.Theme, variant IconVa
 		}
 	}
 	fade := Tween(t.Motion.Duration.Focus)
-	paintBackground(e, localPaintColor(c, e, "background", bg, fade), t.Radius.ControlSm)
+	paintBackground(feedback, localPaintColor(c, e, "background", bg, fade), radius)
 	return ink
 }
 
@@ -276,13 +299,14 @@ func Switch(c *ui.Context, value *bool, props ToggleProps) ui.Element {
 		}
 		colorMix := min(max(position, 0), 1)
 		painter.Fill(rect, trackOff.Mix(trackOn, colorMix), rect.H/2)
-		stretch := press * 2
+		diameter := min(t.Size.SwitchKnob, rect.H)
+		inset := (rect.H - diameter) / 2
+		stretch := press * inset
 		at := position
 		if rtl {
 			at = 1 - at
 		}
-		diameter := rect.H - 2*2
-		knob := ui.Rect{X: rect.X + 2 + at*(rect.W-rect.H-stretch), Y: rect.Y + 2, W: diameter + stretch, H: diameter}
+		knob := ui.Rect{X: rect.X + inset + at*(rect.W-rect.H-stretch), Y: rect.Y + inset, W: diameter + stretch, H: diameter}
 		for _, shadow := range t.Shadow.SwitchKnob {
 			painter.Shadow(knob, diameter/2, shadow.X, shadow.Y, shadow.Blur, shadow.Spread, Color(shadow.Color))
 		}
@@ -306,7 +330,7 @@ func Checkbox(c *ui.Context, value *bool, label string, options ...CheckProps) u
 	}
 	t := theme.Current()
 
-	row := ui.CheckboxBase(c, value).Gap(8).AlignItems(ui.Center).
+	row := ui.CheckboxBase(c, value).Gap(t.Space.SM).AlignItems(ui.Center).
 		Label(label).Disabled(props.Disabled).FocusRing(false)
 	if props.Mixed {
 		row.Mixed()
@@ -324,15 +348,15 @@ func Checkbox(c *ui.Context, value *bool, label string, options ...CheckProps) u
 		bg := localPaintColor(c, box, "bg", bgTarget, anim)
 		border := localPaintColor(c, box, "border", borderTarget, anim)
 		if row.FocusVisible() && !row.IsDisabled() {
-			Shadow(box, t.Shadow.ControlFocus)
+			FocusOutline(box, t.Radius.Keycap, t)
 		}
 		reduced := MotionReduced(c, props.Motion)
 		box.Draw(func(painter *ui.Painter, rect ui.Rect) {
 			fill := bg.frame(painter)
 			if fill.A > 0 {
-				painter.Fill(rect, fill, t.Radius.Keycap)
+				FillRounded(painter, rect, fill, t.Radius.Keycap)
 			}
-			painter.Stroke(rect, border.frame(painter), t.Radius.Keycap, t.Size.Divider)
+			StrokeRounded(painter, rect, border.frame(painter), t.Radius.Keycap, t.Size.Divider)
 			if fill.A == 0 {
 				return
 			}
@@ -377,7 +401,7 @@ func Radio[T comparable](c *ui.Context, selected *T, value T, label string, opti
 	}
 	t := theme.Current()
 
-	row := ui.RadioBase(c, selected, value).Gap(8).AlignItems(ui.Center).
+	row := ui.RadioBase(c, selected, value).Gap(t.Space.SM).AlignItems(ui.Center).
 		Label(label).Disabled(props.Disabled).FocusRing(false)
 	row.Children(func() {
 		on := *selected == value
@@ -437,7 +461,7 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 	var input ui.Element
 	build := func() {
 		input = ui.TextInputBase(c, value).Height(t.Size.Control).FillWidth().MinWidth(0).
-			Padding(0, 9).Radius(t.Radius.Control).FontSize(t.Font.Size.Body).FixedLineHeight(t.Font.LineHeight.Input).
+			PaddingX(t.Space.SM).Radius(t.Radius.Control).FontSize(t.Font.Size.Body).FixedLineHeight(t.Font.LineHeight.Input).
 			TextColor(Color(t.Color.Text.Primary)).Label(p.Label).
 			ReadOnly(p.ReadOnly).Disabled(p.Disabled).FocusRing(false)
 		if p.Handle != nil {
@@ -461,8 +485,8 @@ func Input(c *ui.Context, value *string, p InputProps) ui.Element {
 		root.Children(func() {
 			build()
 			if p.Leading != "" || p.LeadingSVG != nil {
-				input.PaddingStart(9 + t.Size.IconSm + 7)
-				leading := ui.Row(c).Absolute().Top(0).Bottom(0).Start(9).Center().PassThrough()
+				input.PaddingStart(t.Space.SM + t.Size.IconSm + t.Space.SM)
+				leading := ui.Row(c).Absolute().Top(0).Bottom(0).Start(t.Space.SM + t.Size.Divider).Center().PassThrough()
 				if p.Disabled {
 					leading.Opacity(t.Opacity.Disabled)
 				}
@@ -561,22 +585,19 @@ func styleFormControlWithOptions(c *ui.Context, e ui.Element, message string, fo
 	fill = fill.Mix(focusFill, Visual(e, "input-focus", focus, duration))
 	// Keep the border's space even when transparent so focus never moves the text.
 	edge := e.AnimateColor("border", Color(border), Tween(duration))
-	e.Background(fill).Border(p.Size.Divider, edge)
-	if extra > 0 {
-		e.InsetShadow(0, 0, 0, extra, edge)
-	}
+	surfaceBorder(e, fill, p.Size.Divider, edge, extra)
 	attachFieldError(c, e, message, opts)
 	return e
 }
 
 func fieldErrorIconInsets(width, trailing float32) (rightPad, gap float32) {
 	if trailing > 0 {
-		return trailing + 2, 6
+		return trailing + theme.SpaceXS, theme.SpaceXS
 	}
 	if width < 108 {
-		return 7, 4
+		return theme.SpaceSM, theme.SpaceXS
 	}
-	return 9, 6
+	return theme.SpaceSM, theme.SpaceSM
 }
 
 func rectVisibleInClip(r, vis ui.Rect) bool {
@@ -650,11 +671,11 @@ func attachFieldError(c *ui.Context, e ui.Element, message string, opts fieldErr
 	}
 	above := *ui.Local(e, "uikit.input.error-above", func() bool { return false })
 	at, self := ui.AnchorBottomStart, ui.AnchorTopStart
-	marginTop, marginBottom := float32(4), float32(0)
+	marginTop, marginBottom := t.Space.XS, float32(0)
 	enterY := float32(-3)
 	if above {
 		at, self = ui.AnchorTopStart, ui.AnchorBottomStart
-		marginTop, marginBottom = 0, 4
+		marginTop, marginBottom = 0, t.Space.XS
 		enterY = 3
 	}
 	ui.Overlay(c.Key(fieldErrorBubbleKey{owner: e.ID()}), func() {
@@ -663,36 +684,33 @@ func attachFieldError(c *ui.Context, e ui.Element, message string, opts fieldErr
 		if reduced {
 			enter = ui.Motion{}
 		}
-		bubble := Shadow(
-			ui.Row(c).
-				AttachTo(e, at, self).
-				Margin(marginTop, 0, marginBottom, 0).
-				MaxWidth(t.Size.TooltipMaxWidth).
-				Padding(5, 9).
-				Gap(5).
-				AlignItems(ui.Start).
-				Radius(t.Radius.Control).
-				Background(Color(t.Color.Danger.Subtle)).
-				PassThrough().
-				Role(ui.RoleStatus).
-				Label(message).
-				Transition(ui.ElementTransition{
-					Duration: t.Motion.Duration.Fast,
-					Colors:   reduced,
-					Enter:    &enter,
-					Exit:     &ui.Motion{},
-				}),
-			t.Shadow.Tooltip,
-		)
-		bubble.Children(func() {
+		bubble := ui.Row(c).
+			AttachTo(e, at, self).
+			Margin(marginTop, 0, marginBottom, 0).
+			MaxWidth(t.Size.TooltipMaxWidth).
+			Padding(t.Space.XS, t.Space.SM).
+			Gap(t.Space.XS).
+			AlignItems(ui.Start).
+			Radius(t.Radius.Control).
+			PassThrough().
+			Role(ui.RoleStatus).
+			Label(message).
+			Transition(ui.ElementTransition{
+				Duration: t.Motion.Duration.Fast,
+				Colors:   reduced,
+				Enter:    &enter,
+				Exit:     &ui.Motion{},
+			})
+		SurfaceShadow(bubble, Color(t.Color.Danger.Subtle), t.Shadow.Tooltip).Children(func() {
 			ui.Icon(c, IconSVG(IconAlertCircle)).Size(t.Size.FormErrorIcon, t.Size.FormErrorIcon).
-				Margin(1.5, 0, 0, 0).Shrink(0).TextColor(Color(t.Color.Danger.Text)).PassThrough()
+				Margin((t.Font.LineHeight.Sub-t.Size.FormErrorIcon)/2, 0, 0, 0).Shrink(0).TextColor(Color(t.Color.Danger.Text)).PassThrough()
 			ui.Text(c, message).MinWidth(0).FontSize(t.Font.Size.Footnote).
 				TextColor(Color(t.Color.Danger.Text)).PassThrough()
 		})
 		// A 1x1 viewport-anchored observer stays unculled even if AttachTo places
 		// the bubble outside the window, catching fully culled scroll anchors.
-		ui.Box(c.Key("visibility")).Absolute().Left(0).Top(0).Size(1, 1).
+		const observerSize = 1
+		ui.Box(c.Key("visibility")).Absolute().Left(0).Top(0).Size(observerSize, observerSize).
 			PassThrough().Role(ui.RoleNone).DrawOver(func(_ *ui.Painter, _ ui.Rect) {
 			if !state.paintedThisBuild && state.anchorVisible {
 				state.anchorVisible = false
@@ -727,8 +745,9 @@ func PasswordInput(c *ui.Context, value *string, p InputProps) PasswordParts {
 		if *shown {
 			icon = IconEyeOff
 		}
-		parts.Toggle = IconButton(c, icon, IconButtonProps{Label: label, Key: "reveal", Size: SizeXs, Disabled: p.Disabled}).
-			Absolute().End(4.5).Top((t.Size.Control - t.Size.ControlXs) / 2)
+		inset := (t.Size.Control - t.Size.ControlXs) / 2
+		parts.Toggle = IconButton(c, icon, IconButtonProps{Label: label, Key: "reveal", Size: SizeXs, ControlInset: inset, Disabled: p.Disabled}).
+			Absolute().End(inset).Top(inset)
 		if parts.Toggle.Clicked() {
 			*shown = !*shown
 		}
@@ -763,7 +782,7 @@ type NumberInputProps struct {
 // from MyGo's fixed 80px NumberInput field.
 func NumberInput(c *ui.Context, value *float64, props NumberInputProps) bool {
 	t := theme.Current()
-	row := ui.Row(c).Key(props.Key).Gap(6).Shrink(0).AlignItems(ui.Center)
+	row := ui.Row(c).Key(props.Key).Gap(t.Space.XS).Shrink(0).AlignItems(ui.Center)
 	decimals := 0
 	if stepText := strconv.FormatFloat(props.Step, 'f', -1, 64); strings.Contains(stepText, ".") {
 		decimals = len(stepText) - strings.IndexByte(stepText, '.') - 1
@@ -796,7 +815,7 @@ func NumberInput(c *ui.Context, value *float64, props NumberInputProps) bool {
 		if !input.Focused() {
 			*text = format(*value)
 		}
-		if ui.Stepper(c, value, props.Min, props.Max, props.Step).Width(20).Height(t.Size.Control).
+		if ui.Stepper(c, value, props.Min, props.Max, props.Step).Width(t.Size.StepperWidth).Height(t.Size.Control).
 			BorderColor(Color(t.Color.Border.Outline)).Label(props.Label).Changed() {
 			*text = format(*value)
 		}
@@ -839,9 +858,9 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 		height = t.Size.ControlLg
 	}
 	shortcut := props.Kbd
-	rightPadding, leftPadding := float32(9), float32(9)
+	rightPadding, leftPadding := t.Space.SM, t.Space.SM
 	if props.Icon != nil {
-		leftPadding += t.Size.Icon + 6
+		leftPadding += t.Size.Icon + t.Space.SM
 	}
 	clear := props.Variant == SearchFilter && *value != "" && !props.ReadOnly
 	parts := SearchParts{Root: ui.Box(c).Height(height).Shrink(0).Radius(t.Radius.Control).Disabled(props.Disabled)}
@@ -855,13 +874,13 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 			cached.text, cached.family, cached.size = shortcut, t.Font.Family.Ui, t.Font.Size.Caption
 			cached.width, _ = ui.ShapeText(shortcut, ui.Font{Family: t.Font.Family.Ui, Size: t.Font.Size.Caption}, 0).Size()
 		}
-		rightPadding += cached.width + 6
+		rightPadding += cached.width + t.Space.SM
 	}
 	if clear {
 		rightPadding += height
 	}
 	if props.Variant == SearchSunken {
-		parts.Root.Margin(0, 12, 8, 12)
+		parts.Root.Margin(0, t.Space.SM, t.Space.SM)
 	}
 	parts.Root.Children(func() {
 		parts.Input = ui.TextInputBase(c.Key("input"), value).Fill().MinWidth(0).
@@ -879,8 +898,8 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 			*value = ""
 			c.Invalidate()
 		}
-		ui.Row(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Padding(0, 9).
-			Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+		ui.Row(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).PaddingX(t.Space.SM).
+			Gap(t.Space.SM).AlignItems(ui.Center).PassThrough().Children(func() {
 			if props.Icon != nil {
 				ui.Icon(c, props.Icon).Size(t.Size.Icon, t.Size.Icon).Shrink(0).TextColor(Color(t.Color.Text.Secondary)).PassThrough()
 			}
@@ -890,8 +909,9 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 			}
 		})
 		if clear {
-			parts.Clear = IconButton(c, IconClose, IconButtonProps{Key: "clear", Label: locales.T("messageClearSearch")}).
-				Absolute().Top(0).Bottom(0).Right(0).Size(height, height).KeepFocus()
+			parts.Clear = IconButton(c, IconClose, IconButtonProps{
+				Key: "clear", Label: locales.T("messageClearSearch"), Variant: iconSearchClear, ControlInset: t.Space.XS,
+			}).Absolute().Top(-t.Size.Divider).End(-t.Size.Divider).Size(height, height).KeepFocus()
 			if parts.Clear.Clicked() {
 				*value = ""
 				parts.Input.Focus()
@@ -952,12 +972,37 @@ func (state *chipIdentities) sync(values []string) {
 	}
 }
 
+// The one-pixel field border participates in MyGo layout. Keep the first
+// token exactly one inset from both painted edges, including the border.
+func chipFieldPadding(t *theme.Theme, empty bool) (y, x float32) {
+	y = t.Space.XS - t.Size.Divider
+	if empty {
+		return y, t.Space.SM
+	}
+	return y, y
+}
+
+func inputChip(c *ui.Context, t *theme.Theme) ui.Element {
+	chip := ui.Row(c).Height(t.Size.ControlXs).PaddingX(t.Space.XS).Gap(t.Space.XS).
+		Radius(theme.InsetRadius(t.Radius.Control, t.Space.XS)).AlignItems(ui.Center)
+	return SurfaceFill(chip, Color(t.Color.Surface.InputChip))
+}
+
+func chipRemoveButton(c *ui.Context, t *theme.Theme, label string, disabled bool) ui.Element {
+	// The chip already sits one step inside the field.
+	inset := t.Space.XS + (t.Size.ControlXs-t.Size.IconSm)/2
+	return IconButton(c, IconClose, IconButtonProps{
+		Key: "remove", Label: label, Size: SizeXs, Disabled: disabled, ControlInset: inset,
+	}).Size(t.Size.IconSm, t.Size.IconSm).Shrink(0)
+}
+
 func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputResult {
 	t := theme.Current()
 
 	previous := slices.Clone(*values)
-	result := ChipInputResult{Root: ui.Row(c).FillWidth().MinHeight(t.Size.Control).Padding(4, 8).
-		Gap(4).Wrap().Radius(t.Radius.Control).Role(ui.RoleGroup).
+	py, px := chipFieldPadding(t, len(*values) == 0)
+	result := ChipInputResult{Root: ui.Row(c).FillWidth().MinHeight(t.Size.Control).Padding(py, px).
+		Gap(t.Space.XS).Wrap().Radius(t.Radius.Control).Role(ui.RoleGroup).
 		Label(props.Label).Disabled(props.Disabled)}
 	state := ui.Local(result.Root, "uikit.chips.identities", func() chipIdentities { return chipIdentities{} })
 	state.sync(*values)
@@ -987,10 +1032,9 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 					invalid = true
 				}
 			}
-			chip := ui.Row(c).Key(item.ID).Height(t.Size.ControlXs).Padding(0, 6).Gap(4).
-				Radius(t.Radius.Chip).Background(Color(t.Color.Surface.InputChip)).AlignItems(ui.Center)
+			chip := inputChip(c.Key(item.ID), t)
 			if invalid {
-				chip.Background(Color(t.Color.Danger.Subtle))
+				SurfaceFill(chip, Color(t.Color.Danger.Subtle))
 			}
 			chip.Children(func() {
 				text := ui.Text(c, item.Value).FontSize(t.Font.Size.Footnote).SingleLine().PassThrough()
@@ -998,8 +1042,7 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 					text.Font(t.Font.Family.Mono)
 				}
 				if !props.ReadOnly {
-					button := IconButton(c, IconClose, IconButtonProps{Key: "remove", Label: locales.T("messageDelete3") + item.Value, Size: SizeXs}).
-						Size(t.Size.IconSm, t.Size.IconSm).Shrink(0)
+					button := chipRemoveButton(c, t, locales.T("messageDelete3")+item.Value, props.Disabled)
 					if button.Clicked() {
 						remove = index
 					}
@@ -1126,21 +1169,22 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 
 	reduced := MotionReduced(c, props.Motion)
 	parts := ui.SegmentedBase(c, selected, len(items))
-	height := t.Size.SegmentedItem + 2*2
+	height := t.Size.Control
 	if props.Size == SizeSm || props.Size == SizeXs {
 		height = t.Size.ControlSm
 	}
-	parts.Track.Padding(2).Radius(t.Radius.Control).Background(Color(t.Color.Surface.SegmentTrack)).Label(props.Label)
-	segmentRadius := t.Radius.ControlSm
+	trackRadius := t.Radius.Control
 	if props.Fill {
 		parts.Track.FillWidth()
 	}
 	if props.Cards {
-		parts.Track.Padding(4).Radius(t.Radius.Lift)
-		segmentRadius = t.Radius.Control
+		trackRadius = t.Radius.Lift
 	} else {
 		parts.Track.Height(height).AlignSelf(ui.Start)
 	}
+	parts.Track.Padding(t.Space.XS).Radius(trackRadius).Label(props.Label)
+	SurfaceFill(parts.Track, Color(t.Color.Surface.SegmentTrack))
+	segmentRadius := theme.InsetRadius(trackRadius, t.Space.XS)
 	segments := make([]ui.Element, len(items))
 	// A FormRow label can explicitly focus the compound host. On the rebuild
 	// following that request, hand focus to the selected native radio.
@@ -1149,7 +1193,7 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 		for index, item := range items {
 			c.Key(item.Label)
 			segment := parts.Segment(index).Radius(segmentRadius).Label(item.Label).
-				Padding(0, 9).Gap(6)
+				PaddingX(t.Space.SM).Gap(t.Space.XS)
 			segments[index] = segment
 			if forwardFocus && index == *selected {
 				segment.Focus()
@@ -1158,9 +1202,9 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 				segment.Grow(1).Basis(0).MinWidth(0)
 			}
 			if props.Cards {
-				segment.Padding(8, 9).Gap(8)
+				segment.Padding(t.Space.SM).Gap(t.Space.SM)
 			} else {
-				segment.Height(height - 2*2)
+				segment.Height(height - 2*t.Space.XS)
 			}
 			segment.Children(func() {
 				iconSize := t.Size.IconSm
@@ -1177,7 +1221,7 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 					Icon(c, item.Icon, IconProps{Size: SizeSm, Tone: iconTone}).Size(iconSize, iconSize).PassThrough()
 				}
 				if item.Detail != "" {
-					ui.Column(c).Gap(2).PassThrough().Children(func() {
+					ui.Column(c).Gap(t.Space.XS).PassThrough().Children(func() {
 						ui.Text(c, item.Label).FontSize(t.Font.Size.Body).FontWeight(t.Font.Weight.Semibold).PassThrough()
 						ui.Text(c, item.Detail).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Text.Secondary)).PassThrough()
 					})
@@ -1209,7 +1253,7 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 		segments,
 		*selected,
 		slidingSelectionStyle{
-			background: Color(t.Color.Surface.SegmentSelected),
+			background: Color(theme.Composite(t.Color.Surface.SegmentSelected, t.Color.Surface.SegmentTrack)),
 			hover:      Color(t.Color.State.Hover),
 			radius:     segmentRadius,
 			shadow:     t.Shadow.Segment,
@@ -1242,7 +1286,7 @@ type FormRowParts struct {
 // explicit Focus request to its current editor when the SDK rebuilds.
 func FormRow(c *ui.Context, label string, props FormRowProps, body ...func() ui.Element) FormRowParts {
 	p := theme.Current()
-	parts := FormRowParts{Root: ui.Row(c).FillWidth().Gap(12).Role(ui.RoleGroup).Label(label)}
+	parts := FormRowParts{Root: ui.Row(c).FillWidth().Gap(p.Space.MD).Role(ui.RoleGroup).Label(label)}
 	if props.Inline || props.Align == RowAlignCenter {
 		parts.Root.AlignItems(ui.Center)
 	} else {
@@ -1258,7 +1302,7 @@ func FormRow(c *ui.Context, label string, props FormRowProps, body ...func() ui.
 			parts.Body = ui.Row(c).Grow(1).MinWidth(0)
 		} else {
 			parts.Label.FixedLineHeight(p.Size.Control)
-			parts.Body = ui.Column(c).Grow(1).MinWidth(0).Gap(4)
+			parts.Body = ui.Column(c).Grow(1).MinWidth(0).Gap(p.Space.XS)
 		}
 		if len(body) > 0 {
 			parts.Body.Children(func() {
@@ -1275,7 +1319,7 @@ func FormRow(c *ui.Context, label string, props FormRowProps, body ...func() ui.
 
 func FormSection(c *ui.Context, title string, body func()) ui.Element {
 	t := theme.Current()
-	return ui.Column(c).FillWidth().Gap(12).Role(ui.RoleGroup).Label(title).Children(func() {
+	return ui.Column(c).FillWidth().Gap(t.Space.MD).Role(ui.RoleGroup).Label(title).Children(func() {
 		if title != "" {
 			ui.Text(c, title).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Semibold).
 				TextColor(Color(t.Color.Text.Muted))
@@ -1304,7 +1348,7 @@ func FieldMessage(c *ui.Context, message string, props FieldMessageProps) ui.Ele
 		}
 		return ui.Text(c, message).FontSize(t.Font.Size.Footnote).TextColor(Color(ink))
 	}
-	row := ui.Row(c).FillWidth().Gap(5).Margin(5-4, 0, 0, 0).
+	row := ui.Row(c).FillWidth().Gap(t.Space.XS).
 		AlignItems(ui.Center).Role(ui.RoleStatus).Label(message).Children(func() {
 		icon := props.Icon
 		if icon == nil {
@@ -1368,14 +1412,13 @@ func paintSlidingSelection(c *ui.Context, track ui.Element, items []ui.Element, 
 		if !hasPill {
 			// The first frame can paint the selected item before layout is available.
 			if index == selected {
-				item.Background(style.background)
-				Shadow(item, style.shadow)
+				SurfaceShadow(item, style.background, style.shadow)
 			} else {
 				shown, moving := state.feedback[index].Sample(now)
 				if moving {
 					anyFeedbackMoving = true
 				}
-				item.Background(shown)
+				SurfaceFill(item, shown)
 			}
 			continue
 		}
@@ -1409,18 +1452,14 @@ func paintSlidingSelection(c *ui.Context, track ui.Element, items []ui.Element, 
 			bounds := state.bounds[i]
 			bounds.X += rect.X
 			bounds.Y += rect.Y
-			if style.background.A < 255 && overlaps(bounds, drawn) {
-				fillOutsideSelection(p, bounds, drawn, style.radius, col)
-			} else {
-				p.Fill(bounds, col, style.radius)
-			}
+			FillRounded(p, bounds, col, style.radius)
 		}
 		for _, layer := range style.shadow {
 			if !layer.Inset {
-				p.Shadow(drawn, style.radius, layer.X, layer.Y, layer.Blur, layer.Spread, Color(layer.Color))
+				ShadowRounded(p, drawn, style.radius, layer)
 			}
 		}
-		p.Fill(drawn, style.background, style.radius)
+		FillRounded(p, drawn, style.background, style.radius)
 		if moving {
 			p.AnimationFrame()
 		}
@@ -1463,34 +1502,4 @@ func updateSlidingSelectionBounds(state *slidingSelectionState, items []ui.Eleme
 	state.w.Set(now, target.W, animation, snap)
 	state.h.Set(now, target.H, animation, snap)
 	return state.w.value > 0 && state.h.value > 0
-}
-
-func overlaps(a, b ui.Rect) bool {
-	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
-}
-
-func fillOutsideSelection(p *ui.Painter, bounds, pill ui.Rect, radius float32, ink ui.Color) {
-	// Subtract the rounded selection with a reverse-wound path so a
-	// translucent selection keeps its intended color over the window.
-	var path ui.Path
-	path.MoveTo(bounds.X, bounds.Y).
-		LineTo(bounds.X+bounds.W, bounds.Y).
-		LineTo(bounds.X+bounds.W, bounds.Y+bounds.H).
-		LineTo(bounds.X, bounds.Y+bounds.H).
-		Close()
-
-	left, top := pill.X, pill.Y
-	right, bottom := left+pill.W, top+pill.H
-	r := min(radius, pill.W/2, pill.H/2)
-	d := r * (1 - 0.55228475)
-	path.MoveTo(left+r, top).
-		CubeTo(left+d, top, left, top+d, left, top+r).
-		LineTo(left, bottom-r).
-		CubeTo(left, bottom-d, left+d, bottom, left+r, bottom).
-		LineTo(right-r, bottom).
-		CubeTo(right-d, bottom, right, bottom-d, right, bottom-r).
-		LineTo(right, top+r).
-		CubeTo(right, top+d, right-d, top, right-r, top).
-		Close()
-	p.Clip(bounds, radius, func() { p.FillPath(&path, ink) })
 }

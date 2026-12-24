@@ -7,6 +7,7 @@
   <title>Burrow — SSH、RDP 与 VNC 远程工作区</title>
   <link rel="icon" href="../desktop/assets/icon.png">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="remote-desktop.css">
   <script defer src="workspace.js"></script>
   <script defer src="remote-desktop.js"></script>
@@ -132,11 +133,17 @@
             <div class="bw-titlebar">
               <div class="bw-lights"><i></i><i></i><button id="bw-fullscreen" aria-label="切换全屏" data-label="Toggle full screen" title="切换全屏" data-title-en="Toggle full screen"></button></div>
               <button class="bw-ibtn" id="bw-toggle-sider" aria-pressed="true" title="显示/隐藏侧栏" data-title-en="Toggle sidebar" data-bico="panel-left"></button>
-              <div class="bw-tabs" id="bw-tabs"></div>
-              <div class="bw-tabs" id="bw-file-tabs" hidden></div>
+              <div class="bw-tabs" id="bw-tabs">
+                <div class="bw-tab-list" role="tablist" aria-label="远程会话" data-label="Remote sessions"></div>
+                <button class="bw-ibtn" id="bw-add-btab" aria-haspopup="menu" aria-expanded="false" title="新建会话" data-title-en="New session" data-bico="plus" data-bsz="sm"></button>
+              </div>
+              <div class="bw-tabs" id="bw-file-tabs" hidden>
+                <div class="bw-tab-list" role="tablist" aria-label="文件传输" data-label="File transfer"></div>
+                <button class="bw-ibtn" id="bw-add-ftab" aria-haspopup="menu" aria-expanded="false" title="新建连接" data-title-en="New site tab" data-bico="plus" data-bsz="sm"></button>
+              </div>
               <div class="bw-tb-right" id="bw-tb-right">
-                <button class="bw-ibtn bw-tb-mcp-btn" id="bw-tb-mcp" title="AI / MCP 会话" data-title-en="AI / MCP sessions"><span data-bico="bot"></span><i class="bw-mini-dot" id="bw-tb-mcp-dot"></i></button>
-                <button class="bw-ibtn" id="bw-desktop-menu" title="远程桌面选项" data-title-en="Remote desktop options" data-bico="ellipsis" hidden></button>
+                <button class="bw-ibtn bw-tb-mcp-btn" id="bw-tb-mcp" aria-haspopup="menu" title="AI / MCP 会话" data-title-en="AI / MCP sessions"><span data-bico="bot"></span><i class="bw-mini-dot" id="bw-tb-mcp-dot"></i></button>
+                <button class="bw-ibtn" id="bw-desktop-menu" aria-haspopup="menu" title="远程桌面选项" data-title-en="Remote desktop options" data-bico="ellipsis" hidden></button>
                 <button class="bw-ibtn" id="bw-tb-fwd" aria-pressed="false" title="展开/收起端口转发" data-title-en="Toggle port forwarding" data-bico="route"></button>
                 <button class="bw-ibtn" id="bw-tb-stats" aria-pressed="false" title="显示/隐藏服务器状态" data-title-en="Toggle server monitoring" data-bico="activity"></button>
               </div>
@@ -158,7 +165,7 @@
                   <aside class="bw-card bw-sider" id="bw-ssh-sider">
                     <div class="bw-sider-top">
                       <span class="bw-sider-title" data-en="Remote sessions">远程会话</span>
-                      <button class="bw-plus" id="bw-add-host" title="新建主机" data-title-en="New host" data-bico="plus" data-bsz="sm"></button>
+                      <button class="bw-plus" id="bw-add-host" aria-haspopup="menu" title="新建主机" data-title-en="New host" data-bico="plus" data-bsz="sm"></button>
                     </div>
                     <div class="bw-search">
                       <span data-bico="search" data-bsz="sm"></span>
@@ -171,18 +178,18 @@
                   <div class="bw-ssh-col">
                     <div class="bw-panes" id="bw-panes"></div>
 
+                    <div class="bw-fwd-handle" id="bw-fwd-handle" role="separator" tabindex="0" aria-orientation="horizontal" title="拖动调整端口转发面板高度" data-title-en="Drag to resize port forwarding"><i></i></div>
                     <div class="bw-card bw-fwd-card collapsed" id="bw-fwd-card">
-                      <div class="bw-fwd-handle" id="bw-fwd-handle" role="separator" aria-orientation="horizontal" title="拖动调整端口转发面板高度" data-title-en="Drag to resize port forwarding"><i></i></div>
                       <div class="bw-fwd-head">
-                        <div style="display:flex;align-items:center;gap:6px">
+                        <div class="bw-fwd-title">
                           <span style="color:var(--bw-blue-txt)" data-bico="route" data-bsz="sm"></span>
                           <strong data-en="Port Forwarding">端口转发</strong>
-                          <span class="mono" style="font-size:11px;color:var(--bw-muted)" id="bw-fwd-host">atlas-api</span>
+                          <span class="mono" style="font-size:var(--font-caption);color:var(--bw-muted)" id="bw-fwd-host">atlas-api</span>
                         </div>
-                        <div style="display:flex;align-items:center;gap:6px;color:var(--bw-sec);font-size:11px">
+                        <div style="display:flex;align-items:center;gap:var(--space-sm);color:var(--bw-sec);font-size:var(--font-caption)">
                           <span id="bw-fwd-cnt">2 条运行</span>
-                          <button class="bw-ibtn" id="bw-fwd-add" style="width:20px;height:20px" title="添加转发规则" data-title-en="Add forwarding rule" data-bico="plus" data-bsz="xs"></button>
-                          <button class="bw-ibtn" id="bw-fwd-close" style="width:20px;height:20px" title="收起" data-title-en="Collapse" data-bico="x" data-bsz="xs"></button>
+                          <button class="bw-ibtn" id="bw-fwd-add" title="添加转发规则" data-title-en="Add forwarding rule" data-bico="plus" data-bsz="sm"></button>
+                          <button class="bw-ibtn" id="bw-fwd-close" title="收起" data-title-en="Collapse" data-bico="x" data-bsz="sm"></button>
                         </div>
                       </div>
                       <div class="bw-scroll" id="bw-fwd-rows"></div>
@@ -191,10 +198,10 @@
 
                   <aside class="bw-card bw-stats collapsed" id="bw-stats-card">
                     <div class="bw-st-head">
-                      <div class="bw-os-tile" id="bs-os-tile"></div>
+                      <div id="bs-os-tile" aria-hidden="true"></div>
                       <div style="min-width:0">
-                        <div style="font-weight:600;font-size:12px" data-en="Server Status">服务器状态</div>
-                        <div class="mono" style="font-size:10px;color:var(--bw-muted)" id="bs-host">atlas-api</div>
+                        <div style="font-weight:600;font-size:var(--font-small)" data-en="Server Status">服务器状态</div>
+                        <div class="mono" style="font-size:var(--font-caption3);color:var(--bw-muted)" id="bs-host">atlas-api</div>
                       </div>
                       <span class="bw-st-live"><span class="bw-dot-on"></span><span data-en="Live">实时</span></span>
                     </div>
@@ -202,41 +209,42 @@
                     <div class="bw-metrics">
                       <div>
                         <div class="bw-st-lbl"><span>CPU</span><span id="bs-cores">8 核</span></div>
-                        <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:4px">
-                          <span class="bw-st-val" id="bs-cpu">26%</span>
-                          <div style="text-align:right;font-size:9.5px;color:var(--bw-muted);line-height:1.3">
-                            <div data-en="Load 1·5·15">负载 1 · 5 · 15</div>
-                            <div class="mono" style="color:var(--bw-sec)" id="bs-load">0.83 0.62 0.51</div>
+                        <div class="bw-st-cpu">
+                          <span class="bw-st-val"><span id="bs-cpu">26</span><span>%</span></span>
+                          <div id="bs-load">
+                            <span data-en="Load 1/5/15">负载 1/5/15</span>
+                            <span class="mono" id="bs-load-one">0.83</span>
+                            <span class="mono" id="bs-load-rest">0.62 0.51</span>
                           </div>
                         </div>
-                        <svg id="bs-cpu-wave" viewBox="0 0 172 34" style="width:100%;height:34px;margin-top:5px"></svg>
+                        <svg id="bs-cpu-wave" viewBox="0 0 172 34" preserveAspectRatio="none" style="width:100%;height:var(--size-stats-chart-height);margin-top:var(--space-xs)"></svg>
                         <div class="bw-st-lbl" style="font-size:9.5px;color:var(--bw-muted)"><span data-en="Last 2m · 0–100%">约 2 分钟 · 0-100%</span><span id="bs-peak">峰值 45%</span></div>
                       </div>
                       <div>
                         <div class="bw-st-lbl"><span data-en="Memory">内存</span><strong style="color:var(--bw-ink)" id="bs-mem">42%</strong></div>
                         <div class="bw-meter"><i id="bs-mem-bar" style="width:42%"></i></div>
-                        <div class="bw-st-lbl" style="font-size:9.5px;margin-top:3px;color:var(--bw-muted)"><span id="bs-mem-used">6.7 / 16.0 GB</span><span id="bs-mem-free">可用 9.3 GB</span></div>
+                        <div class="bw-st-lbl" style="font-size:9.5px;margin-top:var(--space-xs);color:var(--bw-muted)"><span id="bs-mem-used">6.7 / 16.0 GB</span><span id="bs-mem-free">可用 9.3 GB</span></div>
                       </div>
                       <div>
                         <div class="bw-st-lbl"><span data-en="Disk /">磁盘 /</span><strong style="color:var(--bw-ink)" id="bs-disk">43%</strong></div>
                         <div class="bw-meter"><i id="bs-disk-bar" style="width:43%"></i></div>
-                        <div class="bw-st-lbl" style="font-size:9.5px;margin-top:3px;color:var(--bw-muted)"><span id="bs-disk-used">51.6 / 120.0 GB</span><span class="mono">/dev/vda1</span></div>
+                        <div class="bw-st-lbl" style="font-size:9.5px;margin-top:var(--space-xs);color:var(--bw-muted)"><span id="bs-disk-used">51.6 / 120.0 GB</span><span class="mono">/dev/vda1</span></div>
                       </div>
                       <div>
                         <div class="bw-st-lbl"><span data-en="Network">网络</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="Default route">默认路由接口</span></div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;font-size:10px">
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--space-sm);margin-top:var(--space-xs);font-size:var(--font-caption3)">
                           <div><span style="color:var(--bw-muted)" data-en="↓ Down">↓ 下行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-down">4.2 MB/s</div></div>
                           <div><span style="color:var(--bw-muted)" data-en="↑ Up">↑ 上行</span><div class="mono" style="font-weight:600;color:var(--bw-ink)" id="bs-up">894.0 KB/s</div></div>
                         </div>
-                        <svg id="bs-net-wave" viewBox="0 0 172 20" style="width:100%;height:20px;margin-top:3px"></svg>
+                        <svg id="bs-net-wave" viewBox="0 0 172 20" preserveAspectRatio="none" style="width:100%;height:var(--size-stats-net-chart-height);margin-top:var(--space-xs)"></svg>
                       </div>
                       <div>
-                        <div class="bw-st-lbl" style="margin-bottom:4px"><span data-en="Top Processes">进程 Top</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="156 procs · CPU">156 个进程 · CPU</span></div>
+                        <div class="bw-st-lbl" style="margin-bottom:var(--space-xs)"><span data-en="Top Processes">进程 Top</span><span style="font-size:9.5px;color:var(--bw-muted)" data-en="156 procs · CPU">156 个进程 · CPU</span></div>
                         <div id="bs-procs"></div>
                       </div>
                     </div>
-                    <div style="border-top:1px solid var(--bw-divider);padding-top:7px">
-                      <div class="bw-st-lbl" style="margin-bottom:3px"><span data-en="System">系统</span><span style="font-size:9.5px;color:var(--bw-muted)" id="bs-sys-up">运行 19 天 0 小时</span></div>
+                    <div style="border-top:1px solid var(--bw-divider);padding-top:var(--space-sm)">
+                      <div class="bw-st-lbl" style="margin-bottom:var(--space-xs)"><span data-en="System">系统</span><span style="font-size:9.5px;color:var(--bw-muted)" id="bs-sys-up">运行 19 天 0 小时</span></div>
                       <div class="bw-sys-row"><span>OS</span><span id="bs-os-name">Ubuntu 24.04 LTS</span></div>
                       <div class="bw-sys-row"><span data-en="Hostname">主机名</span><span id="bs-hostname">atlas-api</span></div>
                       <div class="bw-sys-row"><span data-en="Kernel">内核</span><span id="bs-kernel"></span></div>
@@ -267,7 +275,7 @@
                           <button class="bw-fp-ibtn" id="bf-local-search" title="搜索当前文件夹" data-title-en="Search current folder" data-bico="search"></button>
                           <button class="bw-fp-ibtn" id="bf-local-mkdir" title="新建文件夹" data-title-en="New folder" data-bico="folder-plus"></button>
                           <button class="bw-fp-ibtn" id="bf-local-refresh" title="刷新" data-title-en="Refresh" data-bico="refresh-cw"></button>
-                          <button class="bw-fp-ibtn" id="bf-local-more" title="更多文件操作" data-title-en="More file actions" data-bico="ellipsis"></button>
+                          <button class="bw-fp-ibtn" id="bf-local-more" aria-haspopup="menu" title="更多文件操作" data-title-en="More file actions" data-bico="ellipsis"></button>
                         </div>
                         <div class="bw-ftbl-head" id="bf-local-head"></div>
                         <div class="bw-scroll bw-zebra" id="bw-local-list" tabindex="0" role="listbox" aria-label="本地文件" data-label="Local files"></div>
@@ -288,7 +296,7 @@
                           <button class="bw-fp-ibtn" id="bf-remote-upload" title="上传文件" data-title-en="Upload files" data-bico="upload"></button>
                           <button class="bw-fp-ibtn" id="bf-remote-mkdir" title="新建文件夹" data-title-en="New folder" data-bico="folder-plus"></button>
                           <button class="bw-fp-ibtn" id="bf-remote-refresh" title="刷新" data-title-en="Refresh" data-bico="refresh-cw"></button>
-                          <button class="bw-fp-ibtn" id="bf-remote-more" title="更多文件操作" data-title-en="More file actions" data-bico="ellipsis"></button>
+                          <button class="bw-fp-ibtn" id="bf-remote-more" aria-haspopup="menu" title="更多文件操作" data-title-en="More file actions" data-bico="ellipsis"></button>
                         </div>
                         <div class="bw-ftbl-head" id="bf-remote-head"></div>
                         <div class="bw-scroll bw-zebra" id="bw-remote-list" tabindex="0" role="listbox" aria-label="远程文件" data-label="Remote files"></div>
@@ -307,9 +315,9 @@
                           <button id="bq-done" aria-pressed="false"></button>
                         </div>
                         <span class="bw-dock-speed" id="bq-speed"></span>
-                        <button class="bw-fp-ibtn" id="bq-toggle-all" title="全部暂停或继续" data-title-en="Pause or resume all" data-bico="pause"></button>
-                        <button class="bw-fp-ibtn" id="bq-clear-done" title="清空已完成" data-title-en="Clear completed transfers" data-bico="trash"></button>
-                        <button class="bw-fp-ibtn" id="bq-collapse" aria-expanded="true" title="展开或收起传输列表" data-title-en="Toggle transfer list" data-bico="chevron-down"></button>
+                        <button class="bw-fp-ibtn" id="bq-toggle-all" title="全部暂停或继续" data-title-en="Pause or resume all" data-bsz="sm" data-bico="pause"></button>
+                        <button class="bw-fp-ibtn" id="bq-clear-done" title="清空已完成" data-title-en="Clear completed transfers" data-bsz="sm" data-bico="trash"></button>
+                        <button class="bw-fp-ibtn" id="bq-collapse" aria-expanded="true" title="展开或收起传输列表" data-title-en="Toggle transfer list" data-bsz="sm" data-bico="chevron-down"></button>
                       </div>
                       <div class="bw-scroll" id="bw-queue-list"></div>
                     </div>
@@ -321,7 +329,7 @@
                   <aside class="bw-card bw-sider" id="bw-gw-sider">
                     <div class="bw-sider-top">
                       <span class="bw-sider-title" data-en="Gateways">网关</span>
-                      <button class="bw-plus" id="bw-add-gw" title="添加网关" data-title-en="Add gateway" data-bico="plus" data-bsz="sm"></button>
+                      <button class="bw-plus" id="bw-add-gw" aria-haspopup="menu" title="添加网关" data-title-en="Add gateway" data-bico="plus" data-bsz="sm"></button>
                     </div>
                     <div class="bw-search">
                       <span data-bico="search" data-bsz="sm"></span>
@@ -426,7 +434,7 @@
                       <button type="button" class="bw-set-item" data-settab="vault"><i data-bico="lock" data-bsz="sm"></i><span data-en="Vault &amp; Keys">密钥与凭据</span></button>
                       <button type="button" class="bw-set-item" data-settab="about"><i data-bico="info" data-bsz="sm"></i><span data-en="About">关于</span></button>
                     </div>
-                    <div id="bset-ver" style="margin-top:auto;font-size:10.5px;color:var(--bw-muted);padding:4px 8px">Burrow</div>
+                    <div id="bset-ver" style="margin-top:auto;font-size:var(--font-caption2);color:var(--bw-muted);padding:var(--space-xs) var(--space-sm)">Burrow</div>
                   </aside>
                   <div class="bw-card bw-set-main">
                     <div class="bw-set-head" id="bset-head"></div>
@@ -444,7 +452,7 @@
               <div class="bw-modal" role="dialog" aria-modal="true" aria-labelledby="bap-title" tabindex="-1">
                 <div class="bw-modal-head">
                   <div class="bw-os-tile" data-bico="shield" data-bsz="lg"></div>
-                  <div>
+                  <div class="bw-modal-heading">
                     <strong id="bap-title" data-en="Command execution">命令执行</strong>
                     <div data-en="Release checks  →  atlas-api">发布检查  →  atlas-api</div>
                   </div>

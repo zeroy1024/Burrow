@@ -20,6 +20,23 @@ def make_release(tag, names):
 
 
 class PagesStagingTests(unittest.TestCase):
+    def test_demo_uses_generated_metrics(self):
+        generated = (ROOT / "website/tokens.css").read_text(encoding="utf-8")
+        styles = (ROOT / "website/style.css").read_text(encoding="utf-8")
+        # The standalone gateway illustration above the demo has its own palette.
+        styles = styles[styles.index(".burrow-win {"):]
+        names = set(re.findall(r"--([\w-]+):", generated))
+        metrics = set(re.findall(
+            r"var\(--((?:space|size|radius|duration|font|line-height|blur|bw-shadow)-[\w-]+"
+            r"|terminal-(?:split-)?inset|divider-keyboard-step)", styles
+        ))
+        for source in ("app.js", "workspace.js"):
+            script = (ROOT / "website" / source).read_text(encoding="utf-8")
+            metrics.update(re.findall(r"\bmetric\('([\w-]+)'\)", script))
+        self.assertIn("space-xs", metrics)
+        self.assertFalse(metrics - names, f"Missing desktop tokens: {sorted(metrics - names)}")
+        self.assertFalse(names.intersection(re.findall(r"--([\w-]+)\s*:", styles)), "Overridden desktop metrics")
+
     def test_stages_legacy_three_asset_release_without_broken_links(self):
         release = make_release("v0.1.20", [
             "burrow-0.1.20-arm64.dmg",

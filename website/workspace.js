@@ -1,11 +1,19 @@
 // Each tab owns a binary split tree. Leaves retain their terminal or desktop
 // element when moved, so a drag never reconnects a session or erases input.
-window.createSessionWorkspace = function ({ win, t, icon, point, popup, content, refresh, onFocus, chooseHost, openFiles,
+window.createSessionWorkspace = function ({ win, t, metric, gutter, beginResize, icon, point, popup, content, refresh, tabStrip, onFocus, chooseHost, openFiles,
   canConnect, captureRoute, confirmClose, onSessionsChanged, shortcutLabel }) {
   const panes = win.querySelector('#bw-panes');
   const view = panes.closest('.bw-view');
-  const tabs = win.querySelector('#bw-tabs');
+  const {list:tabs, reveal:revealTab} = tabStrip;
   const strip = win.querySelector('.bw-titlebar');
+  const minWidth = metric('size-pane-min-width'), minHeight = metric('size-pane-min-height');
+  const previewInset = metric('size-preview-inset');
+  const dividerStep = metric('divider-keyboard-step');
+  const grabX = metric('size-drag-grab-x'), grabY = metric('size-drag-grab-y');
+  const pillOffset = metric('space-lg'), pillFlipOffset = metric('space-md');
+  const scrollZone = metric('size-auto-scroll-zone');
+  const enter = metric('duration-pane-enter');
+  const durations = { enter, close: enter, zoom: metric('duration-zoom'), drop: metric('duration-drop') };
   const items = [], closed = [];
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const coarse = matchMedia('(pointer: coarse)');
@@ -56,7 +64,7 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
 
   function close(tab, session = tab.root) {
     const whole = tab.root === session;
-    confirmClose(whole && !session.host, () => {
+    confirmClose(whole, () => {
       if (whole) {
         const { host, gatewayRoute } = tab.focus;
         closed.push({ host, gatewayRoute });
@@ -158,8 +166,9 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
       counts.set(name, count);
       const button = tab.button ||= document.createElement('button');
       button.className = 'bw-tab';
+      button.setAttribute('role','tab');
       button.dataset.btab = id;
-      button.title = [label || ip, ...peers.map(s => s.host.label || s.host.ip)].join('\n');
+      button.title = [`${id} · ${label || ip}`, ...peers.map(s => `${s.host.id} · ${s.host.label || s.host.ip}`)].join('\n');
       button.setAttribute('aria-selected', String(tab === active));
       button.innerHTML = (peers.length ? icon('layout-grid','sm') : '<span class="bw-dot-on"></span>') +
         '<strong></strong>' + (partner ? '<span class="bw-tab-peer"></span>' : '') +
@@ -175,40 +184,19 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
       };
       tabs.append(button);
     }
-    const add = document.createElement('button');
-    add.id = 'bw-add-btab';
-    add.className = 'bw-ibtn';
-    add.title = t('新建会话','New session');
-    add.innerHTML = icon('plus','sm');
-    add.onclick = () => chooseHost(add);
-    tabs.append(add);
     revealTab();
-    if (hadFocus && tabs.clientWidth) (active?.button || add).focus({ preventScroll: true });
+    if (hadFocus && active && tabs.clientWidth) active.button.focus({ preventScroll: true });
     if (reduced.matches || !tabs.clientWidth) return;
     const easing = getComputedStyle(win).getPropertyValue('--displace').trim();
     items.forEach(({ button }, i) => {
       const x = previous[i];
       if (x === null) {
-        button.animate([{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
+        button.animate([{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: metric('duration-collapse'), easing: 'ease-out' });
       } else if (x !== button.offsetLeft) {
-        button.animate([{ transform: 'translateX(' + (x - button.offsetLeft) + 'px)' }, { transform: 'none' }], { duration: 400, easing });
+        button.animate([{ transform: 'translateX(' + (x - button.offsetLeft) + 'px)' }, { transform: 'none' }], { duration: metric('duration-displace'), easing });
       }
     });
   }
-
-  function revealTab() {
-    const current = tabs.querySelector('[aria-selected=true]');
-    if (!current || !tabs.clientWidth) return;
-    const x = current.offsetLeft - tabs.scrollLeft;
-    if (x < 0) tabs.scrollLeft += x;
-    else if (x + current.offsetWidth > tabs.clientWidth) tabs.scrollLeft += x + current.offsetWidth - tabs.clientWidth;
-  }
-  new ResizeObserver(revealTab).observe(tabs);
-  tabs.addEventListener('wheel', e => {
-    if (tabs.scrollWidth <= tabs.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-    e.preventDefault();
-    tabs.scrollLeft += e.deltaY;
-  }, { passive: false });
 
   function makePane(s) {
     const el = document.createElement('section');
@@ -237,8 +225,8 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
   }
 
   // Use native pane minimums until the whole demo becomes smaller than them.
-  const minSize = (node, y) => node.host ? (y ? 160 : 280) : node.stacked === y
-    ? minSize(node.a,y) + minSize(node.b,y) + 8 : Math.max(minSize(node.a,y), minSize(node.b,y));
+  const minSize = (node, y) => node.host ? (y ? minHeight : minWidth) : node.stacked === y
+    ? minSize(node.a,y) + minSize(node.b,y) + gutter : Math.max(minSize(node.a,y), minSize(node.b,y));
   function rect(el,x,y,w,h) {
     Object.assign(el.style, { left:x+'px', top:y+'px', width:w+'px', height:h+'px' });
   }
@@ -248,42 +236,44 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
     bar.className = 'bw-split-handle';
     bar.tabIndex = 0;
     const y = node.stacked;
+    const resize = value => {
+      const next = splitSize(node, node.total, value);
+      if (next === node.size) return;
+      node.ratio = next / node.total;
+      layout();
+    };
     bar.setAttribute('role', 'separator');
     bar.setAttribute('aria-orientation', y ? 'horizontal' : 'vertical');
+    bar.ondblclick = () => {
+      node.ratio = .5;
+      layout();
+    };
     bar.onpointerdown = e => {
-      e.preventDefault();
-      bar.setPointerCapture(e.pointerId);
+      beginResize(e);
       bar.classList.add('dragging');
       const axis = y ? 'y' : 'x';
       const start = point(e)[axis], initial = node.size;
-      bar.onpointermove = ev => {
-        node.ratio = (initial + point(ev)[axis] - start) / node.total;
-        layout();
-        node.ratio = node.size / node.total;
-      };
+      bar.onpointermove = ev => resize(initial + point(ev)[axis] - start);
       bar.onlostpointercapture = () => { bar.onpointermove = null; bar.classList.remove('dragging'); };
     };
     bar.onkeydown = e => {
-      const step = y ? { ArrowUp:-8, ArrowDown:8 } : { ArrowLeft:-8, ArrowRight:8 };
+      const step = y ? { ArrowUp:-dividerStep, ArrowDown:dividerStep } : { ArrowLeft:-dividerStep, ArrowRight:dividerStep };
       if (!step[e.key]) return;
       e.preventDefault();
-      node.ratio = (node.size + step[e.key]) / node.total;
-      layout();
-      node.ratio = node.size / node.total;
+      resize(node.size + step[e.key]);
     };
     return bar;
   }
 
-  function divide(node, extent) {
-    const total = extent - 8;
+  function splitSize(node, total, value) {
     const left = minSize(node.a, node.stacked), right = minSize(node.b, node.stacked);
-    const size = total < left + right ? Math.round(total * left / (left + right))
-      : Math.max(left, Math.min(total - right, Math.round(total * node.ratio)));
-    return { size, total };
+    return total < left + right ? Math.round(total * left / (left + right))
+      : Math.max(left, Math.min(total - right, Math.round(value)));
   }
 
   function canSplit(bounds, stacked) {
-    return stacked ? bounds.h >= 328 && bounds.w >= 280 : bounds.w >= 568 && bounds.h >= 160;
+    return stacked ? bounds.h >= 2 * minHeight + gutter && bounds.w >= minWidth
+      : bounds.w >= 2 * minWidth + gutter && bounds.h >= minHeight;
   }
 
   function arrange(node, x, y, w, h, visit, splitBar) {
@@ -292,14 +282,15 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
       return;
     }
     const vertical = node.stacked;
-    const { size, total } = divide(node, vertical ? h : w);
+    const total = (vertical ? h : w) - gutter;
+    const size = splitSize(node, total, total * node.ratio);
     if (splitBar) splitBar(node, size, total, x, y, w, h);
     if (vertical) {
       arrange(node.a, x, y, w, size, visit, splitBar);
-      arrange(node.b, x, y+size+8, w, total-size, visit, splitBar);
+      arrange(node.b, x, y+size+gutter, w, total-size, visit, splitBar);
     } else {
       arrange(node.a, x, y, size, h, visit, splitBar);
-      arrange(node.b, x+size+8, y, total-size, h, visit, splitBar);
+      arrange(node.b, x+size+gutter, y, total-size, h, visit, splitBar);
     }
   }
 
@@ -318,10 +309,10 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
       node.size = size;
       const bar = node.divider ||= divider(node);
       if (!bar.isConnected) panes.append(bar);
-      bar.title = t('拖动调整分屏比例','Drag to resize panes');
+      bar.title = t('拖动调整分屏比例，双击重置','Drag to resize panes, double-click to reset');
       bar.setAttribute('aria-valuenow', Math.round(100 * size / total));
-      if (node.stacked) rect(bar, x, y+size, width, 8);
-      else rect(bar, x+size, y, 8, height);
+      if (node.stacked) rect(bar, x, y+size, width, gutter);
+      else rect(bar, x+size, y, gutter, height);
     });
   }
 
@@ -338,14 +329,14 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
         el.querySelectorAll('[id]').forEach(child => child.removeAttribute('id'));
         el.inert = true;
         el.classList.add('closing');
-        setTimeout(() => el.remove(),160);
+        setTimeout(() => el.remove(),metric('duration-pane-close'));
       } else el.remove();
     }
-    view.style.setProperty('--min-pane-w', (active ? minSize(active.root, false) : 280) + 'px');
-    view.style.setProperty('--min-pane-h', (active ? minSize(active.root, true) : 160) + 'px');
+    view.style.setProperty('--min-pane-w', (active ? minSize(active.root, false) : minWidth) + 'px');
+    view.style.setProperty('--min-pane-h', (active ? minSize(active.root, true) : minHeight) + 'px');
     panes.classList.toggle('single', sessions.length === 1);
     clearTimeout(layoutTimer);
-    const duration = { enter: 220, close: 220, zoom: 240, drop: 320 }[motion];
+    const duration = durations[motion];
     panes.classList.toggle('moving', !!duration && !reduced.matches);
     if (duration && !reduced.matches) {
       panes.style.setProperty('--pane-duration', duration + 'ms');
@@ -425,18 +416,24 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
     const handle = e.currentTarget;
     const pointer = e.pointerId;
     const from = point(e);
+    const scrollTabs = e.pointerType === 'touch' && tabs.contains(handle) && tabs.scrollWidth > tabs.clientWidth;
     const controller = new AbortController();
     const { signal } = controller;
     let ghost, drop, target, plan, index, scrollFrame;
+    function pillPosition(pos, size, limit) {
+      return pos + pillOffset + size + gutter <= limit ? pos + pillOffset : Math.max(gutter, pos - size - pillFlipOffset);
+    }
     function move(ev) {
       if (ev.pointerId !== pointer) return;
       cancelAnimationFrame(scrollFrame);
       const p = point(ev);
       if (!ghost) {
-        if (Math.hypot(p.x - from.x, p.y - from.y) < 4) return;
+        if (Math.hypot(p.x - from.x, p.y - from.y) < previewInset) return;
+        // Pan along the strip, drag toward a pane. Both axes are local to the rotated stage.
+        if (scrollTabs && Math.abs(p.x - from.x) >= Math.abs(p.y - from.y)) return finish();
         handle.setPointerCapture(pointer);
         ghost = document.createElement('div');
-        ghost.className = 'bw-ghost';
+        ghost.className = host ? 'bw-ghost host' : 'bw-ghost';
         const h = host || session.host;
         ghost.innerHTML = icon(h.protocol ? 'laptop' : 'square-terminal') + '<strong></strong>';
         ghost.lastChild.textContent = h.id;
@@ -445,13 +442,16 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
         win.append(ghost, drop);
         handle.classList.add('lifted');
       }
-      ghost.style.transform = `translate(${p.x-30}px,${p.y-18}px) rotate(-.6deg) scale(1.03)`;
+      const gx = host ? pillPosition(p.x, ghost.offsetWidth, win.clientWidth) : p.x - grabX;
+      const gy = host ? pillPosition(p.y, ghost.offsetHeight, win.clientHeight) : p.y - grabY;
+      const lift = host || reduced.matches ? '' : ' rotate(-.6deg) scale(1.03)';
+      ghost.style.transform = `translate(${gx}px,${gy}px)${lift}`;
       const over = document.elementFromPoint(ev.clientX,ev.clientY);
       target = index = null;
       drop.hidden = true;
       if (strip.contains(over) && !over.closest('.bw-lights, .bw-tb-right, #bw-toggle-sider')) {
         const x = point(ev, tabs).x;
-        const direction = x < 24 ? -1 : x > tabs.clientWidth - 24 ? 1 : 0;
+        const direction = x < scrollZone ? -1 : x > tabs.clientWidth - scrollZone ? 1 : 0;
         if (direction && tabs.scrollWidth > tabs.clientWidth) {
           const before = tabs.scrollLeft;
           tabs.scrollLeft += direction * 9;
@@ -459,8 +459,9 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
         }
         const next = items.find(tab => x < tab.button.offsetLeft - tabs.scrollLeft + tab.button.offsetWidth/2);
         index = next ? items.indexOf(next) : items.length;
-        const left = (next?.button || tabs.lastChild).offsetLeft - tabs.scrollLeft;
-        rect(drop, tabs.offsetLeft + left - 2, 8, 3, 28);
+        const left = (next ? next.button.offsetLeft : tabs.scrollWidth) - tabs.scrollLeft;
+        const tabHeight = metric('size-control');
+        rect(drop, tabs.parentElement.offsetLeft + left - 2, (strip.offsetHeight - tabHeight) / 2, metric('size-divider-width'), tabHeight);
       } else {
         const s = leaves(active?.root).find(x => x.el.contains(over));
         if (!s || s === session || !s.bounds) return;
@@ -469,11 +470,11 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
         plan = planDrop(s, source === active ? session : null, box.x / w, box.y / h);
         if (!plan) return;
         target = s;
-        const x0 = p.x-box.x + (plan.edge === 'right' ? w/2 : 0);
-        const y0 = p.y-box.y + (plan.edge === 'bottom' ? h/2 : 0);
         const vertical = plan.edge === 'top' || plan.edge === 'bottom';
         const horizontal = plan.edge === 'left' || plan.edge === 'right';
-        rect(drop, x0+4, y0+4, (horizontal ? w/2 : w)-8, (vertical ? h/2 : h)-8);
+        const x0 = p.x-box.x + (plan.edge === 'right' ? (w+gutter)/2 : 0);
+        const y0 = p.y-box.y + (plan.edge === 'bottom' ? (h+gutter)/2 : 0);
+        rect(drop, x0+previewInset, y0+previewInset, (horizontal ? (w-gutter)/2 : w)-2*previewInset, (vertical ? (h-gutter)/2 : h)-2*previewInset);
       }
       drop.hidden = false;
     }
@@ -491,11 +492,11 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
       win.addEventListener('click', suppress, true);
       setTimeout(() => win.removeEventListener('click', suppress, true), 0);
       const cancel = ev?.type !== 'pointerup' || (index == null && !target) || (host && !canConnect(host));
-      const end = cancel ? {x:from.x-30,y:from.y-18} : {x:drop.offsetLeft,y:drop.offsetTop};
+      const end = cancel ? {x:from.x-grabX,y:from.y-grabY} : {x:drop.offsetLeft,y:drop.offsetTop};
       if (reduced.matches) ghost.remove();
-      else ghost.animate([{transform:ghost.style.transform,opacity:1},
+      else ghost.animate([{transform:ghost.style.transform,opacity:getComputedStyle(ghost).opacity},
         {transform:`translate(${end.x}px,${end.y}px) scale(1)`,opacity:0}],
-        {duration:cancel ? 300 : 320,easing:'cubic-bezier(.2,.8,.2,1)',fill:'forwards'}).onfinish = () => ghost.remove();
+        {duration:cancel ? metric('duration-cancel') : durations.drop,easing:getComputedStyle(win).getPropertyValue('--ease-pane').trim(),fill:'forwards'}).onfinish = () => ghost.remove();
       drop.remove();
       if (cancel) return;
       const moving = session || leaf(host);
@@ -561,6 +562,7 @@ window.createSessionWorkspace = function ({ win, t, icon, point, popup, content,
 
   return {
     open, render, shortcut, focusCurrent,
+    cancelDrag() { cancelDrag?.(); },
     reset(host, sibling) {
       items.length = closed.length = 0;
       active = null;

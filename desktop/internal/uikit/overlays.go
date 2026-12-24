@@ -34,6 +34,8 @@ var (
 	frostedPopupShader = shader.MustCompile(`package main
 
 var Tint vec4
+var Corner float
+` + cornerDistance + `
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	b := backdropSample(pos)
@@ -62,10 +64,14 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	outRGB := mix(Tint.rgb, mixed, cover)
 	// Transparent window chrome has no in-app backdrop to sample.
 	outA := mix(0.91, 1.0, cover)
+	if Corner > 0 {
+		outA *= cornerCoverage(pos, Corner)
+	}
 	return vec4(outRGB*outA, outA)
 }
 `)
-	frostedPopupTint = frostedPopupShader.Uniform("Tint")
+	frostedPopupTint   = frostedPopupShader.Uniform("Tint")
+	frostedPopupCorner = frostedPopupShader.Uniform("Corner")
 )
 
 type frostedGlassMaterial struct {
@@ -81,15 +87,20 @@ func (m frostedGlassMaterial) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4
 	if m.radius <= 0 || p.Preferences().ReduceTransparency {
 		tint := m.tint
 		tint.A = 255
-		p.FillRadii(box, radii, tint)
+		continuousSurface(tint).PaintMaterial(p, box, radii)
 		return
 	}
 	values := m.values
 	if values == nil {
 		values = frostedPopupShader.NewValues()
 	}
-	values.Color(frostedPopupTint, m.tint)
-	frostedPopupShader.Draw(p, box, shader.Options{Radius: radii[0], BackdropBlur: m.radius, Values: values})
+	native, corner := radii[0], float32(0)
+	if useCornerShader(p, box, native) {
+		box = snapSurface(p, box)
+		native, corner = 0, native
+	}
+	values.Color(frostedPopupTint, m.tint).Float(frostedPopupCorner, corner)
+	frostedPopupShader.Draw(p, box, shader.Options{Radius: native, BackdropBlur: m.radius, Values: values})
 }
 
 func isGlassPopup(c *ui.Context) bool {
@@ -117,9 +128,9 @@ func PopupDivider(c *ui.Context) ui.Element {
 func popupGroupHeading(c *ui.Context, label string, first bool) {
 	t := theme.Current()
 	if !first {
-		PopupDivider(c).Margin(4, 4, 0, 4)
+		PopupDivider(c).Margin(t.Space.XS, t.Space.XS, 0)
 	}
-	ui.Text(c, label).Role(ui.RoleHeading).SingleLine().Shrink(0).Padding(6, 8, 4, 8).
+	ui.Text(c, label).Role(ui.RoleHeading).SingleLine().Shrink(0).Padding(t.Space.XS, t.Space.SM).
 		FontSize(t.Font.Size.Footnote).FontWeight(t.Font.Weight.Semibold).TextColor(Color(t.Color.Text.Secondary))
 }
 
@@ -147,18 +158,22 @@ func stylePopupGlass(c *ui.Context, panel ui.Element, radius float32, opaqueBg, 
 		values := ui.Local(panel, "uikit.popover.glass-values", func() *shader.Values {
 			return frostedPopupShader.NewValues()
 		})
-		return Shadow(panel.Material(frostedGlassMaterial{radius: blur, tint: Color(glassBg), values: *values}), glassShadow)
+		return SurfaceMaterialShadow(panel, frostedGlassMaterial{radius: blur, tint: Color(glassBg), values: *values}, glassShadow)
 	}
-	return Shadow(panel.Background(Color(opaqueBg)), opaqueShadow)
+	return SurfaceShadow(panel, Color(opaqueBg), opaqueShadow)
 }
 
 func styleSelectPopupSurface(c *ui.Context, panel ui.Element) ui.Element {
 	t := theme.Current()
-	return stylePopupGlass(c, panel.Padding(4), t.Radius.Lift, t.Color.Surface.Raised, t.Color.Glass.PopupBg, t.Glass.PopupBlur, t.Shadow.Lift, t.Shadow.PopupGlass)
+	return stylePopupGlass(c, panel.Padding(PopoverInset), t.Radius.Lift, t.Color.Surface.Raised, t.Color.Glass.PopupBg, t.Glass.PopupBlur, t.Shadow.Lift, t.Shadow.PopupGlass)
 }
 
-// PopoverInset separates actions from the panel edge and aligns their content.
-const PopoverInset float32 = 6
+// PopoverInset separates highlighted rows from their panel. PopoverActionInset
+// aligns the content within each row with the surrounding unhighlighted labels.
+const (
+	PopoverInset       = theme.SpaceXS
+	PopoverActionInset = theme.SpaceSM
+)
 
 // PopoverSurface shares styling across panels with different placement and dismissal rules.
 func PopoverSurface(c *ui.Context, panel ui.Element) ui.Element {
@@ -170,11 +185,10 @@ func PopoverSurface(c *ui.Context, panel ui.Element) ui.Element {
 // PopoverAction is a borderless button with room for a custom label and value.
 func PopoverAction(c *ui.Context, label string, disabled bool) ui.Element {
 	t := theme.Current()
-	row := ui.ButtonBase(c).Label(label).Disabled(disabled).FocusRing(false).
-		Gap(6).Radius(t.Radius.ControlSm)
+	row := ui.ButtonBase(c).Label(label).Disabled(disabled).FocusRing(false).Gap(t.Space.SM)
 	stylePopoverAction(c, row)
 	if row.FocusVisible() && !row.IsDisabled() {
-		Shadow(row, t.Shadow.ControlFocus)
+		FocusOutline(row, theme.InsetRadius(t.Radius.Popover, PopoverInset), t)
 	}
 	return StyleDisabled(row, disabled)
 }
@@ -182,8 +196,9 @@ func PopoverAction(c *ui.Context, label string, disabled bool) ui.Element {
 func stylePopoverAction(c *ui.Context, row ui.Element) {
 	t := theme.Current()
 	hover, pressed := t.PopupActionFills(BackdropTranslucent(c))
-	row.Height(t.Size.ControlMd).PaddingX(PopoverInset).Justify(ui.Start).
-		Background(animatedControlFill(row, Color(hover).Alpha(0), Color(hover), Color(pressed), t.Motion.Duration.Focus))
+	row.Height(t.Size.ControlMd).PaddingX(PopoverActionInset).
+		Radius(theme.InsetRadius(t.Radius.Popover, PopoverInset)).Justify(ui.Start)
+	SurfaceFill(row, animatedControlFill(row, Color(hover).Alpha(0), Color(hover), Color(pressed), t.Motion.Duration.Focus))
 }
 
 // Popover leaves opening with its caller and uses the SDK's outside-press,
@@ -193,21 +208,21 @@ func Popover(c *ui.Context, anchor ui.Element, open *bool, props PopoverProps, b
 	width, height := c.Size()
 	return ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
 		PopoverSurface(c, panel).Label(props.Label).
-			MaxWidth(max(0, width-24)).MaxHeight(max(0, height-24))
+			MaxWidth(max(0, width-t.Space.XXL)).MaxHeight(max(0, height-t.Space.XXL))
 		if props.Width > 0 {
 			panel.Width(props.Width)
 		}
 		switch props.Placement {
 		case PlacementBottomEnd:
-			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0)
+			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(t.Space.XS, 0, 0, 0)
 		case PlacementTop:
-			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 4, 0)
+			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, t.Space.XS, 0)
 		case PlacementLeft:
-			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorTopEnd).MarginEnd(4)
+			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorTopEnd).MarginEnd(t.Space.XS)
 		case PlacementRight:
-			panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorTopStart).MarginStart(4)
+			panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorTopStart).MarginStart(t.Space.XS)
 		default:
-			panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(4, 0, 0, 0)
+			panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(t.Space.XS, 0, 0, 0)
 		}
 		panel.Transition(popupTransition(c, t, props.Motion)).Children(body)
 	})
@@ -283,7 +298,7 @@ func menuOn(c *ui.Context, trigger, row ui.Element, entries []MenuEntry, context
 	if !contextOnly {
 		trigger.Role(ui.RoleMenuButton).Expanded(*open)
 		if *open {
-			trigger.Opacity(1).Background(Color(theme.Current().Color.State.Pressed))
+			SurfaceFill(trigger.Opacity(1), Color(theme.Current().Color.State.Pressed))
 		}
 	}
 	focusTarget := trigger
@@ -335,7 +350,7 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 		outside = panel.PressedOutside()
 		pointerMoved := popupPointerMoved(panel, "uikit.menu.pointer")
 		if submenu {
-			panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorTopStart).MarginStart(4)
+			panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorTopStart).MarginStart(t.Space.XS)
 		}
 		_, height := c.Size()
 		hasChecks, hasIcons := false, false
@@ -351,7 +366,7 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 		}
 		var viewport ui.Element
 		if submenu {
-			viewport = ui.Scroll(c).MaxHeight(max(0, height-24)).MinHeight(0).FillWidth()
+			viewport = ui.Scroll(c).MaxHeight(max(0, height-t.Space.XXL)).MinHeight(0).FillWidth()
 		} else if point != nil {
 			room := max(point.Y, height-point.Y) - 12
 			viewport = ui.Scroll(c).MaxHeight(max(0, room)).MinHeight(0).FillWidth()
@@ -368,15 +383,15 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 			first := true
 			for i, entry := range entries {
 				if entry.Separator {
-					PopupDivider(c.Key(entry.ID)).Margin(4, 4)
+					PopupDivider(c.Key(entry.ID)).Margin(t.Space.XS)
 					continue
 				}
 				if entry.Group != "" && (i == 0 || entry.Group != entries[i-1].Group) {
 					popupGroupHeading(c, entry.Group, i == 0)
 				}
 				item := ui.ButtonBase(c.Key(entry.ID)).Role(ui.RoleMenuItem).Label(entry.Label).
-					Height(t.Size.Control).FillWidth().Shrink(0).Padding(0, 8).Gap(8).
-					Radius(t.Radius.Control).FocusRing(false).Justify(ui.Start).Disabled(entry.Disabled)
+					Height(t.Size.Control).FillWidth().Shrink(0).PaddingX(t.Space.SM).Gap(t.Space.SM).
+					Radius(theme.InsetRadius(t.Radius.Lift, PopoverInset)).FocusRing(false).Justify(ui.Start).Disabled(entry.Disabled)
 				if entry.Checked != nil {
 					role := ui.RoleMenuItemCheckBox
 					if entry.Radio {
@@ -413,7 +428,7 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 				}
 				itemAnim := Tween(t.Motion.Duration.Fast)
 				animatedInk := item.AnimateColor("fg", ink, itemAnim)
-				item.Background(item.AnimateColor("bg", background, itemAnim)).TextColor(animatedInk)
+				SurfaceFill(item, item.AnimateColor("bg", background, itemAnim)).TextColor(animatedInk)
 				StyleDisabled(item, entry.Disabled)
 				item.Children(func() {
 					if hasIcons {
@@ -506,7 +521,7 @@ func selectPopupPanel(c *ui.Context, trigger, panel ui.Element, kind string, mot
 		Trigger uint64
 	}{kind, trigger.ID()})
 	width, _ := c.Size()
-	available := max(0, width-8)
+	available := max(0, width-2*PopoverInset)
 	return styleSelectPopupSurface(c, panel).MaxWidth(available).MinWidth(min(trigger.Bounds().W, available)).
 		Transition(popupTransition(c, t, motion))
 }
@@ -514,13 +529,14 @@ func selectPopupPanel(c *ui.Context, trigger, panel ui.Element, kind string, mot
 func styleOptionRow[T comparable](c *ui.Context, item ui.Element, option Option[T], highlighted, checked bool) {
 	t := theme.Current()
 	StyleDisabled(item, option.Disabled)
-	item.FillWidth().MinWidth(0).MinHeight(t.Size.Control).Padding(6, 8).Gap(8).Radius(t.Radius.Control).AlignItems(ui.Center)
+	item.FillWidth().MinWidth(0).MinHeight(t.Size.Control).Padding(t.Space.XS, t.Space.SM).Gap(t.Space.SM).
+		Radius(theme.InsetRadius(t.Radius.Lift, PopoverInset)).AlignItems(ui.Center)
 	bg, fg := ui.Transparent, Color(t.Color.Text.Primary)
 	if highlighted {
 		bg = Color(PopupHoverBg(c, t))
 	}
 	anim := Tween(t.Motion.Duration.Fast)
-	item.Background(item.AnimateColor("bg", bg, anim)).TextColor(item.AnimateColor("fg", fg, anim))
+	SurfaceFill(item, item.AnimateColor("bg", bg, anim)).TextColor(item.AnimateColor("fg", fg, anim))
 	item.Children(func() {
 		if option.Leading != nil {
 			option.Leading()
@@ -543,7 +559,7 @@ func Select[T comparable](c *ui.Context, selected *T, options []Option[T], props
 	t := theme.Current()
 	reduced := MotionReduced(c, props.Motion)
 	parts := ui.SelectBase(c, selected)
-	trigger := parts.Trigger.Height(t.Size.Control).FillWidth().MinWidth(0).Padding(0, 9).Gap(7).Radius(t.Radius.Control).
+	trigger := parts.Trigger.Height(t.Size.Control).FillWidth().MinWidth(0).PaddingX(t.Space.SM).Gap(t.Space.SM).Radius(t.Radius.Control).
 		FontSize(t.Font.Size.Body).Label(props.Label).Disabled(props.Disabled).FocusRing(false)
 	if props.Handle != nil {
 		trigger.Bind(props.Handle)
@@ -644,8 +660,8 @@ func SelectPopupViewport(c *ui.Context, trigger, panel ui.Element) ui.Element {
 			c.Invalidate()
 		}
 	})
-	room := max(bounds.Y, height-bounds.Y-bounds.H) - 4
-	viewport := ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(max(0, room-8))
+	room := max(bounds.Y, height-bounds.Y-bounds.H) - theme.SpaceXS
+	viewport := ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(max(0, room-2*PopoverInset))
 	scroll := ui.Local(viewport, "uikit.popup.scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	viewport.TrackScroll(scroll)
 	Scrollbars(c, panel, viewport, scroll, ScrollbarProps{Label: locales.T("messageOptionsScrollbar")})
@@ -661,8 +677,9 @@ type MultiSelectProps struct {
 
 func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T], props MultiSelectProps) ui.Element {
 	t := theme.Current()
+	py, px := chipFieldPadding(t, len(*selected) == 0)
 	root := ui.Row(c).FillWidth().MinWidth(0).MinHeight(t.Size.Control).
-		Padding(4, 8).Gap(6).AlignItems(ui.Center).
+		Padding(py, py, py, px).Gap(t.Space.XS).AlignItems(ui.Center).
 		Radius(t.Radius.Control).Disabled(props.Disabled).
 		Focusable().FocusRing(false).Role(ui.RoleComboBox).Label(props.Label)
 	if props.Handle != nil {
@@ -675,7 +692,7 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 	remove := -1
 	var toggle ui.Element
 	root.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
 			for index, value := range *selected {
 				label := fmt.Sprint(value)
 				for _, option := range options {
@@ -684,13 +701,9 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 						break
 					}
 				}
-				ui.Row(c.Key(value)).Height(t.Size.ControlXs).MaxWidthPercent(100).
-					Padding(0, 6).Gap(4).AlignItems(ui.Center).
-					Radius(t.Radius.Chip).Background(Color(t.Color.Surface.InputChip)).Children(func() {
+				inputChip(c.Key(value), t).MaxWidthPercent(100).Children(func() {
 					ui.Text(c, label).FontSize(t.Font.Size.Footnote).MinWidth(0).Shrink(1).SingleLine().Ellipsis("…").PassThrough()
-					if IconButton(c, IconClose, IconButtonProps{
-						Key: "remove", Label: locales.T("messageRemove") + label, Size: SizeXs, Disabled: props.Disabled,
-					}).Size(t.Size.IconSm, t.Size.IconSm).Shrink(0).Clicked() {
+					if chipRemoveButton(c, t, locales.T("messageRemove")+label, props.Disabled).Clicked() {
 						remove = index
 					}
 				})
@@ -703,7 +716,9 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 			ui.Icon(c, IconSVG(IconAlertCircle)).Size(t.Size.FormErrorIcon, t.Size.FormErrorIcon).
 				Shrink(0).TextColor(Color(t.Color.Danger.Text)).PassThrough()
 		}
-		toggle = IconButton(c, IconChevronDown, IconButtonProps{Key: "options", Label: props.Label, Size: SizeXs, Disabled: props.Disabled}).Shrink(0)
+		toggle = IconButton(c, IconChevronDown, IconButtonProps{
+			Key: "options", Label: props.Label, Size: SizeXs, Disabled: props.Disabled, ControlInset: t.Space.XS,
+		}).Shrink(0)
 	})
 	if remove >= 0 {
 		*selected = slices.Delete(*selected, remove, remove+1)
@@ -763,8 +778,9 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 
 func StyleTooltip(tip ui.Element) ui.Element {
 	t := theme.Current()
-	return Shadow(tip.MaxWidth(t.Size.TooltipMaxWidth).Padding(4, 8).
-		Radius(t.Radius.ControlSm).Background(Color(t.Color.Tooltip.Bg)).TextColor(Color(t.Color.Tooltip.Text)).FontSize(t.Font.Size.Footnote), t.Shadow.Tooltip)
+	tip.MaxWidth(t.Size.TooltipMaxWidth).Padding(t.Space.XS, t.Space.SM).
+		Radius(t.Radius.ControlSm).TextColor(Color(t.Color.Tooltip.Text)).FontSize(t.Font.Size.Footnote)
+	return SurfaceShadow(tip, Color(t.Color.Tooltip.Bg), t.Shadow.Tooltip)
 }
 
 func Tip(c *ui.Context, anchor ui.Element, label string, shortcuts ...string) ui.Element {
@@ -780,8 +796,8 @@ func Tip(c *ui.Context, anchor ui.Element, label string, shortcuts ...string) ui
 
 func attachTip(c *ui.Context, anchor ui.Element, label, shortcut string) {
 	ui.TooltipBase(c, anchor, func(tip ui.Element) {
-		StyleTooltip(tip).AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, 6, 0).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+		StyleTooltip(tip).AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, theme.SpaceSM, 0).Children(func() {
+			ui.Row(c).Gap(theme.SpaceSM).AlignItems(ui.Center).PassThrough().Children(func() {
 				ui.Text(c, label).PassThrough()
 				if shortcut != "" {
 					Kbd(c, shortcut, KbdProps{Tone: KbdOnInk})

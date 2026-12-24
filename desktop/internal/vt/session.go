@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"io"
 	"math"
 	"runtime"
@@ -19,6 +20,7 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/core/design/termtheme"
 	"github.com/zeroy1024/Burrow/core/domain/remote"
 )
 
@@ -41,7 +43,7 @@ type Terminal struct {
 	g                        *grid
 	input                    encoders
 	opts                     terminal.Options
-	themePalette             [256]rgb
+	useSelectionText         bool
 	wake                     func()
 	done                     chan struct{}
 	closeOnce                sync.Once
@@ -100,6 +102,16 @@ func cursorShapeCode(style terminal.CursorStyle) (cursorVisualStyle, bool) {
 }
 
 func New(opts terminal.Options, cols, rows int, wake func()) (*Terminal, error) {
+	return newTerminal(opts, cols, rows, wake, nil, false)
+}
+
+// NewWithPalette receives a fully resolved Burrow scheme. Missing fields have
+// already been filled by the parser, so even a zero-alpha color is intentional.
+func NewWithPalette(opts terminal.Options, cols, rows int, wake func(), extended map[int]color.NRGBA) (*Terminal, error) {
+	return newTerminal(opts, cols, rows, wake, extended, true)
+}
+
+func newTerminal(opts terminal.Options, cols, rows int, wake func(), extended map[int]color.NRGBA, explicit bool) (*Terminal, error) {
 	if opts.Conn == nil || opts.Theme == nil {
 		return nil, errors.New("an SSH stream and terminal theme are required")
 	}
@@ -138,7 +150,7 @@ func New(opts terminal.Options, cols, rows int, wake func()) (*Terminal, error) 
 	g.setTerm(g.term, termOptDefaultCursorBlink, unsafe.Pointer(&blink))
 	cluster := modeValue{Mode: modeGraphemeCluster, Enabled: true}
 	g.setTerm(g.term, termOptModeDefault, unsafe.Pointer(&cluster))
-	t.theme(opts.Theme)
+	t.theme(opts.Theme, extended, explicit)
 	t.setFont(opts.Font)
 	go t.writeLoop()
 	go t.readLoop()
@@ -174,17 +186,22 @@ func (t *Terminal) SetFont(f terminal.Font) {
 		t.setFont(f)
 	}
 }
-func (t *Terminal) theme(th *terminal.Theme) {
+
+func (t *Terminal) theme(th *terminal.Theme, extended map[int]color.NRGBA, explicit bool) {
 	resolved := *th
-	if resolved.Cursor.A == 0 {
-		resolved.Cursor = resolved.Foreground
+	if !explicit {
+		// Unresolved MyGo themes use zero values to request native defaults.
+		if resolved.Cursor.A == 0 {
+			resolved.Cursor = resolved.Foreground
+		}
+		if resolved.CursorText.A == 0 {
+			resolved.CursorText = resolved.Background
+		}
+		if resolved.Selection.A == 0 {
+			resolved.Selection = resolved.Foreground.Alpha(.33)
+		}
 	}
-	if resolved.CursorText.A == 0 {
-		resolved.CursorText = resolved.Background
-	}
-	if resolved.Selection.A == 0 {
-		resolved.Selection = resolved.Foreground.Alpha(.33)
-	}
+	t.useSelectionText = explicit || resolved.SelectionText.A != 0
 	t.opts.Theme = &resolved
 	toRGB := func(c ui.Color) rgb { return rgb{c.R, c.G, c.B} }
 	fg, bg, cur := toRGB(th.Foreground), toRGB(th.Background), toRGB(resolved.Cursor)
@@ -193,19 +210,25 @@ func (t *Terminal) theme(th *terminal.Theme) {
 	g.setTerm(g.term, termOptColorBackground, unsafe.Pointer(&bg))
 	g.setTerm(g.term, termOptColorCursor, unsafe.Pointer(&cur))
 	var pal [256]rgb
-	for i, c := range th.Palette {
-		pal[i] = toRGB(c)
+	scheme := termtheme.Scheme{Extended: extended}
+	// Ghostty reports RGB. Retain the configured inks only for themes that
+	// need an alpha channel, keeping the ordinary opaque rendering path cheap.
+	inks := cellInks{foreground: th.Foreground}
+	copy(inks.palette[:], th.Palette[:])
+	needsAlpha := th.Foreground.A != 255
+	for i := range pal {
+		if i >= len(th.Palette) {
+			c := scheme.Color(i)
+			inks.palette[i] = ui.Color{R: c.R, G: c.G, B: c.B, A: c.A}
+		}
+		pal[i] = toRGB(inks.palette[i])
+		needsAlpha = needsAlpha || inks.palette[i].A != 255
 	}
-	shades := [6]uint8{0, 95, 135, 175, 215, 255}
-	for i := 0; i < 216; i++ {
-		pal[16+i] = rgb{shades[i/36], shades[(i/6)%6], shades[i%6]}
-	}
-	for i := 0; i < 24; i++ {
-		v := uint8(8 + 10*i)
-		pal[232+i] = rgb{v, v, v}
+	g.inks = nil
+	if explicit && needsAlpha {
+		g.inks = &inks
 	}
 	g.setTerm(g.term, termOptColorPalette, unsafe.Pointer(&pal[0]))
-	t.themePalette = pal
 	t.paint.rows = nil
 	t.revision++
 }
@@ -213,17 +236,14 @@ func (t *Terminal) theme(th *terminal.Theme) {
 // PaneBackground prepares the frame used by ViewOnBackground. The pane
 // backdrop and its text must both use that frame, even when SSH output arrives
 // between building the scene and painting it.
-func (t *Terminal) PaneBackground(now time.Time, protectText, reduceMotion bool) (ui.Color, bool) {
+func (t *Terminal) PaneBackground(now time.Time, reduceMotion bool) ui.Color {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed || t.layout.Rows == 0 {
-		return t.opts.Theme.Background, false
+		return t.opts.Theme.Background
 	}
 	t.refresh(now, reduceMotion)
-	c := &t.visible.colors
-	background := t.backgroundColor(c.Background)
-	keepBackground := protectText && (t.visible.keepBackground || t.programColors(background, c))
-	return background, keepBackground
+	return t.backgroundColor(t.visible.colors.Background)
 }
 
 // PreviewBackground reads the last frame without changing the frame currently
@@ -237,29 +257,26 @@ func (t *Terminal) PreviewBackground() ui.Color {
 	return t.backgroundColor(t.visible.colors.Background)
 }
 
-func (t *Terminal) programColors(background ui.Color, colors *frameColors) bool {
-	configured := t.opts.Theme.Foreground
-	return background != t.opts.Theme.Background ||
-		colors.Foreground != (rgb{configured.R, configured.G, configured.B}) ||
-		colors.Palette != t.themePalette
+func (t *Terminal) backgroundColor(current rgb) ui.Color {
+	return configuredColor(current, t.opts.Theme.Background)
 }
 
-func (t *Terminal) backgroundColor(current rgb) ui.Color {
-	configured := t.opts.Theme.Background
-	if current == (rgb{configured.R, configured.G, configured.B}) {
-		return configured
-	}
-	// Ghostty's OSC background overrides are RGB values.
-	return colorOf(current)
-}
 func (t *Terminal) SetTheme(th *terminal.Theme) {
+	t.setTheme(th, nil, false)
+}
+
+func (t *Terminal) SetThemeWithPalette(th *terminal.Theme, extended map[int]color.NRGBA) {
+	t.setTheme(th, extended, true)
+}
+
+func (t *Terminal) setTheme(th *terminal.Theme, extended map[int]color.NRGBA, explicit bool) {
 	if th == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.closed {
-		t.theme(th)
+		t.theme(th, extended, explicit)
 	}
 }
 
@@ -778,6 +795,7 @@ func nativeError(rc int32) error {
 type grid struct {
 	pageStart, outputStart uintptr
 	selection              gesture
+	inks                   *cellInks
 	*abi
 	term, state, iterator, cells, placementsIt uintptr
 	cols, rows                                 int
@@ -943,6 +961,9 @@ func (g *grid) formatScreen(vt, restore bool) []byte {
 		o.Emit = formatterVT
 	}
 	if restore {
+		// Drag previews replay indexed cells in a fresh terminal. Keep both
+		// imported palette entries and OSC 4 overrides out of saved history.
+		o.Extra.Palette = true
 		o.Extra.Modes = true
 		o.Extra.Region = true
 		o.Extra.Tabs = true

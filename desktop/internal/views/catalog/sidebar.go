@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
@@ -70,14 +71,12 @@ type catalogItemMotion struct {
 }
 
 const (
-	catalogIndent      float32 = 14
-	catalogHostHeight  float32 = 38
-	catalogGroupHeight float32 = 26
-	catalogRowGap      float32 = 2
+	catalogIndent float32 = theme.SpaceMD
+	catalogInsetX         = theme.SpaceSM
+	catalogInsetY         = theme.SpaceXS
 )
 
 type catalogSlot struct {
-	gap         float32
 	hasChildren bool
 	indent      float32
 	key         catalogKey
@@ -186,7 +185,7 @@ func (v *View) RenderSidebar(c *ui.Context, scope app.Scope) ui.Element {
 
 	sidebar := uikit.Card(c, v.themeEnv().CardProps(c, uikit.CardSidebar)).
 		Key("sessions").Width(width * shown).Shrink(0).
-		MarginEnd(8 * shown).Hidden(shown == 0)
+		MarginEnd(uikit.WorkspaceGap * shown).Hidden(shown == 0)
 	sidebar.Children(func() {
 		v.sidebarContents(c, scope, shown)
 	})
@@ -296,7 +295,7 @@ func (v *View) catalogList(c *ui.Context, scope app.Scope) {
 	page := v.state(scope)
 	viewport := ui.Box(c).Key("catalog-viewport").Grow(1).MinHeight(0).Clip()
 	viewport.Children(func() {
-		content := ui.Scroll(c.Key("session-list")).TrackScroll(&page.catalogScroll).Fill().MinHeight(0).Padding(2, 8).Children(func() {
+		content := ui.Scroll(c.Key("session-list")).TrackScroll(&page.catalogScroll).Fill().MinHeight(0).Padding(catalogInsetY, catalogInsetX).Children(func() {
 			if scope == app.ScopeSSH {
 				v.pruneManagedTrees()
 			}
@@ -310,7 +309,7 @@ func (v *View) catalogList(c *ui.Context, scope app.Scope) {
 					} else {
 						item = v.catalogItem(c, scope, slot)
 					}
-					item.Height(slot.rect.H).Margin(slot.gap, 0, 0, slot.indent)
+					item.MarginStart(slot.indent)
 					if slot.indent > 0 && slot.rect.W > 0 {
 						item.MaxWidth(slot.rect.W)
 					}
@@ -653,7 +652,7 @@ func (v *View) catalogPillPosition(c *ui.Context, d *catalogDragState) ui.Point 
 	t := v.tokens()
 	anchor := v.pointer
 	if anchor == (ui.Point{}) {
-		anchor = ui.Point{X: d.origin.X + 24, Y: d.dragOriginY + d.origin.H/2}
+		anchor = ui.Point{X: d.origin.X + t.Space.XXL, Y: d.dragOriginY + d.origin.H/2}
 	}
 	pillW := d.pillWidth
 	if pillW <= 0 {
@@ -665,7 +664,7 @@ func (v *View) catalogPillPosition(c *ui.Context, d *catalogDragState) ui.Point 
 func (v *View) catalogPillLanding(d *catalogDragState) ui.Point {
 	pillH := v.tokens().Size.ControlLg
 	return ui.Point{
-		X: d.settleBase.X + 8,
+		X: d.settleBase.X + theme.SpaceSM,
 		Y: d.settleBase.Y + (d.settleBase.H-pillH)/2,
 	}
 }
@@ -846,7 +845,7 @@ func (v *View) trackCatalogDrag(c *ui.Context, scope app.Scope, row ui.Element, 
 			key:            slot.key,
 			groupID:        slot.groupID,
 			origin:         origin,
-			originContentY: origin.Y - viewport.Y - 2 + page.catalogScroll.Y,
+			originContentY: origin.Y - viewport.Y - catalogInsetY + page.catalogScroll.Y,
 			dragOriginY:    origin.Y,
 			targetGroupID:  slot.groupID,
 			insideSidebar:  true,
@@ -1023,8 +1022,9 @@ func (v *View) catalogPreviewHosts(scope app.Scope, group app.GroupRecord) []str
 func (v *View) catalogPlan(c *ui.Context, scope app.Scope) []catalogSlot {
 	page := v.state(scope)
 	viewport := page.catalogScroll.Bounds(c)
-	y := viewport.Y + 2 - page.catalogScroll.Y
-	width := max(0, viewport.W-2*8)
+	sizes := v.tokens().Size
+	y := viewport.Y + catalogInsetY - page.catalogScroll.Y
+	width := max(0, viewport.W-2*catalogInsetX)
 	slots := []catalogSlot{}
 	d := page.catalogDrag
 	preview := d != nil && (d.phase == catalogDragging || d.pending)
@@ -1044,17 +1044,12 @@ func (v *View) catalogPlan(c *ui.Context, scope app.Scope) []catalogSlot {
 
 	// Use one geometry for layout, drag previews and hit testing.
 	add := func(key catalogKey, id string, indent float32, placeholder bool) {
-		gap := catalogRowGap
-		if len(slots) == 0 {
-			gap = 0
-		}
-		height := catalogHostHeight
+		height := sizes.CatalogRowHeight
 		if key.kind == catalogGroupDrag {
-			height = catalogGroupHeight
+			height = sizes.GroupRow
 		}
-		y += gap
-		r := ui.Rect{X: viewport.X + 8 + indent, Y: y, W: max(0, width-indent), H: height}
-		slots = append(slots, catalogSlot{key: key, groupID: id, rect: r, headerRect: r, indent: indent, gap: gap, placeholder: placeholder})
+		r := ui.Rect{X: viewport.X + catalogInsetX + indent, Y: y, W: max(0, width-indent), H: height}
+		slots = append(slots, catalogSlot{key: key, groupID: id, rect: r, headerRect: r, indent: indent, placeholder: placeholder})
 		y += height
 	}
 	var visit func([]app.GroupRecord, float32)
@@ -1113,7 +1108,7 @@ func (v *View) catalogPlan(c *ui.Context, scope app.Scope) []catalogSlot {
 }
 
 func containsCatalogPoint(r ui.Rect, p ui.Point) bool {
-	return p.X >= r.X && p.X <= r.X+r.W && p.Y >= r.Y && p.Y <= r.Y+r.H
+	return r.Contains(p.X, p.Y)
 }
 
 // The middle of a header accepts children. Its edges place a sibling.
@@ -1131,12 +1126,12 @@ func (v *View) groupDrop(scope app.Scope, d *catalogDragState, slots []catalogSl
 		}
 		r := slot.rect
 		if slot.placeholder || slot.key == d.key {
-			if y >= r.Y && y <= r.Y+r.H {
+			if y >= r.Y && y < r.Y+r.H {
 				return
 			}
 			continue
 		}
-		if y > r.Y+r.H {
+		if y >= r.Y+r.H {
 			continue
 		}
 		if slot.key.sourceID != "" || d.key.sourceID != "" {
@@ -1208,7 +1203,7 @@ func catalogHostTarget(slots []catalogSlot, p ui.Point) (groupID, headerID strin
 		if slot.key.kind == catalogGroupDrag && containsCatalogPoint(slot.headerRect, p) {
 			return slot.groupID, slot.groupID
 		}
-		if i == 0 || p.Y >= slot.rect.Y-slot.gap/2 {
+		if i == 0 || p.Y >= slot.rect.Y {
 			groupID = slot.groupID
 		}
 	}

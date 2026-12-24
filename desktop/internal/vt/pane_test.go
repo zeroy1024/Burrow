@@ -23,6 +23,49 @@ type testStream struct {
 
 func (s testStream) Write(b []byte) (int, error) { s.writes <- string(b); return len(b), nil }
 
+func TestLiveTerminalPreservesExtendedPaletteAndTrueColor(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	theme := terminal.DarkTheme()
+	extra := map[int]color.NRGBA{200: {R: 11, G: 22, B: 33, A: 255}}
+	term, err := NewWithPalette(terminal.Options{Conn: testStream{r, make(chan string, 4)}, Theme: theme}, 8, 2, nil, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Feed([]byte("\x1b[38;5;200;48;2;1;2;3mX"))
+	check := func(want ui.Color) {
+		t.Helper()
+		term.mu.Lock()
+		defer term.mu.Unlock()
+		frame, err := term.g.frame(NewLayout(80, 44, 0, 0, 0, 10, 20), 1, frame{}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range frame.rows {
+			if row.y == 0 && len(row.cells) > 0 {
+				if got := row.cells[0]; got.fg != want || got.bg != ui.RGB(1, 2, 3) {
+					t.Fatalf("got fg=%v bg=%v, want fg=%v and explicit RGB background", got.fg, got.bg, want)
+				}
+				return
+			}
+		}
+		t.Fatal("missing colored cell")
+	}
+	check(ui.RGB(11, 22, 33))
+	preview, err := term.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	term.SetTheme(theme)
+	check(ui.RGB(255, 0, 215))
+	term.SetThemeWithPalette(theme, extra)
+	check(ui.RGB(11, 22, 33))
+	term.SetTheme(theme)
+	term.Feed(preview.Data)
+	check(ui.RGB(11, 22, 33))
+}
+
 func TestFrameKeepsStyledBlankCells(t *testing.T) {
 	g, err := newGrid(8, 2)
 	if err != nil {
@@ -236,6 +279,101 @@ func TestReducedMotionStopsOutputSlideButKeepsCursorBlink(t *testing.T) {
 	if pixel() == before {
 		t.Fatal("the cursor stopped blinking despite the terminal's cursor mode")
 	}
+}
+
+func TestResolvedTerminalKeepsTransparentCursorAndSelection(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	th := terminal.LightTheme()
+	th.Background = ui.RGB(255, 255, 255)
+	th.Foreground = ui.RGB(0, 0, 0)
+	th.Cursor, th.CursorText = ui.Transparent, ui.Transparent
+	th.Selection, th.SelectionText = ui.RGBA(17, 34, 51, 0), ui.Transparent
+	term, err := NewWithPalette(terminal.Options{
+		Conn: testStream{r, make(chan string, 4)}, Theme: th,
+		Font: terminal.Font{Family: "monospace", Size: 13}, NoBlink: true,
+	}, 40, 12, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	view := ui.NewTester(func(c *ui.Context) { View(c, term, 0, 0, 4).Fill().AutoFocus() }, 250, 120)
+	term.Feed([]byte("Text    "))
+	view.Frame()
+	l := term.layout
+	x := func(col int) float32 { return l.Side + (float32(col)+.4)*l.CellWidth }
+	y := l.GridTop + 3
+	pixel := func() color.RGBA { return view.Image().RGBAAt(int(x(8)), int(y)) }
+	white := color.RGBA{255, 255, 255, 255}
+	if got := pixel(); got != white {
+		t.Fatalf("transparent cursor painted %v", got)
+	}
+	term.Feed([]byte("\x1b]12;#ff0000\x07"))
+	view.Frame()
+	if got := pixel(); got != (color.RGBA{R: 255, A: 255}) {
+		t.Fatalf("OSC cursor color = %v", got)
+	}
+	term.Feed([]byte("\x1b]112\x07"))
+	view.Frame()
+	if got := pixel(); got != white {
+		t.Fatalf("reset did not restore transparent cursor: %v", got)
+	}
+	view.Press(x(0), y)
+	view.Move(x(12), y)
+	view.Release(x(12), y)
+	img := view.Image()
+	if !term.visible.rows[0].selected {
+		t.Fatal("missing live selection")
+	}
+	for py := int(l.GridTop); py < int(l.GridTop+l.LineHeight); py++ {
+		for px := int(l.Side); px < int(x(11)); px++ {
+			if got := img.RGBAAt(px, py); got != white {
+				t.Fatalf("transparent selection painted %v at %d,%d", got, px, py)
+			}
+		}
+	}
+}
+
+func TestTerminalPaletteAlphaOnlyAppliesToItsOwnCells(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	th := terminal.DarkTheme()
+	th.Foreground = ui.RGBA(1, 2, 3, .5)
+	th.Palette[1] = ui.RGBA(11, 22, 33, 0)
+	extra := map[int]color.NRGBA{200: {R: 11, G: 22, B: 33, A: 80}}
+	term, err := NewWithPalette(terminal.Options{Conn: testStream{r, make(chan string, 4)}, Theme: th}, 8, 2, nil, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Feed([]byte("A\x1b[31;48;5;200mB\x1b[38;2;11;22;33mC\x1b[2X\x1b[2C\x1b[48;2;11;22;33m\x1b[K"))
+	var previous frame
+	check := func(fg, red, bg ui.Color) {
+		t.Helper()
+		term.mu.Lock()
+		defer term.mu.Unlock()
+		f, err := term.g.frame(NewLayout(80, 44, 0, 0, 0, 10, 20), 1, previous, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous = f
+		cells := f.rows[0].cells
+		if len(cells) < 3 || cells[0].fg != fg || cells[1].fg != red || cells[1].bg != bg || cells[2].fg != ui.RGB(11, 22, 33) {
+			t.Fatalf("wrong default, indexed or RGB inks: %+v", cells)
+		}
+		if len(cells) != 8 || cells[3].bg != bg || cells[4].bg != bg || cells[5].bg != ui.RGB(11, 22, 33) {
+			t.Fatalf("erased indexed and RGB cells lost their background: %+v", cells)
+		}
+	}
+	bg := ui.Color{R: 11, G: 22, B: 33, A: 80}
+	check(th.Foreground, th.Palette[1], bg)
+	term.Feed([]byte("\x1b]4;1;#006699\x07"))
+	check(th.Foreground, ui.RGB(0, 102, 153), bg)
+	term.Feed([]byte("\x1b]104;1\x07"))
+	check(th.Foreground, th.Palette[1], bg)
+	th.Foreground.A, th.Palette[1].A = 255, 255
+	term.SetThemeWithPalette(th, extra)
+	check(th.Foreground, th.Palette[1], bg)
 }
 
 func TestTranslucentSelectionUsesTheSameFillAcrossBlankCells(t *testing.T) {

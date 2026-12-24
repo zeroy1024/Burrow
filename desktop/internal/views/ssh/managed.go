@@ -214,7 +214,9 @@ func (v *View) renderChallenge(c *ui.Context) {
 	}
 	submit := false
 	r := uikit.Modal(c.Key(q), &q.open, uikit.ModalProps{Title: "JumpServer · " + q.target, Controller: &q.modal, Width: v.tokens().Size.GroupDialogWidth, Compact: true, Motion: v.motion(c)}, func(parts uikit.ModalParts) {
-		uikit.Text(c, label, uikit.TextProps{Style: uikit.TextSmall})
+		parts.ScrollDetails(locales.T("messageDetails"), func() {
+			uikit.Text(c, label, uikit.TextProps{Style: uikit.TextSmall})
+		})
 		action := locales.T("jmsContinue")
 		if q.Step == "method" {
 			options := make([]uikit.Option[string], len(q.Methods))
@@ -234,9 +236,8 @@ func (v *View) renderChallenge(c *ui.Context) {
 		if q.Step == "reason" {
 			uikit.Input(c, &q.value, uikit.InputProps{Label: label}).AutoFocus()
 		}
-		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
-			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-			submit = uikit.Button(c, action, uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !q.valid()}).Clicked()
+		parts.ActionRow(locales.T("commonCancel"), action, uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !q.valid()}, func() {
+			submit = true
 		})
 	})
 	if !r.Closing && (submit || r.Submit && q.Step != "method") && q.valid() {

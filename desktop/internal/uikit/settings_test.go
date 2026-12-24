@@ -26,7 +26,7 @@ func TestSchemeCardPalettePreservesStripeGeometry(t *testing.T) {
 					}, width+8, 22, scale).Pix
 				}
 				want := render(func(c *ui.Context) {
-					ui.Row(c).FillWidth().Gap(2).Children(func() {
+					ui.Row(c).FillWidth().Gap(p.Space.XS).Children(func() {
 						for _, ink := range colors {
 							ui.Box(c).Grow(1).Height(p.Size.Progress).Radius(p.Radius.Hair).Background(Color(ink)).PassThrough()
 						}

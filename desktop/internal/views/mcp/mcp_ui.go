@@ -46,7 +46,7 @@ func (m *mcpUIState) enabledCounts() (activeKeys, enabledPolicies int) {
 // Render builds the MCP management page and its active tab.
 func (v *View) Render(c *ui.Context) {
 	t := v.theme()
-	ui.Column(c).Key("mcp-page").Fill().Gap(8).Children(func() {
+	ui.Column(c).Key("mcp-page").Fill().Gap(uikit.WorkspaceGap).Children(func() {
 		uikit.Card(c, v.cardProps(c, uikit.CardDefault)).Key("mcp-header-card").FillWidth().Shrink(0).Children(func() {
 			v.serviceBarRow(c)
 			v.tabBarRow(c)
@@ -96,20 +96,21 @@ func (v *View) Render(c *ui.Context) {
 			if target != 0 || shown > 0 {
 				windowWidth, _ := c.Size()
 				minWidth := t.Size.McpDrawerMinWidth
-				maxWidth := max(minWidth, windowWidth-t.Size.Rail-24-t.Size.McpMainMinWidth)
-				v.state.auditDrawerWidth = min(max(v.state.auditDrawerWidth, minWidth), maxWidth)
+				maxWidth := max(minWidth, windowWidth-t.Size.Rail-3*uikit.WorkspaceGap-t.Size.McpMainMinWidth)
+				width := min(max(v.state.auditDrawerWidth, minWidth), maxWidth)
 				if target == 1 && workspace.Settled("audit-drawer-open") {
-					divider := uikit.DrawerDivider(c, "mcp-audit-resize", locales.T("messageResizeAuditDetails"), v.state.auditDrawerWidth)
-					if uikit.ResizeGutter(c, divider, &v.state.auditDrawerWidth, minWidth, maxWidth, true) {
+					divider := uikit.DrawerDivider(c, "mcp-audit-resize", locales.T("messageResizeAuditDetails"), width)
+					if uikit.ResizeGutter(c, divider, &width, minWidth, maxWidth, true) {
+						v.state.auditDrawerWidth = width
 						c.Invalidate()
 					}
 				}
-				ui.Box(c).Key("mcp-audit-drawer-viewport").Width(v.state.auditDrawerWidth * shown).
-					MarginStart(8 * shown).Shrink(0).FillHeight().Clip().Children(func() {
+				ui.Box(c).Key("mcp-audit-drawer-viewport").Width(width * shown).
+					MarginStart(uikit.WorkspaceGap * shown).Shrink(0).FillHeight().Clip().Children(func() {
 					if target == 1 {
 						transition := ui.ElementTransition{Colors: true, Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{}}
-						uikit.Card(c, v.cardProps(c, uikit.CardDefault)).Key("mcp-audit-drawer").Width(v.state.auditDrawerWidth).Shrink(0).FillHeight().
-							Transition(transition).Children(func() { v.auditDrawer(c) })
+						uikit.Card(c, v.cardProps(c, uikit.CardDefault)).Key("mcp-audit-drawer").Width(width).Shrink(0).FillHeight().
+							Transition(transition).Children(func() { v.auditDrawer(c, width) })
 					}
 				})
 			}
@@ -119,9 +120,9 @@ func (v *View) Render(c *ui.Context) {
 
 func (v *View) serviceBarRow(c *ui.Context) {
 	t := v.theme()
-	ui.Row(c).Key("mcp-service-bar").FillWidth().Shrink(0).Padding(10, 16).
+	ui.Row(c).Key("mcp-service-bar").FillWidth().Shrink(0).Padding(t.Space.SM, t.Space.LG).
 		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).
-		AlignItems(ui.Center).Gap(14).Wrap().Children(func() {
+		AlignItems(ui.Center).Gap(t.Space.MD).Wrap().Children(func() {
 		running := v.state.running
 		if uikit.Switch(c, &running, uikit.ToggleProps{Label: locales.T("messageEnableMcpService"), Motion: v.motion(c)}).Changed() {
 			v.ToggleService()
@@ -132,7 +133,7 @@ func (v *View) serviceBarRow(c *ui.Context) {
 			statusText, statusTone = locales.T("messageOff"), uikit.ToneNeutral
 		}
 		uikit.Badge(c, statusText, uikit.BadgeProps{Tone: statusTone, Dot: true, Size: uikit.SizeMd})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 			uikit.Text(c, locales.T("messageListeningAddress"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 			addr := v.listenAddress()
 			if uikit.CopyField(c, addr, uikit.CopyFieldProps{Key: "mcp-listen-addr", Label: locales.T("messageCopyListeningAddress")}).Copied {
@@ -150,7 +151,7 @@ func (v *View) serviceBarRow(c *ui.Context) {
 		uikit.MCPStat(c, locales.T("messageCallsToday"), strconv.Itoa(v.state.todayCalls), false)
 		uikit.MCPStat(c, locales.T("messageBlockedToday"), strconv.Itoa(v.state.todayIntercepts), v.state.todayIntercepts > 0)
 		ui.Spacer(c)
-		ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(t.Space.SM).Shrink(0).AlignItems(ui.Center).Children(func() {
 			if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{Key: "mcp-copy-config", Label: locales.T("messageCopyClientConfiguration")}).Clicked() {
 				v.copyText(v.clientConfigJSON())
 				v.state.configModalOpen = true
@@ -168,7 +169,7 @@ func (v *View) tabBarRow(c *ui.Context) {
 	auditCount := v.state.auditTotal
 	pendingCount := len(v.state.pendingApprovals)
 	activeKeys, enabledPolicies := v.state.enabledCounts()
-	ui.Row(c).Key("mcp-tab-bar").FillWidth().Shrink(0).Padding(8, 14).AlignItems(ui.Center).Gap(10).Wrap().Children(func() {
+	ui.Row(c).Key("mcp-tab-bar").FillWidth().Shrink(0).Padding(theme.SpaceSM, theme.SpaceLG).AlignItems(ui.Center).Gap(theme.SpaceSM).Wrap().Children(func() {
 		uikit.Segmented(c, &v.state.activeTab, []uikit.SegItem{
 			{Label: locales.T("messageAccessKeys"), Icon: uikit.IconKey, Count: &activeKeys},
 			{Label: locales.T("messageInterceptionPolicies"), Icon: uikit.IconShield, Count: &enabledPolicies},
@@ -253,7 +254,7 @@ func (v *View) keysTab(c *ui.Context) {
 	columns := mcpKeyColumns(t)
 	ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		props := uikit.TableViewportProps{
-			Label: locales.T("messageAccessKeyList"), MinWidth: t.Size.McpTableMinWidth, PaddingY: 8,
+			Label: locales.T("messageAccessKeyList"), MinWidth: t.Size.McpTableMinWidth, PaddingY: t.Space.SM,
 			Header: func() { uikit.TableHeaderRow(c, columns) },
 		}
 		if len(ordered) == 0 {
@@ -265,11 +266,11 @@ func (v *View) keysTab(c *ui.Context) {
 			}
 		}
 		uikit.TableViewport(c, &v.state.keysScroll, props, func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Space.XS).Children(func() {
 				for _, keyItem := range pageItems {
 					revoked := keyItem.State == "revoked"
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
-						Key: keyItem.ID, Label: keyItem.Name, Table: true, PaddingY: 10,
+						Key: keyItem.ID, Label: keyItem.Name, Table: true, PaddingY: t.Space.SM,
 						Selected: v.state.selectedKeyID == keyItem.ID, Focused: true,
 					})
 					row.OnClick(func() { v.state.selectedKeyID = keyItem.ID })
@@ -327,8 +328,8 @@ func (v *View) keysTab(c *ui.Context) {
 							rowText(c, downText, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[4]).Children(func() {
-							ui.Row(c).FillWidth().Gap(6).Children(func() {
-								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Row(c).FillWidth().Gap(t.Space.XS).Children(func() {
+								ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
 									uikit.Text(c, keyItem.LastUsed, uikit.TextProps{Style: uikit.TextFootnote}).SingleLine().Ellipsis("…")
 									rowText(c, keyItem.CreatedAt, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 								})
@@ -371,10 +372,10 @@ func (v *View) policiesTab(c *ui.Context) {
 	columns := mcpPolicyColumns(t)
 	ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		props := uikit.TableViewportProps{
-			Label: locales.T("messageInterceptionPolicies"), MinWidth: t.Size.McpTableMinWidth, PaddingY: 8,
+			Label: locales.T("messageInterceptionPolicies"), MinWidth: t.Size.McpTableMinWidth, PaddingY: t.Space.SM,
 			Header: func() {
 				uikit.TableToolbar(c).Children(func() {
-					ui.Row(c).FillWidth().Gap(8).Children(func() {
+					ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 						uikit.Segmented(c, &v.state.policyCategorySeg, []uikit.SegItem{
 							{Label: locales.T("messageAll"), Count: &totalAll},
 							{Label: locales.T("messageCommandPolicy"), Count: &totalSSH},
@@ -410,10 +411,10 @@ func (v *View) policiesTab(c *ui.Context) {
 			}
 		}
 		uikit.TableViewport(c, &v.state.policiesScroll, props, func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Space.XS).Children(func() {
 				for _, pol := range pageItems {
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
-						Key: pol.ID, Label: pol.Name, Table: true, PaddingY: 10,
+						Key: pol.ID, Label: pol.Name, Table: true, PaddingY: t.Space.SM,
 						Selected: v.state.selectedPolicyID == pol.ID, Focused: true,
 					})
 					row.OnClick(func() { v.state.selectedPolicyID = pol.ID })
@@ -439,7 +440,7 @@ func (v *View) policiesTab(c *ui.Context) {
 					}
 					row.Children(func() {
 						uikit.TableCell(c, columns[0]).Children(func() {
-							ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).FillWidth().Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
 								label, tone := policyEffect(pol.Effect)
 								uikit.Badge(c, label, uikit.BadgeProps{Tone: tone})
 								uikit.Text(c, pol.Name, uikit.TextProps{Style: uikit.TextBodyStrong}).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
@@ -470,8 +471,8 @@ func (v *View) policiesTab(c *ui.Context) {
 							rowText(c, pol.RuleSub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[5]).Children(func() {
-							ui.Row(c).FillWidth().Gap(6).Children(func() {
-								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Row(c).FillWidth().Gap(t.Space.XS).Children(func() {
+								ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
 									st := uikit.StatusDisabled
 									if pol.Enabled {
 										st = uikit.StatusEnabled
@@ -498,10 +499,10 @@ func (v *View) auditTab(c *ui.Context) {
 	filtered, columns := v.state.audits, mcpAuditColumns(t)
 	ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		props := uikit.TableViewportProps{
-			Label: locales.T("messageAuditLog"), MinWidth: t.Size.McpTableMinWidth, PaddingY: 6,
+			Label: locales.T("messageAuditLog"), MinWidth: t.Size.McpTableMinWidth, PaddingY: t.Space.SM,
 			Header: func() {
 				uikit.TableToolbar(c).Children(func() {
-					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+					ui.Row(c).FillWidth().Gap(t.Space.SM).Wrap().Children(func() {
 						uikit.FilterChip(c, locales.T("messageAccessKeys"), &v.state.auditKeyFilter, v.keyOptions(true), uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-key-filter"})
 						uikit.FilterChip(c, locales.T("messageTargetConnection"), &v.state.auditConnFilter, v.connectionOptions(-1, true), uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-conn-filter"})
 						uikit.FilterChip(c, locales.T("messageActionType"), &v.state.auditTypeFilter, []uikit.Option[string]{
@@ -553,11 +554,11 @@ func (v *View) auditTab(c *ui.Context) {
 			}
 		}
 		uikit.TableViewport(c, &v.state.auditScroll, props, func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
 				for _, item := range filtered {
 					keyName := AuditKeyName(item.KeyName)
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
-						Key: item.ID, Label: keyName + " " + item.ActionType, Table: true, PaddingY: 8,
+						Key: item.ID, Label: keyName + " " + item.ActionType, Table: true, PaddingY: t.Space.SM,
 						Selected: v.state.selectedAuditID == item.ID && v.state.auditDrawerOpen, Focused: true,
 					})
 					row.OnClick(func() { v.state.selectedAuditID, v.state.auditDrawerOpen = item.ID, true })
@@ -574,7 +575,7 @@ func (v *View) auditTab(c *ui.Context) {
 							rowText(c, item.ConnProtocol, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
 						})
 						uikit.TableCell(c, columns[3]).Children(func() {
-							ui.Row(c).FillWidth().Gap(4).Children(func() {
+							ui.Row(c).FillWidth().Gap(t.Space.XS).Children(func() {
 								icon := uikit.IconDocument
 								switch {
 								case item.IsCommand:
@@ -706,8 +707,8 @@ func (v *View) policyModal(c *ui.Context) {
 			})
 		},
 	}, func(parts uikit.ModalParts) {
-		modalScrollBody(c, t, parts, "mcp-policy-form-scroll", &draft.Scroll, locales.T("messagePolicyFormScrollbar"), func() {
-			ui.Column(c).FillWidth().Padding(12, 24).Gap(14).Children(func() { v.policyFields(c) })
+		parts.ScrollBody("mcp-policy-form-scroll", &draft.Scroll, locales.T("messagePolicyFormScrollbar"), func() {
+			uikit.ModalBody(c).Children(func() { v.policyFields(c) })
 		})
 	})
 	if (saveRequested || dialog.Submit) && !ruleInvalid {
@@ -721,7 +722,7 @@ func (v *View) policyFields(c *ui.Context) {
 	if !draft.SaveError.Empty() {
 		uikit.Banner(c, draft.SaveError.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
 	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
+	ui.Column(c).FillWidth().Gap(t.Space.SM).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			uikit.Text(c, locales.T("messageDetailsAndScope"), uikit.TextProps{Style: uikit.TextBodyStrong})
 			ui.Spacer(c)
@@ -730,7 +731,7 @@ func (v *View) policyFields(c *ui.Context) {
 		})
 		uikit.FormRow(c, locales.T("messagePolicyName"), uikit.FormRowProps{}, func() ui.Element {
 			var name ui.Element
-			ui.Row(c).FillWidth().Gap(10).Children(func() {
+			ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 				name = uikit.Input(c, &draft.Name, uikit.InputProps{
 					Label: locales.T("messagePolicyName"), Placeholder: locales.T("messageForExampleProductionConfigurationProtection"), Error: draft.NameError.String(), Handle: &draft.NameHandle,
 				}).Grow(1)
@@ -748,7 +749,7 @@ func (v *View) policyFields(c *ui.Context) {
 		})
 		uikit.FormRow(c, locales.T("messagePolicyCategory"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
 			var category ui.Element
-			ui.Row(c).FillWidth().Gap(10).Children(func() {
+			ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 				prev := draft.CategorySeg
 				category = uikit.Segmented(c, &draft.CategorySeg, uikit.SegmentItems([]string{locales.T("messageCommandPolicy"), locales.T("messageFilePolicy")}),
 					uikit.SegmentedProps{Motion: v.motion(c), Size: uikit.SizeSm, Label: locales.T("messagePolicyCategory")})
@@ -804,7 +805,7 @@ func (v *View) policyFields(c *ui.Context) {
 	uikit.Divider(c, uikit.DividerProps{})
 
 	if draft.CategorySeg == 1 {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Column(c).FillWidth().Gap(t.Space.SM).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				uikit.Text(c, locales.T("messageFileInterceptionRules"), uikit.TextProps{Style: uikit.TextBodyStrong})
 				ui.Spacer(c)
@@ -818,7 +819,7 @@ func (v *View) policyFields(c *ui.Context) {
 			actions, remove := uikit.DefaultFilePolicyActions(), -1
 			for idx := range draft.FileRules {
 				rule := &draft.FileRules[idx]
-				uikit.Inset(c, uikit.InsetProps{Raised: true}).Key(idx).FillWidth().Gap(8).Children(func() {
+				uikit.Inset(c, uikit.InsetProps{Raised: true}).Key(idx).FillWidth().Gap(t.Space.SM).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 						uikit.Text(c, fmt.Sprintf(locales.T("messageRule"), idx+1), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 						ui.Spacer(c)
@@ -826,7 +827,7 @@ func (v *View) policyFields(c *ui.Context) {
 							remove = idx
 						}
 					})
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 						uikit.FilterChip(c, locales.T("messageLocation"), &rule.Side, []uikit.Option[string]{
 							{Value: "remote", Label: locales.T("messageRemotePath")}, {Value: "local", Label: locales.T("messageLocalPath")},
 						}, uikit.FilterChipProps{Motion: v.motion(c), Key: fmt.Sprintf("side-%d", idx)})
@@ -855,7 +856,7 @@ func (v *View) policyFields(c *ui.Context) {
 		return
 	}
 
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
+	ui.Column(c).FillWidth().Gap(t.Space.SM).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			uikit.Text(c, locales.T("messageCommandInterceptionRules"), uikit.TextProps{Style: uikit.TextBodyStrong})
 			ui.Spacer(c)
@@ -867,8 +868,8 @@ func (v *View) policyFields(c *ui.Context) {
 		for idx := range draft.CmdRules {
 			cmdRule := &draft.CmdRules[idx]
 			ruleErr := commandRuleError(*cmdRule)
-			uikit.Inset(c, uikit.InsetProps{Raised: true}).Key(idx).FillWidth().Gap(4).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			uikit.Inset(c, uikit.InsetProps{Raised: true}).Key(idx).FillWidth().Gap(t.Space.XS).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 					uikit.Select(c.Key(fmt.Sprintf("cmode-%d", idx)), &cmdRule.Mode, []uikit.Option[string]{
 						{Value: "command", Label: locales.T("messageCommandMatch")}, {Value: "exact", Label: locales.T("messageExactMatch")},
 						{Value: "regex", Label: locales.T("messageRegularExpression")}, {Value: "contains", Label: locales.T("messageSubstringMatch")},
@@ -912,7 +913,7 @@ func (v *View) currentAudit() *mcpAuditItem {
 	return nil
 }
 
-func (v *View) auditDrawer(c *ui.Context) {
+func (v *View) auditDrawer(c *ui.Context, width float32) {
 	item := v.currentAudit()
 	if item == nil {
 		return
@@ -927,12 +928,12 @@ func (v *View) auditDrawer(c *ui.Context) {
 		})
 	}
 	panel := uikit.SidePanel(c, uikit.SidePanelProps{
-		Title: locales.T("messageOperationDetails"), Width: v.state.auditDrawerWidth, Scroll: &v.state.drawerScroll, ContentPaddingX: 14,
+		Title: locales.T("messageOperationDetails"), Width: width, Scroll: &v.state.drawerScroll, ContentPaddingX: t.Space.LG,
 		Header: func() bool {
 			closed := false
-			ui.Row(c).FillWidth().Height(t.Size.PanelHeader).Padding(0, 14).
+			ui.Row(c).FillWidth().Height(t.Size.PanelHeader).PaddingX(t.Space.LG).
 				BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).
-				AlignItems(ui.Center).Gap(8).Children(func() {
+				AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 				uikit.Text(c, locales.T("messageOperationDetails"), uikit.TextProps{Style: uikit.TextHeadline})
 				if uikit.CopyField(c, item.ID, uikit.CopyFieldProps{Key: "copy-op-id", Label: locales.T("messageCopyOperationId")}).Copied {
 					v.copyText(item.ID)
@@ -951,7 +952,7 @@ func (v *View) auditDrawer(c *ui.Context) {
 			return closed
 		},
 	}, func() {
-		ui.Column(c).FillWidth().Padding(12, 0).Gap(12).Children(func() {
+		ui.Column(c).FillWidth().Padding(t.Space.MD, 0).Gap(t.Space.MD).Children(func() {
 			uikit.Text(c, locales.T("messageDetails"), uikit.TextProps{Style: uikit.TextBodyStrong})
 			uikit.KeyValueGrid(c, 2, []uikit.KV{
 				{Key: locales.T("messageKeyName"), Render: func() {
@@ -974,7 +975,7 @@ func (v *View) auditDrawer(c *ui.Context) {
 			}
 			if item.IsCommand {
 				uikit.Divider(c, uikit.DividerProps{})
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 					uikit.Text(c, locales.T("messageCommandDetails"), uikit.TextProps{Style: uikit.TextBodyStrong})
 					warnIcon := uikit.Icon(c, uikit.IconInfo, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneWarning})
 					uikit.Tip(c, warnIcon, locales.T("messageCommandsMayContainSensitiveArgumentsTreatAuditRecordsAsSensitiveLocalDataAutomatic"))
@@ -1032,15 +1033,15 @@ func (v *View) auditDrawer(c *ui.Context) {
 			if len(item.PolicyHits) > 0 {
 				snapshotHeader(locales.T("messageMatchedInterceptionPolicies"), locales.T("messageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord"))
 				for i, hit := range item.PolicyHits {
-					uikit.Inset(c, uikit.InsetProps{Tone: uikit.ToneWarning}).Key(i).FillWidth().Gap(6).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					uikit.Inset(c, uikit.InsetProps{Tone: uikit.ToneWarning}).Key(i).FillWidth().Gap(t.Space.SM).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 							uikit.Badge(c, hit.Category, uikit.BadgeProps{Tone: uikit.ToneWarning})
 							uikit.Text(c, hit.PolicyName, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
 							uikit.Text(c, fmt.Sprintf("%s · v%d", hit.PolicyID, hit.Version), uikit.TextProps{Style: uikit.TextMono, Tone: uikit.ToneSecondary})
 							ui.Spacer(c)
 							uikit.Badge(c, hit.HitCountText, uikit.BadgeProps{Tone: uikit.ToneWarning, Dot: true})
 						})
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 							uikit.Text(c, locales.T("messageMatchedRule")+hit.RuleSummary, uikit.TextProps{Style: uikit.TextMono}).Grow(1).MinWidth(0)
 							label, tone := policyEffect(hit.Effect)
 							uikit.Text(c, label+" · "+mcpFileActionName(hit.Action), uikit.TextProps{Style: uikit.TextFootnote, Tone: tone})
@@ -1069,8 +1070,8 @@ func (v *View) auditDrawer(c *ui.Context) {
 			if item.Task != nil {
 				task := item.Task
 				snapshotHeader(locales.T("messageRelatedTask"), task.ID+locales.T("messageContinuesAfterTheClientDisconnects"))
-				uikit.Inset(c.Key("audit-task")).FillWidth().Gap(8).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				uikit.Inset(c.Key("audit-task")).FillWidth().Gap(t.Space.SM).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 						uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeSm, Background: t.Color.Accent.Subtle}, func() {
 							uikit.Icon(c, uikit.IconUpload, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneAccent})
 						})
@@ -1131,7 +1132,7 @@ func (v *View) auditDrawer(c *ui.Context) {
 				uikit.Disclosure(c.Key("audit-files"), &v.state.auditFilesOpen, uikit.DisclosureProps{
 					Title: locales.T("messagePerFileDetails"), TitleStyle: uikit.TextBodyStrong, Meta: locales.Named("commonFileCount", "count", item.FileTotal), Motion: v.motion(c),
 				}, func() {
-					ui.Column(c).FillWidth().Gap(12).Children(func() {
+					ui.Column(c).FillWidth().Gap(t.Space.MD).Children(func() {
 						cntAll, cntOk, cntBlock, cntFail, cntSkip := item.FileTotal, item.FileCounts["completed"], item.FileCounts["intercepted"], item.FileCounts["failed"], item.FileCounts["skipped"]
 						cntPend := item.FileCounts["running"] + item.FileCounts["pending"] + item.FileCounts["interrupted"]
 						uikit.Segmented(c, &v.state.auditFileFilter, []uikit.SegItem{
@@ -1156,7 +1157,7 @@ func (v *View) auditDrawer(c *ui.Context) {
 						if v.state.auditFileFilter > 0 && v.state.auditFileFilter < len(filterStates) {
 							want = filterStates[v.state.auditFileFilter]
 						}
-						ui.Column(c).FillWidth().Gap(4).Children(func() {
+						ui.Column(c).FillWidth().Gap(t.Space.XS).Children(func() {
 							for idx, f := range item.Files {
 								if want != "" && f.State != want {
 									continue
@@ -1166,7 +1167,7 @@ func (v *View) auditDrawer(c *ui.Context) {
 									st = styles["ok"]
 								}
 								uikit.Inset(c, uikit.InsetProps{Tone: st.rowTone, Compact: true}).Key(idx).FillWidth().Children(func() {
-									ui.Row(c).FillWidth().Gap(6).Children(func() {
+									ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
 										uikit.Icon(c, st.icon, uikit.IconProps{Size: uikit.SizeSm, Tone: st.tone})
 										uikit.Text(c, f.Path, uikit.TextProps{Style: uikit.TextMono}).SingleLine().Ellipsis("…")
 										if f.PolicyTag != "" {
@@ -1319,17 +1320,12 @@ func (v *View) keyModal(c *ui.Context) {
 			})
 			return
 		}
-		viewport := ui.Box(c).FillWidth().MaxHeight(parts.Bounds.MaxHeight - 150).MinHeight(0)
-		viewport.Children(func() {
-			scroller := ui.Scroll(c).Fill().TrackScroll(&draft.Scroll).Padding(8, 24, 16)
-			scroller.Children(func() {
-				ui.Column(c).FillWidth().Gap(24).Children(func() {
-					v.keyNameField(c, draft)
-					v.keyGrantsSection(c, draft)
-					v.keyDirsSection(c, draft)
-				})
+		parts.ScrollBody("mcp-key-form", &draft.Scroll, locales.T("messageKeyAuthorizationFormScrollbar"), func() {
+			uikit.ModalBody(c).Gap(t.Space.XXL).Children(func() {
+				v.keyNameField(c, draft)
+				v.keyGrantsSection(c, draft)
+				v.keyDirsSection(c, draft)
 			})
-			uikit.Scrollbars(c, viewport, scroller, &draft.Scroll, uikit.ScrollbarProps{Label: locales.T("messageKeyAuthorizationFormScrollbar")})
 		})
 	})
 }
@@ -1337,8 +1333,8 @@ func (v *View) keyModal(c *ui.Context) {
 const mcpKeyFilterMin = 8
 
 func mcpKeySectionHeader(c *ui.Context, title, description string, trailing func()) {
-	ui.Row(c).FillWidth().AlignItems(ui.End).Gap(12).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.End).Gap(theme.SpaceMD).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.SpaceXS).Children(func() {
 			uikit.Text(c, title, uikit.TextProps{Style: uikit.TextBodyStrong})
 			uikit.Text(c, description, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		})
@@ -1349,7 +1345,7 @@ func mcpKeySectionHeader(c *ui.Context, title, description string, trailing func
 }
 
 func (v *View) keyNameField(c *ui.Context, draft *mcpKeyModalDraft) {
-	ui.Column(c).FillWidth().Gap(6).Role(ui.RoleGroup).Label(locales.T("messageKeyName")).Children(func() {
+	ui.Column(c).FillWidth().Gap(theme.SpaceSM).Role(ui.RoleGroup).Label(locales.T("messageKeyName")).Children(func() {
 		var name ui.Element
 		uikit.Text(c, locales.T("messageKeyName"), uikit.TextProps{Style: uikit.TextLabel}).OnClick(func() { name.Focus() })
 		name = uikit.Input(c, &draft.Name, uikit.InputProps{Label: locales.T("messageKeyName"), Placeholder: locales.T("messageForExampleClaudeDesktop"), Error: draft.NameError.String(), Handle: &draft.NameHandle})
@@ -1371,7 +1367,7 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 			execs++
 		}
 	}
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
+	ui.Column(c).FillWidth().Gap(theme.SpaceSM).Children(func() {
 		mcpKeySectionHeader(c, locales.T("messageConnectionPermissions"), locales.T("messageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies"), func() {
 			tone := uikit.ToneSecondary
 			if granted > 0 {
@@ -1381,7 +1377,7 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 		})
 		filtering := len(draft.Grants) > mcpKeyFilterMin
 		if filtering {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceMD).Children(func() {
 				uikit.SearchField(c.Key("grant-query"), &draft.Query, uikit.SearchProps{
 					Variant: uikit.SearchFilter, Icon: uikit.IconSVG(uikit.IconSearch),
 					Label: locales.T("messageSearchConnections"), Placeholder: locales.T("messageSearchNamesOrAddresses"),
@@ -1426,7 +1422,7 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 		if execs > 0 {
 			uikit.Banner(c, locales.Named("mcpCommandGrantWarning", "count", execs), uikit.BannerProps{Tone: uikit.ToneWarning, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
 		} else {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 				uikit.Icon(c, uikit.IconInfo, uikit.IconProps{Size: uikit.SizeXs, Tone: uikit.ToneSecondary})
 				uikit.Text(c, locales.T("messageSshFileAccessUsesSftpCommandExecutionCanReadAndWriteRemoteFiles"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).Grow(1).MinWidth(0)
 			})
@@ -1435,7 +1431,7 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 }
 
 func (v *View) keyDirsSection(c *ui.Context, draft *mcpKeyModalDraft) {
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
+	ui.Column(c).FillWidth().Gap(theme.SpaceSM).Children(func() {
 		mcpKeySectionHeader(c, locales.T("messageLocalDirectories"), locales.T("messageLimitMcpTransfersToTheseLocalDirectoriesAndTheirSubdirectoriesFilePoliciesStill"), nil)
 		uikit.Inset(c, uikit.InsetProps{Raised: true}).FillWidth().Padding(0).Clip().Children(func() {
 			uikit.DirectoryListEditor(c.Key("up-dirs"), draft.UploadDirs, uikit.DirectoryListEditorProps{
@@ -1487,7 +1483,7 @@ func (v *View) keyConfirmModal(c *ui.Context) {
 		if !dlg.Error.Empty() {
 			uikit.Banner(c, dlg.Error.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
 		}
-		modalActionRow(c, parts, locales.T("commonCancel"), btnLabel, uikit.ButtonProps{Variant: variant, Loading: busy, Motion: v.motion(c)}, func() {
+		parts.ActionRow(locales.T("commonCancel"), btnLabel, uikit.ButtonProps{Variant: variant, Loading: busy, Motion: v.motion(c)}, func() {
 			state := "disabled"
 			if isRevoke {
 				state = "revoked"
@@ -1512,7 +1508,7 @@ func (v *View) policyDeleteModal(c *ui.Context) {
 		if !dlg.Error.Empty() {
 			uikit.Banner(c, dlg.Error.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
 		}
-		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageDeletePolicy2"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Loading: busy, Motion: v.motion(c)}, func() {
+		parts.ActionRow(locales.T("commonCancel"), locales.T("messageDeletePolicy2"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Loading: busy, Motion: v.motion(c)}, func() {
 			v.deletePolicy(dlg.PolicyID)
 		})
 	})
@@ -1555,7 +1551,7 @@ func (v *View) listenModal(c *ui.Context) {
 		}
 		portNum, err := strconv.Atoi(v.state.portDraft)
 		valid := hostError == "" && err == nil && mcpadmin.ValidPort(portNum)
-		modalActionRow(c, parts, locales.T("commonCancel"), locales.T("messageSaveConfiguration"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid, Loading: busy, Motion: v.motion(c)}, func() {
+		parts.ActionRow(locales.T("commonCancel"), locales.T("messageSaveConfiguration"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid, Loading: busy, Motion: v.motion(c)}, func() {
 			v.configureListener(listenHost, portNum)
 		})
 	})
@@ -1570,7 +1566,7 @@ func (v *View) retentionModal(c *ui.Context) {
 	props.Disabled = busy
 	uikit.Modal(c.Key("mcp-retention-modal"), &v.state.retentionOpen, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.T("messageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			uikit.Text(c, locales.T("messageRetentionPeriod"), uikit.TextProps{Style: uikit.TextSmall})
 			prev := v.state.retentionDays
 			uikit.FilterChip(c, locales.T("messageKeepTheLast"), &v.state.retentionDays, []uikit.Option[string]{
@@ -1583,7 +1579,7 @@ func (v *View) retentionModal(c *ui.Context) {
 				}
 			}
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			autoPrune := v.state.autoPrune
 			if uikit.Switch(c, &autoPrune, uikit.ToggleProps{Label: locales.T("mcpAutoPrune"), Disabled: busy, Motion: v.motion(c)}).Changed() {
 				v.state.autoPrune = autoPrune
@@ -1591,7 +1587,7 @@ func (v *View) retentionModal(c *ui.Context) {
 			}
 			uikit.Text(c, locales.T("mcpAutoPrune"), uikit.TextProps{Style: uikit.TextSmall})
 		})
-		modalActionRow(c, parts, locales.T("commonClose"), locales.T("messageCleanUpRecords"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: busy}, func() {
+		parts.ActionRow(locales.T("commonClose"), locales.T("messageCleanUpRecords"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Disabled: busy}, func() {
 			if v.Busy() {
 				return
 			}
@@ -1608,29 +1604,11 @@ func (v *View) clientConfigModal(c *ui.Context) {
 	uikit.Modal(c.Key("mcp-client-cfg-modal"), &v.state.configModalOpen, v.compactModalProps(c, locales.T("messageClientConfiguration")), func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.T("messageConfigurationCopiedReplaceYourSecretKeyWithYourSavedKey"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		v.copyableCode(c.Key("client-config"), locales.T("messageConfigurationContent"), cfg)
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(theme.SpaceSM).Children(func() {
 			if uikit.Button(c, locales.T("messageDone2"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).Clicked() {
 				parts.Close()
 			}
 		})
-	})
-}
-
-func modalScrollBody(c *ui.Context, t *theme.Theme, parts uikit.ModalParts, key string, state *ui.ScrollState, label string, body func()) {
-	reserve := (18 + t.Size.ModalIconTile + 14) + (14 + t.Size.Control + 16)
-	scroller := ui.Scroll(c).Key(key).FillWidth().MinHeight(0).Shrink(1).
-		MaxHeight(parts.Bounds.MaxHeight - reserve).TrackScroll(state).Children(body)
-	uikit.Scrollbars(c, parts.Panel, scroller, state, uikit.ScrollbarProps{Label: label})
-}
-
-func modalActionRow(c *ui.Context, parts uikit.ModalParts, cancelLabel, actionLabel string, actionProps uikit.ButtonProps, onAction func()) {
-	ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-		if uikit.Button(c, cancelLabel, uikit.ButtonProps{}).Clicked() {
-			parts.RequestDismiss()
-		}
-		if uikit.Button(c, actionLabel, actionProps).Clicked() {
-			onAction()
-		}
 	})
 }
 

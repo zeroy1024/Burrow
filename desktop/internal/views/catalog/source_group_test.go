@@ -97,7 +97,7 @@ func TestSourceGroupStatus(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		uikit.Install(c)
 		ui.Column(c).Fill().Children(func() {
-			v.sourceGroup(c, catalogSlot{key: sourceKey("site")}, asset.Source{ID: "site", Name: "Self JMS"}, who).Height(catalogGroupHeight)
+			v.sourceGroup(c, catalogSlot{key: sourceKey("site")}, asset.Source{ID: "site", Name: "Self JMS"}, who)
 		})
 	}, 236, 64)
 	tt.SetScale(2)
@@ -253,7 +253,7 @@ func TestSourceRootDrag(t *testing.T) {
 		t.Fatal("expected a passive extension status in the site body", tt.Texts())
 	}
 	slots := page.catalogSlots
-	if id, _ := catalogHostTarget(slots, ui.Point{X: 50, Y: slots[0].rect.Y + catalogGroupHeight + 6}); id != "" {
+	if id, _ := catalogHostTarget(slots, ui.Point{X: 50, Y: slots[0].rect.Y + slots[0].rect.H + 6}); id != "" {
 		t.Fatal("site body accepted a local host")
 	}
 	if slots[1].rect.Y != slots[1].headerRect.Y {

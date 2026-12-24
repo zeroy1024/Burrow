@@ -50,7 +50,8 @@ func (state ConnState) Label() string {
 	return locales.T("messageDisconnected")
 }
 
-const sessionTabGap = 2
+// SessionTabGap also separates the tabs in the drag layout.
+const SessionTabGap = theme.SpaceXS
 
 type SessionTabVariant uint8
 
@@ -80,7 +81,7 @@ func SessionTab(c *ui.Context, props SessionTabProps) ui.Element {
 	t := theme.Current()
 
 	button := ui.ButtonBase(c.Key(props.Key)).Height(t.Size.Control).
-		Padding(0, 8, 0, 10).Gap(7).Radius(t.Radius.Control).FocusRing(false)
+		PaddingX(t.Space.SM).Gap(t.Space.SM).Radius(t.Radius.Control).FocusRing(false)
 	if props.Handle != nil {
 		button.Bind(props.Handle)
 	}
@@ -114,11 +115,13 @@ func SessionTab(c *ui.Context, props SessionTabProps) ui.Element {
 		hint += " · "
 	}
 	hint += props.State.Label()
+	if button.Bounds().W >= t.Size.TabTitleMaxWidth+sessionTabLeadingWidth(props)+t.Size.Icon+4*t.Space.SM {
+		hint = props.Title + " · " + hint
+	}
 	Tip(c, button, hint)
 	background := ui.Transparent
 	if props.Selected {
 		background = Color(t.Color.Glass.TitleTab)
-		Shadow(button, t.Shadow.TitleTab)
 	} else if button.Hovered() {
 		background = Color(t.Color.State.TabHover)
 	}
@@ -128,10 +131,15 @@ func SessionTab(c *ui.Context, props SessionTabProps) ui.Element {
 	if t.IsDark {
 		textKey, fillKey = "text-dark", "fill-dark"
 	}
-	button.TextColor(button.AnimateColor(textKey, foreground, animation)).
-		Background(button.AnimateColor(fillKey, background, animation))
+	button.TextColor(button.AnimateColor(textKey, foreground, animation))
+	fill := button.AnimateColor(fillKey, background, animation)
+	if props.Selected {
+		SurfaceShadow(button, fill, t.Shadow.TitleTab)
+	} else {
+		SurfaceFill(button, fill)
+	}
 	if button.FocusVisible() {
-		Shadow(button, t.Shadow.ControlFocus)
+		FocusOutline(button, t.Radius.Control, t)
 	}
 	return button
 }
@@ -146,11 +154,11 @@ func SessionTabWidth(props SessionTabProps) float32 {
 
 	font := ui.Font{Family: t.Font.Family.Ui, Size: t.Font.Size.Body, Weight: t.Font.Weight.Medium}
 	titleWidth, _ := ui.ShapeText(props.Title, font, 0).Size()
-	width := 10 + sessionTabLeadingWidth(props) + titleWidth + t.Size.Icon + 2*7 + 8
+	width := sessionTabLeadingWidth(props) + min(titleWidth, t.Size.TabTitleMaxWidth) + t.Size.Icon + 4*t.Space.SM
 	if props.Extra > 0 {
 		font.Size, font.Weight, font.Features = t.Font.Size.Caption, t.Font.Weight.Regular, "tnum"
 		countWidth, _ := ui.ShapeText("+"+strconv.Itoa(props.Extra), font, 0).Size()
-		width += 7 + countWidth
+		width += t.Space.SM + countWidth
 	}
 	return width
 }
@@ -161,9 +169,9 @@ func SessionTabPreview(c *ui.Context, props SessionTabProps) ui.Element {
 
 	props.Selected = true
 	preview := ui.Row(c).Key(props.Key).Height(t.Size.Control).Shrink(0).
-		Padding(0, 8, 0, 10).Gap(7).Radius(t.Radius.Control).
-		Center().Background(Color(t.Color.Glass.TitleTab)).TextColor(sessionTabForeground(props, false)).Clip().PassThrough()
-	Shadow(preview, t.Shadow.TitleTab)
+		PaddingX(t.Space.SM).Gap(t.Space.SM).Radius(t.Radius.Control).
+		Center().TextColor(sessionTabForeground(props, false)).Clip().PassThrough()
+	SurfaceShadow(preview, Color(t.Color.Glass.TitleTab), t.Shadow.TitleTab)
 	return preview.Children(func() {
 		sessionTabLabel(c, props)
 		ui.Box(c).Key("close-tab").Size(t.Size.Icon, t.Size.TabContentHeight).Shrink(0).Center().PassThrough().Children(func() {
@@ -204,7 +212,7 @@ func sessionTabLabel(c *ui.Context, props SessionTabProps) {
 		}).PassThrough()
 	})
 	ui.Text(c, props.Title).FontSize(p.Font.Size.Body).FontWeight(p.Font.Weight.Medium).
-		FixedLineHeight(p.Size.TabContentHeight).Top(p.Size.TabTitleOffset).SingleLine().PassThrough()
+		FixedLineHeight(p.Size.TabContentHeight).Top(p.Size.TabTitleOffset).MaxWidth(p.Size.TabTitleMaxWidth).SingleLine().PassThrough()
 	if props.Extra > 0 {
 		Count(c, props.Extra, CountProps{Style: CountInline}).FixedLineHeight(p.Size.TabContentHeight).Top(p.Size.TabCountOffset)
 	}
@@ -215,9 +223,11 @@ func SessionTabContents(c *ui.Context, root ui.Element, props SessionTabProps) S
 	t := theme.Current()
 
 	sessionTabLabel(c, props)
-	closeButton := IconButton(c, props.CloseIcon, IconButtonProps{Key: "close-tab", Label: props.CloseLabel})
 	// Extend the hit area into both gaps, keeping the icon and drag preview aligned.
 	side := t.Size.TabContentHeight
+	closeButton := IconButton(c, props.CloseIcon, IconButtonProps{
+		Key: "close-tab", Label: props.CloseLabel, ControlInset: (t.Size.Control - side) / 2,
+	})
 	closeButton.Size(side, side).Shrink(0).MarginX((t.Size.Icon - side) / 2)
 	parts := SessionTabParts{Close: closeButton}
 	visible := float32(0)
@@ -267,7 +277,7 @@ func SessionTabInput(c *ui.Context, list, tab ui.Element, index, count int) TabI
 	middle.Hits = append(middle.Hits, tabHit{ID: tab.ID(), Width: bounds.W})
 	// Paint follows commit, so this records the current transformed hit box;
 	// clipped-out tabs keep an empty rectangle and cannot catch a middle press.
-	tab.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+	tab.Draw(func(_ *ui.Painter, _ ui.Rect) {
 		if tab.Valid() {
 			middle.Hits[slot].Rect = tab.Bounds()
 		}
@@ -316,7 +326,7 @@ type SessionTabsProps struct {
 
 // SessionTabs owns the shared viewport, scroller and keyboard group.
 func SessionTabs(c *ui.Context, props SessionTabsProps) TabsResult {
-	result := TabsResult{Root: SessionTabsViewport(c).Row().Gap(sessionTabGap), Select: -1}
+	result := TabsResult{Root: SessionTabsViewport(c).Row().Gap(SessionTabGap), Select: -1}
 	scroll := props.Scroll
 	if scroll == nil {
 		scroll = ui.Local(result.Root, "uikit.tabs.scroll", func() ui.ScrollState { return ui.ScrollState{} })
@@ -414,7 +424,7 @@ func animateTabRowClose(row ui.Element, tabs []tabHit, previousCount int, reduce
 		}
 		row.Jump(key, row.LayoutBounds().W)
 	}
-	width := float32(max(0, len(tabs)-1)) * sessionTabGap
+	width := float32(max(0, len(tabs)-1)) * SessionTabGap
 	for _, tab := range tabs {
 		width += tab.Width
 	}

@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	"github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
@@ -170,7 +171,7 @@ func (v *View) liveTunnel(c *ui.Context, g app.GatewayRecord) {
 	if len(status.VirtualIPs) > 0 {
 		label += " · " + strings.Join(status.VirtualIPs, ", ")
 	}
-	ui.Row(c).Key("mesh-status").FillWidth().Margin(10, 0, 0, 0).Gap(8).AlignItems(ui.Center).Role(ui.RoleStatus).Label(label).Children(func() {
+	ui.Row(c).Key("mesh-status").FillWidth().MarginTop(theme.SpaceSM).Gap(theme.SpaceSM).AlignItems(ui.Center).Role(ui.RoleStatus).Label(label).Children(func() {
 		uikit.Text(c, label, uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).Grow(1).MinWidth(0).Selectable()
 		if status.AuthURL != "" && v.deps.OpenExternal != nil {
 			uikit.Button(c, locales.T("meshWebLogin"), uikit.ButtonProps{Size: uikit.SizeSm, Variant: uikit.ButtonPrimary}).Shrink(0).OnClick(func() {

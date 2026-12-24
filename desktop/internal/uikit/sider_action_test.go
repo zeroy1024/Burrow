@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 )
 
 func TestCompactSiderActionOverlaysLabels(t *testing.T) {
@@ -13,7 +14,6 @@ func TestCompactSiderActionOverlaysLabels(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		Install(c)
 		row := SiderRow(c, SiderRowProps{Key: "host", Title: title, Subtitle: subtitle, MoreLabel: "actions", Compact: true, DeferPresentation: true})
-		row.Root.Height(38)
 		row.Present(c, SiderRowPresentation{InteractionDisabled: disabled})
 		near = siderActionHovered(row.Root, true)
 		if row.More.Clicked() {
@@ -37,7 +37,8 @@ func TestCompactSiderActionOverlaysLabels(t *testing.T) {
 			t.Fatalf("labels resized: %v %v -> %v %v", name, address, bounds(title), bounds(subtitle))
 		}
 	}
-	tt.Move(30, 19)
+	center := theme.Current().Size.CatalogRowHeight / 2
+	tt.Move(30, center)
 	tt.Advance(60 * time.Millisecond)
 	check()
 	tt.Advance(time.Second)
@@ -46,22 +47,22 @@ func TestCompactSiderActionOverlaysLabels(t *testing.T) {
 		t.Fatal("hovering the title revealed actions")
 	}
 	button := bounds("actions")
-	tt.Move(button.X-5, 19)
+	tt.Move(button.X-5, center)
 	tt.Advance(time.Second)
 	if !near {
 		t.Fatal("approaching the button did not reveal actions")
 	}
 	check()
-	tt.Move(75, 19)
+	tt.Move(75, center)
 	tt.Advance(time.Second)
 	if near {
 		t.Fatal("moving back to the title kept actions visible")
 	}
 	check()
-	if button.Y+button.H/2 != 19 || button.X >= name.X+name.W {
+	if button.Y+button.H/2 != center || button.X >= name.X+name.W || button.X+button.W+theme.SpaceSM != 192 {
 		t.Fatalf("button does not overlay label area at row center: %v, %v", button, name)
 	}
-	tt.ClickAt(button.X+button.W/2, 19)
+	tt.ClickAt(button.X+button.W/2, center)
 	if !clicked {
 		t.Fatal("mask intercepted action")
 	}
@@ -69,7 +70,7 @@ func TestCompactSiderActionOverlaysLabels(t *testing.T) {
 	tt.Advance(time.Second)
 	check()
 	disabled = true
-	tt.Move(button.X-5, 19)
+	tt.Move(button.X-5, center)
 	tt.Advance(time.Second)
 	check()
 }

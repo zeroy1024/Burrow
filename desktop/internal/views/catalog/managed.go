@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/asset"
 	"github.com/zeroy1024/Burrow/core/domain/errcode"
 	"github.com/zeroy1024/Burrow/desktop/internal/host"
@@ -158,9 +159,8 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 		result := uikit.Modal(c.Key("managed-choice"), &m.choose, uikit.ModalProps{Controller: &m.modal, Title: item.Name, Width: v.tokens().Size.GroupDialogWidth, Compact: true, Motion: v.motion(c)}, func(parts uikit.ModalParts) {
 			uikit.Text(c, locales.T("jmsChoose"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
 			uikit.Select(c, &m.choice, opts, uikit.SelectProps{Label: locales.T("jmsChoose"), Motion: v.motion(c)})
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).OnClick(parts.RequestDismiss)
-				submit = uikit.Button(c, locales.T("messageConnectSession"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}).Clicked()
+			parts.ActionRow(locales.T("commonCancel"), locales.T("messageConnectSession"), uikit.ButtonProps{Variant: uikit.ButtonPrimary}, func() {
+				submit = true
 			})
 		})
 		if (submit || result.Submit) && !result.Closing && m.choice >= 0 && m.choice < len(m.choices) {
@@ -216,9 +216,8 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 			uikit.Text(c, e.draft.Name, uikit.TextProps{Style: uikit.TextBodyStrong})
 			uikit.Text(c, locales.T("jmsRemoveHint"), uikit.TextProps{})
 		} else {
-			t := v.tokens()
 			form := ui.Scroll(c.Key("source-fields")).FillWidth().MinHeight(0).Shrink(1).
-				MaxHeight(max(0, parts.Bounds.MaxHeight-t.Size.ModalIconTile-t.Size.Control-72)).TrackScroll(&e.scroll).
+				MaxHeight(max(0, parts.BodyMaxHeight()-theme.SpaceSM)).TrackScroll(&e.scroll).
 				Children(func() { submit = v.sourceFields(c, e) })
 			uikit.StyleDisabled(form, e.signingIn)
 			uikit.Scrollbars(c, parts.Panel, form, &e.scroll, uikit.ScrollbarProps{Label: locales.T("messageSessionFormScrollbar")})
@@ -331,9 +330,10 @@ func (v *View) managedModal(c *ui.Context) ui.Element {
 }
 
 func (v *View) sourceFields(c *ui.Context, e *sourceEditor) (submit bool) {
+	size := v.tokens().Size
 	field := func(label string, body func(string) ui.Element) uikit.FormRowParts {
 		parts := uikit.FormRow(c, label, uikit.FormRowProps{Key: label}, func() ui.Element { return body(label) })
-		parts.Label.Width(105)
+		parts.Label.Width(size.ManagedLabelWidth)
 		parts.Body.Basis(0)
 		return parts
 	}
@@ -373,8 +373,8 @@ func (v *View) sourceFields(c *ui.Context, e *sourceEditor) (submit bool) {
 			})
 			field(locales.T("jmsPort"), func(label string) ui.Element {
 				var port ui.Element
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					port = uikit.PortInput(c.Key("redirect-port"), &e.port, uikit.InputProps{Label: label, Mono: true}).Width(82)
+				ui.Row(c).FillWidth().Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+					port = uikit.PortInput(c.Key("redirect-port"), &e.port, uikit.InputProps{Label: label, Mono: true}).Width(size.ManagedPortWidth)
 					uikit.Checkbox(c, &e.draft.HTTPSCallback, locales.T("jmsHTTPSCallback"))
 				})
 				return port
@@ -391,7 +391,7 @@ func (v *View) sourceFields(c *ui.Context, e *sourceEditor) (submit bool) {
 			}
 			uri := preview.RedirectURI()
 			redirect := field(locales.T("jmsRedirect"), func(label string) ui.Element {
-				return ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				return ui.Row(c).FillWidth().Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
 					uikit.Text(c, uri, uikit.TextProps{Style: uikit.TextSmall}).Selectable().Grow(1).MinWidth(0)
 					if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{Label: locales.T("jmsCopyRedirect"), Size: uikit.SizeSm, Disabled: !enabled}).Clicked() && enabled {
 						c.Services().WriteClipboard(uri)
@@ -429,10 +429,10 @@ func (v *View) sourceFields(c *ui.Context, e *sourceEditor) (submit bool) {
 			}
 			if !password.Body.Valid() {
 				password = uikit.FormRow(c, "", uikit.FormRowProps{Key: "save-password", Inline: true})
-				password.Label.Width(105)
+				password.Label.Width(size.ManagedLabelWidth)
 			}
-			password.Body.Gap(8).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			password.Body.Gap(theme.SpaceSM).Children(func() {
+				ui.Row(c).FillWidth().Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
 					uikit.Checkbox(c, &e.draft.PasswordSaved, locales.T("jmsSavePassword")).Shrink(0)
 					uikit.Text(c, locales.T("messageSavedPasswordsAreEncryptedInVault"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}).MinWidth(0).Shrink(1)
 				})
@@ -711,7 +711,7 @@ func (v *View) chooseManaged(item asset.Item) {
 }
 
 func (v *View) managedLoadRetry(c *ui.Context, retry func()) {
-	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 0, 8, 0).Children(func() {
+	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).PaddingBottom(theme.SpaceSM).Children(func() {
 		uikit.EmptyMessage(c, locales.T("jmsLoadAssetsFailed"), uikit.EmptyCompact)
 		uikit.Button(c, locales.T("messageRetry"), uikit.ButtonProps{Size: uikit.SizeSm, Icon: uikit.IconRetry}).OnClick(retry)
 	})
@@ -729,7 +729,7 @@ func (v *View) managedContents(c *ui.Context, src asset.Source, person asset.Ide
 	if person.ID == "" && (!m.login || m.loginModal) {
 		indent = 0
 	}
-	body := ui.Column(c).Key("assets-"+src.ID).Transition(v.managedBranchTransition()).FillWidth().Shrink(0).Padding(catalogRowGap, 0, 0, indent).Gap(catalogRowGap)
+	body := ui.Column(c).Key("assets-" + src.ID).Transition(v.managedBranchTransition()).FillWidth().Shrink(0).PaddingStart(indent)
 	v.state(app.ScopeSSH).managedHeight = body.LayoutBounds().H
 	body.Children(func() {
 		if m.login && !m.loginModal {
@@ -792,7 +792,7 @@ func (v *View) managedContents(c *ui.Context, src asset.Source, person asset.Ide
 		}
 		v.managedRows(c, m.page.Items)
 		if m.offset > 0 || m.page.Total > app.ManagedPageSize {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceXS).Children(func() {
 				if uikit.IconButton(c, uikit.IconArrowLeft, uikit.IconButtonProps{Label: locales.T("jmsPrevious"), Disabled: m.busy || m.offset == 0}).Clicked() {
 					v.fetchAssets(max(0, m.offset-app.ManagedPageSize))
 				}

@@ -63,7 +63,7 @@ func TestManagedTreeInlineExpansion(t *testing.T) {
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
 		uikit.Install(c)
-		ui.Column(c).Fill().Gap(catalogRowGap).Children(func() { v.renderManagedTree(c, tree) })
+		ui.Column(c).Fill().Children(func() { v.renderManagedTree(c, tree) })
 	}, 260, 320)
 	tt.Frame()
 	expand := func(name string) {
@@ -99,11 +99,10 @@ func TestManagedLoadingKeepsFullSizeRows(t *testing.T) {
 	b := &managedBranch{node: asset.Node{ID: "root", Name: "Lab"}, open: true}
 	tt := ui.NewTester(func(c *ui.Context) {
 		uikit.Install(c)
-		ui.Column(c).Fill().Gap(catalogRowGap).Children(func() {
+		ui.Column(c).Fill().Children(func() {
 			v.managedBranch(c, b, 0)
-			ui.Column(c).FillWidth().Padding(0, 0, 0, catalogIndent).Children(func() {
-				local := uikit.SiderRow(c, uikit.SiderRowProps{Key: "local", Title: "local-host", Subtitle: "user@host", Compact: true, Logo: func() { uikit.SiderLogo(c, "Linux", uikit.SiderServer) }})
-				local.Root.Height(catalogHostHeight)
+			ui.Column(c).FillWidth().PaddingStart(catalogIndent).Children(func() {
+				uikit.SiderRow(c, uikit.SiderRowProps{Key: "local", Title: "local-host", Subtitle: "user@host", Compact: true, Logo: func() { uikit.SiderLogo(c, "Linux", uikit.SiderServer) }})
 			})
 		})
 	}, 260, 320)
@@ -125,7 +124,7 @@ func TestManagedLoadingKeepsFullSizeRows(t *testing.T) {
 		}
 		b, ok := tt.Find("managed-b")
 		local, found := tt.Find("local-host")
-		if !ok || !found || a.X != local.X || b.X != a.X || a.H != local.H || b.H != local.H || math.Abs(float64(b.Y-a.Y-catalogHostHeight-catalogRowGap)) > 0.001 {
+		if !ok || !found || a.X != local.X || b.X != a.X || a.H != local.H || b.H != local.H || math.Abs(float64(b.Y-a.Y-v.tokens().Size.CatalogRowHeight)) > 0.001 {
 			t.Fatalf("managed rows changed geometry during reveal: %v %v local %v", a, b, local)
 		}
 		frames++

@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	nativeterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
 	"github.com/zeroy1024/Burrow/core/design/termtheme"
@@ -103,7 +102,7 @@ type View struct {
 	terminalFollowDark  string
 	terminalRevision    uint64
 	fontCache           sshFontCache
-	colorCache          map[sshColorsKey]nativeterm.Theme
+	colorCache          map[sshColorsKey]*sshPalette
 	surfaces            *vt.SurfaceCache
 	cellWidth           float32
 	cellFont            ui.Font
@@ -175,7 +174,7 @@ func New(deps Deps) *View {
 		terminalFollowLight: cfg.FollowLight,
 		terminalFollowDark:  cfg.FollowDark,
 		prefs:               app.DefaultPreferences(),
-		colorCache:          make(map[sshColorsKey]nativeterm.Theme),
+		colorCache:          make(map[sshColorsKey]*sshPalette),
 		surfaces:            surfaces,
 		sectionActive:       true,
 	}
@@ -293,7 +292,7 @@ func (v *View) RenderWorkspace(c *ui.Context, available ui.Point) {
 	}
 	statusOpacity := uikit.Visual(panel, "status-opacity", statusTarget, t.Motion.Duration.Sidebar)
 	panel.Children(func() {
-		statusWidth := (t.Size.StatsPanel + 8) * statusShown
+		statusWidth := (t.Size.StatsPanel + uikit.WorkspaceGap) * statusShown
 		size := ui.Point{
 			X: max(0, available.X-statusWidth),
 			Y: max(0, available.Y),
@@ -411,10 +410,10 @@ func (v *View) MinimumSize() ui.Point {
 		minimum = minimumLayoutSize(tab.Root, t)
 	}
 	if v.StatusVisible() {
-		minimum.X += t.Size.StatsPanel + 8
+		minimum.X += t.Size.StatsPanel + uikit.WorkspaceGap
 	}
 	if v.forwardUI.visible && v.forwardSession() != nil {
-		minimum.Y += forwardMinimumHeight(t) + 8
+		minimum.Y += forwardMinimumHeight(t) + uikit.WorkspaceGap
 	}
 	return minimum
 }

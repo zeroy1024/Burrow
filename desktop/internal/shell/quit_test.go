@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/zeroy1024/Burrow/core/domain/workspace"
 	"github.com/zeroy1024/Burrow/core/testkit"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
+	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 )
 
 type shellTestUpdaterBackend struct {
@@ -493,7 +495,7 @@ func TestUpdateModalRendersAcrossPhases(t *testing.T) {
 			default:
 				return &desktophost.ReleaseUpdate{
 					Version: "0.2.0",
-					Notes:   "- English item\n\n**\u7b80\u4f53\u4e2d\u6587**\n\n- \u4e2d\u6587\u66f4\u65b0\u5185\u5bb9",
+					Notes:   strings.Repeat("- English item\n", 40) + "\n**简体中文**\n\n" + strings.Repeat("- 中文更新内容\n", 40),
 					Install: func(_ context.Context, progress func(int64, int64)) error {
 						progress(50, 100)
 						<-installGate
@@ -551,7 +553,14 @@ func TestUpdateModalRendersAcrossPhases(t *testing.T) {
 	phaseMode.Store(2)
 	s.checkForUpdates()
 	waitShellUpdatePhase(t, s, drain, desktophost.UpdateAvailable)
+	tt.SetSize(960, 480)
 	tt.Frame()
+	tt.Advance(time.Second)
+	checkbox, found := tt.Find(locales.T("updateAutomaticDownloads"))
+	install, visible := tt.Find(locales.T("updateInstallAction"))
+	if !found || !visible || s.updateNotesScroll.MaxY <= 0 || checkbox.Y+checkbox.H > install.Y || install.Y+install.H > 480 {
+		t.Fatalf("long release notes displaced controls: scroll=%v checkbox=%v install=%v", s.updateNotesScroll.MaxY, checkbox, install)
+	}
 
 	s.updater.InstallUpdate()
 	waitShellUpdatePhase(t, s, drain, desktophost.UpdateDownloading)

@@ -301,7 +301,7 @@ func (v *View) renderPanels(c *ui.Context, session *fileSession) {
 		c.AnimationFrame()
 		return
 	}
-	available := width - 8
+	available := width - uikit.WorkspaceGap
 	localWidth := max(t.Size.PaneMinLocal, min(available*v.ratio, available-t.Size.PaneMinRemote))
 	// The remote pane keeps its minimum; on a narrow window the local drawer
 	// clips rather than reflowing its contents during a spring or resize.
@@ -318,7 +318,7 @@ func (v *View) renderPanels(c *ui.Context, session *fileSession) {
 	if target == 0 {
 		// Ease into the edge without a bounce. Stop once the remaining
 		// travel is under half a point, independent of the split width.
-		localSpring = ui.SpringOptions{Duration: t.Motion.Duration.Collapse, Precision: .5 / float64(localWidth+8)}
+		localSpring = ui.SpringOptions{Duration: t.Motion.Duration.Collapse, Precision: .5 / float64(localWidth+uikit.WorkspaceGap)}
 	}
 	if target == 1 && area.Settled("local-open") && area.Velocity("local-open") < 0 {
 		// Clear any residual negative velocity left by the overshoot clamp below.
@@ -341,38 +341,34 @@ func (v *View) renderPanels(c *ui.Context, session *fileSession) {
 		if target == 1 && area.Settled("local-open") {
 			divider := uikit.FileDivider(c, localWidth).ZIndex(1)
 			dx, _, dragging := divider.Dragged()
-			if dragging {
-				v.ratio = min(max((localWidth+dx)/available, t.Size.PaneMinLocal/available), 1-t.Size.PaneMinRemote/available)
-			}
-			if v.resizing && !dragging {
-				v.saveFilePreferences()
-			}
-			v.resizing = dragging
+			dx += uikit.DividerKeyDelta(divider, ui.KeyLeft, ui.KeyRight)
+			// The window may temporarily constrain the preferred split.
+			// Only an actual movement should replace its saved ratio.
+			resized := min(max(localWidth+dx, t.Size.PaneMinLocal), available-t.Size.PaneMinRemote)
 			if divider.DoubleClicked() {
 				v.ratio = t.Opacity.SplitDefaultRatio
-				v.saveFilePreferences()
+				v.resizing = true
+			} else if resized != localWidth {
+				v.ratio = resized / available
+				v.resizing = true
 			}
-			if divider.Shortcut(0, ui.KeyLeft) {
-				v.ratio = max(t.Size.PaneMinLocal/available, v.ratio-10/available)
-				v.saveFilePreferences()
-			}
-			if divider.Shortcut(0, ui.KeyRight) {
-				v.ratio = min(1-t.Size.PaneMinRemote/available, v.ratio+10/available)
+			if v.resizing && !dragging {
+				v.resizing = false
 				v.saveFilePreferences()
 			}
 			localWidth = min(max(available*v.ratio, t.Size.PaneMinLocal), available-t.Size.PaneMinRemote)
 			divider.Left(localWidth).Range(float64(t.Size.PaneMinLocal), float64(available-t.Size.PaneMinRemote), float64(localWidth))
 			uikit.StyleFileDivider(c, divider, dragging)
 		}
-		remoteLeft := max(progress, 0) * (localWidth + 8)
+		remoteLeft := max(progress, 0) * (localWidth + uikit.WorkspaceGap)
 		remoteTargetWidth := width
 		if target == 1 {
-			remoteTargetWidth -= localWidth + 8
+			remoteTargetWidth -= localWidth + uikit.WorkspaceGap
 		}
 		localVisible := target != 0 || !area.Settled("local-open") || v.reduceMotion(c) && opacity > 0
 		localOverlay := v.reduceMotion(c) && target == 0 && opacity > 0
 		localPane := func() {
-			x := -(1 - progress) * (localWidth + 8)
+			x := -(1 - progress) * (localWidth + uikit.WorkspaceGap)
 			if v.reduceMotion(c) {
 				x = 0
 			}
@@ -468,6 +464,8 @@ func (v *View) renderPane(c *ui.Context, session *fileSession, pane *filePaneSta
 				message = locales.T("messageReadingDirectory")
 			} else if !pane.errorText.Empty() {
 				message = pane.errorText.String()
+			} else if pane.query != "" && pane.entriesCache.total > 0 {
+				message = locales.T("messageNoMatchingResults")
 			}
 			uikit.EmptyMessage(c, message, uikit.EmptyFolder).PassThrough()
 		})
@@ -553,6 +551,7 @@ func (v *View) renderToolbar(c *ui.Context, session *fileSession, pane *filePane
 		history.Back.OnClick(func() { v.fileHistory(session, pane, -1) })
 		history.Forward.OnClick(func() { v.fileHistory(session, pane, 1) })
 		if compact {
+			pane.searchOpen = pane.searchOpen || pane.query != "" || pane.search.Focused(c)
 			v.renderSearchSlot(c, session, pane)
 			label := locales.T("messageSearchCurrentFolder")
 			if pane.searchOpen {
@@ -574,6 +573,7 @@ func (v *View) renderToolbar(c *ui.Context, session *fileSession, pane *filePane
 		} else {
 			v.renderBreadcrumbs(c, session, pane)
 			v.renderSearchInput(c, pane).Width(t.Size.FileSearchWidth)
+			pane.searchOpen = false
 		}
 		if pane.remote {
 			uikit.IconButton(c, uikit.IconSVG(uikit.IconUpload), uikit.IconButtonProps{
@@ -637,6 +637,7 @@ func (v *View) renderSearchSlot(c *ui.Context, session *fileSession, pane *fileP
 
 func (v *View) renderSearchInput(c *ui.Context, pane *filePaneState) ui.Element {
 	t := v.theme()
+	focused := pane.search.Focused(c)
 	parts := uikit.SearchField(c.Key("file-query"), &pane.query, uikit.SearchProps{
 		Variant:     uikit.SearchFilter,
 		Height:      t.Size.ControlMd,
@@ -644,6 +645,10 @@ func (v *View) renderSearchInput(c *ui.Context, pane *filePaneState) ui.Element 
 		Label:       locales.T("messageSearchCurrentFolder"),
 		Placeholder: locales.T("messageSearchFiles"),
 	})
+	// Compact mode moves the input into the breadcrumb slot, changing its UI identity.
+	if focused && !parts.Input.Focused() {
+		parts.Input.Focus()
+	}
 	return parts.Root.MinWidth(0)
 }
 
@@ -744,7 +749,7 @@ func (v *View) renderBreadcrumbs(c *ui.Context, session *fileSession, pane *file
 
 func fileTableColumns(t *theme.Theme, compact bool) []uikit.Column {
 	columns := []uikit.Column{
-		{ID: "name", Title: locales.T("commonName"), SortLabel: locales.T("messageSortByName"), MinWidth: t.Size.FileNameMinWidth, LeadingWidth: t.Size.Icon + 16, MiddleEllipsis: true, Sortable: true},
+		{ID: "name", Title: locales.T("commonName"), SortLabel: locales.T("messageSortByName"), MinWidth: t.Size.FileNameMinWidth, LeadingWidth: t.Size.Icon + t.Space.LG, MiddleEllipsis: true, Sortable: true},
 		{ID: "size", Title: locales.T("messageSize"), SortLabel: locales.T("messageSortBySize"), Width: t.Size.FileSizeWidth, MinWidth: t.Size.FileSizeWidth, Align: uikit.AlignEnd, Sortable: true, TextStyle: uikit.ColumnMetadata},
 		{ID: "modified", Title: locales.T("messageModified"), SortLabel: locales.T("messageSortByModifiedDate"), Width: t.Size.FileDateWidth, MinWidth: t.Size.FileDateWidth, Sortable: true, TextStyle: uikit.ColumnMetadata},
 		{ID: "permissions", Title: locales.T("messagePermissions"), SortLabel: locales.T("messageSortByPermissions"), Width: t.Size.FilePermissionsWidth, MinWidth: t.Size.FilePermissionsWidth, TextStyle: uikit.ColumnMonoMetadata},
@@ -954,7 +959,7 @@ func (v *View) renderStatus(c *ui.Context, session *fileSession, pane *filePaneS
 	for _, entry := range selection {
 		total += entry.size
 	}
-	count := uikit.FormatSelection(pane.entriesCache.total, len(selection), total)
+	count := uikit.FormatSelection(len(pane.entriesCache.entries), len(selection), total)
 	items := []string{}
 	source := ""
 	if !compact || !pane.remote {
@@ -1054,7 +1059,7 @@ func (v *View) handleDropTarget(c *ui.Context, element ui.Element, session *file
 			label += locales.Named("filesDropCount", "count", len(drag.entries), "size", transferBytes(total))
 		}
 		element.Children(func() {
-			uikit.DropHint(c, label, t.Size.StatusBar+12)
+			uikit.DropHint(c, label, t.Size.StatusBar+t.Space.MD)
 		})
 		return ""
 	}

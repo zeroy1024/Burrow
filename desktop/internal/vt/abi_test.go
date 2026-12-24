@@ -80,9 +80,14 @@ func TestGhosttyABIManifestContract(t *testing.T) {
 	tag, content := cell.Bits["content_tag"], cell.Bits["content"]
 	code := content.Arms["CODEPOINT"].Bits["codepoint"]
 	value, ok := m.Types["GhosttyCellContentTag"].Values["CODEPOINT"]
-	if cell.Size != 8 || !ok || value != 0 || tag.LSB != 0 || tag.Width != cellCodepointShift ||
-		content.LSB+code.LSB != cellCodepointShift || code.Width < 7 {
+	if cell.Size != 8 || !ok || value != 0 || tag.LSB != 0 || tag.Width != cellContentShift ||
+		content.LSB+code.LSB != cellContentShift || code.Width < 7 {
 		t.Fatal("packed ASCII fast path no longer matches GhosttyCell")
+	}
+	index := content.Arms["BG_COLOR_PALETTE"].Bits["index"]
+	if m.Types["GhosttyCellContentTag"].Values["BG_COLOR_PALETTE"] != cellBGPalette ||
+		content.LSB+index.LSB != cellContentShift || index.Width != 8 {
+		t.Fatal("packed background index no longer matches GhosttyCell")
 	}
 	if got, want := m.ABI.PointerSize, int(unsafe.Sizeof(uintptr(0))); got != want {
 		t.Fatalf("pointer_size = %d, want %d", got, want)

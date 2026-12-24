@@ -167,11 +167,11 @@ func (s *Shell) hideMainWindow() {
 const trayPanelRefresh = time.Second
 
 const (
-	trayPanelPadX          float32 = 22
-	trayPanelPadTop        float32 = 8
-	trayPanelPadBottom     float32 = 32
-	trayPanelAbovePadTop   float32 = 22
-	trayPanelAbovePadBot   float32 = 12
+	trayPanelPadX          float32 = theme.SpaceXXL
+	trayPanelPadTop        float32 = theme.SpaceSM
+	trayPanelPadBottom     float32 = theme.SpaceXXXL
+	trayPanelAbovePadTop   float32 = theme.SpaceXXL
+	trayPanelAbovePadBot   float32 = theme.SpaceMD
 	trayPanelDefaultHeight         = 220
 
 	trayMCPHistoryBuckets = 24
@@ -299,7 +299,7 @@ func (s *Shell) trayPanelView(c *ui.Context) {
 		Padding(padTop, trayPanelPadX, padBottom, trayPanelPadX)
 
 	card := uikit.PopoverSurface(c, ui.Column(c.Key("tray-panel-card"))).
-		Width(cardWidth).Shrink(0).Gap(uikit.PopoverInset).Label("Burrow")
+		Width(cardWidth).Shrink(0).Gap(t.Space.SM).Label("Burrow")
 
 	card.Children(func() {
 		s.trayPanelMCP(c)
@@ -423,8 +423,8 @@ func (s *Shell) trayPanelMCP(c *ui.Context) {
 			status, tone = locales.T("messageMcpServiceError"), uikit.ToneDanger
 		}
 	}
-	ui.Column(c).FillWidth().PaddingTop(uikit.PopoverInset).Gap(uikit.PopoverInset).Children(func() {
-		ui.Row(c).FillWidth().PaddingX(uikit.PopoverInset).AlignItems(ui.Center).Gap(8).Children(func() {
+	ui.Column(c).FillWidth().PaddingTop(uikit.PopoverActionInset).Gap(uikit.PopoverInset).Children(func() {
+		ui.Row(c).FillWidth().PaddingX(uikit.PopoverActionInset).AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			uikit.Text(c, locales.T("messageMcpService"), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine()
 			uikit.Badge(c, status, uikit.BadgeProps{Tone: tone, Dot: true, Size: uikit.SizeMd}).Role(ui.RoleStatus).Label(status)
 			ui.Spacer(c)
@@ -441,7 +441,7 @@ func (s *Shell) trayPanelMCP(c *ui.Context) {
 		if !running {
 			return
 		}
-		ui.Row(c).FillWidth().PaddingEnd(uikit.PopoverInset).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().PaddingEnd(uikit.PopoverActionInset).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(theme.SpaceXS).Children(func() {
 			addressCopy := uikit.CopyField(c, address, uikit.CopyFieldProps{
 				Key: "tray-mcp-address", Label: locales.T("messageCopyListeningAddress"), Plain: true,
 			})
@@ -612,19 +612,19 @@ func (s *Shell) trayPanelMCPHistory(c *ui.Context) {
 		}
 	}
 
-	height, gap := trayMCPChartHeight, float32(4)
+	height, gap := trayMCPChartHeight, t.Space.XS
 	if ready && peak == 0 {
 		height, gap = t.Size.ControlSm, 0
 	}
-	section := ui.Column(c.Key("tray-mcp-history")).FillWidth().PaddingX(uikit.PopoverInset).Gap(gap)
+	section := ui.Column(c.Key("tray-mcp-history")).FillWidth().PaddingX(uikit.PopoverActionInset).Gap(gap)
 	section.Children(func() {
 		title := locales.T("trayMcpActivity24h")
-		header := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4)
+		header := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.XS)
 		canNavigate := s.businessReady() && !s.trayPanel.closing
 		chart := ui.ButtonBase(c.Key("tray-mcp-history-chart")).FillWidth().Height(height).
 			Radius(t.Radius.ControlSm).FocusRing(false).Disabled(!canNavigate).Role(ui.RoleButton).Label(title)
 		if chart.FocusVisible() {
-			uikit.Shadow(chart, t.Shadow.ControlFocus)
+			uikit.FocusOutline(chart, t.Radius.ControlSm, t)
 		}
 		hovered := -1
 		if x, _, over := chart.PointerPosition(); ready && over && canNavigate {
@@ -660,8 +660,7 @@ func (s *Shell) trayPanelMCPHistory(c *ui.Context) {
 			s.openSectionFromTray(desktophost.SectionMCP, &auditTab)
 		}
 
-		// Leave the time labels' bottom leading inside the gap above the actions.
-		ui.Row(c).FillWidth().MarginBottom(-1.5).Justify(ui.SpaceBetween).Children(func() {
+		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
 			for _, offset := range [...]int{0, trayMCPHistoryBuckets / 2, trayMCPHistoryBuckets - 1} {
 				stamp := start.Add(time.Duration(offset) * time.Hour).Format("15:00")
 				uikit.Text(c, stamp, uikit.TextProps{Style: uikit.TextCaption2, Tone: uikit.ToneTertiary}).
@@ -684,7 +683,7 @@ func drawMCPHistoryBars(p *ui.Painter, r ui.Rect, t *theme.Theme, buckets []mcpa
 		return
 	}
 	const n = trayMCPHistoryBuckets
-	const gap float32 = 4
+	gap := t.Space.XS
 	barW := (r.W - float32(n-1)*gap) / float32(n)
 	if barW < 2 {
 		barW = 2
@@ -821,9 +820,9 @@ func (s *Shell) trayPanelTransfers(c *ui.Context) {
 	if sum.Running == 0 {
 		tone = uikit.ProgressPaused
 	}
-	ui.Column(c).FillWidth().PaddingX(uikit.PopoverInset).Gap(6).Children(func() {
+	ui.Column(c).FillWidth().PaddingX(uikit.PopoverActionInset).Gap(theme.SpaceXS).Children(func() {
 		label := locales.Named("trayTransfersInProgress", "count", len(active))
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			uikit.Text(c, label, uikit.TextProps{Style: uikit.TextFootnote}).Grow(1).SingleLine()
 			detail := strconv.Itoa(int(fraction*100)) + "%"
 			if sum.Running > 0 {

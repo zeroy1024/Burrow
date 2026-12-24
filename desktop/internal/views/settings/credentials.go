@@ -424,7 +424,7 @@ func (v *View) keySettings(c *ui.Context) {
 				c,
 				locales.T("messageNoPrivateKeysYetImportAKeyToUseItWithSshOr"),
 				uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary},
-			).Padding(9, 14)
+			).Padding(t.Space.SM, t.Space.MD)
 		}
 		for _, key := range v.keys {
 			key := key
@@ -437,7 +437,7 @@ func (v *View) keySettings(c *ui.Context) {
 			) {
 				continue
 			}
-			row := uikit.SettingsRow(c, uikit.SettingsRowProps{Key: key.ID, Gap: 12})
+			row := uikit.SettingsRow(c, uikit.SettingsRowProps{Key: key.ID, Gap: t.Space.MD})
 			if v.credentials.flashID == key.ID {
 				if v.credentials.flashAt.IsZero() {
 					v.credentials.flashAt = c.Now()
@@ -458,9 +458,9 @@ func (v *View) keySettings(c *ui.Context) {
 				uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeLg}, func() {
 					uikit.Icon(c, uikit.IconKey, uikit.IconProps{Tone: uikit.ToneMuted})
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
 					uikit.Text(c, key.Name, uikit.TextProps{Style: uikit.TextBodyStrong})
-					ui.Row(c).Gap(8).Children(func() {
+					ui.Row(c).Gap(t.Space.SM).Children(func() {
 						uikit.Text(
 							c,
 							fmt.Sprintf(locales.T("messageBits"), key.Kind, key.Bits),
@@ -487,8 +487,8 @@ func (v *View) keySettings(c *ui.Context) {
 		}
 	})
 	v.credentialGroup(c, "ssh-agent", nil, func() {
-		uikit.SettingsRow(c, uikit.SettingsRowProps{Gap: 12}).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		uikit.SettingsRow(c, uikit.SettingsRowProps{Gap: t.Space.MD}).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
 				label, tone := locales.T("messageSshAgentNotChecked"), uikit.ToneSecondary
 				if v.credentials.agentLoading {
 					label = locales.T("messageCheckingSshAgent")
@@ -566,7 +566,7 @@ func (v *View) credentialGroup(c *ui.Context, title string, actions, content fun
 			return
 		}
 	}
-	uikit.SettingsGroup(c, uikit.SettingsGroupProps{Title: title, Actions: actions}, content)
+	v.renderSettingsGroup(c, uikit.SettingsGroupProps{Title: title, Actions: actions}, content)
 }
 
 func (v *View) credentialRow(c *ui.Context, label, help string, control func()) {
@@ -574,7 +574,7 @@ func (v *View) credentialRow(c *ui.Context, label, help string, control func()) 
 		return
 	}
 	uikit.SettingsRow(c, uikit.SettingsRowProps{
-		Gap: 12, Title: label, Help: help, Control: control,
+		Gap: theme.SpaceMD, Title: label, Help: help, Control: control,
 	})
 }
 
@@ -624,7 +624,7 @@ func (v *View) credentialDialogs(c *ui.Context) {
 		Motion:     v.motion(c),
 	}
 	props.Header = func(parts uikit.ModalParts) {
-		parts.Panel.Padding(18, 24, 16).Gap(14)
+		parts.Panel.Padding(t.Space.LG, t.Space.XXL).Gap(t.Space.MD)
 		uikit.ModalHeader(c, props)
 	}
 	submit := func() {
@@ -685,7 +685,7 @@ func (v *View) credentialDialogs(c *ui.Context) {
 		if v.credentials.busy {
 			uikit.Text(c, locales.T("messageProcessing"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		}
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Space.SM).Children(func() {
 			uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{Disabled: v.credentials.busy}).
 				OnClick(parts.RequestDismiss)
 			variant := uikit.ButtonPrimary

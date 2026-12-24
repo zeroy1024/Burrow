@@ -49,6 +49,31 @@ func TestModalCmdEnterSubmitsAndClampsSmallViewport(t *testing.T) {
 	}
 }
 
+func TestModalScrollBodyFitsBetweenHeaderAndActions(t *testing.T) {
+	open := true
+	var panel, footer, viewport ui.Rect
+	var scroll ui.ScrollState
+	var limit float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		Modal(c, &open, ModalProps{Title: "Connection", Icon: IconSVG(IconServer), Motion: MotionReduce}, func(parts ModalParts) {
+			parts.ScrollBody("form", &scroll, "Fields", func() {
+				ui.Box(c).Height(1000).FillWidth()
+			})
+			actions := ModalFooter(c).Children(func() { Button(c, "Save", ButtonProps{}) })
+			panel, footer, viewport = parts.Panel.LayoutBounds(), actions.LayoutBounds(), scroll.Bounds(c)
+			limit = parts.BodyMaxHeight()
+		})
+	}, 720, 420)
+	tt.Advance(time.Second)
+	tt.Frame()
+	tt.Frame()
+	if viewport.H <= 0 || viewport.H != limit || viewport.Y+viewport.H != footer.Y ||
+		footer.Y+footer.H != panel.Y+panel.H || scroll.MaxY <= 0 {
+		t.Fatalf("panel=%v viewport=%v limit=%v footer=%v scroll range=%v", panel, viewport, limit, footer, scroll.MaxY)
+	}
+}
+
 func TestPaginationSlotsAndInteraction(t *testing.T) {
 	cases := []struct {
 		page, total int

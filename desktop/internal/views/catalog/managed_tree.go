@@ -218,7 +218,7 @@ func (v *View) managedResultTransition(c *ui.Context) ui.ElementTransition {
 }
 
 func (v *View) managedSpinner(c *ui.Context) {
-	spinner := ui.Row(c).Key("managed-spinner").FillWidth().Height(catalogHostHeight).Center()
+	spinner := ui.Row(c).Key("managed-spinner").FillWidth().Height(v.tokens().Size.CatalogRowHeight).Center()
 	started := ui.Local(spinner, "started", c.Now)
 	if remaining := v.tokens().Motion.Duration.Lift - c.Now().Sub(*started); remaining > 0 {
 		c.After(remaining)
@@ -254,7 +254,7 @@ func (v *View) managedBranch(c *ui.Context, b *managedBranch, depth int) {
 	if props.Count > 0 {
 		header.Root.Description(fmt.Sprintf(locales.T("jmsNodeCount"), props.Count))
 	}
-	header.Root.Height(catalogGroupHeight).Transition(v.managedResultTransition(c))
+	header.Root.Transition(v.managedResultTransition(c))
 	if !b.open {
 		return
 	}
@@ -269,7 +269,7 @@ func (v *View) managedBranch(c *ui.Context, b *managedBranch, depth int) {
 	if depth >= 4 {
 		indent = 0
 	}
-	ui.Column(c).Key("contents-"+b.node.ID).FillWidth().Padding(0, 0, 0, indent).Gap(catalogRowGap).
+	ui.Column(c).Key("contents-" + b.node.ID).FillWidth().PaddingStart(indent).
 		Transition(v.managedBranchTransition()).Children(func() {
 		for _, child := range b.children {
 			v.managedBranch(c, child, depth+1)
@@ -316,7 +316,7 @@ func (v *View) managedRows(c *ui.Context, items []asset.Item) {
 				uikit.SiderLogo(c, name, icon)
 			},
 		})
-		row.Root.Height(catalogHostHeight).Transition(v.managedResultTransition(c))
+		row.Root.Transition(v.managedResultTransition(c))
 		if !item.Active {
 			row.Root.Disabled(true)
 		}

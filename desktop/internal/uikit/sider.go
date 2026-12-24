@@ -114,15 +114,15 @@ func SiderHeader(c *ui.Context, props SiderHeaderProps) SiderHeaderParts {
 				Size(t.Size.ControlMd, t.Size.ControlMd).Radius(t.Radius.ControlSm)
 		}
 	}})
-	parts.Root = header.Root.Height(16+t.Size.ControlMd+10).
-		Padding(16, 12, 10, 16).Gap(0)
+	parts.Root = header.Root.Height(t.Space.MD+t.Size.ControlMd+t.Space.SM).
+		Padding(t.Space.MD, t.Space.SM, t.Space.SM, t.Space.LG).Gap(0)
 	return parts
 }
 
 func SiderFooter(c *ui.Context, icon *ui.SVG, text string) ui.Element {
 	t := theme.Current()
 
-	return ui.Row(c).Shrink(0).Gap(8).Padding(10, 16).
+	return ui.Row(c).Shrink(0).Gap(t.Space.SM).Padding(t.Space.SM, t.Space.LG).
 		BorderWidth(t.Size.Hairline, 0, 0, 0).BorderColor(Color(t.Color.Border.Subtle)).TextColor(Color(t.Color.Text.Secondary)).Children(func() {
 		Icon(c, icon, IconProps{Size: SizeSm, Tone: ToneSecondary}).PassThrough()
 		Text(c, text, TextProps{Style: TextSmall, Tone: ToneSecondary}).PassThrough()
@@ -157,7 +157,7 @@ type SiderGroupResult struct {
 func SiderGroup(c *ui.Context, props SiderGroupProps) SiderGroupResult {
 	p := theme.Current()
 	result := SiderGroupResult{props: props, Root: ui.ButtonBase(c).Key(props.Key).Height(p.Size.GroupRow).
-		Shrink(0).FillWidth().Padding(0, 8).Gap(4).Radius(p.Radius.Control).
+		Shrink(0).FillWidth().Padding(0, p.Space.SM).Gap(p.Space.XS).Radius(p.Radius.Control).
 		Label(props.Title).Expanded(*props.Open).TextColor(Color(p.Color.Text.Secondary))}
 	if !props.DeferPresentation {
 		result.Present(c, SiderGroupPresentation{})
@@ -183,7 +183,8 @@ func (result *SiderGroupResult) Present(c *ui.Context, view SiderGroupPresentati
 	result.Root.Expanded(*props.Open)
 	StyleSiderGroup(result.Root, view.Highlighted)
 	if result.Root.FocusVisible() {
-		Shadow(result.Root, theme.Current().Shadow.ControlFocus)
+		t := theme.Current()
+		FocusOutline(result.Root, t.Radius.Control, t)
 	}
 	arrow := props.Chevron
 	if arrow == nil {
@@ -211,7 +212,7 @@ func StyleSiderGroup(header ui.Element, highlighted bool) {
 		background = Color(p.Color.Accent.Tint10)
 		ringTarget = 1
 	}
-	header.Background(header.AnimateColor("header-bg", background, Tween(p.Motion.Duration.Focus)))
+	SurfaceFill(header, header.AnimateColor("header-bg", background, Tween(p.Motion.Duration.Focus)))
 	if ring := Visual(header, "header-stroke", ringTarget, p.Motion.Duration.Focus); ring > 0 {
 		ShadowOpacity(header, p.Shadow.PlaceholderAccent, ring)
 	}
@@ -297,19 +298,24 @@ type SiderRowResult struct {
 	props      SiderRowProps
 }
 
+// SiderRowBase shares geometry between hosts with transient focus and gateways
+// with persistent selection. Each list owns its own input and selection state.
+func SiderRowBase(c *ui.Context, key any) ui.Element {
+	t := theme.Current()
+	return ui.ButtonBase(c).Key(key).Height(t.Size.CatalogRowHeight).Shrink(0).FillWidth().
+		PaddingX(t.Space.SM).Gap(t.Space.SM).Radius(t.Radius.Control).
+		Role(ui.RoleListItem).TextColor(Color(t.Color.Text.Primary))
+}
+
 // SiderRow uses native focus for its transient active background, independently
 // of open sessions. The caller does not provide selection or connection state.
 func SiderRow(c *ui.Context, props SiderRowProps) SiderRowResult {
-	t := theme.Current()
-
 	rowLabel := props.Title
 	if props.Subtitle != "" {
 		rowLabel = locales.Named("uikitLabelWithDetail", "label", props.Title, "detail", props.Subtitle)
 	}
-	result := SiderRowResult{props: props, Root: ui.ButtonBase(c).Key(props.Key).
-		Height(t.Size.CatalogRowHeight).Shrink(0).FillWidth().Padding(0, 6, 0, 8).
-		Gap(siderLogoGap).Radius(t.Radius.Control).Role(ui.RoleListItem).Label(rowLabel).
-		Description(props.Subtitle).TextColor(Color(t.Color.Text.Primary))}
+	result := SiderRowResult{props: props, Root: SiderRowBase(c, props.Key).
+		Label(rowLabel).Description(props.Subtitle)}
 	if !props.DeferPresentation {
 		result.Present(c, SiderRowPresentation{})
 	}
@@ -373,12 +379,12 @@ func (result *SiderRowResult) Present(c *ui.Context, view SiderRowPresentation) 
 		}
 	}
 	shown := row.AnimateColor(key, background, animation)
-	row.Background(shown)
+	SurfaceFill(row, shown)
 	if view.Flashing {
 		ShadowOpacity(row, t.Shadow.Flash, float32(shown.A)/float32(t.Color.Accent.Tint10.A))
 	}
 	if row.FocusVisible() && !view.InteractionDisabled {
-		Shadow(row, t.Shadow.ControlFocus)
+		FocusOutline(row, t.Radius.Control, t)
 	}
 	result.Seeded = shown == background
 	if !view.InteractionDisabled {
@@ -444,7 +450,7 @@ func SiderMore(c *ui.Context, row ui.Element, props SiderMoreProps) ui.Element {
 	}
 	opacity := Visual(action, "more", target, t.Motion.Duration.Focus)
 	if props.Compact {
-		action.Absolute().Right(6).TopPercent(50).TranslatePercent(0, -50).ZIndex(1)
+		action.Absolute().Right(t.Space.SM).TopPercent(50).TranslatePercent(0, -50).ZIndex(1)
 		if props.Disabled {
 			opacity = 0
 		}
@@ -459,7 +465,7 @@ func SiderMore(c *ui.Context, row ui.Element, props SiderMoreProps) ui.Element {
 
 func siderActionWidth() float32 {
 	t := theme.Current()
-	return t.Size.ControlXs + 6 + t.Size.IconSm
+	return t.Size.ControlXs + t.Space.SM + t.Size.IconSm
 }
 
 func siderActionHovered(row ui.Element, compact bool) bool {

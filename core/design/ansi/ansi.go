@@ -149,22 +149,6 @@ func PlainText(groups ...[]Line) string {
 	return b.String()
 }
 
-// NeedsOriginalBackground reports whether any styled span depends on the
-// original terminal background for contrast.
-func NeedsOriginalBackground(lines []Line, scheme *termtheme.Scheme) bool {
-	for _, line := range lines {
-		for _, span := range line {
-			fg := span.Foreground
-			if span.Text != "" && (span.Dim || span.Reverse || span.Link != "" && scheme.Link != nil ||
-				span.Bold && scheme.Bold != nil || fg.KindValue == ColorRGB ||
-				fg.KindValue == ColorPalette && fg.IndexValue >= 16) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // State carries SGR and OSC 8 hyperlink attributes across Parse calls.
 // Copying State by value produces an independent parser snapshot.
 type State struct {

@@ -108,9 +108,9 @@ func UITheme(t *theme.Theme) *ui.Theme {
 		Inverse:        Color(t.Color.Tooltip.Bg),
 		InverseText:    Color(t.Color.Tooltip.Text),
 		Scrollbar:      Color(t.Color.Status.Scrollbar),
-		ScrollbarWidth: 6,
+		ScrollbarWidth: t.Size.ScrollbarWidth,
 		Radius:         t.Radius.Control,
-		Spacing:        4,
+		Spacing:        t.Space.XS,
 		FontSize:       t.Font.Size.Body,
 		Font:           t.Font.Family.Ui,
 	}

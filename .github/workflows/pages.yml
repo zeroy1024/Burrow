@@ -13,6 +13,10 @@ on:
       - 'docs/screenshots/readme/**'
       - 'tools/build/pages.py'
       - 'tools/build/pages-previews.go'
+      - 'tools/build/pages-tokens.go'
+      - 'core/design/theme/**'
+      - 'core/design/termtheme/scheme.go'
+      - 'core/design/termtheme/schemes/**'
       - '.github/workflows/pages.yml'
   pull_request:
     paths: *site-paths
@@ -45,6 +49,7 @@ jobs:
         shell: bash
         run: |
           bash tools/check/check-secrets.sh
+          go run tools/build/pages-tokens.go | diff -u website/tokens.css -
           for script in website/*.js; do node --check "$script"; done
           python3 -B -m unittest discover -s tools/check -p 'test_pages.py'
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/asset"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
@@ -20,7 +21,8 @@ var (
 )
 
 func JumpServerIcon(c *ui.Context) {
-	ui.Icon(c, jumpServerMark).Size(32, 32).TextColor(jumpServerColor).PassThrough()
+	size := theme.Current().Size.ExtensionIcon
+	ui.Icon(c, jumpServerMark).Size(size, size).TextColor(jumpServerColor).PassThrough()
 }
 
 func sourceKey(id string) catalogKey {
@@ -106,17 +108,18 @@ func (v *View) sourceGroup(c *ui.Context, slot catalogSlot, src asset.Source, pe
 			}
 			fade := uikit.Visual(action, "more", target, t.Motion.Duration.Focus)
 			if action.Hovered() || action.FocusVisible() {
-				action.Background(uikit.Color(t.Color.Surface.ControlStrong))
+				uikit.SurfaceFill(action, uikit.Color(t.Color.Surface.ControlStrong))
 			}
 			action.Children(func() {
-				ui.Icon(c, jumpServerMark).Size(16, 16).TextColor(ink).Opacity(1 - fade).PassThrough()
+				ui.Icon(c, jumpServerMark).Size(t.Size.Icon, t.Size.Icon).TextColor(ink).Opacity(1 - fade).PassThrough()
 				ui.Icon(c, uikit.IconSVG(uikit.IconMore)).Absolute().TopPercent(50).LeftPercent(50).
 					TranslatePercent(-50, -50).Size(t.Size.IconSm, t.Size.IconSm).
 					TextColor(uikit.Color(t.Color.Text.Secondary)).Opacity(fade).PassThrough()
 			})
 		},
 	})
-	group.Root.Padding(0, 0, 0, 8)
+	// Keep the trailing action centered on the group count column.
+	group.Root.PaddingEnd(0)
 	v.trackCatalogDrag(c, app.ScopeSSH, group.Root, slot)
 	dragging := v.state(app.ScopeSSH).catalogDrag != nil
 	group.Present(c, uikit.SiderGroupPresentation{DisableToggle: dragging})
