@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"image/color"
 	"testing"
 	"time"
 
@@ -174,27 +175,49 @@ func (m stubTrayMCPController) CallHistory(_ context.Context, start time.Time, b
 	return out, nil
 }
 
-func TestTrayPanelMCPHistoryChartHoverAndClick(t *testing.T) {
+func trayHistoryTester(t *testing.T, stub stubTrayMCPController) (*Shell, *ui.Tester) {
+	t.Helper()
 	s := bootedShellForCatalogTest(t, t.TempDir())
 	dispatch, drain := newTestUIQueue()
 	s.uiDispatch = dispatch
-
-	stub := stubTrayMCPController{running: true, today: 12}
-	stub.counts[5] = 4
-	stub.counts[15] = 9
-	stub.issues[15] = 2
 	s.mcpCtrl = stub
-	defer func() { s.mcpCtrl = nil }()
+	t.Cleanup(func() { s.mcpCtrl = nil })
 
 	width := int(theme.Current().Size.TrayPanel + 2*trayPanelPadX)
 	tt := ui.NewTester(func(c *ui.Context) {
 		drain()
 		s.trayPanelView(c)
 	}, width, 520)
-	tt.Advance(100 * time.Millisecond)
 	s.workers.Wait()
-	tt.Advance(350 * time.Millisecond)
+	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
+	return s, tt
+}
+
+func TestTrayPanelEmptyMCPHistory(t *testing.T) {
+	_, tt := trayHistoryTester(t, stubTrayMCPController{running: true})
+	chart, ok := tt.AccessByRole(ui.RoleButton, locales.T("trayMcpActivity24h"))
+	if !ok || chart.Description != locales.Named("trayMcpCallCount", "count", 0) {
+		t.Fatalf("empty chart did not load: %+v", chart)
+	}
+	r := chart.Bounds
+	if r.H != trayMCPChartHeight {
+		t.Errorf("empty chart height = %v, want %v", r.H, trayMCPChartHeight)
+	}
+	// The first zero marker should rest on the same baseline as a non-empty bar.
+	x, y := int(r.X+r.W/(2*trayMCPHistoryBuckets)), int(r.Y+r.H)-2
+	want := theme.Current().Color.Surface.ControlStrong
+	if got := color.NRGBA(tt.Image().RGBAAt(x, y)); got != want {
+		t.Errorf("empty chart baseline at (%d, %d) = %v, want %v", x, y, got, want)
+	}
+}
+
+func TestTrayPanelMCPHistoryChartHoverAndClick(t *testing.T) {
+	stub := stubTrayMCPController{running: true, today: 12}
+	stub.counts[5] = 4
+	stub.counts[15] = 9
+	stub.issues[15] = 2
+	s, tt := trayHistoryTester(t, stub)
 
 	wantTotal := locales.Named("trayMcpCallCount", "count", 13)
 	wantIssues := "· " + locales.Named("trayMcpIssueCount", "count", 2)
@@ -206,9 +229,12 @@ func TestTrayPanelMCPHistoryChartHoverAndClick(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 24h chart header")
 	}
-	chartX := headerRect.X
-	chartW := theme.Current().Size.TrayPanel - 28
-	chartY := headerRect.Y + headerRect.H + 6 + trayMCPChartHeight/2
+	chart, ok := tt.AccessByRole(ui.RoleButton, locales.T("trayMcpActivity24h"))
+	if !ok || chart.Bounds.H != trayMCPChartHeight {
+		t.Fatalf("unexpected 24h chart bounds: %+v", chart.Bounds)
+	}
+	chartX, chartW := chart.Bounds.X, chart.Bounds.W
+	chartY := chart.Bounds.Y + chart.Bounds.H/2
 
 	// Hover bucket 15 (9 calls, 2 issues) and verify header switches to per-hour detail.
 	tt.Move(chartX+(15.5/trayMCPHistoryBuckets)*chartW, chartY)

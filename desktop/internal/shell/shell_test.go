@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/core/app"
+	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	"github.com/zeroy1024/Burrow/core/domain/workspace"
 	"github.com/zeroy1024/Burrow/core/testkit"
@@ -164,11 +165,9 @@ func TestTrayPanelInsets(t *testing.T) {
 	dispatch, drain := newTestUIQueue()
 	s.uiDispatch = dispatch
 	openLabel := locales.T("messageOpenBurrow")
-	var labelWidth float32
 	tt := ui.NewTester(func(c *ui.Context) {
 		drain()
 		s.trayPanelView(c)
-		labelWidth, _ = c.MeasureText(0, ui.Span{Text: openLabel, Size: uikit.TextFont(uikit.TextBody).Size})
 	}, 360, 480)
 	s.workers.Wait()
 	tt.Advance(400 * time.Millisecond)
@@ -192,11 +191,19 @@ func TestTrayPanelInsets(t *testing.T) {
 	if !near(title.X-panel.X, pad+content) || !near(panel.X+panel.W-toggle.X-toggle.W, pad+content) {
 		t.Errorf("uneven header insets: panel=%v title=%v toggle=%v", panel, title, toggle)
 	}
+	// A full-width divider with outer margins would overflow the right edge.
+	img := tt.Image()
+	y := int(open.Y - theme.SpaceSM - theme.Current().Size.Divider/2)
+	left, right := int(title.X), int(toggle.X+toggle.W)
+	line := img.RGBAAt(left, y)
+	if line == img.RGBAAt(left-1, y) || line != img.RGBAAt(right-1, y) || line == img.RGBAAt(right, y) {
+		t.Errorf("divider does not align with header at x=[%d,%d), y=%d", left, right, y)
+	}
 	if !near(open.X-panel.X, pad) || !near(panel.X+panel.W-quit.X-quit.W, pad) {
 		t.Errorf("uneven action insets: panel=%v open=%v quit=%v", panel, open, quit)
 	}
-	if !near(open.W, labelWidth+2*content) || !near(quit.X-settings.X-settings.W, pad) {
-		t.Errorf("unexpected action spacing: label width=%v open=%v settings=%v quit=%v", labelWidth, open, settings, quit)
+	if !near(settings.X-open.X-open.W, pad) || !near(quit.X-settings.X-settings.W, pad) {
+		t.Errorf("unexpected action spacing: open=%v settings=%v quit=%v", open, settings, quit)
 	}
 	for _, button := range []ui.Rect{open, settings, quit} {
 		if !near(button.H, open.H) || !near(panel.Y+panel.H-button.Y-button.H, pad) {

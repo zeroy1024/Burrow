@@ -290,11 +290,6 @@ func (s *Shell) trayPanelView(c *ui.Context) {
 		padTop, padBottom = trayPanelAbovePadTop, trayPanelAbovePadBot
 	}
 
-	sessionCount := 0
-	if s.workspaceVisible() {
-		sessionCount = len(s.ssh.ActiveSessions())
-	}
-
 	c.Root().Background(ui.Transparent).Column().AlignItems(ui.Start).
 		Padding(padTop, trayPanelPadX, padBottom, trayPanelPadX)
 
@@ -305,11 +300,10 @@ func (s *Shell) trayPanelView(c *ui.Context) {
 		s.trayPanelMCP(c)
 		if s.workspaceVisible() {
 			s.trayPanelMCPHistory(c)
-			s.trayPanelApprovals(c)
-			s.trayPanelAgents(c)
-			s.trayPanelSessionCount(c, sessionCount)
+			s.trayPanelActivity(c)
 			s.trayPanelTransfers(c)
 		}
+		trayPanelDivider(c)
 		s.trayPanelActions(c)
 	})
 
@@ -423,8 +417,9 @@ func (s *Shell) trayPanelMCP(c *ui.Context) {
 			status, tone = locales.T("messageMcpServiceError"), uikit.ToneDanger
 		}
 	}
-	ui.Column(c).FillWidth().PaddingTop(uikit.PopoverActionInset).Gap(uikit.PopoverInset).Children(func() {
-		ui.Row(c).FillWidth().PaddingX(uikit.PopoverActionInset).AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
+	ui.Column(c).FillWidth().PaddingTop(uikit.PopoverInset).Gap(uikit.PopoverInset).Children(func() {
+		header := ui.Row(c).FillWidth().MinHeight(theme.Current().Size.Control).PaddingX(uikit.PopoverActionInset)
+		header.AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			uikit.Text(c, locales.T("messageMcpService"), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine()
 			uikit.Badge(c, status, uikit.BadgeProps{Tone: tone, Dot: true, Size: uikit.SizeMd}).Role(ui.RoleStatus).Label(status)
 			ui.Spacer(c)
@@ -454,18 +449,44 @@ func (s *Shell) trayPanelMCP(c *ui.Context) {
 	})
 }
 
-func (s *Shell) trayPanelApprovals(c *ui.Context) {
-	if s.mcpCtrl == nil {
+func trayPanelDivider(c *ui.Context) {
+	ui.Row(c).FillWidth().PaddingX(uikit.PopoverActionInset).Children(func() {
+		uikit.Divider(c).Background(uikit.Color(theme.Current().Color.Border.Raised))
+	})
+}
+
+func (s *Shell) trayPanelActivity(c *ui.Context) {
+	approvals := 0
+	if s.mcpCtrl != nil {
+		approvals = s.mcpCtrl.ApprovalCount()
+	}
+	agents := len(s.mcp.AgentSessions())
+	sessions := len(s.ssh.ActiveSessions())
+	if approvals == 0 && agents == 0 && sessions == 0 {
 		return
 	}
-	count := s.mcpCtrl.ApprovalCount()
-	if count == 0 {
-		return
-	}
+
+	trayPanelDivider(c)
+	// Each action already includes vertical space around its label.
+	ui.Column(c).FillWidth().Children(func() {
+		if approvals > 0 {
+			s.trayPanelApprovals(c, approvals)
+		}
+		if agents > 0 && s.trayPanelSummaryRow(c, "tray-agent-sessions", locales.T("trayAgentSessions"), agents) {
+			sessionsTab := mcpview.TabSessions
+			s.openSectionFromTray(desktophost.SectionMCP, &sessionsTab)
+		}
+		if sessions > 0 && s.trayPanelSummaryRow(c, "tray-active-sessions", locales.T("trayActiveSessions"), sessions) {
+			s.openSectionFromTray(desktophost.SectionSSH, nil)
+		}
+	})
+}
+
+func (s *Shell) trayPanelApprovals(c *ui.Context, count int) {
 	label := locales.T("mcpQueueOpen")
 	pending := fmt.Sprintf(locales.T("mcpQueueCount"), count)
 	review := uikit.PopoverAction(c.Key("tray-approvals"), label, s.trayPanel.closing).
-		FillWidth().Height(theme.Current().Size.BadgeSmall + 2*uikit.PopoverInset).Description(pending)
+		FillWidth().Height(theme.Current().Size.ControlLg).Description(pending)
 	review.Children(func() {
 		uikit.Badge(c, pending, uikit.BadgeProps{Tone: uikit.ToneWarning, Dot: true}).PassThrough()
 		ui.Spacer(c).PassThrough()
@@ -476,26 +497,6 @@ func (s *Shell) trayPanelApprovals(c *ui.Context) {
 		s.dismissTrayPanel()
 		s.showMainWindow()
 		s.mcp.RevealApprovals()
-	}
-}
-
-func (s *Shell) trayPanelAgents(c *ui.Context) {
-	views := s.mcp.AgentSessions()
-	if len(views) == 0 {
-		return
-	}
-	if s.trayPanelSummaryRow(c, "tray-agent-sessions", locales.T("trayAgentSessions"), len(views)) {
-		sessionsTab := mcpview.TabSessions
-		s.openSectionFromTray(desktophost.SectionMCP, &sessionsTab)
-	}
-}
-
-func (s *Shell) trayPanelSessionCount(c *ui.Context, count int) {
-	if count == 0 {
-		return
-	}
-	if s.trayPanelSummaryRow(c, "tray-active-sessions", locales.T("trayActiveSessions"), count) {
-		s.openSectionFromTray(desktophost.SectionSSH, nil)
 	}
 }
 
@@ -612,16 +613,14 @@ func (s *Shell) trayPanelMCPHistory(c *ui.Context) {
 		}
 	}
 
-	height, gap := trayMCPChartHeight, t.Space.XS
-	if ready && peak == 0 {
-		height, gap = t.Size.ControlSm, 0
-	}
-	section := ui.Column(c.Key("tray-mcp-history")).FillWidth().PaddingX(uikit.PopoverActionInset).Gap(gap)
+	trayPanelDivider(c)
+	section := ui.Column(c.Key("tray-mcp-history")).FillWidth().
+		Padding(t.Space.XS, uikit.PopoverActionInset).Gap(t.Space.MD)
 	section.Children(func() {
 		title := locales.T("trayMcpActivity24h")
 		header := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.XS)
 		canNavigate := s.businessReady() && !s.trayPanel.closing
-		chart := ui.ButtonBase(c.Key("tray-mcp-history-chart")).FillWidth().Height(height).
+		chart := ui.ButtonBase(c.Key("tray-mcp-history-chart")).FillWidth().Height(trayMCPChartHeight).
 			Radius(t.Radius.ControlSm).FocusRing(false).Disabled(!canNavigate).Role(ui.RoleButton).Label(title)
 		if chart.FocusVisible() {
 			uikit.FocusOutline(chart, t.Radius.ControlSm, t)
@@ -718,11 +717,7 @@ func drawMCPHistoryBars(p *ui.Painter, r ui.Rect, t *theme.Theme, buckets []mcpa
 			} else if dimmed {
 				col = col.Alpha(0.55)
 			}
-			y := bottom - h
-			if peak == 0 {
-				y = r.Y + (r.H-h)/2
-			}
-			p.Fill(ui.Rect{X: x, Y: y, W: barW, H: h}, col, h/2)
+			p.Fill(ui.Rect{X: x, Y: bottom - h, W: barW, H: h}, col, h/2)
 			continue
 		}
 
@@ -820,7 +815,8 @@ func (s *Shell) trayPanelTransfers(c *ui.Context) {
 	if sum.Running == 0 {
 		tone = uikit.ProgressPaused
 	}
-	ui.Column(c).FillWidth().PaddingX(uikit.PopoverActionInset).Gap(theme.SpaceXS).Children(func() {
+	trayPanelDivider(c)
+	ui.Column(c).FillWidth().Padding(theme.SpaceXS, uikit.PopoverActionInset).Gap(theme.SpaceMD).Children(func() {
 		label := locales.Named("trayTransfersInProgress", "count", len(active))
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			uikit.Text(c, label, uikit.TextProps{Style: uikit.TextFootnote}).Grow(1).SingleLine()
@@ -841,14 +837,13 @@ func (s *Shell) trayPanelActions(c *ui.Context) {
 	ui.Row(c).FillWidth().Gap(uikit.PopoverInset).AlignItems(ui.Center).Children(func() {
 		label := locales.T("messageOpenBurrow")
 		open := uikit.PopoverAction(c.Key("tray-open"), label, s.trayPanel.closing)
-		open.Height(theme.Current().Size.ControlSm).Children(func() {
+		open.Grow(1).Height(theme.Current().Size.ControlSm).Children(func() {
 			uikit.Text(c, label, uikit.TextProps{Style: uikit.TextBody}).SingleLine().Top(-0.5).PassThrough()
 		})
 		if open.Clicked() && !s.trayPanel.closing {
 			s.dismissTrayPanel()
 			s.showMainWindow()
 		}
-		ui.Spacer(c)
 		if uikit.IconButton(c, uikit.IconSettings, uikit.IconButtonProps{
 			Key: "tray-settings", Label: locales.T("settingsTitle"),
 			Disabled: !s.businessReady() || s.trayPanel.closing, Variant: uikit.IconOnPopup, Size: uikit.SizeSm,
