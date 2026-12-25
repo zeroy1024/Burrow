@@ -86,7 +86,7 @@ Linux requires GTK 3 and works without WebKitGTK. macOS previews are self-signed
 
 ## Architecture
 
-The [desktop app](desktop/) uses MyGo and Ghostty VT. It shares a [Go application layer](core/app/) with the [local MCP server](core/mcp/). This layer coordinates connections, transfers, monitoring, desktops and JumpServer. Protocols share gateway routing through [conn](core/internal/service/conn/). The mobile directories are placeholders.
+The [desktop app](desktop/) uses MyGo and Ghostty VT. It shares a [Go application layer](core/app/) and [agent tools](core/app/agenttools/) with the [local MCP server](desktop/internal/mcp/). This layer coordinates connections, transfers, monitoring, desktops and JumpServer. Protocols share gateway routing through [conn](core/internal/service/conn/). The mobile directories are placeholders.
 
 ![Desktop and MCP entry points, the app layer, six services, protocols and storage](docs/architecture.svg)
 

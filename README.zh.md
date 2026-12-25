@@ -86,7 +86,7 @@ Linux 需要 GTK 3，无需 WebKitGTK。macOS 预览版使用自签名，未经 
 
 ## 项目架构
 
-[桌面端](desktop/)使用 MyGo 和 Ghostty VT。[本机 MCP 服务](core/mcp/)与桌面端共享 [Go 应用层](core/app/)，由它协调连接、传输、监控、远程桌面和 JumpServer。各协议通过 [conn](core/internal/service/conn/) 使用统一的网关路由。移动端目录仅为预留。
+[桌面端](desktop/)使用 MyGo 和 Ghostty VT。[本机 MCP 服务](desktop/internal/mcp/)与桌面端共享 [Go 应用层](core/app/)及 [Agent 工具层](core/app/agenttools/)，由它协调连接、传输、监控、远程桌面和 JumpServer。各协议通过 [conn](core/internal/service/conn/) 使用统一的网关路由。移动端目录仅为预留。
 
 ![桌面与 MCP 入口、共享应用层、六项服务及底层协议和存储](docs/architecture.zh.svg)
 
