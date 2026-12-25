@@ -52,10 +52,10 @@ async function test(name, run) {
 await test('Desktop spacing, nested corners and list density survive scene and theme changes', () => {
   const desktop = getComputedStyle($('#burrow-win'));
   const token = name => parseFloat(desktop.getPropertyValue('--' + name));
-  function checkInset(outer, inner) {
+  function checkInset(outer, inner, insetToken = 'space-xs') {
     const panel = getComputedStyle($(outer));
     const child = getComputedStyle($(inner));
-    const inset = token('space-xs');
+    const inset = token(insetToken);
     check(['Top','Right','Bottom','Left'].every(side => parseFloat(panel['padding' + side]) === inset), outer + ' uneven inset');
     check(parseFloat(child.borderTopLeftRadius) === parseFloat(panel.borderTopLeftRadius) - inset, inner + ' corner mismatch');
   }
@@ -63,14 +63,14 @@ await test('Desktop spacing, nested corners and list density survive scene and t
     const [a, b] = all(selector);
     return b.offsetTop - a.offsetTop;
   };
-  check(token('space-xs') === 4 && token('space-sm') === 8, 'desktop spacing scale not loaded');
+  check(token('space-xxs') === 2 && token('space-xs') === 4 && token('space-sm') === 8, 'desktop spacing scale not loaded');
   check(pitch('#bw-host-tree [data-bhost]') === 40, 'host row density');
   check($('.bw-split-handle').offsetWidth === token('space-sm'), 'split gutter');
   click('#bw-add-host');
   checkInset('.bw-popup', '.bw-popup > button');
   scene('files');
   check(pitch('#bw-local-list [data-frow]') === 32, 'file row density');
-  checkInset('.bw-filters', '#bq-glide');
+  checkInset('.bw-filters', '#bq-glide', 'space-xxs');
   check($('.bw-filters').offsetHeight === 24, 'transfer filter height');
   const light = desktop.getPropertyValue('--bw-card');
   click('#theme-btn');
@@ -82,7 +82,7 @@ await test('Desktop spacing, nested corners and list density survive scene and t
     const colors = card.querySelectorAll('.bw-ansi-bar i');
     check(colors.length === 8 && [...colors].every(s => s.style.backgroundColor), 'missing terminal palette');
   }
-  checkInset('.bw-seg', '.bw-seg button');
+  checkInset('.bw-seg', '.bw-seg button', 'space-xxs');
   check($('.bw-seg').offsetHeight === token('size-control'), 'segment track height');
   click('#theme-btn');
   click('[data-bscheme="2"]');
@@ -158,7 +158,7 @@ await test('Narrow workspaces keep tabs aligned and reserve room for the remote 
     win.style.width = '1120px';
     scene('forward');
     win.style.setProperty('--sider-width', '320px');
-    await until(() => $('#bw-fwd-card').offsetHeight === 192, 'three forwarding rules should fit');
+    await until(() => $('#bw-fwd-card').offsetHeight === 188, 'three forwarding rules should fit');
     check($('#bw-ssh-sider').offsetWidth < 320, 'monitor failed to constrain the sidebar');
     const left = selector => $(selector).getBoundingClientRect().left;
     await until(() => Math.abs(left('#bw-tabs .bw-tab') - left('.bw-ssh-col')) < 1, 'misaligned tabs');
@@ -344,7 +344,7 @@ await test('Terminal metrics follow the pane and the font preview', async () => 
   await checkGrid(8, 24, 29);
   scene('forward');
   const body = $('#bw-pane-1 .bw-term-body');
-  await until(() => $('#bw-fwd-card').offsetHeight === 192, 'forwarding layout did not settle');
+  await until(() => $('#bw-fwd-card').offsetHeight === 188, 'forwarding layout did not settle');
   check($('.bw-log-line span:nth-child(3)').offsetWidth > 100 && body.scrollWidth <= body.clientWidth, 'large text clipped the request path');
 });
 
@@ -353,13 +353,13 @@ await test('Keyboard separators use desktop steps and preserve one file row', as
   press($('#bw-ssh-sider + .bw-sider-grip'), 'ArrowRight');
   check($('#bw-ssh-sider').offsetWidth === before + 10, 'sidebar step');
   scene('forward');
-  await until(() => $('#bw-fwd-card').offsetHeight === 192, 'forward panel height');
+  await until(() => $('#bw-fwd-card').offsetHeight === 188, 'forward panel height');
   check($('#bs-os-tile svg').getBoundingClientRect().width > 0 && $('#bs-os-tile').offsetWidth === 16 && !$('#bs-os-tile.bw-os-tile'), 'status glyph has a tile');
   const grip = $('#bw-fwd-handle');
   check(grip.offsetHeight === 8 && grip.offsetTop + grip.offsetHeight === $('#bw-fwd-card').offsetTop &&
-    $('.bw-fwd-head').offsetHeight === 42 && $('#bw-fwd-close').offsetHeight === 24, 'forward divider took up header space');
+    $('.bw-fwd-head').offsetHeight === 44 && $('#bw-fwd-close').offsetHeight === 24, 'forward divider took up header space');
   for (let i = 0; i < 10; i++) press(grip, 'ArrowUp');
-  await until(() => $('#bw-fwd-card').offsetHeight === 292, 'repeat lost forward panel steps');
+  await until(() => $('#bw-fwd-card').offsetHeight === 288, 'repeat lost forward panel steps');
   scene('files');
   const local = $('#bf-card-local').offsetWidth;
   press($('#bf-split'), 'ArrowLeft');
@@ -369,7 +369,7 @@ await test('Keyboard separators use desktop steps and preserve one file row', as
   for (let i = 0; i < 10; i++) press(resize, 'ArrowUp');
   await until(() => dock.offsetHeight === height + 100, 'repeat lost transfer panel steps');
   for (let i = 0; i < 100; i++) press(resize, 'ArrowUp');
-  await until(() => $('.bw-fp-grid').offsetHeight === 44 + 30 + 28 + 34, 'transfer panel obscured the first file');
+  await until(() => $('.bw-fp-grid').offsetHeight === 44 + 30 + 28 + 32, 'transfer panel obscured the first file');
 });
 
 await test('Blocked resize attempts preserve sidebar, split and dock preferences', async () => {
@@ -383,7 +383,7 @@ await test('Blocked resize attempts preserve sidebar, split and dock preferences
     grow(grip, 'ArrowRight', 10);
     scene('forward');
     const ssh = $('.bw-split-handle'), fwd = $('#bw-fwd-card');
-    await until(() => fwd.offsetHeight === 192 && sidebar.offsetWidth === 320 &&
+    await until(() => fwd.offsetHeight === 188 && sidebar.offsetWidth === 320 &&
       !$('#bw-stats-card').getAnimations().length, 'forward view did not settle');
     // With reduced motion the monitor appears immediately, before ResizeObserver positions the divider.
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -391,17 +391,17 @@ await test('Blocked resize attempts preserve sidebar, split and dock preferences
     press(ssh, 'ArrowRight');
     check(ssh.offsetLeft === initial + 8, 'SSH split step');
     grow($('#bw-fwd-handle'), 'ArrowUp', 20);
-    await until(() => fwd.offsetHeight === 392 && !fwd.getAnimations().length, 'forward height did not settle');
+    await until(() => fwd.offsetHeight === 388 && !fwd.getAnimations().length, 'forward height did not settle');
     const wantedSplit = ssh.offsetLeft;
     win.style.width = '1120px';
     win.style.height = '460px';
-    await until(() => sidebar.offsetWidth < 320 && fwd.offsetHeight < 392 && ssh.offsetLeft === 280, 'SSH temporary limits not applied');
+    await until(() => sidebar.offsetWidth < 320 && fwd.offsetHeight < 388 && ssh.offsetLeft === 280, 'SSH temporary limits not applied');
     press(grip, 'ArrowRight');
     press(ssh, 'ArrowRight');
     press($('#bw-fwd-handle'), 'ArrowUp');
     win.style.width = '1440px';
     win.style.height = '780px';
-    await until(() => sidebar.offsetWidth === 320 && fwd.offsetHeight === 392 && ssh.offsetLeft === wantedSplit, 'blocked resize replaced SSH preferences');
+    await until(() => sidebar.offsetWidth === 320 && fwd.offsetHeight === 388 && ssh.offsetLeft === wantedSplit, 'blocked resize replaced SSH preferences');
     win.style.width = '1120px';
     await until(() => ssh.offsetLeft === 280, 'divider did not reach its minimum');
     ssh.dispatchEvent(new frame.contentWindow.MouseEvent('dblclick', {bubbles:true}));
