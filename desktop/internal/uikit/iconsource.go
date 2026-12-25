@@ -241,25 +241,46 @@ type IconTileProps struct {
 	Background color.NRGBA
 }
 
+// tileRadius maps an icon tile's side length to a consistent corner radius
+// across IconTile, OsLogo, ProtocolIcon, and SiderLogo.
+func tileRadius(t *theme.Theme, tile float32) float32 {
+	switch {
+	case tile <= t.Size.BadgeSmall:
+		return t.Radius.Chip
+	case tile <= t.Size.OsLogo:
+		return t.Radius.ControlSm
+	default:
+		return t.Radius.Control
+	}
+}
+
 func iconTileMetrics(kind Size) (float32, float32) {
 	t := theme.Current()
-	size, radius := t.Size.Control, t.Radius.Control
+	size := t.Size.Control
 	switch kind {
 	case SizeXs, SizeSm:
-		size, radius = t.Size.ControlSm, t.Radius.ControlSm
+		size = t.Size.ControlSm
 	case SizeLg:
-		size, radius = t.Size.ModalIconTile, t.Radius.RailButton
+		size = t.Size.ModalIconTile
 	}
-	return size, radius
+	return size, tileRadius(t, size)
 }
+
+// Optical leading offsets for aligning two-line text columns with adjacent icon tiles.
+const (
+	iconLabelAboveSm float32 = 3
+	iconLabelBelowSm float32 = 2
+	iconLabelAboveLg float32 = 4
+	iconLabelBelowLg float32 = 2.5
+)
 
 // IconLabelColumn aligns the visible text with the tile, allowing for the
 // leading above the title and below the subtitle. Wrapped text can grow.
 func IconLabelColumn(c *ui.Context, size Size) ui.Element {
 	height, _ := iconTileMetrics(size)
-	above, below := float32(3), float32(2)
+	above, below := iconLabelAboveSm, iconLabelBelowSm
 	if size == SizeLg {
-		above, below = 4, 2.5
+		above, below = iconLabelAboveLg, iconLabelBelowLg
 	}
 	return ui.Column(c).Grow(1).MinWidth(0).MinHeight(height+above+below).
 		Margin(-above, 0, -below, 0).Justify(ui.SpaceBetween)

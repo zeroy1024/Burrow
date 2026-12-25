@@ -41,7 +41,7 @@ func TransferDockGrip(c *ui.Context, divider ui.Element, active bool) {
 
 func TransferHeader(c *ui.Context) ui.Element {
 	t := theme.Current()
-	return ui.Row(c).Height(t.Size.DockHeader).Shrink(0).PaddingX(t.Space.SM).Gap(t.Space.SM).AlignItems(ui.Center)
+	return ui.Row(c).Height(t.Size.DockHeader).Shrink(0).PaddingX(t.Space.LG).Gap(t.Space.SM).AlignItems(ui.Center)
 }
 
 func TransferHeaderTitle(c *ui.Context, title string, icon *ui.SVG) {
@@ -76,7 +76,7 @@ func transferRowShell(c *ui.Context, props transferRowProps) ui.Element {
 	t := theme.Current()
 
 	row := ui.Row(c).Key(props.Key).Height(t.Size.DockRow).Shrink(0).FillWidth().PaddingX(t.Space.MD).
-		Gap(t.Space.SM).AlignItems(ui.Center).Radius(t.Radius.ControlSm)
+		Gap(t.Space.SM).AlignItems(ui.Center).Radius(theme.InsetRadius(t.Radius.Card, t.Space.XS))
 	if props.Zebra {
 		SurfaceFill(row, Color(t.Color.Surface.Zebra))
 	}

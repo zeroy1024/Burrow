@@ -368,7 +368,7 @@ func menuPopup(c *ui.Context, anchor ui.Element, open *bool, entries []MenuEntry
 		if submenu {
 			viewport = ui.Scroll(c).MaxHeight(max(0, height-t.Space.XXL)).MinHeight(0).FillWidth()
 		} else if point != nil {
-			room := max(point.Y, height-point.Y) - 12
+			room := max(point.Y, height-point.Y) - t.Space.MD
 			viewport = ui.Scroll(c).MaxHeight(max(0, room)).MinHeight(0).FillWidth()
 		} else {
 			viewport = SelectPopupViewport(c, anchor, panel)
@@ -717,7 +717,7 @@ func MultiSelect[T comparable](c *ui.Context, selected *[]T, options []Option[T]
 				Shrink(0).TextColor(Color(t.Color.Danger.Text)).PassThrough()
 		}
 		toggle = IconButton(c, IconChevronDown, IconButtonProps{
-			Key: "options", Label: props.Label, Size: SizeXs, Disabled: props.Disabled, ControlInset: t.Space.XS,
+			Key: "options", Label: props.Label, Size: SizeSm, Disabled: props.Disabled, ControlInset: t.Space.XXS,
 		}).Shrink(0)
 	})
 	if remove >= 0 {

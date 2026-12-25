@@ -95,7 +95,7 @@ func (v *View) Render(c *ui.Context) {
 
 func (v *View) serviceBarRow(c *ui.Context) {
 	t := v.theme()
-	ui.Row(c).Key("mcp-service-bar").FillWidth().Shrink(0).Padding(t.Space.SM, t.Space.LG).
+	ui.Row(c).Key("mcp-service-bar").FillWidth().Shrink(0).Padding(t.Space.MD, t.Space.LG).
 		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).
 		AlignItems(ui.Center).Gap(t.Space.MD).Wrap().Children(func() {
 		running := v.state.running
@@ -143,7 +143,7 @@ func (v *View) serviceBarRow(c *ui.Context) {
 func (v *View) tabBarRow(c *ui.Context) {
 	auditCount := v.state.auditTotal
 	activeKeys := v.state.activeKeyCount()
-	ui.Row(c).Key("mcp-tab-bar").FillWidth().Shrink(0).Padding(theme.SpaceSM, theme.SpaceLG).AlignItems(ui.Center).Gap(theme.SpaceSM).Wrap().Children(func() {
+	ui.Row(c).Key("mcp-tab-bar").FillWidth().Shrink(0).Padding(theme.SpaceMD, theme.SpaceLG).AlignItems(ui.Center).Gap(theme.SpaceSM).Wrap().Children(func() {
 		uikit.Segmented(c, &v.state.activeTab, []uikit.SegItem{
 			{Label: locales.T("messageAccessKeys"), Icon: uikit.IconKey, Count: &activeKeys},
 			{Label: locales.T("messageAuditLog"), Icon: uikit.IconDocument, Count: &auditCount},
@@ -203,7 +203,7 @@ func (v *View) keysTab(c *ui.Context) {
 	columns := mcpKeyColumns(t)
 	ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		props := uikit.TableViewportProps{
-			Label: locales.T("messageAccessKeyList"), MinWidth: t.Size.McpTableMinWidth, PaddingY: t.Space.SM,
+			Label: locales.T("messageAccessKeyList"), MinWidth: t.Size.McpTableMinWidth, PaddingY: t.Space.XS,
 			Header: func() { uikit.TableHeaderRow(c, columns) },
 		}
 		if len(ordered) == 0 {
@@ -306,7 +306,7 @@ func (v *View) auditTab(c *ui.Context) {
 	columns := mcpAuditColumns(t)
 	ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		props := uikit.TableViewportProps{
-			Label: locales.T("messageAuditLog"), MinWidth: t.Size.McpTableMinWidth, PaddingY: t.Space.SM,
+			Label: locales.T("messageAuditLog"), MinWidth: t.Size.McpTableMinWidth, PaddingY: t.Space.XS,
 			Header: func() {
 				uikit.TableToolbar(c).Children(func() {
 					ui.Row(c).FillWidth().Gap(t.Space.SM).Wrap().Children(func() {
@@ -456,7 +456,7 @@ func (v *View) auditDrawer(c *ui.Context, width float32) {
 	}
 	t := v.theme()
 	panel := uikit.SidePanel(c, uikit.SidePanelProps{
-		Title: locales.T("messageOperationDetails"), Width: width, Scroll: &v.state.drawerScroll, ContentPaddingX: t.Space.LG,
+		Title: locales.T("messageOperationDetails"), Width: width, Scroll: &v.state.drawerScroll, ContentPaddingX: t.Space.LG, ContentPaddingY: t.Space.LG,
 		Header: func() bool {
 			closed := false
 			ui.Row(c).FillWidth().Height(t.Size.PanelHeader).PaddingX(t.Space.LG).
@@ -479,7 +479,7 @@ func (v *View) auditDrawer(c *ui.Context, width float32) {
 			return closed
 		},
 	}, func() {
-		ui.Column(c).FillWidth().Padding(t.Space.MD, 0).Gap(t.Space.MD).Children(func() {
+		ui.Column(c).FillWidth().Gap(t.Space.MD).Children(func() {
 			uikit.Text(c, locales.T("messageDetails"), uikit.TextProps{Style: uikit.TextBodyStrong})
 			kvs := []uikit.KV{
 				{Key: locales.T("messageKeyName"), Render: func() {

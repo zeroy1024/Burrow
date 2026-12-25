@@ -327,7 +327,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 				}
 				if IconButton(c, IconClose, IconButtonProps{
 					Key: props.CloseKey, Label: closeLabel, Size: SizeSm, Disabled: dismissDisabled,
-				}).Absolute().Top(t.Space.LG).Right(t.Space.LG).Clicked() {
+				}).Absolute().Top(t.Space.LG).Right(t.Space.XXL).Clicked() {
 					parts.RequestDismiss()
 				}
 			}
@@ -382,7 +382,7 @@ func Modal(c *ui.Context, open *bool, props ModalProps, body func(ModalParts)) M
 // Reserve the close button's hit area and one gap even when a subtitle wraps.
 func ModalHeaderRow(c *ui.Context) ui.Element {
 	t := theme.Current()
-	end := t.Space.LG + t.Size.ControlSm + t.Space.SM
+	end := t.Space.XXL + t.Size.ControlSm + t.Space.SM
 	return ui.Row(c).FillWidth().Shrink(0).Padding(t.Space.LG, end, t.Space.LG, t.Space.XXL).
 		Gap(t.Space.MD).AlignItems(ui.Center)
 }

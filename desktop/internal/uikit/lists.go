@@ -130,12 +130,12 @@ func TableViewport(c *ui.Context, scroll *ui.ScrollState, props TableViewportPro
 }
 
 // tableViewportInset is the side padding TableViewport keeps around its rows.
-func tableViewportInset(t *theme.Theme) float32 { return t.Space.SM }
+func tableViewportInset(t *theme.Theme) float32 { return t.Space.XS }
 
 // TableToolbar holds a TableViewport table's filters above its column header.
 func TableToolbar(c *ui.Context) ui.Element {
 	t := theme.Current()
-	return ui.Column(c).FillWidth().Shrink(0).Padding(t.Space.SM, t.Space.LG).Gap(t.Space.SM).
+	return ui.Column(c).FillWidth().Shrink(0).Padding(t.Space.MD, t.Space.LG).Gap(t.Space.SM).
 		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(Color(t.Color.Border.Divider))
 }
 
@@ -146,7 +146,7 @@ func TableHeaderRow(c *ui.Context, columns []Column) ui.Element {
 	t := theme.Current()
 
 	return ui.Row(c).FillWidth().Height(t.Size.ListRow).Shrink(0).Role(ui.RoleRow).
-		PaddingX(tableViewportInset(t)+t.Space.SM).Gap(t.Space.LG).
+		PaddingX(tableViewportInset(t)+t.Space.MD).Gap(t.Space.LG).
 		BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(Color(t.Color.Border.Divider)).Children(func() {
 		for _, column := range columns {
 			TableCell(c, column).Role(ui.RoleColumnHeader).Label(column.Title).Children(func() {
@@ -288,7 +288,7 @@ func DataTable(
 			if props.DropTarget != nil && props.DropTarget(index) {
 				element.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 					DrawDropIndicator(painter, rect, DropIndicatorProps{Background: Color(t.Color.Accent.Tint06),
-						Border: Color(t.Color.Accent.Indicator).Alpha(DropBorderAlpha), Radius: t.Radius.ControlSm, BorderWidth: 1.25})
+						Border: Color(t.Color.Accent.Indicator).Alpha(DropBorderAlpha), Radius: theme.InsetRadius(t.Radius.Card, tableViewportInset(t)), BorderWidth: 1.25})
 				})
 			}
 		})
@@ -334,7 +334,7 @@ func DataTable(
 // Both the virtual rows and the scrolled backdrop use the same column
 // gutters and row insets. The viewport adds its own inset on either side.
 func tableWidthExtras(t *theme.Theme, columns int) float32 {
-	return 2*t.Space.SM + float32(max(0, columns-1))*t.Space.LG
+	return 2*t.Space.MD + float32(max(0, columns-1))*t.Space.LG
 }
 
 func resolveColumnWidths(columns []Column, stored map[string]float32, available float32) []float32 {
@@ -660,9 +660,9 @@ func paintTableBackdrop(c *ui.Context, parts TableParts, scroll *ui.ScrollState,
 								background, ink = Color(t.Color.State.SelectedAccent), Color(t.Color.Text.SelectedAccent)
 							}
 						}
-						FillRounded(p, row, background, t.Radius.ControlSm)
+						FillRounded(p, row, background, theme.InsetRadius(t.Radius.Card, tableViewportInset(t)))
 						data := props.Backdrop(index)
-						x := row.X + t.Space.SM
+						x := row.X + t.Space.MD
 						if data.Leading != nil {
 							data.Leading(p, ui.Rect{X: x, Y: row.Y + (height-t.Size.Icon)/2, W: t.Size.Icon, H: t.Size.Icon})
 						}
@@ -729,7 +729,7 @@ func SortHeader(c *ui.Context, props SortHeaderProps) SortHeaderParts {
 	t := theme.Current()
 	parts := SortHeaderParts{Buttons: make([]ui.Element, len(props.Columns))}
 	widths := resolveColumnWidths(props.Columns, props.State.List.Columns.Widths, props.Width-2*tableViewportInset(t))
-	parts.Root = ui.Row(c).Height(t.Size.ListRow).PaddingX(tableViewportInset(t) + t.Space.SM).
+	parts.Root = ui.Row(c).Height(t.Size.ListRow).PaddingX(tableViewportInset(t) + t.Space.MD).
 		Gap(t.Space.LG).FillWidth().Background(Color(t.Color.Surface.Card)).Role(ui.RoleRow)
 	if props.Translucent {
 		parts.Root.Background(ui.Transparent)
@@ -881,14 +881,14 @@ func ListRowWithText(c *ui.Context, props ListRowProps) (ui.Element, func(*ui.Co
 func listRow(c *ui.Context, props ListRowProps) (ui.Element, color.NRGBA) {
 	t := theme.Current()
 
-	gap, radius, role := t.Space.SM, t.Radius.ControlSm, ui.RoleListItem
+	gap, radius, paddingX, role := t.Space.SM, theme.InsetRadius(t.Radius.Card, tableViewportInset(t)), t.Space.MD, ui.RoleListItem
 	if props.Table {
 		gap, role = t.Space.LG, ui.RoleRow
 	}
 	if props.OnPopup {
-		radius = theme.InsetRadius(t.Radius.Popover, PopoverInset)
+		radius, paddingX = theme.InsetRadius(t.Radius.Popover, PopoverInset), PopoverActionInset
 	}
-	row := ui.Row(c).Key(props.Key).FillWidth().Shrink(0).Padding(props.PaddingY, t.Space.SM).Gap(gap).Radius(radius).
+	row := ui.Row(c).Key(props.Key).FillWidth().Shrink(0).Padding(props.PaddingY, paddingX).Gap(gap).Radius(radius).
 		Label(props.Label).Role(role).Selected(props.Selected)
 	if props.PaddingY > 0 {
 		row.MinHeight(t.Size.ListRow)

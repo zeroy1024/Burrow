@@ -201,7 +201,7 @@ func (v *View) serverStatus(c *ui.Context) {
 				uptime = statusMetrics(c, t, monitorSnap, fresh, reduced)
 			}
 			statusFacts(c, facts, systemName, factsMessage, uptime)
-			ui.Box(c).Height(t.Space.SM)
+			ui.Box(c).Height(t.Space.LG)
 		})
 	})
 }

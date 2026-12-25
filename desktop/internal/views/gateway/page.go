@@ -206,7 +206,7 @@ func (v *View) Render(c *ui.Context) {
 }
 
 func (v *View) gatewayDefaultBar(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap app.CatalogSnapshot, liveGateways map[string]bool) {
-	uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-default-bar").FillWidth().Shrink(0).Padding(t.Space.SM, t.Space.LG).Children(func() {
+	uikit.Card(c, env.CardProps(c, uikit.CardDefault)).Key("gateway-default-bar").FillWidth().Shrink(0).Padding(t.Space.MD, t.Space.LG).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(t.Space.MD).Shrink(0).Children(func() {
 				uikit.Icon(c, routeIcon, uikit.IconProps{Tone: uikit.ToneSecondary})
@@ -317,7 +317,7 @@ func (v *View) gatewayListBody(c *ui.Context, env host.ThemeEnv, t *theme.Theme,
 		"easytier":  locales.T("meshEasyTitle"), "zerotier": locales.T("meshZeroTitle"), "tailscale": locales.T("meshTailTitle"),
 	}
 	scrollViewport(c, "gateway-list-viewport", "gateway-list-scroll", &v.listScroll, locales.T("messageGatewayListScrollbar"), func(content ui.Element) {
-		content.Padding(t.Space.XS, t.Space.SM).Children(func() {
+		content.Padding(uikit.SiderListInset).Children(func() {
 			ui.Column(c).FillWidth().Children(func() {
 				shown := 0
 				for _, kind := range gatewayKinds {
@@ -374,7 +374,7 @@ func (v *View) gatewayRow(c *ui.Context, env host.ThemeEnv, t *theme.Theme, snap
 	}
 	uikit.SurfaceFill(row, row.AnimateColor("row-bg", background, uikit.Tween(t.Motion.Duration.Focus)))
 	if row.FocusVisible() {
-		uikit.FocusOutline(row, t.Radius.Control, t)
+		uikit.FocusOutline(row, theme.InsetRadius(t.Radius.Card, uikit.SiderListInset), t)
 	}
 	if row.Clicked() {
 		v.selectGateway(g.ID)
@@ -721,9 +721,9 @@ func (v *View) gatewayTestStrip(c *ui.Context, env host.ThemeEnv, t *theme.Theme
 	})
 }
 
-func gatewayChip(row ui.Element, t *theme.Theme, border float32) ui.Element {
+func gatewayChip(row ui.Element, t *theme.Theme, border, radius float32) ui.Element {
 	return row.Height(t.Size.ControlSm).Padding(0, t.Space.SM-border, 0, t.Space.XS-border).Gap(t.Space.XS).
-		Radius(theme.InsetRadius(t.Radius.Card, t.Space.XS)).AlignItems(ui.Center)
+		Radius(radius).AlignItems(ui.Center)
 }
 
 func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnapshot, g app.GatewayRecord) {
@@ -735,10 +735,10 @@ func (v *View) gatewayFacts(c *ui.Context, t *theme.Theme, snap app.CatalogSnaps
 	tile, glyph := t.Size.Icon, t.Size.IconXs
 	chip := func(key string, leading func(), label string, open func()) func() {
 		return func() {
-			button := gatewayChip(ui.ButtonBase(c).Key(key), t, 0).Label(label).FocusRing(false)
+			button := gatewayChip(ui.ButtonBase(c).Key(key), t, 0, t.Radius.ControlSm).Label(label).FocusRing(false)
 			uikit.SurfaceFill(button, uikit.ControlFill(t, button, uikit.Color(t.Color.Surface.Control)))
 			if button.FocusVisible() {
-				uikit.FocusOutline(button, theme.InsetRadius(t.Radius.Card, t.Space.XS), t)
+				uikit.FocusOutline(button, t.Radius.ControlSm, t)
 			}
 			button.OnClick(open).Children(func() {
 				leading()
@@ -927,7 +927,7 @@ func (v *View) gatewayReferenceRow(c *ui.Context, t *theme.Theme, snap app.Catal
 	}
 	row.FillWidth().Shrink(0).Height(t.Size.ControlSm + 2*t.Space.XS).PaddingX(t.Space.XS).Gap(t.Space.SM).Radius(rowRadius).
 		AlignItems(ui.Center).Description(ref.detail).Children(func() {
-		box, glyph, radius := t.Size.ControlSm, t.Size.IconXs, theme.InsetRadius(rowRadius, t.Space.XS)
+		box, glyph, radius := t.Size.ControlSm, t.Size.IconXs, t.Radius.ControlSm
 		switch ref.kind {
 		case gatewayRefDefault:
 			gatewayTile(c, t, routeIcon, color.NRGBA{}, box, glyph, radius)

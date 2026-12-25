@@ -1032,14 +1032,14 @@ func (v *View) handleDropTarget(c *ui.Context, element ui.Element, session *file
 			uikit.DrawDropIndicator(p, box, uikit.DropIndicatorProps{
 				Background:  uikit.Color(t.Color.Accent.Tint035),
 				Border:      uikit.Color(t.Color.Accent.Indicator).Alpha(uikit.DropBorderAlpha),
-				Radius:      t.Radius.Card,
+				Radius:      theme.InsetRadius(t.Radius.Card, inset),
 				BorderWidth: t.Size.FocusRing,
 			})
 		} else {
 			uikit.DrawDropIndicator(p, r, uikit.DropIndicatorProps{
 				Background:  uikit.Color(t.Color.Accent.Tint06),
 				Border:      uikit.Color(t.Color.Accent.Indicator).Alpha(uikit.DropBorderAlpha),
-				Radius:      t.Radius.ControlSm,
+				Radius:      theme.InsetRadius(t.Radius.Card, t.Space.XS),
 				BorderWidth: 1.25,
 			})
 			uikit.DrawDropExpandBar(p, r, hoverStarted, reduced)

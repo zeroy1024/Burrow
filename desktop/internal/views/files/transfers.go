@@ -425,9 +425,10 @@ func (v *View) renderTransferDock(c *ui.Context, maxHeight float32) {
 		rowsTarget = 0
 	}
 	rowsShown := dock.AnimateTo("rows", rowsTarget, v.positionAnimation(ui.Animation{Spring: uikit.Spring(t.Motion.Spring.Smooth)}))
-	minHeight := t.Size.DockHeader + t.Size.DockRow
+	dockInset := 2 * t.Space.XS
+	minHeight := t.Size.DockHeader + dockInset + t.Size.DockRow
 	maxHeight = max(minHeight, maxHeight)
-	height := t.Size.DockHeader + min(float32(max(len(rows), 1)), t.Size.TransferDockMaxRows)*t.Size.DockRow
+	height := t.Size.DockHeader + dockInset + min(float32(max(len(rows), 1)), t.Size.TransferDockMaxRows)*t.Size.DockRow
 	if q.dockHeight > 0 {
 		height = q.dockHeight
 	}
@@ -443,7 +444,7 @@ func (v *View) renderTransferDock(c *ui.Context, maxHeight float32) {
 			if !q.collapsed {
 				// Only the inert exit copy remains while the dock closes.
 				list := ui.Local(dock, "transfer-list-state", func() ui.ListState { return ui.ListState{KeepOffset: true} })
-				scroller := ui.List(c.Key("transfer-rows"), list, max(1, len(rows))).Grow(1).MinHeight(0).TrackScroll(scroll).
+				scroller := ui.List(c.Key("transfer-rows"), list, max(1, len(rows))).Grow(1).MinHeight(0).Padding(t.Space.XS).TrackScroll(scroll).
 					Transition(ui.ElementTransition{Colors: true, Duration: t.Motion.Duration.Focus, Exit: &ui.Motion{}}).
 					ItemKey(func(index int) any {
 						if len(rows) == 0 {

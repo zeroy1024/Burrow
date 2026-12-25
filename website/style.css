@@ -919,6 +919,9 @@ html.sim-fs-lock, html.sim-fs-lock body { overflow: hidden !important; }
   padding: var(--inset);
   border-radius: var(--outer-radius);
 }
+.bw-seg, .bw-filters, .bw-mcp-tabs {
+  --inset: var(--space-xxs);
+}
 .burrow-win.win-ready { opacity:1; }
 .burrow-win:not(.sim-fs-active) { position:absolute; inset:0 auto auto 0; transform-origin:top left; transform:scale(var(--win-scale,1)); }
 :root[data-theme="dark"] .burrow-win {

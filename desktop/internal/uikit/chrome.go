@@ -125,6 +125,7 @@ type SidePanelProps struct {
 	Scrollbar       *ScrollbarState
 	ScrollInput     func(ui.InputEvent) bool
 	ContentPaddingX float32
+	ContentPaddingY float32
 	ScrollOverlay   func(ui.Element, *ui.ScrollState)
 	Header          func() bool
 	Footer          func()
@@ -177,7 +178,7 @@ func SidePanel(c *ui.Context, props SidePanelProps, body func()) SidePanelResult
 			result.Viewport.Radius(0, 0, t.Radius.Card, t.Radius.Card)
 		}
 		result.Viewport.Children(func() {
-			content := ui.Scroll(c).Fill().MinHeight(0).TrackScroll(scroll).Padding(0, padding)
+			content := ui.Scroll(c).Fill().MinHeight(0).TrackScroll(scroll).Padding(props.ContentPaddingY, padding)
 			content.Children(body)
 			if scroll.Y < scroll.MaxY {
 				ScrollFade(c, EdgeBottom, ScrollFadeProps{Height: t.Size.FadeExtent, Gradient: true, Background: CardSurfaceBg(c, t)})

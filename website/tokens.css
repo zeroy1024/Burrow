@@ -15,12 +15,13 @@
   --size-drag-grab-y: 18px;
   --size-drag-preview-width: 220px;
   --size-auto-scroll-zone: 48px;
-  --size-panel-header: 46px;
+  --size-panel-header: 44px;
   --size-keycap: 18px;
   --size-preview-inset: 4px;
   --size-gateway-end-min-width: 72px;
   --size-gateway-hop-min-width: 96px;
   --size-gateway-arrow-height: 10px;
+  --space-xxs: 2px;
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 12px;
@@ -50,7 +51,7 @@
   --size-control-md: 26px;
   --size-control: 28px;
   --size-control-lg: 30px;
-  --size-segmented-item: 20px;
+  --size-segmented-item: 24px;
   --size-icon: 16px;
   --size-icon-sm: 14px;
   --size-icon-xs: 12px;
@@ -78,7 +79,7 @@
   --blur-modal: 4px;
   --blur-popup: 12px;
   --size-tab-strip-height: 36px;
-  --size-status-bar: 34px;
+  --size-status-bar: 32px;
   --sider-width: 236px;
   --size-sider-min-width: 236px;
   --size-sider-max-width: 320px;
@@ -108,8 +109,8 @@
   --size-table-name-min-width: 160px;
   --size-pane-min-local: 320px;
   --size-pane-min-remote: 420px;
-  --size-dock-header: 42px;
-  --size-dock-row: 50px;
+  --size-dock-header: 44px;
+  --size-dock-row: 48px;
   --size-settings-content: 720px;
   --size-settings-row-height: 48px;
   --size-settings-select: 220px;

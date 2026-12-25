@@ -84,7 +84,7 @@ func (v *View) settingsSidebar(c *ui.Context) {
 			Handle:      &v.searchHandle,
 		})
 		categories := settingsCategories()
-		navList := ui.Column(c).Key("settings-nav-list").FillWidth().Padding(theme.SpaceXS, theme.SpaceSM)
+		navList := ui.Column(c).Key("settings-nav-list").FillWidth().Padding(uikit.SiderListInset)
 		items := make([]ui.Element, len(categories))
 		navList.Children(func() {
 			for index, category := range categories {

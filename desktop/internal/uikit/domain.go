@@ -35,7 +35,7 @@ func OsLogo(c *ui.Context, name string, size Size) {
 	}
 	tile := domainSize(size, t.Size.OsLogo)
 	glyph := tile * t.Size.OsGlyph / t.Size.OsLogo
-	box := ui.Box(c).Size(tile, tile).Shrink(0).Radius(t.Radius.Control).Center().PassThrough()
+	box := ui.Box(c).Size(tile, tile).Shrink(0).Radius(tileRadius(t, tile)).Center().PassThrough()
 	SurfaceFill(box, Color(t.OSLogoBg(asset.Brand))).Children(func() {
 		ui.Image(c, asset.Icon).Size(glyph, glyph).TextColor(Color(OSLogoInk(asset.Brand))).PassThrough()
 	})
@@ -72,7 +72,7 @@ const (
 	ProtocolVNC
 )
 
-func ProtocolIcon(c *ui.Context, protocol Protocol, size Size) {
+func ProtocolIcon(c *ui.Context, protocol Protocol, size Size) ui.Element {
 	p := theme.Current()
 	background, foreground, icon := p.Color.Protocol.SftpBg, p.Color.Protocol.SftpGlyph, IconSVG(IconFolderLock)
 	if protocol == ProtocolFTP {
@@ -86,19 +86,15 @@ func ProtocolIcon(c *ui.Context, protocol Protocol, size Size) {
 		foreground = theme.Current().Color.Icon.Default
 		icon = IconSVG(IconTerminal)
 	}
-	iconTile(c, icon, size, background, foreground)
+	return iconTile(c, icon, size, background, foreground)
 }
 
-func iconTile(c *ui.Context, icon *ui.SVG, size Size, background, foreground color.NRGBA) {
+func iconTile(c *ui.Context, icon *ui.SVG, size Size, background, foreground color.NRGBA) ui.Element {
 	p := theme.Current()
 	tile := domainSize(size, p.Size.OsLogo)
 	glyph := tile * p.Size.OsGlyph / p.Size.OsLogo
-	radius := p.Radius.Control
-	if size == SizeSm {
-		radius = theme.InsetRadius(radius, p.Space.XS)
-	}
-	box := ui.Box(c).Size(tile, tile).Shrink(0).Radius(radius).Center().PassThrough()
-	SurfaceFill(box, Color(background)).Children(func() { ui.Icon(c, icon).Size(glyph, glyph).TextColor(Color(foreground)).PassThrough() })
+	box := ui.Box(c).Size(tile, tile).Shrink(0).Radius(tileRadius(p, tile)).Center().PassThrough()
+	return SurfaceFill(box, Color(background)).Children(func() { ui.Icon(c, icon).Size(glyph, glyph).TextColor(Color(foreground)).PassThrough() })
 }
 
 type FileKind uint8

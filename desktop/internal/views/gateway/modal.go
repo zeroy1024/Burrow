@@ -489,7 +489,7 @@ func (v *View) gatewayRoutePreview(c *ui.Context, t *theme.Theme, d *gatewayDraf
 		if current {
 			width, edge = t.Size.FocusRing, t.Color.Accent.Indicator
 		}
-		e := gatewayChip(ui.Row(c).Key(key), t, width).MaxWidthPercent(100)
+		e := gatewayChip(ui.Row(c).Key(key), t, width, theme.InsetRadius(t.Radius.Card, t.Space.XS)).MaxWidthPercent(100)
 		if target {
 			e.PaddingX(t.Space.SM-width).Border(width, uikit.Color(t.Color.Border.ControlHover)).BorderStyle(ui.BorderDashed)
 		} else {

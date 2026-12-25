@@ -139,7 +139,7 @@ func DragMorphSettled(ghost ui.Element) bool {
 
 func StyleDragGhost(ghost ui.Element, visible float32, duration time.Duration) {
 	ghost.Opacity(Visual(ghost, dragMorphVisible, visible, duration))
-	Shadow(ghost, theme.Current().Shadow.Ghost)
+	SurfaceShadow(ghost, ui.Transparent, theme.Current().Shadow.Ghost)
 }
 
 // DragPaneContentSize excludes the same insets, header and gap used by the ghost.
@@ -253,9 +253,7 @@ func StyleDragPill(c *ui.Context, pill ui.Element, props DragPillProps) {
 	if reduced {
 		shadow = targetShadow
 	}
-	if shadow > 0 {
-		ShadowOpacity(pill, t.Shadow.Float, shadow)
-	}
+	SurfaceBorderShadow(pill, Color(t.Color.Surface.Raised), t.Size.Hairline, Color(t.Color.Border.Control), t.Shadow.Float, shadow)
 }
 
 func DragPillLabel(c *ui.Context, title string) ui.Element {

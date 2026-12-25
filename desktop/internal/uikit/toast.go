@@ -67,8 +67,8 @@ func ToastViewport(c *ui.Context, modes ...MotionMode) ui.Element {
 				toast.Title, toast.Description, toast.Action = content.Title.String(), content.Detail.String(), content.Action.String()
 			}
 			parts := ui.ToastBase(c, toast)
-			root := parts.Root.Row().Width(t.Size.Toast).MaxWidth(width-2*t.Space.MD).
-				Padding(t.Space.SM, t.Space.MD).Gap(t.Space.SM).Radius(t.Radius.Card).TextColor(Color(t.Color.Tooltip.Text))
+			root := parts.Root.Row().Width(t.Size.Toast).MaxWidth(width - 2*t.Space.MD).
+				Padding(t.Space.SM).Gap(t.Space.SM).Radius(t.Radius.Card).TextColor(Color(t.Color.Tooltip.Text))
 			SurfaceShadow(root, Color(t.Color.Tooltip.Bg), t.Shadow.Lift)
 			enter := ui.Motion{}
 			if !MotionReduced(c, mode) {
@@ -93,9 +93,14 @@ func ToastViewport(c *ui.Context, modes ...MotionMode) ui.Element {
 						ui.Text(c, toast.Description).FontSize(t.Font.Size.Footnote).TextColor(Color(t.Color.Tooltip.Kbd)).PassThrough()
 					}
 				})
+				btnRadius := t.Radius.ControlSm
 				if toast.Action != "" {
-					parts.ActionButton().Label(toast.Action).Padding(t.Space.XS, t.Space.SM).Gap(t.Space.SM).
-						Radius(t.Radius.ControlSm).FocusRingColor(Color(t.Color.Tooltip.Text)).TextColor(Color(t.Color.Toast.Action)).Children(func() {
+					action := parts.ActionButton().Label(toast.Action).Padding(t.Space.XS, t.Space.SM).Gap(t.Space.SM).
+						Radius(btnRadius).FocusRing(false).TextColor(Color(t.Color.Toast.Action))
+					if action.FocusVisible() {
+						FocusOutline(action, btnRadius, t)
+					}
+					action.Children(func() {
 						ui.Text(c, toast.Action).FontSize(t.Font.Size.Small).SingleLine().PassThrough()
 						if content.Shortcut != "" {
 							Kbd(c, content.Shortcut, KbdProps{Tone: KbdOnInk})
@@ -103,8 +108,11 @@ func ToastViewport(c *ui.Context, modes ...MotionMode) ui.Element {
 					})
 				}
 				close := parts.CloseButton().Label(locales.T("messageDismissNotification")).
-					Size(t.Size.ControlXs, t.Size.ControlXs).Radius(t.Radius.ControlSm).
-					FocusRingColor(Color(t.Color.Tooltip.Text)).TextColor(Color(t.Color.Tooltip.Kbd))
+					Size(t.Size.ControlXs, t.Size.ControlXs).Radius(btnRadius).
+					FocusRing(false).TextColor(Color(t.Color.Tooltip.Kbd))
+				if close.FocusVisible() {
+					FocusOutline(close, btnRadius, t)
+				}
 				fill := ui.Transparent
 				if close.Pressed() {
 					fill = Color(t.Color.Keycap.InkBg)

@@ -11,6 +11,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// SiderListInset is the uniform inset kept around sidebar list rows so their
+// corners stay concentric with the enclosing CardSidebar.
+const SiderListInset = theme.SpaceXS
+
 type SiderProps struct {
 	Label, AddLabel, Footer string
 	AddIcon, FooterIcon     *ui.SVG
@@ -111,11 +115,11 @@ func SiderHeader(c *ui.Context, props SiderHeaderProps) SiderHeaderParts {
 		if !props.HideAdd {
 			btnProps := IconButtonProps{Label: props.AddLabel, Variant: IconFilled, Size: SizeMd}
 			parts.Add = IconButton(c, props.AddIcon, btnProps).
-				Size(t.Size.ControlMd, t.Size.ControlMd).Radius(t.Radius.ControlSm)
+				Size(t.Size.Control, t.Size.Control)
 		}
 	}})
-	parts.Root = header.Root.Height(t.Space.MD+t.Size.ControlMd+t.Space.SM).
-		Padding(t.Space.MD, t.Space.SM, t.Space.SM, t.Space.LG).Gap(0)
+	parts.Root = header.Root.Height(t.Size.PanelHeader).
+		Padding(t.Space.SM, t.Space.SM, t.Space.SM, t.Space.LG).Gap(0)
 	return parts
 }
 
@@ -157,7 +161,7 @@ type SiderGroupResult struct {
 func SiderGroup(c *ui.Context, props SiderGroupProps) SiderGroupResult {
 	p := theme.Current()
 	result := SiderGroupResult{props: props, Root: ui.ButtonBase(c).Key(props.Key).Height(p.Size.GroupRow).
-		Shrink(0).FillWidth().Padding(0, p.Space.SM).Gap(p.Space.XS).Radius(p.Radius.Control).
+		Shrink(0).FillWidth().Padding(0, p.Space.MD).Gap(p.Space.XS).Radius(theme.InsetRadius(p.Radius.Card, SiderListInset)).
 		Label(props.Title).Expanded(*props.Open).TextColor(Color(p.Color.Text.Secondary))}
 	if !props.DeferPresentation {
 		result.Present(c, SiderGroupPresentation{})
@@ -184,7 +188,7 @@ func (result *SiderGroupResult) Present(c *ui.Context, view SiderGroupPresentati
 	StyleSiderGroup(result.Root, view.Highlighted)
 	if result.Root.FocusVisible() {
 		t := theme.Current()
-		FocusOutline(result.Root, t.Radius.Control, t)
+		FocusOutline(result.Root, theme.InsetRadius(t.Radius.Card, SiderListInset), t)
 	}
 	arrow := props.Chevron
 	if arrow == nil {
@@ -303,7 +307,7 @@ type SiderRowResult struct {
 func SiderRowBase(c *ui.Context, key any) ui.Element {
 	t := theme.Current()
 	return ui.ButtonBase(c).Key(key).Height(t.Size.CatalogRowHeight).Shrink(0).FillWidth().
-		PaddingX(t.Space.SM).Gap(t.Space.SM).Radius(t.Radius.Control).
+		PaddingX(t.Space.MD).Gap(t.Space.SM).Radius(theme.InsetRadius(t.Radius.Card, SiderListInset)).
 		Role(ui.RoleListItem).TextColor(Color(t.Color.Text.Primary))
 }
 
@@ -384,7 +388,7 @@ func (result *SiderRowResult) Present(c *ui.Context, view SiderRowPresentation) 
 		ShadowOpacity(row, t.Shadow.Flash, float32(shown.A)/float32(t.Color.Accent.Tint10.A))
 	}
 	if row.FocusVisible() && !view.InteractionDisabled {
-		FocusOutline(row, t.Radius.Control, t)
+		FocusOutline(row, theme.InsetRadius(t.Radius.Card, SiderListInset), t)
 	}
 	result.Seeded = shown == background
 	if !view.InteractionDisabled {
@@ -450,7 +454,7 @@ func SiderMore(c *ui.Context, row ui.Element, props SiderMoreProps) ui.Element {
 	}
 	opacity := Visual(action, "more", target, t.Motion.Duration.Focus)
 	if props.Compact {
-		action.Absolute().Right(t.Space.SM).TopPercent(50).TranslatePercent(0, -50).ZIndex(1)
+		action.Absolute().Right(t.Space.MD).TopPercent(50).TranslatePercent(0, -50).ZIndex(1)
 		if props.Disabled {
 			opacity = 0
 		}
@@ -465,7 +469,7 @@ func SiderMore(c *ui.Context, row ui.Element, props SiderMoreProps) ui.Element {
 
 func siderActionWidth() float32 {
 	t := theme.Current()
-	return t.Size.ControlXs + t.Space.SM + t.Size.IconSm
+	return t.Size.ControlXs + t.Space.MD + t.Size.IconSm
 }
 
 func siderActionHovered(row ui.Element, compact bool) bool {

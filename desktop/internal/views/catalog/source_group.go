@@ -119,7 +119,7 @@ func (v *View) sourceGroup(c *ui.Context, slot catalogSlot, src asset.Source, pe
 		},
 	})
 	// Keep the trailing action centered on the group count column.
-	group.Root.PaddingEnd(0)
+	group.Root.PaddingEnd(t.Space.XS)
 	v.trackCatalogDrag(c, app.ScopeSSH, group.Root, slot)
 	dragging := v.state(app.ScopeSSH).catalogDrag != nil
 	group.Present(c, uikit.SiderGroupPresentation{DisableToggle: dragging})

@@ -449,7 +449,7 @@ func DirectoryListEditor(c *ui.Context, paths []string, props DirectoryListEdito
 			return
 		}
 		// Paths align with the title text, past the icon tile.
-		pad := t.Space.XS - t.Size.Hairline
+		pad := t.Space.XXS - t.Size.Hairline
 		ui.Column(c).FillWidth().PaddingStart(t.Size.ControlSm + t.Space.SM).Gap(t.Space.XS).Children(func() {
 			for idx, dir := range paths {
 				removeIdx := idx
@@ -458,7 +458,7 @@ func DirectoryListEditor(c *ui.Context, paths []string, props DirectoryListEdito
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
 						Icon(c, IconFolder, IconProps{Size: SizeSm})
 						Text(c, dirPath, TextProps{Style: TextMono}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						if IconButton(c, IconClose, IconButtonProps{Key: "rm", Label: locales.T("messageRemoveDirectory") + dirPath, Size: SizeXs, Variant: IconOnGroup, ControlInset: t.Space.XS}).Clicked() && props.OnRemove != nil {
+						if IconButton(c, IconClose, IconButtonProps{Key: "rm", Label: locales.T("messageRemoveDirectory") + dirPath, Size: SizeSm, Variant: IconOnGroup, ControlInset: t.Space.XXS}).Clicked() && props.OnRemove != nil {
 							props.OnRemove(removeIdx)
 						}
 					})

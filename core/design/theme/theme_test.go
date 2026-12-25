@@ -7,15 +7,16 @@ import (
 
 func TestLayoutScaleAndDensity(t *testing.T) {
 	for _, th := range []*Theme{Light(), Dark()} {
-		if th.Space != (Spacing{4, 8, 12, 16, 20, 24, 32}) {
+		if th.Space != (Spacing{2, 4, 8, 12, 16, 20, 24, 32}) {
 			t.Errorf("%s spacing changed: %+v", th.Name, th.Space)
 		}
 		s := th.Size
 		if s.CatalogRowHeight != 40 || s.GroupRow != 28 || s.FileRow+th.Space.XS != 32 ||
-			s.SegmentedItem+2*th.Space.XS != s.Control {
+			s.SegmentedItem+2*th.Space.XXS != s.Control {
 			t.Errorf("%s row or control density changed", th.Name)
 		}
 		if InsetRadius(th.Radius.Popover, th.Space.XS) != th.Radius.Control ||
+			InsetRadius(th.Radius.Control, th.Space.XXS) != th.Radius.ControlSm ||
 			InsetRadius(th.Radius.Control, th.Space.XS) != th.Radius.Chip ||
 			InsetRadius(th.Radius.Chip, th.Space.SM) != 0 {
 			t.Errorf("%s nested radii no longer match their insets", th.Name)

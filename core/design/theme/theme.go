@@ -173,6 +173,10 @@ func InsetRadius(outer, inset float32) float32 { return max(0, outer-inset) }
 // Layout uses logical pixels. Constants also serve layout planners that
 // compute hit targets and drag previews before a UI context exists.
 const (
+	// SpaceXXS is the half-step micro-inset (2px) reserved for tight inner
+	// offsets inside compact controls (height <= 30px) so inner surfaces stay
+	// concentric without cramping their content.
+	SpaceXXS  = SpaceXS / 2
 	SpaceXS   = 4
 	SpaceSM   = 2 * SpaceXS
 	SpaceMD   = 3 * SpaceXS
@@ -183,12 +187,12 @@ const (
 
 	TerminalInset = SpaceSM
 	// Leave a half step below the split header to preserve terminal density.
-	TerminalSplitInset = SpaceXS / 2
+	TerminalSplitInset = SpaceXXS
 	DragPillMaxWidth   = 176
 )
 
 type Spacing struct {
-	XS, SM, MD, LG, XL, XXL, XXXL float32
+	XXS, XS, SM, MD, LG, XL, XXL, XXXL float32
 }
 
 type Sizes struct {
@@ -413,7 +417,7 @@ func buildSemantic(dark bool) Semantic {
 			Keycap: ColorsKeycap{InkBg: wht(0x29), InkText: wht(0xbf), AccentBg: blk(0x33), DangerBg: blk(0x33)},
 			Toast:  ColorsToast{Action: RadixDark.Blue[10], Ok: RadixDark.Green[10], Error: RadixDark.Red[10], Warning: RadixDark.Amber[10]},
 		},
-		Space: Spacing{XS: SpaceXS, SM: SpaceSM, MD: SpaceMD, LG: SpaceLG, XL: SpaceXL, XXL: SpaceXXL, XXXL: SpaceXXXL},
+		Space: Spacing{XXS: SpaceXXS, XS: SpaceXS, SM: SpaceSM, MD: SpaceMD, LG: SpaceLG, XL: SpaceXL, XXL: SpaceXXL, XXXL: SpaceXXXL},
 		Radius: Radii{
 			Window: 16, Card: 12, Pane: 12, Lift: 12, RailButton: 8, DropZone: 8, Control: 8, ControlSm: 6,
 			Chip: 4, Keycap: 4, Bar: 4, Pill: 20, Badge: 20, Hair: 2, Popover: 12,
@@ -421,7 +425,7 @@ func buildSemantic(dark bool) Semantic {
 		Size: Sizes{
 			Hairline: 0.5, Divider: 1, FocusRing: 1.5, Dot: 7, DotSm: 6, DotHalo: 3, Icon: 16, IconMd: 15,
 			IconSm: 14, IconStroke: 1.75, ControlXs: 22, ControlSm: 24, ControlMd: 26, Control: 28, ControlLg: 30, RailButton: 34,
-			Titlebar: 44, Rail: 52, Sider: 236, PaneHeader: 36, StatusBar: 34, PaneStatusBar: 32, ListRow: 30, FileHeader: 40,
+			Titlebar: 44, Rail: 52, Sider: 236, PaneHeader: 36, StatusBar: 32, PaneStatusBar: 32, ListRow: 30, FileHeader: 40,
 			GroupRow: 28, OsLogo: 26, OsGlyph: 15, Progress: 5, ProgressThin: 2, FadeExtent: 24, StatsPanel: 204, AutoScrollZone: 48,
 			SeparatorShort: 12, WindowWidth: 1180, WindowHeight: 780, WindowMinWidth: 1000, WindowMinHeight: 640, TrafficLightY: 17,
 			SiderMinWidth: 236, SiderMaxWidth: 320, PaneMinWidth: 280, PaneMinHeight: 160, DragPreviewWidth: 220, DragPreviewHeight: 140,
@@ -430,7 +434,7 @@ func buildSemantic(dark bool) Semantic {
 			TabContentHeight: 20, TabTitleMaxWidth: 164, TabStripHeight: 36, TabDragHandleInset: 30, TabTitleOffset: -1.5, TabCountOffset: -0.5, ScrollbarWidth: 6, ScrollbarMinThumb: 24,
 			ScrollbarRevealZone: 24, StatsChartHeight: 44, StatsSectionGap: SpaceLG, PaneMetricsMinWidth: 380, PaneMetricsNetMinWidth: 560,
 			StatsNetChartHeight: 20, StatsValueLarge: 28, StatsSkeletonLine: 10, BellIcon: 13, CatalogRowHeight: 40, PaneMinLocal: 320,
-			PaneMinRemote: 420, Popover: 384, TrayPanel: 300, TraySessionListMaxHeight: 180, DockHeader: 42, DockRow: 50, TabSpinner: 10,
+			PaneMinRemote: 420, Popover: 384, TrayPanel: 300, TraySessionListMaxHeight: 180, DockHeader: 44, DockRow: 48, TabSpinner: 10,
 			FileToolbar: 44, FileRow: 28, FileCompactWidth: 720, FileSearchWidth: 160, FileSizeWidth: 80, FileDateWidth: 140, FilePermissionsWidth: 100,
 			FileOwnerWidth: 90, TransferProgressWidth: 180, TransferSpeedWidth: 120, TransferStatusWidth: 80, SplitGripWidth: SpaceXS, SplitGripHeight: 32,
 			FileNameMinWidth: 100, TransferDockMaxRows: 5, TooltipMaxWidth: 320, PreviewLineHeight: 6, PreviewLineLong: 0.78, PreviewLineMedium: 0.6,
@@ -439,7 +443,7 @@ func buildSemantic(dark bool) Semantic {
 			SwitchHeight: 19, SwitchKnob: 15, SettingsHeaderPaddingX: 32, SettingsRowHeight: 48, SettingsFadeHeight: 40, SchemePreviewHeight: 66,
 			SchemePreviewFont: 10, SchemePreviewLineHeight: 16, ThemeAspect: 1.6, AccentSwatch: 20, AccentRing: 1.5, AccentRingGap: 2,
 			CredentialModal: 420, SettingsSelect: 220, SettingsNumber: 64, SettingsShortcut: 176, Keycap: 18, ButtonLarge: 32, BadgeSmall: 18,
-			BadgeMedium: 20, Check: 14, RadioDot: 4.5, PanelHeader: 46, Toast: 340, EmptyMaxWidth: 220, KeyValueRow: 22, SparklineHeight: 34,
+			BadgeMedium: 20, Check: 14, RadioDot: 4.5, PanelHeader: 44, Toast: 340, EmptyMaxWidth: 220, KeyValueRow: 22, SparklineHeight: 34,
 			SparklineStroke: 1.5, MeterHeight: 4, IconXs: 12, LatencyWarn: 150, LatencyBad: 400, TableNameMinWidth: 160,
 			SparklineDotRadius: 2.5, SparklineHaloRadius: 5, MeterWarnRatio: 0.7, MeterCriticalRatio: 0.9, McpTableMinWidth: 1024,
 			McpNameColumn: 210, McpBadgeColumn: 86, McpScopeColumn: 130, McpTimeColumn: 150, McpKeysColumn: 115, McpAuditTimeColumn: 72,
@@ -514,7 +518,7 @@ func buildSemantic(dark bool) Semantic {
 			Drag: MotionDrag{LiftScale: 1.03, AutoScrollMax: 900, AutoScrollZone: 48, StandardScale: 1.02, StandardRotation: -0.6},
 		},
 	}
-	s.Size.SegmentedItem = s.Size.Control - 2*s.Space.XS
+	s.Size.SegmentedItem = s.Size.Control - 2*s.Space.XXS
 	if !dark {
 		return s
 	}

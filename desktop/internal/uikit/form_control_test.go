@@ -56,10 +56,10 @@ func TestSearchClearFeedbackStaysInsideField(t *testing.T) {
 		tt.Move(x, y+height/2)
 		tt.Advance(2 * th.Motion.Duration.Focus)
 		frame := tt.Image()
-		if frame.RGBAAt(int(x), int(y+2)) == frame.RGBAAt(int(x), int(y+th.Space.XS+1)) {
+		if frame.RGBAAt(int(x), int(y+1)) == frame.RGBAAt(int(x), int(y+th.Space.XXS+1)) {
 			t.Errorf("missing inset hover feedback for a %vpx filter", height)
 		}
-		tt.ClickAt(x, y+2)
+		tt.ClickAt(x, y+1)
 		if query != "" {
 			t.Fatalf("clicking outside the hover fill did not clear %q", query)
 		}
@@ -414,12 +414,12 @@ func TestNestedFieldInsetsAndControlHeights(t *testing.T) {
 			return r
 		}
 		track, first, last := find("Track"), find("First"), find("Last")
-		if track.H != height || first.X-track.X != th.Space.XS || first.Y-track.Y != th.Space.XS ||
-			track.X+track.W-last.X-last.W != th.Space.XS || track.H-first.H != 2*th.Space.XS {
+		if track.H != height || first.X-track.X != th.Space.XXS || first.Y-track.Y != th.Space.XXS ||
+			track.X+track.W-last.X-last.W != th.Space.XXS || track.H-first.H != 2*th.Space.XXS {
 			t.Errorf("uneven segment insets: track=%v first=%v last=%v", track, first, last)
 		}
 		field, text := find("Tags"), find(values[0])
-		if field.H != th.Size.ControlXs+2*th.Space.XS || text.X-field.X != 2*th.Space.XS {
+		if field.H != th.Size.Control || text.X-field.X != th.Space.XXS+th.Space.XS {
 			t.Errorf("chip field must count its own border in the inset: field=%v text=%v", field, text)
 		}
 	}
@@ -712,5 +712,97 @@ func TestFieldErrorNarrowPortChipMultiSelectAndShortcut(t *testing.T) {
 	settle()
 	if tt.HasText(multiErr) {
 		t.Fatal("MultiSelect error bubble stayed visible while dropdown popup was open")
+	}
+}
+
+func TestMicroInsetSegmentedChipAndHeaderGeometry(t *testing.T) {
+	th := theme.Current()
+
+	// Compact Segmented uses 2px micro-inset: 28px -> 24px and 24px -> 20px.
+	selA, selB := 0, 0
+	var chips []string
+	var multi []string
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		ui.Column(c).Fill().Padding(th.Space.SM).Gap(th.Space.SM).Children(func() {
+			Segmented(c, &selA, SegmentItems([]string{"Alpha", "Beta"}), SegmentedProps{Label: "DefaultSeg", Motion: MotionReduce})
+			Segmented(c, &selB, SegmentItems([]string{"One", "Two"}), SegmentedProps{Label: "SmallSeg", Size: SizeSm, Motion: MotionReduce})
+			ChipInput(c, &chips, ChipInputProps{Label: "ChipField", Placeholder: "Add"})
+			MultiSelect(c, &multi, StringOptions([]string{"Prod"}), MultiSelectProps{Label: "MultiField", Placeholder: "Pick", Motion: MotionReduce})
+			SiderHeader(c, SiderHeaderProps{Title: "Hosts", AddLabel: "AddHost", AddIcon: IconSVG(IconPlus)})
+		})
+	}, 360, 260)
+	tt.Frame()
+
+	must := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		return r
+	}
+
+	defTrack, defSeg := must("DefaultSeg"), must("Alpha")
+	if defTrack.H != th.Size.Control || defSeg.H != th.Size.Control-2*th.Space.XXS || defSeg.Y-defTrack.Y != th.Space.XXS {
+		t.Fatalf("default Segmented track=%v seg=%v, want 2px micro-inset", defTrack, defSeg)
+	}
+	smTrack, smSeg := must("SmallSeg"), must("One")
+	if smTrack.H != th.Size.ControlSm || smSeg.H != th.Size.ControlSm-2*th.Space.XXS || smSeg.Y-smTrack.Y != th.Space.XXS {
+		t.Fatalf("small Segmented track=%v seg=%v, want 2px micro-inset", smTrack, smSeg)
+	}
+
+	// ChipInput and MultiSelect must keep their 28px height when populated.
+	emptyChipH := must("ChipField").H
+	emptyMultiH := must("MultiField").H
+	chips = []string{"prod"}
+	multi = []string{"Prod"}
+	tt.Frame()
+	if got := must("ChipField").H; got != emptyChipH || got != th.Size.Control {
+		t.Fatalf("ChipInput height jumped from %v to %v (want %v)", emptyChipH, got, th.Size.Control)
+	}
+	if got := must("MultiField").H; got != emptyMultiH || got != th.Size.Control {
+		t.Fatalf("MultiSelect height jumped from %v to %v (want %v)", emptyMultiH, got, th.Size.Control)
+	}
+	if got := iconButtonRadius(th, IconButtonProps{ControlInset: th.Space.XS}); got != th.Radius.Chip {
+		t.Fatalf("chip remove button radius = %v, want %v", got, th.Radius.Chip)
+	}
+
+	// SiderHeader add button sits symmetrically 8px from top, bottom, and right of the 44px header.
+	addBtn := must("AddHost")
+	if addBtn.W != th.Size.Control || addBtn.H != th.Size.Control {
+		t.Fatalf("SiderHeader add button = %v, want %vx%v", addBtn, th.Size.Control, th.Size.Control)
+	}
+}
+
+func TestModalCloseButtonAlignsWithFooterRightEdge(t *testing.T) {
+	th := theme.Current()
+	open := true
+	var panelRect, footerBtn ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		Install(c)
+		Modal(c, &open, ModalProps{Title: "Settings", Icon: IconSVG(IconSettings), CloseLabel: "CloseDialog", Motion: MotionReduce}, func(parts ModalParts) {
+			ModalBody(c).Children(func() { Text(c, "Body", TextProps{}) })
+			ModalFooter(c).Children(func() {
+				ui.Spacer(c)
+				Button(c, "SaveAction", ButtonProps{})
+			})
+			panelRect = parts.Panel.LayoutBounds()
+		})
+	}, 720, 480)
+	tt.Frame()
+	tt.Frame()
+	closeBtn, ok := tt.Find("CloseDialog")
+	if !ok {
+		t.Fatal("missing CloseDialog")
+	}
+	footerBtn, ok = tt.Find("SaveAction")
+	if !ok {
+		t.Fatal("missing SaveAction")
+	}
+	closeRight := panelRect.X + panelRect.W - (closeBtn.X + closeBtn.W)
+	footerRight := panelRect.X + panelRect.W - (footerBtn.X + footerBtn.W)
+	if closeRight != th.Space.XXL || closeRight != footerRight {
+		t.Fatalf("close right inset = %v, footer right inset = %v, want %v", closeRight, footerRight, th.Space.XXL)
 	}
 }

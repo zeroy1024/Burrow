@@ -72,8 +72,8 @@ type catalogItemMotion struct {
 
 const (
 	catalogIndent float32 = theme.SpaceMD
-	catalogInsetX         = theme.SpaceSM
-	catalogInsetY         = theme.SpaceXS
+	catalogInsetX         = uikit.SiderListInset
+	catalogInsetY         = uikit.SiderListInset
 )
 
 type catalogSlot struct {

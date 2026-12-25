@@ -910,7 +910,7 @@ func SearchField(c *ui.Context, value *string, props SearchProps) SearchParts {
 		})
 		if clear {
 			parts.Clear = IconButton(c, IconClose, IconButtonProps{
-				Key: "clear", Label: locales.T("messageClearSearch"), Variant: iconSearchClear, ControlInset: t.Space.XS,
+				Key: "clear", Label: locales.T("messageClearSearch"), Variant: iconSearchClear, ControlInset: t.Space.XXS,
 			}).Absolute().Top(-t.Size.Divider).End(-t.Size.Divider).Size(height, height).KeepFocus()
 			if parts.Clear.Clicked() {
 				*value = ""
@@ -973,9 +973,10 @@ func (state *chipIdentities) sync(values []string) {
 }
 
 // The one-pixel field border participates in MyGo layout. Keep the first
-// token exactly one inset from both painted edges, including the border.
+// token one half-step micro-inset (2px) from both painted edges so chips fit
+// inside the 28px control height without jumping taller.
 func chipFieldPadding(t *theme.Theme, empty bool) (y, x float32) {
-	y = t.Space.XS - t.Size.Divider
+	y = t.Space.XXS - t.Size.Divider
 	if empty {
 		return y, t.Space.SM
 	}
@@ -983,17 +984,17 @@ func chipFieldPadding(t *theme.Theme, empty bool) (y, x float32) {
 }
 
 func inputChip(c *ui.Context, t *theme.Theme) ui.Element {
-	chip := ui.Row(c).Height(t.Size.ControlXs).PaddingX(t.Space.XS).Gap(t.Space.XS).
-		Radius(theme.InsetRadius(t.Radius.Control, t.Space.XS)).AlignItems(ui.Center)
+	chip := ui.Row(c).Height(t.Size.Control - 2*t.Space.XXS).PaddingX(t.Space.XS).Gap(t.Space.XS).
+		Radius(theme.InsetRadius(t.Radius.Control, t.Space.XXS)).AlignItems(ui.Center)
 	return SurfaceFill(chip, Color(t.Color.Surface.InputChip))
 }
 
 func chipRemoveButton(c *ui.Context, t *theme.Theme, label string, disabled bool) ui.Element {
-	// The chip already sits one step inside the field.
-	inset := t.Space.XS + (t.Size.ControlXs-t.Size.IconSm)/2
+	// Keep a 4px (Radius.Chip) corner on the 16px remove button inside the 6px chip
+	// instead of double-subtracting down to a 2px square.
 	return IconButton(c, IconClose, IconButtonProps{
-		Key: "remove", Label: label, Size: SizeXs, Disabled: disabled, ControlInset: inset,
-	}).Size(t.Size.IconSm, t.Size.IconSm).Shrink(0)
+		Key: "remove", Label: label, Size: SizeXs, Disabled: disabled, ControlInset: t.Space.XS,
+	}).Size(t.Size.Icon, t.Size.Icon).Shrink(0)
 }
 
 func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputResult {
@@ -1002,7 +1003,7 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 	previous := slices.Clone(*values)
 	py, px := chipFieldPadding(t, len(*values) == 0)
 	result := ChipInputResult{Root: ui.Row(c).FillWidth().MinHeight(t.Size.Control).Padding(py, px).
-		Gap(t.Space.XS).Wrap().Radius(t.Radius.Control).Role(ui.RoleGroup).
+		Gap(t.Space.XS).Wrap().AlignItems(ui.Center).Radius(t.Radius.Control).Role(ui.RoleGroup).
 		Label(props.Label).Disabled(props.Disabled)}
 	state := ui.Local(result.Root, "uikit.chips.identities", func() chipIdentities { return chipIdentities{} })
 	state.sync(*values)
@@ -1049,7 +1050,7 @@ func ChipInput(c *ui.Context, values *[]string, props ChipInputProps) ChipInputR
 				}
 			})
 		}
-		result.Input = ui.TextInputBase(c.Key("entry"), entry).Height(t.Size.ControlXs).MinWidth(t.Size.FormLabel).Grow(1).
+		result.Input = ui.TextInputBase(c.Key("entry"), entry).Height(t.Size.Control - 2*t.Space.XXS).MinWidth(t.Size.FormLabel).Grow(1).
 			FontSize(t.Size.InputMonoSize).FixedLineHeight(t.Font.LineHeight.Input).Placeholder(props.Placeholder).
 			PlaceholderColor(Color(t.Color.Text.InputPlaceholder)).Label(props.Label).ReadOnly(props.ReadOnly).FocusRing(false)
 		if props.Mono {
@@ -1174,17 +1175,19 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 		height = t.Size.ControlSm
 	}
 	trackRadius := t.Radius.Control
+	inset := t.Space.XXS
 	if props.Fill {
 		parts.Track.FillWidth()
 	}
 	if props.Cards {
 		trackRadius = t.Radius.Lift
+		inset = t.Space.XS
 	} else {
 		parts.Track.Height(height).AlignSelf(ui.Start)
 	}
-	parts.Track.Padding(t.Space.XS).Radius(trackRadius).Label(props.Label)
+	parts.Track.Padding(inset).Radius(trackRadius).Label(props.Label)
 	SurfaceFill(parts.Track, Color(t.Color.Surface.SegmentTrack))
-	segmentRadius := theme.InsetRadius(trackRadius, t.Space.XS)
+	segmentRadius := theme.InsetRadius(trackRadius, inset)
 	segments := make([]ui.Element, len(items))
 	// A FormRow label can explicitly focus the compound host. On the rebuild
 	// following that request, hand focus to the selected native radio.
@@ -1204,7 +1207,7 @@ func Segmented(c *ui.Context, selected *int, items []SegItem, props SegmentedPro
 			if props.Cards {
 				segment.Padding(t.Space.SM).Gap(t.Space.SM)
 			} else {
-				segment.Height(height - 2*t.Space.XS)
+				segment.Height(height - 2*inset)
 			}
 			segment.Children(func() {
 				iconSize := t.Size.IconSm

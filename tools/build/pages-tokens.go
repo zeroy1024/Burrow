@@ -106,7 +106,7 @@ func geometry(t *theme.Theme) {
 		{"size-keycap", s.Keycap}, {"size-preview-inset", s.PreviewInset},
 		{"size-gateway-end-min-width", s.GatewayEndMinWidth}, {"size-gateway-hop-min-width", s.GatewayHopMinWidth},
 		{"size-gateway-arrow-height", s.GatewayArrowHeight},
-		{"space-xs", p.XS}, {"space-sm", p.SM}, {"space-md", p.MD}, {"space-lg", p.LG},
+		{"space-xxs", p.XXS}, {"space-xs", p.XS}, {"space-sm", p.SM}, {"space-md", p.MD}, {"space-lg", p.LG},
 		{"space-xl", p.XL}, {"space-xxl", p.XXL}, {"space-xxxl", p.XXXL},
 		{"radius-window", r.Window}, {"radius-card", r.Card}, {"radius-pane", r.Pane},
 		{"radius-lift", r.Lift}, {"radius-popover", r.Popover}, {"radius-control", r.Control},

@@ -416,7 +416,7 @@ func (s *Shell) trayPanelMCP(c *ui.Context) {
 			status, tone = locales.T("messageMcpServiceError"), uikit.ToneDanger
 		}
 	}
-	ui.Column(c).FillWidth().PaddingTop(uikit.PopoverInset).Gap(uikit.PopoverInset).Children(func() {
+	ui.Column(c).FillWidth().Gap(uikit.PopoverInset).Children(func() {
 		header := ui.Row(c).FillWidth().MinHeight(theme.Current().Size.Control).PaddingX(uikit.PopoverActionInset)
 		header.AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			uikit.Text(c, locales.T("messageMcpService"), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine()

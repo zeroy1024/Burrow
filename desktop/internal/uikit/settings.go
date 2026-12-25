@@ -176,12 +176,13 @@ type SettingsNavItemProps struct {
 
 func SettingsNavItem(c *ui.Context, props SettingsNavItemProps) ui.Element {
 	t := theme.Current()
+	radius := theme.InsetRadius(t.Radius.Card, SiderListInset)
 
 	item := ui.ButtonBase(c).Key(props.Key).FillWidth().Height(t.Size.ModalIconTile).
-		PaddingX(t.Space.SM).Radius(t.Radius.Control).Justify(ui.Start).AlignItems(ui.Center).
+		PaddingX(t.Space.MD).Radius(radius).Justify(ui.Start).AlignItems(ui.Center).
 		Gap(t.Space.SM).Label(props.Label).Selected(props.Selected).FocusRing(false)
 	if item.FocusVisible() && !item.IsDisabled() {
-		FocusOutline(item, t.Radius.Control, t)
+		FocusOutline(item, radius, t)
 	}
 	fg, icon := Color(t.Color.Text.Primary), Color(t.Color.Text.Secondary)
 	if props.Selected {
@@ -201,7 +202,7 @@ func AnimateSettingsNavPill(c *ui.Context, list ui.Element, items []ui.Element, 
 	t := theme.Current()
 
 	paintSlidingSelection(c, list, items, selected, slidingSelectionStyle{
-		background: Color(theme.Composite(t.Color.Accent.Subtle, t.Color.Surface.Card)), hover: Color(t.Color.State.RowHover), radius: t.Radius.Control,
+		background: Color(theme.Composite(t.Color.Accent.Subtle, t.Color.Surface.Card)), hover: Color(t.Color.State.RowHover), radius: theme.InsetRadius(t.Radius.Card, SiderListInset),
 		feedback: Tween(t.Motion.Duration.Focus), reduced: reduceMotion || c.Preferences().ReduceMotion,
 	})
 }

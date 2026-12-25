@@ -59,7 +59,7 @@ func TestCompactSiderActionOverlaysLabels(t *testing.T) {
 		t.Fatal("moving back to the title kept actions visible")
 	}
 	check()
-	if button.Y+button.H/2 != center || button.X >= name.X+name.W || button.X+button.W+theme.SpaceSM != 192 {
+	if button.Y+button.H/2 != center || button.X >= name.X+name.W || button.X+button.W+theme.SpaceMD != 192 {
 		t.Fatalf("button does not overlay label area at row center: %v, %v", button, name)
 	}
 	tt.ClickAt(button.X+button.W/2, center)

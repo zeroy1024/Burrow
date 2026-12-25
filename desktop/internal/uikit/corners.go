@@ -87,6 +87,28 @@ func SurfaceShadow(e ui.Element, fill ui.Color, layers theme.Shadow) ui.Element 
 	return SurfaceMaterialShadow(e, continuousSurface(fill), layers)
 }
 
+func scaleShadow(layers theme.Shadow, opacity float32) theme.Shadow {
+	scaled := make(theme.Shadow, len(layers))
+	for i, layer := range layers {
+		layer.Color.A = uint8(math.Round(float64(float32(layer.Color.A) * opacity)))
+		scaled[i] = layer
+	}
+	return scaled
+}
+
+// SurfaceBorderShadow combines a continuous-corner border with an outer shadow
+// scaled by opacity so floating bordered surfaces stay consistent off macOS.
+func SurfaceBorderShadow(e ui.Element, fill ui.Color, width float32, edge ui.Color, layers theme.Shadow, opacity float32) ui.Element {
+	if opacity <= 0 || len(layers) == 0 {
+		return SurfaceBorder(e, fill, width, edge)
+	}
+	scaled := scaleShadow(layers, opacity)
+	if runtime.GOOS == "darwin" {
+		return Shadow(SurfaceBorder(e, fill, width, edge), scaled)
+	}
+	return SurfaceMaterialShadow(e.Border(width, ui.Transparent), borderedSurface{fill, width, edge, 0}, scaled)
+}
+
 func SurfaceMaterialShadow(e ui.Element, fill ui.Material, layers theme.Shadow) ui.Element {
 	if runtime.GOOS == "darwin" || len(layers) == 0 {
 		return Shadow(e.Material(fill), layers)
