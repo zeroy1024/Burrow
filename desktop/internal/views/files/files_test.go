@@ -60,9 +60,8 @@ func (s *stubShell) snapshotToasts() []host.Toast {
 	return slices.Clone(s.toasts)
 }
 
-func (s *stubShell) OpenHostSession(string)    {}
-func (s *stubShell) OpenFileSession(string)    {}
-func (s *stubShell) RevealAgentSession(string) {}
+func (s *stubShell) OpenHostSession(string) {}
+func (s *stubShell) OpenFileSession(string) {}
 func (s *stubShell) SwitchSection(sec host.Section) {
 	s.mu.Lock()
 	s.section = sec

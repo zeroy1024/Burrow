@@ -197,29 +197,10 @@ func (job *Job) copyNode(ctx context.Context, run *Run,
 	if phase := node.Phase(); phase == PhaseDone || phase == PhaseSkipped {
 		return nil
 	}
-	if job.MCPFinish != nil {
-		defer func() { result = errors.Join(result, job.MCPFinish(context.WithoutCancel(ctx), node, result)) }()
-	}
-	var checkedPath string
-	if job.MCPCheck != nil {
-		if ConflictAction(job.Batch.Policy.Load()) == ConflictOverwrite {
-			// Fixed-path writes (including files_write) must be authorized before probing the target.
-			if err := job.MCPCheck(ctx, source, target, node, proposed); err != nil {
-				return err
-			}
-			checkedPath = proposed
-		} else {
-			// Skip and conflict errors finish before a destination is selected.
-			node.MCPPath, node.MCPSide, node.MCPAction = proposed, "remote", "write"
-			if job.SourceRemote {
-				node.MCPSide = "local"
-			}
-		}
-	}
 	if err := verifySourceUnchanged(ctx, source, node); err != nil {
 		return err
 	}
-	destRelease, err := job.prepareDestination(ctx, run, source, target, node, proposed, checkedPath, reserve)
+	destRelease, err := job.prepareDestination(ctx, run, source, target, node, proposed, "", reserve)
 	if err != nil || node.Phase() == PhaseSkipped {
 		return err
 	}
@@ -400,12 +381,6 @@ func (job *Job) prepareDestination(ctx context.Context, run *Run,
 				return nil, err
 			}
 		}
-		if job.MCPCheck != nil && (destination != checkedPath || len(mkdirConflicts) != 0 && approved != nil) {
-			if err := job.MCPCheck(ctx, source, target, node, destination); err != nil {
-				release()
-				return nil, err
-			}
-		}
 		if err := run.checkLocalDestination(ctx, target, destination); err != nil {
 			release()
 			return nil, err
@@ -477,10 +452,6 @@ func (job *Job) chooseDestination(ctx context.Context, run *Run,
 			return "", nil, nil, false, err
 		}
 		choice := int(job.Batch.Policy.Load())
-		if choice == 0 && job.MCPFailConflict {
-			release()
-			return "", nil, nil, false, fs.ErrExist
-		}
 		if choice == 0 {
 			if run.ResolveConflict == nil {
 				release()

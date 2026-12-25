@@ -245,9 +245,6 @@ func New(caps Capabilities, prof RuntimeProfile) *App {
 	if trOpts.SaveCheckpoint == nil {
 		trOpts.SaveCheckpoint = a.saveTransferCheckpoint
 	}
-	if trOpts.OnMCPProgress == nil {
-		trOpts.OnMCPProgress = a.saveMCPTransferProgress
-	}
 	customTrDirty := trOpts.OnDirty
 	trOpts.OnDirty = func() {
 		if customTrDirty != nil {
@@ -556,9 +553,6 @@ type connClientOpener struct {
 
 func (o connClientOpener) OpenClient(ctx context.Context, spec transfer.SessionSpec) (fileclient.Client, error) {
 	scope := conn.ScopeTerminal
-	if spec.GatewayScope == "mcp" || strings.HasPrefix(spec.GatewayScope, "mcp:") {
-		scope = conn.ScopeMCP
-	}
 	var route []profile.GatewayHop
 	if spec.Endpoint.GatewayRoute != nil {
 		route = *spec.Endpoint.GatewayRoute

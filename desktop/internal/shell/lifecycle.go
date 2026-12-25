@@ -5,9 +5,9 @@ import (
 	"time"
 
 	coreapp "github.com/zeroy1024/Burrow/core/app"
-	mcpctrl "github.com/zeroy1024/Burrow/core/app/mcp"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
+	desktopmcp "github.com/zeroy1024/Burrow/desktop/internal/mcp"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
 	settingsview "github.com/zeroy1024/Burrow/desktop/internal/views/settings"
 )
@@ -108,14 +108,11 @@ func (s *Shell) beginStartup() {
 	s.observeLifecycle()
 }
 
-// attachMCP presents the same controller used by a headless host.
-func (s *Shell) attachMCP(newServer mcpctrl.ServerFactory) error {
-	ctrl, err := mcpctrl.New(s.core, newServer, mcpctrl.Options{
-		QueuePolicyApprovals: true,
-		ApprovalTimeout:      2 * time.Minute,
-		OnStorageFault: func(err error) {
-			s.persistenceNotice(locales.Fn("messageUnableToSaveMcpTask"), err)
-		},
+// attachMCP starts and binds the desktop-only MCP adapter to core/app.
+func (s *Shell) attachMCP() error {
+	ctrl, err := desktopmcp.New(s.core, desktopmcp.Options{
+		ApprovalTimeout:             2 * time.Minute,
+		InteractiveApproverAttached: true,
 		OnStartFault: func(err error) {
 			s.persistenceNotice(locales.Fn("messageUnableToStartTheMcpService"), err)
 		},
@@ -129,9 +126,8 @@ func (s *Shell) attachMCP(newServer mcpctrl.ServerFactory) error {
 }
 
 func (s *Shell) syncMCPApproverAttached(attached bool) {
-	// Opening a window must not opt ordinary SSH calls into blanket approval.
-	if !attached && s.mcpCtrl != nil {
-		s.mcpCtrl.DetachApprover()
+	if s.mcpCtrl != nil {
+		s.mcpCtrl.SetInteractiveApproverAttached(attached)
 	}
 }
 

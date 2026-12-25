@@ -3,6 +3,7 @@ package uikit
 
 import (
 	"image/color"
+	"math"
 	"runtime"
 	"strings"
 
@@ -338,29 +339,92 @@ func KeyValueGrid(c *ui.Context, columns int, rows []KV) ui.Element {
 }
 
 type CodeBlockResult struct {
-	Root ui.Element
-	Copy bool
+	Root   ui.Element
+	Copy   bool
+	Scroll *ui.ScrollState
+}
+
+// LiveCodeBlockProps configures optional inline metadata rendered on the single
+// header row of LiveCodeBlock alongside its label and copy button.
+type LiveCodeBlockProps struct {
+	Badge     string
+	BadgeTone Tone
+	Meta      string
+}
+
+type codeBlockTailState struct {
+	initialized bool
+	following   bool
+	shown       string
 }
 
 func CodeBlock(c *ui.Context, label, value string) CodeBlockResult {
+	return renderCodeBlock(c, label, value, false, LiveCodeBlockProps{})
+}
+
+// LiveCodeBlock renders a read-only monospace output box that shares the same
+// single-row header style as CodeBlock and stays pinned to the latest trailing
+// output as new text streams in. Scrolling up pauses auto-follow until the user
+// scrolls back to the bottom.
+func LiveCodeBlock(c *ui.Context, label, value string, props ...LiveCodeBlockProps) CodeBlockResult {
+	var p LiveCodeBlockProps
+	if len(props) > 0 {
+		p = props[0]
+	}
+	return renderCodeBlock(c, label, value, true, p)
+}
+
+func renderCodeBlock(c *ui.Context, label, value string, followTail bool, liveProps LiveCodeBlockProps) CodeBlockResult {
 	t := theme.Current()
 	result := CodeBlockResult{Root: ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.XS)}
 	scroll := ui.Local(result.Root, "uikit.codeblock.scroll", func() ui.ScrollState { return ui.ScrollState{} })
-	shown := ui.Local(result.Root, "uikit.codeblock.shown", func() string { return "" })
+	state := ui.Local(result.Root, "uikit.codeblock.tail", func() codeBlockTailState { return codeBlockTailState{} })
+	result.Scroll = scroll
+
+	if followTail {
+		const bottomSlop float32 = 4
+		if !state.initialized {
+			state.initialized = true
+			state.following = true
+			state.shown = value
+			scroll.Y = math.MaxFloat32
+		} else {
+			if scroll.MaxY > 0 {
+				if scroll.Y < scroll.MaxY-bottomSlop {
+					state.following = false
+				} else {
+					state.following = true
+				}
+			}
+			if state.shown != value {
+				state.shown = value
+				if state.following {
+					scroll.Y = math.MaxFloat32
+				}
+			}
+		}
+	}
+
 	result.Root.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			Text(c, label, TextProps{Style: TextFootnote, Tone: ToneSecondary})
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
+			Text(c, label, TextProps{Style: TextFootnote, Tone: ToneSecondary}).SingleLine().Shrink(0)
+			if liveProps.Badge != "" {
+				Badge(c, liveProps.Badge, BadgeProps{Tone: liveProps.BadgeTone, Dot: true})
+			}
 			ui.Spacer(c)
-			result.Copy = IconButton(c, IconCopy, IconButtonProps{Key: "copy", Label: locales.T("commonCopy") + label, Size: SizeSm}).Clicked()
+			if liveProps.Meta != "" {
+				Text(c, liveProps.Meta, TextProps{Style: TextCaption, Tone: ToneTertiary}).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			}
+			result.Copy = IconButton(c, IconCopy, IconButtonProps{Key: "copy", Label: locales.T("commonCopy") + label, Size: SizeSm}).Shrink(0).Clicked()
 		})
 		content := ui.TextAreaBase(c, &value).FillWidth().MinWidth(0).Lines(2, 12).ReadOnly(true).TrackScroll(scroll).
 			Label(label).Padding(t.Space.SM).Radius(t.Radius.ControlSm).
 			Font(t.Font.Family.Mono).FontSize(t.Font.Size.Footnote).
 			FixedLineHeight(t.Font.LineHeight.Input).TextColor(Color(t.Color.Text.Primary))
 		SurfaceBorder(content, Color(t.Color.Surface.Sunken), t.Size.Hairline, Color(t.Color.Border.Outline))
-		if *shown != value {
+		if !followTail && state.shown != value {
 			content.SetTextSelection(0, 0)
-			*shown = value
+			state.shown = value
 		}
 		Scrollbars(c, result.Root, content, scroll, ScrollbarProps{Label: label + locales.T("messageScrollbar"), Contain: true})
 	})

@@ -29,7 +29,6 @@ const (
 )
 
 type Task[S any] struct {
-	MCP       *MCPOwner
 	ID        int
 	Persisted bool
 	Session   *S
@@ -48,7 +47,6 @@ type Task[S any] struct {
 	RemoveRequested        bool
 	FailureNotice          bool
 	CleanupPending         bool
-	mcpFinalizedAt         time.Time
 }
 
 type Summary struct {
@@ -142,7 +140,7 @@ func Summarize[S any](tasks []*Task[S]) Summary {
 
 func (task *Task[S]) Begin(base context.Context, cleanup bool) *Run {
 	ctx, cancel := context.WithCancel(base)
-	run := &Run{Context: ctx, Cancel: cancel, Ready: make(chan ClientResult, 1), AwaitingClient: true, MCP: task.MCP}
+	run := &Run{Context: ctx, Cancel: cancel, Ready: make(chan ClientResult, 1), AwaitingClient: true}
 	run.Manifest.Store(SnapshotManifest(task.Job))
 	run.Bytes.Store(task.Transferred)
 	run.Total.Store(task.Total)
@@ -264,7 +262,6 @@ type Run struct {
 	DestinationChanged func(sourceRemote bool, destination string)
 	ResolveConflict    func(context.Context, string, fileclient.Entry) (int, error)
 
-	MCP            *MCPOwner
 	Manifest       atomic.Pointer[Manifest]
 	Journal        func() error
 	JournalNode    func(*Node) error
@@ -294,9 +291,6 @@ func (run *Run) journalNode(node *Node) error {
 // A job and its manifest have one worker owner at a time. The next attempt only
 // starts after the preceding worker has returned and the queue has processed its result.
 type Job struct {
-	MCPFailConflict        bool
-	MCPCheck               func(context.Context, fileclient.Client, fileclient.Client, *Node, string) error
-	MCPFinish              func(context.Context, *Node, error) error
 	SourceRemote           bool
 	SourcePath, TargetPath string
 	Name, DestinationKey   string
@@ -315,7 +309,6 @@ type Batch struct {
 type Node struct {
 	StageSetupFailed               bool
 	StageDirectory                 string
-	MCPPath, MCPSide, MCPAction    string
 	Source, Destination, Temporary string
 	Entry                          fileclient.Entry
 	Children                       []*Node
@@ -450,9 +443,7 @@ func (run *Run) Work(job *Job, locks *Locks, cleanup bool, wrapSource func(filec
 	ctx := run.Context
 	var local, remote fileclient.Client
 	var err error
-	if run.MCP != nil && !(cleanup && !job.SourceRemote) {
-		local, err = fileclient.OpenLocalRoot(ctx, run.MCP.LocalRoot)
-	} else if job.SourceRemote {
+	if job.SourceRemote {
 		// Anchor the selected destination before authentication or a conflict
 		// can leave time for another process to replace its descendants.
 		local, err = fileclient.OpenLocalRoot(ctx, job.TargetPath)

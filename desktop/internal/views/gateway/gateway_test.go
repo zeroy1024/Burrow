@@ -51,9 +51,8 @@ func (f *fakeShellActions) ShowToast(t host.Toast) {
 	f.mu.Unlock()
 }
 
-func (f *fakeShellActions) OpenHostSession(string)    {}
-func (f *fakeShellActions) OpenFileSession(string)    {}
-func (f *fakeShellActions) RevealAgentSession(string) {}
+func (f *fakeShellActions) OpenHostSession(string) {}
+func (f *fakeShellActions) OpenFileSession(string) {}
 
 func (f *fakeShellActions) SwitchSection(s host.Section) {
 	f.mu.Lock()

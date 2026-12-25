@@ -22,8 +22,8 @@ func TestCloseCancelsPendingFTPOpen(t *testing.T) {
 		close func(*Service, EndpointSpec)
 	}{
 		{name: "profile", close: func(s *Service, spec EndpointSpec) { s.CloseByProfile(spec.ProfileID) }},
-		{name: "scope", close: func(s *Service, _ EndpointSpec) { s.CloseScope(ScopeMCP) }},
-		{name: "group", close: func(s *Service, spec EndpointSpec) { s.CloseGroup(ScopeMCP, spec.GroupID) }},
+		{name: "scope", close: func(s *Service, _ EndpointSpec) { s.CloseScope(ScopeAgent) }},
+		{name: "group", close: func(s *Service, spec EndpointSpec) { s.CloseGroup(ScopeAgent, spec.GroupID) }},
 	} {
 		t.Run(closeFiles.name, func(t *testing.T) {
 			started, cancelled, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -41,7 +41,7 @@ func TestCloseCancelsPendingFTPOpen(t *testing.T) {
 			defer cancel()
 			result := make(chan error, 1)
 			spec := trackedFTPFixtureSpec()
-			go func() { _, err := svc.OpenFiles(ctx, ScopeMCP, spec); result <- err }()
+			go func() { _, err := svc.OpenFiles(ctx, ScopeAgent, spec); result <- err }()
 			select {
 			case <-started:
 			case <-ctx.Done():
@@ -81,7 +81,7 @@ func TestStandaloneFTPWithGroupCountsGatewayReference(t *testing.T) {
 	defer svc.CloseAll()
 	spec := trackedFTPFixtureSpec()
 	spec.Route = []profile.GatewayHop{{ID: "fixture-gateway", Name: "Fixture gateway", Kind: "socks5", SOCKS: &profile.SOCKSGateway{Address: "127.0.0.1", Port: 1080}}}
-	client, err := svc.OpenFiles(t.Context(), ScopeMCP, spec)
+	client, err := svc.OpenFiles(t.Context(), ScopeAgent, spec)
 	if err != nil {
 		t.Fatal(err)
 	}

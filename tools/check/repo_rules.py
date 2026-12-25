@@ -147,7 +147,8 @@ def required_layers(paths, tag=""):
     ):
         layers.append("native")
     if shared_all or any(
-        path.startswith("core/mcp/")
+        path.startswith("desktop/internal/mcp/")
+        or path.startswith("core/app/agenttools/")
         or path.startswith("desktop/internal/views/mcp/")
         or matches_file(path, "core/internal/infra/store", "mcp*.go")
         or matches_file(path, "core/internal/infra/store", "mcp*.sql")

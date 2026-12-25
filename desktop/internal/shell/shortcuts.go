@@ -84,7 +84,7 @@ func (s *Shell) appShortcuts(c *ui.Context) {
 		return
 	}
 	if s.section == desktophost.SectionMCP {
-		for n := range 4 {
+		for n := range 2 {
 			actionID := fmt.Sprintf("tab.select.%d", n+1)
 			if s.actionPressed(c, actionID) {
 				s.mcp.HandleShortcut(actionID)

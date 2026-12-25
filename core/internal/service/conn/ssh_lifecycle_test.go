@@ -24,7 +24,7 @@ func TestLongCommandDoesNotBlockSecondChannel(t *testing.T) {
 	defer cancel()
 	spec := makeSSHSpec("fixture", srv, "fixture")
 	spec.GroupID = "shared-fixture"
-	go func() { _, _ = svc.Exec(mainCtx, ScopeMCP, spec, "wait-for-test", nil) }()
+	go func() { _, _ = svc.Exec(mainCtx, ScopeAgent, spec, "wait-for-test", nil) }()
 	select {
 	case <-started:
 	case <-mainCtx.Done():
@@ -32,7 +32,7 @@ func TestLongCommandDoesNotBlockSecondChannel(t *testing.T) {
 	}
 	ctx, stop := context.WithTimeout(mainCtx, time.Second)
 	defer stop()
-	result, err := svc.Exec(ctx, ScopeMCP, spec, "quick-fixture", nil)
+	result, err := svc.Exec(ctx, ScopeAgent, spec, "quick-fixture", nil)
 	if err != nil || string(result.Stdout) != "quick-fixture" {
 		t.Fatalf("parallel command = %q, err = %v, server saw %d exec request(s)", result.Stdout, err, srv.execCount.Load())
 	}
@@ -78,7 +78,7 @@ func TestRenamedHostKeepsConnectionVisibleToProfileClose(t *testing.T) {
 	spec := makeSSHSpec("fixture", srv, "fixture")
 	spec.GroupID = "shared-fixture"
 	oldResult := make(chan error, 1)
-	go func() { _, err := svc.Exec(ctx, ScopeMCP, spec, "wait-for-test", nil); oldResult <- err }()
+	go func() { _, err := svc.Exec(ctx, ScopeAgent, spec, "wait-for-test", nil); oldResult <- err }()
 	select {
 	case <-started:
 	case <-ctx.Done():
@@ -87,7 +87,7 @@ func TestRenamedHostKeepsConnectionVisibleToProfileClose(t *testing.T) {
 	updated := spec
 	updated.Endpoint.Name = "renamed-fixture"
 	updated.Endpoint.UpdatedAt = time.Now()
-	result, err := svc.Exec(ctx, ScopeMCP, updated, "quick-fixture", nil)
+	result, err := svc.Exec(ctx, ScopeAgent, updated, "quick-fixture", nil)
 	if err != nil || string(result.Stdout) != "quick-fixture" {
 		t.Fatalf("replacement group returned %q, %v", result.Stdout, err)
 	}

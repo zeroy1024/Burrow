@@ -21,6 +21,7 @@ import (
 const (
 	appPackage            = coreModulePrefix + "app"
 	desktopInternalPrefix = desktopModulePrefix + "internal"
+	desktopMCPPackage     = desktopInternalPrefix + "/mcp"
 	desktopShellPackage   = desktopInternalPrefix + "/shell"
 	desktopViewsPrefix    = desktopInternalPrefix + "/views/"
 )
@@ -196,7 +197,7 @@ func forbiddenClientUse(client string, obj types.Object) bool {
 	}
 	name := obj.Name()
 	switch obj.Pkg().Path() {
-	case appPackage, appPackage + "/mcpadmin":
+	case appPackage:
 		if fn, ok := obj.(*types.Func); ok {
 			for result := range fn.Signature().Results().Variables() {
 				if backendHandle(result.Type()) {
@@ -206,35 +207,25 @@ func forbiddenClientUse(client string, obj types.Object) bool {
 		} else if backendHandle(obj.Type()) {
 			return true
 		}
-		if obj.Pkg().Path() != appPackage {
-			return false
-		}
 		switch name {
 		case "Capabilities":
 			_, method := obj.(*types.Func)
-			return method || client != desktopShellPackage
+			if method {
+				return client != desktopMCPPackage
+			}
+			return client != desktopShellPackage
 		case "New":
 			return client != desktopShellPackage
+		case "AttachLifecycle", "DetachLifecycle":
+			return client != desktopMCPPackage
 		case "PersistWriter",
-			"NewPersistWriter", "Writer", "NewWriter", "ValidateDatabase", "AttachLifecycle", "DetachLifecycle",
+			"NewPersistWriter", "Writer", "NewWriter", "ValidateDatabase",
 			"SaveCatalogWithWorkspace", "SaveCatalogWithWorkspaceAsync", "SaveSetting", "SaveSettingAsync",
-			"SaveTheme", "DeleteTheme", "DeleteThemeAsync", "SaveTransfersWithMCP", "RecordMCPTransferNode",
+			"SaveTheme", "DeleteTheme", "DeleteThemeAsync",
 			"EncodeWorkspace", "DecodeWorkspace", "EncodeTransfers", "DecodeTransfers", "EncodeTransferCheckpoint",
 			"ConnOptions", "MonitorOptions", "TransferOptions":
 			return true
 		}
-	case appPackage + "/mcp":
-		if field, ok := obj.(*types.Var); ok && field.IsField() {
-			return false
-		}
-		if client != desktopShellPackage {
-			return true
-		}
-		switch name {
-		case "ServerFactory", "Options", "New", "ValidateMigration":
-			return false
-		}
-		return true
 	case "net":
 		if client == desktopShellPackage || strings.HasPrefix(client, desktopViewsPrefix) {
 			return name != "JoinHostPort" && name != "SplitHostPort"

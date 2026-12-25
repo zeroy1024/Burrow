@@ -43,6 +43,7 @@ func TestDesktopPackageBoundaries(t *testing.T) {
 		"assets":                  true,
 		"internal/host":           true,
 		"internal/locales":        true,
+		"internal/mcp":            true,
 		"internal/shell":          true,
 		"internal/uikit":          true,
 		"internal/updater":        true,
@@ -128,8 +129,8 @@ func TestDesktopPackageBoundaries(t *testing.T) {
 				continue
 			}
 
-			if pkgDir == "internal/updater" && isMygoImport(imp) {
-				t.Errorf("%s imports forbidden mygo package %q; updater must stay headless", path, imp)
+			if (pkgDir == "internal/updater" || pkgDir == "internal/mcp") && isMygoImport(imp) {
+				t.Errorf("%s imports forbidden mygo package %q; %s must stay headless", path, imp, pkgDir)
 				continue
 			}
 			if client && !isMygoImport(imp) {
@@ -162,16 +163,10 @@ func TestDesktopPackageBoundaries(t *testing.T) {
 
 func checkDesktopCoreImport(t *testing.T, path, pkgDir, rel string) {
 	t.Helper()
-	if rel == "app/mcp" && pkgDir != "." && pkgDir != "internal/shell" {
-		t.Errorf("%s imports the MCP implementation, use core/app/mcpadmin", path)
-	}
-	if rel == "mcp" && pkgDir != "." {
-		t.Errorf("%s imports core/mcp outside desktop main entrypoint", path)
-	}
 	switch pkgDir {
 	case ".":
-		if rel != "app" && rel != "app/mcp" && rel != "mcp" {
-			t.Errorf("%s imports %q outside desktop startup and MCP server injection", path, rel)
+		if rel != "app" {
+			t.Errorf("%s imports %q outside desktop startup", path, rel)
 		}
 	case "assets":
 		t.Errorf("%s imports %q; assets must remain stdlib-only", path, rel)
@@ -187,10 +182,9 @@ func checkDesktopCoreImport(t *testing.T, path, pkgDir, rel string) {
 		if rel != "app" && rel != "domain/errcode" {
 			t.Errorf("%s imports forbidden core package %q; updater may only import core/app and core/domain/errcode", path, rel)
 		}
-	case "internal/shell":
-		file := filepath.Base(path)
-		if rel == "app/mcp" && file != "shell.go" && file != "lifecycle.go" {
-			t.Errorf("%s imports %q outside MCP initialization", path, rel)
+	case "internal/mcp":
+		if rel != "app" && rel != "app/agenttools" && rel != "domain/errcode" {
+			t.Errorf("%s imports forbidden core package %q; desktop/internal/mcp may only import core/app, core/app/agenttools, and core/domain/errcode", path, rel)
 		}
 	}
 }
@@ -210,8 +204,8 @@ func checkDesktopLocalImport(t *testing.T, path, pkgDir, rel string) {
 		if rel != "internal/locales" && rel != "assets" {
 			t.Errorf("%s imports forbidden package %q; uikit may only import locales and assets", path, rel)
 		}
-	case "internal/updater":
-		t.Errorf("%s imports %q; updater must not depend on desktop UI packages", path, rel)
+	case "internal/updater", "internal/mcp":
+		t.Errorf("%s imports %q; %s must not depend on desktop UI packages", path, rel, pkgDir)
 	case "internal/host":
 		if rel == "internal/shell" || rel == "internal/vt" || strings.HasPrefix(rel, "internal/views/") {
 			t.Errorf("%s imports forbidden package %q (layering violation for desktop/internal/host)", path, rel)
@@ -253,6 +247,7 @@ func TestUIBaseProtocolEngineEncapsulation(t *testing.T) {
 		"tailscale.com/",
 		"golang.zx2c4.com/wireguard/",
 		"gvisor.dev/gvisor/",
+		"github.com/modelcontextprotocol/go-sdk",
 	}
 	for dep := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		dep = strings.TrimSpace(dep)

@@ -178,7 +178,6 @@ type ShellActions interface {
 	ShowToast(Toast)
 	OpenHostSession(hostID string)
 	OpenFileSession(hostID string)
-	RevealAgentSession(sessionID string)
 	SwitchSection(Section)
 	CurrentSection() Section
 	RequestQuit()

@@ -18,8 +18,6 @@ import (
 	mygotransfer "github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/core/app"
-	mcpctrl "github.com/zeroy1024/Burrow/core/app/mcp"
-	"github.com/zeroy1024/Burrow/core/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/core/design/termtheme"
 	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/asset"
@@ -28,6 +26,7 @@ import (
 	"github.com/zeroy1024/Burrow/core/domain/workspace"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
+	desktopmcp "github.com/zeroy1024/Burrow/desktop/internal/mcp"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
 	catalogview "github.com/zeroy1024/Burrow/desktop/internal/views/catalog"
 	filesview "github.com/zeroy1024/Burrow/desktop/internal/views/files"
@@ -52,7 +51,6 @@ var (
 // Config supplies injected static resources and optional test hooks when
 // building or running the desktop shell.
 type Config struct {
-	NewMCPServer   mcpctrl.ServerFactory
 	LicenseTexts   map[string]string
 	DataDir        string
 	Dialogs        desktophost.Dialogs
@@ -67,7 +65,7 @@ type Config struct {
 // views, the central modal registry, global toasts, tray, and lifecycle.
 type Shell struct {
 	core    *coreapp.App
-	mcpCtrl mcpadmin.Controller
+	mcpCtrl desktopmcp.Controller
 	updater *desktophost.UpdateManager
 
 	catalog  *catalogview.View
@@ -193,8 +191,6 @@ func New(cfg Config) *Shell {
 	s.core = coreapp.New(coreapp.Capabilities{
 		DataDir:               cfg.DataDir,
 		NativeLibDir:          desktophost.NativeLibDir(),
-		EnableMCP:             true,
-		ValidateMigrationMCP:  mcpctrl.ValidateMigration,
 		LegacyKeyStore:        desktophost.LegacyUnlockKeys(),
 		LegacyCredentialStore: desktophost.LegacyCredentialStore(),
 		Prompter:              s.promptQueue,
@@ -431,9 +427,7 @@ func (s *Shell) initViews(cfg Config, version string) {
 		Dialogs:        s.dialogs,
 		Theme:          theme.Current,
 		ThemeEnv:       s.themeEnv,
-		Surfaces:       s.surfaces,
 		CopyText:       desktophost.WriteClipboardText,
-		OpenInFolder:   func(p string) { mygo.Shell.ShowItemInFolder(p) },
 		ShowMainWindow: s.showMainWindow,
 		FormatLocale:   desktophost.FormatLocale,
 		OnDirty: func() {
@@ -639,7 +633,7 @@ func Run(cfg Config) (runErr error) {
 		s.startupViewErr = err
 	}
 	s.settings.ApplyUpdatePreferences()
-	if err := s.attachMCP(cfg.NewMCPServer); err != nil {
+	if err := s.attachMCP(); err != nil {
 		s.persistenceNotice(locales.Fn("messageUnableToInitializeMcp"), err)
 	}
 
@@ -999,12 +993,6 @@ func (s *Shell) OpenFileSession(hostID string) {
 	}
 	s.SwitchSection(desktophost.SectionFiles)
 	s.files.OpenHost(hostID)
-	s.Invalidate()
-}
-
-// RevealAgentSession switches to MCP Live AI Sessions and selects sessionID.
-func (s *Shell) RevealAgentSession(sessionID string) {
-	s.mcp.RevealSession(sessionID)
 	s.Invalidate()
 }
 
@@ -1418,9 +1406,7 @@ func (s *Shell) navigationButton(c *ui.Context, target desktophost.Section, labe
 	if target == desktophost.SectionMCP && s.mcp != nil {
 		t := theme.Current()
 		dotTarget := float32(0)
-		onLiveSessions := s.CurrentSection() == desktophost.SectionMCP && s.mcp.ActiveTab() == mcpview.TabSessions
-		_, running, unread := s.mcp.ActiveAgentCounts()
-		if running > 0 || (unread > 0 && !onLiveSessions) {
+		if s.mcp.RunningCount() > 0 || s.mcp.HasPendingApproval() {
 			dotTarget = 1
 		}
 		uikit.DrawFadeOver(c, button, "mcp-agent-dot", dotTarget, t.Motion.Duration.Focus, func(p *ui.Painter, r ui.Rect, opacity float32) {
@@ -1466,23 +1452,16 @@ func (s *Shell) sshTitleBar(c *ui.Context, shown float32) {
 		s.titleBarSidebarToggle(c, coreapp.ScopeSSH, shown, locales.T("messageCollapseSessionSidebar"), locales.T("messageExpandSessionSidebar"))
 		s.ssh.RenderTabs(c)
 		uikit.TitleBarActions(c).Children(func() {
-			s.mcp.RenderAgentPopover(c)
 			s.ssh.RenderTitleBarActions(c)
 		})
 	})
 }
 
 func (s *Shell) fileTitleBar(c *ui.Context, shown float32) {
-	sessions, _, _ := s.mcp.ActiveAgentCounts()
 	opts := filesview.TitleBarOptions{
 		Leading: func(c *ui.Context) {
 			s.titleBarSidebarToggle(c, coreapp.ScopeFiles, shown, locales.T("messageCollapseSiteSidebar"), locales.T("messageExpandSiteSidebar"))
 		},
-	}
-	if sessions > 0 {
-		opts.Trailing = func(c *ui.Context) {
-			s.mcp.RenderAgentPopover(c)
-		}
 	}
 	s.files.RenderTitleBar(c, opts)
 }

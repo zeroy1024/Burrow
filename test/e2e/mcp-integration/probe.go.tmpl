@@ -12,28 +12,25 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/zeroy1024/Burrow/core/app/mcp"
-	"github.com/zeroy1024/Burrow/core/testkit"
+	"github.com/zeroy1024/Burrow/core/app"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
+	desktopmcp "github.com/zeroy1024/Burrow/desktop/internal/mcp"
 )
 
 type mcpIntegrationRequest struct {
-	ID           string          `json:"id"`
-	Action       string          `json:"action"`
-	Role         string          `json:"role"`
-	TaskID       int             `json:"task_id"`
-	OperationID  string          `json:"operation_id"`
-	Enabled      bool            `json:"enabled"`
-	Policy       testkit.MCPPolicy `json:"policy"`
-	PolicyID     string          `json:"policy_id"`
-	ConnectionID string          `json:"connection_id"`
+	ID           string `json:"id"`
+	Action       string `json:"action"`
+	Role         string `json:"role"`
+	OperationID  string `json:"operation_id"`
+	Enabled      bool   `json:"enabled"`
+	ConnectionID string `json:"connection_id"`
 }
 
 type mcpIntegrationKey struct{ ID, Secret string }
 type mcpIntegrationState struct {
 	Endpoint    string
 	Keys        map[string]mcpIntegrationKey
-	Connections []mcp.Connection
+	Connections []desktopmcp.Connection
 }
 
 func mcpIntegrationPath(name string) string {
@@ -54,21 +51,17 @@ func writeMCPIntegrationFile(name string, data []byte) error {
 }
 
 func mcpIntegrationSetup(s *Shell) error {
-	if s.core == nil || s.core.Store() == nil || s.mcpCtrl == nil {
+	if s.core == nil || s.mcpCtrl == nil {
 		return errors.New("mcp controller unavailable")
 	}
 	ctx := s.appCtx()
-	db := s.core.Store()
-	controller := s.mcpCtrl.(*mcp.Controller)
-	backend := controller.Backend()
-	svc := controller.Service()
 	var previous mcpIntegrationState
 	if data, err := os.ReadFile(mcpIntegrationPath("mcp-state.json")); err == nil {
 		if err := json.Unmarshal(data, &previous); err != nil {
 			return err
 		}
 		for _, key := range previous.Keys {
-			if _, err := db.MCPKey(ctx, key.ID); err != nil {
+			if _, err := s.core.MCPKey(ctx, key.ID); err != nil {
 				return err
 			}
 		}
@@ -76,7 +69,7 @@ func mcpIntegrationSetup(s *Shell) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	connections, err := backend.Connections(ctx)
+	connections, err := s.mcpCtrl.RefreshConnections(ctx)
 	if err != nil {
 		return err
 	}
@@ -84,36 +77,62 @@ func mcpIntegrationSetup(s *Shell) error {
 	if err := os.MkdirAll(local, 0700); err != nil {
 		return err
 	}
+	templates := s.mcpCtrl.GrantTemplates()
 	state := mcpIntegrationState{Keys: make(map[string]mcpIntegrationKey), Connections: connections}
-	for _, role := range []string{"full", "readonly", "other", "lifecycle", "scope"} {
-		key := testkit.MCPKey{Name: "integration-" + role, UploadDirs: []string{local}, DownloadDirs: []string{local}}
-		for _, c := range connections {
-			grant := testkit.MCPGrant{ConnectionID: c.ID}
-			if c.Protocol == "ssh" {
-				grant.Exec = role != "readonly"
-			} else {
-				grant.Read = true
-				grant.Write = role != "readonly"
+	roles := []struct {
+		name string
+		mode string
+	}{
+		{"full", desktopmcp.ApprovalAuto},
+		{"confirm", desktopmcp.ApprovalWritesAndExec},
+		{"readonly", desktopmcp.ApprovalAuto},
+		{"lifecycle", desktopmcp.ApprovalAuto},
+		{"scope", desktopmcp.ApprovalAuto},
+	}
+	for _, role := range roles {
+		grants := make([]desktopmcp.KeyGrant, 0, len(templates))
+		for _, tpl := range templates {
+			g := desktopmcp.KeyGrant{
+				ConnectionID:   tpl.ConnectionID,
+				EndpointDigest: tpl.EndpointDigest,
+				Name:           tpl.Name,
+				Protocol:       tpl.Protocol,
+				Endpoint:       tpl.Endpoint,
+				SupportsFiles:  tpl.SupportsFiles,
+				SupportsSSH:    tpl.SupportsSSH,
+				Sources:        append([]desktopmcp.Grant(nil), tpl.Sources...),
 			}
-			key.Grants = append(key.Grants, grant)
+			if tpl.SupportsFiles {
+				g.SetPermission("read", true)
+				g.SetPermission("write", role.name != "readonly")
+			}
+			if tpl.SupportsSSH {
+				g.SetPermission("exec", role.name != "readonly")
+			}
+			grants = append(grants, g)
 		}
-		created, secret, err := svc.CreateKey(ctx, key)
+		id, secret, err := s.mcpCtrl.SaveKeyEdit(ctx, desktopmcp.KeyEdit{
+			Name:         "integration-" + role.name,
+			ApprovalMode: role.mode,
+			UploadDirs:   []string{local},
+			DownloadDirs: []string{local},
+			Grants:       grants,
+		})
 		if err != nil {
 			return err
 		}
-		state.Keys[role] = mcpIntegrationKey{created.ID, secret}
+		state.Keys[role.name] = mcpIntegrationKey{id, secret}
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
-	address := listener.Addr().(*net.TCPAddr)
-	port := address.Port
+	port := listener.Addr().(*net.TCPAddr).Port
 	if err := listener.Close(); err != nil {
 		return err
 	}
-	cfg := mcp.Config{Host: "127.0.0.1", Port: port, Enabled: true, RetentionDays: 30}
-	if err := svc.Configure(ctx, cfg); err != nil {
+	cfg := desktopmcp.Config{Host: "127.0.0.1", Port: port, Enabled: true, RetentionDays: 30}
+	if err := s.mcpCtrl.Configure(ctx, cfg); err != nil {
 		return err
 	}
 	state.Endpoint = "http://" + net.JoinHostPort(cfg.Host, strconv.Itoa(port)) + "/mcp"
@@ -144,41 +163,20 @@ func mcpIntegrationCommand() {
 			if request.Action == "setup" {
 				return mcpIntegrationSetup(s)
 			}
-			if s.core == nil || s.core.Store() == nil || s.mcpCtrl == nil {
+			if s.core == nil || s.mcpCtrl == nil {
 				return errors.New("mcp controller unavailable")
 			}
-			db := s.core.Store()
-			controller := s.mcpCtrl.(*mcp.Controller)
-			backend := controller.Backend()
-			svc := controller.Service()
 			if request.Action == "configure" {
-				cfg, _, _, _ := svc.Status()
+				cfg, _, _ := s.mcpCtrl.RuntimeStatus()
 				cfg.Enabled = request.Enabled
-				return svc.Configure(ctx, cfg)
-			}
-			if request.Action == "policy" {
-				return svc.SavePolicy(ctx, request.Policy)
-			}
-			if request.Action == "delete_policy" {
-				return svc.DeletePolicy(ctx, request.PolicyID)
-			}
-			if request.Action == "pause" || request.Action == "resume" || request.Action == "cancel" {
-				return backend.ControlTask(ctx, request.TaskID, request.Action)
+				return s.mcpCtrl.Configure(ctx, cfg)
 			}
 			if request.Action == "show" {
-				operation := request.OperationID
-				if operation == "" {
-					task, err := db.MCPTask(ctx, request.TaskID)
-					if err != nil {
-						return err
-					}
-					operation = task.OperationID
-				}
 				done := make(chan struct{})
 				s.RunOnUI(func() {
 					defer close(done)
 					s.SwitchSection(desktophost.SectionMCP)
-					s.mcp.E2EShowAuditOperation(operation)
+					s.mcp.E2EShowAuditOperation(request.OperationID)
 					s.Invalidate()
 				})
 				select {
@@ -200,27 +198,30 @@ func mcpIntegrationCommand() {
 			if !ok {
 				return fmt.Errorf("unknown integration key role")
 			}
-			key, err := db.MCPKey(ctx, identity.ID)
-			if err != nil {
-				return err
-			}
 			switch request.Action {
 			case "disable":
-				key.State = "disabled"
+				return s.mcpCtrl.SetKeyState(ctx, identity.ID, "disabled")
 			case "enable":
-				key.State = "active"
+				return s.mcpCtrl.SetKeyState(ctx, identity.ID, "active")
 			case "revoke":
-				key.State = "revoked"
+				return s.mcpCtrl.SetKeyState(ctx, identity.ID, "revoked")
 			case "shrink":
-				for i := range key.Grants {
-					if key.Grants[i].ConnectionID == request.ConnectionID {
-						key.Grants[i].Write = false
-					}
+				key, err := s.core.MCPKey(ctx, identity.ID)
+				if err != nil {
+					return err
 				}
+				var nextGrants []app.MCPGrant
+				for _, g := range key.Grants {
+					if g.ConnectionID == request.ConnectionID {
+						g.Write = false
+					}
+					nextGrants = append(nextGrants, g)
+				}
+				key.Grants = nextGrants
+				return s.core.MCPUpdateKey(ctx, key)
 			default:
 				return fmt.Errorf("unknown integration action")
 			}
-			return svc.UpdateKey(ctx, key)
 		}
 		err := execute()
 		response := struct {

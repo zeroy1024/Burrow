@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,84 +21,6 @@ import (
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	"github.com/zeroy1024/Burrow/core/internal/infra/fileclient"
 )
-
-func TestMCPCompletionCannotOvertakeRunningNotification(t *testing.T) {
-	remote := newMemRemoteFS()
-	remote.putFile("/remote/small.txt", []byte("one"))
-	local := t.TempDir()
-	runningStarted := make(chan struct{})
-	releaseRunning := make(chan struct{})
-	states := make(chan State, 3)
-	svc := New(Options{
-		MaxConcurrent: 1,
-		OpenClient: func(ctx context.Context, _ SessionSpec) (fileclient.Client, error) {
-			select {
-			case <-runningStarted:
-				return remote.client(), nil
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		},
-		OnMCPStateChange: func(task TaskSnapshot, _ error) {
-			if task.State == Running {
-				close(runningStarted)
-				<-releaseRunning
-			}
-			states <- task.State
-		},
-	})
-	defer svc.Close()
-	release := sync.OnceFunc(func() { close(releaseRunning) })
-	defer release()
-
-	enqueued := make(chan error, 1)
-	go func() {
-		_, err := svc.Enqueue(EnqueueRequest{
-			Owner:          OwnerMCP,
-			Session:        testSessionSpec("profile", "", "sftp", local),
-			SourceRemote:   true,
-			SourcePath:     "/remote/small.txt",
-			TargetPath:     local,
-			Entry:          fileclient.Entry{Name: "small.txt", Size: 3},
-			ConflictPolicy: "overwrite",
-			MCP: &MCPMeta{
-				KeyID: "key", OperationID: "op", ConnectionID: "profile", Identity: "fixture", LocalRoot: local,
-			},
-		})
-		enqueued <- err
-	}()
-	select {
-	case <-runningStarted:
-	case err := <-enqueued:
-		t.Fatalf("enqueue returned before the Running hook: %v", err)
-	case <-time.After(3 * time.Second):
-		t.Fatal("waiting for the Running hook")
-	}
-	finished := make(chan struct{})
-	go func() {
-		svc.workers.Wait()
-		close(finished)
-	}()
-	select {
-	case <-finished:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the transfer worker did not finish while the earlier hook was blocked")
-	}
-	if got, err := os.ReadFile(filepath.Join(local, "small.txt")); err != nil || string(got) != "one" {
-		t.Fatalf("transfer did not commit: %q, %v", got, err)
-	}
-	release()
-	if err := <-enqueued; err != nil {
-		t.Fatal(err)
-	}
-	var got []State
-	for len(states) > 0 {
-		got = append(got, <-states)
-	}
-	if want := []State{Queued, Running, Done}; !slices.Equal(got, want) {
-		t.Fatalf("MCP state delivery = %v, want %v", got, want)
-	}
-}
 
 // ---------- Deterministic In-Memory Remote Client ----------
 
@@ -429,13 +350,11 @@ func waitForCondition(t *testing.T, timeout time.Duration, desc string, cond fun
 
 // ---------- Tests ----------
 
-func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
+func TestDesktopQueueLifecycle(t *testing.T) {
 	remote := newMemRemoteFS()
 	localDir := t.TempDir()
 	uploadA := writeTempFile(t, localDir, "desktop-a.txt", []byte("hello desktop"))
 	uploadB := writeTempFile(t, localDir, "desktop-b.txt", []byte("second desktop"))
-	mcpFileA := writeTempFile(t, localDir, "mcp-a.txt", []byte("mcp payload a"))
-	mcpFileB := writeTempFile(t, localDir, "mcp-b.txt", []byte("mcp payload b"))
 	failFile := writeTempFile(t, localDir, "retry.txt", []byte("retry payload"))
 
 	gate := make(chan struct{})
@@ -454,13 +373,10 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 	}
 
 	var (
-		mcpAccepting atomic.Bool
 		svc          *Service
 		dirtyCount   atomic.Int64
 		completedIDs sync.Map
-		mcpFinished  sync.Map
 	)
-	mcpAccepting.Store(true)
 
 	svc = New(Options{
 		MaxConcurrent: 1,
@@ -468,12 +384,10 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 			if spec.ProfileID == "fail-once" && failOnce.CompareAndSwap(true, false) {
 				return nil, errors.New("transient dial error")
 			}
-			// Verify OpenClient is never invoked under Service.mu.
 			_ = svc.Snapshot()
 			return remote.client(), nil
 		},
 		OnDirty: func() {
-			// Calling Snapshot inside OnDirty would deadlock if Service.mu were held.
 			_ = svc.Snapshot()
 			dirtyCount.Add(1)
 		},
@@ -481,18 +395,11 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 			_ = svc.Snapshot()
 			completedIDs.Store(task.ID, task)
 		},
-		OnMCPFinish: func(task TaskSnapshot, err error) {
-			_ = svc.Snapshot()
-			mcpFinished.Store(task.ID, task.State)
-		},
-		MCPAccepting: func() bool { return mcpAccepting.Load() },
 	})
 	defer svc.Close()
 
 	specDesktop := testSessionSpec("p-desk", "view-1", "sftp", localDir)
-	specMCP := testSessionSpec("p-mcp", "", "sftp", localDir)
 
-	// 1. Enqueue desktop task 1 (starts immediately and blocks on gate).
 	t1, err := svc.Enqueue(EnqueueRequest{
 		Owner:          OwnerDesktop,
 		Session:        specDesktop,
@@ -506,7 +413,6 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 	}
 	<-started
 
-	// 2. Enqueue desktop task 2 (stays Queued behind t1).
 	t2, err := svc.Enqueue(EnqueueRequest{
 		Owner:          OwnerDesktop,
 		Session:        testSessionSpec("p-desk", "view-2", "sftp", localDir),
@@ -519,112 +425,6 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 		t.Fatalf("enqueue t2: %v", err)
 	}
 
-	// 3. Enqueue MCP tasks for key-a and key-b plus a CleanupOnly task for key-a.
-	mcpA, err := svc.Enqueue(EnqueueRequest{
-		Owner:          OwnerMCP,
-		Session:        specMCP,
-		SourcePath:     mcpFileA,
-		TargetPath:     "/remote",
-		Entry:          fileclient.Entry{Name: "mcp-a.txt", Size: int64(len("mcp payload a"))},
-		ConflictPolicy: "overwrite",
-		MCP: &MCPMeta{
-			KeyID:        "key-a",
-			OperationID:  "op-a",
-			ConnectionID: "p-mcp",
-			Identity:     "id-1",
-			LocalRoot:    localDir,
-			Conflict:     "overwrite",
-		},
-	})
-	if err != nil {
-		t.Fatalf("enqueue mcpA: %v", err)
-	}
-	mcpB, err := svc.Enqueue(EnqueueRequest{
-		Owner:          OwnerMCP,
-		Session:        specMCP,
-		SourcePath:     mcpFileB,
-		TargetPath:     "/remote",
-		Entry:          fileclient.Entry{Name: "mcp-b.txt", Size: int64(len("mcp payload b"))},
-		ConflictPolicy: "overwrite",
-		MCP: &MCPMeta{
-			KeyID:        "key-b",
-			OperationID:  "op-b",
-			ConnectionID: "p-mcp",
-			Identity:     "id-1",
-			LocalRoot:    localDir,
-			Conflict:     "overwrite",
-		},
-	})
-	if err != nil {
-		t.Fatalf("enqueue mcpB: %v", err)
-	}
-
-	cleanupJob := &Job{
-		SourcePath: mcpFileA,
-		TargetPath: "/remote",
-		Name:       "mcp-a.txt",
-		Temporary:  map[string]struct{}{"/remote/.burrow-0123456789abcdef0123456789abcdef.part": {}},
-	}
-	cleanupTask, err := svc.EnqueueCleanup(CleanupRequest{
-		Session: specMCP,
-		Job:     cleanupJob,
-		MCP: MCPMeta{
-			KeyID:        "key-a",
-			OperationID:  "op-clean",
-			ConnectionID: "p-mcp",
-			Identity:     "id-1",
-			LocalRoot:    localDir,
-		},
-		Cause: errors.New("write interrupted"),
-	})
-	if err != nil {
-		t.Fatalf("enqueue cleanup: %v", err)
-	}
-
-	// 4. QuiesceByMCPKey("key-a", true): pauses mcpA only, leaving desktop, mcpB, and cleanupTask untouched.
-	if err := svc.QuiesceByMCPKey("key-a", true); err != nil {
-		t.Fatalf("QuiesceByMCPKey pause: %v", err)
-	}
-	gotA, _ := svc.Task(mcpA.ID)
-	gotB, _ := svc.Task(mcpB.ID)
-	gotClean, _ := svc.Task(cleanupTask.ID)
-	gotT2, _ := svc.Task(t2.ID)
-	if gotA.State != Paused {
-		t.Fatalf("mcpA state = %v, want Paused", gotA.State)
-	}
-	if gotB.State != Queued {
-		t.Fatalf("mcpB state = %v, want Queued", gotB.State)
-	}
-	if gotClean.State != Failed || !gotClean.CleanupPending || !gotClean.MCPCleanupOnly {
-		t.Fatalf("cleanupTask unexpectedly changed: %+v", gotClean)
-	}
-	if gotT2.State != Queued {
-		t.Fatalf("desktop t2 state = %v, want Queued", gotT2.State)
-	}
-
-	if err := svc.Remove(t2.ID, OwnerMCP); !errors.Is(err, ErrTaskNotFound) {
-		t.Fatalf("MCP removal accepted a desktop task: %v", err)
-	}
-
-	// 5. While MCP is disabled, resuming mcpA fails with structured errcode.
-	mcpAccepting.Store(false)
-	if err := svc.Resume(mcpA.ID, OwnerMCP); !errcode.IsCode(err, "messageTheMcpServiceIsOffThisTaskCannotBeResumed") {
-		t.Fatalf("Resume while MCP off = %v, want messageTheMcpServiceIsOffThisTaskCannotBeResumed", err)
-	}
-	mcpAccepting.Store(true)
-
-	// 6. QuiesceByMCPKey("key-a", false): cancels/removes mcpA while keeping mcpB & cleanupTask.
-	if err := svc.QuiesceByMCPKey("key-a", false); err != nil {
-		t.Fatalf("QuiesceByMCPKey cancel: %v", err)
-	}
-	if _, exists := svc.Task(mcpA.ID); exists {
-		t.Fatalf("expected mcpA to be removed after cancel")
-	}
-	if _, exists := svc.Task(cleanupTask.ID); !exists {
-		t.Fatalf("expected cleanupTask to remain after QuiesceByMCPKey")
-	}
-
-	// 7. Pause t1 while running, verify it pauses cleanly, then resume it.
 	if err := svc.Pause(t1.ID, OwnerDesktop); err != nil {
 		t.Fatalf("pause t1: %v", err)
 	}
@@ -633,18 +433,15 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 		return ok && snap.State == Paused && !snap.Active
 	})
 
-	// Remove t2 while queued/running.
 	if err := svc.Remove(t2.ID, OwnerDesktop); err != nil {
 		t.Fatalf("remove t2: %v", err)
 	}
 
-	// Release gate and let t1 + mcpB + retry task finish.
 	close(gate)
 	if err := svc.Resume(t1.ID, OwnerDesktop); err != nil {
 		t.Fatalf("resume t1: %v", err)
 	}
 
-	// Enqueue a task that fails on first OpenClient and succeeds on Retry.
 	tRetry, err := svc.Enqueue(EnqueueRequest{
 		Owner:          OwnerDesktop,
 		Session:        testSessionSpec("fail-once", "view-1", "sftp", localDir),
@@ -669,32 +466,22 @@ func TestDesktopAndMCPUnifiedQueueLifecycleAndQuiesce(t *testing.T) {
 		t.Fatalf("retry tRetry: %v", err)
 	}
 
-	waitForCondition(t, 5*time.Second, "t1, tRetry, mcpB finished", func() bool {
+	waitForCondition(t, 5*time.Second, "t1 and tRetry finished", func() bool {
 		s1, ok1 := svc.Task(t1.ID)
 		sr, okr := svc.Task(tRetry.ID)
-		_, okb := svc.Task(mcpB.ID) // completed MCP tasks auto-remove from active queue
-		return ok1 && s1.State == Done &&
-			okr && sr.State == Done &&
-			!okb
+		return ok1 && s1.State == Done && okr && sr.State == Done
 	})
 
 	if got, ok := remote.getFile("/remote/desktop-a.txt"); !ok || string(got) != "hello desktop" {
 		t.Fatalf("remote desktop-a.txt = %q (ok=%v)", got, ok)
 	}
-	if got, ok := remote.getFile("/remote/mcp-b.txt"); !ok || string(got) != "mcp payload b" {
-		t.Fatalf("remote mcp-b.txt = %q (ok=%v)", got, ok)
-	}
 	if got, ok := remote.getFile("/remote/retry.txt"); !ok || string(got) != "retry payload" {
 		t.Fatalf("remote retry.txt = %q (ok=%v)", got, ok)
-	}
-	if state, ok := mcpFinished.Load(mcpB.ID); !ok || state != Done {
-		t.Fatalf("OnMCPFinish for mcpB = (%v, %v), want Done", state, ok)
 	}
 	if _, ok := completedIDs.Load(t1.ID); !ok {
 		t.Fatalf("OnTaskComplete was not called for t1")
 	}
 
-	// ClearFinished(view-1) removes done tasks for view-1 only.
 	svc.ClearFinished("view-1")
 	if len(svc.TasksForView("view-1")) != 0 {
 		t.Fatalf("expected 0 tasks left for view-1 after ClearFinished")
@@ -1269,7 +1056,6 @@ func TestRestoreAndEncodeSnapshotRoundTrip(t *testing.T) {
 	localDir := t.TempDir()
 	fSFTP := writeTempFile(t, localDir, "sftp.bin", []byte("sftp-bytes"))
 	fFTP := writeTempFile(t, localDir, "ftp.bin", []byte("ftp-bytes"))
-	fMCP := writeTempFile(t, localDir, "mcp.bin", []byte("mcp-bytes"))
 
 	// Hold workers in background so tasks remain queued before encoding.
 	svc1 := New(Options{MaxConcurrent: 2})
@@ -1279,8 +1065,6 @@ func TestRestoreAndEncodeSnapshotRoundTrip(t *testing.T) {
 	sftpSpec := testSessionSpec("p-sftp", "tab-open", "sftp", localDir)
 	sftpSpec.ConnectionID = "group-1"
 	ftpSpec := testSessionSpec("p-ftp", "tab-closed", "ftp", localDir)
-	mcpSpec := testSessionSpec("p-mcp", "", "sftp", localDir)
-	mcpSpec.RestoreID = "mcp-restore-1"
 
 	t1, err := svc1.Enqueue(EnqueueRequest{
 		Owner: OwnerDesktop, Session: sftpSpec, SourcePath: fSFTP, TargetPath: "/remote",
@@ -1296,21 +1080,6 @@ func TestRestoreAndEncodeSnapshotRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enqueue ftp: %v", err)
 	}
-	t3, err := svc1.Enqueue(EnqueueRequest{
-		Owner: OwnerMCP, Session: mcpSpec, SourcePath: fMCP, TargetPath: "/remote",
-		Entry: fileclient.Entry{Name: "mcp.bin", Size: 9}, ConflictPolicy: "rename",
-		MCP: &MCPMeta{
-			KeyID:        "key-rt",
-			OperationID:  "op-rt",
-			ConnectionID: "p-mcp",
-			Identity:     "ident-rt",
-			LocalRoot:    localDir,
-			Conflict:     "rename",
-		},
-	})
-	if err != nil {
-		t.Fatalf("enqueue mcp: %v", err)
-	}
 
 	encoded, err := svc1.EncodeSnapshot()
 	if err != nil {
@@ -1320,7 +1089,6 @@ func TestRestoreAndEncodeSnapshotRoundTrip(t *testing.T) {
 		t.Fatalf("encoded.Validate: %v", err)
 	}
 
-	// Simulate JSON disk round-trip.
 	raw, err := json.Marshal(encoded)
 	if err != nil {
 		t.Fatalf("marshal snapshot: %v", err)
@@ -1330,42 +1098,28 @@ func TestRestoreAndEncodeSnapshotRoundTrip(t *testing.T) {
 		t.Fatalf("unmarshal snapshot: %v", err)
 	}
 
-	var verifiedMCP atomic.Int32
 	svc2 := New(Options{MaxConcurrent: 2})
 	defer svc2.Close()
 
 	err = svc2.Restore(&decoded, RestoreOptions{
 		ActiveViews:   map[string]bool{"tab-open": true},
-		KnownProfiles: map[string]bool{"p-sftp": true, "p-mcp": true}, // p-ftp removed from catalog
+		KnownProfiles: map[string]bool{"p-sftp": true}, // p-ftp removed from catalog
 		SessionSpecs: map[string]SessionSpec{
 			"tab-open": {GatewayScope: "custom-scope"},
-		},
-		VerifyMCP: func(task TaskSnapshot) (string, error) {
-			verifiedMCP.Add(1)
-			if task.MCPKeyID != "key-rt" || task.MCPOperationID != "op-rt" {
-				return "", errors.New("mcp mismatch")
-			}
-			return "", nil
 		},
 	})
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if verifiedMCP.Load() != 1 {
-		t.Fatalf("VerifyMCP called %d times, want 1", verifiedMCP.Load())
-	}
 
 	r1, ok1 := svc2.Task(t1.ID)
 	r2, ok2 := svc2.Task(t2.ID)
-	r3, ok3 := svc2.Task(t3.ID)
-	if !ok1 || !ok2 || !ok3 {
-		t.Fatalf("missing restored tasks: ok1=%v ok2=%v ok3=%v", ok1, ok2, ok3)
+	if !ok1 || !ok2 {
+		t.Fatalf("missing restored tasks: ok1=%v ok2=%v", ok1, ok2)
 	}
-	// Restored non-Done/non-Failed tasks must start Paused.
-	if r1.State != Paused || r2.State != Paused || r3.State != Paused {
-		t.Fatalf("restored states = (%v, %v, %v), want all Paused", r1.State, r2.State, r3.State)
+	if r1.State != Paused || r2.State != Paused {
+		t.Fatalf("restored states = (%v, %v), want all Paused", r1.State, r2.State)
 	}
-	// tab-open stays attached; tab-closed becomes detached while preserving RestoreID.
 	if r1.ViewID != "tab-open" || r1.RestoreID != "tab-open" {
 		t.Fatalf("r1 view/restore = (%q, %q)", r1.ViewID, r1.RestoreID)
 	}
@@ -1375,25 +1129,19 @@ func TestRestoreAndEncodeSnapshotRoundTrip(t *testing.T) {
 	if svc2.DetachedCount(map[string]bool{"tab-open": true}) != 1 {
 		t.Fatalf("DetachedCount = %d, want 1", svc2.DetachedCount(map[string]bool{"tab-open": true}))
 	}
-	// Recover tab-closed via AttachView.
 	svc2.AttachView([]int{r2.ID}, "tab-recovered")
 	if got, _ := svc2.Task(r2.ID); got.ViewID != "tab-recovered" || got.RestoreID != "tab-recovered" {
 		t.Fatalf("AttachView failed: %+v", got)
 	}
 
-	// Re-encoding from svc2 must also validate cleanly and preserve NextID/NextBatchID.
 	reEncoded, err := svc2.EncodeSnapshot()
 	if err != nil {
 		t.Fatalf("second EncodeSnapshot: %v", err)
 	}
-	if reEncoded.NextID != encoded.NextID || reEncoded.NextBatchID != encoded.NextBatchID || len(reEncoded.Tasks) != 3 {
+	if reEncoded.NextID != encoded.NextID || reEncoded.NextBatchID != encoded.NextBatchID || len(reEncoded.Tasks) != 2 {
 		t.Fatalf("reEncoded mismatch: got NextID=%d NextBatchID=%d Tasks=%d", reEncoded.NextID, reEncoded.NextBatchID, len(reEncoded.Tasks))
 	}
-	if r3.Owner != OwnerMCP || r3.MCPKeyID != "key-rt" || r3.MCPOperationID != "op-rt" || r3.MCPConnectionID != "p-mcp" {
-		t.Fatalf("restored MCP metadata mismatch: %+v", r3)
-	}
 
-	// Invalid snapshot sets StoreErr.
 	bad := &SavedSnapshot{Version: 999}
 	svc3 := New(Options{})
 	defer svc3.Close()
@@ -1642,117 +1390,48 @@ func TestConflictCancelAndPrepareQuitRollbackAndDownloadMCPHooks(t *testing.T) {
 		}
 	})
 
-	t.Run("DownloadRemoteToLocalWithMCPHooksAndExecuteDirect", func(t *testing.T) {
+	t.Run("DownloadRemoteToLocal", func(t *testing.T) {
 		remote := newMemRemoteFS()
 		remote.putFile("/remote/from-server.txt", []byte("downloaded-from-remote"))
 		localDir := t.TempDir()
 
-		var (
-			preflightCalled  atomic.Int32
-			wrapSourceCalled atomic.Int32
-			mcpCheckCalled   atomic.Int32
-			mcpFinishCalled  atomic.Int32
-			mcpProgressCalls atomic.Int32
-			mcpDoneCh        = make(chan TaskSnapshot, 1)
-		)
-
+		doneCh := make(chan TaskSnapshot, 1)
 		svc := New(Options{
 			MaxConcurrent: 2,
 			OpenClient: func(context.Context, SessionSpec) (fileclient.Client, error) {
 				return remote.client(), nil
 			},
-			MCPPreflight: func(ctx context.Context, task TaskSnapshot) error {
-				preflightCalled.Add(1)
-				return nil
-			},
-			MCPWrapSource: func(task TaskSnapshot, client fileclient.Client) fileclient.Client {
-				wrapSourceCalled.Add(1)
-				return client
-			},
-			MCPCheck: func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *Node, destination string) error {
-				mcpCheckCalled.Add(1)
-				return nil
-			},
-			MCPFinish: func(ctx context.Context, task TaskSnapshot, node *Node, err error) error {
-				mcpFinishCalled.Add(1)
-				return nil
-			},
-			OnMCPProgress: func(ctx context.Context, taskID int, transferred, total int64) error {
-				mcpProgressCalls.Add(1)
-				return nil
-			},
-			OnMCPFinish: func(task TaskSnapshot, err error) {
-				if err == nil && task.State == Done {
-					mcpDoneCh <- task
-				}
+			OnTaskComplete: func(task TaskSnapshot) {
+				doneCh <- task
 			},
 		})
 		defer svc.Close()
 
 		_, err := svc.Enqueue(EnqueueRequest{
-			Owner:          OwnerMCP,
-			Session:        testSessionSpec("p-dl", "", "sftp", localDir),
+			Owner:          OwnerDesktop,
+			Session:        testSessionSpec("p-dl", "v-dl", "sftp", localDir),
 			SourceRemote:   true,
 			SourcePath:     "/remote/from-server.txt",
 			TargetPath:     localDir,
 			Entry:          fileclient.Entry{Name: "from-server.txt", Size: int64(len("downloaded-from-remote"))},
 			ConflictPolicy: "overwrite",
-			MCP: &MCPMeta{
-				KeyID:        "key-dl",
-				OperationID:  "op-dl",
-				ConnectionID: "p-dl",
-				Identity:     "ident-dl",
-				LocalRoot:    localDir,
-				Conflict:     "overwrite",
-			},
 		})
 		if err != nil {
-			t.Fatalf("enqueue MCP download: %v", err)
+			t.Fatalf("enqueue download: %v", err)
 		}
 
 		select {
-		case done := <-mcpDoneCh:
+		case done := <-doneCh:
 			if done.Transferred != int64(len("downloaded-from-remote")) {
 				t.Fatalf("downloaded bytes = %d, want %d", done.Transferred, len("downloaded-from-remote"))
 			}
 		case <-time.After(5 * time.Second):
-			t.Fatalf("timed out waiting for MCP download")
+			t.Fatalf("timed out waiting for download")
 		}
 
 		data, err := os.ReadFile(filepath.Join(localDir, "from-server.txt"))
 		if err != nil || string(data) != "downloaded-from-remote" {
 			t.Fatalf("downloaded local file = (%q, %v)", data, err)
-		}
-		if preflightCalled.Load() != 1 || wrapSourceCalled.Load() != 1 || mcpCheckCalled.Load() == 0 || mcpFinishCalled.Load() == 0 || mcpProgressCalls.Load() == 0 {
-			t.Fatalf("MCP hooks not all invoked: preflight=%d wrap=%d check=%d finish=%d progress=%d",
-				preflightCalled.Load(), wrapSourceCalled.Load(), mcpCheckCalled.Load(), mcpFinishCalled.Load(), mcpProgressCalls.Load())
-		}
-
-		// Verify ExecuteDirect uses shared queue locks cleanly.
-		directSrc := writeTempFile(t, localDir, "direct.txt", []byte("direct-write"))
-		localClient, err := fileclient.OpenLocalSource(context.Background(), directSrc)
-		if err != nil {
-			t.Fatalf("OpenLocalSource: %v", err)
-		}
-		defer localClient.Close()
-		remoteClient := remote.client()
-		defer remoteClient.Close()
-
-		batch := &Batch{}
-		batch.Policy.Store(int32(ConflictOverwrite))
-		job := &Job{
-			SourcePath:     directSrc,
-			TargetPath:     "/remote",
-			Name:           "direct.txt",
-			Batch:          batch,
-			DestinationKey: `"sftp"/"tester"/"p-dl.example.com"/22`,
-			Temporary:      make(map[string]struct{}),
-		}
-		if err := svc.ExecuteDirect(context.Background(), job, localClient, remoteClient); err != nil {
-			t.Fatalf("ExecuteDirect: %v", err)
-		}
-		if got, ok := remote.getFile("/remote/direct.txt"); !ok || string(got) != "direct-write" {
-			t.Fatalf("remote direct.txt = %q (ok=%v)", got, ok)
 		}
 	})
 }
@@ -1815,7 +1494,7 @@ func TestTaskSnapshotSessionIsolationAndReconcileViews(t *testing.T) {
 	}
 }
 
-func TestRejectedMCPAdmissionIsRemovedFromPendingWrites(t *testing.T) {
+func TestRejectedAdmissionIsRemovedFromPendingWrites(t *testing.T) {
 	dir := t.TempDir()
 	firstWrite, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
@@ -1836,10 +1515,10 @@ func TestRejectedMCPAdmissionIsRemovedFromPendingWrites(t *testing.T) {
 	defer unblock()
 	svc.OnBackground(t.Context())
 	req := EnqueueRequest{
-		Owner: OwnerMCP, Session: testSessionSpec("profile", "", "sftp", dir),
+		Owner: OwnerDesktop, WaitDurable: true,
+		Session:      testSessionSpec("profile", "view-1", "sftp", dir),
 		SourceRemote: true, SourcePath: "/remote/a", TargetPath: dir,
 		Entry: fileclient.Entry{Name: "a", Size: 3}, ConflictPolicy: "overwrite",
-		MCP: &MCPMeta{KeyID: "key", OperationID: "op", ConnectionID: "profile", Identity: "fixture", LocalRoot: dir},
 	}
 	done := make(chan error, 1)
 	go func() { _, err := svc.Enqueue(req); done <- err }()
@@ -1868,7 +1547,7 @@ func TestRejectedMCPAdmissionIsRemovedFromPendingWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(q.Tasks) != 1 || q.Tasks[0].ID != b.ID || len(q.Sessions) != 1 || len(q.Connections) != 1 ||
-			len(q.Batches) != 1 || len(p.MCPTasks) != 0 || len(p.MCPFinalized) != 0 || len(p.PreserveManifest) != 1 {
+			len(q.Batches) != 1 || len(p.PreserveManifest) != 1 {
 			t.Fatalf("later write retained a rejected task: %+v, %+v", p, q)
 		}
 	case <-time.After(3 * time.Second):

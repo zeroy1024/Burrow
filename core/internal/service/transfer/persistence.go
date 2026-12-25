@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"time"
 
@@ -90,7 +89,7 @@ func (s *Service) encodeSnapshotLocked() (*SavedSnapshot, error) {
 	batches := map[*Batch]bool{}
 
 	for _, task := range s.queue.Tasks {
-		if task.MCP == nil && task.State == Done && s.opts.KeepCompletedForView != nil {
+		if task.State == Done && s.opts.KeepCompletedForView != nil {
 			viewID := ""
 			if task.Session != nil {
 				viewID = task.Session.ViewID
@@ -131,10 +130,6 @@ func (s *Service) encodeSnapshotLocked() (*SavedSnapshot, error) {
 			})
 		}
 		stored := task.Snapshot(sessionID)
-		if stored.MCP != nil {
-			cp := *stored.MCP
-			stored.MCP = &cp
-		}
 		result.Tasks = append(result.Tasks, stored)
 	}
 
@@ -157,8 +152,8 @@ func normalizeTransferEndpoint(ep profile.Endpoint, profileID string) profile.En
 
 // Restore hydrates persisted transfer queue records on startup. All non-Done
 // and non-Failed tasks are restored in Paused state (matching transfer.RestoreTask).
-// Any validation or MCP ownership verification error records StoreErr so
-// subsequent saves or quit cannot overwrite an unreadable journal.
+// Any validation error records StoreErr so subsequent saves or quit cannot
+// overwrite an unreadable journal.
 func (s *Service) Restore(saved *SavedSnapshot, opts RestoreOptions) error {
 	if saved == nil {
 		s.mu.Lock()
@@ -235,39 +230,9 @@ func (s *Service) Restore(saved *SavedSnapshot, opts RestoreOptions) error {
 	}
 
 	tasks := make([]*Task[SessionSpec], 0, len(saved.Tasks))
-	pruned := false
 	for _, stored := range saved.Tasks {
-		var view *SessionSpec
-		if stored.MCP == nil {
-			view = views[stored.Session]
-		}
-		if stored.MCP != nil {
-			cp := *stored.MCP
-			stored.MCP = &cp
-		}
+		view := views[stored.Session]
 		task := RestoreTask(stored, batches[stored.Batch], sessions[stored.Session], view)
-		if task.MCP != nil {
-			if task.Session != nil {
-				task.Session.ViewID = ""
-				if task.Session.GatewayScope == "" && task.Session.RestoreID != "" {
-					task.Session.GatewayScope = "mcp:" + task.Session.RestoreID
-				}
-			}
-			if opts.VerifyMCP != nil {
-				outcome, err := opts.VerifyMCP(snapshotTask(task))
-				if err != nil {
-					s.SetStoreErr(err)
-					return err
-				}
-				if outcome == "completed" || (outcome == "cancelled" && len(stored.Temporary) == 0) {
-					pruned = true
-					continue
-				}
-				if task.State == Failed && (outcome == "intercepted" || outcome == "partial_intercepted") {
-					task.MCP.Outcome = outcome
-				}
-			}
-		}
 		if task.State == Done {
 			compactCompletedRoot(task.Job)
 		}
@@ -279,19 +244,11 @@ func (s *Service) Restore(saved *SavedSnapshot, opts RestoreOptions) error {
 		s.mu.Unlock()
 		return errcode.New("messageTheTransferQueueIsUnavailableOrAtCapacity")
 	}
-	for _, task := range tasks {
-		if task.MCP != nil {
-			s.attachMCPHooksLocked(task)
-		}
-	}
 	s.queue.Tasks = tasks
 	s.queue.NextID = saved.NextID
 	s.queue.NextBatchID = saved.NextBatchID
 	s.queue.StoreErr = nil
 	s.queue.WriteErr = nil
-	if pruned {
-		_, _ = s.enqueuePersistLocked(nil, false, false)
-	}
 	s.bumpLocked()
 	s.mu.Unlock()
 	s.notifyDirty()
@@ -320,23 +277,17 @@ func (s *Service) buildPersistPayloadLocked(markUnpersisted bool) (PersistPayloa
 	}
 	s.persistRev++
 	preserve := make(map[int]bool, len(s.queue.Tasks))
-	var mcpTasks []TaskSnapshot
 	for _, task := range s.queue.Tasks {
 		active := task.Run != nil
 		preserve[task.ID] = active
 		if markUnpersisted && !active {
 			task.Persisted = false
 		}
-		if task.MCP != nil {
-			mcpTasks = append(mcpTasks, snapshotTask(task))
-		}
 	}
 	return PersistPayload{
 		Revision:         s.persistRev,
 		Snapshot:         saved,
 		PreserveManifest: preserve,
-		MCPTasks:         mcpTasks,
-		MCPFinalized:     slices.Collect(maps.Values(s.mcpFinalized)),
 	}, nil
 }
 
@@ -412,20 +363,17 @@ func (s *Service) waitAdmission(ctx context.Context, done <-chan error) error {
 }
 
 // Both locks are held. Later FIFO writes already contain a copy of the rejected
-// tasks, including their MCP records, even before the first write finishes.
+// tasks even before the first write finishes.
 func (s *Service) rollbackAdmissionsLocked(tasks []*Task[SessionSpec]) {
 	rejected := make(map[int]bool, len(tasks))
 	for _, task := range tasks {
 		rejected[task.ID] = true
-		delete(s.mcpFinalized, task.ID)
 		delete(s.backgroundPaused, task.ID)
 	}
 	s.queue.Tasks = slices.DeleteFunc(s.queue.Tasks, func(t *Task[SessionSpec]) bool { return rejected[t.ID] })
 	for i := range s.persistQueue {
 		p := &s.persistQueue[i].payload
 		p.Snapshot.removeRejected(rejected)
-		p.MCPTasks = slices.DeleteFunc(p.MCPTasks, func(t TaskSnapshot) bool { return rejected[t.ID] })
-		p.MCPFinalized = slices.DeleteFunc(p.MCPFinalized, func(t TaskSnapshot) bool { return rejected[t.ID] })
 		for id := range rejected {
 			delete(p.PreserveManifest, id)
 		}
@@ -472,7 +420,6 @@ func (s *Service) persistLoop() {
 		}
 		cancel()
 
-		var pendingCallbacks []mcpNotification
 		s.mu.Lock()
 		s.persistInFlight--
 		if err != nil {
@@ -492,9 +439,6 @@ func (s *Service) persistLoop() {
 				s.persistRetryTimer.Stop()
 				s.persistRetryTimer = nil
 			}
-			for _, task := range req.payload.MCPFinalized {
-				delete(s.mcpFinalized, task.ID)
-			}
 			if req.payload.Revision == s.persistRev {
 				savedIDs := make(map[int]bool, len(req.payload.Snapshot.Tasks))
 				for _, savedTask := range req.payload.Snapshot.Tasks {
@@ -506,11 +450,10 @@ func (s *Service) persistLoop() {
 					}
 				}
 				if !req.isQuit {
-					pendingCallbacks = s.scheduleLocked()
+					s.scheduleLocked()
 				}
 			}
 		}
-		s.queueMCPNotificationsLocked(pendingCallbacks)
 		s.bumpLocked()
 		s.mu.Unlock()
 
@@ -518,7 +461,6 @@ func (s *Service) persistLoop() {
 			req.done <- err
 			close(req.done)
 		}
-		s.emitMCPNotifications()
 		s.notifyDirty()
 	}
 }
@@ -583,82 +525,63 @@ func (s *Service) journalManifest(taskID int, run *Run, job *Job) error {
 	slices.Sort(m.Temporary)
 	run.Manifest.Store(m)
 
-	onMCPProgress := s.currentMCPHooks().OnMCPProgress
-	if s.opts.SaveManifest == nil && (run.MCP == nil || onMCPProgress == nil) {
+	if s.opts.SaveManifest == nil {
 		return nil
 	}
 	ctx, cancel := s.checkpointCallContext()
 	defer cancel()
 
-	if s.opts.SaveManifest != nil {
-		root, err := json.Marshal(m.Root)
-		if err != nil {
-			return err
-		}
-		temporary, err := json.Marshal(m.Temporary)
-		if err != nil {
-			return err
-		}
-		name := job.Name
-		if m.Root != nil && m.Root.Destination != "" {
-			name = Base(!job.SourceRemote, m.Root.Destination)
-		}
-		if err := s.opts.SaveManifest(ctx, ManifestUpdate{
-			TaskID:     taskID,
-			Root:       root,
-			Temporary:  temporary,
-			Total:      m.Total,
-			Done:       m.Done,
-			SourcePath: m.SourcePath,
-			TargetPath: m.TargetPath,
-			EntryName:  name,
-		}); err != nil {
-			return err
-		}
+	root, err := json.Marshal(m.Root)
+	if err != nil {
+		return err
 	}
-	return s.journalMCPProgress(ctx, taskID, run)
+	temporary, err := json.Marshal(m.Temporary)
+	if err != nil {
+		return err
+	}
+	name := job.Name
+	if m.Root != nil && m.Root.Destination != "" {
+		name = Base(!job.SourceRemote, m.Root.Destination)
+	}
+	return s.opts.SaveManifest(ctx, ManifestUpdate{
+		TaskID:     taskID,
+		Root:       root,
+		Temporary:  temporary,
+		Total:      m.Total,
+		Done:       m.Done,
+		SourcePath: m.SourcePath,
+		TargetPath: m.TargetPath,
+		EntryName:  name,
+	})
 }
 
 func (s *Service) journalNode(taskID int, run *Run, job *Job, node *Node) error {
-	onMCPProgress := s.currentMCPHooks().OnMCPProgress
-	if s.opts.SaveCheckpoint == nil && (run.MCP == nil || onMCPProgress == nil) {
+	if s.opts.SaveCheckpoint == nil {
 		return nil
 	}
 	ctx, cancel := s.checkpointCallContext()
 	defer cancel()
 
-	if s.opts.SaveCheckpoint != nil {
-		state, err := json.Marshal(SnapshotNodeState(node))
-		if err != nil {
-			return err
-		}
-		name := job.Name
-		if job.Root != nil && job.Root.Destination != "" {
-			name = Base(!job.SourceRemote, job.Root.Destination)
-		}
-		header, err := json.Marshal(checkpointHeader{
-			EntryName: name,
-			Total:     job.Total,
-			Done:      job.DoneBytes,
-		})
-		if err != nil {
-			return err
-		}
-		if err := s.opts.SaveCheckpoint(ctx, CheckpointUpdate{
-			TaskID: taskID,
-			Source: node.Source,
-			Node:   state,
-			Header: header,
-		}); err != nil {
-			return err
-		}
+	state, err := json.Marshal(SnapshotNodeState(node))
+	if err != nil {
+		return err
 	}
-	return s.journalMCPProgress(ctx, taskID, run)
-}
-
-func (s *Service) journalMCPProgress(ctx context.Context, taskID int, run *Run) error {
-	if onMCPProgress := s.currentMCPHooks().OnMCPProgress; run.MCP != nil && onMCPProgress != nil {
-		return onMCPProgress(ctx, taskID, max(run.Bytes.Load(), 0), max(run.Total.Load(), 0))
+	name := job.Name
+	if job.Root != nil && job.Root.Destination != "" {
+		name = Base(!job.SourceRemote, job.Root.Destination)
 	}
-	return nil
+	header, err := json.Marshal(checkpointHeader{
+		EntryName: name,
+		Total:     job.Total,
+		Done:      job.DoneBytes,
+	})
+	if err != nil {
+		return err
+	}
+	return s.opts.SaveCheckpoint(ctx, CheckpointUpdate{
+		TaskID: taskID,
+		Source: node.Source,
+		Node:   state,
+		Header: header,
+	})
 }

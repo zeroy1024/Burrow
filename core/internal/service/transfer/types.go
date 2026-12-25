@@ -30,12 +30,11 @@ var (
 	ErrTaskNotFound = errors.New("transfer task not found")
 )
 
-// Owner identifies which subsystem owns a transfer task in the unified queue.
+// Owner identifies which subsystem owns a transfer task in the queue.
 type Owner string
 
 const (
 	OwnerDesktop Owner = "desktop"
-	OwnerMCP     Owner = "mcp"
 )
 
 // ConflictAction is the user or policy decision for a destination conflict.
@@ -66,24 +65,9 @@ type SessionSpec struct {
 	ConnectionSteps []profile.Endpoint
 }
 
-// MCPMeta holds MCP-specific ownership metadata for OwnerMCP tasks.
-type MCPMeta struct {
-	KeyID              string
-	OperationID        string
-	ConnectionID       string
-	PolicyConnectionID string
-	Identity           string
-	LocalRoot          string
-	Conflict           string
-	Outcome            string
-	CleanupOnly        bool
-	CreatedAt          time.Time
-}
-
-// EnqueueRequest describes a single desktop or MCP transfer to enqueue.
+// EnqueueRequest describes a single desktop transfer to enqueue.
 type EnqueueRequest struct {
-	// Context optionally bounds waiting when WaitDurable is true (or for MCP
-	// tasks when OnPersist is configured).
+	// Context optionally bounds waiting when WaitDurable is true.
 	Context context.Context
 
 	Owner          Owner
@@ -94,10 +78,8 @@ type EnqueueRequest struct {
 	Entry          fileclient.Entry
 	ConflictPolicy string
 	BatchID        int
-	MCP            *MCPMeta
 	// WaitDurable waits for the durable OnPersist write to succeed before
 	// returning and rolls back the unpersisted task on persistence failure.
-	// OwnerMCP tasks automatically wait when OnPersist is configured.
 	WaitDurable bool
 }
 
@@ -118,16 +100,6 @@ type EnqueueBatchRequest struct {
 	Entries        []EnqueueEntry
 	ConflictPolicy string
 	WaitDurable    bool
-}
-
-// CleanupRequest registers a persisted MCP cleanup-only task for temporary files
-// left behind by a failed direct write operation.
-type CleanupRequest struct {
-	Context context.Context
-	Session SessionSpec
-	Job     *Job
-	MCP     MCPMeta
-	Cause   error
 }
 
 // ConflictRequest is passed to Options.ResolveConflict when a transfer hits an
@@ -172,13 +144,11 @@ type CheckpointUpdate struct {
 }
 
 // PersistPayload carries a validated, point-in-time transfer queue snapshot for
-// durable persistence (for example app/persist.go -> store.SaveTransfersWithMCP).
+// durable persistence (for example app/persist.go -> store.SaveTransfers).
 type PersistPayload struct {
 	Revision         uint64
 	Snapshot         *SavedSnapshot
 	PreserveManifest map[int]bool
-	MCPTasks         []TaskSnapshot
-	MCPFinalized     []TaskSnapshot // Terminal audit states committed with queue removal.
 }
 
 // RestoreOptions configures how Restore hydrates persisted transfer records.
@@ -196,11 +166,6 @@ type RestoreOptions struct {
 	// SessionSpecs optionally supplies caller overrides (such as GatewayScope)
 	// keyed by RestoreID or ProfileID.
 	SessionSpecs map[string]SessionSpec
-
-	// VerifyMCP optionally verifies each restored MCP task against durable MCP
-	// audit storage and returns any persisted outcome ("intercepted" or
-	// "partial_intercepted").
-	VerifyMCP func(task TaskSnapshot) (outcome string, err error)
 }
 
 // TaskSnapshot is an immutable, pure-value DTO representing a single transfer
@@ -231,18 +196,6 @@ type TaskSnapshot struct {
 	FailureNotice   bool
 	Active          bool
 	HasTemporary    bool
-
-	MCPKeyID              string
-	MCPOperationID        string
-	MCPConnectionID       string
-	MCPIdentity           string
-	MCPPolicyConnectionID string
-	MCPLocalRoot          string
-	MCPConflict           string
-	MCPOutcome            string
-	MCPCleanupOnly        bool
-	MCPCreatedAt          time.Time
-	MCPFinalizedAt        time.Time // Nonzero when the queue writer owns this terminal state.
 }
 
 // Snapshot is an immutable, versioned view of the entire transfer queue state.
@@ -256,14 +209,9 @@ type Snapshot struct {
 	WriteErr   error
 }
 
-// Options injects all external transport, persistence, conflict, and MCP
-// dependencies into Service. Asynchronous/I/O callbacks and notification hooks
-// (OpenClient, ResolveConflict, OnPersist, SaveManifest, SaveCheckpoint,
-// OnDirty, OnTaskComplete, OnMCPProgress, OnMCPFinish, OnMCPStateChange,
-// MCPAccepting, MCPPreflight, MCPWrapSource, MCPCheck, MCPFinish) are always
-// invoked outside the internal mutex. Lightweight pure predicates/helpers
-// (NeedsPassword, KeepCompletedForView, EnrichMCPContext, ClassifyMCPOutcome)
-// may run under the mutex and must not re-enter Service.
+// Options injects external transport, persistence, and conflict dependencies
+// into Service. Asynchronous/I/O callbacks and notification hooks are always
+// invoked outside the internal mutex.
 type Options struct {
 	// CheckAdmission gates user-requested queue additions and resumes.
 	CheckAdmission func() error
@@ -272,7 +220,7 @@ type Options struct {
 	// Respects RuntimeProfile concurrency budgets; defaults to DefaultMaxConcurrent.
 	MaxConcurrent int
 
-	// MaxQueueSize bounds MCP task admission; defaults to DefaultMaxQueueSize.
+	// MaxQueueSize bounds queue admission; defaults to DefaultMaxQueueSize.
 	MaxQueueSize int
 
 	// ConflictTimeout optionally bounds interactive ResolveConflict waits.
@@ -282,8 +230,7 @@ type Options struct {
 	// PersistTimeout bounds OnPersist calls; defaults to 10s.
 	PersistTimeout time.Duration
 
-	// CheckpointTimeout bounds SaveManifest/SaveCheckpoint/OnMCPProgress calls;
-	// defaults to 5s.
+	// CheckpointTimeout bounds SaveManifest/SaveCheckpoint calls; defaults to 5s.
 	CheckpointTimeout time.Duration
 
 	// OpenClient opens an isolated remote fileclient.Client for one transfer
@@ -322,53 +269,6 @@ type Options struct {
 
 	// OnTaskComplete is invoked after a transfer commits and transitions to Done.
 	OnTaskComplete func(task TaskSnapshot)
-
-	// OnMCPProgress reports durable checkpoint progress for MCP tasks.
-	OnMCPProgress func(ctx context.Context, taskID int, transferred, total int64) error
-
-	// OnMCPFinish is invoked when an MCP transfer attempt finishes.
-	OnMCPFinish func(task TaskSnapshot, err error)
-
-	// OnMCPStateChange is invoked on every MCP task lifecycle transition
-	// (enqueue, start, pause, resume, cancel, finish).
-	OnMCPStateChange func(task TaskSnapshot, err error)
-
-	// MCPAccepting reports whether the MCP service is accepting new/resumed work.
-	MCPAccepting func() bool
-
-	// MCPPreflight validates MCP authorization before opening a remote client.
-	MCPPreflight func(ctx context.Context, task TaskSnapshot) error
-
-	// MCPWrapSource wraps the source fileclient.Client for MCP policy/audit hooks.
-	MCPWrapSource func(task TaskSnapshot, client fileclient.Client) fileclient.Client
-
-	// MCPCheck enforces per-node MCP policy before staging/committing.
-	MCPCheck func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *Node, destination string) error
-
-	// MCPFinish records per-node MCP audit completion.
-	MCPFinish func(ctx context.Context, task TaskSnapshot, node *Node, err error) error
-
-	// EnrichMCPContext attaches MCP operation context values to a worker context.
-	EnrichMCPContext func(ctx context.Context, task TaskSnapshot) context.Context
-
-	// ClassifyMCPOutcome inspects a finished MCP transfer error and returns an
-	// override outcome string (such as "intercepted" or "partial_intercepted").
-	ClassifyMCPOutcome func(task TaskSnapshot, doneBytes int64, err error) string
-}
-
-// MCPHooks groups the MCP policy, audit, progress, and lifecycle callbacks that
-// may be attached dynamically via Service.SetMCPHooks after construction.
-type MCPHooks struct {
-	OnMCPProgress      func(ctx context.Context, taskID int, transferred, total int64) error
-	OnMCPFinish        func(task TaskSnapshot, err error)
-	OnMCPStateChange   func(task TaskSnapshot, err error)
-	MCPAccepting       func() bool
-	MCPPreflight       func(ctx context.Context, task TaskSnapshot) error
-	MCPWrapSource      func(task TaskSnapshot, client fileclient.Client) fileclient.Client
-	MCPCheck           func(ctx context.Context, task TaskSnapshot, source, target fileclient.Client, node *Node, destination string) error
-	MCPFinish          func(ctx context.Context, task TaskSnapshot, node *Node, err error) error
-	EnrichMCPContext   func(ctx context.Context, task TaskSnapshot) context.Context
-	ClassifyMCPOutcome func(task TaskSnapshot, doneBytes int64, err error) string
 }
 
 func cloneSessionSpec(spec SessionSpec) SessionSpec {
@@ -463,9 +363,6 @@ func matchesProfile(spec *SessionSpec, profileID string) bool {
 	return spec.ProfileID == profileID || spec.Endpoint.ID == profileID
 }
 
-func ownerOf(task *Task[SessionSpec]) Owner {
-	if task != nil && task.MCP != nil {
-		return OwnerMCP
-	}
+func ownerOf(_ *Task[SessionSpec]) Owner {
 	return OwnerDesktop
 }

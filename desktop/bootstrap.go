@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"strings"
 
-	mcpapp "github.com/zeroy1024/Burrow/core/app/mcp"
 	"github.com/zeroy1024/Burrow/desktop/internal/shell"
 )
 
@@ -32,9 +31,8 @@ func loadLicenseTexts() map[string]string {
 	return texts
 }
 
-func runDesktop(newMCPServer mcpapp.ServerFactory) error {
+func runDesktop() error {
 	return shell.Run(shell.Config{
 		LicenseTexts: loadLicenseTexts(),
-		NewMCPServer: newMCPServer,
 	})
 }

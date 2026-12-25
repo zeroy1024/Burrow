@@ -28,13 +28,9 @@ import (
 const LocalUserKeyName = store.LocalUserKeyName
 
 type (
-	MCPCommandRule = store.MCPCommandRule
-	MCPEvent       = store.MCPEvent
-	MCPGrant       = store.MCPGrant
-	MCPKey         = store.MCPKey
-	MCPOperation   = store.MCPOperation
-	MCPPolicy      = store.MCPPolicy
-	MCPTask        = store.MCPTask
+	MCPGrant     = store.MCPGrant
+	MCPKey       = store.MCPKey
+	MCPOperation = store.MCPOperation
 )
 
 func OpenStore(ctx context.Context, path string) (*store.Store, error) {

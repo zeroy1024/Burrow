@@ -88,11 +88,6 @@ func (c *stageCommitter) CommitStaged(
 	if err := run.checkLocalDestination(ctx, c.target, node.Destination); err != nil {
 		return false, destRelease, err
 	}
-	if c.job.MCPCheck != nil {
-		if err := c.job.MCPCheck(ctx, source, c.target, node, node.Destination); err != nil {
-			return false, destRelease, err
-		}
-	}
 	_, preserveACL := c.target.(fileclient.PermissionPreserver)
 	if exists && (preserveACL || current.ModeKnown && current.Mode.Perm()&0600 != 0600) {
 		// Persist the staged checkpoint before copying permissions can remove

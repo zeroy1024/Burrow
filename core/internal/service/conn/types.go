@@ -33,7 +33,7 @@ type Scope string
 
 const (
 	ScopeTerminal Scope = "terminal"
-	ScopeMCP      Scope = "mcp"
+	ScopeAgent    Scope = "agent"
 )
 
 func normalizeScope(scope Scope) Scope {

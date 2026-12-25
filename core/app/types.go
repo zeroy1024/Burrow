@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/zeroy1024/Burrow/core/domain/workspace"
-	"github.com/zeroy1024/Burrow/core/internal/infra/store"
 	"github.com/zeroy1024/Burrow/core/internal/service/conn"
 	"github.com/zeroy1024/Burrow/core/internal/service/monitor"
 	"github.com/zeroy1024/Burrow/core/internal/service/transfer"
@@ -181,7 +180,6 @@ type Capabilities struct {
 	DataDir               string
 	LocalFSRoot           string
 	NativeLibDir          string
-	EnableMCP             bool
 	LegacyKeyStore        LegacyKeyStore
 	LegacyCredentialStore LegacyCredentialStore
 	Prompter              conn.Prompter
@@ -191,13 +189,12 @@ type Capabilities struct {
 	WorkspaceSnapshot     func() workspace.Snapshot
 
 	// Optional configuration and service overrides (all zero/nil-safe).
-	ValidateMigrationMCP func(context.Context, *store.Store) error
-	AppVersion           string
-	SupportedLocales     []string
-	SyncGlobalTermTheme  bool
-	ConnOptions          *conn.Options
-	MonitorOptions       *monitor.Options
-	TransferOptions      *transfer.Options
+	AppVersion          string
+	SupportedLocales    []string
+	SyncGlobalTermTheme bool
+	ConnOptions         *conn.Options
+	MonitorOptions      *monitor.Options
+	TransferOptions     *transfer.Options
 }
 
 // RuntimeProfile defines platform-appropriate concurrency and memory budgets.
@@ -206,9 +203,6 @@ type RuntimeProfile struct {
 	MaxTransferConcurrency        int
 	MaxMonitorHistoryPoints       int
 	LowMemoryMonitorHistoryPoints int
-	MaxAgentSessions              int
-	MaxAgentOpsPerSession         int
-	MaxAgentOutputBytes           int
 	MaxScrollbackBytes            int
 	MaxKittyCacheBytes            int
 }
@@ -220,9 +214,6 @@ func DesktopProfile() RuntimeProfile {
 		MaxTransferConcurrency:        3,
 		MaxMonitorHistoryPoints:       120,
 		LowMemoryMonitorHistoryPoints: 20,
-		MaxAgentSessions:              200,
-		MaxAgentOpsPerSession:         2000,
-		MaxAgentOutputBytes:           64 * 1024 * 1024,
 		MaxScrollbackBytes:            32 * 1024 * 1024,
 		MaxKittyCacheBytes:            64 * 1024 * 1024,
 	}
@@ -235,9 +226,6 @@ func TabletProfile() RuntimeProfile {
 		MaxTransferConcurrency:        2,
 		MaxMonitorHistoryPoints:       60,
 		LowMemoryMonitorHistoryPoints: 15,
-		MaxAgentSessions:              50,
-		MaxAgentOpsPerSession:         500,
-		MaxAgentOutputBytes:           16 * 1024 * 1024,
 		MaxScrollbackBytes:            8 * 1024 * 1024,
 		MaxKittyCacheBytes:            16 * 1024 * 1024,
 	}
@@ -250,9 +238,6 @@ func PhoneProfile() RuntimeProfile {
 		MaxTransferConcurrency:        1,
 		MaxMonitorHistoryPoints:       30,
 		LowMemoryMonitorHistoryPoints: 10,
-		MaxAgentSessions:              20,
-		MaxAgentOpsPerSession:         200,
-		MaxAgentOutputBytes:           4 * 1024 * 1024,
 		MaxScrollbackBytes:            4 * 1024 * 1024,
 		MaxKittyCacheBytes:            4 * 1024 * 1024,
 	}
@@ -273,15 +258,6 @@ func normalizeRuntimeProfile(p RuntimeProfile) RuntimeProfile {
 		p.LowMemoryMonitorHistoryPoints = min(def.LowMemoryMonitorHistoryPoints, max(1, p.MaxMonitorHistoryPoints/2))
 	} else if p.LowMemoryMonitorHistoryPoints > p.MaxMonitorHistoryPoints {
 		p.LowMemoryMonitorHistoryPoints = p.MaxMonitorHistoryPoints
-	}
-	if p.MaxAgentSessions <= 0 {
-		p.MaxAgentSessions = def.MaxAgentSessions
-	}
-	if p.MaxAgentOpsPerSession <= 0 {
-		p.MaxAgentOpsPerSession = def.MaxAgentOpsPerSession
-	}
-	if p.MaxAgentOutputBytes <= 0 {
-		p.MaxAgentOutputBytes = def.MaxAgentOutputBytes
 	}
 	if p.MaxScrollbackBytes <= 0 {
 		p.MaxScrollbackBytes = def.MaxScrollbackBytes

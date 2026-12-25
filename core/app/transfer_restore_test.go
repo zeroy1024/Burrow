@@ -1,9 +1,7 @@
 package app
 
 import (
-	"context"
 	"database/sql"
-	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -15,67 +13,65 @@ import (
 	"github.com/zeroy1024/Burrow/core/internal/service/transfer"
 )
 
-func TestRestoreDropsLegacyCompletedMCPQueueRow(t *testing.T) {
+func TestUpgradeV7ToV8CleansLegacyMCPTransfersAndPreservesKeys(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
-	db, err := store.Open(ctx, filepath.Join(dir, DatabaseFilename))
+	dbPath := filepath.Join(dir, DatabaseFilename)
+	db, err := store.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	op := store.MCPOperation{ID: "example-op", KeyID: "example-key", ConnectionID: "example-site", Action: "files_upload", Status: "running", StartedAt: now}
-	if err := db.MCPBegin(ctx, op, nil); err != nil {
-		t.Fatal(err)
+	ep := profile.Endpoint{
+		Name: "FTP", Host: "example.invalid", Protocol: "ftp", Port: 21,
+		Config: profile.Config{ID: "example-site", Auth: "anonymous"},
 	}
-	owner := store.MCPTask{ID: 1, OperationID: op.ID, KeyID: op.KeyID, ConnectionID: op.ConnectionID, State: "running", CreatedAt: now, UpdatedAt: now}
-	ep := profile.Endpoint{Name: "FTP", Host: "example.invalid", Protocol: "ftp", Port: 21, Config: profile.Config{ID: "example-site", Auth: "anonymous"}}
-	old := &transfer.SavedSnapshot{Version: 4, NextID: 1, NextBatchID: 1, Batches: []transfer.SavedBatch{{ID: 1}}, Sessions: []transfer.SavedSession{{ID: 1, Session: workspace.Session{Endpoint: ep}}}, Tasks: []transfer.SavedTask{{ID: 1, Batch: 1, Session: 1, Name: "example.txt", Entry: fileclient.Entry{Name: "example.txt"}, State: transfer.Running, SourcePath: filepath.Join(dir, "example.txt"), TargetPath: "/target", MCP: &transfer.MCPOwner{OperationID: op.ID, KeyID: op.KeyID, ConnectionID: op.ConnectionID, Identity: "fixture", LocalRoot: dir, CreatedAt: now}}}}
-	encoded, err := EncodeTransfers(old)
+	snap := &transfer.SavedSnapshot{
+		Version: 4, NextID: 1, NextBatchID: 1,
+		Batches:  []transfer.SavedBatch{{ID: 1}},
+		Sessions: []transfer.SavedSession{{ID: 1, Session: workspace.Session{Endpoint: ep}}},
+		Tasks: []transfer.SavedTask{{
+			ID: 1, Batch: 1, Session: 1, Name: "desktop.txt",
+			Entry: fileclient.Entry{Name: "desktop.txt"}, State: transfer.Paused,
+			SourcePath: filepath.Join(dir, "desktop.txt"), TargetPath: "/target",
+		}},
+	}
+	encoded, err := EncodeTransfers(snap)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveTransfersWithMCP(ctx, encoded, []store.MCPTask{owner}); err != nil {
+	if err := db.SaveTransfers(ctx, encoded); err != nil {
 		t.Fatal(err)
 	}
-	owner.State = "completed"
-	if err := db.MCPSaveTask(ctx, owner); err != nil {
+	key := store.MCPKey{
+		ID: "key-1", Name: "Claude", Prefix: "brw_1", State: "active",
+		ApprovalMode: store.MCPApprovalWritesAndExec,
+		Digest:       make([]byte, 32), CreatedAt: now,
+		Grants:     []store.MCPGrant{{ConnectionID: "example-site", EndpointDigest: "dig", Read: true}},
+		UploadDirs: []string{dir}, DownloadDirs: []string{dir},
+	}
+	if err := db.MCPCreateKey(ctx, key); err != nil {
 		t.Fatal(err)
 	}
-	op.TaskID, op.Status, op.FinishedAt = owner.ID, "completed", now
-	if err := db.MCPFinish(ctx, op); err != nil {
-		t.Fatal(err)
-	}
-	// The process isolated here stopped without its separate queue-removal commit.
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	a := New(Capabilities{DataDir: dir, EnableMCP: true}, DesktopProfile())
+
+	a := New(Capabilities{DataDir: dir}, DesktopProfile())
 	t.Cleanup(func() { _ = a.Close() })
 	if err := a.Boot(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if task, ok := a.Transfer().Task(owner.ID); ok {
-		t.Fatalf("legacy completed task restored: %+v", task)
+	if _, ok := a.Transfer().Task(1); !ok {
+		t.Fatal("desktop transfer task did not survive restart")
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	for {
-		q, err := a.Store().ReadTransfers(waitCtx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(q.Tasks) == 0 {
-			break
-		}
-		select {
-		case <-waitCtx.Done():
-			t.Fatal("stale recovery row was not removed")
-		case <-time.After(time.Millisecond):
-		}
+	gotKey, err := a.Store().MCPKey(ctx, "key-1")
+	if err != nil || gotKey.Name != "Claude" || gotKey.ApprovalMode != store.MCPApprovalWritesAndExec {
+		t.Fatalf("MCP key did not survive restart: %+v err=%v", gotKey, err)
 	}
 	if err := a.Store().MCPPrune(ctx, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Store().MCPTask(ctx, owner.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("removed queue row still blocked audit retention: %v", err)
+	if _, err := a.Store().MCPOperation(ctx, "missing"); err != sql.ErrNoRows {
+		t.Fatalf("expected sql.ErrNoRows for missing op, got %v", err)
 	}
 }

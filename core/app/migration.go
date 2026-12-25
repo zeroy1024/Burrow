@@ -71,7 +71,7 @@ func (a *App) ExportMigration(ctx context.Context, path, password string) error 
 }
 
 func (a *App) validateMigrationRecords(ctx context.Context, db *store.Store) error {
-	return ValidateDatabase(ctx, db, catalog.Options{SupportedLocales: a.caps.SupportedLocales}, a.caps.ValidateMigrationMCP)
+	return ValidateDatabase(ctx, db, catalog.Options{SupportedLocales: a.caps.SupportedLocales})
 }
 
 // InspectMigration validates an isolated copy. Until StageMigration succeeds,

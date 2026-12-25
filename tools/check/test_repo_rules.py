@@ -72,10 +72,12 @@ class RepositoryRuleTests(unittest.TestCase):
             (["test/e2e/mcp-integration-ui.py"], "", ["protocol", "mcp"]),
             (["test/e2e/mcp-integration/probe.go.tmpl"], "", ["protocol", "mcp"]),
             (["desktop/internal/views/mcp/mcp_ui.go"], "", ["protocol", "native", "mcp"]),
-            (["desktop/internal/views/mcp/agent_view.go"], "", ["protocol", "native", "mcp"]),
+            (["desktop/internal/views/mcp/approval_ui.go"], "", ["protocol", "native", "mcp"]),
+            (["desktop/internal/mcp/http.go"], "", ["protocol", "native", "mcp"]),
+            (["core/app/agenttools/exec.go"], "", ["protocol", "native", "mcp"]),
             (["core/internal/infra/store/mcp.go"], "", ["protocol", "native", "mcp"]),
             (["core/internal/infra/store/mcp_schema.sql"], "", ["protocol", "native", "mcp"]),
-            (["desktop/internal/shell/shell.go", "core/mcp/tools.go"], "", ["protocol", "native", "mcp"]),
+            (["desktop/internal/shell/shell.go", "desktop/internal/mcp/http.go"], "", ["protocol", "native", "mcp"]),
             (["CHANGELOG.md"], "v1.0.1", ["protocol", "native", "mcp"]),
         ):
             with self.subTest(paths=paths, tag=tag):

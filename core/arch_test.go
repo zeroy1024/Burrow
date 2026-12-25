@@ -1,19 +1,12 @@
 package core_test
 
 import (
-	"bytes"
-	"encoding/json"
-	"go/ast"
-	"go/importer"
 	"go/parser"
 	"go/token"
-	"go/types"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,7 +27,6 @@ const (
 	layerL1Infra
 	layerL2Service
 	layerL3App
-	layerL4MCP
 	layerTestkit
 )
 
@@ -50,8 +42,6 @@ func (l archLayer) String() string {
 		return "L2Service"
 	case layerL3App:
 		return "L3App"
-	case layerL4MCP:
-		return "L4MCP"
 	case layerTestkit:
 		return "Testkit"
 	default:
@@ -111,7 +101,6 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/infra/mesh":        layerL1Infra,
 		"internal/infra/migration":   layerL1Infra,
 		"internal/infra/session":     layerL1Infra,
-		"internal/infra/shellcmd":    layerL1Infra,
 		"internal/infra/sshclient":   layerL1Infra,
 		"internal/infra/store":       layerL1Infra,
 		"internal/infra/vault":       layerL1Infra,
@@ -125,13 +114,9 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		"internal/service/monitor":       layerL2Service,
 		"internal/service/transfer":      layerL2Service,
 
-		// L3App: the optional MCP module composes App and the admin contract.
-		"app":          layerL3App,
-		"app/mcp":      layerL3App,
-		"app/mcpadmin": layerL3App,
-
-		// L4MCP: the HTTP and SDK adapter consumes the MCP application API.
-		"mcp": layerL4MCP,
+		// L3App: application coordinator and shared protocol-agnostic agent primitives.
+		"app":            layerL3App,
+		"app/agenttools": layerL3App,
 
 		// Testkit: cross-module test helpers (never imported by production code).
 		"testkit":            layerTestkit,
@@ -145,7 +130,6 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		layerL1Infra:   {layerL0Domain, layerL1Infra},
 		layerL2Service: {layerL0Domain, layerDesign, layerL1Infra},
 		layerL3App:     {layerL0Domain, layerDesign, layerL1Infra, layerL2Service, layerL3App},
-		layerL4MCP:     {layerL0Domain, layerL3App},
 		layerTestkit:   {layerL0Domain, layerDesign, layerL1Infra, layerL2Service, layerL3App, layerTestkit},
 	}
 
@@ -180,15 +164,6 @@ func TestPackageLayerBoundaries(t *testing.T) {
 			if unquoteErr != nil {
 				return unquoteErr
 			}
-			if srcLayer == layerL4MCP {
-				if strings.HasPrefix(imp, "net/") && imp != "net/url" && imp != "net/http" {
-					t.Errorf("%s imports %q directly, keep network access in app or host adapters", path, imp)
-				}
-				switch imp {
-				case "database/sql", "os", "os/exec", "os/user", "io/ioutil", "syscall", "unsafe", "crypto/tls":
-					t.Errorf("%s imports %q directly, use app operations or a platform adapter", path, imp)
-				}
-			}
 			first, _, _ := strings.Cut(imp, "/")
 			if !(imp == "C" || strings.Contains(first, ".")) {
 				continue // Go standard library.
@@ -218,12 +193,8 @@ func TestPackageLayerBoundaries(t *testing.T) {
 				continue
 			}
 
-			const sdk = "github.com/modelcontextprotocol/go-sdk/"
-			if strings.HasPrefix(imp, sdk) && srcLayer != layerL4MCP {
-				t.Errorf("%s imports the MCP SDK outside the protocol adapter", path)
-			}
-			if srcLayer == layerL4MCP && !strings.HasPrefix(imp, sdk) {
-				t.Errorf("%s imports %q, the adapter may only use the MCP SDK and application API", path, imp)
+			if strings.HasPrefix(imp, "github.com/modelcontextprotocol/go-sdk") || strings.HasPrefix(imp, "mvdan.cc/sh") {
+				t.Errorf("%s imports forbidden desktop-only dependency %q; core must remain MCP-free", path, imp)
 			}
 
 			if srcLayer == layerL0Domain || srcLayer == layerDesign {
@@ -236,13 +207,12 @@ func TestPackageLayerBoundaries(t *testing.T) {
 		}
 		return nil
 	}
-	for _, root := range []string{"domain", "design", "internal", "app", "mcp", "testkit"} {
+	for _, root := range []string{"domain", "design", "internal", "app", "testkit"} {
 		if err := filepath.WalkDir(root, visit); err != nil {
 			t.Fatalf("walk %s packages: %v", root, err)
 		}
 	}
 
-	t.Run("MCPClientOperations", checkMCPClientOperations)
 	for pkg := range pkgLayers {
 		if !seen[pkg] {
 			t.Errorf("registered package %q has no non-test .go files; remove stale entry from core/arch_test.go", pkg)
@@ -252,149 +222,19 @@ func TestPackageLayerBoundaries(t *testing.T) {
 
 func checkCorePackageSpecificImport(t *testing.T, path, pkgDir, rel string, dstLayer archLayer) {
 	t.Helper()
-	if rel == "app/mcp" && pkgDir != "mcp" {
-		t.Errorf("%s imports the MCP implementation, use app/mcpadmin", path)
-	}
 	switch pkgDir {
 	case "internal/infra/store":
 		if rel == "internal/infra/vault" {
 			t.Errorf("%s imports forbidden package %q (store must not depend on vault)", path, rel)
 		}
-	case "mcp":
-		if rel != "app/mcp" && rel != "domain/errcode" {
-			t.Errorf("%s imports %q outside the MCP application API", path, rel)
-		}
-	case "app", "app/mcpadmin":
+	case "app":
 		if dstLayer == layerL3App {
 			t.Errorf("%s depends on optional application module %q", path, rel)
 		}
-	case "app/mcp":
+	case "app/agenttools":
 		if rel == "internal/infra/vault" {
 			t.Errorf("%s imports %q directly, use the catalog for credentials", path, rel)
 		}
-	}
-}
-
-func checkMCPClientOperations(t *testing.T) {
-	const mcpPackage = coreModulePrefix + "mcp"
-	args := []string{"list", "-deps", "-export", "-json=Dir,GoFiles,ImportPath,Export"}
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, setting := range info.Settings {
-			if setting.Key == "-race" && setting.Value == "true" {
-				args = append(args, "-race")
-			}
-		}
-	}
-	args = append(args, "./mcp")
-	cmd := exec.Command(goBinaryPath(), args...)
-	cmd.Stderr = os.Stderr
-	data, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	type pkg struct {
-		Dir, ImportPath, Export string
-		GoFiles                 []string
-	}
-	exports := map[string]string{}
-	var target pkg
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	for decoder.More() {
-		var p pkg
-		if err := decoder.Decode(&p); err != nil {
-			t.Fatal(err)
-		}
-		exports[p.ImportPath] = p.Export
-		if p.ImportPath == mcpPackage {
-			target = p
-		}
-	}
-	fset := token.NewFileSet()
-	cfg := types.Config{Importer: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-		return os.Open(exports[path])
-	})}
-	forbidden := func(obj types.Object) bool {
-		if obj.Pkg() == nil {
-			return false
-		}
-		name := obj.Name()
-		switch obj.Pkg().Path() {
-		case coreModulePrefix + "app/mcp":
-			if field, ok := obj.(*types.Var); ok && field.IsField() {
-				return false
-			}
-			switch name {
-			case "Protocol", "Caller", "Request", "Response", "Failure", "Server", "Config", "Arguments",
-				"Version", "Begin", "Authenticate", "Release", "BeginAudit", "FinishAudit", "Batch", "Tools", "Call",
-				"CanonicalLoopbackHost", "ErrorCode", "MaxAuditResponse", "MaxText", "MaxExecTimeout", "DefaultExecTimeout",
-				"ErrAuthBusy", "ErrAuthLimited", "ErrRequestsBusy", "ErrUnauthorized", "ErrAuditEncoding":
-				return false
-			}
-			return true
-		case "net/http":
-			if obj.Parent() == obj.Pkg().Scope() {
-				switch name {
-				case "Client", "DefaultClient", "Transport", "DefaultTransport", "Get", "Head", "Post", "PostForm":
-					return true
-				}
-			}
-		case "net":
-			return name != "JoinHostPort" && name != "SplitHostPort" && name != "Listener"
-		}
-		return false
-	}
-	check := func(files []*ast.File) []string {
-		t.Helper()
-		info := types.Info{Uses: map[*ast.Ident]types.Object{}}
-		if _, err := cfg.Check(mcpPackage, fset, files, &info); err != nil {
-			t.Fatal(err)
-		}
-		var violations []string
-		for id, obj := range info.Uses {
-			if forbidden(obj) {
-				violations = append(violations, fset.Position(id.Pos()).String()+" "+obj.Pkg().Name()+"."+obj.Name())
-			}
-		}
-		slices.Sort(violations)
-		return violations
-	}
-	var files []*ast.File
-	for _, name := range target.GoFiles {
-		file, err := parser.ParseFile(fset, filepath.Join(target.Dir, name), nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, file)
-	}
-	for _, violation := range check(files) {
-		t.Errorf("%s bypasses the MCP client API", violation)
-	}
-
-	probe, err := parser.ParseFile(fset, "probe.go", `package probe
-import (
-	"net/http"
-	m "github.com/zeroy1024/Burrow/core/app/mcp"
-)
-func bind(r *m.Request, h http.Header) {
-	_ = m.New
-	_ = m.NewService
-	_ = http.Get
-	_ = http.DefaultClient
-	_ = r.Call
-	_ = h.Get
-}`, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := check([]*ast.File{probe})
-	want := []string{"mcp.New", "mcp.NewService", "http.Get", "http.DefaultClient"}
-	for _, name := range want {
-		if !slices.ContainsFunc(got, func(v string) bool { return strings.HasSuffix(v, " "+name) }) {
-			t.Errorf("mcp probe missed %s: %v", name, got)
-		}
-	}
-	if len(got) != len(want) {
-		t.Errorf("mcp unexpected boundary probe results: %v", got)
 	}
 }
 
@@ -419,15 +259,15 @@ func TestHeadlessCoreZeroMygo(t *testing.T) {
 	}
 }
 
-func TestAppDoesNotDependOnMCPTransport(t *testing.T) {
-	out, err := exec.Command(goBinaryPath(), "list", "-deps", "-test", "./app/...").CombinedOutput()
+func TestCoreZeroMCPDependencies(t *testing.T) {
+	out, err := exec.Command(goBinaryPath(), "list", "-deps", "-test", "./...").CombinedOutput()
 	if err != nil {
-		t.Fatalf("go list app dependencies: %v\n%s", err, out)
+		t.Fatalf("go list core dependencies: %v\n%s", err, out)
 	}
 	for dep := range strings.SplitSeq(string(out), "\n") {
 		dep = strings.TrimSpace(dep)
-		if dep == coreModulePrefix+"mcp" || strings.HasPrefix(dep, "github.com/modelcontextprotocol/go-sdk/") {
-			t.Errorf("app depends on MCP transport %q", dep)
+		if strings.HasPrefix(dep, "github.com/modelcontextprotocol/go-sdk") || strings.HasPrefix(dep, "mvdan.cc/sh") {
+			t.Errorf("core depends on forbidden desktop-only package %q", dep)
 		}
 	}
 }

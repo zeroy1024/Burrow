@@ -168,77 +168,6 @@
   "sshHealthCheckInvalid": "SSH 健康检测间隔必须介于 0 和 3600 秒之间。",
   "sshLegacyAlgorithms": "兼容旧算法",
   "sshLegacyAlgorithmsHelp": "默认仅启用现代加密算法。仅在连接需要 SHA-1 或旧版密钥交换/签名的老旧 SSH/SFTP 服务器时开启。",
-  "agentSessionDropped": "已省略较早的 %d 行",
-  "agentSessionExpandAll": "展开全部（{count} 行）",
-  "@agentSessionExpandAll": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "agentSessionCollapse": "收起",
-  "agentSessionCollapsedLines": "已折叠 {count} 行",
-  "@agentSessionCollapsedLines": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "agentSessionInput": "输入",
-  "agentSessionOutput": "输出",
-  "trayAgentSessions": "AI 会话",
-  "agentSessionView": "查看 AI 会话",
-  "agentSessionReadOnly": "AI 会话 · 只读",
-  "agentSessionOperatedBy": "由 %s 操作",
-  "agentSessionExit": "退出码 %d",
-  "agentSessionsEmptyTitle": "还没有 AI 会话",
-  "agentSessionsEmptyDetail": "当 AI agent 通过 MCP 对已授权连接执行命令或文件操作时，实时只读记录会显示在这里，不再占用顶部标签栏。",
-  "agentSessionsAllActivity": "全部实时动态",
-  "agentSessionsViewAudit": "查看关联审计",
-  "agentSessionsClearIdle": "清除空闲会话",
-  "agentSessionsClearRecord": "清除记录",
-  "agentSessionsOpenInMcp": "在 MCP 中查看",
-  "agentSessionsListLabel": "AI 会话列表",
-  "agentSessionsScrollbar": "AI 会话列表滚动条",
-  "agentSessionsRunningCount": "AI 会话 · {count} 项运行中",
-  "@agentSessionsRunningCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "agentSessionsTotalCount": "AI 会话 · {count} 个会话",
-  "@agentSessionsTotalCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "agentSessionsOpCount": "{count} 次操作",
-  "@agentSessionsOpCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "agentSessionsReadOnlyBadge": "只读",
-  "agentSessionsRecent": "近期会话",
-  "agentSessionsSummary": "{sessions} 个会话 · {ops} 次操作",
-  "@agentSessionsSummary": {
-    "placeholders": {
-      "sessions": {
-        "type": "int"
-      },
-      "ops": {
-        "type": "int"
-      }
-    }
-  },
   "messageBits": "%s · %d 位",
   "messageBurrowAndOpenSourceLicenses": "Burrow 与开源许可",
   "messageWithMultipleSshPanesSwitchPanesWithOnePaneOrInFileTransfer": "SSH 多分屏时优先切换分屏；单窗格及文件传输页切换选项卡。Ctrl+Tab / Ctrl+Shift+Tab 始终切换选项卡。",
@@ -836,15 +765,10 @@
   "messageUnableToRetrieveHostInformation2": "获取主机基础信息失败",
   "messageSftpReadOf": "SFTP 读取 ",
   "messageExceededTheCollectionLimit": " 超过采集上限",
-  "messageTemporaryFileAwaitingCleanupAfterWriting": "写入后的临时文件等待清理：",
-  "messageAnOwnedTemporaryFileStillNeedsCleanupACleanupTaskHasBeenSaved": "自有临时文件尚未清理，已保存关联清理任务，可在审计详情中重试清理",
   "messageTheTransferQueueIsUnavailableOrAtCapacity": "传输队列不可用或已达到容量限制",
-  "messageTheMcpServiceIsOffThisTaskCannotBeResumed": "MCP 服务未开启，不能继续任务",
   "messageConnectionDetailsChangedAndThePreviousGrantIsInvalidSelectPermissionsAgainAnd": "连接信息已变更，原授权已失效；请重新选择权限并保存确认",
   "messageShownAsOneConnectionExistingFileGrantsRetainTheOriginalSftpSettingsNew": "已合并显示；已有文件授权仍使用原 SFTP 配置，新增权限使用 SSH 配置。",
   "messageUnableToStartTheMcpService": "启动 MCP 服务失败",
-  "messagePolicyManagement": "策略管理",
-  "messageProtocolRequest": "协议请求",
   "messageUnableToReadMcpConnections": "读取 MCP 连接失败",
   "messageUnableToReadMcpData": "读取 MCP 数据失败",
   "messageRead": "读取",
@@ -852,20 +776,12 @@
   "messageExecute": "执行",
   "messageRequiresAuthorizationAgain": "（需重新授权）",
   "messageNeverUsed": "从未使用",
-  "messageSubjectToEnabledInterceptionPolicies": "受已启用的访问策略约束",
-  "messageAllConnections": "全部连接",
-  "messageIncludesConnectionsAddedLater": "含后续新增连接",
-  "messageIncludesFuzzyMatchingFalsePositivesArePossible": " · 含模糊匹配，可能误报",
-  "messageUnableToParseMcpAuditData": "解析 MCP 审计失败",
   "messageMcpUnavailable": "MCP 不可用",
   "messageTheMcpBackendWasNotInitializedSuccessfully": "MCP 后端未成功初始化",
   "messageMcpOperationNotPerformed": "MCP 操作未执行",
   "messageAnotherMcpManagementOperationIsInProgressTryAgainShortly": "另一个 MCP 管理操作进行中，请稍后重试",
   "messageMcpOperationFailed": "MCP 操作失败",
   "messageInvalidRetentionPeriod": "无效的保留周期",
-  "messageEnterAPolicyName": "请输入策略名称",
-  "messageThePolicyNameIsTooLongUseNoMoreThanBytes": "策略名称过长，请缩短后重试（最多 200 字节）",
-  "messageInvalidTaskId": "无效的任务标识",
   "messageConnectionDiscovery": "连接发现",
   "messageCommandExecution": "命令执行",
   "messageDirectoryListing": "目录浏览",
@@ -874,124 +790,19 @@
   "messageFileWrite": "文件写入",
   "messageFileUpload": "文件上传",
   "messageFileDownload": "文件下载",
-  "messageTaskList": "任务列表",
-  "messageTaskLookup": "任务查询",
-  "messageTaskCancellation": "任务取消",
-  "messageManagementOperation": "管理操作",
-  "messageUnknownOrNotExecuted": "—（未知或未执行）",
-  "messageFilePolicy": "文件策略",
-  "messageCommandPolicy": "命令策略",
-  "messageMatchOf": "第 %d / %d 条命中",
-  "messageOwnedTemporaryFileCleanup": "自有临时文件清理 → ",
-  "messageWaitingForAManualCleanupRetry": "等待手动重试清理",
-  "messageCleaningUp": "正在清理",
-  "messageCleanupComplete": "清理完成",
-  "messageWaitingForUser": "等待用户：",
-  "messageEditInterceptionPolicy": "编辑访问策略",
-  "messageNewInterceptionPolicy": "新增访问策略",
-  "messageDraftV1": "草稿 · v1",
-  "messageClosePolicyWindow": "关闭策略窗口",
-  "messageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet": "策略适用于勾选的操作。暂不支持改名、移动和删除。",
-  "messageSavePolicy": "保存策略",
-  "messagePolicyFormScrollbar": "策略表单滚动条",
-  "messageDetailsAndScope": "基本信息与适用范围",
-  "messageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled": "保存后更新至 v%d，启用后生效",
-  "messagePolicyName": "策略名称",
-  "messageForExampleProductionConfigurationProtection": "例如：生产配置保护",
-  "messageEnable": "启用",
-  "messageEnableThisPolicy": "启用该策略",
-  "messageDescription": "用途说明",
-  "messageDescribeWhatThisPolicyBlocksAndProtects": "请输入策略目的与适用范围",
-  "messagePolicyCategory": "策略分类",
-  "messageOnlyConnectionsSupportedByThisCategoryAreShown": "仅显示当前分类支持的连接",
-  "messageApplicableConnections": "适用连接",
-  "messageOriginalConfiguration": "（原配置）",
-  "messageAllConnectionsLeaveEmptyForAll": "全部连接（留空默认全部）",
-  "messageApplicableKeys": "适用密钥",
-  "messageAllKeysLeaveEmptyForAll": "全部密钥（留空默认全部）",
-  "messageFileInterceptionRules": "文件匹配规则",
-  "messageAddPathRule": "+ 添加路径规则",
-  "messageRule": "规则 #%d",
-  "messageLocation": "位置",
   "messageRemotePath": "远端路径",
   "messageLocalPath": "本地路径",
-  "messageProtectedPath": "受保护路径",
-  "messageIncludeSubdirectories": "包含子目录",
-  "messageCommandInterceptionRules": "命令匹配规则",
-  "messageAddCommandRule": "+ 添加命令规则",
-  "messageCommandMatch": "命令匹配",
-  "messageExactMatch": "精确匹配",
-  "messageRegularExpression": "正则匹配",
-  "messageSubstringMatch": "模糊匹配",
-  "messageMatchMode": "匹配方式",
-  "messageMatchPattern": "匹配内容",
-  "mcpPolicyAllow": "允许",
-  "mcpPolicyAsk": "人工审批",
   "mcpPolicyDeny": "拒绝",
-  "mcpPolicyEffect": "命中时",
-  "mcpApprovalHint": "每次操作需单独确认。传输按路径和动作审批，超时或关闭弹窗将拒绝本次操作。",
-  "mcpApprovalRequired": "等待人工审批",
-  "mcpApprovalGranted": "已批准本次操作",
-  "mcpApprovalNotGranted": "本次操作未获批准",
-  "mcpApprovalChanged": "审批期间策略或路径已变化，请重新发起请求。",
   "mcpApproveOnce": "仅允许本次",
-  "mcpQueue": "待审批",
   "mcpQueueOpen": "查看队列",
-  "mcpQueueNone": "暂无待审批请求",
-  "mcpReview": "查看请求",
   "mcpQueueCount": "待审批 %d",
   "mcpReviewEnds": "剩余 %s",
   "mcpReviewClosed": "关闭或按 Esc 将拒绝本次请求",
   "mcpReviewTimeout": "审批已超时",
   "mcpReviewGone": "审批请求已撤回或结束",
-  "mcpPathSide": "路径所在端",
-  "mcpReviewReplace": "将覆盖已有文件",
   "mcpReviewConflict": "同名时停止传输",
-  "mcpLocalMachine": "本机",
-  "mcpReviewStep": "已批准 %d 步",
-  "mcpReviewTask": "传输任务 #%d",
-  "mcpReviewRead": "允许本次读取",
-  "mcpReviewWrite": "允许本次覆盖",
-  "mcpReviewCreate": "允许本次创建",
-  "mcpReviewBrowse": "允许本次浏览",
-  "mcpCompare": "对比现有内容",
-  "mcpCompareUnavailable": "无法对比。需要独立的读取权限，且两版均须为 128 KiB 以内的文本。",
-  "mcpCompareEqual": "内容相同",
-  "mcpCompareNote": "− 原有内容    + 拟写入内容",
-  "mcpCompareLineEndings": "仅换行符不同",
-  "mcpAllowHint": "只记录匹配，不会扩大密钥权限。其他命中的拒绝或审批规则仍然生效。",
-  "mcpDenyHint": "直接拦截匹配的操作。拒绝优先于人工审批和允许。",
-  "mcpDryRun": "策略试运行",
-  "mcpTry": "检查规则",
-  "mcpDryHint": "只检查已保存的规则和密钥权限，不执行命令或传输文件。",
-  "mcpDryRemote": "按输入路径预判，不连接远端。实际路径或链接可能改变结果。",
-  "mcpDryLocal": "检查本机这一步的目录授权和规则，另一端需单独检查。",
-  "mcpNoMatches": "未命中规则，沿用密钥权限",
-  "mcpGrantOK": "密钥已授权",
-  "mcpPreviewResult": "预判结果",
-  "mcpDryBlocked": "无法放行",
-  "mcpApprovalPass": "人工批准",
-  "mcpApprovalReject": "人工拒绝",
-  "mcpApprovalTimeout": "审批超时",
-  "mcpApprovalWithdrawn": "审批取消",
-  "mcpWaitingPeriod": "等待审批",
-  "mcpProcessingPeriod": "处理耗时（不含审批）",
-  "mcpGoToPolicy": "查看当前策略",
-  "mcpPolicyRemoved": "策略已删除",
-  "mcpApprovalFilter": "审批",
-  "mcpShowRaw": "查看原文",
-  "mcpShowSyntax": "语法高亮",
   "mcpReviewTarget": "目标主机",
-  "mcpRemoteTarget": "远端",
   "mcpReviewWait": "待确认",
-  "mcpApprovalScope": "仅批准当前路径和动作",
-  "mcpCompareLoading": "正在读取原文件…",
-  "mcpActualPath": "实际路径",
-  "mcpWritePreview": "拟写入内容（%d 字节）",
-  "messageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs": "模糊匹配按子串判定，rm 也会命中 format 等词，建议改用命令匹配。",
-  "messageIgnoreCaseInArguments": "参数忽略大小写",
-  "messageCommandMatchingChecksCommandNamesAndArgumentsIncludingCombinationsWithPipesSudoBash": "命令匹配按命令名和参数判定，可识别 &&、管道、sudo、bash -c、ssh 等组合写法；精确匹配完整命令；正则匹配表达式；模糊匹配包含文本，区分大小写。",
-  "messageCommandPoliciesHelpPreventMistakesUnparseablePartsAreConservativelyBlockedByKeywordsThey": "无法解析的部分按关键词匹配。命令策略不会检查脚本文件或解释器内部的操作，也无法限制已授权命令对文件的访问。",
   "messageOperationDetails": "操作详情",
   "messageCopyOperationId": "复制操作 ID",
   "messageCloseDetailsDrawer": "关闭详情抽屉",
@@ -1001,54 +812,13 @@
   "messageFinished": "结束时间",
   "messageActionType": "操作类型",
   "messageResult": "执行结果",
-  "messageTargetSnapshot": "目标快照",
-  "messageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord": "保留调用时的连接信息，后续修改不影响",
   "messageHost": "主机",
   "messagePort": "端口",
-  "messageAccount": "账号",
   "messageProtocol": "协议",
-  "messageCommandDetails": "命令信息",
-  "messageCommandsMayContainSensitiveArgumentsTreatAuditRecordsAsSensitiveLocalDataAutomatic": "命令原文可能包含敏感参数；审计按本地敏感数据管理，不承诺已自动识别全部秘密。",
-  "messageCommandsMayContainSensitiveArgumentsKeepAuditRecordsSecure": "命令可能含敏感参数，请妥善保管审计记录",
   "messageOriginalCommand": "命令原文",
-  "messageExitCode": "退出码",
-  "messageOutputAndStatus": "输出与状态",
-  "messageTransferStatistics": "传输统计",
-  "messageLoadingRequestAndResponse": "正在读取请求与响应…",
-  "messageTheFullRequestAndResponseWereNotSavedOnlyAvailableSummariesAreShown": "该记录未保存完整请求与响应正文，以下仅显示已有摘要。",
-  "messageFileContentsAreNotStoredInTheAuditRequestsAndResponsesRetainPaths": "文件正文不写入审计；请求与响应中保留路径、字节数及处理结果。",
-  "messageRequestData": "请求数据",
   "messageOutput": "输出",
-  "messageResponseView": "响应查看方式",
-  "messageTheResponseExceededTheAuditCollectionLimitAndItsBodyWasNotSaved": "响应超过审计采集上限，正文未保存；请查看响应摘要中的大小信息。",
-  "messageNoResponseHasBeenRecordedTheCallMayStillBeRunningOrMay": "响应尚未记录；调用可能仍在进行，或在返回前中断。",
-  "messageStandardOutputStdout": "标准输出 stdout",
-  "messageStandardErrorStderr": "标准错误 stderr",
-  "messageResponseData": "响应数据",
-  "messageMatchedInterceptionPolicies": "命中策略",
-  "messageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord": "保留判定时的策略规则，后续修改不影响",
-  "messageMatchedRule": "命中规则：",
-  "messageTextMatch": "文本匹配",
-  "messageConservativeKeywordRejection": "关键词保守拒绝：",
-  "messageDecisionBasis": "判定依据：",
-  "messageVia": "经由：",
-  "messageMatchedFragment": "触发片段",
-  "messageContainingText": "所在文本",
-  "messageRelatedTask": "关联任务",
-  "messageContinuesAfterTheClientDisconnects": " · 客户端断开后继续运行",
-  "messagePause": "暂停",
-  "messageResume": "继续",
-  "messageRetryCleanup": "重试清理",
   "messageCancellationRequested": "已请求取消",
-  "messageTaskTransferProgress": "任务传输进度",
-  "messageAcknowledgedAndHidden": "已确认并隐藏",
-  "messageLifecycle": "生命周期",
-  "messagePerFileDetails": "逐文件明细",
-  "messageSucceeded": "成功",
-  "messageIntercepted": "被拦截",
   "messageFailed": "失败",
-  "messageIncomplete": "未完成",
-  "messageFilterPerFileResults": "逐文件结果筛选",
   "messageBlockedByPolicy": "被策略拦截",
   "messageCreated": " · 创建于 ",
   "messageChooseDownloadDestination": "选择下载目标目录",
@@ -1067,7 +837,6 @@
   "messageForExampleClaudeDesktop": "例如：claude-desktop",
   "messageUseASeparateKeyForEachClientSoYouCanDisableOrRevoke": "建议每个客户端使用独立密钥，便于单独停用或撤销。",
   "messageConnectionPermissions": "连接权限",
-  "messageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies": "默认不授予任何权限。已授权操作仍受访问策略约束。",
   "messageSearchConnections": "搜索连接",
   "messageSearchNamesOrAddresses": "搜索名称或地址",
   "messageShowAuthorizedOnly": "仅看已授权",
@@ -1075,7 +844,6 @@
   "messageNoSavedConnectionsYet": "暂无已保存的连接",
   "messageSshFileAccessUsesSftpCommandExecutionCanReadAndWriteRemoteFiles": "SSH 连接的文件读写通过 SFTP 完成。命令执行可直接读写远端文件，不受上方文件权限约束。",
   "messageLocalDirectories": "本地目录",
-  "messageLimitMcpTransfersToTheseLocalDirectoriesAndTheirSubdirectoriesFilePoliciesStill": "限定 MCP 传输可使用的本机目录（含子目录），仍受文件策略限制；未添加则拒绝该方向的传输。",
   "messageUploadSources": "上传来源",
   "messageLocalFilesCanBeReadFromTheseDirectoriesAndUploadedToTheRemote": "可从这些目录读取本机文件，上传到远端",
   "messageDownloadDestinations": "下载目标",
@@ -1087,9 +855,6 @@
   "messageImmediatelyRejectSubsequentMcpRequestsUsingThisKey": "• 立即拒绝该密钥的后续 MCP 请求。",
   "messageRetainAuditHistoryAndTheKeyNameRecordedAtTheTime": "• 保留历史审计记录与当时的密钥名称。",
   "messageToSuspendAccessTemporarilyChooseDisableKeyPermanentRevocationCannotBeUndone": "若仅需临时暂停访问，请选择「停用密钥」；永久撤销不可恢复。",
-  "messageDeletePolicy": "删除策略「%s」？",
-  "messageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe": "删除后该策略立即失效，无法恢复。历史审计与规则快照将保留。",
-  "messageDeletePolicy2": "删除策略",
   "messageEditListenerConfiguration": "编辑监听配置",
   "messageOnlyLocalListeningIsSupportedSavingAlsoUpdatesTheClientConfiguration": "仅支持本机监听，保存后同步更新客户端配置。",
   "messageListeningHost": "监听主机",
@@ -1099,7 +864,6 @@
   "messageListeningPort": "监听端口",
   "messageSaveConfiguration": "保存配置",
   "messageAuditRetention": "审计保留设置",
-  "messageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates": "清理以已结束的操作及关联逐文件明细为单位；活动任务、待核实状态和待恢复记录不在清理范围内。",
   "messageRetentionPeriod": "保留周期",
   "messageKeepTheLast": "保留最近",
   "messageDays": "7 天",
@@ -1110,13 +874,6 @@
   "messageConfigurationCopiedReplaceYourSecretKeyWithYourSavedKey": "配置已复制，请将 <YOUR_SECRET_KEY> 替换为已保存的密钥。",
   "messageConfigurationContent": "配置内容",
   "messageDone2": "完成",
-  "messageInvalidRegularExpression": "正则表达式无效：",
-  "messageUnableToRecordMcpWaitingState": "记录 MCP 待处理状态失败",
-  "messageTheTaskSConnectionIdentityHasChanged": "任务的连接身份已改变",
-  "messageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain": "传输端点身份已改变，需要重新授权",
-  "messageMcpDirectoryLimitExceededEntriesPerDirectoryPerTask": "MCP 目录超出限制（单目录 10000 条，单任务 100000 条）",
-  "messageUnableToSaveMcpTask": "保存 MCP 任务失败",
-  "messageViewRelatedTasks": "查看关联任务",
   "messageResizeAuditDetails": "调整审计详情宽度",
   "messageEnableMcpService": "启用 MCP 服务",
   "messageMcpService": "MCP 服务",
@@ -1125,26 +882,18 @@
   "messageCopyListeningAddress": "复制监听地址",
   "messageUptime": "运行时长",
   "messageEnableKey": "启用密钥",
-  "messageEnablePolicy": "启用策略",
   "messageCallsToday": "今日调用",
-  "messageBlockedToday": "今日拦截",
   "messageCopyClientConfiguration": "复制客户端配置",
   "messageAccessKeys": "授权密钥",
-  "messageInterceptionPolicies": "访问策略",
   "messageAuditLog": "审计记录",
   "messageMcpTabs": "MCP 功能标签页",
   "messageNewKey": "新增密钥",
-  "messageNewPolicy": "新增策略",
   "messageRefreshAuditLog": "刷新审计记录",
   "messageKeyNameId": "密钥名称 / 标识",
   "messageStatus": "状态",
   "messageConnectionGrants": "连接授权",
   "messageDirectoryGrants": "目录授权",
   "messageLastUsedCreated": "最近使用 / 创建",
-  "messagePolicyNameDescription": "策略名称 / 用途",
-  "messageCategory": "分类",
-  "messageRuleSummary": "规则摘要",
-  "messageStatusMatches": "状态 / 命中",
   "messageTime": "时间",
   "messageTargetConnection": "目标连接",
   "messageCommandOrPathSummary": "命令或路径摘要",
@@ -1157,24 +906,13 @@
   "messageUpload2": "上传：",
   "messageDownloadNotAuthorized": "下载：未授权",
   "messageDownload2": "下载：",
-  "messageFilterPolicyCategories": "策略分类筛选",
   "messageEnabled": "已启用",
   "messageDisabled": "已停用",
-  "messageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled": "先检查密钥权限。多条策略命中时，拒绝优先于人工审批，人工审批优先于允许。未命中时沿用密钥权限。",
-  "messageNoInterceptionPoliciesYet": "还没有访问策略",
-  "messageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts": "为 SSH 命令和文件操作设置允许、人工审批或拒绝规则。",
   "messageNoMatchingResults": "筛选无结果",
-  "messageNoInterceptionPoliciesMatchTheCurrentFilters": "当前筛选条件下没有匹配的访问策略。",
   "messageResetFilters": "重置筛选条件",
-  "messageDisablePolicy": "停用策略",
-  "messageEditPolicy": "编辑策略",
-  "messageViewMatchingAuditRecords": "命中审计",
-  "messageAllKeys": "全部密钥",
-  "messageIncludesKeysAddedLater": "含后续新增密钥",
   "messageToday2": "今天",
   "messageLastDays": "最近 7 天",
   "messageLastDays2": "最近 30 天",
-  "messagePermissionDeniedAuthenticationFailed": "权限拒绝 / 认证失败",
   "messageNoAuditRecordsMatchTheCurrentFilters": "当前筛选条件下没有匹配的审计记录。",
   "messageSessionDisconnected2": "会话已断开。",
   "messageResizeTerminalPanes": "调整终端分屏比例",
@@ -1419,7 +1157,6 @@
   "messageTransferHistoryCouldNotBeReadOverwritingBlocked": "传输记录读取失败，已阻止覆盖：%w",
   "messageTheTransferHistoryDirectoryIsUnavailable": "传输记录目录不可用",
   "messageInvalidTransferHistoryState": "传输记录状态无效：%w",
-  "messageMcpTransferOwnershipDoesNotMatchTheQueue": "MCP 传输归属与队列不一致",
   "messageInvalidTransferSessionSnapshot": "无效的传输会话快照",
   "messageInvalidTransferSessionProtocol": "传输会话协议无效",
   "messageInvalidTransferAuthenticationMethod": "传输认证方式无效",
@@ -1441,7 +1178,6 @@
   "messageInvalidTransferSourceSessionId": "传输来源会话ID无效",
   "messageFtpCannotReferenceAnSshConnection": "FTP不能引用SSH连接",
   "messageTheSftpConnectionSnapshotDoesNotMatch": "SFTP连接快照不匹配",
-  "messageInvalidMcpTransferIdentity": "MCP 传输身份无效",
   "messageInvalidTransferTaskRecord": "传输任务记录无效",
   "messageATransferTaskWithoutAManifestContainsPartialFiles": "无清单的传输任务包含部分文件",
   "messageInvalidTransferRootDirectoryPath": "传输根目录路径无效",
@@ -1504,57 +1240,10 @@
   "messageUnableToReadWindowsInformation": "读取 Windows 基础信息失败：",
   "messageUnableToReadWindowsHostnameOrSystemVersion": "无法读取 Windows 主机名或系统版本",
   "messageAccessKeyHidden": "[已隐藏授权密钥]",
-  "messageAuthenticationInformationHidden": "[已隐藏认证信息]",
-  "messageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit": "请求正文不是有效的 JSON 或超过大小限制",
-  "messageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved": "响应超过审计大小上限，未保存不完整正文",
-  "messageTheMcpProtocolRequestFailedSeeResponseDetails": "MCP 协议请求失败，请查看响应详情",
-  "messageTheToolRequestFailedSeeResponseDetails": "工具请求失败，请查看响应详情",
-  "messageInvalidMcpListenerOrRetentionConfiguration": "无效的 MCP 监听或保留配置",
   "messageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress": "MCP 首版只允许监听本机回环地址",
-  "messageMissingAccessKey": "缺少授权密钥",
   "messageUnknownClient": "未知客户端",
-  "messageEnterAValidPolicyNameUpToBytes": "请填写有效的策略名称（最多 200 字节）",
-  "messageSelectApplicableConnectionsOrUseAllConnections": "请选择适用连接或使用全部连接",
-  "messageAPolicyCanApplyToAtMostConnections": "适用连接最多 1000 个",
-  "messageSelectApplicableKeys": "请选择适用密钥",
-  "messageTheNumberOfCommandRulesMustBeBetweenAnd": "命令规则数量必须为 1 至 100",
-  "messageTheCommandRuleIsEmptyOrTooLong": "命令规则为空或超长",
-  "messageOnlyCommandMatchingSupportsCaseInsensitiveArguments": "仅命令匹配支持忽略参数大小写",
-  "messageInvalidRegularExpression2": "正则表达式无效：%w",
-  "messageInvalidCommandMatchMode": "无效的命令匹配类型",
-  "messageInvalidFilePolicyOrNumberOfRules": "无效的文件策略或规则数量",
-  "messageInvalidFilePathRule": "无效的文件路径规则",
-  "messageRemoteRulesMustUseAbsolutePaths": "远端规则必须使用绝对路径",
-  "messageInvalidFileActionType": "无效的文件操作类型",
-  "messageCaseInsensitiveArguments": "（参数忽略大小写）",
-  "messagePolicyRule": "策略「%s」的规则 %s",
-  "messageTheSavedPolicyIsInvalidExecutionDenied": "已保存的策略无效，拒绝执行",
-  "messageConservativelyMatchedByKeyword": " 按关键词从严命中（%s）：%q",
-  "messageMatchedCommand": " 命中命令 %q",
-  "messageExactlyMatchesTheFullCommand": " 与整条命令完全一致",
-  "messageMatchedEmptyTextAtByte": " 在第 %d 字节处匹配到空文本",
-  "messageMatchedIn": " 命中 %q（位于 %q）",
-  "messageMatched": " 命中 %q",
-  "messageCommandDeniedByInterceptionPolicy": "命令被拦截策略拒绝：",
-  "messageUnableToVerifyTheActualLocationOfTheProtectedPath": "无法核实被保护路径的实际位置",
-  "messageUnableToVerifyTheActualPathOfTheInterceptionRule": "无法核实拦截规则的实际路径",
-  "messagePolicyRuleBlocksActualPathIsProtected": "策略「%s」的规则 %s 禁止 %s，实际路径 %q 受保护",
-  "messageFileOperationDeniedByInterceptionPolicy": "文件操作被拦截策略拒绝：",
   "messageLocalTransferPathsCannotTraverseSymbolicLinks": "本地传输路径不能经过符号链接",
   "messageTheLocalPathIsOutsideThisKeySAuthorizedDirectories": "本地路径不在该密钥授权目录内",
-  "messageMcpStorageIsUnavailableNewOperationsAreBlocked": "MCP 存储不可用，已阻止新的操作",
-  "messageInvalidAccessKey": "无效的授权密钥",
-  "messageEnterAValidKeyNameUpToBytes": "请填写有效的密钥名称（最多 200 字节）",
-  "messageAnAuthorizedConnectionIsMissingOrDuplicated": "授权连接不存在或重复",
-  "messageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities": "连接协议与授权能力不匹配",
-  "messageConnectionDetailsChangedConfirmAuthorizationAgain": "连接信息已变更，请重新确认授权",
-  "messageARevokedKeyCannotBeRestored": "已撤销的密钥不可恢复",
-  "messageInvalidKeyState": "无效的密钥状态",
-  "messageTheKeyNoLongerExistsRefreshAndTryAgain": "密钥已不存在，请刷新后重试",
-  "messageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol": "策略适用连接不存在或协议不匹配",
-  "messageTheNumberOfPolicyConnectionsExceedsTheLimit": "策略适用连接超过限制",
-  "messageThePolicyNoLongerExistsRefreshAndTryAgain": "策略已不存在，请刷新后重试",
-  "messageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting": "授权密钥已失效或服务已停止接收操作",
   "messageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged": "连接未获授权、权限不足或端点身份已改变",
   "messageLocalPathCannotBeEmpty": "本地路径不能为空",
   "messageLocalPathMustBeAbsolute": "本地路径必须是绝对路径",
@@ -1577,26 +1266,6 @@
   "messageOnlyRegularTextFilesCanBeRead": "只能读取普通文本文件",
   "messageTheRequestedRangeIsNotValidUtfText": "读取范围不是有效的 UTF-8 文本",
   "messageReadLengthTooSmallForUtf8": "字节上限不足以读取下一个 UTF-8 字符",
-  "messageTheTaskDoesNotExistOrDoesNotBelongToThisKey": "任务不存在或不属于当前密钥",
-  "messageAuditStorageFailedThisQueryOrCancellationCouldNotBePersisted": "审计存储故障；本次查询或取消未能落盘",
-  "messageNestingDepthOrParsingVolumeExceedsTheLimit": "嵌套层数或解析量超过上限",
-  "messageUnableToFullyParseTheCommand": "命令无法完整解析：",
-  "messageTheCommandNameCannotBeDeterminedStatically": "命令名无法静态确定",
-  "messageTheNumberOfCommandsExceedsTheLimit": "命令数量超过上限",
-  "messageStandardInput": "标准输入",
-  "messageStandardInputContainsDynamicContent": "标准输入含动态内容",
-  "messageEvalArgumentsContainDynamicContent": "eval 的参数含动态内容",
-  "messageCommandStringContainsDynamicContent": " 的命令字符串含动态内容",
-  "messageCommandContainsDynamicContent": " 的命令含动态内容",
-  "messageCCommandStringContainsDynamicContent": " -c 的命令字符串含动态内容",
-  "messageCmdCCommandContainsDynamicContent": "cmd /c 的命令含动态内容",
-  "messageArgumentsContainDynamicContent": " 的参数含动态内容",
-  "messageEncodedCommandCannotBeDecoded": " 的编码命令无法解码",
-  "messagePowershellCommandContainsDynamicContent": "PowerShell 命令含动态内容",
-  "messageUnableToParseCommandRule": "命令规则无法解析：%w",
-  "messageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate": "命令规则只能包含一条命令，组合命令请拆成多条规则",
-  "messageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions": "命令规则不能包含变量、命令替换或算术展开",
-  "messageTheCommandRuleIsMissingACommandName": "命令规则缺少命令名",
   "messageBurrowLocalUser": "Burrow 本地用户",
   "messageAColorSchemeFileNamedAlreadyExists": "已存在同名配色文件 %q",
   "messageColorSchemeNameIsAlreadyUsedByFile": "配色名称 %q 已由文件 %q 使用",
@@ -1625,14 +1294,6 @@
   "messageCopied": "已复制",
   "messagePreviousPage": "上一页",
   "messageNextPage": "下一页",
-  "messageBrowse": "浏览",
-  "messageDirectoriesAndAttributes": "目录与属性",
-  "messageContentsAndTransfers": "正文与传输",
-  "messageCreateAndUpload": "新建与上传",
-  "messageModifyAndOverwrite": "修改与覆盖",
-  "messageRename3": "改名",
-  "messageToolNotAvailableYet": "工具待上线",
-  "messageMove": "移动",
   "messageNoneAdded": "未添加",
   "message2": "%d 个",
   "messageAddDirectory": "添加目录",
@@ -1679,17 +1340,8 @@
   "messageReadLocalUnlockKey": "读取本机解锁密钥：%w",
   "messageReadAutomaticUnlockKey": "读取自动解锁密钥：%w",
   "messageTheLocalUnlockKeyDoesNotMatchTheCredentialVault": "本机解锁密钥与凭据库不匹配",
-  "messageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable": "命令规则只能是一条简单命令，不能包含 &&、|、重定向、变量赋值或控制结构",
   "commonItemCount": "{count} 项",
   "@commonItemCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "commonFileCount": "{count} 个文件",
-  "@commonFileCount": {
     "placeholders": {
       "count": {
         "type": "int"
@@ -1752,40 +1404,8 @@
       }
     }
   },
-  "mcpSelectedConnectionsCount": "指定 {count} 个连接",
-  "@mcpSelectedConnectionsCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "mcpSelectedKeysCount": "指定 {count} 个密钥",
-  "@mcpSelectedKeysCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "mcpRuleCount": "共 {count} 条规则",
-  "@mcpRuleCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "mcpKeysCount": "共 {count} 条授权密钥",
   "@mcpKeysCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "mcpPoliciesCount": "共 {count} 条访问策略",
-  "@mcpPoliciesCount": {
     "placeholders": {
       "count": {
         "type": "int"
@@ -1987,30 +1607,12 @@
       }
     }
   },
-  "mcpOutputSummary": "stdout {stdout} · stderr {stderr} · {truncated, select, true {已截断} other {未截断}}",
-  "@mcpOutputSummary": {
-    "placeholders": {
-      "stdout": {
-        "type": "String"
-      },
-      "stderr": {
-        "type": "String"
-      },
-      "truncated": {
-        "type": "String"
-      }
-    }
-  },
   "hostUnsupportedMacos": "不是 macOS 主机",
   "@hostUnsupportedMacos": {
     "placeholders": {}
   },
   "hostLinuxProcUnavailable": "Linux /proc 不可用",
   "@hostLinuxProcUnavailable": {
-    "placeholders": {}
-  },
-  "mcpInterceptionHint": "该操作命中了用户设置的拦截策略。请勿通过改写、拆分、转义或换用等效命令绕过；如果任务确实需要，请向用户说明原因，由用户调整策略。",
-  "@mcpInterceptionHint": {
     "placeholders": {}
   },
   "mcpPlainTextKeyName": "密钥明文（{name}）",
@@ -2021,46 +1623,6 @@
       }
     }
   },
-  "mcpStateAccepted": "已接受",
-  "@mcpStateAccepted": {
-    "placeholders": {}
-  },
-  "mcpStateValidated": "校验通过",
-  "@mcpStateValidated": {
-    "placeholders": {}
-  },
-  "mcpStateWaiting": "等待中",
-  "@mcpStateWaiting": {
-    "placeholders": {}
-  },
-  "mcpStateWaitingUser": "等待用户确认",
-  "@mcpStateWaitingUser": {
-    "placeholders": {}
-  },
-  "mcpStateTimedOut": "已超时",
-  "@mcpStateTimedOut": {
-    "placeholders": {}
-  },
-  "mcpStateCancelled": "已取消",
-  "@mcpStateCancelled": {
-    "placeholders": {}
-  },
-  "mcpStateInterrupted": "已中断",
-  "@mcpStateInterrupted": {
-    "placeholders": {}
-  },
-  "mcpStateSkipped": "已跳过",
-  "@mcpStateSkipped": {
-    "placeholders": {}
-  },
-  "mcpStateCleaning": "正在清理",
-  "@mcpStateCleaning": {
-    "placeholders": {}
-  },
-  "mcpStateCleanupPending": "等待清理",
-  "@mcpStateCleanupPending": {
-    "placeholders": {}
-  },
   "commonNameWithReason": "{name}（{reason}）",
   "@commonNameWithReason": {
     "placeholders": {
@@ -2068,14 +1630,6 @@
         "type": "String"
       },
       "reason": {
-        "type": "String"
-      }
-    }
-  },
-  "policyVia": "（经由 {via}）",
-  "@policyVia": {
-    "placeholders": {
-      "via": {
         "type": "String"
       }
     }
@@ -2127,24 +1681,8 @@
       }
     }
   },
-  "mcpCommandGrantWarning": "已为 {count} 个连接开启命令执行。命令可直接读写远端文件，不受上方文件权限约束，仍受命令策略限制。",
+  "mcpCommandGrantWarning": "已为 {count} 个连接开启命令执行。命令可直接读写远端文件，不受上方文件权限约束。",
   "@mcpCommandGrantWarning": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "mcpCancelQueuedTasks": "• 自动取消 {count} 个排队任务，并向关联的执行中任务请求取消。",
-  "@mcpCancelQueuedTasks": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "mcpStoppedTransferNotice": "MCP 服务已关闭：{count} 个后台传输任务已暂停保存；重新开启服务不会自动继续旧任务。",
-  "@mcpStoppedTransferNotice": {
     "placeholders": {
       "count": {
         "type": "int"
@@ -2169,14 +1707,6 @@
   },
   "monitorProcessesCount": "{count} 个进程 · CPU",
   "@monitorProcessesCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "policyMatchCount": "，共 {count} 处",
-  "@policyMatchCount": {
     "placeholders": {
       "count": {
         "type": "int"
@@ -2440,14 +1970,6 @@
       }
     }
   },
-  "mcpBlockAction": "匹配{action}",
-  "@mcpBlockAction": {
-    "placeholders": {
-      "action": {
-        "type": "String"
-      }
-    }
-  },
   "siderSearchLabel": "搜索{title}",
   "@siderSearchLabel": {
     "placeholders": {
@@ -2641,5 +2163,47 @@
       }
     }
   },
-  "jmsLoadAssetsFailed": "无法加载 JumpServer 资产"
+  "jmsLoadAssetsFailed": "无法加载 JumpServer 资产",
+  "mcpApprovalMode": "确认模式",
+  "mcpApprovalHintAuto": "所有已授权的读写与命令操作均无需弹窗直接执行，请仅对高度信任的客户端启用。",
+  "mcpApprovalHintWritesAndExec": "只读工具直接放行；写入、上传、下载和执行 SSH 命令前弹出桌面确认。",
+  "mcpApprovalHintAll": "每次调用（含列目录与文件读取）均需通过桌面弹窗逐次确认。",
+  "mcpApprovalShortInherit": "沿用默认",
+  "mcpApprovalShortAuto": "自动放行",
+  "mcpApprovalShortWritesAndExec": "写与命令",
+  "mcpApprovalShortAll": "全部确认",
+  "mcpApprovalModeAuto": "全部自动放行",
+  "mcpApprovalModeWritesAndExec": "写操作与命令需确认",
+  "mcpApprovalModeAll": "所有操作均需确认",
+  "mcpKeyFooterSummary": "已授权 {connections} 个连接 · 上传 {uploads} / 下载 {downloads} 个目录",
+  "@mcpKeyFooterSummary": {
+    "placeholders": {
+      "connections": {
+        "type": "int"
+      },
+      "uploads": {
+        "type": "int"
+      },
+      "downloads": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpConnectionPermissionsHint": "默认不授予任何权限，已授权连接可按需单独覆盖确认模式。",
+  "mcpLocalDirsHint": "仅允许在这些本地目录及其子目录内执行文件上传或下载，禁止穿越符号链接。",
+  "mcpRetentionHint": "清理将删除保留期之前的历史调用记录，不会影响访问密钥和当前配置。",
+  "mcpLiveOutput": "实时输出预览",
+  "mcpLiveOutputTruncated": "仅保留末尾 64 KiB / 500 行输出",
+  "mcpLiveRunningCount": "运行中 {count} 项",
+  "@mcpLiveRunningCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpIssuesToday": "今日异常",
+  "mcpPreviousRequest": "上一条待确认",
+  "mcpNextRequest": "下一条待确认",
+  "mcpApprovalDenied": "已拒绝"
 }

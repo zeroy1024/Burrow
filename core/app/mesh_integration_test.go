@@ -104,7 +104,7 @@ func TestMeshAppIntegration(t *testing.T) {
 					t.Fatal("restart changed node identity")
 				}
 				id = now
-				second, stop, err := a.Conn().AcquireGatewayDialer(ctx, conn.ScopeMCP, route, "files")
+				second, stop, err := a.Conn().AcquireGatewayDialer(ctx, conn.ScopeAgent, route, "files")
 				if err != nil {
 					t.Fatal(err)
 				}

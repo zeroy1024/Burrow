@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -31,108 +30,6 @@ func openTestStore(t *testing.T) (*Store, string) {
 	}
 	t.Cleanup(func() { s.Close() })
 	return s, path
-}
-
-func TestTransferCheckpointPreservesPublishedMCPOutcome(t *testing.T) {
-	ctx := t.Context()
-	db, _ := openTestStore(t)
-	now := time.Now().UTC()
-	op := MCPOperation{
-		ID: "transfer", KeyID: "key", ConnectionID: "connection",
-		Action: "files_upload", Status: "running", StartedAt: now,
-	}
-	if err := db.MCPBegin(ctx, op, nil); err != nil {
-		t.Fatal(err)
-	}
-	running := MCPTask{
-		ID: 1, OperationID: op.ID, KeyID: op.KeyID, ConnectionID: op.ConnectionID,
-		State: "running", Total: 3, CreatedAt: now, UpdatedAt: now,
-	}
-	queue := Transfers{
-		NextID: 1, NextBatchID: 1,
-		Batches:  []TransferBatch{{ID: 1}},
-		Sessions: []TransferValue{{ID: 1, Value: []byte(`{}`)}},
-		Tasks:    []TransferTask{{ID: 1, BatchID: 1, SessionID: 1, Value: []byte(`{}`)}},
-	}
-	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{running}); err != nil {
-		t.Fatal(err)
-	}
-	completed := running
-	completed.State, completed.Done, completed.UpdatedAt = "completed", 3, now.Add(time.Second)
-	if err := db.MCPSaveTask(ctx, completed); err != nil {
-		t.Fatal(err)
-	}
-	// An older queue snapshot can be encoded with a later write timestamp.
-	running.UpdatedAt = now.Add(2 * time.Second)
-	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{running}); err != nil {
-		t.Fatal(err)
-	}
-	actual, err := db.MCPTask(ctx, running.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if actual.State != completed.State || actual.Done != completed.Done || !actual.UpdatedAt.Equal(completed.UpdatedAt) {
-		t.Fatalf("late checkpoint reset the published outcome: %+v", actual)
-	}
-	// If persisting the audit fails, the same transaction must preserve the queue.
-	if _, err := db.db.Exec("CREATE TRIGGER block_mcp_completion BEFORE UPDATE OF status ON mcp_operations BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END"); err != nil {
-		t.Fatal(err)
-	}
-	empty := Transfers{NextID: 1, NextBatchID: 1}
-	if err := db.SaveTransfersWithMCP(ctx, empty, nil, MCPTaskFinalization{Task: completed}); err == nil {
-		t.Fatal("expected audit write failure")
-	}
-	preserved, err := db.ReadTransfers(ctx)
-	if err != nil || len(preserved.Tasks) != 1 {
-		t.Fatalf("lost the recovery row: %+v, %v", preserved.Tasks, err)
-	}
-	if _, err := db.db.Exec("DROP TRIGGER block_mcp_completion"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SaveTransfersWithMCP(ctx, empty, nil, MCPTaskFinalization{Task: completed}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.MCPInterrupt(ctx); err != nil {
-		t.Fatal(err)
-	}
-	final, err := db.MCPOperation(ctx, op.ID)
-	if err != nil || final.Status != "completed" || !final.FinishedAt.Equal(completed.UpdatedAt) {
-		t.Fatalf("completion did not survive recovery: %+v, %v", final, err)
-	}
-	if restored, err := db.ReadTransfers(ctx); err != nil || len(restored.Tasks) != 0 {
-		t.Fatalf("completed queue entry survived: %+v, %v", restored.Tasks, err)
-	}
-}
-
-func TestMCPRecordPromptCannotReopenFinishedOperation(t *testing.T) {
-	ctx := t.Context()
-	db, _ := openTestStore(t)
-	now := time.Now()
-	op := MCPOperation{ID: "command", Status: "running", StartedAt: now, Action: "ssh_exec"}
-	if err := db.MCPBegin(ctx, op, nil); err != nil {
-		t.Fatal(err)
-	}
-	event := MCPEvent{Stage: "waiting_user", At: now, Detail: "waiting"}
-	if err := db.MCPRecordPrompt(ctx, op.ID, 0, event); err != nil {
-		t.Fatal(err)
-	}
-	op, err := db.MCPOperation(ctx, op.ID)
-	if err != nil || op.Status != "waiting_user" || len(op.Timeline) != 1 {
-		t.Fatalf("pending prompt not recorded: %+v, %v", op, err)
-	}
-	op.Status, op.FinishedAt, op.Result = "completed", now.Add(time.Second), []byte(`{"exit_code":0}`)
-	if err := db.MCPFinish(ctx, op); err != nil {
-		t.Fatal(err)
-	}
-	event.Stage = "running"
-	if err := db.MCPRecordPrompt(ctx, op.ID, 0, event); err != nil {
-		t.Fatal(err)
-	}
-	actual, err := db.MCPOperation(ctx, op.ID)
-	if err != nil || actual.Status != "completed" || !actual.FinishedAt.Equal(op.FinishedAt) ||
-		len(actual.Timeline) != 1 || !bytes.Equal(actual.Result, op.Result) {
-		t.Fatalf("late prompt replaced a command result: %+v, %v", actual, err)
-	}
 }
 
 func testSSHKey(t *testing.T) ssh.PublicKey {
@@ -357,18 +254,23 @@ func TestVaultEpochCASAndReplace(t *testing.T) {
 	}
 }
 
-func TestMCPLifecyclePolicyOpsAndPrune(t *testing.T) {
+func TestMCPLifecycleOpsHistoryAndPrune(t *testing.T) {
 	s, _ := openTestStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
 	key := MCPKey{
 		ID: "key-1", Name: "Agent", Prefix: "brw_1", State: "active",
-		Digest: make([]byte, 32), CreatedAt: now,
-		Grants: []MCPGrant{{ConnectionID: "conn-1", EndpointDigest: "ep-1", Read: true}},
+		ApprovalMode: MCPApprovalAll,
+		Digest:       make([]byte, 32), CreatedAt: now,
+		Grants: []MCPGrant{{ConnectionID: "conn-1", EndpointDigest: "ep-1", Read: true, ApprovalMode: MCPApprovalAuto}},
 	}
 	if err := s.MCPCreateKey(ctx, key); err != nil {
 		t.Fatal(err)
+	}
+	gotKey, err := s.MCPKey(ctx, key.ID)
+	if err != nil || gotKey.ApprovalMode != MCPApprovalAll || len(gotKey.Grants) != 1 || gotKey.Grants[0].ApprovalMode != MCPApprovalAuto {
+		t.Fatalf("loaded key = %+v, err=%v", gotKey, err)
 	}
 	if err := s.MCPTouchKey(ctx, key.ID); err != nil {
 		t.Fatal(err)
@@ -385,67 +287,37 @@ func TestMCPLifecyclePolicyOpsAndPrune(t *testing.T) {
 		t.Fatalf("MCPUpdateKey on revoked key = %v, want ErrMCPKeyRevoked", err)
 	}
 
-	policy := MCPPolicy{ID: "pol-1", Name: "Protect /etc", Enabled: true, Version: 1, Category: "files"}
-	if err := s.MCPSavePolicy(ctx, policy); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MCPSavePolicy(ctx, policy); err == nil {
-		t.Fatal("MCPSavePolicy allowed non-increasing version")
-	}
-	policy.Version = 2
-	if err := s.MCPSavePolicy(ctx, policy); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MCPSetPolicyEnabled(ctx, policy.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	policies, err := s.MCPPolicies(ctx)
-	if err != nil || len(policies) != 1 || policies[0].Enabled {
-		t.Fatalf("policies = %+v, err=%v", policies, err)
-	}
-	if err := s.MCPDeletePolicy(ctx, policy.ID); err != nil {
-		t.Fatal(err)
-	}
-
 	oldStart := now.Add(-2 * time.Hour)
 	oldOp := MCPOperation{
-		ID: "op-old", KeyID: key.ID, KeyName: key.Name, ConnectionID: "conn-1",
-		Action: "fs.read", Status: "completed", StartedAt: oldStart, FinishedAt: oldStart.Add(time.Second),
-		Hits: []MCPHit{{PolicyID: policy.ID, Name: policy.Name, Version: 2}},
+		ID: "op-old", KeyID: key.ID, KeyName: key.Name, ConnectionID: "conn-1", ConnectionName: "prod",
+		Action: "files_read", Summary: "/etc/hosts", Status: "completed", StartedAt: oldStart, FinishedAt: oldStart.Add(time.Second),
 	}
-	if err := s.MCPBegin(ctx, oldOp, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MCPAddFile(ctx, MCPFileEvent{
-		OperationID: oldOp.ID, Path: "/etc/hosts", Side: "remote", Action: "read", Status: "ok", Bytes: 12, At: oldStart,
-	}); err != nil {
+	if err := s.MCPBegin(ctx, oldOp); err != nil {
 		t.Fatal(err)
 	}
 	activeOp := MCPOperation{
-		ID: "op-active", KeyID: key.ID, KeyName: key.Name, ConnectionID: "conn-1",
-		Action: "fs.read", Status: "running", StartedAt: oldStart,
+		ID: "op-active", KeyID: key.ID, KeyName: key.Name, ConnectionID: "conn-1", ConnectionName: "prod",
+		Action: "ssh_exec", Summary: "uptime", Status: "running", StartedAt: oldStart,
 	}
-	if err := s.MCPBegin(ctx, activeOp, nil); err != nil {
+	if err := s.MCPBegin(ctx, activeOp); err != nil {
 		t.Fatal(err)
 	}
-	partialOp := MCPOperation{
-		ID: "op-partial", KeyID: key.ID, KeyName: key.Name, ConnectionID: "conn-1",
-		Action: "fs.upload", Status: "partial_intercepted", StartedAt: oldStart, FinishedAt: oldStart.Add(time.Minute),
+	failedOp := MCPOperation{
+		ID: "op-failed", KeyID: key.ID, KeyName: key.Name, ConnectionID: "conn-1", ConnectionName: "prod",
+		Action: "ssh_exec", Summary: "bad", Status: "approval_denied", ErrorCode: "approval_denied", Error: "denied",
+		StartedAt: oldStart.Add(time.Minute), FinishedAt: oldStart.Add(2 * time.Minute),
 	}
-	interruptedOp := MCPOperation{
-		ID: "op-interrupted", KeyID: key.ID, KeyName: key.Name, ConnectionID: "conn-1",
-		Action: "ssh.exec", Status: "interrupted", StartedAt: oldStart, FinishedAt: oldStart.Add(time.Minute),
-	}
-	if err := s.MCPBegin(ctx, partialOp, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MCPBegin(ctx, interruptedOp, nil); err != nil {
+	if err := s.MCPBegin(ctx, failedOp); err != nil {
 		t.Fatal(err)
 	}
 
-	ops, total, err := s.MCPOperations(ctx, MCPOperationFilter{ToolsOnly: true, PolicyID: policy.ID})
-	if err != nil || total != 1 || len(ops) != 1 || ops[0].ID != oldOp.ID {
+	ops, total, err := s.MCPOperations(ctx, MCPOperationFilter{ToolsOnly: true, Action: "files_read"})
+	if err != nil || total != 1 || len(ops) != 1 || ops[0].ID != oldOp.ID || ops[0].Summary != "/etc/hosts" {
 		t.Fatalf("filtered ops = %+v (total=%d), err=%v", ops, total, err)
+	}
+	buckets, err := s.MCPCallHistory(ctx, oldStart.Add(-time.Minute), time.Hour, 4)
+	if err != nil || len(buckets) != 4 || buckets[0].Total != 3 || buckets[0].Issues != 1 {
+		t.Fatalf("MCPCallHistory = %+v, err=%v", buckets, err)
 	}
 	if err := s.MCPPrune(ctx, time.Time{}); err == nil {
 		t.Fatal("MCPPrune accepted zero cutoff")
@@ -453,13 +325,94 @@ func TestMCPLifecyclePolicyOpsAndPrune(t *testing.T) {
 	if err := s.MCPPrune(ctx, now.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	for _, prunedID := range []string{oldOp.ID, partialOp.ID, interruptedOp.ID} {
+	for _, prunedID := range []string{oldOp.ID, failedOp.ID} {
 		if _, err := s.MCPOperation(ctx, prunedID); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("%s after prune = %v, want sql.ErrNoRows", prunedID, err)
 		}
 	}
 	if _, err := s.MCPOperation(ctx, activeOp.ID); err != nil {
 		t.Fatalf("active op should survive prune: %v", err)
+	}
+	if err := s.MCPInterrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	interrupted, err := s.MCPOperation(ctx, activeOp.ID)
+	if err != nil || interrupted.Status != "interrupted" || interrupted.FinishedAt.IsZero() {
+		t.Fatalf("MCPInterrupt did not mark running op: %+v err=%v", interrupted, err)
+	}
+}
+
+func TestUpgradeV7ToV8SlimMCP(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "v7.db")
+
+	raw, err := sql.Open("sqlite", sqliteURI(dbPath)+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		schema,
+		mcpSchema,
+		mcpPayloadSchema,
+		vaultSchema,
+		`INSERT INTO vault_meta VALUES(1,'pending_init','{}'); PRAGMA user_version=5;`,
+		`CREATE TABLE transfer_checkpoints (task_id INTEGER NOT NULL REFERENCES transfer_tasks(id) ON DELETE CASCADE, source TEXT NOT NULL, value TEXT NOT NULL CHECK(json_valid(value)), PRIMARY KEY(task_id, source)) STRICT, WITHOUT ROWID; PRAGMA user_version=6;`,
+		`PRAGMA user_version=7;`,
+	} {
+		if _, err := raw.ExecContext(ctx, stmt); err != nil {
+			raw.Close()
+			t.Fatalf("seed v7 schema: %v", err)
+		}
+	}
+	now := time.Now().UTC().Format(mcpDateLayout)
+	if _, err := raw.ExecContext(ctx, `
+		INSERT INTO mcp_keys VALUES('k1','Claude','brw_1','active',zeroblob(32),?,?,'[{"connection_id":"c1","endpoint_digest":"d1","Read":true,"Write":false,"Exec":true}]','["/tmp"]','["/tmp"]');
+		INSERT INTO mcp_policies VALUES('p1',1,1,'ssh','{}');
+		INSERT INTO mcp_operations VALUES('op1','k1','Claude','c1','ssh_exec','completed','','',?,?, '{"name":"prod-1"}','{"command":"uname -a"}','{}','[]','[]',0);
+		INSERT INTO mcp_payloads VALUES('op1','{}','{}');
+		INSERT INTO transfer_state VALUES(1,2,2);
+		INSERT INTO transfer_batches VALUES(1,1),(2,1);
+		INSERT INTO transfer_sessions VALUES(1,'{"session":{"connection":0}}'),(2,'{"session":{"connection":0}}');
+		INSERT INTO transfer_tasks VALUES(1,1,1,'{"id":1,"mcp":{"KeyID":"k1"}}'),(2,2,2,'{"id":2}');
+	`, now, now, now, now); err != nil {
+		raw.Close()
+		t.Fatalf("seed v7 rows: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open v7 -> v8: %v", err)
+	}
+	defer s.Close()
+
+	backups, err := filepath.Glob(dbPath + ".before-mcp-slim-*.bak")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("expected 1 before-mcp-slim backup, got %v (err=%v)", backups, err)
+	}
+
+	for _, legacy := range []string{"mcp_policies", "mcp_tasks", "mcp_files", "mcp_payloads"} {
+		var count int
+		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE name=?", legacy).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("legacy table %s still exists (count=%d, err=%v)", legacy, count, err)
+		}
+	}
+
+	k, err := s.MCPKey(ctx, "k1")
+	if err != nil || k.Name != "Claude" || k.ApprovalMode != MCPApprovalWritesAndExec || len(k.Grants) != 1 || !k.Grants[0].Exec {
+		t.Fatalf("migrated key mismatch: %+v err=%v", k, err)
+	}
+	op, err := s.MCPOperation(ctx, "op1")
+	if err != nil || op.ConnectionName != "prod-1" || op.Summary != "uname -a" {
+		t.Fatalf("migrated op mismatch: %+v err=%v", op, err)
+	}
+
+	tr, err := s.ReadTransfers(ctx)
+	if err != nil || len(tr.Tasks) != 1 || tr.Tasks[0].ID != 2 || len(tr.Batches) != 1 || tr.Batches[0].ID != 2 {
+		t.Fatalf("migrated transfers mismatch: %+v err=%v", tr, err)
 	}
 }
 
@@ -871,145 +824,6 @@ func TestHostKeyAlgorithmsReturnsActiveOnly(t *testing.T) {
 	}
 }
 
-func TestSaveTransfersWithMCPSyncsQueuedStatesWithoutOverwritingTerminal(t *testing.T) {
-	ctx := t.Context()
-	db, _ := openTestStore(t)
-	now := time.Now().UTC().Truncate(time.Second)
-
-	op := MCPOperation{
-		ID: "op-sync", KeyID: "key", ConnectionID: "conn",
-		Action: "files_upload", Status: "queued", StartedAt: now,
-	}
-	if err := db.MCPBegin(ctx, op, nil); err != nil {
-		t.Fatal(err)
-	}
-	queue := Transfers{
-		NextID: 2, NextBatchID: 2,
-		Batches:  []TransferBatch{{ID: 1}},
-		Sessions: []TransferValue{{ID: 1, Value: []byte(`{}`)}},
-		Tasks:    []TransferTask{{ID: 1, BatchID: 1, SessionID: 1, Value: []byte(`{}`)}},
-	}
-	task := MCPTask{
-		ID: 1, OperationID: op.ID, KeyID: op.KeyID, ConnectionID: op.ConnectionID,
-		State: "queued", Total: 10, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
-		t.Fatal(err)
-	}
-
-	// A checkpoint for another transfer also contains this active worker.
-	if err := db.MCPRecordPrompt(ctx, op.ID, task.ID, MCPEvent{Stage: "waiting_user", At: now}); err != nil {
-		t.Fatal(err)
-	}
-	task.State, task.Done = "running", 2
-	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
-		t.Fatal(err)
-	}
-	waiting, err := db.MCPTask(ctx, task.ID)
-	if err != nil || waiting.State != "waiting_user" || waiting.Done != task.Done {
-		t.Fatalf("checkpoint during approval: task=%+v, err=%v", waiting, err)
-	}
-	pending, err := db.MCPOperation(ctx, op.ID)
-	if err != nil || pending.Status != "waiting_user" || len(pending.Timeline) == 0 || pending.Timeline[len(pending.Timeline)-1].Stage != "waiting_user" {
-		t.Fatalf("checkpoint during approval: op=%+v, err=%v", pending, err)
-	}
-
-	// Pausing an in-queue task syncs both mcp_tasks and mcp_operations atomically.
-	task.State, task.UpdatedAt = "paused", now.Add(time.Second)
-	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
-		t.Fatal(err)
-	}
-	gotOp, err := db.MCPOperation(ctx, op.ID)
-	if err != nil || gotOp.Status != "paused" || !gotOp.FinishedAt.IsZero() {
-		t.Fatalf("paused sync op = %+v, err=%v", gotOp, err)
-	}
-
-	// Temporary-file cleanup failure after cancel_requested syncs failure state and reason.
-	task.State, task.UpdatedAt = "cancel_requested", now.Add(2*time.Second)
-	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
-		t.Fatal(err)
-	}
-	task.State, task.Error, task.UpdatedAt = "failed", "cleanup failed: permission denied", now.Add(3*time.Second)
-	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task}); err != nil {
-		t.Fatal(err)
-	}
-	gotTask, err := db.MCPTask(ctx, task.ID)
-	if err != nil || gotTask.State != "failed" || gotTask.Error != task.Error {
-		t.Fatalf("failed cleanup sync task = %+v, err=%v", gotTask, err)
-	}
-	gotOp, err = db.MCPOperation(ctx, op.ID)
-	if err != nil || gotOp.Status != "failed" || gotOp.Error != task.Error || gotOp.FinishedAt.IsZero() {
-		t.Fatalf("failed cleanup sync op = %+v, err=%v", gotOp, err)
-	}
-
-	// Committed terminal cancellation cannot be overwritten by a stale in-queue snapshot.
-	cancelled := task
-	cancelled.State, cancelled.Error, cancelled.UpdatedAt = "cancelled", "", now.Add(4*time.Second)
-	empty := Transfers{NextID: 2, NextBatchID: 2}
-	if err := db.SaveTransfersWithMCP(ctx, empty, nil, MCPTaskFinalization{Task: cancelled}); err != nil {
-		t.Fatal(err)
-	}
-	stale := task
-	stale.State, stale.UpdatedAt = "running", now.Add(5*time.Second)
-	if err := db.SaveTransfersWithMCP(ctx, queue, []MCPTask{stale}); err != nil {
-		t.Fatal(err)
-	}
-	gotTask, _ = db.MCPTask(ctx, task.ID)
-	gotOp, _ = db.MCPOperation(ctx, op.ID)
-	if gotTask.State != "cancelled" || gotOp.Status != "cancelled" {
-		t.Fatalf("stale snapshot overwrote terminal state: task=%q op=%q", gotTask.State, gotOp.Status)
-	}
-}
-
-func TestMCPApprovalSettledAfterTaskStateChange(t *testing.T) {
-	ctx := t.Context()
-	db, _ := openTestStore(t)
-	now := time.Now().UTC()
-	for i, state := range []string{"paused", "cancel_requested", "cancelled"} {
-		op := MCPOperation{ID: state, KeyID: "k", ConnectionID: "c", Status: "running", StartedAt: now, Action: "files_upload"}
-		task := MCPTask{ID: i + 1, OperationID: op.ID, KeyID: op.KeyID, ConnectionID: op.ConnectionID, State: "running", CreatedAt: now, UpdatedAt: now}
-		if err := db.MCPBegin(ctx, op, &task); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.MCPRecordPrompt(ctx, op.ID, task.ID, MCPEvent{Stage: "waiting_user", Approval: "pending", At: now}); err != nil {
-			t.Fatal(err)
-		}
-		task.State = state
-		task.UpdatedAt = now.Add(time.Second)
-		queue := Transfers{NextID: task.ID + 1, NextBatchID: 2}
-		var err error
-		if state == "cancelled" {
-			err = db.SaveTransfersWithMCP(ctx, queue, nil, MCPTaskFinalization{Task: task})
-		} else {
-			queue.Batches = []TransferBatch{{ID: 1}}
-			queue.Sessions = []TransferValue{{ID: 1, Value: []byte("{}")}}
-			queue.Tasks = []TransferTask{{ID: task.ID, BatchID: 1, SessionID: 1, Value: []byte("{}")}}
-			err = db.SaveTransfersWithMCP(ctx, queue, []MCPTask{task})
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		result := MCPEvent{Stage: "running", Approval: "cancelled", At: now.Add(2 * time.Second)}
-		if err := db.MCPRecordPrompt(ctx, op.ID, task.ID, result); err != nil {
-			t.Fatal(err)
-		}
-		got, err := db.MCPTask(ctx, task.ID)
-		if err != nil || got.State != state || !got.UpdatedAt.Equal(task.UpdatedAt) {
-			t.Fatalf("%s task overwritten: %+v, %v", state, got, err)
-		}
-		rows, total, err := db.MCPOperations(ctx, MCPOperationFilter{Approval: "cancelled", Limit: 10})
-		if err != nil || total != i+1 {
-			t.Fatalf("%s missing decision: %+v, %v", state, rows, err)
-		}
-		saved, err := db.MCPOperation(ctx, op.ID)
-		finished := !saved.FinishedAt.IsZero()
-		if err != nil || saved.Status != state || finished != (state == "cancelled") ||
-			len(saved.Timeline) != 3 || saved.Timeline[2].Approval != "cancelled" || saved.Timeline[2].Stage != state {
-			t.Fatalf("%s changed operation or missing decision: %+v %v", state, saved, err)
-		}
-	}
-}
-
 func TestUpgradeFlatGroupsWithProfiles(t *testing.T) {
 	ctx := t.Context()
 	current, _ := openTestStore(t)
@@ -1102,7 +916,7 @@ func TestMCPCallHistoryBuckets(t *testing.T) {
 		{ID: "op-after", KeyID: "k1", KeyName: "Agent", Action: "ssh_exec", Status: "completed", StartedAt: start.Add(24 * time.Hour)},
 	}
 	for _, op := range ops {
-		if err := s.MCPBegin(ctx, op, nil); err != nil {
+		if err := s.MCPBegin(ctx, op); err != nil {
 			t.Fatalf("MCPBegin(%s): %v", op.ID, err)
 		}
 	}

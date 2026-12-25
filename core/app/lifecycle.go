@@ -598,12 +598,6 @@ func (a *App) initializeBusiness(ctx context.Context) error {
 			}
 			if restoreErr := a.transfer.Restore(decodedTransfers, transfer.RestoreOptions{
 				KnownProfiles: knownProfiles,
-				VerifyMCP: func(task transfer.TaskSnapshot) (string, error) {
-					return verifyMCPTransferOwner(ctx, db, store.MCPTask{
-						ID: task.ID, KeyID: task.MCPKeyID,
-						OperationID: task.MCPOperationID, ConnectionID: task.MCPConnectionID,
-					})
-				},
 			}); restoreErr != nil {
 				a.transfer.SetStoreErr(restoreErr)
 			}

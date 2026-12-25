@@ -84,7 +84,6 @@ MODULE_LICENSES = {
     "modernc.org/mathutil": "sqlite.txt",
     "modernc.org/memory": "sqlite.txt",
     "modernc.org/sqlite": "sqlite.txt",
-    "mvdan.cc/sh/v3": "mvdan-sh.txt",
 }
 
 # Build-time dependencies pulled only by `tool github.com/egoist/mygo/cmd/mygo`

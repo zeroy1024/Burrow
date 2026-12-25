@@ -720,7 +720,7 @@ func TestScopeIsolationTerminalVsMCP(t *testing.T) {
 
 	spec := makeSSHSpec("host-1", srv, "pw")
 
-	// Open a live terminal shell in ScopeTerminal AND a live SFTP client in ScopeMCP
+	// Open a live terminal shell in ScopeTerminal AND a live SFTP client in ScopeAgent
 	// targeting the exact same ProfileID and endpoint.
 	termShell, err := svc.OpenShell(ctx, ScopeTerminal, spec, PTYOptions{Columns: 100, Rows: 30})
 	if err != nil {
@@ -733,9 +733,9 @@ func TestScopeIsolationTerminalVsMCP(t *testing.T) {
 		t.Fatalf("Resize: %v", err)
 	}
 
-	mcpClient, err := svc.OpenFiles(ctx, ScopeMCP, spec)
+	mcpClient, err := svc.OpenFiles(ctx, ScopeAgent, spec)
 	if err != nil {
-		t.Fatalf("OpenFiles(ScopeMCP): %v", err)
+		t.Fatalf("OpenFiles(ScopeAgent): %v", err)
 	}
 
 	// Both scopes must use separate underlying SSH transports.
@@ -746,54 +746,54 @@ func TestScopeIsolationTerminalVsMCP(t *testing.T) {
 		t.Fatalf("RefCount(host-1) = %d, want 2", got)
 	}
 
-	// Closing ScopeTerminal must NOT touch ScopeMCP.
+	// Closing ScopeTerminal must NOT touch ScopeAgent.
 	svc.CloseScope(ScopeTerminal)
 	waitUntil(t, 2*time.Second, func() bool {
 		return svc.RefCount(RefFilter{Scope: ScopeTerminal, ProfileID: "host-1"}) == 0
 	}, "ScopeTerminal refcount did not drop to 0")
 
-	if got := svc.RefCount(RefFilter{Scope: ScopeMCP, ProfileID: "host-1"}); got != 1 {
-		t.Fatalf("ScopeMCP refcount after CloseScope(ScopeTerminal) = %d, want 1", got)
+	if got := svc.RefCount(RefFilter{Scope: ScopeAgent, ProfileID: "host-1"}); got != 1 {
+		t.Fatalf("ScopeAgent refcount after CloseScope(ScopeTerminal) = %d, want 1", got)
 	}
 	select {
 	case <-mcpClient.Done():
-		t.Fatal("ScopeMCP file client was closed when ScopeTerminal closed")
+		t.Fatal("ScopeAgent file client was closed when ScopeTerminal closed")
 	default:
 	}
 
-	// Exec in ScopeMCP should reuse the surviving ScopeMCP SSH transport (still 2 total server conns).
-	execRes, err := svc.Exec(ctx, ScopeMCP, spec, "echo alive", nil)
+	// Exec in ScopeAgent should reuse the surviving ScopeAgent SSH transport (still 2 total server conns).
+	execRes, err := svc.Exec(ctx, ScopeAgent, spec, "echo alive", nil)
 	if err != nil {
-		t.Fatalf("Exec(ScopeMCP) after CloseScope(ScopeTerminal): %v", err)
+		t.Fatalf("Exec(ScopeAgent) after CloseScope(ScopeTerminal): %v", err)
 	}
 	if string(execRes.Stdout) != "out:echo alive" {
 		t.Fatalf("Exec stdout = %q, want %q", execRes.Stdout, "out:echo alive")
 	}
 	if got := srv.acceptedCount.Load(); got != 2 {
-		t.Fatalf("ScopeMCP Exec unexpectedly dialed new transport: conns=%d, want 2", got)
+		t.Fatalf("ScopeAgent Exec unexpectedly dialed new transport: conns=%d, want 2", got)
 	}
 
-	// Re-open ScopeTerminal shell, then close ScopeMCP — ScopeTerminal must stay alive!
+	// Re-open ScopeTerminal shell, then close ScopeAgent — ScopeTerminal must stay alive!
 	termShell2, err := svc.OpenShell(ctx, ScopeTerminal, spec, PTYOptions{Columns: 80, Rows: 24})
 	if err != nil {
 		t.Fatalf("second OpenShell(ScopeTerminal): %v", err)
 	}
 	defer termShell2.Close()
 
-	svc.CloseScope(ScopeMCP)
+	svc.CloseScope(ScopeAgent)
 	waitUntil(t, 2*time.Second, func() bool {
-		return svc.RefCount(RefFilter{Scope: ScopeMCP, ProfileID: "host-1"}) == 0
-	}, "ScopeMCP refcount did not drop to 0")
+		return svc.RefCount(RefFilter{Scope: ScopeAgent, ProfileID: "host-1"}) == 0
+	}, "ScopeAgent refcount did not drop to 0")
 	select {
 	case <-mcpClient.Done():
 	case <-time.After(time.Second):
-		t.Fatal("ScopeMCP client did not close on CloseScope(ScopeMCP)")
+		t.Fatal("ScopeAgent client did not close on CloseScope(ScopeAgent)")
 	}
 
 	// ScopeTerminal PTY byte stream must still echo seamlessly!
 	const payload = "terminal-still-alive"
 	if _, err := io.WriteString(termShell2.Stream(), payload); err != nil {
-		t.Fatalf("Write to ScopeTerminal after CloseScope(ScopeMCP): %v", err)
+		t.Fatalf("Write to ScopeTerminal after CloseScope(ScopeAgent): %v", err)
 	}
 	buf := make([]byte, len(payload))
 	if _, err := io.ReadFull(termShell2.Stream(), buf); err != nil || string(buf) != payload {
@@ -884,9 +884,9 @@ func TestUnifiedRefCountAndCloseByProfileAcrossScopes(t *testing.T) {
 	}
 	defer termShell.Close()
 
-	mcpFiles, err := svc.OpenFiles(ctx, ScopeMCP, spec)
+	mcpFiles, err := svc.OpenFiles(ctx, ScopeAgent, spec)
 	if err != nil {
-		t.Fatalf("OpenFiles(ScopeMCP) via jump host: %v", err)
+		t.Fatalf("OpenFiles(ScopeAgent) via jump host: %v", err)
 	}
 	defer mcpFiles.Close()
 
@@ -898,7 +898,7 @@ func TestUnifiedRefCountAndCloseByProfileAcrossScopes(t *testing.T) {
 	}{
 		{"all target", RefFilter{ProfileID: "p-target"}, 2},
 		{"terminal target", RefFilter{Scope: ScopeTerminal, ProfileID: "p-target"}, 1},
-		{"mcp target", RefFilter{Scope: ScopeMCP, ProfileID: "p-target"}, 1},
+		{"mcp target", RefFilter{Scope: ScopeAgent, ProfileID: "p-target"}, 1},
 		{"gateway across scopes", RefFilter{GatewayID: "gw-jump"}, 2},
 		{"target key across scopes", RefFilter{KeyID: "key-target"}, 2},
 		{"jump key across scopes", RefFilter{KeyID: "key-jump"}, 2},
@@ -910,11 +910,11 @@ func TestUnifiedRefCountAndCloseByProfileAcrossScopes(t *testing.T) {
 		}
 	}
 
-	// Targeted CloseByProfile on ScopeMCP only leaves ScopeTerminal running.
-	svc.CloseByProfile("p-target", ScopeMCP)
+	// Targeted CloseByProfile on ScopeAgent only leaves ScopeTerminal running.
+	svc.CloseByProfile("p-target", ScopeAgent)
 	waitUntil(t, 2*time.Second, func() bool {
 		return svc.RefCount(RefFilter{ProfileID: "p-target"}) == 1
-	}, "ScopeMCP target did not close")
+	}, "ScopeAgent target did not close")
 	if got := svc.RefCount(RefFilter{Scope: ScopeTerminal, GatewayID: "gw-jump"}); got != 1 {
 		t.Fatalf("ScopeTerminal gateway refcount = %d, want 1", got)
 	}
@@ -1082,7 +1082,7 @@ func TestPromptQueueCh3BidirectionalCancellationAndSyncOnce(t *testing.T) {
 		if !errors.As(err, &changed) {
 			t.Fatalf("OpenShell expected *HostKeyChangedError, got %v", err)
 		}
-		_, err = svc.OpenFiles(ctx, ScopeMCP, makeSSHSpec("kb-host-2", srv, "wrong-password-forces-kb"))
+		_, err = svc.OpenFiles(ctx, ScopeAgent, makeSSHSpec("kb-host-2", srv, "wrong-password-forces-kb"))
 		if !errors.As(err, &changed) {
 			t.Fatalf("OpenFiles expected *HostKeyChangedError, got %v", err)
 		}
@@ -1172,7 +1172,7 @@ func TestGatewayPoolRefCountCleanupAndFailureEviction(t *testing.T) {
 		t.Fatal("failed WireGuard entry was not deleted before ready closed")
 	}
 
-	// Now unlock credentials and acquire from both ScopeTerminal and ScopeMCP.
+	// Now unlock credentials and acquire from both ScopeTerminal and ScopeAgent.
 	secrets.mu.Lock()
 	secrets.wgReadErr = nil
 	secrets.wgCreds["wg-1"] = wggateway.Credential{Revision: "rev1", PrivateKey: priv}
@@ -1182,9 +1182,9 @@ func TestGatewayPoolRefCountCleanupAndFailureEviction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AcquireGatewayDialer(ScopeTerminal, WG): %v", err)
 	}
-	_, relMCP, err := svcWG.AcquireGatewayDialer(ctx, ScopeMCP, []profile.GatewayHop{wgHop}, "")
+	_, relMCP, err := svcWG.AcquireGatewayDialer(ctx, ScopeAgent, []profile.GatewayHop{wgHop}, "")
 	if err != nil {
-		t.Fatalf("AcquireGatewayDialer(ScopeMCP, WG): %v", err)
+		t.Fatalf("AcquireGatewayDialer(ScopeAgent, WG): %v", err)
 	}
 	if wgOpens.Load() != 1 {
 		t.Fatalf("expected shared WG tunnel (1 open), got %d", wgOpens.Load())
@@ -1219,16 +1219,16 @@ func TestGatewayPoolRefCountCleanupAndFailureEviction(t *testing.T) {
 		t.Fatalf("expected wgConflictingIdentity, got %v", conflictErr)
 	}
 
-	// Releasing ScopeTerminal leaves tunnel alive for ScopeMCP.
+	// Releasing ScopeTerminal leaves tunnel alive for ScopeAgent.
 	relTerm()
 	if createdTunnel.isClosed() {
-		t.Fatal("WG tunnel closed prematurely while ScopeMCP still holds ref")
+		t.Fatal("WG tunnel closed prematurely while ScopeAgent still holds ref")
 	}
 	if got := svcWG.RefCount(RefFilter{GatewayID: "wg-1"}); got != 1 {
 		t.Fatalf("RefCount(wg-1) after terminal release = %d, want 1", got)
 	}
 
-	// Releasing ScopeMCP drops refs to 0 and closes the tunnel cleanly.
+	// Releasing ScopeAgent drops refs to 0 and closes the tunnel cleanly.
 	relMCP()
 	waitUntil(t, 2*time.Second, func() bool {
 		return createdTunnel.isClosed() &&
@@ -1462,20 +1462,20 @@ func TestFTPSecretCacheEvictionAndActiveGatewayRejection(t *testing.T) {
 		t.Fatalf("expected cached FTP secret reuse, got %d prompts", promptCalls.Load())
 	}
 
-	// ScopeMCP has its own isolated FTP secret cache and live client pool.
-	cMCP, err := svc.OpenFiles(ctx, ScopeMCP, ftpSpec)
+	// ScopeAgent has its own isolated FTP secret cache and live client pool.
+	cMCP, err := svc.OpenFiles(ctx, ScopeAgent, ftpSpec)
 	if err != nil {
 		t.Fatalf("MCP FTP OpenFiles: %v", err)
 	}
 	if promptCalls.Load() != 2 {
-		t.Fatalf("ScopeMCP should not share ScopeTerminal ftpSecret cache: prompts=%d", promptCalls.Load())
+		t.Fatalf("ScopeAgent should not share ScopeTerminal ftpSecret cache: prompts=%d", promptCalls.Load())
 	}
 	if got := svc.RefCount(RefFilter{ProfileID: "ftp-1"}); got != 3 {
 		t.Fatalf("RefCount(ftp-1) = %d, want 3", got)
 	}
 
 	// Closing ScopeTerminal closes c1 & c2 and wipes ScopeTerminal ftpSecret cache,
-	// leaving ScopeMCP client cMCP alive!
+	// leaving ScopeAgent client cMCP alive!
 	svc.CloseScope(ScopeTerminal)
 	waitUntil(t, 2*time.Second, func() bool {
 		return svc.RefCount(RefFilter{Scope: ScopeTerminal, ProfileID: "ftp-1"}) == 0
@@ -1492,15 +1492,15 @@ func TestFTPSecretCacheEvictionAndActiveGatewayRejection(t *testing.T) {
 	}
 	select {
 	case <-cMCP.Done():
-		t.Fatal("ScopeMCP FTP client closed when ScopeTerminal closed")
+		t.Fatal("ScopeAgent FTP client closed when ScopeTerminal closed")
 	default:
 	}
 
-	// ClearCachedPassword forces a fresh prompt on ScopeMCP too.
+	// ClearCachedPassword forces a fresh prompt on ScopeAgent too.
 	svc.ClearCachedPassword("ftp-1")
-	cMCP2, err := svc.OpenFiles(ctx, ScopeMCP, ftpSpec)
+	cMCP2, err := svc.OpenFiles(ctx, ScopeAgent, ftpSpec)
 	if err != nil {
-		t.Fatalf("ScopeMCP FTP OpenFiles after ClearCachedPassword: %v", err)
+		t.Fatalf("ScopeAgent FTP OpenFiles after ClearCachedPassword: %v", err)
 	}
 	if promptCalls.Load() != 3 {
 		t.Fatalf("expected prompt after ClearCachedPassword, got %d", promptCalls.Load())
@@ -1824,7 +1824,7 @@ func TestExecPublishesResultBeforeIdleGroupCleanup(t *testing.T) {
 			if srv.execCount.Load() == 0 {
 				return
 			}
-			group, ok := svc.GroupSnapshot(ScopeMCP, spec.GroupID)
+			group, ok := svc.GroupSnapshot(ScopeAgent, spec.GroupID)
 			if !ok || group.ActiveExecs == 0 {
 				// Hold cleanup notifications after the last command finishes.
 				<-release
@@ -1836,7 +1836,7 @@ func TestExecPublishesResultBeforeIdleGroupCleanup(t *testing.T) {
 
 	result := make(chan error, 1)
 	go func() {
-		out, err := svc.Exec(t.Context(), ScopeMCP, spec, "whoami", nil)
+		out, err := svc.Exec(t.Context(), ScopeAgent, spec, "whoami", nil)
 		if err == nil && (string(out.Stdout) != "out:whoami" || out.ExitCode == nil || *out.ExitCode != 0) {
 			err = fmt.Errorf("unexpected command result: %+v", out)
 		}
@@ -1888,7 +1888,7 @@ func TestConcurrentAcquireExecOpenFilesSnapshotRace(t *testing.T) {
 			sc := ScopeTerminal
 			sp := specTerm
 			if i%2 == 1 {
-				sc = ScopeMCP
+				sc = ScopeAgent
 				sp = specMCP
 			}
 			for j := range 5 {
@@ -1910,7 +1910,7 @@ func TestConcurrentAcquireExecOpenFilesSnapshotRace(t *testing.T) {
 			sc := ScopeTerminal
 			sp := specTerm
 			if i%2 == 1 {
-				sc = ScopeMCP
+				sc = ScopeAgent
 				sp = specMCP
 			}
 			c, err := svc.OpenFiles(ctx, sc, sp)
@@ -2031,8 +2031,8 @@ func TestGroupSnapshotHasCachedFTPPasswordAndSetForwardRule(t *testing.T) {
 	if !svc.HasCachedFTPPassword(ScopeTerminal, ftpSpec) {
 		t.Fatal("expected HasCachedFTPPassword=true after opening FTP with interactive prompt")
 	}
-	if svc.HasCachedFTPPassword(ScopeMCP, ftpSpec) {
-		t.Fatal("ScopeTerminal FTP password cache leaked into ScopeMCP")
+	if svc.HasCachedFTPPassword(ScopeAgent, ftpSpec) {
+		t.Fatal("ScopeTerminal FTP password cache leaked into ScopeAgent")
 	}
 
 	// 3. Group-scoped FTP passwords stay isolated across tabs and clear on CloseGroup.

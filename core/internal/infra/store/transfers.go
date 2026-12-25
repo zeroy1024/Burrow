@@ -76,16 +76,8 @@ func (s *Store) ReadTransfers(ctx context.Context) (Transfers, error) {
 	return q, err
 }
 
+// SaveTransfers commits the recoverable desktop transfer queue in one transaction.
 func (s *Store) SaveTransfers(ctx context.Context, q Transfers) error {
-	return s.SaveTransfersWithMCP(ctx, q, nil)
-}
-
-// SaveTransfersWithMCP commits the recoverable queue and MCP task/operation
-// audit state together in one transaction. In-queue status changes (such as
-// pause or temporary-file cleanup failure) sync alongside transfer_tasks while
-// never overwriting already-committed terminal states; terminal finalizations
-// commit atomically with queue removal.
-func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []MCPTask, finalized ...MCPTaskFinalization) error {
 	return s.tx(ctx, false, func(tx *sql.Tx) error {
 		var old []int
 		if err := readRows(ctx, tx, &old, "SELECT id FROM transfer_tasks",
@@ -154,23 +146,6 @@ func (s *Store) SaveTransfersWithMCP(ctx context.Context, q Transfers, tasks []M
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO transfer_state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET next_id=excluded.next_id,next_batch_id=excluded.next_batch_id", q.NextID, q.NextBatchID); err != nil {
 			return err
-		}
-		for _, task := range tasks {
-			if !keep[task.ID] {
-				return errors.New("MCP task has no recoverable transfer row")
-			}
-			if err := mcpSyncQueuedTask(ctx, tx, task); err != nil {
-				return err
-			}
-		}
-		for _, final := range finalized {
-			task := final.Task
-			if (task.State != "completed" && task.State != "cancelled") || task.UpdatedAt.IsZero() || keep[task.ID] {
-				return errors.New("invalid finalized MCP transfer")
-			}
-			if err := mcpFinalizeTask(ctx, tx, final); err != nil {
-				return err
-			}
 		}
 		return nil
 	})

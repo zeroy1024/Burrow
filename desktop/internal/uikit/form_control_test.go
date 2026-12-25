@@ -150,13 +150,10 @@ func TestGroupedAuxiliaryControlsAndRaisedFill(t *testing.T) {
 	for _, base := range []*theme.Theme{theme.Light(), theme.Dark()} {
 		t.Run(base.Name, func(t *testing.T) {
 			theme.Set(base)
-			selected := map[string]bool{}
-			actions := []PolicyActionItem{{ID: "read", Label: "Read"}}
 			tt := ui.NewTester(func(c *ui.Context) {
 				Install(c)
 				ui.Column(c).Fill().Padding(8).Gap(8).Background(Color(base.Color.Surface.Card)).Children(func() {
 					Inset(c, InsetProps{Raised: true}).FillWidth().Gap(6).Children(func() {
-						PolicyActionMatrix(c, selected, actions, ToneDanger, nil)
 						SchemeCard(c, SchemeCardProps{Name: "Nord", Background: base.Color.Surface.Terminal}, func() {})
 						DirectoryListEditor(c, []string{"/tmp/work"}, DirectoryListEditorProps{
 							Title: "Upload", Icon: IconUpload,
@@ -187,12 +184,8 @@ func TestGroupedAuxiliaryControlsAndRaisedFill(t *testing.T) {
 			if got := color.NRGBA(tt.Image().RGBAAt(int((schemeRect.X+3)*2), int((schemeRect.Y+schemeRect.H/2)*2))); got != surface.ControlStrong {
 				t.Errorf("grouped scheme card fill = %v, want %v", got, surface.ControlStrong)
 			}
-			readRect := mustFind(locales.Named("mcpBlockAction", "action", "Read"))
-			if schemeRect.H < base.Size.SchemePreviewHeight || schemeRect.Y < readRect.Y+readRect.H {
-				t.Fatalf("scheme preview must fit its card below the policy row: card=%v policy=%v", schemeRect, readRect)
-			}
-			if got := sample(readRect); got != surface.ControlStrong {
-				t.Errorf("grouped policy action fill = %v, want %v", got, surface.ControlStrong)
+			if schemeRect.H < base.Size.SchemePreviewHeight {
+				t.Fatalf("scheme preview must fit its card: card=%v", schemeRect)
 			}
 			rmRect := mustFind(locales.T("messageRemoveDirectory") + "/tmp/work")
 			tt.Move(rmRect.X+rmRect.W/2, rmRect.Y+rmRect.H/2)

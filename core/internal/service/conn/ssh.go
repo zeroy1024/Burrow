@@ -77,11 +77,11 @@ func (s *Service) captureEndpointPlan(ctx context.Context, scope Scope, spec End
 		return sshDialPlan{}, "", err
 	}
 	gatewayScope := spec.GatewayScope
-	if gatewayScope == "" && scope == ScopeMCP {
+	if gatewayScope == "" && scope != ScopeTerminal {
 		if spec.GroupID != "" {
-			gatewayScope = "mcp:" + spec.GroupID
+			gatewayScope = string(scope) + ":" + spec.GroupID
 		} else {
-			gatewayScope = "mcp:" + spec.ProfileID
+			gatewayScope = string(scope) + ":" + spec.ProfileID
 		}
 	}
 	plan, err := s.captureRoutePlan(ctx, spec.Route, gatewayScope)
@@ -194,7 +194,7 @@ func (s *Service) resolveOrCreateGroupLocked(scope Scope, spec EndpointSpec, pla
 		cancel:       gcancel,
 		activeShells: make(map[*sshsession.Shell]struct{}),
 	}
-	if g.scope == ScopeMCP {
+	if g.scope != ScopeTerminal {
 		g.plan.promptObserver = func(waiting bool, detail errcode.Text) {
 			s.mu.Lock()
 			var waitingCtxs []context.Context

@@ -2,24 +2,22 @@ package mcpview
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/core/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
+	desktopmcp "github.com/zeroy1024/Burrow/desktop/internal/mcp"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
 )
 
 var (
 	moreIcon  = uikit.IconSVG(uikit.IconMore)
 	closeIcon = uikit.IconSVG(uikit.IconClose)
-	botIcon   = uikit.IconSVG(uikit.IconBot)
 )
 
 func mcpPageSlice[T any](items []T, page *int, size int) []T {
@@ -29,21 +27,17 @@ func mcpPageSlice[T any](items []T, page *int, size int) []T {
 	return items[min(off, n):min(off+size, n)]
 }
 
-func (m *mcpUIState) enabledCounts() (activeKeys, enabledPolicies int) {
+func (m *mcpUIState) activeKeyCount() int {
+	count := 0
 	for _, k := range m.keys {
 		if k.State == "active" {
-			activeKeys++
+			count++
 		}
 	}
-	for _, p := range m.policies {
-		if p.Enabled {
-			enabledPolicies++
-		}
-	}
-	return activeKeys, enabledPolicies
+	return count
 }
 
-// Render builds the MCP management page and its active tab.
+// Render builds the streamlined 2-tab MCP management page.
 func (v *View) Render(c *ui.Context) {
 	t := v.theme()
 	ui.Column(c).Key("mcp-page").Fill().Gap(uikit.WorkspaceGap).Children(func() {
@@ -51,21 +45,6 @@ func (v *View) Render(c *ui.Context) {
 			v.serviceBarRow(c)
 			v.tabBarRow(c)
 		})
-		if !v.state.running {
-			res := uikit.Banner(c, locales.Named("mcpStoppedTransferNotice", "count", v.pausedTasks()), uikit.BannerProps{
-				Tone: uikit.ToneWarning, Icon: uikit.IconSVG(uikit.IconInfo), Actions: []string{locales.T("messageViewRelatedTasks")},
-			})
-			if res.ActionIndex == 0 {
-				v.state.activeTab = int(TabAudit)
-				if opID := v.firstPausedOperationID(); opID != "" {
-					v.state.selectedAuditID, v.state.auditDrawerOpen = opID, true
-				}
-			}
-		}
-		if Tab(v.state.activeTab) == TabSessions {
-			v.agentSessionsTab(c)
-			return
-		}
 		workspace := ui.Row(c).Key("mcp-workspace").Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch)
 		target := float32(0)
 		if Tab(v.state.activeTab) == TabAudit && v.state.auditDrawerOpen {
@@ -85,10 +64,6 @@ func (v *View) Render(c *ui.Context) {
 				switch Tab(v.state.activeTab) {
 				case TabKeys:
 					v.keysTab(c)
-				case TabPolicies:
-					v.policiesTab(c)
-				case TabApprovals:
-					v.approvalsTab(c)
 				default:
 					v.auditTab(c)
 				}
@@ -127,29 +102,30 @@ func (v *View) serviceBarRow(c *ui.Context) {
 		if uikit.Switch(c, &running, uikit.ToggleProps{Label: locales.T("messageEnableMcpService"), Motion: v.motion(c)}).Changed() {
 			v.ToggleService()
 		}
-		uikit.Text(c, locales.T("messageMcpService"), uikit.TextProps{Style: uikit.TextBodyStrong})
+		uikit.Text(c, locales.T("messageMcpService"), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Shrink(0)
 		statusText, statusTone := locales.T("messageRunning"), uikit.ToneSuccess
 		if !v.state.running {
 			statusText, statusTone = locales.T("messageOff"), uikit.ToneNeutral
 		}
 		uikit.Badge(c, statusText, uikit.BadgeProps{Tone: statusTone, Dot: true, Size: uikit.SizeMd})
 		ui.Row(c).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
-			uikit.Text(c, locales.T("messageListeningAddress"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
+			uikit.Text(c, locales.T("messageListeningAddress"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).SingleLine().Shrink(0)
 			addr := v.listenAddress()
 			if uikit.CopyField(c, addr, uikit.CopyFieldProps{Key: "mcp-listen-addr", Label: locales.T("messageCopyListeningAddress")}).Copied {
 				v.copyText("http://" + addr + "/mcp")
 			}
 		})
-		activeKeys, enabledPolicies := v.state.enabledCounts()
 		uptime := "—"
-		if v.state.running {
+		if v.state.running && !v.state.started.IsZero() {
 			uptime = time.Since(v.state.started).Round(time.Second).String()
 		}
 		uikit.MCPStat(c, locales.T("messageUptime"), uptime, false)
-		uikit.MCPStat(c, locales.T("messageEnableKey"), strconv.Itoa(activeKeys), false)
-		uikit.MCPStat(c, locales.T("messageEnablePolicy"), strconv.Itoa(enabledPolicies), false)
+		uikit.MCPStat(c, locales.T("messageEnableKey"), strconv.Itoa(v.state.activeKeyCount()), false)
 		uikit.MCPStat(c, locales.T("messageCallsToday"), strconv.Itoa(v.state.todayCalls), false)
-		uikit.MCPStat(c, locales.T("messageBlockedToday"), strconv.Itoa(v.state.todayIntercepts), v.state.todayIntercepts > 0)
+		uikit.MCPStat(c, locales.T("mcpIssuesToday"), strconv.Itoa(v.state.todayIssues), v.state.todayIssues > 0)
+		if liveRunning := v.RunningCount(); liveRunning > 0 {
+			uikit.Badge(c, locales.Named("mcpLiveRunningCount", "count", liveRunning), uikit.BadgeProps{Tone: uikit.ToneAccent, Dot: true})
+		}
 		ui.Spacer(c)
 		ui.Row(c).Gap(t.Space.SM).Shrink(0).AlignItems(ui.Center).Children(func() {
 			if uikit.IconButton(c, uikit.IconCopy, uikit.IconButtonProps{Key: "mcp-copy-config", Label: locales.T("messageCopyClientConfiguration")}).Clicked() {
@@ -165,17 +141,12 @@ func (v *View) serviceBarRow(c *ui.Context) {
 }
 
 func (v *View) tabBarRow(c *ui.Context) {
-	agentCount, _, _ := v.ActiveAgentCounts()
 	auditCount := v.state.auditTotal
-	pendingCount := len(v.state.pendingApprovals)
-	activeKeys, enabledPolicies := v.state.enabledCounts()
+	activeKeys := v.state.activeKeyCount()
 	ui.Row(c).Key("mcp-tab-bar").FillWidth().Shrink(0).Padding(theme.SpaceSM, theme.SpaceLG).AlignItems(ui.Center).Gap(theme.SpaceSM).Wrap().Children(func() {
 		uikit.Segmented(c, &v.state.activeTab, []uikit.SegItem{
 			{Label: locales.T("messageAccessKeys"), Icon: uikit.IconKey, Count: &activeKeys},
-			{Label: locales.T("messageInterceptionPolicies"), Icon: uikit.IconShield, Count: &enabledPolicies},
 			{Label: locales.T("messageAuditLog"), Icon: uikit.IconDocument, Count: &auditCount},
-			{Label: locales.T("trayAgentSessions"), Icon: uikit.IconBot, Count: &agentCount},
-			{Label: locales.T("mcpQueue"), Icon: uikit.IconShield, IconTone: uikit.ToneWarning, Count: &pendingCount},
 		}, uikit.SegmentedProps{Motion: v.motion(c), Label: locales.T("messageMcpTabs"), CountMax: 99})
 		ui.Spacer(c)
 		switch Tab(v.state.activeTab) {
@@ -183,23 +154,12 @@ func (v *View) tabBarRow(c *ui.Context) {
 			if uikit.Button(c, locales.T("messageNewKey"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Icon: uikit.IconPlus}).Clicked() {
 				v.OpenNewKeyModal()
 			}
-		case TabPolicies:
-			if uikit.Button(c, locales.T("mcpDryRun"), uikit.ButtonProps{Size: uikit.SizeSm}).Clicked() {
-				v.openProbe()
-			}
-			if uikit.Button(c, locales.T("messageNewPolicy"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Icon: uikit.IconPlus}).Clicked() {
-				v.OpenNewPolicyModal()
-			}
 		case TabAudit:
 			if uikit.Button(c, locales.Named("mcpRetentionAction", "days", v.state.retentionDays), uikit.ButtonProps{Variant: uikit.ButtonPlain, Size: uikit.SizeSm}).Clicked() {
 				v.state.retentionOpen = true
 			}
 			if uikit.IconButton(c, uikit.IconRefresh, uikit.IconButtonProps{Key: "audit-refresh", Label: locales.T("messageRefreshAuditLog"), Size: uikit.SizeSm}).Clicked() {
 				v.Refresh()
-			}
-		case TabSessions:
-			if v.agentIdleCount() > 0 && uikit.Button(c, locales.T("agentSessionsClearIdle"), uikit.ButtonProps{Variant: uikit.ButtonPlain, Size: uikit.SizeSm, Icon: uikit.IconTrash}).Clicked() {
-				v.clearIdleAgentSessions()
 			}
 		}
 	})
@@ -212,17 +172,6 @@ func mcpKeyColumns(t *theme.Theme) []uikit.Column {
 		{ID: "grants", Title: locales.T("messageConnectionGrants")},
 		{ID: "dirs", Title: locales.T("messageDirectoryGrants"), Width: t.Size.McpNameColumn},
 		{ID: "used", Title: locales.T("messageLastUsedCreated"), Width: t.Size.McpTimeColumn},
-	}
-}
-
-func mcpPolicyColumns(t *theme.Theme) []uikit.Column {
-	return []uikit.Column{
-		{ID: "name", Title: locales.T("messagePolicyNameDescription"), Width: t.Size.McpNameColumn},
-		{ID: "category", Title: locales.T("messageCategory"), Width: t.Size.McpBadgeColumn},
-		{ID: "connections", Title: locales.T("messageApplicableConnections"), Width: t.Size.McpScopeColumn},
-		{ID: "keys", Title: locales.T("messageApplicableKeys"), Width: t.Size.McpKeysColumn},
-		{ID: "rules", Title: locales.T("messageRuleSummary")},
-		{ID: "state", Title: locales.T("messageStatusMatches"), Width: t.Size.McpScopeColumn},
 	}
 }
 
@@ -310,8 +259,12 @@ func (v *View) keysTab(c *ui.Context) {
 							uikit.StatusPill(c, st)
 						})
 						uikit.TableCell(c, columns[2]).Children(func() {
-							uikit.Text(c, keyItem.GrantsSummary, uikit.TextProps{Style: uikit.TextSmall}).SingleLine().Ellipsis("…")
-							rowText(c, keyItem.PolicyHint, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
+							summary := keyItem.GrantsSummary
+							if summary == "" {
+								summary = "—"
+							}
+							uikit.Text(c, summary, uikit.TextProps{Style: uikit.TextSmall}).SingleLine().Ellipsis("…")
+							rowText(c, locales.T("mcpApprovalMode")+": "+approvalModeLabel(keyItem.ApprovalMode), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[3]).Children(func() {
 							upText, downText := locales.T("messageUploadNotAuthorized"), locales.T("messageDownloadNotAuthorized")
@@ -347,194 +300,53 @@ func (v *View) keysTab(c *ui.Context) {
 	})
 }
 
-func (v *View) policiesTab(c *ui.Context) {
-	t := v.theme()
-	connectionIDs := mcpadmin.ConnectionFilterIDs(v.connections(), v.state.policyConnFilter)
-	totalAll, totalSSH, totalFiles := len(v.state.policies), 0, 0
-	var filtered []mcpPolicy
-	for _, p := range v.state.policies {
-		if p.Category == "ssh" {
-			totalSSH++
-		} else {
-			totalFiles++
-		}
-		if (v.state.policyCategorySeg == 1 && p.Category != "ssh") ||
-			(v.state.policyCategorySeg == 2 && p.Category != "files") ||
-			(v.state.policyStateFilter == "enabled" && !p.Enabled) ||
-			(v.state.policyStateFilter == "disabled" && p.Enabled) ||
-			(len(connectionIDs) > 0 && !slices.ContainsFunc(p.Connections, func(id string) bool { return slices.Contains(connectionIDs, id) })) ||
-			(v.state.policyKeyFilter != "all" && !p.AllKeys && !slices.Contains(p.KeyIDs, v.state.policyKeyFilter)) {
-			continue
-		}
-		filtered = append(filtered, p)
-	}
-	pageItems := mcpPageSlice(filtered, &v.state.policyPage, 20)
-	columns := mcpPolicyColumns(t)
-	ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		props := uikit.TableViewportProps{
-			Label: locales.T("messageInterceptionPolicies"), MinWidth: t.Size.McpTableMinWidth, PaddingY: t.Space.SM,
-			Header: func() {
-				uikit.TableToolbar(c).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
-						uikit.Segmented(c, &v.state.policyCategorySeg, []uikit.SegItem{
-							{Label: locales.T("messageAll"), Count: &totalAll},
-							{Label: locales.T("messageCommandPolicy"), Count: &totalSSH},
-							{Label: locales.T("messageFilePolicy"), Count: &totalFiles},
-						}, uikit.SegmentedProps{Motion: v.motion(c), Size: uikit.SizeSm, Label: locales.T("messageFilterPolicyCategories")})
-						uikit.FilterChip(c, locales.T("messageApplicableConnections"), &v.state.policyConnFilter, v.connectionOptions(-1, true), uikit.FilterChipProps{Motion: v.motion(c), Key: "pol-conn-filter"})
-						uikit.FilterChip(c, locales.T("messageApplicableKeys"), &v.state.policyKeyFilter, v.keyOptions(true), uikit.FilterChipProps{Motion: v.motion(c), Key: "pol-key-filter"})
-						uikit.FilterChip(c, locales.T("messageStatus"), &v.state.policyStateFilter, []uikit.Option[string]{
-							{Value: "all", Label: locales.T("messageAll")}, {Value: "enabled", Label: locales.T("messageEnabled")}, {Value: "disabled", Label: locales.T("messageDisabled")},
-						}, uikit.FilterChipProps{Motion: v.motion(c), Key: "pol-state-filter"})
-					})
-					uikit.Banner(c, locales.T("messageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled"), uikit.BannerProps{Icon: uikit.IconSVG(uikit.IconShield)})
-				})
-				uikit.TableHeaderRow(c, columns)
-			},
-		}
-		switch {
-		case totalAll == 0:
-			props.Empty = func() {
-				uikit.EmptyState(c, uikit.EmptyProps{
-					IconName: uikit.IconShield, Title: locales.T("messageNoInterceptionPoliciesYet"),
-					Detail: locales.T("messageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts"), Action: locales.T("messageNewPolicy"),
-				}).Action.OnClick(v.OpenNewPolicyModal)
-			}
-		case len(filtered) == 0:
-			props.Empty = func() {
-				uikit.EmptyState(c, uikit.EmptyProps{
-					IconName: uikit.IconShield, Title: locales.T("messageNoMatchingResults"),
-					Detail: locales.T("messageNoInterceptionPoliciesMatchTheCurrentFilters"), Action: locales.T("messageResetFilters"),
-				}).Action.OnClick(func() {
-					v.state.policyCategorySeg, v.state.policyConnFilter, v.state.policyKeyFilter, v.state.policyStateFilter = 0, "all", "all", "all"
-				})
-			}
-		}
-		uikit.TableViewport(c, &v.state.policiesScroll, props, func() {
-			ui.Column(c).FillWidth().Gap(t.Space.XS).Children(func() {
-				for _, pol := range pageItems {
-					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
-						Key: pol.ID, Label: pol.Name, Table: true, PaddingY: t.Space.SM,
-						Selected: v.state.selectedPolicyID == pol.ID, Focused: true,
-					})
-					row.OnClick(func() { v.state.selectedPolicyID = pol.ID })
-					toggleLabel := locales.T("messageDisablePolicy")
-					if !pol.Enabled {
-						toggleLabel = locales.T("messageEnablePolicy")
-					}
-					entries := []uikit.MenuEntry{
-						{ID: "edit", Label: locales.T("messageEditPolicy"), Icon: uikit.IconEdit, OnChoose: func() {
-							v.state.selectedPolicyID, v.state.policyModalOpen = pol.ID, true
-							v.loadPolicyIntoDraft(&pol)
-						}},
-						{ID: "toggle", Label: toggleLabel, Icon: uikit.IconPause, OnChoose: func() { v.togglePolicy(pol.ID) }},
-						{ID: "audit", Label: locales.T("messageViewMatchingAuditRecords"), Icon: uikit.IconDocument, OnChoose: func() {
-							v.state.activeTab, v.state.auditResultFilter, v.state.auditPolicyID, v.state.auditPage = int(TabAudit), "policy", pol.ID, 1
-							v.state.auditApprovalFilter = "all"
-							v.state.auditKeyFilter, v.state.auditConnFilter, v.state.auditTypeFilter = "all", "all", "all"
-						}},
-						{ID: "sep", Separator: true},
-						{ID: "delete", Label: locales.T("messageDeletePolicy2"), Icon: uikit.IconTrash, Danger: true, OnChoose: func() {
-							v.state.policyDelete = mcpPolicyDeleteDialog{Open: true, PolicyID: pol.ID, Name: pol.Name}
-						}},
-					}
-					row.Children(func() {
-						uikit.TableCell(c, columns[0]).Children(func() {
-							ui.Row(c).FillWidth().Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
-								label, tone := policyEffect(pol.Effect)
-								uikit.Badge(c, label, uikit.BadgeProps{Tone: tone})
-								uikit.Text(c, pol.Name, uikit.TextProps{Style: uikit.TextBodyStrong}).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
-							})
-							rowText(c, fmt.Sprintf("%s · v%d", pol.Description, pol.Version), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
-						})
-						uikit.TableCell(c, columns[1]).AlignItems(ui.Start).Children(func() {
-							if pol.Category == "ssh" {
-								uikit.Badge(c, locales.T("messageCommandPolicy"), uikit.BadgeProps{Tone: uikit.ToneWarning})
-							} else {
-								uikit.Badge(c, locales.T("messageFilePolicy"), uikit.BadgeProps{Tone: uikit.ToneAccent})
-							}
-						})
-						uikit.TableCell(c, columns[2]).Children(func() {
-							uikit.Text(c, pol.ConnSummary, uikit.TextProps{Style: uikit.TextFootnote}).SingleLine().Ellipsis("…")
-							rowText(c, pol.ConnSub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
-						})
-						uikit.TableCell(c, columns[3]).Children(func() {
-							keyTitle, keySub := locales.T("messageAllKeys"), locales.T("messageIncludesKeysAddedLater")
-							if !pol.AllKeys {
-								keyTitle, keySub = strings.Join(pol.KeyNames, ", "), locales.Named("mcpSelectedKeysCount", "count", len(pol.KeyNames))
-							}
-							uikit.Text(c, keyTitle, uikit.TextProps{Style: uikit.TextFootnote}).SingleLine().Ellipsis("…")
-							rowText(c, keySub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
-						})
-						uikit.TableCell(c, columns[4]).Children(func() {
-							uikit.Text(c, pol.RulePrimary, uikit.TextProps{Style: uikit.TextMono}).SingleLine().Ellipsis("…")
-							rowText(c, pol.RuleSub, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
-						})
-						uikit.TableCell(c, columns[5]).Children(func() {
-							ui.Row(c).FillWidth().Gap(t.Space.XS).Children(func() {
-								ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
-									st := uikit.StatusDisabled
-									if pol.Enabled {
-										st = uikit.StatusEnabled
-									}
-									uikit.StatusPill(c, st).AlignSelf(ui.Start)
-									rowText(c, pol.HitsSummary, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).SingleLine().Ellipsis("…")
-								})
-								more := uikit.SiderMore(c, row, uikit.SiderMoreProps{Icon: moreIcon, Label: locales.Named("actionsForName", "name", pol.Name)})
-								if uikit.RowMenuOn(c, row, more, entries, v.motion(c)) {
-									v.state.selectedPolicyID = pol.ID
-								}
-							})
-						})
-					})
-				}
-			})
-		})
-		uikit.Pagination(c, &v.state.policyPage, uikit.PaginationProps{Total: len(filtered), PageSize: 20, Summary: locales.Named("mcpPoliciesCount", "count", len(filtered))})
-	})
-}
-
 func (v *View) auditTab(c *ui.Context) {
 	t := v.theme()
-	filtered, columns := v.state.audits, mcpAuditColumns(t)
+	items := v.visibleAudits()
+	columns := mcpAuditColumns(t)
 	ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		props := uikit.TableViewportProps{
 			Label: locales.T("messageAuditLog"), MinWidth: t.Size.McpTableMinWidth, PaddingY: t.Space.SM,
 			Header: func() {
 				uikit.TableToolbar(c).Children(func() {
 					ui.Row(c).FillWidth().Gap(t.Space.SM).Wrap().Children(func() {
-						uikit.FilterChip(c, locales.T("messageAccessKeys"), &v.state.auditKeyFilter, v.keyOptions(true), uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-key-filter"})
-						uikit.FilterChip(c, locales.T("messageTargetConnection"), &v.state.auditConnFilter, v.connectionOptions(-1, true), uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-conn-filter"})
-						uikit.FilterChip(c, locales.T("messageActionType"), &v.state.auditTypeFilter, []uikit.Option[string]{
-							{Value: "all", Label: locales.T("messageAll")}, {Value: "ssh_exec", Label: mcpActionName("ssh_exec")},
-							{Value: "files_list", Label: mcpActionName("files_list")}, {Value: "files_stat", Label: mcpActionName("files_stat")},
-							{Value: "files_read", Label: mcpActionName("files_read")}, {Value: "files_write", Label: mcpActionName("files_write")},
-							{Value: "files_upload", Label: mcpActionName("files_upload")}, {Value: "files_download", Label: mcpActionName("files_download")},
-							{Value: "policy.", Label: locales.T("messagePolicyManagement")}, {Value: "mcp.", Label: locales.T("messageProtocolRequest")},
-							{Value: "authentication", Label: locales.T("messageAuthenticationFailed")},
-						}, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-type-filter"})
+						beforeKey := v.state.auditKeyFilter
+						beforeConn := v.state.auditConnFilter
+						beforeType := v.state.auditTypeFilter
 						beforeTime := v.state.auditTimeFilter
+						beforeRes := v.state.auditResultFilter
+
+						uikit.FilterChip(c, locales.T("messageAccessKeys"), &v.state.auditKeyFilter, v.keyOptions(true), uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-key-filter"})
+						uikit.FilterChip(c, locales.T("messageTargetConnection"), &v.state.auditConnFilter, v.connectionOptions(true), uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-conn-filter"})
+						uikit.FilterChip(c, locales.T("messageActionType"), &v.state.auditTypeFilter, []uikit.Option[string]{
+							{Value: "all", Label: locales.T("messageAll")},
+							{Value: "connections_list", Label: mcpActionName("connections_list")},
+							{Value: "ssh_exec", Label: mcpActionName("ssh_exec")},
+							{Value: "files_list", Label: mcpActionName("files_list")},
+							{Value: "files_stat", Label: mcpActionName("files_stat")},
+							{Value: "files_read", Label: mcpActionName("files_read")},
+							{Value: "files_write", Label: mcpActionName("files_write")},
+							{Value: "files_upload", Label: mcpActionName("files_upload")},
+							{Value: "files_download", Label: mcpActionName("files_download")},
+							{Value: "authentication", Label: mcpActionName("authentication")},
+						}, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-type-filter"})
 						uikit.FilterChip(c, locales.T("messageTime"), &v.state.auditTimeFilter, []uikit.Option[string]{
-							{Value: "all", Label: locales.T("messageAll")}, {Value: "today", Label: locales.T("messageToday2")},
-							{Value: "7d", Label: locales.T("messageLastDays")}, {Value: "30d", Label: locales.T("messageLastDays2")},
+							{Value: "all", Label: locales.T("messageAll")},
+							{Value: "today", Label: locales.T("messageToday2")},
+							{Value: "7d", Label: locales.T("messageLastDays")},
+							{Value: "30d", Label: locales.T("messageLastDays2")},
 						}, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-time-filter"})
-						results := []uikit.Option[string]{
-							{Value: "all", Label: locales.T("messageAll")}, {Value: "intercepted", Label: locales.T("messageBlockedByPolicy")},
-							{Value: "denied", Label: locales.T("messagePermissionDeniedAuthenticationFailed")}, {Value: "done", Label: locales.T("messageCompleted")},
+						uikit.FilterChip(c, locales.T("messageResult"), &v.state.auditResultFilter, []uikit.Option[string]{
+							{Value: "all", Label: locales.T("messageAll")},
+							{Value: "running", Label: locales.T("messageInProgress")},
+							{Value: "completed", Label: locales.T("messageCompleted")},
+							{Value: "denied", Label: locales.T("mcpApprovalDenied")},
 							{Value: "failed", Label: locales.T("messageFailed")},
-						}
-						if v.state.auditPolicyID != "" {
-							results = append(results, uikit.Option[string]{Value: "policy", Label: locales.T("messageMatchedInterceptionPolicies")})
-						}
-						uikit.FilterChip(c, locales.T("messageResult"), &v.state.auditResultFilter, results, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-res-filter"})
-						options := []uikit.Option[string]{{Value: "all", Label: locales.T("messageAll")}}
-						for _, id := range []string{"pending", "approved", "denied", "timed_out", "cancelled"} {
-							label, _ := approvalLabel(id)
-							options = append(options, uikit.Option[string]{Value: id, Label: label})
-						}
-						beforeApproval := v.state.auditApprovalFilter
-						uikit.FilterChip(c, locales.T("mcpApprovalFilter"), &v.state.auditApprovalFilter, options, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-approval-filter"})
-						if beforeTime != v.state.auditTimeFilter || beforeApproval != v.state.auditApprovalFilter {
+						}, uikit.FilterChipProps{Motion: v.motion(c), Key: "aud-res-filter"})
+
+						if beforeKey != v.state.auditKeyFilter || beforeConn != v.state.auditConnFilter ||
+							beforeType != v.state.auditTypeFilter || beforeTime != v.state.auditTimeFilter ||
+							beforeRes != v.state.auditResultFilter {
 							v.state.auditPage = 1
 						}
 					})
@@ -542,20 +354,20 @@ func (v *View) auditTab(c *ui.Context) {
 				uikit.TableHeaderRow(c, columns)
 			},
 		}
-		if len(filtered) == 0 {
+		if len(items) == 0 {
 			props.Empty = func() {
 				uikit.EmptyState(c, uikit.EmptyProps{
 					IconName: uikit.IconDocument, Title: locales.T("messageNoMatchingResults"),
 					Detail: locales.T("messageNoAuditRecordsMatchTheCurrentFilters"), Action: locales.T("messageResetFilters"),
 				}).Action.OnClick(func() {
-					v.state.auditKeyFilter, v.state.auditConnFilter, v.state.auditTypeFilter, v.state.auditResultFilter = "all", "all", "all", "all"
-					v.state.auditTimeFilter, v.state.auditApprovalFilter, v.state.auditPage = "all", "all", 1
+					v.state.auditKeyFilter, v.state.auditConnFilter, v.state.auditTypeFilter = "all", "all", "all"
+					v.state.auditResultFilter, v.state.auditTimeFilter, v.state.auditPage = "all", "all", 1
 				})
 			}
 		}
 		uikit.TableViewport(c, &v.state.auditScroll, props, func() {
 			ui.Column(c).FillWidth().Children(func() {
-				for _, item := range filtered {
+				for _, item := range items {
 					keyName := AuditKeyName(item.KeyName)
 					row, rowText := uikit.ListRowWithText(c, uikit.ListRowProps{
 						Key: item.ID, Label: keyName + " " + item.ActionType, Table: true, PaddingY: t.Space.SM,
@@ -571,33 +383,36 @@ func (v *View) auditTab(c *ui.Context) {
 							uikit.Text(c, keyName, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[2]).Children(func() {
-							uikit.Text(c, item.ConnName, uikit.TextProps{Style: uikit.TextSmall}).SingleLine().Ellipsis("…")
-							rowText(c, item.ConnProtocol, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
+							conn := item.ConnName
+							if conn == "" {
+								conn = "—"
+							}
+							uikit.Text(c, conn, uikit.TextProps{Style: uikit.TextSmall}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[3]).Children(func() {
-							ui.Row(c).FillWidth().Gap(t.Space.XS).Children(func() {
+							ui.Row(c).FillWidth().Gap(t.Space.XS).AlignItems(ui.Center).Children(func() {
 								icon := uikit.IconDocument
 								switch {
 								case item.IsCommand:
 									icon = uikit.IconTerminal
 								case item.Action == "files_upload":
 									icon = uikit.IconUpload
-								case strings.HasPrefix(item.Action, "policy."):
-									icon = uikit.IconShield
+								case item.Action == "files_download":
+									icon = uikit.IconDownload
 								}
 								uikit.Icon(c, icon, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneSecondary})
 								uikit.Text(c, item.ActionType, uikit.TextProps{Style: uikit.TextSmall}).SingleLine()
 							})
 						})
 						uikit.TableCell(c, columns[4]).Children(func() {
-							uikit.Text(c, item.Summary, uikit.TextProps{Style: uikit.TextMono}).SingleLine().Ellipsis("…")
+							summary := item.Summary
+							if summary == "" {
+								summary = "—"
+							}
+							uikit.Text(c, summary, uikit.TextProps{Style: uikit.TextMono}).SingleLine().Ellipsis("…")
 						})
 						uikit.TableCell(c, columns[5]).AlignItems(ui.Start).Children(func() {
 							auditStatus(c, item)
-							if item.Approval != "" && !item.Waiting {
-								label, tone := approvalLabel(item.Approval)
-								uikit.Text(c, label, uikit.TextProps{Style: uikit.TextCaption, Tone: tone}).SingleLine()
-							}
 						})
 						uikit.TableCell(c, columns[6]).Children(func() {
 							rowText(c, item.Duration, uikit.TextProps{Style: uikit.TextNumeric, Tone: uikit.ToneSecondary})
@@ -606,309 +421,30 @@ func (v *View) auditTab(c *ui.Context) {
 				}
 			})
 		})
-		uikit.Pagination(c, &v.state.auditPage, uikit.PaginationProps{Total: v.state.auditFiltered, PageSize: mcpadmin.AuditPageSize, Summary: locales.Named("mcpAuditsCount", "count", v.state.auditFiltered)})
-	})
-}
-
-// ---------- Policy, Key & Audit Dialogs ----------
-
-func policyEffect(effect string) (string, uikit.Tone) {
-	switch effect {
-	case "allow":
-		return locales.T("mcpPolicyAllow"), uikit.ToneSuccess
-	case "ask":
-		return locales.T("mcpPolicyAsk"), uikit.ToneWarning
-	default:
-		return locales.T("mcpPolicyDeny"), uikit.ToneDanger
-	}
-}
-
-func (v *View) loadPolicyIntoDraft(pol *mcpPolicy) {
-	if pol == nil {
-		return
-	}
-	catSeg := 1
-	if pol.Category == "ssh" {
-		catSeg = 0
-	}
-	connections, keys := slices.Clone(pol.Connections), slices.Clone(pol.KeyIDs)
-	for _, c := range v.connections() {
-		if c.CanonicalID != "" && slices.Contains(pol.Connections, c.CanonicalID) {
-			connections = slices.DeleteFunc(connections, func(id string) bool { return id == c.ID })
-		}
-	}
-	if pol.AllConnections {
-		connections = []string{}
-	}
-	if pol.AllKeys {
-		keys = []string{}
-	}
-	var fileRules []mcpFileRule
-	for _, r := range pol.FileRules {
-		fileRules = append(fileRules, mcpFileRule{Side: r.Side, Kind: r.Kind, Path: r.Path, IncludeSubdir: r.IncludeSubdir, DeniedActions: maps.Clone(r.DeniedActions)})
-	}
-	if len(fileRules) == 0 {
-		fileRules = []mcpFileRule{{Side: "remote", Kind: "dir", Path: "/var/www/shop/public/config", IncludeSubdir: true,
-			DeniedActions: map[string]bool{"create": true, "write": true, "rename": true, "move": true, "delete": true}}}
-	}
-	cmdRules := slices.Clone(pol.CmdRules)
-	if len(cmdRules) == 0 {
-		cmdRules = []mcpCommandRule{{Mode: "command", Pattern: "rm -rf /"}, {Mode: "command", Pattern: "mkfs.*"}}
-	}
-	v.state.policyDraft = mcpPolicyDraft{
-		EditingID: pol.ID, Version: pol.Version, Name: pol.Name, Description: pol.Description, Enabled: pol.Enabled,
-		Effect:      pol.Effect,
-		CategorySeg: catSeg, Connections: connections, SelectedKeys: keys, FileRules: fileRules, CmdRules: cmdRules,
-	}
-}
-
-// OpenNewPolicyModal defaults to the existing blocking behavior.
-func (v *View) OpenNewPolicyModal() {
-	v.state.selectedPolicyID, v.state.policyModalOpen = "", true
-	v.state.policyDraft = mcpPolicyDraft{
-		Version: 1, Enabled: true, Effect: "deny", Connections: []string{}, SelectedKeys: []string{},
-		FileRules: []mcpFileRule{{Side: "remote", Kind: "dir", Path: "/etc/nginx/ssl", IncludeSubdir: true, DeniedActions: map[string]bool{"read": true, "write": true, "delete": true}}},
-		CmdRules:  []mcpCommandRule{{Mode: "command", Pattern: "rm -rf /"}},
-	}
-}
-
-func (v *View) policyModal(c *ui.Context) {
-	if !v.state.policyModalOpen {
-		return
-	}
-	t := v.theme()
-	draft := &v.state.policyDraft
-	title, idBadge := locales.T("messageEditInterceptionPolicy"), fmt.Sprintf("%s · v%d", draft.EditingID, draft.Version)
-	if draft.EditingID == "" {
-		title, idBadge = locales.T("messageNewInterceptionPolicy"), locales.T("messageDraftV1")
-	}
-	ruleInvalid := false
-	if draft.CategorySeg == 0 {
-		for _, r := range draft.CmdRules {
-			ruleInvalid = ruleInvalid || commandRuleError(r) != ""
-		}
-	}
-	saveRequested := false
-	dialog := uikit.Modal(c.Key("mcp-policy-modal"), &v.state.policyModalOpen, uikit.ModalProps{
-		Controller: &draft.modal, Disabled: v.Busy(), Title: title, Subtitle: idBadge, Icon: uikit.IconSVG(uikit.IconShield),
-		Width: t.Size.McpPolicyModal, CloseLabel: locales.T("messageClosePolicyWindow"), Motion: v.motion(c),
-		Footer: func(parts uikit.ModalParts) {
-			uikit.ModalFooter(c).Children(func() {
-				if draft.CategorySeg == 1 {
-					uikit.Text(c, locales.T("messageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet"),
-						uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				} else {
-					ui.Spacer(c)
-				}
-				if uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).Clicked() {
-					parts.RequestDismiss()
-				}
-				saveRequested = uikit.Button(c, locales.T("messageSavePolicy"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: ruleInvalid || v.Busy()}).Clicked()
-			})
-		},
-	}, func(parts uikit.ModalParts) {
-		parts.ScrollBody("mcp-policy-form-scroll", &draft.Scroll, locales.T("messagePolicyFormScrollbar"), func() {
-			uikit.ModalBody(c).Children(func() { v.policyFields(c) })
+		total := max(v.state.auditFiltered, len(items))
+		uikit.Pagination(c, &v.state.auditPage, uikit.PaginationProps{
+			Total:    total,
+			PageSize: desktopmcp.AuditPageSize,
+			Summary:  locales.Named("mcpAuditsCount", "count", total),
 		})
-	})
-	if (saveRequested || dialog.Submit) && !ruleInvalid {
-		v.savePolicy()
-	}
-}
-
-func (v *View) policyFields(c *ui.Context) {
-	t := v.theme()
-	draft := &v.state.policyDraft
-	if !draft.SaveError.Empty() {
-		uikit.Banner(c, draft.SaveError.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
-	}
-	ui.Column(c).FillWidth().Gap(t.Space.SM).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			uikit.Text(c, locales.T("messageDetailsAndScope"), uikit.TextProps{Style: uikit.TextBodyStrong})
-			ui.Spacer(c)
-			uikit.Text(c, fmt.Sprintf(locales.T("messageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled"), draft.Version+1),
-				uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
-		})
-		uikit.FormRow(c, locales.T("messagePolicyName"), uikit.FormRowProps{}, func() ui.Element {
-			var name ui.Element
-			ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
-				name = uikit.Input(c, &draft.Name, uikit.InputProps{
-					Label: locales.T("messagePolicyName"), Placeholder: locales.T("messageForExampleProductionConfigurationProtection"), Error: draft.NameError.String(), Handle: &draft.NameHandle,
-				}).Grow(1)
-				uikit.Text(c, locales.T("messageEnable"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
-				uikit.Switch(c, &draft.Enabled, uikit.ToggleProps{Label: locales.T("messageEnableThisPolicy"), Motion: v.motion(c)})
-			})
-			if name.Changed() && !draft.NameError.Empty() {
-				draft.NameError = locales.Text{}
-				c.Invalidate()
-			}
-			return name
-		})
-		uikit.FormRow(c, locales.T("messageDescription"), uikit.FormRowProps{}, func() ui.Element {
-			return uikit.Input(c, &draft.Description, uikit.InputProps{Label: locales.T("messageDescription"), Placeholder: locales.T("messageDescribeWhatThisPolicyBlocksAndProtects")})
-		})
-		uikit.FormRow(c, locales.T("messagePolicyCategory"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
-			var category ui.Element
-			ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
-				prev := draft.CategorySeg
-				category = uikit.Segmented(c, &draft.CategorySeg, uikit.SegmentItems([]string{locales.T("messageCommandPolicy"), locales.T("messageFilePolicy")}),
-					uikit.SegmentedProps{Motion: v.motion(c), Size: uikit.SizeSm, Label: locales.T("messagePolicyCategory")})
-				if prev != draft.CategorySeg {
-					draft.Connections = []string{}
-				}
-				uikit.Text(c, locales.T("messageOnlyConnectionsSupportedByThisCategoryAreShown"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
-			})
-			return category
-		})
-		uikit.FormRow(c, locales.T("mcpPolicyEffect"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
-			effects := []string{"allow", "ask", "deny"}
-			index := slices.Index(effects, draft.Effect)
-			if index < 0 {
-				index = 2
-			}
-			choice := uikit.Segmented(c.Key("policy-effect"), &index, uikit.SegmentItems([]string{locales.T("mcpPolicyAllow"), locales.T("mcpPolicyAsk"), locales.T("mcpPolicyDeny")}), uikit.SegmentedProps{Motion: v.motion(c), Label: locales.T("mcpPolicyEffect")})
-			draft.Effect = effects[index]
-			return choice
-		})
-		hint := locales.T("mcpDenyHint")
-		switch draft.Effect {
-		case "allow":
-			hint = locales.T("mcpAllowHint")
-		case "ask":
-			hint = locales.T("mcpApprovalHint")
-		}
-		uikit.Text(c, hint, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
-		uikit.FormRow(c, locales.T("messageApplicableConnections"), uikit.FormRowProps{}, func() ui.Element {
-			candidates := v.connectionOptions(draft.CategorySeg, false)
-			for _, conn := range v.connections() {
-				if slices.Contains(draft.Connections, conn.ID) && !slices.ContainsFunc(candidates, func(o uikit.Option[string]) bool { return o.Value == conn.ID }) {
-					candidates = append(candidates, uikit.Option[string]{Value: conn.ID, Label: conn.Name + locales.T("messageOriginalConfiguration")})
-				}
-			}
-			return uikit.MultiSelect(c.Key("policy-connections"), &draft.Connections, candidates, uikit.MultiSelectProps{
-				Label: locales.T("messageApplicableConnections"), Placeholder: locales.T("messageAllConnectionsLeaveEmptyForAll"),
-			})
-		})
-		uikit.FormRow(c, locales.T("messageApplicableKeys"), uikit.FormRowProps{}, func() ui.Element {
-			var options []uikit.Option[string]
-			for _, k := range v.state.keys {
-				if k.State != "revoked" {
-					options = append(options, uikit.Option[string]{Value: k.ID, Label: k.Name})
-				}
-			}
-			return uikit.MultiSelect(c.Key("policy-keys"), &draft.SelectedKeys, options, uikit.MultiSelectProps{
-				Label: locales.T("messageApplicableKeys"), Placeholder: locales.T("messageAllKeysLeaveEmptyForAll"),
-			})
-		})
-	})
-
-	uikit.Divider(c, uikit.DividerProps{})
-
-	if draft.CategorySeg == 1 {
-		ui.Column(c).FillWidth().Gap(t.Space.SM).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				uikit.Text(c, locales.T("messageFileInterceptionRules"), uikit.TextProps{Style: uikit.TextBodyStrong})
-				ui.Spacer(c)
-				if uikit.Button(c, locales.T("messageAddPathRule"), uikit.ButtonProps{Size: uikit.SizeSm}).Clicked() {
-					draft.FileRules = append(draft.FileRules, mcpFileRule{
-						Side: "remote", Kind: "dir", Path: "/data/protected", IncludeSubdir: true,
-						DeniedActions: map[string]bool{"write": true, "delete": true},
-					})
-				}
-			})
-			actions, remove := uikit.DefaultFilePolicyActions(), -1
-			for idx := range draft.FileRules {
-				rule := &draft.FileRules[idx]
-				uikit.Inset(c, uikit.InsetProps{Raised: true}).Key(idx).FillWidth().Gap(t.Space.SM).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						uikit.Text(c, fmt.Sprintf(locales.T("messageRule"), idx+1), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
-						ui.Spacer(c)
-						if len(draft.FileRules) > 1 && uikit.Button(c.Key("del-f"), locales.T("commonDelete"), uikit.ButtonProps{Variant: uikit.ButtonDangerPlain, Size: uikit.SizeSm}).Clicked() {
-							remove = idx
-						}
-					})
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
-						uikit.FilterChip(c, locales.T("messageLocation"), &rule.Side, []uikit.Option[string]{
-							{Value: "remote", Label: locales.T("messageRemotePath")}, {Value: "local", Label: locales.T("messageLocalPath")},
-						}, uikit.FilterChipProps{Motion: v.motion(c), Key: fmt.Sprintf("side-%d", idx)})
-						uikit.FilterChip(c, locales.T("messageType"), &rule.Kind, []uikit.Option[string]{
-							{Value: "dir", Label: locales.T("messageDirectories")}, {Value: "file", Label: locales.T("messageFile")},
-						}, uikit.FilterChipProps{Motion: v.motion(c), Key: fmt.Sprintf("kind-%d", idx)})
-						uikit.Input(c.Key(fmt.Sprintf("path-%d", idx)), &rule.Path, uikit.InputProps{Mono: true, Label: locales.T("messageProtectedPath"), Placeholder: "/var/www/shop/public/config"}).Grow(1)
-						if rule.Kind == "dir" {
-							uikit.Checkbox(c.Key(fmt.Sprintf("sub-%d", idx)), &rule.IncludeSubdir, locales.T("messageIncludeSubdirectories"), uikit.CheckProps{Motion: v.motion(c)})
-						}
-					})
-					_, tone := policyEffect(draft.Effect)
-					uikit.PolicyActionMatrix(c.Key(fmt.Sprintf("act-%d", idx)), rule.DeniedActions, actions, tone, func(id string, checked bool) {
-						if rule.DeniedActions == nil {
-							rule.DeniedActions = map[string]bool{}
-						}
-						rule.DeniedActions[id] = checked
-					})
-				})
-			}
-			if remove >= 0 {
-				draft.FileRules = slices.Delete(draft.FileRules, remove, remove+1)
-				c.Invalidate()
-			}
-		})
-		return
-	}
-
-	ui.Column(c).FillWidth().Gap(t.Space.SM).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			uikit.Text(c, locales.T("messageCommandInterceptionRules"), uikit.TextProps{Style: uikit.TextBodyStrong})
-			ui.Spacer(c)
-			if uikit.Button(c, locales.T("messageAddCommandRule"), uikit.ButtonProps{Size: uikit.SizeSm}).Clicked() {
-				draft.CmdRules = append(draft.CmdRules, mcpCommandRule{Mode: "command", Pattern: "shutdown"})
-			}
-		})
-		remove := -1
-		for idx := range draft.CmdRules {
-			cmdRule := &draft.CmdRules[idx]
-			ruleErr := commandRuleError(*cmdRule)
-			uikit.Inset(c, uikit.InsetProps{Raised: true}).Key(idx).FillWidth().Gap(t.Space.XS).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
-					uikit.Select(c.Key(fmt.Sprintf("cmode-%d", idx)), &cmdRule.Mode, []uikit.Option[string]{
-						{Value: "command", Label: locales.T("messageCommandMatch")}, {Value: "exact", Label: locales.T("messageExactMatch")},
-						{Value: "regex", Label: locales.T("messageRegularExpression")}, {Value: "contains", Label: locales.T("messageSubstringMatch")},
-					}, uikit.SelectProps{Motion: v.motion(c), Label: locales.T("messageMatchMode")}).Width(t.Size.McpRuleModeWidth).Shrink(0)
-					uikit.Input(c.Key(fmt.Sprintf("cpat-%d", idx)), &cmdRule.Pattern, uikit.InputProps{Mono: true, Label: locales.T("messageMatchPattern"), Placeholder: "rm -rf /", Error: ruleErr, ErrorAbove: true}).Grow(1)
-					label, tone := policyEffect(draft.Effect)
-					uikit.Badge(c, label, uikit.BadgeProps{Tone: tone})
-					if len(draft.CmdRules) > 1 && uikit.Button(c.Key("del-c"), locales.T("commonDelete"), uikit.ButtonProps{Variant: uikit.ButtonDangerPlain, Size: uikit.SizeSm}).Clicked() {
-						remove = idx
-					}
-				})
-				if cmdRule.Mode == "contains" {
-					uikit.FieldMessage(c, locales.T("messageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs"), uikit.FieldMessageProps{Tone: uikit.ToneWarning})
-				}
-				if cmdRule.Mode == "command" {
-					uikit.Checkbox(c.Key(fmt.Sprintf("cicase-%d", idx)), &cmdRule.IgnoreCase, locales.T("messageIgnoreCaseInArguments"), uikit.CheckProps{Motion: v.motion(c)})
-				}
-			})
-		}
-		if remove >= 0 {
-			draft.CmdRules = slices.Delete(draft.CmdRules, remove, remove+1)
-			c.Invalidate()
-		}
-		uikit.Text(c, locales.T("messageCommandMatchingChecksCommandNamesAndArgumentsIncludingCombinationsWithPipesSudoBash"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
-		uikit.Text(c, locales.T("messageCommandPoliciesHelpPreventMistakesUnparseablePartsAreConservativelyBlockedByKeywordsThey"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
 	})
 }
 
 func (v *View) currentAudit() *mcpAuditItem {
-	if v.state.detail != nil && v.state.detail.ID == v.state.selectedAuditID {
-		return v.state.detail
-	}
-	for i := range v.state.audits {
-		if v.state.audits[i].ID == v.state.selectedAuditID {
-			return &v.state.audits[i]
+	items := v.visibleAudits()
+	for i := range items {
+		if items[i].ID == v.state.selectedAuditID {
+			item := items[i]
+			return &item
 		}
 	}
-	if v.state.selectedAuditID == "" && len(v.state.audits) > 0 {
-		return &v.state.audits[0]
+	if entry, ok := v.state.liveByID[v.state.selectedAuditID]; ok {
+		item := liveAuditView(entry, v.formatLocale())
+		return &item
+	}
+	if v.state.selectedAuditID == "" && len(items) > 0 {
+		item := items[0]
+		return &item
 	}
 	return nil
 }
@@ -919,14 +455,6 @@ func (v *View) auditDrawer(c *ui.Context, width float32) {
 		return
 	}
 	t := v.theme()
-	snapshotHeader := func(title, detail string) {
-		uikit.Divider(c, uikit.DividerProps{})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			uikit.Text(c, title, uikit.TextProps{Style: uikit.TextBodyStrong})
-			ui.Spacer(c)
-			uikit.Text(c, detail, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary})
-		})
-	}
 	panel := uikit.SidePanel(c, uikit.SidePanelProps{
 		Title: locales.T("messageOperationDetails"), Width: width, Scroll: &v.state.drawerScroll, ContentPaddingX: t.Space.LG,
 		Header: func() bool {
@@ -934,18 +462,17 @@ func (v *View) auditDrawer(c *ui.Context, width float32) {
 			ui.Row(c).FillWidth().Height(t.Size.PanelHeader).PaddingX(t.Space.LG).
 				BorderWidth(0, 0, t.Size.Divider, 0).BorderColor(uikit.Color(t.Color.Border.Divider)).
 				AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
-				uikit.Text(c, locales.T("messageOperationDetails"), uikit.TextProps{Style: uikit.TextHeadline})
-				if uikit.CopyField(c, item.ID, uikit.CopyFieldProps{Key: "copy-op-id", Label: locales.T("messageCopyOperationId")}).Copied {
+				uikit.Text(c, locales.T("messageOperationDetails"), uikit.TextProps{Style: uikit.TextHeadline}).SingleLine().Shrink(0)
+				idCopy := uikit.CopyField(c, item.ID, uikit.CopyFieldProps{Key: "copy-op-id", Label: locales.T("messageCopyOperationId")})
+				idCopy.Root.MinWidth(0).Shrink(1)
+				if idCopy.Copied {
 					v.copyText(item.ID)
 				}
 				auditStatus(c, *item)
 				ui.Spacer(c)
-				if view := v.agentViewFor(item.KeyID, item.ConnectionID); view != nil {
-					if uikit.IconButton(c, uikit.IconBot, uikit.IconButtonProps{Key: "view-agent-session", Label: locales.T("agentSessionView"), Size: uikit.SizeSm}).Clicked() {
-						v.RevealSession(view.id)
-					}
-				}
-				if uikit.IconButton(c, closeIcon, uikit.IconButtonProps{Key: "close-audit-drawer", Label: locales.T("messageCloseDetailsDrawer"), Size: uikit.SizeSm}).Clicked() {
+				closeBtn := uikit.IconButton(c, closeIcon, uikit.IconButtonProps{Key: "close-audit-drawer", Label: locales.T("messageCloseDetailsDrawer"), Size: uikit.SizeSm})
+				closeBtn.Shrink(0)
+				if closeBtn.Clicked() {
 					closed = true
 				}
 			})
@@ -954,7 +481,7 @@ func (v *View) auditDrawer(c *ui.Context, width float32) {
 	}, func() {
 		ui.Column(c).FillWidth().Padding(t.Space.MD, 0).Gap(t.Space.MD).Children(func() {
 			uikit.Text(c, locales.T("messageDetails"), uikit.TextProps{Style: uikit.TextBodyStrong})
-			uikit.KeyValueGrid(c, 2, []uikit.KV{
+			kvs := []uikit.KV{
 				{Key: locales.T("messageKeyName"), Render: func() {
 					uikit.Text(c, AuditKeyName(item.KeyName), uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
 				}},
@@ -963,225 +490,51 @@ func (v *View) auditDrawer(c *ui.Context, width float32) {
 				{Key: locales.T("messageFinished"), Value: item.EndTime},
 				{Key: locales.T("messageActionType"), Value: item.ActionType},
 				{Key: locales.T("messageResult"), Render: func() { auditStatus(c, *item) }},
-			})
-			if item.ConnectionID != "" {
-				snapshotHeader(locales.T("messageTargetSnapshot"), locales.T("messageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord"))
-				uikit.KeyValueGrid(c, 2, []uikit.KV{
-					{Key: locales.T("messageHost"), Value: item.ConnHost + " (" + item.ConnName + ")", ValueMono: true},
-					{Key: locales.T("messagePort"), Value: item.ConnPort, ValueMono: true},
-					{Key: locales.T("messageAccount"), Value: item.ConnUser, ValueMono: true},
-					{Key: locales.T("messageProtocol"), Value: item.ConnProtocol},
-				})
 			}
-			if item.IsCommand {
+			if item.ConnName != "" {
+				kvs = append(kvs, uikit.KV{Key: locales.T("messageTargetConnection"), Value: item.ConnName})
+			}
+			uikit.KeyValueGrid(c, 2, kvs)
+
+			if item.Summary != "" {
 				uikit.Divider(c, uikit.DividerProps{})
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
-					uikit.Text(c, locales.T("messageCommandDetails"), uikit.TextProps{Style: uikit.TextBodyStrong})
-					warnIcon := uikit.Icon(c, uikit.IconInfo, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneWarning})
-					uikit.Tip(c, warnIcon, locales.T("messageCommandsMayContainSensitiveArgumentsTreatAuditRecordsAsSensitiveLocalDataAutomatic"))
-					uikit.Text(c, locales.T("messageCommandsMayContainSensitiveArgumentsKeepAuditRecordsSecure"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneWarning})
-				})
-				v.copyableCode(c.Key("command-source"), locales.T("messageOriginalCommand"), item.CommandText)
-				uikit.KeyValue(c, []uikit.KV{
-					{Key: locales.T("messageExitCode"), Value: item.ExitCodeText, ValueMono: true},
-					{Key: locales.T("messageOutputAndStatus"), Value: item.OutputStatus},
-				})
-			} else if item.LocalPath != "" || item.RemotePath != "" {
+				label := locales.T("messageCommandOrPathSummary")
+				if item.IsCommand {
+					label = locales.T("messageOriginalCommand")
+				}
+				v.copyableCode(c.Key("audit-summary"), label, item.Summary)
+			}
+
+			if item.Running || item.LiveOutput != "" {
 				uikit.Divider(c, uikit.DividerProps{})
-				uikit.Text(c, locales.T("messageFileInformation"), uikit.TextProps{Style: uikit.TextBodyStrong})
-				var fileKVs []uikit.KV
-				if item.LocalPath != "" {
-					fileKVs = append(fileKVs, uikit.KV{Key: locales.T("messageLocalPath"), Value: item.LocalPath, ValueMono: true})
+				label := locales.T("messageOutput")
+				liveProps := uikit.LiveCodeBlockProps{}
+				if item.Running {
+					label = locales.T("mcpLiveOutput")
+					liveProps.Badge = locales.T("messageInProgress")
+					liveProps.BadgeTone = uikit.ToneAccent
 				}
-				if item.RemotePath != "" {
-					fileKVs = append(fileKVs, uikit.KV{Key: locales.T("messageRemotePath"), Value: item.RemotePath, ValueMono: true})
+				if item.LiveTruncated {
+					liveProps.Meta = locales.T("mcpLiveOutputTruncated")
 				}
-				if item.TransferStat != "" {
-					fileKVs = append(fileKVs, uikit.KV{Key: locales.T("messageTransferStatistics"), Value: item.TransferStat})
+				output := item.LiveOutput
+				if output == "" {
+					output = "…"
 				}
-				uikit.KeyValue(c, fileKVs)
-			}
-			uikit.Divider(c, uikit.DividerProps{})
-			if !item.DetailLoaded {
-				uikit.Text(c, locales.T("messageLoadingRequestAndResponse"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
-			} else {
-				if !item.PayloadSaved {
-					uikit.Banner(c, locales.T("messageTheFullRequestAndResponseWereNotSavedOnlyAvailableSummariesAreShown"), uikit.BannerProps{Tone: uikit.ToneNeutral})
-				}
-				if item.FileBodyOmitted {
-					uikit.Banner(c, locales.T("messageFileContentsAreNotStoredInTheAuditRequestsAndResponsesRetainPaths"), uikit.BannerProps{Tone: uikit.ToneNeutral})
-				}
-				v.copyableCode(c.Key("audit-request"), locales.T("messageRequestData"), item.RequestJSON)
-				if item.IsCommand && item.ResponseSaved && !item.ResponseTruncated {
-					ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-						uikit.Segmented(c, &v.state.auditResponseTab, uikit.SegmentItems([]string{locales.T("messageOutput"), "JSON"}),
-							uikit.SegmentedProps{Motion: v.motion(c), Label: locales.T("messageResponseView"), Size: uikit.SizeSm})
-					})
-				}
-				if item.ResponseTruncated {
-					uikit.Banner(c, locales.T("messageTheResponseExceededTheAuditCollectionLimitAndItsBodyWasNotSaved"), uikit.BannerProps{Tone: uikit.ToneWarning})
-				}
-				if !item.ResponseSaved && item.PayloadSaved {
-					uikit.Text(c, locales.T("messageNoResponseHasBeenRecordedTheCallMayStillBeRunningOrMay"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
-				} else if item.IsCommand && item.ResponseSaved && !item.ResponseTruncated && v.state.auditResponseTab == 0 {
-					v.copyableCode(c.Key("audit-stdout"), locales.T("messageStandardOutputStdout"), item.Stdout)
-					v.copyableCode(c.Key("audit-stderr"), locales.T("messageStandardErrorStderr"), item.Stderr)
-				} else {
-					v.copyableCode(c.Key("audit-response"), locales.T("messageResponseData"), item.ResponseJSON)
+				if uikit.LiveCodeBlock(c.Key("audit-live-output-"+item.ID), label, output, liveProps).Copy {
+					v.copyText(output)
 				}
 			}
-			if len(item.PolicyHits) > 0 {
-				snapshotHeader(locales.T("messageMatchedInterceptionPolicies"), locales.T("messageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord"))
-				for i, hit := range item.PolicyHits {
-					uikit.Inset(c, uikit.InsetProps{Tone: uikit.ToneWarning}).Key(i).FillWidth().Gap(t.Space.SM).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
-							uikit.Badge(c, hit.Category, uikit.BadgeProps{Tone: uikit.ToneWarning})
-							uikit.Text(c, hit.PolicyName, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
-							uikit.Text(c, fmt.Sprintf("%s · v%d", hit.PolicyID, hit.Version), uikit.TextProps{Style: uikit.TextMono, Tone: uikit.ToneSecondary})
-							ui.Spacer(c)
-							uikit.Badge(c, hit.HitCountText, uikit.BadgeProps{Tone: uikit.ToneWarning, Dot: true})
-						})
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
-							uikit.Text(c, locales.T("messageMatchedRule")+hit.RuleSummary, uikit.TextProps{Style: uikit.TextMono}).Grow(1).MinWidth(0)
-							label, tone := policyEffect(hit.Effect)
-							uikit.Text(c, label+" · "+mcpFileActionName(hit.Action), uikit.TextProps{Style: uikit.TextFootnote, Tone: tone})
-						})
-						if hit.MatchSaved {
-							basis := locales.T("messageTextMatch")
-							if strings.HasPrefix(hit.RuleSummary, "command: ") {
-								basis = locales.T("messageCommandMatch")
-							}
-							if hit.MatchFallback != "" {
-								basis = locales.T("messageConservativeKeywordRejection") + hit.MatchFallback
-							}
-							uikit.Text(c, locales.T("messageDecisionBasis")+basis, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
-							if hit.MatchVia != "" {
-								uikit.Text(c, locales.T("messageVia")+hit.MatchVia, uikit.TextProps{Style: uikit.TextMono, Tone: uikit.ToneSecondary})
-							}
-							v.copyableCode(c.Key("matched"), locales.T("messageMatchedFragment"), hit.MatchText)
-							if hit.MatchContext != "" && hit.MatchContext != hit.MatchText {
-								v.copyableCode(c.Key("match-context"), locales.T("messageContainingText"), hit.MatchContext)
-							}
-						}
-						v.auditPolicyLink(c.Key(hit.PolicyID), hit.PolicyID)
-					})
-				}
-			}
-			if item.Task != nil {
-				task := item.Task
-				snapshotHeader(locales.T("messageRelatedTask"), task.ID+locales.T("messageContinuesAfterTheClientDisconnects"))
-				uikit.Inset(c.Key("audit-task")).FillWidth().Gap(t.Space.SM).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.SM).Children(func() {
-						uikit.IconTile(c, uikit.IconTileProps{Size: uikit.SizeSm, Background: t.Color.Accent.Subtle}, func() {
-							uikit.Icon(c, uikit.IconUpload, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneAccent})
-						})
-						uikit.IconLabelColumn(c, uikit.SizeSm).Children(func() {
-							uikit.Text(c, task.Title, uikit.TextProps{Style: uikit.TextBodyStrong}).SingleLine().Ellipsis("…")
-							uikit.Text(c, task.Subtitle, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).SingleLine().Ellipsis("…")
-						})
-						pauseLabel, pauseIcon, action := locales.T("messagePause"), uikit.IconPause, "pause"
-						if task.Paused {
-							pauseLabel, pauseIcon, action = locales.T("messageResume"), uikit.IconPlay, "resume"
-						}
-						if task.CleanupOnly {
-							pauseLabel, action = locales.T("messageRetryCleanup"), "cancel"
-						}
-						if uikit.Button(c.Key("task-pause"), pauseLabel, uikit.ButtonProps{Size: uikit.SizeSm, Icon: pauseIcon, Disabled: task.CancelRequest}).Clicked() {
-							v.controlTask(task.ID, action)
-						}
-						cancelLabel := locales.T("commonCancel")
-						if task.CancelRequest {
-							cancelLabel = locales.T("messageCancellationRequested")
-						}
-						if !task.CleanupOnly && uikit.Button(c.Key("task-cancel"), cancelLabel, uikit.ButtonProps{Variant: uikit.ButtonDangerPlain, Size: uikit.SizeSm, Disabled: task.CancelRequest}).Clicked() {
-							v.controlTask(task.ID, "cancel")
-						}
-					})
-					progTone := uikit.ProgressRunning
-					if task.Paused {
-						progTone = uikit.ProgressPaused
-					}
-					uikit.Progress(c, uikit.ProgressProps{Value: task.Fraction, Tone: progTone, Label: locales.T("messageTaskTransferProgress"), Motion: v.motion(c)}).FillWidth()
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						uikit.Text(c, fmt.Sprintf("%s / %s   %d%%", task.Transferred, task.Total, int(task.Fraction*100)), uikit.TextProps{Style: uikit.TextFootnote}).FontFeatures("tnum")
-						ui.Spacer(c)
-						uikit.Text(c, task.Speed, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneAccent}).FontFeatures("tnum")
-					})
-					if task.WaitingPrompt != "" {
-						if uikit.Banner(c, task.WaitingPrompt, uikit.BannerProps{
-							Tone: uikit.ToneWarning, Icon: uikit.IconSVG(uikit.IconAlertCircle), Action: locales.T("messageAcknowledgedAndHidden"),
-						}).Action && v.deps.ShowMainWindow != nil {
-							v.deps.ShowMainWindow()
-						}
-					}
-				})
-			}
-			if len(item.Timeline) > 0 {
-				if item.Approval != "" {
-					uikit.KeyValueGrid(c, 2, []uikit.KV{
-						{Key: locales.T("mcpWaitingPeriod"), Value: item.ApprovalTime},
-						{Key: locales.T("mcpProcessingPeriod"), Value: item.ProcessingTime},
-					})
-				}
+
+			if item.ErrorText != "" || item.ErrorCode != "" {
 				uikit.Divider(c, uikit.DividerProps{})
-				uikit.Text(c, locales.T("messageLifecycle"), uikit.TextProps{Style: uikit.TextBodyStrong})
-				uikit.Timeline(c, item.Timeline)
-			}
-			if len(item.Files) > 0 {
-				uikit.Divider(c, uikit.DividerProps{})
-				uikit.Disclosure(c.Key("audit-files"), &v.state.auditFilesOpen, uikit.DisclosureProps{
-					Title: locales.T("messagePerFileDetails"), TitleStyle: uikit.TextBodyStrong, Meta: locales.Named("commonFileCount", "count", item.FileTotal), Motion: v.motion(c),
-				}, func() {
-					ui.Column(c).FillWidth().Gap(t.Space.MD).Children(func() {
-						cntAll, cntOk, cntBlock, cntFail, cntSkip := item.FileTotal, item.FileCounts["completed"], item.FileCounts["intercepted"], item.FileCounts["failed"], item.FileCounts["skipped"]
-						cntPend := item.FileCounts["running"] + item.FileCounts["pending"] + item.FileCounts["interrupted"]
-						uikit.Segmented(c, &v.state.auditFileFilter, []uikit.SegItem{
-							{Label: locales.T("messageAll"), Count: &cntAll}, {Label: locales.T("messageSucceeded"), Count: &cntOk},
-							{Label: locales.T("messageIntercepted"), Count: &cntBlock}, {Label: locales.T("messageFailed"), Count: &cntFail},
-							{Label: locales.T("messageSkip"), Count: &cntSkip}, {Label: locales.T("messageIncomplete"), Count: &cntPend},
-						}, uikit.SegmentedProps{Motion: v.motion(c), Size: uikit.SizeSm, Label: locales.T("messageFilterPerFileResults")})
-						filterStates := [...]string{"", "ok", "intercepted", "failed", "skipped", "pending"}
-						type fileStyle struct {
-							rowTone, tone uikit.Tone
-							icon          uikit.IconName
-							label         string
-						}
-						styles := map[string]fileStyle{
-							"ok":          {uikit.ToneNeutral, uikit.ToneSuccess, uikit.IconCheck, locales.T("messageSucceeded")},
-							"intercepted": {uikit.ToneWarning, uikit.ToneWarning, uikit.IconBan, locales.T("messageBlockedByPolicy")},
-							"failed":      {uikit.ToneDanger, uikit.ToneDanger, uikit.IconClose, locales.T("messageFailed")},
-							"skipped":     {uikit.ToneNeutral, uikit.ToneSecondary, uikit.IconArrowRight, locales.T("messageSkip")},
-							"pending":     {uikit.ToneNeutral, uikit.ToneAccent, uikit.IconActivity, locales.T("messageIncomplete")},
-						}
-						want := ""
-						if v.state.auditFileFilter > 0 && v.state.auditFileFilter < len(filterStates) {
-							want = filterStates[v.state.auditFileFilter]
-						}
-						ui.Column(c).FillWidth().Gap(t.Space.XS).Children(func() {
-							for idx, f := range item.Files {
-								if want != "" && f.State != want {
-									continue
-								}
-								st, ok := styles[f.State]
-								if !ok {
-									st = styles["ok"]
-								}
-								uikit.Inset(c, uikit.InsetProps{Tone: st.rowTone, Compact: true}).Key(idx).FillWidth().Children(func() {
-									ui.Row(c).FillWidth().Gap(t.Space.SM).Children(func() {
-										uikit.Icon(c, st.icon, uikit.IconProps{Size: uikit.SizeSm, Tone: st.tone})
-										uikit.Text(c, f.Path, uikit.TextProps{Style: uikit.TextMono}).SingleLine().Ellipsis("…")
-										if f.PolicyTag != "" {
-											uikit.Badge(c, f.PolicyTag, uikit.BadgeProps{Tone: uikit.ToneWarning})
-										}
-										ui.Spacer(c)
-										uikit.Text(c, f.Size, uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary}).FontFeatures("tnum")
-										uikit.Text(c, st.label, uikit.TextProps{Style: uikit.TextCaption, Tone: st.tone})
-									})
-								})
-							}
-						})
-					})
-				})
+				errText := item.ErrorText
+				if errText == "" {
+					errText = item.ErrorCode
+				} else if item.ErrorCode != "" && !strings.Contains(errText, item.ErrorCode) {
+					errText = item.ErrorCode + ": " + errText
+				}
+				uikit.Banner(c, errText, uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
 			}
 		})
 	})
@@ -1191,14 +544,24 @@ func (v *View) auditDrawer(c *ui.Context, width float32) {
 	}
 }
 
+// ---------- Key, Listener, Retention & Client Config Modals ----------
+
 // OpenNewKeyModal opens the access key creation dialog with fresh grant rows.
 func (v *View) OpenNewKeyModal() {
 	grants := v.grantTemplates()
 	for i := range grants {
 		grants[i].AllowRead, grants[i].AllowWrite, grants[i].AllowExec = false, false, false
+		grants[i].SetApprovalMode("")
 	}
 	nextID := v.state.keyModal.draftID + 1
-	v.state.keyModal = mcpKeyModalDraft{draftID: nextID, Open: true, Grants: grants, UploadDirs: []string{}, DownloadDirs: []string{}}
+	v.state.keyModal = mcpKeyModalDraft{
+		draftID:      nextID,
+		Open:         true,
+		ApprovalMode: desktopmcp.ApprovalWritesAndExec,
+		Grants:       grants,
+		UploadDirs:   []string{},
+		DownloadDirs: []string{},
+	}
 }
 
 // OpenEditKeyModal opens the access key editor dialog for key id if present.
@@ -1209,9 +572,33 @@ func (v *View) OpenEditKeyModal(id string) {
 			if len(grants) == 0 {
 				grants = v.grantTemplates()
 			}
+			// Show already-authorized connections and fingerprint warnings first
+			// so editors do not need to hunt through long host lists.
+			slices.SortStableFunc(grants, func(a, b mcpKeyGrant) int {
+				rank := func(g mcpKeyGrant) int {
+					switch {
+					case !g.Warning.Empty():
+						return 0
+					case g.AllowRead || g.AllowWrite || g.AllowExec:
+						return 1
+					default:
+						return 2
+					}
+				}
+				return rank(a) - rank(b)
+			})
+			mode := k.ApprovalMode
+			if mode == "" {
+				mode = desktopmcp.ApprovalWritesAndExec
+			}
 			nextID := v.state.keyModal.draftID + 1
 			v.state.keyModal = mcpKeyModalDraft{
-				draftID: nextID, Open: true, EditingID: k.ID, Name: k.Name, Grants: grants,
+				draftID:      nextID,
+				Open:         true,
+				EditingID:    k.ID,
+				Name:         k.Name,
+				ApprovalMode: mode,
+				Grants:       grants,
 				EditingMeta:  locales.Concat(locales.Concat(locales.Raw(k.Prefix), locales.Key("messageCreated")), locales.Raw(k.CreatedAt)),
 				UploadDirs:   slices.Clone(k.UploadDirs),
 				DownloadDirs: slices.Clone(k.DownloadDirs),
@@ -1245,19 +632,14 @@ func (v *View) pickDirectory(forUpload bool) {
 	})
 }
 
-// RenderModals renders all active MCP modals. Section-scoped management modals
-// render while the MCP section is active (or when Host is nil in isolated tests);
-// the interactive approval modal always renders regardless of section.
+// RenderModals renders all active MCP modals. The interactive confirmation
+// modal renders across all sections; management modals render in SectionMCP.
 func (v *View) RenderModals(c *ui.Context) {
 	if v.HasPendingApproval() {
-		// Suspend the underlying edit form while the user reviews the queue.
 		v.renderApprovalModal(c)
 		return
 	}
 	if v.inMCPSection() {
-		v.policyModal(c)
-		v.probeModal(c)
-		v.policyDeleteModal(c)
 		v.keyModal(c)
 		v.keyConfirmModal(c)
 		v.listenModal(c)
@@ -1279,9 +661,15 @@ func (v *View) keyModal(c *ui.Context) {
 	if draft.OneTimeView {
 		title, subtitle = locales.T("messageAccessKeyCreated"), locales.T("messageThisKeyIsShownOnlyOnceCopyAndSaveItThenConfirmBelow")
 	}
+	grantedCount := 0
+	for _, g := range draft.Grants {
+		if g.AllowRead || g.AllowWrite || g.AllowExec {
+			grantedCount++
+		}
+	}
 	uikit.Modal(c.Key("mcp-key-modal"), &draft.Open, uikit.ModalProps{
 		Controller: &draft.modal, Title: title, Subtitle: subtitle, Icon: uikit.IconSVG(uikit.IconKey),
-		Width: t.Size.McpKeyModal, Disabled: v.Busy(), DismissDisabled: draft.OneTimeView && !draft.SavedConfirmed, Motion: v.motion(c),
+		Width: t.Size.McpPolicyModal, Disabled: v.Busy(), DismissDisabled: draft.OneTimeView && !draft.SavedConfirmed, Motion: v.motion(c),
 		Footer: func(parts uikit.ModalParts) {
 			uikit.ModalFooter(c).Children(func() {
 				if draft.OneTimeView {
@@ -1292,9 +680,10 @@ func (v *View) keyModal(c *ui.Context) {
 					return
 				}
 				if draft.EditingID == "" {
-					uikit.Text(c, locales.T("messageTheKeyIsShownInPlainTextOnlyOnceAfterCreationCopyAnd"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).Grow(1)
+					uikit.Text(c, locales.T("messageTheKeyIsShownInPlainTextOnlyOnceAfterCreationCopyAnd"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneTertiary}).Grow(1).MinWidth(0)
 				} else {
-					ui.Spacer(c)
+					summary := locales.Named("mcpKeyFooterSummary", "connections", grantedCount, "uploads", len(draft.UploadDirs), "downloads", len(draft.DownloadDirs))
+					uikit.Text(c, summary, uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				}
 				if uikit.Button(c, locales.T("commonCancel"), uikit.ButtonProps{}).Clicked() {
 					parts.RequestDismiss()
@@ -1321,8 +710,8 @@ func (v *View) keyModal(c *ui.Context) {
 			return
 		}
 		parts.ScrollBody("mcp-key-form", &draft.Scroll, locales.T("messageKeyAuthorizationFormScrollbar"), func() {
-			uikit.ModalBody(c).Gap(t.Space.XXL).Children(func() {
-				v.keyNameField(c, draft)
+			uikit.ModalBody(c).Gap(t.Space.XL).Children(func() {
+				v.keyBasicSection(c, draft)
 				v.keyGrantsSection(c, draft)
 				v.keyDirsSection(c, draft)
 			})
@@ -1330,7 +719,7 @@ func (v *View) keyModal(c *ui.Context) {
 	})
 }
 
-const mcpKeyFilterMin = 8
+const mcpKeyFilterMin = 4
 
 func mcpKeySectionHeader(c *ui.Context, title, description string, trailing func()) {
 	ui.Row(c).FillWidth().AlignItems(ui.End).Gap(theme.SpaceMD).Children(func() {
@@ -1344,16 +733,58 @@ func mcpKeySectionHeader(c *ui.Context, title, description string, trailing func
 	})
 }
 
-func (v *View) keyNameField(c *ui.Context, draft *mcpKeyModalDraft) {
-	ui.Column(c).FillWidth().Gap(theme.SpaceSM).Role(ui.RoleGroup).Label(locales.T("messageKeyName")).Children(func() {
-		var name ui.Element
-		uikit.Text(c, locales.T("messageKeyName"), uikit.TextProps{Style: uikit.TextLabel}).OnClick(func() { name.Focus() })
-		name = uikit.Input(c, &draft.Name, uikit.InputProps{Label: locales.T("messageKeyName"), Placeholder: locales.T("messageForExampleClaudeDesktop"), Error: draft.NameError.String(), Handle: &draft.NameHandle})
-		if name.Changed() && !draft.NameError.Empty() {
-			draft.NameError = locales.Text{}
-			c.Invalidate()
-		}
-		uikit.FieldMessage(c, locales.T("messageUseASeparateKeyForEachClientSoYouCanDisableOrRevoke"), uikit.FieldMessageProps{})
+func (v *View) keyBasicSection(c *ui.Context, draft *mcpKeyModalDraft) {
+	t := v.theme()
+	if draft.ApprovalMode == "" {
+		draft.ApprovalMode = desktopmcp.ApprovalWritesAndExec
+	}
+	modes := [...]string{desktopmcp.ApprovalWritesAndExec, desktopmcp.ApprovalAuto, desktopmcp.ApprovalAll}
+	modeIdx := slices.Index(modes[:], draft.ApprovalMode)
+	if modeIdx < 0 {
+		modeIdx = 0
+	}
+	hintText, hintTone := approvalModeHint(draft.ApprovalMode)
+
+	uikit.Inset(c, uikit.InsetProps{Raised: true}).FillWidth().Padding(0).Clip().Children(func() {
+		// Row 1: Key name
+		ui.Column(c).FillWidth().Padding(t.Space.MD).Gap(t.Space.XS).Role(ui.RoleGroup).Label(locales.T("messageKeyName")).Children(func() {
+			var name ui.Element
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.MD).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.XS).Children(func() {
+					uikit.Text(c, locales.T("messageKeyName"), uikit.TextProps{Style: uikit.TextBody}).FontWeight(t.Font.Weight.Semibold).OnClick(func() { name.Focus() })
+					uikit.Text(c, locales.T("messageUseASeparateKeyForEachClientSoYouCanDisableOrRevoke"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
+				})
+				name = uikit.Input(c, &draft.Name, uikit.InputProps{
+					Label: locales.T("messageKeyName"), Placeholder: locales.T("messageForExampleClaudeDesktop"),
+					Error: draft.NameError.String(), Handle: &draft.NameHandle,
+				}).Width(t.Size.SettingsSelect * 4 / 3).Shrink(0)
+			})
+			if name.Changed() && !draft.NameError.Empty() {
+				draft.NameError = locales.Text{}
+				c.Invalidate()
+			}
+		})
+
+		uikit.Divider(c).Background(uikit.Color(t.Color.Border.SettingsRow))
+
+		// Row 2: Key-level default confirmation mode (3-way Segmented + contextual description)
+		ui.Column(c).FillWidth().Padding(t.Space.MD).Gap(t.Space.SM).Role(ui.RoleGroup).Label(locales.T("mcpApprovalMode")).Children(func() {
+			uikit.Text(c, locales.T("mcpApprovalMode"), uikit.TextProps{Style: uikit.TextBody}).FontWeight(t.Font.Weight.Semibold)
+			uikit.Segmented(c.Key("key-approval-mode"), &modeIdx, []uikit.SegItem{
+				{Label: locales.T("mcpApprovalModeWritesAndExec"), Icon: uikit.IconShield},
+				{Label: locales.T("mcpApprovalModeAuto"), Icon: uikit.IconZap},
+				{Label: locales.T("mcpApprovalModeAll"), Icon: uikit.IconLock},
+			}, uikit.SegmentedProps{
+				Fill:   true,
+				Label:  locales.T("mcpApprovalMode"),
+				Motion: v.motion(c),
+			})
+			if modes[modeIdx] != draft.ApprovalMode {
+				draft.ApprovalMode = modes[modeIdx]
+				c.Invalidate()
+			}
+			uikit.FieldMessage(c, hintText, uikit.FieldMessageProps{Tone: hintTone})
+		})
 	})
 }
 
@@ -1368,12 +799,12 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 		}
 	}
 	ui.Column(c).FillWidth().Gap(theme.SpaceSM).Children(func() {
-		mcpKeySectionHeader(c, locales.T("messageConnectionPermissions"), locales.T("messageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies"), func() {
-			tone := uikit.ToneSecondary
+		mcpKeySectionHeader(c, locales.T("messageConnectionPermissions"), locales.T("mcpConnectionPermissionsHint"), func() {
+			tone := uikit.ToneNeutral
 			if granted > 0 {
 				tone = uikit.ToneAccent
 			}
-			uikit.Text(c, locales.Named("mcpAuthorizedConnections", "granted", granted, "total", len(draft.Grants)), uikit.TextProps{Style: uikit.TextFootnote, Tone: tone}).Shrink(0)
+			uikit.Badge(c, locales.Named("mcpAuthorizedConnections", "granted", granted, "total", len(draft.Grants)), uikit.BadgeProps{Tone: tone}).Shrink(0)
 		})
 		filtering := len(draft.Grants) > mcpKeyFilterMin
 		if filtering {
@@ -1396,14 +827,25 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 			})
 		}
 		query := strings.ToLower(strings.TrimSpace(draft.Query))
+		connModeOpts := v.connectionApprovalModeOptions(c)
 		var rows []uikit.PermissionMatrixRow
-		for _, g := range draft.Grants {
+		for idx := range draft.Grants {
+			g := draft.Grants[idx]
 			if filtering && ((draft.OnlyGranted && !draft.GrantedSnapshot[g.ConnectionID]) || (query != "" && !strings.Contains(strings.ToLower(g.Name+" "+g.Endpoint), query))) {
 				continue
 			}
+			grantIdx := idx
 			rows = append(rows, uikit.PermissionMatrixRow{
-				ID: g.ConnectionID, Name: g.Name, Protocol: g.Protocol, Endpoint: g.Endpoint, Warning: locales.FromText(g.Warning).String(), Merged: len(g.Sources),
-				SupportsFiles: g.SupportsFiles, SupportsSSH: g.SupportsSSH, AllowRead: g.AllowRead, AllowWrite: g.AllowWrite, AllowExec: g.AllowExec,
+				ID: g.ConnectionID, Name: g.Name, Protocol: g.Protocol, Endpoint: g.Endpoint,
+				Warning: locales.FromText(g.Warning).String(), Merged: len(g.Sources),
+				SupportsFiles: g.SupportsFiles, SupportsSSH: g.SupportsSSH,
+				AllowRead: g.AllowRead, AllowWrite: g.AllowWrite, AllowExec: g.AllowExec,
+				ApprovalMode:    g.ApprovalMode,
+				ApprovalOptions: connModeOpts,
+				OnApprovalMode: func(mode string) {
+					draft.Grants[grantIdx].SetApprovalMode(mode)
+					c.Invalidate()
+				},
 			})
 		}
 		empty := locales.T("messageNoMatchingConnections")
@@ -1414,6 +856,9 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 			for i := range draft.Grants {
 				if draft.Grants[i].ConnectionID == id {
 					draft.Grants[i].SetPermission(capability, enabled)
+					if !draft.Grants[i].AllowRead && !draft.Grants[i].AllowWrite && !draft.Grants[i].AllowExec {
+						draft.Grants[i].SetApprovalMode("")
+					}
 					c.Invalidate()
 					return
 				}
@@ -1432,7 +877,7 @@ func (v *View) keyGrantsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 
 func (v *View) keyDirsSection(c *ui.Context, draft *mcpKeyModalDraft) {
 	ui.Column(c).FillWidth().Gap(theme.SpaceSM).Children(func() {
-		mcpKeySectionHeader(c, locales.T("messageLocalDirectories"), locales.T("messageLimitMcpTransfersToTheseLocalDirectoriesAndTheirSubdirectoriesFilePoliciesStill"), nil)
+		mcpKeySectionHeader(c, locales.T("messageLocalDirectories"), locales.T("mcpLocalDirsHint"), nil)
 		uikit.Inset(c, uikit.InsetProps{Raised: true}).FillWidth().Padding(0).Clip().Children(func() {
 			uikit.DirectoryListEditor(c.Key("up-dirs"), draft.UploadDirs, uikit.DirectoryListEditorProps{
 				Title: locales.T("messageUploadSources"), Description: locales.T("messageLocalFilesCanBeReadFromTheseDirectoriesAndUploadedToTheRemote"),
@@ -1475,7 +920,6 @@ func (v *View) keyConfirmModal(c *ui.Context) {
 	uikit.Modal(c.Key("mcp-key-confirm"), &dlg.Open, props, func(parts uikit.ModalParts) {
 		p := uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary}
 		uikit.Text(c, locales.T("messageImmediatelyRejectSubsequentMcpRequestsUsingThisKey"), p)
-		uikit.Text(c, locales.Named("mcpCancelQueuedTasks", "count", v.queuedTasks(dlg.KeyID)), p)
 		uikit.Text(c, locales.T("messageRetainAuditHistoryAndTheKeyNameRecordedAtTheTime"), p)
 		if isRevoke {
 			uikit.Banner(c, locales.T("messageToSuspendAccessTemporarilyChooseDisableKeyPermanentRevocationCannotBeUndone"), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
@@ -1493,27 +937,6 @@ func (v *View) keyConfirmModal(c *ui.Context) {
 	})
 }
 
-func (v *View) policyDeleteModal(c *ui.Context) {
-	if !v.state.policyDelete.Open {
-		return
-	}
-	dlg := &v.state.policyDelete
-	busy := v.Busy()
-	props := v.compactModalProps(c, fmt.Sprintf(locales.T("messageDeletePolicy"), dlg.Name))
-	props.Controller = &dlg.modal
-	props.Disabled = busy
-	props.DismissDisabled = busy
-	uikit.Modal(c.Key("mcp-policy-delete"), &dlg.Open, props, func(parts uikit.ModalParts) {
-		uikit.Text(c, locales.T("messageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe"), uikit.TextProps{Style: uikit.TextSmall, Tone: uikit.ToneSecondary})
-		if !dlg.Error.Empty() {
-			uikit.Banner(c, dlg.Error.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
-		}
-		parts.ActionRow(locales.T("commonCancel"), locales.T("messageDeletePolicy2"), uikit.ButtonProps{Variant: uikit.ButtonDanger, Loading: busy, Motion: v.motion(c)}, func() {
-			v.deletePolicy(dlg.PolicyID)
-		})
-	})
-}
-
 func (v *View) listenModal(c *ui.Context) {
 	if !v.state.listenModalOpen {
 		return
@@ -1527,11 +950,11 @@ func (v *View) listenModal(c *ui.Context) {
 	uikit.Modal(c.Key("mcp-listen-modal"), &v.state.listenModalOpen, props, func(parts uikit.ModalParts) {
 		uikit.Text(c, locales.T("messageOnlyLocalListeningIsSupportedSavingAlsoUpdatesTheClientConfiguration"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		uikit.FormRow(c, locales.T("messageListeningHost"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
-			input := uikit.Input(c, &v.state.hostDraft, uikit.InputProps{Label: locales.T("messageListeningHost"), Placeholder: mcpadmin.DefaultConfig().Host, Mono: true, DeferStyle: true})
+			input := uikit.Input(c, &v.state.hostDraft, uikit.InputProps{Label: locales.T("messageListeningHost"), Placeholder: desktopmcp.DefaultConfig().Host, Mono: true, DeferStyle: true})
 			if input.Changed() {
 				v.state.listenError = locales.Text{}
 			}
-			host, code := mcpadmin.ListenerHost(v.state.hostDraft)
+			host, code := desktopmcp.ListenerHost(v.state.hostDraft)
 			listenHost = host
 			if code != "" {
 				hostError = locales.T(string(code))
@@ -1540,7 +963,7 @@ func (v *View) listenModal(c *ui.Context) {
 			return input
 		})
 		uikit.FormRow(c, locales.T("messageListeningPort"), uikit.FormRowProps{Align: uikit.RowAlignCenter}, func() ui.Element {
-			input := uikit.PortInput(c, &v.state.portDraft, uikit.InputProps{Label: locales.T("messageListeningPort"), Placeholder: strconv.Itoa(mcpadmin.DefaultConfig().Port)})
+			input := uikit.PortInput(c, &v.state.portDraft, uikit.InputProps{Label: locales.T("messageListeningPort"), Placeholder: strconv.Itoa(desktopmcp.DefaultConfig().Port)})
 			if input.Changed() {
 				v.state.listenError = locales.Text{}
 			}
@@ -1550,7 +973,7 @@ func (v *View) listenModal(c *ui.Context) {
 			uikit.Banner(c, v.state.listenError.String(), uikit.BannerProps{Tone: uikit.ToneDanger, Icon: uikit.IconSVG(uikit.IconAlertCircle)})
 		}
 		portNum, err := strconv.Atoi(v.state.portDraft)
-		valid := hostError == "" && err == nil && mcpadmin.ValidPort(portNum)
+		valid := hostError == "" && err == nil && desktopmcp.ValidPort(portNum)
 		parts.ActionRow(locales.T("commonCancel"), locales.T("messageSaveConfiguration"), uikit.ButtonProps{Variant: uikit.ButtonPrimary, Disabled: !valid, Loading: busy, Motion: v.motion(c)}, func() {
 			v.configureListener(listenHost, portNum)
 		})
@@ -1565,17 +988,19 @@ func (v *View) retentionModal(c *ui.Context) {
 	props := v.compactModalProps(c, locales.T("messageAuditRetention"))
 	props.Disabled = busy
 	uikit.Modal(c.Key("mcp-retention-modal"), &v.state.retentionOpen, props, func(parts uikit.ModalParts) {
-		uikit.Text(c, locales.T("messageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
+		uikit.Text(c, locales.T("mcpRetentionHint"), uikit.TextProps{Style: uikit.TextFootnote, Tone: uikit.ToneSecondary})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceSM).Children(func() {
 			uikit.Text(c, locales.T("messageRetentionPeriod"), uikit.TextProps{Style: uikit.TextSmall})
 			prev := v.state.retentionDays
 			uikit.FilterChip(c, locales.T("messageKeepTheLast"), &v.state.retentionDays, []uikit.Option[string]{
-				{Value: "7", Label: locales.T("messageDays")}, {Value: "30", Label: locales.T("messageDays2")}, {Value: "90", Label: locales.T("messageDays3")},
+				{Value: "7", Label: locales.T("messageDays")},
+				{Value: "30", Label: locales.T("messageDays2")},
+				{Value: "90", Label: locales.T("messageDays3")},
 			}, uikit.FilterChipProps{Motion: v.motion(c), Key: "ret-days"}).Disabled(busy)
 			if prev != v.state.retentionDays {
 				days, err := strconv.Atoi(v.state.retentionDays)
 				if err == nil {
-					v.configureBackend(func(cfg *mcpadmin.Config) { cfg.RetentionDays = days })
+					v.configureBackend(func(cfg *desktopmcp.Config) { cfg.RetentionDays = days })
 				}
 			}
 		})
@@ -1583,7 +1008,7 @@ func (v *View) retentionModal(c *ui.Context) {
 			autoPrune := v.state.autoPrune
 			if uikit.Switch(c, &autoPrune, uikit.ToggleProps{Label: locales.T("mcpAutoPrune"), Disabled: busy, Motion: v.motion(c)}).Changed() {
 				v.state.autoPrune = autoPrune
-				v.configureBackend(func(cfg *mcpadmin.Config) { cfg.AutoPrune = autoPrune })
+				v.configureBackend(func(cfg *desktopmcp.Config) { cfg.AutoPrune = autoPrune })
 			}
 			uikit.Text(c, locales.T("mcpAutoPrune"), uikit.TextProps{Style: uikit.TextSmall})
 		})
@@ -1612,40 +1037,10 @@ func (v *View) clientConfigModal(c *ui.Context) {
 	})
 }
 
-func approvalLabel(value string) (string, uikit.Tone) {
-	switch value {
-	case "pending":
-		return locales.T("mcpReviewWait"), uikit.ToneWarning
-	case "approved":
-		return locales.T("mcpApprovalPass"), uikit.ToneSuccess
-	case "denied":
-		return locales.T("mcpApprovalReject"), uikit.ToneDanger
-	case "timed_out":
-		return locales.T("mcpApprovalTimeout"), uikit.ToneWarning
-	default:
-		return locales.T("mcpApprovalWithdrawn"), uikit.ToneSecondary
-	}
-}
-
 func auditStatus(c *ui.Context, item mcpAuditItem) {
 	if item.Waiting {
 		uikit.Badge(c, locales.T("mcpReviewWait"), uikit.BadgeProps{Tone: uikit.ToneWarning, Dot: true})
 		return
 	}
 	uikit.StatusPill(c, item.Status)
-}
-
-func (v *View) auditPolicyLink(c *ui.Context, id string) {
-	for _, policy := range v.state.policies {
-		if policy.ID != id {
-			continue
-		}
-		if uikit.Button(c, locales.T("mcpGoToPolicy"), uikit.ButtonProps{Variant: uikit.ButtonPlain, Size: uikit.SizeSm, Icon: uikit.IconEdit}).Clicked() {
-			v.state.selectedPolicyID = id
-			v.loadPolicyIntoDraft(&policy)
-			v.state.policyModalOpen = true
-		}
-		return
-	}
-	uikit.Text(c, locales.T("mcpPolicyRemoved"), uikit.TextProps{Style: uikit.TextCaption, Tone: uikit.ToneSecondary})
 }

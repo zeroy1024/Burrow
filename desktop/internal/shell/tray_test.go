@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/core/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/core/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
+	desktopmcp "github.com/zeroy1024/Burrow/desktop/internal/mcp"
 	mcpview "github.com/zeroy1024/Burrow/desktop/internal/views/mcp"
 )
 
@@ -145,17 +145,17 @@ func TestTrayPanelRendersLightAndDarkThemes(t *testing.T) {
 }
 
 type stubTrayMCPController struct {
-	mcpadmin.Controller
+	desktopmcp.Controller
 	running bool
 	today   int
 	counts  [trayMCPHistoryBuckets]int
 	issues  [trayMCPHistoryBuckets]int
 }
 
-func (m stubTrayMCPController) StatusSnapshot() mcpadmin.StatusSnapshot {
-	return mcpadmin.StatusSnapshot{
+func (m stubTrayMCPController) StatusSnapshot() desktopmcp.StatusSnapshot {
+	return desktopmcp.StatusSnapshot{
 		Running: m.running,
-		Config:  mcpadmin.Config{Host: "127.0.0.1", Port: 7802},
+		Config:  desktopmcp.Config{Host: "127.0.0.1", Port: 7802},
 	}
 }
 func (m stubTrayMCPController) ApprovalCount() int   { return 0 }
@@ -163,10 +163,10 @@ func (m stubTrayMCPController) DataRevision() uint64 { return 1 }
 func (m stubTrayMCPController) CallCountSince(context.Context, time.Time) (int, error) {
 	return m.today, nil
 }
-func (m stubTrayMCPController) CallHistory(_ context.Context, start time.Time, bucket time.Duration, count int) ([]mcpadmin.CallBucket, error) {
-	out := make([]mcpadmin.CallBucket, count)
+func (m stubTrayMCPController) CallHistory(_ context.Context, start time.Time, bucket time.Duration, count int) ([]desktopmcp.CallBucket, error) {
+	out := make([]desktopmcp.CallBucket, count)
 	for i := range count {
-		out[i] = mcpadmin.CallBucket{Start: start.Add(time.Duration(i) * bucket)}
+		out[i] = desktopmcp.CallBucket{Start: start.Add(time.Duration(i) * bucket)}
 		if i < len(m.counts) {
 			out[i].Total = m.counts[i]
 			out[i].Issues = m.issues[i]

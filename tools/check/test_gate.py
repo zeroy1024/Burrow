@@ -70,13 +70,13 @@ class CommitGateTests(unittest.TestCase):
         with (
             patch.object(sys, "argv", ["gate.py", "--base", "base", "--plan"]),
             patch.object(gate.repo_rules, "revision", side_effect=["head", "base"]),
-            patch.object(gate.repo_rules, "changed_paths", return_value=["core/mcp/tools.go"]),
+            patch.object(gate.repo_rules, "changed_paths", return_value=["desktop/internal/mcp/http.go"]),
             patch.object(gate, "execute") as execute,
             redirect_stdout(StringIO()) as output,
         ):
             gate.main()
             execute.assert_not_called()
-            self.assertIn("Not run: mcp", output.getvalue())
+            self.assertIn("Not run: native, mcp", output.getvalue())
 
     def test_failed_run_keeps_remaining_layers_unexecuted(self):
         with (

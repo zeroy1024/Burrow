@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
@@ -20,13 +19,7 @@ func TestMigrationValidatesApplicationPreferences(t *testing.T) {
 		}
 	})
 
-	mcpCalled := 0
-	a := New(Capabilities{
-		ValidateMigrationMCP: func(_ context.Context, _ *store.Store) error {
-			mcpCalled++
-			return nil
-		},
-	}, DesktopProfile())
+	a := New(Capabilities{}, DesktopProfile())
 	t.Cleanup(func() { _ = a.Close() })
 
 	for _, tt := range []struct {
@@ -68,8 +61,5 @@ func TestMigrationValidatesApplicationPreferences(t *testing.T) {
 				t.Fatal("migration preflight registered the incoming theme in the running application")
 			}
 		})
-	}
-	if mcpCalled != 3 {
-		t.Fatalf("ValidateMigrationMCP called %d times, want 3 (once per valid DB)", mcpCalled)
 	}
 }

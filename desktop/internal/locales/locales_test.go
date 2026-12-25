@@ -141,8 +141,8 @@ func TestCatalogLookupHelpers(t *testing.T) {
 	if got := Key("forwardTitle").String(); got != T("forwardTitle") {
 		t.Fatalf("Key(forwardTitle) = %q, want %q", got, T("forwardTitle"))
 	}
-	if got := Named("agentSessionsSummary", "sessions", 2, "ops", 5); got == "" || got == "agentSessionsSummary" {
-		t.Fatalf("Named(agentSessionsSummary) = %q", got)
+	if got := Named("mcpAuthorizedConnections", "granted", 2, "total", 5); got == "" || got == "mcpAuthorizedConnections" {
+		t.Fatalf("Named(mcpAuthorizedConnections) = %q", got)
 	}
 	cause := errors.New("boom")
 	if err := Errf("migrationTransferHistoryInvalid", cause); !errors.Is(err, cause) {
@@ -154,12 +154,12 @@ func TestCatalogLookupHelpers(t *testing.T) {
 }
 
 func TestNamedIgnoresNonStringKeysWithoutPanicking(t *testing.T) {
-	want := Named("agentSessionsSummary", "sessions", 2, "ops", 5)
-	got := Named("agentSessionsSummary", 123, "ignored", "sessions", 2, nil, "also-ignored", "ops", 5, "dangling")
+	want := Named("mcpAuthorizedConnections", "granted", 2, "total", 5)
+	got := Named("mcpAuthorizedConnections", 123, "ignored", "granted", 2, nil, "also-ignored", "total", 5, "dangling")
 	if got != want {
 		t.Fatalf("Named with non-string keys = %q, want %q", got, want)
 	}
-	if out := Named("agentSessionsSummary", 42, "bad"); out == "" {
+	if out := Named("mcpAuthorizedConnections", 42, "bad"); out == "" {
 		t.Fatal("Named with only non-string key returned empty string")
 	}
 }
@@ -171,7 +171,7 @@ func TestErrcodeFormatterIntegrationAndLocaleSwitch(t *testing.T) {
 
 	cause := errors.New("boom")
 	staticErr := errcode.New("forwardTitle")
-	namedErr := errcode.Named("policyVia", "via", "sudo")
+	namedErr := errcode.Named("mcpPlainTextKeyName", "name", "sudo")
 	wrapErr := errcode.Wrap("wgSetup", cause)
 	fmtErr := errcode.Errorf("wgConfigLine", 7)
 	wrapfErr := errcode.Wrapf("messageUnableToReadWindowsInformation", "%s: %w", "wmi", cause)
@@ -183,7 +183,7 @@ func TestErrcodeFormatterIntegrationAndLocaleSwitch(t *testing.T) {
 	if got, want := staticErr.Error(), T("forwardTitle"); got != want {
 		t.Fatalf("zh staticErr = %q, want %q", got, want)
 	}
-	if got, want := namedErr.Error(), Named("policyVia", "via", "sudo"); got != want {
+	if got, want := namedErr.Error(), Named("mcpPlainTextKeyName", "name", "sudo"); got != want {
 		t.Fatalf("zh namedErr = %q, want %q", got, want)
 	}
 	if got, want := wrapErr.Error(), Errf("wgSetup", cause).Error(); got != want {
@@ -207,7 +207,7 @@ func TestErrcodeFormatterIntegrationAndLocaleSwitch(t *testing.T) {
 	if got, want := staticErr.Error(), T("forwardTitle"); got != want {
 		t.Fatalf("en staticErr = %q, want %q", got, want)
 	}
-	if got, want := namedErr.Error(), Named("policyVia", "via", "sudo"); got != want {
+	if got, want := namedErr.Error(), Named("mcpPlainTextKeyName", "name", "sudo"); got != want {
 		t.Fatalf("en namedErr = %q, want %q", got, want)
 	}
 	if got, want := wrapErr.Error(), Errf("wgSetup", cause).Error(); got != want {

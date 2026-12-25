@@ -212,8 +212,8 @@ func (s *Service) openFTP(ctx context.Context, scope Scope, spec EndpointSpec) (
 	}()
 
 	gatewayScope := spec.GatewayScope
-	if gatewayScope == "" && scope == ScopeMCP {
-		gatewayScope = "mcp:" + spec.ProfileID
+	if gatewayScope == "" && scope != ScopeTerminal {
+		gatewayScope = string(scope) + ":" + spec.ProfileID
 	}
 	plan, err := s.captureRoutePlan(clientCtx, spec.Route, gatewayScope)
 	if err != nil {

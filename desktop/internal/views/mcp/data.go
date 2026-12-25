@@ -2,10 +2,7 @@ package mcpview
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,21 +10,16 @@ import (
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
-	"github.com/zeroy1024/Burrow/core/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
+	desktopmcp "github.com/zeroy1024/Burrow/desktop/internal/mcp"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
 )
 
-type mcpData struct {
-	mcpadmin.Data
-	detailView *mcpAuditItem
-}
-
 func isBenignMCPError(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, mcpadmin.ErrAppUnavailable)
+	return errors.Is(err, context.Canceled) || errors.Is(err, desktopmcp.ErrAppUnavailable) || errors.Is(err, desktopmcp.ErrServiceClosed)
 }
 
-func (v *View) connections() []mcpadmin.Connection {
+func (v *View) connections() []desktopmcp.Connection {
 	if v.deps.MCP == nil {
 		return nil
 	}
@@ -63,57 +55,24 @@ func cloneMCPGrants(grants []mcpKeyGrant) []mcpKeyGrant {
 	return cloned
 }
 
-func (v *View) auditQuery() mcpadmin.AuditQuery {
-	if v.state.auditResultFilter != "policy" {
-		v.state.auditPolicyID = ""
+func (v *View) auditQuery() desktopmcp.AuditQuery {
+	return desktopmcp.AuditQuery{
+		Page:         v.state.auditPage,
+		ConnectionID: v.state.auditConnFilter,
+		KeyID:        v.state.auditKeyFilter,
+		Action:       v.state.auditTypeFilter,
+		Result:       v.state.auditResultFilter,
+		Period:       v.state.auditTimeFilter,
 	}
-	q := mcpadmin.AuditQuery{
-		Page: v.state.auditPage, ConnectionID: v.state.auditConnFilter, KeyID: v.state.auditKeyFilter,
-		PolicyID: v.state.auditPolicyID, Action: v.state.auditTypeFilter, Result: v.state.auditResultFilter,
-		Approval: v.state.auditApprovalFilter, Period: v.state.auditTimeFilter,
-	}
-	if v.state.auditDrawerOpen {
-		q.DetailID = v.state.selectedAuditID
-	}
-	return q
 }
 
-func readData(ctx context.Context, ctrl mcpadmin.Controller, query mcpadmin.AuditQuery, locale string) (mcpData, error) {
-	records, err := ctrl.ReadAdminData(ctx, query)
-	data := mcpData{Data: records}
-	if err != nil || records.Detail == nil {
-		return data, err
-	}
-	detail := records.Detail
-	var task mcpadmin.Task
-	if detail.Task != nil {
-		task = *detail.Task
-	}
-	view, err := mcpAuditView(detail.Operation, detail.Files, task, locale)
-	if err != nil {
-		return data, err
-	}
-	view.FileTotal, view.FileCounts = detail.FileTotal, detail.FileStates
-	if err := mcpAuditPayloadView(&view, detail.Operation, detail.Payload); err != nil {
-		return data, err
-	}
-	data.detailView = &view
-	return data, nil
-}
+func (v *View) applyData(data desktopmcp.AdminData, locale string) {
+	v.state.todayCalls = data.Page.TodayCalls
+	v.state.todayIssues = data.Page.TodayIssues
+	v.state.auditTotal = data.Page.Total
+	v.state.auditFiltered = data.Page.Filtered
 
-func (v *View) applyData(data mcpData, locale string) error {
-	audits := make([]mcpAuditItem, 0, len(data.Page.Operations))
-	for _, op := range data.Page.Operations {
-		view, err := mcpAuditView(op, nil, data.Page.Tasks[op.TaskID], locale)
-		if err != nil {
-			return err
-		}
-		audits = append(audits, view)
-	}
-
-	v.state.todayCalls, v.state.todayIntercepts = data.Page.TodayCalls, data.Page.TodayIntercepted
-	v.state.auditTotal, v.state.auditFiltered = data.Page.Total, data.Page.Filtered
-	v.state.keys = nil
+	v.state.keys = make([]mcpSecretKey, 0, len(data.Keys))
 	for _, key := range data.Keys {
 		grants := v.grantTemplates()
 		var summary []string
@@ -140,90 +99,166 @@ func (v *View) applyData(data mcpData, locale string) error {
 			lastUsed = localizedDate(locale, key.LastUsedAt.Local(), i18n.MediumStyle, i18n.ShortStyle)
 		}
 		v.state.keys = append(v.state.keys, mcpSecretKey{
-			ID: key.ID, Name: key.Name, Prefix: key.Prefix, State: key.State,
+			ID:            key.ID,
+			Name:          key.Name,
+			Prefix:        key.Prefix,
+			State:         key.State,
+			ApprovalMode:  key.ApprovalMode,
 			GrantsSummary: strings.Join(summary, locales.T("commonListSeparator")),
-			PolicyHint:    locales.T("messageSubjectToEnabledInterceptionPolicies"),
 			Grants:        grants,
-			UploadDirs:    key.UploadDirs, DownloadDirs: key.DownloadDirs,
-			LastUsed:  lastUsed,
-			CreatedAt: localizedDate(locale, key.CreatedAt.Local(), i18n.MediumStyle, i18n.ShortStyle),
+			UploadDirs:    slices.Clone(key.UploadDirs),
+			DownloadDirs:  slices.Clone(key.DownloadDirs),
+			LastUsed:      lastUsed,
+			CreatedAt:     localizedDate(locale, key.CreatedAt.Local(), i18n.MediumStyle, i18n.ShortStyle),
 		})
 	}
-	v.state.policies = nil
-	for _, p := range data.Policies {
-		view := mcpPolicy{
-			Effect: p.Decision(),
-			ID:     p.ID, Version: p.Version, Name: p.Name, Description: p.Description, Enabled: p.Enabled,
-			Category: p.Category, AllConnections: p.AllConnections, Connections: slices.Clone(p.ConnectionIDs),
-			AllKeys: p.AllKeys, KeyIDs: slices.Clone(p.KeyIDs), HitsSummary: "—",
-		}
-		for _, key := range data.Keys {
-			if slices.Contains(p.KeyIDs, key.ID) {
-				view.KeyNames = append(view.KeyNames, key.Name)
-			}
-		}
-		var names []string
-		seen := map[string]bool{}
-		for _, c := range data.Connections {
-			matches := slices.Contains(p.ConnectionIDs, c.ID)
-			if p.AllConnections {
-				matches = p.Category == "files" && c.Supports("read") || p.Category == "ssh" && c.Supports("exec")
-				if matches {
-					view.Connections = append(view.Connections, c.ID)
-				}
-			}
-			if matches && !seen[c.DisplayID()] {
-				seen[c.DisplayID()] = true
-				names = append(names, c.Name)
-			}
-		}
-		view.ConnSummary = strings.Join(names, ", ")
-		view.ConnSub = locales.Named("mcpSelectedConnectionsCount", "count", len(names))
-		if p.AllConnections {
-			view.ConnSummary, view.ConnSub = locales.T("messageAllConnections"), locales.T("messageIncludesConnectionsAddedLater")
-		}
-		if p.Category == "ssh" {
-			for _, r := range p.CommandRules {
-				view.CmdRules = append(view.CmdRules, mcpCommandRule{Mode: r.Mode, Pattern: r.Pattern, IgnoreCase: r.IgnoreCase})
-			}
-		} else {
-			for _, r := range p.FileRules {
-				view.FileRules = append(view.FileRules, mcpFileRule{Side: r.Side, Kind: r.Kind, Path: r.Path, IncludeSubdir: r.IncludeSubdirs, DeniedActions: r.DeniedActions})
-			}
-		}
-		if len(view.CmdRules) > 0 {
-			view.RulePrimary = view.CmdRules[0].Pattern
-		}
-		if len(view.FileRules) > 0 {
-			view.RulePrimary = view.FileRules[0].Path
-		}
-		view.RuleSub = locales.Named("mcpRuleCount", "count", len(view.CmdRules)+len(view.FileRules))
-		if slices.ContainsFunc(view.CmdRules, func(r mcpCommandRule) bool { return r.Mode == "contains" }) {
-			view.RuleSub += locales.T("messageIncludesFuzzyMatchingFalsePositivesArePossible")
-		}
-		v.state.policies = append(v.state.policies, view)
+
+	audits := make([]mcpAuditItem, 0, len(data.Page.Operations))
+	for _, op := range data.Page.Operations {
+		audits = append(audits, mcpAuditView(op, locale))
 	}
 	v.state.audits = audits
-	if data.DetailMissing {
-		v.state.selectedAuditID = ""
-		v.state.auditDrawerOpen = false
+	if v.state.selectedAuditID == "" && len(audits) > 0 {
+		v.state.selectedAuditID = audits[0].ID
 	}
-	v.state.detail = data.detailView
-	if v.state.selectedAuditID == "" && len(v.state.audits) > 0 {
-		v.state.selectedAuditID = v.state.audits[0].ID
-	}
-	return nil
 }
 
-func (v *View) connectionOptions(category int, all bool) []uikit.Option[string] {
+// visibleAudits merges active live entries at the top of page 1 and enriches
+// persisted rows with in-memory trailing live output when available.
+func (v *View) visibleAudits() []mcpAuditItem {
+	locale := v.formatLocale()
+	base := make([]mcpAuditItem, 0, len(v.state.audits)+len(v.state.liveEntries))
+	seen := make(map[string]bool, len(v.state.audits))
+
+	if v.state.auditPage <= 1 {
+		for _, entry := range v.state.liveEntries {
+			if !entry.Running || !v.liveMatchesFilters(entry) {
+				continue
+			}
+			seen[entry.OperationID] = true
+			base = append(base, liveAuditView(entry, locale))
+		}
+	}
+
+	for _, item := range v.state.audits {
+		if seen[item.ID] {
+			continue
+		}
+		if entry, ok := v.state.liveByID[item.ID]; ok {
+			item.LiveOutput = entry.Output
+			item.LiveTruncated = entry.Truncated
+			if entry.Running {
+				item.Running = true
+				item.Waiting = entry.Status == "waiting_user"
+				item.Status = mcpUIStatus(entry.Status)
+				item.EndTime = locales.T("messageInProgress")
+				item.Duration = time.Since(entry.StartedAt).Round(time.Second).String()
+			}
+		}
+		base = append(base, item)
+	}
+	return base
+}
+
+func (v *View) liveMatchesFilters(entry desktopmcp.LiveEntry) bool {
+	if v.state.auditKeyFilter != "all" && v.state.auditKeyFilter != "" && entry.KeyID != v.state.auditKeyFilter {
+		return false
+	}
+	if v.state.auditConnFilter != "all" && v.state.auditConnFilter != "" {
+		ids := desktopmcp.ConnectionFilterIDs(v.connections(), v.state.auditConnFilter)
+		if !slices.Contains(ids, entry.ConnectionID) {
+			return false
+		}
+	}
+	if v.state.auditTypeFilter != "all" && v.state.auditTypeFilter != "" && entry.Action != v.state.auditTypeFilter {
+		return false
+	}
+	if v.state.auditResultFilter != "all" && v.state.auditResultFilter != "" && v.state.auditResultFilter != "running" {
+		return false
+	}
+	return true
+}
+
+func liveAuditView(entry desktopmcp.LiveEntry, locale string) mcpAuditItem {
+	started := entry.StartedAt
+	if started.IsZero() {
+		started = time.Now()
+	}
+	endTime := locales.T("messageInProgress")
+	duration := time.Since(started).Round(time.Second).String()
+	if !entry.Running && !entry.FinishedAt.IsZero() {
+		endTime = localizedDate(locale, entry.FinishedAt.Local(), i18n.MediumStyle, i18n.MediumStyle)
+		duration = entry.FinishedAt.Sub(started).Round(time.Millisecond).String()
+	}
+	actionType := mcpActionName(entry.Action)
+	if actionType == "" {
+		actionType = entry.Action
+	}
+	return mcpAuditItem{
+		ID:            entry.OperationID,
+		KeyID:         entry.KeyID,
+		KeyName:       entry.KeyName,
+		ConnectionID:  entry.ConnectionID,
+		ConnName:      entry.ConnectionName,
+		Action:        entry.Action,
+		ActionType:    actionType,
+		Summary:       entry.Summary,
+		Time:          localizedDate(locale, started.Local(), i18n.NoStyle, i18n.MediumStyle),
+		Day:           localizedDateOptions(locale, started.Local(), i18n.DateOptions{Skeleton: "MMMd"}),
+		StartTime:     localizedDate(locale, started.Local(), i18n.MediumStyle, i18n.MediumStyle),
+		EndTime:       endTime,
+		Duration:      duration,
+		ErrorText:     entry.Error,
+		LiveOutput:    entry.Output,
+		LiveTruncated: entry.Truncated,
+		Running:       entry.Running,
+		IsCommand:     entry.Action == "ssh_exec",
+		Waiting:       entry.Status == "waiting_user",
+		Status:        mcpUIStatus(entry.Status),
+	}
+}
+
+func mcpAuditView(op desktopmcp.Operation, locale string) mcpAuditItem {
+	started := op.StartedAt
+	endTime := locales.T("messageInProgress")
+	duration := time.Since(started).Round(time.Second).String()
+	if !op.FinishedAt.IsZero() {
+		endTime = localizedDate(locale, op.FinishedAt.Local(), i18n.MediumStyle, i18n.MediumStyle)
+		duration = op.FinishedAt.Sub(started).Round(time.Millisecond).String()
+	}
+	actionType := mcpActionName(op.Action)
+	if actionType == "" {
+		actionType = op.Action
+	}
+	return mcpAuditItem{
+		ID:           op.ID,
+		KeyID:        op.KeyID,
+		KeyName:      op.KeyName,
+		ConnectionID: op.ConnectionID,
+		ConnName:     op.ConnectionName,
+		Action:       op.Action,
+		ActionType:   actionType,
+		Summary:      op.Summary,
+		Time:         localizedDate(locale, started.Local(), i18n.NoStyle, i18n.MediumStyle),
+		Day:          localizedDateOptions(locale, started.Local(), i18n.DateOptions{Skeleton: "MMMd"}),
+		StartTime:    localizedDate(locale, started.Local(), i18n.MediumStyle, i18n.MediumStyle),
+		EndTime:      endTime,
+		Duration:     duration,
+		ErrorCode:    op.ErrorCode,
+		ErrorText:    op.Error,
+		Running:      op.Status == "running" || op.Status == "waiting_user",
+		IsCommand:    op.Action == "ssh_exec",
+		Waiting:      op.Status == "waiting_user",
+		Status:       mcpUIStatus(op.Status),
+	}
+}
+
+func (v *View) connectionOptions(all bool) []uikit.Option[string] {
 	var options []uikit.Option[string]
 	if all {
 		options = append(options, uikit.Option[string]{Value: "all", Label: locales.T("messageAll")})
 	}
 	for _, c := range v.connections() {
-		if category == 0 && !c.Supports("exec") || category == 1 && !c.Supports("read") {
-			continue
-		}
 		if c.ID != c.DisplayID() {
 			continue
 		}
@@ -279,28 +314,7 @@ func (v *View) runWorkWithToast(toastOnError bool, work func() error, done func(
 	})
 }
 
-func (v *View) queuedTasks(keyID string) int {
-	if v.deps.MCP == nil {
-		return 0
-	}
-	return v.deps.MCP.QueuedTasksForKey(keyID)
-}
-
-func (v *View) pausedTasks() int {
-	if v.deps.MCP == nil {
-		return 0
-	}
-	return v.deps.MCP.StatusSnapshot().PausedTasks
-}
-
-func (v *View) firstPausedOperationID() string {
-	if v.deps.MCP == nil {
-		return ""
-	}
-	return v.deps.MCP.FirstPausedOperation()
-}
-
-func (v *View) configureBackend(update func(*mcpadmin.Config)) {
+func (v *View) configureBackend(update func(*desktopmcp.Config)) {
 	ctrl := v.deps.MCP
 	if ctrl == nil {
 		return
@@ -370,7 +384,14 @@ func (v *View) configureListener(host string, port int) {
 func (v *View) saveKey() {
 	draft := &v.state.keyModal
 	draft.NameError = locales.Text{}
-	input := mcpadmin.KeyEdit{ID: draft.EditingID, Name: draft.Name, UploadDirs: slices.Clone(draft.UploadDirs), DownloadDirs: slices.Clone(draft.DownloadDirs), Grants: cloneMCPGrants(draft.Grants)}
+	input := desktopmcp.KeyEdit{
+		ID:           draft.EditingID,
+		Name:         draft.Name,
+		ApprovalMode: draft.ApprovalMode,
+		UploadDirs:   slices.Clone(draft.UploadDirs),
+		DownloadDirs: slices.Clone(draft.DownloadDirs),
+		Grants:       cloneMCPGrants(draft.Grants),
+	}
 	var keyID, secret string
 	ctrl, ctx := v.deps.MCP, v.ctx()
 	v.runWorkWithToast(false, func() error {
@@ -393,46 +414,6 @@ func (v *View) saveKey() {
 			draft.modal.Close()
 		} else {
 			draft.GeneratedKey, draft.OneTimeView, draft.SavedConfirmed = secret, true, false
-		}
-	})
-}
-
-func (v *View) savePolicy() {
-	form := &v.state.policyDraft
-	form.NameError, form.SaveError = locales.Text{}, locales.Text{}
-	if err := mcpadmin.CheckPolicyName(form.Name); err != nil {
-		form.NameError = locales.ErrorText(err)
-		form.Scroll.ScrollTo(0, 0, v.positionAnimation(ui.Animation{}))
-		form.NameHandle.Focus()
-		return
-	}
-	draft := v.state.policyDraft
-	p := mcpadmin.Policy{
-		Effect: draft.Effect,
-		ID:     draft.EditingID, Version: draft.Version, Name: draft.Name, Description: draft.Description,
-		Enabled:  draft.Enabled,
-		Category: "files", ConnectionIDs: slices.Clone(draft.Connections), KeyIDs: slices.Clone(draft.SelectedKeys),
-	}
-	if draft.CategorySeg == 0 {
-		p.Category = "ssh"
-		for _, r := range draft.CmdRules {
-			p.CommandRules = append(p.CommandRules, mcpadmin.CommandRule{Mode: r.Mode, Pattern: r.Pattern, IgnoreCase: r.IgnoreCase})
-		}
-	} else {
-		for _, r := range draft.FileRules {
-			p.FileRules = append(p.FileRules, mcpadmin.FileRule{Side: r.Side, Kind: r.Kind, Path: r.Path, IncludeSubdirs: r.IncludeSubdir, DeniedActions: maps.Clone(r.DeniedActions)})
-		}
-	}
-	ctrl := v.deps.MCP
-	ctx := v.ctx()
-	v.runWorkWithToast(false, func() error { return ctrl.SavePolicyEdit(ctx, p) }, func(err error) {
-		if err == nil {
-			form.modal.Close()
-		} else if v.state.policyModalOpen {
-			form.SaveError = locales.ErrorText(err)
-			form.Scroll.ScrollTo(0, 0, v.positionAnimation(ui.Animation{}))
-		} else {
-			v.showErrorToast(locales.Fn("messageMcpOperationFailed"), err)
 		}
 	})
 }
@@ -462,57 +443,45 @@ func (v *View) confirmKeyState(id, state string) {
 	})
 }
 
-func (v *View) togglePolicy(id string) {
-	ctrl := v.deps.MCP
-	ctx := v.ctx()
-	for _, p := range v.state.policies {
-		if p.ID == id {
-			enabled := !p.Enabled
-			v.runWork(func() error {
-				return ctrl.SetPolicyEnabled(ctx, id, enabled)
-			}, nil)
-			return
-		}
+func approvalModeLabel(mode string) string {
+	switch mode {
+	case "":
+		return locales.T("mcpApprovalShortInherit")
+	case desktopmcp.ApprovalAuto:
+		return locales.T("mcpApprovalModeAuto")
+	case desktopmcp.ApprovalAll:
+		return locales.T("mcpApprovalModeAll")
+	default:
+		return locales.T("mcpApprovalModeWritesAndExec")
 	}
 }
 
-func (v *View) deletePolicy(id string) {
-	ctrl := v.deps.MCP
-	ctx := v.ctx()
-	v.state.policyDelete.Error = locales.Text{}
-	v.runWorkWithToast(false, func() error { return ctrl.DeletePolicy(ctx, id) }, func(err error) {
-		if err != nil {
-			if v.state.policyDelete.Open && v.state.policyDelete.PolicyID == id {
-				v.state.policyDelete.Error = locales.ErrorText(err)
-			} else {
-				v.showErrorToast(locales.Fn("messageMcpOperationFailed"), err)
-			}
-			return
-		}
-		if v.state.policyDelete.PolicyID == id {
-			v.state.policyDelete.modal.Close()
-		}
-		if v.state.selectedPolicyID == id {
-			v.state.selectedPolicyID = ""
-		}
-	})
+func approvalModeHint(mode string) (string, uikit.Tone) {
+	switch mode {
+	case desktopmcp.ApprovalAuto:
+		return locales.T("mcpApprovalHintAuto"), uikit.ToneWarning
+	case desktopmcp.ApprovalAll:
+		return locales.T("mcpApprovalHintAll"), uikit.ToneSecondary
+	default:
+		return locales.T("mcpApprovalHintWritesAndExec"), uikit.ToneSecondary
+	}
 }
 
-func (v *View) controlTask(id, action string) {
-	number, err := strconv.Atoi(id)
-	if err != nil {
-		v.showErrorToast(locales.Fn("messageInvalidTaskId"), err)
-		return
+func (v *View) connectionApprovalModeOptions(c *ui.Context) []uikit.Option[string] {
+	icon := func(name uikit.IconName) func() {
+		return func() {
+			uikit.Icon(c, name, uikit.IconProps{Size: uikit.SizeSm, Tone: uikit.ToneSecondary}).Shrink(0).PassThrough()
+		}
 	}
-	ctrl := v.deps.MCP
-	ctx := v.ctx()
-	v.runWork(func() error { return ctrl.ControlTask(ctx, number, action) }, nil)
+	return []uikit.Option[string]{
+		{Value: "", Label: locales.T("mcpApprovalShortInherit"), Leading: icon(uikit.IconLink)},
+		{Value: desktopmcp.ApprovalWritesAndExec, Label: locales.T("mcpApprovalShortWritesAndExec"), Leading: icon(uikit.IconShield)},
+		{Value: desktopmcp.ApprovalAuto, Label: locales.T("mcpApprovalShortAuto"), Leading: icon(uikit.IconZap)},
+		{Value: desktopmcp.ApprovalAll, Label: locales.T("mcpApprovalShortAll"), Leading: icon(uikit.IconLock)},
+	}
 }
 
 func mcpActionName(value string) string {
-	if strings.HasPrefix(value, "mcp.") {
-		return locales.T("messageProtocolRequest")
-	}
 	return map[string]string{
 		"connections_list": locales.T("messageConnectionDiscovery"),
 		"ssh_exec":         locales.T("messageCommandExecution"),
@@ -523,50 +492,22 @@ func mcpActionName(value string) string {
 		"files_upload":     locales.T("messageFileUpload"),
 		"files_download":   locales.T("messageFileDownload"),
 		"authentication":   locales.T("messageAuthenticationFailed"),
-		"tasks_list":       locales.T("messageTaskList"),
-		"tasks_get":        locales.T("messageTaskLookup"),
-		"tasks_cancel":     locales.T("messageTaskCancellation"),
 	}[value]
-}
-
-func mcpFileActionName(value string) string {
-	if value == "exec" {
-		return locales.T("messageCommandExecution")
-	}
-	for _, action := range uikit.DefaultFilePolicyActions() {
-		if action.ID == value {
-			return action.Label
-		}
-	}
-	return value
-}
-
-func mcpStageName(value string) string {
-	names := map[string]string{
-		"accepted": locales.T("mcpStateAccepted"), "validated": locales.T("mcpStateValidated"),
-		"queued": locales.T("messageQueued"), "running": locales.T("messageRunning"),
-		"waiting": locales.T("mcpStateWaiting"), "waiting_user": locales.T("mcpStateWaitingUser"),
-		"paused": locales.T("messagePaused"), "completed": locales.T("messageCompleted"),
-		"failed": locales.T("messageFailed"), "intercepted": locales.T("messageBlockedByPolicy"),
-		"partial_intercepted": locales.T("messagePartiallyBlocked"), "permission_denied": locales.T("messagePermissionDenied"),
-		"authentication_failed": locales.T("messageAuthenticationFailed"), "cancel_requested": locales.T("messageCancellationRequested"),
-		"cancelled": locales.T("mcpStateCancelled"), "timed_out": locales.T("mcpStateTimedOut"),
-		"interrupted": locales.T("mcpStateInterrupted"), "skipped": locales.T("mcpStateSkipped"),
-		"cleanup_pending": locales.T("mcpStateCleanupPending"), "cleaning": locales.T("mcpStateCleaning"),
-	}
-	if name, ok := names[value]; ok {
-		return name
-	}
-	return value
 }
 
 func mcpUIStatus(value string) uikit.Status {
 	statuses := map[string]uikit.Status{
-		"queued": uikit.StatusConnecting, "running": uikit.StatusRunning, "waiting": uikit.StatusRunning, "waiting_user": uikit.StatusRunning,
-		"paused": uikit.StatusPaused, "interrupted": uikit.StatusPaused, "completed": uikit.StatusDone,
-		"intercepted": uikit.StatusIntercepted, "partial_intercepted": uikit.StatusPartialIntercepted,
-		"permission_denied": uikit.StatusPermissionDenied, "authentication_failed": uikit.StatusAuthFailed,
-		"cancel_requested": uikit.StatusStopping, "cancelling": uikit.StatusStopping,
+		"running":               uikit.StatusRunning,
+		"waiting_user":          uikit.StatusRunning,
+		"completed":             uikit.StatusDone,
+		"approval_denied":       uikit.StatusPermissionDenied,
+		"permission_denied":     uikit.StatusPermissionDenied,
+		"authentication_failed": uikit.StatusAuthFailed,
+		"intercepted":           uikit.StatusIntercepted,
+		"interrupted":           uikit.StatusInterrupted,
+		"cancelled":             uikit.StatusPaused,
+		"timed_out":             uikit.StatusError,
+		"failed":                uikit.StatusError,
 	}
 	if st, ok := statuses[value]; ok {
 		return st
@@ -576,26 +517,10 @@ func mcpUIStatus(value string) uikit.Status {
 
 // AuditKeyName maps the sentinel local-user audit key name to its localized label.
 func AuditKeyName(name string) string {
-	if name == mcpadmin.LocalUserKeyName {
+	if name == desktopmcp.LocalUserKeyName {
 		return locales.T("messageBurrowLocalUser")
 	}
 	return name
-}
-
-func formatBytes(bytes int64) string {
-	const unit = 1024
-	if bytes < unit {
-		return fmt.Sprintf("%d B", bytes)
-	}
-	value, suffix := float64(bytes), "B"
-	for _, label := range []string{"KB", "MB", "GB", "TB"} {
-		value /= unit
-		suffix = label
-		if value < unit {
-			break
-		}
-	}
-	return fmt.Sprintf("%.1f %s", value, suffix)
 }
 
 func localizedDate(locale string, value time.Time, date, clock i18n.Style) string {
@@ -604,153 +529,4 @@ func localizedDate(locale string, value time.Time, date, clock i18n.Style) strin
 
 func localizedDateOptions(locale string, value time.Time, options i18n.DateOptions) string {
 	return i18n.FormatDate(locale, value, options)
-}
-
-func commandRuleError(r mcpCommandRule) string {
-	if err := mcpadmin.CheckCommandRule(r.Mode, r.Pattern, r.IgnoreCase); err != nil {
-		return locales.ErrorText(err).String()
-	}
-	return ""
-}
-
-func mcpAuditView(op mcpadmin.Operation, files []mcpadmin.FileEvent, task mcpadmin.Task, locale string) (mcpAuditItem, error) {
-	var request struct {
-		Command string `json:"command"`
-		Path    string `json:"path"`
-		Local   string `json:"local_path"`
-	}
-	if err := json.Unmarshal(op.Request, &request); err != nil {
-		return mcpAuditItem{}, err
-	}
-	var target mcpadmin.Connection
-	if err := json.Unmarshal(op.Target, &target); err != nil {
-		return mcpAuditItem{}, err
-	}
-	view := mcpAuditItem{
-		Action: op.Action, ID: op.ID, KeyID: op.KeyID, KeyName: op.KeyName, ConnectionID: op.ConnectionID,
-		Time:     localizedDate(locale, op.StartedAt.Local(), i18n.NoStyle, i18n.MediumStyle),
-		Day:      localizedDateOptions(locale, op.StartedAt.Local(), i18n.DateOptions{Skeleton: "MMMd"}),
-		ConnName: target.Name, ConnHost: target.Host, ConnPort: strconv.Itoa(target.Port), ConnUser: target.User,
-		ConnProtocol: strings.ToUpper(target.Protocol), ActionType: mcpActionName(op.Action), Status: mcpUIStatus(op.Status),
-		StartTime: localizedDate(locale, op.StartedAt.Local(), i18n.MediumStyle, i18n.MediumStyle), EndTime: locales.T("messageInProgress"), IsCommand: op.Action == "ssh_exec",
-		CommandText: request.Command, RemotePath: request.Path, LocalPath: request.Local, OutputStatus: op.Error, Summary: request.Path,
-	}
-	if view.ActionType == "" {
-		view.ActionType = locales.T("messageManagementOperation")
-	}
-	if view.IsCommand {
-		view.Summary = strings.Join(strings.Fields(request.Command), " ")
-	} else if strings.HasPrefix(op.Action, "mcp.") {
-		view.Summary = strings.TrimPrefix(op.Action, "mcp.")
-	}
-	if !op.FinishedAt.IsZero() {
-		view.EndTime = localizedDate(locale, op.FinishedAt.Local(), i18n.MediumStyle, i18n.MediumStyle)
-		view.Duration = op.FinishedAt.Sub(op.StartedAt).Round(time.Millisecond).String()
-	} else {
-		view.Duration = time.Since(op.StartedAt).Round(time.Second).String()
-	}
-	var result struct {
-		ExitCode  *int `json:"exit_code"`
-		Stdout    int  `json:"stdout_bytes"`
-		Stderr    int  `json:"stderr_bytes"`
-		Truncated bool `json:"truncated"`
-	}
-	if err := json.Unmarshal(op.Result, &result); err != nil {
-		return view, err
-	}
-	view.ExitCodeText = locales.T("messageUnknownOrNotExecuted")
-	if result.ExitCode != nil {
-		view.ExitCodeText = strconv.Itoa(*result.ExitCode)
-	}
-	if view.IsCommand && op.Error == "" {
-		view.OutputStatus = locales.Named("mcpOutputSummary", "stdout", formatBytes(int64(result.Stdout)), "stderr", formatBytes(int64(result.Stderr)), "truncated", strconv.FormatBool(result.Truncated))
-	}
-	for _, event := range op.Timeline {
-		stage, tone := mcpStageName(event.Stage), uikit.ToneSecondary
-		if event.Approval != "" {
-			stage, tone = approvalLabel(event.Approval)
-		}
-		view.Timeline = append(view.Timeline, uikit.TimelineItem{
-			Stage: stage, Detail: event.Detail,
-			Time: localizedDate(locale, event.At.Local(), i18n.NoStyle, i18n.MediumStyle),
-			Tone: tone,
-		})
-	}
-	timings := mcpadmin.ComputeAuditTimings(op, time.Now())
-	view.Waiting = timings.Waiting
-	view.Approval = timings.Approval
-	if timings.Approval != "" {
-		view.ApprovalTime = timings.ApprovalWait.Round(time.Millisecond).String()
-		view.ProcessingTime = timings.ProcessingTime.Round(time.Millisecond).String()
-	}
-	for i, h := range op.Hits {
-		category := locales.T("messageFilePolicy")
-		if h.Category == "ssh" {
-			category = locales.T("messageCommandPolicy")
-		}
-		view.PolicyHits = append(view.PolicyHits, mcpPolicyHitSnapshot{
-			PolicyID: h.PolicyID, PolicyName: h.Name, Category: category, Version: h.Version,
-			RuleSummary: h.Rule, Action: h.Action, Effect: h.Effect,
-			HitCountText: fmt.Sprintf(locales.T("messageMatchOf"), i+1, len(op.Hits)),
-		})
-	}
-	for _, f := range mcpadmin.DeduplicateFileEvents(files) {
-		state := map[string]string{"completed": "ok", "intercepted": "intercepted", "failed": "failed", "skipped": "skipped", "running": "pending", "pending": "pending", "interrupted": "pending"}[f.Status]
-		view.Files = append(view.Files, mcpAuditFileItem{Path: f.Path, State: state, Size: formatBytes(f.Bytes), PolicyTag: mcpFileActionName(f.Action)})
-	}
-	if task.ID > 0 {
-		fraction := float32(0)
-		if task.Total > 0 {
-			fraction = float32(task.Done) / float32(task.Total)
-		}
-		view.Task = &mcpAuditTask{
-			ID: strconv.Itoa(task.ID), Title: view.ActionType + " → " + target.Name,
-			Subtitle: mcpStageName(task.State), Transferred: formatBytes(task.Done), Total: formatBytes(task.Total), Fraction: fraction,
-			Paused:        task.State == "paused" || task.State == "interrupted" || task.State == "failed" || task.State == "intercepted" || task.State == "partial_intercepted",
-			CancelRequest: task.State == "cancel_requested" || task.State == "cancelled" || task.State == "completed",
-		}
-		if op.Action == "files_write" {
-			view.Task.CleanupOnly = true
-			view.Task.Title = locales.T("messageOwnedTemporaryFileCleanup") + target.Name
-			view.Task.Subtitle = map[string]string{"cleanup_pending": locales.T("messageWaitingForAManualCleanupRetry"), "cleaning": locales.T("messageCleaningUp"), "completed": locales.T("messageCleanupComplete")}[task.State]
-			view.Task.Paused = task.State == "cleanup_pending"
-			view.Task.CancelRequest = task.State != "cleanup_pending"
-		}
-		if task.State == "waiting_user" && len(op.Timeline) > 0 {
-			view.Task.WaitingPrompt = locales.T("messageWaitingForUser") + op.Timeline[len(op.Timeline)-1].Detail
-		}
-		view.TransferStat = formatBytes(task.Done) + " / " + formatBytes(task.Total)
-	}
-	return view, nil
-}
-
-func mcpAuditPayloadView(view *mcpAuditItem, op mcpadmin.Operation, payload *mcpadmin.AuditPayload) error {
-	view.DetailLoaded = true
-	parsed, err := mcpadmin.ParseAuditPayload(op, payload)
-	if err != nil {
-		return err
-	}
-	view.PayloadSaved = parsed.PayloadSaved
-	view.ResponseSaved = parsed.ResponseSaved
-	view.ResponseTruncated = parsed.ResponseTruncated
-	view.FileBodyOmitted = parsed.FileBodyOmitted
-	view.RequestJSON = parsed.RequestJSON
-	view.ResponseJSON = parsed.ResponseJSON
-	if view.IsCommand && view.CommandText == "" && parsed.CommandText != "" {
-		view.CommandText = parsed.CommandText
-	}
-	view.Stdout, view.Stderr = parsed.Stdout, parsed.Stderr
-	for _, evidence := range parsed.HitEvidence {
-		for i := range view.PolicyHits {
-			hit := &view.PolicyHits[i]
-			if hit.PolicyID != evidence.PolicyID || hit.Version != evidence.Version ||
-				hit.RuleSummary != evidence.Rule || hit.Action != evidence.Action {
-				continue
-			}
-			hit.MatchSaved = true
-			hit.MatchText, hit.MatchContext = evidence.Matched, evidence.Context
-			hit.MatchVia, hit.MatchFallback = evidence.Via, evidence.Fallback
-		}
-	}
-	return nil
 }

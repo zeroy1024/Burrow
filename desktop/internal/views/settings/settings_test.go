@@ -61,7 +61,6 @@ func (s *stubShell) ShowToast(t desktophost.Toast) {
 
 func (s *stubShell) OpenHostSession(string)            {}
 func (s *stubShell) OpenFileSession(string)            {}
-func (s *stubShell) RevealAgentSession(string)         {}
 func (s *stubShell) SwitchSection(desktophost.Section) {}
 func (s *stubShell) CurrentSection() desktophost.Section {
 	return desktophost.SectionSettings

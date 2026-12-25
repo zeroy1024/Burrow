@@ -1092,274 +1092,6 @@ func (msgs Messages) SshLegacyAlgorithmsHelp() string {
 	return Catalog.Format(msgs.locale, "sshLegacyAlgorithmsHelp", nil)
 }
 
-// AgentSessionDropped says "已省略较早的 %d 行"
-// in the language the app shows.
-func AgentSessionDropped() string { return In(i18n.Locale()).AgentSessionDropped() }
-
-// AgentSessionDropped says "已省略较早的 %d 行"
-// in the language of msgs.
-func (msgs Messages) AgentSessionDropped() string {
-	return Catalog.Format(msgs.locale, "agentSessionDropped", nil)
-}
-
-// AgentSessionExpandAll says "展开全部（{count} 行）"
-// in the language the app shows.
-func AgentSessionExpandAll(count int) string { return In(i18n.Locale()).AgentSessionExpandAll(count) }
-
-// AgentSessionExpandAll says "展开全部（{count} 行）"
-// in the language of msgs.
-func (msgs Messages) AgentSessionExpandAll(count int) string {
-	return Catalog.Format(msgs.locale, "agentSessionExpandAll", map[string]any{"count": count})
-}
-
-// AgentSessionCollapse says "收起"
-// in the language the app shows.
-func AgentSessionCollapse() string { return In(i18n.Locale()).AgentSessionCollapse() }
-
-// AgentSessionCollapse says "收起"
-// in the language of msgs.
-func (msgs Messages) AgentSessionCollapse() string {
-	return Catalog.Format(msgs.locale, "agentSessionCollapse", nil)
-}
-
-// AgentSessionCollapsedLines says "已折叠 {count} 行"
-// in the language the app shows.
-func AgentSessionCollapsedLines(count int) string {
-	return In(i18n.Locale()).AgentSessionCollapsedLines(count)
-}
-
-// AgentSessionCollapsedLines says "已折叠 {count} 行"
-// in the language of msgs.
-func (msgs Messages) AgentSessionCollapsedLines(count int) string {
-	return Catalog.Format(msgs.locale, "agentSessionCollapsedLines", map[string]any{"count": count})
-}
-
-// AgentSessionInput says "输入"
-// in the language the app shows.
-func AgentSessionInput() string { return In(i18n.Locale()).AgentSessionInput() }
-
-// AgentSessionInput says "输入"
-// in the language of msgs.
-func (msgs Messages) AgentSessionInput() string {
-	return Catalog.Format(msgs.locale, "agentSessionInput", nil)
-}
-
-// AgentSessionOutput says "输出"
-// in the language the app shows.
-func AgentSessionOutput() string { return In(i18n.Locale()).AgentSessionOutput() }
-
-// AgentSessionOutput says "输出"
-// in the language of msgs.
-func (msgs Messages) AgentSessionOutput() string {
-	return Catalog.Format(msgs.locale, "agentSessionOutput", nil)
-}
-
-// TrayAgentSessions says "AI 会话"
-// in the language the app shows.
-func TrayAgentSessions() string { return In(i18n.Locale()).TrayAgentSessions() }
-
-// TrayAgentSessions says "AI 会话"
-// in the language of msgs.
-func (msgs Messages) TrayAgentSessions() string {
-	return Catalog.Format(msgs.locale, "trayAgentSessions", nil)
-}
-
-// AgentSessionView says "查看 AI 会话"
-// in the language the app shows.
-func AgentSessionView() string { return In(i18n.Locale()).AgentSessionView() }
-
-// AgentSessionView says "查看 AI 会话"
-// in the language of msgs.
-func (msgs Messages) AgentSessionView() string {
-	return Catalog.Format(msgs.locale, "agentSessionView", nil)
-}
-
-// AgentSessionReadOnly says "AI 会话 · 只读"
-// in the language the app shows.
-func AgentSessionReadOnly() string { return In(i18n.Locale()).AgentSessionReadOnly() }
-
-// AgentSessionReadOnly says "AI 会话 · 只读"
-// in the language of msgs.
-func (msgs Messages) AgentSessionReadOnly() string {
-	return Catalog.Format(msgs.locale, "agentSessionReadOnly", nil)
-}
-
-// AgentSessionOperatedBy says "由 %s 操作"
-// in the language the app shows.
-func AgentSessionOperatedBy() string { return In(i18n.Locale()).AgentSessionOperatedBy() }
-
-// AgentSessionOperatedBy says "由 %s 操作"
-// in the language of msgs.
-func (msgs Messages) AgentSessionOperatedBy() string {
-	return Catalog.Format(msgs.locale, "agentSessionOperatedBy", nil)
-}
-
-// AgentSessionExit says "退出码 %d"
-// in the language the app shows.
-func AgentSessionExit() string { return In(i18n.Locale()).AgentSessionExit() }
-
-// AgentSessionExit says "退出码 %d"
-// in the language of msgs.
-func (msgs Messages) AgentSessionExit() string {
-	return Catalog.Format(msgs.locale, "agentSessionExit", nil)
-}
-
-// AgentSessionsEmptyTitle says "还没有 AI 会话"
-// in the language the app shows.
-func AgentSessionsEmptyTitle() string { return In(i18n.Locale()).AgentSessionsEmptyTitle() }
-
-// AgentSessionsEmptyTitle says "还没有 AI 会话"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsEmptyTitle() string {
-	return Catalog.Format(msgs.locale, "agentSessionsEmptyTitle", nil)
-}
-
-// AgentSessionsEmptyDetail says "当 AI agent 通过 MCP …"
-// in the language the app shows.
-func AgentSessionsEmptyDetail() string { return In(i18n.Locale()).AgentSessionsEmptyDetail() }
-
-// AgentSessionsEmptyDetail says "当 AI agent 通过 MCP …"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsEmptyDetail() string {
-	return Catalog.Format(msgs.locale, "agentSessionsEmptyDetail", nil)
-}
-
-// AgentSessionsAllActivity says "全部实时动态"
-// in the language the app shows.
-func AgentSessionsAllActivity() string { return In(i18n.Locale()).AgentSessionsAllActivity() }
-
-// AgentSessionsAllActivity says "全部实时动态"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsAllActivity() string {
-	return Catalog.Format(msgs.locale, "agentSessionsAllActivity", nil)
-}
-
-// AgentSessionsViewAudit says "查看关联审计"
-// in the language the app shows.
-func AgentSessionsViewAudit() string { return In(i18n.Locale()).AgentSessionsViewAudit() }
-
-// AgentSessionsViewAudit says "查看关联审计"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsViewAudit() string {
-	return Catalog.Format(msgs.locale, "agentSessionsViewAudit", nil)
-}
-
-// AgentSessionsClearIdle says "清除空闲会话"
-// in the language the app shows.
-func AgentSessionsClearIdle() string { return In(i18n.Locale()).AgentSessionsClearIdle() }
-
-// AgentSessionsClearIdle says "清除空闲会话"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsClearIdle() string {
-	return Catalog.Format(msgs.locale, "agentSessionsClearIdle", nil)
-}
-
-// AgentSessionsClearRecord says "清除记录"
-// in the language the app shows.
-func AgentSessionsClearRecord() string { return In(i18n.Locale()).AgentSessionsClearRecord() }
-
-// AgentSessionsClearRecord says "清除记录"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsClearRecord() string {
-	return Catalog.Format(msgs.locale, "agentSessionsClearRecord", nil)
-}
-
-// AgentSessionsOpenInMcp says "在 MCP 中查看"
-// in the language the app shows.
-func AgentSessionsOpenInMcp() string { return In(i18n.Locale()).AgentSessionsOpenInMcp() }
-
-// AgentSessionsOpenInMcp says "在 MCP 中查看"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsOpenInMcp() string {
-	return Catalog.Format(msgs.locale, "agentSessionsOpenInMcp", nil)
-}
-
-// AgentSessionsListLabel says "AI 会话列表"
-// in the language the app shows.
-func AgentSessionsListLabel() string { return In(i18n.Locale()).AgentSessionsListLabel() }
-
-// AgentSessionsListLabel says "AI 会话列表"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsListLabel() string {
-	return Catalog.Format(msgs.locale, "agentSessionsListLabel", nil)
-}
-
-// AgentSessionsScrollbar says "AI 会话列表滚动条"
-// in the language the app shows.
-func AgentSessionsScrollbar() string { return In(i18n.Locale()).AgentSessionsScrollbar() }
-
-// AgentSessionsScrollbar says "AI 会话列表滚动条"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsScrollbar() string {
-	return Catalog.Format(msgs.locale, "agentSessionsScrollbar", nil)
-}
-
-// AgentSessionsRunningCount says "AI 会话 · {count} 项运行中"
-// in the language the app shows.
-func AgentSessionsRunningCount(count int) string {
-	return In(i18n.Locale()).AgentSessionsRunningCount(count)
-}
-
-// AgentSessionsRunningCount says "AI 会话 · {count} 项运行中"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsRunningCount(count int) string {
-	return Catalog.Format(msgs.locale, "agentSessionsRunningCount", map[string]any{"count": count})
-}
-
-// AgentSessionsTotalCount says "AI 会话 · {count} 个会话"
-// in the language the app shows.
-func AgentSessionsTotalCount(count int) string {
-	return In(i18n.Locale()).AgentSessionsTotalCount(count)
-}
-
-// AgentSessionsTotalCount says "AI 会话 · {count} 个会话"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsTotalCount(count int) string {
-	return Catalog.Format(msgs.locale, "agentSessionsTotalCount", map[string]any{"count": count})
-}
-
-// AgentSessionsOpCount says "{count} 次操作"
-// in the language the app shows.
-func AgentSessionsOpCount(count int) string { return In(i18n.Locale()).AgentSessionsOpCount(count) }
-
-// AgentSessionsOpCount says "{count} 次操作"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsOpCount(count int) string {
-	return Catalog.Format(msgs.locale, "agentSessionsOpCount", map[string]any{"count": count})
-}
-
-// AgentSessionsReadOnlyBadge says "只读"
-// in the language the app shows.
-func AgentSessionsReadOnlyBadge() string { return In(i18n.Locale()).AgentSessionsReadOnlyBadge() }
-
-// AgentSessionsReadOnlyBadge says "只读"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsReadOnlyBadge() string {
-	return Catalog.Format(msgs.locale, "agentSessionsReadOnlyBadge", nil)
-}
-
-// AgentSessionsRecent says "近期会话"
-// in the language the app shows.
-func AgentSessionsRecent() string { return In(i18n.Locale()).AgentSessionsRecent() }
-
-// AgentSessionsRecent says "近期会话"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsRecent() string {
-	return Catalog.Format(msgs.locale, "agentSessionsRecent", nil)
-}
-
-// AgentSessionsSummary says "{sessions} 个会话 · {ops} 次操作"
-// in the language the app shows.
-func AgentSessionsSummary(sessions int, ops int) string {
-	return In(i18n.Locale()).AgentSessionsSummary(sessions, ops)
-}
-
-// AgentSessionsSummary says "{sessions} 个会话 · {ops} 次操作"
-// in the language of msgs.
-func (msgs Messages) AgentSessionsSummary(sessions int, ops int) string {
-	return Catalog.Format(msgs.locale, "agentSessionsSummary", map[string]any{"sessions": sessions, "ops": ops})
-}
-
 // MessageBits says "%s · %d 位"
 // in the language the app shows.
 func MessageBits() string { return In(i18n.Locale()).MessageBits() }
@@ -7650,30 +7382,6 @@ func (msgs Messages) MessageExceededTheCollectionLimit() string {
 	return Catalog.Format(msgs.locale, "messageExceededTheCollectionLimit", nil)
 }
 
-// MessageTemporaryFileAwaitingCleanupAfterWriting says "写入后的临时文件等待清理："
-// in the language the app shows.
-func MessageTemporaryFileAwaitingCleanupAfterWriting() string {
-	return In(i18n.Locale()).MessageTemporaryFileAwaitingCleanupAfterWriting()
-}
-
-// MessageTemporaryFileAwaitingCleanupAfterWriting says "写入后的临时文件等待清理："
-// in the language of msgs.
-func (msgs Messages) MessageTemporaryFileAwaitingCleanupAfterWriting() string {
-	return Catalog.Format(msgs.locale, "messageTemporaryFileAwaitingCleanupAfterWriting", nil)
-}
-
-// MessageAnOwnedTemporaryFileStillNeedsCleanupACleanupTaskHasBeenSaved says "自有临时文件尚未清理，已保存关联清理任务，可在审计详情中重试清理"
-// in the language the app shows.
-func MessageAnOwnedTemporaryFileStillNeedsCleanupACleanupTaskHasBeenSaved() string {
-	return In(i18n.Locale()).MessageAnOwnedTemporaryFileStillNeedsCleanupACleanupTaskHasBeenSaved()
-}
-
-// MessageAnOwnedTemporaryFileStillNeedsCleanupACleanupTaskHasBeenSaved says "自有临时文件尚未清理，已保存关联清理任务，可在审计详情中重试清理"
-// in the language of msgs.
-func (msgs Messages) MessageAnOwnedTemporaryFileStillNeedsCleanupACleanupTaskHasBeenSaved() string {
-	return Catalog.Format(msgs.locale, "messageAnOwnedTemporaryFileStillNeedsCleanupACleanupTaskHasBeenSaved", nil)
-}
-
 // MessageTheTransferQueueIsUnavailableOrAtCapacity says "传输队列不可用或已达到容量限制"
 // in the language the app shows.
 func MessageTheTransferQueueIsUnavailableOrAtCapacity() string {
@@ -7684,18 +7392,6 @@ func MessageTheTransferQueueIsUnavailableOrAtCapacity() string {
 // in the language of msgs.
 func (msgs Messages) MessageTheTransferQueueIsUnavailableOrAtCapacity() string {
 	return Catalog.Format(msgs.locale, "messageTheTransferQueueIsUnavailableOrAtCapacity", nil)
-}
-
-// MessageTheMcpServiceIsOffThisTaskCannotBeResumed says "MCP 服务未开启，不能继续任务"
-// in the language the app shows.
-func MessageTheMcpServiceIsOffThisTaskCannotBeResumed() string {
-	return In(i18n.Locale()).MessageTheMcpServiceIsOffThisTaskCannotBeResumed()
-}
-
-// MessageTheMcpServiceIsOffThisTaskCannotBeResumed says "MCP 服务未开启，不能继续任务"
-// in the language of msgs.
-func (msgs Messages) MessageTheMcpServiceIsOffThisTaskCannotBeResumed() string {
-	return Catalog.Format(msgs.locale, "messageTheMcpServiceIsOffThisTaskCannotBeResumed", nil)
 }
 
 // MessageConnectionDetailsChangedAndThePreviousGrantIsInvalidSelectPermissionsAgainAnd says "连接信息已变更，原授权已失效；请重新选择权限并保存确认"
@@ -7732,26 +7428,6 @@ func MessageUnableToStartTheMcpService() string {
 // in the language of msgs.
 func (msgs Messages) MessageUnableToStartTheMcpService() string {
 	return Catalog.Format(msgs.locale, "messageUnableToStartTheMcpService", nil)
-}
-
-// MessagePolicyManagement says "策略管理"
-// in the language the app shows.
-func MessagePolicyManagement() string { return In(i18n.Locale()).MessagePolicyManagement() }
-
-// MessagePolicyManagement says "策略管理"
-// in the language of msgs.
-func (msgs Messages) MessagePolicyManagement() string {
-	return Catalog.Format(msgs.locale, "messagePolicyManagement", nil)
-}
-
-// MessageProtocolRequest says "协议请求"
-// in the language the app shows.
-func MessageProtocolRequest() string { return In(i18n.Locale()).MessageProtocolRequest() }
-
-// MessageProtocolRequest says "协议请求"
-// in the language of msgs.
-func (msgs Messages) MessageProtocolRequest() string {
-	return Catalog.Format(msgs.locale, "messageProtocolRequest", nil)
 }
 
 // MessageUnableToReadMcpConnections says "读取 MCP 连接失败"
@@ -7828,64 +7504,6 @@ func (msgs Messages) MessageNeverUsed() string {
 	return Catalog.Format(msgs.locale, "messageNeverUsed", nil)
 }
 
-// MessageSubjectToEnabledInterceptionPolicies says "受已启用的访问策略约束"
-// in the language the app shows.
-func MessageSubjectToEnabledInterceptionPolicies() string {
-	return In(i18n.Locale()).MessageSubjectToEnabledInterceptionPolicies()
-}
-
-// MessageSubjectToEnabledInterceptionPolicies says "受已启用的访问策略约束"
-// in the language of msgs.
-func (msgs Messages) MessageSubjectToEnabledInterceptionPolicies() string {
-	return Catalog.Format(msgs.locale, "messageSubjectToEnabledInterceptionPolicies", nil)
-}
-
-// MessageAllConnections says "全部连接"
-// in the language the app shows.
-func MessageAllConnections() string { return In(i18n.Locale()).MessageAllConnections() }
-
-// MessageAllConnections says "全部连接"
-// in the language of msgs.
-func (msgs Messages) MessageAllConnections() string {
-	return Catalog.Format(msgs.locale, "messageAllConnections", nil)
-}
-
-// MessageIncludesConnectionsAddedLater says "含后续新增连接"
-// in the language the app shows.
-func MessageIncludesConnectionsAddedLater() string {
-	return In(i18n.Locale()).MessageIncludesConnectionsAddedLater()
-}
-
-// MessageIncludesConnectionsAddedLater says "含后续新增连接"
-// in the language of msgs.
-func (msgs Messages) MessageIncludesConnectionsAddedLater() string {
-	return Catalog.Format(msgs.locale, "messageIncludesConnectionsAddedLater", nil)
-}
-
-// MessageIncludesFuzzyMatchingFalsePositivesArePossible says " · 含模糊匹配，可能误报"
-// in the language the app shows.
-func MessageIncludesFuzzyMatchingFalsePositivesArePossible() string {
-	return In(i18n.Locale()).MessageIncludesFuzzyMatchingFalsePositivesArePossible()
-}
-
-// MessageIncludesFuzzyMatchingFalsePositivesArePossible says " · 含模糊匹配，可能误报"
-// in the language of msgs.
-func (msgs Messages) MessageIncludesFuzzyMatchingFalsePositivesArePossible() string {
-	return Catalog.Format(msgs.locale, "messageIncludesFuzzyMatchingFalsePositivesArePossible", nil)
-}
-
-// MessageUnableToParseMcpAuditData says "解析 MCP 审计失败"
-// in the language the app shows.
-func MessageUnableToParseMcpAuditData() string {
-	return In(i18n.Locale()).MessageUnableToParseMcpAuditData()
-}
-
-// MessageUnableToParseMcpAuditData says "解析 MCP 审计失败"
-// in the language of msgs.
-func (msgs Messages) MessageUnableToParseMcpAuditData() string {
-	return Catalog.Format(msgs.locale, "messageUnableToParseMcpAuditData", nil)
-}
-
 // MessageMcpUnavailable says "MCP 不可用"
 // in the language the app shows.
 func MessageMcpUnavailable() string { return In(i18n.Locale()).MessageMcpUnavailable() }
@@ -7950,38 +7568,6 @@ func MessageInvalidRetentionPeriod() string { return In(i18n.Locale()).MessageIn
 // in the language of msgs.
 func (msgs Messages) MessageInvalidRetentionPeriod() string {
 	return Catalog.Format(msgs.locale, "messageInvalidRetentionPeriod", nil)
-}
-
-// MessageEnterAPolicyName says "请输入策略名称"
-// in the language the app shows.
-func MessageEnterAPolicyName() string { return In(i18n.Locale()).MessageEnterAPolicyName() }
-
-// MessageEnterAPolicyName says "请输入策略名称"
-// in the language of msgs.
-func (msgs Messages) MessageEnterAPolicyName() string {
-	return Catalog.Format(msgs.locale, "messageEnterAPolicyName", nil)
-}
-
-// MessageThePolicyNameIsTooLongUseNoMoreThanBytes says "策略名称过长，请缩短后重试（最多 200 字节）"
-// in the language the app shows.
-func MessageThePolicyNameIsTooLongUseNoMoreThanBytes() string {
-	return In(i18n.Locale()).MessageThePolicyNameIsTooLongUseNoMoreThanBytes()
-}
-
-// MessageThePolicyNameIsTooLongUseNoMoreThanBytes says "策略名称过长，请缩短后重试（最多 200 字节）"
-// in the language of msgs.
-func (msgs Messages) MessageThePolicyNameIsTooLongUseNoMoreThanBytes() string {
-	return Catalog.Format(msgs.locale, "messageThePolicyNameIsTooLongUseNoMoreThanBytes", nil)
-}
-
-// MessageInvalidTaskId says "无效的任务标识"
-// in the language the app shows.
-func MessageInvalidTaskId() string { return In(i18n.Locale()).MessageInvalidTaskId() }
-
-// MessageInvalidTaskId says "无效的任务标识"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidTaskId() string {
-	return Catalog.Format(msgs.locale, "messageInvalidTaskId", nil)
 }
 
 // MessageConnectionDiscovery says "连接发现"
@@ -8064,414 +7650,6 @@ func (msgs Messages) MessageFileDownload() string {
 	return Catalog.Format(msgs.locale, "messageFileDownload", nil)
 }
 
-// MessageTaskList says "任务列表"
-// in the language the app shows.
-func MessageTaskList() string { return In(i18n.Locale()).MessageTaskList() }
-
-// MessageTaskList says "任务列表"
-// in the language of msgs.
-func (msgs Messages) MessageTaskList() string {
-	return Catalog.Format(msgs.locale, "messageTaskList", nil)
-}
-
-// MessageTaskLookup says "任务查询"
-// in the language the app shows.
-func MessageTaskLookup() string { return In(i18n.Locale()).MessageTaskLookup() }
-
-// MessageTaskLookup says "任务查询"
-// in the language of msgs.
-func (msgs Messages) MessageTaskLookup() string {
-	return Catalog.Format(msgs.locale, "messageTaskLookup", nil)
-}
-
-// MessageTaskCancellation says "任务取消"
-// in the language the app shows.
-func MessageTaskCancellation() string { return In(i18n.Locale()).MessageTaskCancellation() }
-
-// MessageTaskCancellation says "任务取消"
-// in the language of msgs.
-func (msgs Messages) MessageTaskCancellation() string {
-	return Catalog.Format(msgs.locale, "messageTaskCancellation", nil)
-}
-
-// MessageManagementOperation says "管理操作"
-// in the language the app shows.
-func MessageManagementOperation() string { return In(i18n.Locale()).MessageManagementOperation() }
-
-// MessageManagementOperation says "管理操作"
-// in the language of msgs.
-func (msgs Messages) MessageManagementOperation() string {
-	return Catalog.Format(msgs.locale, "messageManagementOperation", nil)
-}
-
-// MessageUnknownOrNotExecuted says "—（未知或未执行）"
-// in the language the app shows.
-func MessageUnknownOrNotExecuted() string { return In(i18n.Locale()).MessageUnknownOrNotExecuted() }
-
-// MessageUnknownOrNotExecuted says "—（未知或未执行）"
-// in the language of msgs.
-func (msgs Messages) MessageUnknownOrNotExecuted() string {
-	return Catalog.Format(msgs.locale, "messageUnknownOrNotExecuted", nil)
-}
-
-// MessageFilePolicy says "文件策略"
-// in the language the app shows.
-func MessageFilePolicy() string { return In(i18n.Locale()).MessageFilePolicy() }
-
-// MessageFilePolicy says "文件策略"
-// in the language of msgs.
-func (msgs Messages) MessageFilePolicy() string {
-	return Catalog.Format(msgs.locale, "messageFilePolicy", nil)
-}
-
-// MessageCommandPolicy says "命令策略"
-// in the language the app shows.
-func MessageCommandPolicy() string { return In(i18n.Locale()).MessageCommandPolicy() }
-
-// MessageCommandPolicy says "命令策略"
-// in the language of msgs.
-func (msgs Messages) MessageCommandPolicy() string {
-	return Catalog.Format(msgs.locale, "messageCommandPolicy", nil)
-}
-
-// MessageMatchOf says "第 %d / %d 条命中"
-// in the language the app shows.
-func MessageMatchOf() string { return In(i18n.Locale()).MessageMatchOf() }
-
-// MessageMatchOf says "第 %d / %d 条命中"
-// in the language of msgs.
-func (msgs Messages) MessageMatchOf() string {
-	return Catalog.Format(msgs.locale, "messageMatchOf", nil)
-}
-
-// MessageOwnedTemporaryFileCleanup says "自有临时文件清理 → "
-// in the language the app shows.
-func MessageOwnedTemporaryFileCleanup() string {
-	return In(i18n.Locale()).MessageOwnedTemporaryFileCleanup()
-}
-
-// MessageOwnedTemporaryFileCleanup says "自有临时文件清理 → "
-// in the language of msgs.
-func (msgs Messages) MessageOwnedTemporaryFileCleanup() string {
-	return Catalog.Format(msgs.locale, "messageOwnedTemporaryFileCleanup", nil)
-}
-
-// MessageWaitingForAManualCleanupRetry says "等待手动重试清理"
-// in the language the app shows.
-func MessageWaitingForAManualCleanupRetry() string {
-	return In(i18n.Locale()).MessageWaitingForAManualCleanupRetry()
-}
-
-// MessageWaitingForAManualCleanupRetry says "等待手动重试清理"
-// in the language of msgs.
-func (msgs Messages) MessageWaitingForAManualCleanupRetry() string {
-	return Catalog.Format(msgs.locale, "messageWaitingForAManualCleanupRetry", nil)
-}
-
-// MessageCleaningUp says "正在清理"
-// in the language the app shows.
-func MessageCleaningUp() string { return In(i18n.Locale()).MessageCleaningUp() }
-
-// MessageCleaningUp says "正在清理"
-// in the language of msgs.
-func (msgs Messages) MessageCleaningUp() string {
-	return Catalog.Format(msgs.locale, "messageCleaningUp", nil)
-}
-
-// MessageCleanupComplete says "清理完成"
-// in the language the app shows.
-func MessageCleanupComplete() string { return In(i18n.Locale()).MessageCleanupComplete() }
-
-// MessageCleanupComplete says "清理完成"
-// in the language of msgs.
-func (msgs Messages) MessageCleanupComplete() string {
-	return Catalog.Format(msgs.locale, "messageCleanupComplete", nil)
-}
-
-// MessageWaitingForUser says "等待用户："
-// in the language the app shows.
-func MessageWaitingForUser() string { return In(i18n.Locale()).MessageWaitingForUser() }
-
-// MessageWaitingForUser says "等待用户："
-// in the language of msgs.
-func (msgs Messages) MessageWaitingForUser() string {
-	return Catalog.Format(msgs.locale, "messageWaitingForUser", nil)
-}
-
-// MessageEditInterceptionPolicy says "编辑访问策略"
-// in the language the app shows.
-func MessageEditInterceptionPolicy() string { return In(i18n.Locale()).MessageEditInterceptionPolicy() }
-
-// MessageEditInterceptionPolicy says "编辑访问策略"
-// in the language of msgs.
-func (msgs Messages) MessageEditInterceptionPolicy() string {
-	return Catalog.Format(msgs.locale, "messageEditInterceptionPolicy", nil)
-}
-
-// MessageNewInterceptionPolicy says "新增访问策略"
-// in the language the app shows.
-func MessageNewInterceptionPolicy() string { return In(i18n.Locale()).MessageNewInterceptionPolicy() }
-
-// MessageNewInterceptionPolicy says "新增访问策略"
-// in the language of msgs.
-func (msgs Messages) MessageNewInterceptionPolicy() string {
-	return Catalog.Format(msgs.locale, "messageNewInterceptionPolicy", nil)
-}
-
-// MessageDraftV1 says "草稿 · v1"
-// in the language the app shows.
-func MessageDraftV1() string { return In(i18n.Locale()).MessageDraftV1() }
-
-// MessageDraftV1 says "草稿 · v1"
-// in the language of msgs.
-func (msgs Messages) MessageDraftV1() string {
-	return Catalog.Format(msgs.locale, "messageDraftV1", nil)
-}
-
-// MessageClosePolicyWindow says "关闭策略窗口"
-// in the language the app shows.
-func MessageClosePolicyWindow() string { return In(i18n.Locale()).MessageClosePolicyWindow() }
-
-// MessageClosePolicyWindow says "关闭策略窗口"
-// in the language of msgs.
-func (msgs Messages) MessageClosePolicyWindow() string {
-	return Catalog.Format(msgs.locale, "messageClosePolicyWindow", nil)
-}
-
-// MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet says "策略适用于勾选的操作。暂不支持改名、移动和删除。"
-// in the language the app shows.
-func MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet() string {
-	return In(i18n.Locale()).MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet()
-}
-
-// MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet says "策略适用于勾选的操作。暂不支持改名、移动和删除。"
-// in the language of msgs.
-func (msgs Messages) MessageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet() string {
-	return Catalog.Format(msgs.locale, "messageCheckedActionsAreBlockedRenameMoveAndDeleteToolsAreNotAvailableYet", nil)
-}
-
-// MessageSavePolicy says "保存策略"
-// in the language the app shows.
-func MessageSavePolicy() string { return In(i18n.Locale()).MessageSavePolicy() }
-
-// MessageSavePolicy says "保存策略"
-// in the language of msgs.
-func (msgs Messages) MessageSavePolicy() string {
-	return Catalog.Format(msgs.locale, "messageSavePolicy", nil)
-}
-
-// MessagePolicyFormScrollbar says "策略表单滚动条"
-// in the language the app shows.
-func MessagePolicyFormScrollbar() string { return In(i18n.Locale()).MessagePolicyFormScrollbar() }
-
-// MessagePolicyFormScrollbar says "策略表单滚动条"
-// in the language of msgs.
-func (msgs Messages) MessagePolicyFormScrollbar() string {
-	return Catalog.Format(msgs.locale, "messagePolicyFormScrollbar", nil)
-}
-
-// MessageDetailsAndScope says "基本信息与适用范围"
-// in the language the app shows.
-func MessageDetailsAndScope() string { return In(i18n.Locale()).MessageDetailsAndScope() }
-
-// MessageDetailsAndScope says "基本信息与适用范围"
-// in the language of msgs.
-func (msgs Messages) MessageDetailsAndScope() string {
-	return Catalog.Format(msgs.locale, "messageDetailsAndScope", nil)
-}
-
-// MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled says "保存后更新至 v%d，启用后生效"
-// in the language the app shows.
-func MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled() string {
-	return In(i18n.Locale()).MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled()
-}
-
-// MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled says "保存后更新至 v%d，启用后生效"
-// in the language of msgs.
-func (msgs Messages) MessageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled() string {
-	return Catalog.Format(msgs.locale, "messageSavingUpdatesThisPolicyToVItTakesEffectWhenEnabled", nil)
-}
-
-// MessagePolicyName says "策略名称"
-// in the language the app shows.
-func MessagePolicyName() string { return In(i18n.Locale()).MessagePolicyName() }
-
-// MessagePolicyName says "策略名称"
-// in the language of msgs.
-func (msgs Messages) MessagePolicyName() string {
-	return Catalog.Format(msgs.locale, "messagePolicyName", nil)
-}
-
-// MessageForExampleProductionConfigurationProtection says "例如：生产配置保护"
-// in the language the app shows.
-func MessageForExampleProductionConfigurationProtection() string {
-	return In(i18n.Locale()).MessageForExampleProductionConfigurationProtection()
-}
-
-// MessageForExampleProductionConfigurationProtection says "例如：生产配置保护"
-// in the language of msgs.
-func (msgs Messages) MessageForExampleProductionConfigurationProtection() string {
-	return Catalog.Format(msgs.locale, "messageForExampleProductionConfigurationProtection", nil)
-}
-
-// MessageEnable says "启用"
-// in the language the app shows.
-func MessageEnable() string { return In(i18n.Locale()).MessageEnable() }
-
-// MessageEnable says "启用"
-// in the language of msgs.
-func (msgs Messages) MessageEnable() string {
-	return Catalog.Format(msgs.locale, "messageEnable", nil)
-}
-
-// MessageEnableThisPolicy says "启用该策略"
-// in the language the app shows.
-func MessageEnableThisPolicy() string { return In(i18n.Locale()).MessageEnableThisPolicy() }
-
-// MessageEnableThisPolicy says "启用该策略"
-// in the language of msgs.
-func (msgs Messages) MessageEnableThisPolicy() string {
-	return Catalog.Format(msgs.locale, "messageEnableThisPolicy", nil)
-}
-
-// MessageDescription says "用途说明"
-// in the language the app shows.
-func MessageDescription() string { return In(i18n.Locale()).MessageDescription() }
-
-// MessageDescription says "用途说明"
-// in the language of msgs.
-func (msgs Messages) MessageDescription() string {
-	return Catalog.Format(msgs.locale, "messageDescription", nil)
-}
-
-// MessageDescribeWhatThisPolicyBlocksAndProtects says "请输入策略目的与适用范围"
-// in the language the app shows.
-func MessageDescribeWhatThisPolicyBlocksAndProtects() string {
-	return In(i18n.Locale()).MessageDescribeWhatThisPolicyBlocksAndProtects()
-}
-
-// MessageDescribeWhatThisPolicyBlocksAndProtects says "请输入策略目的与适用范围"
-// in the language of msgs.
-func (msgs Messages) MessageDescribeWhatThisPolicyBlocksAndProtects() string {
-	return Catalog.Format(msgs.locale, "messageDescribeWhatThisPolicyBlocksAndProtects", nil)
-}
-
-// MessagePolicyCategory says "策略分类"
-// in the language the app shows.
-func MessagePolicyCategory() string { return In(i18n.Locale()).MessagePolicyCategory() }
-
-// MessagePolicyCategory says "策略分类"
-// in the language of msgs.
-func (msgs Messages) MessagePolicyCategory() string {
-	return Catalog.Format(msgs.locale, "messagePolicyCategory", nil)
-}
-
-// MessageOnlyConnectionsSupportedByThisCategoryAreShown says "仅显示当前分类支持的连接"
-// in the language the app shows.
-func MessageOnlyConnectionsSupportedByThisCategoryAreShown() string {
-	return In(i18n.Locale()).MessageOnlyConnectionsSupportedByThisCategoryAreShown()
-}
-
-// MessageOnlyConnectionsSupportedByThisCategoryAreShown says "仅显示当前分类支持的连接"
-// in the language of msgs.
-func (msgs Messages) MessageOnlyConnectionsSupportedByThisCategoryAreShown() string {
-	return Catalog.Format(msgs.locale, "messageOnlyConnectionsSupportedByThisCategoryAreShown", nil)
-}
-
-// MessageApplicableConnections says "适用连接"
-// in the language the app shows.
-func MessageApplicableConnections() string { return In(i18n.Locale()).MessageApplicableConnections() }
-
-// MessageApplicableConnections says "适用连接"
-// in the language of msgs.
-func (msgs Messages) MessageApplicableConnections() string {
-	return Catalog.Format(msgs.locale, "messageApplicableConnections", nil)
-}
-
-// MessageOriginalConfiguration says "（原配置）"
-// in the language the app shows.
-func MessageOriginalConfiguration() string { return In(i18n.Locale()).MessageOriginalConfiguration() }
-
-// MessageOriginalConfiguration says "（原配置）"
-// in the language of msgs.
-func (msgs Messages) MessageOriginalConfiguration() string {
-	return Catalog.Format(msgs.locale, "messageOriginalConfiguration", nil)
-}
-
-// MessageAllConnectionsLeaveEmptyForAll says "全部连接（留空默认全部）"
-// in the language the app shows.
-func MessageAllConnectionsLeaveEmptyForAll() string {
-	return In(i18n.Locale()).MessageAllConnectionsLeaveEmptyForAll()
-}
-
-// MessageAllConnectionsLeaveEmptyForAll says "全部连接（留空默认全部）"
-// in the language of msgs.
-func (msgs Messages) MessageAllConnectionsLeaveEmptyForAll() string {
-	return Catalog.Format(msgs.locale, "messageAllConnectionsLeaveEmptyForAll", nil)
-}
-
-// MessageApplicableKeys says "适用密钥"
-// in the language the app shows.
-func MessageApplicableKeys() string { return In(i18n.Locale()).MessageApplicableKeys() }
-
-// MessageApplicableKeys says "适用密钥"
-// in the language of msgs.
-func (msgs Messages) MessageApplicableKeys() string {
-	return Catalog.Format(msgs.locale, "messageApplicableKeys", nil)
-}
-
-// MessageAllKeysLeaveEmptyForAll says "全部密钥（留空默认全部）"
-// in the language the app shows.
-func MessageAllKeysLeaveEmptyForAll() string {
-	return In(i18n.Locale()).MessageAllKeysLeaveEmptyForAll()
-}
-
-// MessageAllKeysLeaveEmptyForAll says "全部密钥（留空默认全部）"
-// in the language of msgs.
-func (msgs Messages) MessageAllKeysLeaveEmptyForAll() string {
-	return Catalog.Format(msgs.locale, "messageAllKeysLeaveEmptyForAll", nil)
-}
-
-// MessageFileInterceptionRules says "文件匹配规则"
-// in the language the app shows.
-func MessageFileInterceptionRules() string { return In(i18n.Locale()).MessageFileInterceptionRules() }
-
-// MessageFileInterceptionRules says "文件匹配规则"
-// in the language of msgs.
-func (msgs Messages) MessageFileInterceptionRules() string {
-	return Catalog.Format(msgs.locale, "messageFileInterceptionRules", nil)
-}
-
-// MessageAddPathRule says "+ 添加路径规则"
-// in the language the app shows.
-func MessageAddPathRule() string { return In(i18n.Locale()).MessageAddPathRule() }
-
-// MessageAddPathRule says "+ 添加路径规则"
-// in the language of msgs.
-func (msgs Messages) MessageAddPathRule() string {
-	return Catalog.Format(msgs.locale, "messageAddPathRule", nil)
-}
-
-// MessageRule says "规则 #%d"
-// in the language the app shows.
-func MessageRule() string { return In(i18n.Locale()).MessageRule() }
-
-// MessageRule says "规则 #%d"
-// in the language of msgs.
-func (msgs Messages) MessageRule() string {
-	return Catalog.Format(msgs.locale, "messageRule", nil)
-}
-
-// MessageLocation says "位置"
-// in the language the app shows.
-func MessageLocation() string { return In(i18n.Locale()).MessageLocation() }
-
-// MessageLocation says "位置"
-// in the language of msgs.
-func (msgs Messages) MessageLocation() string {
-	return Catalog.Format(msgs.locale, "messageLocation", nil)
-}
-
 // MessageRemotePath says "远端路径"
 // in the language the app shows.
 func MessageRemotePath() string { return In(i18n.Locale()).MessageRemotePath() }
@@ -8492,128 +7670,6 @@ func (msgs Messages) MessageLocalPath() string {
 	return Catalog.Format(msgs.locale, "messageLocalPath", nil)
 }
 
-// MessageProtectedPath says "受保护路径"
-// in the language the app shows.
-func MessageProtectedPath() string { return In(i18n.Locale()).MessageProtectedPath() }
-
-// MessageProtectedPath says "受保护路径"
-// in the language of msgs.
-func (msgs Messages) MessageProtectedPath() string {
-	return Catalog.Format(msgs.locale, "messageProtectedPath", nil)
-}
-
-// MessageIncludeSubdirectories says "包含子目录"
-// in the language the app shows.
-func MessageIncludeSubdirectories() string { return In(i18n.Locale()).MessageIncludeSubdirectories() }
-
-// MessageIncludeSubdirectories says "包含子目录"
-// in the language of msgs.
-func (msgs Messages) MessageIncludeSubdirectories() string {
-	return Catalog.Format(msgs.locale, "messageIncludeSubdirectories", nil)
-}
-
-// MessageCommandInterceptionRules says "命令匹配规则"
-// in the language the app shows.
-func MessageCommandInterceptionRules() string {
-	return In(i18n.Locale()).MessageCommandInterceptionRules()
-}
-
-// MessageCommandInterceptionRules says "命令匹配规则"
-// in the language of msgs.
-func (msgs Messages) MessageCommandInterceptionRules() string {
-	return Catalog.Format(msgs.locale, "messageCommandInterceptionRules", nil)
-}
-
-// MessageAddCommandRule says "+ 添加命令规则"
-// in the language the app shows.
-func MessageAddCommandRule() string { return In(i18n.Locale()).MessageAddCommandRule() }
-
-// MessageAddCommandRule says "+ 添加命令规则"
-// in the language of msgs.
-func (msgs Messages) MessageAddCommandRule() string {
-	return Catalog.Format(msgs.locale, "messageAddCommandRule", nil)
-}
-
-// MessageCommandMatch says "命令匹配"
-// in the language the app shows.
-func MessageCommandMatch() string { return In(i18n.Locale()).MessageCommandMatch() }
-
-// MessageCommandMatch says "命令匹配"
-// in the language of msgs.
-func (msgs Messages) MessageCommandMatch() string {
-	return Catalog.Format(msgs.locale, "messageCommandMatch", nil)
-}
-
-// MessageExactMatch says "精确匹配"
-// in the language the app shows.
-func MessageExactMatch() string { return In(i18n.Locale()).MessageExactMatch() }
-
-// MessageExactMatch says "精确匹配"
-// in the language of msgs.
-func (msgs Messages) MessageExactMatch() string {
-	return Catalog.Format(msgs.locale, "messageExactMatch", nil)
-}
-
-// MessageRegularExpression says "正则匹配"
-// in the language the app shows.
-func MessageRegularExpression() string { return In(i18n.Locale()).MessageRegularExpression() }
-
-// MessageRegularExpression says "正则匹配"
-// in the language of msgs.
-func (msgs Messages) MessageRegularExpression() string {
-	return Catalog.Format(msgs.locale, "messageRegularExpression", nil)
-}
-
-// MessageSubstringMatch says "模糊匹配"
-// in the language the app shows.
-func MessageSubstringMatch() string { return In(i18n.Locale()).MessageSubstringMatch() }
-
-// MessageSubstringMatch says "模糊匹配"
-// in the language of msgs.
-func (msgs Messages) MessageSubstringMatch() string {
-	return Catalog.Format(msgs.locale, "messageSubstringMatch", nil)
-}
-
-// MessageMatchMode says "匹配方式"
-// in the language the app shows.
-func MessageMatchMode() string { return In(i18n.Locale()).MessageMatchMode() }
-
-// MessageMatchMode says "匹配方式"
-// in the language of msgs.
-func (msgs Messages) MessageMatchMode() string {
-	return Catalog.Format(msgs.locale, "messageMatchMode", nil)
-}
-
-// MessageMatchPattern says "匹配内容"
-// in the language the app shows.
-func MessageMatchPattern() string { return In(i18n.Locale()).MessageMatchPattern() }
-
-// MessageMatchPattern says "匹配内容"
-// in the language of msgs.
-func (msgs Messages) MessageMatchPattern() string {
-	return Catalog.Format(msgs.locale, "messageMatchPattern", nil)
-}
-
-// McpPolicyAllow says "允许"
-// in the language the app shows.
-func McpPolicyAllow() string { return In(i18n.Locale()).McpPolicyAllow() }
-
-// McpPolicyAllow says "允许"
-// in the language of msgs.
-func (msgs Messages) McpPolicyAllow() string {
-	return Catalog.Format(msgs.locale, "mcpPolicyAllow", nil)
-}
-
-// McpPolicyAsk says "人工审批"
-// in the language the app shows.
-func McpPolicyAsk() string { return In(i18n.Locale()).McpPolicyAsk() }
-
-// McpPolicyAsk says "人工审批"
-// in the language of msgs.
-func (msgs Messages) McpPolicyAsk() string {
-	return Catalog.Format(msgs.locale, "mcpPolicyAsk", nil)
-}
-
 // McpPolicyDeny says "拒绝"
 // in the language the app shows.
 func McpPolicyDeny() string { return In(i18n.Locale()).McpPolicyDeny() }
@@ -8622,66 +7678,6 @@ func McpPolicyDeny() string { return In(i18n.Locale()).McpPolicyDeny() }
 // in the language of msgs.
 func (msgs Messages) McpPolicyDeny() string {
 	return Catalog.Format(msgs.locale, "mcpPolicyDeny", nil)
-}
-
-// McpPolicyEffect says "命中时"
-// in the language the app shows.
-func McpPolicyEffect() string { return In(i18n.Locale()).McpPolicyEffect() }
-
-// McpPolicyEffect says "命中时"
-// in the language of msgs.
-func (msgs Messages) McpPolicyEffect() string {
-	return Catalog.Format(msgs.locale, "mcpPolicyEffect", nil)
-}
-
-// McpApprovalHint says "每次操作需单独确认。传输按路径和动作审批，超时或关闭弹窗将拒绝本次操作。"
-// in the language the app shows.
-func McpApprovalHint() string { return In(i18n.Locale()).McpApprovalHint() }
-
-// McpApprovalHint says "每次操作需单独确认。传输按路径和动作审批，超时或关闭弹窗将拒绝本次操作。"
-// in the language of msgs.
-func (msgs Messages) McpApprovalHint() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalHint", nil)
-}
-
-// McpApprovalRequired says "等待人工审批"
-// in the language the app shows.
-func McpApprovalRequired() string { return In(i18n.Locale()).McpApprovalRequired() }
-
-// McpApprovalRequired says "等待人工审批"
-// in the language of msgs.
-func (msgs Messages) McpApprovalRequired() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalRequired", nil)
-}
-
-// McpApprovalGranted says "已批准本次操作"
-// in the language the app shows.
-func McpApprovalGranted() string { return In(i18n.Locale()).McpApprovalGranted() }
-
-// McpApprovalGranted says "已批准本次操作"
-// in the language of msgs.
-func (msgs Messages) McpApprovalGranted() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalGranted", nil)
-}
-
-// McpApprovalNotGranted says "本次操作未获批准"
-// in the language the app shows.
-func McpApprovalNotGranted() string { return In(i18n.Locale()).McpApprovalNotGranted() }
-
-// McpApprovalNotGranted says "本次操作未获批准"
-// in the language of msgs.
-func (msgs Messages) McpApprovalNotGranted() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalNotGranted", nil)
-}
-
-// McpApprovalChanged says "审批期间策略或路径已变化，请重新发起请求。"
-// in the language the app shows.
-func McpApprovalChanged() string { return In(i18n.Locale()).McpApprovalChanged() }
-
-// McpApprovalChanged says "审批期间策略或路径已变化，请重新发起请求。"
-// in the language of msgs.
-func (msgs Messages) McpApprovalChanged() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalChanged", nil)
 }
 
 // McpApproveOnce says "仅允许本次"
@@ -8694,16 +7690,6 @@ func (msgs Messages) McpApproveOnce() string {
 	return Catalog.Format(msgs.locale, "mcpApproveOnce", nil)
 }
 
-// McpQueue says "待审批"
-// in the language the app shows.
-func McpQueue() string { return In(i18n.Locale()).McpQueue() }
-
-// McpQueue says "待审批"
-// in the language of msgs.
-func (msgs Messages) McpQueue() string {
-	return Catalog.Format(msgs.locale, "mcpQueue", nil)
-}
-
 // McpQueueOpen says "查看队列"
 // in the language the app shows.
 func McpQueueOpen() string { return In(i18n.Locale()).McpQueueOpen() }
@@ -8712,26 +7698,6 @@ func McpQueueOpen() string { return In(i18n.Locale()).McpQueueOpen() }
 // in the language of msgs.
 func (msgs Messages) McpQueueOpen() string {
 	return Catalog.Format(msgs.locale, "mcpQueueOpen", nil)
-}
-
-// McpQueueNone says "暂无待审批请求"
-// in the language the app shows.
-func McpQueueNone() string { return In(i18n.Locale()).McpQueueNone() }
-
-// McpQueueNone says "暂无待审批请求"
-// in the language of msgs.
-func (msgs Messages) McpQueueNone() string {
-	return Catalog.Format(msgs.locale, "mcpQueueNone", nil)
-}
-
-// McpReview says "查看请求"
-// in the language the app shows.
-func McpReview() string { return In(i18n.Locale()).McpReview() }
-
-// McpReview says "查看请求"
-// in the language of msgs.
-func (msgs Messages) McpReview() string {
-	return Catalog.Format(msgs.locale, "mcpReview", nil)
 }
 
 // McpQueueCount says "待审批 %d"
@@ -8784,26 +7750,6 @@ func (msgs Messages) McpReviewGone() string {
 	return Catalog.Format(msgs.locale, "mcpReviewGone", nil)
 }
 
-// McpPathSide says "路径所在端"
-// in the language the app shows.
-func McpPathSide() string { return In(i18n.Locale()).McpPathSide() }
-
-// McpPathSide says "路径所在端"
-// in the language of msgs.
-func (msgs Messages) McpPathSide() string {
-	return Catalog.Format(msgs.locale, "mcpPathSide", nil)
-}
-
-// McpReviewReplace says "将覆盖已有文件"
-// in the language the app shows.
-func McpReviewReplace() string { return In(i18n.Locale()).McpReviewReplace() }
-
-// McpReviewReplace says "将覆盖已有文件"
-// in the language of msgs.
-func (msgs Messages) McpReviewReplace() string {
-	return Catalog.Format(msgs.locale, "mcpReviewReplace", nil)
-}
-
 // McpReviewConflict says "同名时停止传输"
 // in the language the app shows.
 func McpReviewConflict() string { return In(i18n.Locale()).McpReviewConflict() }
@@ -8812,346 +7758,6 @@ func McpReviewConflict() string { return In(i18n.Locale()).McpReviewConflict() }
 // in the language of msgs.
 func (msgs Messages) McpReviewConflict() string {
 	return Catalog.Format(msgs.locale, "mcpReviewConflict", nil)
-}
-
-// McpLocalMachine says "本机"
-// in the language the app shows.
-func McpLocalMachine() string { return In(i18n.Locale()).McpLocalMachine() }
-
-// McpLocalMachine says "本机"
-// in the language of msgs.
-func (msgs Messages) McpLocalMachine() string {
-	return Catalog.Format(msgs.locale, "mcpLocalMachine", nil)
-}
-
-// McpReviewStep says "已批准 %d 步"
-// in the language the app shows.
-func McpReviewStep() string { return In(i18n.Locale()).McpReviewStep() }
-
-// McpReviewStep says "已批准 %d 步"
-// in the language of msgs.
-func (msgs Messages) McpReviewStep() string {
-	return Catalog.Format(msgs.locale, "mcpReviewStep", nil)
-}
-
-// McpReviewTask says "传输任务 #%d"
-// in the language the app shows.
-func McpReviewTask() string { return In(i18n.Locale()).McpReviewTask() }
-
-// McpReviewTask says "传输任务 #%d"
-// in the language of msgs.
-func (msgs Messages) McpReviewTask() string {
-	return Catalog.Format(msgs.locale, "mcpReviewTask", nil)
-}
-
-// McpReviewRead says "允许本次读取"
-// in the language the app shows.
-func McpReviewRead() string { return In(i18n.Locale()).McpReviewRead() }
-
-// McpReviewRead says "允许本次读取"
-// in the language of msgs.
-func (msgs Messages) McpReviewRead() string {
-	return Catalog.Format(msgs.locale, "mcpReviewRead", nil)
-}
-
-// McpReviewWrite says "允许本次覆盖"
-// in the language the app shows.
-func McpReviewWrite() string { return In(i18n.Locale()).McpReviewWrite() }
-
-// McpReviewWrite says "允许本次覆盖"
-// in the language of msgs.
-func (msgs Messages) McpReviewWrite() string {
-	return Catalog.Format(msgs.locale, "mcpReviewWrite", nil)
-}
-
-// McpReviewCreate says "允许本次创建"
-// in the language the app shows.
-func McpReviewCreate() string { return In(i18n.Locale()).McpReviewCreate() }
-
-// McpReviewCreate says "允许本次创建"
-// in the language of msgs.
-func (msgs Messages) McpReviewCreate() string {
-	return Catalog.Format(msgs.locale, "mcpReviewCreate", nil)
-}
-
-// McpReviewBrowse says "允许本次浏览"
-// in the language the app shows.
-func McpReviewBrowse() string { return In(i18n.Locale()).McpReviewBrowse() }
-
-// McpReviewBrowse says "允许本次浏览"
-// in the language of msgs.
-func (msgs Messages) McpReviewBrowse() string {
-	return Catalog.Format(msgs.locale, "mcpReviewBrowse", nil)
-}
-
-// McpCompare says "对比现有内容"
-// in the language the app shows.
-func McpCompare() string { return In(i18n.Locale()).McpCompare() }
-
-// McpCompare says "对比现有内容"
-// in the language of msgs.
-func (msgs Messages) McpCompare() string {
-	return Catalog.Format(msgs.locale, "mcpCompare", nil)
-}
-
-// McpCompareUnavailable says "无法对比。需要独立的读取权限，且两版均须为 128 KiB 以内的文本。"
-// in the language the app shows.
-func McpCompareUnavailable() string { return In(i18n.Locale()).McpCompareUnavailable() }
-
-// McpCompareUnavailable says "无法对比。需要独立的读取权限，且两版均须为 128 KiB 以内的文本。"
-// in the language of msgs.
-func (msgs Messages) McpCompareUnavailable() string {
-	return Catalog.Format(msgs.locale, "mcpCompareUnavailable", nil)
-}
-
-// McpCompareEqual says "内容相同"
-// in the language the app shows.
-func McpCompareEqual() string { return In(i18n.Locale()).McpCompareEqual() }
-
-// McpCompareEqual says "内容相同"
-// in the language of msgs.
-func (msgs Messages) McpCompareEqual() string {
-	return Catalog.Format(msgs.locale, "mcpCompareEqual", nil)
-}
-
-// McpCompareNote says "− 原有内容    + 拟写入内容"
-// in the language the app shows.
-func McpCompareNote() string { return In(i18n.Locale()).McpCompareNote() }
-
-// McpCompareNote says "− 原有内容    + 拟写入内容"
-// in the language of msgs.
-func (msgs Messages) McpCompareNote() string {
-	return Catalog.Format(msgs.locale, "mcpCompareNote", nil)
-}
-
-// McpCompareLineEndings says "仅换行符不同"
-// in the language the app shows.
-func McpCompareLineEndings() string { return In(i18n.Locale()).McpCompareLineEndings() }
-
-// McpCompareLineEndings says "仅换行符不同"
-// in the language of msgs.
-func (msgs Messages) McpCompareLineEndings() string {
-	return Catalog.Format(msgs.locale, "mcpCompareLineEndings", nil)
-}
-
-// McpAllowHint says "只记录匹配，不会扩大密钥权限。其他命中的拒绝或审批规则仍然生效。"
-// in the language the app shows.
-func McpAllowHint() string { return In(i18n.Locale()).McpAllowHint() }
-
-// McpAllowHint says "只记录匹配，不会扩大密钥权限。其他命中的拒绝或审批规则仍然生效。"
-// in the language of msgs.
-func (msgs Messages) McpAllowHint() string {
-	return Catalog.Format(msgs.locale, "mcpAllowHint", nil)
-}
-
-// McpDenyHint says "直接拦截匹配的操作。拒绝优先于人工审批和允许。"
-// in the language the app shows.
-func McpDenyHint() string { return In(i18n.Locale()).McpDenyHint() }
-
-// McpDenyHint says "直接拦截匹配的操作。拒绝优先于人工审批和允许。"
-// in the language of msgs.
-func (msgs Messages) McpDenyHint() string {
-	return Catalog.Format(msgs.locale, "mcpDenyHint", nil)
-}
-
-// McpDryRun says "策略试运行"
-// in the language the app shows.
-func McpDryRun() string { return In(i18n.Locale()).McpDryRun() }
-
-// McpDryRun says "策略试运行"
-// in the language of msgs.
-func (msgs Messages) McpDryRun() string {
-	return Catalog.Format(msgs.locale, "mcpDryRun", nil)
-}
-
-// McpTry says "检查规则"
-// in the language the app shows.
-func McpTry() string { return In(i18n.Locale()).McpTry() }
-
-// McpTry says "检查规则"
-// in the language of msgs.
-func (msgs Messages) McpTry() string {
-	return Catalog.Format(msgs.locale, "mcpTry", nil)
-}
-
-// McpDryHint says "只检查已保存的规则和密钥权限，不执行命令或传输文件。"
-// in the language the app shows.
-func McpDryHint() string { return In(i18n.Locale()).McpDryHint() }
-
-// McpDryHint says "只检查已保存的规则和密钥权限，不执行命令或传输文件。"
-// in the language of msgs.
-func (msgs Messages) McpDryHint() string {
-	return Catalog.Format(msgs.locale, "mcpDryHint", nil)
-}
-
-// McpDryRemote says "按输入路径预判，不连接远端。实际路径或链接可能改变结果。"
-// in the language the app shows.
-func McpDryRemote() string { return In(i18n.Locale()).McpDryRemote() }
-
-// McpDryRemote says "按输入路径预判，不连接远端。实际路径或链接可能改变结果。"
-// in the language of msgs.
-func (msgs Messages) McpDryRemote() string {
-	return Catalog.Format(msgs.locale, "mcpDryRemote", nil)
-}
-
-// McpDryLocal says "检查本机这一步的目录授权和规则，另一端需单独检查。"
-// in the language the app shows.
-func McpDryLocal() string { return In(i18n.Locale()).McpDryLocal() }
-
-// McpDryLocal says "检查本机这一步的目录授权和规则，另一端需单独检查。"
-// in the language of msgs.
-func (msgs Messages) McpDryLocal() string {
-	return Catalog.Format(msgs.locale, "mcpDryLocal", nil)
-}
-
-// McpNoMatches says "未命中规则，沿用密钥权限"
-// in the language the app shows.
-func McpNoMatches() string { return In(i18n.Locale()).McpNoMatches() }
-
-// McpNoMatches says "未命中规则，沿用密钥权限"
-// in the language of msgs.
-func (msgs Messages) McpNoMatches() string {
-	return Catalog.Format(msgs.locale, "mcpNoMatches", nil)
-}
-
-// McpGrantOK says "密钥已授权"
-// in the language the app shows.
-func McpGrantOK() string { return In(i18n.Locale()).McpGrantOK() }
-
-// McpGrantOK says "密钥已授权"
-// in the language of msgs.
-func (msgs Messages) McpGrantOK() string {
-	return Catalog.Format(msgs.locale, "mcpGrantOK", nil)
-}
-
-// McpPreviewResult says "预判结果"
-// in the language the app shows.
-func McpPreviewResult() string { return In(i18n.Locale()).McpPreviewResult() }
-
-// McpPreviewResult says "预判结果"
-// in the language of msgs.
-func (msgs Messages) McpPreviewResult() string {
-	return Catalog.Format(msgs.locale, "mcpPreviewResult", nil)
-}
-
-// McpDryBlocked says "无法放行"
-// in the language the app shows.
-func McpDryBlocked() string { return In(i18n.Locale()).McpDryBlocked() }
-
-// McpDryBlocked says "无法放行"
-// in the language of msgs.
-func (msgs Messages) McpDryBlocked() string {
-	return Catalog.Format(msgs.locale, "mcpDryBlocked", nil)
-}
-
-// McpApprovalPass says "人工批准"
-// in the language the app shows.
-func McpApprovalPass() string { return In(i18n.Locale()).McpApprovalPass() }
-
-// McpApprovalPass says "人工批准"
-// in the language of msgs.
-func (msgs Messages) McpApprovalPass() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalPass", nil)
-}
-
-// McpApprovalReject says "人工拒绝"
-// in the language the app shows.
-func McpApprovalReject() string { return In(i18n.Locale()).McpApprovalReject() }
-
-// McpApprovalReject says "人工拒绝"
-// in the language of msgs.
-func (msgs Messages) McpApprovalReject() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalReject", nil)
-}
-
-// McpApprovalTimeout says "审批超时"
-// in the language the app shows.
-func McpApprovalTimeout() string { return In(i18n.Locale()).McpApprovalTimeout() }
-
-// McpApprovalTimeout says "审批超时"
-// in the language of msgs.
-func (msgs Messages) McpApprovalTimeout() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalTimeout", nil)
-}
-
-// McpApprovalWithdrawn says "审批取消"
-// in the language the app shows.
-func McpApprovalWithdrawn() string { return In(i18n.Locale()).McpApprovalWithdrawn() }
-
-// McpApprovalWithdrawn says "审批取消"
-// in the language of msgs.
-func (msgs Messages) McpApprovalWithdrawn() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalWithdrawn", nil)
-}
-
-// McpWaitingPeriod says "等待审批"
-// in the language the app shows.
-func McpWaitingPeriod() string { return In(i18n.Locale()).McpWaitingPeriod() }
-
-// McpWaitingPeriod says "等待审批"
-// in the language of msgs.
-func (msgs Messages) McpWaitingPeriod() string {
-	return Catalog.Format(msgs.locale, "mcpWaitingPeriod", nil)
-}
-
-// McpProcessingPeriod says "处理耗时（不含审批）"
-// in the language the app shows.
-func McpProcessingPeriod() string { return In(i18n.Locale()).McpProcessingPeriod() }
-
-// McpProcessingPeriod says "处理耗时（不含审批）"
-// in the language of msgs.
-func (msgs Messages) McpProcessingPeriod() string {
-	return Catalog.Format(msgs.locale, "mcpProcessingPeriod", nil)
-}
-
-// McpGoToPolicy says "查看当前策略"
-// in the language the app shows.
-func McpGoToPolicy() string { return In(i18n.Locale()).McpGoToPolicy() }
-
-// McpGoToPolicy says "查看当前策略"
-// in the language of msgs.
-func (msgs Messages) McpGoToPolicy() string {
-	return Catalog.Format(msgs.locale, "mcpGoToPolicy", nil)
-}
-
-// McpPolicyRemoved says "策略已删除"
-// in the language the app shows.
-func McpPolicyRemoved() string { return In(i18n.Locale()).McpPolicyRemoved() }
-
-// McpPolicyRemoved says "策略已删除"
-// in the language of msgs.
-func (msgs Messages) McpPolicyRemoved() string {
-	return Catalog.Format(msgs.locale, "mcpPolicyRemoved", nil)
-}
-
-// McpApprovalFilter says "审批"
-// in the language the app shows.
-func McpApprovalFilter() string { return In(i18n.Locale()).McpApprovalFilter() }
-
-// McpApprovalFilter says "审批"
-// in the language of msgs.
-func (msgs Messages) McpApprovalFilter() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalFilter", nil)
-}
-
-// McpShowRaw says "查看原文"
-// in the language the app shows.
-func McpShowRaw() string { return In(i18n.Locale()).McpShowRaw() }
-
-// McpShowRaw says "查看原文"
-// in the language of msgs.
-func (msgs Messages) McpShowRaw() string {
-	return Catalog.Format(msgs.locale, "mcpShowRaw", nil)
-}
-
-// McpShowSyntax says "语法高亮"
-// in the language the app shows.
-func McpShowSyntax() string { return In(i18n.Locale()).McpShowSyntax() }
-
-// McpShowSyntax says "语法高亮"
-// in the language of msgs.
-func (msgs Messages) McpShowSyntax() string {
-	return Catalog.Format(msgs.locale, "mcpShowSyntax", nil)
 }
 
 // McpReviewTarget says "目标主机"
@@ -9164,16 +7770,6 @@ func (msgs Messages) McpReviewTarget() string {
 	return Catalog.Format(msgs.locale, "mcpReviewTarget", nil)
 }
 
-// McpRemoteTarget says "远端"
-// in the language the app shows.
-func McpRemoteTarget() string { return In(i18n.Locale()).McpRemoteTarget() }
-
-// McpRemoteTarget says "远端"
-// in the language of msgs.
-func (msgs Messages) McpRemoteTarget() string {
-	return Catalog.Format(msgs.locale, "mcpRemoteTarget", nil)
-}
-
 // McpReviewWait says "待确认"
 // in the language the app shows.
 func McpReviewWait() string { return In(i18n.Locale()).McpReviewWait() }
@@ -9182,92 +7778,6 @@ func McpReviewWait() string { return In(i18n.Locale()).McpReviewWait() }
 // in the language of msgs.
 func (msgs Messages) McpReviewWait() string {
 	return Catalog.Format(msgs.locale, "mcpReviewWait", nil)
-}
-
-// McpApprovalScope says "仅批准当前路径和动作"
-// in the language the app shows.
-func McpApprovalScope() string { return In(i18n.Locale()).McpApprovalScope() }
-
-// McpApprovalScope says "仅批准当前路径和动作"
-// in the language of msgs.
-func (msgs Messages) McpApprovalScope() string {
-	return Catalog.Format(msgs.locale, "mcpApprovalScope", nil)
-}
-
-// McpCompareLoading says "正在读取原文件…"
-// in the language the app shows.
-func McpCompareLoading() string { return In(i18n.Locale()).McpCompareLoading() }
-
-// McpCompareLoading says "正在读取原文件…"
-// in the language of msgs.
-func (msgs Messages) McpCompareLoading() string {
-	return Catalog.Format(msgs.locale, "mcpCompareLoading", nil)
-}
-
-// McpActualPath says "实际路径"
-// in the language the app shows.
-func McpActualPath() string { return In(i18n.Locale()).McpActualPath() }
-
-// McpActualPath says "实际路径"
-// in the language of msgs.
-func (msgs Messages) McpActualPath() string {
-	return Catalog.Format(msgs.locale, "mcpActualPath", nil)
-}
-
-// McpWritePreview says "拟写入内容（%d 字节）"
-// in the language the app shows.
-func McpWritePreview() string { return In(i18n.Locale()).McpWritePreview() }
-
-// McpWritePreview says "拟写入内容（%d 字节）"
-// in the language of msgs.
-func (msgs Messages) McpWritePreview() string {
-	return Catalog.Format(msgs.locale, "mcpWritePreview", nil)
-}
-
-// MessageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs says "模糊匹配按子串判定，rm 也会命中 format 等词，建议改用命令匹配。"
-// in the language the app shows.
-func MessageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs() string {
-	return In(i18n.Locale()).MessageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs()
-}
-
-// MessageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs says "模糊匹配按子串判定，rm 也会命中 format 等词，建议改用命令匹配。"
-// in the language of msgs.
-func (msgs Messages) MessageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs() string {
-	return Catalog.Format(msgs.locale, "messageSubstringMatchingAlsoMatchesRmInWordsSuchAsFormatCommandMatchingIs", nil)
-}
-
-// MessageIgnoreCaseInArguments says "参数忽略大小写"
-// in the language the app shows.
-func MessageIgnoreCaseInArguments() string { return In(i18n.Locale()).MessageIgnoreCaseInArguments() }
-
-// MessageIgnoreCaseInArguments says "参数忽略大小写"
-// in the language of msgs.
-func (msgs Messages) MessageIgnoreCaseInArguments() string {
-	return Catalog.Format(msgs.locale, "messageIgnoreCaseInArguments", nil)
-}
-
-// MessageCommandMatchingChecksCommandNamesAndArgumentsIncludingCombinationsWithPipesSudoBash says "命令匹配按命令名和参数判定，可识别 &&、管道、sudo、bash -c、ssh …"
-// in the language the app shows.
-func MessageCommandMatchingChecksCommandNamesAndArgumentsIncludingCombinationsWithPipesSudoBash() string {
-	return In(i18n.Locale()).MessageCommandMatchingChecksCommandNamesAndArgumentsIncludingCombinationsWithPipesSudoBash()
-}
-
-// MessageCommandMatchingChecksCommandNamesAndArgumentsIncludingCombinationsWithPipesSudoBash says "命令匹配按命令名和参数判定，可识别 &&、管道、sudo、bash -c、ssh …"
-// in the language of msgs.
-func (msgs Messages) MessageCommandMatchingChecksCommandNamesAndArgumentsIncludingCombinationsWithPipesSudoBash() string {
-	return Catalog.Format(msgs.locale, "messageCommandMatchingChecksCommandNamesAndArgumentsIncludingCombinationsWithPipesSudoBash", nil)
-}
-
-// MessageCommandPoliciesHelpPreventMistakesUnparseablePartsAreConservativelyBlockedByKeywordsThey says "…"
-// in the language the app shows.
-func MessageCommandPoliciesHelpPreventMistakesUnparseablePartsAreConservativelyBlockedByKeywordsThey() string {
-	return In(i18n.Locale()).MessageCommandPoliciesHelpPreventMistakesUnparseablePartsAreConservativelyBlockedByKeywordsThey()
-}
-
-// MessageCommandPoliciesHelpPreventMistakesUnparseablePartsAreConservativelyBlockedByKeywordsThey says "…"
-// in the language of msgs.
-func (msgs Messages) MessageCommandPoliciesHelpPreventMistakesUnparseablePartsAreConservativelyBlockedByKeywordsThey() string {
-	return Catalog.Format(msgs.locale, "messageCommandPoliciesHelpPreventMistakesUnparseablePartsAreConservativelyBlockedByKeywordsThey", nil)
 }
 
 // MessageOperationDetails says "操作详情"
@@ -9360,28 +7870,6 @@ func (msgs Messages) MessageResult() string {
 	return Catalog.Format(msgs.locale, "messageResult", nil)
 }
 
-// MessageTargetSnapshot says "目标快照"
-// in the language the app shows.
-func MessageTargetSnapshot() string { return In(i18n.Locale()).MessageTargetSnapshot() }
-
-// MessageTargetSnapshot says "目标快照"
-// in the language of msgs.
-func (msgs Messages) MessageTargetSnapshot() string {
-	return Catalog.Format(msgs.locale, "messageTargetSnapshot", nil)
-}
-
-// MessageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord says "保留调用时的连接信息，后续修改不影响"
-// in the language the app shows.
-func MessageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord() string {
-	return In(i18n.Locale()).MessageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord()
-}
-
-// MessageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord says "保留调用时的连接信息，后续修改不影响"
-// in the language of msgs.
-func (msgs Messages) MessageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord() string {
-	return Catalog.Format(msgs.locale, "messageConnectionDetailsCapturedAtCallTimeLaterChangesDoNotAffectThisRecord", nil)
-}
-
 // MessageHost says "主机"
 // in the language the app shows.
 func MessageHost() string { return In(i18n.Locale()).MessageHost() }
@@ -9402,16 +7890,6 @@ func (msgs Messages) MessagePort() string {
 	return Catalog.Format(msgs.locale, "messagePort", nil)
 }
 
-// MessageAccount says "账号"
-// in the language the app shows.
-func MessageAccount() string { return In(i18n.Locale()).MessageAccount() }
-
-// MessageAccount says "账号"
-// in the language of msgs.
-func (msgs Messages) MessageAccount() string {
-	return Catalog.Format(msgs.locale, "messageAccount", nil)
-}
-
 // MessageProtocol says "协议"
 // in the language the app shows.
 func MessageProtocol() string { return In(i18n.Locale()).MessageProtocol() }
@@ -9420,40 +7898,6 @@ func MessageProtocol() string { return In(i18n.Locale()).MessageProtocol() }
 // in the language of msgs.
 func (msgs Messages) MessageProtocol() string {
 	return Catalog.Format(msgs.locale, "messageProtocol", nil)
-}
-
-// MessageCommandDetails says "命令信息"
-// in the language the app shows.
-func MessageCommandDetails() string { return In(i18n.Locale()).MessageCommandDetails() }
-
-// MessageCommandDetails says "命令信息"
-// in the language of msgs.
-func (msgs Messages) MessageCommandDetails() string {
-	return Catalog.Format(msgs.locale, "messageCommandDetails", nil)
-}
-
-// MessageCommandsMayContainSensitiveArgumentsTreatAuditRecordsAsSensitiveLocalDataAutomatic says "命令原文可能包含敏感参数；审计按本地敏感数据管理，不承诺已自动识别全部秘密。"
-// in the language the app shows.
-func MessageCommandsMayContainSensitiveArgumentsTreatAuditRecordsAsSensitiveLocalDataAutomatic() string {
-	return In(i18n.Locale()).MessageCommandsMayContainSensitiveArgumentsTreatAuditRecordsAsSensitiveLocalDataAutomatic()
-}
-
-// MessageCommandsMayContainSensitiveArgumentsTreatAuditRecordsAsSensitiveLocalDataAutomatic says "命令原文可能包含敏感参数；审计按本地敏感数据管理，不承诺已自动识别全部秘密。"
-// in the language of msgs.
-func (msgs Messages) MessageCommandsMayContainSensitiveArgumentsTreatAuditRecordsAsSensitiveLocalDataAutomatic() string {
-	return Catalog.Format(msgs.locale, "messageCommandsMayContainSensitiveArgumentsTreatAuditRecordsAsSensitiveLocalDataAutomatic", nil)
-}
-
-// MessageCommandsMayContainSensitiveArgumentsKeepAuditRecordsSecure says "命令可能含敏感参数，请妥善保管审计记录"
-// in the language the app shows.
-func MessageCommandsMayContainSensitiveArgumentsKeepAuditRecordsSecure() string {
-	return In(i18n.Locale()).MessageCommandsMayContainSensitiveArgumentsKeepAuditRecordsSecure()
-}
-
-// MessageCommandsMayContainSensitiveArgumentsKeepAuditRecordsSecure says "命令可能含敏感参数，请妥善保管审计记录"
-// in the language of msgs.
-func (msgs Messages) MessageCommandsMayContainSensitiveArgumentsKeepAuditRecordsSecure() string {
-	return Catalog.Format(msgs.locale, "messageCommandsMayContainSensitiveArgumentsKeepAuditRecordsSecure", nil)
 }
 
 // MessageOriginalCommand says "命令原文"
@@ -9466,82 +7910,6 @@ func (msgs Messages) MessageOriginalCommand() string {
 	return Catalog.Format(msgs.locale, "messageOriginalCommand", nil)
 }
 
-// MessageExitCode says "退出码"
-// in the language the app shows.
-func MessageExitCode() string { return In(i18n.Locale()).MessageExitCode() }
-
-// MessageExitCode says "退出码"
-// in the language of msgs.
-func (msgs Messages) MessageExitCode() string {
-	return Catalog.Format(msgs.locale, "messageExitCode", nil)
-}
-
-// MessageOutputAndStatus says "输出与状态"
-// in the language the app shows.
-func MessageOutputAndStatus() string { return In(i18n.Locale()).MessageOutputAndStatus() }
-
-// MessageOutputAndStatus says "输出与状态"
-// in the language of msgs.
-func (msgs Messages) MessageOutputAndStatus() string {
-	return Catalog.Format(msgs.locale, "messageOutputAndStatus", nil)
-}
-
-// MessageTransferStatistics says "传输统计"
-// in the language the app shows.
-func MessageTransferStatistics() string { return In(i18n.Locale()).MessageTransferStatistics() }
-
-// MessageTransferStatistics says "传输统计"
-// in the language of msgs.
-func (msgs Messages) MessageTransferStatistics() string {
-	return Catalog.Format(msgs.locale, "messageTransferStatistics", nil)
-}
-
-// MessageLoadingRequestAndResponse says "正在读取请求与响应…"
-// in the language the app shows.
-func MessageLoadingRequestAndResponse() string {
-	return In(i18n.Locale()).MessageLoadingRequestAndResponse()
-}
-
-// MessageLoadingRequestAndResponse says "正在读取请求与响应…"
-// in the language of msgs.
-func (msgs Messages) MessageLoadingRequestAndResponse() string {
-	return Catalog.Format(msgs.locale, "messageLoadingRequestAndResponse", nil)
-}
-
-// MessageTheFullRequestAndResponseWereNotSavedOnlyAvailableSummariesAreShown says "该记录未保存完整请求与响应正文，以下仅显示已有摘要。"
-// in the language the app shows.
-func MessageTheFullRequestAndResponseWereNotSavedOnlyAvailableSummariesAreShown() string {
-	return In(i18n.Locale()).MessageTheFullRequestAndResponseWereNotSavedOnlyAvailableSummariesAreShown()
-}
-
-// MessageTheFullRequestAndResponseWereNotSavedOnlyAvailableSummariesAreShown says "该记录未保存完整请求与响应正文，以下仅显示已有摘要。"
-// in the language of msgs.
-func (msgs Messages) MessageTheFullRequestAndResponseWereNotSavedOnlyAvailableSummariesAreShown() string {
-	return Catalog.Format(msgs.locale, "messageTheFullRequestAndResponseWereNotSavedOnlyAvailableSummariesAreShown", nil)
-}
-
-// MessageFileContentsAreNotStoredInTheAuditRequestsAndResponsesRetainPaths says "文件正文不写入审计；请求与响应中保留路径、字节数及处理结果。"
-// in the language the app shows.
-func MessageFileContentsAreNotStoredInTheAuditRequestsAndResponsesRetainPaths() string {
-	return In(i18n.Locale()).MessageFileContentsAreNotStoredInTheAuditRequestsAndResponsesRetainPaths()
-}
-
-// MessageFileContentsAreNotStoredInTheAuditRequestsAndResponsesRetainPaths says "文件正文不写入审计；请求与响应中保留路径、字节数及处理结果。"
-// in the language of msgs.
-func (msgs Messages) MessageFileContentsAreNotStoredInTheAuditRequestsAndResponsesRetainPaths() string {
-	return Catalog.Format(msgs.locale, "messageFileContentsAreNotStoredInTheAuditRequestsAndResponsesRetainPaths", nil)
-}
-
-// MessageRequestData says "请求数据"
-// in the language the app shows.
-func MessageRequestData() string { return In(i18n.Locale()).MessageRequestData() }
-
-// MessageRequestData says "请求数据"
-// in the language of msgs.
-func (msgs Messages) MessageRequestData() string {
-	return Catalog.Format(msgs.locale, "messageRequestData", nil)
-}
-
 // MessageOutput says "输出"
 // in the language the app shows.
 func MessageOutput() string { return In(i18n.Locale()).MessageOutput() }
@@ -9550,218 +7918,6 @@ func MessageOutput() string { return In(i18n.Locale()).MessageOutput() }
 // in the language of msgs.
 func (msgs Messages) MessageOutput() string {
 	return Catalog.Format(msgs.locale, "messageOutput", nil)
-}
-
-// MessageResponseView says "响应查看方式"
-// in the language the app shows.
-func MessageResponseView() string { return In(i18n.Locale()).MessageResponseView() }
-
-// MessageResponseView says "响应查看方式"
-// in the language of msgs.
-func (msgs Messages) MessageResponseView() string {
-	return Catalog.Format(msgs.locale, "messageResponseView", nil)
-}
-
-// MessageTheResponseExceededTheAuditCollectionLimitAndItsBodyWasNotSaved says "响应超过审计采集上限，正文未保存；请查看响应摘要中的大小信息。"
-// in the language the app shows.
-func MessageTheResponseExceededTheAuditCollectionLimitAndItsBodyWasNotSaved() string {
-	return In(i18n.Locale()).MessageTheResponseExceededTheAuditCollectionLimitAndItsBodyWasNotSaved()
-}
-
-// MessageTheResponseExceededTheAuditCollectionLimitAndItsBodyWasNotSaved says "响应超过审计采集上限，正文未保存；请查看响应摘要中的大小信息。"
-// in the language of msgs.
-func (msgs Messages) MessageTheResponseExceededTheAuditCollectionLimitAndItsBodyWasNotSaved() string {
-	return Catalog.Format(msgs.locale, "messageTheResponseExceededTheAuditCollectionLimitAndItsBodyWasNotSaved", nil)
-}
-
-// MessageNoResponseHasBeenRecordedTheCallMayStillBeRunningOrMay says "响应尚未记录；调用可能仍在进行，或在返回前中断。"
-// in the language the app shows.
-func MessageNoResponseHasBeenRecordedTheCallMayStillBeRunningOrMay() string {
-	return In(i18n.Locale()).MessageNoResponseHasBeenRecordedTheCallMayStillBeRunningOrMay()
-}
-
-// MessageNoResponseHasBeenRecordedTheCallMayStillBeRunningOrMay says "响应尚未记录；调用可能仍在进行，或在返回前中断。"
-// in the language of msgs.
-func (msgs Messages) MessageNoResponseHasBeenRecordedTheCallMayStillBeRunningOrMay() string {
-	return Catalog.Format(msgs.locale, "messageNoResponseHasBeenRecordedTheCallMayStillBeRunningOrMay", nil)
-}
-
-// MessageStandardOutputStdout says "标准输出 stdout"
-// in the language the app shows.
-func MessageStandardOutputStdout() string { return In(i18n.Locale()).MessageStandardOutputStdout() }
-
-// MessageStandardOutputStdout says "标准输出 stdout"
-// in the language of msgs.
-func (msgs Messages) MessageStandardOutputStdout() string {
-	return Catalog.Format(msgs.locale, "messageStandardOutputStdout", nil)
-}
-
-// MessageStandardErrorStderr says "标准错误 stderr"
-// in the language the app shows.
-func MessageStandardErrorStderr() string { return In(i18n.Locale()).MessageStandardErrorStderr() }
-
-// MessageStandardErrorStderr says "标准错误 stderr"
-// in the language of msgs.
-func (msgs Messages) MessageStandardErrorStderr() string {
-	return Catalog.Format(msgs.locale, "messageStandardErrorStderr", nil)
-}
-
-// MessageResponseData says "响应数据"
-// in the language the app shows.
-func MessageResponseData() string { return In(i18n.Locale()).MessageResponseData() }
-
-// MessageResponseData says "响应数据"
-// in the language of msgs.
-func (msgs Messages) MessageResponseData() string {
-	return Catalog.Format(msgs.locale, "messageResponseData", nil)
-}
-
-// MessageMatchedInterceptionPolicies says "命中策略"
-// in the language the app shows.
-func MessageMatchedInterceptionPolicies() string {
-	return In(i18n.Locale()).MessageMatchedInterceptionPolicies()
-}
-
-// MessageMatchedInterceptionPolicies says "命中策略"
-// in the language of msgs.
-func (msgs Messages) MessageMatchedInterceptionPolicies() string {
-	return Catalog.Format(msgs.locale, "messageMatchedInterceptionPolicies", nil)
-}
-
-// MessageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord says "保留判定时的策略规则，后续修改不影响"
-// in the language the app shows.
-func MessageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord() string {
-	return In(i18n.Locale()).MessageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord()
-}
-
-// MessageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord says "保留判定时的策略规则，后续修改不影响"
-// in the language of msgs.
-func (msgs Messages) MessageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord() string {
-	return Catalog.Format(msgs.locale, "messageRulesCapturedAtDecisionTimeLaterChangesDoNotAffectThisRecord", nil)
-}
-
-// MessageMatchedRule says "命中规则："
-// in the language the app shows.
-func MessageMatchedRule() string { return In(i18n.Locale()).MessageMatchedRule() }
-
-// MessageMatchedRule says "命中规则："
-// in the language of msgs.
-func (msgs Messages) MessageMatchedRule() string {
-	return Catalog.Format(msgs.locale, "messageMatchedRule", nil)
-}
-
-// MessageTextMatch says "文本匹配"
-// in the language the app shows.
-func MessageTextMatch() string { return In(i18n.Locale()).MessageTextMatch() }
-
-// MessageTextMatch says "文本匹配"
-// in the language of msgs.
-func (msgs Messages) MessageTextMatch() string {
-	return Catalog.Format(msgs.locale, "messageTextMatch", nil)
-}
-
-// MessageConservativeKeywordRejection says "关键词保守拒绝："
-// in the language the app shows.
-func MessageConservativeKeywordRejection() string {
-	return In(i18n.Locale()).MessageConservativeKeywordRejection()
-}
-
-// MessageConservativeKeywordRejection says "关键词保守拒绝："
-// in the language of msgs.
-func (msgs Messages) MessageConservativeKeywordRejection() string {
-	return Catalog.Format(msgs.locale, "messageConservativeKeywordRejection", nil)
-}
-
-// MessageDecisionBasis says "判定依据："
-// in the language the app shows.
-func MessageDecisionBasis() string { return In(i18n.Locale()).MessageDecisionBasis() }
-
-// MessageDecisionBasis says "判定依据："
-// in the language of msgs.
-func (msgs Messages) MessageDecisionBasis() string {
-	return Catalog.Format(msgs.locale, "messageDecisionBasis", nil)
-}
-
-// MessageVia says "经由："
-// in the language the app shows.
-func MessageVia() string { return In(i18n.Locale()).MessageVia() }
-
-// MessageVia says "经由："
-// in the language of msgs.
-func (msgs Messages) MessageVia() string {
-	return Catalog.Format(msgs.locale, "messageVia", nil)
-}
-
-// MessageMatchedFragment says "触发片段"
-// in the language the app shows.
-func MessageMatchedFragment() string { return In(i18n.Locale()).MessageMatchedFragment() }
-
-// MessageMatchedFragment says "触发片段"
-// in the language of msgs.
-func (msgs Messages) MessageMatchedFragment() string {
-	return Catalog.Format(msgs.locale, "messageMatchedFragment", nil)
-}
-
-// MessageContainingText says "所在文本"
-// in the language the app shows.
-func MessageContainingText() string { return In(i18n.Locale()).MessageContainingText() }
-
-// MessageContainingText says "所在文本"
-// in the language of msgs.
-func (msgs Messages) MessageContainingText() string {
-	return Catalog.Format(msgs.locale, "messageContainingText", nil)
-}
-
-// MessageRelatedTask says "关联任务"
-// in the language the app shows.
-func MessageRelatedTask() string { return In(i18n.Locale()).MessageRelatedTask() }
-
-// MessageRelatedTask says "关联任务"
-// in the language of msgs.
-func (msgs Messages) MessageRelatedTask() string {
-	return Catalog.Format(msgs.locale, "messageRelatedTask", nil)
-}
-
-// MessageContinuesAfterTheClientDisconnects says " · 客户端断开后继续运行"
-// in the language the app shows.
-func MessageContinuesAfterTheClientDisconnects() string {
-	return In(i18n.Locale()).MessageContinuesAfterTheClientDisconnects()
-}
-
-// MessageContinuesAfterTheClientDisconnects says " · 客户端断开后继续运行"
-// in the language of msgs.
-func (msgs Messages) MessageContinuesAfterTheClientDisconnects() string {
-	return Catalog.Format(msgs.locale, "messageContinuesAfterTheClientDisconnects", nil)
-}
-
-// MessagePause says "暂停"
-// in the language the app shows.
-func MessagePause() string { return In(i18n.Locale()).MessagePause() }
-
-// MessagePause says "暂停"
-// in the language of msgs.
-func (msgs Messages) MessagePause() string {
-	return Catalog.Format(msgs.locale, "messagePause", nil)
-}
-
-// MessageResume says "继续"
-// in the language the app shows.
-func MessageResume() string { return In(i18n.Locale()).MessageResume() }
-
-// MessageResume says "继续"
-// in the language of msgs.
-func (msgs Messages) MessageResume() string {
-	return Catalog.Format(msgs.locale, "messageResume", nil)
-}
-
-// MessageRetryCleanup says "重试清理"
-// in the language the app shows.
-func MessageRetryCleanup() string { return In(i18n.Locale()).MessageRetryCleanup() }
-
-// MessageRetryCleanup says "重试清理"
-// in the language of msgs.
-func (msgs Messages) MessageRetryCleanup() string {
-	return Catalog.Format(msgs.locale, "messageRetryCleanup", nil)
 }
 
 // MessageCancellationRequested says "已请求取消"
@@ -9774,66 +7930,6 @@ func (msgs Messages) MessageCancellationRequested() string {
 	return Catalog.Format(msgs.locale, "messageCancellationRequested", nil)
 }
 
-// MessageTaskTransferProgress says "任务传输进度"
-// in the language the app shows.
-func MessageTaskTransferProgress() string { return In(i18n.Locale()).MessageTaskTransferProgress() }
-
-// MessageTaskTransferProgress says "任务传输进度"
-// in the language of msgs.
-func (msgs Messages) MessageTaskTransferProgress() string {
-	return Catalog.Format(msgs.locale, "messageTaskTransferProgress", nil)
-}
-
-// MessageAcknowledgedAndHidden says "已确认并隐藏"
-// in the language the app shows.
-func MessageAcknowledgedAndHidden() string { return In(i18n.Locale()).MessageAcknowledgedAndHidden() }
-
-// MessageAcknowledgedAndHidden says "已确认并隐藏"
-// in the language of msgs.
-func (msgs Messages) MessageAcknowledgedAndHidden() string {
-	return Catalog.Format(msgs.locale, "messageAcknowledgedAndHidden", nil)
-}
-
-// MessageLifecycle says "生命周期"
-// in the language the app shows.
-func MessageLifecycle() string { return In(i18n.Locale()).MessageLifecycle() }
-
-// MessageLifecycle says "生命周期"
-// in the language of msgs.
-func (msgs Messages) MessageLifecycle() string {
-	return Catalog.Format(msgs.locale, "messageLifecycle", nil)
-}
-
-// MessagePerFileDetails says "逐文件明细"
-// in the language the app shows.
-func MessagePerFileDetails() string { return In(i18n.Locale()).MessagePerFileDetails() }
-
-// MessagePerFileDetails says "逐文件明细"
-// in the language of msgs.
-func (msgs Messages) MessagePerFileDetails() string {
-	return Catalog.Format(msgs.locale, "messagePerFileDetails", nil)
-}
-
-// MessageSucceeded says "成功"
-// in the language the app shows.
-func MessageSucceeded() string { return In(i18n.Locale()).MessageSucceeded() }
-
-// MessageSucceeded says "成功"
-// in the language of msgs.
-func (msgs Messages) MessageSucceeded() string {
-	return Catalog.Format(msgs.locale, "messageSucceeded", nil)
-}
-
-// MessageIntercepted says "被拦截"
-// in the language the app shows.
-func MessageIntercepted() string { return In(i18n.Locale()).MessageIntercepted() }
-
-// MessageIntercepted says "被拦截"
-// in the language of msgs.
-func (msgs Messages) MessageIntercepted() string {
-	return Catalog.Format(msgs.locale, "messageIntercepted", nil)
-}
-
 // MessageFailed says "失败"
 // in the language the app shows.
 func MessageFailed() string { return In(i18n.Locale()).MessageFailed() }
@@ -9842,26 +7938,6 @@ func MessageFailed() string { return In(i18n.Locale()).MessageFailed() }
 // in the language of msgs.
 func (msgs Messages) MessageFailed() string {
 	return Catalog.Format(msgs.locale, "messageFailed", nil)
-}
-
-// MessageIncomplete says "未完成"
-// in the language the app shows.
-func MessageIncomplete() string { return In(i18n.Locale()).MessageIncomplete() }
-
-// MessageIncomplete says "未完成"
-// in the language of msgs.
-func (msgs Messages) MessageIncomplete() string {
-	return Catalog.Format(msgs.locale, "messageIncomplete", nil)
-}
-
-// MessageFilterPerFileResults says "逐文件结果筛选"
-// in the language the app shows.
-func MessageFilterPerFileResults() string { return In(i18n.Locale()).MessageFilterPerFileResults() }
-
-// MessageFilterPerFileResults says "逐文件结果筛选"
-// in the language of msgs.
-func (msgs Messages) MessageFilterPerFileResults() string {
-	return Catalog.Format(msgs.locale, "messageFilterPerFileResults", nil)
 }
 
 // MessageBlockedByPolicy says "被策略拦截"
@@ -10060,18 +8136,6 @@ func (msgs Messages) MessageConnectionPermissions() string {
 	return Catalog.Format(msgs.locale, "messageConnectionPermissions", nil)
 }
 
-// MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies says "默认不授予任何权限。已授权操作仍受访问策略约束。"
-// in the language the app shows.
-func MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies() string {
-	return In(i18n.Locale()).MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies()
-}
-
-// MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies says "默认不授予任何权限。已授权操作仍受访问策略约束。"
-// in the language of msgs.
-func (msgs Messages) MessageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies() string {
-	return Catalog.Format(msgs.locale, "messageNoPermissionsAreGrantedByDefaultGrantedActionsRemainSubjectToInterceptionPolicies", nil)
-}
-
 // MessageSearchConnections says "搜索连接"
 // in the language the app shows.
 func MessageSearchConnections() string { return In(i18n.Locale()).MessageSearchConnections() }
@@ -10142,18 +8206,6 @@ func MessageLocalDirectories() string { return In(i18n.Locale()).MessageLocalDir
 // in the language of msgs.
 func (msgs Messages) MessageLocalDirectories() string {
 	return Catalog.Format(msgs.locale, "messageLocalDirectories", nil)
-}
-
-// MessageLimitMcpTransfersToTheseLocalDirectoriesAndTheirSubdirectoriesFilePoliciesStill says "限定 MCP …"
-// in the language the app shows.
-func MessageLimitMcpTransfersToTheseLocalDirectoriesAndTheirSubdirectoriesFilePoliciesStill() string {
-	return In(i18n.Locale()).MessageLimitMcpTransfersToTheseLocalDirectoriesAndTheirSubdirectoriesFilePoliciesStill()
-}
-
-// MessageLimitMcpTransfersToTheseLocalDirectoriesAndTheirSubdirectoriesFilePoliciesStill says "限定 MCP …"
-// in the language of msgs.
-func (msgs Messages) MessageLimitMcpTransfersToTheseLocalDirectoriesAndTheirSubdirectoriesFilePoliciesStill() string {
-	return Catalog.Format(msgs.locale, "messageLimitMcpTransfersToTheseLocalDirectoriesAndTheirSubdirectoriesFilePoliciesStill", nil)
 }
 
 // MessageUploadSources says "上传来源"
@@ -10276,38 +8328,6 @@ func (msgs Messages) MessageToSuspendAccessTemporarilyChooseDisableKeyPermanentR
 	return Catalog.Format(msgs.locale, "messageToSuspendAccessTemporarilyChooseDisableKeyPermanentRevocationCannotBeUndone", nil)
 }
 
-// MessageDeletePolicy says "删除策略「%s」？"
-// in the language the app shows.
-func MessageDeletePolicy() string { return In(i18n.Locale()).MessageDeletePolicy() }
-
-// MessageDeletePolicy says "删除策略「%s」？"
-// in the language of msgs.
-func (msgs Messages) MessageDeletePolicy() string {
-	return Catalog.Format(msgs.locale, "messageDeletePolicy", nil)
-}
-
-// MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe says "删除后该策略立即失效，无法恢复。历史审计与规则快照将保留。"
-// in the language the app shows.
-func MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe() string {
-	return In(i18n.Locale()).MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe()
-}
-
-// MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe says "删除后该策略立即失效，无法恢复。历史审计与规则快照将保留。"
-// in the language of msgs.
-func (msgs Messages) MessageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe() string {
-	return Catalog.Format(msgs.locale, "messageAfterDeletionThisPolicyWillNoLongerBlockFutureOperationsThisCannotBe", nil)
-}
-
-// MessageDeletePolicy2 says "删除策略"
-// in the language the app shows.
-func MessageDeletePolicy2() string { return In(i18n.Locale()).MessageDeletePolicy2() }
-
-// MessageDeletePolicy2 says "删除策略"
-// in the language of msgs.
-func (msgs Messages) MessageDeletePolicy2() string {
-	return Catalog.Format(msgs.locale, "messageDeletePolicy2", nil)
-}
-
 // MessageEditListenerConfiguration says "编辑监听配置"
 // in the language the app shows.
 func MessageEditListenerConfiguration() string {
@@ -10404,18 +8424,6 @@ func MessageAuditRetention() string { return In(i18n.Locale()).MessageAuditReten
 // in the language of msgs.
 func (msgs Messages) MessageAuditRetention() string {
 	return Catalog.Format(msgs.locale, "messageAuditRetention", nil)
-}
-
-// MessageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates says "…"
-// in the language the app shows.
-func MessageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates() string {
-	return In(i18n.Locale()).MessageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates()
-}
-
-// MessageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates says "…"
-// in the language of msgs.
-func (msgs Messages) MessageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates() string {
-	return Catalog.Format(msgs.locale, "messageCleanupRemovesFinishedOperationsAndTheirPerFileDetailsActiveTasksUnverifiedStates", nil)
 }
 
 // MessageRetentionPeriod says "保留周期"
@@ -10520,86 +8528,6 @@ func (msgs Messages) MessageDone2() string {
 	return Catalog.Format(msgs.locale, "messageDone2", nil)
 }
 
-// MessageInvalidRegularExpression says "正则表达式无效："
-// in the language the app shows.
-func MessageInvalidRegularExpression() string {
-	return In(i18n.Locale()).MessageInvalidRegularExpression()
-}
-
-// MessageInvalidRegularExpression says "正则表达式无效："
-// in the language of msgs.
-func (msgs Messages) MessageInvalidRegularExpression() string {
-	return Catalog.Format(msgs.locale, "messageInvalidRegularExpression", nil)
-}
-
-// MessageUnableToRecordMcpWaitingState says "记录 MCP 待处理状态失败"
-// in the language the app shows.
-func MessageUnableToRecordMcpWaitingState() string {
-	return In(i18n.Locale()).MessageUnableToRecordMcpWaitingState()
-}
-
-// MessageUnableToRecordMcpWaitingState says "记录 MCP 待处理状态失败"
-// in the language of msgs.
-func (msgs Messages) MessageUnableToRecordMcpWaitingState() string {
-	return Catalog.Format(msgs.locale, "messageUnableToRecordMcpWaitingState", nil)
-}
-
-// MessageTheTaskSConnectionIdentityHasChanged says "任务的连接身份已改变"
-// in the language the app shows.
-func MessageTheTaskSConnectionIdentityHasChanged() string {
-	return In(i18n.Locale()).MessageTheTaskSConnectionIdentityHasChanged()
-}
-
-// MessageTheTaskSConnectionIdentityHasChanged says "任务的连接身份已改变"
-// in the language of msgs.
-func (msgs Messages) MessageTheTaskSConnectionIdentityHasChanged() string {
-	return Catalog.Format(msgs.locale, "messageTheTaskSConnectionIdentityHasChanged", nil)
-}
-
-// MessageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain says "传输端点身份已改变，需要重新授权"
-// in the language the app shows.
-func MessageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain() string {
-	return In(i18n.Locale()).MessageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain()
-}
-
-// MessageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain says "传输端点身份已改变，需要重新授权"
-// in the language of msgs.
-func (msgs Messages) MessageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain() string {
-	return Catalog.Format(msgs.locale, "messageTheTransferEndpointIdentityHasChangedAuthorizationIsRequiredAgain", nil)
-}
-
-// MessageMcpDirectoryLimitExceededEntriesPerDirectoryPerTask says "MCP 目录超出限制（单目录 10000 条，单任务 100000 条）"
-// in the language the app shows.
-func MessageMcpDirectoryLimitExceededEntriesPerDirectoryPerTask() string {
-	return In(i18n.Locale()).MessageMcpDirectoryLimitExceededEntriesPerDirectoryPerTask()
-}
-
-// MessageMcpDirectoryLimitExceededEntriesPerDirectoryPerTask says "MCP 目录超出限制（单目录 10000 条，单任务 100000 条）"
-// in the language of msgs.
-func (msgs Messages) MessageMcpDirectoryLimitExceededEntriesPerDirectoryPerTask() string {
-	return Catalog.Format(msgs.locale, "messageMcpDirectoryLimitExceededEntriesPerDirectoryPerTask", nil)
-}
-
-// MessageUnableToSaveMcpTask says "保存 MCP 任务失败"
-// in the language the app shows.
-func MessageUnableToSaveMcpTask() string { return In(i18n.Locale()).MessageUnableToSaveMcpTask() }
-
-// MessageUnableToSaveMcpTask says "保存 MCP 任务失败"
-// in the language of msgs.
-func (msgs Messages) MessageUnableToSaveMcpTask() string {
-	return Catalog.Format(msgs.locale, "messageUnableToSaveMcpTask", nil)
-}
-
-// MessageViewRelatedTasks says "查看关联任务"
-// in the language the app shows.
-func MessageViewRelatedTasks() string { return In(i18n.Locale()).MessageViewRelatedTasks() }
-
-// MessageViewRelatedTasks says "查看关联任务"
-// in the language of msgs.
-func (msgs Messages) MessageViewRelatedTasks() string {
-	return Catalog.Format(msgs.locale, "messageViewRelatedTasks", nil)
-}
-
 // MessageResizeAuditDetails says "调整审计详情宽度"
 // in the language the app shows.
 func MessageResizeAuditDetails() string { return In(i18n.Locale()).MessageResizeAuditDetails() }
@@ -10680,16 +8608,6 @@ func (msgs Messages) MessageEnableKey() string {
 	return Catalog.Format(msgs.locale, "messageEnableKey", nil)
 }
 
-// MessageEnablePolicy says "启用策略"
-// in the language the app shows.
-func MessageEnablePolicy() string { return In(i18n.Locale()).MessageEnablePolicy() }
-
-// MessageEnablePolicy says "启用策略"
-// in the language of msgs.
-func (msgs Messages) MessageEnablePolicy() string {
-	return Catalog.Format(msgs.locale, "messageEnablePolicy", nil)
-}
-
 // MessageCallsToday says "今日调用"
 // in the language the app shows.
 func MessageCallsToday() string { return In(i18n.Locale()).MessageCallsToday() }
@@ -10698,16 +8616,6 @@ func MessageCallsToday() string { return In(i18n.Locale()).MessageCallsToday() }
 // in the language of msgs.
 func (msgs Messages) MessageCallsToday() string {
 	return Catalog.Format(msgs.locale, "messageCallsToday", nil)
-}
-
-// MessageBlockedToday says "今日拦截"
-// in the language the app shows.
-func MessageBlockedToday() string { return In(i18n.Locale()).MessageBlockedToday() }
-
-// MessageBlockedToday says "今日拦截"
-// in the language of msgs.
-func (msgs Messages) MessageBlockedToday() string {
-	return Catalog.Format(msgs.locale, "messageBlockedToday", nil)
 }
 
 // MessageCopyClientConfiguration says "复制客户端配置"
@@ -10730,16 +8638,6 @@ func MessageAccessKeys() string { return In(i18n.Locale()).MessageAccessKeys() }
 // in the language of msgs.
 func (msgs Messages) MessageAccessKeys() string {
 	return Catalog.Format(msgs.locale, "messageAccessKeys", nil)
-}
-
-// MessageInterceptionPolicies says "访问策略"
-// in the language the app shows.
-func MessageInterceptionPolicies() string { return In(i18n.Locale()).MessageInterceptionPolicies() }
-
-// MessageInterceptionPolicies says "访问策略"
-// in the language of msgs.
-func (msgs Messages) MessageInterceptionPolicies() string {
-	return Catalog.Format(msgs.locale, "messageInterceptionPolicies", nil)
 }
 
 // MessageAuditLog says "审计记录"
@@ -10770,16 +8668,6 @@ func MessageNewKey() string { return In(i18n.Locale()).MessageNewKey() }
 // in the language of msgs.
 func (msgs Messages) MessageNewKey() string {
 	return Catalog.Format(msgs.locale, "messageNewKey", nil)
-}
-
-// MessageNewPolicy says "新增策略"
-// in the language the app shows.
-func MessageNewPolicy() string { return In(i18n.Locale()).MessageNewPolicy() }
-
-// MessageNewPolicy says "新增策略"
-// in the language of msgs.
-func (msgs Messages) MessageNewPolicy() string {
-	return Catalog.Format(msgs.locale, "messageNewPolicy", nil)
 }
 
 // MessageRefreshAuditLog says "刷新审计记录"
@@ -10840,46 +8728,6 @@ func MessageLastUsedCreated() string { return In(i18n.Locale()).MessageLastUsedC
 // in the language of msgs.
 func (msgs Messages) MessageLastUsedCreated() string {
 	return Catalog.Format(msgs.locale, "messageLastUsedCreated", nil)
-}
-
-// MessagePolicyNameDescription says "策略名称 / 用途"
-// in the language the app shows.
-func MessagePolicyNameDescription() string { return In(i18n.Locale()).MessagePolicyNameDescription() }
-
-// MessagePolicyNameDescription says "策略名称 / 用途"
-// in the language of msgs.
-func (msgs Messages) MessagePolicyNameDescription() string {
-	return Catalog.Format(msgs.locale, "messagePolicyNameDescription", nil)
-}
-
-// MessageCategory says "分类"
-// in the language the app shows.
-func MessageCategory() string { return In(i18n.Locale()).MessageCategory() }
-
-// MessageCategory says "分类"
-// in the language of msgs.
-func (msgs Messages) MessageCategory() string {
-	return Catalog.Format(msgs.locale, "messageCategory", nil)
-}
-
-// MessageRuleSummary says "规则摘要"
-// in the language the app shows.
-func MessageRuleSummary() string { return In(i18n.Locale()).MessageRuleSummary() }
-
-// MessageRuleSummary says "规则摘要"
-// in the language of msgs.
-func (msgs Messages) MessageRuleSummary() string {
-	return Catalog.Format(msgs.locale, "messageRuleSummary", nil)
-}
-
-// MessageStatusMatches says "状态 / 命中"
-// in the language the app shows.
-func MessageStatusMatches() string { return In(i18n.Locale()).MessageStatusMatches() }
-
-// MessageStatusMatches says "状态 / 命中"
-// in the language of msgs.
-func (msgs Messages) MessageStatusMatches() string {
-	return Catalog.Format(msgs.locale, "messageStatusMatches", nil)
 }
 
 // MessageTime says "时间"
@@ -11004,16 +8852,6 @@ func (msgs Messages) MessageDownload2() string {
 	return Catalog.Format(msgs.locale, "messageDownload2", nil)
 }
 
-// MessageFilterPolicyCategories says "策略分类筛选"
-// in the language the app shows.
-func MessageFilterPolicyCategories() string { return In(i18n.Locale()).MessageFilterPolicyCategories() }
-
-// MessageFilterPolicyCategories says "策略分类筛选"
-// in the language of msgs.
-func (msgs Messages) MessageFilterPolicyCategories() string {
-	return Catalog.Format(msgs.locale, "messageFilterPolicyCategories", nil)
-}
-
 // MessageEnabled says "已启用"
 // in the language the app shows.
 func MessageEnabled() string { return In(i18n.Locale()).MessageEnabled() }
@@ -11034,42 +8872,6 @@ func (msgs Messages) MessageDisabled() string {
 	return Catalog.Format(msgs.locale, "messageDisabled", nil)
 }
 
-// MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled says "…"
-// in the language the app shows.
-func MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled() string {
-	return In(i18n.Locale()).MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled()
-}
-
-// MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled says "…"
-// in the language of msgs.
-func (msgs Messages) MessageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled() string {
-	return Catalog.Format(msgs.locale, "messageAnActionIsAllowedOnlyIfTheKeyIsAuthorizedAndNoEnabled", nil)
-}
-
-// MessageNoInterceptionPoliciesYet says "还没有访问策略"
-// in the language the app shows.
-func MessageNoInterceptionPoliciesYet() string {
-	return In(i18n.Locale()).MessageNoInterceptionPoliciesYet()
-}
-
-// MessageNoInterceptionPoliciesYet says "还没有访问策略"
-// in the language of msgs.
-func (msgs Messages) MessageNoInterceptionPoliciesYet() string {
-	return Catalog.Format(msgs.locale, "messageNoInterceptionPoliciesYet", nil)
-}
-
-// MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts says "为 SSH 命令和文件操作设置允许、人工审批或拒绝规则。"
-// in the language the app shows.
-func MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts() string {
-	return In(i18n.Locale()).MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts()
-}
-
-// MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts says "为 SSH 命令和文件操作设置允许、人工审批或拒绝规则。"
-// in the language of msgs.
-func (msgs Messages) MessageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts() string {
-	return Catalog.Format(msgs.locale, "messageCreateAPolicyToBlockMcpCommandsOrFileOperationsThatMatchIts", nil)
-}
-
 // MessageNoMatchingResults says "筛选无结果"
 // in the language the app shows.
 func MessageNoMatchingResults() string { return In(i18n.Locale()).MessageNoMatchingResults() }
@@ -11080,18 +8882,6 @@ func (msgs Messages) MessageNoMatchingResults() string {
 	return Catalog.Format(msgs.locale, "messageNoMatchingResults", nil)
 }
 
-// MessageNoInterceptionPoliciesMatchTheCurrentFilters says "当前筛选条件下没有匹配的访问策略。"
-// in the language the app shows.
-func MessageNoInterceptionPoliciesMatchTheCurrentFilters() string {
-	return In(i18n.Locale()).MessageNoInterceptionPoliciesMatchTheCurrentFilters()
-}
-
-// MessageNoInterceptionPoliciesMatchTheCurrentFilters says "当前筛选条件下没有匹配的访问策略。"
-// in the language of msgs.
-func (msgs Messages) MessageNoInterceptionPoliciesMatchTheCurrentFilters() string {
-	return Catalog.Format(msgs.locale, "messageNoInterceptionPoliciesMatchTheCurrentFilters", nil)
-}
-
 // MessageResetFilters says "重置筛选条件"
 // in the language the app shows.
 func MessageResetFilters() string { return In(i18n.Locale()).MessageResetFilters() }
@@ -11100,58 +8890,6 @@ func MessageResetFilters() string { return In(i18n.Locale()).MessageResetFilters
 // in the language of msgs.
 func (msgs Messages) MessageResetFilters() string {
 	return Catalog.Format(msgs.locale, "messageResetFilters", nil)
-}
-
-// MessageDisablePolicy says "停用策略"
-// in the language the app shows.
-func MessageDisablePolicy() string { return In(i18n.Locale()).MessageDisablePolicy() }
-
-// MessageDisablePolicy says "停用策略"
-// in the language of msgs.
-func (msgs Messages) MessageDisablePolicy() string {
-	return Catalog.Format(msgs.locale, "messageDisablePolicy", nil)
-}
-
-// MessageEditPolicy says "编辑策略"
-// in the language the app shows.
-func MessageEditPolicy() string { return In(i18n.Locale()).MessageEditPolicy() }
-
-// MessageEditPolicy says "编辑策略"
-// in the language of msgs.
-func (msgs Messages) MessageEditPolicy() string {
-	return Catalog.Format(msgs.locale, "messageEditPolicy", nil)
-}
-
-// MessageViewMatchingAuditRecords says "命中审计"
-// in the language the app shows.
-func MessageViewMatchingAuditRecords() string {
-	return In(i18n.Locale()).MessageViewMatchingAuditRecords()
-}
-
-// MessageViewMatchingAuditRecords says "命中审计"
-// in the language of msgs.
-func (msgs Messages) MessageViewMatchingAuditRecords() string {
-	return Catalog.Format(msgs.locale, "messageViewMatchingAuditRecords", nil)
-}
-
-// MessageAllKeys says "全部密钥"
-// in the language the app shows.
-func MessageAllKeys() string { return In(i18n.Locale()).MessageAllKeys() }
-
-// MessageAllKeys says "全部密钥"
-// in the language of msgs.
-func (msgs Messages) MessageAllKeys() string {
-	return Catalog.Format(msgs.locale, "messageAllKeys", nil)
-}
-
-// MessageIncludesKeysAddedLater says "含后续新增密钥"
-// in the language the app shows.
-func MessageIncludesKeysAddedLater() string { return In(i18n.Locale()).MessageIncludesKeysAddedLater() }
-
-// MessageIncludesKeysAddedLater says "含后续新增密钥"
-// in the language of msgs.
-func (msgs Messages) MessageIncludesKeysAddedLater() string {
-	return Catalog.Format(msgs.locale, "messageIncludesKeysAddedLater", nil)
 }
 
 // MessageToday2 says "今天"
@@ -11182,18 +8920,6 @@ func MessageLastDays2() string { return In(i18n.Locale()).MessageLastDays2() }
 // in the language of msgs.
 func (msgs Messages) MessageLastDays2() string {
 	return Catalog.Format(msgs.locale, "messageLastDays2", nil)
-}
-
-// MessagePermissionDeniedAuthenticationFailed says "权限拒绝 / 认证失败"
-// in the language the app shows.
-func MessagePermissionDeniedAuthenticationFailed() string {
-	return In(i18n.Locale()).MessagePermissionDeniedAuthenticationFailed()
-}
-
-// MessagePermissionDeniedAuthenticationFailed says "权限拒绝 / 认证失败"
-// in the language of msgs.
-func (msgs Messages) MessagePermissionDeniedAuthenticationFailed() string {
-	return Catalog.Format(msgs.locale, "messagePermissionDeniedAuthenticationFailed", nil)
 }
 
 // MessageNoAuditRecordsMatchTheCurrentFilters says "当前筛选条件下没有匹配的审计记录。"
@@ -13878,18 +11604,6 @@ func (msgs Messages) MessageInvalidTransferHistoryState() string {
 	return Catalog.Format(msgs.locale, "messageInvalidTransferHistoryState", nil)
 }
 
-// MessageMcpTransferOwnershipDoesNotMatchTheQueue says "MCP 传输归属与队列不一致"
-// in the language the app shows.
-func MessageMcpTransferOwnershipDoesNotMatchTheQueue() string {
-	return In(i18n.Locale()).MessageMcpTransferOwnershipDoesNotMatchTheQueue()
-}
-
-// MessageMcpTransferOwnershipDoesNotMatchTheQueue says "MCP 传输归属与队列不一致"
-// in the language of msgs.
-func (msgs Messages) MessageMcpTransferOwnershipDoesNotMatchTheQueue() string {
-	return Catalog.Format(msgs.locale, "messageMcpTransferOwnershipDoesNotMatchTheQueue", nil)
-}
-
 // MessageInvalidTransferSessionSnapshot says "无效的传输会话快照"
 // in the language the app shows.
 func MessageInvalidTransferSessionSnapshot() string {
@@ -14138,18 +11852,6 @@ func MessageTheSftpConnectionSnapshotDoesNotMatch() string {
 // in the language of msgs.
 func (msgs Messages) MessageTheSftpConnectionSnapshotDoesNotMatch() string {
 	return Catalog.Format(msgs.locale, "messageTheSftpConnectionSnapshotDoesNotMatch", nil)
-}
-
-// MessageInvalidMcpTransferIdentity says "MCP 传输身份无效"
-// in the language the app shows.
-func MessageInvalidMcpTransferIdentity() string {
-	return In(i18n.Locale()).MessageInvalidMcpTransferIdentity()
-}
-
-// MessageInvalidMcpTransferIdentity says "MCP 传输身份无效"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidMcpTransferIdentity() string {
-	return Catalog.Format(msgs.locale, "messageInvalidMcpTransferIdentity", nil)
 }
 
 // MessageInvalidTransferTaskRecord says "传输任务记录无效"
@@ -14874,78 +12576,6 @@ func (msgs Messages) MessageAccessKeyHidden() string {
 	return Catalog.Format(msgs.locale, "messageAccessKeyHidden", nil)
 }
 
-// MessageAuthenticationInformationHidden says "[已隐藏认证信息]"
-// in the language the app shows.
-func MessageAuthenticationInformationHidden() string {
-	return In(i18n.Locale()).MessageAuthenticationInformationHidden()
-}
-
-// MessageAuthenticationInformationHidden says "[已隐藏认证信息]"
-// in the language of msgs.
-func (msgs Messages) MessageAuthenticationInformationHidden() string {
-	return Catalog.Format(msgs.locale, "messageAuthenticationInformationHidden", nil)
-}
-
-// MessageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit says "请求正文不是有效的 JSON 或超过大小限制"
-// in the language the app shows.
-func MessageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit() string {
-	return In(i18n.Locale()).MessageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit()
-}
-
-// MessageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit says "请求正文不是有效的 JSON 或超过大小限制"
-// in the language of msgs.
-func (msgs Messages) MessageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit() string {
-	return Catalog.Format(msgs.locale, "messageTheRequestBodyIsNotValidJsonOrExceedsTheSizeLimit", nil)
-}
-
-// MessageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved says "响应超过审计大小上限，未保存不完整正文"
-// in the language the app shows.
-func MessageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved() string {
-	return In(i18n.Locale()).MessageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved()
-}
-
-// MessageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved says "响应超过审计大小上限，未保存不完整正文"
-// in the language of msgs.
-func (msgs Messages) MessageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved() string {
-	return Catalog.Format(msgs.locale, "messageTheResponseExceedsTheAuditSizeLimitItsIncompleteBodyWasNotSaved", nil)
-}
-
-// MessageTheMcpProtocolRequestFailedSeeResponseDetails says "MCP 协议请求失败，请查看响应详情"
-// in the language the app shows.
-func MessageTheMcpProtocolRequestFailedSeeResponseDetails() string {
-	return In(i18n.Locale()).MessageTheMcpProtocolRequestFailedSeeResponseDetails()
-}
-
-// MessageTheMcpProtocolRequestFailedSeeResponseDetails says "MCP 协议请求失败，请查看响应详情"
-// in the language of msgs.
-func (msgs Messages) MessageTheMcpProtocolRequestFailedSeeResponseDetails() string {
-	return Catalog.Format(msgs.locale, "messageTheMcpProtocolRequestFailedSeeResponseDetails", nil)
-}
-
-// MessageTheToolRequestFailedSeeResponseDetails says "工具请求失败，请查看响应详情"
-// in the language the app shows.
-func MessageTheToolRequestFailedSeeResponseDetails() string {
-	return In(i18n.Locale()).MessageTheToolRequestFailedSeeResponseDetails()
-}
-
-// MessageTheToolRequestFailedSeeResponseDetails says "工具请求失败，请查看响应详情"
-// in the language of msgs.
-func (msgs Messages) MessageTheToolRequestFailedSeeResponseDetails() string {
-	return Catalog.Format(msgs.locale, "messageTheToolRequestFailedSeeResponseDetails", nil)
-}
-
-// MessageInvalidMcpListenerOrRetentionConfiguration says "无效的 MCP 监听或保留配置"
-// in the language the app shows.
-func MessageInvalidMcpListenerOrRetentionConfiguration() string {
-	return In(i18n.Locale()).MessageInvalidMcpListenerOrRetentionConfiguration()
-}
-
-// MessageInvalidMcpListenerOrRetentionConfiguration says "无效的 MCP 监听或保留配置"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidMcpListenerOrRetentionConfiguration() string {
-	return Catalog.Format(msgs.locale, "messageInvalidMcpListenerOrRetentionConfiguration", nil)
-}
-
 // MessageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress says "MCP 首版只允许监听本机回环地址"
 // in the language the app shows.
 func MessageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress() string {
@@ -14958,16 +12588,6 @@ func (msgs Messages) MessageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAdd
 	return Catalog.Format(msgs.locale, "messageMcpCurrentlyOnlySupportsListeningOnALocalLoopbackAddress", nil)
 }
 
-// MessageMissingAccessKey says "缺少授权密钥"
-// in the language the app shows.
-func MessageMissingAccessKey() string { return In(i18n.Locale()).MessageMissingAccessKey() }
-
-// MessageMissingAccessKey says "缺少授权密钥"
-// in the language of msgs.
-func (msgs Messages) MessageMissingAccessKey() string {
-	return Catalog.Format(msgs.locale, "messageMissingAccessKey", nil)
-}
-
 // MessageUnknownClient says "未知客户端"
 // in the language the app shows.
 func MessageUnknownClient() string { return In(i18n.Locale()).MessageUnknownClient() }
@@ -14976,314 +12596,6 @@ func MessageUnknownClient() string { return In(i18n.Locale()).MessageUnknownClie
 // in the language of msgs.
 func (msgs Messages) MessageUnknownClient() string {
 	return Catalog.Format(msgs.locale, "messageUnknownClient", nil)
-}
-
-// MessageEnterAValidPolicyNameUpToBytes says "请填写有效的策略名称（最多 200 字节）"
-// in the language the app shows.
-func MessageEnterAValidPolicyNameUpToBytes() string {
-	return In(i18n.Locale()).MessageEnterAValidPolicyNameUpToBytes()
-}
-
-// MessageEnterAValidPolicyNameUpToBytes says "请填写有效的策略名称（最多 200 字节）"
-// in the language of msgs.
-func (msgs Messages) MessageEnterAValidPolicyNameUpToBytes() string {
-	return Catalog.Format(msgs.locale, "messageEnterAValidPolicyNameUpToBytes", nil)
-}
-
-// MessageSelectApplicableConnectionsOrUseAllConnections says "请选择适用连接或使用全部连接"
-// in the language the app shows.
-func MessageSelectApplicableConnectionsOrUseAllConnections() string {
-	return In(i18n.Locale()).MessageSelectApplicableConnectionsOrUseAllConnections()
-}
-
-// MessageSelectApplicableConnectionsOrUseAllConnections says "请选择适用连接或使用全部连接"
-// in the language of msgs.
-func (msgs Messages) MessageSelectApplicableConnectionsOrUseAllConnections() string {
-	return Catalog.Format(msgs.locale, "messageSelectApplicableConnectionsOrUseAllConnections", nil)
-}
-
-// MessageAPolicyCanApplyToAtMostConnections says "适用连接最多 1000 个"
-// in the language the app shows.
-func MessageAPolicyCanApplyToAtMostConnections() string {
-	return In(i18n.Locale()).MessageAPolicyCanApplyToAtMostConnections()
-}
-
-// MessageAPolicyCanApplyToAtMostConnections says "适用连接最多 1000 个"
-// in the language of msgs.
-func (msgs Messages) MessageAPolicyCanApplyToAtMostConnections() string {
-	return Catalog.Format(msgs.locale, "messageAPolicyCanApplyToAtMostConnections", nil)
-}
-
-// MessageSelectApplicableKeys says "请选择适用密钥"
-// in the language the app shows.
-func MessageSelectApplicableKeys() string { return In(i18n.Locale()).MessageSelectApplicableKeys() }
-
-// MessageSelectApplicableKeys says "请选择适用密钥"
-// in the language of msgs.
-func (msgs Messages) MessageSelectApplicableKeys() string {
-	return Catalog.Format(msgs.locale, "messageSelectApplicableKeys", nil)
-}
-
-// MessageTheNumberOfCommandRulesMustBeBetweenAnd says "命令规则数量必须为 1 至 100"
-// in the language the app shows.
-func MessageTheNumberOfCommandRulesMustBeBetweenAnd() string {
-	return In(i18n.Locale()).MessageTheNumberOfCommandRulesMustBeBetweenAnd()
-}
-
-// MessageTheNumberOfCommandRulesMustBeBetweenAnd says "命令规则数量必须为 1 至 100"
-// in the language of msgs.
-func (msgs Messages) MessageTheNumberOfCommandRulesMustBeBetweenAnd() string {
-	return Catalog.Format(msgs.locale, "messageTheNumberOfCommandRulesMustBeBetweenAnd", nil)
-}
-
-// MessageTheCommandRuleIsEmptyOrTooLong says "命令规则为空或超长"
-// in the language the app shows.
-func MessageTheCommandRuleIsEmptyOrTooLong() string {
-	return In(i18n.Locale()).MessageTheCommandRuleIsEmptyOrTooLong()
-}
-
-// MessageTheCommandRuleIsEmptyOrTooLong says "命令规则为空或超长"
-// in the language of msgs.
-func (msgs Messages) MessageTheCommandRuleIsEmptyOrTooLong() string {
-	return Catalog.Format(msgs.locale, "messageTheCommandRuleIsEmptyOrTooLong", nil)
-}
-
-// MessageOnlyCommandMatchingSupportsCaseInsensitiveArguments says "仅命令匹配支持忽略参数大小写"
-// in the language the app shows.
-func MessageOnlyCommandMatchingSupportsCaseInsensitiveArguments() string {
-	return In(i18n.Locale()).MessageOnlyCommandMatchingSupportsCaseInsensitiveArguments()
-}
-
-// MessageOnlyCommandMatchingSupportsCaseInsensitiveArguments says "仅命令匹配支持忽略参数大小写"
-// in the language of msgs.
-func (msgs Messages) MessageOnlyCommandMatchingSupportsCaseInsensitiveArguments() string {
-	return Catalog.Format(msgs.locale, "messageOnlyCommandMatchingSupportsCaseInsensitiveArguments", nil)
-}
-
-// MessageInvalidRegularExpression2 says "正则表达式无效：%w"
-// in the language the app shows.
-func MessageInvalidRegularExpression2() string {
-	return In(i18n.Locale()).MessageInvalidRegularExpression2()
-}
-
-// MessageInvalidRegularExpression2 says "正则表达式无效：%w"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidRegularExpression2() string {
-	return Catalog.Format(msgs.locale, "messageInvalidRegularExpression2", nil)
-}
-
-// MessageInvalidCommandMatchMode says "无效的命令匹配类型"
-// in the language the app shows.
-func MessageInvalidCommandMatchMode() string {
-	return In(i18n.Locale()).MessageInvalidCommandMatchMode()
-}
-
-// MessageInvalidCommandMatchMode says "无效的命令匹配类型"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidCommandMatchMode() string {
-	return Catalog.Format(msgs.locale, "messageInvalidCommandMatchMode", nil)
-}
-
-// MessageInvalidFilePolicyOrNumberOfRules says "无效的文件策略或规则数量"
-// in the language the app shows.
-func MessageInvalidFilePolicyOrNumberOfRules() string {
-	return In(i18n.Locale()).MessageInvalidFilePolicyOrNumberOfRules()
-}
-
-// MessageInvalidFilePolicyOrNumberOfRules says "无效的文件策略或规则数量"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidFilePolicyOrNumberOfRules() string {
-	return Catalog.Format(msgs.locale, "messageInvalidFilePolicyOrNumberOfRules", nil)
-}
-
-// MessageInvalidFilePathRule says "无效的文件路径规则"
-// in the language the app shows.
-func MessageInvalidFilePathRule() string { return In(i18n.Locale()).MessageInvalidFilePathRule() }
-
-// MessageInvalidFilePathRule says "无效的文件路径规则"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidFilePathRule() string {
-	return Catalog.Format(msgs.locale, "messageInvalidFilePathRule", nil)
-}
-
-// MessageRemoteRulesMustUseAbsolutePaths says "远端规则必须使用绝对路径"
-// in the language the app shows.
-func MessageRemoteRulesMustUseAbsolutePaths() string {
-	return In(i18n.Locale()).MessageRemoteRulesMustUseAbsolutePaths()
-}
-
-// MessageRemoteRulesMustUseAbsolutePaths says "远端规则必须使用绝对路径"
-// in the language of msgs.
-func (msgs Messages) MessageRemoteRulesMustUseAbsolutePaths() string {
-	return Catalog.Format(msgs.locale, "messageRemoteRulesMustUseAbsolutePaths", nil)
-}
-
-// MessageInvalidFileActionType says "无效的文件操作类型"
-// in the language the app shows.
-func MessageInvalidFileActionType() string { return In(i18n.Locale()).MessageInvalidFileActionType() }
-
-// MessageInvalidFileActionType says "无效的文件操作类型"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidFileActionType() string {
-	return Catalog.Format(msgs.locale, "messageInvalidFileActionType", nil)
-}
-
-// MessageCaseInsensitiveArguments says "（参数忽略大小写）"
-// in the language the app shows.
-func MessageCaseInsensitiveArguments() string {
-	return In(i18n.Locale()).MessageCaseInsensitiveArguments()
-}
-
-// MessageCaseInsensitiveArguments says "（参数忽略大小写）"
-// in the language of msgs.
-func (msgs Messages) MessageCaseInsensitiveArguments() string {
-	return Catalog.Format(msgs.locale, "messageCaseInsensitiveArguments", nil)
-}
-
-// MessagePolicyRule says "策略「%s」的规则 %s"
-// in the language the app shows.
-func MessagePolicyRule() string { return In(i18n.Locale()).MessagePolicyRule() }
-
-// MessagePolicyRule says "策略「%s」的规则 %s"
-// in the language of msgs.
-func (msgs Messages) MessagePolicyRule() string {
-	return Catalog.Format(msgs.locale, "messagePolicyRule", nil)
-}
-
-// MessageTheSavedPolicyIsInvalidExecutionDenied says "已保存的策略无效，拒绝执行"
-// in the language the app shows.
-func MessageTheSavedPolicyIsInvalidExecutionDenied() string {
-	return In(i18n.Locale()).MessageTheSavedPolicyIsInvalidExecutionDenied()
-}
-
-// MessageTheSavedPolicyIsInvalidExecutionDenied says "已保存的策略无效，拒绝执行"
-// in the language of msgs.
-func (msgs Messages) MessageTheSavedPolicyIsInvalidExecutionDenied() string {
-	return Catalog.Format(msgs.locale, "messageTheSavedPolicyIsInvalidExecutionDenied", nil)
-}
-
-// MessageConservativelyMatchedByKeyword says " 按关键词从严命中（%s）：%q"
-// in the language the app shows.
-func MessageConservativelyMatchedByKeyword() string {
-	return In(i18n.Locale()).MessageConservativelyMatchedByKeyword()
-}
-
-// MessageConservativelyMatchedByKeyword says " 按关键词从严命中（%s）：%q"
-// in the language of msgs.
-func (msgs Messages) MessageConservativelyMatchedByKeyword() string {
-	return Catalog.Format(msgs.locale, "messageConservativelyMatchedByKeyword", nil)
-}
-
-// MessageMatchedCommand says " 命中命令 %q"
-// in the language the app shows.
-func MessageMatchedCommand() string { return In(i18n.Locale()).MessageMatchedCommand() }
-
-// MessageMatchedCommand says " 命中命令 %q"
-// in the language of msgs.
-func (msgs Messages) MessageMatchedCommand() string {
-	return Catalog.Format(msgs.locale, "messageMatchedCommand", nil)
-}
-
-// MessageExactlyMatchesTheFullCommand says " 与整条命令完全一致"
-// in the language the app shows.
-func MessageExactlyMatchesTheFullCommand() string {
-	return In(i18n.Locale()).MessageExactlyMatchesTheFullCommand()
-}
-
-// MessageExactlyMatchesTheFullCommand says " 与整条命令完全一致"
-// in the language of msgs.
-func (msgs Messages) MessageExactlyMatchesTheFullCommand() string {
-	return Catalog.Format(msgs.locale, "messageExactlyMatchesTheFullCommand", nil)
-}
-
-// MessageMatchedEmptyTextAtByte says " 在第 %d 字节处匹配到空文本"
-// in the language the app shows.
-func MessageMatchedEmptyTextAtByte() string { return In(i18n.Locale()).MessageMatchedEmptyTextAtByte() }
-
-// MessageMatchedEmptyTextAtByte says " 在第 %d 字节处匹配到空文本"
-// in the language of msgs.
-func (msgs Messages) MessageMatchedEmptyTextAtByte() string {
-	return Catalog.Format(msgs.locale, "messageMatchedEmptyTextAtByte", nil)
-}
-
-// MessageMatchedIn says " 命中 %q（位于 %q）"
-// in the language the app shows.
-func MessageMatchedIn() string { return In(i18n.Locale()).MessageMatchedIn() }
-
-// MessageMatchedIn says " 命中 %q（位于 %q）"
-// in the language of msgs.
-func (msgs Messages) MessageMatchedIn() string {
-	return Catalog.Format(msgs.locale, "messageMatchedIn", nil)
-}
-
-// MessageMatched says " 命中 %q"
-// in the language the app shows.
-func MessageMatched() string { return In(i18n.Locale()).MessageMatched() }
-
-// MessageMatched says " 命中 %q"
-// in the language of msgs.
-func (msgs Messages) MessageMatched() string {
-	return Catalog.Format(msgs.locale, "messageMatched", nil)
-}
-
-// MessageCommandDeniedByInterceptionPolicy says "命令被拦截策略拒绝："
-// in the language the app shows.
-func MessageCommandDeniedByInterceptionPolicy() string {
-	return In(i18n.Locale()).MessageCommandDeniedByInterceptionPolicy()
-}
-
-// MessageCommandDeniedByInterceptionPolicy says "命令被拦截策略拒绝："
-// in the language of msgs.
-func (msgs Messages) MessageCommandDeniedByInterceptionPolicy() string {
-	return Catalog.Format(msgs.locale, "messageCommandDeniedByInterceptionPolicy", nil)
-}
-
-// MessageUnableToVerifyTheActualLocationOfTheProtectedPath says "无法核实被保护路径的实际位置"
-// in the language the app shows.
-func MessageUnableToVerifyTheActualLocationOfTheProtectedPath() string {
-	return In(i18n.Locale()).MessageUnableToVerifyTheActualLocationOfTheProtectedPath()
-}
-
-// MessageUnableToVerifyTheActualLocationOfTheProtectedPath says "无法核实被保护路径的实际位置"
-// in the language of msgs.
-func (msgs Messages) MessageUnableToVerifyTheActualLocationOfTheProtectedPath() string {
-	return Catalog.Format(msgs.locale, "messageUnableToVerifyTheActualLocationOfTheProtectedPath", nil)
-}
-
-// MessageUnableToVerifyTheActualPathOfTheInterceptionRule says "无法核实拦截规则的实际路径"
-// in the language the app shows.
-func MessageUnableToVerifyTheActualPathOfTheInterceptionRule() string {
-	return In(i18n.Locale()).MessageUnableToVerifyTheActualPathOfTheInterceptionRule()
-}
-
-// MessageUnableToVerifyTheActualPathOfTheInterceptionRule says "无法核实拦截规则的实际路径"
-// in the language of msgs.
-func (msgs Messages) MessageUnableToVerifyTheActualPathOfTheInterceptionRule() string {
-	return Catalog.Format(msgs.locale, "messageUnableToVerifyTheActualPathOfTheInterceptionRule", nil)
-}
-
-// MessagePolicyRuleBlocksActualPathIsProtected says "策略「%s」的规则 %s 禁止 %s，实际路径 %q 受保护"
-// in the language the app shows.
-func MessagePolicyRuleBlocksActualPathIsProtected() string {
-	return In(i18n.Locale()).MessagePolicyRuleBlocksActualPathIsProtected()
-}
-
-// MessagePolicyRuleBlocksActualPathIsProtected says "策略「%s」的规则 %s 禁止 %s，实际路径 %q 受保护"
-// in the language of msgs.
-func (msgs Messages) MessagePolicyRuleBlocksActualPathIsProtected() string {
-	return Catalog.Format(msgs.locale, "messagePolicyRuleBlocksActualPathIsProtected", nil)
-}
-
-// MessageFileOperationDeniedByInterceptionPolicy says "文件操作被拦截策略拒绝："
-// in the language the app shows.
-func MessageFileOperationDeniedByInterceptionPolicy() string {
-	return In(i18n.Locale()).MessageFileOperationDeniedByInterceptionPolicy()
-}
-
-// MessageFileOperationDeniedByInterceptionPolicy says "文件操作被拦截策略拒绝："
-// in the language of msgs.
-func (msgs Messages) MessageFileOperationDeniedByInterceptionPolicy() string {
-	return Catalog.Format(msgs.locale, "messageFileOperationDeniedByInterceptionPolicy", nil)
 }
 
 // MessageLocalTransferPathsCannotTraverseSymbolicLinks says "本地传输路径不能经过符号链接"
@@ -15308,158 +12620,6 @@ func MessageTheLocalPathIsOutsideThisKeySAuthorizedDirectories() string {
 // in the language of msgs.
 func (msgs Messages) MessageTheLocalPathIsOutsideThisKeySAuthorizedDirectories() string {
 	return Catalog.Format(msgs.locale, "messageTheLocalPathIsOutsideThisKeySAuthorizedDirectories", nil)
-}
-
-// MessageMcpStorageIsUnavailableNewOperationsAreBlocked says "MCP 存储不可用，已阻止新的操作"
-// in the language the app shows.
-func MessageMcpStorageIsUnavailableNewOperationsAreBlocked() string {
-	return In(i18n.Locale()).MessageMcpStorageIsUnavailableNewOperationsAreBlocked()
-}
-
-// MessageMcpStorageIsUnavailableNewOperationsAreBlocked says "MCP 存储不可用，已阻止新的操作"
-// in the language of msgs.
-func (msgs Messages) MessageMcpStorageIsUnavailableNewOperationsAreBlocked() string {
-	return Catalog.Format(msgs.locale, "messageMcpStorageIsUnavailableNewOperationsAreBlocked", nil)
-}
-
-// MessageInvalidAccessKey says "无效的授权密钥"
-// in the language the app shows.
-func MessageInvalidAccessKey() string { return In(i18n.Locale()).MessageInvalidAccessKey() }
-
-// MessageInvalidAccessKey says "无效的授权密钥"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidAccessKey() string {
-	return Catalog.Format(msgs.locale, "messageInvalidAccessKey", nil)
-}
-
-// MessageEnterAValidKeyNameUpToBytes says "请填写有效的密钥名称（最多 200 字节）"
-// in the language the app shows.
-func MessageEnterAValidKeyNameUpToBytes() string {
-	return In(i18n.Locale()).MessageEnterAValidKeyNameUpToBytes()
-}
-
-// MessageEnterAValidKeyNameUpToBytes says "请填写有效的密钥名称（最多 200 字节）"
-// in the language of msgs.
-func (msgs Messages) MessageEnterAValidKeyNameUpToBytes() string {
-	return Catalog.Format(msgs.locale, "messageEnterAValidKeyNameUpToBytes", nil)
-}
-
-// MessageAnAuthorizedConnectionIsMissingOrDuplicated says "授权连接不存在或重复"
-// in the language the app shows.
-func MessageAnAuthorizedConnectionIsMissingOrDuplicated() string {
-	return In(i18n.Locale()).MessageAnAuthorizedConnectionIsMissingOrDuplicated()
-}
-
-// MessageAnAuthorizedConnectionIsMissingOrDuplicated says "授权连接不存在或重复"
-// in the language of msgs.
-func (msgs Messages) MessageAnAuthorizedConnectionIsMissingOrDuplicated() string {
-	return Catalog.Format(msgs.locale, "messageAnAuthorizedConnectionIsMissingOrDuplicated", nil)
-}
-
-// MessageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities says "连接协议与授权能力不匹配"
-// in the language the app shows.
-func MessageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities() string {
-	return In(i18n.Locale()).MessageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities()
-}
-
-// MessageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities says "连接协议与授权能力不匹配"
-// in the language of msgs.
-func (msgs Messages) MessageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities() string {
-	return Catalog.Format(msgs.locale, "messageTheConnectionProtocolDoesNotMatchTheGrantedCapabilities", nil)
-}
-
-// MessageConnectionDetailsChangedConfirmAuthorizationAgain says "连接信息已变更，请重新确认授权"
-// in the language the app shows.
-func MessageConnectionDetailsChangedConfirmAuthorizationAgain() string {
-	return In(i18n.Locale()).MessageConnectionDetailsChangedConfirmAuthorizationAgain()
-}
-
-// MessageConnectionDetailsChangedConfirmAuthorizationAgain says "连接信息已变更，请重新确认授权"
-// in the language of msgs.
-func (msgs Messages) MessageConnectionDetailsChangedConfirmAuthorizationAgain() string {
-	return Catalog.Format(msgs.locale, "messageConnectionDetailsChangedConfirmAuthorizationAgain", nil)
-}
-
-// MessageARevokedKeyCannotBeRestored says "已撤销的密钥不可恢复"
-// in the language the app shows.
-func MessageARevokedKeyCannotBeRestored() string {
-	return In(i18n.Locale()).MessageARevokedKeyCannotBeRestored()
-}
-
-// MessageARevokedKeyCannotBeRestored says "已撤销的密钥不可恢复"
-// in the language of msgs.
-func (msgs Messages) MessageARevokedKeyCannotBeRestored() string {
-	return Catalog.Format(msgs.locale, "messageARevokedKeyCannotBeRestored", nil)
-}
-
-// MessageInvalidKeyState says "无效的密钥状态"
-// in the language the app shows.
-func MessageInvalidKeyState() string { return In(i18n.Locale()).MessageInvalidKeyState() }
-
-// MessageInvalidKeyState says "无效的密钥状态"
-// in the language of msgs.
-func (msgs Messages) MessageInvalidKeyState() string {
-	return Catalog.Format(msgs.locale, "messageInvalidKeyState", nil)
-}
-
-// MessageTheKeyNoLongerExistsRefreshAndTryAgain says "密钥已不存在，请刷新后重试"
-// in the language the app shows.
-func MessageTheKeyNoLongerExistsRefreshAndTryAgain() string {
-	return In(i18n.Locale()).MessageTheKeyNoLongerExistsRefreshAndTryAgain()
-}
-
-// MessageTheKeyNoLongerExistsRefreshAndTryAgain says "密钥已不存在，请刷新后重试"
-// in the language of msgs.
-func (msgs Messages) MessageTheKeyNoLongerExistsRefreshAndTryAgain() string {
-	return Catalog.Format(msgs.locale, "messageTheKeyNoLongerExistsRefreshAndTryAgain", nil)
-}
-
-// MessageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol says "策略适用连接不存在或协议不匹配"
-// in the language the app shows.
-func MessageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol() string {
-	return In(i18n.Locale()).MessageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol()
-}
-
-// MessageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol says "策略适用连接不存在或协议不匹配"
-// in the language of msgs.
-func (msgs Messages) MessageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol() string {
-	return Catalog.Format(msgs.locale, "messageAPolicyConnectionDoesNotExistOrHasAnIncompatibleProtocol", nil)
-}
-
-// MessageTheNumberOfPolicyConnectionsExceedsTheLimit says "策略适用连接超过限制"
-// in the language the app shows.
-func MessageTheNumberOfPolicyConnectionsExceedsTheLimit() string {
-	return In(i18n.Locale()).MessageTheNumberOfPolicyConnectionsExceedsTheLimit()
-}
-
-// MessageTheNumberOfPolicyConnectionsExceedsTheLimit says "策略适用连接超过限制"
-// in the language of msgs.
-func (msgs Messages) MessageTheNumberOfPolicyConnectionsExceedsTheLimit() string {
-	return Catalog.Format(msgs.locale, "messageTheNumberOfPolicyConnectionsExceedsTheLimit", nil)
-}
-
-// MessageThePolicyNoLongerExistsRefreshAndTryAgain says "策略已不存在，请刷新后重试"
-// in the language the app shows.
-func MessageThePolicyNoLongerExistsRefreshAndTryAgain() string {
-	return In(i18n.Locale()).MessageThePolicyNoLongerExistsRefreshAndTryAgain()
-}
-
-// MessageThePolicyNoLongerExistsRefreshAndTryAgain says "策略已不存在，请刷新后重试"
-// in the language of msgs.
-func (msgs Messages) MessageThePolicyNoLongerExistsRefreshAndTryAgain() string {
-	return Catalog.Format(msgs.locale, "messageThePolicyNoLongerExistsRefreshAndTryAgain", nil)
-}
-
-// MessageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting says "授权密钥已失效或服务已停止接收操作"
-// in the language the app shows.
-func MessageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting() string {
-	return In(i18n.Locale()).MessageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting()
-}
-
-// MessageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting says "授权密钥已失效或服务已停止接收操作"
-// in the language of msgs.
-func (msgs Messages) MessageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting() string {
-	return Catalog.Format(msgs.locale, "messageTheAccessKeyIsNoLongerValidOrTheServiceHasStoppedAccepting", nil)
 }
 
 // MessageTheConnectionIsUnauthorizedPermissionsAreInsufficientOrTheEndpointIdentityHasChanged says "连接未获授权、权限不足或端点身份已改变"
@@ -15718,244 +12878,6 @@ func MessageReadLengthTooSmallForUtf8() string {
 // in the language of msgs.
 func (msgs Messages) MessageReadLengthTooSmallForUtf8() string {
 	return Catalog.Format(msgs.locale, "messageReadLengthTooSmallForUtf8", nil)
-}
-
-// MessageTheTaskDoesNotExistOrDoesNotBelongToThisKey says "任务不存在或不属于当前密钥"
-// in the language the app shows.
-func MessageTheTaskDoesNotExistOrDoesNotBelongToThisKey() string {
-	return In(i18n.Locale()).MessageTheTaskDoesNotExistOrDoesNotBelongToThisKey()
-}
-
-// MessageTheTaskDoesNotExistOrDoesNotBelongToThisKey says "任务不存在或不属于当前密钥"
-// in the language of msgs.
-func (msgs Messages) MessageTheTaskDoesNotExistOrDoesNotBelongToThisKey() string {
-	return Catalog.Format(msgs.locale, "messageTheTaskDoesNotExistOrDoesNotBelongToThisKey", nil)
-}
-
-// MessageAuditStorageFailedThisQueryOrCancellationCouldNotBePersisted says "审计存储故障；本次查询或取消未能落盘"
-// in the language the app shows.
-func MessageAuditStorageFailedThisQueryOrCancellationCouldNotBePersisted() string {
-	return In(i18n.Locale()).MessageAuditStorageFailedThisQueryOrCancellationCouldNotBePersisted()
-}
-
-// MessageAuditStorageFailedThisQueryOrCancellationCouldNotBePersisted says "审计存储故障；本次查询或取消未能落盘"
-// in the language of msgs.
-func (msgs Messages) MessageAuditStorageFailedThisQueryOrCancellationCouldNotBePersisted() string {
-	return Catalog.Format(msgs.locale, "messageAuditStorageFailedThisQueryOrCancellationCouldNotBePersisted", nil)
-}
-
-// MessageNestingDepthOrParsingVolumeExceedsTheLimit says "嵌套层数或解析量超过上限"
-// in the language the app shows.
-func MessageNestingDepthOrParsingVolumeExceedsTheLimit() string {
-	return In(i18n.Locale()).MessageNestingDepthOrParsingVolumeExceedsTheLimit()
-}
-
-// MessageNestingDepthOrParsingVolumeExceedsTheLimit says "嵌套层数或解析量超过上限"
-// in the language of msgs.
-func (msgs Messages) MessageNestingDepthOrParsingVolumeExceedsTheLimit() string {
-	return Catalog.Format(msgs.locale, "messageNestingDepthOrParsingVolumeExceedsTheLimit", nil)
-}
-
-// MessageUnableToFullyParseTheCommand says "命令无法完整解析："
-// in the language the app shows.
-func MessageUnableToFullyParseTheCommand() string {
-	return In(i18n.Locale()).MessageUnableToFullyParseTheCommand()
-}
-
-// MessageUnableToFullyParseTheCommand says "命令无法完整解析："
-// in the language of msgs.
-func (msgs Messages) MessageUnableToFullyParseTheCommand() string {
-	return Catalog.Format(msgs.locale, "messageUnableToFullyParseTheCommand", nil)
-}
-
-// MessageTheCommandNameCannotBeDeterminedStatically says "命令名无法静态确定"
-// in the language the app shows.
-func MessageTheCommandNameCannotBeDeterminedStatically() string {
-	return In(i18n.Locale()).MessageTheCommandNameCannotBeDeterminedStatically()
-}
-
-// MessageTheCommandNameCannotBeDeterminedStatically says "命令名无法静态确定"
-// in the language of msgs.
-func (msgs Messages) MessageTheCommandNameCannotBeDeterminedStatically() string {
-	return Catalog.Format(msgs.locale, "messageTheCommandNameCannotBeDeterminedStatically", nil)
-}
-
-// MessageTheNumberOfCommandsExceedsTheLimit says "命令数量超过上限"
-// in the language the app shows.
-func MessageTheNumberOfCommandsExceedsTheLimit() string {
-	return In(i18n.Locale()).MessageTheNumberOfCommandsExceedsTheLimit()
-}
-
-// MessageTheNumberOfCommandsExceedsTheLimit says "命令数量超过上限"
-// in the language of msgs.
-func (msgs Messages) MessageTheNumberOfCommandsExceedsTheLimit() string {
-	return Catalog.Format(msgs.locale, "messageTheNumberOfCommandsExceedsTheLimit", nil)
-}
-
-// MessageStandardInput says "标准输入"
-// in the language the app shows.
-func MessageStandardInput() string { return In(i18n.Locale()).MessageStandardInput() }
-
-// MessageStandardInput says "标准输入"
-// in the language of msgs.
-func (msgs Messages) MessageStandardInput() string {
-	return Catalog.Format(msgs.locale, "messageStandardInput", nil)
-}
-
-// MessageStandardInputContainsDynamicContent says "标准输入含动态内容"
-// in the language the app shows.
-func MessageStandardInputContainsDynamicContent() string {
-	return In(i18n.Locale()).MessageStandardInputContainsDynamicContent()
-}
-
-// MessageStandardInputContainsDynamicContent says "标准输入含动态内容"
-// in the language of msgs.
-func (msgs Messages) MessageStandardInputContainsDynamicContent() string {
-	return Catalog.Format(msgs.locale, "messageStandardInputContainsDynamicContent", nil)
-}
-
-// MessageEvalArgumentsContainDynamicContent says "eval 的参数含动态内容"
-// in the language the app shows.
-func MessageEvalArgumentsContainDynamicContent() string {
-	return In(i18n.Locale()).MessageEvalArgumentsContainDynamicContent()
-}
-
-// MessageEvalArgumentsContainDynamicContent says "eval 的参数含动态内容"
-// in the language of msgs.
-func (msgs Messages) MessageEvalArgumentsContainDynamicContent() string {
-	return Catalog.Format(msgs.locale, "messageEvalArgumentsContainDynamicContent", nil)
-}
-
-// MessageCommandStringContainsDynamicContent says " 的命令字符串含动态内容"
-// in the language the app shows.
-func MessageCommandStringContainsDynamicContent() string {
-	return In(i18n.Locale()).MessageCommandStringContainsDynamicContent()
-}
-
-// MessageCommandStringContainsDynamicContent says " 的命令字符串含动态内容"
-// in the language of msgs.
-func (msgs Messages) MessageCommandStringContainsDynamicContent() string {
-	return Catalog.Format(msgs.locale, "messageCommandStringContainsDynamicContent", nil)
-}
-
-// MessageCommandContainsDynamicContent says " 的命令含动态内容"
-// in the language the app shows.
-func MessageCommandContainsDynamicContent() string {
-	return In(i18n.Locale()).MessageCommandContainsDynamicContent()
-}
-
-// MessageCommandContainsDynamicContent says " 的命令含动态内容"
-// in the language of msgs.
-func (msgs Messages) MessageCommandContainsDynamicContent() string {
-	return Catalog.Format(msgs.locale, "messageCommandContainsDynamicContent", nil)
-}
-
-// MessageCCommandStringContainsDynamicContent says " -c 的命令字符串含动态内容"
-// in the language the app shows.
-func MessageCCommandStringContainsDynamicContent() string {
-	return In(i18n.Locale()).MessageCCommandStringContainsDynamicContent()
-}
-
-// MessageCCommandStringContainsDynamicContent says " -c 的命令字符串含动态内容"
-// in the language of msgs.
-func (msgs Messages) MessageCCommandStringContainsDynamicContent() string {
-	return Catalog.Format(msgs.locale, "messageCCommandStringContainsDynamicContent", nil)
-}
-
-// MessageCmdCCommandContainsDynamicContent says "cmd /c 的命令含动态内容"
-// in the language the app shows.
-func MessageCmdCCommandContainsDynamicContent() string {
-	return In(i18n.Locale()).MessageCmdCCommandContainsDynamicContent()
-}
-
-// MessageCmdCCommandContainsDynamicContent says "cmd /c 的命令含动态内容"
-// in the language of msgs.
-func (msgs Messages) MessageCmdCCommandContainsDynamicContent() string {
-	return Catalog.Format(msgs.locale, "messageCmdCCommandContainsDynamicContent", nil)
-}
-
-// MessageArgumentsContainDynamicContent says " 的参数含动态内容"
-// in the language the app shows.
-func MessageArgumentsContainDynamicContent() string {
-	return In(i18n.Locale()).MessageArgumentsContainDynamicContent()
-}
-
-// MessageArgumentsContainDynamicContent says " 的参数含动态内容"
-// in the language of msgs.
-func (msgs Messages) MessageArgumentsContainDynamicContent() string {
-	return Catalog.Format(msgs.locale, "messageArgumentsContainDynamicContent", nil)
-}
-
-// MessageEncodedCommandCannotBeDecoded says " 的编码命令无法解码"
-// in the language the app shows.
-func MessageEncodedCommandCannotBeDecoded() string {
-	return In(i18n.Locale()).MessageEncodedCommandCannotBeDecoded()
-}
-
-// MessageEncodedCommandCannotBeDecoded says " 的编码命令无法解码"
-// in the language of msgs.
-func (msgs Messages) MessageEncodedCommandCannotBeDecoded() string {
-	return Catalog.Format(msgs.locale, "messageEncodedCommandCannotBeDecoded", nil)
-}
-
-// MessagePowershellCommandContainsDynamicContent says "PowerShell 命令含动态内容"
-// in the language the app shows.
-func MessagePowershellCommandContainsDynamicContent() string {
-	return In(i18n.Locale()).MessagePowershellCommandContainsDynamicContent()
-}
-
-// MessagePowershellCommandContainsDynamicContent says "PowerShell 命令含动态内容"
-// in the language of msgs.
-func (msgs Messages) MessagePowershellCommandContainsDynamicContent() string {
-	return Catalog.Format(msgs.locale, "messagePowershellCommandContainsDynamicContent", nil)
-}
-
-// MessageUnableToParseCommandRule says "命令规则无法解析：%w"
-// in the language the app shows.
-func MessageUnableToParseCommandRule() string {
-	return In(i18n.Locale()).MessageUnableToParseCommandRule()
-}
-
-// MessageUnableToParseCommandRule says "命令规则无法解析：%w"
-// in the language of msgs.
-func (msgs Messages) MessageUnableToParseCommandRule() string {
-	return Catalog.Format(msgs.locale, "messageUnableToParseCommandRule", nil)
-}
-
-// MessageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate says "命令规则只能包含一条命令，组合命令请拆成多条规则"
-// in the language the app shows.
-func MessageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate() string {
-	return In(i18n.Locale()).MessageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate()
-}
-
-// MessageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate says "命令规则只能包含一条命令，组合命令请拆成多条规则"
-// in the language of msgs.
-func (msgs Messages) MessageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate() string {
-	return Catalog.Format(msgs.locale, "messageACommandRuleCanContainOnlyOneCommandSplitCombinedCommandsIntoSeparate", nil)
-}
-
-// MessageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions says "命令规则不能包含变量、命令替换或算术展开"
-// in the language the app shows.
-func MessageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions() string {
-	return In(i18n.Locale()).MessageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions()
-}
-
-// MessageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions says "命令规则不能包含变量、命令替换或算术展开"
-// in the language of msgs.
-func (msgs Messages) MessageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions() string {
-	return Catalog.Format(msgs.locale, "messageCommandRulesCannotContainVariablesCommandSubstitutionsOrArithmeticExpansions", nil)
-}
-
-// MessageTheCommandRuleIsMissingACommandName says "命令规则缺少命令名"
-// in the language the app shows.
-func MessageTheCommandRuleIsMissingACommandName() string {
-	return In(i18n.Locale()).MessageTheCommandRuleIsMissingACommandName()
-}
-
-// MessageTheCommandRuleIsMissingACommandName says "命令规则缺少命令名"
-// in the language of msgs.
-func (msgs Messages) MessageTheCommandRuleIsMissingACommandName() string {
-	return Catalog.Format(msgs.locale, "messageTheCommandRuleIsMissingACommandName", nil)
 }
 
 // MessageBurrowLocalUser says "Burrow 本地用户"
@@ -16244,88 +13166,6 @@ func MessageNextPage() string { return In(i18n.Locale()).MessageNextPage() }
 // in the language of msgs.
 func (msgs Messages) MessageNextPage() string {
 	return Catalog.Format(msgs.locale, "messageNextPage", nil)
-}
-
-// MessageBrowse says "浏览"
-// in the language the app shows.
-func MessageBrowse() string { return In(i18n.Locale()).MessageBrowse() }
-
-// MessageBrowse says "浏览"
-// in the language of msgs.
-func (msgs Messages) MessageBrowse() string {
-	return Catalog.Format(msgs.locale, "messageBrowse", nil)
-}
-
-// MessageDirectoriesAndAttributes says "目录与属性"
-// in the language the app shows.
-func MessageDirectoriesAndAttributes() string {
-	return In(i18n.Locale()).MessageDirectoriesAndAttributes()
-}
-
-// MessageDirectoriesAndAttributes says "目录与属性"
-// in the language of msgs.
-func (msgs Messages) MessageDirectoriesAndAttributes() string {
-	return Catalog.Format(msgs.locale, "messageDirectoriesAndAttributes", nil)
-}
-
-// MessageContentsAndTransfers says "正文与传输"
-// in the language the app shows.
-func MessageContentsAndTransfers() string { return In(i18n.Locale()).MessageContentsAndTransfers() }
-
-// MessageContentsAndTransfers says "正文与传输"
-// in the language of msgs.
-func (msgs Messages) MessageContentsAndTransfers() string {
-	return Catalog.Format(msgs.locale, "messageContentsAndTransfers", nil)
-}
-
-// MessageCreateAndUpload says "新建与上传"
-// in the language the app shows.
-func MessageCreateAndUpload() string { return In(i18n.Locale()).MessageCreateAndUpload() }
-
-// MessageCreateAndUpload says "新建与上传"
-// in the language of msgs.
-func (msgs Messages) MessageCreateAndUpload() string {
-	return Catalog.Format(msgs.locale, "messageCreateAndUpload", nil)
-}
-
-// MessageModifyAndOverwrite says "修改与覆盖"
-// in the language the app shows.
-func MessageModifyAndOverwrite() string { return In(i18n.Locale()).MessageModifyAndOverwrite() }
-
-// MessageModifyAndOverwrite says "修改与覆盖"
-// in the language of msgs.
-func (msgs Messages) MessageModifyAndOverwrite() string {
-	return Catalog.Format(msgs.locale, "messageModifyAndOverwrite", nil)
-}
-
-// MessageRename3 says "改名"
-// in the language the app shows.
-func MessageRename3() string { return In(i18n.Locale()).MessageRename3() }
-
-// MessageRename3 says "改名"
-// in the language of msgs.
-func (msgs Messages) MessageRename3() string {
-	return Catalog.Format(msgs.locale, "messageRename3", nil)
-}
-
-// MessageToolNotAvailableYet says "工具待上线"
-// in the language the app shows.
-func MessageToolNotAvailableYet() string { return In(i18n.Locale()).MessageToolNotAvailableYet() }
-
-// MessageToolNotAvailableYet says "工具待上线"
-// in the language of msgs.
-func (msgs Messages) MessageToolNotAvailableYet() string {
-	return Catalog.Format(msgs.locale, "messageToolNotAvailableYet", nil)
-}
-
-// MessageMove says "移动"
-// in the language the app shows.
-func MessageMove() string { return In(i18n.Locale()).MessageMove() }
-
-// MessageMove says "移动"
-// in the language of msgs.
-func (msgs Messages) MessageMove() string {
-	return Catalog.Format(msgs.locale, "messageMove", nil)
 }
 
 // MessageNoneAdded says "未添加"
@@ -16810,18 +13650,6 @@ func (msgs Messages) MessageTheLocalUnlockKeyDoesNotMatchTheCredentialVault() st
 	return Catalog.Format(msgs.locale, "messageTheLocalUnlockKeyDoesNotMatchTheCredentialVault", nil)
 }
 
-// MessageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable says "命令规则只能是一条简单命令，不能包含 &&、|、重定向、变量赋值或控制结构"
-// in the language the app shows.
-func MessageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable() string {
-	return In(i18n.Locale()).MessageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable()
-}
-
-// MessageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable says "命令规则只能是一条简单命令，不能包含 &&、|、重定向、变量赋值或控制结构"
-// in the language of msgs.
-func (msgs Messages) MessageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable() string {
-	return Catalog.Format(msgs.locale, "messageACommandRuleMustBeASingleSimpleCommandWithoutPipesRedirectionsVariable", nil)
-}
-
 // CommonItemCount says "{count} 项"
 // in the language the app shows.
 func CommonItemCount(count int) string { return In(i18n.Locale()).CommonItemCount(count) }
@@ -16830,16 +13658,6 @@ func CommonItemCount(count int) string { return In(i18n.Locale()).CommonItemCoun
 // in the language of msgs.
 func (msgs Messages) CommonItemCount(count int) string {
 	return Catalog.Format(msgs.locale, "commonItemCount", map[string]any{"count": count})
-}
-
-// CommonFileCount says "{count} 个文件"
-// in the language the app shows.
-func CommonFileCount(count int) string { return In(i18n.Locale()).CommonFileCount(count) }
-
-// CommonFileCount says "{count} 个文件"
-// in the language of msgs.
-func (msgs Messages) CommonFileCount(count int) string {
-	return Catalog.Format(msgs.locale, "commonFileCount", map[string]any{"count": count})
 }
 
 // FilesDeleteSelectedConfirm says "确认删除选中的 {count} 项？"
@@ -16916,38 +13734,6 @@ func (msgs Messages) SettingsSchemesCount(count int) string {
 	return Catalog.Format(msgs.locale, "settingsSchemesCount", map[string]any{"count": count})
 }
 
-// McpSelectedConnectionsCount says "指定 {count} 个连接"
-// in the language the app shows.
-func McpSelectedConnectionsCount(count int) string {
-	return In(i18n.Locale()).McpSelectedConnectionsCount(count)
-}
-
-// McpSelectedConnectionsCount says "指定 {count} 个连接"
-// in the language of msgs.
-func (msgs Messages) McpSelectedConnectionsCount(count int) string {
-	return Catalog.Format(msgs.locale, "mcpSelectedConnectionsCount", map[string]any{"count": count})
-}
-
-// McpSelectedKeysCount says "指定 {count} 个密钥"
-// in the language the app shows.
-func McpSelectedKeysCount(count int) string { return In(i18n.Locale()).McpSelectedKeysCount(count) }
-
-// McpSelectedKeysCount says "指定 {count} 个密钥"
-// in the language of msgs.
-func (msgs Messages) McpSelectedKeysCount(count int) string {
-	return Catalog.Format(msgs.locale, "mcpSelectedKeysCount", map[string]any{"count": count})
-}
-
-// McpRuleCount says "共 {count} 条规则"
-// in the language the app shows.
-func McpRuleCount(count int) string { return In(i18n.Locale()).McpRuleCount(count) }
-
-// McpRuleCount says "共 {count} 条规则"
-// in the language of msgs.
-func (msgs Messages) McpRuleCount(count int) string {
-	return Catalog.Format(msgs.locale, "mcpRuleCount", map[string]any{"count": count})
-}
-
 // McpKeysCount says "共 {count} 条授权密钥"
 // in the language the app shows.
 func McpKeysCount(count int) string { return In(i18n.Locale()).McpKeysCount(count) }
@@ -16956,16 +13742,6 @@ func McpKeysCount(count int) string { return In(i18n.Locale()).McpKeysCount(coun
 // in the language of msgs.
 func (msgs Messages) McpKeysCount(count int) string {
 	return Catalog.Format(msgs.locale, "mcpKeysCount", map[string]any{"count": count})
-}
-
-// McpPoliciesCount says "共 {count} 条访问策略"
-// in the language the app shows.
-func McpPoliciesCount(count int) string { return In(i18n.Locale()).McpPoliciesCount(count) }
-
-// McpPoliciesCount says "共 {count} 条访问策略"
-// in the language of msgs.
-func (msgs Messages) McpPoliciesCount(count int) string {
-	return Catalog.Format(msgs.locale, "mcpPoliciesCount", map[string]any{"count": count})
 }
 
 // McpAuditsCount says "共 {count} 条审计记录"
@@ -17196,18 +13972,6 @@ func (msgs Messages) McpRetentionAction(days string) string {
 	return Catalog.Format(msgs.locale, "mcpRetentionAction", map[string]any{"days": days})
 }
 
-// McpOutputSummary says "stdout {stdout} · stderr {stderr} · {truncated, select, true {已截断} other {未截断}}"
-// in the language the app shows.
-func McpOutputSummary(stdout string, stderr string, truncated string) string {
-	return In(i18n.Locale()).McpOutputSummary(stdout, stderr, truncated)
-}
-
-// McpOutputSummary says "stdout {stdout} · stderr {stderr} · {truncated, select, true {已截断} other {未截断}}"
-// in the language of msgs.
-func (msgs Messages) McpOutputSummary(stdout string, stderr string, truncated string) string {
-	return Catalog.Format(msgs.locale, "mcpOutputSummary", map[string]any{"stdout": stdout, "stderr": stderr, "truncated": truncated})
-}
-
 // HostUnsupportedMacos says "不是 macOS 主机"
 // in the language the app shows.
 func HostUnsupportedMacos() string { return In(i18n.Locale()).HostUnsupportedMacos() }
@@ -17228,16 +13992,6 @@ func (msgs Messages) HostLinuxProcUnavailable() string {
 	return Catalog.Format(msgs.locale, "hostLinuxProcUnavailable", nil)
 }
 
-// McpInterceptionHint says "…"
-// in the language the app shows.
-func McpInterceptionHint() string { return In(i18n.Locale()).McpInterceptionHint() }
-
-// McpInterceptionHint says "…"
-// in the language of msgs.
-func (msgs Messages) McpInterceptionHint() string {
-	return Catalog.Format(msgs.locale, "mcpInterceptionHint", nil)
-}
-
 // McpPlainTextKeyName says "密钥明文（{name}）"
 // in the language the app shows.
 func McpPlainTextKeyName(name string) string { return In(i18n.Locale()).McpPlainTextKeyName(name) }
@@ -17246,106 +14000,6 @@ func McpPlainTextKeyName(name string) string { return In(i18n.Locale()).McpPlain
 // in the language of msgs.
 func (msgs Messages) McpPlainTextKeyName(name string) string {
 	return Catalog.Format(msgs.locale, "mcpPlainTextKeyName", map[string]any{"name": name})
-}
-
-// McpStateAccepted says "已接受"
-// in the language the app shows.
-func McpStateAccepted() string { return In(i18n.Locale()).McpStateAccepted() }
-
-// McpStateAccepted says "已接受"
-// in the language of msgs.
-func (msgs Messages) McpStateAccepted() string {
-	return Catalog.Format(msgs.locale, "mcpStateAccepted", nil)
-}
-
-// McpStateValidated says "校验通过"
-// in the language the app shows.
-func McpStateValidated() string { return In(i18n.Locale()).McpStateValidated() }
-
-// McpStateValidated says "校验通过"
-// in the language of msgs.
-func (msgs Messages) McpStateValidated() string {
-	return Catalog.Format(msgs.locale, "mcpStateValidated", nil)
-}
-
-// McpStateWaiting says "等待中"
-// in the language the app shows.
-func McpStateWaiting() string { return In(i18n.Locale()).McpStateWaiting() }
-
-// McpStateWaiting says "等待中"
-// in the language of msgs.
-func (msgs Messages) McpStateWaiting() string {
-	return Catalog.Format(msgs.locale, "mcpStateWaiting", nil)
-}
-
-// McpStateWaitingUser says "等待用户确认"
-// in the language the app shows.
-func McpStateWaitingUser() string { return In(i18n.Locale()).McpStateWaitingUser() }
-
-// McpStateWaitingUser says "等待用户确认"
-// in the language of msgs.
-func (msgs Messages) McpStateWaitingUser() string {
-	return Catalog.Format(msgs.locale, "mcpStateWaitingUser", nil)
-}
-
-// McpStateTimedOut says "已超时"
-// in the language the app shows.
-func McpStateTimedOut() string { return In(i18n.Locale()).McpStateTimedOut() }
-
-// McpStateTimedOut says "已超时"
-// in the language of msgs.
-func (msgs Messages) McpStateTimedOut() string {
-	return Catalog.Format(msgs.locale, "mcpStateTimedOut", nil)
-}
-
-// McpStateCancelled says "已取消"
-// in the language the app shows.
-func McpStateCancelled() string { return In(i18n.Locale()).McpStateCancelled() }
-
-// McpStateCancelled says "已取消"
-// in the language of msgs.
-func (msgs Messages) McpStateCancelled() string {
-	return Catalog.Format(msgs.locale, "mcpStateCancelled", nil)
-}
-
-// McpStateInterrupted says "已中断"
-// in the language the app shows.
-func McpStateInterrupted() string { return In(i18n.Locale()).McpStateInterrupted() }
-
-// McpStateInterrupted says "已中断"
-// in the language of msgs.
-func (msgs Messages) McpStateInterrupted() string {
-	return Catalog.Format(msgs.locale, "mcpStateInterrupted", nil)
-}
-
-// McpStateSkipped says "已跳过"
-// in the language the app shows.
-func McpStateSkipped() string { return In(i18n.Locale()).McpStateSkipped() }
-
-// McpStateSkipped says "已跳过"
-// in the language of msgs.
-func (msgs Messages) McpStateSkipped() string {
-	return Catalog.Format(msgs.locale, "mcpStateSkipped", nil)
-}
-
-// McpStateCleaning says "正在清理"
-// in the language the app shows.
-func McpStateCleaning() string { return In(i18n.Locale()).McpStateCleaning() }
-
-// McpStateCleaning says "正在清理"
-// in the language of msgs.
-func (msgs Messages) McpStateCleaning() string {
-	return Catalog.Format(msgs.locale, "mcpStateCleaning", nil)
-}
-
-// McpStateCleanupPending says "等待清理"
-// in the language the app shows.
-func McpStateCleanupPending() string { return In(i18n.Locale()).McpStateCleanupPending() }
-
-// McpStateCleanupPending says "等待清理"
-// in the language of msgs.
-func (msgs Messages) McpStateCleanupPending() string {
-	return Catalog.Format(msgs.locale, "mcpStateCleanupPending", nil)
 }
 
 // CommonNameWithReason says "{name}（{reason}）"
@@ -17358,16 +14012,6 @@ func CommonNameWithReason(name string, reason string) string {
 // in the language of msgs.
 func (msgs Messages) CommonNameWithReason(name string, reason string) string {
 	return Catalog.Format(msgs.locale, "commonNameWithReason", map[string]any{"name": name, "reason": reason})
-}
-
-// PolicyVia says "（经由 {via}）"
-// in the language the app shows.
-func PolicyVia(via string) string { return In(i18n.Locale()).PolicyVia(via) }
-
-// PolicyVia says "（经由 {via}）"
-// in the language of msgs.
-func (msgs Messages) PolicyVia(via string) string {
-	return Catalog.Format(msgs.locale, "policyVia", map[string]any{"via": via})
 }
 
 // FilesDropCount says " · {count} 项 · {size}"
@@ -17438,36 +14082,14 @@ func (msgs Messages) McpAuthorizedConnections(granted int, total int) string {
 	return Catalog.Format(msgs.locale, "mcpAuthorizedConnections", map[string]any{"granted": granted, "total": total})
 }
 
-// McpCommandGrantWarning says "已为 {count} …"
+// McpCommandGrantWarning says "已为 {count} 个连接开启命令执行。命令可直接读写远端文件，不受上方文件权限约束。"
 // in the language the app shows.
 func McpCommandGrantWarning(count int) string { return In(i18n.Locale()).McpCommandGrantWarning(count) }
 
-// McpCommandGrantWarning says "已为 {count} …"
+// McpCommandGrantWarning says "已为 {count} 个连接开启命令执行。命令可直接读写远端文件，不受上方文件权限约束。"
 // in the language of msgs.
 func (msgs Messages) McpCommandGrantWarning(count int) string {
 	return Catalog.Format(msgs.locale, "mcpCommandGrantWarning", map[string]any{"count": count})
-}
-
-// McpCancelQueuedTasks says "• 自动取消 {count} 个排队任务，并向关联的执行中任务请求取消。"
-// in the language the app shows.
-func McpCancelQueuedTasks(count int) string { return In(i18n.Locale()).McpCancelQueuedTasks(count) }
-
-// McpCancelQueuedTasks says "• 自动取消 {count} 个排队任务，并向关联的执行中任务请求取消。"
-// in the language of msgs.
-func (msgs Messages) McpCancelQueuedTasks(count int) string {
-	return Catalog.Format(msgs.locale, "mcpCancelQueuedTasks", map[string]any{"count": count})
-}
-
-// McpStoppedTransferNotice says "MCP 服务已关闭：{count} 个后台传输任务已暂停保存；重新开启服务不会自动继续旧任务。"
-// in the language the app shows.
-func McpStoppedTransferNotice(count int) string {
-	return In(i18n.Locale()).McpStoppedTransferNotice(count)
-}
-
-// McpStoppedTransferNotice says "MCP 服务已关闭：{count} 个后台传输任务已暂停保存；重新开启服务不会自动继续旧任务。"
-// in the language of msgs.
-func (msgs Messages) McpStoppedTransferNotice(count int) string {
-	return Catalog.Format(msgs.locale, "mcpStoppedTransferNotice", map[string]any{"count": count})
 }
 
 // SessionOpenTabsNotice says "此会话已在 {count} 个选项卡中打开，修改将在下次连接时生效。"
@@ -17498,16 +14120,6 @@ func MonitorProcessesCount(count int) string { return In(i18n.Locale()).MonitorP
 // in the language of msgs.
 func (msgs Messages) MonitorProcessesCount(count int) string {
 	return Catalog.Format(msgs.locale, "monitorProcessesCount", map[string]any{"count": count})
-}
-
-// PolicyMatchCount says "，共 {count} 处"
-// in the language the app shows.
-func PolicyMatchCount(count int) string { return In(i18n.Locale()).PolicyMatchCount(count) }
-
-// PolicyMatchCount says "，共 {count} 处"
-// in the language of msgs.
-func (msgs Messages) PolicyMatchCount(count int) string {
-	return Catalog.Format(msgs.locale, "policyMatchCount", map[string]any{"count": count})
 }
 
 // GroupDeleteAndMove says "删除「{group}」分组后，组内 {count} 个条目将移至「{destination}…"
@@ -19520,16 +16132,6 @@ func (msgs Messages) McpCapabilityUnsupported(protocol string, capability string
 	return Catalog.Format(msgs.locale, "mcpCapabilityUnsupported", map[string]any{"protocol": protocol, "capability": capability})
 }
 
-// McpBlockAction says "匹配{action}"
-// in the language the app shows.
-func McpBlockAction(action string) string { return In(i18n.Locale()).McpBlockAction(action) }
-
-// McpBlockAction says "匹配{action}"
-// in the language of msgs.
-func (msgs Messages) McpBlockAction(action string) string {
-	return Catalog.Format(msgs.locale, "mcpBlockAction", map[string]any{"action": action})
-}
-
 // SiderSearchLabel says "搜索{title}"
 // in the language the app shows.
 func SiderSearchLabel(title string) string { return In(i18n.Locale()).SiderSearchLabel(title) }
@@ -21164,4 +17766,226 @@ func JmsLoadAssetsFailed() string { return In(i18n.Locale()).JmsLoadAssetsFailed
 // in the language of msgs.
 func (msgs Messages) JmsLoadAssetsFailed() string {
 	return Catalog.Format(msgs.locale, "jmsLoadAssetsFailed", nil)
+}
+
+// McpApprovalMode says "确认模式"
+// in the language the app shows.
+func McpApprovalMode() string { return In(i18n.Locale()).McpApprovalMode() }
+
+// McpApprovalMode says "确认模式"
+// in the language of msgs.
+func (msgs Messages) McpApprovalMode() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalMode", nil)
+}
+
+// McpApprovalHintAuto says "所有已授权的读写与命令操作均无需弹窗直接执行，请仅对高度信任的客户端启用。"
+// in the language the app shows.
+func McpApprovalHintAuto() string { return In(i18n.Locale()).McpApprovalHintAuto() }
+
+// McpApprovalHintAuto says "所有已授权的读写与命令操作均无需弹窗直接执行，请仅对高度信任的客户端启用。"
+// in the language of msgs.
+func (msgs Messages) McpApprovalHintAuto() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalHintAuto", nil)
+}
+
+// McpApprovalHintWritesAndExec says "只读工具直接放行；写入、上传、下载和执行 SSH 命令前弹出桌面确认。"
+// in the language the app shows.
+func McpApprovalHintWritesAndExec() string { return In(i18n.Locale()).McpApprovalHintWritesAndExec() }
+
+// McpApprovalHintWritesAndExec says "只读工具直接放行；写入、上传、下载和执行 SSH 命令前弹出桌面确认。"
+// in the language of msgs.
+func (msgs Messages) McpApprovalHintWritesAndExec() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalHintWritesAndExec", nil)
+}
+
+// McpApprovalHintAll says "每次调用（含列目录与文件读取）均需通过桌面弹窗逐次确认。"
+// in the language the app shows.
+func McpApprovalHintAll() string { return In(i18n.Locale()).McpApprovalHintAll() }
+
+// McpApprovalHintAll says "每次调用（含列目录与文件读取）均需通过桌面弹窗逐次确认。"
+// in the language of msgs.
+func (msgs Messages) McpApprovalHintAll() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalHintAll", nil)
+}
+
+// McpApprovalShortInherit says "沿用默认"
+// in the language the app shows.
+func McpApprovalShortInherit() string { return In(i18n.Locale()).McpApprovalShortInherit() }
+
+// McpApprovalShortInherit says "沿用默认"
+// in the language of msgs.
+func (msgs Messages) McpApprovalShortInherit() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalShortInherit", nil)
+}
+
+// McpApprovalShortAuto says "自动放行"
+// in the language the app shows.
+func McpApprovalShortAuto() string { return In(i18n.Locale()).McpApprovalShortAuto() }
+
+// McpApprovalShortAuto says "自动放行"
+// in the language of msgs.
+func (msgs Messages) McpApprovalShortAuto() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalShortAuto", nil)
+}
+
+// McpApprovalShortWritesAndExec says "写与命令"
+// in the language the app shows.
+func McpApprovalShortWritesAndExec() string { return In(i18n.Locale()).McpApprovalShortWritesAndExec() }
+
+// McpApprovalShortWritesAndExec says "写与命令"
+// in the language of msgs.
+func (msgs Messages) McpApprovalShortWritesAndExec() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalShortWritesAndExec", nil)
+}
+
+// McpApprovalShortAll says "全部确认"
+// in the language the app shows.
+func McpApprovalShortAll() string { return In(i18n.Locale()).McpApprovalShortAll() }
+
+// McpApprovalShortAll says "全部确认"
+// in the language of msgs.
+func (msgs Messages) McpApprovalShortAll() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalShortAll", nil)
+}
+
+// McpApprovalModeAuto says "全部自动放行"
+// in the language the app shows.
+func McpApprovalModeAuto() string { return In(i18n.Locale()).McpApprovalModeAuto() }
+
+// McpApprovalModeAuto says "全部自动放行"
+// in the language of msgs.
+func (msgs Messages) McpApprovalModeAuto() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalModeAuto", nil)
+}
+
+// McpApprovalModeWritesAndExec says "写操作与命令需确认"
+// in the language the app shows.
+func McpApprovalModeWritesAndExec() string { return In(i18n.Locale()).McpApprovalModeWritesAndExec() }
+
+// McpApprovalModeWritesAndExec says "写操作与命令需确认"
+// in the language of msgs.
+func (msgs Messages) McpApprovalModeWritesAndExec() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalModeWritesAndExec", nil)
+}
+
+// McpApprovalModeAll says "所有操作均需确认"
+// in the language the app shows.
+func McpApprovalModeAll() string { return In(i18n.Locale()).McpApprovalModeAll() }
+
+// McpApprovalModeAll says "所有操作均需确认"
+// in the language of msgs.
+func (msgs Messages) McpApprovalModeAll() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalModeAll", nil)
+}
+
+// McpKeyFooterSummary says "已授权 {connections} 个连接 · 上传 {uploads} / 下载 {downloads} 个目录"
+// in the language the app shows.
+func McpKeyFooterSummary(connections int, uploads int, downloads int) string {
+	return In(i18n.Locale()).McpKeyFooterSummary(connections, uploads, downloads)
+}
+
+// McpKeyFooterSummary says "已授权 {connections} 个连接 · 上传 {uploads} / 下载 {downloads} 个目录"
+// in the language of msgs.
+func (msgs Messages) McpKeyFooterSummary(connections int, uploads int, downloads int) string {
+	return Catalog.Format(msgs.locale, "mcpKeyFooterSummary", map[string]any{"connections": connections, "uploads": uploads, "downloads": downloads})
+}
+
+// McpConnectionPermissionsHint says "默认不授予任何权限，已授权连接可按需单独覆盖确认模式。"
+// in the language the app shows.
+func McpConnectionPermissionsHint() string { return In(i18n.Locale()).McpConnectionPermissionsHint() }
+
+// McpConnectionPermissionsHint says "默认不授予任何权限，已授权连接可按需单独覆盖确认模式。"
+// in the language of msgs.
+func (msgs Messages) McpConnectionPermissionsHint() string {
+	return Catalog.Format(msgs.locale, "mcpConnectionPermissionsHint", nil)
+}
+
+// McpLocalDirsHint says "仅允许在这些本地目录及其子目录内执行文件上传或下载，禁止穿越符号链接。"
+// in the language the app shows.
+func McpLocalDirsHint() string { return In(i18n.Locale()).McpLocalDirsHint() }
+
+// McpLocalDirsHint says "仅允许在这些本地目录及其子目录内执行文件上传或下载，禁止穿越符号链接。"
+// in the language of msgs.
+func (msgs Messages) McpLocalDirsHint() string {
+	return Catalog.Format(msgs.locale, "mcpLocalDirsHint", nil)
+}
+
+// McpRetentionHint says "清理将删除保留期之前的历史调用记录，不会影响访问密钥和当前配置。"
+// in the language the app shows.
+func McpRetentionHint() string { return In(i18n.Locale()).McpRetentionHint() }
+
+// McpRetentionHint says "清理将删除保留期之前的历史调用记录，不会影响访问密钥和当前配置。"
+// in the language of msgs.
+func (msgs Messages) McpRetentionHint() string {
+	return Catalog.Format(msgs.locale, "mcpRetentionHint", nil)
+}
+
+// McpLiveOutput says "实时输出预览"
+// in the language the app shows.
+func McpLiveOutput() string { return In(i18n.Locale()).McpLiveOutput() }
+
+// McpLiveOutput says "实时输出预览"
+// in the language of msgs.
+func (msgs Messages) McpLiveOutput() string {
+	return Catalog.Format(msgs.locale, "mcpLiveOutput", nil)
+}
+
+// McpLiveOutputTruncated says "仅保留末尾 64 KiB / 500 行输出"
+// in the language the app shows.
+func McpLiveOutputTruncated() string { return In(i18n.Locale()).McpLiveOutputTruncated() }
+
+// McpLiveOutputTruncated says "仅保留末尾 64 KiB / 500 行输出"
+// in the language of msgs.
+func (msgs Messages) McpLiveOutputTruncated() string {
+	return Catalog.Format(msgs.locale, "mcpLiveOutputTruncated", nil)
+}
+
+// McpLiveRunningCount says "运行中 {count} 项"
+// in the language the app shows.
+func McpLiveRunningCount(count int) string { return In(i18n.Locale()).McpLiveRunningCount(count) }
+
+// McpLiveRunningCount says "运行中 {count} 项"
+// in the language of msgs.
+func (msgs Messages) McpLiveRunningCount(count int) string {
+	return Catalog.Format(msgs.locale, "mcpLiveRunningCount", map[string]any{"count": count})
+}
+
+// McpIssuesToday says "今日异常"
+// in the language the app shows.
+func McpIssuesToday() string { return In(i18n.Locale()).McpIssuesToday() }
+
+// McpIssuesToday says "今日异常"
+// in the language of msgs.
+func (msgs Messages) McpIssuesToday() string {
+	return Catalog.Format(msgs.locale, "mcpIssuesToday", nil)
+}
+
+// McpPreviousRequest says "上一条待确认"
+// in the language the app shows.
+func McpPreviousRequest() string { return In(i18n.Locale()).McpPreviousRequest() }
+
+// McpPreviousRequest says "上一条待确认"
+// in the language of msgs.
+func (msgs Messages) McpPreviousRequest() string {
+	return Catalog.Format(msgs.locale, "mcpPreviousRequest", nil)
+}
+
+// McpNextRequest says "下一条待确认"
+// in the language the app shows.
+func McpNextRequest() string { return In(i18n.Locale()).McpNextRequest() }
+
+// McpNextRequest says "下一条待确认"
+// in the language of msgs.
+func (msgs Messages) McpNextRequest() string {
+	return Catalog.Format(msgs.locale, "mcpNextRequest", nil)
+}
+
+// McpApprovalDenied says "已拒绝"
+// in the language the app shows.
+func McpApprovalDenied() string { return In(i18n.Locale()).McpApprovalDenied() }
+
+// McpApprovalDenied says "已拒绝"
+// in the language of msgs.
+func (msgs Messages) McpApprovalDenied() string {
+	return Catalog.Format(msgs.locale, "mcpApprovalDenied", nil)
 }

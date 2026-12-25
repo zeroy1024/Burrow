@@ -10,10 +10,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/core/app"
-	"github.com/zeroy1024/Burrow/core/app/mcpadmin"
 	"github.com/zeroy1024/Burrow/core/design/theme"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
+	desktopmcp "github.com/zeroy1024/Burrow/desktop/internal/mcp"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
 	mcpview "github.com/zeroy1024/Burrow/desktop/internal/views/mcp"
 )
@@ -146,7 +146,6 @@ func (s *Shell) hideMainWindow() {
 	if s.window != nil {
 		s.window.Hide()
 	}
-	s.syncMCPApproverAttached(false)
 	if s.prefs().HideDockInBackground {
 		desktophost.HideDock()
 	}
@@ -460,9 +459,8 @@ func (s *Shell) trayPanelActivity(c *ui.Context) {
 	if s.mcpCtrl != nil {
 		approvals = s.mcpCtrl.ApprovalCount()
 	}
-	agents := len(s.mcp.AgentSessions())
 	sessions := len(s.ssh.ActiveSessions())
-	if approvals == 0 && agents == 0 && sessions == 0 {
+	if approvals == 0 && sessions == 0 {
 		return
 	}
 
@@ -471,10 +469,6 @@ func (s *Shell) trayPanelActivity(c *ui.Context) {
 	ui.Column(c).FillWidth().Children(func() {
 		if approvals > 0 {
 			s.trayPanelApprovals(c, approvals)
-		}
-		if agents > 0 && s.trayPanelSummaryRow(c, "tray-agent-sessions", locales.T("trayAgentSessions"), agents) {
-			sessionsTab := mcpview.TabSessions
-			s.openSectionFromTray(desktophost.SectionMCP, &sessionsTab)
 		}
 		if sessions > 0 && s.trayPanelSummaryRow(c, "tray-active-sessions", locales.T("trayActiveSessions"), sessions) {
 			s.openSectionFromTray(desktophost.SectionSSH, nil)
@@ -566,11 +560,11 @@ func (s *Shell) trayMCPCallsToday(c *ui.Context) string {
 type trayMCPHistoryCache struct {
 	start   time.Time
 	rev     uint64
-	buckets []mcpadmin.CallBucket
+	buckets []desktopmcp.CallBucket
 	loading bool
 }
 
-func (s *Shell) trayMCPHistory(c *ui.Context) (buckets []mcpadmin.CallBucket, start time.Time, ready bool) {
+func (s *Shell) trayMCPHistory(c *ui.Context) (buckets []desktopmcp.CallBucket, start time.Time, ready bool) {
 	ctrl := s.mcpCtrl
 	cached := ui.Local(c.Root(), "tray-mcp-history-24h", func() trayMCPHistoryCache { return trayMCPHistoryCache{} })
 	now := time.Now()
@@ -677,7 +671,7 @@ func trayMCPChartBarIndex(localX, width float32, count int) int {
 	return max(0, min(count-1, idx))
 }
 
-func drawMCPHistoryBars(p *ui.Painter, r ui.Rect, t *theme.Theme, buckets []mcpadmin.CallBucket, peak, hovered int) {
+func drawMCPHistoryBars(p *ui.Painter, r ui.Rect, t *theme.Theme, buckets []desktopmcp.CallBucket, peak, hovered int) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}

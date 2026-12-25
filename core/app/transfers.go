@@ -20,7 +20,6 @@ const (
 	TransferDone    = transfer.Done
 	TransferFailed  = transfer.Failed
 	OwnerDesktop    = transfer.OwnerDesktop
-	OwnerMCP        = transfer.OwnerMCP
 )
 
 type (
@@ -166,10 +165,10 @@ func (a *App) EnqueueFiles(ctx context.Context, session TransferSession, sourceR
 	return skipped, err
 }
 
-// SiteViewTransfers excludes temporary sessions and tasks owned by MCP.
+// SiteViewTransfers excludes temporary sessions.
 func (a *App) SiteViewTransfers(id string) []TransferTask {
 	return slices.DeleteFunc(a.Transfers().Tasks, func(task TransferTask) bool {
-		return task.Owner != OwnerDesktop || task.ProfileID != id || task.Session.Temporary
+		return task.ProfileID != id || task.Session.Temporary
 	})
 }
 

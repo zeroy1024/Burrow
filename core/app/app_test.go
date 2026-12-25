@@ -794,14 +794,14 @@ func TestDeleteSiteBlocksOnGatewayRefAcrossBothScopes(t *testing.T) {
 		Kind: "ssh",
 		SSH:  &hopEP,
 	}}
-	_, releaseMCP, err := a.Conn().AcquireGatewayDialer(ctx, conn.ScopeMCP, route, "mcp:test")
+	_, releaseMCP, err := a.Conn().AcquireGatewayDialer(ctx, conn.ScopeAgent, route, "agent:test")
 	if err != nil {
-		t.Fatalf("AcquireGatewayDialer(ScopeMCP): %v", err)
+		t.Fatalf("AcquireGatewayDialer(ScopeAgent): %v", err)
 	}
 
 	if err := a.DeleteSite(ctx, jumpHost.ID); !errcode.IsCode(err, "messageThisHostIsUsedByAGatewayConnectionCloseRelatedSessionsAndTransfers") {
 		releaseMCP()
-		t.Fatalf("expected gateway-in-use error for ScopeMCP ref, got %v", err)
+		t.Fatalf("expected gateway-in-use error for ScopeAgent ref, got %v", err)
 	}
 	releaseMCP()
 
@@ -1019,7 +1019,7 @@ func TestPersistWriterSaveValidateDatabaseAndPrepareQuitZeroLeaks(t *testing.T) 
 		t.Fatalf("Boot: %v", err)
 	}
 
-	// Exercise SaveTheme, SaveSetting, SaveCatalogWithWorkspace, SaveTransfersWithMCP, DeleteTheme.
+	// Exercise SaveTheme, SaveSetting, SaveCatalogWithWorkspace, SaveTransfers, DeleteTheme.
 	if err := a.SaveTheme(ctx, store.Theme{
 		Name:     sourceTheme,
 		Filename: sourceTheme + ".conf",
@@ -1065,12 +1065,12 @@ func TestPersistWriterSaveValidateDatabaseAndPrepareQuitZeroLeaks(t *testing.T) 
 		t.Fatalf("expected SavedWorkspace to hold 1 tab, got %+v", saved)
 	}
 
-	// Persist an empty valid transfer queue via SaveTransfersWithMCP.
-	if err := a.SaveTransfersWithMCP(ctx, transfer.PersistPayload{
+	// Persist an empty valid transfer queue via SaveTransfers.
+	if err := a.SaveTransfers(ctx, transfer.PersistPayload{
 		Revision: 1,
 		Snapshot: &transfer.SavedSnapshot{Version: 4},
 	}); err != nil {
-		t.Fatalf("SaveTransfersWithMCP: %v", err)
+		t.Fatalf("SaveTransfers: %v", err)
 	}
 
 	// ValidateDatabase passes on valid DB and does NOT mutate global termtheme registry.
@@ -1577,7 +1577,7 @@ func TestEnterBackgroundReservesSaveBudgetFromDeadline(t *testing.T) {
 						transferPausePersistRan.Store(true)
 					}
 				}
-				return a.SaveTransfersWithMCP(ctx, payload)
+				return a.SaveTransfers(ctx, payload)
 			},
 		},
 	}, DesktopProfile())

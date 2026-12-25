@@ -47,7 +47,6 @@ type SavedConnection struct {
 }
 
 type SavedTask struct {
-	MCP            *MCPOwner        `json:"mcp,omitempty"`
 	ID             int              `json:"id"`
 	Batch          int              `json:"batch"`
 	Session        int              `json:"session"`
@@ -86,14 +85,6 @@ type SavedNode struct {
 	Total            int64             `json:"total"`
 	Done             bool              `json:"done,omitempty"`
 	Skipped          bool              `json:"skipped,omitempty"`
-}
-
-type MCPOwner struct {
-	KeyID, OperationID, ConnectionID, Identity, LocalRoot, Conflict string
-	Outcome                                                         string
-	CleanupOnly                                                     bool
-	CreatedAt                                                       time.Time
-	PolicyConnectionID                                              string `json:",omitempty"`
 }
 
 type Manifest struct {
@@ -291,9 +282,6 @@ func (saved *SavedSnapshot) Validate() error {
 	}
 	ids := map[int]bool{}
 	for _, task := range saved.Tasks {
-		if task.MCP != nil && !validMCPTransfer(task.MCP, task) {
-			return errcode.New("messageInvalidMcpTransferIdentity")
-		}
 		if task.ID <= 0 || task.ID > saved.NextID || ids[task.ID] || sessions[task.Session].ID == 0 ||
 			task.State < Queued || task.State > Failed || task.Transferred < 0 || batches[task.Batch].ID == 0 || task.Policy != batches[task.Batch].Policy ||
 			task.Total < 0 || task.DoneBytes < 0 || task.Entry.Size < 0 || task.Policy < 0 || task.Policy > 3 ||
@@ -521,16 +509,6 @@ func validateTransferNode(node *SavedNode, sourceRemote bool, source, destinatio
 	return total, done, nil
 }
 
-// Restored MCP ownership is never inferred from a file tab or a display name.
-func validMCPTransfer(owner *MCPOwner, task SavedTask) bool {
-	if owner.CleanupOnly && (task.SourceRemote || !task.CleanupPending || task.State != Failed) {
-		return false
-	}
-	return owner.KeyID != "" && owner.OperationID != "" && owner.ConnectionID != "" &&
-		owner.Identity != "" && filepath.IsAbs(owner.LocalRoot) && !owner.CreatedAt.IsZero() &&
-		(task.SourceRemote || task.SourcePath != "")
-}
-
 func (task *Task[S]) Snapshot(sessionID int) SavedTask {
 	job := task.Job
 	var manifest *Manifest
@@ -548,7 +526,7 @@ func (task *Task[S]) Snapshot(sessionID int) SavedTask {
 	if task.CleanupPending || task.RemoveRequested {
 		state = Failed
 	}
-	stored := SavedTask{ID: task.ID, Session: sessionID, Batch: job.Batch.ID, MCP: task.MCP,
+	stored := SavedTask{ID: task.ID, Session: sessionID, Batch: job.Batch.ID,
 		Entry: entry,
 		State: state, Transferred: task.Transferred, Started: task.Started, Completed: task.Completed,
 		Error: task.ErrorText.String(), CleanupPending: task.CleanupPending || task.RemoveRequested,
@@ -573,7 +551,7 @@ func RestoreTask[S any](stored SavedTask, batch *Batch, session, view *S) *Task[
 	if state != Done && state != Failed {
 		state = Paused
 	}
-	return &Task[S]{ID: stored.ID, Session: session, View: view, MCP: stored.MCP,
+	return &Task[S]{ID: stored.ID, Session: session, View: view,
 		Entry:        entry,
 		SourceRemote: stored.SourceRemote, SourcePath: stored.SourcePath, TargetPath: stored.TargetPath,
 		State: state, Transferred: stored.Transferred, Total: stored.Total, Started: stored.Started,

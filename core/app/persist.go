@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/zeroy1024/Burrow/core/domain/errcode"
 	"github.com/zeroy1024/Burrow/core/domain/workspace"
@@ -272,10 +271,9 @@ func (a *App) SaveCatalogWithWorkspace(ctx context.Context, ws *workspace.Snapsh
 	return waitPersistResult(ctx, a.SaveCatalogWithWorkspaceAsync(ctx, ws, vaultChanges))
 }
 
-// SaveTransfersWithMCP validates and encodes payload via EncodeTransfers,
-// derives store.MCPTask rows from payload.MCPTasks, and commits them atomically
-// via PersistWriter -> store.SaveTransfersWithMCP.
-func (a *App) SaveTransfersWithMCP(ctx context.Context, payload transfer.PersistPayload) error {
+// SaveTransfers validates and encodes payload via EncodeTransfers and commits
+// it atomically via PersistWriter -> store.SaveTransfers.
+func (a *App) SaveTransfers(ctx context.Context, payload transfer.PersistPayload) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -296,19 +294,8 @@ func (a *App) SaveTransfersWithMCP(ctx context.Context, payload transfer.Persist
 	for i := range encoded.Tasks {
 		encoded.Tasks[i].PreserveManifest = payload.PreserveManifest[encoded.Tasks[i].ID]
 	}
-	now := time.Now().UTC()
-	owners := make([]store.MCPTask, 0, len(payload.MCPTasks))
-	for _, task := range payload.MCPTasks {
-		owners = append(owners, encodeMCPTaskRow(task, now))
-	}
-	var finalized []store.MCPTaskFinalization
-	for _, task := range payload.MCPFinalized {
-		finalized = append(finalized, store.MCPTaskFinalization{
-			Task: encodeMCPTaskRow(task, task.MCPFinalizedAt), CleanupOnly: task.MCPCleanupOnly,
-		})
-	}
 	return a.writer.Submit(ctx, func(wctx context.Context) error {
-		return db.SaveTransfersWithMCP(wctx, encoded, owners, finalized...)
+		return db.SaveTransfers(wctx, encoded)
 	})
 }
 
@@ -316,7 +303,7 @@ func (a *App) persistTransferPayload(ctx context.Context, payload transfer.Persi
 	if a.Store() == nil {
 		return nil
 	}
-	return a.SaveTransfersWithMCP(ctx, payload)
+	return a.SaveTransfers(ctx, payload)
 }
 
 func (a *App) saveTransferManifest(ctx context.Context, update transfer.ManifestUpdate) error {
@@ -341,110 +328,6 @@ func (a *App) saveTransferCheckpoint(ctx context.Context, update transfer.Checkp
 		return nil
 	}
 	return db.SaveTransferCheckpoint(ctx, update.TaskID, update.Source, update.Node, update.Header)
-}
-
-func (a *App) saveMCPTransferProgress(ctx context.Context, taskID int, transferred, total int64) error {
-	db := a.Store()
-	if db == nil {
-		return nil
-	}
-	return db.MCPProgress(ctx, taskID, max(transferred, 0), max(total, 0))
-}
-
-// RecordMCPTransferNode records per-file MCP transfer audit events through
-// PersistWriter so active MCP operations and post-close draining transfers
-// share one durable persistence path ordered before database close on shutdown.
-func (a *App) RecordMCPTransferNode(ctx context.Context, task transfer.TaskSnapshot, node *transfer.Node, result error) error {
-	if node == nil {
-		return nil
-	}
-	db := a.Store()
-	if db == nil {
-		return ErrNotBooted
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	now := time.Now().UTC()
-	if node.Skipped {
-		sourceSide := "local"
-		if task.SourceRemote {
-			sourceSide = "remote"
-		}
-		events := []store.MCPFileEvent{
-			{OperationID: task.MCPOperationID, Path: node.MCPPath, Side: node.MCPSide, Action: node.MCPAction, Status: "skipped", At: now},
-			{OperationID: task.MCPOperationID, Path: node.Source, Side: sourceSide, Action: "read", Status: "skipped", At: now},
-		}
-		return a.writer.Submit(auditCtx, func(wctx context.Context) error {
-			return db.MCPAddFiles(wctx, events)
-		})
-	}
-	event := store.MCPFileEvent{
-		OperationID: task.MCPOperationID,
-		Path:        node.MCPPath,
-		Side:        node.MCPSide,
-		Action:      node.MCPAction,
-		Bytes:       max(node.Entry.Size, 0),
-		At:          now,
-		Status:      "completed",
-	}
-	if result != nil {
-		event.Status, event.Error = "failed", result.Error()
-		var coded interface{ MCPFailureCode() string }
-		if errors.As(result, &coded) && coded.MCPFailureCode() == "intercepted" {
-			event.Status = "intercepted"
-		}
-	}
-	return a.writer.Submit(auditCtx, func(wctx context.Context) error {
-		return db.MCPAddFile(wctx, event)
-	})
-}
-
-func encodeMCPTaskRow(task transfer.TaskSnapshot, now time.Time) store.MCPTask {
-	state := map[transfer.State]string{
-		transfer.Queued:  "queued",
-		transfer.Running: "running",
-		transfer.Paused:  "paused",
-		transfer.Done:    "completed",
-		transfer.Failed:  "failed",
-	}[task.State]
-	if task.State == transfer.Failed && task.MCPOutcome != "" {
-		state = task.MCPOutcome
-	}
-	if task.RemoveRequested {
-		state = "cancelled"
-		if task.MCPFinalizedAt.IsZero() && (task.Active || task.CleanupPending) {
-			state = "cancel_requested"
-		}
-	}
-	if task.MCPCleanupOnly {
-		state = "cleanup_pending"
-		if task.Active {
-			state = "cleaning"
-		} else if !task.HasTemporary {
-			state = "completed"
-		}
-	}
-	message := task.ErrorText.String()
-	if task.MCPCleanupOnly && state == "completed" {
-		message = ""
-	}
-	done := max(task.Transferred, 0)
-	total := max(task.Total, done)
-	return store.MCPTask{
-		ID:           task.ID,
-		OperationID:  task.MCPOperationID,
-		KeyID:        task.MCPKeyID,
-		ConnectionID: task.MCPConnectionID,
-		State:        state,
-		Error:        message,
-		Done:         done,
-		Total:        total,
-		CreatedAt:    task.MCPCreatedAt,
-		UpdatedAt:    now,
-	}
 }
 
 // SaveWorkspaceAsync validates and encodes ws, then enqueues the SQLite write
@@ -671,17 +554,6 @@ func ValidateDatabase(
 	if err := decodedTransfers.Validate(); err != nil {
 		return errcode.Wrap("migrationTransferHistoryInvalid", err)
 	}
-	for _, task := range decodedTransfers.Tasks {
-		if task.MCP == nil {
-			continue
-		}
-		if _, err := verifyMCPTransferOwner(ctx, db, store.MCPTask{
-			ID: task.ID, KeyID: task.MCP.KeyID,
-			OperationID: task.MCP.OperationID, ConnectionID: task.MCP.ConnectionID,
-		}); err != nil {
-			return errcode.Wrap("migrationTransferHistoryInvalid", err)
-		}
-	}
 
 	for _, fn := range validateMCP {
 		if fn != nil {
@@ -691,15 +563,4 @@ func ValidateDatabase(
 		}
 	}
 	return nil
-}
-
-func verifyMCPTransferOwner(ctx context.Context, db *store.Store, task store.MCPTask) (string, error) {
-	owner, err := db.MCPTask(ctx, task.ID)
-	if err != nil {
-		return "", err
-	}
-	if owner.KeyID != task.KeyID || owner.OperationID != task.OperationID || owner.ConnectionID != task.ConnectionID {
-		return "", errcode.New("messageMcpTransferOwnershipDoesNotMatchTheQueue")
-	}
-	return owner.State, nil
 }

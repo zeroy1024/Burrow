@@ -16,15 +16,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	coreapp "github.com/zeroy1024/Burrow/core/app"
-	mcpctrl "github.com/zeroy1024/Burrow/core/app/mcp"
 	"github.com/zeroy1024/Burrow/core/design/theme"
 	"github.com/zeroy1024/Burrow/core/domain/errcode"
 	"github.com/zeroy1024/Burrow/core/domain/profile"
 	"github.com/zeroy1024/Burrow/core/domain/workspace"
-	mcphttp "github.com/zeroy1024/Burrow/core/mcp"
 	"github.com/zeroy1024/Burrow/core/testkit"
 	desktophost "github.com/zeroy1024/Burrow/desktop/internal/host"
 	"github.com/zeroy1024/Burrow/desktop/internal/locales"
+	desktopmcp "github.com/zeroy1024/Burrow/desktop/internal/mcp"
 	"github.com/zeroy1024/Burrow/desktop/internal/uikit"
 	catalogview "github.com/zeroy1024/Burrow/desktop/internal/views/catalog"
 	mcpview "github.com/zeroy1024/Burrow/desktop/internal/views/mcp"
@@ -47,7 +46,6 @@ func newTestShellWithVersion(t *testing.T, dir, version string) *Shell {
 		Dialogs:        s.dialogs,
 		Theme:          theme.Current,
 		ThemeEnv:       s.themeEnv,
-		Surfaces:       s.surfaces,
 		CopyText:       func(string) { t.Error("unexpected system clipboard request in a background test") },
 		ShowMainWindow: s.showMainWindow,
 		FormatLocale:   func() string { return "en-US" },
@@ -72,7 +70,7 @@ func newTestShellWithVersion(t *testing.T, dir, version string) *Shell {
 			s.coreDirtyUnsub = nil
 		}
 		if s.mcpCtrl != nil {
-			_ = s.mcpCtrl.(*mcpctrl.Controller).Close()
+			_ = s.mcpCtrl.Close()
 		}
 		if s.core != nil {
 			_ = s.core.Close()
@@ -368,7 +366,6 @@ func TestCentralModalGuardCoversEveryModalFlag(t *testing.T) {
 		{"gateway-delete", func() { s.gateway.OpenDeleteDialog(gwRec.ID) }, func() { s.gateway.ClearTransientState() }},
 
 		// MCP view modals
-		{"mcp-policy", func() { s.mcp.OpenNewPolicyModal() }, func() { s.mcp.SetController(nil); s.reinitMCPForModalTest() }},
 		{"mcp-key", func() { s.mcp.OpenNewKeyModal() }, func() { s.reinitMCPForModalTest() }},
 
 		// Settings view modals
@@ -584,7 +581,7 @@ func TestStartupBootPhaseIsMonotonicWithoutFlipFlop(t *testing.T) {
 			t.Fatal("core.ReadyChan() still open after auto-unlocked Boot")
 		}
 
-		if err := s.attachMCP(mcphttp.NewServer); err != nil {
+		if err := s.attachMCP(); err != nil {
 			t.Fatal(err)
 		}
 		s.beginStartup()
@@ -736,14 +733,14 @@ func TestDesktopMCPApprovalOnMCPPage(t *testing.T) {
 	if err := s.core.Boot(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.attachMCP(mcphttp.NewServer); err != nil {
+	if err := s.attachMCP(); err != nil {
 		t.Fatal(err)
 	}
 	s.observeLifecycle()
 	s.splash.dismiss()
 	s.SwitchSection(desktophost.SectionMCP)
 
-	queue := s.mcpCtrl.(*mcpctrl.Controller).Approvals()
+	queue := s.mcpCtrl.(*desktopmcp.Service).Approvals()
 	pending := make(chan struct{}, 1)
 	unsubscribe := s.core.SubscribeDirty(func(topic coreapp.Topic) {
 		if topic.Has(coreapp.TopicMCP) && queue.Len() > 0 {
@@ -756,9 +753,10 @@ func TestDesktopMCPApprovalOnMCPPage(t *testing.T) {
 	defer unsubscribe()
 	result := make(chan error, 1)
 	go func() {
-		result <- queue.Request(t.Context(), mcpctrl.ApprovalRequest{
-			ApprovalDetails: mcpctrl.ApprovalDetails{Tool: "ssh_exec", Policies: "manual"},
-			Command:         "echo tray-wake-ok",
+		result <- queue.Request(t.Context(), desktopmcp.PendingApproval{
+			KeyName: "test-key",
+			Tool:    "ssh_exec",
+			Command: "echo tray-wake-ok",
 		})
 	}()
 	select {
@@ -796,19 +794,12 @@ func TestDesktopMCPPresentsLocalizedStopError(t *testing.T) {
 	if err := s.core.Boot(ctx); err != nil {
 		t.Fatalf("core.Boot: %v", err)
 	}
-	if err := s.attachMCP(mcphttp.NewServer); err != nil {
+	if err := s.attachMCP(); err != nil {
 		t.Fatal(err)
 	}
 	s.beginStartup()
 	if s.mcpCtrl == nil {
 		t.Fatal("expected desktop to present an attached MCP controller")
-	}
-	if s.mcpCtrl.(*mcpctrl.Controller).Approvals().InteractiveApproverAttached() {
-		t.Fatal("desktop shell must not enable interactive command approval by default")
-	}
-	s.syncMCPApproverAttached(true)
-	if s.mcpCtrl.(*mcpctrl.Controller).Approvals().InteractiveApproverAttached() {
-		t.Fatal("syncMCPApproverAttached(true) must not auto-attach interactive command approval")
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -818,7 +809,7 @@ func TestDesktopMCPPresentsLocalizedStopError(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 
-	if err := s.mcpCtrl.Configure(ctx, mcpctrl.Config{
+	if err := s.mcpCtrl.Configure(ctx, desktopmcp.Config{
 		Enabled:       true,
 		Host:          "127.0.0.1",
 		Port:          port,
@@ -826,9 +817,9 @@ func TestDesktopMCPPresentsLocalizedStopError(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("mcpCtrl.Configure: %v", err)
 	}
-	_, secret, err := s.mcpCtrl.(*mcpctrl.Controller).CreateKey(ctx, testkit.MCPKey{Name: "stop-wrap-test"})
+	_, secret, err := s.mcpCtrl.SaveKeyEdit(ctx, desktopmcp.KeyEdit{Name: "stop-wrap-test"})
 	if err != nil {
-		t.Fatalf("mcpCtrl.CreateKey: %v", err)
+		t.Fatalf("mcpCtrl.SaveKeyEdit: %v", err)
 	}
 
 	addr := fmt.Sprintf("127.0.0.1:%d", port)

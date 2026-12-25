@@ -1407,11 +1407,7 @@ func (v *View) deleteSiteDialogContents(c *ui.Context, scope app.Scope, parts ui
 			for _, task := range tasks {
 				ui.Column(c).Key(task.ID).FillWidth().Gap(theme.SpaceXS).Padding(theme.SpaceSM, 0).Children(func() {
 					ui.Row(c).FillWidth().Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
-						source := locales.T("sessionManualTransfer")
-						if task.Owner == app.OwnerMCP {
-							source = "MCP"
-						}
-						uikit.Badge(c, source, uikit.BadgeProps{})
+						uikit.Badge(c, locales.T("sessionManualTransfer"), uikit.BadgeProps{})
 						uikit.Text(c, task.Entry.Name, uikit.TextProps{}).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 						uikit.Badge(c, transferStateLabel(task), uikit.BadgeProps{})
 					})

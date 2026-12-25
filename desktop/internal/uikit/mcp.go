@@ -78,15 +78,12 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 	}
 	root.Children(func() {
 		text := ui.Text(c, value).Font(t.Font.Family.Mono).FontSize(t.Font.Size.Footnote).
-			TextColor(Color(t.Color.Text.Primary)).SingleLine().Ellipsis("…").PassThrough()
-		if props.Fill {
-			text.MinWidth(0)
-			if !props.Plain {
-				text.Grow(1)
-			}
+			TextColor(Color(t.Color.Text.Primary)).MinWidth(0).SingleLine().Ellipsis("…").PassThrough()
+		if props.Fill && !props.Plain {
+			text.Grow(1)
 		}
 		if props.Plain {
-			text.MinWidth(0).FontWeight(t.Font.Weight.Medium)
+			text.FontWeight(t.Font.Weight.Medium)
 		}
 		icon := IconCopy
 		ink := t.Color.Icon.Subtle
@@ -101,12 +98,12 @@ func CopyField(c *ui.Context, value string, props CopyFieldProps) CopyFieldResul
 			if copied {
 				btnText = locales.T("messageCopied")
 			}
-			ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).PassThrough().Children(func() {
-				ui.Icon(c, IconSVG(icon)).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(ink)).PassThrough()
+			ui.Row(c).Gap(t.Space.XS).Shrink(0).AlignItems(ui.Center).PassThrough().Children(func() {
+				ui.Icon(c, IconSVG(icon)).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(ink)).Shrink(0).PassThrough()
 				ui.Text(c, btnText).FontSize(t.Font.Size.Caption).TextColor(Color(ink)).SingleLine().PassThrough()
 			})
 		} else {
-			ui.Icon(c, IconSVG(icon)).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(ink)).PassThrough()
+			ui.Icon(c, IconSVG(icon)).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(ink)).Shrink(0).PassThrough()
 		}
 	})
 	return result
@@ -291,56 +288,6 @@ func paginationSlots(page, totalPages int) []int {
 	return append(slots, totalPages)
 }
 
-type TimelineItem struct {
-	Tone                Tone
-	Stage, Detail, Time string
-	Pending             bool
-}
-
-// Timeline renders a vertical sequence of operation lifecycle events.
-func Timeline(c *ui.Context, items []TimelineItem) ui.Element {
-	t := theme.Current()
-	return ui.Column(c).FillWidth().Gap(0).Children(func() {
-		for idx, item := range items {
-			last := idx == len(items)-1
-			ui.Row(c).Key(idx).FillWidth().Gap(t.Space.SM).AlignItems(ui.Stretch).Children(func() {
-				ui.Column(c).Width(t.Size.IconSm).Shrink(0).AlignItems(ui.Center).Children(func() {
-					dotColor := t.Color.Text.Muted
-					switch item.Tone {
-					case ToneSuccess:
-						dotColor = t.Color.Success.Text
-					case ToneWarning:
-						dotColor = t.Color.Warning.Text
-					case ToneDanger:
-						dotColor = t.Color.Danger.Text
-					case ToneAccent:
-						dotColor = t.Color.Accent.Indicator
-					}
-					dot := ui.Box(c).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Pill).Margin(t.Space.XS, 0, 0, 0)
-					if item.Pending {
-						dot.Border(t.Size.Hairline*2, Color(dotColor))
-					} else {
-						dot.Background(Color(dotColor))
-					}
-					if !last {
-						ui.Box(c).Width(t.Size.Divider).Grow(1).MinHeight(t.Space.MD).Background(Color(t.Color.Border.Subtle))
-					}
-				})
-				ui.Row(c).Grow(1).MinWidth(0).Padding(0, 0, t.Space.SM, 0).Gap(t.Space.SM).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, item.Stage).FontSize(t.Font.Size.Small).FontWeight(t.Font.Weight.Semibold).
-						TextColor(Color(t.Color.Text.Primary)).Shrink(0)
-					ui.Text(c, item.Detail).Grow(1).MinWidth(0).FontSize(t.Font.Size.Footnote).
-						TextColor(Color(t.Color.Text.Secondary)).SingleLine().Ellipsis("…")
-					if item.Time != "" {
-						ui.Text(c, item.Time).Font(t.Font.Family.Mono).FontSize(t.Font.Size.Caption).
-							TextColor(Color(t.Color.Text.Tertiary)).FontFeatures("tnum").Shrink(0)
-					}
-				})
-			})
-		}
-	})
-}
-
 type PermissionMatrixRow struct {
 	ID, Name string
 	// Protocol is the raw connection protocol (ssh, sftp, ftp or ftps);
@@ -352,14 +299,24 @@ type PermissionMatrixRow struct {
 	AllowRead, AllowWrite      bool
 	AllowExec                  bool
 	SupportsFiles, SupportsSSH bool
+	ApprovalMode               string
+	ApprovalOptions            []Option[string]
+	OnApprovalMode             func(mode string)
 }
 
-// PermissionMatrix renders the read/write/exec checkbox table of the Secret
-// Key authorization modal as one panel with row dividers. empty is
-// shown in place of rows when there are none.
+// PermissionMatrix renders the read/write/exec checkbox table (and optional
+// per-connection confirmation mode override column) of the Secret Key
+// authorization modal as one panel with row dividers.
 func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, motion MotionMode, onToggle func(id, capability string, enabled bool)) ui.Element {
 	t := theme.Current()
 	colW := t.Size.McpPermissionColumn
+	showApproval := false
+	for _, r := range rows {
+		if len(r.ApprovalOptions) > 0 {
+			showApproval = true
+			break
+		}
+	}
 	return Inset(c, InsetProps{Raised: true}).FillWidth().Padding(0).Clip().Children(func() {
 		ui.Row(c).FillWidth().Height(t.Size.ControlLg).PaddingX(t.Space.MD).Gap(t.Space.XS).
 			Background(Color(t.Color.Surface.Sunken)).AlignItems(ui.Center).Children(func() {
@@ -368,6 +325,10 @@ func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, m
 			for _, header := range []string{locales.T("messageFileRead"), locales.T("messageFileWrite"), locales.T("messageCommandExecution")} {
 				Text(c, header, TextProps{Style: TextFootnote, Tone: ToneSecondary}).
 					FontWeight(t.Font.Weight.Medium).Width(colW).Shrink(0).TextAlign(ui.Center)
+			}
+			if showApproval {
+				Text(c, locales.T("mcpApprovalMode"), TextProps{Style: TextFootnote, Tone: ToneSecondary}).
+					FontWeight(t.Font.Weight.Medium).Width(t.Size.McpScopeColumn).Shrink(0).TextAlign(ui.Center)
 			}
 		})
 		Divider(c).Background(Color(t.Color.Border.SettingsRow))
@@ -426,80 +387,29 @@ func PermissionMatrix(c *ui.Context, rows []PermissionMatrixRow, empty string, m
 					cell("read", locales.T("messageFileRead"), item.SupportsFiles, item.AllowRead)
 					cell("write", locales.T("messageFileWrite"), item.SupportsFiles, item.AllowWrite)
 					cell("exec", locales.T("messageCommandExecution"), item.SupportsSSH, item.AllowExec)
+					if showApproval {
+						granted := item.AllowRead || item.AllowWrite || item.AllowExec
+						ui.Box(c).Key("approval").Width(t.Size.McpScopeColumn).Shrink(0).Center().Children(func() {
+							if !granted || len(item.ApprovalOptions) == 0 {
+								ui.Text(c, "—").FontSize(t.Font.Size.Small).TextColor(Color(t.Color.Text.Muted))
+								return
+							}
+							mode := item.ApprovalMode
+							prev := mode
+							Select(c.Key("mode"), &mode, item.ApprovalOptions, SelectProps{
+								Label:  item.Name + " " + locales.T("mcpApprovalMode"),
+								Motion: motion,
+							})
+							if mode != prev && item.OnApprovalMode != nil {
+								item.OnApprovalMode(mode)
+							}
+						})
+					}
 				})
 				if item.Warning != "" {
 					Banner(c, item.Warning, BannerProps{Tone: ToneWarning, Icon: IconSVG(IconAlertCircle)})
 				}
 			})
-		}
-	})
-}
-
-type PolicyActionItem struct {
-	ID, Label, Hint string
-	Deferred        bool
-}
-
-// DefaultFilePolicyActions returns the 7 file interception actions defined in the MCP spec.
-func DefaultFilePolicyActions() []PolicyActionItem {
-	return []PolicyActionItem{
-		{ID: "browse", Label: locales.T("messageBrowse"), Hint: locales.T("messageDirectoriesAndAttributes")},
-		{ID: "read", Label: locales.T("messageRead"), Hint: locales.T("messageContentsAndTransfers")},
-		{ID: "create", Label: locales.T("messageCreate"), Hint: locales.T("messageCreateAndUpload")},
-		{ID: "write", Label: locales.T("messageWrite"), Hint: locales.T("messageModifyAndOverwrite")},
-		{ID: "rename", Label: locales.T("messageRename3"), Hint: locales.T("messageToolNotAvailableYet"), Deferred: true},
-		{ID: "move", Label: locales.T("messageMove"), Hint: locales.T("messageToolNotAvailableYet"), Deferred: true},
-		{ID: "delete", Label: locales.T("commonDelete"), Hint: locales.T("messageToolNotAvailableYet"), Deferred: true},
-	}
-}
-
-// PolicyActionMatrix renders the 7-action multi-select grid for a file policy path rule.
-func PolicyActionMatrix(c *ui.Context, selected map[string]bool, items []PolicyActionItem, tone Tone, onToggle func(id string, checked bool)) ui.Element {
-	t := theme.Current()
-	return ui.Row(c).FillWidth().Gap(t.Space.XS).AlignItems(ui.Stretch).Children(func() {
-		for _, action := range items {
-			item := action
-			checked := selected[item.ID]
-			tile := ui.ButtonBase(c.Key(item.ID)).Grow(1).Basis(0).MinWidth(0).Padding(t.Space.XS).
-				Radius(t.Radius.ControlSm).
-				Column().AlignItems(ui.Start).Gap(t.Space.XS).FocusRing(false).
-				Role(ui.RoleCheckBox).Checked(checked).Label(locales.Named("mcpBlockAction", "action", item.Label))
-			var bg ui.Color
-			fg := t.Color.Text.Primary
-			hintFg := t.Color.Text.Tertiary
-			switch {
-			case !checked:
-				bg = scopedControlFill(c, t, tile)
-			case item.Deferred || tone == ToneWarning:
-				bg = Color(t.Color.Warning.Subtle)
-				fg, hintFg = t.Color.Warning.TextStrong, t.Color.Warning.Text
-			case tone == ToneSuccess:
-				bg = Color(t.Color.Success.Subtle)
-				fg, hintFg = t.Color.Success.Text, t.Color.Success.Text
-			default:
-				bg = Color(t.Color.Danger.Subtle)
-				fg, hintFg = t.Color.Danger.Text, t.Color.Danger.Text
-			}
-			SurfaceBorder(tile, bg, t.Size.Hairline, Color(t.Color.Border.Outline))
-			if tile.FocusVisible() {
-				FocusOutline(tile, t.Radius.ControlSm, t)
-			}
-			tile.Children(func() {
-				ui.Row(c).Gap(t.Space.XS).AlignItems(ui.Center).PassThrough().Children(func() {
-					if checked {
-						ui.Icon(c, IconSVG(IconCheck)).Size(t.Size.IconSm, t.Size.IconSm).TextColor(Color(fg)).PassThrough()
-					} else {
-						ui.Box(c).Size(t.Size.Dot, t.Size.Dot).Radius(t.Radius.Hair).
-							Border(t.Size.Hairline, Color(t.Color.Border.ControlHover)).PassThrough()
-					}
-					ui.Text(c, item.Label).FontSize(t.Font.Size.Footnote).FontWeight(t.Font.Weight.Semibold).
-						TextColor(Color(fg)).SingleLine().PassThrough()
-				})
-				ui.Text(c, item.Hint).FontSize(t.Font.Size.Caption).TextColor(Color(hintFg)).SingleLine().Ellipsis("…").PassThrough()
-			})
-			if tile.Clicked() && onToggle != nil {
-				onToggle(item.ID, !checked)
-			}
 		}
 	})
 }

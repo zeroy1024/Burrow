@@ -84,7 +84,7 @@ func readRows[T any](
 
 const (
 	applicationID = 0x42525731 // BRW1
-	schemaVersion = 7
+	schemaVersion = 8
 )
 
 func Open(ctx context.Context, name string) (*Store, error) {
@@ -158,6 +158,7 @@ func OpenPrepared(ctx context.Context, name string, prepare func() error) (*Stor
 		{originalVersion >= 1 && originalVersion <= 3 && originalApplication == applicationID, "before-vault", "vault"},
 		{originalVersion == 4 && originalApplication == applicationID, "before-gateways", "gateway"},
 		{(originalVersion == 5 || originalVersion == 6) && originalApplication == applicationID, "before-groups", "group"},
+		{originalVersion == 7 && originalApplication == applicationID, "before-mcp-slim", "mcp"},
 	} {
 		if upgrade.ok {
 			backup := name + "." + upgrade.tag + "-" + time.Now().UTC().Format("20060102T150405.000000000") + ".bak"
@@ -265,6 +266,12 @@ INSERT INTO catalog_groups SELECT id,scope,name,position,collapsed,NULL FROM old
 DROP TABLE old_groups;
 PRAGMA user_version=7;`); err != nil {
 				return fmt.Errorf("upgrade database schema to version 7: %w", err)
+			}
+			version = 7
+		}
+		if version == 7 {
+			if err := migrateMCPSlim(ctx, tx); err != nil {
+				return fmt.Errorf("upgrade database schema to version 8: %w", err)
 			}
 		}
 		return nil

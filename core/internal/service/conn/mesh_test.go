@@ -84,12 +84,12 @@ func TestMeshInProcessSharingStatusConflictAndCycle(t *testing.T) {
 			})
 			defer svc.CloseAll()
 
-			// Concurrent sharing across ScopeTerminal and ScopeMCP reuses one tunnel.
+			// Concurrent sharing across ScopeTerminal and ScopeAgent reuses one tunnel.
 			l1, err := svc.AcquireTransport(ctx, ScopeTerminal, []profile.GatewayHop{hop}, "term")
 			if err != nil {
 				t.Fatalf("AcquireTransport(terminal): %v", err)
 			}
-			l2, err := svc.AcquireTransport(ctx, ScopeMCP, []profile.GatewayHop{hop}, "mcp")
+			l2, err := svc.AcquireTransport(ctx, ScopeAgent, []profile.GatewayHop{hop}, "mcp")
 			if err != nil {
 				l1.Release()
 				t.Fatalf("AcquireTransport(mcp): %v", err)

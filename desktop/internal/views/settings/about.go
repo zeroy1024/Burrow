@@ -69,7 +69,6 @@ func (v *View) dependencyNotices() []DependencyNotice {
 		{Key: "x-image", Name: locales.Raw("golang.org/x/image"), License: "BSD-3-Clause", Text: lookup("x-image")},
 		{Key: "x-net", Name: locales.Raw("golang.org/x/net"), License: "BSD-3-Clause", Text: lookup("x-net")},
 		{Key: "x-text", Name: locales.Raw("golang.org/x/text"), License: "BSD-3-Clause", Text: lookup("x-text")},
-		{Key: "mvdan-sh", Name: locales.Raw("mvdan.cc/sh"), License: "BSD-3-Clause", Text: lookup("mvdan-sh")},
 		{Key: "termtheme", Name: locales.Raw("Catppuccin / Dracula / Nord"), License: "MIT", Text: termtheme.Licenses},
 		{Key: "jetbrains-mono", Name: locales.Raw("JetBrains Mono"), License: "SIL Open Font License 1.1", Text: lookup("jetbrains-mono")},
 	}
