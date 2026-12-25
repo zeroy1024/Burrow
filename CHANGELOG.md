@@ -6,6 +6,20 @@ Every released version has a `## <version> - <date>` section, English first, the
 
 **简体中文**
 
+## 0.1.23 - 2026-12-25
+
+- Streamlined the local MCP architecture by splitting shared `core/app/agenttools` from the desktop MCP adapter, condensing the MCP page into **Access Keys** and **Audit Log** tabs, merging live command output into the audit drawer with tail-following preview, and redesigning the key editor with three confirmation modes (`Writes & Commands`, `Auto Allow`, `Confirm All`) plus per-connection overrides.
+- Standardized the desktop design system around a 4px spacing grid with a 2px half-step micro-inset for compact controls (`Segmented`, `ChipInput`, `MultiSelect`, `SearchField`, and directory allowlist rows), concentric nested corners, unified icon tile radii and bar heights, aligned modal/sidebar/drawer/toast/tray insets, and cross-platform continuous corners including drag shadows and focus outlines.
+- Preserved original terminal palette colors and layout preferences across theme changes and pane splits, marking focused splits via borders and titlebars, and fixed long log wrapping/copying, constrained-size write-back, settings/file search, dialog and tab interactions, and Server Monitoring load truncation under wider system fonts.
+- Refined the tray popover grouping, 24-hour MCP chart layout, and action spacing, and rebuilt the interactive website showcase and bilingual documentation with design tokens generated directly from the desktop theme.
+
+**简体中文**
+
+- 精简本机 MCP 架构，拆分为共享的 `core/app/agenttools` 与桌面端适配层；将 MCP 管理页收拢为「授权密钥」和「审计记录」双标签页，实时输出并入审计详情抽屉并支持流式自动跟随底部；重做密钥编辑弹窗，提供三档默认确认策略（写与命令 / 自动放行 / 全部确认）及按连接覆盖。
+- 统一桌面端设计规范：建立 4px 间距网格与面向紧凑小控件的 2px 半步微内缩体系（覆盖分段器、标签输入框、多选框、搜索清除区及目录白名单行），统一同心内缩圆角、同类图标瓷砖圆角与面板栏高，对齐弹窗、侧栏、抽屉、Toast 与托盘边距，并补齐非 macOS 下拖拽阴影和焦点环的连续圆角渲染。
+- 保留终端原色与用户布局偏好，分屏仅以边框和标题栏标识焦点；修复长日志排版与复制、受限尺寸回写、设置与文件搜索、弹窗与标签交互，以及宽字体下服务器监控负载读数被截断的问题。
+- 优化托盘面板分组、24 小时 MCP 图表布局与操作间距，并重做官网在线交互演示与双语文档，使官网样式变量直接由桌面端主题生成并同步。
+
 ## 0.1.22 - 2026-12-23
 
 - Redesigned the menu bar / tray popover with spring emerge and retract animations anchored to the tray icon, a borderless aligned layout, clickable session and AI summary rows, and an interactive 24-hour hourly MCP activity bar chart with hover readouts and amber issue markers.
